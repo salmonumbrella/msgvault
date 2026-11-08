@@ -458,6 +458,7 @@ import (
 // 5.43.0 reports the shared embedding server in local search status.
 // 5.44.0 adds collection membership lookup and empty semantic collection scopes.
 // 5.45.0 lists .mbox and .pst files in Downloads at GET /api/v1/mail-files.
+// 5.45.0 adds organization-scoped people discovery and organization alias lookup.
 const APISchemaVersion = "5.45.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
