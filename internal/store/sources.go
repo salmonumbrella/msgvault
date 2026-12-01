@@ -377,6 +377,9 @@ func (s *Store) RemoveSourceSerialized(
 	if err := s.preservePurgedMeetingDecisionsWith(ctx, conn, `source_id = ?`, sourceID); err != nil {
 		return hadActiveSync, 0, fmt.Errorf("preserve meeting decisions: %w", err)
 	}
+	if err := s.erasePersonFactEvidenceForMessages(ctx, conn.ExecContext, `source_id = ?`, sourceID); err != nil {
+		return hadActiveSync, 0, err
+	}
 	res, err := conn.ExecContext(
 		ctx, s.dialect.Rebind(`DELETE FROM sources WHERE id = ?`), sourceID,
 	)
@@ -494,6 +497,9 @@ func (s *Store) removeSourceExec(
 	}
 	if err := s.preservePurgedMeetingDecisions(ctx, tx, `source_id = ?`, sourceID); err != nil {
 		return fmt.Errorf("preserve meeting decisions: %w", err)
+	}
+	if err := s.erasePersonFactEvidenceForMessages(ctx, tx.ExecContext, `source_id = ?`, sourceID); err != nil {
+		return err
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM sources WHERE id = ?`, sourceID)
 	if err != nil {

@@ -202,6 +202,24 @@ func newProjectionFreshnessSweep(t *testing.T) (personSweepJournalFixture, peopl
 	return f, worker, catalog
 }
 
+func TestRemoveSourceErasesEvidenceExcerpts(t *testing.T) {
+	f, _, _ := newProjectionFreshnessSweep(t)
+
+	require.NoError(t, f.store.RemoveSource(f.sourceID))
+
+	var messages int
+	require.NoError(t, f.store.DB().QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM messages`).Scan(&messages))
+	require.Zero(t, messages)
+
+	evidence, err := f.store.ListPersonFactEvidenceContext(t.Context(), f.alicePersonID,
+		personfacts.EvidenceFilter{Limit: 50})
+	require.NoError(t, err)
+	for _, item := range evidence {
+		assert.Empty(t, item.Input.Excerpt, "excerpt outlived its source")
+	}
+}
+
 func emptyFreshnessRunner() *capturingSweepRunner {
 	return &capturingSweepRunner{response: peoplesweep.StructuredResponse{
 		Output: []byte(`{"claims":[]}`), ProviderVersion: "provider-v1", ModelVersion: "model-v1",

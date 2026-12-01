@@ -395,6 +395,9 @@ func (s *Store) DeleteMatrixPlaceholder(ctx context.Context, sourceID, messageID
 		if _, err := q.Exec(`UPDATE messages SET reply_to_message_id = NULL WHERE reply_to_message_id = ?`, messageID); err != nil {
 			return err
 		}
+		if err := s.erasePersonFactEvidenceForMessages(ctx, tx.ExecContext, `id = ? AND source_id = ?`, messageID, sourceID); err != nil {
+			return err
+		}
 		if _, err := q.Exec(`DELETE FROM messages WHERE id = ? AND source_id = ?`, messageID, sourceID); err != nil {
 			return err
 		}

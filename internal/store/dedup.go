@@ -794,6 +794,9 @@ func (s *Store) DeleteDedupedBatchesContext(
 			if err := s.preservePurgedMeetingDecisions(ctx, tx, `delete_batch_id = ? AND deleted_at IS NOT NULL`, batchID); err != nil {
 				return err
 			}
+			if err := s.erasePersonFactEvidenceForMessages(ctx, tx.ExecContext, `delete_batch_id = ? AND deleted_at IS NOT NULL`, batchID); err != nil {
+				return err
+			}
 			result, err := tx.ExecContext(ctx, `
 				DELETE FROM messages
 				WHERE delete_batch_id = ? AND deleted_at IS NOT NULL
@@ -903,6 +906,9 @@ func (s *Store) DeleteAllDedupedContext(
 			return fmt.Errorf("delete all dedup-hidden: count batches: %w", err)
 		}
 		if err := s.preservePurgedMeetingDecisions(ctx, tx, `deleted_at IS NOT NULL AND delete_batch_id IS NOT NULL`); err != nil {
+			return err
+		}
+		if err := s.erasePersonFactEvidenceForMessages(ctx, tx.ExecContext, `deleted_at IS NOT NULL AND delete_batch_id IS NOT NULL`); err != nil {
 			return err
 		}
 

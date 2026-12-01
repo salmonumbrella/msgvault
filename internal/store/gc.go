@@ -188,6 +188,9 @@ func (s *Store) ExecuteGCContext(
 		if err := s.preservePurgedMeetingDecisions(ctx, tx, `deleted_from_source_at IS NOT NULL AND NOT (`+managedDraftRetainedMessageSQL+`)`); err != nil {
 			return fmt.Errorf("preserve meeting decisions: %w", err)
 		}
+		if err := s.erasePersonFactEvidenceForMessages(ctx, tx.ExecContext, `deleted_from_source_at IS NOT NULL AND NOT (`+managedDraftRetainedMessageSQL+`)`); err != nil {
+			return err
+		}
 		result, err := q.Exec(`
 		DELETE FROM messages
 		WHERE deleted_from_source_at IS NOT NULL
