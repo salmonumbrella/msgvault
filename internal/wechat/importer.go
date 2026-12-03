@@ -42,6 +42,13 @@ func Import(ctx context.Context, st *store.Store, identifier, path, timezone str
 		}
 	}()
 	participants := map[string]int64{}
+	conversationSenders := map[string]map[string]struct{}{}
+	for _, row := range rows {
+		if conversationSenders[row.Conversation] == nil {
+			conversationSenders[row.Conversation] = map[string]struct{}{}
+		}
+		conversationSenders[row.Conversation][row.Sender] = struct{}{}
+	}
 	resolve := func(name string) (int64, error) {
 		key := strings.TrimSpace(name)
 		if id, ok := participants[key]; ok {
@@ -68,14 +75,18 @@ func Import(ctx context.Context, st *store.Store, identifier, path, timezone str
 			retErr = err
 			return summary, fmt.Errorf("resolve sender: %w", err)
 		}
-		convID, err := scoped.EnsureConversationWithTypeContext(ctx, source.ID, row.Conversation, "direct_chat", row.Conversation)
+		conversationType := "direct_chat"
+		if len(conversationSenders[row.Conversation]) > 2 {
+			conversationType = "group_chat"
+		}
+		convID, err := scoped.EnsureConversationWithTypeContext(ctx, source.ID, row.Conversation, conversationType, row.Conversation)
 		if err != nil {
 			retErr = err
 			return summary, err
 		}
 		_, err = scoped.PersistMessageContext(ctx, &store.MessagePersistData{
 			Message:      &store.Message{SourceID: source.ID, ConversationID: convID, SourceMessageID: row.SourceID, MessageType: SourceType, SentAt: sql.NullTime{Time: row.SentAt, Valid: true}, SenderID: sql.NullInt64{Int64: sender, Valid: true}, IsFromMe: strings.EqualFold(row.Sender, "me") || strings.EqualFold(row.Sender, identifier), Snippet: sql.NullString{String: row.Body, Valid: true}, SizeEstimate: int64(len(row.Body))},
-			Conversation: &store.ConversationPersistData{SourceConversationID: row.Conversation, ConversationType: "direct_chat", Title: row.Conversation, Participants: []store.ConversationParticipantRef{{ParticipantID: sender, Role: "member"}}},
+			Conversation: &store.ConversationPersistData{SourceConversationID: row.Conversation, ConversationType: conversationType, Title: row.Conversation, Participants: []store.ConversationParticipantRef{{ParticipantID: sender, Role: "member"}}},
 			BodyText:     sql.NullString{String: row.Body, Valid: true}, FTS: &store.FTSDoc{Body: row.Body},
 		})
 		if err != nil {
