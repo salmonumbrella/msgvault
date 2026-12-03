@@ -42,6 +42,22 @@ func Import(ctx context.Context, st *store.Store, identifier, path, timezone str
 		}
 	}()
 	participants := map[string]int64{}
+	existing := map[string]struct{}{}
+	messageRows, err := st.DB().QueryContext(ctx, "SELECT source_message_id FROM messages WHERE source_id = ?", source.ID)
+	if err != nil {
+		return nil, fmt.Errorf("list existing WeChat messages: %w", err)
+	}
+	for messageRows.Next() {
+		var id string
+		if err := messageRows.Scan(&id); err != nil {
+			_ = messageRows.Close()
+			return nil, err
+		}
+		existing[id] = struct{}{}
+	}
+	if err := messageRows.Close(); err != nil {
+		return nil, err
+	}
 	conversationSenders := map[string]map[string]struct{}{}
 	for _, row := range rows {
 		if conversationSenders[row.Conversation] == nil {
@@ -75,10 +91,7 @@ func Import(ctx context.Context, st *store.Store, identifier, path, timezone str
 			retErr = err
 			return summary, fmt.Errorf("resolve sender: %w", err)
 		}
-		conversationType := "direct_chat"
-		if len(conversationSenders[row.Conversation]) > 2 {
-			conversationType = "group_chat"
-		}
+		conversationType := classifyConversation(row.Conversation, len(conversationSenders[row.Conversation]))
 		convID, err := scoped.EnsureConversationWithTypeContext(ctx, source.ID, row.Conversation, conversationType, row.Conversation)
 		if err != nil {
 			retErr = err
@@ -93,11 +106,21 @@ func Import(ctx context.Context, st *store.Store, identifier, path, timezone str
 			retErr = err
 			return summary, fmt.Errorf("persist message: %w", err)
 		}
-		summary.MessagesAdded++
+		if _, ok := existing[row.SourceID]; !ok {
+			summary.MessagesAdded++
+		}
+		existing[row.SourceID] = struct{}{}
 	}
 	if err := scoped.UpdateSyncCheckpoint(syncID, &store.Checkpoint{MessagesProcessed: summary.MessagesProcessed, MessagesAdded: summary.MessagesAdded}); err != nil {
 		retErr = err
 		return summary, err
 	}
 	return summary, nil
+}
+
+func classifyConversation(name string, senderCount int) string {
+	if senderCount > 2 || strings.HasSuffix(strings.ToLower(name), "@chatroom") || strings.HasSuffix(strings.ToLower(name), "@im.chatroom") {
+		return "group_chat"
+	}
+	return "direct_chat"
 }

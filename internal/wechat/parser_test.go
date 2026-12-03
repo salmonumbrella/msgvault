@@ -24,6 +24,16 @@ func TestParseTXT(t *testing.T) {
 	assert.NotEmpty(t, rows[0].SourceID)
 }
 
+func TestParseTXTMultilineBody(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "multiline.txt")
+	require.NoError(t, os.WriteFile(path, []byte("Peer (2026-01-02 03:04): first line\nsecond line\n"), 0o600))
+	rows, err := ParsePath(t.Context(), path, "UTC")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "first line\nsecond line", rows[0].Body)
+}
+
 func TestParseHTML(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "group.html")
@@ -34,4 +44,9 @@ func TestParseHTML(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, "42", rows[0].SourceID)
 	assert.Equal(t, "Hello & goodbye", rows[0].Body)
+}
+
+func TestClassifyConversationRecognizesWechatChatroom(t *testing.T) {
+	assert.Equal(t, "group_chat", classifyConversation("Synthetic@chatroom", 2))
+	assert.Equal(t, "direct_chat", classifyConversation("Synthetic", 2))
 }

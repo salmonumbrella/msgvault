@@ -79,10 +79,19 @@ func parseFile(ctx context.Context, path, timezone string) ([]Row, error) {
 	}
 	b = bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf})
 	conversation := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	var rows []Row
 	if ext := strings.ToLower(filepath.Ext(path)); ext == ".html" || ext == ".htm" {
-		return parseHTML(b, loc, conversation)
+		rows, err = parseHTML(b, loc, conversation)
+	} else {
+		rows, err = parseTXT(b, loc, conversation)
 	}
-	return parseTXT(b, loc, conversation)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, fmt.Errorf("WeChat export file contains no readable chat messages")
+	}
+	return rows, nil
 }
 
 func parseTXT(b []byte, loc *time.Location, conversation string) ([]Row, error) {
@@ -95,7 +104,11 @@ func parseTXT(b []byte, loc *time.Location, conversation string) ([]Row, error) 
 		if line == "" || strings.HasPrefix(line, "#") {
 			return nil
 		}
-		m := txtLine.FindStringSubmatch(line)
+		header := line
+		if i := strings.IndexByte(line, '\n'); i >= 0 {
+			header = line[:i]
+		}
+		m := txtLine.FindStringSubmatch(header)
 		if len(m) != 4 {
 			return nil
 		}
@@ -103,7 +116,11 @@ func parseTXT(b []byte, loc *time.Location, conversation string) ([]Row, error) 
 		if err != nil {
 			return fmt.Errorf("parse timestamp %q: %w", m[2], err)
 		}
-		row := Row{Conversation: conversation, Sender: strings.TrimSpace(m[1]), Body: strings.TrimSpace(m[3]), SentAt: t}
+		body := strings.TrimSpace(m[3])
+		if continuation := strings.TrimSpace(strings.TrimPrefix(line, header)); continuation != "" {
+			body += "\n" + continuation
+		}
+		row := Row{Conversation: conversation, Sender: strings.TrimSpace(m[1]), Body: body, SentAt: t}
 		row.Call = isCallPlaceholder(row.Body)
 		row.SourceID = stableID(row, ordinal)
 		ordinal++
@@ -137,6 +154,7 @@ func parseHTML(b []byte, loc *time.Location, conversation string) ([]Row, error)
 		return nil, err
 	}
 	var rows []Row
+	var parseErr error
 	ordinal := 0
 	var walk func(*xhtml.Node)
 	walk = func(n *xhtml.Node) {
@@ -153,6 +171,8 @@ func parseHTML(b []byte, loc *time.Location, conversation string) ([]Row, error)
 					}
 					ordinal++
 					rows = append(rows, row)
+				} else if parseErr == nil {
+					parseErr = fmt.Errorf("parse timestamp %q: %w", stamp, e)
 				}
 			}
 		}
@@ -161,6 +181,9 @@ func parseHTML(b []byte, loc *time.Location, conversation string) ([]Row, error)
 		}
 	}
 	walk(doc)
+	if parseErr != nil {
+		return nil, parseErr
+	}
 	return rows, nil
 }
 
