@@ -90,24 +90,43 @@ func parseTXT(b []byte, loc *time.Location, conversation string) ([]Row, error) 
 	s.Buffer(make([]byte, 1024), 1<<20)
 	var rows []Row
 	ordinal := 0
-	for s.Scan() {
-		line := strings.TrimSpace(s.Text())
+	var pending string
+	flush := func(line string) error {
 		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+			return nil
 		}
 		m := txtLine.FindStringSubmatch(line)
 		if len(m) != 4 {
-			continue
+			return nil
 		}
 		t, err := parseTime(m[2], loc)
 		if err != nil {
-			return nil, fmt.Errorf("parse timestamp %q: %w", m[2], err)
+			return fmt.Errorf("parse timestamp %q: %w", m[2], err)
 		}
 		row := Row{Conversation: conversation, Sender: strings.TrimSpace(m[1]), Body: strings.TrimSpace(m[3]), SentAt: t}
-		row.Call = strings.Contains(strings.ToLower(row.Body), "[video/audio call]")
+		row.Call = isCallPlaceholder(row.Body)
 		row.SourceID = stableID(row, ordinal)
 		ordinal++
 		rows = append(rows, row)
+		return nil
+	}
+	for s.Scan() {
+		line := strings.TrimSpace(s.Text())
+		if txtLine.MatchString(line) {
+			if pending != "" {
+				if err := flush(pending); err != nil {
+					return nil, err
+				}
+			}
+			pending = line
+		} else if pending != "" && line != "" {
+			pending += "\n" + line
+		}
+	}
+	if pending != "" {
+		if err := flush(pending); err != nil {
+			return nil, err
+		}
 	}
 	return rows, s.Err()
 }
@@ -128,7 +147,7 @@ func parseHTML(b []byte, loc *time.Location, conversation string) ([]Row, error)
 			if stamp != "" && body != "" {
 				if t, e := parseTime(stamp, loc); e == nil {
 					row := Row{Conversation: conversation, Sender: sender, Body: body, SentAt: t, SourceID: attr(n, "msgid")}
-					row.Call = strings.Contains(strings.ToLower(row.Body), "[video/audio call]")
+					row.Call = isCallPlaceholder(row.Body)
 					if row.SourceID == "" {
 						row.SourceID = stableID(row, ordinal)
 					}
@@ -160,8 +179,12 @@ func parseTime(raw string, loc *time.Location) (time.Time, error) {
 }
 
 func stableID(row Row, ordinal int) string {
-	h := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%s\x00%s", row.Conversation, ordinal, row.Sender, row.SentAt.Format(time.RFC3339Nano), row.Body)))
+	h := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%d", row.Conversation, row.Sender, row.SentAt.Format(time.RFC3339Nano), ordinal)))
 	return "row-" + hex.EncodeToString(h[:12])
+}
+func isCallPlaceholder(body string) bool {
+	lower := strings.ToLower(strings.TrimSpace(body))
+	return strings.Contains(lower, "video/audio call") || strings.Contains(lower, "视频/语音通话") || strings.Contains(lower, "视频通话") || strings.Contains(lower, "语音通话")
 }
 func attr(n *xhtml.Node, key string) string {
 	for _, a := range n.Attr {

@@ -85,7 +85,7 @@ func Import(ctx context.Context, st *store.Store, identifier, path, timezone str
 			return summary, err
 		}
 		_, err = scoped.PersistMessageContext(ctx, &store.MessagePersistData{
-			Message:      &store.Message{SourceID: source.ID, ConversationID: convID, SourceMessageID: row.SourceID, MessageType: SourceType, SentAt: sql.NullTime{Time: row.SentAt, Valid: true}, SenderID: sql.NullInt64{Int64: sender, Valid: true}, IsFromMe: strings.EqualFold(row.Sender, "me") || strings.EqualFold(row.Sender, identifier), Snippet: sql.NullString{String: row.Body, Valid: true}, SizeEstimate: int64(len(row.Body))},
+			Message:      &store.Message{SourceID: source.ID, ConversationID: convID, SourceMessageID: row.SourceID, MessageType: "wechat", SentAt: sql.NullTime{Time: row.SentAt, Valid: true}, SenderID: sql.NullInt64{Int64: sender, Valid: true}, IsFromMe: strings.EqualFold(row.Sender, "me") || strings.EqualFold(row.Sender, identifier), Snippet: sql.NullString{String: row.Body, Valid: true}, SizeEstimate: int64(len(row.Body))},
 			Conversation: &store.ConversationPersistData{SourceConversationID: row.Conversation, ConversationType: conversationType, Title: row.Conversation, Participants: []store.ConversationParticipantRef{{ParticipantID: sender, Role: "member"}}},
 			BodyText:     sql.NullString{String: row.Body, Valid: true}, FTS: &store.FTSDoc{Body: row.Body},
 		})
