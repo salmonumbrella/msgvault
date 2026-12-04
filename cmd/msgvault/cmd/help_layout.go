@@ -122,6 +122,7 @@ var topLevelCommandGroups = map[string]string{
 	"import-x":                 helpGroupImport,
 	"import-synctech-sms":      helpGroupImport,
 	"import-whatsapp":          helpGroupImport,
+	"import-wechat":            helpGroupImport,
 	"init-db":                  helpGroupMaintenance,
 	"kata":                     helpGroupWrite,
 	"list-accounts":            helpGroupRead,

@@ -3,5 +3,5 @@
 `msgvault import-wechat <identifier> <export-path>` imports chat content from
 WechatExporter TXT or HTML output. The importer keeps sender names, timestamps,
 conversation names, and stable exporter message IDs when HTML includes them.
-PDF files, backup databases, media, and generic call placeholders are not
-imported. Call observations remain a separate future slice.
+PDF files, backup databases, and media are not imported. Call placeholders are
+available separately through the read-only `wechat.ParseCallObservations` API.

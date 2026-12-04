@@ -19,12 +19,13 @@ import (
 const maxInputBytes = 32 << 20
 
 type Row struct {
-	Conversation string
-	Sender       string
-	Body         string
-	SourceID     string
-	SentAt       time.Time
-	Call         bool
+	Conversation     string
+	Sender           string
+	Body             string
+	SourceID         string
+	SentAt           time.Time
+	Call             bool
+	sourceIDExplicit bool
 }
 
 var txtLine = regexp.MustCompile(`^\s*(.*?)\s*\(([^)]*)\)\s*:\s*(.*)$`)
@@ -35,24 +36,27 @@ func ParsePath(ctx context.Context, path, timezone string) ([]Row, error) {
 		return nil, fmt.Errorf("inspect WeChat export: %w", err)
 	}
 	if info.IsDir() {
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			return nil, err
-		}
 		var rows []Row
-		for _, entry := range entries {
+		err := filepath.WalkDir(path, func(filePath string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
 			if entry.IsDir() {
-				continue
+				return nil
 			}
 			ext := strings.ToLower(filepath.Ext(entry.Name()))
 			if ext != ".txt" && ext != ".html" && ext != ".htm" {
-				continue
+				return nil
 			}
-			r, err := parseFile(ctx, filepath.Join(path, entry.Name()), timezone)
+			r, err := parseFile(ctx, filePath, timezone)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			rows = append(rows, r...)
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
 		if len(rows) == 0 {
 			return nil, fmt.Errorf("WeChat export contains no TXT or HTML files")
@@ -79,6 +83,9 @@ func parseFile(ctx context.Context, path, timezone string) ([]Row, error) {
 	}
 	b = bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf})
 	conversation := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	if strings.EqualFold(conversation, "index") {
+		conversation = filepath.Base(filepath.Dir(path))
+	}
 	var rows []Row
 	if ext := strings.ToLower(filepath.Ext(path)); ext == ".html" || ext == ".htm" {
 		rows, err = parseHTML(b, loc, conversation)
@@ -104,7 +111,11 @@ func parseTXT(b []byte, loc *time.Location, conversation string) ([]Row, error) 
 		if line == "" || strings.HasPrefix(line, "#") {
 			return nil
 		}
-		m := txtLine.FindStringSubmatch(line)
+		header, body := line, ""
+		if i := strings.IndexByte(line, '\n'); i >= 0 {
+			header, body = line[:i], line[i+1:]
+		}
+		m := txtLine.FindStringSubmatch(header)
 		if len(m) != 4 {
 			return nil
 		}
@@ -112,7 +123,11 @@ func parseTXT(b []byte, loc *time.Location, conversation string) ([]Row, error) 
 		if err != nil {
 			return fmt.Errorf("parse timestamp %q: %w", m[2], err)
 		}
-		row := Row{Conversation: conversation, Sender: strings.TrimSpace(m[1]), Body: strings.TrimSpace(m[3]), SentAt: t}
+		body = strings.TrimSpace(m[3])
+		if continuation := strings.TrimSpace(strings.TrimPrefix(line, header)); continuation != "" {
+			body += "\n" + continuation
+		}
+		row := Row{Conversation: conversation, Sender: strings.TrimSpace(m[1]), Body: body, SentAt: t}
 		row.Call = isCallPlaceholder(row.Body)
 		row.SourceID = stableID(row, ordinal)
 		ordinal++
@@ -156,7 +171,8 @@ func parseHTML(b []byte, loc *time.Location, conversation string) ([]Row, error)
 			stamp = strings.TrimSpace(stamp)
 			if stamp != "" && body != "" {
 				if t, e := parseTime(stamp, loc); e == nil {
-					row := Row{Conversation: conversation, Sender: sender, Body: body, SentAt: t, SourceID: attr(n, "msgid")}
+					msgID := attr(n, "msgid")
+					row := Row{Conversation: conversation, Sender: sender, Body: body, SentAt: t, SourceID: msgID, sourceIDExplicit: msgID != ""}
 					row.Call = isCallPlaceholder(row.Body)
 					if row.SourceID == "" {
 						row.SourceID = stableID(row, ordinal)
@@ -197,9 +213,23 @@ func stableID(row Row, ordinal int) string {
 	h := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%d", row.Conversation, row.Sender, row.SentAt.Format(time.RFC3339Nano), ordinal)))
 	return "row-" + hex.EncodeToString(h[:12])
 }
+
+func stableObservationID(row Row, ordinal int) string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%d", row.Conversation, row.Sender, row.SentAt.Format(time.RFC3339Nano), row.Body, ordinal)))
+	return "call-" + hex.EncodeToString(h[:12])
+}
+
 func isCallPlaceholder(body string) bool {
-	lower := strings.ToLower(strings.TrimSpace(body))
-	return strings.Contains(lower, "video/audio call") || strings.Contains(lower, "视频/语音通话") || strings.Contains(lower, "视频通话") || strings.Contains(lower, "语音通话")
+	normalized := strings.ToLower(strings.TrimSpace(body))
+	if strings.HasPrefix(normalized, "[") && strings.HasSuffix(normalized, "]") {
+		normalized = strings.TrimSpace(normalized[1 : len(normalized)-1])
+	}
+	switch normalized {
+	case "video/audio call", "video call", "voice call", "视频/语音通话", "视频通话", "语音通话":
+		return true
+	default:
+		return false
+	}
 }
 func attr(n *xhtml.Node, key string) string {
 	for _, a := range n.Attr {
