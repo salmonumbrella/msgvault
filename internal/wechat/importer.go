@@ -43,19 +43,27 @@ func Import(ctx context.Context, st *store.Store, identifier, path, timezone str
 	}()
 	participants := map[string]int64{}
 	existing := map[string]struct{}{}
-	messageRows, err := st.DB().QueryContext(ctx, "SELECT source_message_id FROM messages WHERE source_id = ?", source.ID)
+	messageRows, err := st.DB().QueryContext(ctx, st.Rebind("SELECT source_message_id FROM messages WHERE source_id = ?"), source.ID)
 	if err != nil {
+		retErr = err
 		return nil, fmt.Errorf("list existing WeChat messages: %w", err)
 	}
 	for messageRows.Next() {
 		var id string
 		if err := messageRows.Scan(&id); err != nil {
 			_ = messageRows.Close()
+			retErr = err
 			return nil, err
 		}
 		existing[id] = struct{}{}
 	}
+	if err := messageRows.Err(); err != nil {
+		_ = messageRows.Close()
+		retErr = err
+		return nil, fmt.Errorf("read existing WeChat messages: %w", err)
+	}
 	if err := messageRows.Close(); err != nil {
+		retErr = err
 		return nil, err
 	}
 	conversationSenders := map[string]map[string]struct{}{}
@@ -91,10 +99,7 @@ func Import(ctx context.Context, st *store.Store, identifier, path, timezone str
 			retErr = err
 			return summary, fmt.Errorf("resolve sender: %w", err)
 		}
-		conversationType := "direct_chat"
-		if len(conversationSenders[row.Conversation]) > 2 {
-			conversationType = "group_chat"
-		}
+		conversationType := classifyConversation(row.Conversation, len(conversationSenders[row.Conversation]))
 		convID, err := scoped.EnsureConversationWithTypeContext(ctx, source.ID, row.Conversation, conversationType, row.Conversation)
 		if err != nil {
 			retErr = err
@@ -102,7 +107,7 @@ func Import(ctx context.Context, st *store.Store, identifier, path, timezone str
 		}
 		_, err = scoped.PersistMessageContext(ctx, &store.MessagePersistData{
 			Message:      &store.Message{SourceID: source.ID, ConversationID: convID, SourceMessageID: row.SourceID, MessageType: "wechat", SentAt: sql.NullTime{Time: row.SentAt, Valid: true}, SenderID: sql.NullInt64{Int64: sender, Valid: true}, IsFromMe: strings.EqualFold(row.Sender, "me") || strings.EqualFold(row.Sender, identifier), Snippet: sql.NullString{String: row.Body, Valid: true}, SizeEstimate: int64(len(row.Body))},
-			Conversation: &store.ConversationPersistData{SourceConversationID: row.Conversation, ConversationType: conversationType, Title: row.Conversation, Participants: []store.ConversationParticipantRef{{ParticipantID: sender, Role: "member"}}},
+			Conversation: &store.ConversationPersistData{SourceConversationID: row.Conversation, ConversationType: conversationType, Title: row.Conversation, Participants: []store.ConversationParticipantRef{{ParticipantID: sender, Role: "member"}}, PreserveExistingParticipants: true},
 			BodyText:     sql.NullString{String: row.Body, Valid: true}, FTS: &store.FTSDoc{Body: row.Body},
 		})
 		if err != nil {
@@ -119,4 +124,11 @@ func Import(ctx context.Context, st *store.Store, identifier, path, timezone str
 		return summary, err
 	}
 	return summary, nil
+}
+
+func classifyConversation(name string, senderCount int) string {
+	if senderCount > 2 || strings.HasSuffix(strings.ToLower(name), "@chatroom") || strings.HasSuffix(strings.ToLower(name), "@im.chatroom") {
+		return "group_chat"
+	}
+	return "direct_chat"
 }
