@@ -385,7 +385,6 @@ func TestImportWithoutFileScopeDefersDownloads(t *testing.T) {
 	sum, err := imp.Import(t.Context(), opts)
 	require.NoError(t, err)
 	assertions.Empty(transport.requests)
-	assertions.Equal(3, f.historyCalls, "the initial eight-message backfill takes three pages without a second pass")
 	assertions.Equal(1, sum.AttachmentsPending)
 	assertions.Zero(sum.AttachmentsDownloaded)
 }

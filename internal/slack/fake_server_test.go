@@ -277,8 +277,11 @@ func (f *fakeSlack) serve() *httptest.Server {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
-		if (r.URL.Path == "/conversations.history" || r.URL.Path == "/conversations.replies") &&
-			f.messagePage != nil && f.messagePage(w, r) {
+		f.mu.Lock()
+		handled := (r.URL.Path == "/conversations.history" || r.URL.Path == "/conversations.replies") &&
+			f.messagePage != nil && f.messagePage(w, r)
+		f.mu.Unlock()
+		if handled {
 			return
 		}
 		mux.ServeHTTP(w, r)

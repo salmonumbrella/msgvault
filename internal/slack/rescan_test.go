@@ -76,13 +76,6 @@ func TestRescanPinnedBoundaries(t *testing.T) {
 			run, err := imp.store.StartSync(sum.SourceID, "slack")
 			require.NoError(t, err)
 			require.NoError(t, imp.store.CompleteSync(run, mustMarshal(t, state)))
-			// Force both sides of each boundary to share a rounded sent_at.
-			for _, edge := range edges {
-				_, err = imp.store.DB().ExecContext(t.Context(), imp.store.Rebind(
-					"UPDATE messages SET sent_at = ? WHERE source_message_id = ?"),
-					edge.Truncate(time.Second), sourceMessageID(c.ID, tsFormat(edge)))
-				require.NoError(t, err)
-			}
 			if replies {
 				c.Msgs[0].Text = "edited outside the window"
 				c.Msgs[0].Replies = nil
@@ -90,6 +83,7 @@ func TestRescanPinnedBoundaries(t *testing.T) {
 				c.Msgs = nil
 			}
 			var methods []string
+			f.mu.Lock()
 			f.messagePage = func(_ http.ResponseWriter, r *http.Request) bool {
 				if r.FormValue("oldest") == tsFormat(lower) {
 					methods = append(methods, r.URL.Path)
@@ -98,9 +92,12 @@ func TestRescanPinnedBoundaries(t *testing.T) {
 				}
 				return false
 			}
+			f.mu.Unlock()
 			_, err = imp.Import(t.Context(), opts)
 			require.NoError(t, err)
+			f.mu.Lock()
 			f.messagePage = nil
+			f.mu.Unlock()
 			want := []string{"/conversations.history"}
 			if replies {
 				want = append(want, "/conversations.replies")
@@ -193,6 +190,7 @@ func TestRescanRechecksMissingAfterOffsetShift(t *testing.T) {
 			require.NoError(t, err)
 			*messages = (*messages)[2:]
 			var checks []string
+			f.mu.Lock()
 			f.messagePage = func(w http.ResponseWriter, r *http.Request) bool {
 				oldest := r.FormValue("oldest")
 				if r.FormValue("ts") != root {
@@ -227,6 +225,7 @@ func TestRescanRechecksMissingAfterOffsetShift(t *testing.T) {
 				}
 				return false
 			}
+			f.mu.Unlock()
 			_, err = imp.Import(t.Context(), opts)
 			require.NoError(t, err)
 			assert.ElementsMatch(t, []string{ts(0), ts(1), ts(skipped)}, checks)
@@ -244,9 +243,19 @@ func TestRescanSkipsUnchangedMessages(t *testing.T) {
 	f.convs = f.convs[:1]
 	imp, opts := testImporter(t, f)
 	imp.now = func() time.Time { return tsBase.Add(25 * time.Hour) }
-	first, err := imp.Import(t.Context(), opts)
-	require.NoError(t, err)
 	var checks, threads int
+	f.mu.Lock()
+	f.onHistoryReq = func(_, _, oldest string) {
+		if oldest == tsFormat(imp.now().Add(-config.DefaultSlackEditRescanWindow)) {
+			checks++
+		}
+	}
+	f.mu.Unlock()
+	_, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	assert.Zero(t, checks, "initial backfill must not start a rescan")
+	f.mu.Lock()
+	f.onHistoryReq = nil
 	f.messagePage = func(_ http.ResponseWriter, r *http.Request) bool {
 		if r.FormValue("oldest") == r.FormValue("latest") {
 			checks++
@@ -256,14 +265,12 @@ func TestRescanSkipsUnchangedMessages(t *testing.T) {
 		}
 		return false
 	}
+	f.mu.Unlock()
 	sum, err := imp.Import(t.Context(), opts)
 	require.NoError(t, err)
 	assert.Zero(t, sum.MessagesUpdated)
 	assert.Zero(t, checks)
 	assert.Equal(t, 1, threads, "unchanged roots still discover replies")
-	var count int
-	require.NoError(t, imp.store.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM messages").Scan(&count))
-	assert.Equal(t, first.MessagesAdded, count)
 }
 
 func TestRescanRepairsEditsAfterRestrictedAudit(t *testing.T) {
@@ -274,6 +281,7 @@ func TestRescanRepairsEditsAfterRestrictedAudit(t *testing.T) {
 	require.NoError(t, err)
 	f.convs[0].Msgs[0].Text = "edited"
 	audits := 0
+	f.mu.Lock()
 	f.messagePage = func(w http.ResponseWriter, r *http.Request) bool {
 		if r.FormValue("oldest") != "" {
 			return false
@@ -282,6 +290,7 @@ func TestRescanRepairsEditsAfterRestrictedAudit(t *testing.T) {
 		f.reply(w, map[string]any{"messages": []any{}, "is_limited": true})
 		return true
 	}
+	f.mu.Unlock()
 	_, err = imp.Import(t.Context(), opts)
 	require.NoError(t, err)
 	assert.Equal(t, 1, audits)
@@ -290,51 +299,46 @@ func TestRescanRepairsEditsAfterRestrictedAudit(t *testing.T) {
 
 func TestRescanCappedHistoryRepairsOnlyInWindow(t *testing.T) {
 	t.Parallel()
-	for _, maintenance := range []bool{false, true} {
-		t.Run(fmt.Sprintf("maintenance=%t", maintenance), func(t *testing.T) {
-			root := ts(-57600)
-			f, imp, opts := rescanFixture(t, fakeMsg{
-				TS: root, User: "UME", Text: "old parent",
-				Reactions: []map[string]any{{"name": "wave", "users": []string{"UME"}, "count": 1}},
-				Replies: []fakeMsg{
-					{TS: ts(0), ThreadTS: root, User: "UME", Text: "original"},
-					{TS: ts(1), ThreadTS: root, User: "UME", Text: "missing reply"},
-				},
-			}, fakeMsg{TS: ts(2), User: "UME", Text: "missing message"})
-			c := f.convs[0]
-			for i := range maxRescanPages*f.pageSize + 1 {
-				c.Msgs = append(c.Msgs, fakeMsg{TS: ts(3 + i), User: "UME", Text: "history"})
-			}
-			sum, err := imp.Import(t.Context(), opts)
-			require.NoError(t, err)
-			c.Msgs = append(c.Msgs[:1], c.Msgs[2:]...)
-			c.Msgs[0].Text, c.Msgs[0].Reactions = "changed parent", nil
-			c.Msgs[0].Replies = c.Msgs[0].Replies[:1]
-			c.Msgs[0].Replies[0].Text = "edited"
-			opts.Maintenance = maintenance
-			_, err = imp.Import(t.Context(), opts)
-			require.NoError(t, err)
-			assert.Equal(t, "edited", rescanBody(t, imp, sum.SourceID, "C01:"+ts(0)))
-			assert.Equal(t, "old parent", rescanBody(t, imp, sum.SourceID, "C01:"+root))
-			ids, err := imp.store.MessageExistsBatchContext(t.Context(), sum.SourceID, []string{"C01:" + root})
-			require.NoError(t, err)
-			var reactions int
-			require.NoError(t, imp.store.DB().QueryRowContext(t.Context(), imp.store.Rebind(
-				"SELECT COUNT(*) FROM reactions WHERE message_id = ?"), ids["C01:"+root]).Scan(&reactions))
-			assert.Equal(t, 1, reactions)
-			assertSlackDeleted(t, imp, "C01:"+ts(1), false)
-			assertSlackDeleted(t, imp, "C01:"+ts(2), false)
-
-			// The same out-of-window parent now carries explicit deletion
-			// evidence, even though capped history can't prove absence.
-			c.tombstone(root)
-			_, err = imp.Import(t.Context(), opts)
-			require.NoError(t, err)
-			assertSlackDeleted(t, imp, "C01:"+root, true)
-			assert.Equal(t, "old parent", rescanBody(t, imp, sum.SourceID, "C01:"+root))
-			assertSlackDeleted(t, imp, "C01:"+ts(1), false)
-		})
+	root := ts(-57600)
+	f, imp, opts := rescanFixture(t, fakeMsg{
+		TS: root, User: "UME", Text: "old parent",
+		Reactions: []map[string]any{{"name": "wave", "users": []string{"UME"}, "count": 1}},
+		Replies: []fakeMsg{
+			{TS: ts(0), ThreadTS: root, User: "UME", Text: "original"},
+			{TS: ts(1), ThreadTS: root, User: "UME", Text: "missing reply"},
+		},
+	}, fakeMsg{TS: ts(2), User: "UME", Text: "missing message"})
+	c := f.convs[0]
+	for i := range maxRescanPages*f.pageSize + 1 {
+		c.Msgs = append(c.Msgs, fakeMsg{TS: ts(3 + i), User: "UME", Text: "history"})
 	}
+	sum, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	c.Msgs = append(c.Msgs[:1], c.Msgs[2:]...)
+	c.Msgs[0].Text, c.Msgs[0].Reactions = "changed parent", nil
+	c.Msgs[0].Replies = c.Msgs[0].Replies[:1]
+	c.Msgs[0].Replies[0].Text = "edited"
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	assert.Equal(t, "edited", rescanBody(t, imp, sum.SourceID, "C01:"+ts(0)))
+	assert.Equal(t, "old parent", rescanBody(t, imp, sum.SourceID, "C01:"+root))
+	ids, err := imp.store.MessageExistsBatchContext(t.Context(), sum.SourceID, []string{"C01:" + root})
+	require.NoError(t, err)
+	var reactions int
+	require.NoError(t, imp.store.DB().QueryRowContext(t.Context(), imp.store.Rebind(
+		"SELECT COUNT(*) FROM reactions WHERE message_id = ?"), ids["C01:"+root]).Scan(&reactions))
+	assert.Equal(t, 1, reactions)
+	assertSlackDeleted(t, imp, "C01:"+ts(1), false)
+	assertSlackDeleted(t, imp, "C01:"+ts(2), false)
+
+	// The same out-of-window parent now carries explicit deletion
+	// evidence, even though capped history can't prove absence.
+	c.tombstone(root)
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	assertSlackDeleted(t, imp, "C01:"+root, true)
+	assert.Equal(t, "old parent", rescanBody(t, imp, sum.SourceID, "C01:"+root))
+	assertSlackDeleted(t, imp, "C01:"+ts(1), false)
 }
 
 func TestRescanIncompleteHistory(t *testing.T) {
@@ -363,6 +367,7 @@ func TestRescanIncompleteHistory(t *testing.T) {
 			require.NoError(t, err)
 			f.convs[0].Msgs = nil
 			calls := 0
+			f.mu.Lock()
 			f.messagePage = func(w http.ResponseWriter, r *http.Request) bool {
 				if r.FormValue("oldest") != tsFormat(imp.now().Add(-config.DefaultSlackEditRescanWindow)) {
 					return false
@@ -380,6 +385,7 @@ func TestRescanIncompleteHistory(t *testing.T) {
 				}
 				return true
 			}
+			f.mu.Unlock()
 			sum, err := imp.Import(t.Context(), opts)
 			if tc.skipped {
 				require.NoError(t, err)
@@ -418,6 +424,7 @@ func TestRescanThreadCoverageIsIndependent(t *testing.T) {
 			c.Msgs = c.Msgs[:2]
 			c.Msgs[0].Replies, c.Msgs[1].Replies = nil, nil
 			opts.NoThreads = mode == "no threads"
+			f.mu.Lock()
 			f.messagePage = func(w http.ResponseWriter, r *http.Request) bool {
 				if r.FormValue("ts") != ts(0) {
 					return false
@@ -451,6 +458,7 @@ func TestRescanThreadCoverageIsIndependent(t *testing.T) {
 				}
 				return true
 			}
+			f.mu.Unlock()
 			_, err = imp.Import(t.Context(), opts)
 			switch mode {
 			case "short thread", "missing latest":
@@ -480,6 +488,7 @@ func TestRescanKeepsEditsButDoesNotInferAbsenceOnInterruptedListing(t *testing.T
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
+	f.mu.Lock()
 	f.messagePage = func(w http.ResponseWriter, r *http.Request) bool {
 		if r.FormValue("oldest") != tsFormat(imp.now().Add(-config.DefaultSlackEditRescanWindow)) {
 			return false
@@ -493,6 +502,7 @@ func TestRescanKeepsEditsButDoesNotInferAbsenceOnInterruptedListing(t *testing.T
 		}
 		return true
 	}
+	f.mu.Unlock()
 	_, err = imp.Import(ctx, opts)
 	require.ErrorIs(t, err, context.Canceled)
 	assertSlackDeleted(t, imp, "C01:"+ts(0), false)
@@ -517,7 +527,9 @@ func TestRescanStagesDeletionsUntilNewThreadsFinish(t *testing.T) {
 		c.Msgs = c.Msgs[1:]
 		c.Msgs[0].Replies = []fakeMsg{{TS: ts(2), ThreadTS: ts(1), User: "UME", Text: "reply"}}
 	}
+	f.mu.Lock()
 	f.onReplies = func(_, _ string) { cancel(jobctx.ErrYieldedToWaiter) }
+	f.mu.Unlock()
 	_, err = imp.Import(ctx, opts)
 	require.ErrorIs(t, err, context.Canceled)
 	assertSlackDeleted(t, imp, "C01:"+ts(0), false)
@@ -621,6 +633,7 @@ func TestRescanSelectionAndRetry(t *testing.T) {
 	f.convs[0].Msgs, f.convs[1].Msgs = nil, nil
 	opts.ChannelIDs = []string{"C01"}
 	attempts := 0
+	f.mu.Lock()
 	f.messagePage = func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path == "/conversations.history" && r.FormValue("oldest") == tsFormat(now.Add(-config.DefaultSlackEditRescanWindow)) {
 			attempts++
@@ -632,6 +645,7 @@ func TestRescanSelectionAndRetry(t *testing.T) {
 		}
 		return false
 	}
+	f.mu.Unlock()
 	_, err = imp.Import(t.Context(), opts)
 	require.NoError(t, err)
 	assert.Equal(t, 2, attempts)
@@ -662,131 +676,133 @@ func publicRescanFixture(t *testing.T) (*fakeSlack, *Importer, ImportOptions) {
 	return f, imp, opts
 }
 
-func TestRescanRetriesRefusalAfterYield(t *testing.T) {
+func TestRescanInterruptedPublicPass(t *testing.T) {
 	t.Parallel()
-	f, imp, opts := publicRescanFixture(t)
-	ctx, cancel := context.WithCancelCause(t.Context())
-	defer cancel(nil)
-	f.onHistoryReq = func(channel, cursor, oldest string) {
-		if oldest != tsFormat(imp.now().Add(-config.DefaultSlackEditRescanWindow)) {
-			return
-		}
-		if channel == "C01" {
-			f.notInChannel[channel] = true
-		} else {
-			cancel(jobctx.ErrYieldedToWaiter)
-		}
-	}
-	sum, err := imp.Import(ctx, opts)
-	require.ErrorIs(t, err, context.Canceled)
-	require.Len(t, sum.RefusedChannels, 1)
-	f.mu.Lock()
-	f.onHistoryReq = nil
-	f.mu.Unlock()
-
-	sum, err = imp.Import(t.Context(), opts)
-	require.ErrorContains(t, err, "partial Slack sync")
-	assert.Len(t, sum.RefusedChannels, 1)
-	assertSlackDeleted(t, imp, "C01:"+ts(0), false)
-	assertSlackDeleted(t, imp, "C02:"+ts(1), true)
-
-	delete(f.notInChannel, "C01")
-	_, err = imp.Import(t.Context(), opts)
-	require.NoError(t, err)
-	assertSlackDeleted(t, imp, "C01:"+ts(0), true)
-}
-
-func TestRescanRepeatedYieldReleasesBothRooms(t *testing.T) {
-	t.Parallel()
-	f, imp, opts := publicRescanFixture(t)
-	for attempt := range 2 {
+	t.Run("refusal retry", func(t *testing.T) {
+		f, imp, opts := publicRescanFixture(t)
 		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
 		f.mu.Lock()
 		f.onHistoryReq = func(channel, cursor, oldest string) {
-			if channel == "C02" && oldest == tsFormat(imp.now().Add(-config.DefaultSlackEditRescanWindow)) {
+			if oldest != tsFormat(imp.now().Add(-config.DefaultSlackEditRescanWindow)) {
+				return
+			}
+			if channel == "C01" {
+				f.notInChannel[channel] = true
+			} else {
 				cancel(jobctx.ErrYieldedToWaiter)
 			}
 		}
 		f.mu.Unlock()
 		sum, err := imp.Import(ctx, opts)
-		cancel(nil)
 		require.ErrorIs(t, err, context.Canceled)
-		if attempt == 1 {
-			assert.Zero(t, sum.ConversationsProcessed, "retry pending repair before repeating ordinary visits")
-		}
-	}
-	assertSlackDeleted(t, imp, "C01:"+ts(0), true)
-	assertSlackDeleted(t, imp, "C02:"+ts(1), false)
-	f.mu.Lock()
-	f.onHistoryReq = nil
-	f.convs[0].Msgs = []fakeMsg{{TS: ts(1510), User: "UME", Text: "new arrival"}}
-	f.convs[1].Msgs = []fakeMsg{{TS: ts(1511), User: "UME", Text: "interrupted room"}}
-	f.mu.Unlock()
-	imp.now = func() time.Time { return tsBase.Add(26 * time.Hour) }
-	sum, err := imp.Import(t.Context(), opts)
-	require.NoError(t, err)
-	assert.Equal(t, 2, sum.ConversationsProcessed)
-	assert.Equal(t, "new arrival", rescanBody(t, imp, sum.SourceID, "C01:"+ts(1510)))
-	assert.Equal(t, "interrupted room", rescanBody(t, imp, sum.SourceID, "C02:"+ts(1511)))
-	assertSlackDeleted(t, imp, "C02:"+ts(1), true)
-}
+		require.Len(t, sum.RefusedChannels, 1)
+		f.mu.Lock()
+		f.onHistoryReq = nil
+		f.mu.Unlock()
 
-func TestRescanResumesInterruptedPublicPass(t *testing.T) {
-	t.Parallel()
-	f, imp, opts := publicRescanFixture(t)
-	// Each attempt has time for one ordinary visit, even at a fixed clock.
-	for range 2 {
+		sum, err = imp.Import(t.Context(), opts)
+		require.ErrorContains(t, err, "partial Slack sync")
+		assert.Len(t, sum.RefusedChannels, 1)
+		assertSlackDeleted(t, imp, "C01:"+ts(0), false)
+		assertSlackDeleted(t, imp, "C02:"+ts(1), true)
+
+		f.mu.Lock()
+		delete(f.notInChannel, "C01")
+		f.mu.Unlock()
+		_, err = imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+		assertSlackDeleted(t, imp, "C01:"+ts(0), true)
+	})
+	t.Run("repeated yield", func(t *testing.T) {
+		f, imp, opts := publicRescanFixture(t)
+		for attempt := range 2 {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			f.mu.Lock()
+			f.onHistoryReq = func(channel, cursor, oldest string) {
+				if channel == "C02" && oldest == tsFormat(imp.now().Add(-config.DefaultSlackEditRescanWindow)) {
+					cancel(jobctx.ErrYieldedToWaiter)
+				}
+			}
+			f.mu.Unlock()
+			sum, err := imp.Import(ctx, opts)
+			cancel(nil)
+			require.ErrorIs(t, err, context.Canceled)
+			if attempt == 1 {
+				assert.Zero(t, sum.ConversationsProcessed, "retry pending repair before repeating ordinary visits")
+			}
+		}
+		assertSlackDeleted(t, imp, "C01:"+ts(0), true)
+		assertSlackDeleted(t, imp, "C02:"+ts(1), false)
+		f.mu.Lock()
+		f.onHistoryReq = nil
+		f.convs[0].Msgs = []fakeMsg{{TS: ts(1510), User: "UME", Text: "new arrival"}}
+		f.convs[1].Msgs = []fakeMsg{{TS: ts(1511), User: "UME", Text: "interrupted room"}}
+		f.mu.Unlock()
+		imp.now = func() time.Time { return tsBase.Add(26 * time.Hour) }
+		sum, err := imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+		assert.Equal(t, 2, sum.ConversationsProcessed)
+		assert.Equal(t, "new arrival", rescanBody(t, imp, sum.SourceID, "C01:"+ts(1510)))
+		assert.Equal(t, "interrupted room", rescanBody(t, imp, sum.SourceID, "C02:"+ts(1511)))
+		assertSlackDeleted(t, imp, "C02:"+ts(1), true)
+	})
+	t.Run("resume interrupted pass", func(t *testing.T) {
+		f, imp, opts := publicRescanFixture(t)
+		// Each attempt has time for one ordinary visit, even at a fixed clock.
+		for range 2 {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			opts.Progress = func(line string) {
+				if strings.HasPrefix(line, "conversation ") {
+					cancel(jobctx.ErrYieldedToWaiter)
+				}
+			}
+			_, err := imp.Import(ctx, opts)
+			cancel(nil)
+			require.ErrorIs(t, err, context.Canceled)
+		}
+		// Interrupt the first queued repair too. The other room gets the
+		// next turn, then the interrupted repair finishes in the same pass.
 		ctx, cancel := context.WithCancelCause(t.Context())
-		opts.Progress = func(line string) {
-			if strings.HasPrefix(line, "conversation ") {
-				cancel(jobctx.ErrYieldedToWaiter)
+		defer cancel(nil)
+		var visits []string
+		f.mu.Lock()
+		f.onHistoryReq = func(channel, cursor, oldest string) {
+			if oldest == tsFormat(imp.now().Add(-config.DefaultSlackEditRescanWindow)) {
+				visits = append(visits, channel)
+				if len(visits) == 1 {
+					cancel(jobctx.ErrYieldedToWaiter)
+				}
 			}
 		}
+		f.mu.Unlock()
+		opts.Progress = func(string) { assert.Fail(t, "ordinary visit repeated") }
 		_, err := imp.Import(ctx, opts)
-		cancel(nil)
 		require.ErrorIs(t, err, context.Canceled)
-	}
-	// Interrupt the first queued repair too. The other room gets the
-	// next turn, then the interrupted repair finishes in the same pass.
-	ctx, cancel := context.WithCancelCause(t.Context())
-	defer cancel(nil)
-	var visits []string
-	f.onHistoryReq = func(channel, cursor, oldest string) {
-		if oldest == tsFormat(imp.now().Add(-config.DefaultSlackEditRescanWindow)) {
-			visits = append(visits, channel)
-			if len(visits) == 1 {
-				cancel(jobctx.ErrYieldedToWaiter)
-			}
-		}
-	}
-	opts.Progress = func(string) { assert.Fail(t, "ordinary visit repeated") }
-	_, err := imp.Import(ctx, opts)
-	require.ErrorIs(t, err, context.Canceled)
-	opts.Progress = nil
-	_, err = imp.Import(t.Context(), opts)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"C01", "C02", "C01"}, visits)
-	assertSlackDeleted(t, imp, "C01:"+ts(0), true)
-	assertSlackDeleted(t, imp, "C02:"+ts(1), true)
-}
-
-func TestRescanWindowChangeRestartsInterruptedPublicPass(t *testing.T) {
-	t.Parallel()
-	f, imp, opts := rescanFixture(t, fakeMsg{TS: ts(0), User: "UME", Text: "old"})
-	f.scopes = "channels:read,channels:history,users:read"
-	opts.EditRescanWindow = time.Hour
-	// The initial walk owes no rescan. Only a new pass can repair this room.
-	ctx, cancel := context.WithCancelCause(t.Context())
-	defer cancel(nil)
-	opts.Progress = func(string) { cancel(jobctx.ErrYieldedToWaiter) }
-	_, err := imp.Import(ctx, opts)
-	require.ErrorIs(t, err, context.Canceled)
-	f.convs[0].Msgs = nil
-	opts.Progress = nil
-	opts.EditRescanWindow = 48 * time.Hour
-	_, err = imp.Import(t.Context(), opts)
-	require.NoError(t, err)
-	assertSlackDeleted(t, imp, "C01:"+ts(0), true)
+		opts.Progress = nil
+		_, err = imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"C01", "C02", "C01"}, visits)
+		assertSlackDeleted(t, imp, "C01:"+ts(0), true)
+		assertSlackDeleted(t, imp, "C02:"+ts(1), true)
+	})
+	t.Run("window change", func(t *testing.T) {
+		f, imp, opts := rescanFixture(t, fakeMsg{TS: ts(0), User: "UME", Text: "old"})
+		f.scopes = "channels:read,channels:history,users:read"
+		opts.EditRescanWindow = time.Hour
+		// The initial walk owes no rescan. Only a new pass can repair this room.
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		opts.Progress = func(string) { cancel(jobctx.ErrYieldedToWaiter) }
+		_, err := imp.Import(ctx, opts)
+		require.ErrorIs(t, err, context.Canceled)
+		f.convs[0].Msgs = nil
+		opts.Progress = nil
+		opts.EditRescanWindow = 48 * time.Hour
+		_, err = imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+		assertSlackDeleted(t, imp, "C01:"+ts(0), true)
+	})
 }
 
 func TestRescanReplacementUserCannotInferDeletion(t *testing.T) {

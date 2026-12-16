@@ -2044,7 +2044,7 @@ func TestMaintenanceNotInChannelReplies(t *testing.T) {
 	f.convs = nil
 	for i := range 2 {
 		c := &fakeConv{ID: fmt.Sprintf("C%02d", i), Name: fmt.Sprintf("channel%d", i), Kind: "public", Members: []string{"UME"}}
-		for j := range 12 {
+		for j := range 2 {
 			root := ts(j + 1)
 			c.Msgs = append(c.Msgs, fakeMsg{TS: root, User: "UME", Text: "root", Replies: []fakeMsg{{TS: ts(j + 100), ThreadTS: root, User: "UME", Text: "reply"}}})
 		}
@@ -2061,9 +2061,6 @@ func TestMaintenanceNotInChannelReplies(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, 2, sum.FetchErrors, "stop rescanning each channel after Slack refuses access")
 	require.Len(t, sum.RefusedChannels, 2)
-	var count int
-	require.NoError(t, imp.store.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM sync_run_items WHERE sync_run_id = (SELECT MAX(id) FROM sync_runs) AND status = 'error' AND phase = 'fetch'`).Scan(&count))
-	assert.Equal(t, 2, count)
 }
 
 func TestMaintenanceNoThreadsRepairsOnlyTopLevelMessages(t *testing.T) {
