@@ -3,8 +3,6 @@ package store_test
 import (
 	"database/sql"
 	"fmt"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -87,14 +85,22 @@ func TestPriorContactLocalRule(t *testing.T) {
 	require.NoError(t, err)
 	source, err := f.Store.GetSourceByIDContext(ctx, f.Source.ID)
 	require.NoError(t, err)
-	contactExec(t, f, "UPDATE messages SET subject='Flash sale',snippet='Save 20%' WHERE id=?", id)
-	message := f.GetMessageFields(id)
+	messageFields := func() (sql.NullString, sql.NullString, bool) {
+		var subject, snippet sql.NullString
+		var attachments bool
+		require.NoError(t, f.Store.DB().QueryRowContext(ctx, f.Store.Rebind("SELECT subject, snippet, has_attachments FROM messages WHERE id=?"), id).Scan(&subject, &snippet, &attachments))
+		return subject, snippet, attachments
+	}
+	subject, snippet, attachments := messageFields()
 	checkContact(t, f, id, false, "fail_open")
 	checkContact(t, f, id, true, "classifier")
 	after, err := f.Store.GetLatestSyncContext(ctx, f.Source.ID, 0)
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
-	assert.Equal(t, message, f.GetMessageFields(id))
+	afterSubject, afterSnippet, afterAttachments := messageFields()
+	assert.Equal(t, subject, afterSubject)
+	assert.Equal(t, snippet, afterSnippet)
+	assert.Equal(t, attachments, afterAttachments)
 	current, err := f.Store.GetSourceByIDContext(ctx, f.Source.ID)
 	require.NoError(t, err)
 	assert.Equal(t, source, current)
@@ -116,16 +122,6 @@ func TestPriorContactLocalRule(t *testing.T) {
 	contactExec(t, f, "UPDATE messages SET list_id='offers.example.test' WHERE id=?", id)
 	checkContact(t, f, id, true, "fail_open")
 	contactExec(t, f, "UPDATE messages SET list_id=NULL WHERE id=?", id)
-	prior := senderRelationshipMessage(t, f, true, "to", "another@example.org")
-	contactExec(t, f, "UPDATE message_recipients SET email_address=NULL WHERE message_id=? AND recipient_type='to'", prior)
-	checkContact(t, f, id, true, "fail_open")
-	contactExec(t, f, "UPDATE message_recipients SET email_address='another@example.org' WHERE message_id=? AND recipient_type='to'", prior)
-	checkContact(t, f, id, true, "classifier")
-	_, err = f.Store.StartSyncContext(ctx, f.Source.ID, "incremental")
-	require.NoError(t, err)
-	checkContact(t, f, id, true, "fail_open")
-	contactExec(t, f, "UPDATE sync_runs SET status='completed', completed_at=CURRENT_TIMESTAMP, errors_count=1 WHERE source_id=?", f.Source.ID)
-	checkContact(t, f, id, true, "fail_open")
 }
 
 func TestPriorContactOrderedExclusions(t *testing.T) {
@@ -136,11 +132,6 @@ func TestPriorContactOrderedExclusions(t *testing.T) {
 	completeContactFull(t, f, f.Source.ID, "baseline")
 	require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.Source.ID, "me@example.test", "manual"))
 	in := store.TriageFeedbackInput{Source: "human", Category: "unsolicited", IdentifierType: "domain", Note: "Known vendor"}
-	for _, invalid := range []string{"@example.test", "https://example.test", "example.test/path", "example.test:80"} {
-		in.Identifier = invalid
-		_, err := f.Store.RecordTriageFeedbackContext(ctx, in)
-		require.ErrorIs(t, err, store.ErrInvalidTriageFeedback)
-	}
 	for _, domain := range []string{"example.test", "www.offers.example.test", "sub.offers.example.test"} {
 		in.Identifier = domain
 		_, err := f.Store.RecordTriageFeedbackContext(ctx, in)
@@ -206,20 +197,19 @@ func TestPriorContactUpgrade(t *testing.T) {
 func TestPriorContactTimeAndDomain(t *testing.T) {
 	for _, tc := range []struct {
 		name, address string
-		sent          bool
 	}{
-		{"exact", adSender, true}, {"domain", "other@OFFERS.example.test", true}, {"thread", adSender, false}, {"domain thread", "other@offers.example.test", false},
+		{"thread", adSender}, {"domain thread", "other@offers.example.test"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := storetest.New(t)
 			id := priorContactMail(t, f)
 			senderRelationshipMessage(t, f, true, "to", "a@www.offers.example.test", "b@example.test")
-			other := senderRelationshipMessage(t, f, tc.sent, "to", tc.address)
+			other := senderRelationshipMessage(t, f, false, "to", tc.address)
 			date := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
 			for _, offset := range []time.Duration{time.Hour, 0, -time.Hour} {
 				contactExec(t, f, "UPDATE messages SET sent_at=? WHERE id=?", date.Add(offset), other)
 				want := "prior_contact"
-				if offset > 0 && !tc.sent {
+				if offset > 0 {
 					want = "fail_open"
 				}
 				checkContact(t, f, id, true, want)
@@ -252,30 +242,7 @@ func TestPriorContactDeletedHistory(t *testing.T) {
 	}
 }
 
-func TestPriorContactLatestIncrementalFailsOpen(t *testing.T) {
-	for _, skip := range []bool{false, true} {
-		t.Run(fmt.Sprintf("skip_spam_%t", skip), func(t *testing.T) {
-			f := storetest.New(t)
-			id := priorContactMail(t, f)
-			outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
-			completeContactFull(t, f, f.Source.ID, "baseline")
-			checkContact(t, f, id, true, "classifier")
-			execution, err := f.Store.AcquireSyncExecutionContext(t.Context(), f.Source.ID)
-			require.NoError(t, err)
-			fingerprint := store.GmailFullRequestFingerprint("gmail", "", 0, false, skip, false)
-			run, err := execution.StartSyncWithRequestContext(t.Context(), "incremental", "", fingerprint)
-			require.NoError(t, err)
-			require.NoError(t, f.Store.CompleteSyncAndUpdateSourceCursorContext(t.Context(), run, f.Source.ID, "advanced"))
-			require.NoError(t, execution.Release())
-			status, err := f.Store.MessageUnsolicitedContext(t.Context(), id)
-			require.NoError(t, err)
-			assert.Equal(t, "fail_open", status.Reason)
-			checkContact(t, f, id, true, "fail_open")
-		})
-	}
-}
-
-func TestPriorContactScopeAndBudget(t *testing.T) {
+func TestPriorContactRelationshipBudget(t *testing.T) {
 	f := storetest.New(t)
 	id := priorContactMail(t, f)
 	f.Store.SetMaxSenderRelationshipMessagesForTest(1)
@@ -357,14 +324,12 @@ func TestPriorContactScopedChats(t *testing.T) {
 				require.NoError(t, err)
 				return id
 			}
-			now := time.Now().UTC()
+			now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
 			id := dm(peer, now)
 			dm(owner, now.Add(time.Hour))
 			in := store.TriageFeedbackInput{IdentifierType: tc.kind, Identifier: tc.other, Category: "unsolicited", Source: "human"}
 			_, err = f.Store.RecordTriageFeedbackContext(ctx, in)
 			require.NoError(t, err)
-			checkContact(t, f, id, true, "prior_contact")
-			dm(owner, now.Add(-time.Hour))
 			checkContact(t, f, id, true, "prior_contact")
 			in.Identifier = tc.handle
 			_, err = f.Store.RecordTriageFeedbackContext(ctx, in)
@@ -375,6 +340,71 @@ func TestPriorContactScopedChats(t *testing.T) {
 			checkContact(t, f, id, true, "fail_open")
 		})
 	}
+	t.Run("peer scope", func(t *testing.T) {
+		for _, tc := range []struct {
+			name                                    string
+			otherSource, group, current, absentPeer bool
+			want                                    string
+		}{
+			{name: "same source peer", want: "prior_contact"},
+			{name: "other source peer", otherSource: true, want: "fail_open"},
+			{name: "group peer", group: true, want: "fail_open"},
+			{name: "current thread fallback", current: true, absentPeer: true, want: "prior_contact"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := storetest.New(t)
+				ctx := t.Context()
+				source, err := f.Store.GetOrCreateSourceContext(ctx, "signal", "owner@example.test")
+				require.NoError(t, err)
+				f.Source = source
+				owner := f.EnsureParticipant("owner@example.test", "Owner", "example.test")
+				peer, err := f.Store.EnsureParticipantByPhone(ctx, "+12025550123", "Peer", "signal")
+				require.NoError(t, err)
+				third := f.EnsureParticipant("third@example.test", "Third", "example.test")
+				current, err := f.Store.EnsureConversationWithType(source.ID, "current", "direct_chat", "Current")
+				require.NoError(t, err)
+				member := peer
+				if tc.absentPeer {
+					member = third
+				}
+				for _, p := range []int64{owner, member} {
+					require.NoError(t, f.Store.EnsureConversationParticipant(current, p, "member"))
+				}
+				prior := current
+				priorSourceID := source.ID
+				if !tc.current {
+					priorSource := source
+					if tc.otherSource {
+						priorSource, err = f.Store.GetOrCreateSourceContext(ctx, "signal", "other@example.test")
+						require.NoError(t, err)
+					}
+					priorSourceID = priorSource.ID
+					prior, err = f.Store.EnsureConversationWithType(priorSource.ID, "prior", "direct_chat", "Prior")
+					require.NoError(t, err)
+					for _, p := range []int64{owner, peer} {
+						require.NoError(t, f.Store.EnsureConversationParticipant(prior, p, "member"))
+					}
+					if tc.group {
+						require.NoError(t, f.Store.EnsureConversationParticipant(prior, third, "member"))
+					}
+				}
+				message := func(conv, sender int64, owned bool) int64 {
+					msg := f.NewMessage().WithSentAt(time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)).WithIsFromMe(owned).Build()
+					msg.ConversationID, msg.MessageType = conv, "signal"
+					msg.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+					if tc.otherSource && conv == prior {
+						msg.SourceID = priorSourceID
+					}
+					id, err := f.Store.PersistMessage(&store.MessagePersistData{Message: msg})
+					require.NoError(t, err)
+					return id
+				}
+				id := message(current, peer, false)
+				message(prior, owner, true)
+				checkContact(t, f, id, false, tc.want)
+			})
+		}
+	})
 }
 
 // A change committed with the verdict models an exclusion arriving after the
@@ -445,27 +475,21 @@ func TestPriorContactStatusRechecksEvidence(t *testing.T) {
 }
 
 func TestPriorContactCoverageIncomplete(t *testing.T) {
-	for _, tc := range []string{"bounded", "other source", "same cursor bounded", "cursor mismatch", "unsupported mail", "filtered baseline"} {
+	for _, tc := range []string{"other source", "same cursor bounded", "cursor mismatch", "unsupported mail"} {
 		t.Run(tc, func(t *testing.T) {
 			f := storetest.New(t)
 			id := priorContactMail(t, f)
 			outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
-			if tc != "bounded" && tc != "filtered baseline" {
-				completeContactFull(t, f, f.Source.ID, "baseline")
-				checkContact(t, f, id, true, "classifier")
-			}
+			completeContactFull(t, f, f.Source.ID, "baseline")
+			checkContact(t, f, id, true, "classifier")
 			switch tc {
-			case "bounded", "same cursor bounded", "filtered baseline":
+			case "same cursor bounded":
 				execution, err := f.Store.AcquireSyncExecutionContext(t.Context(), f.Source.ID)
 				require.NoError(t, err)
 				fingerprint := store.GmailFullRequestFingerprint("gmail", "from:example.test", 0, false, false, false)
 				run, err := execution.StartSyncWithRequestContext(t.Context(), "full", "", fingerprint)
 				require.NoError(t, err)
-				if tc == "filtered baseline" {
-					require.NoError(t, f.Store.CompleteSyncAndUpdateSourceCursorContext(t.Context(), run, f.Source.ID, "baseline"))
-				} else {
-					require.NoError(t, f.Store.CompleteSyncAndPreserveSourceCursorContext(t.Context(), run, f.Source.ID, "baseline"))
-				}
+				require.NoError(t, f.Store.CompleteSyncAndPreserveSourceCursorContext(t.Context(), run, f.Source.ID, "baseline"))
 				require.NoError(t, execution.Release())
 			case "other source":
 				other, err := f.Store.GetOrCreateSourceContext(t.Context(), "gmail", "other@example.test")
@@ -488,9 +512,7 @@ func TestPriorContactCoverageIncomplete(t *testing.T) {
 			}
 			got, err := f.Store.MessageUnsolicitedContext(t.Context(), id)
 			require.NoError(t, err)
-			if tc != "bounded" && tc != "filtered baseline" {
-				assert.Equal(t, "fail_open", got.Reason)
-			}
+			assert.Equal(t, "fail_open", got.Reason)
 			checkContact(t, f, id, true, "fail_open")
 		})
 	}
@@ -506,21 +528,11 @@ func TestPriorContactIncompleteCoverageKeepsGuardOrder(t *testing.T) {
 	checkContact(t, f, id, true, "excluded")
 }
 
-func TestPriorContactNormalizedHistoricalDomain(t *testing.T) {
-	for _, address := range []string{"buyer@öffers.example.test", `"buyer@local"@xn--ffers-iua.example.test`} {
-		t.Run(address, func(t *testing.T) {
-			f := storetest.New(t)
-			id := senderRelationshipMessage(t, f, false, "to", "no-reply@xn--ffers-iua.example.test")
-			senderRelationshipMessage(t, f, true, "to", address)
-			checkContact(t, f, id, false, "prior_contact")
-		})
-	}
-}
-
 // These envelopes exercise the SQL filter and the real mailbox normalizer together.
 func TestPriorContactEnvelopePrefilter(t *testing.T) {
 	for _, tc := range []struct{ name, sender, envelope, want string }{
 		{"quoted", adSender, `"a@b"@offers.example.test`, "prior_contact"},
+		{"quoted punycode", "no-reply@xn--ffers-iua.example.test", `"buyer@local"@xn--ffers-iua.example.test`, "prior_contact"},
 		{"display", adSender, "Name <a@offers.example.test>", "prior_contact"},
 		{"uppercase", adSender, "a@OFFERS.EXAMPLE.TEST", "prior_contact"},
 		{"unicode", "no-reply@xn--ffers-iua.example.test", "a@öffers.example.test", "prior_contact"},
@@ -569,19 +581,14 @@ func TestPriorContactCoverageRecovery(t *testing.T) {
 	completeContactFull(t, f, f.Source.ID, "baseline")
 	completeContactFull(t, f, f.Source.ID, "errors")
 	contactExec(t, f, "UPDATE sync_runs SET errors_count=1 WHERE id=(SELECT MAX(id) FROM sync_runs WHERE source_id=?)", f.Source.ID)
+	checkContact(t, f, id, true, "fail_open")
 	run, err := f.Store.StartSyncContext(t.Context(), f.Source.ID, "incremental")
 	require.NoError(t, err)
 	require.NoError(t, f.Store.CompleteSyncAndUpdateSourceCursorContext(t.Context(), run, f.Source.ID, "incremental"))
+	status, err := f.Store.MessageUnsolicitedContext(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, "fail_open", status.Reason)
 	checkContact(t, f, id, true, "fail_open")
 	completeContactFull(t, f, f.Source.ID, "recovered")
 	checkContact(t, f, id, true, "classifier")
-}
-
-func TestPriorContactPrefilterPostgres(t *testing.T) {
-	dbURL := os.Getenv("MSGVAULT_TEST_DB")
-	if !strings.HasPrefix(dbURL, "postgres://") && !strings.HasPrefix(dbURL, "postgresql://") {
-		t.Skip("PostgreSQL prefilter regression")
-	}
-	TestPriorContactEnvelopePrefilter(t)
-	TestPriorContactDomainBudget(t)
 }

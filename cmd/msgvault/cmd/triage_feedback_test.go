@@ -66,8 +66,6 @@ func TestPriorContactThroughDaemon(t *testing.T) {
 	assert.Equal(t, id, result.MessageID)
 	assert.Equal(t, "fail_open", result.Reason)
 	assert.Contains(t, run("status", key), "not_unsolicited (fail_open)")
-	assert.Contains(t, run("add", "--category", "unsolicited", "--identifier-type", "domain", "--identifier", "vendor.example.test", "--note", "Known vendor"), "Known vendor")
-	assert.Contains(t, run("list", "--category", "unsolicited"), "Known vendor")
 	ctx := withStoreResolverConfig(t, &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Remote: config.RemoteConfig{URL: url, AllowInsecure: true}})
 	session := mcpDraftTestSession(ctx, t)
 	names := mcpDraftToolNames(t, session)
@@ -116,6 +114,8 @@ func TestTriageFeedbackThroughDaemonAdapter(t *testing.T) {
 	assert.Contains(t, run("remove", strconv.FormatInt(restored.ID, 10)), "Removed exclusion")
 	assert.NotContains(t, run(args...), "active")
 	assert.Contains(t, run("add", "--identifier-type", "telegram", "--identifier", "test-user", "--category", "other", "--batch"), "batch")
+	assert.Contains(t, run("add", "--category", "unsolicited", "--identifier-type", "domain", "--identifier", "vendor.example.test", "--note", "Known vendor"), "Known vendor")
+	assert.Contains(t, run("list", "--category", "unsolicited"), "Known vendor")
 }
 
 func TestTriageFeedbackWriteErrors(t *testing.T) {
