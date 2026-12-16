@@ -102,6 +102,7 @@ func TestMessageResolveTargetScope(t *testing.T) {
 	f.adapter.beeperDraftPolicy = policy
 	other, err := f.store.GetOrCreateSource("beeper", "other-account")
 	require.NoError(t, err)
+	require.EqualError(t, run([]string{"message", "resolve-target", "--person-uid=" + f.person.VCardUID, "--network=signal"}, nil, nil), "draft_disabled")
 	f.adapter.beeperDraftPolicy = append(policy, config.GmailDraftSource{SourceID: other.ID, Enabled: true})
 	var output string
 	require.NoError(t, run(args, nil, func(event api.CLIRunEvent) error {
@@ -109,9 +110,9 @@ func TestMessageResolveTargetScope(t *testing.T) {
 		return nil
 	}))
 	assert.JSONEq(t, fmt.Sprintf(`{"status":"account_ambiguous","person_uid":%q,"network":"whatsapp","start_requested":"no","candidates":[],"accounts":["beeper-account","other-account"]}`, f.person.VCardUID), output)
-	assert.Equal(t, int32(2), calls.Load())
-	require.EqualError(t, run([]string{"message", "resolve-target", "--person-uid=" + f.person.VCardUID, "--account=other-account", "--network=signal"}, nil, nil), "network_mismatch")
 	assert.Equal(t, int32(3), calls.Load())
+	require.EqualError(t, run([]string{"message", "resolve-target", "--person-uid=" + f.person.VCardUID, "--account=other-account", "--network=signal"}, nil, nil), "network_mismatch")
+	assert.Equal(t, int32(4), calls.Load())
 }
 
 func TestMessageResolveTargetErrors(t *testing.T) {
@@ -196,4 +197,55 @@ func TestResolveTargetCommandArgs(t *testing.T) {
 		_, err := parseResolveTargetArgs(append([]string{"message", "resolve-target"}, flags...))
 		assert.EqualError(t, err, "invalid_args")
 	}
+}
+
+func TestMessageResolveTargetDisconnectedAccount(t *testing.T) {
+	f, args, _ := resolveTargetFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/accounts/other-account":
+			_, _ = io.WriteString(w, `{"accountID":"other-account","status":"disconnected","bridge":{"type":"signal"}}`)
+		case "/v1/accounts/beeper-account":
+			_, _ = io.WriteString(w, `{"accountID":"beeper-account","status":"connected","bridge":{"type":"whatsapp"}}`)
+		case "/v1/accounts/beeper-account/contacts":
+			_, _ = io.WriteString(w, `{"items":[]}`)
+		default:
+			assert.Fail(t, "unexpected request")
+		}
+	})
+	other, err := f.store.GetOrCreateSource("beeper", "other-account")
+	require.NoError(t, err)
+	f.adapter.beeperDraftPolicy = append(f.adapter.beeperDraftPolicy, config.GmailDraftSource{SourceID: other.ID, Enabled: true})
+	var output string
+	require.NoError(t, f.adapter.runCLIMessageResolveTarget(t.Context(), api.CLIRunRequest{Args: args}, func(event api.CLIRunEvent) error { output = event.Data; return nil }))
+	assert.Contains(t, output, `"status":"no_match"`)
+	assert.Contains(t, output, `"candidates":[]`)
+	args = append(args, "--account=other-account")
+	args[4] = "--network=signal"
+	err = f.adapter.runCLIMessageResolveTarget(t.Context(), api.CLIRunRequest{Args: args}, nil)
+	require.EqualError(t, err, "provider_unavailable")
+	var coded *api.CLIRunCodedError
+	require.ErrorAs(t, err, &coded)
+	assert.Contains(t, coded.Err.Error(), "account_not_connected")
+}
+
+func TestMessageResolveTargetRejectedStart(t *testing.T) {
+	f, args, _ := resolveTargetFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/accounts/beeper-account":
+			_, _ = io.WriteString(w, `{"accountID":"beeper-account","status":"connected","bridge":{"type":"whatsapp"}}`)
+		case "/v1/accounts/beeper-account/contacts":
+			_, _ = io.WriteString(w, `{"items":[{"id":"peer","phoneNumber":"+12025550123"}]}`)
+		case "/v1/chats/start":
+			http.Error(w, "private fixture response", http.StatusBadRequest)
+		default:
+			assert.Fail(t, "unexpected request")
+		}
+	})
+	var events []api.CLIRunEvent
+	err := f.adapter.runCLIMessageResolveTarget(t.Context(), api.CLIRunRequest{Args: args}, func(event api.CLIRunEvent) error { events = append(events, event); return nil })
+	require.EqualError(t, err, "provider_rejected")
+	require.Len(t, events, 1)
+	assert.Equal(t, cliStreamStderr, events[0].Type)
+	assert.Contains(t, events[0].Data, `"start_requested":"no"`)
+	assert.NotContains(t, events[0].Data, "private fixture response")
 }

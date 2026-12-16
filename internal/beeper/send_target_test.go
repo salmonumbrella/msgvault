@@ -32,8 +32,8 @@ func TestResolveSendTargetNoStart(t *testing.T) {
 		name, point, items, status, reason string
 	}{
 		{"empty", phone, `[]`, "no_match", ""},
-		{"local point", "2025550123", `[]`, "no_match", "identifier_ambiguous_region"},
-		{"local contact", phone, `[{"id":"a","phoneNumber":"2025550123"}]`, "no_match", "identifier_ambiguous_region"},
+		{"local point", "2025550123", `[]`, "no_match", "identifier_mismatch"},
+		{"local contact", phone, `[{"id":"a","phoneNumber":"2025550123"}]`, "no_match", "identifier_mismatch"},
 		{"invalid", phone, `[{"id":"a","phoneNumber":"+12025550123ext"}]`, "no_match", "identifier_mismatch"},
 		{"self flag", phone, `[{"id":"a","phoneNumber":"+12025550123","isSelf":true}]`, "no_match", "self"},
 		{"own ID", phone, `[{"id":"me","phoneNumber":"+12025550123"}]`, "no_match", "self"},
@@ -77,7 +77,7 @@ func TestResolveSendTargetVerifiesLiveChat(t *testing.T) {
 		{"other account", `"id":"room","accountID":"other","type":"single",` + roster, "provider_identity_mismatch"},
 		{"group", `"id":"room","accountID":"acct","type":"group",` + roster, "chat_not_direct"},
 		{"container", direct + `"merge":{},` + roster, "chat_merged"},
-		{"merged", direct + `"mergedIntoChatID":"elsewhere",` + roster, "chat_merged"},
+		{"merged member", direct + `"mergedIntoChatID":"elsewhere",` + roster, ""},
 		{"more", direct + `"participants":{"hasMore":true,"total":1,"items":[` + peer + `]}`, "roster_incomplete"},
 		{"incomplete", direct + `"participants":{"total":2,"items":[` + peer + `]}`, "roster_incomplete"},
 		{"extra", direct + `"participants":{"total":2,"items":[` + peer + `,{"id":"extra"}]}`, "participant_mismatch"},
@@ -166,7 +166,7 @@ func TestTargetSearchAcrossPoints(t *testing.T) {
 					starts.Add(1)
 					_, _ = io.WriteString(w, `{"id":"room"}`)
 				case "/v1/chats/room":
-					_, _ = io.WriteString(w, `{"id":"room","accountID":"acct","type":"single","participants":{"total":1,"items":[{"id":"peer","email":"peer@example.test"}]}}`)
+					_, _ = io.WriteString(w, `{"id":"room","accountID":"acct","type":"single","participants":{"total":1,"items":[{"id":"peer","phoneNumber":"+12025550123"}]}}`)
 				default:
 					assert.Fail(t, "unexpected provider request")
 				}
@@ -178,10 +178,44 @@ func TestTargetSearchAcrossPoints(t *testing.T) {
 			if secondID == "peer" {
 				assert.Equal(t, "resolved", out.Status)
 				assert.Equal(t, int32(1), starts.Load())
+				assert.Contains(t, out.Candidates, SendTargetCandidate{UserID: "peer", Reason: "matched", PointID: 2, Kind: store.ContactAddressPhone})
 			} else {
 				assert.Equal(t, "ambiguous", out.Status)
 				assert.Zero(t, starts.Load())
 			}
+		})
+	}
+}
+
+func TestTargetInternationalFormatting(t *testing.T) {
+	for _, raw := range []string{"0 0 44 20 7946 0000", "(00) 44 20 7946 0000"} {
+		value, reason := targetIdentifier(store.ContactAddressPhone, raw)
+		assert.Equal(t, "+442079460000", value)
+		assert.Empty(t, reason)
+	}
+	_, reason := targetIdentifier(store.ContactAddressPhone, "020 7946 0000")
+	assert.NotEmpty(t, reason)
+}
+
+func TestTargetStartRejections(t *testing.T) {
+	for _, tc := range []struct {
+		status  int
+		receipt string
+	}{{400, "no"}, {500, "unknown"}} {
+		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+			client := targetTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					_, _ = io.WriteString(w, `{"items":[{"id":"peer","email":"peer@example.test"}]}`)
+					return
+				}
+				w.WriteHeader(tc.status)
+			})
+			out, err := client.ResolveSendTarget(t.Context(), &Account{AccountID: "acct"}, []store.PersonContactPoint{targetPoint(1, store.ContactAddressEmail, "peer@example.test")})
+			require.Error(t, err)
+			assert.Equal(t, tc.receipt, out.StartRequested)
+			var failure *WriteError
+			require.ErrorAs(t, err, &failure)
+			assert.Equal(t, tc.status, failure.Status)
 		})
 	}
 }

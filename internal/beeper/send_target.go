@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"maps"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -28,6 +28,8 @@ type SendTarget struct {
 	Candidates     []SendTargetCandidate `json:"candidates"`
 }
 
+var ErrAccountNotConnected = errors.New("account_not_connected")
+
 // ProveAccountNetwork checks the account binding and returns its bridge network.
 // A failed lookup must not silently exclude an account from the ambiguity check.
 func (c *Client) ProveAccountNetwork(ctx context.Context, accountID string) (*Account, string, error) {
@@ -36,6 +38,9 @@ func (c *Client) ProveAccountNetwork(ctx context.Context, accountID string) (*Ac
 		return nil, "", errors.New("account lookup failed")
 	}
 	if failure := accountRouteProofFailure(account, accountID); failure != "" {
+		if failure == "account_not_connected" {
+			return account, routeNetwork(account), ErrAccountNotConnected
+		}
 		return nil, "", errors.New(failure)
 	}
 	return account, routeNetwork(account), nil
@@ -49,9 +54,6 @@ func targetIdentifier(kind store.ContactAddressKind, raw string) (string, string
 	var err error
 	switch kind {
 	case store.ContactAddressPhone:
-		if raw != "" && !strings.HasPrefix(raw, "+") && !strings.HasPrefix(raw, "00") {
-			return "", "identifier_ambiguous_region"
-		}
 		value, err = apiimport.NormalizePhone("phone", raw)
 	case store.ContactAddressEmail:
 		value, err = apiimport.NormalizeEmail("email", raw)
@@ -86,7 +88,7 @@ func matchTarget(user User, selfID string, kind store.ContactAddressKind, value 
 }
 
 // A user can recur in several searches. A self or messaging veto always
-// wins. Keep the first equally strong point in the store's preference order.
+// wins; retain every equally strong match for live verification.
 func candidateRank(reason string) int {
 	return slices.Index([]string{"identifier_mismatch", "identifier_ambiguous_region", "matched", "cannot_message", "self"}, reason)
 }
@@ -94,10 +96,10 @@ func candidateRank(reason string) int {
 // ResolveSendTarget opens at most one DM. Only a verified live roster can
 // produce a chat ID. Even on error the caller must surface the start receipt.
 func (c *Client) ResolveSendTarget(ctx context.Context, account *Account, points []store.PersonContactPoint) (SendTarget, error) {
-	out := SendTarget{Status: "no_match", StartRequested: "no"}
-	byID := make(map[string]SendTargetCandidate)
+	out := SendTarget{Status: "no_match", StartRequested: "no", Candidates: []SendTargetCandidate{}}
+	byID := make(map[string][]SendTargetCandidate)
 	values := make(map[int64]string)
-	searched := make(map[string]bool)
+	searched := make(map[string][]User)
 	for _, point := range points {
 		kind, id := point.AddressKind, point.Envelope.ID
 		value, reason := targetIdentifier(kind, point.OriginalValue)
@@ -105,41 +107,53 @@ func (c *Client) ResolveSendTarget(ctx context.Context, account *Account, points
 			out.Candidates = append(out.Candidates, SendTargetCandidate{PointID: id, Kind: kind, Reason: reason})
 			continue
 		}
-		if searched[value] {
-			continue
-		}
-		searched[value], values[id] = true, value
-		users, err := c.SearchContacts(ctx, account.AccountID, value)
-		if err != nil {
-			return out, err
+		values[id] = value
+		users, ok := searched[value]
+		if !ok {
+			var err error
+			users, err = c.SearchContacts(ctx, account.AccountID, value)
+			if err != nil {
+				return out, err
+			}
+			searched[value] = users
 		}
 		for _, user := range users {
 			if strings.TrimSpace(user.ID) == "" {
 				return out, errors.New("missing contact ID")
 			}
 			reason := matchTarget(user, account.User.ID, kind, value)
-			if candidateRank(reason) <= candidateRank(byID[user.ID].Reason) {
+			previous := byID[user.ID]
+			if len(previous) > 0 && candidateRank(reason) < candidateRank(previous[0].Reason) {
 				continue
 			}
 			candidate := SendTargetCandidate{UserID: user.ID, Reason: reason}
 			if reason == "matched" {
 				candidate.PointID, candidate.Kind = id, kind
 			}
-			byID[user.ID] = candidate
+			if len(previous) == 0 || candidateRank(reason) > candidateRank(previous[0].Reason) {
+				previous = nil
+			}
+			if !slices.Contains(previous, candidate) {
+				byID[user.ID] = append(previous, candidate)
+			}
 		}
 	}
-	out.Candidates = slices.AppendSeq(out.Candidates, maps.Values(byID))
+	for _, candidates := range byID {
+		out.Candidates = append(out.Candidates, candidates...)
+	}
 	slices.SortFunc(out.Candidates, func(a, b SendTargetCandidate) int {
 		return cmp.Or(cmp.Compare(a.Reason, b.Reason), cmp.Compare(a.UserID, b.UserID), cmp.Compare(a.PointID, b.PointID))
 	})
 	var match SendTargetCandidate
 	for _, candidate := range out.Candidates {
 		if candidate.Reason == "matched" {
-			if match.UserID != "" {
+			if match.UserID != "" && match.UserID != candidate.UserID {
 				out.Status = "ambiguous"
 				return out, nil
 			}
-			match = candidate
+			if match.UserID == "" {
+				match = candidate
+			}
 		}
 	}
 	if match.UserID == "" {
@@ -148,6 +162,13 @@ func (c *Client) ResolveSendTarget(ctx context.Context, account *Account, points
 	out.Status, out.StartRequested = "chat_unverified", "unknown"
 	chatID, err := c.StartChat(ctx, account.AccountID, match.UserID)
 	if err != nil {
+		if failure, ok := errors.AsType[*WriteError](err); ok {
+			if failure.Status >= http.StatusMultipleChoices && failure.Status < http.StatusInternalServerError {
+				out.StartRequested = "no"
+			}
+		} else {
+			out.StartRequested = "no"
+		}
 		return out, err
 	}
 	out.StartRequested = "yes"
@@ -155,21 +176,21 @@ func (c *Client) ResolveSendTarget(ctx context.Context, account *Account, points
 	if err != nil {
 		return out, errors.New("chat lookup failed")
 	}
-	out.Reason = verifyTargetChat(chat, chatID, account, match, values[match.PointID])
+	out.Reason = verifyTargetChat(chat, chatID, account, match.UserID, out.Candidates, values)
 	if out.Reason == "" {
 		out.Status, out.ChatID = "resolved", chatID
 	}
 	return out, nil
 }
 
-func verifyTargetChat(chat *Chat, chatID string, account *Account, match SendTargetCandidate, value string) string {
+func verifyTargetChat(chat *Chat, chatID string, account *Account, userID string, candidates []SendTargetCandidate, values map[int64]string) string {
 	roster := chat.Participants
 	switch {
 	case chat.ID != chatID || chat.AccountID != account.AccountID:
 		return "provider_identity_mismatch"
 	case !chat.IsDirect():
 		return "chat_not_direct"
-	case chat.Merge != nil || chat.MergedIntoChatID != "":
+	case chat.Merge != nil:
 		return "chat_merged"
 	case roster.HasMore || roster.Total != len(roster.Items):
 		return "roster_incomplete"
@@ -177,16 +198,32 @@ func verifyTargetChat(chat *Chat, chatID string, account *Account, match SendTar
 	found := false
 	for _, member := range roster.Items {
 		if member.IsSelf {
-			if member.ID == match.UserID {
+			if member.ID == userID {
 				return "self"
 			}
 			continue
 		}
-		if found || member.ID != match.UserID {
+		if found || member.ID != userID {
 			return "participant_mismatch"
 		}
-		if reason := matchTarget(member.User, account.User.ID, match.Kind, value); reason != "matched" {
-			return reason
+		verified := false
+		for i := range candidates {
+			candidate := &candidates[i]
+			if candidate.UserID != userID || candidate.Reason != "matched" {
+				continue
+			}
+			reason := matchTarget(member.User, account.User.ID, candidate.Kind, values[candidate.PointID])
+			if reason == "self" || reason == "cannot_message" {
+				return reason
+			}
+			if reason == "matched" {
+				verified = true
+			} else {
+				candidate.Reason = reason
+			}
+		}
+		if !verified {
+			return "identifier_mismatch"
 		}
 		found = true
 	}

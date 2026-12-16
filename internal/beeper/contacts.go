@@ -46,8 +46,14 @@ func (c *Client) StartChat(ctx context.Context, accountID, userID string) (strin
 	var result struct {
 		ID string `json:"id"`
 	}
-	if err != nil || json.Unmarshal(data, &result) != nil || strings.TrimSpace(result.ID) == "" {
+	if err != nil {
+		if failure, ok := errors.AsType[*WriteError](err); ok {
+			return "", &WriteError{Status: failure.Status, Err: errors.New("chat start failed")}
+		}
 		return "", errors.New("chat start failed")
+	}
+	if json.Unmarshal(data, &result) != nil || strings.TrimSpace(result.ID) == "" {
+		return "", &WriteError{Err: errors.New("chat start failed")}
 	}
 	return result.ID, nil
 }

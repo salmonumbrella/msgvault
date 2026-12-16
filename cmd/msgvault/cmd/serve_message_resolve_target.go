@@ -36,28 +36,29 @@ func parseResolveTargetArgs(args []string) (resolveTargetIntent, error) {
 	return intent, nil
 }
 
-func (a *storeAPIAdapter) targetSources(ctx context.Context, account string) ([]*store.Source, error) {
+func (a *storeAPIAdapter) targetSources(ctx context.Context, account string) ([]*store.Source, bool, error) {
 	var sources []*store.Source
 	if account != "" {
 		source, err := sourceops.ResolveExactOneContext(ctx, a.store, sourceops.Selector{Account: account, SourceType: "beeper"})
 		if err != nil {
-			return nil, draftReplyError("invalid_source", errors.New("cannot select Beeper account"))
+			return nil, false, draftReplyError("invalid_source", errors.New("cannot select Beeper account"))
 		}
 		sources = []*store.Source{source}
 	} else {
 		var err error
 		sources, err = a.store.ListSourcesContext(ctx, "beeper")
 		if err != nil {
-			return nil, draftReplyError("provider_unavailable", err)
+			return nil, false, draftReplyError("provider_unavailable", err)
 		}
 	}
+	total := len(sources)
 	sources = slices.DeleteFunc(sources, func(s *store.Source) bool {
 		return authorizeDraftPolicy("beeper", a.beeperDraftPolicy, s.ID, s.SourceType) != nil
 	})
 	if len(sources) == 0 {
-		return nil, draftReplyError("draft_disabled", errors.New("no enabled Beeper draft grant"))
+		return nil, false, draftReplyError("draft_disabled", errors.New("no enabled Beeper draft grant"))
 	}
-	return sources, nil
+	return sources, len(sources) < total, nil
 }
 
 func (a *storeAPIAdapter) runCLIMessageResolveTarget(ctx context.Context, req api.CLIRunRequest, emit func(api.CLIRunEvent) error) error {
@@ -68,7 +69,7 @@ func (a *storeAPIAdapter) runCLIMessageResolveTarget(ctx context.Context, req ap
 	if err != nil {
 		return err
 	}
-	sources, err := a.targetSources(ctx, intent.account)
+	sources, omitted, err := a.targetSources(ctx, intent.account)
 	if err != nil {
 		return err
 	}
@@ -85,11 +86,16 @@ func (a *storeAPIAdapter) runCLIMessageResolveTarget(ctx context.Context, req ap
 	if err != nil {
 		return err
 	}
-	out := resolveTargetOutput{PersonUID: uid, Network: intent.network}
+	out := resolveTargetOutput{PersonUID: uid, Network: intent.network, SendTarget: beeper.SendTarget{Candidates: []beeper.SendTargetCandidate{}}}
 	out.StartRequested = "no"
 	var selected *beeper.Account
+	disconnected := false
 	for _, source := range sources {
 		account, network, err := client.ProveAccountNetwork(ctx, source.Identifier)
+		if errors.Is(err, beeper.ErrAccountNotConnected) {
+			disconnected = disconnected || network == intent.network
+			continue
+		}
 		if err != nil {
 			return draftReplyError("provider_unavailable", err)
 		}
@@ -100,6 +106,12 @@ func (a *storeAPIAdapter) runCLIMessageResolveTarget(ctx context.Context, req ap
 	}
 	switch len(out.Accounts) {
 	case 0:
+		if disconnected {
+			return draftReplyError("provider_unavailable", beeper.ErrAccountNotConnected)
+		}
+		if omitted {
+			return draftReplyError("draft_disabled", errors.New("some Beeper accounts lack a draft grant"))
+		}
 		return draftReplyError("network_mismatch", errors.New("no enabled account on the requested network"))
 	case 1:
 		out.Accounts = nil
@@ -110,7 +122,10 @@ func (a *storeAPIAdapter) runCLIMessageResolveTarget(ctx context.Context, req ap
 	}
 	if err != nil {
 		if out.StartRequested == "no" {
-			return draftReplyError("provider_unavailable", err)
+			if _, ok := errors.AsType[*beeper.WriteError](err); ok {
+				_ = emitResolveTarget(emit, cliStreamStderr, intent.json, out)
+			}
+			return draftReplyError(beeperSendFailureCode(err, false), err)
 		}
 		_ = emitResolveTarget(emit, cliStreamStderr, intent.json, out)
 		if out.StartRequested == "unknown" {

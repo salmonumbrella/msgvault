@@ -635,22 +635,24 @@ msgvault searches contacts.
 
 The command sends the person's current curated email addresses and international
 phone numbers to that account's contact search. Phone numbers on both sides
-must start with `+` or `00`. Names alone never qualify. Each candidate includes
-a reason. Matches identify the curated point by ID and kind without printing
+must include an international `+` or `00` prefix. Names alone never qualify.
+Each candidate includes a reason. Matches identify the curated point by ID and kind without printing
 the address or number.
 
 - `no_match` and `ambiguous` mean zero or several eligible users matched.
   Neither opens a chat.
 - With one match, msgvault asks Beeper to start or reuse a chat. Only
   `resolved` returns `source_id` and `chat_id` together. The live chat must
-  be an unmerged direct chat on that account with a complete roster and the
-  same user and contact point. Otherwise the result is `chat_unverified`.
+  be a direct chat on that account, not a merged container, with a complete
+  roster and the same user and contact point. Otherwise the result is `chat_unverified`.
 
 Check `start_requested` even on failure. A value of `yes` or `unknown` means
-Beeper may have created a chat. A value of `no` means no start was attempted.
+Beeper may have created a chat. A value of `no` means no start was attempted
+or Beeper rejected it.
 A failed start or live chat lookup reports the receipt on stderr.
 [message send](#message-send) still requires an archived chat and all its
-usual delivery checks.
+usual delivery checks. A newly created room needs a sync and the normal
+archive-verified person binding before it can pass those checks.
 
 ## message send
 
