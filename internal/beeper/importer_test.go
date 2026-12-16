@@ -2031,6 +2031,48 @@ func TestImportTailScanIgnoresUnarchivedNonContentEvents(t *testing.T) {
 }
 
 // serial: changes tailScanInterval.
+func TestImportDailyReconcileRetainsFailedWriteAcrossHourlyRun(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	f := newFakeBeeper(t)
+	ch := budgetTestChat("!retry:beeper.local", 2, now.Add(-48*time.Hour))
+	ch.Msgs[1].Timestamp = now.Add(-time.Hour)
+	ch.LastActivity = ch.Msgs[1].Timestamp
+	f.addChat(ch)
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal"}
+	_, err := imp.Import(t.Context(), opts)
+	require.NoError(err)
+
+	ch.Msgs[0].Reactions = []map[string]any{
+		{"id": "@me:beeper.local", "reactionKey": "👍", "participantID": "@me:beeper.local", "emoji": true},
+	}
+	oldInterval := tailScanInterval
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	tailScanInterval = 0
+	release := failWrites(t, st, "reactions", "INSERT")
+	failed, err := imp.Import(t.Context(), opts)
+	require.NoError(err)
+	require.Positive(failed.Errors)
+	release()
+
+	// An ordinary reconciliation must retain the marker for the next daily pass.
+	tailScanInterval = oldInterval
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(err)
+	tailScanInterval = 0
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(err)
+	var reactions int
+	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`
+		SELECT COUNT(*) FROM reactions r JOIN messages m ON m.id = r.message_id
+		WHERE m.source_message_id = ?`), ch.Msgs[0].ID).Scan(&reactions))
+	assert.Equal(1, reactions)
+}
+
+// serial: changes tailScanInterval.
 func TestImportDailyReconcileQuietChat(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

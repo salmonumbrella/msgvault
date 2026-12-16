@@ -582,7 +582,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		var convCount int64
 		var chatComplete bool
 		convCount, chatComplete, err = imp.syncChat(
-			ctx, syncID, src.ID, ch, opts, state, chatCutoff, tailScan, visit.tailOnly, sum,
+			ctx, syncID, src.ID, ch, opts, state, chatCutoff, start.Add(-dailyReconcileWindow), tailScan, visit.tailOnly, sum,
 		)
 		if err != nil {
 			return sum, err
@@ -921,7 +921,7 @@ func chatActivityCutoff(opts ImportOptions, state *SyncState, reconcileCutoff ti
 // syncChat ensures the conversation and its participants, then backfills or
 // incrementally extends the chat's messages. Returns the processed message
 // count, whether the chat work completed, and any fatal error.
-func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *Chat, opts ImportOptions, state *SyncState, reconcileCutoff time.Time, tailScan, tailOnly bool, sum *ImportSummary) (_ int64, chatComplete bool, err error) {
+func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *Chat, opts ImportOptions, state *SyncState, reconcileCutoff, retentionCutoff time.Time, tailScan, tailOnly bool, sum *ImportSummary) (_ int64, chatComplete bool, err error) {
 	cs := state.EnsureChat(ch.ID)
 	cs.Merged = isMergeContainer(ch)
 	if cs.RosterWork == nil {
@@ -1034,6 +1034,8 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 	}
 	// Even quiet chats can have in-place changes without new activity.
 	if recheckHead && err == nil && !sum.Stopped && !cc.limitReached() {
+		// Hourly walks must retain failures eligible for the next daily walk.
+		cs.pruneUnfinished(retentionCutoff)
 		err = imp.reconcileChat(ctx, cc, reconcileCutoff, sum)
 	}
 	if err != nil {
@@ -1992,7 +1994,6 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			insertFloor = floor
 		}
 	}
-	cc.cs.pruneUnfinished(cutoff)
 	cursor, direction := "", ""
 	for range maxReconcilePages {
 		if err := ctx.Err(); err != nil {

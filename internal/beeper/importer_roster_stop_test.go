@@ -580,7 +580,7 @@ func TestFinalMemberStopKeepsMessageTurn(t *testing.T) {
 		WHEN NEW.identifier_value = '`+imp.res.identifierForUser("@signal_ann:beeper.local")+`' BEGIN SELECT yield_final_member(); END`)
 	require.NoError(err)
 	opts := ImportOptions{AccountID: "signal", NoMedia: true, Scheduled: true, ShouldStop: func() bool { return stop }}
-	_, _, err = imp.syncChat(t.Context(), 0, sum.SourceID, detail, opts, state, time.Now(), false, false, &ImportSummary{})
+	_, _, err = imp.syncChat(t.Context(), 0, sum.SourceID, detail, opts, state, time.Now(), time.Now(), false, false, &ImportSummary{})
 	require.NoError(err)
 	require.True(stop, "the last member's capture must request the stop")
 	assert.False(state.Chats[chat.ID].RosterWork.MemberFirst, "a stop after the last member keeps the message turn")
@@ -595,7 +595,7 @@ func TestFinalMemberStopKeepsMessageTurn(t *testing.T) {
 	require.NoError(err)
 	require.NoError(st.SetConversationMemberCountContext(t.Context(), convID, 2))
 	require.False(stop, "the count update cannot trigger the proof stop")
-	_, _, err = imp.syncChat(t.Context(), 0, sum.SourceID, detail, opts, state, time.Now(), false, false, &ImportSummary{})
+	_, _, err = imp.syncChat(t.Context(), 0, sum.SourceID, detail, opts, state, time.Now(), time.Now(), false, false, &ImportSummary{})
 	require.NoError(err)
 	require.True(stop, "the message turn's proof refresh must request the stop")
 	assert.False(state.Chats[chat.ID].RosterWork.MemberFirst, "a message turn spent on proof is not used up")
@@ -604,7 +604,7 @@ func TestFinalMemberStopKeepsMessageTurn(t *testing.T) {
 	_, err = st.DB().ExecContext(t.Context(), `DROP TRIGGER yield_proof`)
 	require.NoError(err)
 	stop = false
-	_, _, err = imp.syncChat(t.Context(), 0, sum.SourceID, detail, opts, state, time.Now(), false, false, &ImportSummary{})
+	_, _, err = imp.syncChat(t.Context(), 0, sum.SourceID, detail, opts, state, time.Now(), time.Now(), false, false, &ImportSummary{})
 	require.NoError(err)
 	assert.Equal(3, countBeeperMessages(t, imp))
 }
