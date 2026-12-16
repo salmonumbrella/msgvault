@@ -1,7 +1,11 @@
 package beeper
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 type storedBeeperMessage struct {
@@ -430,10 +435,17 @@ func TestMergedChatTailScanIgnoresOtherAccountHistory(t *testing.T) {
 	imp, st, closeServer := newTestImporter(t, f)
 	defer closeServer()
 
+	member := &fakeChat{ID: "!wa-tail:example.test", Type: "single", AccountID: "whatsapp", SearchAccountID: "detail-only",
+		MergedIntoChatID: chatID, Participants: []map[string]any{{"id": "@first:example.test"}}}
+	f.addChat(member)
 	wa1, err := imp.Import(t.Context(), ImportOptions{AccountID: "whatsapp", NoMedia: true})
 	requirements.NoError(err)
 	sig1, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
 	requirements.NoError(err)
+	requirements.Len(rosterMembers(t, st, wa1.SourceID, member.ID), 1)
+	f.mu.Lock()
+	member.Participants = append(member.Participants, map[string]any{"id": "@joined:example.test"})
+	f.mu.Unlock()
 
 	// Beeper backfills an older Signal message behind both accounts' Oldest
 	// cursor. Backdate LastTailScan so the next sync runs a tail scan.
@@ -446,6 +458,7 @@ func TestMergedChatTailScanIgnoresOtherAccountHistory(t *testing.T) {
 		state, lerr := imp.loadResumeState(t.Context(), srcID, false)
 		requirements.NoError(lerr)
 		state.LastTailScan = oldScan
+		state.ListWatermark = formatWatermark(time.Now()) // Force a tail-only visit.
 		blob, merr := state.Marshal()
 		requirements.NoError(merr)
 		var runID int64
@@ -458,6 +471,7 @@ func TestMergedChatTailScanIgnoresOtherAccountHistory(t *testing.T) {
 
 	wa2, err := imp.Import(t.Context(), ImportOptions{AccountID: "whatsapp", NoMedia: true})
 	requirements.NoError(err)
+	assertions.Len(rosterMembers(t, st, wa1.SourceID, member.ID), 2, "quiet tail scans refresh member evidence")
 	assertions.EqualValues(0, wa2.ChatsReopened, "older signal history must not reopen whatsapp")
 	assertions.EqualValues(0, wa2.MessagesAdded)
 
@@ -510,6 +524,8 @@ func TestMergedChatReanchorMatchesAccountMessagesOnly(t *testing.T) {
 	imp, st, closeServer := newTestImporter(t, f)
 	defer closeServer()
 
+	const member = "!wa-reanchor:example.test"
+	f.addChat(&fakeChat{ID: member, AccountID: "whatsapp", SearchAccountID: "detail-only", Type: "single", MergedIntoChatID: chatID})
 	waSum, err := imp.Import(t.Context(), ImportOptions{AccountID: "whatsapp", NoMedia: true})
 	requirements.NoError(err)
 	requirements.EqualValues(2, waSum.MessagesAdded)
@@ -542,6 +558,10 @@ func TestMergedChatReanchorMatchesAccountMessagesOnly(t *testing.T) {
 	assertions.Equal(1, report.MatchedChats)
 	assertions.Equal(0, report.UnresolvedChats)
 	assertions.EqualValues(2, report.MessagesRekeyed)
+	state, err := imp.loadResumeState(t.Context(), waSum.SourceID, false)
+	requirements.NoError(err)
+	requirements.NotNil(state.Chats[member])
+	assertions.Equal(chatID, state.Chats[member].MemberOf)
 
 	// Verify a follow-up sync adds only a newly arriving whatsapp message.
 	f.appendMsg(chatID, fakeMsg{
@@ -682,4 +702,226 @@ func TestMergedChatQuietRunDoesNotArmOtherAccountAnchor(t *testing.T) {
 	requirements.NoError(err)
 	assertions.False(sum3.ReanchorRequired)
 	assertions.EqualValues(0, sum3.MessagesAdded)
+}
+
+func TestMergedMemberRoutes(t *testing.T) {
+	t.Parallel()
+	const parent = "!container:example.test"
+	const peer = "@member:example.test"
+	f := newFakeBeeper(t)
+	container := &fakeChat{
+		ID: parent, AccountID: "beeper", Type: "single", MemberAccountIDs: []string{"work", "mobile"},
+		Merge: &ChatMerge{}, LastActivity: time.Now().UTC(),
+		Participants: []map[string]any{{"id": "@container-peer:example.test"}},
+		Msgs: []fakeMsg{{ID: "42", AccountID: "work", SortKey: 42, Timestamp: time.Now().UTC(),
+			SenderID: "@container-peer:example.test", Text: "merged message"}},
+	}
+	f.addChat(container)
+	for _, account := range []string{"work", "work", "mobile"} {
+		id := fmt.Sprintf("!member-%d:example.test", len(container.Merge.ChatIDs))
+		container.Merge.ChatIDs = append(container.Merge.ChatIDs, id)
+		f.addChat(&fakeChat{
+			ID: id, AccountID: account, SearchAccountID: "detail-only", Type: "single", MergedIntoChatID: parent,
+			Participants: []map[string]any{{"id": "@self:example.test", "isSelf": true}, {"id": peer, "fullName": "Member Example"}},
+		})
+	}
+	provider := f.handler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if account, ok := strings.CutPrefix(r.URL.Path, "/v1/accounts/"); ok {
+			network := map[string]string{"work": "signal", "mobile": "whatsapp"}[account]
+			writeJSON(t, w, map[string]any{"accountID": account, "status": "connected", "bridge": map[string]string{"type": network}})
+			return
+		}
+		provider(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	st := testutil.NewSQLiteTestStore(t)
+	imp := NewImporter(st, NewClient(srv.URL, testToken, 10000))
+	syncAccount := func(account string, full bool) int64 {
+		t.Helper()
+		sum, err := imp.Import(t.Context(), ImportOptions{AccountID: account, NoMedia: true, Full: full})
+		require.NoError(t, err)
+		return sum.SourceID
+	}
+	work := syncAccount("work", false)
+	person, _, err := st.CreatePersonFromParticipant(participantForBeeperUser(t, st, peer))
+	require.NoError(t, err)
+	mobile := syncAccount("mobile", false)
+	ids := container.Merge.ChatIDs
+	for source, want := range map[int64][]string{work: {parent, ids[0], ids[1]}, mobile: {parent, ids[2]}} {
+		got, err := st.ListSourceConversationIDsContext(t.Context(), source)
+		require.NoError(t, err)
+		require.ElementsMatch(t, want, got)
+	}
+	query := store.PersonMessagingRouteQuery{PersonUID: person.VCardUID, SourceID: work, Network: "signal", Limit: 1}
+	var observed time.Time
+	for i := range 2 {
+		page, err := st.GetPersonMessagingRoutesContext(t.Context(), query)
+		require.NoError(t, err)
+		require.Len(t, page.Routes.Items, 1)
+		route := page.Routes.Items[0]
+		require.NotNil(t, route.ObservedAt)
+		if i == 0 {
+			observed = *route.ObservedAt
+		}
+		assert.Equal(t, ids[i], route.ProviderChatID)
+		assert.Equal(t, "work", route.AccountID)
+		assert.Equal(t, parent, route.MergedIntoChatID)
+		assert.Equal(t, "direct_chat", route.ConversationType)
+		assert.Equal(t, "archive_verified", route.Status, route.Reasons)
+		assert.Equal(t, i == 0, page.Routes.HasMore)
+		query.AfterConversationID = page.Routes.NextAfterID
+	}
+
+	// Exercise actual admission against the imported rooms, without a provider.
+	attempts := 0
+	admit := func(source int64, room string) error {
+		return st.WithChatDeliveryAdmissionContext(t.Context(), source, room, func(context.Context) error {
+			attempts++
+			return nil
+		})
+	}
+	assert.Error(t, admit(work, ids[0]), "the default draft-only policy still applies")
+	policy, err := st.GetDeliveryPolicyContext(t.Context(), store.DeliveryPolicyQuery{PersonUID: person.VCardUID})
+	require.NoError(t, err)
+	_, err = st.SetDeliveryPolicyContext(t.Context(), store.DeliveryPolicyWrite{
+		PersonUID: person.VCardUID, ExpectedRevision: policy.Revision, Policy: store.DeliverySendAllowed,
+		ScopeAcknowledgement: store.DeliveryPersonAllRoutes, Actor: "owner", Reason: "test",
+	})
+	require.NoError(t, err)
+	assert.NoError(t, admit(work, ids[0]))
+	assert.NoError(t, admit(work, ids[1]))
+	assert.Error(t, admit(work, ids[2]))
+	assert.Error(t, admit(work, parent))
+	assert.Equal(t, 2, attempts)
+
+	// Repeating discovery, including a full scan, must not promote detail-only
+	// rooms into message or anchor candidates.
+	syncAccount("work", true)
+	for _, req := range f.requests() {
+		for _, id := range ids {
+			assert.NotContains(t, req, id+"/messages")
+		}
+	}
+	require.Len(t, queryStoredBeeperMessages(t, st), 1)
+	query.Limit, query.AfterConversationID = 10, 0
+	routes := func() []store.MessagingRoute {
+		t.Helper()
+		page, err := st.GetPersonMessagingRoutesContext(t.Context(), query)
+		require.NoError(t, err)
+		require.Len(t, page.Routes.Items, 2)
+		return page.Routes.Items
+	}
+	assert.True(t, routes()[0].ObservedAt.After(observed))
+
+	f.setChatGetFailure(ids[0], true)
+	f.mu.Lock()
+	container.Merge.ChatIDs = []string{ids[0], ids[2]}
+	f.mu.Unlock()
+	syncAccount("work", false)
+	got := routes()
+	assert.Equal(t, "unresolved", got[0].Status)
+	assert.Contains(t, got[0].Reasons, "membership_fetch_failed")
+	assert.Equal(t, "unresolved", got[1].Status)
+	assert.False(t, got[1].MembershipComplete)
+	assert.Error(t, admit(work, ids[0]))
+	assert.Error(t, admit(work, ids[1]))
+	assert.Equal(t, 2, attempts)
+
+	// Changing the reverse link cannot revalidate stale membership.
+	f.setChatGetFailure(ids[0], false)
+	f.mu.Lock()
+	f.chats[1].MergedIntoChatID = "!other:example.test"
+	f.mu.Unlock()
+	syncAccount("work", false)
+	assert.Equal(t, "unresolved", routes()[0].Status)
+
+	// Once listed independently, a room can own its history again.
+	f.mu.Lock()
+	standalone := f.chats[1]
+	standalone.SearchAccountID, standalone.MergedIntoChatID = "", ""
+	standalone.LastActivity = time.Now().UTC()
+	standalone.Msgs = []fakeMsg{{ID: "43", SortKey: 43, Timestamp: standalone.LastActivity, SenderID: peer, Text: "standalone"}}
+	f.mu.Unlock()
+	syncAccount("work", false)
+	state, err := imp.loadResumeState(t.Context(), work, false)
+	require.NoError(t, err)
+	assert.Empty(t, state.Chats[ids[0]].MemberOf)
+	assert.Len(t, queryStoredBeeperMessages(t, st), 2)
+	assert.Equal(t, "archive_verified", routes()[0].Status)
+}
+
+func TestMergedMemberRosterProgress(t *testing.T) {
+	t.Parallel()
+	f := newFakeBeeper(t)
+	now := time.Now().UTC()
+	parent := &fakeChat{
+		ID: "!merged:example.test", AccountID: "beeper", MemberAccountIDs: []string{"signal"},
+		Type: "single", Merge: &ChatMerge{}, LastActivity: now,
+		Msgs: []fakeMsg{{ID: "1", AccountID: "signal", SortKey: 1, SenderID: "@peer:example.test", Timestamp: now, Text: "container"}},
+	}
+	f.addChat(parent)
+	// Only the last member qualifies. The first visit must not exhaust all
+	// later visits on failed reads or rooms outside the account.
+	for i := 0; i <= maxRosterRepairsPerRun; i++ {
+		room := &fakeChat{
+			ID: fmt.Sprintf("!room-%d:example.test", i), Type: "single", AccountID: "signal",
+			MergedIntoChatID: parent.ID, SearchAccountID: "detail-only",
+			Participants: []map[string]any{{"id": "@peer:example.test"}},
+		}
+		switch i {
+		case 0:
+			room.Type = "group"
+		case 1:
+			room.Merge = &ChatMerge{}
+		case 2:
+			room.MergedIntoChatID = "!elsewhere:example.test"
+		case 3:
+			f.setChatGetFailure(room.ID, true)
+		default:
+			if i < maxRosterRepairsPerRun {
+				room.AccountID = "foreign"
+			}
+		}
+		f.addChat(room)
+		parent.Merge.ChatIDs = append(parent.Merge.ChatIDs, room.ID)
+	}
+	last := parent.Merge.ChatIDs[maxRosterRepairsPerRun]
+	imp, st, closeServer := newTestImporter(t, f)
+	t.Cleanup(closeServer)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true, Scheduled: true}
+	sum, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, sum.MessagesAdded)
+	ids, err := st.ListSourceConversationIDsContext(t.Context(), sum.SourceID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{parent.ID}, ids)
+
+	opts.ShouldStop = func() bool {
+		return slices.ContainsFunc(f.requests(), func(req string) bool { return strings.HasPrefix(req, "/v1/chats/"+last+"?") })
+	}
+	sum, err = imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	require.True(t, sum.Stopped)
+	state, err := imp.loadResumeState(t.Context(), sum.SourceID, false)
+	require.NoError(t, err)
+	require.NotNil(t, state.Chats[last])
+	assert.Equal(t, parent.ID, state.Chats[last].MemberOf)
+	require.NotNil(t, state.Chats[last].RosterWork)
+	assert.False(t, state.Chats[last].RosterWork.Verified)
+
+	f.appendMsg(parent.ID, fakeMsg{ID: "2", AccountID: "signal", SortKey: 2, SenderID: "@peer:example.test", Timestamp: now.Add(time.Minute), Text: "next"})
+	opts.ShouldStop = nil
+	sum, err = imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, sum.MessagesAdded, "interrupted member work must yield to container messages")
+	for range 2 {
+		_, err = imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+	}
+	state, err = imp.loadResumeState(t.Context(), sum.SourceID, false)
+	require.NoError(t, err)
+	assert.True(t, state.Chats[last].RosterWork.Verified)
+	assert.Len(t, state.Chats, 2)
+	assert.Len(t, queryStoredBeeperMessages(t, st), 2)
 }

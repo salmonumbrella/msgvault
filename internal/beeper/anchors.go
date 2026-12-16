@@ -217,7 +217,10 @@ func (imp *Importer) rearmAnchors(ctx context.Context, accountID string, chats [
 			candidates = append(candidates, chats[i].ID)
 		}
 	}
-	for chatID := range state.Chats {
+	for chatID, room := range state.Chats {
+		if room != nil && room.MemberOf != "" {
+			continue
+		}
 		if len(candidates) >= maxProbes {
 			break
 		}

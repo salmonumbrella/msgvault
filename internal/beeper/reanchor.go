@@ -338,6 +338,16 @@ func (imp *Importer) planChatReanchor(
 
 	// Verify chat existence by exact stable chat ID (never by chat title).
 	liveChat, existsLive := liveChats[chatID]
+	if !existsLive && prevCS != nil && prevCS.MemberOf != "" && conv.ArchivedMessageCount == 0 {
+		if hasResolution {
+			return report, fmt.Errorf("chat %q has history only in its merge container %q", chatID, prevCS.MemberOf)
+		}
+		report.Status = ReanchorChatNoHistory
+		report.Action = "preserve-history"
+		report.Reason = "member room history belongs to the merge container"
+		report.chatState = &ChatState{MemberOf: prevCS.MemberOf, Done: true, Gone: prevCS.Gone}
+		return report, nil
+	}
 	if !existsLive {
 		detail, err := imp.client.GetChat(ctx, chatID)
 		switch {

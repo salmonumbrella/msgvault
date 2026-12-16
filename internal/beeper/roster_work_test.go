@@ -55,6 +55,8 @@ func TestRosterVerificationRejectsChangedSnapshot(t *testing.T) {
 		{"member", func(c *fakeChat) { c.Participants[1]["id"] = "@changed:example.test" }},
 		{"role", func(c *fakeChat) { c.Participants[1]["isAdmin"] = true }},
 		{"identity", func(c *fakeChat) { c.Participants[1]["providerID"] = "changed-native-id" }},
+		{"merge parent", func(c *fakeChat) { c.MergedIntoChatID = "!new:example.test" }},
+		{"became container", func(c *fakeChat) { c.Merge = &ChatMerge{} }},
 		{"failed read", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -38,6 +38,11 @@ type ChatState struct {
 	// so quiet-run anchor probes (which do not re-list the chat) still filter
 	// messages by accountID.
 	Merged bool `json:"merged,omitzero"`
+	// MemberOf identifies a roster-only room. Its messages and anchors
+	// belong to the container, even when a full scan omits this room.
+	MemberOf string `json:"member_of,omitempty"`
+	// NextMember rotates the container's detail probes across bounded visits.
+	NextMember int `json:"next_member,omitzero"`
 	// RosterRetryAfter backs off optional metadata repair after a failed read.
 	// It never certifies message-history coverage or changes message cursors.
 	RosterRetryAfter string `json:"roster_retry_after,omitempty"`
@@ -182,6 +187,8 @@ func (s *SyncState) Merge(other *SyncState) {
 		cs.Done = ocs.Done
 		cs.Gone = ocs.Gone
 		cs.Merged = ocs.Merged
+		cs.MemberOf = ocs.MemberOf
+		cs.NextMember = ocs.NextMember
 		cs.RosterRetryAfter = ocs.RosterRetryAfter
 		cs.RosterWork = ocs.RosterWork
 		cs.Unfinished = ocs.Unfinished
