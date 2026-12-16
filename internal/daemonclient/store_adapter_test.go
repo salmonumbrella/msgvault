@@ -1533,8 +1533,8 @@ func TestGetCLIMessage_Success(t *testing.T) {
 			"labels": ["INBOX"],
 			"attachments": [],
 			"body_text": "Hello over HTTP",
-   "body_note": "Body note",
-   "edit_history": [{"part":2,"versions":["first"]}]
+			"body_note": "Body note",
+			"edit_history": [{"part":2,"versions":["first"]}]
 		}`))
 	}))
 	defer srv.Close()

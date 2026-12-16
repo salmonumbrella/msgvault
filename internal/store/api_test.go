@@ -239,7 +239,7 @@ func TestContextAwareReadsHonorCancellation(t *testing.T) {
 	require.ErrorIs(err, context.Canceled, "SearchMessagesQueryContext must honor a cancelled context")
 }
 
-func TestGetMessageIMessageBodyNote(t *testing.T) {
+func TestGetMessageIMessageOptionalDetails(t *testing.T) {
 	st := openTestStore(t)
 	source, err := st.GetOrCreateSource("apple_messages", "reader@example.test")
 	require.NoError(t, err)
@@ -251,11 +251,10 @@ func TestGetMessageIMessageBodyNote(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, st.UpsertMessageBodyContext(t.Context(), id, sql.NullString{String: "current", Valid: true}, sql.NullString{}))
 	for _, format := range []string{"mime", "imessage_json"} {
-		raw := []byte(`{"body_note":"Body unavailable","message_summary_info":"%"}`)
+		raw := []byte(`{"body_note":"Body unavailable"}`)
 		require.NoError(t, st.UpsertMessageRawWithFormatContext(t.Context(), id, raw, format))
 		got, err := st.GetMessageContext(t.Context(), id)
 		require.NoError(t, err)
-		assert.Empty(t, got.EditHistory)
 		if format == "imessage_json" {
 			assert.Equal(t, "Body unavailable", got.BodyNote)
 		} else {

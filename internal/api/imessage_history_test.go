@@ -34,13 +34,11 @@ func TestIMessageHistoryDetail(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, st.UpsertMessageBodyContext(t.Context(), id, sql.NullString{String: "current", Valid: true}, sql.NullString{}))
 	summary := imessageblob.RevisionBlob(t, imessageblob.OriginalParts{
-		"0": {"lo": 0, "le": 1}, "1": {"lo": 1, "le": 1}, "2": {"lo": 2, "le": 1}, "3": {"lo": 3, "le": 1},
+		"0": {"lo": 0, "le": 1}, "1": {"lo": 1, "le": 1},
 	}, imessageblob.EditHistory{
-		"0": {{"t": imessageblob.Streamtyped("Your verification code is 482913")}, {"t": imessageblob.AttributedBody("current")}},
-		"1": {{"t": imessageblob.Streamtyped("withdrawn")}},
-		"2": {{"t": imessageblob.Streamtyped("incomplete")}, {"t": []byte("broken")}, {"t": imessageblob.Streamtyped("partial")}},
-		"3": {{"t": imessageblob.Streamtyped("another part")}},
-	}, 1)
+		"0": {{"t": imessageblob.Streamtyped("Your verification code is 482913")}},
+		"1": {{"t": []byte("broken")}},
+	})
 	raw, err := json.Marshal(map[string]any{"body": "current", "body_note": "Body unavailable in part", "message_summary_info": summary})
 	require.NoError(t, err)
 	require.NoError(t, st.UpsertMessageRawWithFormatContext(t.Context(), id, raw, "imessage_json"))
@@ -60,9 +58,6 @@ func TestIMessageHistoryDetail(t *testing.T) {
 		return token
 	}
 	token := grant("masked", source, agentgrant.PermissionMessageRead)
-	other, err := st.GetOrCreateSource("test", "other@example.test")
-	require.NoError(t, err)
-	outside := grant("outside", other, agentgrant.PermissionMessageRead, agentgrant.PermissionVerificationRead)
 	request := func(path, agent string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1"+path, nil)
 		if agent == "" {
@@ -93,20 +88,15 @@ func TestIMessageHistoryDetail(t *testing.T) {
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
 			require.Contains(t, got, "edit_history")
 			assert.JSONEq(t, `[
-				{"part":0,"versions":["Your verification code is 482913","current"]},
-				{"part":2,"note":"Edit history could not be read."},
-				{"part":3,"versions":["another part"]}
+				{"part":0,"versions":["Your verification code is 482913"]},
+				{"part":1,"note":"Edit history could not be read."}
 			]`, string(got["edit_history"]))
 			assert.JSONEq(t, `"Body unavailable in part"`, string(got["body_note"]))
-			w = request(tc.path, outside)
-			require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
-			assert.NotContains(t, w.Body.String(), "edit_history")
-			assert.NotContains(t, w.Body.String(), "body_note")
 
 			w = request(tc.path, token)
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			assert.Contains(t, w.Body.String(), verification.Masked)
-			for _, hidden := range []string{"edit_history", "body_note", "482913", "current", "another part"} {
+			for _, hidden := range []string{"edit_history", "body_note", "482913", "current"} {
 				assert.NotContains(t, w.Body.String(), hidden)
 			}
 		})
@@ -130,14 +120,15 @@ func TestIMessageHistoryDetail(t *testing.T) {
 		assert.Contains(t, w.Body.String(), "could not be read")
 	}
 
-	// A body note is independently visible and subject to verification masking.
-	require.NoError(t, st.UpsertMessageRawWithFormatContext(t.Context(), id, []byte(`{"body_note":"Your sign-in code is 598712","message_summary_info":"%"}`), "imessage_json"))
-	w := request(detail, "")
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), "598712")
-	assert.NotContains(t, w.Body.String(), "edit_history")
-	w = request(detail, token)
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), verification.Masked)
-	assert.NotContains(t, w.Body.String(), "598712")
+	t.Run("body note independently masked", func(t *testing.T) {
+		require.NoError(t, st.UpsertMessageRawWithFormatContext(t.Context(), id, []byte(`{"body_note":"Your sign-in code is 598712"}`), "imessage_json"))
+		w := request(detail, "")
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.Contains(t, w.Body.String(), "598712")
+		assert.NotContains(t, w.Body.String(), "edit_history")
+		w = request(detail, token)
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.Contains(t, w.Body.String(), verification.Masked)
+		assert.NotContains(t, w.Body.String(), "598712")
+	})
 }

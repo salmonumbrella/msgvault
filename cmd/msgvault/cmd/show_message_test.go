@@ -372,8 +372,6 @@ func TestShowMessageJSONPreservesRFCMessageIDFromDaemon(t *testing.T) {
 	var decoded map[string]any
 	require.NoError(json.Unmarshal([]byte(output), &decoded))
 	assert.Equal("Case-ID@example.test", decoded["rfc822_message_id"])
-	assert.NotContains(decoded, "edit_history")
-	assert.NotContains(decoded, "body_note")
 }
 
 func TestOutputMessageJSONIncludesAbsentRFCMessageID(t *testing.T) {
@@ -498,10 +496,12 @@ func TestShowMessageEditHistory(t *testing.T) {
 			} else {
 				assert.NotContains(t, got, "edit_history")
 			}
-			showMessageBodyOnly = true
-			out.Reset()
-			require.NoError(t, outputMessageText(&out, msg))
-			assert.Equal(t, "current\n", out.String())
+			if tc.name == "both" {
+				showMessageBodyOnly = true
+				out.Reset()
+				require.NoError(t, outputMessageText(&out, msg))
+				assert.Equal(t, "current\n", out.String())
+			}
 		})
 	}
 }

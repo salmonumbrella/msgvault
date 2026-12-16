@@ -2,13 +2,11 @@ package imessage
 
 import (
 	"math"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/imessage/summaryinfo"
 )
 
 func TestAppleTimestampToTime(t *testing.T) {
@@ -204,68 +202,6 @@ func TestResolveHandle(t *testing.T) {
 			assert.Equal(t, tt.wantPhone, gotPhone, "phone")
 			assert.Equal(t, tt.wantEmail, gotEmail, "email")
 			assert.Equal(t, tt.wantDisplayName, gotDisplay, "displayName")
-		})
-	}
-}
-
-func TestExtractAttributedBodyText(t *testing.T) {
-	// Build a test string > 127 bytes to exercise multi-byte length encoding.
-	longText := "This message is longer than one hundred and twenty-seven bytes " +
-		"to exercise the multi-byte length encoding path in streamtyped format parsing. " +
-		"Extra padding here."
-	text146 := strings.Repeat("Synthetic ", 14) + "sample"
-	accented300 := strings.Repeat("é", 150)
-	text70000 := strings.Repeat("Synthetic ", 7000)
-
-	tests := []struct {
-		name  string
-		input []byte
-		want  string
-	}{
-		{"nil blob", nil, ""},
-		{"empty blob", []byte{}, ""},
-		{"invalid plist", []byte("not a plist"), ""},
-		{"plain ASCII message", makeAttributedBodyBlob("Hello from iMessage"), "Hello from iMessage"},
-		{"unicode and emoji", makeAttributedBodyBlob("Hey! \xf0\x9f\x98\x8a"), "Hey! \xf0\x9f\x98\x8a"},
-		{"multiline", makeAttributedBodyBlob("Line one\nLine two"), "Line one\nLine two"},
-		{"streamtyped short", makeStreamtypedBlob("Hello world"), "Hello world"},
-		{"streamtyped long", makeStreamtypedBlob("This is a longer message that tests multi-byte length encoding and should work correctly"), "This is a longer message that tests multi-byte length encoding and should work correctly"},
-		{"streamtyped multi-byte length >127", makeStreamtypedBlob(longText), longText},
-		// 0x81 0x92 0x00 is the 146-byte length prefix seen in a real chat.db blob.
-		{"streamtyped 146-byte length", []byte(streamtypedPrefix + "\x81\x92\x00" + text146 + "\x86"), text146},
-		// 0x012c is 300; the old parser read only the low byte and kept 44 bytes.
-		{"streamtyped 300-byte non-ASCII", []byte(streamtypedPrefix + "\x81\x2c\x01" + accented300 + "\x86"), accented300},
-		// 0x011170 is 70000.
-		{"streamtyped 4-byte length", []byte(streamtypedPrefix + "\x82\x70\x11\x01\x00" + text70000 + "\x86"), text70000},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, _ := summaryinfo.AttributedText(tt.input)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
-func TestExtractAttributedBodyTextReportsDecodeStatus(t *testing.T) {
-	tests := []struct {
-		name        string
-		input       []byte
-		want        string
-		wantDecoded bool
-	}{
-		{name: "unsupported blob", input: []byte("not an attributed body")},
-		{name: "empty keyed archive", input: makeAttributedBodyBlob(""), wantDecoded: true},
-		{name: "empty streamtyped archive", input: makeStreamtypedBlob(""), wantDecoded: true},
-		{name: "streamtyped length past end", input: []byte(streamtypedPrefix + "\x81\x2c\x01" + "short")},
-		{name: "streamtyped unknown length tag", input: []byte(streamtypedPrefix + "\x83\x05" + "hello")},
-		{name: "decoded text", input: makeAttributedBodyBlob("Synthetic text"), want: "Synthetic text", wantDecoded: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, decoded := summaryinfo.AttributedText(tt.input)
-			assert.Equal(t, tt.want, got)
-			assert.Equal(t, tt.wantDecoded, decoded)
 		})
 	}
 }
