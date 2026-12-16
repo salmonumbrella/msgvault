@@ -349,8 +349,9 @@ a `body_note` warning that the text may predate the change. To find it in
 the archive, look up the message ID in
 [`message_raw`](../architecture/storage.md#core-tables) and decompress
 `raw_data` with zlib. The note appears alongside `body` in the
-`imessage_json` payload. The next import that can read the current text
-removes the note, even if the wording is unchanged.
+`imessage_json` payload. The note remains if revision evidence disappears and
+the current wording cannot be verified. An import that verifies the current
+text or confirms a full retraction removes it.
 
 An iMessage source stays bound to one `chat.db` database because archived
 messages are keyed by `chat.db` row ID. Before writing, `import-imessage` checks

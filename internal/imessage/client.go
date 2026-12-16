@@ -567,11 +567,7 @@ func (c *Client) importMessage(
 				return fmt.Errorf("read archived body: %w", err)
 			}
 			if body != "" {
-				var prior struct {
-					BodyNote string `json:"body_note"`
-				}
-				_ = json.Unmarshal(existing.Raw, &prior)
-				if edited || prior.BodyNote == unavailableRevisionBodyNote {
+				if edited {
 					bodyNote = unavailableRevisionBodyNote
 				}
 			}
@@ -597,6 +593,19 @@ func (c *Client) importMessage(
 		}
 		c.logger.Log(ctx, level, warning,
 			"rowid", msg.ROWID, "archived_text_kept", archived)
+	}
+	if !edited && body != "" && !rev.fullyRetracted() {
+		// Missing revision evidence cannot by itself verify a previously warned body.
+		var prior struct {
+			BodyNote string `json:"body_note"`
+		}
+		if existing, ok := stored[sourceMessageID]; ok && len(existing.Raw) > 0 &&
+			json.Unmarshal(existing.Raw, &prior) == nil && prior.BodyNote != "" {
+			current, readable := extractAttributedBodyTextWithStatus(msg.AttributedBody)
+			if !decoded || !readable || current != body {
+				bodyNote = unavailableRevisionBodyNote
+			}
+		}
 	}
 	message := &store.Message{
 		SourceID:        sourceID,
