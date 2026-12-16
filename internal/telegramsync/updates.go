@@ -166,7 +166,7 @@ func applyEdits(ctx context.Context, st *store.Store, sourceID int64, selected m
 				Snippet: sql.NullString{String: snippet, Valid: snippet != ""}, SizeEstimate: int64(len(text)),
 				PreserveAttachmentStats: true,
 			},
-			Edited: true, PreserveLabels: true, RawMIME: raw, RawFormat: rawPayloadFormat,
+			Edited: msg.EditDate != 0 && !msg.EditHide, PreserveLabels: true, RawMIME: raw, RawFormat: rawPayloadFormat,
 			BodyText: sql.NullString{String: text, Valid: text != ""}, FTS: &store.FTSDoc{Body: text},
 		})
 	}

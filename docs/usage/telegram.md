@@ -102,9 +102,11 @@ the text of archived messages when Telegram reports an edit.
 - **First sync with edit support.** msgvault starts tracking edits partway
   through the run. It cannot recover earlier edits to archived messages. If
   setup fails, tracking starts on the next successful attempt.
-- **Excluded chats.** Private chats and basic groups share one update history.
-  Syncing while a chat is excluded can skip its edits permanently. Channels
-  and supergroups have separate histories. When you select one again,
+- **Unselected chats.** Private chats and basic groups share one update history.
+  The `chats` allowlist, `exclude_chats`, and Web UI settings select which chats
+  sync. Edits made while a chat is unselected are not recovered when it is
+  selected again. Channels and supergroups have separate histories. When you
+  select one again,
   msgvault can catch up on edits that Telegram still keeps.
 - **Missing edits.** If Telegram no longer keeps some updates, the command
   warns you and continues syncing. Scheduled syncs log the warning.

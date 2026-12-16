@@ -160,7 +160,29 @@ func Sync(ctx context.Context, api *tg.Client, st *store.Store, sourceID int64, 
 		}
 		summary.Failures = append(summary.Failures, fmt.Sprintf("edits: %v", err))
 	}
+	noAccess := make(map[string]bool)
+	for _, dialog := range selected {
+		channel, ok := dialog.input.(*tg.InputPeerChannel)
+		if !ok {
+			continue
+		}
+		err := state.syncChannelEdits(ctx, api, scoped, sourceID, dialog, channel, summary, saveCursor)
+		switch {
+		case paused(summary, err):
+			return summary, nil
+		case err != nil && (ctx.Err() != nil || IsSessionRevoked(err)):
+			return summary, err
+		case isNoAccess(err):
+			noAccess[dialog.Key] = true
+			summary.NoAccess = append(summary.NoAccess, dialog.Key)
+		case err != nil:
+			summary.Failures = append(summary.Failures, fmt.Sprintf("%s edits: %v", dialog.Key, err))
+		}
+	}
 	for i, dialog := range selected {
+		if noAccess[dialog.Key] {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return summary, err
 		}
@@ -329,15 +351,6 @@ func selfUser(ctx context.Context, api *tg.Client) (*tg.User, error) {
 }
 
 func syncChat(ctx context.Context, api *tg.Client, st *store.Store, sourceID int64, writer *telegram.Writer, dialog Dialog, ownerKey, ownerName string, state *syncState, opts SyncOptions, summary *SyncSummary, saveCursor func() error) error {
-	if channel, ok := dialog.input.(*tg.InputPeerChannel); ok {
-		err := state.syncChannelEdits(ctx, api, st, sourceID, dialog, channel, summary, saveCursor)
-		if err != nil {
-			if _, flood := errors.AsType[*FloodWaitError](err); flood || ctx.Err() != nil || IsSessionRevoked(err) || isNoAccess(err) {
-				return err
-			}
-			summary.Failures = append(summary.Failures, fmt.Sprintf("%s edits: %v", dialog.Key, err))
-		}
-	}
 	if high := state.Peers[dialog.Key]; high > 0 && dialog.top > 0 && dialog.top <= high {
 		return nil
 	}
