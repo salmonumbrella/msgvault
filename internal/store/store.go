@@ -1379,7 +1379,6 @@ func (s *Store) buildLargeIndexesConcurrently(ctx context.Context) {
 		{"idx_beeper_media_occurrences_source", "ON beeper_media_occurrences(source_type, source_identifier, source_message_id, destination_key)"},
 		{"idx_message_recipients_email_from", "ON message_recipients(LOWER(email_address), message_id) WHERE recipient_type = 'from'"},
 		{"idx_message_recipients_normalized_email", messageRecipientsNormalizedEmailIndexDefinition},
-		{"idx_message_recipients_host", s.recipientHostIndex()},
 		{"idx_source_merge_archive_only_original", "ON source_merge_archive_only_messages(original_source_message_id)"},
 		{"idx_calendar_events_series_id", "ON calendar_events(series_provider_id, message_id)"},
 		{"idx_calendar_events_ical_uid", "ON calendar_events(ical_uid)"},
@@ -2690,9 +2689,6 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 			}
 			if err := s.ensureRecipientIndex(ctx, "idx_message_recipients_normalized_email", messageRecipientsNormalizedEmailIndexDefinition); err != nil {
 				return fmt.Errorf("create normalized recipient-envelope index: %w", err)
-			}
-			if err := s.ensureRecipientIndex(ctx, "idx_message_recipients_host", s.recipientHostIndex()); err != nil {
-				return fmt.Errorf("create recipient host index: %w", err)
 			}
 			return nil
 		}); err != nil {

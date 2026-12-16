@@ -179,7 +179,6 @@ func TestPriorContactUpgrade(t *testing.T) {
 	_, err := f.Store.RecordTriageFeedbackContext(ctx, in)
 	require.NoError(t, err)
 	contactExec(t, f, "DROP TABLE message_unsolicited")
-	contactExec(t, f, "DROP INDEX idx_message_recipients_host")
 	contactExec(t, f, "ALTER TABLE triage_feedback DROP COLUMN note")
 	contactExec(t, f, "UPDATE archive_metadata SET value='73' WHERE key='schema_version'")
 	require.NoError(t, f.Store.InitSchemaUnlessCurrentContext(ctx))
@@ -230,6 +229,35 @@ func TestPriorContactScopeAndBudget(t *testing.T) {
 		send := senderRelationshipMessage(t, f, true, "to", adSender)
 		contactExec(t, f, "UPDATE messages SET sent_at=NULL WHERE id=?", send)
 	}
+	checkContact(t, f, id, true, "fail_open")
+}
+
+func TestPriorContactDomainBudget(t *testing.T) {
+	f := storetest.New(t)
+	id := priorContactMail(t, f)
+	outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
+	run, err := f.Store.StartSyncContext(t.Context(), f.Source.ID, "full")
+	require.NoError(t, err)
+	require.NoError(t, f.Store.CompleteSyncContext(t.Context(), run, "complete"))
+	f.Store.SetMaxSenderRelationshipMessagesForTest(2)
+	first := senderRelationshipMessage(t, f, true, "to", "one@other.example.test")
+	checkContact(t, f, id, true, "classifier")
+	senderRelationshipMessage(t, f, true, "to", "two@other.example.test")
+	checkContact(t, f, id, true, "fail_open")
+	contactExec(t, f, "UPDATE message_recipients SET email_address=? WHERE message_id=? AND recipient_type='to'", "one@offers.example.test", first)
+	checkContact(t, f, id, true, "prior_contact")
+}
+
+func TestPriorContactMissingThreadEnvelope(t *testing.T) {
+	f := storetest.New(t)
+	id := priorContactMail(t, f)
+	outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
+	run, err := f.Store.StartSyncContext(t.Context(), f.Source.ID, "full")
+	require.NoError(t, err)
+	require.NoError(t, f.Store.CompleteSyncContext(t.Context(), run, "complete"))
+	other := senderRelationshipMessage(t, f, false, "to", "someone@else.example.test")
+	checkContact(t, f, id, true, "classifier")
+	contactExec(t, f, "UPDATE message_recipients SET email_address=NULL WHERE message_id=? AND recipient_type='to'", other)
 	checkContact(t, f, id, true, "fail_open")
 }
 
@@ -343,10 +371,10 @@ func TestPriorContactCoverageIncomplete(t *testing.T) {
 }
 
 func TestPriorContactNormalizedHistoricalDomain(t *testing.T) {
-	for _, address := range []string{"buyer@öffers.example.test", `"buyer@local"@xn--ffers-4qa.example.test`} {
+	for _, address := range []string{"buyer@öffers.example.test", `"buyer@local"@xn--ffers-iua.example.test`} {
 		t.Run(address, func(t *testing.T) {
 			f := storetest.New(t)
-			id := senderRelationshipMessage(t, f, false, "to", "no-reply@xn--ffers-4qa.example.test")
+			id := senderRelationshipMessage(t, f, false, "to", "no-reply@xn--ffers-iua.example.test")
 			senderRelationshipMessage(t, f, true, "to", address)
 			checkContact(t, f, id, false, "prior_contact")
 		})

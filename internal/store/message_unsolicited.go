@@ -24,19 +24,6 @@ type MessageUnsolicited struct {
 	EvaluatedAt           *time.Time `json:"evaluated_at,omitempty"`
 }
 
-// Use the same expression in the index and the history lookup. A merged
-// participant's current address cannot replace the immutable envelope.
-func (s *Store) recipientHostSQL() string {
-	if s.IsPostgreSQL() {
-		return `LOWER(RTRIM(SPLIT_PART(TRIM(email_address), '@', -1), '.'))`
-	}
-	return `LOWER(RTRIM(SUBSTR(TRIM(email_address), INSTR(TRIM(email_address), '@')+1), '.'))`
-}
-
-func (s *Store) recipientHostIndex() string {
-	return "ON message_recipients(" + s.recipientHostSQL() + ", message_id)"
-}
-
 type contactMessage struct {
 	id, source, conversation int64
 	sent                     nullableTimestamp
@@ -133,32 +120,56 @@ func (s *Store) priorThreadOrDomain(ctx context.Context, tx *loggedTx, target co
 		return prior, err
 	}
 
-	// Bound candidate envelopes before inspecting message and ownership data.
-	// Never interpret exhaustion, or a missing historical address, as new contact.
-	var count int
-	var incomplete bool
-	err := tx.QueryRowContext(ctx, `WITH candidates AS MATERIALIZED (
-		SELECT message_id, recipient_type FROM message_recipients
-		WHERE `+s.recipientHostSQL()+`=? AND message_id<>? LIMIT ?
-	), history AS (
-		SELECT 1 FROM candidates mr JOIN messages m ON m.id=mr.message_id
+	// Normalize immutable envelopes in Go, using the same rules as the sender.
+	// Examine at most the budget plus one eligible row; absence is uncertain
+	// when the budget is exhausted or an envelope cannot be interpreted.
+	limit := maxSenderRelationshipMessages
+	if s.maxSenderRelationshipMessagesOverride > 0 {
+		limit = s.maxSenderRelationshipMessagesOverride
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT mr.email_address FROM messages m
 		JOIN sources src ON src.id=m.source_id JOIN conversations c ON c.id=m.conversation_id
+		JOIN message_recipients mr ON mr.message_id=m.id
 		WHERE c.conversation_type='email_thread' AND (
 			(mr.recipient_type='from' AND m.conversation_id=? AND (m.sent_at IS NULL OR m.sent_at<=?)) OR
+			(m.conversation_id=? AND mr.recipient_type IN ('from','to','cc','bcc')
+			 AND (mr.email_address IS NULL OR TRIM(mr.email_address)='')) OR
 			(mr.recipient_type IN ('to','cc','bcc') AND (`+s.senderNativeOwnershipSQL()+`)))
-		AND `+eligible+`
-	)
-	SELECT (SELECT COUNT(*) FROM candidates), EXISTS(SELECT 1 FROM history),
-		EXISTS(SELECT 1 FROM messages m JOIN sources src ON src.id=m.source_id
-			JOIN message_recipients mr ON mr.message_id=m.id
-			WHERE m.conversation_id=? AND (mr.email_address IS NULL OR TRIM(mr.email_address)='')
-			AND mr.recipient_type IN ('from','to','cc','bcc') AND `+eligible+`)`,
-		target.host, target.id, maxSenderRelationshipMessages+1, target.conversation, target.sent.Time.UTC(), target.id,
-		target.conversation, target.id).Scan(&count, &prior, &incomplete)
-	if err == nil && !prior && (count > maxSenderRelationshipMessages || incomplete) {
+		AND `+eligible+` LIMIT ?`, target.conversation, target.sent.Time.UTC(), target.conversation, target.id, limit+1)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	incomplete := false
+	count := 0
+	for rows.Next() {
+		count++
+		if count > limit {
+			return false, ErrSenderRelationshipLimit
+		}
+		var address sql.NullString
+		if err := rows.Scan(&address); err != nil {
+			return false, err
+		}
+		mailbox, valid := parseMailboxAddress(address.String)
+		if !address.Valid || !valid {
+			incomplete = true
+			continue
+		}
+		host, err := personfacts.NormalizeHostname(mailbox)
+		if err != nil {
+			incomplete = true
+		} else if host == target.host {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if incomplete {
 		return false, ErrSenderRelationshipLimit
 	}
-	return prior, err
+	return false, nil
 }
 
 // Only complete, plain-text discount ads qualify. Match the whole subject
