@@ -1117,7 +1117,7 @@ func NewDefaultConfig() *Config {
 	cfg.resolveCredentialPaths()
 	cfg.Server.ApplyDefaults()
 	cfg.Discord.ApplyDefaults()
-	cfg.Slack.ApplyDefaults()
+	applySlackDefaults(&cfg.Slack)
 	cfg.Web.ApplyDefaults()
 	cfg.Integrations.Tasks.ApplyDefaults()
 	cfg.Integrations.Kata.ApplyDefaults()
@@ -1417,7 +1417,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	}
 	cfg.Server.ApplyDefaults()
 	cfg.Discord.ApplyDefaults()
-	cfg.Slack.ApplyDefaults()
+	applySlackDefaults(&cfg.Slack)
 	seen := make(map[string]int, len(cfg.RelayedSenders))
 	for i, rule := range cfg.RelayedSenders {
 		if !mime.ValidateRelayedSenderRule(rule) {
@@ -2058,8 +2058,8 @@ type IMessageConfig struct {
 	MaxMediaMB           int    `toml:"max_media_mb"`
 }
 
-// ApplyDefaults fills in the lookback for unlimited Slack syncs.
-func (s *SlackConfig) ApplyDefaults() {
+// applySlackDefaults fills in the lookback for unlimited Slack syncs.
+func applySlackDefaults(s *SlackConfig) {
 	if s.EditRescanWindow <= 0 {
 		s.EditRescanWindow = DefaultSlackEditRescanWindow
 	}
