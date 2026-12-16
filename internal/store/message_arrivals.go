@@ -99,7 +99,7 @@ func (s *Store) SenderParticipantIDs(ctx context.Context, value string) ([]int64
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ids []int64
 	for rows.Next() {
 		var id int64
@@ -108,5 +108,8 @@ func (s *Store) SenderParticipantIDs(ctx context.Context, value string) ([]int64
 		}
 		ids = append(ids, id)
 	}
-	return ids, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ids, rows.Close()
 }

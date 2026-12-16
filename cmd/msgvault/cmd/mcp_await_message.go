@@ -29,7 +29,10 @@ type awaitMessageArguments struct {
 
 func (b *daemonMCPOperations) awaitMessage(ctx context.Context, args map[string]any) (*mcpserver.OperationResult, error) {
 	input, err := decodeMCPOperationArguments[awaitMessageArguments](args)
-	if err != nil || input.TimeoutSeconds != nil && (*input.TimeoutSeconds < 1 || *input.TimeoutSeconds > 60) {
+	if err != nil {
+		return operationFailure(invalidArguments, false), nil //nolint:nilerr // Invalid input is a tool refusal, not a transport error.
+	}
+	if input.TimeoutSeconds != nil && (*input.TimeoutSeconds < 1 || *input.TimeoutSeconds > 60) {
 		return operationFailure(invalidArguments, false), nil
 	}
 	remaining := int64(30)
@@ -70,8 +73,8 @@ func (b *daemonMCPOperations) awaitMessage(ctx context.Context, args map[string]
 		if err != nil || result.IsError {
 			return result, err
 		}
-		page := result.Output.(generated.ChangesResponse)
-		if page.NextCursor == "" {
+		page, ok := result.Output.(generated.ChangesResponse)
+		if !ok || page.NextCursor == "" {
 			return invalidOperationResponse(false), nil
 		}
 		output.Cursor = page.NextCursor
@@ -80,12 +83,12 @@ func (b *daemonMCPOperations) awaitMessage(ctx context.Context, args map[string]
 		if len(page.Messages) > 0 {
 			output.Status, output.Message = "message", &page.Messages[0]
 			break
-		} else if page.NotLive != nil && *page.NotLive {
+		}
+		if page.NotLive != nil && *page.NotLive {
 			output.Status = "not_live"
 			break
-		} else {
-			remaining -= chunk
 		}
+		remaining -= chunk
 		remaining = min(remaining, int64((time.Until(deadline)+time.Second-1)/time.Second))
 	}
 	return &mcpserver.OperationResult{Output: output}, nil

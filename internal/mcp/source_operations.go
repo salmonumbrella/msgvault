@@ -36,11 +36,13 @@ type AwaitMessageResult struct {
 
 // Keep tools/list small while returning the same masked row as list_changes.
 func awaitMessageOutputSchema() *jsonschema.Schema {
+	const objectType = "object"
+	const integerType = "integer"
 	return closedObject(map[string]*jsonschema.Schema{
 		"status":              stringSchema("", "message", "timeout", "not_live"),
-		"cursor":              {Type: "string"},
-		"message":             {Type: "object", Description: "list_changes row with normal masking"},
-		"not_live_source_ids": {Type: schemaTypeArray, Items: &jsonschema.Schema{Type: "integer"}},
+		"cursor":              stringSchema(""),
+		"message":             {Type: objectType, Description: "list_changes row with normal masking"},
+		"not_live_source_ids": {Type: schemaTypeArray, Items: &jsonschema.Schema{Type: integerType}},
 	}, "status", "cursor", "not_live_source_ids")
 }
 
@@ -49,7 +51,7 @@ func sourceOperationalDefinitions() []operationalDefinition {
 		newOperationalDefinition(ToolAwaitMessage, "Wait for the first matching arrival. Resume with the returned cursor and unchanged filters. Imports and backfills count as arrivals.", OperationFamilySources, closedObject(map[string]*jsonschema.Schema{
 			"conversation_ids":    {Type: schemaTypeArray, Items: safeIDSchema("Conversation ID")},
 			"source_ids":          {Type: schemaTypeArray, Items: safeIDSchema("Source ID")},
-			"person_id":           safeIDSchema("Durable person ID of the sender"),
+			toolArgPersonID:       safeIDSchema("Durable person ID of the sender"),
 			"sender":              stringSchema("Sender address or handle"),
 			"reply_to_message_id": safeIDSchema("Explicit reply to this archived message"),
 			"incoming_only":       booleanSchema("Only messages received from others"),

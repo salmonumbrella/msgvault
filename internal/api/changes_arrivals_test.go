@@ -167,8 +167,8 @@ func TestArrivalLateReplyResume(t *testing.T) {
 
 		_, err = st.StartSyncContext(ctx, source.ID, "full")
 		require.NoError(t, err)
-		done := make(chan ChangesResponse, 1)
-		go func() { done <- getChangesPage(t, srv, path+"&start=now&wait_seconds=20") }()
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- doGet(ctx, srv, path+"&start=now&wait_seconds=20") }()
 		synctest.Wait()
 		wakeChild := add("wake-child", 0)
 		synctest.Wait()
@@ -176,7 +176,11 @@ func TestArrivalLateReplyResume(t *testing.T) {
 		require.NoError(t, st.SetMessageReplyContext(ctx, wakeChild, parent))
 		synctest.Wait()
 		require.Len(t, done, 1)
-		assert.Equal(t, []int64{wakeChild}, changedIDs(<-done))
+		response := <-done
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		var page ChangesResponse
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
+		assert.Equal(t, []int64{wakeChild}, changedIDs(page))
 	})
 }
 
@@ -297,8 +301,8 @@ func TestArrivalWaitSlotTimeoutResumes(t *testing.T) {
 		require.NoError(t, err)
 		_, err = st.StartSyncContext(t.Context(), src.ID, "full")
 		require.NoError(t, err)
-		done := make(chan ChangesResponse, 1)
-		go func() { done <- getChangesPage(t, srv, arrivalPath+"&start=now&wait_seconds=20") }()
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- doGet(t.Context(), srv, arrivalPath+"&start=now&wait_seconds=20") }()
 		synctest.Wait()
 		require.NoError(t, srv.changesSlots.Acquire(t.Context(), 1))
 		_, message, err := testutil.CreateIndexedSourceMessage(t.Context(), st, src.Identifier, "new", "new", "")
@@ -307,7 +311,10 @@ func TestArrivalWaitSlotTimeoutResumes(t *testing.T) {
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
 		require.Len(t, done, 1)
-		page := <-done
+		response := <-done
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		var page ChangesResponse
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
 		assert.Empty(t, page.Messages)
 		require.NotEmpty(t, page.NextCursor)
 		srv.changesSlots.Release(1)

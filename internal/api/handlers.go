@@ -4219,7 +4219,7 @@ func (s *Server) readChangesPage(w http.ResponseWriter, r *http.Request, positio
 
 	if filter.Sender != "" {
 		lookup, ok := s.store.(interface {
-			SenderParticipantIDs(context.Context, string) ([]int64, error)
+			SenderParticipantIDs(ctx context.Context, value string) ([]int64, error)
 		})
 		if !ok {
 			writeError(w, 503, "feature_unavailable", "Sender lookup is unavailable")

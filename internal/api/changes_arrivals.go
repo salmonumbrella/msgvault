@@ -12,9 +12,9 @@ import (
 type arrivalStore interface {
 	SourceStatusStore
 	ChangeFeedWake() <-chan struct{}
-	MessageArrivalHead(context.Context) (int64, time.Time, error)
-	ListMessageArrivals(context.Context, int64, int64, int64, bool, int) (store.ChangedMessagePage, error)
-	ConversationSourceIDs(context.Context, []int64) ([]int64, error)
+	MessageArrivalHead(ctx context.Context) (int64, time.Time, error)
+	ListMessageArrivals(ctx context.Context, after, through, floor int64, replies bool, limit int) (store.ChangedMessagePage, error)
+	ConversationSourceIDs(ctx context.Context, ids []int64) ([]int64, error)
 }
 
 type arrivalScan struct {
@@ -184,7 +184,7 @@ func (a *arrivalScan) finish(s *Server, w http.ResponseWriter, r *http.Request, 
 	var parentSource int64
 	if f.ReplyToMessageID != 0 {
 		lookup, ok := a.store.(interface {
-			MessageSourceID(context.Context, int64) (int64, error)
+			MessageSourceID(ctx context.Context, id int64) (int64, error)
 		})
 		if !ok {
 			writeError(w, 503, "feature_unavailable", "Reply source lookup is unavailable")

@@ -110,6 +110,7 @@ func ConfigureSQLLogging(opts SQLLogOptions) {
 // PostgreSQL without any per-call wrapping.
 type loggedDB struct {
 	*sql.DB
+
 	arrivalMu   sync.Mutex
 	arrivalWake chan struct{}
 

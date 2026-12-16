@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -40,18 +41,21 @@ func TestAwaitMessageDelegated(t *testing.T) {
 	}
 	start := call(map[string]any{})
 	require.False(t, start.IsError, "%v", start.StructuredContent)
-	page := start.StructuredContent.(map[string]any)
+	page, ok := start.StructuredContent.(map[string]any)
+	require.True(t, ok)
 	require.Equal(t, "not_live", page["status"])
 	require.NotEmpty(t, page["cursor"])
 	require.NotEmpty(t, page["not_live_source_ids"])
 	_, _, err = testutil.CreateIndexedSourceMessage(t.Context(), st, source.Identifier, "new", "Your verification code is 482913", "Your verification code is 482913")
 	require.NoError(t, err)
 	resumed := call(map[string]any{"cursor": page["cursor"]})
-	out := resumed.StructuredContent.(map[string]any)
+	out, ok := resumed.StructuredContent.(map[string]any)
+	require.True(t, ok)
 	require.False(t, resumed.IsError)
 	require.Equal(t, "message", out["status"])
 	assert.NotEqual(t, page["cursor"], out["cursor"])
-	msg := out["message"].(map[string]any)
+	msg, ok := out["message"].(map[string]any)
+	require.True(t, ok)
 	assert.Equal(t, "[verification content masked]", msg["subject"])
 	assert.NotContains(t, fmt.Sprint(out), "482913")
 }
@@ -71,7 +75,7 @@ func TestAwaitMessageChunks(t *testing.T) {
 				assert.Equal(t, "now", q.Get("start"))
 			} else {
 				assert.Empty(t, q.Get("start"))
-				assert.Equal(t, fmt.Sprint(len(waits)), q.Get("cursor"))
+				assert.Equal(t, strconv.Itoa(len(waits)), q.Get("cursor"))
 			}
 			waits = append(waits, q.Get("wait_seconds"))
 			_, _ = fmt.Fprintf(w, `{"messages":[],"count":0,"has_more":false,"server_time":"2026-09-01T12:00:00Z","complete_through":null,"next_cursor":"%d","not_live_source_ids":[2]}`, len(waits))
