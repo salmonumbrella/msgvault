@@ -579,6 +579,10 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		convCount, chatComplete, err = imp.syncChat(
 			ctx, syncID, src.ID, ch, opts, state, reconcileCutoff, tailScan, visit.tailOnly, sum,
 		)
+		if errors.Is(err, ErrNeedsReanchor) {
+			sum.ReanchorRequired = true
+			return sum, imp.recordReanchorRequired(ctx, opts, src.ID, err)
+		}
 		if err != nil {
 			return sum, err
 		}
@@ -2319,6 +2323,9 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Messa
 		}
 	}
 	messageID, err := imp.store.UpsertMessageContext(ctx, &msg)
+	if errors.Is(err, store.ErrMessageIdentityMismatch) {
+		return fmt.Errorf("%w: %w; %s", ErrNeedsReanchor, err, reanchorGuidance(cc.opts.AccountID))
+	}
 	if err != nil {
 		return err
 	}
@@ -2529,7 +2536,7 @@ func (imp *Importer) tryReconnectInvalidatedMessage(
 
 		if windowComplete && len(matched) == 1 && !ambiguousArchToLive && !hasUncertainRaw {
 			targetID := retiredEv[matched[0]].dbID
-			rekeyed, rerr := imp.store.RekeyInvalidatedBeeperMessage(ctx, cc.sourceID, targetID, m.ID)
+			rekeyed, rerr := imp.store.RekeyInvalidatedBeeperMessage(ctx, cc.sourceID, targetID, m.ID, ts)
 			if rerr != nil {
 				return 0, false, rerr
 			}

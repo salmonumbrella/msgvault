@@ -655,7 +655,7 @@ func TestReanchorEditedNewestArchivedRequiresResolution(t *testing.T) {
 	ch := f.chat("!edit:beeper.local")
 	ch.Msgs = []fakeMsg{
 		{ID: "new-1", SortKey: 101, Timestamp: base, Text: "older msg", SenderID: "@signal_peer:beeper.local", SenderName: "Peer"},
-		{ID: "new-2", SortKey: 102, Timestamp: base.Add(time.Minute), EditedTimestamp: &editAt, Text: "after edit", SenderID: "@signal_peer:beeper.local", SenderName: "Peer"},
+		{ID: "new-2", SortKey: 102, Timestamp: base.Add(time.Minute + time.Second), EditedTimestamp: &editAt, Text: "after edit", SenderID: "@signal_peer:beeper.local", SenderName: "Peer"},
 		{ID: "new-3", SortKey: 103, Timestamp: base.Add(5 * time.Minute), Text: "brand new", SenderID: "@signal_peer:beeper.local", SenderName: "Peer"},
 	}
 	ch.LastActivity = base.Add(5 * time.Minute)
@@ -667,8 +667,7 @@ func TestReanchorEditedNewestArchivedRequiresResolution(t *testing.T) {
 	assert.Equal(ReanchorChatUnresolved, preview.Chats[0].Status)
 	assert.Contains(preview.Chats[0].Reason, "unmatched live")
 
-	// Operator explicitly pairs archived #2 with live new-2; next sync imports
-	// only new-3 without duplicating the edited message.
+	// The explicit pair accepts the corrected timestamp as well as the edit.
 	var archID int64
 	require.NoError(st.DB().QueryRowContext(ctx, `SELECT id FROM messages WHERE source_message_id = '2'`).Scan(&archID))
 	chatID, res, err := ParseAnchorResolution(fmt.Sprintf("!edit:beeper.local=%d:new-2", archID))
@@ -684,6 +683,10 @@ func TestReanchorEditedNewestArchivedRequiresResolution(t *testing.T) {
 	sum, err := imp.Import(ctx, ImportOptions{AccountID: "signal", NoMedia: true})
 	require.NoError(err)
 	assert.Equal(int64(1), sum.MessagesAdded)
+
+	body, err := st.GetMessageBodyText(ctx, archID)
+	require.NoError(err)
+	assert.Equal("after edit", body)
 
 	var count int
 	require.NoError(st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE message_type = 'beeper'`).Scan(&count))

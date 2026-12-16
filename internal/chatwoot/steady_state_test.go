@@ -412,6 +412,51 @@ func TestCappedArtifactReadStillReachesSkippedIDs(t *testing.T) {
 	}
 }
 
+func TestImportRejectsReusedMessageID(t *testing.T) {
+	t.Parallel()
+	for _, mismatch := range []string{"conversation", "timestamp"} {
+		t.Run(mismatch, func(t *testing.T) {
+			ctx := t.Context()
+			api := newContractAPI(t, 1000, nil)
+			at := now().Add(-time.Minute)
+			api.AddMessage(1, 101, at)
+			st := testutil.NewTestStore(t)
+			imp, source := contractRegister(t, st, api)
+			opts := ImportOptions{InboxID: 7, Full: true}
+			_, err := imp.Import(ctx, opts)
+			require.NoError(t, err)
+			api.Conversations[1][0]["content"] = "legitimate edit"
+			_, err = imp.Import(ctx, opts)
+			require.NoError(t, err)
+			before, err := st.StoredMessagesContext(ctx, source.ID, "chatwoot_json", []string{"101"})
+			require.NoError(t, err)
+			require.Contains(t, before, "101")
+
+			delete(api.Conversations, 1)
+			conversation := int64(1)
+			if mismatch == "conversation" {
+				conversation = 2
+			} else {
+				at = at.Add(time.Second)
+			}
+			api.AddMessage(conversation, 101, at)
+			api.Conversations[conversation][0]["content"] = "unrelated replacement"
+			_, err = imp.Import(ctx, opts)
+			require.ErrorIs(t, err, store.ErrMessageIdentityMismatch)
+			require.ErrorContains(t, err, "101")
+			_, err = imp.Import(ctx, opts)
+			require.ErrorIs(t, err, store.ErrMessageIdentityMismatch)
+			after, err := st.StoredMessagesContext(ctx, source.ID, "chatwoot_json", []string{"101"})
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+
+			body, err := st.GetMessageBodyText(ctx, before["101"].ID)
+			require.NoError(t, err)
+			assert.Equal(t, "legitimate edit", body)
+		})
+	}
+}
+
 // serial: swaps the package clock now.
 func TestReconcileRereadsMessagesCommittedOutOfOrder(t *testing.T) {
 	for _, evidence := range []string{"commit_time", "missing", "invalid"} {

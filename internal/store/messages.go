@@ -437,6 +437,9 @@ type ConversationPersistData struct {
 	PreserveExistingParticipants bool
 }
 
+// ErrMessageIdentityMismatch reports a reused source ID on a guarded upsert.
+var ErrMessageIdentityMismatch = errors.New("archived conversation or timestamp differs")
+
 // Message represents a message in the database.
 type Message struct {
 	ID               int64
@@ -464,8 +467,10 @@ type Message struct {
 	AttachmentCount         int
 	// PreserveAttachmentStats keeps existing counts when attachments are written separately.
 	PreserveAttachmentStats bool
-	DeletedAt               sql.NullTime
-	ArchivedAt              time.Time
+	// RequireSameIdentity rejects changes to the conversation or send time of an existing message.
+	RequireSameIdentity bool
+	DeletedAt           sql.NullTime
+	ArchivedAt          time.Time
 }
 
 // MessageMetadataRecord is the archive identity and optional provider metadata
@@ -1853,6 +1858,16 @@ func upsertMessageWith(q querier, d Dialect, msg *Message) (int64, bool, string,
 		case errors.Is(err, sql.ErrNoRows):
 		default:
 			return 0, false, "", err
+		}
+	}
+	if msg.RequireSameIdentity && prior.found {
+		sentAt := msg.SentAt
+		if d.DriverName() == postgresDriverName {
+			// pgx drops fractional microseconds when encoding timestamps.
+			sentAt.Time = sentAt.Time.Truncate(time.Microsecond)
+		}
+		if !prior.conversationID.Valid || prior.conversationID.Int64 != msg.ConversationID || !nullTimeEqual(prior.sentAt, sentAt) {
+			return 0, false, "", fmt.Errorf("%s message %s: %w", msg.MessageType, msg.SourceMessageID, ErrMessageIdentityMismatch)
 		}
 	}
 	sql := upsertMessageSQL(d.Now())

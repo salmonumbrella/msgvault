@@ -1214,6 +1214,60 @@ func recentChat() *fakeChat {
 	return ch
 }
 
+func TestImportRejectsReusedMessageID(t *testing.T) {
+	t.Parallel()
+	for _, mismatch := range []string{"conversation", "timestamp"} {
+		t.Run(mismatch, func(t *testing.T) {
+			ctx := t.Context()
+			f := newFakeBeeper(t)
+			ch := recentChat()
+			// Keep the newest message (the installation anchor) unchanged.
+			m := &ch.Msgs[1]
+			m.Timestamp = m.Timestamp.Add(123456789 * time.Nanosecond)
+			f.addChat(ch)
+			imp, st, done := newTestImporter(t, f)
+			defer done()
+			opts := ImportOptions{AccountID: "signal", NoMedia: true}
+			first, err := imp.Import(ctx, opts)
+			require.NoError(t, err)
+			m.Text = "legitimate edit"
+			_, err = imp.Import(ctx, opts)
+			require.NoError(t, err)
+			before, err := st.StoredMessagesContext(ctx, first.SourceID, rawArchiveFormat, []string{m.ID})
+			require.NoError(t, err)
+			require.Contains(t, before, m.ID)
+
+			reused := *m
+			reused.Text = "unrelated replacement"
+			if mismatch == "conversation" {
+				other := recentChat()
+				other.ID = "!other:beeper.local"
+				other.Msgs = []fakeMsg{reused}
+				other.LastActivity = time.Now().UTC()
+				f.addChat(other)
+			} else {
+				reused.Timestamp = reused.Timestamp.Add(-time.Microsecond)
+				*m = reused
+			}
+			sum, err := imp.Import(ctx, opts)
+			body, bodyErr := st.GetMessageBodyText(ctx, before[m.ID].ID)
+			require.NoError(t, bodyErr)
+			assert.Equal(t, "legitimate edit", body)
+			require.ErrorIs(t, err, ErrNeedsReanchor)
+			assert.True(t, sum.ReanchorRequired)
+			f.resetRequests()
+			opts.Scheduled = true
+			_, err = imp.Import(ctx, opts)
+			var paused *ReanchorPausedError
+			require.ErrorAs(t, err, &paused)
+			assert.Empty(t, f.requests())
+			after, err := st.StoredMessagesContext(ctx, first.SourceID, rawArchiveFormat, []string{m.ID})
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+		})
+	}
+}
+
 func TestImportReconcileSkipsUnchangedMessages(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
