@@ -22,6 +22,8 @@ import (
 
 const defaultPageSize = 500
 
+const unavailableRevisionBodyNote = "Archived text may predate the edit or partial retraction."
+
 // Client reads from macOS's iMessage chat.db and imports messages
 // directly into the msgvault store.
 type Client struct {
@@ -556,12 +558,18 @@ func (c *Client) importMessage(
 		sentAt = sql.NullTime{Time: msgDate, Valid: true}
 	}
 	sourceMessageID := strconv.FormatInt(msg.ROWID, 10)
+	var bodyNote string
 	if !decoded {
 		existing, archived := stored[sourceMessageID]
 		if archived {
 			body, err = s.GetMessageBodyText(ctx, existing.ID)
 			if err != nil {
 				return fmt.Errorf("read archived body: %w", err)
+			}
+			if body != "" {
+				if edited {
+					bodyNote = unavailableRevisionBodyNote
+				}
 			}
 		}
 		summary.BodiesUndecoded++
@@ -586,6 +594,19 @@ func (c *Client) importMessage(
 		c.logger.Log(ctx, level, warning,
 			"rowid", msg.ROWID, "archived_text_kept", archived)
 	}
+	if !edited && body != "" && !rev.fullyRetracted() {
+		// Missing revision evidence cannot by itself verify a previously warned body.
+		var prior struct {
+			BodyNote string `json:"body_note"`
+		}
+		if existing, ok := stored[sourceMessageID]; ok && len(existing.Raw) > 0 &&
+			json.Unmarshal(existing.Raw, &prior) == nil && prior.BodyNote != "" {
+			current, readable := extractAttributedBodyTextWithStatus(msg.AttributedBody)
+			if !decoded || !readable || current != body {
+				bodyNote = unavailableRevisionBodyNote
+			}
+		}
+	}
 	message := &store.Message{
 		SourceID:        sourceID,
 		SourceMessageID: sourceMessageID,
@@ -603,7 +624,7 @@ func (c *Client) importMessage(
 		HasAttachments:          msg.HasAttachments != 0,
 		PreserveAttachmentStats: true,
 	}
-	raw, err := marshalMessageRaw(msg, body)
+	raw, err := marshalMessageRaw(msg, body, bodyNote)
 	if err != nil {
 		return err
 	}
@@ -778,7 +799,7 @@ func (c *Client) getChatParticipantIDs(
 }
 
 // marshalMessageRaw serializes the source message for comparison and storage.
-func marshalMessageRaw(msg *messageRow, body string) ([]byte, error) {
+func marshalMessageRaw(msg *messageRow, body, bodyNote string) ([]byte, error) {
 	raw := map[string]any{
 		"rowid":           msg.ROWID,
 		"guid":            msg.GUID,
@@ -786,6 +807,9 @@ func marshalMessageRaw(msg *messageRow, body string) ([]byte, error) {
 		"is_from_me":      msg.IsFromMe,
 		"body":            body,
 		"attributed_body": msg.AttributedBody, // base64-encoded by json.Marshal
+	}
+	if bodyNote != "" {
+		raw["body_note"] = bodyNote
 	}
 	if msg.DateEdited != 0 {
 		raw["date_edited"] = msg.DateEdited

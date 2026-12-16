@@ -767,6 +767,15 @@ func revisionFixture(t *testing.T) (*sql.DB, *store.Store, func() *ImportSummary
 	}
 }
 
+func readRevisionRaw(t *testing.T, st *store.Store, id int64) map[string]any {
+	t.Helper()
+	raw, err := st.GetMessageRawContext(t.Context(), id)
+	require.NoError(t, err)
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(raw, &fields))
+	return fields
+}
+
 func TestImportRevisionOnlyRerun(t *testing.T) {
 	ctx := t.Context()
 	db, st, run := revisionFixture(t)
@@ -777,16 +786,13 @@ func TestImportRevisionOnlyRerun(t *testing.T) {
 	// Absent and NULL columns must also match archives written before revision support.
 	var id int64
 	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT id FROM messages`).Scan(&id))
-	raw, err := st.GetMessageRawContext(ctx, id)
-	require.NoError(t, err)
-	var fields map[string]any
-	require.NoError(t, json.Unmarshal(raw, &fields))
+	fields := readRevisionRaw(t, st, id)
 	assert.NotContains(t, fields, "date_edited")
 	assert.NotContains(t, fields, "date_retracted")
 	assert.NotContains(t, fields, "message_summary_info")
 
 	blob := revisionBlob(t, originalParts{"0": {"lo": 0, "le": 8}}, editHistory{"0": {{"t": makeStreamtypedBlob("archived")}}})
-	_, err = db.ExecContext(ctx, `UPDATE message SET message_summary_info = ?`, blob)
+	_, err := db.ExecContext(ctx, `UPDATE message SET message_summary_info = ?`, blob)
 	require.NoError(t, err)
 	updated := run()
 	assert.Equal(t, 1, updated.MessagesUpdated)
@@ -799,7 +805,7 @@ func TestImportRevisionOnlyRerun(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE message SET date_edited = 123, date_retracted = 456`)
 	require.NoError(t, err)
 	assert.Equal(t, 1, run().MessagesUpdated)
-	raw, err = st.GetMessageRawContext(ctx, id)
+	raw, err := st.GetMessageRawContext(ctx, id)
 	require.NoError(t, err)
 	var evidence struct {
 		Edited    int64  `json:"date_edited"`
@@ -868,6 +874,7 @@ func TestImportRevisionText(t *testing.T) {
 		{name: "invalid edit with both bodies", edited: true, text: "oldmarker", attributed: unverified, blob: bad, archived: true, want: "archived", unreadable: 1},
 		{name: "unreadable body with complete edits", edited: true, attributed: []byte("invalid"), blob: recoverable, archived: true, want: "new"},
 		{name: "unreadable body with incomplete edits", edited: true, attributed: []byte("invalid"), blob: edit, archived: true, want: "archived", unreadable: 1},
+		{name: "unreadable unedited body", attributed: []byte("invalid"), archived: true, want: "archived", unreadable: 1},
 		{name: "invalid edit without date", edited: true, text: "oldmarker", blob: bad, archived: true, want: "archived", unreadable: 1},
 		{name: "invalid edit on first import", edited: true, text: "oldmarker", blob: bad, unreadable: 1},
 		{name: "dated without revisions", edited: true, text: "oldmarker", blob: revisionBlob(t, parts, nil), dateEdited: 1, archived: true, want: "archived", unreadable: 1},
@@ -889,6 +896,12 @@ func TestImportRevisionText(t *testing.T) {
 			summary := run()
 			assert.Equal(t, tc.unreadable, summary.BodiesUndecoded)
 			assert.Len(t, summary.Unreadable, tc.unreadable)
+			if tc.unreadable != 0 {
+				// A first import with no text now has an archive row, but still no text to keep.
+				rerun := run()
+				assert.Zero(t, rerun.MessagesUpdated)
+				assert.Equal(t, tc.unreadable, rerun.BodiesUndecoded)
+			}
 			var id int64
 			var edited bool
 			var snippet sql.NullString
@@ -898,8 +911,102 @@ func TestImportRevisionText(t *testing.T) {
 			body, err := st.GetMessageBodyText(ctx, id)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, body)
+			fields := readRevisionRaw(t, st, id)
+			assert.Equal(t, tc.want, fields["body"])
+			if tc.unreadable != 0 && tc.edited && tc.want != "" {
+				assert.Equal(t, "Archived text may predate the edit or partial retraction.", fields["body_note"])
+			} else {
+				assert.NotContains(t, fields, "body_note")
+			}
 		})
 	}
+}
+
+func TestImportPartialRetractionClearsBodyNote(t *testing.T) {
+	ctx := t.Context()
+	db, st, run := revisionFixture(t)
+	addRevisionColumns(t, db)
+	require.Equal(t, 1, run().MessagesAdded)
+	var id int64
+	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT id FROM messages`).Scan(&id))
+
+	partial := revisionBlob(t, originalParts{"0": {"lo": 0, "le": 3}, "1": {"lo": 3, "le": 8}}, nil, 0)
+	_, err := db.ExecContext(ctx, `UPDATE message SET text = NULL, message_summary_info = ?`, partial)
+	require.NoError(t, err)
+	assert.Equal(t, 1, run().BodiesUndecoded)
+	kept := readRevisionRaw(t, st, id)
+	assert.Equal(t, "archived", kept["body"])
+	assert.Equal(t, "Archived text may predate the edit or partial retraction.", kept["body_note"])
+	// An older warning may have different wording.
+	kept["body_note"] = "Earlier warning"
+	raw, err := json.Marshal(kept)
+	require.NoError(t, err)
+	require.NoError(t, st.UpsertMessageRawWithFormat(id, raw, "imessage_json"))
+
+	// The revision evidence may disappear or become malformed on later imports.
+	// Keep the warning while the same archived text remains unreadable.
+	for _, evidence := range [][]byte{nil, []byte("invalid")} {
+		_, err = db.ExecContext(ctx, `UPDATE message SET attributedBody = ?, message_summary_info = ?, date_edited = NULL`, []byte("invalid"), evidence)
+		require.NoError(t, err)
+		assert.Equal(t, 1, run().BodiesUndecoded)
+		kept = readRevisionRaw(t, st, id)
+		assert.Equal(t, "archived", kept["body"])
+		assert.Equal(t, "Archived text may predate the edit or partial retraction.", kept["body_note"])
+	}
+	// Plain text may still be the old wording even though the source now lacks
+	// revision evidence. Its selection and unreadable count stay unchanged.
+	_, err = db.ExecContext(ctx, `UPDATE message SET text = 'archived'`)
+	require.NoError(t, err)
+	assert.Zero(t, run().BodiesUndecoded)
+	kept = readRevisionRaw(t, st, id)
+	assert.Equal(t, "archived", kept["body"])
+	assert.Equal(t, "Archived text may predate the edit or partial retraction.", kept["body_note"])
+	// A readable attributed body with matching wording verifies the plain text.
+	_, err = db.ExecContext(ctx, `UPDATE message SET attributedBody = ?`, makeAttributedBodyBlob("archived"))
+	require.NoError(t, err)
+	assert.Zero(t, run().BodiesUndecoded)
+	assert.NotContains(t, readRevisionRaw(t, st, id), "body_note")
+
+	// Restore the warning for the partial revision recovery below.
+	_, err = db.ExecContext(ctx, `UPDATE message SET text = NULL, attributedBody = NULL, message_summary_info = ?`, partial)
+	require.NoError(t, err)
+	assert.Equal(t, 1, run().BodiesUndecoded)
+	// Restore the partial revision before the body becomes readable.
+	_, err = db.ExecContext(ctx, `UPDATE message SET attributedBody = NULL, message_summary_info = ?`, partial)
+	require.NoError(t, err)
+	assert.Equal(t, 1, run().BodiesUndecoded)
+	kept = readRevisionRaw(t, st, id)
+
+	// The surviving text matches the archive. Only the note should change.
+	_, err = db.ExecContext(ctx, `UPDATE message SET text = 'oldarchived'`)
+	require.NoError(t, err)
+	recovered := run()
+	assert.Zero(t, recovered.BodiesUndecoded)
+	assert.Equal(t, 1, recovered.MessagesUpdated)
+	delete(kept, "body_note")
+	assert.Equal(t, kept, readRevisionRaw(t, st, id))
+	assert.Zero(t, run().MessagesUpdated)
+}
+
+func TestImportFullRetractionClearsBodyNote(t *testing.T) {
+	ctx := t.Context()
+	db, st, run := revisionFixture(t)
+	addRevisionColumns(t, db)
+	require.Equal(t, 1, run().MessagesAdded)
+	var id int64
+	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT id FROM messages`).Scan(&id))
+	parts := originalParts{"0": {"lo": 0, "le": 3}, "1": {"lo": 3, "le": 8}}
+	_, err := db.ExecContext(ctx, `UPDATE message SET text = NULL, message_summary_info = ?`, revisionBlob(t, parts, nil, 0))
+	require.NoError(t, err)
+	assert.Equal(t, 1, run().BodiesUndecoded)
+	assert.Contains(t, readRevisionRaw(t, st, id), "body_note")
+	_, err = db.ExecContext(ctx, `UPDATE message SET text = 'archived', attributedBody = ?, message_summary_info = ?`, []byte("invalid"), revisionBlob(t, parts, nil, 0, 1))
+	require.NoError(t, err)
+	assert.Zero(t, run().BodiesUndecoded)
+	fields := readRevisionRaw(t, st, id)
+	assert.Contains(t, fields, "body")
+	assert.Empty(t, fields["body"])
+	assert.NotContains(t, fields, "body_note")
 }
 
 func TestImportRepairsMissingProviderLabel(t *testing.T) {
