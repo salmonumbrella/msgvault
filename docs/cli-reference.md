@@ -629,9 +629,10 @@ msgvault message resolve-target --person-uid "$person_uid" --network whatsapp --
 ```
 
 Use a lowercase network name and enable [Beeper drafts](#beeper-chat-drafts)
-for the source. If several enabled accounts use the requested network,
-`account_ambiguous` lists their IDs. Choose one with `--account` before
-msgvault searches contacts.
+for the source. Only draft-enabled accounts that Beeper reports as connected,
+connecting, or backfilling count toward account selection. If several qualify
+on the requested network, `account_ambiguous` lists their IDs. Choose one
+with `--account` before msgvault searches contacts.
 
 The command sends the person's current curated email addresses and international
 phone numbers to that account's contact search. Phone numbers on both sides
@@ -644,7 +645,9 @@ the address or number.
 - With one match, msgvault asks Beeper to start or reuse a chat. Only
   `resolved` returns `source_id` and `chat_id` together. The live chat must
   be a direct chat on that account, not a merged container, with a complete
-  roster and the same user and contact point. Otherwise the result is `chat_unverified`.
+  roster and the same user and contact point. Otherwise the result is
+  `chat_unverified`. This includes bridges that omit the matching phone
+  number or email from the live roster.
 
 Check `start_requested` even on failure. A value of `yes` or `unknown` means
 Beeper may have created a chat. A value of `no` means no start was attempted
