@@ -39,6 +39,7 @@ type Client struct {
 	rebaseAttachments bool
 	mediaPolicy       attachmentpolicy.Policy
 	attachmentQuery   string
+	revisionColumns   string
 	participantCounts map[int64]int
 	// afterFingerprint lets tests change chat.db between the fingerprint and the full check.
 	afterFingerprint func()
@@ -196,6 +197,15 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 	if err := c.prepareAttachments(ctx); err != nil {
 		return summary, fmt.Errorf("read attachment schema: %w", err)
 	}
+	columns, err := c.sourceColumns(ctx, "message")
+	if err != nil {
+		return summary, fmt.Errorf("read message schema: %w", err)
+	}
+	c.revisionColumns = strings.Join([]string{
+		optionalColumn(columns, "m", "date_edited", "0"),
+		optionalColumn(columns, "m", "date_retracted", "0"),
+		optionalColumn(columns, "m", "message_summary_info", "x''"),
+	}, ", ")
 	identity, err := c.verifySourceIdentity(ctx, s, sourceID)
 	if err != nil {
 		return summary, err
@@ -403,7 +413,8 @@ func (c *Client) fetchPage(
 			m.date, m.is_from_me, m.service,
 			m.cache_has_attachments,
 			h.id,
-			c.ROWID, c.guid, c.display_name, c.chat_identifier
+			c.ROWID, c.guid, c.display_name, c.chat_identifier,
+			` + c.revisionColumns + `
 		FROM message m
 		LEFT JOIN handle h ON h.ROWID = m.handle_id
 		LEFT JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
@@ -441,6 +452,7 @@ func (c *Client) fetchPage(
 			&msg.HandleID,
 			&msg.ChatROWID, &msg.ChatGUID, &msg.ChatDisplayName,
 			&msg.ChatIdentifier,
+			&msg.DateEdited, &msg.DateRetracted, &msg.SummaryInfo,
 		); err != nil {
 			return nil, fmt.Errorf("scan message: %w", err)
 		}
@@ -514,15 +526,24 @@ func (c *Client) importMessage(
 		msgType = "sms"
 	}
 
-	// Extract body text
-	body := ""
-	bodyDecodeFailed := false
+	rev := parseRevisions(msg.SummaryInfo)
+	edited := msg.DateEdited > 0 || rev.changed()
+	body, decoded := "", true
 	if msg.Text != nil {
 		body = *msg.Text
-	} else if len(msg.AttributedBody) > 0 {
-		var decoded bool
+	}
+	switch {
+	case rev.fullyRetracted():
+		// A full retraction overrides even a stale or unreadable attributed body.
+		body = ""
+	case len(msg.AttributedBody) > 0 && (msg.Text == nil || edited && body == ""):
+		// The attributed body is already current. Original offsets don't apply.
 		body, decoded = extractAttributedBodyTextWithStatus(msg.AttributedBody)
-		bodyDecodeFailed = !decoded
+	case rev.changed():
+		body, decoded = rev.current(body)
+	case edited:
+		// An edit date alone cannot confirm the plain text is current.
+		body, decoded = "", false
 	}
 
 	msgDate := appleTimestampToTime(msg.Date)
@@ -531,12 +552,12 @@ func (c *Client) importMessage(
 		sentAt = sql.NullTime{Time: msgDate, Valid: true}
 	}
 	sourceMessageID := strconv.FormatInt(msg.ROWID, 10)
-	if bodyDecodeFailed {
+	if !decoded {
 		existing, archived := stored[sourceMessageID]
 		if archived {
 			body, err = s.GetMessageBodyText(ctx, existing.ID)
 			if err != nil {
-				return fmt.Errorf("read archived body after attributed body decode failure: %w", err)
+				return fmt.Errorf("read archived body after text decode failure: %w", err)
 			}
 		}
 		summary.BodiesUndecoded++
@@ -554,7 +575,11 @@ func (c *Client) importMessage(
 		if summary.BodiesUndecoded == 1 {
 			level = slog.LevelWarn
 		}
-		c.logger.Log(ctx, level, "failed to decode attributed body",
+		warning := "failed to decode attributed body"
+		if edited {
+			warning = "could not determine current message text"
+		}
+		c.logger.Log(ctx, level, warning,
 			"rowid", msg.ROWID, "archived_text_kept", archived)
 	}
 	message := &store.Message{
@@ -608,6 +633,7 @@ func (c *Client) importMessage(
 		labels = append(labels, labelID)
 	}
 	msgID, err := s.PersistMessageContext(ctx, &store.MessagePersistData{
+		Edited:  edited,
 		Message: message, BodyText: sql.NullString{String: body, Valid: true},
 		RawMIME: raw, RawFormat: rawFormatIMessage, Recipients: recipients,
 		LabelIDs: labels,
@@ -755,7 +781,16 @@ func marshalMessageRaw(msg *messageRow, body string) ([]byte, error) {
 		"date":            msg.Date,
 		"is_from_me":      msg.IsFromMe,
 		"body":            body,
-		"attributed_body": msg.AttributedBody, // base64-encoded by json.Marshal; nil omitted
+		"attributed_body": msg.AttributedBody, // base64-encoded by json.Marshal
+	}
+	if msg.DateEdited != 0 {
+		raw["date_edited"] = msg.DateEdited
+	}
+	if msg.DateRetracted != 0 {
+		raw["date_retracted"] = msg.DateRetracted
+	}
+	if len(msg.SummaryInfo) > 0 {
+		raw["message_summary_info"] = msg.SummaryInfo
 	}
 	if msg.Service != nil {
 		raw["service"] = *msg.Service
