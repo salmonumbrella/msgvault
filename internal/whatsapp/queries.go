@@ -112,44 +112,30 @@ func fetchChats(ctx context.Context, db *sql.DB) ([]waChat, error) {
 	return chats, rows.Err()
 }
 
-// fetchCrossChatKeys counts only rows eligible for import, matching fetchChats,
-// fetchMessages and isSkippedType. Repeated keys within one chat are updates.
-func fetchCrossChatKeys(ctx context.Context, db *sql.DB) (map[string]bool, int64, error) {
-	placeholders := make([]string, len(skippedMessageTypes))
-	args := make([]any, len(skippedMessageTypes))
-	for i, typ := range skippedMessageTypes {
-		placeholders[i] = "?"
-		args[i] = typ
-	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(`
-		SELECT m.key_id, COUNT(*)
-		FROM message m
-		JOIN chat c ON c._id = m.chat_row_id
-		JOIN jid j ON j._id = c.jid_row_id
-		WHERE COALESCE(c.hidden, 0) = 0
-		  AND m._id > 0
-		  AND m.key_id <> ''
-		  AND COALESCE(m.message_type, 0) NOT IN (%s)
-		GROUP BY m.key_id
-		HAVING COUNT(DISTINCT m.chat_row_id) > 1
-	`, strings.Join(placeholders, ",")), args...)
+// fetchCrossChatKeys includes hidden chats and skipped message types because
+// they may own keys archived by an earlier import.
+func fetchCrossChatKeys(ctx context.Context, db *sql.DB) (map[string]bool, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT key_id
+		FROM message
+		WHERE key_id <> ''
+		GROUP BY key_id
+		HAVING COUNT(DISTINCT chat_row_id) > 1
+	`)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 
 	keys := make(map[string]bool)
-	var total int64
 	for rows.Next() {
 		var key string
-		var count int64
-		if err := rows.Scan(&key, &count); err != nil {
-			return nil, 0, err
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
 		}
 		keys[key] = true
-		total += count
 	}
-	return keys, total, rows.Err()
+	return keys, rows.Err()
 }
 
 // fetchMessages returns messages for a chat, batched after a given _id.

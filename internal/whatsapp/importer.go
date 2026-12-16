@@ -109,16 +109,10 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 
 	// The archive identifies a message by source and key alone. A later chat
 	// could otherwise move an archived message into a different conversation.
-	crossChatKeys, duplicateRows, err := fetchCrossChatKeys(ctx, waDB)
+	crossChatKeys, err := fetchCrossChatKeys(ctx, waDB)
 	if err != nil {
 		syncErr = err
 		return nil, fmt.Errorf("find Android message keys shared across chats: %w", err)
-	}
-	if duplicateRows > 0 {
-		summary.Errors++
-		imp.progress.OnError(fmt.Errorf(
-			"skipping %d Android messages whose key IDs occur in multiple chats", duplicateRows,
-		))
 	}
 
 	// Load lid → phone mapping for resolving "lid" senders.
@@ -134,12 +128,12 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 	}
 
 	// Track key_id → message_id for reply threading within each chat.
-	// Scoped per chat to bound memory; cross-chat quotes won't thread
-	// but that's rare and the quoted text is still in the message body.
+	// Other chats and previous imports use the database lookup.
 	keyIDToMsgID := make(map[string]int64)
 
 	totalLimit := opts.Limit
 	totalAdded := int64(0)
+	var crossChatSkipped int64
 
 	for _, chat := range chats {
 		// Clear reply map per chat to prevent unbounded growth.
@@ -276,7 +270,21 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 				summary.MessagesProcessed++
 				afterID = waMsg.RowID
 
-				if isSkippedType(waMsg.MessageType) || waMsg.KeyID == "" || crossChatKeys[waMsg.KeyID] {
+				// Skip system messages and calls.
+				if isSkippedType(waMsg.MessageType) {
+					summary.MessagesSkipped++
+					continue
+				}
+
+				// Skip messages with empty key_id — they can't be uniquely
+				// identified for upsert and would collide with each other.
+				if waMsg.KeyID == "" {
+					summary.MessagesSkipped++
+					continue
+				}
+
+				if crossChatKeys[waMsg.KeyID] {
+					crossChatSkipped++
 					summary.MessagesSkipped++
 					continue
 				}
@@ -443,14 +451,14 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 
 				// Handle quoted/reply messages.
 				if quoted, ok := quotedMap[waMsg.RowID]; ok && !crossChatKeys[quoted.QuotedKeyID] {
-					replyToMsgID, found := keyIDToMsgID[quoted.QuotedKeyID]
-					var lookupErr error
-					if !found {
-						// A previous import may have archived the target in this chat.
-						replyToMsgID, lookupErr = imp.lookupMessageByKeyID(ctx, source.ID, conversationID, quoted.QuotedKeyID)
-					}
-					if lookupErr == nil && replyToMsgID > 0 {
+					if replyToMsgID, found := keyIDToMsgID[quoted.QuotedKeyID]; found {
 						if err := imp.setReplyTo(ctx, messageID, replyToMsgID); err != nil {
+							syncErr = err
+							return nil, fmt.Errorf("link reply: %w", err)
+						}
+					} else if dbMsgID, lookupErr := imp.lookupMessageByKeyID(ctx, source.ID, quoted.QuotedKeyID); lookupErr == nil && dbMsgID > 0 {
+						// Found in DB from a previous import run or another chat.
+						if err := imp.setReplyTo(ctx, messageID, dbMsgID); err != nil {
 							syncErr = err
 							return nil, fmt.Errorf("link reply: %w", err)
 						}
@@ -547,6 +555,14 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 
 		imp.progress.OnChatComplete(chat.RawString, chatAdded)
 	}
+
+	if crossChatSkipped > 0 {
+		summary.Errors++
+		imp.progress.OnError(fmt.Errorf(
+			"Android messages skipped because their IDs occur in multiple chats: %d", crossChatSkipped,
+		))
+	}
+
 	// Update denormalised conversation counts for the WhatsApp source. Chats
 	// written before a cancel stay committed, so refresh them even when the
 	// import is stopping.
@@ -660,14 +676,14 @@ func (imp *Importer) updateAttachmentMetadata(
 		ctx, messageID, contentHash, mediaType, width, height, durationMS)
 }
 
-// lookupMessageByKeyID looks up a previously imported message in the same chat.
+// lookupMessageByKeyID looks up a previously imported message by its WhatsApp key_id.
 // Returns 0 if not found.
-func (imp *Importer) lookupMessageByKeyID(ctx context.Context, sourceID, conversationID int64, keyID string) (int64, error) {
+func (imp *Importer) lookupMessageByKeyID(ctx context.Context, sourceID int64, keyID string) (int64, error) {
 	var msgID int64
 	err := imp.store.DB().QueryRowContext(
 		ctx,
-		imp.store.Rebind(`SELECT id FROM messages WHERE source_id = ? AND conversation_id = ? AND source_message_id = ?`),
-		sourceID, conversationID, keyID,
+		imp.store.Rebind(`SELECT id FROM messages WHERE source_id = ? AND source_message_id = ?`),
+		sourceID, keyID,
 	).Scan(&msgID)
 	if err == sql.ErrNoRows {
 		return 0, nil
