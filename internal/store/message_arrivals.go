@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -78,4 +80,33 @@ func (s *Store) ConversationSourceIDs(ctx context.Context, ids []int64) ([]int64
 		sources = append(sources, source)
 	}
 	return sources, rows.Err()
+}
+
+// MessageSourceID resolves a reply parent within the caller's source scope.
+func (s *Store) MessageSourceID(ctx context.Context, id int64) (int64, error) {
+	scope, args := sourceScopeClause(ctx, "source_id")
+	var source int64
+	err := s.db.QueryRowContext(ctx, "SELECT source_id FROM messages WHERE id = ?"+scope, append([]any{id}, args...)...).Scan(&source)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return source, err
+}
+
+// SenderParticipantIDs resolves an address or handle without creating identities.
+func (s *Store) SenderParticipantIDs(ctx context.Context, value string) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM participants WHERE LOWER(email_address) = LOWER(?) OR phone_number = ? OR EXISTS (SELECT 1 FROM participant_identifiers pi WHERE pi.participant_id = participants.id AND LOWER(pi.identifier_value) = LOWER(?))`, value, value, value)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

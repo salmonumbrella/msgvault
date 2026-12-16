@@ -215,3 +215,65 @@ func TestArrivalLateReplyWake(t *testing.T) {
 		assert.Equal(t, []int64{child}, changedIDs(<-done))
 	})
 }
+
+func TestArrivalSenderAppearsAfterStart(t *testing.T) {
+	srv, st := newChangesServer(t)
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	src, err := st.GetOrCreateSource("gmail", "synthetic@example.test")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversation(t.Context(), src.ID, "thread", "Thread")
+	require.NoError(t, err)
+	path := fmt.Sprintf("%s&sender=alice%%40example.test&source_id=%d", arrivalPath, src.ID)
+	start := getChangesPage(t, srv, path+"&start=now")
+	alice, err := st.EnsureParticipant("alice@example.test", "Alice", "example.test")
+	require.NoError(t, err)
+	bob, err := st.EnsureParticipant("bob@example.test", "Bob", "example.test")
+	require.NoError(t, err)
+	add := func(id string, sender int64) int64 {
+		msg, err := st.UpsertMessageContext(t.Context(), &store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: id, MessageType: "email", SenderID: sql.NullInt64{Int64: sender, Valid: true}})
+		require.NoError(t, err)
+		return msg
+	}
+	add("other", bob)
+	wanted := add("wanted", alice)
+	page := getChangesPage(t, srv, path+"&cursor="+start.NextCursor)
+	assert.Equal(t, []int64{wanted}, changedIDs(page))
+	assert.Equal(t, http.StatusBadRequest, doGet(t.Context(), srv, arrivalPath+"&sender=bob%40example.test&cursor="+start.NextCursor).Code)
+}
+
+func TestArrivalReplyAvailabilityScoped(t *testing.T) {
+	srv, st := newChangesServer(t)
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	parent := seedChangedMessages(t, st, 1)[0]
+	offline, err := st.GetOrCreateSource("gmail", "changes@example.com")
+	require.NoError(t, err)
+	live, err := st.GetOrCreateSource("test", "live@example.test")
+	require.NoError(t, err)
+	_, err = st.StartSyncContext(t.Context(), live.ID, "full")
+	require.NoError(t, err)
+	page := getChangesPage(t, srv, fmt.Sprintf("%s&reply_to_message_id=%d&start=now&wait_seconds=1", arrivalPath, parent))
+	assert.True(t, page.NotLive)
+	assert.Equal(t, []int64{offline.ID}, page.NotLiveSourceIDs)
+}
+
+func TestArrivalSourceAvailability(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	soon := now.Add(30 * time.Second).Format(time.RFC3339)
+	later := now.Add(time.Hour).Format(time.RFC3339)
+	for _, tc := range []struct {
+		name       string
+		status     SourceStatus
+		live, slow bool
+	}{
+		{"offline", SourceStatus{}, false, true},
+		{"soon", SourceStatus{Scheduled: true, NextSyncAt: &soon}, true, false},
+		{"slow", SourceStatus{Scheduled: true, NextSyncAt: &later}, true, true},
+		{"queued", SourceStatus{SchedulerQueued: true}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			live, slow := arrivalSourceAvailability(tc.status, now)
+			assert.Equal(t, tc.live, live)
+			assert.Equal(t, tc.slow, slow)
+		})
+	}
+}

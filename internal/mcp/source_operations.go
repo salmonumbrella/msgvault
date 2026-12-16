@@ -50,6 +50,7 @@ func sourceOperationalDefinitions() []operationalDefinition {
 			"conversation_ids":    {Type: schemaTypeArray, Items: safeIDSchema("Conversation ID")},
 			"source_ids":          {Type: schemaTypeArray, Items: safeIDSchema("Source ID")},
 			"person_id":           safeIDSchema("Durable person ID of the sender"),
+			"sender":              stringSchema("Sender address or handle"),
 			"reply_to_message_id": safeIDSchema("Explicit reply to this archived message"),
 			"incoming_only":       booleanSchema("Only messages received from others"),
 			"cursor":              stringSchema("Cursor from await_message. Omit to start now"),

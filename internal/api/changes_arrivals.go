@@ -18,11 +18,14 @@ type arrivalStore interface {
 }
 
 type arrivalScan struct {
-	store    arrivalStore
-	position changesPosition
-	replies  bool
-	head     int64
-	result   *ChangesResponse
+	store             arrivalStore
+	position          changesPosition
+	replies           bool
+	head              int64
+	result            *ChangesResponse
+	availabilityKnown bool
+	notLive           bool
+	notLiveIDs        []int64
 }
 
 func (s *Server) handleArrivals(w http.ResponseWriter, r *http.Request, position changesPosition, startNow bool, filter changesFilter, limit, wait int) {
@@ -138,6 +141,11 @@ func (a *arrivalScan) finish(s *Server, w http.ResponseWriter, r *http.Request, 
 		NextCursor: encodeArrivalCursor(next), ServerTime: page.ServerTime.UTC().Format(changesTimeLayout),
 		NotLive: true,
 	}
+	if a.availabilityKnown {
+		resp.NotLive, resp.NotLiveSourceIDs = a.notLive, a.notLiveIDs
+		a.position, a.result = next, resp
+		return
+	}
 	sources, err := a.store.ListSourcesContext(r.Context(), "")
 	if err != nil {
 		writeChangesError(w, s.changeFeedQueryError(r, err))
@@ -151,19 +159,49 @@ func (a *arrivalScan) finish(s *Server, w http.ResponseWriter, r *http.Request, 
 			return
 		}
 	}
+
+	var parentSource int64
+	if f.ReplyToMessageID != 0 {
+		lookup, ok := a.store.(interface {
+			MessageSourceID(context.Context, int64) (int64, error)
+		})
+		if !ok {
+			writeError(w, 503, "feature_unavailable", "Reply source lookup is unavailable")
+			return
+		}
+		parentSource, err = lookup.MessageSourceID(r.Context(), f.ReplyToMessageID)
+		if err != nil {
+			writeChangesError(w, s.changeFeedQueryError(r, err))
+			return
+		}
+	}
 	statuses, ok := s.sourceStatuses(w, r, a.store, sources, func(id int64) bool {
-		return (len(f.SourceIDs) == 0 || slices.Contains(f.SourceIDs, id)) && (len(f.ConversationIDs) == 0 || slices.Contains(conversationSources, id))
+		return (len(f.SourceIDs) == 0 || slices.Contains(f.SourceIDs, id)) && (len(f.ConversationIDs) == 0 || slices.Contains(conversationSources, id)) && (f.ReplyToMessageID == 0 || id == parentSource)
 	})
 	if !ok {
 		return
 	}
 	for _, status := range statuses {
-		if status.Scheduled || status.ActiveSync != nil {
+		live, slow := arrivalSourceAvailability(status, time.Now())
+		if live {
 			resp.NotLive = false
-		} else {
+		}
+		if slow {
 			resp.NotLiveSourceIDs = append(resp.NotLiveSourceIDs, status.ID)
 		}
 	}
+	a.availabilityKnown, a.notLive, a.notLiveIDs = true, resp.NotLive, resp.NotLiveSourceIDs
 	a.position = next
 	a.result = resp
+}
+
+// Scheduled sources still wait, but a distant or unknown next run is reported.
+func arrivalSourceAvailability(status SourceStatus, now time.Time) (live, slow bool) {
+	running := status.ActiveSync != nil || status.SchedulerQueued || status.SchedulerPending || status.SchedulerStartedAt != nil
+	soon := false
+	if status.NextSyncAt != nil {
+		at, err := time.Parse(time.RFC3339, *status.NextSyncAt)
+		soon = err == nil && !at.After(now.Add(60*time.Second))
+	}
+	return running || status.Scheduled, !running && !soon
 }

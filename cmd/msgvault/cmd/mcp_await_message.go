@@ -18,6 +18,7 @@ func supportsAwaitMessage(health *generated.HealthResponse) bool {
 
 type awaitMessageArguments struct {
 	Cursor           string  `json:"cursor"`
+	Sender           *string `json:"sender"`
 	PersonID         *int64  `json:"person_id"`
 	ReplyToMessageID *int64  `json:"reply_to_message_id"`
 	SourceIDs        []int64 `json:"source_ids"`
@@ -51,7 +52,7 @@ func (b *daemonMCPOperations) awaitMessage(ctx context.Context, args map[string]
 	}
 	query := &generated.ListChangedMessagesQuery{
 		Arrivals: new(true), Limit: new(int64(1)), SourceID: input.SourceIDs, ConversationID: input.ConversationIDs,
-		PersonID: input.PersonID, ReplyToMessageID: input.ReplyToMessageID, IncomingOnly: input.IncomingOnly,
+		PersonID: input.PersonID, Sender: input.Sender, ReplyToMessageID: input.ReplyToMessageID, IncomingOnly: input.IncomingOnly,
 	}
 	if input.Cursor == "" {
 		query.Start = new(generated.Now)

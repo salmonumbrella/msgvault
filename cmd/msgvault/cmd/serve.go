@@ -2739,6 +2739,14 @@ func (a *storeAPIAdapter) ConversationSourceIDs(ctx context.Context, ids []int64
 	return a.store.ConversationSourceIDs(ctx, ids)
 }
 
+func (a *storeAPIAdapter) MessageSourceID(ctx context.Context, id int64) (int64, error) {
+	return a.store.MessageSourceID(ctx, id)
+}
+
+func (a *storeAPIAdapter) SenderParticipantIDs(ctx context.Context, value string) ([]int64, error) {
+	return a.store.SenderParticipantIDs(ctx, value)
+}
+
 func (a *storeAPIAdapter) ChangeFeedBounds(ctx context.Context) (store.WatermarkBounds, error) {
 	return a.store.ChangeFeedBounds(ctx)
 }

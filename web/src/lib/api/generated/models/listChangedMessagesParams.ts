@@ -25,6 +25,10 @@ export type ListChangedMessagesParams = {
    */
   person_id?: number;
   /**
+   * Only messages sent by this address or handle
+   */
+  sender?: string;
+  /**
    * Source IDs; repeat for multiple sources (maximum 50)
    */
   source_id?: number[];

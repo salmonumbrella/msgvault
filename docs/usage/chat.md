@@ -1201,10 +1201,14 @@ for the first new message that matches your filters. For example, to wait up
 to 15 seconds for a reply to message 42 in conversation 9, pass
 `{"conversation_ids":[9],"reply_to_message_id":42,"timeout_seconds":15}`.
 The archive must have an explicit reply link. Use `person_id` to match a
-sender through their linked identities.
+sender through their linked identities, or `sender` for an address or handle.
+Filters combine with AND.
 
 The default wait is 30 seconds. Choose 1–60 seconds. The result includes
-a `cursor`, `not_live_source_ids` and one of these `status` values.
+a `cursor`, `not_live_source_ids` and one of these `status` values. The IDs
+include sources without a running or queued sync or a sync due within 60 seconds;
+a slower scheduled source can still complete the wait. Reply and conversation
+filters narrow the relevant sources.
 
 - `message` includes the masked `list_changes` row. Use `get_message` for
   details. Verification content stays masked without `verification.read`.
@@ -1221,7 +1225,7 @@ edits and messages deleted before the scan do not.
 
 | Tool | Use | Parameters |
 |---|---|---|
-| `await_message` | Wait for one matching arrival. | Optional `cursor`, `timeout_seconds`, `person_id`, `source_ids`, `conversation_ids`, `reply_to_message_id`, `incoming_only` |
+| `await_message` | Wait for one matching arrival. | Optional `cursor`, `timeout_seconds`, `person_id`, `sender`, `source_ids`, `conversation_ids`, `reply_to_message_id`, `incoming_only` |
 | `list_changes` | Follow arrivals and in-scope edits with a cursor. | Optional `start`, `cursor`, `limit`, `person_id`, `source_ids`, `conversation_ids`, `incoming_only` |
 | `get_operation_status` | Read operation lane readiness and latest runs. | — |
 | `list_operation_runs` | List durable operation history. Repeat filters when using a cursor. | Optional `kind`, `lane`, `state`, `started_from`, `started_before`, `limit`, `cursor` |

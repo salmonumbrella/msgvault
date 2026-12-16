@@ -4213,6 +4213,21 @@ func (s *Server) readChangesPage(w http.ResponseWriter, r *http.Request, positio
 		}
 	}
 
+	if filter.Sender != "" {
+		lookup, ok := s.store.(interface {
+			SenderParticipantIDs(context.Context, string) ([]int64, error)
+		})
+		if !ok {
+			writeError(w, 503, "feature_unavailable", "Sender lookup is unavailable")
+			return
+		}
+		filter.senders, err = lookup.SenderParticipantIDs(r.Context(), filter.Sender)
+		if err != nil {
+			writeChangesError(w, s.changeFeedQueryError(r, err))
+			return
+		}
+	}
+
 	if arrival != nil {
 		arrival.finish(s, w, r, filter, limit, page, archiveUID, digest)
 		return

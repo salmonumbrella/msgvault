@@ -113,13 +113,14 @@ func TestAwaitMessageReplyFilters(t *testing.T) {
 		case "/api/v1/messages/changes":
 			assert.Equal(t, "1", r.URL.Query().Get("reply_to_message_id"))
 			assert.Equal(t, "true", r.URL.Query().Get("incoming_only"))
+			assert.Equal(t, "alice@example.test", r.URL.Query().Get("sender"))
 			_, _ = fmt.Fprint(w, `{"messages":[{"id":2}],"next_cursor":"second"}`)
 		default:
 			assert.Fail(t, "unexpected request", r.URL.Path)
 		}
 	})
 	backend := &daemonMCPOperations{client: client, supported: []string{mcpserver.ToolAwaitMessage}}
-	result, err := backend.ExecuteOperation(t.Context(), mcpserver.ToolAwaitMessage, map[string]any{"cursor": "previous", "reply_to_message_id": 1, "incoming_only": true})
+	result, err := backend.ExecuteOperation(t.Context(), mcpserver.ToolAwaitMessage, map[string]any{"cursor": "previous", "reply_to_message_id": 1, "incoming_only": true, "sender": "alice@example.test"})
 	require.NoError(t, err)
 	out := operationOutput[mcpserver.AwaitMessageResult](t, result)
 	require.NotNil(t, out.Message)

@@ -717,6 +717,9 @@ type ListChangedMessagesQuery struct {
 	// PersonID Only messages sent by a linked identity of this person
 	PersonID *int64 `json:"person_id,omitempty"`
 
+	// Sender Only messages sent by this address or handle
+	Sender *string `json:"sender,omitempty"`
+
 	// SourceID Source IDs; repeat for multiple sources (maximum 50)
 	SourceID []int64 `json:"source_id,omitempty"`
 

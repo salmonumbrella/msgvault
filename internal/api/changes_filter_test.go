@@ -59,7 +59,7 @@ func TestChangesStartNowBindsFilter(t *testing.T) {
 }
 
 func TestChangesFilterMatchesAllDimensions(t *testing.T) {
-	f := changesFilter{PersonID: 4, participants: []int64{10, 11}, SourceIDs: []int64{1, 2}, ConversationIDs: []int64{8}, IncomingOnly: true}
+	f := changesFilter{PersonID: 4, participants: []int64{10, 11, 12}, Sender: "alice@example.test", senders: []int64{10, 11}, SourceIDs: []int64{1, 2}, ConversationIDs: []int64{8}, IncomingOnly: true}
 	for _, tc := range []struct {
 		name string
 		row  store.ChangedMessage

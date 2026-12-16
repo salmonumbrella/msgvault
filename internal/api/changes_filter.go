@@ -15,19 +15,25 @@ import (
 type changesFilter struct {
 	ReplyToMessageID           int64
 	PersonID                   int64
+	Sender                     string
 	SourceIDs, ConversationIDs []int64
 	IncomingOnly               bool
 	participants               []int64
+	senders                    []int64
 	grantRefs                  []changeGrantRef
 }
 
 func (f changesFilter) hasSelectors() bool {
-	return f.ReplyToMessageID != 0 || f.PersonID != 0 || len(f.SourceIDs) != 0 || len(f.ConversationIDs) != 0 || f.IncomingOnly
+	return f.ReplyToMessageID != 0 || f.PersonID != 0 || f.Sender != "" || len(f.SourceIDs) != 0 || len(f.ConversationIDs) != 0 || f.IncomingOnly
 }
 
 func parseChangesFilter(r *http.Request) (changesFilter, error) {
 	var f changesFilter
 	var err error
+	f.Sender = strings.TrimSpace(r.URL.Query().Get("sender"))
+	if r.URL.Query().Has("sender") && f.Sender == "" {
+		return f, newParamError("sender", "sender must not be empty")
+	}
 	f.ReplyToMessageID, _, err = queryInt64(r, "reply_to_message_id")
 	if err != nil {
 		return f, err
@@ -99,7 +105,8 @@ func (f changesFilter) digest() string {
 		IncomingOnly               bool
 		GrantRefs                  []changeGrantRef `json:",omitzero"`
 		ReplyToMessageID           int64            `json:",omitzero"`
-	}{f.PersonID, f.SourceIDs, f.ConversationIDs, f.IncomingOnly, f.grantRefs, f.ReplyToMessageID}, json.Deterministic(true))
+		Sender                     string           `json:",omitzero"`
+	}{f.PersonID, f.SourceIDs, f.ConversationIDs, f.IncomingOnly, f.grantRefs, f.ReplyToMessageID, f.Sender}, json.Deterministic(true))
 	if err != nil {
 		panic(err)
 	}
@@ -110,6 +117,7 @@ func (f changesFilter) digest() string {
 func (f changesFilter) matches(m store.ChangedMessage) bool {
 	return (f.ReplyToMessageID == 0 || f.ReplyToMessageID == m.ReplyToMessageID) &&
 		(f.PersonID == 0 || slices.Contains(f.participants, m.SenderID)) &&
+		(f.Sender == "" || slices.Contains(f.senders, m.SenderID)) &&
 		(len(f.SourceIDs) == 0 || slices.Contains(f.SourceIDs, m.SourceID)) &&
 		(len(f.ConversationIDs) == 0 || slices.Contains(f.ConversationIDs, m.ConversationID)) &&
 		(!f.IncomingOnly || !m.IsFromMe)

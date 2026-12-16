@@ -1920,8 +1920,8 @@ explicit reply link to a positive archive message ID.
   `cursor`, even after an empty page. Omit `start`. Arrival cursors are
   separate from ordinary change cursors. The arrival position needs no
   timestamp overlap, and `complete_through` is null.
-- `not_live_source_ids` lists relevant sources without a schedule or active
-  sync and is omitted when empty. If none are live, `not_live` is true and
+- `not_live_source_ids` lists relevant sources without an active or queued sync
+  or a sync scheduled in the next 60 seconds and is omitted when empty. If none are live, `not_live` is true and
   the request returns without waiting. A schedule does not guarantee
   delivery within the wait. The daemon releases the read snapshot and
   concurrency slot between scans and checks delegated access again on wake.

@@ -28691,6 +28691,11 @@ paths:
           schema:
             format: int64
             type: integer
+        - description: Only messages sent by this address or handle
+          in: query
+          name: sender
+          schema:
+            type: string
         - description: Source IDs; repeat for multiple sources (maximum 50)
           in: query
           name: source_id
