@@ -80,18 +80,24 @@ func matchUnsent(stored map[string]archivedMessage, prefix string, thread *Threa
 			candidates[identity{m.SenderName, messageStamp(m.SentAt)}] = nil
 		}
 	}
+	live := make(map[identity]bool)
+	anon := make(map[int64]bool)
+	for _, m := range thread.Messages {
+		stamp := messageStamp(m.SentAt)
+		live[identity{m.SenderName, stamp}] = true
+		if m.SenderName == "" {
+			anon[stamp] = true
+		}
+	}
 	for key, row := range stored {
 		id := identity{row.sender, messageStamp(row.sent)}
 		matches, ok := candidates[id]
-		if !ok || row.blank || !strings.HasPrefix(key, prefix) || strings.HasPrefix(key, prefix+"html_") {
+		if !ok || live[id] || anon[id.stamp] || row.blank || !strings.HasPrefix(key, prefix) || strings.HasPrefix(key, prefix+"html_") {
 			continue
 		}
 		row.reserved = true
 		stored[key] = row
 		candidates[id] = append(matches, key)
-	}
-	for _, m := range thread.Messages {
-		delete(candidates, identity{m.SenderName, messageStamp(m.SentAt)})
 	}
 	var mark []string
 	for id, keys := range candidates {
@@ -123,8 +129,21 @@ func (row archivedMessage) accepts(sender string) bool {
 func assignMessageKeys(stored map[string]archivedMessage, prefix, format string, messages []Message) ([]string, []bool) {
 	keys := make([]string, len(messages))
 	bases := make([]string, len(messages))
-	type cursor struct{ base, sender string }
-	next := make(map[cursor]int)
+	next := make(map[string]int)
+	existing := make(map[string][]int)
+	for key := range stored {
+		i := strings.LastIndexByte(key, '-')
+		if i < 0 {
+			continue
+		}
+		ordinal, err := strconv.Atoi(key[i+1:])
+		if err == nil && ordinal >= 0 && strconv.Itoa(ordinal) == key[i+1:] {
+			existing[key[:i+1]] = append(existing[key[:i+1]], ordinal)
+		}
+	}
+	for base := range existing {
+		slices.Sort(existing[base])
+	}
 	used := make(map[string]bool)
 	live := make(map[string]int)
 	offset := 0
@@ -146,18 +165,22 @@ func assignMessageKeys(stored map[string]archivedMessage, prefix, format string,
 		}
 		base := fmt.Sprintf("%s%sc%d-%x-", prefix, family, messageStamp(m.SentAt), digest[:6])
 		bases[i] = base
-		// Ordinals omit the sender. Each sender must be able to reclaim
-		// their own row even when an older export reverses the order.
-		c := cursor{base, m.SenderName}
-		for {
-			key := base + strconv.Itoa(next[c])
-			next[c]++
+		// Reclaim an existing identity before filling a gap left by GC.
+		for _, ordinal := range existing[base] {
+			key := base + strconv.Itoa(ordinal)
 			if !used[key] && stored[key].accepts(m.SenderName) {
 				keys[i] = key
-				used[key] = true
 				break
 			}
 		}
+		for keys[i] == "" {
+			key := base + strconv.Itoa(next[base])
+			next[base]++
+			if _, exists := stored[key]; !exists && !used[key] {
+				keys[i] = key
+			}
+		}
+		used[keys[i]] = true
 		// Older E2EE imports numbered only live messages. Skip an unsent
 		// position only if the archive actually contains it.
 		for {

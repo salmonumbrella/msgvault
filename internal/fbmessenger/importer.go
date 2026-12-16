@@ -599,17 +599,14 @@ func writeThreadToStore(
 			var priorID sql.NullInt64
 			var priorName, priorEmail sql.NullString
 			var priorIsFromMe bool
-			// COALESCE onto message_recipients.display_name because the
-			// seeded self (--me) participant is created with an empty
-			// display_name; falling back to what we wrote on the prior
-			// import preserves the sender label for self-authored rows.
+			// The recipient name preserves the original sender even when
+			// multiple names share a participant slug.
 			err := st.DB().QueryRowContext(
 				ctx,
 				st.Rebind(`SELECT m.sender_id, m.is_from_me,
-					COALESCE(NULLIF(p.display_name, ''),
-						(SELECT mr.display_name FROM message_recipients mr
+					COALESCE(NULLIF((SELECT mr.display_name FROM message_recipients mr
 						 WHERE mr.message_id = m.id AND mr.recipient_type = 'from'
-						 LIMIT 1)),
+						 LIMIT 1), ''), NULLIF(p.display_name, '')),
 					p.email_address
 				 FROM messages m
 				 LEFT JOIN participants p ON p.id = m.sender_id
