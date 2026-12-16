@@ -6812,6 +6812,7 @@ components:
     FirstSeenCoverage:
       properties:
         gaps:
+          description: Known gaps for visible messages associated with linked participants; an empty list does not establish a first-ever appearance.
           items:
             $ref: "#/components/schemas/FirstSeenCoverageGap"
           type: array

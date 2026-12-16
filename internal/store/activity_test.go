@@ -3703,10 +3703,10 @@ func TestFirstSeenSocialReconciliation(t *testing.T) {
 
 	person, _, err := st.CreatePersonFromParticipantContext(ctx, peer)
 	req.NoError(err)
-	var recipientQueued, controlQueued int
-	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_queue WHERE revision > processed_revision AND message_id = ?`, direct).Scan(&recipientQueued))
+	var marker, controlQueued int
+	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_participant_queue WHERE participant_id = ?`, peer).Scan(&marker))
 	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_queue WHERE revision > processed_revision AND message_id = ?`, unrelated).Scan(&controlQueued))
-	check.Equal(1, recipientQueued)
+	check.Equal(1, marker)
 	check.Zero(controlQueued)
 	_, err = activityExec(ctx, st, "UPDATE messages SET sent_at = NULL, received_at = NULL, internal_date = NULL WHERE id = ?", direct)
 	req.NoError(err)
@@ -3725,19 +3725,15 @@ func TestFirstSeenSocialReconciliation(t *testing.T) {
 
 	_, err = st.LinkParticipants(peer, commenter)
 	req.NoError(err)
-	var queued, unrelatedQueued int
-	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_queue WHERE revision > processed_revision AND message_id = ?`, first).Scan(&queued))
+	var unrelatedQueued int
+	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_participant_queue WHERE participant_id = ?`, commenter).Scan(&marker))
 	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_queue WHERE revision > processed_revision AND message_id = ?`, unrelated).Scan(&unrelatedQueued))
-	check.Equal(1, queued)
+	check.Equal(1, marker)
 	check.Zero(unrelatedQueued)
-	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_queue WHERE revision > processed_revision`).Scan(&queued))
-	check.Equal(1, queued)
-	var revisionBefore, revisionAfter int64
-	req.NoError(activityQueryRow(ctx, st, `SELECT revision FROM activity_projection_queue WHERE message_id = ?`, first).Scan(&revisionBefore))
 	_, err = st.LinkParticipants(peer, commenter)
 	req.NoError(err)
-	req.NoError(activityQueryRow(ctx, st, `SELECT revision FROM activity_projection_queue WHERE message_id = ?`, first).Scan(&revisionAfter))
-	check.Equal(revisionBefore, revisionAfter)
+	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_participant_queue WHERE participant_id = ?`, commenter).Scan(&marker))
+	check.Equal(1, marker)
 	limited, err := activity.NewProjector(st, activity.Options{Timezone: "UTC", BatchSize: 1, MaxBatches: 1})
 	req.NoError(err)
 	_, err = limited.RunOnce(ctx)
@@ -3900,7 +3896,7 @@ func TestFirstSeenCoverageVisibility(t *testing.T) {
 	check.Nil(undated.FirstSeenAt)
 	check.Nil(undated.FirstSeenEvidence)
 	check.False(undated.Stale)
-	check.Empty(undated.FirstSeenCoverage.Gaps)
+	check.Equal([]store.FirstSeenCoverageGap{{Kind: "undated_events", SourceType: f.Source.SourceType}}, undated.FirstSeenCoverage.Gaps)
 	_, err = activityExec(ctx, st, "UPDATE messages SET received_at = ? WHERE id = ?", at, id)
 	req.NoError(err)
 	projectFirstSeen(t, st)
@@ -3943,4 +3939,47 @@ func TestFirstSeenCoverageVisibility(t *testing.T) {
 	_, err = activityExec(ctx, st, "UPDATE messages SET message_type = ?, metadata = NULL WHERE id = ?", source.SourceType, comment)
 	req.NoError(err)
 	check.Equal(received.FirstSeenCoverage, firstSeenState(t, st, person.ID).FirstSeenCoverage)
+}
+
+func TestFirstSeenAmbiguousExportActors(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t).Store
+	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		source, identifier, wantGap string
+		wantEvidence                bool
+	}{
+		{"linkedin_export", "linkedin", "", true},
+		{"linkedin_export", "linkedin_export_name", "ambiguous_actor", false},
+		{"tiktok_export", "tiktok_export", "ambiguous_actor", false},
+	} {
+		t.Run(tc.identifier, func(t *testing.T) {
+			req, check := require.New(t), assert.New(t)
+			src, err := st.GetOrCreateSourceContext(ctx, tc.source, tc.identifier)
+			req.NoError(err)
+			actor, err := st.EnsureParticipantByIdentifierContext(ctx, tc.identifier, tc.identifier+":example", "Example")
+			req.NoError(err)
+			person, _, err := st.CreatePersonFromParticipantContext(ctx, actor)
+			req.NoError(err)
+			_, err = st.PersistMessageContext(ctx, &store.MessagePersistData{
+				Message:      &store.Message{SourceID: src.ID, SourceMessageID: "example", MessageType: tc.source, SenderID: sql.NullInt64{Int64: actor, Valid: true}, SentAt: sql.NullTime{Time: at, Valid: true}},
+				Conversation: &store.ConversationPersistData{SourceConversationID: "example", ConversationType: "public_comments"},
+				Recipients:   []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{actor}}},
+			})
+			req.NoError(err)
+			projectFirstSeen(t, st)
+			state := firstSeenState(t, st, person.ID)
+			if tc.wantEvidence {
+				check.NotNil(state.FirstSeenAt)
+			} else {
+				check.Nil(state.FirstSeenAt)
+			}
+			if tc.wantGap != "" {
+				check.Contains(state.FirstSeenCoverage.Gaps, store.FirstSeenCoverageGap{Kind: tc.wantGap, SourceType: tc.source})
+			}
+			if tc.source == "tiktok_export" {
+				check.Contains(state.FirstSeenCoverage.Gaps, store.FirstSeenCoverageGap{Kind: "timestamp_timezone_unknown", SourceType: tc.source})
+			}
+		})
+	}
 }

@@ -273,16 +273,14 @@ func (s *Store) bindPersonParticipantsOwnedTx(ctx context.Context, tx *loggedTx,
 		if err := s.lockActivityProjectionQueueFreshnessTx(ctx, tx); err != nil {
 			return false, err
 		}
-		for start := 0; start < len(inserted); start += 400 {
-			chunk := inserted[start:min(start+400, len(inserted))]
-			marks, args := sortedIDPlaceholders(chunk)
-			args = append(args, args...)
-			query := requeueActivityProjectionSQL(`SELECT message_id, 1, CURRENT_TIMESTAMP FROM (
-                SELECT id AS message_id FROM messages WHERE sender_id IN (` + marks + `)
-                UNION SELECT message_id FROM message_recipients WHERE participant_id IN (` + marks + `) AND recipient_type <> 'member'
-            ) affected WHERE 1=1`)
-			if _, err := tx.ExecContext(ctx, s.dialect.Rebind(query), args...); err != nil {
-				return false, fmt.Errorf("queue newly bound activity: %w", err)
+		for _, participantID := range inserted {
+			_, err := tx.ExecContext(ctx, s.dialect.Rebind(`
+				INSERT INTO activity_projection_participant_queue (participant_id, through_message_id)
+				VALUES (?, (SELECT COALESCE(MAX(id), 0) FROM messages))
+				ON CONFLICT (participant_id) DO UPDATE SET after_message_id = 0,
+				through_message_id = excluded.through_message_id`), participantID)
+			if err != nil {
+				return false, fmt.Errorf("queue newly bound participant activity: %w", err)
 			}
 		}
 		if err := s.markContactStateDirtyTx(ctx, tx, personID); err != nil {

@@ -218,11 +218,14 @@ participant when available and the identifier type when unambiguous. The date
 is the earliest eligible event in this archive. Earlier encounters may exist.
 
 Check `first_seen_coverage.gaps` for known limits by source type. Coverage
-looks at visible social messages sent by or addressed to linked participants. `likes_not_archived` means the
+looks at visible messages sent by or addressed to linked participants. `likes_not_archived` means the
 social importer does not collect public likes. Messenger, Instagram, and WhatsApp
 chat reactions do not count. Some exports give only the parent message time.
 `undated_events` means messages with no usable sent, received, or internal
-date were skipped. Only linked participants are examined; an empty list does
+date were skipped. `ambiguous_actor` identifies username-only TikTok or name-only
+LinkedIn participants whose appearances are excluded. TikTok exports also report
+`timestamp_timezone_unknown`: legacy imports do not retain whether the source
+specified a timezone. Only linked participants are examined; an empty list does
 not mean the first appearance ever is known.
 
 Separately, `stale` means activity projection is still catching up, for

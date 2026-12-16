@@ -6428,6 +6428,7 @@ func (f FirstContactIntroducer) Validate() error {
 }
 
 type FirstSeenCoverage struct {
+	// Gaps Known gaps for visible messages associated with linked participants; an empty list does not establish a first-ever appearance.
 	Gaps []FirstSeenCoverageGap `json:"gaps" validate:"required"`
 }
 

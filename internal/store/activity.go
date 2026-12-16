@@ -214,7 +214,8 @@ func validActivityDate(value string) bool {
 // activityProjectionPendingSQL includes roster changes awaiting message expansion.
 const activityProjectionPendingSQL = `EXISTS (
     SELECT 1 FROM activity_projection_queue WHERE revision > processed_revision
-) OR EXISTS (SELECT 1 FROM activity_projection_conversation_queue)`
+) OR EXISTS (SELECT 1 FROM activity_projection_conversation_queue)
+  OR EXISTS (SELECT 1 FROM activity_projection_participant_queue)`
 
 const activityProjectionPendingQuery = `SELECT CASE WHEN ` + activityProjectionPendingSQL + ` THEN 1 ELSE 0 END`
 
@@ -294,12 +295,18 @@ func (s *Store) ActivityProjectionPendingContext(ctx context.Context) (bool, err
 	args := append(append([]any{}, scopeArgs...), incomingArgs...)
 	args = append(args, scopeArgs...)
 	args = append(args, incomingArgs...)
+	args = append(args, scopeArgs...)
+	args = append(args, incomingArgs...)
+	args = append(args, scopeArgs...)
+	args = append(args, incomingArgs...)
 	args = append(args, watermark)
 	args = append(args, scopeArgs...)
 	args = append(args, incomingArgs...)
 	if err := s.db.QueryRowContext(ctx, s.dialect.Rebind(`
 		SELECT EXISTS (SELECT 1 FROM activity_projection_queue q JOIN messages m ON m.id = q.message_id WHERE q.revision > q.processed_revision`+filter+`)
 		    OR EXISTS (SELECT 1 FROM activity_projection_conversation_queue q JOIN messages m ON m.conversation_id = q.conversation_id WHERE m.id > q.after_message_id`+filter+`)
+		    OR EXISTS (SELECT 1 FROM activity_projection_participant_queue q JOIN messages m ON m.sender_id = q.participant_id AND m.id > q.after_message_id AND m.id <= q.through_message_id WHERE 1=1`+filter+`)
+		    OR EXISTS (SELECT 1 FROM activity_projection_participant_queue q JOIN message_recipients mr ON mr.participant_id = q.participant_id AND mr.message_id > q.after_message_id AND mr.message_id <= q.through_message_id AND mr.recipient_type <> 'member' JOIN messages m ON m.id = mr.message_id WHERE 1=1`+filter+`)
 		    OR EXISTS (SELECT 1 FROM messages m WHERE m.id > ?`+filter+`)
 	`), args...).Scan(&pending); err != nil {
 		return false, fmt.Errorf("check pending activity projection: %w", err)
@@ -857,7 +864,7 @@ type FirstSeenEvidence struct {
 
 // FirstSeenCoverage reports known gaps independently of projection freshness.
 type FirstSeenCoverage struct {
-	Gaps []FirstSeenCoverageGap `json:"gaps" nullable:"false"`
+	Gaps []FirstSeenCoverageGap `json:"gaps" nullable:"false" doc:"Known gaps for visible messages associated with linked participants; an empty list does not establish a first-ever appearance."`
 }
 
 type FirstSeenCoverageGap struct {
@@ -2227,7 +2234,7 @@ func (s *Store) lockActivityProjectionQueueFreshnessTx(
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx,
-		`LOCK TABLE activity_projection_queue, activity_projection_conversation_queue IN SHARE MODE`); err != nil {
+		`LOCK TABLE activity_projection_queue, activity_projection_conversation_queue, activity_projection_participant_queue IN SHARE MODE`); err != nil {
 		return fmt.Errorf("lock activity projection queue freshness: %w", err)
 	}
 	return nil

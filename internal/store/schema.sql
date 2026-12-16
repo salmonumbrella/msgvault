@@ -4109,6 +4109,18 @@ CREATE TABLE IF NOT EXISTS activity_projection_conversation_queue (
     after_message_id INTEGER NOT NULL DEFAULT 0
 );
 
+-- Participant link markers expand only the participant's indexed message edges.
+CREATE TABLE IF NOT EXISTS activity_projection_participant_queue (
+    participant_id INTEGER PRIMARY KEY,
+    after_message_id INTEGER NOT NULL DEFAULT 0,
+    through_message_id INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_recipient_participant_message
+    ON message_recipients(participant_id, message_id);
+CREATE INDEX IF NOT EXISTS idx_activity_messages_sender_id
+    ON messages(sender_id, id);
+
 CREATE INDEX IF NOT EXISTS idx_activity_projection_queue_pending
     ON activity_projection_queue(message_id)
     WHERE revision > processed_revision;
