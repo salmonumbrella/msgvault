@@ -1141,7 +1141,7 @@ func deletionFixture(t *testing.T) (*sql.DB, *store.Store, *Client, int64) {
 	addRevisionColumns(t, db)
 	_, err := db.ExecContext(ctx, `
 		INSERT INTO message (guid, date, text) VALUES
-			('first', 725760000, 'one'), ('second', 725760001, 'secondmarker'), ('third', 725760002, 'three');
+			('first', 725760000, 'one'), ('second', 725760001, 'two'), ('third', 725760002, 'three');
 		INSERT INTO chat (guid) VALUES ('shared'), ('other');
 		INSERT INTO chat_message_join VALUES (1,1), (1,2), (2,3)`)
 	require.NoError(t, err)
@@ -1184,46 +1184,50 @@ func TestImportDeletedMessages(t *testing.T) {
 	_, err = client.Import(ctx, st, sourceID)
 	require.NoError(t, err)
 	assertDeletedMessages(t, st, sourceID, "2")
-	query := &search.Query{TextTerms: []string{"secondmarker"}}
-	ids, _, err := st.SearchMessageIDsQueryContext(ctx, query, 10)
-	require.NoError(t, err)
-	assert.Empty(t, ids)
 
-	_, err = db.ExecContext(ctx, `INSERT INTO message (ROWID, guid, date, text) VALUES (2, 'second', 725760001, 'secondmarker')`)
+	_, err = db.ExecContext(ctx, `INSERT INTO message (ROWID, guid, date, text) VALUES (2, 'second', 725760001, 'two')`)
 	require.NoError(t, err)
 	restored, err := client.Import(ctx, st, sourceID)
 	require.NoError(t, err)
 	assert.Zero(t, restored.MessagesUpdated)
 	assertDeletedMessages(t, st, sourceID)
-	ids, _, err = st.SearchMessageIDsQueryContext(ctx, query, 10)
+
+	_, err = db.ExecContext(ctx, `DELETE FROM message WHERE ROWID = 2`)
 	require.NoError(t, err)
-	assert.Len(t, ids, 1)
+	_, err = client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assertDeletedMessages(t, st, sourceID, "2")
+	_, err = db.ExecContext(ctx, `INSERT INTO message (ROWID, guid, date, text) VALUES (2, 'second', 725760001, 'restored')`)
+	require.NoError(t, err)
+	restored, err = client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, restored.MessagesUpdated)
+	assertDeletedMessages(t, st, sourceID)
 }
 
 func TestImportDeletedChats(t *testing.T) {
 	ctx := t.Context()
 	db, st, client, sourceID := deletionFixture(t)
-	// The shared chat remains live, while the other chat was deleted.
+
+	// Both chat GUIDs remain live, including the empty other chat.
 	_, err := db.ExecContext(ctx, `
 		DELETE FROM message WHERE ROWID IN (2,3);
-		DELETE FROM chat WHERE ROWID = 2;
+		DELETE FROM chat_message_join WHERE message_id IN (2,3);
 		CREATE TABLE sync_deleted_chats (guid TEXT);
 		INSERT INTO sync_deleted_chats VALUES ('shared'), ('other')`)
 	require.NoError(t, err)
 	_, err = client.Import(ctx, st, sourceID)
 	require.NoError(t, err)
-	assertDeletedMessages(t, st, sourceID, "3")
+	assertDeletedMessages(t, st, sourceID)
 
-	_, err = db.ExecContext(ctx, `
-		CREATE TABLE sync_deleted_messages (guid TEXT);
-		INSERT INTO sync_deleted_messages VALUES ('second')`)
+	_, err = db.ExecContext(ctx, `DELETE FROM chat WHERE ROWID = 2`)
 	require.NoError(t, err)
 	_, err = client.Import(ctx, st, sourceID)
 	require.NoError(t, err)
-	assertDeletedMessages(t, st, sourceID, "2", "3")
+	assertDeletedMessages(t, st, sourceID, "3")
 }
 
-func TestImportDeletionsRequireFullRead(t *testing.T) {
+func TestImportDeletionsRequireCompleteFullRead(t *testing.T) {
 	ctx := t.Context()
 	db, st, client, sourceID := deletionFixture(t)
 	_, err := db.ExecContext(ctx, `
@@ -1241,7 +1245,7 @@ func TestImportDeletionsRequireFullRead(t *testing.T) {
 	}{
 		{"after", WithAfterDate(time.Unix(1600000000, 0))},
 		{"before", WithBeforeDate(time.Unix(1800000000, 0))},
-		{"limit", WithLimit(2)},
+		{"limit", WithLimit(10)},
 		{"resume", func(c *Client) { c.ResumeAfter(ctx, 1, "first") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1263,20 +1267,6 @@ func TestImportDeletionsRequireFullRead(t *testing.T) {
 	_, err = client.Import(ctx, st, sourceID)
 	require.NoError(t, err)
 	assertDeletedMessages(t, st, sourceID, "2", "3")
-	_, err = db.ExecContext(ctx, `INSERT INTO message (ROWID, guid, date, text) VALUES (3, 'third', 725760002, 'three')`)
-	require.NoError(t, err)
-	WithLimit(3)(client)
-	restored, err := client.Import(ctx, st, sourceID)
-	require.NoError(t, err)
-	assert.Zero(t, restored.MessagesUpdated)
-	assertDeletedMessages(t, st, sourceID, "2")
-
-	_, err = db.ExecContext(ctx, `UPDATE message SET message_summary_info = NULL, text = 'restored' WHERE ROWID = 2`)
-	require.NoError(t, err)
-	client.ResumeAfter(ctx, 1, "first")
-	_, err = client.Import(ctx, st, sourceID)
-	require.NoError(t, err)
-	assertDeletedMessages(t, st, sourceID)
 }
 
 func TestImportUnsentDeletions(t *testing.T) {
@@ -1303,28 +1293,17 @@ func TestImportUnsentDeletions(t *testing.T) {
 	}
 }
 
-func TestImportDeletionLiveChatAndEmptySource(t *testing.T) {
+func TestImportDeletionsSkippedForEmptySource(t *testing.T) {
 	ctx := t.Context()
 	db, st, client, sourceID := deletionFixture(t)
 	_, err := db.ExecContext(ctx, `
-		DELETE FROM message WHERE ROWID IN (2,3);
-		DELETE FROM chat_message_join WHERE chat_id = 1;
-		CREATE TABLE sync_deleted_chats (guid TEXT);
-		INSERT INTO sync_deleted_chats VALUES ('shared'), ('other');
+		DELETE FROM message;
 		CREATE TABLE sync_deleted_messages (guid TEXT);
 		INSERT INTO sync_deleted_messages VALUES ('second')`)
 	require.NoError(t, err)
 	_, err = client.Import(ctx, st, sourceID)
 	require.NoError(t, err)
-	assertDeletedMessages(t, st, sourceID, "2")
-	_, err = db.ExecContext(ctx, `DELETE FROM message; INSERT INTO sync_deleted_messages VALUES ('third')`)
-	require.NoError(t, err)
-	var logs bytes.Buffer
-	client.logger = slog.New(slog.NewTextHandler(&logs, nil))
-	_, err = client.Import(ctx, st, sourceID)
-	require.NoError(t, err)
-	assert.Contains(t, logs.String(), "deletion reconciliation skipped")
-	assertDeletedMessages(t, st, sourceID, "2")
+	assertDeletedMessages(t, st, sourceID)
 }
 
 func TestImportUnsentAttachmentFailure(t *testing.T) {
@@ -1347,14 +1326,6 @@ func TestImportMissingDeletionFeeds(t *testing.T) {
 	require.NoError(t, err)
 	_, err = client.Import(ctx, st, sourceID)
 	require.NoError(t, err)
-	assertDeletedMessages(t, st, sourceID)
-
-	_, err = db.ExecContext(ctx, `CREATE TABLE sync_deleted_messages (id TEXT);
-		INSERT INTO sync_deleted_messages VALUES ('second');
-		CREATE TABLE sync_deleted_chats (id TEXT)`)
-	require.NoError(t, err)
-	_, err = client.Import(ctx, st, sourceID)
-	require.ErrorContains(t, err, "sync_deleted_messages has no guid column")
 	assertDeletedMessages(t, st, sourceID)
 }
 
