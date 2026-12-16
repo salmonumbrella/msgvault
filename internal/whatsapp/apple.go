@@ -664,15 +664,11 @@ func fetchDuplicateAppleTextStanzas(
 
 func loadAppleLIDMap(ctx context.Context, chatDBPath string) (map[string]string, error) {
 	lidPath := filepath.Join(filepath.Dir(chatDBPath), "LID.sqlite")
-	if _, err := os.Stat(lidPath); err != nil {
+	db, err := sqliteutil.OpenReadOnlyDatabase(ctx, lidPath)
+	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return map[string]string{}, nil
 		}
-		return nil, err
-	}
-
-	db, err := sqliteutil.OpenReadOnlyDatabase(ctx, lidPath)
-	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = db.Close() }()

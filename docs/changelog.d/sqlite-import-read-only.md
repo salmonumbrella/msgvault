@@ -5,3 +5,5 @@
   copying any messages.
 - Signal Android imports open the backup database read-only, so closing the
   import no longer checkpoints its write-ahead log into the source.
+- WhatsApp imports open source databases read-only, preserving their
+  write-ahead logs when the import closes.
