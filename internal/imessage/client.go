@@ -216,6 +216,9 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 		summary.CheckedDigest = identity.checkedDigest
 		summary.ArchiveRevision, summary.ArchiveRevisionKnown = identity.revision, identity.revisionKnown
 	} else {
+		if c.fullRead() {
+			c.logger.Warn("deletion reconciliation skipped: empty message table cannot verify source identity")
+		}
 		return summary, nil
 	}
 
@@ -329,19 +332,14 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 			return summary, err
 		}
 
-		var rev revisions
 		for i, msg := range rows {
-			duplicate := i > 0 && msg.ROWID == rows[i-1].ROWID
-			if !duplicate {
-				rev = parseRevisions(msg.SummaryInfo)
+			// Keep the highest-numbered chat even when a message spans pages.
+			if i > 0 && msg.ROWID == rows[i-1].ROWID {
+				continue
 			}
-			// Every live join counts, even if the message fails to import.
-			// Only the highest-numbered chat supplies the archived message.
+			rev := parseRevisions(msg.SummaryInfo)
 			if deletions != nil && !rev.fullyRetracted() {
 				deletions.observeLive(messageIDs[i], &msg)
-			}
-			if duplicate {
-				continue
 			}
 			if err := ctx.Err(); err != nil {
 				return summary, err
@@ -367,8 +365,8 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 				if errors.Is(err, ErrAttachmentImport) {
 					// Keep scanning later messages and report the count once the scan ends.
 					// importMessage has already persisted this message row.
-					if deletions != nil && rev.fullyRetracted() && !stored[messageIDs[i]].DeletedFromSourceAt.Valid {
-						deletions.candidates[messageIDs[i]] = deletionCandidate{guid: msg.GUID}
+					if err := c.noteRetracted(ctx, deletions, messageIDs[i], &msg, rev.fullyRetracted(), stored[messageIDs[i]]); err != nil {
+						return summary, err
 					}
 					imported++
 					// The first failure explains the run; the count covers the rest.
@@ -388,11 +386,8 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 				continue
 			}
 
-			if deletions != nil && rev.fullyRetracted() {
-				id := messageIDs[i]
-				if !stored[id].DeletedFromSourceAt.Valid {
-					deletions.candidates[id] = deletionCandidate{guid: msg.GUID}
-				}
+			if err := c.noteRetracted(ctx, deletions, messageIDs[i], &msg, rev.fullyRetracted(), stored[messageIDs[i]]); err != nil {
+				return summary, err
 			}
 			imported++
 		}
@@ -452,10 +447,10 @@ func (c *Client) fetchPage(
 		LEFT JOIN handle h ON h.ROWID = m.handle_id
 		LEFT JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
 		LEFT JOIN chat c ON c.ROWID = cmj.chat_id
-		WHERE m.ROWID IN (SELECT ROWID FROM message WHERE ROWID > ?`
+		WHERE m.ROWID > ?`
 	args := []any{afterROWID}
 
-	clause, filterArgs := c.dateFilter("date")
+	clause, filterArgs := c.dateFilter("m.date")
 	sqlQuery += clause
 	args = append(args, filterArgs...)
 
@@ -466,8 +461,7 @@ func (c *Client) fetchPage(
 			pageSize = remaining
 		}
 	}
-	// Page by message before joining so a boundary cannot hide a live chat.
-	sqlQuery += ` ORDER BY ROWID LIMIT ?) ORDER BY m.ROWID ASC, cmj.chat_id DESC`
+	sqlQuery += ` ORDER BY m.ROWID ASC, cmj.chat_id DESC LIMIT ?`
 	args = append(args, pageSize)
 
 	dbRows, err := c.db.QueryContext(ctx, sqlQuery, args...)

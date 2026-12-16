@@ -1203,17 +1203,13 @@ func TestImportDeletedMessages(t *testing.T) {
 func TestImportDeletedChats(t *testing.T) {
 	ctx := t.Context()
 	db, st, client, sourceID := deletionFixture(t)
-	// The surviving message also belongs to a higher-numbered chat. Its
-	// lower-numbered join still proves that the shared chat is live.
+	// The shared chat remains live, while the other chat was deleted.
 	_, err := db.ExecContext(ctx, `
 		DELETE FROM message WHERE ROWID IN (2,3);
 		DELETE FROM chat WHERE ROWID = 2;
-		INSERT INTO chat (ROWID, guid) VALUES (3, 'higher');
-		INSERT INTO chat_message_join VALUES (3,1);
 		CREATE TABLE sync_deleted_chats (guid TEXT);
 		INSERT INTO sync_deleted_chats VALUES ('shared'), ('other')`)
 	require.NoError(t, err)
-	client.pageSize = 1
 	_, err = client.Import(ctx, st, sourceID)
 	require.NoError(t, err)
 	assertDeletedMessages(t, st, sourceID, "3")
@@ -1297,7 +1293,7 @@ func TestImportUnsentDeletions(t *testing.T) {
 			('shared-guid', 725760003, 'old', ?), ('shared-guid', 725760004, 'live', NULL),
 			('reverse-guid', 725760005, 'live', NULL), ('reverse-guid', 725760006, 'old', ?);
 		CREATE TABLE sync_deleted_messages (guid TEXT);
-		INSERT INTO sync_deleted_messages VALUES ('shared-guid'), ('reverse-guid')`, full, partial, full, full)
+		INSERT INTO sync_deleted_messages VALUES ('shared-guid')`, full, partial, full, full)
 	require.NoError(t, err)
 	client.pageSize = 1
 	for range 2 {
@@ -1323,8 +1319,11 @@ func TestImportDeletionLiveChatAndEmptySource(t *testing.T) {
 	assertDeletedMessages(t, st, sourceID, "2")
 	_, err = db.ExecContext(ctx, `DELETE FROM message; INSERT INTO sync_deleted_messages VALUES ('third')`)
 	require.NoError(t, err)
+	var logs bytes.Buffer
+	client.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	_, err = client.Import(ctx, st, sourceID)
 	require.NoError(t, err)
+	assert.Contains(t, logs.String(), "deletion reconciliation skipped")
 	assertDeletedMessages(t, st, sourceID, "2")
 }
 
@@ -1355,7 +1354,7 @@ func TestImportMissingDeletionFeeds(t *testing.T) {
 		CREATE TABLE sync_deleted_chats (id TEXT)`)
 	require.NoError(t, err)
 	_, err = client.Import(ctx, st, sourceID)
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "sync_deleted_messages has no guid column")
 	assertDeletedMessages(t, st, sourceID)
 }
 

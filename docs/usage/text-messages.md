@@ -346,10 +346,12 @@ counts as a deletion.
 A live message GUID overrides a deletion report for that message, including
 when another row with the same GUID is fully unsent. Any live chat GUID, even
 an empty or reused chat, overrides a deletion report for the chat, but Messages
-can still report individual messages in it as deleted. Filtered and resumed imports never mark
-deletions. An empty message table cannot verify the source, so it never marks
-deletions. Any import clears the mark when it successfully reads the message
-live again; a failure to clear it fails the import.
+can still report individual messages in it as deleted. Filtered and resumed
+imports never mark deletions. An empty message table cannot verify the source,
+so it never marks deletions and the import logs a warning. Any import clears
+the mark when it successfully reads the message live again; a failure to clear
+it fails the import. Concurrent imports of the same source are unsafe until
+whole-import snapshot protection is available; run them one at a time.
 
 If msgvault cannot decode a message's text or verify the current wording after
 an edit, it keeps any archived text and counts the message under
