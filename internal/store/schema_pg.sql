@@ -1402,9 +1402,13 @@ CREATE TABLE IF NOT EXISTS messages (
     UNIQUE(source_id, source_message_id)
 );
 
+-- Kinds 0 and 2 record insertions without and with a parent; kind 1 records
+-- the first later link of an initially unlinked message.
 CREATE TABLE IF NOT EXISTS message_arrivals (
     arrival_pos BIGINT PRIMARY KEY,
-    message_id BIGINT NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE
+    message_id BIGINT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    kind INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(message_id, kind)
 );
 CREATE TABLE IF NOT EXISTS message_arrival_clock (
     singleton INTEGER PRIMARY KEY,
@@ -1419,11 +1423,14 @@ ON CONFLICT (singleton) DO NOTHING;
 CREATE OR REPLACE FUNCTION record_message_arrival() RETURNS TRIGGER AS $$
 DECLARE
     pos BIGINT;
+    event_kind INTEGER := CASE WHEN TG_OP = 'INSERT' THEN CASE WHEN NEW.reply_to_message_id IS NULL THEN 0 ELSE 2 END ELSE 1 END;
 BEGIN
-    IF EXISTS (SELECT 1 FROM messages WHERE id = NEW.id) THEN
+    IF EXISTS (SELECT 1 FROM messages WHERE id = NEW.id) AND
+       (event_kind <> 1 OR EXISTS (SELECT 1 FROM message_arrivals WHERE message_id = NEW.id AND kind = 0)) AND
+       NOT EXISTS (SELECT 1 FROM message_arrivals WHERE message_id = NEW.id AND kind = event_kind) THEN
         UPDATE message_arrival_clock SET position = position + 1
         WHERE singleton = 1 RETURNING position INTO STRICT pos;
-        INSERT INTO message_arrivals(arrival_pos, message_id) VALUES (pos, NEW.id);
+        INSERT INTO message_arrivals(arrival_pos, message_id, kind) VALUES (pos, NEW.id, event_kind);
     END IF;
     RETURN NULL;
 END;
@@ -1431,6 +1438,11 @@ $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS trg_message_arrival ON messages;
 CREATE CONSTRAINT TRIGGER trg_message_arrival AFTER INSERT ON messages
 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION record_message_arrival();
+DROP TRIGGER IF EXISTS trg_message_reply_arrival ON messages;
+CREATE CONSTRAINT TRIGGER trg_message_reply_arrival AFTER UPDATE OF reply_to_message_id ON messages
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+WHEN (OLD.reply_to_message_id IS NULL AND NEW.reply_to_message_id IS NOT NULL)
+EXECUTE FUNCTION record_message_arrival();
 
 
 CREATE TABLE IF NOT EXISTS message_recipients (

@@ -2731,8 +2731,8 @@ func (a *storeAPIAdapter) MessageArrivalHead(ctx context.Context) (int64, time.T
 	return a.store.MessageArrivalHead(ctx)
 }
 
-func (a *storeAPIAdapter) ListMessageArrivals(ctx context.Context, after, through int64, limit int) (store.ChangedMessagePage, error) {
-	return a.store.ListMessageArrivals(ctx, after, through, limit)
+func (a *storeAPIAdapter) ListMessageArrivals(ctx context.Context, after, through, floor int64, replies bool, limit int) (store.ChangedMessagePage, error) {
+	return a.store.ListMessageArrivals(ctx, after, through, floor, replies, limit)
 }
 
 func (a *storeAPIAdapter) ConversationSourceIDs(ctx context.Context, ids []int64) ([]int64, error) {

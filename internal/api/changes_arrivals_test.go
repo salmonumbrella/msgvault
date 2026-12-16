@@ -145,3 +145,73 @@ func TestArrivalWaitReleasesReaders(t *testing.T) {
 		require.Len(t, pending, 1)
 	})
 }
+
+func TestArrivalLateReplyResume(t *testing.T) {
+	srv, st := newChangesServer(t)
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	ctx := t.Context()
+	source, err := st.GetOrCreateSource("slack", "late-fixture")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversation(ctx, source.ID, "late-thread", "Thread")
+	require.NoError(t, err)
+	add := func(id string, parent int64) int64 {
+		msg := &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: id, MessageType: "slack"}
+		if parent != 0 {
+			msg.ReplyToMessageID = sql.NullInt64{Int64: parent, Valid: true}
+		}
+		mid, err := st.UpsertMessageContext(ctx, msg)
+		require.NoError(t, err)
+		return mid
+	}
+	parent := add("parent", 0)
+	add("old", 0)
+	path := fmt.Sprintf("%s&reply_to_message_id=%d", arrivalPath, parent)
+	start := getChangesPage(t, srv, path+"&start=now")
+	normal := getChangesPage(t, srv, arrivalPath+"&start=now")
+	child := add("child", 0)
+	pending := getChangesPage(t, srv, path+"&cursor="+start.NextCursor)
+	require.Empty(t, pending.Messages)
+	ordinary := getChangesPage(t, srv, arrivalPath+"&cursor="+normal.NextCursor)
+	require.Equal(t, []int64{child}, changedIDs(ordinary))
+	require.NoError(t, st.SetReplyToContext(ctx, source.ID, "old", "parent"))
+	require.NoError(t, st.SetReplyToContext(ctx, source.ID, "child", "parent"))
+	linked := getChangesPage(t, srv, path+"&cursor="+pending.NextCursor)
+	assert.Equal(t, []int64{child}, changedIDs(linked))
+	assert.Empty(t, getChangesPage(t, srv, path+"&cursor="+linked.NextCursor).Messages)
+	assert.Empty(t, getChangesPage(t, srv, arrivalPath+"&cursor="+ordinary.NextCursor).Messages)
+	already := add("already", parent)
+	alreadyPage := getChangesPage(t, srv, path+"&cursor="+linked.NextCursor)
+	assert.Equal(t, []int64{already}, changedIDs(alreadyPage))
+	require.NoError(t, st.SetReplyToContext(ctx, source.ID, "already", "missing"))
+	require.NoError(t, st.SetReplyToContext(ctx, source.ID, "already", "parent"))
+	assert.Empty(t, getChangesPage(t, srv, path+"&cursor="+alreadyPage.NextCursor).Messages)
+}
+
+func TestArrivalLateReplyWake(t *testing.T) {
+	testutil.SkipIfPostgres(t, "virtual time exercises the SQLite wait loop")
+	synctest.Test(t, func(t *testing.T) {
+		srv, st := newChangesServer(t)
+		t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+		ctx := t.Context()
+		source, err := st.GetOrCreateSource("slack", "live-fixture")
+		require.NoError(t, err)
+		conv, err := st.EnsureConversation(ctx, source.ID, "thread", "Thread")
+		require.NoError(t, err)
+		parent, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "parent", MessageType: "slack"})
+		require.NoError(t, err)
+		_, err = st.StartSyncContext(ctx, source.ID, "full")
+		require.NoError(t, err)
+		path := fmt.Sprintf("%s&reply_to_message_id=%d&start=now&wait_seconds=20", arrivalPath, parent)
+		done := make(chan ChangesResponse, 1)
+		go func() { done <- getChangesPage(t, srv, path) }()
+		synctest.Wait()
+		child, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "child", MessageType: "slack"})
+		require.NoError(t, err)
+		synctest.Wait()
+		require.Empty(t, done)
+		require.NoError(t, st.SetReplyToContext(ctx, source.ID, "child", "parent"))
+		synctest.Wait()
+		require.Len(t, done, 1)
+		assert.Equal(t, []int64{child}, changedIDs(<-done))
+	})
+}

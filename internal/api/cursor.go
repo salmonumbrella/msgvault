@@ -57,6 +57,7 @@ type changesCursorPayload struct {
 	ID      *int64 `json:"i,omitzero" nullable:"false"`
 	Archive string `json:"a"`
 	Filter  string `json:"f,omitzero"`
+	Floor   *int64 `json:"s,omitzero"`
 }
 
 // encodeChangesCursor renders a feed position in archiveUID as the opaque token
@@ -94,11 +95,12 @@ func encodeChangesCursor(archiveUID string, position store.ChangedMessagesCursor
 // store.ChangedMessagesCursor is that start, so the zero changesPosition is
 // usable as it stands.
 type changesPosition struct {
-	arrivalPos int64
-	cursor     store.ChangedMessagesCursor
-	archive    string
-	filter     string
-	present    bool
+	arrivalPos   int64
+	arrivalFloor int64
+	cursor       store.ChangedMessagesCursor
+	archive      string
+	filter       string
+	present      bool
 }
 
 // decodeChangesCursor reads the SHAPE of a token this server issued: its format
@@ -236,14 +238,14 @@ func queryChangesCursor(r *http.Request) (changesPosition, error) {
 	data, ok := strings.CutPrefix(raw, "arrivals.")
 	decoded, err := base64.RawURLEncoding.DecodeString(data)
 	var payload changesCursorPayload
-	if !ok || err != nil || json.Unmarshal(decoded, &payload) != nil || payload.Time != "" || payload.ID == nil || *payload.ID < 0 || payload.Archive == "" {
+	if !ok || err != nil || json.Unmarshal(decoded, &payload) != nil || payload.Time != "" || payload.ID == nil || *payload.ID < 0 || payload.Archive == "" || payload.Floor == nil || *payload.Floor < 0 || *payload.Floor > *payload.ID {
 		return changesPosition{}, changesCursorError("is not an arrivals cursor")
 	}
-	return changesPosition{archive: payload.Archive, filter: payload.Filter, arrivalPos: *payload.ID, present: true}, nil
+	return changesPosition{archive: payload.Archive, filter: payload.Filter, arrivalPos: *payload.ID, arrivalFloor: *payload.Floor, present: true}, nil
 }
 
 func encodeArrivalCursor(p changesPosition) string {
-	data, err := json.Marshal(changesCursorPayload{ID: &p.arrivalPos, Archive: p.archive, Filter: p.filter}, json.Deterministic(true))
+	data, err := json.Marshal(changesCursorPayload{ID: &p.arrivalPos, Floor: &p.arrivalFloor, Archive: p.archive, Filter: p.filter}, json.Deterministic(true))
 	if err != nil {
 		panic(err)
 	}

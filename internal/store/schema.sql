@@ -1499,13 +1499,24 @@ CREATE TABLE IF NOT EXISTS messages (
 
 -- Only inserts after setup have arrival positions. AUTOINCREMENT keeps the
 -- high-water mark even when the newest message is permanently removed.
+-- Kind 0 is an initially unlinked insertion, 1 its first link, and 2 an
+-- insertion already linked to a parent.
 CREATE TABLE IF NOT EXISTS message_arrivals (
     arrival_pos INTEGER PRIMARY KEY AUTOINCREMENT,
-    message_id INTEGER NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE ON UPDATE CASCADE
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    kind INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(message_id, kind)
 );
 CREATE TRIGGER IF NOT EXISTS trg_message_arrival AFTER INSERT ON messages
 BEGIN
-    INSERT INTO message_arrivals(message_id) VALUES (NEW.id);
+    INSERT INTO message_arrivals(message_id, kind) VALUES (NEW.id, CASE WHEN NEW.reply_to_message_id IS NULL THEN 0 ELSE 2 END);
+END;
+CREATE TRIGGER IF NOT EXISTS trg_message_reply_arrival AFTER UPDATE OF reply_to_message_id ON messages
+WHEN OLD.reply_to_message_id IS NULL AND NEW.reply_to_message_id IS NOT NULL
+BEGIN
+    INSERT INTO message_arrivals(message_id, kind)
+    SELECT NEW.id, 1 WHERE EXISTS (SELECT 1 FROM message_arrivals WHERE message_id = NEW.id AND kind = 0)
+    ON CONFLICT(message_id, kind) DO NOTHING;
 END;
 
 

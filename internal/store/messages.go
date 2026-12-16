@@ -4376,6 +4376,7 @@ func (s *Store) SetReplyToContext(ctx context.Context, sourceID int64, childSour
 			return err
 		}
 		if !priorReply.Valid && parent.Valid {
+			tx.arrivals = s.db
 			return markConversationPolicyMessageMutationDirtyWith(q, convID.Int64, child)
 		}
 		return markConversationPolicyActivityDirtyWith(q, convID.Int64)

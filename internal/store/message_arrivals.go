@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// ChangeFeedWake closes on the next committed message insertion through this
+// ChangeFeedWake closes on the next committed message insertion or reply link through this
 // store. Subscribe before reading the position to avoid a missed commit.
 func (s *Store) ChangeFeedWake() <-chan struct{} {
 	d := s.db
@@ -41,13 +41,22 @@ func (s *Store) MessageArrivalHead(ctx context.Context) (int64, time.Time, error
 
 // ListMessageArrivals walks one committed prefix using the ordinary feed's
 // projection, sender fallback and source authorization.
-func (s *Store) ListMessageArrivals(ctx context.Context, after, through int64, limit int) (ChangedMessagePage, error) {
+func (s *Store) ListMessageArrivals(ctx context.Context, after, through, floor int64, replies bool, limit int) (ChangedMessagePage, error) {
 	scope, args := sourceScopeClause(ctx, "messages.source_id")
+	kind := " AND a.kind <> 1"
+	if replies {
+		kind = ` AND EXISTS (SELECT 1 FROM message_arrivals original WHERE original.message_id = a.message_id AND original.kind <> 1 AND original.arrival_pos > ?)
+		AND (a.kind = 1 OR (a.kind <> 1 AND NOT EXISTS (SELECT 1 FROM message_arrivals linked WHERE linked.message_id = a.message_id AND linked.kind = 1)))`
+	}
 	query := changedMessagesColumns + `, a.arrival_pos
 	FROM message_arrivals a JOIN messages ON messages.id = a.message_id
-	WHERE a.arrival_pos > ? AND a.arrival_pos <= ? AND messages.deleted_at IS NULL` + scope + `
+	WHERE a.arrival_pos > ? AND a.arrival_pos <= ? AND messages.deleted_at IS NULL` + kind + scope + `
 	ORDER BY a.arrival_pos LIMIT ?`
-	params := append([]any{after, through}, args...)
+	params := []any{after, through}
+	if replies {
+		params = append(params, floor)
+	}
+	params = append(params, args...)
 	return s.readChangedMessages(ctx, WatermarkBounds{}, query, append(params, limit)...)
 }
 

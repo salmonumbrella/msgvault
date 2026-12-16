@@ -13,13 +13,14 @@ type arrivalStore interface {
 	SourceStatusStore
 	ChangeFeedWake() <-chan struct{}
 	MessageArrivalHead(context.Context) (int64, time.Time, error)
-	ListMessageArrivals(context.Context, int64, int64, int) (store.ChangedMessagePage, error)
+	ListMessageArrivals(context.Context, int64, int64, int64, bool, int) (store.ChangedMessagePage, error)
 	ConversationSourceIDs(context.Context, []int64) ([]int64, error)
 }
 
 type arrivalScan struct {
 	store    arrivalStore
 	position changesPosition
+	replies  bool
 	head     int64
 	result   *ChangesResponse
 }
@@ -31,7 +32,7 @@ func (s *Server) handleArrivals(w http.ResponseWriter, r *http.Request, position
 		return
 	}
 	deadline := time.Now().Add(time.Duration(wait) * time.Second)
-	scan := arrivalScan{store: st, position: position}
+	scan := arrivalScan{store: st, position: position, replies: filter.ReplyToMessageID > 0}
 	for {
 		// Subscribe before opening the snapshot. A commit racing with the scan
 		// either appears in that snapshot or closes this channel.
@@ -101,16 +102,19 @@ func (a *arrivalScan) read(ctx context.Context, startNow bool, budget int) (stor
 		return store.ChangedMessagePage{}, err
 	}
 	a.head = head
+	if startNow {
+		a.position.arrivalFloor = head
+	}
 	if startNow || a.position.arrivalPos >= head {
 		return store.ChangedMessagePage{ServerTime: now}, nil
 	}
-	page, err := a.store.ListMessageArrivals(ctx, a.position.arrivalPos, head, budget+1)
+	page, err := a.store.ListMessageArrivals(ctx, a.position.arrivalPos, head, a.position.arrivalFloor, a.replies, budget+1)
 	page.ServerTime = now
 	return page, err
 }
 
 func (a *arrivalScan) finish(s *Server, w http.ResponseWriter, r *http.Request, f changesFilter, limit int, page store.ChangedMessagePage, archive, digest string) {
-	next := changesPosition{archive: archive, filter: digest, present: true, arrivalPos: max(a.head, a.position.arrivalPos)}
+	next := changesPosition{archive: archive, filter: digest, present: true, arrivalPos: max(a.head, a.position.arrivalPos), arrivalFloor: a.position.arrivalFloor}
 	var matches []store.ChangedMessage
 	more := false
 	for i, m := range page.Messages {
