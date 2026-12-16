@@ -121,7 +121,7 @@ func (s *Store) unsolicitedSubject(ctx context.Context, tx *loggedTx, m contactM
 }
 
 func (s *Store) priorThreadOrDomain(ctx context.Context, tx *loggedTx, target contactMessage) (bool, error) {
-	eligible := `m.id<>? AND (m.sent_at IS NULL OR m.sent_at<=?) AND m.deleted_at IS NULL
+	eligible := `m.id<>? AND m.deleted_at IS NULL
 		AND m.deleted_from_source_at IS NULL AND NOT ` + s.activityUnsentSQL()
 	var prior bool
 	if !target.email {
@@ -129,7 +129,7 @@ func (s *Store) priorThreadOrDomain(ctx context.Context, tx *loggedTx, target co
 			JOIN sources src ON src.id=m.source_id JOIN conversations c ON c.id=m.conversation_id
 			WHERE m.source_id=? AND m.conversation_id=? AND (`+senderOneToOneChat+`)
 			AND (`+s.senderNativeOwnershipSQL()+`) AND `+eligible+`)`,
-			target.source, target.conversation, target.id, target.sent.Time.UTC()).Scan(&prior)
+			target.source, target.conversation, target.id).Scan(&prior)
 		return prior, err
 	}
 
@@ -144,7 +144,7 @@ func (s *Store) priorThreadOrDomain(ctx context.Context, tx *loggedTx, target co
 		SELECT 1 FROM candidates mr JOIN messages m ON m.id=mr.message_id
 		JOIN sources src ON src.id=m.source_id JOIN conversations c ON c.id=m.conversation_id
 		WHERE c.conversation_type='email_thread' AND (
-			(mr.recipient_type='from' AND m.conversation_id=?) OR
+			(mr.recipient_type='from' AND m.conversation_id=? AND (m.sent_at IS NULL OR m.sent_at<=?)) OR
 			(mr.recipient_type IN ('to','cc','bcc') AND (`+s.senderNativeOwnershipSQL()+`)))
 		AND `+eligible+`
 	)
@@ -153,8 +153,8 @@ func (s *Store) priorThreadOrDomain(ctx context.Context, tx *loggedTx, target co
 			JOIN message_recipients mr ON mr.message_id=m.id
 			WHERE m.conversation_id=? AND (mr.email_address IS NULL OR TRIM(mr.email_address)='')
 			AND mr.recipient_type IN ('from','to','cc','bcc') AND `+eligible+`)`,
-		target.host, target.id, maxSenderRelationshipMessages+1, target.conversation, target.id, target.sent.Time.UTC(),
-		target.conversation, target.id, target.sent.Time.UTC()).Scan(&count, &prior, &incomplete)
+		target.host, target.id, maxSenderRelationshipMessages+1, target.conversation, target.sent.Time.UTC(), target.id,
+		target.conversation, target.id).Scan(&count, &prior, &incomplete)
 	if err == nil && !prior && (count > maxSenderRelationshipMessages || incomplete) {
 		return false, ErrSenderRelationshipLimit
 	}
@@ -219,7 +219,7 @@ func (s *Store) unsolicitedReason(ctx context.Context, tx *loggedTx, m contactMe
 	}
 	if m.email {
 		evidence, err := s.SenderRelationshipsWithOptions(ctx, []string{m.handle}, SenderRelationshipOptions{
-			ExcludeMessageID: m.id, SentThrough: m.sent.Time,
+			ExcludeMessageID: m.id,
 		})
 		if err != nil {
 			return "fail_open"
@@ -284,11 +284,16 @@ func (s *Store) EvaluateMessageUnsolicitedContext(ctx context.Context, id int64,
 	return result, nil
 }
 
-// MessageUnsolicitedContext never evaluates or writes. Active exclusions
-// mask a previous positive verdict for as long as the exclusion is active.
+// MessageUnsolicitedContext rechecks stored positives without writing.
 func (s *Store) MessageUnsolicitedContext(ctx context.Context, id int64) (*MessageUnsolicited, error) {
 	result := &MessageUnsolicited{MessageID: id}
-	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
+	snapshot, release, err := s.BeginReadSnapshotContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	ctx = snapshot
+	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		var at nullableTimestamp
 		err := tx.QueryRowContext(ctx, `SELECT COALESCE(u.label,''),COALESCE(u.reason,''),
 			COALESCE(u.automated_outreach_rule,FALSE),u.evaluated_at FROM messages m
@@ -307,11 +312,9 @@ func (s *Store) MessageUnsolicitedContext(ctx context.Context, id int64) (*Messa
 				result.Label, result.Reason = "not_unsolicited", "fail_open"
 				return nil
 			}
-			_, excluded, err := s.unsolicitedSubject(ctx, tx, m)
-			if err != nil {
-				result.Label, result.Reason = "not_unsolicited", "fail_open"
-			} else if excluded {
-				result.Label, result.Reason = "not_unsolicited", "excluded"
+			reason := s.unsolicitedReason(ctx, tx, m, result.AutomatedOutreachRule)
+			if reason != "classifier" {
+				result.Label, result.Reason = "not_unsolicited", reason
 			}
 		}
 		return nil

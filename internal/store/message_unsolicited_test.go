@@ -211,7 +211,7 @@ func TestPriorContactTimeAndDomain(t *testing.T) {
 			for _, offset := range []time.Duration{time.Hour, 0, -time.Hour} {
 				contactExec(t, f, "UPDATE messages SET sent_at=? WHERE id=?", date.Add(offset), other)
 				want := "prior_contact"
-				if offset > 0 {
+				if offset > 0 && !tc.sent {
 					want = "fail_open"
 				}
 				checkContact(t, f, id, true, want)
@@ -273,7 +273,7 @@ func TestPriorContactScopedChats(t *testing.T) {
 			in := store.TriageFeedbackInput{IdentifierType: tc.kind, Identifier: tc.other, Category: "unsolicited", Source: "human"}
 			_, err = f.Store.RecordTriageFeedbackContext(ctx, in)
 			require.NoError(t, err)
-			checkContact(t, f, id, true, "fail_open")
+			checkContact(t, f, id, true, "prior_contact")
 			dm(owner, now.Add(-time.Hour))
 			checkContact(t, f, id, true, "prior_contact")
 			in.Identifier = tc.handle
@@ -283,6 +283,41 @@ func TestPriorContactScopedChats(t *testing.T) {
 			third := f.EnsureParticipant("extra@example.com", "Third", "example.com")
 			require.NoError(t, f.Store.EnsureConversationParticipant(conv, third, "member"))
 			checkContact(t, f, id, true, "fail_open")
+		})
+	}
+}
+
+func TestPriorContactStatusRechecksEvidence(t *testing.T) {
+	for _, evidence := range []string{"send", "person", "own domain", "incomplete sync"} {
+		t.Run(evidence, func(t *testing.T) {
+			f := storetest.New(t)
+			id := priorContactMail(t, f)
+			outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
+			run, err := f.Store.StartSyncContext(t.Context(), f.Source.ID, "full")
+			require.NoError(t, err)
+			require.NoError(t, f.Store.CompleteSyncContext(t.Context(), run, "complete"))
+			checkContact(t, f, id, true, "classifier")
+			want := "prior_contact"
+			switch evidence {
+			case "send":
+				senderRelationshipMessage(t, f, true, "to", adSender)
+			case "person":
+				person := f.EnsureParticipant(adSender, "Sender", "example.test")
+				_, _, err = f.Store.CreatePersonFromParticipant(person)
+				require.NoError(t, err)
+				want = "person_bound"
+			case "own domain":
+				require.NoError(t, f.Store.AddAccountIdentityContext(t.Context(), f.Source.ID, "owner@offers.example.test", "manual"))
+				want = "same_org"
+			case "incomplete sync":
+				_, err = f.Store.StartSyncContext(t.Context(), f.Source.ID, "incremental")
+				require.NoError(t, err)
+				want = "fail_open"
+			}
+			got, err := f.Store.MessageUnsolicitedContext(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, "not_unsolicited", got.Label)
+			assert.Equal(t, want, got.Reason)
 		})
 	}
 }

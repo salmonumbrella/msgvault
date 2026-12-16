@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 )
 
@@ -49,8 +48,6 @@ type SenderRelationshipOptions struct {
 	// ExcludeMessageID prevents a draft receipt from using the draft itself
 	// as prior history, even if dedup retained source-native sent evidence.
 	ExcludeMessageID int64
-	// SentThrough limits outbound history, retaining ties and undated sends.
-	SentThrough time.Time
 }
 
 // SenderRelationships derives address-level relationships without reading
@@ -315,10 +312,6 @@ func (s *Store) senderKnownRelationships(ctx context.Context, tx *loggedTx, keys
 
 func (s *Store) senderOutboundCandidateIDs(ctx context.Context, tx *loggedTx, keys []string, sources []int64, options SenderRelationshipOptions, before int64, limit int) ([]int64, error) {
 	scope, sourceArgs := senderSourceScope(sources, options.ExcludeMessageID)
-	if !options.SentThrough.IsZero() {
-		scope += " AND (m.sent_at IS NULL OR m.sent_at <= ?)"
-		sourceArgs = append(sourceArgs, options.SentThrough.UTC())
-	}
 	args := make([]any, 0, len(keys)+len(sources)+3)
 	for _, key := range keys {
 		args = append(args, key)
