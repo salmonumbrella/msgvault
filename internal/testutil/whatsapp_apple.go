@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	_ "github.com/mattn/go-sqlite3"
+	_ "github.com/mattn/go-sqlite3" // Register the SQLite driver for synthetic fixtures.
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,7 +43,7 @@ const WhatsAppAppleFixtureSchema = `
 func NewWhatsAppAppleChatStorage(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "ChatStorage.sqlite")
-	execWhatsAppAppleFixture(t, path, WhatsAppAppleFixtureSchema+`
+	ExecSQLite(t, path, WhatsAppAppleFixtureSchema+`
 		INSERT INTO ZWACHATSESSION VALUES
 			(1, '15555550101@s.whatsapp.net', 'Alice Test', 0, 700000002),
 			(2, '120363000000000000@g.us', 'Test Group', 1, 700000010),
@@ -71,7 +71,7 @@ func NewWhatsAppAppleChatStorage(t *testing.T) string {
 // WriteWhatsAppAppleLID writes the matching LID.sqlite beside ChatStorage.sqlite.
 func WriteWhatsAppAppleLID(t *testing.T, dir string) {
 	t.Helper()
-	execWhatsAppAppleFixture(t, filepath.Join(dir, "LID.sqlite"), `
+	ExecSQLite(t, filepath.Join(dir, "LID.sqlite"), `
 		CREATE TABLE ZWAZACCOUNT (
 			ZIDENTIFIER TEXT,
 			ZPHONENUMBER TEXT
@@ -82,11 +82,12 @@ func WriteWhatsAppAppleLID(t *testing.T, dir string) {
 	`)
 }
 
-func execWhatsAppAppleFixture(t *testing.T, path, statements string) {
-	t.Helper()
+// ExecSQLite executes statements against a synthetic SQLite fixture and closes it.
+func ExecSQLite(tb testing.TB, path, statements string) {
+	tb.Helper()
 	db, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, db.Close()) }()
-	_, err = db.ExecContext(t.Context(), statements)
-	require.NoError(t, err)
+	require.NoError(tb, err)
+	defer func() { require.NoError(tb, db.Close()) }()
+	_, err = db.ExecContext(tb.Context(), statements)
+	require.NoError(tb, err)
 }

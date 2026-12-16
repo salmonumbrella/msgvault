@@ -41,17 +41,10 @@ func TestExportImportersBuiltCLI(t *testing.T) {
 		{"import-synctech-sms", []string{"--owner-phone", "+15550000001"}, writeSynctechSMSCommandFixture},
 		{"import-linkedin", []string{"linkedin", "--me", "https://www.linkedin.com/in/alex-example/"}, copyExport("linkedin/testdata/export")},
 		{"import-reddit", []string{"--me", "fictional_owner"}, copyExport("reddit/testdata/export")},
-		{"import-x", []string{"--me", "100001"}, func(t *testing.T) string {
-			dir := t.TempDir()
-			for _, name := range []string{"direct-messages.js", "direct-messages-group.js"} {
-				data, err := os.ReadFile(filepath.Join("../../../internal/xarchive/testdata", name))
-				require.NoError(t, err)
-				testutil.WriteFile(t, dir, name, data)
-			}
-			return dir
-		}},
+		{"import-x", []string{"--me", "100001"}, copyExport("xarchive/testdata")},
 		{"import-tiktok", []string{"tiktok"}, copyExport("tiktokexport/testdata/json")},
 		{"import-whatsapp", []string{"--phone", "+15555550100"}, func(t *testing.T) string {
+			t.Helper()
 			path := testutil.NewWhatsAppAppleChatStorage(t)
 			testutil.WriteWhatsAppAppleLID(t, filepath.Dir(path))
 			return path
@@ -91,9 +84,10 @@ func TestExportImportersBuiltCLI(t *testing.T) {
 				require.NoError(t, err, "pass %d\n%s", pass, output)
 				require.Equal(t, before, hashFiles(t, root), "source changed on pass %d", pass)
 
-				st, err := store.Open(filepath.Join(archive, "msgvault.db"))
+				st, err := store.OpenReadOnlyContext(t.Context(), filepath.Join(archive, "msgvault.db"))
 				require.NoError(t, err, "open archive on pass %d", pass)
 				defer func() { require.NoError(t, st.Close()) }()
+				require.NoError(t, st.ValidateSchemaContext(t.Context()), "validate archive schema on pass %d", pass)
 				var got counts
 				err = st.DB().QueryRowContext(t.Context(), `
 					SELECT COUNT(*),

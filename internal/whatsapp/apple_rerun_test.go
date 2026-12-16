@@ -16,11 +16,7 @@ import (
 
 func execAppleFixture(tb testing.TB, path, statements string) {
 	tb.Helper()
-	db, err := sql.Open("sqlite3", path)
-	require.NoError(tb, err)
-	_, err = db.ExecContext(tb.Context(), statements)
-	require.NoError(tb, err)
-	require.NoError(tb, db.Close())
+	testutil.ExecSQLite(tb, path, statements)
 }
 
 var appleRerunSentinel = time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
