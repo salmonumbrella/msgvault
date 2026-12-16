@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -33,10 +32,10 @@ func newSyncTelegramCmdWithDeps(syncAccount telegramAccountSyncer) *cobra.Comman
 	cmd := &cobra.Command{
 		Use:   "sync-telegram",
 		Short: "Sync text messages from Telegram accounts added with add-telegram",
-		Long: `Download new text messages from Telegram accounts added with add-telegram.
+		Long: `Download new text messages and sync edits from Telegram accounts added with add-telegram.
 
 The first sync of a chat reads its whole history, or the messages after
---after. Later syncs read only messages newer than the last stored one.
+--after. Later syncs read newer messages and apply available edits to archived messages.
 [telegram] chats, exclude_chats, and channels in config.toml select the chats;
 list-telegram-chats shows their keys.
 
@@ -136,11 +135,6 @@ func runTelegramSync(ctx context.Context, s *store.Store, cfg *config.Config, ac
 				_, _ = fmt.Fprintf(out, "Skipped %s: no access to the chat.\n", key)
 			}
 			for _, scope := range summary.EditGaps {
-				if out == io.Discard {
-					// Scheduled syncs have no command output.
-					slog.WarnContext(ctx, "Telegram no longer retains some edits", "source_id", source.ID, "scope", scope)
-					continue
-				}
 				_, _ = fmt.Fprintf(out, "Edits in %s may be missing: Telegram no longer keeps them.\n", scope)
 			}
 		}

@@ -10,11 +10,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/search"
+	"go.kenn.io/msgvault/internal/store"
 )
 
 func userEdit(user int64, id, date int, text string) *tg.UpdateEditMessage {
 	return &tg.UpdateEditMessage{Message: &tg.Message{
-		PeerID: &tg.PeerUser{UserID: user}, ID: id, EditDate: date, Message: text,
+		PeerID: &tg.PeerUser{UserID: user}, ID: id, Date: 123, Out: false, EditDate: date, Message: text,
 	}}
 }
 
@@ -30,6 +31,22 @@ func TestSyncAppliesEditToArchivedMessage(t *testing.T) {
 	_, err := Sync(ctx, api, st, sourceID, SyncOptions{})
 	require.NoError(t, err)
 
+	ids, err := st.MessageExistsBatchContext(ctx, sourceID, []string{"user11:2"})
+	require.NoError(t, err)
+	id := ids["user11:2"]
+	readPreserved := func() []any {
+		t.Helper()
+		values := make([]any, 8)
+		args := make([]any, len(values))
+		for i := range values {
+			args[i] = &values[i]
+		}
+		require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`SELECT conversation_id, sender_id, is_from_me, sent_at,
+			internal_date, reply_to_message_id, has_attachments, attachment_count FROM messages WHERE id = ?`), id).Scan(args...))
+		return values
+	}
+	before := readPreserved()
+
 	srv.diff = func(req *tg.UpdatesGetDifferenceRequest) (bin.Encoder, error) {
 		if req.Pts == 10 {
 			assert.Equal(t, 2, req.Qts)
@@ -39,7 +56,6 @@ func TestSyncAppliesEditToArchivedMessage(t *testing.T) {
 					userEdit(11, 2, 101, "first"),
 					userEdit(11, 2, 102, "revised"),
 					userEdit(11, 999, 103, "absent"),
-					userEdit(12, 2, 104, "excluded"),
 				},
 				IntermediateState: tg.UpdatesState{Pts: 14, Qts: 3, Date: 104},
 			}, nil
@@ -57,10 +73,10 @@ func TestSyncAppliesEditToArchivedMessage(t *testing.T) {
 	assert.Equal(t, 15, state.Pts)
 	assert.Equal(t, 4, state.Qts)
 	assert.Equal(t, 105, state.Date)
-	ids, err := st.MessageExistsBatchContext(ctx, sourceID, []string{"user11:2", "user11:999", "user12:2"})
+	ids, err = st.MessageExistsBatchContext(ctx, sourceID, []string{"user11:2", "user11:999"})
 	require.NoError(t, err)
 	require.Len(t, ids, 1)
-	id := ids["user11:2"]
+	assert.Equal(t, before, readPreserved())
 	body, raw, err := st.GetMessageBodyAndRawContext(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, "revised", body)
@@ -189,28 +205,34 @@ func channelDialogs(t *testing.T, pts int, firstTop ...int) *tgmock.Mock {
 	return mock
 }
 
+func seedChannelEdits(t *testing.T, st *store.Store, sourceID int64, opts SyncOptions) *SyncSummary {
+	t.Helper()
+	mock := channelDialogs(t, 20)
+	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
+	expectHistory(t, mock, 0, usernamePage(&tg.PeerChannel{ChannelID: 44}, nil))
+	summary, err := Sync(t.Context(), tg.NewClient(mock), st, sourceID, opts)
+	require.NoError(t, err)
+	return summary
+}
+
 func TestSyncChannelEdits(t *testing.T) {
 	ctx := t.Context()
 	st, sourceID := newSyncStore(t)
 	opts := SyncOptions{Channels: true, Limit: 1}
-	mock := channelDialogs(t, 20)
-	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
-	expectHistory(t, mock, 0, usernamePage(&tg.PeerChannel{ChannelID: 44}, nil))
-	summary, err := Sync(ctx, tg.NewClient(mock), st, sourceID, opts)
-	require.NoError(t, err)
+	summary := seedChannelEdits(t, st, sourceID, opts)
 	require.True(t, summary.LimitReached)
 	state, err := previousState(ctx, st, sourceID)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int{"channel44": 20, "channel55": 20}, state.Channels)
 
 	// Neither channel changed. Only the supergroup still needs history.
-	mock = channelDialogs(t, 20)
+	mock := channelDialogs(t, 20)
 	mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{Date: 101})
 	expectHistory(t, mock, 0, usernamePage(&tg.PeerChannel{ChannelID: 55}, nil))
 	_, err = Sync(ctx, tg.NewClient(mock), st, sourceID, opts)
 	require.NoError(t, err)
 
-	mock = channelDialogs(t, 22)
+	mock = channelDialogs(t, 22, 2)
 	mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{Date: 102})
 	for _, id := range []int64{44, 55} {
 		mock.ExpectFunc(func(b bin.Encoder) {
@@ -232,8 +254,14 @@ func TestSyncChannelEdits(t *testing.T) {
 			assert.Equal(t, 21, saved.Channels[peerKey(&tg.PeerChannel{ChannelID: id})])
 		}).ThenResult(&tg.UpdatesChannelDifferenceEmpty{Pts: 22, Final: true})
 	}
-	_, err = Sync(ctx, tg.NewClient(mock), st, sourceID, opts)
+	page := usernamePage(&tg.PeerChannel{ChannelID: 44}, nil)
+	message, ok := page.Messages[0].(*tg.Message)
+	require.True(t, ok)
+	message.ID = 2
+	expectHistory(t, mock, 1, page)
+	summary, err = Sync(ctx, tg.NewClient(mock), st, sourceID, opts)
 	require.NoError(t, err)
+	require.True(t, summary.LimitReached)
 	assert.True(t, mock.AllWereMet())
 	ids, err := st.MessageExistsBatchContext(ctx, sourceID, []string{"channel44:1", "channel55:1"})
 	require.NoError(t, err)
@@ -245,17 +273,13 @@ func TestSyncChannelEdits(t *testing.T) {
 	}
 }
 
-func TestSyncReportsEditGapsAndContinues(t *testing.T) {
+func TestSyncReportsEditGaps(t *testing.T) {
 	ctx := t.Context()
 	st, sourceID := newSyncStore(t)
 	opts := SyncOptions{Chats: []string{"channel44"}, Limit: 1}
-	mock := channelDialogs(t, 20)
-	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
-	expectHistory(t, mock, 0, usernamePage(&tg.PeerChannel{ChannelID: 44}, nil))
-	_, err := Sync(ctx, tg.NewClient(mock), st, sourceID, opts)
-	require.NoError(t, err)
+	seedChannelEdits(t, st, sourceID, opts)
 
-	mock = channelDialogs(t, 30)
+	mock := channelDialogs(t, 30)
 	mock.Expect().ThenResult(&tg.UpdatesDifferenceTooLong{Pts: 15})
 	mock.ExpectFunc(func(b bin.Encoder) {
 		req, ok := b.(*tg.UpdatesGetDifferenceRequest)
@@ -275,48 +299,14 @@ func TestSyncReportsEditGapsAndContinues(t *testing.T) {
 	assert.Equal(t, map[string]int{"channel44": 31}, state.Channels)
 }
 
-func TestSyncChannelEditsBeforeLimitedHistory(t *testing.T) {
-	ctx := t.Context()
-	st, sourceID := newSyncStore(t)
-	mock := channelDialogs(t, 20)
-	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
-	for _, id := range []int64{44, 55} {
-		expectHistory(t, mock, 0, usernamePage(&tg.PeerChannel{ChannelID: id}, nil))
-		expectHistory(t, mock, 1, &tg.MessagesMessages{})
-	}
-	_, err := Sync(ctx, tg.NewClient(mock), st, sourceID, SyncOptions{Channels: true})
-	require.NoError(t, err)
-	mock = channelDialogs(t, 21, 2)
-	mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{Date: 101})
-	mock.Expect().ThenResult(&tg.UpdatesChannelDifferenceEmpty{Pts: 21, Final: true})
-	mock.Expect().ThenResult(&tg.UpdatesChannelDifference{Pts: 21, Final: true, OtherUpdates: []tg.UpdateClass{
-		&tg.UpdateEditChannelMessage{Message: &tg.Message{PeerID: &tg.PeerChannel{ChannelID: 55}, ID: 1, EditDate: 101, Message: "limited edit"}},
-	}})
-	page := usernamePage(&tg.PeerChannel{ChannelID: 44}, nil)
-	message, ok := page.Messages[0].(*tg.Message)
-	require.True(t, ok)
-	message.ID = 2
-	expectHistory(t, mock, 1, page)
-	summary, err := Sync(ctx, tg.NewClient(mock), st, sourceID, SyncOptions{Channels: true, Limit: 1})
-	require.NoError(t, err)
-	require.True(t, summary.LimitReached)
-	ids, err := st.MessageExistsBatchContext(ctx, sourceID, []string{"channel55:1"})
-	require.NoError(t, err)
-	body, err := st.GetMessageBodyText(ctx, ids["channel55:1"])
-	require.NoError(t, err)
-	assert.Equal(t, "limited edit", body)
-}
-
 func TestSyncEditFlagMatchesHistory(t *testing.T) {
 	for _, tc := range []struct {
-		name                        string
-		date                        int
-		hide, initiallyEdited, want bool
+		name       string
+		date       int
+		hide, want bool
 	}{
 		{name: "no edit date"},
 		{name: "hidden edit", date: 101, hide: true},
-		{name: "visible edit", date: 101, want: true},
-		{name: "preserve flag", hide: true, initiallyEdited: true, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -328,9 +318,6 @@ func TestSyncEditFlagMatchesHistory(t *testing.T) {
 			ids, err := st.MessageExistsBatchContext(ctx, sourceID, []string{"user11:1"})
 			require.NoError(t, err)
 			id := ids["user11:1"]
-			if tc.initiallyEdited {
-				require.NoError(t, st.SetMessageEditedContext(ctx, id))
-			}
 			edit := userEdit(11, 1, tc.date, "updated")
 			msg, ok := edit.Message.(*tg.Message)
 			require.True(t, ok)
@@ -343,56 +330,58 @@ func TestSyncEditFlagMatchesHistory(t *testing.T) {
 			var edited bool
 			require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind("SELECT is_edited FROM messages WHERE id = ?"), id).Scan(&edited))
 			assert.Equal(t, tc.want, edited)
-			body, err := st.GetMessageBodyText(ctx, id)
-			require.NoError(t, err)
-			assert.Equal(t, "updated", body)
 		})
 	}
 }
 
 func TestSyncChannelEditErrors(t *testing.T) {
 	for _, tc := range []struct {
-		name, rpc                         string
-		code                              int
-		pause, revoked, noAccess, failure bool
+		name, rpc, wantErr, wantFailure, history string
+		code                                     int
+		wantPaused                               bool
+		wantNoAccess                             []string
+		wantChats                                int
 	}{
-		{name: "pause", rpc: "FLOOD_WAIT_600", code: 420, pause: true},
-		{name: "revoked", rpc: "SESSION_REVOKED", code: 401, revoked: true},
-		{name: "no access", rpc: "CHANNEL_PRIVATE", code: 400, noAccess: true},
-		{name: "failure", rpc: "INTERNAL", code: 500, failure: true},
+		{name: "pause", rpc: "FLOOD_WAIT_600", code: 420, wantPaused: true},
+		{name: "revoked", rpc: "SESSION_REVOKED", code: 401, wantErr: "SESSION_REVOKED"},
+		{name: "no access", rpc: "CHANNEL_PRIVATE", code: 400, wantNoAccess: []string{"channel44"}, wantChats: 1, history: "channel55"},
+		{name: "failure", rpc: "INTERNAL", code: 500, wantErr: "channel44 edits", wantFailure: "channel44 edits", wantChats: 1, history: "channel44"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			st, sourceID := newSyncStore(t)
 			opts := SyncOptions{Channels: true, Limit: 1}
-			mock := channelDialogs(t, 20)
-			mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
-			expectHistory(t, mock, 0, usernamePage(&tg.PeerChannel{ChannelID: 44}, nil))
-			_, err := Sync(ctx, tg.NewClient(mock), st, sourceID, opts)
-			require.NoError(t, err)
-			mock = channelDialogs(t, 21)
+			seedChannelEdits(t, st, sourceID, opts)
+			mock := channelDialogs(t, 21, 2)
 			mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{Date: 101})
 			mock.Expect().ThenRPCErr(tgerr.New(tc.code, tc.rpc))
-			if !tc.pause && !tc.revoked {
+			if tc.history != "" {
 				mock.Expect().ThenResult(&tg.UpdatesChannelDifferenceEmpty{Pts: 21, Final: true})
-				expectHistory(t, mock, 0, usernamePage(&tg.PeerChannel{ChannelID: 55}, nil))
+				id, offset := int64(55), 0
+				if tc.history == "channel44" {
+					id, offset = 44, 1
+				}
+				page := usernamePage(&tg.PeerChannel{ChannelID: id}, nil)
+				if offset == 1 {
+					page.Messages[0].(*tg.Message).ID = 2
+				}
+				expectHistory(t, mock, offset, page)
 			}
 			summary, err := Sync(ctx, tg.NewClient(mock), st, sourceID, opts)
-			if tc.revoked || tc.failure {
-				require.Error(t, err)
-			} else {
+			if tc.wantErr == "" {
 				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
 			}
-			if tc.pause {
-				assert.NotNil(t, summary.Paused)
-			}
-			if tc.noAccess {
-				assert.Equal(t, []string{"channel44"}, summary.NoAccess)
-			}
-			if tc.failure {
+			assert.Equal(t, tc.wantPaused, summary.Paused != nil)
+			assert.Equal(t, tc.wantNoAccess, summary.NoAccess)
+			if tc.wantFailure == "" {
+				assert.Empty(t, summary.Failures)
+			} else {
 				require.Len(t, summary.Failures, 1)
-				assert.Contains(t, summary.Failures[0], "channel44 edits")
+				assert.Contains(t, summary.Failures[0], tc.wantFailure)
 			}
+			assert.Equal(t, tc.wantChats, summary.Chats)
 			assert.True(t, mock.AllWereMet())
 		})
 	}

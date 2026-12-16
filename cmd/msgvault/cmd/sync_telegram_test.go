@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log/slog"
 	"os"
 	"strconv"
 	"testing"
@@ -150,10 +149,6 @@ func TestParseTelegramAfter(t *testing.T) {
 }
 
 func TestRunConfiguredTelegramSyncDefersPauseToNextTriggerAndRefreshesCache(t *testing.T) {
-	var logs bytes.Buffer
-	previous := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	cfg, s := newAddTelegramTestConfig(t)
 	cfg.Telegram.Chats = []string{"chat7"}
 	for _, id := range []string{"user42", "user43"} {
@@ -180,14 +175,13 @@ func TestRunConfiguredTelegramSyncDefersPauseToNextTriggerAndRefreshesCache(t *t
 			cancel()
 			return &telegramsync.SyncSummary{Paused: &telegramsync.FloodWaitError{Wait: 10 * time.Minute}}, nil
 		}
-		return &telegramsync.SyncSummary{Chats: 1, MessagesAdded: 3, EditGaps: []string{"channel44"}}, nil
+		return &telegramsync.SyncSummary{Chats: 1, MessagesAdded: 3}, nil
 	}
 
 	err := runConfiguredTelegramSync(ctx, s, syncer)
 	assert.Equal(t, scheduler.ErrDeferUntilNextTrigger, err)
 	assert.ElementsMatch(t, []int64{42, 43}, synced)
 	assert.Equal(t, 1, refreshes)
-	assert.Contains(t, logs.String(), "scope=channel44")
 }
 
 func TestRunConfiguredTelegramSyncReportsFailureAfterCacheRefresh(t *testing.T) {

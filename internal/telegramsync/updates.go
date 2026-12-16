@@ -126,10 +126,8 @@ func applyEdits(ctx context.Context, st *store.Store, sourceID int64, selected m
 			continue
 		}
 		key := peer + ":" + strconv.Itoa(msg.ID)
-		if prev := edits[key]; prev == nil {
+		if _, seen := edits[key]; !seen {
 			keys = append(keys, key)
-		} else if prev.EditDate > msg.EditDate {
-			continue
 		}
 		edits[key] = msg
 	}
@@ -152,11 +150,11 @@ func applyEdits(ctx context.Context, st *store.Store, sourceID int64, selected m
 		if prior.Decode(&bin.Buffer{Buf: old.Raw}) == nil && prior.EditDate > msg.EditDate {
 			continue
 		}
-		raw, err := encodeMessage(msg)
+		mapped, err := mapMessage(msg, Dialog{}, "", "", names{})
 		if err != nil {
 			return err
 		}
-		text := messageText(msg.Message, msg.Entities)
+		text := mapped.Text
 		snippet := textutil.PrefixRunes(strings.TrimSpace(text), 200)
 		batch = append(batch, &store.MessagePersistData{
 			Message: &store.Message{
@@ -166,7 +164,7 @@ func applyEdits(ctx context.Context, st *store.Store, sourceID int64, selected m
 				Snippet: sql.NullString{String: snippet, Valid: snippet != ""}, SizeEstimate: int64(len(text)),
 				PreserveAttachmentStats: true,
 			},
-			Edited: msg.EditDate != 0 && !msg.EditHide, PreserveLabels: true, RawMIME: raw, RawFormat: rawPayloadFormat,
+			Edited: mapped.EditedUnixtime != "", PreserveLabels: true, RawMIME: mapped.RawPayload, RawFormat: rawPayloadFormat,
 			BodyText: sql.NullString{String: text, Valid: text != ""}, FTS: &store.FTSDoc{Body: text},
 		})
 	}

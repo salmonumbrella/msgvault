@@ -8,7 +8,7 @@ Not in the latest release yet.
 
 Sync text messages from your own Telegram account into the archive, without
 an export and without a bridge. msgvault signs in as a separate session and
-downloads new messages and text edits when you run `sync-telegram` or on a
+downloads new messages when you run `sync-telegram` or on a
 daemon schedule.
 
 Synced messages use `message_type = telegram`, the same type as
@@ -106,10 +106,9 @@ the text of archived messages when Telegram reports an edit.
   The `chats` allowlist, `exclude_chats`, and Web UI settings select which chats
   sync. Edits made while a chat is unselected are not recovered when it is
   selected again. Channels and supergroups have separate histories. When you
-  select one again,
-  msgvault can catch up on edits that Telegram still keeps.
+  select one again, msgvault can catch up on edits that Telegram still keeps.
 - **Missing edits.** If Telegram no longer keeps some updates, the command
-  warns you and continues syncing. Scheduled syncs log the warning.
+  warns you and continues syncing.
 - **Interrupted runs.** The next run continues without duplicates.
 - **`--limit N`.** The sync stops after N new messages per account.
 - **Long waits.** If Telegram asks to wait more than five minutes, the sync
@@ -148,7 +147,7 @@ other accounts still sync.
 ## What is archived
 
 - The latest synced text, sender, time, replies, forwards, and the edited
-  flag. Edits replace the previous text in the archive and in search.
+  flag.
 - Link targets next to their text, as in exports.
 - The username of each person and of public groups and channels. When a
   person changes the username, the old one stays as history. Exports do not
