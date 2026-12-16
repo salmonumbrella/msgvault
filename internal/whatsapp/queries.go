@@ -112,14 +112,14 @@ func fetchChats(ctx context.Context, db *sql.DB) ([]waChat, error) {
 	return chats, rows.Err()
 }
 
-// fetchCrossChatKeys includes hidden chats and skipped message types because
-// they may own keys archived by an earlier import.
+// fetchCrossChatKeys checks the whole backup, including hidden chats and skipped
+// message types. Group TEXT and BLOB keys as the same string that Go scans.
 func fetchCrossChatKeys(ctx context.Context, db *sql.DB) (map[string]bool, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT key_id
+		SELECT CAST(key_id AS TEXT)
 		FROM message
-		WHERE key_id <> ''
-		GROUP BY key_id
+		WHERE CAST(key_id AS TEXT) <> ''
+		GROUP BY CAST(key_id AS TEXT)
 		HAVING COUNT(DISTINCT chat_row_id) > 1
 	`)
 	if err != nil {

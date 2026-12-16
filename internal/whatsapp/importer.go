@@ -134,6 +134,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 	totalLimit := opts.Limit
 	totalAdded := int64(0)
 	var crossChatSkipped int64
+	defer imp.reportCrossChatSkips(summary, &crossChatSkipped)
 
 	for _, chat := range chats {
 		// Clear reply map per chat to prevent unbounded growth.
@@ -556,12 +557,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 		imp.progress.OnChatComplete(chat.RawString, chatAdded)
 	}
 
-	if crossChatSkipped > 0 {
-		summary.Errors++
-		imp.progress.OnError(fmt.Errorf(
-			"Android messages skipped because their IDs occur in multiple chats: %d", crossChatSkipped,
-		))
-	}
+	imp.reportCrossChatSkips(summary, &crossChatSkipped)
 
 	// Update denormalised conversation counts for the WhatsApp source. Chats
 	// written before a cancel stay committed, so refresh them even when the
@@ -581,6 +577,17 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 	imp.progress.OnComplete(summary)
 
 	return summary, nil
+}
+
+// Drain the count before OnComplete or, on early return, from the defer.
+func (imp *Importer) reportCrossChatSkips(summary *ImportSummary, skipped *int64) {
+	if *skipped == 0 {
+		return
+	}
+	count := *skipped
+	*skipped = 0
+	summary.Errors++
+	imp.progress.OnError(fmt.Errorf("messages skipped on Android because their IDs occur in multiple chats: %d", count))
 }
 
 // handleMediaFile attempts to find and copy a media file to content-addressed storage.
