@@ -321,3 +321,34 @@ func TestPriorContactStatusRechecksEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestPriorContactCoverageIncomplete(t *testing.T) {
+	for _, tc := range []string{"bounded", "other source"} {
+		t.Run(tc, func(t *testing.T) {
+			f := storetest.New(t)
+			id := priorContactMail(t, f)
+			outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
+			run, err := f.Store.StartSyncContext(t.Context(), f.Source.ID, "full")
+			require.NoError(t, err)
+			if tc == "bounded" {
+				require.NoError(t, f.Store.CompleteSyncAndPreserveSourceCursorContext(t.Context(), run, f.Source.ID, "bounded"))
+			} else {
+				require.NoError(t, f.Store.CompleteSyncContext(t.Context(), run, "complete"))
+				_, err = f.Store.GetOrCreateSourceContext(t.Context(), "gmail", "other@example.test")
+				require.NoError(t, err)
+			}
+			checkContact(t, f, id, true, "fail_open")
+		})
+	}
+}
+
+func TestPriorContactNormalizedHistoricalDomain(t *testing.T) {
+	for _, address := range []string{"buyer@öffers.example.test", `"buyer@local"@xn--ffers-4qa.example.test`} {
+		t.Run(address, func(t *testing.T) {
+			f := storetest.New(t)
+			id := senderRelationshipMessage(t, f, false, "to", "no-reply@xn--ffers-4qa.example.test")
+			senderRelationshipMessage(t, f, true, "to", address)
+			checkContact(t, f, id, false, "prior_contact")
+		})
+	}
+}
