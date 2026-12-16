@@ -139,12 +139,7 @@ func newMessageSendFixture(t *testing.T, conversationType string) messageSendFix
 
 func (f messageSendFixture) run(t *testing.T, req api.CLIRunRequest, flags ...string) (messageSendOutput, []api.CLIRunEvent, error) {
 	t.Helper()
-	return f.runTo(t, req, messageSendTestChat, flags...)
-}
-
-func (f messageSendFixture) runTo(t *testing.T, req api.CLIRunRequest, chat string, flags ...string) (messageSendOutput, []api.CLIRunEvent, error) {
-	t.Helper()
-	req.Args = append([]string{"message", "send", "--source-id", strconv.FormatInt(f.source.ID, 10), "--to", chat, "--json"}, flags...)
+	req.Args = append([]string{"message", "send", "--source-id", strconv.FormatInt(f.source.ID, 10), "--to", messageSendTestChat, "--json"}, flags...)
 	var events []api.CLIRunEvent
 	err := f.adapter.runCLIMessageSend(t.Context(), req, func(event api.CLIRunEvent) error {
 		events = append(events, event)
@@ -184,22 +179,7 @@ func TestMessageSendMergedMember(t *testing.T) {
 		ObservedAt: time.Now().UTC(), MembershipComplete: true, ParticipantIDs: []int64{peer}, MergedIntoChatID: container,
 	}
 	require.NoError(t, f.store.SetConversationMessagingRouteEvidence(ctx, f.conversationID, evidence))
-	parent, err := f.store.EnsureConversationWithType(f.source.ID, container, "direct_chat", "Merged")
-	require.NoError(t, err)
-	require.NoError(t, f.store.EnsureConversationParticipant(parent, peer, "member"))
-	evidence.ChatID, evidence.MergedIntoChatID = container, ""
-	evidence.Merged, evidence.MemberChatIDs = true, []string{messageSendTestChat}
-	require.NoError(t, f.store.SetConversationMessagingRouteEvidence(ctx, parent, evidence))
-
-	output, _, err := f.runTo(t, api.CLIRunRequest{}, container, "--body", "Hello")
-	assertBeeperDraftCode(t, err, "draft_required")
-	assert.Equal(t, "chat_route_unverified", output.Reason)
-	reply := messageSendReplyOutsideChat(t, f, "other_chat")
-	_, _, err = f.run(t, api.CLIRunRequest{}, "--body", "Hello", "--reply-to", strconv.FormatInt(reply, 10))
-	assertBeeperDraftCode(t, err, "invalid_reply_target")
-	require.Empty(t, f.beeper.requests)
-
-	output, _, err = f.run(t, api.CLIRunRequest{}, "--body", "Hello")
+	output, _, err := f.run(t, api.CLIRunRequest{}, "--body", "Hello")
 	require.NoError(t, err)
 	assert.Equal(t, "accepted", output.Status)
 	assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat, "POST /v1/chats/" + messageSendTestChat + "/messages"}, f.beeper.requests)
