@@ -3,6 +3,7 @@ package imessage
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -57,6 +58,25 @@ func (c *Client) deletionCandidates(ctx context.Context, s *store.Store, sourceI
 	if err != nil {
 		return nil, fmt.Errorf("read deleted chats: %w", err)
 	}
+	if len(chats) > 0 {
+		rows, err := c.db.QueryContext(ctx, `SELECT COALESCE(guid, '') FROM chat`)
+		if err != nil {
+			return nil, fmt.Errorf("read live chats: %w", err)
+		}
+		for rows.Next() {
+			var guid string
+			if err := rows.Scan(&guid); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("read live chats: %w", err)
+			}
+			delete(chats, guid)
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("read live chats: %w", err)
+		}
+	}
 	d := &deletionScan{
 		candidates:   make(map[string]deletionCandidate),
 		deletedChats: chats,
@@ -93,13 +113,16 @@ func (d *deletionScan) observeLive(id string, msg *messageRow) {
 	if msg.GUID != "" {
 		d.liveMessages[msg.GUID] = true
 	}
-	if msg.ChatGUID != nil {
-		delete(d.deletedChats, *msg.ChatGUID)
-	}
 }
 
 func (d *deletionScan) apply(ctx context.Context, s *store.Store, sourceID int64) error {
-	for id, candidate := range d.candidates {
+	ids := make([]string, 0, len(d.candidates))
+	for id := range d.candidates {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		candidate := d.candidates[id]
 		if d.liveMessages[candidate.guid] || candidate.chatGUID != "" && !d.deletedChats[candidate.chatGUID] {
 			continue
 		}

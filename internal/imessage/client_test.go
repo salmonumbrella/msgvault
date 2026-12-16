@@ -1207,7 +1207,8 @@ func TestImportDeletedChats(t *testing.T) {
 	// lower-numbered join still proves that the shared chat is live.
 	_, err := db.ExecContext(ctx, `
 		DELETE FROM message WHERE ROWID IN (2,3);
-		INSERT INTO chat (guid) VALUES ('higher');
+		DELETE FROM chat WHERE ROWID = 2;
+		INSERT INTO chat (ROWID, guid) VALUES (3, 'higher');
 		INSERT INTO chat_message_join VALUES (3,1);
 		CREATE TABLE sync_deleted_chats (guid TEXT);
 		INSERT INTO sync_deleted_chats VALUES ('shared'), ('other')`)
@@ -1293,9 +1294,10 @@ func TestImportUnsentDeletions(t *testing.T) {
 		UPDATE message SET message_summary_info = ? WHERE ROWID = 2;
 		UPDATE message SET date_retracted = 123 WHERE ROWID = 3;
 		INSERT INTO message (guid, date, text, message_summary_info) VALUES
-			('shared-guid', 725760003, 'old', ?), ('shared-guid', 725760004, 'live', NULL);
+			('shared-guid', 725760003, 'old', ?), ('shared-guid', 725760004, 'live', NULL),
+			('reverse-guid', 725760005, 'live', NULL), ('reverse-guid', 725760006, 'old', ?);
 		CREATE TABLE sync_deleted_messages (guid TEXT);
-		INSERT INTO sync_deleted_messages VALUES ('shared-guid')`, full, partial, full)
+		INSERT INTO sync_deleted_messages VALUES ('shared-guid'), ('reverse-guid')`, full, partial, full, full)
 	require.NoError(t, err)
 	client.pageSize = 1
 	for range 2 {
@@ -1303,6 +1305,40 @@ func TestImportUnsentDeletions(t *testing.T) {
 		require.NoError(t, err)
 		assertDeletedMessages(t, st, sourceID, "1")
 	}
+}
+
+func TestImportDeletionLiveChatAndEmptySource(t *testing.T) {
+	ctx := t.Context()
+	db, st, client, sourceID := deletionFixture(t)
+	_, err := db.ExecContext(ctx, `
+		DELETE FROM message WHERE ROWID IN (2,3);
+		DELETE FROM chat_message_join WHERE chat_id = 1;
+		CREATE TABLE sync_deleted_chats (guid TEXT);
+		INSERT INTO sync_deleted_chats VALUES ('shared'), ('other');
+		CREATE TABLE sync_deleted_messages (guid TEXT);
+		INSERT INTO sync_deleted_messages VALUES ('second')`)
+	require.NoError(t, err)
+	_, err = client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assertDeletedMessages(t, st, sourceID, "2")
+	_, err = db.ExecContext(ctx, `DELETE FROM message; INSERT INTO sync_deleted_messages VALUES ('third')`)
+	require.NoError(t, err)
+	_, err = client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assertDeletedMessages(t, st, sourceID, "2")
+}
+
+func TestImportUnsentAttachmentFailure(t *testing.T) {
+	client, db, st, sourceID, _, dest := attachmentFixture(t, attachmentpolicy.Policy{})
+	addRevisionColumns(t, db)
+	full := revisionBlob(t, originalParts{"0": {"lo": 0, "le": 3}}, nil, 0)
+	_, err := db.ExecContext(t.Context(), `UPDATE message SET guid = 'unsent', message_summary_info = ? WHERE ROWID = 1`, full)
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(dest))
+	require.NoError(t, os.WriteFile(dest, []byte("synthetic blocker"), 0600))
+	_, err = client.Import(t.Context(), st, sourceID)
+	require.ErrorIs(t, err, ErrAttachmentImport)
+	assertDeletedMessages(t, st, sourceID, "1")
 }
 
 func TestImportMissingDeletionFeeds(t *testing.T) {
@@ -1369,8 +1405,7 @@ func TestImportDeletionWriteFailures(t *testing.T) {
 	_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER fail_clear BEFORE UPDATE OF deleted_from_source_at ON messages
 		BEGIN SELECT RAISE(ABORT, 'synthetic clear failure'); END`)
 	require.NoError(t, err)
-	summary, err := client.Import(ctx, st, sourceID)
-	require.NoError(t, err)
-	assert.Equal(t, 1, summary.Skipped)
+	_, err = client.Import(ctx, st, sourceID)
+	require.ErrorContains(t, err, "synthetic clear failure")
 	assertDeletedMessages(t, st, sourceID, "2")
 }

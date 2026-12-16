@@ -367,6 +367,9 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 				if errors.Is(err, ErrAttachmentImport) {
 					// Keep scanning later messages and report the count once the scan ends.
 					// importMessage has already persisted this message row.
+					if deletions != nil && rev.fullyRetracted() && !stored[messageIDs[i]].DeletedFromSourceAt.Valid {
+						deletions.candidates[messageIDs[i]] = deletionCandidate{guid: msg.GUID}
+					}
 					imported++
 					// The first failure explains the run; the count covers the rest.
 					level := slog.LevelDebug
@@ -419,12 +422,14 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 	return summary, scanErr
 }
 
+var errClearDeletion = errors.New("clear iMessage deletion")
+
 // fatalImportError returns the error that ends the run: cancellation or a failed archive write.
 func fatalImportError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if errors.Is(err, errAttachmentStore) {
+	if errors.Is(err, errAttachmentStore) || errors.Is(err, errClearDeletion) {
 		return err
 	}
 	return nil
@@ -644,7 +649,7 @@ func (c *Client) importMessage(
 	finish := func(msgID int64, countUpdate bool) error {
 		if existing.DeletedFromSourceAt.Valid && !rev.fullyRetracted() {
 			if err := s.ClearMessageDeletedFromSourceContext(ctx, sourceID, sourceMessageID); err != nil {
-				return fmt.Errorf("clear iMessage deletion: %w", err)
+				return fmt.Errorf("%w: %w", errClearDeletion, err)
 			}
 		}
 		return c.finishMessageAttachments(ctx, s, msgID, msg, summary, exists, countUpdate)

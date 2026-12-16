@@ -343,11 +343,13 @@ unsent. Marked messages stay in the archive, leave default search results,
 and become eligible for removal by `msgvault gc`. A missing row alone never
 counts as a deletion.
 
-A live message overrides a deletion report for that message. A live chat
-overrides a deletion report for the chat, but Messages can still report
-individual messages in it as deleted. Filtered and resumed imports never mark
+A live message GUID overrides a deletion report for that message, including
+when another row with the same GUID is fully unsent. Any live chat GUID, even
+an empty or reused chat, overrides a deletion report for the chat, but Messages
+can still report individual messages in it as deleted. Filtered and resumed imports never mark
+deletions. An empty message table cannot verify the source, so it never marks
 deletions. Any import clears the mark when it successfully reads the message
-live again.
+live again; a failure to clear it fails the import.
 
 If msgvault cannot decode a message's text or verify the current wording after
 an edit, it keeps any archived text and counts the message under
