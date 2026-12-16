@@ -97,7 +97,7 @@ func (imp *Importer) repairQuietRoster(ctx context.Context, syncID, sourceID int
 		return false, err
 	}
 	work := cs.RosterWork
-	if cs.MemberOf == "" && errors.Is(opts.budgetError(ctx, fetchErr), errBeeperBudgetExpired) && work != nil && work.Verified && (work.Phase == "matching" || work.Phase == "matching_retry") {
+	if errors.Is(opts.budgetError(ctx, fetchErr), errBeeperBudgetExpired) && work != nil && work.Verified && (work.Phase == "matching" || work.Phase == "matching_retry") {
 		return true, nil
 	}
 	if err := imp.store.InvalidateSourceConversationMessagingRouteEvidenceContext(ctx, sourceID, chatID); err != nil {
@@ -114,6 +114,7 @@ func (imp *Importer) repairQuietRoster(ctx context.Context, syncID, sourceID int
 		// Other accounts' rooms are expected in a merge. They are not
 		// missing chats or repair failures for the selected account.
 		cs.Gone = true
+		cs.RosterRetryAfter = formatWatermark(now.Add(rosterRepairBackoff))
 		return opts.stopRequested(), nil
 	}
 	if fetchErr == nil && (detail.ID != chatID || detail.AccountID != opts.AccountID) {
@@ -189,7 +190,7 @@ func (imp *Importer) repairQuietRoster(ctx context.Context, syncID, sourceID int
 }
 
 // syncMemberRosters uses each member's own detail and roster. Only accepted
-// rooms enter sync state, so other accounts never acquire a local chat.
+// rooms acquire conversations; rejected probes retain only retry state.
 func (imp *Importer) syncMemberRosters(ctx context.Context, syncID, sourceID int64, ch *Chat, opts ImportOptions, state *SyncState, sum *ImportSummary) error {
 	parent := state.Chats[ch.ID]
 	ids := ch.Merge.ChatIDs
@@ -205,18 +206,23 @@ func (imp *Importer) syncMemberRosters(ctx context.Context, syncID, sourceID int
 			continue
 		}
 		room := state.Chats[id]
-		if room != nil && room.MemberOf == "" && (room.Done || room.Newest != "" || room.Oldest != "") {
+		if room != nil && parseWatermark(room.RosterRetryAfter).After(time.Now().UTC()) {
 			continue
 		}
 		seen[id] = true
 		if room == nil {
 			room = &ChatState{}
 		}
+		// Keep standalone history state unless the member probe succeeds.
+		previous := *room
+		wasStandalone := room.MemberOf == "" && (room.Done || room.Newest != "" || room.Oldest != "")
 		room.MemberOf, room.Done = ch.ID, true
 		stop, err := imp.repairQuietRoster(ctx, syncID, sourceID, id, opts, room, time.Now().UTC(), sum)
-		if room.RosterWork != nil {
-			state.Chats[id] = room
+		if wasStandalone && (stop || err != nil || room.Gone || room.RosterRetryAfter != "") {
+			previous.RosterRetryAfter = room.RosterRetryAfter
+			*room = previous
 		}
+		state.Chats[id] = room
 		if err != nil || stop {
 			return err
 		}

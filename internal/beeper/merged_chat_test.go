@@ -849,6 +849,19 @@ func TestMergedMemberRoutes(t *testing.T) {
 	assert.Empty(t, state.Chats[ids[0]].MemberOf)
 	assert.Len(t, queryStoredBeeperMessages(t, st), 2)
 	assert.Equal(t, "archive_verified", routes()[0].Status)
+
+	// A previously standalone room can become an unlisted member.
+	f.mu.Lock()
+	standalone.SearchAccountID, standalone.MergedIntoChatID = "detail-only", parent
+	container.Merge.ChatIDs = []string{ids[0], ids[2]}
+	container.LastActivity = time.Now().UTC().Add(time.Second)
+	f.mu.Unlock()
+	syncAccount("work", false)
+	state, err = imp.loadResumeState(t.Context(), work, false)
+	require.NoError(t, err)
+	assert.Equal(t, parent, state.Chats[ids[0]].MemberOf)
+	assert.Equal(t, parent, routes()[0].MergedIntoChatID)
+	assert.Len(t, queryStoredBeeperMessages(t, st), 2)
 }
 
 func TestMergedMemberRosterProgress(t *testing.T) {
@@ -922,6 +935,56 @@ func TestMergedMemberRosterProgress(t *testing.T) {
 	state, err = imp.loadResumeState(t.Context(), sum.SourceID, false)
 	require.NoError(t, err)
 	assert.True(t, state.Chats[last].RosterWork.Verified)
-	assert.Len(t, state.Chats, 2)
+	assert.Len(t, state.Chats, maxRosterRepairsPerRun+2)
 	assert.Len(t, queryStoredBeeperMessages(t, st), 2)
+}
+
+func TestMergedMemberFailedProbeBackoff(t *testing.T) {
+	f := newFakeBeeper(t)
+	parent := &fakeChat{ID: "!parent:example.test", AccountID: "beeper", MemberAccountIDs: []string{"work"}, Type: "single", Merge: &ChatMerge{ChatIDs: []string{"!foreign:example.test", "!failed:example.test"}}, LastActivity: time.Now().UTC()}
+	f.addChat(parent)
+	f.addChat(&fakeChat{ID: "!foreign:example.test", AccountID: "other", SearchAccountID: "detail-only", Type: "single", MergedIntoChatID: parent.ID})
+	f.setChatGetFailure("!failed:example.test", true)
+	imp, _, closeServer := newTestImporter(t, f)
+	t.Cleanup(closeServer)
+	opts := ImportOptions{AccountID: "work", NoMedia: true}
+	for range 2 {
+		_, err := imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+	}
+	for _, id := range parent.Merge.ChatIDs {
+		count := 0
+		for _, req := range f.requests() {
+			if strings.HasPrefix(req, "/v1/chats/"+id+"?") {
+				count++
+			}
+		}
+		assert.Equal(t, 1, count, id)
+	}
+}
+
+func TestMergedMemberBudgetPreservesVerifiedWork(t *testing.T) {
+	f := newFakeBeeper(t)
+	imp, _, closeServer := newTestImporter(t, f)
+	t.Cleanup(closeServer)
+	room := &ChatState{MemberOf: "!parent:example.test", Done: true, RosterWork: &rosterWork{Verified: true, Phase: "matching"}}
+	stop, err := imp.repairQuietRoster(t.Context(), 0, 0, "!room:example.test", ImportOptions{AccountID: "work", StopAt: time.Now().Add(-time.Second)}, room, time.Now().UTC(), &ImportSummary{})
+	require.NoError(t, err)
+	assert.True(t, stop)
+	assert.True(t, room.RosterWork.Verified)
+	assert.Empty(t, room.RosterRetryAfter)
+}
+
+func TestMergedMemberReanchorWithoutState(t *testing.T) {
+	f := newFakeBeeper(t)
+	const room = "!room:example.test"
+	const parent = "!parent:example.test"
+	f.addChat(&fakeChat{ID: room, AccountID: "work", SearchAccountID: "detail-only", Type: "single", MergedIntoChatID: parent})
+	imp, _, closeServer := newTestImporter(t, f)
+	t.Cleanup(closeServer)
+	report, err := imp.planChatReanchor(t.Context(), 0, "work", store.BeeperReanchorConversation{SourceConversationID: room}, nil, true, map[string]Chat{}, AnchorResolution{}, false, 1, 1)
+	require.NoError(t, err)
+	assert.Equal(t, ReanchorChatNoHistory, report.Status)
+	assert.Equal(t, parent, report.chatState.MemberOf)
+	assert.True(t, report.chatState.Done)
 }

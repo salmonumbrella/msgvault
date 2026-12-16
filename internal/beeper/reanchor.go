@@ -361,6 +361,16 @@ func (imp *Importer) planChatReanchor(
 			return report, fmt.Errorf("probe live beeper chat %q: %w", chatID, err)
 		}
 	}
+	if existsLive && liveChat.IsDirect() && liveChat.MergedIntoChatID != "" && liveChat.AccountID == accountID && conv.ArchivedMessageCount == 0 {
+		if hasResolution {
+			return report, fmt.Errorf("chat %q has history only in its merge container %q", chatID, liveChat.MergedIntoChatID)
+		}
+		report.Status = ReanchorChatNoHistory
+		report.Action = "preserve-history"
+		report.Reason = "member room history belongs to the merge container"
+		report.chatState = &ChatState{MemberOf: liveChat.MergedIntoChatID, Done: true}
+		return report, nil
+	}
 	merged := isMergeContainer(&liveChat)
 
 	if !existsLive {

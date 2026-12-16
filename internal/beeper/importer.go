@@ -907,7 +907,7 @@ func (imp *Importer) enumerateChats(ctx context.Context, syncID, sourceID int64,
 		// marker. Never start a history walk from an unlisted member.
 		if detail.MergedIntoChatID != "" {
 			cs.MemberOf = detail.MergedIntoChatID
-			cs.Done, cs.Gone = true, true
+			cs.Done, cs.Gone = true, false
 			continue
 		}
 		chats = append(chats, chatVisit{Chat: *detail})
