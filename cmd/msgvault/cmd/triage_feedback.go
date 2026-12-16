@@ -12,6 +12,8 @@ import (
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
+const triageStatusCommand = "status"
+
 func init() {
 	rootCmd.AddCommand(newTriageFeedbackCommand())
 }
@@ -59,7 +61,7 @@ func newTriageFeedbackCommand() *cobra.Command {
 			if len(args) > 0 {
 				var err error
 				kind := "exclusion"
-				if cmd.Name() == "evaluate" || cmd.Name() == "status" {
+				if cmd.Name() == "evaluate" || cmd.Name() == triageStatusCommand {
 					kind = "message"
 				}
 				id, err = positivePersonCLIArg(cmd, args[0], kind)
@@ -81,7 +83,7 @@ func newTriageFeedbackCommand() *cobra.Command {
 			out := cmd.OutOrStdout()
 			var result any
 			switch cmd.Name() {
-			case "status", "evaluate":
+			case triageStatusCommand, "evaluate":
 				var row *store.MessageUnsolicited
 				if cmd.Name() == "evaluate" {
 					row, err = client.EvaluateMessageUnsolicited(ctx, id, rule)

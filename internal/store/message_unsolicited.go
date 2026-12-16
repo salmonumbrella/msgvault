@@ -53,7 +53,7 @@ func (s *Store) contactMessage(ctx context.Context, tx *loggedTx, id int64) (con
 	}
 	m.email = IsEmailMessageType(m.kind)
 	if m.email {
-		m.kind = "email"
+		m.kind = string(ChannelEmail)
 		if !thread || deliveryMailbox(m.handle) == "" || m.handle != strings.ToLower(m.handle) {
 			return m, ErrInvalidTriageFeedback
 		}
@@ -357,12 +357,11 @@ func (s *Store) MessageUnsolicitedContext(ctx context.Context, id int64) (*Messa
 		}
 		result.Evaluated, result.EvaluatedAt = true, &at.Time
 		if result.Label == TriageCategoryUnsolicited {
+			reason := "fail_open"
 			m, err := s.contactMessage(ctx, tx, id)
-			if err != nil || !m.email {
-				result.Label, result.Reason = "not_unsolicited", "fail_open"
-				return nil
+			if err == nil && m.email {
+				reason = s.unsolicitedReason(ctx, tx, m, result.AutomatedOutreachRule)
 			}
-			reason := s.unsolicitedReason(ctx, tx, m, result.AutomatedOutreachRule)
 			if reason != "classifier" {
 				result.Label, result.Reason = "not_unsolicited", reason
 			}
