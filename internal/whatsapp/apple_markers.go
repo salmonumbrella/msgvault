@@ -15,7 +15,7 @@ import (
 // appleChatMarkerVersion names the marker layout and the message derivation
 // it vouches for. Bump it when either changes so the next import compares
 // every chat again.
-const appleChatMarkerVersion = 3
+const appleChatMarkerVersion = 4
 
 // appleChatMarkerState is the Apple import's source sync cursor: one change
 // marker per chat, valid only after the sync run that wrote it and under the
@@ -45,8 +45,10 @@ type appleChatAggregate struct {
 	// Z_PK and Z_OPT total alone cannot tell that rows moved between chats.
 	// RowMix sums a hash of each Z_PK, so two row sets with equal sums still
 	// differ.
-	RowSum       int64
-	RowMix       int64
+	RowSum int64
+	RowMix int64
+	// RevokedMix catches changes to revoke status even with the same Z_OPT.
+	RevokedMix   int64
 	Members      int64
 	MemberRowSum int64
 	MemberOptSum int64
@@ -77,7 +79,7 @@ func fetchAppleChatAggregates(
 	// sums of Z_PK.
 	rows, err := db.QueryContext(ctx, `
 		WITH scrambled AS (
-			SELECT ZCHATSESSION, Z_PK, Z_OPT, ZGROUPMEMBER, ZMESSAGEDATE,
+			SELECT ZCHATSESSION, Z_PK, Z_OPT, ZGROUPMEMBER, ZMESSAGEDATE, ZMESSAGETYPE,
 			       (Z_PK * 2654435761) % 4294967291 AS x
 			FROM ZWAMESSAGE
 			WHERE ZCHATSESSION IS NOT NULL
@@ -88,13 +90,14 @@ func fetchAppleChatAggregates(
 		SELECT m.ZCHATSESSION, COUNT(*), MAX(m.Z_PK),
 		       COALESCE(MAX(CAST(m.ZMESSAGEDATE AS REAL)), 0), COUNT(m.Z_OPT),
 		       COALESCE(SUM(m.Z_OPT), 0), COALESCE(SUM(m.mix * m.Z_OPT), 0),
-		       SUM(m.Z_PK), SUM(m.mix), COUNT(gm.Z_PK),
+		       SUM(m.Z_PK), SUM(m.mix), SUM(CASE WHEN m.ZMESSAGETYPE = ? THEN m.mix ELSE 0 END),
+		       COUNT(gm.Z_PK),
 		       COALESCE(SUM(gm.Z_PK), 0), COUNT(gm.Z_OPT),
 		       COALESCE(SUM(gm.Z_OPT), 0)
 		FROM mixed m
 		LEFT JOIN ZWAGROUPMEMBER gm ON gm.Z_PK = m.ZGROUPMEMBER
 		GROUP BY m.ZCHATSESSION
-	`)
+	`, appleRevokedType)
 	if err != nil {
 		return nil, false, fmt.Errorf("aggregate Apple messages: %w", err)
 	}
@@ -107,7 +110,7 @@ func fetchAppleChatAggregates(
 		if err := rows.Scan(
 			&chatRowID, &aggregate.Messages, &aggregate.MaxRowID, &aggregate.LatestDate,
 			&messagesWithOpt,
-			&aggregate.OptSum, &aggregate.OptMix, &aggregate.RowSum, &aggregate.RowMix,
+			&aggregate.OptSum, &aggregate.OptMix, &aggregate.RowSum, &aggregate.RowMix, &aggregate.RevokedMix,
 			&aggregate.Members, &aggregate.MemberRowSum,
 			&membersWithOpt, &aggregate.MemberOptSum,
 		); err != nil {
@@ -163,10 +166,10 @@ func appleChatMarker(
 	}
 	// Stored as a short digest: the cursor is read with every source and
 	// shouldn't carry contact names.
-	sum := sha256.Sum256(fmt.Appendf(nil, "%d %q %q %d %d %v %d %d %d %d %d %d %d",
+	sum := sha256.Sum256(fmt.Appendf(nil, "%d %q %q %d %d %v %d %d %d %d %d %d %d %d",
 		conversationID, chat.RawJID, chat.Name, aggregate.Messages, aggregate.MaxRowID,
 		aggregate.LatestDate,
-		aggregate.OptSum, aggregate.OptMix, aggregate.RowSum, aggregate.RowMix,
+		aggregate.OptSum, aggregate.OptMix, aggregate.RowSum, aggregate.RowMix, aggregate.RevokedMix,
 		aggregate.Members, aggregate.MemberRowSum, aggregate.MemberOptSum,
 	))
 	return hex.EncodeToString(sum[:8])

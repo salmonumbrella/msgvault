@@ -112,6 +112,38 @@ func fetchChats(ctx context.Context, db *sql.DB) ([]waChat, error) {
 	return chats, rows.Err()
 }
 
+// fetchAndroidRevocations counts occurrences of keys with explicit revoke
+// evidence. A key shared with another row is ambiguous even across pages.
+// Types 15 and 64 alone can also represent calls.
+func fetchAndroidRevocations(ctx context.Context, db *sql.DB) (map[string]int, error) {
+	if !hasColumn(ctx, db, "message_revoked", "message_row_id") {
+		return nil, nil
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT key_id, COUNT(*) FROM message
+		WHERE key_id IN (
+			SELECT m.key_id FROM message_revoked r
+			JOIN message m ON m._id = r.message_row_id
+			WHERE m.message_type IN (15, 64) AND TRIM(m.key_id) <> ''
+		)
+		GROUP BY key_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	counts := make(map[string]int)
+	for rows.Next() {
+		var key string
+		var count int
+		if err := rows.Scan(&key, &count); err != nil {
+			return nil, err
+		}
+		counts[key] = count
+	}
+	return counts, rows.Err()
+}
+
 // fetchMessages returns messages for a chat, batched after a given _id.
 // Messages are ordered by _id ascending for deterministic resumability.
 // Joins with jid to resolve sender information.

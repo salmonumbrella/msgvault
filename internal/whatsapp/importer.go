@@ -114,6 +114,12 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 		return nil, fmt.Errorf("fetch lid map: %w", err)
 	}
 
+	revocations, err := fetchAndroidRevocations(ctx, waDB)
+	if err != nil {
+		syncErr = err
+		return nil, fmt.Errorf("fetch Android revocations: %w", err)
+	}
+
 	batchSize := opts.BatchSize
 	if batchSize <= 0 {
 		batchSize = 1000
@@ -232,8 +238,16 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 
 			// Collect message row IDs for batch media/reaction/quote lookups.
 			msgRowIDs := make([]int64, len(messages))
+			keys := make([]string, len(messages))
 			for i, m := range messages {
 				msgRowIDs[i] = m.RowID
+				keys[i] = m.KeyID
+			}
+			// Only the archived identity and deletion state are needed here.
+			stored, err := imp.store.StoredMessagesContext(ctx, source.ID, "", keys)
+			if err != nil {
+				syncErr = err
+				return nil, fmt.Errorf("load stored Android messages: %w", err)
 			}
 
 			// Batch-fetch media, reactions, and quotes.
@@ -262,15 +276,33 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 				summary.MessagesProcessed++
 				afterID = waMsg.RowID
 
-				// Skip system messages and calls.
-				if isSkippedType(waMsg.MessageType) {
+				existing := stored[waMsg.KeyID]
+				if count := revocations[waMsg.KeyID]; count > 0 {
+					if count > 1 {
+						summary.MessagesSkipped++
+						continue
+					}
+					changed, err := imp.revokeMessage(ctx, source.ID, conversationID, waMsg.KeyID, existing)
+					if err != nil {
+						syncErr = err
+						return nil, err
+					}
+					if changed {
+						summary.MessagesUpdated++
+						chatAdded++
+						totalAdded++
+					} else {
+						summary.MessagesSkipped++
+					}
+					continue
+				}
+				if isSkippedType(waMsg.MessageType) || waMsg.KeyID == "" {
 					summary.MessagesSkipped++
 					continue
 				}
-
-				// Skip messages with empty key_id — they can't be uniquely
-				// identified for upsert and would collide with each other.
-				if waMsg.KeyID == "" {
+				restoring := existing.DeletedFromSourceAt.Valid
+				if restoring && (existing.ConversationID != conversationID ||
+					(!isMediaType(waMsg.MessageType) && strings.TrimSpace(waMsg.TextData.String) == "")) {
 					summary.MessagesSkipped++
 					continue
 				}
@@ -320,22 +352,6 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 					chatSenderIDs[senderID.Int64] = struct{}{}
 				}
 
-				// Build and upsert the message.
-				msg := mapMessage(waMsg, conversationID, source.ID, senderID)
-				messageID, err := imp.store.UpsertMessageContext(ctx, &msg)
-				if err != nil {
-					summary.Errors++
-					imp.progress.OnError(fmt.Errorf("upsert message %s: %w", waMsg.KeyID, err))
-					continue
-				}
-
-				// Track for reply threading.
-				keyIDToMsgID[waMsg.KeyID] = messageID
-
-				summary.MessagesAdded++
-				chatAdded++
-				totalAdded++
-
 				// Store message body.
 				bodyText := sql.NullString{}
 				if waMsg.TextData.Valid && waMsg.TextData.String != "" {
@@ -352,15 +368,57 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 						}
 					}
 				}
+				msg := mapMessage(waMsg, conversationID, source.ID, senderID)
+				rawJSON, err := json.Marshal(waMsg, json.Deterministic(true))
+				if err != nil {
+					syncErr = err
+					return nil, fmt.Errorf("encode Android message: %w", err)
+				}
+				var fts *store.FTSDoc
 				if bodyText.Valid {
-					_ = imp.store.UpsertMessageBodyContext(ctx, messageID, bodyText, sql.NullString{})
+					senderAddr := ""
+					if waMsg.FromMe == 1 {
+						senderAddr = opts.Phone
+					} else if waMsg.SenderServer.Valid && waMsg.SenderServer.String == "lid" {
+						senderAddr = resolveLidSender(waMsg.SenderJIDRowID, waMsg.SenderServer.String, lidMap)
+					} else if waMsg.SenderUser.Valid {
+						senderAddr = NormalizePhone(waMsg.SenderUser.String, waMsg.SenderServer.String)
+					}
+					fts = &store.FTSDoc{Body: bodyText.String, FromAddr: senderAddr}
 				}
 
-				// Store raw JSON for re-parsing.
-				rawJSON, err := json.Marshal(waMsg, json.Deterministic(true))
-				if err == nil {
+				var messageID int64
+				if restoring {
+					// A failed live write must not expose part of the revoked text.
+					msg.PreserveAttachmentStats = existing.HasAttachments
+					messageID, err = imp.store.PersistMessageContext(ctx, &store.MessagePersistData{
+						Message: &msg, BodyText: bodyText, RawMIME: rawJSON, RawFormat: "whatsapp_json",
+						PreserveLabels: true, FTS: fts,
+					})
+				} else {
+					messageID, err = imp.store.UpsertMessageContext(ctx, &msg)
+				}
+				if err != nil {
+					summary.Errors++
+					imp.progress.OnError(fmt.Errorf("upsert message %s: %w", waMsg.KeyID, err))
+					continue
+				}
+				if restoring {
+					if err := imp.store.ClearMessageDeletedFromSourceContext(ctx, source.ID, waMsg.KeyID); err != nil {
+						syncErr = err
+						return nil, fmt.Errorf("restore Android message: %w", err)
+					}
+				} else {
+					if bodyText.Valid {
+						_ = imp.store.UpsertMessageBodyContext(ctx, messageID, bodyText, sql.NullString{})
+					}
 					_ = imp.store.UpsertMessageRawWithFormatContext(ctx, messageID, rawJSON, "whatsapp_json")
 				}
+
+				keyIDToMsgID[waMsg.KeyID] = messageID
+				summary.MessagesAdded++
+				chatAdded++
+				totalAdded++
 
 				// Handle media/attachments.
 				if media, ok := mediaMap[waMsg.RowID]; ok {
@@ -498,17 +556,9 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 					}
 				}
 
-				// FTS indexing.
-				if bodyText.Valid {
-					senderAddr := ""
-					if waMsg.FromMe == 1 {
-						senderAddr = opts.Phone
-					} else if waMsg.SenderServer.Valid && waMsg.SenderServer.String == "lid" {
-						senderAddr = resolveLidSender(waMsg.SenderJIDRowID, waMsg.SenderServer.String, lidMap)
-					} else if waMsg.SenderUser.Valid {
-						senderAddr = NormalizePhone(waMsg.SenderUser.String, waMsg.SenderServer.String)
-					}
-					if err := imp.store.UpsertFTSContext(ctx, messageID, "", bodyText.String, senderAddr, "", ""); err != nil {
+				// Restores already wrote the search document with the body.
+				if !restoring && fts != nil {
+					if err := imp.store.UpsertFTSContext(ctx, messageID, "", fts.Body, fts.FromAddr, "", ""); err != nil {
 						summary.Errors++
 						imp.progress.OnError(fmt.Errorf("upsert FTS: %w", err))
 					}
@@ -520,6 +570,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 			_ = imp.store.UpdateSyncCheckpoint(syncID, &store.Checkpoint{
 				MessagesProcessed: summary.MessagesProcessed,
 				MessagesAdded:     summary.MessagesAdded,
+				MessagesUpdated:   summary.MessagesUpdated,
 			})
 
 			imp.progress.OnProgress(summary.MessagesProcessed, summary.MessagesAdded, summary.MessagesSkipped)
@@ -652,6 +703,31 @@ func (imp *Importer) updateAttachmentMetadata(
 
 	return imp.store.UpdateAttachmentMediaMetadataContext(
 		ctx, messageID, contentHash, mediaType, width, height, durationMS)
+}
+
+// revokeMessage only applies to a previously archived message in this chat.
+// Clear all derived text together before marking it, keeping raw and media.
+func (imp *Importer) revokeMessage(
+	ctx context.Context, sourceID, conversationID int64, key string, existing store.StoredMessage,
+) (bool, error) {
+	if existing.ID == 0 || existing.ConversationID != conversationID {
+		return false, nil
+	}
+	// A previous live write may have committed before clearing its mark.
+	if existing.DeletedFromSourceAt.Valid && !existing.Snippet.Valid {
+		empty, err := imp.store.MessageContentMatchesContext(ctx, existing.ID, sql.NullString{}, store.FTSDoc{})
+		if err != nil || empty {
+			return false, err
+		}
+	}
+	if err := imp.store.UpdateMessageDerivedText(ctx, existing.ID,
+		sql.NullString{}, sql.NullString{}, sql.NullString{}, store.FTSDoc{}); err != nil {
+		return false, fmt.Errorf("clear revoked WhatsApp message: %w", err)
+	}
+	if err := imp.store.MarkMessageDeletedContext(ctx, sourceID, key); err != nil {
+		return false, fmt.Errorf("mark revoked WhatsApp message: %w", err)
+	}
+	return true, nil
 }
 
 // lookupMessageByKeyID looks up a previously imported message by its WhatsApp key_id.

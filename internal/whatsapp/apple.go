@@ -19,6 +19,8 @@ import (
 
 const appleEpochOffset = int64(978307200)
 
+const appleRevokedType = 14
+
 const appleRawFormat = "whatsapp_apple_json"
 
 type appleChat struct {
@@ -158,14 +160,14 @@ func (imp *Importer) importApple(
 	if err != nil {
 		return nil, fmt.Errorf("load Apple push names: %w", err)
 	}
-	duplicateStanzas, duplicateRows, err := fetchDuplicateAppleTextStanzas(ctx, db)
+	duplicateStanzas, duplicateRows, err := fetchDuplicateAppleStanzas(ctx, db)
 	if err != nil {
 		return nil, fmt.Errorf("find duplicate Apple stanza IDs: %w", err)
 	}
 	if duplicateRows > 0 {
 		summary.Errors++
 		imp.progress.OnError(fmt.Errorf(
-			"skipping %d Apple text messages whose stanza IDs are duplicated",
+			"skipping %d Apple messages whose stanza IDs are duplicated",
 			duplicateRows,
 		))
 	}
@@ -371,6 +373,25 @@ func (imp *Importer) importApple(
 					summary.MessagesSkipped++
 					continue
 				}
+				existing, exists := stored[sourceMessage.StanzaID]
+				if sourceMessage.MessageType == appleRevokedType {
+					changed, err := imp.revokeMessage(ctx, source.ID, conversationID, sourceMessage.StanzaID, existing)
+					if err != nil {
+						return summary, err
+					}
+					if changed {
+						summary.MessagesUpdated++
+						chatAdded++
+						totalAdded++
+					} else {
+						summary.MessagesSkipped++
+					}
+					continue
+				}
+				if existing.DeletedFromSourceAt.Valid && existing.ConversationID != conversationID {
+					summary.MessagesSkipped++
+					continue
+				}
 				if sourceMessage.QuotedStanzaID != "" {
 					quotedMessages = append(quotedMessages, sourceMessage)
 				}
@@ -403,6 +424,7 @@ func (imp *Importer) importApple(
 				message := mapAppleMessage(
 					sourceMessage, conversationID, source.ID, senderID,
 				)
+				message.PreserveAttachmentStats = existing.DeletedFromSourceAt.Valid && existing.HasAttachments
 				rawJSON, err := json.Marshal(sourceMessage, json.Deterministic(true))
 				if err != nil {
 					return summary, fmt.Errorf("encode Apple message raw data: %w", err)
@@ -418,8 +440,7 @@ func (imp *Importer) importApple(
 						FromAddr: senderPhone,
 					},
 				}
-				existing, exists := stored[sourceMessage.StanzaID]
-				if exists && existing.Matches(data.Message, data.RawMIME) {
+				if exists && !existing.DeletedFromSourceAt.Valid && existing.Matches(data.Message, data.RawMIME) {
 					unchanged, err := imp.store.MessageContentMatchesContext(
 						ctx, existing.ID, data.BodyText, *data.FTS,
 					)
@@ -434,6 +455,11 @@ func (imp *Importer) importApple(
 				messageID, err := imp.store.PersistMessageContext(ctx, data)
 				if err != nil {
 					return summary, fmt.Errorf("persist Apple message: %w", err)
+				}
+				if existing.DeletedFromSourceAt.Valid {
+					if err := imp.store.ClearMessageDeletedFromSourceContext(ctx, source.ID, sourceMessage.StanzaID); err != nil {
+						return summary, fmt.Errorf("restore Apple message: %w", err)
+					}
 				}
 				existing.ID = messageID
 				existing.Raw = rawJSON
@@ -619,18 +645,19 @@ func fetchAppleGroupMembers(
 	return members, rows.Err()
 }
 
-func fetchDuplicateAppleTextStanzas(
+func fetchDuplicateAppleStanzas(
 	ctx context.Context,
 	db *sql.DB,
 ) (map[string]struct{}, int64, error) {
-	// Match importApple's iOS text (0) and URL (7) message filter.
+	// Include blank revokes so a live row cannot compete with a revoke.
 	rows, err := db.QueryContext(ctx, `
 		SELECT m.ZSTANZAID, COUNT(*)
 		FROM ZWAMESSAGE m
 		JOIN ZWACHATSESSION c ON c.Z_PK = m.ZCHATSESSION
-		WHERE COALESCE(m.ZMESSAGETYPE, 0) IN (0, 7)
+		WHERE (m.ZMESSAGETYPE = ? OR (
+		    COALESCE(m.ZMESSAGETYPE, 0) IN (0, 7) AND TRIM(COALESCE(m.ZTEXT, '')) <> ''
+		  ))
 		  AND TRIM(COALESCE(m.ZSTANZAID, '')) <> ''
-		  AND TRIM(COALESCE(m.ZTEXT, '')) <> ''
 		  AND (
 		    LOWER(COALESCE(c.ZCONTACTJID, '')) LIKE '%@s.whatsapp.net'
 		    OR LOWER(COALESCE(c.ZCONTACTJID, '')) LIKE '%@lid'
@@ -638,7 +665,7 @@ func fetchDuplicateAppleTextStanzas(
 		  )
 		GROUP BY m.ZSTANZAID
 		HAVING COUNT(*) > 1
-	`)
+	`, appleRevokedType)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -857,17 +884,15 @@ func mapAppleMessage(
 	}
 }
 
-// isImportableAppleMessage is the import's row filter. iOS uses 0 for text and
-// 7 for URL messages; these codes differ from Android. Keep this filter in
-// sync with fetchDuplicateAppleTextStanzas.
+// Keep this filter in sync with fetchDuplicateAppleStanzas. A revoke
+// identifies the original stanza even when WhatsApp removed its text.
 func isImportableAppleMessage(message appleMessage, duplicateStanzas map[string]struct{}) bool {
-	if (message.MessageType != 0 && message.MessageType != 7) ||
-		!message.Text.Valid || strings.TrimSpace(message.Text.String) == "" ||
-		strings.TrimSpace(message.StanzaID) == "" {
+	if _, duplicate := duplicateStanzas[message.StanzaID]; duplicate || strings.TrimSpace(message.StanzaID) == "" {
 		return false
 	}
-	_, duplicate := duplicateStanzas[message.StanzaID]
-	return !duplicate
+	return message.MessageType == appleRevokedType ||
+		((message.MessageType == 0 || message.MessageType == 7) &&
+			message.Text.Valid && strings.TrimSpace(message.Text.String) != "")
 }
 
 func appleMessageTimestamp(value appleTimestampValue) sql.NullTime {
