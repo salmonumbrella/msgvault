@@ -363,11 +363,13 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 	}
 	var rescans []rescanJob
 	oldest := tsFormat(start.Add(-opts.EditRescanWindow))
+	inWindow := func(latest string) bool { return validSlackTS(latest) && !tsLess(latest, oldest) }
 	for idx := range convs {
 		c := &convs[idx]
+		cs := state.EnsureConv(c.ID)
 		if pass := state.HistoryPass; pass != nil {
 			if done, visited := pass.Visited[c.ID]; visited {
-				if !done {
+				if !done && inWindow(cs.Cursor) {
 					rescans = append(rescans, rescanJob{conv: c})
 				}
 				continue
@@ -380,7 +382,6 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 		fetchErrors := sum.FetchErrors - sum.refusedFetches
 		// Capture eligibility before scheduling a new audit. Without search,
 		// every ordinary visit schedules one. Never repeat an initial backfill.
-		cs := state.EnsureConv(c.ID)
 		latest := cs.Cursor
 		ready := cs.Done && cs.BackfillLatest == "" && cs.BackfillCursor == "" &&
 			(opts.NoThreads || (!cs.ThreadsPending && len(cs.PendingThreads) == 0))
@@ -411,7 +412,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 				ready = true
 			}
 			if opts.Limit == 0 && ready && !cc.rescanBlocked && !cc.channelUnreadable && !cc.refusedRecorded &&
-				sum.FetchErrors-sum.refusedFetches == fetchErrors && validSlackTS(latest) && !tsLess(latest, oldest) {
+				sum.FetchErrors-sum.refusedFetches == fetchErrors && inWindow(latest) {
 				cc.rescanLatest = latest
 				rescans = append(rescans, rescanJob{conv: c, scope: cc})
 			}
@@ -475,12 +476,11 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 			// Retry against the last completed walk. Refresh membership only
 			// on this room's turn so an interruption rotates that work too.
 			cc, err = imp.syncConversation(ctx, syncID, src.ID, job.conv, opts, state, sum, true)
-			if err == nil {
+			if err == nil && cc.membershipReady && sum.FetchErrors-sum.refusedFetches == before {
 				cc.rescanLatest = cs.Cursor
 			}
 		}
-		if err == nil && cc.membershipReady && sum.FetchErrors-sum.refusedFetches == before &&
-			validSlackTS(cc.rescanLatest) && !tsLess(cc.rescanLatest, oldest) {
+		if err == nil && cc.rescanLatest != "" {
 			err = imp.rescanHead(ctx, cc, oldest, sum)
 		}
 		// A room cut short after earlier repairs gets first use of the
@@ -495,9 +495,8 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 			pass.Visited[id] = err == nil && !cc.refusedRecorded
 			if err != nil && job.scope == nil {
 				// A resumed repair may never fit in one scheduler turn.
-				// Let finished rooms fetch new messages while keeping
-				// outstanding repairs queued in their rotation order.
-				maps.DeleteFunc(pass.Visited, func(_ string, done bool) bool { return done })
+				// Release this room too so its arrivals don't wait for repair.
+				maps.DeleteFunc(pass.Visited, func(room string, done bool) bool { return done || room == id })
 			}
 		}
 		if err != nil {
@@ -856,9 +855,6 @@ func (imp *Importer) walkWindow(ctx context.Context, cc *convScope, state *SyncS
 			imp.recordFetchError(ctx, cc, cc.channelID, "fetch", err, sum)
 			return nil
 		}
-		if page.Limited || page.Messages == nil {
-			cc.rescanBlocked = true
-		}
 		if err := imp.processPage(ctx, cc, page.Messages, sum); err != nil {
 			return err
 		}
@@ -1192,9 +1188,6 @@ func (imp *Importer) threadCatchUp(ctx context.Context, cc *convScope, state *Sy
 			}
 			imp.recordFetchError(ctx, cc, cc.channelID, "fetch", err, sum)
 			return nil // cursor stays; retried next run
-		}
-		if page.Limited || page.Messages == nil {
-			cc.rescanBlocked = true
 		}
 		// The page itself is only scanned for roots, but it still charges
 		// the budget: re-reading history is the walk's dominant work, and

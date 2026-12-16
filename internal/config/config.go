@@ -1107,7 +1107,7 @@ func NewDefaultConfig() *Config {
 		// Group-room media is capped by default; see DefaultMediaMaxParticipants.
 		Beeper:   BeeperConfig{MediaMaxParticipants: DefaultMediaMaxParticipants},
 		Matrix:   MatrixConfig{MediaMaxParticipants: DefaultMediaMaxParticipants},
-		Slack:    SlackConfig{MediaMaxParticipants: DefaultMediaMaxParticipants, EditRescanWindow: DefaultSlackEditRescanWindow},
+		Slack:    SlackConfig{MediaMaxParticipants: DefaultMediaMaxParticipants},
 		Inline:   InlineConfig{MediaMaxParticipants: DefaultMediaMaxParticipants},
 		Discord:  DiscordConfig{MediaMaxParticipants: DefaultMediaMaxParticipants},
 		Teams:    TeamsConfig{MediaMaxParticipants: DefaultMediaMaxParticipants},
@@ -1117,6 +1117,7 @@ func NewDefaultConfig() *Config {
 	cfg.resolveCredentialPaths()
 	cfg.Server.ApplyDefaults()
 	cfg.Discord.ApplyDefaults()
+	cfg.Slack.ApplyDefaults()
 	cfg.Web.ApplyDefaults()
 	cfg.Integrations.Tasks.ApplyDefaults()
 	cfg.Integrations.Kata.ApplyDefaults()
@@ -1416,9 +1417,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	}
 	cfg.Server.ApplyDefaults()
 	cfg.Discord.ApplyDefaults()
-	if cfg.Slack.EditRescanWindow <= 0 {
-		cfg.Slack.EditRescanWindow = DefaultSlackEditRescanWindow
-	}
+	cfg.Slack.ApplyDefaults()
 	seen := make(map[string]int, len(cfg.RelayedSenders))
 	for i, rule := range cfg.RelayedSenders {
 		if !mime.ValidateRelayedSenderRule(rule) {
@@ -2057,6 +2056,13 @@ type IMessageConfig struct {
 	Me                   string `toml:"me"`
 	MediaMaxParticipants int    `toml:"media_max_participants"`
 	MaxMediaMB           int    `toml:"max_media_mb"`
+}
+
+// ApplyDefaults fills in the lookback for unlimited Slack syncs.
+func (s *SlackConfig) ApplyDefaults() {
+	if s.EditRescanWindow <= 0 {
+		s.EditRescanWindow = DefaultSlackEditRescanWindow
+	}
 }
 
 // MediaEnabled reports whether file download is on (default true).

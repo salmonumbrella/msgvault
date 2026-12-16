@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -18,7 +19,7 @@ func validSlackTS(ts string) bool {
 }
 
 func (p HistoryParams) contains(ts string) bool {
-	return validSlackTS(ts) && !tsLess(ts, p.Oldest) && !tsLess(p.Latest, ts)
+	return !tsLess(ts, p.Oldest) && !tsLess(p.Latest, ts)
 }
 
 func (m *Message) validIdentity(channelID string) bool {
@@ -35,6 +36,7 @@ type rescanListing struct {
 	roots       map[string]bool
 	present     map[string]bool
 	complete    bool
+	paged       bool
 	lastTS      string
 	latestReply string
 	remaining   int
@@ -127,15 +129,15 @@ func (imp *Importer) rescanListing(ctx context.Context, cc *convScope, p History
 		if root != "" && p.Cursor == "" && !p.contains(root) && page.Messages[0].Subtype != "tombstone" {
 			page.Messages = page.Messages[1:]
 		}
-		if err := imp.processPage(ctx, cc, page.Messages, sum); err != nil {
-			return listing, err
-		}
 		for i := range page.Messages {
 			m := &page.Messages[i]
 			listing.present[m.TS] = true
 			if root == "" && m.IsThreadRoot() {
 				listing.roots[m.TS] = true
 			}
+		}
+		if err := imp.processRescanPage(ctx, cc, page.Messages, sum); err != nil {
+			return listing, err
 		}
 		if page.Limited {
 			imp.recordItem(ctx, cc.syncID, item, "maintenance", store.SyncRunItemStatusSkipped, "slack_history_limited", nil)
@@ -147,15 +149,45 @@ func (imp *Importer) rescanListing(ctx context.Context, cc *convScope, p History
 				return listing, nil
 			}
 			listing.complete = true
+			listing.paged = p.Cursor != ""
 			return listing, nil
 		}
 		cursors[page.NextCursor] = true
-		if root == "" && len(cursors) == maxRescanPages {
+		// An exact timestamp recheck must fit on a single page.
+		if p.Oldest == p.Latest || (root == "" && len(cursors) == maxRescanPages) {
 			imp.recordItem(ctx, cc.syncID, item, "maintenance", store.SyncRunItemStatusSkipped, "slack_history_truncated", nil)
 			return listing, nil
 		}
 		p.Cursor = page.NextCursor
 	}
+}
+
+// Keep explicit maintenance's full refresh. Ordinary rescans can skip a
+// byte-identical snapshot unless it needs media, a reply link or a mark change.
+func (imp *Importer) processRescanPage(ctx context.Context, cc *convScope, msgs []Message, sum *ImportSummary) error {
+	if cc.opts.Maintenance || len(msgs) == 0 {
+		return imp.processPage(ctx, cc, msgs, sum)
+	}
+	ids := make([]string, len(msgs))
+	for i := range msgs {
+		ids[i] = sourceMessageID(cc.channelID, msgs[i].TS)
+	}
+	archived, err := imp.store.StoredMessagesContext(ctx, cc.sourceID, "slack_json", ids)
+	if err != nil {
+		return err
+	}
+	changed := msgs[:0]
+	for i := range msgs {
+		m := &msgs[i]
+		prior, ok := archived[ids[i]]
+		if ok && prior.ConversationID == cc.convID && !prior.DeletedFromSourceAt.Valid &&
+			m.Subtype != "tombstone" && len(m.Files) == 0 && !prior.HasAttachments &&
+			(!m.IsThreadReply() || prior.ReplyToMessageID.Valid) && bytes.Equal(prior.Raw, m.Raw) {
+			continue
+		}
+		changed = append(changed, *m)
+	}
+	return imp.processPage(ctx, cc, changed, sum)
 }
 
 func (imp *Importer) rescanHead(ctx context.Context, cc *convScope, oldest string, sum *ImportSummary) (retErr error) {
@@ -174,6 +206,11 @@ func (imp *Importer) rescanHead(ctx context.Context, cc *convScope, oldest strin
 	// nor an incomplete thread can establish that a reply disappeared.
 	canMark := history.complete && imp.ownerID == cc.opts.UserID
 	var staged []string
+	// A removal between offset-based pages can hide a live message even
+	// when timestamps are ordered. Recheck only absent IDs, without cursors.
+	// Leave excess candidates for later runs rather than spending unbounded
+	// requests on a mass disappearance.
+	checksLeft := 25
 
 	// sent_at only narrows the indexed scan. Allow for lost subsecond
 	// precision at either edge, then compare channel-qualified IDs exactly.
@@ -187,9 +224,10 @@ func (imp *Importer) rescanHead(ctx context.Context, cc *convScope, oldest strin
 			return fmt.Errorf("list Slack rescan candidates: %w", err)
 		}
 		var missing []store.SlackRescanMessage
+	rowsLoop:
 		for _, row := range rows {
 			ts, ok := strings.CutPrefix(row.SourceMessageID, cc.channelID+":")
-			if !ok || !p.contains(ts) {
+			if !ok || !validSlackTS(ts) || !p.contains(ts) {
 				continue
 			}
 			if row.RootID != 0 {
@@ -219,9 +257,32 @@ func (imp *Importer) rescanHead(ctx context.Context, cc *convScope, oldest strin
 			}
 			// History also contains broadcasts. Earlier ordinary walks and
 			// the search sweep are not evidence for this pinned listing.
-			if canMark && !row.Marked && !history.present[ts] {
-				missing = append(missing, row)
+			if !canMark || row.Marked || history.present[ts] {
+				continue
 			}
+			var scopes []string
+			if history.paged {
+				scopes = append(scopes, "") // Includes broadcast replies.
+			}
+			if row.RootID != 0 && thread.paged {
+				scopes = append(scopes, root)
+			}
+			for _, scope := range scopes {
+				if checksLeft == 0 {
+					continue rowsLoop
+				}
+				checksLeft--
+				pin := p
+				pin.Oldest, pin.Latest = ts, ts
+				check, err := imp.rescanListing(ctx, cc, pin, scope, sum)
+				if err != nil || cc.refusedRecorded || cc.channelUnreadable {
+					return err
+				}
+				if !check.complete || check.present[ts] {
+					continue rowsLoop
+				}
+			}
+			missing = append(missing, row)
 		}
 		if err := imp.stageMissing(ctx, cc, missing, &staged); err != nil {
 			return err

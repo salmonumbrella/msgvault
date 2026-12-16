@@ -52,7 +52,7 @@ Examples:
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if syncSlackLimit < 0 {
-				return errors.New("--limit must be non-negative")
+				return usageErr(cmd, errors.New("--limit must be non-negative"))
 			}
 			state := invocationFromCommand(cmd)
 			if state == nil || state.cfg == nil {

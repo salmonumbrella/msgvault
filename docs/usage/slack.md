@@ -229,7 +229,10 @@ refresh older messages that Slack still returns.
 By default the rescan skips conversations still catching up and stops at
 the previous sync's cutoff. Explicit `--maintenance` checks through the
 current sync's cutoff, even after a first backfill. Each conversation costs
-up to ten extra history pages plus the pages needed for its threads.
+up to ten extra history pages plus at least one request per thread checked.
+If a listing spans multiple pages, msgvault rechecks missing timestamps
+individually before marking messages deleted. It makes up to 25 such
+requests per conversation and leaves the rest for later syncs.
 An interrupted rescan retries on a later sync.
 
 ### Limited runs

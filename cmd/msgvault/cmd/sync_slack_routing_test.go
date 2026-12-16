@@ -306,7 +306,9 @@ func TestSyncSlackRejectsNegativeLimit(t *testing.T) {
 	cmd.SetArgs([]string{"--limit=-1"})
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
-	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "--limit must be non-negative")
+	err := cmd.ExecuteContext(t.Context())
+	require.ErrorContains(t, err, "--limit must be non-negative")
+	assert.Equal(t, 2, ExitCode(err))
 }
 
 func TestSyncSlackCommandUsesDaemonRunner(t *testing.T) {
