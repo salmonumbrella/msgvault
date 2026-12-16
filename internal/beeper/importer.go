@@ -42,7 +42,8 @@ const (
 	checkpointPageInterval = 25
 	// reconcileWindow bounds the head re-walk that catches in-place edits,
 	// deletions, and reaction changes the incremental cursor cannot see.
-	reconcileWindow = 24 * time.Hour
+	reconcileWindow      = 24 * time.Hour
+	dailyReconcileWindow = 30 * 24 * time.Hour
 	// maxReconcilePages caps the reconciliation walk for pathologically busy chats.
 	maxReconcilePages = 50
 	// maxTailProbePages bounds scans through runs of non-content events. Hitting
@@ -105,8 +106,8 @@ type mediaAttemptKey struct {
 }
 
 // chatVisit records why a chat was enumerated. tailOnly means the chat would
-// have been excluded by the normal activity filter and is present solely for
-// the completed-history probe.
+// have been excluded by the normal activity filter and is present for the
+// daily history probe and reconciliation.
 type chatVisit struct {
 	Chat
 
@@ -531,9 +532,12 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		return sum, err
 	}
 
-	// Reconciliation re-walks each active chat's last-24h head to catch
-	// in-place edits/deletions/reaction changes the forward-only cursor cannot
-	// see. Cheap on re-runs: already-stored media is never re-downloaded.
+	// Widen only the message walk. Keep quiet chats behind active chats and
+	// unfinished backfills even when they have messages in the daily window.
+	if tailScan {
+		reconcileCutoff = start.Add(-dailyReconcileWindow)
+	}
+
 	// Freeze the discovery boundary for this cycle. New activity on a chat
 	// already visited belongs to the next cycle and must remain discoverable.
 	if state.CycleWatermark == "" {
@@ -585,13 +589,14 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		if tailScan && !chatComplete {
 			tailScanComplete = false
 		}
-		if tailScan && chatComplete {
-			state.EnsureChat(ch.ID).TailProbed = state.TailScanStarted
-		}
 		// Cleanup can notice a stop after the chat itself finished. Preserve
 		// its scan and discovery markers so the next tick reaches later chats.
 		if chatComplete && sum.FetchErrors == fetchErrorsBefore {
-			state.EnsureChat(ch.ID).Visited = true
+			cs := state.EnsureChat(ch.ID)
+			if tailScan {
+				cs.TailProbed = state.TailScanStarted
+			}
+			cs.Visited = true
 		}
 		sum.ChatsProcessed++
 		if opts.Progress != nil {
@@ -725,8 +730,8 @@ func (imp *Importer) listMessagesPage(ctx context.Context, opts ImportOptions, c
 }
 
 // orderTailsFirst runs chats with new messages on a finished history first,
-// then chats still backfilling, then quiet chats enumerated only for the tail
-// probe, keeping the listing order within each group. New messages never wait
+// then chats still backfilling, then quiet chats listed for the daily scan,
+// keeping the listing order within each group. New messages never wait
 // behind a large backfill, and a long probe scan never starves backfills.
 func orderTailsFirst(chats []chatVisit, state *SyncState) {
 	rank := func(v chatVisit) int {
@@ -992,24 +997,17 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 		ParticipantCount: membership.policyCount(opts.MediaPolicy),
 	}
 	tailProbeComplete := true
+	var reopened bool
 
 	// Re-open a completed chat whose oldest end has grown since it was walked;
 	// clearing Done routes it back through the backfill path below.
 	if cs.Done && tailScan && cs.TailProbed != state.TailScanStarted {
-		var reopened bool
 		reopened, tailProbeComplete, err = imp.probeChatTail(ctx, cc, sum)
 		if err != nil {
 			return sum.MessagesProcessed - before, false, err
 		}
 		if sum.Stopped {
 			return sum.MessagesProcessed - before, false, nil
-		}
-		if tailOnly && !reopened && cs.Newest != "" {
-			// This quiet chat was enumerated only for the probe. With no new
-			// history, its incremental and reconciliation paths have no work.
-			// Cursorless chats still need the empty-chat recovery below.
-			imp.flushReplies(ctx, cc, sum)
-			return sum.MessagesProcessed - before, tailProbeComplete, nil
 		}
 	}
 
@@ -1019,7 +1017,8 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 	// re-anchored unfinished chat) fetches newer messages first while Done
 	// remains false, then completes older history so newer messages cannot be
 	// stranded behind an advancing discovery watermark.
-	if !cs.Done || cs.Newest == "" {
+	recheckHead := cs.Done && cs.Newest != ""
+	if !recheckHead {
 		fetchErrsBefore := sum.FetchErrors
 		if !cs.Done && cs.Newest != "" {
 			err = imp.incrementalChat(ctx, cc, sum)
@@ -1027,11 +1026,14 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 		if err == nil && !sum.Stopped && !cc.limitReached() && sum.FetchErrors == fetchErrsBefore {
 			err = imp.backfillChat(ctx, cc, state, sum)
 		}
-	} else {
+		// Reopened chats backfill only the older end of their history.
+		recheckHead = reopened && cs.Done
+	} else if !tailOnly {
 		err = imp.incrementalChat(ctx, cc, sum)
-		if err == nil && !sum.Stopped && !cc.limitReached() {
-			err = imp.reconcileChat(ctx, cc, reconcileCutoff, sum)
-		}
+	}
+	// Even quiet chats can have in-place changes without new activity.
+	if recheckHead && err == nil && !sum.Stopped && !cc.limitReached() {
+		err = imp.reconcileChat(ctx, cc, reconcileCutoff, sum)
 	}
 	if err != nil {
 		return sum.MessagesProcessed - before, tailProbeComplete, err
@@ -2052,7 +2054,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			} else if !insertFloor.IsZero() && m.Timestamp.Before(insertFloor) {
 				// Do not insert unknown messages predating the re-anchor floor
 				// (such as unarchived messages skipped by keep-history); existing
-				// archived rows above still refresh across the full 24h window.
+				// archived rows above still refresh across the full window.
 				continue
 			}
 			// Targets in this window are re-persisted when they change,

@@ -2031,7 +2031,66 @@ func TestImportTailScanIgnoresUnarchivedNonContentEvents(t *testing.T) {
 }
 
 // serial: changes tailScanInterval.
-func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
+func TestImportDailyReconcileQuietChat(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	f := newFakeBeeper(t)
+	quiet := budgetTestChat("!quiet:beeper.local", 3, now.Add(-29*24*time.Hour))
+	quiet.Msgs[0].Timestamp = now.Add(-31 * 24 * time.Hour)
+	f.addChat(quiet)
+	f.addChat(recentChat()) // Advance the listing watermark past the quiet chat.
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal"}
+	_, err := imp.Import(t.Context(), opts)
+	require.NoError(err)
+
+	// In-place changes leave LastActivity and both pagination cursors alone.
+	msgs := quiet.Msgs
+	msgs[0].Text = "outside the window"
+	msgs[1].Text = "edited"
+	msgs[2].IsDeleted = true
+	checkArchive := func(wantText string, wantDeleted bool) {
+		t.Helper()
+		for i, want := range []string{"msg 0", wantText} {
+			var body string
+			require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`
+				SELECT body_text FROM message_bodies
+				WHERE message_id = (SELECT id FROM messages WHERE source_message_id = ?)`),
+				msgs[i].ID).Scan(&body))
+			assert.Equal(want, body)
+		}
+		var deletedAt sql.NullTime
+		require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(
+			`SELECT deleted_from_source_at FROM messages WHERE source_message_id = ?`),
+			msgs[2].ID).Scan(&deletedAt))
+		assert.Equal(wantDeleted, deletedAt.Valid)
+	}
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(err)
+	checkArchive("msg 1", false)
+
+	oldInterval := tailScanInterval
+	tailScanInterval = 0
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(err)
+	checkArchive("edited", true)
+
+	// Discovering older history must not hide a simultaneous edit.
+	msgs[1].Text = "edited again"
+	older := msgs[0]
+	older.ID, older.SortKey, older.Timestamp = "older", -1, now.Add(-40*24*time.Hour)
+	f.prependMsgs(quiet.ID, older)
+	sum, err := imp.Import(t.Context(), opts)
+	require.NoError(err)
+	require.EqualValues(1, sum.ChatsReopened)
+	checkArchive("edited again", true)
+}
+
+// serial: changes tailScanInterval.
+func TestImportTailOnlyUnchangedChatSkipsIncremental(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -2076,8 +2135,10 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 			quietRequests = append(quietRequests, req)
 		}
 	}
-	require.Len(quietRequests, 1, "an unchanged tail-only chat needs only its tail probe")
+	require.Len(quietRequests, 2, "quiet chats need a tail probe and a reconciliation page")
 	assert.Contains(quietRequests[0], "direction=before")
+	assert.NotContains(quietRequests[1], "cursor=")
+	assert.NotContains(quietRequests[1], "direction=")
 }
 
 func TestImportTailProbeCancellationLeavesScanDue(t *testing.T) {
