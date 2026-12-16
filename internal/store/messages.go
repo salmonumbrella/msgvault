@@ -4626,6 +4626,42 @@ func (s *Store) clearMessageDeletedFromSourceTx(ctx context.Context, tx *loggedT
 	return err
 }
 
+var telegramAccountMessageKey = regexp.MustCompile(`^(user|chat)[1-9][0-9]*:[1-9][0-9]*$`)
+
+// TelegramAccountMessageKeysContext resolves peerless deletion IDs. Private
+// chats and basic groups share an account sequence. Channels have their own.
+func (s *Store) TelegramAccountMessageKeysContext(ctx context.Context, sourceID int64, numbers []int) ([]string, error) {
+	if len(numbers) == 0 {
+		return nil, nil
+	}
+	if err := s.requireSyncSource(sourceID); err != nil {
+		return nil, err
+	}
+	wanted := make(map[int]bool, len(numbers))
+	for _, n := range numbers {
+		wanted[n] = true
+	}
+	// The archive indexes the full peer:number key, so scan keys once per page.
+	rows, err := s.db.QueryContext(ctx, `SELECT source_message_id FROM messages
+		WHERE source_id = ? AND (source_message_id LIKE 'user%:%' OR source_message_id LIKE 'chat%:%')`, sourceID)
+	if err != nil {
+		return nil, fmt.Errorf("list Telegram account message keys: %w", err)
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		_, suffix, _ := strings.Cut(key, ":")
+		if n, err := strconv.Atoi(suffix); err == nil && wanted[n] && telegramAccountMessageKey.MatchString(key) {
+			keys = append(keys, key)
+		}
+	}
+	return keys, rows.Err()
+}
+
 // MarkMessagesDeletedBatch marks multiple messages as deleted from the source in a single transaction.
 func (s *Store) MarkMessagesDeletedBatch(ctx context.Context, sourceID int64, sourceMessageIDs []string) error {
 	if len(sourceMessageIDs) == 0 {

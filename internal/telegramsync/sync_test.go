@@ -219,18 +219,18 @@ func TestSyncContinuesAfterOneChatFails(t *testing.T) {
 
 func TestSelectDialogsAppliesChatsExcludeAndChannels(t *testing.T) {
 	all := []Dialog{{Key: "user1", Type: DialogPrivate}, {Key: "chat2", Type: DialogGroup}, {Key: "channel3", Type: DialogChannel}}
-	keys := func(ds []Dialog) []string {
+	keys := func(chats, exclude []string, channels bool) []string {
 		out := []string{}
-		for _, d := range ds {
+		for _, d := range newChatFilter(chats, exclude).selectDialogs(all, channels) {
 			out = append(out, d.Key)
 		}
 		return out
 	}
-	assert.Equal(t, []string{"user1", "chat2"}, keys(selectDialogs(all, nil, nil, false)))
-	assert.Equal(t, []string{"user1", "chat2", "channel3"}, keys(selectDialogs(all, nil, nil, true)))
-	assert.Equal(t, []string{"chat2", "channel3"}, keys(selectDialogs(all, []string{"chat2", "channel3"}, nil, false)), "a chosen channel syncs without channels")
-	assert.Equal(t, []string{"chat2"}, keys(selectDialogs(all, []string{"chat2"}, nil, false)))
-	assert.Equal(t, []string{"user1"}, keys(selectDialogs(all, []string{"user1", "chat2"}, []string{"chat2"}, true)))
+	assert.Equal(t, []string{"user1", "chat2"}, keys(nil, nil, false))
+	assert.Equal(t, []string{"user1", "chat2", "channel3"}, keys(nil, nil, true))
+	assert.Equal(t, []string{"chat2", "channel3"}, keys([]string{"chat2", "channel3"}, nil, false), "a chosen channel syncs without channels")
+	assert.Equal(t, []string{"chat2"}, keys([]string{"chat2"}, nil, false))
+	assert.Equal(t, []string{"user1"}, keys([]string{"user1", "chat2"}, []string{"chat2"}, true))
 }
 
 func TestLoadStateRejectsUnknownVersion(t *testing.T) {

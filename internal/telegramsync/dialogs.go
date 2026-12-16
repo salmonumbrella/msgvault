@@ -184,7 +184,11 @@ func primaryUsername(username string, usernames []tg.Username) string {
 	return ""
 }
 
-func selectDialogs(all []Dialog, chats, exclude []string, channels bool) []Dialog {
+type chatFilter struct {
+	include, skip map[string]bool
+}
+
+func newChatFilter(chats, exclude []string) chatFilter {
 	include := make(map[string]bool, len(chats))
 	for _, key := range chats {
 		include[key] = true
@@ -193,13 +197,17 @@ func selectDialogs(all []Dialog, chats, exclude []string, channels bool) []Dialo
 	for _, key := range exclude {
 		skip[key] = true
 	}
+	return chatFilter{include: include, skip: skip}
+}
+
+func (f chatFilter) allows(key string) bool {
+	return !f.skip[key] && (len(f.include) == 0 || f.include[key])
+}
+
+func (f chatFilter) selectDialogs(all []Dialog, channels bool) []Dialog {
 	var out []Dialog
 	for _, d := range all {
-		switch {
-		case skip[d.Key]:
-		case len(include) > 0 && !include[d.Key]:
-		case d.Type == DialogChannel && !channels && !include[d.Key]:
-		default:
+		if f.allows(d.Key) && (d.Type != DialogChannel || channels || f.include[d.Key]) {
 			out = append(out, d)
 		}
 	}
