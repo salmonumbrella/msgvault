@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -178,17 +180,44 @@ func (s *Store) priorThreadOrDomain(ctx context.Context, tx *loggedTx, target co
 var discountSubject = regexp.MustCompile(`(?i)^(limited[ -]time offer|flash sale|special offer|save [1-9][0-9]?%)( today)?[!.]?$`)
 var discountBody = regexp.MustCompile(`(?i)^(save [1-9][0-9]?%|get [1-9][0-9]?% off)( (today|now|your (first|next) order))?[!.]? (shop now|buy now|claim your discount)[!.]?$`)
 
-func completedCleanly(run *SyncRun, err error) bool {
-	return err == nil && run.Status == SyncStatusCompleted && run.CompletedAt.Valid && run.ErrorsCount == 0 && run.ErrorMessage.String == ""
+// gmailFullFingerprint matches the unrestricted full request identity in
+// sync.Syncer.fullSyncRequestFingerprint. Both source-type and no-resume
+// variants occur in real requests; neither changes mailbox coverage.
+func gmailFullFingerprint(sourceType string, noResume bool) string {
+	request := fmt.Sprintf("full:v1\x00%s\x00\x000\x00%t", sourceType, noResume)
+	return fmt.Sprintf("full:v3-history-boundary:%x", sha256.Sum256([]byte(request)))
 }
 
-func (s *Store) automatedOutreach(ctx context.Context, m contactMessage) bool {
-	// A webhook alone never establishes coverage. A failure after a good
-	// poll also prevents classification, even when it was a webhook.
-	if !completedCleanly(s.GetLatestSyncExcludingTypeContext(ctx, m.source, SyncTypeWebhook)) ||
-		!completedCleanly(s.GetLatestSyncContext(ctx, m.source, 0)) {
+func (s *Store) completeMailCoverage(ctx context.Context, tx *loggedTx, sourceID int64) bool {
+	fingerprints := []any{gmailFullFingerprint("", false), gmailFullFingerprint("", true),
+		gmailFullFingerprint("gmail", false), gmailFullFingerprint("gmail", true)}
+	// Include configured mail sources even before their first message, and any
+	// other source already containing mail. Coverage is only established for Gmail.
+	var incomplete bool
+	args := append([]any{sourceID}, fingerprints...)
+	args = append(args, fingerprints...)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sources src
+  WHERE (src.id=? OR src.source_type IN ('gmail','imap','msmail','o365','mbox','hey','apple-mail','pst','eml','emlx','maildir','google-groups')
+    OR EXISTS (SELECT 1 FROM messages m WHERE m.source_id=src.id AND COALESCE(m.message_type,'') IN ('','email')))
+  AND (src.source_type <> 'gmail' OR COALESCE(src.sync_cursor,'')='' OR NOT EXISTS (
+    SELECT 1 FROM sync_runs fullrun WHERE fullrun.source_id=src.id AND fullrun.sync_type='full'
+    AND fullrun.status='completed' AND fullrun.completed_at IS NOT NULL AND fullrun.errors_count=0
+    AND COALESCE(fullrun.error_message,'')='' AND COALESCE(fullrun.cursor_after,'')<>''
+    AND fullrun.request_fingerprint IN (?,?,?,?)) OR NOT EXISTS (
+    SELECT 1 FROM sync_runs poll WHERE poll.id=(SELECT id FROM sync_runs WHERE source_id=src.id AND sync_type<>'webhook' ORDER BY started_at DESC,id DESC LIMIT 1)
+    AND poll.status='completed' AND poll.completed_at IS NOT NULL AND poll.errors_count=0
+    AND COALESCE(poll.error_message,'')='' AND poll.cursor_after=src.sync_cursor
+    AND (poll.sync_type='incremental' OR (poll.sync_type='full' AND poll.request_fingerprint IN (?,?,?,?))))
+   OR NOT EXISTS (SELECT 1 FROM sync_runs latest WHERE latest.id=(SELECT id FROM sync_runs WHERE source_id=src.id ORDER BY started_at DESC,id DESC LIMIT 1)
+    AND latest.status='completed' AND latest.completed_at IS NOT NULL AND latest.errors_count=0 AND COALESCE(latest.error_message,'')='')))`, args...).Scan(&incomplete)
+	return err == nil && !incomplete
+}
+
+func (s *Store) automatedOutreach(ctx context.Context, tx *loggedTx, m contactMessage) bool {
+	if !s.completeMailCoverage(ctx, tx, m.source) {
 		return false
 	}
+
 	raw, err := s.GetMessageRawContext(ctx, m.id)
 	if err != nil {
 		return false
@@ -249,7 +278,7 @@ func (s *Store) unsolicitedReason(ctx context.Context, tx *loggedTx, m contactMe
 	if prior {
 		return "prior_contact"
 	}
-	if rule && m.email && !m.listed && s.automatedOutreach(ctx, m) {
+	if rule && m.email && !m.listed && s.automatedOutreach(ctx, tx, m) {
 		return "classifier"
 	}
 	return "fail_open"

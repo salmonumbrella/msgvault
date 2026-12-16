@@ -722,6 +722,9 @@ a plain-text discount ad with a matching promotional subject and short
 sales pitch, bulk precedence, unsubscribe and no-reply signals, and no list ID
 can produce `unsolicited` with reason `classifier`. Additional text such as
 a request for help or a prospective customer's question prevents a match.
+Positive labels require verified Gmail full-mail coverage and a clean,
+consistent latest sync for every mail source. Other mail source types
+currently fail open.
 
 ## message send
 
