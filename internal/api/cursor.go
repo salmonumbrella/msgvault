@@ -235,10 +235,10 @@ func queryChangesCursor(r *http.Request) (changesPosition, error) {
 	if !arrivals {
 		return decodeChangesCursor(raw)
 	}
-	data, ok := strings.CutPrefix(raw, "arrivals.")
+	data, ok := strings.CutPrefix(raw, "arrivals.1.")
 	decoded, err := base64.RawURLEncoding.DecodeString(data)
 	var payload changesCursorPayload
-	if !ok || err != nil || json.Unmarshal(decoded, &payload) != nil || payload.Time != "" || payload.ID == nil || *payload.ID < 0 || payload.Archive == "" || payload.Floor == nil || *payload.Floor < 0 || *payload.Floor > *payload.ID {
+	if !ok || err != nil || json.Unmarshal(decoded, &payload, json.RejectUnknownMembers(true)) != nil || payload.Time != "" || payload.ID == nil || *payload.ID < 0 || payload.Archive == "" || payload.Floor == nil || *payload.Floor < 0 || *payload.Floor > *payload.ID {
 		return changesPosition{}, changesCursorError("is not an arrivals cursor")
 	}
 	return changesPosition{archive: payload.Archive, filter: payload.Filter, arrivalPos: *payload.ID, arrivalFloor: *payload.Floor, present: true}, nil
@@ -249,5 +249,5 @@ func encodeArrivalCursor(p changesPosition) string {
 	if err != nil {
 		panic(err)
 	}
-	return "arrivals." + base64.RawURLEncoding.EncodeToString(data)
+	return "arrivals.1." + base64.RawURLEncoding.EncodeToString(data)
 }

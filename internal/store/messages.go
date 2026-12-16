@@ -4475,6 +4475,7 @@ func (s *Store) SetMessageReplyContext(ctx context.Context, messageID, replyToMe
 		if err != nil {
 			return err
 		}
+		tx.arrivals = s.db
 		if !priorReply.Valid {
 			return markConversationPolicyMessageMutationDirtyWith(q, convID.Int64, messageID)
 		}

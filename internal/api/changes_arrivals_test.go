@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"golang.org/x/sync/semaphore"
 )
 
 const arrivalPath = "/api/v1/messages/changes?arrivals=true"
@@ -209,7 +212,7 @@ func TestArrivalLateReplyWake(t *testing.T) {
 		require.NoError(t, err)
 		synctest.Wait()
 		require.Empty(t, done)
-		require.NoError(t, st.SetReplyToContext(ctx, source.ID, "child", "parent"))
+		require.NoError(t, st.SetMessageReplyContext(ctx, child, parent))
 		synctest.Wait()
 		require.Len(t, done, 1)
 		assert.Equal(t, []int64{child}, changedIDs(<-done))
@@ -276,4 +279,59 @@ func TestArrivalSourceAvailability(t *testing.T) {
 			assert.Equal(t, tc.slow, slow)
 		})
 	}
+}
+
+func TestArrivalCursorStrictAndOrdinaryResponse(t *testing.T) {
+	srv, _ := newChangesServer(t)
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	page := getChangesPage(t, srv, arrivalPath+"&start=now")
+	encoded := strings.TrimPrefix(page.NextCursor, "arrivals.1.")
+	data, err := base64.RawURLEncoding.DecodeString(encoded)
+	require.NoError(t, err)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(data, &payload))
+	payload["future"] = true
+	data, err = json.Marshal(payload)
+	require.NoError(t, err)
+	unknown := "arrivals.1." + base64.RawURLEncoding.EncodeToString(data)
+	assert.Equal(t, 400, doGet(t.Context(), srv, arrivalPath+"&cursor="+unknown).Code)
+	assert.Equal(t, 400, doGet(t.Context(), srv, arrivalPath+"&cursor="+strings.Replace(page.NextCursor, "arrivals.1.", "arrivals.2.", 1)).Code)
+	delete(payload, "future")
+	payload["i"] = 999999
+	data, err = json.Marshal(payload)
+	require.NoError(t, err)
+	assert.Equal(t, 400, doGet(t.Context(), srv, arrivalPath+"&cursor=arrivals.1."+base64.RawURLEncoding.EncodeToString(data)).Code)
+	ordinary := doGet(t.Context(), srv, "/api/v1/messages/changes?start=now")
+	require.Equal(t, 200, ordinary.Code)
+	assert.NotContains(t, ordinary.Body.String(), `"not_live"`)
+}
+
+func TestArrivalWaitSlotTimeoutResumes(t *testing.T) {
+	testutil.SkipIfPostgres(t, "virtual time exercises the SQLite wait loop")
+	synctest.Test(t, func(t *testing.T) {
+		srv, st := newChangesServer(t)
+		t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+		srv.changesSlots = semaphore.NewWeighted(1)
+		srv.routeSlotWait = time.Second
+		src, _, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "live@example.test", "existing", "original", "")
+		require.NoError(t, err)
+		_, err = st.StartSyncContext(t.Context(), src.ID, "full")
+		require.NoError(t, err)
+		done := make(chan ChangesResponse, 1)
+		go func() { done <- getChangesPage(t, srv, arrivalPath+"&start=now&wait_seconds=20") }()
+		synctest.Wait()
+		require.NoError(t, srv.changesSlots.Acquire(t.Context(), 1))
+		_, message, err := testutil.CreateIndexedSourceMessage(t.Context(), st, src.Identifier, "new", "new", "")
+		require.NoError(t, err)
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		require.Len(t, done, 1)
+		page := <-done
+		assert.Empty(t, page.Messages)
+		require.NotEmpty(t, page.NextCursor)
+		srv.changesSlots.Release(1)
+		resumed := getChangesPage(t, srv, arrivalPath+"&cursor="+page.NextCursor)
+		assert.Equal(t, []int64{message}, changedIDs(resumed))
+	})
 }

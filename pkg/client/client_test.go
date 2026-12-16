@@ -1585,7 +1585,7 @@ func TestArrivalOptionsRequireSupport(t *testing.T) {
 	t.Cleanup(server.Close)
 	c, err := New(server.URL)
 	require.NoError(t, err)
-	for _, q := range []*generated.ListChangedMessagesQuery{{Arrivals: new(true)}, {ReplyToMessageID: new(int64(7))}, {WaitSeconds: new(int64(1))}} {
+	for _, q := range []*generated.ListChangedMessagesQuery{{Arrivals: new(true)}, {ReplyToMessageID: new(int64(7))}, {WaitSeconds: new(int64(1))}, {Sender: new("alice@example.test")}} {
 		_, err := c.ListChangedMessages(t.Context(), &generated.ListChangedMessagesRequestOptions{Query: q})
 		require.ErrorContains(t, err, "5.135.0")
 	}

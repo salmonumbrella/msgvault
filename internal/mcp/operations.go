@@ -116,7 +116,8 @@ func operationalOutputSchema(output *jsonschema.Schema) *jsonschema.Schema {
 		"operation_may_have_completed": {Type: "boolean"},
 	}, "error")
 	// The root already requires an object. Omit that repeated constraint
-	// from the refusal in each tool's catalog entry.
+	// from the refusal in each tool's catalog entry. Its repeated error
+	// description is omitted as well to keep the tool catalog within its budget.
 	failure.Type = ""
 	return successOrFailureOutputSchema(output, failure)
 }

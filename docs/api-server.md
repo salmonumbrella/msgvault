@@ -1919,12 +1919,15 @@ explicit reply link to a positive archive message ID.
 - Resume with `arrivals=true`, the same filters, and `next_cursor` as
   `cursor`, even after an empty page. Omit `start`. Arrival cursors are
   separate from ordinary change cursors. The arrival position needs no
-  timestamp overlap, and `complete_through` is null.
+  timestamp overlap, and `complete_through` is null. A cursor ahead of the
+  archive position (for example, after a restore) is rejected; restart the wait.
 - `not_live_source_ids` lists relevant sources without an active or queued sync
   or a sync scheduled in the next 60 seconds and is omitted when empty. If none are live, `not_live` is true and
   the request returns without waiting. A schedule does not guarantee
   delivery within the wait. The daemon releases the read snapshot and
   concurrency slot between scans and checks delegated access again on wake.
+  If a later scan cannot acquire a slot, the last empty page returns with its
+  cursor so the caller can resume.
 
 #### Walking the feed
 

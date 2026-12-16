@@ -4003,7 +4003,7 @@ type ChangedMessageJSON struct {
 // is a state, not a timestamp.
 type ChangesResponse struct {
 	NotLiveSourceIDs []int64              `json:"not_live_source_ids,omitempty" doc:"Relevant sources without a schedule or active sync, in arrivals mode"`
-	NotLive          bool                 `json:"not_live,omitempty" doc:"No relevant source is scheduled or syncing, in arrivals mode"`
+	NotLive          bool                 `json:"not_live,omitzero" doc:"No relevant source is scheduled or syncing, in arrivals mode"`
 	Messages         []ChangedMessageJSON `json:"messages"`
 	Count            int                  `json:"count"`
 	HasMore          bool                 `json:"has_more"`
@@ -4175,6 +4175,10 @@ func (s *Server) readChangesPage(w http.ResponseWriter, r *http.Request, positio
 	}
 	if err != nil {
 		writeChangesError(w, s.changeFeedQueryError(r, err))
+		return
+	}
+	if arrival != nil && position.present && position.arrivalPos > arrival.head {
+		s.rejectBadParam(w, changesCursorError("is ahead of the arrival head"))
 		return
 	}
 	if filter.PersonID != 0 {

@@ -74,7 +74,7 @@ func (c *Client) checkChangesStart(
 		return nil
 	}
 	q := options.Query
-	arrivals := q.Arrivals != nil && *q.Arrivals || q.ReplyToMessageID != nil || q.WaitSeconds != nil
+	arrivals := q.Arrivals != nil && *q.Arrivals || q.ReplyToMessageID != nil || q.WaitSeconds != nil || q.Sender != nil
 	if !arrivals && (q.Start == nil || *q.Start != generated.Now) {
 		return nil
 	}
@@ -84,7 +84,7 @@ func (c *Client) checkChangesStart(
 			return fmt.Errorf("check API version for message arrivals: %w", err)
 		}
 		if health == nil || health.APISchemaVersion == nil || !apiprotocol.SupportsChangesArrivals(*health.APISchemaVersion) {
-			return fmt.Errorf("message arrivals and reply filters require API schema %s or a newer version of the same major", apiprotocol.ChangesArrivalsMinVersion)
+			return fmt.Errorf("message arrivals, sender and reply filters require API schema %s or a newer version of the same major", apiprotocol.ChangesArrivalsMinVersion)
 		}
 		return nil
 	}

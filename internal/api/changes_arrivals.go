@@ -36,6 +36,7 @@ func (s *Server) handleArrivals(w http.ResponseWriter, r *http.Request, position
 	}
 	deadline := time.Now().Add(time.Duration(wait) * time.Second)
 	scan := arrivalScan{store: st, position: position, replies: filter.ReplyToMessageID > 0}
+	var lastPage *ChangesResponse
 	for {
 		// Subscribe before opening the snapshot. A commit racing with the scan
 		// either appears in that snapshot or closes this channel.
@@ -43,9 +44,28 @@ func (s *Server) handleArrivals(w http.ResponseWriter, r *http.Request, position
 		scan.result = nil
 		req := r.WithContext(r.Context())
 		if wait > 0 {
-			release, ok := s.acquireRouteSlot(w, req, s.changesSlots, "", "")
-			if !ok {
-				return
+			var release func()
+			if lastPage != nil && s.changesSlots != nil {
+				waitLimit := s.routeSlotWait
+				if waitLimit <= 0 {
+					waitLimit = defaultRouteSlotWait
+				}
+				ctx, cancel := context.WithTimeout(req.Context(), waitLimit)
+				err := s.changesSlots.Acquire(ctx, 1)
+				cancel()
+				if err != nil {
+					if req.Context().Err() == nil && s.refreshArrivalGrant(w, req) {
+						writeJSON(w, http.StatusOK, lastPage)
+					}
+					return
+				}
+				release = func() { s.changesSlots.Release(1) }
+			} else {
+				var ok bool
+				release, ok = s.acquireRouteSlot(w, req, s.changesSlots, "", "")
+				if !ok {
+					return
+				}
 			}
 			if s.refreshArrivalGrant(w, req) {
 				s.readChangesPage(w, req, scan.position, startNow, filter, limit, &scan)
@@ -58,6 +78,7 @@ func (s *Server) handleArrivals(w http.ResponseWriter, r *http.Request, position
 		if page == nil {
 			return
 		}
+		lastPage = page
 		startNow = false
 		if wait == 0 || page.Count > 0 || !time.Now().Before(deadline) || page.NotLive && !page.HasMore {
 			writeJSON(w, http.StatusOK, page)
