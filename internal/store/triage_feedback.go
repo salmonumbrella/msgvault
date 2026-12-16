@@ -101,7 +101,7 @@ func triageIdentifier(ctx context.Context, tx *loggedTx, kind, raw string) (Cont
 	case "domain":
 		host, err := personfacts.NormalizeHostname(raw)
 		if err != nil || strings.ContainsAny(raw, "@:/?#") {
-			return "", "", invalid
+			return "", "", fmt.Errorf("%w: domain must be a bare domain", ErrInvalidTriageFeedback)
 		}
 		return "domain", host, nil
 	case string(ContactAddressDisplayName), "whatsapp_txt", "linkedin_export_name":

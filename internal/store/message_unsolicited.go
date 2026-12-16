@@ -25,16 +25,15 @@ type MessageUnsolicited struct {
 }
 
 type contactMessage struct {
-	id, source, conversation int64
-	sent                     nullableTimestamp
-	email, owned, listed     bool
-	kind, handle, host       string
+	id, source, conversation, sender int64
+	sent                             nullableTimestamp
+	email, owned, listed             bool
+	kind, handle, host               string
 }
 
 func (s *Store) contactMessage(ctx context.Context, tx *loggedTx, id int64) (contactMessage, error) {
 	m := contactMessage{id: id}
 	var direct, thread, eligible bool
-	var sender int64
 	err := tx.QueryRowContext(ctx, `SELECT m.source_id, COALESCE(m.conversation_id,0), m.sent_at,
 		COALESCE(m.message_type,''), m.list_id IS NOT NULL, COALESCE(m.sender_id,0), (`+s.senderNativeOwnershipSQL()+`),
 		COALESCE((`+senderOneToOneChat+`),FALSE), COALESCE(c.conversation_type='email_thread',FALSE),
@@ -42,7 +41,7 @@ func (s *Store) contactMessage(ctx context.Context, tx *loggedTx, id int64) (con
 		 AND `+FullMessageWhere("m")+`), `+singleSenderAddress+`
 		FROM messages m JOIN sources src ON src.id=m.source_id
 		LEFT JOIN conversations c ON c.id=m.conversation_id WHERE m.id=?`, id).
-		Scan(&m.source, &m.conversation, &m.sent, &m.kind, &m.listed, &sender, &m.owned, &direct, &thread, &eligible, &m.handle)
+		Scan(&m.source, &m.conversation, &m.sent, &m.kind, &m.listed, &m.sender, &m.owned, &direct, &thread, &eligible, &m.handle)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, ErrMessageNotFound
 	}
@@ -63,13 +62,13 @@ func (s *Store) contactMessage(ctx context.Context, tx *loggedTx, id int64) (con
 	}
 	// Importing workspace IDs namespace handles, not the sender's home
 	// organization. Never infer same_org from them (e.g. Slack Connect).
-	if !direct || sender == 0 {
+	if !direct || m.sender == 0 {
 		return m, ErrInvalidTriageFeedback
 	}
 	err = tx.QueryRowContext(ctx, `SELECT CASE WHEN COUNT(*)=1 THEN MIN(i.identifier_value) ELSE '' END
-		FROM participant_identifiers i WHERE i.participant_id=? AND i.identifier_type=? AND `+s.fullParticipantIdentifierWhere("i"), sender, m.kind).Scan(&m.handle)
+		FROM participant_identifiers i WHERE i.participant_id=? AND i.identifier_type=? AND `+s.fullParticipantIdentifierWhere("i"), m.sender, m.kind).Scan(&m.handle)
 	if err == nil && m.handle == "" && m.kind == "imessage" {
-		err = tx.QueryRowContext(ctx, "SELECT COALESCE(phone_number,email_address,'') FROM participants WHERE id=?", sender).Scan(&m.handle)
+		err = tx.QueryRowContext(ctx, "SELECT COALESCE(phone_number,email_address,'') FROM participants WHERE id=?", m.sender).Scan(&m.handle)
 	}
 	return m, err
 }
@@ -113,9 +112,9 @@ func (s *Store) priorThreadOrDomain(ctx context.Context, tx *loggedTx, target co
 	if !target.email {
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages m
 			JOIN sources src ON src.id=m.source_id JOIN conversations c ON c.id=m.conversation_id
-			WHERE m.source_id=? AND m.conversation_id=? AND (`+senderOneToOneChat+`)
+			WHERE m.source_id=? AND (m.conversation_id=? OR EXISTS (SELECT 1 FROM conversation_participants cp WHERE cp.conversation_id=m.conversation_id AND cp.participant_id=?)) AND (`+senderOneToOneChat+`)
 			AND (`+s.senderNativeOwnershipSQL()+`) AND `+eligible+`)`,
-			target.source, target.conversation, target.id).Scan(&prior)
+			target.source, target.conversation, target.sender, target.id).Scan(&prior)
 		return prior, err
 	}
 
