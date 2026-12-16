@@ -107,6 +107,14 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 		return nil, fmt.Errorf("fetch chats: %w", err)
 	}
 
+	// The archive identifies a message by source and key alone. A later chat
+	// could otherwise move an archived message into a different conversation.
+	crossChatKeys, err := fetchCrossChatKeys(ctx, waDB)
+	if err != nil {
+		syncErr = err
+		return nil, fmt.Errorf("find Android message keys shared across chats: %w", err)
+	}
+
 	// Load lid → phone mapping for resolving "lid" senders.
 	lidMap, err := fetchLidMap(ctx, waDB)
 	if err != nil {
@@ -120,12 +128,13 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 	}
 
 	// Track key_id → message_id for reply threading within each chat.
-	// Scoped per chat to bound memory; cross-chat quotes won't thread
-	// but that's rare and the quoted text is still in the message body.
+	// Other chats and previous imports use the database lookup.
 	keyIDToMsgID := make(map[string]int64)
 
 	totalLimit := opts.Limit
 	totalAdded := int64(0)
+	var crossChatSkipped int64
+	defer imp.reportCrossChatSkips(summary, &crossChatSkipped)
 
 	for _, chat := range chats {
 		// Clear reply map per chat to prevent unbounded growth.
@@ -271,6 +280,12 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 				// Skip messages with empty key_id — they can't be uniquely
 				// identified for upsert and would collide with each other.
 				if waMsg.KeyID == "" {
+					summary.MessagesSkipped++
+					continue
+				}
+
+				if crossChatKeys[waMsg.KeyID] {
+					crossChatSkipped++
 					summary.MessagesSkipped++
 					continue
 				}
@@ -436,7 +451,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 				}
 
 				// Handle quoted/reply messages.
-				if quoted, ok := quotedMap[waMsg.RowID]; ok {
+				if quoted, ok := quotedMap[waMsg.RowID]; ok && !crossChatKeys[quoted.QuotedKeyID] {
 					if replyToMsgID, found := keyIDToMsgID[quoted.QuotedKeyID]; found {
 						if err := imp.setReplyTo(ctx, messageID, replyToMsgID); err != nil {
 							syncErr = err
@@ -541,6 +556,9 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 
 		imp.progress.OnChatComplete(chat.RawString, chatAdded)
 	}
+
+	imp.reportCrossChatSkips(summary, &crossChatSkipped)
+
 	// Update denormalised conversation counts for the WhatsApp source. Chats
 	// written before a cancel stay committed, so refresh them even when the
 	// import is stopping.
@@ -559,6 +577,17 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 	imp.progress.OnComplete(summary)
 
 	return summary, nil
+}
+
+// Drain the count before OnComplete or, on early return, from the defer.
+func (imp *Importer) reportCrossChatSkips(summary *ImportSummary, skipped *int64) {
+	if *skipped == 0 {
+		return
+	}
+	count := *skipped
+	*skipped = 0
+	summary.Errors++
+	imp.progress.OnError(fmt.Errorf("messages skipped on Android because their IDs occur in multiple chats: %d", count))
 }
 
 // handleMediaFile attempts to find and copy a media file to content-addressed storage.
