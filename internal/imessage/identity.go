@@ -155,16 +155,24 @@ func writeFingerprintRow(h io.Writer, rowID int64, guid string) {
 }
 
 func archivedMessageGUID(raw []byte) (string, bool) {
+	guid, _ := archivedGUIDs(raw)
+	return guid, guid != ""
+}
+
+func archivedGUIDs(raw []byte) (string, string) {
 	if len(raw) == 0 {
-		return "", false
+		return "", ""
 	}
 	var payload struct {
 		GUID string `json:"guid"`
+		// Malformed chat metadata must not hide a valid identity anchor.
+		ChatGUID any `json:"chat_guid"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return "", false
+		return "", ""
 	}
-	return payload.GUID, payload.GUID != ""
+	chatGUID, _ := payload.ChatGUID.(string)
+	return payload.GUID, chatGUID
 }
 
 // checkArchivedMessageGUID reports whether the archived payload carried a GUID and

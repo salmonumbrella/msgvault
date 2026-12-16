@@ -219,6 +219,14 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 		return summary, nil
 	}
 
+	var deletions *deletionScan
+	if c.fullRead() {
+		deletions, err = c.deletionCandidates(ctx, s, sourceID)
+		if err != nil {
+			return summary, err
+		}
+	}
+
 	// Pre-create iMessage and SMS labels
 	imessageLabelID, err := s.EnsureLabel(
 		ctx,
@@ -293,6 +301,11 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 			return summary, fmt.Errorf("fetch page: %w", err)
 		}
 		if len(rows) == 0 {
+			if deletions != nil {
+				if err := deletions.apply(ctx, s, sourceID); err != nil {
+					return summary, err
+				}
+			}
 			break
 		}
 
@@ -316,9 +329,18 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 			return summary, err
 		}
 
+		var rev revisions
 		for i, msg := range rows {
-			// Keep the highest-numbered chat even when a message spans pages.
-			if i > 0 && msg.ROWID == rows[i-1].ROWID {
+			duplicate := i > 0 && msg.ROWID == rows[i-1].ROWID
+			if !duplicate {
+				rev = parseRevisions(msg.SummaryInfo)
+			}
+			// Every live join counts, even if the message fails to import.
+			// Only the highest-numbered chat supplies the archived message.
+			if deletions != nil && !rev.fullyRetracted() {
+				deletions.observeLive(messageIDs[i], &msg)
+			}
+			if duplicate {
 				continue
 			}
 			if err := ctx.Err(); err != nil {
@@ -331,7 +353,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 			summary.LastROWID, summary.LastGUID = msg.ROWID, msg.GUID
 			undecodedBefore, attachmentsBefore := summary.BodiesUndecoded, summary.AttachmentFailures
 			if err := c.importMessage(
-				ctx, s, sourceID, &msg, stored, labels,
+				ctx, s, sourceID, &msg, rev, stored, labels,
 				imessageLabelID, smsLabelID,
 				phoneCache, emailCache, convCache,
 				ownerPID, summary,
@@ -363,6 +385,12 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 				continue
 			}
 
+			if deletions != nil && rev.fullyRetracted() {
+				id := messageIDs[i]
+				if !stored[id].DeletedFromSourceAt.Valid {
+					deletions.candidates[id] = deletionCandidate{guid: msg.GUID}
+				}
+			}
 			imported++
 		}
 
@@ -419,10 +447,10 @@ func (c *Client) fetchPage(
 		LEFT JOIN handle h ON h.ROWID = m.handle_id
 		LEFT JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
 		LEFT JOIN chat c ON c.ROWID = cmj.chat_id
-		WHERE m.ROWID > ?`
+		WHERE m.ROWID IN (SELECT ROWID FROM message WHERE ROWID > ?`
 	args := []any{afterROWID}
 
-	clause, filterArgs := c.dateFilter("m.date")
+	clause, filterArgs := c.dateFilter("date")
 	sqlQuery += clause
 	args = append(args, filterArgs...)
 
@@ -433,7 +461,8 @@ func (c *Client) fetchPage(
 			pageSize = remaining
 		}
 	}
-	sqlQuery += ` ORDER BY m.ROWID ASC, cmj.chat_id DESC LIMIT ?`
+	// Page by message before joining so a boundary cannot hide a live chat.
+	sqlQuery += ` ORDER BY ROWID LIMIT ?) ORDER BY m.ROWID ASC, cmj.chat_id DESC`
 	args = append(args, pageSize)
 
 	dbRows, err := c.db.QueryContext(ctx, sqlQuery, args...)
@@ -472,6 +501,7 @@ func (c *Client) importMessage(
 	s *store.Store,
 	sourceID int64,
 	msg *messageRow,
+	rev revisions,
 	stored map[string]store.StoredMessage,
 	storedLabels map[int64][]int64,
 	imessageLabelID, smsLabelID int64,
@@ -526,7 +556,6 @@ func (c *Client) importMessage(
 		msgType = "sms"
 	}
 
-	rev := parseRevisions(msg.SummaryInfo)
 	edited := msg.DateEdited > 0 || rev.changed()
 	body, decoded := "", true
 	if msg.Text != nil {
@@ -612,6 +641,14 @@ func (c *Client) importMessage(
 		return fmt.Errorf("resolve message recipients: %w", err)
 	}
 	existing, exists := stored[sourceMessageID]
+	finish := func(msgID int64, countUpdate bool) error {
+		if existing.DeletedFromSourceAt.Valid && !rev.fullyRetracted() {
+			if err := s.ClearMessageDeletedFromSourceContext(ctx, sourceID, sourceMessageID); err != nil {
+				return fmt.Errorf("clear iMessage deletion: %w", err)
+			}
+		}
+		return c.finishMessageAttachments(ctx, s, msgID, msg, summary, exists, countUpdate)
+	}
 	labelID := imessageLabelID
 	if msgType == "sms" {
 		labelID = smsLabelID
@@ -630,7 +667,7 @@ func (c *Client) importMessage(
 			if err := s.IndexStoredMessageContext(ctx, existing.ID); err != nil {
 				c.logger.Warn("failed to index message for search", "message_id", existing.ID, "error", err)
 			}
-			return c.finishMessageAttachments(ctx, s, existing.ID, msg, summary, true, true)
+			return finish(existing.ID, true)
 		}
 	}
 	if !slices.Contains(labels, labelID) {
@@ -657,7 +694,7 @@ func (c *Client) importMessage(
 	} else {
 		summary.MessagesAdded++
 	}
-	return c.finishMessageAttachments(ctx, s, msgID, msg, summary, exists, false)
+	return finish(msgID, false)
 }
 
 func (c *Client) finishMessageAttachments(ctx context.Context, s *store.Store, msgID int64, msg *messageRow, summary *ImportSummary, existing, countUpdate bool) error {
