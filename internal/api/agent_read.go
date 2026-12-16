@@ -94,7 +94,9 @@ func (s *Server) beginAgentRead(req *http.Request, operation string, grant *agen
 	indexComplete := s.ftsIndexComplete.Load()
 	ftsSearchReady := captureFTSSearchReady(snapshotStore)
 	begin := snapshotStore.BeginReadSnapshotContext
-	if operation == "listChangedMessages" {
+	// Arrival positions are transactional and need no timestamp writer probe.
+	arrivals, _, _ := queryBool(req, "arrivals")
+	if operation == "listChangedMessages" && !arrivals {
 		feedStore, ok := s.store.(interface {
 			BeginChangedMessagesReadSnapshotContext(ctx context.Context) (context.Context, func(), error)
 		})

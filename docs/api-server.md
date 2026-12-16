@@ -1898,6 +1898,37 @@ clock. If the clock stepped backward, changes already stamped below the new
 position are gone from your walk; see the
 [delivery contract](#delivery-contract).
 
+#### Waiting for arrivals
+
+On unreleased `main`, check for API schema 5.135.0 or a later 5.x version
+before using the new options. Older daemons ignore unknown parameters.
+For example, `GET /api/v1/messages/changes?arrivals=true&start=now&wait_seconds=20&limit=1`
+waits for one new message. The same sender, source, conversation, direction
+and grant rules apply. Either feed accepts `reply_to_message_id` to match an
+explicit reply link to a positive archive message ID.
+
+- `arrivals=true` selects inserts in commit order. With `start=now`, the first
+  scan skips everything already committed. Without a cursor or `start=now`,
+  the feed begins with the first insert recorded after archive schema 81
+  was installed. Imports and backfills count. Edits and rows deleted before
+  the scan are excluded.
+- Omit `wait_seconds` for an immediate page. Values from 1 to 20 enable a
+  bounded wait in arrivals mode. Other values or using it on the ordinary
+  feed return `400 invalid_wait_seconds`. The daemon wakes on insert commits
+  and checks once more at the deadline for external writers.
+- Resume with `arrivals=true`, the same filters, and `next_cursor` as
+  `cursor`, even after an empty page. Omit `start`. Arrival cursors are
+  separate from ordinary change cursors. The arrival position needs no
+  timestamp overlap, and `complete_through` is null. A cursor ahead of the
+  archive position (for example, after a restore) is rejected; restart the wait.
+- `not_live_source_ids` lists relevant sources without an active or queued sync
+  or a sync scheduled in the next 60 seconds and is omitted when empty. If none are live, `not_live` is true and
+  the request returns without waiting. A schedule does not guarantee
+  delivery within the wait. The daemon releases the read snapshot and
+  concurrency slot between scans and checks delegated access again on wake.
+  If a later scan cannot acquire a slot, the last empty page returns with its
+  cursor so the caller can resume.
+
 #### Walking the feed
 
 First request (no cursor, so the feed starts at the beginning of the archive):

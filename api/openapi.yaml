@@ -2634,6 +2634,15 @@ components:
         next_cursor:
           description: Opaque cursor for the next request. Always present and never empty. Store it and send it back as the cursor parameter; do not parse, construct, compare, or order it — its contents may change without notice
           type: string
+        not_live:
+          description: No relevant source is scheduled or syncing, in arrivals mode
+          type: boolean
+        not_live_source_ids:
+          description: Relevant sources without a schedule or active sync, in arrivals mode
+          items:
+            format: int64
+            type: integer
+          type: array
         server_time:
           format: date-time
           type: string
@@ -19836,7 +19845,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.116.0
+  version: 5.135.0
 openapi: 3.1.0
 paths:
   /api/ping:
@@ -28659,12 +28668,34 @@ paths:
               - beginning
               - now
             type: string
+        - description: Only new inserts in commit order, with a separate cursor (API 5.135.0)
+          in: query
+          name: arrivals
+          schema:
+            type: boolean
+        - description: Wait 1 to 20 seconds for matching arrivals. Requires arrivals=true
+          in: query
+          name: wait_seconds
+          schema:
+            format: int64
+            type: integer
+        - description: Only messages explicitly linked as replies to this message ID
+          in: query
+          name: reply_to_message_id
+          schema:
+            format: int64
+            type: integer
         - description: Only messages sent by a linked identity of this person
           in: query
           name: person_id
           schema:
             format: int64
             type: integer
+        - description: Only messages sent by this address or handle
+          in: query
+          name: sender
+          schema:
+            type: string
         - description: Source IDs; repeat for multiple sources (maximum 50)
           in: query
           name: source_id

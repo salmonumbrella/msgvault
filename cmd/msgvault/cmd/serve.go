@@ -2725,6 +2725,28 @@ func (a *storeAPIAdapter) ListChangedMessages(
 	return a.store.ListChangedMessages(ctx, since, limit)
 }
 
+func (a *storeAPIAdapter) ChangeFeedWake() <-chan struct{} { return a.store.ChangeFeedWake() }
+
+func (a *storeAPIAdapter) MessageArrivalHead(ctx context.Context) (int64, time.Time, error) {
+	return a.store.MessageArrivalHead(ctx)
+}
+
+func (a *storeAPIAdapter) ListMessageArrivals(ctx context.Context, after, through, floor int64, replies bool, limit int) (store.ChangedMessagePage, error) {
+	return a.store.ListMessageArrivals(ctx, after, through, floor, replies, limit)
+}
+
+func (a *storeAPIAdapter) ConversationSourceIDs(ctx context.Context, ids []int64) ([]int64, error) {
+	return a.store.ConversationSourceIDs(ctx, ids)
+}
+
+func (a *storeAPIAdapter) MessageSourceID(ctx context.Context, id int64) (int64, error) {
+	return a.store.MessageSourceID(ctx, id)
+}
+
+func (a *storeAPIAdapter) SenderParticipantIDs(ctx context.Context, value string) ([]int64, error) {
+	return a.store.SenderParticipantIDs(ctx, value)
+}
+
 func (a *storeAPIAdapter) ChangeFeedBounds(ctx context.Context) (store.WatermarkBounds, error) {
 	return a.store.ChangeFeedBounds(ctx)
 }

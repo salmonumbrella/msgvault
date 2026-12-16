@@ -9,9 +9,25 @@ export type ListChangedMessagesParams = {
    */
   start?: ListChangedMessagesStart;
   /**
+   * Only new inserts in commit order, with a separate cursor (API 5.135.0)
+   */
+  arrivals?: boolean;
+  /**
+   * Wait 1 to 20 seconds for matching arrivals. Requires arrivals=true
+   */
+  wait_seconds?: number;
+  /**
+   * Only messages explicitly linked as replies to this message ID
+   */
+  reply_to_message_id?: number;
+  /**
    * Only messages sent by a linked identity of this person
    */
   person_id?: number;
+  /**
+   * Only messages sent by this address or handle
+   */
+  sender?: string;
   /**
    * Source IDs; repeat for multiple sources (maximum 50)
    */

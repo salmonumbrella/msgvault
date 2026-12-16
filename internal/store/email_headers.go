@@ -258,8 +258,15 @@ func (s *Store) resolveEmailReply(ctx context.Context, sourceID, childID int64) 
 		if len(parents) != 1 || parents[0] == childID {
 			return nil
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE messages SET reply_to_message_id = ?
+		result, err := tx.ExecContext(ctx, `UPDATE messages SET reply_to_message_id = ?
    WHERE id = ? AND source_id = ? AND reply_to_message_id IS NULL`, parents[0], childID, sourceID)
+		if err != nil {
+			return err
+		}
+		changed, err := result.RowsAffected()
+		if err == nil && changed > 0 {
+			tx.arrivals = s.db
+		}
 		return err
 	})
 }

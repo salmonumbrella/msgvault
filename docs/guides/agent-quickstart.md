@@ -284,6 +284,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `set_person_display_name` | profile_write | `--allow-profile-writes` | owner-only |
 | `update_person_notes` | profile_write | `--allow-profile-writes` | owner-only |
 | `aggregate` | read | — | search.read |
+| `await_message` | read | — | search.read |
 | `calendar_conflicts` | read | — | backend-dependent |
 | `calendar_freebusy` | read | — | backend-dependent |
 | `draft_get` | read | — | backend-dependent |

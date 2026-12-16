@@ -2211,6 +2211,13 @@ func (s *Server) handleSourceStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	statuses, ok := s.sourceStatuses(w, r, statusStore, sources, nil)
+	if ok {
+		writeJSON(w, http.StatusOK, SourceStatusResponse{Sources: statuses})
+	}
+}
+
+func (s *Server) sourceStatuses(w http.ResponseWriter, r *http.Request, statusStore SourceStatusStore, sources []*store.Source, include func(int64) bool) ([]SourceStatus, bool) {
 	scheduledSources := make(map[int64][]AccountStatus)
 	if s.scheduler != nil && slices.ContainsFunc(sources, func(source *store.Source) bool {
 		return s.sourceScheduling(source.SourceType, source.Identifier, sources).kind == sourceScheduleAccount
@@ -2218,7 +2225,7 @@ func (s *Server) handleSourceStatus(w http.ResponseWriter, r *http.Request) {
 		resolver, ok := s.store.(scheduleSourceResolver)
 		if !ok {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Failed to retrieve source status")
-			return
+			return nil, false
 		}
 		for _, scheduled := range s.scheduler.Status() {
 			matches, err := resolver.GetSourcesByIdentifierOrDisplayNameContext(r.Context(), scheduled.Email)
@@ -2227,7 +2234,7 @@ func (s *Server) handleSourceStatus(w http.ResponseWriter, r *http.Request) {
 					s.logger.Error("failed to resolve scheduled source", "error", err)
 					writeError(w, http.StatusInternalServerError, "internal_error", "Failed to retrieve source status")
 				}
-				return
+				return nil, false
 			}
 			matches, _ = scheduler.SelectSyncSources(matches, scheduled.Email)
 			for _, match := range matches {
@@ -2238,13 +2245,16 @@ func (s *Server) handleSourceStatus(w http.ResponseWriter, r *http.Request) {
 	failing := s.syncAlertSnapshot().Failing
 	statuses := make([]SourceStatus, 0, len(sources))
 	for _, source := range sources {
+		if include != nil && !include(source.ID) {
+			continue
+		}
 		if r.Context().Err() != nil {
-			return
+			return nil, false
 		}
 		status, err := s.sourceStatus(r.Context(), statusStore, source, sources, scheduledSources[source.ID])
 		if err != nil {
 			if r.Context().Err() != nil {
-				return
+				return nil, false
 			}
 			s.logger.Error("failed to build source sync status",
 				"source_id", source.ID,
@@ -2253,13 +2263,13 @@ func (s *Server) handleSourceStatus(w http.ResponseWriter, r *http.Request) {
 				"error", err,
 			)
 			writeError(w, http.StatusInternalServerError, "internal_error", "Failed to retrieve source status")
-			return
+			return nil, false
 		}
 		applyFailingSource(&status, failing)
 		statuses = append(statuses, status)
 	}
 
-	writeJSON(w, http.StatusOK, SourceStatusResponse{Sources: statuses})
+	return statuses, true
 }
 
 // sourceScheduling restricts the singleton Messages job to its import target.
@@ -3992,12 +4002,14 @@ type ChangedMessageJSON struct {
 // CompleteThrough is nullable because "no commit bound has been established"
 // is a state, not a timestamp.
 type ChangesResponse struct {
-	Messages        []ChangedMessageJSON `json:"messages"`
-	Count           int                  `json:"count"`
-	HasMore         bool                 `json:"has_more"`
-	NextCursor      string               `json:"next_cursor" doc:"Opaque cursor for the next request. Always present and never empty. Store it and send it back as the cursor parameter; do not parse, construct, compare, or order it — its contents may change without notice"`
-	ServerTime      string               `json:"server_time" format:"date-time"`
-	CompleteThrough *string              `json:"complete_through" format:"date-time" nullable:"true" doc:"Instant the feed is complete through: every change committed strictly below it is reachable from this page's cursor. Null means no commit bound has been established yet; keep polling"`
+	NotLiveSourceIDs []int64              `json:"not_live_source_ids,omitempty" doc:"Relevant sources without a schedule or active sync, in arrivals mode"`
+	NotLive          bool                 `json:"not_live,omitzero" doc:"No relevant source is scheduled or syncing, in arrivals mode"`
+	Messages         []ChangedMessageJSON `json:"messages"`
+	Count            int                  `json:"count"`
+	HasMore          bool                 `json:"has_more"`
+	NextCursor       string               `json:"next_cursor" doc:"Opaque cursor for the next request. Always present and never empty. Store it and send it back as the cursor parameter; do not parse, construct, compare, or order it — its contents may change without notice"`
+	ServerTime       string               `json:"server_time" format:"date-time"`
+	CompleteThrough  *string              `json:"complete_through" format:"date-time" nullable:"true" doc:"Instant the feed is complete through: every change committed strictly below it is reachable from this page's cursor. Null means no commit bound has been established yet; keep polling"`
 }
 
 var errChangesStartUnavailable = newAPIHTTPError(http.StatusServiceUnavailable, "feature_unavailable",
@@ -4027,13 +4039,26 @@ func writeChangesError(w http.ResponseWriter, err *apiHTTPError) {
 // the position the cursor encodes, in (content_changed_at, id) order.
 // GET /api/v1/messages/changes?cursor=<next_cursor of the previous page>&limit=100.
 func (s *Server) handleMessageChanges(w http.ResponseWriter, r *http.Request) {
-	grant := s.requestAuthentication(r).Grant
 	// Shape-validated before any capability check: a typo is a 400 on every
 	// backend. Which archive the cursor belongs to needs the store and is
 	// checked below, once the archive can be identified.
 	startNow, err := queryChangesStartNow(r)
 	if err != nil {
 		s.rejectBadParam(w, err)
+		return
+	}
+	if values, present := r.URL.Query()["arrivals"]; present && (len(values) != 1 || values[0] == "") {
+		s.rejectBadParam(w, newParamError("arrivals", "arrivals must be a single boolean"))
+		return
+	}
+	arrivals, _, err := queryBool(r, "arrivals")
+	if err != nil {
+		s.rejectBadParam(w, err)
+		return
+	}
+	wait, _, err := queryInt(r, "wait_seconds")
+	if err != nil || r.URL.Query().Has("wait_seconds") && (!arrivals || wait < 1 || wait > 20 || len(r.URL.Query()["wait_seconds"]) != 1) {
+		s.rejectBadParam(w, newParamError("wait_seconds", "wait_seconds requires arrivals=true and a value from 1 to 20"))
 		return
 	}
 	position, err := queryChangesCursor(r)
@@ -4059,6 +4084,17 @@ func (s *Server) handleMessageChanges(w http.ResponseWriter, r *http.Request) {
 		limit = maxPageSize
 	}
 
+	if arrivals {
+		s.handleArrivals(w, r, position, startNow, filter, limit, wait)
+		return
+	}
+	s.readChangesPage(w, r, position, startNow, filter, limit, nil)
+}
+
+// The ordinary feed and each arrival scan share the same authorization,
+// archive binding, person resolution and verification masking.
+func (s *Server) readChangesPage(w http.ResponseWriter, r *http.Request, position changesPosition, startNow bool, filter changesFilter, limit int, arrival *arrivalScan) {
+	grant := s.requestAuthentication(r).Grant
 	if grant != nil {
 		release, apiErr := s.beginAgentRead(r, "listChangedMessages", grant, agentgrant.PermissionSearchRead)
 		if apiErr != nil {
@@ -4104,34 +4140,45 @@ func (s *Server) handleMessageChanges(w http.ResponseWriter, r *http.Request) {
 		filter = filter.bindGrant(grant)
 	}
 	digest := filter.digest()
-	if position.filter != "" && position.filter != digest {
+	if (position.filter != "" || arrival != nil && position.present) && position.filter != digest {
 		s.rejectBadParam(w, changesCursorError("was issued for a different filter; restart from an unfiltered cursor or the original filter"))
 		return
 	}
-	since := position.cursor
-
-	lister, ok := s.store.(ChangedMessageLister)
-	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "feature_unavailable",
-			"The configured store cannot serve the message change feed")
-		return
-	}
-
 	var page store.ChangedMessagePage
-	if startNow {
-		var bounds store.WatermarkBounds
-		bounds, err = lister.ChangeFeedBounds(r.Context())
-		page.ServerTime, page.CompleteThrough = bounds.Now, bounds.CommitBound
-	} else {
-		// One extra row decides has_more without a count == limit false positive.
-		readLimit := limit + 1
-		if filter.hasSelectors() {
-			readLimit = s.changeFeedScanBudget() + 1
+	since := position.cursor
+	if arrival != nil {
+		budget := s.changeFeedScanBudget()
+		if !filter.hasSelectors() {
+			budget = min(limit, budget)
 		}
-		page, err = lister.ListChangedMessages(r.Context(), since, readLimit)
+		page, err = arrival.read(r.Context(), startNow, budget)
+	} else {
+		lister, ok := s.store.(ChangedMessageLister)
+		if !ok {
+			writeError(w, http.StatusServiceUnavailable, "feature_unavailable",
+				"The configured store cannot serve the message change feed")
+			return
+		}
+
+		if startNow {
+			var bounds store.WatermarkBounds
+			bounds, err = lister.ChangeFeedBounds(r.Context())
+			page.ServerTime, page.CompleteThrough = bounds.Now, bounds.CommitBound
+		} else {
+			// One extra row decides has_more without a count == limit false positive.
+			readLimit := limit + 1
+			if filter.hasSelectors() {
+				readLimit = s.changeFeedScanBudget() + 1
+			}
+			page, err = lister.ListChangedMessages(r.Context(), since, readLimit)
+		}
 	}
 	if err != nil {
 		writeChangesError(w, s.changeFeedQueryError(r, err))
+		return
+	}
+	if arrival != nil && position.present && position.arrivalPos > arrival.head {
+		s.rejectBadParam(w, changesCursorError("is ahead of the arrival head"))
 		return
 	}
 	if filter.PersonID != 0 {
@@ -4170,6 +4217,25 @@ func (s *Server) handleMessageChanges(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if filter.Sender != "" {
+		lookup, ok := s.store.(interface {
+			SenderParticipantIDs(ctx context.Context, value string) ([]int64, error)
+		})
+		if !ok {
+			writeError(w, 503, "feature_unavailable", "Sender lookup is unavailable")
+			return
+		}
+		filter.senders, err = lookup.SenderParticipantIDs(r.Context(), filter.Sender)
+		if err != nil {
+			writeChangesError(w, s.changeFeedQueryError(r, err))
+			return
+		}
+	}
+
+	if arrival != nil {
+		arrival.finish(s, w, r, filter, limit, page, archiveUID, digest)
+		return
+	}
 	rows := page.Messages
 	hasMore := len(rows) > limit
 	var filteredNext store.ChangedMessagesCursor
@@ -4179,15 +4245,9 @@ func (s *Server) handleMessageChanges(w http.ResponseWriter, r *http.Request) {
 		rows = rows[:limit]
 	}
 
-	if grant != nil {
-		_, ok := withholdRows(s, w, r, rows, func(row *store.ChangedMessage) int64 { return row.ID }, func(row *store.ChangedMessage) { row.Subject, row.Snippet = verification.Masked, verification.Masked })
-		if !ok {
-			return
-		}
-	}
-	messages := make([]ChangedMessageJSON, len(rows))
-	for i, m := range rows {
-		messages[i] = toChangedMessageJSON(m)
+	messages, ok := s.changesJSON(w, r, rows)
+	if !ok {
+		return
 	}
 
 	next := since
@@ -4247,6 +4307,21 @@ func (s *Server) handleMessageChanges(w http.ResponseWriter, r *http.Request) {
 		ServerTime:      page.ServerTime.UTC().Format(changesTimeLayout),
 		CompleteThrough: completeThrough,
 	})
+}
+
+func (s *Server) changesJSON(w http.ResponseWriter, r *http.Request, rows []store.ChangedMessage) ([]ChangedMessageJSON, bool) {
+	if s.requestAuthentication(r).Grant != nil {
+		_, ok := withholdRows(s, w, r, rows, func(row *store.ChangedMessage) int64 { return row.ID }, func(row *store.ChangedMessage) { row.Subject, row.Snippet = verification.Masked, verification.Masked })
+		if !ok {
+			return nil, false
+		}
+	}
+	messages := make([]ChangedMessageJSON, len(rows))
+	for i, m := range rows {
+		messages[i] = toChangedMessageJSON(m)
+	}
+
+	return messages, true
 }
 
 // changesStallThreshold is how far complete_through may fall behind server_time

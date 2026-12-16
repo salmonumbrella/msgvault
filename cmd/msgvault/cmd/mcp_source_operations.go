@@ -148,6 +148,8 @@ func (b *daemonMCPOperations) executeSourceOperation(ctx context.Context, name s
 	var result *mcpserver.OperationResult
 	var err error
 	switch name {
+	case mcpserver.ToolAwaitMessage:
+		result, err = b.awaitMessage(ctx, args)
 	case "list_changes":
 		input, decodeErr := decodeMCPOperationArguments[changesArguments](args)
 		if decodeErr != nil {
@@ -404,7 +406,7 @@ func (b *daemonMCPOperations) changesRefusal(code string) bool {
 		}
 	}
 	switch code {
-	case "invalid_query", "invalid_start", "invalid_cursor", "invalid_person_id", "invalid_source_id", "invalid_conversation_id", "invalid_incoming_only", "invalid_limit", "person_not_found", "person_scope_empty", "person_scope_unavailable", "person_scope_failed", "person_binding_conflict", "rate_limit_exceeded", "feature_unavailable", "query_timeout", "query_canceled":
+	case "invalid_wait_seconds", "invalid_reply_to_message_id", "invalid_arrivals", "invalid_query", "invalid_start", "invalid_cursor", "invalid_person_id", "invalid_source_id", "invalid_conversation_id", "invalid_incoming_only", "invalid_limit", "person_not_found", "person_scope_empty", "person_scope_unavailable", "person_scope_failed", "person_binding_conflict", "rate_limit_exceeded", "feature_unavailable", "query_timeout", "query_canceled":
 		return true
 	default:
 		return false

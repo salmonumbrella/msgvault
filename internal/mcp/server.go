@@ -58,6 +58,7 @@ const (
 	ToolListThread                = "list_thread"
 	ToolListMessages              = "list_messages"
 	ToolListChanges               = "list_changes"
+	ToolAwaitMessage              = "await_message"
 	ToolGetStats                  = "get_stats"
 	ToolAggregate                 = "aggregate"
 	ToolStageDeletion             = "stage_deletion"
@@ -808,7 +809,7 @@ func bearerAuthHandler(apiKey string, next http.Handler) http.Handler {
 // agentToolPermission names the grant permission the daemon requires for a tool.
 func agentToolPermission(name string) (agentgrant.Permission, bool) {
 	switch name {
-	case ToolSearchMessages, ToolSearchMetadata, ToolSearchMessageBodies, ToolListMessages, ToolAggregate, ToolSearchByDomains, ToolListChanges:
+	case ToolSearchMessages, ToolSearchMetadata, ToolSearchMessageBodies, ToolListMessages, ToolAggregate, ToolSearchByDomains, ToolListChanges, ToolAwaitMessage:
 		return agentgrant.PermissionSearchRead, true
 	case ToolGetMessage, ToolGetMessageRecords, ToolListThread, ToolSearchInMessage, ToolGetMeetingRecord, ToolSuggestMeetingLinks, ToolTimeline:
 		return agentgrant.PermissionMessageRead, true

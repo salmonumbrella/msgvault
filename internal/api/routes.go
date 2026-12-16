@@ -1293,7 +1293,11 @@ func changesParams() []*huma.Param {
 	start.Schema.Default = "beginning"
 	return []*huma.Param{
 		start,
+		queryBooleanParam("arrivals", "Only new inserts in commit order, with a separate cursor (API 5.135.0)"),
+		queryIntegerParam("wait_seconds", "Wait 1 to 20 seconds for matching arrivals. Requires arrivals=true"),
+		queryIntegerParam("reply_to_message_id", "Only messages explicitly linked as replies to this message ID"),
 		queryIntegerParam("person_id", "Only messages sent by a linked identity of this person"),
+		queryStringParam("sender", "Only messages sent by this address or handle", false),
 		queryIntegerArrayParam("source_id", "Source IDs; repeat for multiple sources (maximum 50)"),
 		queryIntegerArrayParam("conversation_id", "Conversation IDs; repeat for multiple conversations (maximum 50)"),
 		queryBooleanParam("incoming_only", "Best-effort incoming filter; direction corrections alone do not redeliver changes"),

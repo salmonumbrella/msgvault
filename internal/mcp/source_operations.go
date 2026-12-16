@@ -27,8 +27,37 @@ func slackPolicyOutputSchema() *jsonschema.Schema {
 	return schema
 }
 
+type AwaitMessageResult struct {
+	Status           string                        `json:"status"`
+	Cursor           string                        `json:"cursor"`
+	Message          *generated.ChangedMessageJSON `json:"message,omitempty"`
+	NotLiveSourceIDs []int64                       `json:"not_live_source_ids"`
+}
+
+// Keep tools/list small while returning the same masked row as list_changes.
+func awaitMessageOutputSchema() *jsonschema.Schema {
+	const objectType = "object"
+	const integerType = "integer"
+	return closedObject(map[string]*jsonschema.Schema{
+		"status":              stringSchema("", "message", "timeout", "not_live"),
+		"cursor":              stringSchema(""),
+		"message":             {Type: objectType, Description: "list_changes row with normal masking"},
+		"not_live_source_ids": {Type: schemaTypeArray, Items: &jsonschema.Schema{Type: integerType}},
+	}, "status", "cursor", "not_live_source_ids")
+}
+
 func sourceOperationalDefinitions() []operationalDefinition {
 	return []operationalDefinition{
+		newOperationalDefinition(ToolAwaitMessage, "Wait for the first matching arrival. Resume with the returned cursor and unchanged filters. Imports and backfills count as arrivals.", OperationFamilySources, closedObject(map[string]*jsonschema.Schema{
+			"conversation_ids":    {Type: schemaTypeArray, Items: safeIDSchema("Conversation ID")},
+			"source_ids":          {Type: schemaTypeArray, Items: safeIDSchema("Source ID")},
+			toolArgPersonID:       safeIDSchema("Durable person ID of the sender"),
+			"sender":              stringSchema("Sender address or handle"),
+			"reply_to_message_id": safeIDSchema("Explicit reply to this archived message"),
+			"incoming_only":       booleanSchema("Only messages received from others"),
+			"cursor":              stringSchema("Cursor from await_message. Omit to start now"),
+			"timeout_seconds":     boundedIntegerSchema("Maximum wait in seconds (default 30)", 1, 60),
+		}), awaitMessageOutputSchema(), false),
 		newOperationalDefinition(ToolListChanges, "Page through message changes. Empty pages can have has_more=true. Keep filters fixed.", OperationFamilySources, closedObject(map[string]*jsonschema.Schema{
 			"start":            stringSchema("Default beginning. now returns only a safe cursor. Omit on resume.", "beginning", "now"),
 			"cursor":           stringSchema("Previous cursor"),

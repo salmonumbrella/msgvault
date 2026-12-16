@@ -1774,6 +1774,9 @@ func (s *Store) UpsertMessageContext(ctx context.Context, msg *Message) (int64, 
 		if err != nil {
 			return err
 		}
+		if inserted {
+			tx.arrivals = s.db
+		}
 		if (!inserted && IsMeetingMessageType(priorType)) || IsMeetingMessageType(msg.MessageType) {
 			if err := s.refreshMeetingProjectionWith(ctx, tx, id); err != nil {
 				return err
@@ -3084,6 +3087,9 @@ func (s *Store) persistMessageWith(
 	if err != nil {
 		return 0, fmt.Errorf("upsert message: %w", err)
 	}
+	if inserted {
+		tx.arrivals = s.db
+	}
 	if data.Delivery != nil {
 		if err := setMessageDeliveryEvidenceWith(q, messageID, *data.Delivery); err != nil {
 			return 0, fmt.Errorf("set delivery evidence: %w", err)
@@ -4370,6 +4376,7 @@ func (s *Store) SetReplyToContext(ctx context.Context, sourceID int64, childSour
 			return err
 		}
 		if !priorReply.Valid && parent.Valid {
+			tx.arrivals = s.db
 			return markConversationPolicyMessageMutationDirtyWith(q, convID.Int64, child)
 		}
 		return markConversationPolicyActivityDirtyWith(q, convID.Int64)
@@ -4468,6 +4475,7 @@ func (s *Store) SetMessageReplyContext(ctx context.Context, messageID, replyToMe
 		if err != nil {
 			return err
 		}
+		tx.arrivals = s.db
 		if !priorReply.Valid {
 			return markConversationPolicyMessageMutationDirtyWith(q, convID.Int64, messageID)
 		}

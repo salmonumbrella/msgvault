@@ -14,6 +14,10 @@ export interface ChangesResponse {
   messages: ChangedMessageJSON[];
   /** Opaque cursor for the next request. Always present and never empty. Store it and send it back as the cursor parameter; do not parse, construct, compare, or order it — its contents may change without notice */
   next_cursor: string;
+  /** No relevant source is scheduled or syncing, in arrivals mode */
+  not_live?: boolean;
+  /** Relevant sources without a schedule or active sync, in arrivals mode */
+  not_live_source_ids?: number[];
   server_time: string;
   [key: string]: unknown;
 }

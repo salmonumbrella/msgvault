@@ -196,6 +196,9 @@ func delegatedMCPServeOptions(ctx context.Context, st *daemonclient.Client) (mcp
 		MessageArchive:        st,
 		OperationCapabilities: []string{mcpserver.ToolListChanges},
 	}
+	if health, err := st.Health(ctx); err == nil && supportsAwaitMessage(health) {
+		opts.OperationCapabilities = append(opts.OperationCapabilities, mcpserver.ToolAwaitMessage)
+	}
 	opts.Operations = &daemonMCPOperations{client: st, now: time.Now, supported: opts.OperationCapabilities, delegated: true}
 	return opts, nil
 }
@@ -226,12 +229,16 @@ func daemonMCPServeOptions(ctx context.Context, st *daemonclient.Client, state *
 		opts.AttachmentsDir = cfg.AttachmentsDir()
 		opts.DataDir = cfg.Data.DataDir
 	}
+	health, healthErr := st.Health(ctx)
 	capabilities, discoveryErr := st.MCPCapabilities(ctx)
 	if discoveryErr != nil {
 		log.Warn("operational MCP tools disabled because daemon discovery failed", "error", discoveryErr)
 	} else {
 		opts.CollectionScopesAvailable = mcpCollectionScopesAvailable(capabilities)
 		backend := newDaemonMCPOperations(st, capabilities)
+		if healthErr == nil && supportsAwaitMessage(health) && mcpHasRoute(capabilities, "listChangedMessages", http.MethodGet, "/api/v1/messages/changes", "arrivals", "wait_seconds", "reply_to_message_id", "start", "source_id", "person_id", "conversation_id") {
+			backend.supported = append(backend.supported, mcpserver.ToolAwaitMessage)
+		}
 		opts.Operations = backend
 		opts.OperationCapabilities = backend.capabilities()
 		if mcpHasRoute(capabilities, "mcpEventsSubscribe", http.MethodPost, "/api/v1/mcp-events/subscribe") &&
@@ -239,7 +246,6 @@ func daemonMCPServeOptions(ctx context.Context, st *daemonclient.Client, state *
 			opts.Events = st
 		}
 	}
-	health, healthErr := st.Health(ctx)
 	// Turn on can enable text search after this server starts.
 	activatable := mcpRequestPropertiesPresent(capabilities, "enableLocalEmbeddings")
 	lanes := healthErr == nil && health != nil && health.Vector != nil

@@ -430,6 +430,10 @@ func (s *Store) persistMessagesBatchPG(
 		return nil, true, err
 	}
 
+	if len(priors) < n {
+		tx.arrivals = s.db
+	}
+
 	// Wave 3: pipeline bodies, changed-body embedding bumps, raw payloads,
 	// recipients, reactions, activity queue, and chat-members markers.
 	var recActivities []recActivity

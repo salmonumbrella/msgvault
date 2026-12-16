@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -109,6 +110,9 @@ func ConfigureSQLLogging(opts SQLLogOptions) {
 // PostgreSQL without any per-call wrapping.
 type loggedDB struct {
 	*sql.DB
+
+	arrivalMu   sync.Mutex
+	arrivalWake chan struct{}
 
 	rebind func(string) string
 }
@@ -270,6 +274,9 @@ type loggedTx struct {
 	// accountCatalogChanged is set when this transaction wrote account
 	// attribution; Commit then bumps the catalog revision once.
 	accountCatalogChanged bool
+
+	// Set by message writers only. Joined transactions wake readers at the outer commit.
+	arrivals *loggedDB
 
 	// Set only after this transaction successfully fences a running sync run.
 	syncGenerationFenced bool
