@@ -45,6 +45,7 @@ const (
 	ToolDraftDelete               = "draft_delete"
 	ToolDraftRecover              = "draft_recover"
 	ToolDraftSendAs               = "draft_send_as"
+	ToolResolveSendTarget         = "resolve_send_target"
 	ToolSearchMessages            = "search_messages"
 	ToolQuerySQL                  = "query_sql"
 	ToolSearchMetadata            = "search_metadata"

@@ -3314,6 +3314,9 @@ func (a *storeAPIAdapter) runCLICommandWithRunner(
 		}
 		return emit(api.CLIRunEvent{Type: stream, Data: data})
 	}
+	if api.IsCLIRunMessageResolveTarget(req.Args) {
+		return a.runCLIMessageResolveTarget(ctx, req, emit)
+	}
 	if api.IsCLIRunMessageSend(req.Args) {
 		return a.runCLIMessageSend(ctx, req, emit)
 	}

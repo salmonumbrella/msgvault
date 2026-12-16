@@ -23,6 +23,7 @@ explains their defaults. Flags a parent command defines, such as
 | Maintain people and contacts | [loops](#loops), [person](#person), [people guide](usage/people.md), [CardDAV](usage/people-carddav.md) |
 | Archive or restore a Gmail message or Beeper chat | [archive and unarchive](#archive-and-unarchive) |
 | Edit live email tags | [message tags](#message-tags) |
+| Find a person's live Beeper direct chat | [message resolve-target](#message-resolve-target) |
 | Send to an archived Beeper chat | [message send](#message-send) |
 | Find a partial address | [address](#address) |
 | Inspect room policy | [policy](#policy) |
@@ -144,7 +145,7 @@ at the root:
 | `diagnose <target>` | `diagnose acquisition`, `diagnose gmail-inventory` |
 | `repair <target>` | `repair dates`, `repair derived`, `repair encoding`, `repair identity`, `repair labels`, `repair list-ids`, `repair message`, `repair senders`, `repair attachment-roles` |
 | `fts rebuild` | Rebuild the full-text search index |
-| `show`, `thread show`, `chat find`, `domain list`, `label list`, `sender list`, `message tags`, `message send` | Direct read and message actions (`show` accepts alias `get`; `search` accepts alias `find`) |
+| `show`, `thread show`, `chat find`, `domain list`, `label list`, `sender list`, `message tags`, `message resolve-target`, `message send` | Direct read and message actions (`show` accepts alias `get`; `search` accepts alias `find`) |
 
 Gmail, IMAP, and Microsoft mail continue to sync with `msgvault sync` and
 `msgvault sync-full`. `msgvault sync full` still syncs an account named `full`.
@@ -615,6 +616,46 @@ can still reject a later write. If an edit partly applies or readback fails,
 inspect the current tags before retrying. If the command returns
 `remote_accepted_local_failed`, the provider accepted and verified the change
 but local persistence failed, so sync the account.
+
+## message resolve-target
+
+Not in the latest release yet. Find a direct chat for a person on a live
+Beeper account. This owner-only command can **create a chat** in Beeper.
+It sends no message or invitation and leaves the local archive unchanged.
+
+```bash
+msgvault message resolve-target --person-uid "$person_uid" --network whatsapp --json
+msgvault message resolve-target --person-uid "$person_uid" --network whatsapp --account work
+```
+
+Use a lowercase network name and enable [Beeper drafts](#beeper-chat-drafts)
+for the source. Only draft-enabled accounts that Beeper reports as connected,
+connecting, or backfilling count toward account selection. If several qualify
+on the requested network, `account_ambiguous` lists their IDs. Choose one
+with `--account` before msgvault searches contacts.
+
+The command sends the person's current curated email addresses and international
+phone numbers to that account's contact search. Phone numbers on both sides
+must include an international `+` or `00` prefix. Names alone never qualify.
+Each candidate includes a reason. Matches identify the curated point by ID and kind without printing
+the address or number.
+
+- `no_match` and `ambiguous` mean zero or several eligible users matched.
+  Neither opens a chat.
+- With one match, msgvault asks Beeper to start or reuse a chat. Only
+  `resolved` returns `source_id` and `chat_id` together. The live chat must
+  be a direct chat on that account, not a merged container, with a complete
+  roster and the same user and contact point. Otherwise the result is
+  `chat_unverified`. This includes bridges that omit the matching phone
+  number or email from the live roster.
+
+Check `start_requested` even on failure. A value of `yes` or `unknown` means
+Beeper may have created a chat. A value of `no` means no start was attempted
+or Beeper rejected it.
+A failed start or live chat lookup reports the receipt on stderr.
+[message send](#message-send) still requires an archived chat and all its
+usual delivery checks. A newly created room needs a sync and the normal
+archive-verified person binding before it can pass those checks.
 
 ## message send
 

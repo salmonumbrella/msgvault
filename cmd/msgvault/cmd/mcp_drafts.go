@@ -23,6 +23,14 @@ var mcpDraftCommandConstructors = map[string]func() *cobra.Command{
 	api.CLIRunDraftDeleteCommand:  newDraftDeleteCommand,
 	api.CLIRunDraftRecoverCommand: newDraftRecoverCommand,
 	api.CLIRunDraftSendAsCommand:  newDraftSendAsCommand,
+	api.CLIRunMessageResolveTargetCommand: func() *cobra.Command {
+		// daemonCLICommandPath omits the root, so retain both command words.
+		root, message := &cobra.Command{Use: daemonService}, &cobra.Command{Use: "message"}
+		root.AddCommand(message)
+		command := newMessageResolveTargetCommand()
+		message.AddCommand(command)
+		return command
+	},
 }
 
 func mcpDraftCommands(delegated bool) []string {

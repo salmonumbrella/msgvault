@@ -26,6 +26,12 @@ const (
 // legacy flat name, so its wire path is the canonical command path.
 const CLIRunMessageSendCommand = "message send"
 
+const CLIRunMessageResolveTargetCommand = "message resolve-target"
+
+func IsCLIRunMessageResolveTarget(args []string) bool {
+	return len(args) > 1 && args[0] == "message" && args[1] == "resolve-target"
+}
+
 // IsCLIRunMessageSend reports whether args invoke the in-process message send.
 func IsCLIRunMessageSend(args []string) bool {
 	return len(args) > 1 && args[0] == "message" && args[1] == "send"

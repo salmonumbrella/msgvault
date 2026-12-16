@@ -33,12 +33,13 @@ type Account struct {
 // User identifies a person on a network. Only fields the importer consumes
 // are modelled; Raw preserves everything else.
 type User struct {
-	ID          string `json:"id"` // Matrix-style user ID, e.g. "@signal_<uuid>:beeper.local"
-	Username    string `json:"username"`
-	PhoneNumber string `json:"phoneNumber"` // E.164 when present
-	Email       string `json:"email"`
-	FullName    string `json:"fullName"`
-	IsSelf      bool   `json:"isSelf"`
+	ID            string `json:"id"` // Matrix-style user ID, e.g. "@signal_<uuid>:beeper.local"
+	Username      string `json:"username"`
+	PhoneNumber   string `json:"phoneNumber"` // E.164 when present
+	Email         string `json:"email"`
+	FullName      string `json:"fullName"`
+	IsSelf        bool   `json:"isSelf"`
+	CannotMessage bool   `json:"cannotMessage,omitzero"`
 	// Raw holds the exact original JSON for this user object, captured during
 	// decode (see UnmarshalJSON). The documented providerID field is read from
 	// it (providerNativeUserID) without modelling every network's extra field.
