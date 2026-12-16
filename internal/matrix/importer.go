@@ -872,17 +872,17 @@ func (imp *Importer) persistEvent(ctx context.Context, sourceID, convID int64, e
 		sum.EventsSkipped++
 		return nil
 	}
-	raw, err := json.Marshal(evt, json.Deterministic(true))
-	if err != nil {
-		return fmt.Errorf("encode Matrix event %s: %w", evt.ID, err)
-	}
 	if evt.Type == event.EventEncrypted {
-		return imp.persistMessage(ctx, sourceID, convID, evt, raw, encryptedPlaceholder, nil, conversation, opts, sum)
+		target, edit, err := imp.persistPlaceholder(ctx, sourceID, convID, evt, conversation, opts, sum)
+		if err != nil || target == "" {
+			return err
+		}
+		return imp.updateEncryptedEdit(ctx, sourceID, convID, target, edit, true)
 	}
-	return imp.persistPlainEvent(ctx, sourceID, convID, evt, raw, conversation, opts, sum)
+	return imp.persistPlainEvent(ctx, sourceID, convID, evt, conversation, opts, sum)
 }
 
-func (imp *Importer) persistPlainEvent(ctx context.Context, sourceID, convID int64, evt *event.Event, raw []byte, conversation attachmentpolicy.Conversation, opts ImportOptions, sum *ImportSummary) error {
+func (imp *Importer) persistPlainEvent(ctx context.Context, sourceID, convID int64, evt *event.Event, conversation attachmentpolicy.Conversation, opts ImportOptions, sum *ImportSummary) error {
 	switch evt.Type {
 	case event.EventMessage, event.EventSticker:
 		content := mediaContent(evt)
@@ -892,7 +892,7 @@ func (imp *Importer) persistPlainEvent(ctx context.Context, sourceID, convID int
 			}
 			return imp.persistEdit(ctx, sourceID, convID, evt, target, content.NewContent, conversation, opts, sum)
 		}
-		return imp.persistMessage(ctx, sourceID, convID, evt, raw, messageBody(evt.Content.AsMessage()), content, conversation, opts, sum)
+		return imp.persistMessage(ctx, sourceID, convID, evt, messageBody(evt.Content.AsMessage()), content, conversation, opts, sum)
 	case event.EventRedaction:
 		target := evt.Redacts
 		if target == "" {
@@ -935,6 +935,19 @@ func (imp *Importer) redact(ctx context.Context, sourceID, convID int64, roomID 
 		}
 		if err := imp.store.MarkMessageDeletedContext(ctx, sourceID, target.String()); err != nil {
 			return true, err
+		}
+		pending, _, err := imp.store.MatrixEncryptedEventPending(ctx, messageID, target.String())
+		if err != nil {
+			return true, err
+		}
+		if pending {
+			edit, err := imp.archivedEvent(ctx, messageID)
+			if err != nil {
+				return true, err
+			}
+			if err := imp.updateEncryptedEdit(ctx, sourceID, convID, edit.Content.AsEncrypted().RelatesTo.GetReplaceID(), edit, false); err != nil {
+				return true, err
+			}
 		}
 		deleted = true
 	}
@@ -981,7 +994,7 @@ func messageBody(content *event.MessageEventContent) string {
 	return textutil.SanitizeTerminalMultiline(label)
 }
 
-func (imp *Importer) persistMessage(ctx context.Context, sourceID, convID int64, evt *event.Event, raw []byte, body string, content *event.MessageEventContent, conversation attachmentpolicy.Conversation, opts ImportOptions, sum *ImportSummary) error {
+func (imp *Importer) persistMessage(ctx context.Context, sourceID, convID int64, evt *event.Event, body string, content *event.MessageEventContent, conversation attachmentpolicy.Conversation, opts ImportOptions, sum *ImportSummary) error {
 	var replyToMessageID int64
 	replyTargetMissing := false
 	if content != nil && content.RelatesTo != nil {
@@ -1023,6 +1036,10 @@ func (imp *Importer) persistMessage(ctx context.Context, sourceID, convID int64,
 			return imp.rememberPendingReply(ctx, existingID, content.RelatesTo.GetReplyTo())
 		}
 		return nil
+	}
+	raw, err := json.Marshal(evt, json.Deterministic(true))
+	if err != nil {
+		return fmt.Errorf("encode Matrix event %s: %w", evt.ID, err)
 	}
 	senderID, err := imp.participant(ctx, evt.Sender, "")
 	if err != nil {
@@ -1099,7 +1116,7 @@ const editEventKey = "matrix_edit_event_id"
 
 const editTSKey = "matrix_edit_ts"
 
-// Keep recent edits while a message's key is missing, without growing its metadata indefinitely.
+// Bound both the queue of decoded edits and the references to encrypted edits.
 const maxPendingEdits = 32
 
 type appliedEdit struct {
@@ -1108,7 +1125,106 @@ type appliedEdit struct {
 }
 
 func (e appliedEdit) olderThan(evt *event.Event) bool {
-	return e.EventID == "" || e.TS < evt.Timestamp || (e.TS == evt.Timestamp && e.EventID < evt.ID.String())
+	return e.before(evt.ID.String(), evt.Timestamp)
+}
+
+func (e appliedEdit) before(eventID string, ts int64) bool {
+	return e.EventID == "" || e.TS < ts || (e.TS == ts && e.EventID < eventID)
+}
+
+// Only the applied edit selects text and media. Keep the encrypted event IDs
+// separately so redacting one doesn't hide another outstanding edit.
+type editState struct {
+	appliedEdit
+
+	Pending map[string]int64 `json:"matrix_pending_edits"`
+}
+
+func (s *editState) remember(evt *event.Event) bool {
+	key := evt.ID.String()
+	if _, exists := s.Pending[key]; exists || s.EventID == key || !s.olderThan(evt) {
+		return false
+	}
+	if s.Pending == nil {
+		s.Pending = make(map[string]int64)
+	}
+	s.Pending[key] = evt.Timestamp
+	if len(s.Pending) > maxPendingEdits {
+		oldest := key
+		for candidate, ts := range s.Pending {
+			if (appliedEdit{EventID: candidate, TS: ts}).before(oldest, s.Pending[oldest]) {
+				oldest = candidate
+			}
+		}
+		delete(s.Pending, oldest)
+		return oldest != key
+	}
+	return true
+}
+
+func (s *editState) pendingMetadata() map[string]any {
+	values := map[string]any{"matrix_pending_edits": nil, "matrix_pending_edit_note": nil}
+	if len(s.Pending) > 0 {
+		values["matrix_pending_edits"] = s.Pending
+		values["matrix_pending_edit_note"] = "Archived text may predate an encrypted edit awaiting decryption."
+	}
+	return values
+}
+
+// persistPlaceholder returns the target and archived replacement if it still awaits keys.
+func (imp *Importer) persistPlaceholder(ctx context.Context, sourceID, convID int64, evt *event.Event, conversation attachmentpolicy.Conversation, opts ImportOptions, sum *ImportSummary) (id.EventID, *event.Event, error) {
+	if err := imp.persistMessage(ctx, sourceID, convID, evt, encryptedPlaceholder, nil, conversation, opts, sum); err != nil {
+		return "", nil, err
+	}
+	if evt.Content.AsEncrypted().RelatesTo.GetReplaceID() == "" {
+		return "", nil, nil
+	}
+	// On replay trust only the stored placeholder, including its room and sender.
+	placeholder, edit, err := imp.editTarget(ctx, sourceID, convID, evt.ID)
+	if err != nil || edit == nil || edit.Type != event.EventEncrypted || edit.Sender == "" {
+		return "", nil, err
+	}
+	pending, deleted, err := imp.store.MatrixEncryptedEventPending(ctx, placeholder, evt.ID.String())
+	if err != nil || !pending || deleted {
+		return "", nil, err
+	}
+	return edit.Content.AsEncrypted().RelatesTo.GetReplaceID(), edit, nil
+}
+
+func (imp *Importer) updateEncryptedEdit(ctx context.Context, sourceID, convID int64, target id.EventID, edit *event.Event, pending bool) error {
+	if target == "" {
+		return nil
+	}
+	messageID, original, err := imp.editTarget(ctx, sourceID, convID, target)
+	if err != nil {
+		return err
+	}
+	if messageID == 0 && pending {
+		return errRelationTargetMissing
+	}
+	if original == nil || (pending && !validReplacementTarget(original, edit)) {
+		return nil
+	}
+	state, err := imp.editState(ctx, messageID)
+	if err != nil {
+		return err
+	}
+	if pending {
+		if !state.remember(edit) {
+			return nil
+		}
+	} else {
+		if _, exists := state.Pending[edit.ID.String()]; !exists {
+			return nil
+		}
+		delete(state.Pending, edit.ID.String())
+	}
+	metadata, err := imp.mergedMetadata(ctx, messageID, state.pendingMetadata())
+	if err != nil {
+		return err
+	}
+	edited := state.EventID != "" || len(state.Pending) > 0
+	return imp.store.SetMessageEditMetadataContext(ctx, messageID, sql.NullString{String: string(metadata), Valid: true}, edited)
 }
 
 func (imp *Importer) persistEdit(ctx context.Context, sourceID, convID int64, evt *event.Event, target id.EventID, content *event.MessageEventContent, conversation attachmentpolicy.Conversation, opts ImportOptions, sum *ImportSummary) error {
@@ -1132,11 +1248,12 @@ func (imp *Importer) persistEdit(ctx context.Context, sourceID, convID int64, ev
 		}
 		return errRelationTargetMissing
 	}
-	current, err := imp.appliedEdit(ctx, messageID)
+	current, err := imp.editState(ctx, messageID)
 	if err != nil || !current.olderThan(evt) {
 		return err
 	}
-	return imp.applyEdit(ctx, messageID, editedBody(original, evt.Content.AsMessage().NewContent), content, original.Type, appliedEdit{EventID: evt.ID.String(), TS: evt.Timestamp}, conversation, opts, sum)
+	current.appliedEdit = appliedEdit{EventID: evt.ID.String(), TS: evt.Timestamp}
+	return imp.applyEdit(ctx, messageID, editedBody(original, evt.Content.AsMessage().NewContent), content, original.Type, current, conversation, opts, sum)
 }
 
 func (imp *Importer) editTarget(ctx context.Context, sourceID, convID int64, target id.EventID) (int64, *event.Event, error) {
@@ -1174,10 +1291,19 @@ func editAllowed(original, edit *event.Event) bool {
 // validReplacement applies Matrix's replacement rules: same sender and event
 // type, no state events, no edit of an edit.
 func validReplacement(original, edit *event.Event) bool {
-	if original.Sender != edit.Sender || original.Type != edit.Type || original.StateKey != nil || edit.StateKey != nil {
+	return original.Type == edit.Type && validReplacementTarget(original, edit)
+}
+
+// Before decryption we can check the outer sender and relation, but the
+// replacement's message type and new content are still unknown.
+func validReplacementTarget(original, edit *event.Event) bool {
+	if original.Sender != edit.Sender || original.StateKey != nil || edit.StateKey != nil {
 		return false
 	}
-	return original.Content.AsMessage().RelatesTo.GetReplaceID() == ""
+	if original.Type == event.EventEncrypted {
+		return original.Content.AsEncrypted().RelatesTo.GetReplaceID() == ""
+	}
+	return (original.Type == event.EventMessage || original.Type == event.EventSticker) && original.Content.AsMessage().RelatesTo.GetReplaceID() == ""
 }
 
 // editedBody renders an edit's new content with the original's relation,
@@ -1215,8 +1341,8 @@ func (imp *Importer) archivedEvent(ctx context.Context, messageID int64) (*event
 	return original, nil
 }
 
-func (imp *Importer) appliedEdit(ctx context.Context, messageID int64) (appliedEdit, error) {
-	var edit appliedEdit
+func (imp *Importer) editState(ctx context.Context, messageID int64) (editState, error) {
+	var edit editState
 	metadata, err := imp.store.GetMessageMetadataContext(ctx, messageID)
 	if err != nil || !metadata.Valid {
 		return edit, err
@@ -1227,12 +1353,20 @@ func (imp *Importer) appliedEdit(ctx context.Context, messageID int64) (appliedE
 	return edit, nil
 }
 
-func (imp *Importer) applyEdit(ctx context.Context, messageID int64, body string, content *event.MessageEventContent, eventType event.Type, edit appliedEdit, conversation attachmentpolicy.Conversation, opts ImportOptions, sum *ImportSummary) error {
+func (imp *Importer) applyEdit(ctx context.Context, messageID int64, body string, content *event.MessageEventContent, eventType event.Type, edit editState, conversation attachmentpolicy.Conversation, opts ImportOptions, sum *ImportSummary) error {
 	var selected any = content
 	if !content.MsgType.IsMedia() {
 		selected = map[string]any{"msgtype": content.MsgType}
 	}
-	metadata, err := imp.mergedMetadata(ctx, messageID, map[string]any{editEventKey: edit.EventID, editTSKey: edit.TS, "matrix_media_content": selected, "matrix_media_content_version": 1})
+	for key, ts := range edit.Pending {
+		if !edit.before(key, ts) {
+			delete(edit.Pending, key)
+		}
+	}
+	values := edit.pendingMetadata()
+	values[editEventKey], values[editTSKey] = edit.EventID, edit.TS
+	values["matrix_media_content"], values["matrix_media_content_version"] = selected, 1
+	metadata, err := imp.mergedMetadata(ctx, messageID, values)
 	if err != nil {
 		return err
 	}
@@ -1264,6 +1398,13 @@ func (imp *Importer) restoreAfterEditRedaction(ctx context.Context, sourceID int
 	if err != nil {
 		return err
 	}
+	state, err := imp.editState(ctx, messageID)
+	if err != nil {
+		return err
+	}
+	// An unavailable edit older than the redacted one may now supersede
+	// the best readable version. Compare it to the surviving edits below.
+	state.appliedEdit = appliedEdit{}
 	var newest *event.Event
 	var newestContent *event.MessageEventContent
 	from := ""
@@ -1284,7 +1425,11 @@ func (imp *Importer) restoreAfterEditRedaction(ctx context.Context, sourceID int
 		for _, edit := range page.Chunk {
 			var claim *megolmIndex
 			var ciphertext rollbackCiphertext
-			if edit == nil || edit.ID == redacted {
+			if edit == nil || edit.ID == "" || edit.ID == redacted {
+				continue
+			}
+			if edit.Unsigned.RedactedBecause != nil {
+				delete(state.Pending, edit.ID.String())
 				continue
 			}
 			if edit.Type == event.EventEncrypted {
@@ -1295,11 +1440,19 @@ func (imp *Importer) restoreAfterEditRedaction(ctx context.Context, sourceID int
 				}
 				plain, index, decryptErr := imp.runtime.decryptWithIndex(ctx, edit)
 				if decryptErr != nil {
-					if err := imp.persistEvent(ctx, sourceID, target.ConversationID, edit, conversation, opts, &ImportSummary{}); err != nil {
+					if !parseContent(edit) {
+						continue
+					}
+					replaceID, pending, err := imp.persistPlaceholder(ctx, sourceID, target.ConversationID, edit, conversation, opts, &ImportSummary{})
+					if err != nil {
 						return err
+					}
+					if replaceID == original.ID && validReplacementTarget(original, pending) {
+						state.remember(pending)
 					}
 					continue
 				}
+				delete(state.Pending, edit.ID.String())
 				claim = &megolmIndex{session: edit.Content.AsEncrypted().SessionID, index: index}
 				conversationID = target.ConversationID
 				ciphertext, _ = rollbackCiphertextKey(edit)
@@ -1353,13 +1506,17 @@ func (imp *Importer) restoreAfterEditRedaction(ctx context.Context, sourceID int
 		from = page.NextBatch
 	}
 	if newest != nil {
-		return imp.applyEdit(ctx, messageID, editedBody(original, newest.Content.AsMessage().NewContent), newestContent, original.Type, appliedEdit{EventID: newest.ID.String(), TS: newest.Timestamp}, conversation, opts, sum)
+		state.appliedEdit = appliedEdit{EventID: newest.ID.String(), TS: newest.Timestamp}
+		return imp.applyEdit(ctx, messageID, editedBody(original, newest.Content.AsMessage().NewContent), newestContent, original.Type, state, conversation, opts, sum)
 	}
-	metadata, err := imp.mergedMetadata(ctx, messageID, map[string]any{editEventKey: nil, editTSKey: nil, "matrix_media_content": nil, "matrix_media_content_version": nil})
+	values := state.pendingMetadata()
+	values[editEventKey], values[editTSKey] = nil, nil
+	values["matrix_media_content"], values["matrix_media_content_version"] = nil, nil
+	metadata, err := imp.mergedMetadata(ctx, messageID, values)
 	if err != nil {
 		return err
 	}
-	return imp.selectMediaVersion(ctx, messageID, messageBody(original.Content.AsMessage()), mediaContent(original), original.Type, metadata, false, conversation, opts, sum)
+	return imp.selectMediaVersion(ctx, messageID, messageBody(original.Content.AsMessage()), mediaContent(original), original.Type, metadata, len(state.Pending) > 0, conversation, opts, sum)
 }
 
 func (imp *Importer) persistReaction(ctx context.Context, sourceID, convID int64, evt *event.Event) error {

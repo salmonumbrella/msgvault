@@ -32,7 +32,8 @@ type decryptedEvent struct {
 	megolmIndex
 	store.MatrixEncryptedEvent
 
-	plain *event.Event
+	replaceID id.EventID
+	plain     *event.Event
 }
 
 type rollbackCiphertext struct {
@@ -188,7 +189,8 @@ func (imp *Importer) recoverRoom(ctx context.Context, sourceID int64, room store
 			case err != nil:
 				failed = append(failed, item)
 			default:
-				decrypted = append(decrypted, decryptedEvent{megolmIndex{evt.Content.AsEncrypted().SessionID, index}, item, plain})
+				content := evt.Content.AsEncrypted()
+				decrypted = append(decrypted, decryptedEvent{megolmIndex{content.SessionID, index}, item, content.RelatesTo.GetReplaceID(), plain})
 			}
 		}
 		var relations []decryptedEvent
@@ -212,6 +214,11 @@ func (imp *Importer) recoverRoom(ctx context.Context, sourceID int64, room store
 				}
 				sum.RelationsUnresolved++
 			}
+			// A decrypted relation may have been queued or rejected instead
+			// of applied. Its ciphertext no longer warrants a warning.
+			if err := imp.updateEncryptedEdit(ctx, sourceID, room.ConversationID, rel.replaceID, rel.plain, false); err != nil {
+				return err
+			}
 			if err := imp.store.DeleteMatrixPlaceholder(ctx, sourceID, rel.MessageID); err != nil {
 				return err
 			}
@@ -233,22 +240,31 @@ func (imp *Importer) applyDecrypted(ctx context.Context, sourceID, convID int64,
 	}
 	// Copies share plaintext, so only a message's index can move to an earlier
 	// copy. Edits and reactions keep their first claim, so none applies twice.
-	message := (plain.Type == event.EventMessage || plain.Type == event.EventSticker) && parseContent(plain) && plain.Content.AsMessage().RelatesTo.GetReplaceID() == ""
+	supported := plain.Type == event.EventMessage || plain.Type == event.EventSticker || plain.Type == event.EventReaction
+	parsed := supported && parseContent(plain)
+	message := parsed && plain.Type != event.EventReaction && plain.Content.AsMessage().RelatesTo.GetReplaceID() == ""
 	if message {
 		if err := imp.preferEarlierMessage(ctx, sourceID, convID, item, stamp, conversation, opts); err != nil {
 			return false, false, err
 		}
 	}
 	allowed, err := imp.claim(ctx, convID, item.megolmIndex, plain.ID)
-	if err != nil || !allowed {
+	if err != nil {
 		return false, false, err
 	}
-	supported := plain.Type == event.EventMessage || plain.Type == event.EventSticker || plain.Type == event.EventReaction
+	if !allowed || deleted || !parsed {
+		if err := imp.updateEncryptedEdit(ctx, sourceID, convID, item.replaceID, plain, false); err != nil {
+			return false, false, err
+		}
+	}
+	if !allowed {
+		return false, false, nil
+	}
 	if !supported || (plain.Type == event.EventReaction && deleted) {
 		sum.EventsSkipped++
 		return true, false, imp.store.DeleteMatrixPlaceholder(ctx, sourceID, item.MessageID)
 	}
-	if !parseContent(plain) {
+	if !parsed {
 		sum.EventsSkipped++
 		return false, false, nil
 	}
@@ -355,6 +371,7 @@ func (imp *Importer) preferEarlierMessage(ctx context.Context, sourceID, convID 
 	}
 	metadata, err := imp.mergedMetadata(ctx, holderID, map[string]any{
 		editEventKey: nil, editTSKey: nil, "referenced_message_id": nil,
+		"matrix_pending_edits": nil, "matrix_pending_edit_note": nil,
 		"matrix_media_content": nil, "matrix_media_content_version": nil,
 		"matrix_replay_conflict": item.plain.ID.String(),
 	})

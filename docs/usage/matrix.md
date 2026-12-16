@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-02"
+last_edited: "2026-12-16"
 title: Matrix
 description: Archive Matrix room history with keys from your account's backup.
 ---
@@ -103,6 +103,12 @@ those events and stores the decrypted event in the archived JSON. It keeps the
 encrypted source event separately so a replay conflict can return a message to
 its placeholder. Other encrypted events stay as
 `[encrypted message — keys unavailable]` with their raw ciphertext.
+
+When a newer encrypted edit names a message from the same sender in the same
+room, msgvault marks that message as edited. The text stays searchable, and
+`matrix_pending_edit_note` in the message metadata warns that the text may
+predate the edit. The note tracks the 32 newest pending edits and clears when
+all of them have been decrypted, superseded, or redacted.
 
 Events from senders that encrypt their relations under MSC4392 recover without
 reply or reaction links, because the Matrix specification requires msgvault to

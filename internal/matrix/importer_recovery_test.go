@@ -100,6 +100,7 @@ func TestImportEditRedactionHandlesUnavailableAndPendingEdits(t *testing.T) {
 			want := "original"
 			if mode == "missing session" {
 				want = "older"
+				f.checkEdits(t, "$original", "$older", "$unavailable")
 			}
 			check.Equal(want, f.body(t, "$original"))
 			if mode == "transient" {
@@ -228,6 +229,155 @@ func (f *recoveryFixture) edit(t *testing.T, eventID, target, body string, ts in
 	return f.backup.encrypted(t, eventID, ts, event.EventMessage, map[string]any{"msgtype": "m.text", "body": "* " + body, "m.new_content": map[string]any{"msgtype": "m.text", "body": body}, "m.relates_to": map[string]any{"rel_type": "m.replace", "event_id": target}})
 }
 
+func (f *recoveryFixture) checkEdits(t *testing.T, target, applied string, pending ...string) {
+	t.Helper()
+	req, check := require.New(t), assert.New(t)
+	var edited bool
+	var raw string
+	req.NoError(f.store.DB().QueryRowContext(t.Context(), f.store.Rebind(
+		`SELECT is_edited, COALESCE(CAST(metadata AS TEXT), '{}') FROM messages WHERE source_id = ? AND source_message_id = ?`),
+		f.sourceID, target).Scan(&edited, &raw))
+	check.Equal(applied != "" || len(pending) > 0, edited)
+	var metadata map[string]any
+	req.NoError(json.Unmarshal([]byte(raw), &metadata))
+	if applied == "" {
+		check.NotContains(metadata, editEventKey)
+		check.NotContains(metadata, editTSKey)
+	} else {
+		check.Equal(applied, metadata[editEventKey])
+	}
+	if len(pending) == 0 {
+		check.NotContains(metadata, "matrix_pending_edit_note")
+		check.NotContains(metadata, "matrix_pending_edits")
+		return
+	}
+	check.Contains(metadata["matrix_pending_edit_note"], "may predate")
+	check.Len(metadata["matrix_pending_edits"], len(pending))
+	for _, key := range pending {
+		check.Contains(metadata["matrix_pending_edits"], key)
+	}
+}
+
+func TestImportEncryptedEditPendingRecovery(t *testing.T) {
+	req, check := require.New(t), assert.New(t)
+	f := newRecoveryFixture(t)
+	f.timeline = []*event.Event{f.message(t, "$original", "original", 10)}
+	_, err := f.run(t, true, false)
+	req.NoError(err)
+	ids, err := f.store.MessageExistsBatch(f.sourceID, []string{"$original"})
+	req.NoError(err)
+	before, err := f.store.GetMessageRaw(ids["$original"])
+	req.NoError(err)
+
+	f.timeline = []*event.Event{f.edit(t, "$edit", "$original", "updated", 30)}
+	resume := f.interrupt(t, "UPDATE OF metadata", "messages", "NEW", "NEW.source_message_id = '$original'")
+	_, err = f.run(t, false, false)
+	req.ErrorContains(err, "interrupted recovery")
+	f.checkEdits(t, "$original", "")
+	resume()
+	sum, err := f.run(t, false, false)
+	req.NoError(err)
+	check.Equal(int64(1), sum.PendingEncrypted)
+	check.Equal(encryptedPlaceholder, f.body(t, "$edit"))
+	check.Equal("original", f.body(t, "$original"))
+	f.checkEdits(t, "$original", "", "$edit")
+	after, err := f.store.GetMessageRaw(ids["$original"])
+	req.NoError(err)
+	check.Equal(before, after)
+
+	// An older readable version can still replace the original while keys are missing.
+	f.timeline = append(f.timeline, matrixTestEvent(t, `{"type":"m.room.message","event_id":"$older","sender":"@member:example.org","origin_server_ts":20,"content":{"m.new_content":{"msgtype":"m.text","body":"older"},"m.relates_to":{"rel_type":"m.replace","event_id":"$original"}}}`))
+	_, err = f.run(t, false, true)
+	req.NoError(err)
+	check.Equal("older", f.body(t, "$original"))
+	f.checkEdits(t, "$original", "$older", "$edit")
+	f.quiet = true
+	sum, err = f.run(t, true, false)
+	req.NoError(err)
+	check.Zero(sum.PendingEncrypted)
+	check.Equal("updated", f.body(t, "$original"))
+	f.checkEdits(t, "$original", "$edit")
+}
+
+func TestImportEncryptedEditPendingRedaction(t *testing.T) {
+	req, check := require.New(t), assert.New(t)
+	f := newRecoveryFixture(t)
+	first := f.edit(t, "$first", "$original", "first", 20)
+	second := f.edit(t, "$second", "$original", "second", 30)
+	original := matrixTestEvent(t, `{"type":"m.room.message","event_id":"$original","sender":"@member:example.org","origin_server_ts":10,"content":{"msgtype":"m.text","body":"original"}}`)
+	f.timeline = []*event.Event{second, original, first}
+	_, err := f.run(t, false, false)
+	req.NoError(err)
+	f.checkEdits(t, "$original", "", "$first", "$second")
+	for _, edit := range []*event.Event{second, first} {
+		f.timeline = []*event.Event{{ID: "$redact" + edit.ID, Type: event.EventRedaction, Redacts: edit.ID, Content: event.Content{Raw: map[string]any{}}}}
+		_, err = f.run(t, false, false)
+		req.NoError(err)
+		if edit == second {
+			f.checkEdits(t, "$original", "", "$first")
+		}
+	}
+	f.checkEdits(t, "$original", "")
+	f.timeline = []*event.Event{first, second}
+	_, err = f.run(t, false, true)
+	req.NoError(err)
+	f.checkEdits(t, "$original", "")
+	f.quiet = true
+	_, err = f.run(t, true, false)
+	req.NoError(err)
+	check.Equal("original", f.body(t, "$original"))
+	f.checkEdits(t, "$original", "")
+}
+
+func TestImportEncryptedEditKeepsNewestPendingUntilSuperseded(t *testing.T) {
+	req, check := require.New(t), assert.New(t)
+	f := newRecoveryFixture(t)
+	f.timeline = []*event.Event{matrixTestEvent(t, `{"type":"m.room.message","event_id":"$original","sender":"@member:example.org","origin_server_ts":10,"content":{"msgtype":"m.text","body":"original"}}`)}
+	var pending []string
+	for i := range maxPendingEdits + 1 {
+		key := fmt.Sprintf("$edit-%02d", i)
+		f.timeline = append(f.timeline, f.edit(t, key, "$original", "pending", 20))
+		pending = append(pending, key)
+	}
+	_, err := f.run(t, false, false)
+	req.NoError(err)
+	// At equal timestamps the event ID breaks the tie.
+	f.checkEdits(t, "$original", "", pending[1:]...)
+
+	f.timeline = []*event.Event{matrixTestEvent(t, `{"type":"m.room.message","event_id":"$newest","sender":"@member:example.org","origin_server_ts":30,"content":{"m.new_content":{"msgtype":"m.text","body":"newest"},"m.relates_to":{"rel_type":"m.replace","event_id":"$original"}}}`)}
+	sum, err := f.run(t, false, false)
+	req.NoError(err)
+	check.Equal(int64(len(pending)), sum.PendingEncrypted)
+	check.Equal("newest", f.body(t, "$original"))
+	f.checkEdits(t, "$original", "$newest")
+}
+
+func TestImportEncryptedEditRejectsInvalidAndStaleRelations(t *testing.T) {
+	req, check := require.New(t), assert.New(t)
+	f := newRecoveryFixture(t)
+	applied := f.edit(t, "$current", "$original", "current", 30)
+	f.timeline = []*event.Event{f.message(t, "$original", "original", 10), applied}
+	_, err := f.run(t, true, false)
+	req.NoError(err)
+	other := f.edit(t, "$other", "$original", "other", 40)
+	other.Sender = "@other:example.org"
+	f.extraRooms = map[string][]*event.Event{"!other:example.org": {f.edit(t, "$cross-room", "$original", "wrong room", 50)}}
+	f.timeline = []*event.Event{other, applied, f.edit(t, "$old", "$original", "old", 20), f.edit(t, "$a", "$original", "tie", 30)}
+	_, err = f.run(t, false, true)
+	req.NoError(err)
+	f.checkEdits(t, "$original", "$current")
+
+	// A later copy from the same sender loses its claim when keys return.
+	copyEdit := *applied
+	copyEdit.ID, copyEdit.Timestamp = "$copy", 60
+	f.timeline = []*event.Event{&copyEdit}
+	_, err = f.run(t, true, false)
+	req.NoError(err)
+	check.Equal(encryptedPlaceholder, f.body(t, "$copy"))
+	check.Equal("current", f.body(t, "$original"))
+	f.checkEdits(t, "$original", "$current")
+}
+
 func TestImportFullSyncKeepsRecoveredReactionRedacted(t *testing.T) {
 	req, check := require.New(t), assert.New(t)
 	f := newRecoveryFixture(t)
@@ -263,6 +413,7 @@ func TestImportRecoversMessagesAndEdits(t *testing.T) {
 		_, err := f.run(t, false, false)
 		req.NoError(err)
 		check.Equal(encryptedPlaceholder, f.body(t, "$z-original"))
+		f.checkEdits(t, "$z-original", "", "$a-edit", "$b-edit")
 		f.quiet = true
 		sum, err := f.run(t, true, false)
 		req.NoError(err)
@@ -273,6 +424,7 @@ func TestImportRecoversMessagesAndEdits(t *testing.T) {
 		check.Contains(run.Counters, operations.PublicCounter{Name: operations.CounterUpdated, Unit: operations.CounterUnitMessages, Value: 2})
 		check.Zero(sum.PendingEncrypted)
 		check.Equal("newest", f.body(t, "$z-original"))
+		f.checkEdits(t, "$z-original", "$b-edit")
 	})
 	t.Run("crosses placeholder pages", func(t *testing.T) {
 		req := require.New(t)
