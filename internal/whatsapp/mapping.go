@@ -2,6 +2,7 @@ package whatsapp
 
 import (
 	"database/sql"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -106,29 +107,20 @@ func isMediaType(waMessageType int) bool {
 	return mapMediaType(waMessageType) != ""
 }
 
-// isSkippedType returns true if the message type should be skipped during import.
-// System messages, calls, locations, contacts, and polls are not imported.
+// The cross-chat key check and the import loop must exclude the same rows.
+var skippedMessageTypes = []int{
+	7,  // system message
+	9,  // location share
+	10, // contact card
+	11, // status/story
+	15, // voice/video call
+	64, // call (missed)
+	66, // call (group)
+	99, // poll
+}
+
 func isSkippedType(waMessageType int) bool {
-	switch waMessageType {
-	case 7: // system message
-		return true
-	case 9: // location share
-		return true
-	case 10: // contact card
-		return true
-	case 15: // voice/video call
-		return true
-	case 64: // call (missed)
-		return true
-	case 66: // call (group)
-		return true
-	case 99: // poll
-		return true
-	case 11: // status/story
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(skippedMessageTypes, waMessageType)
 }
 
 // NormalizePhone normalizes a WhatsApp JID user+server to an E.164 phone number.
