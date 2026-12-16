@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 // createAppleBenchmarkFixture writes a synthetic ChatStorage.sqlite with
@@ -15,7 +16,7 @@ import (
 func createAppleBenchmarkFixture(b *testing.B, chats, messagesPerChat int) string {
 	b.Helper()
 	path := filepath.Join(b.TempDir(), "ChatStorage.sqlite")
-	execAppleFixture(b, path, appleFixtureSchema+appleMarkerSchema+`
+	execAppleFixture(b, path, testutil.WhatsAppAppleFixtureSchema+appleMarkerSchema+`
 		CREATE INDEX ZWAMESSAGE_ZCHATSESSION_INDEX ON ZWAMESSAGE (ZCHATSESSION);
 		INSERT INTO Z_METADATA VALUES (1, 'benchmark-store-uuid', NULL);
 	`)
