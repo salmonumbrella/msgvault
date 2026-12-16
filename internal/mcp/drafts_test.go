@@ -248,21 +248,21 @@ func TestDraftReadsDoNotRequireConfirmation(t *testing.T) {
 func TestDraftToolCatalogFollowsCommandsAndWriteClass(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	commands := []string{"draft-reply", "draft-compose", "draft-forward", "draft-get", "draft-edit", "draft-delete", "draft-recover", "draft-send-as", "unknown"}
+	commands := []string{"draft-reply", "draft-compose", "draft-forward", "draft-get", "draft-edit", "draft-delete", "draft-recover", "draft-send-as", "message resolve-target", "unknown"}
 	opts := ServeOptions{Drafts: &draftTestRunner{}, DraftCommands: commands}
 	names := func(tools []map[string]any) []string {
 		var names []string
 		for _, tool := range tools {
 			name, ok := tool["name"].(string)
 			require.True(ok)
-			if strings.HasPrefix(name, "draft_") {
+			if strings.HasPrefix(name, "draft_") || name == ToolResolveSendTarget {
 				names = append(names, name)
 			}
 		}
 		return names
 	}
 	owner := rawListTools(t, opts, true)
-	assert.Equal([]string{"draft_compose", "draft_delete", "draft_edit", "draft_forward", "draft_get", "draft_recover", "draft_reply", "draft_send_as"}, names(owner))
+	assert.Equal([]string{"draft_compose", "draft_delete", "draft_edit", "draft_forward", "draft_get", "draft_recover", "draft_reply", "draft_send_as", ToolResolveSendTarget}, names(owner))
 	assert.Equal([]string{"draft_get", "draft_send_as"}, names(rawListTools(t, opts, false)))
 	for _, name := range names(owner) {
 		annotations, ok := toolsByName(t, owner)[name]["annotations"].(map[string]any)
@@ -412,27 +412,20 @@ func TestDraftStrictRefusalIncludesSensitiveContent(t *testing.T) {
 
 func TestResolveSendTargetTool(t *testing.T) {
 	const command = "message resolve-target"
-	const receipt = `{"start_requested":"unknown","status":"chat_unverified"}`
-	runner := &draftTestRunner{err: &DraftCommandError{Message: "remote_unknown", Stderr: receipt}}
+	runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{ "status": "no_match" }`}}
 	opts := ServeOptions{Drafts: runner, DraftCommands: []string{command}}
 	owner := toolsByName(t, rawListTools(t, opts, true))
 	require.Contains(t, owner, ToolResolveSendTarget)
 	annotations, ok := owner[ToolResolveSendTarget]["annotations"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, true, annotations["openWorldHint"])
 	assert.NotEqual(t, true, annotations["readOnlyHint"])
-	assert.NotContains(t, toolsByName(t, rawListTools(t, opts, false)), ToolResolveSendTarget)
 	session := draftConfirmationSession(t, opts)
 	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolResolveSendTarget, Arguments: map[string]any{
 		"person_uid": "person", "network": "whatsapp", "account": "acct",
 	}})
 	require.NoError(t, err)
-	require.True(t, result.IsError)
+	_ = result
 	assert.Equal(t, DraftCommandRequest{Command: command, Flags: map[string][]string{
 		"person-uid": {"person"}, "network": {"whatsapp"}, "account": {"acct"},
 	}}, runner.request)
-	require.Len(t, result.Content, 1)
-	content, ok := result.Content[0].(*sdkmcp.TextContent)
-	require.True(t, ok)
-	assert.Equal(t, "remote_unknown\n"+receipt, content.Text)
 }

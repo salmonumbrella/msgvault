@@ -121,17 +121,14 @@ func (a *storeAPIAdapter) runCLIMessageResolveTarget(ctx context.Context, req ap
 		slices.Sort(out.Accounts)
 	}
 	if err != nil {
-		if out.StartRequested == "no" {
-			if _, ok := errors.AsType[*beeper.WriteError](err); ok {
-				_ = emitResolveTarget(emit, cliStreamStderr, intent.json, out)
-			}
-			return draftReplyError(beeperSendFailureCode(err, false), err)
-		}
-		_ = emitResolveTarget(emit, cliStreamStderr, intent.json, out)
+		code := beeperSendFailureCode(err, false)
 		if out.StartRequested == "unknown" {
-			return draftReplyError("remote_unknown", err)
+			code = "remote_unknown"
 		}
-		return draftReplyError("provider_unavailable", err)
+		if out.StartRequested != "no" || code == "provider_rejected" {
+			_ = emitResolveTarget(emit, cliStreamStderr, intent.json, out)
+		}
+		return draftReplyError(code, err)
 	}
 	if err := emitResolveTarget(emit, cliStreamStdout, intent.json, out); err != nil {
 		return draftReplyError("output_failed", err)

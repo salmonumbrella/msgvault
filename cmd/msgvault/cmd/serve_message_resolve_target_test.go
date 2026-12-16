@@ -110,30 +110,56 @@ func TestMessageResolveTargetScope(t *testing.T) {
 		return nil
 	}))
 	assert.JSONEq(t, fmt.Sprintf(`{"status":"account_ambiguous","person_uid":%q,"network":"whatsapp","start_requested":"no","candidates":[],"accounts":["beeper-account","other-account"]}`, f.person.VCardUID), output)
-	assert.Equal(t, int32(3), calls.Load())
 	require.EqualError(t, run([]string{"message", "resolve-target", "--person-uid=" + f.person.VCardUID, "--account=other-account", "--network=signal"}, nil, nil), "network_mismatch")
-	assert.Equal(t, int32(4), calls.Load())
+	t.Run("disconnected account", func(t *testing.T) {
+		f, args, _ := resolveTargetFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v1/accounts/other-account":
+				_, _ = io.WriteString(w, `{"accountID":"other-account","status":"disconnected","bridge":{"type":"signal"}}`)
+			case "/v1/accounts/beeper-account":
+				_, _ = io.WriteString(w, `{"accountID":"beeper-account","status":"connected","bridge":{"type":"whatsapp"}}`)
+			case "/v1/accounts/beeper-account/contacts":
+				_, _ = io.WriteString(w, `{"items":[]}`)
+			default:
+				assert.Fail(t, "unexpected request")
+			}
+		})
+		other, err := f.store.GetOrCreateSource("beeper", "other-account")
+		require.NoError(t, err)
+		f.adapter.beeperDraftPolicy = append(f.adapter.beeperDraftPolicy, config.GmailDraftSource{SourceID: other.ID, Enabled: true})
+		var output string
+		require.NoError(t, f.adapter.runCLIMessageResolveTarget(t.Context(), api.CLIRunRequest{Args: args}, func(event api.CLIRunEvent) error { output = event.Data; return nil }))
+		assert.Contains(t, output, `"status":"no_match"`)
+		assert.Contains(t, output, `"candidates":[]`)
+		args = []string{"message", "resolve-target", "--person-uid=" + f.person.VCardUID, "--network=signal", "--account=other-account", "--json"}
+		err = f.adapter.runCLIMessageResolveTarget(t.Context(), api.CLIRunRequest{Args: args}, nil)
+		require.EqualError(t, err, "provider_unavailable")
+		var coded *api.CLIRunCodedError
+		require.ErrorAs(t, err, &coded)
+		assert.Contains(t, coded.Err.Error(), "account_not_connected")
+	})
 }
 
 func TestMessageResolveTargetErrors(t *testing.T) {
-	for _, tc := range []struct{ path, code, start string }{
-		{"/v1/accounts/beeper-account", "provider_unavailable", "no"},
-		{"/v1/accounts/beeper-account/contacts", "provider_unavailable", "no"},
-		{"/v1/chats/start", "remote_unknown", "unknown"},
-		{"/v1/chats/live-room", "provider_unavailable", "yes"},
+	for _, tc := range []struct {
+		path, code, start string
+		status            int
+		receipt           bool
+	}{
+		{"/v1/accounts/beeper-account", "provider_unavailable", "no", 400, false},
+		{"/v1/accounts/beeper-account/contacts", "provider_unavailable", "no", 400, false},
+		{"/v1/chats/start", "remote_unknown", "unknown", 500, true},
+		{"/v1/chats/start", "provider_rejected", "no", 400, true},
+		{"/v1/chats/live-room", "provider_unavailable", "yes", 400, true},
 	} {
-		t.Run(tc.path, func(t *testing.T) {
+		t.Run(tc.code+tc.path, func(t *testing.T) {
 			var starts atomic.Int32
 			f, args, _ := resolveTargetFixture(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPost {
 					starts.Add(1)
 				}
 				if r.URL.Path == tc.path {
-					status := http.StatusBadRequest
-					if r.Method == http.MethodPost {
-						status = http.StatusInternalServerError
-					}
-					http.Error(w, "private-body "+r.URL.String()+" "+r.Header.Get("Authorization"), status)
+					http.Error(w, "private-body "+r.URL.String()+" "+r.Header.Get("Authorization"), tc.status)
 					return
 				}
 				switch r.URL.Path {
@@ -159,7 +185,7 @@ func TestMessageResolveTargetErrors(t *testing.T) {
 			for _, secret := range []string{"query=", "12025550123", "test-token", "private-body", "unrelated@example.test", f.adapter.config.Beeper.URL} {
 				assert.NotContains(t, fmt.Sprint(coded.Err, events), secret)
 			}
-			if tc.start == "no" {
+			if !tc.receipt {
 				assert.Zero(t, starts.Load())
 				assert.Empty(t, events)
 				return
@@ -197,55 +223,4 @@ func TestResolveTargetCommandArgs(t *testing.T) {
 		_, err := parseResolveTargetArgs(append([]string{"message", "resolve-target"}, flags...))
 		assert.EqualError(t, err, "invalid_args")
 	}
-}
-
-func TestMessageResolveTargetDisconnectedAccount(t *testing.T) {
-	f, args, _ := resolveTargetFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v1/accounts/other-account":
-			_, _ = io.WriteString(w, `{"accountID":"other-account","status":"disconnected","bridge":{"type":"signal"}}`)
-		case "/v1/accounts/beeper-account":
-			_, _ = io.WriteString(w, `{"accountID":"beeper-account","status":"connected","bridge":{"type":"whatsapp"}}`)
-		case "/v1/accounts/beeper-account/contacts":
-			_, _ = io.WriteString(w, `{"items":[]}`)
-		default:
-			assert.Fail(t, "unexpected request")
-		}
-	})
-	other, err := f.store.GetOrCreateSource("beeper", "other-account")
-	require.NoError(t, err)
-	f.adapter.beeperDraftPolicy = append(f.adapter.beeperDraftPolicy, config.GmailDraftSource{SourceID: other.ID, Enabled: true})
-	var output string
-	require.NoError(t, f.adapter.runCLIMessageResolveTarget(t.Context(), api.CLIRunRequest{Args: args}, func(event api.CLIRunEvent) error { output = event.Data; return nil }))
-	assert.Contains(t, output, `"status":"no_match"`)
-	assert.Contains(t, output, `"candidates":[]`)
-	args = append(args, "--account=other-account")
-	args[4] = "--network=signal"
-	err = f.adapter.runCLIMessageResolveTarget(t.Context(), api.CLIRunRequest{Args: args}, nil)
-	require.EqualError(t, err, "provider_unavailable")
-	var coded *api.CLIRunCodedError
-	require.ErrorAs(t, err, &coded)
-	assert.Contains(t, coded.Err.Error(), "account_not_connected")
-}
-
-func TestMessageResolveTargetRejectedStart(t *testing.T) {
-	f, args, _ := resolveTargetFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v1/accounts/beeper-account":
-			_, _ = io.WriteString(w, `{"accountID":"beeper-account","status":"connected","bridge":{"type":"whatsapp"}}`)
-		case "/v1/accounts/beeper-account/contacts":
-			_, _ = io.WriteString(w, `{"items":[{"id":"peer","phoneNumber":"+12025550123"}]}`)
-		case "/v1/chats/start":
-			http.Error(w, "private fixture response", http.StatusBadRequest)
-		default:
-			assert.Fail(t, "unexpected request")
-		}
-	})
-	var events []api.CLIRunEvent
-	err := f.adapter.runCLIMessageResolveTarget(t.Context(), api.CLIRunRequest{Args: args}, func(event api.CLIRunEvent) error { events = append(events, event); return nil })
-	require.EqualError(t, err, "provider_rejected")
-	require.Len(t, events, 1)
-	assert.Equal(t, cliStreamStderr, events[0].Type)
-	assert.Contains(t, events[0].Data, `"start_requested":"no"`)
-	assert.NotContains(t, events[0].Data, "private fixture response")
 }

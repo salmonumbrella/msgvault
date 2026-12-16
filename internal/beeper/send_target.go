@@ -49,7 +49,6 @@ func (c *Client) ProveAccountNetwork(ctx context.Context, accountID string) (*Ac
 // Never let a national number acquire a guessed country code, including on
 // the curated side: stored normalized numbers can already contain a guess.
 func targetIdentifier(kind store.ContactAddressKind, raw string) (string, string) {
-	raw = strings.TrimSpace(raw)
 	var value string
 	var err error
 	switch kind {
@@ -60,7 +59,7 @@ func targetIdentifier(kind store.ContactAddressKind, raw string) (string, string
 	default:
 		return "", "identifier_mismatch"
 	}
-	if err != nil || value == "" {
+	if err != nil {
 		return "", "identifier_mismatch"
 	}
 	return value, ""
