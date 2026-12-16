@@ -153,6 +153,8 @@ func TestChangesPersonMatchesLinkedSenders(t *testing.T) {
 	assertions.Equal(ids[0], page.Messages[0].ID)
 	assertions.Equal(ids[1], page.Messages[1].ID)
 	assertions.Equal(ids[3], page.Messages[2].ID)
+	arrivals := getChangesPage(t, srv, fmt.Sprintf("%s&person_id=%d", arrivalPath, person.ID))
+	assertions.Equal(changedIDs(page), changedIDs(arrivals))
 	incoming := getChangesPage(t, srv, fmt.Sprintf("/api/v1/messages/changes?person_id=%d&incoming_only=true", person.ID))
 	requirements.Len(incoming.Messages, 2)
 	assertions.Equal(ids[0], incoming.Messages[0].ID)

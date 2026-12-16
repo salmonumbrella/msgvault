@@ -69,8 +69,15 @@ func (t *loggedTx) Commit() error {
 		if err != nil {
 			_, _ = t.manualConn.ExecContext(context.WithoutCancel(t.ctx), "ROLLBACK")
 		}
+		if err == nil && t.arrivals != nil {
+			t.arrivals.signalArrivals()
+		}
 		closeErr := t.manualConn.Close()
 		return errors.Join(err, closeErr)
 	}
-	return t.Tx.Commit()
+	err := t.Tx.Commit()
+	if err == nil && t.arrivals != nil {
+		t.arrivals.signalArrivals()
+	}
+	return err
 }

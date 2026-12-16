@@ -112,9 +112,12 @@ func newOperationalDefinition(name, description string, family OperationFamily, 
 // receipt. The SDK validates structured error results against this same root.
 func operationalOutputSchema(output *jsonschema.Schema) *jsonschema.Schema {
 	failure := closedObject(map[string]*jsonschema.Schema{
-		"error":                        stringSchema("Fixed public refusal code"),
+		"error":                        {Type: "string"},
 		"operation_may_have_completed": {Type: "boolean"},
 	}, "error")
+	// The root already requires an object. Omit that repeated constraint
+	// from the refusal in each tool's catalog entry.
+	failure.Type = ""
 	return successOrFailureOutputSchema(output, failure)
 }
 

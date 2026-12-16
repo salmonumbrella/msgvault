@@ -1180,8 +1180,9 @@ MCP discovers these tools from the selected daemon's capability response and
 exposes each one only when the daemon advertises its required routes and
 fields. If discovery fails, MCP omits these tools, while existing archive tools
 keep their own capability checks. Delegated sessions with `search.read` can use
-`list_changes` for their granted sources; all other operational tools below are
-owner-only.
+`list_changes` and `await_message` for their granted sources. Reading a matching
+message or a reply parent also requires `message.read`. The other operational
+tools below are owner-only.
 
 On unreleased `main`, call `list_changes` with `{"start":"now"}` to skip the
 initial archive walk. Save the empty page's `next_cursor`. On the next call,
@@ -1195,8 +1196,32 @@ header. Wait at least one second and retry with `start` set to `now` and the
 same filters. Omitting `start` would begin an archive walk. See the
 [change feed](../api-server.md#get-apiv1messageschanges) for details.
 
+On unreleased `main` (API 5.135.0 or later 5.x), use `await_message` to wait
+for the first new message that matches your filters. For example, to wait up
+to 15 seconds for a reply to message 42 in conversation 9, pass
+`{"conversation_ids":[9],"reply_to_message_id":42,"timeout_seconds":15}`.
+The archive must have an explicit reply link. Use `person_id` to match a
+sender through their linked identities.
+
+The default wait is 30 seconds. Choose 1–60 seconds. The result includes
+a `cursor`, `not_live_source_ids` and one of these `status` values.
+
+- `message` includes the usual message detail. Verification content stays
+  masked without `verification.read`.
+- `timeout` means no matching message arrived during the wait.
+- `not_live` returns immediately when no relevant source is scheduled or
+  syncing and no matching message is available.
+
+Repeat the same filters and pass the returned `cursor` to resume. Cursors from
+`list_changes` are separate. Without a cursor, the wait starts when the daemon
+reads the archive position. To catch a fast reply, first call with
+`timeout_seconds` set to 1, save the cursor, then trigger the reply and resume.
+Sync latency still applies. Backfilled messages count as new inserts, while
+edits and messages deleted before the scan do not.
+
 | Tool | Use | Parameters |
 |---|---|---|
+| `await_message` | Wait for one matching arrival. | Optional `cursor`, `timeout_seconds`, `person_id`, `source_ids`, `conversation_ids`, `reply_to_message_id` |
 | `list_changes` | Follow arrivals and in-scope edits with a cursor. | Optional `start`, `cursor`, `limit`, `person_id`, `source_ids`, `conversation_ids`, `incoming_only` |
 | `get_operation_status` | Read operation lane readiness and latest runs. | — |
 | `list_operation_runs` | List durable operation history. Repeat filters when using a cursor. | Optional `kind`, `lane`, `state`, `started_from`, `started_before`, `limit`, `cursor` |

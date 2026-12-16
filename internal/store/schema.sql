@@ -1497,6 +1497,18 @@ CREATE TABLE IF NOT EXISTS messages (
     UNIQUE(source_id, source_message_id)
 );
 
+-- Only inserts after setup have arrival positions. AUTOINCREMENT keeps the
+-- high-water mark even when the newest message is permanently removed.
+CREATE TABLE IF NOT EXISTS message_arrivals (
+    arrival_pos INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id INTEGER NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+CREATE TRIGGER IF NOT EXISTS trg_message_arrival AFTER INSERT ON messages
+BEGIN
+    INSERT INTO message_arrivals(message_id) VALUES (NEW.id);
+END;
+
+
 -- Message recipients (To/Cc/Bcc for email, participants for group messages)
 CREATE TABLE IF NOT EXISTS message_recipients (
     id INTEGER PRIMARY KEY,

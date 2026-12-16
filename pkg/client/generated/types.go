@@ -2456,8 +2456,14 @@ type ChangesResponse struct {
 	Messages        []ChangedMessageJSON `json:"messages" validate:"required"`
 
 	// NextCursor Opaque cursor for the next request. Always present and never empty. Store it and send it back as the cursor parameter; do not parse, construct, compare, or order it — its contents may change without notice
-	NextCursor string    `json:"next_cursor" validate:"required"`
-	ServerTime time.Time `json:"server_time" validate:"required"`
+	NextCursor string `json:"next_cursor" validate:"required"`
+
+	// NotLive No relevant source is scheduled or syncing, in arrivals mode
+	NotLive *bool `json:"not_live,omitempty"`
+
+	// NotLiveSourceIds Relevant sources without a schedule or active sync, in arrivals mode
+	NotLiveSourceIds []int64   `json:"not_live_source_ids,omitempty"`
+	ServerTime       time.Time `json:"server_time" validate:"required"`
 }
 
 func (c ChangesResponse) Validate() error {

@@ -13,6 +13,7 @@ import (
 )
 
 type changesFilter struct {
+	ReplyToMessageID           int64
 	PersonID                   int64
 	SourceIDs, ConversationIDs []int64
 	IncomingOnly               bool
@@ -21,12 +22,19 @@ type changesFilter struct {
 }
 
 func (f changesFilter) hasSelectors() bool {
-	return f.PersonID != 0 || len(f.SourceIDs) != 0 || len(f.ConversationIDs) != 0 || f.IncomingOnly
+	return f.ReplyToMessageID != 0 || f.PersonID != 0 || len(f.SourceIDs) != 0 || len(f.ConversationIDs) != 0 || f.IncomingOnly
 }
 
 func parseChangesFilter(r *http.Request) (changesFilter, error) {
 	var f changesFilter
 	var err error
+	f.ReplyToMessageID, _, err = queryInt64(r, "reply_to_message_id")
+	if err != nil {
+		return f, err
+	}
+	if r.URL.Query().Has("reply_to_message_id") && f.ReplyToMessageID <= 0 {
+		return f, newParamError("reply_to_message_id", "reply_to_message_id must be positive")
+	}
 	f.PersonID, _, err = queryInt64(r, "person_id")
 	if err != nil {
 		return f, err
@@ -90,7 +98,8 @@ func (f changesFilter) digest() string {
 		SourceIDs, ConversationIDs []int64
 		IncomingOnly               bool
 		GrantRefs                  []changeGrantRef `json:",omitzero"`
-	}{f.PersonID, f.SourceIDs, f.ConversationIDs, f.IncomingOnly, f.grantRefs}, json.Deterministic(true))
+		ReplyToMessageID           int64            `json:",omitzero"`
+	}{f.PersonID, f.SourceIDs, f.ConversationIDs, f.IncomingOnly, f.grantRefs, f.ReplyToMessageID}, json.Deterministic(true))
 	if err != nil {
 		panic(err)
 	}
@@ -99,7 +108,8 @@ func (f changesFilter) digest() string {
 }
 
 func (f changesFilter) matches(m store.ChangedMessage) bool {
-	return (f.PersonID == 0 || slices.Contains(f.participants, m.SenderID)) &&
+	return (f.ReplyToMessageID == 0 || f.ReplyToMessageID == m.ReplyToMessageID) &&
+		(f.PersonID == 0 || slices.Contains(f.participants, m.SenderID)) &&
 		(len(f.SourceIDs) == 0 || slices.Contains(f.SourceIDs, m.SourceID)) &&
 		(len(f.ConversationIDs) == 0 || slices.Contains(f.ConversationIDs, m.ConversationID)) &&
 		(!f.IncomingOnly || !m.IsFromMe)

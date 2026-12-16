@@ -32,6 +32,11 @@ func (s *Server) changeFeedGuard(next http.HandlerFunc) http.HandlerFunc {
 			writeRateLimitExceeded(w)
 			return
 		}
+		// A long poll takes the slot only while reading each page.
+		if r.URL.Query().Has("wait_seconds") {
+			next(w, r)
+			return
+		}
 		releaseSlot, ok := s.acquireRouteSlot(w, r, s.changesSlots, "", "")
 		if !ok {
 			return

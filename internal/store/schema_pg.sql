@@ -1402,6 +1402,37 @@ CREATE TABLE IF NOT EXISTS messages (
     UNIQUE(source_id, source_message_id)
 );
 
+CREATE TABLE IF NOT EXISTS message_arrivals (
+    arrival_pos BIGINT PRIMARY KEY,
+    message_id BIGINT NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS message_arrival_clock (
+    singleton INTEGER PRIMARY KEY,
+    position BIGINT NOT NULL
+);
+INSERT INTO message_arrival_clock(singleton, position) VALUES (1, 0)
+ON CONFLICT (singleton) DO NOTHING;
+
+-- Assign positions at commit, after the writer has acquired its source,
+-- message and embedding locks. The row lock lasts until commit, so a reader
+-- always sees a committed prefix even when transactions finish out of xid order.
+CREATE OR REPLACE FUNCTION record_message_arrival() RETURNS TRIGGER AS $$
+DECLARE
+    pos BIGINT;
+BEGIN
+    IF EXISTS (SELECT 1 FROM messages WHERE id = NEW.id) THEN
+        UPDATE message_arrival_clock SET position = position + 1
+        WHERE singleton = 1 RETURNING position INTO STRICT pos;
+        INSERT INTO message_arrivals(arrival_pos, message_id) VALUES (pos, NEW.id);
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS trg_message_arrival ON messages;
+CREATE CONSTRAINT TRIGGER trg_message_arrival AFTER INSERT ON messages
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION record_message_arrival();
+
+
 CREATE TABLE IF NOT EXISTS message_recipients (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     message_id BIGINT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,

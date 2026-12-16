@@ -40,7 +40,17 @@ const ChangesStartNowMinVersion = "5.116.0"
 // SupportsChangesStartNow requires a complete numeric schema version in the
 // same major. An older daemon silently ignores start and returns history.
 func SupportsChangesStartNow(version string) bool {
-	const minimum = "v" + ChangesStartNowMinVersion
+	return supportsChangesVersion(version, "v"+ChangesStartNowMinVersion)
+}
+
+// ChangesArrivalsMinVersion adds insert-only cursors, reply filtering and waits.
+const ChangesArrivalsMinVersion = "5.135.0"
+
+func SupportsChangesArrivals(version string) bool {
+	return supportsChangesVersion(version, "v"+ChangesArrivalsMinVersion)
+}
+
+func supportsChangesVersion(version, minimum string) bool {
 	v := "v" + version
 	return semver.Canonical(v) == v && semver.Prerelease(v) == "" &&
 		semver.Major(v) == semver.Major(minimum) && semver.Compare(v, minimum) >= 0

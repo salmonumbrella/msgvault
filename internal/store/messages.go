@@ -1774,6 +1774,9 @@ func (s *Store) UpsertMessageContext(ctx context.Context, msg *Message) (int64, 
 		if err != nil {
 			return err
 		}
+		if inserted {
+			tx.arrivals = s.db
+		}
 		if (!inserted && IsMeetingMessageType(priorType)) || IsMeetingMessageType(msg.MessageType) {
 			if err := s.refreshMeetingProjectionWith(ctx, tx, id); err != nil {
 				return err
@@ -3083,6 +3086,9 @@ func (s *Store) persistMessageWith(
 	messageID, inserted, priorType, err := upsertMessageWith(q, s.dialect, message)
 	if err != nil {
 		return 0, fmt.Errorf("upsert message: %w", err)
+	}
+	if inserted {
+		tx.arrivals = s.db
 	}
 	if data.Delivery != nil {
 		if err := setMessageDeliveryEvidenceWith(q, messageID, *data.Delivery); err != nil {

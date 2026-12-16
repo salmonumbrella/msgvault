@@ -1779,6 +1779,8 @@ func (s *Store) GetMessageRecipientsContext(
 // inputs, not public feed fields.
 // Direction is not tracked and may change without moving the watermark.
 type ChangedMessage struct {
+	ArrivalPos          int64
+	ReplyToMessageID    int64
 	SenderID            int64
 	IsFromMe            bool
 	ID                  int64
@@ -1910,7 +1912,7 @@ func (c ChangedMessagesCursor) AfterID() (int64, bool) { return c.afterID, c.aft
 // rows are returned with their timestamps set, because a consumer mirroring the
 // archive must learn about removals — and a row filtered out after the cursor
 // passed it is indistinguishable from the end of a page.
-const changedMessagesSelect = `
+const changedMessagesColumns = `
 	SELECT id, source_id, COALESCE(source_message_id,''), COALESCE(conversation_id,0),
 	       COALESCE(message_type,''), list_id, COALESCE(subject,''), COALESCE(snippet,''),
 	       sent_at, received_at, internal_date, COALESCE(size_estimate,0),
@@ -1918,9 +1920,9 @@ const changedMessagesSelect = `
 	       deleted_at, deleted_from_source_at, content_changed_at,
 	       COALESCE(sender_id, (SELECT mr.participant_id FROM message_recipients mr
 	           WHERE mr.message_id = messages.id AND mr.recipient_type = 'from'
-	           ORDER BY mr.id LIMIT 1), 0), COALESCE(is_from_me,FALSE)
-	FROM messages
-	WHERE content_changed_at >= ?`
+	           ORDER BY mr.id LIMIT 1), 0), COALESCE(is_from_me,FALSE), COALESCE(reply_to_message_id,0)`
+
+const changedMessagesSelect = changedMessagesColumns + `, 0 FROM messages WHERE content_changed_at >= ?`
 
 const changedMessagesBounds = `
 	  AND content_changed_at < ?
@@ -2050,6 +2052,10 @@ func (s *Store) ListChangedMessages(
 	query += scope + changedMessagesBounds
 	args = append(args, scopeArgs...)
 	args = append(args, openInstant, limit)
+	return s.readChangedMessages(ctx, bounds, query, args...)
+}
+
+func (s *Store) readChangedMessages(ctx context.Context, bounds WatermarkBounds, query string, args ...any) (ChangedMessagePage, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return ChangedMessagePage{}, fmt.Errorf("list changed messages: %w", err)
@@ -2085,7 +2091,7 @@ func (s *Store) ListChangedMessages(
 			&deletedFromSourceAt,
 			&contentChangedAt,
 			&m.SenderID,
-			&m.IsFromMe,
+			&m.IsFromMe, &m.ReplyToMessageID, &m.ArrivalPos,
 		); err != nil {
 			return ChangedMessagePage{}, fmt.Errorf("scan changed message: %w", err)
 		}

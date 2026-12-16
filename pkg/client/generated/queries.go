@@ -705,6 +705,15 @@ type ListChangedMessagesQuery struct {
 	// Start Initial position without a cursor. Use now on API 5.116.0 or later for an empty page with a cursor at the safe commit bound. Retry a 503 with Retry-After if no bound exists yet
 	Start *ListChangedMessagesQueryStart `json:"start,omitempty"`
 
+	// Arrivals Only new inserts in commit order, with a separate cursor (API 5.135.0)
+	Arrivals *bool `json:"arrivals,omitempty"`
+
+	// WaitSeconds Wait 1 to 20 seconds for matching arrivals. Requires arrivals=true
+	WaitSeconds *int64 `json:"wait_seconds,omitempty"`
+
+	// ReplyToMessageID Only messages explicitly linked as replies to this message ID
+	ReplyToMessageID *int64 `json:"reply_to_message_id,omitempty"`
+
 	// PersonID Only messages sent by a linked identity of this person
 	PersonID *int64 `json:"person_id,omitempty"`
 

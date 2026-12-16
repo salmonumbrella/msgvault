@@ -70,10 +70,24 @@ func (c *Client) ListChangedMessagesWithResponse(
 func (c *Client) checkChangesStart(
 	ctx context.Context, options *generated.ListChangedMessagesRequestOptions, reqEditors ...RequestEditorFn,
 ) error {
-	if options == nil || options.Query == nil || options.Query.Start == nil || *options.Query.Start != generated.Now {
+	if options == nil || options.Query == nil {
+		return nil
+	}
+	q := options.Query
+	arrivals := q.Arrivals != nil && *q.Arrivals || q.ReplyToMessageID != nil || q.WaitSeconds != nil
+	if !arrivals && (q.Start == nil || *q.Start != generated.Now) {
 		return nil
 	}
 	health, err := c.GetHealth(ctx, reqEditors...)
+	if arrivals {
+		if err != nil {
+			return fmt.Errorf("check API version for message arrivals: %w", err)
+		}
+		if health == nil || health.APISchemaVersion == nil || !apiprotocol.SupportsChangesArrivals(*health.APISchemaVersion) {
+			return fmt.Errorf("message arrivals and reply filters require API schema %s or a newer version of the same major", apiprotocol.ChangesArrivalsMinVersion)
+		}
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("check API version for start=now: %w", err)
 	}

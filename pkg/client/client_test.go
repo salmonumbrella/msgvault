@@ -1575,3 +1575,18 @@ func TestHexEnumsPreserveMuesliClientExports(_ *testing.T) {
 	_ = []generated.MuesliRemoteRequestAction{generated.Register, generated.Upsert, generated.Refresh}
 	_ = []generated.MuesliRemoteResultStatus{generated.Registered, generated.Created, generated.Updated, generated.Unchanged, generated.Refreshed}
 }
+
+func TestArrivalOptionsRequireSupport(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/health", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"status":"ok","api_schema_version":"5.116.0"}`)
+	}))
+	t.Cleanup(server.Close)
+	c, err := New(server.URL)
+	require.NoError(t, err)
+	for _, q := range []*generated.ListChangedMessagesQuery{{Arrivals: new(true)}, {ReplyToMessageID: new(int64(7))}, {WaitSeconds: new(int64(1))}} {
+		_, err := c.ListChangedMessages(t.Context(), &generated.ListChangedMessagesRequestOptions{Query: q})
+		require.ErrorContains(t, err, "5.135.0")
+	}
+}
