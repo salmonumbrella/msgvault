@@ -1,11 +1,15 @@
 package store
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -245,6 +249,7 @@ func TestGetMessageIMessageBodyNote(t *testing.T) {
 		SourceID: source.ID, ConversationID: conv, SourceMessageID: "note", MessageType: "sms",
 	})
 	require.NoError(t, err)
+	require.NoError(t, st.UpsertMessageBodyContext(t.Context(), id, sql.NullString{String: "current", Valid: true}, sql.NullString{}))
 	for _, format := range []string{"mime", "imessage_json"} {
 		raw := []byte(`{"body_note":"Body unavailable","message_summary_info":"%"}`)
 		require.NoError(t, st.UpsertMessageRawWithFormatContext(t.Context(), id, raw, format))
@@ -256,6 +261,29 @@ func TestGetMessageIMessageBodyNote(t *testing.T) {
 		} else {
 			assert.Empty(t, got.BodyNote)
 		}
+	}
+	// Both the stored blob and its expanded content are bounded.
+	var compressed bytes.Buffer
+	zw := zlib.NewWriter(&compressed)
+	_, err = io.Copy(zw, strings.NewReader(strings.Repeat("x", (64<<20)+1)))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	for _, tc := range []struct {
+		name, update string
+		args         []any
+	}{
+		{"compressed", "UPDATE message_raw SET raw_data = ?, compression = 'zlib' WHERE message_id = ?", []any{compressed.Bytes(), id}},
+		{"stored", "UPDATE message_raw SET raw_data = zeroblob(?), compression = NULL WHERE message_id = ?", []any{(64 << 20) + 1, id}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := st.db.ExecContext(t.Context(), tc.update, tc.args...)
+			require.NoError(t, err)
+			got, err := st.GetMessageContext(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, "current", got.BodyText)
+			assert.Empty(t, got.EditHistory)
+			assert.Empty(t, got.BodyNote)
+		})
 	}
 }
 

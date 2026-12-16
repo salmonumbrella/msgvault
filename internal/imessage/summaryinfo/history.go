@@ -4,6 +4,8 @@ import (
 	"encoding/json/v2"
 	"sort"
 	"strconv"
+
+	"howett.net/plist"
 )
 
 // PartHistory contains only recorded events, never an inferred original.
@@ -28,7 +30,16 @@ func Decode(raw []byte) ([]PartHistory, string) {
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return nil, note.BodyNote
 	}
-	r := ParseRevisions(payload.Summary)
+	// Ranges are irrelevant to recorded events. Decode them loosely so a bad
+	// range cannot hide other parts, while keeping retractions strict.
+	var r struct {
+		Parts          map[string]any `plist:"otr"`
+		Edits          map[string]any `plist:"ec"`
+		RetractedParts []int          `plist:"rp"`
+	}
+	if _, err := plist.Unmarshal(payload.Summary, &r); err != nil {
+		return nil, note.BodyNote
+	}
 	var parts []PartHistory
 	indexes := make([]int, 0, len(r.Parts))
 	for key := range r.Parts {
@@ -45,7 +56,7 @@ func Decode(raw []byte) ([]PartHistory, string) {
 	for _, i := range indexes {
 		key := strconv.Itoa(i)
 		history, edited := r.Edits[key]
-		if _, known := r.Parts[key]; !known || retracted[i] || !edited || !hasEdit(history) {
+		if retracted[i] || !edited || !hasEdit(history) {
 			continue
 		}
 		part := PartHistory{Part: int64(i)}

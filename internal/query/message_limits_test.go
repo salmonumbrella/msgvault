@@ -116,5 +116,4 @@ func TestBoundedDuckDBMessageDetails(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, detail.BodyText)
 	})
-
 }

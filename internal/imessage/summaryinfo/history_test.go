@@ -7,12 +7,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/testutil/imessageblob"
+	"howett.net/plist"
 )
 
 func TestDecodeHistory(t *testing.T) {
 	parts := imessageblob.OriginalParts{"0": {"lo": 0, "le": 3}}
 	events := imessageblob.EditHistory{"0": {{"t": imessageblob.Streamtyped("later alphabetically")}, {"t": imessageblob.AttributedBody("")}, {"t": imessageblob.Streamtyped("again")}}}
 	valid := imessageblob.RevisionBlob(t, parts, events)
+	malformedRange, err := plist.Marshal(map[string]any{
+		"otr": map[string]any{"0": map[string]any{"lo": "bad"}, "1": map[string]any{"lo": 1}},
+		"ec":  imessageblob.EditHistory{"0": {{"t": imessageblob.Streamtyped("visible")}}, "1": {{"t": imessageblob.Streamtyped("hidden")}}},
+		"rp":  []int{1},
+	}, plist.BinaryFormat)
+	require.NoError(t, err)
+	malformedRetraction, err := plist.Marshal(map[string]any{
+		"otr": map[string]any{"0": map[string]any{"lo": 0}},
+		"ec":  imessageblob.EditHistory{"0": {{"t": imessageblob.Streamtyped("hidden")}}},
+		"rp":  []any{"0"},
+	}, plist.BinaryFormat)
+	require.NoError(t, err)
 	for _, tc := range []struct {
 		name          string
 		summary, note any
@@ -26,6 +39,8 @@ func TestDecodeHistory(t *testing.T) {
 		{"fully retracted", imessageblob.RevisionBlob(t, parts, events, 0), nil, nil, ""},
 		{"bad event list", imessageblob.RevisionBlob(t, parts, map[string]any{"0": 42}), "independent", []PartHistory{{Part: 0, Note: "Edit history could not be read."}}, "independent"},
 		{"empty event list", imessageblob.RevisionBlob(t, parts, imessageblob.EditHistory{"0": {}}), nil, nil, ""},
+		{"malformed range", malformedRange, "independent", []PartHistory{{Part: 0, Versions: []string{"visible"}}}, "independent"},
+		{"malformed retraction", malformedRetraction, "independent", nil, "independent"},
 		{"bad plist", []byte("invalid"), "unreadable", nil, "unreadable"},
 		{"bad base64", "%", "unreadable", nil, "unreadable"},
 		{"note alone", nil, "unreadable", nil, "unreadable"},

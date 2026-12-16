@@ -112,6 +112,24 @@ func TestIMessageHistoryDetail(t *testing.T) {
 		})
 	}
 
+	// A damaged part can hide the verification cue for a code in another part.
+	summary = imessageblob.RevisionBlob(t, imessageblob.OriginalParts{"0": {"lo": 0, "le": 1}, "1": {"lo": 1, "le": 1}},
+		imessageblob.EditHistory{"0": {{"t": imessageblob.Streamtyped("Your verification code")}, {"t": []byte("broken")}}, "1": {{"t": imessageblob.Streamtyped("482913")}}})
+	raw, err = json.Marshal(map[string]any{"message_summary_info": summary})
+	require.NoError(t, err)
+	require.NoError(t, st.UpsertMessageRawWithFormatContext(t.Context(), id, raw, "imessage_json"))
+	for _, engine := range []query.Engine{nil, query.NewEngine(st.DB(), st.IsPostgreSQL())} {
+		srv.SetAnalyticsEngine(engine, AnalyticsModeSQL)
+		w := request(detail, token)
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.Contains(t, w.Body.String(), verification.Masked)
+		assert.NotContains(t, w.Body.String(), "482913")
+		w = request(detail, "")
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.Contains(t, w.Body.String(), "482913")
+		assert.Contains(t, w.Body.String(), "could not be read")
+	}
+
 	// A body note is independently visible and subject to verification masking.
 	require.NoError(t, st.UpsertMessageRawWithFormatContext(t.Context(), id, []byte(`{"body_note":"Your sign-in code is 598712","message_summary_info":"%"}`), "imessage_json"))
 	w := request(detail, "")

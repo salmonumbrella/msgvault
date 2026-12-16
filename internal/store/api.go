@@ -431,11 +431,12 @@ func (s *Store) GetMessageContext(ctx context.Context, id int64) (*APIMessage, e
 	}
 
 	if m.MessageType == "imessage" || m.MessageType == "sms" {
+		const maxRawBytes = 64 << 20
 		var compressed []byte
 		var compression sql.NullString
-		err := s.db.QueryRowContext(ctx, "SELECT raw_data, compression FROM message_raw WHERE message_id = ? AND raw_format = 'imessage_json'", id).Scan(&compressed, &compression)
+		err := s.db.QueryRowContext(ctx, "SELECT raw_data, compression FROM message_raw WHERE message_id = ? AND raw_format = 'imessage_json' AND length(raw_data) <= ?", id, maxRawBytes).Scan(&compressed, &compression)
 		if err == nil {
-			if raw, err := decodeMessageRaw(compressed, compression); err == nil {
+			if raw, _, err := decodeMessageRawBounded(compressed, compression, maxRawBytes, errors.New("iMessage raw data too large")); err == nil {
 				m.EditHistory, m.BodyNote = summaryinfo.Decode(raw)
 			}
 		} else if !errors.Is(err, sql.ErrNoRows) {

@@ -6730,7 +6730,8 @@ Apple's order. Part numbers start at zero. Retracted parts are skipped. If a
 part's history is damaged, a note replaces all versions for that part. A
 separate body note can appear even when no edits are available. JSON output
 uses `edit_history` and `body_note` when present. `--body-only` still prints
-only the current body or snippet.
+only the current body or snippet. Upgrade the daemon alongside the CLI when
+prompted by the normal compatibility check.
 
 JSON output includes `web_url` when the selected daemon can provide a browser
 link. JSON output also includes the best-effort `hidden_text_present` flag. A

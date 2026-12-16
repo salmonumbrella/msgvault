@@ -234,6 +234,9 @@ func withholdsMessageDetail(content verification.Content, records []mailrecords.
 		content.Filenames = append(content.Filenames, note)
 	}
 	for _, part := range history {
+		if part.Note != "" {
+			return true
+		}
 		content.Filenames = append(content.Filenames, part.Versions...)
 	}
 	return verification.Is(content) || mailrecords.WithholdsImported(content, records)
