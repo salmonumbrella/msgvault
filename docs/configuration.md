@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-11"
+last_edited: "2026-12-16"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -2342,6 +2342,7 @@ block controls every registered workspace.
 [slack]
 enabled = true                    # gate for the daemon schedule
 schedule = "*/30 * * * *"         # 5-field cron; empty = manual sync only
+edit_rescan_window = "168h"       # look back seven days on unlimited incremental syncs
 channels = []                     # channel-name include filter (empty = all available)
 exclude_channels = []             # channel names to skip, e.g. ["noise"]
 private_channels = true           # sync private channels
@@ -2360,6 +2361,7 @@ max_media_mb = 250                # per-file download cap (MiB)
 |---|---|---|
 | `enabled` | `false` | Whether the daemon schedules Slack sync |
 | `schedule` | — | Cron expression used by `msgvault serve` |
+| `edit_rescan_window` | `168h` | Lookback for [edits and deletions](usage/slack.md#how-deletions-are-detected) on manual and scheduled unlimited syncs. Zero or negative durations use seven days. |
 | `channels` | all | Channel names to sync (include filter; never applies to DMs or group DMs) |
 | `exclude_channels` | — | Channel names to skip (wins over `channels`) |
 | `private_channels` | `true` | Sync private channels; `false` pauses them without removing archived messages or affecting DMs |

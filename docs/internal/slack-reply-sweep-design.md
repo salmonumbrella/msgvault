@@ -2,9 +2,10 @@
 
 Date: 2026-07-20
 Status: Implemented; supersedes the thread-lookback polling design
-in `slack-ingestion-design.md` (its LB-3 mitigation section). Every
-load-bearing behavior below was verified live against a Slack Developer
-Program sandbox and, where noted, a production workspace.
+in `slack-ingestion-design.md` (its LB-3 mitigation section). The original
+reply sweep was verified against a Slack Developer Program sandbox and,
+where noted, a production workspace. Those probes predate the change to
+automatic edit and deletion rescans.
 
 > **Completeness amendment (2026-07-29):** Slack publishes no upper bound on
 > search indexing delay. The overlap remains the fast path, while a resumable
@@ -21,9 +22,10 @@ for incremental sync. Consequences:
   is discovered by the next sweep regardless of root age.
 - Per-conversation state shrinks: no tracked-root map, no reply cursors,
   no pruning rules; one UTC watermark per source replaces all of it.
-- Edits/reactions maintenance becomes explicit-only (`--maintenance`):
-  the periodic rescan loses its thread-discovery role and reverts to a
-  pure repair pass the user runs deliberately.
+- The original explicit-only repair policy is superseded. Unlimited
+  incremental syncs now [rescan recent history](../usage/slack.md#how-deletions-are-detected)
+  after discovery. The default window is seven days. `--maintenance`
+  extends it to at least 30 days.
 
 ## Decisions
 
@@ -105,7 +107,7 @@ for incremental sync. Consequences:
   belt for the one leak (a failed window walk in the same run),
   processing the parent only when it is genuinely missing and skipping
   it otherwise (refreshing an archived root's content and reactions is
-  --maintenance work).
+  rescan work).
 - Date modifiers are evaluated in the searching user's *current profile
   timezone at query time* (verified, including retroactive re-filing
   after a tz change) **using the IANA zone's historical DST rules**
@@ -171,18 +173,11 @@ for incremental sync. Consequences:
   rare.
   Cursormark pagination is not supported on this method (parameter
   silently ignored).
-- **Maintenance repairs replies too.** The rescan re-fetches thread
-  replies and re-processes everything — parent included, deliberately
-  without the archived-parent skip: repairing post-capture mutations to
-  source truth is the explicit repair pass's purpose. Thread selection
-  is ARCHIVE-driven, not window-driven: a recent reply can hang under a
-  root far older than any history window, so every thread holding an
-  archived reply inside the window is rescanned regardless of root age
-  (the archive is the index Slack does not provide), with the window's
-  page scan covering roots the archive has not linked yet. "Recent"
-  therefore genuinely keys on MESSAGE age. Scope note: mutations to
-  messages OLDER than the window are the true residual — Slack exposes
-  no edit feed, so only `--full` reaches them.
+- **Rescans repair replies too.** History finds newly threaded roots.
+  The archive identifies older parents with recent replies. Both requests
+  use the same inclusive bounds, though Slack can also return the older
+  parent. Only a complete history listing supports inferring a deletion,
+  and linked replies also require a complete listing of their own thread.
 - **Failure taxonomy.** FETCH failures (network/API) are isolated per
   item — recorded, counted as `FetchErrors`, cursors held where coverage
   is incomplete — and the run reports partial; this includes membership
@@ -242,7 +237,7 @@ for incremental sync. Consequences:
   root keeps a history row (`subtype: tombstone`, USLACKBOT,
   reply_count kept — probed), so every re-read path serves it: the
   window's clock-skew overlap, catch-up and gap re-walks, `--full`,
-  and `--maintenance`. The archive's contract is that deleted messages
+  and the recent rescan. The archive's contract is that deleted messages
   stay archived, so processMessage skips a tombstone whose complete
   row-plus-raw snapshot already exists — body, raw, and reactions all stand
   (the tombstone's
@@ -510,8 +505,8 @@ emptiness-never-clears.
   entry's floor back down; a catch-up full-drain claim widens a parked
   tail seed to the root;
   `add-slack` rejects tokens without `search:read`.
-- Maintenance gating: edits invisible to plain incremental runs, caught
-  by `--maintenance`.
+- Rescan coverage includes recent edits on ordinary unlimited runs,
+  a wider window with `--maintenance` and no rescan with `--limit`.
 - Live (env-gated, sandbox): `threads:replies` pin-test — asserts
   replies-only results with a no-modifier control query, so a silent
   change in Slack's modifier grammar fails a test instead of degrading

@@ -9043,42 +9043,57 @@ func (s *Store) ListBeeperPendingAttachmentMessages(sourceID int64) ([]BeeperPen
 	return s.listPendingAttachmentMessages(sourceID, "beeper:")
 }
 
-// ListSlackRecentReplyThreadRoots returns the source_message_ids of thread
-// roots in one conversation that have an archived REPLY sent at or after
-// since. The archive is the index Slack does not provide: the maintenance
-// rescan repairs recent messages by MESSAGE age, and a recent reply can
-// hang under a root far older than any history window — selecting threads
-// through the root's age alone leaves such replies unrepairable.
-func (s *Store) ListSlackRecentReplyThreadRoots(sourceID, conversationID int64, since time.Time) ([]string, error) {
-	return s.ListSlackRecentReplyThreadRootsContext(context.Background(), sourceID, conversationID, since)
+// SlackRescanMessage identifies a candidate and its linked thread, if any.
+type SlackRescanMessage struct {
+	ID, RootID                           int64
+	SourceMessageID, RootSourceMessageID string
+	Marked                               bool
 }
 
-// ListSlackRecentReplyThreadRootsContext honors cancellation during ListSlackRecentReplyThreadRoots.
-func (s *Store) ListSlackRecentReplyThreadRootsContext(ctx context.Context, sourceID, conversationID int64, since time.Time) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT p.source_message_id
-		FROM messages p
-		WHERE p.source_id = ?
-		  AND p.conversation_id = ?
-		  AND EXISTS (
-		      SELECT 1 FROM messages c
-		      WHERE c.reply_to_message_id = p.id AND c.sent_at >= ?
-		  )
-		ORDER BY p.source_message_id
-	`, sourceID, conversationID, since)
+// ListSlackRescanMessagesContext pages the archive's recent-reply index along
+// with live top-level messages. Group by parent so the caller needs only one
+// thread listing at a time, even for roots older than the window. Keep marked
+// replies for rediscovery if the last reply in a thread reappears.
+func (s *Store) ListSlackRescanMessagesContext(ctx context.Context, sourceID, conversationID int64,
+	from, to time.Time, after SlackRescanMessage, limit int, noThreads bool,
+) ([]SlackRescanMessage, error) {
+	query := `
+		SELECT m.id, m.source_message_id, COALESCE(m.reply_to_message_id, 0),
+		       COALESCE(p.source_message_id, ''), m.deleted_from_source_at IS NOT NULL
+		FROM messages m
+		LEFT JOIN messages p ON p.id = m.reply_to_message_id
+		WHERE m.source_id = ? AND m.conversation_id = ? AND m.message_type = 'slack'
+		  AND m.sent_at BETWEEN ? AND ? AND m.deleted_at IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM source_merge_archive_only_messages am WHERE am.message_id = m.id)
+		  AND ((m.reply_to_message_id IS NULL AND m.deleted_from_source_at IS NULL)
+		       OR (p.source_id = m.source_id AND p.conversation_id = m.conversation_id
+		           AND p.message_type = 'slack' AND p.reply_to_message_id IS NULL AND p.deleted_at IS NULL
+		           AND NOT EXISTS (SELECT 1 FROM source_merge_archive_only_messages am WHERE am.message_id = p.id)))`
+	if noThreads {
+		query += " AND m.reply_to_message_id IS NULL"
+	}
+	args := []any{sourceID, conversationID, from, to}
+	if after.ID != 0 {
+		query += " AND (COALESCE(m.reply_to_message_id, 0), m.id) < (?, ?)"
+		args = append(args, after.RootID, after.ID)
+	}
+	// Visit linked groups first. A parent absent from history may still be
+	// returned live by conversations.replies before we judge top-level rows.
+	query += " ORDER BY COALESCE(m.reply_to_message_id, 0) DESC, m.id DESC LIMIT ?"
+	rows, err := s.db.QueryContext(ctx, query, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var roots []string
+	var messages []SlackRescanMessage
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var m SlackRescanMessage
+		if err := rows.Scan(&m.ID, &m.SourceMessageID, &m.RootID, &m.RootSourceMessageID, &m.Marked); err != nil {
 			return nil, err
 		}
-		roots = append(roots, id)
+		messages = append(messages, m)
 	}
-	return roots, rows.Err()
+	return messages, rows.Err()
 }
 
 // ListSlackPendingAttachmentMessages returns the messages of a slack source

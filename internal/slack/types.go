@@ -196,6 +196,7 @@ func (e *BlockElement) UnmarshalJSON(b []byte) error {
 
 // Message is one message from conversations.history / conversations.replies.
 type Message struct {
+	Channel     string     `json:"channel"`
 	Type        string     `json:"type"`    // "message"
 	Subtype     string     `json:"subtype"` // "", "bot_message", "channel_join", "thread_broadcast", …
 	TS          string     `json:"ts"`      // message identity within its channel
@@ -298,8 +299,10 @@ type ImportOptions struct {
 	// NoThreads skips the reply sweep (and backfill's inline thread
 	// fetching) for scoped first runs.
 	NoThreads bool
-	// Maintenance runs the explicit edits/reactions rescan. Archives ignore
-	// post-capture mutations by default.
+	// EditRescanWindow sets the lookback for edits and deletions on unlimited
+	// incremental syncs. Nonpositive values use seven days.
+	EditRescanWindow time.Duration
+	// Maintenance widens the rescan to at least 30 days.
 	Maintenance bool
 	// AttachmentsDir is the content-addressed attachment store root. Empty
 	// disables media download (as does NoMedia).

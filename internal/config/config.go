@@ -588,6 +588,7 @@ const (
 	DefaultChatMaxMediaBytes       int64         = attachmentpolicy.DefaultChatMaxBytes
 	DefaultDiscordMaxMediaBytes    int64         = 50 << 20
 	DefaultDiscordEditRescanWindow time.Duration = 7 * 24 * time.Hour
+	DefaultSlackEditRescanWindow   time.Duration = 7 * 24 * time.Hour
 
 	// DefaultMediaMaxParticipants is the participant cap applied to Beeper,
 	// Inline, Slack, Discord, Teams, iMessage, and Matrix media collection when a
@@ -1116,6 +1117,7 @@ func NewDefaultConfig() *Config {
 	cfg.resolveCredentialPaths()
 	cfg.Server.ApplyDefaults()
 	cfg.Discord.ApplyDefaults()
+	applySlackDefaults(&cfg.Slack)
 	cfg.Web.ApplyDefaults()
 	cfg.Integrations.Tasks.ApplyDefaults()
 	cfg.Integrations.Kata.ApplyDefaults()
@@ -1415,6 +1417,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	}
 	cfg.Server.ApplyDefaults()
 	cfg.Discord.ApplyDefaults()
+	applySlackDefaults(&cfg.Slack)
 	seen := make(map[string]int, len(cfg.RelayedSenders))
 	for i, rule := range cfg.RelayedSenders {
 		if !mime.ValidateRelayedSenderRule(rule) {
@@ -2001,7 +2004,8 @@ type TelegramConfig struct {
 // One block covers every registered workspace: tokens are per-workspace
 // files, so no per-workspace config entries are needed.
 type SlackConfig struct {
-	MaxParticipants int `toml:"max_participants"`
+	MaxParticipants  int           `toml:"max_participants"`
+	EditRescanWindow time.Duration `toml:"edit_rescan_window"`
 	// Enabled gates the daemon scheduler job.
 	Enabled bool `toml:"enabled"`
 	// Schedule is a 5-field cron expression; empty = not daemon-scheduled.
@@ -2052,6 +2056,13 @@ type IMessageConfig struct {
 	Me                   string `toml:"me"`
 	MediaMaxParticipants int    `toml:"media_max_participants"`
 	MaxMediaMB           int    `toml:"max_media_mb"`
+}
+
+// applySlackDefaults fills in the lookback for unlimited Slack syncs.
+func applySlackDefaults(s *SlackConfig) {
+	if s.EditRescanWindow <= 0 {
+		s.EditRescanWindow = DefaultSlackEditRescanWindow
+	}
 }
 
 // MediaEnabled reports whether file download is on (default true).

@@ -51,6 +51,9 @@ Examples:
   msgvault sync-slack --full`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if syncSlackLimit < 0 {
+				return usageErr(cmd, errors.New("--limit must be non-negative"))
+			}
 			state := invocationFromCommand(cmd)
 			if state == nil || state.cfg == nil {
 				return errors.New("configuration is unavailable")
@@ -135,10 +138,10 @@ Examples:
 			return slackSyncExit(ctx.Err(), syncErrors, cacheErr)
 		},
 	}
-	cmd.Flags().IntVar(&syncSlackLimit, "limit", 0, "max messages of work per conversation this run, thread replies and a workspace-wide sweep budget included (0 = no limit; every phase resumes next run so standing limited schedules converge; only the maintenance rescan is skipped)")
+	cmd.Flags().IntVar(&syncSlackLimit, "limit", 0, "max messages of work per conversation including replies, with the same budget for the workspace sweep (0 = unlimited). Limited runs resume next time and skip the edit and deletion rescan")
 	cmd.Flags().BoolVar(&syncSlackFull, "full", false, "start (or continue) a repair session: re-fetch every message, upserting in place; interrupted or --limit-scoped repairs resume across later runs until complete")
 	cmd.Flags().BoolVar(&syncSlackNoThreads, "no-threads", false, "skip thread-reply fetching (backfill inline fetches and the reply sweep) for this run")
-	cmd.Flags().BoolVar(&syncSlackMaintenance, "maintenance", false, "run the maintenance rescan: repair edits and reaction changes on recent messages (archives ignore post-capture mutations by default)")
+	cmd.Flags().BoolVar(&syncSlackMaintenance, "maintenance", false, "widen the edit and deletion rescan to at least 30 days on unlimited syncs")
 	cmd.Flags().BoolVar(&syncSlackNoMedia, "no-media", false, "skip file downloads for this run (files are recorded as pending; backfill-slack-media fetches them later)")
 	cmd.Flags().BoolVar(&syncDMs, "dms", true, "include one-to-one DMs for this run, overriding config (true or false)")
 	cmd.Flags().BoolVar(&syncPrivateChannels, "private-channels", true, "include private channels for this run, overriding config (true or false)")
@@ -249,6 +252,7 @@ func slackImportOptions(teamID, userID string, cfg *config.Config) slack.ImportO
 	return slack.ImportOptions{
 		TeamID:                 teamID,
 		UserID:                 userID,
+		EditRescanWindow:       cfg.Slack.EditRescanWindow,
 		AttachmentsDir:         cfg.AttachmentsDir(),
 		MaxMediaBytes:          policy.MaxBytes,
 		MediaPolicy:            policy,

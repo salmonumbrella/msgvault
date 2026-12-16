@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -205,19 +206,21 @@ func TestSlackImportOptionsDeriveFromConfig(t *testing.T) {
 	cfg = &config.Config{
 		HomeDir: t.TempDir(),
 		Slack: config.SlackConfig{
-			PrivateChannels: new(false),
-			Channels:        []string{"eng"},
-			ExcludeChannels: []string{"noise"},
-			DMs:             &dms,
-			GroupDMs:        &groupDMs,
-			Media:           &media,
-			MaxMediaMB:      7,
+			EditRescanWindow: 36 * time.Hour,
+			PrivateChannels:  new(false),
+			Channels:         []string{"eng"},
+			ExcludeChannels:  []string{"noise"},
+			DMs:              &dms,
+			GroupDMs:         &groupDMs,
+			Media:            &media,
+			MaxMediaMB:       7,
 		},
 	}
 	testCtx := testInvocationContext(t.Context(), cfg, invocationOptions{})
 	_ = testCtx
 
 	opts := slackImportOptions("T01", "UME", cfg)
+	assert.Equal(36*time.Hour, opts.EditRescanWindow)
 	assert.Equal("T01", opts.TeamID)
 	assert.Equal("UME", opts.UserID)
 	assert.False(opts.NoMedia, "persistent config is represented by typed policy, not the one-run flag")
@@ -295,6 +298,17 @@ func resetSyncSlackRoutingGlobals(t *testing.T) {
 	syncSlackFull = false
 	syncSlackNoThreads = false
 	syncSlackNoMedia = false
+}
+
+func TestSyncSlackRejectsNegativeLimit(t *testing.T) {
+	resetSyncSlackRoutingGlobals(t)
+	cmd := newSyncSlackCmd()
+	cmd.SetArgs([]string{"--limit=-1"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	err := cmd.ExecuteContext(t.Context())
+	require.ErrorContains(t, err, "--limit must be non-negative")
+	assert.Equal(t, 2, ExitCode(err))
 }
 
 func TestSyncSlackCommandUsesDaemonRunner(t *testing.T) {

@@ -386,7 +386,8 @@ func (c *Client) AllMembers(ctx context.Context, channelID string, fn func(userI
 
 // HistoryPage is one page of conversations.history / conversations.replies.
 type HistoryPage struct {
-	Messages   []Message
+	Messages   []Message // nil for a missing or null array, distinct from []
+	Limited    bool
 	HasMore    bool
 	NextCursor string
 }
@@ -414,10 +415,21 @@ func (c *Client) HistoryPage(ctx context.Context, p HistoryParams) (*HistoryPage
 // importer sizes pages to the remaining --limit budget; the live throttle
 // probe uses tiny pages).
 func (c *Client) historyPageWithLimit(ctx context.Context, p HistoryParams, limit int) (*HistoryPage, error) {
+	return c.messagePage(ctx, p, "", limit)
+}
+
+// messagePage shares Slack's cursor and time bounds across history and replies.
+// Ordinary drains pass an exclusive floor. Rescans pin both ends inclusively.
+func (c *Client) messagePage(ctx context.Context, p HistoryParams, rootTS string, limit int) (*HistoryPage, error) {
+	method := "conversations.history"
 	params := url.Values{
 		"channel":   {p.ChannelID},
 		"limit":     {strconv.Itoa(limit)},
 		"inclusive": {strconv.FormatBool(p.Inclusive)},
+	}
+	if rootTS != "" {
+		method = "conversations.replies"
+		params.Set("ts", rootTS)
 	}
 	if p.Cursor != "" {
 		params.Set("cursor", p.Cursor)
@@ -432,18 +444,22 @@ func (c *Client) historyPageWithLimit(ctx context.Context, p HistoryParams, limi
 		apiResponse
 
 		Messages []Message `json:"messages"`
+		Limited  bool      `json:"is_limited"`
 		HasMore  bool      `json:"has_more"`
 	}
-	if err := c.call(ctx, "conversations.history", params, &out); err != nil {
+	if err := c.call(ctx, method, params, &out); err != nil {
 		return nil, err
 	}
+	if out.Error != "" {
+		return nil, apiError(method, &out.apiResponse)
+	}
 	if out.HasMore && out.Metadata.NextCursor == "" {
-		return nil, errors.New("conversations.history returned has_more without next_cursor")
+		return nil, errors.New(method + " returned has_more without next_cursor")
 	}
 	if p.Cursor != "" && out.Metadata.NextCursor == p.Cursor {
-		return nil, errors.New("conversations.history returned repeated next_cursor")
+		return nil, errors.New(method + " returned repeated next_cursor")
 	}
-	return &HistoryPage{Messages: out.Messages, HasMore: out.HasMore, NextCursor: out.Metadata.NextCursor}, nil
+	return &HistoryPage{Messages: out.Messages, Limited: out.Limited, HasMore: out.HasMore, NextCursor: out.Metadata.NextCursor}, nil
 }
 
 // RepliesPage fetches one page of a thread's replies. rootTS must be the
@@ -556,32 +572,8 @@ func permalinkThreadTS(permalink string) string {
 // repliesPageWithLimit is RepliesPage with an explicit page size (sized to
 // the importer's remaining --limit budget).
 func (c *Client) repliesPageWithLimit(ctx context.Context, channelID, rootTS, cursor, oldest string, limit int) (*HistoryPage, error) {
-	params := url.Values{
-		"channel": {channelID},
-		"ts":      {rootTS},
-		"limit":   {strconv.Itoa(limit)},
+	if rootTS == "" {
+		return nil, errors.New("conversations.replies requires a thread timestamp")
 	}
-	if cursor != "" {
-		params.Set("cursor", cursor)
-	}
-	if oldest != "" {
-		params.Set("oldest", oldest)
-		params.Set("inclusive", "false")
-	}
-	var out struct {
-		apiResponse
-
-		Messages []Message `json:"messages"`
-		HasMore  bool      `json:"has_more"`
-	}
-	if err := c.call(ctx, "conversations.replies", params, &out); err != nil {
-		return nil, err
-	}
-	if out.HasMore && out.Metadata.NextCursor == "" {
-		return nil, errors.New("conversations.replies returned has_more without next_cursor")
-	}
-	if cursor != "" && out.Metadata.NextCursor == cursor {
-		return nil, errors.New("conversations.replies returned repeated next_cursor")
-	}
-	return &HistoryPage{Messages: out.Messages, HasMore: out.HasMore, NextCursor: out.Metadata.NextCursor}, nil
+	return c.messagePage(ctx, HistoryParams{ChannelID: channelID, Cursor: cursor, Oldest: oldest}, rootTS, limit)
 }

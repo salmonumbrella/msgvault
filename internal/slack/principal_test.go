@@ -34,10 +34,16 @@ func TestRevalidationKeepsCoverageFromUntrackedOwnerCheckpoint(t *testing.T) {
 	_, err = imp.store.DB().ExecContext(t.Context(), imp.store.Rebind(`UPDATE sync_runs SET cursor_after = ? WHERE id = ?`), string(legacy), syncID)
 	require.NoError(err)
 
-	historyCalls := 0
-	f.onHistory = func(string) { historyCalls++ }
+	var floors []string
+	f.onHistoryReq = func(_, cursor, oldest string) {
+		if cursor == "" {
+			floors = append(floors, oldest)
+		}
+	}
 	opts.RevalidatePrincipal = true
 	_, err = imp.Import(t.Context(), opts)
 	require.NoError(err)
-	assert.Equal(t, 1, historyCalls, "an incremental fetch, not a re-walk of all history pages")
+	require.Len(floors, 2, "incremental fetch followed by a bounded rescan")
+	assert.NotEmpty(t, floors[1])
+	assert.True(t, tsLess(floors[1], floors[0]))
 }

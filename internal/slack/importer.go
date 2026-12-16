@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
+	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
@@ -23,8 +25,7 @@ const defaultCheckpointMinInterval = 15 * time.Second
 const (
 	// checkpointPageInterval flushes the sync checkpoint every N pages inside
 	// a single conversation backfill (a busy channel can hold years of pages).
-	checkpointPageInterval = 10
-	// maintenanceRescanWindow bounds the explicit --maintenance rescan.
+	checkpointPageInterval  = 10
 	maintenanceRescanWindow = 30 * 24 * time.Hour
 	// maxRescanPages caps the rescan walk for pathologically busy channels;
 	// busier windows are only fully repaired by --full runs.
@@ -53,6 +54,8 @@ type convScope struct {
 	// coverage, because the threads it queued were dropped unfetched.
 	channelUnreadable bool
 	refusedRecorded   bool
+	rescanLatest      string
+	rescanBlocked     bool
 }
 
 type messageRecipient struct {
@@ -201,10 +204,12 @@ func (imp *Importer) loadResumeState(ctx context.Context, sourceID int64) (*Sync
 
 // Import runs a backfill-then-incremental sync of the workspace user's
 // conversations. New conversations backfill their full history (resumable
-// across interrupted runs); completed ones fetch only messages newer than
-// the stored cursor, then discover late replies with search plus periodic
-// canonical thread audits.
+// across interrupted runs). Incremental runs fetch new messages, discover
+// late replies and, when unlimited, revisit recently archived messages.
 func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportSummary, retErr error) {
+	if opts.Limit < 0 {
+		return nil, errors.New("slack import limit must be non-negative")
+	}
 	start := imp.now()
 	if opts.TeamID == "" || opts.UserID == "" {
 		return nil, errors.New("slack team and user IDs required")
@@ -289,14 +294,21 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 	if err = imp.res.loadUsers(ctx, imp.client); err != nil {
 		return sum, fmt.Errorf("refresh slack users: %w", err)
 	}
+	if opts.EditRescanWindow <= 0 {
+		opts.EditRescanWindow = config.DefaultSlackEditRescanWindow
+	}
+	if opts.Maintenance {
+		opts.EditRescanWindow = max(opts.EditRescanWindow, maintenanceRescanWindow)
+	}
 	searchReplies := imp.client.canRead("search:read")
 	if searchReplies {
 		state.HistoryPass = nil
 	} else if state.HistoryPass == nil || state.HistoryPass.NoThreads != opts.NoThreads ||
-		state.HistoryPass.Maintenance != opts.Maintenance || state.HistoryPass.Limit != opts.Limit {
+		state.HistoryPass.Maintenance != opts.Maintenance || state.HistoryPass.Limit != opts.Limit ||
+		state.HistoryPass.RescanWindow != opts.EditRescanWindow.String() {
 		state.HistoryPass = &HistoryPass{
 			Visited: map[string]bool{}, NoThreads: opts.NoThreads,
-			Maintenance: opts.Maintenance, Limit: opts.Limit,
+			Maintenance: opts.Maintenance, Limit: opts.Limit, RescanWindow: opts.EditRescanWindow.String(),
 		}
 	}
 	// File metadata still arrives with channel messages. Without files:read,
@@ -345,18 +357,35 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 
 	total := len(convs)
 	targets := map[string]sweepTarget{}
+	type rescanJob struct {
+		conv  *Conversation
+		scope *convScope // rebuilt on demand when resuming an interrupted pass
+	}
+	var rescans []rescanJob
+	oldest := tsFormat(start.Add(-opts.EditRescanWindow))
+	inWindow := func(latest string) bool { return validSlackTS(latest) && !tsLess(latest, oldest) }
 	for idx := range convs {
 		c := &convs[idx]
-		if state.HistoryPass != nil && state.HistoryPass.Visited[c.ID] {
-			continue
+		cs := state.EnsureConv(c.ID)
+		if pass := state.HistoryPass; pass != nil {
+			if done, visited := pass.Visited[c.ID]; visited {
+				if !done && inWindow(cs.Cursor) {
+					rescans = append(rescans, rescanJob{conv: c})
+				}
+				continue
+			}
 		}
 		if err = ctx.Err(); err != nil {
 			return sum, err
 		}
 		before := sum.MessagesProcessed
 		fetchErrors := sum.FetchErrors - sum.refusedFetches
+		// Capture eligibility before scheduling a new audit. Without search,
+		// every ordinary visit schedules one. Never repeat an initial backfill.
+		latest := cs.Cursor
+		ready := cs.Done && cs.BackfillLatest == "" && cs.BackfillCursor == "" &&
+			(opts.NoThreads || (!cs.ThreadsPending && len(cs.PendingThreads) == 0))
 		if !opts.NoThreads && (!searchReplies || (opts.ChannelIDs != nil && !strings.HasPrefix(c.ID, "C"))) {
-			cs := state.EnsureConv(c.ID)
 			// Without usable search, revisit old roots for new replies on every
 			// sync. Resume an existing walk intact. Finish the incremental
 			// window after each audit before starting another, so limited
@@ -368,15 +397,25 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 			}
 		}
 		var cc *convScope
-		cc, err = imp.syncConversation(ctx, syncID, src.ID, c, opts, state, sum)
+		cc, err = imp.syncConversation(ctx, syncID, src.ID, c, opts, state, sum, false)
 		if state.HistoryPass != nil {
 			state.HistoryPass.FetchErrors += sum.FetchErrors - sum.refusedFetches - fetchErrors
 		}
 		if err != nil {
 			return sum, err
 		}
-		if cc.membershipReady && state.EnsureConv(c.ID).Done {
+		if cc.membershipReady && cs.Done {
 			targets[c.ID] = sweepTarget{convID: cc.convID, title: cc.title, toRecipients: cc.toRecipients}
+			// Explicit maintenance also covers a walk completed in this run.
+			if opts.Maintenance {
+				latest = cs.Cursor
+				ready = true
+			}
+			if opts.Limit == 0 && ready && !cc.rescanBlocked && !cc.channelUnreadable && !cc.refusedRecorded &&
+				sum.FetchErrors-sum.refusedFetches == fetchErrors && inWindow(latest) {
+				cc.rescanLatest = latest
+				rescans = append(rescans, rescanJob{conv: c, scope: cc})
+			}
 		}
 		if state.HistoryPass != nil {
 			if cc.refusedRecorded {
@@ -385,7 +424,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 				// Other failed visits still take their turn. Carry their errors until
 				// this pass ends, then retry them in the next pass so one broken
 				// channel cannot prevent healthy channels from refreshing.
-				state.HistoryPass.Visited[c.ID] = true
+				state.HistoryPass.Visited[c.ID] = cc.rescanLatest == ""
 			}
 		}
 		sum.ConversationsProcessed++
@@ -406,6 +445,61 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 	// skips it explicitly.
 	if !opts.NoThreads && searchReplies {
 		if err = imp.sweepReplies(ctx, syncID, targets, state, sum); err != nil {
+			return sum, err
+		}
+		if err = imp.checkpoint(ctx, syncID, state, sum); err != nil {
+			return sum, err
+		}
+	}
+
+	// New work and reply discovery get first use of the rate budget. A
+	// handoff during repair preserves their checkpoints and rotates rooms.
+	slices.SortStableFunc(rescans, func(a, b rescanJob) int {
+		return tsTime(state.EnsureConv(a.conv.ID).LastRescanAttempt).Compare(tsTime(state.EnsureConv(b.conv.ID).LastRescanAttempt))
+	})
+	attempted := false
+	for _, job := range rescans {
+		if err = ctx.Err(); err != nil {
+			return sum, err
+		}
+		id := job.conv.ID
+		cs := state.EnsureConv(id)
+		if sum.refusedRecorded[id] || (!opts.NoThreads && len(cs.PendingThreads) > 0) {
+			if state.HistoryPass != nil {
+				state.HistoryPass.Visited[id] = !sum.refusedRecorded[id]
+			}
+			continue
+		}
+		before := sum.FetchErrors - sum.refusedFetches
+		cc := job.scope
+		if cc == nil {
+			// Retry against the last completed walk. Refresh membership only
+			// on this room's turn so an interruption rotates that work too.
+			cc, err = imp.syncConversation(ctx, syncID, src.ID, job.conv, opts, state, sum, true)
+			if err == nil && cc.membershipReady && sum.FetchErrors-sum.refusedFetches == before {
+				cc.rescanLatest = cs.Cursor
+			}
+		}
+		if err == nil && cc.rescanLatest != "" {
+			err = imp.rescanHead(ctx, cc, oldest, sum)
+		}
+		// A room cut short after earlier repairs gets first use of the
+		// next run. If even the first room was interrupted, rotate it so
+		// a single long listing cannot monopolize every run.
+		if err == nil || !attempted {
+			cs.LastRescanAttempt = tsFormat(imp.now())
+		}
+		attempted = true
+		if pass := state.HistoryPass; pass != nil {
+			pass.FetchErrors += sum.FetchErrors - sum.refusedFetches - before
+			pass.Visited[id] = err == nil && !cc.refusedRecorded
+			if err != nil && job.scope == nil {
+				// A resumed repair may never fit in one scheduler turn.
+				// Release this room too so its arrivals don't wait for repair.
+				maps.DeleteFunc(pass.Visited, func(room string, done bool) bool { return done || room == id })
+			}
+		}
+		if err != nil {
 			return sum, err
 		}
 		if err = imp.checkpoint(ctx, syncID, state, sum); err != nil {
@@ -513,7 +607,7 @@ func includeConversation(c *Conversation, opts *ImportOptions) bool {
 // incremental fetch are the same walk). Thread replies are owed by the
 // walks as recorded drain debt (paid before anything else each run) and
 // discovered by the reply sweep thereafter.
-func (imp *Importer) syncConversation(ctx context.Context, syncID, sourceID int64, c *Conversation, opts ImportOptions, state *SyncState, sum *ImportSummary) (_ *convScope, retErr error) {
+func (imp *Importer) syncConversation(ctx context.Context, syncID, sourceID int64, c *Conversation, opts ImportOptions, state *SyncState, sum *ImportSummary, rescanOnly bool) (_ *convScope, retErr error) {
 	convID, err := imp.store.EnsureConversationWithTypeContext(ctx, sourceID, c.ID, conversationType(c), conversationTitle(c, imp.res.displayName))
 	if err != nil {
 		return nil, err
@@ -543,7 +637,9 @@ func (imp *Importer) syncConversation(ctx context.Context, syncID, sourceID int6
 	// MPIM membership defines every message's "to" snapshot. A failed
 	// members call must hold both history and reply debt so the retry can
 	// persist messages only after their recipients are known.
-	if !cc.membershipReady {
+	// A resumed rescan needs fresh membership but has already paid for
+	// this pass's history walk and thread audit.
+	if !cc.membershipReady || rescanOnly {
 		return cc, nil
 	}
 
@@ -588,15 +684,6 @@ func (imp *Importer) syncConversation(ctx context.Context, syncID, sourceID int6
 	// starvation risk: already-Done conversations get the senior slot.
 	if cs.Done && cs.ThreadsPending && !opts.NoThreads {
 		if err := imp.threadCatchUp(ctx, cc, state, sum); err != nil {
-			return nil, err
-		}
-	}
-	// The maintenance rescan (edits and reaction repair) runs only when
-	// explicitly requested: archives ignore post-capture mutations by
-	// default. It never charges the fetch budget and is skipped on
-	// scoped runs regardless.
-	if cs.Done && opts.Maintenance && opts.Limit == 0 {
-		if err := imp.rescanHead(ctx, cc, sum); err != nil {
 			return nil, err
 		}
 	}
@@ -755,6 +842,7 @@ func (imp *Importer) walkWindow(ctx context.Context, cc *convScope, state *SyncS
 				// future run into partial failure. A vacuous stamp keeps
 				// the stamp-less adoption from flagging catch-up churn for
 				// a channel with nothing to cover.
+				cc.rescanBlocked = true
 				imp.recordItem(ctx, cc.syncID, cc.channelID, "fetch", store.SyncRunItemStatusSkipped, "slack_channel_gone", err)
 				cs.Done = true
 				cs.BackfillCursor, cs.BackfillLatest = "", ""
@@ -938,7 +1026,7 @@ func (imp *Importer) drainPendingThreads(ctx context.Context, cc *convScope, sum
 		preDrained := pt.DrainedTo
 		// The response leads with the parent regardless of bounds. Skip it
 		// when already archived — no write, no charge: re-persisting would
-		// refresh its content and reactions, which is --maintenance work, not
+		// refresh its content and reactions, which is rescan work, not
 		// the drain's. It is only processed when missing (this fetch is then
 		// the first to see the root, and SetReplyTo needs it in place).
 		msgs := make([]Message, 0, len(page.Messages))
@@ -1084,6 +1172,7 @@ func (imp *Importer) threadCatchUp(ctx context.Context, cc *convScope, state *Sy
 				// --no-threads, was stamped without fetching its threads,
 				// so its stamp is cleared and the next audit fetches every
 				// thread. LastSkippedAt defers that audit either way.
+				cc.rescanBlocked = true
 				imp.recordItem(ctx, cc.syncID, cc.channelID, "fetch", store.SyncRunItemStatusSkipped, "slack_channel_gone", err)
 				if !cs.AuditPending {
 					cs.AuditedThrough = ""
@@ -1177,127 +1266,6 @@ func (imp *Importer) parentArchived(ctx context.Context, sourceID int64, channel
 	return len(ids) > 0, nil
 }
 
-// rescanHead re-pages the bounded maintenance window, re-upserting messages
-// and, unless NoThreads is set, their threads to repair edits and reaction
-// changes. Its upper bound is the cursor message INCLUSIVE: with the default
-// exclusive bounds, edits to the newest archived message would stay invisible
-// until a newer message moved the cursor past it.
-func (imp *Importer) rescanHead(ctx context.Context, cc *convScope, sum *ImportSummary) error {
-	oldest := fmt.Sprintf("%d.000000", imp.now().Add(-maintenanceRescanWindow).Unix())
-	if cc.cs.Cursor != "" && tsLess(cc.cs.Cursor, oldest) {
-		// Everything newer than the cursor was just fetched by the
-		// incremental pass; nothing older than it has been archived yet.
-		return nil
-	}
-	// Thread selection cannot go through the history window alone: a
-	// recent reply can hang under a root older than the window, and the
-	// rescan's contract keys on MESSAGE age. The archive is the index
-	// Slack does not provide — rescan every thread that holds an archived
-	// reply inside the window, regardless of root age, then let the page
-	// scan below cover roots the archive has not linked yet (deduped).
-	rescanned := map[string]bool{}
-	if !cc.opts.NoThreads {
-		rootIDs, err := imp.store.ListSlackRecentReplyThreadRootsContext(ctx, cc.sourceID, cc.convID, imp.now().Add(-maintenanceRescanWindow))
-		if err != nil {
-			return fmt.Errorf("list recent-reply thread roots: %w", err)
-		}
-		for _, id := range rootIDs {
-			_, rootTS, ok := strings.Cut(id, ":")
-			if !ok {
-				continue
-			}
-			rescanned[rootTS] = true
-			if err := imp.rescanThread(ctx, cc, rootTS, sum); err != nil {
-				return err
-			}
-		}
-	}
-
-	pageCursor := ""
-	for range maxRescanPages {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		// Full pages, no budget interplay: the rescan only runs on unlimited
-		// syncs (see syncConversation) and never charges the fetch budget.
-		page, err := imp.client.historyPageWithLimit(ctx, HistoryParams{
-			ChannelID: cc.channelID,
-			Cursor:    pageCursor,
-			Oldest:    oldest,
-			Latest:    cc.cs.Cursor,
-			Inclusive: true,
-		}, historyPageLimit)
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if errors.Is(err, ErrNotFound) {
-				imp.recordItem(ctx, cc.syncID, cc.channelID, "fetch", store.SyncRunItemStatusSkipped, "slack_channel_gone", err)
-				return nil
-			}
-			imp.recordFetchError(ctx, cc, cc.channelID, "fetch", err, sum)
-			return nil
-		}
-		if err := imp.processPage(ctx, cc, page.Messages, sum); err != nil {
-			return err
-		}
-		// Repair thread REPLIES too: history structurally excludes them,
-		// and the rescan's contract is edits/reactions on recent messages
-		// — replies included unless --no-threads explicitly suppresses
-		// every reply-fetching path for this run.
-		if !cc.opts.NoThreads {
-			for i := range page.Messages {
-				m := &page.Messages[i]
-				if !m.IsThreadRoot() || rescanned[m.TS] {
-					continue
-				}
-				rescanned[m.TS] = true
-				if err := imp.rescanThread(ctx, cc, m.TS, sum); err != nil {
-					return err
-				}
-			}
-		}
-		if page.NextCursor == "" {
-			return nil
-		}
-		pageCursor = page.NextCursor
-	}
-	return nil
-}
-
-// rescanThread re-fetches a thread's replies during the maintenance rescan,
-// re-processing every message INCLUDING the archived parent — the one
-// deliberate exception to the archived-parent skip: repairing post-capture
-// mutations to source truth is exactly what the explicit repair pass is
-// for. Unlimited-only (like the rescan itself), full pages, idempotent.
-func (imp *Importer) rescanThread(ctx context.Context, cc *convScope, rootTS string, sum *ImportSummary) error {
-	pageCursor := ""
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		page, err := imp.client.repliesPageWithLimit(ctx, cc.channelID, rootTS, pageCursor, "", historyPageLimit)
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if errors.Is(err, ErrNotFound) {
-				imp.recordItem(ctx, cc.syncID, sourceMessageID(cc.channelID, rootTS), "maintenance", store.SyncRunItemStatusSkipped, "slack_thread_gone", err)
-				return nil
-			}
-			imp.recordFetchError(ctx, cc, sourceMessageID(cc.channelID, rootTS), "maintenance", err, sum)
-			return nil
-		}
-		if err := imp.processPage(ctx, cc, page.Messages, sum); err != nil {
-			return err
-		}
-		if page.NextCursor == "" {
-			return nil
-		}
-		pageCursor = page.NextCursor
-	}
-}
-
 // processMessage persists one message and its auxiliary rows. Store-level
 // failures are fatal (they indicate DB problems); per-item auxiliary
 // failures are fatal too — a failed write means the local database is sick,
@@ -1333,7 +1301,7 @@ func (imp *Importer) processMessageWithExisting(ctx context.Context, cc *convSco
 		// tombstone row (USLACKBOT, reply_count kept — probed live). The
 		// archive keeps deleted content, so a tombstone never overwrites an
 		// archived original — not on window overlap, catch-up/gap re-reads,
-		// --full, or --maintenance (the empty tombstone would also wipe
+		// --full, or a rescan (the empty tombstone would also wipe
 		// archived reactions via ReplaceReactions). It IS persisted when the
 		// message was never archived: the placeholder gives orphaned replies
 		// a row for SetReplyTo to resolve against. Raw JSON is written only
@@ -1640,7 +1608,7 @@ func (imp *Importer) checkpointNow(ctx context.Context, syncID int64, state *Syn
 func releaseVisitedAfterSkips(state *SyncState, convs []Conversation) {
 	for _, c := range convs {
 		cs := state.EnsureConv(c.ID)
-		if !state.HistoryPass.Visited[c.ID] && !tsLess(cs.Cursor, cs.LastSkippedAt) {
+		if _, visited := state.HistoryPass.Visited[c.ID]; !visited && !tsLess(cs.Cursor, cs.LastSkippedAt) {
 			return
 		}
 	}

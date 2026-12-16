@@ -296,6 +296,12 @@ conversation filters, history repair, attachment storage, progress callbacks,
 and provider-specific controls. The library does not impose an application scope
 allowlist or force public-channel-only collection.
 
+On unlimited incremental Slack syncs, a zero or negative
+`SlackOptions.EditRescanWindow` selects seven days. `Maintenance` widens
+the window to at least 30 days. A [complete live listing](../usage/slack.md#how-deletions-are-detected)
+can mark missing messages deleted at the source. Syncs under a different
+credential user still refresh messages but skip deletion inference.
+
 You can inspect provider credentials and channels before starting a sync:
 
 - `InspectSlack` reports the authenticated identity and granted scopes, and

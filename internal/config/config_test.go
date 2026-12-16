@@ -445,6 +445,24 @@ func TestDiscordConfigDefaults(t *testing.T) {
 	}
 }
 
+func TestSlackEditRescanWindow(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MSGVAULT_HOME", dir)
+	cfg := NewDefaultConfig()
+	cfg.HomeDir, cfg.Data.DataDir = dir, dir
+	assert.Equal(t, 7*24*time.Hour, cfg.Slack.EditRescanWindow)
+	for _, window := range []time.Duration{0, -time.Hour, 36 * time.Hour} {
+		cfg.Slack.EditRescanWindow = window
+		require.NoError(t, cfg.Save())
+		loaded, err := Load(cfg.ConfigFilePath(), "")
+		require.NoError(t, err)
+		if window <= 0 {
+			window = DefaultSlackEditRescanWindow
+		}
+		assert.Equal(t, window, loaded.Slack.EditRescanWindow)
+	}
+}
+
 func TestDiscordConfigTOMLRoundTrip(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
