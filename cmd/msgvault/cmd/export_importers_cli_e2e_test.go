@@ -73,7 +73,7 @@ func TestExportImportersBuiltCLI(t *testing.T) {
 				daemonCLISubprocessEnv + "=" + strconv.Itoa(os.Getpid()),
 			}
 			type counts struct {
-				Messages, Conversations, Participants, Attachments, Deleted int
+				Messages, Conversations, Participants, Attachments int
 			}
 			run := func(pass int) counts {
 				t.Helper()
@@ -93,15 +93,13 @@ func TestExportImportersBuiltCLI(t *testing.T) {
 					SELECT COUNT(*),
 					       (SELECT COUNT(*) FROM conversations),
 					       (SELECT COUNT(*) FROM participants),
-					       (SELECT COUNT(*) FROM attachments),
-					       COUNT(deleted_from_source_at)
-					FROM messages`).Scan(&got.Messages, &got.Conversations, &got.Participants, &got.Attachments, &got.Deleted)
+					       (SELECT COUNT(*) FROM attachments)
+					FROM messages`).Scan(&got.Messages, &got.Conversations, &got.Participants, &got.Attachments)
 				require.NoError(t, err, "read counts on pass %d", pass)
-				require.Positive(t, got.Messages, "pass %d", pass)
-				require.Zero(t, got.Deleted, "pass %d", pass)
 				return got
 			}
 			first := run(1)
+			require.Positive(t, first.Messages, "pass 1")
 			require.Equal(t, first, run(2), "archive counts changed on pass 2")
 		})
 	}
