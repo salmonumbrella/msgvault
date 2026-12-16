@@ -79,6 +79,9 @@ func Import(ctx context.Context, st *store.Store, opts ImportOptions) (summary *
 		if err != nil || ownerID <= 0 {
 			return summary, errors.New("telegram: --me must be a positive numeric Telegram user ID")
 		}
+		if exportOwner := reader.OwnerID(); exportOwner > 0 && ownerID != exportOwner {
+			return summary, fmt.Errorf("telegram: --me %d does not match the export owner %d", ownerID, exportOwner)
+		}
 	}
 	if ownerID <= 0 {
 		return summary, ErrNoOwner
