@@ -388,3 +388,175 @@ func TestSyncChannelEditErrors(t *testing.T) {
 		})
 	}
 }
+
+func assertSourceDeletion(t *testing.T, st *store.Store, sourceID int64, key string, want bool) {
+	t.Helper()
+	got, err := st.MessageDeletedFromSourceContext(t.Context(), sourceID, key)
+	require.NoError(t, err)
+	assert.Equal(t, want, got, key)
+}
+
+func TestSyncAccountDeletions(t *testing.T) {
+	ctx := t.Context()
+	st, sourceID := newSyncStore(t)
+	srv := &fakeHistoryServer{messages: makeFakeMessages(3, nil), topID: 3}
+	_, err := Sync(ctx, tg.NewClient(srv.invoker(t)), st, sourceID, SyncOptions{})
+	require.NoError(t, err)
+	// A basic group and a channel can both have message 5.
+	seed := func(peer, kind string) {
+		t.Helper()
+		conv, err := st.EnsureConversationWithTypeContext(ctx, sourceID, peer, kind, "")
+		require.NoError(t, err)
+		_, err = st.UpsertMessageContext(ctx, &store.Message{
+			SourceID: sourceID, ConversationID: conv, SourceMessageID: peer + ":5", MessageType: "telegram",
+		})
+		require.NoError(t, err)
+	}
+	seed("chat7", "group_chat")
+	seed("channel44", "group_chat")
+
+	// Cross a batch boundary while resolving dialogs no longer listed by Telegram.
+	numbers := make([]int, 0, 302)
+	for i := range 300 {
+		numbers = append(numbers, 1000+i)
+	}
+	numbers = append(numbers, 2, 999)
+
+	// Telegram no longer lists the deleted dialogs.
+	mock := tgmock.New(t)
+	mock.Expect().ThenResult(&tg.UserClassVector{Elems: []tg.UserClass{&tg.User{ID: 42, Self: true}}})
+	mock.Expect().ThenResult(&tg.MessagesDialogs{})
+	mock.Expect().ThenResult(&tg.UpdatesDifferenceSlice{
+		OtherUpdates: []tg.UpdateClass{
+			&tg.UpdateDeleteMessages{Messages: numbers},
+			&tg.UpdateDeleteMessages{Messages: []int{5}},
+		},
+		IntermediateState: tg.UpdatesState{Pts: 12, Date: 102},
+	})
+	mock.Expect().ThenResult(&tg.UpdatesDifference{State: tg.UpdatesState{Pts: 13, Date: 103}})
+	_, err = Sync(ctx, tg.NewClient(mock), st, sourceID, SyncOptions{})
+	require.NoError(t, err)
+	assertSourceDeletion(t, st, sourceID, "user11:2", true)
+	assertSourceDeletion(t, st, sourceID, "user11:1", false)
+	assertSourceDeletion(t, st, sourceID, "user11:3", false)
+	assertSourceDeletion(t, st, sourceID, "chat7:5", true)
+	assertSourceDeletion(t, st, sourceID, "channel44:5", false)
+	after, err := st.MessageExistsBatchContext(ctx, sourceID, []string{"user11:1", "user11:2", "user11:3", "user11:999"})
+	require.NoError(t, err)
+	assert.Len(t, after, 3)
+	assert.NotContains(t, after, "user11:999")
+}
+
+func TestSyncFiltersAccountDeletions(t *testing.T) {
+	ctx := t.Context()
+	st, sourceID := newSyncStore(t)
+	srv := &fakeHistoryServer{messages: makeFakeMessages(1, nil), topID: 1}
+	api := tg.NewClient(srv.invoker(t))
+	_, err := Sync(ctx, api, st, sourceID, SyncOptions{})
+	require.NoError(t, err)
+	srv.diff = func(req *tg.UpdatesGetDifferenceRequest) (bin.Encoder, error) {
+		return &tg.UpdatesDifference{
+			OtherUpdates: []tg.UpdateClass{&tg.UpdateDeleteMessages{Messages: []int{1}}},
+			State:        tg.UpdatesState{Pts: req.Pts + 1, Date: req.Date + 1},
+		}, nil
+	}
+	_, err = Sync(ctx, api, st, sourceID, SyncOptions{Chats: []string{"chat7"}})
+	require.NoError(t, err)
+	assertSourceDeletion(t, st, sourceID, "user11:1", false)
+}
+
+func TestSyncChannelDeletions(t *testing.T) {
+	ctx := t.Context()
+	st, sourceID := newSyncStore(t)
+	opts := SyncOptions{Channels: true, Limit: 1}
+	seedChannelEdits(t, st, sourceID, opts)
+	channel, err := st.EnsureConversationWithTypeContext(ctx, sourceID, "channel55", "group_chat", "")
+	require.NoError(t, err)
+	_, err = st.UpsertMessageContext(ctx, &store.Message{SourceID: sourceID, ConversationID: channel, SourceMessageID: "channel55:1", MessageType: "telegram"})
+	require.NoError(t, err)
+	conv, err := st.EnsureConversationWithTypeContext(ctx, sourceID, "user11", "direct_chat", "")
+	require.NoError(t, err)
+	_, err = st.UpsertMessageContext(ctx, &store.Message{SourceID: sourceID, ConversationID: conv, SourceMessageID: "user11:1", MessageType: "telegram"})
+	require.NoError(t, err)
+
+	mock := channelDialogs(t, 21)
+	other := &tg.UpdateDeleteChannelMessages{ChannelID: 55, Messages: []int{1}}
+	mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{Date: 101})
+	mock.Expect().ThenResult(&tg.UpdatesChannelDifference{
+		Final: true, Pts: 21, OtherUpdates: []tg.UpdateClass{
+			&tg.UpdateDeleteChannelMessages{ChannelID: 44, Messages: []int{1}},
+			&tg.UpdateDeleteMessages{Messages: []int{1}},
+			other,
+		},
+	})
+	_, err = Sync(ctx, tg.NewClient(mock), st, sourceID, SyncOptions{Chats: []string{"channel44"}})
+	require.NoError(t, err)
+	assertSourceDeletion(t, st, sourceID, "channel44:1", true)
+	assertSourceDeletion(t, st, sourceID, "channel55:1", false)
+	assertSourceDeletion(t, st, sourceID, "user11:1", false)
+}
+
+func TestSyncRetriesFailedDeletionAndPreservesMarkAfterEdit(t *testing.T) {
+	ctx := t.Context()
+	st, sourceID := newSyncStore(t)
+	srv := &fakeHistoryServer{messages: makeFakeMessages(1, nil), topID: 1}
+	api := tg.NewClient(srv.invoker(t))
+	_, err := Sync(ctx, api, st, sourceID, SyncOptions{})
+	require.NoError(t, err)
+	srv.diff = func(req *tg.UpdatesGetDifferenceRequest) (bin.Encoder, error) {
+		return &tg.UpdatesDifference{
+			OtherUpdates: []tg.UpdateClass{
+				userEdit(1, 101, "revised"),
+				&tg.UpdateDeleteMessages{Messages: []int{1}},
+			},
+			State: tg.UpdatesState{Pts: req.Pts + 2, Date: req.Date + 2},
+		}, nil
+	}
+
+	fail := `CREATE TRIGGER fail_mark BEFORE UPDATE OF deleted_from_source_at ON messages
+		BEGIN SELECT RAISE(ABORT, 'forced mark failure'); END`
+	drop := "DROP TRIGGER fail_mark"
+	if st.IsPostgreSQL() {
+		_, err = st.DB().ExecContext(ctx, `CREATE FUNCTION fail_mark() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'forced mark failure'; END $$`)
+		require.NoError(t, err)
+		fail = `CREATE TRIGGER fail_mark BEFORE UPDATE OF deleted_from_source_at ON messages
+			FOR EACH ROW EXECUTE FUNCTION fail_mark()`
+		drop += " ON messages"
+	}
+	_, err = st.DB().ExecContext(ctx, fail)
+	require.NoError(t, err)
+	_, err = Sync(ctx, api, st, sourceID, SyncOptions{})
+	require.ErrorContains(t, err, "forced mark failure")
+	state, err := previousState(ctx, st, sourceID)
+	require.NoError(t, err)
+	assert.Equal(t, 10, state.Pts)
+	assertSourceDeletion(t, st, sourceID, "user11:1", false)
+	ids, err := st.MessageExistsBatchContext(ctx, sourceID, []string{"user11:1"})
+	require.NoError(t, err)
+	body, err := st.GetMessageBodyText(ctx, ids["user11:1"])
+	require.NoError(t, err)
+	assert.Equal(t, "revised", body)
+
+	_, err = st.DB().ExecContext(ctx, drop)
+	require.NoError(t, err)
+	_, err = Sync(ctx, api, st, sourceID, SyncOptions{})
+	require.NoError(t, err)
+	state, err = previousState(ctx, st, sourceID)
+	require.NoError(t, err)
+	assert.Equal(t, 12, state.Pts)
+	assertSourceDeletion(t, st, sourceID, "user11:1", true)
+	body, err = st.GetMessageBodyText(ctx, ids["user11:1"])
+	require.NoError(t, err)
+	assert.Equal(t, "revised", body)
+
+	srv.diff = func(req *tg.UpdatesGetDifferenceRequest) (bin.Encoder, error) {
+		return &tg.UpdatesDifference{OtherUpdates: []tg.UpdateClass{userEdit(1, 110, "edited after deletion")}, State: tg.UpdatesState{Pts: req.Pts + 1, Date: req.Date + 1}}, nil
+	}
+	_, err = Sync(ctx, api, st, sourceID, SyncOptions{})
+	require.NoError(t, err)
+	assertSourceDeletion(t, st, sourceID, "user11:1", true)
+	body, err = st.GetMessageBodyText(ctx, ids["user11:1"])
+	require.NoError(t, err)
+	assert.Equal(t, "edited after deletion", body)
+}

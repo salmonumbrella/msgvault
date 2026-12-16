@@ -67,8 +67,8 @@ func TestSyncTelegramReportsEditGapsOnFailure(t *testing.T) {
 	var out bytes.Buffer
 	_, err = runTelegramSync(t.Context(), st, cfg, "", time.Time{}, 0, &out, syncer)
 	require.ErrorContains(t, err, "history unavailable")
-	assert.Contains(t, out.String(), "Edits in private chats and groups may be missing: Telegram no longer keeps them.\n")
-	assert.Contains(t, out.String(), "Edits in channel44 may be missing: Telegram no longer keeps them.\n")
+	assert.Contains(t, out.String(), "Edits and deletions in private chats and groups may be missing: Telegram no longer keeps them.\n")
+	assert.Contains(t, out.String(), "Edits and deletions in channel44 may be missing: Telegram no longer keeps them.\n")
 }
 
 func TestSyncTelegramPauseRepeatsFlagsAndSignalsDaemonPaused(t *testing.T) {

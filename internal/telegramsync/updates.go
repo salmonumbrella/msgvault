@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -13,9 +14,9 @@ import (
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
-// Read edits before history. An absent message will arrive with its current
+// Read updates before history. An absent message will arrive with its current
 // text through history, independently of how far this run gets before pausing.
-func (s *syncState) syncEdits(ctx context.Context, api *tg.Client, st *store.Store, sourceID int64, dialogs []Dialog, summary *SyncSummary, save func() error) error {
+func (s *syncState) syncEdits(ctx context.Context, api *tg.Client, st *store.Store, sourceID int64, dialogs []Dialog, allowAccountPeer func(string) bool, summary *SyncSummary, save func() error) error {
 	selected := make(map[string]bool, len(dialogs))
 	for _, d := range dialogs {
 		selected[d.Key] = true
@@ -54,7 +55,7 @@ func (s *syncState) syncEdits(ctx context.Context, api *tg.Client, st *store.Sto
 		if !final && next.Pts == s.Pts && next.Qts == s.Qts && next.Date == s.Date {
 			return errors.New("telegram updates did not advance")
 		}
-		if err := applyEdits(ctx, st, sourceID, selected, updates); err != nil {
+		if err := applyUpdates(ctx, st, sourceID, selected, allowAccountPeer, true, updates); err != nil {
 			return err
 		}
 		s.Pts, s.Qts, s.Date = next.Pts, next.Qts, next.Date
@@ -94,7 +95,7 @@ func (s *syncState) syncChannelEdits(ctx context.Context, api *tg.Client, st *st
 		if next == 0 || (!page.GetFinal() && next == req.Pts) {
 			return errors.New("telegram channel updates did not advance")
 		}
-		if err := applyEdits(ctx, st, sourceID, map[string]bool{d.Key: true}, updates); err != nil {
+		if err := applyUpdates(ctx, st, sourceID, map[string]bool{d.Key: true}, nil, false, updates); err != nil {
 			return err
 		}
 		s.Channels[d.Key], req.Pts = next, next
@@ -102,6 +103,70 @@ func (s *syncState) syncChannelEdits(ctx context.Context, api *tg.Client, st *st
 			return err
 		}
 	}
+}
+
+func applyUpdates(ctx context.Context, st *store.Store, sourceID int64, selected map[string]bool, allowAccountPeer func(string) bool, accountPage bool, updates []tg.UpdateClass) error {
+	if err := applyEdits(ctx, st, sourceID, selected, updates); err != nil {
+		return err
+	}
+	return applyDeletions(ctx, st, sourceID, selected, allowAccountPeer, accountPage, updates)
+}
+
+var accountPeerKey = regexp.MustCompile(`^(user|chat)[1-9][0-9]*$`)
+
+func applyDeletions(ctx context.Context, st *store.Store, sourceID int64, selected map[string]bool, allowAccountPeer func(string) bool, accountPage bool, updates []tg.UpdateClass) error {
+	const batchSize = 256
+	keys := make([]string, 0, batchSize)
+	flush := func() error {
+		if err := st.MarkMessagesDeletedBatch(ctx, sourceID, keys); err != nil {
+			return err
+		}
+		keys = keys[:0]
+		return nil
+	}
+	add := func(peer string, id int) error {
+		keys = append(keys, peer+":"+strconv.Itoa(id))
+		if len(keys) == batchSize {
+			return flush()
+		}
+		return nil
+	}
+	var numbers []int
+	for _, update := range updates {
+		switch u := update.(type) {
+		case *tg.UpdateDeleteMessages:
+			if accountPage {
+				numbers = append(numbers, u.Messages...)
+			}
+		case *tg.UpdateDeleteChannelMessages:
+			peer := peerKey(&tg.PeerChannel{ChannelID: u.ChannelID})
+			if selected[peer] {
+				for _, id := range u.Messages {
+					if err := add(peer, id); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	if len(numbers) > 0 {
+		// Archived conversations include dialogs Telegram no longer lists.
+		peers, err := st.ListSourceConversationIDsContext(ctx, sourceID)
+		if err != nil {
+			return err
+		}
+		for _, peer := range peers {
+			if !accountPeerKey.MatchString(peer) || !allowAccountPeer(peer) {
+				continue
+			}
+			for _, id := range numbers {
+				if err := add(peer, id); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return flush()
 }
 
 func applyEdits(ctx context.Context, st *store.Store, sourceID int64, selected map[string]bool, updates []tg.UpdateClass) error {

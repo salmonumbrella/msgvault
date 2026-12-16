@@ -90,25 +90,31 @@ syncs like other groups. See
 # First sync: only messages after a date.
 msgvault sync-telegram --after 2026-11-01
 
-# Later syncs fetch new messages and edits.
+# Later syncs fetch new messages, edits, and deletion reports.
 msgvault sync-telegram
 ```
 
 The first sync of a chat reads its whole history, or only the messages after
 `--after`. A long history can take a long time, so start with `--after`.
 Later syncs continue from the last stored message of each chat and update
-the text of archived messages when Telegram reports an edit.
+archived text when Telegram reports an edit. When Telegram reports a
+deletion, msgvault marks the message as deleted from Telegram and keeps
+the archived copy.
 
-- **First sync with edit support.** msgvault starts tracking edits partway
-  through the run. It cannot recover earlier edits to archived messages. If
-  setup fails, tracking starts on the next successful attempt.
+- **When tracking starts.** The first sync saves a position in Telegram's
+  update history partway through the run. If setup fails, tracking starts on
+  the next successful attempt. Sync cannot recover edits or deletions before
+  the saved position, including deletions that earlier versions skipped.
 - **Unselected chats.** Private chats and basic groups share one update history.
   The `chats` allowlist, `exclude_chats`, and Web UI settings select which chats
-  sync. Edits made while a chat is unselected are not recovered when it is
-  selected again. Channels and supergroups have separate histories. When you
-  select one again, msgvault can catch up on edits that Telegram still keeps.
-- **Missing edits.** If Telegram no longer keeps some updates, the command
-  warns you and continues syncing.
+  sync. Sync skips edits and deletions for unselected chats and cannot recover
+  them when you select those chats again. A deletion can still be marked if a
+  private chat or basic group disappears from your chat list.
+- **Channels and supergroups.** Each has its own update history. When you
+  select one again, msgvault can catch up on edits and deletions that Telegram
+  still keeps. Sync cannot check one that Telegram no longer lists.
+- **Missing edits and deletions.** If Telegram no longer keeps some updates,
+  the command warns you and continues syncing.
 - **Interrupted runs.** The next run continues without duplicates.
 - **`--limit N`.** The sync stops after N new messages per account.
 - **Long waits.** If Telegram asks to wait more than five minutes, the sync
@@ -158,8 +164,8 @@ downloaded yet, but sync records each message's raw Telegram payload and a
 pending attachment slot for photos, documents, stickers, voice/video notes, and
 contacts so a later media sync can fetch their files by ID without re-reading
 every chat. Captions are stored as text; media messages without a caption
-appear with empty text and count toward `--limit`. Reactions and deletions
-are not synced. Forum topics are stored as one conversation, as in exports.
+appear with empty text and count toward `--limit`. Reactions are not synced.
+Forum topics are stored as one conversation, as in exports.
 Secret chats are not available to any API client.
 
 ## Telegram exports and sync

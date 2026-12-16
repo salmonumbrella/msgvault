@@ -45,9 +45,6 @@ User documentation: [Telegram](../usage/telegram.md), the
 ## Non-goals
 
 - Reactions. `import-telegram` does not store them either.
-- Edits and deletions after a message is archived. The archive keeps each
-  message as it was downloaded, as `import-telegram` does. Re-reading history
-  costs requests and FLOOD_WAIT.
 - Forum topics as separate conversations. A forum stays one conversation, as
   in the export.
 - Secret chats. The API does not return them.

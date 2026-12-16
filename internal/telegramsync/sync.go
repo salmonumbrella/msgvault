@@ -132,7 +132,8 @@ func Sync(ctx context.Context, api *tg.Client, st *store.Store, sourceID int64, 
 	if err != nil {
 		return summary, err
 	}
-	selected := selectDialogs(all, opts.Chats, opts.ExcludeChats, opts.Channels)
+	filter := newChatFilter(opts.Chats, opts.ExcludeChats)
+	selected := filter.selectDialogs(all, opts.Channels)
 	writer, err := telegram.NewWriter(ctx, scoped, sourceID, ownerKey, personName(self))
 	if err != nil {
 		return summary, err
@@ -151,7 +152,7 @@ func Sync(ctx context.Context, api *tg.Client, st *store.Store, sourceID int64, 
 		// A stored page must keep its cursor even if the run stops now.
 		return scoped.UpdateSyncCheckpointContext(context.WithoutCancel(ctx), syncID, cp)
 	}
-	if err := state.syncEdits(ctx, api, scoped, sourceID, selected, summary, saveCursor); err != nil {
+	if err := state.syncEdits(ctx, api, scoped, sourceID, selected, filter.allows, summary, saveCursor); err != nil {
 		if paused(summary, err) {
 			return summary, nil
 		}
