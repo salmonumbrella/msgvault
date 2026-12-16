@@ -1206,8 +1206,8 @@ sender through their linked identities.
 The default wait is 30 seconds. Choose 1–60 seconds. The result includes
 a `cursor`, `not_live_source_ids` and one of these `status` values.
 
-- `message` includes the usual message detail. Verification content stays
-  masked without `verification.read`.
+- `message` includes the masked `list_changes` row. Use `get_message` for
+  details. Verification content stays masked without `verification.read`.
 - `timeout` means no matching message arrived during the wait.
 - `not_live` returns immediately when no relevant source is scheduled or
   syncing and no matching message is available.
@@ -1221,7 +1221,7 @@ edits and messages deleted before the scan do not.
 
 | Tool | Use | Parameters |
 |---|---|---|
-| `await_message` | Wait for one matching arrival. | Optional `cursor`, `timeout_seconds`, `person_id`, `source_ids`, `conversation_ids`, `reply_to_message_id` |
+| `await_message` | Wait for one matching arrival. | Optional `cursor`, `timeout_seconds`, `person_id`, `source_ids`, `conversation_ids`, `reply_to_message_id`, `incoming_only` |
 | `list_changes` | Follow arrivals and in-scope edits with a cursor. | Optional `start`, `cursor`, `limit`, `person_id`, `source_ids`, `conversation_ids`, `incoming_only` |
 | `get_operation_status` | Read operation lane readiness and latest runs. | — |
 | `list_operation_runs` | List durable operation history. Repeat filters when using a cursor. | Optional `kind`, `lane`, `state`, `started_from`, `started_before`, `limit`, `cursor` |

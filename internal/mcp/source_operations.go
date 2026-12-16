@@ -28,30 +28,30 @@ func slackPolicyOutputSchema() *jsonschema.Schema {
 }
 
 type AwaitMessageResult struct {
-	Status           string                   `json:"status"`
-	Cursor           string                   `json:"cursor"`
-	Message          *generated.MessageDetail `json:"message,omitempty"`
-	NotLiveSourceIDs []int64                  `json:"not_live_source_ids"`
+	Status           string                        `json:"status"`
+	Cursor           string                        `json:"cursor"`
+	Message          *generated.ChangedMessageJSON `json:"message,omitempty"`
+	NotLiveSourceIDs []int64                       `json:"not_live_source_ids"`
 }
 
-// The payload uses the typed getMessage response. Keep tools/list small
-// by describing that detail once instead of inlining its entire schema again.
+// Keep tools/list small while returning the same masked row as list_changes.
 func awaitMessageOutputSchema() *jsonschema.Schema {
 	return closedObject(map[string]*jsonschema.Schema{
 		"status":              stringSchema("", "message", "timeout", "not_live"),
 		"cursor":              {Type: "string"},
-		"message":             {Type: "object", Description: "getMessage detail with normal masking"},
+		"message":             {Type: "object", Description: "list_changes row with normal masking"},
 		"not_live_source_ids": {Type: schemaTypeArray, Items: &jsonschema.Schema{Type: "integer"}},
 	}, "status", "cursor", "not_live_source_ids")
 }
 
 func sourceOperationalDefinitions() []operationalDefinition {
 	return []operationalDefinition{
-		newOperationalDefinition(ToolAwaitMessage, "Wait for the first matching arrival. Resume with the returned cursor and unchanged filters.", OperationFamilySources, closedObject(map[string]*jsonschema.Schema{
+		newOperationalDefinition(ToolAwaitMessage, "Wait for the first matching arrival. Resume with the returned cursor and unchanged filters. Imports and backfills count as arrivals.", OperationFamilySources, closedObject(map[string]*jsonschema.Schema{
 			"conversation_ids":    {Type: schemaTypeArray, Items: safeIDSchema("Conversation ID")},
 			"source_ids":          {Type: schemaTypeArray, Items: safeIDSchema("Source ID")},
 			"person_id":           safeIDSchema("Durable person ID of the sender"),
 			"reply_to_message_id": safeIDSchema("Explicit reply to this archived message"),
+			"incoming_only":       booleanSchema("Only messages received from others"),
 			"cursor":              stringSchema("Cursor from await_message. Omit to start now"),
 			"timeout_seconds":     boundedIntegerSchema("Maximum wait in seconds (default 30)", 1, 60),
 		}), awaitMessageOutputSchema(), false),

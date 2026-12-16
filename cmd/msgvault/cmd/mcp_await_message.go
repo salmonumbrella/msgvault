@@ -23,6 +23,7 @@ type awaitMessageArguments struct {
 	SourceIDs        []int64 `json:"source_ids"`
 	ConversationIDs  []int64 `json:"conversation_ids"`
 	TimeoutSeconds   *int64  `json:"timeout_seconds"`
+	IncomingOnly     *bool   `json:"incoming_only"`
 }
 
 func (b *daemonMCPOperations) awaitMessage(ctx context.Context, args map[string]any) (*mcpserver.OperationResult, error) {
@@ -45,20 +46,12 @@ func (b *daemonMCPOperations) awaitMessage(ctx context.Context, args map[string]
 		return operationFailure("operation_not_supported", false), nil
 	}
 
-	detail := func(id int64) (*mcpserver.OperationResult, error) {
-		return readMCPArchivePageJSON[generated.MessageDetail](ctx, b.client, "/api/v1/messages/{id}", &generated.GetMessageRequestOptions{PathParams: &generated.GetMessagePath{ID: id}}, b.changesRefusal)
-	}
-	if input.ReplyToMessageID != nil {
-		if *input.ReplyToMessageID <= 0 {
-			return operationFailure(invalidArguments, false), nil
-		}
-		if parent, err := detail(*input.ReplyToMessageID); err != nil || parent.IsError {
-			return parent, err
-		}
+	if input.ReplyToMessageID != nil && *input.ReplyToMessageID <= 0 {
+		return operationFailure(invalidArguments, false), nil
 	}
 	query := &generated.ListChangedMessagesQuery{
 		Arrivals: new(true), Limit: new(int64(1)), SourceID: input.SourceIDs, ConversationID: input.ConversationIDs,
-		PersonID: input.PersonID, ReplyToMessageID: input.ReplyToMessageID,
+		PersonID: input.PersonID, ReplyToMessageID: input.ReplyToMessageID, IncomingOnly: input.IncomingOnly,
 	}
 	if input.Cursor == "" {
 		query.Start = new(generated.Now)
@@ -84,20 +77,8 @@ func (b *daemonMCPOperations) awaitMessage(ctx context.Context, args map[string]
 		output.NotLiveSourceIDs = append([]int64{}, page.NotLiveSourceIds...)
 		query.Start, query.Cursor = nil, &output.Cursor
 		if len(page.Messages) > 0 {
-			message, err := detail(page.Messages[0].ID)
-			if err != nil {
-				return message, err
-			}
-			if message.IsError {
-				if failure, ok := message.Output.(operationFailureOutput); !ok || failure.Error != "not_found" {
-					return message, nil
-				}
-			} else if m := message.Output.(generated.MessageDetail); m.DeletedAt == nil {
-				output.Status, output.Message = "message", &m
-				break
-			}
-			// A deletion between the feed and detail reads consumed this row.
-			// Continue at its cursor without dropping any later match.
+			output.Status, output.Message = "message", &page.Messages[0]
+			break
 		} else if page.NotLive != nil && *page.NotLive {
 			output.Status = "not_live"
 			break

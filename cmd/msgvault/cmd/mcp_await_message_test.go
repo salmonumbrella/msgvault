@@ -26,7 +26,7 @@ func TestAwaitMessageDelegated(t *testing.T) {
 	}{
 		{"masked", []string{"search.read", "message.read"}, "[verification content masked]"},
 		{"authorized", []string{"search.read", "message.read", "verification.read"}, "Your verification code is 482913"},
-		{"no detail", []string{"search.read"}, "permission_denied"},
+		{"search only", []string{"search.read"}, "[verification content masked]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := testutil.NewTestStore(t)
@@ -58,17 +58,11 @@ func TestAwaitMessageDelegated(t *testing.T) {
 			require.NoError(t, err)
 			resumed := call(map[string]any{"cursor": page["cursor"]})
 			out := resumed.StructuredContent.(map[string]any)
-			if tc.name == "no detail" {
-				require.True(t, resumed.IsError)
-				assert.Equal(t, tc.want, out["error"])
-				return
-			}
 			require.False(t, resumed.IsError)
 			require.Equal(t, "message", out["status"])
 			assert.NotEqual(t, page["cursor"], out["cursor"])
 			msg := out["message"].(map[string]any)
 			assert.Equal(t, tc.want, msg["subject"])
-			assert.Equal(t, tc.want, msg["body"])
 			if tc.name == "masked" {
 				assert.NotContains(t, fmt.Sprint(out), "482913")
 			}
@@ -110,41 +104,27 @@ func TestAwaitMessageChunks(t *testing.T) {
 	assert.Equal(t, mcpserver.AwaitMessageResult{Status: "timeout", Cursor: "3", NotLiveSourceIDs: []int64{2}}, operationOutput[mcpserver.AwaitMessageResult](t, result))
 }
 
-func TestAwaitMessageDeletedReply(t *testing.T) {
-	var paths []string
+func TestAwaitMessageReplyFilters(t *testing.T) {
 	client := newMCPDaemonClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		paths = append(paths, r.URL.Path)
 		switch r.URL.Path {
 		case "/api/v1/health":
 			_, _ = fmt.Fprint(w, `{"status":"ok","api_schema_version":"5.135.0"}`)
-		case "/api/v1/messages/1", "/api/v1/messages/3":
-			_, _ = fmt.Fprint(w, `{"body":"reply","attachments":[]}`)
-		case "/api/v1/messages/2":
-			w.WriteHeader(404)
-			_, _ = fmt.Fprint(w, `{"error":"not_found"}`)
 		case "/api/v1/messages/changes":
 			assert.Equal(t, "1", r.URL.Query().Get("reply_to_message_id"))
-			assert.Equal(t, "7", r.URL.Query().Get("person_id"))
-			if r.URL.Query().Get("cursor") == "second" {
-				_, _ = fmt.Fprint(w, `{"messages":[{"id":3}],"next_cursor":"third"}`)
-			} else {
-				assert.Equal(t, "previous", r.URL.Query().Get("cursor"))
-				_, _ = fmt.Fprint(w, `{"messages":[{"id":2}],"next_cursor":"second"}`)
-			}
+			assert.Equal(t, "true", r.URL.Query().Get("incoming_only"))
+			_, _ = fmt.Fprint(w, `{"messages":[{"id":2}],"next_cursor":"second"}`)
 		default:
 			assert.Fail(t, "unexpected request", r.URL.Path)
 		}
 	})
 	backend := &daemonMCPOperations{client: client, supported: []string{mcpserver.ToolAwaitMessage}}
-	result, err := backend.ExecuteOperation(t.Context(), mcpserver.ToolAwaitMessage, map[string]any{"cursor": "previous", "reply_to_message_id": 1, "person_id": 7})
+	result, err := backend.ExecuteOperation(t.Context(), mcpserver.ToolAwaitMessage, map[string]any{"cursor": "previous", "reply_to_message_id": 1, "incoming_only": true})
 	require.NoError(t, err)
 	out := operationOutput[mcpserver.AwaitMessageResult](t, result)
 	require.NotNil(t, out.Message)
-	assert.Equal(t, "reply", out.Message.Body)
-	assert.Equal(t, "third", out.Cursor)
-	require.Len(t, paths, 6)
-	assert.Equal(t, "/api/v1/messages/1", paths[1])
+	assert.EqualValues(t, 2, out.Message.ID)
+	assert.Equal(t, "second", out.Cursor)
 }
 
 func TestAwaitMessageOldDaemon(t *testing.T) {
