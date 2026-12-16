@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-14"
+last_edited: "2026-12-16"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -3498,7 +3498,7 @@ msgvault import-telegram <export-dir>
 
 | Flag | Default | Description |
 |---|---|---|
-| `--me` | Export owner | Numeric Telegram user ID; required for single-chat exports |
+| `--me` | Export owner | Your numeric Telegram user ID. Required for single-chat exports. For a full export, it must match the owner's ID. |
 | `--limit` | `0` | Maximum messages added; `0` imports all messages |
 | `--no-resume` | `false` | Scan every chat, ignoring the resume checkpoint |
 | `--no-default-identity` | `false` | Skip automatic account identity creation |

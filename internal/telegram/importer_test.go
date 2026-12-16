@@ -105,6 +105,34 @@ func TestImportCrossPeerAndLaterReplies(t *testing.T) {
 	assert.Equal("channel7:4", parent)
 }
 
+func TestImportExportOwner(t *testing.T) {
+	root := t.TempDir()
+	testutil.WriteFile(t, root, "result.json", []byte(`{
+		"personal_information": {"user_id": 1},
+		"chats": {"list": [{"id": 3, "type": "personal_chat", "messages": [
+			{"id": 7, "type": "message", "from_id": "user1", "date_unixtime": "1", "text": "hello"}
+		]}]}
+	}`))
+
+	t.Run("mismatch", func(t *testing.T) {
+		st := testutil.NewTestStore(t)
+		summary, err := Import(t.Context(), st, ImportOptions{RootDir: root, Me: "2"})
+		assert.Zero(t, summary.SourceID)
+		var sources int
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT count(*) FROM sources").Scan(&sources))
+		assert.Zero(t, sources)
+		require.ErrorContains(t, err, "--me 2")
+		require.ErrorContains(t, err, "export owner 1")
+	})
+
+	t.Run("match", func(t *testing.T) {
+		st := testutil.NewTestStore(t)
+		summary, err := Import(t.Context(), st, ImportOptions{RootDir: root, Me: "1"})
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, summary.MessagesAdded)
+	})
+}
+
 func TestImportSingleOwnerAndUnknownType(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
