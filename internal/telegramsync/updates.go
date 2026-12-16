@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -110,10 +109,7 @@ func applyUpdates(ctx context.Context, st *store.Store, sourceID int64, selected
 	if err := applyEdits(ctx, st, sourceID, selected, updates); err != nil {
 		return err
 	}
-	if err := applyDeletions(ctx, st, sourceID, selected, allowAccountPeer, accountPage, updates); err != nil {
-		return fmt.Errorf("mark Telegram deletions: %w", err)
-	}
-	return nil
+	return applyDeletions(ctx, st, sourceID, selected, allowAccountPeer, accountPage, updates)
 }
 
 var accountPeerKey = regexp.MustCompile(`^(user|chat)[1-9][0-9]*$`)
@@ -129,9 +125,6 @@ func applyDeletions(ctx context.Context, st *store.Store, sourceID int64, select
 		return nil
 	}
 	add := func(peer string, id int) error {
-		if id <= 0 {
-			return nil
-		}
 		keys = append(keys, peer+":"+strconv.Itoa(id))
 		if len(keys) == batchSize {
 			return flush()

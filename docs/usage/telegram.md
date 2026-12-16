@@ -99,8 +99,7 @@ The first sync of a chat reads its whole history, or only the messages after
 Later syncs continue from the last stored message of each chat and update
 archived text when Telegram reports an edit. When Telegram reports a
 deletion, msgvault marks the message as deleted from Telegram and keeps
-the archived copy. A message missing from chat history alone gets no mark.
-Use `msgvault search` with `--deletion-scope deleted` to find marked messages.
+the archived copy.
 
 - **When tracking starts.** The first sync saves a position in Telegram's
   update history partway through the run. If setup fails, tracking starts on

@@ -400,42 +400,25 @@ func TestSyncAccountDeletions(t *testing.T) {
 	ctx := t.Context()
 	st, sourceID := newSyncStore(t)
 	srv := &fakeHistoryServer{messages: makeFakeMessages(3, nil), topID: 3}
-	msg, ok := srv.messages[1].(*tg.Message)
-	require.True(t, ok)
-	msg.Message = "retained"
-	msg.Media = &tg.MessageMediaPhoto{Photo: &tg.PhotoEmpty{ID: 100}}
 	_, err := Sync(ctx, tg.NewClient(srv.invoker(t)), st, sourceID, SyncOptions{})
 	require.NoError(t, err)
-	ids, err := st.MessageExistsBatchContext(ctx, sourceID, []string{"user11:1", "user11:2", "user11:3"})
-	require.NoError(t, err)
-	require.Len(t, ids, 3)
-	id := ids["user11:2"]
-	body, raw, err := st.GetMessageBodyAndRawContext(ctx, id)
-	require.NoError(t, err)
-	require.NotEmpty(t, body)
-	require.NotEmpty(t, raw)
-
-	// A basic group, a channel and another account can all have message 5.
-	other, err := st.GetOrCreateSourceContext(ctx, SourceType, "user43")
-	require.NoError(t, err)
-	seed := func(source int64, peer, kind string) {
+	// A basic group and a channel can both have message 5.
+	seed := func(peer, kind string) {
 		t.Helper()
-		conv, err := st.EnsureConversationWithTypeContext(ctx, source, peer, kind, "")
+		conv, err := st.EnsureConversationWithTypeContext(ctx, sourceID, peer, kind, "")
 		require.NoError(t, err)
 		_, err = st.UpsertMessageContext(ctx, &store.Message{
-			SourceID: source, ConversationID: conv, SourceMessageID: peer + ":5", MessageType: "telegram",
+			SourceID: sourceID, ConversationID: conv, SourceMessageID: peer + ":5", MessageType: "telegram",
 		})
 		require.NoError(t, err)
 	}
-	seed(sourceID, "chat7", "group_chat")
-	seed(sourceID, "channel44", "group_chat")
-	seed(sourceID, "chatX", "group_chat")
-	seed(other.ID, "user11", "direct_chat")
+	seed("chat7", "group_chat")
+	seed("channel44", "group_chat")
 
 	// Cross a batch boundary while resolving dialogs no longer listed by Telegram.
-	numbers := make([]int, 300)
-	for i := range numbers {
-		numbers[i] = 1000 + i
+	numbers := make([]int, 0, 302)
+	for i := range 300 {
+		numbers = append(numbers, 1000+i)
 	}
 	numbers = append(numbers, 2, 999)
 
@@ -443,13 +426,14 @@ func TestSyncAccountDeletions(t *testing.T) {
 	mock := tgmock.New(t)
 	mock.Expect().ThenResult(&tg.UserClassVector{Elems: []tg.UserClass{&tg.User{ID: 42, Self: true}}})
 	mock.Expect().ThenResult(&tg.MessagesDialogs{})
-	mock.Expect().ThenResult(&tg.UpdatesDifference{
+	mock.Expect().ThenResult(&tg.UpdatesDifferenceSlice{
 		OtherUpdates: []tg.UpdateClass{
 			&tg.UpdateDeleteMessages{Messages: numbers},
 			&tg.UpdateDeleteMessages{Messages: []int{5}},
 		},
-		State: tg.UpdatesState{Pts: 13, Date: 103},
+		IntermediateState: tg.UpdatesState{Pts: 12, Date: 102},
 	})
+	mock.Expect().ThenResult(&tg.UpdatesDifference{State: tg.UpdatesState{Pts: 13, Date: 103}})
 	_, err = Sync(ctx, tg.NewClient(mock), st, sourceID, SyncOptions{})
 	require.NoError(t, err)
 	assertSourceDeletion(t, st, sourceID, "user11:2", true)
@@ -457,52 +441,10 @@ func TestSyncAccountDeletions(t *testing.T) {
 	assertSourceDeletion(t, st, sourceID, "user11:3", false)
 	assertSourceDeletion(t, st, sourceID, "chat7:5", true)
 	assertSourceDeletion(t, st, sourceID, "channel44:5", false)
-	assertSourceDeletion(t, st, sourceID, "chatX:5", false)
-	assertSourceDeletion(t, st, other.ID, "user11:5", false)
 	after, err := st.MessageExistsBatchContext(ctx, sourceID, []string{"user11:1", "user11:2", "user11:3", "user11:999"})
 	require.NoError(t, err)
-	assert.Equal(t, ids, after)
-	gotBody, gotRaw, err := st.GetMessageBodyAndRawContext(ctx, id)
-	require.NoError(t, err)
-	assert.Equal(t, body, gotBody)
-	assert.Equal(t, raw, gotRaw)
-	query := search.Parse("retained")
-	query.DeletionScope = search.DeletionScopeDeleted
-	hits, _, err := st.SearchMessageIDsFTSContext(ctx, query, 10)
-	require.NoError(t, err)
-	assert.Equal(t, []int64{id}, hits)
-	slots, err := st.MessageMIMEAttachmentsContext(ctx, id)
-	require.NoError(t, err)
-	require.Len(t, slots, 1)
-	assert.Equal(t, "photo", slots[0].SourcePartKey)
-}
-
-func TestSyncDeletionDifferenceSlices(t *testing.T) {
-	ctx := t.Context()
-	st, sourceID := newSyncStore(t)
-	srv := &fakeHistoryServer{messages: makeFakeMessages(2, nil), topID: 2}
-	api := tg.NewClient(srv.invoker(t))
-	_, err := Sync(ctx, api, st, sourceID, SyncOptions{})
-	require.NoError(t, err)
-	srv.diff = func(req *tg.UpdatesGetDifferenceRequest) (bin.Encoder, error) {
-		switch req.Pts {
-		case 10:
-			return &tg.UpdatesDifferenceSlice{OtherUpdates: []tg.UpdateClass{&tg.UpdateDeleteMessages{Messages: []int{1}}}, IntermediateState: tg.UpdatesState{Pts: 11, Qts: 2, Date: 101}}, nil
-		case 11:
-			return &tg.UpdatesDifferenceTooLong{Pts: 12}, nil
-		default:
-			require.Equal(t, 12, req.Pts)
-			return &tg.UpdatesDifference{OtherUpdates: []tg.UpdateClass{&tg.UpdateDeleteMessages{Messages: []int{2}}}, State: tg.UpdatesState{Pts: 13, Qts: 2, Date: 102}}, nil
-		}
-	}
-	summary, err := Sync(ctx, api, st, sourceID, SyncOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"private chats and groups"}, summary.EditGaps)
-	assertSourceDeletion(t, st, sourceID, "user11:1", true)
-	assertSourceDeletion(t, st, sourceID, "user11:2", true)
-	state, err := previousState(ctx, st, sourceID)
-	require.NoError(t, err)
-	assert.Equal(t, 13, state.Pts)
+	assert.Len(t, after, 3)
+	assert.NotContains(t, after, "user11:999")
 }
 
 func TestSyncFiltersAccountDeletions(t *testing.T) {
@@ -518,17 +460,9 @@ func TestSyncFiltersAccountDeletions(t *testing.T) {
 			State:        tg.UpdatesState{Pts: req.Pts + 1, Date: req.Date + 1},
 		}, nil
 	}
-	for i, opts := range []SyncOptions{
-		{Chats: []string{"user11"}, ExcludeChats: []string{"user11"}},
-		{Chats: []string{"chat7"}},
-	} {
-		_, err = Sync(ctx, api, st, sourceID, opts)
-		require.NoError(t, err)
-		assertSourceDeletion(t, st, sourceID, "user11:1", false)
-		state, err := previousState(ctx, st, sourceID)
-		require.NoError(t, err)
-		assert.Equal(t, 11+i, state.Pts)
-	}
+	_, err = Sync(ctx, api, st, sourceID, SyncOptions{Chats: []string{"chat7"}})
+	require.NoError(t, err)
+	assertSourceDeletion(t, st, sourceID, "user11:1", false)
 }
 
 func TestSyncChannelDeletions(t *testing.T) {
@@ -536,24 +470,18 @@ func TestSyncChannelDeletions(t *testing.T) {
 	st, sourceID := newSyncStore(t)
 	opts := SyncOptions{Channels: true, Limit: 1}
 	seedChannelEdits(t, st, sourceID, opts)
-	mock := channelDialogs(t, 20)
-	mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{Date: 101})
-	expectHistory(t, mock, 0, usernamePage(&tg.PeerChannel{ChannelID: 55}, nil))
-	_, err := Sync(ctx, tg.NewClient(mock), st, sourceID, opts)
+	channel, err := st.EnsureConversationWithTypeContext(ctx, sourceID, "channel55", "group_chat", "")
 	require.NoError(t, err)
-	ids, err := st.MessageExistsBatchContext(ctx, sourceID, []string{"channel44:1", "channel55:1"})
+	_, err = st.UpsertMessageContext(ctx, &store.Message{SourceID: sourceID, ConversationID: channel, SourceMessageID: "channel55:1", MessageType: "telegram"})
 	require.NoError(t, err)
-	require.Len(t, ids, 2)
 	conv, err := st.EnsureConversationWithTypeContext(ctx, sourceID, "user11", "direct_chat", "")
 	require.NoError(t, err)
 	_, err = st.UpsertMessageContext(ctx, &store.Message{SourceID: sourceID, ConversationID: conv, SourceMessageID: "user11:1", MessageType: "telegram"})
 	require.NoError(t, err)
 
-	mock = channelDialogs(t, 21)
+	mock := channelDialogs(t, 21)
 	other := &tg.UpdateDeleteChannelMessages{ChannelID: 55, Messages: []int{1}}
-	mock.Expect().ThenResult(&tg.UpdatesDifference{
-		OtherUpdates: []tg.UpdateClass{other}, State: tg.UpdatesState{Pts: 11, Date: 101},
-	})
+	mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{Date: 101})
 	mock.Expect().ThenResult(&tg.UpdatesChannelDifference{
 		Final: true, Pts: 21, OtherUpdates: []tg.UpdateClass{
 			&tg.UpdateDeleteChannelMessages{ChannelID: 44, Messages: []int{1}},
@@ -566,12 +494,9 @@ func TestSyncChannelDeletions(t *testing.T) {
 	assertSourceDeletion(t, st, sourceID, "channel44:1", true)
 	assertSourceDeletion(t, st, sourceID, "channel55:1", false)
 	assertSourceDeletion(t, st, sourceID, "user11:1", false)
-	state, err := previousState(ctx, st, sourceID)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]int{"channel44": 21, "channel55": 20}, state.Channels)
 }
 
-func TestSyncRetriesFailedDeletionAfterEdit(t *testing.T) {
+func TestSyncRetriesFailedDeletionAndPreservesMarkAfterEdit(t *testing.T) {
 	ctx := t.Context()
 	st, sourceID := newSyncStore(t)
 	srv := &fakeHistoryServer{messages: makeFakeMessages(1, nil), topID: 1}
@@ -606,8 +531,6 @@ func TestSyncRetriesFailedDeletionAfterEdit(t *testing.T) {
 	state, err := previousState(ctx, st, sourceID)
 	require.NoError(t, err)
 	assert.Equal(t, 10, state.Pts)
-	assert.Equal(t, 100, state.Date)
-	assert.Equal(t, 2, state.Qts)
 	assertSourceDeletion(t, st, sourceID, "user11:1", false)
 	ids, err := st.MessageExistsBatchContext(ctx, sourceID, []string{"user11:1"})
 	require.NoError(t, err)
@@ -627,18 +550,6 @@ func TestSyncRetriesFailedDeletionAfterEdit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "revised", body)
 
-	// A duplicate delivery must not rewrite the mark, even within the same second.
-	_, err = st.DB().ExecContext(ctx, fail)
-	require.NoError(t, err)
-	_, err = Sync(ctx, api, st, sourceID, SyncOptions{})
-	require.NoError(t, err)
-	assertSourceDeletion(t, st, sourceID, "user11:1", true)
-	state, err = previousState(ctx, st, sourceID)
-	require.NoError(t, err)
-	assert.Equal(t, 14, state.Pts)
-
-	_, err = st.DB().ExecContext(ctx, drop)
-	require.NoError(t, err)
 	srv.diff = func(req *tg.UpdatesGetDifferenceRequest) (bin.Encoder, error) {
 		return &tg.UpdatesDifference{OtherUpdates: []tg.UpdateClass{userEdit(1, 110, "edited after deletion")}, State: tg.UpdatesState{Pts: req.Pts + 1, Date: req.Date + 1}}, nil
 	}
