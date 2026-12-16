@@ -276,7 +276,9 @@ func TestPeopleBrowserPreservesFirstSeenWithoutDirectContact(t *testing.T) {
 		case "/api/v1/people/51":
 			writePeopleBrowserJSON(t, w, http.StatusOK, `{"id":51,"participant_ids":[],"vcard_uid":"person-51","revision":1,"created_at":"2026-08-20T12:30:00Z","updated_at":"2026-08-20T12:30:00Z"}`)
 		case "/api/v1/people/51/contact-state":
-			writePeopleBrowserJSON(t, w, http.StatusOK, `{"person_id":51,"interaction_count":0,"cadence_status":"unknown","stale":false,"computed_at":"0001-01-01T00:00:00Z","first_seen_at":"2026-08-01T12:00:00Z","first_seen_ref":"message:7","first_contact_kind":"email_intro","introducer":{"participant_id":8,"display_name":"Sender Example","person_id":9}}`)
+			writePeopleBrowserJSON(t, w, http.StatusOK, `{"person_id":51,"interaction_count":0,"cadence_status":"unknown","stale":false,"computed_at":"0001-01-01T00:00:00Z","first_seen_at":"2026-08-01T12:00:00Z","first_seen_ref":"message:7",
+				"first_seen_evidence":{"kind":"message","source_id":4,"source_type":"imap","direction":"inbound","role":"addressed","date_precision":"timestamp","date_origin":"sent_at","matched_participant_id":12,"matched_identifier_type":"email"},
+				"first_seen_coverage":{"complete":true,"gaps":[]},"first_contact_kind":"email_intro","introducer":{"participant_id":8,"display_name":"Sender Example","person_id":9}}`)
 		default:
 			writePeopleBrowserJSON(t, w, http.StatusNotFound, `{"error":"not_found","message":"resource not found"}`)
 		}
@@ -287,6 +289,11 @@ func TestPeopleBrowserPreservesFirstSeenWithoutDirectContact(t *testing.T) {
 	require.NotNil(profile.ContactState.FirstSeenAt)
 	assert.Equal(time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC), profile.ContactState.FirstSeenAt.UTC())
 	assert.Equal("message:7", profile.ContactState.FirstSeenRef)
+	assert.Equal(&store.FirstSeenEvidence{
+		Kind: "message", SourceID: 4, SourceType: "imap", Direction: store.DirectionInbound, Role: store.RoleAddressed,
+		DatePrecision: "timestamp", DateOrigin: "sent_at", MatchedParticipantID: 12, MatchedIdentifierType: "email",
+	}, profile.ContactState.FirstSeenEvidence)
+	assert.Equal(&store.FirstSeenCoverage{Complete: true, Gaps: []store.FirstSeenCoverageGap{}}, profile.ContactState.FirstSeenCoverage)
 	assert.Equal(store.FirstContactEmailIntro, profile.ContactState.FirstContactKind)
 	require.NotNil(profile.ContactState.Introducer)
 	assert.Equal(int64(8), profile.ContactState.Introducer.ParticipantID)
@@ -294,4 +301,25 @@ func TestPeopleBrowserPreservesFirstSeenWithoutDirectContact(t *testing.T) {
 	require.NotNil(profile.ContactState.Introducer.PersonID)
 	assert.Equal(int64(9), *profile.ContactState.Introducer.PersonID)
 	assert.Zero(profile.ContactState.ComputedAt)
+}
+
+func TestPeopleBrowserPreservesUndatedFirstSeenGap(t *testing.T) {
+	engine := newPeopleBrowserTestEngine(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/people/51":
+			writePeopleBrowserJSON(t, w, http.StatusOK, `{"id":51,"participant_ids":[],"vcard_uid":"person-51","revision":1,"created_at":"2026-08-20T12:30:00Z","updated_at":"2026-08-20T12:30:00Z"}`)
+		case "/api/v1/people/51/contact-state":
+			writePeopleBrowserJSON(t, w, http.StatusOK, `{"person_id":51,"interaction_count":0,"cadence_status":"unknown","stale":false,"computed_at":"0001-01-01T00:00:00Z",
+				"first_seen_coverage":{"complete":false,"gaps":[{"kind":"undated_events","source_type":"imap"}]}}`)
+		default:
+			writePeopleBrowserJSON(t, w, http.StatusNotFound, `{"error":"not_found","message":"resource not found"}`)
+		}
+	}))
+	profile, err := engine.GetPersonProfile(t.Context(), 51)
+	require.NoError(t, err)
+	require.NotNil(t, profile.ContactState)
+	assert.Nil(t, profile.ContactState.FirstSeenEvidence)
+	assert.Equal(t, &store.FirstSeenCoverage{Gaps: []store.FirstSeenCoverageGap{
+		{Kind: "undated_events", SourceType: "imap"},
+	}}, profile.ContactState.FirstSeenCoverage)
 }

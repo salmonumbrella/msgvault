@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"go.kenn.io/msgvault/internal/calevent"
 )
 
 const maxIntroCounterparts = 4
@@ -57,28 +59,90 @@ func ClassifyFirstContact(candidate ActivityCandidate, personID, envelopeSenderI
 	return FirstContactObserved, nil
 }
 
+// firstSeenVisibleSQL applies the current policy even before queued retractions
+// run. Meta also retains a hidden comment's payload after moderation.
+func (s *Store) firstSeenVisibleSQL() string {
+	metadata := "m.metadata"
+	if !s.IsPostgreSQL() {
+		metadata = "(CASE WHEN json_valid(m.metadata) THEN m.metadata END)"
+	}
+	return `(` + LiveMessagesWhere("m", true) + `) AND ` + FullMessageWhere("m") + `
+		AND (m.message_type NOT IN ('facebook_comments', 'instagram_comments')
+		     OR COALESCE(CAST(` + metadata + ` ->> 'hidden' AS TEXT), '') NOT IN ('true', '1'))
+		AND (m.message_type <> 'calendar_event'
+		     OR LOWER(TRIM(COALESCE(` + metadata + ` ->> 'status', ''))) <> 'cancelled')`
+}
+
 // earliestFirstContactTx reads the earliest linked event in the current snapshot.
-func earliestFirstContactTx(ctx context.Context, tx *loggedTx, personID int64) (ActivityEvent, string, error) {
-	const eligible = ` FROM activity_event_persons aep JOIN activity_events ae ON ae.message_id = aep.message_id
- WHERE aep.person_id = ? AND aep.role <> 'member'`
+func (s *Store) earliestFirstContactTx(ctx context.Context, tx *loggedTx, personID int64) (ActivityEvent, FirstSeenEvidence, error) {
+	eligible := ` FROM activity_event_persons aep
+		JOIN activity_events ae ON ae.message_id = aep.message_id
+		JOIN messages m ON m.id = aep.message_id
+		JOIN conversations c ON c.id = m.conversation_id
+		JOIN sources src ON src.id = ae.source_id
+		WHERE aep.person_id = ? AND aep.role <> 'member' AND ` + s.firstSeenVisibleSQL()
 	var event ActivityEvent
-	var refKind, firstDate string
+	var evidence FirstSeenEvidence
+	var firstDate string
 	err := tx.QueryRowContext(ctx, `SELECT aep.local_date`+eligible+` ORDER BY aep.local_date LIMIT 1`, personID).Scan(&firstDate)
 	if err != nil {
-		return event, refKind, err
+		return event, evidence, err
 	}
 	date, err := time.Parse(time.DateOnly, firstDate)
 	if err != nil {
-		return event, refKind, fmt.Errorf("parse first appearance date: %w", err)
+		return event, evidence, fmt.Errorf("parse first appearance date: %w", err)
 	}
 	// UTC−12 through UTC+14 place the earliest timestamp within three local dates.
 	endDate := date.AddDate(0, 0, 2).Format(time.DateOnly)
-	err = tx.QueryRowContext(ctx, `SELECT ae.message_id, ae.occurred_at, ae.conversation_id, ae.ref_kind, ae.channel`+eligible+` AND aep.local_date BETWEEN ? AND ? ORDER BY ae.occurred_at, ae.message_id LIMIT 1`, personID, firstDate, endDate).Scan(&event.MessageID, &event.OccurredAt, &event.ConversationID, &refKind, &event.Channel)
-	return event, refKind, err
+	err = tx.QueryRowContext(ctx, `SELECT ae.message_id, ae.occurred_at, ae.ref_kind, ae.channel,
+		ae.source_id, src.source_type, ae.direction, aep.role, ae.date_precision, ae.date_origin,
+		CASE WHEN c.conversation_type = 'public_comments' THEN 'public_comment'
+		     WHEN c.conversation_type = 'direct_chat' AND ae.channel = 'chat' THEN 'direct_message'
+		     ELSE ae.ref_kind END`+eligible+`
+		AND aep.local_date BETWEEN ? AND ? ORDER BY ae.occurred_at, ae.message_id LIMIT 1`,
+		personID, firstDate, endDate).Scan(&event.MessageID, &event.OccurredAt, &event.RefKind, &event.Channel,
+		&evidence.SourceID, &evidence.SourceType, &evidence.Direction, &evidence.Role,
+		&evidence.DatePrecision, &evidence.DateOrigin, &evidence.Kind)
+	return event, evidence, err
+}
+
+// Match the projected role, including the projector's sender fallback when
+// there is no From envelope. A participant with multiple identifier types
+// does not tell us which one supplied the binding.
+func firstSeenMatchTx(ctx context.Context, tx *loggedTx, personID, messageID int64, evidence *FirstSeenEvidence) error {
+	sender := evidence.Role == RoleSender || evidence.Role == RoleOrganizer
+	err := tx.QueryRowContext(ctx, `
+		WITH envelope AS (
+			SELECT participant_id, recipient_type FROM message_recipients WHERE message_id = ?
+		), matches AS (
+			SELECT participant_id FROM envelope
+			WHERE (recipient_type = 'from') = ? AND recipient_type <> 'member'
+			UNION ALL
+			SELECT sender_id FROM messages WHERE id = ? AND ?
+			  AND NOT EXISTS (SELECT 1 FROM envelope WHERE recipient_type = 'from')
+		)
+		SELECT pp.participant_id,
+		       CASE WHEN MIN(pi.identifier_type) = MAX(pi.identifier_type) THEN MIN(pi.identifier_type) ELSE '' END
+		FROM matches mr
+		JOIN person_participants pp ON pp.participant_id = mr.participant_id
+		LEFT JOIN participant_identifiers pi ON pi.participant_id = pp.participant_id
+		WHERE pp.person_id = ?
+		GROUP BY pp.participant_id ORDER BY pp.participant_id LIMIT 1`,
+		messageID, sender, messageID, sender, personID).Scan(&evidence.MatchedParticipantID, &evidence.MatchedIdentifierType)
+	if errors.Is(err, sql.ErrNoRows) {
+		// A stale projection may no longer have a matching binding.
+		return nil
+	}
+	return err
 }
 
 func (s *Store) populateFirstContactTx(ctx context.Context, tx *loggedTx, state *ContactState) error {
-	event, refKind, err := earliestFirstContactTx(ctx, tx, state.PersonID)
+	coverage, err := s.firstSeenCoverageTx(ctx, tx, state.PersonID)
+	if err != nil {
+		return fmt.Errorf("read first appearance coverage: %w", err)
+	}
+	state.FirstSeenCoverage = coverage
+	event, evidence, err := s.earliestFirstContactTx(ctx, tx, state.PersonID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -86,9 +150,12 @@ func (s *Store) populateFirstContactTx(ctx context.Context, tx *loggedTx, state 
 		return fmt.Errorf("read first contact: %w", err)
 	}
 	messageID := event.MessageID
-	occurredAt := sql.NullTime{Time: event.OccurredAt, Valid: true}
-	state.FirstSeenAt = utcNullTimePointer(occurredAt)
-	state.FirstSeenRef = activityStoredRef(sql.NullString{String: refKind, Valid: true}, sql.NullInt64{Int64: messageID, Valid: true})
+	if err := firstSeenMatchTx(ctx, tx, state.PersonID, messageID, &evidence); err != nil {
+		return fmt.Errorf("read first appearance binding: %w", err)
+	}
+	state.FirstSeenEvidence = &evidence
+	state.FirstSeenAt = timePointerUTC(event.OccurredAt)
+	state.FirstSeenRef = activityStoredRef(sql.NullString{String: string(event.RefKind), Valid: true}, sql.NullInt64{Int64: messageID, Valid: true})
 	if event.Channel != ChannelEmail {
 		state.FirstContactKind = FirstContactObserved
 		return nil
@@ -123,4 +190,54 @@ func (s *Store) populateFirstContactTx(ctx context.Context, tx *loggedTx, state 
 		}
 	}
 	return nil
+}
+
+// Only sources with visible messages by a bound sender can expose a gap.
+// Probe social accounts for one example each. Check dates once across the
+// person's senders, before the more expensive visibility and draft checks.
+func (s *Store) firstSeenCoverageQuery(personID int64) (string, []any) {
+	const social = `'x_archive','telegram','telegram_sync','facebook_comments','instagram_comments','instagram_mentions',
+		'facebook_messages','instagram_messages','facebook_messenger','instagram_export','linkedin_export','tiktok_export'`
+	messages := "messages m"
+	if !s.IsPostgreSQL() {
+		// Otherwise SQLite can walk every message of each source on a miss.
+		messages += " INDEXED BY idx_messages_sender"
+	}
+	visible := s.firstSeenVisibleSQL() + ` AND NOT ` + s.activityUnsentSQL()
+	const senders = `m.sender_id IN (SELECT participant_id FROM person_participants WHERE person_id = ?)`
+	return `
+		SELECT src.source_type, 'likes_not_archived' AS kind
+		FROM sources src
+		WHERE src.source_type IN (` + social + `) AND EXISTS (
+			SELECT 1 FROM ` + messages + ` WHERE ` + senders + ` AND m.source_id = src.id AND ` + visible + `
+		)
+		UNION
+		SELECT src.source_type, 'undated_events'
+		FROM ` + messages + ` JOIN sources src ON src.id = m.source_id
+		WHERE ` + senders + `
+		  AND (m.sent_at IS NULL OR m.sent_at = ?)
+		  AND (m.received_at IS NULL OR m.received_at = ?)
+		  AND (m.internal_date IS NULL OR m.internal_date = ?)
+		  AND ` + visible + `
+		  AND NOT ` + calevent.EmailInviteSQL("m.message_type", "src.source_type", "EXISTS (SELECT 1 FROM source_merge_archive_only_messages a WHERE a.message_id = m.id)") + `
+		ORDER BY 1, 2`, []any{personID, personID, time.Time{}, time.Time{}, time.Time{}}
+}
+
+func (s *Store) firstSeenCoverageTx(ctx context.Context, tx *loggedTx, personID int64) (*FirstSeenCoverage, error) {
+	query, args := s.firstSeenCoverageQuery(personID)
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	coverage := &FirstSeenCoverage{Gaps: []FirstSeenCoverageGap{}}
+	for rows.Next() {
+		var gap FirstSeenCoverageGap
+		if err := rows.Scan(&gap.SourceType, &gap.Kind); err != nil {
+			return nil, err
+		}
+		coverage.Gaps = append(coverage.Gaps, gap)
+	}
+	coverage.Complete = len(coverage.Gaps) == 0
+	return coverage, rows.Err()
 }

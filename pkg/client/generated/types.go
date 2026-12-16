@@ -3491,6 +3491,8 @@ type ContactState struct {
 	FirstContactKind    *string                 `json:"first_contact_kind,omitzero"`
 	FirstContactRef     *string                 `json:"first_contact_ref,omitzero"`
 	FirstSeenAt         *time.Time              `json:"first_seen_at,omitempty"`
+	FirstSeenCoverage   *FirstSeenCoverage      `json:"first_seen_coverage,omitempty"`
+	FirstSeenEvidence   *FirstSeenEvidence      `json:"first_seen_evidence,omitempty"`
 	FirstSeenRef        *string                 `json:"first_seen_ref,omitzero"`
 	InferredChannel     *string                 `json:"inferred_channel,omitzero"`
 	InteractionCount    int64                   `json:"interaction_count"`
@@ -3515,6 +3517,20 @@ func (c ContactState) Validate() error {
 	}
 	if err := typesValidator.Var(c.ComputedAt, "required"); err != nil {
 		errors = errors.Append("ComputedAt", err)
+	}
+	if c.FirstSeenCoverage != nil {
+		if v, ok := any(c.FirstSeenCoverage).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("FirstSeenCoverage", err)
+			}
+		}
+	}
+	if c.FirstSeenEvidence != nil {
+		if v, ok := any(c.FirstSeenEvidence).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("FirstSeenEvidence", err)
+			}
+		}
 	}
 	if c.Introducer != nil {
 		if v, ok := any(c.Introducer).(runtime.Validator); ok {
@@ -6408,6 +6424,54 @@ type FirstContactIntroducer struct {
 }
 
 func (f FirstContactIntroducer) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(f))
+}
+
+type FirstSeenCoverage struct {
+	Complete bool                   `json:"complete"`
+	Gaps     []FirstSeenCoverageGap `json:"gaps" validate:"required"`
+}
+
+func (f FirstSeenCoverage) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(f.Gaps, "required"); err != nil {
+		errors = errors.Append("Gaps", err)
+	}
+	for i, item := range f.Gaps {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Gaps[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type FirstSeenCoverageGap struct {
+	Kind       string `json:"kind" validate:"required"`
+	SourceType string `json:"source_type" validate:"required"`
+}
+
+func (f FirstSeenCoverageGap) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(f))
+}
+
+type FirstSeenEvidence struct {
+	DateOrigin            string  `json:"date_origin" validate:"required"`
+	DatePrecision         string  `json:"date_precision" validate:"required"`
+	Direction             string  `json:"direction" validate:"required"`
+	Kind                  string  `json:"kind" validate:"required"`
+	MatchedIdentifierType *string `json:"matched_identifier_type,omitzero"`
+	MatchedParticipantID  *int64  `json:"matched_participant_id,omitempty"`
+	Role                  string  `json:"role" validate:"required"`
+	SourceID              int64   `json:"source_id"`
+	SourceType            string  `json:"source_type" validate:"required"`
+}
+
+func (f FirstSeenEvidence) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(f))
 }
 

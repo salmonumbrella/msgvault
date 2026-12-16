@@ -842,8 +842,31 @@ func (s *Store) CompareAndSetActivityReconciledRevisionsContext(
 	})
 }
 
-// ContactState is the stored contact projection. Task 8 augments the cadence
-// and inferred-channel fields at read time.
+// FirstSeenEvidence describes the event at FirstSeenRef and its current binding.
+type FirstSeenEvidence struct {
+	Kind                  string            `json:"kind"`
+	SourceID              int64             `json:"source_id"`
+	SourceType            string            `json:"source_type"`
+	Direction             ActivityDirection `json:"direction"`
+	Role                  ActivityRole      `json:"role"`
+	DatePrecision         string            `json:"date_precision"`
+	DateOrigin            string            `json:"date_origin"`
+	MatchedParticipantID  int64             `json:"matched_participant_id,omitzero"`
+	MatchedIdentifierType string            `json:"matched_identifier_type,omitempty"`
+}
+
+// FirstSeenCoverage reports known gaps independently of projection freshness.
+type FirstSeenCoverage struct {
+	Complete bool                   `json:"complete"`
+	Gaps     []FirstSeenCoverageGap `json:"gaps" nullable:"false"`
+}
+
+type FirstSeenCoverageGap struct {
+	Kind       string `json:"kind"`
+	SourceType string `json:"source_type"`
+}
+
+// ContactState combines stored direct contact with the first archived appearance.
 type ContactState struct {
 	PersonID            int64           `json:"person_id"`
 	FirstContactAt      *time.Time      `json:"first_contact_at,omitempty"`
@@ -864,10 +887,12 @@ type ContactState struct {
 	Stale               bool            `json:"stale"`
 	ComputedAt          time.Time       `json:"computed_at"`
 
-	FirstSeenAt      *time.Time              `json:"first_seen_at,omitempty"`
-	FirstSeenRef     string                  `json:"first_seen_ref,omitempty"`
-	FirstContactKind FirstContactKind        `json:"first_contact_kind,omitempty"`
-	Introducer       *FirstContactIntroducer `json:"introducer,omitzero" nullable:"false"`
+	FirstSeenAt       *time.Time              `json:"first_seen_at,omitempty"`
+	FirstSeenRef      string                  `json:"first_seen_ref,omitempty"`
+	FirstSeenEvidence *FirstSeenEvidence      `json:"first_seen_evidence,omitzero" nullable:"false"`
+	FirstSeenCoverage *FirstSeenCoverage      `json:"first_seen_coverage,omitzero" nullable:"false"`
+	FirstContactKind  FirstContactKind        `json:"first_contact_kind,omitempty"`
+	Introducer        *FirstContactIntroducer `json:"introducer,omitzero" nullable:"false"`
 }
 
 func (s *Store) ContactRevisionsContext(

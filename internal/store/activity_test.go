@@ -3639,3 +3639,275 @@ func TestFirstAppearanceRosterEvidence(t *testing.T) {
 		})
 	}
 }
+
+func projectFirstSeen(t *testing.T, st *store.Store) {
+	t.Helper()
+	p, err := activity.NewProjector(st, activity.Options{Timezone: "UTC", BatchSize: 2})
+	require.NoError(t, err)
+	_, err = p.RunOnce(t.Context())
+	require.NoError(t, err)
+}
+
+func firstSeenState(t *testing.T, st *store.Store, personID int64) store.ContactState {
+	t.Helper()
+	state, err := st.ContactStateContext(t.Context(), personID, time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	return state
+}
+
+func TestFirstSeenSocialReconciliation(t *testing.T) {
+	ctx := t.Context()
+	req, check := require.New(t), assert.New(t)
+	st := storetest.New(t).Store
+	comments, err := st.GetOrCreateSourceContext(ctx, "instagram_comments", "account-1")
+	req.NoError(err)
+	x, err := st.GetOrCreateSourceContext(ctx, "x_archive", "100")
+	req.NoError(err)
+	actor := func(kind, key string) int64 {
+		id, err := st.EnsureParticipantByIdentifierContext(ctx, kind, key, "shared-handle")
+		req.NoError(err)
+		return id
+	}
+	commenter := actor("instagram_comments", "instagram_comments:app:page:account-1:ig_comment_from_user:42")
+	peer := actor("x_user", "200")
+	other := actor("x_user", "201")
+	owner, err := st.EnsureParticipantByIdentifierContext(ctx, "x_user", "100", "Owner")
+	req.NoError(err)
+	jan := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	feb := jan.AddDate(0, 1, -1)
+	comment := func(key string, at time.Time) int64 {
+		id, err := st.PersistMessageContext(ctx, &store.MessagePersistData{
+			Message: &store.Message{SourceID: comments.ID, SourceMessageID: key, MessageType: comments.SourceType,
+				SenderID: sql.NullInt64{Int64: commenter, Valid: true}, SentAt: sql.NullTime{Time: at, Valid: true}},
+			Conversation: &store.ConversationPersistData{SourceConversationID: "post", ConversationType: "public_comments"},
+			Recipients:   []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{commenter}}},
+		})
+		req.NoError(err)
+		return id
+	}
+	dm := func(key string, from, to int64, at time.Time) int64 {
+		id, err := st.PersistMessageContext(ctx, &store.MessagePersistData{
+			Message: &store.Message{SourceID: x.ID, SourceMessageID: key, MessageType: "x_dm", IsFromMe: from == owner,
+				SenderID: sql.NullInt64{Int64: from, Valid: true}, SentAt: sql.NullTime{Time: at, Valid: true}},
+			Conversation: &store.ConversationPersistData{SourceConversationID: key, ConversationType: "direct_chat"},
+			Recipients:   []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{from}}, {Type: "to", ParticipantIDs: []int64{to}}},
+		})
+		req.NoError(err)
+		return id
+	}
+	first := comment("jan", jan)
+	direct := dm("sent", owner, peer, feb)
+	dm("unrelated", other, owner, jan.AddDate(-1, 0, 0))
+	projectFirstSeen(t, st)
+
+	person, _, err := st.CreatePersonFromParticipantContext(ctx, peer)
+	req.NoError(err)
+	projectFirstSeen(t, st)
+	before := firstSeenState(t, st, person.ID)
+	check.Equal(fmt.Sprintf("message:%d", direct), before.FirstSeenRef)
+	req.NotNil(before.FirstSeenEvidence)
+	check.Equal(peer, before.FirstSeenEvidence.MatchedParticipantID)
+	check.Equal(store.RoleAddressed, before.FirstSeenEvidence.Role)
+	check.True(before.FirstSeenCoverage.Complete)
+
+	_, err = st.LinkParticipants(peer, commenter)
+	req.NoError(err)
+	limited, err := activity.NewProjector(st, activity.Options{Timezone: "UTC", BatchSize: 1, MaxBatches: 1})
+	req.NoError(err)
+	_, err = limited.RunOnce(ctx)
+	req.ErrorIs(err, activity.ErrWorkRemaining)
+	check.True(firstSeenState(t, st, person.ID).Stale)
+	projectFirstSeen(t, st)
+	state := firstSeenState(t, st, person.ID)
+	check.False(state.Stale)
+	check.Equal(&jan, state.FirstSeenAt)
+	check.Equal(fmt.Sprintf("message:%d", first), state.FirstSeenRef)
+	check.Equal(&feb, state.FirstContactAt)
+	check.Equal(fmt.Sprintf("message:%d", direct), state.FirstContactRef)
+	check.Equal(int64(1), state.InteractionCount)
+	check.Equal(&store.FirstSeenEvidence{
+		Kind: "public_comment", SourceID: comments.ID, SourceType: comments.SourceType,
+		Direction: store.DirectionObserved, Role: store.RoleSender, DatePrecision: "timestamp",
+		DateOrigin: "sent_at", MatchedParticipantID: commenter, MatchedIdentifierType: comments.SourceType,
+	}, state.FirstSeenEvidence)
+	check.Equal(&store.FirstSeenCoverage{Gaps: []store.FirstSeenCoverageGap{
+		{Kind: "likes_not_archived", SourceType: comments.SourceType},
+	}}, state.FirstSeenCoverage)
+
+	dec := jan.AddDate(0, 0, -3)
+	late := comment("dec", dec)
+	check.Equal(late, comment("dec", dec))
+	comment("tie", dec)
+	pending := firstSeenState(t, st, person.ID)
+	check.True(pending.Stale)
+	check.Equal(state.FirstSeenCoverage, pending.FirstSeenCoverage)
+	projectFirstSeen(t, st)
+	projectFirstSeen(t, st)
+	state = firstSeenState(t, st, person.ID)
+	check.Equal(&dec, state.FirstSeenAt)
+	check.Equal(fmt.Sprintf("message:%d", late), state.FirstSeenRef)
+	check.Equal(&feb, state.FirstContactAt)
+	var count int
+	req.NoError(activityQueryRow(ctx, st, "SELECT COUNT(*) FROM activity_event_persons WHERE person_id = ?", person.ID).Scan(&count))
+	check.Equal(4, count)
+
+	_, err = activityExec(ctx, st, "UPDATE messages SET deleted_at = ? WHERE source_id = ? AND id <> ?", feb, comments.ID, first)
+	req.NoError(err)
+	check.True(firstSeenState(t, st, person.ID).Stale)
+	projectFirstSeen(t, st)
+	check.Equal(&jan, firstSeenState(t, st, person.ID).FirstSeenAt)
+
+	// A demotion must take effect before the next projector pass.
+	_, err = activityExec(ctx, st, `INSERT INTO conversation_policy(conversation_id, effective_tier)
+		SELECT conversation_id, 'cold' FROM messages WHERE id = ?
+		ON CONFLICT(conversation_id) DO UPDATE SET effective_tier = 'cold'`, first)
+	req.NoError(err)
+	state = firstSeenState(t, st, person.ID)
+	check.Equal(&feb, state.FirstSeenAt)
+	check.Equal(before.FirstSeenEvidence, state.FirstSeenEvidence)
+	check.True(state.FirstSeenCoverage.Complete)
+	check.Empty(state.FirstSeenCoverage.Gaps)
+
+	_, err = activityExec(ctx, st, "DELETE FROM conversation_policy WHERE conversation_id = (SELECT conversation_id FROM messages WHERE id = ?)", first)
+	req.NoError(err)
+	_, err = activityExec(ctx, st, "UPDATE messages SET deleted_at = ? WHERE id = ?", feb, first)
+	req.NoError(err)
+	projectFirstSeen(t, st)
+	check.Equal(&feb, firstSeenState(t, st, person.ID).FirstSeenAt)
+}
+
+func TestFirstSeenInboundDMAndBindingCorrection(t *testing.T) {
+	ctx := t.Context()
+	req, check := require.New(t), assert.New(t)
+	f := storetest.New(t)
+	st := f.Store
+	source, err := st.GetOrCreateSourceContext(ctx, "x_archive", "100")
+	req.NoError(err)
+	actor, err := st.EnsureParticipantByIdentifierContext(ctx, "x_user", "202", "Sender")
+	req.NoError(err)
+	owner, err := st.EnsureParticipantByIdentifierContext(ctx, "x_user", "100", "Owner")
+	req.NoError(err)
+	at := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	id, err := st.PersistMessageContext(ctx, &store.MessagePersistData{
+		Message: &store.Message{SourceID: source.ID, SourceMessageID: "inbound", MessageType: "x_dm",
+			SenderID: sql.NullInt64{Int64: actor, Valid: true}, SentAt: sql.NullTime{Time: at, Valid: true}},
+		Conversation: &store.ConversationPersistData{SourceConversationID: "peer", ConversationType: "direct_chat"},
+		Recipients:   []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{actor}}, {Type: "to", ParticipantIDs: []int64{owner}}},
+	})
+	req.NoError(err)
+	person, _, err := st.CreatePersonFromParticipantContext(ctx, actor)
+	req.NoError(err)
+	other, _, err := st.CreatePersonFromParticipantContext(ctx, f.EnsureParticipant("other@example.test", "Sender", "example.test"))
+	req.NoError(err)
+	projectFirstSeen(t, st)
+	check.Nil(firstSeenState(t, st, other.ID).FirstSeenAt)
+	state := firstSeenState(t, st, person.ID)
+	check.False(state.Stale)
+	check.Equal(&at, state.FirstSeenAt)
+	check.Nil(state.FirstContactAt)
+	req.NotNil(state.FirstSeenEvidence)
+	check.Equal(store.DirectionObserved, state.FirstSeenEvidence.Direction)
+	check.Equal("direct_message", state.FirstSeenEvidence.Kind)
+	check.Equal("x_user", state.FirstSeenEvidence.MatchedIdentifierType)
+	check.Equal(&store.FirstSeenCoverage{Gaps: []store.FirstSeenCoverageGap{
+		{Kind: "likes_not_archived", SourceType: source.SourceType},
+	}}, state.FirstSeenCoverage)
+
+	merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
+		SurvivorID: other.ID, AbsorbedID: person.ID, ExpectedSurvivorRevision: other.Revision,
+		ExpectedAbsorbedRevision: person.Revision, Actor: "test", IdempotencyKey: "combine",
+	})
+	req.NoError(err)
+	check.Equal(state.FirstSeenEvidence, firstSeenState(t, st, other.ID).FirstSeenEvidence)
+	split, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
+		SourcePersonID: other.ID, ExpectedSourceRevision: merged.Person.Revision, MergeID: merged.Merge.ID,
+		ParticipantIDs: []int64{actor}, Actor: "test", IdempotencyKey: "correct",
+	})
+	req.NoError(err)
+	projectFirstSeen(t, st)
+	corrected := firstSeenState(t, st, other.ID)
+	check.Nil(corrected.FirstSeenAt)
+	check.Nil(corrected.FirstSeenEvidence)
+	check.True(corrected.FirstSeenCoverage.Complete)
+	check.Equal(state.FirstSeenEvidence, firstSeenState(t, st, split.NewPerson.ID).FirstSeenEvidence)
+
+	_, err = activityExec(ctx, st, "UPDATE messages SET deleted_from_source_at = ? WHERE id = ?", at, id)
+	req.NoError(err)
+	pending := firstSeenState(t, st, split.NewPerson.ID)
+	check.True(pending.Stale)
+	check.True(pending.FirstSeenCoverage.Complete)
+	projectFirstSeen(t, st)
+	deleted := firstSeenState(t, st, split.NewPerson.ID)
+	check.Nil(deleted.FirstSeenAt)
+	check.Nil(deleted.FirstSeenEvidence)
+	check.Empty(deleted.FirstSeenRef)
+}
+
+func TestFirstSeenCoverageVisibility(t *testing.T) {
+	ctx := t.Context()
+	req, check := require.New(t), assert.New(t)
+	f := storetest.New(t)
+	st := f.Store
+	sender := f.EnsureParticipant("sender@example.test", "Sender", "example.test")
+	person, _, err := st.CreatePersonFromParticipantContext(ctx, sender)
+	req.NoError(err)
+	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	email := f.NewMessage().WithSourceMessageID("mail").WithSentAt(at).Build()
+	email.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+	id, err := st.PersistMessageContext(ctx, &store.MessagePersistData{Message: email})
+	req.NoError(err)
+	projectFirstSeen(t, st)
+	dated := firstSeenState(t, st, person.ID)
+	req.NotNil(dated.FirstSeenEvidence)
+	check.Equal(sender, dated.FirstSeenEvidence.MatchedParticipantID)
+	check.True(dated.FirstSeenCoverage.Complete)
+	check.Empty(dated.FirstSeenCoverage.Gaps)
+	_, err = activityExec(ctx, st, "UPDATE messages SET sent_at = ?, received_at = NULL, internal_date = NULL WHERE id = ?", time.Time{}, id)
+	req.NoError(err)
+	projectFirstSeen(t, st)
+	undated := firstSeenState(t, st, person.ID)
+	check.Nil(undated.FirstSeenAt)
+	check.Nil(undated.FirstSeenEvidence)
+	check.False(undated.Stale)
+	check.Equal(&store.FirstSeenCoverage{Gaps: []store.FirstSeenCoverageGap{
+		{Kind: "undated_events", SourceType: f.Source.SourceType},
+	}}, undated.FirstSeenCoverage)
+	_, err = activityExec(ctx, st, "UPDATE messages SET received_at = ? WHERE id = ?", at, id)
+	req.NoError(err)
+	projectFirstSeen(t, st)
+	received := firstSeenState(t, st, person.ID)
+	req.NotNil(received.FirstSeenEvidence)
+	check.Equal("received_at", received.FirstSeenEvidence.DateOrigin)
+	check.True(received.FirstSeenCoverage.Complete)
+
+	source, err := st.GetOrCreateSourceContext(ctx, "facebook_comments", "page")
+	req.NoError(err)
+	comment, err := st.PersistMessageContext(ctx, &store.MessagePersistData{
+		Message:      &store.Message{SourceID: source.ID, SourceMessageID: "undated", MessageType: source.SourceType, SenderID: email.SenderID},
+		Conversation: &store.ConversationPersistData{SourceConversationID: "post", ConversationType: "public_comments"},
+		Recipients:   []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{sender}}},
+	})
+	req.NoError(err)
+	check.Equal(&store.FirstSeenCoverage{Gaps: []store.FirstSeenCoverageGap{
+		{Kind: "likes_not_archived", SourceType: source.SourceType},
+		{Kind: "undated_events", SourceType: source.SourceType},
+	}}, firstSeenState(t, st, person.ID).FirstSeenCoverage)
+	for _, update := range []string{
+		"deleted_at = CURRENT_TIMESTAMP",
+		"deleted_at = NULL, deleted_from_source_at = CURRENT_TIMESTAMP",
+		"deleted_from_source_at = NULL, is_sent = FALSE",
+		`is_sent = TRUE, metadata = '{"hidden":true}'`,
+		`message_type = 'calendar_event', metadata = '{"status":"CANCELLED"}'`,
+	} {
+		_, err = activityExec(ctx, st, "UPDATE messages SET "+update+" WHERE id = ?", comment)
+		req.NoError(err)
+		check.Equal(received.FirstSeenCoverage, firstSeenState(t, st, person.ID).FirstSeenCoverage, update)
+	}
+	_, err = activityExec(ctx, st, `INSERT INTO conversation_policy(conversation_id, effective_tier)
+		SELECT conversation_id, 'cold' FROM messages WHERE id = ?
+		ON CONFLICT(conversation_id) DO UPDATE SET effective_tier = 'cold'`, comment)
+	req.NoError(err)
+	_, err = activityExec(ctx, st, "UPDATE messages SET message_type = ?, metadata = NULL WHERE id = ?", source.SourceType, comment)
+	req.NoError(err)
+	check.Equal(received.FirstSeenCoverage, firstSeenState(t, st, person.ID).FirstSeenCoverage)
+}
