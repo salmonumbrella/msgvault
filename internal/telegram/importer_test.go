@@ -105,41 +105,23 @@ func TestImportCrossPeerAndLaterReplies(t *testing.T) {
 	assert.Equal("channel7:4", parent)
 }
 
-func TestImportExportOwner(t *testing.T) {
-	root := t.TempDir()
-	testutil.WriteFile(t, root, "result.json", []byte(`{
-		"personal_information": {"user_id": 1},
-		"chats": {"list": [{"id": 3, "type": "personal_chat", "messages": [
-			{"id": 7, "type": "message", "from_id": "user1", "date_unixtime": "1", "text": "hello"}
-		]}]}
-	}`))
-
-	t.Run("mismatch", func(t *testing.T) {
-		st := testutil.NewTestStore(t)
-		summary, err := Import(t.Context(), st, ImportOptions{RootDir: root, Me: "2"})
-		assert.Zero(t, summary.SourceID)
-		var sources int
-		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT count(*) FROM sources").Scan(&sources))
-		assert.Zero(t, sources)
-		require.ErrorContains(t, err, "--me 2")
-		require.ErrorContains(t, err, "export owner 1")
-	})
-
-	t.Run("match", func(t *testing.T) {
-		st := testutil.NewTestStore(t)
-		summary, err := Import(t.Context(), st, ImportOptions{RootDir: root, Me: "1"})
-		require.NoError(t, err)
-		assert.EqualValues(t, 1, summary.MessagesAdded)
-	})
-}
-
 func TestImportSingleOwnerAndUnknownType(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	st := testutil.NewTestStore(t)
-	_, err := Import(t.Context(), st, ImportOptions{RootDir: "testdata/single"})
+	ownerRoot := t.TempDir()
+	testutil.WriteFile(t, ownerRoot, "result.json", []byte(`{"personal_information":{"user_id":1},"chats":{"list":[{"id":3,"type":"personal_chat","messages":[{"id":7,"type":"message","from_id":"user1","date_unixtime":"1","text":"hello"}]}]}}`))
+	_, err := Import(t.Context(), st, ImportOptions{RootDir: ownerRoot, Me: "2"})
+	require.EqualError(err, "telegram: --me 2 does not match the export owner 1")
+	var sources int
+	require.NoError(st.DB().QueryRowContext(t.Context(), "SELECT count(*) FROM sources").Scan(&sources))
+	assert.Zero(sources)
+	summary, err := Import(t.Context(), st, ImportOptions{RootDir: ownerRoot, Me: "1"})
+	require.NoError(err)
+	assert.EqualValues(1, summary.MessagesAdded)
+	_, err = Import(t.Context(), st, ImportOptions{RootDir: "testdata/single"})
 	require.ErrorIs(err, ErrNoOwner)
-	summary, err := Import(t.Context(), st, ImportOptions{RootDir: "testdata/single", Me: "123"})
+	summary, err = Import(t.Context(), st, ImportOptions{RootDir: "testdata/single", Me: "123"})
 	require.NoError(err)
 	assert.Positive(summary.MessagesAdded)
 	root := t.TempDir()

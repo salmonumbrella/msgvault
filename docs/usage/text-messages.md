@@ -699,7 +699,7 @@ msgvault import-telegram /path/to/TelegramExport
 Full exports identify your account automatically. If you pass `--me` and it
 differs from the export's owner ID, the import stops and reports both IDs.
 
-Single-chat exports require `--me` followed by your numeric Telegram user ID.
+For a single-chat export, pass your numeric Telegram user ID with `--me`:
 
 ```bash
 msgvault import-telegram --me 482111 /path/to/chat-export
