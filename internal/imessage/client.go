@@ -216,7 +216,18 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 		summary.CheckedDigest = identity.checkedDigest
 		summary.ArchiveRevision, summary.ArchiveRevisionKnown = identity.revision, identity.revisionKnown
 	} else {
+		if c.fullRead() {
+			c.logger.Warn("deletion reconciliation skipped: empty message table cannot verify source identity")
+		}
 		return summary, nil
+	}
+
+	var deletions *deletionScan
+	if c.fullRead() {
+		deletions, err = c.deletionCandidates(ctx, s, sourceID)
+		if err != nil {
+			return summary, err
+		}
 	}
 
 	// Pre-create iMessage and SMS labels
@@ -293,6 +304,11 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 			return summary, fmt.Errorf("fetch page: %w", err)
 		}
 		if len(rows) == 0 {
+			if deletions != nil {
+				if err := deletions.apply(ctx, s, sourceID); err != nil {
+					return summary, err
+				}
+			}
 			break
 		}
 
@@ -321,6 +337,10 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 			if i > 0 && msg.ROWID == rows[i-1].ROWID {
 				continue
 			}
+			rev := parseRevisions(msg.SummaryInfo)
+			if deletions != nil && !rev.fullyRetracted() {
+				deletions.observeLive(messageIDs[i], &msg)
+			}
 			if err := ctx.Err(); err != nil {
 				return summary, err
 			}
@@ -331,7 +351,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 			summary.LastROWID, summary.LastGUID = msg.ROWID, msg.GUID
 			undecodedBefore, attachmentsBefore := summary.BodiesUndecoded, summary.AttachmentFailures
 			if err := c.importMessage(
-				ctx, s, sourceID, &msg, stored, labels,
+				ctx, s, sourceID, &msg, rev, stored, labels,
 				imessageLabelID, smsLabelID,
 				phoneCache, emailCache, convCache,
 				ownerPID, summary,
@@ -345,6 +365,9 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 				if errors.Is(err, ErrAttachmentImport) {
 					// Keep scanning later messages and report the count once the scan ends.
 					// importMessage has already persisted this message row.
+					if err := c.noteRetracted(ctx, deletions, messageIDs[i], &msg, rev.fullyRetracted(), stored[messageIDs[i]]); err != nil {
+						return summary, err
+					}
 					imported++
 					// The first failure explains the run; the count covers the rest.
 					level := slog.LevelDebug
@@ -363,6 +386,9 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 				continue
 			}
 
+			if err := c.noteRetracted(ctx, deletions, messageIDs[i], &msg, rev.fullyRetracted(), stored[messageIDs[i]]); err != nil {
+				return summary, err
+			}
 			imported++
 		}
 
@@ -472,6 +498,7 @@ func (c *Client) importMessage(
 	s *store.Store,
 	sourceID int64,
 	msg *messageRow,
+	rev revisions,
 	stored map[string]store.StoredMessage,
 	storedLabels map[int64][]int64,
 	imessageLabelID, smsLabelID int64,
@@ -526,7 +553,6 @@ func (c *Client) importMessage(
 		msgType = "sms"
 	}
 
-	rev := parseRevisions(msg.SummaryInfo)
 	edited := msg.DateEdited > 0 || rev.changed()
 	body, decoded := "", true
 	if msg.Text != nil {
@@ -612,6 +638,14 @@ func (c *Client) importMessage(
 		return fmt.Errorf("resolve message recipients: %w", err)
 	}
 	existing, exists := stored[sourceMessageID]
+	finish := func(msgID int64, countUpdate bool) error {
+		if existing.DeletedFromSourceAt.Valid && !rev.fullyRetracted() {
+			if err := s.ClearMessageDeletedFromSourceContext(ctx, sourceID, sourceMessageID); err != nil {
+				return fmt.Errorf("clear deletion mark: %w", err)
+			}
+		}
+		return c.finishMessageAttachments(ctx, s, msgID, msg, summary, exists, countUpdate)
+	}
 	labelID := imessageLabelID
 	if msgType == "sms" {
 		labelID = smsLabelID
@@ -630,7 +664,7 @@ func (c *Client) importMessage(
 			if err := s.IndexStoredMessageContext(ctx, existing.ID); err != nil {
 				c.logger.Warn("failed to index message for search", "message_id", existing.ID, "error", err)
 			}
-			return c.finishMessageAttachments(ctx, s, existing.ID, msg, summary, true, true)
+			return finish(existing.ID, true)
 		}
 	}
 	if !slices.Contains(labels, labelID) {
@@ -657,7 +691,7 @@ func (c *Client) importMessage(
 	} else {
 		summary.MessagesAdded++
 	}
-	return c.finishMessageAttachments(ctx, s, msgID, msg, summary, exists, false)
+	return finish(msgID, false)
 }
 
 func (c *Client) finishMessageAttachments(ctx context.Context, s *store.Store, msgID int64, msg *messageRow, summary *ImportSummary, existing, countUpdate bool) error {

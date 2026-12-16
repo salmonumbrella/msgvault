@@ -335,8 +335,24 @@ Edited text replaces the archived text. When a message no longer has text in
 `chat.db` (such as when someone unsends a message on iOS 16, macOS 13, or
 later), the next full read clears its archived text and snippet, and keyword
 search no longer matches that text. The message itself stays in the archive
-with its date and participants. Messages deleted from `chat.db` also stay in
-the archive.
+with its date and participants.
+
+After a full, unfiltered read finishes, msgvault marks messages that Messages
+reports as deleted, messages in deleted chats, and messages the sender fully
+unsent. Marked messages stay in the archive, leave default search results,
+and become eligible for removal by `msgvault gc`. A missing row alone never
+counts as a deletion.
+
+A live message GUID overrides a deletion report for that message, including
+when another row with the same GUID is fully unsent. Any live chat GUID, even
+an empty or reused chat, overrides a deletion report for the chat, but Messages
+can still report individual messages in it as deleted. Filtered and resumed
+imports never mark deletions. An empty message table cannot verify the source,
+so it never marks deletions and the import logs a warning. Any import clears
+the mark when it successfully reads the message live again. Concurrent imports
+of the same source and changes to `chat.db` during import are unsafe until
+whole-import snapshot protection is available. Run imports one at a time and
+avoid changes to `chat.db` while they run.
 
 If msgvault cannot decode a message's text or verify the current wording after
 an edit, it keeps any archived text and counts the message under

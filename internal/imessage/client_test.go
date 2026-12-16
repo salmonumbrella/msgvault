@@ -1133,3 +1133,250 @@ func TestImportChangedMessageRollsBackOnRawFailure(t *testing.T) {
 	require.NoError(err)
 	assert.Contains(labels, label)
 }
+
+func deletionFixture(t *testing.T) (*sql.DB, *store.Store, *Client, int64) {
+	t.Helper()
+	ctx := t.Context()
+	path, db := testutil.NewIMessageChatDB(t)
+	addRevisionColumns(t, db)
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO message (guid, date, text) VALUES
+			('first', 725760000, 'one'), ('second', 725760001, 'two'), ('third', 725760002, 'three');
+		INSERT INTO chat (guid) VALUES ('shared'), ('other');
+		INSERT INTO chat_message_join VALUES (1,1), (1,2), (2,3)`)
+	require.NoError(t, err)
+	st := testutil.NewTestStore(t)
+	src, err := st.GetOrCreateSource("apple_messages", "fixture")
+	require.NoError(t, err)
+	client, err := NewClient(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	first, err := client.Import(ctx, st, src.ID)
+	require.NoError(t, err)
+	require.Equal(t, 3, first.MessagesAdded)
+	return db, st, client, src.ID
+}
+
+func assertDeletedMessages(t *testing.T, st *store.Store, sourceID int64, want ...string) {
+	t.Helper()
+	rows, err := st.DB().QueryContext(t.Context(), st.Rebind(`SELECT source_message_id FROM messages
+		WHERE source_id = ? AND deleted_from_source_at IS NOT NULL`), sourceID)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var id string
+		require.NoError(t, rows.Scan(&id))
+		got = append(got, id)
+	}
+	require.NoError(t, rows.Err())
+	assert.ElementsMatch(t, want, got)
+}
+
+func TestImportDeletedMessages(t *testing.T) {
+	ctx := t.Context()
+	db, st, client, sourceID := deletionFixture(t)
+	_, err := db.ExecContext(ctx, `
+		DELETE FROM message WHERE ROWID IN (2,3);
+		CREATE TABLE sync_deleted_messages (guid TEXT);
+		INSERT INTO sync_deleted_messages VALUES ('second'), ('first'), ('unknown'), ('second'), (''), (NULL)`)
+	require.NoError(t, err)
+	_, err = client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assertDeletedMessages(t, st, sourceID, "2")
+
+	_, err = db.ExecContext(ctx, `INSERT INTO message (ROWID, guid, date, text) VALUES (2, 'second', 725760001, 'two')`)
+	require.NoError(t, err)
+	restored, err := client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assert.Zero(t, restored.MessagesUpdated)
+	assertDeletedMessages(t, st, sourceID)
+
+	_, err = db.ExecContext(ctx, `DELETE FROM message WHERE ROWID = 2`)
+	require.NoError(t, err)
+	_, err = client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assertDeletedMessages(t, st, sourceID, "2")
+	_, err = db.ExecContext(ctx, `INSERT INTO message (ROWID, guid, date, text) VALUES (2, 'second', 725760001, 'restored')`)
+	require.NoError(t, err)
+	restored, err = client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, restored.MessagesUpdated)
+	assertDeletedMessages(t, st, sourceID)
+}
+
+func TestImportDeletedChats(t *testing.T) {
+	ctx := t.Context()
+	db, st, client, sourceID := deletionFixture(t)
+
+	// Both chat GUIDs remain live, including the empty other chat.
+	_, err := db.ExecContext(ctx, `
+		DELETE FROM message WHERE ROWID IN (2,3);
+		DELETE FROM chat_message_join WHERE message_id IN (2,3);
+		CREATE TABLE sync_deleted_chats (guid TEXT);
+		INSERT INTO sync_deleted_chats VALUES ('shared'), ('other')`)
+	require.NoError(t, err)
+	_, err = client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assertDeletedMessages(t, st, sourceID)
+
+	_, err = db.ExecContext(ctx, `DELETE FROM chat WHERE ROWID = 2`)
+	require.NoError(t, err)
+	_, err = client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assertDeletedMessages(t, st, sourceID, "3")
+}
+
+func TestImportDeletionsRequireCompleteFullRead(t *testing.T) {
+	ctx := t.Context()
+	db, st, client, sourceID := deletionFixture(t)
+	_, err := db.ExecContext(ctx, `
+		DELETE FROM message WHERE ROWID = 3;
+		CREATE TABLE sync_deleted_messages (guid TEXT);
+		INSERT INTO sync_deleted_messages VALUES ('third')`)
+	require.NoError(t, err)
+	full := revisionBlob(t, originalParts{"0": {"lo": 0, "le": 12}}, nil, 0)
+	_, err = db.ExecContext(ctx, `UPDATE message SET message_summary_info = ? WHERE ROWID = 2`, full)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name   string
+		option ClientOption
+	}{
+		{"after", WithAfterDate(time.Unix(1600000000, 0))},
+		{"before", WithBeforeDate(time.Unix(1800000000, 0))},
+		{"limit", WithLimit(10)},
+		{"resume", func(c *Client) { c.ResumeAfter(ctx, 1, "first") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filtered := *client
+			tc.option(&filtered)
+			summary, err := filtered.Import(t.Context(), st, sourceID)
+			require.NoError(t, err)
+			require.Equal(t, int64(2), summary.LastROWID)
+			assertDeletedMessages(t, st, sourceID)
+		})
+	}
+
+	cancelCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	_, err = client.ImportWithProgress(cancelCtx, st, sourceID, func(ImportSummary) { cancel() })
+	require.ErrorIs(t, err, context.Canceled)
+	assertDeletedMessages(t, st, sourceID)
+
+	_, err = client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assertDeletedMessages(t, st, sourceID, "2", "3")
+}
+
+func TestImportUnsentDeletions(t *testing.T) {
+	ctx := t.Context()
+	db, st, client, sourceID := deletionFixture(t)
+	parts := originalParts{"0": {"lo": 0, "le": 1}, "1": {"lo": 1, "le": 2}}
+	full := revisionBlob(t, parts, nil, 0, 1)
+	partial := revisionBlob(t, parts, nil, 0)
+	_, err := db.ExecContext(ctx, `
+		UPDATE message SET message_summary_info = ? WHERE ROWID = 1;
+		UPDATE message SET message_summary_info = ? WHERE ROWID = 2;
+		UPDATE message SET date_retracted = 123 WHERE ROWID = 3;
+		INSERT INTO message (guid, date, text, message_summary_info) VALUES
+			('shared-guid', 725760003, 'old', ?), ('shared-guid', 725760004, 'live', NULL),
+			('reverse-guid', 725760005, 'live', NULL), ('reverse-guid', 725760006, 'old', ?);
+		CREATE TABLE sync_deleted_messages (guid TEXT);
+		INSERT INTO sync_deleted_messages VALUES ('shared-guid')`, full, partial, full, full)
+	require.NoError(t, err)
+	client.pageSize = 1
+	for range 2 {
+		_, err = client.Import(ctx, st, sourceID)
+		require.NoError(t, err)
+		assertDeletedMessages(t, st, sourceID, "1")
+	}
+}
+
+func TestImportDeletionsSkippedForEmptySource(t *testing.T) {
+	ctx := t.Context()
+	db, st, client, sourceID := deletionFixture(t)
+	_, err := db.ExecContext(ctx, `
+		DELETE FROM message;
+		CREATE TABLE sync_deleted_messages (guid TEXT);
+		INSERT INTO sync_deleted_messages VALUES ('second')`)
+	require.NoError(t, err)
+	_, err = client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assertDeletedMessages(t, st, sourceID)
+}
+
+func TestImportUnsentAttachmentFailure(t *testing.T) {
+	client, db, st, sourceID, _, dest := attachmentFixture(t, attachmentpolicy.Policy{})
+	addRevisionColumns(t, db)
+	full := revisionBlob(t, originalParts{"0": {"lo": 0, "le": 3}}, nil, 0)
+	_, err := db.ExecContext(t.Context(), `UPDATE message SET guid = 'unsent', message_summary_info = ? WHERE ROWID = 1`, full)
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(dest))
+	require.NoError(t, os.WriteFile(dest, []byte("synthetic blocker"), 0600))
+	_, err = client.Import(t.Context(), st, sourceID)
+	require.ErrorIs(t, err, ErrAttachmentImport)
+	assertDeletedMessages(t, st, sourceID, "1")
+}
+
+func TestImportMissingDeletionFeeds(t *testing.T) {
+	ctx := t.Context()
+	db, st, client, sourceID := deletionFixture(t)
+	_, err := db.ExecContext(ctx, `DELETE FROM message WHERE ROWID = 2`)
+	require.NoError(t, err)
+	_, err = client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assertDeletedMessages(t, st, sourceID)
+}
+
+func TestImportDeletionReadFailure(t *testing.T) {
+	ctx := t.Context()
+	db, st, client, sourceID := deletionFixture(t)
+	_, err := db.ExecContext(ctx, `
+		DELETE FROM message WHERE ROWID = 3;
+		CREATE TABLE sync_deleted_messages (guid TEXT);
+		INSERT INTO sync_deleted_messages VALUES ('third');
+		UPDATE message SET date = 'invalid' WHERE ROWID = 2`)
+	require.NoError(t, err)
+	full := revisionBlob(t, originalParts{"0": {"lo": 0, "le": 3}}, nil, 0)
+	_, err = db.ExecContext(ctx, `UPDATE message SET message_summary_info = ? WHERE ROWID = 1`, full)
+	require.NoError(t, err)
+	client.pageSize = 1
+	summary, err := client.Import(ctx, st, sourceID)
+	require.ErrorContains(t, err, "scan message")
+	require.Equal(t, 1, summary.MessagesImported)
+	assertDeletedMessages(t, st, sourceID)
+}
+
+func TestImportDeletionWriteFailures(t *testing.T) {
+	testutil.SkipIfPostgres(t, "SQLite trigger injection")
+	ctx := t.Context()
+	db, st, client, sourceID := deletionFixture(t)
+	_, err := db.ExecContext(ctx, `
+		DELETE FROM message WHERE ROWID = 2;
+		CREATE TABLE sync_deleted_messages (guid TEXT);
+		INSERT INTO sync_deleted_messages VALUES ('second')`)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER fail_mark BEFORE UPDATE OF deleted_from_source_at ON messages
+		BEGIN SELECT RAISE(ABORT, 'synthetic mark failure'); END`)
+	require.NoError(t, err)
+	_, err = client.Import(ctx, st, sourceID)
+	require.ErrorContains(t, err, "synthetic mark failure")
+	assertDeletedMessages(t, st, sourceID)
+
+	_, err = st.DB().ExecContext(ctx, `DROP TRIGGER fail_mark`)
+	require.NoError(t, err)
+	_, err = client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assertDeletedMessages(t, st, sourceID, "2")
+
+	_, err = db.ExecContext(ctx, `INSERT INTO message (ROWID, guid, date, text) VALUES (2, 'second', 725760001, 'secondmarker')`)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER fail_clear BEFORE UPDATE OF deleted_from_source_at ON messages
+		BEGIN SELECT RAISE(ABORT, 'synthetic clear failure'); END`)
+	require.NoError(t, err)
+	summary, err := client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Skipped)
+	assertDeletedMessages(t, st, sourceID, "2")
+}
