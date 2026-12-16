@@ -230,6 +230,62 @@ func TestPriorContactTimeAndDomain(t *testing.T) {
 	}
 }
 
+func TestPriorContactDeletedHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name, column string
+		sent         bool
+		want         string
+	}{
+		{"provider thread", "deleted_from_source_at", false, "prior_contact"},
+		{"provider sent domain", "deleted_from_source_at", true, "prior_contact"},
+		{"local thread", "deleted_at", false, "fail_open"},
+		{"local sent domain", "deleted_at", true, "fail_open"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := storetest.New(t)
+			id := priorContactMail(t, f)
+			senderRelationshipMessage(t, f, true, "to", "unrelated@example.test")
+			other := senderRelationshipMessage(t, f, tc.sent, "to", "other@offers.example.test")
+			contactExec(t, f, "UPDATE messages SET "+tc.column+"=CURRENT_TIMESTAMP WHERE id=?", other)
+			checkContact(t, f, id, false, tc.want)
+		})
+	}
+}
+
+func TestPriorContactLatestIncrementalFailsOpen(t *testing.T) {
+	for _, skip := range []bool{false, true} {
+		t.Run(fmt.Sprintf("skip_spam_%t", skip), func(t *testing.T) {
+			f := storetest.New(t)
+			id := priorContactMail(t, f)
+			outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
+			completeContactFull(t, f, f.Source.ID, "baseline")
+			checkContact(t, f, id, true, "classifier")
+			execution, err := f.Store.AcquireSyncExecutionContext(t.Context(), f.Source.ID)
+			require.NoError(t, err)
+			fingerprint := store.GmailFullRequestFingerprint("gmail", "", 0, false, skip, false)
+			run, err := execution.StartSyncWithRequestContext(t.Context(), "incremental", "", fingerprint)
+			require.NoError(t, err)
+			require.NoError(t, f.Store.CompleteSyncAndUpdateSourceCursorContext(t.Context(), run, f.Source.ID, "advanced"))
+			require.NoError(t, execution.Release())
+			status, err := f.Store.MessageUnsolicitedContext(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, "fail_open", status.Reason)
+			checkContact(t, f, id, true, "fail_open")
+		})
+	}
+}
+
+func TestPriorContactFailedWebhookFailsOpen(t *testing.T) {
+	f := storetest.New(t)
+	id := priorContactMail(t, f)
+	outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
+	completeContactFull(t, f, f.Source.ID, "baseline")
+	checkContact(t, f, id, true, "classifier")
+	_, err := f.Store.StartSyncContext(t.Context(), f.Source.ID, "webhook")
+	require.NoError(t, err)
+	checkContact(t, f, id, true, "fail_open")
+}
+
 func TestPriorContactScopeAndBudget(t *testing.T) {
 	f := storetest.New(t)
 	id := priorContactMail(t, f)
@@ -425,7 +481,7 @@ func TestPriorContactCoverageIncomplete(t *testing.T) {
 				run, err := f.Store.StartSyncContext(t.Context(), other.ID, "incremental")
 				require.NoError(t, err)
 				require.NoError(t, f.Store.CompleteSyncAndUpdateSourceCursorContext(t.Context(), run, other.ID, "advanced"))
-				checkContact(t, f, id, true, "classifier")
+				checkContact(t, f, id, true, "fail_open")
 				run, err = f.Store.StartSyncContext(t.Context(), other.ID, "full")
 				require.NoError(t, err)
 				require.NoError(t, f.Store.CompleteSyncAndPreserveSourceCursorContext(t.Context(), run, other.ID, "advanced"))

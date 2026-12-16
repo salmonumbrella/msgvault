@@ -1,6 +1,9 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,9 +14,43 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/apiprotocol"
+	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
+
+func TestUnsolicitedHandlers(t *testing.T) {
+	f := storetest.New(t)
+	id := f.CreateMessage("synthetic-message")
+	srv := NewServer(&config.Config{Server: config.ServerConfig{APIKey: activityTestAPIKey}}, f.Store, nil, testLogger())
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	path := fmt.Sprintf("/api/v1/messages/%d/unsolicited", id)
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+		evaluated          bool
+	}{
+		{"GET", path, "", http.StatusOK, false},
+		{"POST", path, `{}`, http.StatusOK, true},
+		{"GET", path, "", http.StatusOK, true},
+		{"GET", "/api/v1/messages/999999/unsolicited", "", http.StatusNotFound, false},
+		{"POST", "/api/v1/messages/999999/unsolicited", `{}`, http.StatusNotFound, false},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("X-Api-Key", activityTestAPIKey)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Router().ServeHTTP(rec, req)
+		require.Equal(t, tc.status, rec.Code, rec.Body.String())
+		if tc.status == http.StatusOK {
+			var result store.MessageUnsolicited
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+			assert.Equal(t, id, result.MessageID)
+			assert.Equal(t, tc.evaluated, result.Evaluated)
+		}
+	}
+}
 
 func TestTriageFeedbackRequiresOwner(t *testing.T) {
 	srv, reg := newTestServerWithAgentGrants(t)

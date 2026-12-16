@@ -108,8 +108,7 @@ func (s *Store) unsolicitedSubject(ctx context.Context, tx *loggedTx, m contactM
 }
 
 func (s *Store) priorThreadOrDomain(ctx context.Context, tx *loggedTx, target contactMessage) (bool, error) {
-	eligible := `m.id<>? AND m.deleted_at IS NULL
-		AND m.deleted_from_source_at IS NULL AND NOT ` + s.activityUnsentSQL()
+	eligible := `m.id<>? AND m.deleted_at IS NULL AND NOT ` + s.activityUnsentSQL()
 	var prior bool
 	if !target.email {
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages m
@@ -214,26 +213,14 @@ func (s *Store) completeMailCoverage(ctx context.Context, tx *loggedTx, sourceID
 	// other source already containing mail. Coverage is only established for Gmail.
 	var incomplete bool
 	args := append([]any{sourceID}, fingerprints...)
-	args = append(args, fingerprints...)
-	args = append(args, fingerprints...)
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sources src
   WHERE (src.id=? OR src.source_type IN ('gmail','imap','msmail','o365','mbox','hey','apple-mail','pst','eml','emlx','maildir','google-groups')
     OR EXISTS (SELECT 1 FROM messages m WHERE m.source_id=src.id AND COALESCE(m.message_type,'') IN ('','email')))
   AND (src.source_type <> 'gmail' OR COALESCE(src.sync_cursor,'')='' OR NOT EXISTS (
-    SELECT 1 FROM sync_runs fullrun WHERE fullrun.source_id=src.id AND fullrun.sync_type='full'
-    AND fullrun.status='completed' AND fullrun.completed_at IS NOT NULL AND fullrun.errors_count=0
-    AND COALESCE(fullrun.error_message,'')='' AND COALESCE(fullrun.cursor_after,'')<>''
-    AND fullrun.request_fingerprint IN (?,?,?,?)) OR NOT EXISTS (
     SELECT 1 FROM sync_runs poll WHERE poll.id=(SELECT id FROM sync_runs WHERE source_id=src.id AND sync_type<>'webhook' ORDER BY started_at DESC,id DESC LIMIT 1)
-    AND poll.status='completed' AND poll.completed_at IS NOT NULL AND poll.errors_count=0
-    AND COALESCE(poll.error_message,'')='' AND poll.cursor_after=src.sync_cursor
-    AND (poll.sync_type='incremental' OR (poll.sync_type='full' AND poll.request_fingerprint IN (?,?,?,?))))
-   OR EXISTS (SELECT 1 FROM sync_runs bad WHERE bad.source_id=src.id AND bad.sync_type<>'webhook'
-    AND bad.status='completed' AND (bad.errors_count>0 OR COALESCE(bad.error_message,'')<>'')
-    AND bad.id > COALESCE((SELECT MAX(base.id) FROM sync_runs base WHERE base.source_id=src.id
-      AND base.sync_type='full' AND base.status='completed' AND base.completed_at IS NOT NULL
-      AND base.errors_count=0 AND COALESCE(base.error_message,'')='' AND COALESCE(base.cursor_after,'')<>''
-      AND base.request_fingerprint IN (?,?,?,?)),0))
+    AND poll.sync_type='full' AND poll.status='completed' AND poll.completed_at IS NOT NULL AND poll.errors_count=0
+    AND COALESCE(poll.error_message,'')='' AND COALESCE(poll.cursor_after,'')<>'' AND poll.cursor_after=src.sync_cursor
+    AND poll.request_fingerprint IN (?,?,?,?))
    OR NOT EXISTS (SELECT 1 FROM sync_runs latest WHERE latest.id=(SELECT id FROM sync_runs WHERE source_id=src.id ORDER BY started_at DESC,id DESC LIMIT 1)
     AND latest.status='completed' AND latest.completed_at IS NOT NULL AND latest.errors_count=0 AND COALESCE(latest.error_message,'')='')))`, args...).Scan(&incomplete)
 	return err == nil && !incomplete

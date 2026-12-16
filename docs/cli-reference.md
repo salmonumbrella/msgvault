@@ -710,6 +710,8 @@ saves `not_unsolicited` and a reason.
    message being evaluated, excluding the message itself. It also covers an
    earlier sender from that host
    in the same thread; ties and undated messages count in the sender's favor.
+   Mail deleted at the provider remains evidence, while locally deleted mail
+   does not.
 
 Otherwise the default is `not_unsolicited` with `fail_open`. Missing dates,
 unreadable evidence, incomplete syncs and group chats cannot produce an
@@ -723,11 +725,12 @@ a plain-text discount ad with a matching promotional subject and short
 sales pitch, bulk precedence, unsubscribe and no-reply signals, and no list ID
 can produce `unsolicited` with reason `classifier`. Additional text such as
 a request for help or a prospective customer's question prevents a match.
-Positive labels require an unrestricted Gmail full sync without skipping Spam
-and Trash, no completed sync with errors since that baseline, and a clean,
-consistent latest sync for every mail source. Other mail source types fail open.
-Incremental runs do not record whether Spam and Trash were skipped, so enabling
-that setting after a baseline is not detected until the next full sync. Many
+Positive labels require every mail source to be Gmail with a clean, unrestricted
+full sync as its latest poll, without skipping Spam or Trash, and a matching
+source cursor. A later incremental poll makes a saved positive read as
+`fail_open` until another qualifying full sync. Configured IMAP, mbox, EML and
+other non-Gmail mail sources block positive labels. Errors and insufficient
+evidence both report `fail_open`. Many
 legacy sent recipients with missing envelope addresses, or more than 2,048
 related or unprovable recipient rows, make domain evidence fail open.
 
