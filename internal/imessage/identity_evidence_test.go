@@ -185,7 +185,7 @@ func TestIdleImportLeavesConversationStats(t *testing.T) {
 	assert.Zero(t, changed, "an idle run leaves the stored counts")
 }
 
-// A concurrent change cannot hide a mismatch in the fingerprint's snapshot.
+// A concurrent committed change must be invisible to the identity scan's snapshot.
 // Evidence saved on a later matching run must still reject the original conflict.
 func TestIdentityEvidenceSurvivesChatDBChangingMidCheck(t *testing.T) {
 	testutil.SkipIfPostgres(t, "identity evidence needs the SQLite raw-revision triggers; PostgreSQL reports no revision")

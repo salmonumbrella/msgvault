@@ -45,6 +45,7 @@ type Client struct {
 // Archive reads and writes still go through the store.
 type importRun struct {
 	*Client
+
 	tx                *sql.Tx
 	attachmentQuery   string
 	participantCounts map[int64]int
@@ -53,7 +54,8 @@ type importRun struct {
 // ClientOption configures a Client.
 type ClientOption func(*Client)
 
-// ResumeAfter requests a starting point. The import validates it in its own snapshot.
+// ResumeAfter requests a starting point; validation is deferred until import,
+// when the anchor is checked against the import's snapshot.
 func (c *Client) ResumeAfter(_ context.Context, rowID int64, guid string) {
 	c.resume = &messageAnchor{ROWID: rowID, GUID: guid}
 }
@@ -194,7 +196,10 @@ func (c *Client) Import(
 	return c.ImportWithProgress(ctx, s, sourceID, nil)
 }
 
-// ImportWithProgress reports cumulative progress after each page.
+// ImportWithProgress reports cumulative progress after each page. It holds a
+// chat.db read snapshot and the client's sole pooled connection through the
+// scan, which can delay WAL checkpoints. The callback must not call
+// CountFilteredMessages on this client, as it would wait for that connection.
 func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceID int64, onProgress func(ImportSummary)) (summary *ImportSummary, err error) {
 	summary = &ImportSummary{}
 	tx, err := c.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -287,7 +292,11 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 		}
 		return err
 	}
-	defer func() { err = finalize(err) }()
+	defer func() {
+		// Release the source snapshot before recomputing archive statistics.
+		_ = tx.Rollback()
+		err = finalize(err)
+	}()
 
 	for {
 		if err := ctx.Err(); err != nil {
