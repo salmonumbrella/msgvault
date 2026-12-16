@@ -224,9 +224,24 @@ func (f *recoveryFixture) message(t *testing.T, eventID, body string, ts int64) 
 	return f.backup.encrypted(t, eventID, ts, event.EventMessage, map[string]any{"msgtype": "m.text", "body": body})
 }
 
+func plainText(eventID, body string, ts int64) *event.Event {
+	return &event.Event{ID: id.EventID(eventID), Sender: "@member:example.org", Timestamp: ts, Type: event.EventMessage,
+		Content: event.Content{Parsed: &event.MessageEventContent{MsgType: event.MsgText, Body: body}}}
+}
+
+func plainEdit(eventID, target, body string, ts int64) *event.Event {
+	evt := plainText(eventID, body, ts)
+	evt.Content.AsMessage().SetEdit(id.EventID(target))
+	return evt
+}
+
 func (f *recoveryFixture) edit(t *testing.T, eventID, target, body string, ts int64) *event.Event {
 	t.Helper()
-	return f.backup.encrypted(t, eventID, ts, event.EventMessage, map[string]any{"msgtype": "m.text", "body": "* " + body, "m.new_content": map[string]any{"msgtype": "m.text", "body": body}, "m.relates_to": map[string]any{"rel_type": "m.replace", "event_id": target}})
+	return f.backup.encrypted(t, eventID, ts, event.EventMessage, plainEdit(eventID, target, body, ts).Content.AsMessage())
+}
+
+func redactEvent(target id.EventID) *event.Event {
+	return &event.Event{ID: "$redact" + target, Type: event.EventRedaction, Redacts: target, Content: event.Content{Raw: map[string]any{}}}
 }
 
 func (f *recoveryFixture) checkEdits(t *testing.T, target, applied string, pending ...string) {
@@ -249,12 +264,64 @@ func (f *recoveryFixture) checkEdits(t *testing.T, target, applied string, pendi
 	if len(pending) == 0 {
 		check.NotContains(metadata, "matrix_pending_edit_note")
 		check.NotContains(metadata, "matrix_pending_edits")
+		check.NotContains(metadata, "matrix_pending_edits_truncated")
 		return
 	}
 	check.Contains(metadata["matrix_pending_edit_note"], "may predate")
 	check.Len(metadata["matrix_pending_edits"], len(pending))
 	for _, key := range pending {
 		check.Contains(metadata["matrix_pending_edits"], key)
+	}
+}
+
+func TestImportEncryptedEditQuietArchive(t *testing.T) {
+	req, check := require.New(t), assert.New(t)
+	f := newRecoveryFixture(t)
+	convID, err := f.store.EnsureConversation(t.Context(), f.sourceID, "!room:example.org", "")
+	req.NoError(err)
+	// Seed an older archive with no pending-edit cursor or warning.
+	imp := NewImporter(f.store, backupRuntime(t, f.server.URL, f.backup))
+	for _, evt := range []*event.Event{plainText("$original", "original", 10), f.edit(t, "$edit", "$original", "updated", 20)} {
+		req.NoError(imp.persistEvent(t.Context(), f.sourceID, convID, evt, attachmentpolicy.Conversation{}, ImportOptions{}, &ImportSummary{}))
+	}
+	f.checkEdits(t, "$original", "")
+	f.quiet, f.left = true, true
+	opts := ImportOptions{UserID: "@archive:example.org", SkipKeyBackup: true, ExcludeRooms: []string{"!room:example.org"}}
+	_, err = imp.Import(t.Context(), opts)
+	req.NoError(err)
+	f.checkEdits(t, "$original", "")
+	opts.ExcludeRooms = nil
+	sum, err := imp.Import(t.Context(), opts)
+	req.NoError(err)
+	check.Equal(int64(1), sum.PendingEncrypted)
+	check.Zero(f.backup.versionFetches)
+	f.checkEdits(t, "$original", "", "$edit")
+	resume := f.interrupt(t, "UPDATE OF metadata", "messages", "NEW", "NEW.source_message_id = '$original'")
+	_, err = f.run(t, false, false)
+	req.NoError(err)
+	resume()
+	f.checkEdits(t, "$original", "", "$edit")
+}
+
+func TestImportEncryptedEditAbsentAndDeletedTargets(t *testing.T) {
+	req := require.New(t)
+	f := newRecoveryFixture(t)
+	edit := f.edit(t, "$edit", "$original", "updated", 20)
+	f.timeline = []*event.Event{plainText("$original", "original", 10), edit}
+	_, err := f.run(t, false, false)
+	req.NoError(err)
+	f.checkEdits(t, "$original", "", "$edit")
+	f.timeline = []*event.Event{redactEvent("$original")}
+	_, err = f.run(t, false, false)
+	req.NoError(err)
+	f.checkEdits(t, "$original", "")
+	f.timeline = []*event.Event{edit, f.edit(t, "$orphan", "$missing", "orphan", 30)}
+	for _, full := range []bool{false, false, true} {
+		sum, err := f.run(t, false, full)
+		req.NoError(err)
+		assert.Zero(t, sum.RelationsUnresolved)
+		assert.Equal(t, int64(2), sum.PendingEncrypted)
+		f.checkEdits(t, "$original", "")
 	}
 }
 
@@ -275,8 +342,10 @@ func TestImportEncryptedEditPendingRecovery(t *testing.T) {
 	req.ErrorContains(err, "interrupted recovery")
 	f.checkEdits(t, "$original", "")
 	resume()
+	f.quiet = true // Retry from the archive without another delivery of the edit.
 	sum, err := f.run(t, false, false)
 	req.NoError(err)
+	f.quiet = false
 	check.Equal(int64(1), sum.PendingEncrypted)
 	check.Equal(encryptedPlaceholder, f.body(t, "$edit"))
 	check.Equal("original", f.body(t, "$original"))
@@ -284,9 +353,14 @@ func TestImportEncryptedEditPendingRecovery(t *testing.T) {
 	after, err := f.store.GetMessageRaw(ids["$original"])
 	req.NoError(err)
 	check.Equal(before, after)
+	if !f.store.IsPostgreSQL() {
+		var indexed int64
+		req.NoError(f.store.DB().QueryRowContext(t.Context(), `SELECT rowid FROM messages_fts WHERE messages_fts MATCH '"original"'`).Scan(&indexed))
+		check.Equal(ids["$original"], indexed)
+	}
 
 	// An older readable version can still replace the original while keys are missing.
-	f.timeline = append(f.timeline, matrixTestEvent(t, `{"type":"m.room.message","event_id":"$older","sender":"@member:example.org","origin_server_ts":20,"content":{"m.new_content":{"msgtype":"m.text","body":"older"},"m.relates_to":{"rel_type":"m.replace","event_id":"$original"}}}`))
+	f.timeline = append(f.timeline, plainEdit("$older", "$original", "older", 20))
 	_, err = f.run(t, false, true)
 	req.NoError(err)
 	check.Equal("older", f.body(t, "$original"))
@@ -304,13 +378,13 @@ func TestImportEncryptedEditPendingRedaction(t *testing.T) {
 	f := newRecoveryFixture(t)
 	first := f.edit(t, "$first", "$original", "first", 20)
 	second := f.edit(t, "$second", "$original", "second", 30)
-	original := matrixTestEvent(t, `{"type":"m.room.message","event_id":"$original","sender":"@member:example.org","origin_server_ts":10,"content":{"msgtype":"m.text","body":"original"}}`)
+	original := plainText("$original", "original", 10)
 	f.timeline = []*event.Event{second, original, first}
 	_, err := f.run(t, false, false)
 	req.NoError(err)
 	f.checkEdits(t, "$original", "", "$first", "$second")
 	for _, edit := range []*event.Event{second, first} {
-		f.timeline = []*event.Event{{ID: "$redact" + edit.ID, Type: event.EventRedaction, Redacts: edit.ID, Content: event.Content{Raw: map[string]any{}}}}
+		f.timeline = []*event.Event{redactEvent(edit.ID)}
 		_, err = f.run(t, false, false)
 		req.NoError(err)
 		if edit == second {
@@ -332,7 +406,7 @@ func TestImportEncryptedEditPendingRedaction(t *testing.T) {
 func TestImportEncryptedEditKeepsNewestPendingUntilSuperseded(t *testing.T) {
 	req, check := require.New(t), assert.New(t)
 	f := newRecoveryFixture(t)
-	f.timeline = []*event.Event{matrixTestEvent(t, `{"type":"m.room.message","event_id":"$original","sender":"@member:example.org","origin_server_ts":10,"content":{"msgtype":"m.text","body":"original"}}`)}
+	f.timeline = []*event.Event{plainText("$original", "original", 10)}
 	var pending []string
 	for i := range maxPendingEdits + 1 {
 		key := fmt.Sprintf("$edit-%02d", i)
@@ -344,7 +418,15 @@ func TestImportEncryptedEditKeepsNewestPendingUntilSuperseded(t *testing.T) {
 	// At equal timestamps the event ID breaks the tie.
 	f.checkEdits(t, "$original", "", pending[1:]...)
 
-	f.timeline = []*event.Event{matrixTestEvent(t, `{"type":"m.room.message","event_id":"$newest","sender":"@member:example.org","origin_server_ts":30,"content":{"m.new_content":{"msgtype":"m.text","body":"newest"},"m.relates_to":{"rel_type":"m.replace","event_id":"$original"}}}`)}
+	f.timeline = nil
+	for _, key := range pending[1:] {
+		f.timeline = append(f.timeline, redactEvent(id.EventID(key)))
+	}
+	_, err = f.run(t, false, false)
+	req.NoError(err)
+	f.checkEdits(t, "$original", "", pending[0])
+
+	f.timeline = []*event.Event{plainEdit("$newest", "$original", "newest", 30)}
 	sum, err := f.run(t, false, false)
 	req.NoError(err)
 	check.Equal(int64(len(pending)), sum.PendingEncrypted)
@@ -375,6 +457,9 @@ func TestImportEncryptedEditRejectsInvalidAndStaleRelations(t *testing.T) {
 	req.NoError(err)
 	check.Equal(encryptedPlaceholder, f.body(t, "$copy"))
 	check.Equal("current", f.body(t, "$original"))
+	f.checkEdits(t, "$original", "$current")
+	_, err = f.run(t, false, true)
+	req.NoError(err)
 	f.checkEdits(t, "$original", "$current")
 }
 
@@ -917,7 +1002,11 @@ func TestImportRecoveryRejectsReplayedIndex(t *testing.T) {
 				check.Contains(string(raw), `"ciphertext"`)
 				metadata, err := f.store.GetMessageMetadata(ids["$second"])
 				req.NoError(err)
-				check.False(metadata.Valid, "a replayed copy is never recovered")
+				if kind == "edit" {
+					check.JSONEq(`{"matrix_replay_conflict":"$first"}`, metadata.String)
+				} else {
+					check.False(metadata.Valid, "a replayed copy is never recovered")
+				}
 				switch kind {
 				case "reaction":
 					req.NoError(f.store.DB().QueryRowContext(t.Context(), `SELECT count(*) FROM reactions`).Scan(&recovered))
@@ -1171,7 +1260,7 @@ func TestImportRecoveryPrefersOriginalBeforeCopiedCiphertext(t *testing.T) {
 }
 
 func TestImportRecoveryFinishesInterruptedReplayFix(t *testing.T) {
-	for _, mode := range []string{"before the copy is rewritten", "before the claim moves"} {
+	for _, mode := range []string{"before the copy is rewritten", "during metadata rollback", "before the claim moves"} {
 		t.Run(mode, func(t *testing.T) {
 			req, check := require.New(t), assert.New(t)
 			f := newRecoveryFixture(t)
@@ -1194,15 +1283,30 @@ func TestImportRecoveryFinishesInterruptedReplayFix(t *testing.T) {
 			if mode == "before the copy is rewritten" {
 				table, when = "messages", "OLD.source_message_id = '$z-replayed'"
 			}
-			resume := f.interrupt(t, "UPDATE", table, "NEW", when)
+			operation := "UPDATE"
+			if mode == "during metadata rollback" {
+				edit := f.edit(t, "$edit", "$z-replayed", "update", 30)
+				edit.Sender = replayed.Sender
+				edit.Content.AsEncrypted().SessionID = "absent"
+				f.timeline = []*event.Event{edit}
+				_, err = f.run(t, false, false)
+				req.NoError(err)
+				f.checkEdits(t, "$z-replayed", "", "$edit")
+				operation, table, when = "UPDATE OF metadata", "messages", "NEW.source_message_id = '$z-replayed'"
+			}
+			resume := f.interrupt(t, operation, table, "NEW", when)
 			_, err = f.run(t, true, true)
 			req.ErrorContains(err, "interrupted recovery")
+			if mode == "during metadata rollback" {
+				f.checkEdits(t, "$z-replayed", "", "$edit")
+			}
 			resume()
 			for range 2 {
 				_, err = f.run(t, true, false)
 				req.NoError(err)
 				check.Equal("original sender's text", f.body(t, "$a-original"))
 				check.Equal(encryptedPlaceholder, f.body(t, "$z-replayed"))
+				f.checkEdits(t, "$z-replayed", "")
 			}
 		})
 	}

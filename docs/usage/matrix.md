@@ -105,14 +105,15 @@ its placeholder. Other encrypted events stay as
 `[encrypted message — keys unavailable]` with their raw ciphertext.
 
 When a newer encrypted edit names a message from the same sender in the same
-room, msgvault marks that message as edited. The text stays searchable, and
-`matrix_pending_edit_note` in the message metadata warns that the text may
-predate the edit. The note tracks the 32 newest pending edits and clears when
-all of them have been decrypted, superseded, or redacted.
+room, msgvault marks the message as edited and keeps its text searchable.
+In the archive, look for `matrix_pending_edit_note` in `messages.metadata` to
+see whether the text may predate an edit. Sync checks existing placeholders
+even without backup keys. It tracks up to 32 pending edit IDs per message
+and checks for older surviving edits before clearing the last warning.
 
-Events from senders that encrypt their relations under MSC4392 recover without
-reply or reaction links, because the Matrix specification requires msgvault to
-ignore relations inside encrypted content.
+Senders using MSC4392 can encrypt the relation itself. Those edits cannot be
+flagged. Replies and reactions also lose their links because the Matrix
+specification requires msgvault to ignore relations inside encrypted content.
 
 Sync also recovers earlier placeholders in quiet or left rooms that pass your
 room filters. Newly archived placeholders get an immediate attempt, while a
@@ -120,9 +121,9 @@ placeholder whose key was missing gets another attempt after the backup
 changes, at most once an hour. If reading a room's backup fails, the next sync
 tries again, and `--full` retries every placeholder.
 
-Edits waiting for an encrypted original are accepted only from that original's
-outer sender. Each original keeps at most 32 pending edits, retaining the
-newest by timestamp and then event ID; older edits evicted from this queue are
+While an original is encrypted, msgvault queues decrypted edits only from
+its outer sender. The queue keeps the 32 newest edits per original, ordered
+by timestamp and then event ID. Older edits evicted from this queue are
 not replayed automatically.
 
 Recovery runs after joined-room history finishes. The pending count includes

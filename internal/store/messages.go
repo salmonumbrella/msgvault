@@ -486,6 +486,7 @@ type MessageWithRawMetadata struct {
 // MessageRelationTarget is the identity needed to authorize a provider-side
 // relation such as an edit without loading the target body.
 type MessageRelationTarget struct {
+	Deleted        bool
 	ConversationID int64
 	SenderID       sql.NullInt64
 }
@@ -494,10 +495,10 @@ type MessageRelationTarget struct {
 func (s *Store) GetMessageRelationTarget(ctx context.Context, messageID int64) (MessageRelationTarget, error) {
 	var target MessageRelationTarget
 	err := s.db.QueryRowContext(ctx, `
-		SELECT conversation_id, sender_id
+		SELECT conversation_id, sender_id, deleted_from_source_at IS NOT NULL
 		FROM messages
 		WHERE id = ?
-	`, messageID).Scan(&target.ConversationID, &target.SenderID)
+	`, messageID).Scan(&target.ConversationID, &target.SenderID, &target.Deleted)
 	if err != nil {
 		return MessageRelationTarget{}, fmt.Errorf("get message relation target %d: %w", messageID, err)
 	}

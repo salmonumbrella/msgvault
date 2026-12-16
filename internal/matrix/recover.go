@@ -111,19 +111,76 @@ func (imp *Importer) earlierRollbackCopy(ctx context.Context, sourceID, convID i
 	return nil
 }
 
+// visitPendingEdits reads the room's pending ciphertext in recovery order.
+// A target restricts an overflow refill to replacements of one message.
+func (imp *Importer) visitPendingEdits(ctx context.Context, convID, after int64, target id.EventID, visit func(*event.Event) error) (int64, error) {
+	for {
+		page, err := imp.store.MatrixDueEncryptedEvents(ctx, convID, after, store.MatrixRecoveryDue{All: true}, recoveryPageSize)
+		if err != nil || len(page) == 0 {
+			return after, err
+		}
+		for _, item := range page {
+			after = item.MessageID
+			edit, err := decodeArchivedEvent(item.Ciphertext)
+			if err != nil || edit.Type != event.EventEncrypted || edit.ID == "" || edit.Sender == "" || !parseContent(edit) {
+				continue
+			}
+			replace := edit.Content.AsEncrypted().RelatesTo.GetReplaceID()
+			if replace == "" || target != "" && replace != target {
+				continue
+			}
+			pending, err := imp.pendingReplacement(ctx, item.MessageID, edit)
+			if err != nil {
+				return after, err
+			}
+			if pending == nil {
+				continue
+			}
+			if err := visit(pending); err != nil {
+				return after, err
+			}
+		}
+		if len(page) < recoveryPageSize {
+			return after, nil
+		}
+	}
+}
+
 // recoverPlaceholders decrypts archived placeholders with keys from the
 // account's key backup, then counts the placeholders that remain.
-func (imp *Importer) recoverPlaceholders(ctx context.Context, sourceID int64, opts ImportOptions, sum *ImportSummary) error {
-	err := imp.recoverRooms(ctx, sourceID, opts, sum)
+func (imp *Importer) recoverPlaceholders(ctx context.Context, sourceID int64, state *SyncState, opts ImportOptions, sum *ImportSummary) error {
+	err := imp.recoverRooms(ctx, sourceID, state, opts, sum)
 	pending, countErr := imp.store.CountMatrixPending(ctx, sourceID, opts.Rooms, opts.ExcludeRooms)
 	sum.PendingEncrypted = pending
 	return errors.Join(err, countErr)
 }
 
-func (imp *Importer) recoverRooms(ctx context.Context, sourceID int64, opts ImportOptions, sum *ImportSummary) error {
+func (imp *Importer) recoverRooms(ctx context.Context, sourceID int64, state *SyncState, opts ImportOptions, sum *ImportSummary) error {
 	rooms, err := imp.store.MatrixPendingRooms(ctx, sourceID, opts.Rooms, opts.ExcludeRooms, opts.MediaPolicy)
-	if err != nil || len(rooms) == 0 || opts.SkipKeyBackup {
+	if err != nil {
 		return err
+	}
+	// Check archived ciphertext after history has arrived, independently
+	// of keys and cooldowns. Older archives start at zero. SQLite can reuse
+	// a collected message ID, so include every newly added placeholder.
+	after := state.PendingEditsThrough
+	for messageID := range imp.added {
+		after = min(after, messageID-1)
+	}
+	through := after
+	for _, room := range rooms {
+		last, err := imp.visitPendingEdits(ctx, room.ConversationID, after, "", func(edit *event.Event) error {
+			target := edit.Content.AsEncrypted().RelatesTo.GetReplaceID()
+			return imp.updateEncryptedEdit(ctx, sourceID, room.ConversationID, target, edit, true)
+		})
+		if err != nil {
+			return err
+		}
+		through = max(through, last)
+	}
+	state.PendingEditsThrough = through
+	if len(rooms) == 0 || opts.SkipKeyBackup {
+		return nil
 	}
 	if imp.runtime.key == nil {
 		sum.BackupFailure = imp.runtime.backupKeyError
@@ -214,11 +271,6 @@ func (imp *Importer) recoverRoom(ctx context.Context, sourceID int64, room store
 				}
 				sum.RelationsUnresolved++
 			}
-			// A decrypted relation may have been queued or rejected instead
-			// of applied. Its ciphertext no longer warrants a warning.
-			if err := imp.updateEncryptedEdit(ctx, sourceID, room.ConversationID, rel.replaceID, rel.plain, false); err != nil {
-				return err
-			}
 			if err := imp.store.DeleteMatrixPlaceholder(ctx, sourceID, rel.MessageID); err != nil {
 				return err
 			}
@@ -252,7 +304,19 @@ func (imp *Importer) applyDecrypted(ctx context.Context, sourceID, convID int64,
 	if err != nil {
 		return false, false, err
 	}
-	if !allowed || deleted || !parsed {
+	if !allowed && item.replaceID != "" {
+		// A rejected edit stays encrypted. Remember the winner so a later
+		// sync without keys cannot mistake the replay for a pending edit.
+		holder, err := imp.store.MatrixMegolmClaim(ctx, convID, item.session.String(), item.index)
+		if err != nil {
+			return false, false, err
+		}
+		if err := imp.recordReplayConflict(ctx, item.MessageID, holder); err != nil {
+			return false, false, err
+		}
+	}
+	// persistEdit handles parsed replacements, including queued edits.
+	if item.replaceID != "" && (!allowed || deleted || !parsed || plain.Type == event.EventReaction || plain.Content.AsMessage().NewContent == nil) {
 		if err := imp.updateEncryptedEdit(ctx, sourceID, convID, item.replaceID, plain, false); err != nil {
 			return false, false, err
 		}
@@ -363,23 +427,27 @@ func (imp *Importer) preferEarlierMessage(ctx context.Context, sourceID, convID 
 	}); err != nil {
 		return err
 	}
-	if err := imp.store.SetMessageEditedStateContext(ctx, holderID, false); err != nil {
-		return err
-	}
 	if err := imp.store.ClearMessageRepliesContext(ctx, sourceID, []int64{holderID}); err != nil {
 		return err
 	}
-	metadata, err := imp.mergedMetadata(ctx, holderID, map[string]any{
-		editEventKey: nil, editTSKey: nil, "referenced_message_id": nil,
-		"matrix_pending_edits": nil, "matrix_pending_edit_note": nil,
-		"matrix_media_content": nil, "matrix_media_content_version": nil,
-		"matrix_replay_conflict": item.plain.ID.String(),
-	})
-	if err != nil {
-		return err
-	}
-	if err := imp.store.SetMessageMetadataContext(ctx, holderID, sql.NullString{String: string(metadata), Valid: true}); err != nil {
+	if err := imp.recordReplayConflict(ctx, holderID, item.plain.ID.String()); err != nil {
 		return err
 	}
 	return imp.store.ReassignMatrixMegolmClaim(ctx, convID, item.session.String(), item.index, item.plain.ID.String())
+}
+
+func (imp *Importer) recordReplayConflict(ctx context.Context, messageID int64, winner string) error {
+	state, err := imp.editState(ctx, messageID)
+	if err != nil || state.Conflict == winner {
+		return err
+	}
+	values := editState{}.pendingMetadata()
+	values[editEventKey], values[editTSKey], values["referenced_message_id"] = nil, nil, nil
+	values["matrix_media_content"], values["matrix_media_content_version"] = nil, nil
+	values["matrix_replay_conflict"] = winner
+	metadata, err := mergeMetadata(state.stored, values)
+	if err != nil {
+		return err
+	}
+	return imp.store.SetMessageEditMetadataContext(ctx, messageID, sql.NullString{String: string(metadata), Valid: true}, false)
 }

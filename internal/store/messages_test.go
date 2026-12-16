@@ -82,6 +82,23 @@ func TestReactionSourceIdentityIsScopedBySource(t *testing.T) {
 	assert.Equal(reactions[1].messageID, remainingMessageID)
 }
 
+func TestSetMessageEditMetadataContext(t *testing.T) {
+	req, check := require.New(t), assert.New(t)
+	f := storetest.New(t)
+	id := f.CreateMessage("edited")
+	meta := sql.NullString{String: `{"note":"pending"}`, Valid: true}
+	req.NoError(f.Store.SetMessageEditMetadataContext(t.Context(), id, meta, true))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req.ErrorIs(f.Store.SetMessageEditMetadataContext(ctx, id, sql.NullString{}, false), context.Canceled)
+	var edited bool
+	var stored string
+	req.NoError(f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(
+		`SELECT is_edited, metadata FROM messages WHERE id = ?`), id).Scan(&edited, &stored))
+	check.True(edited)
+	check.JSONEq(meta.String, stored)
+}
+
 func TestMessageIDByMetadataValueMatchesOneConversation(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
