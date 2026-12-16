@@ -200,7 +200,7 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 			}
 			_, _ = fmt.Fprintf(output, "  Part %d\n", part.Part)
 			for i, text := range part.Versions {
-				_, _ = fmt.Fprintf(output, "    %d. %s\n", i+1, textutil.SanitizeTerminalMultiline(text))
+				_, _ = fmt.Fprintf(output, "    %d. %s\n", i+1, strings.ReplaceAll(textutil.SanitizeTerminalMultiline(text), "\n", "\n       "))
 			}
 		}
 	}

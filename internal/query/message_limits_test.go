@@ -100,4 +100,21 @@ func TestBoundedDuckDBMessageDetails(t *testing.T) {
 			}
 		}
 	})
+	t.Run("sms MIME fallback", func(t *testing.T) {
+		_, err := db.ExecContext(t.Context(), "UPDATE sqlite_db.messages SET message_type = 'sms' WHERE id = 1")
+		require.NoError(t, err)
+		_, err = db.ExecContext(t.Context(), "UPDATE sqlite_db.message_bodies SET body_text = '' WHERE message_id = 1")
+		require.NoError(t, err)
+		_, err = db.ExecContext(t.Context(), "UPDATE sqlite_db.message_raw SET raw_data = ?, raw_format = 'mime' WHERE message_id = 1", []byte("Content-Type: text/plain\r\n\r\nSynthetic SMS body."))
+		require.NoError(t, err)
+		detail, err := getMessageByQueryShared(t.Context(), db, noopRebind, nil, "sqlite_db.", "m.id = ?", 1)
+		require.NoError(t, err)
+		assert.Equal(t, "Synthetic SMS body.", detail.BodyText)
+		_, err = db.ExecContext(t.Context(), "UPDATE sqlite_db.message_raw SET raw_data = ?, raw_format = 'imessage_json' WHERE message_id = 1", []byte(`{"body":"secret raw JSON"}`))
+		require.NoError(t, err)
+		detail, err = getMessageByQueryShared(t.Context(), db, noopRebind, nil, "sqlite_db.", "m.id = ?", 1)
+		require.NoError(t, err)
+		assert.Empty(t, detail.BodyText)
+	})
+
 }

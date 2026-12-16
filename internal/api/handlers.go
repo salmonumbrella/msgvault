@@ -728,6 +728,8 @@ func messageDetailFromQuery(qMsg *query.MessageDetail) MessageDetail {
 		Body:              body,
 		BodyText:          new(qMsg.BodyText),
 		BodyHTML:          qMsg.BodyHTML,
+		EditHistory:       qMsg.EditHistory,
+		BodyNote:          qMsg.BodyNote,
 		Attachments:       attachments,
 	}
 }
@@ -927,7 +929,6 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 			}
 			s.maskMessageDetail(r, qMsg)
 			detail := messageDetailFromQuery(qMsg)
-			detail.EditHistory, detail.BodyNote = qMsg.EditHistory, qMsg.BodyNote
 			detail.SenderAuth = s.senderAuth(r.Context(), id, qMsg.SourceID, qMsg.MessageType, detail.FromEmail)
 			detail.Readout = s.senderClass(r.Context(), id, detail.FromEmail, detail.SenderAuth)
 			detail.BodyHTML = s.archivedRemoteImageHTML(r.Context(), id, detail.BodyHTML)
@@ -981,9 +982,7 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 	for _, att := range msg.Attachments {
 		attachments = append(attachments, attachmentInfoFromStore(att))
 	}
-	if !msg.BodyOmitted {
-		detail.EditHistory, detail.BodyNote = msg.EditHistory, msg.BodyNote
-	}
+	detail.EditHistory, detail.BodyNote = msg.EditHistory, msg.BodyNote
 	detail.SenderAuth = s.senderAuth(r.Context(), id, msg.SourceID, msg.MessageType, msg.FromEmail)
 	detail.Readout = s.senderClass(r.Context(), id, msg.FromEmail, detail.SenderAuth)
 	detail.Attachments = attachments

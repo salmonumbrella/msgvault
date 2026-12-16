@@ -450,7 +450,7 @@ func TestShowMessageEditHistory(t *testing.T) {
 	old := showMessageBodyOnly
 	t.Cleanup(func() { showMessageBodyOnly = old })
 	history := []summaryinfo.PartHistory{
-		{Part: 0, Versions: []string{"first\x1b[31m", "second"}},
+		{Part: 0, Versions: []string{"first\x1b[31m\ncontinuation", "second"}},
 		{Part: 2, Note: "Edit history could not be read."},
 	}
 	for _, tc := range []struct {
@@ -478,7 +478,7 @@ func TestShowMessageEditHistory(t *testing.T) {
 				assert.NotContains(t, text, "Part 1")
 			}
 			if len(tc.parts) > 1 {
-				assert.Contains(t, text, "  Part 0\n    1. first\n    2. second\n")
+				assert.Contains(t, text, "  Part 0\n    1. first\n       continuation\n    2. second\n")
 			}
 			out.Reset()
 			require.NoError(t, outputMessageJSON(&out, msg))

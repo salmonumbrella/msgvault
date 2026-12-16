@@ -19,6 +19,9 @@ func TestDecodeHistory(t *testing.T) {
 		want          []PartHistory
 		wantNote      string
 	}{
+		{"sparse damaged and retracted", imessageblob.RevisionBlob(t,
+			imessageblob.OriginalParts{"0": {"lo": 0, "le": 1}, "2": {"lo": 1, "le": 1}, "4": {"lo": 2, "le": 1}},
+			imessageblob.EditHistory{"0": {{"t": []byte("broken")}}, "2": {{"t": imessageblob.Streamtyped("survives")}}, "4": {{"t": imessageblob.Streamtyped("secret")}}}, 4), "independent", []PartHistory{{Part: 0, Note: "Edit history could not be read."}, {Part: 2, Versions: []string{"survives"}}}, "independent"},
 		{"event order and empty text", valid, 42, []PartHistory{{Part: 0, Versions: []string{"later alphabetically", "", "again"}}}, ""},
 		{"fully retracted", imessageblob.RevisionBlob(t, parts, events, 0), nil, nil, ""},
 		{"bad event list", imessageblob.RevisionBlob(t, parts, map[string]any{"0": 42}), "independent", []PartHistory{{Part: 0, Note: "Edit history could not be read."}}, "independent"},

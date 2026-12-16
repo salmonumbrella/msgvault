@@ -2,6 +2,7 @@ package summaryinfo
 
 import (
 	"encoding/json/v2"
+	"sort"
 	"strconv"
 )
 
@@ -29,10 +30,22 @@ func Decode(raw []byte) ([]PartHistory, string) {
 	}
 	r := ParseRevisions(payload.Summary)
 	var parts []PartHistory
-	for i := range len(r.Parts) {
+	indexes := make([]int, 0, len(r.Parts))
+	for key := range r.Parts {
+		i, err := strconv.Atoi(key)
+		if err == nil && i >= 0 && strconv.Itoa(i) == key {
+			indexes = append(indexes, i)
+		}
+	}
+	sort.Ints(indexes)
+	retracted := make(map[int]bool, len(r.RetractedParts))
+	for _, i := range r.RetractedParts {
+		retracted[i] = true
+	}
+	for _, i := range indexes {
 		key := strconv.Itoa(i)
 		history, edited := r.Edits[key]
-		if _, known := r.Parts[key]; !known || r.retracted[i] || !edited || !hasEdit(history) {
+		if _, known := r.Parts[key]; !known || retracted[i] || !edited || !hasEdit(history) {
 			continue
 		}
 		part := PartHistory{Part: int64(i)}

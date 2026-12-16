@@ -10,10 +10,10 @@ import (
 	"howett.net/plist"
 )
 
-// Messages stores original UTF-16 ranges and edit histories by decimal part index.
+// Revisions stores original UTF-16 ranges and edit histories by decimal part index.
 // The rp indexes and lo/le ranges must be plist integers. A summary with
 // decimal strings in those fields is ignored.
-type revisions struct {
+type Revisions struct {
 	Parts map[string]struct {
 		Location *int `plist:"lo"`
 		Length   *int `plist:"le"`
@@ -27,13 +27,13 @@ type revisions struct {
 }
 
 // ParseRevisions reads the original ranges, edit events and withdrawn part indexes.
-func ParseRevisions(blob []byte) revisions {
-	var r revisions
+func ParseRevisions(blob []byte) Revisions {
+	var r Revisions
 	if len(blob) == 0 {
 		return r
 	}
 	if _, err := plist.Unmarshal(blob, &r); err != nil || len(r.Parts) == 0 {
-		return revisions{}
+		return Revisions{}
 	}
 	for _, history := range r.Edits {
 		if hasEdit(history) {
@@ -56,17 +56,17 @@ func hasEdit(history any) bool {
 	return !ok || len(events) > 0
 }
 
-func (r revisions) Changed() bool {
+func (r Revisions) Changed() bool {
 	return r.hasEdits || len(r.retracted) > 0
 }
 
-func (r revisions) FullyRetracted() bool {
+func (r Revisions) FullyRetracted() bool {
 	return len(r.Parts) > 0 && len(r.retracted) == len(r.Parts)
 }
 
 // Current rebuilds the plain text column, whose offsets still refer to the
 // original message even when a replacement changes the length of a part.
-func (r revisions) Current(original string) (string, bool) {
+func (r Revisions) Current(original string) (string, bool) {
 	units := utf16.Encode([]rune(original))
 	// A boundary at a low surrogate would split an encoded rune.
 	splitsPair := func(i int) bool {

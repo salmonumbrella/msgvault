@@ -2218,7 +2218,7 @@ For iMessages, schema 5.137.0 adds two optional fields to this endpoint and
 index and a `versions` array of texts in Apple's recorded order. The first
 entry may already be an edit. If any event in a part is unreadable, a
 `note` replaces that part's entire `versions` array. Retracted parts are
-absent. The separate `body_note` string can appear without any history.
+absent. The separate `body_note` string can appear without any history. Remote byte limits can omit both fields when the raw iMessage data is too large.
 Conversation windows and verification-masked details omit both fields.
 
 **Response:**

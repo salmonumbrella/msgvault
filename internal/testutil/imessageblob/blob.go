@@ -79,9 +79,11 @@ func Streamtyped(text string) []byte {
 	case n <= math.MaxUint16:
 		buf = append(buf, 0x81)
 		buf = binary.LittleEndian.AppendUint16(buf, uint16(n))
-	default:
+	case uint64(n) <= math.MaxUint32:
 		buf = append(buf, 0x82)
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(n))
+	default:
+		panic("Streamtyped text exceeds uint32 length")
 	}
 	buf = append(buf, text...)
 	return append(buf, 0x86)

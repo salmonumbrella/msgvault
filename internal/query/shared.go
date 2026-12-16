@@ -641,7 +641,8 @@ func getMessageByQueryShared(ctx context.Context, db store.SQLReader, rebind reb
 		if err == nil && len(raw) != 0 {
 			msg.EditHistory, msg.BodyNote = summaryinfo.Decode(raw)
 		}
-	} else if msg.BodyText == "" && msg.BodyHTML == "" {
+	}
+	if msg.BodyText == "" && msg.BodyHTML == "" {
 		// If body is empty, try to extract from raw MIME.
 		if body, err := extractBodyFromRawShared(ctx, db, rebind, tablePrefix, msg.ID); err == nil && body != "" {
 			msg.BodyText = body
