@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"go.kenn.io/msgvault/internal/personfacts"
 	"go.kenn.io/msgvault/internal/textimport"
 	"go.kenn.io/msgvault/internal/vcard"
 )
@@ -34,6 +35,7 @@ type TriageFilter struct {
 }
 
 type TriageFeedbackInput struct {
+	Note           string `json:"note,omitempty"`
 	IdentifierType string `json:"identifier_type,omitempty"`
 	Identifier     string `json:"identifier,omitempty"`
 	Category       string `json:"category,omitempty"`
@@ -45,6 +47,7 @@ type TriageFeedbackInput struct {
 }
 
 type TriageFeedback struct {
+	Note           string     `json:"note,omitempty"`
 	ID             int64      `json:"id"`
 	IdentifierType string     `json:"identifier_type"`
 	Identifier     string     `json:"identifier"`
@@ -95,6 +98,12 @@ func triageIdentifier(ctx context.Context, tx *loggedTx, kind, raw string) (Cont
 		return "", "", invalid
 	}
 	switch kind {
+	case "domain":
+		host, err := personfacts.NormalizeHostname(raw)
+		if err != nil || strings.ContainsAny(raw, "@:/?#") {
+			return "", "", invalid
+		}
+		return "domain", host, nil
 	case string(ContactAddressDisplayName), "whatsapp_txt", "linkedin_export_name":
 		return "", "", invalid
 	case "message_import":
@@ -176,6 +185,9 @@ func (s *Store) triageSubject(ctx context.Context, tx *loggedTx, kind, raw strin
 		return TriageFeedback{}, nil, err
 	}
 	f := TriageFeedback{IdentifierType: kind, Identifier: value}
+	if addressKind == "domain" {
+		return f, []string{triageHandleKey(kind, value)}, nil
+	}
 	var id int64
 	if addressKind == ContactAddressProviderIdentity {
 		err := tx.QueryRowContext(ctx, `SELECT person_id FROM person_participants
@@ -193,7 +205,7 @@ func (s *Store) triageSubject(ctx context.Context, tx *loggedTx, kind, raw strin
 			return f, nil, err
 		}
 	}
-	keys := []string{"handle:" + addressIdentityKey(kind, "", "", f.Identifier)}
+	keys := []string{triageHandleKey(kind, f.Identifier)}
 	if id == 0 {
 		return f, keys, nil
 	}
@@ -203,6 +215,10 @@ func (s *Store) triageSubject(ctx context.Context, tx *loggedTx, kind, raw strin
 	}
 	f.PersonUID = uid
 	return f, append(keys, personKeys...), nil
+}
+
+func triageHandleKey(kind, value string) string {
+	return "handle:" + addressIdentityKey(kind, "", "", value)
 }
 
 // Keep this predicate in sync with the partial indexes for service-formatted contacts.
@@ -320,15 +336,15 @@ func triagePersonKeys(ctx context.Context, tx *loggedTx, id int64) (string, []st
 // changed hands. A merged profile may have independent decisions on other UIDs.
 func triageReconfirmation(ctx context.Context, tx *loggedTx, in TriageFeedbackInput) (TriageFeedback, []string, error) {
 	f := TriageFeedback{ReconfirmsID: in.ReconfirmID}
-	if in.Batch || (in.Source != "human" && !in.Instructed) || in.Identifier != "" ||
+	if in.Note != "" || in.Batch || (in.Source != "human" && !in.Instructed) || in.Identifier != "" ||
 		in.IdentifierType != "" || in.Category != "" || in.ConversationID != nil {
 		return f, nil, fmt.Errorf("%w: reconfirmation requires only a rolled-back ID and human instruction", ErrInvalidTriageFeedback)
 	}
 	var key string
 	err := tx.QueryRowContext(ctx, `SELECT identifier_type, identifier_value, category,
-		conversation_id, COALESCE(person_uid,''), subject_key
+		conversation_id, COALESCE(person_uid,''), subject_key, COALESCE(note,'')
 		FROM triage_feedback WHERE id=? AND outcome IN ('rolled_back','sweep') AND NOT batch`, *in.ReconfirmID).
-		Scan(&f.IdentifierType, &f.Identifier, &f.Category, &f.ConversationID, &f.PersonUID, &key)
+		Scan(&f.IdentifierType, &f.Identifier, &f.Category, &f.ConversationID, &f.PersonUID, &key, &f.Note)
 	if errors.Is(err, sql.ErrNoRows) {
 		return f, nil, errInvalidTriageReconfirmation
 	}
@@ -376,6 +392,10 @@ func (s *Store) recordTriageFeedback(ctx context.Context, in TriageFeedbackInput
 			if err != nil {
 				return err
 			}
+			if len(in.Note) > 1024 || strings.ContainsFunc(in.Note, unicode.IsControl) {
+				return fmt.Errorf("%w: note must be at most 1024 bytes without control characters", ErrInvalidTriageFeedback)
+			}
+			f.Note = strings.TrimSpace(in.Note)
 			f.ConversationID = in.ConversationID
 			if in.ConversationID != nil {
 				var exists bool
@@ -395,10 +415,10 @@ func (s *Store) recordTriageFeedback(ctx context.Context, in TriageFeedbackInput
 		}
 		err = tx.QueryRowContext(ctx, `INSERT INTO triage_feedback
 			(person_uid, identifier_type, identifier_value, subject_key, category, source,
-			 conversation_id, batch, instructed, outcome, created_at, reconfirms_id)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+			 conversation_id, batch, instructed, outcome, created_at, reconfirms_id, note)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
 			nullIfEmpty(f.PersonUID), f.IdentifierType, f.Identifier, keys[0], f.Category, f.Source,
-			f.ConversationID, f.Batch, f.Instructed, f.Outcome, f.CreatedAt, f.ReconfirmsID).Scan(&f.ID)
+			f.ConversationID, f.Batch, f.Instructed, f.Outcome, f.CreatedAt, f.ReconfirmsID, nullIfEmpty(f.Note)).Scan(&f.ID)
 		if err != nil || f.Outcome != "sweep" {
 			return err
 		}
@@ -485,18 +505,20 @@ func triageOutcome(ctx context.Context, tx *loggedTx, f TriageFeedback, keys []s
 	return "excluded", nil
 }
 
+const activeTriageExclusion = `removed_at IS NULL AND ` + triagePersonVisible + ` AND outcome='excluded'`
+
 // TriageExclusionsContext returns active exclusions for triage. Owner inspection
 // can also request the history of exclusions rolled back by a sweep.
 func (s *Store) TriageExclusionsContext(ctx context.Context, filter TriageFilter) (*TriageExclusions, error) {
 	result := &TriageExclusions{Exclusions: []TriageFeedback{}}
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		query := `SELECT id, identifier_type, identifier_value, COALESCE(person_uid,''), category,
-			source, conversation_id, batch, instructed, outcome, created_at, rolled_back_at, rolled_back_by, reconfirms_id
-			FROM triage_feedback WHERE removed_at IS NULL AND ` + triagePersonVisible + ` AND `
+			source, conversation_id, batch, instructed, outcome, created_at, rolled_back_at, rolled_back_by, reconfirms_id, COALESCE(note,'')
+			FROM triage_feedback WHERE `
 		if filter.IncludeRolledBack {
-			query += `outcome IN ('excluded','rolled_back','sweep')`
+			query += `removed_at IS NULL AND ` + triagePersonVisible + ` AND outcome IN ('excluded','rolled_back','sweep')`
 		} else {
-			query += `outcome='excluded'`
+			query += activeTriageExclusion
 		}
 		var args []any
 		if filter.Category != "" {
@@ -525,7 +547,7 @@ func (s *Store) TriageExclusionsContext(ctx context.Context, filter TriageFilter
 			var f TriageFeedback
 			if err := rows.Scan(&f.ID, &f.IdentifierType, &f.Identifier, &f.PersonUID, &f.Category,
 				&f.Source, &f.ConversationID, &f.Batch, &f.Instructed, &f.Outcome, &f.CreatedAt,
-				&f.RolledBackAt, &f.RolledBackBy, &f.ReconfirmsID); err != nil {
+				&f.RolledBackAt, &f.RolledBackBy, &f.ReconfirmsID, &f.Note); err != nil {
 				return err
 			}
 			f.State = "active"

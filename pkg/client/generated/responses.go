@@ -2345,6 +2345,34 @@ type UnlinkMessageTaskResponse = TaskLinkMutationResponse
 
 type UnlinkMessageTaskErrorResponse = ErrorResponse
 
+type GetUnsolicitedStatusResponse = MessageUnsolicited
+
+type GetUnsolicitedStatusErrorResponse = ErrorResponse
+
+type GetUnsolicitedStatusErrorResponseJSON = ErrorResponse
+
+type GetUnsolicitedStatusErrorResponseJSON403 = ErrorResponse
+
+type GetUnsolicitedStatusErrorResponseJSON404 = ErrorResponse
+
+type GetUnsolicitedStatusErrorResponseJSON503 = ErrorResponse
+
+type GetUnsolicitedStatusErrorResponseJSONDefault = ErrorResponse
+
+type EvaluateMessageUnsolicitedResponse = MessageUnsolicited
+
+type EvaluateMessageUnsolicitedErrorResponse = ErrorResponse
+
+type EvaluateMessageUnsolicitedErrorResponseJSON = ErrorResponse
+
+type EvaluateMessageUnsolicitedErrorResponseJSON403 = ErrorResponse
+
+type EvaluateMessageUnsolicitedErrorResponseJSON404 = ErrorResponse
+
+type EvaluateMessageUnsolicitedErrorResponseJSON503 = ErrorResponse
+
+type EvaluateMessageUnsolicitedErrorResponseJSONDefault = ErrorResponse
+
 type StartVisualAttachmentBuildResponse = Status
 
 type StartVisualAttachmentBuildErrorResponse = ErrorResponse
@@ -6707,6 +6735,32 @@ type UnlinkMessageTaskResp struct {
 	StatusCode   int
 	JSON200      *UnlinkMessageTaskResponse
 	JSONDefault  *UnlinkMessageTaskErrorResponse
+}
+
+type GetUnsolicitedStatusResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetUnsolicitedStatusResponse
+	JSON400      *GetUnsolicitedStatusErrorResponse
+	JSON401      *GetUnsolicitedStatusErrorResponseJSON
+	JSON403      *GetUnsolicitedStatusErrorResponseJSON403
+	JSON404      *GetUnsolicitedStatusErrorResponseJSON404
+	JSON503      *GetUnsolicitedStatusErrorResponseJSON503
+	JSONDefault  *GetUnsolicitedStatusErrorResponseJSONDefault
+}
+
+type EvaluateMessageUnsolicitedResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *EvaluateMessageUnsolicitedResponse
+	JSON400      *EvaluateMessageUnsolicitedErrorResponse
+	JSON401      *EvaluateMessageUnsolicitedErrorResponseJSON
+	JSON403      *EvaluateMessageUnsolicitedErrorResponseJSON403
+	JSON404      *EvaluateMessageUnsolicitedErrorResponseJSON404
+	JSON503      *EvaluateMessageUnsolicitedErrorResponseJSON503
+	JSONDefault  *EvaluateMessageUnsolicitedErrorResponseJSONDefault
 }
 
 type StartVisualAttachmentBuildResp struct {

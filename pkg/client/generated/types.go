@@ -9625,6 +9625,37 @@ func (m MessageTranscriptUnit) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(m))
 }
 
+type MessageUnsolicited struct {
+	AutomatedOutreachRule bool                      `json:"automated_outreach_rule"`
+	Evaluated             bool                      `json:"evaluated"`
+	EvaluatedAt           *time.Time                `json:"evaluated_at,omitempty"`
+	Label                 *MessageUnsolicitedLabel  `json:"label,omitempty"`
+	MessageID             int64                     `json:"message_id"`
+	Reason                *MessageUnsolicitedReason `json:"reason,omitempty"`
+}
+
+func (m MessageUnsolicited) Validate() error {
+	var errors runtime.ValidationErrors
+	if m.Label != nil {
+		if v, ok := any(m.Label).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Label", err)
+			}
+		}
+	}
+	if m.Reason != nil {
+		if v, ok := any(m.Reason).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Reason", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type MessagingRoute struct {
 	AccountID            string               `json:"account_id" validate:"required"`
 	BoundParticipantIds  []int64              `json:"bound_participant_ids" validate:"required"`
@@ -19418,6 +19449,7 @@ type TriageFeedback struct {
 	Identifier     string     `json:"identifier" validate:"required"`
 	IdentifierType string     `json:"identifier_type" validate:"required"`
 	Instructed     bool       `json:"instructed"`
+	Note           *string    `json:"note,omitzero"`
 	Outcome        string     `json:"outcome" validate:"required"`
 	PersonUID      *string    `json:"person_uid,omitzero"`
 	ReconfirmsID   *int64     `json:"reconfirms_id,omitempty"`
@@ -19439,6 +19471,7 @@ type TriageFeedbackInput struct {
 	Identifier     *string                   `json:"identifier,omitzero"`
 	IdentifierType *string                   `json:"identifier_type,omitzero"`
 	Instructed     *bool                     `json:"instructed,omitempty"`
+	Note           *string                   `json:"note,omitzero"`
 	ReconfirmID    *int64                    `json:"reconfirm_id,omitempty"`
 	Source         TriageFeedbackInputSource `json:"source" validate:"required"`
 }
@@ -19503,6 +19536,10 @@ func (u UnresolvedSummary) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type UnsolicitedEvaluation struct {
+	AutomatedOutreachRule *bool `json:"automated_outreach_rule,omitempty"`
 }
 
 type UpdateRequest struct {

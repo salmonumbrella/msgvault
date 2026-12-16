@@ -4637,6 +4637,7 @@ CREATE INDEX IF NOT EXISTS idx_delivery_policy_audit_latest
 
 -- Keep correction history, including exclusions later removed or undone as bulk.
 CREATE TABLE IF NOT EXISTS triage_feedback (
+    note TEXT,
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     person_uid TEXT,
     identifier_type TEXT NOT NULL,
@@ -4660,3 +4661,11 @@ CREATE INDEX IF NOT EXISTS idx_triage_person_history ON triage_feedback(person_u
     WHERE removed_at IS NULL AND NOT batch AND outcome IN ('excluded','rolled_back','sweep');
 CREATE INDEX IF NOT EXISTS idx_triage_category_time ON triage_feedback(category, created_at);
 CREATE INDEX IF NOT EXISTS idx_triage_conversation ON triage_feedback(conversation_id) WHERE conversation_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS message_unsolicited (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    automated_outreach_rule BOOLEAN NOT NULL,
+    evaluated_at TIMESTAMP NOT NULL
+);

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -48,6 +49,8 @@ type SenderRelationshipOptions struct {
 	// ExcludeMessageID prevents a draft receipt from using the draft itself
 	// as prior history, even if dedup retained source-native sent evidence.
 	ExcludeMessageID int64
+	// SentThrough limits outbound history, retaining ties and undated sends.
+	SentThrough time.Time
 }
 
 // SenderRelationships derives address-level relationships without reading
@@ -95,7 +98,7 @@ func (s *Store) SenderRelationshipsWithOptions(ctx context.Context, addresses []
 		if err := s.senderContactRelationships(ctx, tx, keys, sources, allowedSourceIDs != nil, options.ExcludeMessageID, result); err != nil {
 			return err
 		}
-		return s.senderKnownRelationships(ctx, tx, keys, sources, options.ExcludeMessageID, result)
+		return s.senderKnownRelationships(ctx, tx, keys, sources, options, result)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("resolve sender relationships: %w", err)
@@ -243,7 +246,7 @@ func (s *Store) senderContactRelationships(ctx context.Context, tx *loggedTx, ke
 // Chat evidence must be 1:1 and carry an exact historical recipient address.
 const senderOneToOneChat = `c.conversation_type IN ('chat','direct_chat') AND (SELECT COUNT(*) FROM conversation_participants cp WHERE cp.conversation_id=m.conversation_id)=2`
 
-func (s *Store) senderKnownRelationships(ctx context.Context, tx *loggedTx, keys []string, sources []int64, excluded int64, result map[string]SenderRelationshipEvidence) error {
+func (s *Store) senderKnownRelationships(ctx context.Context, tx *loggedTx, keys []string, sources []int64, options SenderRelationshipOptions, result map[string]SenderRelationshipEvidence) error {
 	var before int64
 	inspected := 0
 	for {
@@ -261,7 +264,7 @@ func (s *Store) senderKnownRelationships(ctx context.Context, tx *loggedTx, keys
 			maxMessages = s.maxSenderRelationshipMessagesOverride
 		}
 		limit := min(256, maxMessages-inspected)
-		ids, err := s.senderOutboundCandidateIDs(ctx, tx, pending, sources, excluded, before, limit+1)
+		ids, err := s.senderOutboundCandidateIDs(ctx, tx, pending, sources, options, before, limit+1)
 		if err != nil {
 			return err
 		}
@@ -310,8 +313,12 @@ func (s *Store) senderKnownRelationships(ctx context.Context, tx *loggedTx, keys
 	}
 }
 
-func (s *Store) senderOutboundCandidateIDs(ctx context.Context, tx *loggedTx, keys []string, sources []int64, excluded, before int64, limit int) ([]int64, error) {
-	scope, sourceArgs := senderSourceScope(sources, excluded)
+func (s *Store) senderOutboundCandidateIDs(ctx context.Context, tx *loggedTx, keys []string, sources []int64, options SenderRelationshipOptions, before int64, limit int) ([]int64, error) {
+	scope, sourceArgs := senderSourceScope(sources, options.ExcludeMessageID)
+	if !options.SentThrough.IsZero() {
+		scope += " AND (m.sent_at IS NULL OR m.sent_at <= ?)"
+		sourceArgs = append(sourceArgs, options.SentThrough.UTC())
+	}
 	args := make([]any, 0, len(keys)+len(sources)+3)
 	for _, key := range keys {
 		args = append(args, key)

@@ -176,6 +176,8 @@ type UpdateMessageTagsBody = MessageTagChange
 
 type CreateOrLinkMessageTaskBody = TaskLinkMutationRequest
 
+type EvaluateMessageUnsolicitedBody = UnsolicitedEvaluation
+
 type StartVisualAttachmentBuildBody = VisualBuildRequest
 
 type RetireVisualAttachmentGenerationBody = VisualRetireRequest

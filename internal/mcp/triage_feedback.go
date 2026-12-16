@@ -10,18 +10,25 @@ import (
 )
 
 const (
+	ToolGetUnsolicitedStatus  = "get_unsolicited_status"
 	ToolRecordTriageFeedback  = "record_triage_feedback"
 	ToolListTriageExclusions  = "list_triage_exclusions"
 	ToolRemoveTriageExclusion = "remove_triage_exclusion"
 )
 
 type TriageFeedbackBackend interface {
+	MessageUnsolicited(ctx context.Context, id int64) (*store.MessageUnsolicited, error)
 	RecordTriageFeedback(ctx context.Context, in store.TriageFeedbackInput) (*store.TriageFeedback, error)
 	ListTriageExclusions(ctx context.Context, filter store.TriageFilter) (*store.TriageExclusions, error)
 	RemoveTriageExclusion(ctx context.Context, id int64) error
 }
 
+type unsolicitedStatusArgs struct {
+	MessageID int64 `json:"message_id"`
+}
+
 type triageFeedbackArgs struct {
+	Note           string `json:"note,omitempty"`
 	IdentifierType string `json:"identifier_type,omitempty"`
 	Identifier     string `json:"identifier,omitempty"`
 	Category       string `json:"category,omitempty"`
@@ -38,6 +45,7 @@ type triageExclusionID struct {
 const triageSweepWarning = "Ten corrections by humans or instructed agents in the same category within 15 minutes undo exclusions learned in that window."
 
 var stableTriageFeedbackDefinitions = []toolDefinition{
+	readDefinition(ToolGetUnsolicitedStatus, "Read a local unsolicited label and reason without evaluating the message.", outputSchemaFor[unsolicitedStatusArgs](), outputSchemaFor[store.MessageUnsolicited](), (*handlers).getUnsolicitedStatus),
 	destructiveWriteDefinition(ToolRecordTriageFeedback, "Log an agent correction with identifier_type, identifier and shared category. Only set user_instructed on explicit user instruction (requires confirmation). Use reconfirm_id alone with user_instructed to restore a rolled-back exclusion. Instructed batch corrections count but never create exclusions. "+triageSweepWarning, outputSchemaFor[triageFeedbackArgs](), outputSchemaFor[store.TriageFeedback](), (*handlers).recordTriageFeedback),
 	readDefinition(ToolListTriageExclusions, "Inspect active and rolled-back triage exclusions. Filter by category or by identifier_type and identifier together.", outputSchemaFor[store.TriageFilter](), outputSchemaFor[store.TriageExclusions](), (*handlers).listTriageExclusions),
 	destructiveWriteDefinition(ToolRemoveTriageExclusion, "Remove an active local triage exclusion by ID after confirmation. Feedback history is retained.", outputSchemaFor[triageExclusionID](), outputSchemaFor[triageExclusionID](), (*handlers).removeTriageExclusion),
@@ -46,6 +54,14 @@ var stableTriageFeedbackDefinitions = []toolDefinition{
 // Invalid arguments are tool errors, so the MCP request itself succeeds.
 func invalidTriageArguments(message string) (*toolResult, error) {
 	return toolErrorResult(message), nil
+}
+
+func (h *handlers) getUnsolicitedStatus(ctx context.Context, req toolRequest) (*toolResult, error) {
+	var args unsolicitedStatusArgs
+	if decodeToolArguments(req, &args) != nil || args.MessageID <= 0 {
+		return invalidTriageArguments("Expected a positive message ID")
+	}
+	return daemonToolResult(h.triageFeedback.MessageUnsolicited(ctx, args.MessageID))
 }
 
 func (h *handlers) recordTriageFeedback(ctx context.Context, req toolRequest) (*toolResult, error) {
@@ -75,7 +91,7 @@ func (h *handlers) recordTriageFeedback(ctx context.Context, req toolRequest) (*
 		}
 	}
 	return daemonToolResult(h.triageFeedback.RecordTriageFeedback(ctx, store.TriageFeedbackInput{
-		Source: "agent", Instructed: args.UserInstructed, IdentifierType: args.IdentifierType, Identifier: args.Identifier, Category: args.Category,
+		Note: args.Note, Source: "agent", Instructed: args.UserInstructed, IdentifierType: args.IdentifierType, Identifier: args.Identifier, Category: args.Category,
 		ConversationID: args.ConversationID, Batch: args.Batch, ReconfirmID: args.ReconfirmID,
 	}))
 }

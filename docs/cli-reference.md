@@ -675,7 +675,53 @@ Use `remove` on an active ID to stop excluding it and keep its history.
 
 Only `active` rows apply. The `list` command also shows sweep history.
 Filter it by category, by `--identifier-type` and `--identifier` together,
-or by both. All four commands accept `--json`.
+or by both. All triage commands accept `--json`. Add `--note` to `add` to
+save a single line of up to 1,024 bytes. The list includes the note and
+creation time.
+
+### Check prior contact
+
+Use the shared category `unsolicited` for senders you always want to exempt.
+The `domain` type takes an exact host. For example, `example.org` does not
+cover `www.example.org` or `sales.example.org`.
+
+```bash
+msgvault triage-feedback add --category unsolicited --identifier-type domain --identifier example.org --note "Current supplier"
+msgvault triage-feedback evaluate 42
+msgvault triage-feedback status 42 --json
+```
+
+Replace `42` with an archive message ID. Only `evaluate` saves a decision.
+It leaves the message, sync state and provider untouched. No model is used.
+`status` returns `evaluated: false` before the first evaluation. An active
+exclusion immediately overrides a stored `unsolicited` label on read. Removing
+the exclusion reveals the saved result again. Re-evaluate to refresh it
+after changing contacts, exclusions or archive history.
+
+For a dated message with a clear sender, the first match wins. Each match
+saves `not_unsolicited` and a reason.
+
+1. `same_org` means the email host matches one of your account identities,
+   including accounts on shared mail providers.
+2. `excluded` means an active exclusion matches the handle, person or email host.
+3. `person_bound` means the sender belongs to a person. `prior_contact`
+   covers your own messages, earlier sends to the address or exact host,
+   an earlier sender from that host in this thread, or an earlier send in
+   this one-to-one chat. Later replies do not count. Ties and undated sends
+   count in the sender's favor.
+
+Otherwise the default is `not_unsolicited` with `fail_open`. Missing dates,
+unreadable evidence, incomplete syncs and group chats cannot produce an
+unsolicited label. Chat IDs can include the importing workspace even for
+external users, so msgvault does not infer membership from the prefix.
+Chats never reach the email rule.
+
+To allow the local rule for one evaluation, run
+`msgvault triage-feedback evaluate 42 --automated-outreach-rule`. Only
+a plain-text discount ad with a matching promotional subject and short
+sales pitch, bulk precedence, unsubscribe and no-reply signals, and no list ID
+can produce `unsolicited` with reason `classifier`. Additional text such as
+a request for help or a prospective customer's question prevents a match.
 
 ## message send
 

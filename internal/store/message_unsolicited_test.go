@@ -1,0 +1,288 @@
+package store_test
+
+import (
+	"database/sql"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/conversationpolicy"
+	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
+)
+
+const adSender = "no-reply@offers.example.test"
+const adBody = "Save 20% today! Shop now."
+
+func priorContactMail(t *testing.T, f *storetest.Fixture) int64 {
+	t.Helper()
+	return senderRelationshipMessage(t, f, false, "to", adSender)
+}
+
+func outreachRaw(t *testing.T, f *storetest.Fixture, id int64, subject, body, extra string) {
+	t.Helper()
+	raw := fmt.Sprintf("From: %s\r\nTo: owner@example.com\r\nDate: Tue, 20 Oct 2026 12:00:00 +0000\r\nSubject: %s\r\nList-Unsubscribe: <mailto:unsubscribe@offers.example.test>\r\n%s\r\n%s", adSender, subject, extra, body)
+	require.NoError(t, f.Store.UpsertMessageRaw(id, []byte(raw)))
+}
+
+func checkContact(t *testing.T, f *storetest.Fixture, id int64, rule bool, reason string) {
+	t.Helper()
+	verdict, err := f.Store.EvaluateMessageUnsolicitedContext(t.Context(), id, rule)
+	require.NoError(t, err)
+	want := "not_unsolicited"
+	if reason == "classifier" {
+		want = "unsolicited"
+	}
+	assert.Equal(t, want, verdict.Label)
+	assert.Equal(t, reason, verdict.Reason)
+	assert.Equal(t, rule, verdict.AutomatedOutreachRule)
+	assert.True(t, verdict.Evaluated)
+	assert.NotNil(t, verdict.EvaluatedAt)
+	got, err := f.Store.MessageUnsolicitedContext(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, verdict, got)
+}
+
+func contactExec(t *testing.T, f *storetest.Fixture, query string, args ...any) {
+	t.Helper()
+	_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(query), args...)
+	require.NoError(t, err)
+}
+
+func TestPriorContactLocalRule(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	id := priorContactMail(t, f)
+	_, err := f.Store.MessageUnsolicitedContext(ctx, id+100)
+	require.ErrorIs(t, err, store.ErrMessageNotFound)
+	_, err = f.Store.EvaluateMessageUnsolicitedContext(ctx, id+100, true)
+	require.ErrorIs(t, err, store.ErrMessageNotFound)
+	result, err := f.Store.MessageUnsolicitedContext(ctx, id)
+	require.NoError(t, err)
+	assert.False(t, result.Evaluated)
+	var count int
+	require.NoError(t, f.Store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM message_unsolicited").Scan(&count))
+	assert.Zero(t, count)
+
+	const bulk = "Precedence: bulk\r\n"
+	outreachRaw(t, f, id, "Flash sale", adBody, bulk)
+	checkContact(t, f, id, true, "fail_open") // No completed sync.
+	run, err := f.Store.StartSyncContext(ctx, f.Source.ID, "full")
+	require.NoError(t, err)
+	require.NoError(t, f.Store.CompleteSyncContext(ctx, run, "complete"))
+	before, err := f.Store.GetLatestSyncContext(ctx, f.Source.ID, 0)
+	require.NoError(t, err)
+	source, err := f.Store.GetSourceByIDContext(ctx, f.Source.ID)
+	require.NoError(t, err)
+	contactExec(t, f, "UPDATE messages SET subject='Flash sale',snippet='Save 20%' WHERE id=?", id)
+	message := f.GetMessageFields(id)
+	checkContact(t, f, id, false, "fail_open")
+	checkContact(t, f, id, true, "classifier")
+	after, err := f.Store.GetLatestSyncContext(ctx, f.Source.ID, 0)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	assert.Equal(t, message, f.GetMessageFields(id))
+	current, err := f.Store.GetSourceByIDContext(ctx, f.Source.ID)
+	require.NoError(t, err)
+	assert.Equal(t, source, current)
+	for _, tc := range []struct{ subject, body, extra string }{
+		{"Flash sale", "Could you help me with my order?", bulk},
+		{"Flash sale", adBody + " I want to buy your product.", bulk},
+		{"Can I get a quote?", adBody, bulk},
+		{"Flash sale", adBody, ""},
+		{"Flash sale", adBody, bulk + "List-ID: updates <offers.example.test>\r\n"},
+		{"Flash sale", adBody, bulk + "Reply-To: person@example.test\r\n"},
+	} {
+		outreachRaw(t, f, id, tc.subject, tc.body, tc.extra)
+		checkContact(t, f, id, true, "fail_open")
+	}
+	require.NoError(t, f.Store.UpsertMessageRaw(id, []byte("unreadable")))
+	checkContact(t, f, id, true, "fail_open")
+	outreachRaw(t, f, id, "Flash sale", adBody, bulk)
+	checkContact(t, f, id, true, "classifier")
+	contactExec(t, f, "UPDATE messages SET list_id='offers.example.test' WHERE id=?", id)
+	checkContact(t, f, id, true, "fail_open")
+	contactExec(t, f, "UPDATE messages SET list_id=NULL WHERE id=?", id)
+	prior := senderRelationshipMessage(t, f, true, "to", "another@example.org")
+	contactExec(t, f, "UPDATE message_recipients SET email_address=NULL WHERE message_id=? AND recipient_type='to'", prior)
+	checkContact(t, f, id, true, "fail_open")
+	contactExec(t, f, "UPDATE message_recipients SET email_address='another@example.org' WHERE message_id=? AND recipient_type='to'", prior)
+	checkContact(t, f, id, true, "classifier")
+	_, err = f.Store.StartSyncContext(ctx, f.Source.ID, "incremental")
+	require.NoError(t, err)
+	checkContact(t, f, id, true, "fail_open")
+	contactExec(t, f, "UPDATE sync_runs SET status='completed', completed_at=CURRENT_TIMESTAMP, errors_count=1 WHERE source_id=?", f.Source.ID)
+	checkContact(t, f, id, true, "fail_open")
+}
+
+func TestPriorContactOrderedExclusions(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	id := priorContactMail(t, f)
+	outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
+	run, err := f.Store.StartSyncContext(ctx, f.Source.ID, "full")
+	require.NoError(t, err)
+	require.NoError(t, f.Store.CompleteSyncContext(ctx, run, "complete"))
+	require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.Source.ID, "me@example.test", "manual"))
+	in := store.TriageFeedbackInput{Source: "human", Category: "unsolicited", IdentifierType: "domain", Note: "Known vendor"}
+	for _, invalid := range []string{"@example.test", "https://example.test", "example.test/path", "example.test:80"} {
+		in.Identifier = invalid
+		_, err := f.Store.RecordTriageFeedbackContext(ctx, in)
+		require.ErrorIs(t, err, store.ErrInvalidTriageFeedback)
+	}
+	for _, domain := range []string{"example.test", "www.offers.example.test", "sub.offers.example.test"} {
+		in.Identifier = domain
+		_, err := f.Store.RecordTriageFeedbackContext(ctx, in)
+		require.NoError(t, err)
+	}
+	checkContact(t, f, id, true, "classifier")
+	in.Identifier = "OFFERS.Example.Test"
+	row, err := f.Store.RecordTriageFeedbackContext(ctx, in)
+	require.NoError(t, err)
+	list, err := f.Store.TriageExclusionsContext(ctx, store.TriageFilter{IdentifierType: "domain", Identifier: "offers.example.test"})
+	require.NoError(t, err)
+	require.Len(t, list.Exclusions, 1)
+	assert.Equal(t, in.Note, list.Exclusions[0].Note)
+	assert.True(t, row.CreatedAt.Equal(list.Exclusions[0].CreatedAt))
+	got, err := f.Store.MessageUnsolicitedContext(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, "not_unsolicited", got.Label)
+	assert.Equal(t, "excluded", got.Reason)
+	require.NoError(t, f.Store.RemoveTriageExclusionContext(ctx, row.ID))
+	got, err = f.Store.MessageUnsolicitedContext(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, "classifier", got.Reason, "reading must not rewrite the stored snapshot")
+	senderRelationshipMessage(t, f, true, "bcc", adSender)
+	checkContact(t, f, id, true, "prior_contact")
+	person := f.EnsureParticipant(adSender, "Sender", "example.com")
+	_, _, err = f.Store.CreatePersonFromParticipant(person)
+	require.NoError(t, err)
+	checkContact(t, f, id, true, "person_bound")
+	in.IdentifierType, in.Identifier = "email", "NO-REPLY@offers.example.test"
+	_, err = f.Store.RecordTriageFeedbackContext(ctx, in)
+	require.NoError(t, err)
+	checkContact(t, f, id, true, "excluded")
+	require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.Source.ID, "owner@offers.example.test", "manual"))
+	checkContact(t, f, id, true, "same_org")
+	contactExec(t, f, "UPDATE messages SET sent_at=NULL WHERE id=?", id)
+	checkContact(t, f, id, true, "fail_open")
+}
+
+func TestPriorContactUpgrade(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	id := priorContactMail(t, f)
+	in := correction(adSender)
+	in.Category = store.TriageCategoryUnsolicited
+	_, err := f.Store.RecordTriageFeedbackContext(ctx, in)
+	require.NoError(t, err)
+	contactExec(t, f, "DROP TABLE message_unsolicited")
+	contactExec(t, f, "DROP INDEX idx_message_recipients_host")
+	contactExec(t, f, "ALTER TABLE triage_feedback DROP COLUMN note")
+	contactExec(t, f, "UPDATE archive_metadata SET value='73' WHERE key='schema_version'")
+	require.NoError(t, f.Store.InitSchemaUnlessCurrentContext(ctx))
+	require.NoError(t, f.Store.ValidateSchemaContext(ctx))
+	list, err := f.Store.TriageExclusionsContext(ctx, store.TriageFilter{Category: in.Category})
+	require.NoError(t, err)
+	require.Len(t, list.Exclusions, 1)
+	assert.Empty(t, list.Exclusions[0].Note)
+	checkContact(t, f, id, true, "excluded")
+	contactExec(t, f, "DELETE FROM messages WHERE id=?", id)
+	var count int
+	require.NoError(t, f.Store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM message_unsolicited").Scan(&count))
+	assert.Zero(t, count)
+}
+
+func TestPriorContactTimeAndDomain(t *testing.T) {
+	for _, tc := range []struct {
+		name, address string
+		sent          bool
+	}{
+		{"exact", adSender, true}, {"domain", "other@OFFERS.example.test", true}, {"thread", adSender, false}, {"domain thread", "other@offers.example.test", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := storetest.New(t)
+			id := priorContactMail(t, f)
+			senderRelationshipMessage(t, f, true, "to", "a@www.offers.example.test", "b@example.test")
+			other := senderRelationshipMessage(t, f, tc.sent, "to", tc.address)
+			date := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+			for _, offset := range []time.Duration{time.Hour, 0, -time.Hour} {
+				contactExec(t, f, "UPDATE messages SET sent_at=? WHERE id=?", date.Add(offset), other)
+				want := "prior_contact"
+				if offset > 0 {
+					want = "fail_open"
+				}
+				checkContact(t, f, id, true, want)
+			}
+			contactExec(t, f, "UPDATE messages SET sent_at=NULL WHERE id=?", other)
+			checkContact(t, f, id, true, "prior_contact")
+		})
+	}
+}
+
+func TestPriorContactScopeAndBudget(t *testing.T) {
+	f := storetest.New(t)
+	id := priorContactMail(t, f)
+	f.Store.SetMaxSenderRelationshipMessagesForTest(1)
+	for range 2 {
+		send := senderRelationshipMessage(t, f, true, "to", adSender)
+		contactExec(t, f, "UPDATE messages SET sent_at=NULL WHERE id=?", send)
+	}
+	checkContact(t, f, id, true, "fail_open")
+}
+
+func TestPriorContactScopedChats(t *testing.T) {
+	for _, tc := range []struct{ kind, handle, other string }{
+		{"slack", "T1:U1", "T2:U1"}, {"signal", "+12025550123", "+12025550124"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			f := storetest.New(t)
+			ctx := t.Context()
+			source, err := f.Store.GetOrCreateSourceContext(ctx, tc.kind, "account@example.test")
+			require.NoError(t, err)
+			f.Source = source
+			owner := f.EnsureParticipant("owner@example.com", "Owner", "example.com")
+			conv, err := f.Store.EnsureConversationWithType(f.Source.ID, "dm", "direct_chat", "DM")
+			require.NoError(t, err)
+			var peer int64
+			if tc.kind == "slack" {
+				require.NoError(t, f.Store.SetConversationPolicyOverride(ctx, source.ID, "dm", conversationpolicy.Full))
+				member, err := f.Store.ResolveConversationParticipantContext(ctx, conv, store.ConversationParticipantIdentity{IdentifierType: tc.kind, IdentifierValue: tc.handle})
+				require.NoError(t, err)
+				peer = member.ParticipantID
+			} else {
+				peer, err = f.Store.EnsureParticipantByPhone(ctx, tc.handle, "Peer", tc.kind)
+				require.NoError(t, err)
+			}
+			for _, p := range []int64{owner, peer} {
+				require.NoError(t, f.Store.EnsureConversationParticipant(conv, p, "member"))
+			}
+			dm := func(from int64, at time.Time) int64 {
+				msg := f.NewMessage().WithSentAt(at).WithIsFromMe(from == owner).Build()
+				msg.ConversationID, msg.MessageType = conv, tc.kind
+				msg.SenderID = sql.NullInt64{Int64: from, Valid: true}
+				id, err := f.Store.PersistMessage(&store.MessagePersistData{Message: msg})
+				require.NoError(t, err)
+				return id
+			}
+			now := time.Now().UTC()
+			id := dm(peer, now)
+			dm(owner, now.Add(time.Hour))
+			in := store.TriageFeedbackInput{IdentifierType: tc.kind, Identifier: tc.other, Category: "unsolicited", Source: "human"}
+			_, err = f.Store.RecordTriageFeedbackContext(ctx, in)
+			require.NoError(t, err)
+			checkContact(t, f, id, true, "fail_open")
+			dm(owner, now.Add(-time.Hour))
+			checkContact(t, f, id, true, "prior_contact")
+			in.Identifier = tc.handle
+			_, err = f.Store.RecordTriageFeedbackContext(ctx, in)
+			require.NoError(t, err)
+			checkContact(t, f, id, true, "excluded")
+			third := f.EnsureParticipant("extra@example.com", "Third", "example.com")
+			require.NoError(t, f.Store.EnsureConversationParticipant(conv, third, "member"))
+			checkContact(t, f, id, true, "fail_open")
+		})
+	}
+}

@@ -1280,11 +1280,9 @@ func (s *Store) ensureFromAddressIndex(ctx context.Context) error {
 	return nil
 }
 
-// ensureMessageRecipientsNormalizedEmailIndex supports batched lookups by the
-// immutable recipient address snapshot. The address column is added by legacy
-// migrations, so this index is created after that migration loop.
-func (s *Store) ensureMessageRecipientsNormalizedEmailIndex(ctx context.Context) error {
-	const name = "idx_message_recipients_normalized_email"
+// The immutable address column is added by legacy migrations, so build
+// these SQLite indexes after that migration loop.
+func (s *Store) ensureRecipientIndex(ctx context.Context, name, definition string) error {
 	var exists bool
 	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?)`, name).Scan(&exists); err != nil {
 		return err
@@ -1295,7 +1293,7 @@ func (s *Store) ensureMessageRecipientsNormalizedEmailIndex(ctx context.Context)
 	started := time.Now()
 	slog.Info("building index", slog.String("index", name), slog.String("table", "message_recipients"))
 	if err := s.runMaintenance(ctx, func(ctx context.Context, tx *loggedTx) error {
-		_, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+name+` `+messageRecipientsNormalizedEmailIndexDefinition)
+		_, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+name+` `+definition)
 		return err
 	}); err != nil {
 		return err
@@ -1381,6 +1379,7 @@ func (s *Store) buildLargeIndexesConcurrently(ctx context.Context) {
 		{"idx_beeper_media_occurrences_source", "ON beeper_media_occurrences(source_type, source_identifier, source_message_id, destination_key)"},
 		{"idx_message_recipients_email_from", "ON message_recipients(LOWER(email_address), message_id) WHERE recipient_type = 'from'"},
 		{"idx_message_recipients_normalized_email", messageRecipientsNormalizedEmailIndexDefinition},
+		{"idx_message_recipients_host", s.recipientHostIndex()},
 		{"idx_source_merge_archive_only_original", "ON source_merge_archive_only_messages(original_source_message_id)"},
 		{"idx_calendar_events_series_id", "ON calendar_events(series_provider_id, message_id)"},
 		{"idx_calendar_events_ical_uid", "ON calendar_events(ical_uid)"},
@@ -2689,8 +2688,11 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 			if err := s.ensureFromAddressIndex(ctx); err != nil {
 				return fmt.Errorf("create identity From-envelope index: %w", err)
 			}
-			if err := s.ensureMessageRecipientsNormalizedEmailIndex(ctx); err != nil {
+			if err := s.ensureRecipientIndex(ctx, "idx_message_recipients_normalized_email", messageRecipientsNormalizedEmailIndexDefinition); err != nil {
 				return fmt.Errorf("create normalized recipient-envelope index: %w", err)
+			}
+			if err := s.ensureRecipientIndex(ctx, "idx_message_recipients_host", s.recipientHostIndex()); err != nil {
+				return fmt.Errorf("create recipient host index: %w", err)
 			}
 			return nil
 		}); err != nil {

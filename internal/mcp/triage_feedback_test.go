@@ -14,6 +14,10 @@ import (
 
 type triageBackend struct{ *store.Store }
 
+func (b triageBackend) MessageUnsolicited(ctx context.Context, id int64) (*store.MessageUnsolicited, error) {
+	return b.MessageUnsolicitedContext(ctx, id)
+}
+
 func (b triageBackend) RecordTriageFeedback(ctx context.Context, in store.TriageFeedbackInput) (*store.TriageFeedback, error) {
 	return b.RecordTriageFeedbackContext(ctx, in)
 }
@@ -29,6 +33,7 @@ func TestTriageFeedbackToolAccess(t *testing.T) {
 	opts := ServeOptions{Engine: &querytest.MockEngine{}, TriageFeedback: triageBackend{}}
 	tools := toolsByName(t, rawListTools(t, opts, false))
 	assert.Contains(t, tools, ToolListTriageExclusions)
+	assert.Contains(t, tools, ToolGetUnsolicitedStatus)
 	assert.NotContains(t, tools, ToolRecordTriageFeedback)
 	assert.NotContains(t, tools, ToolRemoveTriageExclusion)
 	writes := toolsByName(t, rawListTools(t, opts, true))
@@ -48,7 +53,7 @@ func TestTriageFeedbackToolAccess(t *testing.T) {
 
 	opts.DelegatedOnly = true
 	tools = toolsByName(t, rawListTools(t, opts, true))
-	for _, name := range []string{ToolRecordTriageFeedback, ToolListTriageExclusions, ToolRemoveTriageExclusion} {
+	for _, name := range []string{ToolGetUnsolicitedStatus, ToolRecordTriageFeedback, ToolListTriageExclusions, ToolRemoveTriageExclusion} {
 		assert.NotContains(t, tools, name)
 	}
 }
@@ -63,9 +68,11 @@ func TestTriageFeedbackToolConfirmation(t *testing.T) {
 	assert.Equal(t, "agent", logged["source"])
 	assert.Equal(t, false, logged["instructed"])
 	args["user_instructed"] = true
+	args["note"] = "Requested by owner"
 	result = confirmedCallTool(t, opts, ToolRecordTriageFeedback, args, false, func(prompt string) {
 		assert.Contains(t, prompt, "ann@example.com")
 		assert.Contains(t, prompt, "Newsletters")
+		assert.Contains(t, prompt, "Requested by owner")
 		assert.Contains(t, prompt, "undo exclusions")
 	})
 	require.Equal(t, true, result["isError"])
@@ -93,6 +100,8 @@ func TestTriageFeedbackToolConfirmation(t *testing.T) {
 	require.NotEqual(t, true, result["isError"], result)
 	listed := firstStructuredRow(t, toolStructuredContent(t, result), "exclusions")
 	assert.EqualValues(t, row.ID, listed["id"])
+	assert.Equal(t, "Requested by owner", listed["note"])
+	assert.NotEmpty(t, listed["created_at"])
 	for _, filter := range []map[string]any{
 		{"category": ""}, {"identifier_type": "", "identifier": "", "category": "newsletters"},
 	} {

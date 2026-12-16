@@ -19,9 +19,11 @@ func TestTriageFeedbackRequiresOwner(t *testing.T) {
 	srv, reg := newTestServerWithAgentGrants(t)
 	_, secret, _, err := reg.Issue("triage-agent", []agentgrant.Permission{agentgrant.PermissionMessageRead, agentgrant.PermissionDraftCreate}, []agentgrant.SourceRef{{ID: 1, Type: "imap", Identifier: "owner@example.test"}}, time.Time{})
 	require.NoError(t, err)
-	for method, path := range map[string]string{
-		http.MethodPost: "/api/v1/triage-feedback", http.MethodGet: "/api/v1/triage-exclusions", http.MethodDelete: "/api/v1/triage-exclusions/1",
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/triage-feedback"}, {http.MethodGet, "/api/v1/triage-exclusions"}, {http.MethodDelete, "/api/v1/triage-exclusions/1"},
+		{http.MethodPost, "/api/v1/messages/1/unsolicited"}, {http.MethodGet, "/api/v1/messages/1/unsolicited"},
 	} {
+		method, path := route.method, route.path
 		for _, tc := range []struct {
 			header, value string
 			want          int
@@ -52,6 +54,9 @@ func TestTriageFeedbackInvalidRequests(t *testing.T) {
 		{"GET", "triage-exclusions?unknown=ann", ""},
 		{"GET", "triage-exclusions?category=one&category=two", ""},
 		{"DELETE", "triage-exclusions/0", ""},
+		{"POST", "messages/1/unsolicited", `{"automated_outreach_rule":null}`},
+		{"POST", "messages/1/unsolicited", `{"unknown":true}`},
+		{"GET", "messages/0/unsolicited", ""},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), tc.method, "/api/v1/"+tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", "application/json")

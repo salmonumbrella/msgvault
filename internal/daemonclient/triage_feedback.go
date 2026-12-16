@@ -15,7 +15,7 @@ func (c *Client) RecordTriageFeedback(ctx context.Context, in store.TriageFeedba
 			Body: &generated.RecordTriageFeedbackBody{
 				Source: generated.TriageFeedbackInputSource(in.Source), IdentifierType: optionalString(in.IdentifierType),
 				Identifier: optionalString(in.Identifier), Category: optionalString(in.Category), ConversationID: in.ConversationID,
-				Batch: &in.Batch, Instructed: &in.Instructed, ReconfirmID: in.ReconfirmID,
+				Note: optionalString(in.Note), Batch: &in.Batch, Instructed: &in.Instructed, ReconfirmID: in.ReconfirmID,
 			},
 		})
 	})
@@ -28,7 +28,7 @@ func (c *Client) RecordTriageFeedback(ctx context.Context, in store.TriageFeedba
 
 func triageFeedback(row generated.TriageFeedback) store.TriageFeedback {
 	return store.TriageFeedback{
-		ID: row.ID, IdentifierType: row.IdentifierType, Identifier: row.Identifier,
+		Note: stringValue(row.Note), ID: row.ID, IdentifierType: row.IdentifierType, Identifier: row.Identifier,
 		PersonUID: stringValue(row.PersonUID), Category: row.Category, Source: row.Source,
 		ConversationID: row.ConversationID, Batch: row.Batch, Instructed: row.Instructed,
 		State: stringValue(row.State), Outcome: row.Outcome, CreatedAt: row.CreatedAt,
@@ -62,4 +62,37 @@ func (c *Client) RemoveTriageExclusion(ctx context.Context, id int64) error {
 		})
 	})
 	return err
+}
+
+func (c *Client) MessageUnsolicited(ctx context.Context, id int64) (*store.MessageUnsolicited, error) {
+	resp, err := APIResponse(c, func(api *apiclient.Client) (*generated.GetUnsolicitedStatusResp, error) {
+		return api.GetUnsolicitedStatusWithResponse(ctx, &generated.GetUnsolicitedStatusRequestOptions{
+			PathParams: &generated.GetUnsolicitedStatusPath{ID: id},
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return unsolicitedResult(resp.JSON200), nil
+}
+
+func (c *Client) EvaluateMessageUnsolicited(ctx context.Context, id int64, rule bool) (*store.MessageUnsolicited, error) {
+	resp, err := APIResponse(c, func(api *apiclient.Client) (*generated.EvaluateMessageUnsolicitedResp, error) {
+		return api.EvaluateMessageUnsolicitedWithResponse(ctx, &generated.EvaluateMessageUnsolicitedRequestOptions{
+			PathParams: &generated.EvaluateMessageUnsolicitedPath{ID: id},
+			Body:       &generated.EvaluateMessageUnsolicitedBody{AutomatedOutreachRule: &rule},
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return unsolicitedResult(resp.JSON200), nil
+}
+
+func unsolicitedResult(row *generated.MessageUnsolicited) *store.MessageUnsolicited {
+	return &store.MessageUnsolicited{
+		MessageID: row.MessageID, Evaluated: row.Evaluated, EvaluatedAt: row.EvaluatedAt,
+		AutomatedOutreachRule: row.AutomatedOutreachRule,
+		Label:                 stringValue((*string)(row.Label)), Reason: stringValue((*string)(row.Reason)),
+	}
 }
