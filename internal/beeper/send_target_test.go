@@ -201,18 +201,21 @@ func TestTargetStartRejections(t *testing.T) {
 	for _, tc := range []struct {
 		status  int
 		receipt string
-	}{{400, "no"}, {500, "unknown"}} {
+	}{{400, "no"}, {408, "unknown"}, {500, "unknown"}} {
 		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+			var starts atomic.Int32
 			client := targetTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet {
 					_, _ = io.WriteString(w, `{"items":[{"id":"peer","email":"peer@example.test"}]}`)
 					return
 				}
+				starts.Add(1)
 				w.WriteHeader(tc.status)
 			})
 			out, err := client.ResolveSendTarget(t.Context(), &Account{AccountID: "acct"}, []store.PersonContactPoint{targetPoint(1, store.ContactAddressEmail, "peer@example.test")})
 			require.Error(t, err)
 			assert.Equal(t, tc.receipt, out.StartRequested)
+			assert.EqualValues(t, 1, starts.Load())
 			var failure *WriteError
 			require.ErrorAs(t, err, &failure)
 			assert.Equal(t, tc.status, failure.Status)

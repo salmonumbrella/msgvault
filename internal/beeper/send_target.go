@@ -90,7 +90,7 @@ func matchTarget(user User, selfID string, kind store.ContactAddressKind, value 
 // A user can recur in several searches. A self or messaging veto always
 // wins; retain every equally strong match for live verification.
 func candidateRank(reason string) int {
-	return slices.Index([]string{"identifier_mismatch", "identifier_ambiguous_region", "matched", "cannot_message", "self"}, reason)
+	return slices.Index([]string{"identifier_mismatch", "matched", "cannot_message", "self"}, reason)
 }
 
 // ResolveSendTarget opens at most one DM. Only a verified live roster can
@@ -163,7 +163,7 @@ func (c *Client) ResolveSendTarget(ctx context.Context, account *Account, points
 	chatID, err := c.StartChat(ctx, account.AccountID, match.UserID)
 	if err != nil {
 		if failure, ok := errors.AsType[*WriteError](err); ok {
-			if failure.Status >= http.StatusMultipleChoices && failure.Status < http.StatusInternalServerError {
+			if failure.Status >= http.StatusMultipleChoices && failure.Status < http.StatusInternalServerError && failure.Status != http.StatusRequestTimeout {
 				out.StartRequested = "no"
 			}
 		} else {
