@@ -239,7 +239,8 @@ func scanMediaChunk(rows *sql.Rows, result map[int64]waMedia) error {
 }
 
 // fetchReactions returns reactions for a batch of message row IDs.
-// Returns a map of message_row_id → []waReaction.
+// A nil map means the reaction tables were unavailable or the read failed.
+// A non-nil map includes only messages with reactions, so omissions mean none.
 func fetchReactions(ctx context.Context, db *sql.DB, messageRowIDs []int64) (map[int64][]waReaction, error) {
 	if len(messageRowIDs) == 0 {
 		return make(map[int64][]waReaction), nil
@@ -283,9 +284,9 @@ func fetchReactions(ctx context.Context, db *sql.DB, messageRowIDs []int64) (map
 		if err != nil {
 			// Table might not exist in older DB versions
 			if isTableNotFound(err) {
-				return result, nil
+				return nil, nil
 			}
-			return nil, fmt.Errorf("fetch reactions: %w", err)
+			return nil, err
 		}
 
 		if err := scanReactionChunk(rows, result); err != nil {
