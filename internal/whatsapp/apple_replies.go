@@ -11,46 +11,54 @@ import (
 
 const appleMediaJoin = "LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM"
 
-// appleQuotedStanza extracts field 5 from the ZMETADATA protobuf. Read the
-// whole blob so a truncated field after the quote cannot create a link.
-func appleQuotedStanza(metadata []byte) string {
-	var stanza []byte
+// appleProtoField reads a length-delimited field or varint. Validate the
+// whole blob so a truncated trailing field cannot create a link or edit.
+func appleProtoField(metadata []byte, want uint64) (payload []byte, number uint64) {
 	for len(metadata) > 0 {
 		key, n := binary.Uvarint(metadata)
 		field := key >> 3
 		if n <= 0 || field == 0 || field > (1<<29)-1 {
-			return ""
+			return nil, 0
 		}
 		metadata = metadata[n:]
 		var size int
 		switch key & 7 {
 		case 0:
-			_, size = binary.Uvarint(metadata)
+			var v uint64
+			v, size = binary.Uvarint(metadata)
+			if field == want {
+				payload, number = nil, v
+			}
 		case 1:
 			size = 8
 		case 2:
 			length, width := binary.Uvarint(metadata)
 			if width <= 0 || length > math.MaxInt {
-				return ""
+				return nil, 0
 			}
 			payloadSize := int(length)
 			if payloadSize > len(metadata)-width {
-				return ""
+				return nil, 0
 			}
 			size = width + payloadSize
-			if field == 5 {
-				stanza = metadata[width:size]
+			if field == want {
+				payload, number = metadata[width:size], 0
 			}
 		case 5:
 			size = 4
 		default:
-			return ""
+			return nil, 0
 		}
 		if size <= 0 || size > len(metadata) {
-			return ""
+			return nil, 0
 		}
 		metadata = metadata[size:]
 	}
+	return payload, number
+}
+
+func appleQuotedStanza(metadata []byte) string {
+	stanza, _ := appleProtoField(metadata, 5)
 	for _, char := range stanza {
 		if char < '!' || char > '~' {
 			return ""

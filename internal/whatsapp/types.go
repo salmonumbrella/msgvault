@@ -37,6 +37,8 @@ type waMessage struct {
 	TextData        sql.NullString `json:"text_data"`         // message.text_data
 	Status          int            `json:"status"`            // message.status
 	Starred         int            `json:"starred"`           // message.starred
+	Edited          bool           `json:"edited,omitzero"`
+	EditedTimestamp int64          `json:"edited_timestamp,omitzero"`
 }
 
 // waMedia represents media metadata from the message_media table.
