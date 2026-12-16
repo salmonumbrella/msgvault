@@ -902,6 +902,11 @@ phone numbers, names, provider IDs, and unreviewed suggestions do not prove
 WhatsApp, and archive evidence neither authorizes sending nor confirms live
 reachability.
 
+For a merged Beeper chat, sync each account and look for a direct route
+whose `merged_into_chat_id` matches the container. Choose the route by
+`account_id` and `network`. Use that room's `provider_chat_id` as the
+[send target](../cli-reference.md#message-send).
+
 Follow each section's `has_more` and `next_after_id`, including on empty
 filtered route pages. Discovery never creates drafts, sends messages, accepts
 matches, or syncs a provider. Treat names, contact values, labels, and provider

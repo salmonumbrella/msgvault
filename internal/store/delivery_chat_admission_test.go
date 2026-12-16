@@ -39,6 +39,15 @@ func TestChatDeliveryAdmission(t *testing.T) {
 		{name: "send allowed", policy: store.DeliverySendAllowed},
 		{name: "system default", reason: "draft_required"},
 		{name: "explicit draft only", policy: store.DeliveryDraftOnly, reason: "draft_required"},
+		{name: "merged container", policy: store.DeliverySendAllowed, reason: "chat_route_unverified",
+			setup: func(t *testing.T, st *store.Store, conversationID, peer int64) {
+				t.Helper()
+				writeMessagingEvidence(t, st, conversationID, store.MessagingRouteEvidence{
+					ChatID: chat, AccountID: "account", Network: "whatsapp", ProviderType: "single",
+					ObservedAt: time.Now().UTC(), MembershipComplete: true, ParticipantIDs: []int64{peer},
+					Merged: true, MemberChatIDs: []string{"!member:example.test"},
+				})
+			}},
 		{name: "group chat", policy: store.DeliverySendAllowed, kind: "group_chat", reason: "chat_route_unverified"},
 		{name: "chat not archived", policy: store.DeliverySendAllowed, chat: "!other:example.test", reason: "chat_not_archived"},
 		{name: "unbound member", policy: store.DeliverySendAllowed, reason: "chat_route_unverified",

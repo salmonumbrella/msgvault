@@ -20,7 +20,10 @@ typed between the check and the write can still be lost.
 To send right away instead, the owner can run
 [`msgvault message send`](../cli-reference.md#message-send). It sends only to a
 direct chat with one person whose delivery policy is `send_allowed`, and refuses
-every other chat before contacting Beeper.
+every other chat before contacting Beeper. For a merged chat, sync each
+account to discover its [member routes](../api-server.md#contact-route-discovery).
+Choose the direct room on the account you want to use. Messages stay in the
+merged conversation.
 
 You can also archive or unarchive an entire Beeper chat from msgvault using
 `msgvault archive --message <id> --whole-chat` and

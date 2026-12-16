@@ -2973,6 +2973,12 @@ the available proof:
 | `group_context` | A group or channel containing the person. Membership does not prove a direct endpoint. |
 | `merged_container` | A Beeper container. Its member chat IDs require independent route evidence; `missing_member_chat_ids` identifies missing or ambiguous archived members. |
 
+When sync visits a Beeper merge, it records each direct member room under
+its own account. Each room has its own `provider_chat_id`, roster, and
+`network` proof. Its `merged_into_chat_id` identifies the container, where
+the messages remain archived. Two rooms on one account can appear as
+separate routes. Sync each account to discover its rooms.
+
 For Beeper, normal sync captures authoritative `Account.bridge.type` and the
 exact roster. Bridge types that correspond to a native importer use that
 importer's source type as `network` (`discordgo` becomes `discord`, and

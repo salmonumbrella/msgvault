@@ -202,6 +202,8 @@ type Importer struct {
 	// matcher turns observations into reviewable identity match candidates.
 	// Only a repeated stable provider/Beeper ID resolves automatically.
 	matcher *identityMatcher
+	// listedChats distinguishes independently listed rooms from merge members.
+	listedChats map[string]*ChatMerge
 	// lastCheckpoint throttles checkpoint flushes (see checkpointMinInterval).
 	lastCheckpoint time.Time
 }
@@ -313,6 +315,9 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 			cs.PendingReplies = previousChat.PendingReplies
 			cs.ReanchorBackfill = previousChat.ReanchorBackfill
 			cs.Merged = previousChat.Merged
+			cs.MemberOf = previousChat.MemberOf
+			cs.Done = cs.MemberOf != ""
+			cs.NextMember = previousChat.NextMember
 		}
 	}
 	if opts.stopRequested() {
@@ -755,7 +760,7 @@ func (imp *Importer) enumerateChats(ctx context.Context, syncID, sourceID int64,
 	}
 	var chats []chatVisit
 	probeTimedOut := false
-	seen := map[string]bool{}
+	imp.listedChats = make(map[string]*ChatMerge)
 	requestCtx, cancel := opts.requestContext(ctx)
 	defer cancel()
 	err := imp.client.AllChats(requestCtx, params, func(ch Chat) error {
@@ -763,7 +768,7 @@ func (imp *Importer) enumerateChats(ctx context.Context, syncID, sourceID int64,
 			sum.Stopped = true
 			return errBeeperEnumerationStopped
 		}
-		seen[ch.ID] = true
+		imp.listedChats[ch.ID] = ch.Merge
 		if cs := state.Chats[ch.ID]; cs != nil {
 			cs.Gone = false
 		}
@@ -802,7 +807,19 @@ func (imp *Importer) enumerateChats(ctx context.Context, syncID, sourceID int64,
 			sum.Stopped = true
 			return chats, nil
 		}
-		if cs == nil || seen[chatID] {
+		if _, listed := imp.listedChats[chatID]; cs == nil || listed {
+			continue
+		}
+		if cs.MemberOf != "" {
+			// A filtered listing says nothing about a quiet parent. A full
+			// listing or a changed merge can revoke membership immediately.
+			merge, listed := imp.listedChats[cs.MemberOf]
+			if !cs.Gone && (listed || params.LastActivityAfter.IsZero()) && (merge == nil || !slices.Contains(merge.ChatIDs, chatID)) {
+				if err := imp.store.InvalidateSourceConversationMessagingRouteEvidenceContext(ctx, sourceID, chatID); err != nil {
+					return nil, err
+				}
+				cs.Gone = true
+			}
 			continue
 		}
 		// Only an unfiltered listing can identify missing completed chats.
@@ -886,6 +903,13 @@ func (imp *Importer) enumerateChats(ctx context.Context, syncID, sourceID int64,
 			sum.Errors++
 			continue
 		}
+		// Subset copies and older checkpoints may lack the roster-only
+		// marker. Never start a history walk from an unlisted member.
+		if detail.MergedIntoChatID != "" {
+			cs.MemberOf = detail.MergedIntoChatID
+			cs.Done, cs.Gone = true, false
+			continue
+		}
 		chats = append(chats, chatVisit{Chat: *detail})
 	}
 	return chats, nil
@@ -917,6 +941,10 @@ func chatActivityCutoff(opts ImportOptions, state *SyncState, reconcileCutoff ti
 // count, whether the chat work completed, and any fatal error.
 func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *Chat, opts ImportOptions, state *SyncState, reconcileCutoff time.Time, tailScan, tailOnly bool, sum *ImportSummary) (_ int64, chatComplete bool, err error) {
 	cs := state.EnsureChat(ch.ID)
+	if cs.MemberOf != "" {
+		cs.MemberOf = ""
+		cs.Done = false // The listing now owns this room's history.
+	}
 	cs.Merged = isMergeContainer(ch)
 	if cs.RosterWork == nil {
 		cs.RosterWork = &rosterWork{MemberFirst: true}
@@ -924,6 +952,14 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 	opts.rosterState = cs.RosterWork
 	opts.skipRoster = !cs.RosterWork.MemberFirst && (opts.Scheduled || !opts.StopAt.IsZero() || opts.ShouldStop != nil)
 	cs.RosterWork.MemberFirst = !cs.RosterWork.MemberFirst
+	// Refresh members before installing the container's message roster.
+	// A bounded message turn must be able to skip all optional detail reads.
+	if cs.Merged && !opts.skipRoster {
+		err := imp.syncMemberRosters(ctx, syncID, sourceID, ch, opts, state, sum)
+		if stopBeforeMessages(cs, opts, err, sum) || err != nil {
+			return 0, false, err
+		}
+	}
 	before := sum.MessagesProcessed
 	convID, membershipComplete, membership, err := imp.ensureConversation(
 		ctx, syncID, sourceID, ch, opts, sum,
@@ -1171,6 +1207,12 @@ func (imp *Importer) ensureConversation(
 		return 0, false, chatMembership{}, err
 	}
 	routeEvidence := routeEvidenceFor(detail, opts)
+	if ch.Merge != nil && detail.Merge == nil {
+		// A contradictory detail read cannot turn the listed container into
+		// a direct send target.
+		routeEvidence.Merged = true
+		routeEvidence.MemberChatIDs = ch.Merge.ChatIDs
+	}
 	if ch.AccountID != opts.AccountID {
 		routeEvidence.Failure = "account_binding_mismatch"
 	}

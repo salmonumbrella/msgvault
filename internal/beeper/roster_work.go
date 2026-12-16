@@ -54,7 +54,9 @@ func rosterSignature(ch *Chat, accountID string) string {
 		Total                                   int
 		HasMore                                 bool
 		Members                                 []jsontext.Value
-	}{accountID, ch.ID, ch.AccountID, ch.Type, ch.Network, ch.Participants.Total, ch.Participants.HasMore, members}
+		MergedInto                              string `json:",omitempty"`
+		Merged                                  bool   `json:",omitzero"`
+	}{accountID, ch.ID, ch.AccountID, ch.Type, ch.Network, ch.Participants.Total, ch.Participants.HasMore, members, ch.MergedIntoChatID, ch.Merge != nil}
 	data, _ := json.Marshal(snapshot, json.Deterministic(true))
 	return shortDigest(data)
 }

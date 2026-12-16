@@ -39,6 +39,7 @@ type fakeBeeperSend struct {
 	sent         map[string]any
 	account      string
 	merged       bool
+	mergedInto   string
 	chatType     string // live chat type; empty means "single"
 	sendStatus   int
 	uploadStatus int
@@ -61,7 +62,7 @@ func (f *fakeBeeperSend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if chatType == "" {
 			chatType = "single"
 		}
-		_, _ = fmt.Fprintf(w, `{"id":%q,"accountID":%q,"type":%q,"merge":%s}`, messageSendTestChat, f.account, chatType, merge)
+		_, _ = fmt.Fprintf(w, `{"id":%q,"accountID":%q,"type":%q,"merge":%s,"mergedIntoChatID":%q}`, messageSendTestChat, f.account, chatType, merge, f.mergedInto)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/assets/upload":
 		file, _, err := r.FormFile("file")
 		if err == nil {
@@ -162,6 +163,26 @@ func TestMessageSendDeliversAdmittedText(t *testing.T) {
 	assert.Equal("pending-1", output.PendingMessageID)
 	assert.Equal([]string{"GET /v1/chats/" + messageSendTestChat, "POST /v1/chats/" + messageSendTestChat + "/messages"}, f.beeper.requests)
 	assert.Equal(map[string]any{"text": "On my way"}, f.beeper.sent)
+}
+
+func TestMessageSendMergedMember(t *testing.T) {
+	ctx := t.Context()
+	f := newMessageSendFixture(t, "direct_chat")
+	const container = "!other:beeper.local"
+	f.beeper.mergedInto = container
+	members, err := f.store.ConversationParticipantsContext(ctx, f.conversationID)
+	require.NoError(t, err)
+	require.Len(t, members, 1)
+	peer := members[0].ParticipantID
+	evidence := store.MessagingRouteEvidence{
+		ChatID: messageSendTestChat, AccountID: messageSendTestAccount, Network: "whatsapp", ProviderType: "single",
+		ObservedAt: time.Now().UTC(), MembershipComplete: true, ParticipantIDs: []int64{peer}, MergedIntoChatID: container,
+	}
+	require.NoError(t, f.store.SetConversationMessagingRouteEvidence(ctx, f.conversationID, evidence))
+	output, _, err := f.run(t, api.CLIRunRequest{}, "--body", "Hello")
+	require.NoError(t, err)
+	assert.Equal(t, "accepted", output.Status)
+	assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat, "POST /v1/chats/" + messageSendTestChat + "/messages"}, f.beeper.requests)
 }
 
 func TestMessageSendUploadsOneFileAndReplies(t *testing.T) {

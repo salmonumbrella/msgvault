@@ -627,6 +627,11 @@ msgvault message send --source-id 42 --to '!room:beeper.local' --file ./photo.jp
 msgvault message send --account work --to '!room:beeper.local' --body 'Yes' --reply-to 1234
 ```
 
+For a merged Beeper chat, use the member route's `source_id` and pass its
+`provider_chat_id` to `--to`. The merged container cannot receive sends.
+A `--reply-to` message must be archived in the exact target room, so a
+message archived in the container cannot be used for a member-room reply.
+
 Sending is owner only. Agent tokens and MCP tools cannot send. Each send passes
 these checks, in order, and the first failure stops it:
 
