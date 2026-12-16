@@ -279,6 +279,26 @@ func TestConversationPolicyRuntimeConfigReloadAndOverrides(t *testing.T) {
 	assertions.Equal(conversationpolicy.Full, rows[0].EffectiveTier)
 }
 
+func hashFiles(t *testing.T, root string) map[string][32]byte {
+	t.Helper()
+	result := make(map[string][32]byte)
+	require.NoError(t, filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		result[path] = sha256.Sum256(content)
+		return nil
+	}))
+	return result
+}
+
 func TestConversationPolicyPreviewPreservesArchive(t *testing.T) {
 	requirements := require.New(t)
 	assertions := assert.New(t)
@@ -304,25 +324,7 @@ func TestConversationPolicyPreviewPreservesArchive(t *testing.T) {
 	requirements.Equal(1, packed.BlobsPacked)
 	requirements.NoError(maintenance.close())
 	addBlob("synthetic loose preview content")
-	files := func() map[string][32]byte {
-		result := make(map[string][32]byte)
-		require.NoError(t, filepath.WalkDir(cfg.AttachmentsDir(), func(path string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if entry.IsDir() {
-				return nil
-			}
-			content, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			result[path] = sha256.Sum256(content)
-			return nil
-		}))
-		return result
-	}
-	beforeFiles := files()
+	beforeFiles := hashFiles(t, cfg.AttachmentsDir())
 	packBefore, err := st.GetAttachmentPackEntry(t.Context(), packedHash)
 	requirements.NoError(err)
 	metadata := func() map[string]string {
@@ -361,7 +363,7 @@ func TestConversationPolicyPreviewPreservesArchive(t *testing.T) {
 	assertions.Equal(target, afterTarget)
 	assertions.Equal(pending, afterPending)
 	assertions.Equal(beforeMetadata, metadata(), "preview must not drain dirty hints or write metadata")
-	assertions.Equal(beforeFiles, files(), "preview must not remove loose blobs or repack sealed files")
+	assertions.Equal(beforeFiles, hashFiles(t, cfg.AttachmentsDir()), "preview must not remove loose blobs or repack sealed files")
 	packAfter, err := st.GetAttachmentPackEntry(t.Context(), packedHash)
 	requirements.NoError(err)
 	assertions.Equal(packBefore, packAfter)

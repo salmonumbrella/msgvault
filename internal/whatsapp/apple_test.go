@@ -106,8 +106,8 @@ func TestOpenReadOnlyDatabase(t *testing.T) {
 
 func TestImportApplePreservesCountersAfterCheckpointFailure(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
-	chatDBPath := createAppleChatFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	st := testutil.NewSQLiteTestStore(t)
 	_, err := st.DB().ExecContext(t.Context(), `CREATE TRIGGER fail_checkpoint BEFORE UPDATE OF cursor_before ON sync_runs
 		WHEN NEW.status = 'running'
@@ -132,8 +132,8 @@ func TestImportAppleTextMessages(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	chatDBPath := createAppleChatFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
@@ -261,8 +261,8 @@ func TestImportAppleTextMessages(t *testing.T) {
 func TestImportAppleSkipsInactiveGroupMembers(t *testing.T) {
 	require := require.New(t)
 
-	chatDBPath := createAppleChatFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	execAppleFixture(t, chatDBPath, `
 		ALTER TABLE ZWAGROUPMEMBER ADD COLUMN ZISACTIVE INTEGER;
 		UPDATE ZWAGROUPMEMBER SET ZISACTIVE = 1 WHERE Z_PK = 10;
@@ -446,7 +446,7 @@ func TestImportApplePushNames(t *testing.T) {
 	check := assert.New(t)
 
 	chatDBPath := createApplePushNameFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
@@ -502,7 +502,7 @@ func TestImportApplePushNameFallbacks(t *testing.T) {
 	check := assert.New(t)
 	need := require.New(t)
 	chatDBPath := createApplePushNameFallbackFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
@@ -553,8 +553,8 @@ func TestImportApplePushNameFallbacks(t *testing.T) {
 
 func TestImportApplePushNameErrors(t *testing.T) {
 	t.Run("absent_profile_table", func(t *testing.T) {
-		chatDBPath := createAppleChatFixture(t)
-		createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+		chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
+		testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 
 		st := testutil.NewTestStore(t)
 		_, err := NewImporter(st, nil).Import(t.Context(), chatDBPath, ImportOptions{
@@ -567,7 +567,7 @@ func TestImportApplePushNameErrors(t *testing.T) {
 	t.Run("malformed_profile_table", func(t *testing.T) {
 		check := assert.New(t)
 		need := require.New(t)
-		chatDBPath := createAppleChatFixture(t)
+		chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
 		db, err := sql.Open("sqlite3", chatDBPath)
 		need.NoError(err)
 		_, err = db.ExecContext(t.Context(), `
@@ -589,67 +589,9 @@ func TestImportApplePushNameErrors(t *testing.T) {
 	})
 }
 
-// appleFixtureSchema is the ChatStorage.sqlite subset the Apple importer reads.
-const appleFixtureSchema = `
-		CREATE TABLE ZWACHATSESSION (
-			Z_PK INTEGER PRIMARY KEY,
-			ZCONTACTJID TEXT,
-			ZPARTNERNAME TEXT,
-			ZSESSIONTYPE INTEGER,
-			ZLASTMESSAGEDATE TIMESTAMP
-		);
-		CREATE TABLE ZWAGROUPMEMBER (
-			Z_PK INTEGER PRIMARY KEY,
-			ZCHATSESSION INTEGER,
-			ZMEMBERJID TEXT,
-			ZCONTACTNAME TEXT,
-			ZFIRSTNAME TEXT,
-			ZISADMIN INTEGER
-		);
-		CREATE TABLE ZWAMESSAGE (
-			Z_PK INTEGER PRIMARY KEY,
-			ZCHATSESSION INTEGER,
-			ZGROUPMEMBER INTEGER,
-			ZSTANZAID TEXT,
-			ZISFROMME INTEGER,
-			ZMESSAGEDATE TIMESTAMP,
-			ZTEXT TEXT,
-			ZMESSAGETYPE INTEGER,
-			ZFROMJID TEXT
-		);
-`
-
-func createAppleChatFixture(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "ChatStorage.sqlite")
-	execAppleFixture(t, path, appleFixtureSchema+`
-		INSERT INTO ZWACHATSESSION VALUES
-			(1, '15555550101@s.whatsapp.net', 'Alice Test', 0, 700000002),
-			(2, '120363000000000000@g.us', 'Test Group', 1, 700000010),
-			(3, '999999999999999@lid', 'LID Test', 0, 700000020),
-			(4, 'status@broadcast', 'Status', 3, 700000030);
-
-		INSERT INTO ZWAGROUPMEMBER VALUES
-			(10, 2, '888888888888888@lid', 'Bob Test', 'Bob', 1);
-
-		INSERT INTO ZWAMESSAGE VALUES
-			(1, 1, NULL, 'direct-in', 0, 700000000.25, 'direct prototype text', 0, '15555550101@s.whatsapp.net'),
-			(2, 1, NULL, 'direct-out', 1, 700000001, 'outbound prototype text', 0, ''),
-			(3, 2, 10, 'group-in', 0, 700000002, 'group prototype text', 0, '120363000000000000@g.us'),
-			(4, 2, 10, 'group-image', 0, 700000003, 'image caption', 1, '120363000000000000@g.us'),
-			(5, 3, NULL, 'lid-in', 0, 700000004, 'lid prototype text', 0, '999999999999999@lid'),
-			(6, 4, NULL, 'status-text', 0, 700000005, 'ignored status text', 0, 'status@broadcast'),
-			(7, 1, NULL, 'duplicate-text', 0, 700000006, 'first duplicate', 0, '15555550101@s.whatsapp.net'),
-			(8, 2, 10, 'duplicate-text', 0, 700000007, 'second duplicate', 0, '120363000000000000@g.us'),
-			(9, 1, NULL, '   ', 0, 700000008, 'missing stanza', 0, '15555550101@s.whatsapp.net'),
-			(10, 1, NULL, 'empty-text', 0, 700000009, '   ', 0, '15555550101@s.whatsapp.net');
-	`)
-	return path
-}
-
 func createAppleType7Fixture(t *testing.T) string {
 	t.Helper()
-	path := createAppleChatFixture(t)
+	path := testutil.NewWhatsAppAppleChatStorage(t)
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), `
@@ -676,7 +618,7 @@ func createAppleType7Fixture(t *testing.T) string {
 
 func createAppleType7DuplicateFixture(t *testing.T) string {
 	t.Helper()
-	path := createAppleChatFixture(t)
+	path := testutil.NewWhatsAppAppleChatStorage(t)
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), `
@@ -700,26 +642,9 @@ func createAppleType7DuplicateFixture(t *testing.T) string {
 	return path
 }
 
-func createAppleLIDFixture(t *testing.T, dir string) {
-	t.Helper()
-	db, err := sql.Open("sqlite3", filepath.Join(dir, "LID.sqlite"))
-	require.NoError(t, err)
-	_, err = db.ExecContext(t.Context(), `
-		CREATE TABLE ZWAZACCOUNT (
-			ZIDENTIFIER TEXT,
-			ZPHONENUMBER TEXT
-		);
-		INSERT INTO ZWAZACCOUNT VALUES
-			('999999999999999@lid', '15555550102'),
-			('888888888888888@lid', '15555550103');
-	`)
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
-}
-
 func createApplePushNameFixture(t *testing.T) string {
 	t.Helper()
-	path := createAppleChatFixture(t)
+	path := testutil.NewWhatsAppAppleChatStorage(t)
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), `
@@ -756,7 +681,7 @@ func createApplePushNameFixture(t *testing.T) string {
 
 func createApplePushNameFallbackFixture(t *testing.T) string {
 	t.Helper()
-	path := createAppleChatFixture(t)
+	path := testutil.NewWhatsAppAppleChatStorage(t)
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), `
@@ -827,7 +752,7 @@ func TestAppleNamesRetainExactSourceProvenanceAfterColdBeeperSighting(t *testing
 	requirements := require.New(t)
 	assertions := assert.New(t)
 	path := createAppleMarkerFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(path))
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(path))
 	st := testutil.NewTestStore(t)
 	imp := NewImporter(st, nil)
 	summary, err := imp.Import(t.Context(), path, appleTestOptions())
@@ -874,7 +799,7 @@ func TestAppleReimportUnderReleasedMarkersRestoresProfileOnlySenderName(t *testi
 	assert := assert.New(t)
 	path := createApplePushNameFixture(t)
 	execAppleFixture(t, path, appleMarkerSchema+`INSERT INTO Z_METADATA VALUES (1, 'store-uuid-a', NULL);`)
-	createAppleLIDFixture(t, filepath.Dir(path))
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(path))
 	st := testutil.NewTestStore(t)
 	imp := NewImporter(st, nil)
 	summary, err := imp.Import(t.Context(), path, appleTestOptions())
