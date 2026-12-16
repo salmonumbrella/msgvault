@@ -2069,6 +2069,7 @@ func (d *SQLiteDialect) LegacyColumnMigrations() []ColumnMigration {
 		// email_address: immutable envelope address for identity discovery.
 		// Legacy rows stay NULL (unfillable without re-parsing raw MIME) and
 		// discovery falls back to the participant's email for them.
+		{`ALTER TABLE triage_feedback ADD COLUMN note TEXT`, "triage_feedback.note"},
 		{`ALTER TABLE message_recipients ADD COLUMN email_address TEXT`, "message_recipients.email_address"},
 		{`ALTER TABLE message_recipients ADD COLUMN is_relayed BOOLEAN NOT NULL DEFAULT FALSE`, "message_recipients.is_relayed"},
 		{`ALTER TABLE attachments ADD COLUMN attachment_role TEXT NOT NULL DEFAULT 'unknown' CHECK (attachment_role IN ('standalone', 'inline', 'avatar', 'thumbnail', 'preview', 'sticker', 'ui_asset', 'unknown'))`, "attachments.attachment_role"},

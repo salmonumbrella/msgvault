@@ -35,3 +35,13 @@ func (a *storeAPIAdapter) TriageExclusionsContext(ctx context.Context, filter st
 func (a *storeAPIAdapter) RemoveTriageExclusionContext(ctx context.Context, id int64) error {
 	return a.store.RemoveTriageExclusionContext(ctx, id)
 }
+
+var _ api.UnsolicitedStore = (*storeAPIAdapter)(nil)
+
+func (a *storeAPIAdapter) MessageUnsolicitedContext(ctx context.Context, id int64) (*store.MessageUnsolicited, error) {
+	return a.store.MessageUnsolicitedContext(ctx, id)
+}
+
+func (a *storeAPIAdapter) EvaluateMessageUnsolicitedContext(ctx context.Context, id int64, rule bool) (*store.MessageUnsolicited, error) {
+	return a.store.EvaluateMessageUnsolicitedContext(ctx, id, rule)
+}

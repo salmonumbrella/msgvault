@@ -1,7 +1,7 @@
 ---
 title: Agent quickstart
 description: Connect an agent to msgvault and work safely with an archive.
-last_edited: "2026-11-17"
+last_edited: "2026-12-16"
 ---
 
 Use msgvault's MCP server to find and read conversations, analyze archive
@@ -97,6 +97,15 @@ that started the wait. Marking a loop done or snoozing it changes the archive,
 so it needs `--allow-loop-writes` and the owner's approval for each call; see
 [Open loops](../usage/chat.md#open-loops). Open-loop tools are for owner clients
 only.
+
+For an owner connection, call `get_unsolicited_status` with a `message_id`
+to read the owner's last local evaluation. Stored positive labels are rechecked
+against current guard evidence without writing; stored negatives remain
+snapshots. A result with `reason: fail_open` or `evaluated: false` gives no basis to
+dismiss a message. Only the owner can [run an evaluation](../cli-reference.md#check-prior-contact).
+To exempt an address or exact domain on explicit instruction, use
+`record_triage_feedback` with category `unsolicited`, `user_instructed: true`
+and an optional `note`. The client asks for confirmation.
 
 Call `list_thread` with exactly one of `id`, `source_message_id`, or `thread_id`
 to list messages oldest first, paging with `offset` and `limit`. Call
@@ -341,6 +350,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `get_source_identities` | read | — | owner-only |
 | `get_source_scheduler_status` | read | — | owner-only |
 | `get_stats` | read | — | stats.read |
+| `get_unsolicited_status` | read | — | owner-only |
 | `list_attribute_definitions` | read | — | owner-only |
 | `list_calendar_events` | read | — | calendar.event.read |
 | `list_carddav_books` | read | — | owner-only |

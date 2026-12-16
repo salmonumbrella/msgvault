@@ -4159,7 +4159,8 @@ CREATE TABLE IF NOT EXISTS triage_feedback (
     removed_at TIMESTAMPTZ,
     rolled_back_at TIMESTAMPTZ,
     rolled_back_by BIGINT REFERENCES triage_feedback(id),
-    reconfirms_id BIGINT REFERENCES triage_feedback(id)
+    reconfirms_id BIGINT REFERENCES triage_feedback(id),
+    note TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_triage_active_exclusion
     ON triage_feedback(subject_key, category) WHERE outcome = 'excluded' AND removed_at IS NULL;
@@ -4167,3 +4168,11 @@ CREATE INDEX IF NOT EXISTS idx_triage_person_history ON triage_feedback(person_u
     WHERE removed_at IS NULL AND NOT batch AND outcome IN ('excluded','rolled_back','sweep');
 CREATE INDEX IF NOT EXISTS idx_triage_category_time ON triage_feedback(category, created_at);
 CREATE INDEX IF NOT EXISTS idx_triage_conversation ON triage_feedback(conversation_id) WHERE conversation_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS message_unsolicited (
+    message_id BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    automated_outreach_rule BOOLEAN NOT NULL,
+    evaluated_at TIMESTAMPTZ NOT NULL
+);

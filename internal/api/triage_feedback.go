@@ -18,6 +18,7 @@ type TriageFeedbackStore interface {
 }
 
 func (s *Server) registerTriageFeedbackRoutes(api huma.API) {
+	s.registerUnsolicitedRoutes(api)
 	record := rawAPIV1Operation("recordTriageFeedback", http.MethodPost, "/triage-feedback", "Record an explicit correction for a shared triage category")
 	record.Description = "Owner only. Supply identifier_type, identifier and category, or reconfirm_id for a rolled-back exclusion. Only human or instructed agent removals count. Ten in the same category within 15 minutes undo exclusions learned in that window. Batch entries count but never create exclusions."
 	record.RequestBody = jsonRequestBodyFor[store.TriageFeedbackInput](api)

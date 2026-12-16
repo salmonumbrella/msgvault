@@ -4,7 +4,6 @@ package sync
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
@@ -514,24 +513,7 @@ func isPinnedHistoryRecovery(run *store.SyncRun) bool {
 }
 
 func (s *Syncer) fullSyncRequestFingerprint() string {
-	request := fmt.Sprintf(
-		"full:v1\x00%s\x00%s\x00%d\x00%t",
-		s.opts.SourceType, s.opts.Query, s.opts.Limit, s.opts.NoResume,
-	)
-	if s.opts.GmailSkipSpamTrash {
-		request += "\x00exclude-spam-trash"
-	}
-	version := "full:v1"
-	if s.opts.SourceType == "" || s.opts.SourceType == sourceTypeGmail {
-		// Checkpoints from before the History boundary was saved must restart.
-		version = "full:v3-history-boundary"
-	}
-	if s.opts.RefreshLabels {
-		// Acquire-only prefixes have not observed archived memberships.
-		request += "\x00refresh-labels:v1"
-		version += ":refresh-labels:v1"
-	}
-	return fmt.Sprintf("%s:%x", version, sha256.Sum256([]byte(request)))
+	return store.GmailFullRequestFingerprint(s.opts.SourceType, s.opts.Query, s.opts.Limit, s.opts.NoResume, s.opts.GmailSkipSpamTrash, s.opts.RefreshLabels)
 }
 
 // CanResumeFullSync reports whether run was started by the same full-sync

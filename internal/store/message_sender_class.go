@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+const singleSenderAddress = `COALESCE((SELECT CASE WHEN COUNT(*)=1 THEN MIN(` + senderRecipientAddress + `) ELSE '' END
+				FROM message_recipients mr WHERE mr.message_id=m.id AND mr.recipient_type='from'), '')`
+
 // MessageSenderEvidence holds the archive-owned inputs for one message's
 // sender class. Address is the exact historical From envelope, empty when the
 // message has none or more than one. Relationship is set only for that address.
@@ -34,8 +37,7 @@ func (s *Store) MessageSenderEvidenceContext(ctx context.Context, messageID int6
 	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		var sourceID int64
 		err := tx.QueryRowContext(ctx, `SELECT m.source_id, (`+s.senderNativeOwnershipSQL()+`),
-			COALESCE((SELECT CASE WHEN COUNT(*)=1 THEN MIN(`+senderRecipientAddress+`) ELSE '' END
-				FROM message_recipients mr WHERE mr.message_id=m.id AND mr.recipient_type='from'), '')
+			`+singleSenderAddress+`
 			FROM messages m JOIN sources src ON src.id=m.source_id WHERE m.id=?`, messageID).
 			Scan(&sourceID, &result.SourceIsFromMe, &result.Address)
 		if err != nil {

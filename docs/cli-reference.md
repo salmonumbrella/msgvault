@@ -675,7 +675,67 @@ Use `remove` on an active ID to stop excluding it and keep its history.
 
 Only `active` rows apply. The `list` command also shows sweep history.
 Filter it by category, by `--identifier-type` and `--identifier` together,
-or by both. All four commands accept `--json`.
+or by both. All triage commands accept `--json`. Add `--note` to `add` to
+save a single line of up to 1,024 bytes. The list includes the note and
+creation time.
+
+### Check prior contact
+
+Use the shared category `unsolicited` for senders you always want to exempt.
+The `domain` type takes an exact host. For example, `example.org` does not
+cover `www.example.org` or `sales.example.org`.
+
+```bash
+msgvault triage-feedback add --category unsolicited --identifier-type domain --identifier example.org --note "Current supplier"
+msgvault triage-feedback evaluate 42
+msgvault triage-feedback status 42 --json
+```
+
+Replace `42` with an archive message ID. Only `evaluate` saves a decision.
+It leaves the message, sync state and provider untouched. No model is used.
+`status` returns `evaluated: false` before the first evaluation. On read it
+rechecks a stored `unsolicited` label against current guard evidence without
+writing a new result. A stored `not_unsolicited` result remains a snapshot;
+re-evaluate it to refresh it after changing contacts, exclusions or archive
+history. If evidence that overrides a stored positive later disappears, the
+saved positive can appear again.
+
+For a dated message with a clear sender, the first match wins. Each match
+saves `not_unsolicited` and a reason.
+
+1. `same_org` means the email host matches one of your account identities,
+   including accounts on shared mail providers.
+2. `excluded` means an active exclusion matches the handle, person or email host.
+3. `person_bound` means the sender belongs to a person. `prior_contact`
+   covers your own messages, any of your sends to the address or exact host,
+   or any other send by you in this one-to-one chat or another direct chat
+   with the sender on the same source, before or after the message being
+   evaluated, excluding the message itself. It also covers an
+   earlier sender from that host
+   in the same thread; ties and undated messages count in the sender's favor.
+   Mail deleted at the provider remains evidence, while locally deleted mail
+   does not.
+
+Otherwise the default is `not_unsolicited` with `fail_open`. Missing dates,
+unreadable evidence, incomplete syncs and group chats cannot produce an
+unsolicited label. Chat IDs can include the importing workspace even for
+external users, so msgvault does not infer membership from the prefix.
+Chats never reach the email rule.
+
+To allow the local rule for one evaluation, run
+`msgvault triage-feedback evaluate 42 --automated-outreach-rule`. Only
+a plain-text discount ad with a matching promotional subject and short
+sales pitch, bulk precedence, unsubscribe and no-reply signals, and no list ID
+can produce `unsolicited` with reason `classifier`. Additional text such as
+a request for help or a prospective customer's question prevents a match.
+Positive labels require every mail source to be Gmail with a clean, unrestricted
+full sync as its latest poll, without skipping Spam or Trash, and a matching
+source cursor. A later incremental poll makes a saved positive read as
+`fail_open` until another qualifying full sync. Configured IMAP, mbox, EML and
+other non-Gmail mail sources block positive labels. Errors and insufficient
+evidence both report `fail_open`. Many
+legacy sent recipients with missing envelope addresses, or more than 2,048
+related or unprovable recipient rows, make domain evidence fail open.
 
 ## message send
 

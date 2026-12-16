@@ -11,6 +11,7 @@ export interface TriageFeedback {
   identifier: string;
   identifier_type: string;
   instructed: boolean;
+  note?: string;
   outcome: string;
   person_uid?: string;
   reconfirms_id?: number;

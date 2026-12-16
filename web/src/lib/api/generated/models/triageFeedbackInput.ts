@@ -10,6 +10,7 @@ export interface TriageFeedbackInput {
   identifier?: string;
   identifier_type?: string;
   instructed?: boolean;
+  note?: string;
   reconfirm_id?: number;
   source: TriageFeedbackInputSource;
 }

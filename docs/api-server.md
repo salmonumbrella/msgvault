@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2026-12-16"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -233,8 +233,9 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.121.0**.
+it is separate from the binary release version. The current schema is **5.132.0**.
 
+Schema 5.132.0 adds [unsolicited status, evaluation and exclusion notes](#triage-feedback-and-exclusions).
 Schema 5.121.0 adds [triage feedback and exclusions](#triage-feedback-and-exclusions).
 
 Schema 5.88.0 adds `person_id`, `cadence`, and `last_contact_channel` to ranked
@@ -993,8 +994,8 @@ names are independent of provider tags. See [triage-feedback](cli-reference.md#t
 for exact matching, the ten-correction sweep and how to undo a decision.
 
 - `POST /api/v1/triage-feedback` takes `identifier_type`, `identifier`, `category`
-  and `source` (`human`, `agent` or `rule`). Optional fields are `conversation_id`,
-  `batch` and, for agents, `instructed`. Omit unused fields. An explicit
+  and `source` (`human`, `agent` or `rule`). Optional fields are `note`
+  (one line up to 1,024 bytes), `conversation_id`, `batch` and, for agents, `instructed`. Omit unused fields. An explicit
   `null` returns 400. Rules and uninstructed agents only
   log feedback. Ten removals by humans or instructed agents from the same
   category within 15 minutes trigger a sweep. Repeated corrections and
@@ -1017,7 +1018,22 @@ for exact matching, the ten-correction sweep and how to undo a decision.
 - `DELETE /api/v1/triage-exclusions/{id}` removes an active exclusion and
   returns 204. A missing or inactive ID returns 404.
 
-MCP exposes `record_triage_feedback`, `list_triage_exclusions` and
+Use category `unsolicited` with an email address, exact `domain` or scoped
+handle. Add and list responses include `created_at` and any saved `note`.
+
+- `POST /api/v1/messages/{id}/unsolicited` evaluates one archived message
+  and saves only a local result. Send `{}` for the default guard or
+  `{"automated_outreach_rule":true}` to opt in to the local email rule.
+- `GET /api/v1/messages/{id}/unsolicited` reads the result without writing.
+  An unevaluated message has `evaluated: false`. Evaluated responses include
+  `label`, `reason`, `automated_outreach_rule` and `evaluated_at`. Stored
+  positives are rechecked against current guard evidence on read; stored
+  negatives remain snapshots. Both endpoints require the
+  owner and return 404 for unknown IDs. See [Check prior contact](cli-reference.md#check-prior-contact)
+  for the matching order, reasons and refresh behavior.
+
+MCP exposes `get_unsolicited_status` for reads. It has no evaluation tool.
+MCP also exposes `record_triage_feedback`, `list_triage_exclusions` and
 `remove_triage_exclusion`. Recording always uses source `agent`. Setting
 `user_instructed` requires client confirmation and preserves agent attribution.
 Reconfirmation requires that flag. Removal also prompts for confirmation.

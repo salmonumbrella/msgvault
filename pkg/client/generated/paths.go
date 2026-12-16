@@ -455,6 +455,24 @@ func (u UnlinkMessageTaskPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(u))
 }
 
+type GetUnsolicitedStatusPath struct {
+	// ID Archive message ID
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (g GetUnsolicitedStatusPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
+type EvaluateMessageUnsolicitedPath struct {
+	// ID Archive message ID
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (e EvaluateMessageUnsolicitedPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(e))
+}
+
 type GetOperationRunPath struct {
 	// ID Opaque archive-bound operation run ID
 	ID string `json:"id" validate:"required"`

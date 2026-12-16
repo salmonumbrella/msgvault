@@ -9800,6 +9800,37 @@ components:
       required:
         - text
       type: object
+    MessageUnsolicited:
+      properties:
+        automated_outreach_rule:
+          type: boolean
+        evaluated:
+          type: boolean
+        evaluated_at:
+          format: date-time
+          type: string
+        label:
+          enum:
+            - unsolicited
+            - not_unsolicited
+          type: string
+        message_id:
+          format: int64
+          type: integer
+        reason:
+          enum:
+            - same_org
+            - excluded
+            - person_bound
+            - prior_contact
+            - classifier
+            - fail_open
+          type: string
+      required:
+        - message_id
+        - evaluated
+        - automated_outreach_rule
+      type: object
     MessagingRoute:
       properties:
         account_id:
@@ -19186,6 +19217,8 @@ components:
           type: string
         instructed:
           type: boolean
+        note:
+          type: string
         outcome:
           type: string
         person_uid:
@@ -19235,6 +19268,8 @@ components:
           type: string
         instructed:
           type: boolean
+        note:
+          type: string
         reconfirm_id:
           format: int64
           type: integer
@@ -19299,6 +19334,12 @@ components:
       required:
         - total
         - groups
+      type: object
+    UnsolicitedEvaluation:
+      additionalProperties: false
+      properties:
+        automated_outreach_rule:
+          type: boolean
       type: object
     UpdateRequest:
       additionalProperties: false
@@ -19600,7 +19641,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.121.0
+  version: 5.132.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:
@@ -29405,6 +29446,131 @@ paths:
       security:
         - apiKey: []
       summary: Unlink a task from an archived email
+      tags:
+        - API
+  /api/v1/messages/{id}/unsolicited:
+    get:
+      operationId: getUnsolicitedStatus
+      parameters:
+        - description: Archive message ID
+          in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageUnsolicited"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Read the local unsolicited status without evaluating the message
+      tags:
+        - API
+    post:
+      operationId: evaluateMessageUnsolicited
+      parameters:
+        - description: Archive message ID
+          in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UnsolicitedEvaluation"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageUnsolicited"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Evaluate prior contact and store a local result for one message
       tags:
         - API
   /api/v1/multimodal/build:

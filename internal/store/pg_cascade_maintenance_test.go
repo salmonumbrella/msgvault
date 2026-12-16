@@ -54,6 +54,7 @@ func TestIndirectCascadeMaintenanceLocks(t *testing.T) {
 		"visual_publications":                "state",
 		"visual_work_claims":                 "lease_owner",
 		"loop_message_evidence":              "token",
+		"message_unsolicited":                "label",
 	} {
 		t.Run(table, func(t *testing.T) {
 			require := require.New(t)

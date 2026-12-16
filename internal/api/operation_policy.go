@@ -33,6 +33,8 @@ var operationPolicies = map[string]OperationPolicy{
 	"mcpEventsUnsubscribe":       {},
 	"getMessageTags":             {},
 	"getPersonMessagingRoutes":   {},
+	"getUnsolicitedStatus":       {},
+	"evaluateMessageUnsolicited": {},
 	"recordTriageFeedback":       {},
 	"listTriageExclusions":       {},
 	"removeTriageExclusion":      {},

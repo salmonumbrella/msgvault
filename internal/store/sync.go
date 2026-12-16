@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -42,6 +43,28 @@ const (
 	syncWorkerExitedMessage         = "sync worker exited before recording completion"
 	syncRunRestartedError           = "daemon_restarted"
 )
+
+// GmailFullRequestFingerprint encodes the identity of a full sync request.
+func GmailFullRequestFingerprint(sourceType, query string, limit int, noResume, skipSpamTrash, refreshLabels bool) string {
+	request := fmt.Sprintf(
+		"full:v1\x00%s\x00%s\x00%d\x00%t",
+		sourceType, query, limit, noResume,
+	)
+	if skipSpamTrash {
+		request += "\x00exclude-spam-trash"
+	}
+	version := "full:v1"
+	if sourceType == "" || sourceType == "gmail" {
+		// Checkpoints from before the History boundary was saved must restart.
+		version = "full:v3-history-boundary"
+	}
+	if refreshLabels {
+		// Acquire-only prefixes have not observed archived memberships.
+		request += "\x00refresh-labels:v1"
+		version += ":refresh-labels:v1"
+	}
+	return fmt.Sprintf("%s:%x", version, sha256.Sum256([]byte(request)))
+}
 
 // ErrSyncRunNotFound is returned by the sync-run getters (GetActiveSync,
 // GetLatestCheckpointedSync, GetLastSuccessfulSync) when no matching run

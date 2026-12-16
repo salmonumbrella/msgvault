@@ -1685,6 +1685,44 @@ func (m MessageTranscriptOrigin) Validate() error {
 	}
 }
 
+type MessageUnsolicitedLabel string
+
+const (
+	NotUnsolicited MessageUnsolicitedLabel = "not_unsolicited"
+	Unsolicited    MessageUnsolicitedLabel = "unsolicited"
+)
+
+// Validate checks if the MessageUnsolicitedLabel value is valid
+func (m MessageUnsolicitedLabel) Validate() error {
+	switch m {
+	case NotUnsolicited, Unsolicited:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid MessageUnsolicitedLabel value, got: %v", m))
+	}
+}
+
+type MessageUnsolicitedReason string
+
+const (
+	Classifier   MessageUnsolicitedReason = "classifier"
+	Excluded     MessageUnsolicitedReason = "excluded"
+	FailOpen     MessageUnsolicitedReason = "fail_open"
+	PersonBound  MessageUnsolicitedReason = "person_bound"
+	PriorContact MessageUnsolicitedReason = "prior_contact"
+	SameOrg      MessageUnsolicitedReason = "same_org"
+)
+
+// Validate checks if the MessageUnsolicitedReason value is valid
+func (m MessageUnsolicitedReason) Validate() error {
+	switch m {
+	case Classifier, Excluded, FailOpen, PersonBound, PriorContact, SameOrg:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid MessageUnsolicitedReason value, got: %v", m))
+	}
+}
+
 type MessagingRouteStatus string
 
 const (

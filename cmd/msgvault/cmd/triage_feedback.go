@@ -12,6 +12,8 @@ import (
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
+const triageStatusCommand = "status"
+
 func init() {
 	rootCmd.AddCommand(newTriageFeedbackCommand())
 }
@@ -21,19 +23,25 @@ func newTriageFeedbackCommand() *cobra.Command {
 	var asJSON bool
 	root.PersistentFlags().BoolVar(&asJSON, flagJSON, false, "Output as JSON")
 	for _, op := range []struct{ use, short string }{
+		{"status <message-id>", "Read a stored unsolicited label and reason"},
+		{"evaluate <message-id>", "Check prior contact and save a local unsolicited decision"},
 		{"add", "Record a correction for a shared category"},
 		{cmdUseList, "Inspect active exclusions and sweep rollbacks"},
 		{"remove <id>", "Remove an active exclusion"},
 		{"reconfirm <id>", "Restore a rolled-back exclusion after a sweep"},
 	} {
 		var filter store.TriageFilter
-		var batch bool
+		var batch, rule bool
+		var note string
 		var conversationID int64
 		command := &cobra.Command{Use: op.use, Short: op.short, Args: cobra.NoArgs}
 		switch command.Name() {
+		case "evaluate":
+			command.Args = cobra.ExactArgs(1)
+			command.Flags().BoolVar(&rule, "automated-outreach-rule", false, "Allow the local discount-ad rule for this message")
 		case "add", cmdUseList:
 			flags := command.Flags()
-			flags.StringVar(&filter.IdentifierType, "identifier-type", "", "Handle type such as email, phone or signal")
+			flags.StringVar(&filter.IdentifierType, "identifier-type", "", "Handle type such as email, domain, phone or signal")
 			flags.StringVar(&filter.Identifier, "identifier", "", "Exact address or handle")
 			flags.StringVar(&filter.Category, "category", "", "Shared category name")
 			command.MarkFlagsRequiredTogether("identifier-type", "identifier")
@@ -41,6 +49,7 @@ func newTriageFeedbackCommand() *cobra.Command {
 				_ = command.MarkFlagRequired("identifier-type")
 				_ = command.MarkFlagRequired("identifier")
 				_ = command.MarkFlagRequired("category")
+				flags.StringVar(&note, "note", "", "Optional note for this correction")
 				flags.BoolVar(&batch, "batch", false, "Log without learning an exclusion. Counts toward the ten-correction threshold and can undo same-category exclusions learned in the last 15 minutes.")
 				flags.Int64Var(&conversationID, "conversation-id", 0, "Archive thread or chat ID")
 			}
@@ -51,7 +60,11 @@ func newTriageFeedbackCommand() *cobra.Command {
 			var id int64
 			if len(args) > 0 {
 				var err error
-				id, err = positivePersonCLIArg(cmd, args[0], "exclusion")
+				kind := "exclusion"
+				if cmd.Name() == "evaluate" || cmd.Name() == triageStatusCommand {
+					kind = "message"
+				}
+				id, err = positivePersonCLIArg(cmd, args[0], kind)
 				if err != nil {
 					return err
 				}
@@ -70,6 +83,25 @@ func newTriageFeedbackCommand() *cobra.Command {
 			out := cmd.OutOrStdout()
 			var result any
 			switch cmd.Name() {
+			case triageStatusCommand, "evaluate":
+				var row *store.MessageUnsolicited
+				if cmd.Name() == "evaluate" {
+					row, err = client.EvaluateMessageUnsolicited(ctx, id, rule)
+				} else {
+					row, err = client.MessageUnsolicited(ctx, id)
+				}
+				if err != nil {
+					return err
+				}
+				if !asJSON {
+					if row.Evaluated && row.EvaluatedAt != nil {
+						_, err = fmt.Fprintf(out, "Message %d: %s (%s) at %s\n", id, row.Label, row.Reason, row.EvaluatedAt.Format(time.RFC3339))
+					} else {
+						_, err = fmt.Fprintf(out, "Message %d: not evaluated\n", id)
+					}
+					return wrapError(err, "write unsolicited status")
+				}
+				result = row
 			case "remove":
 				if err := client.RemoveTriageExclusion(ctx, id); err != nil {
 					return err
@@ -86,7 +118,7 @@ func newTriageFeedbackCommand() *cobra.Command {
 				}
 				if !asJSON {
 					writer := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-					_, _ = fmt.Fprintln(writer, "ID\tSTATE\tBATCH\tCATEGORY\tHANDLE\tPERSON UID\tSOURCE\tCREATED\tCONVERSATION\tROLLBACK")
+					_, _ = fmt.Fprintln(writer, "ID\tSTATE\tBATCH\tCATEGORY\tHANDLE\tPERSON UID\tSOURCE\tCREATED\tCONVERSATION\tROLLBACK\tNOTE")
 					for _, row := range list.Exclusions {
 						conversation, rollback := "-", "-"
 						if row.ConversationID != nil {
@@ -95,13 +127,13 @@ func newTriageFeedbackCommand() *cobra.Command {
 						if row.RolledBackAt != nil && row.RolledBackBy != nil {
 							rollback = fmt.Sprintf("by %d at %s", *row.RolledBackBy, row.RolledBackAt.Format(time.RFC3339))
 						}
-						_, _ = fmt.Fprintf(writer, "%d\t%s\t%t\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", row.ID, row.State, row.Batch, textutil.SanitizeTerminal(row.Category), textutil.SanitizeTerminal(row.IdentifierType+":"+row.Identifier), textutil.SanitizeTerminal(row.PersonUID), row.Source, row.CreatedAt.Format(time.RFC3339), conversation, rollback)
+						_, _ = fmt.Fprintf(writer, "%d\t%s\t%t\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", row.ID, row.State, row.Batch, textutil.SanitizeTerminal(row.Category), textutil.SanitizeTerminal(row.IdentifierType+":"+row.Identifier), textutil.SanitizeTerminal(row.PersonUID), row.Source, row.CreatedAt.Format(time.RFC3339), conversation, rollback, textutil.SanitizeTerminal(row.Note))
 					}
 					return writer.Flush()
 				}
 				result = list
 			default:
-				in := store.TriageFeedbackInput{Source: "human", Category: filter.Category, IdentifierType: filter.IdentifierType, Identifier: filter.Identifier, Batch: batch}
+				in := store.TriageFeedbackInput{Note: note, Source: "human", Category: filter.Category, IdentifierType: filter.IdentifierType, Identifier: filter.Identifier, Batch: batch}
 				if cmd.Flags().Changed("conversation-id") {
 					in.ConversationID = &conversationID
 				}
@@ -113,7 +145,7 @@ func newTriageFeedbackCommand() *cobra.Command {
 					return err
 				}
 				if !asJSON {
-					if _, err := fmt.Fprintf(out, "Feedback %d: %s\n", row.ID, textutil.SanitizeTerminal(row.Outcome)); err != nil {
+					if _, err := fmt.Fprintf(out, "Feedback %d: %s at %s %s\n", row.ID, textutil.SanitizeTerminal(row.Outcome), row.CreatedAt.Format(time.RFC3339), textutil.SanitizeTerminal(row.Note)); err != nil {
 						return wrapError(err, "write triage feedback confirmation")
 					}
 					if len(row.RolledBackIDs) > 0 {

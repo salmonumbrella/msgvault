@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"testing"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
@@ -30,14 +31,14 @@ func triageTestDaemon(t *testing.T) (*storetest.Fixture, string) {
 	return f, daemon.URL
 }
 
-func TestTriageFeedbackThroughDaemonAdapter(t *testing.T) {
-	f, url := triageTestDaemon(t)
+func triageCLI(t *testing.T, url string) func(...string) string {
+	t.Helper()
 	ctx := configureRemoteDaemonForTest(t, url)
 	var runBinary func(...string) string
 	if binary := os.Getenv("MSGVAULT_E2E_BINARY"); binary != "" {
 		_, runBinary = remoteCLIForTest(t, binary, url)
 	}
-	run := func(args ...string) string {
+	return func(args ...string) string {
 		t.Helper()
 		if runBinary != nil {
 			return runBinary(append([]string{"triage-feedback"}, args...)...)
@@ -50,6 +51,41 @@ func TestTriageFeedbackThroughDaemonAdapter(t *testing.T) {
 		require.NoError(t, command.ExecuteContext(ctx), out.String())
 		return out.String()
 	}
+}
+
+func TestPriorContactThroughDaemon(t *testing.T) {
+	f, url := triageTestDaemon(t)
+	run := triageCLI(t, url)
+	id := f.CreateMessage("synthetic")
+	key := strconv.FormatInt(id, 10)
+	assert.Contains(t, run("status", key), "not evaluated")
+	var result store.MessageUnsolicited
+	require.NoError(t, json.Unmarshal([]byte(run("evaluate", key, "--automated-outreach-rule", "--json")), &result))
+	assert.True(t, result.Evaluated)
+	assert.True(t, result.AutomatedOutreachRule)
+	assert.Equal(t, id, result.MessageID)
+	assert.Equal(t, "fail_open", result.Reason)
+	assert.Contains(t, run("status", key), "not_unsolicited (fail_open)")
+	ctx := withStoreResolverConfig(t, &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Remote: config.RemoteConfig{URL: url, AllowInsecure: true}})
+	session := mcpDraftTestSession(ctx, t)
+	names := mcpDraftToolNames(t, session)
+	require.Contains(t, names, "get_unsolicited_status")
+	assert.NotContains(t, names, "evaluate_message_unsolicited")
+	call, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "get_unsolicited_status", Arguments: map[string]any{"message_id": id}})
+	require.NoError(t, err)
+	require.False(t, call.IsError, "%v", call.Content)
+	content, ok := call.StructuredContent.(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "fail_open", content["reason"])
+	after, err := f.Store.MessageUnsolicitedContext(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, &result, after)
+}
+
+func TestTriageFeedbackThroughDaemonAdapter(t *testing.T) {
+	f, url := triageTestDaemon(t)
+	ctx := t.Context()
+	run := triageCLI(t, url)
 	output := run("add", "--identifier-type", "email", "--identifier", "user0@example.com", "--category", "Updates",
 		"--conversation-id", strconv.FormatInt(f.ConvID, 10), "--json")
 	var first store.TriageFeedback
@@ -78,6 +114,8 @@ func TestTriageFeedbackThroughDaemonAdapter(t *testing.T) {
 	assert.Contains(t, run("remove", strconv.FormatInt(restored.ID, 10)), "Removed exclusion")
 	assert.NotContains(t, run(args...), "active")
 	assert.Contains(t, run("add", "--identifier-type", "telegram", "--identifier", "test-user", "--category", "other", "--batch"), "batch")
+	assert.Contains(t, run("add", "--category", "unsolicited", "--identifier-type", "domain", "--identifier", "vendor.example.test", "--note", "Known vendor"), "Known vendor")
+	assert.Contains(t, run("list", "--category", "unsolicited"), "Known vendor")
 }
 
 func TestTriageFeedbackWriteErrors(t *testing.T) {
@@ -106,8 +144,13 @@ func TestTriageFeedbackWriteErrors(t *testing.T) {
 }
 
 func TestTriageFeedbackInvalidArguments(t *testing.T) {
+	cmd := newTriageFeedbackCommand()
+	cmd.SetArgs([]string{"status", "1", "--automated-outreach-rule"})
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "unknown flag")
+
 	for _, args := range [][]string{
-		{"remove", "0"}, {"reconfirm", "invalid"},
+		{"status", "0"}, {"evaluate", "invalid"}, {"remove", "0"}, {"reconfirm", "invalid"},
 		{"list", "--category", ""},
 		{"list", "--identifier-type", "", "--identifier", "", "--category", "newsletters"},
 		{"list", "--identifier-type", "email", "--identifier", " "},

@@ -141,6 +141,7 @@ import type {
   EmploymentsResponse,
   EndEmploymentBody,
   EndEmploymentPathParameters,
+  EvaluateMessageUnsolicitedPathParameters,
   ExplainPersonTierPathParameters,
   ExportCLIMessagesParams,
   FactSummary,
@@ -225,6 +226,7 @@ import type {
   GetTextAggregatesParams,
   GetTextStatsParams,
   GetTotalStatsParams,
+  GetUnsolicitedStatusPathParameters,
   GmailIDsResponse,
   HealthResponse,
   HexRemoteRequest,
@@ -336,6 +338,7 @@ import type {
   MessageRecordingsResponse,
   MessageTagChange,
   MessageTagResult,
+  MessageUnsolicited,
   MuesliRemoteRequest,
   MuesliRemoteResult,
   OperationRunDetail,
@@ -525,6 +528,7 @@ import type {
   UnlinkPersonAgendaItemPathParameters,
   UnpublishCardDAVPersonParams,
   UnpublishCardDAVPersonPathParameters,
+  UnsolicitedEvaluation,
   UpdateCardDAVBookRolesPathParameters,
   UpdateMessageTagsPathParameters,
   UpdatePersonAgendaItemPathParameters,
@@ -2822,6 +2826,39 @@ export const unlinkMessageTask = (
     {
       url: `/api/v1/messages/${encodeURIComponent(String(id))}/tasks/${encodeURIComponent(String(taskId))}`,
       method: "DELETE",
+    },
+    options,
+  );
+};
+/**
+ * @summary Read the local unsolicited status without evaluating the message
+ */
+export const getUnsolicitedStatus = (
+  { id }: GetUnsolicitedStatusPathParameters,
+  options?: SecondParameter<typeof orvalFetch<MessageUnsolicited>>,
+) => {
+  return orvalFetch<MessageUnsolicited>(
+    {
+      url: `/api/v1/messages/${encodeURIComponent(String(id))}/unsolicited`,
+      method: "GET",
+    },
+    options,
+  );
+};
+/**
+ * @summary Evaluate prior contact and store a local result for one message
+ */
+export const evaluateMessageUnsolicited = (
+  { id }: EvaluateMessageUnsolicitedPathParameters,
+  unsolicitedEvaluation: UnsolicitedEvaluation,
+  options?: SecondParameter<typeof orvalFetch<MessageUnsolicited>>,
+) => {
+  return orvalFetch<MessageUnsolicited>(
+    {
+      url: `/api/v1/messages/${encodeURIComponent(String(id))}/unsolicited`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: unsolicitedEvaluation,
     },
     options,
   );
