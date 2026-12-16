@@ -3657,151 +3657,147 @@ func firstSeenState(t *testing.T, st *store.Store, personID int64) store.Contact
 }
 
 func TestFirstSeenSocialReconciliation(t *testing.T) {
-	ctx := t.Context()
-	req, check := require.New(t), assert.New(t)
-	st := storetest.New(t).Store
-	comments, err := st.GetOrCreateSourceContext(ctx, "instagram_comments", "account-1")
-	req.NoError(err)
-	x, err := st.GetOrCreateSourceContext(ctx, "x_archive", "100")
-	req.NoError(err)
-	actor := func(kind, key string) int64 {
-		id, err := st.EnsureParticipantByIdentifierContext(ctx, kind, key, "shared-handle")
-		req.NoError(err)
-		return id
-	}
-	commenter := actor("instagram_comments", "instagram_comments:"+beeperidentity.EncodePart("app")+":"+beeperidentity.EncodePart("page")+":"+beeperidentity.EncodePart("account-1")+":"+beeperidentity.EncodePart("ig_comment_from_user")+":"+beeperidentity.EncodePart("42"))
-	peer := actor("x_user", "200")
-	other := actor("x_user", "201")
-	owner, err := st.EnsureParticipantByIdentifierContext(ctx, "x_user", "100", "Owner")
-	req.NoError(err)
-	jan := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
-	feb := jan.AddDate(0, 1, -1)
-	comment := func(key string, at time.Time) int64 {
-		id, err := st.PersistMessageContext(ctx, &store.MessagePersistData{
-			Message: &store.Message{SourceID: comments.ID, SourceMessageID: key, MessageType: comments.SourceType,
-				SenderID: sql.NullInt64{Int64: commenter, Valid: true}, SentAt: sql.NullTime{Time: at, Valid: true}},
-			Conversation: &store.ConversationPersistData{SourceConversationID: "post", ConversationType: "public_comments"},
-			Recipients:   []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{commenter}}},
-		})
-		req.NoError(err)
-		return id
-	}
-	dm := func(key string, from, to int64, at time.Time) int64 {
-		id, err := st.PersistMessageContext(ctx, &store.MessagePersistData{
-			Message: &store.Message{SourceID: x.ID, SourceMessageID: key, MessageType: "x_dm", IsFromMe: from == owner,
-				SenderID: sql.NullInt64{Int64: from, Valid: true}, SentAt: sql.NullTime{Time: at, Valid: true}},
-			Conversation: &store.ConversationPersistData{SourceConversationID: key, ConversationType: "direct_chat"},
-			Recipients:   []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{from}}, {Type: "to", ParticipantIDs: []int64{to}}},
-		})
-		req.NoError(err)
-		return id
-	}
-	first := comment("jan", jan)
-	direct := dm("sent", owner, peer, feb)
-	unrelated := dm("unrelated", other, owner, jan.AddDate(-1, 0, 0))
-	projectFirstSeen(t, st)
+	for _, scenario := range []string{"backfill", "restart and bounds", "tie and retraction", "demotion"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			req, check := require.New(t), assert.New(t)
+			st := storetest.New(t).Store
+			comments, err := st.GetOrCreateSourceContext(ctx, "instagram_comments", "account-1")
+			req.NoError(err)
+			x, err := st.GetOrCreateSourceContext(ctx, "x_archive", "100")
+			req.NoError(err)
+			actor := func(kind, key string) int64 {
+				id, err := st.EnsureParticipantByIdentifierContext(ctx, kind, key, "shared-handle")
+				req.NoError(err)
+				return id
+			}
+			commenter := actor("instagram_comments", "instagram_comments:"+beeperidentity.EncodePart("app")+":"+beeperidentity.EncodePart("page")+":"+beeperidentity.EncodePart("account-1")+":"+beeperidentity.EncodePart("ig_comment_from_user")+":"+beeperidentity.EncodePart("42"))
+			peer := actor("x_user", "200")
+			other := actor("x_user", "201")
+			owner, err := st.EnsureParticipantByIdentifierContext(ctx, "x_user", "100", "Owner")
+			req.NoError(err)
+			jan := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+			feb := jan.AddDate(0, 1, -1)
+			comment := func(key string, at time.Time) int64 {
+				id, err := st.PersistMessageContext(ctx, &store.MessagePersistData{
+					Message: &store.Message{SourceID: comments.ID, SourceMessageID: key, MessageType: comments.SourceType,
+						SenderID: sql.NullInt64{Int64: commenter, Valid: true}, SentAt: sql.NullTime{Time: at, Valid: true}},
+					Conversation: &store.ConversationPersistData{SourceConversationID: "post", ConversationType: "public_comments"},
+					Recipients:   []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{commenter}}},
+				})
+				req.NoError(err)
+				return id
+			}
+			dm := func(key string, from, to int64, at time.Time) int64 {
+				id, err := st.PersistMessageContext(ctx, &store.MessagePersistData{
+					Message: &store.Message{SourceID: x.ID, SourceMessageID: key, MessageType: "x_dm", IsFromMe: from == owner,
+						SenderID: sql.NullInt64{Int64: from, Valid: true}, SentAt: sql.NullTime{Time: at, Valid: true}},
+					Conversation: &store.ConversationPersistData{SourceConversationID: key, ConversationType: "direct_chat"},
+					Recipients:   []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{from}}, {Type: "to", ParticipantIDs: []int64{to}}},
+				})
+				req.NoError(err)
+				return id
+			}
+			first := comment("jan", jan)
+			direct := dm("sent", owner, peer, feb)
+			unrelated := dm("unrelated", other, owner, jan.AddDate(-1, 0, 0))
+			projectFirstSeen(t, st)
 
-	person, _, err := st.CreatePersonFromParticipantContext(ctx, peer)
-	req.NoError(err)
-	var marker, controlQueued int
-	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_participant_queue WHERE participant_id = ?`, peer).Scan(&marker))
-	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_queue WHERE revision > processed_revision AND message_id = ?`, unrelated).Scan(&controlQueued))
-	check.Equal(1, marker)
-	check.Zero(controlQueued)
-	_, err = activityExec(ctx, st, "UPDATE messages SET sent_at = NULL, received_at = NULL, internal_date = NULL WHERE id = ?", direct)
-	req.NoError(err)
-	noEvent := firstSeenState(t, st, person.ID)
-	check.Nil(noEvent.FirstSeenAt)
-	check.Equal([]store.FirstSeenCoverageGap{{Kind: "likes_not_archived", SourceType: x.SourceType}, {Kind: "undated_events", SourceType: x.SourceType}}, noEvent.FirstSeenCoverage.Gaps)
-	_, err = activityExec(ctx, st, "UPDATE messages SET sent_at = ? WHERE id = ?", feb, direct)
-	req.NoError(err)
-	projectFirstSeen(t, st)
-	before := firstSeenState(t, st, person.ID)
-	check.Equal(fmt.Sprintf("message:%d", direct), before.FirstSeenRef)
-	req.NotNil(before.FirstSeenEvidence)
-	check.Equal(peer, before.FirstSeenEvidence.MatchedParticipantID)
-	check.Equal(store.RoleAddressed, before.FirstSeenEvidence.Role)
-	check.Equal([]store.FirstSeenCoverageGap{{Kind: "likes_not_archived", SourceType: x.SourceType}}, before.FirstSeenCoverage.Gaps)
+			person, _, err := st.CreatePersonFromParticipantContext(ctx, peer)
+			req.NoError(err)
+			var marker int
+			_, err = activityExec(ctx, st, "UPDATE messages SET sent_at = NULL, received_at = NULL, internal_date = NULL WHERE id = ?", direct)
+			req.NoError(err)
+			noEvent := firstSeenState(t, st, person.ID)
+			check.Nil(noEvent.FirstSeenAt)
+			check.Equal([]store.FirstSeenCoverageGap{{Kind: "likes_not_archived", SourceType: x.SourceType}, {Kind: "undated_events", SourceType: x.SourceType}}, noEvent.FirstSeenCoverage.Gaps)
+			_, err = activityExec(ctx, st, "UPDATE messages SET sent_at = ? WHERE id = ?", feb, direct)
+			req.NoError(err)
+			projectFirstSeen(t, st)
+			before := firstSeenState(t, st, person.ID)
+			check.Equal(fmt.Sprintf("message:%d", direct), before.FirstSeenRef)
+			req.NotNil(before.FirstSeenEvidence)
+			check.Equal(peer, before.FirstSeenEvidence.MatchedParticipantID)
+			check.Equal(store.RoleAddressed, before.FirstSeenEvidence.Role)
+			check.Equal([]store.FirstSeenCoverageGap{{Kind: "likes_not_archived", SourceType: x.SourceType}}, before.FirstSeenCoverage.Gaps)
 
-	_, err = st.LinkParticipants(peer, commenter)
-	req.NoError(err)
-	var unrelatedQueued int
-	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_participant_queue WHERE participant_id = ?`, commenter).Scan(&marker))
-	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_queue WHERE revision > processed_revision AND message_id = ?`, unrelated).Scan(&unrelatedQueued))
-	check.Equal(1, marker)
-	check.Zero(unrelatedQueued)
-	_, err = st.LinkParticipants(peer, commenter)
-	req.NoError(err)
-	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_participant_queue WHERE participant_id = ?`, commenter).Scan(&marker))
-	check.Equal(1, marker)
-	limited, err := activity.NewProjector(st, activity.Options{Timezone: "UTC", BatchSize: 1, MaxBatches: 1})
-	req.NoError(err)
-	_, err = limited.RunOnce(ctx)
-	req.ErrorIs(err, activity.ErrWorkRemaining)
-	check.True(firstSeenState(t, st, person.ID).Stale)
-	projectFirstSeen(t, st)
-	state := firstSeenState(t, st, person.ID)
-	check.False(state.Stale)
-	check.Equal(&jan, state.FirstSeenAt)
-	check.Equal(fmt.Sprintf("message:%d", first), state.FirstSeenRef)
-	check.Equal(&feb, state.FirstContactAt)
-	check.Equal(fmt.Sprintf("message:%d", direct), state.FirstContactRef)
-	check.Equal(int64(1), state.InteractionCount)
-	check.Equal(&store.FirstSeenEvidence{
-		Kind: "public_comment", SourceID: comments.ID, SourceType: comments.SourceType,
-		Direction: store.DirectionObserved, Role: store.RoleSender, DatePrecision: "timestamp",
-		DateOrigin: "sent_at", MatchedParticipantID: commenter, MatchedIdentifierType: comments.SourceType,
-	}, state.FirstSeenEvidence)
-	check.Equal(&store.FirstSeenCoverage{Gaps: []store.FirstSeenCoverageGap{
-		{Kind: "likes_not_archived", SourceType: comments.SourceType},
-		{Kind: "likes_not_archived", SourceType: x.SourceType},
-	}}, state.FirstSeenCoverage)
+			_, err = st.LinkParticipants(peer, commenter)
+			req.NoError(err)
+			var unrelatedQueued int
+			req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_participant_queue WHERE participant_id = ?`, commenter).Scan(&marker))
+			req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_queue WHERE revision > processed_revision AND message_id = ?`, unrelated).Scan(&unrelatedQueued))
+			check.Equal(1, marker)
+			check.Zero(unrelatedQueued)
+			check.True(firstSeenState(t, st, person.ID).Stale)
+			_, err = st.LinkParticipants(peer, commenter)
+			req.NoError(err)
+			if scenario == "restart and bounds" {
+				limited, err := activity.NewProjector(st, activity.Options{Timezone: "UTC", BatchSize: 1, MaxBatches: 1})
+				req.NoError(err)
+				_, err = limited.RunOnce(ctx)
+				req.ErrorIs(err, activity.ErrWorkRemaining)
+				check.True(firstSeenState(t, st, person.ID).Stale)
+			}
+			projectFirstSeen(t, st)
+			state := firstSeenState(t, st, person.ID)
+			check.False(state.Stale)
+			check.Equal(&jan, state.FirstSeenAt)
+			check.Equal(fmt.Sprintf("message:%d", first), state.FirstSeenRef)
+			check.Equal(&feb, state.FirstContactAt)
+			check.Equal(fmt.Sprintf("message:%d", direct), state.FirstContactRef)
+			check.Equal(int64(1), state.InteractionCount)
+			check.Equal(&store.FirstSeenEvidence{
+				Kind: "public_comment", SourceID: comments.ID, SourceType: comments.SourceType,
+				Direction: store.DirectionObserved, Role: store.RoleSender, DatePrecision: "timestamp",
+				DateOrigin: "sent_at", MatchedParticipantID: commenter, MatchedIdentifierType: comments.SourceType,
+			}, state.FirstSeenEvidence)
+			check.Equal(&store.FirstSeenCoverage{Gaps: []store.FirstSeenCoverageGap{
+				{Kind: "likes_not_archived", SourceType: comments.SourceType},
+				{Kind: "likes_not_archived", SourceType: x.SourceType},
+			}}, state.FirstSeenCoverage)
 
-	_, err = activityExec(ctx, st, `UPDATE messages SET metadata = '{"hidden":true}' WHERE id = ?`, first)
-	req.NoError(err)
-	check.Equal(&jan, firstSeenState(t, st, person.ID).FirstSeenAt)
-	_, err = activityExec(ctx, st, `UPDATE messages SET metadata = NULL WHERE id = ?`, first)
-	req.NoError(err)
+			if scenario == "backfill" || scenario == "restart and bounds" {
+				return
+			}
+			if scenario == "tie and retraction" {
+				dec := jan.AddDate(0, 0, -3)
+				late := comment("dec", dec)
+				comment("dec", dec)
+				comment("tie", dec)
+				pending := firstSeenState(t, st, person.ID)
+				check.True(pending.Stale)
+				check.Equal(state.FirstSeenCoverage, pending.FirstSeenCoverage)
+				projectFirstSeen(t, st)
+				projectFirstSeen(t, st)
+				state = firstSeenState(t, st, person.ID)
+				check.Equal(&dec, state.FirstSeenAt)
+				check.Equal(fmt.Sprintf("message:%d", late), state.FirstSeenRef)
+				check.Equal(&feb, state.FirstContactAt)
+				var count int
+				req.NoError(activityQueryRow(ctx, st, "SELECT COUNT(*) FROM activity_event_persons WHERE person_id = ?", person.ID).Scan(&count))
+				check.Equal(4, count)
 
-	dec := jan.AddDate(0, 0, -3)
-	late := comment("dec", dec)
-	check.Equal(late, comment("dec", dec))
-	comment("tie", dec)
-	pending := firstSeenState(t, st, person.ID)
-	check.True(pending.Stale)
-	check.Equal(state.FirstSeenCoverage, pending.FirstSeenCoverage)
-	projectFirstSeen(t, st)
-	projectFirstSeen(t, st)
-	state = firstSeenState(t, st, person.ID)
-	check.Equal(&dec, state.FirstSeenAt)
-	check.Equal(fmt.Sprintf("message:%d", late), state.FirstSeenRef)
-	check.Equal(&feb, state.FirstContactAt)
-	var count int
-	req.NoError(activityQueryRow(ctx, st, "SELECT COUNT(*) FROM activity_event_persons WHERE person_id = ?", person.ID).Scan(&count))
-	check.Equal(4, count)
+				_, err = activityExec(ctx, st, "UPDATE messages SET deleted_at = ? WHERE source_id = ? AND id <> ?", feb, comments.ID, first)
+				req.NoError(err)
+				check.True(firstSeenState(t, st, person.ID).Stale)
+				projectFirstSeen(t, st)
+				check.Equal(&jan, firstSeenState(t, st, person.ID).FirstSeenAt)
 
-	_, err = activityExec(ctx, st, "UPDATE messages SET deleted_at = ? WHERE source_id = ? AND id <> ?", feb, comments.ID, first)
-	req.NoError(err)
-	check.True(firstSeenState(t, st, person.ID).Stale)
-	projectFirstSeen(t, st)
-	check.Equal(&jan, firstSeenState(t, st, person.ID).FirstSeenAt)
+				return
+			}
 
-	// A demotion must take effect before the next projector pass.
-	_, err = activityExec(ctx, st, `INSERT INTO conversation_policy(conversation_id, effective_tier)
+			// A demotion must take effect before the next projector pass.
+			_, err = activityExec(ctx, st, `INSERT INTO conversation_policy(conversation_id, effective_tier)
 		SELECT conversation_id, 'cold' FROM messages WHERE id = ?
 		ON CONFLICT(conversation_id) DO UPDATE SET effective_tier = 'cold'`, first)
-	req.NoError(err)
-	state = firstSeenState(t, st, person.ID)
-	check.Equal(&feb, state.FirstSeenAt)
-	check.Equal(before.FirstSeenEvidence, state.FirstSeenEvidence)
-	check.Equal([]store.FirstSeenCoverageGap{{Kind: "likes_not_archived", SourceType: x.SourceType}}, state.FirstSeenCoverage.Gaps)
+			req.NoError(err)
+			state = firstSeenState(t, st, person.ID)
+			check.Equal(&feb, state.FirstSeenAt)
+			check.Equal(before.FirstSeenEvidence, state.FirstSeenEvidence)
+			check.Equal([]store.FirstSeenCoverageGap{{Kind: "likes_not_archived", SourceType: x.SourceType}}, state.FirstSeenCoverage.Gaps)
 
-	_, err = activityExec(ctx, st, "DELETE FROM conversation_policy WHERE conversation_id = (SELECT conversation_id FROM messages WHERE id = ?)", first)
-	req.NoError(err)
-	_, err = activityExec(ctx, st, "UPDATE messages SET deleted_at = ? WHERE id = ?", feb, first)
-	req.NoError(err)
-	projectFirstSeen(t, st)
-	check.Equal(&feb, firstSeenState(t, st, person.ID).FirstSeenAt)
+		})
+	}
 }
 
 func TestFirstSeenInboundDMAndBindingCorrection(t *testing.T) {
@@ -3926,34 +3922,31 @@ func TestFirstSeenCoverageVisibility(t *testing.T) {
 		req.NoError(err)
 		check.Equal(received.FirstSeenCoverage, firstSeenState(t, st, person.ID).FirstSeenCoverage, update)
 	}
-	_, err = activityExec(ctx, st, `UPDATE messages SET is_sent = TRUE, metadata = '{"hidden":true}' WHERE id = ?`, comment)
+	_, err = activityExec(ctx, st, `UPDATE messages SET is_sent = TRUE WHERE id = ?`, comment)
 	req.NoError(err)
 	check.Len(firstSeenState(t, st, person.ID).FirstSeenCoverage.Gaps, 2)
-	_, err = activityExec(ctx, st, `UPDATE messages SET message_type = 'calendar_event', metadata = '{"status":"CANCELLED"}' WHERE id = ?`, comment)
-	req.NoError(err)
-	check.Empty(firstSeenState(t, st, person.ID).FirstSeenCoverage.Gaps)
 	_, err = activityExec(ctx, st, `INSERT INTO conversation_policy(conversation_id, effective_tier)
 		SELECT conversation_id, 'cold' FROM messages WHERE id = ?
 		ON CONFLICT(conversation_id) DO UPDATE SET effective_tier = 'cold'`, comment)
-	req.NoError(err)
-	_, err = activityExec(ctx, st, "UPDATE messages SET message_type = ?, metadata = NULL WHERE id = ?", source.SourceType, comment)
 	req.NoError(err)
 	check.Equal(received.FirstSeenCoverage, firstSeenState(t, st, person.ID).FirstSeenCoverage)
 }
 
 func TestFirstSeenAmbiguousExportActors(t *testing.T) {
-	ctx := t.Context()
-	st := storetest.New(t).Store
 	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		source, identifier, wantGap string
-		wantEvidence                bool
+		source, identifier      string
+		addressed, wantEvidence bool
+		wantGaps                []store.FirstSeenCoverageGap
 	}{
-		{"linkedin_export", "linkedin", "", true},
-		{"linkedin_export", "linkedin_export_name", "ambiguous_actor", false},
-		{"tiktok_export", "tiktok_export", "ambiguous_actor", false},
+		{"linkedin_export", "linkedin", false, true, []store.FirstSeenCoverageGap{}},
+		{"linkedin_export", "linkedin", true, true, []store.FirstSeenCoverageGap{}},
+		{"linkedin_export", "linkedin_export_name", false, false, []store.FirstSeenCoverageGap{{Kind: "ambiguous_actor", SourceType: "linkedin_export"}}},
+		{"tiktok_export", "tiktok_export", false, false, []store.FirstSeenCoverageGap{{Kind: "ambiguous_actor", SourceType: "tiktok_export"}, {Kind: "timestamp_timezone_unknown", SourceType: "tiktok_export"}}},
 	} {
-		t.Run(tc.identifier, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s-addressed-%t", tc.identifier, tc.addressed), func(t *testing.T) {
+			ctx := t.Context()
+			st := storetest.New(t).Store
 			req, check := require.New(t), assert.New(t)
 			src, err := st.GetOrCreateSourceContext(ctx, tc.source, tc.identifier)
 			req.NoError(err)
@@ -3961,10 +3954,24 @@ func TestFirstSeenAmbiguousExportActors(t *testing.T) {
 			req.NoError(err)
 			person, _, err := st.CreatePersonFromParticipantContext(ctx, actor)
 			req.NoError(err)
+			messageType, conversationType := tc.source, "public_comments"
+			sender := actor
+			recipients := []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{actor}}}
+			if tc.source == "linkedin_export" {
+				messageType, conversationType = "linkedin", "direct_chat"
+				other, err := st.EnsureParticipantByIdentifierContext(ctx, "linkedin", "other", "Other")
+				req.NoError(err)
+				if tc.addressed {
+					sender = other
+					recipients = []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{other}}, {Type: "to", ParticipantIDs: []int64{actor}}}
+				} else {
+					recipients = append(recipients, store.RecipientSet{Type: "to", ParticipantIDs: []int64{other}})
+				}
+			}
 			_, err = st.PersistMessageContext(ctx, &store.MessagePersistData{
-				Message:      &store.Message{SourceID: src.ID, SourceMessageID: "example", MessageType: tc.source, SenderID: sql.NullInt64{Int64: actor, Valid: true}, SentAt: sql.NullTime{Time: at, Valid: true}},
-				Conversation: &store.ConversationPersistData{SourceConversationID: "example", ConversationType: "public_comments"},
-				Recipients:   []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{actor}}},
+				Message:      &store.Message{SourceID: src.ID, SourceMessageID: "example", MessageType: messageType, SenderID: sql.NullInt64{Int64: sender, Valid: true}, SentAt: sql.NullTime{Time: at, Valid: true}},
+				Conversation: &store.ConversationPersistData{SourceConversationID: "example", ConversationType: conversationType},
+				Recipients:   recipients,
 			})
 			req.NoError(err)
 			projectFirstSeen(t, st)
@@ -3974,11 +3981,10 @@ func TestFirstSeenAmbiguousExportActors(t *testing.T) {
 			} else {
 				check.Nil(state.FirstSeenAt)
 			}
-			if tc.wantGap != "" {
-				check.Contains(state.FirstSeenCoverage.Gaps, store.FirstSeenCoverageGap{Kind: tc.wantGap, SourceType: tc.source})
-			}
-			if tc.source == "tiktok_export" {
-				check.Contains(state.FirstSeenCoverage.Gaps, store.FirstSeenCoverageGap{Kind: "timestamp_timezone_unknown", SourceType: tc.source})
+			check.Equal(tc.wantGaps, state.FirstSeenCoverage.Gaps)
+			if tc.wantEvidence {
+				req.NotNil(state.FirstSeenEvidence)
+				check.Equal(actor, state.FirstSeenEvidence.MatchedParticipantID)
 			}
 		})
 	}

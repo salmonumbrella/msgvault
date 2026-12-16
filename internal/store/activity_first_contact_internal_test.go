@@ -3,7 +3,6 @@ package store
 import (
 	"database/sql"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,10 +11,20 @@ import (
 
 func TestFirstSeenCoverageUsesSenderIndex(t *testing.T) {
 	st := openTestStore(t)
-	query, args := st.firstSeenCoverageQuery(1)
-	plan := explainPlan(t, st, query, args...)
+	ctx := t.Context()
+	src, err := st.GetOrCreateSourceContext(ctx, "gmail", "owner@example.test")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversation(ctx, src.ID, "thread", "Thread")
+	require.NoError(t, err)
+	actor, err := st.EnsureParticipantByIdentifierContext(ctx, "email", "actor@example.test", "Actor")
+	require.NoError(t, err)
+	_, err = st.UpsertMessageContext(ctx, &Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: "message", MessageType: "email", SenderID: sql.NullInt64{Int64: actor, Valid: true}})
+	require.NoError(t, err)
+	plan := explainPlan(t, st, `SELECT id FROM messages WHERE sender_id = ? AND id > ? AND id <= ? ORDER BY id LIMIT ?`, actor, 0, 100, 10)
+	// SQLite indexes include the rowid; PostgreSQL needs the explicit (sender_id, id) index.
 	assert.Contains(t, plan, "idx_messages_sender")
-	assert.True(t, strings.Contains(plan, "idx_activity_recipient_participant_message"), plan)
+	query, args := st.firstSeenCoverageQuery(1)
+	assert.Contains(t, explainPlan(t, st, query, args...), "idx_activity_recipient_participant_message")
 }
 
 func TestParticipantActivityExpansionBoundedRestart(t *testing.T) {
@@ -56,13 +65,14 @@ func TestParticipantActivityExpansionBoundedRestart(t *testing.T) {
 	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM activity_projection_queue`).Scan(&count))
 	assert.Equal(t, 2, count)
 	// A fresh call resumes from the committed cursor.
-	for {
+	for range 5 {
 		expanded, err = st.expandActivityParticipantQueueContext(ctx, func() error { return nil }, 2)
 		require.NoError(t, err)
 		if !expanded {
 			break
 		}
 	}
+	assert.False(t, expanded, "participant queue should drain within the bound")
 	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM activity_projection_queue`).Scan(&count))
 	assert.Equal(t, 5, count)
 	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM activity_projection_queue WHERE message_id = ?`, control).Scan(&count))

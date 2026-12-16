@@ -4,6 +4,7 @@
 import type { FirstSeenCoverageGap } from "./firstSeenCoverageGap";
 
 export interface FirstSeenCoverage {
+  /** Known gaps for visible messages associated with linked participants; an empty list does not establish a first-ever appearance. */
   gaps: FirstSeenCoverageGap[];
   [key: string]: unknown;
 }
