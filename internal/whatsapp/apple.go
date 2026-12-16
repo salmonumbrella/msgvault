@@ -380,6 +380,9 @@ func (imp *Importer) importApple(
 						return summary, err
 					}
 					if changed {
+						existing.DeletedFromSourceAt.Valid = true
+						existing.Snippet = sql.NullString{}
+						stored[sourceMessage.StanzaID] = existing
 						summary.MessagesUpdated++
 						chatAdded++
 						totalAdded++
@@ -452,14 +455,27 @@ func (imp *Importer) importApple(
 						continue
 					}
 				}
-				messageID, err := imp.store.PersistMessageContext(ctx, data)
-				if err != nil {
-					return summary, fmt.Errorf("persist Apple message: %w", err)
-				}
+				var messageID int64
 				if existing.DeletedFromSourceAt.Valid {
-					if err := imp.store.ClearMessageDeletedFromSourceContext(ctx, source.ID, sourceMessage.StanzaID); err != nil {
-						return summary, fmt.Errorf("restore Apple message: %w", err)
+					err = imp.store.WithSourceWriteTxContext(ctx, source.ID, func(txCtx context.Context) error {
+						var persistErr error
+						messageID, persistErr = imp.store.PersistMessageContext(txCtx, data)
+						if persistErr != nil {
+							return fmt.Errorf("persist Apple message: %w", persistErr)
+						}
+						if clearErr := imp.store.ClearMessageDeletedFromSourceContext(txCtx, source.ID, sourceMessage.StanzaID); clearErr != nil {
+							return fmt.Errorf("restore Apple message: %w", clearErr)
+						}
+						return nil
+					})
+				} else {
+					messageID, err = imp.store.PersistMessageContext(ctx, data)
+					if err != nil {
+						err = fmt.Errorf("persist Apple message: %w", err)
 					}
+				}
+				if err != nil {
+					return summary, err
 				}
 				existing.ID = messageID
 				existing.Raw = rawJSON
@@ -664,7 +680,7 @@ func fetchDuplicateAppleStanzas(
 		    OR LOWER(COALESCE(c.ZCONTACTJID, '')) LIKE '%@g.us'
 		  )
 		GROUP BY m.ZSTANZAID
-		HAVING COUNT(*) > 1
+		HAVING COUNT(*) > 1 AND (COUNT(DISTINCT m.ZCHATSESSION) > 1 OR SUM(CASE WHEN m.ZMESSAGETYPE = 14 THEN 0 ELSE 1 END) > 0)
 	`, appleRevokedType)
 	if err != nil {
 		return nil, 0, err

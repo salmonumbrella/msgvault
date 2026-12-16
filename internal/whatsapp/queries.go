@@ -112,36 +112,53 @@ func fetchChats(ctx context.Context, db *sql.DB) ([]waChat, error) {
 	return chats, rows.Err()
 }
 
-// fetchAndroidRevocations counts occurrences of keys with explicit revoke
-// evidence. A key shared with another row is ambiguous even across pages.
-// Types 15 and 64 alone can also represent calls.
-func fetchAndroidRevocations(ctx context.Context, db *sql.DB) (map[string]int, error) {
+// androidRevocation identifies the archived target and the number of competing rows.
+type androidRevocation struct {
+	target string
+	count  int
+}
+
+// fetchAndroidRevocations uses explicit revoke evidence; a target shared with
+// another message or revoke row is ambiguous, even across pages or chats.
+func fetchAndroidRevocations(ctx context.Context, db *sql.DB) (map[int64]androidRevocation, map[string]int, error) {
 	if !hasColumn(ctx, db, "message_revoked", "message_row_id") {
-		return nil, nil
+		return nil, nil, nil
 	}
-	rows, err := db.QueryContext(ctx, `
-		SELECT key_id, COUNT(*) FROM message
-		WHERE key_id IN (
-			SELECT m.key_id FROM message_revoked r
-			JOIN message m ON m._id = r.message_row_id
-			WHERE m.message_type IN (15, 64) AND TRIM(m.key_id) <> ''
-		)
-		GROUP BY key_id`)
+	target := "m.key_id"
+	if hasColumn(ctx, db, "message_revoked", "revoked_key_id") {
+		target = "COALESCE(NULLIF(TRIM(r.revoked_key_id), ''), m.key_id)"
+	}
+	query := fmt.Sprintf(`WITH revokes AS (
+ SELECT m._id AS row_id, COALESCE(m.key_id, '') AS row_key, %s AS target
+ FROM message_revoked r JOIN message m ON m._id = r.message_row_id
+ WHERE m.message_type IN (15, 64)
+ ), targets AS (
+ SELECT target, SUM(CASE WHEN row_key <> target THEN 1 ELSE 0 END) AS placeholders
+ FROM revokes WHERE TRIM(COALESCE(target, '')) <> '' GROUP BY target
+ ), message_counts AS (
+ SELECT key_id, COUNT(*) AS count FROM message
+ WHERE key_id IN (SELECT target FROM targets) GROUP BY key_id
+ )
+ SELECT revokes.row_id, revokes.target, targets.placeholders + COALESCE(message_counts.count, 0)
+ FROM revokes JOIN targets ON targets.target = revokes.target
+ LEFT JOIN message_counts ON message_counts.key_id = revokes.target`, target)
+	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = rows.Close() }()
-
+	byRow := make(map[int64]androidRevocation)
 	counts := make(map[string]int)
 	for rows.Next() {
-		var key string
-		var count int
-		if err := rows.Scan(&key, &count); err != nil {
-			return nil, err
+		var rowID int64
+		var revoke androidRevocation
+		if err := rows.Scan(&rowID, &revoke.target, &revoke.count); err != nil {
+			return nil, nil, err
 		}
-		counts[key] = count
+		byRow[rowID] = revoke
+		counts[revoke.target] = revoke.count
 	}
-	return counts, rows.Err()
+	return byRow, counts, rows.Err()
 }
 
 // fetchMessages returns messages for a chat, batched after a given _id.

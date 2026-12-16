@@ -114,7 +114,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 		return nil, fmt.Errorf("fetch lid map: %w", err)
 	}
 
-	revocations, err := fetchAndroidRevocations(ctx, waDB)
+	revocations, revokeCounts, err := fetchAndroidRevocations(ctx, waDB)
 	if err != nil {
 		syncErr = err
 		return nil, fmt.Errorf("fetch Android revocations: %w", err)
@@ -242,6 +242,9 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 			for i, m := range messages {
 				msgRowIDs[i] = m.RowID
 				keys[i] = m.KeyID
+				if revoke, ok := revocations[m.RowID]; ok {
+					keys = append(keys, revoke.target)
+				}
 			}
 			// Only the archived identity and deletion state are needed here.
 			stored, err := imp.store.StoredMessagesContext(ctx, source.ID, "", keys)
@@ -277,12 +280,14 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 				afterID = waMsg.RowID
 
 				existing := stored[waMsg.KeyID]
-				if count := revocations[waMsg.KeyID]; count > 0 {
+				if revoke, ok := revocations[waMsg.RowID]; ok {
+					count := revoke.count
+					existing = stored[revoke.target]
 					if count > 1 {
 						summary.MessagesSkipped++
 						continue
 					}
-					changed, err := imp.revokeMessage(ctx, source.ID, conversationID, waMsg.KeyID, existing)
+					changed, err := imp.revokeMessage(ctx, source.ID, conversationID, revoke.target, existing)
 					if err != nil {
 						syncErr = err
 						return nil, err
@@ -294,6 +299,10 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 					} else {
 						summary.MessagesSkipped++
 					}
+					continue
+				}
+				if revokeCounts[waMsg.KeyID] > 0 {
+					summary.MessagesSkipped++
 					continue
 				}
 				if isSkippedType(waMsg.MessageType) || waMsg.KeyID == "" {
@@ -391,10 +400,22 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 				if restoring {
 					// A failed live write must not expose part of the revoked text.
 					msg.PreserveAttachmentStats = existing.HasAttachments
-					messageID, err = imp.store.PersistMessageContext(ctx, &store.MessagePersistData{
-						Message: &msg, BodyText: bodyText, RawMIME: rawJSON, RawFormat: "whatsapp_json",
-						PreserveLabels: true, FTS: fts,
+					var clearErr error
+					err = imp.store.WithSourceWriteTxContext(ctx, source.ID, func(txCtx context.Context) error {
+						messageID, err = imp.store.PersistMessageContext(txCtx, &store.MessagePersistData{
+							Message: &msg, BodyText: bodyText, RawMIME: rawJSON, RawFormat: "whatsapp_json",
+							PreserveLabels: true, FTS: fts,
+						})
+						if err != nil {
+							return err
+						}
+						clearErr = imp.store.ClearMessageDeletedFromSourceContext(txCtx, source.ID, waMsg.KeyID)
+						return clearErr
 					})
+					if clearErr != nil {
+						syncErr = err
+						return nil, fmt.Errorf("restore Android message: %w", err)
+					}
 				} else {
 					messageID, err = imp.store.UpsertMessageContext(ctx, &msg)
 				}
@@ -403,12 +424,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 					imp.progress.OnError(fmt.Errorf("upsert message %s: %w", waMsg.KeyID, err))
 					continue
 				}
-				if restoring {
-					if err := imp.store.ClearMessageDeletedFromSourceContext(ctx, source.ID, waMsg.KeyID); err != nil {
-						syncErr = err
-						return nil, fmt.Errorf("restore Android message: %w", err)
-					}
-				} else {
+				if !restoring {
 					if bodyText.Valid {
 						_ = imp.store.UpsertMessageBodyContext(ctx, messageID, bodyText, sql.NullString{})
 					}
@@ -720,12 +736,18 @@ func (imp *Importer) revokeMessage(
 			return false, err
 		}
 	}
-	if err := imp.store.UpdateMessageDerivedText(ctx, existing.ID,
-		sql.NullString{}, sql.NullString{}, sql.NullString{}, store.FTSDoc{}); err != nil {
-		return false, fmt.Errorf("clear revoked WhatsApp message: %w", err)
-	}
-	if err := imp.store.MarkMessageDeletedContext(ctx, sourceID, key); err != nil {
-		return false, fmt.Errorf("mark revoked WhatsApp message: %w", err)
+	err := imp.store.WithSourceWriteTxContext(ctx, sourceID, func(txCtx context.Context) error {
+		if err := imp.store.UpdateMessageDerivedText(txCtx, existing.ID,
+			sql.NullString{}, sql.NullString{}, sql.NullString{}, store.FTSDoc{}); err != nil {
+			return fmt.Errorf("clear revoked WhatsApp message: %w", err)
+		}
+		if err := imp.store.MarkMessageDeletedContext(txCtx, sourceID, key); err != nil {
+			return fmt.Errorf("mark revoked WhatsApp message: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
 	}
 	return true, nil
 }

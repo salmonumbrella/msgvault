@@ -22,8 +22,8 @@ func TestImportWhatsAppRevoked(t *testing.T) {
 			DELETE FROM message_revoked;
 			UPDATE message SET message_type = 0, text_data = 'restoredword' WHERE _id = 100;`},
 		{"Apple", "direct-in", appleRawFormat, `
-			UPDATE ZWAMESSAGE SET ZMESSAGETYPE = 14, ZTEXT = NULL WHERE Z_PK = 1;`, `
-			UPDATE ZWAMESSAGE SET ZMESSAGETYPE = 7, ZTEXT = 'restoredword' WHERE Z_PK = 1;`},
+			UPDATE ZWAMESSAGE SET ZMESSAGETYPE = 14, ZTEXT = NULL, Z_OPT = Z_OPT + 1 WHERE Z_PK = 1;`, `
+			UPDATE ZWAMESSAGE SET ZMESSAGETYPE = 7, ZTEXT = 'restoredword', Z_OPT = Z_OPT + 1 WHERE Z_PK = 1;`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -183,8 +183,8 @@ func TestImportAppleRevocationScope(t *testing.T) {
 
 	execAppleFixture(t, path, `
 		DELETE FROM ZWAMESSAGE WHERE Z_PK = 4;
-		UPDATE ZWAMESSAGE SET ZMESSAGETYPE = 15, ZTEXT = 'sticker' WHERE Z_PK = 3;
-		UPDATE ZWAMESSAGE SET ZCHATSESSION = 2, ZMESSAGETYPE = 0, ZTEXT = 'wrong chat' WHERE Z_PK = 1;`)
+		UPDATE ZWAMESSAGE SET ZMESSAGETYPE = 15, ZTEXT = 'sticker', Z_OPT = Z_OPT + 1 WHERE Z_PK = 3;
+		UPDATE ZWAMESSAGE SET ZCHATSESSION = 2, ZMESSAGETYPE = 0, ZTEXT = 'wrong chat', Z_OPT = Z_OPT + 1 WHERE Z_PK = 1;`)
 	summary, err := imp.Import(ctx, path, appleTestOptions())
 	require.NoError(t, err)
 	assert.Zero(t, summary.MessagesAdded)
@@ -225,12 +225,30 @@ func TestImportAndroidRevocationWriteFailure(t *testing.T) {
 	assert.Equal(t, "incoming group message", appleBodyText(t, st, "message-incoming"))
 	_, err = st.DB().ExecContext(ctx, "DROP TRIGGER reject_snippet")
 	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER reject_mark BEFORE UPDATE OF deleted_from_source_at ON messages
+ WHEN NEW.deleted_from_source_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'mark failure'); END;`)
+	require.NoError(t, err)
+	_, err = imp.Import(ctx, path, opts)
+	require.ErrorContains(t, err, "mark failure")
+	assert.Equal(t, original, read())
+	assert.Equal(t, "incoming group message", appleBodyText(t, st, "message-incoming"))
+	_, err = st.DB().ExecContext(ctx, "DROP TRIGGER reject_mark")
+	require.NoError(t, err)
 	_, err = imp.Import(ctx, path, opts)
 	require.NoError(t, err)
 	revoked := read()
 	require.True(t, revoked.DeletedFromSourceAt.Valid)
 
 	execAppleFixture(t, path, "UPDATE message SET message_type = 0, text_data = 'restoredword'")
+	_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER reject_clear BEFORE UPDATE OF deleted_from_source_at ON messages
+ WHEN NEW.deleted_from_source_at IS NULL BEGIN SELECT RAISE(ABORT, 'clear failure'); END;`)
+	require.NoError(t, err)
+	_, err = imp.Import(ctx, path, opts)
+	require.ErrorContains(t, err, "clear failure")
+	assert.Equal(t, revoked, read())
+	assert.Empty(t, appleSearchIDs(t, st, "restoredword"))
+	_, err = st.DB().ExecContext(ctx, "DROP TRIGGER reject_clear")
+	require.NoError(t, err)
 	_, err = st.DB().ExecContext(ctx, `
 		CREATE TRIGGER reject_raw BEFORE INSERT ON message_raw
 		BEGIN SELECT RAISE(ABORT, 'raw failure'); END;`)
@@ -238,6 +256,100 @@ func TestImportAndroidRevocationWriteFailure(t *testing.T) {
 	summary, err := imp.Import(ctx, path, opts)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), summary.Errors)
+	assert.Equal(t, revoked, read())
+	assert.Empty(t, appleSearchIDs(t, st, "restoredword"))
+}
+
+func TestImportAndroidSeparateRevokedKey(t *testing.T) {
+	ctx := t.Context()
+	path := createGroupParticipantsImportFixture(t, nil)
+	execAppleFixture(t, path, "DELETE FROM message WHERE _id <> 100")
+	st := testutil.NewTestStore(t)
+	imp := NewImporter(st, nil)
+	opts := appleTestOptions()
+	first, err := imp.Import(ctx, path, opts)
+	require.NoError(t, err)
+	execAppleFixture(t, path, `CREATE TABLE message_revoked (message_row_id INTEGER PRIMARY KEY, revoked_key_id TEXT);
+ UPDATE message SET chat_row_id = 20, key_id = 'placeholder', message_type = 15, text_data = NULL WHERE _id = 100;
+ INSERT INTO message_revoked VALUES (100, 'message-incoming');`)
+	summary, err := imp.Import(ctx, path, opts)
+	require.NoError(t, err)
+	assert.Zero(t, summary.MessagesUpdated)
+	marked, err := st.MessageDeletedFromSourceContext(ctx, first.SourceID, "message-incoming")
+	require.NoError(t, err)
+	assert.False(t, marked)
+	execAppleFixture(t, path, `UPDATE message SET chat_row_id = 10 WHERE _id = 100;
+ INSERT INTO message (_id, chat_row_id, key_id, message_type, text_data)
+ VALUES (101, 10, 'message-incoming', 0, 'conflicting live row');`)
+	summary, err = imp.Import(ctx, path, opts)
+	require.NoError(t, err)
+	assert.Zero(t, summary.MessagesUpdated)
+	marked, err = st.MessageDeletedFromSourceContext(ctx, first.SourceID, "message-incoming")
+	require.NoError(t, err)
+	assert.False(t, marked)
+	assert.Equal(t, "incoming group message", appleBodyText(t, st, "message-incoming"))
+	execAppleFixture(t, path, "DELETE FROM message WHERE _id = 101")
+	summary, err = imp.Import(ctx, path, opts)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), summary.MessagesUpdated)
+	marked, err = st.MessageDeletedFromSourceContext(ctx, first.SourceID, "message-incoming")
+	require.NoError(t, err)
+	assert.True(t, marked)
+}
+
+func TestImportAppleRepeatedRevokes(t *testing.T) {
+	ctx := t.Context()
+	path := createAppleMarkerFixture(t)
+	execAppleFixture(t, path, "DELETE FROM ZWAMESSAGE WHERE Z_PK <> 1")
+	st := testutil.NewTestStore(t)
+	imp := NewImporter(st, nil)
+	opts := appleTestOptions()
+	first, err := imp.Import(ctx, path, opts)
+	require.NoError(t, err)
+	execAppleFixture(t, path, `UPDATE ZWAMESSAGE SET ZMESSAGETYPE = 14, ZTEXT = NULL, Z_OPT = Z_OPT + 1 WHERE Z_PK = 1;
+ INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZSTANZAID, ZMESSAGETYPE, Z_OPT) VALUES (100, 2, 'direct-in', 14, 1);`)
+	summary, err := imp.Import(ctx, path, opts)
+	require.NoError(t, err)
+	assert.Positive(t, summary.Errors)
+	marked, err := st.MessageDeletedFromSourceContext(ctx, first.SourceID, "direct-in")
+	require.NoError(t, err)
+	assert.False(t, marked)
+	execAppleFixture(t, path, "UPDATE ZWAMESSAGE SET ZCHATSESSION = 1, Z_OPT = Z_OPT + 1 WHERE Z_PK = 100")
+	summary, err = imp.Import(ctx, path, opts)
+	require.NoError(t, err)
+	assert.Zero(t, summary.Errors)
+	assert.Equal(t, int64(1), summary.MessagesUpdated)
+	marked, err = st.MessageDeletedFromSourceContext(ctx, first.SourceID, "direct-in")
+	require.NoError(t, err)
+	assert.True(t, marked)
+}
+
+func TestImportAppleRestoreClearFailure(t *testing.T) {
+	ctx := t.Context()
+	path := createAppleMarkerFixture(t)
+	execAppleFixture(t, path, "DELETE FROM ZWAMESSAGE WHERE Z_PK <> 1")
+	st := testutil.NewSQLiteTestStore(t)
+	imp := NewImporter(st, nil)
+	opts := appleTestOptions()
+	first, err := imp.Import(ctx, path, opts)
+	require.NoError(t, err)
+	execAppleFixture(t, path, `UPDATE ZWAMESSAGE SET ZMESSAGETYPE = 14, ZTEXT = NULL, Z_OPT = Z_OPT + 1 WHERE Z_PK = 1`)
+	_, err = imp.Import(ctx, path, opts)
+	require.NoError(t, err)
+	read := func() store.StoredMessage {
+		t.Helper()
+		rows, err := st.StoredMessagesContext(ctx, first.SourceID, appleRawFormat, []string{"direct-in"})
+		require.NoError(t, err)
+		return rows["direct-in"]
+	}
+	revoked := read()
+	require.True(t, revoked.DeletedFromSourceAt.Valid)
+	execAppleFixture(t, path, `UPDATE ZWAMESSAGE SET ZMESSAGETYPE = 7, ZTEXT = 'restoredword', Z_OPT = Z_OPT + 1 WHERE Z_PK = 1`)
+	_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER reject_clear BEFORE UPDATE OF deleted_from_source_at ON messages
+ WHEN NEW.deleted_from_source_at IS NULL BEGIN SELECT RAISE(ABORT, 'clear failure'); END;`)
+	require.NoError(t, err)
+	_, err = imp.Import(ctx, path, opts)
+	require.ErrorContains(t, err, "clear failure")
 	assert.Equal(t, revoked, read())
 	assert.Empty(t, appleSearchIDs(t, st, "restoredword"))
 }
