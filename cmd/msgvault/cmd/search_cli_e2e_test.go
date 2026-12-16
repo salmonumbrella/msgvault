@@ -5,9 +5,12 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
+	"io/fs"
 	"log/slog"
 	"net/http/httptest"
 	"os"
@@ -30,17 +33,46 @@ import (
 	"go.kenn.io/msgvault/internal/vector/sqlitevec"
 )
 
-// Only the external embedding provider is substituted; the built CLI uses production retrieval and HTTP.
-func TestSearchDiscoverabilityBuiltCLI(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-
+func builtCLIBinary(t *testing.T) string {
+	t.Helper()
 	binary := os.Getenv("MSGVAULT_E2E_BINARY")
 	if binary == "" {
 		t.Skip("set MSGVAULT_E2E_BINARY to the make build binary for end-to-end CLI verification")
 	}
 	binary, err := filepath.Abs(binary)
-	require.NoError(err)
+	require.NoError(t, err)
+	return binary
+}
+
+func newBuiltCLIClient(t *testing.T, binary, root string, server *api.Server) (string, func(...string) string) {
+	t.Helper()
+	require := require.New(t)
+	httpServer := httptest.NewServer(server.Router())
+	t.Cleanup(httpServer.Close)
+	// Cleanup runs after t.Context() is canceled.
+	t.Cleanup(func() { require.NoError(server.Shutdown(context.WithoutCancel(t.Context()))) })
+	home := filepath.Join(root, "cli-home")
+	require.NoError(os.MkdirAll(home, 0700))
+	require.NoError(os.WriteFile(filepath.Join(home, "config.toml"), []byte("[remote]\nurl = "+strconv.Quote(httpServer.URL)+"\nallow_insecure = true\n"), 0600))
+	run := func(args ...string) string {
+		t.Helper()
+		command := exec.CommandContext(t.Context(), binary, append([]string{"--home", home}, args...)...) //nolint:gosec // G702: the opt-in test operator supplies the built CLI; argv is passed without a shell.
+		command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home, "TMPDIR=" + root, "NO_COLOR=1"}
+		var out, stderr bytes.Buffer
+		command.Stdout = &out
+		command.Stderr = &stderr
+		require.NoError(command.Run(), "CLI %v: %s", args, stderr.String())
+		return out.String()
+	}
+	return home, run
+}
+
+// Only the external embedding provider is substituted; the built CLI uses production retrieval and HTTP.
+func TestSearchDiscoverabilityBuiltCLI(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+
+	binary := builtCLIBinary(t)
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "msgvault.db")
 	st := testutil.NewSQLiteTestStoreAt(t, dbPath)
@@ -86,23 +118,7 @@ func TestSearchDiscoverabilityBuiltCLI(t *testing.T) {
 	cfg.Data.DataDir = root
 	server := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: &storeAPIAdapter{store: st, config: cfg, logger: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))}, Engine: query.NewSQLiteEngine(st.DB()), Logger: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))})
 	server.SetVectorFeatures(engine, nil, backend, vectorCfg)
-	httpServer := httptest.NewServer(server.Router())
-	t.Cleanup(httpServer.Close)
-	// Cleanup runs after t.Context() is canceled.
-	t.Cleanup(func() { require.NoError(server.Shutdown(context.WithoutCancel(t.Context()))) })
-	home := filepath.Join(root, "cli-home")
-	require.NoError(os.MkdirAll(home, 0700))
-	require.NoError(os.WriteFile(filepath.Join(home, "config.toml"), []byte("[remote]\nurl = "+strconv.Quote(httpServer.URL)+"\nallow_insecure = true\n"), 0600))
-	run := func(args ...string) string {
-		t.Helper()
-		command := exec.CommandContext(t.Context(), binary, append([]string{"--home", home}, args...)...) //nolint:gosec // G702: the opt-in test operator supplies the built CLI; argv is passed without a shell.
-		command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home, "TMPDIR=" + root, "NO_COLOR=1"}
-		var out, stderr bytes.Buffer
-		command.Stdout = &out
-		command.Stderr = &stderr
-		require.NoError(command.Run(), "CLI %v: %s", args, stderr.String())
-		return out.String()
-	}
+	home, run := newBuiltCLIClient(t, binary, root, server)
 	decode := func(raw string, value any) {
 		decoder := json.NewDecoder(strings.NewReader(raw))
 		decoder.UseNumber()
@@ -269,4 +285,75 @@ func TestSearchDiscoverabilityBuiltCLI(t *testing.T) {
 			assert.Contains(page.Hints[0].Message, step.message)
 		}
 	}
+}
+
+func TestIMessageImportBuiltCLI(t *testing.T) {
+	binary := builtCLIBinary(t)
+	root := t.TempDir()
+	setTestHome(t, root)
+	t.Setenv("MSGVAULT_HOME", root)
+	original := daemonCLIExecutableResolver
+	daemonCLIExecutableResolver = func() (string, error) { return binary, nil }
+	t.Cleanup(func() { daemonCLIExecutableResolver = original })
+
+	cfg, err := config.Load("", root)
+	require.NoError(t, err)
+	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+	logger := slog.New(slog.DiscardHandler)
+	adapter := &storeAPIAdapter{store: st, config: cfg, options: invocationOptions{homeDir: root}, logger: logger}
+	server := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: adapter, Engine: query.NewSQLiteEngine(st.DB()), Logger: logger})
+	_, run := newBuiltCLIClient(t, binary, root, server)
+
+	chatPath, chat := testutil.NewIMessageAttachmentChatDB(t)
+	messagesRoot := filepath.Dir(chatPath)
+	require.NoError(t, os.Mkdir(filepath.Join(messagesRoot, "Attachments"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(messagesRoot, "Attachments", "voice.caf"), []byte("caffSYNTHETIC"), 0o600))
+
+	// Keep the WAL open and establish SQLite's read mark for the final commit
+	// before hashing the shared-memory file.
+	var want int
+	require.NoError(t, chat.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM message").Scan(&want))
+	require.Equal(t, 2, want)
+	before := iMessageSourceHashes(t, messagesRoot)
+	require.Contains(t, before, "chat.db-wal")
+	require.Contains(t, before, "chat.db-shm")
+
+	for pass := 1; pass <= 2; pass++ {
+		run("import-imessage", "--db-path", chatPath, "--messages-root", messagesRoot, "--no-build-cache")
+		assert.Equal(t, before, iMessageSourceHashes(t, messagesRoot), "source files after import %d", pass)
+		var count int
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM messages").Scan(&count))
+		assert.Equal(t, want, count, "archive count after import %d", pass)
+
+		var hits []query.MessageSummary
+		require.NoError(t, json.Unmarshal([]byte(run("search", "Shared", "--json")), &hits))
+		require.Len(t, hits, 1, "search after import %d", pass)
+		assert.Equal(t, "Shared", hits[0].Snippet)
+	}
+}
+
+func iMessageSourceHashes(t *testing.T, root string) map[string][sha256.Size]byte {
+	t.Helper()
+	hashes := make(map[string][sha256.Size]byte)
+	source := os.DirFS(root)
+	err := fs.WalkDir(source, ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		file, err := source.Open(path)
+		if err != nil {
+			return err
+		}
+		// Closing another descriptor for chat.db or -shm would release the
+		// fixture connection's POSIX locks while the CLI is still using it.
+		t.Cleanup(func() { assert.NoError(t, file.Close()) })
+		data, err := io.ReadAll(file)
+		if err != nil {
+			return err
+		}
+		hashes[path] = sha256.Sum256(data)
+		return nil
+	})
+	require.NoError(t, err)
+	return hashes
 }
