@@ -461,7 +461,7 @@ func (imp *Importer) recordReplayConflict(ctx context.Context, messageID int64, 
 	if err != nil || state.Conflict == winner {
 		return err
 	}
-	values := editState{}.pendingMetadata()
+	values := (&editState{}).pendingMetadata()
 	values[editEventKey], values[editTSKey], values["referenced_message_id"] = nil, nil, nil
 	values["matrix_media_content"], values["matrix_media_content_version"] = nil, nil
 	values["matrix_replay_conflict"], values["matrix_edit_target"] = winner, nil

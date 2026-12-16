@@ -1164,7 +1164,7 @@ type editState struct {
 	stored   sql.NullString
 }
 
-func (s editState) oldestPending() appliedEdit {
+func (s *editState) oldestPending() appliedEdit {
 	var oldest appliedEdit
 	for key, ts := range s.Pending {
 		candidate := appliedEdit{EventID: key, TS: ts}
@@ -1200,7 +1200,7 @@ func (s *editState) remember(evt *event.Event) bool {
 	return true
 }
 
-func (s editState) pendingMetadata() map[string]any {
+func (s *editState) pendingMetadata() map[string]any {
 	values := map[string]any{"matrix_pending_edits": nil, "matrix_pending_edit_note": nil, "matrix_pending_edits_truncated": nil}
 	if len(s.Pending) > 0 {
 		values["matrix_pending_edits"] = s.Pending
