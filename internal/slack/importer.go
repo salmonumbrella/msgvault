@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
+	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
@@ -23,9 +24,7 @@ const defaultCheckpointMinInterval = 15 * time.Second
 const (
 	// checkpointPageInterval flushes the sync checkpoint every N pages inside
 	// a single conversation backfill (a busy channel can hold years of pages).
-	checkpointPageInterval = 10
-	// DefaultEditRescanWindow also applies to embedded syncs with zero options.
-	DefaultEditRescanWindow = 7 * 24 * time.Hour
+	checkpointPageInterval  = 10
 	maintenanceRescanWindow = 30 * 24 * time.Hour
 	// maxRescanPages caps the rescan walk for pathologically busy channels;
 	// busier windows are only fully repaired by --full runs.
@@ -207,6 +206,9 @@ func (imp *Importer) loadResumeState(ctx context.Context, sourceID int64) (*Sync
 // across interrupted runs). Incremental runs fetch new messages, discover
 // late replies and, when unlimited, revisit recently archived messages.
 func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportSummary, retErr error) {
+	if opts.Limit < 0 {
+		return nil, errors.New("slack import limit must be non-negative")
+	}
 	start := imp.now()
 	if opts.TeamID == "" || opts.UserID == "" {
 		return nil, errors.New("slack team and user IDs required")
@@ -292,7 +294,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 		return sum, fmt.Errorf("refresh slack users: %w", err)
 	}
 	if opts.EditRescanWindow <= 0 {
-		opts.EditRescanWindow = DefaultEditRescanWindow
+		opts.EditRescanWindow = config.DefaultSlackEditRescanWindow
 	}
 	if opts.Maintenance {
 		opts.EditRescanWindow = max(opts.EditRescanWindow, maintenanceRescanWindow)
@@ -354,12 +356,21 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 
 	total := len(convs)
 	targets := map[string]sweepTarget{}
-	var rescans []*convScope
+	type rescanJob struct {
+		conv  *Conversation
+		scope *convScope // rebuilt on demand when resuming an interrupted pass
+	}
+	var rescans []rescanJob
 	oldest := tsFormat(start.Add(-opts.EditRescanWindow))
 	for idx := range convs {
 		c := &convs[idx]
-		if state.HistoryPass != nil && state.HistoryPass.Visited[c.ID] {
-			continue
+		if pass := state.HistoryPass; pass != nil {
+			if done, visited := pass.Visited[c.ID]; visited {
+				if !done {
+					rescans = append(rescans, rescanJob{conv: c})
+				}
+				continue
+			}
 		}
 		if err = ctx.Err(); err != nil {
 			return sum, err
@@ -384,7 +395,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 			}
 		}
 		var cc *convScope
-		cc, err = imp.syncConversation(ctx, syncID, src.ID, c, opts, state, sum)
+		cc, err = imp.syncConversation(ctx, syncID, src.ID, c, opts, state, sum, false)
 		if state.HistoryPass != nil {
 			state.HistoryPass.FetchErrors += sum.FetchErrors - sum.refusedFetches - fetchErrors
 		}
@@ -401,7 +412,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 			if opts.Limit == 0 && ready && !cc.rescanBlocked && !cc.channelUnreadable && !cc.refusedRecorded &&
 				sum.FetchErrors-sum.refusedFetches == fetchErrors && validSlackTS(latest) && !tsLess(latest, oldest) {
 				cc.rescanLatest = latest
-				rescans = append(rescans, cc)
+				rescans = append(rescans, rescanJob{conv: c, scope: cc})
 			}
 		}
 		if state.HistoryPass != nil {
@@ -411,7 +422,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 				// Other failed visits still take their turn. Carry their errors until
 				// this pass ends, then retry them in the next pass so one broken
 				// channel cannot prevent healthy channels from refreshing.
-				state.HistoryPass.Visited[c.ID] = true
+				state.HistoryPass.Visited[c.ID] = cc.rescanLatest == ""
 			}
 		}
 		sum.ConversationsProcessed++
@@ -441,28 +452,46 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 
 	// New work and reply discovery get first use of the rate budget. A
 	// handoff during repair preserves their checkpoints and rotates rooms.
-	slices.SortStableFunc(rescans, func(a, b *convScope) int {
-		return tsTime(a.cs.LastRescanAttempt).Compare(tsTime(b.cs.LastRescanAttempt))
+	slices.SortStableFunc(rescans, func(a, b rescanJob) int {
+		return tsTime(state.EnsureConv(a.conv.ID).LastRescanAttempt).Compare(tsTime(state.EnsureConv(b.conv.ID).LastRescanAttempt))
 	})
 	attempted := false
-	for _, cc := range rescans {
+	for _, job := range rescans {
 		if err = ctx.Err(); err != nil {
 			return sum, err
 		}
-		if sum.refusedRecorded[cc.channelID] || (!opts.NoThreads && len(cc.cs.PendingThreads) > 0) {
+		id := job.conv.ID
+		cs := state.EnsureConv(id)
+		if sum.refusedRecorded[id] || (!opts.NoThreads && len(cs.PendingThreads) > 0) {
+			if state.HistoryPass != nil {
+				state.HistoryPass.Visited[id] = true
+			}
 			continue
 		}
 		before := sum.FetchErrors - sum.refusedFetches
-		err = imp.rescanHead(ctx, cc, oldest, sum)
+		cc := job.scope
+		if cc == nil {
+			// Retry against the last completed walk. Refresh membership only
+			// on this room's turn so an interruption rotates that work too.
+			cc, err = imp.syncConversation(ctx, syncID, src.ID, job.conv, opts, state, sum, true)
+			if err == nil {
+				cc.rescanLatest = cs.Cursor
+			}
+		}
+		if err == nil && cc.membershipReady && sum.FetchErrors-sum.refusedFetches == before &&
+			validSlackTS(cc.rescanLatest) && !tsLess(cc.rescanLatest, oldest) {
+			err = imp.rescanHead(ctx, cc, oldest, sum)
+		}
 		// A room cut short after earlier repairs gets first use of the
 		// next run. If even the first room was interrupted, rotate it so
 		// a single long listing cannot monopolize every run.
 		if err == nil || !attempted {
-			cc.cs.LastRescanAttempt = tsFormat(imp.now())
+			cs.LastRescanAttempt = tsFormat(imp.now())
 		}
 		attempted = true
 		if state.HistoryPass != nil {
 			state.HistoryPass.FetchErrors += sum.FetchErrors - sum.refusedFetches - before
+			state.HistoryPass.Visited[id] = err == nil
 		}
 		if err != nil {
 			return sum, err
@@ -572,7 +601,7 @@ func includeConversation(c *Conversation, opts *ImportOptions) bool {
 // incremental fetch are the same walk). Thread replies are owed by the
 // walks as recorded drain debt (paid before anything else each run) and
 // discovered by the reply sweep thereafter.
-func (imp *Importer) syncConversation(ctx context.Context, syncID, sourceID int64, c *Conversation, opts ImportOptions, state *SyncState, sum *ImportSummary) (_ *convScope, retErr error) {
+func (imp *Importer) syncConversation(ctx context.Context, syncID, sourceID int64, c *Conversation, opts ImportOptions, state *SyncState, sum *ImportSummary, rescanOnly bool) (_ *convScope, retErr error) {
 	convID, err := imp.store.EnsureConversationWithTypeContext(ctx, sourceID, c.ID, conversationType(c), conversationTitle(c, imp.res.displayName))
 	if err != nil {
 		return nil, err
@@ -602,7 +631,9 @@ func (imp *Importer) syncConversation(ctx context.Context, syncID, sourceID int6
 	// MPIM membership defines every message's "to" snapshot. A failed
 	// members call must hold both history and reply debt so the retry can
 	// persist messages only after their recipients are known.
-	if !cc.membershipReady {
+	// A resumed rescan needs fresh membership but has already paid for
+	// this pass's history walk and thread audit.
+	if !cc.membershipReady || rescanOnly {
 		return cc, nil
 	}
 
@@ -1577,7 +1608,7 @@ func (imp *Importer) checkpointNow(ctx context.Context, syncID int64, state *Syn
 func releaseVisitedAfterSkips(state *SyncState, convs []Conversation) {
 	for _, c := range convs {
 		cs := state.EnsureConv(c.ID)
-		if !state.HistoryPass.Visited[c.ID] && !tsLess(cs.Cursor, cs.LastSkippedAt) {
+		if _, visited := state.HistoryPass.Visited[c.ID]; !visited && !tsLess(cs.Cursor, cs.LastSkippedAt) {
 			return
 		}
 	}

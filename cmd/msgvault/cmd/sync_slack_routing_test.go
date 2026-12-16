@@ -198,7 +198,6 @@ func TestSlackImportOptionsDeriveFromConfig(t *testing.T) {
 	cfg := testConfigValue()
 
 	assert := assert.New(t)
-	assert.Equal(slack.DefaultEditRescanWindow, config.DefaultSlackEditRescanWindow)
 	savedCfg := cfg
 	t.Cleanup(func() { cfg = savedCfg })
 	media := false
@@ -299,6 +298,15 @@ func resetSyncSlackRoutingGlobals(t *testing.T) {
 	syncSlackFull = false
 	syncSlackNoThreads = false
 	syncSlackNoMedia = false
+}
+
+func TestSyncSlackRejectsNegativeLimit(t *testing.T) {
+	resetSyncSlackRoutingGlobals(t)
+	cmd := newSyncSlackCmd()
+	cmd.SetArgs([]string{"--limit=-1"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "--limit must be non-negative")
 }
 
 func TestSyncSlackCommandUsesDaemonRunner(t *testing.T) {

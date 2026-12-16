@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -33,6 +34,8 @@ func (m *Message) validIdentity(channelID string) bool {
 
 type rescanListing struct {
 	roots       map[string]bool
+	present     map[string]bool
+	complete    bool
 	lastTS      string
 	latestReply string
 	remaining   int
@@ -54,9 +57,6 @@ func (l *rescanListing) accept(p HistoryParams, root string, page *HistoryPage) 
 		case root == "":
 			if !p.contains(m.TS) || (l.lastTS != "" && !tsLess(m.TS, l.lastTS)) {
 				return false
-			}
-			if m.IsThreadRoot() {
-				l.roots[m.TS] = true
 			}
 		case l.lastTS == "":
 			if m.TS != root || m.IsThreadReply() {
@@ -83,24 +83,24 @@ func (l *rescanListing) accept(p HistoryParams, root string, page *HistoryPage) 
 		}
 		l.lastTS = m.TS
 	}
-	return page.NextCursor != "" || (l.remaining <= 0 && (l.latestReply == "" || l.lastTS == l.latestReply))
+	return true
 }
 
-// rescanListing persists validated pages as they arrive. Only a non-nil
-// listing certifies absence. A failed thread leaves other scopes independent.
-func (imp *Importer) rescanListing(ctx context.Context, cc *convScope, p HistoryParams, root string, sum *ImportSummary) (*rescanListing, error) {
+// Persist validated pages as they arrive. Only a complete listing certifies
+// absence. A failed thread leaves other scopes independent.
+func (imp *Importer) rescanListing(ctx context.Context, cc *convScope, p HistoryParams, root string, sum *ImportSummary) (rescanListing, error) {
 	item, gone := cc.channelID, "slack_channel_gone"
 	if root != "" {
 		item, gone = sourceMessageID(cc.channelID, root), "slack_thread_gone"
 	}
-	listing := &rescanListing{}
+	listing := rescanListing{present: map[string]bool{}}
 	if root == "" {
 		listing.roots = map[string]bool{}
 	}
 	cursors := map[string]bool{}
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return listing, err
 		}
 		page, err := imp.client.messagePage(ctx, p, root, historyPageLimit)
 		if err == nil {
@@ -113,7 +113,7 @@ func (imp *Importer) rescanListing(ctx context.Context, cc *convScope, p History
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return listing, ctx.Err()
 			}
 			if errors.Is(err, ErrNotFound) {
 				cc.channelUnreadable = errors.Is(err, ErrChannelNotFound)
@@ -121,22 +121,39 @@ func (imp *Importer) rescanListing(ctx context.Context, cc *convScope, p History
 			} else {
 				imp.recordFetchError(ctx, cc, item, "maintenance", err, sum)
 			}
-			return nil, nil
+			return listing, nil
+		}
+		// Slack includes the parent even below oldest. Validate it above,
+		// but leave its archived snapshot outside the repair window alone.
+		if root != "" && p.Cursor == "" && !p.contains(root) {
+			page.Messages = page.Messages[1:]
 		}
 		if err := imp.processPage(ctx, cc, page.Messages, sum); err != nil {
-			return nil, err
+			return listing, err
+		}
+		for i := range page.Messages {
+			m := &page.Messages[i]
+			listing.present[m.TS] = true
+			if root == "" && m.IsThreadRoot() {
+				listing.roots[m.TS] = true
+			}
 		}
 		if page.Limited {
 			imp.recordItem(ctx, cc.syncID, item, "maintenance", store.SyncRunItemStatusSkipped, "slack_history_limited", nil)
-			return nil, nil
+			return listing, nil
 		}
 		if page.NextCursor == "" {
+			if listing.remaining > 0 || (listing.latestReply != "" && listing.lastTS != listing.latestReply) {
+				imp.recordItem(ctx, cc.syncID, item, "maintenance", store.SyncRunItemStatusSkipped, "slack_thread_count_mismatch", nil)
+				return listing, nil
+			}
+			listing.complete = true
 			return listing, nil
 		}
 		cursors[page.NextCursor] = true
 		if root == "" && len(cursors) == maxRescanPages {
 			imp.recordItem(ctx, cc.syncID, item, "maintenance", store.SyncRunItemStatusSkipped, "slack_history_truncated", nil)
-			return nil, nil
+			return listing, nil
 		}
 		p.Cursor = page.NextCursor
 	}
@@ -151,15 +168,19 @@ func (imp *Importer) rescanHead(ctx context.Context, cc *convScope, oldest strin
 	}()
 	p := HistoryParams{ChannelID: cc.channelID, Oldest: oldest, Latest: cc.rescanLatest, Inclusive: true}
 	history, err := imp.rescanListing(ctx, cc, p, "", sum)
-	if err != nil || history == nil {
+	if err != nil || cc.refusedRecorded || cc.channelUnreadable {
 		return err
 	}
+	// Even capped history can lead to positive reply repairs. Neither it
+	// nor an incomplete thread can establish that a reply disappeared.
+	canMark := history.complete && imp.ownerID == cc.opts.UserID
+	var staged bytes.Buffer
 
 	// sent_at only narrows the indexed scan. Allow for lost subsecond
 	// precision at either edge, then compare channel-qualified IDs exactly.
 	from, to := tsTime(oldest).Add(-time.Second), tsTime(p.Latest).Add(time.Second)
 	var after store.SlackRescanMessage
-	var thread *rescanListing
+	var thread rescanListing
 	var root string
 	for {
 		rows, err := imp.store.ListSlackRescanMessagesContext(ctx, cc.sourceID, cc.convID, from, to, after, historyPageLimit, cc.opts.NoThreads)
@@ -187,20 +208,23 @@ func (imp *Importer) rescanHead(ctx context.Context, cc *convScope, oldest strin
 					if cc.refusedRecorded || cc.channelUnreadable {
 						return nil
 					}
+					// Linked replies come before their top-level parent.
+					// Protect a parent returned only by replies.
+					if thread.present[root] {
+						history.present[root] = true
+					}
 				}
-				if thread == nil {
+				if !thread.complete || thread.present[ts] {
 					continue
 				}
 			}
-			// processPage already records committed IDs across all live
-			// endpoints. This protects broadcasts seen only in history and
-			// parents seen only in replies without a second ID set.
-			_, seen := sum.processedMessageIDs[row.SourceMessageID]
-			if !row.Marked && !seen && imp.ownerID == cc.opts.UserID {
+			// History also contains broadcasts. Earlier ordinary walks and
+			// the search sweep are not evidence for this pinned listing.
+			if canMark && !row.Marked && !history.present[ts] {
 				missing = append(missing, row)
 			}
 		}
-		if err := imp.markMissing(ctx, cc, missing); err != nil {
+		if err := imp.stageMissing(ctx, cc, missing, &staged); err != nil {
 			return err
 		}
 		if len(rows) < historyPageLimit {
@@ -216,16 +240,19 @@ func (imp *Importer) rescanHead(ctx context.Context, cc *convScope, oldest strin
 				return err
 			}
 			if cc.refusedRecorded || cc.channelUnreadable {
-				break
+				return nil
 			}
 		}
 	}
-	return nil
+	if staged.Len() == 0 {
+		return nil
+	}
+	return imp.store.MarkMessagesDeletedFromReaderContext(ctx, cc.sourceID, &staged, historyPageLimit)
 }
 
 // The link alone is insufficient: an orphan reply can have a NULL parent,
 // and an interrupted write can leave a placeholder without a raw snapshot.
-func (imp *Importer) markMissing(ctx context.Context, cc *convScope, rows []store.SlackRescanMessage) error {
+func (imp *Importer) stageMissing(ctx context.Context, cc *convScope, rows []store.SlackRescanMessage, staged *bytes.Buffer) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -237,18 +264,19 @@ func (imp *Importer) markMissing(ctx context.Context, cc *convScope, rows []stor
 	if err != nil {
 		return err
 	}
-	var missing []string
 	for _, row := range rows {
 		var m Message
 		if json.Unmarshal(raw[row.ID], &m) != nil || !m.validIdentity(cc.channelID) ||
-			sourceMessageID(cc.channelID, m.TS) != row.SourceMessageID {
+			sourceMessageID(cc.channelID, m.TS) != row.SourceMessageID ||
+			strings.ContainsAny(row.SourceMessageID, "\r\n") {
 			continue
 		}
 		if m.IsThreadReply() != (row.RootID != 0) ||
 			(m.IsThreadReply() && sourceMessageID(cc.channelID, m.ThreadTS) != row.RootSourceMessageID) {
 			continue
 		}
-		missing = append(missing, row.SourceMessageID)
+		staged.WriteString(row.SourceMessageID)
+		staged.WriteByte('\n')
 	}
-	return imp.store.MarkMessagesDeletedBatch(ctx, cc.sourceID, missing)
+	return nil
 }

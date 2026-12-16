@@ -136,12 +136,14 @@ type SyncState struct {
 // HistoryPass is traversal progress, separate from each channel's coverage.
 // Changing the requested work starts another traversal without losing cursors.
 type HistoryPass struct {
-	RescanWindow string          `json:"rescan_window,omitempty"`
-	Limit        int             `json:"limit,omitzero"`
-	Visited      map[string]bool `json:"visited"`
-	FetchErrors  int             `json:"fetch_errors,omitzero"`
-	NoThreads    bool            `json:"no_threads,omitzero"`
-	Maintenance  bool            `json:"maintenance,omitzero"`
+	RescanWindow string `json:"rescan_window,omitempty"`
+	Limit        int    `json:"limit,omitzero"`
+	// An absent channel still needs its ordinary visit. A false entry owes
+	// only the trailing rescan. True means both phases took their turn.
+	Visited     map[string]bool `json:"visited"`
+	FetchErrors int             `json:"fetch_errors,omitzero"`
+	NoThreads   bool            `json:"no_threads,omitzero"`
+	Maintenance bool            `json:"maintenance,omitzero"`
 }
 
 func NewSyncState() *SyncState {

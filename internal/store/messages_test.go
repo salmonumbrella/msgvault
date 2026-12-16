@@ -2274,6 +2274,16 @@ func TestListSlackRescanMessagesContext(t *testing.T) {
 	}
 	parent := add(room, "root", now.Add(-24*time.Hour))
 	top := add(room, "top", now)
+	otherSource, err := st.GetOrCreateSource("slack", "T02:UME")
+	require.NoError(t, err)
+	otherRoom, err := st.EnsureConversationWithType(otherSource.ID, "C01", "channel", "test")
+	require.NoError(t, err)
+	_, err = st.UpsertMessage(&store.Message{SourceID: otherSource.ID, ConversationID: otherRoom,
+		SourceMessageID: "top", MessageType: "slack", SentAt: sql.NullTime{Time: now, Valid: true}})
+	require.NoError(t, err)
+	wrongSource, err := st.ListSlackRescanMessagesContext(ctx, src.ID, otherRoom, now, now, store.SlackRescanMessage{}, 10, false)
+	require.NoError(t, err)
+	assert.Empty(t, wrongSource)
 	reply := add(room, "reply", now)
 	require.NoError(t, st.SetReplyToContext(ctx, src.ID, "reply", "root"))
 	require.NoError(t, st.MarkMessageDeletedContext(ctx, src.ID, "reply"))
