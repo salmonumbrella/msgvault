@@ -1,7 +1,6 @@
 package store_test
 
 import (
-	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"testing"
@@ -57,8 +56,7 @@ func completeContactFull(t *testing.T, f *storetest.Fixture, sourceID int64, cur
 	execution, err := f.Store.AcquireSyncExecutionContext(t.Context(), sourceID)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, execution.Release()) }()
-	request := fmt.Sprintf("full:v1\x00gmail\x00\x000\x00%t", false)
-	fingerprint := fmt.Sprintf("full:v3-history-boundary:%x", sha256.Sum256([]byte(request)))
+	fingerprint := store.GmailFullRequestFingerprint("gmail", "", 0, false, false, false)
 	run, err := execution.StartSyncWithRequestContext(t.Context(), "full", "", fingerprint)
 	require.NoError(t, err)
 	require.NoError(t, f.Store.CompleteSyncAndUpdateSourceCursorContext(t.Context(), run, sourceID, cursor))
@@ -320,6 +318,33 @@ func TestPriorContactScopedChats(t *testing.T) {
 	}
 }
 
+// A change committed with the verdict models an exclusion arriving after the
+// evaluation snapshot but before its result is returned.
+func TestPriorContactEvaluateRechecksExclusion(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	id := priorContactMail(t, f)
+	outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
+	completeContactFull(t, f, f.Source.ID, "baseline")
+	row, err := f.Store.RecordTriageFeedbackContext(ctx, store.TriageFeedbackInput{
+		Source: "human", Category: "unsolicited", IdentifierType: "domain", Identifier: "offers.example.test",
+	})
+	require.NoError(t, err)
+	require.NoError(t, f.Store.RemoveTriageExclusionContext(ctx, row.ID))
+	contactExec(t, f, fmt.Sprintf(`CREATE TRIGGER restore_exclusion AFTER INSERT ON message_unsolicited
+		BEGIN UPDATE triage_feedback SET removed_at=NULL WHERE id=%d; END`, row.ID))
+	got, err := f.Store.EvaluateMessageUnsolicitedContext(ctx, id, true)
+	require.NoError(t, err)
+	assert.Equal(t, "not_unsolicited", got.Label)
+	assert.Equal(t, "excluded", got.Reason)
+	var stored string
+	require.NoError(t, f.Store.DB().QueryRowContext(ctx, "SELECT label FROM message_unsolicited WHERE message_id=?", id).Scan(&stored))
+	assert.Equal(t, "unsolicited", stored)
+	status, err := f.Store.MessageUnsolicitedContext(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, status, got)
+}
+
 func TestPriorContactStatusRechecksEvidence(t *testing.T) {
 	for _, evidence := range []string{"send", "person", "own domain", "incomplete sync"} {
 		t.Run(evidence, func(t *testing.T) {
@@ -368,8 +393,7 @@ func TestPriorContactCoverageIncomplete(t *testing.T) {
 			case "bounded", "same cursor bounded", "filtered baseline":
 				execution, err := f.Store.AcquireSyncExecutionContext(t.Context(), f.Source.ID)
 				require.NoError(t, err)
-				request := "full:v1\x00gmail\x00from:example.test\x000\x00false"
-				fingerprint := fmt.Sprintf("full:v3-history-boundary:%x", sha256.Sum256([]byte(request)))
+				fingerprint := store.GmailFullRequestFingerprint("gmail", "from:example.test", 0, false, false, false)
 				run, err := execution.StartSyncWithRequestContext(t.Context(), "full", "", fingerprint)
 				require.NoError(t, err)
 				if tc == "filtered baseline" {

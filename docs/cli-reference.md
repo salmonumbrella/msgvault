@@ -705,10 +705,11 @@ saves `not_unsolicited` and a reason.
    including accounts on shared mail providers.
 2. `excluded` means an active exclusion matches the handle, person or email host.
 3. `person_bound` means the sender belongs to a person. `prior_contact`
-   covers your own messages, earlier sends to the address or exact host,
-   an earlier sender from that host in this thread, or an earlier send in
-   this one-to-one chat. Later replies do not count. Ties and undated sends
-   count in the sender's favor.
+   covers your own messages, any of your sends to the address or exact host,
+   or any other send by you in this one-to-one chat, before or after the
+   message being evaluated, excluding the message itself. It also covers an
+   earlier sender from that host
+   in the same thread; ties and undated messages count in the sender's favor.
 
 Otherwise the default is `not_unsolicited` with `fail_open`. Missing dates,
 unreadable evidence, incomplete syncs and group chats cannot produce an
@@ -724,7 +725,8 @@ can produce `unsolicited` with reason `classifier`. Additional text such as
 a request for help or a prospective customer's question prevents a match.
 Positive labels require verified Gmail full-mail coverage and a clean,
 consistent latest sync for every mail source. Other mail source types
-currently fail open.
+currently fail open. On very large archives, the bounded search for prior
+domain contact can exhaust its limit and fail open.
 
 ## message send
 

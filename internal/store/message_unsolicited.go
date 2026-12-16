@@ -2,10 +2,8 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -184,8 +182,7 @@ var discountBody = regexp.MustCompile(`(?i)^(save [1-9][0-9]?%|get [1-9][0-9]?% 
 // sync.Syncer.fullSyncRequestFingerprint. Both source-type and no-resume
 // variants occur in real requests; neither changes mailbox coverage.
 func gmailFullFingerprint(sourceType string, noResume bool) string {
-	request := fmt.Sprintf("full:v1\x00%s\x00\x000\x00%t", sourceType, noResume)
-	return fmt.Sprintf("full:v3-history-boundary:%x", sha256.Sum256([]byte(request)))
+	return GmailFullRequestFingerprint(sourceType, "", 0, noResume, false, false)
 }
 
 func (s *Store) completeMailCoverage(ctx context.Context, tx *loggedTx, sourceID int64) bool {
@@ -321,7 +318,7 @@ func (s *Store) EvaluateMessageUnsolicitedContext(ctx context.Context, id int64,
 	if err != nil {
 		return nil, err
 	}
-	return result, nil
+	return s.MessageUnsolicitedContext(ctx, id)
 }
 
 // MessageUnsolicitedContext rechecks stored positives without writing.
