@@ -2949,11 +2949,13 @@ type CliMessageResponse struct {
 	Attachments       []CliMessageAttachment `json:"attachments" validate:"required"`
 	Bcc               []CliMessageAddress    `json:"bcc" validate:"required"`
 	BodyHTML          string                 `json:"body_html" validate:"required"`
+	BodyNote          *string                `json:"body_note,omitzero"`
 	BodyText          string                 `json:"body_text" validate:"required"`
 	Calendar          *CalendarProjection    `json:"calendar,omitempty"`
 	Cc                []CliMessageAddress    `json:"cc" validate:"required"`
 	ConversationID    int64                  `json:"conversation_id"`
 	DeletedAt         *time.Time             `json:"deleted_at" validate:"required"`
+	EditHistory       []PartHistory          `json:"edit_history,omitempty"`
 	From              []CliMessageAddress    `json:"from" validate:"required"`
 	HasAttachments    bool                   `json:"has_attachments"`
 	HiddenTextPresent bool                   `json:"hidden_text_present"`
@@ -3032,6 +3034,13 @@ func (c CliMessageResponse) Validate() error {
 	if c.DeletedAt != nil {
 		if err := typesValidator.Var(c.DeletedAt, "required"); err != nil {
 			errors = errors.Append("DeletedAt", err)
+		}
+	}
+	for i, item := range c.EditHistory {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("EditHistory[%d]", i), err)
+			}
 		}
 	}
 	if err := typesValidator.Var(c.From, "required"); err != nil {
@@ -9073,6 +9082,7 @@ type MessageDetail struct {
 	Bcc         []string         `json:"bcc,omitempty"`
 	Body        string           `json:"body" validate:"required"`
 	BodyHTML    *string          `json:"body_html,omitzero"`
+	BodyNote    *string          `json:"body_note,omitzero"`
 	BodyOmitted *bool            `json:"body_omitted,omitempty"`
 
 	// BodyText Stored plain-text body of a single message, which can be generated from HTML and is empty when no plain text is stored; conversation windows leave it unset. Older servers omit this field; body keeps its HTML fallback.
@@ -9082,11 +9092,12 @@ type MessageDetail struct {
 	ConversationID *int64              `json:"conversation_id,omitempty"`
 
 	// ConversationTitle Conversation title, when available.
-	ConversationTitle *string `json:"conversation_title,omitzero"`
-	DeletedAt         *string `json:"deleted_at,omitzero"`
-	From              string  `json:"from" validate:"required"`
-	FromEmail         *string `json:"from_email,omitzero"`
-	FromName          *string `json:"from_name,omitzero"`
+	ConversationTitle *string       `json:"conversation_title,omitzero"`
+	DeletedAt         *string       `json:"deleted_at,omitzero"`
+	EditHistory       []PartHistory `json:"edit_history,omitempty"`
+	From              string        `json:"from" validate:"required"`
+	FromEmail         *string       `json:"from_email,omitzero"`
+	FromName          *string       `json:"from_name,omitzero"`
 
 	// FromParticipantID Sender participant ID, populated for conversation windows.
 	FromParticipantID *int64  `json:"from_participant_id,omitempty"`
@@ -9148,6 +9159,13 @@ func (m MessageDetail) Validate() error {
 		if v, ok := any(m.Calendar).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Calendar", err)
+			}
+		}
+	}
+	for i, item := range m.EditHistory {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("EditHistory[%d]", i), err)
 			}
 		}
 	}
@@ -11220,6 +11238,17 @@ type PacketResult struct {
 
 func (p PacketResult) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PartHistory struct {
+	// Note Reason this part's history could not be read
+	Note *string `json:"note,omitzero"`
+
+	// Part Zero-based Apple message part index
+	Part int64 `json:"part"`
+
+	// Versions Recorded text in Apple event order
+	Versions []string `json:"versions,omitempty"`
 }
 
 type PartialDate struct {

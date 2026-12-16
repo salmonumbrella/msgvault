@@ -1,7 +1,6 @@
 package imessage
 
 import (
-	"encoding/binary"
 	"math"
 	"strings"
 	"testing"
@@ -9,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"howett.net/plist"
+	"go.kenn.io/msgvault/internal/imessage/summaryinfo"
 )
 
 func TestAppleTimestampToTime(t *testing.T) {
@@ -209,66 +208,6 @@ func TestResolveHandle(t *testing.T) {
 	}
 }
 
-// makeAttributedBodyBlob builds a minimal NSKeyedArchiver binary plist blob
-// equivalent to an NSAttributedString with the given text.
-func makeAttributedBodyBlob(text string) []byte {
-	archive := struct {
-		Archiver string               `plist:"$archiver"`
-		Version  uint64               `plist:"$version"`
-		Top      map[string]plist.UID `plist:"$top"`
-		Objects  []any                `plist:"$objects"`
-	}{
-		Archiver: "NSKeyedArchiver",
-		Version:  100000,
-		Top:      map[string]plist.UID{"root": 1},
-		Objects: []any{
-			"$null",
-			map[string]any{
-				"$class":    plist.UID(3),
-				"NS.string": plist.UID(2),
-			},
-			text,
-			map[string]any{
-				"$classname": "NSAttributedString",
-				"$classes":   []string{"NSAttributedString", "NSObject"},
-			},
-		},
-	}
-	data, err := plist.Marshal(archive, plist.BinaryFormat)
-	if err != nil {
-		panic("makeAttributedBodyBlob: " + err.Error())
-	}
-	return data
-}
-
-// streamtypedPrefix is the NSArchiver header, NSAttributedString class
-// hierarchy, and NSString marker that precede the text length in chat.db.
-const streamtypedPrefix = "\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84" +
-	"\x12NSAttributedString" +
-	"\x00\x84\x84\x08NSObject\x00\x85\x92\x84\x84\x84\x08NSString\x01\x94" +
-	"\x84\x01+"
-
-// makeStreamtypedBlob builds an NSArchiver "streamtyped" blob containing
-// an NSAttributedString with the given text. The length uses typedstream
-// integer encoding: one byte below 128, else 0x81 with a 2-byte or 0x82 with
-// a 4-byte little-endian value. Attribute runs follow the text in real blobs,
-// starting with 0x86.
-func makeStreamtypedBlob(text string) []byte {
-	buf := []byte(streamtypedPrefix)
-	switch n := len(text); {
-	case n < 128:
-		buf = append(buf, byte(n))
-	case n <= math.MaxUint16:
-		buf = append(buf, 0x81)
-		buf = binary.LittleEndian.AppendUint16(buf, uint16(n))
-	default:
-		buf = append(buf, 0x82)
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(n))
-	}
-	buf = append(buf, text...)
-	return append(buf, 0x86)
-}
-
 func TestExtractAttributedBodyText(t *testing.T) {
 	// Build a test string > 127 bytes to exercise multi-byte length encoding.
 	longText := "This message is longer than one hundred and twenty-seven bytes " +
@@ -302,7 +241,7 @@ func TestExtractAttributedBodyText(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := extractAttributedBodyText(tt.input)
+			got, _ := summaryinfo.AttributedText(tt.input)
 			assert.Equal(t, tt.want, got)
 		})
 	}
@@ -324,7 +263,7 @@ func TestExtractAttributedBodyTextReportsDecodeStatus(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, decoded := extractAttributedBodyTextWithStatus(tt.input)
+			got, decoded := summaryinfo.AttributedText(tt.input)
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, tt.wantDecoded, decoded)
 		})

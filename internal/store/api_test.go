@@ -235,6 +235,30 @@ func TestContextAwareReadsHonorCancellation(t *testing.T) {
 	require.ErrorIs(err, context.Canceled, "SearchMessagesQueryContext must honor a cancelled context")
 }
 
+func TestGetMessageIMessageBodyNote(t *testing.T) {
+	st := openTestStore(t)
+	source, err := st.GetOrCreateSource("apple_messages", "reader@example.test")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversation(t.Context(), source.ID, "thread", "Synthetic")
+	require.NoError(t, err)
+	id, err := st.UpsertMessageContext(t.Context(), &Message{
+		SourceID: source.ID, ConversationID: conv, SourceMessageID: "note", MessageType: "sms",
+	})
+	require.NoError(t, err)
+	for _, format := range []string{"mime", "imessage_json"} {
+		raw := []byte(`{"body_note":"Body unavailable","message_summary_info":"%"}`)
+		require.NoError(t, st.UpsertMessageRawWithFormatContext(t.Context(), id, raw, format))
+		got, err := st.GetMessageContext(t.Context(), id)
+		require.NoError(t, err)
+		assert.Empty(t, got.EditHistory)
+		if format == "imessage_json" {
+			assert.Equal(t, "Body unavailable", got.BodyNote)
+		} else {
+			assert.Empty(t, got.BodyNote)
+		}
+	}
+}
+
 func TestGetMessageCcBcc(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

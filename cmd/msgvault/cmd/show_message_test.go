@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/imessage/summaryinfo"
 	"go.kenn.io/msgvault/internal/mailrecords"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/senderauth"
@@ -371,6 +372,8 @@ func TestShowMessageJSONPreservesRFCMessageIDFromDaemon(t *testing.T) {
 	var decoded map[string]any
 	require.NoError(json.Unmarshal([]byte(output), &decoded))
 	assert.Equal("Case-ID@example.test", decoded["rfc822_message_id"])
+	assert.NotContains(decoded, "edit_history")
+	assert.NotContains(decoded, "body_note")
 }
 
 func TestOutputMessageJSONIncludesAbsentRFCMessageID(t *testing.T) {
@@ -441,4 +444,64 @@ func TestOutputMessageShowsLinkedMessages(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(out.Bytes(), &decoded))
 	assert.Equal(t, msg.LinkedMessageIDs, decoded.LinkedMessageIDs)
+}
+
+func TestShowMessageEditHistory(t *testing.T) {
+	old := showMessageBodyOnly
+	t.Cleanup(func() { showMessageBodyOnly = old })
+	history := []summaryinfo.PartHistory{
+		{Part: 0, Versions: []string{"first\x1b[31m", "second"}},
+		{Part: 2, Note: "Edit history could not be read."},
+	}
+	for _, tc := range []struct {
+		name, note string
+		parts      []summaryinfo.PartHistory
+	}{
+		{"both", "Unavailable\x07", history},
+		{"note only", "Unavailable", nil},
+		{"history only", "", history},
+		{"one damaged part", "", history[1:]},
+		{"older server", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := &query.MessageDetail{BodyText: "current", BodyNote: tc.note, EditHistory: tc.parts}
+			var out bytes.Buffer
+			showMessageBodyOnly = false
+			require.NoError(t, outputMessageText(&out, msg))
+			text := out.String()
+			assert.NotContains(t, text, "\x1b")
+			assert.NotContains(t, text, "\x07")
+			assert.Equal(t, tc.note != "", strings.Contains(text, "Note: Unavailable"))
+			assert.Equal(t, len(tc.parts) > 0, strings.Contains(text, "Edit history:"))
+			if len(tc.parts) > 0 {
+				assert.Contains(t, text, "  Part 2: Edit history could not be read.")
+				assert.NotContains(t, text, "Part 1")
+			}
+			if len(tc.parts) > 1 {
+				assert.Contains(t, text, "  Part 0\n    1. first\n    2. second\n")
+			}
+			out.Reset()
+			require.NoError(t, outputMessageJSON(&out, msg))
+			var got map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(out.Bytes(), &got))
+			if tc.note != "" {
+				var note string
+				require.NoError(t, json.Unmarshal(got["body_note"], &note))
+				assert.Equal(t, tc.note, note)
+			} else {
+				assert.NotContains(t, got, "body_note")
+			}
+			if len(tc.parts) > 0 {
+				var parts []summaryinfo.PartHistory
+				require.NoError(t, json.Unmarshal(got["edit_history"], &parts))
+				assert.Equal(t, tc.parts, parts)
+			} else {
+				assert.NotContains(t, got, "edit_history")
+			}
+			showMessageBodyOnly = true
+			out.Reset()
+			require.NoError(t, outputMessageText(&out, msg))
+			assert.Equal(t, "current\n", out.String())
+		})
+	}
 }

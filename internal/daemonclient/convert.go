@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/msgvault/internal/cacheops"
 	"go.kenn.io/msgvault/internal/deletion"
 	"go.kenn.io/msgvault/internal/identityops"
+	"go.kenn.io/msgvault/internal/imessage/summaryinfo"
 	"go.kenn.io/msgvault/internal/mailrecords"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/senderauth"
@@ -435,12 +436,24 @@ func importedRecordsFromGenerated(records []generated.ImportedRecord) []mailreco
 	return result
 }
 
+func editHistoryFromGenerated(parts []generated.PartHistory) []summaryinfo.PartHistory {
+	var history []summaryinfo.PartHistory
+	for _, part := range parts {
+		history = append(history, summaryinfo.PartHistory{
+			Part: part.Part, Versions: part.Versions, Note: stringValue(part.Note),
+		})
+	}
+	return history
+}
+
 func cliMessageDetailFromGenerated(resp *generated.GetCLIMessageResponse) *query.MessageDetail {
 	if resp == nil {
 		return &query.MessageDetail{}
 	}
 	return &query.MessageDetail{
 		RelatedMessageID:     resp.RelatedMessageID,
+		EditHistory:          editHistoryFromGenerated(resp.EditHistory),
+		BodyNote:             stringValue(resp.BodyNote),
 		ImportedRecords:      importedRecordsFromGenerated(resp.ImportedRecords),
 		LinkedMessageIDs:     resp.LinkedMessageIds,
 		ID:                   resp.ID,

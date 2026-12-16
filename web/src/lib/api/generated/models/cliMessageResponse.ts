@@ -8,18 +8,21 @@ import type { CliMessageResponseSenderClass } from "./cliMessageResponseSenderCl
 import type { CliMessageResponseSenderClassBasis } from "./cliMessageResponseSenderClassBasis";
 import type { CliMessageResponseSenderRelationship } from "./cliMessageResponseSenderRelationship";
 import type { ImportedRecord } from "./importedRecord";
+import type { PartHistory } from "./partHistory";
 import type { SenderAuthVerdict } from "./senderAuthVerdict";
 
 export interface CliMessageResponse {
   attachments: CliMessageAttachment[];
   bcc: CliMessageAddress[];
   body_html: string;
+  body_note?: string;
   body_text: string;
   calendar?: CalendarProjection;
   cc: CliMessageAddress[];
   conversation_id: number;
   /** @nullable */
   deleted_at: string | null;
+  edit_history?: PartHistory[];
   from: CliMessageAddress[];
   has_attachments: boolean;
   hidden_text_present: boolean;

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"go.kenn.io/msgvault/internal/identityindex"
+	"go.kenn.io/msgvault/internal/imessage/summaryinfo"
 	"go.kenn.io/msgvault/internal/mailrecords"
 	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/search"
@@ -483,11 +484,11 @@ func extractBodyFromRawShared(ctx context.Context, db store.SQLReader, rebind re
 	return body, nil
 }
 
-// getMessageRawShared retrieves and decompresses raw MIME data for a message.
-// Returns nil, nil if no original MIME is stored or if the message is an
+// getMessageRawShared retrieves and decompresses one raw message of the requested format.
+// Returns nil, nil if no matching payload is stored or if the message is an
 // internal deduplication loser (deleted_at). Source-deleted rows remain archive
 // data and are available to raw MIME consumers.
-func getMessageRawShared(ctx context.Context, db store.SQLReader, rebind rebindFunc, tablePrefix string, messageID int64) ([]byte, error) {
+func getMessageRawShared(ctx context.Context, db store.SQLReader, rebind rebindFunc, tablePrefix string, messageID int64, format string) ([]byte, error) {
 	var compressed []byte
 	var compression sql.NullString
 	var storedBytes int64
@@ -498,8 +499,8 @@ func getMessageRawShared(ctx context.Context, db store.SQLReader, rebind rebindF
 		SELECT %s, mr.compression, %s
 		FROM %smessage_raw mr
 		JOIN %smessages m ON m.id = mr.message_id
-		WHERE mr.message_id = ? AND mr.raw_format = 'mime' AND %s
-	`, rawColumn, rawSize, tablePrefix, tablePrefix, store.LiveMessagesWhere("m", false))), messageID).Scan(&compressed, &compression, &storedBytes)
+		WHERE mr.message_id = ? AND mr.raw_format = ? AND %s
+	`, rawColumn, rawSize, tablePrefix, tablePrefix, store.LiveMessagesWhere("m", false))), messageID, format).Scan(&compressed, &compression, &storedBytes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -634,8 +635,14 @@ func getMessageByQueryShared(ctx context.Context, db store.SQLReader, rebind reb
 		return nil, fmt.Errorf("get message body: %w", err)
 	}
 
-	// If body is empty, try to extract from raw MIME
-	if msg.BodyText == "" && msg.BodyHTML == "" {
+	if msg.MessageType == messageTypeIMessage || msg.MessageType == messageTypeSMS {
+		// Optional history can exceed the byte budget even when the current body fits.
+		raw, err := getMessageRawShared(ctx, db, rebind, tablePrefix, msg.ID, "imessage_json")
+		if err == nil && len(raw) != 0 {
+			msg.EditHistory, msg.BodyNote = summaryinfo.Decode(raw)
+		}
+	} else if msg.BodyText == "" && msg.BodyHTML == "" {
+		// If body is empty, try to extract from raw MIME.
 		if body, err := extractBodyFromRawShared(ctx, db, rebind, tablePrefix, msg.ID); err == nil && body != "" {
 			msg.BodyText = body
 		} else if errors.Is(err, ErrOriginalMessageTooLarge) {

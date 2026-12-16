@@ -2213,6 +2213,14 @@ this feed invalidates them.
 
 Full message details including body and attachment metadata.
 
+For iMessages, schema 5.137.0 adds two optional fields to this endpoint and
+`GET /api/v1/cli/message`. Each `edit_history` entry has a zero-based `part`
+index and a `versions` array of texts in Apple's recorded order. The first
+entry may already be an edit. If any event in a part is unreadable, a
+`note` replaces that part's entire `versions` array. Retracted parts are
+absent. The separate `body_note` string can appear without any history.
+Conversation windows and verification-masked details omit both fields.
+
 **Response:**
 
 ```json

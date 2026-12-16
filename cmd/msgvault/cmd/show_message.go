@@ -188,6 +188,23 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 	}
 	_, _ = fmt.Fprintln(output, "═══════════════════════════════════════════════════════════════════════════════")
 
+	if msg.BodyNote != "" {
+		_, _ = fmt.Fprintf(output, "\nNote: %s\n", textutil.SanitizeTerminalMultiline(msg.BodyNote))
+	}
+	if len(msg.EditHistory) != 0 {
+		_, _ = fmt.Fprintln(output, "\nEdit history:")
+		for _, part := range msg.EditHistory {
+			if part.Note != "" {
+				_, _ = fmt.Fprintf(output, "  Part %d: %s\n", part.Part, textutil.SanitizeTerminalMultiline(part.Note))
+				continue
+			}
+			_, _ = fmt.Fprintf(output, "  Part %d\n", part.Part)
+			for i, text := range part.Versions {
+				_, _ = fmt.Fprintf(output, "    %d. %s\n", i+1, textutil.SanitizeTerminalMultiline(text))
+			}
+		}
+	}
+
 	if err := output.Flush(); err != nil {
 		return fmt.Errorf("write message: %w", err)
 	}
@@ -255,6 +272,12 @@ func messageJSONValue(msg *query.MessageDetail) map[string]any {
 
 	if msg.SenderAuth != nil {
 		output["sender_auth"] = msg.SenderAuth
+	}
+	if msg.BodyNote != "" {
+		output["body_note"] = msg.BodyNote
+	}
+	if len(msg.EditHistory) != 0 {
+		output["edit_history"] = msg.EditHistory
 	}
 	if len(msg.ImportedRecords) != 0 {
 		output["imported_records"] = msg.ImportedRecords

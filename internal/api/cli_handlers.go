@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/msgvault/internal/githubsync"
 	"go.kenn.io/msgvault/internal/identityops"
 	imapclient "go.kenn.io/msgvault/internal/imap"
+	"go.kenn.io/msgvault/internal/imessage/summaryinfo"
 	"go.kenn.io/msgvault/internal/mailrecords"
 	"go.kenn.io/msgvault/internal/opserr"
 	"go.kenn.io/msgvault/internal/peoplesweep"
@@ -882,6 +883,8 @@ type cliAccountResponse struct {
 type cliMessageResponse struct {
 	senderclass.Readout
 
+	EditHistory      []summaryinfo.PartHistory    `json:"edit_history,omitempty"`
+	BodyNote         string                       `json:"body_note,omitempty"`
 	ImportedRecords  []mailrecords.ImportedRecord `json:"imported_records,omitempty"`
 	LinkedMessageIDs []int64                      `json:"linked_message_ids,omitempty"`
 
@@ -3795,6 +3798,8 @@ func cliMessageResponseFromQuery(msg *query.MessageDetail) cliMessageResponse {
 		SourceConversationID: msg.SourceConversationID,
 		Subject:              msg.Subject,
 		MessageType:          msg.MessageType,
+		EditHistory:          msg.EditHistory,
+		BodyNote:             msg.BodyNote,
 		ImportedRecords:      msg.ImportedRecords,
 		LinkedMessageIDs:     msg.LinkedMessageIDs,
 		RelatedMessageID:     msg.RelatedMessageID,

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"time"
 
+	"go.kenn.io/msgvault/internal/imessage/summaryinfo"
 	"go.kenn.io/msgvault/internal/mailrecords"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/senderauth"
@@ -74,6 +75,8 @@ type DeletionTarget struct {
 type MessageDetail struct {
 	senderclass.Readout
 
+	EditHistory      []summaryinfo.PartHistory    `json:"edit_history,omitempty"`
+	BodyNote         string                       `json:"body_note,omitempty"`
 	ImportedRecords  []mailrecords.ImportedRecord `json:"imported_records,omitempty"`
 	LinkedMessageIDs []int64                      `json:"linked_message_ids,omitempty"`
 

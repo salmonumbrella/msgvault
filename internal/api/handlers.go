@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/msgvault/internal/deletion"
 	msgexport "go.kenn.io/msgvault/internal/export"
 	imapclient "go.kenn.io/msgvault/internal/imap"
+	"go.kenn.io/msgvault/internal/imessage/summaryinfo"
 	"go.kenn.io/msgvault/internal/mailrecords"
 	"go.kenn.io/msgvault/internal/meta"
 	"go.kenn.io/msgvault/internal/oauth"
@@ -411,6 +412,8 @@ type MessageDetail struct {
 	MessageSummary
 	senderclass.Readout
 
+	EditHistory      []summaryinfo.PartHistory    `json:"edit_history,omitempty"`
+	BodyNote         string                       `json:"body_note,omitempty"`
 	ImportedRecords  []mailrecords.ImportedRecord `json:"imported_records,omitempty" doc:"Explicit transactional claims supplied with an imported message"`
 	LinkedMessageIDs []int64                      `json:"linked_message_ids,omitempty" doc:"Visible messages explicitly linked from either side of an import"`
 
@@ -924,6 +927,7 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 			}
 			s.maskMessageDetail(r, qMsg)
 			detail := messageDetailFromQuery(qMsg)
+			detail.EditHistory, detail.BodyNote = qMsg.EditHistory, qMsg.BodyNote
 			detail.SenderAuth = s.senderAuth(r.Context(), id, qMsg.SourceID, qMsg.MessageType, detail.FromEmail)
 			detail.Readout = s.senderClass(r.Context(), id, detail.FromEmail, detail.SenderAuth)
 			detail.BodyHTML = s.archivedRemoteImageHTML(r.Context(), id, detail.BodyHTML)
@@ -976,6 +980,9 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 	attachments := make([]AttachmentInfo, 0, len(msg.Attachments))
 	for _, att := range msg.Attachments {
 		attachments = append(attachments, attachmentInfoFromStore(att))
+	}
+	if !msg.BodyOmitted {
+		detail.EditHistory, detail.BodyNote = msg.EditHistory, msg.BodyNote
 	}
 	detail.SenderAuth = s.senderAuth(r.Context(), id, msg.SourceID, msg.MessageType, msg.FromEmail)
 	detail.Readout = s.senderClass(r.Context(), id, msg.FromEmail, detail.SenderAuth)

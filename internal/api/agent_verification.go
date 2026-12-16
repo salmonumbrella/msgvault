@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/msgvault/internal/agentgrant"
+	"go.kenn.io/msgvault/internal/imessage/summaryinfo"
 	"go.kenn.io/msgvault/internal/mailrecords"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/sourcescope"
@@ -226,12 +227,25 @@ func (s *Server) maskThread(w http.ResponseWriter, r *http.Request, rows []query
 	return ok
 }
 
+// Check each exposed version as a separate field alongside the current body,
+// so cues and codes can occur in different fields.
+func withholdsMessageDetail(content verification.Content, records []mailrecords.ImportedRecord, history []summaryinfo.PartHistory, note string) bool {
+	if note != "" {
+		content.Filenames = append(content.Filenames, note)
+	}
+	for _, part := range history {
+		content.Filenames = append(content.Filenames, part.Versions...)
+	}
+	return verification.Is(content) || mailrecords.WithholdsImported(content, records)
+}
+
 func (s *Server) maskMessageDetail(r *http.Request, msg *query.MessageDetail) {
 	if s.withholdsVerification(r) {
 		content := messageVerificationContent(msg.Subject, msg.Snippet, msg.ConversationTitle, msg.BodyText, msg.BodyHTML, len(msg.Attachments), func(i int) string { return msg.Attachments[i].Filename })
-		if verification.Is(content) || mailrecords.WithholdsImported(content, msg.ImportedRecords) {
+		if withholdsMessageDetail(content, msg.ImportedRecords, msg.EditHistory, msg.BodyNote) {
 			msg.Subject, msg.Snippet, msg.ConversationTitle, msg.BodyText, msg.BodyHTML = verification.Masked, verification.Masked, verification.Masked, verification.Masked, ""
 			msg.ImportedRecords = nil
+			msg.EditHistory, msg.BodyNote = nil, ""
 			for i := range msg.Attachments {
 				msg.Attachments[i].Filename = verification.Masked
 				msg.Attachments[i].URL = ""
@@ -244,9 +258,10 @@ func (s *Server) maskMessageDetail(r *http.Request, msg *query.MessageDetail) {
 func (s *Server) maskStoreMessage(r *http.Request, msg *store.APIMessage) {
 	if s.withholdsVerification(r) {
 		content := messageVerificationContent(msg.Subject, msg.Snippet, msg.ConversationTitle, msg.BodyText, msg.BodyHTML, len(msg.Attachments), func(i int) string { return msg.Attachments[i].Filename })
-		if verification.Is(content) || mailrecords.WithholdsImported(content, msg.ImportedRecords) {
+		if withholdsMessageDetail(content, msg.ImportedRecords, msg.EditHistory, msg.BodyNote) {
 			msg.Subject, msg.Snippet, msg.ConversationTitle, msg.Body, msg.BodyText, msg.BodyHTML = verification.Masked, verification.Masked, verification.Masked, verification.Masked, verification.Masked, ""
 			msg.ImportedRecords = nil
+			msg.EditHistory, msg.BodyNote = nil, ""
 			for i := range msg.Attachments {
 				msg.Attachments[i].Filename = verification.Masked
 				msg.Attachments[i].URL = ""

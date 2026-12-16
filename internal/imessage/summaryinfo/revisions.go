@@ -1,4 +1,5 @@
-package imessage
+// Package summaryinfo decodes Apple Messages edits and retractions.
+package summaryinfo
 
 import (
 	"math"
@@ -25,7 +26,8 @@ type revisions struct {
 	retracted map[int]bool
 }
 
-func parseRevisions(blob []byte) revisions {
+// ParseRevisions reads the original ranges, edit events and withdrawn part indexes.
+func ParseRevisions(blob []byte) revisions {
 	var r revisions
 	if len(blob) == 0 {
 		return r
@@ -54,17 +56,17 @@ func hasEdit(history any) bool {
 	return !ok || len(events) > 0
 }
 
-func (r revisions) changed() bool {
+func (r revisions) Changed() bool {
 	return r.hasEdits || len(r.retracted) > 0
 }
 
-func (r revisions) fullyRetracted() bool {
+func (r revisions) FullyRetracted() bool {
 	return len(r.Parts) > 0 && len(r.retracted) == len(r.Parts)
 }
 
-// current rebuilds the plain text column, whose offsets still refer to the
+// Current rebuilds the plain text column, whose offsets still refer to the
 // original message even when a replacement changes the length of a part.
-func (r revisions) current(original string) (string, bool) {
+func (r revisions) Current(original string) (string, bool) {
 	units := utf16.Encode([]rune(original))
 	// A boundary at a low surrogate would split an encoded rune.
 	splitsPair := func(i int) bool {
@@ -94,12 +96,7 @@ func (r revisions) current(original string) (string, bool) {
 			if !ok || len(events) == 0 {
 				return "", false
 			}
-			event, _ := events[len(events)-1].(map[string]any)
-			data, ok := event["t"].([]byte)
-			if !ok {
-				return "", false
-			}
-			text, decoded := extractAttributedBodyTextWithStatus(data)
+			text, decoded := eventText(events[len(events)-1])
 			if !decoded {
 				return "", false
 			}
@@ -112,4 +109,10 @@ func (r revisions) current(original string) (string, bool) {
 		body.WriteString(string(utf16.Decode(units[start:end])))
 	}
 	return body.String(), true
+}
+
+func eventText(value any) (string, bool) {
+	event, _ := value.(map[string]any)
+	data, _ := event["t"].([]byte)
+	return AttributedText(data)
 }

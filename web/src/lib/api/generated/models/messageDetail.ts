@@ -8,6 +8,7 @@ import type { ImportedRecord } from "./importedRecord";
 import type { MessageDetailSenderClass } from "./messageDetailSenderClass";
 import type { MessageDetailSenderClassBasis } from "./messageDetailSenderClassBasis";
 import type { MessageDetailSenderRelationship } from "./messageDetailSenderRelationship";
+import type { PartHistory } from "./partHistory";
 import type { SenderAuthVerdict } from "./senderAuthVerdict";
 
 export interface MessageDetail {
@@ -15,6 +16,7 @@ export interface MessageDetail {
   bcc?: string[];
   body: string;
   body_html?: string;
+  body_note?: string;
   body_omitted?: boolean;
   /** Stored plain-text body of a single message, which can be generated from HTML and is empty when no plain text is stored; conversation windows leave it unset. Older servers omit this field; body keeps its HTML fallback. */
   body_text?: string;
@@ -25,6 +27,7 @@ export interface MessageDetail {
   /** Conversation title, when available. */
   conversation_title?: string;
   deleted_at?: string;
+  edit_history?: PartHistory[];
   from: string;
   from_email?: string;
   from_name?: string;

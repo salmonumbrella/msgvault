@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/calevent"
 	"go.kenn.io/msgvault/internal/identityindex"
+	"go.kenn.io/msgvault/internal/imessage/summaryinfo"
 	"go.kenn.io/msgvault/internal/mailrecords"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/senderauth"
@@ -71,6 +72,8 @@ var (
 type APIMessage struct {
 	senderclass.Readout
 
+	EditHistory      []summaryinfo.PartHistory `json:"edit_history,omitempty"`
+	BodyNote         string                    `json:"body_note,omitempty"`
 	ImportedRecords  []mailrecords.ImportedRecord
 	LinkedMessageIDs []int64
 
@@ -425,6 +428,19 @@ func (s *Store) GetMessageContext(ctx context.Context, id int64) (*APIMessage, e
 		m.Body = m.BodyText
 	} else {
 		m.Body = m.BodyHTML
+	}
+
+	if m.MessageType == "imessage" || m.MessageType == "sms" {
+		var compressed []byte
+		var compression sql.NullString
+		err := s.db.QueryRowContext(ctx, "SELECT raw_data, compression FROM message_raw WHERE message_id = ? AND raw_format = 'imessage_json'", id).Scan(&compressed, &compression)
+		if err == nil {
+			if raw, err := decodeMessageRaw(compressed, compression); err == nil {
+				m.EditHistory, m.BodyNote = summaryinfo.Decode(raw)
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("get iMessage raw data: %w", err)
+		}
 	}
 
 	// Get attachments

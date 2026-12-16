@@ -3173,6 +3173,8 @@ components:
           type: array
         body_html:
           type: string
+        body_note:
+          type: string
         body_text:
           type: string
         calendar:
@@ -3188,6 +3190,10 @@ components:
           format: date-time
           nullable: true
           type: string
+        edit_history:
+          items:
+            $ref: "#/components/schemas/PartHistory"
+          type: array
         from:
           items:
             $ref: "#/components/schemas/CliMessageAddress"
@@ -9231,6 +9237,8 @@ components:
           type: string
         body_html:
           type: string
+        body_note:
+          type: string
         body_omitted:
           type: boolean
         body_text:
@@ -9251,6 +9259,10 @@ components:
           type: string
         deleted_at:
           type: string
+        edit_history:
+          items:
+            $ref: "#/components/schemas/PartHistory"
+          type: array
         from:
           type: string
         from_email:
@@ -11479,6 +11491,23 @@ components:
         - content_bytes
         - truncated
         - omitted_message_ids
+      type: object
+    PartHistory:
+      properties:
+        note:
+          description: Reason this part's history could not be read
+          type: string
+        part:
+          description: Zero-based Apple message part index
+          format: int64
+          type: integer
+        versions:
+          description: Recorded text in Apple event order
+          items:
+            type: string
+          type: array
+      required:
+        - part
       type: object
     PartialDate:
       additionalProperties: false
@@ -19509,7 +19538,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.109.0
+  version: 5.137.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:

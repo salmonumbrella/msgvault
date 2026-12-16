@@ -762,6 +762,7 @@ export * from "./organizationProfile";
 export * from "./organizationProfileBody";
 export * from "./organizationsResponse";
 export * from "./packetResult";
+export * from "./partHistory";
 export * from "./partialDate";
 export * from "./participantAddress";
 export * from "./participantCompletionHTTPRequest";

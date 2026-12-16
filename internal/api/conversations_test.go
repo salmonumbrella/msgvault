@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/imessageblob"
 )
 
 func seedConversation(t *testing.T, messageType string, count int) (*Server, int64, []int64) {
@@ -197,7 +198,7 @@ func TestConversationWindowCapsInlineBodiesAndServesOmittedBodiesByID(t *testing
 			ConversationID:  conversationID,
 			SourceID:        source.ID,
 			SourceMessageID: fmt.Sprintf("oversized-%d", i),
-			MessageType:     "email",
+			MessageType:     "imessage",
 			SentAt:          sql.NullTime{Time: time.Date(2026, time.January, i+1, 12, 0, 0, 0, time.UTC), Valid: true},
 			Snippet:         sql.NullString{String: fmt.Sprintf("Preview %d", i), Valid: true},
 		})
@@ -207,6 +208,11 @@ func TestConversationWindowCapsInlineBodiesAndServesOmittedBodiesByID(t *testing
 			sql.NullString{}))
 		ids = append(ids, id)
 	}
+	summary := imessageblob.RevisionBlob(t, imessageblob.OriginalParts{"0": {"lo": 0, "le": 1}},
+		imessageblob.EditHistory{"0": {{"t": imessageblob.Streamtyped("Earlier")}}})
+	raw, err := json.Marshal(map[string]any{"body_note": "Detail only", "message_summary_info": summary})
+	require.NoError(err)
+	require.NoError(st.UpsertMessageRawWithFormatContext(t.Context(), ids[2], raw, "imessage_json"))
 	srv := NewServer(&config.Config{Server: config.ServerConfig{APIPort: 8080}}, st, nil, testLogger())
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
@@ -234,6 +240,8 @@ func TestConversationWindowCapsInlineBodiesAndServesOmittedBodiesByID(t *testing
 	assert.Len(response.Messages[1].Body, bodySize)
 	assert.True(response.Messages[2].BodyOmitted)
 	assert.Empty(response.Messages[2].Body)
+	assert.Empty(response.Messages[2].BodyNote)
+	assert.Empty(response.Messages[2].EditHistory)
 	assert.Equal("Preview 2", response.Messages[2].Snippet)
 
 	// The omitted body is fully served by the single-message PK lookup.
@@ -245,6 +253,9 @@ func TestConversationWindowCapsInlineBodiesAndServesOmittedBodiesByID(t *testing
 	require.NoError(json.NewDecoder(w.Body).Decode(&detail))
 	assert.Equal(strings.Repeat("b", bodySize), detail.Body)
 	assert.False(detail.BodyOmitted)
+	assert.Equal("Detail only", detail.BodyNote)
+	require.Len(detail.EditHistory, 1)
+	assert.Equal([]string{"Earlier"}, detail.EditHistory[0].Versions)
 }
 
 func TestConversationWindowRejectsMissingOrForeignAnchor(t *testing.T) {
