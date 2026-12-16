@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-07"
+last_edited: "2026-12-16"
 title: Telegram
 description: Sync text messages from your own Telegram account.
 ---
@@ -8,7 +8,8 @@ Not in the latest release yet.
 
 Sync text messages from your own Telegram account into the archive, without
 an export and without a bridge. msgvault signs in as a separate session and
-downloads new messages when you run `sync-telegram` or on a daemon schedule.
+downloads new messages when you run `sync-telegram` or on a
+daemon schedule.
 
 Synced messages use `message_type = telegram`, the same type as
 [Telegram export imports](text-messages.md#import-telegram), under a separate
@@ -89,14 +90,25 @@ syncs like other groups. See
 # First sync: only messages after a date.
 msgvault sync-telegram --after 2026-11-01
 
-# Later syncs: only messages newer than the last stored one.
+# Later syncs fetch new messages and edits.
 msgvault sync-telegram
 ```
 
 The first sync of a chat reads its whole history, or only the messages after
 `--after`. A long history can take a long time, so start with `--after`.
-Later syncs continue from the last stored message of each chat.
+Later syncs continue from the last stored message of each chat and update
+the text of archived messages when Telegram reports an edit.
 
+- **First sync with edit support.** msgvault starts tracking edits partway
+  through the run. It cannot recover earlier edits to archived messages. If
+  setup fails, tracking starts on the next successful attempt.
+- **Unselected chats.** Private chats and basic groups share one update history.
+  The `chats` allowlist, `exclude_chats`, and Web UI settings select which chats
+  sync. Edits made while a chat is unselected are not recovered when it is
+  selected again. Channels and supergroups have separate histories. When you
+  select one again, msgvault can catch up on edits that Telegram still keeps.
+- **Missing edits.** If Telegram no longer keeps some updates, the command
+  warns you and continues syncing.
 - **Interrupted runs.** The next run continues without duplicates.
 - **`--limit N`.** The sync stops after N new messages per account.
 - **Long waits.** If Telegram asks to wait more than five minutes, the sync
@@ -134,7 +146,8 @@ other accounts still sync.
 
 ## What is archived
 
-- Text, sender, time, replies, forwards, and the edited flag.
+- The latest synced text, sender, time, replies, forwards, and the edited
+  flag.
 - Link targets next to their text, as in exports.
 - The username of each person and of public groups and channels. When a
   person changes the username, the old one stays as history. Exports do not
@@ -145,9 +158,9 @@ downloaded yet, but sync records each message's raw Telegram payload and a
 pending attachment slot for photos, documents, stickers, voice/video notes, and
 contacts so a later media sync can fetch their files by ID without re-reading
 every chat. Captions are stored as text; media messages without a caption
-appear with empty text and count toward `--limit`. Reactions, later edits, and
-deletions are not synced. Forum topics are stored as one conversation, as in
-exports. Secret chats are not available to any API client.
+appear with empty text and count toward `--limit`. Reactions and deletions
+are not synced. Forum topics are stored as one conversation, as in exports.
+Secret chats are not available to any API client.
 
 ## Telegram exports and sync
 

@@ -88,6 +88,7 @@ func TestSyncReadsNewMessagesAndMovesCursor(t *testing.T) {
 	st, sourceID := newSyncStore(t)
 	mock := tgmock.New(t)
 	expectSelfAndDialogs(mock)
+	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 	expectHistory(t, mock, 0, history(1, 2, 3))
 	expectHistory(t, mock, 103, &tg.MessagesMessages{})
 
@@ -103,6 +104,7 @@ func TestSyncReadsNewMessagesAndMovesCursor(t *testing.T) {
 
 	mock = tgmock.New(t)
 	expectSelfAndDialogs(mock)
+	mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{Date: 101})
 	expectHistory(t, mock, 103, history(104))
 	expectHistory(t, mock, 104, &tg.MessagesMessages{})
 	summary, err = Sync(t.Context(), tg.NewClient(mock), st, sourceID, SyncOptions{})
@@ -115,6 +117,7 @@ func TestSyncLimitPausesWithCursor(t *testing.T) {
 	st, sourceID := newSyncStore(t)
 	mock := tgmock.New(t)
 	expectSelfAndTwoChats(mock)
+	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 	expectHistory(t, mock, 0, history(1, 2, 3))
 
 	summary, err := Sync(t.Context(), tg.NewClient(mock), st, sourceID, SyncOptions{Limit: 2})
@@ -134,6 +137,7 @@ func TestSyncAfterSkipsOlderMessagesOfNewChats(t *testing.T) {
 	st, sourceID := newSyncStore(t)
 	mock := tgmock.New(t)
 	expectSelfAndDialogs(mock)
+	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 	mock.ExpectFunc(func(b bin.Encoder) {
 		req, ok := b.(*tg.MessagesGetHistoryRequest)
 		require.True(t, ok)
@@ -150,6 +154,7 @@ func TestSyncAfterKeepsQuietChatsFromOlderHistory(t *testing.T) {
 	st, sourceID := newSyncStore(t)
 	mock := tgmock.New(t)
 	expectSelfAndDialogs(mock)
+	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 	mock.Expect().ThenResult(&tg.MessagesMessages{})
 
 	summary, err := Sync(t.Context(), tg.NewClient(mock), st, sourceID, SyncOptions{After: syncStart.Add(time.Hour)})
@@ -158,6 +163,7 @@ func TestSyncAfterKeepsQuietChatsFromOlderHistory(t *testing.T) {
 
 	mock = tgmock.New(t)
 	expectSelfAndDialogs(mock)
+	mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{Date: 101})
 	_, err = Sync(t.Context(), tg.NewClient(mock), st, sourceID, SyncOptions{})
 	require.NoError(t, err)
 	assert.True(t, mock.AllWereMet())
@@ -167,6 +173,7 @@ func TestSyncFloodWaitPausesWithCursor(t *testing.T) {
 	st, sourceID := newSyncStore(t)
 	mock := tgmock.New(t)
 	expectSelfAndDialogs(mock)
+	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 	mock.Expect().ThenRPCErr(tgerr.New(420, "FLOOD_WAIT_600"))
 
 	summary, err := Sync(t.Context(), tg.NewClient(mock), st, sourceID, SyncOptions{})
@@ -190,6 +197,7 @@ func TestSyncContinuesAfterOneChatFails(t *testing.T) {
 			st, sourceID := newSyncStore(t)
 			mock := tgmock.New(t)
 			expectSelfAndDialogs(mock)
+			mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 			mock.Expect().ThenRPCErr(tgerr.New(400, tt.rpcErr))
 			expectHistory(t, mock, 0, &tg.MessagesMessages{})
 
@@ -244,6 +252,7 @@ func TestMessageTextAddsLinkTargets(t *testing.T) {
 type fakeHistoryServer struct {
 	messages []tg.MessageClass // descending by ID, matching Telegram's history order
 	topID    int
+	diff     func(*tg.UpdatesGetDifferenceRequest) (bin.Encoder, error)
 	onCall   func(call int, req *tg.MessagesGetHistoryRequest) error
 	calls    int
 }
@@ -252,6 +261,13 @@ func (f *fakeHistoryServer) invoker(t *testing.T) tg.Invoker {
 	t.Helper()
 	return tgmock.Invoker(func(input bin.Encoder) (bin.Encoder, error) {
 		switch req := input.(type) {
+		case *tg.UpdatesGetStateRequest:
+			return &tg.UpdatesState{Pts: 10, Qts: 2, Date: 100}, nil
+		case *tg.UpdatesGetDifferenceRequest:
+			if f.diff != nil {
+				return f.diff(req)
+			}
+			return &tg.UpdatesDifferenceEmpty{Date: req.Date}, nil
 		case *tg.UsersGetUsersRequest:
 			return &tg.UserClassVector{Elems: []tg.UserClass{&tg.User{ID: 42, Self: true, FirstName: "Me"}}}, nil
 		case *tg.MessagesGetDialogsRequest:
@@ -634,6 +650,7 @@ func TestSyncYieldKeepsCheckpointUnlessAChatFailed(t *testing.T) {
 			defer cancel(nil)
 			mock := tgmock.New(t)
 			expectSelfAndTwoChats(mock)
+			mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 			if tt.failFirst {
 				mock.Expect().ThenRPCErr(tgerr.New(400, "PEER_ID_INVALID"))
 			}
@@ -665,6 +682,7 @@ func TestSyncYieldLeavesSourceWideFinishToTheNextRun(t *testing.T) {
 	defer cancel(nil)
 	mock := tgmock.New(t)
 	expectSelfAndTwoChats(mock)
+	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 	expectHistory(t, mock, 0, history(1, 2, 3))
 	expectHistory(t, mock, 103, &tg.MessagesMessages{})
 	mock.ExpectFunc(func(bin.Encoder) { cancel(jobctx.ErrYieldedToWaiter) }).ThenErr(context.Canceled)
@@ -676,6 +694,7 @@ func TestSyncYieldLeavesSourceWideFinishToTheNextRun(t *testing.T) {
 
 	mock = tgmock.New(t)
 	expectSelfAndTwoChats(mock)
+	mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{Date: 101})
 	expectHistory(t, mock, 103, &tg.MessagesMessages{})
 	expectHistory(t, mock, 0, &tg.MessagesMessages{})
 	_, err = Sync(t.Context(), tg.NewClient(mock), st, sourceID, SyncOptions{})
@@ -719,6 +738,7 @@ func TestSyncRecordsEarlyStopsAsRunsAndKeepsCursor(t *testing.T) {
 			st, sourceID := newSyncStore(t)
 			mock := tgmock.New(t)
 			expectSelfAndDialogs(mock)
+			mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 			expectHistory(t, mock, 0, history(1, 2, 3))
 			expectHistory(t, mock, 103, &tg.MessagesMessages{})
 			_, err := Sync(t.Context(), tg.NewClient(mock), st, sourceID, SyncOptions{})

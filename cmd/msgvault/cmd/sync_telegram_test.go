@@ -57,6 +57,20 @@ func TestSyncTelegramUsesConfigForEveryAccount(t *testing.T) {
 	assert.Contains(t, err.Error(), "not registered")
 }
 
+func TestSyncTelegramReportsEditGapsOnFailure(t *testing.T) {
+	cfg, st := newAddTelegramTestConfig(t)
+	_, err := st.GetOrCreateSource(telegramsync.SourceType, "user42")
+	require.NoError(t, err)
+	syncer := func(context.Context, string, int64, *store.Store, int64, telegramsync.SyncOptions) (*telegramsync.SyncSummary, error) {
+		return &telegramsync.SyncSummary{EditGaps: []string{"private chats and groups", "channel44"}}, errors.New("history unavailable")
+	}
+	var out bytes.Buffer
+	_, err = runTelegramSync(t.Context(), st, cfg, "", time.Time{}, 0, &out, syncer)
+	require.ErrorContains(t, err, "history unavailable")
+	assert.Contains(t, out.String(), "Edits in private chats and groups may be missing: Telegram no longer keeps them.\n")
+	assert.Contains(t, out.String(), "Edits in channel44 may be missing: Telegram no longer keeps them.\n")
+}
+
 func TestSyncTelegramPauseRepeatsFlagsAndSignalsDaemonPaused(t *testing.T) {
 	tests := []struct {
 		name    string

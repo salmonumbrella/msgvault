@@ -32,10 +32,10 @@ func newSyncTelegramCmdWithDeps(syncAccount telegramAccountSyncer) *cobra.Comman
 	cmd := &cobra.Command{
 		Use:   "sync-telegram",
 		Short: "Sync text messages from Telegram accounts added with add-telegram",
-		Long: `Download new text messages from Telegram accounts added with add-telegram.
+		Long: `Download new text messages and sync edits from Telegram accounts added with add-telegram.
 
 The first sync of a chat reads its whole history, or the messages after
---after. Later syncs read only messages newer than the last stored one.
+--after. Later syncs read newer messages and apply available edits to archived messages.
 [telegram] chats, exclude_chats, and channels in config.toml select the chats;
 list-telegram-chats shows their keys.
 
@@ -118,7 +118,7 @@ func runTelegramSync(ctx context.Context, s *store.Store, cfg *config.Config, ac
 		}
 		summary, err := syncAccount(ctx, cfg.TokensDir(), userID, s, source.ID, opts)
 		_ = recordSyncAttempt(ctx, telegramsync.SourceType, source.Identifier, err)
-		if summary != nil && (err == nil || summary.Chats > 0 || summary.MessagesAdded > 0 || summary.Paused != nil || summary.LimitReached || len(summary.NoAccess) > 0) {
+		if summary != nil && (err == nil || summary.Chats > 0 || summary.MessagesAdded > 0 || summary.Paused != nil || summary.LimitReached || len(summary.NoAccess) > 0 || len(summary.EditGaps) > 0) {
 			_, _ = fmt.Fprintf(out, "%s: %d %s, %d new %s\n", textutil.SanitizeTerminal(telegramAccountLabel(source)),
 				summary.Chats, plural(int64(summary.Chats), "chat", "chats"),
 				summary.MessagesAdded, plural(summary.MessagesAdded, "message", "messages"))
@@ -133,6 +133,9 @@ func runTelegramSync(ctx context.Context, s *store.Store, cfg *config.Config, ac
 			}
 			for _, key := range summary.NoAccess {
 				_, _ = fmt.Fprintf(out, "Skipped %s: no access to the chat.\n", key)
+			}
+			for _, scope := range summary.EditGaps {
+				_, _ = fmt.Fprintf(out, "Edits in %s may be missing: Telegram no longer keeps them.\n", scope)
 			}
 		}
 		if err != nil {

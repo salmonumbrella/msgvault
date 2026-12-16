@@ -32,14 +32,17 @@ func reconnectBackoff() backoff.BackOff {
 }
 
 var syncReadOnlyMethods = map[uint32]string{
-	tg.HelpGetConfigRequestTypeID:           "help.getConfig",
-	tg.HelpGetNearestDCRequestTypeID:        "help.getNearestDc",
-	tg.AuthExportAuthorizationRequestTypeID: "auth.exportAuthorization",
-	tg.AuthImportAuthorizationRequestTypeID: "auth.importAuthorization",
-	tg.AuthLogOutRequestTypeID:              "auth.logOut",
-	tg.UsersGetUsersRequestTypeID:           "users.getUsers",
-	tg.MessagesGetDialogsRequestTypeID:      "messages.getDialogs",
-	tg.MessagesGetHistoryRequestTypeID:      "messages.getHistory",
+	tg.UpdatesGetStateRequestTypeID:             "updates.getState",
+	tg.UpdatesGetDifferenceRequestTypeID:        "updates.getDifference",
+	tg.UpdatesGetChannelDifferenceRequestTypeID: "updates.getChannelDifference",
+	tg.HelpGetConfigRequestTypeID:               "help.getConfig",
+	tg.HelpGetNearestDCRequestTypeID:            "help.getNearestDc",
+	tg.AuthExportAuthorizationRequestTypeID:     "auth.exportAuthorization",
+	tg.AuthImportAuthorizationRequestTypeID:     "auth.importAuthorization",
+	tg.AuthLogOutRequestTypeID:                  "auth.logOut",
+	tg.UsersGetUsersRequestTypeID:               "users.getUsers",
+	tg.MessagesGetDialogsRequestTypeID:          "messages.getDialogs",
+	tg.MessagesGetHistoryRequestTypeID:          "messages.getHistory",
 }
 
 var loginReadOnlyMethods = map[uint32]string{

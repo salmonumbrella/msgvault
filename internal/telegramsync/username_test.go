@@ -81,6 +81,7 @@ func TestSyncRecordsUsernamesAndRenames(t *testing.T) {
 	st, sourceID := newSyncStore(t)
 	mock := tgmock.New(t)
 	expectUsernameDialogs(mock, &tg.User{ID: 11, FirstName: "Ada", Username: "ada_old"}, "club")
+	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 	expectHistory(t, mock, 0, usernamePage(&tg.PeerUser{UserID: 11}, nil, &tg.User{ID: 11, FirstName: "Ada", Username: "ada_old"}))
 	expectHistory(t, mock, 1, &tg.MessagesMessages{})
 	expectHistory(t, mock, 0, usernamePage(&tg.PeerChannel{ChannelID: 55}, &tg.PeerUser{UserID: 12},
@@ -97,6 +98,7 @@ func TestSyncRecordsUsernamesAndRenames(t *testing.T) {
 
 	mock = tgmock.New(t)
 	expectUsernameDialogs(mock, &tg.User{ID: 11, FirstName: "Ada", Username: "ada_new"}, "")
+	mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{Date: 101})
 	_, err = Sync(t.Context(), tg.NewClient(mock), st, sourceID, SyncOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ada_new"}, currentUsernames(t, st, "user11"))
@@ -117,12 +119,14 @@ func TestSyncRecordsUsernamesAndRenames(t *testing.T) {
 
 	mock = tgmock.New(t)
 	expectUsernameDialogs(mock, &tg.User{ID: 11, FirstName: "Ada", Min: true}, "")
+	mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{Date: 101})
 	_, err = Sync(t.Context(), tg.NewClient(mock), st, sourceID, SyncOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ada_new"}, currentUsernames(t, st, "user11"))
 
 	mock = tgmock.New(t)
 	expectUsernameDialogs(mock, &tg.User{ID: 11, FirstName: "Ada"}, "")
+	mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{Date: 101})
 	_, err = Sync(t.Context(), tg.NewClient(mock), st, sourceID, SyncOptions{})
 	require.NoError(t, err)
 	assert.Empty(t, currentUsernames(t, st, "user11"))
@@ -133,6 +137,7 @@ func TestSyncKeepsPageUsernamesWhenFloodWaitStopsTheRun(t *testing.T) {
 	st, sourceID := newSyncStore(t)
 	mock := tgmock.New(t)
 	expectUsernameDialogs(mock, &tg.User{ID: 11, FirstName: "Ada"}, "")
+	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 	expectHistory(t, mock, 0, usernamePage(&tg.PeerUser{UserID: 11}, &tg.PeerUser{UserID: 12},
 		&tg.User{ID: 12, FirstName: "Bob", Username: "bob"}))
 	mock.Expect().ThenRPCErr(tgerr.New(420, "FLOOD_WAIT_600"))
