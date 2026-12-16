@@ -110,7 +110,7 @@ func TestImportApplePreservesWAL(t *testing.T) {
 	createAppleLIDFixture(t, dir)
 	writeAppleWAL(t, path, `UPDATE ZWAMESSAGE SET ZTEXT = 'saved edit' WHERE Z_PK = 1`)
 	writeAppleWAL(t, filepath.Join(dir, "LID.sqlite"), `
-		UPDATE ZWAZACCOUNT SET ZPHONENUMBER = '15555550104' WHERE ZIDENTIFIER = '888888888888888@lid'
+		UPDATE ZWAZACCOUNT SET ZPHONENUMBER = '15555550104' WHERE ZIDENTIFIER = '999999999999999@lid'
 	`)
 
 	// Copy without shared memory or a live writer so the importer is the
@@ -134,7 +134,7 @@ func TestImportApplePreservesWAL(t *testing.T) {
 	_, err := NewImporter(st, nil).Import(t.Context(), filepath.Join(backup, "ChatStorage.sqlite"), appleTestOptions())
 	require.NoError(t, err)
 	assert.Equal(t, "saved edit", appleBodyText(t, st, "direct-in"))
-	assert.True(t, appleSearchNamesSender(t, st, "group-in", "group prototype text", "+15555550104"))
+	assert.True(t, appleSearchNamesSender(t, st, "lid-in", "lid prototype text", "+15555550104"))
 	for file, before := range files {
 		after, err := os.ReadFile(file)
 		if assert.NoError(t, err) {
