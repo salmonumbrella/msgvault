@@ -204,6 +204,15 @@ func TestRescanCappedHistoryRepairsOnlyInWindow(t *testing.T) {
 			assert.Equal(t, 1, reactions)
 			assertSlackDeleted(t, imp, "C01:"+ts(1), false)
 			assertSlackDeleted(t, imp, "C01:"+ts(2), false)
+
+			// The same out-of-window parent now carries explicit deletion
+			// evidence, even though capped history can't prove absence.
+			c.tombstone(root)
+			_, err = imp.Import(t.Context(), opts)
+			require.NoError(t, err)
+			assertSlackDeleted(t, imp, "C01:"+root, true)
+			assert.Equal(t, "old parent", rescanBody(t, imp, sum.SourceID, "C01:"+root))
+			assertSlackDeleted(t, imp, "C01:"+ts(1), false)
 		})
 	}
 }
@@ -520,8 +529,8 @@ func TestRescanSelectionAndRetry(t *testing.T) {
 	assertSlackDeleted(t, imp, "C02:"+ts(30), true)
 }
 
-func TestRescanResumesInterruptedPublicPass(t *testing.T) {
-	t.Parallel()
+func publicRescanFixture(t *testing.T) (*fakeSlack, *Importer, ImportOptions) {
+	t.Helper()
 	f, imp, opts := rescanFixture(t, fakeMsg{TS: ts(0), User: "UME", Text: "first"})
 	f.scopes = "channels:read,channels:history,users:read"
 	f.convs = append(f.convs, &fakeConv{ID: "C02", Name: "second", Kind: "public", Members: []string{"UME"},
@@ -529,6 +538,79 @@ func TestRescanResumesInterruptedPublicPass(t *testing.T) {
 	_, err := imp.Import(t.Context(), opts)
 	require.NoError(t, err)
 	f.convs[0].Msgs, f.convs[1].Msgs = nil, nil
+	return f, imp, opts
+}
+
+func TestRescanRetriesRefusalAfterYield(t *testing.T) {
+	t.Parallel()
+	f, imp, opts := publicRescanFixture(t)
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	f.onHistoryReq = func(channel, cursor, oldest string) {
+		if oldest != tsFormat(imp.now().Add(-config.DefaultSlackEditRescanWindow)) {
+			return
+		}
+		if channel == "C01" {
+			f.notInChannel[channel] = true
+		} else {
+			cancel(jobctx.ErrYieldedToWaiter)
+		}
+	}
+	sum, err := imp.Import(ctx, opts)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Len(t, sum.RefusedChannels, 1)
+	f.mu.Lock()
+	f.onHistoryReq = nil
+	f.mu.Unlock()
+
+	sum, err = imp.Import(t.Context(), opts)
+	require.ErrorContains(t, err, "partial Slack sync")
+	assert.Len(t, sum.RefusedChannels, 1)
+	assertSlackDeleted(t, imp, "C01:"+ts(0), false)
+	assertSlackDeleted(t, imp, "C02:"+ts(1), true)
+
+	delete(f.notInChannel, "C01")
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	assertSlackDeleted(t, imp, "C01:"+ts(0), true)
+}
+
+func TestRescanRepeatedYieldReleasesCompletedRooms(t *testing.T) {
+	t.Parallel()
+	f, imp, opts := publicRescanFixture(t)
+	for attempt := range 2 {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		f.mu.Lock()
+		f.onHistoryReq = func(channel, cursor, oldest string) {
+			if channel == "C02" && oldest == tsFormat(imp.now().Add(-config.DefaultSlackEditRescanWindow)) {
+				cancel(jobctx.ErrYieldedToWaiter)
+			}
+		}
+		f.mu.Unlock()
+		sum, err := imp.Import(ctx, opts)
+		cancel(nil)
+		require.ErrorIs(t, err, context.Canceled)
+		if attempt == 1 {
+			assert.Zero(t, sum.ConversationsProcessed, "retry pending repair before repeating ordinary visits")
+		}
+	}
+	assertSlackDeleted(t, imp, "C01:"+ts(0), true)
+	assertSlackDeleted(t, imp, "C02:"+ts(1), false)
+	f.mu.Lock()
+	f.onHistoryReq = nil
+	f.convs[0].Msgs = []fakeMsg{{TS: ts(1510), User: "UME", Text: "new arrival"}}
+	f.mu.Unlock()
+	imp.now = func() time.Time { return tsBase.Add(26 * time.Hour) }
+	sum, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	assert.Equal(t, 1, sum.ConversationsProcessed, "only the completed room needs a fresh ordinary visit")
+	assert.Equal(t, "new arrival", rescanBody(t, imp, sum.SourceID, "C01:"+ts(1510)))
+	assertSlackDeleted(t, imp, "C02:"+ts(1), true)
+}
+
+func TestRescanResumesInterruptedPublicPass(t *testing.T) {
+	t.Parallel()
+	f, imp, opts := publicRescanFixture(t)
 	// Each attempt has time for one ordinary visit, even at a fixed clock.
 	for range 2 {
 		ctx, cancel := context.WithCancelCause(t.Context())
@@ -537,7 +619,7 @@ func TestRescanResumesInterruptedPublicPass(t *testing.T) {
 				cancel(jobctx.ErrYieldedToWaiter)
 			}
 		}
-		_, err = imp.Import(ctx, opts)
+		_, err := imp.Import(ctx, opts)
 		cancel(nil)
 		require.ErrorIs(t, err, context.Canceled)
 	}
@@ -555,7 +637,7 @@ func TestRescanResumesInterruptedPublicPass(t *testing.T) {
 		}
 	}
 	opts.Progress = func(string) { assert.Fail(t, "ordinary visit repeated") }
-	_, err = imp.Import(ctx, opts)
+	_, err := imp.Import(ctx, opts)
 	require.ErrorIs(t, err, context.Canceled)
 	_, err = imp.Import(t.Context(), opts)
 	require.NoError(t, err)

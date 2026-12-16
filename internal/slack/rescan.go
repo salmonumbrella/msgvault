@@ -1,7 +1,6 @@
 package slack
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -123,9 +122,9 @@ func (imp *Importer) rescanListing(ctx context.Context, cc *convScope, p History
 			}
 			return listing, nil
 		}
-		// Slack includes the parent even below oldest. Validate it above,
-		// but leave its archived snapshot outside the repair window alone.
-		if root != "" && p.Cursor == "" && !p.contains(root) {
+		// Slack includes the parent even below oldest. Keep explicit
+		// tombstones, but don't refresh a live parent outside the window.
+		if root != "" && p.Cursor == "" && !p.contains(root) && page.Messages[0].Subtype != "tombstone" {
 			page.Messages = page.Messages[1:]
 		}
 		if err := imp.processPage(ctx, cc, page.Messages, sum); err != nil {
@@ -174,7 +173,7 @@ func (imp *Importer) rescanHead(ctx context.Context, cc *convScope, oldest strin
 	// Even capped history can lead to positive reply repairs. Neither it
 	// nor an incomplete thread can establish that a reply disappeared.
 	canMark := history.complete && imp.ownerID == cc.opts.UserID
-	var staged bytes.Buffer
+	var staged []string
 
 	// sent_at only narrows the indexed scan. Allow for lost subsecond
 	// precision at either edge, then compare channel-qualified IDs exactly.
@@ -244,15 +243,16 @@ func (imp *Importer) rescanHead(ctx context.Context, cc *convScope, oldest strin
 			}
 		}
 	}
-	if staged.Len() == 0 {
-		return nil
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return imp.store.MarkMessagesDeletedFromReaderContext(ctx, cc.sourceID, &staged, historyPageLimit)
+	// The sync-scoped store fences and commits all chunks in one transaction.
+	return imp.store.MarkMessagesDeletedBatch(ctx, cc.sourceID, staged)
 }
 
 // The link alone is insufficient: an orphan reply can have a NULL parent,
 // and an interrupted write can leave a placeholder without a raw snapshot.
-func (imp *Importer) stageMissing(ctx context.Context, cc *convScope, rows []store.SlackRescanMessage, staged *bytes.Buffer) error {
+func (imp *Importer) stageMissing(ctx context.Context, cc *convScope, rows []store.SlackRescanMessage, staged *[]string) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -267,16 +267,14 @@ func (imp *Importer) stageMissing(ctx context.Context, cc *convScope, rows []sto
 	for _, row := range rows {
 		var m Message
 		if json.Unmarshal(raw[row.ID], &m) != nil || !m.validIdentity(cc.channelID) ||
-			sourceMessageID(cc.channelID, m.TS) != row.SourceMessageID ||
-			strings.ContainsAny(row.SourceMessageID, "\r\n") {
+			sourceMessageID(cc.channelID, m.TS) != row.SourceMessageID {
 			continue
 		}
 		if m.IsThreadReply() != (row.RootID != 0) ||
 			(m.IsThreadReply() && sourceMessageID(cc.channelID, m.ThreadTS) != row.RootSourceMessageID) {
 			continue
 		}
-		staged.WriteString(row.SourceMessageID)
-		staged.WriteByte('\n')
+		*staged = append(*staged, row.SourceMessageID)
 	}
 	return nil
 }

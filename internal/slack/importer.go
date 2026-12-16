@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -464,7 +465,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 		cs := state.EnsureConv(id)
 		if sum.refusedRecorded[id] || (!opts.NoThreads && len(cs.PendingThreads) > 0) {
 			if state.HistoryPass != nil {
-				state.HistoryPass.Visited[id] = true
+				state.HistoryPass.Visited[id] = !sum.refusedRecorded[id]
 			}
 			continue
 		}
@@ -489,9 +490,15 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportS
 			cs.LastRescanAttempt = tsFormat(imp.now())
 		}
 		attempted = true
-		if state.HistoryPass != nil {
-			state.HistoryPass.FetchErrors += sum.FetchErrors - sum.refusedFetches - before
-			state.HistoryPass.Visited[id] = err == nil
+		if pass := state.HistoryPass; pass != nil {
+			pass.FetchErrors += sum.FetchErrors - sum.refusedFetches - before
+			pass.Visited[id] = err == nil && !cc.refusedRecorded
+			if err != nil && job.scope == nil {
+				// A resumed repair may never fit in one scheduler turn.
+				// Let finished rooms fetch new messages while keeping
+				// outstanding repairs queued in their rotation order.
+				maps.DeleteFunc(pass.Visited, func(_ string, done bool) bool { return done })
+			}
 		}
 		if err != nil {
 			return sum, err
