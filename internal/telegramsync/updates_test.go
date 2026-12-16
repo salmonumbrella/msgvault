@@ -13,9 +13,9 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 )
 
-func userEdit(user int64, id, date int, text string) *tg.UpdateEditMessage {
+func userEdit(id, date int, text string) *tg.UpdateEditMessage {
 	return &tg.UpdateEditMessage{Message: &tg.Message{
-		PeerID: &tg.PeerUser{UserID: user}, ID: id, Date: 123, Out: false, EditDate: date, Message: text,
+		PeerID: &tg.PeerUser{UserID: 11}, ID: id, Date: 123, Out: false, EditDate: date, Message: text,
 	}}
 }
 
@@ -53,9 +53,9 @@ func TestSyncAppliesEditToArchivedMessage(t *testing.T) {
 			assert.Equal(t, 100, req.Date)
 			return &tg.UpdatesDifferenceSlice{
 				OtherUpdates: []tg.UpdateClass{
-					userEdit(11, 2, 101, "first"),
-					userEdit(11, 2, 102, "revised"),
-					userEdit(11, 999, 103, "absent"),
+					userEdit(2, 101, "first"),
+					userEdit(2, 102, "revised"),
+					userEdit(999, 103, "absent"),
 				},
 				IntermediateState: tg.UpdatesState{Pts: 14, Qts: 3, Date: 104},
 			}, nil
@@ -102,7 +102,7 @@ func TestSyncAppliesEditToArchivedMessage(t *testing.T) {
 	// Excluding an already archived peer must also exclude its edits.
 	srv.diff = func(*tg.UpdatesGetDifferenceRequest) (bin.Encoder, error) {
 		return &tg.UpdatesDifference{
-			OtherUpdates: []tg.UpdateClass{userEdit(11, 2, 106, "excluded")},
+			OtherUpdates: []tg.UpdateClass{userEdit(2, 106, "excluded")},
 			State:        tg.UpdatesState{Pts: 16, Qts: 4, Date: 106},
 		}, nil
 	}
@@ -146,7 +146,7 @@ func TestSyncRetriesFailedEditsAfterHistoryAdvances(t *testing.T) {
 		require.Equal(t, 10, req.Pts)
 		return &tg.UpdatesDifferenceSlice{
 			OtherUpdates: []tg.UpdateClass{
-				userEdit(11, 1, 101, "first"), userEdit(11, 2, 102, "second"), userEdit(11, 3, 103, "older edit"),
+				userEdit(1, 101, "first"), userEdit(2, 102, "second"), userEdit(3, 103, "older edit"),
 			},
 			IntermediateState: tg.UpdatesState{Pts: 13, Date: 103},
 		}, nil
@@ -318,7 +318,7 @@ func TestSyncEditFlagMatchesHistory(t *testing.T) {
 			ids, err := st.MessageExistsBatchContext(ctx, sourceID, []string{"user11:1"})
 			require.NoError(t, err)
 			id := ids["user11:1"]
-			edit := userEdit(11, 1, tc.date, "updated")
+			edit := userEdit(1, tc.date, "updated")
 			msg, ok := edit.Message.(*tg.Message)
 			require.True(t, ok)
 			msg.EditHide = tc.hide
@@ -363,7 +363,9 @@ func TestSyncChannelEditErrors(t *testing.T) {
 				}
 				page := usernamePage(&tg.PeerChannel{ChannelID: id}, nil)
 				if offset == 1 {
-					page.Messages[0].(*tg.Message).ID = 2
+					message, ok := page.Messages[0].(*tg.Message)
+					require.True(t, ok)
+					message.ID = 2
 				}
 				expectHistory(t, mock, offset, page)
 			}
