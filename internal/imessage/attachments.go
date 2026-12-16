@@ -35,8 +35,8 @@ func WithAttachments(directory, root string, policy attachmentpolicy.Policy) Cli
 }
 
 // Columns are fixed identifiers, never names supplied by chat.db.
-func (c *Client) sourceColumns(ctx context.Context, table string) (map[string]bool, error) {
-	rows, err := c.db.QueryContext(ctx, "SELECT name FROM pragma_table_info(?)", table)
+func (c *importRun) sourceColumns(ctx context.Context, table string) (map[string]bool, error) {
+	rows, err := c.tx.QueryContext(ctx, "SELECT name FROM pragma_table_info(?)", table)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +52,7 @@ func (c *Client) sourceColumns(ctx context.Context, table string) (map[string]bo
 	return columns, rows.Err()
 }
 
-func (c *Client) prepareAttachments(ctx context.Context) error {
+func (c *importRun) prepareAttachments(ctx context.Context) error {
 	a, err := c.sourceColumns(ctx, "attachment")
 	if err != nil {
 		return err
@@ -61,7 +61,7 @@ func (c *Client) prepareAttachments(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	c.attachmentQuery, c.participantCounts = "", map[int64]int{}
+	c.participantCounts = map[int64]int{}
 	if len(a) == 0 && len(j) == 0 {
 		return c.schemaMismatch()
 	}
@@ -128,8 +128,8 @@ var audioUTIMIMETypes = map[string]string{
 	"com.microsoft.waveform-audio": "audio/x-wav",
 }
 
-func (c *Client) readAttachments(ctx context.Context, rowID int64) ([]sourceAttachment, error) {
-	rows, err := c.db.QueryContext(ctx, c.attachmentQuery, rowID)
+func (c *importRun) readAttachments(ctx context.Context, rowID int64) ([]sourceAttachment, error) {
+	rows, err := c.tx.QueryContext(ctx, c.attachmentQuery, rowID)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +181,7 @@ func (c *Client) readAttachments(ctx context.Context, rowID int64) ([]sourceAtta
 
 // importAttachments writes only the occurrences that changed, as gvoice does. Archived rows stay
 // when chat.db drops their join row, and an archived capture survives an unreadable source.
-func (c *Client) importAttachments(ctx context.Context, s *store.Store, messageID int64, msg *messageRow, summary *ImportSummary, existingMessage bool) (bool, error) {
+func (c *importRun) importAttachments(ctx context.Context, s *store.Store, messageID int64, msg *messageRow, summary *ImportSummary, existingMessage bool) (bool, error) {
 	previous, err := s.MessageIMessageAttachmentsContext(ctx, messageID)
 	if err != nil {
 		return false, err
@@ -268,13 +268,13 @@ func (c *Client) importAttachments(ctx context.Context, s *store.Store, messageI
 // chatParticipantCount returns the chat's roster size including the owner, read once per run.
 // The first read also records it on the conversation, which media purge needs to apply the
 // participant limit, so every chat in the run must reach it whether or not it has attachments.
-func (c *Client) chatParticipantCount(ctx context.Context, s *store.Store, convID, chatROWID int64) (int, error) {
+func (c *importRun) chatParticipantCount(ctx context.Context, s *store.Store, convID, chatROWID int64) (int, error) {
 	if count, ok := c.participantCounts[chatROWID]; ok {
 		return count, nil
 	}
 	var count int
 	var ownerPresent bool
-	err := c.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT j.handle_id),
+	err := c.tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT j.handle_id),
 		EXISTS (SELECT 1 FROM chat_handle_join cj JOIN handle h ON h.ROWID = cj.handle_id WHERE cj.chat_id = ? AND h.id = ?)
 		FROM chat_handle_join j WHERE j.chat_id = ?`, chatROWID, c.ownerHandle, chatROWID).Scan(&count, &ownerPresent)
 	if err != nil {

@@ -42,8 +42,9 @@ func TestNewClientResolvesSymlinkBeforeParentDirectory(t *testing.T) {
 	client, err := NewClient(t.Context(), link+"/../chat.db")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })
-	client.ResumeAfter(t.Context(), 1, "target")
-	assert.Equal(t, "target", client.afterGUID)
+	var guid string
+	require.NoError(t, client.db.QueryRowContext(t.Context(), "SELECT guid FROM message WHERE ROWID = 1").Scan(&guid))
+	assert.Equal(t, "target", guid)
 }
 
 func TestNewClientUnreadableChatDBHintsFullDiskAccess(t *testing.T) {
@@ -133,6 +134,46 @@ func TestResumeAfterChecksMessageIdentity(t *testing.T) {
 	}
 }
 
+func TestResumeAfterRechecksIdentityAtImportStart(t *testing.T) {
+	f := newImportFixture(t, attachmentpolicy.Policy{})
+	f.c.ResumeAfter(t.Context(), 1, "synthetic-message")
+	_, err := f.db.ExecContext(t.Context(), `UPDATE message SET guid = 'replacement' WHERE ROWID = 1`)
+	require.NoError(t, err)
+
+	summary, err := f.c.Import(t.Context(), f.st, f.source)
+	require.NoError(t, err)
+	assert.Equal(t, 2, summary.MessagesAdded, "a reused row cannot be skipped")
+}
+
+func TestImportUsesOneWALSnapshotAcrossPages(t *testing.T) {
+	f := newImportFixture(t, attachmentpolicy.Policy{})
+	f.c.pageSize = 1
+	first, err := f.c.ImportWithProgress(t.Context(), f.st, f.source, func(page ImportSummary) {
+		if page.LastROWID != 1 {
+			return
+		}
+		// Commit on the fixture's writer before the importer reads page two.
+		_, err := f.db.ExecContext(t.Context(), `
+			BEGIN;
+			UPDATE attachment SET transfer_name = 'renamed.caf';
+			INSERT INTO message (guid, date, text) VALUES ('third', 700000002, 'third');
+			COMMIT;`)
+		require.NoError(t, err)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, first.MessagesAdded)
+	assert.Equal(t, int64(2), first.LastROWID)
+	_, before := importedAttachment(t, f.st, f.source, "2")
+	assert.Equal(t, "voice.caf", before.Filename)
+
+	next, err := f.c.Import(t.Context(), f.st, f.source)
+	require.NoError(t, err)
+	assert.Equal(t, 1, next.MessagesAdded)
+	assert.Equal(t, "third", next.LastGUID)
+	_, after := importedAttachment(t, f.st, f.source, "2")
+	assert.Equal(t, "renamed.caf", after.Filename)
+}
+
 func TestResumeAfterAdvancesCursorAcrossPages(t *testing.T) {
 	path, db := testutil.NewIMessageChatDB(t)
 	_, err := db.ExecContext(t.Context(), `INSERT INTO message (guid, date, text) VALUES
@@ -198,6 +239,11 @@ INSERT INTO chat_message_join VALUES (1,1), (1,2)`)
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT message_count FROM conversations LIMIT 1`).Scan(&count))
 	assert.Equal(t, 1, messages)
 	assert.Equal(t, messages, count)
+
+	retry, err := client.Import(t.Context(), st, src.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, retry.MessagesAdded)
+	assert.Equal(t, int64(2), retry.LastROWID)
 }
 
 func TestImportAdvancesPastAFullPageOfFailures(t *testing.T) {

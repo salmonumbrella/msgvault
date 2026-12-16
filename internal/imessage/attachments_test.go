@@ -541,22 +541,30 @@ func TestChatParticipantCountIsReadOncePerRun(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	f := newImportFixture(t, attachmentpolicy.Policy{})
-	c, db := f.c, f.db
-	require.NoError(c.prepareAttachments(t.Context()))
+	startRun := func() *importRun {
+		tx, err := f.c.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+		require.NoError(err)
+		t.Cleanup(func() { _ = tx.Rollback() })
+		run := &importRun{Client: f.c, tx: tx}
+		require.NoError(run.prepareAttachments(t.Context()))
+		return run
+	}
+	c := startRun()
 	convID, err := f.st.EnsureConversationWithType(f.source, "synthetic", "group_chat", "Synthetic")
 	require.NoError(err)
 	first, err := c.chatParticipantCount(t.Context(), f.st, convID, 1)
 	require.NoError(err)
 
-	_, err = db.ExecContext(t.Context(), `INSERT INTO handle (id) VALUES ('h2'),('h3'),('h4');
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO handle (id) VALUES ('h2'),('h3'),('h4');
 		INSERT INTO chat_handle_join VALUES (1,2),(1,3),(1,4)`)
 	require.NoError(err)
+	// A second SQL read would see the same snapshot. Close it to prove a cache hit.
+	require.NoError(c.tx.Rollback())
 	cached, err := c.chatParticipantCount(t.Context(), f.st, convID, 1)
 	require.NoError(err)
 	assert.Equal(first, cached, "the chat's size is read once for the run")
 
-	require.NoError(c.prepareAttachments(t.Context()))
-	fresh, err := c.chatParticipantCount(t.Context(), f.st, convID, 1)
+	fresh, err := startRun().chatParticipantCount(t.Context(), f.st, convID, 1)
 	require.NoError(err)
 	assert.Equal(first+3, fresh, "a new run reads the roster again")
 }

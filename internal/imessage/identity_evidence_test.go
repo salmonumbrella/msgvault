@@ -185,8 +185,8 @@ func TestIdleImportLeavesConversationStats(t *testing.T) {
 	assert.Zero(t, changed, "an idle run leaves the stored counts")
 }
 
-// An interior GUID that changes after the fingerprint but before the full check,
-// then changes back, must not leave evidence that accepts a conflicting archive.
+// A concurrent change cannot hide a mismatch in the fingerprint's snapshot.
+// Evidence saved on a later matching run must still reject the original conflict.
 func TestIdentityEvidenceSurvivesChatDBChangingMidCheck(t *testing.T) {
 	testutil.SkipIfPostgres(t, "identity evidence needs the SQLite raw-revision triggers; PostgreSQL reports no revision")
 	f := newEvidenceFixture(t)
@@ -203,6 +203,14 @@ func TestIdentityEvidenceSurvivesChatDBChangingMidCheck(t *testing.T) {
 	c := f.client(t)
 	c.afterFingerprint = func() { setGUID("b-2") }
 	c.ResumeAfter(t.Context(), 3, "g-3")
+	_, err := f.run(t, c)
+	var mismatch *MessageIdentityMismatchError
+	require.ErrorAs(t, err, &mismatch)
+	assert.Equal(t, int64(2), mismatch.ROWID)
+	assert.Equal(t, "a-2", mismatch.IncomingGUID)
+	assert.Equal(t, "b-2", mismatch.ArchivedGUID)
+
+	c.afterFingerprint = nil
 	summary, err := f.run(t, c)
 	require.NoError(t, err)
 	f.saveCursor(t, summary, true)
@@ -211,7 +219,8 @@ func TestIdentityEvidenceSurvivesChatDBChangingMidCheck(t *testing.T) {
 	next := f.client(t)
 	next.ResumeAfter(t.Context(), 3, "g-3")
 	_, err = f.run(t, next)
-	var mismatch *MessageIdentityMismatchError
 	require.ErrorAs(t, err, &mismatch)
 	assert.Equal(t, int64(2), mismatch.ROWID)
+	assert.Equal(t, "a-2", mismatch.IncomingGUID)
+	assert.Equal(t, "b-2", mismatch.ArchivedGUID)
 }
