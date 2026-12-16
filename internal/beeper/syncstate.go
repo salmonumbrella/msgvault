@@ -46,8 +46,8 @@ type ChatState struct {
 	// reconcile pass rewrites them instead of skipping them as unchanged, and
 	// drops entries once they fall outside its window.
 	Unfinished map[string]time.Time `json:"unfinished,omitempty"`
-	// ReconcileAfter prevents reconcileChat from walking behind a re-anchor
-	// boundary before the 24-hour reconcile window naturally passes it.
+	// ReconcileAfter prevents inserting unknown messages from before a
+	// re-anchor boundary, even during the wider daily reconciliation.
 	ReconcileAfter string `json:"reconcile_after,omitempty"`
 	// ReanchorBackfill records that the operator explicitly chose --anchor
 	// <chatID>=backfill during re-anchor recovery so uncertain retired matches

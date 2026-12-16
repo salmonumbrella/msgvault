@@ -2031,7 +2031,191 @@ func TestImportTailScanIgnoresUnarchivedNonContentEvents(t *testing.T) {
 }
 
 // serial: changes tailScanInterval.
-func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
+func TestImportDailyReconcileRetainsFailedWriteAcrossHourlyRun(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	f := newFakeBeeper(t)
+	ch := budgetTestChat("!retry:beeper.local", 2, now.Add(-48*time.Hour))
+	ch.Msgs[1].Timestamp = now.Add(-time.Hour)
+	ch.LastActivity = ch.Msgs[1].Timestamp
+	f.addChat(ch)
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal"}
+	_, err := imp.Import(t.Context(), opts)
+	require.NoError(err)
+
+	ch.Msgs[0].Reactions = []map[string]any{
+		{"id": "@me:beeper.local", "reactionKey": "👍", "participantID": "@me:beeper.local", "emoji": true},
+	}
+	oldInterval := tailScanInterval
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	tailScanInterval = 0
+	release := failWrites(t, st, "reactions", "INSERT")
+	failed, err := imp.Import(t.Context(), opts)
+	require.NoError(err)
+	require.Positive(failed.Errors)
+	release()
+
+	// An ordinary reconciliation must retain the marker for the next daily pass.
+	tailScanInterval = oldInterval
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(err)
+	tailScanInterval = 0
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(err)
+	var reactions int
+	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`
+		SELECT COUNT(*) FROM reactions r JOIN messages m ON m.id = r.message_id
+		WHERE m.source_message_id = ?`), ch.Msgs[0].ID).Scan(&reactions))
+	assert.Equal(1, reactions)
+}
+
+// serial: changes tailScanInterval.
+func TestImportDailyReconcileQuietChat(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	f := newFakeBeeper(t)
+	quiet := budgetTestChat("!quiet:beeper.local", 3, now.Add(-29*24*time.Hour))
+	quiet.Msgs[0].Timestamp = now.Add(-31 * 24 * time.Hour)
+	f.addChat(quiet)
+	f.addChat(recentChat()) // Advance the listing watermark past the quiet chat.
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal"}
+	_, err := imp.Import(t.Context(), opts)
+	require.NoError(err)
+
+	// In-place changes leave LastActivity and both pagination cursors alone.
+	msgs := quiet.Msgs
+	msgs[0].Text = "outside the window"
+	msgs[1].Text = "edited"
+	msgs[2].IsDeleted = true
+	checkArchive := func(wantText string, wantDeleted bool) {
+		t.Helper()
+		for i, want := range []string{"msg 0", wantText} {
+			var body string
+			require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`
+				SELECT body_text FROM message_bodies
+				WHERE message_id = (SELECT id FROM messages WHERE source_message_id = ?)`),
+				msgs[i].ID).Scan(&body))
+			assert.Equal(want, body)
+		}
+		var deletedAt sql.NullTime
+		require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(
+			`SELECT deleted_from_source_at FROM messages WHERE source_message_id = ?`),
+			msgs[2].ID).Scan(&deletedAt))
+		assert.Equal(wantDeleted, deletedAt.Valid)
+	}
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(err)
+	checkArchive("msg 1", false)
+
+	oldInterval := tailScanInterval
+	tailScanInterval = 0
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(err)
+	checkArchive("edited", true)
+
+	// Discovering older history must not hide a simultaneous edit.
+	msgs[1].Text = "edited again"
+	older := msgs[0]
+	older.ID, older.SortKey, older.Timestamp = "older", -1, now.Add(-40*24*time.Hour)
+	f.prependMsgs(quiet.ID, older)
+	sum, err := imp.Import(t.Context(), opts)
+	require.NoError(err)
+	require.EqualValues(1, sum.ChatsReopened)
+	checkArchive("edited again", true)
+}
+
+// serial: changes tailScanInterval.
+func TestImportDailyReconcileResumedBackfill(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	f := newFakeBeeper(t)
+	f.pageSize = 1
+	chat := budgetTestChat("!resume:beeper.local", 2, now.Add(-2*24*time.Hour))
+	f.addChat(chat)
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal"}
+	_, err := imp.Import(t.Context(), opts)
+	require.NoError(err)
+	chat.Msgs[0].Text = "edited"
+	chat.Msgs[1].IsDeleted = true
+	f.prependMsgs(chat.ID,
+		fakeMsg{ID: "older-1", SortKey: -2, Timestamp: now.Add(-40 * 24 * time.Hour), Text: "older", SenderID: "@signal_ann:beeper.local"},
+		fakeMsg{ID: "older-2", SortKey: -1, Timestamp: now.Add(-39 * 24 * time.Hour), Text: "older", SenderID: "@signal_ann:beeper.local"},
+	)
+	oldInterval := tailScanInterval
+	tailScanInterval = 0
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	f.mu.Lock()
+	f.pagesServed = 0
+	f.mu.Unlock()
+	opts.ShouldStop = stopAfterMessagePages(f, 2)
+	sum, err := imp.Import(t.Context(), opts)
+	require.NoError(err)
+	require.True(sum.Stopped)
+	require.EqualValues(1, sum.ChatsReopened)
+	opts.ShouldStop = nil
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(err)
+	var body string
+	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT body_text FROM message_bodies WHERE message_id = (SELECT id FROM messages WHERE source_message_id = ?)`), chat.Msgs[2].ID).Scan(&body))
+	assert.Equal("edited", body)
+	var deletedAt sql.NullTime
+	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT deleted_from_source_at FROM messages WHERE source_message_id = ?`), chat.Msgs[3].ID).Scan(&deletedAt))
+	assert.True(deletedAt.Valid)
+}
+
+// serial: changes tailScanInterval.
+func TestImportDailyReconcileRetrySkipsCompletedChat(t *testing.T) {
+	require := require.New(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	f := newFakeBeeper(t)
+	healthy := budgetTestChat("!healthy:beeper.local", 1, now.Add(-2*24*time.Hour))
+	healthy.LastActivity = now
+	failing := budgetTestChat("!failing:beeper.local", 1, now.Add(-2*24*time.Hour))
+	failing.LastActivity = now
+	f.addChat(healthy)
+	f.addChat(failing)
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal"}
+	_, err := imp.Import(t.Context(), opts)
+	require.NoError(err)
+	healthy.Msgs[0].Text = "first edit"
+	failing.Msgs[0].Text = "recovered edit"
+	oldInterval := tailScanInterval
+	tailScanInterval = 0
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	f.setMessageListFailure(failing.ID, true)
+	_, err = imp.Import(t.Context(), opts)
+	require.ErrorContains(err, "partial Beeper sync")
+	readBody := func(id string) string {
+		t.Helper()
+		var body string
+		require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT body_text FROM message_bodies WHERE message_id = (SELECT id FROM messages WHERE source_message_id = ?)`), id).Scan(&body))
+		return body
+	}
+	require.Equal("first edit", readBody(healthy.Msgs[0].ID))
+	healthy.Msgs[0].Text = "second edit"
+	_, err = imp.Import(t.Context(), opts)
+	require.ErrorContains(err, "partial Beeper sync")
+	require.Equal("first edit", readBody(healthy.Msgs[0].ID))
+	f.setMessageListFailure(failing.ID, false)
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(err)
+	require.Equal("recovered edit", readBody(failing.Msgs[0].ID))
+}
+
+// serial: changes tailScanInterval.
+func TestImportTailOnlyUnchangedChatSkipsIncremental(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -2076,8 +2260,10 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 			quietRequests = append(quietRequests, req)
 		}
 	}
-	require.Len(quietRequests, 1, "an unchanged tail-only chat needs only its tail probe")
+	require.Len(quietRequests, 2, "quiet chats need a tail probe and a reconciliation page")
 	assert.Contains(quietRequests[0], "direction=before")
+	assert.NotContains(quietRequests[1], "cursor=")
+	assert.NotContains(quietRequests[1], "direction=")
 }
 
 func TestImportTailProbeCancellationLeavesScanDue(t *testing.T) {
