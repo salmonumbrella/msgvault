@@ -4520,6 +4520,26 @@ func (s *Store) ClearMessageRepliesContext(ctx context.Context, sourceID int64, 
 	})
 }
 
+// CheckMessageIdentityContext checks available identity evidence before a mutation.
+func (s *Store) CheckMessageIdentityContext(ctx context.Context, sourceID int64, messageID, conversationID string, sentAt sql.NullTime) error {
+	var conversation sql.NullString
+	var storedTime sql.NullTime
+	err := s.db.QueryRowContext(ctx, s.Rebind(`SELECT c.source_conversation_id, m.sent_at FROM messages m LEFT JOIN conversations c ON c.id = m.conversation_id WHERE m.source_id = ? AND m.source_message_id = ?`), sourceID, messageID).Scan(&conversation, &storedTime)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if s.dialect.DriverName() == postgresDriverName {
+		sentAt.Time = sentAt.Time.Truncate(time.Microsecond)
+	}
+	if !conversation.Valid || conversation.String != conversationID || (sentAt.Valid && !nullTimeEqual(storedTime, sentAt)) {
+		return fmt.Errorf("message %s: %w", messageID, ErrMessageIdentityMismatch)
+	}
+	return nil
+}
+
 // MarkMessageDeleted marks a message as deleted from the source.
 func (s *Store) MarkMessageDeleted(sourceID int64, sourceMessageID string) error {
 	return s.MarkMessageDeletedContext(context.Background(), sourceID, sourceMessageID)

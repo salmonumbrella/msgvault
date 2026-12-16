@@ -50,7 +50,7 @@ func TestApplyBeeperReanchorRetiresRekeysAndClearsMarkerAtomically(t *testing.T)
 	res, err := st.ApplyBeeperReanchor(ctx, src.ID, store.BeeperReanchorApply{
 		Rekeys: []store.BeeperMessageRekey{
 			{MessageID: m2, NewSourceMessageID: "3"},
-			{MessageID: m3, NewSourceMessageID: "2"},
+			{MessageID: m3, NewSourceMessageID: "2", NewTimestamp: base.Add(3 * time.Minute)},
 		},
 		SyncStateJSON: `{"chats":{"!chat:beeper.local":{"newest":"2","done":true}}}`,
 	})
@@ -77,6 +77,9 @@ func TestApplyBeeperReanchorRetiresRekeysAndClearsMarkerAtomically(t *testing.T)
 	assert.Equal(fmt.Sprintf("msgvault-invalidated:%d", m1), idOf(m1))
 	assert.Equal("3", idOf(m2))
 	assert.Equal("2", idOf(m3))
+	var lastMessageAt time.Time
+	require.NoError(st.DB().QueryRowContext(ctx, st.Rebind(`SELECT last_message_at FROM conversations WHERE id = ?`), conv).Scan(&lastMessageAt))
+	assert.True(lastMessageAt.Equal(base.Add(3 * time.Minute)))
 
 	// ListRecentMessagesForSource excludes retired pre-reanchor rows.
 	recent, err := st.ListRecentMessagesForSource(ctx, src.ID, 10)

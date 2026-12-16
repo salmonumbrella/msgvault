@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -42,11 +43,21 @@ func messageBody(m Message) string {
 // download counts from its first failure; a pending recording or transcript from the message.
 func (imp *Importer) persistMessage(ctx context.Context, sourceID int64, c Conversation, m Message, opts ImportOptions, sum *ImportSummary) (refreshFrom int64, resultErr error) {
 	defer func() {
-		if resultErr != nil {
+		if resultErr != nil && !errors.Is(resultErr, store.ErrMessageIdentityMismatch) {
 			resultErr = &fatalImportError{resultErr}
 		}
 	}()
+	id := strconv.FormatInt(m.ID, 10)
+	sent := sql.NullTime{Time: time.Unix(m.CreatedAt, 0).UTC(), Valid: m.CreatedAt > 0}
+	if err := imp.store.CheckMessageIdentityContext(ctx, sourceID, id, strconv.FormatInt(c.ID, 10), sent); err != nil {
+		return 0, err
+	}
 	if deletedAtSource(m) {
+		callID := "call:" + id
+		callConversation := "call:" + strconv.FormatInt(c.ID, 10) + ":" + id
+		if err := imp.store.CheckMessageIdentityContext(ctx, sourceID, callID, callConversation, sql.NullTime{}); err != nil {
+			return 0, err
+		}
 		return 0, imp.markDeletedAtSource(ctx, sourceID, m.ID)
 	}
 	var sender Actor

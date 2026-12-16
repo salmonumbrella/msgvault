@@ -519,8 +519,9 @@ sources appears twice in search. To search one copy, see
   the live head and skips existing unarchived live messages in normal syncs,
   while `backfill` imports live history and may duplicate unmatched archived
   messages), and apply with `--yes`.
-  After re-anchoring (or after restoring the original Beeper Desktop database),
-  run `msgvault sync-beeper --account <id>` to resume syncing.
+  After re-anchoring, run `msgvault sync-beeper --account <id>` to resume
+  syncing. For an anchor mismatch, restoring the original Beeper Desktop
+  database also allows syncing to resume.
 - **Remote daemons.** The Beeper API is loopback-only, so the msgvault daemon
   must run on the same machine as Beeper Desktop.
 - **iMessage.** Beeper carries iMessage only on macOS, so archiving it this way

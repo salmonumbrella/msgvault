@@ -61,7 +61,8 @@ to run with `include_private` turned off. If you turn it on later, run
 
 Sync saves edits when the message ID, conversation, and creation time still
 match. If Chatwoot reuses an ID in another conversation or with a different
-creation time, sync stops with an error and keeps the archived message.
+creation time, sync reports an error for that conversation and keeps the archived
+message. Other conversations continue syncing.
 
 When someone deletes a message in Chatwoot, Chatwoot replaces its text and
 removes its files. When a later sync sees the deletion, msgvault keeps your

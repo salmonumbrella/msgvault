@@ -1087,6 +1087,27 @@ func TestImportReactionEventRefreshesTarget(t *testing.T) {
 	assert.Zero(eventRows)
 }
 
+func TestImportReactionRejectsDeletedReusedTarget(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	f.addChat(e2eChat())
+	imp, st, done := newTestImporter(t, f)
+	defer done()
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	first, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	ch := f.chat("!e2e:beeper.local")
+	ch.Msgs[5].Timestamp = ch.Msgs[5].Timestamp.Add(time.Second)
+	ch.Msgs[5].IsDeleted = true
+	f.appendMsg(ch.ID, fakeMsg{ID: "reaction-conflict", SortKey: 200, Timestamp: time.Now().UTC(), Type: "REACTION", IsHidden: true, LinkedMessageID: "m5"})
+	_, err = imp.Import(ctx, opts)
+	require.ErrorIs(t, err, ErrNeedsReanchor)
+	deleted, err := st.MessageDeletedFromSourceContext(ctx, first.SourceID, "m5")
+	require.NoError(t, err)
+	assert.False(t, deleted)
+}
+
 func TestImportReconcileCatchesRecentDeletion(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
@@ -1216,7 +1237,7 @@ func recentChat() *fakeChat {
 
 func TestImportRejectsReusedMessageID(t *testing.T) {
 	t.Parallel()
-	for _, mismatch := range []string{"conversation", "timestamp"} {
+	for _, mismatch := range []string{"conversation", "timestamp", "deleted"} {
 		t.Run(mismatch, func(t *testing.T) {
 			ctx := t.Context()
 			f := newFakeBeeper(t)
@@ -1247,6 +1268,9 @@ func TestImportRejectsReusedMessageID(t *testing.T) {
 				f.addChat(other)
 			} else {
 				reused.Timestamp = reused.Timestamp.Add(-time.Microsecond)
+				if mismatch == "deleted" {
+					reused.IsDeleted = true
+				}
 				*m = reused
 			}
 			sum, err := imp.Import(ctx, opts)
@@ -1259,6 +1283,10 @@ func TestImportRejectsReusedMessageID(t *testing.T) {
 			opts.Scheduled = true
 			_, err = imp.Import(ctx, opts)
 			var paused *ReanchorPausedError
+			require.ErrorAs(t, err, &paused)
+			assert.Empty(t, f.requests())
+			opts.Scheduled = false
+			_, err = imp.Import(ctx, opts)
 			require.ErrorAs(t, err, &paused)
 			assert.Empty(t, f.requests())
 			after, err := st.StoredMessagesContext(ctx, first.SourceID, rawArchiveFormat, []string{m.ID})

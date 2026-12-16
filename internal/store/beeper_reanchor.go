@@ -474,6 +474,9 @@ func (s *Store) RekeyInvalidatedBeeperMessage(
 			return nil
 		}
 		rekeyed = true
+		if err := s.recomputeConversationStatsWith(boundQuerier{ctx: ctx, q: tx}, "id = (SELECT conversation_id FROM messages WHERE id = ?)", messageID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
 			UPDATE beeper_media_occurrences
 			SET source_message_id = ?, updated_at = %s
@@ -767,6 +770,11 @@ func (s *Store) ApplyBeeperReanchor(
 				return fmt.Errorf("archived message %d not found on source %d", rk.MessageID, sourceID)
 			}
 			result.RekeyedCount++
+		}
+		if len(req.Rekeys) > 0 {
+			if err := s.recomputeConversationStatsWith(boundQuerier{ctx: ctx, q: tx}, "source_id = ?", sourceID); err != nil {
+				return err
+			}
 		}
 
 		// Step 2b: Keep docbank media occurrence links aligned with retired and
