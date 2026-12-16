@@ -56,7 +56,7 @@ func newBuiltCLIClient(t *testing.T, binary, root string, server *api.Server) (s
 	require.NoError(os.WriteFile(filepath.Join(home, "config.toml"), []byte("[remote]\nurl = "+strconv.Quote(httpServer.URL)+"\nallow_insecure = true\n"), 0600))
 	run := func(args ...string) string {
 		t.Helper()
-		command := exec.CommandContext(t.Context(), binary, append([]string{"--home", home}, args...)...) //nolint:gosec // G702: the opt-in test operator supplies the built CLI; argv is passed without a shell.
+		command := exec.CommandContext(t.Context(), binary, append([]string{"--home", home}, args...)...)
 		command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home, "TMPDIR=" + root, "NO_COLOR=1"}
 		var out, stderr bytes.Buffer
 		command.Stdout = &out
@@ -140,7 +140,7 @@ func TestSearchDiscoverabilityBuiltCLI(t *testing.T) {
 		assert.NotEqual(ids[2], row.ID)
 	}
 
-	command := exec.CommandContext(t.Context(), binary, "--home", home, "search", "from:@a.example OR from:@b.example", "--json") //nolint:gosec // The binary path is supplied by the test operator.
+	command := exec.CommandContext(t.Context(), binary, "--home", home, "search", "from:@a.example OR from:@b.example", "--json")
 	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home, "TMPDIR=" + root, "NO_COLOR=1"}
 	var jsonOut, warningOut bytes.Buffer
 	command.Stdout, command.Stderr = &jsonOut, &warningOut
@@ -209,7 +209,7 @@ func TestSearchDiscoverabilityBuiltCLI(t *testing.T) {
 		{"search", "overflowboundary"},
 		{"list-senders"},
 	} {
-		command := exec.CommandContext(t.Context(), binary, append([]string{"--home", home}, args...)...) //nolint:gosec // The opt-in test operator supplies the built CLI.
+		command := exec.CommandContext(t.Context(), binary, append([]string{"--home", home}, args...)...)
 		command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home, "TMPDIR=" + root, "NO_COLOR=1"}
 		combined, err := command.CombinedOutput()
 		require.NoError(err, string(combined))
@@ -248,7 +248,7 @@ func TestSearchDiscoverabilityBuiltCLI(t *testing.T) {
 			if asJSON {
 				args = append(args, "--json")
 			}
-			command := exec.CommandContext(t.Context(), binary, args...) //nolint:gosec // The opt-in test operator supplies the built CLI.
+			command := exec.CommandContext(t.Context(), binary, args...)
 			command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home, "TMPDIR=" + root, "NO_COLOR=1"}
 			var stdout, stderr bytes.Buffer
 			command.Stdout, command.Stderr = &stdout, &stderr
@@ -306,11 +306,10 @@ func TestIMessageImportBuiltCLI(t *testing.T) {
 
 	chatPath, chat := testutil.NewIMessageAttachmentChatDB(t)
 	messagesRoot := filepath.Dir(chatPath)
-	require.NoError(t, os.Mkdir(filepath.Join(messagesRoot, "Attachments"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(messagesRoot, "Attachments", "voice.caf"), []byte("caffSYNTHETIC"), 0o600))
+	seedAttachmentFile(t, filepath.Join(messagesRoot, "Attachments"), "voice.caf", "caffSYNTHETIC")
 
-	// Keep the WAL open and establish SQLite's read mark for the final commit
-	// before hashing the shared-memory file.
+	// This live WAL fixture keeps both sidecars present throughout the test.
+	// Establish SQLite's read mark for the final commit before hashing -shm.
 	var want int
 	require.NoError(t, chat.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM message").Scan(&want))
 	require.Equal(t, 2, want)
@@ -325,7 +324,16 @@ func TestIMessageImportBuiltCLI(t *testing.T) {
 		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM messages").Scan(&count))
 		assert.Equal(t, want, count, "archive count after import %d", pass)
 
-		var hits []query.MessageSummary
+		var stored, hashes int
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), `
+			SELECT COUNT(*), COUNT(DISTINCT content_hash)
+			FROM attachments WHERE attachment_state = 'stored'`).Scan(&stored, &hashes))
+		assert.Equal(t, want, stored, "stored attachments after import %d", pass)
+		assert.Equal(t, 1, hashes, "distinct attachment hashes after import %d", pass)
+
+		var hits []struct {
+			Snippet string `json:"snippet"`
+		}
 		require.NoError(t, json.Unmarshal([]byte(run("search", "Shared", "--json")), &hits))
 		require.Len(t, hits, 1, "search after import %d", pass)
 		assert.Equal(t, "Shared", hits[0].Snippet)
@@ -341,16 +349,12 @@ func iMessageSourceHashes(t *testing.T, root string) map[string][sha256.Size]byt
 			return err
 		}
 		file, err := source.Open(path)
-		if err != nil {
-			return err
-		}
+		require.NoError(t, err)
 		// Closing another descriptor for chat.db or -shm would release the
 		// fixture connection's POSIX locks while the CLI is still using it.
 		t.Cleanup(func() { assert.NoError(t, file.Close()) })
 		data, err := io.ReadAll(file)
-		if err != nil {
-			return err
-		}
+		require.NoError(t, err)
 		hashes[path] = sha256.Sum256(data)
 		return nil
 	})
