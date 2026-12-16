@@ -1639,6 +1639,9 @@ func applyClientCodegenExtensions(doc *huma.OpenAPI) {
 		"CardDAVBookResponse": {
 			"publish_policy": {"CardDAVBookResponsePublishPolicyManual", "CardDAVBookResponsePublishPolicyAll"},
 		},
+		"CardDAVBookRolesExpectation": {
+			"write_target_publish_policy": {"CardDAVBookRolesExpectationWriteTargetPublishPolicyManual", "CardDAVBookRolesExpectationWriteTargetPublishPolicyAll"},
+		},
 		"CardDAVBookRolesRequest": {
 			"publish_policy": {"CardDAVBookRolesRequestPublishPolicyManual", "CardDAVBookRolesRequestPublishPolicyAll"},
 		},
