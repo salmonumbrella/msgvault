@@ -349,9 +349,10 @@ an empty or reused chat, overrides a deletion report for the chat, but Messages
 can still report individual messages in it as deleted. Filtered and resumed
 imports never mark deletions. An empty message table cannot verify the source,
 so it never marks deletions and the import logs a warning. Any import clears
-the mark when it successfully reads the message live again; a failure to clear
-it fails the import. Concurrent imports of the same source are unsafe until
-whole-import snapshot protection is available; run them one at a time.
+the mark when it successfully reads the message live again. Concurrent imports
+of the same source and changes to `chat.db` during import are unsafe until
+whole-import snapshot protection is available. Run imports one at a time and
+avoid changes to `chat.db` while they run.
 
 If msgvault cannot decode a message's text or verify the current wording after
 an edit, it keeps any archived text and counts the message under

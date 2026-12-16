@@ -1404,7 +1404,8 @@ func TestImportDeletionWriteFailures(t *testing.T) {
 	_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER fail_clear BEFORE UPDATE OF deleted_from_source_at ON messages
 		BEGIN SELECT RAISE(ABORT, 'synthetic clear failure'); END`)
 	require.NoError(t, err)
-	_, err = client.Import(ctx, st, sourceID)
-	require.ErrorContains(t, err, "synthetic clear failure")
+	summary, err := client.Import(ctx, st, sourceID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Skipped)
 	assertDeletedMessages(t, st, sourceID, "2")
 }

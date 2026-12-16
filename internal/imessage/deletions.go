@@ -3,7 +3,6 @@ package imessage
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -157,13 +156,7 @@ func (c *Client) hasEarlierLiveRevision(ctx context.Context, msg *messageRow) (b
 }
 
 func (d *deletionScan) apply(ctx context.Context, s *store.Store, sourceID int64) error {
-	ids := make([]string, 0, len(d.candidates))
-	for id := range d.candidates {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
-		candidate := d.candidates[id]
+	for id, candidate := range d.candidates {
 		if d.liveMessages[candidate.guid] {
 			continue
 		}
