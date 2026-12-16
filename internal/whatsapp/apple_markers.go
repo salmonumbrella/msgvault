@@ -15,7 +15,7 @@ import (
 // appleChatMarkerVersion names the marker layout and the message derivation
 // it vouches for. Bump it when either changes so the next import compares
 // every chat again.
-const appleChatMarkerVersion = 3
+const appleChatMarkerVersion = 4
 
 // appleChatMarkerState is the Apple import's source sync cursor: one change
 // marker per chat, valid only after the sync run that wrote it and under the
@@ -88,7 +88,8 @@ func fetchAppleChatAggregates(
 		SELECT m.ZCHATSESSION, COUNT(*), MAX(m.Z_PK),
 		       COALESCE(MAX(CAST(m.ZMESSAGEDATE AS REAL)), 0), COUNT(m.Z_OPT),
 		       COALESCE(SUM(m.Z_OPT), 0), COALESCE(SUM(m.mix * m.Z_OPT), 0),
-		       SUM(m.Z_PK), SUM(m.mix), COUNT(gm.Z_PK),
+		       SUM(m.Z_PK), SUM(m.mix),
+		       COUNT(gm.Z_PK),
 		       COALESCE(SUM(gm.Z_PK), 0), COUNT(gm.Z_OPT),
 		       COALESCE(SUM(gm.Z_OPT), 0)
 		FROM mixed m
