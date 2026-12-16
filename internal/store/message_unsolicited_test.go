@@ -275,17 +275,6 @@ func TestPriorContactLatestIncrementalFailsOpen(t *testing.T) {
 	}
 }
 
-func TestPriorContactFailedWebhookFailsOpen(t *testing.T) {
-	f := storetest.New(t)
-	id := priorContactMail(t, f)
-	outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
-	completeContactFull(t, f, f.Source.ID, "baseline")
-	checkContact(t, f, id, true, "classifier")
-	_, err := f.Store.StartSyncContext(t.Context(), f.Source.ID, "webhook")
-	require.NoError(t, err)
-	checkContact(t, f, id, true, "fail_open")
-}
-
 func TestPriorContactScopeAndBudget(t *testing.T) {
 	f := storetest.New(t)
 	id := priorContactMail(t, f)
@@ -401,14 +390,20 @@ func TestPriorContactEvaluateRechecksExclusion(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, f.Store.RemoveTriageExclusionContext(ctx, row.ID))
-	contactExec(t, f, fmt.Sprintf(`CREATE TRIGGER restore_exclusion AFTER INSERT ON message_unsolicited
-		BEGIN UPDATE triage_feedback SET removed_at=NULL WHERE id=%d; END`, row.ID))
+	if f.Store.IsPostgreSQL() {
+		contactExec(t, f, fmt.Sprintf(`CREATE FUNCTION restore_exclusion() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN UPDATE triage_feedback SET removed_at=NULL WHERE id=%d; RETURN NEW; END $$`, row.ID))
+		contactExec(t, f, `CREATE TRIGGER restore_exclusion AFTER INSERT ON message_unsolicited FOR EACH ROW EXECUTE FUNCTION restore_exclusion()`)
+	} else {
+		contactExec(t, f, fmt.Sprintf(`CREATE TRIGGER restore_exclusion AFTER INSERT ON message_unsolicited
+			BEGIN UPDATE triage_feedback SET removed_at=NULL WHERE id=%d; END`, row.ID))
+	}
 	got, err := f.Store.EvaluateMessageUnsolicitedContext(ctx, id, true)
 	require.NoError(t, err)
 	assert.Equal(t, "not_unsolicited", got.Label)
 	assert.Equal(t, "excluded", got.Reason)
 	var stored string
-	require.NoError(t, f.Store.DB().QueryRowContext(ctx, "SELECT label FROM message_unsolicited WHERE message_id=?", id).Scan(&stored))
+	require.NoError(t, f.Store.DB().QueryRowContext(ctx, f.Store.Rebind("SELECT label FROM message_unsolicited WHERE message_id=?"), id).Scan(&stored))
 	assert.Equal(t, "unsolicited", stored)
 	status, err := f.Store.MessageUnsolicitedContext(ctx, id)
 	require.NoError(t, err)

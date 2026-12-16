@@ -99,8 +99,9 @@ so it needs `--allow-loop-writes` and the owner's approval for each call; see
 only.
 
 For an owner connection, call `get_unsolicited_status` with a `message_id`
-to read the owner's last local evaluation. An active exclusion overrides a
-positive label. A result with `reason: fail_open` or `evaluated: false` gives no basis to
+to read the owner's last local evaluation. Stored positive labels are rechecked
+against current guard evidence without writing; stored negatives remain
+snapshots. A result with `reason: fail_open` or `evaluated: false` gives no basis to
 dismiss a message. Only the owner can [run an evaluation](../cli-reference.md#check-prior-contact).
 To exempt an address or exact domain on explicit instruction, use
 `record_triage_feedback` with category `unsolicited`, `user_instructed: true`

@@ -693,10 +693,12 @@ msgvault triage-feedback status 42 --json
 
 Replace `42` with an archive message ID. Only `evaluate` saves a decision.
 It leaves the message, sync state and provider untouched. No model is used.
-`status` returns `evaluated: false` before the first evaluation. An active
-exclusion immediately overrides a stored `unsolicited` label on read. Removing
-the exclusion reveals the saved result again. Re-evaluate to refresh it
-after changing contacts, exclusions or archive history.
+`status` returns `evaluated: false` before the first evaluation. On read it
+rechecks a stored `unsolicited` label against current guard evidence without
+writing a new result. A stored `not_unsolicited` result remains a snapshot;
+re-evaluate it to refresh it after changing contacts, exclusions or archive
+history. If evidence that overrides a stored positive later disappears, the
+saved positive can appear again.
 
 For a dated message with a clear sender, the first match wins. Each match
 saves `not_unsolicited` and a reason.
@@ -706,8 +708,9 @@ saves `not_unsolicited` and a reason.
 2. `excluded` means an active exclusion matches the handle, person or email host.
 3. `person_bound` means the sender belongs to a person. `prior_contact`
    covers your own messages, any of your sends to the address or exact host,
-   or any other send by you in this one-to-one chat, before or after the
-   message being evaluated, excluding the message itself. It also covers an
+   or any other send by you in this one-to-one chat or another direct chat
+   with the sender on the same source, before or after the message being
+   evaluated, excluding the message itself. It also covers an
    earlier sender from that host
    in the same thread; ties and undated messages count in the sender's favor.
    Mail deleted at the provider remains evidence, while locally deleted mail

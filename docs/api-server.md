@@ -1024,10 +1024,11 @@ handle. Add and list responses include `created_at` and any saved `note`.
 - `POST /api/v1/messages/{id}/unsolicited` evaluates one archived message
   and saves only a local result. Send `{}` for the default guard or
   `{"automated_outreach_rule":true}` to opt in to the local email rule.
-- `GET /api/v1/messages/{id}/unsolicited` reads the result without evaluation.
+- `GET /api/v1/messages/{id}/unsolicited` reads the result without writing.
   An unevaluated message has `evaluated: false`. Evaluated responses include
-  `label`, `reason`, `automated_outreach_rule` and `evaluated_at`. Active
-  exclusions override stored positive labels. Both endpoints require the
+  `label`, `reason`, `automated_outreach_rule` and `evaluated_at`. Stored
+  positives are rechecked against current guard evidence on read; stored
+  negatives remain snapshots. Both endpoints require the
   owner and return 404 for unknown IDs. See [Check prior contact](cli-reference.md#check-prior-contact)
   for the matching order, reasons and refresh behavior.
 

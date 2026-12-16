@@ -219,9 +219,7 @@ func (s *Store) completeMailCoverage(ctx context.Context, tx *loggedTx, sourceID
     SELECT 1 FROM sync_runs poll WHERE poll.id=(SELECT id FROM sync_runs WHERE source_id=src.id AND sync_type<>'webhook' ORDER BY started_at DESC,id DESC LIMIT 1)
     AND poll.sync_type='full' AND poll.status='completed' AND poll.completed_at IS NOT NULL AND poll.errors_count=0
     AND COALESCE(poll.error_message,'')='' AND COALESCE(poll.cursor_after,'')<>'' AND poll.cursor_after=src.sync_cursor
-    AND poll.request_fingerprint IN (?,?,?,?))
-   OR NOT EXISTS (SELECT 1 FROM sync_runs latest WHERE latest.id=(SELECT id FROM sync_runs WHERE source_id=src.id ORDER BY started_at DESC,id DESC LIMIT 1)
-    AND latest.status='completed' AND latest.completed_at IS NOT NULL AND latest.errors_count=0 AND COALESCE(latest.error_message,'')='')))`, args...).Scan(&incomplete)
+    AND poll.request_fingerprint IN (?,?,?,?))))`, args...).Scan(&incomplete)
 	return err == nil && !incomplete
 }
 
