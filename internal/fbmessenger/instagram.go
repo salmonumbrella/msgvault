@@ -599,10 +599,11 @@ func writeInstagramThread(
 	for i, m := range thread.messages {
 		plainMsgs[i] = m.Message
 	}
-	assigned, preserve, err := assignMessageKeys(ctx, st, sourceID, convID, thread.key+"__", formatJSON, plainMsgs, nil)
+	stored, err := readMessageKeys(ctx, st, sourceID, convID, false)
 	if err != nil {
 		return err
 	}
+	assigned, preserve := assignMessageKeys(stored, thread.key+"__", formatJSON, plainMsgs)
 
 	for i, m := range thread.messages {
 		if err := ctx.Err(); err != nil {

@@ -54,8 +54,8 @@ type ImportOptions struct {
 	// When empty, attachments are not copied to disk but rows are still
 	// written with empty storage_path.
 	AttachmentsDir string
-	// Limit caps the number of messages imported across the whole DYI
-	// tree. 0 means no limit.
+	// Limit caps message upserts and new unsend marks across the whole
+	// DYI tree. 0 means no limit.
 	Limit int
 	// NoResume disables checkpoint-based resume.
 	NoResume bool
@@ -249,6 +249,12 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 		}
 	}()
 
+	// Several export paths can resolve to one conversation. No single
+	// copy can rule out a live match in the others, even on resume.
+	copies := make(map[string]int, len(threads))
+	for _, td := range threads {
+		copies[td.Section+"/"+td.Name]++
+	}
 	for threadIdx, td := range threads {
 		if threadIdx < startThreadIdx {
 			continue
@@ -257,7 +263,7 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 			syncErr = ctx.Err()
 			return summary, ctx.Err()
 		}
-		if opts.Limit > 0 && summary.MessagesAdded >= int64(opts.Limit) {
+		if opts.Limit > 0 && summary.MessagesAdded+cp.MessagesUpdated >= int64(opts.Limit) {
 			break
 		}
 		effective := td.Format
@@ -284,7 +290,8 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 		}
 
 		summary.ThreadsProcessed++
-		err := importThread(ctx, st, source.ID, td, effective, format, opts, labelIDs, meLocal, logger, summary, syncID, absRoot, threadIdx, &cp)
+		singleCopy := copies[td.Section+"/"+td.Name] == 1
+		err := importThread(ctx, st, source.ID, td, effective, format, singleCopy, opts, labelIDs, meLocal, logger, summary, syncID, absRoot, threadIdx, &cp)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				syncErr = err
@@ -350,6 +357,7 @@ func importThread(
 	sourceID int64,
 	td ThreadDir,
 	effective, requested string,
+	singleCopy bool,
 	opts ImportOptions,
 	labelIDs map[string]int64,
 	meLocal string,
@@ -439,7 +447,7 @@ func importThread(
 	}
 
 	for _, pair := range toImport {
-		if err := writeThreadToStore(ctx, st, sourceID, td, pair.thread, pair.prefix, opts, labelIDs, meLocal, logger, summary, syncID, absRoot, threadIdx, cp); err != nil {
+		if err := writeThreadToStore(ctx, st, sourceID, td, pair.thread, pair.prefix, singleCopy, opts, labelIDs, meLocal, logger, summary, syncID, absRoot, threadIdx, cp); err != nil {
 			return err
 		}
 	}
@@ -453,6 +461,7 @@ func writeThreadToStore(
 	td ThreadDir,
 	thread *Thread,
 	prefix string,
+	singleCopy bool,
 	opts ImportOptions,
 	labelIDs map[string]int64,
 	meLocal string,
@@ -507,29 +516,38 @@ func writeThreadToStore(
 	rawFormat := "fbmessenger_" + thread.Format
 
 	keyPrefix := threadKey + "__" + prefix
-	var unsent map[string]bool
-	if len(thread.Unsent) > 0 {
-		unsent, err = matchUnsent(ctx, st, sourceID, convID, keyPrefix, thread)
-		if err != nil {
-			return fmt.Errorf("match unsent messages: %w", err)
-		}
-	}
-	assigned, preserve, err := assignMessageKeys(ctx, st, sourceID, convID, keyPrefix, thread.Format, thread.Messages, unsent)
+	stored, err := readMessageKeys(ctx, st, sourceID, convID, thread.Format != "html")
 	if err != nil {
 		return err
 	}
-	for key := range unsent {
-		if err := st.MarkMessageDeletedContext(ctx, sourceID, key); err != nil {
-			return fmt.Errorf("mark unsent message: %w", err)
+	if len(thread.Unsent) > 0 {
+		mark := matchUnsent(stored, keyPrefix, thread)
+		if singleCopy {
+			// Only new marks consume the limit. A retry after interruption
+			// sees the first deletion timestamp and skips those rows.
+			remaining := int64(opts.Limit) - summary.MessagesAdded - cp.MessagesUpdated
+			limited := opts.Limit > 0 && int64(len(mark)) > remaining
+			if limited {
+				mark = mark[:remaining]
+			}
+			if err := st.MarkMessagesDeletedBatch(ctx, sourceID, mark); err != nil {
+				return fmt.Errorf("mark unsent messages: %w", err)
+			}
+			cp.MessagesUpdated += int64(len(mark))
+			summary.MessagesProcessed += int64(len(mark))
+			if limited {
+				return errLimitReached
+			}
 		}
 	}
+	assigned, preserve := assignMessageKeys(stored, keyPrefix, thread.Format, thread.Messages)
 
 	// Iterate messages.
 	for mi, m := range thread.Messages {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if opts.Limit > 0 && summary.MessagesAdded >= int64(opts.Limit) {
+		if opts.Limit > 0 && summary.MessagesAdded+cp.MessagesUpdated >= int64(opts.Limit) {
 			return errLimitReached
 		}
 		summary.MessagesProcessed++

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,89 +22,112 @@ func messageStamp(sentAt time.Time) int64 {
 	return sentAt.UnixMilli()
 }
 
-// Messenger unsends have no stable ID or reliable body. Only an exact sender
-// and millisecond with one archived match and no live twin can identify a row.
-func matchUnsent(ctx context.Context, st *store.Store, sourceID, convID int64, prefix string, thread *Thread) (map[string]bool, error) {
+type archivedMessage struct {
+	sent                    time.Time
+	sender                  string
+	blank, marked, reserved bool
+}
+
+// Read keys and unsend evidence in one pass. Only Messenger JSON needs
+// the original from name (different names can share a participant slug).
+func readMessageKeys(ctx context.Context, st *store.Store, sourceID, convID int64, withSender bool) (map[string]archivedMessage, error) {
+	query := `SELECT source_message_id, sent_at, '', FALSE, FALSE FROM messages
+		WHERE source_id = ? AND conversation_id = ?`
+	if withSender {
+		query = `SELECT m.source_message_id, m.sent_at, COALESCE(mr.display_name, ''),
+			COALESCE(m.snippet, '') = '' AND COALESCE(m.attachment_count, 0) = 0,
+			m.deleted_from_source_at IS NOT NULL
+			FROM messages m LEFT JOIN message_recipients mr ON mr.message_id = m.id AND mr.recipient_type = 'from'
+			WHERE m.source_id = ? AND m.conversation_id = ?`
+	}
+	rows, err := st.DB().QueryContext(ctx, st.Rebind(query), sourceID, convID)
+	if err != nil {
+		return nil, fmt.Errorf("find message keys: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	stored := make(map[string]archivedMessage)
+	for rows.Next() {
+		var key string
+		var sent sql.NullTime
+		var row archivedMessage
+		if err := rows.Scan(&key, &sent, &row.sender, &row.blank, &row.marked); err != nil {
+			return nil, fmt.Errorf("scan message key: %w", err)
+		}
+		row.sent = sent.Time
+		row.reserved = row.marked
+		if prior, ok := stored[key]; ok && prior.sender != row.sender {
+			// Conflicting from names cannot identify an owner.
+			row.sender, row.reserved = "", true
+		}
+		stored[key] = row
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read message keys: %w", err)
+	}
+	return stored, nil
+}
+
+// Reserve every plausible match, even when the evidence is too ambiguous
+// to mark a row. Otherwise an upsert could make a replay look unambiguous.
+func matchUnsent(stored map[string]archivedMessage, prefix string, thread *Thread) []string {
 	type identity struct {
 		sender string
 		stamp  int64
 	}
-	candidates := make(map[identity]string, len(thread.Unsent))
+	candidates := make(map[identity][]string, len(thread.Unsent))
 	for _, m := range thread.Unsent {
 		if strings.TrimSpace(m.SenderName) != "" && !m.SentAt.IsZero() {
-			candidates[identity{m.SenderName, messageStamp(m.SentAt)}] = ""
+			candidates[identity{m.SenderName, messageStamp(m.SentAt)}] = nil
 		}
+	}
+	for key, row := range stored {
+		id := identity{row.sender, messageStamp(row.sent)}
+		matches, ok := candidates[id]
+		if !ok || row.blank || !strings.HasPrefix(key, prefix) || strings.HasPrefix(key, prefix+"html_") {
+			continue
+		}
+		row.reserved = true
+		stored[key] = row
+		candidates[id] = append(matches, key)
 	}
 	for _, m := range thread.Messages {
 		delete(candidates, identity{m.SenderName, messageStamp(m.SentAt)})
 	}
-	if len(candidates) == 0 {
-		return nil, nil
+	var mark []string
+	for id, keys := range candidates {
+		if len(keys) != 1 || stored[keys[0]].marked {
+			continue
+		}
+		// Legacy positional keys may be HTML, whose times have second
+		// precision. They still count toward ambiguity above.
+		suffix := strings.TrimPrefix(keys[0], prefix)
+		_, err := strconv.ParseUint(suffix, 10, 64)
+		if strings.HasPrefix(suffix, "c") || (err == nil && id.stamp%1000 != 0) {
+			mark = append(mark, keys[0])
+		}
 	}
+	slices.Sort(mark)
+	return mark
+}
 
-	// Use the original from name. Different names can share a participant slug.
-	rows, err := st.DB().QueryContext(ctx, st.Rebind(`
-		SELECT m.source_message_id, m.sent_at, mr.display_name
-		FROM messages m JOIN message_recipients mr ON mr.message_id = m.id
-		WHERE m.source_id = ? AND m.conversation_id = ? AND mr.recipient_type = 'from'`), sourceID, convID)
-	if err != nil {
-		return nil, err
+func (row archivedMessage) accepts(sender string) bool {
+	if row.reserved {
+		return row.sender != "" && row.sender == sender
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var key string
-		var sent sql.NullTime
-		var sender sql.NullString
-		if err := rows.Scan(&key, &sent, &sender); err != nil {
-			return nil, err
-		}
-		id := identity{sender.String, messageStamp(sent.Time)}
-		prior, ok := candidates[id]
-		if !ok || !strings.HasPrefix(key, prefix) || strings.HasPrefix(key, prefix+"html_") {
-			continue
-		}
-		if prior != "" && prior != key {
-			delete(candidates, id) // Ambiguous, even if one row was already marked.
-			continue
-		}
-		candidates[id] = key
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	keys := make(map[string]bool)
-	for _, key := range candidates {
-		if key != "" {
-			keys[key] = true
-		}
-	}
-	return keys, nil
+	return row.sender == "" || sender == "" || row.sender == sender
 }
 
 // assignMessageKeys keeps positional keys from an unchanged older export and
 // assigns content keys to new messages. A shortened group of identical keys
 // cannot identify its surviving row, so its existing details are left alone.
-func assignMessageKeys(ctx context.Context, st *store.Store, sourceID, convID int64, prefix, format string, messages []Message, unsent map[string]bool) ([]string, []bool, error) {
-	rows, err := st.DB().QueryContext(ctx, st.Rebind(`SELECT source_message_id, sent_at FROM messages WHERE source_id = ? AND conversation_id = ?`), sourceID, convID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("find message keys: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	stored := make(map[string]sql.NullTime)
-	for rows.Next() {
-		var key string
-		var sent sql.NullTime
-		if err := rows.Scan(&key, &sent); err != nil {
-			return nil, nil, fmt.Errorf("scan message key: %w", err)
-		}
-		stored[key] = sent
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("read message keys: %w", err)
-	}
+func assignMessageKeys(stored map[string]archivedMessage, prefix, format string, messages []Message) ([]string, []bool) {
 	keys := make([]string, len(messages))
 	bases := make([]string, len(messages))
-	counts := make(map[string]int)
+	type cursor struct{ base, sender string }
+	next := make(map[cursor]int)
+	used := make(map[string]bool)
+	live := make(map[string]int)
+	offset := 0
 	for i, m := range messages {
 		var identity strings.Builder
 		identity.WriteString(m.IdentityBody)
@@ -122,55 +146,75 @@ func assignMessageKeys(ctx context.Context, st *store.Store, sourceID, convID in
 		}
 		base := fmt.Sprintf("%s%sc%d-%x-", prefix, family, messageStamp(m.SentAt), digest[:6])
 		bases[i] = base
-		// Neither key includes the sender. A live message from someone else
-		// must not overwrite an archived unsend at the same millisecond.
+		// Ordinals omit the sender. Each sender must be able to reclaim
+		// their own row even when an older export reverses the order.
+		c := cursor{base, m.SenderName}
 		for {
-			keys[i] = base + strconv.Itoa(counts[base])
-			counts[base]++
-			if !unsent[keys[i]] {
+			key := base + strconv.Itoa(next[c])
+			next[c]++
+			if !used[key] && stored[key].accepts(m.SenderName) {
+				keys[i] = key
+				used[key] = true
 				break
 			}
 		}
-		legacy := prefix + strconv.Itoa(m.Index)
-		if sent, ok := stored[legacy]; ok && !unsent[legacy] && ((!sent.Valid && m.SentAt.IsZero()) || (sent.Valid && sent.Time.Equal(m.SentAt))) {
-			keys[i] = legacy
+		// Older E2EE imports numbered only live messages. Skip an unsent
+		// position only if the archive actually contains it.
+		for {
+			legacy := prefix + strconv.Itoa(m.Index+offset)
+			row, ok := stored[legacy]
+			if ok && row.sent.Equal(m.SentAt) && row.accepts(m.SenderName) {
+				keys[i] = legacy
+				break
+			}
+			if format != "e2ee_json" || !row.reserved {
+				break
+			}
+			offset++
+		}
+		if !stored[keys[i]].reserved {
+			live[base]++
 		}
 	}
+	return keys, preserveMessages(stored, prefix, messages, keys, bases, live)
+}
+
+// Reserved rows are accounted for separately from live duplicates,
+// regardless of whether their ordinal precedes or follows the survivor.
+func preserveMessages(stored map[string]archivedMessage, prefix string, messages []Message, keys, bases []string, live map[string]int) []bool {
 	storedCounts := make(map[string]int)
 	legacyCounts := make(map[int64]int)
 	incomingCounts := make(map[int64]int)
 	for _, m := range messages {
 		incomingCounts[messageStamp(m.SentAt)]++
 	}
-	for key := range stored {
+	for key, row := range stored {
+		if row.reserved {
+			continue
+		}
 		base, ok := strings.CutPrefix(key, prefix)
 		if !ok {
 			continue
 		}
 		if _, err := strconv.Atoi(base); err == nil {
-			legacyCounts[messageStamp(stored[key].Time)]++
+			legacyCounts[messageStamp(row.sent)]++
 			continue
 		}
-		ordinal := ""
-		ok = false
-		if i := strings.LastIndexByte(base, '-'); i >= 0 {
-			base, ordinal, ok = prefix+base[:i+1], base[i+1:], true
-		}
-		if ok && counts[base] > 0 {
-			if _, err := strconv.Atoi(ordinal); err == nil {
-				storedCounts[base]++
+		if i := strings.LastIndexByte(key, '-'); i >= 0 {
+			if _, err := strconv.Atoi(key[i+1:]); err == nil {
+				storedCounts[key[:i+1]]++
 			}
 		}
 	}
 	preserve := make([]bool, len(messages))
 	for i, key := range keys {
-		_, exists := stored[key]
-		preserve[i] = exists && storedCounts[bases[i]] > counts[bases[i]]
+		row, exists := stored[key]
+		preserve[i] = row.reserved || (exists && storedCounts[bases[i]] > live[bases[i]])
 		// Positional keys cannot distinguish senderless rows at the same time.
-		if exists && messages[i].SenderName == "" && key == prefix+strconv.Itoa(messages[i].Index) {
+		if exists && messages[i].SenderName == "" && !strings.HasPrefix(key, bases[i]) {
 			stamp := messageStamp(messages[i].SentAt)
 			preserve[i] = preserve[i] || legacyCounts[stamp] > incomingCounts[stamp]
 		}
 	}
-	return keys, preserve, nil
+	return preserve
 }

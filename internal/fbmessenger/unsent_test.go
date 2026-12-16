@@ -2,12 +2,14 @@ package fbmessenger
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -19,6 +21,9 @@ func TestImportDYI_UnsentOnly(t *testing.T) {
 	writeMessengerFile(t, dir, messengerJSON(unsentAlice))
 	assert.False(t, importFixture(t, st, root).HardErrors)
 	assert.Zero(t, countMessages(t, st, ""))
+	var conversations int
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM conversations").Scan(&conversations))
+	assert.Equal(t, 1, conversations)
 }
 
 func TestImportDYI_UnsentReimport(t *testing.T) {
@@ -123,19 +128,28 @@ func TestImportDYI_UnsentMatches(t *testing.T) {
 }
 
 func TestImportDYI_UnsentReservesPositionalKey(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	root, dir := messengerThreadDir(t)
-	writeMessengerFile(t, dir, messengerJSON(`{"sender_name":"Alice","timestamp_ms":1600000000000,"content":"original"}`))
-	require.False(t, importFixture(t, st, root).HardErrors)
-	usePositionalKeys(t, st)
-	id := messageIDAt(t, st, "inbox/alice_TEST", 0)
-	writeMessengerFile(t, dir, messengerJSON(`{"sender_name":"Bob","timestamp_ms":1600000000000,"content":"new"},`+unsentAlice))
-	require.False(t, importFixture(t, st, root).HardErrors)
-	body, err := st.GetMessageBodyText(t.Context(), id)
-	require.NoError(t, err)
-	assert.Equal(t, "original", body)
-	assert.Equal(t, 1, countMessages(t, st, "snippet = 'original' AND deleted_from_source_at IS NOT NULL"))
-	assert.Equal(t, 1, countMessages(t, st, "snippet = 'new' AND deleted_from_source_at IS NULL"))
+	for _, tc := range []struct {
+		name   string
+		stamp  int64
+		marked bool
+	}{
+		{"possible HTML", 1600000000000, false},
+		{"millisecond JSON", 1600000000001, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			root, dir := messengerThreadDir(t)
+			writeMessengerFile(t, dir, messengerJSON(fmt.Sprintf(`{"sender_name":"Alice","timestamp_ms":%d,"content":"original"}`, tc.stamp)))
+			require.False(t, importFixture(t, st, root).HardErrors)
+			usePositionalKeys(t, st)
+			id := messageIDAt(t, st, "inbox/alice_TEST", 0)
+			writeMessengerFile(t, dir, messengerJSON(fmt.Sprintf(
+				`{"sender_name":"Bob","timestamp_ms":%d,"content":"new"},{"sender_name":"Alice","timestamp_ms":%d,"is_unsent":true}`, tc.stamp, tc.stamp)))
+			require.False(t, importFixture(t, st, root).HardErrors)
+			checkArchivedMessage(t, st, id, "Alice", "original", tc.marked)
+			assert.Equal(t, 1, countMessages(t, st, "snippet = 'new' AND deleted_from_source_at IS NULL"))
+		})
+	}
 }
 
 func TestImportDYI_UnsentLeavesHTMLCopy(t *testing.T) {
@@ -154,4 +168,167 @@ func TestImportDYI_UnsentLeavesHTMLCopy(t *testing.T) {
 	}
 	assert.Equal(t, 1, countMessages(t, st, "deleted_from_source_at IS NOT NULL"))
 	assert.Equal(t, 1, countMessages(t, st, "source_message_id LIKE '%html_%' AND deleted_from_source_at IS NULL"))
+}
+
+func checkArchivedMessage(t *testing.T, st *store.Store, id int64, sender, body string, marked bool) {
+	t.Helper()
+	var name string
+	var deleted sql.NullTime
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`
+		SELECT mr.display_name, m.deleted_from_source_at FROM messages m
+		JOIN message_recipients mr ON mr.message_id=m.id AND mr.recipient_type='from'
+		WHERE m.id=?`), id).Scan(&name, &deleted))
+	assert.Equal(t, sender, name)
+	assert.Equal(t, marked, deleted.Valid)
+	text, err := st.GetMessageBodyText(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, body, text)
+}
+
+func TestImportDYI_UnsentReplay(t *testing.T) {
+	const alice = `{"sender_name":"Alice","timestamp_ms":1600000000000,"content":"one"}`
+	const bob = `{"sender_name":"Bob","timestamp_ms":1600000000000,"content":"one"}`
+	const second = `{"sender_name":"Alice","timestamp_ms":1600000000000,"content":"two"}`
+	for _, tc := range []struct {
+		name, before, after string
+		ambiguous           bool
+	}{
+		{"marker missing", alice, bob, false},
+		{"ambiguous", alice + "," + second, unsentAlice + "," + bob, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			root, dir := messengerThreadDir(t)
+			run := func(messages string) {
+				writeMessengerFile(t, dir, messengerJSON(messages))
+				require.False(t, importFixture(t, st, root).HardErrors)
+			}
+			run(tc.before)
+			id := messageIDAt(t, st, "inbox/alice_TEST", 0)
+			var secondID int64
+			if tc.ambiguous {
+				secondID = messageIDAt(t, st, "inbox/alice_TEST", 1)
+			} else {
+				run(unsentAlice)
+			}
+			want := countMessages(t, st, "") + 1
+			run(tc.after)
+			require.Equal(t, want, countMessages(t, st, ""))
+			bobID := messageIDAt(t, st, "inbox/alice_TEST", want-1)
+			for _, messages := range []string{tc.after, tc.before, bob + "," + tc.before} {
+				run(messages)
+				assert.Equal(t, want, countMessages(t, st, ""))
+				checkArchivedMessage(t, st, id, "Alice", "one", !tc.ambiguous)
+				checkArchivedMessage(t, st, bobID, "Bob", "one", false)
+				if tc.ambiguous {
+					checkArchivedMessage(t, st, secondID, "Alice", "two", false)
+				}
+			}
+		})
+	}
+}
+
+func TestImportDYI_UnsentSurvivorReaction(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root, dir := messengerThreadDir(t)
+	writeMessengerFile(t, dir, messengerJSON(`{"sender_name":"Bob","timestamp_ms":1600000000000,"content":"one"},
+		{"sender_name":"Alice","timestamp_ms":1600000000000,"content":"one"}`))
+	require.False(t, importFixture(t, st, root).HardErrors)
+	bob := messageIDAt(t, st, "inbox/alice_TEST", 0)
+	alice := messageIDAt(t, st, "inbox/alice_TEST", 1)
+	writeMessengerFile(t, dir, messengerJSON(unsentAlice+`,{"sender_name":"Bob","timestamp_ms":1600000000000,
+		"content":"one","reactions":[{"actor":"Alice","reaction":"x"}]}`))
+	require.False(t, importFixture(t, st, root).HardErrors)
+	checkArchivedMessage(t, st, bob, "Bob", "one\n\n[reacted: x (Alice)]", false)
+	checkArchivedMessage(t, st, alice, "Alice", "one", true)
+}
+
+func TestImportDYI_UnsentBlankSnippet(t *testing.T) {
+	for _, media := range []bool{false, true} {
+		t.Run(fmt.Sprintf("media=%t", media), func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			root, dir := messengerThreadDir(t)
+			other := `{"sender_name":"Alice","timestamp_ms":1600000000000}`
+			if media {
+				other = `{"sender_name":"Alice","timestamp_ms":1600000000000,"photos":[{"uri":"a.jpg"}]}`
+			}
+			writeMessengerFile(t, dir, messengerJSON(other+`,{"sender_name":"Alice","timestamp_ms":1600000000000,"content":"one"}`))
+			require.False(t, importFixture(t, st, root).HardErrors)
+			_, err := st.DB().ExecContext(t.Context(), "UPDATE messages SET snippet=NULL WHERE attachment_count>0")
+			require.NoError(t, err)
+			writeMessengerFile(t, dir, messengerJSON(unsentAlice))
+			require.False(t, importFixture(t, st, root).HardErrors)
+			assert.Equal(t, 2, countMessages(t, st, ""))
+			assert.Zero(t, countMessages(t, st, "snippet IS NULL AND deleted_from_source_at IS NOT NULL"))
+			assert.Equal(t, !media, countMessages(t, st, "snippet='one' AND deleted_from_source_at IS NOT NULL") == 1)
+		})
+	}
+}
+
+func writeUnsentE2EEFixture(t *testing.T, dir, messages string) {
+	t.Helper()
+	data := `{"participants":["Alice","Bob"],"messages":[` + messages + `]}`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "alice_1.json"), []byte(data), 0o644))
+}
+
+func TestImportDYI_UnsentDuplicateConversation(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root := t.TempDir()
+	writeUnsentE2EEFixture(t, root, `{"senderName":"Alice","timestamp":1001,"text":"one"}`)
+	require.False(t, importFixture(t, st, root).HardErrors)
+	id := messageIDAt(t, st, "e2ee_cutover/alice_1", 0)
+	dir := filepath.Join(root, "messages")
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	writeUnsentE2EEFixture(t, dir, `{"senderName":"Alice","timestamp":1001,"isUnsent":true}`)
+	require.False(t, importFixture(t, st, root).HardErrors)
+	checkArchivedMessage(t, st, id, "Alice", "one", false)
+}
+
+func TestImportDYI_UnsentE2EEPositions(t *testing.T) {
+	const alice = `{"senderName":"Alice","timestamp":1001,"text":"one"}`
+	const unsent = `{"senderName":"Alice","timestamp":1001,"isUnsent":true}`
+	const bob = `{"senderName":"Bob","timestamp":2002,"text":"two"}`
+	for _, tc := range []struct{ name, first string }{
+		{"new unsend", alice},
+		{"already unsent", unsent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			root := t.TempDir()
+			writeUnsentE2EEFixture(t, root, tc.first+","+bob)
+			require.False(t, importFixture(t, st, root).HardErrors)
+			usePositionalKeys(t, st)
+			n := countMessages(t, st, "")
+			id := messageIDAt(t, st, "e2ee_cutover/alice_1", n-1)
+			writeUnsentE2EEFixture(t, root, unsent+","+bob)
+			require.False(t, importFixture(t, st, root).HardErrors)
+			assert.Equal(t, n, countMessages(t, st, ""))
+			checkArchivedMessage(t, st, id, "Bob", "two", false)
+			writeUnsentE2EEFixture(t, root, unsent+`,{"senderName":"Bob","timestamp":2002,"isUnsent":true}`)
+			require.False(t, importFixture(t, st, root).HardErrors)
+			checkArchivedMessage(t, st, id, "Bob", "two", true)
+		})
+	}
+}
+
+func TestImportDYI_UnsentLimit(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root, dir := messengerThreadDir(t)
+	writeMessengerFile(t, dir, messengerJSON(`{"sender_name":"Alice","timestamp_ms":1600000000000,"content":"one"},
+		{"sender_name":"Bob","timestamp_ms":1600000000001,"content":"two"}`))
+	require.False(t, importFixture(t, st, root).HardErrors)
+	writeMessengerFile(t, dir, messengerJSON(unsentAlice+`,{"sender_name":"Bob","timestamp_ms":1600000000001,"is_unsent":true},
+		{"sender_name":"Bob","timestamp_ms":1600000000002,"content":"three"}`))
+	opts := ImportOptions{Me: Address("Test User").Email, RootDir: root, Limit: 1, AttachmentsDir: t.TempDir()}
+	for i := 1; i <= 2; i++ {
+		summary, err := ImportDYI(t.Context(), st, opts)
+		require.NoError(t, err)
+		require.False(t, summary.HardErrors)
+		assert.Equal(t, int64(1), summary.MessagesProcessed)
+		assert.Zero(t, summary.MessagesAdded)
+		assert.Equal(t, i, countMessages(t, st, "deleted_from_source_at IS NOT NULL"))
+		assert.Equal(t, 2, countMessages(t, st, ""))
+	}
+	require.False(t, importFixture(t, st, root).HardErrors)
+	assert.Equal(t, 3, countMessages(t, st, ""))
 }
