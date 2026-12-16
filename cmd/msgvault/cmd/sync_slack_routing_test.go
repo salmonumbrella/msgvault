@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -197,6 +198,7 @@ func TestSlackImportOptionsDeriveFromConfig(t *testing.T) {
 	cfg := testConfigValue()
 
 	assert := assert.New(t)
+	assert.Equal(slack.DefaultEditRescanWindow, config.DefaultSlackEditRescanWindow)
 	savedCfg := cfg
 	t.Cleanup(func() { cfg = savedCfg })
 	media := false
@@ -205,19 +207,21 @@ func TestSlackImportOptionsDeriveFromConfig(t *testing.T) {
 	cfg = &config.Config{
 		HomeDir: t.TempDir(),
 		Slack: config.SlackConfig{
-			PrivateChannels: new(false),
-			Channels:        []string{"eng"},
-			ExcludeChannels: []string{"noise"},
-			DMs:             &dms,
-			GroupDMs:        &groupDMs,
-			Media:           &media,
-			MaxMediaMB:      7,
+			EditRescanWindow: 36 * time.Hour,
+			PrivateChannels:  new(false),
+			Channels:         []string{"eng"},
+			ExcludeChannels:  []string{"noise"},
+			DMs:              &dms,
+			GroupDMs:         &groupDMs,
+			Media:            &media,
+			MaxMediaMB:       7,
 		},
 	}
 	testCtx := testInvocationContext(t.Context(), cfg, invocationOptions{})
 	_ = testCtx
 
 	opts := slackImportOptions("T01", "UME", cfg)
+	assert.Equal(36*time.Hour, opts.EditRescanWindow)
 	assert.Equal("T01", opts.TeamID)
 	assert.Equal("UME", opts.UserID)
 	assert.False(opts.NoMedia, "persistent config is represented by typed policy, not the one-run flag")

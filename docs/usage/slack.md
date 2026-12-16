@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-11-06"
+last_edited: "2026-12-16"
 title: Slack
 description: Archive Slack workspaces through the Web API or a Slackdump export.
 ---
@@ -212,24 +212,33 @@ msgvault sync-slack --private-channels=false --dms=false --group-dms=false
 | `--group-dms BOOL` | Override group DM selection for this run |
 | `--private-channels BOOL` | Override private-channel selection for this run |
 | `--no-threads` | Skip thread-reply fetching this run (a later threaded run pays the debt automatically) |
-| `--maintenance` | Refresh recent messages and replies for edits and reaction changes |
+| `--maintenance` | Widen the edit and deletion rescan to at least 30 days |
 | `--no-media` | Skip file downloads this run (files stay pending for `backfill-slack-media`) |
 
 Backfills are resumable: if you interrupt a run with Ctrl-C, the next run
 continues from the last checkpoint. A `--full` repair also resumes on later
 runs, including normal incremental runs, until it finishes.
 
-Incremental runs fetch new messages and look for thread replies created since
-the last run. To pick up edits and reaction changes, run with `--maintenance`
-for recent messages or `--full` for older ones.
+Incremental runs fetch new messages and look for new thread replies first.
+Unlimited runs then revisit the last seven days of previously synced history
+for edits, reaction changes and deletions. This also covers recent replies
+under older parents. Change the lookback with
+[`[slack].edit_rescan_window`](../configuration.md#slack). Use `--full` to
+refresh older messages that Slack still returns.
+
+By default the rescan skips conversations still catching up and stops at
+the previous sync's cutoff. Explicit `--maintenance` checks through the
+current sync's cutoff, even after a first backfill. Each conversation costs
+up to ten extra history pages plus the pages needed for its threads.
+An interrupted rescan retries on a later sync.
 
 ### Limited runs
 
 `--limit` counts thread replies in each conversation's work budget using their
 reported `reply_count`, and the workspace-wide search for new replies gets the
 same budget. Large threads, missed-history recovery, and reply searches keep
-checkpoints so repeated limited runs keep making progress. The maintenance
-rescan is skipped while a limit is set.
+checkpoints so repeated limited runs keep making progress. Limited runs skip
+the rescan even with `--maintenance`.
 
 ### How thread replies are found
 
@@ -281,11 +290,21 @@ happens, the run fails loudly instead of skipping silently, records the
 unreachable remainder as unfinished thread work, and lets later runs recover it
 automatically without search.
 
-Deleted messages never erase their archived content locally. msgvault marks
-them deleted-at-source so active-message queries match Teams and Discord
-semantics. This holds on every re-read path, including `--full` and
-`--maintenance`: a deleted thread root that Slack still returns as a tombstone
-row never overwrites the archived body, raw JSON, attachments, or reactions.
+### How deletions are detected
+
+When Slack returns a deleted thread root as a tombstone, msgvault marks it
+deleted at the source immediately and preserves the archived body, raw JSON,
+attachments and reactions.
+
+The rescan also marks messages missing from a complete live history listing
+inside the requested time bounds. A reply needs a complete listing of its
+own thread too. A broadcast visible in either listing stays active.
+`--no-threads` skips reply checks. Restricted, failed or truncated listings,
+search results and local exports cannot establish that a message disappeared.
+
+Marked messages leave default search. Use `--mode fts --deletion-scope deleted`
+to find them. A later live read clears the mark. On SQLite,
+[`gc`](../cli-reference.md#gc) can permanently purge marked messages.
 
 ### Files
 

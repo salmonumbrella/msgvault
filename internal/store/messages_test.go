@@ -2255,6 +2255,51 @@ func TestReconcileConversationMessageSnapshotIsConversationScopedAndGenerationFe
 	require.ErrorIs(err, store.ErrSyncRunSuperseded)
 }
 
+func TestListSlackRescanMessagesContext(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	ctx := t.Context()
+	src, err := st.GetOrCreateSource("slack", "T01:UME")
+	require.NoError(t, err)
+	room, err := st.EnsureConversationWithType(src.ID, "C01", "channel", "test")
+	require.NoError(t, err)
+	other, err := st.EnsureConversationWithType(src.ID, "C02", "channel", "other")
+	require.NoError(t, err)
+	now := time.Unix(1700000000, 0).UTC()
+	add := func(conv int64, id string, at time.Time) int64 {
+		t.Helper()
+		row, err := st.UpsertMessage(&store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: id,
+			MessageType: "slack", SentAt: sql.NullTime{Time: at, Valid: true}})
+		require.NoError(t, err)
+		return row
+	}
+	parent := add(room, "root", now.Add(-24*time.Hour))
+	top := add(room, "top", now)
+	reply := add(room, "reply", now)
+	require.NoError(t, st.SetReplyToContext(ctx, src.ID, "reply", "root"))
+	require.NoError(t, st.MarkMessageDeletedContext(ctx, src.ID, "reply"))
+	add(room, "marked", now)
+	require.NoError(t, st.MarkMessageDeletedContext(ctx, src.ID, "marked"))
+	add(room, "future", now.Add(time.Hour))
+	add(other, "other", now)
+	hidden := add(room, "hidden", now)
+	_, err = st.DB().ExecContext(ctx, st.Rebind("UPDATE messages SET deleted_at = ? WHERE id = ?"), now, hidden)
+	require.NoError(t, err)
+	merged := add(room, "merged", now)
+	_, err = st.DB().ExecContext(ctx, st.Rebind("INSERT INTO source_merge_archive_only_messages (message_id) VALUES (?)"), merged)
+	require.NoError(t, err)
+
+	first, err := st.ListSlackRescanMessagesContext(ctx, src.ID, room, now, now, store.SlackRescanMessage{}, 1, false)
+	require.NoError(t, err)
+	require.Equal(t, []store.SlackRescanMessage{{ID: reply, RootID: parent, SourceMessageID: "reply",
+		RootSourceMessageID: "root", Marked: true}}, first)
+	next, err := st.ListSlackRescanMessagesContext(ctx, src.ID, room, now, now, first[0], 10, false)
+	require.NoError(t, err)
+	assert.Equal(t, []store.SlackRescanMessage{{ID: top, SourceMessageID: "top"}}, next)
+	history, err := st.ListSlackRescanMessagesContext(ctx, src.ID, room, now, now, store.SlackRescanMessage{}, 10, true)
+	require.NoError(t, err)
+	assert.Equal(t, next, history)
+}
+
 func TestMarkMessagesDeletedFromReaderIsAtomicOnLateReadFailure(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

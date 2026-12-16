@@ -588,6 +588,7 @@ const (
 	DefaultChatMaxMediaBytes       int64         = attachmentpolicy.DefaultChatMaxBytes
 	DefaultDiscordMaxMediaBytes    int64         = 50 << 20
 	DefaultDiscordEditRescanWindow time.Duration = 7 * 24 * time.Hour
+	DefaultSlackEditRescanWindow   time.Duration = 7 * 24 * time.Hour
 
 	// DefaultMediaMaxParticipants is the participant cap applied to Beeper,
 	// Inline, Slack, Discord, Teams, iMessage, and Matrix media collection when a
@@ -1106,7 +1107,7 @@ func NewDefaultConfig() *Config {
 		// Group-room media is capped by default; see DefaultMediaMaxParticipants.
 		Beeper:   BeeperConfig{MediaMaxParticipants: DefaultMediaMaxParticipants},
 		Matrix:   MatrixConfig{MediaMaxParticipants: DefaultMediaMaxParticipants},
-		Slack:    SlackConfig{MediaMaxParticipants: DefaultMediaMaxParticipants},
+		Slack:    SlackConfig{MediaMaxParticipants: DefaultMediaMaxParticipants, EditRescanWindow: DefaultSlackEditRescanWindow},
 		Inline:   InlineConfig{MediaMaxParticipants: DefaultMediaMaxParticipants},
 		Discord:  DiscordConfig{MediaMaxParticipants: DefaultMediaMaxParticipants},
 		Teams:    TeamsConfig{MediaMaxParticipants: DefaultMediaMaxParticipants},
@@ -1415,6 +1416,9 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	}
 	cfg.Server.ApplyDefaults()
 	cfg.Discord.ApplyDefaults()
+	if cfg.Slack.EditRescanWindow <= 0 {
+		cfg.Slack.EditRescanWindow = DefaultSlackEditRescanWindow
+	}
 	seen := make(map[string]int, len(cfg.RelayedSenders))
 	for i, rule := range cfg.RelayedSenders {
 		if !mime.ValidateRelayedSenderRule(rule) {
@@ -2001,7 +2005,8 @@ type TelegramConfig struct {
 // One block covers every registered workspace: tokens are per-workspace
 // files, so no per-workspace config entries are needed.
 type SlackConfig struct {
-	MaxParticipants int `toml:"max_participants"`
+	MaxParticipants  int           `toml:"max_participants"`
+	EditRescanWindow time.Duration `toml:"edit_rescan_window"`
 	// Enabled gates the daemon scheduler job.
 	Enabled bool `toml:"enabled"`
 	// Schedule is a 5-field cron expression; empty = not daemon-scheduled.

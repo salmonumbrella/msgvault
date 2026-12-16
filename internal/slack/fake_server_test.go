@@ -199,6 +199,8 @@ type fakeSlack struct {
 	// onReplies, when set, runs synchronously at the top of each
 	// conversations.replies request (f.mu held — do not lock).
 	onReplies func(channelID, rootTS string)
+	// messagePage overrides selected history/reply requests for fault injection.
+	messagePage func(http.ResponseWriter, *http.Request) bool
 	// onSearch, when set, runs synchronously at the top of each
 	// search.messages request (f.mu held — do not lock).
 	onSearch func(query string, page int)
@@ -273,6 +275,10 @@ func (f *fakeSlack) serve() *httptest.Server {
 		if limited {
 			w.Header().Set("Retry-After", "0")
 			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		if (r.URL.Path == "/conversations.history" || r.URL.Path == "/conversations.replies") &&
+			f.messagePage != nil && f.messagePage(w, r) {
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -484,12 +490,16 @@ func (f *fakeSlack) handleReplies(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	oldest := r.FormValue("oldest")
+	oldest, latest := r.FormValue("oldest"), r.FormValue("latest")
+	inclusive := r.FormValue("inclusive") == "true"
 	// The real API serves the root first (even below the oldest bound —
 	// probed live), then replies oldest→newest.
 	all := []fakeMsg{*root}
 	for _, reply := range root.Replies {
-		if oldest != "" && !tsLess(oldest, reply.TS) {
+		if oldest != "" && (tsLess(reply.TS, oldest) || (!inclusive && reply.TS == oldest)) {
+			continue
+		}
+		if latest != "" && (tsLess(latest, reply.TS) || (!inclusive && reply.TS == latest)) {
 			continue
 		}
 		all = append(all, reply)

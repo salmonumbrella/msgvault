@@ -2003,7 +2003,7 @@ func TestLegacyStampLessStateTriggersCatchUp(t *testing.T) {
 	require.Equal(1, n, "a stamp-less legacy state must recover via the conservative catch-up walk, not a Cursor-guessed boundary")
 }
 
-func TestMaintenanceRepairsReplyEdits(t *testing.T) {
+func TestMaintenanceWidensReplyEditWindow(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
@@ -2014,9 +2014,7 @@ func TestMaintenanceRepairsReplyEdits(t *testing.T) {
 	_, err := imp.Import(t.Context(), opts)
 	require.NoError(err)
 
-	// A REPLY is edited at the source. Plain runs ignore post-capture
-	// mutations; --maintenance promises to repair recent messages —
-	// replies included, which history alone can never serve.
+	// This thread is about eleven days old, outside the default window.
 	f.mu.Lock()
 	f.conv("C09").findRoot(rootTS).Replies[0].Text = "ancient reply (stealth edit)"
 	f.mu.Unlock()
@@ -2031,7 +2029,7 @@ func TestMaintenanceRepairsReplyEdits(t *testing.T) {
 			JOIN messages m ON m.id = mb.message_id WHERE m.source_message_id = ?`), replyID).Scan(&body))
 		return body
 	}
-	assert.Equal("ancient reply", readBody(), "plain runs ignore post-capture reply edits")
+	assert.Equal("ancient reply", readBody(), "the default rescan stops at seven days")
 
 	maint := opts
 	maint.Maintenance = true
@@ -2061,7 +2059,7 @@ func TestMaintenanceNotInChannelReplies(t *testing.T) {
 	opts.Maintenance = true
 	sum, err := imp.Import(t.Context(), opts)
 	require.Error(t, err)
-	assert.Equal(t, 26, sum.FetchErrors)
+	assert.Equal(t, 2, sum.FetchErrors, "stop rescanning each channel after Slack refuses access")
 	require.Len(t, sum.RefusedChannels, 2)
 	var count int
 	require.NoError(t, imp.store.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM sync_run_items WHERE sync_run_id = (SELECT MAX(id) FROM sync_runs) AND status = 'error' AND phase = 'fetch'`).Scan(&count))
@@ -2724,7 +2722,7 @@ func TestSweepFetchDoesNotRefreshArchivedParent(t *testing.T) {
 	// A reaction lands on the archived root, then a late reply arrives.
 	// The sweep's canonical fetch must skip the already-archived parent:
 	// refreshing its content and reactions is post-capture mutation repair,
-	// which belongs to --maintenance, not the sweep.
+	// which belongs to the rescan. The reply is newer than its pin.
 	lateReply := tsFresh(0)
 	f.mu.Lock()
 	root := f.conv("C09").findRoot(rootTS)
@@ -2744,7 +2742,7 @@ func TestSweepFetchDoesNotRefreshArchivedParent(t *testing.T) {
 	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`
 		SELECT COUNT(*) FROM reactions r JOIN messages m ON m.id = r.message_id
 		WHERE m.source_message_id = ?`), "C09:"+rootTS).Scan(&reactions))
-	assert.Zero(reactions, "a sweep fetch must not refresh the archived parent's reactions outside --maintenance")
+	assert.Zero(reactions, "a sweep fetch must not refresh the archived parent's reactions outside the rescan")
 }
 
 func TestSweepTruncatedDayFailsOnceAndConvergesViaCatchUp(t *testing.T) {
@@ -3391,7 +3389,7 @@ func TestImportDiscoversFirstReplyToOlderMessage(t *testing.T) {
 	assert.Equal(t, 1, n, "a first reply to an older message must be swept in without --full")
 }
 
-func TestMaintenanceRescanIsExplicit(t *testing.T) {
+func TestDefaultRescanRepairsEditsUnlessLimited(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
@@ -3402,16 +3400,15 @@ func TestMaintenanceRescanIsExplicit(t *testing.T) {
 	_, err := imp.Import(t.Context(), opts)
 	require.NoError(err)
 
-	// Edit the NEWEST archived message: archives ignore post-capture
-	// mutations by default, so plain incremental runs must not see it.
-	// The explicit --maintenance rescan repairs it (its inclusive upper
-	// bound covers the cursor message itself).
+	// Edit the newest archived message outside the incremental overlap.
 	f.mu.Lock()
 	last := len(f.conv("C01").Msgs) - 1
 	f.conv("C01").Msgs[last].Text = "hello 7 (stealth edit)"
 	f.mu.Unlock()
 
-	_, err = imp.Import(t.Context(), opts)
+	limited := opts
+	limited.Limit = 1
+	_, err = imp.Import(t.Context(), limited)
 	require.NoError(err)
 	var body string
 	readBody := func() string {
@@ -3420,13 +3417,11 @@ func TestMaintenanceRescanIsExplicit(t *testing.T) {
 			JOIN messages m ON m.id = mb.message_id WHERE m.source_message_id = ?`), "C01:"+ts(7)).Scan(&body))
 		return body
 	}
-	assert.Equal("hello 7", readBody(), "plain runs ignore post-capture edits")
+	assert.Equal("hello 7", readBody(), "limited runs skip the rescan")
 
-	maint := opts
-	maint.Maintenance = true
-	_, err = imp.Import(t.Context(), maint)
+	_, err = imp.Import(t.Context(), opts)
 	require.NoError(err)
-	assert.Equal("hello 7 (stealth edit)", readBody(), "--maintenance repairs edits")
+	assert.Equal("hello 7 (stealth edit)", readBody(), "unlimited runs repair edits")
 }
 
 func TestImportGoneConversationIsSkippedNotFatal(t *testing.T) {
@@ -4074,7 +4069,7 @@ func TestSweepPagesServeOneSnapshotDespiteMidWalkDeletion(t *testing.T) {
 	assert.Equal(1, n)
 }
 
-func TestMaintenanceRepairsRecentReplyUnderAncientRoot(t *testing.T) {
+func TestDefaultRescanRepairsRecentReplyUnderAncientRoot(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
@@ -4114,8 +4109,7 @@ func TestMaintenanceRepairsRecentReplyUnderAncientRoot(t *testing.T) {
 	_, err = imp.Import(t.Context(), opts)
 	require.NoError(err)
 
-	// The reply is edited at the source. Plain runs ignore post-capture
-	// mutations (the reply sits below every sweep floor now).
+	// The reply is edited below every sweep floor.
 	f.mu.Lock()
 	f.conv("C95").findRoot(ancientRoot).Replies[0].Text = "recent reply (stealth edit)"
 	f.mu.Unlock()
@@ -4130,17 +4124,8 @@ func TestMaintenanceRepairsRecentReplyUnderAncientRoot(t *testing.T) {
 	imp.now = func() time.Time { return time.Now().Add(31 * time.Minute) }
 	_, err = imp.Import(t.Context(), opts)
 	require.NoError(err)
-	assert.Equal("recent reply", readBody(), "plain runs ignore post-capture reply edits")
-
-	// --maintenance repairs it: the reply is a RECENT message, and the
-	// contract keys on message age — the root's age must not matter.
-	maint := opts
-	maint.Maintenance = true
-	imp.now = func() time.Time { return time.Now().Add(32 * time.Minute) }
-	_, err = imp.Import(t.Context(), maint)
-	require.NoError(err)
 	assert.Equal("recent reply (stealth edit)", readBody(),
-		"--maintenance must repair a recent reply even when its thread root predates the rescan window")
+		"a recent reply must be repaired even when its thread root predates the window")
 }
 
 // dropReactionsTable breaks reaction writes on both backends; PostgreSQL

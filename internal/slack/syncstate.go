@@ -50,6 +50,8 @@ type ConvState struct {
 	// across interrupted runs. It is only a scheduling marker, not a claim
 	// that any history or replies were archived.
 	LastSkippedAt string `json:"last_skipped_at,omitempty"`
+	// LastRescanAttempt orders repair work and never certifies a listing.
+	LastRescanAttempt string `json:"last_rescan_attempt,omitempty"`
 	// ThreadsPending marks conversation-level thread debt: any initial
 	// walk under --no-threads (unconditionally — a message can become a
 	// thread root after the walk), or a non-channel conversation
@@ -134,11 +136,12 @@ type SyncState struct {
 // HistoryPass is traversal progress, separate from each channel's coverage.
 // Changing the requested work starts another traversal without losing cursors.
 type HistoryPass struct {
-	Limit       int             `json:"limit,omitzero"`
-	Visited     map[string]bool `json:"visited"`
-	FetchErrors int             `json:"fetch_errors,omitzero"`
-	NoThreads   bool            `json:"no_threads,omitzero"`
-	Maintenance bool            `json:"maintenance,omitzero"`
+	RescanWindow string          `json:"rescan_window,omitempty"`
+	Limit        int             `json:"limit,omitzero"`
+	Visited      map[string]bool `json:"visited"`
+	FetchErrors  int             `json:"fetch_errors,omitzero"`
+	NoThreads    bool            `json:"no_threads,omitzero"`
+	Maintenance  bool            `json:"maintenance,omitzero"`
 }
 
 func NewSyncState() *SyncState {
