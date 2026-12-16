@@ -340,9 +340,17 @@ the archive.
 
 If msgvault cannot decode a message's text or verify the current wording after
 an edit, it keeps any archived text and counts the message under
-`Unreadable text` in the import summary.
-Each unreadable message counts as one run error. Sources lists up to 10 unreadable messages, and each run reports them until
-their text can be read.
+`Unreadable text` in the import summary. Each unreadable message counts as
+one run error. Sources lists up to 10 unreadable messages, and each run
+reports them until their text can be read.
+
+When msgvault keeps earlier text after an edit or partial retraction, it adds
+a `body_note` warning that the text may predate the change. To find it in
+the archive, look up the message ID in
+[`message_raw`](../architecture/storage.md#core-tables) and decompress
+`raw_data` with zlib. The note appears alongside `body` in the
+`imessage_json` payload. The next import that can read the current text
+removes the note, even if the wording is unchanged.
 
 An iMessage source stays bound to one `chat.db` database because archived
 messages are keyed by `chat.db` row ID. Before writing, `import-imessage` checks
