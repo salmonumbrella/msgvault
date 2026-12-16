@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-05"
+last_edited: "2026-12-16"
 title: Text Messages
 description: Import chats and texts from common exports, and browse synchronized Teams and Discord conversations in msgvault.
 ---
@@ -551,13 +551,29 @@ Messenger DYI exports can contain JSON, HTML, or both. By default,
 millisecond timestamps and richer reaction data. To force a specific format,
 pass `--format html`, `--format json`, or `--format both`.
 
+When a JSON or end-to-end encrypted export reports an unsend, msgvault
+marks the archived message as deleted from source. The conversation must
+appear once in the export, and exactly one archived message must match the
+sender's exact name and timestamp to the millisecond. A live match in the
+same export prevents a new mark. Importing an older export keeps existing
+marks.
+
+msgvault skips HTML copies and older messages with positional IDs and
+whole-second timestamps, which could also be HTML copies. It never adds
+a placeholder for an unsend. Old blank placeholders without attachments
+do not count as matches.
+
+You can still find the original text, attachments, and reactions with
+[`--deletion-scope deleted`](searching.md#source-deleted-messages).
+Default searches omit marked messages, and `gc` can remove them on SQLite.
+
 ### Flags
 
 | Flag | Default | Description |
 |---|---|---|
 | `--me` | (required) | Your synthetic Messenger identifier, e.g. `test.user@facebook.messenger` |
 | `--format` | `auto` | Export format to import: `auto`, `json`, `html`, or `both` |
-| `--limit` | `0` | Limit number of messages (for testing) |
+| `--limit` | `0` | Limit message writes for testing. New unsend marks count toward the limit and run before live messages in each conversation. |
 | `--no-resume` | `false` | Start fresh instead of resuming an interrupted import |
 | `--checkpoint-interval` | `200` | Save progress every N messages |
 

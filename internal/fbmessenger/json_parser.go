@@ -47,6 +47,7 @@ type rawJSONReaction struct {
 type rawJSONMessage struct {
 	SenderName   string            `json:"sender_name"`
 	TimestampMs  int64             `json:"timestamp_ms"`
+	IsUnsent     bool              `json:"is_unsent"`
 	Content      string            `json:"content"`
 	Type         string            `json:"type"`
 	Photos       []rawJSONPhoto    `json:"photos"`
@@ -189,14 +190,16 @@ func ParseJSONThread(rootDir, threadDir string) (*Thread, error) {
 	}
 	thread.Messages = make([]Message, 0, len(rawConcat))
 	for idx, m := range rawConcat {
-		msg := Message{
-			Index:      idx,
-			SenderName: DecodeMojibake(m.SenderName),
-			Type:       m.Type,
-		}
+		msg := Message{SenderName: DecodeMojibake(m.SenderName)}
 		if m.TimestampMs > 0 {
 			msg.SentAt = time.UnixMilli(m.TimestampMs).UTC()
 		}
+		if m.IsUnsent {
+			thread.Unsent = append(thread.Unsent, msg)
+			continue
+		}
+		msg.Index = idx
+		msg.Type = m.Type
 		msg.Body = renderJSONBody(m)
 		msg.IdentityBody = msg.Body
 		msg.Attachments = resolveAttachments(absRoot, m)

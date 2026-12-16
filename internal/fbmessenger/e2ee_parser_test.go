@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,8 +24,8 @@ func TestParseE2EEJSONFile_Simple(t *testing.T) {
 	assert.Len(th.Participants, 2)
 	assert.Equal("e2ee_json", th.Format)
 	assert.Equal("alice_1", th.DirName)
-	// Unsent message should be filtered out.
 	require.Len(th.Messages, 3)
+	assert.Equal([]Message{{SenderName: "Test User", SentAt: time.UnixMilli(1600000180000).UTC()}}, th.Unsent)
 	// Messages must be chronological ascending.
 	for i := 1; i < len(th.Messages); i++ {
 		assert.False(th.Messages[i-1].SentAt.After(th.Messages[i].SentAt),

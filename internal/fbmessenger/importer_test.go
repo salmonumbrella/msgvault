@@ -1361,6 +1361,23 @@ func TestImportDYI_SynthesizedSenderLinkedToConversation(t *testing.T) {
 	assert.Equal(t, 1, n, "orphan sender not linked to conversation")
 }
 
+func TestImportDYI_UnsentSenderlessPreservesNames(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root, dir := messengerThreadDir(t)
+	run := func(messages string) {
+		writeMessengerFile(t, dir, messengerJSON(messages))
+		require.False(t, importFixture(t, st, root).HardErrors)
+	}
+	run(`{"sender_name":"José","timestamp_ms":1600000000000,"content":"one"},` +
+		`{"sender_name":"Jose","timestamp_ms":1600000000001,"content":"two"}`)
+	joseAccent := messageIDAt(t, st, "inbox/alice_TEST", 0)
+	jose := messageIDAt(t, st, "inbox/alice_TEST", 1)
+	run(`{"timestamp_ms":1600000000000,"content":"one"},` +
+		`{"sender_name":"Jose","timestamp_ms":1600000000001,"content":"two"}`)
+	checkArchivedMessage(t, st, joseAccent, "José", "one", false)
+	checkArchivedMessage(t, st, jose, "Jose", "two", false)
+}
+
 // TestImportDYI_SenderIDPreservedOnReimport verifies that re-importing a
 // thread whose message sender no longer resolves (e.g. the participant
 // was renamed or the second import uses a different fixture) does not
