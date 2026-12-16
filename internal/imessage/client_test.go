@@ -1004,7 +1004,8 @@ func TestImportFullRetractionClearsBodyNote(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, run().BodiesUndecoded)
 	fields := readRevisionRaw(t, st, id)
-	assert.Equal(t, "", fields["body"])
+	assert.Contains(t, fields, "body")
+	assert.Empty(t, fields["body"])
 	assert.NotContains(t, fields, "body_note")
 }
 
