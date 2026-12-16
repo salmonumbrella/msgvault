@@ -1861,12 +1861,7 @@ func upsertMessageWith(q querier, d Dialect, msg *Message) (int64, bool, string,
 		}
 	}
 	if msg.RequireSameIdentity && prior.found {
-		sentAt := msg.SentAt
-		if d.DriverName() == postgresDriverName {
-			// pgx drops fractional microseconds when encoding timestamps.
-			sentAt.Time = sentAt.Time.Truncate(time.Microsecond)
-		}
-		if !prior.conversationID.Valid || prior.conversationID.Int64 != msg.ConversationID || !nullTimeEqual(prior.sentAt, sentAt) {
+		if !prior.conversationID.Valid || prior.conversationID.Int64 != msg.ConversationID || !messageIdentityTimeEqual(d.DriverName(), prior.sentAt, msg.SentAt) {
 			return 0, false, "", fmt.Errorf("%s message %s: %w", msg.MessageType, msg.SourceMessageID, ErrMessageIdentityMismatch)
 		}
 	}
@@ -4520,6 +4515,14 @@ func (s *Store) ClearMessageRepliesContext(ctx context.Context, sourceID int64, 
 	})
 }
 
+// messageIdentityTimeEqual accounts for PostgreSQL's timestamp precision.
+func messageIdentityTimeEqual(driver string, stored, incoming sql.NullTime) bool {
+	if driver == postgresDriverName {
+		incoming.Time = incoming.Time.Truncate(time.Microsecond)
+	}
+	return nullTimeEqual(stored, incoming)
+}
+
 // CheckMessageIdentityContext checks available identity evidence before a mutation.
 func (s *Store) CheckMessageIdentityContext(ctx context.Context, sourceID int64, messageID, conversationID string, sentAt sql.NullTime) error {
 	var conversation sql.NullString
@@ -4531,10 +4534,7 @@ func (s *Store) CheckMessageIdentityContext(ctx context.Context, sourceID int64,
 	if err != nil {
 		return err
 	}
-	if s.dialect.DriverName() == postgresDriverName {
-		sentAt.Time = sentAt.Time.Truncate(time.Microsecond)
-	}
-	if !conversation.Valid || conversation.String != conversationID || (sentAt.Valid && !nullTimeEqual(storedTime, sentAt)) {
+	if !conversation.Valid || conversation.String != conversationID || (sentAt.Valid && !messageIdentityTimeEqual(s.dialect.DriverName(), storedTime, sentAt)) {
 		return fmt.Errorf("message %s: %w", messageID, ErrMessageIdentityMismatch)
 	}
 	return nil

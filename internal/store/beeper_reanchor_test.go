@@ -149,3 +149,53 @@ func TestApplyBeeperReanchorRecoversAbandonedRunningSync(t *testing.T) {
 	require.NoError(st.DB().QueryRowContext(ctx, st.Rebind(`SELECT COUNT(*) FROM sync_runs WHERE source_id = ? AND status = 'running'`), beeperSrc.ID).Scan(&stillRunning))
 	assert.Equal(0, stillRunning)
 }
+
+func TestBeeperRekeyMarksOnlyAffectedConversationDirty(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	src, err := st.GetOrCreateSourceContext(ctx, "beeper", "synthetic")
+	require.NoError(t, err)
+	room, err := st.EnsureConversationWithTypeContext(ctx, src.ID, "room", "direct_chat", "Room")
+	require.NoError(t, err)
+	other, err := st.EnsureConversationWithTypeContext(ctx, src.ID, "other", "direct_chat", "Other")
+	require.NoError(t, err)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	id, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: src.ID, ConversationID: room, SourceMessageID: "one", MessageType: "beeper", SentAt: sql.NullTime{Time: base, Valid: true}})
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, `DELETE FROM archive_metadata WHERE key LIKE 'conversation_policy_activity_dirty:%'`)
+	require.NoError(t, err)
+	// Failure to mark activity must roll back the rekey and timestamp too.
+	if !st.IsPostgreSQL() {
+		_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER reject_rekey_dirty BEFORE INSERT ON archive_metadata WHEN NEW.key LIKE 'conversation_policy_activity_dirty:%' BEGIN SELECT RAISE(ABORT, 'dirty rejected'); END`)
+		require.NoError(t, err)
+		_, err = st.ApplyBeeperReanchor(ctx, src.ID, store.BeeperReanchorApply{Rekeys: []store.BeeperMessageRekey{{MessageID: id, NewSourceMessageID: "two", NewTimestamp: base.Add(time.Hour)}}, SyncStateJSON: `{}`})
+		require.Error(t, err)
+		var sourceID string
+		var sent time.Time
+		require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`SELECT source_message_id, sent_at FROM messages WHERE id = ?`), id).Scan(&sourceID, &sent))
+		assert.Equal(t, "one", sourceID)
+		assert.True(t, sent.Equal(base))
+		_, err = st.DB().ExecContext(ctx, `DROP TRIGGER reject_rekey_dirty`)
+		require.NoError(t, err)
+	}
+	_, err = st.ApplyBeeperReanchor(ctx, src.ID, store.BeeperReanchorApply{Rekeys: []store.BeeperMessageRekey{{MessageID: id, NewSourceMessageID: "two", NewTimestamp: base.Add(time.Hour)}}, SyncStateJSON: `{}`})
+	require.NoError(t, err)
+	_, found, err := st.GetArchiveMarker(ctx, fmt.Sprintf("conversation_policy_activity_dirty:%d", room))
+	require.NoError(t, err)
+	assert.True(t, found)
+	_, found, err = st.GetArchiveMarker(ctx, fmt.Sprintf("conversation_policy_activity_dirty:%d", other))
+	require.NoError(t, err)
+	assert.False(t, found)
+	// Retire the row again, then exercise the single-message recovery path.
+	_, err = st.ApplyBeeperReanchor(ctx, src.ID, store.BeeperReanchorApply{SyncStateJSON: `{}`})
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, `DELETE FROM archive_metadata WHERE key LIKE 'conversation_policy_activity_dirty:%'`)
+	require.NoError(t, err)
+	ok, err := st.RekeyInvalidatedBeeperMessage(ctx, src.ID, id, "three", base.Add(2*time.Hour))
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, found, err = st.GetArchiveMarker(ctx, fmt.Sprintf("conversation_policy_activity_dirty:%d", room))
+	require.NoError(t, err)
+	assert.True(t, found)
+}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -477,6 +478,13 @@ func (s *Store) RekeyInvalidatedBeeperMessage(
 		if err := s.recomputeConversationStatsWith(boundQuerier{ctx: ctx, q: tx}, "id = (SELECT conversation_id FROM messages WHERE id = ?)", messageID); err != nil {
 			return err
 		}
+		var conversationID sql.NullInt64
+		if err := tx.QueryRowContext(ctx, `SELECT conversation_id FROM messages WHERE id = ?`, messageID).Scan(&conversationID); err != nil {
+			return err
+		}
+		if err := markConversationPolicyActivityDirtyWith(boundQuerier{ctx: ctx, q: tx}, conversationID.Int64); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
 			UPDATE beeper_media_occurrences
 			SET source_message_id = ?, updated_at = %s
@@ -748,6 +756,7 @@ func (s *Store) ApplyBeeperReanchor(
 		result.RetiredCount = retiredCount
 
 		// Step 2: Bind verified overlap messages to their reassigned live IDs.
+		changedConversations := make(map[int64]struct{})
 		for _, rk := range req.Rekeys {
 			ts := sql.NullTime{Time: rk.NewTimestamp, Valid: !rk.NewTimestamp.IsZero()}
 			res, err := tx.ExecContext(ctx, `
@@ -770,9 +779,27 @@ func (s *Store) ApplyBeeperReanchor(
 				return fmt.Errorf("archived message %d not found on source %d", rk.MessageID, sourceID)
 			}
 			result.RekeyedCount++
+			if ts.Valid {
+				var conversationID sql.NullInt64
+				if err := tx.QueryRowContext(ctx, `SELECT conversation_id FROM messages WHERE id = ?`, rk.MessageID).Scan(&conversationID); err != nil {
+					return err
+				}
+				if conversationID.Valid {
+					changedConversations[conversationID.Int64] = struct{}{}
+				}
+			}
 		}
-		if len(req.Rekeys) > 0 {
-			if err := s.recomputeConversationStatsWith(boundQuerier{ctx: ctx, q: tx}, "source_id = ?", sourceID); err != nil {
+		conversationIDs := make([]int64, 0, len(changedConversations))
+		for conversationID := range changedConversations {
+			conversationIDs = append(conversationIDs, conversationID)
+		}
+		slices.Sort(conversationIDs)
+		q := boundQuerier{ctx: ctx, q: tx}
+		for _, conversationID := range conversationIDs {
+			if err := s.recomputeConversationStatsWith(q, "id = ?", conversationID); err != nil {
+				return err
+			}
+			if err := markConversationPolicyActivityDirtyWith(q, conversationID); err != nil {
 				return err
 			}
 		}

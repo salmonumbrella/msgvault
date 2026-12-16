@@ -517,6 +517,10 @@ func (imp *Importer) BackfillMedia(ctx context.Context, opts ImportOptions) (*Im
 		return sum, err
 	}
 	if alreadyMarked {
+		if opts.Scheduled || isMessageIdentityPause(markerReason) {
+			sum.ReanchorRequired = true
+			return sum, &ReanchorPausedError{AccountID: opts.AccountID, Reason: markerReason}
+		}
 		verifyErr := imp.verifyAnchorsReadOnly(ctx, src.ID, opts.AccountID, state)
 		if errors.Is(verifyErr, ErrNeedsReanchor) {
 			sum.ReanchorRequired = true
@@ -654,6 +658,18 @@ func (imp *Importer) BackfillMedia(ctx context.Context, opts ImportOptions) (*Im
 			sum.FetchErrors++
 			sum.Errors++
 			continue
+		}
+		if m.ID != item.SourceMessageID || m.ChatID != item.ChatID || m.Timestamp.IsZero() {
+			err = fmt.Errorf("%w: fetched message identity differs: %w", ErrNeedsReanchor, store.ErrMessageIdentityMismatch)
+		} else {
+			err = imp.checkMessageIdentity(ctx, &chatScope{sourceID: src.ID, chatID: item.ChatID, opts: opts}, m)
+		}
+		if err != nil {
+			if errors.Is(err, ErrNeedsReanchor) {
+				sum.ReanchorRequired = true
+				err = imp.recordReanchorRequired(ctx, opts, src.ID, err)
+			}
+			return sum, err
 		}
 		itemOpts := opts
 		itemOpts.MediaConversation = attachmentpolicy.Conversation{

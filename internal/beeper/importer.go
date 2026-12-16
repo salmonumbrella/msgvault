@@ -330,7 +330,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		return sum, err
 	}
 	if alreadyMarked {
-		if opts.Scheduled || strings.HasPrefix(markerReason, "Beeper message identity mismatch;") {
+		if opts.Scheduled || isMessageIdentityPause(markerReason) {
 			sum.ReanchorRequired = true
 			return sum, &ReanchorPausedError{AccountID: opts.AccountID, Reason: markerReason}
 		}
@@ -1437,6 +1437,10 @@ func (imp *Importer) recordChatFetchError(ctx context.Context, cc *chatScope, su
 	sum.FetchErrors++
 	sum.Errors++
 	return nil
+}
+
+func isMessageIdentityPause(reason string) bool {
+	return strings.HasPrefix(reason, "Beeper message identity mismatch;")
 }
 
 // recordReanchorRequired stores the marker for a source whose message IDs may

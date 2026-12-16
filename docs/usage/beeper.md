@@ -511,6 +511,7 @@ sources appears twice in search. To search one copy, see
   Even when the anchors match, msgvault checks each message before replacing
   it. If the same ID turns up in another chat or with a different send time,
   sync keeps the archived message and marks the account as needing re-anchor.
+  Media backfill also checks fetched message identity and pauses on a mismatch.
   Scheduled syncs and unfiltered manual runs skip that account, and Sources
   shows it as unscheduled with `Re-anchor required`. To
   recover without deleting archived history or losing source identity, preview
