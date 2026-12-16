@@ -200,7 +200,7 @@ func (imp *Importer) importApple(
 	if storeIdentity == "" {
 		markersAvailable, aggregates = false, nil
 	}
-	edits, err := fetchAppleEdits(ctx, db, aggregates)
+	editIndex, err := indexAppleEdits(ctx, db)
 	if err != nil {
 		return nil, fmt.Errorf("read Apple message edits: %w", err)
 	}
@@ -322,6 +322,10 @@ func (imp *Importer) importApple(
 			}
 		}
 
+		edits, err := fetchAppleEdits(ctx, db, editIndex, chat.RowID, aggregates)
+		if err != nil {
+			return summary, fmt.Errorf("read Apple message edits: %w", err)
+		}
 		marker := appleChatMarker(aggregates, chat, conversationID)
 		if marker != "" && previousMarkers[chat.RowID] == marker {
 			imp.progress.OnChatComplete(canonicalChatJID, 0)

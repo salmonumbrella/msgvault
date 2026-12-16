@@ -27,7 +27,7 @@ func appleProtoField(metadata []byte, want uint64) (payload []byte, number uint6
 			var v uint64
 			v, size = binary.Uvarint(metadata)
 			if field == want {
-				payload, number = nil, v
+				number = v
 			}
 		case 1:
 			size = 8
@@ -42,7 +42,7 @@ func appleProtoField(metadata []byte, want uint64) (payload []byte, number uint6
 			}
 			size = width + payloadSize
 			if field == want {
-				payload, number = metadata[width:size], 0
+				payload = metadata[width:size]
 			}
 		case 5:
 			size = 4

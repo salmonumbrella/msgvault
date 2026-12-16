@@ -3215,7 +3215,9 @@ You must pass `--phone` in E.164 format, for example `+447700900000`.
 | `--no-build-cache` | No | Skip analytics cache refresh after this import |
 
 Android `msgstore.db` imports return an error if you set `--after` or
-`--before`.
+`--before`. Android import checkpoints track progress but do not resume an
+interrupted import; rerun the import to retry. Individual message write errors
+are reported in the import summary even when the sync is marked completed.
 
 `--format text` requires all flags marked Text and rejects database-only flags
 `--contacts`, `--limit`, `--display-name`, `--full`, `--after`, and `--before`.
