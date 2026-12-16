@@ -107,13 +107,18 @@ its placeholder. Other encrypted events stay as
 When a newer encrypted edit names a message from the same sender in the same
 room, msgvault marks the message as edited and keeps its text searchable.
 In the archive, look for `matrix_pending_edit_note` in `messages.metadata` to
-see whether the text may predate an edit. Sync checks existing placeholders
-even without backup keys. It tracks up to 32 pending edit IDs per message
-and checks for older surviving edits before clearing the last warning.
+see whether the text may predate an edit. When you first use this feature,
+change room filters or run a full sync, msgvault checks all selected
+placeholders in batches, even without backup keys. Incremental syncs check
+new edits and retry those whose originals were missing.
 
-Senders using MSC4392 can encrypt the relation itself. Those edits cannot be
-flagged. Replies and reactions also lose their links because the Matrix
-specification requires msgvault to ignore relations inside encrypted content.
+The warning tracks up to 32 edit IDs per message. If redactions remove all
+tracked edits, sync checks for older surviving edits to that message.
+
+An edit needs a visible `m.replace` relation for this warning. The Matrix
+library used by msgvault (mautrix) keeps that relation visible in MSC4392
+mode. It can hide reply and reaction links, which msgvault cannot recover
+from relations inside the encrypted content.
 
 Sync also recovers earlier placeholders in quiet or left rooms that pass your
 room filters. Newly archived placeholders get an immediate attempt, while a

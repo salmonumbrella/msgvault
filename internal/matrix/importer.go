@@ -67,7 +67,7 @@ type RoomState struct {
 const mediaDiscoveryVersion = 1
 
 type SyncState struct {
-	PendingEditsThrough      int64                 `json:"pending_edits_through,omitzero"`
+	EditsDiscovered          bool                  `json:"edits_discovered,omitzero"`
 	MediaDiscoveryVersion    int                   `json:"media_discovery_version,omitzero"`
 	MediaDiscoveryScope      string                `json:"media_discovery_scope,omitempty"`
 	MediaDiscoveryAfter      int64                 `json:"media_discovery_after,omitzero"`
@@ -265,7 +265,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 	}
 	scope := mediaDiscoveryScope(opts)
 	if state.MediaDiscoveryScope != scope {
-		state.PendingEditsThrough = 0
+		state.EditsDiscovered = false
 	}
 	recoveryErr := imp.recoverPlaceholders(ctx, source.ID, state, opts, sum)
 	if recoveryErr != nil || sum.BackupFailure != nil {
@@ -959,7 +959,7 @@ func (imp *Importer) redact(ctx context.Context, sourceID, convID int64, roomID 
 			if err != nil {
 				return true, err
 			}
-			if err := imp.updateEncryptedEdit(ctx, sourceID, convID, edit.Content.AsEncrypted().RelatesTo.GetReplaceID(), edit, false); err != nil {
+			if err := imp.removeEncryptedEdit(ctx, sourceID, convID, edit.Content.AsEncrypted().RelatesTo.GetReplaceID(), edit); err != nil {
 				return true, err
 			}
 		}
@@ -1063,20 +1063,10 @@ func (imp *Importer) persistMessage(ctx context.Context, sourceID, convID int64,
 		Snippet: sql.NullString{String: snippet(body), Valid: body != ""}, SizeEstimate: int64(len(body)),
 	}
 	existingID := existing[evt.ID.String()]
-	var matrix store.MatrixPersist
-	if evt.Mautrix.WasEncrypted {
-		// Decrypted content only ever replaces its own placeholder.
-		if existingID == 0 {
-			return store.ErrMatrixPlaceholderGone
-		}
-		matrix.Placeholder = existingID
-	} else if evt.Type == event.EventEncrypted {
-		matrix.SessionID = evt.Content.AsEncrypted().SessionID.String()
-	}
-	messageID, err := imp.store.PersistMatrixMessageContext(ctx, &store.MessagePersistData{
+	messageID, err := imp.writeMessage(ctx, &store.MessagePersistData{
 		Message: msg, BodyText: sql.NullString{String: body, Valid: body != ""}, RawMIME: raw, RawFormat: rawFormat,
 		FTS: &store.FTSDoc{Body: body}, PreserveLabels: true,
-	}, matrix)
+	}, evt, existingID)
 	if err != nil {
 		return fmt.Errorf("persist Matrix event %s: %w", evt.ID, err)
 	}
@@ -1110,6 +1100,26 @@ func (imp *Importer) persistMessage(ctx context.Context, sourceID, convID int64,
 		sum.MessagesAdded++
 	}
 	return nil
+}
+
+func (imp *Importer) writeMessage(ctx context.Context, data *store.MessagePersistData, evt *event.Event, existingID int64) (int64, error) {
+	var matrix store.MatrixPersist
+	if evt.Mautrix.WasEncrypted {
+		// Decrypted content only ever replaces its own placeholder.
+		if existingID == 0 {
+			return 0, store.ErrMatrixPlaceholderGone
+		}
+		matrix.Placeholder = existingID
+	} else if evt.Type == event.EventEncrypted {
+		content := evt.Content.AsEncrypted()
+		matrix.SessionID = content.SessionID.String()
+		if content.RelatesTo.GetReplaceID() != "" {
+			// Persist the retry with the placeholder, even if the room's next
+			// checkpoint fails or SQLite reuses an old message ID.
+			data.Metadata = &sql.NullString{String: `{"matrix_edit_target":""}`, Valid: true}
+		}
+	}
+	return imp.store.PersistMatrixMessageContext(ctx, data, matrix)
 }
 
 func (imp *Importer) rememberPendingReply(ctx context.Context, messageID int64, target id.EventID) error {
@@ -1150,9 +1160,23 @@ type editState struct {
 	Pending  map[string]int64 `json:"matrix_pending_edits"`
 	Overflow bool             `json:"matrix_pending_edits_truncated"`
 	Conflict string           `json:"matrix_replay_conflict"`
+	Target   *string          `json:"matrix_edit_target"`
 	stored   sql.NullString
 }
 
+func (s editState) oldestPending() appliedEdit {
+	var oldest appliedEdit
+	for key, ts := range s.Pending {
+		candidate := appliedEdit{EventID: key, TS: ts}
+		if oldest.EventID == "" || candidate.before(oldest.EventID, oldest.TS) {
+			oldest = candidate
+		}
+	}
+	return oldest
+}
+
+// Keep every tracked edit newer than every omitted one, even after
+// redactions free slots. Then pruning by timestamp cannot hide a survivor.
 func (s *editState) remember(evt *event.Event) bool {
 	key := evt.ID.String()
 	if _, exists := s.Pending[key]; exists || s.EventID == key || !s.olderThan(evt) {
@@ -1161,19 +1185,18 @@ func (s *editState) remember(evt *event.Event) bool {
 	if s.Pending == nil {
 		s.Pending = make(map[string]int64)
 	}
-	s.Pending[key] = evt.Timestamp
-	if len(s.Pending) > maxPendingEdits {
-		oldest := key
-		for candidate, ts := range s.Pending {
-			if (appliedEdit{EventID: candidate, TS: ts}).before(oldest, s.Pending[oldest]) {
-				oldest = candidate
-			}
-		}
-		delete(s.Pending, oldest)
-		changed := !s.Overflow || oldest != key
+	if len(s.Pending) == maxPendingEdits || s.Overflow {
+		oldest := s.oldestPending()
+		changed := !s.Overflow
 		s.Overflow = true
-		return changed
+		if !oldest.olderThan(evt) {
+			return changed
+		}
+		if len(s.Pending) == maxPendingEdits {
+			delete(s.Pending, oldest.EventID)
+		}
 	}
+	s.Pending[key] = evt.Timestamp
 	return true
 }
 
@@ -1189,8 +1212,14 @@ func (s editState) pendingMetadata() map[string]any {
 	return values
 }
 
+type pendingEdit struct {
+	messageID int64
+	event     *event.Event
+	state     editState
+}
+
 // On replay trust only the stored placeholder, including its room and sender.
-func (imp *Importer) archivedReplacement(ctx context.Context, sourceID, convID int64, eventID id.EventID) (*event.Event, error) {
+func (imp *Importer) archivedReplacement(ctx context.Context, sourceID, convID int64, eventID id.EventID) (*pendingEdit, error) {
 	placeholder, edit, err := imp.editTarget(ctx, sourceID, convID, eventID)
 	if err != nil || edit == nil || edit.Type != event.EventEncrypted || edit.Sender == "" {
 		return nil, err
@@ -1198,7 +1227,7 @@ func (imp *Importer) archivedReplacement(ctx context.Context, sourceID, convID i
 	return imp.pendingReplacement(ctx, placeholder, edit)
 }
 
-func (imp *Importer) pendingReplacement(ctx context.Context, placeholder int64, edit *event.Event) (*event.Event, error) {
+func (imp *Importer) pendingReplacement(ctx context.Context, placeholder int64, edit *event.Event) (*pendingEdit, error) {
 	pending, deleted, err := imp.store.MatrixEncryptedEventPending(ctx, placeholder, edit.ID.String())
 	if err != nil || !pending || deleted {
 		return nil, err
@@ -1207,46 +1236,36 @@ func (imp *Importer) pendingReplacement(ctx context.Context, placeholder int64, 
 	if err != nil || state.Conflict != "" {
 		return nil, err
 	}
-	return edit, nil
+	return &pendingEdit{placeholder, edit, state}, nil
 }
 
-func (imp *Importer) updateEncryptedEdit(ctx context.Context, sourceID, convID int64, target id.EventID, edit *event.Event, pending bool) error {
+func (imp *Importer) removeEncryptedEdit(ctx context.Context, sourceID, convID int64, target id.EventID, edit *event.Event) error {
 	if target == "" {
 		return nil
 	}
 	messageID, original, err := imp.editTarget(ctx, sourceID, convID, target)
-	if err != nil {
+	if err != nil || original == nil {
 		return err
 	}
-	if original == nil || (pending && !validReplacementTarget(original, edit)) {
-		return nil
-	}
+	return imp.forgetEncryptedEdit(ctx, convID, messageID, original, edit)
+}
+
+func (imp *Importer) forgetEncryptedEdit(ctx context.Context, convID, messageID int64, original, edit *event.Event) error {
 	state, err := imp.editState(ctx, messageID)
-	if err != nil {
+	if _, exists := state.Pending[edit.ID.String()]; err != nil || !exists {
 		return err
 	}
-	if pending {
-		if state.Conflict != "" || !state.remember(edit) {
-			return nil
-		}
-	} else {
-		if _, exists := state.Pending[edit.ID.String()]; !exists {
-			return nil
-		}
-		delete(state.Pending, edit.ID.String())
-		if len(state.Pending) == 0 && state.Overflow {
-			// The last tracked edit is gone. Only now do we need the older
-			// placeholders, including any that survived a run of redactions.
-			state.Overflow = false
-			_, err := imp.visitPendingEdits(ctx, convID, 0, target, func(candidate *event.Event) error {
-				if candidate.ID != edit.ID && validReplacementTarget(original, candidate) {
-					state.remember(candidate)
-				}
-				return nil
-			})
-			if err != nil {
-				return err
+	delete(state.Pending, edit.ID.String())
+	if len(state.Pending) == 0 && state.Overflow {
+		state.Overflow = false
+		err := imp.visitPendingEdits(ctx, convID, false, original.ID, func(candidate *pendingEdit) error {
+			if candidate.event.ID != edit.ID && validReplacementTarget(original, candidate.event) {
+				state.remember(candidate.event)
 			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
 	}
 	return imp.saveEditState(ctx, messageID, state)
@@ -1269,11 +1288,14 @@ func (imp *Importer) persistEdit(ctx context.Context, sourceID, convID int64, ev
 	if messageID == 0 {
 		return errRelationTargetMissing
 	}
+	if original == nil {
+		return nil
+	}
 	allowed := editAllowed(original, evt)
 	if evt.Mautrix.WasEncrypted && (!allowed || original.Type == event.EventEncrypted) {
 		// Queued and rejected edits are no longer encrypted. An applied
 		// edit instead clears its warning atomically with the new text.
-		if err := imp.updateEncryptedEdit(ctx, sourceID, convID, target, evt, false); err != nil {
+		if err := imp.forgetEncryptedEdit(ctx, convID, messageID, original, evt); err != nil {
 			return err
 		}
 	}
@@ -1281,14 +1303,7 @@ func (imp *Importer) persistEdit(ctx context.Context, sourceID, convID int64, ev
 		return nil
 	}
 	if original.Type == event.EventEncrypted {
-		raw, err := json.Marshal(evt, json.Deterministic(true))
-		if err != nil {
-			return fmt.Errorf("encode Matrix edit %s: %w", evt.ID, err)
-		}
-		if err := imp.store.QueueMatrixPendingEdit(ctx, messageID, evt.ID.String(), evt.Timestamp, raw, maxPendingEdits); err != nil {
-			return err
-		}
-		return errRelationTargetMissing
+		return imp.queueEdit(ctx, messageID, evt)
 	}
 	current, err := imp.editState(ctx, messageID)
 	if err != nil || !current.olderThan(evt) {
@@ -1298,7 +1313,22 @@ func (imp *Importer) persistEdit(ctx context.Context, sourceID, convID int64, ev
 	return imp.applyEdit(ctx, messageID, editedBody(original, evt.Content.AsMessage().NewContent), content, original.Type, current, conversation, opts, sum)
 }
 
+func (imp *Importer) queueEdit(ctx context.Context, messageID int64, evt *event.Event) error {
+	raw, err := json.Marshal(evt, json.Deterministic(true))
+	if err != nil {
+		return fmt.Errorf("encode Matrix edit %s: %w", evt.ID, err)
+	}
+	if err := imp.store.QueueMatrixPendingEdit(ctx, messageID, evt.ID.String(), evt.Timestamp, raw, maxPendingEdits); err != nil {
+		return err
+	}
+	return errRelationTargetMissing
+}
+
 func (imp *Importer) editTarget(ctx context.Context, sourceID, convID int64, target id.EventID) (int64, *event.Event, error) {
+	return imp.lookupEditTarget(ctx, sourceID, convID, target, false)
+}
+
+func (imp *Importer) lookupEditTarget(ctx context.Context, sourceID, convID int64, target id.EventID, includeDeleted bool) (int64, *event.Event, error) {
 	found, err := imp.store.MessageExistsBatchContext(ctx, sourceID, []string{target.String()})
 	if err != nil {
 		return 0, nil, err
@@ -1311,7 +1341,7 @@ func (imp *Importer) editTarget(ctx context.Context, sourceID, convID int64, tar
 	if err != nil {
 		return 0, nil, err
 	}
-	if targetMessage.ConversationID != convID || targetMessage.Deleted {
+	if targetMessage.ConversationID != convID || targetMessage.Deleted && !includeDeleted {
 		return messageID, nil, nil
 	}
 	original, err := imp.archivedEvent(ctx, messageID)
@@ -1489,8 +1519,8 @@ func (imp *Importer) restoreAfterEditRedaction(ctx context.Context, sourceID int
 					if err != nil {
 						return err
 					}
-					if pending != nil && pending.Content.AsEncrypted().RelatesTo.GetReplaceID() == original.ID && validReplacementTarget(original, pending) {
-						state.remember(pending)
+					if pending != nil && pending.event.Content.AsEncrypted().RelatesTo.GetReplaceID() == original.ID && validReplacementTarget(original, pending.event) {
+						state.remember(pending.event)
 					}
 					continue
 				}
@@ -1529,11 +1559,11 @@ func (imp *Importer) restoreAfterEditRedaction(ctx context.Context, sourceID int
 				if first := owners[item.ciphertext]; first != nil && compareRelations(first, edit) < 0 {
 					continue
 				}
-				allowed, err := imp.claim(ctx, target.ConversationID, *item.claim, edit.ID)
+				holder, err := imp.claim(ctx, target.ConversationID, *item.claim, edit.ID)
 				if err != nil {
 					return err
 				}
-				if !allowed {
+				if holder != edit.ID.String() {
 					continue
 				}
 			}

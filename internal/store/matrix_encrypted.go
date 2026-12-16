@@ -189,6 +189,23 @@ func (s *Store) MatrixDueEncryptedEvents(ctx context.Context, conversationID, af
 		WHERE e.conversation_id = ? AND NOT e.recovered AND e.message_id > ?`+dueWhere+` ORDER BY e.message_id LIMIT ?`, args...)
 }
 
+// MatrixEncryptedEdits pages through replacements of target. An empty
+// target selects unresolved edits. Legacy discovery includes all placeholders.
+func (s *Store) MatrixEncryptedEdits(ctx context.Context, conversationID, afterID int64, all bool, target string, limit int) ([]MatrixEncryptedEvent, error) {
+	if all {
+		return s.MatrixDueEncryptedEvents(ctx, conversationID, afterID, MatrixRecoveryDue{All: true}, limit)
+	}
+	field := "m.metadata ->> 'matrix_edit_target'"
+	if !s.IsPostgreSQL() {
+		field = "CASE WHEN json_valid(m.metadata) THEN " + field + " END"
+	}
+	return s.matrixEncryptedEvents(ctx, `SELECT e.message_id, e.ciphertext FROM matrix_encrypted_events e
+		JOIN messages m ON m.id = e.message_id
+		WHERE e.conversation_id = ? AND NOT e.recovered AND e.message_id > ?
+		  AND m.deleted_from_source_at IS NULL AND `+field+` = ?
+		ORDER BY e.message_id LIMIT ?`, conversationID, afterID, target, limit)
+}
+
 // MatrixPendingEventsBySession returns the next page of pending events in a
 // room encrypted with sessionID, after afterID.
 func (s *Store) MatrixPendingEventsBySession(ctx context.Context, conversationID int64, sessionID string, afterID int64, limit int) ([]MatrixEncryptedEvent, error) {
@@ -286,8 +303,8 @@ func (s *Store) MatrixMegolmClaim(ctx context.Context, conversationID int64, ses
 }
 
 // ClaimMatrixMegolmIndex records eventID as the first user of a Megolm message
-// index unless another event already holds it, and reports whether eventID holds it.
-func (s *Store) ClaimMatrixMegolmIndex(ctx context.Context, conversationID int64, sessionID string, index uint, eventID string) (bool, error) {
+// index unless another event already holds it, and returns the holder.
+func (s *Store) ClaimMatrixMegolmIndex(ctx context.Context, conversationID int64, sessionID string, index uint, eventID string) (string, error) {
 	var holder string
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
 		q := boundQuerier{ctx: ctx, q: tx}
@@ -301,7 +318,7 @@ func (s *Store) ClaimMatrixMegolmIndex(ctx context.Context, conversationID int64
 		return q.QueryRow(`SELECT event_id FROM matrix_megolm_claims WHERE conversation_id = ? AND session_id = ? AND message_index = ?`,
 			conversationID, sessionID, index).Scan(&holder)
 	})
-	return holder == eventID, err
+	return holder, err
 }
 
 // ReassignMatrixMegolmClaim gives a Megolm message index to an earlier event.
