@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -211,7 +212,7 @@ func TestTargetStartRejections(t *testing.T) {
 		status  int
 		receipt string
 	}{{400, "no"}, {408, "unknown"}, {500, "unknown"}} {
-		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
 			var starts atomic.Int32
 			client := targetTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet {

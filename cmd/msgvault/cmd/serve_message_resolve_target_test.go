@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -71,7 +70,7 @@ func TestMessageResolveTargetSameName(t *testing.T) {
 	assert.Equal(t, "resolved", out["status"])
 	assert.Equal(t, "yes", out["start_requested"])
 	assert.Equal(t, "live-room", out["chat_id"])
-	assert.Equal(t, float64(f.source.ID), out["source_id"])
+	assert.InDelta(t, float64(f.source.ID), out["source_id"], 0)
 	assert.Equal(t, []any{
 		map[string]any{"user_id": "other", "reason": "identifier_mismatch"},
 		map[string]any{"user_id": "peer", "reason": "matched", "point_id": float64(pointID), "kind": "phone"},
@@ -85,9 +84,14 @@ func TestMessageResolveTargetScope(t *testing.T) {
 	var calls atomic.Int32
 	f, args, _ := resolveTargetFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		id := strings.TrimPrefix(r.URL.Path, "/v1/accounts/")
-		assert.Contains(t, []string{"beeper-account", "other-account"}, id)
-		_, _ = fmt.Fprintf(w, `{"accountID":%q,"status":"connected","bridge":{"type":"whatsapp"}}`, id)
+		switch r.URL.Path {
+		case "/v1/accounts/beeper-account":
+			_, _ = io.WriteString(w, `{"accountID":"beeper-account","status":"connected","bridge":{"type":"whatsapp"}}`)
+		case "/v1/accounts/other-account":
+			_, _ = io.WriteString(w, `{"accountID":"other-account","status":"connected","bridge":{"type":"whatsapp"}}`)
+		default:
+			assert.Fail(t, "unexpected provider request")
+		}
 	})
 	ctx := t.Context()
 	run := func(args []string, grant *agentgrant.Grant, emit func(api.CLIRunEvent) error) error {
@@ -103,7 +107,7 @@ func TestMessageResolveTargetScope(t *testing.T) {
 	other, err := f.store.GetOrCreateSource("beeper", "other-account")
 	require.NoError(t, err)
 	require.EqualError(t, run([]string{"message", "resolve-target", "--person-uid=" + f.person.VCardUID, "--network=signal"}, nil, nil), "draft_disabled")
-	f.adapter.beeperDraftPolicy = append(policy, config.GmailDraftSource{SourceID: other.ID, Enabled: true})
+	f.adapter.beeperDraftPolicy = append(f.adapter.beeperDraftPolicy, config.GmailDraftSource{SourceID: other.ID, Enabled: true})
 	var output string
 	require.NoError(t, run(args, nil, func(event api.CLIRunEvent) error {
 		output = event.Data
@@ -217,10 +221,10 @@ func TestResolveTargetCommandArgs(t *testing.T) {
 	assert.Equal(t, resolveTargetIntent{personUID: "person", network: "whatsapp", account: "work", json: true}, intent)
 	for _, extra := range []string{"--account=other", "--network=signal", "--json=false", "--body=hi", "positional"} {
 		_, err := parseResolveTargetArgs(append(args, extra))
-		assert.EqualError(t, err, "invalid_args")
+		require.EqualError(t, err, "invalid_args")
 	}
 	for _, flags := range [][]string{{"--person-uid=person"}, {"--network=whatsapp"}, {"--person-uid=person", "--network=Whats App"}, {"--person-uid=person", "--network=signal", "--account="}} {
 		_, err := parseResolveTargetArgs(append([]string{"message", "resolve-target"}, flags...))
-		assert.EqualError(t, err, "invalid_args")
+		require.EqualError(t, err, "invalid_args")
 	}
 }

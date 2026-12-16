@@ -618,7 +618,7 @@ func TestResolveMessagingPersonContactPoints(t *testing.T) {
 	require.Len(t, points, 1)
 	assert.Equal(t, "2025550123", points[0].OriginalValue)
 	_, _, err = st.ResolveMessagingPersonContactPointsContext(ctx, "gone-owner")
-	assert.ErrorIs(t, err, store.ErrPersonUIDGone)
+	require.ErrorIs(t, err, store.ErrPersonUIDGone)
 	_, _, err = st.ResolveMessagingPersonContactPointsContext(ctx, "missing-owner")
 	assert.ErrorIs(t, err, store.ErrPersonNotFound)
 }

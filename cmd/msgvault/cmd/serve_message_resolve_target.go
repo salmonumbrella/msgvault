@@ -18,6 +18,7 @@ import (
 
 type resolveTargetOutput struct {
 	beeper.SendTarget
+
 	PersonUID string   `json:"person_uid"`
 	Network   string   `json:"network"`
 	SourceID  int64    `json:"source_id,omitzero"`
@@ -86,7 +87,8 @@ func (a *storeAPIAdapter) runCLIMessageResolveTarget(ctx context.Context, req ap
 	if err != nil {
 		return err
 	}
-	out := resolveTargetOutput{PersonUID: uid, Network: intent.network, SendTarget: beeper.SendTarget{Candidates: []beeper.SendTargetCandidate{}}}
+	out := resolveTargetOutput{PersonUID: uid, Network: intent.network}
+	out.Candidates = []beeper.SendTargetCandidate{}
 	out.StartRequested = "no"
 	var selected *beeper.Account
 	disconnected := false
