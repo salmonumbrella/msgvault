@@ -6725,6 +6725,14 @@ non-English headers, unquoted inline and bottom-posted replies, complete URLs,
 uncertain wrapped headers, and ordinary prose intact. In JSON output, cleaning
 updates `body_text` while keeping the original `body_html`.
 
+For edited iMessages, `show-message` lists each part's recorded versions in
+Apple's order. Part numbers start at zero. Retracted parts are skipped. If a
+part's history is damaged, a note replaces all versions for that part. A
+separate body note can appear even when no edits are available. JSON output
+uses `edit_history` and `body_note` when present. `--body-only` still prints
+only the current body or snippet. Upgrade the daemon alongside the CLI when
+prompted by the normal compatibility check.
+
 JSON output includes `web_url` when the selected daemon can provide a browser
 link. JSON output also includes the best-effort `hidden_text_present` flag. A
 `true` value means stored HTML likely hides readable text. The check uses

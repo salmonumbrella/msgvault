@@ -156,6 +156,8 @@ func generatedDetailToAPIMessage(m *generated.MessageDetail) *store.APIMessage {
 		BodyHTML:          stringValue(m.BodyHTML),
 		Attachments:       apiAttachmentsFromGenerated(m.Attachments),
 	}
+	msg.EditHistory = editHistoryFromGenerated(m.EditHistory)
+	msg.BodyNote = stringValue(m.BodyNote)
 	if m.BodyText != nil {
 		msg.BodyText = *m.BodyText
 	}

@@ -1,4 +1,5 @@
-package imessage
+// Package summaryinfo decodes Apple Messages edits and retractions.
+package summaryinfo
 
 import (
 	"math"
@@ -9,10 +10,10 @@ import (
 	"howett.net/plist"
 )
 
-// Messages stores original UTF-16 ranges and edit histories by decimal part index.
+// Revisions stores original UTF-16 ranges and edit histories by decimal part index.
 // The rp indexes and lo/le ranges must be plist integers. A summary with
 // decimal strings in those fields is ignored.
-type revisions struct {
+type Revisions struct {
 	Parts map[string]struct {
 		Location *int `plist:"lo"`
 		Length   *int `plist:"le"`
@@ -25,13 +26,14 @@ type revisions struct {
 	retracted map[int]bool
 }
 
-func parseRevisions(blob []byte) revisions {
-	var r revisions
+// ParseRevisions reads the original ranges, edit events and withdrawn part indexes.
+func ParseRevisions(blob []byte) Revisions {
+	var r Revisions
 	if len(blob) == 0 {
 		return r
 	}
 	if _, err := plist.Unmarshal(blob, &r); err != nil || len(r.Parts) == 0 {
-		return revisions{}
+		return Revisions{}
 	}
 	for _, history := range r.Edits {
 		if hasEdit(history) {
@@ -54,17 +56,17 @@ func hasEdit(history any) bool {
 	return !ok || len(events) > 0
 }
 
-func (r revisions) changed() bool {
+func (r Revisions) Changed() bool {
 	return r.hasEdits || len(r.retracted) > 0
 }
 
-func (r revisions) fullyRetracted() bool {
+func (r Revisions) FullyRetracted() bool {
 	return len(r.Parts) > 0 && len(r.retracted) == len(r.Parts)
 }
 
-// current rebuilds the plain text column, whose offsets still refer to the
+// Current rebuilds the plain text column, whose offsets still refer to the
 // original message even when a replacement changes the length of a part.
-func (r revisions) current(original string) (string, bool) {
+func (r Revisions) Current(original string) (string, bool) {
 	units := utf16.Encode([]rune(original))
 	// A boundary at a low surrogate would split an encoded rune.
 	splitsPair := func(i int) bool {
@@ -94,12 +96,7 @@ func (r revisions) current(original string) (string, bool) {
 			if !ok || len(events) == 0 {
 				return "", false
 			}
-			event, _ := events[len(events)-1].(map[string]any)
-			data, ok := event["t"].([]byte)
-			if !ok {
-				return "", false
-			}
-			text, decoded := extractAttributedBodyTextWithStatus(data)
+			text, decoded := eventText(events[len(events)-1])
 			if !decoded {
 				return "", false
 			}
@@ -112,4 +109,10 @@ func (r revisions) current(original string) (string, bool) {
 		body.WriteString(string(utf16.Decode(units[start:end])))
 	}
 	return body.String(), true
+}
+
+func eventText(value any) (string, bool) {
+	event, _ := value.(map[string]any)
+	data, _ := event["t"].([]byte)
+	return AttributedText(data)
 }

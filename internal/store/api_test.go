@@ -1,11 +1,15 @@
 package store
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -233,6 +237,53 @@ func TestContextAwareReadsHonorCancellation(t *testing.T) {
 
 	_, _, err = st.SearchMessagesQueryContext(ctx, &search.Query{TextTerms: []string{"ctx"}}, 0, 10)
 	require.ErrorIs(err, context.Canceled, "SearchMessagesQueryContext must honor a cancelled context")
+}
+
+func TestGetMessageIMessageOptionalDetails(t *testing.T) {
+	st := openTestStore(t)
+	source, err := st.GetOrCreateSource("apple_messages", "reader@example.test")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversation(t.Context(), source.ID, "thread", "Synthetic")
+	require.NoError(t, err)
+	id, err := st.UpsertMessageContext(t.Context(), &Message{
+		SourceID: source.ID, ConversationID: conv, SourceMessageID: "note", MessageType: "sms",
+	})
+	require.NoError(t, err)
+	require.NoError(t, st.UpsertMessageBodyContext(t.Context(), id, sql.NullString{String: "current", Valid: true}, sql.NullString{}))
+	for _, format := range []string{"mime", "imessage_json"} {
+		raw := []byte(`{"body_note":"Body unavailable"}`)
+		require.NoError(t, st.UpsertMessageRawWithFormatContext(t.Context(), id, raw, format))
+		got, err := st.GetMessageContext(t.Context(), id)
+		require.NoError(t, err)
+		if format == "imessage_json" {
+			assert.Equal(t, "Body unavailable", got.BodyNote)
+		} else {
+			assert.Empty(t, got.BodyNote)
+		}
+	}
+	// Both the stored blob and its expanded content are bounded.
+	var compressed bytes.Buffer
+	zw := zlib.NewWriter(&compressed)
+	_, err = io.Copy(zw, strings.NewReader(strings.Repeat("x", (64<<20)+1)))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	for _, tc := range []struct {
+		name, update string
+		args         []any
+	}{
+		{"compressed", "UPDATE message_raw SET raw_data = ?, compression = 'zlib' WHERE message_id = ?", []any{compressed.Bytes(), id}},
+		{"stored", "UPDATE message_raw SET raw_data = zeroblob(?), compression = NULL WHERE message_id = ?", []any{(64 << 20) + 1, id}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := st.db.ExecContext(t.Context(), tc.update, tc.args...)
+			require.NoError(t, err)
+			got, err := st.GetMessageContext(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, "current", got.BodyText)
+			assert.Empty(t, got.EditHistory)
+			assert.Empty(t, got.BodyNote)
+		})
+	}
 }
 
 func TestGetMessageCcBcc(t *testing.T) {

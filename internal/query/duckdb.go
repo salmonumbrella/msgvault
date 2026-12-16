@@ -2483,7 +2483,7 @@ func (e *DuckDBEngine) GetAttachmentsByHash(ctx context.Context, contentHash str
 // GetMessageRaw returns the decompressed raw MIME data for a message.
 func (e *DuckDBEngine) GetMessageRaw(ctx context.Context, id int64) ([]byte, error) {
 	if e.sqliteDB != nil {
-		return getMessageRawShared(ctx, e.sqliteDB, noopRebind, "", id)
+		return getMessageRawShared(ctx, e.sqliteDB, noopRebind, "", id, "mime")
 	}
 	return nil, errors.New("GetMessageRaw requires SQLite: pass sqliteDB to NewDuckDBEngine")
 }

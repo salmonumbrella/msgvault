@@ -16,6 +16,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3" // SQLite driver (database/sql)
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
+	"go.kenn.io/msgvault/internal/imessage/summaryinfo"
 	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -526,25 +527,25 @@ func (c *Client) importMessage(
 		msgType = "sms"
 	}
 
-	rev := parseRevisions(msg.SummaryInfo)
-	edited := msg.DateEdited > 0 || rev.changed()
+	rev := summaryinfo.ParseRevisions(msg.SummaryInfo)
+	edited := msg.DateEdited > 0 || rev.Changed()
 	body, decoded := "", true
 	if msg.Text != nil {
 		body = *msg.Text
 	}
 	switch {
-	case rev.fullyRetracted():
+	case rev.FullyRetracted():
 		// A full retraction overrides even a stale or unreadable attributed body.
 		body = ""
 	case len(msg.AttributedBody) > 0 && (msg.Text == nil || edited && body == ""):
 		// On edited rows, trust the attributed body as current only when
 		// plain text is absent or empty.
-		body, decoded = extractAttributedBodyTextWithStatus(msg.AttributedBody)
-		if !decoded && rev.changed() {
-			body, decoded = rev.current("")
+		body, decoded = summaryinfo.AttributedText(msg.AttributedBody)
+		if !decoded && rev.Changed() {
+			body, decoded = rev.Current("")
 		}
-	case rev.changed():
-		body, decoded = rev.current(body)
+	case rev.Changed():
+		body, decoded = rev.Current(body)
 	case edited:
 		// An edit date alone cannot confirm the plain text is current.
 		body, decoded = "", false

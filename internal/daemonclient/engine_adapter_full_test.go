@@ -570,6 +570,8 @@ func TestEngineGetMessagePreservesGeneratedDetailMetadata(t *testing.T) {
 			"has_attachments":     true,
 			"size_bytes":          2048,
 			"body":                "Hello, generated world!",
+			"body_note":           "Body note",
+			"edit_history":        []map[string]any{{"part": 3, "versions": []string{"first", "second"}}, {"part": 5, "note": "Unreadable"}},
 			"hidden_text_present": true,
 			"attachments": []map[string]any{{
 				"id":           52,
@@ -592,6 +594,11 @@ func TestEngineGetMessagePreservesGeneratedDetailMetadata(t *testing.T) {
 	assert.Equal(store.baseURL+"/messages/42", msg.WebURL)
 	assert.Equal("sms", msg.MessageType, "MessageType")
 	assert.True(msg.HiddenTextPresent)
+	assert.Equal("Body note", msg.BodyNote)
+	require.Len(msg.EditHistory, 2)
+	assert.Equal(int64(3), msg.EditHistory[0].Part)
+	assert.Equal([]string{"first", "second"}, msg.EditHistory[0].Versions)
+	assert.Equal("Unreadable", msg.EditHistory[1].Note)
 	require.NotNil(msg.DeletedAt, "DeletedAt")
 	assert.Equal(deletedAt, msg.DeletedAt.UTC().Format(time.RFC3339), "DeletedAt")
 	assert.True(msg.HasAttachments, "HasAttachments")

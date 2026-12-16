@@ -2,12 +2,14 @@ package query
 
 import (
 	"database/sql"
+	"encoding/json/v2"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/testutil/dbtest"
+	"go.kenn.io/msgvault/internal/testutil/imessageblob"
 )
 
 // Native DuckDB tables exercise the production sqlite_scan SQL reader without
@@ -60,7 +62,7 @@ func TestBoundedDuckDBMessageDetails(t *testing.T) {
 	requirements.NoError(err)
 	t.Run("raw", func(t *testing.T) {
 		for _, limit := range []int64{16, 64} {
-			got, err := getMessageRawShared(WithMessageByteLimit(t.Context(), limit), db, noopRebind, "sqlite_db.", 1)
+			got, err := getMessageRawShared(WithMessageByteLimit(t.Context(), limit), db, noopRebind, "sqlite_db.", 1, "mime")
 			if limit == 16 {
 				require.ErrorIs(t, err, ErrOriginalMessageTooLarge)
 				continue
@@ -68,5 +70,50 @@ func TestBoundedDuckDBMessageDetails(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, raw, got)
 		}
+	})
+
+	t.Run("optional iMessage history", func(t *testing.T) {
+		summary := imessageblob.RevisionBlob(t, imessageblob.OriginalParts{"0": {"lo": 0, "le": 1}}, imessageblob.EditHistory{"0": {{"t": imessageblob.Streamtyped("recorded")}}})
+		raw, err := json.Marshal(map[string]any{"message_summary_info": summary, "body_note": "Note"})
+		require.NoError(t, err)
+		_, err = db.ExecContext(t.Context(), "UPDATE sqlite_db.messages SET message_type = 'imessage' WHERE id = 1")
+		require.NoError(t, err)
+		for _, tc := range []struct {
+			format string
+			limit  int64
+			want   bool
+		}{
+			{"mime", 1024, false}, {"imessage_json", 34, false}, {"imessage_json", 1024, true},
+		} {
+			_, err = db.ExecContext(t.Context(), "UPDATE sqlite_db.message_raw SET raw_data = ?, raw_format = ? WHERE message_id = 1", raw, tc.format)
+			require.NoError(t, err)
+			detail, err := getMessageByQueryShared(WithMessageByteLimit(t.Context(), tc.limit), db, noopRebind, nil, "sqlite_db.", "m.id = ?", 1)
+			require.NoError(t, err)
+			assert.Equal(t, body, detail.BodyText)
+			if tc.want {
+				assert.Equal(t, "Note", detail.BodyNote)
+				require.Len(t, detail.EditHistory, 1)
+				assert.Equal(t, []string{"recorded"}, detail.EditHistory[0].Versions)
+			} else {
+				assert.Empty(t, detail.EditHistory)
+				assert.Empty(t, detail.BodyNote)
+			}
+		}
+	})
+	t.Run("sms MIME fallback", func(t *testing.T) {
+		_, err := db.ExecContext(t.Context(), "UPDATE sqlite_db.messages SET message_type = 'sms' WHERE id = 1")
+		require.NoError(t, err)
+		_, err = db.ExecContext(t.Context(), "UPDATE sqlite_db.message_bodies SET body_text = '' WHERE message_id = 1")
+		require.NoError(t, err)
+		_, err = db.ExecContext(t.Context(), "UPDATE sqlite_db.message_raw SET raw_data = ?, raw_format = 'mime' WHERE message_id = 1", []byte("Content-Type: text/plain\r\n\r\nSynthetic SMS body."))
+		require.NoError(t, err)
+		detail, err := getMessageByQueryShared(t.Context(), db, noopRebind, nil, "sqlite_db.", "m.id = ?", 1)
+		require.NoError(t, err)
+		assert.Equal(t, "Synthetic SMS body.", detail.BodyText)
+		_, err = db.ExecContext(t.Context(), "UPDATE sqlite_db.message_raw SET raw_data = ?, raw_format = 'imessage_json' WHERE message_id = 1", []byte(`{"body":"secret raw JSON"}`))
+		require.NoError(t, err)
+		detail, err = getMessageByQueryShared(t.Context(), db, noopRebind, nil, "sqlite_db.", "m.id = ?", 1)
+		require.NoError(t, err)
+		assert.Empty(t, detail.BodyText)
 	})
 }

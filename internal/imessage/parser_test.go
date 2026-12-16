@@ -1,15 +1,12 @@
 package imessage
 
 import (
-	"encoding/binary"
 	"math"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"howett.net/plist"
 )
 
 func TestAppleTimestampToTime(t *testing.T) {
@@ -205,128 +202,6 @@ func TestResolveHandle(t *testing.T) {
 			assert.Equal(t, tt.wantPhone, gotPhone, "phone")
 			assert.Equal(t, tt.wantEmail, gotEmail, "email")
 			assert.Equal(t, tt.wantDisplayName, gotDisplay, "displayName")
-		})
-	}
-}
-
-// makeAttributedBodyBlob builds a minimal NSKeyedArchiver binary plist blob
-// equivalent to an NSAttributedString with the given text.
-func makeAttributedBodyBlob(text string) []byte {
-	archive := struct {
-		Archiver string               `plist:"$archiver"`
-		Version  uint64               `plist:"$version"`
-		Top      map[string]plist.UID `plist:"$top"`
-		Objects  []any                `plist:"$objects"`
-	}{
-		Archiver: "NSKeyedArchiver",
-		Version:  100000,
-		Top:      map[string]plist.UID{"root": 1},
-		Objects: []any{
-			"$null",
-			map[string]any{
-				"$class":    plist.UID(3),
-				"NS.string": plist.UID(2),
-			},
-			text,
-			map[string]any{
-				"$classname": "NSAttributedString",
-				"$classes":   []string{"NSAttributedString", "NSObject"},
-			},
-		},
-	}
-	data, err := plist.Marshal(archive, plist.BinaryFormat)
-	if err != nil {
-		panic("makeAttributedBodyBlob: " + err.Error())
-	}
-	return data
-}
-
-// streamtypedPrefix is the NSArchiver header, NSAttributedString class
-// hierarchy, and NSString marker that precede the text length in chat.db.
-const streamtypedPrefix = "\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84" +
-	"\x12NSAttributedString" +
-	"\x00\x84\x84\x08NSObject\x00\x85\x92\x84\x84\x84\x08NSString\x01\x94" +
-	"\x84\x01+"
-
-// makeStreamtypedBlob builds an NSArchiver "streamtyped" blob containing
-// an NSAttributedString with the given text. The length uses typedstream
-// integer encoding: one byte below 128, else 0x81 with a 2-byte or 0x82 with
-// a 4-byte little-endian value. Attribute runs follow the text in real blobs,
-// starting with 0x86.
-func makeStreamtypedBlob(text string) []byte {
-	buf := []byte(streamtypedPrefix)
-	switch n := len(text); {
-	case n < 128:
-		buf = append(buf, byte(n))
-	case n <= math.MaxUint16:
-		buf = append(buf, 0x81)
-		buf = binary.LittleEndian.AppendUint16(buf, uint16(n))
-	default:
-		buf = append(buf, 0x82)
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(n))
-	}
-	buf = append(buf, text...)
-	return append(buf, 0x86)
-}
-
-func TestExtractAttributedBodyText(t *testing.T) {
-	// Build a test string > 127 bytes to exercise multi-byte length encoding.
-	longText := "This message is longer than one hundred and twenty-seven bytes " +
-		"to exercise the multi-byte length encoding path in streamtyped format parsing. " +
-		"Extra padding here."
-	text146 := strings.Repeat("Synthetic ", 14) + "sample"
-	accented300 := strings.Repeat("é", 150)
-	text70000 := strings.Repeat("Synthetic ", 7000)
-
-	tests := []struct {
-		name  string
-		input []byte
-		want  string
-	}{
-		{"nil blob", nil, ""},
-		{"empty blob", []byte{}, ""},
-		{"invalid plist", []byte("not a plist"), ""},
-		{"plain ASCII message", makeAttributedBodyBlob("Hello from iMessage"), "Hello from iMessage"},
-		{"unicode and emoji", makeAttributedBodyBlob("Hey! \xf0\x9f\x98\x8a"), "Hey! \xf0\x9f\x98\x8a"},
-		{"multiline", makeAttributedBodyBlob("Line one\nLine two"), "Line one\nLine two"},
-		{"streamtyped short", makeStreamtypedBlob("Hello world"), "Hello world"},
-		{"streamtyped long", makeStreamtypedBlob("This is a longer message that tests multi-byte length encoding and should work correctly"), "This is a longer message that tests multi-byte length encoding and should work correctly"},
-		{"streamtyped multi-byte length >127", makeStreamtypedBlob(longText), longText},
-		// 0x81 0x92 0x00 is the 146-byte length prefix seen in a real chat.db blob.
-		{"streamtyped 146-byte length", []byte(streamtypedPrefix + "\x81\x92\x00" + text146 + "\x86"), text146},
-		// 0x012c is 300; the old parser read only the low byte and kept 44 bytes.
-		{"streamtyped 300-byte non-ASCII", []byte(streamtypedPrefix + "\x81\x2c\x01" + accented300 + "\x86"), accented300},
-		// 0x011170 is 70000.
-		{"streamtyped 4-byte length", []byte(streamtypedPrefix + "\x82\x70\x11\x01\x00" + text70000 + "\x86"), text70000},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := extractAttributedBodyText(tt.input)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
-func TestExtractAttributedBodyTextReportsDecodeStatus(t *testing.T) {
-	tests := []struct {
-		name        string
-		input       []byte
-		want        string
-		wantDecoded bool
-	}{
-		{name: "unsupported blob", input: []byte("not an attributed body")},
-		{name: "empty keyed archive", input: makeAttributedBodyBlob(""), wantDecoded: true},
-		{name: "empty streamtyped archive", input: makeStreamtypedBlob(""), wantDecoded: true},
-		{name: "streamtyped length past end", input: []byte(streamtypedPrefix + "\x81\x2c\x01" + "short")},
-		{name: "streamtyped unknown length tag", input: []byte(streamtypedPrefix + "\x83\x05" + "hello")},
-		{name: "decoded text", input: makeAttributedBodyBlob("Synthetic text"), want: "Synthetic text", wantDecoded: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, decoded := extractAttributedBodyTextWithStatus(tt.input)
-			assert.Equal(t, tt.want, got)
-			assert.Equal(t, tt.wantDecoded, decoded)
 		})
 	}
 }

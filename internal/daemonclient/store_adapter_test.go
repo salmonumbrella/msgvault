@@ -1532,7 +1532,9 @@ func TestGetCLIMessage_Success(t *testing.T) {
 			"to": [{"email": "bob@example.com", "name": "Bob"}],
 			"labels": ["INBOX"],
 			"attachments": [],
-			"body_text": "Hello over HTTP"
+			"body_text": "Hello over HTTP",
+			"body_note": "Body note",
+			"edit_history": [{"part":2,"versions":["first"]}]
 		}`))
 	}))
 	defer srv.Close()
@@ -1549,6 +1551,10 @@ func TestGetCLIMessage_Success(t *testing.T) {
 	assert.Equal("Test Subject", msg.Subject, "Subject")
 	assert.Equal("alice@example.com", msg.From[0].Email, "From")
 	assert.Equal("Hello over HTTP", msg.BodyText, "BodyText")
+	assert.Equal("Body note", msg.BodyNote)
+	require.Len(t, msg.EditHistory, 1)
+	assert.Equal(int64(2), msg.EditHistory[0].Part)
+	assert.Equal([]string{"first"}, msg.EditHistory[0].Versions)
 }
 
 func TestGetCLIMessage_NotFound(t *testing.T) {
