@@ -938,6 +938,22 @@ func TestImportPartialRetractionClearsBodyNote(t *testing.T) {
 	assert.Equal(t, "archived", kept["body"])
 	assert.Equal(t, "Archived text may predate the edit or partial retraction.", kept["body_note"])
 
+	// The revision evidence may disappear or become malformed on later imports.
+	// Keep the warning while the same archived text remains unreadable.
+	for _, evidence := range [][]byte{nil, []byte("invalid")} {
+		_, err = db.ExecContext(ctx, `UPDATE message SET attributedBody = ?, message_summary_info = ?, date_edited = NULL`, []byte("invalid"), evidence)
+		require.NoError(t, err)
+		assert.Equal(t, 1, run().BodiesUndecoded)
+		kept = readRevisionRaw(t, st, id)
+		assert.Equal(t, "archived", kept["body"])
+		assert.Equal(t, "Archived text may predate the edit or partial retraction.", kept["body_note"])
+	}
+	// Restore the partial revision before the body becomes readable.
+	_, err = db.ExecContext(ctx, `UPDATE message SET attributedBody = NULL, message_summary_info = ?`, partial)
+	require.NoError(t, err)
+	assert.Equal(t, 1, run().BodiesUndecoded)
+	kept = readRevisionRaw(t, st, id)
+
 	// The surviving text matches the archive. Only the note should change.
 	_, err = db.ExecContext(ctx, `UPDATE message SET text = 'oldarchived'`)
 	require.NoError(t, err)

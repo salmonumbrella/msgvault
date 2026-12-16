@@ -22,6 +22,8 @@ import (
 
 const defaultPageSize = 500
 
+const unavailableRevisionBodyNote = "Archived text may predate the edit or partial retraction."
+
 // Client reads from macOS's iMessage chat.db and imports messages
 // directly into the msgvault store.
 type Client struct {
@@ -564,8 +566,14 @@ func (c *Client) importMessage(
 			if err != nil {
 				return fmt.Errorf("read archived body: %w", err)
 			}
-			if edited && body != "" {
-				bodyNote = "Archived text may predate the edit or partial retraction."
+			if body != "" {
+				var prior struct {
+					BodyNote string `json:"body_note"`
+				}
+				_ = json.Unmarshal(existing.Raw, &prior)
+				if edited || prior.BodyNote == unavailableRevisionBodyNote {
+					bodyNote = unavailableRevisionBodyNote
+				}
 			}
 		}
 		summary.BodiesUndecoded++
