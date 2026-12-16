@@ -107,7 +107,8 @@ the next run continues from the saved checkpoint.
 
 Incremental syncs fetch new messages and recheck the last 24 hours for edits,
 deletions, and reaction changes. Once a day, msgvault checks the last 30 days
-in every chat, including quiet chats. Both checks start with the newest
+in completed chats, including quiet chats. Chats still backfilling are checked
+on a daily scan after backfill finishes. Both checks start with the newest
 messages and stop after at most 50 pages per chat. Use `--full` for changes
 outside that window or beyond the page limit in busy chats.
 

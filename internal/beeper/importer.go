@@ -532,12 +532,6 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		return sum, err
 	}
 
-	// Widen only the message walk. Keep quiet chats behind active chats and
-	// unfinished backfills even when they have messages in the daily window.
-	if tailScan {
-		reconcileCutoff = start.Add(-dailyReconcileWindow)
-	}
-
 	// Freeze the discovery boundary for this cycle. New activity on a chat
 	// already visited belongs to the next cycle and must remain discoverable.
 	if state.CycleWatermark == "" {
@@ -578,10 +572,17 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 			break
 		}
 		fetchErrorsBefore := sum.FetchErrors
+		chatCutoff := reconcileCutoff
+		if tailScan {
+			cs := state.Chats[ch.ID]
+			if cs == nil || cs.TailProbed != state.TailScanStarted {
+				chatCutoff = start.Add(-dailyReconcileWindow)
+			}
+		}
 		var convCount int64
 		var chatComplete bool
 		convCount, chatComplete, err = imp.syncChat(
-			ctx, syncID, src.ID, ch, opts, state, reconcileCutoff, tailScan, visit.tailOnly, sum,
+			ctx, syncID, src.ID, ch, opts, state, chatCutoff, tailScan, visit.tailOnly, sum,
 		)
 		if err != nil {
 			return sum, err
@@ -997,12 +998,12 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 		ParticipantCount: membership.policyCount(opts.MediaPolicy),
 	}
 	tailProbeComplete := true
-	var reopened bool
+	hadHead := cs.Newest != ""
 
 	// Re-open a completed chat whose oldest end has grown since it was walked;
 	// clearing Done routes it back through the backfill path below.
 	if cs.Done && tailScan && cs.TailProbed != state.TailScanStarted {
-		reopened, tailProbeComplete, err = imp.probeChatTail(ctx, cc, sum)
+		_, tailProbeComplete, err = imp.probeChatTail(ctx, cc, sum)
 		if err != nil {
 			return sum.MessagesProcessed - before, false, err
 		}
@@ -1026,8 +1027,8 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 		if err == nil && !sum.Stopped && !cc.limitReached() && sum.FetchErrors == fetchErrsBefore {
 			err = imp.backfillChat(ctx, cc, state, sum)
 		}
-		// Reopened chats backfill only the older end of their history.
-		recheckHead = reopened && cs.Done
+		// A completed backfill may have resumed after a tail probe reopened it.
+		recheckHead = tailScan && hadHead && cs.Done
 	} else if !tailOnly {
 		err = imp.incrementalChat(ctx, cc, sum)
 	}
