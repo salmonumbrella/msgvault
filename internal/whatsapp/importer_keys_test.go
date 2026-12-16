@@ -104,6 +104,7 @@ func TestImportAndroidCrossChatKeysOnRerunWithHiddenOriginal(t *testing.T) {
 
 type cancelAfterSkip struct {
 	importProgressRecorder
+
 	cancel context.CancelFunc
 }
 
