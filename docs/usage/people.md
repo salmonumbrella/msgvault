@@ -202,9 +202,7 @@ the same fields; failed history reads still return the person. The Web UI and TU
 
 Linking a participant to a person can reveal an earlier public comment,
 reply, or private message. Matching uses saved participant bindings. A shared
-handle alone cannot connect two accounts. Unlinking participants preserves
-their saved person bindings. Splitting a merged profile moves the evidence
-with the restored bindings.
+handle alone cannot connect two accounts.
 
 A public comment can establish an appearance even when you were never
 addressed. An outbound DM to the person counts as direct contact within the
@@ -220,7 +218,7 @@ is the earliest eligible event in this archive. Earlier encounters may exist.
 Check `first_seen_coverage.gaps` for known limits by source type. Coverage
 looks at visible messages sent by or addressed to linked participants. `likes_not_archived` means the
 social importer does not collect public likes. Messenger, Instagram, and WhatsApp
-chat reactions do not count. Some exports give only the parent message time.
+chat reactions do not count.
 `undated_events` means messages with no usable sent, received, or internal
 date were skipped. `ambiguous_actor` identifies username-only TikTok or name-only
 LinkedIn participants whose appearances are excluded. TikTok exports also report
