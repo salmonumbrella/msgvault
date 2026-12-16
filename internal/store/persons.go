@@ -248,6 +248,7 @@ func (s *Store) bindPersonParticipantsOwnedTx(ctx context.Context, tx *loggedTx,
 	insert := s.dialect.InsertOrIgnore(
 		`INSERT OR IGNORE INTO person_participants (person_id, participant_id, carddav_owned) VALUES (?, ?, ?)`,
 	)
+	var inserted []int64
 	bindingsChanged := false
 	for _, memberID := range members {
 		result, err := tx.ExecContext(ctx, insert, personID, memberID, owned.cardDAV)
@@ -263,9 +264,27 @@ func (s *Store) bindPersonParticipantsOwnedTx(ctx context.Context, tx *loggedTx,
 				return false, err
 			}
 		}
+		if changed > 0 {
+			inserted = append(inserted, memberID)
+		}
 		bindingsChanged = bindingsChanged || changed > 0
 	}
 	if bindingsChanged {
+		if err := s.lockActivityProjectionQueueFreshnessTx(ctx, tx); err != nil {
+			return false, err
+		}
+		for start := 0; start < len(inserted); start += 400 {
+			chunk := inserted[start:min(start+400, len(inserted))]
+			marks, args := sortedIDPlaceholders(chunk)
+			args = append(args, args...)
+			query := requeueActivityProjectionSQL(`SELECT message_id, 1, CURRENT_TIMESTAMP FROM (
+                SELECT id AS message_id FROM messages WHERE sender_id IN (` + marks + `)
+                UNION SELECT message_id FROM message_recipients WHERE participant_id IN (` + marks + `) AND recipient_type <> 'member'
+            ) affected WHERE 1=1`)
+			if _, err := tx.ExecContext(ctx, s.dialect.Rebind(query), args...); err != nil {
+				return false, fmt.Errorf("queue newly bound activity: %w", err)
+			}
+		}
 		if err := s.markContactStateDirtyTx(ctx, tx, personID); err != nil {
 			return false, err
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/activity"
+	"go.kenn.io/msgvault/internal/beeperidentity"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
@@ -3668,7 +3669,7 @@ func TestFirstSeenSocialReconciliation(t *testing.T) {
 		req.NoError(err)
 		return id
 	}
-	commenter := actor("instagram_comments", "instagram_comments:app:page:account-1:ig_comment_from_user:42")
+	commenter := actor("instagram_comments", "instagram_comments:"+beeperidentity.EncodePart("app")+":"+beeperidentity.EncodePart("page")+":"+beeperidentity.EncodePart("account-1")+":"+beeperidentity.EncodePart("ig_comment_from_user")+":"+beeperidentity.EncodePart("42"))
 	peer := actor("x_user", "200")
 	other := actor("x_user", "201")
 	owner, err := st.EnsureParticipantByIdentifierContext(ctx, "x_user", "100", "Owner")
@@ -3697,10 +3698,22 @@ func TestFirstSeenSocialReconciliation(t *testing.T) {
 	}
 	first := comment("jan", jan)
 	direct := dm("sent", owner, peer, feb)
-	dm("unrelated", other, owner, jan.AddDate(-1, 0, 0))
+	unrelated := dm("unrelated", other, owner, jan.AddDate(-1, 0, 0))
 	projectFirstSeen(t, st)
 
 	person, _, err := st.CreatePersonFromParticipantContext(ctx, peer)
+	req.NoError(err)
+	var recipientQueued, controlQueued int
+	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_queue WHERE revision > processed_revision AND message_id = ?`, direct).Scan(&recipientQueued))
+	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_queue WHERE revision > processed_revision AND message_id = ?`, unrelated).Scan(&controlQueued))
+	check.Equal(1, recipientQueued)
+	check.Zero(controlQueued)
+	_, err = activityExec(ctx, st, "UPDATE messages SET sent_at = NULL, received_at = NULL, internal_date = NULL WHERE id = ?", direct)
+	req.NoError(err)
+	noEvent := firstSeenState(t, st, person.ID)
+	check.Nil(noEvent.FirstSeenAt)
+	check.Equal([]store.FirstSeenCoverageGap{{Kind: "likes_not_archived", SourceType: x.SourceType}, {Kind: "undated_events", SourceType: x.SourceType}}, noEvent.FirstSeenCoverage.Gaps)
+	_, err = activityExec(ctx, st, "UPDATE messages SET sent_at = ? WHERE id = ?", feb, direct)
 	req.NoError(err)
 	projectFirstSeen(t, st)
 	before := firstSeenState(t, st, person.ID)
@@ -3708,10 +3721,23 @@ func TestFirstSeenSocialReconciliation(t *testing.T) {
 	req.NotNil(before.FirstSeenEvidence)
 	check.Equal(peer, before.FirstSeenEvidence.MatchedParticipantID)
 	check.Equal(store.RoleAddressed, before.FirstSeenEvidence.Role)
-	check.True(before.FirstSeenCoverage.Complete)
+	check.Equal([]store.FirstSeenCoverageGap{{Kind: "likes_not_archived", SourceType: x.SourceType}}, before.FirstSeenCoverage.Gaps)
 
 	_, err = st.LinkParticipants(peer, commenter)
 	req.NoError(err)
+	var queued, unrelatedQueued int
+	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_queue WHERE revision > processed_revision AND message_id = ?`, first).Scan(&queued))
+	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_queue WHERE revision > processed_revision AND message_id = ?`, unrelated).Scan(&unrelatedQueued))
+	check.Equal(1, queued)
+	check.Zero(unrelatedQueued)
+	req.NoError(activityQueryRow(ctx, st, `SELECT COUNT(*) FROM activity_projection_queue WHERE revision > processed_revision`).Scan(&queued))
+	check.Equal(1, queued)
+	var revisionBefore, revisionAfter int64
+	req.NoError(activityQueryRow(ctx, st, `SELECT revision FROM activity_projection_queue WHERE message_id = ?`, first).Scan(&revisionBefore))
+	_, err = st.LinkParticipants(peer, commenter)
+	req.NoError(err)
+	req.NoError(activityQueryRow(ctx, st, `SELECT revision FROM activity_projection_queue WHERE message_id = ?`, first).Scan(&revisionAfter))
+	check.Equal(revisionBefore, revisionAfter)
 	limited, err := activity.NewProjector(st, activity.Options{Timezone: "UTC", BatchSize: 1, MaxBatches: 1})
 	req.NoError(err)
 	_, err = limited.RunOnce(ctx)
@@ -3732,7 +3758,14 @@ func TestFirstSeenSocialReconciliation(t *testing.T) {
 	}, state.FirstSeenEvidence)
 	check.Equal(&store.FirstSeenCoverage{Gaps: []store.FirstSeenCoverageGap{
 		{Kind: "likes_not_archived", SourceType: comments.SourceType},
+		{Kind: "likes_not_archived", SourceType: x.SourceType},
 	}}, state.FirstSeenCoverage)
+
+	_, err = activityExec(ctx, st, `UPDATE messages SET metadata = '{"hidden":true}' WHERE id = ?`, first)
+	req.NoError(err)
+	check.Equal(&jan, firstSeenState(t, st, person.ID).FirstSeenAt)
+	_, err = activityExec(ctx, st, `UPDATE messages SET metadata = NULL WHERE id = ?`, first)
+	req.NoError(err)
 
 	dec := jan.AddDate(0, 0, -3)
 	late := comment("dec", dec)
@@ -3765,8 +3798,7 @@ func TestFirstSeenSocialReconciliation(t *testing.T) {
 	state = firstSeenState(t, st, person.ID)
 	check.Equal(&feb, state.FirstSeenAt)
 	check.Equal(before.FirstSeenEvidence, state.FirstSeenEvidence)
-	check.True(state.FirstSeenCoverage.Complete)
-	check.Empty(state.FirstSeenCoverage.Gaps)
+	check.Equal([]store.FirstSeenCoverageGap{{Kind: "likes_not_archived", SourceType: x.SourceType}}, state.FirstSeenCoverage.Gaps)
 
 	_, err = activityExec(ctx, st, "DELETE FROM conversation_policy WHERE conversation_id = (SELECT conversation_id FROM messages WHERE id = ?)", first)
 	req.NoError(err)
@@ -3828,14 +3860,14 @@ func TestFirstSeenInboundDMAndBindingCorrection(t *testing.T) {
 	corrected := firstSeenState(t, st, other.ID)
 	check.Nil(corrected.FirstSeenAt)
 	check.Nil(corrected.FirstSeenEvidence)
-	check.True(corrected.FirstSeenCoverage.Complete)
+	check.Empty(corrected.FirstSeenCoverage.Gaps)
 	check.Equal(state.FirstSeenEvidence, firstSeenState(t, st, split.NewPerson.ID).FirstSeenEvidence)
 
 	_, err = activityExec(ctx, st, "UPDATE messages SET deleted_from_source_at = ? WHERE id = ?", at, id)
 	req.NoError(err)
 	pending := firstSeenState(t, st, split.NewPerson.ID)
 	check.True(pending.Stale)
-	check.True(pending.FirstSeenCoverage.Complete)
+	check.Empty(pending.FirstSeenCoverage.Gaps)
 	projectFirstSeen(t, st)
 	deleted := firstSeenState(t, st, split.NewPerson.ID)
 	check.Nil(deleted.FirstSeenAt)
@@ -3860,7 +3892,6 @@ func TestFirstSeenCoverageVisibility(t *testing.T) {
 	dated := firstSeenState(t, st, person.ID)
 	req.NotNil(dated.FirstSeenEvidence)
 	check.Equal(sender, dated.FirstSeenEvidence.MatchedParticipantID)
-	check.True(dated.FirstSeenCoverage.Complete)
 	check.Empty(dated.FirstSeenCoverage.Gaps)
 	_, err = activityExec(ctx, st, "UPDATE messages SET sent_at = ?, received_at = NULL, internal_date = NULL WHERE id = ?", time.Time{}, id)
 	req.NoError(err)
@@ -3869,16 +3900,14 @@ func TestFirstSeenCoverageVisibility(t *testing.T) {
 	check.Nil(undated.FirstSeenAt)
 	check.Nil(undated.FirstSeenEvidence)
 	check.False(undated.Stale)
-	check.Equal(&store.FirstSeenCoverage{Gaps: []store.FirstSeenCoverageGap{
-		{Kind: "undated_events", SourceType: f.Source.SourceType},
-	}}, undated.FirstSeenCoverage)
+	check.Empty(undated.FirstSeenCoverage.Gaps)
 	_, err = activityExec(ctx, st, "UPDATE messages SET received_at = ? WHERE id = ?", at, id)
 	req.NoError(err)
 	projectFirstSeen(t, st)
 	received := firstSeenState(t, st, person.ID)
 	req.NotNil(received.FirstSeenEvidence)
 	check.Equal("received_at", received.FirstSeenEvidence.DateOrigin)
-	check.True(received.FirstSeenCoverage.Complete)
+	check.Empty(received.FirstSeenCoverage.Gaps)
 
 	source, err := st.GetOrCreateSourceContext(ctx, "facebook_comments", "page")
 	req.NoError(err)
@@ -3896,13 +3925,17 @@ func TestFirstSeenCoverageVisibility(t *testing.T) {
 		"deleted_at = CURRENT_TIMESTAMP",
 		"deleted_at = NULL, deleted_from_source_at = CURRENT_TIMESTAMP",
 		"deleted_from_source_at = NULL, is_sent = FALSE",
-		`is_sent = TRUE, metadata = '{"hidden":true}'`,
-		`message_type = 'calendar_event', metadata = '{"status":"CANCELLED"}'`,
 	} {
 		_, err = activityExec(ctx, st, "UPDATE messages SET "+update+" WHERE id = ?", comment)
 		req.NoError(err)
 		check.Equal(received.FirstSeenCoverage, firstSeenState(t, st, person.ID).FirstSeenCoverage, update)
 	}
+	_, err = activityExec(ctx, st, `UPDATE messages SET is_sent = TRUE, metadata = '{"hidden":true}' WHERE id = ?`, comment)
+	req.NoError(err)
+	check.Len(firstSeenState(t, st, person.ID).FirstSeenCoverage.Gaps, 2)
+	_, err = activityExec(ctx, st, `UPDATE messages SET message_type = 'calendar_event', metadata = '{"status":"CANCELLED"}' WHERE id = ?`, comment)
+	req.NoError(err)
+	check.Empty(firstSeenState(t, st, person.ID).FirstSeenCoverage.Gaps)
 	_, err = activityExec(ctx, st, `INSERT INTO conversation_policy(conversation_id, effective_tier)
 		SELECT conversation_id, 'cold' FROM messages WHERE id = ?
 		ON CONFLICT(conversation_id) DO UPDATE SET effective_tier = 'cold'`, comment)

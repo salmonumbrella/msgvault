@@ -4,7 +4,6 @@
 import type { FirstSeenCoverageGap } from "./firstSeenCoverageGap";
 
 export interface FirstSeenCoverage {
-  complete: boolean;
   gaps: FirstSeenCoverageGap[];
   [key: string]: unknown;
 }

@@ -68,7 +68,7 @@ func (b *PeopleBrowser) GetPersonProfile(
 	if err == nil {
 		// A missing projection is an HTTP 200 response with zero ComputedAt.
 		coverage := state.JSON200.FirstSeenCoverage
-		if !state.JSON200.ComputedAt.IsZero() || state.JSON200.FirstSeenAt != nil || (coverage != nil && !coverage.Complete) {
+		if !state.JSON200.ComputedAt.IsZero() || state.JSON200.FirstSeenAt != nil || (coverage != nil && len(coverage.Gaps) > 0) {
 			profile.ContactState = contactStateFromGenerated(*state.JSON200)
 		}
 	}
@@ -245,7 +245,7 @@ func contactStateFromGenerated(state generated.ContactState) *store.ContactState
 	}
 	var coverage *store.FirstSeenCoverage
 	if c := state.FirstSeenCoverage; c != nil {
-		coverage = &store.FirstSeenCoverage{Complete: c.Complete, Gaps: make([]store.FirstSeenCoverageGap, len(c.Gaps))}
+		coverage = &store.FirstSeenCoverage{Gaps: make([]store.FirstSeenCoverageGap, len(c.Gaps))}
 		for i, gap := range c.Gaps {
 			coverage.Gaps[i] = store.FirstSeenCoverageGap(gap)
 		}

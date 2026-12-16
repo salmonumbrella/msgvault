@@ -6749,14 +6749,11 @@ components:
     FirstSeenCoverage:
       additionalProperties: true
       properties:
-        complete:
-          type: boolean
         gaps:
           items:
             $ref: "#/components/schemas/FirstSeenCoverageGap"
           type: array
       required:
-        - complete
         - gaps
       type: object
     FirstSeenCoverageGap:

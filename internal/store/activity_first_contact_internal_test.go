@@ -11,5 +11,6 @@ func TestFirstSeenCoverageUsesSenderIndex(t *testing.T) {
 	st := openTestStore(t)
 	query, args := st.firstSeenCoverageQuery(1)
 	plan := explainPlan(t, st, query, args...)
-	assert.Equal(t, 2, strings.Count(plan, "USING INDEX idx_messages_sender (sender_id=?)"), plan)
+	assert.Contains(t, plan, "idx_messages_sender")
+	assert.True(t, strings.Contains(plan, "idx_message_recipients_participant"), plan)
 }

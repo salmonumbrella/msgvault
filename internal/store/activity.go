@@ -857,8 +857,7 @@ type FirstSeenEvidence struct {
 
 // FirstSeenCoverage reports known gaps independently of projection freshness.
 type FirstSeenCoverage struct {
-	Complete bool                   `json:"complete"`
-	Gaps     []FirstSeenCoverageGap `json:"gaps" nullable:"false"`
+	Gaps []FirstSeenCoverageGap `json:"gaps" nullable:"false"`
 }
 
 type FirstSeenCoverageGap struct {

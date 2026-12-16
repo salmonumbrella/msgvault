@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	"go.kenn.io/msgvault/internal/calevent"
 )
 
 const maxIntroCounterparts = 4
@@ -59,18 +57,15 @@ func ClassifyFirstContact(candidate ActivityCandidate, personID, envelopeSenderI
 	return FirstContactObserved, nil
 }
 
-// firstSeenVisibleSQL applies the current policy even before queued retractions
-// run. Meta also retains a hidden comment's payload after moderation.
+// firstSeenVisibleSQL rechecks the shared message and conversation policy while projection catches up.
 func (s *Store) firstSeenVisibleSQL() string {
 	metadata := "m.metadata"
 	if !s.IsPostgreSQL() {
 		metadata = "(CASE WHEN json_valid(m.metadata) THEN m.metadata END)"
 	}
 	return `(` + LiveMessagesWhere("m", true) + `) AND ` + FullMessageWhere("m") + `
-		AND (m.message_type NOT IN ('facebook_comments', 'instagram_comments')
-		     OR COALESCE(CAST(` + metadata + ` ->> 'hidden' AS TEXT), '') NOT IN ('true', '1'))
-		AND (m.message_type <> 'calendar_event'
-		     OR LOWER(TRIM(COALESCE(` + metadata + ` ->> 'status', ''))) <> 'cancelled')`
+ AND COALESCE(m.is_sent, TRUE)
+ AND (m.message_type <> 'calendar_event' OR LOWER(TRIM(COALESCE(` + metadata + ` ->> 'status', ''))) <> 'cancelled')`
 }
 
 // earliestFirstContactTx reads the earliest linked event in the current snapshot.
@@ -192,35 +187,19 @@ func (s *Store) populateFirstContactTx(ctx context.Context, tx *loggedTx, state 
 	return nil
 }
 
-// Only sources with visible messages by a bound sender can expose a gap.
-// Probe social accounts for one example each. Check dates once across the
-// person's senders, before the more expensive visibility and draft checks.
+// Coverage examines only indexed message edges of the bound participants.
 func (s *Store) firstSeenCoverageQuery(personID int64) (string, []any) {
-	const social = `'x_archive','telegram','telegram_sync','facebook_comments','instagram_comments','instagram_mentions',
-		'facebook_messages','instagram_messages','facebook_messenger','instagram_export','linkedin_export','tiktok_export'`
-	messages := "messages m"
-	if !s.IsPostgreSQL() {
-		// Otherwise SQLite can walk every message of each source on a miss.
-		messages += " INDEXED BY idx_messages_sender"
-	}
-	visible := s.firstSeenVisibleSQL() + ` AND NOT ` + s.activityUnsentSQL()
-	const senders = `m.sender_id IN (SELECT participant_id FROM person_participants WHERE person_id = ?)`
-	return `
-		SELECT src.source_type, 'likes_not_archived' AS kind
-		FROM sources src
-		WHERE src.source_type IN (` + social + `) AND EXISTS (
-			SELECT 1 FROM ` + messages + ` WHERE ` + senders + ` AND m.source_id = src.id AND ` + visible + `
-		)
-		UNION
-		SELECT src.source_type, 'undated_events'
-		FROM ` + messages + ` JOIN sources src ON src.id = m.source_id
-		WHERE ` + senders + `
-		  AND (m.sent_at IS NULL OR m.sent_at = ?)
-		  AND (m.received_at IS NULL OR m.received_at = ?)
-		  AND (m.internal_date IS NULL OR m.internal_date = ?)
-		  AND ` + visible + `
-		  AND NOT ` + calevent.EmailInviteSQL("m.message_type", "src.source_type", "EXISTS (SELECT 1 FROM source_merge_archive_only_messages a WHERE a.message_id = m.id)") + `
-		ORDER BY 1, 2`, []any{personID, personID, time.Time{}, time.Time{}, time.Time{}}
+	const social = `'x_archive','telegram','telegram_sync','facebook_comments','instagram_comments','instagram_mentions','facebook_messages','instagram_messages','facebook_messenger','instagram_export','linkedin_export','tiktok_export'`
+	return `SELECT src.source_type,
+   MAX(CASE WHEN (m.sent_at IS NULL OR m.sent_at = ?) AND (m.received_at IS NULL OR m.received_at = ?)
+     AND (m.internal_date IS NULL OR m.internal_date = ?) THEN 1 ELSE 0 END)
+ FROM messages m JOIN sources src ON src.id = m.source_id
+ WHERE m.id IN (
+   SELECT id FROM messages WHERE sender_id IN (SELECT participant_id FROM person_participants WHERE person_id = ?)
+   UNION
+   SELECT message_id FROM message_recipients WHERE participant_id IN (SELECT participant_id FROM person_participants WHERE person_id = ?) AND recipient_type <> 'member'
+ ) AND src.source_type IN (` + social + `) AND ` + s.firstSeenVisibleSQL() + `
+ GROUP BY src.source_type ORDER BY src.source_type`, []any{time.Time{}, time.Time{}, time.Time{}, personID, personID}
 }
 
 func (s *Store) firstSeenCoverageTx(ctx context.Context, tx *loggedTx, personID int64) (*FirstSeenCoverage, error) {
@@ -232,12 +211,18 @@ func (s *Store) firstSeenCoverageTx(ctx context.Context, tx *loggedTx, personID 
 	defer func() { _ = rows.Close() }()
 	coverage := &FirstSeenCoverage{Gaps: []FirstSeenCoverageGap{}}
 	for rows.Next() {
-		var gap FirstSeenCoverageGap
-		if err := rows.Scan(&gap.SourceType, &gap.Kind); err != nil {
+		var source string
+		var undated int
+		if err := rows.Scan(&source, &undated); err != nil {
 			return nil, err
 		}
-		coverage.Gaps = append(coverage.Gaps, gap)
+		switch source {
+		case "x_archive", "facebook_comments", "instagram_comments", "instagram_mentions", "instagram_export":
+			coverage.Gaps = append(coverage.Gaps, FirstSeenCoverageGap{Kind: "likes_not_archived", SourceType: source})
+		}
+		if undated != 0 {
+			coverage.Gaps = append(coverage.Gaps, FirstSeenCoverageGap{Kind: "undated_events", SourceType: source})
+		}
 	}
-	coverage.Complete = len(coverage.Gaps) == 0
 	return coverage, rows.Err()
 }

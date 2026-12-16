@@ -6428,8 +6428,7 @@ func (f FirstContactIntroducer) Validate() error {
 }
 
 type FirstSeenCoverage struct {
-	Complete bool                   `json:"complete"`
-	Gaps     []FirstSeenCoverageGap `json:"gaps" validate:"required"`
+	Gaps []FirstSeenCoverageGap `json:"gaps" validate:"required"`
 }
 
 func (f FirstSeenCoverage) Validate() error {
