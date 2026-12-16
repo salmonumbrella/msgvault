@@ -70,11 +70,19 @@ func (n names) of(p tg.PeerClass) string {
 	return ""
 }
 
-func mapMessage(msg *tg.Message, dialog Dialog, ownerKey, ownerName string, n names) (telegram.Message, error) {
+func encodeMessage(msg *tg.Message) ([]byte, error) {
 	clone := *msg
 	var buf bin.Buffer
 	if err := clone.Encode(&buf); err != nil {
-		return telegram.Message{}, fmt.Errorf("encode raw Telegram message %d: %w", msg.ID, err)
+		return nil, fmt.Errorf("encode raw Telegram message %d: %w", msg.ID, err)
+	}
+	return buf.Raw(), nil
+}
+
+func mapMessage(msg *tg.Message, dialog Dialog, ownerKey, ownerName string, n names) (telegram.Message, error) {
+	raw, err := encodeMessage(msg)
+	if err != nil {
+		return telegram.Message{}, err
 	}
 	m := telegram.Message{
 		ID:           int64(msg.ID),
@@ -82,7 +90,7 @@ func mapMessage(msg *tg.Message, dialog Dialog, ownerKey, ownerName string, n na
 		SentAt:       time.Unix(int64(msg.Date), 0).UTC(),
 		Text:         messageText(msg.Message, msg.Entities),
 		PendingMedia: pendingMedia(msg.Media),
-		RawPayload:   append([]byte(nil), buf.Raw()...),
+		RawPayload:   raw,
 		RawFormat:    rawPayloadFormat,
 	}
 	switch {

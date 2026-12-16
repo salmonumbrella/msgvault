@@ -24,12 +24,16 @@ const (
 )
 
 type syncState struct {
-	Version int            `json:"version"`
-	Peers   map[string]int `json:"peers"`
+	Version  int            `json:"version"`
+	Peers    map[string]int `json:"peers"`
+	Pts      int            `json:"pts,omitzero"`
+	Qts      int            `json:"qts,omitzero"`
+	Date     int            `json:"date,omitzero"`
+	Channels map[string]int `json:"channels,omitempty"`
 }
 
 func loadState(encoded string) (syncState, error) {
-	state := syncState{Version: stateVersion, Peers: map[string]int{}}
+	state := syncState{Version: stateVersion, Peers: map[string]int{}, Channels: map[string]int{}}
 	if encoded == "" {
 		return state, nil
 	}
@@ -38,6 +42,9 @@ func loadState(encoded string) (syncState, error) {
 	}
 	if state.Version != stateVersion {
 		return syncState{}, fmt.Errorf("telegram sync cursor version %d is not supported", state.Version)
+	}
+	if state.Channels == nil {
+		state.Channels = map[string]int{}
 	}
 	if state.Peers == nil {
 		state.Peers = map[string]int{}
@@ -61,6 +68,7 @@ type SyncSummary struct {
 	LimitReached  bool
 	Paused        *FloodWaitError
 	NoAccess      []string
+	EditGaps      []string
 	Failures      []string
 }
 
@@ -135,6 +143,23 @@ func Sync(ctx context.Context, api *tg.Client, st *store.Store, sourceID int64, 
 		return summary, err
 	}
 
+	saveCursor := func() error {
+		cp, err := checkpoint()
+		if err != nil {
+			return err
+		}
+		// A stored page must keep its cursor even if the run stops now.
+		return scoped.UpdateSyncCheckpointContext(context.WithoutCancel(ctx), syncID, cp)
+	}
+	if err := state.syncEdits(ctx, api, scoped, sourceID, selected, summary, saveCursor); err != nil {
+		if paused(summary, err) {
+			return summary, nil
+		}
+		if ctx.Err() != nil || IsSessionRevoked(err) {
+			return summary, err
+		}
+		summary.Failures = append(summary.Failures, fmt.Sprintf("edits: %v", err))
+	}
 	for i, dialog := range selected {
 		if err := ctx.Err(); err != nil {
 			return summary, err
@@ -145,14 +170,7 @@ func Sync(ctx context.Context, api *tg.Client, st *store.Store, sourceID int64, 
 			}
 		}
 		before := summary.MessagesAdded
-		err := syncChat(ctx, api, scoped, sourceID, writer, dialog, ownerKey, personName(self), &state, opts, summary, func() error {
-			cp, err := checkpoint()
-			if err != nil {
-				return err
-			}
-			// A stored page must keep its cursor even if the run stops now.
-			return scoped.UpdateSyncCheckpointContext(context.WithoutCancel(ctx), syncID, cp)
-		})
+		err := syncChat(ctx, api, scoped, sourceID, writer, dialog, ownerKey, personName(self), &state, opts, summary, saveCursor)
 		if err == nil && dialog.usernameKnown {
 			err = telegram.RecordUsername(ctx, scoped, sourceID, dialog.Key, dialog.Username)
 		}
@@ -311,6 +329,15 @@ func selfUser(ctx context.Context, api *tg.Client) (*tg.User, error) {
 }
 
 func syncChat(ctx context.Context, api *tg.Client, st *store.Store, sourceID int64, writer *telegram.Writer, dialog Dialog, ownerKey, ownerName string, state *syncState, opts SyncOptions, summary *SyncSummary, saveCursor func() error) error {
+	if channel, ok := dialog.input.(*tg.InputPeerChannel); ok {
+		err := state.syncChannelEdits(ctx, api, st, sourceID, dialog, channel, summary, saveCursor)
+		if err != nil {
+			if _, flood := errors.AsType[*FloodWaitError](err); flood || ctx.Err() != nil || IsSessionRevoked(err) || isNoAccess(err) {
+				return err
+			}
+			summary.Failures = append(summary.Failures, fmt.Sprintf("%s edits: %v", dialog.Key, err))
+		}
+	}
 	if high := state.Peers[dialog.Key]; high > 0 && dialog.top > 0 && dialog.top <= high {
 		return nil
 	}

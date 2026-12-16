@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -118,7 +119,7 @@ func runTelegramSync(ctx context.Context, s *store.Store, cfg *config.Config, ac
 		}
 		summary, err := syncAccount(ctx, cfg.TokensDir(), userID, s, source.ID, opts)
 		_ = recordSyncAttempt(ctx, telegramsync.SourceType, source.Identifier, err)
-		if summary != nil && (err == nil || summary.Chats > 0 || summary.MessagesAdded > 0 || summary.Paused != nil || summary.LimitReached || len(summary.NoAccess) > 0) {
+		if summary != nil && (err == nil || summary.Chats > 0 || summary.MessagesAdded > 0 || summary.Paused != nil || summary.LimitReached || len(summary.NoAccess) > 0 || len(summary.EditGaps) > 0) {
 			_, _ = fmt.Fprintf(out, "%s: %d %s, %d new %s\n", textutil.SanitizeTerminal(telegramAccountLabel(source)),
 				summary.Chats, plural(int64(summary.Chats), "chat", "chats"),
 				summary.MessagesAdded, plural(summary.MessagesAdded, "message", "messages"))
@@ -133,6 +134,14 @@ func runTelegramSync(ctx context.Context, s *store.Store, cfg *config.Config, ac
 			}
 			for _, key := range summary.NoAccess {
 				_, _ = fmt.Fprintf(out, "Skipped %s: no access to the chat.\n", key)
+			}
+			for _, scope := range summary.EditGaps {
+				if out == io.Discard {
+					// Scheduled syncs have no command output.
+					slog.WarnContext(ctx, "Telegram no longer retains some edits", "source_id", source.ID, "scope", scope)
+					continue
+				}
+				_, _ = fmt.Fprintf(out, "Edits in %s may be missing: Telegram no longer keeps them.\n", scope)
 			}
 		}
 		if err != nil {

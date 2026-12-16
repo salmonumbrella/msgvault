@@ -68,6 +68,7 @@ func TestSyncAccountSavesCooldownWhenAnotherChatFailed(t *testing.T) {
 	tokensDir := t.TempDir()
 	mock := tgmock.New(t)
 	expectSelfAndTwoChats(mock)
+	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 	mock.Expect().ThenRPCErr(tgerr.New(400, "PEER_ID_INVALID"))
 	mock.Expect().ThenRPCErr(tgerr.New(420, "FLOOD_WAIT_600"))
 	calls := 0
@@ -92,6 +93,7 @@ func TestSyncAccountTreatsWrappedFloodWaitAsPause(t *testing.T) {
 	tokensDir := t.TempDir()
 	mock := tgmock.New(t)
 	expectSelfAndDialogs(mock)
+	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 	mock.Expect().ThenRPCErr(tgerr.New(420, "FLOOD_WAIT_600"))
 	session := func(fn func(context.Context, *tg.Client) error) error {
 		return withCooldown(tokensDir, 42, time.Now, func() error {
@@ -113,6 +115,7 @@ func TestSyncAccountReportsCooldownSaveFailure(t *testing.T) {
 	st, sourceID := newSyncStore(t)
 	mock := tgmock.New(t)
 	expectSelfAndDialogs(mock)
+	mock.Expect().ThenResult(&tg.UpdatesState{Pts: 10, Date: 100})
 	mock.Expect().ThenRPCErr(tgerr.New(420, "FLOOD_WAIT_600"))
 	missingDir := t.TempDir() + "/missing"
 	session := func(fn func(context.Context, *tg.Client) error) error {

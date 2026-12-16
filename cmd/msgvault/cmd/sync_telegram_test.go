@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"strconv"
 	"testing"
@@ -55,6 +56,20 @@ func TestSyncTelegramUsesConfigForEveryAccount(t *testing.T) {
 	_, err = runTelegramSync(t.Context(), s, cfg, "user99", time.Time{}, 5, &out, syncer)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not registered")
+}
+
+func TestSyncTelegramReportsEditGapsOnFailure(t *testing.T) {
+	cfg, st := newAddTelegramTestConfig(t)
+	_, err := st.GetOrCreateSource(telegramsync.SourceType, "user42")
+	require.NoError(t, err)
+	syncer := func(context.Context, string, int64, *store.Store, int64, telegramsync.SyncOptions) (*telegramsync.SyncSummary, error) {
+		return &telegramsync.SyncSummary{EditGaps: []string{"private chats and groups", "channel44"}}, errors.New("history unavailable")
+	}
+	var out bytes.Buffer
+	_, err = runTelegramSync(t.Context(), st, cfg, "", time.Time{}, 0, &out, syncer)
+	require.ErrorContains(t, err, "history unavailable")
+	assert.Contains(t, out.String(), "Edits in private chats and groups may be missing: Telegram no longer keeps them.\n")
+	assert.Contains(t, out.String(), "Edits in channel44 may be missing: Telegram no longer keeps them.\n")
 }
 
 func TestSyncTelegramPauseRepeatsFlagsAndSignalsDaemonPaused(t *testing.T) {
@@ -135,6 +150,10 @@ func TestParseTelegramAfter(t *testing.T) {
 }
 
 func TestRunConfiguredTelegramSyncDefersPauseToNextTriggerAndRefreshesCache(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	cfg, s := newAddTelegramTestConfig(t)
 	cfg.Telegram.Chats = []string{"chat7"}
 	for _, id := range []string{"user42", "user43"} {
@@ -161,13 +180,14 @@ func TestRunConfiguredTelegramSyncDefersPauseToNextTriggerAndRefreshesCache(t *t
 			cancel()
 			return &telegramsync.SyncSummary{Paused: &telegramsync.FloodWaitError{Wait: 10 * time.Minute}}, nil
 		}
-		return &telegramsync.SyncSummary{Chats: 1, MessagesAdded: 3}, nil
+		return &telegramsync.SyncSummary{Chats: 1, MessagesAdded: 3, EditGaps: []string{"channel44"}}, nil
 	}
 
 	err := runConfiguredTelegramSync(ctx, s, syncer)
 	assert.Equal(t, scheduler.ErrDeferUntilNextTrigger, err)
 	assert.ElementsMatch(t, []int64{42, 43}, synced)
 	assert.Equal(t, 1, refreshes)
+	assert.Contains(t, logs.String(), "scope=channel44")
 }
 
 func TestRunConfiguredTelegramSyncReportsFailureAfterCacheRefresh(t *testing.T) {

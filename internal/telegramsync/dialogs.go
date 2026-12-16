@@ -28,6 +28,7 @@ type Dialog struct {
 
 	id         int64
 	top        int
+	pts        int
 	exportType string
 	input      tg.InputPeerClass
 
@@ -101,7 +102,7 @@ func describeDialog(elem dialogs.Elem) (Dialog, bool) {
 	if !ok {
 		return Dialog{}, false
 	}
-	d := Dialog{input: elem.Peer, top: dialog.TopMessage}
+	d := Dialog{input: elem.Peer, top: dialog.TopMessage, pts: dialog.Pts}
 	switch p := dialog.Peer.(type) {
 	case *tg.PeerUser:
 		d.id, d.Key, d.Type, d.exportType = p.UserID, "user"+strconv.FormatInt(p.UserID, 10), DialogPrivate, "personal_chat"

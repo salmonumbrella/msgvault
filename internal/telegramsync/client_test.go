@@ -29,9 +29,20 @@ func TestGuardAllowsReadMethod(t *testing.T) {
 		_, ok := b.(*tg.MessagesGetHistoryRequest)
 		assert.True(t, ok)
 	}).ThenResult(&tg.MessagesMessages{})
+	mock.Expect().ThenResult(&tg.UpdatesState{})
+	mock.Expect().ThenResult(&tg.UpdatesDifferenceEmpty{})
+	mock.Expect().ThenResult(&tg.UpdatesChannelDifferenceEmpty{})
 	api := tg.NewClient(chain(mock, readOnly(syncReadOnlyMethods)))
 
 	_, err := api.MessagesGetHistory(t.Context(), &tg.MessagesGetHistoryRequest{Peer: &tg.InputPeerSelf{}})
+	require.NoError(t, err)
+	_, err = api.UpdatesGetState(t.Context())
+	require.NoError(t, err)
+	_, err = api.UpdatesGetDifference(t.Context(), &tg.UpdatesGetDifferenceRequest{})
+	require.NoError(t, err)
+	_, err = api.UpdatesGetChannelDifference(t.Context(), &tg.UpdatesGetChannelDifferenceRequest{
+		Channel: &tg.InputChannel{ChannelID: 44}, Filter: &tg.ChannelMessagesFilterEmpty{},
+	})
 	require.NoError(t, err)
 	assert.True(t, mock.AllWereMet())
 }
