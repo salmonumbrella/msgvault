@@ -16,7 +16,7 @@ import (
 // Keep one entry per message so multiple revisions never multiply a batch.
 func fetchAndroidEdits(ctx context.Context, db *sql.DB) (map[int64]int64, error) {
 	if !hasColumn(ctx, db, "message_edit_info", "message_row_id") {
-		return nil, nil
+		return map[int64]int64{}, nil
 	}
 	timestamp := "NULL"
 	if hasColumn(ctx, db, "message_edit_info", "edited_timestamp") {
@@ -96,7 +96,7 @@ func fetchAppleEdits(
 ) (map[int64]int64, error) {
 	ids := index.rows[chat]
 	if len(ids) == 0 {
-		return nil, nil
+		return map[int64]int64{}, nil
 	}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
@@ -142,19 +142,37 @@ func fetchAppleEdits(
 }
 
 func appleEditTimestamp(sent bool, data []byte) int64 {
-	var field uint64
-	if sent {
-		// ZRECEIPTINFO field 10 contains the edit time in field 4.
-		data, _ = appleProtoField(data, 10)
-		field = 4
-	} else {
+	if !sent {
 		// ZPUSHNAME is a base64 protobuf with the edit time in field 8.
-		decoded, err := base64.StdEncoding.DecodeString(string(data))
-		if err != nil {
-			return 0
-		}
-		data, field = decoded, 8
+		return appleEditField(applePushName(data), 8)
 	}
+	// Each ZRECEIPTINFO field 10 entry may hold the edit time in field 4;
+	// the last positive one wins.
+	var ms int64
+	ok := appleProtoWalk(data, func(field uint64, payload []byte, _ uint64) {
+		if v := appleEditField(payload, 4); field == 10 && v > 0 {
+			ms = v
+		}
+	})
+	if !ok {
+		return 0
+	}
+	return ms
+}
+
+// Accept padded and unpadded base64; bad padding fails both decoders.
+func applePushName(data []byte) []byte {
+	decoded, err := base64.StdEncoding.DecodeString(string(data))
+	if err != nil {
+		decoded, err = base64.RawStdEncoding.DecodeString(string(data))
+	}
+	if err != nil {
+		return nil
+	}
+	return decoded
+}
+
+func appleEditField(data []byte, field uint64) int64 {
 	text, ms := appleProtoField(data, field)
 	if text != nil {
 		var err error

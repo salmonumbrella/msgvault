@@ -11,14 +11,16 @@ import (
 
 const appleMediaJoin = "LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM"
 
-// appleProtoField reads a length-delimited field or varint. Validate the
-// whole blob so a truncated trailing field cannot create a link or edit.
-func appleProtoField(metadata []byte, want uint64) (payload []byte, number uint64) {
+// appleProtoWalk visits every length-delimited field (non-nil payload) and
+// varint (nil payload) in order. It validates the whole blob, so a truncated
+// trailing field cannot create a link or edit; callers must ignore visits
+// when it reports false.
+func appleProtoWalk(metadata []byte, visit func(field uint64, payload []byte, number uint64)) bool {
 	for len(metadata) > 0 {
 		key, n := binary.Uvarint(metadata)
 		field := key >> 3
 		if n <= 0 || field == 0 || field > (1<<29)-1 {
-			return nil, 0
+			return false
 		}
 		metadata = metadata[n:]
 		var size int
@@ -26,33 +28,47 @@ func appleProtoField(metadata []byte, want uint64) (payload []byte, number uint6
 		case 0:
 			var v uint64
 			v, size = binary.Uvarint(metadata)
-			if field == want {
-				number = v
-			}
+			visit(field, nil, v)
 		case 1:
 			size = 8
 		case 2:
 			length, width := binary.Uvarint(metadata)
 			if width <= 0 || length > math.MaxInt {
-				return nil, 0
+				return false
 			}
 			payloadSize := int(length)
 			if payloadSize > len(metadata)-width {
-				return nil, 0
+				return false
 			}
 			size = width + payloadSize
-			if field == want {
-				payload = metadata[width:size]
-			}
+			visit(field, metadata[width:size], 0)
 		case 5:
 			size = 4
 		default:
-			return nil, 0
+			return false
 		}
 		if size <= 0 || size > len(metadata) {
-			return nil, 0
+			return false
 		}
 		metadata = metadata[size:]
+	}
+	return true
+}
+
+// appleProtoField returns the last length-delimited payload and last varint
+// for one field number, or nothing when the blob is malformed.
+func appleProtoField(metadata []byte, want uint64) (payload []byte, number uint64) {
+	ok := appleProtoWalk(metadata, func(field uint64, p []byte, v uint64) {
+		switch {
+		case field != want:
+		case p != nil:
+			payload = p
+		default:
+			number = v
+		}
+	})
+	if !ok {
+		return nil, 0
 	}
 	return payload, number
 }

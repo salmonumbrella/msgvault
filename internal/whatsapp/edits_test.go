@@ -162,6 +162,7 @@ func TestAppleEditTimestamp(t *testing.T) {
 	}{
 		{"received decimal", false, "\x42\x0d1700000000000", 1700000000000},
 		{"sent decimal", true, "\x52\x0f\x22\x0d1700000000000", 1700000000000},
+		{"sent repeated field", true, "\x52\x0f\x22\x0d1700000000000\x52\x02\x28\x01", 1700000000000},
 		{"zero", false, "\x40\x00", 0},
 		{"negative", true, "\x52\x04\x22\x02-1", 0},
 		{"overflow", false, "\x40\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01", 0},
@@ -178,4 +179,7 @@ func TestAppleEditTimestamp(t *testing.T) {
 			assert.Equal(t, tc.want, appleEditTimestamp(tc.sent, data))
 		})
 	}
+	t.Run("received unpadded", func(t *testing.T) {
+		assert.Equal(t, int64(1700000000000), appleEditTimestamp(false, []byte("QIDQlf+8MQ")))
+	})
 }
