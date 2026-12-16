@@ -87,9 +87,12 @@ func (a *storeAPIAdapter) runCLIMessageResolveTarget(ctx context.Context, req ap
 	if err != nil {
 		return err
 	}
-	out := resolveTargetOutput{PersonUID: uid, Network: intent.network}
-	out.Candidates = []beeper.SendTargetCandidate{}
-	out.StartRequested = "no"
+	out := resolveTargetOutput{
+		PersonUID:      uid,
+		Network:        intent.network,
+		Candidates:     []beeper.SendTargetCandidate{},
+		StartRequested: "no",
+	}
 	var selected *beeper.Account
 	disconnected := false
 	for _, source := range sources {
