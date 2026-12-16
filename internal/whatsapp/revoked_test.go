@@ -67,8 +67,10 @@ func TestImportWhatsAppRevoked(t *testing.T) {
 			other.Phone = "+15555550199"
 			unmatched, err := imp.Import(ctx, path, other)
 			require.NoError(t, err)
-			assert.Zero(t, unmatched.MessagesAdded)
+			assert.Equal(t, int64(1), unmatched.MessagesAdded)
+			assertFirstSeenRevoke(t, st, unmatched.SourceID, tc.format, tc.key)
 			assert.False(t, read().DeletedFromSourceAt.Valid)
+			assert.Equal(t, original.Raw, read().Raw)
 
 			summary := run()
 			revoked := read()
@@ -125,19 +127,23 @@ func TestImportAndroidRevocationEvidence(t *testing.T) {
 	assert.False(t, deleted("message-second-group"))
 
 	execAppleFixture(t, path, `
-		CREATE TABLE message_revoked (message_row_id INTEGER PRIMARY KEY);
-		INSERT INTO message_revoked VALUES (100), (200), (300);
+		CREATE TABLE message_revoked (message_row_id INTEGER PRIMARY KEY, revoked_key_id TEXT);
+		INSERT INTO message_revoked VALUES (100, NULL), (200, NULL), (300, 'unknown');
 		UPDATE message SET chat_row_id = 20 WHERE _id = 100;
-		INSERT INTO message (_id, chat_row_id, key_id, message_type) VALUES (300, 20, 'unknown', 15);`)
+		INSERT INTO message (_id, chat_row_id, key_id, message_type, text_data) VALUES (300, 20, 'placeholder', 15, 'leakedrevoke');`)
 	summary, err := imp.Import(ctx, path, opts)
 	require.NoError(t, err)
 	assert.False(t, deleted("message-incoming"), "same key in another chat")
 	assert.True(t, deleted("message-second-group"))
 	assert.Equal(t, int64(1), summary.MessagesUpdated)
-	assert.Zero(t, summary.MessagesAdded)
+	assert.Equal(t, int64(1), summary.MessagesAdded)
+	firstSeen := assertFirstSeenRevoke(t, st, first.SourceID, "whatsapp_json", "unknown")
+	rows, err := st.StoredMessagesContext(ctx, first.SourceID, "whatsapp_json", []string{"placeholder"})
+	require.NoError(t, err)
+	assert.Empty(t, rows)
 	var count int
 	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM messages").Scan(&count))
-	assert.Equal(t, 2, count)
+	assert.Equal(t, 3, count)
 
 	// A competing live row on another page cannot disambiguate a revoke.
 	execAppleFixture(t, path, `
@@ -149,6 +155,12 @@ func TestImportAndroidRevocationEvidence(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "incoming group message", appleBodyText(t, st, "message-incoming"))
 	assert.True(t, deleted("message-second-group"), "absence cannot restore a revoke")
+
+	execAppleFixture(t, path, `DELETE FROM message_revoked WHERE message_row_id = 300;
+		UPDATE message SET key_id = 'unknown', message_type = 0, text_data = 'restoredfirst' WHERE _id = 300;`)
+	_, err = imp.Import(ctx, path, opts)
+	require.NoError(t, err)
+	assertFirstSeenRestore(t, st, first.SourceID, "whatsapp_json", "unknown", firstSeen.ID)
 }
 
 func TestImportAppleRevocationScope(t *testing.T) {
@@ -163,7 +175,7 @@ func TestImportAppleRevocationScope(t *testing.T) {
 	execAppleFixture(t, path, `
 		UPDATE ZWAMESSAGE SET ZMESSAGETYPE = 14, ZTEXT = NULL, Z_OPT = 2;
 		INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZSTANZAID, ZMESSAGETYPE, ZTEXT)
-			VALUES (4, 2, 'group-in', 0, 'ambiguous'), (5, 1, 'unknown', 14, NULL);`)
+			VALUES (4, 2, 'group-in', 0, 'ambiguous'), (5, 1, 'unknown', 14, 'leakedrevoke');`)
 	opts.After = time.Unix(1700000000, 0)
 	filtered, err := imp.Import(ctx, path, opts)
 	require.NoError(t, err)
@@ -187,12 +199,42 @@ func TestImportAppleRevocationScope(t *testing.T) {
 		UPDATE ZWAMESSAGE SET ZCHATSESSION = 2, ZMESSAGETYPE = 0, ZTEXT = 'wrong chat', Z_OPT = Z_OPT + 1 WHERE Z_PK = 1;`)
 	summary, err := imp.Import(ctx, path, appleTestOptions())
 	require.NoError(t, err)
-	assert.Zero(t, summary.MessagesAdded)
 	assert.Zero(t, summary.MessagesUpdated)
 	assert.Equal(t, "group prototype text", appleBodyText(t, st, "group-in"))
 	marked, err := st.MessageDeletedFromSourceContext(ctx, first.SourceID, "direct-in")
 	require.NoError(t, err)
 	assert.True(t, marked)
+	firstSeen := assertFirstSeenRevoke(t, st, first.SourceID, appleRawFormat, "unknown")
+	execAppleFixture(t, path, `UPDATE ZWAMESSAGE SET ZMESSAGETYPE = 0, ZTEXT = 'restoredfirst', Z_OPT = Z_OPT + 1 WHERE Z_PK = 5;`)
+	_, err = imp.Import(ctx, path, appleTestOptions())
+	require.NoError(t, err)
+	assertFirstSeenRestore(t, st, first.SourceID, appleRawFormat, "unknown", firstSeen.ID)
+}
+
+func assertFirstSeenRevoke(t *testing.T, st *store.Store, sourceID int64, format, key string) store.StoredMessage {
+	t.Helper()
+	rows, err := st.StoredMessagesContext(t.Context(), sourceID, format, []string{key})
+	require.NoError(t, err)
+	require.Contains(t, rows, key)
+	row := rows[key]
+	assert.True(t, row.DeletedFromSourceAt.Valid)
+	assert.False(t, row.Snippet.Valid)
+	empty, err := st.MessageContentMatchesContext(t.Context(), row.ID, sql.NullString{}, store.FTSDoc{})
+	require.NoError(t, err)
+	assert.True(t, empty)
+	assert.Empty(t, appleSearchIDs(t, st, "leakedrevoke"))
+	return row
+}
+
+func assertFirstSeenRestore(t *testing.T, st *store.Store, sourceID int64, format, key string, id int64) {
+	t.Helper()
+	rows, err := st.StoredMessagesContext(t.Context(), sourceID, format, []string{key})
+	require.NoError(t, err)
+	require.Contains(t, rows, key)
+	assert.Equal(t, id, rows[key].ID)
+	assert.False(t, rows[key].DeletedFromSourceAt.Valid)
+	assert.Equal(t, "restoredfirst", rows[key].Snippet.String)
+	assert.Equal(t, []string{key}, appleSearchIDs(t, st, "restoredfirst"))
 }
 
 func TestImportAndroidRevocationWriteFailure(t *testing.T) {

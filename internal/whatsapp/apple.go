@@ -135,6 +135,8 @@ func (imp *Importer) importApple(
 			}))
 		}
 		if retErr != nil {
+			// Messages written before the failure stay committed.
+			imp.refreshStats(ctx, source.ID)
 			if summary != nil {
 				_ = imp.store.FailSyncWithCheckpoint(syncID, retErr.Error(), &store.Checkpoint{
 					MessagesProcessed: summary.MessagesProcessed, MessagesAdded: summary.MessagesAdded,
@@ -375,19 +377,17 @@ func (imp *Importer) importApple(
 				}
 				existing, exists := stored[sourceMessage.StanzaID]
 				if sourceMessage.MessageType == appleRevokedType {
-					changed, err := imp.revokeMessage(ctx, source.ID, conversationID, sourceMessage.StanzaID, existing)
+					revoked, wrote, err := imp.revokeMessage(
+						ctx, summary, source.ID, conversationID, sourceMessage.StanzaID,
+						existing, appleMessageTimestamp(sourceMessage.MessageDate),
+					)
 					if err != nil {
 						return summary, err
 					}
-					if changed {
-						existing.DeletedFromSourceAt.Valid = true
-						existing.Snippet = sql.NullString{}
-						stored[sourceMessage.StanzaID] = existing
-						summary.MessagesUpdated++
+					stored[sourceMessage.StanzaID] = revoked
+					if wrote {
 						chatAdded++
 						totalAdded++
-					} else {
-						summary.MessagesSkipped++
 					}
 					continue
 				}

@@ -84,6 +84,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 	var syncErr error
 	defer func() {
 		if syncErr != nil {
+			imp.refreshStats(ctx, source.ID)
 			_ = imp.store.FailSync(syncID, syncErr.Error())
 		} else {
 			_ = imp.store.CompleteSync(syncID, "")
@@ -238,10 +239,10 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 
 			// Collect message row IDs for batch media/reaction/quote lookups.
 			msgRowIDs := make([]int64, len(messages))
-			keys := make([]string, len(messages))
+			keys := make([]string, 0, len(messages))
 			for i, m := range messages {
 				msgRowIDs[i] = m.RowID
-				keys[i] = m.KeyID
+				keys = append(keys, m.KeyID)
 				if revoke, ok := revocations[m.RowID]; ok {
 					keys = append(keys, revoke.target)
 				}
@@ -281,23 +282,14 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 
 				existing := stored[waMsg.KeyID]
 				if revoke, ok := revocations[waMsg.RowID]; ok {
-					count := revoke.count
-					existing = stored[revoke.target]
-					if count > 1 {
-						summary.MessagesSkipped++
-						continue
-					}
-					changed, err := imp.revokeMessage(ctx, source.ID, conversationID, revoke.target, existing)
+					wrote, err := imp.revokeAndroid(ctx, summary, source.ID, conversationID, waMsg, revoke, stored[revoke.target])
 					if err != nil {
 						syncErr = err
 						return nil, err
 					}
-					if changed {
-						summary.MessagesUpdated++
+					if wrote {
 						chatAdded++
 						totalAdded++
-					} else {
-						summary.MessagesSkipped++
 					}
 					continue
 				}
@@ -608,12 +600,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 
 		imp.progress.OnChatComplete(chat.RawString, chatAdded)
 	}
-	// Update denormalised conversation counts for the WhatsApp source. Chats
-	// written before a cancel stay committed, so refresh them even when the
-	// import is stopping.
-	if err := imp.store.RecomputeConversationStatsContext(context.WithoutCancel(ctx), source.ID); err != nil {
-		imp.progress.OnError(fmt.Errorf("recompute conversation stats: %w", err))
-	}
+	imp.refreshStats(ctx, source.ID)
 	// A cancel during the last chat's queries or writes ends its loops as
 	// errors, past the cancellation checks above. Report it so the run is
 	// not recorded as completed.
@@ -721,19 +708,60 @@ func (imp *Importer) updateAttachmentMetadata(
 		ctx, messageID, contentHash, mediaType, width, height, durationMS)
 }
 
-// revokeMessage only applies to a previously archived message in this chat.
-// Clear all derived text together before marking it, keeping raw and media.
-func (imp *Importer) revokeMessage(
-	ctx context.Context, sourceID, conversationID int64, key string, existing store.StoredMessage,
+// refreshStats recomputes the source's conversation counts. It ignores
+// cancellation because the messages it counts are already committed.
+func (imp *Importer) refreshStats(ctx context.Context, sourceID int64) {
+	if err := imp.store.RecomputeConversationStatsContext(context.WithoutCancel(ctx), sourceID); err != nil {
+		imp.progress.OnError(fmt.Errorf("recompute conversation stats: %w", err))
+	}
+}
+
+// skipRevoke counts a revoke that changed nothing. A reason is reported
+// without message IDs; an empty reason is a quiet repeat of an applied revoke.
+func (imp *Importer) skipRevoke(summary *ImportSummary, reason string) {
+	summary.MessagesSkipped++
+	if reason != "" {
+		summary.Errors++
+		imp.progress.OnError(errors.New("skipping WhatsApp revoke: " + reason))
+	}
+}
+
+// revokeAndroid applies one message_revoked row. Competing rows for its target
+// make it ambiguous, so nothing is written.
+func (imp *Importer) revokeAndroid(
+	ctx context.Context, summary *ImportSummary, sourceID, conversationID int64,
+	waMsg waMessage, revoke androidRevocation, existing store.StoredMessage,
 ) (bool, error) {
-	if existing.ID == 0 || existing.ConversationID != conversationID {
+	if revoke.count > 1 {
+		imp.skipRevoke(summary, "competing messages make its target ambiguous")
 		return false, nil
+	}
+	sentAt := mapMessage(waMsg, conversationID, sourceID, sql.NullInt64{}).SentAt
+	_, wrote, err := imp.revokeMessage(ctx, summary, sourceID, conversationID, revoke.target, existing, sentAt)
+	return wrote, err
+}
+
+// revokeMessage applies an explicit, unambiguous revoke in its own chat. An
+// archived message loses all derived text together before it is marked,
+// keeping raw and media; an unarchived one is stored as a textless marked row.
+// It returns the message as stored afterwards and whether it wrote anything.
+func (imp *Importer) revokeMessage(
+	ctx context.Context, summary *ImportSummary, sourceID, conversationID int64,
+	key string, existing store.StoredMessage, sentAt sql.NullTime,
+) (store.StoredMessage, bool, error) {
+	if existing.ID == 0 {
+		return imp.storeRevoked(ctx, summary, sourceID, conversationID, key, sentAt)
+	}
+	if existing.ConversationID != conversationID {
+		imp.skipRevoke(summary, "its target is archived in another conversation")
+		return existing, false, nil
 	}
 	// A previous live write may have committed before clearing its mark.
 	if existing.DeletedFromSourceAt.Valid && !existing.Snippet.Valid {
 		empty, err := imp.store.MessageContentMatchesContext(ctx, existing.ID, sql.NullString{}, store.FTSDoc{})
 		if err != nil || empty {
-			return false, err
+			imp.skipRevoke(summary, "")
+			return existing, false, err
 		}
 	}
 	err := imp.store.WithSourceWriteTxContext(ctx, sourceID, func(txCtx context.Context) error {
@@ -747,9 +775,46 @@ func (imp *Importer) revokeMessage(
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return existing, false, err
 	}
-	return true, nil
+	summary.MessagesUpdated++
+	existing.DeletedFromSourceAt, existing.Snippet = sql.NullTime{Valid: true}, sql.NullString{}
+	return existing, true, nil
+}
+
+// storeRevoked keeps a revoke whose message was never archived: a row under the
+// true target key with the deletion mark and no body, raw payload, or search
+// text, so nothing from the revoke row leaks. A later live row restores it in
+// place. One transaction means a failure leaves neither the row nor the mark.
+func (imp *Importer) storeRevoked(
+	ctx context.Context, summary *ImportSummary, sourceID, conversationID int64,
+	key string, sentAt sql.NullTime,
+) (store.StoredMessage, bool, error) {
+	msg := store.Message{
+		ConversationID: conversationID, SourceID: sourceID, SourceMessageID: key,
+		MessageType: "whatsapp", SentAt: sentAt, ArchivedAt: time.Now(),
+	}
+	var messageID int64
+	err := imp.store.WithSourceWriteTxContext(ctx, sourceID, func(txCtx context.Context) error {
+		var err error
+		messageID, err = imp.store.PersistMessageContext(txCtx, &store.MessagePersistData{
+			Message: &msg, PreserveLabels: true, FTS: &store.FTSDoc{},
+		})
+		if err != nil {
+			return fmt.Errorf("store revoked WhatsApp message: %w", err)
+		}
+		if err := imp.store.MarkMessageDeletedContext(txCtx, sourceID, key); err != nil {
+			return fmt.Errorf("mark revoked WhatsApp message: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return store.StoredMessage{}, false, err
+	}
+	summary.MessagesAdded++
+	return store.StoredMessage{
+		ID: messageID, ConversationID: conversationID, DeletedFromSourceAt: sql.NullTime{Valid: true},
+	}, true, nil
 }
 
 // lookupMessageByKeyID looks up a previously imported message by its WhatsApp key_id.
