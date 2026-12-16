@@ -3795,7 +3795,6 @@ func TestFirstSeenSocialReconciliation(t *testing.T) {
 			check.Equal(&feb, state.FirstSeenAt)
 			check.Equal(before.FirstSeenEvidence, state.FirstSeenEvidence)
 			check.Equal([]store.FirstSeenCoverageGap{{Kind: "likes_not_archived", SourceType: x.SourceType}}, state.FirstSeenCoverage.Gaps)
-
 		})
 	}
 }
