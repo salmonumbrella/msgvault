@@ -865,6 +865,72 @@ func TestMergedMemberRoutes(t *testing.T) {
 }
 
 func TestMergedMemberRosterProgress(t *testing.T) {
+	t.Run("quiet scheduled discovery and recovery", func(t *testing.T) {
+		f := newFakeBeeper(t)
+		parent := &fakeChat{ID: "!quiet:example.test", AccountID: "beeper", MemberAccountIDs: []string{"work"}, Type: "single", Merge: &ChatMerge{}, LastActivity: time.Now().UTC()}
+		f.addChat(parent)
+		addRoom := func(i int) string {
+			id := fmt.Sprintf("!quiet-room-%d:example.test", i)
+			f.addChat(&fakeChat{ID: id, AccountID: "work", SearchAccountID: "detail-only", Type: "single", MergedIntoChatID: parent.ID, Participants: []map[string]any{{"id": "@peer:example.test"}}})
+			f.mu.Lock()
+			parent.Merge.ChatIDs = append(parent.Merge.ChatIDs, id)
+			f.mu.Unlock()
+			return id
+		}
+		for i := 0; i <= maxRosterRepairsPerRun; i++ {
+			addRoom(i)
+		}
+		imp, st, closeServer := newTestImporter(t, f)
+		t.Cleanup(closeServer)
+		opts := ImportOptions{AccountID: "work", NoMedia: true, Scheduled: true}
+		visit := func() int64 {
+			t.Helper()
+			sum, err := imp.Import(t.Context(), opts)
+			require.NoError(t, err)
+			require.Zero(t, sum.MessagesProcessed)
+			return sum.SourceID
+		}
+		source := visit()
+		ids, err := st.ListSourceConversationIDsContext(t.Context(), source)
+		require.NoError(t, err)
+		assert.Len(t, ids, maxRosterRepairsPerRun+1) // parent plus first batch
+		visit()
+		ids, err = st.ListSourceConversationIDsContext(t.Context(), source)
+		require.NoError(t, err)
+		assert.Len(t, ids, maxRosterRepairsPerRun+2)
+		state, err := imp.loadResumeState(t.Context(), source, false)
+		require.NoError(t, err)
+		require.True(t, state.Chats[parent.ID].RosterWork.MemberFirst, "quiet completion must rearm member discovery")
+		for _, id := range parent.Merge.ChatIDs {
+			require.NotNil(t, state.Chats[id], id)
+			assert.True(t, state.Chats[id].RosterWork.Verified, id)
+		}
+		added := addRoom(maxRosterRepairsPerRun + 1)
+		visit()
+		ids, err = st.ListSourceConversationIDsContext(t.Context(), source)
+		require.NoError(t, err)
+		assert.Contains(t, ids, added)
+		// Remove and restore an existing member while the container remains quiet.
+		f.mu.Lock()
+		removed := parent.Merge.ChatIDs[0]
+		parent.Merge.ChatIDs = append([]string(nil), parent.Merge.ChatIDs[1:]...)
+		f.mu.Unlock()
+		visit()
+		state, err = imp.loadResumeState(t.Context(), source, false)
+		require.NoError(t, err)
+		assert.True(t, state.Chats[removed].Gone)
+		f.mu.Lock()
+		parent.Merge.ChatIDs = append(parent.Merge.ChatIDs, removed)
+		f.mu.Unlock()
+		for range 2 {
+			visit()
+		}
+		state, err = imp.loadResumeState(t.Context(), source, false)
+		require.NoError(t, err)
+		assert.False(t, state.Chats[removed].Gone)
+		assert.True(t, state.Chats[removed].RosterWork.Verified)
+		assert.Empty(t, queryStoredBeeperMessages(t, st))
+	})
 	t.Parallel()
 	f := newFakeBeeper(t)
 	now := time.Now().UTC()
