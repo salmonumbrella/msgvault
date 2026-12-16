@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"fmt"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -38,31 +37,6 @@ func persistStoredMessage(
 	})
 	require.NoError(t, err)
 	return id
-}
-
-func TestTelegramAccountMessageKeysContext(t *testing.T) {
-	ctx := t.Context()
-	st := testutil.NewTestStore(t)
-	seed := func(account string, keys ...string) int64 {
-		t.Helper()
-		source, err := st.GetOrCreateSourceContext(ctx, "telegram_sync", account)
-		require.NoError(t, err)
-		for _, key := range keys {
-			peer, _, _ := strings.Cut(key, ":")
-			conv, err := st.EnsureConversationWithTypeContext(ctx, source.ID, peer, "group_chat", "")
-			require.NoError(t, err)
-			_, err = st.UpsertMessageContext(ctx, &store.Message{
-				SourceID: source.ID, ConversationID: conv, SourceMessageID: key, MessageType: "telegram",
-			})
-			require.NoError(t, err)
-		}
-		return source.ID
-	}
-	sourceID := seed("user42", "user11:2", "chat7:5", "channel44:5", "user11:12", "chat7:bad", "chatX:5", "user11:05")
-	seed("user43", "user12:5")
-	keys, err := st.TelegramAccountMessageKeysContext(ctx, sourceID, []int{2, 5, 5, 999})
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"user11:2", "chat7:5"}, keys)
 }
 
 func TestStoredMessagesContext(t *testing.T) {

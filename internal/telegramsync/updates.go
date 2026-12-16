@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -55,7 +56,7 @@ func (s *syncState) syncEdits(ctx context.Context, api *tg.Client, st *store.Sto
 		if !final && next.Pts == s.Pts && next.Qts == s.Qts && next.Date == s.Date {
 			return errors.New("telegram updates did not advance")
 		}
-		if err := applyUpdates(ctx, st, sourceID, selected, allowAccountPeer, updates); err != nil {
+		if err := applyUpdates(ctx, st, sourceID, selected, allowAccountPeer, true, updates); err != nil {
 			return err
 		}
 		s.Pts, s.Qts, s.Date = next.Pts, next.Qts, next.Date
@@ -95,7 +96,7 @@ func (s *syncState) syncChannelEdits(ctx context.Context, api *tg.Client, st *st
 		if next == 0 || (!page.GetFinal() && next == req.Pts) {
 			return errors.New("telegram channel updates did not advance")
 		}
-		if err := applyUpdates(ctx, st, sourceID, map[string]bool{d.Key: true}, nil, updates); err != nil {
+		if err := applyUpdates(ctx, st, sourceID, map[string]bool{d.Key: true}, nil, false, updates); err != nil {
 			return err
 		}
 		s.Channels[d.Key], req.Pts = next, next
@@ -105,48 +106,74 @@ func (s *syncState) syncChannelEdits(ctx context.Context, api *tg.Client, st *st
 	}
 }
 
-func applyUpdates(ctx context.Context, st *store.Store, sourceID int64, selected map[string]bool, allowAccountPeer func(string) bool, updates []tg.UpdateClass) error {
+func applyUpdates(ctx context.Context, st *store.Store, sourceID int64, selected map[string]bool, allowAccountPeer func(string) bool, accountPage bool, updates []tg.UpdateClass) error {
 	if err := applyEdits(ctx, st, sourceID, selected, updates); err != nil {
 		return err
 	}
-	if err := applyDeletions(ctx, st, sourceID, selected, allowAccountPeer, updates); err != nil {
+	if err := applyDeletions(ctx, st, sourceID, selected, allowAccountPeer, accountPage, updates); err != nil {
 		return fmt.Errorf("mark Telegram deletions: %w", err)
 	}
 	return nil
 }
 
-func applyDeletions(ctx context.Context, st *store.Store, sourceID int64, selected map[string]bool, allowAccountPeer func(string) bool, updates []tg.UpdateClass) error {
+var accountPeerKey = regexp.MustCompile(`^(user|chat)[1-9][0-9]*$`)
+
+func applyDeletions(ctx context.Context, st *store.Store, sourceID int64, selected map[string]bool, allowAccountPeer func(string) bool, accountPage bool, updates []tg.UpdateClass) error {
+	const batchSize = 256
+	keys := make([]string, 0, batchSize)
+	flush := func() error {
+		if err := st.MarkMessagesDeletedBatch(ctx, sourceID, keys); err != nil {
+			return err
+		}
+		keys = keys[:0]
+		return nil
+	}
+	add := func(peer string, id int) error {
+		if id <= 0 {
+			return nil
+		}
+		keys = append(keys, peer+":"+strconv.Itoa(id))
+		if len(keys) == batchSize {
+			return flush()
+		}
+		return nil
+	}
 	var numbers []int
-	var keys []string
 	for _, update := range updates {
 		switch u := update.(type) {
 		case *tg.UpdateDeleteMessages:
-			if allowAccountPeer != nil { // Never resolve account IDs on a channel page.
+			if accountPage {
 				numbers = append(numbers, u.Messages...)
 			}
 		case *tg.UpdateDeleteChannelMessages:
 			peer := peerKey(&tg.PeerChannel{ChannelID: u.ChannelID})
 			if selected[peer] {
 				for _, id := range u.Messages {
-					keys = append(keys, peer+":"+strconv.Itoa(id))
+					if err := add(peer, id); err != nil {
+						return err
+					}
 				}
 			}
 		}
 	}
 	if len(numbers) > 0 {
-		// A deleted dialog may no longer be listed. Filter its archived peer directly.
-		accountKeys, err := st.TelegramAccountMessageKeysContext(ctx, sourceID, numbers)
+		// Archived conversations include dialogs Telegram no longer lists.
+		peers, err := st.ListSourceConversationIDsContext(ctx, sourceID)
 		if err != nil {
 			return err
 		}
-		for _, key := range accountKeys {
-			peer, _, _ := strings.Cut(key, ":")
-			if allowAccountPeer(peer) {
-				keys = append(keys, key)
+		for _, peer := range peers {
+			if !accountPeerKey.MatchString(peer) || !allowAccountPeer(peer) {
+				continue
+			}
+			for _, id := range numbers {
+				if err := add(peer, id); err != nil {
+					return err
+				}
 			}
 		}
 	}
-	return st.MarkMessagesDeletedBatch(ctx, sourceID, keys)
+	return flush()
 }
 
 func applyEdits(ctx context.Context, st *store.Store, sourceID int64, selected map[string]bool, updates []tg.UpdateClass) error {
