@@ -1280,9 +1280,11 @@ func (s *Store) ensureFromAddressIndex(ctx context.Context) error {
 	return nil
 }
 
-// The immutable address column is added by legacy migrations, so build
-// these SQLite indexes after that migration loop.
-func (s *Store) ensureRecipientIndex(ctx context.Context, name, definition string) error {
+// ensureMessageRecipientsNormalizedEmailIndex supports batched lookups by the
+// immutable recipient address snapshot. The address column is added by legacy
+// migrations, so this index is created after that migration loop.
+func (s *Store) ensureMessageRecipientsNormalizedEmailIndex(ctx context.Context) error {
+	const name = "idx_message_recipients_normalized_email"
 	var exists bool
 	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?)`, name).Scan(&exists); err != nil {
 		return err
@@ -1293,7 +1295,7 @@ func (s *Store) ensureRecipientIndex(ctx context.Context, name, definition strin
 	started := time.Now()
 	slog.Info("building index", slog.String("index", name), slog.String("table", "message_recipients"))
 	if err := s.runMaintenance(ctx, func(ctx context.Context, tx *loggedTx) error {
-		_, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+name+` `+definition)
+		_, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+name+` `+messageRecipientsNormalizedEmailIndexDefinition)
 		return err
 	}); err != nil {
 		return err
@@ -2687,7 +2689,7 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 			if err := s.ensureFromAddressIndex(ctx); err != nil {
 				return fmt.Errorf("create identity From-envelope index: %w", err)
 			}
-			if err := s.ensureRecipientIndex(ctx, "idx_message_recipients_normalized_email", messageRecipientsNormalizedEmailIndexDefinition); err != nil {
+			if err := s.ensureMessageRecipientsNormalizedEmailIndex(ctx); err != nil {
 				return fmt.Errorf("create normalized recipient-envelope index: %w", err)
 			}
 			return nil

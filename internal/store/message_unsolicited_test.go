@@ -3,6 +3,8 @@ package store_test
 import (
 	"database/sql"
 	"fmt"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -245,12 +247,24 @@ func TestPriorContactDomainBudget(t *testing.T) {
 	outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
 	completeContactFull(t, f, f.Source.ID, "baseline")
 	f.Store.SetMaxSenderRelationshipMessagesForTest(2)
-	first := senderRelationshipMessage(t, f, true, "to", "one@other.example.test")
+	for i, address := range []string{"one.person@other.example.test", "two+tag@other.example.test", "three-name@other.example.test"} {
+		other := senderRelationshipMessage(t, f, true, "to", address)
+		conv, err := f.Store.EnsureConversation(t.Context(), f.Source.ID, fmt.Sprintf("unrelated-%d", i), "Unrelated")
+		require.NoError(t, err)
+		contactExec(t, f, "UPDATE messages SET conversation_id=? WHERE id=?", conv, other)
+	}
 	checkContact(t, f, id, true, "classifier")
-	senderRelationshipMessage(t, f, true, "to", "two@other.example.test")
+	broken := senderRelationshipMessage(t, f, true, "to", "broken@else.example.test")
+	conv, err := f.Store.EnsureConversation(t.Context(), f.Source.ID, "broken-thread", "Broken")
+	require.NoError(t, err)
+	contactExec(t, f, "UPDATE messages SET conversation_id=? WHERE id=?", conv, broken)
+	contactExec(t, f, "UPDATE message_recipients SET email_address='broken@@else.example.test' WHERE message_id=? AND recipient_type='to'", broken)
 	checkContact(t, f, id, true, "fail_open")
-	contactExec(t, f, "UPDATE message_recipients SET email_address=? WHERE message_id=? AND recipient_type='to'", "one@offers.example.test", first)
-	checkContact(t, f, id, true, "prior_contact")
+	contactExec(t, f, "UPDATE message_recipients SET email_address='broken@else.example.test' WHERE message_id=? AND recipient_type='to'", broken)
+	for _, address := range []string{"one@offers.example.test.invalid", "two@offers.example.test.invalid", "three@offers.example.test.invalid"} {
+		senderRelationshipMessage(t, f, true, "to", address)
+	}
+	checkContact(t, f, id, true, "fail_open")
 }
 
 func TestPriorContactMissingThreadEnvelope(t *testing.T) {
@@ -450,4 +464,73 @@ func TestPriorContactNormalizedHistoricalDomain(t *testing.T) {
 			checkContact(t, f, id, false, "prior_contact")
 		})
 	}
+}
+
+// These envelopes exercise the SQL filter and the real mailbox normalizer together.
+func TestPriorContactEnvelopePrefilter(t *testing.T) {
+	for _, tc := range []struct{ name, sender, envelope, want string }{
+		{"quoted", adSender, `"a@b"@offers.example.test`, "prior_contact"},
+		{"display", adSender, "Name <a@offers.example.test>", "prior_contact"},
+		{"uppercase", adSender, "a@OFFERS.EXAMPLE.TEST", "prior_contact"},
+		{"unicode", "no-reply@xn--ffers-iua.example.test", "a@öffers.example.test", "prior_contact"},
+		{"percent", "no-reply@xn--ffers-iua.example.test", "a@%C3%B6ffers.example.test", "prior_contact"},
+		{"www recipient", adSender, "a@www.offers.example.test", "classifier"},
+		{"www sender", "no-reply@www.offers.example.test", "a@offers.example.test", "classifier"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := storetest.New(t)
+			id := senderRelationshipMessage(t, f, false, "to", tc.sender)
+			outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
+			if tc.sender != adSender {
+				raw := fmt.Sprintf("From: %s\r\nTo: owner@example.test\r\nDate: Tue, 20 Oct 2026 12:00:00 +0000\r\nSubject: Flash sale\r\nList-Unsubscribe: <mailto:unsubscribe@example.test>\r\nPrecedence: bulk\r\n\r\n%s", tc.sender, adBody)
+				require.NoError(t, f.Store.UpsertMessageRaw(id, []byte(raw)))
+			}
+			completeContactFull(t, f, f.Source.ID, "baseline")
+			other := senderRelationshipMessage(t, f, true, "to", "other@else.example.test")
+			contactExec(t, f, "UPDATE message_recipients SET email_address=? WHERE message_id=? AND recipient_type='to'", tc.envelope, other)
+			checkContact(t, f, id, true, tc.want)
+		})
+	}
+}
+
+func TestPriorContactCoverageRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		skip, refresh bool
+	}{{"skip spam", true, false}, {"refresh labels", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := storetest.New(t)
+			id := priorContactMail(t, f)
+			outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
+			execution, err := f.Store.AcquireSyncExecutionContext(t.Context(), f.Source.ID)
+			require.NoError(t, err)
+			fingerprint := store.GmailFullRequestFingerprint("gmail", "", 0, false, tc.skip, tc.refresh)
+			run, err := execution.StartSyncWithRequestContext(t.Context(), "full", "", fingerprint)
+			require.NoError(t, err)
+			require.NoError(t, f.Store.CompleteSyncAndUpdateSourceCursorContext(t.Context(), run, f.Source.ID, "filtered"))
+			require.NoError(t, execution.Release())
+			checkContact(t, f, id, true, "fail_open")
+		})
+	}
+	f := storetest.New(t)
+	id := priorContactMail(t, f)
+	outreachRaw(t, f, id, "Flash sale", adBody, "Precedence: bulk\r\n")
+	completeContactFull(t, f, f.Source.ID, "baseline")
+	completeContactFull(t, f, f.Source.ID, "errors")
+	contactExec(t, f, "UPDATE sync_runs SET errors_count=1 WHERE id=(SELECT MAX(id) FROM sync_runs WHERE source_id=?)", f.Source.ID)
+	run, err := f.Store.StartSyncContext(t.Context(), f.Source.ID, "incremental")
+	require.NoError(t, err)
+	require.NoError(t, f.Store.CompleteSyncAndUpdateSourceCursorContext(t.Context(), run, f.Source.ID, "incremental"))
+	checkContact(t, f, id, true, "fail_open")
+	completeContactFull(t, f, f.Source.ID, "recovered")
+	checkContact(t, f, id, true, "classifier")
+}
+
+func TestPriorContactPrefilterPostgres(t *testing.T) {
+	dbURL := os.Getenv("MSGVAULT_TEST_DB")
+	if !strings.HasPrefix(dbURL, "postgres://") && !strings.HasPrefix(dbURL, "postgresql://") {
+		t.Skip("PostgreSQL prefilter regression")
+	}
+	TestPriorContactEnvelopePrefilter(t)
+	TestPriorContactDomainBudget(t)
 }

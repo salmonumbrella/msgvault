@@ -127,6 +127,25 @@ func (s *Store) priorThreadOrDomain(ctx context.Context, tx *loggedTx, target co
 	if s.maxSenderRelationshipMessagesOverride > 0 {
 		limit = s.maxSenderRelationshipMessagesOverride
 	}
+	// Only discard simple, demonstrably valid mailboxes. Other ASCII forms
+	// may be malformed and must reach the Go parser to fail open.
+	simpleMailbox := `(LENGTH(mr.email_address)<=64 AND INSTR(mr.email_address,'@')>1
+		AND SUBSTR(mr.email_address,1,INSTR(mr.email_address,'@')-1) NOT GLOB '*[^a-zA-Z0-9._+-]*'
+		AND SUBSTR(mr.email_address,INSTR(mr.email_address,'@')+1) NOT GLOB '*[^a-zA-Z0-9.-]*'
+		AND SUBSTR(mr.email_address,INSTR(mr.email_address,'@')+1) GLOB '*.*'
+		AND SUBSTR(mr.email_address,INSTR(mr.email_address,'@')+1) GLOB '*[a-zA-Z]*'
+		AND mr.email_address NOT LIKE '%--%'
+		AND mr.email_address NOT LIKE '.%' AND mr.email_address NOT LIKE '%.@%'
+		AND mr.email_address NOT LIKE '%..%' AND mr.email_address NOT LIKE '%.-%'
+		AND mr.email_address NOT LIKE '%-.%' AND mr.email_address NOT LIKE '%@-%'
+		AND mr.email_address NOT LIKE '%@.%' AND mr.email_address NOT LIKE '%.' AND mr.email_address NOT LIKE '%-')`
+	nonASCII := `mr.email_address GLOB '*[^ -~]*'`
+	if s.dialect.DriverName() == postgresDriverName {
+		nonASCII = `mr.email_address ~ '[^ -~]'`
+		simpleMailbox = `(LENGTH(mr.email_address)<=64 AND mr.email_address NOT LIKE '%--%'
+			AND SPLIT_PART(mr.email_address,'@',2) ~ '[a-zA-Z]'
+			AND mr.email_address ~ '^[a-zA-Z0-9_+-]+(\.[a-zA-Z0-9_+-]+)*@([a-zA-Z0-9]+(-[a-zA-Z0-9]+)*\.)+[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*$')`
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT mr.email_address FROM messages m
 		JOIN sources src ON src.id=m.source_id JOIN conversations c ON c.id=m.conversation_id
 		JOIN message_recipients mr ON mr.message_id=m.id
@@ -134,8 +153,11 @@ func (s *Store) priorThreadOrDomain(ctx context.Context, tx *loggedTx, target co
 			(mr.recipient_type='from' AND m.conversation_id=? AND (m.sent_at IS NULL OR m.sent_at<=?)) OR
 			(m.conversation_id=? AND mr.recipient_type IN ('from','to','cc','bcc')
 			 AND (mr.email_address IS NULL OR TRIM(mr.email_address)='')) OR
-			(mr.recipient_type IN ('to','cc','bcc') AND (`+s.senderNativeOwnershipSQL()+`)))
-		AND `+eligible+` LIMIT ?`, target.conversation, target.sent.Time.UTC(), target.conversation, target.id, limit+1)
+			(mr.recipient_type IN ('to','cc','bcc') AND (`+s.senderNativeOwnershipSQL()+`)
+			 AND (LOWER(mr.email_address) LIKE '%' || ? || '%' OR mr.email_address IS NULL
+			 OR TRIM(mr.email_address)='' OR mr.email_address LIKE '%\%%' ESCAPE '\' OR `+nonASCII+`
+			 OR NOT (`+simpleMailbox+`))))
+		AND `+eligible+` LIMIT ?`, target.conversation, target.sent.Time.UTC(), target.conversation, target.host, target.id, limit+1)
 	if err != nil {
 		return false, err
 	}
@@ -193,6 +215,7 @@ func (s *Store) completeMailCoverage(ctx context.Context, tx *loggedTx, sourceID
 	var incomplete bool
 	args := append([]any{sourceID}, fingerprints...)
 	args = append(args, fingerprints...)
+	args = append(args, fingerprints...)
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sources src
   WHERE (src.id=? OR src.source_type IN ('gmail','imap','msmail','o365','mbox','hey','apple-mail','pst','eml','emlx','maildir','google-groups')
     OR EXISTS (SELECT 1 FROM messages m WHERE m.source_id=src.id AND COALESCE(m.message_type,'') IN ('','email')))
@@ -205,6 +228,12 @@ func (s *Store) completeMailCoverage(ctx context.Context, tx *loggedTx, sourceID
     AND poll.status='completed' AND poll.completed_at IS NOT NULL AND poll.errors_count=0
     AND COALESCE(poll.error_message,'')='' AND poll.cursor_after=src.sync_cursor
     AND (poll.sync_type='incremental' OR (poll.sync_type='full' AND poll.request_fingerprint IN (?,?,?,?))))
+   OR EXISTS (SELECT 1 FROM sync_runs bad WHERE bad.source_id=src.id AND bad.sync_type<>'webhook'
+    AND bad.status='completed' AND (bad.errors_count>0 OR COALESCE(bad.error_message,'')<>'')
+    AND bad.id > COALESCE((SELECT MAX(base.id) FROM sync_runs base WHERE base.source_id=src.id
+      AND base.sync_type='full' AND base.status='completed' AND base.completed_at IS NOT NULL
+      AND base.errors_count=0 AND COALESCE(base.error_message,'')='' AND COALESCE(base.cursor_after,'')<>''
+      AND base.request_fingerprint IN (?,?,?,?)),0))
    OR NOT EXISTS (SELECT 1 FROM sync_runs latest WHERE latest.id=(SELECT id FROM sync_runs WHERE source_id=src.id ORDER BY started_at DESC,id DESC LIMIT 1)
     AND latest.status='completed' AND latest.completed_at IS NOT NULL AND latest.errors_count=0 AND COALESCE(latest.error_message,'')='')))`, args...).Scan(&incomplete)
 	return err == nil && !incomplete

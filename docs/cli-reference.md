@@ -723,10 +723,13 @@ a plain-text discount ad with a matching promotional subject and short
 sales pitch, bulk precedence, unsubscribe and no-reply signals, and no list ID
 can produce `unsolicited` with reason `classifier`. Additional text such as
 a request for help or a prospective customer's question prevents a match.
-Positive labels require verified Gmail full-mail coverage and a clean,
-consistent latest sync for every mail source. Other mail source types
-currently fail open. On very large archives, the bounded search for prior
-domain contact can exhaust its limit and fail open.
+Positive labels require an unrestricted Gmail full sync without skipping Spam
+and Trash, no completed sync with errors since that baseline, and a clean,
+consistent latest sync for every mail source. Other mail source types fail open.
+Incremental runs do not record whether Spam and Trash were skipped, so enabling
+that setting after a baseline is not detected until the next full sync. Many
+legacy sent recipients with missing envelope addresses, or more than 2,048
+related or unprovable recipient rows, make domain evidence fail open.
 
 ## message send
 
