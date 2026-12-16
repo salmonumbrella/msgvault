@@ -130,6 +130,7 @@ cannot delete or recover them.
 | `draft_edit` | `draft-edit` | Required `draft_id`, `revision`, `body` |
 | `draft_delete` | `draft-delete` | Required `draft_id`, `revision` |
 | `draft_recover` | `draft-recover` | Required `draft_id`, `revision`; recovery can finish an interrupted deletion |
+| `resolve_send_target` | [`message resolve-target`](../cli-reference.md#message-resolve-target) | Required `person_uid`, `network` and optional `account`. Owner only. Searches live Beeper contacts and may create a direct chat without sending or inviting anyone. |
 | `draft_send_as` | `draft-send-as` | Required `account`; lists Gmail sender identities |
 
 Pass `to`, `cc`, and `bcc` as arrays of strings. Before editing, deleting, or

@@ -409,3 +409,30 @@ func TestDraftStrictRefusalIncludesSensitiveContent(t *testing.T) {
 	assert.Equal("payment_card", refusal.Sensitive[0].Kind)
 	assert.Equal("ending 1111", refusal.Sensitive[0].Hint)
 }
+
+func TestResolveSendTargetTool(t *testing.T) {
+	const command = "message resolve-target"
+	const receipt = `{"start_requested":"unknown","status":"chat_unverified"}`
+	runner := &draftTestRunner{err: &DraftCommandError{Message: "remote_unknown", Stderr: receipt}}
+	opts := ServeOptions{Drafts: runner, DraftCommands: []string{command}}
+	owner := toolsByName(t, rawListTools(t, opts, true))
+	require.Contains(t, owner, ToolResolveSendTarget)
+	annotations, ok := owner[ToolResolveSendTarget]["annotations"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, true, annotations["openWorldHint"])
+	assert.NotEqual(t, true, annotations["readOnlyHint"])
+	assert.NotContains(t, toolsByName(t, rawListTools(t, opts, false)), ToolResolveSendTarget)
+	session := draftConfirmationSession(t, opts)
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolResolveSendTarget, Arguments: map[string]any{
+		"person_uid": "person", "network": "whatsapp", "account": "acct",
+	}})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	assert.Equal(t, DraftCommandRequest{Command: command, Flags: map[string][]string{
+		"person-uid": {"person"}, "network": {"whatsapp"}, "account": {"acct"},
+	}}, runner.request)
+	require.Len(t, result.Content, 1)
+	content, ok := result.Content[0].(*sdkmcp.TextContent)
+	require.True(t, ok)
+	assert.Equal(t, "remote_unknown\n"+receipt, content.Text)
+}

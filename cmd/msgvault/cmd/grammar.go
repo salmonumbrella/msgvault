@@ -82,7 +82,7 @@ func ensureCommandGrammar(root *cobra.Command) {
 		parent.AddCommand(canonical)
 	}
 	// Commands added after the grammar have only canonical paths.
-	directCommand(root, "message").AddCommand(newMessageSendCommand())
+	directCommand(root, "message").AddCommand(newMessageSendCommand(), newMessageResolveTargetCommand())
 	directCommand(root, "deletion").AddCommand(newDeletionPurgeCommand())
 	configureImportGroup()
 	var updateHelp func(*cobra.Command)

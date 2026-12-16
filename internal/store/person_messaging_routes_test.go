@@ -591,3 +591,34 @@ func TestMessagingRoutesKeepDeletionSignalAfterArchiveGC(t *testing.T) {
 	assertions.Equal("unresolved", collected.Routes.Items[0].Status)
 	assertions.Contains(collected.Routes.Items[0].Reasons, "source_messages_deleted")
 }
+
+func TestResolveMessagingPersonContactPoints(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t).Store
+	person, _ := messagingPerson(t, st, "point-owner")
+	_, err := st.RetirePersonUIDAliasContext(ctx, "old-owner", &person.ID, "merge")
+	require.NoError(t, err)
+	_, err = st.RetirePersonUIDAliasContext(ctx, "gone-owner", nil, "deleted")
+	require.NoError(t, err)
+	for _, input := range []store.PersonContactPointInput{
+		{AddressKind: store.ContactAddressEmail, OriginalValue: "past@example.test"},
+		{AddressKind: store.ContactAddressPhone, OriginalValue: "2025550123"},
+		{AddressKind: store.ContactAddressURL, OriginalValue: "https://example.test"},
+	} {
+		input.Envelope.Source = store.ProvenanceUser
+		point, err := st.AddPersonContactPointContext(ctx, person.ID, input)
+		require.NoError(t, err)
+		if input.AddressKind == store.ContactAddressEmail {
+			require.NoError(t, st.SupersedePersonContactPointContext(ctx, person.ID, point.Envelope.ID, nil))
+		}
+	}
+	uid, points, err := st.ResolveMessagingPersonContactPointsContext(ctx, "old-owner")
+	require.NoError(t, err)
+	assert.Equal(t, person.VCardUID, uid)
+	require.Len(t, points, 1)
+	assert.Equal(t, "2025550123", points[0].OriginalValue)
+	_, _, err = st.ResolveMessagingPersonContactPointsContext(ctx, "gone-owner")
+	assert.ErrorIs(t, err, store.ErrPersonUIDGone)
+	_, _, err = st.ResolveMessagingPersonContactPointsContext(ctx, "missing-owner")
+	assert.ErrorIs(t, err, store.ErrPersonNotFound)
+}

@@ -64,6 +64,9 @@ var stableDraftDefinitions = func() map[string]toolDefinition {
 		"draft-recover": destructiveWriteDefinition(ToolDraftRecover, "Run msgvault draft-recover through the daemon to recover an interrupted edit or deletion. Recovery can finish a deletion. Client confirmation is required. Msgvault never sends.", closedObject(map[string]*jsonschema.Schema{
 			"draft_id": stringSchema("Managed draft ID"), "revision": safeIDSchema("Current draft revision"),
 		}, "draft_id", "revision"), stableDraftOutputSchema, draftToolHandler("draft-recover", "draft_id")),
+		"message resolve-target": writeDefinition(ToolResolveSendTarget, "Owner only. Search live Beeper contacts by curated phone or email. May create a direct chat without sending or inviting anyone. Does not authorize sending.", closedObject(map[string]*jsonschema.Schema{
+			"person_uid": stringSchema("Curated person UID"), "network": stringSchema("Lowercase service name"), "account": stringSchema("Beeper account"),
+		}, "person_uid", "network"), stableDraftOutputSchema, draftToolHandler("message resolve-target", "")),
 		"draft-send-as": readDefinition(ToolDraftSendAs, "Run msgvault draft-send-as through the daemon to list Gmail sender identities. Msgvault never sends.", closedObject(map[string]*jsonschema.Schema{
 			"account": stringSchema("Gmail source account"),
 		}, "account"), stableDraftOutputSchema, draftToolHandler("draft-send-as", "account")),

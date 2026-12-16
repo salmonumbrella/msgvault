@@ -186,6 +186,29 @@ func (s *Store) GetPersonMessagingRoutesContext(ctx context.Context, q PersonMes
 	return page, nil
 }
 
+// ResolveMessagingPersonContactPointsContext resolves retired UIDs and reads
+// the survivor's current phone and email points in the same snapshot.
+func (s *Store) ResolveMessagingPersonContactPointsContext(ctx context.Context, uid string) (string, []PersonContactPoint, error) {
+	var person PersonMessagingRoutesPage
+	var points []PersonContactPoint
+	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
+		if err := resolveMessagingPersonTx(ctx, tx, uid, &person); err != nil {
+			return err
+		}
+		current, err := s.listPersonContactPointsTx(ctx, tx, person.PersonID, true)
+		if err != nil {
+			return err
+		}
+		for _, point := range current {
+			if point.AddressKind == ContactAddressEmail || point.AddressKind == ContactAddressPhone {
+				points = append(points, point)
+			}
+		}
+		return nil
+	})
+	return person.PersonUID, points, err
+}
+
 func resolveMessagingPersonTx(ctx context.Context, tx *loggedTx, uid string, page *PersonMessagingRoutesPage) error {
 	const columns = `SELECT id,vcard_uid,revision FROM persons WHERE `
 	err := tx.QueryRowContext(ctx, columns+`vcard_uid=?`, uid).Scan(&page.PersonID, &page.PersonUID, &page.PersonRevision)

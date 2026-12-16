@@ -33,24 +33,33 @@ func postMessageSend(t *testing.T, srv *Server, request CLIRunRequest, agentSecr
 	return rec
 }
 
+func TestCLIRunMessageResolveTargetIsOwnerOnly(t *testing.T) {
+	checkOwnerMessageCommand(t, []string{"message", "resolve-target", "--person-uid=person", "--network=whatsapp"})
+}
+
 func TestCLIRunMessageSendIsOwnerOnly(t *testing.T) {
+	checkOwnerMessageCommand(t, messageSendArgs)
+}
+
+func checkOwnerMessageCommand(t *testing.T, args []string) {
+	t.Helper()
 	assert, require := assert.New(t), require.New(t)
 	runner := &recordingCLIRunner{mockStore: &mockStore{}}
 	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{}, Store: runner, Logger: slog.New(slog.DiscardHandler)})
 
-	rec := postMessageSend(t, srv, CLIRunRequest{Args: messageSendArgs}, "")
+	rec := postMessageSend(t, srv, CLIRunRequest{Args: args}, "")
 	require.Equal(http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(messageSendArgs, runner.gotArgs, "the canonical path is the wire name")
+	assert.Equal(args, runner.gotArgs, "the canonical path is the wire name")
 
 	runner.gotArgs = nil
-	rec = postMessageSend(t, srv, CLIRunRequest{Args: messageSendArgs, Env: map[string]string{clirun.EnvBeeperToken: "token"}}, "")
+	rec = postMessageSend(t, srv, CLIRunRequest{Args: args, Env: map[string]string{clirun.EnvBeeperToken: "token"}}, "")
 	assert.Equal(http.StatusBadRequest, rec.Code)
 	assert.Contains(rec.Body.String(), "env_not_allowed")
 	assert.Nil(runner.gotArgs)
 
-	// A draft-creating agent grant cannot send.
+	// A draft-creating agent grant cannot invoke owner-only message commands.
 	delegated, secret := newDelegatedTestServer(t)
-	rec = postMessageSend(t, delegated, CLIRunRequest{Args: messageSendArgs}, secret)
+	rec = postMessageSend(t, delegated, CLIRunRequest{Args: args}, secret)
 	assert.Equal(http.StatusBadRequest, rec.Code)
 	assert.Contains(rec.Body.String(), "command_not_allowed")
 }
