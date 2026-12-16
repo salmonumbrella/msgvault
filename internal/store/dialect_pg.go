@@ -2324,7 +2324,7 @@ var exclusiveLockTables = []string{
 	// archive. The queue is trigger-written by every message/participant
 	// mutation, so it belongs to the same exclusive write set.
 	"activity_events", "activity_event_persons", "person_contact_state",
-	"activity_projection_queue", "activity_projection_conversation_queue",
+	"activity_projection_queue", "activity_projection_conversation_queue", "activity_projection_participant_queue",
 	// The chat member queue is trigger-written by message and recipient
 	// mutations; the projection cascades with conversations and participants.
 	"chat_members", "chat_members_dirty", "chat_anchors",

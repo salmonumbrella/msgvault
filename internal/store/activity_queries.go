@@ -165,7 +165,7 @@ func (s *Store) ExpandActivityConversationQueueContext(ctx context.Context, chec
 		return false, fmt.Errorf("check activity conversation queue: %w", err)
 	}
 	if !pending {
-		return false, nil
+		return s.expandActivityParticipantQueueContext(ctx, checkpoint, activityConversationExpandMessages)
 	}
 	if err := checkpoint(); err != nil {
 		return false, err
@@ -221,6 +221,70 @@ func (s *Store) ExpandActivityConversationQueueContext(ctx context.Context, chec
 				return fmt.Errorf("checkpoint activity conversation: %w", err)
 			}
 			return nil
+		})
+	})
+	return claimed, err
+}
+
+// expandActivityParticipantQueueContext checkpoints a bounded union of sender and
+// recipient edges. New messages are independently queued by the normal triggers.
+func (s *Store) expandActivityParticipantQueueContext(ctx context.Context, checkpoint func() error, batchSize int) (bool, error) {
+	var pending bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM activity_projection_participant_queue)`).Scan(&pending); err != nil || !pending {
+		return false, err
+	}
+	if err := checkpoint(); err != nil {
+		return false, err
+	}
+	claimed := false
+	err := retryBusyWriteErr(ctx, s, "expand activity participant queue", func() error {
+		claimed = false
+		return s.withAttributionTxContext(ctx, attributionLock{}, func(tx *loggedTx) error {
+			lock := ""
+			if s.IsPostgreSQL() {
+				lock = " FOR UPDATE SKIP LOCKED"
+			}
+			var participantID, afterID, throughID int64
+			err := tx.QueryRowContext(ctx, `SELECT participant_id, after_message_id, through_message_id
+				FROM activity_projection_participant_queue ORDER BY participant_id LIMIT 1`+lock).Scan(&participantID, &afterID, &throughID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			claimed = true
+			rows, err := tx.QueryContext(ctx, s.dialect.Rebind(requeueActivityProjectionSQL(`
+				SELECT message_id, 1, CURRENT_TIMESTAMP FROM (
+				 SELECT message_id FROM (SELECT id AS message_id FROM messages WHERE sender_id = ? AND id > ? AND id <= ? ORDER BY id LIMIT ?) sender_edges
+				 UNION SELECT message_id FROM (SELECT message_id FROM message_recipients WHERE participant_id = ? AND message_id > ? AND message_id <= ? AND recipient_type <> 'member' GROUP BY message_id ORDER BY message_id LIMIT ?) recipient_edges
+				 ORDER BY message_id LIMIT ?
+				) affected WHERE 1=1`)+` RETURNING message_id`), participantID, afterID, throughID, batchSize, participantID, afterID, throughID, batchSize, batchSize)
+			if err != nil {
+				return fmt.Errorf("expand activity participant: %w", err)
+			}
+			count := 0
+			for rows.Next() {
+				var id int64
+				if err := rows.Scan(&id); err != nil {
+					_ = rows.Close()
+					return err
+				}
+				afterID = max(afterID, id)
+				count++
+			}
+			if err := rows.Close(); err != nil {
+				return err
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if count < batchSize {
+				_, err = tx.ExecContext(ctx, s.dialect.Rebind(`DELETE FROM activity_projection_participant_queue WHERE participant_id = ?`), participantID)
+			} else {
+				_, err = tx.ExecContext(ctx, s.dialect.Rebind(`UPDATE activity_projection_participant_queue SET after_message_id = ? WHERE participant_id = ?`), afterID, participantID)
+			}
+			return err
 		})
 	})
 	return claimed, err

@@ -133,6 +133,10 @@ func TestActivityHTTPRealProjectionAndIntersectionContract(t *testing.T) {
 	assert.Equal(store.ChannelEmail, state.InferredChannel)
 	assert.Equal(store.CadenceOverdue, state.CadenceStatus)
 	assert.NotContains(stateResponse.Body.String(), "primary_channel")
+	require.NotNil(state.FirstSeenEvidence)
+	require.NotNil(state.FirstSeenCoverage)
+	assert.Contains(stateResponse.Body.String(), `"first_seen_evidence"`)
+	assert.Contains(stateResponse.Body.String(), `"first_seen_coverage"`)
 
 	daysResponse := activityRequest(t, f.server, http.MethodGet,
 		fmt.Sprintf("/api/v1/people/%d/days?from=%s&to=%s&limit=1&offset=0",

@@ -57,28 +57,98 @@ func ClassifyFirstContact(candidate ActivityCandidate, personID, envelopeSenderI
 	return FirstContactObserved, nil
 }
 
+// firstSeenVisibleSQL rechecks the shared message and conversation policy while projection catches up.
+func (s *Store) firstSeenVisibleSQL() string {
+	metadata := "m.metadata"
+	if !s.IsPostgreSQL() {
+		metadata = "(CASE WHEN json_valid(m.metadata) THEN m.metadata END)"
+	}
+	return `(` + LiveMessagesWhere("m", true) + `) AND ` + FullMessageWhere("m") + `
+ AND COALESCE(m.is_sent, TRUE)
+ AND (m.message_type <> 'calendar_event' OR LOWER(TRIM(COALESCE(` + metadata + ` ->> 'status', ''))) <> 'cancelled')`
+}
+
 // earliestFirstContactTx reads the earliest linked event in the current snapshot.
-func earliestFirstContactTx(ctx context.Context, tx *loggedTx, personID int64) (ActivityEvent, string, error) {
-	const eligible = ` FROM activity_event_persons aep JOIN activity_events ae ON ae.message_id = aep.message_id
- WHERE aep.person_id = ? AND aep.role <> 'member'`
+func (s *Store) earliestFirstContactTx(ctx context.Context, tx *loggedTx, personID int64) (ActivityEvent, FirstSeenEvidence, error) {
+	eligible := ` FROM activity_event_persons aep
+		JOIN activity_events ae ON ae.message_id = aep.message_id
+		JOIN messages m ON m.id = aep.message_id
+		JOIN conversations c ON c.id = m.conversation_id
+		JOIN sources src ON src.id = ae.source_id
+		WHERE aep.person_id = ? AND aep.role <> 'member' AND ` + s.firstSeenVisibleSQL() + `
+		AND (src.source_type NOT IN ('tiktok_export', 'linkedin_export') OR EXISTS (
+		 SELECT 1 FROM person_participants pp JOIN participant_identifiers pi ON pi.participant_id = pp.participant_id
+		 WHERE pp.person_id = aep.person_id AND pi.identifier_type = 'linkedin'
+         AND NOT EXISTS (SELECT 1 FROM participant_identifiers ambiguous WHERE ambiguous.participant_id = pp.participant_id AND ambiguous.identifier_type = 'linkedin_export_name')
+		 AND src.source_type = 'linkedin_export'
+		 AND ((aep.role IN ('sender', 'organizer') AND (EXISTS (SELECT 1 FROM message_recipients mr WHERE mr.message_id = m.id AND mr.recipient_type = 'from' AND mr.participant_id = pp.participant_id)
+		   OR (m.sender_id = pp.participant_id AND NOT EXISTS (SELECT 1 FROM message_recipients mr WHERE mr.message_id = m.id AND mr.recipient_type = 'from'))))
+		 OR (aep.role NOT IN ('sender', 'organizer') AND EXISTS (SELECT 1 FROM message_recipients mr WHERE mr.message_id = m.id AND mr.participant_id = pp.participant_id AND mr.recipient_type NOT IN ('from', 'member'))))
+		))`
 	var event ActivityEvent
-	var refKind, firstDate string
+	var evidence FirstSeenEvidence
+	var firstDate string
 	err := tx.QueryRowContext(ctx, `SELECT aep.local_date`+eligible+` ORDER BY aep.local_date LIMIT 1`, personID).Scan(&firstDate)
 	if err != nil {
-		return event, refKind, err
+		return event, evidence, err
 	}
 	date, err := time.Parse(time.DateOnly, firstDate)
 	if err != nil {
-		return event, refKind, fmt.Errorf("parse first appearance date: %w", err)
+		return event, evidence, fmt.Errorf("parse first appearance date: %w", err)
 	}
 	// UTC−12 through UTC+14 place the earliest timestamp within three local dates.
 	endDate := date.AddDate(0, 0, 2).Format(time.DateOnly)
-	err = tx.QueryRowContext(ctx, `SELECT ae.message_id, ae.occurred_at, ae.conversation_id, ae.ref_kind, ae.channel`+eligible+` AND aep.local_date BETWEEN ? AND ? ORDER BY ae.occurred_at, ae.message_id LIMIT 1`, personID, firstDate, endDate).Scan(&event.MessageID, &event.OccurredAt, &event.ConversationID, &refKind, &event.Channel)
-	return event, refKind, err
+	err = tx.QueryRowContext(ctx, `SELECT ae.message_id, ae.occurred_at, ae.ref_kind, ae.channel,
+		ae.source_id, src.source_type, ae.direction, aep.role, ae.date_precision, ae.date_origin,
+		CASE WHEN c.conversation_type = 'public_comments' THEN 'public_comment'
+		     WHEN c.conversation_type = 'direct_chat' AND ae.channel = 'chat' THEN 'direct_message'
+		     ELSE ae.ref_kind END`+eligible+`
+		AND aep.local_date BETWEEN ? AND ? ORDER BY ae.occurred_at, ae.message_id LIMIT 1`,
+		personID, firstDate, endDate).Scan(&event.MessageID, &event.OccurredAt, &event.RefKind, &event.Channel,
+		&evidence.SourceID, &evidence.SourceType, &evidence.Direction, &evidence.Role,
+		&evidence.DatePrecision, &evidence.DateOrigin, &evidence.Kind)
+	return event, evidence, err
+}
+
+// Match the projected role, including the projector's sender fallback when
+// there is no From envelope. A participant with multiple identifier types
+// does not tell us which one supplied the binding.
+func firstSeenMatchTx(ctx context.Context, tx *loggedTx, personID, messageID int64, evidence *FirstSeenEvidence) error {
+	sender := evidence.Role == RoleSender || evidence.Role == RoleOrganizer
+	err := tx.QueryRowContext(ctx, `
+		WITH envelope AS (
+			SELECT participant_id, recipient_type FROM message_recipients WHERE message_id = ?
+		), matches AS (
+			SELECT participant_id FROM envelope
+			WHERE (recipient_type = 'from') = ? AND recipient_type <> 'member'
+			UNION ALL
+			SELECT sender_id FROM messages WHERE id = ? AND ?
+			  AND NOT EXISTS (SELECT 1 FROM envelope WHERE recipient_type = 'from')
+		)
+		SELECT pp.participant_id,
+		       CASE WHEN MIN(pi.identifier_type) = MAX(pi.identifier_type) THEN MIN(pi.identifier_type) ELSE '' END
+		FROM matches mr
+		JOIN person_participants pp ON pp.participant_id = mr.participant_id
+		LEFT JOIN participant_identifiers pi ON pi.participant_id = pp.participant_id
+		WHERE pp.person_id = ? AND (? <> 'linkedin_export' OR (
+		 EXISTS (SELECT 1 FROM participant_identifiers trusted WHERE trusted.participant_id = pp.participant_id AND trusted.identifier_type = 'linkedin')
+		 AND NOT EXISTS (SELECT 1 FROM participant_identifiers ambiguous WHERE ambiguous.participant_id = pp.participant_id AND ambiguous.identifier_type = 'linkedin_export_name')))
+		GROUP BY pp.participant_id ORDER BY pp.participant_id LIMIT 1`,
+		messageID, sender, messageID, sender, personID, evidence.SourceType).Scan(&evidence.MatchedParticipantID, &evidence.MatchedIdentifierType)
+	if errors.Is(err, sql.ErrNoRows) {
+		// A stale projection may no longer have a matching binding.
+		return nil
+	}
+	return err
 }
 
 func (s *Store) populateFirstContactTx(ctx context.Context, tx *loggedTx, state *ContactState) error {
-	event, refKind, err := earliestFirstContactTx(ctx, tx, state.PersonID)
+	coverage, err := s.firstSeenCoverageTx(ctx, tx, state.PersonID)
+	if err != nil {
+		return fmt.Errorf("read first appearance coverage: %w", err)
+	}
+	state.FirstSeenCoverage = coverage
+	event, evidence, err := s.earliestFirstContactTx(ctx, tx, state.PersonID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -86,9 +156,12 @@ func (s *Store) populateFirstContactTx(ctx context.Context, tx *loggedTx, state 
 		return fmt.Errorf("read first contact: %w", err)
 	}
 	messageID := event.MessageID
-	occurredAt := sql.NullTime{Time: event.OccurredAt, Valid: true}
-	state.FirstSeenAt = utcNullTimePointer(occurredAt)
-	state.FirstSeenRef = activityStoredRef(sql.NullString{String: refKind, Valid: true}, sql.NullInt64{Int64: messageID, Valid: true})
+	if err := firstSeenMatchTx(ctx, tx, state.PersonID, messageID, &evidence); err != nil {
+		return fmt.Errorf("read first appearance binding: %w", err)
+	}
+	state.FirstSeenEvidence = &evidence
+	state.FirstSeenAt = timePointerUTC(event.OccurredAt)
+	state.FirstSeenRef = activityStoredRef(sql.NullString{String: string(event.RefKind), Valid: true}, sql.NullInt64{Int64: messageID, Valid: true})
 	if event.Channel != ChannelEmail {
 		state.FirstContactKind = FirstContactObserved
 		return nil
@@ -123,4 +196,56 @@ func (s *Store) populateFirstContactTx(ctx context.Context, tx *loggedTx, state 
 		}
 	}
 	return nil
+}
+
+// Coverage examines only indexed message edges of the bound participants.
+func (s *Store) firstSeenCoverageQuery(personID int64) (string, []any) {
+	return `SELECT src.source_type,
+   MAX(CASE WHEN (m.sent_at IS NULL OR m.sent_at = ?) AND (m.received_at IS NULL OR m.received_at = ?)
+     AND (m.internal_date IS NULL OR m.internal_date = ?) THEN 1 ELSE 0 END),
+   MAX(CASE WHEN EXISTS (SELECT 1 FROM person_participants pp
+     JOIN participant_identifiers pi ON pi.participant_id = pp.participant_id
+     WHERE pp.person_id = ? AND ((src.source_type = 'tiktok_export' AND pi.identifier_type = 'tiktok_export')
+        OR (src.source_type = 'linkedin_export' AND pi.identifier_type = 'linkedin_export_name'))
+       AND (m.sender_id = pp.participant_id OR EXISTS (SELECT 1 FROM message_recipients mr
+         WHERE mr.message_id = m.id AND mr.participant_id = pp.participant_id AND mr.recipient_type <> 'member')))
+     THEN 1 ELSE 0 END)
+ FROM messages m JOIN sources src ON src.id = m.source_id
+ WHERE m.id IN (
+   SELECT id FROM messages WHERE sender_id IN (SELECT participant_id FROM person_participants WHERE person_id = ?)
+   UNION
+   SELECT message_id FROM message_recipients WHERE participant_id IN (SELECT participant_id FROM person_participants WHERE person_id = ?) AND recipient_type <> 'member'
+ ) AND ` + s.firstSeenVisibleSQL() + `
+ GROUP BY src.source_type ORDER BY src.source_type`, []any{time.Time{}, time.Time{}, time.Time{}, personID, personID, personID}
+}
+
+func (s *Store) firstSeenCoverageTx(ctx context.Context, tx *loggedTx, personID int64) (*FirstSeenCoverage, error) {
+	query, args := s.firstSeenCoverageQuery(personID)
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	coverage := &FirstSeenCoverage{Gaps: []FirstSeenCoverageGap{}}
+	for rows.Next() {
+		var source string
+		var undated, ambiguous int
+		if err := rows.Scan(&source, &undated, &ambiguous); err != nil {
+			return nil, err
+		}
+		switch source {
+		case "x_archive", "facebook_comments", "instagram_comments", "instagram_mentions", "instagram_export":
+			coverage.Gaps = append(coverage.Gaps, FirstSeenCoverageGap{Kind: "likes_not_archived", SourceType: source})
+		}
+		if ambiguous != 0 {
+			coverage.Gaps = append(coverage.Gaps, FirstSeenCoverageGap{Kind: "ambiguous_actor", SourceType: source})
+		}
+		if source == "tiktok_export" {
+			coverage.Gaps = append(coverage.Gaps, FirstSeenCoverageGap{Kind: "timestamp_timezone_unknown", SourceType: source})
+		}
+		if undated != 0 {
+			coverage.Gaps = append(coverage.Gaps, FirstSeenCoverageGap{Kind: "undated_events", SourceType: source})
+		}
+	}
+	return coverage, rows.Err()
 }

@@ -248,6 +248,7 @@ func (s *Store) bindPersonParticipantsOwnedTx(ctx context.Context, tx *loggedTx,
 	insert := s.dialect.InsertOrIgnore(
 		`INSERT OR IGNORE INTO person_participants (person_id, participant_id, carddav_owned) VALUES (?, ?, ?)`,
 	)
+	var inserted []int64
 	bindingsChanged := false
 	for _, memberID := range members {
 		result, err := tx.ExecContext(ctx, insert, personID, memberID, owned.cardDAV)
@@ -263,9 +264,25 @@ func (s *Store) bindPersonParticipantsOwnedTx(ctx context.Context, tx *loggedTx,
 				return false, err
 			}
 		}
+		if changed > 0 {
+			inserted = append(inserted, memberID)
+		}
 		bindingsChanged = bindingsChanged || changed > 0
 	}
 	if bindingsChanged {
+		if err := s.lockActivityProjectionQueueFreshnessTx(ctx, tx); err != nil {
+			return false, err
+		}
+		for _, participantID := range inserted {
+			_, err := tx.ExecContext(ctx, s.dialect.Rebind(`
+				INSERT INTO activity_projection_participant_queue (participant_id, through_message_id)
+				VALUES (?, (SELECT COALESCE(MAX(id), 0) FROM messages))
+				ON CONFLICT (participant_id) DO UPDATE SET after_message_id = 0,
+				through_message_id = excluded.through_message_id`), participantID)
+			if err != nil {
+				return false, fmt.Errorf("queue newly bound participant activity: %w", err)
+			}
+		}
 		if err := s.markContactStateDirtyTx(ctx, tx, personID); err != nil {
 			return false, err
 		}

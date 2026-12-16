@@ -200,9 +200,35 @@ interaction counts still describe direct contact. The HTTP contact-state route,
 assembled profiles, MCP `get_person_profile`, and `person get --json` all carry
 the same fields; failed history reads still return the person. The Web UI and TUI do not yet show first appearance.
 
-After an import, first appearance reflects new messages once the activity
-projection catches up, and results marked `stale` are provisional. See
-[activity configuration](/docs/configuration/#activity).
+Linking a participant to a person can reveal an earlier public comment,
+reply, or private message. Matching uses saved participant bindings. A shared
+handle alone cannot connect two accounts.
+
+A public comment can establish an appearance even when you were never
+addressed. An outbound DM to the person counts as direct contact within the
+[direct contact limit](/docs/configuration/#activity). For an inbound DM to
+count as direct contact, msgvault must recognize you among the recipients.
+X and Telegram exports alone leave those incoming messages as observed.
+
+`first_seen_evidence` describes the event kind, source ID and type, direction,
+person's role, and the timestamp field and precision. It includes the matched
+participant when available and the identifier type when unambiguous. The date
+is the earliest eligible event in this archive. Earlier encounters may exist.
+
+Check `first_seen_coverage.gaps` for known limits by source type. Coverage
+looks at visible messages sent by or addressed to linked participants. `likes_not_archived` means the
+social importer does not collect public likes. Messenger, Instagram, and WhatsApp
+chat reactions do not count.
+`undated_events` means messages with no usable sent, received, or internal
+date were skipped. `ambiguous_actor` identifies username-only TikTok or name-only
+LinkedIn participants whose appearances are excluded. TikTok exports also report
+`timestamp_timezone_unknown`: legacy imports do not retain whether the source
+specified a timezone. Only linked participants are examined; an empty list does
+not mean the first appearance ever is known.
+
+Separately, `stale` means activity projection is still catching up, for
+example after an import or identity change. First appearance excludes
+conversations outside the Full tier immediately.
 
 `first_contact_kind` describes the envelope evidence rather than a verified
 introduction. `email_intro` is an inbound email, excluding meetings, with
