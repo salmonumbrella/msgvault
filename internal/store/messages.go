@@ -486,6 +486,7 @@ type MessageWithRawMetadata struct {
 // MessageRelationTarget is the identity needed to authorize a provider-side
 // relation such as an edit without loading the target body.
 type MessageRelationTarget struct {
+	Deleted        bool
 	ConversationID int64
 	SenderID       sql.NullInt64
 }
@@ -494,10 +495,10 @@ type MessageRelationTarget struct {
 func (s *Store) GetMessageRelationTarget(ctx context.Context, messageID int64) (MessageRelationTarget, error) {
 	var target MessageRelationTarget
 	err := s.db.QueryRowContext(ctx, `
-		SELECT conversation_id, sender_id
+		SELECT conversation_id, sender_id, deleted_from_source_at IS NOT NULL
 		FROM messages
 		WHERE id = ?
-	`, messageID).Scan(&target.ConversationID, &target.SenderID)
+	`, messageID).Scan(&target.ConversationID, &target.SenderID, &target.Deleted)
 	if err != nil {
 		return MessageRelationTarget{}, fmt.Errorf("get message relation target %d: %w", messageID, err)
 	}
@@ -1175,14 +1176,30 @@ func (s *Store) SetMessageMetadata(messageID int64, metadata sql.NullString) err
 
 // SetMessageMetadataContext honors cancellation during SetMessageMetadata.
 func (s *Store) SetMessageMetadataContext(ctx context.Context, messageID int64, metadata sql.NullString) error {
+	return s.setMessageMetadataContext(ctx, messageID, metadata, nil)
+}
+
+// SetMessageEditMetadataContext commits the edit flag and its explanation
+// together without replacing the archived text or invalidating its indexes.
+func (s *Store) SetMessageEditMetadataContext(ctx context.Context, messageID int64, metadata sql.NullString, edited bool) error {
+	return s.setMessageMetadataContext(ctx, messageID, metadata, &edited)
+}
+
+func (s *Store) setMessageMetadataContext(ctx context.Context, messageID int64, metadata sql.NullString, edited *bool) error {
 	return s.withTxContext(ctx, func(tx *loggedTx) error {
 		if err := s.lockMeetingEvidenceWith(ctx, tx, messageID); err != nil {
 			return err
 		}
-		if err := s.requireSyncMessageSourceTx(boundQuerier{ctx: ctx, q: tx}, messageID); err != nil {
+		q := boundQuerier{ctx: ctx, q: tx}
+		if err := s.requireSyncMessageSourceTx(q, messageID); err != nil {
 			return err
 		}
-		if err := setMessageMetadataWith(boundQuerier{ctx: ctx, q: tx}, s.dialect, messageID, metadata); err != nil {
+		if edited != nil {
+			if err := setMessageEditedStateWith(q, messageID, *edited); err != nil {
+				return err
+			}
+		}
+		if err := setMessageMetadataWith(q, s.dialect, messageID, metadata); err != nil {
 			return err
 		}
 		if err := s.refreshMeetingProjectionWith(ctx, tx, messageID); err != nil {

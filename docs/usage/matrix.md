@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-02"
+last_edited: "2026-12-16"
 title: Matrix
 description: Archive Matrix room history with keys from your account's backup.
 ---
@@ -104,9 +104,21 @@ encrypted source event separately so a replay conflict can return a message to
 its placeholder. Other encrypted events stay as
 `[encrypted message — keys unavailable]` with their raw ciphertext.
 
-Events from senders that encrypt their relations under MSC4392 recover without
-reply or reaction links, because the Matrix specification requires msgvault to
-ignore relations inside encrypted content.
+When a newer encrypted edit names a message from the same sender in the same
+room, msgvault marks the message as edited and keeps its text searchable.
+In the archive, look for `matrix_pending_edit_note` in `messages.metadata` to
+see whether the text may predate an edit. When you first use this feature,
+change room filters or run a full sync, msgvault checks all selected
+placeholders in batches, even without backup keys. Incremental syncs check
+new edits and retry those whose originals were missing.
+
+The warning tracks up to 32 edit IDs per message. If redactions remove all
+tracked edits, sync checks for older surviving edits to that message.
+
+An edit needs a visible `m.replace` relation for this warning. The Matrix
+library used by msgvault (mautrix) keeps that relation visible in MSC4392
+mode. It can hide reply and reaction links, which msgvault cannot recover
+from relations inside the encrypted content.
 
 Sync also recovers earlier placeholders in quiet or left rooms that pass your
 room filters. Newly archived placeholders get an immediate attempt, while a
@@ -114,9 +126,9 @@ placeholder whose key was missing gets another attempt after the backup
 changes, at most once an hour. If reading a room's backup fails, the next sync
 tries again, and `--full` retries every placeholder.
 
-Edits waiting for an encrypted original are accepted only from that original's
-outer sender. Each original keeps at most 32 pending edits, retaining the
-newest by timestamp and then event ID; older edits evicted from this queue are
+While an original is encrypted, msgvault queues decrypted edits only from
+its outer sender. The queue keeps the 32 newest edits per original, ordered
+by timestamp and then event ID. Older edits evicted from this queue are
 not replayed automatically.
 
 Recovery runs after joined-room history finishes. The pending count includes
