@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-05"
+last_edited: "2026-12-16"
 title: Text Messages
 description: Import chats and texts from common exports, and browse synchronized Teams and Discord conversations in msgvault.
 ---
@@ -550,6 +550,15 @@ Messenger DYI exports can contain JSON, HTML, or both. By default,
 `--format auto` imports JSON when it is present because JSON preserves
 millisecond timestamps and richer reaction data. To force a specific format,
 pass `--format html`, `--format json`, or `--format both`.
+
+On `main`, re-importing a JSON or end-to-end encrypted export marks an unsent
+message as deleted from source when exactly one archived message in the
+conversation matches the sender's exact name and timestamp to the millisecond.
+If the export also contains a live match, msgvault skips the mark. It leaves
+HTML copies alone and never adds a placeholder for an unsend. You can still
+find the original text, attachments, and reactions with
+[`--deletion-scope deleted`](searching.md#source-deleted-messages).
+Default searches omit marked messages, and `gc` can remove them on SQLite.
 
 ### Flags
 

@@ -21,10 +21,69 @@ func messageStamp(sentAt time.Time) int64 {
 	return sentAt.UnixMilli()
 }
 
+// Messenger unsends have no stable ID or reliable body. Only an exact sender
+// and millisecond with one archived match and no live twin can identify a row.
+func matchUnsent(ctx context.Context, st *store.Store, sourceID, convID int64, prefix string, thread *Thread) (map[string]bool, error) {
+	type identity struct {
+		sender string
+		stamp  int64
+	}
+	candidates := make(map[identity]string, len(thread.Unsent))
+	for _, m := range thread.Unsent {
+		if strings.TrimSpace(m.SenderName) != "" && !m.SentAt.IsZero() {
+			candidates[identity{m.SenderName, messageStamp(m.SentAt)}] = ""
+		}
+	}
+	for _, m := range thread.Messages {
+		delete(candidates, identity{m.SenderName, messageStamp(m.SentAt)})
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+
+	// Use the original from name. Different names can share a participant slug.
+	rows, err := st.DB().QueryContext(ctx, st.Rebind(`
+		SELECT m.source_message_id, m.sent_at, mr.display_name
+		FROM messages m JOIN message_recipients mr ON mr.message_id = m.id
+		WHERE m.source_id = ? AND m.conversation_id = ? AND mr.recipient_type = 'from'`), sourceID, convID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var key string
+		var sent sql.NullTime
+		var sender sql.NullString
+		if err := rows.Scan(&key, &sent, &sender); err != nil {
+			return nil, err
+		}
+		id := identity{sender.String, messageStamp(sent.Time)}
+		prior, ok := candidates[id]
+		if !ok || !strings.HasPrefix(key, prefix) || strings.HasPrefix(key, prefix+"html_") {
+			continue
+		}
+		if prior != "" && prior != key {
+			delete(candidates, id) // Ambiguous, even if one row was already marked.
+			continue
+		}
+		candidates[id] = key
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	keys := make(map[string]bool)
+	for _, key := range candidates {
+		if key != "" {
+			keys[key] = true
+		}
+	}
+	return keys, nil
+}
+
 // assignMessageKeys keeps positional keys from an unchanged older export and
 // assigns content keys to new messages. A shortened group of identical keys
 // cannot identify its surviving row, so its existing details are left alone.
-func assignMessageKeys(ctx context.Context, st *store.Store, sourceID, convID int64, prefix, format string, messages []Message) ([]string, []bool, error) {
+func assignMessageKeys(ctx context.Context, st *store.Store, sourceID, convID int64, prefix, format string, messages []Message, unsent map[string]bool) ([]string, []bool, error) {
 	rows, err := st.DB().QueryContext(ctx, st.Rebind(`SELECT source_message_id, sent_at FROM messages WHERE source_id = ? AND conversation_id = ?`), sourceID, convID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("find message keys: %w", err)
@@ -63,10 +122,17 @@ func assignMessageKeys(ctx context.Context, st *store.Store, sourceID, convID in
 		}
 		base := fmt.Sprintf("%s%sc%d-%x-", prefix, family, messageStamp(m.SentAt), digest[:6])
 		bases[i] = base
-		keys[i] = base + strconv.Itoa(counts[base])
-		counts[base]++
+		// Neither key includes the sender. A live message from someone else
+		// must not overwrite an archived unsend at the same millisecond.
+		for {
+			keys[i] = base + strconv.Itoa(counts[base])
+			counts[base]++
+			if !unsent[keys[i]] {
+				break
+			}
+		}
 		legacy := prefix + strconv.Itoa(m.Index)
-		if sent, ok := stored[legacy]; ok && ((!sent.Valid && m.SentAt.IsZero()) || (sent.Valid && sent.Time.Equal(m.SentAt))) {
+		if sent, ok := stored[legacy]; ok && !unsent[legacy] && ((!sent.Valid && m.SentAt.IsZero()) || (sent.Valid && sent.Time.Equal(m.SentAt))) {
 			keys[i] = legacy
 		}
 	}

@@ -507,9 +507,21 @@ func writeThreadToStore(
 	rawFormat := "fbmessenger_" + thread.Format
 
 	keyPrefix := threadKey + "__" + prefix
-	assigned, preserve, err := assignMessageKeys(ctx, st, sourceID, convID, keyPrefix, thread.Format, thread.Messages)
+	var unsent map[string]bool
+	if len(thread.Unsent) > 0 {
+		unsent, err = matchUnsent(ctx, st, sourceID, convID, keyPrefix, thread)
+		if err != nil {
+			return fmt.Errorf("match unsent messages: %w", err)
+		}
+	}
+	assigned, preserve, err := assignMessageKeys(ctx, st, sourceID, convID, keyPrefix, thread.Format, thread.Messages, unsent)
 	if err != nil {
 		return err
+	}
+	for key := range unsent {
+		if err := st.MarkMessageDeletedContext(ctx, sourceID, key); err != nil {
+			return fmt.Errorf("mark unsent message: %w", err)
+		}
 	}
 
 	// Iterate messages.
