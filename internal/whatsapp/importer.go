@@ -245,8 +245,8 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 			}
 
 			reactionMap, err := fetchReactions(ctx, waDB, msgRowIDs)
-			reactionsRead := err == nil && reactionMap != nil
-			if err != nil {
+			reactionsRead := err == nil
+			if err != nil && !errors.Is(err, errReactionTablesUnavailable) {
 				summary.Errors++
 				imp.progress.OnError(fmt.Errorf("fetch reactions: %w", err))
 			}
@@ -454,11 +454,11 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 				// Only a complete read can tell us that a message lost its last reaction.
 				if reactionsRead {
 					reactions := reactionMap[waMsg.RowID]
-					if err := imp.replaceReactions(ctx, messageID, selfParticipantID, reactions, lidMap); err != nil {
+					if added, err := imp.replaceReactions(ctx, messageID, selfParticipantID, reactions, lidMap); err != nil {
 						summary.Errors++
 						imp.progress.OnError(fmt.Errorf("replace reactions for message %s: %w", waMsg.KeyID, err))
 					} else {
-						summary.ReactionsAdded += int64(len(reactions))
+						summary.ReactionsAdded += int64(added)
 					}
 				}
 
@@ -527,7 +527,8 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 
 // Resolve every reactor before replacing the archived set. A missing mapping
 // must not turn a partial set into a deletion.
-func (imp *Importer) replaceReactions(ctx context.Context, messageID, selfID int64, reactions []waReaction, lidMap map[int64]waLidMapping) error {
+func (imp *Importer) replaceReactions(ctx context.Context, messageID, selfID int64, reactions []waReaction, lidMap map[int64]waLidMapping) (int, error) {
+	partial := false
 	refs := make([]store.ReactionRef, 0, len(reactions))
 	for _, r := range reactions {
 		reactorID := selfID
@@ -539,11 +540,12 @@ func (imp *Importer) replaceReactions(ctx context.Context, messageID, selfID int
 				phone = NormalizePhone(r.SenderUser.String, r.SenderServer.String)
 			}
 			if phone == "" {
-				return fmt.Errorf("unresolved reactor JID row %d", r.SenderJIDRowID.Int64)
+				partial = true
+				continue
 			}
 			pid, err := imp.store.EnsureParticipantByPhone(ctx, phone, "", "whatsapp")
 			if err != nil {
-				return fmt.Errorf("ensure reactor participant: %w", err)
+				return 0, fmt.Errorf("ensure reactor participant: %w", err)
 			}
 			reactorID = pid
 		}
@@ -555,7 +557,16 @@ func (imp *Importer) replaceReactions(ctx context.Context, messageID, selfID int
 			CreatedAt:     time.Unix(r.Timestamp/1000, 0).UTC(),
 		})
 	}
-	return imp.store.ReplaceReactionsContext(ctx, messageID, refs)
+	if partial {
+		for _, ref := range refs {
+			if err := imp.store.UpsertReaction(ctx, messageID, ref.ParticipantID, ref.Type, ref.Value, ref.CreatedAt); err != nil {
+				return 0, err
+			}
+		}
+	} else if err := imp.store.ReplaceReactionsContext(ctx, messageID, refs); err != nil {
+		return 0, err
+	}
+	return len(refs), nil
 }
 
 // handleMediaFile attempts to find and copy a media file to content-addressed storage.

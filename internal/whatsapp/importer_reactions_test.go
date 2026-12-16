@@ -48,17 +48,17 @@ func TestImportAndroidReactions(t *testing.T) {
 			wantErr: "scan reaction",
 		},
 		{
-			name:    "missing sender",
-			change:  `DELETE FROM jid WHERE _id = 4`,
-			want:    original,
-			wantErr: "reactor",
+			name:   "missing sender",
+			change: `DELETE FROM jid WHERE _id = 4`,
+			want:   original,
+			added:  1,
 		},
 		{
 			name: "unresolved reactor",
 			change: `UPDATE message_add_on_reaction SET reaction = '❤️' WHERE message_add_on_row_id = 1;
 				UPDATE jid SET server = 'lid' WHERE _id = 4`,
-			want:    original,
-			wantErr: "reactor",
+			want:  []string{"👍", "🎉", "❤️"},
+			added: 1,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -102,6 +102,16 @@ func TestImportAndroidReactions(t *testing.T) {
 				}
 				require.NoError(t, rows.Err())
 				assert.ElementsMatch(t, want, got)
+			}
+			if tc.name == "unresolved reactor" {
+				db, err := sql.Open("sqlite3", path)
+				require.NoError(t, err)
+				_, err = db.ExecContext(ctx, `UPDATE jid SET server = 'lid' WHERE _id = 4`)
+				require.NoError(t, err)
+				check([]string{"👍"}, 1, "")
+				_, err = db.ExecContext(ctx, `UPDATE jid SET server = 's.whatsapp.net' WHERE _id = 4`)
+				require.NoError(t, err)
+				require.NoError(t, db.Close())
 			}
 			check(original, 2, "")
 			db, err := sql.Open("sqlite3", path)

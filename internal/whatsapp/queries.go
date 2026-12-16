@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -238,9 +239,11 @@ func scanMediaChunk(rows *sql.Rows, result map[int64]waMedia) error {
 	return nil
 }
 
+var errReactionTablesUnavailable = errors.New("reaction tables unavailable")
+
 // fetchReactions returns reactions for a batch of message row IDs.
-// A nil map means the reaction tables were unavailable or the read failed.
-// A non-nil map includes only messages with reactions, so omissions mean none.
+// A successful map includes only messages with reactions, so omissions mean none.
+// errReactionTablesUnavailable indicates an older database without reaction tables.
 func fetchReactions(ctx context.Context, db *sql.DB, messageRowIDs []int64) (map[int64][]waReaction, error) {
 	if len(messageRowIDs) == 0 {
 		return make(map[int64][]waReaction), nil
@@ -284,7 +287,7 @@ func fetchReactions(ctx context.Context, db *sql.DB, messageRowIDs []int64) (map
 		if err != nil {
 			// Table might not exist in older DB versions
 			if isTableNotFound(err) {
-				return nil, nil
+				return nil, errReactionTablesUnavailable
 			}
 			return nil, err
 		}

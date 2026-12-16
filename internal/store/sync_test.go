@@ -653,6 +653,7 @@ func TestScopedStoreRejectsFTSWriteWhenFTSUnavailable(t *testing.T) {
 
 	requirements.ErrorIs(stale.UpsertFTS(messageID, "", "", "", "", ""), store.ErrSyncRunSuperseded)
 	requirements.ErrorContains(live.UpsertFTS(otherMessageID, "", "", "", "", ""), "is scoped to source")
+	requirements.ErrorContains(live.ReplaceReactionsContext(t.Context(), otherMessageID, nil), "is scoped to source")
 	requirements.ErrorIs(live.UpsertFTSContext(cancelled, messageID, "", "", "", "", ""), context.Canceled)
 	requirements.NoError(st.UpsertFTS(messageID, "", "", "", "", ""))
 }
@@ -717,6 +718,9 @@ func TestScopedStoreRejectsEveryImporterMutationAfterSupersession(t *testing.T) 
 		}},
 		{name: "reaction", write: func() error {
 			return stale.UpsertReaction(t.Context(), messageID, participantID, "emoji", "stale", time.Now().UTC())
+		}},
+		{name: "reaction replace", write: func() error {
+			return stale.ReplaceReactionsContext(t.Context(), messageID, nil)
 		}},
 		{name: "FTS", write: func() error {
 			return stale.UpsertFTS(messageID, "stale", "stale", "", "", "")
