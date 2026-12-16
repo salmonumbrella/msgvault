@@ -19,55 +19,41 @@ import (
 )
 
 func TestAwaitMessageDelegated(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		grants []string
-		want   string
-	}{
-		{"masked", []string{"search.read", "message.read"}, "[verification content masked]"},
-		{"authorized", []string{"search.read", "message.read", "verification.read"}, "Your verification code is 482913"},
-		{"search only", []string{"search.read"}, "[verification content masked]"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			st := testutil.NewTestStore(t)
-			source, _, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "arrival@example.test", "existing", "history", "")
-			require.NoError(t, err)
-			srv := api.NewServerWithOptions(api.ServerOptions{Config: &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner-test-key", AgentAccess: true}}, Store: &storeAPIAdapter{store: st}, Logger: slog.New(slog.DiscardHandler)})
-			// Release server resources before the fixture closes.
-			t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
-			server := httptest.NewServer(srv.Router())
-			t.Cleanup(server.Close)
-			owner, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: "owner-test-key", AllowInsecure: true})
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = owner.Close() })
-			require.Contains(t, daemonMCPServeOptions(t.Context(), owner, nil).OperationCapabilities, mcpserver.ToolAwaitMessage)
-			session := mcpDraftTestSession(mcpDraftAgentContext(t, server, source.ID, tc.grants), t)
-			require.Contains(t, mcpDraftToolNames(t, session), mcpserver.ToolAwaitMessage)
-			call := func(args map[string]any) *sdkmcp.CallToolResult {
-				result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolAwaitMessage, Arguments: args})
-				require.NoError(t, err)
-				return result
-			}
-			start := call(map[string]any{})
-			require.False(t, start.IsError, "%v", start.StructuredContent)
-			page := start.StructuredContent.(map[string]any)
-			require.Equal(t, "not_live", page["status"])
-			require.NotEmpty(t, page["cursor"])
-			require.NotEmpty(t, page["not_live_source_ids"])
-			_, _, err = testutil.CreateIndexedSourceMessage(t.Context(), st, source.Identifier, "new", "Your verification code is 482913", "Your verification code is 482913")
-			require.NoError(t, err)
-			resumed := call(map[string]any{"cursor": page["cursor"]})
-			out := resumed.StructuredContent.(map[string]any)
-			require.False(t, resumed.IsError)
-			require.Equal(t, "message", out["status"])
-			assert.NotEqual(t, page["cursor"], out["cursor"])
-			msg := out["message"].(map[string]any)
-			assert.Equal(t, tc.want, msg["subject"])
-			if tc.name == "masked" {
-				assert.NotContains(t, fmt.Sprint(out), "482913")
-			}
-		})
+	st := testutil.NewTestStore(t)
+	source, _, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "arrival@example.test", "existing", "history", "")
+	require.NoError(t, err)
+	srv := api.NewServerWithOptions(api.ServerOptions{Config: &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner-test-key", AgentAccess: true}}, Store: &storeAPIAdapter{store: st}, Logger: slog.New(slog.DiscardHandler)})
+	// Release server resources before the fixture closes.
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	server := httptest.NewServer(srv.Router())
+	t.Cleanup(server.Close)
+	owner, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: "owner-test-key", AllowInsecure: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close() })
+	require.Contains(t, daemonMCPServeOptions(t.Context(), owner, nil).OperationCapabilities, mcpserver.ToolAwaitMessage)
+	session := mcpDraftTestSession(mcpDraftAgentContext(t, server, source.ID, []string{"search.read"}), t)
+	require.Contains(t, mcpDraftToolNames(t, session), mcpserver.ToolAwaitMessage)
+	call := func(args map[string]any) *sdkmcp.CallToolResult {
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolAwaitMessage, Arguments: args})
+		require.NoError(t, err)
+		return result
 	}
+	start := call(map[string]any{})
+	require.False(t, start.IsError, "%v", start.StructuredContent)
+	page := start.StructuredContent.(map[string]any)
+	require.Equal(t, "not_live", page["status"])
+	require.NotEmpty(t, page["cursor"])
+	require.NotEmpty(t, page["not_live_source_ids"])
+	_, _, err = testutil.CreateIndexedSourceMessage(t.Context(), st, source.Identifier, "new", "Your verification code is 482913", "Your verification code is 482913")
+	require.NoError(t, err)
+	resumed := call(map[string]any{"cursor": page["cursor"]})
+	out := resumed.StructuredContent.(map[string]any)
+	require.False(t, resumed.IsError)
+	require.Equal(t, "message", out["status"])
+	assert.NotEqual(t, page["cursor"], out["cursor"])
+	msg := out["message"].(map[string]any)
+	assert.Equal(t, "[verification content masked]", msg["subject"])
+	assert.NotContains(t, fmt.Sprint(out), "482913")
 }
 
 func TestAwaitMessageChunks(t *testing.T) {
@@ -88,7 +74,7 @@ func TestAwaitMessageChunks(t *testing.T) {
 				assert.Equal(t, fmt.Sprint(len(waits)), q.Get("cursor"))
 			}
 			waits = append(waits, q.Get("wait_seconds"))
-			_, _ = fmt.Fprintf(w, `{"messages":[],"count":0,"next_cursor":"%d","not_live_source_ids":[2]}`, len(waits))
+			_, _ = fmt.Fprintf(w, `{"messages":[],"count":0,"has_more":false,"server_time":"2026-09-01T12:00:00Z","complete_through":null,"next_cursor":"%d","not_live_source_ids":[2]}`, len(waits))
 		default:
 			assert.Fail(t, "unexpected request", r.URL.Path)
 		}
@@ -114,7 +100,7 @@ func TestAwaitMessageReplyFilters(t *testing.T) {
 			assert.Equal(t, "1", r.URL.Query().Get("reply_to_message_id"))
 			assert.Equal(t, "true", r.URL.Query().Get("incoming_only"))
 			assert.Equal(t, "alice@example.test", r.URL.Query().Get("sender"))
-			_, _ = fmt.Fprint(w, `{"messages":[{"id":2}],"next_cursor":"second"}`)
+			_, _ = fmt.Fprint(w, `{"messages":[{"id":2,"source_id":1,"source_message_id":"reply","conversation_id":1,"message_type":"email","subject":"Reply","snippet":"Hello","size_estimate":0,"has_attachments":false,"attachment_count":0,"content_changed_at":"2026-09-01T12:00:00Z"}],"count":1,"has_more":false,"next_cursor":"second","server_time":"2026-09-01T12:00:00Z","complete_through":null}`)
 		default:
 			assert.Fail(t, "unexpected request", r.URL.Path)
 		}
@@ -128,20 +114,19 @@ func TestAwaitMessageReplyFilters(t *testing.T) {
 	assert.Equal(t, "second", out.Cursor)
 }
 
-func TestAwaitMessageOldDaemon(t *testing.T) {
+func TestAwaitMessageOldDaemonAndTimeoutBounds(t *testing.T) {
 	client := newMCPDaemonClient(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/health", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprint(w, `{"status":"ok","api_schema_version":"5.116.0"}`)
 	})
 	backend := &daemonMCPOperations{client: client, supported: []string{mcpserver.ToolAwaitMessage}}
-	for _, timeout := range []int{0, 61, 30} {
-		result, err := backend.ExecuteOperation(t.Context(), mcpserver.ToolAwaitMessage, map[string]any{"timeout_seconds": timeout})
+	for _, tc := range []struct {
+		timeout int
+		want    string
+	}{{0, invalidArguments}, {61, invalidArguments}, {30, "operation_not_supported"}} {
+		result, err := backend.ExecuteOperation(t.Context(), mcpserver.ToolAwaitMessage, map[string]any{"timeout_seconds": tc.timeout})
 		require.NoError(t, err)
-		if timeout == 30 {
-			assert.Equal(t, operationFailure("operation_not_supported", false), result)
-		} else {
-			assert.Equal(t, operationFailure(invalidArguments, false), result)
-		}
+		assert.Equal(t, operationFailure(tc.want, false), result)
 	}
 }

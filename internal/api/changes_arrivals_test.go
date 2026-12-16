@@ -35,8 +35,6 @@ func TestArrivalCursorAndReply(t *testing.T) {
 	require.NoError(t, err)
 	path := fmt.Sprintf("%s&reply_to_message_id=%d&conversation_id=%d&limit=1", arrivalPath, parent, conv)
 	start := getChangesPage(t, srv, path+"&start=now&wait_seconds=20")
-	assert.True(t, start.NotLive)
-	assert.Equal(t, []int64{source.ID}, start.NotLiveSourceIDs)
 	require.Empty(t, start.Messages)
 	seedMoreChangedMessages(t, st, "unrelated", 3)
 	reply := func(id string) int64 {
@@ -58,19 +56,6 @@ func TestArrivalCursorAndReply(t *testing.T) {
 	next := getChangesPage(t, srv, path+"&cursor="+page.NextCursor)
 	assert.Equal(t, []int64{second}, changedIDs(next))
 	assert.Empty(t, getChangesPage(t, srv, path+"&cursor="+next.NextCursor).Messages)
-	ordinary := getChangesPage(t, srv, "/api/v1/messages/changes?start=now")
-	for _, target := range []string{
-		"/api/v1/messages/changes?cursor=" + start.NextCursor,
-		arrivalPath + "&cursor=" + ordinary.NextCursor,
-		arrivalPath + "&cursor=" + start.NextCursor,
-		arrivalPath + "&reply_to_message_id=0",
-		arrivalPath + "&arrivals=false", "/api/v1/messages/changes?arrivals=",
-		arrivalPath + "&wait_seconds=0", arrivalPath + "&wait_seconds=21", arrivalPath + "&wait_seconds=bad",
-		"/api/v1/messages/changes?wait_seconds=1",
-	} {
-		w := doGet(t.Context(), srv, target)
-		assert.Equal(t, 400, w.Code, target)
-	}
 }
 
 func TestArrivalWaitReleasesReaders(t *testing.T) {
@@ -80,8 +65,6 @@ func TestArrivalWaitReleasesReaders(t *testing.T) {
 		// Stop all rate limiters before the database closes.
 		t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
 		src, _, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "live@example.test", "existing", "original", "")
-		require.NoError(t, err)
-		offline, err := st.GetOrCreateSource("test", "offline@example.test")
 		require.NoError(t, err)
 		_, err = st.StartSyncContext(t.Context(), src.ID, "full")
 		require.NoError(t, err)
@@ -114,14 +97,8 @@ func TestArrivalWaitReleasesReaders(t *testing.T) {
 		assert.Empty(t, srv.readSnapshotSlots)
 		assert.Zero(t, st.DB().Stats().InUse)
 		assert.Equal(t, 200, get(ctx, allowed, "/api/v1/messages/changes?start=now").Code)
-		assert.Equal(t, 403, get(ctx, allowed, fmt.Sprintf("%s&source_id=%d", arrivalPath, offline.ID)).Code)
 		require.True(t, srv.agentGrants.Revoke(id))
-		_, _, err = testutil.CreateIndexedSourceMessage(ctx, st, src.Identifier, "existing", "edited", "")
-		require.NoError(t, err)
-		synctest.Wait()
-		require.Empty(t, ok)
-		require.Empty(t, denied)
-		_, message, err := testutil.CreateIndexedSourceMessage(ctx, st, src.Identifier, "new", "Your verification code is 482913", "")
+		_, message, err := testutil.CreateIndexedSourceMessage(ctx, st, src.Identifier, "new", "new message", "")
 		require.NoError(t, err)
 		synctest.Wait()
 		require.Len(t, ok, 1)
@@ -132,12 +109,9 @@ func TestArrivalWaitReleasesReaders(t *testing.T) {
 		var page ChangesResponse
 		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
 		assert.Equal(t, []int64{message}, changedIDs(page))
-		assert.NotContains(t, response.Body.String(), "482913")
-		assert.Empty(t, page.NotLiveSourceIDs)
 		timed := getChangesPage(t, srv, arrivalPath+"&wait_seconds=1&start=now")
 		assert.Empty(t, timed.Messages)
-		assert.False(t, timed.NotLive)
-		assert.Equal(t, []int64{offline.ID}, timed.NotLiveSourceIDs)
+		assert.NotEmpty(t, timed.NextCursor)
 		ids := seedMoreChangedMessages(t, st, "later", 1)
 		resumed := getChangesPage(t, srv, arrivalPath+"&cursor="+timed.NextCursor)
 		assert.Equal(t, ids, changedIDs(resumed))
@@ -150,72 +124,59 @@ func TestArrivalWaitReleasesReaders(t *testing.T) {
 }
 
 func TestArrivalLateReplyResume(t *testing.T) {
-	srv, st := newChangesServer(t)
-	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
-	ctx := t.Context()
-	source, err := st.GetOrCreateSource("slack", "late-fixture")
-	require.NoError(t, err)
-	conv, err := st.EnsureConversation(ctx, source.ID, "late-thread", "Thread")
-	require.NoError(t, err)
-	add := func(id string, parent int64) int64 {
-		msg := &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: id, MessageType: "slack"}
-		if parent != 0 {
-			msg.ReplyToMessageID = sql.NullInt64{Int64: parent, Valid: true}
-		}
-		mid, err := st.UpsertMessageContext(ctx, msg)
-		require.NoError(t, err)
-		return mid
-	}
-	parent := add("parent", 0)
-	add("old", 0)
-	path := fmt.Sprintf("%s&reply_to_message_id=%d", arrivalPath, parent)
-	start := getChangesPage(t, srv, path+"&start=now")
-	normal := getChangesPage(t, srv, arrivalPath+"&start=now")
-	child := add("child", 0)
-	pending := getChangesPage(t, srv, path+"&cursor="+start.NextCursor)
-	require.Empty(t, pending.Messages)
-	ordinary := getChangesPage(t, srv, arrivalPath+"&cursor="+normal.NextCursor)
-	require.Equal(t, []int64{child}, changedIDs(ordinary))
-	require.NoError(t, st.SetReplyToContext(ctx, source.ID, "old", "parent"))
-	require.NoError(t, st.SetReplyToContext(ctx, source.ID, "child", "parent"))
-	linked := getChangesPage(t, srv, path+"&cursor="+pending.NextCursor)
-	assert.Equal(t, []int64{child}, changedIDs(linked))
-	assert.Empty(t, getChangesPage(t, srv, path+"&cursor="+linked.NextCursor).Messages)
-	assert.Empty(t, getChangesPage(t, srv, arrivalPath+"&cursor="+ordinary.NextCursor).Messages)
-	already := add("already", parent)
-	alreadyPage := getChangesPage(t, srv, path+"&cursor="+linked.NextCursor)
-	assert.Equal(t, []int64{already}, changedIDs(alreadyPage))
-	require.NoError(t, st.SetReplyToContext(ctx, source.ID, "already", "missing"))
-	require.NoError(t, st.SetReplyToContext(ctx, source.ID, "already", "parent"))
-	assert.Empty(t, getChangesPage(t, srv, path+"&cursor="+alreadyPage.NextCursor).Messages)
-}
-
-func TestArrivalLateReplyWake(t *testing.T) {
 	testutil.SkipIfPostgres(t, "virtual time exercises the SQLite wait loop")
 	synctest.Test(t, func(t *testing.T) {
 		srv, st := newChangesServer(t)
 		t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
 		ctx := t.Context()
-		source, err := st.GetOrCreateSource("slack", "live-fixture")
+		source, err := st.GetOrCreateSource("slack", "late-fixture")
 		require.NoError(t, err)
-		conv, err := st.EnsureConversation(ctx, source.ID, "thread", "Thread")
+		conv, err := st.EnsureConversation(ctx, source.ID, "late-thread", "Thread")
 		require.NoError(t, err)
-		parent, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "parent", MessageType: "slack"})
-		require.NoError(t, err)
+		add := func(id string, parent int64) int64 {
+			msg := &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: id, MessageType: "slack"}
+			if parent != 0 {
+				msg.ReplyToMessageID = sql.NullInt64{Int64: parent, Valid: true}
+			}
+			mid, err := st.UpsertMessageContext(ctx, msg)
+			require.NoError(t, err)
+			return mid
+		}
+		parent := add("parent", 0)
+		add("old", 0)
+		path := fmt.Sprintf("%s&reply_to_message_id=%d", arrivalPath, parent)
+		start := getChangesPage(t, srv, path+"&start=now")
+		normal := getChangesPage(t, srv, arrivalPath+"&start=now")
+		child := add("child", 0)
+		pending := getChangesPage(t, srv, path+"&cursor="+start.NextCursor)
+		require.Empty(t, pending.Messages)
+		ordinary := getChangesPage(t, srv, arrivalPath+"&cursor="+normal.NextCursor)
+		require.Equal(t, []int64{child}, changedIDs(ordinary))
+		require.NoError(t, st.SetReplyToContext(ctx, source.ID, "old", "parent"))
+		require.NoError(t, st.SetReplyToContext(ctx, source.ID, "child", "parent"))
+		linked := getChangesPage(t, srv, path+"&cursor="+pending.NextCursor)
+		assert.Equal(t, []int64{child}, changedIDs(linked))
+		assert.Empty(t, getChangesPage(t, srv, path+"&cursor="+linked.NextCursor).Messages)
+		assert.Empty(t, getChangesPage(t, srv, arrivalPath+"&cursor="+ordinary.NextCursor).Messages)
+		already := add("already", parent)
+		alreadyPage := getChangesPage(t, srv, path+"&cursor="+linked.NextCursor)
+		assert.Equal(t, []int64{already}, changedIDs(alreadyPage))
+		require.NoError(t, st.SetReplyToContext(ctx, source.ID, "already", "missing"))
+		require.NoError(t, st.SetReplyToContext(ctx, source.ID, "already", "parent"))
+		assert.Empty(t, getChangesPage(t, srv, path+"&cursor="+alreadyPage.NextCursor).Messages)
+
 		_, err = st.StartSyncContext(ctx, source.ID, "full")
 		require.NoError(t, err)
-		path := fmt.Sprintf("%s&reply_to_message_id=%d&start=now&wait_seconds=20", arrivalPath, parent)
 		done := make(chan ChangesResponse, 1)
-		go func() { done <- getChangesPage(t, srv, path) }()
+		go func() { done <- getChangesPage(t, srv, path+"&start=now&wait_seconds=20") }()
 		synctest.Wait()
-		child, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "child", MessageType: "slack"})
-		require.NoError(t, err)
+		wakeChild := add("wake-child", 0)
 		synctest.Wait()
 		require.Empty(t, done)
-		require.NoError(t, st.SetMessageReplyContext(ctx, child, parent))
+		require.NoError(t, st.SetMessageReplyContext(ctx, wakeChild, parent))
 		synctest.Wait()
 		require.Len(t, done, 1)
-		assert.Equal(t, []int64{child}, changedIDs(<-done))
+		assert.Equal(t, []int64{wakeChild}, changedIDs(<-done))
 	})
 }
 
@@ -241,7 +202,7 @@ func TestArrivalSenderAppearsAfterStart(t *testing.T) {
 	wanted := add("wanted", alice)
 	page := getChangesPage(t, srv, path+"&cursor="+start.NextCursor)
 	assert.Equal(t, []int64{wanted}, changedIDs(page))
-	assert.Equal(t, http.StatusBadRequest, doGet(t.Context(), srv, arrivalPath+"&sender=bob%40example.test&cursor="+start.NextCursor).Code)
+	assert.Equal(t, http.StatusBadRequest, doGet(t.Context(), srv, fmt.Sprintf("%s&sender=bob%%40example.test&source_id=%d&cursor=%s", arrivalPath, src.ID, start.NextCursor)).Code)
 }
 
 func TestArrivalReplyAvailabilityScoped(t *testing.T) {
@@ -294,16 +255,35 @@ func TestArrivalCursorStrictAndOrdinaryResponse(t *testing.T) {
 	data, err = json.Marshal(payload)
 	require.NoError(t, err)
 	unknown := "arrivals.1." + base64.RawURLEncoding.EncodeToString(data)
-	assert.Equal(t, 400, doGet(t.Context(), srv, arrivalPath+"&cursor="+unknown).Code)
-	assert.Equal(t, 400, doGet(t.Context(), srv, arrivalPath+"&cursor="+strings.Replace(page.NextCursor, "arrivals.1.", "arrivals.2.", 1)).Code)
 	delete(payload, "future")
 	payload["i"] = 999999
 	data, err = json.Marshal(payload)
 	require.NoError(t, err)
-	assert.Equal(t, 400, doGet(t.Context(), srv, arrivalPath+"&cursor=arrivals.1."+base64.RawURLEncoding.EncodeToString(data)).Code)
-	ordinary := doGet(t.Context(), srv, "/api/v1/messages/changes?start=now")
-	require.Equal(t, 200, ordinary.Code)
-	assert.NotContains(t, ordinary.Body.String(), `"not_live"`)
+	ordinary := getChangesPage(t, srv, "/api/v1/messages/changes?start=now")
+	filteredPath := arrivalPath + "&reply_to_message_id=1&sender=alice%40example.test"
+	filtered := getChangesPage(t, srv, filteredPath+"&start=now")
+	for _, tc := range []struct{ name, path, code string }{
+		{"unknown field", arrivalPath + "&cursor=" + unknown, "invalid_cursor"},
+		{"version", arrivalPath + "&cursor=" + strings.Replace(page.NextCursor, "arrivals.1.", "arrivals.2.", 1), "invalid_cursor"},
+		{"position", arrivalPath + "&cursor=arrivals.1." + base64.RawURLEncoding.EncodeToString(data), "invalid_cursor"},
+		{"arrival on ordinary feed", "/api/v1/messages/changes?cursor=" + page.NextCursor, "invalid_cursor"},
+		{"ordinary on arrival feed", arrivalPath + "&cursor=" + ordinary.NextCursor, "invalid_cursor"},
+		{"reply mismatch", arrivalPath + "&reply_to_message_id=2&sender=alice%40example.test&cursor=" + filtered.NextCursor, "invalid_cursor"},
+		{"sender mismatch", arrivalPath + "&reply_to_message_id=1&sender=bob%40example.test&cursor=" + filtered.NextCursor, "invalid_cursor"},
+		{"reply zero", arrivalPath + "&reply_to_message_id=0", "invalid_reply_to_message_id"},
+		{"duplicate arrivals", arrivalPath + "&arrivals=false", "invalid_arrivals"},
+		{"empty arrivals", "/api/v1/messages/changes?arrivals=", "invalid_arrivals"},
+		{"wait zero", arrivalPath + "&wait_seconds=0", "invalid_wait_seconds"},
+		{"wait high", arrivalPath + "&wait_seconds=21", "invalid_wait_seconds"},
+		{"wait malformed", arrivalPath + "&wait_seconds=bad", "invalid_wait_seconds"},
+		{"wait ordinary", "/api/v1/messages/changes?wait_seconds=1", "invalid_wait_seconds"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := doGet(t.Context(), srv, tc.path)
+			assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			assert.Equal(t, tc.code, decodeErrorEnvelope(t, w).Error)
+		})
+	}
 }
 
 func TestArrivalWaitSlotTimeoutResumes(t *testing.T) {

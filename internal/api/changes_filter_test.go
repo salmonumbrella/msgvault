@@ -59,18 +59,20 @@ func TestChangesStartNowBindsFilter(t *testing.T) {
 }
 
 func TestChangesFilterMatchesAllDimensions(t *testing.T) {
-	f := changesFilter{PersonID: 4, participants: []int64{10, 11, 12}, Sender: "alice@example.test", senders: []int64{10, 11}, SourceIDs: []int64{1, 2}, ConversationIDs: []int64{8}, IncomingOnly: true}
+	f := changesFilter{PersonID: 4, participants: []int64{10, 11, 13}, Sender: "alice@example.test", senders: []int64{10, 11, 12}, ReplyToMessageID: 7, SourceIDs: []int64{1, 2}, ConversationIDs: []int64{8}, IncomingOnly: true}
 	for _, tc := range []struct {
 		name string
 		row  store.ChangedMessage
 		want bool
 	}{
-		{"first identity", store.ChangedMessage{SenderID: 10, SourceID: 1, ConversationID: 8}, true},
-		{"second identity", store.ChangedMessage{SenderID: 11, SourceID: 2, ConversationID: 8}, true},
-		{"other sender", store.ChangedMessage{SenderID: 12, SourceID: 1, ConversationID: 8}, false},
-		{"other source", store.ChangedMessage{SenderID: 10, SourceID: 3, ConversationID: 8}, false},
-		{"other conversation", store.ChangedMessage{SenderID: 10, SourceID: 1, ConversationID: 9}, false},
-		{"outgoing", store.ChangedMessage{SenderID: 10, SourceID: 1, ConversationID: 8, IsFromMe: true}, false},
+		{"first identity", store.ChangedMessage{SenderID: 10, SourceID: 1, ConversationID: 8, ReplyToMessageID: 7}, true},
+		{"second identity", store.ChangedMessage{SenderID: 11, SourceID: 2, ConversationID: 8, ReplyToMessageID: 7}, true},
+		{"other person", store.ChangedMessage{SenderID: 12, SourceID: 1, ConversationID: 8, ReplyToMessageID: 7}, false},
+		{"other sender", store.ChangedMessage{SenderID: 13, SourceID: 1, ConversationID: 8, ReplyToMessageID: 7}, false},
+		{"other reply", store.ChangedMessage{SenderID: 10, SourceID: 1, ConversationID: 8, ReplyToMessageID: 9}, false},
+		{"other source", store.ChangedMessage{SenderID: 10, SourceID: 3, ConversationID: 8, ReplyToMessageID: 7}, false},
+		{"other conversation", store.ChangedMessage{SenderID: 10, SourceID: 1, ConversationID: 9, ReplyToMessageID: 7}, false},
+		{"outgoing", store.ChangedMessage{SenderID: 10, SourceID: 1, ConversationID: 8, ReplyToMessageID: 7, IsFromMe: true}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, f.matches(tc.row)) })
 	}
