@@ -330,7 +330,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		return sum, err
 	}
 	if alreadyMarked {
-		if opts.Scheduled {
+		if opts.Scheduled || isMessageIdentityPause(markerReason) {
 			sum.ReanchorRequired = true
 			return sum, &ReanchorPausedError{AccountID: opts.AccountID, Reason: markerReason}
 		}
@@ -579,6 +579,10 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		convCount, chatComplete, err = imp.syncChat(
 			ctx, syncID, src.ID, ch, opts, state, reconcileCutoff, tailScan, visit.tailOnly, sum,
 		)
+		if errors.Is(err, ErrNeedsReanchor) {
+			sum.ReanchorRequired = true
+			return sum, imp.recordReanchorRequired(ctx, opts, src.ID, err)
+		}
 		if err != nil {
 			return sum, err
 		}
@@ -1435,16 +1439,24 @@ func (imp *Importer) recordChatFetchError(ctx context.Context, cc *chatScope, su
 	return nil
 }
 
+func isMessageIdentityPause(reason string) bool {
+	return strings.HasPrefix(reason, "Beeper message identity mismatch;")
+}
+
 // recordReanchorRequired stores the marker for a source whose message IDs may
 // have been reassigned. Scheduled syncs skip the source and route lookup
 // reports its routes unresolved until an operator re-verifies it.
 func (imp *Importer) recordReanchorRequired(ctx context.Context, opts ImportOptions, sourceID int64, verifyErr error) error {
 	markerCtx, cancel := opts.finalizeContext(ctx)
 	defer cancel()
+	reason := fmt.Sprintf("Beeper message IDs may have been reassigned; %s.", reanchorGuidance(opts.AccountID))
+	if errors.Is(verifyErr, store.ErrMessageIdentityMismatch) {
+		reason = fmt.Sprintf("Beeper message identity mismatch; %s.", reanchorGuidance(opts.AccountID))
+	}
 	markerErr := imp.store.SetArchiveMarker(
 		markerCtx,
 		store.BeeperReanchorMarkerKey(sourceID),
-		fmt.Sprintf("Beeper message IDs may have been reassigned; %s.", reanchorGuidance(opts.AccountID)),
+		reason,
 	)
 	return errors.Join(verifyErr, markerErr)
 }
@@ -2107,6 +2119,9 @@ func (imp *Importer) processMessageWithExisting(ctx context.Context, cc *chatSco
 		return imp.refreshReactionTarget(ctx, cc, m, existing, sum)
 	}
 	if m.IsDeleted {
+		if err := imp.checkMessageIdentity(ctx, cc, m); err != nil {
+			return err
+		}
 		if err := imp.store.MarkMessageDeletedContext(ctx, cc.sourceID, m.ID); err != nil {
 			sum.Errors++
 		}
@@ -2228,6 +2243,9 @@ func (imp *Importer) refreshReactionTarget(ctx context.Context, cc *chatScope, m
 		return nil
 	}
 	if target.IsDeleted {
+		if err := imp.checkMessageIdentity(ctx, cc, target); err != nil {
+			return err
+		}
 		if derr := imp.store.MarkMessageDeletedContext(ctx, cc.sourceID, target.ID); derr != nil {
 			sum.Errors++
 		}
@@ -2274,6 +2292,15 @@ func (imp *Importer) refreshReactionTarget(ctx context.Context, cc *chatScope, m
 	return nil
 }
 
+func (imp *Importer) checkMessageIdentity(ctx context.Context, cc *chatScope, m *Message) error {
+	sent := sql.NullTime{Time: m.Timestamp, Valid: !m.Timestamp.IsZero()}
+	err := imp.store.CheckMessageIdentityContext(ctx, cc.sourceID, m.ID, cc.chatID, sent)
+	if errors.Is(err, store.ErrMessageIdentityMismatch) {
+		return fmt.Errorf("%w: chat %s: %w; %s", ErrNeedsReanchor, cc.chatID, err, reanchorGuidance(cc.opts.AccountID))
+	}
+	return err
+}
+
 // persistMessage writes a single message via the granular store path.
 // Store-level failures are fatal (they indicate DB problems, not item churn);
 // per-item auxiliary failures (FTS, recipients, reactions) are counted and
@@ -2304,6 +2331,9 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Messa
 	// A failed per-item write below marks the message unfinished, so the
 	// reconcile pass rewrites it even though its archived JSON matches.
 	// Failed downloads are excluded: their typed markers already drive retries.
+	if err := imp.checkMessageIdentity(ctx, cc, m); err != nil {
+		return err
+	}
 	errorsBefore := sum.Errors
 	msg, text := mapMessage(m, cc.convID, cc.sourceID)
 	senderPID, err := imp.res.resolveIDForPolicy(ctx, m.SenderID, m.SenderName, cc.convID)
@@ -2319,6 +2349,9 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Messa
 		}
 	}
 	messageID, err := imp.store.UpsertMessageContext(ctx, &msg)
+	if errors.Is(err, store.ErrMessageIdentityMismatch) {
+		return fmt.Errorf("%w: chat %s: %w; %s", ErrNeedsReanchor, cc.chatID, err, reanchorGuidance(cc.opts.AccountID))
+	}
 	if err != nil {
 		return err
 	}
@@ -2529,7 +2562,7 @@ func (imp *Importer) tryReconnectInvalidatedMessage(
 
 		if windowComplete && len(matched) == 1 && !ambiguousArchToLive && !hasUncertainRaw {
 			targetID := retiredEv[matched[0]].dbID
-			rekeyed, rerr := imp.store.RekeyInvalidatedBeeperMessage(ctx, cc.sourceID, targetID, m.ID)
+			rekeyed, rerr := imp.store.RekeyInvalidatedBeeperMessage(ctx, cc.sourceID, targetID, m.ID, ts)
 			if rerr != nil {
 				return 0, false, rerr
 			}

@@ -437,6 +437,9 @@ type ConversationPersistData struct {
 	PreserveExistingParticipants bool
 }
 
+// ErrMessageIdentityMismatch reports a reused source ID on a guarded upsert.
+var ErrMessageIdentityMismatch = errors.New("archived conversation or timestamp differs")
+
 // Message represents a message in the database.
 type Message struct {
 	ID               int64
@@ -464,8 +467,10 @@ type Message struct {
 	AttachmentCount         int
 	// PreserveAttachmentStats keeps existing counts when attachments are written separately.
 	PreserveAttachmentStats bool
-	DeletedAt               sql.NullTime
-	ArchivedAt              time.Time
+	// RequireSameIdentity rejects changes to the conversation or send time of an existing message.
+	RequireSameIdentity bool
+	DeletedAt           sql.NullTime
+	ArchivedAt          time.Time
 }
 
 // MessageMetadataRecord is the archive identity and optional provider metadata
@@ -1853,6 +1858,11 @@ func upsertMessageWith(q querier, d Dialect, msg *Message) (int64, bool, string,
 		case errors.Is(err, sql.ErrNoRows):
 		default:
 			return 0, false, "", err
+		}
+	}
+	if msg.RequireSameIdentity && prior.found {
+		if !prior.conversationID.Valid || prior.conversationID.Int64 != msg.ConversationID || !messageIdentityTimeEqual(d.DriverName(), prior.sentAt, msg.SentAt) {
+			return 0, false, "", fmt.Errorf("%s message %s: %w", msg.MessageType, msg.SourceMessageID, ErrMessageIdentityMismatch)
 		}
 	}
 	sql := upsertMessageSQL(d.Now())
@@ -4503,6 +4513,31 @@ func (s *Store) ClearMessageRepliesContext(ctx context.Context, sourceID int64, 
 		}
 		return markConversationPolicyActivitiesDirtyWith(boundQuerier{ctx: ctx, q: tx}, rooms)
 	})
+}
+
+// messageIdentityTimeEqual accounts for PostgreSQL's timestamp precision.
+func messageIdentityTimeEqual(driver string, stored, incoming sql.NullTime) bool {
+	if driver == postgresDriverName {
+		incoming.Time = incoming.Time.Truncate(time.Microsecond)
+	}
+	return nullTimeEqual(stored, incoming)
+}
+
+// CheckMessageIdentityContext checks available identity evidence before a mutation.
+func (s *Store) CheckMessageIdentityContext(ctx context.Context, sourceID int64, messageID, conversationID string, sentAt sql.NullTime) error {
+	var conversation sql.NullString
+	var storedTime sql.NullTime
+	err := s.db.QueryRowContext(ctx, s.Rebind(`SELECT c.source_conversation_id, m.sent_at FROM messages m LEFT JOIN conversations c ON c.id = m.conversation_id WHERE m.source_id = ? AND m.source_message_id = ?`), sourceID, messageID).Scan(&conversation, &storedTime)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !conversation.Valid || conversation.String != conversationID || (sentAt.Valid && !messageIdentityTimeEqual(s.dialect.DriverName(), storedTime, sentAt)) {
+		return fmt.Errorf("message %s: %w", messageID, ErrMessageIdentityMismatch)
+	}
+	return nil
 }
 
 // MarkMessageDeleted marks a message as deleted from the source.

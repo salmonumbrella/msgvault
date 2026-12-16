@@ -1804,3 +1804,34 @@ func TestIsConfirmedAssetNotFound(t *testing.T) {
 		})
 	}
 }
+
+func TestBackfillMediaPausesOnReusedMessageIdentity(t *testing.T) {
+	t.Parallel()
+	f := newFakeBeeper(t)
+	ch := mediaChat()
+	ch.Msgs = append(ch.Msgs, fakeMsg{ID: "anchor", SortKey: 1, Timestamp: ch.Msgs[0].Timestamp.Add(time.Minute), Text: "anchor", SenderID: "@peer:example.test"})
+	ch.LastActivity = ch.Msgs[1].Timestamp
+	f.addChat(ch)
+	imp, st, done := newTestImporter(t, f)
+	defer done()
+	opts := mediaImportOptions(t)
+	_, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	ch.Msgs[0].Timestamp = ch.Msgs[0].Timestamp.Add(time.Hour)
+	f.setAsset("mxc://beeper.local/photo1", []byte("wrong media"))
+	f.resetRequests()
+	sum, err := imp.BackfillMedia(t.Context(), opts)
+	require.ErrorIs(t, err, ErrNeedsReanchor)
+	assert.True(t, sum.ReanchorRequired)
+	for _, req := range f.requests() {
+		assert.NotContains(t, req, "/v1/assets/serve")
+	}
+	var pending int
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM attachments WHERE content_hash IS NULL OR content_hash = ''`).Scan(&pending))
+	assert.Equal(t, 1, pending)
+	f.resetRequests()
+	sum, err = imp.BackfillMedia(t.Context(), opts)
+	require.ErrorIs(t, err, ErrNeedsReanchor)
+	assert.True(t, sum.ReanchorRequired)
+	assert.Empty(t, f.requests())
+}
