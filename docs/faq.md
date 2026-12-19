@@ -2,6 +2,8 @@
 last_edited: "2026-12-08"
 title: Frequently asked questions
 description: Common questions about msgvault, Gmail API safety, and what the tool can and cannot do.
+type: Reference
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 ---
 
 <p class="faq-question">Can msgvault send email or prepare a reply?</p>

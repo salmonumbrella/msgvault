@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Kit Packed-CAS Extraction Implementation Plan
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "**Goal:** Extract msgvault's proven mixed loose/packed CAS into go.kenn.io/kit/packstore, then migrate msgvault onto it without changing storage or user-visible behavior."
+---
 # Kit Packed-CAS Extraction Implementation Plan
 
 > **For agentic workers:** REQUIRED: Use superpowers:subagent-driven-development (if subagents available) or superpowers:executing-plans to implement this plan. Steps use checkbox (`- [ ]`) syntax for tracking.

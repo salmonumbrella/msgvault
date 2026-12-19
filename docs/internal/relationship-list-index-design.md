@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: Relationship list index
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "Explanation covering Relationship list index."
+---
 # Relationship list index
 
 Historical design. The expanded storage grain measured below has been superseded

@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: Query design
+description: Explains the query subsystem design.
+generated: { by: codex/gpt-6, at: "2026-12-19T08:31:01Z" }
+---
+
 # Query Package Design
 
 ## Overview

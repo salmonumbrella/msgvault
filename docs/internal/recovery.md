@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Database Recovery
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "msgvault verify you@gmail.com runs PRAGMA integrity_check against the SQLite database before the Gmail comparison step."
+---
 # Database Recovery
 
 `msgvault verify you@gmail.com` runs `PRAGMA integrity_check` against the

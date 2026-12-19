@@ -2,6 +2,8 @@
 last_edited: "2026-11-02"
 title: Kata issues from archive evidence
 description: Create Kata issues that quote exact text from messages, meeting transcripts, and files.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 ---
 
 Turn a commitment in an email, chat, meeting transcript, or attachment into a

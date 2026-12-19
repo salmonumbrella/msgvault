@@ -2,6 +2,8 @@
 last_edited: "2026-09-30"
 title: Deleting Email
 description: Stage messages for deletion, review manifests, and delete mail from Gmail, IMAP, or Microsoft Graph mail.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 ---
 
 

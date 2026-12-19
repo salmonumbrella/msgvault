@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: Pack-Native Attachment Restore
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "Explanation covering Pack-Native Attachment Restore."
+---
 # Pack-Native Attachment Restore
 
 Design for msgvault issue #466. Status: approved for implementation planning.

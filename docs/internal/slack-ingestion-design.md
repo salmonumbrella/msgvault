@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: Slack Ingestion — Design
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "Date: 2026-07-18 Status: Draft, load-bearing pass complete — LB-1..5 probed live against a Slack Developer Program sandbox (team TesterMsgVault, 2026-07-18) with a seeded 1,100-message channel."
+---
 # Slack Ingestion — Design
 
 > **Partially superseded (2026-07-20):** the thread-lookback polling design

@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Security policy
+description: Explains how to report security vulnerabilities.
+generated: { by: codex/gpt-6, at: "2026-12-19T08:31:01Z" }
+---
+
 # Security Policy
 
 ## Reporting Vulnerabilities

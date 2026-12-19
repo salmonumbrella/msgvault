@@ -2,6 +2,8 @@
 last_edited: "2026-12-08"
 title: Daemon Migration Guide
 description: What changes when CLI commands route through the msgvault daemon, and how to adapt scripts, environment variables, and workflows.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 ---
 
 Starting in release 0.17.0, msgvault CLI commands that touch the archive no longer open the SQLite database directly. Every archive-access command talks to a msgvault daemon over HTTP, either a remote server configured under `[remote]` or a local background daemon that the CLI starts automatically.

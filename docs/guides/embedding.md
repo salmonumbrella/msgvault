@@ -1,6 +1,8 @@
 ---
 title: Go library
 description: Open archives, run synchronization, and serve message reads from Go.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 ---
 
 Use `go.kenn.io/msgvault/pkg/archive` to open msgvault archives, run syncs, and

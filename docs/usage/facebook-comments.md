@@ -2,6 +2,8 @@
 last_edited: "2026-11-19"
 title: Facebook Page Comments
 description: Archive comments on a selected Facebook Page and link commenters to existing people.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 ---
 
 Connect a selected Facebook Page to search its returned posts, comments, and

@@ -2,6 +2,8 @@
 last_edited: "2026-12-08"
 title: Analytics & Stats
 description: Archive statistics, top senders, domains, and labels.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 ---
 
 Use the built-in aggregate commands to get a quick summary of your archive. If

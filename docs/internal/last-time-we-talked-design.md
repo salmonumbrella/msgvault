@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: '"Last Time We Talked" Person Brief'
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "Design for the brief described in issue #628, section 5, and left open by issue #634."
+---
 # "Last Time We Talked" Person Brief
 
 Design for the brief described in issue #628, section 5, and left open by

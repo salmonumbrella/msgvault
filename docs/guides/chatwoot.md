@@ -2,6 +2,8 @@
 last_edited: "2026-10-14"
 title: Chatwoot
 description: Archive shared Chatwoot inboxes, employee and contact messages, media, and calls.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 ---
 
 # Archive Chatwoot inboxes

@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: Slack Reply Sweep — Design
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "Date: 2026-07-20 Status: Implemented; supersedes the thread-lookback polling design in slack-ingestion-design.md (its LB-3 mitigation section)."
+---
 # Slack Reply Sweep — Design
 
 Date: 2026-07-20

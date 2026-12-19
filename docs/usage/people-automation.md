@@ -2,6 +2,8 @@
 last_edited: "2026-10-30"
 title: Profile Automation
 description: Maintain tracked people's profile facts from archive evidence and inspect why a value changed.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:12Z"}
 ---
 
 Keep profile details such as locations, interests, and employment up to date

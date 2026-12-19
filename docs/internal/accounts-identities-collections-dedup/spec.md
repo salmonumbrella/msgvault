@@ -1,5 +1,9 @@
 ---
 last_edited: 2026-08-30
+type: Explanation
+title: Accounts, Identities, Collections, and Deduplication — Specification
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "This is the authoritative reference for how msgvault organizes ingested communications, identifies which messages belong to whom, and removes redundant local copies without destroying the underlying archive."
 ---
 
 # Accounts, Identities, Collections, and Deduplication — Specification

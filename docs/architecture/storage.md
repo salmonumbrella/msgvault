@@ -2,6 +2,8 @@
 last_edited: "2026-12-14"
 title: Data Storage
 description: Database schema, Parquet analytics cache, content-addressed attachments, and token storage.
+type: Explanation
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 ---
 
 The archive database preserves messages, source evidence, curated people, and

@@ -2,6 +2,8 @@
 last_edited: "2026-12-16"
 title: Telegram
 description: Sync text messages from your own Telegram account.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:12Z"}
 ---
 
 Sync text messages from your own Telegram account into the archive, without

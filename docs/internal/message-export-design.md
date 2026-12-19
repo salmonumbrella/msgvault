@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: Generic Message Export
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "Design for a provider-neutral, machine-readable archive export."
+---
 # Generic Message Export
 
 Design for a provider-neutral, machine-readable archive export. Status:

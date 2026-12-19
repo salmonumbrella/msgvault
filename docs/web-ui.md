@@ -2,6 +2,8 @@
 last_edited: "2026-12-16"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:12Z"}
 ---
 
 # Web UI

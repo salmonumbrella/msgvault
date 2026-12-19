@@ -1,3 +1,9 @@
+---
+type: Reference
+title: Documentation fixture format
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "The controlled web UI fixture is derived from the May 7, 2015 CMU CALO Enron release."
+---
 # Documentation fixture format
 
 The controlled web UI fixture is derived from the May 7, 2015 CMU CALO Enron

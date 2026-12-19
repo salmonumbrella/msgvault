@@ -2,6 +2,8 @@
 last_edited: "2026-11-13"
 title: Facebook and Instagram Messages
 description: Archive a Facebook Page's Messenger inbox or a linked Instagram account's direct messages as searchable chats.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 ---
 
 Search customer conversations from your Facebook Page on Messenger or your

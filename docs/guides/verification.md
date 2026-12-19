@@ -2,6 +2,8 @@
 last_edited: "2026-12-08"
 title: Verify Integrity
 description: Check a Gmail archive's database, raw-message coverage, and sampled MIME data.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 ---
 
 Use `msgvault verify` to check whether a Gmail archive is structurally readable

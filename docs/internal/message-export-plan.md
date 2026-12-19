@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Generic Message Export Implementation Plan
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "**Goal:** Add a deterministic, provider-neutral JSONL export for bounded message windows while retaining the existing compatibility command through its consumer migration window."
+---
 # Generic Message Export Implementation Plan
 
 > **For agentic workers:** REQUIRED: Use

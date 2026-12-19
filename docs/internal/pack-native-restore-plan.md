@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Pack-Native Attachment Restore Implementation Plan
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "**Goal:** Restore compatible repository packs directly into msgvault's production attachment store while preserving verified mixed/loose fallback, crash safety, and the current restore proof."
+---
 # Pack-Native Attachment Restore Implementation Plan
 
 > **For agentic workers:** REQUIRED: Use `superpowers:subagent-driven-development` if subagents are available, or `superpowers:executing-plans` otherwise, to implement this plan. Steps use checkbox (`- [ ]`) syntax for tracking.

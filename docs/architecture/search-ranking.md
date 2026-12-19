@@ -1,6 +1,8 @@
 ---
 title: Search Ranking Across Backends
 description: Why SQLite and PostgreSQL can order the same matching messages differently.
+type: Explanation
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 ---
 
 `msgvault search`, the Web UI, the TUI, the HTTP API, and the MCP server can rank results

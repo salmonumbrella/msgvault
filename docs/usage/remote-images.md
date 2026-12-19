@@ -2,6 +2,8 @@
 last_edited: "2026-09-08"
 title: Archive Remote Email Images
 description: Save images hosted by email senders for offline reading, with explicit tracking consent.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:12Z"}
 ---
 
 You can save externally hosted email images so you can read them later without

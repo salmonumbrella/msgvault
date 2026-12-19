@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: Native Telegram Sync
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "Design for regular, incremental Telegram sync from the user's own account."
+---
 # Native Telegram Sync
 
 Design for regular, incremental Telegram sync from the user's own account.

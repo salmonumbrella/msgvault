@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: Web UI overhaul
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+description: "Status: approved 2026-09-28 and revised 2026-09-29 after review."
+---
 # Web UI overhaul
 
 Status: approved 2026-09-28 and revised 2026-09-29 after review. PR 1

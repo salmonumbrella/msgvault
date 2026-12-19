@@ -2,6 +2,8 @@
 last_edited: "2026-12-12"
 title: SQL Queries
 description: Run read-only DuckDB queries against the analytics cache.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:12Z"}
 ---
 
 Run `msgvault query` for ad-hoc analysis across the email, chat, calendar, and

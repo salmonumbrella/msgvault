@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Review fix plan
+description: Describes the plan for addressing review findings.
+generated: { by: codex/gpt-6, at: "2026-12-19T08:31:01Z" }
+---
+
 # Microsoft IMAP PR — Remaining Fix Plan
 
 **Branch:** `microsoft-imap`

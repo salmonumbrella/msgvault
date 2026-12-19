@@ -1,3 +1,10 @@
+---
+type: Guide
+title: How msgvault works
+description: Introduces the msgvault archive workflow and its capabilities.
+generated: { by: codex/gpt-6, at: "2026-12-19T08:31:01Z" }
+---
+
 # How msgvault works
 
 Sync or import your messages, link them to people, search your history, and

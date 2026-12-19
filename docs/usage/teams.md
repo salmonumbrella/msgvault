@@ -2,6 +2,8 @@
 last_edited: "2026-11-30"
 title: Microsoft Teams
 description: Archive Microsoft Teams chats and channels through delegated Microsoft Graph sync.
+type: Guide
+generated: {by: codex/gpt-6, at: "2026-12-19T08:30:12Z"}
 ---
 
 Archive your Microsoft Teams chats, channel discussions, and replies to search
