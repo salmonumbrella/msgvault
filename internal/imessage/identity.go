@@ -132,7 +132,7 @@ type sourceIdentityCheck struct {
 // bodies. A matching fingerprint means chat.db holds the same message identities
 // as when a check passed, so a replacement database with different GUIDs cannot
 // match.
-func (c *Client) chatDBFingerprint(ctx context.Context, batchSize int) (string, error) {
+func (c *importRun) chatDBFingerprint(ctx context.Context, batchSize int) (string, error) {
 	h := sha256.New()
 	var after int64
 	for {
@@ -198,9 +198,9 @@ func checkPageGUIDs(rows []messageRow, stored map[string]store.StoredMessage) er
 	return nil
 }
 
-func (c *Client) firstMessage(ctx context.Context) (messageAnchor, bool, error) {
+func (c *importRun) firstMessage(ctx context.Context) (messageAnchor, bool, error) {
 	var anchor messageAnchor
-	err := c.db.QueryRowContext(ctx, `SELECT ROWID, COALESCE(guid, '') FROM message ORDER BY ROWID ASC LIMIT 1`).
+	err := c.tx.QueryRowContext(ctx, `SELECT ROWID, COALESCE(guid, '') FROM message ORDER BY ROWID ASC LIMIT 1`).
 		Scan(&anchor.ROWID, &anchor.GUID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return messageAnchor{}, false, nil
@@ -211,7 +211,7 @@ func (c *Client) firstMessage(ctx context.Context) (messageAnchor, bool, error) 
 	return anchor, true, nil
 }
 
-func (c *Client) lookupMessageGUIDs(ctx context.Context, rowIDs []int64) (map[int64]string, error) {
+func (c *importRun) lookupMessageGUIDs(ctx context.Context, rowIDs []int64) (map[int64]string, error) {
 	result := make(map[int64]string, len(rowIDs))
 	for start := 0; start < len(rowIDs); start += sqliteBindChunkSize {
 		end := min(start+sqliteBindChunkSize, len(rowIDs))
@@ -222,7 +222,7 @@ func (c *Client) lookupMessageGUIDs(ctx context.Context, rowIDs []int64) (map[in
 	return result, nil
 }
 
-func (c *Client) lookupMessageGUIDChunk(ctx context.Context, chunk []int64, result map[int64]string) error {
+func (c *importRun) lookupMessageGUIDChunk(ctx context.Context, chunk []int64, result map[int64]string) error {
 	if len(chunk) == 0 {
 		return nil
 	}
@@ -232,7 +232,7 @@ func (c *Client) lookupMessageGUIDChunk(ctx context.Context, chunk []int64, resu
 	for i, id := range chunk {
 		args[i] = id
 	}
-	rows, err := c.db.QueryContext(ctx, `SELECT ROWID, COALESCE(guid, '') FROM message WHERE ROWID IN (`+placeholders+`)`, args...)
+	rows, err := c.tx.QueryContext(ctx, `SELECT ROWID, COALESCE(guid, '') FROM message WHERE ROWID IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return fmt.Errorf("lookup chat.db message GUIDs: %w", err)
 	}
@@ -251,8 +251,8 @@ func (c *Client) lookupMessageGUIDChunk(ctx context.Context, chunk []int64, resu
 	return nil
 }
 
-func (c *Client) fetchIdentityPage(ctx context.Context, afterROWID int64, limit int) ([]messageAnchor, error) {
-	rows, err := c.db.QueryContext(ctx,
+func (c *importRun) fetchIdentityPage(ctx context.Context, afterROWID int64, limit int) ([]messageAnchor, error) {
+	rows, err := c.tx.QueryContext(ctx,
 		`SELECT ROWID, COALESCE(guid, '') FROM message WHERE ROWID > ? ORDER BY ROWID ASC LIMIT ?`,
 		afterROWID, limit,
 	)
@@ -275,10 +275,10 @@ func (c *Client) fetchIdentityPage(ctx context.Context, afterROWID int64, limit 
 	return result, nil
 }
 
-// verifySourceIdentity confirms that c.db matches the database previously
+// verifySourceIdentity confirms that the snapshot matches the database previously
 // archived into sourceID and that no incoming row collides with an archived
 // message under a different GUID, before any writes occur.
-func (c *Client) verifySourceIdentity(ctx context.Context, s *store.Store, sourceID int64) (sourceIdentityCheck, error) {
+func (c *importRun) verifySourceIdentity(ctx context.Context, s *store.Store, sourceID int64) (sourceIdentityCheck, error) {
 	var check sourceIdentityCheck
 
 	src, err := s.GetSourceByIDContext(ctx, sourceID)

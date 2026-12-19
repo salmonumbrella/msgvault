@@ -26,8 +26,7 @@ const defaultPageSize = 500
 // directly into the msgvault store.
 type Client struct {
 	db                *sql.DB
-	afterROWID        int64
-	afterGUID         string
+	resume            *messageAnchor
 	afterDate         time.Time // only import messages after this date
 	beforeDate        time.Time // only import messages before this date
 	limit             int       // max total messages to import (0 = unlimited)
@@ -38,21 +37,27 @@ type Client struct {
 	messagesRoot      string
 	rebaseAttachments bool
 	mediaPolicy       attachmentpolicy.Policy
-	attachmentQuery   string
-	participantCounts map[int64]int
 	// afterFingerprint lets tests change chat.db between the fingerprint and the full check.
 	afterFingerprint func()
+}
+
+// importRun keeps the source snapshot and its schema and roster caches together.
+// Archive reads and writes still go through the store.
+type importRun struct {
+	*Client
+
+	tx                *sql.Tx
+	attachmentQuery   string
+	participantCounts map[int64]int
 }
 
 // ClientOption configures a Client.
 type ClientOption func(*Client)
 
-// ResumeAfter starts the next import after the saved message when it still exists.
-func (c *Client) ResumeAfter(ctx context.Context, rowID int64, guid string) {
-	var found int
-	if c.db.QueryRowContext(ctx, `SELECT 1 FROM message WHERE ROWID = ? AND guid = ?`, rowID, guid).Scan(&found) == nil {
-		c.afterROWID, c.afterGUID = rowID, guid
-	}
+// ResumeAfter requests a starting point; validation is deferred until import,
+// when the anchor is checked against the import's snapshot.
+func (c *Client) ResumeAfter(_ context.Context, rowID int64, guid string) {
+	c.resume = &messageAnchor{ROWID: rowID, GUID: guid}
 }
 
 // WithAfterDate filters to messages on or after this date.
@@ -191,13 +196,32 @@ func (c *Client) Import(
 	return c.ImportWithProgress(ctx, s, sourceID, nil)
 }
 
-// ImportWithProgress reports cumulative progress after each page.
+// ImportWithProgress reports cumulative progress after each page. It holds a
+// chat.db read snapshot and the client's sole pooled connection through the
+// scan, which can delay WAL checkpoints. The callback must not call
+// CountFilteredMessages on this client, as it would wait for that connection.
 func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceID int64, onProgress func(ImportSummary)) (summary *ImportSummary, err error) {
-	summary = &ImportSummary{LastROWID: c.afterROWID, LastGUID: c.afterGUID}
-	if err := c.prepareAttachments(ctx); err != nil {
+	summary = &ImportSummary{}
+	tx, err := c.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return summary, fmt.Errorf("begin chat.db read: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	run := importRun{Client: c, tx: tx}
+	if anchor := c.resume; anchor != nil {
+		var found int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM message WHERE ROWID = ? AND guid = ?`, anchor.ROWID, anchor.GUID).Scan(&found)
+		if err == nil {
+			summary.LastROWID, summary.LastGUID = anchor.ROWID, anchor.GUID
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return summary, fmt.Errorf("check chat.db resume position: %w", err)
+		}
+	}
+	if err := run.prepareAttachments(ctx); err != nil {
 		return summary, fmt.Errorf("read attachment schema: %w", err)
 	}
-	identity, err := c.verifySourceIdentity(ctx, s, sourceID)
+	identity, err := run.verifySourceIdentity(ctx, s, sourceID)
 	if err != nil {
 		return summary, err
 	}
@@ -268,7 +292,11 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 		}
 		return err
 	}
-	defer func() { err = finalize(err) }()
+	defer func() {
+		// Release the source snapshot before recomputing archive statistics.
+		_ = tx.Rollback()
+		err = finalize(err)
+	}()
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -279,7 +307,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 			break
 		}
 
-		rows, err := c.fetchPage(ctx, summary.LastROWID)
+		rows, err := run.fetchPage(ctx, summary.LastROWID)
 		if err != nil {
 			return summary, fmt.Errorf("fetch page: %w", err)
 		}
@@ -321,7 +349,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 
 			summary.LastROWID, summary.LastGUID = msg.ROWID, msg.GUID
 			undecodedBefore, attachmentsBefore := summary.BodiesUndecoded, summary.AttachmentFailures
-			if err := c.importMessage(
+			if err := run.importMessage(
 				ctx, s, sourceID, &msg, stored, labels,
 				imessageLabelID, smsLabelID,
 				phoneCache, emailCache, convCache,
@@ -394,7 +422,7 @@ func fatalImportError(ctx context.Context, err error) error {
 }
 
 // fetchPage queries the next batch of messages from chat.db.
-func (c *Client) fetchPage(
+func (c *importRun) fetchPage(
 	ctx context.Context,
 	afterROWID int64,
 ) ([]messageRow, error) {
@@ -426,7 +454,7 @@ func (c *Client) fetchPage(
 	sqlQuery += ` ORDER BY m.ROWID ASC, cmj.chat_id DESC LIMIT ?`
 	args = append(args, pageSize)
 
-	dbRows, err := c.db.QueryContext(ctx, sqlQuery, args...)
+	dbRows, err := c.tx.QueryContext(ctx, sqlQuery, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query messages: %w", err)
 	}
@@ -456,7 +484,7 @@ func (c *Client) fetchPage(
 
 // importMessage processes a single chat.db message row and writes it
 // to the msgvault store.
-func (c *Client) importMessage(
+func (c *importRun) importMessage(
 	ctx context.Context,
 	s *store.Store,
 	sourceID int64,
@@ -631,7 +659,7 @@ func (c *Client) importMessage(
 	return c.finishMessageAttachments(ctx, s, msgID, msg, summary, exists, false)
 }
 
-func (c *Client) finishMessageAttachments(ctx context.Context, s *store.Store, msgID int64, msg *messageRow, summary *ImportSummary, existing, countUpdate bool) error {
+func (c *importRun) finishMessageAttachments(ctx context.Context, s *store.Store, msgID int64, msg *messageRow, summary *ImportSummary, existing, countUpdate bool) error {
 	summary.MessagesImported++
 	changed, err := c.importAttachments(ctx, s, msgID, msg, summary, existing)
 	if countUpdate && changed {
@@ -649,7 +677,7 @@ func (c *Client) finishMessageAttachments(ctx context.Context, s *store.Store, m
 }
 
 // messageRecipients builds the from/to snapshots for this import.
-func (c *Client) messageRecipients(
+func (c *importRun) messageRecipients(
 	ctx context.Context,
 	s *store.Store,
 	sourceID int64,
@@ -687,7 +715,7 @@ func (c *Client) messageRecipients(
 
 // getChatParticipantIDs returns participant IDs and source envelope emails
 // for the chat members. Used for "to" recipients on is_from_me messages.
-func (c *Client) getChatParticipantIDs(
+func (c *importRun) getChatParticipantIDs(
 	ctx context.Context,
 	s *store.Store,
 	sourceID int64,
@@ -713,7 +741,7 @@ func (c *Client) getChatParticipantIDs(
 		return nil, nil, nil
 	}
 
-	rows, err := c.db.QueryContext(ctx, `
+	rows, err := c.tx.QueryContext(ctx, `
 		SELECT h.id
 		FROM chat_handle_join chj
 		JOIN handle h ON h.ROWID = chj.handle_id
@@ -782,7 +810,7 @@ func marshalMessageRaw(msg *messageRow, body string) ([]byte, error) {
 
 // ensureConversation gets or creates a conversation for the chat,
 // resolving participants and setting the title.
-func (c *Client) ensureConversation(
+func (c *importRun) ensureConversation(
 	ctx context.Context,
 	s *store.Store,
 	sourceID int64,
@@ -923,7 +951,7 @@ func (c *Client) buildGroupTitle(
 
 // linkChatParticipants resolves all handles in a chat and links them
 // as conversation participants.
-func (c *Client) linkChatParticipants(
+func (c *importRun) linkChatParticipants(
 	ctx context.Context,
 	s *store.Store,
 	sourceID int64,
@@ -932,7 +960,7 @@ func (c *Client) linkChatParticipants(
 	emailCache map[string]int64,
 	summary *ImportSummary,
 ) error {
-	rows, err := c.db.QueryContext(ctx, `
+	rows, err := c.tx.QueryContext(ctx, `
 		SELECT h.id
 		FROM chat_handle_join chj
 		JOIN handle h ON h.ROWID = chj.handle_id
