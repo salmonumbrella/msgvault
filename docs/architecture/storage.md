@@ -154,7 +154,9 @@ part of the envelope.
 
 **message_raw_history** keeps the previous payload, its format and compression,
 and the replacement time whenever a write changes the decoded raw bytes.
-Changing only the format or compression adds no history. Each replacement
+Changing only the format or compression adds no history. Neither does a Discord
+sync that only refreshes the expiring signatures on attachment links; the
+current payload keeps the newest links. Each other replacement
 keeps a copy, even if the message reverts to an earlier version. There is no
 retention cap. A bulk format conversion that changes the bytes keeps one
 copy per converted message. `create-subset` copies only the current raw

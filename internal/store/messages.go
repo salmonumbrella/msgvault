@@ -2316,14 +2316,35 @@ const archiveRawSQL = `
 	INSERT INTO message_raw_history (message_id, raw_data, raw_format, compression)
 	SELECT message_id, raw_data, raw_format, compression FROM message_raw WHERE message_id = `
 
+const discordRawFormat = "discord_json"
+
 var errRawLonger = errors.New("previous raw payload exceeds comparison limit")
+
+// Discord signs its attachment links again on every fetch, so the query string
+// changes without an edit. These links also appear in embeds, forwarded and
+// quoted messages, and components. Unescaped quotes keep message text out.
+var discordSignedLinkRE = regexp.MustCompile(
+	`("(?:proxy_)?(?:icon_)?url"\s*:\s*"https://(?:cdn\.discordapp\.com|media\.discordapp\.net)/(?:ephemeral-)?attachments/[^"?\\]+)\?(?:[^"\\]|\\.)*"`)
 
 // Different encodings can represent identical bytes. Preserve an unreadable
 // old payload too, since overwriting it would lose the only copy.
-func rawPayloadChanged(stored []byte, compression sql.NullString, plain []byte) bool {
+func rawPayloadChanged(stored []byte, compression sql.NullString, plain []byte, format string) bool {
 	// Keep the limit positive even when comparing two empty payloads.
-	old, _, err := decodeMessageRawBounded(stored, compression, int64(len(plain))+1, errRawLonger)
-	return err != nil || !bytes.Equal(old, plain)
+	limit := int64(len(plain)) + 1
+	if format == discordRawFormat {
+		// The old links can carry longer query strings than the new ones.
+		limit *= 2
+	}
+	old, _, err := decodeMessageRawBounded(stored, compression, limit, errRawLonger)
+	if err != nil {
+		return true
+	}
+	if bytes.Equal(old, plain) {
+		return false
+	}
+	return format != discordRawFormat || !bytes.Equal(
+		discordSignedLinkRE.ReplaceAll(old, []byte(`$1"`)),
+		discordSignedLinkRE.ReplaceAll(plain, []byte(`$1"`)))
 }
 
 func upsertMessageRawWithFormat(q querier, messageID int64, rawData []byte, format string) error {
@@ -2350,7 +2371,7 @@ func upsertMessageRawWithFormat(q querier, messageID int64, rawData []byte, form
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("read previous raw payload: %w", err)
 	}
-	if err == nil && rawPayloadChanged(stored, compression, rawData) {
+	if err == nil && rawPayloadChanged(stored, compression, rawData, format) {
 		if _, err := q.Exec(archiveRawSQL+"?", messageID); err != nil {
 			return fmt.Errorf("archive previous raw payload: %w", err)
 		}

@@ -559,7 +559,7 @@ func (s *Store) persistMessagesBatchPG(
 		}
 		if len(rawIDs) > 0 {
 			// Wave 2 has locked the messages. A Wave 1 preload could be stale.
-			changed, err := changedRawIDsPG(ctx, conn, rawIDs, rawDatas, rawPlain)
+			changed, err := changedRawIDsPG(ctx, conn, rawIDs, rawDatas, rawPlain, rawFormats)
 			if err != nil {
 				return fmt.Errorf("compare previous raw payloads: %w", err)
 			}
@@ -686,7 +686,7 @@ func scanPGXRows(br pgx.BatchResults, scan func(pgx.Rows) error) error {
 	return nil
 }
 
-func changedRawIDsPG(ctx context.Context, conn *pgx.Conn, ids []int64, compressed, plain [][]byte) ([]int64, error) {
+func changedRawIDsPG(ctx context.Context, conn *pgx.Conn, ids []int64, compressed, plain [][]byte, formats []string) ([]int64, error) {
 	// Ordinality maps candidates back to the input even if the join reorders rows.
 	rows, err := conn.Query(ctx, `
 		SELECT u.pos, r.raw_data, r.compression FROM message_raw r
@@ -705,7 +705,7 @@ func changedRawIDsPG(ctx context.Context, conn *pgx.Conn, ids []int64, compresse
 		if err := rows.Scan(&pos, &stored, &compression); err != nil {
 			return nil, fmt.Errorf("scan stored raw payload: %w", err)
 		}
-		if rawPayloadChanged(stored, compression, plain[pos-1]) {
+		if rawPayloadChanged(stored, compression, plain[pos-1], formats[pos-1]) {
 			changed = append(changed, ids[pos-1])
 		}
 	}

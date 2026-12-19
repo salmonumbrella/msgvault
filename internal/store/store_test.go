@@ -1000,6 +1000,79 @@ func TestStore_UpsertMessageRaw_Representations(t *testing.T) {
 	}
 }
 
+func TestStore_UpsertMessageRaw_DiscordSignedLinks(t *testing.T) {
+	// Discord signs attachment links wherever they appear in a message.
+	payload := func(content, file, signature string) []byte {
+		link := "https://cdn.discordapp.com/attachments/300/401/" + file + signature
+		proxy := "https://media.discordapp.net/attachments/300/401/" + file + signature
+		return fmt.Appendf(nil, `{"id":"500","content":%q,"attachments":[{"id":"401","url":%q,"proxy_url":%q}],`+
+			`"embeds":[{"url":"https://example.com/page?id=1","image":{"url":%q,"proxy_url":%q},"footer":{"icon_url":%q,"proxy_icon_url":%q}}],`+
+			`"message_snapshots":[{"message":{"attachments":[{"url":%q}]}}]}`,
+			content, link, proxy, link, proxy, link, proxy, link)
+	}
+	const oldSignature = "?ex=66000000&is=65ffffff&hm=aaaa&"
+	original := payload("hello", "a.png", oldSignature)
+
+	for _, tc := range []struct {
+		name     string
+		next     []byte
+		format   string
+		versions int
+	}{
+		{"signed again", payload("hello", "a.png", "?ex=67000000&is=66ffffff&hm=bbbb&"), "discord_json", 0},
+		{"shorter without signature", payload("hello", "a.png", ""), "discord_json", 0},
+		{"content edit", payload("hello again", "a.png", "?ex=67000000&is=66ffffff&hm=bbbb&"), "discord_json", 1},
+		{"attachment replaced", payload("hello", "b.png", oldSignature), "discord_json", 1},
+		{"link in content", payload("https://cdn.discordapp.com/attachments/1/2/c.png?ex=1", "a.png", oldSignature), "discord_json", 1},
+		{"other site query", bytes.Replace(original, []byte("page?id=1"), []byte("page?id=2"), 1), "discord_json", 1},
+		{"other format", payload("hello", "a.png", "?ex=67000000&is=66ffffff&hm=bbbb&"), "chat_json", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := storetest.New(t)
+			ctx := t.Context()
+			check := func(id int64) {
+				t.Helper()
+				current, err := f.Store.GetMessageRawContext(ctx, id)
+				require.NoError(t, err)
+				assert.Equal(t, string(tc.next), string(current))
+				detail, err := f.Store.GetMessageContext(ctx, id)
+				require.NoError(t, err)
+				assert.Len(t, detail.RawVersions, tc.versions)
+			}
+
+			single := f.CreateMessage("single")
+			require.NoError(t, f.Store.UpsertMessageRawWithFormatContext(ctx, single, original, tc.format))
+			require.NoError(t, f.Store.UpsertMessageRawWithFormatContext(ctx, single, tc.next, tc.format))
+			check(single)
+
+			// PostgreSQL compares batches through a separate query.
+			batch := func(raw []byte) []*store.MessagePersistData {
+				var messages []*store.MessagePersistData
+				for _, sourceID := range []string{"batch-1", "batch-2"} {
+					messages = append(messages, &store.MessagePersistData{
+						Message: &store.Message{
+							SourceID: f.Source.ID, ConversationID: f.ConvID,
+							SourceMessageID: sourceID, MessageType: "discord",
+						},
+						RawMIME: raw, RawFormat: tc.format, PreserveLabels: true,
+					})
+				}
+				return messages
+			}
+			_, err := f.Store.PersistMessagesContext(ctx, batch(original))
+			require.NoError(t, err)
+			if f.Store.IsPostgreSQL() {
+				require.True(t, f.Store.CanBatchPersistMessages(batch(tc.next)))
+			}
+			ids, err := f.Store.PersistMessagesContext(ctx, batch(tc.next))
+			require.NoError(t, err)
+			for _, id := range ids {
+				check(id)
+			}
+		})
+	}
+}
+
 func TestStore_UpsertMessageBody(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
