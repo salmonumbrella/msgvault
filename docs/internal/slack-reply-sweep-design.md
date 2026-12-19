@@ -2,7 +2,7 @@
 type: Explanation
 title: Slack Reply Sweep — Design
 description: Describes the search-based reply sweep and completeness audit for Slack threads.
-generated: { by: codex/gpt-5.6-sol, at: "2026-08-08T01:13:27Z", x-model-estimated: true }
+generated: { by: codex/gpt-5.6-sol, at: "2026-08-08T01:13:27Z" }
 ---
 # Slack Reply Sweep — Design
 

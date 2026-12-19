@@ -2,7 +2,7 @@
 type: Explanation
 title: Relationship list index
 description: Records the superseded relationship list index design and its measurements.
-generated: { by: codex/gpt-6-astra, at: "2026-10-29T01:34:04Z", x-model-estimated: true }
+generated: { by: codex/gpt-6-astra, at: "2026-10-29T01:34:04Z" }
 ---
 # Relationship list index
 

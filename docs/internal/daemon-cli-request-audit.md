@@ -2,7 +2,7 @@
 type: Guide
 title: Daemon CLI request audit
 description: Describes the CLI header on daemon JSON, download, and streaming requests.
-generated: { by: codex/gpt-5.6-sol, at: "2026-07-27T15:28:10Z", x-model-estimated: true }
+generated: { by: codex/gpt-5.6-sol, at: "2026-07-27T15:28:10Z" }
 ---
 # Daemon CLI request audit
 

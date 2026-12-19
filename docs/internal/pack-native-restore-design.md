@@ -2,7 +2,7 @@
 type: Explanation
 title: Pack-Native Attachment Restore
 description: Designs direct restoration of compatible attachment packs from backup repositories.
-generated: { by: codex/gpt-5.6-sol, at: "2026-07-12T01:25:18Z", x-model-estimated: true }
+generated: { by: codex/gpt-5.6-sol, at: "2026-07-12T01:25:18Z" }
 ---
 # Pack-Native Attachment Restore
 

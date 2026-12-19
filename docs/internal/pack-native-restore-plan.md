@@ -2,7 +2,7 @@
 type: Guide
 title: Pack-Native Attachment Restore Implementation Plan
 description: Plans direct restoration of compatible attachment packs with verified fallback.
-generated: { by: codex/gpt-5.6-sol, at: "2026-07-12T01:25:18Z", x-model-estimated: true }
+generated: { by: codex/gpt-5.6-sol, at: "2026-07-12T01:25:18Z" }
 ---
 # Pack-Native Attachment Restore Implementation Plan
 
