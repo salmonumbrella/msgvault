@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: Packed Attachment Storage
-description: "Design for storing attachment content in kit CAS pack files instead of loose content-addressed files."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Design for storing attachment content in kit CAS pack files instead of loose content-addressed files.
+generated: { by: unknown/unknown, at: "2026-12-07T01:16:26Z" }
 ---
 # Packed Attachment Storage
 

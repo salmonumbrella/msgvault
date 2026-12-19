@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Parcel deliveries
-description: "The Parcel source reads recent deliveries and archives each carrier scan and the current delivery status."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: The Parcel source reads recent deliveries and archives each carrier scan and the current delivery status.
+generated: { by: unknown/unknown, at: "2026-12-15T17:47:04Z" }
 ---
 
 # Archive Parcel deliveries

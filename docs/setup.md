@@ -2,7 +2,7 @@
 type: Guide
 title: Setup guide
 description: Install msgvault, choose a source, and explore your first archived messages.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-19T06:11:03Z" }
 ---
 
 Install msgvault, pull in a small first batch of messages, and open your archive

@@ -2,7 +2,7 @@
 type: Guide
 title: Choose a source
 description: Find the right sync or import path for mail, chat, meetings, calendars, and contacts.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: unknown/gemini-4-neon, at: "2026-12-16T22:01:12Z" }
 ---
 
 You can bring live accounts and local exports into the same archive. **Sync**

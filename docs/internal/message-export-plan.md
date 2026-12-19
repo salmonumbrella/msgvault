@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Generic Message Export Implementation Plan
-description: "Plans a provider-neutral JSONL export for bounded message windows."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Plans a provider-neutral JSONL export for bounded message windows.
+generated: { by: unknown/unknown, at: "2026-11-05T11:39:05Z" }
 ---
 # Generic Message Export Implementation Plan
 

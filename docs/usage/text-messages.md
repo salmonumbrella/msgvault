@@ -2,7 +2,7 @@
 type: Guide
 title: Text Messages
 description: Import chats and texts from common exports, and browse synchronized Teams and Discord conversations in msgvault.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: unknown/gpt-6.3-astra, at: "2026-12-18T17:58:04Z" }
 ---
 
 You can search old texts and chats alongside your email. Import a local export

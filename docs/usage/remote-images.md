@@ -2,7 +2,7 @@
 type: Guide
 title: Archive Remote Email Images
 description: Save images hosted by email senders for offline reading, with explicit tracking consent.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: github-copilot/gemini-4-neon, at: "2026-11-23T16:02:37Z" }
 ---
 
 You can save externally hosted email images so you can read them later without

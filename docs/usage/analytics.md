@@ -2,7 +2,7 @@
 type: Guide
 title: Analytics & Stats
 description: Archive statistics, top senders, domains, and labels.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-08T11:34:50Z" }
 ---
 
 Use the built-in aggregate commands to get a quick summary of your archive. If

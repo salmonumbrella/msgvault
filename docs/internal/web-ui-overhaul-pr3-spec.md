@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: 'Web UI overhaul, PR 3: People'
-description: "Specifies the People workspace changes in the Web UI overhaul."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Specifies the People workspace changes in the Web UI overhaul.
+generated: { by: claude-code/claude-opus-5-5, at: "2026-10-01T14:15:52Z" }
 ---
 # Web UI overhaul, PR 3: People
 

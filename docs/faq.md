@@ -2,7 +2,7 @@
 type: Reference
 title: Frequently asked questions
 description: Common questions about msgvault, Gmail API safety, and what the tool can and cannot do.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-08T11:34:50Z" }
 ---
 
 <p class="faq-question">Can msgvault send email or prepare a reply?</p>

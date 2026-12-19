@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: Web UI overhaul
-description: "Describes the intended Web UI structure and staged delivery."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Describes the intended Web UI structure and staged delivery.
+generated: { by: claude-code/claude-opus-5-5, at: "2026-10-01T14:15:52Z" }
 ---
 # Web UI overhaul
 

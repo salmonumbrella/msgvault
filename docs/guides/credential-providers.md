@@ -2,7 +2,7 @@
 type: Guide
 title: External credential providers
 description: Obtain scoped message MCP or HTTP read access, or source read credentials, through a trusted local helper.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: github-copilot/gemini-4-neon, at: "2026-11-23T17:16:07Z" }
 ---
 
 Use `go.kenn.io/msgvault/pkg/credentialprovider` when your application needs to

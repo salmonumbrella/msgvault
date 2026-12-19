@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Kit Packed-CAS Extraction Implementation Plan
-description: "Plans extraction of packed attachment storage into Kit and migration of msgvault."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Plans extraction of packed attachment storage into Kit and migration of msgvault.
+generated: { by: codex/gpt-5.6-sol, at: "2026-07-11T13:48:18Z", x-model-estimated: true }
 ---
 # Kit Packed-CAS Extraction Implementation Plan
 

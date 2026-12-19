@@ -2,7 +2,7 @@
 type: Guide
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: unknown/claude-opus-5-5, at: "2026-12-15T00:07:06Z" }
 ---
 
 Find someone across email, chats, and meetings, then keep their contact details

@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: Relationship list index
-description: "Records the superseded relationship list index design and its measurements."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Records the superseded relationship list index design and its measurements.
+generated: { by: codex/gpt-6-astra, at: "2026-10-29T01:34:04Z", x-model-estimated: true }
 ---
 # Relationship list index
 

@@ -2,7 +2,7 @@
 type: Guide
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: codex/gpt-6.3-astra, at: "2026-12-18T16:59:17Z" }
 ---
 
 # Web UI

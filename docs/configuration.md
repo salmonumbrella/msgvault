@@ -2,7 +2,7 @@
 type: Reference
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: codex/gpt-6.3-astra, at: "2026-12-18T21:27:25Z" }
 ---
 
 ## Config file

@@ -2,7 +2,7 @@
 type: Guide
 title: Profile Automation
 description: Maintain tracked people's profile facts from archive evidence and inspect why a value changed.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-08T11:34:50Z" }
 ---
 
 Keep profile details such as locations, interests, and employment up to date

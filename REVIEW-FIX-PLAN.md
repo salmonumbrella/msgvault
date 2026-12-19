@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Review fix plan
-description: Describes the plan for addressing review findings.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Records review fixes for Microsoft 365 OAuth2 IMAP support.
+generated: { by: unknown/claude-opus, at: "2026-04-02T14:09:59Z" }
 ---
 
 # Microsoft IMAP PR — Remaining Fix Plan

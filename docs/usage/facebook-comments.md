@@ -2,7 +2,7 @@
 type: Guide
 title: Facebook Page Comments
 description: Archive comments on a selected Facebook Page and link commenters to existing people.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: github-copilot/gemini-4-neon, at: "2026-11-23T16:02:39Z" }
 ---
 
 Connect a selected Facebook Page to search its returned posts, comments, and

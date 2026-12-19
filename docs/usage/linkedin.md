@@ -2,7 +2,7 @@
 type: Guide
 title: LinkedIn Export Import
 description: Import LinkedIn messages, your own comments and posts, and connection identities from a member data export.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: github-copilot/gemini-4-neon, at: "2026-11-23T16:02:38Z" }
 ---
 
 Import a LinkedIn member data export to search your direct messages, posts, and

@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: Query design
-description: Explains the query subsystem design.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Describes the SQLite, DuckDB, and remote query engines for archive browsing and analytics.
+generated: { by: unknown/unknown, at: "2026-03-18T18:45:57Z" }
 ---
 
 # Query Package Design

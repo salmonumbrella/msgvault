@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Database Recovery
-description: "Explains recovery and integrity checks for a msgvault archive."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Explains recovery and integrity checks for a msgvault archive.
+generated: { by: codex/gpt-5.5, at: "2026-07-03T21:25:41Z", x-model-estimated: true }
 ---
 # Database Recovery
 

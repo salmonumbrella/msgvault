@@ -2,7 +2,7 @@
 type: Guide
 title: Backup
 description: Create incremental, verifiable snapshots of your archive in a local backup repository that is safe to sync off-site.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-18T16:50:26Z" }
 ---
 
 Use `msgvault backup` to save your entire archive to a **backup repository**, a self-contained directory of immutable, checksummed files. A snapshot covers your SQLite database, every attachment, and optionally your configuration and deletion audit trail. Snapshots are incremental (storing only changed database pages and new attachments), deduplicated, and verifiable down to the byte.

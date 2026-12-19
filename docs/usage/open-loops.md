@@ -2,7 +2,7 @@
 type: Guide
 title: Open loops
 description: See which conversations still wait on your reply, and which replies you are waiting on.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-16T01:18:44Z" }
 ---
 
 Open loops show who is waiting on a reply from you, and who you are waiting on,

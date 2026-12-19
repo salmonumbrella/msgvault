@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: 'Web UI overhaul PR 4: Manage — implementation plan'
-description: "Plans shared page structure and status presentation for Manage workspaces."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Plans shared page structure and status presentation for Manage workspaces.
+generated: { by: claude-code/claude-opus-5-5, at: "2026-10-01T14:15:52Z" }
 ---
 # Web UI overhaul PR 4: Manage — implementation plan
 

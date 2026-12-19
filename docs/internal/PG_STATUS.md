@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: 'PostgreSQL backend: historical implementation tracker'
-description: "This record preserves the original PostgreSQL implementation scope and follow-up ideas."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: This record preserves the original PostgreSQL implementation scope and follow-up ideas.
+generated: { by: codex/gpt-6-astra, at: "2026-09-09T01:40:44Z", x-model-estimated: true }
 ---
 # PostgreSQL backend: historical implementation tracker
 

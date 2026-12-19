@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Daemon CLI request audit
-description: "The shared daemon-client request editor marks generated JSON, raw downloads, and NDJSON streams with X-Msgvault-Client: cli."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Describes the CLI header on daemon JSON, download, and streaming requests.
+generated: { by: codex/gpt-5.6-sol, at: "2026-07-27T15:28:10Z", x-model-estimated: true }
 ---
 # Daemon CLI request audit
 

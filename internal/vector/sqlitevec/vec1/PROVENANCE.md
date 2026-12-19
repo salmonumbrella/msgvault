@@ -2,7 +2,7 @@
 type: Reference
 title: SQLite Vec1 provenance
 description: Records the provenance of the vendored SQLite Vec1 source.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: unknown/unknown, at: "2026-12-08T22:15:53Z" }
 ---
 
 # SQLite Vec1 provenance

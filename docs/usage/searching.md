@@ -2,7 +2,7 @@
 type: Guide
 title: Searching
 description: Find archived messages by words, meaning, account, conversation, or message type.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: unknown/claude-opus-5-5, at: "2026-12-17T16:44:11Z" }
 ---
 
 Run `msgvault search` to find archived email, chats, calendar events, and meeting transcripts. Keyword search works without an embedding provider. Combine words with filters to narrow the list, then run `msgvault show-message <id>` to read a message. You can also use the `show` alias, and pass `show <id> --body-only --strip-quoted` for a shorter reading view.

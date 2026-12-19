@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Deleting Email
-description: Stage messages for deletion, review manifests, and delete mail from Gmail, IMAP, or Microsoft Graph mail.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Review deletion manifests, remove messages from mail providers, and purge selected messages from the local archive.
+generated: { by: unknown/unknown, at: "2026-12-14T17:54:09Z" }
 ---
 
 

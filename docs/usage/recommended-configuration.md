@@ -2,7 +2,7 @@
 type: Reference
 title: Recommended Configuration
 description: Set up optional search and people features from your available provider keys, then check what still needs attention.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: unknown/unknown, at: "2026-12-17T22:24:31Z" }
 ---
 
 Run `msgvault setup providers` to configure optional search and people features

@@ -2,7 +2,7 @@
 type: Explanation
 title: Architecture Overview
 description: How msgvault captures communications, preserves the archive, and serves people, search, and automation.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-09T03:27:20Z" }
 ---
 
 msgvault keeps communications and curated relationships in an archive you

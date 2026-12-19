@@ -1,8 +1,8 @@
 ---
 type: Reference
 title: Documentation fixture format
-description: "Describes the source, selection, and manifest for the controlled web UI fixture."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Describes the source, selection, and manifest for the controlled web UI fixture.
+generated: { by: codex/gpt-5.6-sol, at: "2026-08-07T15:42:34Z", x-model-estimated: true }
 ---
 # Documentation fixture format
 

@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: Received-account attribution design
-description: "Records the historical design for recipient identity and search behavior."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Records the historical design for recipient identity and search behavior.
+generated: { by: claude-code/claude-opus-5-5, at: "2026-10-08T13:47:21Z" }
 ---
 
 # Received-account attribution design

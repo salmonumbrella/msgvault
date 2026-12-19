@@ -2,7 +2,7 @@
 type: Guide
 title: Remote Deployment
 description: Run msgvault in Docker on a remote host and provision it from a machine with a browser.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-08T11:34:50Z" }
 ---
 
 You can run your archive on an always-on server and use it from your own computer. You set up source credentials on a machine with a browser, then copy a deployment bundle to a Linux host with Docker, such as a NAS, cloud VM, or Raspberry Pi.

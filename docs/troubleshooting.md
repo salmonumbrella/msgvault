@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Troubleshooting
-description: Common issues and solutions.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Resolve configuration, OAuth, synchronization, and archive errors.
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-13T22:41:14Z" }
 ---
 
 ## Windows path errors in config.toml

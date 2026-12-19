@@ -2,7 +2,7 @@
 type: Reference
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-18T16:54:43Z" }
 ---
 
 

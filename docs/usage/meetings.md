@@ -2,7 +2,7 @@
 type: Guide
 title: Meeting Transcripts
 description: Archive call recordings, AI meeting notes, and transcripts from Chatwoot, Omi, Twilio, Bland, Granola, Plaud, Pocket, Circleback, Notion, Hex, Muesli, and Twenty into your searchable local archive.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: codex/gpt-6.3-astra, at: "2026-12-17T21:43:14Z" }
 ---
 
 You can search meeting decisions and transcripts right alongside your email and

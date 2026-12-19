@@ -2,7 +2,7 @@
 type: Explanation
 title: Search Ranking Across Backends
 description: Why SQLite and PostgreSQL can order the same matching messages differently.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: unknown/unknown, at: "2026-12-14T03:22:59Z" }
 ---
 
 `msgvault search`, the Web UI, the TUI, the HTTP API, and the MCP server can rank results

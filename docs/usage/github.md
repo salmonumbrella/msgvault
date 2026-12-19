@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: GitHub activity
-description: "The GitHub source archives issues, pull requests, and discussions your account has participated in, including their replies and reviews."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: The GitHub source archives issues, pull requests, and discussions your account has participated in, including their replies and reviews.
+generated: { by: unknown/unknown, at: "2026-12-15T00:07:06Z" }
 ---
 
 # Archive GitHub activity

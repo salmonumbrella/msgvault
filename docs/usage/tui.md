@@ -2,7 +2,7 @@
 type: Guide
 title: Interactive TUI
 description: Browse messages and people, search your archive, save attachments, and stage email deletion from the terminal.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+generated: { by: unknown/unknown, at: "2026-12-15T16:18:02Z" }
 ---
 
 Use the TUI to browse your archive right from the terminal. You can group messages by sender, list, or date, open a conversation, find an attachment, or look up a person before your next conversation.

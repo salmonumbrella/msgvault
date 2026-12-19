@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: Slack Ingestion — Design
-description: "Records the Slack ingestion design and its incremental sync constraints."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Records the Slack ingestion design and its incremental sync constraints.
+generated: { by: unknown/unknown, at: "2026-07-30T18:50:23Z" }
 ---
 # Slack Ingestion — Design
 

@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Reversible person merges
-description: "Person merges combine two curated profiles without treating either side as disposable."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
+description: Person merges combine two curated profiles without treating either side as disposable.
+generated: { by: unknown/unknown, at: "2026-11-10T11:55:19Z" }
 ---
 # Reversible person merges
 
