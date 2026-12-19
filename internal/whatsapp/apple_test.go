@@ -1,10 +1,12 @@
 package whatsapp
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -69,39 +71,76 @@ func TestDetectDatabaseKind(t *testing.T) {
 	}
 }
 
-func TestOpenReadOnlyDatabase(t *testing.T) {
-	require := require.New(t)
+func TestImportMissingWhatsAppDatabase(t *testing.T) {
+	dir := t.TempDir()
+	importer := NewImporter(testutil.NewTestStore(t), nil)
+	_, err := importer.Import(t.Context(), filepath.Join(dir, "ChatStorage.sqlite"), appleTestOptions())
+	require.ErrorIs(t, err, os.ErrNotExist)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
 
-	missingPath := filepath.Join(t.TempDir(), "missing.sqlite")
-	_, err := openReadOnlyDatabase(t.Context(), missingPath)
-	require.Error(err)
-	_, err = os.Stat(missingPath)
-	require.ErrorIs(err, os.ErrNotExist)
+func writeAppleWAL(t *testing.T, path, statement string) {
+	t.Helper()
+	db, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	var mode string
+	require.NoError(t, db.QueryRowContext(t.Context(), `PRAGMA journal_mode=WAL`).Scan(&mode))
+	require.Equal(t, "wal", mode)
+	_, err = db.ExecContext(t.Context(), statement)
+	require.NoError(t, err)
+}
 
-	path := filepath.Join(t.TempDir(), "source # data.sqlite")
-	createDSN, err := sqliteDatabaseDSN(path, "")
-	require.NoError(err)
-	db, err := sql.Open("sqlite3", createDSN)
-	require.NoError(err)
-	defer func() { require.NoError(db.Close()) }()
-	var journalMode string
-	require.NoError(db.QueryRowContext(t.Context(), `PRAGMA journal_mode=WAL`).Scan(&journalMode))
-	require.Equal("wal", strings.ToLower(journalMode))
-	_, err = db.ExecContext(t.Context(), `
-		CREATE TABLE source_rows (id INTEGER PRIMARY KEY);
-		INSERT INTO source_rows (id) VALUES (1);
+func TestImportAppleLiveWAL(t *testing.T) {
+	path := createAppleChatFixture(t)
+	writeAppleWAL(t, path, `UPDATE ZWAMESSAGE SET ZTEXT = 'live edit' WHERE Z_PK = 1`)
+
+	st := testutil.NewTestStore(t)
+	_, err := NewImporter(st, nil).Import(t.Context(), path, appleTestOptions())
+	require.NoError(t, err)
+	assert.Equal(t, "live edit", appleBodyText(t, st, "direct-in"))
+	assert.NoFileExists(t, filepath.Join(filepath.Dir(path), "LID.sqlite"))
+}
+
+func TestImportApplePreservesWAL(t *testing.T) {
+	path := createAppleChatFixture(t)
+	dir := filepath.Dir(path)
+	createAppleLIDFixture(t, dir)
+	writeAppleWAL(t, path, `UPDATE ZWAMESSAGE SET ZTEXT = 'saved edit' WHERE Z_PK = 1`)
+	writeAppleWAL(t, filepath.Join(dir, "LID.sqlite"), `
+		UPDATE ZWAZACCOUNT SET ZPHONENUMBER = '15555550104' WHERE ZIDENTIFIER = '999999999999999@lid'
 	`)
-	require.NoError(err)
 
-	readOnly, err := openReadOnlyDatabase(t.Context(), path)
-	require.NoError(err)
-	defer func() { require.NoError(readOnly.Close()) }()
-	var count int
-	require.NoError(readOnly.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_rows`).Scan(&count))
-	assert.Equal(t, 1, count)
+	// Copy without shared memory or a live writer so the importer is the
+	// last connection. A writable connection would checkpoint on close.
+	name := "backup # %41"
+	if runtime.GOOS != "windows" {
+		name += "?mode=rw"
+	}
+	backup := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.Mkdir(backup, 0o700))
+	files := make(map[string][]byte)
+	for _, file := range []string{"ChatStorage.sqlite", "ChatStorage.sqlite-wal", "LID.sqlite", "LID.sqlite-wal"} {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		require.NoError(t, err)
+		dest := filepath.Join(backup, file)
+		require.NoError(t, os.WriteFile(dest, data, 0o600))
+		files[dest] = data
+	}
 
-	_, err = readOnly.ExecContext(t.Context(), `INSERT INTO source_rows (id) VALUES (2)`)
-	require.Error(err)
+	st := testutil.NewTestStore(t)
+	_, err := NewImporter(st, nil).Import(t.Context(), filepath.Join(backup, "ChatStorage.sqlite"), appleTestOptions())
+	require.NoError(t, err)
+	assert.Equal(t, "saved edit", appleBodyText(t, st, "direct-in"))
+	assert.True(t, appleSearchNamesSender(t, st, "lid-in", "lid prototype text", "+15555550104"))
+	for file, before := range files {
+		after, err := os.ReadFile(file)
+		if assert.NoError(t, err) {
+			assert.True(t, bytes.Equal(before, after), "%s changed", file)
+		}
+	}
 }
 
 func TestImportApplePreservesCountersAfterCheckpointFailure(t *testing.T) {
