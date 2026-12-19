@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: 'Web UI overhaul PR 1: foundation and shell — implementation plan'
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
-description: "Guide covering Web UI overhaul PR 1: foundation and shell \u2014 implementation plan."
+description: "Plans the shared sidebar, top bar, and page shell for the Web UI."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 # Web UI overhaul PR 1: foundation and shell — implementation plan
 

@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: Pack-Native Attachment Restore
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
-description: "Explanation covering Pack-Native Attachment Restore."
+description: "Designs direct restoration of compatible attachment packs from backup repositories."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 # Pack-Native Attachment Restore
 

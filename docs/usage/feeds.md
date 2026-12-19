@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-12-02"
+type: Guide
 title: RSS, Atom and JSON Feeds
 description: Follow feeds and keep every item msgvault has seen, searchable next to your mail and chats.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 Follow the blogs, release pages, and other feeds you read, and keep every item

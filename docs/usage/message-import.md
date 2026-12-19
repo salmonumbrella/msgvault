@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-12-12"
+type: Guide
 title: Messages from Any Source
 description: Archive messages from a source msgvault has no connector for, such as feed items or tool notifications, over HTTP or from a JSON Lines file.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 Archive messages from sources that msgvault does not have a built-in connector

@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-11-20"
+type: Guide
 title: Discord
 description: Import personal Discord data packages or archive guild channels through a read-only bot.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 Archive your Discord guild history into the same local database as your email

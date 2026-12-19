@@ -1,9 +1,8 @@
 ---
+type: Guide
 title: TikTok Export
 description: Import direct messages, your own comments, and account identity from a TikTok data export.
-last_edited: "2026-11-20"
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:12Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 Import a TikTok **Download your data** ZIP or extracted folder into msgvault to

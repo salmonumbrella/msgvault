@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-11-19"
+type: Guide
 title: Importing Local Email
 description: Bring local email archives into msgvault, or backfill older Gmail and IMAP messages.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 You can bring old mail into the same searchable archive as your live accounts.

@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-09-08"
+type: Guide
 title: External Person Enrichment
 description: Look up public profile information with explicit provider policies, request limits, and opt-outs.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:12Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 Use external enrichment to look up public information about tracked people and

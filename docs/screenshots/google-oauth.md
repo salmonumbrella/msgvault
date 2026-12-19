@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Google OAuth screenshots
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 description: "These published captures illustrate the Gmail onboarding guide without requiring an authenticated Google Cloud session."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 # Google OAuth screenshots
 

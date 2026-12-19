@@ -1,8 +1,8 @@
 ---
+type: Explanation
 title: Backup Repository Format
 description: How msgvault's backup command coordinates capture with the daemon and materializes restores. The on-disk repository format specification lives with the backup engine, go.kenn.io/kit.
-type: Explanation
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 The repository/pack format specification — layout, object encodings, versioning, page maps, and the manifest schema — is implemented by [`go.kenn.io/kit`](https://go.kenn.io/kit)'s `backup` and `pack` packages, which msgvault uses as a library. The full specification lives with the engine: see `backup/FORMAT.md` in that module.

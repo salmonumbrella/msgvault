@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: 'Web UI overhaul, PR 3: People'
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
-description: "Status: approved 2026-09-30 after review; implemented and merged in #1019."
+description: "Specifies the People workspace changes in the Web UI overhaul."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 # Web UI overhaul, PR 3: People
 

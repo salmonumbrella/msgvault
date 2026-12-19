@@ -1,8 +1,8 @@
 ---
+type: Guide
 title: OAuth Setup
 description: Create OAuth credentials for Gmail (Google Cloud) or Microsoft 365 (Azure AD) and authorize msgvault.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 ## Google (Gmail and Calendar)

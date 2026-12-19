@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-12-16"
+type: Guide
 title: Choose a source
 description: Find the right sync or import path for mail, chat, meetings, calendars, and contacts.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 You can bring live accounts and local exports into the same archive. **Sync**

@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-12-08"
+type: Guide
 title: Vector Search
 description: Find messages by meaning and set up separate people and visual search indexes.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:12Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 Semantic search lets you find messages by meaning rather than exact keywords.

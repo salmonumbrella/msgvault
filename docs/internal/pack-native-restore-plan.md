@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Pack-Native Attachment Restore Implementation Plan
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
-description: "**Goal:** Restore compatible repository packs directly into msgvault's production attachment store while preserving verified mixed/loose fallback, crash safety, and the current restore proof."
+description: "Plans direct restoration of compatible attachment packs with verified fallback."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 # Pack-Native Attachment Restore Implementation Plan
 

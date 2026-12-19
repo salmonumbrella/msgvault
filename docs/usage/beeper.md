@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-12-08"
+type: Guide
 title: Beeper
 description: Archive every chat network connected to Beeper Desktop through its local API.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 Archive the chat networks connected to

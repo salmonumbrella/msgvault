@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: '"Last Time We Talked" Person Brief'
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
-description: "Design for the brief described in issue #628, section 5, and left open by issue #634."
+description: "Describes the person brief that summarizes the last interaction with a contact."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 # "Last Time We Talked" Person Brief
 

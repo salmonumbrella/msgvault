@@ -1,8 +1,8 @@
 ---
+type: Guide
 title: Development
 description: Build, test, lint, and code conventions.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 ## Conversation policy runtime

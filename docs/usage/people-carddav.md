@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-12-15"
+type: Guide
 title: CardDAV Contacts
 description: Bring address-book contacts into msgvault, publish selected profiles, and resolve competing edits.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:12Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 Connect msgvault profiles to an external address book with CardDAV.

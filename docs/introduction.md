@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-10-08"
+type: Guide
 title: Introduction
 description: Why msgvault was created and what problem it solves.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 msgvault is a local-first archive for your communications and relationships. To

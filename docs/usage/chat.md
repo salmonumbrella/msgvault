@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-12-16"
+type: Guide
 title: MCP Server
 description: Expose your email, chat, calendar, and meeting archive to AI assistants over MCP.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 Connect an AI assistant to your msgvault archive so it can find messages,

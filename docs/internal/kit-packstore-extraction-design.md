@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: Kit Packed-CAS Extraction
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
 description: "Design for extracting msgvault's production packed-attachment storage into a reusable go.kenn.io/kit/packstore engine for msgvault and the downstream document archive."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 # Kit Packed-CAS Extraction
 

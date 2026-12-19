@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: 'Web UI overhaul PR 2: Everything, Files, and Saved views — implementation plan'
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
-description: "Guide covering Web UI overhaul PR 2: Everything, Files, and Saved views \u2014 implementation plan."
+description: "Plans toolbar, selection, and saved-view changes for Everything and Files."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 # Web UI overhaul PR 2: Everything, Files, and Saved views — implementation plan
 

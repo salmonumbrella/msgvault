@@ -1,9 +1,8 @@
 ---
-last_edited: 2026-11-06
+type: Explanation
 title: PostgreSQL Backend
 description: Run msgvault on PostgreSQL with native full-text search and optional pgvector semantic search.
-type: Explanation
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 SQLite remains the default msgvault database. PostgreSQL is an opt-in backend for

@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: 'Web UI overhaul PR 3: People — implementation plan'
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
-description: "Guide covering Web UI overhaul PR 3: People \u2014 implementation plan."
+description: "Plans shared navigation and presentation changes for People workspaces."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 # Web UI overhaul PR 3: People — implementation plan
 

@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Kit Packed-CAS Extraction Implementation Plan
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
-description: "**Goal:** Extract msgvault's proven mixed loose/packed CAS into go.kenn.io/kit/packstore, then migrate msgvault onto it without changing storage or user-visible behavior."
+description: "Plans extraction of packed attachment storage into Kit and migration of msgvault."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 # Kit Packed-CAS Extraction Implementation Plan
 

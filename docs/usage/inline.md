@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-10-12"
+type: Guide
 title: Inline
 description: Archive all accessible Inline chats through OAuth MCP or the authenticated Inline CLI, with optional chat filters.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 Archive all [Inline](https://inline.chat) chats your connected account can

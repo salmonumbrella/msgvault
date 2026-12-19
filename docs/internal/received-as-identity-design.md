@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-10-07"
 type: Explanation
 title: Received-account attribution design
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
-description: "**Historical design record.** Current storage rules are owned by Data Storage, and user-facing search behavior by Searching."
+description: "Records the historical design for recipient identity and search behavior."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 # Received-account attribution design

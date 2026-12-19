@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-11-19"
+type: Guide
 title: Instagram Comments
 description: Archive a linked professional Instagram account's media comments and replies.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 Search returned Instagram media captions, comments, and replies alongside your

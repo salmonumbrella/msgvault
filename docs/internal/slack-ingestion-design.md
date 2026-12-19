@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: Slack Ingestion — Design
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
-description: "Date: 2026-07-18 Status: Draft, load-bearing pass complete — LB-1..5 probed live against a Slack Developer Program sandbox (team TesterMsgVault, 2026-07-18) with a seeded 1,100-message channel."
+description: "Records the Slack ingestion design and its incremental sync constraints."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 # Slack Ingestion — Design
 

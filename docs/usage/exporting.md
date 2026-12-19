@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-09-08"
+type: Guide
 title: Exporting Data
 description: Export bounded message windows, .eml files, and attachments.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 You can export message content and attachment files from msgvault without

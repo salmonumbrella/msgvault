@@ -1,9 +1,8 @@
 ---
-last_edited: 2026-08-30
+type: Guide
 title: Deduplication
 description: Find and merge duplicate messages across accounts and collections with a reversible, five-rung safety ladder that never deletes anything by default.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:11Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 Over time, an archive gathers overlapping sources such as a current Gmail sync, an old mbox export, IMAP backups, and chat history. The same message often appears more than once, and duplicates start crowding your search results. Use `msgvault deduplicate` to collapse each set of copies into a single visible survivor while keeping every source's provenance intact.

@@ -1,9 +1,8 @@
 ---
-last_edited: "2026-11-06"
+type: Guide
 title: Person Briefs
 description: Remember what someone recently shared before your next conversation, with links to the archived sources.
-type: Guide
-generated: {by: codex/gpt-6, at: "2026-12-19T08:30:12Z"}
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:15Z" }
 ---
 
 A person brief summarizes what someone recently shared and links back to the
