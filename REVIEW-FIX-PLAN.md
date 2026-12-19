@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Review fix plan
+description: Records review fixes for Microsoft 365 OAuth2 IMAP support.
+generated: { by: unknown/claude-opus, at: "2026-04-02T14:09:59Z" }
+---
+
 # Microsoft IMAP PR — Remaining Fix Plan
 
 **Branch:** `microsoft-imap`

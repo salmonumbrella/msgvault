@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-11-19"
+type: Guide
 title: Instagram Comments
 description: Archive a linked professional Instagram account's media comments and replies.
+generated: { by: github-copilot/gemini-4-neon, at: "2026-11-23T16:02:39Z" }
 ---
 
 Search returned Instagram media captions, comments, and replies alongside your

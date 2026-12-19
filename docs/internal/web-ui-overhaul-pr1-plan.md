@@ -1,3 +1,9 @@
+---
+type: Guide
+title: 'Web UI overhaul PR 1: foundation and shell — implementation plan'
+description: Plans the shared sidebar, top bar, and page shell for the Web UI.
+generated: { by: claude-code/claude-opus-5-5, at: "2026-09-29T21:40:42Z" }
+---
 # Web UI overhaul PR 1: foundation and shell — implementation plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use

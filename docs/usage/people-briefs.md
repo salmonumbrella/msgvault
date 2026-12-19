@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-11-06"
+type: Guide
 title: Person Briefs
 description: Remember what someone recently shared before your next conversation, with links to the archived sources.
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-08T11:34:50Z" }
 ---
 
 A person brief summarizes what someone recently shared and links back to the

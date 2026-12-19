@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-09-08"
+type: Guide
 title: Exporting Data
 description: Export bounded message windows, .eml files, and attachments.
+generated: { by: github-copilot/gemini-4-neon, at: "2026-11-23T16:02:35Z" }
 ---
 
 You can export message content and attachment files from msgvault without

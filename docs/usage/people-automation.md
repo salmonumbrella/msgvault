@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-10-30"
+type: Guide
 title: Profile Automation
 description: Maintain tracked people's profile facts from archive evidence and inspect why a value changed.
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-08T11:34:50Z" }
 ---
 
 Keep profile details such as locations, interests, and employment up to date

@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: 'Web UI overhaul, PR 4: Manage'
+description: Specifies the Manage workspace changes in the Web UI overhaul.
+generated: { by: claude-code/claude-opus-5-5, at: "2026-10-01T14:15:52Z" }
+---
 # Web UI overhaul, PR 4: Manage
 
 Status: approved 2026-09-30 after review; implemented on the ui-ux-manage

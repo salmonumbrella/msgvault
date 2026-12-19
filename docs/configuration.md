@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-12-18"
+type: Reference
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
+generated: { by: codex/gpt-6.3-astra, at: "2026-12-18T21:27:25Z" }
 ---
 
 ## Config file

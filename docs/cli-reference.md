@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-12-16"
+type: Reference
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
+generated: { by: codex/gpt-6.3-astra, at: "2026-12-18T16:45:32Z" }
 ---
 
 To find a command for a task, run `msgvault cli search "<what you want to do>"`,

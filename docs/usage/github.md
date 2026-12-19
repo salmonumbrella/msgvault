@@ -1,5 +1,8 @@
 ---
+type: Guide
 title: GitHub activity
+description: The GitHub source archives issues, pull requests, and discussions your account has participated in, including their replies and reviews.
+generated: { by: human:salmonumbrella, at: "2026-12-15T00:07:06Z" }
 ---
 
 # Archive GitHub activity

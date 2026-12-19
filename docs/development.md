@@ -1,6 +1,8 @@
 ---
+type: Guide
 title: Development
 description: Build, test, lint, and code conventions.
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-19T06:11:03Z" }
 ---
 
 ## Conversation policy runtime

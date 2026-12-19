@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-09-30"
+type: Guide
 title: Deleting Email
-description: Stage messages for deletion, review manifests, and delete mail from Gmail, IMAP, or Microsoft Graph mail.
+description: Review deletion manifests, remove messages from mail providers, and purge selected messages from the local archive.
+generated: { by: human:wesm, at: "2026-12-14T17:54:09Z" }
 ---
 
 

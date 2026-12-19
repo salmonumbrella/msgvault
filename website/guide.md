@@ -1,3 +1,10 @@
+---
+type: Guide
+title: How msgvault works
+description: Introduces the msgvault archive workflow and its capabilities.
+generated: { by: github-copilot/gemini-4-neon, at: "2026-11-23T16:02:32Z" }
+---
+
 # How msgvault works
 
 Sync or import your messages, link them to people, search your history, and

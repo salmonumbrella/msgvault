@@ -1,5 +1,8 @@
 ---
+type: Guide
 title: Parcel deliveries
+description: The Parcel source reads recent deliveries and archives each carrier scan and the current delivery status.
+generated: { by: human:rodboev, at: "2026-12-15T17:47:04Z" }
 ---
 
 # Archive Parcel deliveries

@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-12-08"
+type: Guide
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
+generated: { by: unknown/claude-opus-5-5, at: "2026-12-15T00:07:06Z" }
 ---
 
 Find someone across email, chats, and meetings, then keep their contact details

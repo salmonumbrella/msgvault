@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Generic Message Export Implementation Plan
+description: Plans a provider-neutral JSONL export for bounded message windows.
+generated: { by: human:rodboev, at: "2026-11-05T11:39:05Z" }
+---
 # Generic Message Export Implementation Plan
 
 > **For agentic workers:** REQUIRED: Use

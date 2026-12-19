@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-10-08"
+type: Guide
 title: Accounts, identities, and collections
 description: How msgvault organizes every source into accounts, tracks which identifiers are "you," and groups accounts into collections for scoped search, stats, and deduplication.
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-08T11:34:50Z" }
 ---
 
 You can keep live accounts, old imports, and chat histories in one archive

@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-11-13"
+type: Guide
 title: Meta Webhooks
 description: Archive Facebook Page and Instagram comments, mentions and inbox messages as Meta reports them, between polling syncs.
+generated: { by: github-copilot/gemini-4-neon, at: "2026-11-23T16:02:39Z" }
 ---
 
 Polling sync picks up new comments only when it runs. With webhooks, Meta

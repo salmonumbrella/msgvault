@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Kit Packed-CAS Extraction Implementation Plan
+description: Plans extraction of packed attachment storage into Kit and migration of msgvault.
+generated: { by: codex/gpt-5.6-sol, at: "2026-07-11T13:48:18Z" }
+---
 # Kit Packed-CAS Extraction Implementation Plan
 
 > **For agentic workers:** REQUIRED: Use superpowers:subagent-driven-development (if subagents available) or superpowers:executing-plans to implement this plan. Steps use checkbox (`- [ ]`) syntax for tracking.

@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-09-08"
+type: Guide
 title: External Person Enrichment
 description: Look up public profile information with explicit provider policies, request limits, and opt-outs.
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-08T11:34:50Z" }
 ---
 
 Use external enrichment to look up public information about tracked people and

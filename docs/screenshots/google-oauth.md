@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Google OAuth screenshots
+description: These published captures illustrate the Gmail onboarding guide without requiring an authenticated Google Cloud session.
+generated: { by: claude-code/claude-opus-5-5, at: "2026-10-06T01:13:30Z" }
+---
 # Google OAuth screenshots
 
 These published captures illustrate the Gmail onboarding guide without requiring

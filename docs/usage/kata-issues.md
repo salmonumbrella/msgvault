@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-11-02"
+type: Guide
 title: Kata issues from archive evidence
 description: Create Kata issues that quote exact text from messages, meeting transcripts, and files.
+generated: { by: human:rodboev, at: "2026-12-15T00:53:59Z" }
 ---
 
 Turn a commitment in an email, chat, meeting transcript, or attachment into a

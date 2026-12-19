@@ -1,3 +1,10 @@
+---
+type: Reference
+title: Project constitution
+description: Defines project principles and engineering constraints.
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-06T13:44:29Z" }
+---
+
 <!-- Clanker Constitution v2026.11.30 | https://github.com/kenn-io/constitution -->
 # Clanker Constitution
 

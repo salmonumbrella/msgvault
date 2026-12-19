@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-12-16"
+type: Guide
 title: Calendars
 description: Archive Google Calendar, Microsoft 365, and CalDAV calendar events alongside your email, with full-text and semantic search over meetings, organizers, and attendees.
+generated: { by: unknown/gemini-4-neon, at: "2026-12-16T22:01:12Z" }
 ---
 
 Archive your Google Calendar events, the calendars of a

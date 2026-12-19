@@ -1,5 +1,8 @@
 ---
-last_edited: 2026-12-08
+type: Reference
+title: SQLite Vec1 provenance
+description: Records the provenance of the vendored SQLite Vec1 source.
+generated: { by: human:franklintra, at: "2026-12-08T22:15:53Z" }
 ---
 
 # SQLite Vec1 provenance

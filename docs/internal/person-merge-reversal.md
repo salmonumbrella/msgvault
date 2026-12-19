@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Reversible person merges
+description: Person merges combine two curated profiles without treating either side as disposable.
+generated: { by: human:rodboev, at: "2026-11-10T11:55:19Z" }
+---
 # Reversible person merges
 
 Person merges combine two curated profiles without treating either side as

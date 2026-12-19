@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Security policy
+description: Explains how to report security vulnerabilities.
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-02T18:22:55Z" }
+---
+
 # Security Policy
 
 ## Reporting Vulnerabilities

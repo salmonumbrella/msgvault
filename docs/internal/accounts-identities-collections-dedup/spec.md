@@ -1,5 +1,8 @@
 ---
-last_edited: 2026-08-30
+type: Explanation
+title: Accounts, Identities, Collections, and Deduplication — Specification
+description: Records the design for accounts, message identities, collections, and duplicate handling.
+generated: { by: codex/gpt-6-astra, at: "2026-10-03T01:15:36Z" }
 ---
 
 # Accounts, Identities, Collections, and Deduplication — Specification

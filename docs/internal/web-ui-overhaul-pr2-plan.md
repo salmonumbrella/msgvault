@@ -1,3 +1,9 @@
+---
+type: Guide
+title: 'Web UI overhaul PR 2: Everything, Files, and Saved views — implementation plan'
+description: Plans toolbar, selection, and saved-view changes for Everything and Files.
+generated: { by: claude-code/claude-opus-5-5, at: "2026-09-30T22:15:03Z" }
+---
 # Web UI overhaul PR 2: Everything, Files, and Saved views — implementation plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use

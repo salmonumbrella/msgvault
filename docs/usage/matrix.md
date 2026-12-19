@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-12-02"
+type: Guide
 title: Matrix
 description: Archive Matrix room history with keys from your account's backup.
+generated: { by: human:franklintra, at: "2026-12-15T14:11:30Z" }
 ---
 
 Archive messages from joined rooms on any Matrix homeserver with a dedicated

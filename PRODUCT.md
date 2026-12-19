@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: Product overview
+description: Defines the users, product purpose, and design principles for msgvault's browser interface.
+generated: { by: codex/gpt-5, at: "2026-08-26T13:49:20Z" }
+---
+
 # Message Vault
 
 ## Register

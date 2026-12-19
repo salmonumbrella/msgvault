@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-11-06"
+type: Guide
 title: Slack
 description: Archive Slack workspaces through the Web API or a Slackdump export.
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-08T11:34:50Z" }
 ---
 
 Archive all public channels in a Slack workspace with a restricted user token,

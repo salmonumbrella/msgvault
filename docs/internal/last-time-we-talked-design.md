@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: '"Last Time We Talked" Person Brief'
+description: Describes the person brief that summarizes the last interaction with a contact.
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-06T21:10:04Z" }
+---
 # "Last Time We Talked" Person Brief
 
 Design for the brief described in issue #628, section 5, and left open by

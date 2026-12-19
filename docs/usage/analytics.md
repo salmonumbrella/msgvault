@@ -1,7 +1,8 @@
 ---
-last_edited: "2026-12-08"
+type: Guide
 title: Analytics & Stats
 description: Archive statistics, top senders, domains, and labels.
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-08T11:34:50Z" }
 ---
 
 Use the built-in aggregate commands to get a quick summary of your archive. If

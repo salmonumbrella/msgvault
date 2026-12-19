@@ -1,7 +1,8 @@
 ---
+type: Guide
 title: Agent quickstart
 description: Connect an agent to msgvault and work safely with an archive.
-last_edited: "2026-11-17"
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-13T20:04:10Z" }
 ---
 
 Use msgvault's MCP server to find and read conversations, analyze archive

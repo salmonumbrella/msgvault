@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: 'Web UI overhaul, PR 3: People'
+description: Specifies the People workspace changes in the Web UI overhaul.
+generated: { by: claude-code/claude-opus-5-5, at: "2026-10-01T14:15:52Z" }
+---
 # Web UI overhaul, PR 3: People
 
 Status: approved 2026-09-30 after review; implemented and merged in #1019. This spec

@@ -1,3 +1,9 @@
+---
+type: Reference
+title: Documentation fixture format
+description: Describes the source, selection, and manifest for the controlled web UI fixture.
+generated: { by: codex/gpt-5.6-sol, at: "2026-08-07T15:42:34Z" }
+---
 # Documentation fixture format
 
 The controlled web UI fixture is derived from the May 7, 2015 CMU CALO Enron

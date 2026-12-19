@@ -1,6 +1,8 @@
 ---
+type: Guide
 title: Troubleshooting
-description: Common issues and solutions.
+description: Resolve configuration, OAuth, synchronization, and archive errors.
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-13T22:41:14Z" }
 ---
 
 ## Windows path errors in config.toml
