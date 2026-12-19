@@ -686,6 +686,10 @@ docs-serve: docs-build
 changelog-release:
 	python3 docs/scripts/changelog.py release "$(RELEASE_VERSION)" "$(RELEASE_DATE)"
 
+.PHONY: docs-frontmatter
+docs-frontmatter:
+	bash scripts/check-frontmatter.sh
+
 # Check docs sources and build output
 docs-check:
 	bash scripts/check-docs.sh
