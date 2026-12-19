@@ -2,7 +2,7 @@
 type: Explanation
 title: Generic Message Export
 description: Design for a provider-neutral, machine-readable archive export.
-generated: { by: unknown/unknown, at: "2026-11-05T11:39:05Z" }
+generated: { by: human:rodboev, at: "2026-11-05T11:39:05Z" }
 ---
 # Generic Message Export
 

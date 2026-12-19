@@ -2,7 +2,7 @@
 type: Explanation
 title: Query design
 description: Describes the SQLite, DuckDB, and remote query engines for archive browsing and analytics.
-generated: { by: unknown/unknown, at: "2026-03-18T18:45:57Z" }
+generated: { by: human:EconoBen, at: "2026-03-18T18:45:57Z" }
 ---
 
 # Query Package Design

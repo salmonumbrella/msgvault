@@ -2,7 +2,7 @@
 type: Explanation
 title: Data Storage
 description: Database schema, Parquet analytics cache, content-addressed attachments, and token storage.
-generated: { by: unknown/unknown, at: "2026-12-16T19:01:39Z" }
+generated: { by: human:rodboev, at: "2026-12-16T19:01:39Z" }
 ---
 
 The archive database preserves messages, source evidence, curated people, and

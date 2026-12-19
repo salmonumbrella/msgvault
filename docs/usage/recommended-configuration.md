@@ -2,7 +2,7 @@
 type: Reference
 title: Recommended Configuration
 description: Set up optional search and people features from your available provider keys, then check what still needs attention.
-generated: { by: unknown/unknown, at: "2026-12-17T22:24:31Z" }
+generated: { by: human:rodboev, at: "2026-12-17T22:24:31Z" }
 ---
 
 Run `msgvault setup providers` to configure optional search and people features

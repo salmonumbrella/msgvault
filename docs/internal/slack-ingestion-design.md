@@ -2,7 +2,7 @@
 type: Explanation
 title: Slack Ingestion — Design
 description: Records the Slack ingestion design and its incremental sync constraints.
-generated: { by: unknown/unknown, at: "2026-07-30T18:50:23Z" }
+generated: { by: human:m-j-r, at: "2026-07-30T18:50:23Z" }
 ---
 # Slack Ingestion — Design
 

@@ -2,7 +2,7 @@
 type: Guide
 title: Deleting Email
 description: Review deletion manifests, remove messages from mail providers, and purge selected messages from the local archive.
-generated: { by: unknown/unknown, at: "2026-12-14T17:54:09Z" }
+generated: { by: human:wesm, at: "2026-12-14T17:54:09Z" }
 ---
 
 

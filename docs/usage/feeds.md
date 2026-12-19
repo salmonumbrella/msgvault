@@ -2,7 +2,7 @@
 type: Guide
 title: RSS, Atom and JSON Feeds
 description: Follow feeds and keep every item msgvault has seen, searchable next to your mail and chats.
-generated: { by: unknown/unknown, at: "2026-12-03T17:51:39Z" }
+generated: { by: human:rodboev, at: "2026-12-03T17:51:39Z" }
 ---
 
 Follow the blogs, release pages, and other feeds you read, and keep every item

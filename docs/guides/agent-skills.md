@@ -2,7 +2,7 @@
 type: Guide
 title: Agent skills
 description: Teach coding agents the msgvault CLI with installable skills.
-generated: { by: unknown/unknown, at: "2026-12-03T03:30:41Z" }
+generated: { by: human:rodboev, at: "2026-12-03T03:30:41Z" }
 ---
 
 msgvault ships a pack of agent skills as `SKILL.md` files that follow the open

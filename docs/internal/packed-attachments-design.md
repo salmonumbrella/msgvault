@@ -2,7 +2,7 @@
 type: Explanation
 title: Packed Attachment Storage
 description: Design for storing attachment content in kit CAS pack files instead of loose content-addressed files.
-generated: { by: unknown/unknown, at: "2026-12-07T01:16:26Z" }
+generated: { by: human:mdopp, at: "2026-12-07T01:16:26Z" }
 ---
 # Packed Attachment Storage
 

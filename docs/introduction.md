@@ -2,7 +2,7 @@
 type: Guide
 title: Introduction
 description: Why msgvault was created and what problem it solves.
-generated: { by: unknown/unknown, at: "2026-12-07T02:40:08Z" }
+generated: { by: human:salmonumbrella, at: "2026-12-07T02:40:08Z" }
 ---
 
 msgvault is a local-first archive for your communications and relationships. To
