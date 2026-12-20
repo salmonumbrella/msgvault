@@ -65,12 +65,60 @@ func TestAndroidBatchMembershipFailureRollsBackFirstPage(t *testing.T) {
 	require.NoError(t, err)
 	opts := DefaultOptions()
 	opts.Phone = "+12025550123"
-	_, err = NewImporter(st, nil).Import(ctx, androidBatchFixture(t), opts)
+	summary, err := NewImporter(st, nil).Import(ctx, androidBatchFixture(t), opts)
 	require.ErrorContains(t, err, "reject member")
-	assert.NotErrorIs(t, err, ErrPartialAndroidImport)
+	require.NotNil(t, summary)
+	assert.Zero(t, summary.MessagesAdded)
 	var stored int
 	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM messages").Scan(&stored))
 	assert.Zero(t, stored)
+}
+
+func TestAndroidBatchAllRejectedEnsuresSelfOnce(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewSQLiteTestStore(t)
+	_, err := st.DB().ExecContext(ctx, `
+		CREATE TABLE member_attempts (participant_id INTEGER);
+		CREATE TRIGGER count_member BEFORE INSERT ON conversation_participants
+		BEGIN INSERT INTO member_attempts VALUES (NEW.participant_id); END;
+		CREATE TRIGGER reject_message BEFORE INSERT ON messages
+		BEGIN SELECT RAISE(ABORT,'reject message'); END;`)
+	require.NoError(t, err)
+	opts := DefaultOptions()
+	opts.Phone = "+12025550123"
+	summary, err := NewImporter(st, nil).Import(ctx, androidBatchFixture(t), opts)
+	require.NoError(t, err)
+	assert.Zero(t, summary.MessagesAdded)
+	assert.EqualValues(t, 5, summary.Errors)
+	assertAndroidMembers(t, st.DB(), opts.Phone)
+	var attempts int
+	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM member_attempts").Scan(&attempts))
+	assert.Equal(t, 1, attempts)
+}
+
+func TestAndroidBatchIsolatesRejectedSender(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewSQLiteTestStore(t)
+	_, err := st.DB().ExecContext(ctx, `CREATE TRIGGER reject_sender BEFORE INSERT ON conversation_participants
+		WHEN (SELECT phone_number FROM participants WHERE id=NEW.participant_id)='+12025550125'
+		BEGIN SELECT RAISE(ABORT,'reject sender'); END`)
+	require.NoError(t, err)
+	opts := DefaultOptions()
+	opts.Phone = "+12025550123"
+	progress := &androidBatchProgress{}
+	summary, err := NewImporter(st, progress).Import(ctx, androidBatchFixture(t), opts)
+	require.NoError(t, err)
+	require.Len(t, progress.errors, 1)
+	assert.Contains(t, progress.errors[0], "reject sender")
+	assert.EqualValues(t, 1, summary.Errors)
+	assert.EqualValues(t, 4, summary.MessagesAdded)
+	assert.Equal(t, [][3]int64{{5, 4, 0}}, progress.pages)
+	assertAndroidMembers(t, st.DB(), opts.Phone, "+12025550124")
+	var stored, rejected int
+	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT COUNT(*),
+		COUNT(CASE WHEN source_message_id='bad' THEN 1 END) FROM messages`).Scan(&stored, &rejected))
+	assert.Equal(t, 4, stored)
+	assert.Zero(t, rejected)
 }
 
 func TestAndroidBatchIsolatesFailedMessage(t *testing.T) {
@@ -115,9 +163,10 @@ func TestAndroidBatchRollbackKeepsLastCheckpoint(t *testing.T) {
 	opts.Phone = "+12025550123"
 	opts.BatchSize = 2
 	progress := &androidBatchProgress{}
-	_, err = NewImporter(st, progress).Import(ctx, androidBatchFixture(t), opts)
+	summary, err := NewImporter(st, progress).Import(ctx, androidBatchFixture(t), opts)
 	require.ErrorContains(t, err, "abort page")
-	assert.ErrorIs(t, err, ErrPartialAndroidImport)
+	require.NotNil(t, summary)
+	assert.EqualValues(t, 2, summary.MessagesAdded)
 	assertAndroidMembers(t, st.DB(), opts.Phone, "+12025550124", "+12025550125")
 	assert.Equal(t, [][3]int64{{2, 2, 0}}, progress.pages)
 	var processed, added, stored, counted int
@@ -142,9 +191,10 @@ func TestAndroidBatchReplyErrorFailsSyncAfterSiblingCommits(t *testing.T) {
 	opts := DefaultOptions()
 	opts.Phone = "+12025550123"
 	progress := &androidBatchProgress{}
-	_, err = NewImporter(st, progress).Import(ctx, androidBatchFixture(t), opts)
+	summary, err := NewImporter(st, progress).Import(ctx, androidBatchFixture(t), opts)
 	require.ErrorContains(t, err, "link reply")
-	assert.ErrorIs(t, err, ErrPartialAndroidImport)
+	require.NotNil(t, summary)
+	assert.EqualValues(t, 4, summary.MessagesAdded)
 	assertAndroidMembers(t, st.DB(), opts.Phone, "+12025550124", "+12025550125")
 	assert.Equal(t, [][3]int64{{5, 4, 0}}, progress.pages)
 	var status string

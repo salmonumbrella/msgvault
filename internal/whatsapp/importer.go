@@ -36,7 +36,6 @@ func NewImporter(s *store.Store, progress ImportProgress) *Importer {
 // Import detects the WhatsApp database schema and imports its messages.
 func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOptions) (*ImportSummary, error) {
 	startTime := time.Now()
-	summary := &ImportSummary{}
 
 	waDB, err := openReadOnlyDatabase(ctx, waDBPath)
 	if err != nil {
@@ -70,7 +69,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 	if opts.DisplayName != "" {
 		_ = imp.store.UpdateSourceDisplayNameContext(ctx, source.ID, opts.DisplayName)
 	}
-	summary.SourceID = source.ID
+	summary := &ImportSummary{SourceID: source.ID, Android: true}
 
 	// Start a sync run for tracking.
 	syncID, err := imp.store.StartSync(source.ID, "whatsapp_import")
@@ -195,6 +194,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 
 		// Process messages in batches.
 		chatAdded := int64(0)
+		pageCommitted := false
 		afterID := int64(0)
 
 		for {
@@ -393,8 +393,9 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 					err = ctx.Err()
 				}
 				syncErr = err
-				return nil, androidImportError(summary, fmt.Errorf("write WhatsApp batch: %w", err))
+				return summary, fmt.Errorf("write WhatsApp batch: %w", err)
 			}
+			pageCommitted = pageCommitted || len(prepared) > 0
 			page.Errors += int64(len(failures))
 			for i := range prepared {
 				item := &prepared[i]
@@ -433,7 +434,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 			imp.progress.OnProgress(summary.MessagesProcessed, summary.MessagesAdded, summary.MessagesSkipped)
 
 			if syncErr != nil {
-				return nil, androidImportError(summary, syncErr)
+				return summary, syncErr
 			}
 			// If we got fewer than requested, we've finished this chat.
 			if len(messages) < remaining {
@@ -442,7 +443,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 		}
 
 		// Empty or entirely skipped chats have no message transaction.
-		if chatAdded == 0 {
+		if !pageCommitted {
 			_ = imp.store.EnsureConversationParticipantContext(ctx, conversationID, selfParticipantID, "member")
 		}
 

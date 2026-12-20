@@ -131,8 +131,9 @@ func DefaultOptions() ImportOptions {
 	}
 }
 
-// ImportSummary holds statistics from a completed import.
+// ImportSummary includes committed progress when a database import fails.
 type ImportSummary struct {
+	Android           bool
 	Duration          time.Duration
 	SourceID          int64
 	ChatsProcessed    int64

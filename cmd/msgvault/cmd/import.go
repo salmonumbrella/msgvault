@@ -195,8 +195,8 @@ func runWhatsAppImport(cmd *cobra.Command, sourcePath string) error {
 	}
 	fmt.Println()
 
-	summary, err := importer.Import(ctx, sourcePath, opts)
-	if err != nil {
+	summary, importErr := importer.Import(ctx, sourcePath, opts)
+	if importErr != nil {
 		if ctx.Err() != nil {
 			fmt.Println("\nImport interrupted. Run again to continue.")
 			if noBuildCache {
@@ -204,11 +204,10 @@ func runWhatsAppImport(cmd *cobra.Command, sourcePath string) error {
 			}
 			return rebuildCacheAfterWrite(ctx, dbPath, state)
 		}
-		importErr := fmt.Errorf("import failed: %w", err)
-		if !noBuildCache && errors.Is(err, whatsapp.ErrPartialAndroidImport) {
-			return errors.Join(importErr, rebuildCacheAfterWrite(ctx, dbPath, state))
+		importErr = fmt.Errorf("import failed: %w", importErr)
+		if summary == nil || !summary.Android || summary.MessagesAdded == 0 {
+			return importErr
 		}
-		return importErr
 	}
 
 	// The import committed. A stop request that lands now must not skip
@@ -222,8 +221,19 @@ func runWhatsAppImport(cmd *cobra.Command, sourcePath string) error {
 
 	if summary.SourceID != 0 {
 		if err := runPostSourceCreateMigrationsForInvocation(post, s, state); err != nil {
-			return fmt.Errorf("post-source-create migrations: %w", err)
+			migrationErr := fmt.Errorf("post-source-create migrations: %w", err)
+			if importErr == nil {
+				return migrationErr
+			}
+			importErr = errors.Join(importErr, migrationErr)
 		}
+	}
+
+	if importErr != nil {
+		if noBuildCache {
+			return importErr
+		}
+		return errors.Join(importErr, rebuildCacheAfterWrite(ctx, dbPath, state))
 	}
 
 	// Import contacts if provided.

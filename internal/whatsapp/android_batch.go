@@ -15,16 +15,6 @@ var (
 	errMediaMetadata = errors.New("update attachment metadata")
 )
 
-// ErrPartialAndroidImport marks a failed import with committed Android messages.
-var ErrPartialAndroidImport = errors.New("partial Android import")
-
-func androidImportError(summary *ImportSummary, err error) error {
-	if summary.MessagesAdded > 0 {
-		return fmt.Errorf("%w: %w", ErrPartialAndroidImport, err)
-	}
-	return err
-}
-
 type androidMessage struct {
 	message           store.Message
 	body              sql.NullString
@@ -75,11 +65,26 @@ func (imp *Importer) writeAndroidPage(ctx context.Context, sourceID, selfID int6
 	}
 	err := imp.store.WithSourceWriteTxContext(ctx, sourceID, func(ctx context.Context) error {
 		// Groups without a roster need membership even if a later page fails.
+		ensureMember := func(pid int64) error {
+			if err := imp.store.EnsureConversationParticipantContext(ctx, items[0].message.ConversationID, pid, "member"); err != nil {
+				return fmt.Errorf("ensure conversation participant: %w", err)
+			}
+			return nil
+		}
+		if err := ensureMember(selfID); err != nil {
+			return err
+		}
 		members := map[int64]struct{}{selfID: {}}
 		for i := range items {
 			item := &items[i]
+			sender := item.message.SenderID
 			var id int64
 			itemErr, txErr := imp.store.WithSourceWriteSavepoint(ctx, func() error {
+				if _, known := members[sender.Int64]; sender.Valid && !known {
+					if err := ensureMember(sender.Int64); err != nil {
+						return err
+					}
+				}
 				var err error
 				id, err = imp.writeAndroidMessage(ctx, item)
 				return err
@@ -92,8 +97,8 @@ func (imp *Importer) writeAndroidPage(ctx context.Context, sourceID, selfID int6
 				continue
 			}
 			item.written = true
-			if item.message.SenderID.Valid {
-				members[item.message.SenderID.Int64] = struct{}{}
+			if sender.Valid {
+				members[sender.Int64] = struct{}{}
 			}
 			// Search is rebuildable. Isolate its errors so even a PostgreSQL
 			// statement failure leaves the canonical message intact.
@@ -107,11 +112,6 @@ func (imp *Importer) writeAndroidPage(ctx context.Context, sourceID, selfID int6
 				if indexErr != nil {
 					failures = append(failures, fmt.Errorf("upsert FTS: %w", indexErr))
 				}
-			}
-		}
-		for pid := range members {
-			if err := imp.store.EnsureConversationParticipantContext(ctx, items[0].message.ConversationID, pid, "member"); err != nil {
-				return fmt.Errorf("ensure conversation participant: %w", err)
 			}
 		}
 		return ctx.Err()
