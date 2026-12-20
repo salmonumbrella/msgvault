@@ -173,7 +173,7 @@ func (s *Store) withSyncMessageWriteContext(
 	messageID int64,
 	write func(querier) error,
 ) error {
-	if s.syncGeneration == nil && s.dialect.DriverName() != postgresDriverName && writableSnapshot(ctx, s.db.DB) == nil {
+	if s.syncGeneration == nil && s.dialect.DriverName() != postgresDriverName {
 		return write(boundQuerier{ctx: ctx, q: s.db})
 	}
 	// Unscoped attachment updates can invalidate visual publications, whose

@@ -13,12 +13,18 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
-func textTakeout(t testing.TB, count int) string {
+func newTextTakeoutDir(t testing.TB) string {
 	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "Calls"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "Phones.vcf"), []byte(
 		"BEGIN:VCARD\nVERSION:3.0\nitem1.TEL:+12025550100\nitem1.X-ABLabel:Google Voice\nEND:VCARD\n"), 0o600))
+	return dir
+}
+
+func textTakeout(t testing.TB, count int) string {
+	t.Helper()
+	dir := newTextTakeoutDir(t)
 	var html strings.Builder
 	html.WriteString(`<html><body><div class="hChatLog hfeed">`)
 	for i := range count {
@@ -59,6 +65,41 @@ func TestTextBatchFailure(t *testing.T) {
 			assert.Equal(t, "text0,text2,text3", got)
 		})
 	}
+}
+
+func TestTextBatchLateRollback(t *testing.T) {
+	st := testutil.NewSQLiteTestStore(t)
+	_, err := st.DB().ExecContext(t.Context(), `CREATE TRIGGER reject_second_batch BEFORE INSERT ON messages
+		WHEN NEW.snippet = 'text51'
+		BEGIN SELECT RAISE(ROLLBACK, 'reject second batch'); END`)
+	require.NoError(t, err)
+
+	summary, err := clientImport(t, newVoiceClient(t, textTakeout(t, 52), ""), st)
+	require.ErrorContains(t, err, "reject second batch")
+	require.NotNil(t, summary)
+	assert.Equal(t, 50, summary.MessagesImported)
+	var count int
+	var preview string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(),
+		"SELECT message_count, last_message_preview FROM conversations").Scan(&count, &preview))
+	assert.Equal(t, 50, count)
+	assert.Equal(t, "text49", preview)
+}
+
+func TestTextBatchMissingOriginal(t *testing.T) {
+	st := testutil.NewSQLiteTestStore(t)
+	client := newVoiceClient(t, textTakeout(t, 2), "")
+	require.NoError(t, client.buildIndex())
+	require.Len(t, client.index, 2)
+	path := client.index[0].FilePath
+	_, _, err := client.getCachedMessages(path)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(path))
+
+	summary, err := clientImport(t, client, st)
+	require.NoError(t, err)
+	assert.Zero(t, summary.MessagesImported)
+	assert.Equal(t, 2, summary.Skipped)
 }
 
 func TestTextBatchIndexFailureContinues(t *testing.T) {

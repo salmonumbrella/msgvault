@@ -102,12 +102,16 @@ func runImportGvoice(cmd *cobra.Command, args []string) error {
 
 	summary, err := client.Import(ctx, s, src.ID)
 	if err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			fmt.Println("\nImport interrupted.")
 			printGvoiceSummary(summary, startTime)
 			return rebuildCacheAfterWrite(ctx, cfg.DatabaseDSN(), state)
 		}
-		return fmt.Errorf("import failed: %w", err)
+		importErr := fmt.Errorf("import failed: %w", err)
+		if summary != nil && summary.MessagesImported > 0 {
+			return errors.Join(importErr, rebuildCacheAfterWrite(ctx, cfg.DatabaseDSN(), state))
+		}
+		return importErr
 	}
 
 	phone := client.Identifier()

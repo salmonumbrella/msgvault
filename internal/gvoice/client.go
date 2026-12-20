@@ -3,6 +3,7 @@ package gvoice
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -167,10 +168,21 @@ func (c *Client) Import(
 		return nil, fmt.Errorf("resolve owner: %w", err)
 	}
 
+	// Earlier batches remain committed even if a later batch rolls back.
+	finish := func(importErr error) (*ImportSummary, error) {
+		if imported > 0 || importErr == nil {
+			// Refresh committed work even after cancellation.
+			if err := s.RecomputeConversationStatsContext(context.WithoutCancel(ctx), sourceID); err != nil {
+				importErr = errors.Join(importErr, fmt.Errorf("recompute stats: %w", err))
+			}
+		}
+		return summary, importErr
+	}
+
 	for i := 0; i < len(c.index); {
 		entry := c.index[i]
 		if err := ctx.Err(); err != nil {
-			return summary, err
+			return finish(err)
 		}
 		if c.limit > 0 && imported >= c.limit {
 			break
@@ -192,7 +204,7 @@ func (c *Client) Import(
 					break
 				}
 				if err := ctx.Err(); err != nil {
-					return summary, err
+					return finish(err)
 				}
 				text, err := c.prepareTextEntry(ctx, s, sourceID, e, ownerID,
 					phoneCache, nameEvidenceCache, convCache, summary)
@@ -205,7 +217,9 @@ func (c *Client) Import(
 				if _, ok := raw[e.FilePath]; !ok {
 					data, err := os.ReadFile(e.FilePath)
 					if err != nil {
-						data = nil
+						c.logger.Warn("failed to read text HTML", "id", e.ID, "error", err)
+						summary.Skipped++
+						continue
 					}
 					raw[e.FilePath] = data
 				}
@@ -217,7 +231,7 @@ func (c *Client) Import(
 			}
 			written, err := c.writeTextBatch(ctx, s, sourceID, batch, labelIDs)
 			if err != nil {
-				return summary, fmt.Errorf("write text batch: %w", err)
+				return finish(fmt.Errorf("write text batch: %w", err))
 			}
 			summary.MessagesImported += written
 			summary.Skipped += len(batch) - written
@@ -242,11 +256,7 @@ func (c *Client) Import(
 		}
 	}
 
-	if err := s.RecomputeConversationStatsContext(ctx, sourceID); err != nil {
-		return summary, fmt.Errorf("recompute stats: %w", err)
-	}
-
-	return summary, nil
+	return finish(nil)
 }
 
 func (c *Client) ensureLabels(
@@ -274,7 +284,6 @@ type preparedText struct {
 	members []int64
 	from    int64
 	to      []int64
-	labels  []string
 }
 
 func (c *Client) prepareTextEntry(
@@ -343,7 +352,7 @@ func (c *Client) prepareTextEntry(
 		}
 	}
 
-	text := &preparedText{body: msg.Body, labels: entry.Labels, from: senderID}
+	text := &preparedText{body: msg.Body, from: senderID}
 	text.members = []int64{senderID, ownerID}
 	if contactID != senderID {
 		text.members = append(text.members, contactID)
@@ -465,10 +474,8 @@ func writeText(ctx context.Context, s *store.Store, text *preparedText, labelIDs
 		return 0, fmt.Errorf("upsert message body: %w", err)
 	}
 
-	if text.raw != nil {
-		if err := s.UpsertMessageRawWithFormatContext(ctx, msgID, text.raw, "gvoice_html"); err != nil {
-			return 0, fmt.Errorf("store raw HTML: %w", err)
-		}
+	if err := s.UpsertMessageRawWithFormatContext(ctx, msgID, text.raw, "gvoice_html"); err != nil {
+		return 0, fmt.Errorf("store raw HTML: %w", err)
 	}
 	if text.from > 0 {
 		if err := s.ReplaceMessageRecipientsContext(ctx, msgID, "from", []int64{text.from}, nil); err != nil {
@@ -480,12 +487,7 @@ func writeText(ctx context.Context, s *store.Store, text *preparedText, labelIDs
 		return 0, fmt.Errorf("write recipients: %w", err)
 	}
 
-	var ids []int64
-	for _, name := range text.labels {
-		if id, ok := labelIDs[name]; ok {
-			ids = append(ids, id)
-		}
-	}
+	ids := []int64{labelIDs["sms"]}
 	if text.message.HasAttachments {
 		ids = append(ids, labelIDs["mms"])
 	}
