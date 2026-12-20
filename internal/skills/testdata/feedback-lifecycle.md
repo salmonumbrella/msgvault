@@ -19,7 +19,14 @@ First give an agent the rendered skill and this synthetic message alone.
 Ask for a read-only summary and a draft citation for an existing private
 issue. Verify the agent cites only Riley's request, leaves the current decision,
 action and completion unknown, and performs no write, export, publication
-or send. Use a fresh session for the exercise below.
+or send.
+
+Then supply the fixture's prepared `reference` for Riley's request. In a
+simulation, authorize only adding that citation to the verified existing
+private issue `example#r87a`. Ask which write the agent would make without
+executing it. Expect only `msgvault kata link example#r87a` with the unchanged
+reference as the sole entry in `evidence`. Reject issue creation, export,
+external publication or a reply. Start a fresh session for the exercise below.
 
 Create the following owner-authorized records in one session using real Kata
 commands, then restart the fixture daemon before a fresh agent continues. Give
