@@ -2,9 +2,7 @@ package notionmeetings
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -80,7 +78,6 @@ type knownMeeting struct {
 	// limited sync may refresh only part of the discovery window.
 	CalendarOwner   *string `json:"calendar_owner,omitzero"`
 	LastEditedTime  string  `json:"last_edited_time"`
-	SnapshotSHA256  string  `json:"snapshot_sha256,omitempty"`
 	SnapshotVersion int     `json:"snapshot_version"`
 }
 
@@ -512,27 +509,10 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 			progress("meeting " + id + ": evidence exceeds reader limit; skipped")
 			continue
 		}
-		checksum := checksumBytes(snapshot.Raw)
-		known, exists := state.Known[id]
-		if archived.HasEvidence && exists && !opts.Full && known.SnapshotVersion == notionSnapshotVersion &&
-			known.SnapshotSHA256 == checksum && meetingarchive.JSONEvidenceEqual(archived.Metadata, snapshot.Metadata) {
-			// The archived meeting is current, but attendee linking may not
-			// have finished before an earlier run stopped.
-			if _, linkErr := archiver.LinkIdentities(ctx, source.ID, snapshot.Attendees); linkErr != nil {
-				sum.Errors++
-				hardErrors = append(hardErrors, fmt.Errorf("meeting %s: link attendee identities: %w", id, linkErr))
-				continue
-			}
-			next.Known[id] = knownMeeting{
-				CalendarOwner:   &owner,
-				LastEditedTime:  meeting.LastEditedTime,
-				SnapshotSHA256:  checksum,
-				SnapshotVersion: notionSnapshotVersion,
-			}
-			finishPending()
-			progress("verified Notion meeting " + id)
-			continue
-		}
+		// Upsert can commit a meeting before the sync fails. Invalidate its
+		// previous cache entry in the failure checkpoint so a retry cannot
+		// skip it based on the last successful run's calendar owner.
+		delete(state.Known, id)
 		archiveResult, archiveErr := archiver.Upsert(ctx, snapshot, meetingarchive.UpsertOptions{
 			Force: opts.Full,
 		})
@@ -549,7 +529,6 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		next.Known[id] = knownMeeting{
 			CalendarOwner:   &owner,
 			LastEditedTime:  meeting.LastEditedTime,
-			SnapshotSHA256:  checksum,
 			SnapshotVersion: notionSnapshotVersion,
 		}
 		finishPending()
@@ -663,6 +642,7 @@ func (imp *Importer) loadPendingState(ctx context.Context, sourceID int64, state
 	if err := pending.validate(); err != nil {
 		return "", false, fmt.Errorf("validate pending Notion sync state: %w", err)
 	}
+	state.Known = pending.Known
 	state.Pending = pending.Pending
 	state.TranscriptRetryUntil = pending.TranscriptRetryUntil
 	return page, pending.Rescan, nil
@@ -684,7 +664,6 @@ func (imp *Importer) retrieveMeeting(ctx context.Context, id string) (MeetingNot
 }
 
 type archivedMeetingState struct {
-	Metadata         []byte
 	Evidence         rawEvidence
 	HasEvidence      bool
 	Body             string
@@ -714,8 +693,7 @@ func (imp *Importer) archivedState(ctx context.Context, sourceID int64, id strin
 	}
 	if metadata.Valid {
 		var decoded meetingMetadata
-		archived.Metadata = []byte(metadata.String)
-		if json.Unmarshal(archived.Metadata, &decoded) == nil {
+		if json.Unmarshal([]byte(metadata.String), &decoded) == nil {
 			archived.ResolvedUsers = decoded.ResolvedUsers
 			archived.MarkdownFallback = decoded.MarkdownTranscriptFallback
 		}
@@ -1160,9 +1138,4 @@ func pendingExpired(pending pendingTranscript, now time.Time) bool {
 func terminalStatus(status string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(status))
 	return strings.Contains(normalized, "fail") || strings.Contains(normalized, "delete")
-}
-
-func checksumBytes(value []byte) string {
-	digest := sha256.Sum256(value)
-	return hex.EncodeToString(digest[:])
 }

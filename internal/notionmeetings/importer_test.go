@@ -2,6 +2,7 @@ package notionmeetings
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -930,7 +931,7 @@ func TestImporterKeepsLastReadableSnapshotWhenEvidenceExceedsLimit(t *testing.T)
 	assert.True(t, result.PartialCoverage)
 	raw, err := st.GetMessageRaw(id)
 	require.NoError(t, err)
-	assert.Equal(t, checksumBytes(before), checksumBytes(raw))
+	assert.Equal(t, sha256.Sum256(before), sha256.Sum256(raw))
 	body, err := st.GetMessageBodyText(t.Context(), id)
 	require.NoError(t, err)
 	assert.Contains(t, body, "summary content ")
@@ -1652,7 +1653,7 @@ func TestImporterArchivesMetadataWhileContentIsPending(t *testing.T) {
 	assert.Equal(int64(1), summary.MeetingsAdded)
 	state := lastNotionState(t, st, summary.SourceID)
 	require.Contains(state.Known, "meeting-1")
-	assert.NotEmpty(state.Known["meeting-1"].SnapshotSHA256)
+	assert.Equal(notionSnapshotVersion, state.Known["meeting-1"].SnapshotVersion)
 
 	var body string
 	require.NoError(st.DB().QueryRowContext(t.Context(), `
@@ -2102,4 +2103,41 @@ func TestImporterLaterPageFailureRetainsCursor(t *testing.T) {
 	require.ErrorIs(t, err, source.laterPageErr)
 	assert.Zero(t, failed.MeetingsProcessed)
 	assert.Equal(t, before, lastNotionState(t, st, first.SourceID))
+}
+
+func TestImporterRestoresOlderCalendarLinkAfterFailedAccountChange(t *testing.T) {
+	st, source, imp := newImporterFixture(t)
+	source.pageSize = 2
+	source.query.Results = numberedMeetings(source, 4, func(i int) string {
+		return imp.now().Add(-time.Duration(i) * time.Minute).Format(time.RFC3339)
+	})
+	source.query.Results[2].MeetingNotes.CalendarEvent.EventID = "event-a"
+	checkOwner := func(owner string) {
+		t.Helper()
+		var raw, link string
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), `
+			SELECT m.metadata, d.link_key FROM messages m
+			JOIN meeting_details d ON d.message_id = m.id
+			WHERE m.source_message_id = 'meeting-002'`).Scan(&raw, &link))
+		var metadata meetingMetadata
+		require.NoError(t, json.Unmarshal([]byte(raw), &metadata))
+		assert.Equal(t, owner, metadata.CalendarOwner)
+		assert.JSONEq(t, fmt.Sprintf(`["google_event_id",%q,"event-a",""]`, owner), link)
+	}
+	opts := ImportOptions{Identifier: "work", AccountEmail: "a@example.com"}
+	_, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	checkOwner(opts.AccountEmail)
+
+	opts.AccountEmail = "b@example.com"
+	source.blockErrs = map[string]error{"meeting-003": errors.New("last meeting unavailable")}
+	_, err = imp.Import(t.Context(), opts)
+	require.ErrorIs(t, err, source.blockErrs["meeting-003"])
+	checkOwner(opts.AccountEmail)
+
+	source.blockErrs = nil
+	opts.AccountEmail = "a@example.com"
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	checkOwner(opts.AccountEmail)
 }

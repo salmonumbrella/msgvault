@@ -1577,7 +1577,7 @@ reports partial coverage when msgvault could not list every meeting. Due transcr
 |---|---|---|
 | `--limit` | `0` | Maximum meetings hydrated and verified; due maintenance is additional |
 | `--after` | — | Local lower bound on discovered meetings in `YYYY-MM-DD` form; implies `--full` |
-| `--full` | `false` | Force selected snapshots through archive upsert instead of skipping matching checksums |
+| `--full` | `false` | Force an archive update for each selected meeting, even when unchanged |
 | `--probe` | `false` | Validate capabilities and result shape without printing meeting content |
 
 See [Meeting Transcripts](/docs/usage/meetings/#notion-ai-meeting-notes) for setup,
