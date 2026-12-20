@@ -27,6 +27,9 @@ import (
 // checkpoint past a partially-imported thread.
 var errLimitReached = errors.New("fbmessenger: import limit reached")
 
+// errTextBatch distinguishes a failed transaction from a rejected message.
+var errTextBatch = errors.New("write text batch")
+
 // fbmessengerCheckpoint is the JSON payload stored in
 // sync_runs.cursor_before that records progress through a DYI import so
 // a subsequent run can skip already-processed threads. RootDir is
@@ -299,6 +302,11 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 			}
 			summary.Errors++
 			summary.HardErrors = true
+			if errors.Is(err, errTextBatch) {
+				// Completing the sync would invalidate the last committed checkpoint.
+				syncErr = err
+				return summary, err
+			}
 			logger.Warn("fbmessenger: thread failed", "thread", td.Name, "err", err)
 			// Don't advance the checkpoint on a hard thread error.
 			// source_message_id dedup makes retry safe on the next
@@ -569,7 +577,7 @@ func writeThreadToStore(
 			return nil
 		})
 		if err != nil {
-			return fmt.Errorf("write text batch: %w", err)
+			return fmt.Errorf("%w: %w", errTextBatch, err)
 		}
 		*summary = next
 		batch = batch[:0]

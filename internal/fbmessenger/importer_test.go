@@ -1627,7 +1627,17 @@ func TestImportDYI_TextBatchRollback(t *testing.T) {
 				WHEN EXISTS (SELECT 1 FROM reactions WHERE message_id = NEW.message_id)
 				BEGIN SELECT RAISE(%s, 'synthetic reaction failure'); END`, action))
 			require.NoError(t, err)
-			summary := importFixture(t, st, "testdata/json_simple")
+			const root = "testdata/json_simple"
+			summary, err := ImportDYI(t.Context(), st, ImportOptions{
+				Me: "test.user@facebook.messenger", RootDir: root, AttachmentsDir: t.TempDir(),
+			})
+			if action == "ROLLBACK" {
+				require.ErrorContains(t, err, "write text batch")
+				require.ErrorContains(t, err, "synthetic reaction failure")
+			} else {
+				require.NoError(t, err)
+			}
+			require.NotNil(t, summary)
 			require.Equal(t, 1, summary.Errors)
 			assert.Zero(t, summary.ReactionsAdded)
 			var reactions int
@@ -1640,6 +1650,14 @@ func TestImportDYI_TextBatchRollback(t *testing.T) {
 				assert.EqualValues(t, 1, summary.MessagesAdded)
 				assert.Zero(t, summary.FromMeCount)
 				assert.Equal(t, 1, countMessages(t, st, ""))
+
+				_, err = st.DB().ExecContext(t.Context(), "DROP TRIGGER reject_second_reaction")
+				require.NoError(t, err)
+				resumed := importFixture(t, st, root)
+				assert.True(t, resumed.WasResumed)
+				assert.Equal(t, 1, resumed.ThreadsProcessed)
+				assert.Equal(t, 4, countMessages(t, st, ""))
+				assert.Equal(t, 2, resumed.ReactionsAdded)
 				return
 			}
 			assert.True(t, summary.HardErrors)
