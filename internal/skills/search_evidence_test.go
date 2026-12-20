@@ -20,7 +20,9 @@ func TestRenderSearchDecisionAndLocalEmbeddings(t *testing.T) {
 	require.True(t, ok)
 	assert.Contains(t, both, "msgvault show-thread <id> --json")
 	assert.Contains(t, both, "kept production weekly. Cite the March 6 reply")
-	assert.Contains(t, limited, "cite the owner's session turn")
+	assert.Contains(t, both, "In both answers, cite both turns of the authorized session")
+	assert.Contains(t, both, "The assistant suggested daily production runs. The owner limited daily runs to the trial.")
+	assert.Contains(t, limited, "stop at the owner's correction")
 	assert.Contains(t, limited, "production schedule remain unverified")
 	assert.Contains(t, search, "Cite only sources the reader can open")
 
@@ -30,7 +32,8 @@ func TestRenderSearchDecisionAndLocalEmbeddings(t *testing.T) {
 		"indexing worker sends message text",
 		"daemon sends the query",
 		`msgvault search '"Cobalt lantern trial"' --mode=fts --json`,
-		"msgvault embeddings status --json",
+		"`embeddings` group) without explicit user direction",
+		"Run `msgvault embeddings status --json` only if the user explicitly requests that fixture check",
 		"msgvault search 'how often should the pilot run each week' --mode=vector --explain --json",
 		"Never reindex a live mailbox or switch providers",
 	} {

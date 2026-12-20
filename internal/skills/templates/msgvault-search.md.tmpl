@@ -85,9 +85,8 @@ the raw MIME message (attachments included); `-o -` streams to stdout.
 
 ### Did the daily trial change the production schedule?
 
-Start with the authorized session. In this example the assistant suggested
-daily production runs. The owner corrected it to “daily for the trial.”
-That correction limits the proposal. It doesn't establish the final schedule.
+In both answers, cite both turns of the authorized session. The assistant
+suggested daily production runs. The owner limited daily runs to the trial.
 
 With mailbox access, search the approved account for the trial name. Use
 `msgvault show-thread <id> --json` with the hit's message `id`. Follow
@@ -96,9 +95,8 @@ trial approved for weekdays only. Production stays weekly.”
 
 - With both sources, report that the owner narrowed the trial to weekdays
   and kept production weekly. Cite the March 6 reply for both claims.
-- Without mailbox access, cite the owner's session turn. Daily runs came
-  up for the trial only. The final trial days and production schedule
-  remain unverified.
+- Without mailbox access, stop at the owner's correction. The final trial
+  days and production schedule remain unverified.
 
 Cite only sources the reader can open. Give the session turn or message
 author, date and ID where available. If a source is private to you, leave
@@ -115,15 +113,18 @@ doesn't guarantee either request stays on this machine.
 
 ```bash
 msgvault search '"Cobalt lantern trial"' --mode=fts --json
-msgvault embeddings status --json
 msgvault search 'how often should the pilot run each week' --mode=vector --explain --json
 ```
 
+Run `msgvault embeddings status --json` only if the user explicitly requests
+that fixture check. Otherwise report coverage as unverified.
+
 Record the reply's `id` from the phrase search and look for it in the
 paraphrase results. If the phrase misses, check the fixture text and FTS
-coverage first. If only the paraphrase misses, check source eligibility
-and pending work. Status can describe a building generation while search
-still uses the active one. Check the active model and ranking before
+coverage first. If only the paraphrase misses, use any authorized status
+results to check source eligibility and pending work. Status can
+describe a building generation while search still uses the active one.
+Check the active model and ranking before
 drawing conclusions. Report missing coverage or errors. Never reindex
 a live mailbox or switch providers to make this check pass.
 
