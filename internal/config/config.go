@@ -149,9 +149,10 @@ func (s *SearchConfig) Validate() error {
 
 // IntegrationsConfig groups optional, server-side integrations.
 type IntegrationsConfig struct {
-	Tasks   TaskIntegrationConfig    `toml:"tasks"`
-	Kata    TaskIntegrationConfig    `toml:"kata"`
-	Docbank DocbankIntegrationConfig `toml:"docbank"`
+	LinkTracking LinkTrackingConfig       `toml:"link_tracking"`
+	Tasks        TaskIntegrationConfig    `toml:"tasks"`
+	Kata         TaskIntegrationConfig    `toml:"kata"`
+	Docbank      DocbankIntegrationConfig `toml:"docbank"`
 }
 
 // DocbankIntegrationConfig configures the optional stored-media destination.
@@ -1115,8 +1116,9 @@ func NewDefaultConfig() *Config {
 		},
 		Search: SearchConfig{DefaultDeletionScope: string(search.DeletionScopeActive)},
 		Integrations: IntegrationsConfig{
-			Tasks: TaskIntegrationConfig{DefaultProject: "msgvault"},
-			Kata:  TaskIntegrationConfig{DefaultProject: "msgvault"},
+			LinkTracking: LinkTrackingConfig{PreserveEmbeds: true, PollMinutes: 15, Activity: "summary"},
+			Tasks:        TaskIntegrationConfig{DefaultProject: "msgvault"},
+			Kata:         TaskIntegrationConfig{DefaultProject: "msgvault"},
 		},
 		Activity: ActivityConfig{
 			Timezone:              "UTC",
@@ -1502,6 +1504,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	cfg.deferDaemonError(cfg.Integrations.Kata.Validate("kata"))
 	cfg.Integrations.Docbank.DocumentProfile = strings.TrimSpace(cfg.Integrations.Docbank.DocumentProfile)
 	cfg.deferDaemonError(cfg.Integrations.Docbank.validate())
+	cfg.deferDaemonError(cfg.Integrations.LinkTracking.validate())
 	cfg.Activity.ApplyDefaults()
 	if err := cfg.Activity.Validate(); err != nil {
 		return nil, err

@@ -1,0 +1,51 @@
+package linktracking
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestLinkTrackingPolicy(t *testing.T) {
+	require.Equal(t, []Span{{Start: 3, End: 20, URL: "https://a.example"}}, Scan("→https://a.example.", Policy{}))
+	p := Policy{PreserveEmbeds: true, SkipHosts: []string{"Private.Example.org.", "bücher.example"}, ShortHosts: []string{"sho.rt"}}
+	const hosts = `discord.com discord.gg facebook.com fb.watch messenger.com m.me instagram.com instagr.am linkedin.com lnkd.in
+reddit.com redd.it snapchat.com threads.net threads.com tumblr.com x.com twitter.com t.co
+groupme.com line.me lin.ee signal.me signal.group slack.com t.me telegram.me whatsapp.com wa.me viber.com weixin.qq.com wechat.com
+messages.google.com chat.google.com voice.google.com youtube.com youtu.be youtube-nocookie.com tiktok.com vimeo.com open.spotify.com soundcloud.com bsky.app`
+	for _, h := range strings.Fields(hosts) {
+		u := "https://Sub." + strings.ToUpper(h) + "./watch?v=abc"
+		assert.Empty(t, Scan(u, p), u)
+		assert.Len(t, Scan(u, Policy{}), 1, u)
+	}
+	p.PreserveEmbeds = false
+	for _, s := range []string{
+		"https://user:password@site.example", "https://user%40mail.example@site.example", "https://site.example%40other.example",
+		"https://127.0.0.1", "https://[::1]", "https://[2001:db8::1]", "http://localhost", "http://printer.local", "https://db.internal", "https://host.home.arpa",
+		"http://bad..example", "https://-bad.example", "https://site.example:8443", "https://sub.private.example.org", "https://xn--bcher-kva.example", "https://sho.rt/key", "https://dub.sh/key",
+		"https://site.example/Reset-password/key", "https://site.example/%69nvite/key", "https://site.example/oauth/accept",
+		"https://site.example/?X-Amz-Signature=key", "https://site.example/?v=abc&%74oken=key", "https://site.example/?unknown=value", "https://site.example/#access_token=key",
+		"> https://quoted.example", "-- \nhttps://signature.example", "---------- Forwarded message ---------\nhttps://old.example",
+		"`https://code.example`", "```go\nhttps://code.example\n```", "~~~\nhttps://code.example\n~~~",
+		"`code\nhttps://code.example\n`", "<a href=\"https://attribute.example\">text</a>",
+		"[label](https://site.example/a(b), next)", "[label](https://site.example/a(b)",
+		"https://site.example/a(b)?sig=hidden", "https://site.example/a，?sig=hidden",
+		"https://site.example。internal/path", "https://site.example/%61uth?id=x",
+		"![image](https://file.example/image)", "[broken](https://broken.example", "Content-Location: https://attachment.example",
+	} {
+		assert.Empty(t, Scan(s, p), s)
+	}
+	body := "'https://quoted.example/a(b)', [text](https://host.example/a(b)), next “https://x.com.example.org/a(b(c))”， [https://label.example](https://dest.example/a(b) \"see https://title.example\")\n> https://quoted.example\n\nHTTPS://例え.example/?t=5&utm_source=blog! https://dest.example/a(b)"
+	spans := Scan(body, Policy{PreserveEmbeds: true})
+	var got []string
+	end := 0
+	for _, s := range spans {
+		require.GreaterOrEqual(t, s.Start, end)
+		require.Equal(t, s.URL, body[s.Start:s.End])
+		got = append(got, s.URL)
+		end = s.End
+	}
+	assert.Equal(t, []string{"https://quoted.example/a(b)", "https://host.example/a(b)", "https://x.com.example.org/a(b(c))", "https://dest.example/a(b)", "HTTPS://例え.example/?t=5&utm_source=blog", "https://dest.example/a(b)"}, got)
+}
