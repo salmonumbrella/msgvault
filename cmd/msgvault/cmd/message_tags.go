@@ -59,12 +59,7 @@ Use --dry-run with an edit to preview it without writing.`,
 				}
 				return err
 			}
-			if result != nil {
-				if writeErr := writeTagText(cmd, result, input == nil, err); writeErr != nil {
-					return writeErr
-				}
-			}
-			return actionReceiptError(err)
+			return writeTagText(cmd, result, input == nil, err)
 		},
 	}
 	cmd.Flags().StringVar(&change.ActionKey, "action-key", "", "Reuse for the same step, change for a fresh intent")
@@ -99,6 +94,9 @@ func writeMessageTagJSON(cmd *cobra.Command, result any, err error, fallback *em
 }
 
 func writeTagText(cmd *cobra.Command, result *emailtags.MessageTagResult, read bool, err error) error {
+	if result == nil {
+		return actionReceiptError(err)
+	}
 	verb := "Tags"
 	if err != nil {
 		verb = "Last observed tags"
@@ -116,7 +114,7 @@ func writeTagText(cmd *cobra.Command, result *emailtags.MessageTagResult, read b
 		}
 	}
 	if err != nil {
-		return nil
+		return actionReceiptError(err)
 	}
 	return writeActionReceipt(cmd, result.Receipt)
 }
