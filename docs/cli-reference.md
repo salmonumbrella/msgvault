@@ -3936,9 +3936,10 @@ msgvault search <query> [flags]
 include `from`, `to`, `cc` and `bcc` arrays. Each address includes `name`, `email`
 and the archive’s numeric `participant_id` when available. You can pass that ID
 to `person promote` even when a chat account has no email address. Delegated
-search needs `message.read` to include these addresses. For a direct chat without
-explicit `from`, `to`, `cc` or `bcc` rows, `to` includes the other participant when
-the roster contains only that participant and the sender.
+search needs `message.read` to include these addresses. In a direct chat with
+only the sender and one peer on the roster, `to` includes that peer when no
+address rows exist. Inline also records a `from` row, so the same rule applies
+when that row matches the sender and there are no explicit recipients.
 
 | Flag | Description |
 |---|---|

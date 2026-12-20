@@ -80,14 +80,14 @@ func assertMessageDetailSenderFallback(t *testing.T, reader messageDetailReader)
 
 	explicit, err := reader.GetMessage(ctx, 2)
 	require.NoError(t, err, "GetMessage explicit sender")
-	assert.Empty(t, explicit.To)
 	require.NotNil(t, explicit)
+	assert.Empty(t, explicit.To)
 	assert.Equal(t, []Address{{ParticipantID: 2, Email: "explicit@example.net", Name: "Per-message Sender"}}, explicit.From)
 
 	phone, err := reader.GetMessage(ctx, 3)
 	require.NoError(t, err, "GetMessage phone sender")
-	assert.Empty(t, phone.To)
 	require.NotNil(t, phone)
+	assert.Empty(t, phone.To)
 	assert.Equal(t, []Address{{ParticipantID: 3, Email: "+15550100003", Name: "+15550100003"}}, phone.From)
 
 	emailOnly, err := reader.GetMessage(ctx, 4)

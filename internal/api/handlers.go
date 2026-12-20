@@ -661,7 +661,9 @@ func messageDetailFromQuery(qMsg *query.MessageDetail) MessageDetail {
 
 	toAddrs := make([]string, 0, len(qMsg.To))
 	for _, a := range qMsg.To {
-		toAddrs = append(toAddrs, a.Email)
+		if a.Email != "" {
+			toAddrs = append(toAddrs, a.Email)
+		}
 	}
 	ccAddrs := make([]string, 0, len(qMsg.Cc))
 	for _, a := range qMsg.Cc {

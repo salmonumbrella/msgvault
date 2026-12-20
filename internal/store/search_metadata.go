@@ -38,20 +38,24 @@ func EligibleRecipientNameExpr(mrAlias, participantAlias string) string {
 }
 
 // DisplayMessageRolesCTE adds To only for a two-person direct chat whose
-// roster includes the sender and whose message has no envelope. A From-only
-// envelope can mean system activity (Chatwoot). Mentions are not an envelope.
+// roster includes the sender. Inline records the sender twice and leaves
+// delivery to the roster. Other From-only envelopes can be system activity
+// (Chatwoot). Mentions do not specify delivery.
 func DisplayMessageRolesCTE(where string) string {
 	return messageRolesCTE(where, `
  UNION ALL
  SELECT rm.id, rm.source_id, 'to', peer.participant_id, NULL, NULL
  FROM requested_messages rm
+ JOIN sources src ON src.id=rm.source_id
  JOIN conversations c ON c.id=rm.conversation_id AND c.conversation_type='direct_chat'
  JOIN conversation_participants sender ON sender.conversation_id=c.id AND sender.participant_id=rm.sender_id
  JOIN conversation_participants peer ON peer.conversation_id=c.id AND peer.participant_id<>rm.sender_id
  WHERE sender.left_at IS NULL AND peer.left_at IS NULL
  AND (SELECT COUNT(*) FROM conversation_participants members WHERE members.conversation_id=c.id)=2
  AND NOT EXISTS (SELECT 1 FROM message_recipients explicit_role WHERE explicit_role.message_id=rm.id
- AND explicit_role.recipient_type IN ('from','to','cc','bcc'))`)
+ AND (explicit_role.recipient_type IN ('to','cc','bcc')
+      OR (explicit_role.recipient_type='from'
+          AND (src.source_type<>'inline' OR explicit_role.participant_id<>rm.sender_id))))`)
 }
 
 func searchParticipantsSQL(includeCold bool) string {

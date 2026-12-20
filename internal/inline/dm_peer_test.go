@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/msgvault/internal/personfacts"
 	"go.kenn.io/msgvault/internal/personscope"
 	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -78,6 +79,24 @@ func TestDirectChatImportPersistsKnownPeerPersonScope(t *testing.T) {
 				message, err := st.GetMessage(messageID)
 				requires.NoError(err)
 
+				engine := query.NewEngine(st.DB(), st.IsPostgreSQL())
+				detail, err := engine.GetMessage(t.Context(), messageID)
+				requires.NoError(err)
+				requires.NotNil(detail)
+				page, err := st.GetSearchMetadata(t.Context(), []int64{messageID}, nil, store.SearchMetadataOptions{IncludeParticipants: true})
+				requires.NoError(err)
+				roles := page[messageID].Participants
+				requires.Len(roles, participantCount)
+				assertions.Equal("from", roles[0].Role)
+				if selfChat {
+					assertions.Empty(detail.To)
+				} else {
+					requires.Len(detail.To, 1)
+					assertions.Equal(peerParticipantID, detail.To[0].ParticipantID)
+					assertions.Equal("to", roles[1].Role)
+					assertions.Equal(peerParticipantID, roles[1].ParticipantID)
+				}
+
 				steps := []string{"initial", "full"}
 				if omitPeer != nil {
 					steps = append(steps, "unavailable peer")
@@ -110,8 +129,8 @@ func TestDirectChatImportPersistsKnownPeerPersonScope(t *testing.T) {
 					requires.NoError(err)
 					assertions.Equal(participantCount, archivedCount)
 					assertions.Equal(participantCount, rosterCount, "replay must preserve distinct owner and peer membership")
-					if engine, ok := query.NewEngine(st.DB(), st.IsPostgreSQL()).(query.TextEngine); ok {
-						conversations, err := engine.ListConversations(t.Context(), query.TextFilter{ParticipantIDs: person.ParticipantIDs})
+					if textEngine, ok := engine.(query.TextEngine); ok {
+						conversations, err := textEngine.ListConversations(t.Context(), query.TextFilter{ParticipantIDs: person.ParticipantIDs})
 						requires.NoError(err)
 						requires.Len(conversations, 1)
 						assertions.Equal(message.ConversationID, conversations[0].ConversationID)
