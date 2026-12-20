@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/visualtest"
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/hybrid"
 	"go.kenn.io/msgvault/internal/vector/sqlitevec"
@@ -77,7 +78,7 @@ type localActivationFixture struct {
 	ollamaCatalog string
 }
 
-func writeFakeEmbeddingResponse(w http.ResponseWriter, inputs, dimension int) error {
+func writeFakeEmbeddingResponse(w http.ResponseWriter, inputs, dimension int, models ...string) error {
 	data := make([]map[string]any, inputs)
 	for i := range data {
 		values := make([]float32, dimension)
@@ -85,7 +86,11 @@ func writeFakeEmbeddingResponse(w http.ResponseWriter, inputs, dimension int) er
 		data[i] = map[string]any{"index": i, "embedding": values}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	return json.MarshalWrite(w, map[string]any{"data": data, "model": "test-model"})
+	model := "test-model"
+	if len(models) > 0 {
+		model = models[0]
+	}
+	return json.MarshalWrite(w, map[string]any{"data": data, "model": model})
 }
 
 func newLocalActivationFixture(t *testing.T, model string) *localActivationFixture {
@@ -93,6 +98,9 @@ func newLocalActivationFixture(t *testing.T, model string) *localActivationFixtu
 	f := &localActivationFixture{ollamaTags: model != ""}
 	dir := t.TempDir()
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if visualtest.RespondBuiltinDiscovery(t, w, r) {
+			return
+		}
 		if r.URL.Path == "/api/tags" {
 			if !f.ollamaTags {
 				http.NotFound(w, r)
@@ -135,7 +143,7 @@ func newLocalActivationFixture(t *testing.T, model string) *localActivationFixtu
 		if body.Model == embedlocal.Granite30MModel || body.Model == setupOllamaTextModel {
 			dimension = 384
 		}
-		assert.NoError(t, writeFakeEmbeddingResponse(w, count, dimension))
+		assert.NoError(t, writeFakeEmbeddingResponse(w, count, dimension, body.Model))
 	}))
 	t.Cleanup(endpoint.Close)
 	f.endpoint = endpoint

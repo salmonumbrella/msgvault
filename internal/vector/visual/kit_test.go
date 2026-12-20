@@ -45,6 +45,18 @@ func TestKitProviderInputs(t *testing.T) {
 	assert.Equal(t, []any{map[string]any{"role": "query", "media_type": "image/png", "data": "BA=="}}, requests[2]["inputs"])
 }
 
+func TestPrepareKitDocumentsRejectsInvalidParts(t *testing.T) {
+	for _, doc := range []DocumentInput{
+		{},
+		{Parts: []InputPart{{Text: "context"}}},
+		{Parts: []InputPart{{Media: &MediaInput{}, Text: "context"}}},
+		{Parts: []InputPart{{Media: &MediaInput{}}, {Media: &MediaInput{}}}},
+	} {
+		_, err := prepareKitDocuments([]DocumentInput{doc})
+		require.ErrorIs(t, err, ErrProviderConfiguration)
+	}
+}
+
 func TestKitProviderErrors(t *testing.T) {
 	for _, tt := range []struct {
 		name   string

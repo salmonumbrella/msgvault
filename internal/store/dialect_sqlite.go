@@ -1172,6 +1172,7 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		      AND EXISTS (SELECT 1 FROM messages m WHERE m.id = NEW.message_id
 		                  AND m.deleted_at IS NULL AND m.deleted_from_source_at IS NULL)
 		    BEGIN
+		        `+visualRevokeAttachmentRefSQL("NEW", "")+`
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL AND message_id = NEW.message_id
@@ -1214,6 +1215,7 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		      OR OLD.content_id IS NOT NEW.content_id
 		      OR OLD.encryption_version IS NOT NEW.encryption_version
 		    BEGIN
+		        `+visualRevokeAttachmentRefSQL("OLD", visualAttachmentRenameSQL)+`
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL
@@ -1247,6 +1249,7 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		                   AND LOWER(OLD.storage_path) =
 		                       SUBSTR(blob_hash, 1, 2) || '/' || blob_hash));
 
+		        `+visualRevokeAttachmentRefSQL("NEW", visualAttachmentRenameSQL)+`
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL AND NEW.attachment_role = 'standalone'
@@ -1278,6 +1281,7 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		`CREATE TRIGGER trg_visual_publication_attachment_delete
 		    AFTER DELETE ON attachments FOR EACH ROW
 		    BEGIN
+		        `+visualRevokeAttachmentRefSQL("OLD", "")+`
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL
@@ -1332,6 +1336,7 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		          IS NOT
 		          (NEW.deleted_at IS NULL AND NEW.deleted_from_source_at IS NULL))
 		    BEGIN
+		        DELETE FROM visual_shared_input_refs WHERE message_id = NEW.id;
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL AND message_id = NEW.id
@@ -1350,6 +1355,8 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		    AFTER UPDATE OF subject, message_type ON messages FOR EACH ROW
 		    WHEN OLD.subject IS NOT NEW.subject OR OLD.message_type IS NOT NEW.message_type
 		    BEGIN
+		        DELETE FROM visual_shared_input_refs WHERE message_id = NEW.id
+		          AND (OLD.message_type IS DISTINCT FROM NEW.message_type OR NOT `+visualPublishedMediaOnlySQL+`);
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL AND message_id = NEW.id AND state <> 'tombstoned'
@@ -1405,6 +1412,8 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		`CREATE TRIGGER trg_visual_publication_message_body_insert
 		    AFTER INSERT ON message_bodies FOR EACH ROW
 		    BEGIN
+		        DELETE FROM visual_shared_input_refs WHERE message_id = NEW.message_id
+		          AND NOT `+visualPublishedMediaOnlySQL+`;
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL AND message_id = NEW.message_id AND state <> 'tombstoned'
@@ -1425,6 +1434,8 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		`CREATE TRIGGER trg_visual_publication_message_body_delete
 		    AFTER DELETE ON message_bodies FOR EACH ROW
 		    BEGIN
+		        DELETE FROM visual_shared_input_refs WHERE message_id = OLD.message_id
+		          AND NOT `+visualPublishedMediaOnlySQL+`;
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL AND message_id = OLD.message_id AND state <> 'tombstoned'
@@ -1446,6 +1457,8 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		    AFTER UPDATE OF body_text, body_html ON message_bodies FOR EACH ROW
 		    WHEN OLD.body_text IS NOT NEW.body_text OR OLD.body_html IS NOT NEW.body_html
 		    BEGIN
+		        DELETE FROM visual_shared_input_refs WHERE message_id = NEW.message_id
+		          AND NOT `+visualPublishedMediaOnlySQL+`;
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL AND message_id = NEW.message_id AND state <> 'tombstoned'
@@ -2065,6 +2078,7 @@ func (d *SQLiteDialect) LegacyColumnMigrations() []ColumnMigration {
 		// pre-existing rows from last_modified, a better starting point than
 		// "now", which would make an existing archive look like every message
 		// changed at upgrade time.
+		{`ALTER TABLE visual_publications ADD COLUMN shared_input_key TEXT`, "shared_input_key"},
 		{`ALTER TABLE messages ADD COLUMN content_changed_at DATETIME`, "content_changed_at"},
 		// email_address: immutable envelope address for identity discovery.
 		// Legacy rows stay NULL (unfillable without re-parsing raw MIME) and

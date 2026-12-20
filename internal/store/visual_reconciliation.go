@@ -10,6 +10,7 @@ import (
 )
 
 type VisualPublicationFilter struct {
+	VisibleOnly    bool
 	AfterMessageID int64
 	LimitMessages  int
 	MessageIDs     []int64
@@ -207,6 +208,12 @@ func (s *Store) PurgeRetiredVisualGeneration(ctx context.Context, generationID i
 		if _, err := q.Exec(`DELETE FROM visual_work_claims WHERE generation_id = ?`, generationID); err != nil {
 			return fmt.Errorf("purge retired visual claims: %w", err)
 		}
+		if _, err := q.Exec(`DELETE FROM visual_work_waiters WHERE generation_id = ?`, generationID); err != nil {
+			return fmt.Errorf("purge retired visual waiters: %w", err)
+		}
+		if _, err := q.Exec(`DELETE FROM visual_shared_inputs WHERE generation_id = ?`, generationID); err != nil {
+			return fmt.Errorf("purge retired visual shared inputs: %w", err)
+		}
 		if _, err := q.Exec(`DELETE FROM visual_publications WHERE generation_id = ?`, generationID); err != nil {
 			return fmt.Errorf("purge retired visual publications: %w", err)
 		}
@@ -317,8 +324,12 @@ func (s *Store) CountActiveVisualClaims(
 	}
 	var count int64
 	if err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM visual_work_claims
-		WHERE generation_id = ? AND lease_expires_at > ?`, generationID, now).Scan(&count); err != nil {
+		SELECT COUNT(*) FROM visual_work_claims wc JOIN visual_generations g ON g.id=wc.generation_id
+		WHERE wc.generation_id = ? AND wc.lease_expires_at > ? AND `+visualPolicyOwnerCurrentSQL("wc")+` AND EXISTS (
+		 SELECT 1 FROM visual_work_waiters vw WHERE vw.generation_id=wc.generation_id
+		 AND vw.message_id=wc.message_id AND vw.blob_hash=wc.blob_hash
+		 AND vw.media_input_key=wc.media_input_key AND vw.proposed_revision=wc.proposed_revision
+		 AND vw.fencing_token=wc.fencing_token)`, generationID, now).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count active visual claims: %w", err)
 	}
 	return count, nil
@@ -375,9 +386,10 @@ type VisualPublicationTally struct {
 // a full build quadratic in publication reads.
 func (s *Store) CountVisualPublications(ctx context.Context, generationID int64) ([]VisualPublicationTally, error) {
 	rows, err := s.db.QueryContext(ctx, s.dialect.Rebind(`
-		SELECT state, COALESCE(outcome_kind, ''), COUNT(*)
-		FROM visual_publications WHERE generation_id = ?
-		GROUP BY state, COALESCE(outcome_kind, '')`), generationID)
+		SELECT vp.state, COALESCE(outcome_kind, ''), COUNT(*)
+		FROM visual_publications vp JOIN visual_generations g ON g.id=vp.generation_id
+		WHERE generation_id = ? AND `+visibleVisualPublicationSQL()+`
+		GROUP BY vp.state, COALESCE(outcome_kind, '')`), generationID)
 	if err != nil {
 		return nil, fmt.Errorf("count visual publications: %w", err)
 	}
@@ -411,6 +423,19 @@ func (s *Store) VisualPublicationRevision(ctx context.Context, generationID int6
 	return strconv.FormatInt(count, 10) + "|" + latest.String, nil
 }
 
+// Tombstones describe removals, so the live attachment no longer exists.
+// Keep their status count only while their conversation still admits it.
+func visibleVisualPublicationSQL() string {
+	return "(" + visualPolicyOwnerCurrentSQL("vp") + " OR (vp.state='tombstoned' AND g.state<>'retired' AND EXISTS (SELECT 1 FROM messages m WHERE m.id=vp.message_id AND " + FullMessageWhere("m") + ")))"
+}
+
+func (f VisualPublicationFilter) visibilitySQL() string {
+	if !f.VisibleOnly {
+		return ""
+	}
+	return " AND EXISTS(SELECT 1 FROM visual_generations g WHERE g.id=vp.generation_id AND " + visibleVisualPublicationSQL() + ")"
+}
+
 // ListVisualPublications pages by distinct message ID so every publication
 // owned by one message is returned atomically in a page.
 func (s *Store) ListVisualPublications(
@@ -435,9 +460,9 @@ func (s *Store) ListVisualPublications(
 		       published_revision, prepared_revision, source_fence,
 		       representative_attachment_id, attachment_role, role_source,
 		       current_vector_token, pending_vector_token, state,
-		       outcome_kind, outcome_reason
-		FROM visual_publications
-		WHERE generation_id = ? AND message_id IN (`+sqlPlaceholders(len(messageIDs))+`)
+		       outcome_kind, outcome_reason, COALESCE(shared_input_key,'')
+		FROM visual_publications vp
+		WHERE generation_id = ?`+filter.visibilitySQL()+` AND message_id IN (`+sqlPlaceholders(len(messageIDs))+`)
 		ORDER BY message_id, blob_hash, media_input_key`), args...)
 	if err != nil {
 		return VisualPublicationPage{}, fmt.Errorf("list visual publications: %w", err)
@@ -470,7 +495,7 @@ func (s *Store) visualPublicationMessagePage(
 		if filter.AfterMessageID != 0 || filter.LimitMessages != 0 {
 			return nil, false, errors.New("explicit publication message IDs cannot be combined with pagination")
 		}
-		ids, err := normalizedPositiveIDs(filter.MessageIDs, 10_000)
+		ids, err := normalizedPositiveIDs(filter.MessageIDs)
 		if err != nil {
 			return nil, false, err
 		}
@@ -480,8 +505,8 @@ func (s *Store) visualPublicationMessagePage(
 			args = append(args, id)
 		}
 		rows, err := s.db.QueryContext(ctx, s.dialect.Rebind(`
-			SELECT DISTINCT message_id FROM visual_publications
-			WHERE generation_id = ? AND message_id IN (`+sqlPlaceholders(len(ids))+`)
+			SELECT DISTINCT message_id FROM visual_publications vp
+			WHERE generation_id = ?`+filter.visibilitySQL()+` AND message_id IN (`+sqlPlaceholders(len(ids))+`)
 			ORDER BY message_id`), args...)
 		if err != nil {
 			return nil, false, fmt.Errorf("select visual publication messages: %w", err)
@@ -498,8 +523,8 @@ func (s *Store) visualPublicationMessagePage(
 		return nil, false, errors.New("visual publication message limit must be between 1 and 1000")
 	}
 	rows, err := s.db.QueryContext(ctx, s.dialect.Rebind(`
-		SELECT DISTINCT message_id FROM visual_publications
-		WHERE generation_id = ? AND message_id > ?
+		SELECT DISTINCT message_id FROM visual_publications vp
+		WHERE generation_id = ?`+filter.visibilitySQL()+` AND message_id > ?
 		ORDER BY message_id LIMIT ?`), generationID, filter.AfterMessageID, limit+1)
 	if err != nil {
 		return nil, false, fmt.Errorf("page visual publication messages: %w", err)
@@ -525,7 +550,7 @@ func scanVisualPublicationRow(scanner scanner) (VisualPublication, error) {
 		&publication.Owner.BlobHash, &publication.Owner.MediaInputKey,
 		&published, &prepared, &publication.SourceFence, &representative,
 		&publication.Role, &publication.RoleSource, &current, &pending,
-		&publication.State, &outcomeKind, &outcomeReason,
+		&publication.State, &outcomeKind, &outcomeReason, &publication.SharedInputKey,
 	); err != nil {
 		return VisualPublication{}, fmt.Errorf("scan visual publication: %w", err)
 	}

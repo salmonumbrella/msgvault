@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/msgvault/internal/sqliteutil"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/vector"
+	"go.kenn.io/msgvault/internal/vector/float32blob"
 )
 
 const listIDSchemaRequiredErrorText = "List-Id filter requires messages.list_id; open the archive with a writable msgvault version first"
@@ -1079,32 +1080,12 @@ func countExistingMessages(ctx context.Context, tx *sql.Tx, gen vector.Generatio
 	return n, nil
 }
 
-// float32SliceBlob converts a float32 slice to the little-endian byte
-// representation that sqlite-vec expects.
 func float32SliceBlob(v []float32) []byte {
-	buf := make([]byte, 4*len(v))
-	for i, f := range v {
-		bits := math.Float32bits(f)
-		buf[4*i] = byte(bits & 0xff)
-		buf[4*i+1] = byte((bits >> 8) & 0xff)
-		buf[4*i+2] = byte((bits >> 16) & 0xff)
-		buf[4*i+3] = byte(bits >> 24)
-	}
-	return buf
+	return float32blob.Encode(v)
 }
 
-// blobToFloat32 decodes the little-endian byte representation produced
-// by float32SliceBlob back into a float32 slice of length dim.
 func blobToFloat32(b []byte, dim int) ([]float32, error) {
-	if len(b) != 4*dim {
-		return nil, fmt.Errorf("blob length %d does not match dimension %d", len(b), dim)
-	}
-	out := make([]float32, dim)
-	for i := range dim {
-		bits := uint32(b[4*i]) | uint32(b[4*i+1])<<8 | uint32(b[4*i+2])<<16 | uint32(b[4*i+3])<<24
-		out[i] = math.Float32frombits(bits)
-	}
-	return out, nil
+	return float32blob.Decode(b, dim)
 }
 
 // LoadVector returns the embedding for a specific message in the active

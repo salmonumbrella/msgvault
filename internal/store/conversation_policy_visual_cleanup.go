@@ -22,7 +22,23 @@ type VisualPolicyCleanupPage struct {
 }
 
 func visualPolicyOwnerCurrentSQL(alias string) string {
-	return fmt.Sprintf(`g.state<>'retired' AND EXISTS(SELECT 1 FROM messages m WHERE m.id=%[1]s.message_id AND `+LiveMessagesWhere("m", true)+` AND `+FullMessageWhere("m")+` AND EXISTS(SELECT 1 FROM attachments a WHERE a.message_id=m.id AND a.attachment_role='standalone' AND a.role_source IN ('mime_disposition','provider_explicit','importer_semantics','raw_mime_repair') AND (LOWER(COALESCE(a.content_hash,''))=%[1]s.blob_hash OR (COALESCE(a.content_hash,'')='' AND LOWER(a.storage_path)=SUBSTR(%[1]s.blob_hash,1,2)||'/'||%[1]s.blob_hash))))`, alias)
+	return "g.state<>'retired' AND " + visualOwnerSupportSQL(alias, "")
+}
+
+// visualOwnerSupportSQL optionally excludes the attachment being changed so
+// a second occurrence, rather than the changed row, must support the owner.
+func visualOwnerSupportSQL(alias, excludeAttachment string) string {
+	exclude := ""
+	if excludeAttachment != "" {
+		exclude = " AND a.id<>" + excludeAttachment
+	}
+	return fmt.Sprintf(`EXISTS (SELECT 1 FROM messages m WHERE m.id=%[1]s.message_id
+		AND `+LiveMessagesWhere("m", true)+` AND `+FullMessageWhere("m")+`
+		AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id=m.id`+exclude+`
+		 AND a.attachment_role='standalone'
+		 AND a.role_source IN ('mime_disposition','provider_explicit','importer_semantics','raw_mime_repair')
+		 AND (LOWER(COALESCE(a.content_hash,''))=%[1]s.blob_hash
+		      OR (COALESCE(a.content_hash,'')='' AND LOWER(a.storage_path)=SUBSTR(%[1]s.blob_hash,1,2)||'/'||%[1]s.blob_hash))))`, alias)
 }
 
 // VisualPolicyTokenCurrent uses current publication/claim authority under W.
@@ -36,6 +52,7 @@ func (s *Store) VisualPolicyTokenCurrent(ctx context.Context, tx *sql.Tx, token 
  WHERE `+visualPolicyOwnerCurrentSQL("vp")+` AND (
  (vp.current_vector_token=? AND vp.state='current') OR
  (vp.pending_vector_token=? AND EXISTS(SELECT 1 FROM visual_work_claims wc JOIN messages m ON m.id=wc.message_id
+ JOIN visual_work_waiters vw ON vw.generation_id=wc.generation_id AND vw.message_id=wc.message_id AND vw.blob_hash=wc.blob_hash AND vw.media_input_key=wc.media_input_key AND vw.proposed_revision=wc.proposed_revision AND vw.fencing_token=wc.fencing_token AND vw.waiter_token=SUBSTR(vp.pending_vector_token,1,32)
  WHERE wc.generation_id=vp.generation_id AND wc.message_id=vp.message_id AND wc.blob_hash=vp.blob_hash AND wc.media_input_key=vp.media_input_key
  AND wc.proposed_revision=vp.prepared_revision AND wc.source_fence=vp.source_fence
  AND COALESCE(CAST(m.content_changed_at AS TEXT),'')=wc.claimed_content_stamp
@@ -114,7 +131,10 @@ func (s *Store) revokeVisualPolicyTokens(ctx context.Context, tx *sql.Tx, after 
 		}
 		if missing || !row.eligible {
 			args := []any{row.cursor.GenerationID, row.cursor.Owner.MessageID, row.cursor.Owner.BlobHash, row.cursor.Owner.MediaInputKey}
-			if _, err := tx.ExecContext(ctx, s.Rebind(`UPDATE visual_publications SET state='tombstoned',outcome_kind=NULL,outcome_reason=NULL WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?`), args...); err != nil {
+			if _, err := tx.ExecContext(ctx, s.Rebind(`UPDATE visual_publications SET state='tombstoned',shared_input_key=NULL,outcome_kind=NULL,outcome_reason=NULL WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?`), args...); err != nil {
+				return page, err
+			}
+			if _, err := tx.ExecContext(ctx, s.Rebind(`DELETE FROM visual_shared_input_refs WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?`), args...); err != nil {
 				return page, err
 			}
 			if _, err := tx.ExecContext(ctx, s.Rebind(`DELETE FROM visual_work_claims WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?`), args...); err != nil {

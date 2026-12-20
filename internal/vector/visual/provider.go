@@ -28,6 +28,16 @@ type Provider interface {
 	EmbedQuery(ctx context.Context, query QueryInput) ([]float32, Usage, error)
 }
 
+// preparedDocuments keeps the exact input to be dispatched after preparation.
+// Providers without a separate preparation stage continue to use Provider.
+type preparedDocuments interface {
+	embed(ctx context.Context) ([]EmbeddingResult, error)
+}
+
+type preparingProvider interface {
+	prepareDocuments(ctx context.Context, documents []DocumentInput) (preparedDocuments, error)
+}
+
 type SearchRequest struct {
 	GenerationID GenerationID
 	Vector       []float32

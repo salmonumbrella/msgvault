@@ -72,6 +72,9 @@ type VisualWorkClaim struct {
 	// ContentStamp is the owning message's content_changed_at stamp at claim
 	// time; commit refuses when the live stamp differs.
 	ContentStamp string
+	// WaiterToken identifies this queue incarnation even if a claim row is
+	// deleted and its numeric fencing counter later starts over.
+	WaiterToken string
 }
 
 type PreparedVisualPublication struct {
@@ -95,6 +98,7 @@ const (
 )
 
 type VisualPublication struct {
+	SharedInputKey             string
 	GenerationID               int64
 	Owner                      VisualOwner
 	PublishedRevision          string
@@ -355,6 +359,12 @@ func (s *Store) EnsureVisualGeneration(
 			if _, err := q.Exec(`DELETE FROM visual_work_claims WHERE generation_id = ?`, generation.ID); err != nil {
 				return err
 			}
+			if _, err := q.Exec(`DELETE FROM visual_work_waiters WHERE generation_id = ?`, generation.ID); err != nil {
+				return err
+			}
+			if _, err := q.Exec(`DELETE FROM visual_shared_inputs WHERE generation_id = ?`, generation.ID); err != nil {
+				return err
+			}
 			if _, err := q.Exec(`DELETE FROM visual_publications WHERE generation_id = ?`, generation.ID); err != nil {
 				return err
 			}
@@ -406,6 +416,11 @@ func (s *Store) ClaimVisualWork(
 	claim.GenerationID = request.GenerationID
 	claim.Owner = request.Owner
 	claim.ProposedRevision = request.ProposedRevision
+	waiterToken, err := newVisualVectorToken()
+	if err != nil {
+		return VisualWorkClaim{}, false, err
+	}
+	claim.WaiterToken = waiterToken
 	stampExpr := visualContentStampExpr
 	stampArgs := []any{}
 	if request.ExpectedContentStamp != nil {
@@ -420,11 +435,11 @@ func (s *Store) ClaimVisualWork(
 	claimed := false
 	// The policy check reads before the claim writes, so a peer commit in
 	// between fails SQLite's snapshot upgrade. Rerun the whole transaction.
-	err := retryBusyWriteErr(ctx, s, "claim visual work", func() error {
+	err = retryBusyWriteErr(ctx, s, "claim visual work", func() error {
 		claimed = false
 		return s.withConversationPolicySourceMaintenanceGate(ctx, func(tx *loggedTx) error {
 			q := boundQuerier{ctx: ctx, q: tx}
-			if err := verifyVisualGenerationLive(q, request.GenerationID); err != nil {
+			if err := s.verifyVisualGenerationLive(q, request.GenerationID); err != nil {
 				return err
 			}
 			if err := verifyVisualOwner(q, request.Owner); err != nil {
@@ -433,7 +448,35 @@ func (s *Store) ClaimVisualWork(
 			if err := s.CheckConversationPolicyMessagesTx(ctx, tx.Tx, []int64{request.Owner.MessageID}); err != nil {
 				return err
 			}
-			err := q.QueryRow(`
+			// Claims are keyed by revision, but the retry row is per owner.
+			// Serialize contenders even when neither revision exists yet, so
+			// a foreign worker cannot replace a live claim's retry authority.
+			if s.IsPostgreSQL() {
+				var id int64
+				if err := q.QueryRow(`SELECT id FROM messages WHERE id=? FOR NO KEY UPDATE`, request.Owner.MessageID).Scan(&id); err != nil {
+					return err
+				}
+			}
+			var foreign VisualWorkClaim
+			foreign.GenerationID, foreign.Owner = request.GenerationID, request.Owner
+			err := q.QueryRow(`SELECT wc.proposed_revision,wc.lease_owner,wc.lease_expires_at,wc.fencing_token,wc.source_fence,wc.claimed_content_stamp
+				FROM visual_work_claims wc JOIN visual_work_waiters vw
+				  ON vw.generation_id=wc.generation_id AND vw.message_id=wc.message_id
+				  AND vw.blob_hash=wc.blob_hash AND vw.media_input_key=wc.media_input_key
+				  AND vw.proposed_revision=wc.proposed_revision AND vw.fencing_token=wc.fencing_token
+				WHERE wc.generation_id=? AND wc.message_id=? AND wc.blob_hash=? AND wc.media_input_key=?
+				  AND wc.proposed_revision<>? AND wc.lease_expires_at>?`,
+				request.GenerationID, request.Owner.MessageID, request.Owner.BlobHash, request.Owner.MediaInputKey,
+				request.ProposedRevision, request.Now.UTC()).Scan(&foreign.ProposedRevision, &foreign.LeaseOwner,
+				&foreign.LeaseExpiresAt, &foreign.FencingToken, &foreign.SourceFence, &foreign.ContentStamp)
+			if err == nil {
+				claim = foreign
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			err = q.QueryRow(`
 		INSERT INTO visual_work_claims
 			(generation_id, message_id, blob_hash, media_input_key,
 			 proposed_revision, lease_owner, lease_expires_at, fencing_token,
@@ -455,6 +498,25 @@ func (s *Store) ClaimVisualWork(
 				&claim.ContentStamp,
 			)
 			if err == nil {
+				// Keep retry work separate from the lease. A crash after this
+				// transaction but before publication must remain discoverable
+				// even when the baseline or journal has already advanced.
+				if _, err := q.Exec(`
+					INSERT INTO visual_work_waiters
+						(generation_id, message_id, blob_hash, media_input_key,
+						 proposed_revision,
+						 fencing_token, waiter_token, next_attempt_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+					ON CONFLICT (generation_id, message_id, blob_hash, media_input_key)
+					DO UPDATE SET input_key=NULL,
+					 proposed_revision=excluded.proposed_revision,
+					 fencing_token=excluded.fencing_token, waiter_token=excluded.waiter_token,
+					 next_attempt_at=excluded.next_attempt_at`,
+					claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash,
+					claim.Owner.MediaInputKey, claim.ProposedRevision,
+					claim.FencingToken, claim.WaiterToken, claim.LeaseExpiresAt); err != nil {
+					return err
+				}
 				claimed = true
 				return nil
 			}
@@ -485,9 +547,10 @@ func (s *Store) RenewVisualWork(
 		WHERE generation_id = ? AND message_id = ? AND blob_hash = ?
 		  AND media_input_key = ? AND proposed_revision = ?
 		  AND lease_owner = ? AND fencing_token = ? AND lease_expires_at > ?
+		  AND `+visualClaimWaiterAuthority+`
 	`, now.Add(leaseDuration), claim.GenerationID, claim.Owner.MessageID,
 		claim.Owner.BlobHash, claim.Owner.MediaInputKey, claim.ProposedRevision,
-		claim.LeaseOwner, claim.FencingToken, now)
+		claim.LeaseOwner, claim.FencingToken, now, claim.WaiterToken)
 	return visualClaimMutationResult(result, err, "renew")
 }
 
@@ -499,9 +562,10 @@ func (s *Store) ReleaseVisualWork(ctx context.Context, claim VisualWorkClaim) er
 		WHERE generation_id = ? AND message_id = ? AND blob_hash = ?
 		  AND media_input_key = ? AND proposed_revision = ?
 		  AND lease_owner = ? AND fencing_token = ?
+		  AND `+visualClaimWaiterAuthority+`
 	`, claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash,
 		claim.Owner.MediaInputKey, claim.ProposedRevision,
-		claim.LeaseOwner, claim.FencingToken)
+		claim.LeaseOwner, claim.FencingToken, claim.WaiterToken)
 	return visualClaimMutationResult(result, err, "release")
 }
 
@@ -517,13 +581,19 @@ func (s *Store) PrepareVisualPublication(
 	if err != nil {
 		return "", err
 	}
+	// Bind every fresh native token to this claim incarnation. The random
+	// suffix remains unique when one claim reserves more than one token.
+	if len(prepared.Claim.WaiterToken) != 32 {
+		return "", ErrVisualClaimLost
+	}
+	token = prepared.Claim.WaiterToken + token
 	sourceChanged := false
 	err = s.withConversationPolicySourceMaintenanceGate(ctx, func(tx *loggedTx) error {
 		q := boundQuerier{ctx: ctx, q: tx}
-		if err := verifyVisualGenerationLive(q, prepared.Claim.GenerationID); err != nil {
+		if err := s.verifyVisualGenerationLive(q, prepared.Claim.GenerationID); err != nil {
 			return err
 		}
-		if err := verifyVisualClaim(q, prepared.Claim, time.Now().UTC()); err != nil {
+		if err := s.verifyVisualClaim(q, prepared.Claim, time.Now().UTC()); err != nil {
 			return err
 		}
 		if err := verifyVisualOwner(q, prepared.Claim.Owner); err != nil {
@@ -598,16 +668,27 @@ func (s *Store) CommitVisualPublication(
 	claim VisualWorkClaim,
 	vectorToken string,
 ) error {
+	return s.CommitVisualPublicationWithInputKey(ctx, claim, vectorToken, "")
+}
+
+// CommitVisualPublicationWithInputKey records coverage without granting reuse
+// authority to deployments without an immutable model identity.
+func (s *Store) CommitVisualPublicationWithInputKey(ctx context.Context, claim VisualWorkClaim, vectorToken, inputKey string) error {
 	if vectorToken == "" {
 		return errors.New("visual vector token is required")
+	}
+	if inputKey != "" {
+		if _, err := hex.DecodeString(inputKey); err != nil || len(inputKey) != 64 {
+			return errors.New("invalid visual input key")
+		}
 	}
 	sourceChanged := false
 	err := s.withConversationPolicySourceMaintenanceGate(ctx, func(tx *loggedTx) error {
 		q := boundQuerier{ctx: ctx, q: tx}
-		if err := verifyVisualGenerationLive(q, claim.GenerationID); err != nil {
+		if err := s.verifyVisualGenerationLive(q, claim.GenerationID); err != nil {
 			return err
 		}
-		if err := verifyVisualClaim(q, claim, time.Now().UTC()); err != nil {
+		if err := s.verifyVisualClaim(q, claim, time.Now().UTC()); err != nil {
 			return err
 		}
 		changed, err := visualOwnerChangedAfter(q, claim.Owner, claim.SourceFence)
@@ -655,42 +736,10 @@ func (s *Store) CommitVisualPublication(
 			}
 			return releaseVisualClaim(q, s.dialect, claim)
 		}
-		// The replaced current token is recorded in the obsolete-token
-		// ledger in the same transaction that drops it, so a failed inline
-		// backend delete is retried by the sweep instead of orphaning the
-		// vector. The ledger is multi-row: parking one token never evicts
-		// another still awaiting cleanup.
-		if _, err := q.Exec(`
-			INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
-			SELECT generation_id, current_vector_token FROM visual_publications
-			WHERE generation_id = ? AND message_id = ? AND blob_hash = ?
-			  AND media_input_key = ? AND pending_vector_token = ?
-			  AND current_vector_token IS NOT NULL AND current_vector_token <> pending_vector_token
-			ON CONFLICT (generation_id, vector_token) DO NOTHING
-		`, claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash,
-			claim.Owner.MediaInputKey, vectorToken); err != nil {
+		if err := dropVisualReference(q, claim.GenerationID, claim.Owner); err != nil {
 			return err
 		}
-		result, err := q.Exec(`
-			UPDATE visual_publications
-			SET published_revision = prepared_revision,
-			    prepared_revision = NULL,
-			    current_vector_token = pending_vector_token,
-			    pending_vector_token = NULL,
-			    state = 'current', outcome_kind = NULL, outcome_reason = NULL,
-			    updated_at = `+s.dialect.Now()+`
-			WHERE generation_id = ? AND message_id = ? AND blob_hash = ?
-			  AND media_input_key = ? AND pending_vector_token = ?
-		`, claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash,
-			claim.Owner.MediaInputKey, vectorToken)
-		if err != nil {
-			return err
-		}
-		rows, err := result.RowsAffected()
-		if err != nil || rows != 1 {
-			return ErrVisualClaimLost
-		}
-		return releaseVisualClaim(q, s.dialect, claim)
+		return s.publishVisualToken(q, claim, vectorToken, inputKey)
 	})
 	if err != nil {
 		return err
@@ -699,6 +748,51 @@ func (s *Store) CommitVisualPublication(
 		return ErrVisualSourceChanged
 	}
 	return nil
+}
+
+func (s *Store) publishVisualToken(q querier, claim VisualWorkClaim, vectorToken, inputKey string) error {
+	if !strings.HasPrefix(vectorToken, claim.WaiterToken) {
+		return ErrVisualClaimLost
+	}
+	// The replaced current token is recorded in the obsolete-token
+	// ledger in the same transaction that drops it, so a failed inline
+	// backend delete is retried by the sweep instead of orphaning the
+	// vector. The ledger is multi-row: parking one token never evicts
+	// another still awaiting cleanup.
+	if _, err := q.Exec(`
+			INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
+			SELECT generation_id, current_vector_token FROM visual_publications
+			WHERE generation_id = ? AND message_id = ? AND blob_hash = ?
+			  AND media_input_key = ? AND pending_vector_token = ?
+			  AND current_vector_token IS NOT NULL AND current_vector_token <> pending_vector_token
+			ON CONFLICT (generation_id, vector_token) DO NOTHING
+		`, claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash,
+		claim.Owner.MediaInputKey, vectorToken); err != nil {
+		return err
+	}
+	result, err := q.Exec(`
+			UPDATE visual_publications
+			SET published_revision = prepared_revision, shared_input_key = NULLIF(?, ''),
+			    prepared_revision = NULL,
+			    current_vector_token = pending_vector_token,
+			    pending_vector_token = NULL,
+			    state = 'current', outcome_kind = NULL, outcome_reason = NULL,
+			    updated_at = `+s.dialect.Now()+`
+			WHERE generation_id = ? AND message_id = ? AND blob_hash = ?
+			  AND media_input_key = ? AND pending_vector_token = ? AND prepared_revision = ?
+		`, inputKey, claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash,
+		claim.Owner.MediaInputKey, vectorToken, claim.ProposedRevision)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil || rows != 1 {
+		return ErrVisualClaimLost
+	}
+	if err := releaseVisualClaim(q, s.dialect, claim); err != nil {
+		return err
+	}
+	return finishVisualWaiter(q, claim)
 }
 
 // RestoreVisualPublication re-exposes an existing vector when the exact model
@@ -717,7 +811,10 @@ func (s *Store) RestoreVisualPublication(
 	}
 	return s.withConversationPolicySourceMaintenanceGate(ctx, func(tx *loggedTx) error {
 		q := boundQuerier{ctx: ctx, q: tx}
-		if err := verifyVisualClaim(q, prepared.Claim, time.Now().UTC()); err != nil {
+		if err := s.verifyVisualGenerationLive(q, prepared.Claim.GenerationID); err != nil {
+			return err
+		}
+		if err := s.verifyVisualClaim(q, prepared.Claim, time.Now().UTC()); err != nil {
 			return err
 		}
 		if err := verifyVisualOwner(q, prepared.Claim.Owner); err != nil {
@@ -761,7 +858,22 @@ func (s *Store) RestoreVisualPublication(
 		if err != nil || rows != 1 {
 			return ErrVisualSourceChanged
 		}
-		return releaseVisualClaim(q, s.dialect, prepared.Claim)
+		// An input-preserving edit retained the published reference. Refresh
+		// its source fence only after the exact revision and token matched.
+		claim := prepared.Claim
+		if _, err := q.Exec(`UPDATE visual_shared_input_refs SET source_fence=?,claimed_content_stamp=?
+			WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=? AND revision=?
+			  AND input_key=(SELECT shared_input_key FROM visual_publications
+			    WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?)`,
+			claim.SourceFence, claim.ContentStamp, claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash,
+			claim.Owner.MediaInputKey, claim.ProposedRevision, claim.GenerationID, claim.Owner.MessageID,
+			claim.Owner.BlobHash, claim.Owner.MediaInputKey); err != nil {
+			return err
+		}
+		if err := releaseVisualClaim(q, s.dialect, prepared.Claim); err != nil {
+			return err
+		}
+		return finishVisualWaiter(q, prepared.Claim)
 	})
 }
 
@@ -776,7 +888,10 @@ func (s *Store) RejectVisualPublication(
 	sourceChanged, journaled := false, false
 	err := s.withConversationPolicySourceMaintenanceGate(ctx, func(tx *loggedTx) error {
 		q := boundQuerier{ctx: ctx, q: tx}
-		if err := verifyVisualClaim(q, claim, time.Now().UTC()); err != nil {
+		if err := s.verifyVisualGenerationLive(q, claim.GenerationID); err != nil {
+			return err
+		}
+		if err := s.verifyVisualClaim(q, claim, time.Now().UTC()); err != nil {
 			return err
 		}
 		// A rejection recorded for a moved source would mask the change: a
@@ -838,7 +953,16 @@ func (s *Store) RejectVisualPublication(
 			outcome.Kind, outcome.Reason); err != nil {
 			return err
 		}
-		return releaseVisualClaim(q, s.dialect, claim)
+		if err := releaseVisualClaim(q, s.dialect, claim); err != nil {
+			return err
+		}
+		if outcome.Kind == "terminal" {
+			if err := dropVisualReference(q, claim.GenerationID, claim.Owner); err != nil {
+				return err
+			}
+			return finishVisualWaiter(q, claim)
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -871,10 +995,13 @@ func (s *Store) TombstoneVisualOwner(
 		DO UPDATE SET
 			source_fence = excluded.source_fence,
 			pending_vector_token = NULL,
-			state = 'tombstoned',
+			state = 'tombstoned', shared_input_key = NULL,
 			updated_at = `+s.dialect.Now()+`
 	`, generationID, owner.MessageID, owner.BlobHash, owner.MediaInputKey, sourceFence)
-		return err
+		if err != nil {
+			return err
+		}
+		return dropVisualReference(boundQuerier{ctx: ctx, q: tx}, generationID, owner)
 	})
 }
 
@@ -895,13 +1022,13 @@ func (s *Store) GetVisualPublication(
 		SELECT published_revision, prepared_revision, source_fence,
 		       representative_attachment_id, attachment_role, role_source,
 		       current_vector_token, pending_vector_token, state,
-		       outcome_kind, outcome_reason
+		       outcome_kind, outcome_reason, COALESCE(shared_input_key,'')
 		FROM visual_publications
 		WHERE generation_id = ? AND message_id = ? AND blob_hash = ? AND media_input_key = ?
 	`, generationID, owner.MessageID, owner.BlobHash, owner.MediaInputKey).Scan(
 		&published, &prepared, &publication.SourceFence, &representative,
 		&publication.Role, &publication.RoleSource, &current, &pending,
-		&publication.State, &outcomeKind, &outcomeReason,
+		&publication.State, &outcomeKind, &outcomeReason, &publication.SharedInputKey,
 	)
 	if err != nil {
 		return VisualPublication{}, err
@@ -955,9 +1082,15 @@ func validateVisualClaimRequest(request VisualClaimRequest) error {
 // generation. Retirement marks the generation first and then enumerates
 // tokens; without this fence a racing worker could publish after the
 // enumeration and leave its vector behind in the backend.
-func verifyVisualGenerationLive(q querier, generationID int64) error {
+func (s *Store) verifyVisualGenerationLive(q querier, generationID int64) error {
 	var state VisualGenerationState
-	if err := q.QueryRow(`SELECT state FROM visual_generations WHERE id = ?`,
+	query := `SELECT state FROM visual_generations WHERE id = ?`
+	if s.IsPostgreSQL() {
+		// Keep retirement from passing its token enumeration until this
+		// publication transaction has either committed or rolled back.
+		query += ` FOR SHARE`
+	}
+	if err := q.QueryRow(query,
 		generationID).Scan(&state); err != nil {
 		return fmt.Errorf("read visual generation state: %w", err)
 	}
@@ -978,16 +1111,62 @@ func validateVisualOwner(owner VisualOwner) error {
 	return nil
 }
 
-func verifyVisualClaim(q querier, claim VisualWorkClaim, now time.Time) error {
+// The waiter incarnation remains unique even if claim rows are removed and
+// re-created with the same numeric fencing token and lease owner.
+const visualClaimWaiterAuthority = `EXISTS (SELECT 1 FROM visual_work_waiters vw
+	WHERE vw.generation_id=visual_work_claims.generation_id
+	AND vw.message_id=visual_work_claims.message_id AND vw.blob_hash=visual_work_claims.blob_hash
+	AND vw.media_input_key=visual_work_claims.media_input_key
+	AND vw.proposed_revision=visual_work_claims.proposed_revision
+	AND vw.fencing_token=visual_work_claims.fencing_token AND vw.waiter_token=?)`
+
+func (s *Store) verifyVisualClaim(q querier, claim VisualWorkClaim, now time.Time) error {
+	if s.IsPostgreSQL() {
+		// Claim takeover locks the claim row before updating the waiter. Hold
+		// both rows through publication so a successor cannot supersede this
+		// authority between its check and the pending/publication mutation.
+		var expires time.Time
+		err := q.QueryRow(`SELECT lease_expires_at FROM visual_work_claims
+			WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?
+			  AND proposed_revision=? AND lease_owner=? AND fencing_token=? AND source_fence=? AND claimed_content_stamp=? FOR UPDATE`,
+			claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash, claim.Owner.MediaInputKey,
+			claim.ProposedRevision, claim.LeaseOwner, claim.FencingToken, claim.SourceFence, claim.ContentStamp).Scan(&expires)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrVisualClaimLost
+		}
+		if err != nil {
+			return err
+		}
+		var waiterToken string
+		err = q.QueryRow(`SELECT waiter_token FROM visual_work_waiters
+			WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?
+			  AND proposed_revision=? AND fencing_token=? AND waiter_token=? FOR UPDATE`,
+			claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash, claim.Owner.MediaInputKey,
+			claim.ProposedRevision, claim.FencingToken, claim.WaiterToken).Scan(&waiterToken)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrVisualClaimLost
+		}
+		if err != nil {
+			return err
+		}
+		// Lock acquisition may have waited; use the current clock after the
+		// wait, rather than accepting a lease that expired while blocked.
+		if !expires.After(time.Now().UTC()) {
+			return ErrVisualClaimLost
+		}
+		return nil
+	}
 	var exists bool
 	if err := q.QueryRow(`SELECT EXISTS (
 		SELECT 1 FROM visual_work_claims
 		WHERE generation_id = ? AND message_id = ? AND blob_hash = ?
 		  AND media_input_key = ? AND proposed_revision = ?
 		  AND lease_owner = ? AND fencing_token = ? AND lease_expires_at > ?
+		  AND source_fence = ? AND claimed_content_stamp = ?
+		  AND `+visualClaimWaiterAuthority+`
 	)`, claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash,
 		claim.Owner.MediaInputKey, claim.ProposedRevision,
-		claim.LeaseOwner, claim.FencingToken, now).Scan(&exists); err != nil {
+		claim.LeaseOwner, claim.FencingToken, now, claim.SourceFence, claim.ContentStamp, claim.WaiterToken).Scan(&exists); err != nil {
 		return err
 	}
 	if !exists {
@@ -1090,10 +1269,19 @@ func releaseVisualClaim(q querier, dialect Dialect, claim VisualWorkClaim) error
 		WHERE generation_id = ? AND message_id = ? AND blob_hash = ?
 		  AND media_input_key = ? AND proposed_revision = ?
 		  AND lease_owner = ? AND fencing_token = ?
+		  AND `+visualClaimWaiterAuthority+`
 	`, claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash,
 		claim.Owner.MediaInputKey, claim.ProposedRevision,
-		claim.LeaseOwner, claim.FencingToken)
+		claim.LeaseOwner, claim.FencingToken, claim.WaiterToken)
 	return visualClaimMutationResult(result, err, "release")
+}
+
+func finishVisualWaiter(q querier, claim VisualWorkClaim) error {
+	_, err := q.Exec(`DELETE FROM visual_work_waiters
+		WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?
+		  AND proposed_revision=? AND fencing_token=? AND waiter_token=?`, claim.GenerationID, claim.Owner.MessageID,
+		claim.Owner.BlobHash, claim.Owner.MediaInputKey, claim.ProposedRevision, claim.FencingToken, claim.WaiterToken)
+	return err
 }
 
 func newVisualVectorToken() (string, error) {

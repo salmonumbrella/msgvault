@@ -55,6 +55,57 @@ func TestFullReconcileClaimsExactRevisionAndCompletesBaseline(t *testing.T) {
 	assert.Equal(consumer.BaselineSequence, sourceFence)
 }
 
+func TestReplayRecoversExpiredClaimWithoutPublication(t *testing.T) {
+	f := storetest.New(t)
+	generation := testVisualGeneration(t, f)
+	messageID := testVisualCandidate(t, f, "crashed-owner", strings.Repeat("a1", 32))
+	r := testReconciler(t, f, generation.ID, memoryOpener{data: encodedPNG(t, 2, 2)}, "visual-test/waiter-recovery")
+	first, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, first.Work, 1)
+	consumer, err := f.Store.GetAttachmentChangeConsumer(t.Context(), r.config.ConsumerKey)
+	require.NoError(t, err)
+	// Simulate another coordinator having completed the baseline before the
+	// claimant crashed, and expire the lease without making a publication.
+	require.NoError(t, f.Store.CompleteAttachmentChangeReconciliation(t.Context(), consumer.ConsumerKey, consumer.BaselineSequence))
+	require.NoError(t, f.Store.ReleaseVisualWork(t.Context(), first.Work[0].Claim))
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE visual_work_waiters SET next_attempt_at=? WHERE generation_id=?`), time.Now().Add(-time.Minute), generation.ID)
+	require.NoError(t, err)
+	_, err = f.Store.GetVisualPublication(t.Context(), generation.ID, first.Work[0].Claim.Owner)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	replayed, err := r.Replay(t.Context())
+	require.NoError(t, err)
+	require.Len(t, replayed.Work, 1)
+	assert.Equal(t, messageID, replayed.Work[0].Claim.Owner.MessageID)
+	assert.Greater(t, replayed.Work[0].Claim.FencingToken, first.Work[0].Claim.FencingToken)
+	publishReconciledWork(t, f, replayed.Work[0])
+	var remaining int
+	require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`SELECT COUNT(*) FROM visual_work_waiters WHERE generation_id=?`), generation.ID).Scan(&remaining))
+	assert.Zero(t, remaining)
+}
+
+func TestReplayRevokesUnpublishedWaiterAfterAttachmentDeletion(t *testing.T) {
+	f := storetest.New(t)
+	generation := testVisualGeneration(t, f)
+	messageID := testVisualCandidate(t, f, "removed-owner", strings.Repeat("a2", 32))
+	r := testReconciler(t, f, generation.ID, memoryOpener{data: encodedPNG(t, 2, 2)}, "visual-test/waiter-deletion")
+	first, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, first.Work, 1)
+	consumer, err := f.Store.GetAttachmentChangeConsumer(t.Context(), r.config.ConsumerKey)
+	require.NoError(t, err)
+	require.NoError(t, f.Store.CompleteAttachmentChangeReconciliation(t.Context(), consumer.ConsumerKey, consumer.BaselineSequence))
+	require.NoError(t, f.Store.ReleaseVisualWork(t.Context(), first.Work[0].Claim))
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`DELETE FROM attachments WHERE message_id=?`), messageID)
+	require.NoError(t, err)
+	result, err := r.Replay(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, result.Work)
+	var remaining int
+	require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`SELECT COUNT(*) FROM visual_work_waiters WHERE generation_id=?`), generation.ID).Scan(&remaining))
+	assert.Zero(t, remaining)
+}
+
 func TestFullReconcileMediaOnlyDoesNotReadMessageBody(t *testing.T) {
 	f := storetest.New(t)
 	generation := testVisualGeneration(t, f)
@@ -184,35 +235,131 @@ func TestReplayDoesNotAdvanceCursorBeforeDurableDecision(t *testing.T) {
 func TestReplayRestoresSameRevisionWithoutProviderWork(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	f := storetest.New(t)
-	generation := testVisualGeneration(t, f)
-	messageID := testVisualCandidate(t, f, "reconcile-preserve", strings.Repeat("ab", 32))
-	reconciler := testReconciler(t, f, generation.ID,
-		memoryOpener{data: encodedPNG(t, 2, 2)}, "visual-test/preserve")
-
+	f, reconciler, newWorker, calls := builtinReuseFixture(t, nil, "reconcile-preserve")
+	generationID := reconciler.config.GenerationID
 	initial, err := reconciler.FullReconcile(t.Context())
 	require.NoError(err)
 	require.Len(initial.Work, 1)
-	publishReconciledWork(t, f, initial.Work[0])
+	owner := initial.Work[0].Claim.Owner
+	messageID := owner.MessageID
+	first, err := newWorker().Run(t.Context(), initial.Work)
+	require.NoError(err)
+	require.EqualValues(1, first.Published)
+	require.EqualValues(1, calls.Load())
 	initial, err = reconciler.FullReconcile(t.Context())
 	require.NoError(err)
 	require.Empty(initial.Work)
-	before := visualPublicationForMessage(t, f, generation.ID, messageID)
+	before := visualPublicationForMessage(t, f, generationID, messageID)
 
-	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
-		`UPDATE attachments SET filename = ? WHERE message_id = ?`), "renamed.png", messageID)
-	require.NoError(err)
-	stale := visualPublicationForMessage(t, f, generation.ID, messageID)
-	require.Equal(store.VisualPublicationStale, stale.State)
+	// The built-in provider consumes only media. Each edit must still
+	// fence any pending publication and run normal source reconciliation.
+	for _, edit := range []string{
+		"UPDATE attachments SET filename='renamed.png' WHERE message_id=?",
+		"UPDATE messages SET subject='new subject' WHERE id=?",
+		"INSERT INTO message_bodies(message_id,body_text) VALUES (?, 'caption')",
+		"UPDATE message_bodies SET body_text='changed caption' WHERE message_id=?",
+		"DELETE FROM message_bodies WHERE message_id=?",
+	} {
+		_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(edit), messageID)
+		require.NoError(err)
+		stale := visualPublicationForMessage(t, f, generationID, messageID)
+		require.Equal(store.VisualPublicationStale, stale.State, edit)
+		replayed, err := reconciler.Replay(t.Context())
+		require.NoError(err)
+		assert.Empty(replayed.Work, edit)
+		assert.Equal(int64(1), replayed.AlreadyCurrent, edit)
+		after := visualPublicationForMessage(t, f, generationID, messageID)
+		assert.Equal(store.VisualPublicationCurrent, after.State, edit)
+		assert.Equal(before.CurrentVectorToken, after.CurrentVectorToken, edit)
+		assert.Equal(before.PublishedRevision, after.PublishedRevision, edit)
+		var refFence int64
+		require.NoError(f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(
+			"SELECT source_fence FROM visual_shared_input_refs WHERE generation_id=? AND message_id=?"), generationID, messageID).Scan(&refFence), edit)
+		assert.Equal(after.SourceFence, refFence, edit)
+	}
 
-	replayed, err := reconciler.Replay(t.Context())
+	assertVisualForwardReuseAndCollection(t, f, reconciler, newWorker, owner)
+	assert.EqualValues(1, calls.Load())
+}
+
+func TestReplayRetainsPublishedInputAcrossDuplicatePartChanges(t *testing.T) {
+	f, r, newWorker, calls := builtinReuseFixture(t, nil, "repeated-parts")
+	ctx := t.Context()
+	page, err := f.Store.ListVisualCandidates(ctx, store.VisualCandidateFilter{})
+	require.NoError(t, err)
+	require.Len(t, page.Candidates, 1)
+	owner := page.Candidates[0].Owner
+	addPart := func(key string) {
+		t.Helper()
+		hash := owner.BlobHash
+		require.NoError(t, f.Store.UpsertAttachmentRecord(ctx, owner.MessageID, store.AttachmentWrite{
+			Filename: "duplicate.png", MIMEType: "image/png", StoragePath: hash[:2] + "/" + hash,
+			ContentHash: hash, Size: 10, Role: store.AttachmentRoleStandalone,
+			RoleSource: store.AttachmentRoleSourceImporterSemantics, SourcePartKey: key,
+		}))
+	}
+	addPart("part:2")
+	initial, err := r.FullReconcile(ctx)
+	require.NoError(t, err)
+	require.Len(t, initial.Work, 1)
+	require.EqualValues(t, 2, initial.Work[0].Candidate.OccurrenceCount)
+	result, err := newWorker().Run(ctx, initial.Work)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.Published)
+	complete, err := r.FullReconcile(ctx)
+	require.NoError(t, err)
+	require.Empty(t, complete.Work)
+	_, err = r.Activate(ctx)
+	require.NoError(t, err)
+	before := visualPublicationForMessage(t, f, r.config.GenerationID, owner.MessageID)
+	replay := func() {
+		t.Helper()
+		next, err := r.Replay(ctx)
+		require.NoError(t, err)
+		require.Empty(t, next.Work)
+		after := visualPublicationForMessage(t, f, r.config.GenerationID, owner.MessageID)
+		require.Equal(t, store.VisualPublicationCurrent, after.State)
+		require.Equal(t, before.CurrentVectorToken, after.CurrentVectorToken)
+		occurrence, err := f.Store.ResolveVisualSearchOccurrence(ctx, r.config.GenerationID, before.CurrentVectorToken)
+		require.NoError(t, err)
+		require.Equal(t, after.RepresentativeAttachmentID, occurrence.AttachmentID)
+	}
+	// The survivor must take over as the searchable occurrence.
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("DELETE FROM attachments WHERE id=?"), before.RepresentativeAttachmentID)
+	require.NoError(t, err)
+	replay()
+	after := visualPublicationForMessage(t, f, r.config.GenerationID, owner.MessageID)
+	require.NotEqual(t, before.RepresentativeAttachmentID, after.RepresentativeAttachmentID)
+	addPart("part:3")
+	replay()
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE attachments SET attachment_role='inline' WHERE message_id=? AND source_part_key='part:3'"), owner.MessageID)
+	require.NoError(t, err)
+	replay()
+	assertVisualForwardReuseAndCollection(t, f, r, newWorker, owner)
+	assert.EqualValues(t, 1, calls.Load())
+}
+
+func assertVisualForwardReuseAndCollection(t *testing.T, f *storetest.Fixture, reconciler *Reconciler, newWorker func() *Worker, owner store.VisualOwner) {
+	t.Helper()
+	require := require.New(t)
+	assert := assert.New(t)
+	forwardID := testVisualCandidate(t, f, "reconcile-forward", owner.BlobHash)
+	forward, err := reconciler.Replay(t.Context())
 	require.NoError(err)
-	assert.Empty(replayed.Work)
-	assert.Equal(int64(1), replayed.AlreadyCurrent)
-	after := visualPublicationForMessage(t, f, generation.ID, messageID)
-	assert.Equal(store.VisualPublicationCurrent, after.State)
-	assert.Equal(before.CurrentVectorToken, after.CurrentVectorToken)
-	assert.Equal(before.PublishedRevision, after.PublishedRevision)
+	require.Len(forward.Work, 1)
+	require.Equal(forwardID, forward.Work[0].Claim.Owner.MessageID)
+	hit, err := newWorker().Run(t.Context(), forward.Work)
+	require.NoError(err)
+	require.EqualValues(1, hit.CacheHits)
+	require.EqualValues(1, hit.Published)
+	assert.Zero(hit.ProviderInputs)
+	for i, id := range []int64{owner.MessageID, forwardID} {
+		_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind("DELETE FROM attachments WHERE message_id=?"), id)
+		require.NoError(err)
+		var remaining int
+		require.NoError(f.Store.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM visual_shared_inputs").Scan(&remaining))
+		assert.Equal(1-i, remaining)
+	}
 }
 
 func TestFullReconcileRepairsDeliberatelyMissedEvent(t *testing.T) {
@@ -973,4 +1120,83 @@ func TestReplayClaimRacingLaterChangeDoesNotWedge(t *testing.T) {
 	assert.Equal(highWater, consumer.LastSequence)
 	publication := visualPublicationForMessage(t, f, generation.ID, messageID)
 	assert.Equal(store.VisualPublicationCurrent, publication.State)
+}
+
+func TestReplayDueWaiterSkipsEarlierRetryableAttachment(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	gen := testVisualGeneration(t, f)
+	first, second := strings.Repeat("11", 32), strings.Repeat("22", 32)
+	id := testVisualCandidate(t, f, "same-message", first)
+	require.NoError(t, f.Store.UpsertAttachmentRecord(ctx, id, store.AttachmentWrite{
+		Filename: "later.png", MIMEType: "image/png", StoragePath: second[:2] + "/" + second,
+		ContentHash: second, Size: 10, Role: store.AttachmentRoleStandalone,
+		RoleSource: store.AttachmentRoleSourceImporterSemantics, SourcePartKey: "part:2",
+	}))
+	opener := &countingOpener{data: encodedPNG(t, 2, 2), opens: make(map[string]int)}
+	r := testReconciler(t, f, gen.ID, opener, "visual-test/due-owner")
+	page, err := r.FullReconcile(ctx)
+	require.NoError(t, err)
+	require.Len(t, page.Work, 2)
+	require.Equal(t, first, page.Work[0].Claim.Owner.BlobHash)
+	require.NoError(t, f.Store.RejectVisualPublication(ctx, page.Work[0].Claim, store.VisualOutcome{Kind: OutcomeRetryable, Reason: "temporary"}))
+	require.NoError(t, f.Store.ReleaseVisualWork(ctx, page.Work[1].Claim))
+	require.NoError(t, f.Store.CompleteAttachmentChangeReconciliation(ctx, r.config.ConsumerKey, page.SourceFence))
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE visual_work_waiters SET next_attempt_at=? WHERE message_id=? AND blob_hash=?"), r.config.Now().Add(-time.Minute), id, second)
+	require.NoError(t, err)
+	clear(opener.opens)
+	r.config.PageSize = 1
+	next, err := r.Replay(ctx)
+	require.NoError(t, err)
+	require.Len(t, next.Work, 1)
+	assert.Equal(t, page.Work[1].Claim.Owner, next.Work[0].Claim.Owner)
+	assert.Zero(t, opener.opens[first], "the unrelated attachment must not even be opened")
+	assert.Positive(t, opener.opens[second])
+}
+
+func TestVisualAutomaticScansRespectSharedWaiterDeadline(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	gen := testVisualGeneration(t, f)
+	require.NoError(t, f.Store.ConsentVisualGeneration(ctx, gen.ID, "synthetic-policy"))
+	testVisualCandidate(t, f, "producer", strings.Repeat("ab", 32))
+	hash := strings.Repeat("cd", 32)
+	id := testVisualCandidate(t, f, "waiting", hash)
+	opener := &countingOpener{data: encodedPNG(t, 2, 2), opens: make(map[string]int)}
+	r := testReconciler(t, f, gen.ID, opener, "visual-test/deferred-owner")
+	page, err := r.FullReconcile(ctx)
+	require.NoError(t, err)
+	require.Len(t, page.Work, 2)
+	for i, work := range page.Work {
+		_, err = f.Store.PrepareVisualPublication(ctx, store.PreparedVisualPublication{
+			Claim: work.Claim, RepresentativeAttachmentID: work.Candidate.RepresentativeAttachmentID,
+			Role: work.Candidate.Role, RoleSource: work.Candidate.RoleSource,
+		})
+		require.NoError(t, err)
+		entry, err := f.Store.AcquireSharedVisualInput(ctx, store.SharedVisualInputRequest{
+			Claim: work.Claim, InputKey: strings.Repeat("ef", 32), PolicyFingerprint: "synthetic-policy",
+			ModelIdentity: "synthetic-model", LeaseDuration: time.Hour,
+		})
+		require.NoError(t, err)
+		if i == 0 {
+			require.Equal(t, store.SharedVisualInputProducer, entry.State)
+		} else {
+			require.Equal(t, store.SharedVisualInputWaiting, entry.State)
+		}
+	}
+	clear(opener.opens)
+	scan, err := r.FullReconcile(ctx)
+	require.NoError(t, err)
+	require.Empty(t, scan.Work)
+	require.NoError(t, f.Store.CompleteAttachmentChangeReconciliation(ctx, r.config.ConsumerKey, page.SourceFence))
+	replay, err := r.Replay(ctx)
+	require.NoError(t, err)
+	require.Empty(t, replay.Work)
+	require.Zero(t, opener.opens[hash], "baseline and stale sweeps must not reopen a deferred input")
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET subject=? WHERE id=?"), "changed context", id)
+	require.NoError(t, err)
+	replay, err = r.Replay(ctx)
+	require.NoError(t, err)
+	require.Len(t, replay.Work, 1)
+	assert.Equal(t, id, replay.Work[0].Claim.Owner.MessageID)
 }

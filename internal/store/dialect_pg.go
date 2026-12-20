@@ -727,6 +727,7 @@ func (d *PostgreSQLDialect) LegacyColumnMigrations() []ColumnMigration {
 		// from last_modified. SQLite is not the same: a database created from
 		// schema.sql stamps inserts from a column DEFAULT and gets no INSERT
 		// trigger at all (SQLiteDialect.EnsureTriggers).
+		{`ALTER TABLE visual_publications ADD COLUMN IF NOT EXISTS shared_input_key TEXT`, "shared_input_key"},
 		{`ALTER TABLE messages ADD COLUMN IF NOT EXISTS content_changed_at TIMESTAMPTZ`, "content_changed_at"},
 		// email_address: immutable envelope address for identity discovery.
 		// Legacy rows stay NULL (unfillable without re-parsing raw MIME) and
@@ -1390,6 +1391,10 @@ func (d *PostgreSQLDialect) EnsureTriggers(q querier) error {
 		`CREATE OR REPLACE FUNCTION invalidate_visual_publication_attachment() RETURNS trigger AS $$
 		 BEGIN
 		     IF TG_OP <> 'INSERT' THEN
+		         -- Serialize competing removals before testing for a survivor.
+		         PERFORM 1 FROM visual_shared_input_refs WHERE message_id=OLD.message_id
+		             ORDER BY generation_id,blob_hash,media_input_key FOR UPDATE;
+		         ` + visualRevokeAttachmentRefSQL("OLD", "TG_OP='UPDATE' AND "+visualAttachmentRenameSQL) + `
 		         INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		         SELECT vp.generation_id, vp.pending_vector_token FROM visual_publications vp
 		         WHERE vp.pending_vector_token IS NOT NULL
@@ -1427,6 +1432,7 @@ func (d *PostgreSQLDialect) EnsureTriggers(q querier) error {
 		                                'importer_semantics', 'raw_mime_repair')
 		        AND EXISTS (SELECT 1 FROM messages m WHERE m.id = NEW.message_id
 		                    AND m.deleted_at IS NULL AND m.deleted_from_source_at IS NULL) THEN
+		         ` + visualRevokeAttachmentRefSQL("NEW", "TG_OP='UPDATE' AND "+visualAttachmentRenameSQL) + `
 		         INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		         SELECT vp.generation_id, vp.pending_vector_token FROM visual_publications vp
 		         WHERE vp.pending_vector_token IS NOT NULL
@@ -1501,6 +1507,7 @@ func (d *PostgreSQLDialect) EnsureTriggers(q querier) error {
 		     EXECUTE FUNCTION ledger_visual_publication_tokens()`,
 		`CREATE OR REPLACE FUNCTION invalidate_visual_publication_message_live() RETURNS trigger AS $$
 		 BEGIN
+		     DELETE FROM visual_shared_input_refs WHERE message_id = NEW.id;
 		     INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		     SELECT generation_id, pending_vector_token FROM visual_publications
 		     WHERE pending_vector_token IS NOT NULL AND message_id = NEW.id
@@ -1524,6 +1531,8 @@ func (d *PostgreSQLDialect) EnsureTriggers(q querier) error {
 		     EXECUTE FUNCTION invalidate_visual_publication_message_live()`,
 		`CREATE OR REPLACE FUNCTION invalidate_visual_publication_message_content() RETURNS trigger AS $$
 		 BEGIN
+		     DELETE FROM visual_shared_input_refs WHERE message_id = NEW.id
+		          AND (OLD.message_type IS DISTINCT FROM NEW.message_type OR NOT ` + visualPublishedMediaOnlySQL + `);
 		     INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		     SELECT generation_id, pending_vector_token FROM visual_publications
 		     WHERE pending_vector_token IS NOT NULL AND message_id = NEW.id
@@ -1587,6 +1596,8 @@ func (d *PostgreSQLDialect) EnsureTriggers(q querier) error {
 		     ELSE
 		         target_message_id := NEW.message_id;
 		     END IF;
+		     DELETE FROM visual_shared_input_refs WHERE message_id = target_message_id
+		          AND NOT ` + visualPublishedMediaOnlySQL + `;
 		     INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		     SELECT generation_id, pending_vector_token FROM visual_publications
 		     WHERE pending_vector_token IS NOT NULL AND message_id = target_message_id
@@ -2311,7 +2322,7 @@ var exclusiveLockTables = []string{
 	"attachments", "labels", "participants", "participant_identifiers", "reactions", "reaction_source_events",
 	// Ungated attachment updates invalidate publications through triggers.
 	// Drain attachments before fencing those trigger writes.
-	"visual_publications", "visual_work_claims",
+	"visual_publications", "visual_work_claims", "visual_work_waiters", "visual_shared_inputs", "visual_shared_input_refs",
 	"matrix_encrypted_events", "matrix_megolm_claims", "matrix_pending_edits",
 	"participant_contact_observations", identityMatchCandidatesTableName, identityMatchCandidateSourcesTableName,
 	identityMatchEvidenceTableName, identityMatchEvidenceSourcesTableName,

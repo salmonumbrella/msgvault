@@ -1987,6 +1987,7 @@ CREATE TABLE IF NOT EXISTS visual_publications (
     blob_hash TEXT NOT NULL,
     media_input_key TEXT NOT NULL,
     published_revision TEXT,
+    shared_input_key TEXT,
     prepared_revision TEXT,
     source_fence INTEGER NOT NULL DEFAULT 0,
     representative_attachment_id INTEGER,
@@ -2031,6 +2032,69 @@ CREATE TABLE IF NOT EXISTS visual_work_claims (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (generation_id, message_id, blob_hash, media_input_key, proposed_revision)
 );
+
+-- A claim is a lease, not a durable decision. Keep retry work independently
+-- so an expired or released claim cannot disappear when the journal advances.
+CREATE TABLE IF NOT EXISTS visual_work_waiters (
+    generation_id INTEGER NOT NULL REFERENCES visual_generations(id) ON DELETE CASCADE,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    blob_hash TEXT NOT NULL,
+    media_input_key TEXT NOT NULL,
+    proposed_revision TEXT NOT NULL,
+    fencing_token INTEGER NOT NULL,
+    waiter_token TEXT NOT NULL,
+    input_key TEXT,
+    next_attempt_at DATETIME NOT NULL,
+    PRIMARY KEY (generation_id, message_id, blob_hash, media_input_key)
+);
+CREATE INDEX IF NOT EXISTS idx_visual_work_waiters_due ON visual_work_waiters(generation_id, next_attempt_at, message_id);
+
+-- Shared visual input records are scoped to a generation and an exact,
+-- versioned prepared-input digest. A NULL vector denotes in-flight work.
+CREATE TABLE IF NOT EXISTS visual_shared_inputs (
+    generation_id INTEGER NOT NULL REFERENCES visual_generations(id) ON DELETE CASCADE,
+    input_key TEXT NOT NULL,
+    policy_fingerprint TEXT NOT NULL,
+    model_identity TEXT NOT NULL,
+    media_only BOOLEAN NOT NULL DEFAULT FALSE,
+    dimension INTEGER NOT NULL,
+    producer_token TEXT NOT NULL,
+    lease_expires_at DATETIME NOT NULL,
+    vector_bytes BLOB,
+    PRIMARY KEY (generation_id, input_key)
+);
+CREATE TABLE IF NOT EXISTS visual_shared_input_refs (
+    generation_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    blob_hash TEXT NOT NULL,
+    media_input_key TEXT NOT NULL,
+    input_key TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    source_fence INTEGER NOT NULL,
+    claimed_content_stamp TEXT NOT NULL,
+    PRIMARY KEY (generation_id, message_id, blob_hash, media_input_key),
+    FOREIGN KEY (generation_id, input_key) REFERENCES visual_shared_inputs(generation_id, input_key) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_visual_shared_input_refs_key ON visual_shared_input_refs(generation_id, input_key);
+CREATE INDEX IF NOT EXISTS idx_visual_shared_input_refs_message ON visual_shared_input_refs(message_id);
+
+-- Garbage collection must also run on message FK cascades. The last
+-- reference owns both a ready vector and any outstanding producer lease.
+
+CREATE TRIGGER IF NOT EXISTS trg_collect_visual_shared_input AFTER DELETE ON visual_shared_input_refs
+BEGIN
+    DELETE FROM visual_shared_inputs
+        WHERE generation_id=OLD.generation_id AND input_key=OLD.input_key
+        AND NOT EXISTS (SELECT 1 FROM visual_shared_input_refs
+            WHERE generation_id=OLD.generation_id AND input_key=OLD.input_key);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_retire_visual_shared_inputs AFTER UPDATE OF state, consent_policy_fingerprint ON visual_generations
+WHEN NEW.state='retired' OR OLD.consent_policy_fingerprint IS NOT NEW.consent_policy_fingerprint
+BEGIN
+    DELETE FROM visual_shared_inputs WHERE generation_id=NEW.id;
+END;
+
 
 -- ============================================================================
 -- SYNC STATE

@@ -162,7 +162,7 @@ func (s *Store) visualCandidateMessagePage(
 		if filter.AfterMessageID != 0 || filter.LimitMessages != 0 {
 			return nil, false, errors.New("explicit visual message IDs cannot be combined with pagination")
 		}
-		ids, err := normalizedPositiveIDs(filter.MessageIDs, 10_000)
+		ids, err := normalizedPositiveIDs(filter.MessageIDs)
 		if err != nil {
 			return nil, false, err
 		}
@@ -304,7 +304,7 @@ func normalizedVisualSourceIDs(values []int64) ([]int64, error) {
 	if len(values) == 0 {
 		return nil, nil
 	}
-	return normalizedPositiveIDs(values, 10_000)
+	return normalizedPositiveIDs(values)
 }
 
 func normalizedVisualMessageTypes(values []string) []string {
@@ -325,7 +325,8 @@ func normalizedVisualMessageTypes(values []string) []string {
 	return result
 }
 
-func normalizedPositiveIDs(values []int64, limit int) ([]int64, error) {
+func normalizedPositiveIDs(values []int64) ([]int64, error) {
+	const limit = 10_000
 	if len(values) > limit {
 		return nil, fmt.Errorf("visual message ID count must not exceed %d", limit)
 	}

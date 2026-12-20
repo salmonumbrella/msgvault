@@ -796,19 +796,25 @@ func newVisualRuntime(
 			if err != nil {
 				return "", fmt.Errorf("install local visual server: %w", err)
 			}
-			resolve := func(offline bool) error {
+			resolve := func(offline bool) (string, error) {
 				args := []string{"--data-dir", dir, "--resolve-model", "nomic-embed-multimodal-v1.5"}
 				if offline {
 					args = append(args, "--offline")
 				}
 				command := exec.CommandContext(ctx, installation.Executable, args...) //nolint:gosec // executable is installed by embedlocal
 				consolewindow.Hide(command)
-				return command.Run()
+				output, err := command.Output()
+				return strings.TrimSpace(string(output)), err
 			}
-			if err := resolve(true); err != nil {
-				if err := resolve(false); err != nil {
-					return "", fmt.Errorf("resolve local visual model: %w", err)
-				}
+			resolved, err := resolve(true)
+			if err != nil {
+				resolved, err = resolve(false)
+			}
+			if err != nil {
+				return "", fmt.Errorf("resolve local visual model: %w", err)
+			}
+			if resolved != vector.BuiltinVisualModel {
+				return "", errors.New("resolved local visual model does not match configured model")
 			}
 			return localEmbeddingEndpointRestarting(ctx, embedlocal.Options{DataDir: dir, Executable: installation.Executable, Model: "nomic-embed-text", SkipOllama: true})
 		}

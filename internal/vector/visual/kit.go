@@ -69,12 +69,63 @@ func (p *KitProvider) VisualPolicy() MediaPolicy {
 func (p *KitProvider) AuthorizedCapabilities() []string {
 	return []string{voyage.CapabilityImageJPEG, voyage.CapabilityImagePNG, voyage.CapabilityImageWebP, voyage.CapabilityVideoMP4}
 }
-func (p *KitProvider) EmbedDocuments(ctx context.Context, documents []DocumentInput) ([]EmbeddingResult, error) {
+
+// prepareKitDocuments produces the media-only inputs Kit actually receives.
+// Keep this separate from dispatch so callers can identify the exact prepared
+// input without including message context that Kit does not send.
+func prepareKitDocuments(documents []DocumentInput) ([]embedclient.Input, error) {
+	return prepareKitMedia(documents, nil)
+}
+
+func prepareKitMedia(documents []DocumentInput, transform func(*MediaInput) (*MediaInput, error)) ([]embedclient.Input, error) {
 	inputs := make([]embedclient.Input, len(documents))
 	for i, doc := range documents {
+		if len(doc.Parts) != 1 || doc.Parts[0].Media == nil || doc.Parts[0].Text != "" {
+			return nil, providerError(ErrProviderConfiguration, 0, errors.New("visual document for Kit requires one media part"))
+		}
 		media := doc.Parts[0].Media
+		if transform != nil {
+			var err error
+			media, err = transform(media)
+			if err != nil {
+				return nil, err
+			}
+		}
 		inputs[i] = embedclient.Input{Role: embedconfig.RoleDocument, MediaType: media.MIMEType, Data: media.Bytes}
 	}
+	return inputs, nil
+}
+
+func (p *KitProvider) EmbedDocuments(ctx context.Context, documents []DocumentInput) ([]EmbeddingResult, error) {
+	prepared, err := p.prepareDocuments(ctx, documents)
+	if err != nil {
+		return nil, err
+	}
+	return prepared.embed(ctx)
+}
+
+type preparedKitDocuments struct {
+	provider  *KitProvider
+	documents []DocumentInput
+	inputs    []embedclient.Input
+}
+
+func (p *KitProvider) prepareDocuments(ctx context.Context, documents []DocumentInput) (preparedDocuments, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	inputs, err := prepareKitDocuments(documents)
+	if err != nil {
+		return nil, err
+	}
+	return &preparedKitDocuments{provider: p, documents: documents, inputs: inputs}, nil
+}
+
+func (p *preparedKitDocuments) embed(ctx context.Context) ([]EmbeddingResult, error) {
+	return p.provider.embedPreparedDocuments(ctx, p.documents, p.inputs)
+}
+
+func (p *KitProvider) embedPreparedDocuments(ctx context.Context, documents []DocumentInput, inputs []embedclient.Input) ([]EmbeddingResult, error) {
 	vectors, err := p.client.EmbedInputs(ctx, inputs)
 	if err != nil {
 		return nil, kitError(err)
@@ -99,6 +150,9 @@ func (p *KitProvider) EmbedQuery(ctx context.Context, query QueryInput) ([]float
 	return vectors[0], Usage{}, nil
 }
 func kitError(err error) error {
+	if errors.Is(err, errBuiltinModelMismatch) {
+		return providerError(ErrProviderConfiguration, 0, err)
+	}
 	if errors.Is(err, embedclient.ErrInvalidVector) {
 		return providerMalformedError(err)
 	}

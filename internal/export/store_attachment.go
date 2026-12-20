@@ -358,18 +358,8 @@ func hashSourceFileContext(ctx context.Context, f *os.File, srcPath string, maxS
 	return hex.EncodeToString(h.Sum(nil)), size, nil
 }
 
-// ContextReader stops reading when its context is canceled.
-type ContextReader struct {
-	Context context.Context
-	Reader  io.Reader
-}
-
-func (r *ContextReader) Read(p []byte) (int, error) {
-	if err := r.Context.Err(); err != nil {
-		return 0, err
-	}
-	return r.Reader.Read(p)
-}
+// ContextReader keeps the attachment importer API available to source readers.
+type ContextReader = fileutil.ContextReader
 
 // OpenAttachmentSource opens a regular file and checks its size when maxSize > 0.
 func OpenAttachmentSource(srcPath string, maxSize int64) (*os.File, error) {

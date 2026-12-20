@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"go.kenn.io/msgvault/internal/operations"
@@ -138,12 +137,17 @@ func (s *Server) handleVisualBuild(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleVisualRetry(w http.ResponseWriter, r *http.Request) {
 	var request visualRetryRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	if err := json.UnmarshalRead(r.Body, &request); err != nil || request.MessageID <= 0 || strings.TrimSpace(request.BlobHash) == "" {
+	if err := json.UnmarshalRead(r.Body, &request); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_visual_owner", "message_id and blob_hash are required")
 		return
 	}
 	// Match RetryOwner's canonical target before deriving the invocation key.
-	request.BlobHash = strings.ToLower(strings.TrimSpace(request.BlobHash))
+	var err error
+	request.BlobHash, err = visual.CanonicalRetryHash(request.MessageID, request.BlobHash)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_visual_owner", err.Error())
+		return
+	}
 	s.vectorMu.RLock()
 	retry, statusFn := s.visualRetry, s.visualStatus
 	s.vectorMu.RUnlock()
@@ -192,13 +196,14 @@ func (s *Server) runVisualOperation(
 		writeError(w, http.StatusInternalServerError, "visual_operation_scope_failed", "Visual operation request identity is unavailable")
 		return
 	}
-	if err := run(r.Context(), scope); err != nil {
+	ctx := visual.WithOperationReport(r.Context())
+	if err := run(ctx, scope); err != nil {
 		writeError(w, http.StatusBadGateway, errorCode, err.Error())
 		return
 	}
 	// Operation responses feed polling loops after every pass, so they skip
 	// the full coverage scan and report only progress counters.
-	status, err := statusFn(r.Context(), false)
+	status, err := statusFn(ctx, false)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "visual_status_failed", err.Error())
 		return

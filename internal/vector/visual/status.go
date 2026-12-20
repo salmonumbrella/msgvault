@@ -16,6 +16,56 @@ type ProviderUsage struct {
 	UsageAvailable bool    `json:"usage_available"`
 }
 
+// InputCoverage counts occurrences separately from owners. A publication
+// can represent multiple matching parts of the same message.
+type InputCoverage struct {
+	EligibleOccurrences int64 `json:"eligible_occurrences"`
+	DistinctInputs      int64 `json:"distinct_inputs"`
+	Complete            bool  `json:"complete"`
+}
+
+// OperationUsage belongs only to the synchronous build, resume or retry
+// response. An unobservable transport count is different from zero.
+type OperationUsage struct {
+	CacheHits        int64  `json:"cache_hits"`
+	ProviderInputs   *int64 `json:"provider_inputs"`
+	ProviderRequests *int64 `json:"provider_requests"`
+}
+
+type operationReportKey struct{}
+
+type operationReport struct {
+	revision int64
+	usage    *OperationUsage
+}
+
+// WithOperationReport connects a request's synchronous run and status
+// callbacks. No counts are retained on the shared worker or reconciler.
+func WithOperationReport(ctx context.Context) context.Context {
+	return context.WithValue(ctx, operationReportKey{}, &operationReport{})
+}
+
+// StartOperationReport returns a completion callback for the request's one
+// worker result. Scheduled jobs and terminal replays have no response to fill.
+func StartOperationReport(ctx context.Context, archive *store.Store) func(WorkerResult) {
+	report, _ := ctx.Value(operationReportKey{}).(*operationReport)
+	if report == nil {
+		return func(WorkerResult) {}
+	}
+	revision, err := archive.ConversationPolicyRevision(ctx)
+	if err != nil {
+		return func(WorkerResult) {}
+	}
+	return func(result WorkerResult) {
+		report.revision = revision
+		report.usage = &OperationUsage{CacheHits: result.CacheHits}
+		if !result.ProviderInputsUnknown {
+			report.usage.ProviderInputs = &result.ProviderInputs
+			report.usage.ProviderRequests = &result.ProviderRequests
+		}
+	}
+}
+
 type FormatCoverage struct {
 	MIMEType  string `json:"mime_type"`
 	Eligible  int64  `json:"eligible"`
@@ -33,6 +83,8 @@ type DuplicateCostRisk struct {
 }
 
 type Status struct {
+	InputCoverage    *InputCoverage         `json:"input_coverage,omitempty"`
+	Operation        *OperationUsage        `json:"operation,omitempty"`
 	Generation       store.VisualGeneration `json:"generation"`
 	Eligible         int64                  `json:"eligible"`
 	Current          int64                  `json:"current"`
@@ -74,6 +126,15 @@ func (r *Reconciler) Status(
 	includeCoverage bool,
 ) (Status, error) {
 	status := Status{Usage: usage}
+	var revision int64
+	if includeCoverage {
+		var err error
+		revision, err = r.archive.ConversationPolicyRevision(ctx)
+		if err != nil {
+			return Status{}, err
+		}
+		status.InputCoverage = &InputCoverage{}
+	}
 	generation, err := r.archive.GetVisualGeneration(ctx, r.config.GenerationID)
 	if err != nil {
 		return Status{}, err
@@ -136,6 +197,7 @@ func (r *Reconciler) Status(
 				continue
 			}
 			status.Eligible++
+			status.InputCoverage.EligibleOccurrences += candidate.OccurrenceCount
 			mimeType := eligibility.Media.MIMEType
 			coverage := formats[mimeType]
 			if coverage == nil {
@@ -189,8 +251,11 @@ func (r *Reconciler) Status(
 			}
 		}
 	}
+	keys := make(map[string]struct{})
+	var indexed int64
 	for after := int64(0); includeCoverage; {
 		page, pageErr := r.archive.ListVisualPublications(ctx, r.config.GenerationID, store.VisualPublicationFilter{
+			VisibleOnly:    true,
 			AfterMessageID: after, LimitMessages: statusPageSize,
 		})
 		if pageErr != nil {
@@ -203,6 +268,10 @@ func (r *Reconciler) Status(
 				status.Current++
 				if coverage != nil {
 					coverage.Current++
+					if publication.SharedInputKey != "" {
+						keys[publication.SharedInputKey] = struct{}{}
+						indexed++
+					}
 				}
 				if coverage != nil || !includeCoverage {
 					status.Converged++
@@ -271,6 +340,26 @@ func (r *Reconciler) Status(
 	sort.Slice(status.Formats, func(i, j int) bool {
 		return status.Formats[i].MIMEType < status.Formats[j].MIMEType
 	})
+	if includeCoverage {
+		// A policy change between pages could leave an already hidden
+		// owner in the result. Discard the mixed snapshot.
+		current, err := r.archive.ConversationPolicyRevision(ctx)
+		if err != nil {
+			return Status{}, err
+		}
+		if current != revision {
+			return Status{}, errors.New("conversation policy changed during visual coverage scan; retry")
+		}
+		status.InputCoverage.DistinctInputs = int64(len(keys))
+		status.InputCoverage.Complete = indexed == status.Eligible && status.ReconciliationComplete && status.JournalLag == 0
+	} else if report, _ := ctx.Value(operationReportKey{}).(*operationReport); report != nil && report.usage != nil {
+		if current, err := r.archive.ConversationPolicyRevision(ctx); err == nil && current == report.revision {
+			status.Operation = report.usage
+			if report.usage.ProviderRequests != nil {
+				status.Usage.Requests = *report.usage.ProviderRequests
+			}
+		}
+	}
 	status.DuplicateCost = duplicateCostRisk(providerIdempotent)
 	return status, nil
 }

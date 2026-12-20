@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go.kenn.io/docbank/document/media"
@@ -117,21 +118,45 @@ func (p *VoyageProvider) EmbedDocuments(
 	if len(documents) == 0 {
 		return nil, nil
 	}
+	prepared, err := p.prepareDocuments(ctx, documents)
+	if err != nil {
+		return nil, err
+	}
+	return prepared.embed(ctx)
+}
+
+type preparedVoyageDocuments struct {
+	provider  *VoyageProvider
+	documents []DocumentInput
+	inputs    []voyage.Input
+}
+
+func (p *VoyageProvider) prepareDocuments(ctx context.Context, documents []DocumentInput) (preparedDocuments, error) {
 	inputs := make([]voyage.Input, len(documents))
 	for index, document := range documents {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		input, err := documentVoyageInput(document)
 		if err != nil {
 			return nil, fmt.Errorf("build visual document %d: %w", index, err)
 		}
 		inputs[index] = input
 	}
-	result, err := p.client.EmbedDocuments(ctx, inputs, p.authorizations)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &preparedVoyageDocuments{provider: p, documents: documents, inputs: inputs}, nil
+}
+
+func (p *preparedVoyageDocuments) embed(ctx context.Context) ([]EmbeddingResult, error) {
+	result, err := p.provider.client.EmbedDocuments(ctx, p.inputs, p.provider.authorizations)
 	if err != nil {
 		return nil, mapVoyageError(ctx, err)
 	}
-	results := make([]EmbeddingResult, len(documents))
-	for index := range documents {
-		results[index] = EmbeddingResult{Owner: documents[index].Owner, Vector: result.Vectors[index]}
+	results := make([]EmbeddingResult, len(p.documents))
+	for index := range p.documents {
+		results[index] = EmbeddingResult{Owner: p.documents[index].Owner, Vector: result.Vectors[index]}
 	}
 	if len(results) > 0 {
 		results[0].Usage = Usage{TotalTokens: result.Usage.TotalTokens, Available: result.Usage.Available}
@@ -240,6 +265,9 @@ type visualPolicyTransport struct{ base http.RoundTripper }
 func (t visualPolicyTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if err := store.CheckConversationPolicyAdmission(request.Context()); err != nil {
 		return nil, err
+	}
+	if attempts, ok := request.Context().Value(attemptCounterKey{}).(*atomic.Int64); ok {
+		attempts.Add(1)
 	}
 	return t.base.RoundTrip(request)
 }
