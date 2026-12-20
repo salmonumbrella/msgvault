@@ -1043,14 +1043,15 @@ func (s *Store) personHasPublishedInferenceHistoryTx(ctx context.Context, tx *lo
 func (s *Store) advancePersonInferenceExportRevisionTx(
 	ctx context.Context, tx *loggedTx, personID int64,
 ) error {
-	var lockedID int64
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM persons WHERE id = ?`+
-		s.dialect.SelectForUpdate(), personID).Scan(&lockedID); err != nil {
+	var uid string
+	if err := tx.QueryRowContext(ctx, `SELECT vcard_uid FROM persons WHERE id = ?`+
+		s.dialect.SelectForUpdate(), personID).Scan(&uid); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrPersonNotFound
 		}
 		return fmt.Errorf("lock person inference export state: %w", err)
 	}
+	s.trackCardDAVUID(tx, uid)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO person_carddav_inference_state
 		(person_id, inference_revision) VALUES (?, 1)
 		ON CONFLICT(person_id) DO UPDATE SET

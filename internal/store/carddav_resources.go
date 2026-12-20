@@ -2322,7 +2322,7 @@ func (s *Store) deleteUntouchedCardDAVImportedPersonTx(
 		*resource.PersonID, revision).Scan(&deletedUID); err != nil {
 		return fmt.Errorf("delete untouched CardDAV imported person: %w", err)
 	}
-	return retireDeletedPersonUIDTx(ctx, tx, deletedUID)
+	return s.retireDeletedPersonUIDTx(ctx, tx, deletedUID)
 }
 
 func (s *Store) personHasCardDAVImportedProjectionTx(

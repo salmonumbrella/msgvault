@@ -250,6 +250,7 @@ func (d *loggedDB) BeginManualTx(ctx context.Context) (*loggedTx, error) {
 // transaction and rebinds every query before dispatching. Store
 // code that previously took *sql.Tx takes *loggedTx instead.
 type loggedTx struct {
+	cardDAVChanges *cardDAVChanges
 	*sql.Tx
 
 	// manualConn is set only for a genuine manual-BEGIN transaction. When

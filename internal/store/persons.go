@@ -526,7 +526,7 @@ func (s *Store) deletePersonOnce(ctx context.Context, input DeletePersonEnrichme
 		if err != nil {
 			return fmt.Errorf("delete person %d: %w", id, err)
 		}
-		if err := retireDeletedPersonUIDTx(ctx, tx, deletedUID); err != nil {
+		if err := s.retireDeletedPersonUIDTx(ctx, tx, deletedUID); err != nil {
 			return err
 		}
 		_, err = s.bumpIdentityRevisionContext(ctx, tx)
@@ -536,7 +536,8 @@ func (s *Store) deletePersonOnce(ctx context.Context, input DeletePersonEnrichme
 
 // retireDeletedPersonUIDTx reserves a deleted person's UID so no later
 // person, including one imported from a CardDAV card, can adopt it.
-func retireDeletedPersonUIDTx(ctx context.Context, tx *loggedTx, uid string) error {
+func (s *Store) retireDeletedPersonUIDTx(ctx context.Context, tx *loggedTx, uid string) error {
+	s.trackCardDAVUID(tx, uid)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO person_uid_aliases
 		(retired_uid, surviving_person_id, reason) VALUES (?, NULL, 'deletion')
 		ON CONFLICT (retired_uid) DO NOTHING`, uid); err != nil {
@@ -746,6 +747,7 @@ func (s *Store) updatePersonDisplayNameOnce(
 			releaseOwner = "display_name_source_name_id = NULL,"
 		}
 		var updatedID int64
+		var updatedUID string
 		if err := s.reviewInferenceExportChangesTx(ctx, tx, id, func() error {
 			err := tx.QueryRowContext(ctx, fmt.Sprintf(`
 				UPDATE persons
@@ -754,14 +756,15 @@ func (s *Store) updatePersonDisplayNameOnce(
 				    vcard_projection_revision = vcard_projection_revision + 1,
 				    updated_at = %s
 				WHERE id = ? AND revision = ?
-				RETURNING id
-			`, releaseOwner, s.dialect.Now()), displayName, id, expectedRevision).Scan(&updatedID)
+				RETURNING id, vcard_uid
+			`, releaseOwner, s.dialect.Now()), displayName, id, expectedRevision).Scan(&updatedID, &updatedUID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return s.personCASMissTx(ctx, tx, id)
 			}
 			if err != nil {
 				return fmt.Errorf("update person %d: %w", id, err)
 			}
+			s.trackCardDAVUID(tx, updatedUID)
 			if nameChanged && ownerID.Valid {
 				if err := s.supersedePersonNameTx(ctx, tx, id, ownerID.Int64, nil); err != nil {
 					return fmt.Errorf("supersede formatted name for person %d: %w", id, err)
@@ -1056,7 +1059,7 @@ func (s *Store) bumpPersonRevisionsTx(ctx context.Context, tx *loggedTx, personI
 	if placeholders == "" {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
+	if err := s.updateCardDAVProjectionsTx(ctx, tx, fmt.Sprintf(`
 		UPDATE persons
 		SET revision = revision + 1,
 		    vcard_projection_revision = vcard_projection_revision + 1,

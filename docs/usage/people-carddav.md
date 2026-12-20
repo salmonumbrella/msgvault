@@ -54,7 +54,21 @@ with HTTP 307. The DAV subtree requires a device ID and password via HTTP
 Basic, including for OPTIONS. PROPFIND with Depth 0 or 1 discovers the
 principal, home and `/dav/books/people/`. The book exposes `getctag`,
 `addressbook-multiget` and `addressbook-query`. GET and HEAD support ETags
-on vCard 3.0 members. Writes return 403. Incremental sync is unavailable.
+on vCard 3.0 members. Writes return 403.
+
+For incremental refresh, send a `DAV:sync-collection` REPORT to the People
+book with Depth 0, an empty `sync-token`, `sync-level` 1 and a `prop` element
+requesting `getetag`. This lists the approved cards. Save the response token
+after applying the changes. Send it on the next refresh to receive changed
+cards and a 404 for each removed address, including cards awaiting review.
+An explicit PROPFIND for `DAV:sync-token` also returns the current token.
+
+If the collection returns 507 after a limited page, continue with that
+page’s token. Retry an interrupted request with the last token you saved.
+Tokens belong to one archive and device. The book keeps the latest 10,000
+removal markers. If a token is too old or invalid, the server returns 403
+with `DAV:valid-sync-token`. Start again with an empty token and reconcile
+your copy against the complete listing.
 
 Owner controls under `/api/v1/carddav/serve` work independently of provider setup.
 

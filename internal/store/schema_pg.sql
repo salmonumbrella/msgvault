@@ -373,6 +373,23 @@ CREATE TABLE IF NOT EXISTS carddav_exports (
     approved_revision BIGINT NOT NULL
 );
 
+-- The People book retains the latest change even after a person is deleted.
+CREATE TABLE IF NOT EXISTS carddav_book_clock (
+    id INTEGER PRIMARY KEY,
+    head BIGINT NOT NULL,
+    removal_floor BIGINT NOT NULL,
+    signing_key TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS carddav_book_changes (
+    uid TEXT PRIMARY KEY NOT NULL,
+    seq BIGINT NOT NULL UNIQUE,
+    body_hash TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_carddav_book_removals ON carddav_book_changes(seq)
+    WHERE body_hash = '';
+
 CREATE TABLE IF NOT EXISTS person_carddav_inference_state (
     person_id BIGINT PRIMARY KEY REFERENCES persons(id) ON DELETE CASCADE,
     inference_revision BIGINT NOT NULL DEFAULT 0 CHECK (inference_revision >= 0),

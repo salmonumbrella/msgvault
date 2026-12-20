@@ -59,7 +59,7 @@ func (s *Server) serveDAV(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid origin", http.StatusBadRequest)
 		return
 	}
-	carddav.ServeDAV(w, r, s.cardDAV.store, &url.URL{Scheme: scheme, Host: host})
+	carddav.ServeDAV(w, r, s.cardDAV.store, &url.URL{Scheme: scheme, Host: host}, id)
 }
 
 type CardDAVDeviceResponse struct {

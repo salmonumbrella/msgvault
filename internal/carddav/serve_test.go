@@ -90,7 +90,7 @@ func serveRequest(t *testing.T, st *store.Store, method, path, depth, etag strin
 		r.Header.Set("If-None-Match", etag)
 	}
 	w := httptest.NewRecorder()
-	ServeDAV(w, r, st, &url.URL{Scheme: "https", Host: r.Host})
+	ServeDAV(w, r, st, &url.URL{Scheme: "https", Host: r.Host}, "reader")
 	require.Equal(t, status, w.Code, w.Body.String())
 	return w
 }
@@ -108,7 +108,7 @@ func TestCardDAVServeReadBook(t *testing.T) {
 	require.Contains(t, preview.VCard, "\r\nN:;;;;\r\n")
 	require.Contains(t, preview.VCard, "Renée\uFFFDExample")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ServeDAV(w, r, st, &url.URL{Scheme: "http", Host: r.Host})
+		ServeDAV(w, r, st, &url.URL{Scheme: "http", Host: r.Host}, "reader")
 	}))
 	t.Cleanup(server.Close)
 	discovery, err := Discover(ctx, newFixtureClient(t, server.URL, "test", "reader"), server.URL+davRoot)
@@ -129,7 +129,7 @@ func TestCardDAVServeReadBook(t *testing.T) {
 	read, cancel := context.WithCancel(ctx)
 	defer cancel()
 	w := cancelOnCardWrite{httptest.NewRecorder(), cancel}
-	ServeDAV(w, httptest.NewRequestWithContext(read, "GET", path, nil), st, &url.URL{})
+	ServeDAV(w, httptest.NewRequestWithContext(read, "GET", path, nil), st, &url.URL{}, "reader")
 	require.ErrorIs(t, read.Err(), context.Canceled)
 	assert.Equal(t, 200, w.Code)
 	assert.Equal(t, preview.VCard, w.Body.String())
@@ -303,10 +303,12 @@ func TestCardDAVServeTagsSurviveReopen(t *testing.T) {
 	require.NoError(t, err)
 	tag, err := bookTag(ctx, st)
 	require.NoError(t, err)
+	token := syncBook(t, st, "").SyncToken
 	require.NoError(t, st.Close())
 	reopened, err := store.Open(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reopened.Close() })
+	assert.Empty(t, syncBook(t, reopened, token).Responses)
 	after, err := bookTag(ctx, reopened)
 	require.NoError(t, err)
 	assert.Equal(t, tag, after)

@@ -3174,6 +3174,10 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 		return fmt.Errorf("backfill message import sender evidence: %w", err)
 	}
 
+	if err := s.seedCardDAVBook(ctx); err != nil {
+		return fmt.Errorf("initialize CardDAV book: %w", err)
+	}
+
 	// Reconcile the system relationship type catalog on every open: insert
 	// missing seeds, repair structural drift, and leave user-owned labels,
 	// vCard mappings, colours, icons, and descriptions alone. See

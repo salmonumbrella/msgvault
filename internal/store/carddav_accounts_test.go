@@ -718,6 +718,7 @@ func TestCardDAVDiscoveryPruneUsesGovernanceAwareImportedCleanup(t *testing.T) {
 	})
 	require.NoError(err)
 
+	before, _ := localChanges(t, st, "")
 	_, books, err := st.ReplaceCardDAVDiscoveryContext(t.Context(), store.CardDAVDiscoveryInput{
 		BaseURL: account.BaseURL, Username: account.Username,
 		PrincipalURL: account.PrincipalURL, HomeURL: account.HomeURL,
@@ -725,6 +726,9 @@ func TestCardDAVDiscoveryPruneUsesGovernanceAwareImportedCleanup(t *testing.T) {
 	require.NoError(err)
 	assert.Empty(books)
 	assert.Equal([]int64{*selectedMapping.PersonID}, exportedIDs(t, st))
+	after, changes := localChanges(t, st, before)
+	assert.Equal(before, after)
+	assert.Empty(changes)
 	_, err = st.GetPersonContext(t.Context(), personID)
 	require.ErrorIs(err, store.ErrPersonNotFound)
 	_, err = st.GetVCardResourceEnvelopeContext(t.Context(), "carddav:1", input.Href)
@@ -1729,6 +1733,8 @@ func TestCardDAVConnectionIdentityChangeCreatesFreshBooksAndCleansOldImportState
 					t.Context(), person.ID, person.Revision, &tc.localDisplay)
 				require.NoError(err)
 			}
+			selectLocalPerson(t, st, *preservedMapping.PersonID)
+			before, _ := localChanges(t, st, "")
 			beforeNames, err := st.ListPersonNamesContext(t.Context(), *preservedMapping.PersonID, true)
 			require.NoError(err)
 			require.Len(beforeNames, 1)
@@ -1756,6 +1762,8 @@ func TestCardDAVConnectionIdentityChangeCreatesFreshBooksAndCleansOldImportState
 			require.ErrorIs(err, store.ErrPersonNotFound)
 			preservedPerson, err := st.GetPersonContext(t.Context(), *preservedMapping.PersonID)
 			require.NoError(err, "user-owned state must survive old connection cleanup")
+			_, changes := localChanges(t, st, before)
+			assert.Equal(map[string]bool{preservedPerson.VCardUID: true}, changes)
 			if tc.localDisplay == "" {
 				assert.Nil(preservedPerson.DisplayName, "a retired remote name must not remain as the scalar display label")
 			} else {

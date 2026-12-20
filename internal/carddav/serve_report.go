@@ -82,7 +82,7 @@ func readDAVRequest(r io.Reader) (*davNode, error) {
 		case xml.EndElement:
 			stack = stack[:len(stack)-1]
 		case xml.CharData:
-			if n.name == dav("href") || n.name == card("text-match") || n.name == card("nresults") {
+			if n.name == dav("href") || n.name == card("text-match") || n.name == card("nresults") || n.name == dav("nresults") || n.name == SyncTokenProperty || n.name == dav("sync-level") {
 				n.text.Write(t)
 			} else if len(bytes.TrimSpace(t)) != 0 {
 				return nil, errDAVRequest
@@ -96,15 +96,17 @@ func readDAVRequest(r io.Reader) (*davNode, error) {
 }
 
 type davRequest struct {
-	report    bool
-	hrefOnly  bool
-	fields    map[string]bool // property name to novalue
-	props     []PropertyName
-	include   []PropertyName
-	namesOnly bool
-	uids      []string
-	filter    *davNode
-	limit     int
+	report         bool
+	syncCollection bool
+	token          string
+	hrefOnly       bool
+	fields         map[string]bool // property name to novalue
+	props          []PropertyName
+	include        []PropertyName
+	namesOnly      bool
+	uids           []string
+	filter         *davNode
+	limit          int
 }
 
 func memberUID(path string) (string, bool) {
@@ -134,7 +136,28 @@ func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, err
 	}
 	multi := root.name == card("addressbook-multiget")
 	query := root.name == card("addressbook-query")
-	if report && !multi && !query || !report && root.name != dav("propfind") {
+	q.syncCollection = report && root.name == dav("sync-collection")
+	if q.syncCollection {
+		fields := root.children
+		if len(fields) < 3 || len(fields) > 4 || fields[0].name != SyncTokenProperty || fields[1].name != dav("sync-level") || fields[len(fields)-1].name != dav("prop") {
+			return q, errDAVRequest
+		}
+		for _, field := range fields[:2] {
+			if len(field.attrs)+len(field.children) != 0 {
+				return q, errDAVRequest
+			}
+		}
+		q.token = strings.TrimSpace(fields[0].text.String())
+		level := strings.TrimSpace(fields[1].text.String())
+		if level != "1" && level != "infinite" {
+			return q, errDAVRequest
+		}
+		if len(fields) == 4 && fields[2].name != dav("limit") {
+			return q, errDAVRequest
+		}
+		root.children = fields[2:]
+	}
+	if report && !multi && !query && !q.syncCollection || !report && root.name != dav("propfind") {
 		return q, errDAVRequest
 	}
 	selected := false
@@ -157,7 +180,7 @@ func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, err
 				q.props = []PropertyName{}
 			}
 			for _, p := range n.children {
-				if p.name == AddressDataProperty && slices.Contains(q.props, p.name) {
+				if strings.TrimSpace(p.text.String()) != "" || p.name == AddressDataProperty && slices.Contains(q.props, p.name) {
 					return q, errDAVRequest
 				}
 				if len(p.children) > 0 {
@@ -183,7 +206,7 @@ func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, err
 			}
 			seen := make(map[PropertyName]bool)
 			for _, p := range n.children {
-				if len(p.attrs)+len(p.children) != 0 {
+				if len(p.attrs)+len(p.children) != 0 || strings.TrimSpace(p.text.String()) != "" {
 					return q, errDAVRequest
 				}
 				if !seen[p.name] {
@@ -216,8 +239,11 @@ func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, err
 				return q, errDAVRequest
 			}
 			q.filter = n
-		case card("limit"):
-			if !query || q.limit != 0 || len(n.children) != 1 || n.children[0].name != card("nresults") || len(n.children[0].children)+len(n.children[0].attrs) > 0 {
+		case card("limit"), dav("limit"):
+			allowed := query && n.name == card("limit") || q.syncCollection && n.name == dav("limit")
+			results := PropertyName{Namespace: n.name.Namespace, Local: "nresults"}
+			if !allowed || q.limit != 0 || len(n.children) != 1 || n.children[0].name != results ||
+				len(n.children[0].children)+len(n.children[0].attrs) > 0 {
 				return q, errDAVRequest
 			}
 			limit, err := strconv.ParseUint(strings.TrimSpace(n.children[0].text.String()), 10, 31)

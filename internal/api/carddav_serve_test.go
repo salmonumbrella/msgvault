@@ -69,6 +69,10 @@ func TestCardDAVServeRouter(t *testing.T) {
 	}
 	const devices = "/api/v1/carddav/serve/devices"
 	const discovery = "/.well-known/carddav"
+	const people = "/dav/books/people/"
+	syncBody, err := carddav.SyncCollectionBody("")
+	require.NoError(t, err)
+	call("REPORT", people, "device", string(syncBody), 404)
 	call("GET", discovery, "", "", 404)
 	call("PROPFIND", "/dav/", "owner", "", 404)
 	cfg.Server.CardDAVServe = true
@@ -114,6 +118,18 @@ func TestCardDAVServeRouter(t *testing.T) {
 	call("GET", path, "device", "", 404)
 	call("POST", control, "owner", "{}", 200)
 	call("GET", path, "device", "", 200)
+	ms, err := carddav.ParseMultiStatus(call("REPORT", people, "device", string(syncBody), 207).Body.Bytes(), carddav.DefaultXMLLimits())
+	require.NoError(t, err)
+	require.NotEmpty(t, ms.SyncToken)
+	syncBody, err = carddav.SyncCollectionBody(ms.SyncToken)
+	require.NoError(t, err)
+	first := device
+	require.NoError(t, json.Unmarshal(call("POST", devices, "owner", "", 200).Body.Bytes(), &device))
+	denied := call("REPORT", people, "device", string(syncBody), 403)
+	assert.Contains(t, denied.Body.String(), "valid-sync-token")
+	call("POST", devices+"/revoke", "owner", fmt.Sprintf(`{"device_id":%q}`, device.DeviceID), 200)
+	device = first
+	call("REPORT", people, "device", string(syncBody), 207)
 	call("DELETE", control, "owner", "", 200)
 	call("GET", path, "device", "", 404)
 	call("DELETE", control, "owner", "", 200)
@@ -150,6 +166,7 @@ func TestCardDAVServeRouter(t *testing.T) {
 	srv.Router().ServeHTTP(w, r)
 	require.Equal(t, 207, w.Code)
 	require.Nil(t, w.onWrite)
+	call("REPORT", people, "device", string(syncBody), 401)
 	call("OPTIONS", "/dav/", "device", "", 401)
 }
 
@@ -197,17 +214,21 @@ func TestCardDAVServeRouterAbortsInterruptedReport(t *testing.T) {
 	cfg := &config.Config{Server: config.ServerConfig{CardDAVServe: true}}
 	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: &mockStore{}, Logger: testLogger(), CardDAV: &CardDAVController{store: st}})
 	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
-	body, err := carddav.AddressbookQueryBody([]carddav.PropertyName{carddav.GetETagProperty})
+	query, err := carddav.AddressbookQueryBody([]carddav.PropertyName{carddav.GetETagProperty})
 	require.NoError(t, err)
-	read, cancel := context.WithCancel(ctx)
-	defer cancel()
-	r := httptest.NewRequestWithContext(read, "REPORT", "/dav/books/people/", strings.NewReader(string(body)))
-	r.Header.Set("Depth", "1")
-	r.SetBasicAuth(id, password)
-	w := cancelAfterDAVMember{httptest.NewRecorder(), cancel}
-	require.PanicsWithValue(t, http.ErrAbortHandler, func() { srv.Router().ServeHTTP(w, r) })
-	assert.Equal(t, 207, w.Code)
-	assert.Equal(t, 1, strings.Count(w.Body.String(), "</response>"))
+	syncBody, err := carddav.SyncCollectionBody("")
+	require.NoError(t, err)
+	for depth, body := range map[string][]byte{"0": syncBody, "1": query} {
+		read, cancel := context.WithCancel(ctx)
+		t.Cleanup(cancel)
+		r := httptest.NewRequestWithContext(read, "REPORT", "/dav/books/people/", strings.NewReader(string(body)))
+		r.Header.Set("Depth", depth)
+		r.SetBasicAuth(id, password)
+		w := cancelAfterDAVMember{httptest.NewRecorder(), cancel}
+		require.PanicsWithValue(t, http.ErrAbortHandler, func() { srv.Router().ServeHTTP(w, r) })
+		assert.Equal(t, 207, w.Code)
+		assert.Equal(t, 1, strings.Count(w.Body.String(), "</response>"))
+	}
 }
 
 func TestRecoverMiddlewarePropagatesWrappedAbort(t *testing.T) {

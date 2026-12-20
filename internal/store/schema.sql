@@ -392,6 +392,23 @@ CREATE TABLE IF NOT EXISTS carddav_exports (
     approved_revision INTEGER NOT NULL
 );
 
+-- The People book retains the latest change even after a person is deleted.
+CREATE TABLE IF NOT EXISTS carddav_book_clock (
+    id INTEGER PRIMARY KEY,
+    head INTEGER NOT NULL,
+    removal_floor INTEGER NOT NULL,
+    signing_key TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS carddav_book_changes (
+    uid TEXT PRIMARY KEY NOT NULL,
+    seq INTEGER NOT NULL UNIQUE,
+    body_hash TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_carddav_book_removals ON carddav_book_changes(seq)
+    WHERE body_hash = '';
+
 -- Inferred export inputs must be explicitly reviewed before publication. A
 -- missing row is the all-zero state so ordinary contacts cost no durable row.
 CREATE TABLE IF NOT EXISTS person_carddav_inference_state (
