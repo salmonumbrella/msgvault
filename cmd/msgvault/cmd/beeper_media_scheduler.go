@@ -96,33 +96,28 @@ func configureDocbankAttachmentJob(
 	logger *slog.Logger,
 ) error {
 	err := func() error {
-		destination := ""
-		uid, err := st.ArchiveUIDContext(ctx)
+		sched.RemoveJob(api.DocbankAttachmentMirrorJob)
+		destination, err := docbankAttachmentDestination(ctx, st, cfg)
 		if err != nil {
 			return fmt.Errorf("%w: %w", errDocbankDestinationSelection, err)
 		}
-		if cfg.Enabled && cfg.AttachmentUploadConsent {
-			destination = store.DocbankAttachmentDestinationKey(cfg.DestinationIdentity(), uid, cfg.MirrorFolder())
-		}
-		sched.RemoveJob(api.DocbankAttachmentMirrorJob)
 		var client *docbankmedia.Client
-		if destination != "" {
-			var err error
-			client, err = docbankmedia.NewClient(strings.TrimRight(strings.TrimSpace(cfg.URL), "/"), cfg.ResolveAPIKey, docbankmedia.WithTrustPrivateNetwork(cfg.TrustPrivateNetwork))
-			if err != nil {
-				return err
-			}
-		}
 		if err := withBeeperMediaGate(ctx, gate, docbankAttachmentGateLabel, func() error {
-			return st.SelectDocbankAttachmentDestination(ctx, destination, cfg.DestinationIdentity(), cfg.URL, uid, cfg.MirrorFolder())
+			if destination.Enabled {
+				client, err = docbankmedia.NewClient(strings.TrimRight(strings.TrimSpace(cfg.URL), "/"), cfg.ResolveAPIKey, docbankmedia.WithTrustPrivateNetwork(cfg.TrustPrivateNetwork))
+				if err != nil {
+					return errors.Join(err, st.PauseDocbankAttachmentMirror(ctx))
+				}
+			}
+			return st.SelectDocbankAttachmentDestination(ctx, destination)
 		}); err != nil {
 			return fmt.Errorf("%w: %w", errDocbankDestinationSelection, err)
 		}
-		if destination == "" {
+		if !destination.Enabled {
 			return nil
 		}
-		options := beeper.AttachmentMirrorOptions{URL: cfg.URL, Folder: cfg.MirrorFolder(), AttachmentsDir: attachmentsDir, DocumentProfile: cfg.DocumentProfile}
-		mirror := beeper.NewAttachmentMirror(st, blobs, client, destination, options).
+		options := beeper.AttachmentMirrorOptions{URL: destination.Endpoint, Folder: destination.Folder, AttachmentsDir: attachmentsDir, DocumentProfile: cfg.DocumentProfile}
+		mirror := beeper.NewAttachmentMirror(st, blobs, client, destination.Key(), options).
 			WithOperationGate(beeperMediaGate(gate, docbankAttachmentGateLabel))
 		return sched.AddJob(scheduler.Job{
 			Name: api.DocbankAttachmentMirrorJob, Schedule: beeperMediaSubmitCron,
@@ -251,13 +246,13 @@ func newDocbankAttachmentReader(ctx context.Context, st *store.Store, cfg config
 	if err != nil {
 		return nil, err
 	}
-	return &api.DocbankAttachmentReader{Store: st, Client: client, Destination: destination, Folder: cfg.MirrorFolder(), SearchProfile: cfg.AttachmentSearchProfile}, nil
+	return &api.DocbankAttachmentReader{Store: st, Client: client, Destination: destination.Key(), Folder: destination.Folder, SearchProfile: cfg.AttachmentSearchProfile}, nil
 }
 
-func docbankAttachmentDestination(ctx context.Context, st *store.Store, cfg config.DocbankIntegrationConfig) (string, error) {
+func docbankAttachmentDestination(ctx context.Context, st *store.Store, cfg config.DocbankIntegrationConfig) (store.DocbankAttachmentDestination, error) {
 	uid, err := st.ArchiveUIDContext(ctx)
-	if err != nil {
-		return "", err
-	}
-	return store.DocbankAttachmentDestinationKey(cfg.DestinationIdentity(), uid, cfg.MirrorFolder()), nil
+	return store.DocbankAttachmentDestination{
+		Identity: cfg.DestinationIdentity(), Endpoint: cfg.URL, ArchiveUID: uid, Folder: cfg.MirrorFolder(),
+		Enabled: cfg.Enabled && cfg.AttachmentUploadConsent,
+	}, err
 }

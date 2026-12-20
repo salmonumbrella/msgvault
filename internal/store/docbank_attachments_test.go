@@ -336,7 +336,7 @@ func TestDocbankAttachmentReregistrationRestartsAfterCancellation(t *testing.T) 
 	require.False(page.More)
 	require.NoError(f.Store.FinishDocbankAttachmentPage(t.Context(), "dest", page))
 	baseline := page.After.BaselineSequence
-	require.NoError(f.Store.SelectDocbankAttachmentDestination(t.Context(), "", "", "", "", ""))
+	require.NoError(f.Store.SelectDocbankAttachmentDestination(t.Context(), store.DocbankAttachmentDestination{}))
 	hash := strings.Repeat("a", 64)
 	require.NoError(f.Store.UpsertAttachmentRecord(t.Context(), mid, store.AttachmentWrite{SourcePartKey: "part:1", Filename: "file.pdf", ContentHash: hash, StoragePath: "aa/" + hash, State: "stored"}))
 
@@ -379,14 +379,15 @@ func TestDocbankAttachmentConsumerRemovalLocksOnlyRetiredConsumers(t *testing.T)
 	require.NoError(err)
 	require.NotEmpty(changes)
 	require.NoError(f.Store.AdvanceAttachmentChangeConsumer(t.Context(), consumer.ConsumerKey, changes[len(changes)-1].Sequence))
-	require.NoError(f.Store.SelectDocbankAttachmentDestination(t.Context(), "", "", "", "", ""))
+	require.NoError(f.Store.SelectDocbankAttachmentDestination(t.Context(), store.DocbankAttachmentDestination{}))
 	var retained int
 	require.NoError(f.Store.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM attachment_change_log`).Scan(&retained))
 	assert.Zero(retained)
 	if !f.Store.IsPostgreSQL() {
 		t.Skip("PostgreSQL table locks")
 	}
-	active := store.DocbankAttachmentDestinationKey(endpoint, uid, "/active")
+	activeDest := store.DocbankAttachmentDestination{Enabled: true, Identity: endpoint, Endpoint: endpoint, ArchiveUID: uid, Folder: "/active"}
+	active := activeDest.Key()
 	_, _, err = f.Store.RegisterAttachmentChangeConsumer(t.Context(), store.DocbankAttachmentConsumerKey(active))
 	require.NoError(err)
 	f.Store.DB().SetMaxOpenConns(2)
@@ -398,7 +399,7 @@ func TestDocbankAttachmentConsumerRemovalLocksOnlyRetiredConsumers(t *testing.T)
 	require.NoError(err)
 	_, err = f.Store.DB().ExecContext(t.Context(), `SET lock_timeout = '1ms'`)
 	require.NoError(err)
-	require.NoError(f.Store.SelectDocbankAttachmentDestination(t.Context(), active, endpoint, endpoint, uid, "/active"))
+	require.NoError(f.Store.SelectDocbankAttachmentDestination(t.Context(), activeDest))
 	require.NoError(tx.Rollback())
 	_, _, err = f.Store.RegisterAttachmentChangeConsumer(t.Context(), store.DocbankAttachmentConsumerKey(retired))
 	require.NoError(err)
@@ -410,12 +411,12 @@ func TestDocbankAttachmentConsumerRemovalLocksOnlyRetiredConsumers(t *testing.T)
 	require.NoError(err)
 	_, err = f.Store.DB().ExecContext(t.Context(), `SET lock_timeout = '1ms'`)
 	require.NoError(err)
-	err = f.Store.SelectDocbankAttachmentDestination(t.Context(), active, endpoint, endpoint, uid, "/active")
+	err = f.Store.SelectDocbankAttachmentDestination(t.Context(), activeDest)
 	var pgErr *pgconn.PgError
 	require.ErrorAs(err, &pgErr, "expected PostgreSQL lock conflict, got %v", err)
 	require.Equal("55P03", pgErr.Code)
 	require.NoError(tx.Rollback())
-	require.NoError(f.Store.SelectDocbankAttachmentDestination(t.Context(), active, endpoint, endpoint, uid, "/active"))
+	require.NoError(f.Store.SelectDocbankAttachmentDestination(t.Context(), activeDest))
 	_, err = f.Store.GetAttachmentChangeConsumer(t.Context(), store.DocbankAttachmentConsumerKey(retired))
 	require.ErrorIs(err, store.ErrAttachmentChangeConsumerMissing)
 	_, err = f.Store.GetAttachmentChangeConsumer(t.Context(), "other-consumer")
@@ -570,15 +571,18 @@ func TestDocbankAttachmentReceiptsFollowActiveDestination(t *testing.T) {
 	}
 	require.Len(t, receipts(), 1)
 	assert.Equal(t, old, receipts()[0].Endpoint)
-	newDest := store.DocbankAttachmentDestinationKey(live, uid, "/msgvault")
-	require.ErrorIs(t, f.Store.SelectDocbankAttachmentDestination(ctx, newDest, live, live, uid, "/msgvault"), store.ErrDocbankDestinationPaused)
+	selection := store.DocbankAttachmentDestination{Enabled: true, Identity: live, Endpoint: live, ArchiveUID: uid, Folder: "/msgvault"}
+	require.ErrorIs(t, f.Store.SelectDocbankAttachmentDestination(ctx, selection), store.ErrDocbankDestinationPaused)
 	assert.Empty(t, receipts())
-	require.NoError(t, f.Store.SelectDocbankAttachmentDestination(ctx, dest, old, live, uid, "/msgvault"))
+	selection.Identity = old
+	require.NoError(t, f.Store.SelectDocbankAttachmentDestination(ctx, selection))
 	require.Len(t, receipts(), 1)
 	assert.Equal(t, live, receipts()[0].Endpoint)
-	require.NoError(t, f.Store.SelectDocbankAttachmentDestination(ctx, "", old, live, uid, "/msgvault"))
+	selection.Enabled = false
+	require.NoError(t, f.Store.SelectDocbankAttachmentDestination(ctx, selection))
 	assert.Empty(t, receipts())
-	require.NoError(t, f.Store.SelectDocbankAttachmentDestination(ctx, dest, old, live, uid, "/msgvault"))
+	selection.Enabled = true
+	require.NoError(t, f.Store.SelectDocbankAttachmentDestination(ctx, selection))
 	_, _, err = f.Store.RegisterAttachmentChangeConsumer(ctx, key)
 	require.NoError(t, err)
 	require.Len(t, receipts(), 1)
@@ -586,8 +590,8 @@ func TestDocbankAttachmentReceiptsFollowActiveDestination(t *testing.T) {
 	// Upgraded archives can have a receipt but no saved folder metadata.
 	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind(`DELETE FROM archive_metadata WHERE key = ?`), "docbank-mirror-folder:"+dest)
 	require.NoError(t, err)
-	otherFolder := store.DocbankAttachmentDestinationKey(old, uid, "/other")
-	require.NoError(t, f.Store.SelectDocbankAttachmentDestination(ctx, otherFolder, old, live, uid, "/other"))
+	selection.Folder = "/other"
+	require.NoError(t, f.Store.SelectDocbankAttachmentDestination(ctx, selection))
 	_, err = f.Store.GetAttachmentChangeConsumer(ctx, key)
 	require.ErrorIs(t, err, store.ErrAttachmentChangeConsumerMissing)
 }
@@ -606,9 +610,10 @@ func TestDocbankMovePreservesUnreadChanges(t *testing.T) {
 	before, err := f.Store.ListAttachmentChanges(ctx, key, 100)
 	require.NoError(t, err)
 	require.NotEmpty(t, before)
-	changed := store.DocbankAttachmentDestinationKey(live, uid, "/msgvault")
-	require.Error(t, f.Store.SelectDocbankAttachmentDestination(ctx, changed, live, live, uid, "/msgvault"))
-	require.NoError(t, f.Store.SelectDocbankAttachmentDestination(ctx, destination, old, live, uid, "/msgvault"))
+	selection := store.DocbankAttachmentDestination{Enabled: true, Identity: live, Endpoint: live, ArchiveUID: uid, Folder: "/msgvault"}
+	require.Error(t, f.Store.SelectDocbankAttachmentDestination(ctx, selection))
+	selection.Identity = old
+	require.NoError(t, f.Store.SelectDocbankAttachmentDestination(ctx, selection))
 	after, err := f.Store.ListAttachmentChanges(ctx, key, 100)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
@@ -616,4 +621,20 @@ func TestDocbankMovePreservesUnreadChanges(t *testing.T) {
 	after, err = f.Store.ListAttachmentChanges(ctx, key, 100)
 	require.NoError(t, err)
 	assert.Empty(t, after)
+}
+
+func TestDocbankRestartBeforeFirstBatchRetiresMetadata(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t).Store
+	const endpoint, uid = "https://example.test", "synthetic-archive"
+	selection := store.DocbankAttachmentDestination{Enabled: true, Identity: endpoint, Endpoint: endpoint, ArchiveUID: uid, Folder: "/old"}
+	old := selection.Key()
+	require.NoError(t, st.SelectDocbankAttachmentDestination(ctx, selection))
+	selection.Folder = "/next"
+	require.NoError(t, st.SelectDocbankAttachmentDestination(ctx, selection))
+	var count int
+	require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(
+		"SELECT COUNT(*) FROM archive_metadata WHERE key IN (?, ?)"),
+		"docbank-mirror-folder:"+old, "docbank-mirror-endpoint:"+old).Scan(&count))
+	assert.Zero(t, count)
 }

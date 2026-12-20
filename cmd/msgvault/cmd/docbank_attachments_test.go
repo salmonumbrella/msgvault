@@ -89,7 +89,7 @@ func mustDocbankAttachmentDestination(t *testing.T, st *store.Store, cfg config.
 	t.Helper()
 	destination, err := docbankAttachmentDestination(t.Context(), st, cfg)
 	require.NoError(t, err)
-	return destination
+	return destination.Key()
 }
 
 func TestDocbankAttachmentStatusCLI(t *testing.T) {
@@ -178,8 +178,7 @@ func TestDocbankAttachmentConsumerLifecycle(t *testing.T) {
 			if change == "consent" {
 				assert.Equal("existing-profile", reader.SearchProfile)
 			}
-			destination, err := docbankAttachmentDestination(t.Context(), st, cfg)
-			require.NoError(err)
+			destination := mustDocbankAttachmentDestination(t, st, cfg)
 			key := store.DocbankAttachmentConsumerKey(destination)
 			page, err := st.NextDocbankAttachmentPage(t.Context(), destination)
 			require.NoError(err)
@@ -269,9 +268,8 @@ func TestDocbankAttachmentAddressChangePreservesConsumer(t *testing.T) {
 	t.Cleanup(func() { <-sched.Stop().Done() })
 	cfg := config.DocbankIntegrationConfig{Enabled: true, AttachmentUploadConsent: true, URL: "https://old.example.com"}
 	require.NoError(t, configureDocbankAttachmentJob(t.Context(), sched, nil, st, nil, t.TempDir(), cfg, nil))
-	destination, err := docbankAttachmentDestination(t.Context(), st, cfg)
-	require.NoError(t, err)
-	_, err = st.NextDocbankAttachmentPage(t.Context(), destination)
+	destination := mustDocbankAttachmentDestination(t, st, cfg)
+	_, err := st.NextDocbankAttachmentPage(t.Context(), destination)
 	require.NoError(t, err)
 	before, err := st.GetAttachmentChangeConsumer(t.Context(), store.DocbankAttachmentConsumerKey(destination))
 	require.NoError(t, err)
@@ -297,8 +295,7 @@ func TestDocbankAttachmentAddressChangePreservesConsumer(t *testing.T) {
 	cfg.DestinationURL = &old
 	require.NoError(t, configureDocbankAttachmentJob(t.Context(), sched, nil, st, nil, t.TempDir(), cfg, nil))
 	assert.True(t, sched.IsJobScheduled(api.DocbankAttachmentMirrorJob))
-	got, err := docbankAttachmentDestination(t.Context(), st, cfg)
-	require.NoError(t, err)
+	got := mustDocbankAttachmentDestination(t, st, cfg)
 	assert.Equal(t, destination, got)
 	after, err := st.GetAttachmentChangeConsumer(t.Context(), store.DocbankAttachmentConsumerKey(destination))
 	require.NoError(t, err)
@@ -344,4 +341,56 @@ func TestDocbankSelectionFailureStopsMedia(t *testing.T) {
 	assert.False(t, sched.IsJobScheduled(beeperMediaSubmitJob))
 	_, err = st.GetAttachmentChangeConsumer(t.Context(), store.BeeperMediaAttachmentConsumerKey)
 	assert.NoError(t, err)
+}
+
+func TestDocbankInvalidReplacementPreservesProgress(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t).Store
+	sched := scheduler.New(nil)
+	t.Cleanup(func() { <-sched.Stop().Done() })
+	old := "http://127.0.0.1:8487"
+	cfg := config.DocbankIntegrationConfig{Enabled: true, AttachmentUploadConsent: true, URL: old}
+	configure := func() error {
+		return configureBeeperMediaJob(ctx, sched, nil, st, nil, t.TempDir(), t.TempDir(), cfg, nil)
+	}
+	require.NoError(t, configure())
+	dest := mustDocbankAttachmentDestination(t, st, cfg)
+	_, err := st.NextDocbankAttachmentPage(ctx, dest)
+	require.NoError(t, err)
+	hash := strings.Repeat("a", 64)
+	require.NoError(t, st.RecordDocbankAttachment(ctx, dest, store.DocbankAttachmentDelivery{ContentHash: hash},
+		store.DocbankAttachmentRef{Endpoint: old, Folder: cfg.MirrorFolder(), NodeID: 8, VersionID: "v1"}, ""))
+	receipts := func() []store.DocbankAttachmentRef {
+		refs, err := store.LoadDocbankAttachmentRefs(ctx, st.DB(), st.Rebind, "", []string{hash})
+		require.NoError(t, err)
+		return refs[hash]
+	}
+	require.Len(t, receipts(), 1)
+	media, _, err := st.RegisterAttachmentChangeConsumer(ctx, store.BeeperMediaAttachmentConsumerKey)
+	require.NoError(t, err)
+	require.NoError(t, st.CompleteAttachmentChangeReconciliation(ctx, media.ConsumerKey, media.BaselineSequence))
+	checkpoint := func(key string) store.AttachmentChangeConsumer {
+		consumer, err := st.GetAttachmentChangeConsumer(ctx, key)
+		assert.NoError(t, err)
+		return consumer
+	}
+	media = checkpoint(media.ConsumerKey)
+	mirror := checkpoint(store.DocbankAttachmentConsumerKey(dest))
+	checkProgress := func() {
+		assert.Equal(t, media, checkpoint(media.ConsumerKey))
+		assert.Equal(t, mirror, checkpoint(mirror.ConsumerKey))
+	}
+
+	cfg.URL, cfg.DestinationURL = "http://docbank:8485", &old
+	assert.ErrorIs(t, configure(), errDocbankDestinationSelection)
+	assert.False(t, sched.IsJobScheduled(api.DocbankAttachmentMirrorJob))
+	assert.False(t, sched.IsJobScheduled(beeperMediaSubmitJob))
+	assert.Empty(t, receipts())
+	checkProgress()
+
+	cfg.TrustPrivateNetwork = true
+	require.NoError(t, configure())
+	checkProgress()
+	require.Len(t, receipts(), 1)
+	assert.Equal(t, cfg.URL, receipts()[0].Endpoint)
 }

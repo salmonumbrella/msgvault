@@ -612,10 +612,32 @@ func DocbankAttachmentDestinationKey(endpoint, archiveUID, folder string) string
 	return "attachments:" + hex.EncodeToString(digest[:])
 }
 
+// DocbankAttachmentDestination separates the stable vault identity from its live endpoint.
+type DocbankAttachmentDestination struct {
+	Identity, Endpoint, ArchiveUID, Folder string
+	Enabled                                bool
+}
+
+func (d DocbankAttachmentDestination) Key() string {
+	if !d.Enabled {
+		return ""
+	}
+	return DocbankAttachmentDestinationKey(d.Identity, d.ArchiveUID, d.Folder)
+}
+
+// PauseDocbankAttachmentMirror hides receipts without retiring either discovery checkpoint.
+func (s *Store) PauseDocbankAttachmentMirror(ctx context.Context) error {
+	return s.withTxContext(ctx, func(tx *loggedTx) error {
+		return setArchiveMetadataValueTx(ctx, tx, "docbank-mirror-paused", "1")
+	})
+}
+
 // SelectDocbankAttachmentDestination preserves unresolved destinations until explicitly chosen.
-func (s *Store) SelectDocbankAttachmentDestination(ctx context.Context, destination, identity, endpoint, uid, folder string) error {
-	disabled := destination == ""
-	protect := !disabled || strings.TrimSpace(endpoint) != ""
+func (s *Store) SelectDocbankAttachmentDestination(ctx context.Context, d DocbankAttachmentDestination) error {
+	destination := d.Key()
+	endpoint := strings.TrimRight(strings.TrimSpace(d.Endpoint), "/")
+	disabled := !d.Enabled
+	protect := d.Enabled || strings.TrimSpace(d.Endpoint) != ""
 	active := DocbankAttachmentConsumerKey(destination)
 	paused := false
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
@@ -651,38 +673,40 @@ func (s *Store) SelectDocbankAttachmentDestination(ctx context.Context, destinat
 					}
 				}
 				if prior == "" && disabled {
-					prior = folder
+					prior = d.Folder
 				}
-				same := prior != "" && DocbankAttachmentDestinationKey(identity, uid, prior) == old
+				same := prior != "" && DocbankAttachmentDestinationKey(d.Identity, d.ArchiveUID, prior) == old
 				if disabled {
 					lastEndpoint, err := archiveMetadataValue(ctx, tx, "docbank-mirror-endpoint:"+old)
 					if err != nil {
 						return err
 					}
-					same = same || (lastEndpoint != "" && lastEndpoint == strings.TrimRight(strings.TrimSpace(endpoint), "/"))
+					same = same || (lastEndpoint != "" && lastEndpoint == endpoint)
 				}
 				if !same {
 					paused = true
 					return setArchiveMetadataValueTx(ctx, tx, "docbank-mirror-paused", "1")
 				}
 			}
-			if !disabled {
-				for key, value := range map[string]string{"docbank-mirror-folder:" + destination: folder, "docbank-mirror-endpoint:" + destination: strings.TrimRight(strings.TrimSpace(endpoint), "/")} {
-					if err := setArchiveMetadataValueTx(ctx, tx, key, value); err != nil {
-						return err
-					}
-				}
-			}
 		}
-		if _, err := q.Exec(`DELETE FROM archive_metadata WHERE key = 'docbank-mirror-paused'`); err != nil {
+		// Selection can precede the first batch, so even a destination without a
+		// consumer can own folder and endpoint metadata.
+		if _, err := q.Exec(`DELETE FROM archive_metadata WHERE key = 'docbank-mirror-paused'
+			OR key LIKE 'docbank-mirror-folder:%' OR key LIKE 'docbank-mirror-endpoint:%'`); err != nil {
 			return err
 		}
-		for _, prefix := range []string{"docbank-mirror-folder:", "docbank-mirror-endpoint:", beeperMediaScanKey("")} {
-			if _, err := q.Exec(`DELETE FROM archive_metadata WHERE key IN (
-                SELECT ? || SUBSTR(consumer_key, ?) FROM attachment_change_consumers
-                WHERE consumer_key LIKE 'docbank-mirror:%' AND consumer_key <> ?)`, prefix, len(DocbankAttachmentConsumerKey(""))+1, active); err != nil {
-				return fmt.Errorf("remove inactive attachment mirror metadata: %w", err)
+		if !disabled {
+			if err := setArchiveMetadataValueTx(ctx, tx, "docbank-mirror-folder:"+destination, d.Folder); err != nil {
+				return err
 			}
+			if err := setArchiveMetadataValueTx(ctx, tx, "docbank-mirror-endpoint:"+destination, endpoint); err != nil {
+				return err
+			}
+		}
+		if _, err := q.Exec(`DELETE FROM archive_metadata WHERE key IN (
+			SELECT ? || SUBSTR(consumer_key, ?) FROM attachment_change_consumers
+			WHERE consumer_key LIKE 'docbank-mirror:%' AND consumer_key <> ?)`, beeperMediaScanKey(""), len(DocbankAttachmentConsumerKey(""))+1, active); err != nil {
+			return fmt.Errorf("remove inactive attachment mirror metadata: %w", err)
 		}
 		result, err := q.Exec(`
 			DELETE FROM attachment_change_consumers
