@@ -148,6 +148,8 @@ type ImportMuesliRecordingBody = runtime.File
 
 type CreateImportJobBody = ImportJobRequest
 
+type BackfillDocbankImagesBody = DocbankImageBackfill
+
 type PrepareKataEvidenceBody = KataEvidencePrepareRequest
 
 type CreateKataIssueBody = KataIssueCreateRequest

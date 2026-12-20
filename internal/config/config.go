@@ -164,6 +164,7 @@ type DocbankIntegrationConfig struct {
 	APIKey                  string   `toml:"api_key"`
 	APIKeyFile              string   `toml:"api_key_file"`
 	AllSourcesUploadConsent bool     `toml:"all_sources_upload_consent"`
+	ImageProfile            string   `toml:"image_profile"`
 	DocumentProfile         string   `toml:"document_profile"`
 	VoiceTranscriptSearch   bool     `toml:"voice_transcript_search"`
 	ASRProfile              string   `toml:"asr_profile"`
@@ -1500,6 +1501,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	cfg.deferDaemonError(cfg.Integrations.Tasks.Validate("tasks"))
 	cfg.Integrations.Kata.ApplyDefaults()
 	cfg.deferDaemonError(cfg.Integrations.Kata.Validate("kata"))
+	cfg.Integrations.Docbank.ImageProfile = strings.TrimSpace(cfg.Integrations.Docbank.ImageProfile)
 	cfg.Integrations.Docbank.DocumentProfile = strings.TrimSpace(cfg.Integrations.Docbank.DocumentProfile)
 	cfg.deferDaemonError(cfg.Integrations.Docbank.validate())
 	cfg.Activity.ApplyDefaults()

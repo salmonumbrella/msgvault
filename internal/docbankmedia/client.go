@@ -213,10 +213,12 @@ func IsNotFound(err error) bool {
 }
 
 type JobStatus struct {
-	JobID       string `json:"job_id"`
-	State       string `json:"state"`
-	Phase       string `json:"phase"`
-	FailureCode string `json:"failure_code,omitzero"`
+	EmbeddingJobIDs   []string `json:"embedding_job_ids,omitzero"`
+	CompletedBindings int      `json:"completed_bindings,omitzero"`
+	JobID             string   `json:"job_id"`
+	State             string   `json:"state"`
+	Phase             string   `json:"phase"`
+	FailureCode       string   `json:"failure_code,omitzero"`
 }
 
 // MediaTimeSpan is one half-open interval in retained media, in milliseconds.

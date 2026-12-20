@@ -27,6 +27,7 @@ import (
 )
 
 const (
+	docbankStateFailed         = "failed"
 	beeperMediaScanPageSize    = 100
 	beeperMediaJournalPageSize = 100
 	beeperMediaActionTimeout   = 30 * time.Second
@@ -1174,7 +1175,7 @@ func (w *MediaSubmitter) sendProcessing(
 	result := store.BeeperMediaResult{
 		JobID: receipt.JobID, OperationState: receipt.OperationState, CoverageState: receipt.CoverageState,
 	}
-	if receipt.OperationState == "failed" {
+	if receipt.OperationState == docbankStateFailed {
 		// Docbank saves a failed receipt, usually without a job, when it cannot enqueue this processing.
 		result.Terminal, result.ErrorCode = true, "processing_failed"
 	}
@@ -1194,9 +1195,9 @@ func (w *MediaSubmitter) status(ctx, actionCtx context.Context, operation store.
 			OperationState: job.State, ErrorCode: "operator_required",
 		})
 	}
-	if job.State == "failed" || job.State == "abandoned" {
+	if job.State == docbankStateFailed || job.State == "abandoned" {
 		return w.finishOperation(ctx, operation, store.BeeperMediaResult{
-			OperationState: "failed", CoverageState: "unavailable", Terminal: true,
+			OperationState: docbankStateFailed, CoverageState: "unavailable", Terminal: true,
 			ErrorCode: job.FailureCode,
 		})
 	}
@@ -1219,12 +1220,12 @@ func (w *MediaSubmitter) status(ctx, actionCtx context.Context, operation store.
 	}
 	result := store.BeeperMediaResult{OperationState: own.OperationState, CoverageState: own.CoverageState}
 	switch {
-	case own.OperationState == "failed" || own.OperationState == "cancelled":
-		result.OperationState, result.Terminal = "failed", true
+	case own.OperationState == docbankStateFailed || own.OperationState == "cancelled":
+		result.OperationState, result.Terminal = docbankStateFailed, true
 	case own.OperationState == "succeeded" && terminalMediaCoverage(own.CoverageState):
 		result.Terminal = true
 	}
-	if result.OperationState == "failed" && !terminalMediaCoverage(result.CoverageState) {
+	if result.OperationState == docbankStateFailed && !terminalMediaCoverage(result.CoverageState) {
 		result.CoverageState = "unavailable"
 	}
 	return w.finishOperation(ctx, operation, result)

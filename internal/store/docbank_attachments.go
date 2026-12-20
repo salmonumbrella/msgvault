@@ -21,6 +21,7 @@ type DocbankAttachmentRef struct {
 }
 
 type DocbankAttachmentDelivery struct {
+	ImageProfile string
 	AttachmentID int64
 	ContentHash  string
 	Name         string
@@ -451,20 +452,29 @@ func (s *Store) RecordDocbankAttachment(
 	if reason != "" {
 		state = "failed"
 	}
-	_, err := s.db.ExecContext(ctx, s.Rebind(`
+	return s.withTxContext(ctx, func(tx *loggedTx) error {
+		q := boundQuerier{ctx: ctx, q: tx}
+		_, err := q.Exec(`
 		INSERT INTO docbank_attachment_deliveries
 			(destination_key, content_hash, upload_name, mime_type, state, reason,
 			 node_id, version_id, endpoint, folder)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (destination_key, content_hash) DO UPDATE SET
 			state = excluded.state, reason = excluded.reason, node_id = excluded.node_id,
-			version_id = excluded.version_id, endpoint = excluded.endpoint, folder = excluded.folder`),
-		destination, strings.ToLower(d.ContentHash), d.Name, d.MIMEType, state, reason,
-		ref.NodeID, ref.VersionID, ref.Endpoint, ref.Folder)
-	if err != nil {
-		return fmt.Errorf("record attachment mirror result: %w", err)
-	}
-	return nil
+			version_id = excluded.version_id, endpoint = excluded.endpoint, folder = excluded.folder`,
+			destination, strings.ToLower(d.ContentHash), d.Name, d.MIMEType, state, reason,
+			ref.NodeID, ref.VersionID, ref.Endpoint, ref.Folder)
+		if err != nil {
+			return fmt.Errorf("record attachment mirror result: %w", err)
+		}
+		if _, err := q.Exec(`DELETE FROM docbank_attachment_processing WHERE destination_key=? AND content_hash=? AND image_profile<>'' AND (receipt_version<>? OR receipt_node<>?)`, destination, strings.ToLower(d.ContentHash), ref.VersionID, ref.NodeID); err != nil {
+			return err
+		}
+		if d.ImageProfile != "" && state == "delivered" {
+			return s.enrollImage(q, destination, d.ImageProfile, "", DocbankAttachmentProcessing{ContentHash: strings.ToLower(d.ContentHash), NodeID: ref.NodeID, VersionID: ref.VersionID}, false)
+		}
+		return nil
+	})
 }
 
 // docbankRequeueOutcomes are cleared by backfill so processing can be requested again.
@@ -482,7 +492,7 @@ func (s *Store) RetryDocbankAttachments(ctx context.Context, destination string)
 		}
 		if _, err := q.Exec(`
 			DELETE FROM docbank_attachment_processing
-			WHERE destination_key = ? AND next_action_at IS NULL
+			WHERE destination_key = ? AND image_profile = '' AND next_action_at IS NULL
 			  AND outcome IN ('`+strings.Join(docbankRequeueOutcomes, "','")+`')`, destination); err != nil {
 			return fmt.Errorf("requeue recoverable attachment processing outcomes: %w", err)
 		}

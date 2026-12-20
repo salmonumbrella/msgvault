@@ -15,7 +15,35 @@ type ProcessingSelector struct {
 	Profile          string `json:"profile"`
 }
 
+type ProcessingFlowHop struct {
+	Capability        string                      `json:"capability"`
+	ProviderID        string                      `json:"provider_id"`
+	TrustBoundary     string                      `json:"trust_boundary"`
+	InputClasses      []string                    `json:"input_classes"`
+	DiscloseFilename  bool                        `json:"disclose_filename"`
+	Filename          string                      `json:"filename"`
+	RuntimeDisclosure ProcessingRuntimeDisclosure `json:"runtime_disclosure"`
+}
+type ProcessingRuntimeDisclosure struct {
+	ImmediateProcessor    string   `json:"immediate_processor"`
+	UltimateProcessor     string   `json:"ultimate_processor"`
+	Endpoint              string   `json:"endpoint"`
+	Deployment            string   `json:"deployment"`
+	Model                 string   `json:"model"`
+	ModelRevision         string   `json:"model_revision"`
+	VectorSpace           string   `json:"vector_space"`
+	MetadataClasses       []string `json:"metadata_classes"`
+	RetainedArtifactRoles []string `json:"retained_artifact_roles"`
+}
 type ProcessingPlan struct {
+	Selector           ProcessingSelector  `json:"selector"`
+	ProfileFingerprint string              `json:"profile_fingerprint"`
+	Flow               []ProcessingFlowHop `json:"flow"`
+	DisclosedClasses   []string            `json:"disclosed_classes"`
+	RetainedClasses    []string            `json:"retained_classes"`
+	ConsentRequired    bool                `json:"consent_required"`
+	ConsentState       string              `json:"consent_state"`
+
 	Fingerprint               string `json:"fingerprint"`
 	RenditionIneligibleReason string `json:"rendition_ineligible_reason"`
 }
@@ -71,8 +99,10 @@ func (c *Client) StartProcessing(ctx context.Context, selector ProcessingSelecto
 
 // ProcessingProfile describes the extraction stage selected in Docbank.
 type ProcessingProfile struct {
-	Fingerprint string `json:"fingerprint"`
-	Rendition   bool   `json:"rendition"`
+	EmbeddingBindings      []string `json:"embedding_bindings"`
+	QueryEmbeddingBindings []string `json:"query_embedding_bindings"`
+	Fingerprint            string   `json:"fingerprint"`
+	Rendition              bool     `json:"rendition"`
 }
 
 func (c *Client) Profile(ctx context.Context, name string) (ProcessingProfile, error) {

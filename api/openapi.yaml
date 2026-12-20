@@ -4601,6 +4601,8 @@ components:
           $ref: "#/components/schemas/DocbankAttachmentSummary"
         folder:
           type: string
+        images:
+          $ref: "#/components/schemas/DocbankImageSummary"
         last_error:
           type: string
         processing:
@@ -4645,6 +4647,162 @@ components:
         - remaining
         - failed
         - reasons
+      type: object
+    DocbankImageBackfill:
+      additionalProperties: false
+      properties:
+        after:
+          pattern: ^([a-f0-9]{64})?$
+          type: string
+        apply:
+          type: boolean
+        limit:
+          default: 20
+          format: int64
+          maximum: 100
+          minimum: 1
+          type: integer
+        preview_token:
+          type: string
+      required:
+        - apply
+        - after
+        - limit
+      type: object
+    DocbankImagePage:
+      additionalProperties: true
+      properties:
+        after:
+          type: string
+        applied:
+          type: boolean
+        files:
+          items:
+            $ref: "#/components/schemas/DocbankImagePreview"
+          type: array
+        preview_token:
+          type: string
+        profile:
+          $ref: "#/components/schemas/ProcessingProfile"
+      required:
+        - preview_token
+        - applied
+        - after
+        - files
+        - profile
+      type: object
+    DocbankImagePreview:
+      additionalProperties: true
+      properties:
+        content_hash:
+          type: string
+        embedding_state:
+          type: string
+        name:
+          type: string
+        outcome:
+          type: string
+        plan:
+          $ref: "#/components/schemas/ProcessingPlan"
+        reason:
+          type: string
+        selector:
+          $ref: "#/components/schemas/ProcessingSelector"
+        text_state:
+          type: string
+      required:
+        - outcome
+        - text_state
+        - embedding_state
+        - name
+        - content_hash
+        - selector
+        - plan
+        - reason
+      type: object
+    DocbankImageSummary:
+      additionalProperties: true
+      properties:
+        blocked:
+          format: int64
+          type: integer
+        delivered:
+          format: int64
+          type: integer
+        embedded:
+          format: int64
+          type: integer
+        embedding_failed:
+          format: int64
+          type: integer
+        embedding_pending:
+          format: int64
+          type: integer
+        embedding_unconfigured:
+          format: int64
+          type: integer
+        embedding_unresolved:
+          format: int64
+          type: integer
+        extracted:
+          format: int64
+          type: integer
+        failed:
+          format: int64
+          type: integer
+        historical:
+          format: int64
+          type: integer
+        "off":
+          format: int64
+          type: integer
+        pixel_search:
+          type: string
+        profile:
+          type: string
+        published:
+          format: int64
+          type: integer
+        queued:
+          format: int64
+          type: integer
+        reasons:
+          additionalProperties:
+            format: int64
+            type: integer
+          type: object
+        retry:
+          type: string
+        skipped:
+          format: int64
+          type: integer
+        unavailable:
+          format: int64
+          type: integer
+        verified_empty:
+          format: int64
+          type: integer
+      required:
+        - delivered
+        - profile
+        - "off"
+        - historical
+        - queued
+        - blocked
+        - skipped
+        - failed
+        - published
+        - extracted
+        - verified_empty
+        - unavailable
+        - embedding_unconfigured
+        - embedding_pending
+        - embedding_unresolved
+        - embedding_failed
+        - embedded
+        - reasons
+        - retry
+        - pixel_search
       type: object
     DocbankReference:
       additionalProperties: false
@@ -16003,6 +16161,144 @@ components:
         - list
         - days
       type: object
+    ProcessingFlowHop:
+      additionalProperties: true
+      properties:
+        capability:
+          type: string
+        disclose_filename:
+          type: boolean
+        filename:
+          type: string
+        input_classes:
+          items:
+            type: string
+          type: array
+        provider_id:
+          type: string
+        runtime_disclosure:
+          $ref: "#/components/schemas/ProcessingRuntimeDisclosure"
+        trust_boundary:
+          type: string
+      required:
+        - capability
+        - provider_id
+        - trust_boundary
+        - input_classes
+        - disclose_filename
+        - filename
+        - runtime_disclosure
+      type: object
+    ProcessingPlan:
+      additionalProperties: true
+      properties:
+        consent_required:
+          type: boolean
+        consent_state:
+          type: string
+        disclosed_classes:
+          items:
+            type: string
+          type: array
+        fingerprint:
+          type: string
+        flow:
+          items:
+            $ref: "#/components/schemas/ProcessingFlowHop"
+          type: array
+        profile_fingerprint:
+          type: string
+        rendition_ineligible_reason:
+          type: string
+        retained_classes:
+          items:
+            type: string
+          type: array
+        selector:
+          $ref: "#/components/schemas/ProcessingSelector"
+      required:
+        - selector
+        - profile_fingerprint
+        - flow
+        - disclosed_classes
+        - retained_classes
+        - consent_required
+        - consent_state
+        - fingerprint
+        - rendition_ineligible_reason
+      type: object
+    ProcessingProfile:
+      additionalProperties: true
+      properties:
+        embedding_bindings:
+          items:
+            type: string
+          type: array
+        fingerprint:
+          type: string
+        query_embedding_bindings:
+          items:
+            type: string
+          type: array
+        rendition:
+          type: boolean
+      required:
+        - embedding_bindings
+        - query_embedding_bindings
+        - fingerprint
+        - rendition
+      type: object
+    ProcessingRuntimeDisclosure:
+      additionalProperties: true
+      properties:
+        deployment:
+          type: string
+        endpoint:
+          type: string
+        immediate_processor:
+          type: string
+        metadata_classes:
+          items:
+            type: string
+          type: array
+        model:
+          type: string
+        model_revision:
+          type: string
+        retained_artifact_roles:
+          items:
+            type: string
+          type: array
+        ultimate_processor:
+          type: string
+        vector_space:
+          type: string
+      required:
+        - immediate_processor
+        - ultimate_processor
+        - endpoint
+        - deployment
+        - model
+        - model_revision
+        - vector_space
+        - metadata_classes
+        - retained_artifact_roles
+      type: object
+    ProcessingSelector:
+      additionalProperties: true
+      properties:
+        content_version_id:
+          type: string
+        node_id:
+          format: int64
+          type: integer
+        profile:
+          type: string
+      required:
+        - node_id
+        - content_version_id
+        - profile
+      type: object
     Progress:
       additionalProperties: true
       properties:
@@ -19849,7 +20145,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.113.0
+  version: 5.114.0
 openapi: 3.1.0
 paths:
   /api/ping:
@@ -27088,6 +27384,63 @@ paths:
       summary: Retry failures and restart attachment mirror discovery
       tags:
         - API
+  /api/v1/integrations/docbank/attachments/backfill/images:
+    post:
+      operationId: backfillDocbankImages
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocbankImageBackfill"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocbankImagePage"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiHTTPError"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiHTTPError"
+          description: Unauthorized
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiHTTPError"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiHTTPError"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiHTTPError"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiHTTPError"
+          description: Service Unavailable
+      security:
+        - apiKey: []
+      summary: Preview or enroll one page of delivered images for text extraction
+      tags:
+        - API
   /api/v1/integrations/kata/evidence/prepare:
     post:
       operationId: prepareKataEvidence
@@ -28096,6 +28449,12 @@ paths:
     get:
       operationId: searchMedia
       parameters:
+        - description: Limit to one conversation ID
+          in: query
+          name: conversation_id
+          schema:
+            format: int64
+            type: integer
         - description: Words to find in recordings and attachments
           in: query
           name: q

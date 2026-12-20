@@ -4,6 +4,10 @@
 
 export type SearchMediaParams = {
   /**
+   * Limit to one conversation ID
+   */
+  conversation_id?: number;
+  /**
    * Words to find in recordings and attachments
    */
   q: string;

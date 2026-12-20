@@ -4334,6 +4334,7 @@ func (d DocbankAttachmentRef) Validate() error {
 type DocbankAttachmentStatus struct {
 	Counts        *DocbankAttachmentSummary           `json:"counts,omitempty"`
 	Folder        string                              `json:"folder" validate:"required"`
+	Images        *DocbankImageSummary                `json:"images,omitempty"`
 	LastError     *string                             `json:"last_error,omitzero"`
 	Processing    *DocbankAttachmentProcessingSummary `json:"processing,omitempty"`
 	State         DocbankAttachmentStatusState        `json:"state" validate:"required"`
@@ -4351,6 +4352,13 @@ func (d DocbankAttachmentStatus) Validate() error {
 	}
 	if err := typesValidator.Var(d.Folder, "required"); err != nil {
 		errors = errors.Append("Folder", err)
+	}
+	if d.Images != nil {
+		if v, ok := any(d.Images).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Images", err)
+			}
+		}
 	}
 	if d.Processing != nil {
 		if v, ok := any(d.Processing).(runtime.Validator); ok {
@@ -4376,6 +4384,141 @@ type DocbankAttachmentSummary struct {
 	Reasons   map[string]int64 `json:"reasons"`
 	Remaining int64            `json:"remaining"`
 	Sending   int64            `json:"sending"`
+}
+
+type DocbankImageBackfill struct {
+	After        string  `json:"after" validate:"required"`
+	Apply        bool    `json:"apply"`
+	Limit        int64   `json:"limit" validate:"gte=1,lte=100"`
+	PreviewToken *string `json:"preview_token,omitzero"`
+}
+
+func (d DocbankImageBackfill) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(d.After, "required"); err != nil {
+		errors = errors.Append("After", err)
+	}
+	if err := runtime.ValidatePattern(d.After, `^([a-f0-9]{64})?$`); err != nil {
+		errors = errors.Append("After", err)
+	}
+	if err := typesValidator.Var(d.Limit, "gte=1,lte=100"); err != nil {
+		errors = errors.Append("Limit", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type DocbankImagePage struct {
+	After        string                `json:"after" validate:"required"`
+	Applied      bool                  `json:"applied"`
+	Files        []DocbankImagePreview `json:"files" validate:"required"`
+	PreviewToken string                `json:"preview_token" validate:"required"`
+	Profile      ProcessingProfile     `json:"profile"`
+}
+
+func (d DocbankImagePage) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(d.After, "required"); err != nil {
+		errors = errors.Append("After", err)
+	}
+	if err := typesValidator.Var(d.Files, "required"); err != nil {
+		errors = errors.Append("Files", err)
+	}
+	for i, item := range d.Files {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Files[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(d.PreviewToken, "required"); err != nil {
+		errors = errors.Append("PreviewToken", err)
+	}
+	if v, ok := any(d.Profile).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Profile", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type DocbankImagePreview struct {
+	ContentHash    string             `json:"content_hash" validate:"required"`
+	EmbeddingState string             `json:"embedding_state" validate:"required"`
+	Name           string             `json:"name" validate:"required"`
+	Outcome        string             `json:"outcome" validate:"required"`
+	Plan           ProcessingPlan     `json:"plan"`
+	Reason         string             `json:"reason" validate:"required"`
+	Selector       ProcessingSelector `json:"selector"`
+	TextState      string             `json:"text_state" validate:"required"`
+}
+
+func (d DocbankImagePreview) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(d.ContentHash, "required"); err != nil {
+		errors = errors.Append("ContentHash", err)
+	}
+	if err := typesValidator.Var(d.EmbeddingState, "required"); err != nil {
+		errors = errors.Append("EmbeddingState", err)
+	}
+	if err := typesValidator.Var(d.Name, "required"); err != nil {
+		errors = errors.Append("Name", err)
+	}
+	if err := typesValidator.Var(d.Outcome, "required"); err != nil {
+		errors = errors.Append("Outcome", err)
+	}
+	if v, ok := any(d.Plan).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Plan", err)
+		}
+	}
+	if err := typesValidator.Var(d.Reason, "required"); err != nil {
+		errors = errors.Append("Reason", err)
+	}
+	if v, ok := any(d.Selector).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Selector", err)
+		}
+	}
+	if err := typesValidator.Var(d.TextState, "required"); err != nil {
+		errors = errors.Append("TextState", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type DocbankImageSummary struct {
+	Blocked               int64            `json:"blocked"`
+	Delivered             int64            `json:"delivered"`
+	Embedded              int64            `json:"embedded"`
+	EmbeddingFailed       int64            `json:"embedding_failed"`
+	EmbeddingPending      int64            `json:"embedding_pending"`
+	EmbeddingUnconfigured int64            `json:"embedding_unconfigured"`
+	EmbeddingUnresolved   int64            `json:"embedding_unresolved"`
+	Extracted             int64            `json:"extracted"`
+	Failed                int64            `json:"failed"`
+	Historical            int64            `json:"historical"`
+	Off                   int64            `json:"off"`
+	PixelSearch           string           `json:"pixel_search" validate:"required"`
+	Profile               string           `json:"profile" validate:"required"`
+	Published             int64            `json:"published"`
+	Queued                int64            `json:"queued"`
+	Reasons               map[string]int64 `json:"reasons"`
+	Retry                 string           `json:"retry" validate:"required"`
+	Skipped               int64            `json:"skipped"`
+	Unavailable           int64            `json:"unavailable"`
+	VerifiedEmpty         int64            `json:"verified_empty"`
+}
+
+func (d DocbankImageSummary) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
 type DocbankReference struct {
@@ -15811,6 +15954,134 @@ type Preset struct {
 }
 
 func (p Preset) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type ProcessingFlowHop struct {
+	Capability        string                      `json:"capability" validate:"required"`
+	DiscloseFilename  bool                        `json:"disclose_filename"`
+	Filename          string                      `json:"filename" validate:"required"`
+	InputClasses      []string                    `json:"input_classes" validate:"required"`
+	ProviderID        string                      `json:"provider_id" validate:"required"`
+	RuntimeDisclosure ProcessingRuntimeDisclosure `json:"runtime_disclosure"`
+	TrustBoundary     string                      `json:"trust_boundary" validate:"required"`
+}
+
+func (p ProcessingFlowHop) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Capability, "required"); err != nil {
+		errors = errors.Append("Capability", err)
+	}
+	if err := typesValidator.Var(p.Filename, "required"); err != nil {
+		errors = errors.Append("Filename", err)
+	}
+	if err := typesValidator.Var(p.InputClasses, "required"); err != nil {
+		errors = errors.Append("InputClasses", err)
+	}
+	if err := typesValidator.Var(p.ProviderID, "required"); err != nil {
+		errors = errors.Append("ProviderID", err)
+	}
+	if v, ok := any(p.RuntimeDisclosure).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("RuntimeDisclosure", err)
+		}
+	}
+	if err := typesValidator.Var(p.TrustBoundary, "required"); err != nil {
+		errors = errors.Append("TrustBoundary", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ProcessingPlan struct {
+	ConsentRequired           bool                `json:"consent_required"`
+	ConsentState              string              `json:"consent_state" validate:"required"`
+	DisclosedClasses          []string            `json:"disclosed_classes" validate:"required"`
+	Fingerprint               string              `json:"fingerprint" validate:"required"`
+	Flow                      []ProcessingFlowHop `json:"flow" validate:"required"`
+	ProfileFingerprint        string              `json:"profile_fingerprint" validate:"required"`
+	RenditionIneligibleReason string              `json:"rendition_ineligible_reason" validate:"required"`
+	RetainedClasses           []string            `json:"retained_classes" validate:"required"`
+	Selector                  ProcessingSelector  `json:"selector"`
+}
+
+func (p ProcessingPlan) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.ConsentState, "required"); err != nil {
+		errors = errors.Append("ConsentState", err)
+	}
+	if err := typesValidator.Var(p.DisclosedClasses, "required"); err != nil {
+		errors = errors.Append("DisclosedClasses", err)
+	}
+	if err := typesValidator.Var(p.Fingerprint, "required"); err != nil {
+		errors = errors.Append("Fingerprint", err)
+	}
+	if err := typesValidator.Var(p.Flow, "required"); err != nil {
+		errors = errors.Append("Flow", err)
+	}
+	for i, item := range p.Flow {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Flow[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(p.ProfileFingerprint, "required"); err != nil {
+		errors = errors.Append("ProfileFingerprint", err)
+	}
+	if err := typesValidator.Var(p.RenditionIneligibleReason, "required"); err != nil {
+		errors = errors.Append("RenditionIneligibleReason", err)
+	}
+	if err := typesValidator.Var(p.RetainedClasses, "required"); err != nil {
+		errors = errors.Append("RetainedClasses", err)
+	}
+	if v, ok := any(p.Selector).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Selector", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ProcessingProfile struct {
+	EmbeddingBindings      []string `json:"embedding_bindings" validate:"required"`
+	Fingerprint            string   `json:"fingerprint" validate:"required"`
+	QueryEmbeddingBindings []string `json:"query_embedding_bindings" validate:"required"`
+	Rendition              bool     `json:"rendition"`
+}
+
+func (p ProcessingProfile) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type ProcessingRuntimeDisclosure struct {
+	Deployment            string   `json:"deployment" validate:"required"`
+	Endpoint              string   `json:"endpoint" validate:"required"`
+	ImmediateProcessor    string   `json:"immediate_processor" validate:"required"`
+	MetadataClasses       []string `json:"metadata_classes" validate:"required"`
+	Model                 string   `json:"model" validate:"required"`
+	ModelRevision         string   `json:"model_revision" validate:"required"`
+	RetainedArtifactRoles []string `json:"retained_artifact_roles" validate:"required"`
+	UltimateProcessor     string   `json:"ultimate_processor" validate:"required"`
+	VectorSpace           string   `json:"vector_space" validate:"required"`
+}
+
+func (p ProcessingRuntimeDisclosure) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type ProcessingSelector struct {
+	ContentVersionID string `json:"content_version_id" validate:"required"`
+	NodeID           int64  `json:"node_id"`
+	Profile          string `json:"profile" validate:"required"`
+}
+
+func (p ProcessingSelector) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 

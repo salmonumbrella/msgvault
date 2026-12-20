@@ -9,12 +9,17 @@ import (
 
 // DocbankAttachmentProcessing is the saved processing request for a mirrored file.
 type DocbankAttachmentProcessing struct {
-	ContentHash string
-	NodeID      int64
-	VersionID   string
-	Fingerprint string
-	Outcome     string
-	JobID       string
+	ReviewedPlan   string // Docbank plan fingerprint from an explicit image preview.
+	Name           string
+	TextState      string
+	EmbeddingState string
+	RecheckUntil   int64
+	ContentHash    string
+	NodeID         int64
+	VersionID      string
+	Fingerprint    string
+	Outcome        string
+	JobID          string
 }
 
 // DocbankAttachmentProcessingSummary reports the current profile's local job outcomes.
@@ -26,8 +31,12 @@ type DocbankAttachmentProcessingSummary struct {
 	Outcomes  map[string]int64 `json:"outcomes"`
 }
 
+func docbankProcessingKey(dest, profile string) string {
+	return "docbank-processing:" + dest + ":" + profile
+}
+
 func (s *Store) SaveDocbankAttachmentProcessingFingerprint(ctx context.Context, dest, profile, fingerprint string) error {
-	return s.SetArchiveMarker(ctx, "docbank-processing:"+dest+":"+profile, fingerprint)
+	return s.SetArchiveMarker(ctx, docbankProcessingKey(dest, profile), fingerprint)
 }
 
 func (s *Store) DocbankAttachmentsToProcess(ctx context.Context, dest, fingerprint string, n int) ([]DocbankAttachmentProcessing, error) {
@@ -102,7 +111,7 @@ func (s *Store) DocbankAttachmentProcessingCounts(ctx context.Context, dest, pro
 	visible := s.documentSearchVisible()
 	processable := documentSearchDelivered + " AND " + visible
 	result := DocbankAttachmentProcessingSummary{Outcomes: map[string]int64{}}
-	args := []any{"docbank-processing:" + dest + ":" + profile, dest}
+	args := []any{docbankProcessingKey(dest, profile), dest}
 	rows, err := s.db.QueryContext(ctx, s.Rebind(`SELECT
  COALESCE(p.outcome, ''), COUNT(*)
  FROM docbank_attachment_deliveries d LEFT JOIN docbank_attachment_processing p

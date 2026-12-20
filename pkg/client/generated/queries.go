@@ -653,6 +653,9 @@ type SnoozeLoopQuery struct {
 }
 
 type SearchMediaQuery struct {
+	// ConversationID Limit to one conversation ID
+	ConversationID *int64 `json:"conversation_id,omitempty"`
+
 	// Q Words to find in recordings and attachments
 	Q string `json:"q" validate:"required"`
 

@@ -135,6 +135,8 @@ import type {
   DiscoverRequest,
   DocbankAttachmentBackfillResponse,
   DocbankAttachmentStatus,
+  DocbankImageBackfill,
+  DocbankImagePage,
   DomainSummary,
   EmailFamily,
   EmbeddingStatus,
@@ -2312,6 +2314,23 @@ export const backfillDocbankAttachments = (
     {
       url: `/api/v1/integrations/docbank/attachments/backfill`,
       method: "POST",
+    },
+    options,
+  );
+};
+/**
+ * @summary Preview or enroll one page of delivered images for text extraction
+ */
+export const backfillDocbankImages = (
+  docbankImageBackfill: DocbankImageBackfill,
+  options?: SecondParameter<typeof orvalFetch<DocbankImagePage>>,
+) => {
+  return orvalFetch<DocbankImagePage>(
+    {
+      url: `/api/v1/integrations/docbank/attachments/backfill/images`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: docbankImageBackfill,
     },
     options,
   );

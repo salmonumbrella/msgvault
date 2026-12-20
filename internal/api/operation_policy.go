@@ -22,6 +22,7 @@ var operationPolicies = map[string]OperationPolicy{
 	"putSourceSyncSettings":      {},
 	"restartDaemon":              {},
 	"backfillDocbankAttachments": {},
+	"backfillDocbankImages":      {},
 	"enableLocalEmbeddings":      {},
 	"explainPersonTier":          {},
 	"findContactCandidates":      {},

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"log/slog"
@@ -121,8 +122,26 @@ func TestDocbankAttachmentStatusCLI(t *testing.T) {
 		{
 			name: "json", args: []string{"attachments", "status", "--json"},
 			method: http.MethodGet, path: "/api/v1/integrations/docbank/attachments", status: http.StatusOK,
-			response: `{"state":"running","upload_consent":true,"folder":"/msgvault","counts":{"delivered":1,"sending":4,"remaining":2,"failed":3,"reasons":{"forbidden":3,"retrying":4}},"last_error":"upload failed","processing":{"profile":"documents","waiting":0,"requested":0,"extracted":1,"outcomes":{}}}`,
+			response: `{"state":"running","upload_consent":true,"folder":"/msgvault","counts":{"delivered":9,"sending":4,"remaining":2,"failed":3,"reasons":{"forbidden":3,"retrying":4}},"last_error":"upload failed","images":{"profile":"ocr","delivered":3,"extracted":2,"embedded":1,"reasons":{"consent_required":1}},"processing":{"profile":"documents","waiting":0,"requested":0,"extracted":1,"outcomes":{}}}`,
 			want:     `"last_error":"upload failed"`,
+		},
+		{
+			name: "image preview command", args: []string{"attachments", "backfill", "--images", "--limit", "3", "--after", strings.Repeat("b", 64)},
+			method: http.MethodPost, path: "/api/v1/integrations/docbank/attachments/backfill/images", status: http.StatusOK,
+			response: `{"applied":false,"after":"` + strings.Repeat("c", 64) + `","preview_token":"reviewed","files":[{"name":"shot.png","content_hash":"` + strings.Repeat("c", 64) + `","selector":{"node_id":7,"content_version_id":"v","profile":"ocr"},"plan":{"consent_state":"active"}}],"profile":{"rendition":true,"fingerprint":"fp","embedding_bindings":[],"query_embedding_bindings":[]}}`,
+			want:     "Apply: msgvault docbank attachments backfill --images --limit 3 --after " + strings.Repeat("b", 64) + " --apply --preview-token reviewed\nNext page: --after " + strings.Repeat("c", 64),
+		},
+		{
+			name: "image preview", args: []string{"attachments", "backfill", "--images", "--json"},
+			method: http.MethodPost, path: "/api/v1/integrations/docbank/attachments/backfill/images", status: http.StatusOK,
+			response: `{"applied":false,"after":"","files":[],"profile":{"rendition":true,"fingerprint":"fp","embedding_bindings":[],"query_embedding_bindings":[]}}`,
+			want:     `"applied":false`,
+		},
+		{
+			name: "image apply", args: []string{"attachments", "backfill", "--images", "--apply", "--preview-token", "reviewed", "--limit", "3", "--after", strings.Repeat("a", 64)},
+			method: http.MethodPost, path: "/api/v1/integrations/docbank/attachments/backfill/images", status: http.StatusOK,
+			response: `{"applied":true,"after":"","files":[],"profile":{"rendition":true,"fingerprint":"fp","embedding_bindings":[],"query_embedding_bindings":[]}}`,
+			want:     "Applied (0 images)",
 		},
 		{
 			name: "backfill", args: []string{"attachments", "backfill"},
@@ -137,6 +156,18 @@ func TestDocbankAttachmentStatusCLI(t *testing.T) {
 			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(tc.method, r.Method)
 				assert.Equal(tc.path, r.URL.Path)
+				if strings.HasSuffix(tc.path, "/images") {
+					raw, err := io.ReadAll(r.Body)
+					assert.NoError(err)
+					switch tc.name {
+					case "image preview command":
+						assert.JSONEq(`{"apply":false,"limit":3,"after":"`+strings.Repeat("b", 64)+`"}`, string(raw))
+					case "image apply":
+						assert.JSONEq(`{"apply":true,"preview_token":"reviewed","limit":3,"after":"`+strings.Repeat("a", 64)+`"}`, string(raw))
+					default:
+						assert.JSONEq(`{"apply":false,"after":"","limit":20}`, string(raw))
+					}
+				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tc.status)
 				_, _ = io.WriteString(w, tc.response)
@@ -155,6 +186,17 @@ func TestDocbankAttachmentStatusCLI(t *testing.T) {
 			command.SetArgs(tc.args)
 			require.NoError(command.ExecuteContext(t.Context()))
 			assert.Contains(output.String(), tc.want)
+			if tc.name == "json" {
+				var status api.DocbankAttachmentStatus
+				require.NoError(json.Unmarshal(output.Bytes(), &status))
+				require.NotNil(status.Counts)
+				require.NotNil(status.Images)
+				assert.EqualValues(9, status.Counts.Delivered)
+				assert.EqualValues(3, status.Images.Delivered)
+				assert.EqualValues(2, status.Images.Extracted)
+				assert.EqualValues(1, status.Images.Embedded)
+				assert.EqualValues(1, status.Images.Reasons["consent_required"])
+			}
 		})
 	}
 }
@@ -234,4 +276,15 @@ func TestDocbankAttachmentGateDrain(t *testing.T) {
 	assert.NotContains(err.Error(), docbankAttachmentGateLabel)
 	assert.Equal(1, strings.Count(logs.String(), "Docbank attachment mirror unavailable"))
 	assert.Contains(logs.String(), "operation gate unavailable for "+docbankAttachmentGateLabel)
+}
+
+func TestDocbankAttachmentBackfillGuards(t *testing.T) {
+	for _, args := range [][]string{{"--apply=false"}, {"--json=false"}, {"--preview-token=x"}, {"--images", "--apply"}, {"--images", "--limit", "101"}} {
+		cmd := newDocbankCmd(func(context.Context) (*daemonclient.Client, func(), error) {
+			t.Fatal("invalid arguments must not open the daemon")
+			return nil, nil, nil
+		})
+		cmd.SetArgs(append([]string{"attachments", "backfill"}, args...))
+		require.Error(t, cmd.ExecuteContext(t.Context()))
+	}
 }

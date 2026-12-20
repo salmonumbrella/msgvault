@@ -54,6 +54,7 @@ type AttachmentMirrorOptions struct {
 	Folder          string
 	AttachmentsDir  string
 	DocumentProfile string
+	ImageProfile    string
 }
 
 func NewAttachmentMirror(
@@ -229,6 +230,7 @@ func (u *attachmentUploader) send(ctx context.Context, d store.DocbankAttachment
 	u.endStreak(nil)
 	ref.Endpoint, ref.Folder = strings.TrimRight(strings.TrimSpace(w.options.URL), "/"), w.options.Folder
 	return w.gated(ctx, func() error {
+		d.ImageProfile = w.options.ImageProfile
 		return w.store.RecordDocbankAttachment(ctx, w.destination, d, ref, reason)
 	})
 }
@@ -521,14 +523,27 @@ func (w *AttachmentMirror) replayChange(ctx context.Context, change store.Attach
 
 // processDocuments visits due files until every request has an outcome or a next look.
 func (w *AttachmentMirror) processDocuments(ctx context.Context, deadline time.Time) (bool, error) {
-	if w.options.DocumentProfile == "" {
+	if w.options.ImageProfile == "" {
+		return w.processProfile(ctx, deadline, w.options.DocumentProfile, false)
+	}
+	split := deadline
+	if w.options.DocumentProfile != "" {
+		split = time.Now().Add(time.Until(deadline) / 2)
+	}
+	images, imageErr := w.processProfile(ctx, split, w.options.ImageProfile, true)
+	docs, docErr := w.processProfile(ctx, deadline, w.options.DocumentProfile, false)
+	return images || docs, errors.Join(imageErr, docErr)
+}
+
+func (w *AttachmentMirror) processProfile(ctx context.Context, deadline time.Time, name string, images bool) (bool, error) {
+	if name == "" {
 		return false, nil
 	}
 	if !time.Now().Before(deadline) {
 		return true, nil
 	}
 	actionCtx, cancel := context.WithDeadline(ctx, deadline)
-	profile, err := w.client.Profile(actionCtx, w.options.DocumentProfile)
+	profile, err := w.client.Profile(actionCtx, name)
 	cancel()
 	if ctx.Err() != nil {
 		return false, ctx.Err()
@@ -536,17 +551,20 @@ func (w *AttachmentMirror) processDocuments(ctx context.Context, deadline time.T
 	if !time.Now().Before(deadline) {
 		return true, nil
 	}
-	if err == nil && !profile.Rendition {
+	if !images && err == nil && !profile.Rendition {
 		err = errors.New("profile cannot extract text")
 	}
 	if err != nil {
+		if images {
+			return false, fmt.Errorf("image_profile %q: %w", name, err)
+		}
 		if processingAnswer(docbankmedia.JobStatus{}, err).blocked {
 			return false, w.processingBlocked(err)
 		}
-		return false, fmt.Errorf("document_profile %q: %w", w.options.DocumentProfile, err)
+		return false, fmt.Errorf("document_profile %q: %w", name, err)
 	}
 	if err := w.gated(ctx, func() error {
-		return w.store.SaveDocbankAttachmentProcessingFingerprint(ctx, w.destination, w.options.DocumentProfile, profile.Fingerprint)
+		return w.store.SaveDocbankAttachmentProcessingFingerprint(ctx, w.destination, name, profile.Fingerprint)
 	}); err != nil {
 		return false, endMediaPass(err)
 	}
@@ -557,6 +575,10 @@ func (w *AttachmentMirror) processDocuments(ctx context.Context, deadline time.T
 		}
 		var files []store.DocbankAttachmentProcessing
 		err := w.gated(ctx, func() (err error) {
+			if images {
+				files, err = w.store.DocbankImages(ctx, w.destination, name, profile.Fingerprint, "", 20, true)
+				return err
+			}
 			files, err = w.store.DocbankAttachmentsToProcess(ctx, w.destination, profile.Fingerprint, 20)
 			return err
 		})
@@ -573,12 +595,12 @@ func (w *AttachmentMirror) processDocuments(ctx context.Context, deadline time.T
 			if !time.Now().Before(deadline) {
 				return true, errors.Join(failures.reported, failures.streak)
 			}
-			job, jobID, err := w.askProcessing(ctx, d, deadline)
+			answer, jobID, err := w.processFile(ctx, &d, profile, images, deadline)
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
 			budgetExpired := !time.Now().Before(deadline)
-			answer := processingAnswer(job, err)
+
 			if d.JobID != "" && jobID == d.JobID && errors.Is(err, docbankmedia.ErrInvalidReceipt) {
 				answer = documentProcessingAnswer{delay: store.BeeperMediaRetryDelay, retry: true}
 			}
@@ -595,6 +617,12 @@ func (w *AttachmentMirror) processDocuments(ctx context.Context, deadline time.T
 				next = time.Now().UTC().Add(answer.delay)
 			}
 			if saveErr := w.gated(ctx, func() error {
+				if images {
+					if next.IsZero() && d.EmbeddingState == "pending" {
+						d.EmbeddingState = "unresolved"
+					}
+					return w.store.RecordDocbankImage(ctx, w.destination, name, d, next)
+				}
 				return w.store.RecordDocbankAttachmentProcessing(ctx, w.destination, d, next)
 			}); saveErr != nil {
 				return false, errors.Join(failures.reported, failures.streak, err, endMediaPass(saveErr))
@@ -613,18 +641,26 @@ func (w *AttachmentMirror) processDocuments(ctx context.Context, deadline time.T
 	}
 }
 
-// askProcessing polls a saved job, or plans and starts one when there is none
-// or Docbank lost it, as restoring an older backup does.
-func (w *AttachmentMirror) askProcessing(ctx context.Context, d store.DocbankAttachmentProcessing, deadline time.Time) (docbankmedia.JobStatus, string, error) {
+// Poll a saved job before planning. Only a missing job loses its durable ID.
+func (w *AttachmentMirror) processFile(ctx context.Context, d *store.DocbankAttachmentProcessing, p docbankmedia.ProcessingProfile, images bool, deadline time.Time) (documentProcessingAnswer, string, error) {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	if d.JobID != "" {
 		job, err := w.client.JobStatus(ctx, d.JobID)
 		if !docbankmedia.IsNotFound(err) {
-			return job, d.JobID, err
+			if images {
+				return w.imageAnswer(ctx, d, p, job, err), d.JobID, err
+			}
+			return processingAnswer(job, err), d.JobID, err
 		}
+		// A restore can remove both the job and its published rendition.
+		d.TextState, d.EmbeddingState, d.RecheckUntil = "", "", 0
 	}
-	return w.startProcessing(ctx, d)
+	if images {
+		return w.startImage(ctx, *d, p)
+	}
+	job, id, err := w.startProcessing(ctx, *d)
+	return processingAnswer(job, err), id, err
 }
 
 // startProcessing plans the file's processing and starts a job.
@@ -632,7 +668,7 @@ func (w *AttachmentMirror) startProcessing(ctx context.Context, d store.DocbankA
 	selector := docbankmedia.ProcessingSelector{NodeID: d.NodeID, ContentVersionID: d.VersionID, Profile: w.options.DocumentProfile}
 	plan, err := w.client.PlanProcessing(ctx, selector)
 	if err != nil || plan.RenditionIneligibleReason != "" {
-		return docbankmedia.JobStatus{State: "failed", FailureCode: plan.RenditionIneligibleReason}, "", err
+		return docbankmedia.JobStatus{State: docbankStateFailed, FailureCode: plan.RenditionIneligibleReason}, "", err
 	}
 	jobID, err := w.client.StartProcessing(ctx, selector, plan.Fingerprint)
 	return docbankmedia.JobStatus{State: "queued"}, jobID, err
@@ -678,14 +714,14 @@ func processingAnswer(job docbankmedia.JobStatus, err error) documentProcessingA
 
 func processingJobAnswer(job docbankmedia.JobStatus) documentProcessingAnswer {
 	switch {
-	case job.State == "completed" || job.State == "partial" || job.Phase == "embedding" && slices.Contains([]string{"queued", "running", "retry_wait", "operator_required", "failed", "abandoned"}, job.State):
+	case job.State == "completed" || job.State == "partial" || job.Phase == "embedding" && slices.Contains([]string{"queued", "running", "retry_wait", "operator_required", docbankStateFailed, "abandoned"}, job.State):
 		// Docbank publishes rendition text before starting embeddings, even if embeddings fail.
 		return documentProcessingAnswer{outcome: "extracted"}
 	case job.State == "queued" || job.State == "running" || job.State == "retry_wait":
 		return documentProcessingAnswer{outcome: "requested", delay: store.BeeperMediaPollDelay}
 	case job.State == "operator_required":
 		return documentProcessingAnswer{outcome: job.State}
-	case job.State == "failed" || job.State == "abandoned":
+	case job.State == docbankStateFailed || job.State == "abandoned":
 		return documentProcessingAnswer{outcome: processingCode(job.FailureCode, job.State)}
 	default:
 		// A newer Docbank may add states; keep the job and look again later instead of guessing.

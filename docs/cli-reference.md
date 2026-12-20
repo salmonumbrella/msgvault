@@ -4084,6 +4084,7 @@ Docbank integration:
 
 ```bash
 msgvault media search "quarterly numbers"
+msgvault media search "quarterly numbers" --conversation 19
 msgvault media search "quarterly numbers" --person 7 --direction from_person --limit 20 --json
 ```
 
@@ -6687,6 +6688,30 @@ structured output. When `document_profile` is set, a running mirror also prints
 `Waiting`, and `Without text (<code>): N` for each failure or refusal code,
 reflecting local job outcomes for the profile fingerprint last read by the
 worker.
+
+With `image_profile` set, preview older images before enrolling them.
+
+```bash
+msgvault docbank attachments backfill --images --limit 20
+msgvault docbank attachments backfill --images --limit 20 --apply --preview-token "$TOKEN"
+```
+
+Preview lists the files, providers, models, disclosure, retention and Docbank
+grant state without starting jobs. It shows the last outcome, text and
+embedding state for each hash. Use the printed apply command for that
+page, or set `TOKEN` to its `preview_token` in the example above. If the
+page, plan or grant changes, preview again before applying. Use `--json` for structured output.
+The default page holds 20 images, with a maximum of 100. Pass the returned
+`after` hash to `--after` on both commands for the next page. Stop when the
+page is empty. A page includes successes and skips so repeating it preserves
+pending jobs and completed results. After fixing a grant or provider failure,
+preview and apply that page again.
+
+`status --json` reports image delivery separately from published renditions,
+verified nonempty text, empty or unavailable text, and text embeddings.
+If Docbank publishes before all embedding jobs appear, the mirror checks
+for five minutes before marking the result unresolved. Reapply the page to
+retry. See `msgvault multimodal status` for pixel search.
 
 `backfill` restarts discovery and retries failed uploads, and requires
 attachment upload consent plus a running attachment mirror job. It resets
