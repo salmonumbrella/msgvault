@@ -197,11 +197,7 @@ func TestMessageSendDeliversAdmittedText(t *testing.T) {
 func TestMessageSendUploadsOneFileAndReplies(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
 	f := newMessageSendFixture(t, "direct_chat")
-	messageID, err := f.store.UpsertMessage(&store.Message{
-		ConversationID: f.conversationID, SourceID: f.source.ID, SourceMessageID: messageSendTestReply,
-		MessageType: "beeper", SentAt: sql.NullTime{Time: messageSendTestSentAt, Valid: true},
-	})
-	require.NoError(err)
+	messageID := f.archiveReplyMessage(t, messageSendTestReply)
 	cwd := t.TempDir()
 	require.NoError(os.WriteFile(filepath.Join(cwd, "photo.txt"), []byte("content"), 0o600))
 
