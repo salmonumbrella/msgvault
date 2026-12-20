@@ -2169,8 +2169,14 @@ components:
           items:
             type: string
           type: array
+        pending_review_person_ids:
+          items:
+            format: int64
+            type: integer
+          type: array
       required:
         - devices
+        - pending_review_person_ids
       type: object
     CardDAVExportRequest:
       additionalProperties: false
@@ -22242,7 +22248,7 @@ paths:
           description: Error
       security:
         - apiKey: []
-      summary: List CardDAV device IDs
+      summary: List CardDAV device IDs and people awaiting review
       tags:
         - API
     post:
@@ -22306,6 +22312,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
         "500":
           content:
             application/json:
@@ -22355,6 +22367,12 @@ paths:
                 $ref: "#/components/schemas/StatusMessageResponse"
           description: OK
         "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
           content:
             application/json:
               schema:

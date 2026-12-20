@@ -371,7 +371,7 @@ func newCardDAVServeCmd() *cobra.Command {
 		args       cobra.PositionalArgs
 	}{
 		{"issue", "Create a device and show its password once", cobra.NoArgs},
-		{"list", "List reader device IDs", cobra.NoArgs},
+		{"list", "List reader device IDs and people awaiting review", cobra.NoArgs},
 		{"revoke <device-id>", "Revoke one device password", cobra.ExactArgs(1)},
 	} {
 		root.AddCommand(&cobra.Command{Use: device.use, Short: device.short, Args: device.args, RunE: runCardDAVDevice})
@@ -439,7 +439,11 @@ func cardDAVPersonAction(action string, publish, local bool) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if preview && approvalToken != "" {
+		approve := cmd.Flags().Changed("approve")
+		if approve && !preview && approvalToken == "" {
+			return usageErr(cmd, errors.New("--approve requires a nonempty token"))
+		}
+		if preview && approve {
 			return usageErr(cmd, errors.New("--preview and --approve cannot be combined"))
 		}
 		client, _, err := OpenHTTPStore(cmd.Context())

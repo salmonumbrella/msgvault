@@ -2,6 +2,7 @@ package carddav
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,10 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/vcard"
 )
+
+func bookTag(ctx context.Context, st *store.Store) (string, error) {
+	return (&davStream{}).members(ctx, st, true, false)
+}
 
 func TestCardDAVServeReviewScope(t *testing.T) {
 	ctx := t.Context()
@@ -43,8 +48,18 @@ func TestCardDAVServeReviewScope(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, before, after)
 	assert.Equal(t, vcard.ContentHash(nil), after)
+	pending, err := st.PendingCardDAVExportReviews(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{id}, pending)
 	_, err = ReviewExport(ctx, st, id, true, local.ApprovalToken)
 	require.ErrorIs(t, err, store.ErrCardDAVReviewStale)
+	current, err := ReviewExport(ctx, st, id, false, "")
+	require.NoError(t, err)
+	_, err = ReviewExport(ctx, st, id, true, current.ApprovalToken)
+	require.NoError(t, err)
+	pending, err = st.PendingCardDAVExportReviews(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, pending)
 }
 
 func TestCardDAVServeReadBook(t *testing.T) {
@@ -114,6 +129,8 @@ func TestCardDAVServeReadBook(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, path, rows[0].Href)
 	assert.Equal(t, preview.VCard, rows[0].PropStats[0].Properties.AddressData)
+	names := request("PROPFIND", path, "0", "", []byte(`<propfind xmlns="DAV:"><propname/></propfind>`), 207)
+	assert.Contains(t, names.Body.String(), "getcontenttype")
 	find, err := PropfindBody([]PropertyName{ResourceTypeProperty, dav("unknown")})
 	require.NoError(t, err)
 	rows = parse(request("PROPFIND", peoplePath, "0", "", find, 207))
@@ -166,9 +183,9 @@ func TestCardDAVServeQueryFilters(t *testing.T) {
 		q, err := parse(tc.filter)
 		require.NoError(t, err)
 		assert.Equal(t, 2, q.limit)
-		ok, err := q.filter.matches(body)
+		env, err := vcard.ParseResourceEnvelope(body)
 		require.NoError(t, err)
-		assert.Equal(t, tc.want, ok, tc.filter)
+		assert.Equal(t, tc.want, q.filter.matches(env), tc.filter)
 	}
 	for _, bad := range []string{`<filter test="bad"/>`, `<filter><prop-filter name="FN"><text-match collation="bogus"/></prop-filter></filter>`, `<filter xmlns="DAV:"/>`, `<filter><unknown/></filter>`, `<!DOCTYPE filter><filter/>`, `<filter/>` + strings.Repeat("<x>", 70)} {
 		_, err := parse(bad)
@@ -185,14 +202,7 @@ func TestCardDAVServeQueryFilters(t *testing.T) {
 func TestCardDAVServeTagsSurviveReopen(t *testing.T) {
 	ctx := t.Context()
 	path := t.TempDir() + "/contacts.db"
-	open := func() *store.Store {
-		st, err := store.Open(path)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = st.Close() })
-		require.NoError(t, st.InitSchemaContext(ctx))
-		return st
-	}
-	st := open()
+	st := testutil.NewSQLiteTestStoreAt(t, path)
 	p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Saved Example"})
 	require.NoError(t, err)
 	preview, err := ReviewExport(ctx, st, p.ID, true, "")
@@ -200,11 +210,75 @@ func TestCardDAVServeTagsSurviveReopen(t *testing.T) {
 	tag, err := bookTag(ctx, st)
 	require.NoError(t, err)
 	require.NoError(t, st.Close())
-	reopened := open()
+	reopened, err := store.Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reopened.Close() })
 	after, err := bookTag(ctx, reopened)
 	require.NoError(t, err)
 	assert.Equal(t, tag, after)
 	current, err := ReviewExport(ctx, reopened, p.ID, false, "")
 	require.NoError(t, err)
 	assert.Equal(t, preview.VCard, current.VCard)
+}
+
+func TestCardDAVServeSelectedFields(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	var paths []string
+	for _, name := range []string{"First Example", "Second Example"} {
+		p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name})
+		require.NoError(t, err)
+		paths = append(paths, cardPath(p.VCardUID))
+		_, err = st.AddPersonContactPointContext(ctx, p.ID, store.PersonContactPointInput{
+			AddressKind: store.ContactAddressEmail, OriginalValue: strings.ToLower(strings.Fields(name)[0]) + "@example.test",
+			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+		})
+		require.NoError(t, err)
+		_, err = st.AppendPersonNoteContext(ctx, store.PersonNoteAppendInput{PersonID: p.ID, Text: "Private detail", Source: store.ProvenanceUser})
+		require.NoError(t, err)
+		_, err = ReviewExport(ctx, st, p.ID, true, "")
+		require.NoError(t, err)
+	}
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		if method != "GET" {
+			r.Header.Set("Depth", "1")
+		}
+		ServeDAV(w, r, st, &url.URL{})
+		return w
+	}
+	listing := request("PROPFIND", peoplePath, "")
+	ms, err := ParseMultiStatus(listing.Body.Bytes(), DefaultXMLLimits())
+	require.NoError(t, err)
+	require.Len(t, ms.Responses, 3)
+	assert.ElementsMatch(t, paths, []string{ms.Responses[0].Href, ms.Responses[1].Href})
+	assert.Equal(t, peoplePath, ms.Responses[2].Href)
+	tag, err := bookTag(ctx, st)
+	require.NoError(t, err)
+	assert.Contains(t, listing.Body.String(), tag)
+	get := request("GET", paths[0], "")
+	require.Contains(t, get.Body.String(), "Private detail")
+	const fields = `<D:prop><D:getetag/><address-data><prop name="fn" novalue="yes"/><prop name="EMAIL" novalue="no"/></address-data></D:prop>`
+	for _, report := range []string{
+		`<addressbook-query xmlns="urn:ietf:params:xml:ns:carddav" xmlns:D="DAV:">` + fields + `<filter><prop-filter name="FN"><text-match>First</text-match></prop-filter></filter></addressbook-query>`,
+		`<addressbook-multiget xmlns="urn:ietf:params:xml:ns:carddav" xmlns:D="DAV:">` + fields + `<D:href>` + paths[0] + `</D:href></addressbook-multiget>`,
+	} {
+		w := request("REPORT", peoplePath, report)
+		require.Equal(t, 207, w.Code)
+		result, err := ParseMultiStatus(w.Body.Bytes(), DefaultXMLLimits())
+		require.NoError(t, err)
+		require.Len(t, result.Responses, 1)
+		row := result.Responses[0]
+		assert.Equal(t, paths[0], row.Href)
+		require.Len(t, row.PropStats, 1)
+		props := row.PropStats[0].Properties
+		assert.Equal(t, get.Header().Get("ETag"), props.GetETag)
+		assert.Contains(t, props.AddressData, "FN:\r\n")
+		assert.Contains(t, props.AddressData, "first@example.test")
+		assert.NotContains(t, props.AddressData, "First Example")
+		assert.NotContains(t, props.AddressData, "NOTE")
+		assert.Equal(t, 400, request("REPORT", peoplePath, strings.Replace(report, `novalue="yes"`, `novalue="bad"`, 1)).Code)
+	}
 }

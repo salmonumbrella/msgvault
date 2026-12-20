@@ -343,7 +343,7 @@ func (s *Server) writePersonMergeError(w http.ResponseWriter, err error) {
 			"The selected merge is no longer owned by this person")
 	case errors.Is(err, store.ErrPersonCardDAVPublished):
 		writeError(w, http.StatusConflict, "person_carddav_published",
-			"Unpublish the person profiles before merging them")
+			"Unpublish provider cards before merging. For local exports, enable the survivor or disable the absorbed export.")
 	case errors.Is(err, store.ErrPersonMergeCandidateNotFound):
 		writeError(w, http.StatusNotFound, "person_merge_candidate_not_found",
 			"Person merge candidate not found")

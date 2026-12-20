@@ -2017,7 +2017,8 @@ func (c CardDAVDeviceResponse) Validate() error {
 }
 
 type CardDAVDevicesResponse struct {
-	Devices []string `json:"devices" validate:"required"`
+	Devices                []string `json:"devices" validate:"required"`
+	PendingReviewPersonIds []int64  `json:"pending_review_person_ids" validate:"required"`
 }
 
 func (c CardDAVDevicesResponse) Validate() error {

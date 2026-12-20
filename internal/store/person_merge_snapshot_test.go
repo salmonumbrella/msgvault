@@ -170,6 +170,8 @@ func assertPersonMergeTableInventory(t *testing.T, st *Store) {
 		}
 	}
 	sort.Strings(classified)
+	assert.Contains(actual, "carddav_exports.person_id")
+	assert.False(personMergeTableRegistry["carddav_exports"].Snapshot, "splitting a merge must not restore export approvals")
 	assert.Equal(actual, classified,
 		"every live foreign key to persons must have an explicit merge policy")
 

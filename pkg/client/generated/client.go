@@ -223,7 +223,7 @@ type ClientInterface interface {
 	ListCardDAVRuns(ctx context.Context, options *ListCardDAVRunsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListCardDAVRunsResponse, error)
 	ListCardDAVRunsWithResponse(ctx context.Context, options *ListCardDAVRunsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListCardDAVRunsResp, error)
 
-	// ListCardDAVDevices List CardDAV device IDs
+	// ListCardDAVDevices List CardDAV device IDs and people awaiting review
 	ListCardDAVDevices(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListCardDAVDevicesResponse, error)
 	ListCardDAVDevicesWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListCardDAVDevicesResp, error)
 
@@ -4351,7 +4351,7 @@ func (c *Client) ListCardDAVRuns(ctx context.Context, options *ListCardDAVRunsRe
 	return responseParser(ctx, resp)
 }
 
-// ListCardDAVDevices List CardDAV device IDs
+// ListCardDAVDevices List CardDAV device IDs and people awaiting review
 func (c *Client) ListCardDAVDevices(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListCardDAVDevicesResponse, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{

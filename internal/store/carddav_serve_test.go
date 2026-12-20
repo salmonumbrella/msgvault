@@ -73,18 +73,55 @@ func TestCardDAVServeCanonicalNamespace(t *testing.T) {
 	assert.ErrorIs(t, err, store.ErrPersonUIDAmbiguous)
 }
 
-func TestCardDAVServeMergeAndSplit(t *testing.T) {
-	f := newPersonSplitFixtureWithAbsorbedSetup(t, func(st *store.Store, p *store.Person) { selectLocalPerson(t, st, p.ID) })
-	assert.Empty(t, exportedIDs(t, f.store))
-	selectLocalPerson(t, f.store, f.survivor.ID)
-	assert.Equal(t, []int64{f.survivor.ID}, exportedIDs(t, f.store, f.absorbedUID))
-	assert.Equal(t, []int64{f.survivor.ID}, exportedIDs(t, f.store))
-	split, err := f.store.SplitPersonMergeContext(t.Context(), store.PersonSplitRequest{
-		SourcePersonID: f.survivor.ID, MergeID: f.merge.Merge.ID, ParticipantIDs: f.absorbedParticipants,
-		ExpectedSourceRevision: f.survivor.Revision, IdempotencyKey: "split-dav", Actor: "test",
+func TestCardDAVServeDiscoveryPruneKeepsSelectedPerson(t *testing.T) {
+	ctx := t.Context()
+	st, account, book := newCardDAVResourceStore(t)
+	card := remoteResource(book.CanonicalURL+"selected.vcf", "selected", "Selected", "selected@example.test", `"one"`)
+	_, err := st.ApplyCardDAVSyncPlanContext(ctx, store.CardDAVSyncPlan{
+		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
+		SyncRevision: book.SyncRevision, Upserts: []store.CardDAVRemoteResource{card},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []int64{0, 0}, exportedIDs(t, f.store, f.absorbedUID, split.NewPerson.VCardUID))
+	mapping, err := st.GetCardDAVResourceContext(ctx, book.ID, card.Href)
+	require.NoError(t, err)
+	require.NotNil(t, mapping.PersonID)
+	id := *mapping.PersonID
+	selectLocalPerson(t, st, id)
+
+	_, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, store.CardDAVDiscoveryInput{
+		BaseURL: account.BaseURL, Username: account.Username,
+		PrincipalURL: account.PrincipalURL, HomeURL: account.HomeURL,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, books)
+	assert.Equal(t, []int64{id}, exportedIDs(t, st))
+}
+
+func TestCardDAVServeMergeAndSplit(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	survivor := mustPromotedPerson(ctx, t, st, "survivor@example.com", "Survivor")
+	absorbed := mustPromotedPerson(ctx, t, st, "absorbed@example.com", "Absorbed")
+	selectLocalPerson(t, st, absorbed.ID)
+	req := store.PersonMergeRequest{
+		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
+		ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision,
+		IdempotencyKey: "merge-dav", Actor: "test",
+	}
+	_, err := st.MergePersonsContext(ctx, req)
+	require.ErrorIs(t, err, store.ErrPersonCardDAVPublished)
+	assert.Equal(t, []int64{absorbed.ID, 0}, exportedIDs(t, st, absorbed.VCardUID, survivor.VCardUID))
+	selectLocalPerson(t, st, survivor.ID)
+	merged, err := st.MergePersonsContext(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{survivor.ID}, exportedIDs(t, st, absorbed.VCardUID))
+	assert.Equal(t, []int64{survivor.ID}, exportedIDs(t, st))
+	split, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
+		SourcePersonID: survivor.ID, MergeID: merged.Merge.ID, ParticipantIDs: absorbed.ParticipantIDs,
+		ExpectedSourceRevision: merged.Person.Revision, IdempotencyKey: "split-dav", Actor: "test",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []int64{0, 0}, exportedIDs(t, st, absorbed.VCardUID, split.NewPerson.VCardUID))
 }
 
 func TestCardDAVServeConcurrentInferenceChange(t *testing.T) {

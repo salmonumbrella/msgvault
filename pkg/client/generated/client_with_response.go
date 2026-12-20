@@ -4753,7 +4753,7 @@ func (c *Client) ListCardDAVRunsWithResponse(ctx context.Context, options *ListC
 	}
 }
 
-// ListCardDAVDevices List CardDAV device IDs
+// ListCardDAVDevices List CardDAV device IDs and people awaiting review
 func (c *Client) ListCardDAVDevicesWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListCardDAVDevicesResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
@@ -5002,8 +5002,24 @@ func (c *Client) RevokeCardDAVDeviceWithResponse(ctx context.Context, options *R
 			}
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(RevokeCardDAVDeviceErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "RevokeCardDAVDeviceErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 500:
-		out.JSON500 = new(RevokeCardDAVDeviceErrorResponseJSON)
+		out.JSON500 = new(RevokeCardDAVDeviceErrorResponseJSON500)
 		bodyBytes := resp.Content
 		if len(bodyBytes) > 0 {
 			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
@@ -5011,7 +5027,7 @@ func (c *Client) RevokeCardDAVDeviceWithResponse(ctx context.Context, options *R
 					StatusCode:    resp.StatusCode,
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
-					TargetType:    "RevokeCardDAVDeviceErrorResponseJSON",
+					TargetType:    "RevokeCardDAVDeviceErrorResponseJSON500",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -5114,8 +5130,24 @@ func (c *Client) DisableCardDAVExportWithResponse(ctx context.Context, options *
 			}
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(DisableCardDAVExportErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "DisableCardDAVExportErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 500:
-		out.JSON500 = new(DisableCardDAVExportErrorResponseJSON)
+		out.JSON500 = new(DisableCardDAVExportErrorResponseJSON500)
 		bodyBytes := resp.Content
 		if len(bodyBytes) > 0 {
 			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
@@ -5123,7 +5155,7 @@ func (c *Client) DisableCardDAVExportWithResponse(ctx context.Context, options *
 					StatusCode:    resp.StatusCode,
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
-					TargetType:    "DisableCardDAVExportErrorResponseJSON",
+					TargetType:    "DisableCardDAVExportErrorResponseJSON500",
 					Body:          bodyBytes,
 					Err:           err,
 				}

@@ -95,6 +95,8 @@ func readDAVRequest(r io.Reader) (*davNode, error) {
 }
 
 type davRequest struct {
+	report    bool
+	fields    map[string]bool // property name to novalue
 	props     []PropertyName
 	namesOnly bool
 	uids      []string
@@ -113,7 +115,7 @@ func memberUID(path string) (string, bool) {
 }
 
 func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, error) {
-	var q davRequest
+	q := davRequest{report: report}
 	root, err := readDAVRequest(r)
 	if err != nil {
 		return q, err
@@ -149,7 +151,13 @@ func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, err
 			}
 			for _, p := range n.children {
 				if len(p.children) > 0 {
-					return q, errDAVRequest
+					if !report || p.name != AddressDataProperty || q.fields != nil {
+						return q, errDAVRequest
+					}
+					q.fields, err = parseAddressFields(p.children)
+					if err != nil {
+						return q, err
+					}
 				}
 				for k, v := range p.attrs {
 					if !report || p.name != AddressDataProperty || !(k == "content-type" && v == "text/vcard" || k == "version" && v == "3.0") {
@@ -196,6 +204,23 @@ func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, err
 		return q, errDAVRequest
 	}
 	return q, nil
+}
+
+func parseAddressFields(children []*davNode) (map[string]bool, error) {
+	fields := make(map[string]bool, len(children))
+	for _, field := range children {
+		name := strings.ToUpper(field.attrs["name"])
+		if _, duplicate := fields[name]; duplicate || field.name != card("prop") || len(field.children) != 0 || name == "" {
+			return nil, errDAVRequest
+		}
+		for key, value := range field.attrs {
+			if key != "name" && !(key == "novalue" && (value == "yes" || value == "no")) {
+				return nil, errDAVRequest
+			}
+		}
+		fields[name] = field.attrs["novalue"] == "yes"
+	}
+	return fields, nil
 }
 
 func validFilter(n *davNode) bool {
@@ -272,13 +297,25 @@ func (n *davNode) absent() bool {
 	return len(n.children) == 1 && n.children[0].name == card("is-not-defined")
 }
 
-func (n *davNode) matches(body []byte) (bool, error) {
-	if n == nil || len(n.children) == 0 {
-		return true, nil
+func (q davRequest) addressData(env vcard.ResourceEnvelope) ([]byte, error) {
+	var selected vcard.Card
+	for _, occ := range env.PropertyTree {
+		p := occ.Property
+		omitValue, ok := q.fields[strings.ToUpper(p.Name)]
+		if !ok {
+			continue
+		}
+		if omitValue {
+			p.RawValue = ""
+		}
+		selected.Properties = append(selected.Properties, p)
 	}
-	env, err := vcard.ParseResourceEnvelope(body)
-	if err != nil {
-		return false, err
+	return vcard.Marshal(vcard.Document{Cards: []vcard.Card{selected}})
+}
+
+func (n *davNode) matches(env vcard.ResourceEnvelope) bool {
+	if n == nil || len(n.children) == 0 {
+		return true
 	}
 	return n.combine(func(f *davNode) bool {
 		for _, occ := range env.PropertyTree {
@@ -319,7 +356,7 @@ func (n *davNode) matches(body []byte) (bool, error) {
 			}
 		}
 		return f.absent()
-	}), nil
+	})
 }
 
 func (n *davNode) matchText(value string) bool {

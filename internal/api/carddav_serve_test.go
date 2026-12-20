@@ -89,6 +89,14 @@ func TestCardDAVServeRouter(t *testing.T) {
 	control := fmt.Sprintf("/api/v1/carddav/serve/people/%d", person.ID)
 	path := "/dav/books/people/" + person.VCardUID + ".vcf"
 	call("GET", path, "device", "", 404)
+	for _, body := range []string{"null", `{"approval_token":null}`, `{"approval_token":42}`} {
+		call("POST", control, "owner", body, 400)
+	}
+	call("GET", path, "device", "", 404)
+	call("POST", control, "owner", "{}", 200)
+	call("DELETE", control, "owner", "", 200)
+	call("DELETE", control, "owner", "", 200)
+	call("DELETE", control+"0", "owner", "", 404)
 	var preview carddav.ExportPreview
 	require.NoError(t, json.Unmarshal(call("GET", control+"/preview", "owner", "", 200).Body.Bytes(), &preview))
 	call("POST", control, "owner", `{"approval_token":"stale"}`, 409)
@@ -99,8 +107,17 @@ func TestCardDAVServeRouter(t *testing.T) {
 	get := call("GET", path, "device", "", 200)
 	assert.Equal(t, preview.VCard, get.Body.String())
 	assert.Equal(t, "no-store", get.Header().Get("Cache-Control"))
-	call("DELETE", control, "owner", "", 200)
+	_, err = st.AppendPersonNoteContext(ctx, store.PersonNoteAppendInput{PersonID: person.ID, Text: "Review this note", Source: store.ProvenanceExtraction, Confidence: new(0.99)})
+	require.NoError(t, err)
 	call("GET", path, "device", "", 404)
+	var pendingList CardDAVDevicesResponse
+	require.NoError(t, json.Unmarshal(call("GET", devices, "owner", "", 200).Body.Bytes(), &pendingList))
+	assert.Equal(t, []int64{person.ID}, pendingList.PendingReviewPersonIDs)
+	call("DELETE", control, "owner", "", 200)
+	assert.JSONEq(t, fmt.Sprintf(`{"devices":[%q],"pending_review_person_ids":[]}`, device.DeviceID), call("GET", devices, "owner", "", 200).Body.String())
+	call("GET", path, "device", "", 404)
+	call("POST", devices+"/revoke", "owner", fmt.Sprintf(`{"device_id":%q}`, device.DeviceID+" "), 404)
+	call("OPTIONS", "/dav/", "device", "", 200)
 	call("POST", devices+"/revoke", "owner", fmt.Sprintf(`{"device_id":%q}`, device.DeviceID), 200)
 	call("OPTIONS", "/dav/", "device", "", 401)
 	for _, op := range []string{"issueCardDAVDevice", "listCardDAVDevices", "revokeCardDAVDevice", "previewCardDAVExport", "enableCardDAVExport", "disableCardDAVExport"} {
@@ -121,4 +138,43 @@ func TestCardDAVServeLoopbackRateLimit(t *testing.T) {
 		srv.Router().ServeHTTP(w, r)
 		assert.Equal(t, status, w.Code)
 	}
+}
+
+type cancelAfterDAVMember struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (w cancelAfterDAVMember) Write(p []byte) (int, error) {
+	n, err := w.ResponseRecorder.Write(p)
+	if strings.Contains(w.Body.String(), "</response>") {
+		w.cancel()
+	}
+	return n, err
+}
+
+func TestCardDAVServeRouterAbortsInterruptedReport(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	for _, name := range []string{"First Example", "Second Example"} {
+		person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name})
+		require.NoError(t, err)
+		_, err = carddav.ReviewExport(ctx, st, person.ID, true, "")
+		require.NoError(t, err)
+	}
+	id, password, err := st.IssueCardDAVDevice(ctx)
+	require.NoError(t, err)
+	cfg := &config.Config{Server: config.ServerConfig{CardDAVServe: true}}
+	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: &mockStore{}, Logger: testLogger(), CardDAV: &CardDAVController{store: st}})
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
+	body, err := carddav.AddressbookQueryBody([]carddav.PropertyName{carddav.GetETagProperty})
+	require.NoError(t, err)
+	read, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r := httptest.NewRequestWithContext(read, "REPORT", "/dav/books/people/", strings.NewReader(string(body)))
+	r.SetBasicAuth(id, password)
+	w := cancelAfterDAVMember{httptest.NewRecorder(), cancel}
+	require.PanicsWithValue(t, http.ErrAbortHandler, func() { srv.Router().ServeHTTP(w, r) })
+	assert.Equal(t, 207, w.Code)
+	assert.Equal(t, 1, strings.Count(w.Body.String(), "</response>"))
 }

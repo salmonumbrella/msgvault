@@ -25,7 +25,7 @@ func TestCardDAVServeCLI(t *testing.T) {
 		case "POST /api/v1/carddav/serve/devices":
 			assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"device_id": "reader", "password": password}))
 		case "GET /api/v1/carddav/serve/devices":
-			_, _ = w.Write([]byte(`{"devices":["reader"]}`))
+			_, _ = w.Write([]byte(`{"devices":["reader"],"pending_review_person_ids":[11]}`))
 		case "GET /api/v1/carddav/serve/people/11/preview":
 			_, _ = w.Write([]byte(`{"vcard":"BEGIN:VCARD","approval_token":"review"}`))
 		default:
@@ -33,6 +33,11 @@ func TestCardDAVServeCLI(t *testing.T) {
 				var body map[string]string
 				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 				if strings.HasSuffix(r.URL.Path, "/revoke") {
+					if body["device_id"] == "reader " {
+						w.WriteHeader(404)
+						_, _ = w.Write([]byte(`{"error":"not_found","message":"Device not found"}`))
+						return
+					}
 					assert.Equal(t, "reader", body["device_id"])
 				} else {
 					assert.Equal(t, "review", body["approval_token"])
@@ -44,7 +49,7 @@ func TestCardDAVServeCLI(t *testing.T) {
 	t.Cleanup(server.Close)
 	home := t.TempDir()
 	ctx := withStoreResolverConfig(t, &config.Config{HomeDir: home, Data: config.DataConfig{DataDir: home}, Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
-	for _, args := range [][]string{{"issue"}, {"list"}, {"enable", "11", "--preview"}, {"enable", "11", "--approve", "review"}, {"disable", "11"}, {"revoke", "reader"}, {"enable", "11", "--preview", "--approve", "review"}, {"disable", "0"}} {
+	for _, args := range [][]string{{"issue"}, {"list"}, {"enable", "11", "--preview"}, {"enable", "11", "--approve", "review"}, {"disable", "11"}, {"revoke", "reader"}, {"enable", "11", "--preview", "--approve", "review"}, {"disable", "0"}, {"enable", "11", "--approve", ""}, {"enable", "11", "--preview", "--approve", ""}, {"revoke", "reader "}} {
 		cmd := newCardDAVCmd()
 		cmd.SetContext(ctx)
 		cmd.SetArgs(append([]string{"serve"}, args...))
@@ -52,7 +57,14 @@ func TestCardDAVServeCLI(t *testing.T) {
 		cmd.SetOut(out)
 		cmd.SetErr(out)
 		err := cmd.Execute()
-		if len(args) == 5 || slices.Contains(args, "0") {
+		if args[0] == "list" {
+			assert.Contains(t, out.String(), "pending_review_person_ids")
+		}
+		if slices.Contains(args, "reader ") {
+			require.ErrorContains(t, err, "Device not found")
+			continue
+		}
+		if slices.Contains(args, "") || len(args) == 5 || slices.Contains(args, "0") {
 			require.Error(t, err)
 			continue
 		}
@@ -64,5 +76,5 @@ func TestCardDAVServeCLI(t *testing.T) {
 			assert.Contains(t, out.String(), "review")
 		}
 	}
-	assert.Equal(t, []string{"POST /api/v1/carddav/serve/devices", "GET /api/v1/carddav/serve/devices", "GET /api/v1/carddav/serve/people/11/preview", "POST /api/v1/carddav/serve/people/11", "DELETE /api/v1/carddav/serve/people/11", "POST /api/v1/carddav/serve/devices/revoke"}, requests)
+	assert.Equal(t, []string{"POST /api/v1/carddav/serve/devices", "GET /api/v1/carddav/serve/devices", "GET /api/v1/carddav/serve/people/11/preview", "POST /api/v1/carddav/serve/people/11", "DELETE /api/v1/carddav/serve/people/11", "POST /api/v1/carddav/serve/devices/revoke", "POST /api/v1/carddav/serve/devices/revoke"}, requests)
 }

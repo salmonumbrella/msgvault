@@ -4933,7 +4933,7 @@ book; see the [CardDAV guide](/docs/usage/people-carddav/).
 | Command | Purpose |
 |---|---|
 | `carddav serve issue` | Print a device ID and password as JSON. The password appears only once. |
-| `carddav serve list` | List active reader IDs |
+| `carddav serve list` | List active reader IDs and people awaiting export review |
 | `carddav serve revoke <device-id>` | Revoke one reader |
 | `carddav serve enable <person-id> [--preview \| --approve TOKEN]` | Preview without enabling, approve the exact preview, or enable directly when no inference review is needed |
 | `carddav serve disable <person-id>` | Withdraw the local card independently of external publication |

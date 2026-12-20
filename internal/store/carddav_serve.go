@@ -47,13 +47,44 @@ func (s *Store) CardDAVDevices(ctx context.Context) ([]string, error) {
 }
 
 func (s *Store) RevokeCardDAVDevice(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM carddav_devices WHERE device_id=?`, id)
+	result, err := s.db.ExecContext(ctx, `DELETE FROM carddav_devices WHERE device_id=?`, id)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return sql.ErrNoRows
+	}
 	return err
 }
 
 func (s *Store) DisableCardDAVExport(ctx context.Context, id int64) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM carddav_exports WHERE person_id=?`, id)
-	return err
+	return s.withTxContext(ctx, func(tx *loggedTx) error {
+		if err := s.requirePersonsExistTx(ctx, tx, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM carddav_exports WHERE person_id=?`, id)
+		return err
+	})
+}
+
+func (s *Store) PendingCardDAVExportReviews(ctx context.Context) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT e.person_id FROM carddav_exports e
+		LEFT JOIN person_carddav_inference_state i ON i.person_id=e.person_id
+		WHERE e.approved_revision<>COALESCE(i.inference_revision,0) ORDER BY e.person_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // ReviewCardDAVExport holds the projection lock through the approval check and write.
@@ -103,22 +134,40 @@ func (s *Store) VisitCardDAVExports(ctx context.Context, uids []string, visit fu
 		const visible = ` FROM persons p JOIN carddav_exports e ON e.person_id=p.id
 			LEFT JOIN person_carddav_inference_state i ON i.person_id=p.id
 			WHERE e.approved_revision=COALESCE(i.inference_revision,0)`
+		load := func(uid string, id int64) error {
+			snap, err := s.loadPersonVCardSnapshotTx(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			return visit(uid, snap)
+		}
 		if uids == nil {
-			rows, err := tx.QueryContext(ctx, "SELECT p.vcard_uid"+visible+" ORDER BY p.vcard_uid")
+			type member struct {
+				id  int64
+				uid string
+			}
+			var members []member
+			rows, err := tx.QueryContext(ctx, "SELECT p.id,p.vcard_uid"+visible+" ORDER BY p.vcard_uid")
 			if err != nil {
 				return err
 			}
 			defer rows.Close()
 			for rows.Next() {
-				var uid string
-				if err := rows.Scan(&uid); err != nil {
+				var m member
+				if err := rows.Scan(&m.id, &m.uid); err != nil {
 					return err
 				}
-				uids = append(uids, uid)
+				members = append(members, m)
 			}
 			if err := rows.Err(); err != nil {
 				return err
 			}
+			for _, m := range members {
+				if err := load(m.uid, m.id); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
 		for _, uid := range uids {
 			var id int64
@@ -141,11 +190,7 @@ func (s *Store) VisitCardDAVExports(ctx context.Context, uids []string, visit fu
 			if err != nil {
 				return err
 			}
-			snap, err := s.loadPersonVCardSnapshotTx(ctx, tx, id)
-			if err != nil {
-				return err
-			}
-			if err := visit(uid, snap); err != nil {
+			if err := load(uid, id); err != nil {
 				return err
 			}
 		}

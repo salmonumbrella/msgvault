@@ -40,8 +40,10 @@ travel with every request, so use HTTPS outside loopback.
 Edit profiles in msgvault. Changes to inferred information hide the affected
 card until you preview and approve it again. Approval for a provider is separate.
 Run `msgvault carddav serve disable 42` to withdraw a card without deleting
-the person. Run `msgvault carddav serve list` to find device IDs and
-`msgvault carddav serve revoke DEVICE_ID` to stop one reader. Apps may retain
+the person. Before merging a selected person into another profile, enable
+the survivor or disable the absorbed export.
+Run `msgvault carddav serve list` to find people awaiting review and device IDs.
+Use `msgvault carddav serve revoke DEVICE_ID` to stop one reader. Apps may retain
 copies they already downloaded. Turning off serving preserves selections and
 passwords for the next time you enable it.
 
@@ -59,11 +61,11 @@ Owner controls under `/api/v1/carddav/serve` work independently of provider setu
 | Method and relative path | Result |
 |---|---|
 | `POST /devices` | Return `device_id` and the only copy of the generated `password` |
-| `GET /devices` | Return `devices`, an array of IDs |
-| `POST /devices/revoke` | Revoke the JSON body's `device_id` |
+| `GET /devices` | Return `devices` and `pending_review_person_ids` for selected cards hidden until reapproval |
+| `POST /devices/revoke` | Revoke the JSON body's `device_id`. An unknown ID returns 404. |
 | `GET /people/{person_id}/preview` | Return `vcard` and `approval_token` |
-| `POST /people/{person_id}` | Enable with `{}` or a JSON `approval_token`. Missing required approval or stale review returns 409. |
-| `DELETE /people/{person_id}` | Withdraw the local card |
+| `POST /people/{person_id}` | Enable with `{}` or a string `approval_token`. A null body or token returns 400. Missing required approval or stale review returns 409. |
+| `DELETE /people/{person_id}` | Withdraw the local card. An unknown person returns 404. Repeated withdrawal succeeds. |
 
 ## Connect an address book
 

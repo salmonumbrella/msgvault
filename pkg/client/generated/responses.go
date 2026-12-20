@@ -445,6 +445,8 @@ type RevokeCardDAVDeviceErrorResponse = ErrorResponse
 
 type RevokeCardDAVDeviceErrorResponseJSON = ErrorResponse
 
+type RevokeCardDAVDeviceErrorResponseJSON500 = ErrorResponse
+
 type RevokeCardDAVDeviceErrorResponseJSON503 = ErrorResponse
 
 type RevokeCardDAVDeviceErrorResponseJSONDefault = ErrorResponse
@@ -454,6 +456,8 @@ type DisableCardDAVExportResponse = StatusMessageResponse
 type DisableCardDAVExportErrorResponse = ErrorResponse
 
 type DisableCardDAVExportErrorResponseJSON = ErrorResponse
+
+type DisableCardDAVExportErrorResponseJSON500 = ErrorResponse
 
 type DisableCardDAVExportErrorResponseJSON503 = ErrorResponse
 
@@ -5163,7 +5167,8 @@ type RevokeCardDAVDeviceResp struct {
 	StatusCode   int
 	JSON200      *RevokeCardDAVDeviceResponse
 	JSON400      *RevokeCardDAVDeviceErrorResponse
-	JSON500      *RevokeCardDAVDeviceErrorResponseJSON
+	JSON404      *RevokeCardDAVDeviceErrorResponseJSON
+	JSON500      *RevokeCardDAVDeviceErrorResponseJSON500
 	JSON503      *RevokeCardDAVDeviceErrorResponseJSON503
 	Headers503   *RevokeCardDAVDeviceResp503Headers
 	JSONDefault  *RevokeCardDAVDeviceErrorResponseJSONDefault
@@ -5179,7 +5184,8 @@ type DisableCardDAVExportResp struct {
 	StatusCode   int
 	JSON200      *DisableCardDAVExportResponse
 	JSON400      *DisableCardDAVExportErrorResponse
-	JSON500      *DisableCardDAVExportErrorResponseJSON
+	JSON404      *DisableCardDAVExportErrorResponseJSON
+	JSON500      *DisableCardDAVExportErrorResponseJSON500
 	JSON503      *DisableCardDAVExportErrorResponseJSON503
 	Headers503   *DisableCardDAVExportResp503Headers
 	JSONDefault  *DisableCardDAVExportErrorResponseJSONDefault

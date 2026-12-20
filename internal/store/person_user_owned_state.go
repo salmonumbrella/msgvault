@@ -54,6 +54,8 @@ func (s *Store) personHasUserOwnedStateScopeTx(
 				WHERE person_id = persons.id)
 			OR EXISTS (SELECT 1 FROM carddav_publications
 				WHERE person_id = persons.id)
+			OR EXISTS (SELECT 1 FROM carddav_exports
+				WHERE person_id = persons.id)
 			OR EXISTS (SELECT 1 FROM person_participants
 				WHERE person_id = persons.id AND carddav_owned = FALSE)
 			OR EXISTS (SELECT 1 FROM person_names
