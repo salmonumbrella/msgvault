@@ -57,7 +57,7 @@ func TestCacheNativeParticipantHistory(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rows, err := db.QueryContext(t.Context(), "SELECT "+tc.projection+" FROM ("+tc.query+")")
 			require.NoError(t, err)
-			defer rows.Close()
+			defer func() { require.NoError(t, rows.Close()) }()
 			got := make(map[int]string)
 			for rows.Next() {
 				var id int
@@ -89,16 +89,19 @@ func BenchmarkCacheNativeParticipantHistory(b *testing.B) {
 		{"participants", participantExportQuery(false), 41},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
-			for b.Loop() {
+			run := func() {
 				rows, err := db.QueryContext(b.Context(), tc.query)
 				require.NoError(b, err)
+				defer func() { require.NoError(b, rows.Close()) }()
 				count := 0
 				for rows.Next() {
 					count++
 				}
 				require.NoError(b, rows.Err())
-				require.NoError(b, rows.Close())
 				require.Equal(b, tc.want, count)
+			}
+			for b.Loop() {
+				run()
 			}
 		})
 	}
