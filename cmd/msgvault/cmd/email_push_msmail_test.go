@@ -1,0 +1,172 @@
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/msgraph"
+	"go.kenn.io/msgvault/internal/msmail"
+	"go.kenn.io/msgvault/internal/scheduler"
+	"go.kenn.io/msgvault/internal/store"
+)
+
+func graphWakeFixture(t *testing.T) (*store.Store, *invocation, *store.Source, emailPushBinding) {
+	t.Helper()
+	require := require.New(t)
+	st, cfg, _ := emailPushFixture(t)
+	src, err := st.GetOrCreateSource(sourceTypeMSMail, "graph@example.test")
+	require.NoError(err)
+	cfg.EmailPush = config.EmailPushConfig{MSMailSourceIDs: []int64{src.ID}}
+	cfg.Accounts[0].Email = src.Identifier
+	state := testInvocationWithConfig(cfg)
+	state.logger = slog.New(slog.DiscardHandler)
+	s := scheduler.New(func(context.Context, string) error { return nil })
+	defer func() { <-s.Stop().Done() }()
+	_, errs := s.AddAccountsFromConfig(cfg)
+	require.Empty(errs)
+	cfg.Accounts[0].Enabled = false
+	bindings, err := emailPushBindings(t.Context(), cfg, st, s, state.logger)
+	require.NoError(err)
+	require.Empty(bindings)
+	cfg.Accounts[0].Enabled = true
+	bindings, err = emailPushBindings(t.Context(), cfg, st, s, state.logger)
+	require.NoError(err)
+	require.Contains(bindings, src.Identifier)
+	return st, state, src, bindings[src.Identifier]
+}
+
+func TestEmailPushMSMailOwnership(t *testing.T) {
+	for _, mode := range []string{"remove", "replace", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			require := require.New(t)
+			st, state, src, b := graphWakeFixture(t)
+			ctx := t.Context()
+			factory := func(context.Context, *invocation, *store.Source) (*msmail.Client, error) {
+				if mode == "sync" {
+					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.URL.Path != "/me/mailFolders" {
+							assert.Fail(t, "unexpected request", r.URL.Path)
+						}
+						_, _ = fmt.Fprint(w, `{"value":[]}`)
+					}))
+					t.Cleanup(server.Close)
+					return msmail.NewClient(server.URL, func(context.Context) (string, error) { return "tok", nil }, 1000), nil
+				}
+				require.NoError(st.RemoveSource(src.ID))
+				if mode == "replace" {
+					other, err := st.GetOrCreateSource(src.SourceType, src.Identifier)
+					require.NoError(err)
+					if !st.IsPostgreSQL() {
+						require.Equal(src.ID, other.ID)
+					}
+					_, token, err := st.BindEmailPushSource(ctx, other.ID)
+					require.NoError(err)
+					require.NotEqual(b.token, token)
+				}
+				return nil, nil
+			}
+			sum, err := scheduledMSMail(ctx, src, st, state, &b, factory)
+			if mode == "sync" {
+				require.NoError(err)
+				require.Equal(src.ID, sum.SourceID)
+				_, err = st.GetLastSuccessfulSync(src.ID)
+				require.NoError(err)
+			} else {
+				require.ErrorIs(err, errEmailPushBinding)
+				require.Nil(sum)
+				var runs int
+				require.NoError(st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM sync_runs").Scan(&runs))
+				require.Zero(runs)
+				if mode == "remove" {
+					_, err = st.GetSourceByID(src.ID)
+					require.ErrorIs(err, store.ErrSourceNotFound)
+				}
+			}
+			if mode != "remove" && !st.IsPostgreSQL() {
+				lock, err := st.AcquireSyncExecutionContext(ctx, src.ID)
+				require.NoError(err)
+				require.NoError(lock.Release())
+			}
+		})
+	}
+}
+
+func TestEmailPushMSMailRetiredDuringCheck(t *testing.T) {
+	require := require.New(t)
+	st, state, src, b := graphWakeFixture(t)
+	run, err := st.StartSync(src.ID, src.SourceType)
+	require.NoError(err)
+	require.NoError(st.CompleteSyncAndPreserveSourceCursorContext(t.Context(), run, src.ID, `{"archive":"mailbox-state-v1:/delta"}`))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := st.RemoveSource(src.ID); err != nil {
+			assert.NoError(t, err)
+		}
+		_, _ = fmt.Fprint(w, `{"value":[{"id":"receipt"}]}`)
+	}))
+	defer server.Close()
+	changed, err := checkMSMail(t.Context(), b, st, state, func(context.Context, *invocation, *store.Source) (*msmail.Client, error) {
+		return msmail.NewClient(server.URL, func(context.Context) (string, error) { return "tok", nil }, 1000), nil
+	})
+	require.False(changed)
+	require.ErrorIs(err, errEmailPushBinding)
+}
+
+func TestEmailPushMSMailListener(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+		cfg := config.NewDefaultConfig()
+		cfg.HomeDir = t.TempDir()
+		cfg.Accounts = []config.AccountSchedule{{Email: "graph@example.test", Schedule: "0 0 * * *", Enabled: true}}
+		b := emailPushBinding{identifier: cfg.Accounts[0].Email, sourceType: sourceTypeMSMail, sourceID: 23}
+		state := testInvocationWithConfig(cfg)
+		state.logger = slog.New(slog.DiscardHandler)
+		wake := make(chan string, 8)
+		release := make(chan struct{})
+		s := scheduler.New(func(context.Context, string) error { assert.Fail(t, "unexpected cron pass"); return nil })
+		s.WithAccountWakeSyncFunc(func(_ context.Context, id string) error { wake <- id; <-release; return nil })
+		_, errs := s.AddAccountsFromConfig(cfg)
+		require.Empty(errs)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		defer func() { close(release); <-s.Stop().Done() }()
+		attempts := 0
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runMSMailPushListener(ctx, b, s, state, func(scan context.Context) (bool, error) {
+				attempts++
+				switch attempts {
+				case 1:
+					return false, nil
+				case 2:
+					return false, &msgraph.ThrottledError{RetryAfter: 3 * time.Minute}
+				case 3:
+					<-scan.Done()
+					return false, scan.Err()
+				default:
+					return true, nil
+				}
+			})
+		}()
+		synctest.Sleep(4 * time.Minute)
+		synctest.Wait()
+		require.Equal(2, attempts)
+		require.Empty(wake)
+		synctest.Sleep(5*time.Minute + time.Second)
+		synctest.Wait()
+		require.Equal(6, attempts)
+		require.Len(wake, 1)
+		require.Equal(b.identifier, <-wake)
+		cancel()
+		<-done
+	})
+}

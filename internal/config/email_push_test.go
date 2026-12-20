@@ -57,3 +57,22 @@ func TestEmailPushDefaultOffAndLimits(t *testing.T) {
 	requirements.NoError((EmailPushConfig{IMAPSourceIDs: []int64{1, 2, 3, 4, 5, 6, 7, 8}}).Validate())
 	requirements.Error((EmailPushConfig{IMAPSourceIDs: []int64{1, 2, 3, 4, 5, 6, 7, 8, 9}}).Validate())
 }
+
+func TestEmailPushMSMailConfig(t *testing.T) {
+	require := require.New(t)
+	require.Empty(NewDefaultConfig().EmailPush.MSMailSourceIDs)
+	for _, ids := range []string{"[0]", "[-1]", "[23,23]", "[1,2,3,4,5,6,7,8,9]"} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.toml")
+		require.NoError(os.WriteFile(path, []byte("[email_push]\nmsmail_source_ids = "+ids+"\n"), 0600))
+		snapshot, err := ReadConfigFile(path)
+		require.NoError(err)
+		cfg, err := LoadConfigFile(snapshot, dir)
+		if ids == "[1,2,3,4,5,6,7,8,9]" {
+			require.NoError(err)
+			require.Len(cfg.EmailPush.MSMailSourceIDs, 9)
+		} else {
+			require.ErrorContains(err, "email_push.msmail_source_ids")
+		}
+	}
+}
