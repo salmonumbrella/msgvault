@@ -32,8 +32,16 @@ daemon. The sent message reaches the archive on the next Beeper sync.`,
 	command.Flags().String("to", "", "archived Beeper chat ID")
 	command.Flags().String("body", "", "message text")
 	command.Flags().String("file", "", "one local file to attach")
-	command.Flags().Bool("require-thread", false, "require thread placement for a Beeper reply (currently returns an unsent draft)")
-	command.Flags().Int64("reply-to", 0, "archived message ID in this chat to reply to")
+	addReplyPlacementFlags(command)
 	command.Flags().Bool("json", false, "emit one JSON result")
 	return command
+}
+
+// Preserve every spelling and occurrence until the daemon has checked
+// duplicates and parsed the archive ID in decimal.
+func addReplyPlacementFlags(command *cobra.Command) {
+	flags := command.Flags()
+	flags.StringArray("reply-to", nil, "archived parent message ID in the selected chat")
+	flags.StringArray("require-thread", nil, "require thread placement for a Beeper reply (currently returns an unsent draft)")
+	flags.Lookup("require-thread").NoOptDefVal = "true"
 }

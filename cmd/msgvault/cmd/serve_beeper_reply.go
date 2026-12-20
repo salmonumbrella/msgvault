@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -29,38 +28,46 @@ type beeperPlacement struct {
 	Link      string           `json:"link,omitempty"`
 }
 
-// Resolve each archived hop with the caller's sender scope before reading
-// its unscoped raw data. An inaccessible ancestor leaves no identifier.
-func (a *storeAPIAdapter) archivedBeeperReply(ctx context.Context, id int64, thread bool, output *messageSendOutput) (*store.APIMessage, error) {
+type beeperReplyEvidence struct {
+	Type            string `json:"type"`
+	LinkedMessageID string `json:"linkedMessageID"`
+}
+
+func (a *storeAPIAdapter) beeperReplyNode(ctx context.Context, id int64, output *messageSendOutput) (*store.BeeperReplyNode, *beeperReplyEvidence, error) {
+	node, err := a.store.BeeperReplyNodeContext(ctx, output.SourceID, output.ChatID, id)
+	if err != nil && !errors.Is(err, store.ErrMessageNotFound) {
+		return nil, nil, draftReplyError("draft_read_failed", err)
+	}
+	var raw *beeperReplyEvidence
+	if node != nil && json.Unmarshal(node.Raw, &raw) != nil {
+		raw = nil
+	}
+	if node == nil || raw != nil && raw.Type == "REACTION" {
+		return nil, nil, draftReplyError("invalid_reply_target", fmt.Errorf("--reply-to must name an archived message in this chat: %w", store.ErrMessageNotFound))
+	}
+	return node, raw, nil
+}
+
+// Resolve each archived hop with the caller's sender scope. An inaccessible
+// ancestor leaves no identifier.
+func (a *storeAPIAdapter) archivedBeeperReply(ctx context.Context, id int64, thread bool, output *messageSendOutput) (*store.BeeperReplyNode, error) {
 	p := &beeperPlacement{Requested: "reply", ParentID: id}
 	if thread {
 		p.Requested = "thread"
 	}
 	seen := map[int64]bool{}
-	var parent *store.APIMessage
+	var parent *store.BeeperReplyNode
 	for {
 		if seen[id] {
 			p.Gap = "cycle"
 			break
 		}
 		seen[id] = true
-		m, err := a.store.GetMessageContext(ctx, id)
-		if err != nil && !errors.Is(err, store.ErrMessageNotFound) {
-			return nil, draftReplyError("provider_unavailable", err)
-		}
-		if err != nil || m.SourceID != output.SourceID || m.SourceConversationID != output.ChatID || m.SourceMessageID == "" {
-			p.Gap = "missing"
-			break
-		}
-		data, err := a.store.GetMessageRawContext(ctx, id)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, draftReplyError("draft_read_failed", err)
-		}
-		var raw struct {
-			Type            string `json:"type"`
-			LinkedMessageID string `json:"linkedMessageID"`
-		}
-		if len(data) > 0 && json.Unmarshal(data, &raw) != nil || raw.Type == "REACTION" {
+		m, raw, err := a.beeperReplyNode(ctx, id, output)
+		if err != nil {
+			if parent == nil || !errors.Is(err, store.ErrMessageNotFound) {
+				return nil, err
+			}
 			p.Gap = "missing"
 			break
 		}
@@ -70,13 +77,13 @@ func (a *storeAPIAdapter) archivedBeeperReply(ctx context.Context, id int64, thr
 		} else {
 			p.Ancestors = append(p.Ancestors, beeperAncestor{ID: id, MessageID: m.SourceMessageID})
 		}
-		next, err := a.store.GetMessageReplyToMessageIDContext(ctx, id)
-		if err != nil {
-			return nil, draftReplyError("draft_read_failed", err)
-		}
-		if next.Valid {
-			id = next.Int64
+		if m.ReplyTo.Valid {
+			id = m.ReplyTo.Int64
 			continue
+		}
+		if raw == nil {
+			p.Gap = "missing"
+			break
 		}
 		if raw.LinkedMessageID == "" {
 			break
@@ -89,9 +96,6 @@ func (a *storeAPIAdapter) archivedBeeperReply(ctx context.Context, id int64, thr
 			p.Gap = "missing"
 			break
 		}
-	}
-	if parent == nil {
-		return nil, draftReplyError("invalid_reply_target", errors.New("--reply-to must name an archived message in this chat"))
 	}
 	output.Placement = p
 	return parent, nil

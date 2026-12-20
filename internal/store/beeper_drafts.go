@@ -238,3 +238,45 @@ func (s *Store) FinishBeeperDraftContext(ctx context.Context, draftID string, re
 	}
 	return finished, nil
 }
+
+// BeeperReplyNode carries only the evidence needed for one archived reply hop.
+type BeeperReplyNode struct {
+	SourceMessageID string
+	SentAt          time.Time
+	ReplyTo         sql.NullInt64
+	Raw             []byte
+}
+
+// BeeperReplyNodeContext applies archive visibility and sender scope before
+// returning identifiers or raw data. An interrupted import or unknown format
+// leaves Raw empty without losing a resolved reply edge.
+func (s *Store) BeeperReplyNodeContext(ctx context.Context, sourceID int64, chatID string, id int64) (*BeeperReplyNode, error) {
+	scope, args := sourceScopeClause(ctx, "m.source_id")
+	incoming, senderArgs := s.incomingScopeClause(ctx, "m.id", "m.source_id")
+	params := append([]any{id, sourceID, chatID}, args...)
+	var node BeeperReplyNode
+	var sentAt nullableTimestamp
+	var compressed []byte
+	var compression sql.NullString
+	err := s.db.QueryRowContext(ctx, s.Rebind(`
+		SELECT m.source_message_id, COALESCE(m.sent_at, m.received_at, m.internal_date),
+		       m.reply_to_message_id, r.raw_data, r.compression
+		FROM messages m
+		JOIN conversations c ON c.id = m.conversation_id AND c.source_id = m.source_id
+		LEFT JOIN message_raw r ON r.message_id = m.id AND r.raw_format = 'beeper_json'
+		WHERE m.id = ? AND m.source_id = ? AND c.source_conversation_id = ?
+		  AND m.source_message_id <> '' AND `+LiveMessagesWhere("m", true)+scope+incoming), append(params, senderArgs...)...).Scan(
+		&node.SourceMessageID, &sentAt, &node.ReplyTo, &compressed, &compression)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrMessageNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	node.SentAt = sentAt.Time
+	node.Raw, err = decodeMessageRaw(compressed, compression)
+	if err != nil && !errors.Is(err, ErrInvalidMessageRaw) {
+		return nil, err
+	}
+	return &node, nil
+}

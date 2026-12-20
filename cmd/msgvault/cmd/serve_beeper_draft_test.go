@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/agentgrant"
@@ -352,6 +353,9 @@ func (f messageSendFixture) preview(t *testing.T, grant *agentgrant.Grant, paren
 func TestBeeperReplyPreviewChain(t *testing.T) {
 	for _, tc := range []struct{ name, raw, gap string }{
 		{"root", `{"type":"TEXT"}`, ""},
+		{"interrupted", "", "missing"},
+		{"future", `{"type":"TEXT"}`, "missing"},
+		{"deleted", `{"type":"TEXT"}`, "missing"},
 		{"cycle", `{"linkedMessageID":"remote-original"}`, "cycle"},
 		{"absent", `{"linkedMessageID":"private-ancestor"}`, "missing"},
 		{"reaction", `{"type":"REACTION","linkedMessageID":"private-ancestor"}`, "missing"},
@@ -362,8 +366,18 @@ func TestBeeperReplyPreviewChain(t *testing.T) {
 			near := f.archiveReplyMessage(t, "near")
 			parent := f.archiveReplyMessage(t, messageSendTestReply)
 			require.NoError(t, f.store.SetMessageReplyContext(t.Context(), parent, near))
-			require.NoError(t, f.store.UpsertMessageRaw(near, []byte(`{"linkedMessageID":"root"}`)))
-			require.NoError(t, f.store.UpsertMessageRaw(root, []byte(tc.raw)))
+			require.NoError(t, f.store.UpsertMessageRawWithFormat(near, []byte(`{"linkedMessageID":"root"}`), "beeper_json"))
+			if tc.raw != "" {
+				format := "beeper_json"
+				if tc.name == "future" {
+					format = "beeper_future"
+				}
+				require.NoError(t, f.store.UpsertMessageRawWithFormat(root, []byte(tc.raw), format))
+			}
+			if tc.name == "deleted" {
+				_, err := f.store.DB().ExecContext(t.Context(), f.store.Rebind("UPDATE messages SET deleted_from_source_at=CURRENT_TIMESTAMP WHERE id=?"), root)
+				require.NoError(t, err)
+			}
 			data, err := f.preview(t, nil, parent, "--require-thread", "--json")
 			require.NoError(t, err)
 			var output messageSendOutput
@@ -378,7 +392,7 @@ func TestBeeperReplyPreviewChain(t *testing.T) {
 			assert.Equal(t, messageSendTestReply, output.ReplyToMessageID)
 			assert.Equal(t, tc.gap, output.Placement.Gap)
 			want := []beeperAncestor{{ID: near, MessageID: "near"}}
-			if tc.name != "reaction" {
+			if tc.name != "reaction" && tc.name != "deleted" {
 				want = append(want, beeperAncestor{ID: root, MessageID: "root"})
 			}
 			assert.Equal(t, want, output.Placement.Ancestors)
@@ -452,4 +466,69 @@ func TestBeeperReplyArguments(t *testing.T) {
 	}
 	_, err := parseDraftComposeArgs([]string{"draft-compose", "--conversation=2", "--reply-to=1", "--require-thread"})
 	assertBeeperDraftCode(t, err, "invalid_args")
+}
+
+func TestBeeperReplyGroupPreview(t *testing.T) {
+	f := newMessageSendFixture(t, "group_chat")
+	f.beeper.chatType = "group"
+	id := f.archiveReplyMessage(t, messageSendTestReply)
+	data, err := f.preview(t, nil, id, "--json")
+	require.NoError(t, err)
+	var output messageSendOutput
+	require.NoError(t, json.Unmarshal([]byte(data), &output))
+	assert.Equal(t, "draft_required", output.Status)
+	assert.Equal(t, "chat_not_direct", output.Reason)
+	require.NotNil(t, output.Placement)
+	require.NotNil(t, output.Placement.Reply)
+	require.NotNil(t, output.Placement.Thread)
+	assert.Equal(t, 2, *output.Placement.Reply)
+	assert.Equal(t, 1, *output.Placement.Thread)
+	assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat}, f.beeper.requests)
+}
+
+func TestBeeperReplyCobraForwarding(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		flags         []string
+		valid, thread bool
+	}{
+		{"decimal", []string{"--reply-to", "010", "--require-thread"}, true, true},
+		{"explicit true", []string{"--reply-to=10", "--require-thread=true"}, true, true},
+		{"explicit false", []string{"--reply-to=010", "--require-thread=false"}, true, false},
+		{"empty flag", []string{"--reply-to=10", "--require-thread="}, false, false},
+		{"empty parent", []string{"--reply-to="}, false, false},
+		{"duplicate parent", []string{"--reply-to=10", "--reply-to=12"}, false, false},
+		{"conflicting flags", []string{"--reply-to=10", "--require-thread", "--require-thread=false"}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := &cobra.Command{Use: "msgvault"}
+			message := &cobra.Command{Use: "message"}
+			send, compose := newMessageSendCommand(), newDraftComposeCommand()
+			root.AddCommand(message, compose)
+			message.AddCommand(send)
+			for _, command := range []*cobra.Command{send, compose} {
+				require.NoError(t, command.ParseFlags(append([]string{"--source-id=1", "--to=chat", "--body=Yes"}, tc.flags...)))
+				args, err := daemonCLIArgsFromCobra(command, nil)
+				require.NoError(t, err)
+				var id int64
+				var thread bool
+				if command == send {
+					var intent messageSendIntent
+					intent, err = parseMessageSendArgs(args)
+					id, thread = intent.ReplyTo, intent.RequireThread
+				} else {
+					var intent draftComposeIntent
+					intent, err = parseDraftComposeArgs(args)
+					id, thread = intent.ReplyTo, intent.RequireThread
+				}
+				if !tc.valid {
+					assertBeeperDraftCode(t, err, "invalid_args")
+					continue
+				}
+				require.NoError(t, err)
+				assert.Equal(t, int64(10), id)
+				assert.Equal(t, tc.thread, thread)
+			}
+		})
+	}
 }
