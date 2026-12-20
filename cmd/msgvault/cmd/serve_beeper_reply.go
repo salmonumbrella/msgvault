@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"go.kenn.io/msgvault/internal/beeper"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
