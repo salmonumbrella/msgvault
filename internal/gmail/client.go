@@ -203,7 +203,7 @@ func (c *Client) requestWithRetryBudget(ctx context.Context, op Operation, metho
 		}
 
 		var wroteRequest atomic.Bool
-		if remoteMutation {
+		if remoteMutation && !sending {
 			trace := &httptrace.ClientTrace{
 				GotConn: func(httptrace.GotConnInfo) {
 					wroteRequest.Store(true)
@@ -222,6 +222,11 @@ func (c *Client) requestWithRetryBudget(ctx context.Context, op Operation, metho
 			once := *client
 			once.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 			client = &once
+			// A cancelled context can still acquire available quota. After
+			// dispatch, cancellation no longer rules out delivery.
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 		}
 		resp, err := client.Do(req)
 		if err != nil {
@@ -235,7 +240,7 @@ func (c *Client) requestWithRetryBudget(ctx context.Context, op Operation, metho
 					return nil, fmt.Errorf("http request: %w", err)
 				}
 				if (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) &&
-					!wroteRequest.Load() && !sending {
+					!sending && !wroteRequest.Load() {
 					return nil, fmt.Errorf("http request: %w", err)
 				}
 				return nil, fmt.Errorf("%w: http request: %w", errWriteOutcomeUnknown, err)

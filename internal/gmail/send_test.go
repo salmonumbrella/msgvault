@@ -175,3 +175,21 @@ func TestSendInterruptedReceiptDoesNotReplay(t *testing.T) {
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.Equal(t, 1, calls)
 }
+
+func TestSendMessageCancelledBeforeDispatch(t *testing.T) {
+	var calls int
+	client := newDraftMutationClient(draftRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, context.Canceled
+	}))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	got, err := client.SendMessage(ctx, []byte("body"), "")
+	assert.Nil(t, got)
+	var write *DraftWriteError
+	require.ErrorAs(t, err, &write)
+	assert.Equal(t, DraftStateCancelled, write.State)
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 0, calls)
+}
