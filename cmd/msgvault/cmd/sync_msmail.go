@@ -76,24 +76,31 @@ func runScheduledMSMailSync(ctx context.Context, src *store.Source, s *store.Sto
 	return err
 }
 
+func bindCronMSMail(ctx context.Context, src *store.Source, s *store.Store) (*emailPushBinding, error) {
+	current, token, err := s.BindEmailPushSource(ctx, src.ID)
+	if err != nil {
+		return nil, err
+	}
+	if current.SourceType != sourceTypeMSMail || current.Identifier != src.Identifier {
+		return nil, errEmailPushBinding
+	}
+	return &emailPushBinding{sourceID: src.ID, sourceType: sourceTypeMSMail, identifier: src.Identifier, token: token}, nil
+}
+
 func scheduledMSMail(ctx context.Context, src *store.Source, s *store.Store, state *invocation, binding *emailPushBinding, factory graphMailFactory) (sum *msmail.Summary, err error) {
+	cron := binding == nil
 	// Cron and wake imports share the mailbox budget with delta checks.
 	// Wait before taking source ownership, so cancellation leaves no run.
 	if gate := state.graphMailGates[src.ID]; gate != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if binding == nil {
-			// Cron selects the current incarnation, even after a listener retired.
-			// Pin it across the wait so this pass cannot recreate a removed source.
-			current, token, err := s.BindEmailPushSource(ctx, src.ID)
+		if cron {
+			// Pin the current incarnation across the wait, even after a listener retired.
+			binding, err = bindCronMSMail(ctx, src, s)
 			if err != nil {
 				return nil, err
 			}
-			if current.SourceType != sourceTypeMSMail || current.Identifier != src.Identifier {
-				return nil, errEmailPushBinding
-			}
-			binding = &emailPushBinding{sourceID: src.ID, sourceType: sourceTypeMSMail, identifier: src.Identifier, token: token}
 		}
 
 		select {
@@ -117,9 +124,11 @@ func scheduledMSMail(ctx context.Context, src *store.Source, s *store.Store, sta
 		}
 		bound = &msmail.BoundImport{Execution: execution, Current: binding.current}
 	}
-	identityops.ConfirmDefaultIdentity(ctx, io.Discard, s, src.ID, src.Identifier, src.Identifier, "account-identifier", state.logger)
-	if err := runPostSourceCreateMigrationsForInvocation(ctx, s, state); err != nil {
-		return nil, fmt.Errorf("post-source-create migrations: %w", err)
+	if cron {
+		identityops.ConfirmDefaultIdentity(ctx, io.Discard, s, src.ID, src.Identifier, src.Identifier, "account-identifier", state.logger)
+		if err := runPostSourceCreateMigrationsForInvocation(ctx, s, state); err != nil {
+			return nil, fmt.Errorf("post-source-create migrations: %w", err)
+		}
 	}
 	return importMSMail(ctx, s, src, nil, state, bound, factory)
 }

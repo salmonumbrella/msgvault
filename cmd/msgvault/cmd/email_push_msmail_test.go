@@ -25,14 +25,8 @@ import (
 func graphWakeFixture(t *testing.T) (*store.Store, *invocation, *store.Source, emailPushBinding) {
 	t.Helper()
 	require := require.New(t)
-	st := testutil.NewTestStore(t)
-	cfg := config.NewDefaultConfig()
-	cfg.HomeDir = t.TempDir()
-	cfg.Data.DataDir = cfg.HomeDir
-	src, err := st.GetOrCreateSource(sourceTypeMSMail, "graph@example.test")
-	require.NoError(err)
-	cfg.EmailPush = config.EmailPushConfig{MSMailSourceIDs: []int64{src.ID}}
-	cfg.Accounts = []config.AccountSchedule{{Email: src.Identifier, Schedule: "0 0 * * *", Enabled: true}}
+	st, cfg, src := scheduledEmailPushFixture(t, sourceTypeMSMail, "graph@example.test")
+	cfg.EmailPush.MSMailSourceIDs = []int64{src.ID}
 	state := testInvocationWithConfig(cfg)
 	state.logger = slog.New(slog.DiscardHandler)
 	s := scheduler.New(func(context.Context, string) error { return nil })
@@ -87,6 +81,9 @@ func TestEmailPushMSMailOwnership(t *testing.T) {
 				require.Equal(src.ID, sum.SourceID)
 				_, err = st.GetLastSuccessfulSync(src.ID)
 				require.NoError(err)
+				identities, err := st.ListAccountIdentities(src.ID)
+				require.NoError(err)
+				require.Empty(identities, "a wake must not seed account identities")
 			} else {
 				require.ErrorIs(err, errEmailPushBinding)
 				require.Nil(sum)
