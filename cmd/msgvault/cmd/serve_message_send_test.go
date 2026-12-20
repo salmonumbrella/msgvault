@@ -625,6 +625,8 @@ func TestMessageSendFinalChecks(t *testing.T) {
 			f := newMessageSendFixture(t, "direct_chat")
 			req := api.CLIRunRequest{Cwd: t.TempDir()}
 			require.NoError(t, os.WriteFile(filepath.Join(req.Cwd, "test.txt"), []byte("hello"), 0600))
+			state, err := f.store.GetDeliveryPolicyContext(t.Context(), store.DeliveryPolicyQuery{PersonUID: f.person.VCardUID})
+			require.NoError(t, err)
 			f.beeper.afterUpload = func() {
 				switch change {
 				case "chat":
@@ -633,7 +635,7 @@ func TestMessageSendFinalChecks(t *testing.T) {
 					f.beeper.draft = `{"text":"new"}`
 				case "policy":
 					_, err := f.store.SetDeliveryPolicyContext(t.Context(), store.DeliveryPolicyWrite{
-						PersonUID: f.person.VCardUID, ExpectedRevision: 1, Policy: store.DeliveryDraftOnly, Actor: "owner", Reason: "test"})
+						PersonUID: f.person.VCardUID, ExpectedRevision: state.Revision, Policy: store.DeliveryDraftOnly, Actor: "owner", Reason: "test"})
 					assert.NoError(t, err)
 				}
 			}
