@@ -21,6 +21,7 @@ func TestMSMailDraftFailures(t *testing.T) {
 		body     string
 		rejected bool
 	}{
+		{"token failure", 0, "", true},
 		{"invalid JSON", 201, "{", false},
 		{"missing id", 201, `{"changeKey":"v1","isDraft":true}`, false},
 		{"missing change key", 201, `{"id":"a","isDraft":true}`, false},
@@ -43,32 +44,33 @@ func TestMSMailDraftFailures(t *testing.T) {
 					return
 				}
 				posts.Add(1)
+				if tc.status == 0 {
+					return
+				}
 				w.Header().Set("Location", "/redirect")
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			t.Cleanup(srv.Close)
-			c := NewClient(srv.URL, func(context.Context) (string, error) { return "synthetic", nil }, 1000)
+			cause := errors.New("synthetic token failure")
+			c := NewClient(srv.URL, func(context.Context) (string, error) {
+				if tc.status == 0 {
+					return "", cause
+				}
+				return "synthetic", nil
+			}, 1000)
 			receipt, err := c.CreateDraft(t.Context(), &msgmime.Message{Subject: "test"})
 			require.Error(t, err)
 			assert.Empty(t, receipt)
 			assert.Equal(t, tc.rejected, DraftRejected(err))
-			assert.EqualValues(t, 1, posts.Load())
 			assert.Zero(t, other.Load())
+			if tc.status == 0 {
+				require.ErrorIs(t, err, msgraph.ErrNotSent)
+				assert.ErrorIs(t, err, cause)
+				assert.Zero(t, posts.Load())
+			} else {
+				assert.EqualValues(t, 1, posts.Load())
+			}
 		})
 	}
-}
-
-func TestMSMailDraftTokenFailure(t *testing.T) {
-	var requests atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
-	t.Cleanup(srv.Close)
-	cause := errors.New("synthetic token failure")
-	c := NewClient(srv.URL, func(context.Context) (string, error) { return "", cause }, 1000)
-	receipt, err := c.CreateDraft(t.Context(), &msgmime.Message{})
-	require.ErrorIs(t, err, msgraph.ErrNotSent)
-	assert.ErrorIs(t, err, cause)
-	assert.True(t, DraftRejected(err))
-	assert.Empty(t, receipt)
-	assert.Zero(t, requests.Load())
 }

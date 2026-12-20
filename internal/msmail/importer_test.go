@@ -100,8 +100,12 @@ func (f *fakeGraph) remove(id string) {
 	delete(f.folder, id)
 }
 
-func raw(id string, version int) string {
-	return "From: a@example.com\r\nTo: me@example.com\r\nSubject: " + id +
+func raw(id string, version int, folder string) string {
+	from, to := "a@example.com", "me@example.com"
+	if folder == "drafts" {
+		from, to = to, from
+	}
+	return "From: " + from + "\r\nTo: " + to + "\r\nSubject: " + id +
 		"\r\nMessage-ID: <" + id + "@example.com>\r\nDate: Mon, 1 Jan 2024 10:00:00 +0000\r\n\r\nbody " + id +
 		" v" + strconv.Itoa(version) + "\r\n"
 }
@@ -181,7 +185,7 @@ func (f *fakeGraph) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "gone", http.StatusNotFound)
 			return
 		}
-		body := raw(id, f.version[id])
+		body := raw(id, f.version[id], f.folder[id])
 		if f.withAttachment[id] {
 			body = rawWithAttachment(id, f.shifted[id], f.attachmentBody[id])
 		}
@@ -536,7 +540,7 @@ func TestImportRefreshesChangedMessages(t *testing.T) {
 
 	source, err := st.GetSourceByTypeAndIdentifier(t.Context(), SourceType, "me@example.com")
 	require.NoError(err)
-	id, err := st.PersistMSMailDraftContext(t.Context(), store.MSMailDraft{SourceID: source.ID, ProviderID: "d1", ChangeKey: "creation", RawMIME: raw("d1", 0)})
+	id, err := st.PersistMSMailDraftContext(t.Context(), store.MSMailDraft{SourceID: source.ID, ProviderID: "d1", ChangeKey: "creation", RawMIME: raw("d1", 0, "drafts")})
 	require.NoError(err)
 
 	f.version["d1"], f.version["m1"] = 1, 1
@@ -562,7 +566,7 @@ func TestImportRefreshesChangedMessages(t *testing.T) {
 	saved, err := st.GetMSMailDraftContext(t.Context(), id)
 	require.NoError(err)
 	assert.Equal("creation", saved.ChangeKey)
-	assert.Equal(raw("d1", 0), saved.RawMIME)
+	assert.Equal(raw("d1", 0, "drafts"), saved.RawMIME)
 }
 
 // A message stored again replaces the attachments of its old MIME.

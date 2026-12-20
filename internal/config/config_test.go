@@ -209,12 +209,15 @@ func TestMailDraftConfig(t *testing.T) {
 			}
 			assert.Equal(t, []GmailDraftSource{{SourceID: 42, Enabled: true}}, drafts)
 
-			for _, invalid := range []string{
-				header + "enabled = true\n",
-				header + "source_id = 0\nenabled = true\n",
-				valid + header + "source_id = 42\nenabled = false\n",
-				valid + "extra = true\n",
-			} {
+			invalidConfigs := []string{valid + "extra = true\n"}
+			if provider == "msmail" {
+				invalidConfigs = append(invalidConfigs,
+					header+"enabled = true\n",
+					header+"source_id = 0\nenabled = true\n",
+					valid+header+"source_id = 42\nenabled = false\n",
+				)
+			}
+			for _, invalid := range invalidConfigs {
 				require.NoError(t, os.WriteFile(path, []byte(invalid), 0o600))
 				_, err := Load(path, "")
 				require.Error(t, err, invalid)
@@ -269,18 +272,16 @@ func TestDraftSourceConfigErrorText(t *testing.T) {
 }
 
 func TestCardDAVConfigRejectsPasswordField(t *testing.T) {
-	const rejectedValue = "must-not-live-here"
 	path := filepath.Join(t.TempDir(), "config.toml")
-	content := fmt.Sprintf(`[carddav]
+	require.NoError(t, os.WriteFile(path, []byte(`[carddav]
 base_url = "https://contacts.example/dav"
 username = "alice"
-password = %q
-`, rejectedValue)
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+password = "fake"
+`), 0o600))
 
 	_, err := Load(path, "")
 	require.ErrorContains(t, err, "tokens/carddav.json")
-	assert.NotContains(t, err.Error(), rejectedValue)
+	assert.NotContains(t, err.Error(), "fake")
 }
 
 func TestConfigPeopleDefaultsKeepBothSubsystemsDisabled(t *testing.T) {

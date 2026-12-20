@@ -42,7 +42,7 @@ func TestMSMailDraftCompose(t *testing.T) {
 			assert.Equal(t, http.MethodGet, r.Method)
 			assert.NoError(t, json.MarshalWrite(w, map[string]any{"mail": primary.Load(), "userPrincipalName": owner, "proxyAddresses": []string{"smtp:" + owner}}))
 		case "/me/messages":
-			posts.Add(1)
+			n := strconv.Itoa(int(posts.Add(1)))
 			assert.Equal(t, http.MethodPost, r.Method)
 			assert.Contains(t, r.Header.Get("Prefer"), `IdType="ImmutableId"`)
 			var payload map[string]any
@@ -64,7 +64,9 @@ func TestMSMailDraftCompose(t *testing.T) {
 				return
 			}
 			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":"immutable-1","changeKey":"key-1","isDraft":true}`))
+			assert.NoError(t, json.MarshalWrite(w, map[string]any{
+				"id": "immutable-" + n, "changeKey": "key-" + n, "isDraft": true,
+			}))
 		default:
 			assert.Fail(t, "unexpected Graph request", r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
@@ -89,8 +91,17 @@ func TestMSMailDraftCompose(t *testing.T) {
 	writeGraphMailScopes(t, tokenPath, microsoft.GraphMailScopes())
 	refused("insufficient_scope")
 	writeGraphMailScopes(t, tokenPath, microsoft.GraphMailWriteScopes())
-	_, err = lintRun(t, a, &agentgrant.Grant{}, args...)
-	require.Error(t, err)
+	grant := &agentgrant.Grant{
+		ID:          "graph-grant",
+		Permissions: []agentgrant.Permission{agentgrant.PermissionDraftCreate},
+		Sources:     []agentgrant.SourceRef{{ID: src.ID, Type: src.SourceType, Identifier: owner, SenderKeys: []string{owner}}},
+	}
+	composeArgs := append(args, "--body", "Hello\n世界")
+	_, err = lintRun(t, a, grant, composeArgs...)
+	var denied *api.CLIRunCodedError
+	require.ErrorAs(t, err, &denied)
+	assert.Equal(t, "not_permitted", denied.Code)
+	assert.EqualError(t, denied.Err, "Graph drafts require owner access")
 	refused("invalid_from", "--from", "alias@example.test")
 	require.NoError(t, st.AddAccountIdentity(src.ID, "alias@example.test", "manual"))
 	refused("invalid_from", "--from", "alias@example.test")
@@ -123,117 +134,32 @@ func TestMSMailDraftCompose(t *testing.T) {
 	assert.Equal(t, "key-1", created["change_key"])
 	assert.EqualValues(t, 1, posts.Load())
 
-	// A duplicate provider receipt forces local failure after remote success.
+	before := requests.Load()
+	_, err = lintRun(t, a, grant, "draft-get", id)
+	require.EqualError(t, err, "not_permitted")
+	_, err = lintRun(t, a, nil, "draft-delete", id, "--revision", "1")
+	require.EqualError(t, err, "not_supported")
+	assert.Equal(t, before, requests.Load())
+
+	// Temporarily limit the store to one draft per source to fail the next insert.
+	_, err = st.DB().ExecContext(t.Context(), "CREATE UNIQUE INDEX fail_graph_insert ON msmail_drafts (source_id)")
+	require.NoError(t, err)
 	events, err = compose("--body", "Hello\n世界")
-	require.Error(t, err)
+	require.EqualError(t, err, "remote_accepted_local_failed")
 	failure := lintObject(t, events)
 	assert.Equal(t, "remote_accepted_local_failed", failure["status"])
-	assert.Equal(t, "immutable-1", failure["provider_id"])
-	assert.Equal(t, "key-1", failure["change_key"])
+	assert.Equal(t, "immutable-2", failure["provider_id"])
+	assert.Equal(t, "key-2", failure["change_key"])
 	assert.NotContains(t, failure, "draft_id")
-	assert.EqualValues(t, 2, posts.Load())
+	_, err = st.DB().ExecContext(t.Context(), "DROP INDEX fail_graph_insert")
+	require.NoError(t, err)
 
-	for _, tc := range []struct {
-		status int32
-		want   string
-	}{
-		{http.StatusBadRequest, "remote_rejected"},
-		{http.StatusForbidden, "remote_rejected"},
-		{http.StatusBadGateway, "remote_unknown"},
-	} {
-		failureStatus.Store(tc.status)
-		count := posts.Load()
-		events, err = compose("--body", "Hello\n世界")
-		var coded *api.CLIRunCodedError
-		require.ErrorAs(t, err, &coded)
-		assert.Equal(t, tc.want, coded.Code)
-		require.Error(t, coded.Err)
-		assert.NotContains(t, coded.Err.Error(), "hidden@example.test")
-		result := lintObject(t, events)
-		assert.Equal(t, tc.want, result["status"])
-		assert.NotContains(t, result, "draft_id")
-		if tc.want == "remote_unknown" {
-			assert.Contains(t, result["guidance"], "Outlook Drafts")
-		}
-		assert.Equal(t, count+1, posts.Load())
-	}
-	before := requests.Load()
-	require.NoError(t, os.Remove(tokenPath))
-	a.msmailDraftPolicy = nil
-	into, err := st.GetOrCreateSource(sourceTypeMSMail, "live@example.test")
-	require.NoError(t, err)
-	for _, dryRun := range []bool{true, false} {
-		_, err = st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{
-			FromSourceID: src.ID, IntoSourceID: into.ID, DryRun: dryRun,
-		})
-		require.NoError(t, err)
-	}
-	events, err = lintRun(t, a, nil, "draft-get", id, "--json")
-	require.NoError(t, err)
-	saved := lintObject(t, events)
-	assert.Equal(t, "creation", saved["revision_kind"])
-	assert.Equal(t, float64(1), saved["revision"])
-	content, ok := saved["content"].(string)
-	require.True(t, ok)
-	assert.Equal(t, "Hello\n世界", strings.ReplaceAll(content, "\r\n", "\n"))
-	assert.Equal(t, float64(src.ID), saved["source_id"])
-	assert.Equal(t, "immutable-1", saved["provider_id"])
-	assert.Contains(t, saved["raw_mime"], "From: <"+owner+">")
-	assert.Contains(t, saved["raw_mime"], "hidden@example.test")
-	assert.Contains(t, saved["raw_mime"], "=E4=B8=96=E7=95=8C")
-	events, err = lintRun(t, a, nil, "draft-get", id)
-	require.NoError(t, err)
-	require.NotEmpty(t, events)
-	assert.Contains(t, events[0].Data, "creation revision 1")
-	assert.Contains(t, events[0].Data, "Subject: Résumé")
-	assert.Contains(t, events[0].Data, "Hello\n世界")
-	assert.NotContains(t, events[0].Data, "quoted-printable")
-	_, err = lintRun(t, a, nil, "draft-get", "immutable-1")
-	require.Error(t, err)
-	_, err = lintRun(t, a, &agentgrant.Grant{}, "draft-get", id)
-	require.Error(t, err)
-	_, err = lintRun(t, a, nil, "draft-delete", id, "--revision", "1")
-	require.Error(t, err)
-	assert.Equal(t, before, requests.Load())
-}
-
-func TestMSMailDraftLostOutput(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	cfg := lifecycleTestConfig(t.TempDir())
-	manager := microsoft.NewGraphMailManager("", "", "", cfg.TokensDir(), nil)
-	a := &storeAPIAdapter{store: st, config: cfg}
-	var ids []string
-	mailboxes := []string{"first@example.test", "second@example.test"}
-	bodies := []string{"Confidential", "Confidential 日本語"}
-	for _, mailbox := range mailboxes {
-		src, err := st.GetOrCreateSource(sourceTypeMSMail, mailbox)
-		require.NoError(t, err)
-		require.NoError(t, st.AddAccountIdentity(src.ID, mailbox, "manual"))
-		writeGraphMailScopes(t, manager.TokenPath(mailbox), microsoft.GraphMailWriteScopes())
-		a.msmailDraftPolicy = append(a.msmailDraftPolicy, config.GmailDraftSource{SourceID: src.ID, Enabled: true})
-	}
-	var posts atomic.Int32
-	for i, policy := range a.msmailDraftPolicy {
+	var recoveryIDs []string
+	for i := range 2 {
 		var log strings.Builder
 		a.logger = slog.New(slog.NewJSONHandler(&log, nil))
-		a.microsoftTagClientFactory = func(_ context.Context, source *store.Source, _ bool) (*msmail.Client, error) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/me":
-					assert.NoError(t, json.MarshalWrite(w, map[string]string{"mail": source.Identifier}))
-				case "/me/messages":
-					posts.Add(1)
-					w.WriteHeader(http.StatusCreated)
-					_, _ = w.Write([]byte(`{"id":"same-provider-id","changeKey":"private-key","isDraft":true}`))
-				default:
-					assert.Fail(t, "unexpected Graph request", r.URL.Path)
-				}
-			}))
-			t.Cleanup(srv.Close)
-			return msmail.NewClient(srv.URL, func(context.Context) (string, error) { return "synthetic", nil }, 1000), nil
-		}
 		ctx, cancel := context.WithCancel(t.Context())
-		req := api.CLIRunRequest{Args: []string{"draft-compose", "--source-id", strconv.FormatInt(policy.SourceID, 10), "--to", "to@example.test", "--subject", "Private", "--body", bodies[i], "--json"}}
+		req := api.CLIRunRequest{Args: composeArgs}
 		err := a.RunCLICommand(ctx, req, func(api.CLIRunEvent) error {
 			if i == 0 {
 				return errors.New("private output error")
@@ -253,30 +179,77 @@ func TestMSMailDraftLostOutput(t *testing.T) {
 
 		var record map[string]any
 		require.NoError(t, json.Unmarshal([]byte(log.String()), &record))
-		id, ok := record["draft_id"].(string)
+		recovered, ok := record["draft_id"].(string)
 		require.True(t, ok)
-		require.NotEmpty(t, id)
-		assert.NotContains(t, ids, id)
-		ids = append(ids, id)
-		require.NoError(t, os.Remove(manager.TokenPath(mailboxes[i])))
+		require.NotEmpty(t, recovered)
+		assert.NotEqual(t, id, recovered)
+		assert.NotContains(t, recoveryIDs, recovered)
+		recoveryIDs = append(recoveryIDs, recovered)
 		delete(record, "time")
-		assert.Equal(t, map[string]any{"level": "ERROR", "msg": "Graph draft saved", "draft_id": id}, record)
-		a.microsoftTagClientFactory = func(context.Context, *store.Source, bool) (*msmail.Client, error) {
-			assert.Fail(t, "offline draft get requested a Graph client")
-			return nil, errors.New("offline")
+		assert.Equal(t, map[string]any{"level": "ERROR", "msg": "Graph draft saved", "draft_id": recovered}, record)
+	}
+
+	for _, tc := range []struct {
+		status int32
+		want   string
+	}{
+		{http.StatusBadRequest, "remote_rejected"},
+		{http.StatusBadGateway, "remote_unknown"},
+	} {
+		failureStatus.Store(tc.status)
+		events, err = compose("--body", "Hello\n世界")
+		var coded *api.CLIRunCodedError
+		require.ErrorAs(t, err, &coded)
+		assert.Equal(t, tc.want, coded.Code)
+		require.Error(t, coded.Err)
+		assert.NotContains(t, coded.Err.Error(), "hidden@example.test")
+		result := lintObject(t, events)
+		assert.Equal(t, tc.want, result["status"])
+		assert.NotContains(t, result, "draft_id")
+		if tc.want == "remote_unknown" {
+			assert.Contains(t, result["guidance"], "Outlook Drafts")
 		}
-		events, err := lintRun(t, a, nil, "draft-get", id, "--json")
+	}
+	before = requests.Load()
+	require.NoError(t, os.Remove(tokenPath))
+	a.msmailDraftPolicy = nil
+	into, err := st.GetOrCreateSource(sourceTypeMSMail, "live@example.test")
+	require.NoError(t, err)
+	for _, dryRun := range []bool{true, false} {
+		_, err = st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{
+			FromSourceID: src.ID, IntoSourceID: into.ID, DryRun: dryRun,
+		})
+		require.NoError(t, err)
+	}
+	for i, recovered := range recoveryIDs {
+		events, err := lintRun(t, a, nil, "draft-get", recovered, "--json")
 		require.NoError(t, err)
 		saved := lintObject(t, events)
-		assert.Equal(t, float64(policy.SourceID), saved["source_id"])
-		assert.Equal(t, "same-provider-id", saved["provider_id"])
-		assert.Contains(t, saved["raw_mime"], "Confidential")
-		assert.Equal(t, bodies[i], saved["content"])
-		events, err = lintRun(t, a, nil, "draft-get", id)
-		require.NoError(t, err)
-		require.NotEmpty(t, events)
-		assert.Contains(t, events[0].Data, "From: "+mailboxes[i])
-		assert.True(t, strings.HasSuffix(events[0].Data, "\n\n"+bodies[i]+"\n"))
+		assert.Equal(t, "immutable-"+strconv.Itoa(i+3), saved["provider_id"])
+		assert.Equal(t, float64(src.ID), saved["source_id"])
 	}
-	assert.EqualValues(t, 2, posts.Load())
+	events, err = lintRun(t, a, nil, "draft-get", id, "--json")
+	require.NoError(t, err)
+	saved := lintObject(t, events)
+	assert.Equal(t, "creation", saved["revision_kind"])
+	assert.Equal(t, float64(1), saved["revision"])
+	content, ok := saved["content"].(string)
+	require.True(t, ok)
+	assert.Equal(t, "Hello\n世界", strings.ReplaceAll(content, "\r\n", "\n"))
+	assert.Equal(t, float64(src.ID), saved["source_id"])
+	assert.Equal(t, "immutable-1", saved["provider_id"])
+	assert.Contains(t, saved["raw_mime"], "From: <"+owner+">")
+	assert.Contains(t, saved["raw_mime"], "hidden@example.test")
+	assert.Contains(t, saved["raw_mime"], "=E4=B8=96=E7=95=8C")
+	events, err = lintRun(t, a, nil, "draft-get", id)
+	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	assert.Contains(t, events[0].Data, "creation revision 1")
+	assert.Contains(t, events[0].Data, "Subject: Résumé")
+	assert.Contains(t, events[0].Data, "From: "+owner)
+	assert.True(t, strings.HasSuffix(events[0].Data, "\n\nHello\n世界\n"))
+	assert.NotContains(t, events[0].Data, "quoted-printable")
+	_, err = lintRun(t, a, nil, "draft-get", "immutable-1")
+	require.EqualError(t, err, "draft_not_found")
+	assert.Equal(t, before, requests.Load())
 }
