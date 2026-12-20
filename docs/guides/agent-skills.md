@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-17
+last_edited: 2026-12-20
 title: Agent skills
 description: Teach coding agents the msgvault CLI with installable skills.
 ---
@@ -13,12 +13,13 @@ without relearning the CLI in every session.
 
 | Skill | Teaches |
 |---|---|
-| `msgvault-search` | Query syntax, search modes (fts/vector/hybrid), reading messages, exporting raw email |
+| `msgvault-search` | Query syntax, search modes (fts/vector/hybrid), reading messages, exporting raw email, owner-directed archive maintenance |
 | `msgvault-attachments` | Finding attachments, filtering by type/size, exporting by content hash or message |
 | `msgvault-analytics` | Built-in aggregates, raw SQL over the analytics views, time-series queries |
 | `msgvault-feedback` | Record heard, accepted or declined feedback, link accepted actions, and keep change evidence and report-back reminders in Kata |
 
-Search, attachments, and analytics cover read-only workflows. Feedback also
+Search also guides owners through backups, restores, upgrades, indexing,
+and source removal. Attachments and analytics cover read-only workflows. Feedback
 guides task writes within your explicit request. Every skill requires your
 direction before archive mutations such as sync, import, dedup, or deletion.
 

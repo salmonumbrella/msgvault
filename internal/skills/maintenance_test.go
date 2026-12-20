@@ -28,10 +28,15 @@ func TestRender_SearchMaintenance(t *testing.T) {
 	for _, safeguard := range []string{
 		"Only read-only examples may run autonomously", "require explicit owner approval",
 		"remote is unavailable, stop", "Never fall back to `--local`", "compare API schemas",
-		"pause API readers before capture", "full `backup verify`", "--integrity-check",
+		"pause API readers before capture", "Omit `--json` for `backup verify` and both `schema-version` checks",
+		"verification and restore run locally", "capture repository", "captured snapshot ID for both",
+		"full `backup verify ID --repo REPO`", "`backup restore ID --repo REPO --target DIR --integrity-check`",
 		"PostgreSQL into an isolated database", "`database_url`, `data_dir` and `[remote] url`",
 		"server, database and attachment store all target the rehearsal copy",
-		"stop the daemon and all archive users", "After partial migration", "doctor fts",
+		"stop the daemon and all archive users", "`schema-version --database`", "Run `migrate`", "After partial migration",
+		"doctor fts --json", "without checking index integrity", "`incomplete` and a nonzero exit",
+		"`next_cursor` to `--cursor`", "retain findings from every page", "`incomplete` alone never justifies a rebuild",
+		"`rebuild-fts` only for SQLite", "attempts to revoke an unshared Gmail grant at Google",
 		"revoke access at the provider", "log out Matrix or Telegram", "permanently deletes",
 	} {
 		assert.Contains(t, text, safeguard)
