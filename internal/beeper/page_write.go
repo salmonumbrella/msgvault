@@ -32,9 +32,6 @@ type pageMode struct {
 // processPage resolves participants and fetches reaction targets and media
 // before taking the store's shared identity lock and source write fence.
 func (imp *Importer) processPage(ctx context.Context, cc *chatScope, messages []*Message, mode pageMode, existing map[string]int64, sum *ImportSummary) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	var prepErr error
 	before := *sum
 	// A reaction may refresh a message already seen in this page. Its media
@@ -102,12 +99,45 @@ func (imp *Importer) processPage(ctx context.Context, cc *chatScope, messages []
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(page) > 0 {
-		if err := imp.writePage(ctx, cc, page, existing, sum, before); err != nil {
-			return err
-		}
+	if len(page) == 0 {
+		return prepErr
+	}
+	imp.res.followPageMerges(page)
+	if err := imp.writePage(ctx, cc, page, existing, sum, before); err != nil {
+		return err
 	}
 	return prepErr
+}
+
+// A later resolution can merge an earlier sender, mention or reaction author
+// before the store has rows to move. Follow the full chain before writing.
+func (r *participantResolver) followPageMerges(page []preparedMessage) {
+	if len(r.mergedInto) == 0 {
+		return
+	}
+	owner := func(id int64) int64 {
+		for r.mergedInto[id] != 0 {
+			id = r.mergedInto[id]
+		}
+		return id
+	}
+	for i := range page {
+		p := &page[i]
+		p.sender = owner(p.sender)
+		seen := make(map[int64]bool)
+		mentions := p.mentions[:0]
+		for _, id := range p.mentions {
+			id = owner(id)
+			if !seen[id] {
+				seen[id] = true
+				mentions = append(mentions, id)
+			}
+		}
+		p.mentions = mentions
+		for j, reaction := range p.reactions {
+			p.reactions[j].ParticipantID = owner(reaction.ParticipantID)
+		}
+	}
 }
 
 func (imp *Importer) prepareMessage(ctx context.Context, cc *chatScope, p *preparedMessage, id int64, sum *ImportSummary, prior []store.AttachmentRef) error {

@@ -9,34 +9,81 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
+
+func scopedPageImporter(t *testing.T, st *store.Store, chat *fakeChat) (*Importer, *chatScope) {
+	t.Helper()
+	f := newFakeBeeper(t)
+	f.addChat(chat)
+	srv := f.server()
+	t.Cleanup(srv.Close)
+	sourceID := newBeeperTestSource(t, st, "signal")
+	convID, err := st.EnsureConversation(t.Context(), sourceID, chat.ID, "Page")
+	require.NoError(t, err)
+	run, err := st.StartSync(sourceID, sourceTypeBeeper)
+	require.NoError(t, err)
+	imp := NewImporter(st, NewClient(srv.URL, testToken, 10000)).scopedToSync(sourceID, run)
+	state := NewSyncState()
+	cc := &chatScope{chatID: chat.ID, sourceID: sourceID, convID: convID, syncID: run, state: state, cs: state.EnsureChat(chat.ID), opts: ImportOptions{AccountID: "signal", NoMedia: true}}
+	return imp, cc
+}
+
+func TestBackfillPageFollowsParticipantMerge(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	chat := budgetTestChat("!merged-page:example.test", 2, time.Now().Add(-48*time.Hour))
+	chat.Participants[1]["phoneNumber"] = "+12025550123"
+	// Backfill prepares the newest message first. The older sender's phone
+	// then merges the bare owner shared by both identifiers.
+	first := &chat.Msgs[1]
+	first.SenderID, first.SenderName = "@me:beeper.local", "Test User"
+	first.Mentions = []string{first.SenderID}
+	first.Reactions = []map[string]any{{"id": first.SenderID, "participantID": first.SenderID, "reactionKey": "👍", "emoji": true}}
+	imp, cc := scopedPageImporter(t, st, chat)
+	detail, err := imp.client.GetChat(ctx, chat.ID)
+	require.NoError(t, err)
+	imp.res.accountID = chat.AccountID
+	old, err := imp.res.resolveUser(ctx, &detail.Participants.Items[0].User)
+	require.NoError(t, err)
+	other := chat.Msgs[0].SenderID
+	require.NoError(t, st.SetParticipantIdentifierContext(ctx, old, participantIdentifierType, imp.res.identifierForUser(other)))
+	require.NoError(t, imp.res.useMessageRoster(ctx, cc.sourceID, detail, true, false))
+
+	err = imp.backfillChat(ctx, cc, cc.state, &ImportSummary{})
+	winner := participantForBeeperUser(t, st, other)
+	require.NotEqual(t, old, winner)
+	require.NoError(t, err)
+	assert.True(t, cc.cs.Done)
+	assert.NotEmpty(t, cc.cs.Newest)
+	var sender, mention, reaction int64
+	require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`
+		SELECT m.sender_id, mr.participant_id, r.participant_id FROM messages m
+		JOIN message_recipients mr ON mr.message_id = m.id AND mr.recipient_type = 'mention'
+		JOIN reactions r ON r.message_id = m.id
+		WHERE m.source_id = ? AND m.source_message_id = ?`), cc.sourceID, first.ID).Scan(&sender, &mention, &reaction))
+	assert.Equal(t, winner, sender)
+	assert.Equal(t, winner, mention)
+	assert.Equal(t, winner, reaction)
+}
 
 func TestBackfillPageWriteFailures(t *testing.T) {
 	t.Parallel()
 	for _, failure := range []string{"body", "commit", "savepoint", "rekey"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := t.Context()
-			f := newFakeBeeper(t)
 			chat := budgetTestChat("!page:example.test", 3, time.Now().Add(-48*time.Hour))
 			chat.Msgs[2].LinkedMessageID = chat.Msgs[0].ID
-			f.addChat(chat)
-			srv := f.server()
-			t.Cleanup(srv.Close)
 			st := testutil.NewSQLiteTestStore(t)
-			sourceID := newBeeperTestSource(t, st, "signal")
-			convID, err := st.EnsureConversation(ctx, sourceID, chat.ID, "Page")
-			require.NoError(t, err)
-			run, err := st.StartSync(sourceID, sourceTypeBeeper)
-			require.NoError(t, err)
-			imp := NewImporter(st, NewClient(srv.URL, testToken, 10000)).scopedToSync(sourceID, run)
-			state := NewSyncState()
-			cc := &chatScope{chatID: chat.ID, sourceID: sourceID, convID: convID, syncID: run, state: state, cs: state.EnsureChat(chat.ID), opts: ImportOptions{AccountID: "signal", NoMedia: true}}
+			imp, cc := scopedPageImporter(t, st, chat)
+			sourceID, state := cc.sourceID, cc.state
 			sum := &ImportSummary{}
 			var release func()
 			if failure == "rekey" {
 				require.NoError(t, imp.backfillChat(ctx, cc, state, sum))
-				_, err = st.DB().ExecContext(ctx, `UPDATE messages SET source_message_id = 'msgvault-invalidated:1' WHERE source_message_id = '!page:example.test-1'`)
+				_, err := st.DB().ExecContext(ctx, `UPDATE messages SET source_message_id = 'msgvault-invalidated:1' WHERE source_message_id = '!page:example.test-1'`)
 				require.NoError(t, err)
 				*cc.cs = ChatState{}
 				cc.opts.hasInvalidatedMessages = true
@@ -57,7 +104,7 @@ func TestBackfillPageWriteFailures(t *testing.T) {
 				release = failWritesWhen(t, st, "message_bodies", "INSERT", "NEW.message_id IN (SELECT id FROM messages WHERE source_message_id = '!page:example.test-1')")
 			} else {
 				// A deferred constraint permits every statement and fails only at commit.
-				_, err = st.DB().ExecContext(ctx, `CREATE TABLE bad_page (id INTEGER REFERENCES messages(id) DEFERRABLE INITIALLY DEFERRED);
+				_, err := st.DB().ExecContext(ctx, `CREATE TABLE bad_page (id INTEGER REFERENCES messages(id) DEFERRABLE INITIALLY DEFERRED);
  CREATE TRIGGER fail_page AFTER INSERT ON messages BEGIN INSERT INTO bad_page VALUES (-1); END;
  CREATE TRIGGER fail_update AFTER UPDATE OF snippet ON messages BEGIN INSERT INTO bad_page VALUES (-1); END`)
 				require.NoError(t, err)
@@ -66,7 +113,7 @@ func TestBackfillPageWriteFailures(t *testing.T) {
 					require.NoError(t, err)
 				}
 			}
-			err = imp.backfillChat(ctx, cc, state, sum)
+			err := imp.backfillChat(ctx, cc, state, sum)
 			require.Error(t, err)
 			assert.Empty(t, cc.cs.Newest)
 			assert.Empty(t, cc.cs.Oldest)
@@ -127,21 +174,10 @@ func TestPageRetriesEmptyMediaReplacement(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	st := testutil.NewSQLiteTestStore(t)
-	sourceID := newBeeperTestSource(t, st, "signal")
 	ch := mediaChat()
 	ch.Msgs[0].Attachments = nil
 	ch.Msgs[0].Text = "refreshed"
-	f := newFakeBeeper(t)
-	f.addChat(ch)
-	srv := f.server()
-	t.Cleanup(srv.Close)
-	convID, err := st.EnsureConversation(ctx, sourceID, ch.ID, "Edit")
-	require.NoError(t, err)
-	run, err := st.StartSync(sourceID, sourceTypeBeeper)
-	require.NoError(t, err)
-	imp := NewImporter(st, NewClient(srv.URL, testToken, 10000)).scopedToSync(sourceID, run)
-	state := NewSyncState()
-	cc := &chatScope{chatID: ch.ID, sourceID: sourceID, convID: convID, syncID: run, state: state, cs: state.EnsureChat(ch.ID), opts: ImportOptions{AccountID: "signal", NoMedia: true}}
+	imp, cc := scopedPageImporter(t, st, ch)
 	sum := &ImportSummary{}
 	ids := make(map[string]int64)
 	require.NoError(t, imp.processPage(ctx, cc, []*Message{{ID: "p0", Attachments: []Attachment{{ID: "mxc://example.test/photo", Type: "img"}}}}, pageMode{}, ids, sum))
