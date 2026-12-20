@@ -45,7 +45,7 @@ func LoadClientWithOverrides(path, home string, overrides RuntimeOverrides) (*Co
 type secretSources struct {
 	selectionErr              error
 	inline, file, environment string
-	inlineSet, fileSet        bool
+	inlineSet                 bool
 }
 
 type runtimeCredential struct {
@@ -133,8 +133,7 @@ func (s runtimeConfigState) restore(c *Config) {
 
 func environmentSecret(prefix string) *secretSources {
 	// Kit rejects both names together. Keep the documented inline priority.
-	value, inline := os.LookupEnv(prefix)
-	if _, file := os.LookupEnv(prefix + "_FILE"); inline && file {
+	if value, inline := os.LookupEnv(prefix); inline {
 		return &secretSources{inline: value, inlineSet: true}
 	}
 	ref, err := secretref.FromEnv(prefix)
@@ -142,10 +141,7 @@ func environmentSecret(prefix string) *secretSources {
 		return &secretSources{selectionErr: err}
 	}
 	if ref.File != "" {
-		return &secretSources{file: ref.File, fileSet: true}
-	}
-	if ref.Env != "" {
-		return &secretSources{inline: value, inlineSet: true}
+		return &secretSources{file: ref.File}
 	}
 	name, ok := os.LookupEnv(prefix + "_ENV")
 	if !ok {
@@ -164,10 +160,7 @@ func (s *secretSources) resolve() (string, error) {
 		}
 		return providercredentials.ResolveSecret(s.inline, "", "")
 	}
-	if s.fileSet {
-		if s.file == "" {
-			return "", errors.New("credential file environment is empty")
-		}
+	if s.file != "" {
 		return providercredentials.ReadSecretFile(s.file)
 	}
 	if s.environment == "" {

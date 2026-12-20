@@ -259,17 +259,26 @@ maintenance. --probe validates access without printing meeting content.`,
 			}
 			after = parsed.UTC()
 		}
-		for _, source := range sources {
-			if _, err := source.EffectiveAccountEmail(); err != nil {
-				return err
-			}
+		// Resolve every selected credential before the first archive write.
+		type preparedSource struct {
+			identifier, email string
+			client            notionmeetings.Source
+			users             notionmeetings.UserSource
 		}
-		if syncNotionMeetingsProbe {
-			client, users, err := configuredNotionClients(cfg, sources[0])
+		prepared := make([]preparedSource, 0, len(sources))
+		for _, source := range sources {
+			email, err := source.EffectiveAccountEmail()
 			if err != nil {
 				return err
 			}
-			return runNotionMeetingsProbe(cmd.Context(), cmd.OutOrStdout(), client, users)
+			client, users, err := configuredNotionClients(cfg, source)
+			if err != nil {
+				return fmt.Errorf("notion meetings %q: %w", source.Identifier, err)
+			}
+			prepared = append(prepared, preparedSource{source.Identifier, email, client, users})
+		}
+		if syncNotionMeetingsProbe {
+			return runNotionMeetingsProbe(cmd.Context(), cmd.OutOrStdout(), prepared[0].client, prepared[0].users)
 		}
 
 		st, cleanup, err := openWritableStoreAndInitForIngestInvocation(cmd.Context(), state)
@@ -279,16 +288,11 @@ maintenance. --probe validates access without printing meeting content.`,
 		defer cleanup()
 		dbPath := cfg.DatabaseDSN()
 		var pendingWrites int64
-		for _, source := range sources {
-			accountEmail, _ := source.EffectiveAccountEmail()
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Syncing Notion meetings for %s\n\n", source.Identifier)
-			client, users, err := configuredNotionClients(cfg, source)
-			if err != nil {
-				return err
-			}
-			importer := notionmeetings.NewImporter(st, client).WithUserSource(users)
+		for _, source := range prepared {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Syncing Notion meetings for %s\n\n", source.identifier)
+			importer := notionmeetings.NewImporter(st, source.client).WithUserSource(source.users)
 			summary, importErr := importer.Import(cmd.Context(), notionmeetings.ImportOptions{
-				Identifier: source.Identifier, AccountEmail: accountEmail,
+				Identifier: source.identifier, AccountEmail: source.email,
 				Full: syncNotionMeetingsFull || !after.IsZero(), Limit: syncNotionMeetingsLimit,
 				CreatedAfter: after,
 				Progress:     func(line string) { _, _ = fmt.Fprintln(cmd.OutOrStdout(), "  "+line) },
@@ -297,7 +301,7 @@ maintenance. --probe validates access without printing meeting content.`,
 				pendingWrites += summary.MeetingsAdded + summary.MeetingsUpdated
 			}
 			run := meetingSyncRun{
-				provider: "notion meetings", identifier: source.Identifier,
+				provider: "notion meetings", identifier: source.identifier,
 				writes: pendingWrites, err: importErr,
 			}
 			if err := run.finish(func() error {

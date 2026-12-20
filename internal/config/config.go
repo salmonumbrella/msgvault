@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/msgvault/internal/conversationpolicy"
 	"go.kenn.io/msgvault/internal/cronexpr"
 	"go.kenn.io/msgvault/internal/duckdbutil"
+	"go.kenn.io/msgvault/internal/envutil"
 	"go.kenn.io/msgvault/internal/fileutil"
 	"go.kenn.io/msgvault/internal/identityops"
 	"go.kenn.io/msgvault/internal/meetingimport"
@@ -2718,11 +2719,8 @@ func (c *Config) validateMeetingSources() error {
 			return err
 		}
 		src.AccountEmail = email
-		for j, char := range src.APIKeyEnv {
-			valid := char == '_' || char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || j > 0 && char >= '0' && char <= '9'
-			if !valid {
-				return fmt.Errorf("[[pocket]] identifier %q has invalid api_key_env", src.Identifier)
-			}
+		if src.APIKey == "" && src.APIKeyFile == "" && !envutil.ValidName(src.APIKeyEnv) {
+			return fmt.Errorf("[[pocket]] identifier %q has invalid api_key_env", src.Identifier)
 		}
 	}
 	twentyIDs := make([]string, len(c.Twenty))

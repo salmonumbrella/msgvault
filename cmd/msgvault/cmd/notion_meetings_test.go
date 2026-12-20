@@ -5,12 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/notionmeetings"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -280,4 +284,36 @@ func TestNotionConnectionSecret(t *testing.T) {
 	}
 	_, _, err := configuredNotionClients(&config.Config{}, config.NotionMeetingsSource{Token: "fixture-key", UsersTokenFile: t.TempDir()})
 	require.Error(t, err)
+}
+
+func TestNotionConnectionSecretPreflight(t *testing.T) {
+	markDaemonCLISubprocessForTest(t)
+	cfg := lifecycleTestConfig(t.TempDir())
+	cfg.NotionMeetings = []config.NotionMeetingsSource{
+		{Identifier: "first", AccountEmail: "first@example.com", Token: "example"},
+		{Identifier: "second", AccountEmail: "second@example.com", Token: "example", UsersTokenFile: filepath.Join(t.TempDir(), "missing")},
+	}
+	cmd := &cobra.Command{Use: "sync-notion-meetings"}
+	cmd.SetContext(withStoreResolverConfig(t, cfg))
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	original, refresh := newNotionMeetingsClient, rebuildNotionMeetingsCacheAfterWrite
+	t.Cleanup(func() { newNotionMeetingsClient, rebuildNotionMeetingsCacheAfterWrite = original, refresh })
+	newNotionMeetingsClient = func(_, _ string) notionmeetings.Source { return fakeNotionProbe{result: &notionmeetings.QueryResult{}} }
+	rebuildNotionMeetingsCacheAfterWrite = func(string, *invocation) error { return nil }
+
+	err := syncNotionMeetingsCmd.RunE(cmd, nil)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.ErrorContains(t, err, "second")
+	_, err = os.Stat(cfg.DatabaseDSN())
+	require.ErrorIs(t, err, os.ErrNotExist, "all selected accounts must validate before opening the archive")
+
+	st, err := store.Open(cfg.DatabaseDSN())
+	require.NoError(t, err)
+	require.NoError(t, st.InitSchemaContext(t.Context()))
+	_, err = st.GetOrCreateSource(notionmeetings.SourceType, "first")
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
+	require.NoError(t, syncNotionMeetingsCmd.RunE(cmd, []string{"first"}))
+	assert.Contains(t, out.String(), "Notion meetings sync complete")
 }

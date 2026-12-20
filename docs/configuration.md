@@ -54,7 +54,8 @@ These cases stay strict:
 ## Connection credentials
 
 To keep an API key out of `config.toml`, put only the key in a private file
-on the daemon host. For example, use `api_key_file = "keys/chatwoot"` in
+on the daemon host, outside synced or backed-up config directories.
+For example, use `api_key_file = "/etc/msgvault-secrets/chatwoot"` in
 `[[chatwoot]]`. Relative paths start at the directory containing
 `config.toml`. A leading `~/` uses the daemon user's home directory. Use a
 regular file readable only by its owner (`chmod 600` on Unix), up to 64 KiB.
@@ -2348,7 +2349,7 @@ own archive source. For token and inbox registration, see
 identifier = "support"
 url = "https://chatwoot.example.com"
 account_id = 9
-api_key_file = "keys/chatwoot"
+api_key_file = "/etc/msgvault-secrets/chatwoot"
 enabled = true
 schedule = "*/30 * * * *"
 inboxes = []

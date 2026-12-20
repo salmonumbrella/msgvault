@@ -128,7 +128,7 @@ func (c *Config) validateChatwootSources() error {
 		if src.APIKeyEnv == "" {
 			src.APIKeyEnv = "MSGVAULT_CHATWOOT_TOKEN"
 		}
-		if !envutil.ValidName(src.APIKeyEnv) {
+		if src.APIKey == "" && src.APIKeyFile == "" && !envutil.ValidName(src.APIKeyEnv) {
 			return fmt.Errorf("chatwoot[%d].api_key_env must name an environment variable", i)
 		}
 		if src.RecordingMaxBytes < 0 || src.RecordingMaxBytes == math.MaxInt64 {

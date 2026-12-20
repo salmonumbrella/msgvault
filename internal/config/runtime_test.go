@@ -600,3 +600,23 @@ api_key_file="key"
 	assert.Equal(t, "key", reloaded.Integrations.Kata.APIKeyFile)
 	assert.Empty(t, reloaded.Integrations.Kata.APIKey)
 }
+
+func TestConnectionSecretEnvironmentValidation(t *testing.T) {
+	t.Parallel()
+	for _, profile := range []string{
+		"[[chatwoot]]\nidentifier='support'\nurl='https://chatwoot.example.com'\naccount_id=9\n",
+		"[[pocket]]\nidentifier='personal'\naccount_email='owner@example.com'\n",
+	} {
+		for _, override := range []string{"", "api_key='example'", "api_key_file='local-key'"} {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.toml")
+			require.NoError(t, fileutil.SecureWriteFile(path, []byte(profile+"api_key_env='invalid-name'\n"+override), 0600))
+			_, err := Load(path, dir)
+			if override == "" {
+				require.ErrorContains(t, err, "api_key_env")
+			} else {
+				require.NoError(t, err)
+			}
+		}
+	}
+}
