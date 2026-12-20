@@ -66,7 +66,7 @@ func TestEmptyBcc(t *testing.T) {
 func TestMessageID(t *testing.T) {
 	for _, invalid := range []string{"<one@example.org> <two@example.org>", "<one@two@three>", "<reply@[bad literal]>", "<reply@[unclosed>"} {
 		_, _, err := prepare([]byte(strings.Replace(message, "<reply@example.org>", invalid, 1)), approval())
-		assert.Errorf(t, err, "%s", invalid)
+		require.Errorf(t, err, "%s", invalid)
 	}
 	raw := strings.Replace(message, "<reply@example.org>", "<reply@[local]>", 1)
 	id, _, err := prepare([]byte(raw), approval())
@@ -186,7 +186,7 @@ func TestSubmission(t *testing.T) {
 				for range result {
 				}
 			})
-			var conn net.Conn = server
+			conn := server
 			reader := bufio.NewReader(conn)
 			send := func(line string) {
 				t.Helper()
