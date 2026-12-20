@@ -59,13 +59,13 @@ type previewSource struct {
 	id      int64
 	network string
 	account string
-	bound   bool
 	synced  nullableTimestamp
 	failed  bool
 }
 
 type previewSnapshot struct {
 	sources           map[int64]previewSource
+	profile           []PersonContactPoint // Loaded only when no Full direct room matches.
 	person            int64
 	rooms             []previewRoom
 	points            map[previewAddress][]PersonContactPoint
@@ -103,18 +103,15 @@ func (s *Store) PreviewBeeperContext(ctx context.Context, uid string) (*BeeperPr
 // another room did not supply the address.
 func (s *Store) readBeeperPreview(ctx context.Context, tx *loggedTx, snap *previewSnapshot) error {
 	sources, err := readContactLookupRows(ctx, tx, `SELECT src.id,COALESCE(am.value,''),src.identifier,
- EXISTS(SELECT 1 FROM person_participants pp
- JOIN conversation_participants cp ON cp.participant_id=pp.participant_id AND cp.left_at IS NULL
- JOIN conversations c ON c.id=cp.conversation_id WHERE pp.person_id=? AND c.source_id=src.id),
  src.last_sync_at,
  (srf.source_id IS NOT NULL OR EXISTS(SELECT 1 FROM archive_metadata marker WHERE marker.key='`+beeperReanchorMarkerPrefix+`' || CAST(src.id AS TEXT)))
  FROM sources src LEFT JOIN archive_metadata am ON am.key='`+beeperNetworkPrefix+`' || CAST(src.id AS TEXT)
  LEFT JOIN source_messaging_route_failures srf ON srf.source_id=src.id
  WHERE src.source_type='beeper'`, func(row scanner) (*previewSource, error) {
 		var source previewSource
-		err := row.Scan(&source.id, &source.network, &source.account, &source.bound, &source.synced, &source.failed)
+		err := row.Scan(&source.id, &source.network, &source.account, &source.synced, &source.failed)
 		return &source, err
-	}, snap.person)
+	})
 	if err != nil {
 		return err
 	}
@@ -153,18 +150,7 @@ func (s *Store) readBeeperPreview(ctx context.Context, tx *loggedTx, snap *previ
 	if err != nil {
 		return err
 	}
-	if len(rooms) == 0 {
-		points, err := s.listPersonContactPointsTx(ctx, tx, snap.person, true)
-		if err != nil {
-			return err
-		}
-		for id, src := range snap.sources {
-			if !src.applies(points) {
-				delete(snap.sources, id)
-			}
-		}
-		return nil
-	}
+	hasDirect := false
 	for i := range rooms {
 		room := &rooms[i]
 		id := room.item.route.ConversationID
@@ -179,6 +165,7 @@ func (s *Store) readBeeperPreview(ctx context.Context, tx *loggedTx, snap *previ
 		if item.route.ConversationType == "group_chat" || room.metadata.Route != nil && (room.metadata.Route.Merged || room.metadata.Route.ProviderType == "group") {
 			continue
 		}
+		hasDirect = true
 		room.roster, _, err = messagingRoster(ctx, tx, id, snap.person)
 		if err != nil {
 			return err
@@ -205,31 +192,57 @@ func (s *Store) readBeeperPreview(ctx context.Context, tx *loggedTx, snap *previ
 			snap.points[key] = points
 		}
 	}
+	snap.rooms = rooms
+	if !hasDirect {
+		snap.profile, err = s.listPersonContactPointsTx(ctx, tx, snap.person, true)
+		return err
+	}
 	if len(snap.points) > 0 {
 		snap.claims, snap.conflicts, _, snap.uncertain, _, err = s.cardDAVParticipantClaimsTx(ctx, tx)
 		if err != nil {
 			return err
 		}
 	}
-	snap.rooms = rooms
 	return nil
 }
 
-func (src previewSource) applies(points []PersonContactPoint) bool {
-	if src.bound || len(points) == 0 {
-		return true
+// A fresh miss covers only the points eligible for that service and account.
+// Unknown bridges may still resolve to the requested service on the next sync.
+func (s previewSnapshot) needsSync(now time.Time) bool {
+	stale := func(src previewSource) bool {
+		return src.failed || src.network == "" || !src.synced.Valid || now.Sub(src.synced.Time) > routeEvidenceMaxAge || src.synced.Time.After(now.Add(time.Minute))
 	}
-	r := MessagingRoute{AccountID: src.account, Network: src.network}
-	for _, p := range points {
-		// A missing network could still resolve to the requested service.
-		service := p.ServiceSlug
-		if src.network == "" {
-			service = nil
+	if len(s.profile) == 0 {
+		for _, src := range s.sources {
+			if stale(src) {
+				return true
+			}
 		}
-		if !previewScope(service, p.ScopeKind, p.ScopeValue, r) {
+		return len(s.sources) == 0
+	}
+	for _, p := range s.profile {
+		service := ""
+		if p.ServiceSlug != nil {
+			service = *p.ServiceSlug
+		}
+		if !previewSupportsAddress(service, p.AddressKind) || p.ScopeKind != nil && *p.ScopeKind != "account" {
 			continue
 		}
-		if previewSupportsAddress(src.network, p.AddressKind) {
+		covered := false
+		for _, src := range s.sources {
+			r := MessagingRoute{AccountID: src.account, Network: src.network}
+			if r.Network == "" {
+				r.Network = service
+			}
+			if !previewScope(p.ServiceSlug, p.ScopeKind, p.ScopeValue, r) || !previewSupportsAddress(r.Network, p.AddressKind) {
+				continue
+			}
+			if stale(src) {
+				return true
+			}
+			covered = true
+		}
+		if !covered {
 			return true
 		}
 	}
@@ -425,14 +438,8 @@ func planBeeperPreview(s previewSnapshot, now time.Time) *BeeperPreview {
 		}
 	}
 	result := &BeeperPreview{Items: []BeeperPreviewItem{}}
-	if len(decisions) == 0 {
-		result.SyncRequired = len(s.sources) == 0
-		for _, src := range s.sources {
-			if src.failed || src.network == "" || !src.synced.Valid || now.Sub(src.synced.Time) > routeEvidenceMaxAge || src.synced.Time.After(now.Add(time.Minute)) {
-				result.SyncRequired = true
-				break
-			}
-		}
+	if s.profile != nil {
+		result.SyncRequired = s.needsSync(now)
 	}
 	for i, d := range decisions {
 		room := s.rooms[i]

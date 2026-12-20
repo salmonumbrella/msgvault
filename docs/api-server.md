@@ -2963,9 +2963,10 @@ archive. Supply exactly one canonical or retired UID. Unknown people return
 
 Each item in `items` contains only a response-local `ordinal`, `network`,
 `action` and masked `reason`. An empty list means there are no matching Full
-chats in this snapshot. When the list is empty, a top-level `sync_required: true`
-requests normal sync because Beeper source evidence is missing, incomplete or
-stale. An ordinal cannot identify a chat in a later request.
+chats in this snapshot. When no direct chat matches, even if groups appear in
+the list, a top-level `sync_required: true` requests normal sync for missing,
+incomplete or stale evidence on an applicable service or account. An ordinal
+cannot identify a chat in a later request.
 
 | Action | Meaning |
 | --- | --- |

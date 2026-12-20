@@ -111,35 +111,72 @@ func TestBeeperPreviewCompleteSnapshot(t *testing.T) {
 func TestBeeperPreviewEmptySnapshot(t *testing.T) {
 	st := storetest.New(t).Store
 	ctx := t.Context()
-	person, _ := messagingPerson(t, st, "target")
-	check := func(want bool) {
+	person, bound := messagingPerson(t, st, "target")
+	check := func(want bool, reasons ...string) {
 		t.Helper()
 		result, err := st.PreviewBeeperContext(ctx, person.VCardUID)
 		require.NoError(t, err)
-		assert.Empty(t, result.Items)
+		require.Len(t, result.Items, len(reasons))
+		for i, reason := range reasons {
+			assert.Equal(t, reason, result.Items[i].Reason)
+		}
 		assert.Equal(t, want, result.SyncRequired)
 	}
+	setSync := func(id int64, age time.Duration) {
+		t.Helper()
+		_, err := st.DB().ExecContext(ctx, st.Rebind("UPDATE sources SET last_sync_at=? WHERE id=?"), time.Now().UTC().Add(-age), id)
+		require.NoError(t, err)
+	}
+	add := func(kind store.ContactAddressKind, service, value string) {
+		t.Helper()
+		_, err := st.AddPersonContactPointContext(ctx, person.ID, store.PersonContactPointInput{
+			AddressKind: kind, OriginalValue: value, ServiceSlug: &service,
+			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+		})
+		require.NoError(t, err)
+	}
+
+	const expired = 8 * 24 * time.Hour
 	check(true)
 	_, peer := messagingPerson(t, st, "unrelated")
 	src, _ := messagingConversation(t, st, "other", "room", "direct_chat", peer)
 	check(true)
 	require.NoError(t, st.SetBeeperRouteAccountContext(ctx, src, "", "signal"))
 	check(false)
-	_, err := st.DB().ExecContext(ctx, st.Rebind("UPDATE sources SET last_sync_at=? WHERE id=?"), time.Now().UTC().Add(-8*24*time.Hour), src)
-	require.NoError(t, err)
+	setSync(src, expired)
 	check(true)
+	add(store.ContactAddressUsername, "x", "@fixture")
+	check(false)
+	setSync(src, 0)
+	check(false)
 
-	_, err = st.AddPersonContactPointContext(ctx, person.ID, store.PersonContactPointInput{
-		AddressKind: store.ContactAddressPhone, OriginalValue: "+12025550123", ServiceSlug: new("signal"),
-		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
-	})
-	require.NoError(t, err)
+	add(store.ContactAddressPhone, "signal", "+12025550123")
+	check(false)
 	other, _ := messagingConversation(t, st, "unrelated", "other-room", "direct_chat", peer)
 	require.NoError(t, st.SetBeeperRouteAccountContext(ctx, other, "", "whatsapp"))
-	check(true) // A fresh unrelated account cannot cover the expired Signal source.
-	_, err = st.DB().ExecContext(ctx, st.Rebind("UPDATE sources SET last_sync_at=? WHERE id=?"), time.Now().UTC(), src)
-	require.NoError(t, err)
-	_, err = st.DB().ExecContext(ctx, st.Rebind("UPDATE sources SET last_sync_at=? WHERE id=?"), time.Now().UTC().Add(-8*24*time.Hour), other)
-	require.NoError(t, err)
+	setSync(src, expired)
+	check(true)
+	setSync(src, 0)
+	setSync(other, expired)
 	check(false)
+	messagingConversation(t, st, "unrelated", "hidden", "direct_chat", bound)
+	require.NoError(t, st.SetConversationPolicyOverride(ctx, other, "hidden", conversationpolicy.Cold))
+	setSync(other, expired)
+	check(false)
+
+	add(store.ContactAddressPhone, "whatsapp", "+12025550124")
+	check(true)
+	setSync(other, 0)
+	check(false)
+	require.NoError(t, st.SetBeeperRouteAccountContext(ctx, src, "", "telegram"))
+	check(true) // WhatsApp is fresh but cannot cover the missing Signal account.
+	require.NoError(t, st.SetBeeperRouteAccountContext(ctx, src, "", "signal"))
+	check(false)
+
+	messagingConversation(t, st, "unrelated", "group", "group_chat", bound)
+	require.NoError(t, st.SetConversationPolicyOverride(ctx, other, "group", conversationpolicy.Full))
+	setSync(src, expired)
+	check(true, "not_direct")
+	setSync(src, 0)
+	check(false, "not_direct")
 }

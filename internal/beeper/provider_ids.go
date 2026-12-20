@@ -77,20 +77,24 @@ func providerUserIDScoped(
 	}
 	if serviceSlug != "" {
 		if native, ok := providerNativeUserID(u.Raw); ok {
-			kind, value := "service", ""
-			if scopeKind != nil && scopeValue != nil &&
-				strings.TrimSpace(*scopeKind) != "" && strings.TrimSpace(*scopeValue) != "" {
-				kind, value = strings.TrimSpace(*scopeKind), strings.TrimSpace(*scopeValue)
-			} else if account := strings.TrimSpace(accountID); account != "" {
-				// A service with no stronger observed scope still needs the
-				// Beeper account to prevent the same native ID on two logins from
-				// becoming an automatic cross-account link.
-				kind, value = "account", account
-			}
-			return providerIdentityKey(serviceSlug, kind, value, native)
+			return scopedNativeID(serviceSlug, accountID, scopeKind, scopeValue, native)
 		}
 	}
 	return beeperidentity.Fallback(accountID, u.ID)
+}
+
+func scopedNativeID(serviceSlug, accountID string, scopeKind, scopeValue *string, native string) string {
+	kind, value := "service", ""
+	if scopeKind != nil && scopeValue != nil &&
+		strings.TrimSpace(*scopeKind) != "" && strings.TrimSpace(*scopeValue) != "" {
+		kind, value = strings.TrimSpace(*scopeKind), strings.TrimSpace(*scopeValue)
+	} else if account := strings.TrimSpace(accountID); account != "" {
+		// A service with no stronger observed scope still needs the
+		// Beeper account to prevent the same native ID on two logins from
+		// becoming an automatic cross-account link.
+		kind, value = "account", account
+	}
+	return providerIdentityKey(serviceSlug, kind, value, native)
 }
 
 // providerIdentityKey uses length-delimited components. Separating fields

@@ -108,11 +108,11 @@ func directPeerProof(e store.MessagingRouteEvidence, items []Participant, keys [
 			continue
 		}
 		flags := directPeerFlags(p.Raw)
-		_, ok := providerNativeUserID(p.Raw)
+		native, ok := providerNativeUserID(p.Raw)
 		if proof != nil || !ok || strings.TrimSpace(p.ID) == "" || flags == nil || string(flags.Self) != "false" || string(flags.Pending) != "false" || string(flags.Bot) != "false" || string(flags.Blocked) != "false" {
 			return nil
 		}
-		provider := providerUserIDScoped(e.Network, e.AccountID, nil, nil, &p.User)
+		provider := scopedNativeID(e.Network, e.AccountID, nil, nil, native)
 		proof = &store.BeeperPeerProof{Version: 1, ParticipantID: owners[keys[i]], PeerRef: store.BeeperPeerReference(provider)}
 		for _, a := range observedAddresses(&p.User, provider) {
 			var normalized string
