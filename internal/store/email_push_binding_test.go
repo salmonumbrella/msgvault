@@ -12,13 +12,13 @@ import (
 )
 
 func TestEmailPushBindingSurvivesNormalSyncButNotRemoval(t *testing.T) {
-	for _, provider := range []string{"imap", "msmail"} {
+	for provider, identifier := range map[string]string{"imap": "imap://owner@example.test", "msmail": "owner@example.test"} {
 		for _, removal := range []string{"maintenance", "serialized"} {
 			t.Run(provider+"/"+removal, func(t *testing.T) {
 				assertions := assert.New(t)
 				requirements := require.New(t)
 				st := testutil.NewTestStore(t) // Also exercises PostgreSQL when configured.
-				src, err := st.GetOrCreateSource(provider, "imap://owner@example.test")
+				src, err := st.GetOrCreateSource(provider, identifier)
 				requirements.NoError(err)
 				bound, token, err := st.BindEmailPushSource(t.Context(), src.ID)
 				requirements.NoError(err)

@@ -57,7 +57,7 @@ func TestMSMailWakePages(t *testing.T) {
 	run, err := st.StartSync(src.ID, SourceType)
 	require.NoError(err)
 	require.NoError(st.CompleteSyncAndPreserveSourceCursorContext(t.Context(), run, src.ID,
-		`{"retry:1":"mailbox-state-v1:/bad","old":"/bad","walk":"walk:/bad","empty":"mailbox-state-v1:","archive":"mailbox-state-v1:/start"}`))
+		`{"retry:1":"archive","old":"/bad","walk":"walk:/bad","archive":"mailbox-state-v1:/start"}`))
 	var removed atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
