@@ -766,18 +766,27 @@ IMAP notice in place.
 
 You can also use Graph when IMAP is disabled.
 
-A Graph account is stored as a separate account. If you also sync the same
-mailbox over IMAP, your vault holds two copies. Run `msgvault dedup --collection`
-to hide the extra copies, and pass `--undo` to reverse it.
-
 `add-o365 --graph` uses your selected Microsoft app and redirect URI. Add the
 **Microsoft Graph** delegated permission `Mail.Read` to your app registration,
-then authorize and sync:
+then authorize Graph and list your accounts.
 
 ```bash
 msgvault add-o365 you@example.com --graph
-msgvault sync you@example.com
+msgvault list-accounts --json
 ```
+
+Find your mailbox's entry with `type` set to `msmail`. Replace `42` with its
+`id` to sync only Graph. Syncing by email address can also run IMAP.
+
+```bash
+msgvault sync --source-id 42
+```
+
+Syncing both accounts can leave duplicate messages. Before any cleanup,
+open the archived Graph copy to verify that it contains the original message.
+If the notice and original share a `Message-ID`, cross-account
+[deduplication](../usage/deduplication.md) prefers IMAP by default and can
+hide the recovered original.
 
 msgvault saves the token under `tokens/msmail_<email>.json` and registers the
 account with type `msmail`. Each mail folder becomes a label. The first sync
