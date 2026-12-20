@@ -155,7 +155,12 @@ func (s *Store) WritePersonPayment(ctx context.Context, personID, previousID int
 func insertPersonPaymentTx(ctx context.Context, tx *loggedTx, uid string, input *PersonPaymentInput) (int64, error) {
 	var evidence PersonPaymentVersion
 	err := tx.QueryRowContext(ctx, `SELECT p.id,
-		COALESCE(NULLIF(p.email_address,''), NULLIF(p.phone_number,''), p.display_name, ''), m.sent_at,
+		COALESCE(NULLIF(TRIM(p.email_address), ''), NULLIF(TRIM(p.phone_number), ''),
+			NULLIF(TRIM(p.display_name), ''), (
+				SELECT pi.identifier_value FROM participant_identifiers pi
+				WHERE pi.participant_id = p.id AND TRIM(pi.identifier_value) <> ''
+				ORDER BY CASE WHEN pi.is_primary THEN 0 ELSE 1 END, pi.id LIMIT 1
+			), ''), m.sent_at,
 		src.source_type, src.identifier, m.source_message_id, a.source_part_key, a.content_hash
 		FROM messages m JOIN participants p ON p.id = m.sender_id
 		JOIN sources src ON src.id = m.source_id
@@ -173,9 +178,15 @@ func insertPersonPaymentTx(ctx context.Context, tx *loggedTx, uid string, input 
 	if strings.TrimSpace(evidence.Sender) == "" || evidence.SentAt.IsZero() {
 		return 0, ErrPaymentInput
 	}
-	validFrom := evidence.SentAt
+	sentAt := evidence.SentAt.UTC()
+	validFrom := sentAt
 	if input.ValidFrom != nil {
-		validFrom = *input.ValidFrom
+		validFrom = input.ValidFrom.UTC()
+	}
+	// A valid RFC 3339 offset can move the UTC instant outside the four-digit
+	// year range and make the entire history impossible to encode.
+	if sentAt.Year() < 0 || sentAt.Year() > 9999 || validFrom.Year() < 0 || validFrom.Year() > 9999 {
+		return 0, ErrPaymentInput
 	}
 	payload, err := json.Marshal(input.Instructions)
 	if err != nil {
@@ -189,7 +200,7 @@ func insertPersonPaymentTx(ctx context.Context, tx *loggedTx, uid string, input 
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 		uid, string(payload), input.MessageID, input.AttachmentID, input.MessageID, input.AttachmentID,
 		evidence.SourceType, evidence.SourceIdentifier, evidence.SourceMessageID, evidence.SourcePartKey,
-		evidence.AttachmentHash, evidence.SenderID, evidence.Sender, evidence.SentAt.UTC(), validFrom.UTC()).Scan(&id)
+		evidence.AttachmentHash, evidence.SenderID, evidence.Sender, sentAt, validFrom).Scan(&id)
 	return id, err
 }
 
@@ -209,11 +220,12 @@ func (s *Store) ListPersonPayments(ctx context.Context, personID int64) ([]Perso
 				WHEN m.id IS NULL OR (v.attachment_id IS NOT NULL AND a.id IS NULL) THEN 'unavailable'
 				WHEN src.source_type <> v.source_type OR src.identifier <> v.source_identifier
 					OR m.source_message_id IS DISTINCT FROM v.source_message_id
+					OR m.sender_id IS DISTINCT FROM v.sender_id
 					OR a.source_part_key IS DISTINCT FROM v.source_part_key
 					OR a.content_hash IS DISTINCT FROM v.attachment_hash THEN 'changed'
 				WHEN v.attachment_id IS NOT NULL AND COALESCE(v.attachment_hash, '') = '' THEN 'unverified'
 				ELSE 'available'
-			END
+			END, m.sent_at
 			FROM person_payment_versions v
 			LEFT JOIN messages m ON m.id = v.live_message_id
 			LEFT JOIN sources src ON src.id = m.source_id
@@ -226,12 +238,17 @@ func (s *Store) ListPersonPayments(ctx context.Context, personID int64) ([]Perso
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var v PersonPaymentVersion
+			var liveSentAt sql.NullTime
 			var payload string
 			if err := rows.Scan(&v.ID, &payload, &v.MessageID, &v.AttachmentID,
 				&v.SourceType, &v.SourceIdentifier, &v.SourceMessageID, &v.SourcePartKey, &v.AttachmentHash,
 				&v.SenderID, &v.Sender, &v.SentAt, &v.ValidFrom,
-				&v.RetiredAt, &v.SupersededBy, &v.SenderBound, &v.EvidenceStatus); err != nil {
+				&v.RetiredAt, &v.SupersededBy, &v.SenderBound, &v.EvidenceStatus, &liveSentAt); err != nil {
 				return err
+			}
+			// SQLite can store the same instant with different offsets or precision.
+			if v.EvidenceStatus != "unavailable" && (!liveSentAt.Valid || !liveSentAt.Time.Equal(v.SentAt)) {
+				v.EvidenceStatus = "changed"
 			}
 			if err := json.Unmarshal([]byte(payload), &v.Instructions); err != nil {
 				return err

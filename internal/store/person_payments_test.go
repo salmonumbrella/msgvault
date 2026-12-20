@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -202,6 +203,7 @@ func TestPersonPaymentRankAfterParticipantConsolidation(t *testing.T) {
 	require.Len(t, list, 2)
 	assert.True(t, list[0].SenderBound)
 	assert.Equal(t, &newID, list[0].SenderID)
+	assert.Equal(t, "available", list[0].EvidenceStatus)
 	assert.Equal(t, "alias@example.com", list[0].Sender)
 	assert.False(t, list[1].SenderBound)
 }
@@ -260,8 +262,13 @@ func TestPersonPaymentEvidenceAfterPurgeAndReimport(t *testing.T) {
 	ctx := t.Context()
 	person, _, err := st.CreatePersonFromParticipant(f.EnsureParticipant("alex@example.com", "Alex", "example.com"))
 	require.NoError(t, err)
-	email := storetest.EmailSpec{From: "alex@example.com", SentAt: time.Unix(1000, 0)}
-	msg := f.PersistEmail(email)
+	const providerID = "beeper-user-42"
+	sender, err := st.EnsureParticipantByIdentifierContext(ctx, "beeper", providerID, "")
+	require.NoError(t, err)
+	message := f.NewMessage().WithSentAt(time.Unix(1000, 0)).Build()
+	message.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+	msg, err := st.UpsertMessageContext(ctx, message)
+	require.NoError(t, err)
 	_, err = st.WritePersonPayment(ctx, person.ID, 0, &store.PersonPaymentInput{
 		MessageID: msg, Instructions: store.PaymentInstructions{Method: "wise", Handle: "example"}})
 	require.NoError(t, err)
@@ -276,11 +283,88 @@ func TestPersonPaymentEvidenceAfterPurgeAndReimport(t *testing.T) {
 	deleted, err := st.ExecutePurgeContext(ctx, filter, plan.Total, plan.Digest)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), deleted)
-	require.Equal(t, msg, f.PersistEmail(email))
+	require.Equal(t, msg, f.PersistEmail(storetest.EmailSpec{From: "alex@example.com", SentAt: time.Unix(1000, 0)}))
 	after, err := st.ListPersonPayments(ctx, person.ID)
 	require.NoError(t, err)
 	require.Len(t, after, 1)
 	assert.Equal(t, "unavailable", after[0].EvidenceStatus)
+	assert.Equal(t, providerID, after[0].Sender)
 	assert.Equal(t, before[0].SourceMessageID, after[0].SourceMessageID)
 	assert.Equal(t, storetest.OwnerAddress, after[0].SourceIdentifier)
+}
+
+func TestPersonPaymentReimportAttribution(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	const providerID = "beeper-user-42"
+	sender, err := f.Store.EnsureParticipantByIdentifierContext(ctx, "beeper", providerID, "")
+	require.NoError(t, err)
+	person, _, err := f.Store.CreatePersonFromParticipant(sender)
+	require.NoError(t, err)
+	other := f.EnsureParticipant("other@example.com", "Other", "example.com")
+	sent := time.Date(2026, 4, 12, 12, 30, 0, 123000000, time.FixedZone("offset", -7*3600))
+	upsert := func(id int64, at time.Time) int64 {
+		t.Helper()
+		message := f.NewMessage().WithSourceMessageID("same-message").WithSentAt(at).Build()
+		message.SenderID = sql.NullInt64{Int64: id, Valid: true}
+		msgID, err := f.Store.UpsertMessageContext(ctx, message)
+		require.NoError(t, err)
+		return msgID
+	}
+	msg := upsert(sender, sent)
+	_, err = f.Store.WritePersonPayment(ctx, person.ID, 0, &store.PersonPaymentInput{
+		MessageID: msg, Instructions: store.PaymentInstructions{Method: "wise", Handle: "example"}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		sender int64
+		sent   time.Time
+		status string
+	}{
+		{sender, sent.UTC(), "available"},
+		{other, sent, "changed"},
+		{sender, sent.Add(time.Second), "changed"},
+		{sender, sent, "available"},
+	} {
+		require.Equal(t, msg, upsert(tc.sender, tc.sent))
+		versions, err := f.Store.ListPersonPayments(ctx, person.ID)
+		require.NoError(t, err)
+		require.Len(t, versions, 1)
+		assert.Equal(t, tc.status, versions[0].EvidenceStatus)
+		assert.Equal(t, providerID, versions[0].Sender)
+		assert.Equal(t, &sender, versions[0].SenderID)
+		assert.True(t, sent.Equal(versions[0].SentAt))
+	}
+}
+
+func TestPersonPaymentRejectsUnencodableUTCYear(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	sender := f.EnsureParticipant("alex@example.com", "Alex", "example.com")
+	person, _, err := f.Store.CreatePersonFromParticipant(sender)
+	require.NoError(t, err)
+	msg := f.PersistEmail(storetest.EmailSpec{From: "alex@example.com", SentAt: time.Unix(1000, 0)})
+	input := store.PersonPaymentInput{MessageID: msg, Instructions: store.PaymentInstructions{Method: "wise", Handle: "original"}}
+	id, err := f.Store.WritePersonPayment(ctx, person.ID, 0, &input)
+	require.NoError(t, err)
+	boundary, err := time.Parse(time.RFC3339, "9999-12-31T23:59:59-01:00")
+	require.NoError(t, err)
+	input.Instructions.Handle = "replacement"
+	input.ValidFrom = &boundary
+	_, err = f.Store.WritePersonPayment(ctx, person.ID, id, &input)
+	require.ErrorIs(t, err, store.ErrPaymentInput)
+	invalidSource := f.NewMessage().WithSentAt(boundary).Build()
+	invalidSource.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+	input.MessageID, err = f.Store.UpsertMessageContext(ctx, invalidSource)
+	require.NoError(t, err)
+	input.ValidFrom = new(time.Unix(1000, 0))
+	_, err = f.Store.WritePersonPayment(ctx, person.ID, id, &input)
+	require.ErrorIs(t, err, store.ErrPaymentInput)
+	versions, err := f.Store.ListPersonPayments(ctx, person.ID)
+	require.NoError(t, err)
+	require.Len(t, versions, 1)
+	assert.Equal(t, id, versions[0].ID)
+	assert.Nil(t, versions[0].RetiredAt)
+	assert.Equal(t, "original", versions[0].Instructions.Handle)
+	_, err = json.Marshal(versions)
+	require.NoError(t, err)
 }
