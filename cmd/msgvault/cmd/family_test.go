@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json/v2"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -136,6 +138,25 @@ func TestFamilyWithoutIDShowsHelp(t *testing.T) {
 	cmd.SetArgs([]string{"--home", t.TempDir(), "family"})
 	require.NoError(t, executeRootContext(t.Context(), cmd))
 	assert.Contains(t, out.String(), "family <id>")
+}
+
+func TestFamilyRejectsInvalidIDBeforeSetup(t *testing.T) {
+	root := newRootCommand()
+	root.AddCommand(newFamilyCmd())
+	ensureHelpLayout(root)
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "invalid.toml")
+	home := filepath.Join(dir, "untouched")
+	require.NoError(t, os.WriteFile(configPath, []byte("invalid = ["), 0o600))
+	var output bytes.Buffer
+	root.SetOut(&output)
+	root.SetErr(&output)
+	root.SetArgs([]string{"--config", configPath, "--home", home, "family", "bogus-subcmd"})
+	err := executeRootContext(t.Context(), root)
+	require.ErrorContains(t, err, "message ID must be a positive archive ID")
+	assert.Equal(t, 2, ExitCode(err))
+	_, err = os.Stat(home)
+	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestFamilyShowRejectsBadAndMissingIDs(t *testing.T) {

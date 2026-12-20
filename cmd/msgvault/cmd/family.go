@@ -29,6 +29,7 @@ func newFamilyCmd() *cobra.Command {
 
 func newFamilyShowCmd() *cobra.Command {
 	var asJSON bool
+	var id int64
 	cmd := &cobra.Command{
 		Use: "show <id>", Short: "Show an email's copies, replies and forwards",
 		Long: `Show the other archived copies of an email, its replies and its forwards in
@@ -54,12 +55,18 @@ Examples:
   msgvault family 123
   msgvault family show 123
   msgvault family show 123 --json`,
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := strconv.ParseInt(args[0], 10, 64)
-			if err != nil || id < 1 {
+		Args: func(cmd *cobra.Command, args []string) error {
+			if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+				return err
+			}
+			parsed, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil || parsed < 1 {
 				return usageErr(cmd, errors.New("message ID must be a positive archive ID"))
 			}
+			id = parsed
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			client, _, err := OpenHTTPStore(cmd.Context())
 			if err != nil {
 				return fmt.Errorf("open store: %w", err)
