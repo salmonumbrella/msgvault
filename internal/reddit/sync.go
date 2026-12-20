@@ -221,11 +221,12 @@ func (r *run) archive(ctx context.Context, name string, page listing, ids []stri
 			return err
 		}
 		write, err := r.writer.Write(ctx, m)
-		if err != nil {
-			return fmt.Errorf("archive %s: %w", p.FullID, err)
-		}
+		// Stats refresh can fail after the post has committed.
 		if write.Created {
 			r.checkpoint.MessagesAdded++
+		}
+		if err != nil {
+			return fmt.Errorf("archive %s: %w", p.FullID, err)
 		}
 		exists[p.FullID] = write.MessageID
 	}
