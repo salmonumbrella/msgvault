@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -116,11 +117,12 @@ func parseMessageSendArgs(args []string) (messageSendIntent, error) {
 			if err != nil {
 				return invalidMessageSendArgs("--%s: %v", name, err)
 			}
-			if name == "source-id" {
+			switch name {
+			case "source-id":
 				intent.SourceID, intent.SourceIDSet = id, true
-			} else if name == "revision" {
+			case "revision":
 				intent.Revision = id
-			} else {
+			default:
 				intent.ReplyTo = id
 			}
 		case "reconcile":
@@ -204,7 +206,7 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 		ref := agentgrant.SourceRef{ID: source.ID, Type: source.SourceType, Identifier: source.Identifier}
 		granted, ok := grant.MatchingSource(ref)
 		if !ok || granted.ID != source.ID || source.Identifier == "" || !slices.Contains(granted.SenderKeys, source.Identifier) {
-			return draftReplyNotPermitted(errors.New("Beeper sender is not authorized"))
+			return draftReplyNotPermitted(errors.New("sender is not authorized for Beeper"))
 		}
 	}
 	execution, err := a.lockBeeperSource(ctx, source.ID)
@@ -350,7 +352,7 @@ func snapshotSendFile(cwd, path string) (*os.File, string, error) {
 		removeSendSnapshot(f)
 		return nil, "", sendStorageError(err)
 	}
-	return f, fmt.Sprintf("%x", h.Sum(nil)), nil
+	return f, hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func (a *storeAPIAdapter) executeBeeperSend(ctx context.Context, source *store.Source, intent messageSendIntent, file *os.File, digest string, op *store.BeeperSend, output *messageSendOutput) error {

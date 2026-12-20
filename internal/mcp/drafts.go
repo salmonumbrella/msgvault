@@ -44,7 +44,7 @@ var stableDraftOutputSchema = &jsonschema.Schema{Schema: schema202012, Type: "ob
 var stableDraftDefinitions = func() map[string]toolDefinition {
 	definitions := map[string]toolDefinition{
 		"message send": writeDefinition(ToolMessageSend, "Send a Beeper message now. Specify a chat and body or an exact saved draft revision. Repeat the same operation ID to retrieve its outcome.", closedObject(map[string]*jsonschema.Schema{
-			"operation_id": stringSchema("Unique send operation ID"), "account": stringSchema("Source account"), "source_id": safeIDSchema("Source ID"),
+			"operation_id": stringSchema("Unique send operation ID"), "account": stringSchema("Source account"), toolArgSourceID: safeIDSchema("Source ID"),
 			"to": stringSchema("Archived Beeper chat ID"), "body": stringSchema("Message text"), "reply_to": safeIDSchema("Archived reply target ID"),
 			"draft_id": stringSchema("Managed Beeper draft ID"), "revision": safeIDSchema("Exact draft revision"),
 		}, "operation_id"), stableDraftOutputSchema, draftToolHandler("message send", "")),

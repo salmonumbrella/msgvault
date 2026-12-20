@@ -15,6 +15,7 @@ import (
 // original. Canonicalize numeric IDs before pflag's base-zero int64 parser.
 type sendFlag struct {
 	pflag.Value
+
 	flag *pflag.Flag
 }
 
@@ -29,7 +30,10 @@ func (v sendFlag) Set(value string) error {
 		}
 		value = strconv.FormatInt(id, 10)
 	}
-	return v.Value.Set(value)
+	if err := v.Value.Set(value); err != nil {
+		return fmt.Errorf("set --%s: %w", v.flag.Name, err)
+	}
+	return nil
 }
 
 func parseSendID(value string) (int64, error) {
@@ -54,7 +58,10 @@ func prepareSendOperation(cmd *cobra.Command) error {
 	if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Retry this send with --operation-id %s\n", id); err != nil {
 		return fmt.Errorf("write send recovery ID: %w", err)
 	}
-	return flags.Set("operation-id", id)
+	if err := flags.Set("operation-id", id); err != nil {
+		return fmt.Errorf("set generated operation ID: %w", err)
+	}
+	return nil
 }
 
 func newMessageSendCommand() *cobra.Command {
