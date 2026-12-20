@@ -48,7 +48,7 @@ func matchBookCondition(header string, origin *url.URL, path, current string) bo
 	take := func(prefix string) bool {
 		var ok bool
 		rest, ok = strings.CutPrefix(rest, prefix)
-		if ok {
+		if ok && prefix != "<" {
 			rest = strings.TrimSpace(rest)
 		}
 		return ok
@@ -83,13 +83,28 @@ func matchBookCondition(header string, origin *url.URL, path, current string) bo
 				switch {
 				case take("<"):
 					token, ok := read(">")
-					if !ok {
+					if !ok || !validDAVStateToken(token) {
 						return false
 					}
 					equal = (tagged || path == peoplePath) && token == current
 				case take("["):
-					tag, ok := read("]")
-					if !ok || !strings.HasSuffix(tag, "\"") || !(strings.HasPrefix(tag, "\"") || strings.HasPrefix(tag, "W/\"")) {
+					// Consume the complete quoted entity tag before the
+					// closing bracket, since ']' itself is legal inside a tag.
+					tag, tail, ok := strings.Cut(strings.TrimPrefix(rest, "W/"), `"`)
+					if !ok || tag != "" {
+						return false
+					}
+					opaque, tail, ok := strings.Cut(tail, `"`)
+					if !ok {
+						return false
+					}
+					for i := range len(opaque) {
+						if opaque[i] <= 0x20 || opaque[i] == 0x7f {
+							return false
+						}
+					}
+					rest = strings.TrimSpace(tail)
+					if !take("]") {
 						return false
 					}
 				default:
@@ -107,4 +122,20 @@ func matchBookCondition(header string, origin *url.URL, path, current string) bo
 			return matched && rest == ""
 		}
 	}
+}
+
+// url.Parse permits spaces and invalid escapes in an opaque URI. Reject
+// those before a negated comparison can turn malformed input into a match.
+func validDAVStateToken(token string) bool {
+	u, err := url.Parse(token)
+	if err != nil || !u.IsAbs() || strings.ContainsAny(token, "#<>\\^`{|}\"") {
+		return false
+	}
+	for i := range len(token) {
+		if token[i] <= 0x20 || token[i] >= 0x7f {
+			return false
+		}
+	}
+	_, err = url.PathUnescape(token)
+	return err == nil
 }
