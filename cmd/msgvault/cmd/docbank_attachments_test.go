@@ -382,7 +382,7 @@ func TestDocbankInvalidReplacementPreservesProgress(t *testing.T) {
 	}
 
 	cfg.URL, cfg.DestinationURL = "http://docbank:8485", &old
-	assert.ErrorIs(t, configure(), errDocbankDestinationSelection)
+	require.ErrorIs(t, configure(), errDocbankDestinationSelection)
 	assert.False(t, sched.IsJobScheduled(api.DocbankAttachmentMirrorJob))
 	assert.False(t, sched.IsJobScheduled(beeperMediaSubmitJob))
 	assert.Empty(t, receipts())
