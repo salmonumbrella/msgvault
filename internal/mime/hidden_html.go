@@ -62,6 +62,10 @@ func HTMLAlternative(plain, rawHTML string) string {
 func appendAlternative(out *strings.Builder, node *html.Node, state htmlTextState, styles inlineStyles) {
 	block, separateItems := false, false
 	switch node.Type {
+	case html.ErrorNode, html.CommentNode, html.DoctypeNode, html.RawNode:
+		return
+	case html.DocumentNode:
+		// Traverse the document's children below.
 	case html.TextNode:
 		if !state.hidesText() {
 			out.WriteString(node.Data)

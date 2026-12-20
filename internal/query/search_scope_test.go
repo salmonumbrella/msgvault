@@ -762,7 +762,8 @@ func TestEmailAlternativesOversizedHTMLKeepsPlainContext(t *testing.T) {
 	html := "<p>" + strings.Repeat(" ", 1<<20) + "reply</p>"
 	require.NoError(t, f.Store.UpsertMessageBodyContext(ctx, id, sql.NullString{String: "plain ending", Valid: true}, sql.NullString{String: html, Valid: true}))
 	require.NoError(t, f.Store.IndexStoredMessageContext(ctx, id))
-	engine := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL()).(query.MessageBodySearcher)
+	engine, ok := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL()).(query.MessageBodySearcher)
+	require.True(t, ok, "production query engine must expose exact body search")
 	got, err := engine.SearchMessageBodies(ctx, &search.Query{TextTerms: []string{"ending"}}, 10, 0)
 	require.NoError(t, err)
 	require.Len(t, got.Messages, 1)
