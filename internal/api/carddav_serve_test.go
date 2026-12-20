@@ -17,6 +17,19 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
+type pausedDAVWriter struct {
+	*httptest.ResponseRecorder
+	onWrite func()
+}
+
+func (w *pausedDAVWriter) Write(p []byte) (int, error) {
+	if w.onWrite != nil {
+		w.onWrite()
+		w.onWrite = nil
+	}
+	return w.ResponseRecorder.Write(p)
+}
+
 func TestCardDAVServeRouter(t *testing.T) {
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
@@ -60,6 +73,7 @@ func TestCardDAVServeRouter(t *testing.T) {
 	require.True(t, ok)
 	func() {
 		defer release()
+		call("OPTIONS", "/dav/", "", "", 503)
 		for _, resp := range []*httptest.ResponseRecorder{
 			call("POST", devices, "owner", "", 503),
 			call("GET", "/api/v1/carddav/serve/people/11/preview", "owner", "", 503),
@@ -119,7 +133,18 @@ func TestCardDAVServeRouter(t *testing.T) {
 	assert.JSONEq(t, fmt.Sprintf(`{"devices":[%q],"pending_review_person_ids":[]}`, device.DeviceID), call("GET", devices, "owner", "", 200).Body.String())
 	call("POST", devices+"/revoke", "owner", fmt.Sprintf(`{"device_id":%q}`, device.DeviceID+" "), 404)
 	call("OPTIONS", "/dav/", "device", "", 200)
-	call("POST", devices+"/revoke", "owner", fmt.Sprintf(`{"device_id":%q}`, device.DeviceID), 200)
+	// Pause delivery inside Write. The owner must be able to revoke the
+	// device before the reader accepts even the first response bytes.
+	r := httptest.NewRequestWithContext(ctx, "PROPFIND", "/dav/", nil)
+	r.SetBasicAuth(device.DeviceID, device.Password)
+	w := &pausedDAVWriter{ResponseRecorder: httptest.NewRecorder(), onWrite: func() {
+		label, _, held := gate.Holder()
+		require.False(t, held, label)
+		call("POST", devices+"/revoke", "owner", fmt.Sprintf(`{"device_id":%q}`, device.DeviceID), 200)
+	}}
+	srv.Router().ServeHTTP(w, r)
+	require.Equal(t, 207, w.Code)
+	require.Nil(t, w.onWrite)
 	call("OPTIONS", "/dav/", "device", "", 401)
 }
 

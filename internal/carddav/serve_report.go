@@ -100,6 +100,7 @@ type davRequest struct {
 	hrefOnly  bool
 	fields    map[string]bool // property name to novalue
 	props     []PropertyName
+	include   []PropertyName
 	namesOnly bool
 	uids      []string
 	filter    *davNode
@@ -175,6 +176,20 @@ func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, err
 					}
 				}
 				q.props = append(q.props, p.name)
+			}
+		case dav("include"):
+			if report || !selected || q.namesOnly || q.props != nil || q.include != nil || len(n.children) == 0 {
+				return q, errDAVRequest
+			}
+			seen := make(map[PropertyName]bool)
+			for _, p := range n.children {
+				if len(p.attrs)+len(p.children) != 0 {
+					return q, errDAVRequest
+				}
+				if !seen[p.name] {
+					seen[p.name] = true
+					q.include = append(q.include, p.name)
+				}
 			}
 		case dav("href"):
 			if !multi || len(n.children) > 0 {

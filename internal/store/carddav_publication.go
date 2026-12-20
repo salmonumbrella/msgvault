@@ -177,14 +177,7 @@ func (s *Store) prepareCardDAVPublicationTx(ctx context.Context, tx *loggedTx, p
 			}
 			return fmt.Errorf("lock CardDAV publication book: %w", err)
 		}
-		if err := s.lockIdentityMutationTxContext(ctx, tx); err != nil {
-			return err
-		}
-
-		if s.cardDAVReviewPersonLockHook != nil {
-			s.cardDAVReviewPersonLockHook()
-		}
-		if err := s.lockPersonVCardProjectionTx(ctx, tx, plan.PersonID, plan.LocalHash); err != nil {
+		if err := s.lockCardDAVReviewPersonTx(ctx, tx, plan.PersonID, plan.LocalHash); err != nil {
 			return err
 		}
 		inference, err := s.getCardDAVInferenceExportStateTx(ctx, tx, plan.PersonID)
@@ -1078,4 +1071,14 @@ func findCardDAVResourceForPersonTx(
 		return nil, fmt.Errorf("find CardDAV resource for person: %w", err)
 	}
 	return resource, nil
+}
+
+func (s *Store) lockCardDAVReviewPersonTx(ctx context.Context, tx *loggedTx, id int64, fingerprint string) error {
+	if err := s.lockIdentityMutationTxContext(ctx, tx); err != nil {
+		return err
+	}
+	if s.cardDAVReviewPersonLockHook != nil {
+		s.cardDAVReviewPersonLockHook()
+	}
+	return s.lockPersonVCardProjectionTx(ctx, tx, id, fingerprint)
 }

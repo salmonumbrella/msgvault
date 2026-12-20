@@ -34,24 +34,11 @@ func (s *Server) serveDAV(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTemporaryRedirect)
 		return
 	}
-	unavailable := func() bool {
-		return s.archiveUpgradePending() || s.archiveUpgradeFailedFunc != nil && s.archiveUpgradeFailedFunc() || s.cardDAV == nil || s.cardDAV.store == nil
-	}
-	if unavailable() {
+	// Startup marks the upgrade pending before serving and keeps it pending
+	// across retries until success. Reads need no mutation slot during delivery.
+	if s.archiveUpgradePending() || s.archiveUpgradeFailedFunc != nil && s.archiveUpgradeFailedFunc() || s.cardDAV == nil || s.cardDAV.store == nil {
 		http.Error(w, "Book unavailable", http.StatusServiceUnavailable)
 		return
-	}
-	if s.operationGate != nil {
-		done, ok := beginGateWorkBounded(r.Context(), s.operationGate, "CardDAV read")
-		if !ok {
-			http.Error(w, "Book busy", http.StatusServiceUnavailable)
-			return
-		}
-		defer done()
-		if unavailable() {
-			http.Error(w, "Book unavailable", http.StatusServiceUnavailable)
-			return
-		}
 	}
 	id, password, ok := r.BasicAuth()
 	if ok {

@@ -3,13 +3,14 @@ package carddav
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -34,7 +35,39 @@ type ExportPreview struct {
 func cardPath(uid string) string { return peoplePath + url.PathEscape(uid) + ".vcf" }
 
 func localCard(snap *store.PersonVCardSnapshot) (vcard.ResourceEnvelope, error) {
-	return freshEnvelope(snap, cardPath(snap.Profile.Person.VCardUID), "carddav:local", vcard.Version30)
+	env, err := freshProjection(snap, cardPath(snap.Profile.Person.VCardUID), "carddav:local")
+	if err != nil {
+		return vcard.ResourceEnvelope{}, err
+	}
+	// Normalize before line folding and hashing so XML reports and GET agree.
+	hasName := false
+	for i := range env.PropertyTree {
+		p := &env.PropertyTree[i].Property
+		hasName = hasName || strings.EqualFold(p.Name, "N")
+		p.RawValue = strings.Map(xmlCardRune, p.RawValue)
+		for _, param := range p.Parameters {
+			for j := range param.Values {
+				v := &param.Values[j]
+				v.Raw = strings.Map(xmlCardRune, v.Raw)
+				v.Decoded = strings.Map(xmlCardRune, v.Decoded)
+			}
+		}
+	}
+	if !hasName {
+		// vCard 3 requires N even when only a display name is known.
+		env, err = env.MergeProperties([]vcard.PropertyEdit{{Property: vcard.Property{Name: "N", RawValue: ";;;;"}}})
+		if err != nil {
+			return vcard.ResourceEnvelope{}, err
+		}
+	}
+	return env.PrepareWireRender(vcard.Version30)
+}
+
+func xmlCardRune(r rune) rune {
+	if r < 0x20 && r != '\t' && r != '\n' && r != '\r' || r == 0xfffe || r == 0xffff {
+		return '\uFFFD'
+	}
+	return r
 }
 
 // ReviewExport never borrows a provider's approval, book, or resource envelope.
@@ -217,26 +250,33 @@ func (s *davStream) members(ctx context.Context, st *store.Store, wantTag, emit 
 	unfiltered := q.filter == nil || len(q.filter.children) == 0
 	metadataOnly := q.hrefOnly || q.namesOnly || q.props != nil &&
 		!slices.Contains(q.props, GetETagProperty) && !slices.Contains(q.props, AddressDataProperty)
-	if !wantTag && emit && q.uids == nil && unfiltered && metadataOnly {
-		return "", st.VisitCardDAVExportUIDs(ctx, func(uid string) error {
+	missing := func(href string) error {
+		if q.report {
+			return s.response(href, nil, "", true)
+		}
+		return nil
+	}
+	if !wantTag && emit && unfiltered && metadataOnly {
+		return "", st.VisitCardDAVExportUIDs(ctx, q.uids, func(uid string, visible bool) error {
+			if !visible {
+				return missing(cardPath(uid))
+			}
 			return emitMember(cardPath(uid), vcard.ResourceEnvelope{})
 		})
 	}
-	var pairs []string
+	digest := sha256.New()
 	err := st.VisitCardDAVExports(ctx, q.uids, func(uid string, snap *store.PersonVCardSnapshot) error {
 		href := cardPath(uid)
 		if snap == nil {
-			if q.report {
-				return s.response(href, nil, "", true)
-			}
-			return nil
+			return missing(href)
 		}
 		env, err := localCard(snap)
 		if err != nil {
 			return err
 		}
 		if wantTag {
-			pairs = append(pairs, fmt.Sprintf("%d:%s%d:%s", len(href), href, len(env.ETag), env.ETag))
+			// Collection visits are in bytewise canonical UID order.
+			_, _ = fmt.Fprintf(digest, "%d:%s%d:%s", len(href), href, len(env.ETag), env.ETag)
 		}
 		if !emit || !q.filter.matches(env) {
 			return nil
@@ -246,8 +286,7 @@ func (s *davStream) members(ctx context.Context, st *store.Store, wantTag, emit 
 	if !wantTag || err != nil {
 		return "", err
 	}
-	sort.Strings(pairs)
-	return vcard.ContentHash([]byte(strings.Join(pairs, ""))), nil
+	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
 type davElement struct {
@@ -305,6 +344,12 @@ func (s *davStream) response(path string, env *vcard.ResourceEnvelope, tag strin
 		}
 		if env != nil {
 			names = append(names, GetETagProperty, dav("getcontenttype"))
+		}
+		defaults := names
+		for _, name := range s.request.include {
+			if !slices.Contains(defaults, name) {
+				names = append(names, name)
+			}
 		}
 	}
 	var found, unknown []davElement

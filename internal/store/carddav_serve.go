@@ -92,13 +92,7 @@ func (s *Store) PendingCardDAVExportReviews(ctx context.Context) ([]int64, error
 func (s *Store) ReviewCardDAVExport(ctx context.Context, id int64, enable bool, review func(*PersonVCardSnapshot, int64) error) error {
 	check := func(tx *loggedTx) error {
 		if enable {
-			if err := s.lockIdentityMutationTxContext(ctx, tx); err != nil {
-				return err
-			}
-			if s.cardDAVReviewPersonLockHook != nil {
-				s.cardDAVReviewPersonLockHook()
-			}
-			if err := s.lockPersonVCardProjectionTx(ctx, tx, id, ""); err != nil {
+			if err := s.lockCardDAVReviewPersonTx(ctx, tx, id, ""); err != nil {
 				return err
 			}
 		}
@@ -133,8 +127,8 @@ const visibleCardDAVExports = ` FROM persons p JOIN carddav_exports e ON e.perso
 
 // Buffer canonical members so snapshot reads can reuse the transaction after
 // the membership cursor closes.
-func visitCardDAVMembers(ctx context.Context, db contextRowsQuerier, visit func(string, int64) error) error {
-	rows, err := db.QueryContext(ctx, "SELECT p.id,p.vcard_uid"+visibleCardDAVExports+" ORDER BY p.vcard_uid")
+func (s *Store) visitCardDAVMembers(ctx context.Context, db contextRowsQuerier, visit func(string, int64) error) error {
+	rows, err := db.QueryContext(ctx, "SELECT p.id,p.vcard_uid"+visibleCardDAVExports+" ORDER BY p.vcard_uid"+s.bytewiseTextCollation())
 	if err != nil {
 		return err
 	}
@@ -162,50 +156,57 @@ func visitCardDAVMembers(ctx context.Context, db contextRowsQuerier, visit func(
 	return nil
 }
 
-// VisitCardDAVExportUIDs lists visible canonical members without loading profiles.
-func (s *Store) VisitCardDAVExportUIDs(ctx context.Context, visit func(string) error) error {
-	return visitCardDAVMembers(ctx, s.db, func(uid string, _ int64) error { return visit(uid) })
+// VisitCardDAVExportUIDs resolves visible members without loading profiles.
+func (s *Store) VisitCardDAVExportUIDs(ctx context.Context, uids []string, visit func(string, bool) error) error {
+	if uids == nil {
+		return s.visitCardDAVMembers(ctx, s.db, func(uid string, _ int64) error { return visit(uid, true) })
+	}
+	return s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
+		return s.resolveCardDAVExports(ctx, tx, uids, func(uid string, id int64) error {
+			return visit(uid, id != 0)
+		})
+	})
 }
 
 // VisitCardDAVExports reads one consistent book. A nil list enumerates canonical
 // cards. Explicit lookups preserve order and report missing members with nil.
 func (s *Store) VisitCardDAVExports(ctx context.Context, uids []string, visit func(string, *PersonVCardSnapshot) error) error {
 	return s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
-		load := func(uid string, id int64) error {
+		return s.resolveCardDAVExports(ctx, tx, uids, func(uid string, id int64) error {
+			if id == 0 {
+				return visit(uid, nil)
+			}
 			snap, err := s.loadPersonVCardSnapshotTx(ctx, tx, id)
 			if err != nil {
 				return err
 			}
 			return visit(uid, snap)
-		}
-		if uids == nil {
-			return visitCardDAVMembers(ctx, tx, load)
-		}
-		for _, uid := range uids {
-			var id int64
-			err := tx.QueryRowContext(ctx, "SELECT p.id"+visibleCardDAVExports+" AND p.vcard_uid=?", uid).Scan(&id)
-			if errors.Is(err, sql.ErrNoRows) {
-				alias, e := s.getPersonUIDAliasTx(ctx, tx, uid)
-				if e != nil && !errors.Is(e, sql.ErrNoRows) {
-					return e
-				}
-				if alias != nil && alias.SurvivingPersonID != nil {
-					err = tx.QueryRowContext(ctx, "SELECT p.id"+visibleCardDAVExports+" AND p.id=?", *alias.SurvivingPersonID).Scan(&id)
-				}
-			}
-			if errors.Is(err, sql.ErrNoRows) {
-				if err := visit(uid, nil); err != nil {
-					return err
-				}
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if err := load(uid, id); err != nil {
-				return err
-			}
-		}
-		return nil
+		})
 	})
+}
+
+func (s *Store) resolveCardDAVExports(ctx context.Context, tx *loggedTx, uids []string, visit func(string, int64) error) error {
+	if uids == nil {
+		return s.visitCardDAVMembers(ctx, tx, visit)
+	}
+	for _, uid := range uids {
+		var id int64
+		err := tx.QueryRowContext(ctx, "SELECT p.id"+visibleCardDAVExports+" AND p.vcard_uid=?", uid).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			alias, e := s.getPersonUIDAliasTx(ctx, tx, uid)
+			if e != nil && !errors.Is(e, sql.ErrNoRows) {
+				return e
+			}
+			if alias != nil && alias.SurvivingPersonID != nil {
+				err = tx.QueryRowContext(ctx, "SELECT p.id"+visibleCardDAVExports+" AND p.id=?", *alias.SurvivingPersonID).Scan(&id)
+			}
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := visit(uid, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }

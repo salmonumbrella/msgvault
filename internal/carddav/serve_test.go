@@ -80,16 +80,33 @@ func (w cancelOnCardWrite) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+func serveRequest(t *testing.T, st *store.Store, method, path, depth, etag string, body []byte, status int) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), method, "https://reader.example"+path, bytes.NewReader(body))
+	if depth != "" {
+		r.Header.Set("Depth", depth)
+	}
+	if etag != "" {
+		r.Header.Set("If-None-Match", etag)
+	}
+	w := httptest.NewRecorder()
+	ServeDAV(w, r, st, &url.URL{Scheme: "https", Host: r.Host})
+	require.Equal(t, status, w.Code, w.Body.String())
+	return w
+}
+
 func TestCardDAVServeReadBook(t *testing.T) {
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
-	person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Renée Example"})
+	person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Renée\vExample"})
 	require.NoError(t, err)
 	_, err = st.RetirePersonUIDAliasContext(ctx, "old +%?#", &person.ID, "merge")
 	require.NoError(t, err)
 	preview, err := ReviewExport(ctx, st, person.ID, false, "")
 	require.NoError(t, err)
 	require.Contains(t, preview.VCard, "VERSION:3.0\r\n")
+	require.Contains(t, preview.VCard, "\r\nN:;;;;\r\n")
+	require.Contains(t, preview.VCard, "Renée\uFFFDExample")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ServeDAV(w, r, st, &url.URL{Scheme: "http", Host: r.Host})
 	}))
@@ -100,17 +117,7 @@ func TestCardDAVServeReadBook(t *testing.T) {
 	assert.Equal(t, peoplePath, discovery.Books[0].URL.Path)
 	request := func(method, path, depth, etag string, body []byte, status int) *httptest.ResponseRecorder {
 		t.Helper()
-		r := httptest.NewRequestWithContext(ctx, method, "https://reader.example"+path, bytes.NewReader(body))
-		if depth != "" {
-			r.Header.Set("Depth", depth)
-		}
-		if etag != "" {
-			r.Header.Set("If-None-Match", etag)
-		}
-		w := httptest.NewRecorder()
-		ServeDAV(w, r, st, &url.URL{Scheme: "https", Host: r.Host})
-		require.Equal(t, status, w.Code, w.Body.String())
-		return w
+		return serveRequest(t, st, method, path, depth, etag, body, status)
 	}
 	path := cardPath(person.VCardUID)
 	alias := cardPath("old +%?#")
@@ -207,6 +214,20 @@ func TestCardDAVServeReadBook(t *testing.T) {
 		return collection.Stats[0].Prop.Tag
 	}
 	first := collectionTag()
+	included := request("PROPFIND", peoplePath, "0", "", []byte(`<propfind xmlns="DAV:"><allprop/><include>
+		<getctag xmlns="http://calendarserver.org/ns/"/><displayname/><unknown/><unknown/>
+	</include></propfind>`), 207)
+	var all propResponse
+	require.NoError(t, xml.Unmarshal(included.Body.Bytes(), &all))
+	require.Len(t, all.Stats, 2)
+	assert.Equal(t, first, all.Stats[0].Prop.Tag)
+	assert.Equal(t, "HTTP/1.1 404 Not Found", all.Stats[1].Status)
+	for _, name := range []string{"getctag", "displayname", "resourcetype", "unknown"} {
+		assert.Equal(t, 1, strings.Count(included.Body.String(), "<"+name))
+	}
+	for _, selector := range []string{"<prop/>", "<propname/>", ""} {
+		request("PROPFIND", peoplePath, "0", "", []byte(`<propfind xmlns="DAV:">`+selector+`<include><displayname/></include></propfind>`), 400)
+	}
 	_, err = ReviewExport(ctx, st, person.ID, true, preview.ApprovalToken)
 	require.NoError(t, err)
 	assert.Equal(t, first, collectionTag())
@@ -294,26 +315,47 @@ func TestCardDAVServeTagsSurviveReopen(t *testing.T) {
 	assert.Equal(t, preview.VCard, current.VCard)
 }
 
+func TestCardDAVServeCollectionTagOrder(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	// Both insertion order and length-prefixed href order differ from UID order.
+	for _, uid := range []string{"a", "Z-long"} {
+		var id int64
+		require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`INSERT INTO persons (vcard_uid,display_name) VALUES (?,?) RETURNING id`), uid, "Example").Scan(&id))
+		_, err := ReviewExport(ctx, st, id, true, "")
+		require.NoError(t, err)
+	}
+	var pairs strings.Builder
+	for _, uid := range []string{"Z-long", "a"} {
+		href := cardPath(uid)
+		tag := serveRequest(t, st, "GET", href, "", "", nil, 200).Header().Get("ETag")
+		fmt.Fprintf(&pairs, "%d:%s%d:%s", len(href), href, len(tag), tag)
+	}
+	got, err := bookTag(ctx, st)
+	require.NoError(t, err)
+	assert.Equal(t, vcard.ContentHash([]byte(pairs.String())), got)
+}
+
 func TestCardDAVServeCollectionDepth(t *testing.T) {
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
+	hidden, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Hidden Example"})
+	require.NoError(t, err)
 	var paths []string
 	for _, name := range []string{"First Example", "Second Example"} {
 		p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name})
 		require.NoError(t, err)
 		_, err = ReviewExport(ctx, st, p.ID, true, "")
 		require.NoError(t, err)
+		if len(paths) == 0 {
+			_, err = st.RetirePersonUIDAliasContext(ctx, "retired", &p.ID, "merge")
+			require.NoError(t, err)
+		}
 		paths = append(paths, cardPath(p.VCardUID))
 	}
 	list := func(method, depth string, body []byte) []string {
 		t.Helper()
-		r := httptest.NewRequestWithContext(ctx, method, peoplePath, bytes.NewReader(body))
-		if depth != "" {
-			r.Header.Set("Depth", depth)
-		}
-		w := httptest.NewRecorder()
-		ServeDAV(w, r, st, &url.URL{})
-		require.Equal(t, 207, w.Code)
+		w := serveRequest(t, st, method, peoplePath, depth, "", body, 207)
 		ms, err := ParseMultiStatus(w.Body.Bytes(), DefaultXMLLimits())
 		require.NoError(t, err)
 		var hrefs []string
@@ -350,7 +392,24 @@ func TestCardDAVServeCollectionDepth(t *testing.T) {
 	assert.Contains(t, logs.String(), "carddav_exports")
 	assert.Equal(t, 1, strings.Count(logs.String(), `"stmt":`), logs.String())
 
-	// QueryRowContext isn't traced. Compare the profile reads with a single lookup.
+	// Membership probes use untraced QueryRowContext. Profile loads also
+	// perform traced multi-row reads, as the ETag request below demonstrates.
+	logs.Reset()
+	hrefs := []string{paths[0], cardPath("retired"), cardPath(hidden.VCardUID), cardPath("missing")}
+	body := `<addressbook-multiget xmlns="urn:ietf:params:xml:ns:carddav" xmlns:D="DAV:"><D:href>` +
+		strings.Join(hrefs, "</D:href><D:href>") + `</D:href></addressbook-multiget>`
+	w := serveRequest(t, st, "REPORT", peoplePath, "0", "", []byte(body), 207)
+	ms, err := ParseMultiStatus(w.Body.Bytes(), DefaultXMLLimits())
+	require.NoError(t, err)
+	require.Len(t, ms.Responses, len(hrefs))
+	for i, code := range []int{200, 200, 404, 404} {
+		assert.Equal(t, MultiStatusResponse{Href: hrefs[i], StatusCode: code}, ms.Responses[i])
+	}
+	for i, code := range []int{207, 207, 404, 404} {
+		serveRequest(t, st, "PROPFIND", hrefs[i], "0", "", []byte(`<propfind xmlns="DAV:"><propname/></propfind>`), code)
+	}
+	assert.NotContains(t, logs.String(), `"stmt":`)
+
 	logs.Reset()
 	assert.Equal(t, paths[:1], list("REPORT", "0", multi))
 	reads := strings.Count(logs.String(), `"stmt":`)
@@ -381,17 +440,7 @@ func TestCardDAVServeSelectedFields(t *testing.T) {
 		_, err = ReviewExport(ctx, st, p.ID, true, "")
 		require.NoError(t, err)
 	}
-	request := func(method, path, body string) *httptest.ResponseRecorder {
-		t.Helper()
-		w := httptest.NewRecorder()
-		r := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
-		if method != "GET" {
-			r.Header.Set("Depth", "1")
-		}
-		ServeDAV(w, r, st, &url.URL{})
-		return w
-	}
-	listing := request("PROPFIND", peoplePath, "")
+	listing := serveRequest(t, st, "PROPFIND", peoplePath, "1", "", nil, 207)
 	ms, err := ParseMultiStatus(listing.Body.Bytes(), DefaultXMLLimits())
 	require.NoError(t, err)
 	require.Len(t, ms.Responses, 3)
@@ -400,21 +449,24 @@ func TestCardDAVServeSelectedFields(t *testing.T) {
 	tag, err := bookTag(ctx, st)
 	require.NoError(t, err)
 	assert.Contains(t, listing.Body.String(), tag)
-	get := request("GET", paths[0], "")
+	get := serveRequest(t, st, "GET", paths[0], "", "", nil, 200)
+	reportRequest := func(body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		return serveRequest(t, st, "REPORT", peoplePath, "1", "", []byte(body), status)
+	}
 	require.Contains(t, get.Body.String(), "Private detail")
 	const queryStart = `<addressbook-query xmlns="urn:ietf:params:xml:ns:carddav" xmlns:D="DAV:">`
 	const queryEnd = `<filter><prop-filter name="FN"><text-match>First</text-match></prop-filter></filter></addressbook-query>`
 	const multiStart = `<addressbook-multiget xmlns="urn:ietf:params:xml:ns:carddav" xmlns:D="DAV:">`
 	multiEnd := `<D:href>` + paths[0] + `</D:href></addressbook-multiget>`
 	for _, body := range []string{queryStart + queryEnd, multiStart + multiEnd} {
-		w := request("REPORT", peoplePath, body)
-		require.Equal(t, 207, w.Code)
+		w := reportRequest(body, 207)
 		result, err := ParseMultiStatus(w.Body.Bytes(), DefaultXMLLimits())
 		require.NoError(t, err)
 		require.Len(t, result.Responses, 1)
 		assert.Equal(t, MultiStatusResponse{Href: paths[0], StatusCode: 200}, result.Responses[0])
 	}
-	limited := request("REPORT", peoplePath, queryStart+`<filter/><limit><nresults>1</nresults></limit></addressbook-query>`)
+	limited := reportRequest(queryStart+`<filter/><limit><nresults>1</nresults></limit></addressbook-query>`, 207)
 	result, err := ParseMultiStatus(limited.Body.Bytes(), DefaultXMLLimits())
 	require.NoError(t, err)
 	require.Len(t, result.Responses, 2)
@@ -424,12 +476,11 @@ func TestCardDAVServeSelectedFields(t *testing.T) {
 	const full = `<address-data/>`
 	const partial = `<address-data><prop name="fn" novalue="yes"/><prop name="EMAIL" novalue="no"/></address-data>`
 	for _, duplicate := range []string{full + partial, partial + full} {
-		assert.Equal(t, 400, request("REPORT", peoplePath, queryStart+"<D:prop>"+duplicate+"</D:prop>"+queryEnd).Code)
+		reportRequest(queryStart+"<D:prop>"+duplicate+"</D:prop>"+queryEnd, 400)
 	}
 	const fields = `<D:prop><D:getetag/>` + partial + `</D:prop>`
 	for _, report := range []string{queryStart + fields + queryEnd, multiStart + fields + multiEnd} {
-		w := request("REPORT", peoplePath, report)
-		require.Equal(t, 207, w.Code)
+		w := reportRequest(report, 207)
 		result, err := ParseMultiStatus(w.Body.Bytes(), DefaultXMLLimits())
 		require.NoError(t, err)
 		require.Len(t, result.Responses, 1)
@@ -442,7 +493,7 @@ func TestCardDAVServeSelectedFields(t *testing.T) {
 		assert.Contains(t, props.AddressData, "first@example.test")
 		assert.NotContains(t, props.AddressData, "First Example")
 		assert.NotContains(t, props.AddressData, "NOTE")
-		assert.Equal(t, 400, request("REPORT", peoplePath, strings.Replace(report, `novalue="yes"`, `novalue="bad"`, 1)).Code)
+		reportRequest(strings.Replace(report, `novalue="yes"`, `novalue="bad"`, 1), 400)
 	}
 }
 
