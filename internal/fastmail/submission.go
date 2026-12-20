@@ -36,9 +36,9 @@ func NewSubmitter(sendToken string, httpClient *http.Client) *Submitter {
 	return &Submitter{client: NewClient(sendToken, httpClient)}
 }
 
-func concreteAddress(raw string) bool {
+func bareAddress(raw string) bool {
 	parsed, err := mail.ParseAddress(raw)
-	return err == nil && parsed.Address == raw && !strings.Contains(raw, "*")
+	return err == nil && parsed.Address == raw
 }
 
 func (a ApprovedEmail) create() (submission, error) {
@@ -47,7 +47,7 @@ func (a ApprovedEmail) create() (submission, error) {
 			return submission{}, errors.New("missing approved JMAP identifier")
 		}
 	}
-	if !concreteAddress(a.From) {
+	if !bareAddress(a.From) || strings.Contains(a.From, "*") {
 		return submission{}, errors.New("invalid approved From")
 	}
 	item := submission{IdentityID: a.IdentityID, EmailID: a.EmailID}
@@ -55,7 +55,7 @@ func (a ApprovedEmail) create() (submission, error) {
 	seen := make(map[string]bool)
 	for _, field := range [][]string{a.To, a.Cc, a.Bcc} {
 		for _, recipient := range field {
-			if !concreteAddress(recipient) {
+			if !bareAddress(recipient) {
 				return submission{}, errors.New("invalid approved recipient")
 			}
 			if !seen[recipient] {
@@ -185,8 +185,8 @@ func submissionOutcome(response jmapResponse, method methodExpectation, emailID 
 		return SubmissionResult{}, ErrSubmissionUnknown
 	}
 	var result struct {
-		Type      string `json:"type"`
-		AccountID string `json:"accountId"`
+		Type      string         `json:"type"`
+		AccountID jsontext.Value `json:"accountId"`
 		Created   map[string]struct {
 			ID      string         `json:"id"`
 			EmailID jsontext.Value `json:"emailId"`
@@ -200,10 +200,17 @@ func submissionOutcome(response jmapResponse, method methodExpectation, emailID 
 	if json.Unmarshal(args, &result) != nil || len(result.Updated)+len(result.NotUpdated)+len(result.Destroyed)+len(result.NotDestroyed) != 0 {
 		return SubmissionResult{}, ErrSubmissionUnknown
 	}
+	// Method errors may omit accountId, but an explicit account must match.
+	var accountID string
+	if name != "error" || result.AccountID != nil {
+		if json.Unmarshal(result.AccountID, &accountID) != nil || accountID != method.accountID {
+			return SubmissionResult{}, ErrSubmissionUnknown
+		}
+	}
 	if name == "error" && definiteRejection(result.Type) && len(result.Created)+len(result.NotCreated) == 0 {
 		return SubmissionResult{}, ErrSubmissionRejected
 	}
-	if name != method.method || result.Type != "" || result.AccountID != method.accountID ||
+	if name != method.method || result.Type != "" ||
 		len(result.Created)+len(result.NotCreated) != 1 {
 		return SubmissionResult{}, ErrSubmissionUnknown
 	}

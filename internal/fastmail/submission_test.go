@@ -72,7 +72,7 @@ func TestSubmitApprovedEmail(t *testing.T) {
 		bccOnly    bool
 	}{
 		{"concrete alias and distinct recipients", `[{"email":"to@example.test"},{"email":"copy@example.test"},{"email":"hidden@example.test"}]`, false},
-		{"blind copies only", `[{"email":"hidden@example.test"},{"email":"to@example.test"}]`, true},
+		{"blind copies only with literal asterisk", `[{"email":"ops*alerts@example.test"},{"email":"to@example.test"}]`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := approvedFixture()
@@ -80,6 +80,8 @@ func TestSubmitApprovedEmail(t *testing.T) {
 			if tc.bccOnly {
 				a.To = nil
 				a.Cc = nil
+				a.Bcc[0] = "ops*alerts@example.test"
+				read = strings.Replace(read, "hidden@example.test", a.Bcc[0], 1)
 				read = strings.Replace(read, `"to":[{"email":"to@example.test"}],"cc":[{"email":"copy@example.test"}]`, `"to":null,"cc":null`, 1)
 			}
 			s, writes := fixtureSubmitter(t, writableSession, read, func(w http.ResponseWriter, r *http.Request) {
@@ -118,6 +120,7 @@ func TestSubmitPreflight(t *testing.T) {
 		{name: "wrong account", old: `"A"`, new: `"other"`},
 		{name: "wrong call", old: `"identity"`, new: `"email"`},
 		{name: "wrong identity", old: `"I"`, new: `"other"`},
+		{name: "approved wildcard From", changeApproval: func(a *ApprovedEmail) { a.From = "*@example.test" }, old: "mask@example.test", new: "*@example.test"},
 		{name: "wildcard", old: "mask@example.test", new: "*@example.test"},
 		{name: "unapproved alias", old: "mask@example.test", new: "private@example.test"},
 		{name: "wrong email", old: `"E"`, new: `"other"`},
@@ -140,6 +143,9 @@ func TestSubmitPreflight(t *testing.T) {
 				return s
 			}
 			read := strings.Replace(approvedRead, tc.old, tc.new, 1)
+			if a.From == "*@example.test" {
+				read = strings.ReplaceAll(approvedRead, tc.old, tc.new)
+			}
 			s, writes := fixtureSubmitter(t, session, read, http.NotFound)
 			got, err := s.Submit(t.Context(), a)
 			require.Error(t, err)
@@ -159,6 +165,8 @@ func TestSubmitOutcome(t *testing.T) {
 	}{
 		{"method error", rejectedTuple, "", true},
 		{"not created", `["EmailSubmission/set",{"accountId":"A","notCreated":{"send":{"type":"forbidden","description":"private"}}},"submit"]`, "", true},
+		{"method error for another account", strings.Replace(rejectedTuple, `"type":`, `"accountId":"other","type":`, 1), "", false},
+		{"method error for approved account", strings.Replace(rejectedTuple, `"type":`, `"accountId":"A","type":`, 1), "", true},
 		{"partial failure", strings.Replace(rejectedTuple, "forbidden", "serverPartialFail", 1), "", false},
 		{"wrong echoed email", strings.Replace(createdTuple, `"id":"S"`, `"id":"S","emailId":"other"`, 1), "", false},
 		{"untyped error", `["error",{},"submit"]`, "", false},
