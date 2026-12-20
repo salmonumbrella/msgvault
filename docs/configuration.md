@@ -1919,7 +1919,7 @@ document_profile = "documents"
 
 | Setting | Default | Effect |
 |---------|---------|--------|
-| `attachment_upload_consent` | `false` | Allow attachment bytes from all sources, including future imports, to leave msgvault. Without consent, status reports mirroring as disabled |
+| `attachment_upload_consent` | `false` | Allow attachment bytes and sender details from all sources, including future imports, to leave msgvault. Without consent, status reports mirroring as disabled |
 | `document_profile` | Empty | Docbank profile used to process mirrored attachments and search their text |
 | `attachment_folder` | `/msgvault` | Clean absolute virtual directory path; missing directories are created in Docbank |
 | `attachment_search_profile` | `""` | Name an existing Docbank processing profile for semantic/hybrid attachment retrieval. Does not queue processing or embeddings |
@@ -1952,8 +1952,18 @@ The mirror includes files retained after source deletion or hidden by
 deduplication, and excludes files whose attachment rows were removed. Hashless
 Slack or Discord attachments use the content hash from their local storage
 path. The mirror shares the same URL and credential rules as the audio route
-below. Its consent covers file transport only, while Docbank owns document
-processing consent and profiles. `all_sources_upload_consent` controls the
+below.
+
+With attachment upload consent, the mirror also sends sender details to
+Docbank servers that support `msgvault-sender/v1`. Each message sharing a
+file has its own opaque reference, archive ID, and sent time when available.
+For a saved person the mirror sends the vCard UID. Otherwise it sends the
+sender’s email address, phone number, or service and handle. It excludes
+recipients, subjects, and message links. The mirror revisits existing uploads
+in batches, so saving, merging, or deleting a person updates sender details
+without another file upload. Turning off consent stops future transfers.
+
+Docbank owns document processing consent and profiles. `all_sources_upload_consent` controls the
 audio and transcript route independently. When both routes are enabled, audio
 files are both mirrored as files and sent to the audio route.
 

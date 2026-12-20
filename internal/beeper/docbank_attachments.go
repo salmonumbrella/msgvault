@@ -98,11 +98,13 @@ func (w *AttachmentMirror) runPass(ctx context.Context, deadline time.Time) (boo
 		return false, endMediaPass(err)
 	}
 	processMore, processErr := w.processDocuments(ctx, queueDeadline)
-	uploadMore, err := w.drain(ctx, deadline)
+	// Leave a share of each pass for existing senders even during continuous imports.
+	uploadMore, err := w.drain(ctx, deadline.Add(-time.Until(deadline)/10))
 	if errors.Is(err, errBeeperMediaGateBusy) {
 		return false, processErr
 	}
-	return discoverMore || replayMore || processMore || uploadMore, errors.Join(processErr, endMediaPass(err))
+	senderErr := w.syncSenders(ctx, deadline)
+	return discoverMore || replayMore || processMore || uploadMore, errors.Join(processErr, endMediaPass(err), endMediaPass(senderErr))
 }
 
 // gated runs one Store step under the operation gate so backup freeze sees no writer.
