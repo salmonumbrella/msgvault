@@ -14,7 +14,7 @@ import (
 // Runtime-only consumers require an exact match and never run migrations.
 // TestSchemaVersionContract catches most missed bumps. API, cache and optional
 // vector backend versions are independent.
-const SchemaVersion = 72
+const SchemaVersion = 73
 
 // SchemaVersionContext reads the stored completion marker without migrating.
 // A missing marker identifies a legacy archive and returns zero.
@@ -78,20 +78,6 @@ func (s *Store) InitSchemaUnlessCurrentContext(ctx context.Context) error {
 func (s *Store) initCurrentSchemaContext(ctx context.Context, deferred *[]func(context.Context) error) error {
 	if err := s.validateArchiveUIDContext(ctx); err != nil {
 		return err
-	}
-	// Earlier builds of this schema had selections but no sync journal.
-	// The clock row is installed atomically with the initial membership.
-	exists, err := s.tableExistsContext(ctx, "carddav_book_clock")
-	if err != nil {
-		return err
-	}
-	if exists {
-		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM carddav_book_clock WHERE id=1)`).Scan(&exists); err != nil {
-			return err
-		}
-	}
-	if !exists {
-		return s.initSchemaPhasesContext(ctx, deferred)
 	}
 	if err := s.ensureAccountIdentityAddressKeys(ctx); err != nil {
 		return err

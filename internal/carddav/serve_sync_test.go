@@ -204,6 +204,8 @@ func TestCardDAVServeSyncProtocol(t *testing.T) {
 	}{
 		{"(Not <not a URI>)", 412}, {"(Not <urn:token with spaces>)", 412}, {"(Not <urn:bad%zz>)", 412},
 		{`(Not ["])`, 412}, {`(Not ["bad tag"])`, 412}, {`(Not [W/"ok]tag"])`, 207},
+		{"(Not <urn:example:a[b>)", 412}, {"(Not <https://[::1]/a[b>)", 412},
+		{"(Not <https://[::1]/a>)", 207}, {"(Not <urn:example:a%5Bb>)", 207},
 		{"(Not <DAV:no-lock>)", 207},
 		{"(<" + token + ">)", 207}, {"(<" + old + ">)", 412}, {"(Not <" + old + "> <" + token + ">)", 207},
 		{"<https://reader.example" + peoplePath + "> (<" + old + ">) (<" + token + ">)", 207},

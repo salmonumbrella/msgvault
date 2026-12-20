@@ -51,12 +51,12 @@ func TestCardDAVServeArchiveUpgrade(t *testing.T) {
 	var digest string
 	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT password_digest FROM carddav_devices").Scan(&digest))
 	assert.NotEqual(t, password, digest)
-	// Exercise populated draft archives lacking the journal and seed marker.
+	// Upgrade a populated version 72 archive through ordinary daemon startup.
 	held := insertPerson(t, st, "held", "Hidden")
 	selectLocalPerson(t, st, held)
 	_, err = st.AppendPersonNoteContext(ctx, store.PersonNoteAppendInput{PersonID: held, Text: "Review", Source: store.ProvenanceExtraction})
 	require.NoError(t, err)
-	for _, stmt := range []string{"DROP TABLE carddav_book_changes", "DROP TABLE carddav_book_clock"} {
+	for _, stmt := range []string{"DROP TABLE carddav_book_changes", "DROP TABLE carddav_book_clock", "UPDATE archive_metadata SET value='72' WHERE key='schema_version'"} {
 		_, err = st.DB().ExecContext(ctx, stmt)
 		require.NoError(t, err)
 	}

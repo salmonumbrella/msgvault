@@ -131,6 +131,11 @@ func validDAVStateToken(token string) bool {
 	if err != nil || !u.IsAbs() || strings.ContainsAny(token, "#<>\\^`{|}\"") {
 		return false
 	}
+	// Only a bracketed host can contain literal square brackets.
+	if strings.ContainsAny(token, "[]") && (!strings.HasPrefix(u.Host, "[") ||
+		strings.Count(token, "[") != 1 || strings.Count(token, "]") != 1) {
+		return false
+	}
 	for i := range len(token) {
 		if token[i] <= 0x20 || token[i] >= 0x7f {
 			return false
