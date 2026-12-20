@@ -602,7 +602,7 @@ func TestSMSBatchBoundsRejectedRecords(t *testing.T) {
 	var records strings.Builder
 	fmt.Fprintf(&records, `<smses count="%d">`, rejected+1)
 	for n := range rejected {
-		fmt.Fprintf(&records, `<sms address="+15550100001" date="%d" type="1" body="bad" />`, 1717214400000+n*1000)
+		fmt.Fprintf(&records, `<sms address="+15550100001" date="%d" type="1" body="bad" />`, 1717214400000+int64(n)*1000)
 	}
 	records.WriteString(`<sms address="+15550100001" date="1717214600000" type="1" body="after" /></smses>`)
 	dir := t.TempDir()
