@@ -250,13 +250,10 @@ func (s previewSnapshot) needsSync(now time.Time) bool {
 }
 
 func previewSupportsAddress(network string, kind ContactAddressKind) bool {
-	switch {
-	case kind == ContactAddressPhone:
+	if kind == ContactAddressPhone {
 		return network == "" || previewNetwork(network) != "unknown" && network != "wechat"
-	case kind == ContactAddressEmail:
-		return network == "" || network == "imessage"
 	}
-	return false
+	return kind == ContactAddressEmail && (network == "" || network == "imessage")
 }
 
 func previewNetwork(network string) string {
