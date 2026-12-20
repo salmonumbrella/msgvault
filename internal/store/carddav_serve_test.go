@@ -164,6 +164,51 @@ func TestCardDAVServeMalformedLegacyExport(t *testing.T) {
 	assert.Equal(t, map[string]bool{"broken": true}, changes)
 }
 
+func TestCardDAVServeLegacyInvalidUTF8Category(t *testing.T) {
+	for _, source := range []store.Provenance{store.ProvenanceExtraction, store.ProvenanceUser} {
+		t.Run(string(source), func(t *testing.T) {
+			ctx := t.Context()
+			st := testutil.NewSQLiteTestStore(t)
+			good := insertPerson(t, st, "valid", "Valid")
+			bad := insertPerson(t, st, "broken", "Broken")
+			selectLocalPerson(t, st, good)
+			// The inferred category belongs to a never-selected person.
+			// The declared one was added after approval.
+			var wantPending []int64
+			if source == store.ProvenanceUser {
+				selectLocalPerson(t, st, bad)
+				wantPending = []int64{bad}
+			}
+			category, err := st.AddPersonCategoryContext(ctx, bad, store.PersonCategoryInput{
+				OriginalValue: "Example\ufffd", Envelope: store.ValueEnvelopeInput{Source: source},
+			})
+			require.NoError(t, err)
+			// Version 72 stored the original bytes separately from the normalized key.
+			_, err = st.DB().ExecContext(ctx, "UPDATE person_categories SET original_value=?", "Example\xff")
+			require.NoError(t, err)
+			for _, stmt := range []string{
+				"DELETE FROM person_carddav_inference_state",
+				"DROP TABLE carddav_book_changes", "DROP TABLE carddav_book_clock",
+				"UPDATE archive_metadata SET value='72' WHERE key='schema_version'",
+			} {
+				_, err = st.DB().ExecContext(ctx, stmt)
+				require.NoError(t, err)
+			}
+			require.NoError(t, st.InitSchemaUnlessCurrentContext(ctx))
+			token, changes := localChanges(t, st, "")
+			assert.Equal(t, map[string]bool{"valid": true}, changes)
+			pending, err := st.PendingCardDAVExportReviews(ctx)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, wantPending, pending)
+			require.NoError(t, st.SupersedePersonCategoryContext(ctx, bad, category.Envelope.ID, nil))
+			assert.Equal(t, []int64{good}, exportedIDs(t, st))
+			selectLocalPerson(t, st, bad)
+			_, changes = localChanges(t, st, token)
+			assert.Equal(t, map[string]bool{"broken": true}, changes)
+		})
+	}
+}
+
 func TestCardDAVServeStandaloneRestore(t *testing.T) {
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
