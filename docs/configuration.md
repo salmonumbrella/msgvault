@@ -1689,17 +1689,16 @@ asynchronous post-sync behavior. Restart the daemon after changing push settings
 #### Microsoft Graph mail checks
 
 Add `msmail_source_ids = [23]` to `[email_push]`, replacing 23 with your
-Microsoft 365 or Outlook.com Graph mail source ID. Use exactly one enabled
-schedule with the source's exact account identifier and restart the daemon.
-The checks use existing credentials and need no public webhook.
+Microsoft 365 or Outlook.com Graph mail source ID. Checks use existing
+credentials and need no public webhook.
 
 Each check reads the saved deltas for previously synced folders. A change in
 any folder prompts a normal mailbox sync. Only the sync advances the cursors.
 An idle mailbox with 20 folders typically costs 20 requests per check. The
-daemon waits a minute between checks, longer if Graph requests a delay. The
-daemon skips checks during a mailbox sync. A sync waits for any check on the
-same mailbox to finish so both stay within Graph’s request limits. Keep cron enabled for the first sync, new folders, expired links
-and scans that exceed the one-minute time limit.
+daemon waits a minute between checks, longer if Graph requests a delay.
+Checks and syncs take turns on the same mailbox to stay within Graph's
+request limits. Cron covers the first sync, new folders, expired links and
+scans that exceed the one-minute time limit.
 
 #### Gmail notifications
 
