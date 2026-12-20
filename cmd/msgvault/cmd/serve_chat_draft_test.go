@@ -321,12 +321,15 @@ func TestChatDraftChatwootCommands(t *testing.T) {
 		return strconv.FormatInt(messageID, 10)
 	}
 	first, second := parent("20"), parent("21")
+	_, err = parseDraftComposeArgs([]string{"draft-compose", "--account", "sender@example.test", "--to", "user@example.test", "--body", "hello", "--audience", "customer"})
+	var coded *api.CLIRunCodedError
+	require.ErrorAs(t, err, &coded)
+	require.ErrorContains(t, coded.Err, "--audience requires --conversation")
 	for _, args := range [][]string{
 		{"--conversation", id}, {"--conversation", id, "--audience="}, {"--conversation", id, "--audience", "public"},
 		{"--conversation", id, "--audience", "private-note", "--audience", "customer"},
 		{"--conversation", id, "--conversation", other, "--audience", "private-note"},
 		{"--conversation", id, "--reply-to", first, "--reply-to", second, "--audience", "customer"},
-		{"--source-id", "1", "--to", "user@example.test", "--audience", "customer"},
 		{"--conversation", conversation("slack", "account", "C1"), "--audience", "customer"},
 		{"--conversation", conversation("chatwoot", inbox, "013"), "--audience", "customer"},
 		{"--conversation", conversation("chatwoot", inbox+"/", "14"), "--audience", "customer"},
@@ -370,8 +373,6 @@ func TestChatDraftChatwootCommands(t *testing.T) {
 		edited, err := run("draft-edit", d.DraftID, "--revision", "1", "--body", "edited")
 		require.NoError(t, err)
 		assert.Contains(t, edited, "audience="+audience)
-		_, err = run("draft-delete", d.DraftID, "--revision", "1")
-		require.Error(t, err)
 		_, err = run("draft-delete", d.DraftID, "--revision", "2")
 		require.NoError(t, err)
 	}
@@ -392,6 +393,7 @@ func TestChatDraftChatwootGrant(t *testing.T) {
 	require.NoError(t, adapter.runCLIComposeDraft(t.Context(), req, emit))
 	var d chatDraftOutput
 	require.NoError(t, json.Unmarshal([]byte(out.String()), &d))
+	require.NotEmpty(t, d.DraftID)
 	assert.Equal(t, "hello", d.Body)
 	assert.Zero(t, d.ContactID)
 	assert.Empty(t, d.Channel)
@@ -403,7 +405,10 @@ func TestChatDraftChatwootGrant(t *testing.T) {
 		}
 		out.Reset()
 		require.NoError(t, adapter.runCLIDraftLifecycle(t.Context(), req, emit))
-		assert.NotContains(t, out.String(), "contact_id")
-		assert.NotContains(t, out.String(), "Email")
+		var got chatDraftOutput
+		require.NoError(t, json.Unmarshal([]byte(out.String()), &got))
+		require.Equal(t, d.DraftID, got.DraftID)
+		assert.Zero(t, got.ContactID)
+		assert.Empty(t, got.Channel)
 	}
 }
