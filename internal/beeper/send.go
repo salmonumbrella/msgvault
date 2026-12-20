@@ -14,6 +14,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -139,13 +140,13 @@ var ErrArchivedMessageMismatch = errors.New("archived message identity or timest
 
 // VerifyArchivedMessage checks that an archived reply target still names the
 // same live message.
-func (c *Client) VerifyArchivedMessage(ctx context.Context, chatID, messageID string, sentAt time.Time) error {
+func (c *Client) VerifyArchivedMessage(ctx context.Context, accountID, chatID, messageID string, sentAt time.Time) error {
 	message, err := c.GetMessage(ctx, chatID, messageID)
 	if err != nil {
 		return err
 	}
 	delta := message.Timestamp.Sub(sentAt)
-	if !persistsMessageRow(message) || message.ID != messageID || message.ChatID != chatID || delta < -archivedSampleTolerance || delta > archivedSampleTolerance {
+	if !persistsMessageRow(message) || message.ID != messageID || message.ChatID != chatID || (message.AccountID != "" && strings.TrimSpace(message.AccountID) != accountID) || delta < -archivedSampleTolerance || delta > archivedSampleTolerance {
 		return fmt.Errorf("archived reply target no longer matches Beeper: %w", ErrArchivedMessageMismatch)
 	}
 	return nil

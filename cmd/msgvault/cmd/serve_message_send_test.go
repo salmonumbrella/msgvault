@@ -63,6 +63,10 @@ func (f *fakeBeeperSend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+replacementChat+"/messages/"+replacementParent:
 		_, _ = fmt.Fprintf(w, `{"id":%q,"chatID":%q,"timestamp":%q}`, replacementParent, replacementChat, messageSendTestSentAt.Format(time.RFC3339))
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+messageSendTestChat+"/messages/"+messageSendTestReply:
+		if f.parentState == "foreign account" {
+			_, _ = fmt.Fprintf(w, `{"id":%q,"chatID":%q,"timestamp":%q,"accountID":"other-account"}`, messageSendTestReply, messageSendTestChat, messageSendTestSentAt.Format(time.RFC3339))
+			return
+		}
 		_, _ = fmt.Fprintf(w, `{"id":%q,"chatID":%q,"timestamp":%q,"isDeleted":%t,"isHidden":%t}`, messageSendTestReply, messageSendTestChat, messageSendTestSentAt.Format(time.RFC3339), f.parentState == "deleted", f.parentState == "hidden")
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+messageSendTestChat:
 		merge := "null"
@@ -540,6 +544,27 @@ func TestMessageSendRefusesUnavailableParent(t *testing.T) {
 			_, _, err := f.run(t, api.CLIRunRequest{}, "--file", file, "--reply-to", strconv.FormatInt(id, 10))
 			assertBeeperDraftCode(t, err, "invalid_reply_target")
 			assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat, "GET /v1/chats/" + messageSendTestChat + "/messages/" + messageSendTestReply}, f.beeper.requests)
+		})
+	}
+}
+
+func TestBeeperReplyRefusesForeignParentAccount(t *testing.T) {
+	for _, action := range []string{"preview", "send"} {
+		t.Run(action, func(t *testing.T) {
+			f := newMessageSendFixture(t, "direct_chat")
+			f.beeper.parentState = "foreign account"
+			f.beeper.capabilities = `{"reply":2,"thread":2}`
+			id := f.archiveReplyMessage(t, messageSendTestReply)
+			var err error
+			if action == "preview" {
+				_, err = f.preview(t, nil, id, "--json")
+			} else {
+				file := filepath.Join(t.TempDir(), "photo.txt")
+				require.NoError(t, os.WriteFile(file, []byte("content"), 0600))
+				_, _, err = f.run(t, api.CLIRunRequest{}, "--body", "Yes", "--file", file, "--reply-to", strconv.FormatInt(id, 10))
+			}
+			assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat, "GET /v1/chats/" + messageSendTestChat + "/messages/" + messageSendTestReply}, f.beeper.requests)
+			assertBeeperDraftCode(t, err, "invalid_reply_target")
 		})
 	}
 }

@@ -206,7 +206,7 @@ func TestVerifyArchivedMessage(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(Message{ID: tc.id, ChatID: tc.chat, Timestamp: sentAt.Add(tc.delta)})
 			}))
 			defer server.Close()
-			err := NewClient(server.URL, testToken, 1000).VerifyArchivedMessage(t.Context(), "chat", "message", sentAt)
+			err := NewClient(server.URL, testToken, 1000).VerifyArchivedMessage(t.Context(), "account", "chat", "message", sentAt)
 			if tc.ok {
 				require.NoError(t, err)
 			} else {
