@@ -2082,13 +2082,30 @@ func automaticMessageBody(msg *query.MessageDetail) (string, string) {
 	return msg.BodyText, bodyFormatText
 }
 
+// originalByteOffset translates increasing byte offsets in strings.ToLower(body).
+// Lowercasing preserves rune count but can change individual rune widths.
+func originalByteOffset(body, lowerBody string) func(int) int {
+	original, lower := 0, 0
+	return func(target int) int {
+		for lower < target {
+			_, width := utf8.DecodeRuneInString(body[original:])
+			_, lowerWidth := utf8.DecodeRuneInString(lowerBody[lower:])
+			original += width
+			lower += lowerWidth
+		}
+		return original
+	}
+}
+
 func findTermMatches(body, term string) []messageMatch {
 	if body == "" || term == "" {
 		return nil
 	}
 	lowerBody := strings.ToLower(body)
 	lowerTerm := strings.ToLower(term)
-	termLen := len(term)
+	// Overlapping matches advance their starts and ends independently.
+	matchStart := originalByteOffset(body, lowerBody)
+	matchEnd := originalByteOffset(body, lowerBody)
 	var matches []messageMatch
 	searchFrom := 0
 	for {
@@ -2096,13 +2113,14 @@ func findTermMatches(body, term string) []messageMatch {
 		if idx < 0 {
 			break
 		}
-		pos := searchFrom + idx
-		searchFrom = pos + 1
-		start, end := contextWindow(len(body), pos, termLen, searchContextChars)
-		charOffset := pos
+		lowerPos := searchFrom + idx
+		searchFrom = lowerPos + 1
+		pos := matchStart(lowerPos)
+		length := matchEnd(lowerPos+len(lowerTerm)) - pos
+		start, end := contextWindow(len(body), pos, length, searchContextChars)
 		line := lineNumberAt(body, pos)
 		matches = append(matches, messageMatch{
-			CharOffset: &charOffset,
+			CharOffset: &pos,
 			Snippet:    bodyByteSlice(body, start, end),
 			Line:       &line,
 		})
