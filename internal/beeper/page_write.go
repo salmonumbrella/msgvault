@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"time"
 
 	"go.kenn.io/msgvault/internal/store"
 )
 
 type preparedMessage struct {
 	m           *Message
+	retiredID   int64
 	refresh     bool
 	sender      int64
 	mentions    []int64
@@ -22,15 +24,18 @@ type preparedMessage struct {
 	mediaReady  bool
 }
 
+type pageMode struct {
+	refresh     bool
+	insertFloor time.Time
+}
+
 // processPage resolves participants and fetches reaction targets and media
 // before taking the store's shared identity lock and source write fence.
-func (imp *Importer) processPage(ctx context.Context, cc *chatScope, messages []*Message, refresh bool, existing map[string]int64, sum *ImportSummary) error {
+func (imp *Importer) processPage(ctx context.Context, cc *chatScope, messages []*Message, mode pageMode, existing map[string]int64, sum *ImportSummary) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if existing == nil {
-		existing = make(map[string]int64)
-	}
+	var prepErr error
 	before := *sum
 	// A reaction may refresh a message already seen in this page. Its media
 	// must reflect earlier events even though their rows are not committed yet.
@@ -42,12 +47,13 @@ func (imp *Importer) processPage(ctx context.Context, cc *chatScope, messages []
 		}
 		p := preparedMessage{m: m, refresh: m.Type == "REACTION"}
 		if p.refresh {
-			if !refresh || m.LinkedMessageID == "" {
+			if !mode.refresh || m.LinkedMessageID == "" {
 				continue
 			}
 			target, err := imp.reactionTarget(ctx, cc, m, existing, sum)
 			if err != nil {
-				return err
+				prepErr = err
+				break
 			}
 			if target == nil {
 				continue
@@ -57,20 +63,30 @@ func (imp *Importer) processPage(ctx context.Context, cc *chatScope, messages []
 			continue
 		}
 		if !p.m.IsDeleted {
-			if !p.refresh && existing[m.ID] == 0 && cc.opts.hasInvalidatedMessages {
-				id, skip, err := imp.tryReconnectInvalidatedMessage(ctx, cc, m, sum)
+			id := existing[p.m.ID]
+			if id == 0 && cc.opts.hasInvalidatedMessages {
+				match, skip, err := imp.findInvalidatedMatch(ctx, cc, p.m, sum)
 				if err != nil {
-					return err
+					prepErr = err
+					break
 				}
 				if skip {
 					continue
 				}
-				if id != 0 {
-					existing[m.ID] = id
-				}
+				p.retiredID = match
+				id = match
 			}
-			if err := imp.prepareMessage(ctx, cc, &p, existing[p.m.ID], sum, media[p.m.ID]); err != nil {
-				return err
+			// Keep-history backfills and reaction refreshes may update retired
+			// messages before the floor, but must not insert unknown history.
+			floor := mode.insertFloor
+			if p.refresh && !cc.opts.Full && !cc.cs.ReanchorBackfill && cc.cs.ReconcileAfter != "" {
+				floor = parseReconcileAfter(cc.cs.ReconcileAfter)
+			}
+			if id == 0 && !floor.IsZero() && (p.refresh || !p.m.Timestamp.IsZero()) && p.m.Timestamp.Before(floor) {
+				continue
+			}
+			if prepErr = imp.prepareMessage(ctx, cc, &p, id, sum, media[p.m.ID]); prepErr != nil {
+				break
 			}
 			if p.attachments != nil {
 				media[p.m.ID] = p.attachments
@@ -81,10 +97,17 @@ func (imp *Importer) processPage(ctx context.Context, cc *chatScope, messages []
 			break
 		}
 	}
-	if len(page) == 0 {
-		return ctx.Err()
+	// Preserve completed work on a retry or budget stop. The caller still
+	// needs the preparation error to keep its cursor at the start of the page.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return imp.writePage(ctx, cc, page, existing, sum, before)
+	if len(page) > 0 {
+		if err := imp.writePage(ctx, cc, page, existing, sum, before); err != nil {
+			return err
+		}
+	}
+	return prepErr
 }
 
 func (imp *Importer) prepareMessage(ctx context.Context, cc *chatScope, p *preparedMessage, id int64, sum *ImportSummary, prior []store.AttachmentRef) error {
@@ -126,16 +149,26 @@ func (imp *Importer) writePage(ctx context.Context, cc *chatScope, page []prepar
 			m := p.m
 			var id int64
 			var unfinished bool
+			var auxTxErr error
 			itemErr, txErr := imp.store.WithSourceWriteSavepoint(ctx, func() error {
 				if m.IsDeleted {
 					return imp.store.MarkMessageDeletedContext(ctx, cc.sourceID, m.ID)
 				}
+				if p.retiredID != 0 && existing[m.ID] == 0 {
+					rekeyed, err := imp.store.RekeyInvalidatedBeeperMessage(ctx, cc.sourceID, p.retiredID, m.ID)
+					if err != nil {
+						return err
+					}
+					if !rekeyed {
+						return fmt.Errorf("retired Beeper message %d no longer available", p.retiredID)
+					}
+				}
 				var err error
-				id, unfinished, err = imp.persistMessage(ctx, cc, p, sum)
+				id, unfinished, err, auxTxErr = imp.persistMessage(ctx, cc, p, sum)
 				return err
 			})
-			if txErr != nil {
-				return txErr
+			if txErr != nil || auxTxErr != nil {
+				return errors.Join(txErr, auxTxErr)
 			}
 			if itemErr != nil {
 				sum.Errors++
@@ -154,7 +187,7 @@ func (imp *Importer) writePage(ctx context.Context, cc *chatScope, page []prepar
 			if p.refresh {
 				sum.ReactionsRefreshed++
 			}
-			if existing[m.ID] != 0 {
+			if existing[m.ID] != 0 || p.retiredID != 0 {
 				sum.MessagesUpdated++
 			} else {
 				sum.MessagesAdded++
@@ -186,7 +219,7 @@ func (imp *Importer) writePage(ctx context.Context, cc *chatScope, page []prepar
 
 // Auxiliary writes are retryable. Isolate each one so even a PostgreSQL
 // statement error leaves the rest of the message writable.
-func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, p *preparedMessage, sum *ImportSummary) (int64, bool, error) {
+func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, p *preparedMessage, sum *ImportSummary) (id int64, unfinished bool, itemErr, txErr error) {
 	m := p.m
 	msg, text := mapMessage(m, cc.convID, cc.sourceID)
 	if p.sender != 0 {
@@ -194,14 +227,13 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, p *prepa
 	}
 	id, err := imp.store.UpsertMessageContext(ctx, &msg)
 	if err != nil {
-		return 0, false, err
+		return 0, false, err, nil
 	}
 	html := MessageHTML(m)
 	if err := imp.store.UpsertMessageBodyContext(ctx, id, sql.NullString{String: text, Valid: text != ""}, sql.NullString{String: html, Valid: html != ""}); err != nil {
-		return 0, false, err
+		return 0, false, err, nil
 	}
-	unfinished := !p.mediaReady
-	var txErr error
+	unfinished = !p.mediaReady
 	auxiliary := func(write func() error) {
 		if txErr != nil {
 			return
@@ -235,14 +267,14 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, p *prepa
 	})
 	auxiliary(func() error { return imp.store.ReplaceReactionsContext(ctx, id, p.reactions) })
 	if txErr != nil {
-		return 0, false, txErr
+		return 0, false, nil, txErr
 	}
 	raw := []byte(m.Raw)
 	if len(raw) == 0 {
 		raw, err = json.Marshal(m, json.Deterministic(true))
 		if err != nil {
-			return 0, false, fmt.Errorf("marshal beeper message raw archive: %w", err)
+			return 0, false, fmt.Errorf("marshal beeper message raw archive: %w", err), nil
 		}
 	}
-	return id, unfinished, imp.store.UpsertMessageRawWithFormatContext(ctx, id, raw, rawArchiveFormat)
+	return id, unfinished, imp.store.UpsertMessageRawWithFormatContext(ctx, id, raw, rawArchiveFormat), nil
 }

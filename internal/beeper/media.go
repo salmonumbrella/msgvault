@@ -220,7 +220,8 @@ func (imp *Importer) prepareAttachments(ctx context.Context, syncID, messageID i
 	// refs: the replace below clears the stale rows, including pending
 	// markers that BackfillMedia would otherwise revisit forever.
 	if len(m.Attachments) == 0 && len(existing) == 0 {
-		return nil, true
+		// Repeat an explicit clear in case the previous event rolls back.
+		return prior, true
 	}
 	policy := effectiveMediaPolicy(opts)
 	maxBytes := policy.MaxBytes

@@ -87,7 +87,7 @@ type chatScope struct {
 	// (or messages omitting accountID) are archived under this source.
 	merged bool
 	// Reconnection context populated during backfillChat when the source still
-	// has retired (msgvault-invalidated:*) rows so tryReconnectInvalidatedMessage
+	// has retired (msgvault-invalidated:*) rows so findInvalidatedMatch
 	// can verify bidirectional uniqueness across nearby live messages without
 	// refetching already-loaded pages.
 	reconnectPrevPage    []Message
@@ -1784,28 +1784,9 @@ func (imp *Importer) backfillChat(ctx context.Context, cc *chatScope, state *Syn
 			if !cc.ownsMessage(m) {
 				continue
 			}
-			if !insertFloor.IsZero() && persistsMessageRow(m) && !m.Timestamp.IsZero() && m.Timestamp.Before(insertFloor) {
-				if _, ok := existing[m.ID]; !ok {
-					if cc.opts.hasInvalidatedMessages {
-						reconnectedID, skipInsert, rerr := imp.tryReconnectInvalidatedMessage(ctx, cc, m, sum)
-						if rerr != nil {
-							if errors.Is(rerr, errRetryPage) {
-								return nil
-							}
-							return rerr
-						}
-						if skipInsert || reconnectedID == 0 {
-							continue
-						}
-						existing[m.ID] = reconnectedID
-					} else {
-						continue
-					}
-				}
-			}
 			messages = append(messages, m)
 		}
-		if err := imp.processPage(ctx, cc, messages, false, existing, sum); err != nil {
+		if err := imp.processPage(ctx, cc, messages, pageMode{insertFloor: insertFloor}, existing, sum); err != nil {
 			if errors.Is(err, errRetryPage) {
 				return nil
 			}
@@ -1927,7 +1908,7 @@ func (imp *Importer) incrementalChat(ctx context.Context, cc *chatScope, sum *Im
 		if err != nil {
 			return fmt.Errorf("look up archived Beeper messages: %w", err)
 		}
-		if err := imp.processPage(ctx, cc, messages, true, existing, sum); err != nil {
+		if err := imp.processPage(ctx, cc, messages, pageMode{refresh: true}, existing, sum); err != nil {
 			if errors.Is(err, errRetryPage) {
 				return nil
 			}
@@ -2048,7 +2029,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			// no refetch.
 			messages = append(messages, m)
 		}
-		if err := imp.processPage(ctx, cc, messages, false, existing, sum); err != nil {
+		if err := imp.processPage(ctx, cc, messages, pageMode{}, existing, sum); err != nil {
 			if errors.Is(err, errRetryPage) {
 				return nil
 			}
@@ -2180,7 +2161,7 @@ func (imp *Importer) reactionTarget(ctx context.Context, cc *chatScope, m *Messa
 	if target.IsHidden || target.Type == "REACTION" {
 		return nil, nil
 	}
-	if _, ok := existing[target.ID]; !ok {
+	if _, ok := existing[target.ID]; !ok && target.ID != m.LinkedMessageID {
 		found, lerr := imp.store.MessageExistsBatchContext(ctx, cc.sourceID, []string{target.ID})
 		if lerr != nil {
 			return nil, fmt.Errorf("look up archived Beeper message: %w", lerr)
@@ -2189,37 +2170,18 @@ func (imp *Importer) reactionTarget(ctx context.Context, cc *chatScope, m *Messa
 			existing[target.ID] = id
 		}
 	}
-	_, existed := existing[target.ID]
-	if !existed && cc.opts.hasInvalidatedMessages {
-		reconnectedID, skipInsert, rerr := imp.tryReconnectInvalidatedMessage(ctx, cc, target, sum)
-		if rerr != nil {
-			return nil, rerr
-		}
-		if skipInsert {
-			return nil, nil
-		}
-		if reconnectedID > 0 {
-			existing[target.ID] = reconnectedID
-			existed = true
-		}
-	}
-	if !existed && !cc.opts.Full && !cc.cs.ReanchorBackfill && cc.cs.ReconcileAfter != "" {
-		if floor := parseReconcileAfter(cc.cs.ReconcileAfter); !floor.IsZero() && target.Timestamp.Before(floor) {
-			return nil, nil
-		}
-	}
 	return target, nil
 }
 
-// tryReconnectInvalidatedMessage checks whether a live message not currently
+// findInvalidatedMatch checks whether a live message not currently
 // matched by source_message_id corresponds to a retired (msgvault-invalidated:*)
 // archived message from a prior Beeper re-anchor (for example, during --full
 // runs or reaction refreshes targeting messages older than the re-anchor
-// overlap window). A unique stable-identifier match is rekeyed in place so the
-// subsequent upsert updates the existing row without duplicating history. An
+// overlap window). A unique match is returned for rekeying
+// inside the same savepoint as the live message upsert. An
 // ambiguous or uncertain match is recorded as an error and skipped rather than
 // guessing or duplicating.
-func (imp *Importer) tryReconnectInvalidatedMessage(
+func (imp *Importer) findInvalidatedMatch(
 	ctx context.Context,
 	cc *chatScope,
 	m *Message,
@@ -2329,14 +2291,7 @@ func (imp *Importer) tryReconnectInvalidatedMessage(
 		ambiguousArchToLive = len(matched) == 1 && len(matches.archToLive[matched[0]]) > 1
 
 		if windowComplete && len(matched) == 1 && !ambiguousArchToLive && !hasUncertainRaw {
-			targetID := retiredEv[matched[0]].dbID
-			rekeyed, rerr := imp.store.RekeyInvalidatedBeeperMessage(ctx, cc.sourceID, targetID, m.ID)
-			if rerr != nil {
-				return 0, false, rerr
-			}
-			if rekeyed {
-				return targetID, false, nil
-			}
+			return retiredEv[matched[0]].dbID, false, nil
 		}
 	}
 
@@ -2383,7 +2338,7 @@ func (imp *Importer) tryReconnectInvalidatedMessage(
 const maxReconnectNeighborPages = 5
 
 // nearbyLiveMessagesForReconnect gathers persisted live messages around ts
-// (within ±2*archivedSampleTolerance) so tryReconnectInvalidatedMessage can
+// (within ±2*archivedSampleTolerance) so findInvalidatedMatch can
 // verify bidirectional uniqueness across nearby live candidates without
 // letting whichever live message arrives first claim a shared archived row.
 // It returns complete=false if the page bound is reached before scanning past

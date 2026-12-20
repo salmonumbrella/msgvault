@@ -1557,13 +1557,18 @@ func TestImportReactionTargetTransientErrorRetries(t *testing.T) {
 	imp, st, done := newTestImporter(t, f)
 	defer done()
 
-	_, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal"})
+	opts := mediaImportOptions(t)
+	_, err := imp.Import(t.Context(), opts)
 	require.NoError(err)
 
 	// A reaction arrives for an old message, but fetching the target fails
 	// transiently: the cursor must NOT advance past the event, or the
 	// reaction would be lost forever (target is outside the reconcile window).
 	ch := f.chat("!e2e:beeper.local")
+	before := latestBeeperState(t, imp).Chats[ch.ID].Newest
+	photo := mediaChat().Msgs[0]
+	photo.SortKey = 301
+	f.setAsset("mxc://beeper.local/photo1", []byte("hello bytes"))
 	ch.Msgs[5].Reactions = []map[string]any{
 		{"id": "@signal_bob:beeper.local", "reactionKey": "🔥", "participantID": "@signal_bob:beeper.local", "emoji": true},
 	}
@@ -1572,10 +1577,17 @@ func TestImportReactionTargetTransientErrorRetries(t *testing.T) {
 		Type: "REACTION", IsHidden: true, LinkedMessageID: "m5",
 		SenderID: "@signal_bob:beeper.local", SenderName: "Bob",
 	})
+	// The API serves the newer photo first.
+	f.appendMsg(ch.ID, photo)
 	f.setMessageGetFailure("m5", true)
 
-	sum, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal"})
+	sum, err := imp.Import(t.Context(), opts)
 	require.ErrorContains(err, "partial Beeper sync")
+	assert.Equal(before, latestBeeperState(t, imp).Chats[ch.ID].Newest)
+	assert.EqualValues(1, sum.AttachmentsDownloaded)
+	var hash string
+	require.NoError(st.DB().QueryRowContext(t.Context(), `SELECT a.content_hash FROM attachments a JOIN messages m ON m.id = a.message_id WHERE m.source_message_id = 'p0'`).Scan(&hash))
+	assert.NotEmpty(hash)
 	assert.Positive(sum.FetchErrors, "transient target failure must be recorded as a fetch error")
 	cf := sum.FailedChats["!e2e:beeper.local"]
 	require.NotNil(cf)
@@ -1586,9 +1598,10 @@ func TestImportReactionTargetTransientErrorRetries(t *testing.T) {
 
 	// Healed: the next run re-delivers the reaction event and archives it.
 	f.setMessageGetFailure("m5", false)
-	sum, err = imp.Import(t.Context(), ImportOptions{AccountID: "signal"})
+	sum, err = imp.Import(t.Context(), opts)
 	require.NoError(err)
 	assert.EqualValues(1, sum.ReactionsRefreshed)
+	assert.Zero(sum.AttachmentsDownloaded)
 
 	var reactionValue string
 	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`
