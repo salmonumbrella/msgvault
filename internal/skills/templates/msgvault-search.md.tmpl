@@ -29,6 +29,7 @@ whole query is optional.
 | `label:` (alias `l:`) | Gmail label | label name |
 | `list:` (alias `list-id:`) | List-Id literal substring | text; quote values containing spaces |
 | `has:attachment` | has ≥1 attachment | — |
+| `filename:` | case-insensitive literal substring of an attachment filename | text, quoted if it contains spaces |
 | `before:` `after:` | sent date | `YYYY-MM-DD` |
 | `older_than:` `newer_than:` | relative age | `7d`, `2w`, `1m`, `1y` |
 | `larger:` `smaller:` | whole-message size | `5M`, `100K`, `1G` |
@@ -80,6 +81,22 @@ msgvault export-eml 12345 -o message.eml
 `show-message --json` returns full headers, recipients, labels, an
 `attachments` array, and `body_text` / `body_html`. `export-eml` writes
 the raw MIME message (attachments included); `-o -` streams to stdout.
+
+## Find an attachment and read its thread
+
+Pass the matching message's `id` to `show-thread`. The `conversation_id`
+identifies the thread and cannot be used as the message ID.
+
+```bash
+msgvault search 'filename:"project plan.pdf"' --json
+# If the matching message's id is 123
+msgvault show-thread 123 --json --limit 50 --offset 0
+```
+
+Messages appear oldest first. While `has_more` is true, add the number of
+entries in the current page's `messages` array to `--offset` and run
+`show-thread` again. Add `--strip-quoted=false` to keep quoted replies
+and signatures.
 
 ## Recipes
 
