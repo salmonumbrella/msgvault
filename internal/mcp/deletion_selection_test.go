@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -181,20 +182,23 @@ func TestPreviewBulkAction(t *testing.T) {
 }
 
 func TestPreviewBulkActionRefusals(t *testing.T) {
-	backend := &recordingOperations{}
-	h := &handlers{deletionSelections: backend}
+	schema, err := previewBulkActionDefinition().inputSchema.Resolve(nil)
+	require.NoError(t, err)
 	selection := map[string]any{"mode": "all_matching", "cache_revision": "rev", "predicate": map[string]any{}, "search_provenance": map[string]any{}}
+	require.NoError(t, schema.Validate(map[string]any{"action": ToolStageDeletion, "selection": selection}))
+	unknown := maps.Clone(selection)
+	unknown["predicate"] = map[string]any{"unknown": true}
 	for _, args := range []map[string]any{
+		{"selection": selection},
+		{"action": ToolStageDeletion},
 		{"action": "delete", "selection": selection},
 		{"action": ToolStageDeletion, "selection": nil},
 		{"action": ToolStageDeletion, "selection": selection, "extra": true},
-		{"action": ToolStageDeletion, "selection": map[string]any{"predicate": map[string]any{"unknown": 1}}},
+		{"action": ToolStageDeletion, "selection": unknown},
 	} {
-		result, err := h.previewBulkAction(t.Context(), toolRequest{arguments: args})
-		require.NoError(t, err)
-		assert.True(t, result.isError)
+		assert.Error(t, schema.Validate(args), "arguments: %#v", args)
 	}
-	assert.Empty(t, backend.names)
+
 	req := toolRequest{arguments: map[string]any{"action": ToolStageDeletion, "selection": selection}}
 	for _, code := range []string{"archive_revision_changed", "multi_account_selection"} {
 		backend := &recordingOperations{}
@@ -202,7 +206,7 @@ func TestPreviewBulkActionRefusals(t *testing.T) {
 			backend.results = append(backend.results, &OperationResult{Output: generated.ExplorePreflightResponse{Count: 2, DeletableCount: 2, OperationToken: "private-grant"}})
 		}
 		backend.results = append(backend.results, &OperationResult{IsError: true, Output: map[string]any{"error": code}})
-		h.deletionSelections = backend
+		h := &handlers{deletionSelections: backend}
 		result, err := h.previewBulkAction(t.Context(), req)
 		require.NoError(t, err)
 		require.True(t, result.isError)

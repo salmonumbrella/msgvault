@@ -63,9 +63,6 @@ type bulkActionPreview struct {
 }
 
 func (h *handlers) previewBulkAction(ctx context.Context, req toolRequest) (*toolResult, error) {
-	if len(req.arguments) != 2 || req.arguments["action"] != ToolStageDeletion {
-		return toolErrorResult("preview requires action stage_deletion and selection"), nil
-	}
 	return h.runDeletionSelection(ctx, req, toolPreviewBulkAction)
 }
 
@@ -79,9 +76,6 @@ func (h *handlers) stageDeletionSelection(ctx context.Context, req toolRequest) 
 func (h *handlers) runDeletionSelection(ctx context.Context, req toolRequest, tool string) (*toolResult, error) {
 	if h.deletionSelections == nil {
 		return toolErrorResult("selection staging is not supported by this daemon"), nil
-	}
-	if req.arguments["selection"] == nil {
-		return toolErrorResult("selection is required"), nil
 	}
 	var selection generated.ExploreSelection
 	data, err := json.Marshal(req.arguments["selection"])
