@@ -219,7 +219,7 @@ func emailPushRealIMAPWake(t *testing.T, addr string) (*store.Store, *store.Sour
 	bindings, err := emailPushBindings(t.Context(), cfg, st, s, slog.New(slog.DiscardHandler))
 	requirements.NoError(err)
 	s.WithAccountWakeSyncFunc(emailPushWakeSync(bindings, st, func(ctx context.Context, current *store.Source) (*gmail.SyncSummary, error) {
-		return runEmailPushSource(ctx, current, st, state, nil)
+		return runEmailPushSource(ctx, current, emailPushBinding{}, st, state, nil)
 	}))
 	return st, src, s, results
 }

@@ -55,10 +55,19 @@ var systemFolders = map[string]string{
 
 // Options configures one sync of one mailbox.
 type Options struct {
+	// ReserveProbe leaves one mailbox request slot for a concurrent delta check.
+	ReserveProbe   bool
+	Bound          *BoundImport
 	Email          string
 	AttachmentsDir string
 	RelayedSenders []mime.RelayedSenderRule
 	Progress       func(string)
+}
+
+// BoundImport ties a wake to the original account under caller-held ownership.
+type BoundImport struct {
+	Execution *store.SyncExecution
+	Current   func(context.Context, *store.Store) (*store.Source, error)
 }
 
 // Summary reports what one sync did.
@@ -78,7 +87,12 @@ type Summary struct {
 // the last sync. Known messages are refreshed when delta reports an update.
 func Import(ctx context.Context, st *store.Store, c *Client, opts Options, log *slog.Logger) (sum *Summary, err error) {
 	start := time.Now()
-	src, err := st.GetOrCreateSource(SourceType, opts.Email)
+	var src *store.Source
+	if opts.Bound != nil {
+		src, err = opts.Bound.Current(ctx, st)
+	} else {
+		src, err = st.GetOrCreateSource(SourceType, opts.Email)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +109,12 @@ func Import(ctx context.Context, st *store.Store, c *Client, opts Options, log *
 	}
 
 	rederive.Heal(ctx, log, st, src)
-	syncID, err := st.StartSync(src.ID, SourceType)
+	var syncID int64
+	if opts.Bound != nil {
+		syncID, err = opts.Bound.Execution.StartSyncContext(ctx, SourceType, "")
+	} else {
+		syncID, err = st.StartSync(src.ID, SourceType)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -686,7 +705,11 @@ func (s *syncer) download(ctx context.Context, folderID string, msgs []DeltaMess
 		}
 		return nil
 	})
-	for range fetchWorkers {
+	workers := fetchWorkers
+	if s.opts.ReserveProbe {
+		workers--
+	}
+	for range workers {
 		g.Go(func() error {
 			for m := range jobs {
 				raw, err := s.c.GetMIME(gctx, m.ID)

@@ -289,7 +289,7 @@ func TestGmailPushIngestionRejectsForeignTokenAndHonorsSpamTrash(t *testing.T) {
 		requirements.NoError(st.UpdateSourceSyncCursor(source.ID, "1000"))
 		source, err = st.GetSourceByID(source.ID)
 		requirements.NoError(err)
-		_, err = runEmailPushSource(t.Context(), source, st, state, func(context.Context, string) (*oauth.Manager, error) { return manager, nil })
+		_, err = runEmailPushSource(t.Context(), source, emailPushBinding{}, st, state, func(context.Context, string) (*oauth.Manager, error) { return manager, nil })
 		requirements.ErrorIs(err, errEmailPushIncomplete)
 		assertions.NotContains(err.Error(), "other-mailbox@example.com")
 		current, err := st.GetSourceByID(source.ID)
@@ -320,7 +320,7 @@ func TestGmailPushIngestionRejectsForeignTokenAndHonorsSpamTrash(t *testing.T) {
 		source, err = st.GetSourceByID(source.ID)
 		requirements.NoError(err)
 		state.cfg.Accounts = []config.AccountSchedule{{Email: source.Identifier, Schedule: "0 0 * * *", Enabled: true, GmailSkipSpamTrash: true}}
-		summary, err := runEmailPushSource(t.Context(), source, st, state, func(context.Context, string) (*oauth.Manager, error) { return manager, nil })
+		summary, err := runEmailPushSource(t.Context(), source, emailPushBinding{}, st, state, func(context.Context, string) (*oauth.Manager, error) { return manager, nil })
 		requirements.NoError(err)
 		requirements.NotNil(summary)
 		assertions.Zero(summary.MessagesAdded)

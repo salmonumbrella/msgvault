@@ -107,9 +107,12 @@ func emailPushBindings(ctx context.Context, cfg *config.Config, st *store.Store,
 		sourceType string
 		label      string
 	}
-	selected := make([]selection, 0, len(cfg.EmailPush.IMAPSourceIDs)+len(cfg.EmailPush.Gmail))
+	selected := make([]selection, 0, len(cfg.EmailPush.IMAPSourceIDs)+len(cfg.EmailPush.Gmail)+len(cfg.EmailPush.MSMailSourceIDs))
 	for _, id := range cfg.EmailPush.IMAPSourceIDs {
 		selected = append(selected, selection{id: id, sourceType: sourceTypeIMAP, label: "IMAP"})
+	}
+	for _, id := range cfg.EmailPush.MSMailSourceIDs {
+		selected = append(selected, selection{id: id, sourceType: sourceTypeMSMail, label: "Graph mail"})
 	}
 	for _, entry := range cfg.EmailPush.Gmail {
 		selected = append(selected, selection{id: entry.SourceID, sourceType: sourceTypeGmail, label: "Gmail"})
@@ -211,15 +214,21 @@ func emailPushWakeSync(bindings map[string]emailPushBinding, st *store.Store, ru
 	}
 }
 
-// runEmailPushSource reuses the existing IMAP/Gmail ingestion machinery with an
+// runEmailPushSource reuses the existing mail ingestion machinery with an
 // exact source row, recording outcomes to source health like a scheduled sync.
-func runEmailPushSource(ctx context.Context, src *store.Source, st *store.Store, state *invocation, getOAuthMgr func(context.Context, string) (*oauth.Manager, error)) (*gmail.SyncSummary, error) {
+func runEmailPushSource(ctx context.Context, src *store.Source, binding emailPushBinding, st *store.Store, state *invocation, getOAuthMgr func(context.Context, string) (*oauth.Manager, error)) (*gmail.SyncSummary, error) {
 	ctx = withInvocation(ctx, state)
 	var (
 		summary *gmail.SyncSummary
 		err     error
 	)
 	switch src.SourceType {
+	case sourceTypeMSMail:
+		result, syncErr := scheduledMSMail(ctx, src, st, state, &binding, graphMailClient)
+		err = syncErr
+		if result != nil {
+			summary = &gmail.SyncSummary{Errors: int64(result.Errors)}
+		}
 	case sourceTypeIMAP:
 		summary, err = runScheduledIMAPSync(ctx, src, st, state)
 	case sourceTypeGmail:
@@ -290,7 +299,7 @@ func startEmailPush(ctx context.Context, cfg *config.Config, st *store.Store, sc
 		var summary *gmail.SyncSummary
 		err := runScheduledSource(ctx, maintenance, true, func(ctx context.Context) error {
 			var err error
-			summary, err = runEmailPushSource(ctx, src, st, state, getOAuthMgr)
+			summary, err = runEmailPushSource(ctx, src, bindings[src.Identifier], st, state, getOAuthMgr)
 			return err
 		})
 		if !jobctx.StopRequested(ctx) {
@@ -300,6 +309,11 @@ func startEmailPush(ctx context.Context, cfg *config.Config, st *store.Store, sc
 	}
 	sched.WithAccountWakeSyncFunc(emailPushWakeSync(bindings, st, run))
 	for _, binding := range bindings {
+		if binding.sourceType == sourceTypeMSMail {
+			runtime.wg.Go(func() {
+				runMSMailPushListener(listenerCtx, binding, sched, state, func(ctx context.Context) (bool, error) { return checkMSMail(ctx, binding, st, state, graphMailClient) })
+			})
+		}
 		if binding.sourceType == sourceTypeIMAP {
 			runtime.wg.Go(func() {
 				runIMAPPushListener(listenerCtx, binding, st, sched, state, imapPushRetryDelay)
