@@ -43,11 +43,11 @@ type excluded map[string]bool
 
 func exclusions(p Policy) excluded {
 	hosts := excluded{}
-	for _, h := range strings.Fields("lan home localdomain corp intranet private onion invalid test arpa dub.sh") {
+	for h := range strings.FieldsSeq("lan home localdomain corp intranet private onion invalid test arpa dub.sh") {
 		hosts[h] = true
 	}
 	if p.PreserveEmbeds {
-		for _, h := range strings.Fields(embedsV1) {
+		for h := range strings.FieldsSeq(embedsV1) {
 			hosts[h] = true
 		}
 	}
@@ -73,7 +73,7 @@ func (skip excluded) allows(raw string) bool {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || strings.ContainsAny(raw, "#\\") || strings.HasSuffix(u.Host, ":") {
 		return false
 	}
-	if port := u.Port(); port != "" && !(u.Scheme == "https" && port == "443" || u.Scheme == "http" && port == "80") {
+	if port := u.Port(); port != "" && (u.Scheme != "https" || port != "443") && (u.Scheme != "http" || port != "80") {
 		return false
 	}
 	h := hostName(u.Hostname())
@@ -183,7 +183,8 @@ func Scan(body string, p Policy) []Span {
 
 func (skip excluded) scanLine(spans []Span, line string, base int) ([]Span, bool) {
 	for i := 0; i < len(line); {
-		start, end := i, i
+		start := i
+		var end int
 		switch line[i] {
 		case '`':
 			i = codeEnd(line, i)

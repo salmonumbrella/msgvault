@@ -41,7 +41,7 @@ func (c LinkTrackingConfig) validate() error {
 		return errors.New(prefix + "source_ids must specify positive source IDs")
 	case c.PollMinutes <= 0:
 		return errors.New(prefix + "poll_minutes must be positive")
-	case c.Activity != "summary" && !(c.Provider == "dub" && c.Activity == "events"):
+	case c.Activity != "summary" && (c.Provider != "dub" || c.Activity != "events"):
 		return errors.New(prefix + "activity must be summary or, for Dub, events")
 	}
 	return nil

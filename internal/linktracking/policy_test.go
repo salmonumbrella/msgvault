@@ -15,7 +15,7 @@ func TestLinkTrackingPolicy(t *testing.T) {
 reddit.com redd.it snapchat.com threads.net threads.com tumblr.com x.com twitter.com t.co
 groupme.com line.me lin.ee signal.me signal.group slack.com t.me telegram.me whatsapp.com wa.me viber.com weixin.qq.com wechat.com
 messages.google.com chat.google.com voice.google.com youtube.com youtu.be youtube-nocookie.com tiktok.com vimeo.com open.spotify.com soundcloud.com bsky.app`
-	for _, h := range strings.Fields(hosts) {
+	for h := range strings.FieldsSeq(hosts) {
 		u := "https://Sub." + strings.ToUpper(h) + "./watch?v=abc"
 		assert.Empty(t, Scan(u, p), u)
 		assert.Len(t, Scan(u, Policy{}), 1, u)
