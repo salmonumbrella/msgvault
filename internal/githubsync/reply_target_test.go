@@ -115,7 +115,7 @@ func TestReplyTargetUnfollowedIssueOrPR(t *testing.T) {
 	assert.Equal(t, "top-level timeline comment", got.Destination)
 }
 
-func TestReplyTargetRejectsNullDiscussionState(t *testing.T) {
+func TestReplyTargetRejectsInvalidThreadState(t *testing.T) {
 	ctx := t.Context()
 	st, ids := archiveReplyFixture(t, threadState{Discussion: true, NodeID: "D1"}, []threadMessage{
 		{key: "discussion:D1", kind: "github_thread", body: "Opening", raw: jsontext.Value(`{"id":"D1"}`)},
@@ -124,8 +124,30 @@ func TestReplyTargetRejectsNullDiscussionState(t *testing.T) {
 	rows, err := st.GetArchivedMessagesSummariesByIDsContext(ctx, []int64{id})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	require.NoError(t, st.SetConversationMetadataContext(ctx, rows[0].ConversationID, sql.NullString{String: `{"github_v1":null}`, Valid: true}))
-	got, err := ResolveReplyTarget(ctx, st, id)
-	require.ErrorContains(t, err, "invalid archived GitHub thread metadata")
+	for _, raw := range []string{`{"github_v1":null}`, `{"github_v2":{}}`, `{"github_v1":{},"github_v2":{}}`} {
+		require.NoError(t, st.SetConversationMetadataContext(ctx, rows[0].ConversationID, sql.NullString{String: raw, Valid: true}))
+		got, err := ResolveReplyTarget(ctx, st, id)
+		require.ErrorContains(t, err, "invalid archived GitHub thread metadata")
+		assert.Zero(t, got)
+	}
+}
+
+func TestInlineReplyRequiresCheckedThreadToBePullRequest(t *testing.T) {
+	ctx := t.Context()
+	thread := threadState{RepoID: 123, Number: 8, CheckedAt: time.Now().UTC()}
+	st, ids := archiveReplyFixture(t, thread, []threadMessage{
+		{key: "review_comment:23", kind: "github_comment", body: "Example", raw: jsontext.Value(`{"id":23,"path":"file"}`)},
+	})
+	source, err := st.GetOrCreateSourceContext(ctx, SourceType, "1")
+	require.NoError(t, err)
+	require.NoError(t, saveThread(ctx, st, source.ID, thread))
+	got, err := ResolveReplyTarget(ctx, st, ids["review_comment:23"])
+	require.Error(t, err)
 	assert.Zero(t, got)
+
+	thread.PullRequest = true
+	require.NoError(t, saveThread(ctx, st, source.ID, thread))
+	got, err = ResolveReplyTarget(ctx, st, ids["review_comment:23"])
+	require.NoError(t, err)
+	assert.Equal(t, "reply to inline review comment 23", got.Destination)
 }

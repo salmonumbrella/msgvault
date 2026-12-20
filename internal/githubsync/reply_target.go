@@ -2,6 +2,7 @@ package githubsync
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -71,20 +72,20 @@ func ResolveReplyTarget(ctx context.Context, st *store.Store, messageID int64) (
 		(thread.Discussion && !validNodeID(thread.NodeID)) {
 		return ReplyTarget{}, errors.New("invalid archived GitHub thread key")
 	}
-	destination, err := metadata.Provider.GitHub.destination(thread, msg.MessageType, metadata.Message)
-	if err != nil {
-		return ReplyTarget{}, err
-	}
 	savedThread, err := st.GetConversationMetadataContext(ctx, msg.ConversationID)
 	if err != nil {
 		return ReplyTarget{}, err
 	}
-	if !decodeThreadMetadata(savedThread, &thread) {
+	if !decodeReplyThread(savedThread, &thread) {
 		return ReplyTarget{}, errors.New("invalid archived GitHub thread metadata")
 	}
 	// After the polling window, Unfollowed alone cannot distinguish expiry from lost access.
 	if thread.Unfollowed && !thread.pastFollowWindow() {
 		return ReplyTarget{}, errors.New("GitHub reported this thread deleted or inaccessible")
+	}
+	destination, err := metadata.Provider.GitHub.destination(thread, msg.MessageType, metadata.Message)
+	if err != nil {
+		return ReplyTarget{}, err
 	}
 	target := ReplyTarget{AccountID: account, MessageKey: metadata.Message, Destination: destination}
 	if thread.Discussion {
@@ -93,6 +94,22 @@ func ResolveReplyTarget(ctx context.Context, st *store.Store, messageID int64) (
 		target.RepoID, target.Number = thread.RepoID, thread.Number
 	}
 	return target, nil
+}
+
+// Sync can recover null state by rediscovering the thread. Lookup only
+// has the archived evidence, so it must understand every saved version.
+func decodeReplyThread(raw sql.NullString, thread *threadState) bool {
+	obj, err := threadMetadata(raw)
+	if err != nil {
+		return false
+	}
+	for key := range obj {
+		if strings.HasPrefix(key, "github_v") && key != "github_v1" {
+			return false
+		}
+	}
+	value, ok := obj["github_v1"]
+	return !ok || (value.Kind() == '{' && json.Unmarshal(value, thread) == nil)
 }
 
 func validNodeID(id string) bool {
@@ -152,6 +169,9 @@ func (e replyEvidence) destination(thread threadState, kind, key string) (string
 			return "top-level timeline comment", nil
 		}
 	case prefix == "review_comment" && kind == "github_comment" && e.Event == nil && e.Number == nil:
+		if !thread.CheckedAt.IsZero() && !thread.PullRequest {
+			return "", invalid
+		}
 		var reviewID int64
 		var path string
 		if inline && (e.ReviewID == nil || json.Unmarshal(e.ReviewID, &reviewID) == nil && reviewID > 0) &&

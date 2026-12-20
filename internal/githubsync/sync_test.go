@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/identityops"
 	"go.kenn.io/msgvault/internal/jobctx"
-	"go.kenn.io/msgvault/internal/messageimport"
 	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -446,17 +445,12 @@ func TestSyncStopsFollowingLongClosedThreads(t *testing.T) {
 }
 
 func TestArchiveSenderLogins(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	source, err := st.GetOrCreateSourceContext(t.Context(), SourceType, "1")
-	require.NoError(t, err)
 	thread := threadState{RepoID: 123, Number: 7}
 	messages := []threadMessage{{key: "one", sender: &github.User{Login: new("old")}}, {key: "two", sender: &github.User{Login: new("new")}}, {key: "three", sender: &github.User{Login: new("old")}}, {key: "deleted"}}
 	for i := range messages {
 		messages[i].kind = "github_comment"
-		messages[i].sent = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	}
-	_, err = archiveMessages(t.Context(), messageimport.NewWriter(st, source, messageimport.WithSenderIdentifierType("github")), thread, "Example", messages)
-	require.NoError(t, err)
+	st, known := archiveReplyFixture(t, thread, messages)
 	old, _, err := st.ParticipantByIdentifierContext(t.Context(), "github", "old")
 	require.NoError(t, err)
 	newID, _, err := st.ParticipantByIdentifierContext(t.Context(), "github", "new")
@@ -464,8 +458,6 @@ func TestArchiveSenderLogins(t *testing.T) {
 	assert.NotZero(t, old)
 	assert.NotZero(t, newID)
 	assert.NotEqual(t, old, newID)
-	known, err := st.MessageExistsBatchContext(t.Context(), source.ID, []string{"deleted", "three"})
-	require.NoError(t, err)
 	var sender sql.NullInt64
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT sender_id FROM messages WHERE id = ?`), known["deleted"]).Scan(&sender))
 	ghost, _, err := st.ParticipantByIdentifierContext(t.Context(), "github", "ghost")
@@ -473,6 +465,28 @@ func TestArchiveSenderLogins(t *testing.T) {
 	assert.Equal(t, sql.NullInt64{Int64: ghost, Valid: true}, sender)
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT sender_id FROM messages WHERE id = ?`), known["three"]).Scan(&sender))
 	assert.Equal(t, sql.NullInt64{Int64: old, Valid: true}, sender)
+}
+
+func TestSyncRecoversRediscoveredNullState(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	source, err := st.GetOrCreateSourceContext(ctx, SourceType, "1")
+	require.NoError(t, err)
+	id, err := st.EnsureConversationWithTypeContext(ctx, source.ID, "123#8", "github_thread", "")
+	require.NoError(t, err)
+	require.NoError(t, st.SetConversationMetadataContext(ctx, id, sql.NullString{String: `{"github_v1":null}`, Valid: true}))
+	client := fakeGitHub(t, map[string]http.HandlerFunc{
+		"/users/author/events":       body(`[{"type":"IssuesEvent","repo":{"id":123},"payload":{"action":"opened","issue":{"number":8}}}]`),
+		"/repositories/123/issues/8": body(`{"id":8,"number":8,"title":"Recovered","user":{"login":"author"},"created_at":"2026-01-01T00:00:00Z"}`),
+	})
+	summary, err := NewSyncer(st, client).Sync(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Added)
+	metadata, err := st.GetConversationMetadataContext(ctx, id)
+	require.NoError(t, err)
+	var state threadState
+	require.True(t, decodeThreadMetadata(metadata, &state))
+	assert.False(t, state.CheckedAt.IsZero())
 }
 
 func TestSyncSkipsMalformedState(t *testing.T) {
