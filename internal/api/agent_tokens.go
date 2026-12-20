@@ -303,6 +303,10 @@ func (s *Server) handleIssueAgentToken(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid_sender", "incoming sender selection names an invalid or unselected source")
 			return
 		}
+		if slices.Contains(perms, agentgrant.PermissionPersonRead) {
+			writeError(w, http.StatusBadRequest, "invalid_sender", "incoming_senders cannot be combined with person.read")
+			return
+		}
 		allowed := []agentgrant.Permission{
 			agentgrant.PermissionVerificationRead,
 			agentgrant.PermissionSearchRead,

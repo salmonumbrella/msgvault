@@ -361,24 +361,28 @@ func (s *Store) readScopedIdentifiers(ctx context.Context, reader SQLReader, des
         UNION ALL SELECT id,'phone',phone_number FROM members
         UNION ALL SELECT participant_id,identifier_type,identifier_value FROM participant_identifiers WHERE participant_id IN (SELECT id FROM members) AND identifier_type IN ('email','phone')
     )
-    SELECT v.participant_id,v.kind,v.val FROM candidates v
-    WHERE v.val<>'' AND (EXISTS (
+    SELECT o.participant_id,'email',o.normalized_value,TRUE FROM participant_contact_observations o
+    WHERE o.source_id IN (SELECT id FROM scoped_sources) AND o.participant_id IN (SELECT id FROM members)
+        AND o.address_kind='email' AND o.active_until IS NULL AND o.superseded_at IS NULL AND ` + FullObservationWhere("o") + `
+    UNION
+    SELECT r.participant_id,'email',r.email_address,TRUE FROM message_recipients r JOIN messages m ON m.id=r.message_id
+    WHERE m.source_id IN (SELECT id FROM scoped_sources) AND r.participant_id IN (SELECT id FROM members)
+        AND r.email_address<>'' AND ` + LiveMessagesWhere("m", true) + ` AND ` + FullMessageWhere("m") + `
+    UNION
+    SELECT v.participant_id,v.kind,v.val,FALSE FROM candidates v
+    WHERE v.val<>'' AND (v.kind='email' OR EXISTS (
         SELECT 1 FROM participant_contact_observations o
         WHERE o.source_id IN (SELECT id FROM scoped_sources) AND o.participant_id=v.participant_id AND o.address_kind=v.kind
         AND o.active_until IS NULL AND o.superseded_at IS NULL AND ` + FullObservationWhere("o") + `
-        AND o.normalized_value=CASE WHEN v.kind='phone' THEN ` + strippedPhoneSQL("v.val") + ` ELSE LOWER(v.val) END)
-        OR (v.kind='email' AND EXISTS (
-        SELECT 1 FROM message_recipients r JOIN messages m ON m.id=r.message_id
-        WHERE m.source_id IN (SELECT id FROM scoped_sources) AND r.participant_id=v.participant_id AND LOWER(r.email_address)=LOWER(v.val)
-        AND ` + LiveMessagesWhere("m", true) + ` AND ` + FullMessageWhere("m") + `)))
+        AND o.normalized_value=` + strippedPhoneSQL("v.val") + `))
     UNION
-    SELECT pi.participant_id,pi.identifier_type,pi.identifier_value FROM participant_identifiers pi
+    SELECT pi.participant_id,pi.identifier_type,pi.identifier_value,FALSE FROM participant_identifiers pi
     WHERE pi.participant_id IN (SELECT id FROM members) AND pi.identifier_type NOT IN ('email','phone') AND EXISTS (
         SELECT 1 FROM participant_contact_observations identifier_observation
         JOIN sources identifier_source ON identifier_source.id=identifier_observation.source_id
         WHERE identifier_source.id IN (SELECT id FROM scoped_sources) AND ` + fullIdentifierObservationWhere("pi", "identifier_observation", s.IsPostgreSQL()) + `
         AND ` + providerIdentifierEvidenceWhere("pi", s.IsPostgreSQL()) + `)
-    ORDER BY 1,2,3`
+    ORDER BY 4 DESC,1,2,3`
 	var sourceArgs []any
 	for _, id := range sources {
 		sourceArgs = append(sourceArgs, id)
@@ -388,10 +392,28 @@ func (s *Store) readScopedIdentifiers(ctx context.Context, reader SQLReader, des
 		return fmt.Errorf("read scoped identities: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	// Evidence sorts first. Match email with the producer's Unicode casing
+	// even on PostgreSQL databases using the C locale.
+	type emailKey struct {
+		participantID int64
+		address       string
+	}
+	observed := make(map[emailKey]bool)
 	for rows.Next() {
 		var entry ParticipantIdentifierContext
-		if err := rows.Scan(&entry.ParticipantID, &entry.Type, &entry.Value); err != nil {
+		var evidence bool
+		if err := rows.Scan(&entry.ParticipantID, &entry.Type, &entry.Value, &evidence); err != nil {
 			return err
+		}
+		if entry.Type == "email" {
+			key := emailKey{entry.ParticipantID, strings.ToLower(entry.Value)}
+			if evidence {
+				observed[key] = true
+				continue
+			}
+			if !observed[key] {
+				continue
+			}
 		}
 		*dest = append(*dest, entry)
 	}

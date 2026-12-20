@@ -302,7 +302,7 @@ func TestDelegatedPersonReadUsesOnlyProfileAndIdentities(t *testing.T) {
 		assert.Equal(t, "fixture", r.Header.Get("X-Msgvault-Agent-Token"))
 		switch r.URL.Path {
 		case "/api/v1/people/51":
-			writePeopleBrowserJSON(t, w, 200, `{"id":51,"display_name":"Reader","participant_ids":[42],"vcard_uid":"","revision":0,"created_at":"0001-01-01T00:00:00Z","updated_at":"0001-01-01T00:00:00Z"}`)
+			writePeopleBrowserJSON(t, w, 200, `{"id":51,"participant_ids":[42],"vcard_uid":"","revision":0,"created_at":"0001-01-01T00:00:00Z","updated_at":"0001-01-01T00:00:00Z"}`)
 		case "/api/v1/people/51/identities":
 			writePeopleBrowserJSON(t, w, 200, `{"person_id":51,"identities":[{"kind":"email","value":"reader@example.test","supported":true},{"kind":"phone","value":"+15555550100","supported":false},{"kind":"matrix","value":"other","supported":false}]}`)
 		default:
@@ -316,7 +316,8 @@ func TestDelegatedPersonReadUsesOnlyProfileAndIdentities(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, engine.Close()) })
 	profile, err := NewPeopleBrowser(engine).GetPersonProfile(t.Context(), 51)
 	require.NoError(t, err)
-	assert.Equal(t, new("Reader"), profile.Person.DisplayName)
+	assert.Nil(t, profile.Person.DisplayName)
+	assert.Equal(t, []int64{42}, profile.Person.ParticipantIDs)
 	assert.Equal(t, []peoplebrowser.PersonContactPointSummary{{Kind: "email", Value: "reader@example.test"}, {Kind: "phone", Value: "+15555550100"}}, profile.ContactPoints)
 	assert.Nil(t, profile.Tracked)
 	assert.Nil(t, profile.Brief)

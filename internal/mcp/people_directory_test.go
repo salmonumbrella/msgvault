@@ -232,9 +232,9 @@ func TestMCPDirectoryCadence(t *testing.T) {
 }
 
 func TestDelegatedPersonRead(t *testing.T) {
-	directory := &directoryPeopleBackend{page: &store.DirectoryPeoplePage{}}
+	directory := &directoryPeopleBackend{page: &store.DirectoryPeoplePage{People: []store.DirectoryPersonSummary{{ID: 12, DisplayName: new("Reader")}}}}
 	profiles := &profileReadingPeopleBackend{profile: &peoplebrowser.PersonProfile{
-		Person:        store.Person{ID: 12, DisplayName: new("Reader")},
+		Person:        store.Person{ID: 12, ParticipantIDs: []int64{42}, DisplayName: new("Reader")},
 		ContactPoints: []peoplebrowser.PersonContactPointSummary{{Kind: "email", Value: "reader@example.test"}, {Kind: "phone", Value: "+15555550100"}},
 	}}
 	opts := directoryToolOptions(directory)
@@ -247,8 +247,7 @@ func TestDelegatedPersonRead(t *testing.T) {
 	listed := toolsByName(t, rawListTools(t, opts, false))
 	require.Contains(t, listed, ToolListDirectoryPeople)
 	require.Contains(t, listed, ToolGetPersonProfile)
-	assert.Equal(t, []string{"cursor", "limit", "sort"}, toolPropertyNames(t, listed[ToolListDirectoryPeople]))
-	assert.Equal(t, []any{"name"}, toolInputProperty(t, listed[ToolListDirectoryPeople], "sort")["enum"])
+	assert.Equal(t, []string{"cursor", "limit"}, toolPropertyNames(t, listed[ToolListDirectoryPeople]))
 	assert.Equal(t, []string{"person_id"}, toolPropertyNames(t, listed[ToolGetPersonProfile]))
 	assert.NotContains(t, listed, ToolSearchPeople)
 	owner := opts
@@ -258,15 +257,21 @@ func TestDelegatedPersonRead(t *testing.T) {
 	assert.Contains(t, toolPropertyNames(t, original[ToolGetPersonProfile]), "vcard_uid")
 	result := rawCallTool(t, opts, ToolListDirectoryPeople, map[string]any{"limit": 2})
 	require.NotEqual(t, true, result["isError"])
-	assert.Equal(t, store.DirectoryPeopleQuery{Limit: 2, Sort: "name"}, directory.query)
+	assert.Equal(t, store.DirectoryPeopleQuery{Limit: 2}, directory.query)
+	assert.Equal(t, []any{map[string]any{"id": float64(12)}}, toolStructuredContent(t, result)["people"])
 	result = rawCallTool(t, opts, ToolGetPersonProfile, map[string]any{"person_id": 12})
 	values := toolStructuredContent(t, result)
 	assert.Equal(t, []any{"reader@example.test"}, values["emails"])
 	assert.Equal(t, []any{"+15555550100"}, values["phones"])
+	assert.NotContains(t, values, "display_name")
+	assert.Equal(t, []any{float64(42)}, values["participant_ids"])
 	assert.NotContains(t, values, "contact_state")
 	assert.NotContains(t, values, "vcard_uid")
+	profiles.profileErr = codedPeopleError{code: "person_profile_not_found"}
+	missing := rawCallTool(t, opts, ToolGetPersonProfile, map[string]any{"person_id": 404})
+	assert.Contains(t, toolErrorTextFromResult(t, missing), "list_directory_people")
 	h := &handlers{delegatedOnly: true, peopleBackend: profiles, directoryBackend: directory}
-	for _, args := range []map[string]any{{"address": "reader"}, {"sort": "last_contact_desc"}, {"query": "reader"}, {"category": "friend"}} {
+	for _, args := range []map[string]any{{"address": "reader"}, {"sort": "name"}, {"sort": "last_contact_desc"}, {"query": "reader"}, {"category": "friend"}} {
 		failed, err := h.listDirectoryPeople(t.Context(), toolRequest{arguments: args})
 		require.NoError(t, err)
 		assert.True(t, failed.isError)
