@@ -63,7 +63,7 @@ func (w *AttachmentMirror) syncSenders(ctx context.Context, deadline time.Time) 
 				// Older servers lack the entire route. Resume here after an
 				// upgrade, but let a missing upload yield to other versions.
 				if e, ok := errors.AsType[*docbankmedia.HTTPError](err); ok && e.Status == http.StatusNotFound && e.Reason == "" {
-					failure = fmt.Errorf("Docbank does not support msgvault-sender/v1: %w", err)
+					failure = fmt.Errorf("configured Docbank server does not support msgvault-sender/v1: %w", err)
 				} else if sendCtx.Err() == nil && !errors.Is(err, errBeeperMediaGateBusy) {
 					// Retry a failed occurrence next rotation. A local cutoff
 					// instead resumes the unfinished request next pass.
