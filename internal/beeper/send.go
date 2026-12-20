@@ -145,7 +145,7 @@ func (c *Client) VerifyArchivedMessage(ctx context.Context, chatID, messageID st
 		return err
 	}
 	delta := message.Timestamp.Sub(sentAt)
-	if message.Type == "REACTION" || message.ID != messageID || message.ChatID != chatID || delta < -archivedSampleTolerance || delta > archivedSampleTolerance {
+	if !persistsMessageRow(message) || message.ID != messageID || message.ChatID != chatID || delta < -archivedSampleTolerance || delta > archivedSampleTolerance {
 		return fmt.Errorf("archived reply target no longer matches Beeper: %w", ErrArchivedMessageMismatch)
 	}
 	return nil
@@ -161,7 +161,7 @@ func (c *Client) ReplyLink(ctx context.Context, accountID, chatID, parentID stri
 	defer cancel()
 	// A lookup by pendingMessageID can resolve to a different final ID.
 	msg, err := c.GetMessage(ctx, chatID, receipt.PendingMessageID)
-	if err != nil || msg.ID == "" || !msg.IsSender || msg.AccountID != accountID || msg.ChatID != chatID || msg.Type == "REACTION" || msg.LinkedMessageID == "" {
+	if err != nil || msg.ID == "" || !msg.IsSender || msg.AccountID != accountID || msg.ChatID != chatID || !persistsMessageRow(msg) || msg.LinkedMessageID == "" {
 		return "unavailable"
 	}
 	if msg.LinkedMessageID != parentID {

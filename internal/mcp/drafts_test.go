@@ -277,6 +277,7 @@ func TestDraftToolCatalogFollowsCommandsAndWriteClass(t *testing.T) {
 	opts.DelegatedOnly = true
 	opts.DraftCommands = []string{"draft-reply", "draft-compose", "draft-get", "draft-edit", "draft-delete", "draft-recover"}
 	tools := rawListTools(t, opts, true)
+	assert.Contains(toolsByName(t, tools)[ToolDraftCompose]["description"], "reply_to returns an unsaved preview")
 	assert.Equal([]string{"draft_compose", "draft_delete", "draft_edit", "draft_get", "draft_recover", "draft_reply", ToolSkills, ToolSearchTools}, slices.Sorted(maps.Keys(toolsByName(t, tools))))
 	response := rawModernCall(t, opts, HTTPOptions{AllowWrites: true}, "resources/templates/list", nil)
 	assert.Empty(response.Result["resourceTemplates"])
