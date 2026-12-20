@@ -122,7 +122,7 @@ func TestPersonPaymentMergeAndReplacement(t *testing.T) {
 		}()
 	}
 	err1, err2 := <-results, <-results
-	require.True(t, (err1 == nil) != (err2 == nil), "expected one committed replacement: %v, %v", err1, err2)
+	require.NotEqual(t, err1 == nil, err2 == nil, "expected one committed replacement: %v, %v", err1, err2)
 	list, err := st.ListPersonPayments(ctx, a.ID)
 	require.NoError(t, err)
 	require.Len(t, list, 2)

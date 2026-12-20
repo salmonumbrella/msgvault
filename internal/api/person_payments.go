@@ -11,8 +11,8 @@ import (
 )
 
 type personPaymentStore interface {
-	ListPersonPayments(context.Context, int64) ([]store.PersonPaymentVersion, error)
-	WritePersonPayment(context.Context, int64, int64, *store.PersonPaymentInput) (int64, error)
+	ListPersonPayments(ctx context.Context, personID int64) ([]store.PersonPaymentVersion, error)
+	WritePersonPayment(ctx context.Context, personID, previousID int64, input *store.PersonPaymentInput) (int64, error)
 }
 
 type PersonPaymentList struct {
