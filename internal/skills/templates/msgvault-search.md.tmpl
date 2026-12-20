@@ -65,9 +65,13 @@ Start with a name and an approximate date range. Check `from_email` on
 likely hits, then use the confirmed address and a distinctive phrase.
 Keep the inner double quotes so the search parser sees a phrase.
 
+Date-only bounds mean midnight UTC. For a local window, use RFC3339
+timestamps with the offset at each boundary. In Los Angeles, March 2025
+starts at UTC−08:00 and ends in daylight time at UTC−07:00.
+
 ```bash
-msgvault search 'from:Lee after:2025-03-01 before:2025-04-01' --account team@example.com --json
-msgvault search 'from:lee@example.org after:2025-03-01 before:2025-04-01 "daily trial"' --account team@example.com --json
+msgvault search 'from:Lee after:2025-03-01T00:00:00-08:00 before:2025-04-01T00:00:00-07:00' --account team@example.com --json
+msgvault search 'from:lee@example.org after:2025-03-01T00:00:00-08:00 before:2025-04-01T00:00:00-07:00 "daily trial"' --account team@example.com --json
 ```
 
 If nothing matches, keep the authorized source and time window fixed.
@@ -95,15 +99,23 @@ FTS returns a JSON array. Each hit includes
 
 Vector and hybrid searches return a JSON object with a `results` array.
 Those hits omit `source_message_id` and `from_name`. Use the hit's `id`
-with `msgvault show-message <id> --json` to get the provider ID
-(`source_message_id`) and check `from` for the sender's name and address.
+with `msgvault show-message <id> --json` to read `source_message_id` and
+check `from` for the sender's name and address.
+
+`source_message_id` is a source-specific message ID. Importers such as
+the MBOX importer can generate it locally. The email
+Message-ID header has a separate field, `rfc822_message_id`.
 
 ## Read a message
 
 Open the matching hit by its numeric `id`. For each message in thread
-order, keep the scoped account, sender, `id`, `source_message_id` and
-`sent_at` including its UTC offset or `Z`. If the source is unclear,
-confirm the hit with `--account` before attributing it to a mailbox.
+order, keep the search scope, sender, `id`, `source_message_id` and
+`sent_at` including its UTC offset or `Z`.
+
+To confirm account scope, repeat the search with `--account` and match
+the same numeric `id`. An account can include multiple sources, such as
+linked calendars. In that case, report the account scope and leave the
+exact source unconfirmed unless separate evidence identifies it.
 
 Read the author's own words in `body_text` alongside any quoted history.
 If Lee quotes “switch production to daily” and writes “approved for the

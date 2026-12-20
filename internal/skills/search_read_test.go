@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,32 +12,21 @@ import (
 func TestRenderSearchAndRead(t *testing.T) {
 	rendered, err := Render("dev")
 	require.NoError(t, err)
-
-	var search string
-	for _, skill := range rendered {
-		if skill.Name == "msgvault-search" {
-			search = skill.Content
-			break
-		}
-	}
-	require.NotEmpty(t, search)
-	search = strings.Join(strings.Fields(search), " ")
+	i := slices.IndexFunc(rendered, func(s Skill) bool { return s.Name == "msgvault-search" })
+	require.NotEqual(t, -1, i)
+	search := strings.Join(strings.Fields(rendered[i].Content), " ")
+	const window = "after:2025-03-01T00:00:00-08:00 before:2025-04-01T00:00:00-07:00"
 	for _, guidance := range []string{
-		`msgvault search 'from:Lee after:2025-03-01 before:2025-04-01' --account team@example.com --json`,
-		`msgvault search 'from:lee@example.org after:2025-03-01 before:2025-04-01 "daily trial"' --account team@example.com --json`,
-		"--mode=fts", "--mode=vector", "--mode=hybrid",
-		"Body matches depend on full-text index coverage",
-		"Both require free text and a usable active embeddings index on the selected daemon",
-		"The daemon sends query text to its configured embedding endpoint. Use it only when authorized.",
-		"index warnings on stderr", "sender alias",
-		"If embeddings are unavailable, report that gap and use FTS",
-		"FTS returns a JSON array",
-		"Vector and hybrid searches return a JSON object with a `results` array",
-		"Those hits omit `source_message_id` and `from_name`",
-		"Use the hit's `id` with `msgvault show-message <id> --json` to get the provider ID (`source_message_id`)",
-		"scoped account, sender, `id`, `source_message_id`",
-		"`sent_at` including its UTC offset or `Z`",
-		"author's own words", "quoted proposal",
+		"midnight UTC", "RFC3339",
+		"msgvault search 'from:Lee " + window + "' --account team@example.com --json",
+		"msgvault search 'from:lee@example.org " + window + ` "daily trial"' --account team@example.com --json`,
+		"--mode=fts", "--mode=vector", "--mode=hybrid", "full-text index coverage",
+		"active embeddings index", "embedding endpoint", "only when authorized",
+		"index warnings", "sender alias", "use FTS", "FTS returns a JSON array",
+		"`results` array", "omit `source_message_id` and `from_name`",
+		"msgvault show-message <id> --json", "source-specific message ID", "generate it locally",
+		"`rfc822_message_id`", "same numeric `id`", "multiple sources", "exact source unconfirmed",
+		"`sent_at` including its UTC offset", "author's own words", "quoted proposal",
 	} {
 		assert.Contains(t, search, guidance)
 	}
