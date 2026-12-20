@@ -438,15 +438,20 @@ func TestBeeperReplyPreviewSenderScope(t *testing.T) {
 		Recipients: []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{sender}, EmailAddresses: []string{"allowed@example.test"}}},
 	})
 	require.NoError(t, err)
-	require.NoError(t, f.store.SetMessageReplyContext(t.Context(), id, hidden))
-	data, err = f.preview(t, grant, id, "--json")
-	require.NoError(t, err)
-	assert.NotContains(t, data, "hidden-parent")
-	var output messageSendOutput
-	require.NoError(t, json.Unmarshal([]byte(data), &output))
-	require.NotNil(t, output.Placement)
-	assert.Empty(t, output.Placement.Ancestors)
-	assert.Equal(t, "missing", output.Placement.Gap)
+	require.NoError(t, f.store.UpsertMessageRawWithFormat(id, []byte(`{"linkedMessageID":"hidden-parent"}`), "beeper_json"))
+	for _, resolved := range []bool{false, true} {
+		if resolved {
+			require.NoError(t, f.store.SetMessageReplyContext(t.Context(), id, hidden))
+		}
+		data, err = f.preview(t, grant, id, "--json")
+		require.NoError(t, err)
+		assert.NotContains(t, data, "hidden-parent")
+		var output messageSendOutput
+		require.NoError(t, json.Unmarshal([]byte(data), &output))
+		require.NotNil(t, output.Placement)
+		assert.Empty(t, output.Placement.Ancestors)
+		assert.Equal(t, "missing", output.Placement.Gap)
+	}
 }
 
 func TestBeeperReplyArguments(t *testing.T) {
@@ -531,4 +536,37 @@ func TestBeeperReplyCobraForwarding(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBeeperReplyReassignedIDs(t *testing.T) {
+	f := newMessageSendFixture(t, "direct_chat")
+	parent := f.archiveReplyMessage(t, "old-parent")
+	ancestor := f.archiveReplyMessage(t, "42")
+	unrelated := f.archiveReplyMessage(t, "43")
+	require.NoError(t, f.store.UpsertMessageRawWithFormat(parent, []byte(`{"linkedMessageID":"42"}`), "beeper_json"))
+	_, err := f.store.ApplyBeeperReanchor(t.Context(), f.source.ID, store.BeeperReanchorApply{
+		SyncStateJSON: `{}`, Rekeys: []store.BeeperMessageRekey{
+			{MessageID: parent, NewSourceMessageID: messageSendTestReply},
+			{MessageID: ancestor, NewSourceMessageID: "43"},
+			{MessageID: unrelated, NewSourceMessageID: "42"},
+		},
+	})
+	require.NoError(t, err)
+	preview := func() *beeperPlacement {
+		t.Helper()
+		data, err := f.preview(t, nil, parent, "--json")
+		require.NoError(t, err)
+		var output messageSendOutput
+		require.NoError(t, json.Unmarshal([]byte(data), &output))
+		require.NotNil(t, output.Placement)
+		return output.Placement
+	}
+	stale := preview()
+	assert.Empty(t, stale.Ancestors)
+	assert.Equal(t, "missing", stale.Gap)
+	require.NoError(t, f.store.UpsertMessageRawWithFormat(parent, []byte(`{"linkedMessageID":"43"}`), "beeper_json"))
+	require.NoError(t, f.store.UpsertMessageRawWithFormat(ancestor, []byte(`{"type":"TEXT"}`), "beeper_json"))
+	fresh := preview()
+	assert.Equal(t, []beeperAncestor{{ID: ancestor, MessageID: "43"}}, fresh.Ancestors)
+	assert.Empty(t, fresh.Gap)
 }
