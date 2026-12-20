@@ -28,10 +28,12 @@ var mcpDraftCommandConstructors = map[string]func() *cobra.Command{
 
 func mcpDraftCommands(delegated bool) []string {
 	commands := slices.Sorted(maps.Keys(mcpDraftCommandConstructors))
-	if delegated {
-		commands = slices.DeleteFunc(commands, func(command string) bool { return !agentDelegatedCommand(command) })
-	}
-	return commands
+	return slices.DeleteFunc(commands, func(command string) bool {
+		if delegated {
+			return !agentDelegatedCommand(command)
+		}
+		return command == api.CLIRunMessageSendCommand
+	})
 }
 
 type daemonMCPDraftRunner struct{ client *daemonclient.Client }

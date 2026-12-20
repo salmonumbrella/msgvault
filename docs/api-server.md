@@ -247,7 +247,8 @@ Schema 5.114.0 admits `message send` through `POST /api/v1/cli/run` for
 `message.send` grants. At issuance, select each authorized Beeper sender
 explicitly in `sender_selections`, for example `{"42":["ACCOUNT_ID"]}`.
 Only that source ID and exact account can send. Draft permissions alone
-cannot send. Delegated requests require `--operation-id` and cannot pass
+cannot send. All send requests require `--operation-id`. The CLI generates one
+before dispatch for fresh owner sends when omitted. Delegated requests cannot pass
 `--file` or environment overrides. See [message send](cli-reference.md#message-send)
 for draft revisions, replay and receipt matching.
 

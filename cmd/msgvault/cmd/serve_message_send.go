@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
@@ -183,10 +182,7 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 		return draftReplyNotPermitted(errors.New("only owners can attach files"))
 	}
 	if intent.OperationID == "" {
-		if req.Grant != nil {
-			return draftReplyError("invalid_args", errors.New("missing --operation-id"))
-		}
-		intent.OperationID = rand.Text()
+		return draftReplyError("invalid_args", errors.New("missing --operation-id"))
 	}
 	source, err := sourceops.ResolveExactOneContext(ctx, a.store, sourceops.Selector{
 		Account: intent.Account, SourceID: intent.SourceID, SourceIDSet: intent.SourceIDSet,
@@ -235,7 +231,7 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 			if err != nil {
 				return err
 			}
-			defer func() { _ = file.Close() }()
+			defer removeSendSnapshot(file)
 			output.FileName = filepath.Base(intent.File)
 		}
 
@@ -258,7 +254,7 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 			}
 		}
 	} else {
-		// Fresh owner sends can have a daemon-generated key. Recover it before
+		// The owner may have lost the original recovery key. Recover it before
 		// contacting Beeper, even when the provider is still unreachable.
 		if intent.DraftID == "" {
 			unresolved, lookupErr := a.store.UnresolvedBeeperSendContext(ctx, op)
@@ -329,6 +325,12 @@ func (intent messageSendIntent) payloadHash(source *store.Source, name, digest s
 	return fielddigest.Sum("msgvault.beeper.payload.v1", strconv.FormatInt(source.ID, 10), source.Identifier, intent.To, intent.Body, strconv.FormatInt(intent.ReplyTo, 10), name, digest)
 }
 
+// Windows cannot delete the snapshot while its handle is open.
+func removeSendSnapshot(file *os.File) {
+	_ = file.Close()
+	_ = os.Remove(file.Name())
+}
+
 // Snapshot before binding the request so the uploaded bytes cannot change.
 func snapshotSendFile(cwd, path string) (*os.File, string, error) {
 	src, err := openMessageSendFile(cwd, path)
@@ -340,16 +342,12 @@ func snapshotSendFile(cwd, path string) (*os.File, string, error) {
 	if err != nil {
 		return nil, "", sendStorageError(err)
 	}
-	if err = os.Remove(f.Name()); err != nil {
-		_ = f.Close()
-		return nil, "", sendStorageError(err)
-	}
 	h := sha256.New()
 	if _, err = io.Copy(io.MultiWriter(f, h), src); err == nil {
 		_, err = f.Seek(0, io.SeekStart)
 	}
 	if err != nil {
-		_ = f.Close()
+		removeSendSnapshot(f)
 		return nil, "", sendStorageError(err)
 	}
 	return f, fmt.Sprintf("%x", h.Sum(nil)), nil

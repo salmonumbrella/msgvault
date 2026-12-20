@@ -635,7 +635,8 @@ msgvault agent-token issue --label assistant --permissions draft.create,message.
 msgvault message send --source-id 42 --operation-id trip-17 --draft-id DRAFT_ID --revision 3
 ```
 
-The MCP tool `message_send` takes the same inputs with underscores, a single
+Only delegated sessions with an authorized Beeper sender offer the MCP tool
+`message_send`. It takes the same inputs with underscores, a single
 chat ID in `to`, and no file path. It always requires `operation_id`.
 Draft tools only save or manage drafts. Each new send must pass these checks.
 
@@ -678,7 +679,8 @@ the `reason` and, when one person matched, the `person_uid`.
 | `--json` | Return one JSON result |
 
 Choose an operation ID before sending so you can recover a lost response.
-For a fresh owner send, msgvault generates one if omitted. Repeat the same
+For a fresh owner send, the CLI generates an ID if omitted and prints it
+to stderr before dispatch. Reuse that ID after a lost response. Repeat the same
 request and ID to read the recorded result without another post. Changing the
 source, chat, text, reply, draft revision, file name or file bytes returns
 `operation_conflict`. Retry `sync_active` with the same ID after sync finishes.
@@ -692,7 +694,7 @@ an old pending ID cannot establish a new match.
 `remote_unknown` means delivery is uncertain. Check the chat. Msgvault blocks
 another post of that payload or draft revision until the owner resolves it.
 
-If an owner loses the response containing a generated ID, repeating an
+If an owner loses the generated ID, repeating an
 identical fresh request while delivery is uncertain returns `operation_conflict`
 with the earlier `operation_id` and reason `unresolved_send`. This lookup
 does not contact Beeper. A reply remains blocked if Beeper reassigns the ID
@@ -6353,7 +6355,8 @@ archive.
 
 Draft tools prepare and manage drafts through the selected daemon with the same
 commands and permissions as the CLI. The owner gets eight draft tools.
-The separate `message_send` tool delivers Beeper messages.
+Only delegated sessions with `message.send` and a selected Beeper account
+offer the separate `message_send` tool.
 
 When you pass `--agent-url` and `--agent-token-file`, `msgvault mcp` serves
 scoped read tools, up to six delegated draft tools, authorized Beeper sends, and calendar tools over

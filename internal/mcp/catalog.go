@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
@@ -233,6 +234,10 @@ func operationCatalog(opts ServeOptions, _ *handlers) []toolDefinition {
 	if opts.Drafts != nil {
 		for _, command := range opts.DraftCommands {
 			if definition, ok := stableDraftDefinitions[command]; ok {
+				// Existing owner sessions must not acquire delivery authority.
+				if definition.name == ToolMessageSend && (!opts.DelegatedOnly || !slices.Contains(opts.GrantPermissions, string(agentgrant.PermissionMessageSend))) {
+					continue
+				}
 				definitions = append(definitions, definition)
 			}
 		}

@@ -111,7 +111,13 @@ each non-dry-run plan through client elicitation.
 
 These tools run the matching CLI commands through your selected daemon and
 require API schema 3.0.0 or newer. The daemon enforces source opt-ins,
-confirmed sender identities, and the caller's grants. Msgvault never sends.
+confirmed sender identities, and the caller's grants. Draft tools never send.
+
+Only delegated stdio sessions with `message.send` and an explicitly selected
+Beeper account offer [`message_send`](../cli-reference.md#message-send).
+It sends fresh text or an exact saved revision through API schema 5.114.0
+or newer. Supply `operation_id` and reuse it when checking a lost response.
+Owner MCP sessions do not offer this tool.
 
 Because deletion removes a draft and recovery can finish an interrupted
 deletion, `draft_delete` and `draft_recover` require client confirmation for

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -9,7 +10,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -154,6 +157,10 @@ func newMessageSendFixture(t *testing.T, conversationType string) messageSendFix
 func (f messageSendFixture) run(t *testing.T, req api.CLIRunRequest, flags ...string) (messageSendOutput, []api.CLIRunEvent, error) {
 	t.Helper()
 	req.Args = append([]string{"message", "send", "--source-id", strconv.FormatInt(f.source.ID, 10), "--to", messageSendTestChat, "--json"}, flags...)
+	// Model fresh owner CLI dispatch, which supplies a key even when omitted.
+	if req.Grant == nil && !slices.Contains(flags, "--operation-id") {
+		req.Args = append(req.Args, "--operation-id", rand.Text())
+	}
 	var events []api.CLIRunEvent
 	err := f.adapter.runCLIMessageSend(t.Context(), req, func(event api.CLIRunEvent) error {
 		events = append(events, event)
@@ -566,6 +573,10 @@ func TestMessageSendUncertain(t *testing.T) {
 }
 
 func TestMessageSendFileReplay(t *testing.T) {
+	temp := t.TempDir()
+	for _, key := range []string{"TMPDIR", "TEMP", "TMP"} {
+		t.Setenv(key, temp)
+	}
 	f := newMessageSendFixture(t, "direct_chat")
 	req := api.CLIRunRequest{Cwd: t.TempDir()}
 	send := func(name, body string) error {
@@ -583,6 +594,9 @@ func TestMessageSendFileReplay(t *testing.T) {
 	assert.Equal(t, "pending-1", out.PendingMessageID)
 	assert.Equal(t, "one.txt", out.FileName)
 	assert.Len(t, f.beeper.requests, 4)
+	snapshots, err := filepath.Glob(filepath.Join(temp, "msgvault-send-*"))
+	require.NoError(t, err)
+	assert.Empty(t, snapshots)
 }
 
 func TestMessageSendFinalChecks(t *testing.T) {
@@ -766,7 +780,7 @@ func TestMessageSendRejectsMalformedDraftIDBeforeClaim(t *testing.T) {
 func TestMessageSendRecoverGeneratedIDAfterLostResponses(t *testing.T) {
 	f := newMessageSendFixture(t, "direct_chat")
 	f.beeper.beforeReceipt = func() { panic(http.ErrAbortHandler) }
-	req := api.CLIRunRequest{Args: []string{"message", "send", "--source-id", strconv.FormatInt(f.source.ID, 10), "--to", messageSendTestChat, "--body", "hello"}}
+	req := api.CLIRunRequest{Args: []string{"message", "send", "--source-id", strconv.FormatInt(f.source.ID, 10), "--to", messageSendTestChat, "--body", "hello", "--operation-id", rand.Text()}}
 	err := f.adapter.runCLIMessageSend(t.Context(), req, func(api.CLIRunEvent) error { return io.ErrClosedPipe })
 	assertBeeperDraftCode(t, err, "remote_unknown")
 	_, events, err := f.run(t, f.delegated(), "--body", "hello", "--operation-id", "agent")
@@ -789,4 +803,31 @@ func TestMessageSendRecoverGeneratedIDAfterLostResponses(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "accepted", retry.Status)
 	assert.Len(t, f.beeper.requests, 4)
+}
+
+func TestMessageSendOwnerRecoveryIDBeforeDispatch(t *testing.T) {
+	f := newMessageSendFixture(t, "direct_chat")
+	cmd := newMessageSendCommand()
+	cmd.SetContext(t.Context())
+	var stderr strings.Builder
+	cmd.SetErr(&stderr)
+	require.NoError(t, cmd.ParseFlags([]string{"--source-id", strconv.FormatInt(f.source.ID, 10), "--to", messageSendTestChat, "--body", "hello"}))
+	args, err := daemonCLIArgsFromCobra(cmd, nil)
+	require.NoError(t, err)
+	request := api.CLIRunRequest{Args: append([]string{"message"}, args...)}
+	assertBeeperDraftCode(t, f.adapter.runCLIMessageSend(t.Context(), request, nil), "invalid_args")
+	require.Empty(t, f.beeper.requests)
+	require.NoError(t, prepareSendOperation(cmd))
+	id, ok := strings.CutPrefix(strings.TrimSpace(stderr.String()), "Retry this send with --operation-id ")
+	require.True(t, ok)
+	require.NotEmpty(t, id)
+	args, err = daemonCLIArgsFromCobra(cmd, nil)
+	require.NoError(t, err)
+	request.Args = append([]string{"message"}, args...)
+	err = f.adapter.runCLIMessageSend(t.Context(), request, func(api.CLIRunEvent) error { return io.ErrClosedPipe })
+	assertBeeperDraftCode(t, err, "output_failed")
+	out, _, err := f.run(t, api.CLIRunRequest{}, "--operation-id", id, "--body", "hello")
+	require.NoError(t, err)
+	assert.Equal(t, "pending-1", out.PendingMessageID)
+	assert.Len(t, f.beeper.requests, 2)
 }

@@ -48,16 +48,16 @@ func mcpDraftTestDaemon(t *testing.T, adapter *storeAPIAdapter, wrap func(http.H
 
 func mcpDraftAgentContext(t *testing.T, server *httptest.Server, sourceID int64, permissions []string) context.Context {
 	t.Helper()
-	return mcpAgentSenderContext(t, server, sourceID, permissions, nil)
+	return mcpAgentSenderContext(t, server, []int64{sourceID}, permissions, nil)
 }
 
-func mcpAgentSenderContext(t *testing.T, server *httptest.Server, sourceID int64, permissions []string, senders map[int64][]string) context.Context {
+func mcpAgentSenderContext(t *testing.T, server *httptest.Server, sourceIDs []int64, permissions []string, senders map[int64][]string) context.Context {
 	t.Helper()
 	require := require.New(t)
 	owner, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: "owner-test-key", AllowInsecure: true})
 	require.NoError(err)
 	t.Cleanup(func() { _ = owner.Close() })
-	grant, err := owner.IssueAgentToken(t.Context(), "MCP test agent", permissions, []int64{sourceID}, senders, nil, time.Time{})
+	grant, err := owner.IssueAgentToken(t.Context(), "MCP test agent", permissions, sourceIDs, senders, nil, time.Time{})
 	require.NoError(err)
 	tokenFile := filepath.Join(t.TempDir(), "agent.token")
 	require.NoError(os.WriteFile(tokenFile, []byte(grant.Secret+"\n"), 0o600))
@@ -401,6 +401,9 @@ func TestMCPDelegatedChangeFeedDiscovery(t *testing.T) {
 
 func TestMCPMessageSendDelegated(t *testing.T) {
 	f := newMessageSendFixture(t, "direct_chat")
+	other, err := f.store.GetOrCreateSource("beeper", "personal")
+	require.NoError(t, err)
+	f.adapter.beeperDraftPolicy = append(f.adapter.beeperDraftPolicy, config.GmailDraftSource{SourceID: other.ID, Enabled: true})
 	server := mcpDraftTestDaemon(t, f.adapter, nil)
 	for _, tc := range []struct {
 		name        string
@@ -411,20 +414,25 @@ func TestMCPMessageSendDelegated(t *testing.T) {
 		{"save only", []string{"draft.create"}, false, false},
 		{"implicit sender", []string{"message.send", "draft.create"}, false, false},
 		{"send only", []string{"message.send"}, true, true},
+		{"mixed", []string{"message.send", "draft.create"}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var selected map[int64][]string
 			if tc.sender {
 				selected = map[int64][]string{f.source.ID: {messageSendTestAccount}}
 			}
-			ctx := mcpAgentSenderContext(t, server, f.source.ID, tc.permissions, selected)
+			ctx := mcpAgentSenderContext(t, server, []int64{f.source.ID, other.ID}, tc.permissions, selected)
 			session := mcpDraftTestSession(ctx, t)
 			if !tc.allowed {
 				assert.NotContains(t, mcpDraftToolNames(t, session), mcpserver.ToolMessageSend)
 				require.Empty(t, f.beeper.requests)
 				return
 			}
-			args := map[string]any{"source_id": f.source.ID, "to": messageSendTestChat, "body": "On my way", "operation_id": "mcp-1"}
+			args := map[string]any{"source_id": other.ID, "to": messageSendTestChat, "body": "On my way", "operation_id": "mcp-1"}
+			denied, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolMessageSend, Arguments: args})
+			require.NoError(t, err)
+			require.True(t, denied.IsError)
+			args["source_id"] = f.source.ID
 			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolMessageSend, Arguments: args})
 			require.NoError(t, err)
 			require.False(t, result.IsError, mcpDraftResultText(t, result))
@@ -435,4 +443,14 @@ func TestMCPMessageSendDelegated(t *testing.T) {
 			require.Len(t, f.beeper.requests, 2)
 		})
 	}
+}
+
+func TestMCPMessageSendOwnerDefault(t *testing.T) {
+	f := newMessageSendFixture(t, "direct_chat")
+	server := mcpDraftTestDaemon(t, f.adapter, nil)
+	ctx := withStoreResolverConfig(t, &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Remote: config.RemoteConfig{URL: server.URL, APIKey: "owner-test-key", AllowInsecure: true}})
+	session := mcpDraftTestSession(ctx, t)
+	names := mcpDraftToolNames(t, session)
+	assert.Contains(t, names, mcpserver.ToolDraftCompose)
+	assert.NotContains(t, names, mcpserver.ToolMessageSend)
 }

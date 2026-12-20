@@ -65,9 +65,9 @@ aggregate, get_person_agenda, list_saved_views, run_saved_view, stage_deletion,
 draft_reply, draft_compose, draft_forward, draft_get, draft_edit, draft_delete,
 draft_recover, and draft_send_as.
 Draft tools create, read, edit, delete, and recover managed drafts through the
-daemon. Only message_send delivers Beeper messages. With --agent-url and --agent-token-file, stdio
-exposes scoped read, draft and calendar tools and the daemon enforces the
-agent grant.
+daemon. With --agent-url and --agent-token-file, stdio exposes scoped read,
+draft and calendar tools. Only delegated sessions with message.send and a
+selected Beeper sender offer message_send. The daemon enforces the grant.
 
 Add to Claude Desktop config:
   {

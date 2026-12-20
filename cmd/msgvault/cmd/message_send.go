@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -38,6 +40,23 @@ func parseSendID(value string) (int64, error) {
 	return int64(id), nil
 }
 
+// Publish an owner recovery key before any HTTP dispatch. A lost response
+// can then be recovered even if Beeper accepted the message.
+func prepareSendOperation(cmd *cobra.Command) error {
+	flags := cmd.Flags()
+	if flags.Changed("operation-id") {
+		return nil
+	}
+	if isAgentMode(invocationFromCommand(cmd)) || flags.Changed("draft-id") || flags.Changed("revision") || flags.Changed("status-only") || flags.Changed("reconcile") {
+		return usageErr(cmd, errors.New("missing --operation-id"))
+	}
+	id := rand.Text()
+	if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Retry this send with --operation-id %s\n", id); err != nil {
+		return fmt.Errorf("write send recovery ID: %w", err)
+	}
+	return flags.Set("operation-id", id)
+}
+
 func newMessageSendCommand() *cobra.Command {
 	command := &cobra.Command{
 		Use:   "send",
@@ -53,7 +72,9 @@ Beeper is contacted. Text with draft lint errors is refused.
 To send a saved draft, give --draft-id and --revision instead of chat and content.
 Delegated sends require message.send and an explicit Beeper sender. Supply a
 unique --operation-id for every delegated or draft send. Reuse it to check
-the outcome of the same request without another post.
+the outcome of the same request without another post. For a fresh owner
+send, the CLI prints a generated ID to stderr before sending if you omit it.
+Use that same ID when retrying after a lost response.
 
 Owners can read a receipt with --status-only and --operation-id without
 the original file. After checking an uncertain delivery in Beeper, record
@@ -66,6 +87,9 @@ daemon. The sent message reaches the archive on the next Beeper sync.`,
 			"  msgvault message send --source-id 42 --to '!room:beeper.local' --file ./photo.jpg --json",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := prepareSendOperation(cmd); err != nil {
+				return err
+			}
 			if cmd.Flags().Changed("file") {
 				return runDaemonCLICommandHTTPFromCobraWithLocalFiles(cmd, nil)
 			}
