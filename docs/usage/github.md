@@ -65,8 +65,10 @@ or posting a reply. Only GitHub can confirm the target still exists.
   comment identifies the parent for a reply.
 
 The command refuses nested replies, review summaries, events, deleted messages
-and records with missing or conflicting evidence. It never substitutes another
-parent or guesses a repository from a title.
+and records with missing or conflicting evidence. If GitHub reported a
+Discussion deleted or inaccessible, the command refuses targets in it until
+sync rediscovers it. The command never substitutes another parent or guesses
+a repository from a title.
 
 ## Create a person from a GitHub profile
 
