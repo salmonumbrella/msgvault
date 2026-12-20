@@ -15,12 +15,17 @@ func TestPullRequestReviewAndMerge(t *testing.T) {
 	client := fakeGitHub(t, map[string]http.HandlerFunc{
 		"/repositories/123/issues/8":          body(`{"id":20,"number":8,"title":"Change","body":"Opening","user":{"login":"author"},"pull_request":{"url":"https://example.test/pulls/8"}}`),
 		"/repositories/123/pulls/8":           body(`{}`),
-		"/repositories/123/issues/8/timeline": body(`[{"id":24,"event":"reviewed","state":"COMMENTED","body":""},{"id":21,"event":"reviewed","state":"APPROVED","body":"","user":{"login":"reviewer"},"submitted_at":"2026-01-02T00:00:00Z"},{"id":22,"event":"merged","actor":{"login":"maintainer"},"created_at":"2026-01-03T00:00:00Z"},{"id":23,"event":"commented","body":"Timeline"}]`),
-		"/repositories/123/pulls/8/comments":  body(`[{"id":23,"path":"file.go","body":"Inline","user":{"login":"reviewer"},"created_at":"2026-01-02T01:00:00Z"},{"id":25,"path":"file.go","in_reply_to_id":23,"body":"Reply"}]`),
+		"/repositories/123/issues/8/timeline": body(`[{"id":24,"event":"reviewed","state":"COMMENTED","body":""},{"id":21,"event":"reviewed","state":"APPROVED","body":"","user":{"login":"reviewer"},"submitted_at":"2026-01-02T00:00:00Z"},{"id":22,"event":"merged","actor":{"login":"maintainer"},"created_at":"2026-01-03T00:00:00Z"},{"id":23,"event":"commented","body":"Timeline","issue_url":"https://example.test/repos/org/repo/issues/8"}]`),
+		"/repositories/123/pulls/8/comments":  body(`[{"id":23,"path":"file.go","body":"Inline","pull_request_url":"https://example.test/repos/org/repo/pulls/8","user":{"login":"reviewer"},"created_at":"2026-01-02T01:00:00Z"},{"id":25,"path":"file.go","in_reply_to_id":23,"body":"Reply"}]`),
 	})
 	_, messages, err := client.thread(t.Context(), &threadState{RepoID: 123, Number: 8})
 	require.NoError(t, err)
 	require.Len(t, messages, 6)
+	keys := make([]string, len(messages))
+	for i, message := range messages {
+		keys[i] = message.key
+	}
+	assert.Equal(t, []string{"issue:20", "review:21", "event:22", "comment:23", "review_comment:23", "review_comment:25"}, keys)
 	assert.Contains(t, messages[1].body, "approved")
 	st, ids := archiveReplyFixture(t, threadState{RepoID: 123, Number: 8}, messages)
 	for key, want := range map[string]string{

@@ -49,11 +49,17 @@ func TestReplyTargetRejectsConflictingEvidence(t *testing.T) {
 		{"123#8", "comment:23", "github_comment", `{"id":23,"event":"reviewed"}`},
 		{"123#8", "review_comment:23", "github_comment", `{"id":23,"event":"commented"}`},
 		{"123#8", "review_comment:23", "github_comment", `{"id":23}`},
+		{"123#8", "comment:23", "github_comment", `{"id":23,"event":"commented","issue_url":"https://example.test/repos/org/repo/issues/9"}`},
+		{"123#8", "review_comment:23", "github_comment", `{"id":23,"path":"file","pull_request_url":"https://example.test/repos/org/repo/pulls/9"}`},
 		{"123#8", "review_comment:23", "github_comment", `{"id":23,"path":"file","in_reply_to_id":null}`},
 		{"123#8", "review_comment:23", "github_comment", `{"id":23,"path":"file","in_reply_to_id":0}`},
 		{"D1", "discussion:D2", "github_thread", `{"id":"D2"}`},
-		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C2","replies":{}}`},
+		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C2","replies":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}`},
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":[]}`},
+		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{}}`},
+		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"nodes":false,"pageInfo":{"hasNextPage":false,"endCursor":null}}}`},
+		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"nodes":[]}}`},
+		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"nodes":[],"pageInfo":{}}}`},
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":null}`},
 		{"D1", "comment:23", "github_comment", `{"id":23,"event":"commented"}`},
 		{"123#8", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{}}`},
@@ -124,7 +130,7 @@ func TestReplyTargetRejectsInvalidThreadState(t *testing.T) {
 	rows, err := st.GetArchivedMessagesSummariesByIDsContext(ctx, []int64{id})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	for _, raw := range []string{`{"github_v1":null}`, `{"github_v2":{}}`, `{"github_v1":{},"github_v2":{}}`} {
+	for _, raw := range []string{`null`, `{"github_v1":null}`, `{"github_v2":{}}`, `{"github_v1":{},"github_v2":{}}`} {
 		require.NoError(t, st.SetConversationMetadataContext(ctx, rows[0].ConversationID, sql.NullString{String: raw, Valid: true}))
 		got, err := ResolveReplyTarget(ctx, st, id)
 		require.ErrorContains(t, err, "invalid archived GitHub thread metadata")

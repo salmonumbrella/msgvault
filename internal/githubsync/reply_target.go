@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -100,7 +101,7 @@ func ResolveReplyTarget(ctx context.Context, st *store.Store, messageID int64) (
 // has the archived evidence, so it must understand every saved version.
 func decodeReplyThread(raw sql.NullString, thread *threadState) bool {
 	obj, err := threadMetadata(raw)
-	if err != nil {
+	if err != nil || (raw.Valid && raw.String != "" && obj == nil) {
 		return false
 	}
 	for key := range obj {
@@ -118,6 +119,8 @@ func validNodeID(id string) bool {
 
 // Keep presence distinct from null, especially for in_reply_to_id.
 type replyEvidence struct {
+	IssueURL jsontext.Value `json:"issue_url"`
+	PullURL  jsontext.Value `json:"pull_request_url"`
 	ID       jsontext.Value `json:"id"`
 	Number   jsontext.Value `json:"number"`
 	Event    jsontext.Value `json:"event"`
@@ -125,6 +128,38 @@ type replyEvidence struct {
 	Replies  jsontext.Value `json:"replies"`
 	ReviewID jsontext.Value `json:"pull_request_review_id"`
 	Path     jsontext.Value `json:"path"`
+}
+
+func matchesParentURL(raw jsontext.Value, resource string, number int) bool {
+	if raw == nil {
+		return true
+	}
+	var link string
+	if json.Unmarshal(raw, &link) != nil {
+		return false
+	}
+	u, err := url.Parse(link)
+	return err == nil && strings.HasSuffix(u.Path, "/"+resource+"/"+strconv.Itoa(number))
+}
+
+func validRepliesConnection(raw jsontext.Value) bool {
+	var replies struct {
+		Nodes    []gqlPost `json:"nodes"`
+		PageInfo struct {
+			HasNextPage *bool          `json:"hasNextPage"`
+			EndCursor   jsontext.Value `json:"endCursor"`
+		} `json:"pageInfo"`
+	}
+	if json.Unmarshal(raw, &replies) != nil || replies.Nodes == nil || replies.PageInfo.HasNextPage == nil {
+		return false
+	}
+	for _, node := range replies.Nodes {
+		if !validNodeID(node.ID) {
+			return false
+		}
+	}
+	cursor := replies.PageInfo.EndCursor.Kind()
+	return cursor == '"' || (cursor == 'n' && !*replies.PageInfo.HasNextPage)
 }
 
 func (e replyEvidence) destination(thread threadState, kind, key string) (string, error) {
@@ -137,7 +172,7 @@ func (e replyEvidence) destination(thread threadState, kind, key string) (string
 	if thread.Discussion {
 		var node string
 		if json.Unmarshal(e.ID, &node) != nil || !validNodeID(node) || node != suffix ||
-			inline || e.Event != nil || e.Number != nil {
+			inline || e.Event != nil || e.Number != nil || e.IssueURL != nil || e.PullURL != nil {
 			return "", invalid
 		}
 		switch {
@@ -146,11 +181,14 @@ func (e replyEvidence) destination(thread threadState, kind, key string) (string
 		case prefix == "discussion_comment" && kind == "github_comment" && node != thread.NodeID:
 			// Only top-level comments retain the replies connection. Flattened
 			// replies, including those from later pages, have no parent evidence.
-			if e.Replies.Kind() != '{' {
+			if !validRepliesConnection(e.Replies) {
 				return "", errors.New("cannot establish a top-level Discussion comment")
 			}
 			return "reply to Discussion comment " + node, nil
 		}
+		return "", invalid
+	}
+	if !matchesParentURL(e.IssueURL, "issues", thread.Number) || !matchesParentURL(e.PullURL, "pulls", thread.Number) {
 		return "", invalid
 	}
 	var id int64
