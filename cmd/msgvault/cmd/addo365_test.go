@@ -295,7 +295,7 @@ func TestAddO365SharedAndPersonalSync(t *testing.T) {
 			default:
 				body = fmt.Sprintf(`{"id":%q}`, filepath.Base(req.URL.Path))
 			}
-			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})
 		sum, err := runMSMailSync(ctx, s, source, nil, state)
 		require.NoError(t, err)

@@ -530,6 +530,7 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 		// Before shared mail, a missing scopes field meant a personal grant.
 		var old struct {
 			oauth2.Token
+
 			Scopes []string `json:"scopes"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &old))
@@ -562,9 +563,9 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 			mgr.graphURL = failed.URL
 			err := mgr.Authorize(ctx, mailbox)
 			require.ErrorContains(t, err, signer)
-			assert.ErrorContains(t, err, mailbox)
+			require.ErrorContains(t, err, mailbox)
 			if tc.user != signer {
-				assert.ErrorContains(t, err, "rerun the original command and sign in as "+signer)
+				require.ErrorContains(t, err, "rerun the original command and sign in as "+signer)
 			}
 			saved, err := os.ReadFile(mgr.TokenPath(mailbox))
 			require.NoError(t, err)

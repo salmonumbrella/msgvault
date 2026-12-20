@@ -817,6 +817,7 @@ const sharedMailFormat = sharedMailPrefix + "v1"
 
 type storedGrant struct {
 	tokenFile
+
 	Shared *tokenFile `json:"shared_mail,omitempty"`
 }
 
@@ -851,7 +852,7 @@ func saveTokenFile(tokensDir, path string, tf tokenFile) error {
 		if err := tf.checkSharedMail(); err != nil {
 			return err
 		}
-		stored = storedGrant{tokenFile: tokenFile{Scopes: []string{sharedMailFormat}}, Shared: &tf}
+		stored = storedGrant{Scopes: []string{sharedMailFormat}, Shared: &tf}
 	}
 	data, err := json.Marshal(stored, jsontext.WithIndent("  "), json.Deterministic(true))
 	if err != nil {

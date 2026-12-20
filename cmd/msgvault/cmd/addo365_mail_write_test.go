@@ -170,7 +170,9 @@ func TestAddO365ConsentUsesStoredAndExplicitApp(t *testing.T) {
 			requests := 0
 			ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
 				requests++
-				assert.NoError(t, req.ParseForm())
+				if err := req.ParseForm(); err != nil {
+					return nil, err
+				}
 				if expectShared {
 					assert.Equal(t, "/org/oauth2/v2.0/devicecode", req.URL.Path)
 					assert.Contains(t, req.Form.Get("scope"), "Mail.Read.Shared")
