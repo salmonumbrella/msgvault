@@ -21,9 +21,9 @@ import (
 )
 
 type draftLifecycleIntent struct {
-	Attach []draftFileSpec
 	draftLintOptions
 
+	Attach       []draftFileSpec
 	lint         draftlint.Result
 	Operation    string
 	DraftID      string
@@ -58,9 +58,9 @@ type draftLifecycleObservation struct {
 }
 
 type draftLifecycleOutput struct {
-	Attachments []draftAttachmentInfo `json:"attachments,omitempty"`
 	draftRecipientAdvisory
 
+	Attachments          []draftAttachmentInfo      `json:"attachments,omitempty"`
 	Status               string                     `json:"status"`
 	DraftID              string                     `json:"draft_id"`
 	Revision             int64                      `json:"revision"`

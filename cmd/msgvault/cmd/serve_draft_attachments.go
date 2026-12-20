@@ -150,7 +150,7 @@ func readDraftFile(roots []string, path string, remaining int64) ([]byte, error)
 		if err != nil {
 			return nil, err
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 		before, err := root.Stat(rel)
 		if err != nil {
 			return nil, err
@@ -162,7 +162,7 @@ func readDraftFile(roots []string, path string, remaining int64) ([]byte, error)
 		if err != nil {
 			return nil, err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		info, err := f.Stat()
 		if err != nil {
 			return nil, err

@@ -524,7 +524,7 @@ func checkAttachedLayout(body io.Reader, boundary string) error {
 		}
 		media, _, err := mime.ParseMediaType(p.Header.Get("Content-Type"))
 		if err != nil {
-			return err
+			return fmt.Errorf("parse draft part content type: %w", err)
 		}
 		if i == 0 {
 			if media != "text/plain" || p.Header.Get("Content-Disposition") != "inline" || !strings.EqualFold(p.Header.Get("Content-Transfer-Encoding"), "quoted-printable") {
