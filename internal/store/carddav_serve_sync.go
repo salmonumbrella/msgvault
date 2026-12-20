@@ -28,8 +28,9 @@ func RegisterCardDAVBodyHash(render func(*PersonVCardSnapshot) (string, error)) 
 }
 
 type cardDAVChanges struct {
-	store *Store
-	uids  map[string]string // UID to reviewed hash, invalidated by any subsequent edit
+	store   *Store
+	seeding bool
+	uids    map[string]string // UID to reviewed hash, invalidated by any subsequent edit
 }
 
 func (s *Store) trackCardDAVUID(tx *loggedTx, uid string) {
@@ -101,8 +102,12 @@ func (s *Store) seedCardDAVBook(ctx context.Context) error {
 		if err != nil || n == 0 {
 			return err
 		}
+		if err := s.backfillInferredProfileValuesTx(ctx, tx); err != nil {
+			return err
+		}
 		return s.visitCardDAVMembers(ctx, tx, func(uid string, _ int64) error {
 			s.trackCardDAVUID(tx, uid)
+			tx.cardDAVChanges.seeding = true
 			return nil
 		})
 	})
@@ -166,7 +171,16 @@ func (c *cardDAVChanges) flush(ctx context.Context, tx *loggedTx) error {
 			}
 			hash, err = cardDAVBodyHash(snap)
 			if err != nil {
-				return err
+				if !c.seeding {
+					return err
+				}
+				// Phase 1 could store an unrenderable edit after approval.
+				// Keep the selection pending without changing provider review
+				// state. No inference revision can match a negative approval.
+				if _, err := tx.ExecContext(ctx, `UPDATE carddav_exports SET approved_revision=-1 WHERE person_id=?`, id); err != nil {
+					return err
+				}
+				continue
 			}
 		}
 		if previous == hash {
@@ -214,19 +228,8 @@ type cardDAVClock struct {
 }
 
 func readCardDAVClock(ctx context.Context, tx *loggedTx, device string) (cardDAVClock, error) {
-	// A conditional REPORT reads the same clock for If and its page.
-	snapshot, _ := ctx.Value(readSnapshotKey{}).(*readSnapshot)
-	cache := snapshot != nil && snapshot.tx == tx && !snapshot.writable
-	if cache {
-		if clock := snapshot.cardDAVClock.Load(); clock != nil && clock.device == device {
-			return *clock, nil
-		}
-	}
 	c := cardDAVClock{device: device}
 	err := tx.QueryRowContext(ctx, `SELECT head,removal_floor,signing_key FROM carddav_book_clock WHERE id=1 AND signing_key<>''`).Scan(&c.head, &c.floor, &c.key)
-	if err == nil && cache {
-		snapshot.cardDAVClock.Store(&c)
-	}
 	return c, err
 }
 

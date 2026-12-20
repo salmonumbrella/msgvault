@@ -162,8 +162,8 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 	}
 	listsBook := path == peoplePath || path == homePath && depth == "1"
 	wantToken := r.Method == "PROPFIND" && listsBook && (slices.Contains(q.props, SyncTokenProperty) || slices.Contains(q.include, SyncTokenProperty))
+	release := func() {}
 	if len(conditions) != 0 || wantToken {
-		var release func()
 		ctx, release, err = st.BeginReadSnapshotContext(ctx)
 		if err == nil {
 			defer release()
@@ -201,6 +201,9 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 			env, err = localCard(snap)
 			return err
 		})
+		// The entire representation is buffered. Release the conditional
+		// snapshot before a slow client can block the response writer.
+		release()
 		if err != nil {
 			http.Error(w, "Card unavailable", http.StatusInternalServerError)
 			return

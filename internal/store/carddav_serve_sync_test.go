@@ -3,7 +3,6 @@ package store
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -107,18 +106,7 @@ func TestCardDAVServeMembershipPlans(t *testing.T) {
 		{"page", cardDAVChangesQuery, []any{1, 0, 256}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rows, err := st.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+tc.query, tc.args...)
-			require.NoError(t, err)
-			defer func() { _ = rows.Close() }()
-			var steps []string
-			for rows.Next() {
-				var id, parent, unused int
-				var detail string
-				require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
-				steps = append(steps, detail)
-			}
-			require.NoError(t, rows.Err())
-			plan := strings.Join(steps, "\n")
+			plan := explainPlan(t, st, tc.query, tc.args...)
 			for _, table := range []string{"p", "e", "i", "c"} {
 				assert.Contains(t, plan, "SEARCH "+table+" ")
 			}

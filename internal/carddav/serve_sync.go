@@ -42,14 +42,6 @@ func (s *davStream) syncCollection(ctx context.Context, st *store.Store, device 
 	return s.finish()
 }
 
-func parseDAVResourceTag(ref string) (*url.URL, bool) {
-	u, err := url.Parse(ref)
-	if err != nil || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery || u.User != nil {
-		return nil, false
-	}
-	return u, u.IsAbs() || strings.HasPrefix(ref, "/") && u.Host == ""
-}
-
 // Conditions in one list must all match. Any list can satisfy If, even
 // across tagged resources, but malformed trailing input invalidates it all.
 func matchBookCondition(ctx context.Context, st *store.Store, header string, origin *url.URL, path, current string) (bool, error) {
@@ -77,7 +69,7 @@ func matchBookCondition(ctx context.Context, st *store.Store, header string, ori
 				return false, nil
 			}
 			ref, ok := read(">")
-			u, valid := parseDAVResourceTag(ref)
+			u, valid := parseDAVResourceURI(ref)
 			if !ok || !valid {
 				return false, nil
 			}
@@ -95,7 +87,10 @@ func matchBookCondition(ctx context.Context, st *store.Store, header string, ori
 			hasList = true
 			valid, nonempty := true, false
 			for !take(")") {
-				negate := take("Not")
+				negate := len(rest) >= 3 && strings.EqualFold(rest[:3], "Not")
+				if negate {
+					rest = strings.TrimSpace(rest[3:])
+				}
 				var equal bool
 				switch {
 				case take("<"):

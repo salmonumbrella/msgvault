@@ -67,12 +67,13 @@ type CardDAVPublicationReviewSource struct {
 // non-rendering input. It keeps the source classification so a declared value
 // becoming inferred invalidates review even when its textual value is equal.
 type personInferenceExportProjection struct {
-	Attributes      []personInferenceExportAttribute  `json:"attributes"`
-	Employments     []personInferenceExportEmployment `json:"employments"`
-	ContactPoints   []personInferenceExportComponent  `json:"contact_points"`
-	Addresses       []personInferenceExportComponent  `json:"addresses"`
-	Names           []personInferenceExportComponent  `json:"names"`
-	DerivedFullName *string                           `json:"derived_full_name,omitempty"`
+	Attributes            []personInferenceExportAttribute  `json:"attributes"`
+	Employments           []personInferenceExportEmployment `json:"employments"`
+	ContactPoints         []personInferenceExportComponent  `json:"contact_points"`
+	Addresses             []personInferenceExportComponent  `json:"addresses"`
+	Names                 []personInferenceExportComponent  `json:"names"`
+	InferredProfileValues []string                          `json:"inferred_profile_values"`
+	DerivedFullName       *string                           `json:"derived_full_name,omitempty"`
 }
 
 type personInferenceExportAttribute struct {
@@ -92,8 +93,8 @@ type personInferenceExportEmployment struct {
 	Inferred     bool     `json:"inferred"`
 }
 
-// personInferenceExportComponent is one exportable name, contact point, or
-// postal address. Row holds every rendered value of the row, so a replacement
+// personInferenceExportComponent is one exportable profile property.
+// Row holds every rendered value of the row, so a replacement
 // that changes only a parameter such as GEO, URI, or SORT-AS still differs.
 // Inferred ones carry review debt like attributes do, so a merge or split that
 // moves them changes the receiving person's projection.
@@ -198,7 +199,79 @@ func (s *Store) loadPersonInferenceExportProjectionTx(
 	); err != nil {
 		return personInferenceExportProjection{}, err
 	}
-	return projection, nil
+	projection.InferredProfileValues, err = s.inferredProfileValuesTx(ctx, tx, personID)
+	return projection, err
+}
+
+// Compare the current category, date and media properties the projector can
+// emit. Inline data is immutable and identified by its stored content hash.
+func (s *Store) inferredProfileValuesTx(ctx context.Context, tx *loggedTx, personID int64) ([]string, error) {
+	var values []string
+	add := func(kind string, row any, envelope ValueEnvelope) error {
+		if !provenanceIsInferred(envelope.Source) {
+			return nil
+		}
+		component, err := newInferenceExportComponent(row, envelope)
+		if err != nil {
+			return err
+		}
+		values = append(values, kind+":"+component.Row)
+		return nil
+	}
+	categories, err := s.listPersonCategoriesTx(ctx, tx, personID, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, category := range categories {
+		if err := add("category", category.OriginalValue, category.Envelope); err != nil {
+			return nil, err
+		}
+	}
+	dates, err := s.listPersonDatesTx(ctx, tx, personID, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, date := range dates {
+		if date.DateKind == PersonDateCustom {
+			continue
+		}
+		if strings.TrimSpace(derefString(date.DateText)) != "" {
+			date.Date = PartialDate{}
+		} else if date.Date.IsZero() {
+			continue
+		} else {
+			date.DateText = nil
+		}
+		row := struct {
+			Kind        PersonDateKind
+			Date        PartialDate
+			Text, Scale *string
+		}{date.DateKind, date.Date, date.DateText, vcardProjectionParameterValue(date.CalendarScale)}
+		if err := add("date", row, date.Envelope); err != nil {
+			return nil, err
+		}
+	}
+	media, err := s.listPersonMediaTx(ctx, tx, personID, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range media {
+		uri := strings.TrimSpace(derefString(item.URI))
+		if item.HasData {
+			uri = ""
+		} else if !vcard.IsURIValue(uri) {
+			continue
+		}
+		row := struct {
+			Kind                   PersonMediaKind
+			URI                    string
+			MediaType, ContentHash *string
+		}{item.MediaKind, uri, item.MediaType, item.ContentHash}
+		if err := add("media", row, item.Envelope); err != nil {
+			return nil, err
+		}
+	}
+	return values, nil
 }
 
 func (s *Store) loadPersonInferenceExportContactsTx(
@@ -563,6 +636,7 @@ func inferenceExportProjectionChanged(
 			}
 			values = append(values, "derived-full-name:"+string(encoded))
 		}
+		values = append(values, projection.InferredProfileValues...)
 		slices.Sort(values)
 		return values, nil
 	}
@@ -578,7 +652,7 @@ func inferenceExportProjectionChanged(
 }
 
 func inferenceExportProjectionHasInferred(projection personInferenceExportProjection) bool {
-	if projection.DerivedFullName != nil {
+	if projection.DerivedFullName != nil || len(projection.InferredProfileValues) != 0 {
 		return true
 	}
 	for _, attribute := range projection.Attributes {
@@ -607,6 +681,39 @@ func inferenceExportProjectionHasInferred(projection personInferenceExportProjec
 		}
 	}
 	return false
+}
+
+// Version 72 did not fence these facts. Advance once before seeding the
+// journal, including people not yet selected for their first export.
+func (s *Store) backfillInferredProfileValuesTx(ctx context.Context, tx *loggedTx) error {
+	const current = ` WHERE active_until IS NULL AND superseded_at IS NULL AND source IN (?, ?)`
+	rows, err := tx.QueryContext(ctx, `
+		SELECT person_id FROM person_categories`+current+`
+		UNION SELECT person_id FROM person_dates`+current+`
+		UNION SELECT person_id FROM person_media`+current+` ORDER BY person_id`,
+		ProvenanceExtraction, ProvenanceEnrichment, ProvenanceExtraction, ProvenanceEnrichment, ProvenanceExtraction, ProvenanceEnrichment)
+	if err != nil {
+		return err
+	}
+	ids, err := scanInt64Rows(rows)
+	if closeErr := rows.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		values, err := s.inferredProfileValuesTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if len(values) > 0 {
+			if err := s.advancePersonInferenceExportRevisionTx(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) backfillCardDAVInferenceExportState(ctx context.Context) error {

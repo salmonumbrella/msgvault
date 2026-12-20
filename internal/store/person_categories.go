@@ -37,15 +37,14 @@ func (s *Store) AddPersonCategoryContext(
 		if err := ensureProfilePersonTx(ctx, tx, personID); err != nil {
 			return err
 		}
-		var err error
-		result, err = s.addPersonCategoryTx(ctx, tx, personID, input)
-		if err != nil {
+		if err := s.reviewInferenceExportChangesTx(ctx, tx, personID, func() error {
+			var err error
+			result, err = s.addPersonCategoryTx(ctx, tx, personID, input)
+			return err
+		}); err != nil {
 			return err
 		}
-		if err := s.bumpPersonRevisionsTx(ctx, tx, personID); err != nil {
-			return err
-		}
-		return nil
+		return s.bumpPersonRevisionsTx(ctx, tx, personID)
 	})
 	return result, err
 }
@@ -69,9 +68,9 @@ func (s *Store) SupersedePersonCategoryContext(
 		if err := s.lockIdentityMutationTxContext(ctx, tx); err != nil {
 			return err
 		}
-		if err := s.supersedePersonCategoryTx(
-			ctx, tx, personID, categoryID, activeUntil,
-		); err != nil {
+		if err := s.reviewInferenceExportChangesTx(ctx, tx, personID, func() error {
+			return s.supersedePersonCategoryTx(ctx, tx, personID, categoryID, activeUntil)
+		}); err != nil {
 			return err
 		}
 		return s.bumpPersonRevisionsTx(ctx, tx, personID)

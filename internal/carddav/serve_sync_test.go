@@ -89,7 +89,11 @@ func (w pausedCardWriter) Write(data []byte) (int, error) {
 		<-w.resume
 	case <-w.resume:
 	}
-	return w.ResponseRecorder.Write(data)
+	n, err := w.ResponseRecorder.Write(data)
+	if err != nil {
+		return n, fmt.Errorf("record conditional GET: %w", err)
+	}
+	return n, nil
 }
 
 func TestCardDAVServeConditionalGETReleasesSnapshot(t *testing.T) {

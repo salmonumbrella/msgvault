@@ -72,20 +72,20 @@ func readDAVRequest(r io.Reader) (*davNode, error) {
 			if len(stack) == 1 {
 				syncReport = t.Name.Space == davNamespace && t.Name.Local == "sync-collection"
 			}
-			// A foreign child of DAV:prop is a requested property. Elsewhere
-			// skip extension subtrees, still counting their depth and size.
-			extension := syncReport && n.name != dav("prop") && t.Name.Space != davNamespace && t.Name.Space != cardDAVNamespace
-			if ignoredDepth > 0 || extension {
+			name := PropertyName{Namespace: t.Name.Space, Local: t.Name.Local}
+			// Count the entire subtree against the XML limits even when
+			// its root is unexpected in this position (RFC 4918 §17).
+			if ignoredDepth > 0 || syncReport && !expectedSyncChild(len(stack), n.name, name) {
 				ignoredDepth++
 				stack = append(stack, n)
 				continue
 			}
-			child := &davNode{name: PropertyName{Namespace: t.Name.Space, Local: t.Name.Local}, attrs: map[string]string{}}
+			child := &davNode{name: name, attrs: map[string]string{}}
 			for _, a := range t.Attr {
 				if a.Name.Space == "xmlns" || a.Name.Local == "xmlns" {
 					continue
 				}
-				if syncReport && !syncSelectorAttribute(child.name, a.Name) {
+				if syncReport && !syncSelectorAttribute(n.name, child.name, a.Name) {
 					continue
 				}
 				if _, ok := child.attrs[a.Name.Local]; ok || a.Name.Space != "" {
@@ -117,8 +117,24 @@ func readDAVRequest(r io.Reader) (*davNode, error) {
 	return root.children[0], nil
 }
 
+// A direct child of DAV:prop requests a property in any namespace. A
+// property with a grammar element's name does not start that grammar again.
+func expectedSyncChild(depth int, parent, child PropertyName) bool {
+	switch depth {
+	case 1:
+		return true
+	case 2:
+		return child == SyncTokenProperty || child == dav("sync-level") || child == dav("limit") || child == dav("prop")
+	case 3:
+		return parent == dav("prop") || parent == dav("limit") && child == dav("nresults")
+	case 4:
+		return parent == AddressDataProperty && child == card("prop")
+	}
+	return false
+}
+
 // These are the only attributes with meaning in a sync-collection request.
-func syncSelectorAttribute(element PropertyName, attr xml.Name) bool {
+func syncSelectorAttribute(parent, element PropertyName, attr xml.Name) bool {
 	if attr.Space != "" {
 		return false
 	}
@@ -126,7 +142,7 @@ func syncSelectorAttribute(element PropertyName, attr xml.Name) bool {
 	case AddressDataProperty:
 		return attr.Local == "content-type" || attr.Local == "version"
 	case card("prop"):
-		return attr.Local == "name" || attr.Local == "novalue"
+		return parent == AddressDataProperty && (attr.Local == "name" || attr.Local == "novalue")
 	}
 	return false
 }
@@ -143,6 +159,14 @@ type davRequest struct {
 	uids           []string
 	filter         *davNode
 	limit          int
+}
+
+func parseDAVResourceURI(ref string) (*url.URL, bool) {
+	u, err := url.Parse(ref)
+	if err != nil || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery || u.User != nil {
+		return nil, false
+	}
+	return u, u.IsAbs() || strings.HasPrefix(ref, "/") && u.Host == ""
 }
 
 func memberUID(path string) (string, bool) {
@@ -246,8 +270,8 @@ func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, err
 			if !multi || len(n.children) > 0 {
 				return q, errDAVRequest
 			}
-			u, err := url.Parse(strings.TrimSpace(n.text.String()))
-			if err != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || u.Host != "" && !u.IsAbs() || u.IsAbs() && !netguard.SameOrigin(origin, u) {
+			u, valid := parseDAVResourceURI(strings.TrimSpace(n.text.String()))
+			if !valid || u.Opaque != "" || u.IsAbs() && !netguard.SameOrigin(origin, u) {
 				return q, errDAVRequest
 			}
 			uid, ok := memberUID(u.EscapedPath())

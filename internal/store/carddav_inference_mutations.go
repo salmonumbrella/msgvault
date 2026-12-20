@@ -103,7 +103,7 @@ func (s *Store) reviewInferenceExportChangesTx(
 func inferredExportContributors(projection personInferenceExportProjection) personInferenceExportProjection {
 	result := personInferenceExportProjection{
 		Attributes: make([]personInferenceExportAttribute, 0), Employments: make([]personInferenceExportEmployment, 0),
-		DerivedFullName: projection.DerivedFullName,
+		DerivedFullName: projection.DerivedFullName, InferredProfileValues: projection.InferredProfileValues,
 	}
 	for _, a := range projection.Attributes {
 		if a.Inferred {
@@ -213,12 +213,9 @@ func (s *Store) invalidateResolverInferenceExportTx(
 			declaredEmployments[employment.RowID] = true
 		}
 	}
-	// The resolver writes only attributes and employment; contact points,
-	// addresses, names, and the selected derived full name carry over unchanged.
-	exportable := personInferenceExportProjection{
-		ContactPoints: before.ContactPoints, Addresses: before.Addresses, Names: before.Names,
-		DerivedFullName: before.DerivedFullName,
-	}
+	// The resolver writes only attributes and employment.
+	exportable := before
+	exportable.Attributes, exportable.Employments = nil, nil
 	for _, attribute := range before.Attributes {
 		_, retired := systemRetirements[personfacts.ProjectionRef{Kind: "person_attribute", RowID: attribute.RowID}]
 		if !declaredAttributes[attribute.Slot] && !retired {
