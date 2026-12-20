@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -96,7 +97,7 @@ func (s *Store) DocbankSenderPage(ctx context.Context, destination string, after
 			}
 			var key [32]byte
 			if _, err := rand.Read(key[:]); err != nil {
-				return err
+				return fmt.Errorf("generate Docbank message reference: %w", err)
 			}
 			if err := tx.QueryRowContext(ctx, `
 				INSERT INTO docbank_message_refs (message_id, message_ref) VALUES (?, ?)

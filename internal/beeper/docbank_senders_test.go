@@ -41,8 +41,10 @@ func TestAttachmentMirrorSenderLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	type request struct {
 		docbankmedia.SenderOccurrence
+
 		Sender *struct {
 			docbankmedia.AttachmentSender
+
 			Revision int64 `json:"revision"`
 		} `json:"sender"`
 	}
@@ -155,6 +157,7 @@ func TestAttachmentMirrorSenderRetryAndContinuation(t *testing.T) {
 
 	type request struct {
 		docbankmedia.SenderOccurrence
+
 		Sender *docbankmedia.AttachmentSender `json:"sender"`
 	}
 	var mu sync.Mutex

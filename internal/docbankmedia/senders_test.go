@@ -34,7 +34,7 @@ func TestSyncSenderRequiresMatchingProbe(t *testing.T) {
 		c, err := NewClient(srv.URL, nil)
 		require.NoError(t, err)
 		err = c.SyncSender(t.Context(), SenderOccurrence{VersionID: "version", MessageRef: "ref"}, AttachmentSender{Kind: "email", Value: "private@example.org"}, nil)
-		assert.ErrorIs(t, err, ErrInvalidReceipt)
+		require.ErrorIs(t, err, ErrInvalidReceipt)
 		assert.Equal(t, int32(1), calls.Load())
 	}
 }
