@@ -2,7 +2,9 @@ package synctechsms
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -94,4 +96,42 @@ func TestImportPathCancelAfterRecipientsCommitIndexesMessage(t *testing.T) {
 	require.NoError(err)
 	require.Equal(int64(1), total, "the saved message must be searchable")
 	require.Len(ids, 1)
+}
+
+// CancelAfterCommit replaces process-wide logging, so this cannot run in parallel.
+func TestSMSBatchIgnoresExcludedMMSUntilCommit(t *testing.T) {
+	f := storetest.New(t)
+	dir := t.TempDir()
+	var records strings.Builder
+	fmt.Fprintf(&records, `<smses count="%d">`, 2*smsBatchSize+1)
+	for n := 0; n <= smsBatchSize; n++ {
+		if n > 0 {
+			records.WriteString(`<mms date="1717214400000" msg_box="1" />`)
+		}
+		fmt.Fprintf(&records, `<sms address="+15550100001" date="1717214400000" type="1" body="text %d" />`, n)
+	}
+	records.WriteString("</smses>")
+	writeFile(t, filepath.Join(dir, "sms.xml"), records.String())
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	canceled := testutil.CancelAfterCommit(t, cancel, func() bool {
+		var count int
+		require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM messages").Scan(&count))
+		return count > 0
+	})
+	imp := NewImporter(f.Store, ImportOptions{OwnerPhone: "+15550000001", IncludeSMS: true})
+	summary, err := imp.ImportPath(ctx, dir)
+	require.True(t, canceled())
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, smsBatchSize, summary.RecordsProcessed)
+	assert.Equal(t, smsBatchSize, summary.SMSImported)
+	assert.Len(t, summary.MessageIDs, smsBatchSize)
+	assertMessageCount(t, f.Store, smsBatchSize)
+
+	summary, err = imp.ImportPath(t.Context(), dir)
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.SMSImported)
+	assert.Equal(t, smsBatchSize+1, summary.RecordsProcessed)
+	assertMessageCount(t, f.Store, smsBatchSize+1)
 }

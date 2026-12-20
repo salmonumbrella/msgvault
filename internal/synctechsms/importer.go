@@ -131,7 +131,7 @@ func (i *Importer) ImportFilesIntoSource(ctx context.Context, sourceID int64, fi
 const smsBatchSize = 50
 
 type preparedSMS struct {
-	sms               SMS
+	rawJSON           []byte
 	msg               *store.Message
 	ownerID, remoteID int64
 	recipients        []int64
@@ -140,28 +140,45 @@ type preparedSMS struct {
 
 func (i *Importer) importFile(ctx context.Context, sourceID int64, r io.Reader, summary *ImportSummary) error {
 	var batch []preparedSMS
+	var failures []error
 	pending := make(map[string]bool)
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
 		}
-		err := i.writeSMSBatch(ctx, sourceID, batch, summary)
+		recordErrors, err := i.writeSMSBatch(ctx, sourceID, batch, summary)
+		failures = append(failures, recordErrors...)
 		clear(batch)
 		batch = batch[:0]
 		clear(pending)
 		return err
 	}
 	err := ParseEach(r, func(record Record) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if (record.Kind == RecordSMS && !i.opts.IncludeSMS) ||
+			(record.Kind == RecordMMS && !i.opts.IncludeMMS) ||
+			(record.Kind == RecordCall && !i.opts.IncludeCalls) {
+			return nil
+		}
 		if record.Kind != RecordSMS {
 			if err := flush(); err != nil {
 				return err
 			}
 			return i.importRecord(ctx, sourceID, record, summary)
 		}
-		if !i.opts.IncludeSMS || record.SMS == nil {
+		sms := *record.SMS
+		// Only input errors are recoverable here. Store failures stop parsing.
+		if strings.TrimSpace(sms.Address) == "" {
+			failures = append(failures, errors.New("missing SMS address"))
 			return nil
 		}
-		sms := *record.SMS
+		rawJSON, err := marshalRecord(sms)
+		if err != nil {
+			failures = append(failures, err)
+			return nil
+		}
 		key := stableID("sms", sms.Address, sms.Timestamp.String(), fmt.Sprint(sms.Type), sms.Body)
 		// The unchanged check must see any earlier copy of this SMS.
 		if pending[key] {
@@ -169,7 +186,7 @@ func (i *Importer) importFile(ctx context.Context, sourceID int64, r io.Reader, 
 				return err
 			}
 		}
-		item, err := i.prepareSMS(ctx, sourceID, key, sms)
+		item, err := i.prepareSMS(ctx, sourceID, key, sms, rawJSON)
 		if err != nil {
 			return err
 		}
@@ -185,10 +202,11 @@ func (i *Importer) importFile(ctx context.Context, sourceID int64, r io.Reader, 
 		return nil
 	})
 	// Preserve complete records preceding malformed XML or a preparation error.
-	return errors.Join(err, flush())
+	flushErr := flush()
+	return errors.Join(append(failures, err, flushErr)...)
 }
 
-func (i *Importer) writeSMSBatch(ctx context.Context, sourceID int64, batch []preparedSMS, summary *ImportSummary) error {
+func (i *Importer) writeSMSBatch(ctx context.Context, sourceID int64, batch []preparedSMS, summary *ImportSummary) ([]error, error) {
 	var ids []int64
 	var added int
 	var failures []error
@@ -202,7 +220,7 @@ func (i *Importer) writeSMSBatch(ctx context.Context, sourceID int64, batch []pr
 					}
 				}
 				var err error
-				id, err = i.persistTextMessage(ctx, item.msg, item.recipients, item.sms)
+				id, err = i.persistTextMessage(ctx, item.msg, item.recipients, item.rawJSON)
 				return err
 			})
 			if txErr != nil {
@@ -223,12 +241,12 @@ func (i *Importer) writeSMSBatch(ctx context.Context, sourceID int64, batch []pr
 		return nil
 	})
 	if err != nil {
-		return err
+		return failures, err
 	}
 	summary.MessageIDs = append(summary.MessageIDs, ids...)
 	summary.RecordsProcessed += len(ids)
 	summary.SMSImported += added
-	return errors.Join(failures...)
+	return failures, nil
 }
 
 func (i *Importer) importRecord(ctx context.Context, sourceID int64, record Record, summary *ImportSummary) error {
@@ -236,10 +254,10 @@ func (i *Importer) importRecord(ctx context.Context, sourceID int64, record Reco
 	var isNew bool
 	var attachments int
 	var err error
-	switch {
-	case record.Kind == RecordMMS && i.opts.IncludeMMS && record.MMS != nil:
+	switch record.Kind {
+	case RecordMMS:
 		id, attachments, isNew, err = i.importMMS(ctx, sourceID, *record.MMS)
-	case record.Kind == RecordCall && i.opts.IncludeCalls && record.Call != nil:
+	case RecordCall:
 		id, isNew, err = i.importCall(ctx, sourceID, *record.Call)
 	default:
 		return nil
@@ -266,7 +284,7 @@ func (i *Importer) importRecord(ctx context.Context, sourceID int64, record Reco
 
 // Resolve identities, classify new conversations and record names before
 // taking the shared identity and policy locks of the source transaction.
-func (i *Importer) prepareSMS(ctx context.Context, sourceID int64, msgID string, sms SMS) (preparedSMS, error) {
+func (i *Importer) prepareSMS(ctx context.Context, sourceID int64, msgID string, sms SMS, rawJSON []byte) (preparedSMS, error) {
 	remoteID, err := i.participantID(ctx, sms.Address, sms.ContactName.String)
 	if err != nil {
 		return preparedSMS{}, err
@@ -284,7 +302,7 @@ func (i *Importer) prepareSMS(ctx context.Context, sourceID int64, msgID string,
 		recipientIDs = []int64{remoteID}
 	}
 	expected := textMessage(sourceID, msgID, "sms", senderID, fromMe, !SMSUnsent(sms.Type), sms.Timestamp, sms.Body, sms.Body, 0)
-	unchanged, isNew, err := i.unchangedRecord(ctx, expected, sms, recipientIDs, nil, nil)
+	unchanged, isNew, err := i.unchangedRecord(ctx, expected, rawJSON, recipientIDs, nil, nil)
 	if err != nil {
 		return preparedSMS{}, err
 	}
@@ -302,7 +320,7 @@ func (i *Importer) prepareSMS(ctx context.Context, sourceID int64, msgID string,
 		return preparedSMS{}, err
 	}
 	return preparedSMS{
-		sms: sms, msg: expected, remoteID: remoteID, ownerID: ownerID,
+		rawJSON: rawJSON, msg: expected, remoteID: remoteID, ownerID: ownerID,
 		recipients: recipientIDs, isNew: isNew,
 	}, nil
 }
@@ -325,7 +343,11 @@ func (i *Importer) importMMS(ctx context.Context, sourceID int64, mms MMS) (int6
 	attachmentCount := countImportableAttachments(mms, i.opts.IncludeAttachments)
 	// Unsent messages belong to the owner, as in prepareSMS.
 	expected := textMessage(sourceID, msgID, "mms", senderID, MMSFromOwner(mms.MessageBox), !MMSUnsent(mms.MessageBox), mms.Timestamp, body, mms.Subject.String, attachmentCount)
-	unchanged, isNew, err := i.unchangedRecord(ctx, expected, mms, recipientIDs, &mms, nil)
+	rawJSON, err := marshalRecord(mms)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	unchanged, isNew, err := i.unchangedRecord(ctx, expected, rawJSON, recipientIDs, &mms, nil)
 	if err != nil || unchanged {
 		return 0, 0, isNew, err
 	}
@@ -339,7 +361,7 @@ func (i *Importer) importMMS(ctx context.Context, sourceID int64, mms MMS) (int6
 		}
 	}
 	expected.ConversationID = convID
-	id, err := i.upsertTextMessage(ctx, expected, recipientIDs, mms)
+	id, err := i.upsertTextMessage(ctx, expected, recipientIDs, rawJSON)
 	if err != nil {
 		return id, 0, isNew, err
 	}
@@ -373,7 +395,11 @@ func (i *Importer) importCall(ctx context.Context, sourceID int64, call Call) (i
 		connected = call.DurationSeconds
 	}
 	expected := textMessage(sourceID, msgID, store.MessageTypeSynctechCall, senderID, fromMe, true, call.Timestamp, body, body, 0)
-	unchanged, isNew, err := i.unchangedRecord(ctx, expected, call, recipientIDs, nil, &connected)
+	rawJSON, err := marshalRecord(call)
+	if err != nil {
+		return 0, false, err
+	}
+	unchanged, isNew, err := i.unchangedRecord(ctx, expected, rawJSON, recipientIDs, nil, &connected)
 	if err != nil {
 		return 0, isNew, err
 	}
@@ -394,7 +420,7 @@ func (i *Importer) importCall(ctx context.Context, sourceID int64, call Call) (i
 	if err := i.recordNativeContactName(ctx, sourceID, convID, remoteID, call.ContactName.String); err != nil {
 		return 0, false, err
 	}
-	id, err := i.upsertTextMessage(ctx, expected, recipientIDs, call)
+	id, err := i.upsertTextMessage(ctx, expected, recipientIDs, rawJSON)
 	if err != nil {
 		return id, isNew, err
 	}
@@ -428,8 +454,8 @@ func (i *Importer) recordNativeContactName(ctx context.Context, sourceID, conver
 	return nil
 }
 
-func (i *Importer) upsertTextMessage(ctx context.Context, msg *store.Message, recipientIDs []int64, raw any) (int64, error) {
-	id, err := i.persistTextMessage(ctx, msg, recipientIDs, raw)
+func (i *Importer) upsertTextMessage(ctx context.Context, msg *store.Message, recipientIDs []int64, rawJSON []byte) (int64, error) {
+	id, err := i.persistTextMessage(ctx, msg, recipientIDs, rawJSON)
 	if err != nil {
 		return id, err
 	}
@@ -437,7 +463,7 @@ func (i *Importer) upsertTextMessage(ctx context.Context, msg *store.Message, re
 	return id, i.indexTextMessage(context.WithoutCancel(ctx), id, msg)
 }
 
-func (i *Importer) persistTextMessage(ctx context.Context, msg *store.Message, recipientIDs []int64, raw any) (int64, error) {
+func (i *Importer) persistTextMessage(ctx context.Context, msg *store.Message, recipientIDs []int64, rawJSON []byte) (int64, error) {
 	id, err := i.store.UpsertMessageContext(ctx, msg)
 	if err != nil {
 		return 0, fmt.Errorf("upsert message: %w", err)
@@ -446,10 +472,6 @@ func (i *Importer) persistTextMessage(ctx context.Context, msg *store.Message, r
 	// SMS discards the ID when rolling the message back.
 	if err := i.store.UpsertMessageBodyContext(ctx, id, msg.Snippet, sql.NullString{}); err != nil {
 		return id, fmt.Errorf("upsert body: %w", err)
-	}
-	rawJSON, err := json.Marshal(raw, json.Deterministic(true))
-	if err != nil {
-		return id, fmt.Errorf("marshal raw record: %w", err)
 	}
 	if err := i.store.UpsertMessageRawWithFormatContext(ctx, id, rawJSON, RawFormat); err != nil {
 		return id, fmt.Errorf("upsert raw record: %w", err)
@@ -504,11 +526,15 @@ func textMessage(sourceID int64, sourceMessageID, messageType string, senderID i
 	}
 }
 
-func (i *Importer) unchangedRecord(ctx context.Context, expected *store.Message, raw any, recipients []int64, mms *MMS, connected *int) (bool, bool, error) {
+func marshalRecord(raw any) ([]byte, error) {
 	rawJSON, err := json.Marshal(raw, json.Deterministic(true))
 	if err != nil {
-		return false, false, fmt.Errorf("marshal raw record: %w", err)
+		return nil, fmt.Errorf("marshal raw record: %w", err)
 	}
+	return rawJSON, nil
+}
+
+func (i *Importer) unchangedRecord(ctx context.Context, expected *store.Message, rawJSON []byte, recipients []int64, mms *MMS, connected *int) (bool, bool, error) {
 	rows, err := i.store.StoredMessagesContext(ctx, expected.SourceID, RawFormat, []string{expected.SourceMessageID})
 	if err != nil {
 		return false, false, err
@@ -516,7 +542,8 @@ func (i *Importer) unchangedRecord(ctx context.Context, expected *store.Message,
 	stored := rows[expected.SourceMessageID]
 	expected.ConversationID = stored.ConversationID
 	if !bytes.Equal(stored.Raw, rawJSON) && stored.Raw != nil {
-		oldRaw, newRaw := jsontext.Value(bytes.Clone(stored.Raw)), jsontext.Value(rawJSON)
+		// Canonicalize in place on copies so repairs persist the original encoding.
+		oldRaw, newRaw := jsontext.Value(bytes.Clone(stored.Raw)), jsontext.Value(bytes.Clone(rawJSON))
 		if oldRaw.Canonicalize(jsontext.CanonicalizeRawInts(false), jsontext.CanonicalizeRawFloats(false)) == nil && newRaw.Canonicalize(jsontext.CanonicalizeRawInts(false), jsontext.CanonicalizeRawFloats(false)) == nil && bytes.Equal(oldRaw, newRaw) {
 			rawJSON = stored.Raw
 		}
