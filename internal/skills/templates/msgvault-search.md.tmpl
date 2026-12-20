@@ -1,6 +1,6 @@
 ---
 name: msgvault-search
-description: Search and read messages in a msgvault archive (email, SMS, WhatsApp, iMessage, Teams). Use when asked to find, read, count, or export messages or email conversations from a personal message archive using the msgvault CLI.
+description: Search and read messages in a msgvault archive (email, SMS, WhatsApp, iMessage, Teams). Use when asked to find, read, count, or export messages or email conversations from a personal message archive using the msgvault CLI. Also use for owner guidance on archive maintenance, backups, restores, upgrades, indexing, and source removal.
 ---
 
 # Searching a msgvault archive
@@ -83,19 +83,23 @@ the raw MIME message (attachments included); `-o -` streams to stdout.
 
 ## Maintain the archive
 
-Give the owner this checklist. Maintenance changes require explicit approval.
+Only read-only examples may run autonomously. Give the owner this checklist.
+Maintenance changes require explicit owner approval.
 
 - Confirm the target. If the remote is unavailable, stop. Never fall back to
   `--local`. On a client/server mismatch, compare API schemas. The remote
   daemon needs the same major version and a schema at least as new as the
   client's. Have the operator resolve incompatibilities on the archive host.
 - Before upgrading, pause writes and back up the database and attachments
-  together. For SQLite, capture through the daemon and run full
-  `backup verify` on the snapshot. For PostgreSQL, arrange a consistent
-  native backup with the attachment store.
+  together. For SQLite, pause API readers before capture through the
+  daemon and run full `backup verify` on the snapshot. For PostgreSQL,
+  arrange a consistent native backup with the attachment store.
 - Rehearse recovery in an empty, isolated directory with scheduling disabled.
-  For SQLite, request `--integrity-check` during restore. Check message counts
-  and open a sample attachment before relying on the backup.
+  Restore SQLite with `--integrity-check` or PostgreSQL into an isolated database.
+  Before opening the copy, clear or redirect `database_url`, `data_dir` and
+  `[remote] url` in any restored `config.toml`. Confirm the effective server,
+  database and attachment store all target the rehearsal copy. Then compare
+  message counts and open a sample attachment.
 - Before migration, stop the daemon and all archive users across hosts,
   including API readers. Use the verified candidate binary on the archive host.
   Require a successful exit and matching expected and stored schema versions
@@ -104,9 +108,9 @@ Give the owner this checklist. Maintenance changes require explicit approval.
 - For missing keyword results, check `doctor fts` before considering a full-text
   rebuild. Analytics caches and vector embeddings are separate indexes.
 - To keep history, revoke access at the provider. Confirm the exact source ID
-  and review dry-run eligibility before considering `remove-account`. It
-  permanently deletes that source's archived data. Provider messages and
-  earlier backups remain.
+  and review dry-run eligibility before considering `remove-account`. It can
+  log out Matrix or Telegram sessions before it permanently deletes that
+  source's local archive data. Provider messages and earlier backups remain.
 
 ## Recipes
 
