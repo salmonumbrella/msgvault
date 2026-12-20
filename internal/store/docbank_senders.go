@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -30,7 +29,7 @@ func (s *Store) DocbankSenderPage(ctx context.Context, destination string, after
 		       COALESCE((SELECT MIN(`+senderRecipientAddress+`)
 		                 FROM message_recipients mr WHERE mr.message_id=m.id
 		                   AND mr.participant_id=u.id AND LOWER(mr.recipient_type)='from'
-		                   AND TRIM(mr.email_address) <> ''
+		                   AND NOT mr.is_relayed AND TRIM(mr.email_address) <> ''
 		                 HAVING COUNT(*)=1), u.email_address, ''), COALESCE(u.phone_number, ''),
 		       COALESCE((SELECT i.identifier_type || '/' || i.identifier_value
 		                 FROM participant_identifiers i
@@ -51,7 +50,7 @@ func (s *Store) DocbankSenderPage(ctx context.Context, destination string, after
 		  AND u.id = COALESCE(m.sender_id, (
 		    SELECT MIN(mr.participant_id) FROM message_recipients mr
 		    WHERE mr.message_id = m.id AND LOWER(mr.recipient_type) = 'from'
-		    HAVING MIN(mr.participant_id) = MAX(mr.participant_id)))
+		    HAVING COUNT(*) = 1))
 		LEFT JOIN person_participants pp ON pp.participant_id = u.id
 		LEFT JOIN persons p ON p.id = pp.person_id
 		ORDER BY a.id`, after, high, s.docbankAttachmentPageLimit(), destination)
@@ -96,9 +95,7 @@ func (s *Store) DocbankSenderPage(ctx context.Context, destination string, after
 				continue
 			}
 			var key [32]byte
-			if _, err := rand.Read(key[:]); err != nil {
-				return fmt.Errorf("generate Docbank message reference: %w", err)
-			}
+			_, _ = rand.Read(key[:])
 			if err := tx.QueryRowContext(ctx, `
 				INSERT INTO docbank_message_refs (message_id, message_ref) VALUES (?, ?)
 				ON CONFLICT (message_id) DO UPDATE SET message_ref = docbank_message_refs.message_ref

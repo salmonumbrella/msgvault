@@ -49,7 +49,6 @@ func (w *AttachmentMirror) syncSenders(ctx context.Context, deadline time.Time) 
 	sendCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	var failure error
-	var unsupported bool
 	seen := make(map[docbankmedia.SenderOccurrence]bool)
 	for _, r := range page {
 		if sendCtx.Err() != nil {
@@ -60,18 +59,16 @@ func (w *AttachmentMirror) syncSenders(ctx context.Context, deadline time.Time) 
 		if !seen[occurrence] {
 			seen[occurrence] = true
 			if err := w.syncSender(sendCtx, occurrence, r); err != nil {
-				// A timed-out write may have committed. Probe it again before
-				// moving on. Permanent rejections must not block later senders.
-				if !docbankmedia.Retryable(err) {
+				failure = fmt.Errorf("sync attachment sender: %w", err)
+				// Older servers lack the entire route. Resume here after an
+				// upgrade, but let a missing upload yield to other versions.
+				if e, ok := errors.AsType[*docbankmedia.HTTPError](err); ok && e.Status == http.StatusNotFound && e.Reason == "" {
+					failure = fmt.Errorf("Docbank does not support msgvault-sender/v1: %w", err)
+				} else if sendCtx.Err() == nil && !errors.Is(err, errBeeperMediaGateBusy) {
+					// Retry a failed occurrence next rotation. A local cutoff
+					// instead resumes the unfinished request next pass.
 					after.AfterAttachmentID = r.AttachmentID
 				}
-				if e, ok := errors.AsType[*docbankmedia.HTTPError](err); ok && e.Status == http.StatusNotFound && e.Reason == "" {
-					// Older servers have no route. A structured 404 instead
-					// indicates a missing upload and must remain visible.
-					unsupported = true
-					break
-				}
-				failure = fmt.Errorf("sync attachment sender: %w", err)
 				break
 			}
 		}
@@ -90,7 +87,7 @@ func (w *AttachmentMirror) syncSenders(ctx context.Context, deadline time.Time) 
 		return err
 	})
 	advanced := swapped && after.AfterAttachmentID > before.AfterAttachmentID
-	return advanced && !unsupported && failure == nil && err == nil, errors.Join(failure, err)
+	return advanced && failure == nil && err == nil, errors.Join(failure, err)
 }
 
 func (w *AttachmentMirror) syncSender(ctx context.Context, occurrence docbankmedia.SenderOccurrence, r store.DocbankSender) error {

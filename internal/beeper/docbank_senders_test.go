@@ -1,6 +1,7 @@
 package beeper
 
 import (
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -15,6 +17,34 @@ import (
 	"go.kenn.io/msgvault/internal/docbankmedia"
 	"go.kenn.io/msgvault/internal/store"
 )
+
+type senderRequest struct {
+	docbankmedia.SenderOccurrence
+
+	Sender *struct {
+		docbankmedia.AttachmentSender
+
+		Revision int64 `json:"revision"`
+	} `json:"sender"`
+}
+
+func nextSenderRotation(t *testing.T, st *store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	// Start the next scheduled rotation without waiting a minute.
+	key := "docbank-senders:dest"
+	before, err := st.LoadDocbankAttachmentScan(ctx, key)
+	require.NoError(t, err)
+	after := before
+	after.NextFullScanAt = time.Time{}
+	swapped, err := st.AdvanceDocbankAttachmentScan(ctx, key, before, after)
+	require.NoError(t, err)
+	require.True(t, swapped)
+}
+
+func writeSenderReceipt(w http.ResponseWriter, body senderRequest, revision int64) {
+	_, _ = fmt.Fprintf(w, `{"protocol":"msgvault-sender/v1","message_ref":%q,"content_version_id":%q,"revision":%d}`, body.MessageRef, body.VersionID, revision)
+}
 
 func TestAttachmentMirrorSenderLifecycle(t *testing.T) {
 	ctx := t.Context()
@@ -39,17 +69,8 @@ func TestAttachmentMirrorSenderLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	archive, err := st.ArchiveUIDContext(ctx)
 	require.NoError(t, err)
-	type request struct {
-		docbankmedia.SenderOccurrence
-
-		Sender *struct {
-			docbankmedia.AttachmentSender
-
-			Revision int64 `json:"revision"`
-		} `json:"sender"`
-	}
 	var mu sync.Mutex
-	var claims []request
+	var claims []senderRequest
 	var probes int
 	previous := map[string]docbankmedia.AttachmentSender{}
 	revisions := map[string]int64{}
@@ -60,7 +81,7 @@ func TestAttachmentMirrorSenderLifecycle(t *testing.T) {
 		assert.Equal(t, "/api/v1/people/msgvault-sender", req.URL.Path)
 		data, err := io.ReadAll(req.Body)
 		assert.NoError(t, err)
-		var body request
+		var body senderRequest
 		assert.NoError(t, json.Unmarshal(data, &body, json.RejectUnknownMembers(true)))
 		assert.Equal(t, archive, body.ArchiveID)
 		assert.Equal(t, version, body.VersionID)
@@ -77,22 +98,14 @@ func TestAttachmentMirrorSenderLifecycle(t *testing.T) {
 			}
 			claims = append(claims, body)
 		}
-		_, _ = fmt.Fprintf(w, `{"protocol":"msgvault-sender/v1","message_ref":%q,"content_version_id":%q,"revision":%d}`, body.MessageRef, version, revisions[body.MessageRef])
+		writeSenderReceipt(w, body, revisions[body.MessageRef])
 	}))
 	t.Cleanup(srv.Close)
 	r.worker.client, err = docbankmedia.NewClient(srv.URL, nil)
 	require.NoError(t, err)
-	run := func(want int) []request {
+	run := func(want int) []senderRequest {
 		t.Helper()
-		// Start the next scheduled rotation without waiting a minute.
-		key := "docbank-senders:dest"
-		before, err := st.LoadDocbankAttachmentScan(ctx, key)
-		require.NoError(t, err)
-		after := before
-		after.NextFullScanAt = time.Time{}
-		swapped, err := st.AdvanceDocbankAttachmentScan(ctx, key, before, after)
-		require.NoError(t, err)
-		require.True(t, swapped)
+		nextSenderRotation(t, st)
 		require.NoError(t, r.runBatch(ctx))
 		mu.Lock()
 		defer mu.Unlock()
@@ -155,21 +168,16 @@ func TestAttachmentMirrorSenderRetryAndContinuation(t *testing.T) {
 	require.NoError(t, r.runBatch(ctx))
 	r.worker.options.AttachmentSenderConsent = true
 
-	type request struct {
-		docbankmedia.SenderOccurrence
-
-		Sender *docbankmedia.AttachmentSender `json:"sender"`
-	}
 	var mu sync.Mutex
-	var writes []request
+	var writes []senderRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		data, err := io.ReadAll(req.Body)
 		assert.NoError(t, err)
-		var body request
+		var body senderRequest
 		assert.NoError(t, json.Unmarshal(data, &body))
-		revision := 0
+		var revision int64
 		if body.Sender != nil {
 			writes = append(writes, body)
 			if len(writes) == 1 {
@@ -178,7 +186,7 @@ func TestAttachmentMirrorSenderRetryAndContinuation(t *testing.T) {
 			}
 			revision = 1
 		}
-		_, _ = fmt.Fprintf(w, `{"protocol":"msgvault-sender/v1","message_ref":%q,"content_version_id":%q,"revision":%d}`, body.MessageRef, body.VersionID, revision)
+		writeSenderReceipt(w, body, revision)
 	}))
 	t.Cleanup(srv.Close)
 	r.worker.client, err = docbankmedia.NewClient(srv.URL, nil)
@@ -197,13 +205,15 @@ func TestAttachmentMirrorSenderRetryAndContinuation(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, wantMore, more)
 	}
+	nextSenderRotation(t, st)
+	require.NoError(t, r.runBatch(ctx))
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, writes, 3)
-	assert.Equal(t, writes[0].MessageRef, writes[1].MessageRef)
-	assert.Equal(t, docbankmedia.AttachmentSender{Kind: "withdrawn"}, *writes[1].Sender)
-	assert.NotEqual(t, writes[1].MessageRef, writes[2].MessageRef)
-	assert.Equal(t, "email", writes[2].Sender.Kind)
+	assert.NotEqual(t, writes[0].MessageRef, writes[1].MessageRef)
+	assert.Equal(t, "email", writes[1].Sender.Kind)
+	assert.Equal(t, writes[0].MessageRef, writes[2].MessageRef)
+	assert.Equal(t, docbankmedia.AttachmentSender{Kind: "withdrawn"}, writes[2].Sender.AttachmentSender)
 }
 
 func TestAttachmentMirrorSenderNotFound(t *testing.T) {
@@ -230,7 +240,7 @@ func TestAttachmentMirrorSenderNotFound(t *testing.T) {
 			r.worker.options.AttachmentSenderConsent = true
 			err = r.runBatch(ctx)
 			if tc.body == "" {
-				require.NoError(t, err)
+				require.ErrorContains(t, err, "msgvault-sender/v1")
 			} else {
 				require.ErrorContains(t, err, "not_found")
 			}
@@ -239,4 +249,86 @@ func TestAttachmentMirrorSenderNotFound(t *testing.T) {
 			assert.Zero(t, attempted)
 		})
 	}
+}
+
+func TestAttachmentMirrorSenderPersistentFailure(t *testing.T) {
+	ctx := t.Context()
+	r := newMirrorRig(t)
+	st := r.f.Store
+	unavailable := r.add(ctx, "first.pdf", "application/pdf", []byte("first"))
+	second := r.add(ctx, "second.pdf", "application/pdf", []byte("second"))
+	third := r.add(ctx, "third.pdf", "application/pdf", []byte("third"))
+	id, err := st.EnsureParticipantContext(ctx, "sender@example.org", "", "example.org")
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, st.Rebind("UPDATE messages SET sender_id=?"), id)
+	require.NoError(t, err)
+	require.NoError(t, r.runBatch(ctx))
+	var mu sync.Mutex
+	var delivered []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var body senderRequest
+		data, err := io.ReadAll(req.Body)
+		assert.NoError(t, err)
+		assert.NoError(t, json.Unmarshal(data, &body))
+		if body.BlobHash == unavailable {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		var revision int64
+		if body.Sender != nil {
+			mu.Lock()
+			delivered = append(delivered, body.BlobHash)
+			mu.Unlock()
+			revision = 1
+		}
+		writeSenderReceipt(w, body, revision)
+	}))
+	t.Cleanup(srv.Close)
+	r.worker.client, err = docbankmedia.NewClient(srv.URL, nil)
+	require.NoError(t, err)
+	r.worker.options.AttachmentSenderConsent = true
+	require.Error(t, r.runBatch(ctx))
+	require.NoError(t, r.runBatch(ctx))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.ElementsMatch(t, []string{second, third}, delivered)
+}
+
+func TestAttachmentMirrorSenderResumesAfterDeadline(t *testing.T) {
+	r := newMirrorRig(t)
+	r.add(t.Context(), "file.pdf", "application/pdf", []byte("deadline"))
+	st := r.f.Store
+	id, err := st.EnsureParticipantContext(t.Context(), "sender@example.org", "", "example.org")
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind("UPDATE messages SET sender_id=?"), id)
+	require.NoError(t, err)
+	require.NoError(t, r.runBatch(t.Context()))
+	transport := http.DefaultTransport
+	defer func() { http.DefaultTransport = transport }()
+	synctest.Test(t, func(t *testing.T) {
+		var probes, writes int
+		http.DefaultTransport = handlerTransport(func(w http.ResponseWriter, req *http.Request) {
+			data, err := io.ReadAll(req.Body)
+			assert.NoError(t, err)
+			var body senderRequest
+			assert.NoError(t, json.Unmarshal(data, &body))
+			if body.Sender == nil {
+				probes++
+				writeSenderReceipt(w, body, 0)
+				return
+			}
+			writes++
+			if writes == 1 {
+				<-req.Context().Done()
+				return
+			}
+			writeSenderReceipt(w, body, 1)
+		})
+		_, err := r.worker.syncSenders(t.Context(), time.Now().Add(time.Second))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		_, err = r.worker.syncSenders(t.Context(), time.Now().Add(time.Second))
+		require.NoError(t, err)
+		assert.Equal(t, 2, probes)
+		assert.Equal(t, 2, writes)
+	})
 }

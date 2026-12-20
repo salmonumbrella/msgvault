@@ -107,8 +107,41 @@ func TestDocbankSenderEnvelope(t *testing.T) {
 	person, _, err := st.CreatePersonFromParticipantContext(ctx, other)
 	require.NoError(t, err)
 	check("vcard_uid", person.VCardUID)
+	// A merge can leave several distinct From aliases on one participant.
+	add(other, "from", "another-alias@example.org")
+	check("withdrawn", "")
 	third, err := st.EnsureParticipantContext(ctx, "third@example.org", "", "example.org")
 	require.NoError(t, err)
 	add(third, "from", "third@example.org")
 	check("withdrawn", "")
+}
+
+func TestDocbankSenderRelay(t *testing.T) {
+	ctx := t.Context()
+	f := storetest.New(t)
+	st := f.Store
+	mid := f.CreateMessage("relayed")
+	f.SeedDocumentAttachments(mid, []storetest.DocumentAttachment{{VersionID: "version"}})
+	author, err := st.EnsureParticipantByIdentifierContext(ctx, "github", "example_author", "Author")
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, st.Rebind("UPDATE messages SET sender_id=? WHERE id=?"), author, mid)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO message_recipients
+		(message_id, participant_id, recipient_type, email_address, is_relayed)
+		VALUES (?, ?, 'from', 'relay@example.org', TRUE)`), mid, author)
+	require.NoError(t, err)
+	check := func(kind, value string) {
+		t.Helper()
+		page, err := st.DocbankSenderPage(ctx, "attachments", 0, 100)
+		require.NoError(t, err)
+		require.Len(t, page, 1)
+		assert.Equal(t, kind, page[0].Kind)
+		assert.Equal(t, value, page[0].Value)
+	}
+	check("handle", "github/example_author")
+	person, _, err := st.CreatePersonFromParticipantContext(ctx, author)
+	require.NoError(t, err)
+	check("vcard_uid", person.VCardUID)
+	require.NoError(t, st.DeletePersonContext(ctx, person.ID, person.Revision))
+	check("handle", "github/example_author")
 }
