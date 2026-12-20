@@ -14,7 +14,7 @@ import (
 )
 
 type draftComposeIntent struct {
-	Attach []string
+	Attach []draftFileSpec
 	draftLintOptions
 
 	From        string
@@ -124,13 +124,11 @@ func parseDraftComposeArgs(args []string) (draftComposeIntent, error) {
 			}
 		case "attach":
 
-			if !hasValue && len(rest) > 0 {
-				value, rest = rest[0], rest[1:]
-			}
-			if _, _, err := draftAttachmentSpec(value); err != nil {
+			spec, err := parseDraftAttachment(value, hasValue, &rest)
+			if err != nil {
 				return draftComposeIntent{}, draftReplyError("invalid_args", err)
 			}
-			intent.Attach = append(intent.Attach, value)
+			intent.Attach = append(intent.Attach, spec)
 		case "strict", "validate-only":
 			if err := setDraftLintFlag(&intent.draftLintOptions, lintSeen, name, value, hasValue); err != nil {
 				return draftComposeIntent{}, err

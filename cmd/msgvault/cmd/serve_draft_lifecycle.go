@@ -21,7 +21,7 @@ import (
 )
 
 type draftLifecycleIntent struct {
-	Attach []string
+	Attach []draftFileSpec
 	draftLintOptions
 
 	lint         draftlint.Result
@@ -144,13 +144,11 @@ func parseDraftLifecycleArgs(args []string) (draftLifecycleIntent, error) {
 			if intent.Operation != api.CLIRunDraftEditCommand {
 				return draftLifecycleIntent{}, draftReplyError("invalid_args", errors.New("--attach requires draft-edit"))
 			}
-			if !hasValue && len(rest) > 0 {
-				value, rest = rest[0], rest[1:]
-			}
-			if _, _, err := draftAttachmentSpec(value); err != nil {
+			spec, err := parseDraftAttachment(value, hasValue, &rest)
+			if err != nil {
 				return draftLifecycleIntent{}, draftReplyError("invalid_args", err)
 			}
-			intent.Attach = append(intent.Attach, value)
+			intent.Attach = append(intent.Attach, spec)
 		case "strict", "validate-only":
 			if err := setDraftLintFlag(&intent.draftLintOptions, lintSeen, name, value, hasValue); err != nil {
 				return draftLifecycleIntent{}, err
@@ -444,12 +442,6 @@ func (a *storeAPIAdapter) runCLIDraftLifecycle(
 	if err != nil {
 		return err
 	}
-	if intent.Operation == api.CLIRunDraftEditCommand || intent.Operation == api.CLIRunDraftRecoverCommand {
-		return runWithAttachmentMutation(ctx, a.attachmentMaintenance, func(ctx context.Context) error { return a.handleDraftLifecycle(ctx, req, intent, emit) })
-	}
-	return a.handleDraftLifecycle(ctx, req, intent, emit)
-}
-func (a *storeAPIAdapter) handleDraftLifecycle(ctx context.Context, req api.CLIRunRequest, intent draftLifecycleIntent, emit func(api.CLIRunEvent) error) error {
 	if intent.ConversationID != 0 || strings.HasPrefix(intent.DraftID, store.ChatDraftIDPrefix) {
 		if len(intent.Attach) > 0 {
 			return draftReplyError("invalid_args", errors.New("--attach requires an email draft"))
@@ -651,52 +643,54 @@ func (a *storeAPIAdapter) handleDraftLifecycle(ctx context.Context, req api.CLIR
 		}
 		intent.lint = lint
 	}
-	var attachmentWrites []store.AttachmentWrite
-	if intent.Operation == api.CLIRunDraftEditCommand {
-		attachmentWrites, err = a.replacementAttachmentWrites(ctx, draft.CurrentMessageID, replacement, len(intent.Attach) > 0)
-		if err != nil {
-			return draftReplyError("invalid_draft", err)
+	return a.withAttachmentParts(ctx, replacement.Parsed, func(ctx context.Context) error {
+		var attachmentWrites []store.AttachmentWrite
+		if intent.Operation == api.CLIRunDraftEditCommand {
+			attachmentWrites, err = a.replacementAttachmentWrites(ctx, draft.CurrentMessageID, replacement, len(intent.Attach) > 0)
+			if err != nil {
+				return draftReplyError("invalid_draft", err)
+			}
 		}
-	}
-	clientFactory := a.draftClientFactory
-	if clientFactory == nil {
-		clientFactory = defaultDraftClientFactory
-	}
-	client, err := clientFactory(ctx, source)
-	if err != nil {
-		return draftReplyError("invalid_source", err)
-	}
-	defer func() { _ = client.Close() }()
+		clientFactory := a.draftClientFactory
+		if clientFactory == nil {
+			clientFactory = defaultDraftClientFactory
+		}
+		client, err := clientFactory(ctx, source)
+		if err != nil {
+			return draftReplyError("invalid_source", err)
+		}
+		defer func() { _ = client.Close() }()
 
-	providerReceipt := imaplib.DraftReceipt{
-		Mailbox:     draft.CurrentReceipt.Mailbox,
-		UIDValidity: draft.CurrentReceipt.UIDValidity,
-		UID:         draft.CurrentReceipt.UID,
-	}
-	inspection, err := client.InspectDraft(ctx, providerReceipt)
-	if err != nil || !inspection.Present || inspection.Deleted || !inspection.Draft || !inspection.UIDPlus {
-		provider := draftLifecycleObservationOutput(inspection)
-		output, outputErr := a.draftLifecycleOutput(ctx, draft, "refused", provider, nil)
-		if outputErr == nil {
-			_ = emitDraftLifecycleOutput(emit, cliStreamStderr, intent, output)
+		providerReceipt := imaplib.DraftReceipt{
+			Mailbox:     draft.CurrentReceipt.Mailbox,
+			UIDValidity: draft.CurrentReceipt.UIDValidity,
+			UID:         draft.CurrentReceipt.UID,
 		}
-		if err != nil {
+		inspection, err := client.InspectDraft(ctx, providerReceipt)
+		if err != nil || !inspection.Present || inspection.Deleted || !inspection.Draft || !inspection.UIDPlus {
+			provider := draftLifecycleObservationOutput(inspection)
+			output, outputErr := a.draftLifecycleOutput(ctx, draft, "refused", provider, nil)
+			if outputErr == nil {
+				_ = emitDraftLifecycleOutput(emit, cliStreamStderr, intent, output)
+			}
+			if err != nil {
+				code := inspection.Code
+				if code == "" {
+					code = "provider_refused"
+				}
+				return draftReplyError(code, err)
+			}
 			code := inspection.Code
 			if code == "" {
 				code = "provider_refused"
 			}
-			return draftReplyError(code, err)
+			return draftReplyError(code, errors.New("provider draft inspection refused mutation"))
 		}
-		code := inspection.Code
-		if code == "" {
-			code = "provider_refused"
+		if intent.Operation == api.CLIRunDraftEditCommand {
+			return a.runDraftEdit(ctx, intent, draft, source, client, currentRaw, replacement, attachmentWrites, inspection, execution, emit)
 		}
-		return draftReplyError(code, errors.New("provider draft inspection refused mutation"))
-	}
-	if intent.Operation == api.CLIRunDraftEditCommand {
-		return a.runDraftEdit(ctx, intent, draft, source, client, currentRaw, replacement, attachmentWrites, inspection, execution, emit)
-	}
-	return a.runDraftDelete(ctx, intent, draft, source, client, inspection, execution, emit)
+		return a.runDraftDelete(ctx, intent, draft, source, client, inspection, execution, emit)
+	})
 }
 
 func (a *storeAPIAdapter) runDraftEdit(
@@ -1299,7 +1293,12 @@ func (a *storeAPIAdapter) runDraftRecover(
 				return a.refuseDraftRecovery(ctx, intent, draft, grant, code, replacementErr, &replacementObservation, emit)
 			}
 			publicationCtx, cancel := localDraftEvidenceContext(ctx)
-			publishedDraft, publishErr := a.publishRecoveredDraftReplacement(publicationCtx, draft)
+			var publishedDraft store.IMAPDraft
+			publishErr := a.withAttachmentParts(publicationCtx, want, func(ctx context.Context) error {
+				var err error
+				publishedDraft, err = a.publishRecoveredDraftReplacement(ctx, draft)
+				return err
+			})
 			if publishErr != nil {
 				output, outputErr := a.draftRecoveryOutput(publicationCtx, draft, "accepted_local_failed", draftLifecycleObservationOutput(replacementObservation), nil, grant)
 				if outputErr == nil {

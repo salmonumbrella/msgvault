@@ -15,6 +15,7 @@ import (
 	imap "github.com/emersion/go-imap/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/gmail"
@@ -45,20 +46,36 @@ func TestDraftFileRoots(t *testing.T) {
 	link := filepath.Join(root, "link")
 	require.NoError(t, os.Symlink(outside, link))
 	for _, spec := range []string{"", "relative", root, outside, link, root + "/../out", path + ":", path + ":..", path + ":foo/bar", path + ":x:y", path + ":bad\nname", path + ":a\\b"} {
-		_, err := a.draftFiles([]string{spec})
+		file, err := parseDraftAttachment(spec, true, nil)
+		if err == nil {
+			_, err = a.draftFiles([]draftFileSpec{file})
+		}
 		assert.Error(t, err, "%q", spec)
 	}
 	require.NoError(t, os.Truncate(path, draftAttachmentBudget))
-	files, err := a.draftFiles([]string{path})
+	file, err := parseDraftAttachment(path, true, nil)
+	require.NoError(t, err)
+	files, err := a.draftFiles([]draftFileSpec{file})
 	require.NoError(t, err)
 	require.Len(t, files[0].Content, draftAttachmentBudget)
-	_, err = a.draftFiles([]string{path, path})
+	_, err = a.draftFiles([]draftFileSpec{file, file})
 	require.ErrorContains(t, err, "10 MiB")
 	a.config.Drafts.AttachmentRoots = nil
-	_, err = a.draftFiles([]string{path})
+	_, err = a.draftFiles([]draftFileSpec{file})
 	require.Error(t, err)
 }
 
+func TestDraftFilesAuthorization(t *testing.T) {
+	f := newDraftReplyFixture(t)
+	a := f.grantedAdapter()
+	missing := draftTestFile(t, a) + ".missing"
+	req := api.CLIRunRequest{Args: []string{"draft-reply", strconv.FormatInt(f.parentID, 10), "--from", testutil.IMAPTestUsername, "--body", "test", "--attach", missing}, Grant: &agentgrant.Grant{}}
+	require.EqualError(t, a.runCLIReplyDraft(t.Context(), req, nil), "not_permitted")
+	req.Grant = nil
+	require.EqualError(t, a.runCLIReplyDraft(t.Context(), req, nil), "invalid_attachment")
+	req.Args = []string{"draft-compose", "--conversation", "42", "--attach", missing}
+	require.EqualError(t, a.runCLIComposeDraft(t.Context(), req, nil), "invalid_args")
+}
 func TestDraftFilesIMAP(t *testing.T) {
 	f := newDraftReplyFixture(t)
 	a := f.grantedAdapter()
@@ -158,6 +175,9 @@ func (c *draftFileGmail) CreateDraft(ctx context.Context, raw []byte, thread str
 }
 func (c *draftFileGmail) UpdateDraft(_ context.Context, id string, raw []byte, thread string) (*gmail.Draft, error) {
 	c.updateCalls++
+	if c.mode == "uncertain" && c.updateCalls == 1 {
+		return nil, &gmail.DraftWriteError{State: gmail.DraftStateRemoteUnknown, Code: "remote_unknown", Err: errors.New("timeout")}
+	}
 	c.observed = &gmail.Draft{ID: id, Message: gmail.RawMessage{ID: "updated", Raw: raw, ThreadID: thread}}
 	return c.observed, nil
 }
@@ -171,7 +191,7 @@ func (c *draftFileGmail) GetDraft(context.Context, string) (*gmail.Draft, error)
 		d.ID = "stale"
 	case "message":
 		d.Message.ID = "stale"
-	case "altered":
+	case "altered", "different":
 		if d.Message.ID == "updated" {
 			d.Message.Raw = gmailDraftTestRawWithAttachment("changed@example.test")
 		}
@@ -179,7 +199,7 @@ func (c *draftFileGmail) GetDraft(context.Context, string) (*gmail.Draft, error)
 	return &d, nil
 }
 func TestDraftFilesGmail(t *testing.T) {
-	for _, mode := range []string{"read", "draft", "message", "altered", "ok"} {
+	for _, mode := range []string{"read", "draft", "message", "altered", "different", "uncertain", "ok"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newSQLiteGmailDraftTestFixture(t)
 			path := draftTestFile(t, f.adapter)
@@ -191,7 +211,7 @@ func TestDraftFilesGmail(t *testing.T) {
 			assert.Equal(t, 1, client.getCalls)
 			var created gmailDraftReplyOutput
 			require.NoError(t, json.Unmarshal([]byte(output), &created))
-			if mode != "ok" && mode != "altered" {
+			if mode == "draft" || mode == "message" || mode == "read" {
 				require.ErrorContains(t, err, gmailDraftStatusLocalFailed)
 				assert.True(t, created.ManualReconciliation)
 				assert.Empty(t, created.Attachments)
@@ -205,7 +225,7 @@ func TestDraftFilesGmail(t *testing.T) {
 				_, err := runReviewLifecycle(t, f.adapter, "draft-edit", created.DraftID, "--revision", "1", "--body", "keep", "--json")
 				return err
 			}
-			if mode == "altered" {
+			if mode == "altered" || mode == "different" {
 				require.Error(t, edit())
 				require.ErrorContains(t, edit(), "attachment_verification_failed")
 				pending, err := f.store.GetGmailDraftContext(t.Context(), created.DraftID)
@@ -213,8 +233,22 @@ func TestDraftFilesGmail(t *testing.T) {
 				require.NotNil(t, pending.Pending)
 				client.mode = "ok"
 			}
-			require.NoError(t, edit())
-			assert.Equal(t, 1, client.updateCalls)
+			switch mode {
+			case "different":
+				_, err := runReviewLifecycle(t, f.adapter, "draft-edit", created.DraftID, "--revision", "1", "--body", "keep", "--attach", path+".missing", "--json")
+				require.ErrorContains(t, err, "revision_mismatch")
+				assert.Equal(t, 1, client.updateCalls)
+			case "uncertain":
+				require.ErrorContains(t, edit(), "remote_unknown")
+				require.NoError(t, os.WriteFile(path, []byte("second"), 0600))
+				_, err := runReviewLifecycle(t, f.adapter, "draft-edit", created.DraftID, "--revision", "1", "--body", "keep", "--attach", path, "--json")
+				require.NoError(t, err)
+				assert.Equal(t, 2, client.updateCalls)
+				created.Attachments = []draftAttachmentInfo{{Filename: filepath.Base(path), Size: 6, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("second")))}}
+			default:
+				require.NoError(t, edit())
+				assert.Equal(t, 1, client.updateCalls)
+			}
 			events, err := runReviewLifecycle(t, f.adapter, "draft-get", created.DraftID, "--json")
 			require.NoError(t, err)
 			var outputDraft gmailDraftLifecycleOutput
