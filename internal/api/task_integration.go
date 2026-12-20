@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/config"
@@ -59,7 +60,11 @@ func taskClientConfig(cfg config.TaskIntegrationConfig) (taskclient.IntegrationC
 func probeTaskIntegration(ctx context.Context, cfg config.TaskIntegrationConfig, probe TaskIntegrationProbe) taskclient.Status {
 	opts, err := taskClientConfig(cfg)
 	if err != nil {
-		return taskclient.Status{State: taskclient.StateAuthenticationRequired, Message: "Cannot read the configured API key."}
+		return taskclient.Status{
+			State:   taskclient.StateAuthenticationRequired,
+			Project: strings.TrimSpace(cfg.DefaultProject),
+			Message: "Cannot read the configured API key.",
+		}
 	}
 	return probe(ctx, opts)
 }
