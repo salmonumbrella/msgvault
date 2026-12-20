@@ -1,7 +1,9 @@
 package store
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -84,6 +86,27 @@ func TestPrepareMeetingOccurrence(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "no_eligible_people", p.Decision)
 	assert.Equal(t, []string{"unknown_owner_response"}, p.Warnings)
+}
+
+func TestPrepareMeetingCancelledSeries(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	ctx := t.Context()
+	const raw = `{"id":"weekly","status":"confirmed","start":{"dateTime":"2027-03-02T17:00:00Z"},"end":{"dateTime":"2027-03-02T18:00:00Z"},"recurrence":["RRULE:FREQ=WEEKLY;COUNT=2"]}`
+	_, id := calendarFixture(t, st, "weekly", raw)
+	ref := fmt.Sprintf("evt:%d@20270309T170000Z", id)
+	_, err := st.GetCalendarOccurrenceContext(ctx, ref)
+	require.NoError(t, err)
+
+	require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(strings.Replace(raw, "confirmed", "cancelled", 1)), "gcal_json"))
+	p, err := st.PrepareMeetingContext(ctx, ref, false)
+	require.NoError(t, err)
+	assert.Equal(t, ref, p.Ref)
+	assert.Equal(t, "skipped", p.Decision)
+	assert.Equal(t, "cancelled", p.Skipped)
+	_, err = st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d@20270316T170000Z", id), false)
+	assert.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
+	_, err = st.GetCalendarOccurrenceContext(ctx, ref)
+	assert.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
 }
 
 func TestPrepareMeetingIdentities(t *testing.T) {
@@ -221,6 +244,41 @@ func TestPrepareMeetingReadsOnlyRelatedLinks(t *testing.T) {
 		assert.Equal(t, "observed_only", p.External[0].Match)
 	}
 	assert.Equal(t, []int{1, 1}, sizes)
+}
+
+func TestPrepareMeetingBatchesContactReads(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	ctx := t.Context()
+	var guests []calevent.Attendee
+	for _, email := range []string{"one@example.com", "two@example.com", "three@example.com", "away@example.com"} {
+		inferencePerson(t, st, email)
+		guests = append(guests, calevent.Attendee{Email: email})
+	}
+	guests[3].RSVP = "declined"
+	var trace bytes.Buffer
+	previous := slog.Default()
+	ConfigureSQLLogging(SQLLogOptions{FullTrace: true, SlowMs: -1})
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&trace, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+		ConfigureSQLLogging(SQLLogOptions{})
+	})
+	reads := func(n int) int {
+		t.Helper()
+		trace.Reset()
+		matches, _, err := st.meetingGuestMatches(ctx, guests[:n], map[string]bool{"me@team.example": true})
+		require.NoError(t, err)
+		assert.Len(t, matches, n+1)
+		for _, guest := range guests[:n] {
+			require.Len(t, matches[guest.Email].people, 1)
+		}
+		return strings.Count(trace.String(), `"msg":"sql"`)
+	}
+	one := reads(1)
+	require.Positive(t, one)
+	inferencePerson(t, st, "unrelated@example.com")
+	assert.Equal(t, one, reads(1))
+	assert.Equal(t, one, reads(len(guests)))
 }
 
 func TestPrepareMeetingServiceContacts(t *testing.T) {

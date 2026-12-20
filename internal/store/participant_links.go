@@ -98,9 +98,8 @@ func (s *Store) loadComponentEdgesTxContext(ctx context.Context, tx *loggedTx, a
 	}, a, b)
 }
 
-func (s *Store) loadComponentEdgesContext(ctx context.Context, query sourceIdentityQuery, a, b int64) ([]linkEdge, error) {
-	rows, err := query(ctx, `WITH RECURSIVE walk(id, parent) AS (
-		SELECT id, CAST(0 AS BIGINT) FROM participants WHERE id IN (?, ?)
+const componentEdgesSQL = `WITH RECURSIVE walk(id, parent) AS (
+		SELECT id, CAST(0 AS BIGINT) FROM participants WHERE id IN (%s)
 		UNION
 		SELECT CASE WHEN l.participant_a = walk.id THEN l.participant_b ELSE l.participant_a END, walk.id
 		FROM walk JOIN participant_links l ON l.participant_a = walk.id OR l.participant_b = walk.id
@@ -108,7 +107,10 @@ func (s *Store) loadComponentEdgesContext(ctx context.Context, query sourceIdent
 	)
 	SELECT DISTINCT CASE WHEN id < parent THEN id ELSE parent END,
 		CASE WHEN id < parent THEN parent ELSE id END
-	FROM walk WHERE parent <> 0`, a, b)
+	FROM walk WHERE parent <> 0`
+
+func (s *Store) loadComponentEdgesContext(ctx context.Context, query sourceIdentityQuery, a, b int64) ([]linkEdge, error) {
+	rows, err := query(ctx, fmt.Sprintf(componentEdgesSQL, "?, ?"), a, b)
 	if err != nil {
 		return nil, fmt.Errorf("query participant component links: %w", err)
 	}

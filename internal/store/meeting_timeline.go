@@ -81,7 +81,15 @@ func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCanc
 		if parseErr != nil {
 			return CalendarOccurrence{}, fmt.Errorf("%w: invalid occurrence date", ErrInvalidActivityRequest)
 		}
-		page, err = s.meetingExpandWindow(ctx, rows, at.Add(-48*time.Hour), at.Add(48*time.Hour), &budget)
+		from, to := at.Add(-48*time.Hour), at.Add(48*time.Hour)
+		if allowCancelled && row.Event.Status == calendarCancelledStatus {
+			// meetingOccurrenceKey already redirected explicit edits. Validate
+			// the remaining key against the original rule on a local copy.
+			rows[0].Event.Status = ""
+			page, err = s.expandCalendarRows(ctx, rows, from, to, false, &budget)
+		} else {
+			page, err = s.meetingExpandWindow(ctx, rows, from, to, &budget)
+		}
 	} else if row.Event.Start != nil {
 		page, err = s.meetingExpandWindow(ctx, rows, row.Event.Start.Add(-24*time.Hour), row.Event.Start.Add(24*time.Hour), &budget)
 	} else if identity != (calrecur.Identity{}) {
@@ -117,6 +125,9 @@ func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCanc
 	wantRef := key.ref()
 	for _, occ := range page.Occurrences {
 		if occ.Ref == wantRef {
+			if allowCancelled && row.Event.Status == calendarCancelledStatus {
+				occ.Status = calendarCancelledStatus
+			}
 			return checkBounds(occ)
 		}
 		// Single events and exceptions already had their occurrence key validated
