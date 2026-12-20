@@ -4363,6 +4363,11 @@ func installFailingTeamsDeletionTrigger(t *testing.T, st *store.Store, callOnly 
 	if len(callOnly) > 0 && callOnly[0] {
 		predicate += " AND NEW.source_message_id LIKE 'call:%'"
 	}
+	installTeamsDeletionTrigger(t, st, predicate)
+}
+
+func installTeamsDeletionTrigger(t *testing.T, st *store.Store, predicate string) {
+	t.Helper()
 	query := `CREATE TRIGGER fail_teams_deletion BEFORE UPDATE OF deleted_from_source_at ON messages WHEN ` + predicate + ` BEGIN SELECT RAISE(FAIL, 'deletion blocked'); END;`
 	if st.IsPostgreSQL() {
 		query = `CREATE FUNCTION fail_teams_deletion() RETURNS trigger AS $$ BEGIN IF ` + predicate + ` THEN RAISE EXCEPTION 'deletion blocked'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql; CREATE TRIGGER fail_teams_deletion BEFORE UPDATE OF deleted_from_source_at ON messages FOR EACH ROW EXECUTE FUNCTION fail_teams_deletion();`
@@ -4493,6 +4498,18 @@ func (f *teamsDeletionFixture) unblockDeletion(t *testing.T) {
 	}
 	_, err := f.st.DB().ExecContext(t.Context(), query)
 	require.NoError(t, err)
+}
+
+func TestMeetingNoteDeletedDespiteChatDeletionFailure(t *testing.T) {
+	f := newTeamsDeletionFixture(t, "meeting")
+	before := f.position(t)
+	installTeamsDeletionTrigger(t, f.st, "NEW.deleted_from_source_at IS NOT NULL AND NEW.source_message_id LIKE 'chat:%'")
+	f.phase.Store(1)
+	sum, err := f.imp.Import(t.Context(), f.opts)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, sum.Errors)
+	require.True(t, f.deleted(t), "meeting note has an independent tombstone")
+	require.Equal(t, before, f.position(t))
 }
 
 func TestTeamsRetriesFailedDeletion(t *testing.T) {

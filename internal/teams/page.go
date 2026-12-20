@@ -2,22 +2,25 @@ package teams
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"go.kenn.io/msgvault/internal/store"
 )
 
 type preparedMessage struct {
-	gm        *ChatMessage
-	key       string
-	sender    int64
-	mentions  []int64
-	names     []string
-	reactions []store.ReactionRef
-	inline    *inlineImages
-	id        int64
-	err       error
+	gm          *ChatMessage
+	key         string
+	sender      int64
+	mentions    []int64
+	names       []string
+	reactions   []store.ReactionRef
+	inline      *inlineImages
+	hostedCount int
+	id          int64
+	err         error
 }
 
 type conversationBatch struct {
@@ -25,6 +28,7 @@ type conversationBatch struct {
 	opts        ImportOptions
 	to          []recipientRef
 	complete    *bool
+	channel     bool
 	afterCommit func(*ChatMessage, int64) error
 }
 
@@ -32,6 +36,8 @@ type conversationBatch struct {
 // 50-message size we request, even for a full channel history.
 func (imp *Importer) persistMessages(ctx context.Context, convID, sourceID int64, messages []ChatMessage, scope conversationBatch, sum *ImportSummary) ([]int64, error) {
 	var ids []int64
+	var replies []*ChatMessage
+	var first error
 	for batch := range slices.Chunk(messages, 50) {
 		page := make([]preparedMessage, len(batch))
 		next := *sum
@@ -61,6 +67,9 @@ func (imp *Importer) persistMessages(ctx context.Context, convID, sourceID int64
 				if txErr != nil {
 					return txErr
 				}
+				if errors.Is(p.err, errPageWrite) || errors.Is(p.err, context.Canceled) || errors.Is(p.err, context.DeadlineExceeded) {
+					return p.err
+				}
 				if p.err == nil {
 					next = item
 					if added {
@@ -77,24 +86,26 @@ func (imp *Importer) persistMessages(ctx context.Context, convID, sourceID int64
 		*sum = next
 		// Keep failure reports and meeting enrichment (which may call Graph)
 		// outside the transaction. Surface a hard error after saving its peers.
-		var first error
 		for i := range page {
 			p := &page[i]
 			if p.err != nil {
-				if p.gm.DeletedDateTime != nil {
-					*scope.complete = false
-					if err := imp.recordDeletionFailure(ctx, sum, p.key, p.err); err != nil {
-						return nil, fmt.Errorf("save deletion of Teams post %s: %w; record failure: %w", p.key, p.err, err)
-					}
-				} else {
+				if p.gm.DeletedDateTime == nil {
 					if first == nil {
 						first = p.err
 					}
+					continue
 				}
-				continue
-			}
-			if p.id != 0 {
+				*scope.complete = false
+				if err := imp.recordDeletionFailure(ctx, sum, p.key, p.err); err != nil {
+					return nil, fmt.Errorf("save deletion of Teams post %s: %w; record failure: %w", p.key, p.err, err)
+				}
+				// The meeting note has its own deletion marker. Try it even if
+				// the chat tombstone failed.
+			} else if p.id != 0 {
 				ids = append(ids, p.id)
+				if p.gm.ReplyToID != "" {
+					replies = append(replies, p.gm)
+				}
 			}
 			if scope.afterCommit != nil {
 				if err := scope.afterCommit(p.gm, p.id); err != nil {
@@ -103,10 +114,27 @@ func (imp *Importer) persistMessages(ctx context.Context, convID, sourceID int64
 			}
 		}
 		if first != nil {
-			return nil, first
+			break
 		}
 	}
-	return ids, nil
+	// Graph may return children before their parents. Finish the committed
+	// messages even when one item failed and the cursor must stay put.
+	for _, gm := range replies {
+		if err := imp.store.SetReplyToContext(ctx, sourceID, scope.key(gm.ID), scope.key(gm.ReplyToID)); err != nil {
+			if !scope.channel {
+				return nil, errors.Join(first, err)
+			}
+			sum.Errors++
+		}
+	}
+	if _, err := imp.store.RefreshConversationPolicyIfNeeded(ctx, []int64{convID}, time.Now()); err != nil {
+		return nil, errors.Join(first, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	imp.enqueueEmbeddings(ctx, scope.opts, sum, ids)
+	return ids, errors.Join(first, ctx.Err())
 }
 
 func (imp *Importer) prepareMessage(ctx context.Context, convID, sourceID int64, p *preparedMessage, opts ImportOptions, sum *ImportSummary) error {
@@ -122,14 +150,16 @@ func (imp *Importer) prepareMessage(ctx context.Context, convID, sourceID int64,
 		p.sender = pid
 	}
 	var messageID int64
-	if hostedRe.MatchString(gm.Body.Content) {
+	raws := hostedRe.FindAllString(gm.Body.Content, -1)
+	p.hostedCount = len(raws)
+	if len(raws) > 0 {
 		id, err := imp.store.TeamsInlineMessageID(ctx, sourceID, convID, p.key, gm.ID)
 		if err != nil {
 			return err
 		}
 		messageID = id
 	}
-	p.inline = imp.prepareInlineImages(ctx, messageID, gm.Body.Content, opts, sum)
+	p.inline = imp.prepareInlineImages(ctx, messageID, raws, opts, sum)
 	for i := range gm.Mentions {
 		m := &gm.Mentions[i]
 		if m.Mentioned == nil {
@@ -160,4 +190,27 @@ func (imp *Importer) prepareMessage(ctx context.Context, convID, sourceID int64,
 	}
 	p.reactions = reactions
 	return ctx.Err()
+}
+
+// An auxiliary savepoint failure must escape the enclosing message savepoint.
+var errPageWrite = errors.New("Teams page savepoint failed")
+
+// Preserve the importer's best-effort writes without leaving a failed SQL
+// statement in the surrounding transaction (notably on PostgreSQL).
+func (imp *Importer) auxiliaryWrite(ctx context.Context, sum *ImportSummary, write func() error) (bool, error) {
+	itemErr, txErr := imp.store.WithSourceWriteSavepoint(ctx, write)
+	if txErr != nil {
+		return false, errors.Join(errPageWrite, txErr)
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if errors.Is(itemErr, context.Canceled) || errors.Is(itemErr, context.DeadlineExceeded) {
+		return false, itemErr
+	}
+	if itemErr != nil {
+		sum.Errors++
+		return false, nil
+	}
+	return true, nil
 }

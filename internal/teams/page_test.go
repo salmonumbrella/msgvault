@@ -15,11 +15,14 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
-func importChatPage(t *testing.T, st *store.Store) (*ImportSummary, error) {
+func importChatPage(t *testing.T, st *store.Store, queue EmbedEnqueuer) (*ImportSummary, error) {
 	t.Helper()
 	var messages []string
 	for i := range 50 {
 		messages = append(messages, fmt.Sprintf(`{"id":"m%d","createdDateTime":"2025-01-01T00:00:00Z","lastModifiedDateTime":"2025-01-01T00:00:00Z","body":{"contentType":"text","content":"Synthetic message %d"}}`, i, i))
+	}
+	if queue != nil {
+		messages[0] = strings.Replace(messages[0], `"id":"m0"`, `"id":"m0","replyToId":"m49"`, 1)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if selfChatAbsent(w, r) {
@@ -39,7 +42,7 @@ func importChatPage(t *testing.T, st *store.Store) (*ImportSummary, error) {
 	}))
 	defer srv.Close()
 	imp := NewImporter(st, NewClient(srv.URL, func(context.Context) (string, error) { return "synthetic", nil }, 1000))
-	return imp.Import(t.Context(), ImportOptions{Email: "owner@example.test"})
+	return imp.Import(t.Context(), ImportOptions{Email: "owner@example.test", EmbedEnqueuer: queue})
 }
 
 func TestTeamsPageRollsBackOnlyFailedMessage(t *testing.T) {
@@ -48,7 +51,8 @@ func TestTeamsPageRollsBackOnlyFailedMessage(t *testing.T) {
 WHEN (SELECT source_message_id FROM messages WHERE id=NEW.message_id)='chat:page:m25'
 BEGIN SELECT RAISE(ABORT,'middle message blocked'); END`)
 	require.NoError(t, err)
-	sum, err := importChatPage(t, st)
+	queue := &recordingEnqueuer{}
+	sum, err := importChatPage(t, st, queue)
 	require.ErrorContains(t, err, "middle message blocked")
 	require.EqualValues(t, 49, sum.MessagesAdded)
 	require.EqualValues(t, 49, sum.MessagesProcessed)
@@ -58,6 +62,21 @@ FROM messages m LEFT JOIN message_raw r ON r.message_id=m.id`).Scan(&total, &fai
 	require.Equal(t, 49, total)
 	require.Zero(t, failed)
 	require.Equal(t, total, archived)
+	var linked int
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM messages child JOIN messages parent ON child.reply_to_message_id=parent.id WHERE child.source_message_id='chat:page:m0' AND parent.source_message_id='chat:page:m49'`).Scan(&linked))
+	require.Equal(t, 1, linked)
+	require.Len(t, queue.ids, total)
+	rows, err := st.DB().QueryContext(t.Context(), "SELECT id FROM messages")
+	require.NoError(t, err)
+	defer rows.Close()
+	var stored []int64
+	for rows.Next() {
+		var id int64
+		require.NoError(t, rows.Scan(&id))
+		stored = append(stored, id)
+	}
+	require.NoError(t, rows.Err())
+	require.ElementsMatch(t, stored, queue.ids)
 	_, err = st.GetLastSuccessfulSync(sum.SourceID)
 	require.ErrorIs(t, err, store.ErrSyncRunNotFound)
 }
@@ -70,7 +89,7 @@ func TestTeamsPageWAL(t *testing.T) {
 		_, err := st.DB().ExecContext(t.Context(), q)
 		require.NoError(t, err)
 	}
-	sum, err := importChatPage(t, st)
+	sum, err := importChatPage(t, st, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 50, sum.MessagesAdded)
 	info, err := os.Stat(path + "-wal")
@@ -87,7 +106,7 @@ func TestTeamsPageLosesTransaction(t *testing.T) {
 WHEN NEW.source_message_id='chat:page:m25'
 BEGIN SELECT RAISE(ROLLBACK,'page transaction lost'); END`)
 	require.NoError(t, err)
-	sum, err := importChatPage(t, st)
+	sum, err := importChatPage(t, st, nil)
 	require.ErrorContains(t, err, "page transaction lost")
 	require.Zero(t, sum.MessagesAdded)
 	require.Zero(t, sum.MessagesProcessed)
@@ -100,4 +119,24 @@ BEGIN SELECT RAISE(ROLLBACK,'page transaction lost'); END`)
 	state, err := LoadSyncState(run.CursorBefore.String)
 	require.NoError(t, err)
 	require.Empty(t, state.ChatCursor("page"))
+}
+
+func TestTeamsPageIndexFailureKeepsArchive(t *testing.T) {
+	st := testutil.NewSQLiteTestStore(t)
+	require.True(t, st.FTS5Available())
+	st.DB().SetMaxOpenConns(1)
+	// Shadow the virtual table on this connection so a single FTS write
+	// fails without changing the archive or rebuilding the search index.
+	_, err := st.DB().ExecContext(t.Context(), `CREATE TEMP TABLE messages_fts(message_id,subject,body,from_addr,to_addr,cc_addr);
+CREATE TEMP TRIGGER reject_index BEFORE INSERT ON messages_fts
+WHEN NEW.body='Synthetic message 25' BEGIN SELECT RAISE(ABORT,'index blocked'); END`)
+	require.NoError(t, err)
+	sum, err := importChatPage(t, st, nil)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, sum.Errors)
+	require.EqualValues(t, 50, sum.MessagesAdded)
+	var indexed, archived int
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT COUNT(f.message_id),COUNT(r.message_id) FROM message_raw r LEFT JOIN messages_fts f ON f.message_id=r.message_id`).Scan(&indexed, &archived))
+	require.Equal(t, 49, indexed)
+	require.Equal(t, 50, archived)
 }
