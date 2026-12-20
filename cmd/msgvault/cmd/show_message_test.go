@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/mailrecords"
+	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/senderauth"
 	"go.kenn.io/msgvault/internal/store"
@@ -162,18 +163,34 @@ func TestShowMessageHTTPNotFoundPreservesCLIError(t *testing.T) {
 	assert.NotContains(err.Error(), "API error", "transport details")
 }
 
+func TestEmailAlternativesNotice(t *testing.T) {
+	assert.True(t, differentHTMLWording(&query.MessageDetail{BodyText: "Pay $500", BodyHTML: "<p>Pay €500</p>"}))
+	assert.True(t, differentHTMLWording(&query.MessageDetail{BodyText: "Wait", BodyHTML: "<span>Wait < 5 days for refund</span>"}))
+	const html = `<p><a href="https://example.com/">Read more</a></p>`
+	for _, msg := range []query.MessageDetail{
+		{BodyText: " ", BodyHTML: html},
+		{BodyText: "template"},
+		{BodyText: mime.HTMLBodyText(html), BodyHTML: html},
+		{MessageType: "google_chat", BodyText: "template", BodyHTML: html},
+	} {
+		assert.False(t, differentHTMLWording(&msg))
+	}
+}
+
 func TestShowMessageHiddenHTMLText(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		json     bool
-		bodyOnly bool
-		hidden   bool
+		name      string
+		json      bool
+		bodyOnly  bool
+		hidden    bool
+		different bool
 	}{
-		{"text warning", false, false, true},
-		{"body only warning", false, true, true},
-		{"JSON flag true", true, false, true},
-		{"JSON flag false", true, false, false},
-		{"visible text", false, false, false},
+		{"text warning", false, false, true, false},
+		{"HTML difference", false, false, false, true},
+		{"body only warnings", false, true, true, true},
+		{"JSON flag true", true, false, true, true},
+		{"JSON flag false", true, false, false, false},
+		{"visible text", false, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert, require := assert.New(t), require.New(t)
@@ -181,9 +198,13 @@ func TestShowMessageHiddenHTMLText(t *testing.T) {
 			t.Cleanup(func() {
 				showMessageJSON, showMessageBodyOnly, showMessageStripQuoted = oldJSON, oldBodyOnly, oldStripQuoted
 			})
-			showMessageJSON, showMessageBodyOnly, showMessageStripQuoted = tc.json, tc.bodyOnly, false
+			showMessageJSON, showMessageBodyOnly, showMessageStripQuoted = tc.json, tc.bodyOnly, tc.bodyOnly
 			dataDir := t.TempDir()
-			server, _ := messageHTTPDaemon(t, "", tc.hidden)
+			html := "<p>hello,&nbsp;over <b>HTTP!</b></p>"
+			if tc.different {
+				html = "<p>Different wording</p>"
+			}
+			server, _ := messageHTTPDaemon(t, html, tc.hidden)
 			writeStatsHTTPDaemonRuntime(t, dataDir, server)
 			cfg := &config.Config{HomeDir: dataDir, Data: config.DataConfig{DataDir: dataDir}}
 			testCtx := testInvocationContext(t.Context(), cfg, invocationOptions{useLocal: true})
@@ -198,6 +219,7 @@ func TestShowMessageHiddenHTMLText(t *testing.T) {
 				var got map[string]any
 				require.NoError(json.Unmarshal(stdout.Bytes(), &got))
 				assert.Equal(tc.hidden, got["hidden_text_present"])
+				assert.Equal(html, got["body_html"])
 				assert.Equal("Hello over HTTP", got["body_text"])
 			} else if tc.bodyOnly {
 				assert.Equal("Hello over HTTP\n", stdout.String())
@@ -205,11 +227,14 @@ func TestShowMessageHiddenHTMLText(t *testing.T) {
 				assert.Contains(stdout.String(), "Hello over HTTP")
 				assert.NotContains(stdout.String(), "Warning:")
 			}
+			var want string
 			if tc.hidden && !tc.json {
-				assert.Equal("Warning: this message's HTML may hide text.\n", stderr.String())
-			} else {
-				assert.Empty(stderr.String())
+				want = "Warning: this message's HTML may hide text.\n"
 			}
+			if tc.different && !tc.json {
+				want += "The HTML version has different wording. Use show-message --json to inspect body_html.\n"
+			}
+			assert.Equal(want, stderr.String())
 		})
 	}
 }

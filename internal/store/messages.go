@@ -2159,7 +2159,7 @@ func upsertMessageBody(
 	var err error
 	if inserted {
 		embeddingChanged = embeddingRevisionBodyValue(bodyText, bodyHTML) != embeddingRevisionBodyValue(sql.NullString{}, sql.NullString{})
-		textChanged = nullStringValue(bodyText) != ""
+		textChanged = nullStringValue(bodyText) != "" || nullStringValue(bodyHTML) != ""
 	} else {
 		embeddingChanged, textChanged, err = messageBodyChanges(q, messageID, bodyText, bodyHTML)
 		if err != nil {
@@ -2218,7 +2218,7 @@ func upsertMessageBody(
 }
 
 // diffMessageBody reports whether a message_bodies row must be written and
-// whether its embedding representation or plain text changed relative to prior.
+// whether its embedding representation or search inputs changed relative to prior.
 func diffMessageBody(
 	hasOld bool,
 	oldText, oldHTML, newText, newHTML sql.NullString,
@@ -2228,11 +2228,11 @@ func diffMessageBody(
 		// empty body's encoding rather than an empty string.
 		return true,
 			embeddingRevisionBodyValue(newText, newHTML) != embeddingRevisionBodyValue(sql.NullString{}, sql.NullString{}),
-			nullStringValue(newText) != ""
+			nullStringValue(newText) != "" || nullStringValue(newHTML) != ""
 	}
 	return newText != oldText || newHTML != oldHTML,
 		embeddingRevisionBodyValue(oldText, oldHTML) != embeddingRevisionBodyValue(newText, newHTML),
-		nullStringValue(oldText) != nullStringValue(newText)
+		nullStringValue(oldText) != nullStringValue(newText) || nullStringValue(oldHTML) != nullStringValue(newHTML)
 }
 
 func messageBodyChanges(
@@ -3227,6 +3227,7 @@ func (s *Store) persistMessageWith(
 		if data.FTS != nil {
 			doc := *data.FTS
 			doc.MessageID = messageID
+			doc.BodyAlt = ftsBodyAlternative(message.MessageType, nullStringValue(data.BodyText), nullStringValue(data.BodyHTML))
 			if inserted {
 				doc.voiceLoaded = true
 			}
@@ -3236,7 +3237,7 @@ func (s *Store) persistMessageWith(
 			if err != nil {
 				return 0, fmt.Errorf("load stored message for search: %w", err)
 			}
-			row.fts.Body = row.body
+			row.setSearchBody(row.body, row.html)
 			fts = &row.fts
 		}
 		if fts != nil {
@@ -5011,7 +5012,12 @@ func (s *Store) UpsertFTSContext(ctx context.Context, messageID int64, subject, 
 		ToAddrs:   toAddrs,
 		CcAddrs:   ccAddrs,
 	}
-	return s.withSyncMessageWriteContext(ctx, messageID, func(q querier) error {
+	return s.UpsertFTSDocContext(ctx, doc)
+}
+
+// UpsertFTSDocContext writes a complete search document, including any HTML alternative.
+func (s *Store) UpsertFTSDocContext(ctx context.Context, doc FTSDoc) error {
+	return s.withSyncMessageWriteContext(ctx, doc.MessageID, func(q querier) error {
 		if !s.FTS5Available() {
 			return nil
 		}
@@ -5033,7 +5039,7 @@ func (s *Store) IndexStoredMessageContext(ctx context.Context, messageID int64) 
 		if err != nil {
 			return fmt.Errorf("load stored message for search: %w", err)
 		}
-		row.fts.Body = row.body
+		row.setSearchBody(row.body, row.html)
 		matches, err := s.dialect.FTSMatches(q, row.fts)
 		if err != nil {
 			return fmt.Errorf("compare stored search entry: %w", err)
@@ -5062,7 +5068,7 @@ func (s *Store) RefreshStoredMessageFTSContext(ctx context.Context, messageID in
 		if err != nil {
 			return fmt.Errorf("load stored message for search: %w", err)
 		}
-		row.fts.Body = row.body
+		row.setSearchBody(row.body, row.html)
 		_, err = s.upsertFTSOrUnsearchable(q, row.fts)
 		return err
 	})
@@ -8746,7 +8752,11 @@ func (s *Store) backfillPostgresFTS(ctx context.Context, tx *loggedTx, query str
 	env := storedFTSEnvelopeSQL("STRING_AGG")
 	lockSQL := `SELECT m.id FROM messages m WHERE m.id IN (` + query + `) ORDER BY m.id LIMIT 64 FOR UPDATE OF m`
 	charCap := strconv.Itoa(maxFTSBodyChars)
-	selectSQL := `SELECT m.id, LEFT(` + env.subject + `, ` + charCap + `), LEFT(COALESCE(b.body_text, ''), ` + charCap + `), LEFT(` + env.fromAddr + `, ` + charCap + `), LEFT(` + env.toAddrs + `, ` + charCap + `), LEFT(` + env.ccAddrs + `, ` + charCap + `), ` + voiceSearchSQL(true, "m.id") + `, r.raw_data, r.compression
+	selectSQL := `SELECT m.id, LEFT(` + env.subject + `, ` + charCap + `), LEFT(COALESCE(b.body_text, ''), ` + charCap + `), LEFT(` + env.fromAddr + `, ` + charCap + `), LEFT(` + env.toAddrs + `, ` + charCap + `), LEFT(` + env.ccAddrs + `, ` + charCap + `), ` + voiceSearchSQL(true, "m.id") + `, r.raw_data, r.compression,
+		CASE WHEN COALESCE(m.message_type, '') IN ('', 'email')
+			AND COALESCE(octet_length(b.body_text), 0) < ` + strconv.Itoa(maxFTSBodyBytes) + `
+			AND COALESCE(length(b.body_text), 0) < ` + charCap + `
+			THEN COALESCE(b.body_html, '') ELSE '' END
 		FROM messages m LEFT JOIN message_bodies b ON b.message_id = m.id LEFT JOIN message_raw r ON r.message_id = m.id AND r.raw_format = 'beeper_json' WHERE m.id = ANY(?::bigint[]) AND ` + postgresFTSStalePredicate("m.") + ` ORDER BY m.id`
 	vector := pgFTSVectorFields("u.subject", "u.body", "u.sender", "u.to_addrs", "u.cc_addrs", "u.voice")
 	updateSQL := `WITH u AS (SELECT * FROM unnest(?::bigint[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[]) AS x(id, subject, body, sender, to_addrs, cc_addrs, voice, fields)) UPDATE messages m SET search_fts = ` + vector + `, search_fts_fields = CASE WHEN u.fields::jsonb = 'null'::jsonb THEN NULL ELSE ARRAY(SELECT jsonb_array_elements_text(u.fields::jsonb)) END, indexing_version = ` + strconv.Itoa(CurrentFTSIndexingVersion) + ` FROM u WHERE m.id = u.id`
@@ -8779,10 +8789,12 @@ func (s *Store) backfillPostgresFTS(ctx context.Context, tx *loggedTx, query str
 			var doc FTSDoc
 			var raw []byte
 			var compression sql.NullString
-			if err := rows.Scan(&doc.MessageID, &doc.Subject, &doc.Body, &doc.FromAddr, &doc.ToAddrs, &doc.CcAddrs, &doc.voice, &raw, &compression); err != nil {
+			var html string
+			if err := rows.Scan(&doc.MessageID, &doc.Subject, &doc.Body, &doc.FromAddr, &doc.ToAddrs, &doc.CcAddrs, &doc.voice, &raw, &compression, &html); err != nil {
 				_ = rows.Close()
 				return 0, err
 			}
+			doc.BodyAlt = mime.HTMLAlternative(doc.Body, html)
 			doc.FromAddr = beeperFTSSender(raw, compression, doc.FromAddr)
 			doc, fields := preparePostgresFTSDoc(doc)
 			encoded, err := json.Marshal(fields, json.FormatNilSliceAsNull(true))
@@ -8844,8 +8856,13 @@ func beeperFTSSender(raw []byte, compression sql.NullString, fallback string) st
 // derivedEmailText is a retained email's stored text and the search document
 // FTSUpsert would write for its stored envelope.
 type derivedEmailText struct {
-	body, html, snippet string
-	fts                 FTSDoc
+	body, html, snippet, messageType string
+	fts                              FTSDoc
+}
+
+func (row *derivedEmailText) setSearchBody(plain, html string) {
+	row.fts.Body = plain
+	row.fts.BodyAlt = ftsBodyAlternative(row.messageType, plain, html)
 }
 
 func (row *derivedEmailText) matches(bodyText, bodyHTML, snippet sql.NullString) bool {
@@ -8860,12 +8877,12 @@ func (s *Store) derivedEmailTextColumns() string {
 		aggregate = "STRING_AGG"
 	}
 	envelope := storedFTSEnvelopeSQL(aggregate)
-	return `COALESCE(b.body_text, ''), COALESCE(b.body_html, ''), COALESCE(m.snippet, ''), ` +
+	return `COALESCE(b.body_text, ''), COALESCE(b.body_html, ''), COALESCE(m.snippet, ''), COALESCE(m.message_type, ''), ` +
 		envelope.subject + `, ` + envelope.fromAddr + `, ` + envelope.toAddrs + `, ` + envelope.ccAddrs + `, ` + voiceSearchSQL(s.IsPostgreSQL(), "m.id")
 }
 
 func (row *derivedEmailText) scanDest() []any {
-	return []any{&row.body, &row.html, &row.snippet, &row.fts.Subject, &row.fts.FromAddr, &row.fts.ToAddrs, &row.fts.CcAddrs, &row.fts.voice}
+	return []any{&row.body, &row.html, &row.snippet, &row.messageType, &row.fts.Subject, &row.fts.FromAddr, &row.fts.ToAddrs, &row.fts.CcAddrs, &row.fts.voice}
 }
 
 func (s *Store) loadDerivedEmailText(q querier, messageID int64) (derivedEmailText, error) {
@@ -8892,7 +8909,7 @@ func (s *Store) derivedEmailTextMatchesContext(ctx context.Context, row derivedE
 		return true, nil
 	}
 	q := boundQuerier{ctx: ctx, q: s.db}
-	row.fts.Body = bodyText.String
+	row.setSearchBody(bodyText.String, bodyHTML.String)
 	matches, err := s.dialect.FTSMatches(q, row.fts)
 	if s.dialect.IsFTSValueTooLargeError(err) {
 		return ftsMessageUnsearchable(q, row.fts.MessageID)
@@ -8912,7 +8929,7 @@ func (s *Store) writeDerivedEmailText(ctx context.Context, tx *loggedTx, item *A
 	if err != nil {
 		return false, fmt.Errorf("load derived email envelope: %w", err)
 	}
-	row.fts.Body = bodyText.String
+	row.setSearchBody(bodyText.String, bodyHTML.String)
 	if row.matches(bodyText, bodyHTML, snippet) {
 		return s.upsertFTSOrUnsearchable(q, row.fts)
 	}
@@ -8992,7 +9009,7 @@ func hasUsableFromEnvelope(sets []RecipientSet) bool {
 const pgFTSSavepointThresholdBytes = 16 * 1024
 
 func ftsDocMayOverflowPG(doc FTSDoc) bool {
-	return len(doc.Subject)+len(doc.Body)+len(doc.FromAddr)+len(doc.ToAddrs)+len(doc.CcAddrs)+len(doc.voice) >= pgFTSSavepointThresholdBytes
+	return len(doc.Subject)+len(doc.Body)+len(doc.BodyAlt)+len(doc.FromAddr)+len(doc.ToAddrs)+len(doc.CcAddrs)+len(doc.voice) >= pgFTSSavepointThresholdBytes
 }
 
 // upsertFTSOrUnsearchable requires an existing transaction and isolates a

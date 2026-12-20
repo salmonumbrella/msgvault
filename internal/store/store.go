@@ -3064,6 +3064,11 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 	if err != nil {
 		return fmt.Errorf("probe FTS availability: %w", err)
 	}
+	if available && !s.IsPostgreSQL() {
+		if err := s.ensureSQLiteFTSAlternative(ctx); err != nil {
+			return fmt.Errorf("upgrade SQLite FTS: %w", err)
+		}
+	}
 	s.setFTS5Available(available)
 	if !s.IsPostgreSQL() {
 		rebuildRequired, err := s.ftsRebuildRequiredContext(ctx)

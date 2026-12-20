@@ -20,6 +20,12 @@ func TestHTMLHasHiddenTextQuotedPrintable(t *testing.T) {
 	assert.True(t, HTMLHasHiddenText(msg.BodyHTML))
 }
 
+func TestEmailAlternativesUncheckedStyle(t *testing.T) {
+	html := `<p style="` + strings.Repeat(" ", maxInlineStyleBytes) + `color:blue">Visible answer</p>`
+	assert.True(t, HTMLHasHiddenText(html))
+	assert.Equal(t, "Visible answer", HTMLAlternative("Template", html))
+}
+
 func TestHTMLHasHiddenText(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

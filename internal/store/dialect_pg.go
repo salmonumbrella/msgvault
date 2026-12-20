@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // Register pgx driver for database/sql
@@ -463,7 +464,24 @@ func preparePostgresFTSDoc(doc FTSDoc) (FTSDoc, []string) {
 		return textutil.PrefixBytes(s, maxFTSBodyBytes)
 	}
 	doc.Subject = prepare(doc.Subject)
-	doc.Body = prepare(doc.Body)
+	// Canonical text has only single spaces. Preserve a field boundary in
+	// the saturated phrase fallback without changing the body field ordinal.
+	plain := doc.Body
+	doc.Body = prepare(plain)
+	splitBody := false
+	if doc.BodyAlt != "" && len(plain) < maxFTSBodyBytes {
+		alt := textutil.PrefixBytes(doc.BodyAlt, maxFTSBodyBytes-len(plain))
+		alt = textutil.PrefixRunes(alt, maxFTSBodyChars-utf8.RuneCountInString(plain))
+		alt = textutil.PrefixBytes(sqldialect.CanonicalFTSText(alt), maxFTSBodyBytes-len(doc.Body)-2)
+		if alt != "" {
+			if doc.Body != "" {
+				doc.Body = strings.TrimRight(doc.Body, " ") + "  "
+				splitBody = true
+			}
+			doc.Body += alt
+		}
+	}
+	doc.BodyAlt = ""
 	doc.FromAddr = prepare(doc.FromAddr)
 	doc.ToAddrs = prepare(doc.ToAddrs)
 	doc.CcAddrs = prepare(doc.CcAddrs)
@@ -476,6 +494,9 @@ func preparePostgresFTSDoc(doc FTSDoc) (FTSDoc, []string) {
 	fields := []string{doc.Subject, doc.FromAddr, doc.ToAddrs, doc.CcAddrs, doc.Body, doc.voice}
 	counts := make(map[string]int)
 	positions := 5 // Separator lexemes between the six fields.
+	if splitBody {
+		positions++
+	}
 	saturated := false
 	for _, field := range fields {
 		for token := range strings.FieldsSeq(field) {
@@ -502,7 +523,9 @@ func pgFTSVectorFields(subject, body, sender, to, cc, voice string) string {
 			setweight(to_tsvector('simple', COALESCE(` + sender + `, '')), 'B') || '''!'':1'::tsvector ||
 			setweight(to_tsvector('simple', COALESCE(` + to + `, '')), 'C') || '''!'':1'::tsvector ||
 			setweight(to_tsvector('simple', COALESCE(` + cc + `, '')), 'C') || '''!'':1'::tsvector ||
-			setweight(to_tsvector('simple', COALESCE(` + body + `, '')), 'D') || '''!'':1'::tsvector ||
+			setweight(to_tsvector('simple', split_part(COALESCE(` + body + `, ''), '  ', 1)), 'D') ||
+			CASE WHEN strpos(` + body + `, '  ') > 0 THEN '''!'':1'::tsvector ||
+				setweight(to_tsvector('simple', split_part(` + body + `, '  ', 2)), 'D') ELSE ''::tsvector END || '''!'':1'::tsvector ||
 			setweight(to_tsvector('simple', COALESCE(` + voice + `, '')), 'C')`
 }
 
@@ -791,8 +814,8 @@ func (d *PostgreSQLDialect) EnsureFTSIndex(q querier) error {
 	); err != nil {
 		return fmt.Errorf("create %s: %w", staleIndexName, err)
 	}
-	if _, err := q.Exec("DROP INDEX IF EXISTS idx_messages_search_fts_stale_v2"); err != nil {
-		return fmt.Errorf("drop idx_messages_search_fts_stale_v2: %w", err)
+	if _, err := q.Exec("DROP INDEX IF EXISTS idx_messages_search_fts_stale_v2, idx_messages_search_fts_stale_v3"); err != nil {
+		return fmt.Errorf("drop obsolete FTS indexes: %w", err)
 	}
 	return nil
 }

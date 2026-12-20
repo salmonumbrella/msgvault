@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/sqldialect"
 	"go.kenn.io/msgvault/internal/sqliteutil"
 )
@@ -54,8 +55,9 @@ type bodyContextMarkers struct {
 }
 
 type bodyContextSourceState struct {
-	scanTruncated bool
-	chunked       bool
+	scanTruncated  bool
+	plainTruncated bool
+	chunked        bool
 }
 
 type bodyContextChunk struct {
@@ -189,7 +191,7 @@ func sqliteSearchableBodyContextTerms(ctx context.Context, terms []string) ([]st
 	parts := make([]string, len(terms))
 	args = args[:0]
 	for i, term := range terms {
-		_, queryArg := dialect.BuildFTSBodyTerm([]string{term})
+		_, queryArg := dialect.BuildFTSTerm([]string{term})
 		parts[i] = fmt.Sprintf(`
 			SELECT %d AS term_index
 			FROM term_probe
@@ -482,14 +484,23 @@ func bodyContextIDPlaceholders(ids []int64) (string, []any) {
 	return strings.Join(placeholders, ", "), args
 }
 
+type bodyVersions struct{ plain, alt string }
+
 func (e *SQLiteEngine) loadBodyContextChunks(
 	ctx context.Context,
 	ids []int64,
 	scanBytes int,
-) (map[int64]bodyContextSourceState, []bodyContextChunk, map[int64]string, error) {
+) (map[int64]bodyContextSourceState, []bodyContextChunk, map[int64]bodyVersions, error) {
 	idPlaceholders, idArgs := bodyContextIDPlaceholders(ids)
 	var args []any
 	var querySQL string
+	// A NULL means the complete HTML part would exceed the remaining
+	// budget. Never strip partial markup or treat a missing part as truncated.
+	const boundedHTML = `CASE
+		WHEN COALESCE(octet_length(mb.body_html), 0) = 0 THEN ''
+		WHEN COALESCE((SELECT message_type FROM messages WHERE id = mb.message_id), '') NOT IN ('', 'email') THEN ''
+		WHEN COALESCE(octet_length(mb.body_text), 0) + octet_length(mb.body_html) <= ? THEN mb.body_html
+	END`
 	switch e.dialect.messageBodyContextBackend() {
 	case messageBodyContextSQLite:
 		// SQLite materializes an entire TEXT cell before evaluating substr(),
@@ -499,7 +510,7 @@ func (e *SQLiteEngine) loadBodyContextChunks(
 		// one UTF-8 guard per result); oversized values become explicitly
 		// truncated with no misleading fallback context.
 		limit := scanBytes + utf8.UTFMax
-		args = append([]any{limit, limit}, idArgs...)
+		args = append([]any{limit, limit, scanBytes}, idArgs...)
 		querySQL = fmt.Sprintf(`
 			SELECT mb.message_id,
 				CASE
@@ -507,19 +518,21 @@ func (e *SQLiteEngine) loadBodyContextChunks(
 					THEN CAST(COALESCE(mb.body_text, '') AS BLOB)
 					ELSE X''
 				END,
-				COALESCE(octet_length(mb.body_text), 0) > ?
+				COALESCE(octet_length(mb.body_text), 0) > ?,
+				`+boundedHTML+`
 			FROM message_bodies mb
 			WHERE mb.message_id IN (%s)
 			ORDER BY mb.message_id
 		`, idPlaceholders)
 	case messageBodyContextPostgreSQL:
-		args = append([]any{scanBytes + utf8.UTFMax}, idArgs...)
+		args = append([]any{scanBytes + utf8.UTFMax, scanBytes}, idArgs...)
 		querySQL = fmt.Sprintf(`
 			SELECT mb.message_id,
 				COALESCE(convert_to(
 					SUBSTRING(COALESCE(mb.body_text, '') FROM 1 FOR ?), 'UTF8'
 				), ''::bytea),
-				FALSE
+				FALSE,
+				`+boundedHTML+`
 			FROM message_bodies mb
 			WHERE mb.message_id IN (%s)
 			ORDER BY mb.message_id
@@ -534,26 +547,32 @@ func (e *SQLiteEngine) loadBodyContextChunks(
 	defer func() { _ = rows.Close() }()
 
 	states := make(map[int64]bodyContextSourceState, len(ids))
-	bodies := make(map[int64]string, len(ids))
+	bodies := make(map[int64]bodyVersions, len(ids))
 	chunks := make([]bodyContextChunk, 0)
 	for rows.Next() {
 		var messageID int64
 		var raw []byte
 		var sourceTruncated bool
-		if err := rows.Scan(&messageID, &raw, &sourceTruncated); err != nil {
+		var html sql.NullString
+		if err := rows.Scan(&messageID, &raw, &sourceTruncated, &html); err != nil {
 			return nil, nil, nil, fmt.Errorf("scan bounded message body prefix: %w", err)
 		}
 		prefix, prefixTruncated, err := validBodyContextPrefix(raw, scanBytes)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("message %d body context: %w", messageID, err)
 		}
-		bodies[messageID] = prefix
-		messageChunks := makeBodyContextChunks(messageID, prefix, len(chunks)+1)
+		alt := mime.HTMLAlternative(prefix, html.String)
+		bodies[messageID] = bodyVersions{prefix, alt}
+		plainChunks := makeBodyContextChunks(messageID, prefix, len(chunks)+1)
+		// Keep chunks separate so a phrase cannot cross MIME parts.
+		altChunks := makeBodyContextChunks(messageID, alt, len(chunks)+len(plainChunks)+1)
 		states[messageID] = bodyContextSourceState{
-			scanTruncated: sourceTruncated || prefixTruncated,
-			chunked:       len(messageChunks) > 1,
+			scanTruncated:  sourceTruncated || prefixTruncated || !html.Valid,
+			plainTruncated: sourceTruncated || prefixTruncated,
+			chunked:        len(plainChunks) > 1 || len(altChunks) > 1,
 		}
-		chunks = append(chunks, messageChunks...)
+		chunks = append(chunks, plainChunks...)
+		chunks = append(chunks, altChunks...)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, nil, fmt.Errorf("iterate bounded message body prefixes: %w", err)
@@ -576,7 +595,7 @@ func validBodyContextPrefix(raw []byte, scanBytes int) (string, bool, error) {
 func (e *SQLiteEngine) canonicalBodyContextMatches(
 	ctx context.Context,
 	ids []int64,
-	bodies map[int64]string,
+	bodies map[int64]bodyVersions,
 	terms []string,
 ) (map[bodyContextGroupKey]struct{}, error) {
 	matches := make(map[bodyContextGroupKey]struct{})
@@ -593,19 +612,19 @@ func (e *SQLiteEngine) canonicalBodyContextMatches(
 		defer func() { _ = scratch.Close() }()
 		if _, err := scratch.ExecContext(ctx, `CREATE VIRTUAL TABLE canonical_bodies USING fts5(
 			message_id UNINDEXED,
-			body,
+			body, body_alt,
 			tokenize='unicode61 remove_diacritics 1'
 		)`); err != nil {
 			return nil, fmt.Errorf("create SQLite canonical body-context probe: %w", err)
 		}
 		values := make([]string, len(ids))
-		args := make([]any, 0, 3*len(ids))
+		args := make([]any, 0, 4*len(ids))
 		for i, messageID := range ids {
-			values[i] = "(?, ?, ?)"
-			args = append(args, i+1, messageID, bodies[messageID])
+			values[i] = "(?, ?, ?, ?)"
+			args = append(args, i+1, messageID, bodies[messageID].plain, bodies[messageID].alt)
 		}
 		if _, err := scratch.ExecContext(ctx, fmt.Sprintf(`
-			INSERT INTO canonical_bodies(rowid, message_id, body) VALUES %s
+			INSERT INTO canonical_bodies(rowid, message_id, body, body_alt) VALUES %s
 		`, strings.Join(values, ", ")), args...); err != nil {
 			return nil, fmt.Errorf("populate SQLite canonical body-context probe: %w", err)
 		}
@@ -635,7 +654,7 @@ func (e *SQLiteEngine) canonicalBodyContextMatches(
 	args := make([]any, 0, 2*len(ids)+len(terms))
 	for i, messageID := range ids {
 		sourceValues[i] = "(?::bigint, ?::text)"
-		args = append(args, messageID, sqldialect.CanonicalFTSText(bodies[messageID]))
+		args = append(args, messageID, sqldialect.CanonicalFTSText(bodies[messageID].plain)+"  "+sqldialect.CanonicalFTSText(bodies[messageID].alt))
 	}
 	queryValues := make([]string, len(terms))
 	for group, term := range terms {
@@ -729,7 +748,7 @@ func bodyContextSpanIsSafe(
 	if span.start == 0 && chunk.start > 0 {
 		return false
 	}
-	if span.end == len(chunk.body) && (chunk.end > chunk.coreEnd || state.scanTruncated) {
+	if span.end == len(chunk.body) && (chunk.end > chunk.coreEnd || state.plainTruncated) {
 		return false
 	}
 	return true
@@ -817,7 +836,7 @@ func (e *SQLiteEngine) sqliteBodyContexts(
 	rawParts := make([]string, 0, len(terms))
 	args = args[:0]
 	for group, term := range terms {
-		_, arg := e.dialect.BuildFTSBodyTerm([]string{term})
+		_, arg := e.dialect.BuildFTSTerm([]string{term})
 		if arg == "" {
 			continue
 		}

@@ -18,7 +18,7 @@ SQLite uses FTS5 `bm25()` over the `messages_fts` virtual table. msgvault passes
 column weights so subject and sender hits outrank body and recipient hits:
 
 ```sql
-bm25(messages_fts, 1.0, 10.0, 1.0, 4.0, 1.0, 1.0)
+bm25(messages_fts, 1.0, 10.0, 1.0, 4.0, 1.0, 1.0, 1.0)
 ```
 
 The important weights are:
@@ -27,7 +27,7 @@ The important weights are:
 |---|---|
 | Subject | 10 |
 | From address | 4 |
-| Body, To, Cc | 1 |
+| Body, To, Cc, HTML alternative | 1 |
 
 The first `1.0` is the slot for the unindexed `message_id` column. Lower BM25
 scores are more relevant.

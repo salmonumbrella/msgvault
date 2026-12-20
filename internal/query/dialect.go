@@ -203,7 +203,7 @@ func (d SQLiteQueryDialect) BuildFTSBodyTerm(terms []string) (expr string, arg s
 	if arg == "" {
 		return expr, arg
 	}
-	return expr, "body : (" + arg + ")"
+	return expr, "{body body_alt} : (" + arg + ")"
 }
 
 func (SQLiteQueryDialect) BuildFTSBodyExclude(terms []string) (expr string, args []any) {
@@ -211,7 +211,7 @@ func (SQLiteQueryDialect) BuildFTSBodyExclude(terms []string) (expr string, args
 	if arg == "" {
 		return "", nil
 	}
-	return "m.id NOT IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)", []any{"body : (" + arg + ")"}
+	return "m.id NOT IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)", []any{"{body body_alt} : (" + arg + ")"}
 }
 
 func (SQLiteQueryDialect) FTSBodySearchReadinessSQL() string { return "" }

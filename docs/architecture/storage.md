@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-14"
+last_edited: "2026-12-19"
 title: Data Storage
 description: Database schema, Parquet analytics cache, content-addressed attachments, and token storage.
 ---
@@ -289,6 +289,13 @@ characters). PostgreSQL stores a
 `msgvault search`; [Search Ranking Across Backends](search-ranking.md) owns
 ranking and query differences.
 
+The index stores visible HTML text separately when it differs from the plain
+text of an email after whitespace normalization. Independent terms can match across
+versions, but a phrase must occur within one version. SQLite stores the HTML
+text in `body_alt` with the same rank weight as `body`. Schema 72 replaces
+the legacy FTS5 table and records a pending rebuild in the same transaction.
+The daemon can maintain new writes while population is pending.
+
 #### Which indexing entry should a caller use?
 
 Choose the entry by its commit and error contract. A saved message does not
@@ -299,12 +306,13 @@ whether to fail its operation, count an error, or log a warning.
 |---|---|
 | `PersistMessageContext` with `MessagePersistData.FTS` or `IndexStoredFTS`: Gmail/IMAP Syncer, Discord and message-import writers | Indexes inside the message transaction using the backend-specific paths below. Recognized PostgreSQL overflow in the savepoint path permits a terminal unsearchable entry. Other errors roll back the transaction unless SQLite's `OnFTSError` callback returns nil. Without `FTS` or `IndexStoredFTS`, no search entry is created. |
 | `UpdateArchivedEmailTextContext`: retained-MIME email repair and Heal through `internal/rederive` | Compares first, then locks and repairs derived text and search together using `upsertFTSOrUnsearchable`. A comparison overflow can match an existing terminal entry; other comparison errors propagate. |
-| `UpsertFTSContext`: mail-file, Beeper, Slack, Teams, WhatsApp, Facebook Messenger and Synctech SMS importers; calendar sync | Writes the supplied `FTSDoc` directly, without comparing it first. Returns indexing errors, including overflow. It neither saves the message nor records a terminal overflow state. |
+| `UpsertFTSDocContext` for mail-file imports and `UpsertFTSContext` for Beeper, Slack, Teams, WhatsApp, Facebook Messenger and Synctech SMS importers; calendar sync | Writes the supplied `FTSDoc` directly, without comparing it first. Returns indexing errors, including overflow. It neither saves the message nor records a terminal overflow state. |
 | `IndexStoredMessageContext`: Google Voice, iMessage and LINE imports | Loads the stored body and envelope, calls `FTSMatches`, and writes only a mismatching entry. Load, comparison and upsert errors propagate, including overflow during comparison. It has no terminal overflow policy. |
 | `UpdateMessageDerivedText`: Beeper repair | Updates body, snippet and FTS in one transaction using the direct dialect writer. Every FTS error rolls back that repair, including overflow. Previously committed provider data remains. |
 
-The two standalone entries, `UpsertFTSContext` and
-`IndexStoredMessageContext`, use `withSyncMessageWriteContext`: PostgreSQL and
+`UpsertFTSContext` wraps `UpsertFTSDocContext` for callers supplying one body.
+Both direct writes and `IndexStoredMessageContext` use
+`withSyncMessageWriteContext`. PostgreSQL and
 sync-scoped views open a transaction with the maintenance gate and message
 ownership checks; unscoped SQLite writes directly. These transactions do not
 include a caller's earlier message commit and do not use `derived_fts`.
@@ -330,9 +338,9 @@ repair as having the email repair contract.
 
 `PersistMessageContext` indexes only when FTS is available and the caller
 supplies `FTS` or requests `IndexStoredFTS`. On PostgreSQL, a newly inserted
-message with a caller-supplied `FTS` document whose combined subject, body,
-sender, To, Cc and voice text is below 16 KiB uses the dialect writer directly,
-without a savepoint. Errors from that write abort the transaction. Other
+message with a caller-supplied `FTS` document uses the dialect writer directly
+without a savepoint when the subject, both body versions, sender, To, Cc and
+voice text total less than 16 KiB. Errors from that write abort the transaction. Other
 persistence writes use `upsertFTSOrUnsearchable`.
 When `FTS` is nil, `IndexStoredFTS` builds the document from stored rows inside
 the same transaction.
@@ -369,24 +377,29 @@ owns file obligations and settlement separately.
 
 #### What is compared in the current format?
 
-`CurrentFTSIndexingVersion` is **3** for PostgreSQL. `preparePostgresFTSDoc`
+`CurrentFTSIndexingVersion` is **4** for PostgreSQL. `preparePostgresFTSDoc`
 prepares subject, body, sender, To, Cc and saved voice transcripts separately.
 It bounds each input to 700,000 bytes without splitting a UTF-8 rune, then
 600,000 runes, normalizes Unicode letters and numbers into lowercase
 space-separated tokens, and caps bytes again. The combined vector can still
-exceed PostgreSQL's 1,048,575-byte limit.
+exceed PostgreSQL's 1,048,575-byte limit. The two email versions share the
+body budget, with plain text taking priority. The daemon backfills older
+versions from stored content, including populated version-3 entries.
 
 `pgFTSVectorFields` builds weighted `simple` vectors with separator lexemes
-between fields. `search_fts_fields` stores the prepared subject, sender, To, Cc,
+between fields and between the two weight-D body versions. In the prepared
+body, two spaces separate the versions. Normalized phrases contain only
+single spaces, so the fallback phrase check respects this boundary too.
+`search_fts_fields` stores the prepared subject, sender, To, Cc,
 body and voice transcripts in that order when preparation counts more than
-16,000 positions (including five separators) or more than 255 occurrences of
+16,000 positions (including separators) or more than 255 occurrences of
 one token. Search uses those fields to verify phrases when vector positions
 can saturate. Unsaturated documents store NULL there.
 
 PostgreSQL `FTSMatches` constructs that same expected vector and compares the
 vector, `search_fts_fields` with NULL-safe equality, and the current version.
 It can fail while constructing the expected vector, before any upsert. SQLite
-compares the five stored FTS5 text columns to the supplied document and includes
+compares the six stored FTS5 text columns to the supplied document and includes
 saved voice transcripts in the Cc column. It has no PostgreSQL version or
 auxiliary fields. Both dialects return false for an
 absent entry. `IndexStoredMessageContext` leaves a matching entry unwritten
@@ -394,7 +407,7 @@ and can create a missing one.
 
 Missing entries, different versions, mismatching documents, and SQL comparison
 errors are distinct outcomes. A document with no searchable text is also
-distinct from overflow: v3's vector builder still inserts separator lexemes
+distinct from overflow: the vector builder still inserts separator lexemes
 when the prepared fields contain no tokens. An empty vector records no
 durable reason explaining how it arose; do not infer its history from the
 vector alone. The terminal check tests only an empty vector and current
@@ -402,7 +415,7 @@ version, not a separately persisted overflow cause.
 
 The read-only [FTS diagnostic](../cli-reference.md#doctor-fts) compares saved
 search documents with stored message text, subjects, senders, recipient search
-fields and saved voice transcripts. It also checks the extra data PostgreSQL v3
+fields and saved voice transcripts. It also checks the extra data PostgreSQL
 uses for phrase searches.
 It reports missing, obsolete and differing entries, and inconclusive comparisons.
 Each message is checked at one point in time; different messages and pages can
