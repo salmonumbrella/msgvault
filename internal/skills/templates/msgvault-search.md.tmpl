@@ -117,15 +117,17 @@ msgvault search 'how often should the pilot run each week' --mode=vector --expla
 ```
 
 Run `msgvault embeddings status --json` only if the user explicitly requests
-that fixture check. Otherwise report coverage as unverified.
+that fixture check. Aggregate counts show overall pending work. Add
+`--source <fixture-source-id>` only if the user explicitly requests a
+source check. Without those filtered counts, leave source eligibility
+unverified. Neither check proves the March 6 reply was indexed.
 
 Record the reply's `id` from the phrase search and look for it in the
 paraphrase results. If the phrase misses, check the fixture text and FTS
-coverage first. If only the paraphrase misses, use any authorized status
-results to check source eligibility and pending work. Status can
-describe a building generation while search still uses the active one.
-Check the active model and ranking before
-drawing conclusions. Report missing coverage or errors. Never reindex
+coverage first. If only the paraphrase misses, check the active model
+and ranking before drawing conclusions. Status can describe a building
+generation while search still uses the active one. Report missing
+coverage or errors. Never reindex
 a live mailbox or switch providers to make this check pass.
 
 ### Paging and counts

@@ -34,6 +34,10 @@ func TestRenderSearchDecisionAndLocalEmbeddings(t *testing.T) {
 		`msgvault search '"Cobalt lantern trial"' --mode=fts --json`,
 		"`embeddings` group) without explicit user direction",
 		"Run `msgvault embeddings status --json` only if the user explicitly requests that fixture check",
+		"Aggregate counts show overall pending work",
+		"Add `--source <fixture-source-id>` only if the user explicitly requests a source check",
+		"Without those filtered counts, leave source eligibility unverified",
+		"Neither check proves the March 6 reply was indexed",
 		"msgvault search 'how often should the pilot run each week' --mode=vector --explain --json",
 		"Never reindex a live mailbox or switch providers",
 	} {
