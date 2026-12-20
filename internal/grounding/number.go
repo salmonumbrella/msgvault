@@ -6,9 +6,17 @@ import (
 	"strings"
 )
 
-var numberToken = regexp.MustCompile(`-?[0-9]+(?:[,.][0-9]+)*(?:[eE][+-]?[0-9]+)?(?:[kKmMbB])?`)
+// Keep mail's original sign and separator rules. Only evidence matching
+// includes a sign before a currency symbol and nonbreaking digit groups.
+func numberPattern(prefix, separator string) *regexp.Regexp {
+	return regexp.MustCompile(prefix + `[0-9]+(?:` + separator + `[0-9]+)*(?:[eE][+-]?[0-9]+)?[kKmMbB]?`)
+}
+
+var numberToken = numberPattern(`-?`, "[,.]")
+var amountToken = numberPattern(`(?:[+−-]\p{Sc}?)?`, "[,.\u00a0\u202f]+")
+var amountPrefix = regexp.MustCompile(`^(?:[+−-]\p{Sc}?|\p{Sc}[+−-]?)`)
 var groupedDecimal = regexp.MustCompile(`^[+-]?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?$`)
-var decimal = regexp.MustCompile(`^[+-]?[0-9]+(\.[0-9]+)?$`)
+var decimal = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 
 // NumberTokens returns byte ranges, keeping malformed groups and exponents
 // together so they cannot supply a smaller number.
@@ -26,16 +34,31 @@ func Ungroup(token string) string {
 
 func amount(token string) *big.Rat {
 	scale := int64(1)
-	if len(token) > 0 {
-		switch token[len(token)-1] {
-		case 'k', 'K':
-			scale = 1000
-		case 'm', 'M':
-			scale = 1000000
+	if prefix := amountPrefix.FindString(token); prefix != "" {
+		if strings.ContainsAny(prefix, "-−") {
+			scale = -1
 		}
+		token = token[len(prefix):]
 	}
-	if scale != 1 {
+	if len(token) == 0 || token[0] < '0' || token[0] > '9' {
+		return nil
+	}
+	switch token[len(token)-1] {
+	case 'k', 'K':
+		scale *= 1000
 		token = token[:len(token)-1]
+	case 'm', 'M':
+		scale *= 1000000
+		token = token[:len(token)-1]
+	}
+	// Convert only consistent groups, then apply the same validation as mail.
+	for _, sep := range []string{"\u00a0", "\u202f"} {
+		if strings.Contains(token, sep) {
+			if strings.Contains(token, ",") {
+				return nil
+			}
+			token = strings.ReplaceAll(token, sep, ",")
+		}
 	}
 	token = Ungroup(token)
 	if !decimal.MatchString(token) {
@@ -44,6 +67,9 @@ func amount(token string) *big.Rat {
 	value, ok := new(big.Rat).SetString(token)
 	if !ok {
 		return nil
+	}
+	if scale == 1 {
+		return value
 	}
 	return value.Mul(value, big.NewRat(scale, 1))
 }
@@ -54,11 +80,13 @@ func matchNumber(source, value string) Match {
 		return Match{}
 	}
 	var result Match
-	for _, span := range NumberTokens(source) {
-		start, end := span[0], span[1]
-		if start > 0 && source[start-1] == '+' {
-			start--
+	for offset := 0; offset < len(source); {
+		span := amountToken.FindStringIndex(source[offset:])
+		if span == nil {
+			break
 		}
+		start, end := offset+span[0], offset+span[1]
+		offset = end
 		if !wholeToken(source, start, end, Number) {
 			continue
 		}

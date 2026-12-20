@@ -52,11 +52,54 @@ func TestGroundedRejectsNumberFragments(t *testing.T) {
 	for _, source := range []string{
 		"11200", "12000", "1200.1", "1,20,0", "12,00", "1,200,00", "1.2.00", "1200,,123", "1,,1200",
 		"1200e3", "1.2B", "1200b", "1200kg", "A1200", "1200界", "ref-1200",
-		".1200", "--1200", "+-1200", "−1200", "1200/42", "1200-42",
+		".1200", "--1200", "-$+1200", "+-1200", "−1200", "1200/42", "1200-42",
 	} {
 		assert.Equal(t, Match{}, Grounded(source, "1200", Number), source)
 	}
 	for _, value := range []string{"", "1,20,0", "1200b", "1.2e3", "1200/1", "++1200", "+-1200"} {
 		assert.Equal(t, Match{}, Grounded("1200", value, Number), value)
+	}
+}
+
+func TestGroundedCurrencySigns(t *testing.T) {
+	for _, tc := range []struct {
+		source, value string
+		want          Match
+	}{
+		{"Refund -$1,200", "-1200", Match{Unique, 7, 14}},
+		{"Refund -$1,200", "1200", Match{}},
+		{"💳 −€1.2k", "-1,200", Match{Unique, 2, 8}},
+		{"−€1.2k", "+1200", Match{}},
+		{"+£1,200", "1200", Match{Unique, 0, 7}},
+		{"+£1,200", "-1200", Match{}},
+		{"-1200", "−€1.2k", Match{Unique, 0, 5}},
+		{"1200", "-$1,200", Match{}},
+		{"1200", "+£1,200", Match{Unique, 0, 4}},
+		{"$-1200", "€−1,200", Match{Unique, 1, 6}},
+		{"-$1,200 and +$1200", "1200", Match{Unique, 12, 18}},
+		{"-$1,200 and −€1.2k", "-1200", Match{Ambiguous, 0, 7}},
+	} {
+		assert.Equal(t, tc.want, Grounded(tc.source, tc.value, Number), "%q in %q", tc.value, tc.source)
+	}
+}
+
+func TestGroundedNonbreakingGroups(t *testing.T) {
+	for _, sep := range []string{"\u00a0", "\u202f"} {
+		grouped := "1" + sep + "200"
+		assert.Equal(t, Match{Unique, 4, 9}, Grounded("Due "+grouped+" €", "1200", Number))
+		assert.Equal(t, Match{Unique, 0, 4}, Grounded("1.2k", grouped, Number))
+		assert.Equal(t, Match{Unique, 0, 7}, Grounded("−€"+grouped, "-$1,200", Number))
+		assert.Equal(t, Match{Unique, 0, 13}, Grounded("+"+grouped+sep+"000.50", "1200000.5", Number))
+		assert.Equal(t, Match{Ambiguous, 0, 5}, Grounded(grouped+" or 1.2k", "1200", Number))
+		for _, fragment := range []string{"1", "200", "-200"} {
+			assert.Equal(t, Match{}, Grounded(grouped, fragment, Number))
+			assert.Equal(t, Match{}, Grounded("-"+grouped, fragment, Number))
+		}
+		for _, bad := range []string{"12" + sep + "00", "1" + sep + sep + "200", "1,200" + sep + "000", "1" + sep + "200,000"} {
+			for _, value := range []string{"1", "200", "12", "0", "1200", "1200000"} {
+				assert.Equal(t, Match{}, Grounded(bad, value, Number), "%q in %q", value, bad)
+			}
+			assert.Equal(t, Match{}, Grounded("1200 or 1200000", bad, Number))
+		}
 	}
 }

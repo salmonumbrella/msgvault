@@ -129,6 +129,10 @@ func wholeToken(source string, start, end int, kind Kind) bool {
 		return false
 	}
 	if kind == Number {
+		// A valid sign before a currency symbol is already part of the token.
+		if unicode.Is(unicode.Sc, left) && strings.ContainsRune("+−-", before) {
+			return false
+		}
 		if strings.ContainsRune("+−-.", left) || left == ',' && (unicode.IsDigit(before) || before == ',') {
 			return false
 		}
