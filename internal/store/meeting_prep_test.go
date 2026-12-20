@@ -88,6 +88,39 @@ func TestPrepareMeetingOccurrence(t *testing.T) {
 	assert.Equal(t, []string{"unknown_owner_response"}, p.Warnings)
 }
 
+func TestPrepareMeetingGraphCancelledOccurrence(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	ctx := t.Context()
+	_, id := calendarFixture(t, st, "weekly", calendarRaw)
+	const raw = `{"id":"weekly","type":"seriesMaster","isAllDay":false,
+	"start":{"dateTime":"2027-03-09T14:00:00","timeZone":"UTC"},
+	"end":{"dateTime":"2027-03-09T14:30:00","timeZone":"UTC"},
+	"originalStartTimeZone":"Eastern Standard Time",
+	"recurrence":{"pattern":{"type":"weekly","interval":1,"daysOfWeek":["tuesday"]},
+	"range":{"type":"numbered","numberOfOccurrences":2,"recurrenceTimeZone":"Eastern Standard Time"}}}`
+	require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(raw), calevent.MSGraphRawFormat))
+	ref := fmt.Sprintf("evt:%d@20270316T130000Z", id)
+	_, err := st.GetCalendarOccurrenceContext(ctx, ref)
+	require.NoError(t, err)
+
+	updated := strings.TrimSuffix(raw, "}") + `,"cancelledOccurrences":["OID.weekly.2027-03-16","OID.weekly.2027-03-23"]}`
+	require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(updated), calevent.MSGraphRawFormat))
+	p, err := st.PrepareMeetingContext(ctx, ref, false)
+	require.NoError(t, err)
+	assert.Equal(t, "skipped", p.Decision)
+	assert.Equal(t, "cancelled", p.Skipped)
+	_, err = st.GetCalendarOccurrenceContext(ctx, ref)
+	assert.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
+
+	p, err = st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d@20270309T140000Z", id), false)
+	require.NoError(t, err)
+	assert.Empty(t, p.Skipped)
+	for _, key := range []string{"20270316T140000Z", "20270323T130000Z"} {
+		_, err = st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d@%s", id, key), false)
+		assert.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
+	}
+}
+
 func TestPrepareMeetingCancelledSeries(t *testing.T) {
 	st := newRFC822IDBackfillBackendStore(t)
 	ctx := t.Context()
@@ -141,6 +174,10 @@ func TestPrepareMeetingIdentities(t *testing.T) {
 	assert.Equal(t, "observed_only", p.External[1].Match)
 	assert.Equal(t, "unknown", p.External[2].Match)
 	assert.Equal(t, []string{fmt.Sprintf("person:%d", guest.ID)}, p.CardRefs)
+	ordered, err := st.PrepareMeetingContext(ctx, ref, true)
+	require.NoError(t, err)
+	assert.Equal(t, p, ordered)
+
 	ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:team\r\nDTSTART:20270302T170000Z\r\nDTEND:20270302T180000Z\r\nATTENDEE;CN=Pat;PARTSTAT=TENTATIVE:mailto:colleague@team.example\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 	require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(ics), rawFormatICS))
 	team, err := st.PrepareMeetingContext(ctx, ref, false)
@@ -305,14 +342,18 @@ func TestPrepareMeetingServiceContacts(t *testing.T) {
 			assert.Len(t, formatted.persons[serviceFormattedContactKey(ContactAddressEmail, email)], 1)
 			return nil
 		}))
+		card, err := st.ResolveEmailMatchesContext(ctx, email)
+		require.NoError(t, err)
+		require.Len(t, card.PersonIDs, 1)
+		assert.Empty(t, card.ParticipantIDs)
 		raw := strings.NewReplacer("event-example", name, "PERSON@EXAMPLE.COM", email).Replace(calendarRaw)
 		_, id := calendarFixture(t, st, name, raw)
 		// Google preparation needs only the projection, even when the
 		// archived payload can no longer be decompressed.
-		_, err := st.db.ExecContext(ctx, "UPDATE message_raw SET raw_data = ?, compression = 'zlib' WHERE message_id = ?", []byte("broken"), id)
+		_, err = st.db.ExecContext(ctx, "UPDATE message_raw SET raw_data = ?, compression = 'zlib' WHERE message_id = ?", []byte("broken"), id)
 		require.NoError(t, err)
 		p, err := st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d", id), false)
 		require.NoError(t, err)
-		require.Len(t, p.CardRefs, 1)
+		assert.Equal(t, []string{fmt.Sprintf("person:%d", card.PersonIDs[0])}, p.CardRefs)
 	}
 }

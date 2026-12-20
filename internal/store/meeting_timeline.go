@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/msgvault/internal/calevent"
 	"go.kenn.io/msgvault/internal/calrecur"
 )
 
@@ -27,6 +28,24 @@ type TimelinePersonMeeting struct {
 // ErrCalendarOccurrenceNotFound is returned when an evt:<id>[@key] anchor does
 // not match any visible archived calendar occurrence.
 var ErrCalendarOccurrenceNotFound = errors.New("calendar occurrence not found")
+
+func graphExDate(line string) bool {
+	return strings.HasPrefix(line, "EXDATE:") || strings.HasPrefix(line, "EXDATE;")
+}
+
+// Graph projects cancelledOccurrences as local EXDATEs. Other providers
+// can exclude dates for reasons unrelated to cancellation.
+func (s *Store) graphOccurrenceCancelled(ctx context.Context, row CalendarEventRow, identity calrecur.Identity) (bool, error) {
+	set, _, _, err := prepareCalendarRecurrence(row.Event)
+	if err != nil || !slices.Contains(set.ExDates, identity) {
+		return false, nil
+	}
+	var graph bool
+	err = s.meetingSQLReader(ctx).QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM message_raw WHERE message_id = ? AND raw_format = ?)",
+		row.MessageID, calevent.MSGraphRawFormat).Scan(&graph)
+	return graph, err
+}
 
 // GetCalendarOccurrenceContext resolves a single evt:<id>[@key] reference within
 // the caller's source scope without scanning unrelated calendar series.
@@ -71,6 +90,7 @@ func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCanc
 		occ.Ref = key.ref()
 		return occ, nil
 	}
+	cancelled := allowCancelled && row.Event.Status == calendarCancelledStatus
 	var page CalendarOccurrencePage
 	identity := ref.Identity
 	if identity == (calrecur.Identity{}) && row.Event.Original != nil {
@@ -82,7 +102,17 @@ func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCanc
 			return CalendarOccurrence{}, fmt.Errorf("%w: invalid occurrence date", ErrInvalidActivityRequest)
 		}
 		from, to := at.Add(-48*time.Hour), at.Add(48*time.Hour)
-		if allowCancelled && row.Event.Status == calendarCancelledStatus {
+		if allowCancelled && slices.ContainsFunc(row.Event.Recurrence, graphExDate) {
+			excluded, err := s.graphOccurrenceCancelled(ctx, row, identity)
+			if err != nil {
+				return CalendarOccurrence{}, err
+			}
+			if excluded {
+				cancelled = true
+				rows[0].Event.Recurrence = slices.DeleteFunc(slices.Clone(row.Event.Recurrence), graphExDate)
+			}
+		}
+		if cancelled {
 			// meetingOccurrenceKey already redirected explicit edits. Validate
 			// the remaining key against the original rule on a local copy.
 			rows[0].Event.Status = ""
@@ -125,7 +155,7 @@ func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCanc
 	wantRef := key.ref()
 	for _, occ := range page.Occurrences {
 		if occ.Ref == wantRef {
-			if allowCancelled && row.Event.Status == calendarCancelledStatus {
+			if cancelled {
 				occ.Status = calendarCancelledStatus
 			}
 			return checkBounds(occ)
