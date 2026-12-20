@@ -2,10 +2,15 @@ package fbmessenger
 
 import (
 	"context"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -80,4 +85,85 @@ func TestImportDYI_CancelInLastThreadFailsSyncAndRefreshesStats(t *testing.T) {
 	require.NoError(st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM messages`).Scan(&stored))
 	assert.Equal(3, stored)
 	assert.Equal(stored, counted, "conversation message counts must cover every committed message")
+}
+
+// Cancel either while the second thread is writing or after a later thread
+// commits. Neither path may checkpoint past the rejected reaction.
+// Not parallel: CancelAfterCommit replaces the process-wide SQL logger.
+func TestImportDYI_RetryRejectedText(t *testing.T) {
+	for _, phase := range []string{"mid-batch", "later-thread"} {
+		t.Run(phase, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			root := writeMultiThreadFixture(t, 3)
+			dir := filepath.Join(root, "your_activity_across_facebook", "messages", "inbox", "thread_01_OK")
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "message_1.json"), []byte(`{
+				"participants":[{"name":"Test User"},{"name":"Friend"}],"title":"Friend",
+				"messages":[
+					{"sender_name":"Friend","timestamp_ms":1600000000000,"content":"first"},
+					{"sender_name":"Friend","timestamp_ms":1600000001000,"content":"retryme",
+					 "reactions":[{"actor":"Test User","reaction":"reject"}]},
+					{"sender_name":"Friend","timestamp_ms":1600000002000,"content":"third"},
+					{"sender_name":"Friend","timestamp_ms":1600000003000,"content":"photo",
+					 "photos":[{"uri":"messages/inbox/thread_01_OK/tiny.png"}]},
+					{"sender_name":"Friend","timestamp_ms":1600000004000,"content":"last"}
+				]}`), 0600))
+			png, err := os.ReadFile("testdata/json_with_media/your_activity_across_facebook/messages/inbox/bob_XYZ789/photos/tiny.png")
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "tiny.png"), png, 0600))
+
+			reject := `CREATE TRIGGER reject_reaction BEFORE INSERT ON reactions
+				BEGIN SELECT RAISE(ABORT, 'synthetic reaction failure'); END`
+			restore := "DROP TRIGGER reject_reaction"
+			if st.IsPostgreSQL() {
+				reject = "ALTER TABLE reactions ADD CONSTRAINT reject_reaction CHECK (reaction_value <> 'reject')"
+				restore = "ALTER TABLE reactions DROP CONSTRAINT reject_reaction"
+			}
+			_, err = st.DB().ExecContext(t.Context(), reject)
+			require.NoError(t, err)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			opts := ImportOptions{Me: "test.user@facebook.messenger", RootDir: root, AttachmentsDir: t.TempDir()}
+			if phase == "mid-batch" {
+				// The warning fires inside the transaction, after the first
+				// message succeeded and the second savepoint rolled back.
+				opts.Logger = slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
+					ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+						if a.Key == slog.MessageKey && a.Value.String() == "fbmessenger: skip text message" {
+							cancel()
+						}
+						return a
+					},
+				}))
+			} else {
+				testutil.CancelAfterCommit(t, cancel, func() bool {
+					return countMessages(t, st, "snippet = 'hello from 2'") > 0
+				})
+			}
+			summary, err := ImportDYI(ctx, st, opts)
+			require.ErrorIs(t, err, context.Canceled)
+			if phase == "mid-batch" {
+				assert.EqualValues(t, 1, summary.MessagesAdded)
+				assert.Equal(t, 1, countMessages(t, st, ""))
+			} else {
+				assert.True(t, summary.HardErrors)
+				assert.EqualValues(t, 6, summary.MessagesAdded)
+				assert.Equal(t, 1, summary.AttachmentsStored)
+				assert.Equal(t, 4, countMessages(t, st, "snippet IN ('first','third','photo','last')"))
+			}
+			assert.Zero(t, countMessages(t, st, "snippet LIKE 'retryme%'"))
+
+			_, err = st.DB().ExecContext(t.Context(), restore)
+			require.NoError(t, err)
+			resumed := importFixture(t, st, root)
+			assert.True(t, resumed.WasResumed)
+			assert.False(t, resumed.HardErrors)
+			assert.Equal(t, 2, resumed.ThreadsProcessed)
+			assert.Equal(t, 1, resumed.ReactionsAdded)
+			assert.Equal(t, 7, countMessages(t, st, ""))
+			_, total, err := st.SearchMessagesQueryContext(t.Context(), &search.Query{TextTerms: []string{"retryme"}}, 0, 10)
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, total)
+		})
+	}
 }

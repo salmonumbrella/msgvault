@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -1641,7 +1642,7 @@ func TestImportDYI_TextBatchRollback(t *testing.T) {
 				assert.Equal(t, 1, countMessages(t, st, ""))
 				return
 			}
-			assert.False(t, summary.HardErrors)
+			assert.True(t, summary.HardErrors)
 			assert.EqualValues(t, 1, summary.MessagesSkipped)
 			assert.EqualValues(t, 3, summary.MessagesAdded)
 			assert.EqualValues(t, 2, summary.FromMeCount)
@@ -1677,4 +1678,39 @@ func TestImportDYI_TextBatchLimitAfterRejection(t *testing.T) {
 	assert.EqualValues(t, 1, summary.MessagesSkipped)
 	assert.Equal(t, 2, countMessages(t, st, ""))
 	assert.Equal(t, 2, countMessages(t, st, "snippet IN ('first','third') AND sender_id IS NOT NULL"))
+}
+
+func TestImportDYI_TextBatchPostgresOverflow(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	if !st.IsPostgreSQL() {
+		t.Skip("requires PostgreSQL tsvector limits")
+	}
+	// As in store's denseShortTokenBody, short distinct lexemes overflow
+	// tsvector even though the original text fits the body cap.
+	var body strings.Builder
+	for i := 0; body.Len() < 700_000; i++ {
+		n := i
+		for range 3 {
+			body.WriteByte(byte('a' + n%26))
+			n /= 26
+		}
+		body.WriteRune([]rune("абвгдежз")[n])
+		body.WriteByte(' ')
+	}
+	root := writeMultiThreadFixture(t, 1)
+	path := filepath.Join(root, "your_activity_across_facebook", "messages", "inbox", "thread_00_OK", "message_1.json")
+	data := fmt.Sprintf(`{"participants":[{"name":"Test User"}],"title":"Test","messages":[
+		{"sender_name":"Test User","timestamp_ms":1600000000000,"content":"first"},
+		{"sender_name":"Test User","timestamp_ms":1600000001000,"content":"%s"},
+		{"sender_name":"Test User","timestamp_ms":1600000002000,"content":"last"}
+	]}`, body.String())
+	require.NoError(t, os.WriteFile(path, []byte(data), 0600))
+	summary := importFixture(t, st, root)
+	require.Zero(t, summary.Errors)
+	assert.EqualValues(t, 3, summary.MessagesAdded)
+	assert.Equal(t, 2, countMessages(t, st, "snippet IN ('first','last') AND search_fts <> ''::tsvector"))
+	var stored string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT body_text FROM message_bodies
+		WHERE message_id = (SELECT id FROM messages WHERE search_fts = ''::tsvector)`).Scan(&stored))
+	assert.True(t, stored == body.String(), "the entire overflowing body survives")
 }

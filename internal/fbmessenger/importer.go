@@ -500,8 +500,16 @@ func writeThreadToStore(
 	}
 
 	// Determine label IDs for this thread.
-	parentLabelID := labelIDs["Messenger"]
-	sectionLabelID := labelIDs[sectionLabelName(td.Section)]
+	var labels []int64
+	for _, name := range []string{"Messenger", sectionLabelName(td.Section)} {
+		if id := labelIDs[name]; id != 0 {
+			labels = append(labels, id)
+		}
+	}
+	onFTSError := func(err error) error {
+		logger.Warn("fbmessenger: upsert fts", "err", err)
+		return nil
+	}
 
 	// Raw bytes format tag.
 	rawFormat := "fbmessenger_" + thread.Format
@@ -524,7 +532,7 @@ func writeThreadToStore(
 
 	// Keep participant resolution and attachment I/O outside the source lock.
 	// Snapshot recipients as we go: later messages may add missing senders.
-	var batch []messageWrite
+	var batch []textWrite
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
@@ -533,10 +541,12 @@ func writeThreadToStore(
 		last := -1
 		err := st.WithSourceWriteTxContext(ctx, sourceID, func(txCtx context.Context) error {
 			for i := range batch {
+				if err := txCtx.Err(); err != nil {
+					return err
+				}
 				item := &batch[i]
-				result := next
 				itemErr, txErr := st.WithSourceWriteSavepoint(txCtx, func() error {
-					return item.persist(txCtx, st, "", logger, &result)
+					return item.persist(txCtx, st, labels)
 				})
 				if txErr != nil {
 					return txErr
@@ -544,10 +554,16 @@ func writeThreadToStore(
 				if itemErr != nil {
 					next.Errors++
 					next.MessagesSkipped++
+					// Resume must retry this thread even if its neighbors commit.
+					next.HardErrors = true
 					logger.Warn("fbmessenger: skip text message", "index", item.message.Index, "err", itemErr)
 					continue
 				}
-				next = result
+				next.MessagesAdded++
+				if item.data.Message.IsFromMe {
+					next.FromMeCount++
+				}
+				next.ReactionsAdded += len(item.actorIDs)
 				last = item.message.Index
 			}
 			return nil
@@ -707,18 +723,28 @@ func writeThreadToStore(
 		}
 		toAddr := strings.Join(nameToEmailsList(nameToEmail, opts.Me, senderName), " ")
 
-		item := messageWrite{
-			message: m, row: msgRow, senderName: senderName, toIDs: toIDs, toNames: toNames,
-			fromAddr: fromAddr, toAddr: toAddr, title: thread.Title, labels: []int64{parentLabelID, sectionLabelID},
+		data := store.MessagePersistData{
+			Message:        msgRow,
+			BodyText:       sql.NullString{String: m.Body, Valid: m.Body != ""},
+			PreserveLabels: true,
+			FTS:            &store.FTSDoc{Subject: thread.Title, Body: m.Body, FromAddr: fromAddr, ToAddrs: toAddr},
+			OnFTSError:     onFTSError,
 		}
+		if senderID.Valid {
+			data.Recipients = append(data.Recipients, store.RecipientSet{
+				Type: "from", ParticipantIDs: []int64{senderID.Int64}, DisplayNames: []string{senderName},
+			})
+		}
+		data.Recipients = append(data.Recipients, store.RecipientSet{Type: "to", ParticipantIDs: toIDs, DisplayNames: toNames})
 		if mi == 0 {
-			item.raw = thread.RawBytes
-			item.rawFormat = rawFormat
+			data.RawMIME = thread.RawBytes
+			data.RawFormat = rawFormat
 		}
 		if len(m.Attachments) > 0 {
-			if err := item.persist(ctx, st, opts.AttachmentsDir, logger, summary); err != nil {
+			if err := writeMedia(ctx, st, m, &data, labels, opts.AttachmentsDir, logger, summary); err != nil {
 				summary.Errors++
 				summary.MessagesSkipped++
+				summary.HardErrors = true
 				logger.Warn("fbmessenger: upsert message", "err", err)
 				continue
 			}
@@ -727,6 +753,7 @@ func writeThreadToStore(
 			}
 			continue
 		}
+		item := textWrite{message: m, data: data}
 		if len(m.Reactions) > 0 {
 			actors := make([]mime.Address, len(m.Reactions))
 			for i, r := range m.Reactions {
@@ -739,6 +766,7 @@ func writeThreadToStore(
 				}
 				summary.Errors++
 				summary.MessagesSkipped++
+				summary.HardErrors = true
 				logger.Warn("fbmessenger: resolve reactions", "err", err)
 				continue
 			}
@@ -749,7 +777,7 @@ func writeThreadToStore(
 		batch = append(batch, item)
 		const maxTextBatch = 200
 		pending := summary.MessagesAdded + int64(len(batch))
-		atLimit := opts.Limit > 0 && pending >= int64(opts.Limit)
+		atLimit := opts.Limit > 0 && pending+cp.MessagesUpdated >= int64(opts.Limit)
 		atCheckpoint := !opts.NoResume && pending%int64(opts.CheckpointEvery) == 0
 		if len(batch) >= maxTextBatch || atLimit || atCheckpoint {
 			if err := flush(); err != nil {
@@ -763,96 +791,72 @@ func writeThreadToStore(
 	return ctx.Err()
 }
 
-type messageWrite struct {
-	message          Message
-	row              *store.Message
-	senderName       string
-	toIDs            []int64
-	toNames          []string
-	fromAddr, toAddr string
-	title            string
-	labels           []int64
-	raw              []byte
-	rawFormat        string
-	actorIDs         []int64
+type textWrite struct {
+	message  Message
+	data     store.MessagePersistData
+	actorIDs []int64
 }
 
-func (item *messageWrite) persist(ctx context.Context, st *store.Store, dir string, logger *slog.Logger, summary *ImportSummary) error {
-	m := item.message
-	textOnly := len(m.Attachments) == 0
-	messageID, err := st.UpsertMessageContext(ctx, item.row)
+func (item *textWrite) persist(ctx context.Context, st *store.Store, labels []int64) error {
+	id, err := st.PersistMessageContext(ctx, &item.data)
 	if err != nil {
-		return fmt.Errorf("upsert message: %w", err)
+		return err
+	}
+	if err := st.AddMessageLabels(ctx, id, labels); err != nil {
+		return fmt.Errorf("add labels: %w", err)
+	}
+	for i, r := range item.message.Reactions {
+		pid := item.actorIDs[i]
+		if pid == 0 {
+			return fmt.Errorf("unresolved reaction actor at index %d", i)
+		}
+		if err := st.UpsertReaction(ctx, id, pid, "emoji", r.Reaction, item.message.SentAt); err != nil {
+			return fmt.Errorf("upsert reaction: %w", err)
+		}
+	}
+	return nil
+}
+
+// Media keeps its best-effort writes outside the text transaction.
+func writeMedia(ctx context.Context, st *store.Store, m Message, data *store.MessagePersistData, labels []int64, dir string, logger *slog.Logger, summary *ImportSummary) error {
+	id, err := st.UpsertMessageContext(ctx, data.Message)
+	if err != nil {
+		return err
 	}
 	summary.MessagesAdded++
-	if item.row.IsFromMe {
+	if data.Message.IsFromMe {
 		summary.FromMeCount++
 	}
-	// Media messages retain their best-effort writes outside the batch.
-	bodyText := sql.NullString{String: m.Body, Valid: m.Body != ""}
-	if err := st.UpsertMessageBodyContext(ctx, messageID, bodyText, sql.NullString{}); err != nil {
-		if textOnly {
-			return fmt.Errorf("upsert body: %w", err)
-		}
+	if err := st.UpsertMessageBodyContext(ctx, id, data.BodyText, data.BodyHTML); err != nil {
 		summary.Errors++
 		logger.Warn("fbmessenger: upsert body", "err", err)
 	}
-	if len(item.raw) > 0 {
-		if err := st.UpsertMessageRawWithFormatContext(ctx, messageID, item.raw, item.rawFormat); err != nil {
-			if textOnly {
-				return fmt.Errorf("upsert raw: %w", err)
-			}
+	if len(data.RawMIME) > 0 {
+		if err := st.UpsertMessageRawWithFormatContext(ctx, id, data.RawMIME, data.RawFormat); err != nil {
 			logger.Warn("fbmessenger: upsert raw", "err", err)
 		}
 	}
-	if item.row.SenderID.Valid {
-		if err := st.ReplaceMessageRecipientsContext(ctx, messageID, "from", []int64{item.row.SenderID.Int64}, []string{item.senderName}); err != nil {
-			if textOnly {
-				return fmt.Errorf("replace from recipients: %w", err)
-			}
-			logger.Warn("fbmessenger: replace from recipients", "err", err)
+	for _, rs := range data.Recipients {
+		if err := st.ReplaceMessageRecipientsContext(ctx, id, rs.Type, rs.ParticipantIDs, rs.DisplayNames); err != nil {
+			logger.Warn("fbmessenger: replace recipients", "type", rs.Type, "err", err)
 		}
 	}
-	if err := st.ReplaceMessageRecipientsContext(ctx, messageID, "to", item.toIDs, item.toNames); err != nil && textOnly {
-		return fmt.Errorf("replace to recipients: %w", err)
+	for _, labelID := range labels {
+		_ = st.LinkMessageLabel(ctx, id, labelID)
 	}
-	for _, labelID := range item.labels {
-		if labelID != 0 {
-			if err := st.LinkMessageLabel(ctx, messageID, labelID); err != nil && textOnly {
-				return fmt.Errorf("link label: %w", err)
-			}
-		}
-	}
-	if !textOnly {
-		writeAttachments(ctx, st, messageID, m.Attachments, dir, logger, summary)
-	}
-	for i, r := range m.Reactions {
-		var pid int64
-		if textOnly {
-			pid = item.actorIDs[i]
-		} else {
-			actor := Address(r.Actor)
-			ids, err := st.EnsureParticipantsBatch(ctx, []mime.Address{actor})
-			if err != nil {
-				continue
-			}
-			pid = ids[actor.Email]
-		}
-		if pid == 0 {
+	writeAttachments(ctx, st, id, m.Attachments, dir, logger, summary)
+	for _, r := range m.Reactions {
+		actor := Address(r.Actor)
+		ids, err := st.EnsureParticipantsBatch(ctx, []mime.Address{actor})
+		if err != nil {
 			continue
 		}
-		if err := st.UpsertReaction(ctx, messageID, pid, "emoji", r.Reaction, m.SentAt); err != nil {
-			if textOnly {
-				return fmt.Errorf("upsert reaction: %w", err)
-			}
-			continue
+		if pid := ids[actor.Email]; pid != 0 && st.UpsertReaction(ctx, id, pid, "emoji", r.Reaction, m.SentAt) == nil {
+			summary.ReactionsAdded++
 		}
-		summary.ReactionsAdded++
 	}
-	if err := st.UpsertFTSContext(ctx, messageID, item.title, m.Body, item.fromAddr, item.toAddr, ""); err != nil {
-		if textOnly {
-			return fmt.Errorf("upsert fts: %w", err)
-		}
+	doc := data.FTS
+	if err := st.UpsertFTSContext(ctx, id, doc.Subject, doc.Body, doc.FromAddr, doc.ToAddrs, ""); err != nil {
 		logger.Warn("fbmessenger: upsert fts", "err", err)
 	}
 	return nil
