@@ -807,6 +807,7 @@ func queryDetailFromAPIMessage(msg *store.APIMessage) *query.MessageDetail {
 		SenderAuth:           msg.SenderAuth,
 		Readout:              msg.Readout,
 		Calendar:             msg.Calendar,
+		BeeperStatus:         msg.BeeperStatus,
 		SourceID:             msg.SourceID,
 		SourceMessageID:      msg.SourceMessageID,
 		ConversationID:       msg.ConversationID,
