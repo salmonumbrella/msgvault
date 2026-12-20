@@ -2,6 +2,7 @@ package fastmail
 
 import (
 	"context"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"strings"
@@ -69,19 +70,22 @@ func fixtureSubmitter(t *testing.T, session testSessionFactory, read string, wri
 func TestSubmitApprovedEmail(t *testing.T) {
 	for _, tc := range []struct {
 		name, rcpt string
-		bccOnly    bool
+		firstBlind string
 	}{
-		{"concrete alias and distinct recipients", `[{"email":"to@example.test"},{"email":"copy@example.test"},{"email":"hidden@example.test"}]`, false},
-		{"blind copies only with literal asterisk", `[{"email":"ops*alerts@example.test"},{"email":"to@example.test"}]`, true},
+		{"concrete alias and distinct recipients", `[{"email":"to@example.test"},{"email":"copy@example.test"},{"email":"hidden@example.test"}]`, ""},
+		{"blind copies only with literal asterisk", `[{"email":"ops*alerts@example.test"},{"email":"to@example.test"}]`, "ops*alerts@example.test"},
+		{"quoted blind recipient", `[{"email":"\"team ops\"@example.test"},{"email":"to@example.test"}]`, `"team ops"@example.test`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := approvedFixture()
 			read := approvedRead
-			if tc.bccOnly {
+			if tc.firstBlind != "" {
 				a.To = nil
 				a.Cc = nil
-				a.Bcc[0] = "ops*alerts@example.test"
-				read = strings.Replace(read, "hidden@example.test", a.Bcc[0], 1)
+				a.Bcc[0] = tc.firstBlind
+				wire, err := json.Marshal(tc.firstBlind)
+				require.NoError(t, err)
+				read = strings.Replace(read, `"hidden@example.test"`, string(wire), 1)
 				read = strings.Replace(read, `"to":[{"email":"to@example.test"}],"cc":[{"email":"copy@example.test"}]`, `"to":null,"cc":null`, 1)
 			}
 			s, writes := fixtureSubmitter(t, writableSession, read, func(w http.ResponseWriter, r *http.Request) {
@@ -97,6 +101,18 @@ func TestSubmitApprovedEmail(t *testing.T) {
 			assert.Equal(t, SubmissionResult{EmailID: "E", SubmissionID: "S"}, got)
 			assert.Equal(t, int32(1), writes.Load())
 		})
+	}
+}
+
+func TestBareAddressRejectsHeaderSyntax(t *testing.T) {
+	for _, raw := range []string{
+		`Team <"team ops"@example.test>`,
+		`"Team" <team@example.test>`,
+		`"team ops"@example.test (Team)`,
+		`<team@example.test>`,
+		`team@example.test (Team)`,
+	} {
+		assert.False(t, bareAddress(raw), raw)
 	}
 }
 

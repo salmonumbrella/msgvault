@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -36,9 +37,13 @@ func NewSubmitter(sendToken string, httpClient *http.Client) *Submitter {
 	return &Submitter{client: NewClient(sendToken, httpClient)}
 }
 
+// ParseAddress removes local-part quotes. Check that the quoted form
+// occupies the entire mailbox, without a display name or trailing comment.
+var quotedMailbox = regexp.MustCompile(`^"(?:[^"\\]|\\.)+"@[^@()<>[:space:]]+$`)
+
 func bareAddress(raw string) bool {
 	parsed, err := mail.ParseAddress(raw)
-	return err == nil && parsed.Address == raw
+	return err == nil && (parsed.Address == raw || quotedMailbox.MatchString(raw))
 }
 
 func (a ApprovedEmail) create() (submission, error) {
