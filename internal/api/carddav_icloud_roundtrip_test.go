@@ -328,7 +328,7 @@ func TestICloudRoundTripAutoPublish(t *testing.T) {
 			}
 			session := appleMCP(t, client, bookID, contactRace{client, st, stage})
 			args := &sdkmcp.CallToolParams{Name: mcp.ToolCreateAndPublishContact, Arguments: map[string]any{
-				"name": "Taylor Example", "phone": "+12025550125",
+				"name": "Taylor Example", "phone": "+1 (202) 555-0125",
 			}}
 			if stage == "approved" {
 				for _, bad := range []map[string]any{
@@ -349,7 +349,7 @@ func TestICloudRoundTripAutoPublish(t *testing.T) {
 			}
 			result, err := session.CallTool(ctx, args)
 			require.NoError(t, err)
-			person := appleContact(t, st, "Taylor Example", "+12025550125")
+			person := appleContact(t, st, "Taylor Example", "+1 (202) 555-0125")
 			if stage != "approved" {
 				require.True(t, result.IsError)
 				require.NotEmpty(t, result.Content)
@@ -382,7 +382,7 @@ func TestICloudRoundTripAutoPublish(t *testing.T) {
 			for _, full := range []bool{false, true} {
 				remote.syncBook(t, client, full)
 				assert.Equal(t, mappingID, appleMapping(t, st, bookID, person.ID, person.VCardUID))
-				assert.Equal(t, person.ID, appleContact(t, st, "Taylor Example", "+12025550125").ID)
+				assert.Equal(t, person.ID, appleContact(t, st, "Taylor Example", "+1 (202) 555-0125").ID)
 			}
 			_, puts = remote.snapshot()
 			assert.Equal(t, 1, puts)

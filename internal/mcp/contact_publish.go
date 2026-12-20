@@ -107,7 +107,9 @@ func matchesNewContact(body, uid, name, phone string) bool {
 				return false
 			}
 		case "TEL":
-			if f.RawValue != phone || len(f.Parameters) != 1 {
+			// The profile retains the input spelling. Its vCard TEL uses E.164.
+			expected, err := store.NormalizeServiceValue(nil, store.ContactAddressPhone, phone)
+			if err != nil || f.RawValue != expected || len(f.Parameters) != 1 {
 				return false
 			}
 			typ := f.Parameters[0]
