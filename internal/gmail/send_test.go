@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,11 +18,18 @@ import (
 func TestSendWire(t *testing.T) {
 	raw := []byte("From: alias@example.org\r\nTo: to@example.org\r\nBcc: blind@example.org\r\nContent-Type: application/octet-stream\r\n\r\n\xfb\xff")
 	encoded := base64.URLEncoding.EncodeToString(raw)
-	for _, draft := range []bool{false, true} {
-		t.Run(fmt.Sprintf("draft=%t", draft), func(t *testing.T) {
+	for _, tc := range []struct {
+		name, thread string
+		draft        bool
+	}{
+		{"fresh", "", false},
+		{"reply", "t1", false},
+		{"draft", "t1", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
 			client := newDraftTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if calls.Add(1) == 1 && draft {
+				if calls.Add(1) == 1 && tc.draft {
 					assert.Equal(t, http.MethodGet, r.Method)
 					assert.Equal(t, "/gmail/v1/users/me/drafts/d1?format=raw", r.URL.RequestURI())
 					_, _ = fmt.Fprintf(w, `{"id":"d1","message":{"id":"m1","threadId":"t1","raw":"%s"}}`, encoded)
@@ -31,7 +39,10 @@ func TestSendWire(t *testing.T) {
 				body, err := io.ReadAll(r.Body)
 				assert.NoError(t, err)
 				message := fmt.Sprintf(`{"threadId":"t1","raw":"%s"}`, encoded)
-				if draft {
+				if tc.thread == "" {
+					message = fmt.Sprintf(`{"raw":"%s"}`, encoded)
+				}
+				if tc.draft {
 					assert.Equal(t, "/gmail/v1/users/me/drafts/send", r.URL.Path)
 					assert.JSONEq(t, `{"id":"d1","message":`+message+`}`, string(body))
 				} else {
@@ -40,17 +51,17 @@ func TestSendWire(t *testing.T) {
 				}
 				_, _ = io.WriteString(w, `{"id":"sent","threadId":"returned"}`)
 			}))
-			var got *SendReceipt
+			var got *MessageID
 			var err error
-			if draft {
+			if tc.draft {
 				got, err = client.SendDraft(t.Context(), Draft{ID: "d1", Message: RawMessage{ID: "m1", ThreadID: "t1", Raw: raw}})
 				assert.Equal(t, int32(2), calls.Load())
 			} else {
-				got, err = client.SendMessage(t.Context(), raw, "t1")
+				got, err = client.SendMessage(t.Context(), raw, tc.thread)
 				assert.Equal(t, int32(1), calls.Load())
 			}
 			require.NoError(t, err)
-			assert.Equal(t, &SendReceipt{MessageID: "sent", ThreadID: "returned"}, got)
+			assert.Equal(t, &MessageID{ID: "sent", ThreadID: "returned"}, got)
 		})
 	}
 }
@@ -130,4 +141,37 @@ func TestSendDraftTimeoutDoesNotReplay(t *testing.T) {
 	assert.Equal(t, DraftStateRemoteUnknown, write.State)
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Equal(t, 2, calls)
+}
+
+func TestSendMessageRejectedDoesNotReplay(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusTooManyRequests} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var calls atomic.Int32
+			client := newDraftTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(status)
+			}))
+			got, err := client.SendMessage(t.Context(), []byte("body"), "")
+			assert.Nil(t, got)
+			var write *DraftWriteError
+			require.ErrorAs(t, err, &write)
+			assert.Equal(t, DraftStateRejected, write.State)
+			assert.Equal(t, "provider_rejected", write.Code)
+			assert.Equal(t, int32(1), calls.Load())
+		})
+	}
+}
+
+func TestSendInterruptedReceiptDoesNotReplay(t *testing.T) {
+	var calls int
+	client := newDraftMutationClient(draftRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		body := io.MultiReader(strings.NewReader(`{"id":"sent",`), iotest.ErrReader(io.ErrUnexpectedEOF))
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+	}))
+	got, err := client.SendMessage(t.Context(), []byte("body"), "")
+	assert.Nil(t, got)
+	require.ErrorIs(t, err, errWriteOutcomeUnknown)
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.Equal(t, 1, calls)
 }

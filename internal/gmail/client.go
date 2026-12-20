@@ -594,12 +594,14 @@ func (c *Client) ListSendAs(ctx context.Context) ([]SendAs, error) {
 	return entries, nil
 }
 
+func newDraftMessageJSON(raw []byte, threadID string) draftMessageJSON {
+	return draftMessageJSON{Raw: base64.URLEncoding.EncodeToString(raw), ThreadID: threadID}
+}
+
 func marshalDraftRequest(draftID string, raw []byte, threadID string) ([]byte, error) {
 	request := draftRequestJSON{
-		ID: draftID,
-		Message: draftMessageJSON{
-			Raw: base64.URLEncoding.EncodeToString(raw), ThreadID: threadID,
-		},
+		ID:      draftID,
+		Message: newDraftMessageJSON(raw, threadID),
 	}
 	return json.Marshal(request, json.Deterministic(true))
 }
