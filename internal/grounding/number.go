@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // Keep mail's original sign and separator rules. Only evidence matching
@@ -15,14 +16,17 @@ func numberPattern(prefix, separator string) *regexp.Regexp {
 // Allow horizontal spacing only around a currency marker. A standalone
 // dash separated from a number can be a list marker or a range separator.
 const (
-	currencyGap  = "[ \u00a0\u202f]*"
+	currencyGap  = "[ \t\u00a0\u202f]*"
 	sign         = `[+−-]`
 	currency     = `\p{Sc}` + currencyGap
 	signedPrefix = `(?:` + sign + currencyGap + currency + `|` + currency + sign + currencyGap + `|` + sign + `)`
 )
 
 var numberToken = numberPattern(`-?`, "[,.]")
-var amountToken = numberPattern(signedPrefix+`?`, "[,.\u00a0\u202f]+")
+
+// Punctuation followed by a space separates list items or sentences.
+// Repeated punctuation or repeated digit-group spaces stay together for validation.
+var amountToken = numberPattern(signedPrefix+`?`, "(?:[\u00a0\u202f]+|[\u00a0\u202f]*[,.]+)")
 var amountPrefix = regexp.MustCompile(`^(?:` + signedPrefix + `|` + currency + `)`)
 var groupedDecimal = regexp.MustCompile(`^-?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?$`)
 var decimal = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
@@ -107,10 +111,13 @@ func matchNumber(source, value string) Match {
 			result.Status = Ambiguous
 			break
 		}
-		// A leading currency symbol outside the sign is not part of the
-		// numeric span, consistent with unsigned amounts.
+		// A spaced sign needs the currency marker to retain its meaning
+		// when the span is read on its own.
 		if i := strings.IndexAny(source[start:end], "+−-"); i > 0 {
-			start += i
+			_, size := utf8.DecodeRuneInString(source[start+i : end])
+			if next := source[start+i+size]; next >= '0' && next <= '9' {
+				start += i
+			}
 		}
 		result = runeMatch(source, start, end)
 	}

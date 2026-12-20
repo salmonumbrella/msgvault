@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestGrounded(t *testing.T) {
@@ -27,6 +28,10 @@ func TestGrounded(t *testing.T) {
 		{"timestamp", Date, "2026-03-14T10:00:00Z", "2026-03-14T10:00:00Z", Match{Unique, 0, 20}},
 		{"agent transcript", Exact, "🤖 “Hi”  “Hi”", "“Hi”", Match{Ambiguous, 2, 6}},
 		{"exact whitespace", Exact, "a  b", "  ", Match{Unique, 1, 3}},
+		{"blank date", Date, " ", " ", Match{}},
+		{"blank ID", ID, "\t\u00a0", "\t\u00a0", Match{}},
+		{"literal date spacing", Date, "14  March", "14 March", Match{}},
+		{"literal ID spacing", ID, "A  B", "A  B", Match{Unique, 0, 4}},
 		{"blank", Text, "some text", " \t", Match{}},
 		{"empty", Exact, "some text", "", Match{}},
 		{"case", Text, "Move", "move", Match{}},
@@ -86,6 +91,14 @@ func TestGroundedCurrencySigns(t *testing.T) {
 func TestGroundedNonbreakingGroups(t *testing.T) {
 	for _, sep := range []string{"\u00a0", "\u202f"} {
 		grouped := "1" + sep + "200"
+		for _, punctuation := range []string{",", "."} {
+			boundary := punctuation + sep
+			assert.Equal(t, Match{Ambiguous, 0, 5}, Grounded("1,200"+boundary+"1,200", "1200", Number))
+			assert.Equal(t, Match{Ambiguous, 0, 4}, Grounded("1200"+boundary+"1200 or 1.2k", "1200", Number))
+			list := "1200" + boundary + "900"
+			assert.Equal(t, Match{Unique, 0, 4}, Grounded(list, "1200", Number))
+			assert.Equal(t, Match{Unique, 6, 9}, Grounded(list, "900", Number))
+		}
 		assert.Equal(t, Match{Unique, 4, 9}, Grounded("Due "+grouped+" €", "1200", Number))
 		assert.Equal(t, Match{Unique, 0, 4}, Grounded("1.2k", grouped, Number))
 		assert.Equal(t, Match{Unique, 0, 7}, Grounded("−€"+grouped, "-$1,200", Number))
@@ -95,7 +108,7 @@ func TestGroundedNonbreakingGroups(t *testing.T) {
 			assert.Equal(t, Match{}, Grounded(grouped, fragment, Number))
 			assert.Equal(t, Match{}, Grounded("-"+grouped, fragment, Number))
 		}
-		for _, bad := range []string{"12" + sep + "00", "1" + sep + sep + "200", "1,200" + sep + "000", "1" + sep + "200,000"} {
+		for _, bad := range []string{"12" + sep + "00", "1" + sep + ",200", "1" + sep + sep + "200", "1,200" + sep + "000", "1" + sep + "200,000"} {
 			for _, value := range []string{"1", "200", "12", "0", "1200", "1200000"} {
 				assert.Equal(t, Match{}, Grounded(bad, value, Number), "%q in %q", value, bad)
 			}
@@ -105,7 +118,7 @@ func TestGroundedNonbreakingGroups(t *testing.T) {
 }
 
 func TestGroundedSpacedCurrency(t *testing.T) {
-	for _, gap := range []string{" ", "\u00a0", "\u202f"} {
+	for _, gap := range []string{" ", "\t", "\u00a0", "\u202f"} {
 		debit := "−€" + gap + "1\u202f200"
 		credit := "+" + gap + "$" + gap + "1,200"
 		assert.Equal(t, Match{Unique, 2, 10}, Grounded("🙂 "+debit, "-1200", Number))
@@ -117,9 +130,22 @@ func TestGroundedSpacedCurrency(t *testing.T) {
 		assert.Equal(t, Match{}, Grounded(credit, "-1200", Number))
 		assert.Equal(t, Match{Unique, 0, 4}, Grounded("1.2k", credit, Number))
 		assert.Equal(t, Match{Unique, 0, 7}, Grounded("-"+gap+"£1200", "-1200", Number))
-		assert.Equal(t, Match{Unique, 2, 8}, Grounded("€"+gap+"−"+gap+"1200", "-1200", Number))
-		assert.Equal(t, Match{}, Grounded("€"+gap+"−"+gap+"1200", "1200", Number))
+		for _, tc := range []struct{ sign, value, opposite string }{
+			{"−", "-1200", "1200"},
+			{"+", "1200", "-1200"},
+		} {
+			source := "🙂 €" + gap + tc.sign + gap + "1200."
+			match := Grounded(source, tc.value, Number)
+			require.Equal(t, Match{Unique, 2, 10}, match)
+			excerpt := string([]rune(source)[match.Start:match.End])
+			assert.Equal(t, Match{Unique, 0, 8}, Grounded(excerpt, tc.value, Number))
+			assert.Equal(t, Match{}, Grounded(excerpt, tc.opposite, Number))
+		}
 	}
+	assert.Equal(t, Match{Unique, 0, 8}, Grounded("−€\t1,200", "-1200", Number))
+	assert.Equal(t, Match{}, Grounded("−€\t1,200", "1200", Number))
+	assert.Equal(t, Match{}, Grounded("−€\n1,200", "-1200", Number))
+	assert.Equal(t, Match{}, Grounded("-\t1200", "-1200", Number))
 	assert.Equal(t, Match{Unique, 7, 10}, Grounded("-$ 1 2 300", "300", Number))
 	assert.Equal(t, Match{}, Grounded("-$ 1 200", "-1200", Number))
 	assert.Equal(t, Match{Unique, 4, 8}, Grounded("1 - 1200", "1200", Number))

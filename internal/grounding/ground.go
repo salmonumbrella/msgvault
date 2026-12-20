@@ -40,7 +40,11 @@ func Grounded(source, value string, kind Kind) Match {
 	case Text:
 		source, positions = normalize(source, true)
 		value = NormalizeText(value)
-	case Exact, Date, ID:
+	case Date, ID:
+		if strings.TrimSpace(value) == "" {
+			return Match{}
+		}
+	case Exact:
 	default:
 		return Match{}
 	}
