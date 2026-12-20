@@ -33,12 +33,12 @@ type tapbackCleanup struct {
 // The caller may hide the returned archive IDs only after a successful apply.
 func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int64, preview bool) (TapbackCleanup, error) {
 	plan := &tapbackCleanup{
-		TapbackCleanup: {Outcomes: map[int64]string{}},
-		preview:        preview,
-		archived:       map[int64]store.StoredMessage{},
-		actors:         map[int64]string{},
-		senders:        map[int64]int64{},
+		preview:  preview,
+		archived: map[int64]store.StoredMessage{},
+		actors:   map[int64]string{},
+		senders:  map[int64]int64{},
 	}
+	plan.Outcomes = map[int64]string{}
 	if err := c.prepareMessageColumns(ctx); err != nil {
 		return TapbackCleanup{}, err
 	}
