@@ -59,6 +59,23 @@ func TestContactRoutesHTTPReadsAndErrors(t *testing.T) {
 	gone := httptest.NewRecorder()
 	srv.Router().ServeHTTP(gone, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/people/messaging-routes?person_uid=http-gone", nil))
 	assertions.Equal(http.StatusGone, gone.Code)
+	_, err = st.Store.RetirePersonUIDAliasContext(t.Context(), "retired", &p.ID, "merge")
+	requirements.NoError(err)
+	for query, status := range map[string]int{
+		"person_uid=" + p.VCardUID: 200, "person_uid=retired": 200, "person_uid=unknown": 404,
+		"person_uid=http-gone": 410, "": 400, "person_uid=abc%00def": 400, "person_uid=%FF": 400, "person_uid=%20": 400,
+		"person_uid=" + p.VCardUID + "&person_uid=%ZZ":     400,
+		"person_uid=" + p.VCardUID + "&person_uid=retired": 400,
+	} {
+		w := httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/people/beeper-preview?"+query, nil))
+		requirements.Equal(status, w.Code, query)
+		assertions.Equal("no-store", w.Header().Get("Cache-Control"))
+		assertions.NotContains(w.Body.String(), p.VCardUID)
+		if status == 200 {
+			assertions.JSONEq(`{"items":[],"sync_required":true}`, w.Body.String())
+		}
+	}
 }
 
 func TestContactRoutesHTTPDatabaseFailureIsNotNoMatches(t *testing.T) {
@@ -96,32 +113,6 @@ func TestContactRoutesHTTPRequiresOwnerAndAvailableBackend(t *testing.T) {
 			w := httptest.NewRecorder()
 			srv.Router().ServeHTTP(w, req)
 			assert.Equal(t, test.status, w.Code, test.name+" "+w.Body.String())
-		}
-	}
-}
-
-func TestContactRoutesBeeperPreview(t *testing.T) {
-	srv, st := newIdentityLinkTestServer(t)
-	id := st.mustParticipant(t, "peer@example.test", "Synthetic", "example.test")
-	p, _, err := st.Store.CreatePersonFromParticipant(id)
-	require.NoError(t, err)
-	_, err = st.Store.RetirePersonUIDAliasContext(t.Context(), "retired", &p.ID, "merge")
-	require.NoError(t, err)
-	_, err = st.Store.RetirePersonUIDAliasContext(t.Context(), "gone", nil, "deleted")
-	require.NoError(t, err)
-	for query, status := range map[string]int{
-		"person_uid=" + p.VCardUID: 200, "person_uid=retired": 200, "person_uid=unknown": 404,
-		"person_uid=gone": 410, "": 400, "person_uid=abc%00def": 400, "person_uid=%FF": 400, "person_uid=%20": 400,
-		"person_uid=" + p.VCardUID + "&person_uid=%ZZ":     400,
-		"person_uid=" + p.VCardUID + "&person_uid=retired": 400,
-	} {
-		w := httptest.NewRecorder()
-		srv.Router().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/people/beeper-preview?"+query, nil))
-		require.Equal(t, status, w.Code, query)
-		assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
-		assert.NotContains(t, w.Body.String(), p.VCardUID)
-		if status == 200 {
-			assert.JSONEq(t, `{"items":[],"sync_required":true}`, w.Body.String())
 		}
 	}
 }

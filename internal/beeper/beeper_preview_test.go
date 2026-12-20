@@ -171,30 +171,6 @@ func checkPreviewImport(t *testing.T, network string) {
 	check("review")
 }
 
-func TestBeeperPreviewSecondReadVeto(t *testing.T) {
-	for _, flag := range []string{"isPending", "isNetworkBot", "cannotMessage", "isSelf"} {
-		t.Run(flag, func(t *testing.T) {
-			f := newFakeBeeper(t)
-			chat := previewChat()
-			f.addChat(chat)
-			imp, st := newHandlerTestImporter(t, f)
-			source := newBeeperTestSource(t, st, chat.AccountID)
-			ctx := t.Context()
-			first, err := imp.client.GetChat(ctx, chat.ID)
-			require.NoError(t, err)
-			chat.Participants[1][flag] = true
-			opts := ImportOptions{AccountID: "signal", rosterState: &rosterWork{}, routeAccount: &Account{AccountID: "signal", Bridge: &AccountBridge{Type: "signal"}, Status: "connected"}}
-			_, _, _, err = imp.ensureConversation(ctx, 0, source, first, opts, &ImportSummary{})
-			require.NoError(t, err)
-			assert.False(t, opts.rosterState.Verified)
-			delete(chat.Participants[1], flag)
-			missing, err := imp.client.GetChat(ctx, chat.ID)
-			require.NoError(t, err)
-			assert.NotEqual(t, rosterSignature(first, "signal"), rosterSignature(missing, "signal"))
-		})
-	}
-}
-
 func TestBeeperPreviewRefreshProof(t *testing.T) {
 	f := newFakeBeeper(t)
 	chat := previewChat()

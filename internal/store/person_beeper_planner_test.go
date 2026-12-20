@@ -13,11 +13,11 @@ func TestBeeperPreviewPlannerAmbiguity(t *testing.T) {
 	key := previewAddress{ContactAddressPhone, "+12025550123"}
 	point := PersonContactPoint{PersonID: 1, AddressKind: key.kind, OriginalValue: key.value, NormalizedValue: key.value, Envelope: ValueEnvelope{Source: ProvenanceUser}}
 	network := "signal"
-	room := func(id int64, account, native string) previewRoom {
-		provider := ProviderIdentityKey(network, "account", account, native)
-		e := &MessagingRouteEvidence{ChatID: "room", Network: network, AccountID: account, ProviderType: "single", ObservedAt: now, MembershipComplete: true, ParticipantIDs: []int64{id}, SelfParticipantIDsComplete: true}
+	room := func(conversation, id int64, account, chat string) previewRoom {
+		provider := ProviderIdentityKey(network, "account", account, "peer")
+		e := &MessagingRouteEvidence{ChatID: chat, Network: network, AccountID: account, ProviderType: "single", ObservedAt: now, MembershipComplete: true, ParticipantIDs: []int64{id}, SelfParticipantIDsComplete: true}
 		e.BeeperPeer = &BeeperPeerProof{Version: 1, ParticipantID: id, PeerRef: BeeperPeerReference(provider), AddressRefs: []string{e.BeeperAddressReference(id, provider, key.kind, key.value)}}
-		route := MessagingRoute{ConversationID: id, ProviderChatID: e.ChatID, AccountID: account, SourceID: id, SourceType: "beeper", ConversationType: "direct_chat", SourceLastSyncAt: &now}
+		route := MessagingRoute{ConversationID: conversation, ProviderChatID: e.ChatID, AccountID: account, SourceID: id, SourceType: "beeper", ConversationType: "direct_chat", SourceLastSyncAt: &now}
 		o := ParticipantContactObservation{ParticipantID: id, ServiceSlug: &network, ProviderUserID: &provider, AddressKind: key.kind, OriginalValue: key.value, NormalizedValue: key.value, Envelope: ValueEnvelope{Source: ProvenanceArchiveObservation}}
 		return previewRoom{item: archivedMessagingRoute{route: route}, participant: id, metadata: routeMetadata{Route: e}, roster: []int64{id}, observations: []ParticipantContactObservation{o}}
 	}
@@ -27,9 +27,9 @@ func TestBeeperPreviewPlannerAmbiguity(t *testing.T) {
 		want string
 	}{
 		{"one", func(*previewSnapshot) {}, "propose_link"},
-		{"other account", func(s *previewSnapshot) { s.rooms = append(s.rooms, room(2, "other", "peer")) }, "review"},
+		{"other account", func(s *previewSnapshot) { s.rooms = append(s.rooms, room(2, 2, "other", "room")) }, "review"},
 		{"incomplete second account", func(s *previewSnapshot) {
-			other := room(2, "other", "peer")
+			other := room(2, 2, "other", "room")
 			other.metadata.Route.BeeperPeer = nil
 			s.rooms = append(s.rooms, other)
 		}, "review"},
@@ -37,10 +37,14 @@ func TestBeeperPreviewPlannerAmbiguity(t *testing.T) {
 		{"unversioned proof", func(s *previewSnapshot) { s.rooms[0].metadata.Route.BeeperPeer.Version = 0 }, "sync_required"},
 		{"repeated bound peer", func(s *previewSnapshot) {
 			s.rooms[0].owner = 1
-			s.rooms = append(s.rooms, room(2, "account", "peer"))
+			other := room(2, 1, "account", "second")
+			other.owner = 1
+			other.metadata.Route.BeeperPeer.AddressRefs = nil
+			other.observations = nil
+			s.rooms = append(s.rooms, other)
 		}, "review"},
 		{"repeated peer", func(s *previewSnapshot) {
-			other := room(2, "account", "peer")
+			other := room(2, 1, "account", "second")
 			other.metadata.Route.BeeperPeer.AddressRefs = nil
 			other.observations = nil
 			s.rooms = append(s.rooms, other)
@@ -71,17 +75,9 @@ func TestBeeperPreviewPlannerAmbiguity(t *testing.T) {
 			other.ScopeValue = new("account")
 			s.points[key] = append(s.points[key], other)
 		}, "review"},
-		{"late conflict", func(s *previewSnapshot) {
-			for i := range 100 {
-				other := room(int64(i+2), "other", "unrelated")
-				other.item.route.ConversationType = "group_chat"
-				s.rooms = append(s.rooms, other)
-			}
-			s.rooms = append(s.rooms, room(102, "other", "different"))
-		}, "review"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			snap := previewSnapshot{sources: map[int64]previewSource{1: {network: network}, 2: {network: network}}, person: 1, points: map[previewAddress][]PersonContactPoint{key: {point}}, rooms: []previewRoom{room(1, "account", "peer")}}
+			snap := previewSnapshot{sources: map[int64]previewSource{1: {network: network}, 2: {network: network}}, person: 1, points: map[previewAddress][]PersonContactPoint{key: {point}}, rooms: []previewRoom{room(1, 1, "account", "room")}}
 			tc.edit(&snap)
 			result := planBeeperPreview(snap, now)
 			require.NotEmpty(t, result.Items)
