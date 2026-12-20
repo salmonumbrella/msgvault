@@ -60,10 +60,20 @@ func (s *Store) RevokeCardDAVDevice(ctx context.Context, id string) error {
 
 func (s *Store) DisableCardDAVExport(ctx context.Context, id int64) error {
 	return s.withTxContext(ctx, func(tx *loggedTx) error {
-		if err := s.requirePersonsExistTx(ctx, tx, id); err != nil {
+		// Write the row even though withdrawal doesn't change the projection.
+		// A repeatable-read approval with a pre-withdrawal snapshot must
+		// conflict at its person lock before comparing identical card bytes.
+		var uid string
+		err := tx.QueryRowContext(ctx, `UPDATE persons SET vcard_projection_revision=vcard_projection_revision
+			WHERE id=? RETURNING vcard_uid`, id).Scan(&uid)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrPersonNotFound
+		}
+		if err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM carddav_exports WHERE person_id=?`, id)
+		s.trackCardDAVUID(tx, uid)
+		_, err = tx.ExecContext(ctx, `DELETE FROM carddav_exports WHERE person_id=?`, id)
 		return err
 	})
 }
@@ -88,8 +98,8 @@ func (s *Store) PendingCardDAVExportReviews(ctx context.Context) ([]int64, error
 }
 
 // ReviewCardDAVExport holds the projection lock through the approval check and write.
-// The caller renders and compares the exact outgoing card inside review.
-func (s *Store) ReviewCardDAVExport(ctx context.Context, id int64, enable bool, review func(*PersonVCardSnapshot, int64) error) error {
+// The caller checks the outgoing card and returns its content hash for the journal.
+func (s *Store) ReviewCardDAVExport(ctx context.Context, id int64, enable bool, review func(*PersonVCardSnapshot, int64) (string, error)) error {
 	check := func(tx *loggedTx) error {
 		if enable {
 			if err := s.lockCardDAVReviewPersonTx(ctx, tx, id, ""); err != nil {
@@ -104,9 +114,13 @@ func (s *Store) ReviewCardDAVExport(ctx context.Context, id int64, enable bool, 
 		if err != nil {
 			return err
 		}
-		if err := review(snap, state.InferenceRevision); err != nil || !enable {
+		hash, err := review(snap, state.InferenceRevision)
+		if err != nil || !enable {
 			return err
 		}
+		uid := snap.Profile.Person.VCardUID
+		s.trackCardDAVUID(tx, uid)
+		tx.cardDAVChanges.uids[uid] = hash
 		_, err = tx.ExecContext(ctx, `INSERT INTO carddav_exports(person_id,approved_revision) VALUES (?,?)
 			ON CONFLICT(person_id) DO UPDATE SET approved_revision=excluded.approved_revision`, id, state.InferenceRevision)
 		return err
@@ -114,16 +128,23 @@ func (s *Store) ReviewCardDAVExport(ctx context.Context, id int64, enable bool, 
 	if !enable {
 		return s.withReadSnapshotContext(ctx, check)
 	}
-	err := s.withTxOptionsContext(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead}, check)
-	if s.dialect.IsSerializationFailureError(err) || errors.Is(err, ErrVCardProjectionConflict) {
-		return ErrCardDAVReviewStale
-	}
+	_, err := retryWriteWhen(ctx, "approve CardDAV export", func() (*struct{}, error) {
+		err := s.withTxOptionsContext(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead}, check)
+		if errors.Is(err, errCardDAVClockConflict) {
+			return nil, err
+		}
+		if s.dialect.IsSerializationFailureError(err) || errors.Is(err, ErrVCardProjectionConflict) {
+			return nil, ErrCardDAVReviewStale
+		}
+		return nil, err
+	}, func(err error) bool { return errors.Is(err, errCardDAVClockConflict) })
 	return err
 }
 
-const visibleCardDAVExports = ` FROM persons p JOIN carddav_exports e ON e.person_id=p.id
-			LEFT JOIN person_carddav_inference_state i ON i.person_id=p.id
-			WHERE e.approved_revision=COALESCE(i.inference_revision,0)`
+const cardDAVApproval = `e.approved_revision=COALESCE(i.inference_revision,0)`
+const cardDAVExportJoins = `carddav_exports e ON e.person_id=p.id
+			LEFT JOIN person_carddav_inference_state i ON i.person_id=p.id`
+const visibleCardDAVExports = ` FROM persons p JOIN ` + cardDAVExportJoins + ` WHERE ` + cardDAVApproval
 
 // Buffer canonical members so snapshot reads can reuse the transaction after
 // the membership cursor closes.
@@ -158,9 +179,6 @@ func (s *Store) visitCardDAVMembers(ctx context.Context, db contextRowsQuerier, 
 
 // VisitCardDAVExportUIDs resolves visible members without loading profiles.
 func (s *Store) VisitCardDAVExportUIDs(ctx context.Context, uids []string, visit func(string, bool) error) error {
-	if uids == nil {
-		return s.visitCardDAVMembers(ctx, s.db, func(uid string, _ int64) error { return visit(uid, true) })
-	}
 	return s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		return s.resolveCardDAVExports(ctx, tx, uids, func(uid string, id int64) error {
 			return visit(uid, id != 0)

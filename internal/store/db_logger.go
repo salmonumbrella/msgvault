@@ -252,6 +252,8 @@ func (d *loggedDB) BeginManualTx(ctx context.Context) (*loggedTx, error) {
 type loggedTx struct {
 	*sql.Tx
 
+	cardDAVChanges *cardDAVChanges
+
 	// manualConn is set only for a genuine manual-BEGIN transaction. When
 	// ownsManualConn is true, Commit and Rollback finalize and close it.
 	manualConn     *sql.Conn

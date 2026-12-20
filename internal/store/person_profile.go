@@ -151,19 +151,21 @@ func (s *Store) applyPersonProfilePatchOnce(
 			return err
 		}
 		var updatedID int64
+		var updatedUID string
 		err := tx.QueryRowContext(ctx, `UPDATE persons
 			SET revision = revision + 1,
 			    vcard_projection_revision = vcard_projection_revision + 1,
 			    updated_at = `+s.dialect.Now()+`
-			WHERE id = ? AND revision = ? RETURNING id`,
+			WHERE id = ? AND revision = ? RETURNING id, vcard_uid`,
 			personID, expectedRevision,
-		).Scan(&updatedID)
+		).Scan(&updatedID, &updatedUID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return s.personCASMissTx(ctx, tx, personID)
 		}
 		if err != nil {
 			return fmt.Errorf("update person profile revision: %w", err)
 		}
+		s.trackCardDAVUID(tx, updatedUID)
 		if err := s.reviewInferenceExportChangesTx(ctx, tx, personID, func() error {
 			return s.applyPersonProfilePatchTx(ctx, tx, personID, patch)
 		}); err != nil {

@@ -90,7 +90,7 @@ func serveRequest(t *testing.T, st *store.Store, method, path, depth, etag strin
 		r.Header.Set("If-None-Match", etag)
 	}
 	w := httptest.NewRecorder()
-	ServeDAV(w, r, st, &url.URL{Scheme: "https", Host: r.Host})
+	ServeDAV(w, r, st, &url.URL{Scheme: "https", Host: r.Host}, "reader")
 	require.Equal(t, status, w.Code, w.Body.String())
 	return w
 }
@@ -108,7 +108,7 @@ func TestCardDAVServeReadBook(t *testing.T) {
 	require.Contains(t, preview.VCard, "\r\nN:;;;;\r\n")
 	require.Contains(t, preview.VCard, "Renée\uFFFDExample")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ServeDAV(w, r, st, &url.URL{Scheme: "http", Host: r.Host})
+		ServeDAV(w, r, st, &url.URL{Scheme: "http", Host: r.Host}, "reader")
 	}))
 	t.Cleanup(server.Close)
 	discovery, err := Discover(ctx, newFixtureClient(t, server.URL, "test", "reader"), server.URL+davRoot)
@@ -129,7 +129,7 @@ func TestCardDAVServeReadBook(t *testing.T) {
 	read, cancel := context.WithCancel(ctx)
 	defer cancel()
 	w := cancelOnCardWrite{httptest.NewRecorder(), cancel}
-	ServeDAV(w, httptest.NewRequestWithContext(read, "GET", path, nil), st, &url.URL{})
+	ServeDAV(w, httptest.NewRequestWithContext(read, "GET", path, nil), st, &url.URL{}, "reader")
 	require.ErrorIs(t, read.Err(), context.Canceled)
 	assert.Equal(t, 200, w.Code)
 	assert.Equal(t, preview.VCard, w.Body.String())
@@ -303,10 +303,12 @@ func TestCardDAVServeTagsSurviveReopen(t *testing.T) {
 	require.NoError(t, err)
 	tag, err := bookTag(ctx, st)
 	require.NoError(t, err)
+	token := syncBook(t, st, "").SyncToken
 	require.NoError(t, st.Close())
 	reopened, err := store.Open(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reopened.Close() })
+	assert.Empty(t, syncBook(t, reopened, token).Responses)
 	after, err := bookTag(ctx, reopened)
 	require.NoError(t, err)
 	assert.Equal(t, tag, after)
@@ -336,23 +338,56 @@ func TestCardDAVServeCollectionTagOrder(t *testing.T) {
 	assert.Equal(t, vcard.ContentHash([]byte(pairs.String())), got)
 }
 
+func captureServeSQL(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	store.ConfigureSQLLogging(store.SQLLogOptions{FullTrace: true})
+	t.Cleanup(func() { store.ConfigureSQLLogging(store.SQLLogOptions{}) })
+	return &logs
+}
+
 func TestCardDAVServeCollectionDepth(t *testing.T) {
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
 	hidden, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Hidden Example"})
 	require.NoError(t, err)
-	var paths []string
+	var people []*store.Person
 	for _, name := range []string{"First Example", "Second Example"} {
 		p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name})
 		require.NoError(t, err)
+		people = append(people, p)
+	}
+	logs := captureServeSQL(t)
+	_, err = st.CreateAttributeDefinitionContext(ctx, store.AttributeDefinitionInput{
+		ObjectType: store.AttributeObjectPerson, Slug: "sync_probe", UniversalID: "test-sync-probe", VCardProperty: new("X-SYNC-PROBE"),
+		Label: "Probe", ValueType: store.AttributeValueText, FieldType: store.AttributeFieldText,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(logs.String(), "carddav_book_changes"), logs.String())
+	logs.Reset()
+	var paths []string
+	for _, p := range people {
+		paths = append(paths, cardPath(p.VCardUID))
 		_, err = ReviewExport(ctx, st, p.ID, true, "")
 		require.NoError(t, err)
-		if len(paths) == 0 {
-			_, err = st.RetirePersonUIDAliasContext(ctx, "retired", &p.ID, "merge")
-			require.NoError(t, err)
-		}
-		paths = append(paths, cardPath(p.VCardUID))
 	}
+	// Approval and journaling share one profile load per card.
+	assert.Equal(t, len(people), strings.Count(logs.String(), "FROM person_media"), logs.String())
+	logs.Reset()
+	syncPage := syncBook(t, st, "")
+	require.Len(t, syncPage.Responses, len(people))
+	assert.Equal(t, 1, strings.Count(logs.String(), `"stmt":`), logs.String())
+	for _, row := range syncPage.Responses {
+		require.Len(t, row.PropStats, 1)
+		get := serveRequest(t, st, "GET", row.Href, "", "", nil, 200)
+		assert.Equal(t, get.Header().Get("ETag"), row.PropStats[0].Properties.GetETag)
+	}
+
+	_, err = st.RetirePersonUIDAliasContext(ctx, "retired", &people[0].ID, "merge")
+	require.NoError(t, err)
 	list := func(method, depth string, body []byte) []string {
 		t.Helper()
 		w := serveRequest(t, st, method, peoplePath, depth, "", body, 207)
@@ -373,12 +408,6 @@ func TestCardDAVServeCollectionDepth(t *testing.T) {
 	multi, err := AddressbookMultigetBody(props, paths[:1])
 	require.NoError(t, err)
 
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	store.ConfigureSQLLogging(store.SQLLogOptions{FullTrace: true})
-	t.Cleanup(func() { store.ConfigureSQLLogging(store.SQLLogOptions{}) })
 	for _, body := range []string{"<propname/>", "<prop><resourcetype/></prop>"} {
 		logs.Reset()
 		find := []byte(`<propfind xmlns="DAV:">` + body + `</propfind>`)

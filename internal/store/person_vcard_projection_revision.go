@@ -59,7 +59,7 @@ func (s *Store) bumpPersonVCardProjectionsTx(
 	if placeholders == "" {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `
+	if err := s.updateCardDAVProjectionsTx(ctx, tx, `
 		UPDATE persons
 		SET vcard_projection_revision = vcard_projection_revision + 1
 		WHERE id IN (`+placeholders+`)
@@ -85,7 +85,7 @@ func (s *Store) bumpEmployedPersonVCardProjectionsTx(
 	if placeholders == "" {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `
+	if err := s.updateCardDAVProjectionsTx(ctx, tx, `
 		UPDATE persons
 		SET vcard_projection_revision = vcard_projection_revision + 1
 		WHERE EXISTS (
@@ -109,7 +109,7 @@ func (s *Store) bumpDisplayNameCounterpartVCardProjectionsTx(
 	if personID <= 0 {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `
+	if err := s.updateCardDAVProjectionsTx(ctx, tx, `
 		UPDATE persons
 		SET vcard_projection_revision = vcard_projection_revision + 1
 		WHERE id <> ? AND EXISTS (
@@ -145,7 +145,7 @@ func (s *Store) bumpPersonDeletionCounterpartVCardProjectionsTx(
 	if personID <= 0 {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `
+	if err := s.updateCardDAVProjectionsTx(ctx, tx, `
 		UPDATE persons
 		SET vcard_projection_revision = vcard_projection_revision + 1
 		WHERE EXISTS (
@@ -177,7 +177,7 @@ func (s *Store) bumpRelationshipReviewVCardProjectionsTx(
 	if reviewID <= 0 {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `
+	if err := s.updateCardDAVProjectionsTx(ctx, tx, `
 		UPDATE persons
 		SET vcard_projection_revision = vcard_projection_revision + 1
 		WHERE EXISTS (
@@ -206,7 +206,7 @@ func (s *Store) bumpRelationshipTypeVCardProjectionsTx(
 	if typeID <= 0 {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `
+	if err := s.updateCardDAVProjectionsTx(ctx, tx, `
 		UPDATE persons
 		SET vcard_projection_revision = vcard_projection_revision + 1
 		WHERE EXISTS (
@@ -258,7 +258,7 @@ func (s *Store) bumpAttributeDefinitionVCardProjectionsTx(
 func (s *Store) bumpAllVCardProjectionsTx(
 	ctx context.Context, tx *loggedTx,
 ) error {
-	if _, err := tx.ExecContext(ctx, `
+	if err := s.updateCardDAVProjectionsTx(ctx, tx, `
 		UPDATE persons
 		SET vcard_projection_revision = vcard_projection_revision + 1
 	`); err != nil {

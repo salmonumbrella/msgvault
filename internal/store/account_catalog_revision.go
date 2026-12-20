@@ -47,9 +47,15 @@ func (t *loggedTx) execAttributionContext(ctx context.Context, query string, arg
 	return res, err
 }
 
-// Commit bumps the account catalog revision in the same transaction when it
-// rewrote attribution, so the revision and the rows change together.
+// Commit publishes the final People book changes and account catalog revision
+// atomically with the rows they describe.
 func (t *loggedTx) Commit() error {
+	if changes := t.cardDAVChanges; changes != nil {
+		if err := changes.flush(t.ctx, t); err != nil {
+			_ = t.Rollback()
+			return fmt.Errorf("record CardDAV book changes: %w", err)
+		}
+	}
 	if t.accountCatalogChanged {
 		t.accountCatalogChanged = false
 		if _, err := t.ExecContext(t.ctx, `

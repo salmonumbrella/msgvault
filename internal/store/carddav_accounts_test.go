@@ -718,6 +718,7 @@ func TestCardDAVDiscoveryPruneUsesGovernanceAwareImportedCleanup(t *testing.T) {
 	})
 	require.NoError(err)
 
+	before, _ := localChanges(t, st, "")
 	_, books, err := st.ReplaceCardDAVDiscoveryContext(t.Context(), store.CardDAVDiscoveryInput{
 		BaseURL: account.BaseURL, Username: account.Username,
 		PrincipalURL: account.PrincipalURL, HomeURL: account.HomeURL,
@@ -725,6 +726,9 @@ func TestCardDAVDiscoveryPruneUsesGovernanceAwareImportedCleanup(t *testing.T) {
 	require.NoError(err)
 	assert.Empty(books)
 	assert.Equal([]int64{*selectedMapping.PersonID}, exportedIDs(t, st))
+	after, changes := localChanges(t, st, before)
+	assert.Equal(before, after)
+	assert.Empty(changes)
 	_, err = st.GetPersonContext(t.Context(), personID)
 	require.ErrorIs(err, store.ErrPersonNotFound)
 	_, err = st.GetVCardResourceEnvelopeContext(t.Context(), "carddav:1", input.Href)
@@ -1722,12 +1726,15 @@ func TestCardDAVConnectionIdentityChangeCreatesFreshBooksAndCleansOldImportState
 				Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
 			})
 			require.NoError(err)
+			var before string
 			if tc.localDisplay != "" {
 				person, getErr := st.GetPersonContext(t.Context(), *preservedMapping.PersonID)
 				require.NoError(getErr)
 				_, err = st.UpdatePersonDisplayNameContext(
 					t.Context(), person.ID, person.Revision, &tc.localDisplay)
 				require.NoError(err)
+				selectLocalPerson(t, st, person.ID)
+				before, _ = localChanges(t, st, "")
 			}
 			beforeNames, err := st.ListPersonNamesContext(t.Context(), *preservedMapping.PersonID, true)
 			require.NoError(err)
@@ -1759,6 +1766,8 @@ func TestCardDAVConnectionIdentityChangeCreatesFreshBooksAndCleansOldImportState
 			if tc.localDisplay == "" {
 				assert.Nil(preservedPerson.DisplayName, "a retired remote name must not remain as the scalar display label")
 			} else {
+				_, changes := localChanges(t, st, before)
+				assert.Equal(map[string]bool{preservedPerson.VCardUID: true}, changes)
 				require.NotNil(preservedPerson.DisplayName)
 				assert.Equal(tc.localDisplay, *preservedPerson.DisplayName,
 					"a locally changed scalar display label must survive")

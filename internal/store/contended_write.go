@@ -50,31 +50,9 @@ const (
 func retryContendedWrite[T any](
 	ctx context.Context, s *Store, operation string, attempt func() (*T, error),
 ) (*T, error) {
-	policy := backoff.NewExponentialBackOff()
-	// Center the interval at half the ceiling to preserve full jitter.
-	policy.InitialInterval = contendedWriteBackoffBase / 2
-	policy.MaxInterval = contendedWriteBackoffMax / 2
-	policy.Multiplier = 2
-	policy.RandomizationFactor = 1
-	write, err := backoff.Retry(ctx, func() (*T, error) {
-		write, err := attempt()
-		if err != nil && (!s.dialect.IsConflictError(err) && !s.dialect.IsBusyError(err)) {
-			return nil, backoff.Permanent(err)
-		}
-		return write, err
-	}, backoff.WithBackOff(policy), backoff.WithMaxTries(maxContendedWriteAttempts), backoff.WithMaxElapsedTime(0))
-	if err == nil {
-		return write, nil
-	}
-	retryErr := backoff.AsRetryError(err)
-	if errors.Is(retryErr.Cause, backoff.ErrPermanent) {
-		return nil, retryErr.LastErr
-	}
-	if !errors.Is(retryErr.Cause, backoff.ErrExhausted) {
-		return nil, ctx.Err()
-	}
-	return nil, fmt.Errorf("%s: gave up after %d attempts: %w",
-		operation, maxContendedWriteAttempts, retryErr.LastErr)
+	return retryWriteWhen(ctx, operation, attempt, func(err error) bool {
+		return s.dialect.IsConflictError(err) || s.dialect.IsBusyError(err)
+	})
 }
 
 // retryBusyWrite retries only lock and transaction contention. Callers whose
@@ -83,6 +61,10 @@ func retryContendedWrite[T any](
 func retryBusyWrite[T any](
 	ctx context.Context, s *Store, operation string, attempt func() (*T, error),
 ) (*T, error) {
+	return retryWriteWhen(ctx, operation, attempt, s.dialect.IsBusyError)
+}
+
+func retryWriteWhen[T any](ctx context.Context, operation string, attempt func() (*T, error), retry func(error) bool) (*T, error) {
 	policy := backoff.NewExponentialBackOff()
 	// Center the interval at half the ceiling to preserve full jitter.
 	policy.InitialInterval = contendedWriteBackoffBase / 2
@@ -91,7 +73,7 @@ func retryBusyWrite[T any](
 	policy.RandomizationFactor = 1
 	write, err := backoff.Retry(ctx, func() (*T, error) {
 		write, err := attempt()
-		if err != nil && !s.dialect.IsBusyError(err) {
+		if err != nil && !retry(err) {
 			return nil, backoff.Permanent(err)
 		}
 		return write, err

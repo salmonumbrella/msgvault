@@ -64,15 +64,14 @@ func (s *Store) AddPersonDateContext(
 		if err := ensureProfilePersonTx(ctx, tx, personID); err != nil {
 			return err
 		}
-		var err error
-		result, err = s.addPersonDateTx(ctx, tx, personID, input)
-		if err != nil {
+		if err := s.reviewInferenceExportChangesTx(ctx, tx, personID, func() error {
+			var err error
+			result, err = s.addPersonDateTx(ctx, tx, personID, input)
+			return err
+		}); err != nil {
 			return err
 		}
-		if err := s.bumpPersonRevisionsTx(ctx, tx, personID); err != nil {
-			return err
-		}
-		return nil
+		return s.bumpPersonRevisionsTx(ctx, tx, personID)
 	})
 	return result, err
 }
@@ -96,7 +95,9 @@ func (s *Store) SupersedePersonDateContext(
 		if err := s.lockIdentityMutationTxContext(ctx, tx); err != nil {
 			return err
 		}
-		if err := s.supersedePersonDateTx(ctx, tx, personID, dateID, activeUntil); err != nil {
+		if err := s.reviewInferenceExportChangesTx(ctx, tx, personID, func() error {
+			return s.supersedePersonDateTx(ctx, tx, personID, dateID, activeUntil)
+		}); err != nil {
 			return err
 		}
 		return s.bumpPersonRevisionsTx(ctx, tx, personID)

@@ -124,16 +124,16 @@ func (s *Store) ReplaceCardDAVDiscoveryContext(
 		name = "default"
 	}
 	homeURLs := cardDAVDiscoveryHomeURLs(input)
-	tx, err := s.db.DB.BeginTx(ctx, nil)
+	logged, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("begin CardDAV discovery replacement: %w", err)
 	}
 	defer func() {
 		if retErr != nil {
-			_ = tx.Rollback()
+			_ = logged.Rollback()
 		}
 	}()
-	logged := &loggedTx{Tx: tx, rebind: s.Rebind}
+	tx := logged.Tx
 	if err := lockCardDAVDiscoveryReplacement(ctx, tx, s.Rebind, s.IsPostgreSQL()); err != nil {
 		return nil, nil, err
 	}
@@ -369,7 +369,7 @@ func (s *Store) ReplaceCardDAVDiscoveryContext(
 	if err := s.cleanupCardDAVParticipantBindingsTx(ctx, logged); err != nil {
 		return nil, nil, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := logged.Commit(); err != nil {
 		return nil, nil, fmt.Errorf("commit CardDAV discovery replacement: %w", err)
 	}
 	return account, books, nil

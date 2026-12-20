@@ -34,8 +34,22 @@ type ExportPreview struct {
 
 func cardPath(uid string) string { return peoplePath + url.PathEscape(uid) + ".vcf" }
 
+func init() {
+	store.RegisterCardDAVBodyHash(func(snap *store.PersonVCardSnapshot) (string, error) {
+		env, err := localCard(snap)
+		return env.ContentHash, err
+	})
+}
+
 func localCard(snap *store.PersonVCardSnapshot) (vcard.ResourceEnvelope, error) {
-	env, err := freshProjection(snap, cardPath(snap.Profile.Person.VCardUID), "carddav:local")
+	// Display order is UI metadata and can change without a projection bump.
+	// Keep the local wire order stable without changing provider snapshots.
+	local := *snap
+	local.Attributes = slices.Clone(snap.Attributes)
+	slices.SortFunc(local.Attributes, func(a, b store.PersonVCardAttribute) int {
+		return strings.Compare(a.Definition.UniversalID, b.Definition.UniversalID)
+	})
+	env, err := freshProjection(&local, cardPath(snap.Profile.Person.VCardUID), "carddav:local")
 	if err != nil {
 		return vcard.ResourceEnvelope{}, err
 	}
@@ -73,40 +87,113 @@ func xmlCardRune(r rune) rune {
 // ReviewExport never borrows a provider's approval, book, or resource envelope.
 func ReviewExport(ctx context.Context, st *store.Store, id int64, enable bool, token string) (ExportPreview, error) {
 	var preview ExportPreview
-	err := st.ReviewCardDAVExport(ctx, id, enable, func(snap *store.PersonVCardSnapshot, revision int64) error {
+	err := st.ReviewCardDAVExport(ctx, id, enable, func(snap *store.PersonVCardSnapshot, revision int64) (string, error) {
 		env, err := localCard(snap)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if err := checkPublicationPreviewSize(env.StoredBody); err != nil {
-			return err
+			return "", err
 		}
 		fence := store.CardDAVReviewArtifactFence{Kind: "local-export", PersonID: id, Href: env.Href, PersonFingerprint: snap.Fingerprint, InferenceRevision: revision, BodySHA256: env.ContentHash}
 		preview = ExportPreview{VCard: string(env.StoredBody), ApprovalToken: store.CardDAVReviewToken(fence)}
 		if enable && (token != "" || revision > 0) && token != preview.ApprovalToken {
-			return store.ErrCardDAVReviewStale
+			return "", store.ErrCardDAVReviewStale
 		}
-		return nil
+		return env.ContentHash, nil
 	})
 	return preview, err
 }
 
-func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *url.URL) {
+func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *url.URL, device string) {
 	path := r.URL.EscapedPath()
 	uid, member := memberUID(path)
+	report := r.Method == "REPORT"
+	var q davRequest
+	var err error
+	depth := r.Header.Get("Depth")
 	switch r.Method {
 	case http.MethodOptions:
-		w.Header().Set("DAV", "1, addressbook")
-		w.Header().Set("Allow", "OPTIONS, PROPFIND, REPORT, GET, HEAD")
-		w.WriteHeader(http.StatusOK)
-		return
+		// Evaluate If before advertising capabilities.
 	case http.MethodGet, http.MethodHead:
 		if !member {
 			http.NotFound(w, r)
 			return
 		}
+	case "PROPFIND", "REPORT":
+		if !member && path != davRoot && path != principalPath && path != homePath && path != peoplePath || report && path != peoplePath {
+			http.NotFound(w, r)
+			return
+		}
+
+		q, err = parseDAVRequest(r.Body, report, origin)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, ErrXMLLimit) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			http.Error(w, "Invalid or unsupported DAV request", status)
+			return
+		}
+		if q.syncCollection && (depth != "" && depth != "0" || len(r.Header.Values("Depth")) > 1) {
+			http.Error(w, "Expected Depth 0", http.StatusBadRequest)
+			return
+		}
+		if depth != "" && depth != "0" && depth != "1" {
+			http.Error(w, "Expected Depth 0 or 1", http.StatusForbidden)
+			return
+		}
+		if member {
+			q.uids = []string{uid}
+		}
+	default:
+		http.Error(w, "Read only", http.StatusForbidden)
+		return
+	}
+	// Pin any collection precondition and requested token to the same
+	// snapshot as the response. Read the bounded request before opening it.
+	ctx := r.Context()
+	var current string
+	// If is a single field. Only lists within that field are alternatives.
+	conditions := r.Header.Values("If")
+	if len(conditions) > 1 {
+		http.Error(w, "DAV precondition failed", http.StatusPreconditionFailed)
+		return
+	}
+	listsBook := path == peoplePath || path == homePath && depth == "1"
+	wantToken := r.Method == "PROPFIND" && listsBook && (slices.Contains(q.props, SyncTokenProperty) || slices.Contains(q.include, SyncTokenProperty))
+	release := func() {}
+	if len(conditions) != 0 || wantToken {
+		ctx, release, err = st.BeginReadSnapshotContext(ctx)
+		if err == nil {
+			defer release()
+			current, err = st.CardDAVSyncToken(ctx, device)
+		}
+		if err != nil {
+			http.Error(w, "Book unavailable", http.StatusInternalServerError)
+			return
+		}
+		if len(conditions) != 0 {
+			matched, err := matchBookCondition(ctx, st, conditions[0], origin, path, current)
+			if err != nil {
+				http.Error(w, "Book unavailable", http.StatusInternalServerError)
+				return
+			}
+			if !matched {
+				http.Error(w, "DAV precondition failed", http.StatusPreconditionFailed)
+				return
+			}
+		}
+	}
+	if r.Method == http.MethodOptions {
+		w.Header().Set("DAV", "1, addressbook")
+		w.Header().Set("Allow", "OPTIONS, PROPFIND, REPORT, GET, HEAD")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		var env vcard.ResourceEnvelope
-		err := st.VisitCardDAVExports(r.Context(), []string{uid}, func(_ string, snap *store.PersonVCardSnapshot) error {
+		err := st.VisitCardDAVExports(ctx, []string{uid}, func(_ string, snap *store.PersonVCardSnapshot) error {
 			if snap == nil {
 				return nil
 			}
@@ -114,6 +201,9 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 			env, err = localCard(snap)
 			return err
 		})
+		// The entire representation is buffered. Release the conditional
+		// snapshot before a slow client can block the response writer.
+		release()
 		if err != nil {
 			http.Error(w, "Card unavailable", http.StatusInternalServerError)
 			return
@@ -126,40 +216,25 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 		w.Header().Set("Content-Type", "text/vcard; charset=utf-8")
 		http.ServeContent(w, r, "contact.vcf", time.Time{}, bytes.NewReader(env.StoredBody))
 		return
-	case "PROPFIND", "REPORT":
-	default:
-		http.Error(w, "Read only", http.StatusForbidden)
-		return
 	}
-	report := r.Method == "REPORT"
-	if !member && path != davRoot && path != principalPath && path != homePath && path != peoplePath || report && path != peoplePath {
-		http.NotFound(w, r)
-		return
+	stream := davStream{w: w, enc: xml.NewEncoder(w), request: q, token: current}
+	if q.syncCollection {
+		err = stream.syncCollection(ctx, st, device)
+	} else {
+		err = stream.respond(ctx, st, path, depth == "1")
 	}
-	depth := r.Header.Get("Depth")
-	if depth != "" && depth != "0" && depth != "1" {
-		http.Error(w, "Expected Depth 0 or 1", http.StatusForbidden)
-		return
-	}
-	q, err := parseDAVRequest(r.Body, report, origin)
-	if err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, ErrXMLLimit) {
-			status = http.StatusRequestEntityTooLarge
-		}
-		http.Error(w, "Invalid or unsupported DAV request", status)
-		return
-	}
-	if member {
-		q.uids = []string{uid}
-	}
-	stream := davStream{w: w, enc: xml.NewEncoder(w), request: q}
-	err = stream.respond(r.Context(), st, path, depth == "1")
 	if err != nil {
 		if stream.started {
 			panic(http.ErrAbortHandler)
 		}
-		http.Error(w, "Book unavailable", http.StatusInternalServerError)
+		switch {
+		case errors.Is(err, store.ErrCardDAVSyncToken):
+			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_ = stream.enc.Encode(element(dav("error"), element(dav("valid-sync-token"))))
+		default:
+			http.Error(w, "Book unavailable", http.StatusInternalServerError)
+		}
 	} else if !stream.started {
 		http.NotFound(w, r)
 	}
@@ -170,6 +245,7 @@ type davStream struct {
 	enc     *xml.Encoder
 	started bool
 	request davRequest
+	token   string
 }
 
 func (s *davStream) respond(ctx context.Context, st *store.Store, path string, children bool) error {
@@ -205,7 +281,7 @@ func (s *davStream) respond(ctx context.Context, st *store.Store, path string, c
 		// Depth zero excludes children, but explicit member hrefs still apply.
 		_, err := s.members(ctx, st, false, true)
 		if errors.Is(err, errResultLimit) {
-			if err := s.emit(element(dav("response"), value(dav("href"), peoplePath), value(dav("status"), "HTTP/1.1 507 Insufficient Storage"), element(dav("error"), element(dav("number-of-matches-within-limits"))))); err != nil {
+			if err := s.overflow(); err != nil {
 				return err
 			}
 		} else if err != nil {
@@ -215,6 +291,14 @@ func (s *davStream) respond(ctx context.Context, st *store.Store, path string, c
 	if !s.started && !q.report {
 		return nil
 	}
+	return s.finish()
+}
+
+func (s *davStream) overflow() error {
+	return s.emit(element(dav("response"), value(dav("href"), peoplePath), value(dav("status"), "HTTP/1.1 507 Insufficient Storage"), element(dav("error"), element(dav("number-of-matches-within-limits")))))
+}
+
+func (s *davStream) finish() error {
 	if err := s.start(); err != nil {
 		return err
 	}
@@ -238,14 +322,7 @@ func (s *davStream) members(ctx context.Context, st *store.Store, wantTag, emit 
 		if q.limit != 0 && count > q.limit {
 			return errResultLimit
 		}
-		if q.fields != nil {
-			var err error
-			env.StoredBody, err = q.addressData(env)
-			if err != nil {
-				return err
-			}
-		}
-		return s.response(href, &env, "", false)
+		return s.liveMember(href, env)
 	}
 	unfiltered := q.filter == nil || len(q.filter.children) == 0
 	metadataOnly := q.hrefOnly || q.namesOnly || q.props != nil &&
@@ -287,6 +364,18 @@ func (s *davStream) members(ctx context.Context, st *store.Store, wantTag, emit 
 		return "", err
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+func (s *davStream) liveMember(href string, env vcard.ResourceEnvelope) error {
+	q := s.request
+	if q.fields != nil {
+		var err error
+		env.StoredBody, err = q.addressData(env)
+		if err != nil {
+			return err
+		}
+	}
+	return s.response(href, &env, "", false)
 }
 
 type davElement struct {
@@ -341,6 +430,9 @@ func (s *davStream) response(path string, env *vcard.ResourceEnvelope, tag strin
 		}
 		if path == peoplePath {
 			names = append(names, ctagProperty, SupportedReportSetProperty, SupportedAddressDataProperty)
+			if s.request.namesOnly {
+				names = append(names, SyncTokenProperty)
+			}
 		}
 		if env != nil {
 			names = append(names, GetETagProperty, dav("getcontenttype"))
@@ -354,7 +446,7 @@ func (s *davStream) response(path string, env *vcard.ResourceEnvelope, tag strin
 	}
 	var found, unknown []davElement
 	for _, name := range names {
-		prop, ok := davProperty(name, path, env, tag)
+		prop, ok := davProperty(name, path, env, tag, s.token)
 		if !ok {
 			prop = element(name)
 			if name.Namespace == "" {
@@ -378,7 +470,7 @@ func (s *davStream) response(path string, env *vcard.ResourceEnvelope, tag strin
 	return s.emit(element(dav("response"), parts...))
 }
 
-func davProperty(name PropertyName, path string, env *vcard.ResourceEnvelope, tag string) (davElement, bool) {
+func davProperty(name PropertyName, path string, env *vcard.ResourceEnvelope, tag, token string) (davElement, bool) {
 	switch name {
 	case CurrentUserPrincipalProperty:
 		return element(name, value(dav("href"), principalPath)), true
@@ -405,14 +497,16 @@ func davProperty(name PropertyName, path string, env *vcard.ResourceEnvelope, ta
 		}
 		return element(name, types...), true
 	case SupportedReportSetProperty:
-		report := func(local string) davElement {
-			return element(dav("supported-report"), element(dav("report"), element(card(local))))
+		report := func(kind PropertyName) davElement {
+			return element(dav("supported-report"), element(dav("report"), element(kind)))
 		}
-		return element(name, report("addressbook-query"), report("addressbook-multiget")), path == peoplePath
+		return element(name, report(card("addressbook-query")), report(card("addressbook-multiget")), report(dav("sync-collection"))), path == peoplePath
 	case SupportedAddressDataProperty:
 		data := element(card("address-data-type"))
 		data.Attrs = []xml.Attr{{Name: xml.Name{Local: "content-type"}, Value: "text/vcard"}, {Name: xml.Name{Local: "version"}, Value: "3.0"}}
 		return element(name, data), path == peoplePath
+	case SyncTokenProperty:
+		return value(name, token), path == peoplePath
 	case ctagProperty:
 		return value(name, tag), path == peoplePath
 	case GetETagProperty:

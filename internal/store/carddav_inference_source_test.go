@@ -129,6 +129,8 @@ func TestCardDAVInferenceApprovalClearedWhenDiscoveryDeletesBook(t *testing.T) {
  (person_id,inference_revision,approved_revision,approved_connection_generation,approved_address_book_id)
  VALUES (?,7,7,?,?)`), id, account.ConnectionGeneration, book.ID)
 			require.NoError(err)
+			selectLocalPerson(t, st, id)
+			before, _ := localChanges(t, st, "")
 			input := cardDAVRediscoveryForBook(account, book)
 			if identityChange {
 				input.Username = "replacement"
@@ -137,6 +139,9 @@ func TestCardDAVInferenceApprovalClearedWhenDiscoveryDeletesBook(t *testing.T) {
 			}
 			_, books, err := st.ReplaceCardDAVDiscoveryContext(t.Context(), input)
 			require.NoError(err, "book deletion must clear both nullable approval fields before FK cleanup")
+			after, changes := localChanges(t, st, before)
+			assert.Equal(before, after)
+			assert.Empty(changes)
 			if !identityChange {
 				require.Empty(books)
 			}

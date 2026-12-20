@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/attachmentstore"
 	"go.kenn.io/msgvault/internal/backupapp"
+	"go.kenn.io/msgvault/internal/carddav"
 	"go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -845,4 +847,56 @@ func TestBackupCaptureFailsLoudlyAfterLogicalDeletion(t *testing.T) {
 	}
 	require.Error(createErr)
 	assert.Contains(createErr.Error(), hash)
+}
+
+func TestCardDAVServeRestore(t *testing.T) {
+	ctx := t.Context()
+	f := newVaultFixture(t)
+	p, err := f.store.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Backup Example"})
+	require.NoError(t, err)
+	_, err = carddav.ReviewExport(ctx, f.store, p.ID, true, "")
+	require.NoError(t, err)
+	device, password, err := f.store.IssueCardDAVDevice(ctx)
+	require.NoError(t, err)
+	repo, err := backup.Init(filepath.Join(t.TempDir(), "repo"))
+	require.NoError(t, err)
+	app := backupapp.New("test")
+	_, err = backup.Create(ctx, repo, app, backup.CreateOptions{DBPath: f.dbPath, ContentDir: f.attDir, DataDir: f.dataDir, ContentSource: f.contentSource()})
+	require.NoError(t, err)
+	_, err = f.store.UpdatePersonDisplayNameContext(ctx, p.ID, p.Revision, new("Edited Example"))
+	require.NoError(t, err)
+	token, err := f.store.CardDAVSyncToken(ctx, device)
+	require.NoError(t, err)
+	result, err := backup.Restore(ctx, repo, app, backup.RestoreOptions{
+		TargetDir: filepath.Join(t.TempDir(), "restored"), PackedContent: backupapp.NewPackedRestoreTarget(packstore.DefaultLimits()),
+	})
+	require.NoError(t, err)
+	restored, err := store.OpenForTest(ctx, result.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = restored.Close() })
+	ok, err := restored.AuthenticateCardDAVDevice(ctx, device, password)
+	require.NoError(t, err)
+	require.True(t, ok)
+	// Withdrawal reuses the sequence of the post-backup edit.
+	require.NoError(t, restored.DisableCardDAVExport(ctx, p.ID))
+	_, _, err = restored.VisitCardDAVChanges(ctx, device, token, 0, false, func(string, string, *store.PersonVCardSnapshot) error { return nil })
+	require.ErrorIs(t, err, store.ErrCardDAVSyncToken)
+}
+
+func TestCardDAVServeRestoreRejectsNewerArchive(t *testing.T) {
+	ctx := t.Context()
+	f := newVaultFixture(t)
+	device, _, err := f.store.IssueCardDAVDevice(ctx)
+	require.NoError(t, err)
+	before, err := f.store.CardDAVSyncToken(ctx, device)
+	require.NoError(t, err)
+	_, err = f.store.DB().ExecContext(ctx, `UPDATE archive_metadata SET value=? WHERE key='schema_version'`, strconv.Itoa(store.SchemaVersion+1))
+	require.NoError(t, err)
+
+	target := backupapp.NewPackedRestoreTarget(packstore.DefaultLimits())
+	_, err = target.OpenRestoreCatalog(ctx, f.store.DB())
+	require.ErrorContains(t, err, "newer than supported")
+	after, err := f.store.CardDAVSyncToken(ctx, device)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
 }

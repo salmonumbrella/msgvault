@@ -928,6 +928,19 @@ func (s *Store) BackupDatabaseContext(ctx context.Context, dst string) (returnEr
 	if _, err := s.DB().ExecContext(ctx, "VACUUM INTO ?", tempPath); err != nil {
 		return fmt.Errorf("vacuum into temporary backup for %s: %w", dst, err)
 	}
+	// A standalone backup can be copied back repeatedly without going
+	// through backup restore. Each copy needs its own key on first startup.
+	dsn, err := sqliteutil.DatabaseDSN(tempPath, "mode=rw")
+	if err != nil {
+		return err
+	}
+	staged, err := sql.Open(sqliteutil.DriverName(), dsn)
+	if err != nil {
+		return fmt.Errorf("open temporary backup: %w", err)
+	}
+	if err := errors.Join(setRestoredCardDAVKey(ctx, staged, ""), staged.Close()); err != nil {
+		return fmt.Errorf("clear backup CardDAV sync key: %w", err)
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -3112,6 +3125,11 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 		return err
 	}
 
+	// Repairing an attribute definition can journal every approved card.
+	// Install the clock first, including on upgrades from phase 1.
+	if err := s.seedCardDAVBook(ctx); err != nil {
+		return fmt.Errorf("initialize CardDAV book: %w", err)
+	}
 	if err := s.EnsureSeededAttributeDefinitionsContext(ctx); err != nil {
 		return fmt.Errorf("ensure seeded attribute definitions: %w", err)
 	}

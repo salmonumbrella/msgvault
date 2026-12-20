@@ -482,6 +482,7 @@ func (s *Store) mergePersonsOnce(
 		if err := s.forceInvalidatePersonEnrichmentTx(ctx, tx, absorbed.ID); err != nil {
 			return err
 		}
+		s.trackCardDAVUID(tx, absorbed.VCardUID)
 		if _, err := tx.ExecContext(ctx, `DELETE FROM persons WHERE id = ?`, absorbed.ID); err != nil {
 			return fmt.Errorf("delete absorbed person: %w", err)
 		}
