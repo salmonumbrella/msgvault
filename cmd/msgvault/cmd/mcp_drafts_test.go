@@ -220,12 +220,16 @@ func TestMCPDelegatedNeverSendsOwnerCredential(t *testing.T) {
 	fixture := newDraftReplyFixture(t)
 	var mu sync.Mutex
 	var headers []http.Header
+	var draftRequests int
 	var record atomic.Bool
 	server := mcpDraftTestDaemon(t, fixture.grantedAdapter(), func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if record.Load() {
 				mu.Lock()
 				headers = append(headers, r.Header.Clone())
+				if r.Method == http.MethodPost && r.URL.Path == "/api/v1/cli/run" {
+					draftRequests++
+				}
 				mu.Unlock()
 			}
 			next.ServeHTTP(w, r)
@@ -235,11 +239,13 @@ func TestMCPDelegatedNeverSendsOwnerCredential(t *testing.T) {
 	record.Store(true)
 	session := mcpDraftTestSession(ctx, t)
 	mcpLookup(t, session, "get_message", map[string]any{"id": fixture.parentID})
-	_, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolDraftReply, Arguments: map[string]any{"message_id": fixture.parentID, "from": testutil.IMAPTestUsername, "body": "reply body"}})
-	require.NoError(err)
+	mu.Lock()
+	before := draftRequests
+	mu.Unlock()
+	mcpLookup(t, session, mcpserver.ToolDraftReply, map[string]any{"message_id": fixture.parentID, "from": testutil.IMAPTestUsername, "body": "reply body"})
 	mu.Lock()
 	defer mu.Unlock()
-	require.GreaterOrEqual(len(headers), 3)
+	require.Equal(before+1, draftRequests)
 	for _, header := range headers {
 		assert.NotEmpty(header.Get(apiprotocol.AgentTokenHeader))
 		for _, key := range []string{"X-Api-Key", "Authorization", "Cookie", apiprotocol.DaemonRuntimeTokenHeader} {

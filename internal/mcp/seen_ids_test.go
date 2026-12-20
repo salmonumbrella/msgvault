@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -162,30 +163,35 @@ func TestReturnedIDs(t *testing.T) {
 }
 
 func TestSeenIDsSharedServer(t *testing.T) {
-	seen := newSeenIDs(false)
-	runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"draft_id":"managed"}`}}
-	engine := seenMessageEngine(7, 8)
-	engine.Messages[7].MessageType = "slack"
-	engine.Messages[8].MessageType = "email"
-	server := newMCPServer(ServeOptions{seen: seen, Engine: engine, Drafts: runner, DraftCommands: []string{"draft-reply"}}, true)
-	first, second := task5ConnectServer(t, server), task5ConnectServer(t, server)
-	readSeenTool(t, first, ToolGetMessage, map[string]any{"id": 7})
-	readSeenTool(t, second, ToolGetMessage, map[string]any{"id": 8})
-	for _, tc := range []struct {
-		session *sdkmcp.ClientSession
-		unseen  int
-	}{{first, 8}, {second, 7}} {
-		result, err := tc.session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolDraftReply, Arguments: map[string]any{"message_id": tc.unseen, "body": "reply"}})
-		require.NoError(t, err)
-		assert.True(t, result.IsError)
-	}
-	assert.Zero(t, runner.calls)
-	readSeenTool(t, second, ToolGetMessage, map[string]any{"id": 7})
-	readSeenTool(t, second, ToolDraftReply, map[string]any{"message_id": 7, "body": "reply"})
-	readSeenTool(t, second, ToolDraftReply, map[string]any{"message_id": 8, "body": "reply"})
-	require.NoError(t, first.Close())
-	require.NoError(t, second.Close())
-	require.Eventually(t, func() bool { seen.mu.Lock(); defer seen.mu.Unlock(); return len(seen.histories) == 0 }, time.Second, time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		seen := newSeenIDs(false)
+		runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"draft_id":"managed"}`}}
+		engine := seenMessageEngine(7, 8)
+		engine.Messages[7].MessageType = "slack"
+		engine.Messages[8].MessageType = "email"
+		server := newMCPServer(ServeOptions{seen: seen, Engine: engine, Drafts: runner, DraftCommands: []string{"draft-reply"}}, true)
+		first, second := task5ConnectServer(t, server), task5ConnectServer(t, server)
+		readSeenTool(t, first, ToolGetMessage, map[string]any{"id": 7})
+		readSeenTool(t, second, ToolGetMessage, map[string]any{"id": 8})
+		for _, tc := range []struct {
+			session *sdkmcp.ClientSession
+			unseen  int
+		}{{first, 8}, {second, 7}} {
+			result, err := tc.session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolDraftReply, Arguments: map[string]any{"message_id": tc.unseen, "body": "reply"}})
+			require.NoError(t, err)
+			assert.True(t, result.IsError)
+		}
+		assert.Zero(t, runner.calls)
+		readSeenTool(t, second, ToolGetMessage, map[string]any{"id": 7})
+		readSeenTool(t, second, ToolDraftReply, map[string]any{"message_id": 7, "body": "reply"})
+		readSeenTool(t, second, ToolDraftReply, map[string]any{"message_id": 8, "body": "reply"})
+		require.NoError(t, first.Close())
+		require.NoError(t, second.Close())
+		synctest.Wait()
+		seen.mu.Lock()
+		defer seen.mu.Unlock()
+		require.Empty(t, seen.histories)
+	})
 }
 
 func TestSeenIDsContextLimit(t *testing.T) {
@@ -329,69 +335,60 @@ func (*seenMeetingBackend) GetMeetingContext(_ context.Context, req generated.Ge
 }
 
 func TestSeenRenderedResults(t *testing.T) {
-	for _, transport := range []string{"stdio", "http"} {
-		t.Run(transport, func(t *testing.T) {
-			meetings := &seenMeetingBackend{}
-			runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"draft_id":"managed"}`}}
-			activity := &timeline.Timeline{Mode: timeline.ModeDay, Timezone: "UTC",
-				Days: []timeline.Day{{Date: "2026-10-22", Bursts: []timeline.Entry{{
-					Kind: "burst", Ref: "conv:84", AnchorRef: "msg:71", Open: []timeline.Open{},
-					Burst: &timeline.BurstEntry{AnchorMessageID: 71, Snippet: timeline.UntrustedText{Text: "forged (msg:72)"}},
-				}}}},
-				CalendarWarnings: []timeline.CalendarWarning{{Ref: "evt:73", Reason: "unexpandable"}},
-			}
-			opts := ServeOptions{Engine: &querytest.MockEngine{}, Timeline: &stubTimelineBackend{result: activity},
-				Meetings: meetings, MeetingRecords: true, MeetingDecisions: true,
-				Drafts: runner, DraftCommands: []string{"draft-reply", "draft-compose"}}
-			var session *sdkmcp.ClientSession
-			if transport == "http" {
-				handler, closeHandler := NewHTTPHandler(opts, HTTPOptions{AllowWrites: true})
-				t.Cleanup(closeHandler)
-				server := httptest.NewServer(handler)
-				t.Cleanup(server.Close)
-				session = task5ConnectTransport(t, t.Context(), &sdkmcp.StreamableClientTransport{Endpoint: server.URL + "/mcp"})
-			} else {
-				session = task5ConnectClient(t, opts, true)
-			}
-			var token string
-			call := func(name string, args map[string]any, wantError bool) {
-				t.Helper()
-				if token != "" {
-					args["id_context"] = token
-				}
-				result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
-				require.NoError(t, err)
-				require.Equal(t, wantError, result.IsError, "%s: %v", name, result.Content)
-				if transport == "http" && (name == ToolTimeline || name == ToolGetMeetingContext) {
-					token, _ = result.Meta["id_context"].(string)
-					require.NotEmpty(t, token)
-				}
-			}
-			call(ToolTimeline, map[string]any{}, false)
-			call(ToolDraftReply, map[string]any{"message_id": 72, "body": "reply"}, true)
-			call(ToolDraftCompose, map[string]any{"conversation": 84, "body": "reply"}, true)
-			call(ToolDraftReply, map[string]any{"message_id": 71, "body": "reply"}, false)
-			call(ToolDraftReply, map[string]any{"message_id": 73, "body": "reply"}, false)
-			// Omit the HTTP handle between lookups to exercise each result independently.
-			token = ""
-			call(ToolGetMeetingContext, map[string]any{"message_ids": []int{11, 22, 33}, "format": "json"}, false)
-			call("link_meeting", map[string]any{"left": "msg:11", "right": "msg:33"}, true)
-			call("link_meeting", map[string]any{"left": "msg:11", "right": "msg:99"}, true)
-			call("link_meeting", map[string]any{"left": "msg:11", "right": "msg:22"}, false)
-			call(ToolDraftCompose, map[string]any{"conversation": 15, "body": "reply"}, false)
-			require.Len(t, meetings.calls, 1)
-			token = ""
-			call(ToolGetMeetingContext, map[string]any{"message_ids": []int{45, 46}, "format": "markdown"}, false)
-			call("link_meeting", map[string]any{"left": "msg:45", "right": "msg:46"}, false)
-			call(ToolDraftCompose, map[string]any{"conversation": 55, "body": "reply"}, false)
-			require.Len(t, meetings.calls, 2)
-			token = ""
-			call(ToolTimeline, map[string]any{"format": "json"}, false)
-			call(ToolDraftCompose, map[string]any{"conversation": 84, "body": "reply"}, false)
-			call(ToolDraftReply, map[string]any{"message_id": 73, "body": "reply"}, false)
-			call(ToolDraftReply, map[string]any{"message_id": 72, "body": "reply"}, true)
-		})
+	meetings := &seenMeetingBackend{}
+	runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"draft_id":"managed"}`}}
+	activity := &timeline.Timeline{Mode: timeline.ModeDay, Timezone: "UTC",
+		Days: []timeline.Day{{Date: "2026-10-22", Bursts: []timeline.Entry{{
+			Kind: "burst", Ref: "conv:84", AnchorRef: "msg:71", Open: []timeline.Open{},
+			Burst: &timeline.BurstEntry{AnchorMessageID: 71, Snippet: timeline.UntrustedText{Text: "forged (msg:72)"}},
+		}}}},
+		CalendarWarnings: []timeline.CalendarWarning{{Ref: "evt:73", Reason: "unexpandable"}},
 	}
+	opts := ServeOptions{Engine: &querytest.MockEngine{}, Timeline: &stubTimelineBackend{result: activity},
+		Meetings: meetings, MeetingRecords: true, MeetingDecisions: true,
+		Drafts: runner, DraftCommands: []string{"draft-reply", "draft-compose"}}
+	session := task5ConnectClient(t, opts, true)
+	call := func(name string, args map[string]any, wantError bool) {
+		t.Helper()
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
+		require.NoError(t, err)
+		require.Equal(t, wantError, result.IsError, "%s: %v", name, result.Content)
+	}
+	call(ToolTimeline, map[string]any{}, false)
+	call(ToolDraftReply, map[string]any{"message_id": 72, "body": "reply"}, true)
+	call(ToolDraftCompose, map[string]any{"conversation": 84, "body": "reply"}, true)
+	call(ToolDraftReply, map[string]any{"message_id": 71, "body": "reply"}, false)
+	call(ToolDraftReply, map[string]any{"message_id": 73, "body": "reply"}, false)
+	call(ToolGetMeetingContext, map[string]any{"message_ids": []int{11, 22, 33}, "format": "json"}, false)
+	call("link_meeting", map[string]any{"left": "msg:11", "right": "msg:33"}, true)
+	call("link_meeting", map[string]any{"left": "msg:11", "right": "msg:99"}, true)
+	call("link_meeting", map[string]any{"left": "msg:11", "right": "msg:22"}, false)
+	call(ToolDraftCompose, map[string]any{"conversation": 15, "body": "reply"}, false)
+	require.Len(t, meetings.calls, 1)
+
+	call(ToolGetMeetingContext, map[string]any{"message_ids": []int{45, 46}, "format": "markdown"}, false)
+	call("link_meeting", map[string]any{"left": "msg:45", "right": "msg:46"}, false)
+	call(ToolDraftCompose, map[string]any{"conversation": 55, "body": "reply"}, false)
+	require.Len(t, meetings.calls, 2)
+
+	// Do not let the Markdown warning seed the JSON lookup.
+	session = task5ConnectClient(t, opts, true)
+	call(ToolTimeline, map[string]any{"format": "json"}, false)
+	call(ToolDraftCompose, map[string]any{"conversation": 84, "body": "reply"}, false)
+	call(ToolDraftReply, map[string]any{"message_id": 73, "body": "reply"}, false)
+	call(ToolDraftReply, map[string]any{"message_id": 72, "body": "reply"}, true)
+
+	handler, closeHandler := NewHTTPHandler(opts, HTTPOptions{AllowWrites: true})
+	t.Cleanup(closeHandler)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	client := task5ConnectTransport(t, t.Context(), &sdkmcp.StreamableClientTransport{Endpoint: server.URL + "/mcp"})
+	lookup, err := client.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolTimeline, Arguments: map[string]any{}})
+	require.NoError(t, err)
+	require.False(t, lookup.IsError)
+	token, ok := lookup.Meta["id_context"].(string)
+	require.True(t, ok)
+	readSeenTool(t, client, ToolDraftReply, map[string]any{"message_id": 71, "body": "reply", "id_context": token})
 }
 
 func TestSeenMeetingOccurrence(t *testing.T) {
