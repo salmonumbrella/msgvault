@@ -47,14 +47,15 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newFakeBeeper(t)
-	chat := recentChat()
+	chat := budgetTestChat("!receipts:beeper.local", 2, time.Now().UTC().Add(-time.Hour))
 	for i := range chat.Msgs {
 		m := &chat.Msgs[i]
 		m.IsSender = true
 		m.SenderID = "@me:beeper.local"
 		m.SenderName = "Test User"
 	}
-	old, recent := &chat.Msgs[0], &chat.Msgs[4]
+	old, recent := &chat.Msgs[0], &chat.Msgs[1]
+	originalBody := old.Text
 	old.Timestamp = old.Timestamp.Add(-48 * time.Hour)
 	recent.Seen = false
 	recent.SendStatus = map[string]any{"status": "PENDING"}
@@ -85,11 +86,14 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	assert.Equal(t, "PENDING", initial.SendStatus)
 	assert.Nil(t, initial.DeliveryObservedAt)
 
-	// Simulate a pre-feature row with identical raw bytes and other metadata.
-	require.NoError(t, st.SetMessageMetadataContext(ctx, id, sql.NullString{String: `{"keep":true,"beeper_status":{"extension":{"future":42}}}`, Valid: true}))
+	// Repair missing observations even when raw bytes match. A stored
+	// unknown send state must never appear as a provider report.
+	require.NoError(t, st.SetMessageMetadataContext(ctx, id, sql.NullString{String: `{"keep":true,"beeper_status":{"extension":{"future":42},"send_status":"private","send_observed_at":"2026-10-05T12:00:00Z"}}`, Valid: true}))
+	assert.Nil(t, read(id))
 	syncChat()
 	restored := read(id)
 	require.NotNil(t, restored)
+	require.NotNil(t, restored.SeenObservedAt)
 	assert.Equal(t, new(false), restored.SeenByAny)
 
 	old.AccountID = "foreign"
@@ -101,12 +105,17 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	recent.Seen = nil
 	recent.SendStatus = map[string]any{"status": "SUCCESS", "error": "secret", "reason": "secret", "deliveredToUsers": []string{"hidden"}}
 	syncChat()
+	metadata, err := st.GetMessageMetadataContext(ctx, id)
+	require.NoError(t, err)
+	assert.NotContains(t, metadata.String, "secret")
+	assert.NotContains(t, metadata.String, "hidden")
 	delivered := read(id)
 	require.NotNil(t, delivered)
+	require.NotNil(t, delivered.SendObservedAt)
 	assert.Equal(t, restored.SeenObservedAt, delivered.SeenObservedAt)
 	assert.Equal(t, new(false), delivered.SeenByAny)
 	assert.True(t, delivered.DeliveredToAny)
-	assert.NotNil(t, delivered.DeliveryObservedAt)
+	require.NotNil(t, delivered.DeliveryObservedAt)
 	assert.Equal(t, "SUCCESS", delivered.SendStatus)
 	archivedOld := read(oldID)
 	require.NotNil(t, archivedOld)
@@ -117,12 +126,13 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	syncChat()
 	seen := read(id)
 	require.NotNil(t, seen)
+	require.NotNil(t, seen.SeenObservedAt)
 	assert.Equal(t, new(true), seen.SeenByAny)
 	assert.Equal(t, delivered.SendObservedAt, seen.SendObservedAt)
 	assert.Equal(t, delivered.DeliveryObservedAt, seen.DeliveryObservedAt)
 	syncChat()
 	assert.Equal(t, seen, read(id))
-	metadata, err := st.GetMessageMetadataContext(ctx, id)
+	metadata, err = st.GetMessageMetadataContext(ctx, id)
 	require.NoError(t, err)
 	assert.Contains(t, metadata.String, "keep")
 	assert.Contains(t, metadata.String, "future")
@@ -135,7 +145,7 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	msg, err := engine.GetMessage(ctx, oldID)
 	require.NoError(t, err)
 	require.NotNil(t, msg)
-	assert.Equal(t, "steady 0", msg.BodyText)
+	assert.Equal(t, originalBody, msg.BodyText)
 	assert.Equal(t, archivedOld, msg.BeeperStatus)
 	window, err := st.GetConversationWindowContext(ctx, msg.ConversationID, id, 0, 0, nil, nil)
 	require.NoError(t, err)
@@ -143,32 +153,13 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	require.Len(t, window.Messages, 1)
 	assert.Equal(t, seen, window.Messages[0].BeeperStatus)
 	assert.Empty(t, f.requests())
-}
 
-func TestBeeperReceiptPreservesUnsupportedVersion(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	f := newFakeBeeper(t)
-	chat := recentChat()
-	m := &chat.Msgs[4]
-	m.IsSender, m.SenderID, m.SenderName, m.Seen = true, "@me:beeper.local", "Test User", true
-	f.addChat(chat)
-	imp, st, done := newTestImporter(t, f)
-	t.Cleanup(done)
-	opts := ImportOptions{AccountID: "signal", NoMedia: true}
-	initial, err := imp.Import(ctx, opts)
-	require.NoError(t, err)
-	ids, err := st.MessageExistsBatchContext(ctx, initial.SourceID, []string{m.ID})
-	require.NoError(t, err)
-	id := ids[m.ID]
+	// A future writer may reuse familiar fields with different meanings.
 	const future = `{"beeper_status":{"version":2,"seen_by_any":false,"seen_observed_at":"2026-10-05T12:00:00Z","extra":42}}`
 	require.NoError(t, st.SetMessageMetadataContext(ctx, id, sql.NullString{String: future, Valid: true}))
-	_, err = imp.Import(ctx, opts)
-	require.NoError(t, err)
-	msg, err := st.GetMessageContext(ctx, id)
-	require.NoError(t, err)
-	assert.Nil(t, msg.BeeperStatus)
-	metadata, err := st.GetMessageMetadataContext(ctx, id)
+	syncChat()
+	assert.Nil(t, read(id))
+	metadata, err = st.GetMessageMetadataContext(ctx, id)
 	require.NoError(t, err)
 	assert.JSONEq(t, future, metadata.String)
 }
@@ -280,7 +271,7 @@ func TestBeeperReceiptsQuietChatAndFullRecovery(t *testing.T) {
 func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 	ctx := t.Context()
 	f := newFakeBeeper(t)
-	chat := recentChat()
+	chat := budgetTestChat("!receipts:beeper.local", 2, time.Now().UTC().Add(-time.Hour))
 	for i := range chat.Msgs {
 		m := &chat.Msgs[i]
 		m.IsSender, m.SenderID, m.SenderName, m.Seen = true, "@me:beeper.local", "Test User", false
@@ -303,13 +294,13 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 	assert.NotContains(t, trace.String(), "SELECT metadata FROM messages WHERE id =")
 	trace.Reset()
 
-	// All five archived reports are unchanged and older than the cutoff.
+	// Both archived reports are unchanged and older than the cutoff.
 	// One archive lookup and one metadata batch cover the entire page.
 	cc := &chatScope{sourceID: initial.SourceID, chatID: chat.ID, opts: opts, cs: &ChatState{}}
 	sum := &ImportSummary{}
 	require.NoError(t, imp.reconcileChat(ctx, cc, time.Now(), false, sum))
 	require.Zero(t, sum.FetchErrors)
 	queries := strings.Count(trace.String(), `"msg":"sql`)
-	require.Positive(t, queries)
+	require.Contains(t, trace.String(), "SELECT source_message_id, id, metadata FROM messages")
 	assert.LessOrEqual(t, queries, 2)
 }

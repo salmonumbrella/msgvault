@@ -101,6 +101,7 @@ func TestAgentReadsThroughMCPSDK(t *testing.T) {
 	}{
 		{ToolGetMessage, map[string]any{"id": ids[0]}, false},
 		{ToolGetMessage, map[string]any{"id": ids[1]}, true},
+		{ToolListThread, map[string]any{"id": ids[1]}, true},
 		{ToolGetStats, map[string]any{}, false},
 		{ToolListMessages, map[string]any{}, false},
 		{ToolSearchByDomains, map[string]any{"domains": "example.test"}, false},
@@ -302,24 +303,15 @@ func TestAgentAttachmentChunksReauthorize(t *testing.T) {
 func TestBeeperReceiptAgentReads(t *testing.T) {
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
-	add := func(identifier string, outgoing bool) (int64, int64) {
-		t.Helper()
-		src, err := st.GetOrCreateSource("beeper", identifier)
-		require.NoError(t, err)
-		conv, err := st.EnsureConversation(ctx, src.ID, "chat-"+identifier, "Synthetic")
-		require.NoError(t, err)
-		id, err := st.UpsertMessage(&store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: "item-" + identifier, MessageType: "beeper", IsFromMe: outgoing})
-		require.NoError(t, err)
-		require.NoError(t, st.SetMessageMetadataContext(ctx, id, sql.NullString{Valid: true, String: `{"beeper_status":{"seen_by_any":false,"seen_observed_at":"2026-10-05T12:00:00Z","send_status":"private","send_observed_at":"2026-10-05T12:00:00Z","error":"private","deliveredToUsers":["private"]}}`}))
-		return src.ID, id
-	}
-	source, id := add("permitted", true)
-	_, other := add("outside", true)
-	_, incoming := add("incoming", false)
-	owner := newAgentReadOwner(t, st, false)
-	msg, err := owner.GetMessageContext(ctx, incoming)
+	source, err := st.GetOrCreateSource("beeper", "permitted")
 	require.NoError(t, err)
-	assert.Nil(t, msg.BeeperStatus)
+	conv, err := st.EnsureConversation(ctx, source.ID, "chat", "Synthetic")
+	require.NoError(t, err)
+	message := &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "item", MessageType: "beeper", IsFromMe: true}
+	id, err := st.UpsertMessageContext(ctx, message)
+	require.NoError(t, err)
+	require.NoError(t, st.SetMessageMetadataContext(ctx, id, sql.NullString{Valid: true, String: `{"beeper_status":{"extension":"private","seen_by_any":false,"seen_observed_at":"2026-10-05T12:00:00Z"}}`}))
+	owner := newAgentReadOwner(t, st, false)
 	detail, err := daemonclient.NewEngineAdapter(owner).GetMessage(ctx, id)
 	require.NoError(t, err)
 	require.NotNil(t, detail)
@@ -330,7 +322,7 @@ func TestBeeperReceiptAgentReads(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, cli)
 	assert.Equal(t, want, cli.BeeperStatus)
-	session := agentReadSession(t, owner, "receipt reader", []string{"message.read"}, source)
+	session := agentReadSession(t, owner, "receipt reader", []string{"message.read"}, source.ID)
 	for _, tool := range []string{ToolGetMessage, ToolListThread} {
 		t.Run(tool, func(t *testing.T) {
 			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: map[string]any{"id": id}})
@@ -346,10 +338,15 @@ func TestBeeperReceiptAgentReads(t *testing.T) {
 				require.True(t, ok)
 			}
 			assert.Equal(t, map[string]any{"seen_by_any": false, "seen_observed_at": "2026-10-05T12:00:00Z"}, data["beeper_status"])
-			denied, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: map[string]any{"id": other}})
-			require.NoError(t, err)
-			assert.True(t, denied.IsError)
-			assert.NotContains(t, task5SDKResultText(denied), "beeper_status")
 		})
 	}
+
+	// A sender correction leaves archived metadata in place. The read path
+	// must stop projecting the old outgoing receipt.
+	message.IsFromMe = false
+	_, err = st.UpsertMessageContext(ctx, message)
+	require.NoError(t, err)
+	incoming, err := owner.GetMessageContext(ctx, id)
+	require.NoError(t, err)
+	assert.Nil(t, incoming.BeeperStatus)
 }
