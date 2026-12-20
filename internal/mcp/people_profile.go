@@ -251,15 +251,15 @@ func getPersonProfileDefinition(_ *handlers) toolDefinition {
 }
 
 type scopedPersonProfile struct {
-	PersonID    int64    `json:"person_id"`
-	DisplayName string   `json:"display_name"`
-	Emails      []string `json:"emails"`
-	Phones      []string `json:"phones"`
+	PersonID       int64    `json:"person_id"`
+	ParticipantIDs []int64  `json:"participant_ids"`
+	Emails         []string `json:"emails"`
+	Phones         []string `json:"phones"`
 }
 
 func scopedPersonProfileDefinition() toolDefinition {
 	d := getPersonProfileDefinition(nil)
-	d.description = "Read a saved name and email and phone identities observed in granted sources."
+	d.description = "Read participant IDs, emails and phone numbers observed in granted sources."
 	d.inputSchema = closedObject(map[string]*jsonschema.Schema{toolArgPersonID: safeIDSchema("Durable person profile ID")}, toolArgPersonID)
 	d.outputSchema = outputSchemaFor[scopedPersonProfile]()
 	return d
@@ -301,6 +301,9 @@ func (h *handlers) getPersonProfile(ctx context.Context, req toolRequest) (*tool
 	}
 	if err != nil {
 		if personProfileMissing(err) {
+			if h.delegatedOnly {
+				return toolErrorResult("person profile not found. Use list_directory_people to find a person_id"), nil
+			}
 			return toolErrorResult(personProfileNotFoundMessage), nil
 		}
 		var coded daemonAPIErrorCoder
@@ -314,7 +317,7 @@ func (h *handlers) getPersonProfile(ctx context.Context, req toolRequest) (*tool
 	}
 	if h.delegatedOnly {
 		return jsonResult(scopedPersonProfile{
-			PersonID: profile.Person.ID, DisplayName: profileDisplayLabel(profile.Person),
+			PersonID: profile.Person.ID, ParticipantIDs: profile.Person.ParticipantIDs,
 			Emails: profileContactValues(profile.ContactPoints, store.ContactAddressEmail, skipServiceHandles),
 			Phones: profileContactValues(profile.ContactPoints, store.ContactAddressPhone, keepServiceHandles),
 		})

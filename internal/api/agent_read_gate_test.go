@@ -1254,7 +1254,7 @@ func TestAgentPersonRead(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	src, msg, err := testutil.CreateIndexedSourceMessage(ctx, st, "work@example.test", "work", "Subject", "Body")
 	require.NoError(t, err)
-	_, outside, err := testutil.CreateIndexedSourceMessage(ctx, st, "home@example.test", "home", "Subject", "Body")
+	home, outside, err := testutil.CreateIndexedSourceMessage(ctx, st, "home@example.test", "home", "Subject", "Body")
 	require.NoError(t, err)
 	participant := func(name string) int64 {
 		t.Helper()
@@ -1268,7 +1268,8 @@ func TestAgentPersonRead(t *testing.T) {
 		require.NoError(t, err)
 		return p
 	}
-	sender, recipient, roster, hidden, other := participant("sender"), participant("recipient"), participant("roster"), participant("hidden"), participant("other")
+	other := participant("private-alias") // The first named member seeds the saved name.
+	sender, recipient, roster, hidden := participant("sender"), participant("recipient"), participant("roster"), participant("hidden")
 	conv, err := st.EnsureConversation(ctx, src.ID, "second", "Second")
 	require.NoError(t, err)
 	_, err = st.UpsertMessageContext(ctx, &store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: "second", MessageType: "email", SenderID: sql.NullInt64{Int64: sender, Valid: true}})
@@ -1278,13 +1279,17 @@ func TestAgentPersonRead(t *testing.T) {
 	require.NoError(t, st.ReplaceMessageRecipients(outside, "to", []int64{hidden, other}, nil))
 	_, err = st.LinkParticipants(recipient, other)
 	require.NoError(t, err)
-	a, b, c, d := promote(sender, "Alice"), promote(hidden, "Bob"), promote(recipient, "Carol"), promote(roster, "Dan")
+	a, b := promote(sender, "Zoe"), promote(hidden, "Bob")
+	c, _, err := st.CreatePersonFromParticipantContext(ctx, recipient)
+	require.NoError(t, err)
+	require.Equal(t, new("private-alias"), c.DisplayName)
+	d := promote(roster, "Dan")
 	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{HomeDir: t.TempDir(), Server: config.ServerConfig{APIKey: "owner", AgentAccess: true, AuthRateLimitRPS: new(0.0)}}, Store: scopedPeopleTestStore{st}, Logger: testLogger()})
 	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
 	ref := agentgrant.SourceRef{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}
-	issue := func(source agentgrant.SourceRef) string {
+	issue := func(sources ...agentgrant.SourceRef) string {
 		t.Helper()
-		_, token, _, err := srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.PermissionPersonRead}, []agentgrant.SourceRef{source}, time.Time{})
+		_, token, _, err := srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.PermissionPersonRead}, sources, time.Time{})
 		require.NoError(t, err)
 		return token
 	}
@@ -1314,6 +1319,7 @@ func TestAgentPersonRead(t *testing.T) {
 	var person store.Person
 	require.NoError(t, json.Unmarshal(profile.Body.Bytes(), &person))
 	assert.Equal(t, []int64{recipient}, person.ParticipantIDs)
+	assert.NotContains(t, profile.Body.String(), "display_name")
 	assert.Empty(t, person.VCardUID)
 	assert.Zero(t, person.Revision)
 	assert.Zero(t, person.CreatedAt)
@@ -1322,6 +1328,7 @@ func TestAgentPersonRead(t *testing.T) {
 	owner := get("", profilePath, 200)
 	assert.NotEmpty(t, owner.Header().Get("ETag"))
 	assert.Contains(t, owner.Body.String(), c.VCardUID)
+	assert.Contains(t, owner.Body.String(), "private-alias")
 	cursor, firstCursor := "", ""
 	for _, expected := range []*store.Person{a, c, d} {
 		w := get(token, "/directory?limit=1&cursor="+cursor, 200)
@@ -1330,7 +1337,7 @@ func TestAgentPersonRead(t *testing.T) {
 		require.Len(t, page.People, 1)
 		row := page.People[0]
 		assert.Equal(t, expected.ID, row.ID)
-		assert.Equal(t, expected.DisplayName, row.DisplayName)
+		assert.NotContains(t, w.Body.String(), "display_name")
 		assert.Empty(t, row.ContactState)
 		assert.Empty(t, row.VCardUID)
 		assert.Zero(t, row.Revision)
@@ -1347,10 +1354,22 @@ func TestAgentPersonRead(t *testing.T) {
 	assert.Empty(t, cursor)
 	_, err = st.UpdatePersonDisplayNameContext(ctx, a.ID, a.Revision, new("Updated"))
 	require.NoError(t, err)
-	get(token, "/directory?cursor="+firstCursor, 400)
+	next := get(token, "/directory?limit=1&cursor="+firstCursor, 200)
+	var afterRename DirectoryPeopleResponse
+	require.NoError(t, json.Unmarshal(next.Body.Bytes(), &afterRename))
+	require.Len(t, afterRename.People, 1)
+	assert.Equal(t, c.ID, afterRename.People[0].ID)
+	// The first person remains visible, but the second grant also includes Bob.
+	homeRef := agentgrant.SourceRef{ID: home.ID, Type: home.SourceType, Identifier: home.Identifier}
+	both := issue(ref, homeRef)
+	get(both, "/directory?cursor="+firstCursor, 400)
+	var broader DirectoryPeopleResponse
+	require.NoError(t, json.Unmarshal(get(both, "/directory?limit=1", 200).Body.Bytes(), &broader))
+	require.NotEmpty(t, broader.NextCursor)
+	get(issue(homeRef, ref), "/directory?cursor="+broader.NextCursor, 200)
 	_, wrong, _, err := srv.agentGrants.Issue("messages", []agentgrant.Permission{agentgrant.PermissionMessageRead}, []agentgrant.SourceRef{ref}, time.Time{})
 	require.NoError(t, err)
-	for _, filter := range []string{"address=hidden", "q=Alice", "category=friend", "sort=last_contact_desc", "cursor=bad"} {
+	for _, filter := range []string{"address=hidden", "q=Alice", "category=friend", "sort=name", "sort=last_contact_desc", "cursor=bad"} {
 		get(token, "/directory?"+filter, 400)
 	}
 	get(token, profilePath+"/tracking", 401)

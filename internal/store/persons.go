@@ -574,9 +574,8 @@ func (s *Store) GetPerson(id int64) (*Person, error) {
 func (s *Store) GetPersonContext(ctx context.Context, id int64) (*Person, error) {
 	if sourcescope.Restricted(ctx) {
 		where, args := participantInSourcesWhere("pp.participant_id", sourcescope.IDs(ctx))
-		rows, err := ReadDBContext(ctx, s.db.DB).QueryContext(ctx, s.Rebind(`SELECT p.display_name, pp.participant_id
-            FROM persons p JOIN person_participants pp ON pp.person_id=p.id
-            WHERE p.id=? AND `+where+` ORDER BY pp.participant_id`), append([]any{id}, args...)...)
+		rows, err := ReadDBContext(ctx, s.db.DB).QueryContext(ctx, s.Rebind(`SELECT pp.participant_id
+            FROM person_participants pp WHERE pp.person_id=? AND `+where+` ORDER BY pp.participant_id`), append([]any{id}, args...)...)
 		if err != nil {
 			return nil, err
 		}
@@ -584,7 +583,7 @@ func (s *Store) GetPersonContext(ctx context.Context, id int64) (*Person, error)
 		person := &Person{ID: id}
 		for rows.Next() {
 			var pid int64
-			if err := rows.Scan(&person.DisplayName, &pid); err != nil {
+			if err := rows.Scan(&pid); err != nil {
 				return nil, err
 			}
 			person.ParticipantIDs = append(person.ParticipantIDs, pid)

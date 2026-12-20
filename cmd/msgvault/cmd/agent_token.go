@@ -222,7 +222,7 @@ func init() {
 	agentTokenIssueCmd.Flags().StringArrayVar(&agentTokenSenders, "sender", nil,
 		"Restrict one source's sender identity (repeat as SOURCE_ID=ADDRESS)")
 	agentTokenIssueCmd.Flags().StringArrayVar(&agentTokenIncomingSenders, "incoming-sender", nil,
-		"Restrict reads and archive writes to incoming From addresses (repeat as SOURCE_ID=ADDRESS)")
+		"Restrict reads and archive writes to incoming From addresses (repeat as SOURCE_ID=ADDRESS, incompatible with person.read)")
 	agentTokenIssueCmd.Flags().BoolVar(&agentTokenJSON, flagJSON, false, "Output as JSON")
 	agentTokenListCmd.Flags().BoolVar(&agentTokenJSON, flagJSON, false, "Output as JSON")
 }

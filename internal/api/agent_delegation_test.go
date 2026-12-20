@@ -36,8 +36,8 @@ type delegatedReadFixture struct {
 
 func delegatedReads(identifier string, id, note, attachmentID int64, hash string, personID int64) map[string]delegatedReadFixture {
 	return map[string]delegatedReadFixture{
-		"getPersonProfile":        {fmt.Sprintf("/api/v1/people/%d", personID), "Scoped Reader", agentgrant.PermissionPersonRead},
-		"listDirectoryPeople":     {"/api/v1/people/directory", "Scoped Reader", agentgrant.PermissionPersonRead},
+		"getPersonProfile":        {fmt.Sprintf("/api/v1/people/%d", personID), fmt.Sprintf(`"id":%d`, personID), agentgrant.PermissionPersonRead},
+		"listDirectoryPeople":     {"/api/v1/people/directory", fmt.Sprintf(`"id":%d`, personID), agentgrant.PermissionPersonRead},
 		"listPersonIdentities":    {fmt.Sprintf("/api/v1/people/%d/identities", personID), identifier, agentgrant.PermissionPersonRead},
 		"searchCLI":               {"/api/v1/cli/search?q=glacier", identifier, agentgrant.PermissionSearchRead},
 		"searchMessages":          {"/api/v1/search?q=glacier", identifier, agentgrant.PermissionSearchRead},

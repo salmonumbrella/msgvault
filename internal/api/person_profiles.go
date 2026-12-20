@@ -376,7 +376,7 @@ func (s *Server) handleDirectoryPeople(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if sourcescope.Restricted(r.Context()) {
 		for key := range r.URL.Query() {
-			if key != "limit" && key != "sort" && key != "cursor" {
+			if key != "limit" && key != "cursor" {
 				s.rejectBadParam(w, fmt.Errorf("%w: unsupported scoped directory filter", store.ErrInvalidDirectoryQuery))
 				return
 			}

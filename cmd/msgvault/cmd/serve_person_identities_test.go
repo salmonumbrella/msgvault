@@ -240,25 +240,53 @@ func TestScopedPersonIdentitiesRequireExactSourceEvidence(t *testing.T) {
 	require.NoError(t, err)
 	pid, err := st.EnsureParticipant("private@example.test", "Reader", "example.test")
 	require.NoError(t, err)
-	for _, value := range []string{"public@example.test", "hidden@example.test", "observed@example.test"} {
+	for _, value := range []string{"públic@example.test", "hidden@example.test", "OBSERVÉD@example.test"} {
 		_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO participant_identifiers(participant_id,identifier_type,identifier_value,is_primary) VALUES (?,'email',?,FALSE)`), pid, value)
 		require.NoError(t, err)
 	}
-	require.NoError(t, st.ReplaceMessageRecipientSetContext(ctx, msg, store.RecipientSet{Type: "to", ParticipantIDs: []int64{pid}, EmailAddresses: []string{"PUBLIC@example.test"}}))
-	for sourceID, value := range map[int64]string{granted.ID: "observed@example.test", other.ID: "hidden@example.test"} {
+	require.NoError(t, st.ReplaceMessageRecipientSetContext(ctx, msg, store.RecipientSet{Type: "to", ParticipantIDs: []int64{pid}, EmailAddresses: []string{"PÚBLIC@example.test"}}))
+	for sourceID, value := range map[int64]string{granted.ID: "OBSERVÉD@example.test", other.ID: "hidden@example.test"} {
 		_, err = st.RecordContactObservationContext(ctx, pid, store.ParticipantContactObservationInput{
 			SourceID: &sourceID, AddressKind: store.ContactAddressEmail, OriginalValue: value, Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceArchiveObservation},
 		})
 		require.NoError(t, err)
+	}
+	for _, source := range []struct {
+		id          int64
+		phone, user string
+	}{
+		{granted.ID, "+15555550111", "user-1"},
+		{other.ID, "+15555550112", "user-2"},
+	} {
+		_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO participant_identifiers(participant_id,identifier_type,identifier_value,is_primary)
+ VALUES (?,'phone',?,FALSE),(?,'test',?,FALSE)`), pid, source.phone, pid, source.user)
+		require.NoError(t, err)
+		for _, observation := range []store.ParticipantContactObservationInput{
+			{AddressKind: store.ContactAddressPhone, OriginalValue: source.phone},
+			{AddressKind: store.ContactAddressProviderIdentity, OriginalValue: source.user, ProviderUserID: &source.user},
+		} {
+			observation.SourceID = &source.id
+			observation.Envelope.Source = store.ProvenanceArchiveObservation
+			_, err = st.RecordContactObservationContext(ctx, pid, observation)
+			require.NoError(t, err)
+		}
 	}
 	person, _, err := st.CreatePersonFromParticipantContext(ctx, pid)
 	require.NoError(t, err)
 	adapter := &storeAPIAdapter{store: st}
 	rows, err := adapter.ListPersonIdentitiesContext(sourcescope.WithSourceIDs(ctx, []int64{granted.ID}), person.ID)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []api.PersonIdentity{{Kind: "email", Value: "public@example.test", Supported: true}, {Kind: "email", Value: "observed@example.test", Supported: true}}, rows)
+	assert.ElementsMatch(t, []api.PersonIdentity{
+		{Kind: "email", Value: "públic@example.test", Supported: true},
+		{Kind: "email", Value: "OBSERVÉD@example.test", Supported: true},
+		{Kind: "phone", Value: "+15555550111"},
+		{Kind: "test", Value: "user-1"},
+	}, rows)
 	owner, err := adapter.ListPersonIdentitiesContext(ctx, person.ID)
 	require.NoError(t, err)
+	assert.Subset(t, owner, rows)
+	assert.Contains(t, owner, api.PersonIdentity{Kind: "phone", Value: "+15555550112"})
+	assert.Contains(t, owner, api.PersonIdentity{Kind: "test", Value: "user-2"})
 	assert.Contains(t, owner, api.PersonIdentity{Kind: "email", Value: "hidden@example.test", Supported: true})
 	assert.Contains(t, owner, api.PersonIdentity{Kind: "email", Value: "private@example.test", Supported: true})
 }

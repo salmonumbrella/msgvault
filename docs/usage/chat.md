@@ -389,16 +389,16 @@ alongside message reads. A saved person is visible if a linked participant
 sent or received a message or belonged to a conversation in a granted
 source. Incoming sender restrictions cannot be combined with this permission.
 
-- Call `list_directory_people` or `GET /api/v1/people/directory` to browse IDs
-  and saved names with `limit`, `cursor` and optional `sort=name`.
-- Pass a `person_id` to `get_person_profile` for the saved name, emails and
-  phone numbers. The HTTP API returns the ID, name and matching participant
+- Call `list_directory_people` or `GET /api/v1/people/directory` to browse people
+  by ascending person ID. Only `limit` and `cursor` are available.
+- Pass a `person_id` to `get_person_profile` for matching participant IDs,
+  emails and phone numbers. The HTTP API returns the person and participant
   IDs at `GET /api/v1/people/{id}`. Fetch archived identities separately at
   `GET /api/v1/people/{id}/identities`. Each value requires an observation
   or recipient address in a granted source.
 
 Both HTTP detail routes return the same 404 for hidden and missing people.
-Search filters, UID lookups, activity, cadence, tracking and briefs remain
+Saved names, search filters, UID lookups, activity, cadence, tracking and briefs remain
 unavailable. Required metadata fields such as revision and timestamps use
 empty or zero values. Scoped profiles have no revision ETag.
 
