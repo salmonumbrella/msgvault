@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -100,4 +101,63 @@ func TestTaskIntegrationStatusMapsRuntimeConfigWithoutAmbientDiscovery(t *testin
 	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 	assert.False(t, received.Enabled)
 	assert.Empty(t, received.DescriptorPath)
+}
+
+func TestTaskConnectionSecret(t *testing.T) { //nolint:paralleltest // process environment
+	t.Setenv("EXAMPLE_TASK_KEY", " test-value ")
+	cfg := config.TaskIntegrationConfig{Enabled: true, APIKeyEnv: "EXAMPLE_TASK_KEY"}
+	opts, err := taskClientConfig(cfg)
+	require.NoError(t, err)
+	assert.Equal(t, "test-value", opts.APIKey)
+	cfg.APIKeyFile = filepath.Join(t.TempDir(), "missing")
+	probe := func(context.Context, taskclient.IntegrationConfig) taskclient.Status {
+		assert.Fail(t, "unexpected probe")
+		return taskclient.Status{}
+	}
+	status := probeTaskIntegration(t.Context(), cfg, probe)
+	assert.Equal(t, taskclient.StateAuthenticationRequired, status.State)
+	assert.NotContains(t, status.Message, cfg.APIKeyFile)
+	_, err = connectKata(t.Context(), cfg)
+	require.ErrorIs(t, err, taskclient.ErrAuthenticationRequired)
+	backend := taskLinkBackend{config: cfg}
+	_, _, err = backend.connect(t.Context())
+	require.ErrorIs(t, err, taskclient.ErrAuthenticationRequired)
+	cfg.Enabled = false
+	opts, err = taskClientConfig(cfg)
+	require.NoError(t, err)
+	assert.Empty(t, opts.APIKey)
+	opts, err = taskClientConfig(config.TaskIntegrationConfig{Enabled: true})
+	require.NoError(t, err)
+	assert.Empty(t, opts.APIKey)
+}
+
+func TestPatchSettingsConnectionSecret(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, updates, want string }{
+		{"clear", `{"key":"integrations.tasks.api_key","secret":{"action":"clear"}}`, ""},
+		{"change origin", `{"key":"integrations.tasks.endpoint","value":{"string":"https://other.example.com"}}`, ""},
+		{"replace and change origin", `{"key":"integrations.tasks.endpoint","value":{"string":"https://other.example.com"}},{"key":"integrations.tasks.api_key","secret":{"action":"set","value":"replacement"}}`, "replacement"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, path := newSettingsTestServer(t, `[integrations.tasks]
+endpoint="https://tasks.example.com"
+api_key_file="private-path"
+api_key_env="EXAMPLE_PRIVATE_NAME"
+`)
+			get := performSettingsRequest(t, srv, http.MethodGet, settingsPath, nil, "", "")
+			require.Equal(t, http.StatusOK, get.Code)
+			assert.NotContains(t, get.Body.String(), "private-path")
+			assert.NotContains(t, get.Body.String(), "EXAMPLE_PRIVATE_NAME")
+			var body SettingsResponse
+			require.NoError(t, json.Unmarshal(get.Body.Bytes(), &body))
+			assert.Equal(t, &SecretSettingState{Configured: true}, settingsByKey(body.Settings)["integrations.tasks.api_key"].Secret)
+			resp := patchSettings(t, srv, `{"updates":[`+tc.updates+`]}`)
+			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+			loaded, err := config.Load(path, t.TempDir())
+			require.NoError(t, err)
+			assert.Empty(t, loaded.Integrations.Tasks.APIKeyFile)
+			assert.Empty(t, loaded.Integrations.Tasks.APIKeyEnv)
+			assert.Equal(t, tc.want, loaded.Integrations.Tasks.APIKey)
+		})
+	}
 }

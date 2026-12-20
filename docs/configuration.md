@@ -51,6 +51,32 @@ These cases stay strict:
   `msgvault add-synctech-sms-drive` fails at startup.
 - `msgvault update` also stays strict.
 
+## Connection credentials
+
+To keep an API key out of `config.toml`, put only the key in a private file
+on the daemon host. For example, use `api_key_file = "keys/chatwoot"` in
+`[[chatwoot]]`. Relative paths start at the directory containing
+`config.toml`. A leading `~/` uses the daemon user's home directory. Use a
+regular file readable only by its owner (`chmod 600` on Unix), up to 64 KiB.
+
+For each key below, msgvault checks the inline value first, then the same
+name with `_file` appended, then `_env`. For example, `token_env = "NOTION_TOKEN"`
+reads the named variable from the daemon's environment. A missing, unsafe
+or empty selected source stops that connection. msgvault trims surrounding
+whitespace from the credential and never retries with another source.
+
+| Connection | Credential names |
+|---|---|
+| Tasks, Kata, Omi, Granola, Twenty, Chatwoot, Pocket | `api_key` |
+| Fastmail | `api_token` |
+| Notion meetings | `token`, optional `users_token` |
+| Twilio | `api_key_secret` or `auth_token` |
+| Bland | `api_key`, optional `encrypted_key` |
+
+For Tasks and Kata, configure files and environment variables on the host.
+Settings shows whether a key is configured without reading those sources.
+Clearing or replacing the key in Settings also removes both references.
+
 ## Remote deletion consent
 
 Starting in v0.20.0, remote deletion is permanently opt-in. You can enable it
@@ -764,7 +790,7 @@ addresses belonging to that source.
 |---|---|---|
 | `source_id` | — | Positive numeric archive source ID; mutually exclusive with `account` |
 | `account` | — | Unambiguous source identifier or display name; mutually exclusive with `source_id` |
-| `api_token` | (required) | Fastmail API token used for the JMAP identity inventory |
+| `api_token` | [Credential required](#connection-credentials) | Fastmail API token used for the JMAP identity inventory |
 | `auto_confirm_identities` | `false` | Refresh and apply strong provider identity evidence after successful mailbox syncs |
 
 You must set exactly one of `source_id` or `account`. Use `source_id` when two
@@ -2322,7 +2348,7 @@ own archive source. For token and inbox registration, see
 identifier = "support"
 url = "https://chatwoot.example.com"
 account_id = 9
-api_key_env = "MSGVAULT_CHATWOOT_TOKEN"
+api_key_file = "keys/chatwoot"
 enabled = true
 schedule = "*/30 * * * *"
 inboxes = []
@@ -2340,6 +2366,8 @@ reconcile_interval_hours = 24
 | `identifier` | required | Unique local profile label for commands; does not determine archive identity |
 | `url` | required | Absolute instance URL, including a deployment subpath if needed; HTTPS is required off loopback, while HTTP is allowed for localhost and loopback IPs; credentials, query, and fragment are rejected |
 | `account_id` | required | Positive numeric Chatwoot account ID |
+| `api_key_file` | — | [Private key file](#connection-credentials) on the daemon host |
+| `api_key` | — | Inline key, takes precedence over the file and environment |
 | `api_key_env` | `MSGVAULT_CHATWOOT_TOKEN` | Environment variable containing the user token on the daemon host |
 | `enabled` | `false` | Enable scheduled sync; manual commands remain available |
 | `schedule` | — | Five-field cron expression; empty means manual sync only |
@@ -2668,14 +2696,15 @@ schedule = "15 */6 * * *"
 |---|---|---|
 | `identifier` | `default` for one unnamed entry | Stable source label; multiple entries require unique labels |
 | `account_email` | Required | Explicit primary email; must match the live Pocket account |
+| `api_key_file` | — | [Private key file](#connection-credentials) on the daemon host |
+| `api_key` | — | Inline key, takes precedence over the file and environment |
 | `api_key_env` | `POCKET_API_KEY` | Environment variable holding a personal API key on the daemon host |
 | `enabled` | `false` | Enable scheduled sync |
 | `schedule` | Unset | Cron expression; an enabled source without a schedule is not synced automatically |
 
-Set the API key in the daemon's environment and restart the daemon after
-changing it; a variable set only in a remote CLI shell never reaches the
-daemon. msgvault sends the key only to Pocket's fixed REST and MCP endpoints
-and never stores it in source configuration or raw meeting evidence.
+If you use an environment variable, restart the daemon after changing it.
+A variable set only in a remote CLI shell never reaches the daemon. msgvault sends the key only to Pocket's fixed REST and MCP endpoints
+and keeps it out of archived source metadata and raw meeting evidence.
 
 Run `msgvault add-pocket personal` to verify access and bind the source to the
 authenticated email and stable Pocket user ID. Replacing the key for the same

@@ -3444,7 +3444,11 @@ func (s *Server) discoverProviderIdentityEvidence(
 			"source %d (%s) has no matching [[fastmail]] configuration", source.ID, account,
 		))
 	}
-	inventory := s.fastmailInventoryFactory(configured.APIToken)
+	token, err := s.cfg.ResolveConnectionSecret(configured.APIToken, configured.APITokenFile, configured.APITokenEnv)
+	if err != nil {
+		return nil, opserr.Invalid(err)
+	}
+	inventory := s.fastmailInventoryFactory(token)
 	records, err := inventory.ListIdentityRecords(ctx)
 	if err != nil {
 		return nil, opserr.Internal(fmt.Errorf("fastmail identity inventory request failed: %w", err))

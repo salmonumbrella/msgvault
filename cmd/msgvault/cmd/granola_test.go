@@ -258,6 +258,7 @@ func TestConfiguredGranolaPartialImportWithoutWritesSkipsCacheRefresh(t *testing
 }
 
 func TestManualGranolaLaterFailureRefreshesEarlierSourceWrites(t *testing.T) {
+	t.Setenv("EXAMPLE_GRANOLA_KEY", "grn_clean")
 	require := require.New(t)
 	assert := assert.New(t)
 	dataDir := t.TempDir()
@@ -274,7 +275,7 @@ func TestManualGranolaLaterFailureRefreshesEarlierSourceWrites(t *testing.T) {
 	markDaemonCLISubprocessForTest(t)
 	testCfg := lifecycleTestConfig(dataDir)
 	testCfg.Granola = []config.GranolaSource{
-		{Identifier: "first", AccountEmail: "user-a@example.com", APIKey: "grn_clean"},
+		{Identifier: "first", AccountEmail: "user-a@example.com", APIKeyEnv: "EXAMPLE_GRANOLA_KEY"},
 		{Identifier: "second", AccountEmail: "user-b@example.com", APIKey: "grn_partial"},
 	}
 	testCtx := withStoreResolverConfig(t, testCfg)

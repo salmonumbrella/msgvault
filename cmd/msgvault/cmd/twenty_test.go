@@ -385,3 +385,23 @@ func TestSyncTwentyContinuesWhenOneSourceHasNoAPIKey(t *testing.T) {
 	assert.Contains(out.String(), "Syncing Twenty meetings for ready")
 	assert.Equal(1, refreshed)
 }
+
+func TestTwentyConnectionSecret(t *testing.T) {
+	t.Setenv("EXAMPLE_TWENTY_KEY", "fixture-key")
+	original := newTwentyClient
+	t.Cleanup(func() { newTwentyClient = original })
+	calls := 0
+	newTwentyClient = func(_, key string) (twenty.Source, error) {
+		calls++
+		assert.Equal(t, "fixture-key", key)
+		return &twentyCommandSource{}, nil
+	}
+	cfg := &config.Config{}
+	source := config.TwentySource{APIKeyEnv: "EXAMPLE_TWENTY_KEY"}
+	_, err := configuredTwentyClient(cfg, source)
+	require.NoError(t, err)
+	source.APIKeyFile = t.TempDir()
+	_, err = configuredTwentyClient(cfg, source)
+	require.Error(t, err)
+	assert.Equal(t, 1, calls)
+}

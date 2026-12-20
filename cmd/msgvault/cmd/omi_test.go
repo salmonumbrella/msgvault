@@ -226,7 +226,8 @@ func TestConfiguredOmiSyncAndCacheRefresh(t *testing.T) {
 			}
 			defer func() { rebuildOmiCacheAfterScheduledSync = original }()
 
-			err = runConfiguredOmiSync(t.Context(), st, t.TempDir(), config.OmiSource{Identifier: "work", AccountEmail: "owner@example.com", APIKey: "omi_dev_synthetic", BaseURL: server.URL})
+			t.Setenv("EXAMPLE_OMI_KEY", "omi_dev_synthetic")
+			err = runConfiguredOmiSync(t.Context(), st, t.TempDir(), config.OmiSource{Identifier: "work", AccountEmail: "owner@example.com", APIKeyEnv: "EXAMPLE_OMI_KEY", BaseURL: server.URL})
 			if failing {
 				require.Error(err)
 			} else {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"go.kenn.io/kit/secretref"
 	"go.kenn.io/msgvault/internal/providercredentials"
 )
 
@@ -42,8 +43,9 @@ func LoadClientWithOverrides(path, home string, overrides RuntimeOverrides) (*Co
 }
 
 type secretSources struct {
-	inline, file, environment  string
-	inlineSet, fileSet, envSet bool
+	selectionErr              error
+	inline, file, environment string
+	inlineSet, fileSet        bool
 }
 
 type runtimeCredential struct {
@@ -130,17 +132,32 @@ func (s runtimeConfigState) restore(c *Config) {
 }
 
 func environmentSecret(prefix string) *secretSources {
-	var s secretSources
-	s.inline, s.inlineSet = os.LookupEnv(prefix)
-	s.file, s.fileSet = os.LookupEnv(prefix + "_FILE")
-	s.environment, s.envSet = os.LookupEnv(prefix + "_ENV")
-	if !s.inlineSet && !s.fileSet && !s.envSet {
+	// Kit rejects both names together. Keep the documented inline priority.
+	value, inline := os.LookupEnv(prefix)
+	if _, file := os.LookupEnv(prefix + "_FILE"); inline && file {
+		return &secretSources{inline: value, inlineSet: true}
+	}
+	ref, err := secretref.FromEnv(prefix)
+	if err != nil {
+		return &secretSources{selectionErr: err}
+	}
+	if ref.File != "" {
+		return &secretSources{file: ref.File, fileSet: true}
+	}
+	if ref.Env != "" {
+		return &secretSources{inline: value, inlineSet: true}
+	}
+	name, ok := os.LookupEnv(prefix + "_ENV")
+	if !ok {
 		return nil
 	}
-	return &s
+	return &secretSources{environment: name}
 }
 
 func (s *secretSources) resolve() (string, error) {
+	if s.selectionErr != nil {
+		return "", s.selectionErr
+	}
 	if s.inlineSet {
 		if strings.TrimSpace(s.inline) == "" {
 			return "", errors.New("inline credential environment is empty")
@@ -252,12 +269,16 @@ func (c *Config) applyRuntimeOverrides(o RuntimeOverrides) error {
 }
 
 func (c *Config) credentialPath(path string) string {
+	return credentialPathFrom(c.configPath, path)
+}
+
+func credentialPathFrom(configPath, path string) string {
 	if path == "" {
 		return ""
 	}
 	path = expandPath(path)
-	if c.configPath != "" {
-		return resolveRelative(path, filepath.Dir(c.configPath))
+	if configPath != "" {
+		return resolveRelative(path, filepath.Dir(configPath))
 	}
 	return path
 }
@@ -268,7 +289,27 @@ func (c *Config) ResolveCredentialPath(path string) string {
 	return c.credentialPath(path)
 }
 
+// ResolveConnectionSecret reads only the selected credential at point of use.
+func (c *Config) ResolveConnectionSecret(value, file, env string) (string, error) {
+	return providercredentials.ResolveSecret(value, c.ResolveCredentialPath(file), env)
+}
+
+// HasCredentialSource reports configuration without opening any files.
+func (t TaskIntegrationConfig) HasCredentialSource() bool {
+	return t.APIKey != "" || t.APIKeyFile != "" || t.APIKeyEnv != ""
+}
+
+// ResolveAPIKey uses the original config path even on a copied integration.
+func (t TaskIntegrationConfig) ResolveAPIKey() (string, error) {
+	return providercredentials.ResolveSecret(t.APIKey, credentialPathFrom(t.configPath, t.APIKeyFile), t.APIKeyEnv)
+}
+
 func (c *Config) resolveCredentialPaths() {
+	for _, task := range []*TaskIntegrationConfig{&c.Integrations.Tasks, &c.Integrations.Kata} {
+		if task.APIKeyFile != "" {
+			task.configPath = c.configPath
+		}
+	}
 	for _, entry := range []struct {
 		path   *string
 		record *runtimeSaveValue[string]

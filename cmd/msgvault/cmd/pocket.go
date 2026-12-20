@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -21,7 +19,7 @@ func resolvePocketSources(args []string, cfg *config.Config) ([]config.PocketSou
 		return nil, errors.New("configuration is unavailable")
 	}
 	if len(cfg.Pocket) == 0 {
-		return nil, errors.New("no [[pocket]] sources configured; add account_email and api_key_env to config.toml")
+		return nil, errors.New("no [[pocket]] sources configured; add account_email and api_key_file to config.toml")
 	}
 	if len(args) == 0 {
 		return cfg.Pocket, nil
@@ -33,14 +31,14 @@ func resolvePocketSources(args []string, cfg *config.Config) ([]config.PocketSou
 	return []config.PocketSource{*src}, nil
 }
 
-func pocketClient(src config.PocketSource) (*pocket.Client, error) {
+func pocketClient(cfg *config.Config, src config.PocketSource) (*pocket.Client, error) {
 	keyEnv := src.APIKeyEnv
 	if keyEnv == "" {
 		keyEnv = "POCKET_API_KEY"
 	}
-	key := strings.TrimSpace(os.Getenv(keyEnv))
-	if key == "" {
-		return nil, fmt.Errorf("pocket API key environment variable %s is not set on the daemon host", keyEnv)
+	key, err := cfg.ResolveConnectionSecret(src.APIKey, src.APIKeyFile, keyEnv)
+	if err != nil {
+		return nil, fmt.Errorf("pocket profile %q: %w", src.Identifier, err)
 	}
 	return pocket.NewClient(pocket.DefaultBaseURL, pocket.DefaultMCPEndpoint, key), nil
 }
@@ -48,7 +46,7 @@ func pocketClient(src config.PocketSource) (*pocket.Client, error) {
 func newAddPocketCmd() *cobra.Command {
 	return &cobra.Command{Use: "add-pocket [identifier]", Short: "Verify and register a personal Pocket account", Long: `Validate the API key of a [[pocket]] entry in config.toml and register it
 as a meeting source. The identifier may be omitted when exactly one
-[[pocket]] entry exists. The daemon reads the key from api_key_env
+[[pocket]] entry exists. The daemon reads the key from api_key, api_key_file or api_key_env
 (default POCKET_API_KEY); the live account email must match account_email.`, Example: "  msgvault add-pocket personal", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		if !isDaemonCLISubprocess() {
 			return runDaemonCLICommandHTTPFromCobra(cmd, args)
@@ -69,7 +67,7 @@ as a meeting source. The identifier may be omitted when exactly one
 		if err != nil {
 			return err
 		}
-		client, err := pocketClient(src)
+		client, err := pocketClient(state.cfg, src)
 		if err != nil {
 			return err
 		}
@@ -131,7 +129,7 @@ Each run enumerates all metadata and fetches details in least-attempted order.
 Limited and failed runs preserve that order. Processing sections retain prior
 content; successful explicit empty sections clear it. Source deletions do not
 remove archived meetings. --full repairs projections and invalid sync state.
-The daemon reads API keys from the configured environment variables.`, Args: cobra.MaximumNArgs(1)}
+The daemon reads API keys from the configured account credentials.`, Args: cobra.MaximumNArgs(1)}
 	cmd.Example = `  msgvault sync-pocket personal --limit 10
   msgvault sync-pocket personal --full --after 2026-01-01`
 	cmd.Flags().Int("limit", 0, "maximum recordings fetched in this run (0 = unlimited)")
@@ -170,7 +168,7 @@ The daemon reads API keys from the configured environment variables.`, Args: cob
 			if err != nil {
 				return nil, err
 			}
-			client, err := pocketClient(src)
+			client, err := pocketClient(state.cfg, src)
 			if err != nil {
 				return nil, err
 			}
@@ -234,7 +232,7 @@ func runConfiguredPocketSync(ctx context.Context, st *store.Store, src config.Po
 	if err != nil {
 		return recordSyncAttempt(ctx, pocket.SourceType, src.Identifier, err)
 	}
-	client, err := pocketClient(src)
+	client, err := pocketClient(scheduledConfig(ctx), src)
 	if err != nil {
 		return recordSyncAttempt(ctx, pocket.SourceType, src.Identifier, err)
 	}

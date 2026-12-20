@@ -19,6 +19,8 @@ type ChatwootSource struct {
 	Identifier             string  `toml:"identifier"`
 	URL                    string  `toml:"url"`
 	AccountID              int64   `toml:"account_id"`
+	APIKey                 string  `toml:"api_key"`
+	APIKeyFile             string  `toml:"api_key_file"`
 	APIKeyEnv              string  `toml:"api_key_env"`
 	Enabled                bool    `toml:"enabled"`
 	Schedule               string  `toml:"schedule"`

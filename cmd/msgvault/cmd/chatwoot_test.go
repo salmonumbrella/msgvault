@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
 	"go.kenn.io/msgvault/internal/chatwoot"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/fileutil"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/telemetry"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -52,7 +54,7 @@ func TestChatwootInboxesFailIndependently(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	src := config.ChatwootSource{URL: server.URL, AccountID: 9, APIKeyEnv: "EXAMPLE_CHATWOOT_TOKEN"}
-	_, err := registerChatwootProfile(t.Context(), st, src)
+	_, err := registerChatwootProfile(t.Context(), &config.Config{}, st, src)
 	require.NoError(err)
 	cfg := lifecycleTestConfig(t.TempDir())
 	cfg.Analytics.AutoBuildCache = false
@@ -97,7 +99,7 @@ func TestChatwootPreLoopFailureRecordsOnlySelectedInboxes(t *testing.T) {
 			switch mode {
 			case "missing token":
 				require.NoError(os.Unsetenv("EXAMPLE_CHATWOOT_TOKEN"))
-				message = "needs EXAMPLE_CHATWOOT_TOKEN in the daemon environment"
+				message = `credential environment "EXAMPLE_CHATWOOT_TOKEN" is missing or empty`
 			case "all excluded":
 				src.ExcludeInboxes = []int64{7, 8}
 				want, message = 0, "no included Chatwoot inboxes"
@@ -228,7 +230,7 @@ func TestChatwootRegistrationUsesDaemonEnvironmentAndExcludesInboxes(t *testing.
 		}
 	}))
 	defer srv.Close()
-	registered, err := registerChatwootProfile(t.Context(), st, config.ChatwootSource{Identifier: "support", URL: srv.URL, AccountID: 9, APIKeyEnv: "EXAMPLE_CHATWOOT_TOKEN", ExcludeInboxes: []int64{8}})
+	registered, err := registerChatwootProfile(t.Context(), &config.Config{}, st, config.ChatwootSource{Identifier: "support", URL: srv.URL, AccountID: 9, APIKeyEnv: "EXAMPLE_CHATWOOT_TOKEN", ExcludeInboxes: []int64{8}})
 	require.NoError(err)
 	require.Len(registered, 1)
 	assert.Equal(srv.URL+"/accounts/9/inboxes/7", registered[0].Identifier)
@@ -379,4 +381,36 @@ func TestChatwootLimitedProfileSyncReportsResumableWork(t *testing.T) {
 	printChatwootSummary(&output, src.Identifier, sum)
 	assert.Contains(output.String(), "1 messages processed (1 added)")
 	assert.Contains(output.String(), "Unfinished history or artifact work will resume on the next sync.")
+}
+
+func TestChatwootConnectionSecret(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MSGVAULT_CHATWOOT_TOKEN", "")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "fixture-value", r.Header.Get("Api_access_token"))
+		_, _ = w.Write([]byte(`{"payload":[]}`))
+	}))
+	t.Cleanup(srv.Close)
+	path := filepath.Join(dir, "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte(fmt.Sprintf(`[[chatwoot]]
+identifier="support"
+url=%q
+account_id=9
+api_key_file="private"
+`, srv.URL)), 0600))
+	require.NoError(t, fileutil.SecureWriteFile(filepath.Join(dir, "private"), []byte(" fixture-value\n"), 0600))
+	cfg, err := config.Load(path, dir)
+	require.NoError(t, err)
+	client, err := configuredChatwootClient(cfg, cfg.Chatwoot[0])
+	require.NoError(t, err)
+	_, err = client.ListInboxes(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, cfg.Save())
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "fixture-value")
+	reloaded, err := config.Load(path, dir)
+	require.NoError(t, err)
+	assert.Equal(t, "private", reloaded.Chatwoot[0].APIKeyFile)
+	assert.Equal(t, "MSGVAULT_CHATWOOT_TOKEN", reloaded.Chatwoot[0].APIKeyEnv)
 }

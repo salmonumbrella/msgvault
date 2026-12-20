@@ -543,3 +543,60 @@ func TestRuntimeListsIgnoreEmptyEntries(t *testing.T) { //nolint:paralleltest //
 	assert.Equal(t, []string{"https://ui.example.test"}, cfg.Server.CORSOrigins)
 	assert.Equal(t, []string{"127.0.0.1", "::1"}, cfg.Server.TrustedProxies)
 }
+
+func TestRuntimeConnectionSecretSnapshot(t *testing.T) { //nolint:paralleltest // process environment
+	const name = "MSGVAULT_TEST_CONNECTION"
+	t.Setenv(name+"_ENV", "MSGVAULT_TEST_ALTERNATE")
+	t.Setenv("MSGVAULT_TEST_ALTERNATE", "fallback")
+	source := environmentSecret(name)
+	value, err := source.resolve()
+	require.NoError(t, err)
+	assert.Equal(t, "fallback", value)
+	t.Setenv(name+"_FILE", "")
+	source = environmentSecret(name)
+	require.NotNil(t, source)
+	_, err = source.resolve()
+	require.Error(t, err)
+	t.Setenv(name, " initial ")
+	source = environmentSecret(name)
+	t.Setenv(name, " ")
+	value, err = source.resolve()
+	require.NoError(t, err)
+	assert.Equal(t, "initial", value)
+	_, err = environmentSecret(name).resolve()
+	require.Error(t, err)
+}
+
+func TestConnectionSecretPaths(t *testing.T) { //nolint:paralleltest // process environment
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	t.Setenv("EXAMPLE_ALTERNATE", "fallback")
+	require.NoError(t, fileutil.SecureWriteFile(path, []byte(`[integrations.kata]
+enabled=true
+api_key_file="key"
+api_key_env="EXAMPLE_ALTERNATE"
+[[fastmail]]
+account="owner@example.com"
+api_token_file="missing"
+[[pocket]]
+identifier="work"
+account_email="owner@example.com"
+api_key_file="key"
+`), 0600))
+	cfg, err := Load(path, dir)
+	require.NoError(t, err)
+	assert.Equal(t, "POCKET_API_KEY", cfg.Pocket[0].APIKeyEnv)
+	copied := cfg.Integrations.Kata
+	_, err = copied.ResolveAPIKey()
+	require.Error(t, err)
+	require.NoError(t, fileutil.SecureWriteFile(filepath.Join(dir, "key"), []byte("local-value\n"), 0600))
+	value, err := copied.ResolveAPIKey()
+	require.NoError(t, err)
+	assert.Equal(t, "local-value", value)
+	assert.Empty(t, cfg.Integrations.Kata.APIKey)
+	require.NoError(t, cfg.Save())
+	reloaded, err := Load(path, dir)
+	require.NoError(t, err)
+	assert.Equal(t, "key", reloaded.Integrations.Kata.APIKeyFile)
+	assert.Empty(t, reloaded.Integrations.Kata.APIKey)
+}

@@ -30,15 +30,25 @@ var (
 func twilioClientOptions(source config.TwilioSource) twilio.Options {
 	return twilio.Options{
 		AccountSID: source.AccountSID, APIKeySID: source.APIKeySID,
-		APIKeySecret: source.APIKeySecret, AuthToken: source.AuthToken,
+
 		Region: source.Region, IntelligenceServiceSID: source.IntelligenceServiceSID,
 	}
 }
 
 // newTwilioSourceClient builds one source's client; config load already
 // validated and normalized its account email.
-func newTwilioSourceClient(source config.TwilioSource) (*twilio.Client, string, error) {
-	client, err := newTwilioClient(twilioClientOptions(source))
+func newTwilioSourceClient(cfg *config.Config, source config.TwilioSource) (*twilio.Client, string, error) {
+	opts := twilioClientOptions(source)
+	var err error
+	opts.APIKeySecret, err = cfg.ResolveConnectionSecret(source.APIKeySecret, source.APIKeySecretFile, source.APIKeySecretEnv)
+	if err != nil {
+		return nil, "", err
+	}
+	opts.AuthToken, err = cfg.ResolveConnectionSecret(source.AuthToken, source.AuthTokenFile, source.AuthTokenEnv)
+	if err != nil {
+		return nil, "", err
+	}
+	client, err := newTwilioClient(opts)
 	return client, source.AccountEmail, err
 }
 
@@ -126,7 +136,7 @@ var addTwilioCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		client, accountEmail, err := newTwilioSourceClient(*source)
+		client, accountEmail, err := newTwilioSourceClient(cfg, *source)
 		if err != nil {
 			return err
 		}
@@ -186,7 +196,7 @@ This command does not place calls or enable paid processing.`,
 			after = parsed.UTC()
 		}
 		if syncTwilioProbe {
-			client, _, err := newTwilioSourceClient(sources[0])
+			client, _, err := newTwilioSourceClient(cfg, sources[0])
 			if err != nil {
 				return err
 			}
@@ -213,7 +223,7 @@ This command does not place calls or enable paid processing.`,
 			var client *twilio.Client
 			var accountEmail string
 			if err == nil {
-				client, accountEmail, err = newTwilioSourceClient(source)
+				client, accountEmail, err = newTwilioSourceClient(cfg, source)
 			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("twilio sync %s failed: %w", source.Identifier, err))
@@ -260,7 +270,7 @@ func runConfiguredTwilioSync(ctx context.Context, st *store.Store, source config
 	if state == nil || state.cfg == nil {
 		return recordSyncAttempt(ctx, twilio.SourceType, source.Identifier, errors.New("configuration is unavailable"))
 	}
-	client, accountEmail, err := newTwilioSourceClient(source)
+	client, accountEmail, err := newTwilioSourceClient(state.cfg, source)
 	if err != nil {
 		return recordSyncAttempt(ctx, twilio.SourceType, source.Identifier, err)
 	}

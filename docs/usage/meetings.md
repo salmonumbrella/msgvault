@@ -410,7 +410,7 @@ JSON to `POST /api/v1/import/meeting`:
 
 ```bash
 curl http://localhost:8080/api/v1/import/meeting \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer ${MSGVAULT_API_KEY}" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {
@@ -1110,8 +1110,8 @@ summaries, structured actions, speaker labels, and provider durations.
    as described in [Pocket's MCP setup](https://docs.heypocketai.com/docs/mcp).
 2. Add a [`[[pocket]]` entry](../configuration.md#pocket-sources) with your
    account email and a stable label.
-3. Set `POCKET_API_KEY`, or your configured `api_key_env`, in the daemon's
-   environment and restart the daemon.
+3. Set `api_key_file` to a [private key file](../configuration.md#connection-credentials)
+   or set `POCKET_API_KEY` in the daemon's environment and restart the daemon.
 4. Run `msgvault add-pocket personal`, then run `msgvault sync-pocket personal`.
 
 msgvault uses REST to discover recordings and fetch their contents, and Pocket's

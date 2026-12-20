@@ -75,12 +75,16 @@ Examples:
 		if err != nil {
 			return err
 		}
-		if src.APIKey == "" {
+		key, err := cfg.ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+		if err != nil {
+			return err
+		}
+		if key == "" {
 			return fmt.Errorf("[[granola]] entry %q has no api_key\n\n%s", src.Identifier, granolaConfigHint)
 		}
 
 		// Live probe: one note is enough to prove the key works.
-		client := granola.NewClient(granola.DefaultBaseURL, src.APIKey)
+		client := newGranolaClient(granola.DefaultBaseURL, key)
 		if _, err := client.ListNotes(cmd.Context(), granola.ListNotesParams{PageSize: 1}); err != nil {
 			return fmt.Errorf("validate Granola API key: %w", err)
 		}
@@ -151,6 +155,7 @@ Examples:
 		type validatedGranolaSource struct {
 			source       config.GranolaSource
 			accountEmail string
+			key          string
 		}
 		validatedSources := make([]validatedGranolaSource, 0, len(sources))
 		for _, src := range sources {
@@ -158,11 +163,15 @@ Examples:
 			if err != nil {
 				return err
 			}
-			if src.APIKey == "" {
+			key, err := cfg.ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+			if err != nil {
+				return err
+			}
+			if key == "" {
 				return fmt.Errorf("[[granola]] entry %q has no api_key", src.Identifier)
 			}
 			validatedSources = append(validatedSources, validatedGranolaSource{
-				source: src, accountEmail: accountEmail,
+				source: src, accountEmail: accountEmail, key: key,
 			})
 		}
 
@@ -187,7 +196,7 @@ Examples:
 			src := validated.source
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Syncing Granola for %s\n\n", src.Identifier)
 
-			imp := granola.NewImporter(s, newGranolaClient(granola.DefaultBaseURL, src.APIKey))
+			imp := granola.NewImporter(s, newGranolaClient(granola.DefaultBaseURL, validated.key))
 			sum, err := imp.Import(ctx, granola.ImportOptions{
 				Identifier:   src.Identifier,
 				AccountEmail: validated.accountEmail,
@@ -236,14 +245,18 @@ func runConfiguredGranolaSync(ctx context.Context, st *store.Store, src config.G
 	if registered.MergedIntoSourceID != 0 {
 		return nil
 	}
-	if src.APIKey == "" {
+	key, err := scheduledConfig(ctx).ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+	if err != nil {
+		return recordSyncAttempt(ctx, granola.SourceType, src.Identifier, err)
+	}
+	if key == "" {
 		return recordSyncAttempt(ctx, granola.SourceType, src.Identifier, fmt.Errorf("granola source %q has no api_key", src.Identifier))
 	}
 	accountEmail, err := src.EffectiveAccountEmail()
 	if err != nil {
 		return recordSyncAttempt(ctx, granola.SourceType, src.Identifier, err)
 	}
-	imp := granola.NewImporter(st, newGranolaClient(granola.DefaultBaseURL, src.APIKey))
+	imp := granola.NewImporter(st, newGranolaClient(granola.DefaultBaseURL, key))
 	sum, err := imp.Import(ctx, granola.ImportOptions{
 		Identifier:   src.Identifier,
 		AccountEmail: accountEmail,

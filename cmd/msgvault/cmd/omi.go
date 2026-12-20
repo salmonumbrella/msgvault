@@ -92,12 +92,16 @@ Examples:
 		if err != nil {
 			return err
 		}
-		if src.APIKey == "" {
+		key, err := cfg.ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+		if err != nil {
+			return err
+		}
+		if key == "" {
 			return fmt.Errorf("[[omi]] entry %q has no api_key\n\n%s", src.Identifier, omiConfigHint)
 		}
 
 		// Probe conversation access with transcript inclusion.
-		client := newOmiClient(src.BaseURL, src.APIKey, omiPaceDir(cfg))
+		client := newOmiClient(src.BaseURL, key, omiPaceDir(cfg))
 		ctx, cancel := context.WithTimeout(cmd.Context(), omiPassRuntime)
 		defer cancel()
 		if _, err := client.ListConversations(ctx, omi.ListParams{Limit: 1}); err != nil {
@@ -178,6 +182,7 @@ Examples:
 		type validatedOmiSource struct {
 			source       config.OmiSource
 			accountEmail string
+			key          string
 		}
 		validatedSources := make([]validatedOmiSource, 0, len(sources))
 		for _, src := range sources {
@@ -185,11 +190,15 @@ Examples:
 			if err != nil {
 				return err
 			}
-			if src.APIKey == "" {
+			key, err := cfg.ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+			if err != nil {
+				return err
+			}
+			if key == "" {
 				return fmt.Errorf("[[omi]] entry %q has no api_key", src.Identifier)
 			}
 			validatedSources = append(validatedSources, validatedOmiSource{
-				source: src, accountEmail: accountEmail,
+				source: src, accountEmail: accountEmail, key: key,
 			})
 		}
 
@@ -213,7 +222,7 @@ Examples:
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Syncing Omi for %s\n\n", src.Identifier)
 
 			ctx, cancel := context.WithTimeoutCause(interruptCtx, omiPassRuntime, jobctx.ErrRunBudgetExceeded)
-			imp := omi.NewImporter(s, newOmiClient(src.BaseURL, src.APIKey, omiPaceDir(cfg)))
+			imp := omi.NewImporter(s, newOmiClient(src.BaseURL, validated.key, omiPaceDir(cfg)))
 			sum, err := imp.Import(ctx, omi.ImportOptions{
 				Identifier:   src.Identifier,
 				AccountEmail: validated.accountEmail,
@@ -284,14 +293,18 @@ func runConfiguredOmiSync(ctx context.Context, st *store.Store, paceDir string, 
 	if source != nil && source.MergedIntoSourceID != 0 {
 		return nil
 	}
-	if src.APIKey == "" {
+	key, err := scheduledConfig(ctx).ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+	if err != nil {
+		return recordSyncAttempt(ctx, omi.SourceType, src.Identifier, err)
+	}
+	if key == "" {
 		return recordSyncAttempt(ctx, omi.SourceType, src.Identifier, fmt.Errorf("omi source %q has no api_key", src.Identifier))
 	}
 	accountEmail, err := src.EffectiveAccountEmail()
 	if err != nil {
 		return recordSyncAttempt(ctx, omi.SourceType, src.Identifier, err)
 	}
-	imp := omi.NewImporter(st, newOmiClient(src.BaseURL, src.APIKey, paceDir))
+	imp := omi.NewImporter(st, newOmiClient(src.BaseURL, key, paceDir))
 	sum, err := imp.Import(ctx, omi.ImportOptions{
 		Identifier:   src.Identifier,
 		AccountEmail: accountEmail,

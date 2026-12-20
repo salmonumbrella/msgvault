@@ -162,12 +162,23 @@ func runNotionMeetingsProbe(ctx context.Context, out io.Writer, client notionMee
 	return nil
 }
 
-func configuredNotionClients(source config.NotionMeetingsSource) (notionmeetings.Source, notionmeetings.UserSource) {
-	var users notionmeetings.UserSource
-	if token := strings.TrimSpace(source.UsersToken); token != "" {
-		users = newNotionUsersClient(notionmeetings.DefaultBaseURL, token)
+func configuredNotionClients(cfg *config.Config, source config.NotionMeetingsSource) (notionmeetings.Source, notionmeetings.UserSource, error) {
+	token, err := cfg.ResolveConnectionSecret(source.Token, source.TokenFile, source.TokenEnv)
+	if err != nil {
+		return nil, nil, err
 	}
-	return newNotionMeetingsClient(notionmeetings.DefaultBaseURL, source.Token), users
+	if token == "" {
+		return nil, nil, fmt.Errorf("[[notion_meetings]] entry %q has no token", source.Identifier)
+	}
+	userKey, err := cfg.ResolveConnectionSecret(source.UsersToken, source.UsersTokenFile, source.UsersTokenEnv)
+	if err != nil {
+		return nil, nil, err
+	}
+	var users notionmeetings.UserSource
+	if userKey != "" {
+		users = newNotionUsersClient(notionmeetings.DefaultBaseURL, userKey)
+	}
+	return newNotionMeetingsClient(notionmeetings.DefaultBaseURL, token), users, nil
 }
 
 var addNotionMeetingsCmd = &cobra.Command{
@@ -191,10 +202,10 @@ var addNotionMeetingsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if strings.TrimSpace(source.Token) == "" {
-			return fmt.Errorf("[[notion_meetings]] entry %q has no token\n\n%s", source.Identifier, notionMeetingsConfigHint)
+		client, users, err := configuredNotionClients(cfg, *source)
+		if err != nil {
+			return err
 		}
-		client, users := configuredNotionClients(*source)
 		if err := runNotionMeetingsProbe(cmd.Context(), cmd.OutOrStdout(), client, users); err != nil {
 			return err
 		}
@@ -249,15 +260,15 @@ maintenance. --probe validates access without printing meeting content.`,
 			after = parsed.UTC()
 		}
 		for _, source := range sources {
-			if strings.TrimSpace(source.Token) == "" {
-				return fmt.Errorf("[[notion_meetings]] entry %q has no token", source.Identifier)
-			}
 			if _, err := source.EffectiveAccountEmail(); err != nil {
 				return err
 			}
 		}
 		if syncNotionMeetingsProbe {
-			client, users := configuredNotionClients(sources[0])
+			client, users, err := configuredNotionClients(cfg, sources[0])
+			if err != nil {
+				return err
+			}
 			return runNotionMeetingsProbe(cmd.Context(), cmd.OutOrStdout(), client, users)
 		}
 
@@ -271,7 +282,10 @@ maintenance. --probe validates access without printing meeting content.`,
 		for _, source := range sources {
 			accountEmail, _ := source.EffectiveAccountEmail()
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Syncing Notion meetings for %s\n\n", source.Identifier)
-			client, users := configuredNotionClients(source)
+			client, users, err := configuredNotionClients(cfg, source)
+			if err != nil {
+				return err
+			}
 			importer := notionmeetings.NewImporter(st, client).WithUserSource(users)
 			summary, importErr := importer.Import(cmd.Context(), notionmeetings.ImportOptions{
 				Identifier: source.Identifier, AccountEmail: accountEmail,
@@ -324,14 +338,14 @@ func runConfiguredNotionMeetingsSync(ctx context.Context, st *store.Store, sourc
 	if registered.MergedIntoSourceID != 0 {
 		return nil
 	}
-	if strings.TrimSpace(source.Token) == "" {
-		return recordSyncAttempt(ctx, notionmeetings.SourceType, source.Identifier, fmt.Errorf("notion meeting source %q has no token", source.Identifier))
-	}
 	accountEmail, err := source.EffectiveAccountEmail()
 	if err != nil {
 		return recordSyncAttempt(ctx, notionmeetings.SourceType, source.Identifier, err)
 	}
-	client, users := configuredNotionClients(source)
+	client, users, err := configuredNotionClients(scheduledConfig(ctx), source)
+	if err != nil {
+		return recordSyncAttempt(ctx, notionmeetings.SourceType, source.Identifier, err)
+	}
 	importer := notionmeetings.NewImporter(st, client).WithUserSource(users)
 	summary, importErr := importer.Import(ctx, notionmeetings.ImportOptions{
 		Identifier: source.Identifier, AccountEmail: accountEmail,

@@ -28,7 +28,7 @@ func TestAutoRefreshDefaultOffMakesNoProviderCall(t *testing.T) {
 	source, err := st.GetOrCreateSource("imap", "primary@example.test")
 	requirements.NoError(err)
 	cfg := &config.Config{Fastmail: []config.FastmailSource{{
-		SourceID: source.ID, APIToken: "not-called-token",
+		SourceID: source.ID, APITokenFile: "never-read",
 	}}}
 	calls := 0
 
@@ -53,7 +53,7 @@ func TestAutoRefreshAppliesOnlyStrongEvidenceAndRetryIsIdempotent(t *testing.T) 
 	source, err := st.GetOrCreateSource("imap", "primary@example.test")
 	requirements.NoError(err)
 	cfg := &config.Config{Fastmail: []config.FastmailSource{{
-		SourceID: source.ID, APIToken: "provider-token", AutoConfirmIdentities: true,
+		SourceID: source.ID, APITokenEnv: "EXAMPLE_FASTMAIL_TOKEN", AutoConfirmIdentities: true,
 	}}}
 	inventory := &fakeInventory{records: []fastmail.Record{
 		{Identifier: "active@example.test", State: "enabled", Kind: "masked-email"},
@@ -62,7 +62,11 @@ func TestAutoRefreshAppliesOnlyStrongEvidenceAndRetryIsIdempotent(t *testing.T) 
 		{Identifier: "waiting@example.test", State: "pending", Kind: "masked-email"},
 		{Identifier: "*@example.test", State: "enabled", Kind: "identity"},
 	}}
-	factory := func(string) provideridentity.Inventory { return inventory }
+	t.Setenv("EXAMPLE_FASTMAIL_TOKEN", " provider-token ")
+	factory := func(token string) provideridentity.Inventory {
+		assertions.Equal("provider-token", token)
+		return inventory
+	}
 
 	first, enabled, err := provideridentity.AutoRefresh(t.Context(), cfg, st, source.ID, factory)
 	requirements.NoError(err)

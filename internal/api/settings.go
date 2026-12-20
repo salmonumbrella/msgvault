@@ -865,6 +865,11 @@ func (s *Server) buildSettingsResponse(
 		} else if definition.secret != nil {
 			value := definition.secret(s, cfg)
 			setting.Secret = &SecretSettingState{Configured: value != "", Hint: secretHint(value)}
+			for _, binding := range credentialBindings {
+				if definition.key == binding.credentialKey {
+					setting.Secret.Configured = binding.integration(cfg).HasCredentialSource()
+				}
+			}
 		} else {
 			setting.Value = settingValue(definition.kind, definition.read(cfg))
 		}
@@ -893,24 +898,21 @@ func (s *Server) buildSettingsResponse(
 // replacement, so a retained secret can never be replayed to a new
 // destination after restart.
 type credentialBinding struct {
-	endpointKey     string
-	credentialKey   string
-	currentEndpoint func(*config.Config) string
-	credentialSet   func(*config.Config) bool
+	endpointKey   string
+	credentialKey string
+	integration   func(*config.Config) config.TaskIntegrationConfig
 }
 
 var credentialBindings = []credentialBinding{
 	{
-		endpointKey:     "integrations.tasks.endpoint",
-		credentialKey:   "integrations.tasks.api_key",
-		currentEndpoint: func(c *config.Config) string { return c.Integrations.Tasks.Endpoint },
-		credentialSet:   func(c *config.Config) bool { return c.Integrations.Tasks.APIKey != "" },
+		endpointKey:   "integrations.tasks.endpoint",
+		credentialKey: "integrations.tasks.api_key",
+		integration:   func(c *config.Config) config.TaskIntegrationConfig { return c.Integrations.Tasks },
 	},
 	{
-		endpointKey:     "integrations.kata.endpoint",
-		credentialKey:   "integrations.kata.api_key",
-		currentEndpoint: func(c *config.Config) string { return c.Integrations.Kata.Endpoint },
-		credentialSet:   func(c *config.Config) bool { return c.Integrations.Kata.APIKey != "" },
+		endpointKey:   "integrations.kata.endpoint",
+		credentialKey: "integrations.kata.api_key",
+		integration:   func(c *config.Config) config.TaskIntegrationConfig { return c.Integrations.Kata },
 	},
 }
 
@@ -1007,9 +1009,7 @@ func endpointOrigin(endpoint string) string {
 	return scheme + "://" + parsed.Opaque + parsed.Path
 }
 
-// credentialSeveranceEdits returns the extra edits that clear stored
-// credentials whose endpoint origin is being changed by this PATCH without an
-// explicit credential update alongside it.
+// Clear host selectors on replacement, explicit clear or change of origin.
 func credentialSeveranceEdits(current *config.Config, edits []config.Edit) []config.Edit {
 	byKey := make(map[string]any, len(edits))
 	for _, edit := range edits {
@@ -1017,21 +1017,22 @@ func credentialSeveranceEdits(current *config.Config, edits []config.Edit) []con
 	}
 	var severance []config.Edit
 	for _, binding := range credentialBindings {
-		endpointValue, endpointEdited := byKey[binding.endpointKey]
-		if !endpointEdited {
+		endpoint, edited := byKey[binding.endpointKey].(string)
+		_, keyEdited := byKey[binding.credentialKey]
+		cfg := binding.integration(current)
+		changed := edited && endpointOrigin(endpoint) != endpointOrigin(cfg.Endpoint)
+		if !keyEdited && !changed {
 			continue
 		}
-		endpoint, ok := endpointValue.(string)
-		if !ok || endpointOrigin(endpoint) == endpointOrigin(binding.currentEndpoint(current)) {
-			continue
+		if !keyEdited && cfg.APIKey != "" {
+			severance = append(severance, config.Edit{Key: binding.credentialKey, Value: ""})
 		}
-		if _, credentialEdited := byKey[binding.credentialKey]; credentialEdited {
-			continue
+		if cfg.APIKeyFile != "" {
+			severance = append(severance, config.Edit{Key: binding.credentialKey + "_file", Value: ""})
 		}
-		if !binding.credentialSet(current) {
-			continue
+		if cfg.APIKeyEnv != "" {
+			severance = append(severance, config.Edit{Key: binding.credentialKey + "_env", Value: ""})
 		}
-		severance = append(severance, config.Edit{Key: binding.credentialKey, Value: ""})
 	}
 	return severance
 }

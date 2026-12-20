@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/taskclient"
 )
 
@@ -43,14 +44,29 @@ func (s *Server) registerTaskIntegrationRoutes(api huma.API) {
 	)
 }
 
+func taskClientConfig(cfg config.TaskIntegrationConfig) (taskclient.IntegrationConfig, error) {
+	out := taskclient.IntegrationConfig{Enabled: cfg.Enabled, Endpoint: cfg.Endpoint, DefaultProject: cfg.DefaultProject, TrustPrivateNetwork: cfg.TrustPrivateNetwork}
+	if cfg.Enabled && cfg.HasCredentialSource() {
+		key, err := cfg.ResolveAPIKey()
+		if err != nil {
+			return taskclient.IntegrationConfig{}, taskclient.ErrAuthenticationRequired
+		}
+		out.APIKey = key
+	}
+	return out, nil
+}
+
+func probeTaskIntegration(ctx context.Context, cfg config.TaskIntegrationConfig, probe TaskIntegrationProbe) taskclient.Status {
+	opts, err := taskClientConfig(cfg)
+	if err != nil {
+		return taskclient.Status{State: taskclient.StateAuthenticationRequired, Message: "Cannot read the configured API key."}
+	}
+	return probe(ctx, opts)
+}
+
 func (s *Server) handleTaskIntegrationStatus(w http.ResponseWriter, r *http.Request) {
 	cfg := s.cfg.Integrations.Tasks
-	status := s.taskIntegrationProbe(r.Context(), taskclient.IntegrationConfig{
-		Enabled:        cfg.Enabled,
-		Endpoint:       cfg.Endpoint,
-		APIKey:         cfg.APIKey,
-		DefaultProject: cfg.DefaultProject,
-	})
+	status := probeTaskIntegration(r.Context(), cfg, s.taskIntegrationProbe)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, TaskIntegrationStatusResponse{
 		State:        status.State,

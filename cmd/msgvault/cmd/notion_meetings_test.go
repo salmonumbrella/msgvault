@@ -255,10 +255,13 @@ func TestScheduledNotionSyncUsesUsersToken(t *testing.T) {
 		return users
 	}
 	rebuildNotionMeetingsCacheAfterScheduledSync = func(context.Context, string) error { return nil }
-	err = runConfiguredNotionMeetingsSync(t.Context(), st, config.NotionMeetingsSource{Identifier: "work", AccountEmail: "owner@example.com", Token: "pat-example", UsersToken: "ntn-example"})
+	t.Setenv("EXAMPLE_MEETINGS", "pat-example")
+	t.Setenv("EXAMPLE_USERS", "ntn-example")
+	err = runConfiguredNotionMeetingsSync(t.Context(), st, config.NotionMeetingsSource{Identifier: "work", AccountEmail: "owner@example.com", TokenEnv: "EXAMPLE_MEETINGS", UsersTokenEnv: "EXAMPLE_USERS"})
 	require.NoError(err)
 	assert.Equal(1, users.retrieved)
-	_, absent := configuredNotionClients(config.NotionMeetingsSource{Token: "pat-example"})
+	_, absent, err := configuredNotionClients(&config.Config{}, config.NotionMeetingsSource{Token: "pat-example"})
+	require.NoError(err)
 	assert.Nil(absent)
 }
 
@@ -266,4 +269,15 @@ func TestNotionSyncSummaryReportsPartialCoverage(t *testing.T) {
 	var out bytes.Buffer
 	writeNotionMeetingsSummary(&out, &notionmeetings.ImportSummary{PartialCoverage: true})
 	assert.Contains(t, out.String(), "  Coverage: partial\n")
+}
+
+func TestNotionConnectionSecret(t *testing.T) {
+	original := newNotionMeetingsClient
+	t.Cleanup(func() { newNotionMeetingsClient = original })
+	newNotionMeetingsClient = func(_, _ string) notionmeetings.Source {
+		assert.Fail(t, "unexpected client construction")
+		return nil
+	}
+	_, _, err := configuredNotionClients(&config.Config{}, config.NotionMeetingsSource{Token: "fixture-key", UsersTokenFile: t.TempDir()})
+	require.Error(t, err)
 }
