@@ -145,6 +145,34 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	assert.Empty(t, f.requests())
 }
 
+func TestBeeperReceiptPreservesUnsupportedVersion(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	chat := recentChat()
+	m := &chat.Msgs[4]
+	m.IsSender, m.SenderID, m.SenderName, m.Seen = true, "@me:beeper.local", "Test User", true
+	f.addChat(chat)
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	initial, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	ids, err := st.MessageExistsBatchContext(ctx, initial.SourceID, []string{m.ID})
+	require.NoError(t, err)
+	id := ids[m.ID]
+	const future = `{"beeper_status":{"version":2,"seen_by_any":false,"seen_observed_at":"2026-10-05T12:00:00Z","extra":42}}`
+	require.NoError(t, st.SetMessageMetadataContext(ctx, id, sql.NullString{String: future, Valid: true}))
+	_, err = imp.Import(ctx, opts)
+	require.NoError(t, err)
+	msg, err := st.GetMessageContext(ctx, id)
+	require.NoError(t, err)
+	assert.Nil(t, msg.BeeperStatus)
+	metadata, err := st.GetMessageMetadataContext(ctx, id)
+	require.NoError(t, err)
+	assert.JSONEq(t, future, metadata.String)
+}
+
 func TestBeeperReceiptReconciliationSkipsNonContentEvents(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -261,16 +289,19 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 	imp, _, done := newTestImporter(t, f)
 	t.Cleanup(done)
 	opts := ImportOptions{AccountID: "signal", NoMedia: true}
-	initial, err := imp.Import(ctx, opts)
-	require.NoError(t, err)
-	require.EqualValues(t, len(chat.Msgs), initial.MessagesAdded)
-
 	store.ConfigureSQLLogging(store.SQLLogOptions{FullTrace: true})
 	t.Cleanup(func() { store.ConfigureSQLLogging(store.SQLLogOptions{}) })
 	var trace bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&trace, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	initial, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	require.EqualValues(t, len(chat.Msgs), initial.MessagesAdded)
+	require.Contains(t, trace.String(), "UPDATE messages SET metadata =")
+	assert.NotContains(t, trace.String(), "SELECT metadata FROM messages WHERE id =")
+	trace.Reset()
 
 	// All five archived reports are unchanged and older than the cutoff.
 	// One archive lookup and one metadata batch cover the entire page.

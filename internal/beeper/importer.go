@@ -2400,6 +2400,11 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Messa
 	if err := imp.persistReactions(ctx, cc.convID, messageID, m, sum); err != nil {
 		return err
 	}
+	// Fresh inserts start without metadata. Reconnected rows and repeated
+	// IDs still need the original batch record or a lookup by archive ID.
+	if !existed && cc.statusRecords != nil {
+		cc.statusRecords[m.ID] = store.MessageMetadataRecord{ID: messageID}
+	}
 	if err := imp.refreshStatus(ctx, cc, messageID, m); err != nil {
 		return err
 	}

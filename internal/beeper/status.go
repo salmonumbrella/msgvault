@@ -156,6 +156,9 @@ func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, id int64,
 			return fmt.Errorf("decode Beeper metadata: %w", err)
 		}
 	}
+	if _, versioned := fields.Status["version"]; versioned {
+		return nil // Only the unversioned format is safe to update.
+	}
 	encoded, err := json.Marshal(next)
 	if err != nil {
 		return err

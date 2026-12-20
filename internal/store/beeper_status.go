@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"time"
 )
@@ -30,12 +31,20 @@ func ValidBeeperSendStatus(status string) bool {
 // Callers restrict the projection to source-confirmed outgoing Beeper rows.
 func ParseBeeperStatus(metadata string) *BeeperStatus {
 	var fields struct {
-		Status BeeperStatus `json:"beeper_status"`
+		Status struct {
+			BeeperStatus
+			Version jsontext.Value `json:"version"`
+		} `json:"beeper_status"`
 	}
 	if metadata == "" || json.Unmarshal([]byte(metadata), &fields) != nil {
 		return nil
 	}
-	s := fields.Status
+	// The current format is unversioned. A future writer may change the
+	// meaning of familiar field names when it declares a version.
+	if fields.Status.Version != nil {
+		return nil
+	}
+	s := fields.Status.BeeperStatus
 	if !ValidBeeperSendStatus(s.SendStatus) || s.SendObservedAt == nil || s.SendObservedAt.IsZero() {
 		s.SendStatus = ""
 		s.SendObservedAt = nil
