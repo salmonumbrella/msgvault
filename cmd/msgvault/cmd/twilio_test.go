@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -449,7 +450,7 @@ func TestTwilioConnectionSecret(t *testing.T) {
 	source.AuthTokenEnv = ""
 	_, _, err = newTwilioSourceClient(cfg, source)
 	require.NoError(t, err)
-	source.AuthTokenFile = t.TempDir()
+	source.AuthTokenFile = filepath.Join(t.TempDir(), "missing")
 	_, _, err = newTwilioSourceClient(cfg, source)
-	require.Error(t, err)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }

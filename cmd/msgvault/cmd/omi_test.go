@@ -203,6 +203,7 @@ func TestConfiguredOmiSyncAndCacheRefresh(t *testing.T) {
 			_, err := st.GetOrCreateSource(omi.SourceType, "work")
 			require.NoError(err)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal("Bearer omi_dev_synthetic", r.Header.Get("Authorization"))
 				w.Header().Set("Content-Type", "application/json")
 				offset := r.URL.Query().Get("offset")
 				if offset == "400" {
