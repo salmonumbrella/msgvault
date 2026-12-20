@@ -36,9 +36,9 @@ const (
 )
 
 type draftReplyIntent struct {
-	Attach []draftFileSpec
 	draftLintOptions
 
+	Attach      []draftFileSpec
 	MessageID   int64
 	From        string
 	Body        string
@@ -64,20 +64,20 @@ type draftReplyTarget struct {
 }
 
 type draftReplyOutput struct {
-	Attachments          []draftAttachmentInfo `json:"attachments,omitempty"`
-	ManualReconciliation bool                  `json:"manual_reconciliation,omitempty"`
 	draftRecipientAdvisory
 
-	Status          string `json:"status"`
-	DraftID         string `json:"draft_id,omitempty"`
-	Revision        int64  `json:"revision,omitzero"`
-	MessageID       int64  `json:"message_id,omitzero"`
-	OperationRef    string `json:"operation_ref"`
-	RFC822MessageID string `json:"rfc822_message_id"`
-	SourceID        int64  `json:"source_id"`
-	Mailbox         string `json:"mailbox"`
-	UID             uint32 `json:"uid"`
-	UIDValidity     uint32 `json:"uidvalidity"`
+	Attachments          []draftAttachmentInfo `json:"attachments,omitempty"`
+	ManualReconciliation bool                  `json:"manual_reconciliation,omitempty"`
+	Status               string                `json:"status"`
+	DraftID              string                `json:"draft_id,omitempty"`
+	Revision             int64                 `json:"revision,omitzero"`
+	MessageID            int64                 `json:"message_id,omitzero"`
+	OperationRef         string                `json:"operation_ref"`
+	RFC822MessageID      string                `json:"rfc822_message_id"`
+	SourceID             int64                 `json:"source_id"`
+	Mailbox              string                `json:"mailbox"`
+	UID                  uint32                `json:"uid"`
+	UIDValidity          uint32                `json:"uidvalidity"`
 }
 
 // draftReplyError pairs the fixed code a client sees with the cause the

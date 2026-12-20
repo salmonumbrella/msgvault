@@ -104,20 +104,20 @@ func validateGmailSendAs(entries []gmail.SendAs, from string) error {
 }
 
 type gmailDraftReplyOutput struct {
-	Attachments          []draftAttachmentInfo `json:"attachments,omitempty"`
-	ManualReconciliation bool                  `json:"manual_reconciliation,omitempty"`
 	draftRecipientAdvisory
 
-	Status          string `json:"status"`
-	DraftID         string `json:"draft_id,omitempty"`
-	Revision        int64  `json:"revision,omitzero"`
-	MessageID       int64  `json:"message_id,omitzero"`
-	OperationRef    string `json:"operation_ref"`
-	RFC822MessageID string `json:"rfc822_message_id"`
-	SourceID        int64  `json:"source_id"`
-	GmailDraftID    string `json:"gmail_draft_id,omitempty"`
-	GmailMessageID  string `json:"gmail_message_id,omitempty"`
-	ThreadID        string `json:"thread_id,omitempty"`
+	Attachments          []draftAttachmentInfo `json:"attachments,omitempty"`
+	ManualReconciliation bool                  `json:"manual_reconciliation,omitempty"`
+	Status               string                `json:"status"`
+	DraftID              string                `json:"draft_id,omitempty"`
+	Revision             int64                 `json:"revision,omitzero"`
+	MessageID            int64                 `json:"message_id,omitzero"`
+	OperationRef         string                `json:"operation_ref"`
+	RFC822MessageID      string                `json:"rfc822_message_id"`
+	SourceID             int64                 `json:"source_id"`
+	GmailDraftID         string                `json:"gmail_draft_id,omitempty"`
+	GmailMessageID       string                `json:"gmail_message_id,omitempty"`
+	ThreadID             string                `json:"thread_id,omitempty"`
 }
 
 func (a *storeAPIAdapter) runGmailReplyDraft(
@@ -562,9 +562,9 @@ type gmailDraftLifecycleObservation struct {
 }
 
 type gmailDraftLifecycleOutput struct {
-	Attachments []draftAttachmentInfo `json:"attachments,omitempty"`
 	draftRecipientAdvisory
 
+	Attachments                      []draftAttachmentInfo           `json:"attachments,omitempty"`
 	Status                           string                          `json:"status"`
 	Provider                         string                          `json:"provider"`
 	DraftID                          string                          `json:"draft_id"`
