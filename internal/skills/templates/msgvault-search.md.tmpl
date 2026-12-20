@@ -90,18 +90,20 @@ the raw MIME message (attachments included); `-o -` streams to stdout.
 
 ## Maintain the archive
 
-Only read-only examples may run autonomously. Give the owner this checklist.
-Maintenance changes require explicit owner approval. Omit `--json` for
-`backup verify` and both `schema-version` checks.
+Give the owner this checklist. Maintenance changes require explicit owner
+approval. Omit `--json` for `backup verify` and both `schema-version` checks.
 
 - Confirm the target. If the remote is unavailable, stop. Never fall back to
   `--local`. On a client/server mismatch, compare API schemas. The remote
   daemon needs the same major version and a schema at least as new as the
   client's. Have the operator resolve incompatibilities on the archive host.
 - Before upgrading, pause writes and back up the database and attachments
-  together. For SQLite, pause API readers before capture with
-  `backup create` on the selected daemon. Record the repository and snapshot ID.
-  For PostgreSQL, arrange a consistent native backup with the attachment store.
+  together. For PostgreSQL, arrange a consistent native backup with the
+  attachment store.
+- For SQLite, initialize a new repository once on the archive host with
+  `backup init --repo REPO`. Pause API readers before capture. Run
+  `backup create --repo REPO` through the selected daemon using the same
+  absolute path. Stop if capture fails. Record the repository and snapshot ID.
 - SQLite verification and restore run locally. On the archive host, use the
   capture repository (or an explicitly identified local copy) and the captured
   snapshot ID for both full `backup verify ID --repo REPO` and
@@ -127,8 +129,10 @@ Maintenance changes require explicit owner approval. Omit `--json` for
   `incomplete` alone never justifies a rebuild.
   Use `rebuild-fts` only for SQLite FTS5 repairs. Analytics caches and vector
   embeddings are separate indexes.
-- To keep history, revoke access at the provider. Confirm the exact source ID
-  and review dry-run eligibility. Before seeking approval, explain that
+- To keep history, revoke access at the provider. For deletion, confirm the
+  exact source ID and run `remove-account --source-id ID --dry-run` without
+  `--json`. Success is silent. Require exit status zero. Before requesting
+  separate approval for deletion, explain that
   `remove-account` attempts to revoke an unshared Gmail grant at Google and
   can log out Matrix or Telegram sessions. It permanently deletes that
   source's local archive data. Provider messages and earlier backups remain.
