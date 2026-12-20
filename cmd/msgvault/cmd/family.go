@@ -8,12 +8,20 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
 func newFamilyCmd() *cobra.Command {
-	parent := &cobra.Command{Use: "family", Short: "Read an email's related copies"}
+	parent := newFamilyShowCmd()
+	parent.Use = "family <id>"
+	parent.Args = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return pflag.ErrHelp
+		}
+		return cobra.ExactArgs(1)(cmd, args)
+	}
 	parent.AddCommand(newFamilyShowCmd())
 	return parent
 }
@@ -42,6 +50,7 @@ the email you gave. The lookup stops at 500 emails or 5,000 identifiers and
 says which on stderr.
 
 Examples:
+  msgvault family 123
   msgvault family show 123
   msgvault family show 123 --json`,
 		Args: cobra.ExactArgs(1),
