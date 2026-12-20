@@ -2,11 +2,13 @@ package store
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"slices"
 
 	"go.kenn.io/msgvault/internal/calevent"
+	"go.kenn.io/msgvault/internal/gcal/gcalmodel"
 	"go.kenn.io/msgvault/internal/mime"
 )
 
@@ -59,13 +61,32 @@ func (s *Store) PrepareMeetingContext(ctx context.Context, ref string, includeIn
 		result.Skipped = "cancelled"
 		return result, nil
 	}
+	var format, config string
+	const query = `SELECT COALESCE(r.raw_format, ''), COALESCE(CAST(s.sync_config AS TEXT), '')
+		FROM message_raw r JOIN sources s ON s.id = ? WHERE r.message_id = ?`
+	if err := s.db.QueryRowContext(ctx, query, occ.SourceID, occ.MessageID).Scan(&format, &config); err != nil {
+		return MeetingPrep{}, fmt.Errorf("read calendar format: %w", err)
+	}
+	// Graph keeps the last confirmed payload when a series edit is cancelled.
+	if format == calevent.MSGraphRawFormat && occ.DeletedFromSource && occ.row.Event.Kind == calendarExceptionKind {
+		result.Skipped = "cancelled"
+		return result, nil
+	}
 	if occ.AllDay {
 		result.Skipped = "all_day"
 		return result, nil
 	}
-	var format string
-	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(raw_format, '') FROM message_raw WHERE message_id = ?", occ.MessageID).Scan(&format); err != nil {
-		return MeetingPrep{}, fmt.Errorf("read calendar format: %w", err)
+	if format == rawFormatICS && slices.ContainsFunc(occ.Attendees, func(a calevent.Attendee) bool {
+		return a.RSVP == "needs_action"
+	}) {
+		raw, err := s.meetingPrepRaw(ctx, occ.MessageID)
+		if err != nil {
+			return MeetingPrep{}, err
+		}
+		occ.Attendees, err = calevent.ICSBriefAttendees(raw, occ.row.Event.CalendarTimeZone)
+		if err != nil {
+			return MeetingPrep{}, err
+		}
 	}
 	reply := "unknown"
 	if format == calevent.MSGraphRawFormat {
@@ -86,6 +107,10 @@ func (s *Store) PrepareMeetingContext(ctx context.Context, ref string, includeIn
 			return result, nil
 		}
 	}
+	return s.prepareAttendees(ctx, result, occ.Attendees, format, config, reply, includeInternal)
+}
+
+func (s *Store) prepareAttendees(ctx context.Context, result MeetingPrep, attendees []calevent.Attendee, format, config, reply string, includeInternal bool) (MeetingPrep, error) {
 	identities, err := s.identityAddresses(ctx, "SELECT address FROM account_identities")
 	if err != nil {
 		return MeetingPrep{}, err
@@ -100,11 +125,13 @@ func (s *Store) PrepareMeetingContext(ctx context.Context, ref string, includeIn
 			domains[mime.ExtractDomain(email)] = true
 		}
 	}
-	// On a subscribed calendar the copy belongs to someone else. Only
-	// fall back to self without account identities, or for a Graph organizer
-	// explicitly identified by the mailbox response.
+	// Google self identifies the calendar copy, which can be a subscription.
 	useSelf := len(addresses) == 0
-	for _, a := range occ.Attendees {
+	var source calendarSourceConfig
+	if format == gcalmodel.RawFormat && json.Unmarshal([]byte(config), &source) == nil && (source.Primary || source.CalendarID != "") {
+		useSelf = source.Primary || source.CalendarID == "primary"
+	}
+	for _, a := range attendees {
 		if !(useSelf && a.IsCopySelf) && !(reply == "organizer" && a.Role == "organizer") {
 			continue
 		}
@@ -112,59 +139,52 @@ func (s *Store) PrepareMeetingContext(ctx context.Context, ref string, includeIn
 			addresses[email] = true
 		}
 	}
-	matches, owners, err := s.meetingGuestMatches(ctx, occ.Attendees, addresses)
+	knownOwner := func(a calevent.Attendee) bool {
+		return (useSelf && a.IsCopySelf) || addresses[calevent.NormalizeEmail(a.Email)]
+	}
+	var excluded MeetingPrepExclusions
+	candidates, matches := excluded.guestCandidates(attendees, knownOwner)
+	owners, err := s.meetingGuestMatches(ctx, matches, addresses)
 	if err != nil {
 		return MeetingPrep{}, err
 	}
 	isOwner := func(a calevent.Attendee) bool {
-		email := calevent.NormalizeEmail(a.Email)
-		return (useSelf && a.IsCopySelf) || addresses[email] || owners.ownsMatch(matches[email])
+		return knownOwner(a) || owners.ownsMatch(matches[calevent.NormalizeEmail(a.Email)])
 	}
 	if reply == "unknown" {
-		attendees := occ.Attendees
-		if format == rawFormatICS && slices.ContainsFunc(attendees, func(a calevent.Attendee) bool {
-			return a.RSVP == "needs_action" && isOwner(a)
-		}) {
-			raw, err := s.meetingPrepRaw(ctx, occ.MessageID)
-			if err != nil {
-				return MeetingPrep{}, err
-			}
-			attendees, err = calevent.ICSBriefAttendees(raw, occ.row.Event.CalendarTimeZone)
-			if err != nil {
-				return MeetingPrep{}, err
-			}
-		}
 		reply = ownerResponse(attendees, isOwner)
 		if reply == "declined" {
 			result.Skipped = "declined_by_owner"
 			return result, nil
 		}
 	}
-	var guests []MeetingGuest
-	seen := map[string]bool{}
-	for _, a := range occ.Attendees {
-		email := calevent.NormalizeEmail(a.Email)
-		switch {
-		case isOwner(a):
-			result.Excluded.Owners++
-		case a.Role == "room" || calevent.IsRoomAttendee(email, false):
-			result.Excluded.Rooms++
-		case email == "":
-			result.Excluded.MissingAddresses++
-		case a.RSVP == "declined":
-			result.Excluded.DeclinedGuests++
-		case seen[email]:
-			result.Excluded.Duplicates++
-		default:
-			seen[email] = true
-			guests = append(guests, MeetingGuest{Email: email, DisplayName: a.DisplayName, Role: a.Role, RSVP: a.RSVP})
-		}
-	}
+	result.Excluded = excluded
+	guests := result.eligibleGuests(candidates, owners, matches)
 	if reply == "unknown" {
 		result.Warnings = append(result.Warnings, "unknown_owner_response")
 	}
 	result.selectCards(guests, domains, matches, includeInternal)
 	return result, nil
+}
+
+func (r *MeetingPrep) eligibleGuests(candidates []calevent.Attendee, owners loopOwners, matches map[string]*personCreateMatches) []MeetingGuest {
+	var guests []MeetingGuest
+	seen := map[string]bool{}
+	for _, a := range candidates {
+		email := a.Email
+		switch {
+		case owners.ownsMatch(matches[email]):
+			r.Excluded.Owners++
+		case a.RSVP == "declined":
+			r.Excluded.DeclinedGuests++
+		case seen[email]:
+			r.Excluded.Duplicates++
+		default:
+			seen[email] = true
+			guests = append(guests, MeetingGuest{Email: email, DisplayName: a.DisplayName, Role: a.Role, RSVP: a.RSVP})
+		}
+	}
+	return guests
 }
 
 func (s *Store) meetingPrepRaw(ctx context.Context, id int64) ([]byte, error) {
@@ -215,23 +235,34 @@ func (o loopOwners) ownsMatch(m *personCreateMatches) bool {
 	return false
 }
 
-func (s *Store) meetingGuestMatches(ctx context.Context, attendees []calevent.Attendee, addresses map[string]bool) (map[string]*personCreateMatches, loopOwners, error) {
-	owners, err := s.loopOwnerIdentities(ctx)
-	if err != nil {
-		return nil, owners, err
-	}
+// Keep declined addresses until linked owner aliases have been resolved.
+func (r *MeetingPrepExclusions) guestCandidates(attendees []calevent.Attendee, knownOwner func(calevent.Attendee) bool) ([]calevent.Attendee, map[string]*personCreateMatches) {
+	var candidates []calevent.Attendee
 	matches := map[string]*personCreateMatches{}
-
-	// A declined address can still identify an owner through a linked alias.
 	for _, a := range attendees {
-		email := calevent.NormalizeEmail(a.Email)
-		if email == "" || a.Role == "room" || calevent.IsRoomAttendee(email, false) {
-			continue
+		a.Email = calevent.NormalizeEmail(a.Email)
+		switch {
+		case knownOwner(a):
+			r.Owners++
+		case a.Role == "room" || calevent.IsRoomAttendee(a.Email, false):
+			r.Rooms++
+		case a.Email == "":
+			r.MissingAddresses++
+		default:
+			candidates = append(candidates, a)
+			matches[a.Email] = nil
 		}
-		matches[email] = nil
 	}
+	return candidates, matches
+}
+
+func (s *Store) meetingGuestMatches(ctx context.Context, matches map[string]*personCreateMatches, addresses map[string]bool) (loopOwners, error) {
 	if len(matches) == 0 {
-		return matches, owners, nil
+		return loopOwners{}, nil
+	}
+	owners, err := s.ownerParticipants(ctx)
+	if err != nil {
+		return owners, err
 	}
 	// Resolve curated account addresses even when only an alias is invited.
 	for email := range addresses {
@@ -241,30 +272,27 @@ func (s *Store) meetingGuestMatches(ctx context.Context, attendees []calevent.At
 	}
 	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		emails := slices.Sorted(maps.Keys(matches))
-		// Keep service-formatted lookups within their filtered email limit.
-		for batch := range slices.Chunk(emails, 500) {
-			points := make([]personCreateContactPoint, len(batch))
-			for i, email := range batch {
-				points[i] = personCreateContactPoint{kind: ContactAddressEmail, normalized: email}
-			}
-			formatted, err := s.loadServiceFormattedContactOwnersTx(ctx, tx, points)
-			if err != nil {
-				return err
-			}
-			clusters, bound, err := matchContactPointsTx(ctx, tx, points, formatted, owners.participants, func(point personCreateContactPoint) *personCreateMatches {
-				m := newPersonCreateMatches()
-				matches[point.normalized] = m
-				return m
-			})
-			if err != nil {
-				return err
-			}
-			for id := range owners.participants {
-				root := clusters[id]
-				owners.participants[root] = struct{}{}
-				for _, person := range bound[root] {
-					owners.persons[person] = struct{}{}
-				}
+		points := make([]personCreateContactPoint, len(emails))
+		for i, email := range emails {
+			points[i] = personCreateContactPoint{kind: ContactAddressEmail, normalized: email}
+		}
+		formatted, err := s.meetingFormattedOwnersTx(ctx, tx, points)
+		if err != nil {
+			return err
+		}
+		clusters, bound, err := matchContactPointsTx(ctx, tx, points, formatted, owners.participants, func(point personCreateContactPoint) *personCreateMatches {
+			m := newPersonCreateMatches()
+			matches[point.normalized] = m
+			return m
+		})
+		if err != nil {
+			return err
+		}
+		for id := range owners.participants {
+			root := clusters[id]
+			owners.participants[root] = struct{}{}
+			for _, person := range bound[root] {
+				owners.persons[person] = struct{}{}
 			}
 		}
 		for email, m := range matches {
@@ -280,7 +308,28 @@ func (s *Store) meetingGuestMatches(ctx context.Context, attendees []calevent.At
 		}
 		return nil
 	})
-	return matches, owners, err
+	return owners, err
+}
+
+// Keep each service lookup filtered while resolving participant bindings
+// for all batches together. Non-ASCII rows can appear in every batch.
+func (s *Store) meetingFormattedOwnersTx(ctx context.Context, tx *loggedTx, points []personCreateContactPoint) (serviceFormattedContactOwners, error) {
+	if len(points) <= 500 {
+		return s.loadServiceFormattedContactOwnersTx(ctx, tx, points)
+	}
+	formatted := serviceFormattedContactOwners{persons: map[string][]contactOwner{}, participants: map[string][]contactOwner{}}
+	for batch := range slices.Chunk(points, 500) {
+		found, err := s.loadServiceFormattedContactOwnersTx(ctx, tx, batch)
+		if err != nil {
+			return serviceFormattedContactOwners{}, err
+		}
+		for _, point := range batch {
+			key := serviceFormattedContactKey(point.kind, point.normalized)
+			formatted.persons[key] = found.persons[key]
+			formatted.participants[key] = found.participants[key]
+		}
+	}
+	return formatted, nil
 }
 
 func (r *MeetingPrep) selectCards(guests []MeetingGuest, domains map[string]bool, matches map[string]*personCreateMatches, includeInternal bool) {
@@ -290,28 +339,21 @@ func (r *MeetingPrep) selectCards(guests []MeetingGuest, domains map[string]bool
 	refs := make([]string, len(guests))
 	for i := range guests {
 		g := &guests[i]
-		m := matches[g.Email]
-		var ref string
-		switch {
-		case len(m.people)+len(m.participants) > 1:
-			g.Match = "ambiguous"
-		case len(m.people) == 1:
-			g.Match = "saved"
-			for id := range m.people {
-				ref = fmt.Sprintf("person:%d", id)
-			}
-		case len(m.participants) == 1:
-			g.Match = "observed_only"
-			for id := range m.participants {
-				ref = fmt.Sprintf("participant:%d", id)
-			}
-		default:
-			g.Match = "unknown"
-		}
+		ref := g.matchRef(matches[g.Email])
 		refs[i] = ref
-		if ref != "" {
-			first, ok := representative[ref]
-			if !ok || (internal(guests[first]) && !internal(*g)) {
+		if ref == "" {
+			continue
+		}
+		first, ok := representative[ref]
+		if !ok {
+			representative[ref] = i
+			continue
+		}
+		if internal(guests[first]) && !internal(*g) {
+			if includeInternal {
+				// Show the external alias at the person's first invitation.
+				guests[first] = *g
+			} else {
 				representative[ref] = i
 			}
 		}
@@ -353,4 +395,25 @@ func (r *MeetingPrep) selectCards(guests []MeetingGuest, domains map[string]bool
 	default:
 		r.Decision = "no_eligible_people"
 	}
+}
+
+func (g *MeetingGuest) matchRef(m *personCreateMatches) string {
+	var ref string
+	switch {
+	case len(m.people)+len(m.participants) > 1:
+		g.Match = "ambiguous"
+	case len(m.people) == 1:
+		g.Match = "saved"
+		for id := range m.people {
+			ref = fmt.Sprintf("person:%d", id)
+		}
+	case len(m.participants) == 1:
+		g.Match = "observed_only"
+		for id := range m.participants {
+			ref = fmt.Sprintf("participant:%d", id)
+		}
+	default:
+		g.Match = "unknown"
+	}
+	return ref
 }
