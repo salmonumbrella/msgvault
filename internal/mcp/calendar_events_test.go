@@ -86,7 +86,7 @@ func TestPrepareMeetingTool(t *testing.T) {
 	assert.Contains(t, fmt.Sprint(result), "person:8")
 	opts.Families = &ArchiveFamilies{Meetings: true}
 	assert.NotContains(t, toolsByName(t, rawListTools(t, opts, false)), ToolPrepareMeeting)
-	opts.Families = &ArchiveFamilies{Calendar: true}
+	opts.Families = &ArchiveFamilies{CalendarRecords: true}
 	opts.DelegatedOnly = true
 	opts.GrantPermissions = []string{"calendar.event.read"}
 	assert.NotContains(t, toolsByName(t, rawListTools(t, opts, false)), ToolPrepareMeeting)
