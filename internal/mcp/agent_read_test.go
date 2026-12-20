@@ -28,6 +28,36 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
+func newAgentReadOwner(t *testing.T, st *store.Store, rotatePeers bool) *daemonclient.Client {
+	t.Helper()
+	srv := api.NewServerWithOptions(api.ServerOptions{Config: &config.Config{Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: slog.New(slog.DiscardHandler)})
+	handler := srv.Router()
+	if rotatePeers {
+		var requests atomic.Uint64
+		router := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.RemoteAddr = fmt.Sprintf("10.0.0.%d:1234", requests.Add(1))
+			router.ServeHTTP(w, r)
+		})
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	owner, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: "owner", AllowInsecure: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close() })
+	return owner
+}
+
+func agentReadSession(t *testing.T, owner *daemonclient.Client, name string, permissions []string, sources ...int64) *sdkmcp.ClientSession {
+	t.Helper()
+	grant, err := owner.IssueAgentToken(t.Context(), name, permissions, sources, nil, nil, time.Time{})
+	require.NoError(t, err)
+	agent, err := daemonclient.New(daemonclient.Config{URL: owner.BaseURL(), AgentToken: grant.Secret, AllowInsecure: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = agent.Close() })
+	return task5ConnectClient(t, agentServeOptions(t, agent), true)
+}
+
 func TestAgentReadsThroughMCPSDK(t *testing.T) {
 	assertions := assert.New(t)
 	requirements := require.New(t)
@@ -46,23 +76,8 @@ func TestAgentReadsThroughMCPSDK(t *testing.T) {
 	unindexedID, err := st.UpsertMessage(&store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: "not-indexed", MessageType: "email", Subject: sql.NullString{String: "metadata glacier", Valid: true}})
 	requirements.NoError(err)
 	requirements.NoError(st.UpsertMessageBody(unindexedID, sql.NullString{String: "glacier unindexed body", Valid: true}, sql.NullString{}))
-	srv := api.NewServerWithOptions(api.ServerOptions{Config: &config.Config{Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: slog.New(slog.DiscardHandler)})
-	var requests atomic.Uint64
-	router := srv.Router()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.RemoteAddr = fmt.Sprintf("10.0.0.%d:1234", requests.Add(1))
-		router.ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-	owner, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: "owner", AllowInsecure: true})
-	requirements.NoError(err)
-	t.Cleanup(func() { _ = owner.Close() })
-	grant, err := owner.IssueAgentToken(t.Context(), "reader", []string{"search.read", "stats.read", "message.read"}, []int64{src.ID}, nil, nil, time.Time{})
-	requirements.NoError(err)
-	agent, err := daemonclient.New(daemonclient.Config{URL: server.URL, AgentToken: grant.Secret, AllowInsecure: true})
-	requirements.NoError(err)
-	t.Cleanup(func() { _ = agent.Close() })
-	session := task5ConnectClient(t, agentServeOptions(t, agent), true)
+	owner := newAgentReadOwner(t, st, true)
+	session := agentReadSession(t, owner, "reader", []string{"search.read", "stats.read", "message.read"}, src.ID)
 	tools, err := session.ListTools(t.Context(), nil)
 	requirements.NoError(err)
 	templates, err := session.ListResourceTemplates(t.Context(), nil)
@@ -124,12 +139,7 @@ func TestAgentReadsThroughMCPSDK(t *testing.T) {
 	assertions.True(denied.IsError)
 	assertions.Contains(task5SDKResultText(denied), "permission_denied")
 	assertions.Contains(task5SDKResultText(denied), "message.read", "the agent must learn which permission to request")
-	multi, err := owner.IssueAgentToken(t.Context(), "multiple accounts", []string{"search.read", "message.read"}, []int64{src.ID, other.ID}, nil, nil, time.Time{})
-	requirements.NoError(err)
-	multiAgent, err := daemonclient.New(daemonclient.Config{URL: server.URL, AgentToken: multi.Secret, AllowInsecure: true})
-	requirements.NoError(err)
-	t.Cleanup(func() { _ = multiAgent.Close() })
-	multiSession := task5ConnectClient(t, agentServeOptions(t, multiAgent), true)
+	multiSession := agentReadSession(t, owner, "multiple accounts", []string{"search.read", "message.read"}, src.ID, other.ID)
 	result, err := multiSession.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolSearchMessageBodies, Arguments: map[string]any{"query": "glacier"}})
 	requirements.NoError(err)
 	assertions.True(result.IsError, task5SDKResultText(result))
@@ -306,12 +316,7 @@ func TestBeeperReceiptAgentReads(t *testing.T) {
 	source, id := add("permitted", true)
 	_, other := add("outside", true)
 	_, incoming := add("incoming", false)
-	srv := api.NewServerWithOptions(api.ServerOptions{Config: &config.Config{Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: slog.New(slog.DiscardHandler)})
-	server := httptest.NewServer(srv.Router())
-	t.Cleanup(server.Close)
-	owner, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: "owner", AllowInsecure: true})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close() })
+	owner := newAgentReadOwner(t, st, false)
 	msg, err := owner.GetMessageContext(ctx, incoming)
 	require.NoError(t, err)
 	assert.Nil(t, msg.BeeperStatus)
@@ -325,12 +330,7 @@ func TestBeeperReceiptAgentReads(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, cli)
 	assert.Equal(t, want, cli.BeeperStatus)
-	grant, err := owner.IssueAgentToken(ctx, "receipt reader", []string{"message.read"}, []int64{source}, nil, nil, time.Time{})
-	require.NoError(t, err)
-	agent, err := daemonclient.New(daemonclient.Config{URL: server.URL, AgentToken: grant.Secret, AllowInsecure: true})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = agent.Close() })
-	session := task5ConnectClient(t, agentServeOptions(t, agent), true)
+	session := agentReadSession(t, owner, "receipt reader", []string{"message.read"}, source)
 	for _, tool := range []string{ToolGetMessage, ToolListThread} {
 		t.Run(tool, func(t *testing.T) {
 			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: map[string]any{"id": id}})

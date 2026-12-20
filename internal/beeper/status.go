@@ -97,7 +97,7 @@ func (imp *Importer) statusPage(ctx context.Context, cc *chatScope, ids []string
 func (imp *Importer) refreshPageStatus(ctx context.Context, cc *chatScope, items []Message, existing map[string]int64) error {
 	for i := range items {
 		m := &items[i]
-		if id, ok := existing[m.ID]; ok && persistsMessageRow(m) {
+		if id, ok := existing[m.ID]; ok {
 			if err := imp.refreshStatus(ctx, cc, id, m); err != nil {
 				return err
 			}
@@ -107,7 +107,7 @@ func (imp *Importer) refreshPageStatus(ctx context.Context, cc *chatScope, items
 }
 
 func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, id int64, m *Message) error {
-	if !messageBelongsToAccount(true, cc.opts.AccountID, m) {
+	if !messageBelongsToAccount(true, cc.opts.AccountID, m) || !persistsMessageRow(m) {
 		return nil
 	}
 	report := reportedStatus(m)

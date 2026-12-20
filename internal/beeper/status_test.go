@@ -145,6 +145,43 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	assert.Empty(t, f.requests())
 }
 
+func TestBeeperReceiptReconciliationSkipsNonContentEvents(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	chat := recentChat()
+	// Leave the newest message inside the window so ordinary sync visits the chat.
+	older := chat.Msgs[:4]
+	var keys []string
+	for i := range older {
+		m := &older[i]
+		m.Timestamp = m.Timestamp.Add(-48 * time.Hour)
+		m.IsSender, m.SenderID, m.SenderName, m.Seen = true, "@me:beeper.local", "Test User", false
+		keys = append(keys, m.ID)
+	}
+	f.addChat(chat)
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	initial, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	older[0].IsHidden = true
+	older[1].IsDeleted = true
+	older[2].Type = "REACTION"
+	for i := range older {
+		older[i].Seen = true
+	}
+	_, err = imp.Import(ctx, opts)
+	require.NoError(t, err)
+	rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, keys)
+	require.NoError(t, err)
+	for i, key := range keys {
+		status := store.ParseBeeperStatus(rows[key].Metadata.String)
+		require.NotNil(t, status)
+		assert.Equal(t, new(i == 3), status.SeenByAny, "only the ordinary message can gain a receipt (%s)", key)
+	}
+}
+
 // serial: changes tailScanInterval.
 func TestBeeperReceiptsQuietChatAndFullRecovery(t *testing.T) {
 	ctx := t.Context()
