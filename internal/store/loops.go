@@ -402,6 +402,29 @@ type loopOwners struct {
 // accounts is never a loop. The match starts from the few account addresses,
 // so the lower-case indexes on participants and identifiers serve it.
 func (s *Store) loopOwnerIdentities(ctx context.Context) (loopOwners, error) {
+	owners, err := s.ownerParticipants(ctx)
+	if err != nil {
+		return loopOwners{}, err
+	}
+	err = queryInChunksContext(ctx, s.db, slices.Collect(maps.Keys(owners.participants)), nil,
+		`SELECT person_id FROM person_participants WHERE participant_id IN (%s)`,
+		func(rows *loggedRows) error {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			owners.persons[id] = struct{}{}
+			return nil
+		})
+	if err != nil {
+		return loopOwners{}, fmt.Errorf("load owner persons: %w", err)
+	}
+	return owners, nil
+}
+
+// ownerParticipants leaves person bindings to the caller so meeting prep
+// can resolve them together with all invited participants.
+func (s *Store) ownerParticipants(ctx context.Context) (loopOwners, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id FROM account_identities ai
 		JOIN participants p ON `+ownerEmailMatch("p.email_address", "ai.address")+`
@@ -424,19 +447,6 @@ func (s *Store) loopOwnerIdentities(ctx context.Context) (loopOwners, error) {
 	_ = rows.Close()
 	if err != nil {
 		return loopOwners{}, err
-	}
-	err = queryInChunksContext(ctx, s.db, slices.Collect(maps.Keys(owners.participants)), nil,
-		`SELECT person_id FROM person_participants WHERE participant_id IN (%s)`,
-		func(rows *loggedRows) error {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			owners.persons[id] = struct{}{}
-			return nil
-		})
-	if err != nil {
-		return loopOwners{}, fmt.Errorf("load owner persons: %w", err)
 	}
 	return owners, nil
 }

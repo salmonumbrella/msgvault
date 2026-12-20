@@ -137,8 +137,10 @@ func matchContactPointsTx(
 	ids := map[int64]struct{}{}
 	maps.Copy(ids, extra)
 	for kind, requested := range values {
-		if err := loadContactBasisTx(ctx, tx, kind, requested, byKey); err != nil {
-			return nil, nil, err
+		for batch := range slices.Chunk(requested, 500) {
+			if err := loadContactBasisTx(ctx, tx, kind, batch, byKey); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 	for _, point := range points {

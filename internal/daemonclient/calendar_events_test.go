@@ -48,11 +48,11 @@ func TestPrepareMeetingClient(t *testing.T) {
 	want := store.MeetingPrep{
 		Ref: ref, Subject: "Planning", Decision: "prepare",
 		Warnings:      []string{"unknown_owner_response"},
-		Excluded:      store.MeetingPrepExclusions{DeclinedGuests: 1},
-		InternalCount: 1,
-		Internal:      []store.MeetingGuest{{Email: "team@example.org", RSVP: "accepted", Selection: 1}},
-		External:      []store.MeetingGuest{{Email: "guest@example.com", RSVP: "tentative", Selection: 2}},
-		CardRefs:      []string{"person:9", "person:3"},
+		Excluded:      store.MeetingPrepExclusions{Owners: 1, Rooms: 2, MissingAddresses: 3, DeclinedGuests: 4, Duplicates: 5},
+		InternalCount: 1, Overflow: 2,
+		Internal: []store.MeetingGuest{{Email: "team@example.org", RSVP: "accepted", Selection: 1}},
+		External: []store.MeetingGuest{{Email: "guest@example.com", DisplayName: "Guest", Role: "organizer", Match: "saved", RSVP: "tentative", Selection: 2}},
+		CardRefs: []string{"person:9", "person:3"},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)

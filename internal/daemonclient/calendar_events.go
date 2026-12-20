@@ -2,7 +2,6 @@ package daemonclient
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"time"
 
@@ -54,9 +53,27 @@ func (c *Client) PrepareMeetingContext(ctx context.Context, ref string, includeI
 	if response.JSON200 == nil {
 		return store.MeetingPrep{}, errors.New("prepare meeting: empty response")
 	}
-	var result store.MeetingPrep
-	if err := json.Unmarshal(response.Body, &result); err != nil {
-		return store.MeetingPrep{}, err
+	p := response.JSON200
+	return store.MeetingPrep{
+		Ref: p.Ref, Subject: p.Subject, Decision: p.Decision, Skipped: p.Skipped,
+		Warnings: p.Warnings, CardRefs: p.CardRefs, Overflow: int(p.Overflow),
+		InternalCount: int(p.InternalCount),
+		External:      meetingGuests(p.External), Internal: meetingGuests(p.Internal),
+		Excluded: store.MeetingPrepExclusions{
+			Owners: int(p.Excluded.Owners), Rooms: int(p.Excluded.Rooms),
+			MissingAddresses: int(p.Excluded.MissingAddresses),
+			DeclinedGuests:   int(p.Excluded.DeclinedGuests), Duplicates: int(p.Excluded.Duplicates),
+		},
+	}, nil
+}
+
+func meetingGuests(in []generated.MeetingGuest) []store.MeetingGuest {
+	out := make([]store.MeetingGuest, len(in))
+	for i, g := range in {
+		out[i] = store.MeetingGuest{
+			Email: g.Email, DisplayName: g.DisplayName, RSVP: g.Rsvp,
+			Role: g.Role, Match: g.Match, Selection: int(g.Selection),
+		}
 	}
-	return result, nil
+	return out
 }

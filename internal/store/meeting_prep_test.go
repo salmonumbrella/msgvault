@@ -309,7 +309,9 @@ func TestPrepareMeetingBatchesContactReads(t *testing.T) {
 	reads := func(n int) int {
 		t.Helper()
 		trace.Reset()
-		matches, _, err := st.meetingGuestMatches(ctx, guests[:n], map[string]bool{"me@team.example": true})
+		var excluded MeetingPrepExclusions
+		_, matches := excluded.guestCandidates(guests[:n], func(calevent.Attendee) bool { return false })
+		_, err := st.meetingGuestMatches(ctx, matches, map[string]bool{"me@team.example": true})
 		require.NoError(t, err)
 		assert.Len(t, matches, n+1)
 		for _, guest := range guests[:n] {
