@@ -26,6 +26,8 @@ type FlowHop struct {
 // ProcessingHandler models Docbank's profile, plan, job stream, and status routes.
 // Configure fields between worker passes; request records are guarded by Mu.
 type ProcessingHandler struct {
+	folderJobs        map[ProcessingSelector]map[string]string
+	Builds            int
 	Profile           string
 	Selector          *ProcessingSelector
 	ConsentState      string
@@ -57,6 +59,13 @@ func ProcessingJobID(version, fingerprint string) string {
 func NewProcessingHandler(t *testing.T) *ProcessingHandler {
 	t.Helper()
 	return &ProcessingHandler{Profile: "documents", JobFaults: map[string]int{}, PollFaults: map[string]int{}, Reasons: map[string]string{}, T: t, Fingerprint: strings.Repeat("a", 64), Rendition: true, PlanFingerprint: strings.Repeat("b", 64), Faults: map[string]int{}, States: map[string][3]string{}}
+}
+
+// SeedFolderJob registers a build from a different caller with its own job ID.
+func (h *ProcessingHandler) SeedFolderJob(sel ProcessingSelector, fp, id string) {
+	h.folderJobs = map[ProcessingSelector]map[string]string{sel: {fp: id}}
+	h.States[id] = [3]string{"running", "rendition", ""}
+	h.Builds++
 }
 
 func (h *ProcessingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -103,7 +112,11 @@ func (h *ProcessingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				assert.NoError(h.T, json.MarshalWrite(w, map[string]string{"code": h.Reasons[version]}))
 				return
 			}
-			state, ok := h.States[ProcessingJobID(version, h.Fingerprint)]
+			id := h.folderJobs[input.Selector][h.Fingerprint]
+			if id == "" {
+				id = ProcessingJobID(version, h.Fingerprint)
+			}
+			state, ok := h.States[id]
 			if ok && state[0] == "operator_required" {
 				w.WriteHeader(http.StatusConflict)
 				assert.NoError(h.T, json.MarshalWrite(w, map[string]string{"code": "rendition_operator_required"}))
@@ -115,9 +128,10 @@ func (h *ProcessingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if !ok || state[0] == "failed" {
-				h.States[ProcessingJobID(version, h.Fingerprint)] = [3]string{"queued", "rendition", ""}
+				h.Builds++
+				h.States[id] = [3]string{"queued", "rendition", ""}
 			}
-			assert.NoError(h.T, json.MarshalWrite(w, map[string]any{"type": "job", "job": map[string]string{"id": ProcessingJobID(version, h.Fingerprint)}}))
+			assert.NoError(h.T, json.MarshalWrite(w, map[string]any{"type": "job", "job": map[string]string{"id": id}}))
 		}
 	default:
 		if id, ok := strings.CutPrefix(r.URL.Path, "/api/v1/processing/jobs/"); ok {

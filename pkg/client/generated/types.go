@@ -4496,6 +4496,7 @@ func (d DocbankImagePreview) Validate() error {
 
 type DocbankImageSummary struct {
 	Blocked               int64            `json:"blocked"`
+	Delivered             int64            `json:"delivered"`
 	Embedded              int64            `json:"embedded"`
 	EmbeddingFailed       int64            `json:"embedding_failed"`
 	EmbeddingPending      int64            `json:"embedding_pending"`

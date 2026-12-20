@@ -202,11 +202,13 @@ func TestDocbankAttachmentFileReceipt(t *testing.T) {
 func TestDocbankImageBackfill(t *testing.T) {
 	ctx := t.Context()
 	f := storetest.New(t)
-	docs := make([]storetest.DocumentAttachment, 21)
-	for idx := range docs {
-		docs[idx] = storetest.DocumentAttachment{MIMEType: "image/png", VersionID: fmt.Sprint(idx + 1)}
+	// Space the hashes so two distinct cursors select the same final page.
+	mid := f.CreateMessage("shots")
+	for i := 1; i <= 3; i++ {
+		hash := strings.Repeat(fmt.Sprint(i*2), 64)
+		require.NoError(t, f.Store.UpsertAttachmentRecord(ctx, mid, store.AttachmentWrite{Filename: fmt.Sprintf("%d.png", i), MIMEType: "image/png", ContentHash: hash, Size: 20, StoragePath: hash[:2] + "/" + hash, State: "stored"}))
+		require.NoError(t, f.Store.RecordDocbankAttachment(ctx, "attachments", store.DocbankAttachmentDelivery{ContentHash: hash, MIMEType: "image/png"}, store.DocbankAttachmentRef{NodeID: 7, VersionID: fmt.Sprint(i)}, ""))
 	}
-	f.SeedDocumentAttachments(f.CreateMessage("shots"), docs)
 	var active atomic.Bool
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -242,7 +244,7 @@ func TestDocbankImageBackfill(t *testing.T) {
 	s.docbankAttachments = &DocbankAttachmentReader{Client: client, Store: f.Store, Destination: "attachments"}
 	router := s.Router()
 	var token string
-	limit := 20
+	limit := 2
 	post := func(apply bool, after string, status int) DocbankImagePage {
 		body := fmt.Sprintf(`{"apply":%t,"limit":%d,"after":%q,"preview_token":%q}`, apply, limit, after, token)
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/integrations/docbank/attachments/backfill/images", strings.NewReader(body))
@@ -259,20 +261,16 @@ func TestDocbankImageBackfill(t *testing.T) {
 	post(false, "", http.StatusConflict)
 	cfg.Integrations.Docbank.ImageProfile = "ocr"
 	preview := post(false, "", http.StatusOK)
-	require.Len(t, preview.Files, 20)
+	require.Len(t, preview.Files, 2)
 	assert.Equal(t, "blocked:consent_required", preview.Files[0].Reason)
 	assert.Equal(t, "reader-v1", preview.Files[0].Plan.Flow[0].RuntimeDisclosure.Model)
-	assert.Equal(t, preview.Files[19].ContentHash, preview.After)
+	assert.Equal(t, preview.Files[1].ContentHash, preview.After)
 	assert.Empty(t, sched.startedJobs)
 	counts, err := f.Store.DocbankImageCounts(ctx, "attachments", "ocr")
 	require.NoError(t, err)
-	assert.EqualValues(t, 21, counts.Historical)
+	assert.EqualValues(t, 3, counts.Historical)
 	post(true, "", http.StatusConflict)
 	token = preview.PreviewToken
-	limit = 1
-	post(true, "", http.StatusConflict)
-	limit = 20
-	post(true, preview.After, http.StatusConflict)
 	post(true, strings.Repeat("f", 64), http.StatusConflict)
 	active.Store(true)
 	post(true, "", http.StatusConflict)
@@ -298,12 +296,19 @@ func TestDocbankImageBackfill(t *testing.T) {
 	post(true, "", http.StatusOK)
 	counts, err = f.Store.DocbankImageCounts(ctx, "attachments", "ocr")
 	require.NoError(t, err)
-	assert.EqualValues(t, 19, counts.Blocked)
+	assert.EqualValues(t, 1, counts.Blocked)
 	assert.EqualValues(t, 1, counts.Skipped)
 	assert.Len(t, sched.startedJobs, 2)
 	second := post(false, applied.After, http.StatusOK)
 	require.Len(t, second.Files, 1)
 	token = second.PreviewToken
+	limit = 1
+	assert.Equal(t, second.Files, post(false, applied.After, http.StatusOK).Files)
+	post(true, applied.After, http.StatusConflict)
+	limit = 2
+	alternate := strings.Repeat("5", 64)
+	assert.Equal(t, second.Files, post(false, alternate, http.StatusOK).Files)
+	post(true, alternate, http.StatusConflict)
 	post(true, applied.After, http.StatusOK)
 	active.Store(true)
 	retry := post(false, applied.After, http.StatusOK)
@@ -314,6 +319,6 @@ func TestDocbankImageBackfill(t *testing.T) {
 	due, err := f.Store.DocbankImages(ctx, "attachments", "ocr", "fp", "", 20, true)
 	require.NoError(t, err)
 	require.Len(t, due, 1)
-	assert.Equal(t, "21", due[0].VersionID)
+	assert.Equal(t, "3", due[0].VersionID)
 	assert.Empty(t, post(false, second.After, http.StatusOK).Files)
 }

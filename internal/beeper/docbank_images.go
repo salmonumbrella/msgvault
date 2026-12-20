@@ -16,9 +16,12 @@ func (w *AttachmentMirror) imageAnswer(ctx context.Context, d *store.DocbankAtta
 	if answer.outcome == "extracted" {
 		if d.TextState == "" || d.TextState == "unavailable" {
 			sel := docbankmedia.ProcessingSelector{NodeID: d.NodeID, ContentVersionID: d.VersionID, Profile: w.options.ImageProfile}
-			d.TextState = w.client.ImageTextState(ctx, sel, d.ContentHash, p.Fingerprint)
+			d.TextState, err = w.client.ImageTextState(ctx, sel, d.ContentHash, p.Fingerprint)
 		}
 		answer = imagePublication(d, job, len(p.EmbeddingBindings), time.Now())
+		if err != nil && answer.outcome == "failed:text_unavailable" {
+			return documentProcessingAnswer{outcome: "requested", delay: store.BeeperMediaRetryDelay}
+		}
 	} else if answer.delay == 0 {
 		answer.outcome = "failed:" + answer.outcome
 	}

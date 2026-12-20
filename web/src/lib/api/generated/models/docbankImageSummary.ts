@@ -5,6 +5,7 @@ import type { DocbankImageSummaryReasons } from "./docbankImageSummaryReasons";
 
 export interface DocbankImageSummary {
   blocked: number;
+  delivered: number;
   embedded: number;
   embedding_failed: number;
   embedding_pending: number;

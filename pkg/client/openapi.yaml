@@ -4705,6 +4705,9 @@ components:
         blocked:
           format: int64
           type: integer
+        delivered:
+          format: int64
+          type: integer
         embedded:
           format: int64
           type: integer
@@ -4759,6 +4762,7 @@ components:
           format: int64
           type: integer
       required:
+        - delivered
         - profile
         - "off"
         - historical

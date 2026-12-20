@@ -68,7 +68,7 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 		}
 		if i := result.Images; i != nil {
 			out := cmd.OutOrStdout()
-			if _, err := fmt.Fprintf(out, "Image profile: %s\nOff: %d\nHistorical: %d\nQueued: %d\nBlocked: %d\nSkipped: %d\nFailed images: %d\nPublished: %d\nText extracted: %d\nVerified empty: %d\nUnavailable: %d\nEmbeddings unconfigured: %d\nEmbeddings pending: %d\nEmbeddings unresolved: %d\nEmbeddings failed: %d\nEmbedded: %d\n", textutil.SanitizeTerminal(i.Profile), i.Off, i.Historical, i.Queued, i.Blocked, i.Skipped, i.Failed, i.Published, i.Extracted, i.VerifiedEmpty, i.Unavailable, i.EmbeddingUnconfigured, i.EmbeddingPending, i.EmbeddingUnresolved, i.EmbeddingFailed, i.Embedded); err != nil {
+			if _, err := fmt.Fprintf(out, "Image profile: %s\nDelivered images: %d\nOff: %d\nHistorical: %d\nQueued: %d\nBlocked: %d\nSkipped: %d\nFailed images: %d\nPublished: %d\nText extracted: %d\nVerified empty: %d\nUnavailable: %d\nEmbeddings unconfigured: %d\nEmbeddings pending: %d\nEmbeddings unresolved: %d\nEmbeddings failed: %d\nEmbedded: %d\n", textutil.SanitizeTerminal(i.Profile), i.Delivered, i.Off, i.Historical, i.Queued, i.Blocked, i.Skipped, i.Failed, i.Published, i.Extracted, i.VerifiedEmpty, i.Unavailable, i.EmbeddingUnconfigured, i.EmbeddingPending, i.EmbeddingUnresolved, i.EmbeddingFailed, i.Embedded); err != nil {
 				return err
 			}
 			for _, reason := range slices.Sorted(maps.Keys(i.Reasons)) {

@@ -106,10 +106,15 @@ func TestEvidenceWindowWire(t *testing.T) {
 	assert.Equal("revised", window.Text)
 
 	sel := docbankmedia.ProcessingSelector{NodeID: 7, ContentVersionID: version, Profile: "ocr"}
-	assert.Equal("ready", client.ImageTextState(t.Context(), sel, content, "fp"))
-	assert.Equal("unavailable", client.ImageTextState(t.Context(), sel, content, "other"))
+	imageState := func(fp string) string {
+		state, err := client.ImageTextState(t.Context(), sel, content, fp)
+		require.NoError(err)
+		return state
+	}
+	assert.Equal("ready", imageState("fp"))
+	assert.Equal("unavailable", imageState("other"))
 	sel.NodeID = 9
-	assert.Equal("unavailable", client.ImageTextState(t.Context(), sel, content, "fp"))
+	assert.Equal("unavailable", imageState("fp"))
 	sel.NodeID = 7
 	for state, want := range map[string]error{
 		"failed":                 docbankmedia.ErrRenditionFailed,
@@ -130,7 +135,7 @@ func TestEvidenceWindowWire(t *testing.T) {
 		_, isHTTP := errors.AsType[*docbankmedia.HTTPError](err)
 		assert.False(isHTTP, "receipt state %q is not a Docbank HTTP failure", state)
 		if state == "verified_empty" {
-			assert.Equal("verified_empty", client.ImageTextState(t.Context(), sel, content, "fp"))
+			assert.Equal("verified_empty", imageState("fp"))
 		}
 		if state == "unprocessed" {
 			assert.Equal(int64(7), identity.NodeID, "the caller asks the node why nothing was selected")

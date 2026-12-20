@@ -618,6 +618,9 @@ func (w *AttachmentMirror) processProfile(ctx context.Context, deadline time.Tim
 			}
 			if saveErr := w.gated(ctx, func() error {
 				if images {
+					if next.IsZero() && d.EmbeddingState == "pending" {
+						d.EmbeddingState = "unresolved"
+					}
 					return w.store.RecordDocbankImage(ctx, w.destination, name, d, next)
 				}
 				return w.store.RecordDocbankAttachmentProcessing(ctx, w.destination, d, next)

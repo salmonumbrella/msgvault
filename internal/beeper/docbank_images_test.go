@@ -79,6 +79,7 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	h.Bindings = []string{"text"}
 	h.Flow = []docbanktest.FlowHop{{Capability: "rendition"}, {Capability: "embedding", InputClasses: []string{"rendition_chunk"}}, {Capability: "query_embedding", InputClasses: []string{"query_text"}}}
 	evidenceState := "ready"
+	evidenceOutage := false
 	r.evidence = func(w http.ResponseWriter, req *http.Request) {
 		write := func(v any) { assert.NoError(t, json.MarshalWrite(w, v)) }
 		switch req.URL.Path {
@@ -87,6 +88,10 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 		case fmt.Sprintf("/api/v1/nodes/%d", file.NodeID):
 			write(map[string]any{"id": file.NodeID, "revision": 1, "current_version_id": file.VersionID})
 		case "/api/v1/renditions/text":
+			if evidenceOutage {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			write(map[string]any{"source": map[string]any{"node_id": file.NodeID, "revision": 1, "version_id": file.VersionID, "blob_hash": file.ContentHash}, "state": evidenceState, "profile": map[string]string{"name": "ocr", "fingerprint": h.Fingerprint}, "attachment_id": "attachment", "build_id": "build", "artifact": map[string]string{"sha256": strings.Repeat("a", 64)}})
 		default:
 			t.Errorf("unexpected %s", req.URL.Path)
@@ -94,7 +99,7 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 		}
 	}
 	apply := func() {
-		require.NoError(t, st.EnrollDocbankImages(ctx, "dest", "ocr", "fp", files))
+		require.NoError(t, st.EnrollDocbankImages(ctx, "dest", "ocr", h.Fingerprint, files))
 		require.NoError(t, r.runBatch(ctx))
 	}
 	require.NoError(t, r.runBatch(ctx))
@@ -103,9 +108,8 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	assert.EqualValues(t, 1, counts().Reasons["consent_revoked"])
 	assert.Empty(t, h.Jobs)
 	h.ConsentState = "active"
-	id := docbanktest.ProcessingJobID(file.VersionID, h.Fingerprint)
-	// Folder processing has already started the same build.
-	h.States[id] = [3]string{"running", "rendition", ""}
+	id := strings.Repeat("f", 64)
+	h.SeedFolderJob(sel, h.Fingerprint, id)
 	apply()
 	apply()
 	for i, state := range []string{"partial", "completed", "completed"} {
@@ -127,11 +131,11 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	assert.EqualValues(t, 1, counts().Embedded)
 	assert.Equal(t, []string{file.VersionID}, h.Jobs)
 	assert.Equal(t, []string{id, id, id}, h.Polls)
+	assert.Equal(t, 1, h.Builds)
 	// An embedding failure on the next profile preserves the verified rendition.
 	h.Fingerprint = "changed"
 	id = docbanktest.ProcessingJobID(file.VersionID, h.Fingerprint)
-	h.States[id] = [3]string{"running", "embedding", ""}
-	require.NoError(t, r.runBatch(ctx))
+	apply()
 	h.States[id] = [3]string{"failed", "embedding", "provider_timeout"}
 	h.CompletedBindings = 0
 	r.processingDue()
@@ -151,8 +155,8 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	// A backup restore loses a published rendition before embedding completes.
 	h.Fingerprint = "restored"
 	id = docbanktest.ProcessingJobID(file.VersionID, h.Fingerprint)
+	apply()
 	h.States[id] = [3]string{"running", "embedding", ""}
-	require.NoError(t, r.runBatch(ctx))
 	r.processingDue()
 	require.NoError(t, r.runBatch(ctx))
 	assert.EqualValues(t, 1, counts().Extracted)
@@ -170,12 +174,94 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	h.ConsentState = "active"
 	evidenceState = "verified_empty"
 	h.States[id] = [3]string{"completed", "embedding", ""}
-	require.NoError(t, st.EnrollDocbankImages(ctx, "dest", "ocr", h.Fingerprint, files))
-	require.NoError(t, r.runBatch(ctx))
+	apply()
 	r.processingDue()
 	require.NoError(t, r.runBatch(ctx))
 	assert.EqualValues(t, 1, counts().VerifiedEmpty)
 	assert.Zero(t, counts().Extracted)
+
+	h.Fingerprint = "unavailable"
+	evidenceOutage = true
+	evidenceState = "ready"
+	apply()
+	id = docbanktest.ProcessingJobID(file.VersionID, h.Fingerprint)
+	h.States[id] = [3]string{"completed", "embedding", ""}
+	starts := len(h.Jobs)
+	r.processingDue()
+	require.NoError(t, r.runBatch(ctx))
+	assert.EqualValues(t, 1, counts().Queued)
+	assert.Zero(t, counts().Failed)
+	evidenceOutage = false
+	r.processingDue()
+	require.NoError(t, r.runBatch(ctx))
+	assert.Len(t, h.Jobs, starts)
+	assert.EqualValues(t, 1, counts().Extracted)
+
+	// A terminal poll refusal stops the worker, unlike a temporary outage.
+	h.Fingerprint = "poll"
+	evidenceState = "ready"
+	apply()
+	id = docbanktest.ProcessingJobID(file.VersionID, h.Fingerprint)
+	h.States[id] = [3]string{"running", "embedding", ""}
+	r.processingDue()
+	require.NoError(t, r.runBatch(ctx))
+	h.PollFaults[id] = http.StatusServiceUnavailable
+	r.processingDue()
+	require.Error(t, r.runBatch(ctx))
+	assert.EqualValues(t, 1, counts().Pending)
+	h.PollFaults[id] = http.StatusForbidden
+	r.processingDue()
+	require.NoError(t, r.runBatch(ctx))
+	c = counts()
+	assert.EqualValues(t, 1, c.Blocked)
+	assert.EqualValues(t, 1, c.Extracted)
+	assert.EqualValues(t, 1, c.Unresolved)
+	assert.Zero(t, c.Pending)
+}
+
+func TestAttachmentMirrorImageProfileDrift(t *testing.T) {
+	ctx := t.Context()
+	r := newMirrorRig(t)
+	st, h := r.f.Store, r.processing
+	h.Profile, h.ConsentState, h.Fingerprint = "ocr", "active", "A"
+	h.Flow = []docbanktest.FlowHop{{Capability: "rendition"}}
+	r.worker.options.ImageProfile = h.Profile
+	for _, version := range []string{"queued", "skipped", "pdf"} {
+		mime := "image/png"
+		if version == "pdf" {
+			mime = "application/pdf"
+		}
+		hash := r.add(ctx, version, mime, []byte(version))
+		require.NoError(t, st.RecordDocbankAttachment(ctx, "dest", store.DocbankAttachmentDelivery{ContentHash: hash, MIMEType: mime}, store.DocbankAttachmentRef{NodeID: 7, VersionID: version}, ""))
+	}
+	files, err := st.DocbankImages(ctx, "dest", "ocr", "A", "", 20, false)
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+	files[1].Outcome = "skipped:unsupported"
+	require.NoError(t, st.EnrollDocbankImages(ctx, "dest", "ocr", "A", files))
+	h.Fingerprint = "B"
+	require.NoError(t, r.runBatch(ctx))
+	assert.Empty(t, h.Plans)
+	assert.Empty(t, h.Jobs)
+	counts, err := st.DocbankImageCounts(ctx, "dest", "ocr")
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, counts.Delivered)
+	assert.EqualValues(t, 2, counts.Historical)
+	assert.EqualValues(t, 2, counts.Reasons["profile_changed"])
+	assert.Zero(t, counts.Queued)
+	fresh, err := st.DocbankImages(ctx, "dest", "ocr", "B", "", 20, false)
+	require.NoError(t, err)
+	require.Len(t, fresh, 2)
+	for i := range fresh {
+		fresh[i].Outcome = ""
+	}
+	require.NoError(t, st.EnrollDocbankImages(ctx, "dest", "ocr", "B", fresh))
+	visible, err := st.DocbankImageVisible(ctx, "dest", "ocr", files[0])
+	require.NoError(t, err)
+	assert.False(t, visible)
+	require.NoError(t, st.RecordDocbankImage(ctx, "dest", "ocr", files[0], time.Time{}))
+	require.NoError(t, r.runBatch(ctx))
+	assert.ElementsMatch(t, []string{"queued", "skipped"}, h.Jobs)
 }
 
 func TestAttachmentMirrorImagePublication(t *testing.T) {

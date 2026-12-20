@@ -16,7 +16,8 @@ func (s *Store) DocbankImages(ctx context.Context, dest, profile, fp, after stri
 	query := `SELECT d.content_hash,d.node_id,d.version_id,d.upload_name,COALESCE(p.fingerprint,''),COALESCE(p.outcome,''),COALESCE(p.job_id,''),COALESCE(p.text_state,''),COALESCE(p.embedding_state,''),COALESCE(p.recheck_until,0)` + imageJoin + s.documentSearchVisible()
 	args := []any{profile, dest}
 	if due {
-		query += ` AND (p.fingerprint<>? OR p.next_action_at<=?) ORDER BY p.next_action_at,d.content_hash LIMIT ?`
+		// Only fresh deliveries lack a fingerprint. A changed profile needs a new review.
+		query += ` AND (p.fingerprint='' OR p.fingerprint=?) AND p.next_action_at<=? ORDER BY p.next_action_at,d.content_hash LIMIT ?`
 		args = append(args, fp, s.timestampValue(time.Now().UTC()), limit)
 	} else {
 		query += ` AND d.content_hash>? ORDER BY d.content_hash LIMIT ?`
@@ -33,12 +34,11 @@ func (s *Store) DocbankImages(ctx context.Context, dest, profile, fp, after stri
 		if err := rows.Scan(&d.ContentHash, &d.NodeID, &d.VersionID, &d.Name, &d.Fingerprint, &d.Outcome, &d.JobID, &d.TextState, &d.EmbeddingState, &d.RecheckUntil); err != nil {
 			return nil, err
 		}
-		if d.Fingerprint != fp {
-			d = DocbankAttachmentProcessing{ContentHash: d.ContentHash, NodeID: d.NodeID, VersionID: d.VersionID, Name: d.Name, Fingerprint: fp}
-			if due {
-				d.Outcome = "queued"
-			}
+		if d.Fingerprint != "" && d.Fingerprint != fp {
+			d.Outcome = "blocked:profile_changed"
+			d.JobID, d.TextState, d.EmbeddingState, d.RecheckUntil = "", "", "", 0
 		}
+		d.Fingerprint = fp
 		result = append(result, d)
 	}
 	return result, rows.Err()
@@ -86,7 +86,7 @@ func (s *Store) enrollImage(q boundQuerier, dest, profile, fp string, d DocbankA
 
 func (s *Store) DocbankImageVisible(ctx context.Context, dest, profile string, d DocbankAttachmentProcessing) (bool, error) {
 	var visible bool
-	err := s.db.QueryRowContext(ctx, s.Rebind(`SELECT EXISTS(SELECT 1`+imageJoin+s.documentSearchVisible()+` AND p.content_hash=? AND d.node_id=? AND d.version_id=?)`), profile, dest, d.ContentHash, d.NodeID, d.VersionID).Scan(&visible)
+	err := s.db.QueryRowContext(ctx, s.Rebind(`SELECT EXISTS(SELECT 1`+imageJoin+s.documentSearchVisible()+` AND p.content_hash=? AND d.node_id=? AND d.version_id=? AND (p.fingerprint='' OR p.fingerprint=?))`), profile, dest, d.ContentHash, d.NodeID, d.VersionID, d.Fingerprint).Scan(&visible)
 	return visible, err
 }
 
@@ -96,11 +96,12 @@ func (s *Store) RecordDocbankImage(ctx context.Context, dest, profile string, d 
 		at = s.timestampValue(next)
 	}
 	_, err := s.db.ExecContext(ctx, s.Rebind(`UPDATE docbank_attachment_processing SET fingerprint=?,outcome=?,job_id=?,next_action_at=?,text_state=?,embedding_state=?,recheck_until=?
- WHERE destination_key=? AND content_hash=? AND image_profile=? AND receipt_node=? AND receipt_version=?`), d.Fingerprint, d.Outcome, d.JobID, at, d.TextState, d.EmbeddingState, d.RecheckUntil, dest, d.ContentHash, profile, d.NodeID, d.VersionID)
+ WHERE destination_key=? AND content_hash=? AND image_profile=? AND receipt_node=? AND receipt_version=? AND (fingerprint='' OR fingerprint=?)`), d.Fingerprint, d.Outcome, d.JobID, at, d.TextState, d.EmbeddingState, d.RecheckUntil, dest, d.ContentHash, profile, d.NodeID, d.VersionID, d.Fingerprint)
 	return err
 }
 
 type DocbankImageSummary struct {
+	Delivered       int64            `json:"delivered"`
 	Profile         string           `json:"profile"`
 	Off             int64            `json:"off"`
 	Historical      int64            `json:"historical"`
@@ -125,7 +126,7 @@ type DocbankImageSummary struct {
 func (s *Store) DocbankImageCounts(ctx context.Context, dest, profile string) (DocbankImageSummary, error) {
 	r := DocbankImageSummary{Profile: profile, Reasons: map[string]int64{}, Retry: "Resolve the reported cause. Run msgvault docbank attachments backfill --images, review each page and use its --apply --preview-token command to retry failures. Repeat with each printed --after hash until empty.", PixelSearch: "msgvault multimodal status"}
 	rows, err := s.db.QueryContext(ctx, s.Rebind(`SELECT COALESCE(p.outcome,''),COALESCE(p.text_state,''),COALESCE(p.embedding_state,''),
- COALESCE(p.fingerprint<>(SELECT value FROM archive_metadata WHERE key=?),FALSE),COUNT(*)`+imageJoin+s.documentSearchVisible()+` GROUP BY 1,2,3,4`), "docbank-processing:"+dest+":"+profile, profile, dest)
+ COALESCE(p.fingerprint<>'' AND p.fingerprint<>(SELECT value FROM archive_metadata WHERE key=?),FALSE),COUNT(*)`+imageJoin+s.documentSearchVisible()+` GROUP BY 1,2,3,4`), docbankProcessingKey(dest, profile), profile, dest)
 	if err != nil {
 		return r, err
 	}
@@ -137,13 +138,15 @@ func (s *Store) DocbankImageCounts(ctx context.Context, dest, profile string) (D
 		if err := rows.Scan(&outcome, &text, &embedding, &changed, &n); err != nil {
 			return r, err
 		}
+		r.Delivered += n
 		if profile == "" {
 			r.Off += n
 			r.Reasons["image_profile_off"] += n
 			continue
 		}
 		if changed {
-			r.Queued += n
+			r.Historical += n
+			r.Reasons["profile_changed"] += n
 			continue
 		}
 		switch outcome {

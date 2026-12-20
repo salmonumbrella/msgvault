@@ -74,17 +74,25 @@ func (c *Client) EvidenceIdentity(ctx context.Context, contentVersionID, content
 
 var errVerifiedEmpty = errors.New("verified empty rendition")
 
-func (c *Client) ImageTextState(ctx context.Context, selector ProcessingSelector, hash, fp string) string {
+func (c *Client) ImageTextState(ctx context.Context, selector ProcessingSelector, hash, fp string) (string, error) {
 	id, err := c.evidenceIdentity(ctx, selector.ContentVersionID, hash, selector.Profile, fp)
 	if id.NodeID == selector.NodeID && fp != "" {
 		if err == nil {
-			return "ready"
+			return "ready", nil
 		}
 		if errors.Is(err, errVerifiedEmpty) {
-			return "verified_empty"
+			return "verified_empty", nil
 		}
 	}
-	return "unavailable"
+	// A settled receipt mismatch cannot be fixed by polling the same job.
+	switch err {
+	case nil, errVerifiedEmpty, ErrEvidenceUnavailable, ErrNoRendition, ErrProfileUnavailable, ErrRenditionFailed, ErrInvalidReceipt:
+	default:
+		if !errors.Is(err, ErrInvalidReceipt) && Retryable(err) {
+			return "unavailable", err
+		}
+	}
+	return "unavailable", nil
 }
 
 func (c *Client) evidenceIdentity(ctx context.Context, contentVersionID, contentSHA256, profile, fp string) (EvidenceWindowRequest, error) {

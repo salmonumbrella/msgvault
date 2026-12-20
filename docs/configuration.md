@@ -1946,8 +1946,10 @@ never grants permission to run a reader or an embedding model.
 
 New images enter the queue on delivery. For earlier uploads, preview one
 page with `msgvault docbank attachments backfill --images`. Use the printed
-`--apply --preview-token` command to enroll it. Only images with a visible message reference qualify. For
-semantic search, set `attachment_search_profile` to the same profile and
+`--apply --preview-token` command to enroll it. Only images with a visible
+message reference qualify. If the Docbank profile changes, preview and apply
+the affected pages again. For semantic search, set `attachment_search_profile`
+to the same profile and
 check that its text embedding binding also supports query embeddings.
 Use `msgvault multimodal status` for the independent pixel index.
 
