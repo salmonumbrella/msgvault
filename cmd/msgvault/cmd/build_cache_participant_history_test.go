@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"database/sql"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -21,20 +22,21 @@ func participantHistoryDB(tb testing.TB, pairs, background int) *sql.DB {
 		_, err := db.ExecContext(tb.Context(), query, args...)
 		require.NoError(tb, err)
 	}
-	exec("INSERT INTO conversations(id,source_id,conversation_type) VALUES(1,?,'group_chat')", sourceID)
-	exec(`WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<?)
+	conversationID := fixture.AddConversation(dbtest.ConversationOpts{SourceID: sourceID})
+	const sequence = `WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<?)`
+	exec(sequence+`
 		INSERT INTO participants(id,phone_number) SELECT n,printf('+120255501%02d',n) FROM ids`, 2*pairs+1)
 	exec(`INSERT INTO participant_identifiers(participant_id,identifier_type,identifier_value)
 		SELECT id,'slack','U'||id FROM participants
 		UNION ALL SELECT id,CASE WHEN id BETWEEN ? AND ? THEN 'signal' ELSE 'whatsapp' END,phone_number
 		FROM participants`, 2*pairs-1, 2*pairs)
 	if background > 0 {
-		exec(`WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<?)
+		exec(sequence+`
 			INSERT INTO messages(conversation_id,source_id,message_type,sender_id)
-			SELECT 1,?,'whatsapp',1 FROM ids`, background, sourceID)
+			SELECT ?,?,'whatsapp',1 FROM ids`, background, conversationID, sourceID)
 	}
 	exec(`INSERT INTO messages(conversation_id,source_id,message_type,sender_id)
-		SELECT 1,?,'whatsapp',id FROM participants WHERE id%2=1 AND id<=?`, sourceID, 2*pairs)
+		SELECT ?,?,'whatsapp',id FROM participants WHERE id%2=1 AND id<=?`, conversationID, sourceID, 2*pairs)
 	exec(`INSERT INTO message_recipients(message_id,participant_id,recipient_type)
 		SELECT id,sender_id+1,'to' FROM messages`)
 	return db
@@ -44,11 +46,12 @@ func TestCacheNativeParticipantHistory(t *testing.T) {
 	db := participantHistoryDB(t, 2, 0)
 	for _, tc := range []struct {
 		name, query, projection string
+		historyChecks           int
 		want                    map[int]string
 	}{
-		{"identifiers", participantIdentifierExportQuery(false), "participant_id, identifier_type || ':' || identifier_value",
+		{"identifiers", participantIdentifierExportQuery(false), "participant_id, identifier_type || ':' || identifier_value", 2,
 			map[int]string{1: "whatsapp:+12025550101", 2: "whatsapp:+12025550102"}},
-		{"participants", participantExportQuery(false), "id, COALESCE(phone_number, '')",
+		{"participants", participantExportQuery(false), "id, COALESCE(phone_number, '')", 3,
 			map[int]string{1: "+12025550101", 2: "+12025550102", 3: "", 4: "", 5: ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,8 +70,11 @@ func TestCacheNativeParticipantHistory(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 
 			plan := dbtest.ExplainQueryPlan(t, db, tc.query)
-			assert.Regexp(t, `SEARCH native_message USING .*\(sender_id=\?`, plan)
-			assert.Regexp(t, `SEARCH native_recipient USING .*\(participant_id=\?`, plan)
+			sender := regexp.MustCompile(`SEARCH native_message USING .*\(sender_id=\?`)
+			recipient := regexp.MustCompile(`SEARCH native_recipient USING .*\(participant_id=\?`)
+			assert.Len(t, sender.FindAllString(plan, -1), tc.historyChecks, "%s", plan)
+			assert.Len(t, recipient.FindAllString(plan, -1), tc.historyChecks, "%s", plan)
+			assert.NotRegexp(t, `SCAN native_message|SEARCH native_message USING .*\(source_id=\?`, plan)
 		})
 	}
 }
