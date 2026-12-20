@@ -2023,6 +2023,24 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 		for id, stored := range archived {
 			existing[id] = stored.ID
 		}
+		// A context refresh can commit raw before its reply update fails.
+		// Resolve only already-linked parents outside the page in one batch,
+		// so checking unchanged links doesn't require a transaction per reply.
+		var offPage []string
+		for i := range page.Items {
+			m := &page.Items[i]
+			if m.LinkedMessageID != "" && existing[m.LinkedMessageID] == 0 && archived[m.ID].ReplyToMessageID.Valid &&
+				!m.Timestamp.Before(cutoff) && cc.ownsMessage(m) && persistsMessageRow(m) {
+				offPage = append(offPage, m.LinkedMessageID)
+			}
+		}
+		parents, err := imp.store.MessageExistsBatchContext(ctx, cc.sourceID, offPage)
+		if err != nil {
+			return fmt.Errorf("look up Beeper reply parents: %w", err)
+		}
+		for key, id := range parents {
+			existing[key] = id
+		}
 		reachedCutoff := false
 		processed := 0
 		for i := range page.Items {
@@ -2040,10 +2058,10 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 					return err
 				}
 				if unchanged {
-					// A reply archived before its parent links to nothing.
-					// Retry the link until the parent arrives; the chat's
-					// buffered pairs flush after the walk.
-					if m.LinkedMessageID != "" && !prior.ReplyToMessageID.Valid {
+					// Repair missing, replaced and removed links even if the
+					// provider payload matches. flushReplies guards retired parents.
+					link := prior.ReplyToMessageID
+					if (m.LinkedMessageID != "" && !link.Valid) || (link.Valid && link.Int64 != existing[m.LinkedMessageID]) {
 						cc.cs.PendingReplies = append(cc.cs.PendingReplies, [2]string{m.ID, m.LinkedMessageID})
 					}
 					sum.MessagesUnchanged++
@@ -2063,6 +2081,10 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 					return nil
 				}
 				return err
+			}
+			// persistMessage buffers nonempty targets only.
+			if m.LinkedMessageID == "" && archived[m.ID].ReplyToMessageID.Valid && persistsMessageRow(m) {
+				cc.cs.PendingReplies = append(cc.cs.PendingReplies, [2]string{m.ID, ""})
 			}
 			if sum.Stopped {
 				return nil

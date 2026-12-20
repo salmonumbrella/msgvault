@@ -267,9 +267,6 @@ func (client *Client) contextWindow(ctx context.Context, a *Message) (*contextWi
 }
 
 func (imp *Importer) contextIdentity(ctx context.Context, prior store.StoredMessage, m *Message, anchor bool) bool {
-	if strings.TrimSpace(m.SenderID) == "" {
-		return false
-	}
 	if len(prior.Raw) == 0 {
 		// A first insertion can stop between writing metadata and writing raw.
 		// Only resume a neighbor whose durable sender binding still agrees.
@@ -316,10 +313,15 @@ func (imp *Importer) saveContext(ctx context.Context, cc *chatScope, id int64, a
 	}
 	for i := range window {
 		m := &window[i]
-		if persistsMessageRow(m) && (strings.TrimSpace(m.SenderID) == "" || m.LinkedMessageID == m.ID) {
+		row, found := rows[m.ID]
+		visible := persistsMessageRow(m)
+		if (found || visible) && strings.TrimSpace(m.SenderID) == "" {
 			return nil, errContextIdentity
 		}
-		if row, ok := rows[m.ID]; ok {
+		if visible && m.LinkedMessageID == m.ID {
+			return nil, errContextIdentity
+		}
+		if found {
 			if len(row.Raw) == 0 {
 				row.Raw = pending[m.ID].Raw
 			}
