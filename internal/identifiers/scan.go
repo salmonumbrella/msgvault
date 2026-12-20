@@ -7,12 +7,18 @@ import (
 	"regexp"
 	"strings"
 
+	"go.kenn.io/msgvault/internal/emailattribution"
 	"go.kenn.io/msgvault/internal/namematch"
 	"go.kenn.io/msgvault/internal/sensitive"
 	"go.kenn.io/msgvault/internal/textimport"
 	"go.kenn.io/msgvault/internal/vector/preprocess"
 	"golang.org/x/net/html"
 )
+
+// Kinds lists the public filters accepted by the HTTP and MCP APIs.
+func Kinds() []string {
+	return []string{"account", "iban", "bic", "routing", "sort_code", "phone", "payment_link", "reply_to", "reply_address", "domain"}
+}
 
 type Claim struct {
 	Kind  string `json:"kind"`
@@ -44,7 +50,7 @@ func NearDomain(a, b string) bool {
 }
 
 func ReplyTo(raw []byte) []Claim {
-	m, err := mail.ReadMessage(strings.NewReader(string(raw[:min(len(raw), 256<<10)])))
+	m, err := mail.ReadMessage(strings.NewReader(string(raw[:min(len(raw), emailattribution.MaxHeaderBytes)])))
 	if err != nil {
 		return nil
 	}
@@ -59,6 +65,35 @@ func ReplyTo(raw []byte) []Claim {
 	return claims
 }
 
+// A draft URL needs no label because it will be checked against a pending claim.
+func paymentURL(raw string, labelled bool) string {
+	u, err := url.Parse(strings.TrimRight(raw, ".,;)"))
+	if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return ""
+	}
+	u.Host = strings.ToLower(u.Host)
+	switch u.Hostname() {
+	case "checkout.stripe.com":
+		// Hosted checkout sessions rotate on every transaction.
+		return ""
+	case "paypal.me", "cash.app", "venmo.com":
+		// Amounts and payment notes can vary without a change of payee.
+		account, _, _ := strings.Cut(strings.Trim(u.EscapedPath(), "/"), "/")
+		if account == "" {
+			return ""
+		}
+		return u.Scheme + "://" + u.Host + "/" + account
+	case "buy.stripe.com":
+		u.RawQuery = ""
+		u.Fragment = ""
+	default:
+		if !labelled {
+			return ""
+		}
+	}
+	return u.String()
+}
+
 func Scan(text, markup string) []Claim {
 	var out []Claim
 	seen := make(map[Claim]bool)
@@ -69,21 +104,7 @@ func Scan(text, markup string) []Claim {
 			out = append(out, c)
 		}
 	}
-	addLink := func(raw, label string) {
-		u, err := url.Parse(raw)
-		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
-			return
-		}
-		u.Host = strings.ToLower(u.Host)
-		switch u.Hostname() {
-		case "paypal.me", "buy.stripe.com", "checkout.stripe.com", "cash.app", "venmo.com":
-		default:
-			if !payment.MatchString(label) {
-				return
-			}
-		}
-		add("payment_link", u.String())
-	}
+	addLink := func(raw, label string) { add("payment_link", paymentURL(raw, payment.MatchString(label))) }
 	if markup != "" {
 		visible := preprocess.MaskReplyQuotes(authoredHTML(markup))
 		if strings.TrimSpace(text) == "" {
@@ -126,7 +147,7 @@ func Scan(text, markup string) []Claim {
 		}
 	}
 	for _, p := range link.FindAllStringIndex(text, -1) {
-		addLink(strings.TrimRight(text[p[0]:p[1]], ".,;)"), text[:p[0]])
+		addLink(text[p[0]:p[1]], text[:p[0]])
 	}
 	return out
 }

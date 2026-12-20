@@ -810,12 +810,19 @@ across channels, use `person_id` and a `kind` such as `account`, `iban`,
 The first message for each kind sets the baseline. Repetition alone never
 makes a new value known. After independent verification, use
 `review_identifier_change` with the change’s `message_id` and `evidence`.
-Choose `acknowledge` to accept the value or `dismiss` to close just that
+Each change shows up to eight recent prior sightings. The history lists
+every supporting message ID under `values`. Choose `acknowledge` to accept
+the value and resolve all its pending sightings or `dismiss` to close just that
 occurrence. A later occurrence can warn again. With sensitive draft
 confirmation enabled, a pending parent or a matching recipient, subject or
 body requires approval before writing. Draft approval leaves history unchanged.
 
-Existing archives show `incomplete` until the owner runs
+When earlier messages still need indexing, message records show
+`identifier_history_incomplete`. With sensitive draft confirmation enabled,
+using identifiers with partial history also requires approval. A coverage
+warning alone does not mean a value changed.
+
+Existing archives and copied subsets show `incomplete` until the owner runs
 `backfill_identifiers` repeatedly and `more` is false. Indexing stays local
 and never follows payment links. These tools require unrestricted owner
 access. Read-only sessions can inspect history but cannot review or backfill.

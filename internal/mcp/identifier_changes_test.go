@@ -25,10 +25,14 @@ func (r *previewRunner) PreviewDraftIdentifiers(context.Context, DraftCommandReq
 }
 
 func TestIdentifierDraftConsent(t *testing.T) {
-	for _, mode := range []string{"off", "validate", "approve", "decline", "stale", "unavailable"} {
+	for _, mode := range []string{"off", "validate", "incomplete", "approve", "decline", "stale", "unavailable"} {
 		t.Run(mode, func(t *testing.T) {
 			runner := &previewRunner{review: identifiers.DraftReview{Pending: true, Token: strings.Repeat("a", 64)}}
 			runner.result.Stdout = `{"draft_id":"d1","revision":2}`
+			if mode == "incomplete" {
+				runner.review.Pending = false
+				runner.review.Incomplete = true
+			}
 			if mode == "unavailable" {
 				runner.failure = errors.New("offline")
 			}
@@ -58,7 +62,7 @@ func TestIdentifierDraftConsent(t *testing.T) {
 				params.InputResponses = sdkmcp.InputResponseMap{"confirm": &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": mode != "decline"}}}
 				result, err = session.CallTool(t.Context(), params)
 				require.NoError(t, err)
-				if mode == "approve" {
+				if mode == "approve" || mode == "incomplete" {
 					assert.False(t, result.IsError)
 					assert.Equal(t, 1, runner.calls)
 					assert.Equal(t, runner.review.Token, runner.request.IdentifierReview)

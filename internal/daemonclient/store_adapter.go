@@ -127,8 +127,11 @@ func generatedDetailToAPIMessage(m *generated.MessageDetail) *store.APIMessage {
 		LinkedMessageIDs:  m.LinkedMessageIds,
 		ConversationTitle: stringValue(m.ConversationTitle),
 
-		ID:                m.ID,
-		IsFromMe:          boolValue(m.IsFromMe),
+		ID:       m.ID,
+		IsFromMe: boolValue(m.IsFromMe),
+
+		IdentifierHistoryIncomplete: boolValue(m.IdentifierHistoryIncomplete),
+
 		IdentifierChanges: identifierChangesFromGenerated(m.IdentifierChanges),
 		SenderAuth:        senderAuthFromGenerated(m.SenderAuth),
 		Readout:           senderClassFromGenerated(m.SenderClass, m.SenderClassBasis, m.SenderRelationship),

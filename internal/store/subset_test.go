@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/msgvault/internal/identifiers"
 	"go.kenn.io/msgvault/internal/sqliteutil"
 	"go.kenn.io/msgvault/internal/vcard"
 )
@@ -6317,4 +6318,35 @@ func TestCopySubsetRetainsImportedLinks(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []int64{want}, linked.LinkedMessageIDs)
 	}
+}
+
+func TestIdentifierSubsetNeedsBackfill(t *testing.T) {
+	ctx := t.Context()
+	src := createTestSourceDB(t, t.TempDir(), 4)
+	source, err := Open(src)
+	require.NoError(t, err)
+	_, err = source.DB().ExecContext(ctx, `UPDATE message_bodies SET body_text=CASE WHEN message_id=1 THEN 'Account: 001' ELSE 'Account: 002' END`)
+	require.NoError(t, err)
+	require.NoError(t, source.Close())
+	dst := filepath.Join(t.TempDir(), "subset")
+	_, err = CopySubset(ctx, src, dst, 4, false)
+	require.NoError(t, err)
+	copied, err := Open(filepath.Join(dst, "msgvault.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, copied.Close()) })
+	before, err := copied.IdentifierHistoryContext(ctx, 2, 0, "account")
+	require.NoError(t, err)
+	assert.True(t, before.Incomplete)
+	review, err := copied.DraftIdentifierReviewContext(ctx, identifiers.DraftProbe{Body: "Account: 002"})
+	require.NoError(t, err)
+	assert.True(t, review.Incomplete)
+	assert.False(t, review.Pending)
+	more, err := copied.BackfillIdentifiersContext(ctx)
+	require.NoError(t, err)
+	assert.False(t, more)
+	after, err := copied.IdentifierHistoryContext(ctx, 2, 0, "account")
+	require.NoError(t, err)
+	assert.False(t, after.Incomplete)
+	require.Len(t, after.Pending, 1)
+	assert.Equal(t, "002", after.Pending[0].Value)
 }

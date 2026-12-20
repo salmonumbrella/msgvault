@@ -142,6 +142,9 @@ func draftToolHandler(command, positional string) catalogToolHandler {
 					return toolErrorResult("Cannot verify pending identifier changes. Draft was not written."), nil
 				}
 				request.IdentifierReview = review.Token
+				if review.Incomplete {
+					findings = append(findings, draftFinding{Finding: sensitive.Finding{Kind: "identifier_history_incomplete", Hint: "review " + review.Token[:12]}})
+				}
 				if review.Pending {
 					findings = append(findings, draftFinding{Finding: sensitive.Finding{Kind: "identifier_change", Hint: "review " + review.Token[:12]}})
 				}
@@ -213,6 +216,7 @@ func sensitiveDraftConfirmationMessage(toolName string, findings []draftFinding)
 	var labels []string
 	for _, category := range []struct{ kind, label string }{
 		{"identifier_change", "a pending payment or contact change"},
+		{"identifier_history_incomplete", "an identifier with incomplete archive history"},
 		{"payment_card", "a payment card number"},
 		{"iban", "an IBAN"},
 		{"us_ssn", "a US Social Security number"},
@@ -238,7 +242,7 @@ func sensitiveDraftConfirmationMessage(toolName string, findings []draftFinding)
 	}
 	intro := "The draft's subject or body may contain "
 	for _, finding := range findings {
-		if finding.Kind == "identifier_change" {
+		if finding.Kind == "identifier_change" || finding.Kind == "identifier_history_incomplete" {
 			intro = "This draft may involve "
 			break
 		}

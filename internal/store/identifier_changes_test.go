@@ -3,6 +3,7 @@ package store_test
 import (
 	"database/sql"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -110,6 +111,13 @@ func TestIdentifierLinkedGuestsAndDraft(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, h.Pending, 1)
 	assert.Equal(t, "example.test", h.Pending[0].NearDomain)
+	run("INSERT INTO message_recipients(message_id,participant_id,recipient_type) VALUES(?,?,'from')", ids[1], b)
+	run("UPDATE messages SET sender_id=NULL WHERE id=?", ids[1])
+	for email, want := range map[string]bool{"guest@exampel.test": true, "unrelated@exampel.test": false} {
+		review, err := f.Store.DraftIdentifierReviewContext(ctx, identifiers.DraftProbe{Recipients: []string{email}})
+		require.NoError(t, err)
+		assert.Equal(t, want, review.Pending, email)
+	}
 	require.NoError(t, f.Store.UpsertMessageRaw(ids[1], []byte("Reply-To: new@example.test\r\n\r\n")))
 	review, err := f.Store.DraftIdentifierReviewContext(ctx, identifiers.DraftProbe{Recipients: []string{"new@example.test"}})
 	require.NoError(t, err)
@@ -181,4 +189,82 @@ func TestIdentifierUpgradeRequiresExplicitBackfill(t *testing.T) {
 	assert.False(t, after.Incomplete)
 	require.Len(t, after.Values, 1)
 	assert.Equal(t, "002", after.Values[0].Value)
+}
+
+func TestIdentifierReviewOrder(t *testing.T) {
+	for _, decision := range []string{"acknowledge", "dismiss"} {
+		t.Run(decision, func(t *testing.T) {
+			f := storetest.New(t)
+			sender := f.EnsureParticipant("payee@example.test", "Payee", "example.test")
+			ctx := t.Context()
+			var id int64
+			for n := 1; n <= 3; n++ {
+				msg := f.NewMessage().WithSentAt(time.Unix(int64(n), 0)).Build()
+				msg.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+				var err error
+				id, err = f.Store.PersistMessage(&store.MessagePersistData{Message: msg, BodyText: sql.NullString{String: fmt.Sprintf("Account: 00%d", n), Valid: true}})
+				require.NoError(t, err)
+			}
+			h, err := f.Store.IdentifierHistoryContext(ctx, id, 0, "account")
+			require.NoError(t, err)
+			require.Len(t, h.Pending, 2)
+			require.NoError(t, f.Store.ReviewIdentifierContext(ctx, id, h.Pending[1].Evidence, decision))
+			require.NoError(t, f.Store.ReviewIdentifierContext(ctx, h.Pending[0].MessageID, h.Pending[0].Evidence, "acknowledge"))
+			updated, err := f.Store.IdentifierHistoryContext(ctx, id, 0, "account")
+			require.NoError(t, err)
+			assert.Empty(t, updated.Pending)
+			assert.Equal(t, decision == "acknowledge", updated.Values[2].Known)
+		})
+	}
+}
+
+func TestIdentifierDraftBareClaims(t *testing.T) {
+	f := storetest.New(t)
+	sender := f.EnsureParticipant("invoices@example.test", "Invoices", "example.test")
+	for i, body := range []string{"Phone: +4420712344\nBIC: DEUTDEFF", "Phone: +4420712345\nBIC: DRESDEFF"} {
+		m := f.NewMessage().WithSentAt(time.Unix(int64(i+1), 0)).Build()
+		m.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+		_, err := f.Store.PersistMessage(&store.MessagePersistData{Message: m, BodyText: sql.NullString{String: body, Valid: true}})
+		require.NoError(t, err)
+	}
+	for _, body := range []string{"Use +4420712345", "dresdeff"} {
+		review, err := f.Store.DraftIdentifierReviewContext(t.Context(), identifiers.DraftProbe{Body: body})
+		require.NoError(t, err)
+		assert.True(t, review.Pending, body)
+	}
+}
+
+func BenchmarkIdentifierCommonDomain(b *testing.B) {
+	for _, n := range []int{1, 1000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			ctx := b.Context()
+			st, err := store.OpenForTest(ctx, filepath.Join(b.TempDir(), "common.db"))
+			require.NoError(b, err)
+			b.Cleanup(func() { _ = st.Close() })
+			require.NoError(b, st.InitSchema())
+			src, err := st.GetOrCreateSource("gmail", "owner@example.test")
+			require.NoError(b, err)
+			conv, err := st.EnsureConversation(ctx, src.ID, "thread", "Invoices")
+			require.NoError(b, err)
+			db := st.DB()
+			_, err = db.ExecContext(ctx, `WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?)
+ INSERT INTO participants(id,email_address,domain) SELECT i,'vendor'||i||'@common.test','common.test' FROM seq`, n)
+			require.NoError(b, err)
+			for _, q := range []string{
+				`INSERT INTO persons(id,vcard_uid) SELECT id,'contact'||id FROM participants`,
+				`INSERT INTO person_participants(person_id,participant_id) SELECT id,id FROM participants`,
+			} {
+				_, err = db.ExecContext(ctx, q)
+				require.NoError(b, err)
+			}
+			_, err = db.ExecContext(ctx, `INSERT INTO messages(id,source_id,conversation_id,sender_id,source_message_id,message_type) SELECT id,?,?,id,'invoice'||id,'email' FROM participants`, src.ID, conv)
+			require.NoError(b, err)
+			probe := identifiers.DraftProbe{Recipients: []string{"vendor1@common.test"}}
+			b.ReportAllocs()
+			for b.Loop() {
+				_, err = st.DraftIdentifierReviewContext(ctx, probe)
+				require.NoError(b, err)
+			}
+		})
+	}
 }

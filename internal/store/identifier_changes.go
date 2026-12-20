@@ -122,6 +122,21 @@ const identifierSender = ` FROM messages m
  JOIN participants p ON p.id=COALESCE(m.sender_id,mr.participant_id)
  LEFT JOIN person_participants pp ON pp.participant_id=p.id `
 
+// matchingIdentifierAuthors resolves both direct senders and first From
+// participants for messages imported without a sender_id.
+func matchingIdentifierAuthors(predicate string) string {
+	return `WITH authors AS (
+ SELECT p.id FROM participants p LEFT JOIN person_participants pp ON pp.participant_id=p.id WHERE ` + predicate + `
+ ), matching AS (
+ SELECT id FROM messages WHERE sender_id IN (SELECT id FROM authors)
+ UNION ALL
+ SELECT r.message_id FROM message_recipients r JOIN messages m ON m.id=r.message_id
+ WHERE r.recipient_type='from' AND m.sender_id IS NULL AND r.participant_id IN (SELECT id FROM authors)
+ AND r.id=(SELECT MIN(f.id) FROM message_recipients f WHERE f.message_id=r.message_id AND f.recipient_type='from')
+ )
+`
+}
+
 type identifierIdentity struct {
 	person, participant, source int64
 	email, phone                string
@@ -174,16 +189,7 @@ func (s *Store) identifierHistory(ctx context.Context, r SQLReader, messageID, p
 		sourceFilter = " AND m.source_id=?"
 		args = append(args, who.source)
 	}
-	rows, err := r.QueryContext(ctx, `WITH authors AS (
- SELECT p.id FROM participants p LEFT JOIN person_participants pp ON pp.participant_id=p.id WHERE `+predicate+`
- ), matching AS (
- SELECT id FROM messages WHERE sender_id IN (SELECT id FROM authors)
- UNION ALL
- SELECT r.message_id FROM message_recipients r JOIN messages m ON m.id=r.message_id
- WHERE r.recipient_type='from' AND m.sender_id IS NULL AND r.participant_id IN (SELECT id FROM authors)
- AND r.id=(SELECT MIN(f.id) FROM message_recipients f WHERE f.message_id=r.message_id AND f.recipient_type='from')
- )
- SELECT m.id,COALESCE(m.sent_at,m.received_at,m.internal_date),m.message_type,`+participantSenderEmailSQL+`,COALESCE(m.subject,''),COALESCE(m.snippet,''),COALESCE(c.title,''),COALESCE(CAST(m.metadata AS TEXT),''),
+	rows, err := r.QueryContext(ctx, matchingIdentifierAuthors(predicate)+` SELECT m.id,COALESCE(m.sent_at,m.received_at,m.internal_date),m.message_type,`+participantSenderEmailSQL+`,COALESCE(m.subject,''),COALESCE(m.snippet,''),COALESCE(c.title,''),COALESCE(CAST(m.metadata AS TEXT),''),
  COALESCE(ic.kind,''),COALESCE(ic.value,''),COALESCE(d.evidence,''),COALESCE(d.decision,''),COALESCE(a.filename,'')`+identifierSender+`
  JOIN matching ON matching.id=m.id
  JOIN conversations c ON c.id=m.conversation_id
@@ -323,7 +329,7 @@ func (s *Store) ReviewIdentifierContext(ctx context.Context, id int64, evidence,
 		}
 		for _, change := range h.Pending {
 			if change.MessageID == id && change.Evidence == evidence {
-				_, err := tx.ExecContext(ctx, "INSERT INTO identifier_decisions(message_id,evidence,decision) VALUES(?,?,?)", id, evidence, decision)
+				_, err := tx.ExecContext(ctx, "INSERT INTO identifier_decisions(message_id,evidence,decision) VALUES(?,?,?)", id, change.DecisionKey(), decision)
 				return err
 			}
 		}
@@ -366,13 +372,15 @@ func (s *Store) DraftIdentifierReviewContext(ctx context.Context, d identifiers.
 		args := []any{c.Kind, c.Value}
 		switch c.Kind {
 		case "reply_address":
-			query = `SELECT MIN(m.id) FROM participants p JOIN messages m ON m.sender_id=p.id
- WHERE LOWER(p.email_address)=? AND NOT m.is_from_me AND NOT m.draft_authored AND m.deleted_at IS NULL GROUP BY p.id`
+			query = matchingIdentifierAuthors("LOWER(p.email_address)=?") + `
+ SELECT MIN(m.id) FROM matching JOIN messages m ON m.id=matching.id
+ WHERE NOT COALESCE(m.is_from_me,FALSE) AND NOT m.draft_authored AND m.deleted_at IS NULL
+ GROUP BY m.source_id`
 			args = []any{c.Value}
 		case "domain":
-			query = `SELECT MIN(m.id) FROM participants p JOIN messages m ON m.sender_id=p.id
- JOIN person_participants pp ON pp.participant_id=p.id WHERE p.domain=? AND NOT m.is_from_me AND NOT m.draft_authored AND m.deleted_at IS NULL GROUP BY pp.person_id`
-			args = []any{c.Value}
+			// An exact mailbox or another claim selects the counterparty.
+			// A shared host alone must never select unrelated people's histories.
+			continue
 		}
 		rows, err := reader.QueryContext(ctx, query, args...)
 		if err != nil {
@@ -391,6 +399,11 @@ func (s *Store) DraftIdentifierReviewContext(ctx context.Context, d identifiers.
 			return result, err
 		}
 		rows.Close()
+	}
+	if d.Parent > 0 || len(candidates) > 0 {
+		if err := reader.QueryRowContext(ctx, "SELECT value <> '-1' FROM archive_metadata WHERE key='identifier_cursor'").Scan(&result.Incomplete); err != nil {
+			return result, err
+		}
 	}
 	var evidence []string
 	for id := range ids {
@@ -411,7 +424,7 @@ func (s *Store) DraftIdentifierReviewContext(ctx context.Context, d identifiers.
 	}
 	slices.Sort(evidence)
 	result.Pending = len(evidence) > 0
-	data, err := json.Marshal([]any{d, evidence})
+	data, err := json.Marshal([]any{d, evidence, result.Incomplete})
 	if err != nil {
 		return result, err
 	}

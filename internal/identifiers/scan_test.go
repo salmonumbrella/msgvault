@@ -25,10 +25,60 @@ func TestIdentifierFoldBaselineAndRecurrence(t *testing.T) {
 	require.Len(t, history.Pending, 2)
 	first := history.Pending[0]
 	assert.Len(t, first.Previous, 3)
-	acknowledged := map[string]string{first.Evidence: "acknowledge"}
+	assert.Equal(t, "v1:f33065af393b2e76474b1222fc3704c61900721788b3d8782d77956686157f14", first.DecisionKey())
+	acknowledged := map[string]string{first.DecisionKey(): "acknowledge"}
 	assert.Empty(t, Fold("person:1", rows, acknowledged).Pending)
 	assert.Len(t, Fold("person:2", rows, acknowledged).Pending, 2)
-	assert.Len(t, Fold("person:1", rows, map[string]string{first.Evidence: "dismiss"}).Pending, 1)
+	assert.Len(t, Fold("person:1", rows, map[string]string{first.DecisionKey(): "dismiss"}).Pending, 1)
 	rows[0].Value = "004"
-	assert.Len(t, Fold("person:1", rows, acknowledged).Pending, 2)
+	updated := Fold("person:1", rows, nil)
+	require.Len(t, updated.Pending, 2)
+	assert.NotEqual(t, first.Evidence, updated.Pending[0].Evidence)
+	assert.Empty(t, Fold("person:1", rows, acknowledged).Pending)
+}
+
+func TestIdentifierDraftUsesIncomingNormalization(t *testing.T) {
+	for _, tc := range []struct{ claim, bare, kind, want string }{
+		{"Phone: +4420712345", "Use +4420712345", "phone", "+4420712345"},
+		{"SWIFT: DEUTDEFF", "deutdeff", "bic", "DEUTDEFF"},
+		{"Pay: https://Pay.Example.test/AbC?ref=123", "https://pay.example.test/AbC?ref=123.", "payment_link", "https://pay.example.test/AbC?ref=123"},
+		{"https://paypal.me/Shop/22", "https://paypal.me/Shop/30?ref=2", "payment_link", "https://paypal.me/Shop"},
+		{"https://buy.stripe.com/Shop?utm_id=123", "https://buy.stripe.com/Shop?utm_id=789", "payment_link", "https://buy.stripe.com/Shop"},
+	} {
+		want := Claim{tc.kind, tc.want}
+		assert.Contains(t, Scan(tc.claim, ""), want)
+		assert.Contains(t, DraftProbe{Body: tc.bare}.Candidates(), want)
+	}
+	assert.Empty(t, Scan("Pay: https://checkout.stripe.com/c/pay/cs_session1", ""))
+}
+
+func largeHistory() []Observation {
+	rows := make([]Observation, 10000)
+	for i := range rows {
+		v := "001"
+		if i >= 5000 {
+			v = "002"
+		}
+		rows[i] = Observation{MessageID: int64(i + 1), Claim: Claim{"account", v}}
+	}
+	return rows
+}
+
+func TestIdentifierBoundedEvidence(t *testing.T) {
+	rows := largeHistory()
+	history := Fold("person:1", rows, nil)
+	require.Len(t, history.Pending, 5000)
+	assert.Len(t, history.Values[0].MessageIDs, 5000)
+	assert.Len(t, history.Pending[0].Previous, 8)
+	last := history.Pending[4999]
+	assert.Empty(t, Fold("person:1", rows, map[string]string{last.DecisionKey(): "acknowledge"}).Pending)
+	rows[1].MessageID = 10001
+	assert.NotEqual(t, last.Evidence, Fold("person:1", rows, nil).Pending[4999].Evidence)
+}
+
+func BenchmarkIdentifierRepeatedChanges(b *testing.B) {
+	rows := largeHistory()
+	for b.Loop() {
+		Fold("person:1", rows, nil)
+	}
 }

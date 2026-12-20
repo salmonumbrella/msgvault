@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 
 	"go.kenn.io/msgvault/internal/identifiers"
@@ -36,15 +38,15 @@ func (s *Server) identifierAccess(r *http.Request) identifierStore {
 	return reader
 }
 
-func (s *Server) identifierChanges(r *http.Request, id int64) []identifiers.Change {
+func (s *Server) identifierChanges(r *http.Request, id int64) ([]identifiers.Change, bool) {
 	reader := s.identifierAccess(r)
 	if reader == nil {
-		return nil
+		return nil, false
 	}
 	h, err := reader.IdentifierHistoryContext(r.Context(), id, 0, "")
 	if err != nil {
 		s.logger.Warn("identifier history unavailable", "message_id", id, "error", err)
-		return nil
+		return nil, true
 	}
 	var out []identifiers.Change
 	for _, c := range h.Pending {
@@ -52,7 +54,7 @@ func (s *Server) identifierChanges(r *http.Request, id int64) []identifiers.Chan
 			out = append(out, c)
 		}
 	}
-	return out
+	return out, h.Incomplete
 }
 
 func (s *Server) handleIdentifierHistory(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +63,11 @@ func (s *Server) handleIdentifierHistory(w http.ResponseWriter, r *http.Request)
 		writeError(w, 403, "forbidden", "Unrestricted owner access required")
 		return
 	}
-	q := r.URL.Query()
+	q, parseErr := url.ParseQuery(r.URL.RawQuery)
+	if parseErr != nil || len(q["message_id"])+len(q["person_id"]) != 1 || len(q["kind"]) > 1 || q.Has("kind") && !slices.Contains(identifiers.Kinds(), q.Get("kind")) {
+		writeError(w, 400, "invalid_request", "Supply exactly one selector and a recognized identifier kind")
+		return
+	}
 	var id, person int64
 	var err error
 	if q.Has("message_id") {
@@ -69,7 +75,7 @@ func (s *Server) handleIdentifierHistory(w http.ResponseWriter, r *http.Request)
 	} else {
 		person, err = strconv.ParseInt(q.Get("person_id"), 10, 64)
 	}
-	if err != nil || q.Has("message_id") == q.Has("person_id") || id <= 0 && (person <= 0 || q.Get("kind") == "") {
+	if err != nil || id <= 0 && (person <= 0 || q.Get("kind") == "") {
 		writeError(w, 400, "invalid_request", "Supply one message ID or a person ID and kind")
 		return
 	}

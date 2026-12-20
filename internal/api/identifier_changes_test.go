@@ -51,12 +51,19 @@ func TestIdentifierAuthenticatedInvoice(t *testing.T) {
 		require.Equal(t, status, w.Code, w.Body.String())
 		return w.Body.Bytes()
 	}
+	for _, bad := range []string{"message_id=41&message_id=42", "person_id=1&person_id=2&kind=phone", "message_id=1&kind=accounts", "person_id=1&kind=account&kind=phone", "message_id=1&person_id=2", "message_id=1&kind="} {
+		do("GET", "/api/v1/identifiers?"+bad, nil, 400)
+	}
+	_, err := f.Store.DB().ExecContext(t.Context(), "UPDATE archive_metadata SET value='0' WHERE key='identifier_cursor'")
+	require.NoError(t, err)
 	for _, path := range []string{fmt.Sprintf("/api/v1/messages/%d", id), fmt.Sprintf("/api/v1/cli/message?id=%d", id)} {
 		var got struct {
-			Auth    *senderauth.Verdict  `json:"sender_auth"`
-			Changes []identifiers.Change `json:"identifier_changes"`
+			Incomplete bool                 `json:"identifier_history_incomplete"`
+			Auth       *senderauth.Verdict  `json:"sender_auth"`
+			Changes    []identifiers.Change `json:"identifier_changes"`
 		}
 		require.NoError(t, json.Unmarshal(do(http.MethodGet, path, nil, 200), &got))
+		assert.True(t, got.Incomplete)
 		require.NotNil(t, got.Auth)
 		assert.True(t, got.Auth.Verified)
 		require.Len(t, got.Changes, 1)

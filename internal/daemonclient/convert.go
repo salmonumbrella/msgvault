@@ -440,10 +440,13 @@ func cliMessageDetailFromGenerated(resp *generated.GetCLIMessageResponse) *query
 		return &query.MessageDetail{}
 	}
 	return &query.MessageDetail{
-		RelatedMessageID:     resp.RelatedMessageID,
-		ImportedRecords:      importedRecordsFromGenerated(resp.ImportedRecords),
-		LinkedMessageIDs:     resp.LinkedMessageIds,
-		ID:                   resp.ID,
+		RelatedMessageID: resp.RelatedMessageID,
+		ImportedRecords:  importedRecordsFromGenerated(resp.ImportedRecords),
+		LinkedMessageIDs: resp.LinkedMessageIds,
+		ID:               resp.ID,
+
+		IdentifierHistoryIncomplete: boolValue(resp.IdentifierHistoryIncomplete),
+
 		IdentifierChanges:    identifierChangesFromGenerated(resp.IdentifierChanges),
 		SenderAuth:           senderAuthFromGenerated(resp.SenderAuth),
 		Readout:              senderClassFromGenerated(resp.SenderClass, resp.SenderClassBasis, resp.SenderRelationship),

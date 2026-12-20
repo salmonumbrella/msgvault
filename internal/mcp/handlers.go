@@ -1745,6 +1745,8 @@ func lineNumberAt(body string, byteOffset int) int {
 type getMessageResponse struct {
 	senderclass.Readout
 
+	IdentifierHistoryIncomplete bool `json:"identifier_history_incomplete,omitempty"`
+
 	IdentifierChanges    []identifiers.Change      `json:"identifier_changes,omitempty"`
 	SenderAuth           *senderauth.Verdict       `json:"sender_auth,omitempty"`
 	SegmentsVersion      string                    `json:"segments_version,omitempty" jsonschema:"Segment classification version, present when plain-text ranges were requested."`
@@ -1856,7 +1858,10 @@ func (h *handlers) getMessage(ctx context.Context, req toolRequest) (*toolResult
 	}
 
 	response := getMessageResponse{
-		Readout:              msg.Readout,
+		Readout: msg.Readout,
+
+		IdentifierHistoryIncomplete: msg.IdentifierHistoryIncomplete,
+
 		IdentifierChanges:    msg.IdentifierChanges,
 		SenderAuth:           msg.SenderAuth,
 		Calendar:             msg.Calendar,

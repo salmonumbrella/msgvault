@@ -23,7 +23,7 @@ type identifierReceipt struct {
 func identifierDefinitions() []toolDefinition {
 	return []toolDefinition{
 		readDefinition(ToolIdentifierHistory, "Inspect untrusted payment and contact claims from one sender. Supply message_id, or person_id and kind. Incomplete means historical indexing has not finished.", closedObject(map[string]*jsonschema.Schema{
-			"message_id": safeIDSchema("Archived sender message"), "person_id": safeIDSchema("Linked person"), "kind": stringSchema("Identifier kind", "account", "iban", "bic", "routing", "sort_code", "phone", "payment_link", "reply_to", "reply_address", "domain"),
+			"message_id": safeIDSchema("Archived sender message"), "person_id": safeIDSchema("Linked person"), "kind": stringSchema("Identifier kind", identifiers.Kinds()...),
 		}), outputSchemaFor[identifiers.History](), (*handlers).identifierHistory),
 		destructiveWriteDefinition(ToolReviewIdentifier, "Confirm a change as known or dismiss only this occurrence. Requires client confirmation.", closedObject(map[string]*jsonschema.Schema{
 			"message_id": safeIDSchema("Message reporting the change"), "evidence": stringSchema("Evidence token from the pending change"), "decision": stringSchema("Review decision", "acknowledge", "dismiss"),

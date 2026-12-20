@@ -1092,7 +1092,9 @@ func rawRouteParameters(operationID string) []*huma.Param {
 	case "filterMessages":
 		return messageFilterParams()
 	case "getIdentifierHistory":
-		return []*huma.Param{queryIntegerParam("message_id", "Message ID"), queryIntegerParam("person_id", "Person ID"), queryStringParam("kind", "Identifier kind", false)}
+		kind := queryStringParam("kind", "Identifier kind", false)
+		kind.Schema.Enum = stringsToAny(identifiers.Kinds())
+		return []*huma.Param{queryIntegerParam("message_id", "Message ID"), queryIntegerParam("person_id", "Person ID"), kind}
 	case "listChangedMessages":
 		return changesParams()
 	case "getGmailIDsByFilter":

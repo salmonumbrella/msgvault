@@ -16,14 +16,15 @@ type DraftProbe struct {
 }
 
 type DraftReview struct {
-	Token   string `json:"token"`
-	Pending bool   `json:"pending"`
+	Incomplete bool   `json:"incomplete,omitempty"`
+	Token      string `json:"token"`
+	Pending    bool   `json:"pending"`
 }
 
 var (
-	unlabelledNumber = regexp.MustCompile(`\b[0-9](?:[ ().-]*[0-9]){2,19}\b`)
+	unlabelledNumber = regexp.MustCompile(`\+?\b[0-9](?:[ ().-]*[0-9]){2,19}\b`)
 	mailbox          = regexp.MustCompile(`(?i)[a-z0-9._%+'-]+@[a-z0-9.-]+[a-z0-9]`)
-	bareBIC          = regexp.MustCompile(`\b[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?\b`)
+	bareBIC          = regexp.MustCompile(`(?i)\b[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?\b`)
 )
 
 // Candidates need no label: a match still requires an indexed pending claim.
@@ -44,10 +45,12 @@ func (d DraftProbe) Candidates() []Claim {
 		}
 	}
 	for _, v := range bareBIC.FindAllString(text, -1) {
-		list = append(list, Claim{"bic", v})
+		list = append(list, Claim{"bic", strings.ToUpper(v)})
 	}
 	for _, v := range link.FindAllString(text, -1) {
-		list = append(list, Scan("Pay: "+v, "")...)
+		if u := paymentURL(v, true); u != "" {
+			list = append(list, Claim{"payment_link", u})
+		}
 	}
 	for _, v := range mailbox.FindAllString(text, -1) {
 		v = strings.ToLower(v)

@@ -2947,27 +2947,28 @@ func (c CliMessageAttachment) Validate() error {
 }
 
 type CliMessageResponse struct {
-	Attachments       []CliMessageAttachment `json:"attachments" validate:"required"`
-	Bcc               []CliMessageAddress    `json:"bcc" validate:"required"`
-	BodyHTML          string                 `json:"body_html" validate:"required"`
-	BodyText          string                 `json:"body_text" validate:"required"`
-	Calendar          *CalendarProjection    `json:"calendar,omitempty"`
-	Cc                []CliMessageAddress    `json:"cc" validate:"required"`
-	ConversationID    int64                  `json:"conversation_id"`
-	DeletedAt         *time.Time             `json:"deleted_at" validate:"required"`
-	From              []CliMessageAddress    `json:"from" validate:"required"`
-	HasAttachments    bool                   `json:"has_attachments"`
-	HiddenTextPresent bool                   `json:"hidden_text_present"`
-	ID                int64                  `json:"id"`
-	IdentifierChanges []IdentifierChange     `json:"identifier_changes,omitempty"`
-	ImportedRecords   []ImportedRecord       `json:"imported_records,omitempty"`
-	Labels            []string               `json:"labels" validate:"required"`
-	LinkedMessageIds  []int64                `json:"linked_message_ids,omitempty"`
-	MessageType       *string                `json:"message_type,omitzero"`
-	ReceivedAt        *time.Time             `json:"received_at" validate:"required"`
-	RelatedMessageID  *int64                 `json:"related_message_id,omitempty"`
-	Rfc822MessageID   *string                `json:"rfc822_message_id,omitzero"`
-	SenderAuth        *SenderAuthVerdict     `json:"sender_auth,omitempty"`
+	Attachments                 []CliMessageAttachment `json:"attachments" validate:"required"`
+	Bcc                         []CliMessageAddress    `json:"bcc" validate:"required"`
+	BodyHTML                    string                 `json:"body_html" validate:"required"`
+	BodyText                    string                 `json:"body_text" validate:"required"`
+	Calendar                    *CalendarProjection    `json:"calendar,omitempty"`
+	Cc                          []CliMessageAddress    `json:"cc" validate:"required"`
+	ConversationID              int64                  `json:"conversation_id"`
+	DeletedAt                   *time.Time             `json:"deleted_at" validate:"required"`
+	From                        []CliMessageAddress    `json:"from" validate:"required"`
+	HasAttachments              bool                   `json:"has_attachments"`
+	HiddenTextPresent           bool                   `json:"hidden_text_present"`
+	ID                          int64                  `json:"id"`
+	IdentifierChanges           []IdentifierChange     `json:"identifier_changes,omitempty"`
+	IdentifierHistoryIncomplete *bool                  `json:"identifier_history_incomplete,omitempty"`
+	ImportedRecords             []ImportedRecord       `json:"imported_records,omitempty"`
+	Labels                      []string               `json:"labels" validate:"required"`
+	LinkedMessageIds            []int64                `json:"linked_message_ids,omitempty"`
+	MessageType                 *string                `json:"message_type,omitzero"`
+	ReceivedAt                  *time.Time             `json:"received_at" validate:"required"`
+	RelatedMessageID            *int64                 `json:"related_message_id,omitempty"`
+	Rfc822MessageID             *string                `json:"rfc822_message_id,omitzero"`
+	SenderAuth                  *SenderAuthVerdict     `json:"sender_auth,omitempty"`
 
 	// SenderClass Authentication-gated sender identity class, derived at read time.
 	SenderClass *CliMessageResponseSenderClass `json:"sender_class,omitempty"`
@@ -9236,12 +9237,13 @@ type MessageDetail struct {
 	FromName          *string `json:"from_name,omitzero"`
 
 	// FromParticipantID Sender participant ID, populated for conversation windows.
-	FromParticipantID *int64             `json:"from_participant_id,omitempty"`
-	FromPhone         *string            `json:"from_phone,omitzero"`
-	HasAttachments    bool               `json:"has_attachments"`
-	HiddenTextPresent bool               `json:"hidden_text_present"`
-	ID                int64              `json:"id"`
-	IdentifierChanges []IdentifierChange `json:"identifier_changes,omitempty"`
+	FromParticipantID           *int64             `json:"from_participant_id,omitempty"`
+	FromPhone                   *string            `json:"from_phone,omitzero"`
+	HasAttachments              bool               `json:"has_attachments"`
+	HiddenTextPresent           bool               `json:"hidden_text_present"`
+	ID                          int64              `json:"id"`
+	IdentifierChanges           []IdentifierChange `json:"identifier_changes,omitempty"`
+	IdentifierHistoryIncomplete *bool              `json:"identifier_history_incomplete,omitempty"`
 
 	// ImportedRecords Explicit transactional claims supplied with an imported message
 	ImportedRecords []ImportedRecord `json:"imported_records,omitempty"`

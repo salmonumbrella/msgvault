@@ -548,7 +548,22 @@ type GetIdentifierHistoryQuery struct {
 	PersonID *int64 `json:"person_id,omitempty"`
 
 	// Kind Identifier kind
-	Kind *string `json:"kind,omitempty"`
+	Kind *GetIdentifierHistoryQueryKind `json:"kind,omitempty"`
+}
+
+func (g GetIdentifierHistoryQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if g.Kind != nil {
+		if v, ok := any(g.Kind).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Kind", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type ListIdentityMatchCandidatesQuery struct {

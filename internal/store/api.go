@@ -75,6 +75,8 @@ type APIMessage struct {
 	ImportedRecords  []mailrecords.ImportedRecord
 	LinkedMessageIDs []int64
 
+	IdentifierHistoryIncomplete bool `json:"identifier_history_incomplete,omitempty"`
+
 	IdentifierChanges    []identifiers.Change `json:"identifier_changes,omitempty"`
 	SenderAuth           *senderauth.Verdict
 	RelatedMessageID     *int64

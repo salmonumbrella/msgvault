@@ -3205,6 +3205,8 @@ components:
           items:
             $ref: "#/components/schemas/IdentifierChange"
           type: array
+        identifier_history_incomplete:
+          type: boolean
         imported_records:
           items:
             $ref: "#/components/schemas/ImportedRecord"
@@ -9408,6 +9410,8 @@ components:
           items:
             $ref: "#/components/schemas/IdentifierChange"
           type: array
+        identifier_history_incomplete:
+          type: boolean
         imported_records:
           description: Explicit transactional claims supplied with an imported message
           items:
@@ -25949,6 +25953,17 @@ paths:
           in: query
           name: kind
           schema:
+            enum:
+              - account
+              - iban
+              - bic
+              - routing
+              - sort_code
+              - phone
+              - payment_link
+              - reply_to
+              - reply_address
+              - domain
             type: string
       responses:
         "200":

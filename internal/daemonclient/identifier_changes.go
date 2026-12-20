@@ -11,7 +11,7 @@ import (
 
 func (c *Client) IdentifierHistoryContext(ctx context.Context, messageID, personID int64, kind string) (identifiers.History, error) {
 	resp, err := APIResponse(c, func(client *apiclient.Client) (*generated.GetIdentifierHistoryResp, error) {
-		return client.GetIdentifierHistoryWithResponse(ctx, &generated.GetIdentifierHistoryRequestOptions{Query: &generated.GetIdentifierHistoryQuery{MessageID: optionalPositiveInt64Value(messageID), PersonID: optionalPositiveInt64Value(personID), Kind: optionalString(kind)}})
+		return client.GetIdentifierHistoryWithResponse(ctx, &generated.GetIdentifierHistoryRequestOptions{Query: &generated.GetIdentifierHistoryQuery{MessageID: optionalPositiveInt64Value(messageID), PersonID: optionalPositiveInt64Value(personID), Kind: (*generated.GetIdentifierHistoryQueryKind)(optionalString(kind))}})
 	})
 	var history identifiers.History
 	if err != nil {
