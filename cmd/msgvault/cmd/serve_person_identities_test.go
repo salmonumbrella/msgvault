@@ -255,7 +255,7 @@ func TestScopedPersonIdentitiesRequireExactSourceEvidence(t *testing.T) {
 		id          int64
 		phone, user string
 	}{
-		{granted.ID, "+15555550111", "user-1"},
+		{granted.ID, "+44 (0)7700 900123", "user-1"},
 		{other.ID, "+15555550112", "user-2"},
 	} {
 		_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO participant_identifiers(participant_id,identifier_type,identifier_value,is_primary)
@@ -279,7 +279,7 @@ func TestScopedPersonIdentitiesRequireExactSourceEvidence(t *testing.T) {
 	assert.ElementsMatch(t, []api.PersonIdentity{
 		{Kind: "email", Value: "públic@example.test", Supported: true},
 		{Kind: "email", Value: "OBSERVÉD@example.test", Supported: true},
-		{Kind: "phone", Value: "+15555550111"},
+		{Kind: "phone", Value: "+44 (0)7700 900123"},
 		{Kind: "test", Value: "user-1"},
 	}, rows)
 	owner, err := adapter.ListPersonIdentitiesContext(ctx, person.ID)
