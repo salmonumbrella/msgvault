@@ -71,15 +71,20 @@ func List(ctx context.Context, st *store.Store) ([]Subscription, error) {
 }
 
 type metadata struct {
-	Reddit *Subscription             `json:"reddit,omitzero"`
-	Other  map[string]jsontext.Value `json:",inline"`
+	Reddit *Subscription
+	fields map[string]jsontext.Value
 }
 
 func decodeMetadata(raw sql.NullString, expected string) (metadata, error) {
 	var obj metadata
 	if raw.Valid && raw.String != "" {
-		// Preserve sibling keys but refuse to overwrite newer Reddit state.
-		if err := json.Unmarshal([]byte(raw.String), &obj, json.RejectUnknownMembers(true)); err != nil {
+		if err := json.Unmarshal([]byte(raw.String), &obj.fields); err != nil {
+			return obj, err
+		}
+	}
+	// Reject newer checkpoint fields while preserving unrelated keys.
+	if data, ok := obj.fields["reddit"]; ok {
+		if err := json.Unmarshal(data, &obj.Reddit, json.RejectUnknownMembers(true)); err != nil {
 			return obj, err
 		}
 	}
@@ -143,8 +148,19 @@ func save(ctx context.Context, st *store.Store, sourceID int64, name string, sub
 			return err
 		}
 	}
-	obj.Reddit = sub
-	data, err := json.Marshal(obj, json.Deterministic(true))
+	if sub == nil {
+		delete(obj.fields, "reddit")
+	} else {
+		value, err := json.Marshal(sub)
+		if err != nil {
+			return err
+		}
+		if obj.fields == nil {
+			obj.fields = make(map[string]jsontext.Value)
+		}
+		obj.fields["reddit"] = value
+	}
+	data, err := json.Marshal(obj.fields, json.Deterministic(true))
 	if err != nil {
 		return err
 	}
