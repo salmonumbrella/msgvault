@@ -38,7 +38,12 @@ func TestImportDYI_CancelledWriteDoesNotCheckpointPastThread(t *testing.T) {
 		`SELECT body_text FROM message_bodies WHERE message_id = (SELECT id FROM messages WHERE snippet = ?)`), "hello from 1").Scan(&body))
 	assert.Equal(t, "hello from 1", body)
 
-	resumed := importFixture(t, st, root)
+	resumed, err := ImportDYI(t.Context(), st, ImportOptions{
+		Me: "test.user@facebook.messenger", RootDir: root, Limit: 2,
+	})
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, resumed.MessagesProcessed)
+	assert.EqualValues(t, 3, resumed.MessagesAdded)
 	assert.True(t, resumed.WasResumed)
 	assert.Equal(t, 2, resumed.ThreadsProcessed)
 	assert.Equal(t, 3, countMessages(t, st, ""))
@@ -170,6 +175,8 @@ func TestImportDYI_RetryRejectedText(t *testing.T) {
 			resumed := importFixture(t, st, root)
 			assert.True(t, resumed.WasResumed)
 			assert.False(t, resumed.HardErrors)
+			assert.EqualValues(t, 7, resumed.MessagesProcessed)
+			assert.EqualValues(t, 7, resumed.MessagesAdded)
 			assert.Equal(t, 2, resumed.ThreadsProcessed)
 			assert.Equal(t, 1, resumed.ReactionsAdded)
 			assert.Equal(t, 7, countMessages(t, st, ""))
