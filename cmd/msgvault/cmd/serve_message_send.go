@@ -104,8 +104,8 @@ func parseMessageSendArgs(args []string) (messageSendIntent, error) {
 		case cmdUseAccount:
 			intent.Account = strings.TrimSpace(value)
 		case "operation-id", "draft-id":
-			if strings.TrimSpace(value) == "" || strings.ContainsRune(value, 0) {
-				return invalidMessageSendArgs("--%s must be nonblank", name)
+			if strings.TrimSpace(value) == "" || strings.ContainsAny(value, "\x00\r\n") {
+				return invalidMessageSendArgs("--%s must be a nonblank single-line ID", name)
 			}
 			if name == "operation-id" {
 				intent.OperationID = value
@@ -113,9 +113,9 @@ func parseMessageSendArgs(args []string) (messageSendIntent, error) {
 				intent.DraftID = value
 			}
 		case "source-id", "reply-to", "revision":
-			id, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-			if err != nil || id <= 0 {
-				return invalidMessageSendArgs("--%s must be a positive integer", name)
+			id, err := parseSendID(value)
+			if err != nil {
+				return invalidMessageSendArgs("--%s: %v", name, err)
 			}
 			if name == "source-id" {
 				intent.SourceID, intent.SourceIDSet = id, true

@@ -735,3 +735,24 @@ func TestMessageSendMixedGrant(t *testing.T) {
 	assertBeeperDraftCode(t, err, "not_permitted")
 	assert.Len(t, f.beeper.requests, 2)
 }
+
+func TestMessageSendRejectsMalformedDraftIDBeforeClaim(t *testing.T) {
+	f := newMessageSendFixture(t, "direct_chat")
+	ctx := t.Context()
+	d, err := f.store.CreateBeeperDraftContext(ctx, f.source.ID, messageSendTestChat, "saved")
+	require.NoError(t, err)
+	_, err = f.store.FinishBeeperDraftContext(ctx, d.DraftID, d.Revision, "saved")
+	require.NoError(t, err)
+	f.beeper.draft = `{"text":"saved"}`
+	send := func(id string) error {
+		req := f.delegated()
+		req.Args = []string{"message", "send", "--source-id", strconv.FormatInt(f.source.ID, 10), "--operation-id", "retry", "--draft-id", id, "--revision", "01"}
+		return f.adapter.runCLIMessageSend(ctx, req, nil)
+	}
+	for _, suffix := range []string{"\r", "\n", "\r\n", "\x00"} {
+		assertBeeperDraftCode(t, send(d.DraftID+suffix), "invalid_args")
+	}
+	require.Empty(t, f.beeper.requests)
+	require.NoError(t, send(d.DraftID))
+	assert.Len(t, f.beeper.requests, 2)
+}

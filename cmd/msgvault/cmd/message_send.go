@@ -1,6 +1,42 @@
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"errors"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+)
+
+// sendFlag rejects repeated scalar values before Cobra can discard the
+// original. Canonicalize numeric IDs before pflag's base-zero int64 parser.
+type sendFlag struct {
+	pflag.Value
+	flag *pflag.Flag
+}
+
+func (v sendFlag) Set(value string) error {
+	if v.flag.Changed {
+		return errors.New("send flag given more than once")
+	}
+	if v.Type() == "int64" {
+		id, err := parseSendID(value)
+		if err != nil {
+			return err
+		}
+		value = strconv.FormatInt(id, 10)
+	}
+	return v.Value.Set(value)
+}
+
+func parseSendID(value string) (int64, error) {
+	id, err := strconv.ParseUint(strings.TrimSpace(value), 10, 63)
+	if err != nil || id == 0 {
+		return 0, errors.New("expected a positive decimal integer")
+	}
+	return int64(id), nil
+}
 
 func newMessageSendCommand() *cobra.Command {
 	command := &cobra.Command{
@@ -48,5 +84,8 @@ daemon. The sent message reaches the archive on the next Beeper sync.`,
 	command.Flags().String("file", "", "one local file to attach")
 	command.Flags().Int64("reply-to", 0, "archived message ID in this chat to reply to")
 	command.Flags().Bool("json", false, "emit one JSON result")
+	command.Flags().VisitAll(func(f *pflag.Flag) {
+		f.Value = sendFlag{Value: f.Value, flag: f}
+	})
 	return command
 }
