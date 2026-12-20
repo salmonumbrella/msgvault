@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/operations"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/messagebody"
@@ -1055,17 +1056,25 @@ func writeLargeFixture(tb testing.TB) string {
 // "thread_{i}_OK" so that Discover sorts them deterministically.
 func writeMultiThreadFixture(t *testing.T, n int) string {
 	t.Helper()
+	return writeThreadFixtures(t, n, func(int, string) string { return "" })
+}
+
+func writeThreadFixtures(t *testing.T, n int, custom func(int, string) string) string {
+	t.Helper()
 	tmp := t.TempDir()
 	for i := range n {
 		name := fmt.Sprintf("thread_%02d_OK", i)
 		threadPath := filepath.Join(tmp, "your_activity_across_facebook", "messages", "inbox", name)
 		require.NoError(t, os.MkdirAll(threadPath, 0755))
-		body := fmt.Sprintf(
-			`{"participants":[{"name":"Test User"},{"name":"Friend %d"}],"messages":[`+
-				`{"sender_name":"Friend %d","timestamp_ms":%d,"type":"Generic","content":"hello from %d"}`+
-				`],"title":"Friend %d"}`,
-			i, i, 1600000000000+int64(i)*60000, i, i,
-		)
+		body := custom(i, threadPath)
+		if body == "" {
+			body = fmt.Sprintf(
+				`{"participants":[{"name":"Test User"},{"name":"Friend %d"}],"messages":[`+
+					`{"sender_name":"Friend %d","timestamp_ms":%d,"type":"Generic","content":"hello from %d"}`+
+					`],"title":"Friend %d"}`,
+				i, i, 1600000000000+int64(i)*60000, i, i,
+			)
+		}
 		require.NoError(t, os.WriteFile(filepath.Join(threadPath, "message_1.json"), []byte(body), 0644))
 	}
 	return tmp
@@ -1209,10 +1218,6 @@ func TestImportDYI_ResumeFromFailedSync(t *testing.T) {
 // TestImportDYI_ResumeFromFirstThreadCheckpoint verifies that a
 // checkpoint saved while still processing the first thread
 // (ThreadIndex == 0) is treated as resumable rather than ignored.
-// source_message_id dedup covers the data path; this test asserts the
-// UX-visible state (WasResumed true and cumulative counters carried
-// forward) so a user-visible interrupt during thread 0 is reflected in
-// the next run's summary.
 func TestImportDYI_ResumeFromFirstThreadCheckpoint(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
@@ -1241,9 +1246,7 @@ func TestImportDYI_ResumeFromFirstThreadCheckpoint(t *testing.T) {
 
 	summary := importFixture(t, st, root)
 	assert.True(summary.WasResumed, "WasResumed should be true for first-thread checkpoint")
-	// Cumulative counters must carry over from the prior run.
-	assert.GreaterOrEqual(summary.MessagesProcessed, int64(1),
-		"MessagesProcessed should carry-over from prior run")
+	assert.EqualValues(2, summary.MessagesProcessed, "count each replayed message once")
 }
 
 func TestImportDYI_InvalidFormatRejected(t *testing.T) {
@@ -1635,7 +1638,7 @@ func TestImportDYI_TextBatchRollback(t *testing.T) {
 				require.ErrorContains(t, err, "write text batch")
 				require.ErrorContains(t, err, "synthetic reaction failure")
 			} else {
-				require.NoError(t, err)
+				require.ErrorContains(t, err, "incomplete import")
 			}
 			require.NotNil(t, summary)
 			require.Equal(t, 1, summary.Errors)
@@ -1670,31 +1673,83 @@ func TestImportDYI_TextBatchRollback(t *testing.T) {
 }
 
 func TestImportDYI_TextBatchLimitAfterRejection(t *testing.T) {
-	st := testutil.NewSQLiteTestStore(t)
-	root := writeMultiThreadFixture(t, 1)
-	path := filepath.Join(root, "your_activity_across_facebook", "messages", "inbox", "thread_00_OK", "message_1.json")
-	require.NoError(t, os.WriteFile(path, []byte(`{
-		"participants":[{"name":"Test User"}],"title":"Test",
-		"messages":[
-			{"sender_name":"Other","timestamp_ms":1600000000000,"content":"first"},
-			{"sender_name":"Other","timestamp_ms":1600000001000,"content":"reject"},
-			{"sender_name":"Other","timestamp_ms":1600000002000,"content":"third"},
-			{"sender_name":"Other","timestamp_ms":1600000003000,"content":"fourth"}
-		]}`), 0600))
-	_, err := st.DB().ExecContext(t.Context(), `
-		CREATE TRIGGER reject_body BEFORE INSERT ON message_bodies
-		WHEN NEW.body_text = 'reject'
-		BEGIN SELECT RAISE(ABORT, 'synthetic body failure'); END`)
-	require.NoError(t, err)
-	summary, err := ImportDYI(t.Context(), st, ImportOptions{
-		Me: "test.user@facebook.messenger", RootDir: root, Limit: 2,
-	})
-	require.NoError(t, err)
-	assert.EqualValues(t, 3, summary.MessagesProcessed)
-	assert.EqualValues(t, 2, summary.MessagesAdded)
-	assert.EqualValues(t, 1, summary.MessagesSkipped)
-	assert.Equal(t, 2, countMessages(t, st, ""))
-	assert.Equal(t, 2, countMessages(t, st, "snippet IN ('first','third') AND sender_id IS NOT NULL"))
+	for _, interval := range []int{2, 200} {
+		t.Run(fmt.Sprintf("checkpoint-%d", interval), func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			root := writeThreadFixtures(t, 1, func(int, string) string {
+				return `{"participants":[{"name":"Test User"}],"title":"Test","messages":[
+					{"sender_name":"Other","timestamp_ms":1600000000000,"content":"A"},
+					{"sender_name":"Other","timestamp_ms":1600000001000,"content":"B"},
+					{"sender_name":"Other","timestamp_ms":1600000002000,"content":"C"},
+					{"sender_name":"Other","timestamp_ms":1600000003000,"content":"D"},
+					{"sender_name":"Other","timestamp_ms":1600000004000,"content":"E"}
+				]}`
+			})
+			reject := `CREATE TRIGGER reject_body BEFORE INSERT ON message_bodies
+				WHEN NEW.body_text = 'C'
+				BEGIN SELECT RAISE(ABORT, 'synthetic body failure'); END`
+			restore := "DROP TRIGGER reject_body"
+			if st.IsPostgreSQL() {
+				reject = "ALTER TABLE message_bodies ADD CONSTRAINT reject_body CHECK (body_text <> 'C')"
+				restore = "ALTER TABLE message_bodies DROP CONSTRAINT reject_body"
+			}
+			_, err := st.DB().ExecContext(t.Context(), reject)
+			require.NoError(t, err)
+			opts := ImportOptions{Me: "test.user@facebook.messenger", RootDir: root, Limit: 3, CheckpointEvery: interval}
+			summary, err := ImportDYI(t.Context(), st, opts)
+			require.ErrorContains(t, err, "incomplete import")
+			assert.EqualValues(t, 4, summary.MessagesProcessed)
+			assert.EqualValues(t, 3, summary.MessagesAdded)
+			assert.EqualValues(t, 1, summary.MessagesSkipped)
+			assert.Equal(t, 3, countMessages(t, st, ""))
+			assert.Equal(t, 3, countMessages(t, st, "snippet IN ('A','B','D') AND sender_id IS NOT NULL"))
+
+			src, err := st.GetOrCreateSource("facebook_messenger", opts.Me)
+			require.NoError(t, err)
+			run, err := st.GetLatestCheckpointedSync(src.ID)
+			require.NoError(t, err)
+			var cursor fbmessengerCheckpoint
+			require.NoError(t, json.Unmarshal([]byte(run.CursorBefore.String), &cursor))
+			assert.Zero(t, cursor.ThreadIndex)
+			if interval == 2 {
+				assert.Equal(t, 1, cursor.LastMessageIndex, "checkpoint stays at B")
+			} else {
+				assert.Zero(t, cursor.LastMessageIndex)
+			}
+			assert.Equal(t, store.SyncStatusFailed, run.Status)
+			assert.EqualValues(t, 4, run.MessagesProcessed)
+			assert.EqualValues(t, 3, run.MessagesAdded)
+			assert.EqualValues(t, 1, run.ErrorsCount)
+			id, err := operations.NewInt64ID(operations.KindSourceSync, run.ID)
+			require.NoError(t, err)
+			op, err := st.GetRun(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, operations.StatePartial, op.State)
+
+			_, err = st.DB().ExecContext(t.Context(), restore)
+			require.NoError(t, err)
+			if interval == 200 {
+				short := opts
+				short.Limit = 1
+				partial, err := ImportDYI(t.Context(), st, short)
+				require.NoError(t, err)
+				assert.True(t, partial.Paused)
+				assert.Zero(t, countMessages(t, st, "snippet = 'C'"))
+			}
+			resumed, err := ImportDYI(t.Context(), st, opts)
+			require.NoError(t, err)
+			assert.True(t, resumed.WasResumed)
+			assert.EqualValues(t, 3, resumed.MessagesAdded)
+			assert.Equal(t, 1, countMessages(t, st, "snippet = 'C'"))
+			assert.Equal(t, 4, countMessages(t, st, ""))
+			finished := importFixture(t, st, root)
+			assert.True(t, finished.WasResumed)
+			assert.EqualValues(t, 5, finished.MessagesAdded)
+			assert.Equal(t, 5, countMessages(t, st, ""))
+			_, err = st.GetLatestCheckpointedSync(src.ID)
+			require.ErrorIs(t, err, store.ErrSyncRunNotFound)
+		})
+	}
 }
 
 func TestImportDYI_TextBatchPostgresOverflow(t *testing.T) {
@@ -1703,14 +1758,13 @@ func TestImportDYI_TextBatchPostgresOverflow(t *testing.T) {
 		t.Skip("requires PostgreSQL tsvector limits")
 	}
 	body := messagebody.DenseShortTokenBody()
-	root := writeMultiThreadFixture(t, 1)
-	path := filepath.Join(root, "your_activity_across_facebook", "messages", "inbox", "thread_00_OK", "message_1.json")
-	data := fmt.Sprintf(`{"participants":[{"name":"Test User"}],"title":"Test","messages":[
+	root := writeThreadFixtures(t, 1, func(int, string) string {
+		return fmt.Sprintf(`{"participants":[{"name":"Test User"}],"title":"Test","messages":[
 		{"sender_name":"Test User","timestamp_ms":1600000000000,"content":"first"},
 		{"sender_name":"Test User","timestamp_ms":1600000001000,"content":"%s"},
 		{"sender_name":"Test User","timestamp_ms":1600000002000,"content":"last"}
 	]}`, body)
-	require.NoError(t, os.WriteFile(path, []byte(data), 0600))
+	})
 	summary := importFixture(t, st, root)
 	require.Zero(t, summary.Errors)
 	assert.EqualValues(t, 3, summary.MessagesAdded)
@@ -1719,25 +1773,4 @@ func TestImportDYI_TextBatchPostgresOverflow(t *testing.T) {
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT body_text FROM message_bodies
 		WHERE message_id = (SELECT id FROM messages WHERE search_fts = ''::tsvector)`).Scan(&stored))
 	assert.Equal(t, body, stored, "the entire overflowing body survives")
-}
-
-func TestImportDYI_TextBatchLimitIncludesCheckpointUpdates(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	const me = "test.user@facebook.messenger"
-	root, err := filepath.Abs("testdata/json_simple")
-	require.NoError(t, err)
-	src, err := st.GetOrCreateSource("facebook_messenger", me)
-	require.NoError(t, err)
-	syncID, err := st.StartSync(src.ID, "import-messenger")
-	require.NoError(t, err)
-	// Resume at the three-message inbox with one of two writes left.
-	cp := store.Checkpoint{MessagesUpdated: 1}
-	require.NoError(t, saveFbmessengerCheckpoint(st, syncID, root, 1, 0, &cp, &ImportSummary{MessagesProcessed: 1}))
-	require.NoError(t, st.FailSync(syncID, "interrupted"))
-
-	summary, err := ImportDYI(t.Context(), st, ImportOptions{Me: me, RootDir: root, Limit: 2})
-	require.NoError(t, err)
-	require.True(t, summary.WasResumed)
-	assert.EqualValues(t, 1, summary.MessagesAdded)
-	assert.Equal(t, 1, countMessages(t, st, ""))
 }

@@ -91,6 +91,7 @@ type ImportSummary struct {
 	Errors               int
 	HardErrors           bool
 	WasResumed           bool
+	Paused               bool
 }
 
 // ImportDYI imports a Facebook Messenger DYI export into the store.
@@ -163,25 +164,15 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 						prior.RootDir, absRoot,
 					)
 				}
-				// Treat any well-formed checkpoint as resumable. A
-				// checkpoint saved mid-way through the first thread
-				// has ThreadIndex == 0; the outer loop still starts
-				// at threadIdx=0 either way, but resuming lets us
-				// carry cumulative counters forward and emit the
-				// "resuming" log so a user-visible interrupt during
-				// thread 0 is reflected in the summary.
+				// Replay the whole thread. Counts and the write limit belong
+				// to this invocation, so never charge the replay twice.
 				startThreadIdx = prior.ThreadIndex
 				summary.WasResumed = true
-				cp.MessagesProcessed = prev.MessagesProcessed
-				cp.MessagesAdded = prev.MessagesAdded
-				cp.MessagesUpdated = prev.MessagesUpdated
-				cp.ErrorsCount = prev.ErrorsCount
-				summary.MessagesProcessed = prev.MessagesProcessed
-				summary.MessagesAdded = prev.MessagesAdded
+				cp.PageToken = prev.CursorBefore.String
 				logger.Info("fbmessenger: resuming import",
 					"root", absRoot,
 					"thread_index", startThreadIdx,
-					"processed", cp.MessagesProcessed,
+					"processed", prev.MessagesProcessed,
 				)
 			}
 		}
@@ -194,9 +185,14 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 	st = st.ScopedToSync(source.ID, syncID)
 	var syncErr error
 	defer func() {
-		if syncErr != nil {
-			_ = st.FailSync(syncID, syncErr.Error())
-		} else {
+		// Report committed neighbors even when the cursor must stay put.
+		summary.setCheckpointCounts(&cp)
+		switch {
+		case syncErr != nil:
+			_ = st.InterruptSyncWithCheckpoint(ctx, syncID, syncErr, &cp)
+		case summary.Paused:
+			_ = st.PauseSyncWithCheckpoint(ctx, syncID, &cp)
+		default:
 			_ = st.CompleteSync(syncID, "")
 		}
 	}()
@@ -241,6 +237,16 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 			"checkpoint", startThreadIdx, "threads", len(threads))
 		startThreadIdx = 0
 		summary.WasResumed = false
+		cp.PageToken = ""
+	}
+	if !opts.NoResume && cp.PageToken == "" {
+		// A rejection can precede the very first periodic checkpoint.
+		token, err := json.Marshal(fbmessengerCheckpoint{RootDir: absRoot}, json.Deterministic(true))
+		if err != nil {
+			syncErr = err
+			return summary, err
+		}
+		cp.PageToken = string(token)
 	}
 
 	// Threads written before a failure or cancel stay committed, so refresh
@@ -294,10 +300,9 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 				return summary, err
 			}
 			if errors.Is(err, errLimitReached) {
-				// Limit tripped mid-thread: do not advance the
-				// checkpoint past this thread, so a subsequent
-				// non-limited run re-scans it and picks up the
-				// remaining messages via source_message_id dedup.
+				// A shorter retry may stop before reaching a rejected write.
+				// Keep this thread resumable until it has been replayed.
+				summary.Paused = summary.WasResumed && !summary.HardErrors
 				break
 			}
 			summary.Errors++
@@ -328,7 +333,7 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 		syncErr = errors.New("fbmessenger: incomplete import, retry skipped writes")
 	}
 	summary.Duration = time.Since(start)
-	return summary, nil
+	return summary, syncErr
 }
 
 // sectionLabelNames returns the section label name mapping.
@@ -956,10 +961,14 @@ func saveFbmessengerCheckpoint(
 		return fmt.Errorf("marshal fbmessenger checkpoint: %w", err)
 	}
 	cp.PageToken = string(b)
+	summary.setCheckpointCounts(cp)
+	return st.UpdateSyncCheckpoint(syncID, cp)
+}
+
+func (summary *ImportSummary) setCheckpointCounts(cp *store.Checkpoint) {
 	cp.MessagesProcessed = summary.MessagesProcessed
 	cp.MessagesAdded = summary.MessagesAdded
 	cp.ErrorsCount = int64(summary.Errors)
-	return st.UpdateSyncCheckpoint(syncID, cp)
 }
 
 func nameToEmailsList(m map[string]string, me, skipName string) []string {

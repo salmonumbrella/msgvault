@@ -102,21 +102,31 @@ func runImportMessenger(cmd *cobra.Command, rootDir string) error {
 		if migrationErr := runPostSourceCreateMigrationsForInvocation(cleanupCtx, s, state); migrationErr != nil {
 			refreshErr = fmt.Errorf("post-source-create migrations: %w", migrationErr)
 		}
-		refreshErr = errors.Join(refreshErr, rebuildCacheAfterWrite(cleanupCtx, dbPath, state))
+		refreshErr = errors.Join(refreshErr, rebuildCacheAfterWrite(ctx, dbPath, state))
 	}
 	if err != nil {
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "\nImport interrupted. Re-run to continue.")
 			return refreshErr
 		}
-		return errors.Join(fmt.Errorf("import failed: %w", err), refreshErr)
+		err = fmt.Errorf("import failed: %w", err)
+		if summary == nil {
+			return errors.Join(err, refreshErr)
+		}
 	}
 
 	_, _ = fmt.Fprintln(cmd.OutOrStdout())
 	if summary.WasResumed {
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Resumed from checkpoint.")
 	}
-	_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Import complete!")
+	switch {
+	case err != nil:
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Import incomplete.")
+	case summary.Paused:
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Import paused at limit. Re-run without --limit to continue.")
+	default:
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Import complete!")
+	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Duration:       %s\n", summary.Duration.Round(time.Millisecond))
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Threads:        %d processed, %d skipped\n",
 		summary.ThreadsProcessed, summary.ThreadsSkipped)
@@ -136,7 +146,7 @@ func runImportMessenger(cmd *cobra.Command, rootDir string) error {
 			importMessengerMe, fbmessenger.Slug(fbmessenger.StripDomain(importMessengerMe)))
 	}
 
-	return refreshErr
+	return errors.Join(err, refreshErr)
 }
 
 func init() {

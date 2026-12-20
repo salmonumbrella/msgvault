@@ -110,9 +110,14 @@ func TestImportDYI_RetryRejectedText(t *testing.T) {
 	for _, phase := range []string{"mid-batch", "later-thread"} {
 		t.Run(phase, func(t *testing.T) {
 			st := testutil.NewTestStore(t)
-			root := writeMultiThreadFixture(t, 3)
-			dir := filepath.Join(root, "your_activity_across_facebook", "messages", "inbox", "thread_01_OK")
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "message_1.json"), []byte(`{
+			root := writeThreadFixtures(t, 3, func(i int, dir string) string {
+				if i != 1 {
+					return ""
+				}
+				png, err := os.ReadFile("testdata/json_with_media/your_activity_across_facebook/messages/inbox/bob_XYZ789/photos/tiny.png")
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "tiny.png"), png, 0600))
+				return `{
 				"participants":[{"name":"Test User"},{"name":"Friend"}],"title":"Friend",
 				"messages":[
 					{"sender_name":"Friend","timestamp_ms":1600000000000,"content":"first"},
@@ -122,10 +127,8 @@ func TestImportDYI_RetryRejectedText(t *testing.T) {
 					{"sender_name":"Friend","timestamp_ms":1600000003000,"content":"photo",
 					 "photos":[{"uri":"messages/inbox/thread_01_OK/tiny.png"}]},
 					{"sender_name":"Friend","timestamp_ms":1600000004000,"content":"last"}
-				]}`), 0600))
-			png, err := os.ReadFile("testdata/json_with_media/your_activity_across_facebook/messages/inbox/bob_XYZ789/photos/tiny.png")
-			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "tiny.png"), png, 0600))
+				]}`
+			})
 
 			reject := `CREATE TRIGGER reject_reaction BEFORE INSERT ON reactions
 				BEGIN SELECT RAISE(ABORT, 'synthetic reaction failure'); END`
@@ -134,7 +137,7 @@ func TestImportDYI_RetryRejectedText(t *testing.T) {
 				reject = "ALTER TABLE reactions ADD CONSTRAINT reject_reaction CHECK (reaction_value <> 'reject')"
 				restore = "ALTER TABLE reactions DROP CONSTRAINT reject_reaction"
 			}
-			_, err = st.DB().ExecContext(t.Context(), reject)
+			_, err := st.DB().ExecContext(t.Context(), reject)
 			require.NoError(t, err)
 
 			ctx, cancel := context.WithCancel(t.Context())
