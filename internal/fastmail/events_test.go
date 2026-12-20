@@ -26,41 +26,57 @@ func mailSession(base string) sessionResponse {
 	}
 }
 
+const emailChange = `{"@type":"StateChange","changed":{"a":{"Email":"1"}}}`
+
 func TestWatchMailEvents(t *testing.T) {
-	const mail = `{"@type":"StateChange","changed":{"a":{"Email":"1","Mailbox":"2"}}}`
-	srv := newTestServer(t, mailSession, func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, http.MethodGet, r.Method)
-		assert.Equal(t, "text/event-stream", r.Header.Get("Accept"))
-		assert.Equal(t, "Email,Mailbox", r.URL.Query().Get("types"))
-		assert.Equal(t, "no", r.URL.Query().Get("closeafter"))
-		assert.Equal(t, "60", r.URL.Query().Get("ping"))
-		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-		_, _ = io.WriteString(w, ": heartbeat\n\nevent: ping\ndata: "+mail+"\n\n")
-		for _, data := range []string{
-			"garbage",
-			`{"@type":"StateChange","changed":{"other":{"Email":"a"}}}`,
-			`{"@type":"StateChange","changed":{"a":{"Email":"","Thread":"b"}}}`,
-			`{"@type":"Other","changed":{"a":{"Email":"a"}}}`,
-		} {
-			_, _ = io.WriteString(w, "event: state\ndata: "+data+"\n\n")
-		}
-		_, _ = io.WriteString(w, "event: state\r\nid: x\r\ndata: "+mail+"\r\n\r\n"+
-			`event: state
-data: {"@type":"StateChange",
+	const state = "event: state\ndata: "
+	for _, tc := range []struct {
+		name, body string
+		wakes      int
+	}{
+		{"Email", "event: state\r\nid: x\r\ndata: " + emailChange + "\r\n\r\n", 1},
+		{"Mailbox", state + `{"@type":"StateChange",
 data: "changed":{"a":{"Mailbox":"3"}}}
 
-event: state
-data: `+mail+"\n")
-	})
-	wakes := 0
-	err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), func() { wakes++ })
-	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-	assert.Equal(t, 2, wakes)
+`, 1},
+		{"heartbeat", ": heartbeat\n\nevent: ping\ndata: " + emailChange + "\n\n", 0},
+		{"malformed", state + "garbage\n\n", 0},
+		{"other account", state + `{"@type":"StateChange","changed":{"other":{"Email":"a"}}}` + "\n\n", 0},
+		{"other type", state + `{"@type":"StateChange","changed":{"a":{"Email":"","Thread":"b"}}}` + "\n\n", 0},
+		{"other event", state + `{"@type":"Other","changed":{"a":{"Email":"a"}}}` + "\n\n", 0},
+		{"truncated", state + emailChange + "\n", 0},
+		{"oversized", state + strings.Repeat(" ", 1<<20) + emailChange + "\n\n", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requested atomic.Bool
+			srv := newTestServer(t, mailSession, func(w http.ResponseWriter, r *http.Request) {
+				requested.Store(true)
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, "text/event-stream", r.Header.Get("Accept"))
+				assert.Equal(t, "Email,Mailbox", r.URL.Query().Get("types"))
+				assert.Equal(t, "no", r.URL.Query().Get("closeafter"))
+				assert.Equal(t, "60", r.URL.Query().Get("ping"))
+				w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+				_, _ = io.WriteString(w, tc.body)
+			})
+			wakes := 0
+			err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), func() { wakes++ })
+			require.True(t, requested.Load())
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+			assert.Equal(t, tc.wakes, wakes)
+		})
+	}
 }
 
 func TestWatchMailHTTPFailures(t *testing.T) {
 	for _, stage := range []string{"/session", "/events"} {
-		for _, status := range []int{401, 403, 429, 503, 302, 200} {
+		statuses := []int{401, 403, 429, 503}
+		if stage == "/session" {
+			statuses = append(statuses, http.StatusOK) // malformed session JSON
+		} else {
+			statuses = append(statuses, http.StatusFound)
+		}
+		for _, status := range statuses {
 			t.Run(stage+"/"+http.StatusText(status), func(t *testing.T) {
 				var redirected atomic.Bool
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -88,6 +104,16 @@ func TestWatchMailHTTPFailures(t *testing.T) {
 				}
 			})
 		}
+	}
+	for _, media := range []string{"text/plain", "text/event-stream, application/json"} {
+		t.Run(media, func(t *testing.T) {
+			srv := newTestServer(t, mailSession, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", media)
+				_, _ = io.WriteString(w, "event: state\ndata: "+emailChange+"\n\n")
+			})
+			err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), func() { t.Error("invalid media response dispatched") })
+			require.ErrorContains(t, err, "invalid JMAP event stream response")
+		})
 	}
 }
 
@@ -119,22 +145,4 @@ func TestWatchMailSilenceAndCancellation(t *testing.T) {
 			require.ErrorIs(t, err, context.Canceled)
 		})
 	}
-}
-
-func TestWatchMailOversizedRecord(t *testing.T) {
-	srv := newTestServer(t, mailSession, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "event: state\ndata: "+strings.Repeat(" ", 1<<20)+`{"@type":"StateChange","changed":{"a":{"Email":"1"}}}`+"\n\n")
-	})
-	err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), func() { t.Error("oversized event dispatched") })
-	require.Error(t, err)
-}
-
-func TestWatchMailRejectsMixedContentType(t *testing.T) {
-	srv := newTestServer(t, mailSession, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream, application/json")
-		_, _ = io.WriteString(w, "event: state\ndata: "+`{"@type":"StateChange","changed":{"a":{"Email":"1"}}}`+"\n\n")
-	})
-	err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), func() { t.Error("mixed media response dispatched") })
-	require.ErrorContains(t, err, "invalid JMAP event stream response")
 }

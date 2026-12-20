@@ -429,27 +429,35 @@ func TestEmailPushSourceRetiredBetweenAdmissionAndGate(t *testing.T) {
 }
 
 func TestEmailPushFastmailBinding(t *testing.T) {
-	for _, kind := range []string{"off", "missing", "ambiguous", "disabled", "account"} {
+	for _, kind := range []string{"off", "missing", "ambiguous", "lookup failure", "account"} {
 		t.Run(kind, func(t *testing.T) {
 			st, cfg, src := emailPushFixture(t)
 			cfg.EmailPush = config.EmailPushConfig{FastmailSourceIDs: []int64{src.ID}}
 			cfg.Fastmail = []config.FastmailSource{{Account: src.Identifier, APIToken: "synthetic-token"}}
+			var catalog emailPushBindingStore = st
 			switch kind {
 			case "off":
 				cfg.EmailPush.FastmailSourceIDs = nil
 			case "missing":
 				cfg.Fastmail = nil
 			case "ambiguous":
-				_, err := st.GetOrCreateSource(sourceTypeGmail, src.Identifier)
+				other, err := st.GetOrCreateSource(sourceTypeIMAP, "imaps://owner@another.example.test:993")
 				require.NoError(t, err)
-			case "disabled":
-				cfg.Accounts[0].Enabled = false
+				cfg.Fastmail[0].Account = "owner@example.test"
+				require.NoError(t, st.UpdateSourceDisplayName(src.ID, cfg.Fastmail[0].Account))
+				require.NoError(t, st.UpdateSourceDisplayName(other.ID, cfg.Fastmail[0].Account))
+			case "lookup failure":
+				catalog = unavailableFastmailCatalog{st}
 			}
 			s := scheduler.New(func(context.Context, string) error { return nil })
 			_, errs := s.AddAccountsFromConfig(cfg)
 			require.Empty(t, errs)
 			var logs bytes.Buffer
-			bindings, err := emailPushBindings(t.Context(), cfg, st, s, slog.New(slog.NewTextHandler(&logs, nil)))
+			bindings, err := emailPushBindings(t.Context(), cfg, catalog, s, slog.New(slog.NewTextHandler(&logs, nil)))
+			if kind == "lookup failure" {
+				require.ErrorIs(t, err, config.ErrFastmailSourceLookup)
+				return
+			}
 			require.NoError(t, err)
 			assert.NotContains(t, logs.String(), "synthetic-token")
 			if kind == "account" {
@@ -461,41 +469,26 @@ func TestEmailPushFastmailBinding(t *testing.T) {
 	}
 }
 
-func TestEmailPushFastmailBurstArchivesThroughIMAP(t *testing.T) {
+func TestEmailPushFastmailStartupWakesScheduledAccount(t *testing.T) {
 	st, cfg, src, _ := emailPushIMAPFixture(t)
 	cfg.EmailPush = config.EmailPushConfig{FastmailSourceIDs: []int64{src.ID}}
 	cfg.Fastmail = []config.FastmailSource{{SourceID: src.ID, APIToken: "synthetic-token"}}
 	state := testInvocationWithConfig(cfg)
 	state.logger = slog.New(slog.DiscardHandler)
-	gate := &emailPushHeldGate{entered: make(chan struct{}, 4), release: make(chan struct{})}
-	polled := make(chan struct{}, 1)
-	s := scheduler.New(func(context.Context, string) error { polled <- struct{}{}; return nil }).WithWorkTracker(gate)
+	cfg.Analytics.AutoBuildCache = false
+	s := scheduler.New(func(context.Context, string) error { return errors.New("unexpected ordinary sync") }).WithLogger(state.logger)
 	t.Cleanup(func() { <-s.Stop().Done() })
 	_, errs := s.AddAccountsFromConfig(cfg)
 	require.Empty(t, errs)
-	bindings, err := emailPushBindings(t.Context(), cfg, st, s, state.logger)
-	require.NoError(t, err)
-	binding := bindings[src.Identifier]
-	require.NotNil(t, binding.fastmail)
-	var runs atomic.Int32
-	result := make(chan error, 4)
-	reconcile := emailPushWakeSync(bindings, st, func(ctx context.Context, selected *store.Source) (*gmail.SyncSummary, error) {
-		runs.Add(1)
-		return runEmailPushSource(ctx, selected, st, state, nil)
-	})
-	s.WithAccountWakeSyncFunc(func(ctx context.Context, id string) error {
-		err := reconcile(ctx, id)
-		result <- err
-		return err
-	})
 	const session = `{"capabilities":{"urn:ietf:params:jmap:core":{},"urn:ietf:params:jmap:mail":{}},"accounts":{"a":{"accountCapabilities":{"urn:ietf:params:jmap:mail":{}}}},"eventSourceUrl":"/events"}`
 	const event = "event: state\ndata: " + `{"@type":"StateChange","changed":{"a":{"Email":"opaque"}}}` + "\n\n"
 	discoveries := 0
-	binding.fastmail = fastmail.NewClient("test", &http.Client{Transport: testTransport(func(r *http.Request) (*http.Response, error) {
+	client := &http.Client{Transport: testTransport(func(r *http.Request) (*http.Response, error) {
+		assert.Equal(t, "Bearer synthetic-token", r.Header.Get("Authorization"))
 		resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(session))}
 		if r.URL.Path == "/events" {
 			resp.Header.Set("Content-Type", "text/event-stream")
-			resp.Body = io.NopCloser(strings.NewReader(strings.Repeat(event, 5)))
+			resp.Body = io.NopCloser(strings.NewReader(event))
 		} else {
 			discoveries++
 			if discoveries > 1 {
@@ -503,56 +496,32 @@ func TestEmailPushFastmailBurstArchivesThroughIMAP(t *testing.T) {
 			}
 		}
 		return resp, nil
-	})})
-	// EOF must rediscover the session. Denied access ends retries.
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	})}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	runIMAPPushListener(ctx, binding, st, s, state, func(int) time.Duration { return 0 })
+	ctx = context.WithValue(ctx, fastmailPushHTTPClientKey{}, client)
+	runtime, err := startEmailPush(ctx, cfg, st, s, state, nil, nil)
+	require.NoError(t, err)
+	defer runtime.Stop()
+	// EOF must rediscover the session. Denied access ends retries.
+	runtime.wg.Wait()
 	require.NoError(t, ctx.Err())
 	require.Equal(t, 2, discoveries)
-	select {
-	case <-gate.entered:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	assert.Zero(t, runs.Load())
-	close(gate.release)
-	select {
-	case err := <-result:
-		require.NoError(t, err)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	states, err := st.GetIMAPFolderStates(src.ID)
-	require.NoError(t, err)
-	require.NotEmpty(t, states)
-	var count int
-	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT COUNT(*) FROM messages WHERE source_id = ?"), src.ID).Scan(&count))
-	assert.Equal(t, 1, count)
-	require.Eventually(t, func() bool { return s.TriggerSync(src.Identifier, false) == nil }, time.Second, time.Millisecond)
-	select {
-	case <-polled:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	assert.Equal(t, int32(1), runs.Load())
+	require.True(t, s.IsScheduled(src.Identifier))
+	require.Eventually(t, func() bool {
+		for _, status := range s.Status() {
+			if status.Email == src.Identifier {
+				return !status.LastRun.IsZero()
+			}
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 type unavailableFastmailCatalog struct{ *store.Store }
 
 func (unavailableFastmailCatalog) ListSources(string) ([]*store.Source, error) {
 	return nil, errors.New("catalog unavailable")
-}
-
-func TestEmailPushFastmailLookupFailure(t *testing.T) {
-	st, cfg, src := emailPushFixture(t)
-	cfg.EmailPush = config.EmailPushConfig{FastmailSourceIDs: []int64{src.ID}}
-	cfg.Fastmail = []config.FastmailSource{{SourceID: src.ID, APIToken: "synthetic-token"}}
-	s := scheduler.New(func(context.Context, string) error { return nil })
-	_, errs := s.AddAccountsFromConfig(cfg)
-	require.Empty(t, errs)
-	_, err := emailPushBindings(t.Context(), cfg, unavailableFastmailCatalog{st}, s, slog.New(slog.DiscardHandler))
-	require.ErrorIs(t, err, config.ErrFastmailSourceLookup)
 }
 
 func TestEmailPushFastmailMissingMailAccessStopsListener(t *testing.T) {

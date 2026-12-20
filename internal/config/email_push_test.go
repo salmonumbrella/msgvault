@@ -24,13 +24,21 @@ func TestEmailPushSourceIDsProperty(t *testing.T) {
 			}
 			seen[id] = true
 		}
-		err := (EmailPushConfig{IMAPSourceIDs: ids}).Validate()
+		split := rapid.IntRange(0, len(ids)).Draw(rt, "split")
+		err := (EmailPushConfig{IMAPSourceIDs: ids[:split], FastmailSourceIDs: ids[split:]}).Validate()
 		if valid {
 			assertions.NoError(err)
 		} else {
 			assertions.Error(err)
 		}
 	})
+	cfg := EmailPushConfig{IMAPSourceIDs: []int64{1}}
+	for _, ids := range [][]int64{{0}, {-1}, {2, 2}, {1}, {2, 3, 4, 5, 6, 7, 8, 9}} {
+		cfg.FastmailSourceIDs = ids
+		require.Error(t, cfg.Validate())
+	}
+	cfg.FastmailSourceIDs = []int64{2, 3, 4, 5, 6, 7, 8}
+	require.NoError(t, cfg.Validate())
 }
 
 func TestEmailPushConfigDecoderRejectsInvalidSourceIDs(t *testing.T) {
@@ -58,16 +66,6 @@ func TestEmailPushDefaultOffAndLimits(t *testing.T) {
 	requirements.NoError(cfg.EmailPush.Validate())
 	requirements.NoError((EmailPushConfig{IMAPSourceIDs: []int64{1, 2, 3, 4, 5, 6, 7, 8}}).Validate())
 	requirements.Error((EmailPushConfig{IMAPSourceIDs: []int64{1, 2, 3, 4, 5, 6, 7, 8, 9}}).Validate())
-}
-
-func TestEmailPushFastmailIDs(t *testing.T) {
-	cfg := EmailPushConfig{IMAPSourceIDs: []int64{1}}
-	for _, ids := range [][]int64{{0}, {-1}, {2, 2}, {1}, {2, 3, 4, 5, 6, 7, 8, 9}} {
-		cfg.FastmailSourceIDs = ids
-		require.Error(t, cfg.Validate())
-	}
-	cfg.FastmailSourceIDs = []int64{2, 3, 4, 5, 6, 7, 8}
-	require.NoError(t, cfg.Validate())
 }
 
 func TestEmailPushUnknownFastmailSettingWarns(t *testing.T) {

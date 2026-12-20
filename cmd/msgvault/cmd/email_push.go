@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net"
+	"net/http"
 	"sync"
 	"time"
 
@@ -97,6 +98,8 @@ func (b emailPushBinding) current(ctx context.Context, st *store.Store) (*store.
 	return src, nil
 }
 
+type fastmailPushHTTPClientKey struct{}
+
 type emailPushBindingStore interface {
 	config.FastmailSourceStore
 	BindEmailPushSource(context.Context, int64) (*store.Source, string, error)
@@ -185,7 +188,8 @@ func emailPushBindings(ctx context.Context, cfg *config.Config, st emailPushBind
 				logger.Warn(skipMsg, "source_id", id, "reason", "requires one matching [[fastmail]] configuration")
 				continue
 			}
-			binding.fastmail = fastmail.NewClient(configured.APIToken, nil)
+			client, _ := ctx.Value(fastmailPushHTTPClientKey{}).(*http.Client)
+			binding.fastmail = fastmail.NewClient(configured.APIToken, client)
 		}
 		bindings[src.Identifier] = binding
 	}
