@@ -42,7 +42,14 @@ func init() {
 }
 
 func localCard(snap *store.PersonVCardSnapshot) (vcard.ResourceEnvelope, error) {
-	env, err := freshProjection(snap, cardPath(snap.Profile.Person.VCardUID), "carddav:local")
+	// Display order is UI metadata and can change without a projection bump.
+	// Keep the local wire order stable without changing provider snapshots.
+	local := *snap
+	local.Attributes = slices.Clone(snap.Attributes)
+	slices.SortFunc(local.Attributes, func(a, b store.PersonVCardAttribute) int {
+		return strings.Compare(a.Definition.UniversalID, b.Definition.UniversalID)
+	})
+	env, err := freshProjection(&local, cardPath(snap.Profile.Person.VCardUID), "carddav:local")
 	if err != nil {
 		return vcard.ResourceEnvelope{}, err
 	}
@@ -80,20 +87,20 @@ func xmlCardRune(r rune) rune {
 // ReviewExport never borrows a provider's approval, book, or resource envelope.
 func ReviewExport(ctx context.Context, st *store.Store, id int64, enable bool, token string) (ExportPreview, error) {
 	var preview ExportPreview
-	err := st.ReviewCardDAVExport(ctx, id, enable, func(snap *store.PersonVCardSnapshot, revision int64) error {
+	err := st.ReviewCardDAVExport(ctx, id, enable, func(snap *store.PersonVCardSnapshot, revision int64) (string, error) {
 		env, err := localCard(snap)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if err := checkPublicationPreviewSize(env.StoredBody); err != nil {
-			return err
+			return "", err
 		}
 		fence := store.CardDAVReviewArtifactFence{Kind: "local-export", PersonID: id, Href: env.Href, PersonFingerprint: snap.Fingerprint, InferenceRevision: revision, BodySHA256: env.ContentHash}
 		preview = ExportPreview{VCard: string(env.StoredBody), ApprovalToken: store.CardDAVReviewToken(fence)}
 		if enable && (token != "" || revision > 0) && token != preview.ApprovalToken {
-			return store.ErrCardDAVReviewStale
+			return "", store.ErrCardDAVReviewStale
 		}
-		return nil
+		return env.ContentHash, nil
 	})
 	return preview, err
 }
@@ -164,9 +171,16 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 			http.Error(w, "Book unavailable", http.StatusInternalServerError)
 			return
 		}
-		if condition != "" && !matchBookCondition(condition, origin, path, current) {
-			http.Error(w, "DAV precondition failed", http.StatusPreconditionFailed)
-			return
+		if condition != "" {
+			matched, err := matchBookCondition(ctx, st, condition, origin, path, current)
+			if err != nil {
+				http.Error(w, "Book unavailable", http.StatusInternalServerError)
+				return
+			}
+			if !matched {
+				http.Error(w, "DAV precondition failed", http.StatusPreconditionFailed)
+				return
+			}
 		}
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {

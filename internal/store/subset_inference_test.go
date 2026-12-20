@@ -76,7 +76,7 @@ func TestCopySubsetPreservesInferenceDebtWithoutApproval(t *testing.T) {
 			if test.localExport {
 				_, _, err = source.IssueCardDAVDevice(t.Context())
 				require.NoError(err)
-				require.NoError(source.ReviewCardDAVExport(t.Context(), person.ID, true, func(*PersonVCardSnapshot, int64) error { return nil }))
+				require.NoError(source.ReviewCardDAVExport(t.Context(), person.ID, true, reviewLocalCard))
 			}
 			switch test.legacy {
 			case "table":

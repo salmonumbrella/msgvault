@@ -338,6 +338,17 @@ func TestCardDAVServeCollectionTagOrder(t *testing.T) {
 	assert.Equal(t, vcard.ContentHash([]byte(pairs.String())), got)
 }
 
+func captureServeSQL(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	store.ConfigureSQLLogging(store.SQLLogOptions{FullTrace: true})
+	t.Cleanup(func() { store.ConfigureSQLLogging(store.SQLLogOptions{}) })
+	return &logs
+}
+
 func TestCardDAVServeCollectionDepth(t *testing.T) {
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
@@ -375,12 +386,7 @@ func TestCardDAVServeCollectionDepth(t *testing.T) {
 	multi, err := AddressbookMultigetBody(props, paths[:1])
 	require.NoError(t, err)
 
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	store.ConfigureSQLLogging(store.SQLLogOptions{FullTrace: true})
-	t.Cleanup(func() { store.ConfigureSQLLogging(store.SQLLogOptions{}) })
+	logs := captureServeSQL(t)
 	for _, body := range []string{"<propname/>", "<prop><resourcetype/></prop>"} {
 		logs.Reset()
 		find := []byte(`<propfind xmlns="DAV:">` + body + `</propfind>`)

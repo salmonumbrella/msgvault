@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/msgvault/internal/netguard"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/vcard"
 )
@@ -19,7 +20,7 @@ func (s *davStream) syncCollection(ctx context.Context, st *store.Store, device 
 			return s.response(href, nil, "", true)
 		}
 		if !wantCard {
-			return s.liveMember(href, vcard.ResourceEnvelope{ETag: `"` + hash + `"`})
+			return s.liveMember(href, vcard.ResourceEnvelope{ETag: vcard.ETagForContentHash(hash)})
 		}
 		env, err := localCard(snap)
 		if err != nil {
@@ -41,9 +42,9 @@ func (s *davStream) syncCollection(ctx context.Context, st *store.Store, device 
 	return s.finish()
 }
 
-// A DAV If list is a conjunction. Alternative lists for a resource are
-// disjunctions. Only the People collection has a sync token and it has no ETag.
-func matchBookCondition(header string, origin *url.URL, path, current string) bool {
+// Conditions in one list must all match. Any list can satisfy If, even
+// across tagged resources, but malformed trailing input invalidates it all.
+func matchBookCondition(ctx context.Context, st *store.Store, header string, origin *url.URL, path, current string) (bool, error) {
 	rest := strings.TrimSpace(header)
 	take := func(prefix string) bool {
 		var ok bool
@@ -59,23 +60,31 @@ func matchBookCondition(header string, origin *url.URL, path, current string) bo
 		return v, ok && v != ""
 	}
 	tagged := strings.HasPrefix(rest, "<")
+	matched := false
 	for {
+		resource := path
+		local := true
 		if tagged {
 			if !take("<") {
-				return false
+				return false, nil
 			}
 			ref, ok := read(">")
 			u, err := url.Parse(ref)
 			if !ok || err != nil || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery || u.User != nil || !u.IsAbs() && (!strings.HasPrefix(ref, "/") || u.Host != "") {
-				return false
+				return false, nil
 			}
-			book := origin.ResolveReference(&url.URL{Path: peoplePath})
-			if !SameCollectionURL(book, origin.ResolveReference(u)) {
-				return false
+			resolved := origin.ResolveReference(u)
+			local = netguard.SameOrigin(origin, resolved)
+			resource = resolved.EscapedPath()
+			if resource == strings.TrimSuffix(peoplePath, "/") {
+				resource = peoplePath
 			}
 		}
-		matched := false
+		uid, member := memberUID(resource)
+		var etag string
+		loaded, hasList := false, false
 		for take("(") {
+			hasList = true
 			valid, nonempty := true, false
 			for !take(")") {
 				negate := take("Not")
@@ -84,44 +93,64 @@ func matchBookCondition(header string, origin *url.URL, path, current string) bo
 				case take("<"):
 					token, ok := read(">")
 					if !ok || !validDAVStateToken(token) {
-						return false
+						return false, nil
 					}
-					equal = (tagged || path == peoplePath) && token == current
+					equal = resource == peoplePath && token == current
 				case take("["):
-					// Consume the complete quoted entity tag before the
-					// closing bracket, since ']' itself is legal inside a tag.
-					tag, tail, ok := strings.Cut(strings.TrimPrefix(rest, "W/"), `"`)
-					if !ok || tag != "" {
-						return false
-					}
-					opaque, tail, ok := strings.Cut(tail, `"`)
+					tag, tail, ok := cutDAVETag(rest)
 					if !ok {
-						return false
-					}
-					for i := range len(opaque) {
-						if opaque[i] <= 0x20 || opaque[i] == 0x7f {
-							return false
-						}
+						return false, nil
 					}
 					rest = strings.TrimSpace(tail)
 					if !take("]") {
-						return false
+						return false, nil
 					}
+					if local && member && !loaded && !matched {
+						hash, err := st.CardDAVExportHash(ctx, uid)
+						if err != nil {
+							return false, err
+						}
+						if hash != "" {
+							etag = vcard.ETagForContentHash(hash)
+						}
+						loaded = true
+					}
+					equal = etag == tag
 				default:
-					return false
+					return false, nil
 				}
 				nonempty = true
 				valid = valid && equal != negate
 			}
 			if !nonempty {
-				return false
+				return false, nil
 			}
-			matched = matched || valid
+			matched = matched || local && valid
 		}
-		if !matched || rest == "" || !tagged {
-			return matched && rest == ""
+		if !hasList || rest == "" || !tagged {
+			return hasList && matched && rest == "", nil
 		}
 	}
+}
+
+// Consume the quoted tag before looking for ']', which is legal inside
+// the opaque value. Weak comparison ignores the optional W/ prefix.
+func cutDAVETag(input string) (string, string, bool) {
+	tag := strings.TrimPrefix(input, "W/")
+	value, ok := strings.CutPrefix(tag, `"`)
+	if !ok {
+		return "", "", false
+	}
+	opaque, tail, ok := strings.Cut(value, `"`)
+	if !ok {
+		return "", "", false
+	}
+	for i := range len(opaque) {
+		if opaque[i] <= 0x20 || opaque[i] == 0x7f {
+			return "", "", false
+		}
+	}
+	return tag[:len(opaque)+2], tail, true
 }
 
 // url.Parse permits spaces and invalid escapes in an opaque URI. Reject

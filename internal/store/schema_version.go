@@ -19,19 +19,23 @@ const SchemaVersion = 73
 // SchemaVersionContext reads the stored completion marker without migrating.
 // A missing marker identifies a legacy archive and returns zero.
 func (s *Store) SchemaVersionContext(ctx context.Context) (int, error) {
+	return readSchemaVersion(ctx, s.db, s.IsPostgreSQL())
+}
+
+func readSchemaVersion(ctx context.Context, db contextRowQuerier, postgres bool) (int, error) {
 	var exists bool
 	query := "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'archive_metadata')"
-	if s.IsPostgreSQL() {
+	if postgres {
 		query = "SELECT to_regclass('archive_metadata') IS NOT NULL"
 	}
-	if err := s.db.QueryRowContext(ctx, query).Scan(&exists); err != nil {
+	if err := db.QueryRowContext(ctx, query).Scan(&exists); err != nil {
 		return 0, err
 	}
 	if !exists {
 		return 0, nil
 	}
 	var value string
-	err := s.db.QueryRowContext(ctx, "SELECT value FROM archive_metadata WHERE key = 'schema_version'").Scan(&value)
+	err := db.QueryRowContext(ctx, "SELECT value FROM archive_metadata WHERE key = 'schema_version'").Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}

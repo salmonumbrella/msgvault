@@ -47,6 +47,7 @@ func readDAVRequest(r io.Reader) (*davNode, error) {
 	dec := xml.NewDecoder(bytes.NewReader(body))
 	count := 0
 	ignoredDepth := 0
+	syncReport := false
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
@@ -68,6 +69,9 @@ func readDAVRequest(r io.Reader) (*davNode, error) {
 			if count > limits.MaxElements || len(stack) > limits.MaxDepth {
 				return nil, ErrXMLLimit
 			}
+			if len(stack) == 1 {
+				syncReport = t.Name.Space == davNamespace && t.Name.Local == "sync-collection"
+			}
 			// Ignore extension subtrees in sync reports while still enforcing
 			// the document byte, element and depth limits.
 			if ignoredDepth > 0 || n.name == dav("sync-collection") && t.Name.Space != davNamespace && t.Name.Space != cardDAVNamespace {
@@ -78,6 +82,9 @@ func readDAVRequest(r io.Reader) (*davNode, error) {
 			child := &davNode{name: PropertyName{Namespace: t.Name.Space, Local: t.Name.Local}, attrs: map[string]string{}}
 			for _, a := range t.Attr {
 				if a.Name.Space == "xmlns" || a.Name.Local == "xmlns" {
+					continue
+				}
+				if syncReport && a.Name.Space != "" && a.Name.Space != davNamespace && a.Name.Space != cardDAVNamespace {
 					continue
 				}
 				if _, ok := child.attrs[a.Name.Local]; ok || a.Name.Space != "" {

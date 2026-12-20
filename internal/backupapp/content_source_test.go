@@ -881,3 +881,21 @@ func TestCardDAVServeRestore(t *testing.T) {
 	_, _, err = restored.VisitCardDAVChanges(ctx, device, token, 0, false, func(string, string, *store.PersonVCardSnapshot) error { return nil })
 	require.ErrorIs(t, err, store.ErrCardDAVSyncToken)
 }
+
+func TestCardDAVServeRestoreRejectsNewerArchive(t *testing.T) {
+	ctx := t.Context()
+	f := newVaultFixture(t)
+	device, _, err := f.store.IssueCardDAVDevice(ctx)
+	require.NoError(t, err)
+	before, err := f.store.CardDAVSyncToken(ctx, device)
+	require.NoError(t, err)
+	_, err = f.store.DB().ExecContext(ctx, `UPDATE archive_metadata SET value=? WHERE key='schema_version'`, fmt.Sprint(store.SchemaVersion+1))
+	require.NoError(t, err)
+
+	target := backupapp.NewPackedRestoreTarget(packstore.DefaultLimits())
+	_, err = target.OpenRestoreCatalog(ctx, f.store.DB())
+	require.ErrorContains(t, err, "newer than supported")
+	after, err := f.store.CardDAVSyncToken(ctx, device)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+}

@@ -2,22 +2,28 @@ package store
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+func reviewLocalCard(snap *PersonVCardSnapshot, _ int64) (string, error) {
+	return cardDAVBodyHash(snap)
+}
+
 func TestCardDAVServeRemovalFloor(t *testing.T) {
 	ctx := t.Context()
 	st, id := newPersonFactLedgerStore(t)
 	before, err := st.CardDAVSyncToken(ctx, "device")
 	require.NoError(t, err)
-	require.NoError(t, st.ReviewCardDAVExport(ctx, id, true, func(*PersonVCardSnapshot, int64) error { return nil }))
+	require.NoError(t, st.ReviewCardDAVExport(ctx, id, true, reviewLocalCard))
 	require.NoError(t, st.DisableCardDAVExport(ctx, id))
 	checkpoint, err := st.CardDAVSyncToken(ctx, "device")
 	require.NoError(t, err)
-	require.NoError(t, st.ReviewCardDAVExport(ctx, id, true, func(*PersonVCardSnapshot, int64) error { return nil }))
+	require.NoError(t, st.ReviewCardDAVExport(ctx, id, true, reviewLocalCard))
 	require.NoError(t, st.DisableCardDAVExport(ctx, id))
 	require.NoError(t, st.withTxContext(ctx, func(tx *loggedTx) error { return pruneCardDAVRemovals(ctx, tx, 0) }))
 	current, err := st.CardDAVSyncToken(ctx, "device")
@@ -41,7 +47,7 @@ func TestCardDAVServeRemovalFloor(t *testing.T) {
 func TestCardDAVServeRollback(t *testing.T) {
 	ctx := t.Context()
 	st, id := newPersonFactLedgerStore(t)
-	require.NoError(t, st.ReviewCardDAVExport(ctx, id, true, func(*PersonVCardSnapshot, int64) error { return nil }))
+	require.NoError(t, st.ReviewCardDAVExport(ctx, id, true, reviewLocalCard))
 	before, err := st.CardDAVSyncToken(ctx, "device")
 	require.NoError(t, err)
 	stop := errors.New("cancel edit")
@@ -58,4 +64,34 @@ func TestCardDAVServeRollback(t *testing.T) {
 	after, err := st.CardDAVSyncToken(ctx, "device")
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
+}
+
+func TestCardDAVServeMembershipPlans(t *testing.T) {
+	st := openTestStore(t)
+	for _, tc := range []struct {
+		name, query string
+		args        []any
+	}{
+		{"edit", fmt.Sprintf(cardDAVCandidatesQuery, "(?)"), []any{"changed"}},
+		{"page", cardDAVChangesQuery, []any{1, 0, 256}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := st.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+tc.query, tc.args...)
+			require.NoError(t, err)
+			defer func() { _ = rows.Close() }()
+			var steps []string
+			for rows.Next() {
+				var id, parent, unused int
+				var detail string
+				require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+				steps = append(steps, detail)
+			}
+			require.NoError(t, rows.Err())
+			plan := strings.Join(steps, "\n")
+			for _, table := range []string{"p", "e", "i", "c"} {
+				assert.Contains(t, plan, "SEARCH "+table+" ")
+			}
+			assert.Contains(t, plan, "vcard_uid=?")
+		})
+	}
 }

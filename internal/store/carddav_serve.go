@@ -93,8 +93,8 @@ func (s *Store) PendingCardDAVExportReviews(ctx context.Context) ([]int64, error
 }
 
 // ReviewCardDAVExport holds the projection lock through the approval check and write.
-// The caller renders and compares the exact outgoing card inside review.
-func (s *Store) ReviewCardDAVExport(ctx context.Context, id int64, enable bool, review func(*PersonVCardSnapshot, int64) error) error {
+// The caller checks the outgoing card and returns its content hash for the journal.
+func (s *Store) ReviewCardDAVExport(ctx context.Context, id int64, enable bool, review func(*PersonVCardSnapshot, int64) (string, error)) error {
 	check := func(tx *loggedTx) error {
 		if enable {
 			if err := s.lockCardDAVReviewPersonTx(ctx, tx, id, ""); err != nil {
@@ -109,10 +109,13 @@ func (s *Store) ReviewCardDAVExport(ctx context.Context, id int64, enable bool, 
 		if err != nil {
 			return err
 		}
-		if err := review(snap, state.InferenceRevision); err != nil || !enable {
+		hash, err := review(snap, state.InferenceRevision)
+		if err != nil || !enable {
 			return err
 		}
-		s.trackCardDAVUID(tx, snap.Profile.Person.VCardUID)
+		uid := snap.Profile.Person.VCardUID
+		s.trackCardDAVUID(tx, uid)
+		tx.cardDAVChanges.uids[uid] = hash
 		_, err = tx.ExecContext(ctx, `INSERT INTO carddav_exports(person_id,approved_revision) VALUES (?,?)
 			ON CONFLICT(person_id) DO UPDATE SET approved_revision=excluded.approved_revision`, id, state.InferenceRevision)
 		return err
@@ -133,9 +136,10 @@ func (s *Store) ReviewCardDAVExport(ctx context.Context, id int64, enable bool, 
 	return err
 }
 
-const visibleCardDAVExports = ` FROM persons p JOIN carddav_exports e ON e.person_id=p.id
-			LEFT JOIN person_carddav_inference_state i ON i.person_id=p.id
-			WHERE e.approved_revision=COALESCE(i.inference_revision,0)`
+const cardDAVApproval = `e.approved_revision=COALESCE(i.inference_revision,0)`
+const cardDAVExportJoins = `carddav_exports e ON e.person_id=p.id
+			LEFT JOIN person_carddav_inference_state i ON i.person_id=p.id`
+const visibleCardDAVExports = ` FROM persons p JOIN ` + cardDAVExportJoins + ` WHERE ` + cardDAVApproval
 
 // Buffer canonical members so snapshot reads can reuse the transaction after
 // the membership cursor closes.

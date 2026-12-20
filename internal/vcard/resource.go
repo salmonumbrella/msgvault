@@ -149,7 +149,12 @@ func ContentHash(body []byte) string {
 
 // ETagForBody returns a strong quoted ETag derived from the exact body bytes.
 func ETagForBody(body []byte) string {
-	return `"` + ContentHash(body) + `"`
+	return ETagForContentHash(ContentHash(body))
+}
+
+// ETagForContentHash formats a previously computed ContentHash as a strong ETag.
+func ETagForContentHash(hash string) string {
+	return `"` + hash + `"`
 }
 
 // ParseResourceEnvelope decodes exactly one vCard resource and records its

@@ -15,7 +15,10 @@ import (
 
 func selectLocalPerson(t *testing.T, st *store.Store, id int64) {
 	t.Helper()
-	require.NoError(t, st.ReviewCardDAVExport(t.Context(), id, true, func(*store.PersonVCardSnapshot, int64) error { return nil }))
+	preview, err := carddav.ReviewExport(t.Context(), st, id, false, "")
+	require.NoError(t, err)
+	_, err = carddav.ReviewExport(t.Context(), st, id, true, preview.ApprovalToken)
+	require.NoError(t, err)
 }
 
 func exportedIDs(t *testing.T, st *store.Store, uids ...string) []int64 {
@@ -146,12 +149,8 @@ func TestCardDAVServeConcurrentInferenceChange(t *testing.T) {
 	})
 	done := make(chan error, 1)
 	go func() {
-		done <- st.ReviewCardDAVExport(ctx, id, true, func(_ *store.PersonVCardSnapshot, rev int64) error {
-			if rev != 0 {
-				return store.ErrCardDAVReviewStale
-			}
-			return nil
-		})
+		_, err := carddav.ReviewExport(ctx, st, id, true, "")
+		done <- err
 	}()
 	select {
 	case <-waiting:
