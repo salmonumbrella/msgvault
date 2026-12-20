@@ -3,9 +3,11 @@ package synctechsms
 import (
 	"bytes"
 	"database/sql"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -567,13 +569,13 @@ func TestImporterRestoresAttachments(t *testing.T) {
 	})
 }
 
-func TestSMSBatchRollsBackOnlyFailedMessage(t *testing.T) {
-	f := storetest.New(t)
+func rejectBadRecipients(t *testing.T, st *store.Store) string {
+	t.Helper()
 	ctx := t.Context()
 	drop := "DROP TRIGGER reject_recipient"
 	var err error
-	if f.Store.IsPostgreSQL() {
-		_, err = f.Store.DB().ExecContext(ctx, `CREATE FUNCTION reject_recipient() RETURNS trigger LANGUAGE plpgsql AS $$
+	if st.IsPostgreSQL() {
+		_, err = st.DB().ExecContext(ctx, `CREATE FUNCTION reject_recipient() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF NEW.recipient_type = 'to' AND (SELECT subject FROM messages WHERE id = NEW.message_id) = 'bad' THEN
 					RAISE EXCEPTION 'rejected recipient';
@@ -581,15 +583,42 @@ func TestSMSBatchRollsBackOnlyFailedMessage(t *testing.T) {
 				RETURN NEW;
 			END $$`)
 		require.NoError(t, err)
-		_, err = f.Store.DB().ExecContext(ctx, `CREATE TRIGGER reject_recipient BEFORE INSERT ON message_recipients
+		_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER reject_recipient BEFORE INSERT ON message_recipients
 			FOR EACH ROW EXECUTE FUNCTION reject_recipient()`)
 		drop += " ON message_recipients"
 	} else {
-		_, err = f.Store.DB().ExecContext(ctx, `CREATE TRIGGER reject_recipient BEFORE INSERT ON message_recipients
+		_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER reject_recipient BEFORE INSERT ON message_recipients
 			WHEN NEW.recipient_type = 'to' AND (SELECT subject FROM messages WHERE id = NEW.message_id) = 'bad'
 			BEGIN SELECT RAISE(ABORT, 'rejected recipient'); END`)
 	}
 	require.NoError(t, err)
+	return drop
+}
+
+func TestSMSBatchBoundsRejectedRecords(t *testing.T) {
+	f := storetest.New(t)
+	rejectBadRecipients(t, f.Store)
+	const rejected = 2 * smsBatchSize
+	var records strings.Builder
+	fmt.Fprintf(&records, `<smses count="%d">`, rejected+1)
+	for n := range rejected {
+		fmt.Fprintf(&records, `<sms address="+15550100001" date="%d" type="1" body="bad" />`, 1717214400000+n*1000)
+	}
+	records.WriteString(`<sms address="+15550100001" date="1717214600000" type="1" body="after" /></smses>`)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "sms.xml"), records.String())
+	imp := NewImporter(f.Store, ImportOptions{OwnerPhone: "+15550000001", IncludeSMS: true})
+	summary, err := imp.ImportPath(t.Context(), dir)
+	require.ErrorContains(t, err, fmt.Sprintf("rejected %d SMS records", rejected))
+	assert.Equal(t, smsErrorSampleSize, strings.Count(err.Error(), "rejected recipient"))
+	assert.Equal(t, 1, summary.SMSImported)
+	assertMessageCount(t, f.Store, 1)
+}
+
+func TestSMSBatchRollsBackOnlyFailedMessage(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	drop := rejectBadRecipients(t, f.Store)
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "sms.xml"), `<smses count="3">
   <sms address="+15550100001" date="1717214400000" type="1" body="before" />

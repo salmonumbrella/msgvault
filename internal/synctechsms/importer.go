@@ -128,7 +128,10 @@ func (i *Importer) ImportFilesIntoSource(ctx context.Context, sourceID int64, fi
 	return summary, nil
 }
 
-const smsBatchSize = 50
+const (
+	smsBatchSize       = 50
+	smsErrorSampleSize = 5
+)
 
 type preparedSMS struct {
 	rawJSON           []byte
@@ -140,14 +143,23 @@ type preparedSMS struct {
 
 func (i *Importer) importFile(ctx context.Context, sourceID int64, r io.Reader, summary *ImportSummary) error {
 	var batch []preparedSMS
-	var failures []error
+	var sample []error
+	var rejected int
+	reject := func(err error) {
+		rejected++
+		if len(sample) < smsErrorSampleSize {
+			sample = append(sample, err)
+		}
+	}
 	pending := make(map[string]bool)
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
 		}
 		recordErrors, err := i.writeSMSBatch(ctx, sourceID, batch, summary)
-		failures = append(failures, recordErrors...)
+		for _, recordErr := range recordErrors {
+			reject(recordErr)
+		}
 		clear(batch)
 		batch = batch[:0]
 		clear(pending)
@@ -171,12 +183,12 @@ func (i *Importer) importFile(ctx context.Context, sourceID int64, r io.Reader, 
 		sms := *record.SMS
 		// Only input errors are recoverable here. Store failures stop parsing.
 		if strings.TrimSpace(sms.Address) == "" {
-			failures = append(failures, errors.New("missing SMS address"))
+			reject(errors.New("missing SMS address"))
 			return nil
 		}
 		rawJSON, err := marshalRecord(sms)
 		if err != nil {
-			failures = append(failures, err)
+			reject(err)
 			return nil
 		}
 		key := stableID("sms", sms.Address, sms.Timestamp.String(), fmt.Sprint(sms.Type), sms.Body)
@@ -203,7 +215,10 @@ func (i *Importer) importFile(ctx context.Context, sourceID int64, r io.Reader, 
 	})
 	// Preserve complete records preceding malformed XML or a preparation error.
 	flushErr := flush()
-	return errors.Join(append(failures, err, flushErr)...)
+	if rejected > 0 {
+		err = errors.Join(fmt.Errorf("rejected %d SMS records: %w", rejected, errors.Join(sample...)), err)
+	}
+	return errors.Join(err, flushErr)
 }
 
 func (i *Importer) writeSMSBatch(ctx context.Context, sourceID int64, batch []preparedSMS, summary *ImportSummary) ([]error, error) {
