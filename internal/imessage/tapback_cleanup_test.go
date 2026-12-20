@@ -1,6 +1,7 @@
 package imessage
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -57,7 +58,11 @@ func TestTapbackCleanupArchiveReads(t *testing.T) {
 	require.NoError(t, err)
 	var reads []int64
 	err = conn.Raw(func(raw any) error {
-		return raw.(*sqlite3.SQLiteConn).RegisterFunc("record_raw", func(id int64, data []byte) []byte {
+		sqliteConn, ok := raw.(*sqlite3.SQLiteConn)
+		if !ok {
+			return fmt.Errorf("expected SQLite connection, got %T", raw)
+		}
+		return sqliteConn.RegisterFunc("record_raw", func(id int64, data []byte) []byte {
 			reads = append(reads, id)
 			return data
 		}, false)
@@ -89,7 +94,7 @@ func TestTapbackCleanupArchiveReads(t *testing.T) {
 	require.NoError(t, err)
 	reads = nil
 	_, err = f.client(t).CleanTapbacks(ctx, f.st, f.srcID, true)
-	assert.ErrorContains(t, err, "column")
+	require.ErrorContains(t, err, "column")
 	assert.Empty(t, reads)
 }
 

@@ -433,7 +433,7 @@ func TestTapbackCleanupCLI(t *testing.T) {
 			for _, apply := range []bool{false, true} {
 				t.Run(fmt.Sprintf("missing_columns_apply=%t", apply), func(t *testing.T) {
 					output, err := executeImessageImport(t, home, "--clean-tapbacks", "--db-path", path, fmt.Sprintf("--apply=%t", apply))
-					assert.ErrorContains(t, err, "column")
+					require.ErrorContains(t, err, "column")
 					assert.NotContains(t, output, "Would hide")
 					assert.NotContains(t, output, "Hid ")
 					var visible, reactions int

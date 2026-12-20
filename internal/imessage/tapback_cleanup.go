@@ -3,6 +3,7 @@ package imessage
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -20,6 +21,7 @@ type TapbackCleanup struct {
 
 type tapbackCleanup struct {
 	TapbackCleanup
+
 	preview  bool
 	writes   []tapbackWrite
 	archived map[int64]store.StoredMessage
@@ -31,7 +33,7 @@ type tapbackCleanup struct {
 // The caller may hide the returned archive IDs only after a successful apply.
 func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int64, preview bool) (TapbackCleanup, error) {
 	plan := &tapbackCleanup{
-		TapbackCleanup: TapbackCleanup{Outcomes: map[int64]string{}},
+		TapbackCleanup: {Outcomes: map[int64]string{}},
 		preview:        preview,
 		archived:       map[int64]store.StoredMessage{},
 		actors:         map[int64]string{},
@@ -41,7 +43,7 @@ func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int
 		return TapbackCleanup{}, err
 	}
 	if !c.hasTapbackColumns() {
-		return TapbackCleanup{}, fmt.Errorf("chat.db lacks required associated_message_type or associated_message_guid columns")
+		return TapbackCleanup{}, errors.New("chat.db lacks required associated_message_type or associated_message_guid columns")
 	}
 	check, err := c.verifyCursorAnchors(ctx, s, sourceID)
 	if err != nil {
