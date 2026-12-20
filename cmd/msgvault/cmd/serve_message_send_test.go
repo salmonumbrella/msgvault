@@ -29,6 +29,8 @@ const (
 	messageSendTestAccount = "beeper-account"
 	messageSendTestChat    = "!direct:beeper.local"
 	messageSendTestReply   = "remote-original"
+	replacementChat        = "!replacement:beeper.local"
+	replacementParent      = "remote-new"
 )
 
 var messageSendTestSentAt = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
@@ -55,6 +57,10 @@ func (f *fakeBeeperSend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, r.Method+" "+r.URL.Path)
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+replacementChat:
+		_, _ = fmt.Fprintf(w, `{"id":%q,"accountID":%q,"type":"single","capabilities":{"reply":0,"thread":2}}`, replacementChat, f.account)
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+replacementChat+"/messages/"+replacementParent:
+		_, _ = fmt.Fprintf(w, `{"id":%q,"chatID":%q,"timestamp":%q}`, replacementParent, replacementChat, messageSendTestSentAt.Format(time.RFC3339))
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+messageSendTestChat+"/messages/"+messageSendTestReply:
 		_, _ = fmt.Fprintf(w, `{"id":%q,"chatID":%q,"timestamp":%q}`, messageSendTestReply, messageSendTestChat, messageSendTestSentAt.Format(time.RFC3339))
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+messageSendTestChat:
@@ -156,7 +162,12 @@ func newMessageSendFixture(t *testing.T, conversationType string) messageSendFix
 
 func (f messageSendFixture) run(t *testing.T, req api.CLIRunRequest, flags ...string) (messageSendOutput, []api.CLIRunEvent, error) {
 	t.Helper()
-	req.Args = append([]string{"message", "send", "--source-id", strconv.FormatInt(f.source.ID, 10), "--to", messageSendTestChat, "--json"}, flags...)
+	return f.runTo(t, req, messageSendTestChat, flags...)
+}
+
+func (f messageSendFixture) runTo(t *testing.T, req api.CLIRunRequest, chat string, flags ...string) (messageSendOutput, []api.CLIRunEvent, error) {
+	t.Helper()
+	req.Args = append([]string{"message", "send", "--source-id", strconv.FormatInt(f.source.ID, 10), "--to", chat, "--json"}, flags...)
 	var events []api.CLIRunEvent
 	err := f.adapter.runCLIMessageSend(t.Context(), req, func(event api.CLIRunEvent) error {
 		events = append(events, event)
@@ -495,15 +506,26 @@ func TestMessageSendReplyReadback(t *testing.T) {
 func TestMessageSendReplacementNeedsFreshCheck(t *testing.T) {
 	f := newMessageSendFixture(t, "direct_chat")
 	id := f.archiveReplyMessage(t, messageSendTestReply)
-	f.beeper.replacement = "other"
+	f.beeper.replacement = replacementChat
 	flags := []string{"--body", "Yes", "--reply-to", strconv.FormatInt(id, 10)}
 	_, _, err := f.run(t, api.CLIRunRequest{}, flags...)
 	assertBeeperDraftCode(t, err, "provider_identity_mismatch")
 	assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat}, f.beeper.requests)
-	f.beeper.replacement = ""
-	f.beeper.capabilities = `{"reply":0}`
-	output, _, err := f.run(t, api.CLIRunRequest{}, flags...)
+	// Explicitly select a different admitted chat with its own archived parent.
+	peer, err := f.store.EnsureParticipantByIdentifier("email", "peer@example.test", "Avery Example")
+	require.NoError(t, err)
+	f.conversationID, err = f.store.EnsureConversationWithType(f.source.ID, replacementChat, "direct_chat", "Replacement")
+	require.NoError(t, err)
+	require.NoError(t, f.store.EnsureConversationParticipant(f.conversationID, peer, "member"))
+	require.NoError(t, f.store.SetConversationMessagingRouteEvidence(t.Context(), f.conversationID, store.MessagingRouteEvidence{
+		ChatID: replacementChat, AccountID: messageSendTestAccount, Network: "whatsapp", ProviderType: "single", ObservedAt: time.Now().UTC(), MembershipComplete: true, ParticipantIDs: []int64{peer},
+	}))
+	newID := f.archiveReplyMessage(t, replacementParent)
+	file := filepath.Join(t.TempDir(), "photo.txt")
+	require.NoError(t, os.WriteFile(file, []byte("test"), 0600))
+	output, _, err := f.runTo(t, api.CLIRunRequest{}, replacementChat, "--body", "Yes", "--file", file, "--reply-to", strconv.FormatInt(newID, 10))
 	assertBeeperDraftCode(t, err, "draft_required")
 	assert.Equal(t, "reply_not_fully_supported", output.Reason)
-	assert.Nil(t, f.beeper.sent)
+	assert.Equal(t, replacementParent, output.ReplyToMessageID)
+	assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat, "GET /v1/chats/" + replacementChat, "GET /v1/chats/" + replacementChat + "/messages/" + replacementParent}, f.beeper.requests)
 }

@@ -195,7 +195,7 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 		return err
 	}
 	defer func() { _ = execution.Release() }()
-	var replyTo *store.APIMessage
+	var replyTo *store.BeeperReplyNode
 	if intent.ReplyTo != 0 {
 		replyTo, err = a.archivedBeeperReply(ctx, intent.ReplyTo, intent.RequireThread, &output)
 		if err != nil {
@@ -261,7 +261,7 @@ func openMessageSendFile(cwd, path string) (*os.File, error) {
 	return file, nil
 }
 
-func checkBeeperDestination(ctx context.Context, client *beeper.Client, source *store.Source, replyTo *store.APIMessage, output *messageSendOutput) error {
+func checkBeeperDestination(ctx context.Context, client *beeper.Client, source *store.Source, replyTo *store.BeeperReplyNode, output *messageSendOutput) error {
 	chat, err := client.GetChat(ctx, output.ChatID)
 	switch {
 	case errors.Is(err, beeper.ErrNotFound):
@@ -272,7 +272,11 @@ func checkBeeperDestination(ctx context.Context, client *beeper.Client, source *
 		return draftReplyError("provider_identity_mismatch", errors.New("beeper returned another chat"))
 	case chat.Merge != nil:
 		return draftReplyError("not_supported", errors.New("send to a member chat, not a merged chat"))
-	case !chat.IsDirect():
+	}
+	if replyTo != nil {
+		output.Placement.Reply, output.Placement.Thread = chat.ReplyLevels()
+	}
+	if !chat.IsDirect() {
 		// Archived route proof can be days old; a chat that has since become
 		// a group would reach recipients the delivery policy never admitted.
 		output.Reason = "chat_not_direct"
@@ -286,7 +290,6 @@ func checkBeeperDestination(ctx context.Context, client *beeper.Client, source *
 			}
 			return draftReplyError(code, err)
 		}
-		output.Placement.Reply, output.Placement.Thread = chat.ReplyLevels()
 		if reason := output.Placement.refusal(); reason != "" {
 			output.Reason = reason
 			return draftReplyError("draft_required", errors.New(reason))
@@ -298,7 +301,7 @@ func checkBeeperDestination(ctx context.Context, client *beeper.Client, source *
 // sendBeeperMessage checks the live chat and reply target, then uploads the
 // file and posts the message once. Only the final post can leave the outcome
 // unknown.
-func sendBeeperMessage(ctx context.Context, client *beeper.Client, source *store.Source, intent messageSendIntent, replyTo *store.APIMessage, file *os.File, output *messageSendOutput) error {
+func sendBeeperMessage(ctx context.Context, client *beeper.Client, source *store.Source, intent messageSendIntent, replyTo *store.BeeperReplyNode, file *os.File, output *messageSendOutput) error {
 	if err := checkBeeperDestination(ctx, client, source, replyTo, output); err != nil {
 		return err
 	}
