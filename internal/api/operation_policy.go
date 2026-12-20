@@ -32,6 +32,7 @@ var operationPolicies = map[string]OperationPolicy{
 	"mcpEventsSubscribe":         {},
 	"mcpEventsUnsubscribe":       {},
 	"getMessageTags":             {},
+	"previewBeeper":              {},
 	"getPersonMessagingRoutes":   {},
 	"getDeliveryPolicy":          {},
 	"writeDeliveryPolicy":        {},

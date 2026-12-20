@@ -1,9 +1,12 @@
 package beeper
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"strings"
 	"time"
 
+	"go.kenn.io/msgvault/internal/apiimport"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -31,6 +34,7 @@ func routeEvidenceFor(ch *Chat, opts ImportOptions) store.MessagingRouteEvidence
 	}
 	if a := opts.routeAccount; a != nil && a.AccountID == opts.AccountID {
 		e.Network = routeNetwork(a)
+		e.BeeperConnected = a.Status == "connected"
 	}
 	if failure := accountRouteProofFailure(opts.routeAccount, opts.AccountID); e.Failure == "" {
 		e.Failure = failure
@@ -78,4 +82,55 @@ func accountRouteProofFailure(account *Account, expectedAccountID string) string
 	default:
 		return "account_not_connected"
 	}
+}
+
+// Keep the wire values in the roster signature. Absent, null and false
+// have different meanings, even when member resolution inputs are identical.
+type peerFlags struct {
+	Pending jsontext.Value `json:"isPending,omitempty"`
+	Bot     jsontext.Value `json:"isNetworkBot,omitempty"`
+	Blocked jsontext.Value `json:"cannotMessage,omitempty"`
+	Self    jsontext.Value `json:"isSelf,omitempty"`
+}
+
+func directPeerFlags(raw jsontext.Value) *peerFlags {
+	var flags peerFlags
+	if json.Unmarshal(raw, &flags) != nil {
+		return nil
+	}
+	return &flags
+}
+
+func directPeerProof(e store.MessagingRouteEvidence, items []Participant, keys []string, owners map[string]int64) *store.BeeperPeerProof {
+	var proof *store.BeeperPeerProof
+	for i, p := range items {
+		if p.IsSelf {
+			continue
+		}
+		flags := directPeerFlags(p.Raw)
+		native, ok := providerNativeUserID(p.Raw)
+		if proof != nil || !ok || strings.TrimSpace(p.ID) == "" || flags == nil || string(flags.Self) != "false" || string(flags.Pending) != "false" || string(flags.Bot) != "false" || string(flags.Blocked) != "false" {
+			return nil
+		}
+		provider := scopedNativeID(e.Network, e.AccountID, nil, nil, native)
+		proof = &store.BeeperPeerProof{Version: 1, ParticipantID: owners[keys[i]], PeerRef: store.BeeperPeerReference(provider)}
+		for _, a := range observedAddresses(&p.User, provider) {
+			var normalized string
+			var err error
+			switch a.Kind {
+			case store.ContactAddressPhone:
+				normalized, err = apiimport.NormalizePhone("phone", a.Value)
+			case store.ContactAddressEmail:
+				normalized, err = apiimport.NormalizeEmail("email", a.Value)
+			default:
+				continue
+			}
+			// Dropping a supplied address could hide a different owner.
+			if err != nil || (a.Kind == store.ContactAddressPhone && !strings.HasPrefix(strings.TrimSpace(a.Value), "+")) {
+				return nil
+			}
+			proof.AddressRefs = append(proof.AddressRefs, e.BeeperAddressReference(proof.ParticipantID, provider, a.Kind, normalized))
+		}
+	}
+	return proof
 }

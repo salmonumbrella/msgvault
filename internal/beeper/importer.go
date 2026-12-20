@@ -367,7 +367,11 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		accountRouteFailure = accountRouteProofFailure(opts.routeAccount, opts.AccountID)
 	}
 	routeFailureCtx, cancelRouteFailure := opts.finalizeContext(ctx)
-	routeFailureErr := imp.store.SetSourceMessagingRouteFailureContext(routeFailureCtx, src.ID, accountRouteFailure)
+	connectedNetwork := ""
+	if accountRouteFailure == "" && opts.routeAccount.Status == "connected" {
+		connectedNetwork = routeNetwork(opts.routeAccount)
+	}
+	routeFailureErr := imp.store.SetBeeperRouteAccountContext(routeFailureCtx, src.ID, accountRouteFailure, connectedNetwork)
 	cancelRouteFailure()
 	if routeFailureErr != nil {
 		return nil, fmt.Errorf("record Beeper account route lookup: %w", routeFailureErr)
@@ -1320,7 +1324,7 @@ func (imp *Importer) ensureConversation(
 			if err != nil {
 				return convID, false, membership, err
 			}
-			if err := imp.publishRosterEvidence(ctx, convID, routeEvidence, items, keys, owners, membership); err != nil {
+			if err := imp.publishRosterEvidence(ctx, convID, routeEvidence, items, keys, owners, membership, full); err != nil {
 				return convID, false, membership, err
 			}
 			work.Verified = true
@@ -1406,7 +1410,7 @@ func (imp *Importer) refreshConversationPolicyAndRoster(ctx context.Context, sou
 	if err == nil {
 		var owners map[string]int64
 		if owners, err = imp.replaceRosterMembership(ctx, sourceID, convID, provider, keys, items, opts); err == nil {
-			err = imp.publishRosterEvidence(ctx, convID, roster.routeEvidence, items, keys, owners, membership)
+			err = imp.publishRosterEvidence(ctx, convID, roster.routeEvidence, items, keys, owners, membership, full)
 		}
 	}
 	if err == nil {

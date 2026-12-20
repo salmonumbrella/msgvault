@@ -2851,6 +2851,22 @@ type CreatePersonErrorResponseJSON = ErrorResponse
 
 type CreatePersonErrorResponseJSONDefault = ErrorResponse
 
+type PreviewBeeperResponse = BeeperPreview
+
+type PreviewBeeperErrorResponse = ErrorResponse
+
+type PreviewBeeperErrorResponseJSON = ErrorResponse
+
+type PreviewBeeperErrorResponseJSON403 = ErrorResponse
+
+type PreviewBeeperErrorResponseJSON404 = ErrorResponse
+
+type PreviewBeeperErrorResponseJSON410 = ErrorResponse
+
+type PreviewBeeperErrorResponseJSON503 = ErrorResponse
+
+type PreviewBeeperErrorResponseJSONDefault = ErrorResponse
+
 type GetPersonByUIDResponse = Person
 
 type GetPersonByUIDErrorResponse = ErrorResponse
@@ -7044,6 +7060,20 @@ type CreatePersonResp struct {
 	JSON409      *CreatePersonErrorResponse
 	JSON503      *CreatePersonErrorResponseJSON
 	JSONDefault  *CreatePersonErrorResponseJSONDefault
+}
+
+type PreviewBeeperResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *PreviewBeeperResponse
+	JSON400      *PreviewBeeperErrorResponse
+	JSON401      *PreviewBeeperErrorResponseJSON
+	JSON403      *PreviewBeeperErrorResponseJSON403
+	JSON404      *PreviewBeeperErrorResponseJSON404
+	JSON410      *PreviewBeeperErrorResponseJSON410
+	JSON503      *PreviewBeeperErrorResponseJSON503
+	JSONDefault  *PreviewBeeperErrorResponseJSONDefault
 }
 
 type GetPersonByUIDResp struct {

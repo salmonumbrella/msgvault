@@ -869,7 +869,7 @@ Test connectivity:
 curl http://localhost:8080/health
 
 # Archive stats (auth required)
-curl -H "Authorization: Bearer your-secret-key" http://localhost:8080/api/v1/stats
+curl -H "Authorization: Bearer $MSGVAULT_API_KEY" http://localhost:8080/api/v1/stats
 
 # Generated OpenAPI document
 curl http://localhost:8080/openapi.json
@@ -2956,6 +2956,27 @@ after trimming and at most 16 tokens. Each candidate returns canonical
 the whole query even when `limit=1`, and your client must choose a person
 explicitly.
 
+`GET /api/v1/people/beeper-preview?person_uid=<selected-uid>` lets the owner
+check imported Beeper chats without contacting a provider or writing to the
+archive. Supply exactly one canonical or retired UID. Unknown people return
+404 and retired UIDs without a survivor return 410.
+
+Each item in `items` contains only a response-local `ordinal`, `network`,
+`action` and masked `reason`. An empty list means there are no matching Full
+chats in this snapshot. When no direct chat matches, even if groups appear in
+the list, a top-level `sync_required: true` requests normal sync for missing,
+incomplete or stale evidence on an applicable service or account. An ordinal
+cannot identify a chat in a later request.
+
+| Action | Meaning |
+| --- | --- |
+| `propose_link` | A unique trusted international phone matches a verified WhatsApp, Signal, Telegram or iMessage peer. iMessage also accepts an exact email. |
+| `already_linked` | The participant belongs to this person and an independent exact address confirms the scoped peer. |
+| `review` | Check the reason for ambiguity, conflicting ownership or insufficient identity evidence. WeChat requires a scoped binding that participant membership alone cannot establish. |
+| `sync_required` | Run normal sync to refresh missing, stale or incomplete proof. Provider fields may remain unavailable. |
+
+Preview never links people, checks parent merges, starts chats or authorizes sends.
+
 `GET /api/v1/people/messaging-routes?person_uid=<selected-uid>` resolves
 canonical and retired UIDs through current merge and split bindings. It returns
 the requested and canonical UID, alias reason, person and identity revisions,
@@ -3282,7 +3303,7 @@ returns `201` / `created`, and retries return `200` / `updated`.
 
 ```bash
 curl http://localhost:8080/api/v1/import/meeting \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {
@@ -3340,7 +3361,7 @@ for the same archived message. An unchanged retry writes nothing.
 
 ```bash
 curl http://localhost:8080/api/v1/import/message \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {

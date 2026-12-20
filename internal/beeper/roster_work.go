@@ -41,11 +41,16 @@ func rosterSignature(ch *Chat, accountID string) string {
 	type member struct {
 		ID, Username, Phone, Email, Name, Native string
 		Self, Admin                              bool
+		Flags                                    *peerFlags `json:",omitempty"`
 	}
 	members := make([]jsontext.Value, 0, len(ch.Participants.Items))
 	for _, p := range ch.Participants.Items {
 		native, _ := providerNativeUserID(p.Raw)
-		data, _ := json.Marshal(member{p.ID, p.Username, p.PhoneNumber, p.Email, p.FullName, native, p.IsSelf, p.IsAdmin}, json.Deterministic(true))
+		var flags *peerFlags
+		if ch.Type == "single" {
+			flags = directPeerFlags(p.Raw)
+		}
+		data, _ := json.Marshal(member{p.ID, p.Username, p.PhoneNumber, p.Email, p.FullName, native, p.IsSelf, p.IsAdmin, flags}, json.Deterministic(true))
 		members = append(members, data)
 	}
 	slices.SortFunc(members, func(a, b jsontext.Value) int { return bytes.Compare(a, b) })
@@ -293,7 +298,7 @@ func (imp *Importer) rosterKeys(items []Participant) []string {
 	return keys
 }
 
-func (imp *Importer) publishRosterEvidence(ctx context.Context, convID int64, evidence store.MessagingRouteEvidence, items []Participant, keys []string, owners map[string]int64, membership chatMembership) error {
+func (imp *Importer) publishRosterEvidence(ctx context.Context, convID int64, evidence store.MessagingRouteEvidence, items []Participant, keys []string, owners map[string]int64, membership chatMembership, full bool) error {
 	evidence.MembershipComplete = membership.known && len(owners) == membership.count
 	for i, key := range keys {
 		if id := owners[key]; id != 0 {
@@ -302,6 +307,10 @@ func (imp *Importer) publishRosterEvidence(ctx context.Context, convID int64, ev
 				evidence.SelfParticipantIDs = append(evidence.SelfParticipantIDs, id)
 			}
 		}
+	}
+	evidence.BeeperPeer = nil
+	if full && evidence.MembershipComplete && evidence.BeeperConnected && evidence.Failure == "" && evidence.ProviderType == "single" && !evidence.Merged && len(items) == len(owners) {
+		evidence.BeeperPeer = directPeerProof(evidence, items, keys, owners)
 	}
 	return imp.store.SetConversationMessagingRouteEvidence(ctx, convID, evidence)
 }
@@ -358,7 +367,7 @@ func (imp *Importer) refreshRosterProof(ctx context.Context, sourceID, convID in
 			work.Next = min(work.Next, i)
 		}
 	}
-	return true, imp.publishRosterEvidence(ctx, convID, evidence, items, keys, owners, membership)
+	return true, imp.publishRosterEvidence(ctx, convID, evidence, items, keys, owners, membership, full)
 }
 
 // rosterInputsRevision changes when member resolution starts recording

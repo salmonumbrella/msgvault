@@ -893,6 +893,41 @@ components:
         - count
         - total_seconds
       type: object
+    BeeperPreview:
+      additionalProperties: true
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/BeeperPreviewItem"
+          type: array
+        sync_required:
+          type: boolean
+      required:
+        - items
+      type: object
+    BeeperPreviewItem:
+      additionalProperties: true
+      properties:
+        action:
+          enum:
+            - propose_link
+            - already_linked
+            - review
+            - sync_required
+          type: string
+        network:
+          type: string
+        ordinal:
+          format: int64
+          type: integer
+        reason:
+          type: string
+      required:
+        - ordinal
+        - network
+        - action
+        - reason
+      type: object
     BodySearchContext:
       additionalProperties: true
       properties:
@@ -19849,7 +19884,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.113.0
+  version: 5.114.0
 openapi: 3.1.0
 paths:
   /api/ping:
@@ -31215,6 +31250,70 @@ paths:
       security:
         - apiKey: []
       summary: Promote a participant cluster to a durable person
+      tags:
+        - API
+  /api/v1/people/beeper-preview:
+    get:
+      operationId: previewBeeper
+      parameters:
+        - description: Canonical or retired person UID. Tombstones return 410; unknown UIDs return 404.
+          in: query
+          name: person_uid
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BeeperPreview"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "410":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Preview local Beeper direct chat links for one person without contacting a provider
       tags:
         - API
   /api/v1/people/by-uid:

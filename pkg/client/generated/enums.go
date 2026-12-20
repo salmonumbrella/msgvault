@@ -47,6 +47,25 @@ func (a AppendPersonNoteRequestSource) Validate() error {
 	}
 }
 
+type BeeperPreviewItemAction string
+
+const (
+	AlreadyLinked BeeperPreviewItemAction = "already_linked"
+	ProposeLink   BeeperPreviewItemAction = "propose_link"
+	Review        BeeperPreviewItemAction = "review"
+	SyncRequired  BeeperPreviewItemAction = "sync_required"
+)
+
+// Validate checks if the BeeperPreviewItemAction value is valid
+func (b BeeperPreviewItemAction) Validate() error {
+	switch b {
+	case AlreadyLinked, ProposeLink, Review, SyncRequired:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid BeeperPreviewItemAction value, got: %v", b))
+	}
+}
+
 type CLIDeduplicatePlanRequestPlanProtocol string
 
 const (

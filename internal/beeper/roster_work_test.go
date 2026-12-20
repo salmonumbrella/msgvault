@@ -48,19 +48,31 @@ func TestRosterVerificationRejectsChangedSnapshot(t *testing.T) {
 		require.NoError(err)
 		assert.Contains(pending, chat.ID)
 	})
-	for _, tc := range []struct {
+	type changeCase struct {
 		name   string
 		change func(*fakeChat)
-	}{
+	}
+	cases := []changeCase{
 		{"member", func(c *fakeChat) { c.Participants[1]["id"] = "@changed:example.test" }},
 		{"role", func(c *fakeChat) { c.Participants[1]["isAdmin"] = true }},
 		{"identity", func(c *fakeChat) { c.Participants[1]["providerID"] = "changed-native-id" }},
 		{"failed read", nil},
-	} {
+	}
+	flags := []string{"isPending", "isNetworkBot", "cannotMessage", "isSelf"}
+	for _, flag := range flags {
+		cases = append(cases,
+			changeCase{flag + " true", func(c *fakeChat) { c.Participants[1][flag] = true }},
+			changeCase{flag + " missing", func(c *fakeChat) { delete(c.Participants[1], flag) }},
+		)
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			assert, require := assert.New(t), require.New(t)
 			f := newFakeBeeper(t)
 			chat := budgetTestChat("!verify:example.test", 2, time.Now())
+			for _, flag := range flags {
+				chat.Participants[1][flag] = false
+			}
 			chat.Participants = append(chat.Participants, map[string]any{"id": "@signal_departed:example.test"})
 			f.addChat(chat)
 			imp, st := newHandlerTestImporter(t, f)

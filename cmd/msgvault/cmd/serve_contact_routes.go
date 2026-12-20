@@ -23,3 +23,7 @@ func (a *storeAPIAdapter) SetDeliveryPolicyContext(ctx context.Context, w store.
 func (a *storeAPIAdapter) ClearDeliveryPolicyContext(ctx context.Context, w store.DeliveryPolicyWrite) (*store.DeliveryPolicyReceipt, error) {
 	return a.store.ClearDeliveryPolicyContext(ctx, w)
 }
+
+func (a *storeAPIAdapter) PreviewBeeperContext(ctx context.Context, uid string) (*store.BeeperPreview, error) {
+	return a.store.PreviewBeeperContext(ctx, uid)
+}

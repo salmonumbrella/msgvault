@@ -20,6 +20,7 @@ func TestContactRoutesHTTPReadsAndErrors(t *testing.T) {
 
 	t.Parallel()
 	srv, st := newIdentityLinkTestServer(t)
+	srv.rateLimiter.burst = 32 // Allow the full route table from one test client.
 	pid := st.mustParticipant(t, "contact-http@example.test", "Avery Example", "example.test")
 	p, _, err := st.Store.CreatePersonFromParticipant(pid)
 	requirements.NoError(err)
@@ -59,6 +60,23 @@ func TestContactRoutesHTTPReadsAndErrors(t *testing.T) {
 	gone := httptest.NewRecorder()
 	srv.Router().ServeHTTP(gone, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/people/messaging-routes?person_uid=http-gone", nil))
 	assertions.Equal(http.StatusGone, gone.Code)
+	_, err = st.Store.RetirePersonUIDAliasContext(t.Context(), "retired", &p.ID, "merge")
+	requirements.NoError(err)
+	for query, status := range map[string]int{
+		"person_uid=" + p.VCardUID: 200, "person_uid=retired": 200, "person_uid=unknown": 404,
+		"person_uid=http-gone": 410, "": 400, "person_uid=abc%00def": 400, "person_uid=%FF": 400, "person_uid=%20": 400,
+		"person_uid=" + p.VCardUID + "&person_uid=%ZZ":     400,
+		"person_uid=" + p.VCardUID + "&person_uid=retired": 400,
+	} {
+		w := httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/people/beeper-preview?"+query, nil))
+		requirements.Equal(status, w.Code, query)
+		assertions.Equal("no-store", w.Header().Get("Cache-Control"))
+		assertions.NotContains(w.Body.String(), p.VCardUID)
+		if status == 200 {
+			assertions.JSONEq(`{"items":[],"sync_required":true}`, w.Body.String())
+		}
+	}
 }
 
 func TestContactRoutesHTTPDatabaseFailureIsNotNoMatches(t *testing.T) {
@@ -67,7 +85,7 @@ func TestContactRoutesHTTPDatabaseFailureIsNotNoMatches(t *testing.T) {
 
 	srv, st := newIdentityLinkTestServer(t)
 	requirements.NoError(st.Store.Close())
-	for _, path := range []string{"/api/v1/people/contact-candidates?query=Avery", "/api/v1/people/messaging-routes?person_uid=synthetic"} {
+	for _, path := range []string{"/api/v1/people/contact-candidates?query=Avery", "/api/v1/people/messaging-routes?person_uid=synthetic", "/api/v1/people/beeper-preview?person_uid=synthetic"} {
 		w := httptest.NewRecorder()
 		srv.Router().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 		assertions.Equal(http.StatusServiceUnavailable, w.Code)
@@ -79,7 +97,7 @@ func TestContactRoutesHTTPRequiresOwnerAndAvailableBackend(t *testing.T) {
 	srv, reg := newTestServerWithAgentGrants(t)
 	_, secret, _, err := reg.Issue("contact-lookup", []agentgrant.Permission{agentgrant.PermissionDraftCreate}, []agentgrant.SourceRef{{ID: 1, Type: "imap", Identifier: "owner@example.test"}}, time.Time{})
 	require.NoError(t, err)
-	for _, path := range []string{"/api/v1/people/contact-candidates?query=Avery", "/api/v1/people/messaging-routes?person_uid=synthetic"} {
+	for _, path := range []string{"/api/v1/people/contact-candidates?query=Avery", "/api/v1/people/messaging-routes?person_uid=synthetic", "/api/v1/people/beeper-preview?person_uid=synthetic"} {
 		for _, test := range []struct {
 			name, header, value string
 			status              int
