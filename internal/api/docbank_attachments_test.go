@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/beeper"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/docbankmedia"
 	"go.kenn.io/msgvault/internal/scheduler"
@@ -210,7 +211,7 @@ func TestDocbankImageBackfill(t *testing.T) {
 		require.NoError(t, f.Store.UpsertAttachmentRecord(ctx, mid, store.AttachmentWrite{Filename: fmt.Sprintf("%d.png", i), MIMEType: "image/png", ContentHash: hash, Size: 20, StoragePath: hash[:2] + "/" + hash, State: "stored"}))
 		require.NoError(t, f.Store.RecordDocbankAttachment(ctx, "attachments", store.DocbankAttachmentDelivery{ContentHash: hash, MIMEType: "image/png"}, store.DocbankAttachmentRef{NodeID: 7, VersionID: strconv.Itoa(i)}, ""))
 	}
-	var active atomic.Bool
+	var active, renamed atomic.Bool
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/processing/profiles":
@@ -220,6 +221,10 @@ func TestDocbankImageBackfill(t *testing.T) {
 				Selector docbankmedia.ProcessingSelector `json:"selector"`
 			}
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			plan := "plan"
+			if renamed.Load() {
+				plan = "renamed"
+			}
 			input := "rendition_chunk"
 			state := "required"
 			if active.Load() {
@@ -228,7 +233,7 @@ func TestDocbankImageBackfill(t *testing.T) {
 			if body.Selector.ContentVersionID == "2" {
 				input = "original_file"
 			}
-			assert.NoError(t, json.NewEncoder(w).Encode(docbankmedia.ProcessingPlan{Selector: body.Selector, ProfileFingerprint: "fp", Fingerprint: "plan", ConsentState: state, DisclosedClasses: []string{"original_file"}, RetainedClasses: []string{"text"}, Flow: []docbankmedia.ProcessingFlowHop{{Capability: "rendition", ProviderID: "reader", TrustBoundary: "external", RuntimeDisclosure: docbankmedia.ProcessingRuntimeDisclosure{Model: "reader-v1"}}, {Capability: "embedding", InputClasses: []string{input}}}}))
+			assert.NoError(t, json.NewEncoder(w).Encode(docbankmedia.ProcessingPlan{Selector: body.Selector, ProfileFingerprint: "fp", Fingerprint: plan, ConsentState: state, DisclosedClasses: []string{"original_file"}, RetainedClasses: []string{"text"}, Flow: []docbankmedia.ProcessingFlowHop{{Capability: "rendition", ProviderID: "reader", TrustBoundary: "external", RuntimeDisclosure: docbankmedia.ProcessingRuntimeDisclosure{Model: "reader-v1"}}, {Capability: "embedding", InputClasses: []string{input}}}}))
 		default:
 			t.Errorf("unexpected route %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -322,4 +327,18 @@ func TestDocbankImageBackfill(t *testing.T) {
 	require.Len(t, due, 1)
 	assert.Equal(t, "3", due[0].VersionID)
 	assert.Empty(t, post(false, second.After, http.StatusOK).Files)
+
+	// A disclosed filename can change without changing the receipt or profile.
+	renamed.Store(true)
+	mirror := beeper.NewAttachmentMirror(f.Store, nil, client, "attachments", beeper.AttachmentMirrorOptions{ImageProfile: "ocr", AttachmentsDir: t.TempDir()})
+	_, err = mirror.RunBatch(ctx)
+	require.NoError(t, err)
+	review := post(false, applied.After, http.StatusOK)
+	require.Len(t, review.Files, 1)
+	assert.Equal(t, "blocked:plan_changed", review.Files[0].Outcome)
+	token = review.PreviewToken
+	post(true, applied.After, http.StatusOK)
+	due, err = f.Store.DocbankImages(ctx, "attachments", "ocr", "fp", "", 20, true)
+	require.NoError(t, err)
+	require.Len(t, due, 1)
 }

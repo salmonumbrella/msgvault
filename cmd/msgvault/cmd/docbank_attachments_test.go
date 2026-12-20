@@ -279,7 +279,7 @@ func TestDocbankAttachmentGateDrain(t *testing.T) {
 }
 
 func TestDocbankAttachmentBackfillGuards(t *testing.T) {
-	for _, args := range [][]string{{"--apply=false"}, {"--json=false"}, {"--preview-token=x"}, {"--images", "--apply"}} {
+	for _, args := range [][]string{{"--apply=false"}, {"--json=false"}, {"--preview-token=x"}, {"--images", "--apply"}, {"--images", "--limit", "101"}} {
 		cmd := newDocbankCmd(func(context.Context) (*daemonclient.Client, func(), error) {
 			t.Fatal("invalid arguments must not open the daemon")
 			return nil, nil, nil

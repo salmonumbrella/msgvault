@@ -143,6 +143,8 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	assert.EqualValues(t, 1, counts().EmbeddingFailed)
 	assert.EqualValues(t, 1, counts().Extracted)
 	assert.EqualValues(t, 1, counts().Reasons["provider_timeout"])
+	// The replacement job may publish a different rendition after a restore.
+	evidenceState = "verified_empty"
 	h.States[id] = [3]string{"completed", "embedding", ""}
 	h.CompletedBindings = 1
 	require.NoError(t, st.EnrollDocbankImages(ctx, "dest", "ocr", h.Fingerprint, files))
@@ -151,6 +153,9 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	require.NoError(t, r.runBatch(ctx))
 	assert.EqualValues(t, 1, counts().Embedded)
 	assert.Zero(t, counts().EmbeddingFailed)
+	assert.EqualValues(t, 1, counts().VerifiedEmpty)
+	assert.Zero(t, counts().Extracted)
+	evidenceState = "ready"
 
 	// A backup restore loses a published rendition before embedding completes.
 	h.Fingerprint = "restored"
@@ -191,6 +196,8 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	require.NoError(t, r.runBatch(ctx))
 	assert.EqualValues(t, 1, counts().Queued)
 	assert.Zero(t, counts().Failed)
+	assert.EqualValues(t, 1, counts().Unavailable)
+	assert.Zero(t, counts().Published)
 	evidenceOutage = false
 	r.processingDue()
 	require.NoError(t, r.runBatch(ctx))
