@@ -19,9 +19,9 @@ func (a *storeAPIAdapter) authorizeMSMailDraft(ctx context.Context, source *stor
 	if err := authorizeDraftPolicy(msmail.SourceType, a.msmailDraftPolicy, source.ID, source.SourceType); err != nil {
 		return err
 	}
-	_, sender, err := parseDraftSender(from)
+	address, sender, err := parseDraftSender(from)
 	_, mailbox, mailErr := parseStoredMailbox(source.Identifier)
-	if err != nil || mailErr != nil || sender != mailbox {
+	if err != nil || mailErr != nil || address.Name != "" || sender != mailbox {
 		return draftReplyError("invalid_from", errors.New("Graph drafts require the source mailbox as sender"))
 	}
 	manager, err := newGraphMailWriteManager(invocationFromContext(ctx), source)
@@ -81,7 +81,7 @@ func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyT
 			out.Guidance = "Graph draft was not saved."
 		}
 		_ = emitMSMailDraft(emit, cliStreamStderr, asJSON, out)
-		return draftReplyError(out.Status, fmt.Errorf("%s %w", out.Guidance, err))
+		return draftReplyError(out.Status, errors.New(out.Guidance))
 	}
 	out.ProviderID, out.ChangeKey = receipt.ID, receipt.ChangeKey
 	snapshot := out.MSMailDraft

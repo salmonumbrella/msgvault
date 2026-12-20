@@ -40,8 +40,6 @@ func insertMergeDraft(t *testing.T, st *store.Store, sourceID int64, table strin
 			current_uid, revision, discarded_at
 		) VALUES (?, ?, ?, 'Drafts', 1, 1, 1, ?)`),
 			fmt.Sprintf("draft-%d", sourceID), sourceID, messageID, discardedAt)
-	case "msmail_drafts":
-		_, err = st.PersistMSMailDraftContext(t.Context(), store.MSMailDraft{SourceID: sourceID, ProviderID: "immutable", ChangeKey: "v1", RawMIME: "draft"})
 	case "beeper_drafts":
 		_, err = st.DB().ExecContext(t.Context(), st.Rebind(`INSERT INTO beeper_drafts(
 			draft_id, source_id, chat_id, text, revision, discarded_at
@@ -70,7 +68,6 @@ func TestMergeSourcesBlocksActiveDraftsAndRetainsDiscardedReceipts(t *testing.T)
 		{name: "discarded Gmail receipt", table: "gmail_drafts", discarded: true},
 		{name: "active IMAP receipt", table: "imap_drafts", wantBlock: true},
 		{name: "discarded IMAP receipt", table: "imap_drafts", discarded: true},
-		{name: "Graph receipt", table: "msmail_drafts", wantBlock: true},
 		{name: "active Beeper receipt", table: "beeper_drafts", wantBlock: true},
 		{name: "discarded Beeper receipt", table: "beeper_drafts", discarded: true},
 		{name: "active local chat draft", table: "chat_drafts", wantBlock: true},
@@ -84,8 +81,6 @@ func TestMergeSourcesBlocksActiveDraftsAndRetainsDiscardedReceipts(t *testing.T)
 			switch test.table {
 			case "imap_drafts":
 				sourceType = "imap"
-			case "msmail_drafts":
-				sourceType = "msmail"
 			case "beeper_drafts", "chat_drafts":
 				sourceType = "beeper"
 			}

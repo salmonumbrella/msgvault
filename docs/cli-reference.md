@@ -787,8 +787,10 @@ Gmail lists as a primary or accepted send-as address.
 
 Authorize the mailbox with `add-o365 --graph --mail-write`, enable
 `[[msmail.drafts]]` for its source ID and restart the daemon. Only the owner
-can compose. The confirmed sender and source must match the signed-in primary
-mailbox. Aliases, shared mailboxes and delegated senders are unsupported.
+can compose. Select the signed-in primary mailbox as the source and omit
+`--from`. Graph drafts use that confirmed address even when you have confirmed
+aliases. Display name overrides, aliases, shared mailboxes and delegated
+senders are unsupported.
 
 ```bash
 msgvault draft compose --source-id 42 --to recipient@example.com --subject Update --body 'Please review' --json

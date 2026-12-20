@@ -288,11 +288,11 @@ func hintForAPICode(code string) string {
 	case "revision_mismatch":
 		return "reload the current draft and its revision with 'msgvault draft get <draft-id> --json' before retrying"
 	case "invalid_from", "from_ambiguous":
-		return "list confirmed senders with 'msgvault identity list --json' and select one with --from"
+		return "list confirmed senders with 'msgvault identity list --json' and select one with --from. For Graph drafts, select the signed-in primary mailbox as the source and omit --from"
 	case "draft_exists", "draft_conflict":
 		return "inspect the existing provider draft before retrying"
 	case "insufficient_scope":
-		return "check the provider account authorization and required permissions"
+		return "check the provider account authorization and required permissions. For Graph drafts, reauthorize with 'msgvault add-o365 <email> --graph --mail-write'"
 	case "not_permitted":
 		return "ask the archive owner to check the source and sender permissions with 'msgvault agent-token list'"
 	}

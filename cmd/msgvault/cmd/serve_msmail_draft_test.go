@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -31,12 +30,6 @@ func TestMSMailDraftCompose(t *testing.T) {
 	require.NoError(t, st.AddAccountIdentity(src.ID, owner, "manual"))
 	cfg := lifecycleTestConfig(t.TempDir())
 	tokenPath := microsoft.NewGraphMailManager("", "", "", cfg.TokensDir(), nil).TokenPath(owner)
-	require.NoError(t, os.MkdirAll(filepath.Dir(tokenPath), 0o700))
-	saveScopes := func(scopes []string) {
-		data, err := json.Marshal(map[string]any{"access_token": "synthetic", "token_type": "Bearer", "scopes": scopes})
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(tokenPath, data, 0o600))
-	}
 	var primary atomic.Value
 	primary.Store(owner)
 	var requests, posts, failureStatus atomic.Int32
@@ -65,6 +58,7 @@ func TestMSMailDraftCompose(t *testing.T) {
 			}
 			if status := failureStatus.Load(); status != 0 {
 				w.WriteHeader(int(status))
+				_, _ = w.Write([]byte(`{"error":{"code":"InvalidRecipient","message":"hidden@example.test"}}`))
 				return
 			}
 			w.WriteHeader(http.StatusCreated)
@@ -90,15 +84,15 @@ func TestMSMailDraftCompose(t *testing.T) {
 	}
 	refused("draft_disabled")
 	a.msmailDraftPolicy = []config.GmailDraftSource{{SourceID: src.ID, Enabled: true}}
-	saveScopes(microsoft.GraphMailScopes())
+	writeGraphMailScopes(t, tokenPath, microsoft.GraphMailScopes())
 	refused("insufficient_scope")
-	saveScopes(microsoft.GraphMailWriteScopes())
+	writeGraphMailScopes(t, tokenPath, microsoft.GraphMailWriteScopes())
 	_, err = lintRun(t, a, &agentgrant.Grant{}, args...)
 	require.Error(t, err)
 	refused("invalid_from", "--from", "alias@example.test")
 	require.NoError(t, st.AddAccountIdentity(src.ID, "alias@example.test", "manual"))
 	refused("invalid_from", "--from", "alias@example.test")
-	args = append(args, "--from", owner)
+	refused("invalid_from", "--from", "Other Name <"+owner+">")
 	refused("draft_lint_failed", "--strict", "--body", "Hi FIRST_NAME")
 	events, err := compose("--validate-only", "--body", "Hi FIRST_NAME")
 	require.NoError(t, err)
@@ -140,11 +134,19 @@ func TestMSMailDraftCompose(t *testing.T) {
 	for _, tc := range []struct {
 		status int32
 		want   string
-	}{{http.StatusForbidden, "remote_rejected"}, {http.StatusBadGateway, "remote_unknown"}} {
+	}{
+		{http.StatusBadRequest, "remote_rejected"},
+		{http.StatusForbidden, "remote_rejected"},
+		{http.StatusBadGateway, "remote_unknown"},
+	} {
 		failureStatus.Store(tc.status)
 		count := posts.Load()
 		events, err = compose("--body", "Hello\n世界")
-		require.Error(t, err)
+		var coded *api.CLIRunCodedError
+		require.ErrorAs(t, err, &coded)
+		assert.Equal(t, tc.want, coded.Code)
+		require.Error(t, coded.Err)
+		assert.NotContains(t, coded.Err.Error(), "hidden@example.test")
 		result := lintObject(t, events)
 		assert.Equal(t, tc.want, result["status"])
 		assert.NotContains(t, result, "draft_id")
@@ -156,10 +158,21 @@ func TestMSMailDraftCompose(t *testing.T) {
 	before := requests.Load()
 	require.NoError(t, os.Remove(tokenPath))
 	a.msmailDraftPolicy = nil
+	into, err := st.GetOrCreateSource(sourceTypeMSMail, "live@example.test")
+	require.NoError(t, err)
+	for _, dryRun := range []bool{true, false} {
+		_, err = st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{
+			FromSourceID: src.ID, IntoSourceID: into.ID, DryRun: dryRun,
+		})
+		require.NoError(t, err)
+	}
 	events, err = lintRun(t, a, nil, "draft-get", id, "--json")
 	require.NoError(t, err)
 	saved := lintObject(t, events)
 	assert.Equal(t, "creation_revision", saved["content"])
+	assert.Equal(t, float64(src.ID), saved["source_id"])
+	assert.Equal(t, "immutable-1", saved["provider_id"])
+	assert.Contains(t, saved["raw_mime"], "From: <"+owner+">")
 	assert.Contains(t, saved["raw_mime"], "hidden@example.test")
 	assert.Contains(t, saved["raw_mime"], "Hello")
 	events, err = lintRun(t, a, nil, "draft-get", id)

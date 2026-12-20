@@ -21,6 +21,14 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
+func writeGraphMailScopes(t *testing.T, tokenPath string, scopes []string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(tokenPath), 0o700))
+	data, err := json.Marshal(map[string]any{"access_token": "synthetic-token", "token_type": "Bearer", "scopes": scopes})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(tokenPath, data, 0o600))
+}
+
 func TestDaemonMessageTagsMicrosoftSharedPath(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -37,12 +45,6 @@ func TestDaemonMessageTagsMicrosoftSharedPath(t *testing.T) {
 	require.NoError(err)
 	cfg := lifecycleTestConfig(t.TempDir())
 	tokenPath := microsoft.NewGraphMailManager("", "", "", cfg.TokensDir(), nil).TokenPath(source.Identifier)
-	require.NoError(os.MkdirAll(filepath.Dir(tokenPath), 0o700))
-	saveScopes := func(scopes []string) {
-		data, encodeErr := json.Marshal(map[string]any{"access_token": "synthetic-token", "token_type": "Bearer", "scopes": scopes})
-		require.NoError(encodeErr)
-		require.NoError(os.WriteFile(tokenPath, data, 0o600))
-	}
 	writes := new(atomic.Int32)
 	tags := []string{"Other"}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +67,7 @@ func TestDaemonMessageTagsMicrosoftSharedPath(t *testing.T) {
 	a := &storeAPIAdapter{store: st, config: cfg, logger: slog.New(slog.DiscardHandler), microsoftTagClientFactory: func(context.Context, *store.Source, bool) (*msmail.Client, error) {
 		return msmail.NewClient(srv.URL, func(context.Context) (string, error) { return "synthetic-token", nil }, 1000), nil
 	}}
-	saveScopes(microsoft.GraphMailScopes())
+	writeGraphMailScopes(t, tokenPath, microsoft.GraphMailScopes())
 	_, err = a.MessageTags(t.Context(), mid, &emailtags.MessageTagChange{Add: []string{"Next"}, DryRun: true}, "", nil)
 	require.NoError(err, "previews need only read scopes")
 	assert.Zero(writes.Load())
@@ -74,7 +76,7 @@ func TestDaemonMessageTagsMicrosoftSharedPath(t *testing.T) {
 	require.ErrorAs(err, &failure)
 	assert.Equal("insufficient_scope", failure.Code)
 	assert.Zero(writes.Load())
-	saveScopes(microsoft.GraphMailWriteScopes())
+	writeGraphMailScopes(t, tokenPath, microsoft.GraphMailWriteScopes())
 	got, err := a.MessageTags(t.Context(), mid, &emailtags.MessageTagChange{Add: []string{"Next"}}, "", nil)
 	require.NoError(err)
 	assert.True(got.Verified)

@@ -395,8 +395,13 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 		return draftReplyTarget{}, "", nil, draftReplyError("invalid_source", errors.New("--account or --source-id is required"))
 	}
 
-	if source.SourceType == sourceTypeMSMail && grant != nil {
-		return draftReplyTarget{}, "", nil, draftReplyNotPermitted(errors.New("Graph drafts require owner access"))
+	if source.SourceType == sourceTypeMSMail {
+		if grant != nil {
+			return draftReplyTarget{}, "", nil, draftReplyNotPermitted(errors.New("Graph drafts require owner access"))
+		}
+		if requestedFrom == "" {
+			requestedFrom = source.Identifier
+		}
 	}
 	if _, err := authorizeDelegatedDraftSource(grant, source); err != nil {
 		return draftReplyTarget{}, "", nil, err

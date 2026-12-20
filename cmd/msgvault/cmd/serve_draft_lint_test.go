@@ -34,7 +34,7 @@ func lintRun(t *testing.T, a *storeAPIAdapter, grant *agentgrant.Grant, args ...
 	case "draft-reply":
 		return eventsWithError(&events, func() error { return a.runCLIReplyDraft(t.Context(), req, emit) })
 	case "draft-compose":
-		return eventsWithError(&events, func() error { return a.runCLIComposeDraft(t.Context(), req, emit) })
+		return eventsWithError(&events, func() error { return a.RunCLICommand(t.Context(), req, emit) })
 	case "draft-forward":
 		return eventsWithError(&events, func() error { return a.runCLIForwardDraft(t.Context(), req, emit) })
 	default:

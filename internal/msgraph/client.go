@@ -24,6 +24,12 @@ import (
 // GraphBaseURL is the production Graph endpoint.
 const GraphBaseURL = "https://graph.microsoft.com/v1.0"
 
+// EmailAddress is the Graph address shared by contacts and mail recipients.
+type EmailAddress struct {
+	Name    string `json:"name,omitzero"`
+	Address string `json:"address"`
+}
+
 // ErrTooLarge classifies a response body that exceeds the caller's byte cap.
 var ErrTooLarge = errors.New("graph response exceeds the configured size cap")
 

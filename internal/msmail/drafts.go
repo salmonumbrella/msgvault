@@ -17,18 +17,14 @@ type DraftReceipt struct {
 	IsDraft   bool   `json:"isDraft"`
 }
 
-type draftAddress struct {
-	Name    string `json:"name,omitempty"`
-	Address string `json:"address"`
-}
 type draftRecipient struct {
-	EmailAddress draftAddress `json:"emailAddress"`
+	EmailAddress msgraph.EmailAddress `json:"emailAddress"`
 }
 
 func draftRecipients(addresses []msgmime.Address) []draftRecipient {
 	out := make([]draftRecipient, len(addresses))
 	for i, a := range addresses {
-		out[i].EmailAddress = draftAddress{Name: a.Name, Address: a.Email}
+		out[i].EmailAddress = msgraph.EmailAddress{Name: a.Name, Address: a.Email}
 	}
 	return out
 }

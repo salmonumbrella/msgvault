@@ -87,7 +87,15 @@ func TestClassifyCLIErrorExitCodesAndHints(t *testing.T) {
 			err:      &daemonclient.APIError{Status: http.StatusForbidden, Code: "insufficient_scope", Message: "denied"},
 			wantExit: 7,
 			wantCode: "insufficient_scope",
-			wantHint: "check the provider account authorization",
+			wantHint: "msgvault add-o365 <email> --graph --mail-write",
+		},
+		{
+			name:     "invalid Graph draft sender",
+			cmd:      search,
+			err:      &daemonclient.APIError{Status: http.StatusBadRequest, Code: "invalid_from", Message: "denied"},
+			wantExit: 3,
+			wantCode: "invalid_from",
+			wantHint: "signed-in primary mailbox as the source and omit --from",
 		},
 		{
 			name:     "daemon auto-start disabled",

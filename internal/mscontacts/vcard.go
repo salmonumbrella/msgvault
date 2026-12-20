@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"go.kenn.io/msgvault/internal/carddav"
+	"go.kenn.io/msgvault/internal/msgraph"
 	"go.kenn.io/msgvault/internal/vcard"
 )
 
@@ -57,10 +58,7 @@ type contact struct {
 // which Graph never cuts.
 type lineSources struct{ emails, business, home, untyped, held []int }
 
-type emailAddress struct {
-	Name    string `json:"name,omitzero"`
-	Address string `json:"address"`
-}
+type emailAddress = msgraph.EmailAddress
 
 // physicalAddress is always sent whole, because Graph requires the full
 // property set when it updates an address.
