@@ -758,10 +758,21 @@ full Teams workflow.
 
 ### Microsoft Graph Mail Sync
 
-If IMAP is disabled for a mailbox, `add-o365 --graph` syncs it through the
-Microsoft Graph mail API using your selected Microsoft app and redirect URI. Add
-the **Microsoft Graph** delegated permission `Mail.Read` to your app
-registration, then authorize and sync:
+If an IMAP sync archives a “Retrieval using the IMAP4 protocol failed for the
+following message” notice, check whether you can open the original message in
+Outlook on the web. If you can, try syncing the mailbox through Microsoft Graph.
+Graph may also fail to retrieve the original. A Graph sync leaves the archived
+IMAP notice in place.
+
+You can also use Graph when IMAP is disabled.
+
+A Graph account is stored as a separate account. If you also sync the same
+mailbox over IMAP, your vault holds two copies. Run `msgvault dedup --collection`
+to hide the extra copies, and pass `--undo` to reverse it.
+
+`add-o365 --graph` uses your selected Microsoft app and redirect URI. Add the
+**Microsoft Graph** delegated permission `Mail.Read` to your app registration,
+then authorize and sync:
 
 ```bash
 msgvault add-o365 you@example.com --graph
@@ -780,10 +791,6 @@ permission `Mail.ReadWrite`. Sync does not use this permission; the first
 
 To sync Microsoft contacts, also add the delegated permission
 `Contacts.ReadWrite`. See [CardDAV Contacts](/docs/usage/people-carddav/#microsoft-contacts).
-
-A Graph account is stored as a separate account. If you also sync the same
-mailbox over IMAP, your vault holds two copies. Run `msgvault dedup --collection`
-to hide the extra copies, and pass `--undo` to reverse it.
 
 ### Microsoft Graph Calendars
 
