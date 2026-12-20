@@ -566,3 +566,87 @@ func TestImporterRestoresAttachments(t *testing.T) {
 		assert.Equal(t, "hello", string(data))
 	})
 }
+
+func TestSMSBatchRollsBackOnlyFailedMessage(t *testing.T) {
+	testutil.SkipIfPostgres(t, "uses a SQLite trigger to reject a recipient")
+	f := storetest.New(t)
+	ctx := t.Context()
+	_, err := f.Store.DB().ExecContext(ctx, `CREATE TRIGGER reject_recipient BEFORE INSERT ON message_recipients
+		WHEN NEW.recipient_type = 'to' AND (SELECT subject FROM messages WHERE id = NEW.message_id) = 'bad'
+		BEGIN SELECT RAISE(ABORT, 'rejected recipient'); END`)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "sms.xml"), `<smses count="3">
+  <sms address="+15550100001" date="1717214400000" type="1" body="before" />
+  <sms address="+15550100001" date="1717214401000" type="1" body="bad" />
+  <sms address="+15550100001" date="1717214402000" type="2" body="after" />
+</smses>`)
+	imp := NewImporter(f.Store, ImportOptions{OwnerPhone: "+15550000001", IncludeSMS: true})
+	summary, err := imp.ImportPath(ctx, dir)
+	require.ErrorContains(t, err, "rejected recipient")
+	assert.Equal(t, 2, summary.SMSImported)
+	assert.Equal(t, 2, summary.RecordsProcessed)
+	assert.Len(t, summary.MessageIDs, 2)
+	assertMessageCount(t, f.Store, 2)
+	assertRawFormats(t, f.Store, RawFormat, 2)
+	var processed, added int
+	require.NoError(t, f.Store.DB().QueryRowContext(ctx,
+		`SELECT messages_processed, messages_added FROM sync_runs WHERE status = 'failed'`).Scan(&processed, &added))
+	assert.Equal(t, 2, processed)
+	assert.Equal(t, 2, added)
+
+	_, err = f.Store.DB().ExecContext(ctx, "DROP TRIGGER reject_recipient")
+	require.NoError(t, err)
+	summary, err = imp.ImportPath(ctx, dir)
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.SMSImported)
+	assert.Len(t, summary.MessageIDs, 1)
+	assertMessageCount(t, f.Store, 3)
+}
+
+func TestSMSBatchDuplicateBeforeMalformedXML(t *testing.T) {
+	f := storetest.New(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "sms.xml"), `<smses count="3">
+  <sms address="+15550100001" date="1717214400000" type="1" body="same" />
+  <sms address="+15550100001" date="1717214400000" type="1" body="same" />
+  <sms address="+15550100001" date="1717214401000" type="1" body="last" />
+</broken>`)
+	imp := NewImporter(f.Store, ImportOptions{OwnerPhone: "+15550000001", IncludeSMS: true})
+	summary, err := imp.ImportPath(t.Context(), dir)
+	require.ErrorContains(t, err, "read messages XML")
+	assert.Equal(t, 3, summary.RecordsProcessed)
+	assert.Equal(t, 2, summary.SMSImported)
+	assert.Len(t, summary.MessageIDs, 2)
+	assertRawFormats(t, f.Store, RawFormat, 2)
+}
+
+func TestSMSBatchFailedCommitDoesNotAdvanceCheckpoint(t *testing.T) {
+	testutil.SkipIfPostgres(t, "uses a SQLite trigger and deferred foreign key")
+	f := storetest.New(t)
+	ctx := t.Context()
+	// Let every message savepoint succeed and fail only at the outer commit.
+	_, err := f.Store.DB().ExecContext(ctx, `CREATE TABLE fail_commit (
+		missing INTEGER REFERENCES messages(id) DEFERRABLE INITIALLY DEFERRED
+	)`)
+	require.NoError(t, err)
+	_, err = f.Store.DB().ExecContext(ctx, `CREATE TRIGGER defer_failure AFTER INSERT ON messages
+		BEGIN INSERT INTO fail_commit VALUES (-1); END`)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "sms.xml"), `<smses count="1">
+  <sms address="+15550100001" date="1717214400000" type="1" body="uncommitted" />
+</smses>`)
+	imp := NewImporter(f.Store, ImportOptions{OwnerPhone: "+15550000001", IncludeSMS: true})
+	summary, err := imp.ImportPath(ctx, dir)
+	require.ErrorContains(t, err, "FOREIGN KEY")
+	assert.Empty(t, summary.MessageIDs)
+	assert.Zero(t, summary.SMSImported)
+	assert.Zero(t, summary.RecordsProcessed)
+	assertMessageCount(t, f.Store, 0)
+	var processed, added int
+	require.NoError(t, f.Store.DB().QueryRowContext(ctx,
+		`SELECT messages_processed, messages_added FROM sync_runs WHERE status = 'failed'`).Scan(&processed, &added))
+	assert.Zero(t, processed)
+	assert.Zero(t, added)
+}

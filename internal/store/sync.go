@@ -282,6 +282,29 @@ func (s *Store) WithSourceWriteTxContext(ctx context.Context, sourceID int64, fn
 	})
 }
 
+// WithMessageSavepointContext isolates a message write inside WithSourceWriteTxContext.
+// A write error is recoverable after rollback. A transaction error must abort
+// the enclosing batch.
+func (s *Store) WithMessageSavepointContext(ctx context.Context, write func() error) (writeErr, txErr error) {
+	tx := writableSnapshot(ctx, s.db.DB)
+	if tx == nil {
+		return nil, errors.New("message savepoint requires a source write transaction")
+	}
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT source_message"); err != nil {
+		return nil, fmt.Errorf("create message savepoint: %w", err)
+	}
+	writeErr = write()
+	if writeErr != nil {
+		if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT source_message"); err != nil {
+			return nil, errors.Join(writeErr, fmt.Errorf("roll back message savepoint: %w", err))
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT source_message"); err != nil {
+		return nil, errors.Join(writeErr, fmt.Errorf("release message savepoint: %w", err))
+	}
+	return writeErr, nil
+}
+
 // withSyncSourceMaintenanceWriteContext serializes source-wide settings with
 // other maintenance writes before taking the per-source lock. Keep the source
 // lock ahead of the sync-generation fence, matching sync start and ordinary

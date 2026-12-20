@@ -21,9 +21,13 @@ func TestImportPathCancelAfterMessageCommitRecomputesStats(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
 	f := storetest.New(t)
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "messages.xml"), `<smses count="1">
-  <sms address="+15551234567" date="1717214400000" type="1" body="row saved before cancel" read="1" status="-1" contact_name="Alice" />
-</smses>`)
+	// Cancel after the first file commits, with another file still to read.
+	const records = `<smses count="2">
+  <sms address="+15551234567" date="1717214400000" type="1" body="first" contact_name="Alice" />
+  <sms address="+15551234567" date="1717214401000" type="2" body="second" contact_name="Alice" />
+</smses>`
+	writeFile(t, filepath.Join(dir, "messages.xml"), records)
+	writeFile(t, filepath.Join(dir, "messages2.xml"), records)
 
 	queryCtx := context.WithoutCancel(t.Context())
 	ctx, cancel := context.WithCancel(t.Context())
@@ -35,21 +39,23 @@ func TestImportPathCancelAfterMessageCommitRecomputesStats(t *testing.T) {
 	})
 
 	imp := NewImporter(f.Store, ImportOptions{OwnerPhone: "+15550000001", IncludeSMS: true})
-	_, err := imp.ImportPath(ctx, dir)
+	summary, err := imp.ImportPath(ctx, dir)
 	require.ErrorIs(err, context.Canceled)
 	require.True(canceled(), "the cancel must land after the message commits")
 
 	var messageCount int
 	require.NoError(f.Store.DB().QueryRowContext(t.Context(),
 		`SELECT COALESCE(MAX(message_count), 0) FROM conversations`).Scan(&messageCount))
-	assert.Equal(1, messageCount, "conversation message_count")
+	assert.Equal(2, summary.SMSImported)
+	assert.Len(summary.MessageIDs, 2)
+	assert.Equal(2, messageCount, "conversation message_count")
 	var status string
 	require.NoError(f.Store.DB().QueryRowContext(t.Context(), `SELECT status FROM sync_runs`).Scan(&status))
 	assert.Equal(store.SyncStatusFailed, status)
 	var rawCount int
 	require.NoError(f.Store.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM message_raw`).Scan(&rawCount))
-	require.Zero(rawCount)
-	summary, err := imp.ImportPath(t.Context(), dir)
+	require.Equal(2, rawCount)
+	summary, err = imp.ImportPath(t.Context(), dir)
 	require.NoError(err)
 	assert.Zero(summary.SMSImported)
 }
