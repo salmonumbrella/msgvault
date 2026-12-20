@@ -1172,9 +1172,7 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		      AND EXISTS (SELECT 1 FROM messages m WHERE m.id = NEW.message_id
 		                  AND m.deleted_at IS NULL AND m.deleted_from_source_at IS NULL)
 		    BEGIN
-		        DELETE FROM visual_shared_input_refs WHERE message_id=NEW.message_id
-		          AND (blob_hash=LOWER(COALESCE(NEW.content_hash,''))
-		               OR (COALESCE(NEW.content_hash,'')='' AND LOWER(NEW.storage_path)=SUBSTR(blob_hash,1,2)||'/'||blob_hash));
+		        `+visualRevokeAttachmentRefSQL("NEW", "")+`
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL AND message_id = NEW.message_id
@@ -1217,10 +1215,7 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		      OR OLD.content_id IS NOT NEW.content_id
 		      OR OLD.encryption_version IS NOT NEW.encryption_version
 		    BEGIN
-		        DELETE FROM visual_shared_input_refs WHERE message_id=OLD.message_id
-		          AND NOT (`+visualAttachmentRenameSQL+` AND `+visualReferencePublishedSQL+`)
-		          AND (blob_hash=LOWER(COALESCE(OLD.content_hash,''))
-		               OR (COALESCE(OLD.content_hash,'')='' AND LOWER(OLD.storage_path)=SUBSTR(blob_hash,1,2)||'/'||blob_hash));
+		        `+visualRevokeAttachmentRefSQL("OLD", visualAttachmentRenameSQL)+`
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL
@@ -1254,10 +1249,7 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		                   AND LOWER(OLD.storage_path) =
 		                       SUBSTR(blob_hash, 1, 2) || '/' || blob_hash));
 
-		        DELETE FROM visual_shared_input_refs WHERE message_id=NEW.message_id
-		          AND NOT (`+visualAttachmentRenameSQL+`)
-		          AND (blob_hash=LOWER(COALESCE(NEW.content_hash,''))
-		               OR (COALESCE(NEW.content_hash,'')='' AND LOWER(NEW.storage_path)=SUBSTR(blob_hash,1,2)||'/'||blob_hash));
+		        `+visualRevokeAttachmentRefSQL("NEW", visualAttachmentRenameSQL)+`
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL AND NEW.attachment_role = 'standalone'
@@ -1289,9 +1281,7 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		`CREATE TRIGGER trg_visual_publication_attachment_delete
 		    AFTER DELETE ON attachments FOR EACH ROW
 		    BEGIN
-		        DELETE FROM visual_shared_input_refs WHERE message_id=OLD.message_id
-		          AND (blob_hash=LOWER(COALESCE(OLD.content_hash,''))
-		               OR (COALESCE(OLD.content_hash,'')='' AND LOWER(OLD.storage_path)=SUBSTR(blob_hash,1,2)||'/'||blob_hash));
+		        `+visualRevokeAttachmentRefSQL("OLD", "")+`
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL

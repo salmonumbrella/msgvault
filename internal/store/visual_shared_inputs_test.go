@@ -176,7 +176,9 @@ func TestSharedVisualUpgradePreservesUnattributedPublication(t *testing.T) {
 	// A v71 archive already recorded v12 of the attachment triggers and
 	// has no trigger referring to the new publication column.
 	for _, trigger := range []struct{ name, table string }{
+		{"trg_visual_publication_attachment_insert", "attachments"},
 		{"trg_visual_publication_attachment_update", "attachments"},
+		{"trg_visual_publication_attachment_delete", "attachments"},
 		{"trg_visual_publication_message_content_change", "messages"},
 		{"trg_visual_publication_message_body_insert", "message_bodies"},
 		{"trg_visual_publication_message_body_update", "message_bodies"},

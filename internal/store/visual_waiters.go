@@ -40,12 +40,12 @@ func (s *Store) ListDueVisualWaiters(ctx context.Context, generationID int64, no
 		}
 	}
 	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, s.dialect.Rebind(`SELECT vw.message_id,vw.blob_hash,vw.media_input_key
+	rows, err := s.db.QueryContext(ctx, `SELECT vw.message_id,vw.blob_hash,vw.media_input_key
 		FROM visual_work_waiters vw
 		JOIN visual_generations g ON g.id=vw.generation_id
 		JOIN messages m ON m.id=vw.message_id
 		WHERE `+where+`
-		ORDER BY vw.next_attempt_at,vw.message_id,vw.blob_hash,vw.media_input_key LIMIT ?`), args...)
+		ORDER BY vw.next_attempt_at,vw.message_id,vw.blob_hash,vw.media_input_key LIMIT ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list due visual waiters: %w", err)
 	}
@@ -101,8 +101,8 @@ func (s *Store) DeferredVisualOwners(ctx context.Context, generationID int64, ca
 // owner claim so a concurrent claimant cannot lose its retry row.
 func (s *Store) HasVisualWaiter(ctx context.Context, generationID int64, owner VisualOwner) (bool, error) {
 	var exists bool
-	err := s.db.QueryRowContext(ctx, s.dialect.Rebind(`SELECT EXISTS (SELECT 1 FROM visual_work_waiters
-		 WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?)`),
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visual_work_waiters
+		 WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?)`,
 		generationID, owner.MessageID, owner.BlobHash, owner.MediaInputKey).Scan(&exists)
 	return exists, err
 }

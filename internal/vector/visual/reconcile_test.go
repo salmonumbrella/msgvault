@@ -278,6 +278,71 @@ func TestReplayRestoresSameRevisionWithoutProviderWork(t *testing.T) {
 		assert.Equal(after.SourceFence, refFence, edit)
 	}
 
+	assertVisualForwardReuseAndCollection(t, f, reconciler, newWorker, owner)
+	assert.EqualValues(1, calls.Load())
+}
+
+func TestReplayRetainsPublishedInputAcrossDuplicatePartChanges(t *testing.T) {
+	f, r, newWorker, calls := builtinReuseFixture(t, nil, "repeated-parts")
+	ctx := t.Context()
+	page, err := f.Store.ListVisualCandidates(ctx, store.VisualCandidateFilter{})
+	require.NoError(t, err)
+	require.Len(t, page.Candidates, 1)
+	owner := page.Candidates[0].Owner
+	addPart := func(key string) {
+		t.Helper()
+		hash := owner.BlobHash
+		require.NoError(t, f.Store.UpsertAttachmentRecord(ctx, owner.MessageID, store.AttachmentWrite{
+			Filename: "duplicate.png", MIMEType: "image/png", StoragePath: hash[:2] + "/" + hash,
+			ContentHash: hash, Size: 10, Role: store.AttachmentRoleStandalone,
+			RoleSource: store.AttachmentRoleSourceImporterSemantics, SourcePartKey: key,
+		}))
+	}
+	addPart("part:2")
+	initial, err := r.FullReconcile(ctx)
+	require.NoError(t, err)
+	require.Len(t, initial.Work, 1)
+	require.EqualValues(t, 2, initial.Work[0].Candidate.OccurrenceCount)
+	result, err := newWorker().Run(ctx, initial.Work)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.Published)
+	complete, err := r.FullReconcile(ctx)
+	require.NoError(t, err)
+	require.Empty(t, complete.Work)
+	_, err = r.Activate(ctx)
+	require.NoError(t, err)
+	before := visualPublicationForMessage(t, f, r.config.GenerationID, owner.MessageID)
+	replay := func() {
+		t.Helper()
+		next, err := r.Replay(ctx)
+		require.NoError(t, err)
+		require.Empty(t, next.Work)
+		after := visualPublicationForMessage(t, f, r.config.GenerationID, owner.MessageID)
+		require.Equal(t, store.VisualPublicationCurrent, after.State)
+		require.Equal(t, before.CurrentVectorToken, after.CurrentVectorToken)
+		occurrence, err := f.Store.ResolveVisualSearchOccurrence(ctx, r.config.GenerationID, before.CurrentVectorToken)
+		require.NoError(t, err)
+		require.Equal(t, after.RepresentativeAttachmentID, occurrence.AttachmentID)
+	}
+	// The survivor must take over as the searchable occurrence.
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("DELETE FROM attachments WHERE id=?"), before.RepresentativeAttachmentID)
+	require.NoError(t, err)
+	replay()
+	after := visualPublicationForMessage(t, f, r.config.GenerationID, owner.MessageID)
+	require.NotEqual(t, before.RepresentativeAttachmentID, after.RepresentativeAttachmentID)
+	addPart("part:3")
+	replay()
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE attachments SET attachment_role='inline' WHERE message_id=? AND source_part_key='part:3'"), owner.MessageID)
+	require.NoError(t, err)
+	replay()
+	assertVisualForwardReuseAndCollection(t, f, r, newWorker, owner)
+	assert.EqualValues(t, 1, calls.Load())
+}
+
+func assertVisualForwardReuseAndCollection(t *testing.T, f *storetest.Fixture, reconciler *Reconciler, newWorker func() *Worker, owner store.VisualOwner) {
+	t.Helper()
+	require := require.New(t)
+	assert := assert.New(t)
 	forwardID := testVisualCandidate(t, f, "reconcile-forward", owner.BlobHash)
 	forward, err := reconciler.Replay(t.Context())
 	require.NoError(err)
@@ -288,8 +353,7 @@ func TestReplayRestoresSameRevisionWithoutProviderWork(t *testing.T) {
 	require.EqualValues(1, hit.CacheHits)
 	require.EqualValues(1, hit.Published)
 	assert.Zero(hit.ProviderInputs)
-	assert.EqualValues(1, calls.Load())
-	for i, id := range []int64{messageID, forwardID} {
+	for i, id := range []int64{owner.MessageID, forwardID} {
 		_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind("DELETE FROM attachments WHERE message_id=?"), id)
 		require.NoError(err)
 		var remaining int

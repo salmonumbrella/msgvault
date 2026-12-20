@@ -391,6 +391,20 @@ const visualReferencePublishedSQL = visualPublishedInputSQL + ")"
 // preserve inputs whose adapter explicitly excludes all message context.
 const visualPublishedMediaOnlySQL = visualPublishedInputSQL + " AND si.media_only)"
 
+// The attachment triggers still fence pending tokens and mark the owner
+// stale. Retain ready results only for a rename or a surviving occurrence
+// of this exact owner. Both the old and new sides of a move use this rule.
+func visualRevokeAttachmentRefSQL(row, rename string) string {
+	support := visualOwnerSupportSQL("visual_shared_input_refs", row+".id")
+	if rename != "" {
+		support = "(" + rename + ") OR " + support
+	}
+	return `DELETE FROM visual_shared_input_refs WHERE message_id=` + row + `.message_id
+		AND (blob_hash=LOWER(COALESCE(` + row + `.content_hash,''))
+		     OR (COALESCE(` + row + `.content_hash,'')='' AND LOWER(` + row + `.storage_path)=SUBSTR(blob_hash,1,2)||'/'||blob_hash))
+		AND NOT ((` + support + `) AND ` + visualReferencePublishedSQL + `);`
+}
+
 func dropVisualReference(q querier, generationID int64, owner VisualOwner) error {
 	_, err := q.Exec(`DELETE FROM visual_shared_input_refs WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?`,
 		generationID, owner.MessageID, owner.BlobHash, owner.MediaInputKey)

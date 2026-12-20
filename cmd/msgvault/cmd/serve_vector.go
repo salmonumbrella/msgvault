@@ -879,16 +879,15 @@ func newVisualRuntime(
 	if vecCfg.Multimodal.Provider == "builtin" {
 		leaseDuration, providerTimeout = 6*time.Minute, 5*time.Minute
 	}
-	// The two-owner bound keeps a pair of maximum-size media inputs below
-	// Voyage's encoded request limit. Only a successful batch probe opts in.
-	batchSize := 1
-	if slices.Contains(provider.AuthorizedCapabilities(), voyage.CapabilityBatchLimits) {
-		batchSize = 2
-	}
 	reconciler, err := visual.NewReconciler(mainStore, opener, visual.ReconcileConfig{
 		GenerationID: generation.ID, ConsumerKey: consumerKey,
 		MessageTypes: buildScope.MessageTypes, SourceIDs: buildScope.SourceIDs,
-		PageSize: batchSize, LeaseOwner: consumerKey, LeaseDuration: leaseDuration,
+		// Two maximum-size media items remain below the provider's 64 MiB
+		// encoded-request ceiling. The reconciler enforces this as a per-pass
+		// OWNER cap (not just a message page size), so each scheduled pass is
+		// bounded by two paid owners and roughly 40 MiB of decoded media even
+		// when one message carries many standalone attachments.
+		PageSize: 2, LeaseOwner: consumerKey, LeaseDuration: leaseDuration,
 		MediaPolicy: mediaPolicy,
 		ContextPolicy: visual.ContextPolicy{ExcludeContext: vecCfg.Multimodal.UsesKit(), MaxChars: vecCfg.Multimodal.MaxContextChars,
 			InputVersion: fingerprint, EligibilityVersion: fingerprint},
@@ -896,9 +895,14 @@ func newVisualRuntime(
 	if err != nil {
 		return nil, err
 	}
+	// Batches beyond one item need the probed batch capability.
+	maxBatch := 1
+	if slices.Contains(provider.AuthorizedCapabilities(), voyage.CapabilityBatchLimits) {
+		maxBatch = 2
+	}
 	worker, err := visual.NewWorker(mainStore, provider, visualBackend, visual.WorkerConfig{
 		Dimension: vecCfg.Multimodal.Dimension, ProviderTimeout: providerTimeout,
-		LeaseDuration: leaseDuration, MaxBatchItems: batchSize,
+		LeaseDuration: leaseDuration, MaxBatchItems: maxBatch,
 	})
 	if err != nil {
 		return nil, err

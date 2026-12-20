@@ -22,7 +22,23 @@ type VisualPolicyCleanupPage struct {
 }
 
 func visualPolicyOwnerCurrentSQL(alias string) string {
-	return fmt.Sprintf(`g.state<>'retired' AND EXISTS(SELECT 1 FROM messages m WHERE m.id=%[1]s.message_id AND `+LiveMessagesWhere("m", true)+` AND `+FullMessageWhere("m")+` AND EXISTS(SELECT 1 FROM attachments a WHERE a.message_id=m.id AND a.attachment_role='standalone' AND a.role_source IN ('mime_disposition','provider_explicit','importer_semantics','raw_mime_repair') AND (LOWER(COALESCE(a.content_hash,''))=%[1]s.blob_hash OR (COALESCE(a.content_hash,'')='' AND LOWER(a.storage_path)=SUBSTR(%[1]s.blob_hash,1,2)||'/'||%[1]s.blob_hash))))`, alias)
+	return "g.state<>'retired' AND " + visualOwnerSupportSQL(alias, "")
+}
+
+// visualOwnerSupportSQL optionally excludes the attachment being changed so
+// a second occurrence, rather than the changed row, must support the owner.
+func visualOwnerSupportSQL(alias, excludeAttachment string) string {
+	exclude := ""
+	if excludeAttachment != "" {
+		exclude = " AND a.id<>" + excludeAttachment
+	}
+	return fmt.Sprintf(`EXISTS (SELECT 1 FROM messages m WHERE m.id=%[1]s.message_id
+		AND `+LiveMessagesWhere("m", true)+` AND `+FullMessageWhere("m")+`
+		AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id=m.id`+exclude+`
+		 AND a.attachment_role='standalone'
+		 AND a.role_source IN ('mime_disposition','provider_explicit','importer_semantics','raw_mime_repair')
+		 AND (LOWER(COALESCE(a.content_hash,''))=%[1]s.blob_hash
+		      OR (COALESCE(a.content_hash,'')='' AND LOWER(a.storage_path)=SUBSTR(%[1]s.blob_hash,1,2)||'/'||%[1]s.blob_hash))))`, alias)
 }
 
 // VisualPolicyTokenCurrent uses current publication/claim authority under W.

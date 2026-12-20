@@ -392,9 +392,12 @@ func TestKitVisualRuntimeConsentWithoutManifest(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, st.ConsentVisualGeneration(t.Context(), runtime.Generation.ID, runtime.PolicyFingerprint))
 			assert.True(t, setupVisualConsent(t.Context(), cfg, st))
-			for range 10 {
-				_, err = executeVisualPass(t.Context(), runtime)
+			for pass := range 10 {
+				result, err := executeVisualPass(t.Context(), runtime)
 				require.NoError(t, err)
+				if pass == 0 && !tc.retryable {
+					assert.EqualValues(t, 2, result.Published, "a pass can publish two owners using singleton Kit requests")
+				}
 				if _, err = st.ActiveVisualGeneration(t.Context()); err == nil {
 					break
 				}

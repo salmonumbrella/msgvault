@@ -1391,10 +1391,10 @@ func (d *PostgreSQLDialect) EnsureTriggers(q querier) error {
 		`CREATE OR REPLACE FUNCTION invalidate_visual_publication_attachment() RETURNS trigger AS $$
 		 BEGIN
 		     IF TG_OP <> 'INSERT' THEN
-		         DELETE FROM visual_shared_input_refs WHERE message_id=OLD.message_id
-		          AND NOT (TG_OP='UPDATE' AND ` + visualAttachmentRenameSQL + ` AND ` + visualReferencePublishedSQL + `)
-		           AND (blob_hash=LOWER(COALESCE(OLD.content_hash,''))
-		                OR (COALESCE(OLD.content_hash,'')='' AND LOWER(OLD.storage_path)=SUBSTR(blob_hash,1,2)||'/'||blob_hash));
+		         -- Serialize competing removals before testing for a survivor.
+		         PERFORM 1 FROM visual_shared_input_refs WHERE message_id=OLD.message_id
+		             ORDER BY generation_id,blob_hash,media_input_key FOR UPDATE;
+		         ` + visualRevokeAttachmentRefSQL("OLD", "TG_OP='UPDATE' AND "+visualAttachmentRenameSQL) + `
 		         INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		         SELECT vp.generation_id, vp.pending_vector_token FROM visual_publications vp
 		         WHERE vp.pending_vector_token IS NOT NULL
@@ -1432,10 +1432,7 @@ func (d *PostgreSQLDialect) EnsureTriggers(q querier) error {
 		                                'importer_semantics', 'raw_mime_repair')
 		        AND EXISTS (SELECT 1 FROM messages m WHERE m.id = NEW.message_id
 		                    AND m.deleted_at IS NULL AND m.deleted_from_source_at IS NULL) THEN
-		         DELETE FROM visual_shared_input_refs WHERE message_id=NEW.message_id
-		          AND NOT (TG_OP='UPDATE' AND ` + visualAttachmentRenameSQL + `)
-		           AND (blob_hash=LOWER(COALESCE(NEW.content_hash,''))
-		                OR (COALESCE(NEW.content_hash,'')='' AND LOWER(NEW.storage_path)=SUBSTR(blob_hash,1,2)||'/'||blob_hash));
+		         ` + visualRevokeAttachmentRefSQL("NEW", "TG_OP='UPDATE' AND "+visualAttachmentRenameSQL) + `
 		         INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		         SELECT vp.generation_id, vp.pending_vector_token FROM visual_publications vp
 		         WHERE vp.pending_vector_token IS NOT NULL

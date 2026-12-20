@@ -113,22 +113,27 @@ func (r *Reconciler) NeedsFullReconcile(ctx context.Context) (bool, error) {
 	return !consumer.ReconciliationComplete, nil
 }
 
+// CanonicalRetryHash validates a retry owner and returns the hash used for
+// both invocation identity and candidate lookup.
+func CanonicalRetryHash(messageID int64, blobHash string) (string, error) {
+	blobHash = strings.ToLower(strings.TrimSpace(blobHash))
+	if messageID <= 0 || !validBlobHash(blobHash) {
+		return "", errors.New("visual retry requires a positive message ID and a valid SHA-256 hash")
+	}
+	return blobHash, nil
+}
+
 // RetryOwner re-evaluates one bounded owner without resetting the generation's
 // full-reconciliation cursor. It is the operator path for retryable provider
 // failures and explicit re-attempts of terminal provider decisions.
 func (r *Reconciler) RetryOwner(ctx context.Context, messageID int64, blobHash string) (ReconcileResult, error) {
-	var captureErr error
-	ctx, captureErr = r.archive.CaptureConversationPolicyWork(ctx)
-	if captureErr != nil {
-		return ReconcileResult{}, captureErr
+	blobHash, err := CanonicalRetryHash(messageID, blobHash)
+	if err != nil {
+		return ReconcileResult{}, err
 	}
-
-	blobHash = strings.ToLower(strings.TrimSpace(blobHash))
-	if messageID <= 0 || len(blobHash) != 64 {
-		return ReconcileResult{}, errors.New("visual retry requires a positive message ID and SHA-256 hash")
-	}
-	if _, err := hex.DecodeString(blobHash); err != nil {
-		return ReconcileResult{}, errors.New("visual retry requires a valid SHA-256 hash")
+	ctx, err = r.archive.CaptureConversationPolicyWork(ctx)
+	if err != nil {
+		return ReconcileResult{}, err
 	}
 	highWater, err := r.archive.AttachmentChangeHighWater(ctx)
 	if err != nil {
