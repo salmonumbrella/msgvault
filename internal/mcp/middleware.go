@@ -287,7 +287,7 @@ type idCall struct {
 
 // Bind the check to validated arguments in officialToolHandler. Record only
 // the final response after the SDK has accepted the output schema.
-func (s *seenIDs) middleware(writes map[string]bool) sdkmcp.Middleware {
+func (s *seenIDs) middleware(writes map[string]bool, connection string) sdkmcp.Middleware {
 	return func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
 		return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
 			request, ok := req.(*sdkmcp.CallToolRequest)
@@ -295,7 +295,7 @@ func (s *seenIDs) middleware(writes map[string]bool) sdkmcp.Middleware {
 				return next(ctx, method, req)
 			}
 			name := request.Params.Name
-			call := &idCall{store: s, write: writes[name]}
+			call := &idCall{store: s, write: writes[name], key: idSession{connection: connection}}
 			result, err := next(context.WithValue(ctx, idCallKey{}, call), method, req)
 			out, ok := result.(*sdkmcp.CallToolResult)
 			if err != nil || !ok || out == nil || out.IsError || out.NeedsInput() || call.key.session == nil {

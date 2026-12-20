@@ -304,7 +304,13 @@ type seenMeetingBackend struct {
 	recordingMeetingDecisionBackend
 }
 
-func (*seenMeetingBackend) GetMeetingContext(context.Context, generated.GetMeetingContextBody) (*meetingcontent.PacketResult, error) {
+func (*seenMeetingBackend) GetMeetingContext(_ context.Context, req generated.GetMeetingContextBody) (*meetingcontent.PacketResult, error) {
+	if req.Format != nil && *req.Format == "markdown" {
+		return meetingcontent.Render("synthetic", []meetingcontent.Entry{
+			{Meeting: meetingcontent.MeetingRef{MessageID: 45, ConversationID: 55}},
+			{Meeting: meetingcontent.MeetingRef{MessageID: 46, ConversationID: 56}},
+		}, meetingcontent.PacketOptions{Format: meetingcontent.FormatMarkdown, MaxBytes: 8192})
+	}
 	packet := meetingcontent.Packet{
 		SchemaVersion: 1, ArchiveUID: "synthetic", RequestedMessageIDs: []int64{11, 22, 33},
 		Meetings: []meetingcontent.Entry{
@@ -375,10 +381,48 @@ func TestSeenRenderedResults(t *testing.T) {
 			call(ToolDraftCompose, map[string]any{"conversation": 15, "body": "reply"}, false)
 			require.Len(t, meetings.calls, 1)
 			token = ""
+			call(ToolGetMeetingContext, map[string]any{"message_ids": []int{45, 46}, "format": "markdown"}, false)
+			call("link_meeting", map[string]any{"left": "msg:45", "right": "msg:46"}, false)
+			call(ToolDraftCompose, map[string]any{"conversation": 55, "body": "reply"}, false)
+			require.Len(t, meetings.calls, 2)
+			token = ""
 			call(ToolTimeline, map[string]any{"format": "json"}, false)
 			call(ToolDraftCompose, map[string]any{"conversation": 84, "body": "reply"}, false)
 			call(ToolDraftReply, map[string]any{"message_id": 73, "body": "reply"}, false)
 			call(ToolDraftReply, map[string]any{"message_id": 72, "body": "reply"}, true)
 		})
 	}
+}
+
+func TestSeenMeetingOccurrence(t *testing.T) {
+	backend := &recordingMeetingDecisionBackend{}
+	session := task5ConnectClient(t, ServeOptions{
+		Engine: seenMessageEngine(7), Meetings: backend, MeetingRecords: true, MeetingDecisions: true, CalEvents: &calendarEventsTestBackend{},
+	}, true)
+	readSeenTool(t, session, ToolGetMessage, map[string]any{"id": 7})
+	readSeenTool(t, session, ToolListCalendarEvents, map[string]any{"from": "2027-03-01T00:00:00Z", "to": "2027-03-02T00:00:00Z"})
+	args := map[string]any{"left": "msg:7", "right": "evt:9@20270302"}
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "link_meeting", Arguments: args})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	require.Contains(t, task5SDKResultText(result), ToolListCalendarEvents)
+	require.Empty(t, backend.calls)
+	args["right"] = "evt:9@20270301"
+	readSeenTool(t, session, "link_meeting", args)
+	require.Len(t, backend.calls, 1)
+}
+
+func TestSeenConversationRecovery(t *testing.T) {
+	runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"draft_id":"managed"}`}}
+	engine := &querytest.MockEngine{ListResults: []query.MessageSummary{{ID: 7, ConversationID: 42}}}
+	session := task5ConnectClient(t, ServeOptions{Engine: engine, Drafts: runner, DraftCommands: []string{"draft-compose"}}, true)
+	args := map[string]any{"conversation": 42, "body": "reply"}
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolDraftCompose, Arguments: args})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	require.Contains(t, task5SDKResultText(result), "list_messages(conversation_id=42)")
+	require.Zero(t, runner.calls)
+	readSeenTool(t, session, ToolListMessages, map[string]any{"conversation_id": 42})
+	readSeenTool(t, session, ToolDraftCompose, args)
+	require.Equal(t, 1, runner.calls)
 }

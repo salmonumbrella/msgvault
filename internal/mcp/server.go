@@ -128,7 +128,8 @@ const ToolGetEmbeddingStatus = "get_embeddings_status"
 // the search_message_bodies tool, and Backend additionally enables the
 // find_similar_messages tool.
 type ServeOptions struct {
-	seen *seenIDs
+	seen         *seenIDs
+	connectionID string
 	// DiscoverFamilies reads current archive inventory when a catalog is requested.
 	DiscoverFamilies func(context.Context) *ArchiveFamilies
 	Families         *ArchiveFamilies
@@ -619,7 +620,7 @@ func newMCPServerWithPolicy(
 			addIDContext(&operations[i].definition, d.writes)
 		}
 	}
-	s.AddReceivingMiddleware(seen.middleware(writes))
+	s.AddReceivingMiddleware(seen.middleware(writes, opts.connectionID))
 	h.toolDiscovery = toolDiscovery{definitions: definitions, discoverFamilies: opts.DiscoverFamilies}
 	for _, operation := range operations {
 		h.toolDiscovery.definitions = append(h.toolDiscovery.definitions, operation.definition)
@@ -723,6 +724,7 @@ func newMCPHTTPServerWithPolicy(
 	policy *invocationPolicy,
 ) *http.Server {
 	stdlibServer := &http.Server{
+		ConnContext:       apiprotocol.WithConnection,
 		Addr:              httpOpts.Addr,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -756,6 +758,7 @@ func newHTTPHandlerWithPolicy(opts ServeOptions, httpOpts HTTPOptions, policy *i
 	httpServer := sdkmcp.NewStreamableHTTPHandler(
 		func(r *http.Request) *sdkmcp.Server {
 			requestOpts := opts
+			requestOpts.connectionID = apiprotocol.ConnectionID(r)
 			if r.Header.Get("Mcp-Protocol-Version") < "2026-07-28" {
 				// Stateless HTTP cannot initiate form elicitation on older protocols.
 				requestOpts.legacyHTTP = true

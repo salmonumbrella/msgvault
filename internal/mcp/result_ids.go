@@ -41,7 +41,7 @@ var resultIDs = map[string]idPaths{
 	ToolSearchPersonFiles:            {messageID: "files.message_id", conversationID: "files.conversation_id"},
 	ToolRunSavedView:                 {messageID: "rows.anchor_message_id files.message_id", conversationID: "rows.conversation_id files.conversation_id"},
 	toolExploreDeletionSelection:     {rowKey: "rows.key", messageID: "rows.anchor_message_id", conversationID: "rows.conversation_id"},
-	ToolListCalendarEvents:           {messageID: "occurrences.message_id occurrences.series_message_id unexpandable.message_id"},
+	ToolListCalendarEvents:           {messageID: "occurrences.message_id occurrences.series_message_id occurrences.ref unexpandable.message_id"},
 	ToolGetMeetingRecord:             {messageID: "message_ids links.ref unexpandable.message_id"},
 	ToolSuggestMeetingLinks:          {messageID: "suggestions.ref suggestions.member_message_id unexpandable.message_id"},
 	ToolGetMeetingContext:            {messageID: "meetings.meeting.message_id", conversationID: "meetings.meeting.conversation_id"},
@@ -198,6 +198,9 @@ func appendReference(ids []archiveID, text string, allowConversation bool) []arc
 			return append(ids, archiveID{conversationID, strconv.FormatInt(n, 10)})
 		}
 	} else if ref, err := store.ParseMeetingLinkRef(text); err == nil {
+		if strings.Contains(text, "@") {
+			ids = append(ids, archiveID{occurrenceID, text})
+		}
 		return append(ids, archiveID{messageID, strconv.FormatInt(ref.MessageID, 10)})
 	}
 	return ids

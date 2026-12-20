@@ -20,7 +20,7 @@ type calendarEventsTestBackend struct {
 func (s *calendarEventsTestBackend) ListCalendarOccurrencesContext(_ context.Context, from, to time.Time) (store.CalendarOccurrencePage, error) {
 	s.calls++
 	s.from, s.to = from, to
-	return store.CalendarOccurrencePage{Occurrences: []store.CalendarOccurrence{{Subject: "Planning"}}}, nil
+	return store.CalendarOccurrencePage{Occurrences: []store.CalendarOccurrence{{Subject: "Planning", Ref: "evt:9@20270301", MessageID: 9, SeriesMessageID: 9}}}, nil
 }
 
 func TestCalendarEventsTool(t *testing.T) {

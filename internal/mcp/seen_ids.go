@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,11 +25,17 @@ const (
 	personID       idKind = "person"
 	draftID        idKind = "draft"
 	rowKey         idKind = "selection row"
+	occurrenceID   idKind = "calendar occurrence"
 	maxSeenIDs            = 2 * maxLimit
 )
 
 var lookupTool = map[idKind]string{
-	messageID: ToolGetMessage, conversationID: ToolFindChat, personID: ToolGetPersonProfile, draftID: ToolDraftGet, rowKey: toolExploreDeletionSelection,
+	messageID:      ToolGetMessage,
+	conversationID: ToolListMessages,
+	occurrenceID:   ToolListCalendarEvents,
+	personID:       ToolGetPersonProfile,
+	draftID:        ToolDraftGet,
+	rowKey:         toolExploreDeletionSelection,
 }
 
 type archiveID struct {
@@ -65,8 +72,9 @@ func (h *idHistory) has(id archiveID) bool {
 }
 
 type idSession struct {
-	session *sdkmcp.ServerSession
-	token   string
+	session    *sdkmcp.ServerSession
+	token      string
+	connection string
 }
 
 type seenIDs struct {
@@ -87,7 +95,7 @@ func (s *seenIDs) close() {
 	s.histories = nil
 }
 
-// Called under mu. HTTP uses a listener-local bearer handle, never the
+// Called under mu. HTTP uses a connection-bound handle, never the
 // shared API key. Bound abandoned histories independently of expiration.
 func (s *seenIDs) history(key idSession, create bool) (*idHistory, string) {
 	now := s.now()
@@ -214,7 +222,11 @@ func requestedIDs(args map[string]any) ([]requestedID, error) {
 			if err != nil {
 				return nil, err
 			}
-			add(messageID, f.name, strconv.FormatInt(ref.MessageID, 10))
+			if strings.Contains(value, "@") {
+				add(occurrenceID, f.name, value)
+			} else {
+				add(messageID, f.name, strconv.FormatInt(ref.MessageID, 10))
+			}
 		case "draft_id":
 			value, _ := raw.(string)
 			if err := validateDraftPosition(value); err != nil {
@@ -268,11 +280,15 @@ func (s *seenIDs) check(key idSession, args map[string]any) error {
 				break
 			}
 		}
+		lookup := lookupTool[id.kind]
+		if id.kind == conversationID {
+			lookup += "(conversation_id=" + id.value + ") and use the returned conversation_id"
+		}
 		hint := ""
 		if s.http {
-			hint = " Pass the returned id_context on each call, including confirmation retries."
+			hint = " Reuse the HTTP connection and pass the returned id_context on each call, including confirmation retries."
 		}
-		return fmt.Errorf("%s expects a %s ID. %q %s. Call %s in this session first, including for pasted IDs or after reconnecting.%s", id.field, id.kind, id.value, reason, lookupTool[id.kind], hint)
+		return fmt.Errorf("%s expects a %s ID. %q %s. Call %s in this session first, including for pasted IDs or after reconnecting.%s", id.field, id.kind, id.value, reason, lookup, hint)
 	}
 	return nil
 }
@@ -302,7 +318,7 @@ func addIDContext(d *toolDefinition, writes bool) {
 	if schema.Properties == nil {
 		schema.Properties = make(map[string]*jsonschema.Schema)
 	}
-	schema.Properties["id_context"] = stringSchema("Opaque session handle from the previous lookup. Include on reads, writes and confirmation retries. Discard on reconnect.")
+	schema.Properties["id_context"] = stringSchema("Opaque handle from a lookup on this HTTP connection. Include on reads, writes and confirmation retries. Discard on reconnect.")
 	cached, _ := contextSchemas.LoadOrStore(d.inputSchema, &schema)
 	d.inputSchema, _ = cached.(*jsonschema.Schema)
 }

@@ -1342,8 +1342,12 @@ each message, conversation, person, managed draft, or deletion row ID in a
 successful tool result. For a pasted ID or after reconnecting, look it up
 again. For example, call `get_message` with `{"id":42}` before using
 `message_id: 42` in `draft_reply`. Use the returned `conversation_id` for
-chat drafts. For Kata, call `prepare_kata_evidence` and use the returned
-references to create or link an issue. Other lookups include `find_chat`, `get_person_profile`,
+chat drafts. For a pasted conversation number, call `list_messages` with
+`conversation_id` and use the value in the result. For recurring meetings,
+copy the full occurrence reference from `list_calendar_events`. Viewing one
+occurrence does not authorize another date. For Kata, call
+`prepare_kata_evidence` and use the returned references to create or link an
+issue. Other lookups include `find_chat`, `get_person_profile`,
 `draft_get`, and `explore_deletion_selection`. Delegated sessions need a
 grant for the lookup as well as the write. For example, `message.read`
 allows `get_message` within the grant's scope.
@@ -1353,15 +1357,15 @@ Repeat the lookup if an ID expires. For larger deletion selections, narrow the
 search and explore smaller explicit batches of intended rows. Keep all
 exclusions in force. Never split exclusions across `all_matching` calls.
 
-HTTP is stateless. A live `id_context` identifies a logical session, even
-across connections. Copy it from the result text or `_meta` into subsequent
-tool arguments where offered, including confirmation retries. Clients must
-discard the handle on reconnect or when starting a new conversation. Sharing
-the API key alone never shares lookup history. Anyone with the same access
-and the live handle can resume that history. Handles expire after five idle
-minutes, on listener restart, or when the listener needs space. If a handle
-expires, repeat the lookup and use the new handle. Confirmation and
-permissions still apply.
+Over HTTP, keep one connection open from lookup through confirmation and
+write. Copy `id_context` from the result text or `_meta` into subsequent tool
+arguments where offered, including confirmation retries. The handle only
+works on that connection. Discard it on reconnect or when starting a new
+conversation. Behind a proxy, the connection is the one from the proxy to
+the server. Keep that connection dedicated to the client for these calls.
+Handles also expire after five idle minutes, on listener restart, or
+when the listener needs space. Repeat the lookup to get a fresh handle.
+Confirmation and permissions still apply.
 
 Owner sessions can read person attributes and definitions
 with `list_person_attributes`, `list_attribute_definitions`, and
