@@ -531,6 +531,34 @@ restrictions. JSON results include `chat_id`; previews never write to Beeper.
 
 ---
 
+## provider-actions
+
+Use one key per step to recover a tag edit or archive operation if the reply
+gets lost. The daemon generates a fresh key when you omit `--action-key`.
+Supply your own key before writing if you need to recognize the step later.
+
+```bash
+msgvault message-tags 42 --add Label_123 --action-key triage-42-label --json
+msgvault archive --message 42 --action-key triage-42-archive --json
+msgvault provider-actions --message 42 --json
+msgvault provider-actions --action-key triage-42-label
+msgvault provider-actions --failed --limit 10 --offset 0
+```
+
+Each receipt shows the actor (`owner` or `grant:<id>`). Retry a key as the same
+actor. A different actor starts a separate step.
+
+The list reads local receipts newest first. Beeper lists the entire chat.
+Use `--limit` (1–100, default 50) and `--offset` to page. Delegates must specify
+`--message` and can see only their own authorized archive steps.
+
+Repeat the same command and key for the same intent. Applied steps return the
+saved result. Pending and failed steps can run. An unknown step first checks
+live state without writing. A mismatch marks it failed, so repeat once more
+only if you still want the change. Missing evidence leaves it unknown.
+Choose a new key to archive again after restoring a message. Reusing a key
+for different parameters returns `action_conflict`. Previews create no receipt.
+
 ## message-tags
 
 Read or update native tags on one email through the selected daemon. The
@@ -7671,7 +7699,7 @@ permission, while messages, threads, or attachments outside the grant return the
 same `404` as missing items.
 
 `--agent-url` and `--agent-token-file` also work with `show-thread`, `stats`,
-`archive`, `unarchive`, and an `mcp` stdio server without local owner configuration. Supported MCP tools cover keyword
+`archive`, `unarchive`, `provider-actions`, and an `mcp` stdio server without local owner configuration. Supported MCP tools cover keyword
 search, message and thread reads, attachment reads, lists, aggregate, and stats.
 Multi-source metadata lists, fast search, aggregates, and stats keep exact
 per-call scopes, whereas deep body search requires a single source (pass

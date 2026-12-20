@@ -35,8 +35,15 @@ func TestArchiveMessageToolPolicyAndArguments(t *testing.T) {
 	assert.True(t, backend.change.WholeChat)
 	result = rawCallTool(t, opts, ToolArchiveMessage, map[string]any{"message_id": float64(7)})
 	assert.Equal(t, true, result["isError"])
-	backend.failure = emailtags.Failure("archive_unsupported", "Gmail only", nil, nil)
-	result = rawCallTool(t, opts, ToolArchiveMessage, map[string]any{"message_id": float64(7), "archived": true})
+	result = rawCallTool(t, opts, ToolArchiveMessage, map[string]any{"message_id": float64(7), "archived": true, "action_key": ""})
+	assert.Equal(t, true, result["isError"])
+	assert.True(t, backend.change.DryRun)
+	failure := emailtags.Failure("archive_unsupported", "Gmail only", nil, nil)
+	failure.Receipt = &emailtags.Receipt{Key: "step", Status: emailtags.Failed}
+	backend.failure = failure
+	result = rawCallTool(t, opts, ToolArchiveMessage, map[string]any{"message_id": float64(7), "archived": true, "action_key": "step"})
+	assert.Equal(t, "step", backend.change.ActionKey)
+	assert.Contains(t, toolStructuredContent(t, result), "receipt")
 	assert.Equal(t, "archive_unsupported", toolStructuredContent(t, result)["error"])
 	opts.DelegatedOnly = true
 	opts.GrantPermissions = []string{"message.read"}
@@ -44,4 +51,29 @@ func TestArchiveMessageToolPolicyAndArguments(t *testing.T) {
 	opts.GrantPermissions = []string{"message.archive"}
 	require.Contains(t, toolsByName(t, rawListTools(t, opts, true)), ToolArchiveMessage)
 	assert.NotContains(t, toolsByName(t, rawListTools(t, opts, false)), ToolArchiveMessage)
+}
+
+type actionToolBackend struct{ query emailtags.ActionQuery }
+
+func (b *actionToolBackend) ListProviderActions(_ context.Context, q emailtags.ActionQuery) (*emailtags.ActionList, error) {
+	b.query = q
+	return &emailtags.ActionList{Actions: []emailtags.Receipt{{Key: "step", MessageID: 9, Kind: "archive", Status: emailtags.Failed, Attempts: 2}}}, nil
+}
+
+func TestProviderActionTool(t *testing.T) {
+	b := &actionToolBackend{}
+	opts := ServeOptions{Engine: &querytest.MockEngine{}, ProviderActions: b, DelegatedOnly: true, GrantPermissions: []string{"message.read"}}
+	assert.NotContains(t, toolsByName(t, rawListTools(t, opts, false)), ToolListProviderActions)
+	opts.GrantPermissions = []string{"message.archive"}
+	tools := toolsByName(t, rawListTools(t, opts, false))
+	require.Contains(t, tools, ToolListProviderActions)
+	assert.Equal(t, true, toolReadOnlyHint(t, tools[ToolListProviderActions]))
+	result := rawCallTool(t, opts, ToolListProviderActions, map[string]any{"message_id": float64(9), "failed": true, "limit": float64(2), "offset": float64(1)})
+	require.NotEqual(t, true, result["isError"], "%v", result)
+	assert.Equal(t, emailtags.ActionQuery{MessageID: 9, Failed: true, Limit: 2, Offset: 1}, b.query)
+	data := toolStructuredContent(t, result)
+	actions, ok := data["actions"].([]any)
+	require.True(t, ok)
+	require.Len(t, actions, 1)
+	assert.Contains(t, actions[0], "action_key")
 }

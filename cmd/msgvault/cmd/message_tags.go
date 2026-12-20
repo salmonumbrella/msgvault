@@ -35,8 +35,13 @@ Use --dry-run with an edit to preview it without writing.`,
 			var input *emailtags.MessageTagChange
 			if len(change.Add)+len(change.Remove) > 0 {
 				input = &change
+			} else if change.ActionKey != "" {
+				return errors.New("--action-key requires --add or --remove")
 			} else if change.DryRun {
 				return errors.New("--dry-run requires --add or --remove")
+			}
+			if err := validateActionKeyFlag(cmd, change.ActionKey); err != nil {
+				return err
 			}
 			client := backend
 			if client == nil {
@@ -52,27 +57,12 @@ Use --dry-run with an edit to preview it without writing.`,
 				if writeErr := writeMessageTagJSON(cmd, result, err, emailtags.Failure("request_failed", "Cannot read or update provider tags", result, nil), "write message tags JSON"); writeErr != nil {
 					return writeErr
 				}
-			} else if result != nil {
-				verb := "Tags"
-				if err != nil {
-					verb = "Last observed tags"
-				} else if result.DryRun {
-					verb = "Preview tags"
-				}
-				if _, writeErr := fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", verb, textutil.SanitizeTerminal(strings.Join(result.Tags, ", "))); writeErr != nil {
-					return fmt.Errorf("write message tags: %w", writeErr)
-				}
-				if input == nil {
-					for _, tag := range result.AvailableTags {
-						if _, writeErr := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", textutil.SanitizeTerminal(tag.ID), textutil.SanitizeTerminal(tag.Name)); writeErr != nil {
-							return fmt.Errorf("write available tag: %w", writeErr)
-						}
-					}
-				}
+				return err
 			}
-			return err
+			return writeTagText(cmd, result, input == nil, err)
 		},
 	}
+	cmd.Flags().StringVar(&change.ActionKey, "action-key", "", "Reuse for the same step, change for a fresh intent")
 	cmd.Flags().StringArrayVar(&change.Add, "add", nil, "Add native tag (repeatable)")
 	cmd.Flags().StringArrayVar(&change.Remove, "remove", nil, "Remove native tag (repeatable)")
 	cmd.Flags().StringVar(&change.Mailbox, "mailbox", "", "Exact recorded IMAP mailbox")
@@ -101,4 +91,50 @@ func writeMessageTagJSON(cmd *cobra.Command, result any, err error, fallback *em
 		return fmt.Errorf("%s: %w", writeContext, writeErr)
 	}
 	return nil
+}
+
+func writeTagText(cmd *cobra.Command, result *emailtags.MessageTagResult, read bool, err error) error {
+	if result == nil {
+		return actionReceiptError(err)
+	}
+	verb := "Tags"
+	if err != nil {
+		verb = "Last observed tags"
+	} else if result.DryRun {
+		verb = "Preview tags"
+	}
+	if _, writeErr := fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", verb, textutil.SanitizeTerminal(strings.Join(result.Tags, ", "))); writeErr != nil {
+		return fmt.Errorf("write message tags: %w", writeErr)
+	}
+	if read {
+		for _, tag := range result.AvailableTags {
+			if _, writeErr := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", textutil.SanitizeTerminal(tag.ID), textutil.SanitizeTerminal(tag.Name)); writeErr != nil {
+				return fmt.Errorf("write available tag: %w", writeErr)
+			}
+		}
+	}
+	if err != nil {
+		return actionReceiptError(err)
+	}
+	return writeActionReceipt(cmd, result.Receipt)
+}
+
+func actionReceiptText(r *emailtags.Receipt) string {
+	return fmt.Sprintf("action_key=%q status=%s", r.Key, textutil.SanitizeTerminal(r.Status))
+}
+
+func writeActionReceipt(cmd *cobra.Command, r *emailtags.Receipt) error {
+	if r != nil {
+		if _, err := fmt.Fprintln(cmd.OutOrStdout(), actionReceiptText(r)); err != nil {
+			return fmt.Errorf("write action receipt: %w", err)
+		}
+	}
+	return nil
+}
+
+func actionReceiptError(err error) error {
+	if failure, ok := errors.AsType[*emailtags.MessageTagError](err); ok && failure.Receipt != nil {
+		return fmt.Errorf("%w (%s)", err, actionReceiptText(failure.Receipt))
+	}
+	return err
 }

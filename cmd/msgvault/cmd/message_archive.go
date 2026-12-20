@@ -15,6 +15,7 @@ type messageArchiveBackend interface {
 
 func newMessageArchiveCommand(archived bool, backend messageArchiveBackend) *cobra.Command {
 	var id int64
+	var actionKey string
 	var dryRun, asJSON, wholeChat bool
 	name, short := "archive", "Archive a Gmail message or a Beeper chat"
 	if !archived {
@@ -26,6 +27,9 @@ func newMessageArchiveCommand(archived bool, backend messageArchiveBackend) *cob
 			if id <= 0 {
 				return errors.New("--message must be a positive archived message ID")
 			}
+			if err := validateActionKeyFlag(cmd, actionKey); err != nil {
+				return err
+			}
 			client := backend
 			if client == nil {
 				st, _, err := OpenHTTPStore(cmd.Context())
@@ -35,7 +39,7 @@ func newMessageArchiveCommand(archived bool, backend messageArchiveBackend) *cob
 				defer func() { _ = st.Close() }()
 				client = st
 			}
-			result, err := client.ArchiveMessage(cmd.Context(), id, emailtags.ArchiveChange{Archived: &archived, DryRun: dryRun, WholeChat: wholeChat})
+			result, err := client.ArchiveMessage(cmd.Context(), id, emailtags.ArchiveChange{ActionKey: actionKey, Archived: &archived, DryRun: dryRun, WholeChat: wholeChat})
 			if asJSON {
 				if writeErr := writeMessageTagJSON(cmd, result, err, emailtags.Failure("request_failed", "Cannot set provider archive state", nil, err), "write message archive JSON"); writeErr != nil {
 					return writeErr
@@ -43,22 +47,19 @@ func newMessageArchiveCommand(archived bool, backend messageArchiveBackend) *cob
 				return err
 			}
 			if err != nil {
-				return err
+				return actionReceiptError(err)
 			}
+			target := fmt.Sprintf("Message %d", id)
 			if result.ChatID != "" {
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Beeper chat %q: archived=%t changed=%t dry_run=%t\n", result.ChatID, result.Archived, result.Changed, result.DryRun)
-				if err != nil {
-					return fmt.Errorf("write Beeper archive result: %w", err)
-				}
-				return nil
+				target = fmt.Sprintf("Beeper chat %q", result.ChatID)
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Message %d: archived=%t changed=%t dry_run=%t\n", id, result.Archived, result.Changed, result.DryRun)
-			if err != nil {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s: archived=%t changed=%t dry_run=%t\n", target, result.Archived, result.Changed, result.DryRun); err != nil {
 				return fmt.Errorf("write message archive result: %w", err)
 			}
-			return nil
+			return writeActionReceipt(cmd, result.Receipt)
 		},
 	}
+	cmd.Flags().StringVar(&actionKey, "action-key", "", "Reuse for the same step, change for a fresh intent")
 	cmd.Flags().Int64Var(&id, "message", 0, "Archived message ID")
 	cmd.Flags().BoolVar(&wholeChat, "whole-chat", false, "Archive the entire Beeper chat containing this message")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview without writing")

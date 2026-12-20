@@ -99,6 +99,28 @@ type ActionCoverage struct {
 	Unsupported  int64 `json:"unsupported"`
 }
 
+type ActionList struct {
+	Actions []Receipt `json:"actions" validate:"required"`
+}
+
+func (a ActionList) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(a.Actions, "required"); err != nil {
+		errors = errors.Append("Actions", err)
+	}
+	for i, item := range a.Actions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Actions[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type ActionRow struct {
 	Action  Action     `json:"action"`
 	Meeting MeetingRef `json:"meeting"`
@@ -486,19 +508,36 @@ func (a AppendPersonNoteRequest) Validate() error {
 }
 
 type ArchiveChange struct {
-	Archived  bool  `json:"archived"`
-	DryRun    *bool `json:"dry_run,omitempty"`
-	WholeChat *bool `json:"whole_chat,omitempty"`
+	ActionKey *string `json:"action_key,omitzero"`
+	Archived  bool    `json:"archived"`
+	DryRun    *bool   `json:"dry_run,omitempty"`
+	WholeChat *bool   `json:"whole_chat,omitempty"`
 }
 
 type ArchiveResult struct {
-	Archived  bool    `json:"archived"`
-	Changed   bool    `json:"changed"`
-	ChatID    *string `json:"chat_id,omitzero"`
-	DryRun    bool    `json:"dry_run"`
-	MessageID int64   `json:"message_id"`
-	SourceID  int64   `json:"source_id"`
-	Verified  bool    `json:"verified"`
+	Archived  bool     `json:"archived"`
+	Changed   bool     `json:"changed"`
+	ChatID    *string  `json:"chat_id,omitzero"`
+	DryRun    bool     `json:"dry_run"`
+	MessageID int64    `json:"message_id"`
+	Receipt   *Receipt `json:"receipt,omitempty"`
+	SourceID  int64    `json:"source_id"`
+	Verified  bool     `json:"verified"`
+}
+
+func (a ArchiveResult) Validate() error {
+	var errors runtime.ValidationErrors
+	if a.Receipt != nil {
+		if v, ok := any(a.Receipt).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Receipt", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type AttachmentInfo struct {
@@ -9491,10 +9530,11 @@ func (m MessageTag) Validate() error {
 }
 
 type MessageTagChange struct {
-	Add     []string `json:"add,omitempty"`
-	DryRun  *bool    `json:"dry_run,omitempty"`
-	Mailbox *string  `json:"mailbox,omitzero"`
-	Remove  []string `json:"remove,omitempty"`
+	ActionKey *string  `json:"action_key,omitzero"`
+	Add       []string `json:"add,omitempty"`
+	DryRun    *bool    `json:"dry_run,omitempty"`
+	Mailbox   *string  `json:"mailbox,omitzero"`
+	Remove    []string `json:"remove,omitempty"`
 }
 
 func (m MessageTagChange) Validate() error {
@@ -9514,6 +9554,7 @@ func (m MessageTagChange) Validate() error {
 type MessageTagError struct {
 	ErrorData string            `json:"error" validate:"required"`
 	Message   string            `json:"message" validate:"required"`
+	Receipt   *Receipt          `json:"receipt,omitempty"`
 	Result    *MessageTagResult `json:"result,omitempty"`
 }
 
@@ -9524,6 +9565,13 @@ func (m MessageTagError) Validate() error {
 	}
 	if err := typesValidator.Var(m.Message, "required"); err != nil {
 		errors = errors.Append("Message", err)
+	}
+	if m.Receipt != nil {
+		if v, ok := any(m.Receipt).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Receipt", err)
+			}
+		}
 	}
 	if m.Result != nil {
 		if v, ok := any(m.Result).(runtime.Validator); ok {
@@ -9543,19 +9591,23 @@ func (s MessageTagError) Error() string {
 }
 
 type MessageTagResult struct {
-	AvailableTags     []MessageTag `json:"available_tags" validate:"required"`
-	Before            []string     `json:"before" validate:"required"`
-	CanCreateKeywords *bool        `json:"can_create_keywords,omitempty"`
-	DryRun            bool         `json:"dry_run"`
-	Flags             []string     `json:"flags,omitempty"`
-	Mailbox           *string      `json:"mailbox,omitzero"`
-	MessageID         int64        `json:"message_id"`
-	Provider          string       `json:"provider" validate:"required"`
-	SourceID          int64        `json:"source_id"`
-	Tags              []string     `json:"tags" validate:"required"`
-	UID               *int64       `json:"uid,omitempty" validate:"omitempty,gte=0,lte=4294967295"`
-	Uidvalidity       *int64       `json:"uidvalidity,omitempty" validate:"omitempty,gte=0,lte=4294967295"`
-	Verified          bool         `json:"verified"`
+	AvailableTags []MessageTag `json:"available_tags" validate:"required"`
+
+	// AvailableTagsOmitted True when the catalog was excluded from a replay or error snapshot.
+	AvailableTagsOmitted *bool    `json:"available_tags_omitted,omitempty"`
+	Before               []string `json:"before" validate:"required"`
+	CanCreateKeywords    *bool    `json:"can_create_keywords,omitempty"`
+	DryRun               bool     `json:"dry_run"`
+	Flags                []string `json:"flags,omitempty"`
+	Mailbox              *string  `json:"mailbox,omitzero"`
+	MessageID            int64    `json:"message_id"`
+	Provider             string   `json:"provider" validate:"required"`
+	Receipt              *Receipt `json:"receipt,omitempty"`
+	SourceID             int64    `json:"source_id"`
+	Tags                 []string `json:"tags" validate:"required"`
+	UID                  *int64   `json:"uid,omitempty" validate:"omitempty,gte=0,lte=4294967295"`
+	Uidvalidity          *int64   `json:"uidvalidity,omitempty" validate:"omitempty,gte=0,lte=4294967295"`
+	Verified             bool     `json:"verified"`
 }
 
 func (m MessageTagResult) Validate() error {
@@ -9575,6 +9627,13 @@ func (m MessageTagResult) Validate() error {
 	}
 	if err := typesValidator.Var(m.Provider, "required"); err != nil {
 		errors = errors.Append("Provider", err)
+	}
+	if m.Receipt != nil {
+		if v, ok := any(m.Receipt).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Receipt", err)
+			}
+		}
 	}
 	if err := typesValidator.Var(m.Tags, "required"); err != nil {
 		errors = errors.Append("Tags", err)
@@ -15946,6 +16005,33 @@ func (q QueryResult) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type Receipt struct {
+	Account           string   `json:"account" validate:"required"`
+	ActionKey         string   `json:"action_key" validate:"required"`
+	Actor             string   `json:"actor" validate:"required"`
+	Add               []string `json:"add,omitempty"`
+	Archived          *bool    `json:"archived,omitempty"`
+	Attempts          int64    `json:"attempts"`
+	ChatID            *string  `json:"chat_id,omitzero"`
+	CreatedAtUs       int64    `json:"created_at_us"`
+	Kind              string   `json:"kind" validate:"required"`
+	LastError         *string  `json:"last_error,omitzero"`
+	Mailbox           *string  `json:"mailbox,omitzero"`
+	MessageID         int64    `json:"message_id"`
+	Provider          string   `json:"provider" validate:"required"`
+	ProviderMessageID *string  `json:"provider_message_id,omitzero"`
+	Remove            []string `json:"remove,omitempty"`
+	SourceID          int64    `json:"source_id"`
+	Status            string   `json:"status" validate:"required"`
+	UID               *int64   `json:"uid,omitempty" validate:"omitempty,gte=0,lte=4294967295"`
+	Uidvalidity       *int64   `json:"uidvalidity,omitempty" validate:"omitempty,gte=0,lte=4294967295"`
+	UpdatedAtUs       int64    `json:"updated_at_us"`
+}
+
+func (r Receipt) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
 type Reference struct {

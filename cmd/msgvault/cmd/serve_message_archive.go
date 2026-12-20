@@ -30,20 +30,8 @@ func (a *storeAPIAdapter) ArchiveMessage(ctx context.Context, id int64, change e
 		if err != nil {
 			return err
 		}
-		if grant != nil {
-			ref := agentgrant.SourceRef{Type: source.SourceType, Identifier: source.Identifier}
-			selected, ok := grant.MatchingSource(ref)
-			if !ok {
-				return emailtags.Failure("message_not_found", "Message not found", nil, nil)
-			}
-			ctx = sourcescope.WithIncomingSenders(ctx, map[int64][]string{source.ID: selected.IncomingSenderKeys})
-			allowed, err := a.store.IncomingMessageAllowed(ctx, id)
-			if err != nil {
-				return err
-			}
-			if !allowed {
-				return emailtags.Failure("message_not_found", "Message not found", nil, nil)
-			}
+		if err := a.authorizeAction(ctx, grant, source, id); err != nil {
+			return err
 		}
 		if source.SourceType != sourceTypeGmail && source.SourceType != "" {
 			return emailtags.Failure("archive_unsupported", "Archiving is supported only for Gmail messages", nil, nil)
@@ -53,12 +41,35 @@ func (a *storeAPIAdapter) ArchiveMessage(ctx context.Context, id int64, change e
 		}
 		return nil
 	}
-	result, err := a.messageTags(ctx, id, nil, "", acquireWrite, &change, authorize)
+	result, err := a.messageTags(ctx, id, nil, "", acquireWrite, &change, authorize, actionActor(grant))
 	if failure, ok := errors.AsType[*emailtags.MessageTagError](err); grant != nil && ok && failure.Code == "message_not_found" {
 		return nil, emailtags.Failure("message_not_found", "Message not found", nil, nil)
 	}
 	if result == nil {
 		return nil, err
 	}
-	return &emailtags.ArchiveResult{MessageID: id, SourceID: result.SourceID, Archived: !slices.Contains(result.Tags, "INBOX"), Changed: slices.Contains(result.Before, "INBOX") != slices.Contains(result.Tags, "INBOX"), DryRun: result.DryRun, Verified: result.Verified}, err
+	return &emailtags.ArchiveResult{Receipt: result.Receipt, MessageID: id, SourceID: result.SourceID, Archived: !slices.Contains(result.Tags, "INBOX"), Changed: slices.Contains(result.Before, "INBOX") != slices.Contains(result.Tags, "INBOX"), DryRun: result.DryRun, Verified: result.Verified}, err
+}
+
+func (a *storeAPIAdapter) authorizeAction(ctx context.Context, grant *agentgrant.Grant, source *store.Source, id int64) error {
+	if grant != nil {
+		ref := agentgrant.SourceRef{Type: source.SourceType, Identifier: source.Identifier}
+		selected, ok := grant.MatchingSource(ref)
+		if !ok || (source.SourceType == sourceTypeBeeper && len(selected.IncomingSenderKeys) != 0) {
+			return emailtags.Failure("message_not_found", "Message not found", nil, nil)
+		}
+		if source.SourceType == sourceTypeBeeper {
+			return nil
+		}
+		ctx = sourcescope.WithIncomingSenders(ctx, map[int64][]string{source.ID: selected.IncomingSenderKeys})
+		allowed, err := a.store.IncomingMessageAllowed(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return emailtags.Failure("message_not_found", "Message not found", nil, nil)
+		}
+	}
+
+	return nil
 }

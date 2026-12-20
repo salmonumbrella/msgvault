@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/emailtags"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -163,8 +164,27 @@ func TestPersistIMAPRelocationReplacesCompleteSnapshotAtomically(t *testing.T) {
 	assert := assert.New(t)
 	fixture := seedIMAPRelocationFixture(t)
 
+	ctx := t.Context()
+	original := emailtags.Action{
+		Key: "draft", Kind: "tags", Add: []string{"Flagged"},
+		SourceID: fixture.SourceID, MessageID: fixture.TargetID, Provider: "imap", Account: "imap-relocation@example.test",
+		ProviderMessageID: "Drafts|1", Mailbox: "Drafts", UIDValidity: 7, UID: 1,
+	}
+	_, claimed, err := fixture.Store.BeginProviderActionContext(ctx, "owner", original)
+	require.NoError(err)
+	require.True(claimed)
+	other := original
+	other.Key, other.ProviderMessageID, other.UID = "other", "Drafts|3", 3
+	other.MessageID, err = fixture.Store.UpsertMessage(&store.Message{
+		SourceID: fixture.SourceID, ConversationID: fixture.ConversationID, SourceMessageID: other.ProviderMessageID, MessageType: "email",
+	})
+	require.NoError(err)
+	_, claimed, err = fixture.Store.BeginProviderActionContext(ctx, "owner", other)
+	require.NoError(err)
+	require.True(claimed)
+
 	gotID, err := fixture.Scoped.PersistIMAPRelocationWithParticipantsContext(
-		t.Context(), fixture.Guard, imapRelocationParticipants(),
+		ctx, fixture.Guard, imapRelocationParticipants(),
 		func(participantIDs []int64) *store.MessagePersistData {
 			return relocatedIMAPMessageData(fixture, participantIDs)
 		}, true,
@@ -196,6 +216,22 @@ func TestPersistIMAPRelocationReplacesCompleteSnapshotAtomically(t *testing.T) {
 	_, draftHits, err := fixture.Store.SearchMessages("draftword", 0, 10)
 	require.NoError(err)
 	assert.Zero(draftHits)
+
+	target, err := fixture.Store.MessageActionTargetContext(ctx, gotID)
+	require.NoError(err)
+	require.Equal("Sent|2", target.SourceMessageID)
+	current := original
+	current.ProviderMessageID, current.Mailbox, current.UID = target.SourceMessageID, "Sent", 2
+	_, _, err = fixture.Store.BeginProviderActionContext(ctx, "owner", current)
+	var failure *emailtags.MessageTagError
+	require.ErrorAs(err, &failure)
+	assert.Equal("action_conflict", failure.Code)
+
+	list, err := fixture.Store.ListProviderActionsContext(ctx, emailtags.ActionQuery{MessageID: gotID, Limit: 10}, "", current)
+	require.NoError(err)
+	require.Len(list.Actions, 1)
+	assert.Equal(emailtags.Unknown, list.Actions[0].Status)
+	assert.Equal(original, list.Actions[0].Action)
 }
 
 func TestPersistIMAPRelocationRequiresGuardedIMAPSyncScope(t *testing.T) {

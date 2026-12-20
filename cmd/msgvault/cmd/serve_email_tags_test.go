@@ -137,6 +137,27 @@ func TestDaemonMessageTagsGmailReconciles(t *testing.T) {
 	var failure *emailtags.MessageTagError
 	require.ErrorAs(err, &failure)
 	assert.Equal("remote_accepted_local_failed", failure.Code)
+	require.NotNil(failure.Receipt)
+	assert.Equal(emailtags.Applied, failure.Receipt.Status)
+	assert.Equal("remote_accepted_local_failed", failure.Receipt.LastError)
+
+	// Restore the original target so the same key still identifies this step.
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE messages SET source_message_id=? WHERE id=?`), "gmail-1", mid)
+	require.NoError(err)
+	a.emailTagClientFactory = func(context.Context, *store.Source) (gmail.API, error) {
+		assert.Fail("applied replay contacted Gmail")
+		return client, nil
+	}
+	change.ActionKey = failure.Receipt.Key
+	replay, err := a.MessageTags(ctx, mid, change, "", nil)
+	var warning *emailtags.MessageTagError
+	require.ErrorAs(err, &warning)
+	assert.Equal("remote_accepted_local_failed", warning.Code)
+	assert.Contains(warning.Message, "sync")
+	assert.Equal(failure.Receipt, warning.Receipt)
+	require.NotNil(replay)
+	assert.Equal(failed.Tags, replay.Tags)
+	assert.Equal(failure.Receipt, replay.Receipt)
 }
 
 func TestDaemonMessageTagsReleaseFailureKeepsSavedResult(t *testing.T) {
@@ -379,4 +400,28 @@ func TestDaemonMessageTagsIMAPNativeKeywords(t *testing.T) {
 	var encoded string
 	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT flags FROM imap_message_memberships WHERE message_id=?`), mid).Scan(&encoded))
 	assert.NotEqual("[]", encoded)
+
+	// A lost response leaves a claimed step. Check the live copy without
+	// writing even when the missing keyword would otherwise be added.
+	require.NotNil(result.Receipt)
+	for _, tag := range []string{"Next", "Missing"} {
+		action := result.Receipt.Action
+		action.Key, action.Add = "check-"+tag, []string{tag}
+		_, dispatch, err := st.BeginProviderActionContext(t.Context(), "owner", action)
+		require.NoError(err)
+		require.True(dispatch)
+		observed, err := a.MessageTags(t.Context(), mid, &emailtags.MessageTagChange{ActionKey: action.Key, Add: action.Add}, "", nil)
+		if tag == "Missing" {
+			var failure *emailtags.MessageTagError
+			require.ErrorAs(err, &failure)
+			require.NotNil(failure.Receipt)
+			assert.Equal(emailtags.Failed, failure.Receipt.Status)
+			assert.Equal(1, failure.Receipt.Attempts)
+			continue
+		}
+		require.NoError(err)
+		require.NotNil(observed.Receipt)
+		assert.Equal(emailtags.Applied, observed.Receipt.Status)
+		assert.Equal(1, observed.Receipt.Attempts)
+	}
 }

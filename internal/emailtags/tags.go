@@ -10,10 +10,11 @@ import (
 
 // MessageTagChange adds or removes tags while preserving unrelated provider tags.
 type MessageTagChange struct {
-	Add     []string `json:"add,omitempty" maxItems:"100"`
-	Remove  []string `json:"remove,omitempty" maxItems:"100"`
-	Mailbox string   `json:"mailbox,omitempty"`
-	DryRun  bool     `json:"dry_run,omitempty"`
+	ActionKey string   `json:"action_key,omitempty"`
+	Add       []string `json:"add,omitempty" maxItems:"100"`
+	Remove    []string `json:"remove,omitempty" maxItems:"100"`
+	Mailbox   string   `json:"mailbox,omitempty"`
+	DryRun    bool     `json:"dry_run,omitempty"`
 }
 
 type MessageTag struct {
@@ -22,23 +23,26 @@ type MessageTag struct {
 }
 
 type MessageTagResult struct {
-	MessageID         int64        `json:"message_id"`
-	SourceID          int64        `json:"source_id"`
-	Provider          string       `json:"provider"`
-	Mailbox           string       `json:"mailbox,omitempty"`
-	UIDValidity       uint32       `json:"uidvalidity,omitzero" format:"int64" maximum:"4294967295"`
-	UID               uint32       `json:"uid,omitzero" format:"int64" maximum:"4294967295"`
-	Flags             []string     `json:"flags,omitempty"`
-	Tags              []string     `json:"tags"`
-	Before            []string     `json:"before"`
-	AvailableTags     []MessageTag `json:"available_tags"`
-	CanCreateKeywords bool         `json:"can_create_keywords,omitempty"`
-	DryRun            bool         `json:"dry_run"`
-	Verified          bool         `json:"verified"`
+	Receipt              *Receipt     `json:"receipt,omitempty"`
+	MessageID            int64        `json:"message_id"`
+	SourceID             int64        `json:"source_id"`
+	Provider             string       `json:"provider"`
+	Mailbox              string       `json:"mailbox,omitempty"`
+	UIDValidity          uint32       `json:"uidvalidity,omitzero" format:"int64" maximum:"4294967295"`
+	UID                  uint32       `json:"uid,omitzero" format:"int64" maximum:"4294967295"`
+	Flags                []string     `json:"flags,omitempty"`
+	Tags                 []string     `json:"tags"`
+	Before               []string     `json:"before"`
+	AvailableTags        []MessageTag `json:"available_tags"`
+	AvailableTagsOmitted bool         `json:"available_tags_omitted,omitzero" doc:"True when the catalog was excluded from a replay or error snapshot."`
+	CanCreateKeywords    bool         `json:"can_create_keywords,omitempty"`
+	DryRun               bool         `json:"dry_run"`
+	Verified             bool         `json:"verified"`
 }
 
 // MessageTagError preserves the last observed result even when a write only partly applied.
 type MessageTagError struct {
+	Receipt *Receipt          `json:"receipt,omitempty"`
 	Code    string            `json:"error"`
 	Message string            `json:"message"`
 	Result  *MessageTagResult `json:"result,omitempty"`

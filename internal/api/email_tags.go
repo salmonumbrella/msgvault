@@ -57,7 +57,8 @@ func (s *Server) handleMessageTags(w http.ResponseWriter, r *http.Request) {
 	var change *emailtags.MessageTagChange
 	if r.Method == http.MethodPost {
 		change = &emailtags.MessageTagChange{}
-		if !decodeEntityRequest(w, r, change, "message tags") {
+		fields, ok := decodeEntityRequestFields(w, r, change, "message tags")
+		if !ok || !validActionKey(w, fields["action_key"] != nil, change.ActionKey) {
 			return
 		}
 		mailbox = change.Mailbox
@@ -89,7 +90,7 @@ func (s *Server) writeEmailTagError(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	case "insufficient_scope", "keywords_not_permitted":
 		status = http.StatusForbidden
-	case "stale_identity", "sync_active":
+	case "action_conflict", "stale_identity", "sync_active":
 		status = http.StatusConflict
 	case "unsupported_provider", "unsupported_keywords", "archive_unsupported":
 		status = http.StatusNotImplemented
@@ -103,6 +104,8 @@ func (s *Server) writeEmailTagError(w http.ResponseWriter, err error) {
 		snapshot := *failure.Result
 		// The full label catalog can exhaust the daemon client's error-body budget.
 		snapshot.AvailableTags = nil
+		snapshot.AvailableTagsOmitted = true
+		snapshot.Receipt = nil
 		response.Result = &snapshot
 	}
 	writeJSON(w, status, &response)

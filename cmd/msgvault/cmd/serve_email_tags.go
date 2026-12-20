@@ -17,10 +17,10 @@ import (
 var _ api.MessageTagStore = (*storeAPIAdapter)(nil)
 
 func (a *storeAPIAdapter) MessageTags(ctx context.Context, id int64, change *emailtags.MessageTagChange, mailbox string, acquireWrite func(context.Context) (func(), error)) (*emailtags.MessageTagResult, error) {
-	return a.messageTags(ctx, id, change, mailbox, acquireWrite, nil, nil)
+	return a.messageTags(ctx, id, change, mailbox, acquireWrite, nil, nil, "owner")
 }
 
-func (a *storeAPIAdapter) messageTags(ctx context.Context, id int64, change *emailtags.MessageTagChange, mailbox string, acquireWrite func(context.Context) (func(), error), archive *emailtags.ArchiveChange, authorizeArchive func(context.Context, store.EmailTagTarget) error) (*emailtags.MessageTagResult, error) {
+func (a *storeAPIAdapter) messageTags(ctx context.Context, id int64, change *emailtags.MessageTagChange, mailbox string, acquireWrite func(context.Context) (func(), error), archive *emailtags.ArchiveChange, authorizeArchive func(context.Context, store.EmailTagTarget) error, actor string) (*emailtags.MessageTagResult, error) {
 	ctx = a.invocationContext(ctx)
 	resolve := func() (store.EmailTagTarget, error) {
 		if authorizeArchive == nil && change == nil && archive == nil {
@@ -88,37 +88,58 @@ func (a *storeAPIAdapter) messageTags(ctx context.Context, id int64, change *ema
 	if locked != target {
 		return nil, emailtags.Failure("stale_identity", "Message identity changed; sync and retry", nil, nil)
 	}
-	result, err := a.providerMessageTags(ctx, source, target, change, archive, write)
-	if result != nil {
-		result.MessageID, result.SourceID = id, target.SourceID
-	}
+	current, err := a.store.GetSourceByIDContext(ctx, target.SourceID)
 	if err != nil {
-		return result, err
+		return nil, err
 	}
-	evidenceCtx, cancel := localDraftEvidenceContext(ctx)
-	defer cancel()
-	if err := a.store.SaveEmailTagsContext(evidenceCtx, target, result); err != nil {
-		return result, emailtags.Failure("remote_accepted_local_failed", "Provider tags were verified but could not be saved locally; sync the account", result, err)
+	if current.Identifier != source.Identifier || current.SourceType != source.SourceType {
+		return nil, emailtags.Failure("stale_identity", "Source changed; sync and retry", nil, nil)
 	}
-	if target.Provider == "gmail" || target.Provider == sourceTypeMSMail {
+	if err := a.authorizeTagWrite(ctx, current, target); err != nil {
+		return nil, err
+	}
+	action := emailtags.Action{MessageID: id, SourceID: target.SourceID, Provider: target.Provider, Account: source.Identifier, ProviderMessageID: target.SourceMessageID, Mailbox: target.Mailbox, UIDValidity: target.UIDValidity, UID: target.UID}
+	if archive != nil {
+		action.Kind, action.Key, action.Archived = "archive", archive.ActionKey, archive.Archived
+	} else {
+		action.Kind, action.Key, action.Add, action.Remove = "tags", change.ActionKey, change.Add, change.Remove
+	}
+	saved := false
+	result, receipt, err := runProviderAction(ctx, a.store, actor, action, func(dispatch bool) (*emailtags.MessageTagResult, error) {
+		edit, toggle := change, archive
+		if !dispatch && target.Provider != sourceTypeIMAP {
+			edit, toggle = nil, nil
+		}
+		result, err := a.providerMessageTags(ctx, current, target, edit, toggle, dispatch)
+		if result != nil {
+			result.MessageID, result.SourceID = id, target.SourceID
+		}
+		if err != nil {
+			return result, err
+		}
+		if err := verifyAction(action, result, dispatch); err != nil {
+			return result, err
+		}
+		evidenceCtx, cancel := localDraftEvidenceContext(ctx)
+		defer cancel()
+		if err := a.store.SaveEmailTagsContext(evidenceCtx, target, result); err != nil {
+			return result, tagSaveFailure(result, err)
+		}
+		saved = true
+		return result, nil
+	})
+	if result != nil {
+		result.Receipt = receipt
+	}
+	if saved && (target.Provider == "gmail" || target.Provider == sourceTypeMSMail) {
 		a.releaseDraftSourceAndRefreshCache(ctx, source, execution)
 	}
-	return result, nil
+	return result, err
 }
 
 func (a *storeAPIAdapter) providerMessageTags(ctx context.Context, source *store.Source, target store.EmailTagTarget, change *emailtags.MessageTagChange, archive *emailtags.ArchiveChange, write bool) (*emailtags.MessageTagResult, error) {
 	if target.Provider == sourceTypeMSMail {
 		state := invocationFromContext(ctx)
-		if write {
-			manager, err := newGraphMailWriteManager(state, source)
-			if err != nil {
-				return nil, emailtags.Failure("provider_unavailable", "Cannot connect to the Microsoft mailbox", nil, err)
-			}
-			granted, err := manager.HasScopes(source.Identifier)
-			if err != nil || !granted {
-				return nil, emailtags.Failure("insufficient_scope", "Microsoft category editing requires Mail.ReadWrite; reauthorize with add-o365 --graph --mail-write", nil, err)
-			}
-		}
 		factory := a.microsoftTagClientFactory
 		if factory == nil {
 			factory = func(ctx context.Context, source *store.Source, write bool) (*msmail.Client, error) {
@@ -141,12 +162,6 @@ func (a *storeAPIAdapter) providerMessageTags(ctx context.Context, source *store
 			return nil, emailtags.Failure("provider_unavailable", "Cannot connect to the Microsoft mailbox", nil, err)
 		}
 		return client.MessageTags(ctx, target.SourceMessageID, change)
-	}
-	scopes := []string{oauth.ScopeGmailModify, oauth.ScopeGmailFull}
-	if target.Provider == "gmail" && write {
-		if err := gmailDraftScopeGate(ctx, a.config, source, scopes); err != nil {
-			return nil, emailtags.Failure("insufficient_scope", "Gmail tag editing requires gmail.modify; reauthorize the account with add-account --force", nil, err)
-		}
 	}
 	factory := a.emailTagClientFactory
 	if factory == nil {
@@ -180,7 +195,11 @@ func (a *storeAPIAdapter) providerMessageTags(ctx context.Context, source *store
 		if !ok {
 			return nil, emailtags.Failure("unsupported_provider", "Source does not support IMAP keyword editing", nil, nil)
 		}
-		return imapClient.MessageKeywords(ctx, imaplib.DraftReceipt{Mailbox: target.Mailbox, UIDValidity: target.UIDValidity, UID: target.UID}, change)
+		id := imaplib.DraftReceipt{Mailbox: target.Mailbox, UIDValidity: target.UIDValidity, UID: target.UID}
+		if !write && change != nil && !change.DryRun {
+			return imapClient.ReconcileMessageKeywords(ctx, id, *change)
+		}
+		return imapClient.MessageKeywords(ctx, id, change)
 	}
 	if archive != nil {
 		archiveClient, ok := client.(gmail.MessageArchiveClient)
@@ -194,4 +213,31 @@ func (a *storeAPIAdapter) providerMessageTags(ctx context.Context, source *store
 		return nil, emailtags.Failure("unsupported_provider", "Source does not support Gmail label editing", nil, nil)
 	}
 	return tagClient.MessageTags(ctx, target.SourceMessageID, change)
+}
+
+func (a *storeAPIAdapter) authorizeTagWrite(ctx context.Context, source *store.Source, target store.EmailTagTarget) error {
+	if target.Provider == sourceTypeMSMail {
+		state := invocationFromContext(ctx)
+		manager, err := newGraphMailWriteManager(state, source)
+		if err != nil {
+			return emailtags.Failure("provider_unavailable", "Cannot connect to the Microsoft mailbox", nil, err)
+		}
+		granted, err := manager.HasScopes(source.Identifier)
+		if err != nil || !granted {
+			return emailtags.Failure("insufficient_scope", "Microsoft category editing requires Mail.ReadWrite; reauthorize with add-o365 --graph --mail-write", nil, err)
+		}
+	}
+	scopes := []string{oauth.ScopeGmailModify, oauth.ScopeGmailFull}
+	if target.Provider == "gmail" {
+		if err := gmailDraftScopeGate(ctx, a.config, source, scopes); err != nil {
+			return emailtags.Failure("insufficient_scope", "Gmail tag editing requires gmail.modify; reauthorize the account with add-account --force", nil, err)
+		}
+	}
+	return nil
+}
+
+const tagSaveFailed = "remote_accepted_local_failed"
+
+func tagSaveFailure(result *emailtags.MessageTagResult, err error) *emailtags.MessageTagError {
+	return emailtags.Failure(tagSaveFailed, "Provider tags were verified but could not be saved locally; sync the account", result, err)
 }

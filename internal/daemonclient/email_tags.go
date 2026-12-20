@@ -22,8 +22,11 @@ func (c *Client) MessageTags(ctx context.Context, id int64, change *emailtags.Me
 	path := fmt.Sprintf("/api/v1/messages/%d/tags", id)
 	var options runtime.RequestOptions = &generated.GetMessageTagsRequestOptions{Query: &generated.GetMessageTagsQuery{Mailbox: optionalString(mailbox)}}
 	if change != nil {
+		if err := c.requireActionKeySupport(ctx, change.ActionKey); err != nil {
+			return nil, err
+		}
 		method = http.MethodPost
-		options = &generated.UpdateMessageTagsRequestOptions{Body: &generated.UpdateMessageTagsBody{Add: change.Add, Remove: change.Remove, Mailbox: optionalString(change.Mailbox), DryRun: &change.DryRun}}
+		options = &generated.UpdateMessageTagsRequestOptions{Body: &generated.UpdateMessageTagsBody{ActionKey: optionalString(change.ActionKey), Add: change.Add, Remove: change.Remove, Mailbox: optionalString(change.Mailbox), DryRun: &change.DryRun}}
 	}
 	resp, err := c.doGeneratedRequestWithHTTPClient(ctx, method, path, options, c.httpClient, maxMessageTagErrorBodyBytes)
 	if err != nil {
@@ -31,6 +34,9 @@ func (c *Client) MessageTags(ctx context.Context, id int64, change *emailtags.Me
 	}
 	defer func() { _ = resp.Body.Close() }()
 	result, err := decodeMessageTagResponse[emailtags.MessageTagResult](resp, "message tags", func(err error) error { return messageTagResponseError(change, err) })
+	if err == nil && change != nil && !change.DryRun {
+		err = validateActionReceipt(change.ActionKey, result.Receipt)
+	}
 	if failure, ok := errors.AsType[*emailtags.MessageTagError](err); ok {
 		return failure.Result, err
 	}
@@ -59,7 +65,7 @@ func decodeMessageTagResponse[T any](resp *http.Response, operation string, resp
 }
 
 func messageTagResponseError(change *emailtags.MessageTagChange, cause error) error {
-	return messageWriteResponseError(change != nil && !change.DryRun, "tag update outcome is unknown; read current tags before retrying", cause)
+	return messageWriteResponseError(change != nil && !change.DryRun, "tag update outcome is unknown; read current tags before retrying. Check provider-actions for this message", cause)
 }
 
 func messageWriteResponseError(write bool, message string, cause error) error {

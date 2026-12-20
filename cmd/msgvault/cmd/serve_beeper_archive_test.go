@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -28,10 +27,10 @@ func TestBeeperArchive(t *testing.T) {
 		writes                                                                                         int
 	}{
 		{name: "archive", desired: true, whole: true, writes: 1},
-		{name: "archive during sync", desired: true, whole: true, syncActive: true, writes: 1},
+		{name: "archive during sync", desired: true, whole: true, syncActive: true, wantCode: "sync_active"},
 		{name: "unarchive", before: true, whole: true, writes: 1},
 		{name: "already archived", before: true, desired: true, whole: true},
-		{name: "already archived during sync", before: true, desired: true, whole: true, syncActive: true},
+		{name: "already archived during sync", before: true, desired: true, whole: true, syncActive: true, wantCode: "sync_active"},
 		{name: "already inbox", whole: true},
 		{name: "preview", desired: true, dry: true, whole: true},
 		{name: "explicit scope required", desired: true, wantCode: "invalid_request"},
@@ -40,7 +39,7 @@ func TestBeeperArchive(t *testing.T) {
 		{name: "account mismatch", desired: true, whole: true, wrongAccount: true, wantCode: "stale_identity"},
 		{name: "merged chat", desired: true, whole: true, merged: true, wantCode: "stale_identity"},
 		{name: "merged source", desired: true, whole: true, mergedSource: true, wantCode: "stale_identity"},
-		{name: "readback mismatch", desired: true, whole: true, ignoreWrite: true, writes: 1, wantCode: "remote_unknown"},
+		{name: "readback mismatch", desired: true, whole: true, ignoreWrite: true, writes: 1, wantCode: "verification_failed"},
 		{name: "write rejected", desired: true, whole: true, rejectWrite: true, writes: 1, wantCode: "provider_write_failed"},
 		{name: "unsupported state", desired: true, whole: true, missingState: true, wantCode: "archive_unsupported"},
 		{name: "readback failure", desired: true, whole: true, failReadback: true, writes: 1, wantCode: "remote_unknown"},
@@ -123,11 +122,15 @@ func TestBeeperArchive(t *testing.T) {
 			}
 			grant := &agentgrant.Grant{Permissions: []agentgrant.Permission{agentgrant.PermissionMessageArchive}, Sources: []agentgrant.SourceRef{ref}}
 			gates := 0
-			result, err := adapter.ArchiveMessage(t.Context(), id, emailtags.ArchiveChange{Archived: &tc.desired, DryRun: tc.dry, WholeChat: tc.whole}, grant, func(context.Context) (func(), error) {
+			result, err := adapter.ArchiveMessage(t.Context(), id, emailtags.ArchiveChange{ActionKey: "archive", Archived: &tc.desired, DryRun: tc.dry, WholeChat: tc.whole}, grant, func(context.Context) (func(), error) {
 				gates++
-				return nil, errors.New("write gate is busy")
+				return func() {}, nil
 			})
-			assertions.Zero(gates)
+			if tc.dry || tc.restricted || tc.wrongSource || tc.mergedSource || !tc.whole {
+				assertions.Zero(gates)
+			} else {
+				assertions.Equal(1, gates)
+			}
 			if tc.wantCode != "" {
 				var failure *emailtags.MessageTagError
 				requirements.ErrorAs(err, &failure)
@@ -138,6 +141,51 @@ func TestBeeperArchive(t *testing.T) {
 				assertions.Equal(tc.desired, result.Archived)
 				assertions.Equal(tc.before != tc.desired, result.Changed)
 				assertions.Equal(!tc.dry, result.Verified)
+			}
+			if tc.failReadback {
+				mu.Lock()
+				before := reads
+				assertions.Equal(tc.writes, writes)
+				tc.failReadback = false
+				mu.Unlock()
+				result, err = adapter.ArchiveMessage(t.Context(), id, emailtags.ArchiveChange{ActionKey: "archive", Archived: &tc.desired, WholeChat: true}, grant, nil)
+				requirements.NoError(err)
+				requirements.NotNil(result.Receipt)
+				assertions.Equal(emailtags.Applied, result.Receipt.Status)
+				assertions.Equal(1, result.Receipt.Attempts)
+				mu.Lock()
+				assertions.Equal(before+1, reads)
+				mu.Unlock()
+			}
+			if tc.name == "archive" {
+				ctx := t.Context()
+				requirements.NotNil(result.Receipt)
+				requirements.NoError(st.MarkMessageDeletedContext(ctx, source.ID, "message"))
+				_, err = adapter.ArchiveMessage(ctx, id, emailtags.ArchiveChange{ActionKey: "again", Archived: &tc.desired, WholeChat: true}, grant, nil)
+				var failure *emailtags.MessageTagError
+				requirements.ErrorAs(err, &failure)
+				assertions.Equal("message_not_found", failure.Code)
+				unrelated, err := st.EnsureConversation(ctx, source.ID, "!other:beeper.test", "Other")
+				requirements.NoError(err)
+				foreign, err := st.UpsertMessage(&store.Message{SourceID: source.ID, ConversationID: unrelated, SourceMessageID: "unrelated", MessageType: "chat"})
+				requirements.NoError(err)
+				q := emailtags.ActionQuery{MessageID: foreign, Key: "archive", Limit: 10}
+				history, err := adapter.ListProviderActions(ctx, q, grant)
+				requirements.NoError(err)
+				assertions.Empty(history.Actions)
+				q.MessageID = id
+				history, err = adapter.ListProviderActions(ctx, q, grant)
+				requirements.NoError(err)
+				requirements.Len(history.Actions, 1)
+				assertions.Equal(*result.Receipt, history.Actions[0])
+
+				other, err := st.UpsertMessage(&store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "second", MessageType: "chat"})
+				requirements.NoError(err)
+				list, err := adapter.ListProviderActions(t.Context(), emailtags.ActionQuery{MessageID: other, Limit: 10}, grant)
+				requirements.NoError(err)
+				requirements.Len(list.Actions, 1)
+				assertions.Equal(id, list.Actions[0].MessageID)
+				assertions.Equal(chatID, list.Actions[0].ChatID)
 			}
 			mu.Lock()
 			defer mu.Unlock()

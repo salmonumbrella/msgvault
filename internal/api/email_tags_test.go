@@ -89,6 +89,23 @@ func TestEmailTagsRoutesAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestEmailTagsVerificationReceipt(t *testing.T) {
+	receipt := &emailtags.Receipt{Key: "label", Status: emailtags.Failed}
+	result := &emailtags.MessageTagResult{Provider: "gmail", Receipt: receipt}
+	failure := emailtags.Failure("verification_failed", "readback mismatch", result, nil)
+	failure.Receipt = receipt
+	w := httptest.NewRecorder()
+	(&Server{}).writeEmailTagError(w, failure)
+	require.Equal(t, http.StatusBadGateway, w.Code)
+	var got emailtags.MessageTagError
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, receipt, got.Receipt)
+	require.NotNil(t, got.Result)
+	assert.Nil(t, got.Result.Receipt)
+	assert.Same(t, receipt, result.Receipt)
+}
+
 func TestEmailTagsPreviewRunsWhileGateHeld(t *testing.T) { //nolint:paralleltest // swaps the package-level operationGateWaitLimit
 	assert := assert.New(t)
 	require := require.New(t)

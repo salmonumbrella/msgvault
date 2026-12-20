@@ -1362,6 +1362,23 @@ func (l ListPersonRelationshipReviewsQuery) Validate() error {
 	return errors
 }
 
+type ListProviderActionsQuery struct {
+	// MessageID Archived message or a message in the Beeper chat
+	MessageID *int64 `json:"message_id,omitempty"`
+
+	// ActionKey Exact step key
+	ActionKey *string `json:"action_key,omitempty"`
+
+	// Failed Show only failed steps
+	Failed *bool `json:"failed,omitempty"`
+
+	// Limit Page size (1–100, default 50)
+	Limit *int64 `json:"limit,omitempty"`
+
+	// Offset Rows to skip (0–1000000)
+	Offset *int64 `json:"offset,omitempty"`
+}
+
 type RunQueryQuery struct {
 	// Fresh Request a background cache check including writes committed before this request
 	Fresh *bool `json:"fresh,omitempty"`
