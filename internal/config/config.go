@@ -566,7 +566,7 @@ type IdentityConfig struct {
 	Addresses []string `toml:"addresses"`
 }
 
-// FastmailSource configures the optional Fastmail identity inventory for one
+// FastmailSource configures optional Fastmail identity inventory and push for one
 // message source. A source may be selected by its stable source ID or account
 // identifier, but not both.
 type FastmailSource struct {

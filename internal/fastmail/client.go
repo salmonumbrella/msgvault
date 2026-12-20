@@ -25,7 +25,7 @@ const (
 	identityCallID = "identity"
 )
 
-// Client reads identity inventory metadata from Fastmail's JMAP endpoint.
+// Client reads mail change hints and identity inventory metadata from Fastmail's JMAP endpoint.
 type Client struct {
 	apiToken   string
 	httpClient *http.Client
@@ -153,6 +153,9 @@ func (c *Client) fetchSession(ctx context.Context, endpoint *url.URL) (sessionRe
 		return sessionResponse{}, fmt.Errorf("request JMAP session from %s: transport failure", endpoint.Host)
 	}
 	defer func() { _ = response.Body.Close() }()
+	if denied(response.StatusCode) {
+		return sessionResponse{}, fmt.Errorf("%w: HTTP status %d", ErrAccessDenied, response.StatusCode)
+	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return sessionResponse{}, fmt.Errorf(
 			"JMAP session at %s returned HTTP status %d",

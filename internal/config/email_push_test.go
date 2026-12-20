@@ -57,3 +57,13 @@ func TestEmailPushDefaultOffAndLimits(t *testing.T) {
 	requirements.NoError((EmailPushConfig{IMAPSourceIDs: []int64{1, 2, 3, 4, 5, 6, 7, 8}}).Validate())
 	requirements.Error((EmailPushConfig{IMAPSourceIDs: []int64{1, 2, 3, 4, 5, 6, 7, 8, 9}}).Validate())
 }
+
+func TestEmailPushFastmailIDs(t *testing.T) {
+	cfg := EmailPushConfig{IMAPSourceIDs: []int64{1}}
+	for _, ids := range [][]int64{{0}, {-1}, {2, 2}, {1}, {2, 3, 4, 5, 6, 7, 8, 9}} {
+		cfg.FastmailSourceIDs = ids
+		require.Error(t, cfg.Validate())
+	}
+	cfg.FastmailSourceIDs = []int64{2, 3, 4, 5, 6, 7, 8}
+	require.NoError(t, cfg.Validate())
+}

@@ -756,15 +756,15 @@ save tokens to `tokens/mscalendar_<email>.json`.
 ### `[[fastmail]]`
 
 Add `[[fastmail]]` entries for an optional, source-scoped Fastmail JMAP
-identity inventory. This does not replace IMAP credentials: add and sync your
-mailbox as usual, then use the API token only to discover masked and send-as
-addresses belonging to that source.
+identity inventory or [mail change notifications](#email_push). Add and sync
+your mailbox with IMAP credentials as usual. The API token lets msgvault
+discover masked and send-as addresses or watch for mail changes when enabled.
 
 | Key | Default | Description |
 |---|---|---|
 | `source_id` | — | Positive numeric archive source ID; mutually exclusive with `account` |
 | `account` | — | Unambiguous source identifier or display name; mutually exclusive with `source_id` |
-| `api_token` | (required) | Fastmail API token used for the JMAP identity inventory |
+| `api_token` | (required) | Fastmail API token with access to the selected JMAP features |
 | `auto_confirm_identities` | `false` | Refresh and apply strong provider identity evidence after successful mailbox syncs |
 
 You must set exactly one of `source_id` or `account`. Use `source_id` when two
@@ -1641,7 +1641,7 @@ enabled = true
 
 ### `[email_push]`
 
-Use IMAP INBOX hints or mailbox-wide Gmail notifications to prompt the existing
+Use IMAP INBOX hints or Fastmail or Gmail notifications to prompt the existing
 incremental sync. Push is off by default and still requires an enabled polling
 schedule for every selected source. Register and sync each mailbox normally,
 then use its numeric source ID from `msgvault list-accounts`.
@@ -1661,7 +1661,7 @@ enabled = true
 Copy the source's exact ACCOUNT identifier into `accounts.email`. A display name
 or alias can still be used for ordinary scheduled sync, but push requires the
 canonical identifier to keep hints bound to the selected source. Duplicate or
-nonpositive IDs and more than eight IMAP watchers are rejected when loading
+nonpositive IDs and more than eight combined IMAP and Fastmail watchers are rejected when loading
 config. Sources that are missing, retired, non-IMAP, or lack a single enabled
 account schedule log a warning at startup and keep polling fallback instead of
 stopping the daemon.
@@ -1678,6 +1678,37 @@ backoff; unsupported IDLE or an authentication/configuration failure stops the
 listener and logs polling fallback. Sources removed, retired, or replaced after
 startup cannot receive a pending push sync. Embeddings keep their existing
 asynchronous post-sync behavior. Restart the daemon after changing push settings.
+
+#### Fastmail notifications
+
+For a Fastmail mailbox, put its IMAP source ID in `fastmail_source_ids` and
+use the same ID in `[[fastmail]]`. Give the API token Mail access. If an
+entry already exists for the mailbox, update it in place. Keep its exact
+account identifier in an enabled schedule.
+
+```toml
+[email_push]
+fastmail_source_ids = [19]
+
+[[fastmail]]
+source_id = 19
+api_token = "<Fastmail API token>"
+
+[[accounts]]
+email = "imaps://owner@imap.fastmail.com:993"
+schedule = "*/30 * * * *"
+enabled = true
+```
+
+Restart the daemon to open an outgoing JMAP event stream. A message or
+folder change in the token's primary mail account prompts the usual IMAP
+sync. Use a token for the selected mailbox. An inventory entry alone opens
+no stream. Choose either Fastmail or IMAP IDLE for each source.
+
+The daemon retries interrupted streams with backoff. Connecting alone
+doesn't trigger a sync, so polling covers missed changes. If Fastmail
+denies access, polling continues. Update the token and restart the daemon
+to resume notifications.
 
 #### Gmail notifications
 

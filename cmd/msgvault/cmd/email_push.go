@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/fastmail"
 	"go.kenn.io/msgvault/internal/gmail"
 	imaplib "go.kenn.io/msgvault/internal/imap"
 	"go.kenn.io/msgvault/internal/jobctx"
@@ -79,6 +80,7 @@ type emailPushBinding struct {
 	sourceType string
 	identifier string
 	token      string
+	fastmail   *fastmail.Client
 }
 
 func (b emailPushBinding) current(ctx context.Context, st *store.Store) (*store.Source, error) {
@@ -107,9 +109,12 @@ func emailPushBindings(ctx context.Context, cfg *config.Config, st *store.Store,
 		sourceType string
 		label      string
 	}
-	selected := make([]selection, 0, len(cfg.EmailPush.IMAPSourceIDs)+len(cfg.EmailPush.Gmail))
+	selected := make([]selection, 0, len(cfg.EmailPush.IMAPSourceIDs)+len(cfg.EmailPush.FastmailSourceIDs)+len(cfg.EmailPush.Gmail))
 	for _, id := range cfg.EmailPush.IMAPSourceIDs {
 		selected = append(selected, selection{id: id, sourceType: sourceTypeIMAP, label: "IMAP"})
+	}
+	for _, id := range cfg.EmailPush.FastmailSourceIDs {
+		selected = append(selected, selection{id: id, sourceType: sourceTypeIMAP, label: "Fastmail"})
 	}
 	for _, entry := range cfg.EmailPush.Gmail {
 		selected = append(selected, selection{id: entry.SourceID, sourceType: sourceTypeGmail, label: "Gmail"})
@@ -165,7 +170,16 @@ func emailPushBindings(ctx context.Context, cfg *config.Config, st *store.Store,
 			logger.Warn(skipMsg, "source_id", id, "reason", "source shares a canonical account key")
 			continue
 		}
-		bindings[src.Identifier] = emailPushBinding{sourceID: id, sourceType: src.SourceType, identifier: src.Identifier, token: token}
+		binding := emailPushBinding{sourceID: id, sourceType: src.SourceType, identifier: src.Identifier, token: token}
+		if item.label == "Fastmail" {
+			configured, err := cfg.FastmailSourceFor(st, id)
+			if err != nil || configured == nil {
+				logger.Warn(skipMsg, "source_id", id, "reason", "requires one matching [[fastmail]] configuration")
+				continue
+			}
+			binding.fastmail = fastmail.NewClient(configured.APIToken, nil)
+		}
+		bindings[src.Identifier] = binding
 	}
 	return bindings, nil
 }
@@ -321,6 +335,10 @@ func startEmailPush(ctx context.Context, cfg *config.Config, st *store.Store, sc
 
 func runIMAPPushListener(ctx context.Context, binding emailPushBinding, st *store.Store, sched *scheduler.Scheduler, state *invocation, retryDelay func(int) time.Duration) {
 	logger := state.logger
+	label := "email push IMAP"
+	if binding.fastmail != nil {
+		label = "email push Fastmail"
+	}
 	if retryDelay == nil {
 		retryDelay = imapPushRetryDelay
 	}
@@ -328,7 +346,7 @@ func runIMAPPushListener(ctx context.Context, binding emailPushBinding, st *stor
 	defer stop()
 	retry := func(attempt int) bool {
 		delay := retryDelay(attempt)
-		logger.Warn("email push IMAP reconnecting; polling fallback retained", "source_id", binding.sourceID, "retry_in", delay)
+		logger.Warn(label+" reconnecting; polling fallback retained", "source_id", binding.sourceID, "retry_in", delay)
 		return waitEmailPushRetry(listenerCtx, delay)
 	}
 	for attempt := 0; listenerCtx.Err() == nil; attempt++ {
@@ -346,54 +364,65 @@ func runIMAPPushListener(ctx context.Context, binding emailPushBinding, st *stor
 			}
 			continue
 		}
-		watcher, err := newEmailPushIMAPWatcher(listenerCtx, src, state)
-		if err == nil {
-			sessionCtx, cancelSession := context.WithCancelCause(listenerCtx)
-			admit := func() {
-				if _, err := binding.current(sessionCtx, st); err != nil {
-					if errors.Is(err, errEmailPushBinding) {
-						stop()
-					}
-					cancelSession(err)
-					return
-				}
-				if _, err := sched.WakeAccount(binding.identifier); err != nil {
+
+		sessionCtx, cancelSession := context.WithCancelCause(listenerCtx)
+		admit := func() {
+			if _, err := binding.current(sessionCtx, st); err != nil {
+				if errors.Is(err, errEmailPushBinding) {
 					stop()
 				}
+				cancelSession(err)
+				return
 			}
-			connected := false
-			err = watcher.WatchInbox(sessionCtx, func() {
-				if !connected {
-					connected = true
-					attempt = 0
-					logger.Info("email push IMAP listener connected", "source_id", binding.sourceID)
-				}
-				admit()
-			})
-			// Capture before cleanup: only a failed source check should force
-			// a reconnect, not cancelSession's ordinary cancellation below.
-			cause := context.Cause(sessionCtx)
-			cancelSession(nil)
-			_ = watcher.Close()
-			if cause != nil && listenerCtx.Err() == nil {
-				err = imaplib.ErrIdleDisconnected
+			if _, err := sched.WakeAccount(binding.identifier); err != nil {
+				stop()
 			}
 		}
+		connected := false
+		err = binding.watch(sessionCtx, src, state, func() {
+			if !connected {
+				connected = true
+				attempt = 0
+				logger.Info(label+" listener connected", "source_id", binding.sourceID)
+			}
+			admit()
+		})
+		// Capture before cleanup: only a failed source check should force
+		// a reconnect, not cancelSession's ordinary cancellation below.
+		cause := context.Cause(sessionCtx)
+		cancelSession(nil)
+
 		if listenerCtx.Err() != nil {
 			return
 		}
-		if !errors.Is(err, imaplib.ErrIdleDisconnected) {
+		disconnected := errors.Is(err, imaplib.ErrIdleDisconnected)
+		if binding.fastmail != nil {
+			disconnected = !errors.Is(err, fastmail.ErrAccessDenied)
+		}
+		if cause == nil && !disconnected {
 			reason := "authentication or configuration failure"
 			if errors.Is(err, imaplib.ErrIdleUnsupported) {
 				reason = "IDLE unsupported"
 			}
-			logger.Warn("email push IMAP listener stopped; polling fallback retained", "source_id", binding.sourceID, "reason", reason)
+			logger.Warn(label+" listener stopped; polling fallback retained", "source_id", binding.sourceID, "reason", reason)
 			return
 		}
 		if !retry(attempt) {
 			return
 		}
 	}
+}
+
+func (b emailPushBinding) watch(ctx context.Context, src *store.Source, state *invocation, wake func()) error {
+	if b.fastmail != nil {
+		return b.fastmail.WatchMail(ctx, wake)
+	}
+	watcher, err := newEmailPushIMAPWatcher(ctx, src, state)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = watcher.Close() }()
+	return watcher.WatchInbox(ctx, wake)
 }
 
 func imapPushRetryDelay(attempt int) time.Duration {

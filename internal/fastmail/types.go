@@ -6,6 +6,7 @@ import (
 )
 
 const (
+	mailCapability        = "urn:ietf:params:jmap:mail"
 	CoreCapability        = "urn:ietf:params:jmap:core"
 	SubmissionCapability  = "urn:ietf:params:jmap:submission"
 	MaskedEmailCapability = "https://www.fastmail.com/dev/maskedemail"
@@ -51,6 +52,7 @@ func (e *ObjectLimitError) Error() string {
 }
 
 type sessionResponse struct {
+	EventSourceURL  string                    `json:"eventSourceUrl"`
 	APIURL          string                    `json:"apiUrl"`
 	Capabilities    map[string]jsontext.Value `json:"capabilities"`
 	Accounts        map[string]sessionAccount `json:"accounts"`

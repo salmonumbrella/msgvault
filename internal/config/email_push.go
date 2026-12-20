@@ -6,20 +6,23 @@ import "errors"
 // lists disable listeners. Every selected source still needs an enabled account
 // polling schedule, checked against the archive when the daemon starts.
 type EmailPushConfig struct {
-	IMAPSourceIDs []int64           `toml:"imap_source_ids"`
-	Gmail         []GmailPushConfig `toml:"gmail"`
+	IMAPSourceIDs     []int64           `toml:"imap_source_ids"`
+	FastmailSourceIDs []int64           `toml:"fastmail_source_ids"`
+	Gmail             []GmailPushConfig `toml:"gmail"`
 }
 
 func (c EmailPushConfig) Validate() error {
-	if len(c.IMAPSourceIDs) > 8 {
-		return errors.New("email_push.imap_source_ids supports at most eight sources")
+	if len(c.IMAPSourceIDs)+len(c.FastmailSourceIDs) > 8 {
+		return errors.New("email_push.imap_source_ids and email_push.fastmail_source_ids support at most eight sources")
 	}
 	seen := make(map[int64]bool, len(c.IMAPSourceIDs))
-	for _, id := range c.IMAPSourceIDs {
-		if id <= 0 || seen[id] {
-			return errors.New("email_push.imap_source_ids requires unique positive source IDs")
+	for _, ids := range [][]int64{c.IMAPSourceIDs, c.FastmailSourceIDs} {
+		for _, id := range ids {
+			if id <= 0 || seen[id] {
+				return errors.New("email_push.imap_source_ids and email_push.fastmail_source_ids require unique positive source IDs")
+			}
+			seen[id] = true
 		}
-		seen[id] = true
 	}
 	return ValidateGmailPushConfigs(c.Gmail)
 }
