@@ -34,7 +34,7 @@ type conversationBatch struct {
 
 // Graph list helpers concatenate pages. Bound writer ownership to the same
 // 50-message size we request, even for a full channel history.
-func (imp *Importer) persistMessages(ctx context.Context, convID, sourceID int64, messages []ChatMessage, scope conversationBatch, sum *ImportSummary) ([]int64, error) {
+func (imp *Importer) persistMessages(ctx context.Context, convID, sourceID int64, messages []ChatMessage, scope conversationBatch, sum *ImportSummary) error {
 	var ids []int64
 	var replies []*ChatMessage
 	var first error
@@ -43,7 +43,7 @@ func (imp *Importer) persistMessages(ctx context.Context, convID, sourceID int64
 		next := *sum
 		for i := range batch {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return err
 			}
 			p := &page[i]
 			p.gm = &batch[i]
@@ -81,36 +81,25 @@ func (imp *Importer) persistMessages(ctx context.Context, convID, sourceID int64
 			return ctx.Err()
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		*sum = next
 		// Keep failure reports and meeting enrichment (which may call Graph)
 		// outside the transaction. Surface a hard error after saving its peers.
 		for i := range page {
 			p := &page[i]
-			if p.err != nil {
-				if p.gm.DeletedDateTime == nil {
-					if first == nil {
-						first = p.err
-					}
-					continue
-				}
-				*scope.complete = false
-				if err := imp.recordDeletionFailure(ctx, sum, p.key, p.err); err != nil {
-					return nil, fmt.Errorf("save deletion of Teams post %s: %w; record failure: %w", p.key, p.err, err)
-				}
-				// The meeting note has its own deletion marker. Try it even if
-				// the chat tombstone failed.
-			} else if p.id != 0 {
+			if p.err == nil && p.id != 0 {
 				ids = append(ids, p.id)
 				if p.gm.ReplyToID != "" {
 					replies = append(replies, p.gm)
 				}
 			}
-			if scope.afterCommit != nil {
-				if err := scope.afterCommit(p.gm, p.id); err != nil {
-					return nil, err
-				}
+			err := imp.finishMessage(ctx, p, scope, sum)
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+			if first == nil {
+				first = err
 			}
 		}
 		if first != nil {
@@ -122,19 +111,41 @@ func (imp *Importer) persistMessages(ctx context.Context, convID, sourceID int64
 	for _, gm := range replies {
 		if err := imp.store.SetReplyToContext(ctx, sourceID, scope.key(gm.ID), scope.key(gm.ReplyToID)); err != nil {
 			if !scope.channel {
-				return nil, errors.Join(first, err)
+				return errors.Join(first, err)
 			}
 			sum.Errors++
 		}
 	}
 	if _, err := imp.store.RefreshConversationPolicyIfNeeded(ctx, []int64{convID}, time.Now()); err != nil {
-		return nil, errors.Join(first, err)
+		return errors.Join(first, err)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return err
 	}
 	imp.enqueueEmbeddings(ctx, scope.opts, sum, ids)
-	return ids, errors.Join(first, ctx.Err())
+	return errors.Join(first, ctx.Err())
+}
+
+func (imp *Importer) finishMessage(ctx context.Context, p *preparedMessage, scope conversationBatch, sum *ImportSummary) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var reportErr error
+	if p.err != nil {
+		if p.gm.DeletedDateTime == nil {
+			return p.err
+		}
+		*scope.complete = false
+		if err := imp.recordDeletionFailure(ctx, sum, p.key, p.err); err != nil {
+			reportErr = fmt.Errorf("save deletion of Teams post %s: %w; record failure: %w", p.key, p.err, err)
+		}
+		// The meeting note has its own deletion marker. Try it even if
+		// saving or reporting the chat tombstone failed.
+	}
+	if scope.afterCommit != nil {
+		return errors.Join(reportErr, scope.afterCommit(p.gm, p.id))
+	}
+	return reportErr
 }
 
 func (imp *Importer) prepareMessage(ctx context.Context, convID, sourceID int64, p *preparedMessage, opts ImportOptions, sum *ImportSummary) error {

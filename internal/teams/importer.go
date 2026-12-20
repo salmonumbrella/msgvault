@@ -319,7 +319,7 @@ func (imp *Importer) syncChats(ctx context.Context, sourceID, syncID int64, opts
 		if opts.Limit > 0 {
 			convCount = min(convCount, opts.Limit)
 		}
-		_, err = imp.persistMessages(ctx, convID, sourceID, msgs[:convCount], conversationBatch{
+		err = imp.persistMessages(ctx, convID, sourceID, msgs[:convCount], conversationBatch{
 			key:  func(id string) string { return chatSourceMessageID(ch.ID, id) },
 			opts: chatOpts, to: toRecips, complete: &chatComplete,
 			afterCommit: func(gm *ChatMessage, messageID int64) error {
@@ -685,7 +685,7 @@ func (imp *Importer) syncChannels(ctx context.Context, sourceID, syncID int64, o
 				Type:             conversationTypeChannel,
 				ParticipantCount: roster.policyCount(opts.MediaPolicy),
 			}
-			_, err = imp.persistMessages(ctx, convID, sourceID, collected[:convCount], conversationBatch{
+			err = imp.persistMessages(ctx, convID, sourceID, collected[:convCount], conversationBatch{
 				key:  func(id string) string { return channelSourceMessageID(team.ID, ch.ID, id) },
 				opts: channelOpts, complete: &channelComplete, channel: true,
 			}, sum)

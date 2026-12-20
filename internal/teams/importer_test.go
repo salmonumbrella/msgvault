@@ -4552,10 +4552,17 @@ func TestTeamsRetriesFailedDeletion(t *testing.T) {
 }
 
 func TestDeletionFailureReportWriteFails(t *testing.T) {
-	for _, kind := range []string{"chat", "channel"} {
+	for _, kind := range []string{"chat", "channel", "meeting"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newTeamsDeletionFixture(t, kind)
-			installFailingTeamsDeletionTrigger(t, f.st)
+			before := f.position(t)
+			failedID := f.messageID()
+			if kind == "meeting" {
+				failedID = chatSourceMessageID("chat1", "m2")
+				installTeamsDeletionTrigger(t, f.st, "NEW.deleted_from_source_at IS NOT NULL AND NEW.source_message_id LIKE 'chat:%'")
+			} else {
+				installFailingTeamsDeletionTrigger(t, f.st)
+			}
 			var query string
 			if f.st.IsPostgreSQL() {
 				query = `CREATE FUNCTION fail_teams_item() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'item blocked'; END; $$ LANGUAGE plpgsql; CREATE TRIGGER fail_teams_item BEFORE INSERT ON sync_run_items FOR EACH ROW EXECUTE FUNCTION fail_teams_item()`
@@ -4567,13 +4574,17 @@ func TestDeletionFailureReportWriteFails(t *testing.T) {
 			f.phase.Store(1)
 			_, err = f.imp.Import(t.Context(), f.opts)
 			require.Error(t, err)
-			require.ErrorContains(t, err, f.messageID())
+			require.ErrorContains(t, err, failedID)
 			require.ErrorContains(t, err, "deletion blocked")
 			require.ErrorContains(t, err, "item blocked")
 			run, err := f.st.GetLatestSync(f.sourceID)
 			require.NoError(t, err)
 			assert.Equal(t, store.SyncStatusFailed, run.Status)
-			assert.Contains(t, run.ErrorMessage.String, f.messageID())
+			assert.Equal(t, before, f.position(t))
+			if kind == "meeting" {
+				assert.True(t, f.deleted(t), "a failed report must not skip the meeting note deletion")
+			}
+			assert.Contains(t, run.ErrorMessage.String, failedID)
 			assert.Contains(t, run.ErrorMessage.String, "deletion blocked")
 			assert.Contains(t, run.ErrorMessage.String, "item blocked")
 		})

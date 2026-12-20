@@ -35,6 +35,9 @@ Examples:
   msgvault sync-teams user@company.com --full`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if syncTeamsLimit < 0 {
+			return errors.New("--limit must be nonnegative")
+		}
 		state := invocationFromCommand(cmd)
 		if state == nil || state.cfg == nil || state.logger == nil {
 			return errors.New("configuration is unavailable")

@@ -140,3 +140,58 @@ WHEN NEW.body='Synthetic message 25' BEGIN SELECT RAISE(ABORT,'index blocked'); 
 	require.Equal(t, 49, indexed)
 	require.Equal(t, 50, archived)
 }
+
+func TestTeamsPageMeetingFailureFinishesCommittedPeers(t *testing.T) {
+	st := testutil.NewSQLiteTestStore(t)
+	_, err := st.DB().ExecContext(t.Context(), `CREATE TRIGGER reject_first_note BEFORE INSERT ON messages
+		WHEN NEW.source_message_id='call:meeting:first'
+		BEGIN SELECT RAISE(ABORT,'meeting note blocked'); END`)
+	require.NoError(t, err)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if selfChatAbsent(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/me/chats":
+			_, _ = fmt.Fprint(w, `{"value":[{"id":"meeting","chatType":"meeting"}]}`)
+		case strings.HasSuffix(r.URL.Path, "/members"):
+			_, _ = fmt.Fprint(w, `{"value":[]}`)
+		case strings.HasSuffix(r.URL.Path, "/messages"):
+			_, _ = fmt.Fprint(w, `{"value":[
+				{"id":"first","createdDateTime":"2025-01-01T01:00:00Z","lastModifiedDateTime":"2025-01-01T01:00:00Z",
+				 "eventDetail":{"@odata.type":"#microsoft.graph.callEndedEventMessageDetail","callId":"call-1","callDuration":"PT30M"}},
+				{"id":"child","replyToId":"parent","createdDateTime":"2025-01-01T01:02:00Z","lastModifiedDateTime":"2025-01-01T01:02:00Z","body":{"contentType":"text","content":"reply"}},
+				{"id":"parent","createdDateTime":"2025-01-01T01:01:00Z","lastModifiedDateTime":"2025-01-01T01:01:00Z","body":{"contentType":"text","content":"parent"}},
+				{"id":"last","createdDateTime":"2025-01-01T02:00:00Z","lastModifiedDateTime":"2025-01-01T02:00:00Z",
+				 "eventDetail":{"@odata.type":"#microsoft.graph.callEndedEventMessageDetail","callId":"call-2","callDuration":"PT30M"}}
+			]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	queue := &recordingEnqueuer{}
+	imp := NewImporter(st, NewClient(srv.URL, func(context.Context) (string, error) { return "synthetic", nil }, 1000))
+	sum, err := imp.Import(t.Context(), ImportOptions{Email: "owner@example.test", EmbedEnqueuer: queue})
+	require.ErrorContains(t, err, "meeting note blocked")
+	require.EqualValues(t, 4, sum.MessagesAdded)
+	run, err := st.GetLatestSync(sum.SourceID)
+	require.NoError(t, err)
+	require.Equal(t, store.SyncStatusFailed, run.Status)
+	state, err := LoadSyncState(run.CursorBefore.String)
+	require.NoError(t, err)
+	require.Empty(t, state.ChatCursor("meeting"))
+
+	var ids []int64
+	for _, key := range []string{"first", "child", "parent", "last"} {
+		ids = append(ids, messageIDBySourceMessageID(t, st, chatSourceMessageID("meeting", key)))
+	}
+	require.ElementsMatch(t, ids, queue.ids)
+	var parent int64
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT reply_to_message_id FROM messages WHERE id=?`, ids[1]).Scan(&parent))
+	require.Equal(t, ids[2], parent)
+	require.Positive(t, messageIDBySourceMessageID(t, st, "call:meeting:last"))
+}
