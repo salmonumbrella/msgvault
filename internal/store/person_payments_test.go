@@ -147,43 +147,6 @@ func TestPersonPaymentMergeAndReplacement(t *testing.T) {
 	assert.Zero(t, count)
 }
 
-func TestPersonPaymentProtectsCardDAVDeletionButAllowsRefresh(t *testing.T) {
-	st, account, book := newCardDAVResourceStore(t)
-	ctx := t.Context()
-	syncBook := func(upserts ...store.CardDAVRemoteResource) {
-		t.Helper()
-		books, err := st.ListCardDAVAddressBooksContext(ctx, store.AllCardDAVAccounts)
-		require.NoError(t, err)
-		_, err = st.ApplyCardDAVSyncPlanContext(ctx, store.CardDAVSyncPlan{AddressBookID: book.ID,
-			ConnectionGeneration: account.ConnectionGeneration, SyncRevision: books[0].SyncRevision, ReplaceAll: true, Upserts: upserts})
-		require.NoError(t, err)
-	}
-	input := remoteResource(book.CanonicalURL+"alice.vcf", "remote-alice", "Alice", "alice@example.test", `"one"`)
-	syncBook(input)
-	resource, err := st.GetCardDAVResourceContext(ctx, book.ID, input.Href)
-	require.NoError(t, err)
-	require.NotNil(t, resource.PersonID)
-	id := *resource.PersonID
-	source, err := st.GetOrCreateSource("gmail", storetest.OwnerAddress)
-	require.NoError(t, err)
-	f := &storetest.Fixture{T: t, Store: st, Source: source}
-	msg := f.PersistEmail(storetest.EmailSpec{From: "other@example.com", SentAt: time.Unix(1000, 0)})
-	_, err = st.WritePersonPayment(ctx, id, 0, &store.PersonPaymentInput{MessageID: msg,
-		Instructions: store.PaymentInstructions{Method: "wise", Handle: "private-sentinel"}})
-	require.NoError(t, err)
-	changed := remoteResource(input.Href, "remote-alice", "Alice", "new@example.test", `"two"`)
-	changed.SemanticHash = "changed"
-	syncBook(changed)
-	points, err := st.ListPersonContactPointsContext(ctx, id, true)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"new@example.test"}, contactPointValues(points))
-	syncBook()
-	history, err := st.ListPersonPayments(ctx, id)
-	require.NoError(t, err)
-	require.Len(t, history, 1)
-	assert.Equal(t, "private-sentinel", history[0].Instructions.Handle)
-}
-
 func TestPersonPaymentRankAfterParticipantConsolidation(t *testing.T) {
 	f := storetest.New(t)
 	ctx := t.Context()

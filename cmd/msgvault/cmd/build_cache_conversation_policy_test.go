@@ -69,7 +69,15 @@ func TestBuildCacheExportsColdLexicalButNotRelationships(t *testing.T) {
 	assertions := assert.New(t)
 
 	c, s := policyCacheFixture(t)
-	_, err := buildCache(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
+	// Confirm a payment from the full-tier message so filtering cold rooms
+	// cannot account for its absence from the published analytics.
+	person, _, err := s.CreatePersonFromParticipant(1)
+	requirements.NoError(err)
+	_, err = s.WritePersonPayment(t.Context(), person.ID, 0, &store.PersonPaymentInput{
+		MessageID: 1, Instructions: store.PaymentInstructions{Method: "wise", Handle: "private-sentinel"},
+	})
+	requirements.NoError(err)
+	_, err = buildCache(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
 	requirements.NoError(err)
 	state, err := query.ReadCacheSyncState(c.AnalyticsDir())
 	requirements.NoError(err)
@@ -138,6 +146,13 @@ func TestBuildCacheExportsColdLexicalButNotRelationships(t *testing.T) {
 	requirements.NoError(err)
 	requirements.NotNil(result)
 	assertions.EqualValues(1, result.Rows[0][0])
+	assertions.NoDirExists(filepath.Join(c.AnalyticsDir(), "person_payment_versions"))
+	result, _, err = runDaemonSQLQueryWithJobs(t.Context(), c, s, e,
+		"SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'person_payment_versions'",
+		daemonSQLQueryOptions{archiveOnly: true}, jobs)
+	requirements.NoError(err)
+	requirements.NotNil(result)
+	assertions.EqualValues(0, result.Rows[0][0])
 }
 
 func TestBuildCacheFullRebuildReconcilesPolicyChange(t *testing.T) {

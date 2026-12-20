@@ -100,9 +100,6 @@ func TestArchiveDuckDBEngineRestrictsSQLToAnalytics(t *testing.T) {
 	requirements.NoError(err)
 	assert.Equal(t, [][]any{{"sender@example.com", int64(1)}}, result.Rows)
 
-	_, err = engine.QuerySQL(t.Context(), "SELECT instructions FROM person_payment_versions")
-	requirements.Error(err)
-
 	for _, reader := range []string{"read_text", "read_blob", "read_csv_auto"} {
 		t.Run(reader, func(t *testing.T) {
 			_, err := engine.QuerySQL(t.Context(), fmt.Sprintf("SELECT * FROM %s('%s')", reader, escapePath(outside)))

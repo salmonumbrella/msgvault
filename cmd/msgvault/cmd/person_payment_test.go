@@ -48,12 +48,17 @@ func TestPersonPaymentCLIThroughDaemon(t *testing.T) {
 	output, err := run("", "list", personID)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"versions":[]}`, output)
-	for _, bad := range []string{`{"private-sentinel":true}`, `{"message_id":"private-sentinel"}`, `{} {}`, `{"instructions":{"method":"venmo","handle":"private-sentinel"},"message_id":-1}`} {
+	input := fmt.Sprintf(`{"instructions":{"method":"venmo","handle":"@private-sentinel"},"message_id":%d}`, msg)
+	unknown := strings.TrimSuffix(input, "}") + `,"private-sentinel":true}`
+	for _, bad := range []string{
+		unknown, input + " {}",
+		strings.Replace(input, fmt.Sprintf(`"message_id":%d`, msg), `"message_id":"private-sentinel"`, 1),
+		`{"instructions":{"method":"venmo","handle":"private-sentinel"},"message_id":-1}`,
+	} {
 		output, err = run(bad, "add", personID)
 		require.Error(t, err)
 		assert.NotContains(t, err.Error()+output, "private-sentinel")
 	}
-	input := fmt.Sprintf(`{"instructions":{"method":"venmo","handle":"@private-sentinel"},"message_id":%d}`, msg)
 	mutate := func(input string, args ...string) string {
 		t.Helper()
 		out, err := run(input, args...)
@@ -70,11 +75,18 @@ func TestPersonPaymentCLIThroughDaemon(t *testing.T) {
 	assert.Equal(t, second, mutate("", "retire", personID, second))
 	output, err = run("", "list", personID)
 	require.NoError(t, err)
-	assert.Contains(t, output, "@private-sentinel")
-	assert.Contains(t, output, "@replacement")
-	assert.Contains(t, output, "superseded_by")
-	assert.Contains(t, output, `"evidence_status":"available"`)
-	assert.Contains(t, output, `"source_identifier":"test@example.com"`)
+	var history api.PersonPaymentList
+	require.NoError(t, json.Unmarshal([]byte(output), &history))
+	require.Len(t, history.Versions, 2)
+	// Both versions share an effective date, so the later ID sorts first in history.
+	replacement, original := history.Versions[0], history.Versions[1]
+	require.Equal(t, second, strconv.FormatInt(replacement.ID, 10))
+	assert.NotNil(t, replacement.RetiredAt)
+	assert.Equal(t, "@replacement", replacement.Instructions.Handle)
+	assert.Equal(t, &replacement.ID, original.SupersededBy)
+	assert.Equal(t, "@private-sentinel", original.Instructions.Handle)
+	assert.Equal(t, "available", original.EvidenceStatus)
+	assert.Equal(t, storetest.OwnerAddress, original.SourceIdentifier)
 	for _, method := range []string{http.MethodPut, http.MethodDelete} {
 		invalid := httptest.NewRequest(method, "/api/v1/people/"+personID+"/payments/0", strings.NewReader(input))
 		invalid.Header.Set("Content-Type", "application/json")
@@ -83,7 +95,7 @@ func TestPersonPaymentCLIThroughDaemon(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, denied.Code)
 		assert.Contains(t, denied.Body.String(), "invalid_version")
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/people/"+personID+"/payments", strings.NewReader(`{"private-sentinel":true}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/people/"+personID+"/payments", strings.NewReader(unknown))
 	req.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	srv.Router().ServeHTTP(recorder, req)
