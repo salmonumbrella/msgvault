@@ -39,7 +39,7 @@ func TestArchiveMessageToolPolicyAndArguments(t *testing.T) {
 	assert.Equal(t, true, result["isError"])
 	assert.True(t, backend.change.DryRun)
 	failure := emailtags.Failure("archive_unsupported", "Gmail only", nil, nil)
-	failure.Receipt = &emailtags.Receipt{Action: emailtags.Action{Key: "step"}, Status: emailtags.Failed}
+	failure.Receipt = &emailtags.Receipt{Key: "step", Status: emailtags.Failed}
 	backend.failure = failure
 	result = rawCallTool(t, opts, ToolArchiveMessage, map[string]any{"message_id": float64(7), "archived": true, "action_key": "step"})
 	assert.Equal(t, "step", backend.change.ActionKey)
@@ -57,7 +57,7 @@ type actionToolBackend struct{ query emailtags.ActionQuery }
 
 func (b *actionToolBackend) ListProviderActions(_ context.Context, q emailtags.ActionQuery) (*emailtags.ActionList, error) {
 	b.query = q
-	return &emailtags.ActionList{Actions: []emailtags.Receipt{{Action: emailtags.Action{Key: "step", MessageID: 9, Kind: "archive"}, Status: emailtags.Failed, Attempts: 2}}}, nil
+	return &emailtags.ActionList{Actions: []emailtags.Receipt{{Key: "step", MessageID: 9, Kind: "archive", Status: emailtags.Failed, Attempts: 2}}}, nil
 }
 
 func TestProviderActionTool(t *testing.T) {
@@ -72,6 +72,8 @@ func TestProviderActionTool(t *testing.T) {
 	require.NotEqual(t, true, result["isError"], "%v", result)
 	assert.Equal(t, emailtags.ActionQuery{MessageID: 9, Failed: true, Limit: 2, Offset: 1}, b.query)
 	data := toolStructuredContent(t, result)
-	require.Len(t, data["actions"], 1)
-	assert.Contains(t, data["actions"].([]any)[0], "action_key")
+	actions, ok := data["actions"].([]any)
+	require.True(t, ok)
+	require.Len(t, actions, 1)
+	assert.Contains(t, actions[0], "action_key")
 }

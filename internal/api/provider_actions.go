@@ -24,7 +24,7 @@ func validActionKey(w http.ResponseWriter, present bool, key string) bool {
 }
 
 type ProviderActionStore interface {
-	ListProviderActions(context.Context, emailtags.ActionQuery, *agentgrant.Grant) (*emailtags.ActionList, error)
+	ListProviderActions(ctx context.Context, q emailtags.ActionQuery, grant *agentgrant.Grant) (*emailtags.ActionList, error)
 }
 
 func (s *Server) registerProviderActions(api huma.API) {

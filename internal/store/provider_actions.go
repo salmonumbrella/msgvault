@@ -130,7 +130,7 @@ func (s *Store) ListProviderActionsContext(ctx context.Context, q emailtags.Acti
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	list := &emailtags.ActionList{Actions: []emailtags.Receipt{}}
 	for rows.Next() {
 		var r emailtags.Receipt

@@ -12,7 +12,7 @@ import (
 )
 
 type providerActionBackend interface {
-	ListProviderActions(context.Context, emailtags.ActionQuery) (*emailtags.ActionList, error)
+	ListProviderActions(ctx context.Context, q emailtags.ActionQuery) (*emailtags.ActionList, error)
 }
 
 func validateActionKeyFlag(cmd *cobra.Command, key string) error {
@@ -56,13 +56,15 @@ func newProviderActionsCommand(backend providerActionBackend) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), string(data))
-			return err
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), string(data)); err != nil {
+				return fmt.Errorf("write provider actions JSON: %w", err)
+			}
+			return nil
 		}
 		for _, r := range list.Actions {
 			line := fmt.Sprintf("%d\t%s\t%+q\t%s\t%s\tattempts=%d\t%s", r.MessageID, r.Actor, r.Key, r.Kind, r.Status, r.Attempts, r.LastError)
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), textutil.SanitizeTerminal(line)); err != nil {
-				return err
+				return fmt.Errorf("write provider action: %w", err)
 			}
 		}
 		return nil

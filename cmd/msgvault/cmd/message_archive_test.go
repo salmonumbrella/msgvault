@@ -55,7 +55,7 @@ func TestArchiveMessageCommands(t *testing.T) {
 	}
 
 	failure := emailtags.Failure("remote_unknown", "Read current tags", &emailtags.MessageTagResult{Provider: "gmail", Tags: []string{"UNREAD"}}, nil)
-	failure.Receipt = &emailtags.Receipt{Action: emailtags.Action{Key: "step"}, Status: emailtags.Unknown}
+	failure.Receipt = &emailtags.Receipt{Key: "step", Status: emailtags.Unknown}
 	backend := &cliArchiveBackend{failure: failure}
 	command := newMessageArchiveCommand(true, backend)
 	var output bytes.Buffer

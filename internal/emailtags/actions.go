@@ -31,6 +31,7 @@ type Action struct {
 
 type Receipt struct {
 	Action
+
 	Actor     string `json:"actor"`
 	Status    string `json:"status"`
 	LastError string `json:"last_error,omitempty"`

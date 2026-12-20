@@ -15,6 +15,7 @@ import (
 
 type actionHTTPStore struct {
 	mockStore
+
 	queries []emailtags.ActionQuery
 }
 

@@ -91,7 +91,7 @@ func TestEmailTagsRoutesAndValidation(t *testing.T) {
 }
 
 func TestEmailTagsVerificationReceipt(t *testing.T) {
-	receipt := &emailtags.Receipt{Action: emailtags.Action{Key: "label"}, Status: emailtags.Failed}
+	receipt := &emailtags.Receipt{Key: "label", Status: emailtags.Failed}
 	result := &emailtags.MessageTagResult{Provider: "gmail", Receipt: receipt}
 	failure := emailtags.Failure("verification_failed", "readback mismatch", result, nil)
 	failure.Receipt = receipt

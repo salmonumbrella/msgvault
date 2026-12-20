@@ -28,7 +28,7 @@ func assertTagReplay(t *testing.T, first, replay *emailtags.MessageTagResult) {
 
 func TestProviderActionRecovery(t *testing.T) {
 	ctx := t.Context()
-	_, _, id, _, _, client, provider := newArchiveDaemon(t)
+	_, source, id, _, _, client, provider := newArchiveDaemon(t)
 	archived := true
 	step := emailtags.ArchiveChange{ActionKey: "archive", Archived: &archived, DryRun: true}
 	_, err := client.ArchiveMessage(ctx, id, step)
@@ -64,6 +64,7 @@ func TestProviderActionRecovery(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, list.Actions, 1)
 	assert.Equal(t, "label", list.Actions[0].Key)
+	assert.Equal(t, source.ID, list.Actions[0].SourceID)
 	provider.reject.Store(false)
 	assert.EqualValues(t, 2, provider.writes.Load())
 	reads = provider.reads.Load()
@@ -220,6 +221,7 @@ func TestProviderActionFinalizationFailure(t *testing.T) {
 
 type actionListFixture struct {
 	emailtags.ActionList
+
 	calls int
 	query emailtags.ActionQuery
 }
@@ -234,7 +236,7 @@ func TestProviderActionCLI(t *testing.T) {
 	f := &actionListFixture{}
 	keys := []string{"a b", "a\tb", "a\nb"}
 	for i, key := range keys {
-		f.Actions = append(f.Actions, emailtags.Receipt{Action: emailtags.Action{MessageID: int64(i + 1), Key: key}, Status: emailtags.Failed})
+		f.Actions = append(f.Actions, emailtags.Receipt{MessageID: int64(i + 1), Key: key, Status: emailtags.Failed})
 	}
 	for _, tc := range []struct{ flag, value, want string }{
 		{"--message", "0", "--message must be a positive archived message ID"},
@@ -267,7 +269,7 @@ func TestProviderActionCLI(t *testing.T) {
 
 	f.Actions = nil
 	for _, actor := range []string{"owner", "grant:one", "grant:two"} {
-		f.Actions = append(f.Actions, emailtags.Receipt{Action: emailtags.Action{MessageID: 7, Key: "shared"}, Actor: actor})
+		f.Actions = append(f.Actions, emailtags.Receipt{MessageID: 7, Key: "shared", Actor: actor})
 	}
 	out.Reset()
 	cmd = newProviderActionsCommand(f)
