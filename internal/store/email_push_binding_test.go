@@ -53,7 +53,6 @@ func TestEmailPushBindingSurvivesNormalSyncButNotRemoval(t *testing.T) {
 			})
 		}
 	}
-
 }
 
 func TestEmailPushBindingRetiresWithSourceMerge(t *testing.T) {
