@@ -196,21 +196,29 @@ var errResultLimit = errors.New("query result limit reached")
 // Emit members before the collection so its tag uses the same renders.
 func (s *davStream) members(ctx context.Context, st *store.Store, wantTag, emit bool) (string, error) {
 	q := s.request
-	if !wantTag && emit && !q.report && q.uids == nil &&
-		(q.namesOnly || (!slices.Contains(q.props, GetETagProperty) && !slices.Contains(q.props, AddressDataProperty))) {
-		uids, err := st.CardDAVExportUIDs(ctx)
-		if err != nil {
-			return "", err
+	count := 0
+	emitMember := func(href string, env vcard.ResourceEnvelope) error {
+		count++
+		if q.limit != 0 && count > q.limit {
+			return errResultLimit
 		}
-		// A non-nil envelope identifies a member for property discovery.
-		for _, uid := range uids {
-			if err := s.response(cardPath(uid), &vcard.ResourceEnvelope{}, "", false); err != nil {
-				return "", err
+		if q.fields != nil {
+			var err error
+			env.StoredBody, err = q.addressData(env)
+			if err != nil {
+				return err
 			}
 		}
-		return "", nil
+		return s.response(href, &env, "", false)
 	}
-	count := 0
+	unfiltered := q.filter == nil || len(q.filter.children) == 0
+	metadataOnly := q.hrefOnly || q.namesOnly || q.props != nil &&
+		!slices.Contains(q.props, GetETagProperty) && !slices.Contains(q.props, AddressDataProperty)
+	if !wantTag && emit && q.uids == nil && unfiltered && metadataOnly {
+		return "", st.VisitCardDAVExportUIDs(ctx, func(uid string) error {
+			return emitMember(cardPath(uid), vcard.ResourceEnvelope{})
+		})
+	}
 	var pairs []string
 	err := st.VisitCardDAVExports(ctx, q.uids, func(uid string, snap *store.PersonVCardSnapshot) error {
 		href := cardPath(uid)
@@ -230,17 +238,7 @@ func (s *davStream) members(ctx context.Context, st *store.Store, wantTag, emit 
 		if !emit || !q.filter.matches(env) {
 			return nil
 		}
-		count++
-		if q.limit != 0 && count > q.limit {
-			return errResultLimit
-		}
-		if q.fields != nil {
-			env.StoredBody, err = q.addressData(env)
-			if err != nil {
-				return err
-			}
-		}
-		return s.response(href, &env, "", false)
+		return emitMember(href, env)
 	})
 	if !wantTag || err != nil {
 		return "", err
@@ -284,6 +282,9 @@ func (s *davStream) response(path string, env *vcard.ResourceEnvelope, tag strin
 	if missing {
 		return s.emit(element(dav("response"), parts[0], value(dav("status"), "HTTP/1.1 404 Not Found")))
 	}
+	if s.request.hrefOnly {
+		return s.emit(element(dav("response"), parts[0], value(dav("status"), "HTTP/1.1 200 OK")))
+	}
 	names := s.request.props
 	if names == nil {
 		names = []PropertyName{ResourceTypeProperty, DisplayNameProperty, CurrentUserPrincipalProperty, CurrentUserPrivilegesProperty}
@@ -301,7 +302,12 @@ func (s *davStream) response(path string, env *vcard.ResourceEnvelope, tag strin
 	for _, name := range names {
 		prop, ok := davProperty(name, path, env, tag)
 		if !ok {
-			unknown = append(unknown, element(name))
+			prop = element(name)
+			if name.Namespace == "" {
+				// Cancel the default DAV namespace inherited from prop.
+				prop.Attrs = []xml.Attr{{Name: xml.Name{Local: "xmlns"}}}
+			}
+			unknown = append(unknown, prop)
 			continue
 		}
 		if s.request.namesOnly {

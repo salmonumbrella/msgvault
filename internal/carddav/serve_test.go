@@ -3,6 +3,8 @@ package carddav
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -132,10 +134,12 @@ func TestCardDAVServeReadBook(t *testing.T) {
 		return ms.Responses
 	}
 	props := []PropertyName{GetETagProperty, AddressDataProperty}
-	multi, err := AddressbookMultigetBody(props, []string{"https://reader.example" + path, alias, peoplePath + "missing.vcf"})
+	multi, err := AddressbookMultigetBody(props, []string{"https://reader.example" + path, alias, path, alias, peoplePath + "missing.vcf"})
 	require.NoError(t, err)
 	rows := parse(request("REPORT", peoplePath, "1", "", multi, 207))
 	require.Len(t, rows, 3)
+	assert.Equal(t, path, rows[0].Href)
+	assert.Equal(t, alias, rows[1].Href)
 	for _, row := range rows[:2] {
 		require.Len(t, row.PropStats, 1)
 		assert.Equal(t, preview.VCard, row.PropStats[0].Properties.AddressData)
@@ -150,6 +154,21 @@ func TestCardDAVServeReadBook(t *testing.T) {
 	assert.Equal(t, preview.VCard, rows[0].PropStats[0].Properties.AddressData)
 	names := request("PROPFIND", path, "0", "", []byte(`<propfind xmlns="DAV:"><propname/></propfind>`), 207)
 	assert.Contains(t, names.Body.String(), "getcontenttype")
+	mixed := request("PROPFIND", path, "0", "", []byte(`<propfind xmlns="DAV:"><prop><getetag/><getetag xmlns=""/></prop></propfind>`), 207)
+	var decoded struct {
+		Stats []struct {
+			Status string `xml:"status"`
+			ETag   struct {
+				XMLName xml.Name
+			} `xml:"prop>getetag"`
+		} `xml:"response>propstat"`
+	}
+	require.NoError(t, xml.Unmarshal(mixed.Body.Bytes(), &decoded))
+	require.Len(t, decoded.Stats, 2)
+	assert.Equal(t, "HTTP/1.1 200 OK", decoded.Stats[0].Status)
+	assert.Equal(t, xml.Name{Space: davNamespace, Local: "getetag"}, decoded.Stats[0].ETag.XMLName)
+	assert.Equal(t, "HTTP/1.1 404 Not Found", decoded.Stats[1].Status)
+	assert.Equal(t, xml.Name{Local: "getetag"}, decoded.Stats[1].ETag.XMLName)
 	find, err := PropfindBody([]PropertyName{ResourceTypeProperty, dav("unknown")})
 	require.NoError(t, err)
 	rows = parse(request("PROPFIND", peoplePath, "0", "", find, 207))
@@ -291,6 +310,23 @@ func TestCardDAVServeCollectionDepth(t *testing.T) {
 		assert.Contains(t, logs.String(), "carddav_exports")
 		assert.Equal(t, 1, strings.Count(logs.String(), `"stmt":`), logs.String())
 	}
+	logs.Reset()
+	names := []byte(`<addressbook-query xmlns="urn:ietf:params:xml:ns:carddav"><propname xmlns="DAV:"/><filter/></addressbook-query>`)
+	assert.ElementsMatch(t, paths, list("REPORT", "1", names))
+	assert.Contains(t, logs.String(), "carddav_exports")
+	assert.Equal(t, 1, strings.Count(logs.String(), `"stmt":`), logs.String())
+
+	// QueryRowContext isn't traced. Compare the profile reads with a single lookup.
+	logs.Reset()
+	assert.Equal(t, paths[:1], list("REPORT", "0", multi))
+	reads := strings.Count(logs.String(), `"stmt":`)
+	require.Positive(t, reads)
+	logs.Reset()
+	encoded := fmt.Sprintf("%s%%%02X%s", peoplePath, paths[0][len(peoplePath)], paths[0][len(peoplePath)+1:])
+	repeated, err := AddressbookMultigetBody(props, []string{paths[0], encoded, paths[0]})
+	require.NoError(t, err)
+	assert.Equal(t, paths[:1], list("REPORT", "0", repeated))
+	assert.Equal(t, reads, strings.Count(logs.String(), `"stmt":`), logs.String())
 }
 
 func TestCardDAVServeSelectedFields(t *testing.T) {
@@ -332,11 +368,32 @@ func TestCardDAVServeSelectedFields(t *testing.T) {
 	assert.Contains(t, listing.Body.String(), tag)
 	get := request("GET", paths[0], "")
 	require.Contains(t, get.Body.String(), "Private detail")
-	const fields = `<D:prop><D:getetag/><address-data><prop name="fn" novalue="yes"/><prop name="EMAIL" novalue="no"/></address-data></D:prop>`
-	for _, report := range []string{
-		`<addressbook-query xmlns="urn:ietf:params:xml:ns:carddav" xmlns:D="DAV:">` + fields + `<filter><prop-filter name="FN"><text-match>First</text-match></prop-filter></filter></addressbook-query>`,
-		`<addressbook-multiget xmlns="urn:ietf:params:xml:ns:carddav" xmlns:D="DAV:">` + fields + `<D:href>` + paths[0] + `</D:href></addressbook-multiget>`,
-	} {
+	const queryStart = `<addressbook-query xmlns="urn:ietf:params:xml:ns:carddav" xmlns:D="DAV:">`
+	const queryEnd = `<filter><prop-filter name="FN"><text-match>First</text-match></prop-filter></filter></addressbook-query>`
+	const multiStart = `<addressbook-multiget xmlns="urn:ietf:params:xml:ns:carddav" xmlns:D="DAV:">`
+	multiEnd := `<D:href>` + paths[0] + `</D:href></addressbook-multiget>`
+	for _, body := range []string{queryStart + queryEnd, multiStart + multiEnd} {
+		w := request("REPORT", peoplePath, body)
+		require.Equal(t, 207, w.Code)
+		result, err := ParseMultiStatus(w.Body.Bytes(), DefaultXMLLimits())
+		require.NoError(t, err)
+		require.Len(t, result.Responses, 1)
+		assert.Equal(t, MultiStatusResponse{Href: paths[0], StatusCode: 200}, result.Responses[0])
+	}
+	limited := request("REPORT", peoplePath, queryStart+`<filter/><limit><nresults>1</nresults></limit></addressbook-query>`)
+	result, err := ParseMultiStatus(limited.Body.Bytes(), DefaultXMLLimits())
+	require.NoError(t, err)
+	require.Len(t, result.Responses, 2)
+	assert.Equal(t, 200, result.Responses[0].StatusCode)
+	assert.Equal(t, 507, result.Responses[1].StatusCode)
+
+	const full = `<address-data/>`
+	const partial = `<address-data><prop name="fn" novalue="yes"/><prop name="EMAIL" novalue="no"/></address-data>`
+	for _, duplicate := range []string{full + partial, partial + full} {
+		assert.Equal(t, 400, request("REPORT", peoplePath, queryStart+"<D:prop>"+duplicate+"</D:prop>"+queryEnd).Code)
+	}
+	const fields = `<D:prop><D:getetag/>` + partial + `</D:prop>`
+	for _, report := range []string{queryStart + fields + queryEnd, multiStart + fields + multiEnd} {
 		w := request("REPORT", peoplePath, report)
 		require.Equal(t, 207, w.Code)
 		result, err := ParseMultiStatus(w.Body.Bytes(), DefaultXMLLimits())

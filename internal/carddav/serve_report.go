@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -96,6 +97,7 @@ func readDAVRequest(r io.Reader) (*davNode, error) {
 
 type davRequest struct {
 	report    bool
+	hrefOnly  bool
 	fields    map[string]bool // property name to novalue
 	props     []PropertyName
 	namesOnly bool
@@ -132,6 +134,7 @@ func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, err
 		return q, errDAVRequest
 	}
 	selected := false
+	seenUIDs := make(map[string]bool)
 	for _, n := range root.children {
 		if len(n.attrs) > 0 && n.name != card("filter") {
 			return q, errDAVRequest
@@ -150,8 +153,11 @@ func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, err
 				q.props = []PropertyName{}
 			}
 			for _, p := range n.children {
+				if p.name == AddressDataProperty && slices.Contains(q.props, p.name) {
+					return q, errDAVRequest
+				}
 				if len(p.children) > 0 {
-					if !report || p.name != AddressDataProperty || q.fields != nil {
+					if !report || p.name != AddressDataProperty {
 						return q, errDAVRequest
 					}
 					q.fields, err = parseAddressFields(p.children)
@@ -178,6 +184,10 @@ func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, err
 			if !ok {
 				return q, errDAVRequest
 			}
+			if seenUIDs[uid] {
+				continue
+			}
+			seenUIDs[uid] = true
 			q.uids = append(q.uids, uid)
 			if len(q.uids) > DefaultXMLLimits().MaxResponses {
 				return q, ErrXMLLimit
@@ -200,7 +210,8 @@ func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, err
 			return q, errDAVRequest
 		}
 	}
-	if !selected || multi && len(q.uids) == 0 || query && q.filter == nil {
+	q.hrefOnly = report && !selected
+	if !report && !selected || multi && len(q.uids) == 0 || query && q.filter == nil {
 		return q, errDAVRequest
 	}
 	return q, nil

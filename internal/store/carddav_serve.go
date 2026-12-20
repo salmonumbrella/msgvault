@@ -131,22 +131,40 @@ const visibleCardDAVExports = ` FROM persons p JOIN carddav_exports e ON e.perso
 			LEFT JOIN person_carddav_inference_state i ON i.person_id=p.id
 			WHERE e.approved_revision=COALESCE(i.inference_revision,0)`
 
-// CardDAVExportUIDs lists visible canonical members without loading profiles.
-func (s *Store) CardDAVExportUIDs(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT p.vcard_uid"+visibleCardDAVExports+" ORDER BY p.vcard_uid")
+// Buffer canonical members so snapshot reads can reuse the transaction after
+// the membership cursor closes.
+func visitCardDAVMembers(ctx context.Context, db contextRowsQuerier, visit func(string, int64) error) error {
+	rows, err := db.QueryContext(ctx, "SELECT p.id,p.vcard_uid"+visibleCardDAVExports+" ORDER BY p.vcard_uid")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	var uids []string
-	for rows.Next() {
-		var uid string
-		if err := rows.Scan(&uid); err != nil {
-			return nil, err
-		}
-		uids = append(uids, uid)
+	type member struct {
+		id  int64
+		uid string
 	}
-	return uids, rows.Err()
+	var members []member
+	for rows.Next() {
+		var m member
+		if err := rows.Scan(&m.id, &m.uid); err != nil {
+			return err
+		}
+		members = append(members, m)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, m := range members {
+		if err := visit(m.uid, m.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// VisitCardDAVExportUIDs lists visible canonical members without loading profiles.
+func (s *Store) VisitCardDAVExportUIDs(ctx context.Context, visit func(string) error) error {
+	return visitCardDAVMembers(ctx, s.db, func(uid string, _ int64) error { return visit(uid) })
 }
 
 // VisitCardDAVExports reads one consistent book. A nil list enumerates canonical
@@ -161,32 +179,7 @@ func (s *Store) VisitCardDAVExports(ctx context.Context, uids []string, visit fu
 			return visit(uid, snap)
 		}
 		if uids == nil {
-			type member struct {
-				id  int64
-				uid string
-			}
-			var members []member
-			rows, err := tx.QueryContext(ctx, "SELECT p.id,p.vcard_uid"+visibleCardDAVExports+" ORDER BY p.vcard_uid")
-			if err != nil {
-				return err
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var m member
-				if err := rows.Scan(&m.id, &m.uid); err != nil {
-					return err
-				}
-				members = append(members, m)
-			}
-			if err := rows.Err(); err != nil {
-				return err
-			}
-			for _, m := range members {
-				if err := load(m.uid, m.id); err != nil {
-					return err
-				}
-			}
-			return nil
+			return visitCardDAVMembers(ctx, tx, load)
 		}
 		for _, uid := range uids {
 			var id int64
