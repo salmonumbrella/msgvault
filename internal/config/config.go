@@ -169,6 +169,7 @@ type DocbankIntegrationConfig struct {
 	ASRProfile              string   `toml:"asr_profile"`
 	ReferenceConsent        bool     `toml:"reference_consent"`
 	ReferenceOrigins        []string `toml:"reference_origins"`
+	AttachmentSenderConsent bool     `toml:"attachment_sender_consent"`
 	AttachmentUploadConsent bool     `toml:"attachment_upload_consent"`
 	AttachmentFolder        string   `toml:"attachment_folder"`
 	AttachmentSearchProfile string   `toml:"attachment_search_profile"`

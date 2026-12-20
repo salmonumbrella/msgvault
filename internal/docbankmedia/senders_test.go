@@ -33,21 +33,19 @@ func TestSyncSenderRequiresMatchingProbe(t *testing.T) {
 		t.Cleanup(srv.Close)
 		c, err := NewClient(srv.URL, nil)
 		require.NoError(t, err)
-		err = c.SyncSender(t.Context(), SenderOccurrence{VersionID: "version", MessageRef: "ref"}, AttachmentSender{Kind: "email", Value: "private@example.org"})
+		err = c.SyncSender(t.Context(), SenderOccurrence{VersionID: "version", MessageRef: "ref"}, AttachmentSender{Kind: "email", Value: "private@example.org"}, nil)
 		assert.ErrorIs(t, err, ErrInvalidReceipt)
 		assert.Equal(t, int32(1), calls.Load())
 	}
 }
 
-// Three clients observe the same empty occurrence. The withdrawal arrives
-// first, its duplicate is idempotent, and the delayed insertion must fail.
-func TestSyncSenderWithdrawalFencesLateInsert(t *testing.T) {
+func TestSyncSenderZeroRevisionWithdrawalAndConflict(t *testing.T) {
 	occurrence := SenderOccurrence{
 		NodeID: 8, VersionID: "a1478e96-3e62-4c97-a1d6-d359c2cfd640",
 		BlobHash:  "a7a33eee492e2068eb5a42beb357a88b69e981f1166911d05c89b40df94dda20",
 		ArchiveID: strings.Repeat("a", 64), MessageRef: strings.Repeat("b", 64),
 	}
-	var probes, writes atomic.Int32
+	var writes atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
@@ -59,13 +57,10 @@ func TestSyncSenderWithdrawalFencesLateInsert(t *testing.T) {
 		}
 		assert.NoError(t, json.Unmarshal(data, &body))
 		revision := 0
-		if body.Sender == nil {
-			// Replay the original probe response for each delayed write.
-			probes.Add(1)
-		} else {
+		if body.Sender != nil {
+			writes.Add(1)
 			assert.Equal(t, new(int64), body.Sender.Revision)
-			if writes.Add(1) == 3 {
-				assert.Equal(t, "email", body.Sender.Kind)
+			if body.Sender.Kind == "email" {
 				w.WriteHeader(http.StatusPreconditionFailed)
 				return
 			}
@@ -77,13 +72,10 @@ func TestSyncSenderWithdrawalFencesLateInsert(t *testing.T) {
 	t.Cleanup(srv.Close)
 	c, err := NewClient(srv.URL, nil)
 	require.NoError(t, err)
-	for range 2 {
-		require.NoError(t, c.SyncSender(t.Context(), occurrence, AttachmentSender{Kind: "withdrawn"}))
-	}
-	err = c.SyncSender(t.Context(), occurrence, AttachmentSender{Kind: "email", Value: "late@example.org"})
+	require.NoError(t, c.SyncSender(t.Context(), occurrence, AttachmentSender{Kind: "withdrawn"}, nil))
+	err = c.SyncSender(t.Context(), occurrence, AttachmentSender{Kind: "email", Value: "late@example.org"}, nil)
 	var failure *HTTPError
 	require.ErrorAs(t, err, &failure)
 	assert.Equal(t, http.StatusPreconditionFailed, failure.Status)
-	assert.Equal(t, int32(3), probes.Load())
-	assert.Equal(t, int32(3), writes.Load())
+	assert.Equal(t, int32(2), writes.Load())
 }

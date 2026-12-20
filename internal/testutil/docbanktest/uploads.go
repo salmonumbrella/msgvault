@@ -37,10 +37,6 @@ func NewUploadHandler(t *testing.T) *UploadHandler {
 }
 
 func (r *UploadHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	if req.URL.Path == "/api/v1/people/msgvault-sender" {
-		http.NotFound(w, req)
-		return
-	}
 	assert := assert.New(r.t)
 	assert.Equal("/api/v1/uploads", req.URL.Path)
 	assert.Equal("7", req.URL.Query().Get("parent_id"))

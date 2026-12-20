@@ -44,6 +44,10 @@ reference_origins = ["https://cap.example.test"]
 		AttachmentUploadConsent: true, AttachmentFolder: "/msgvault/files", DocumentProfile: "supplied-transcript", AttachmentSearchProfile: "existing-profile",
 		ReferenceConsent: true, ReferenceOrigins: []string{"https://cap.example.test"},
 	}, cfg.Integrations.Docbank)
+	require.NoError(os.WriteFile(path, []byte(content+"attachment_sender_consent = true\n"), 0o600))
+	cfg, err = Load(path, "")
+	require.NoError(err)
+	assert.True(cfg.Integrations.Docbank.AttachmentSenderConsent)
 	require.NoError(os.WriteFile(path, []byte("[integrations.docbank]\nreference_origins = [\"https://cap.example.test\", \"https://example.test/s/private-token\"]\n"), 0o600))
 	_, err = Load(path, "")
 	require.Error(err)

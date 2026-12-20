@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-18"
+last_edited: "2026-12-19"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -1919,7 +1919,8 @@ document_profile = "documents"
 
 | Setting | Default | Effect |
 |---------|---------|--------|
-| `attachment_upload_consent` | `false` | Allow attachment bytes and sender details from all sources, including future imports, to leave msgvault. Without consent, status reports mirroring as disabled |
+| `attachment_upload_consent` | `false` | Allow attachment bytes from all sources, including future imports, to leave msgvault. Without consent, status reports mirroring as disabled |
+| `attachment_sender_consent` | `false` | Send sender details for existing and future mirrored files. Requires attachment upload consent |
 | `document_profile` | Empty | Docbank profile used to process mirrored attachments and search their text |
 | `attachment_folder` | `/msgvault` | Clean absolute virtual directory path; missing directories are created in Docbank |
 | `attachment_search_profile` | `""` | Name an existing Docbank processing profile for semantic/hybrid attachment retrieval. Does not queue processing or embeddings |
@@ -1954,14 +1955,27 @@ Slack or Discord attachments use the content hash from their local storage
 path. The mirror shares the same URL and credential rules as the audio route
 below.
 
-With attachment upload consent, the mirror also sends sender details to
-Docbank servers that support `msgvault-sender/v1`. Each message sharing a
-file has its own opaque reference, archive ID, and sent time when available.
-For a saved person the mirror sends the vCard UID. Otherwise it sends the
-sender’s email address, phone number, or service and handle. It excludes
-recipients, subjects, and message links. The mirror revisits existing uploads
-in batches, so saving, merging, or deleting a person updates sender details
-without another file upload. Turning off consent stops future transfers.
+To include senders, set `attachment_sender_consent = true` and restart the
+daemon. This requires a Docbank vault API key and a server that supports
+`msgvault-sender/v1`. The mirror sends the archive ID, an opaque message
+reference, and the sent time when available. For a saved person it sends
+the vCard UID. Otherwise it sends the sender’s email address, phone number,
+or service and handle. It excludes unsent messages, other recipients,
+subjects, and message links.
+
+The mirror checks existing uploads in batches. Each message sharing a file
+has its own sender. Saving, merging, or deleting a person updates the sender
+without uploading the file again. If the message becomes unsent or loses
+its sender, the mirror withdraws that attribution. Removing, replacing, or
+purging the last eligible copy on that message leaves its previous attribution
+in Docbank. Later updates and backfills only cover eligible message and file
+pairs. Turning off sender consent stops future updates and leaves existing
+attributions in place.
+
+Docbank v1 accepts up to 4,096 message occurrences per file version,
+including withdrawals. Other people and roles on the same version may
+reduce the available capacity. Check the mirror’s worker errors if a sender
+is missing.
 
 Docbank owns document processing consent and profiles. `all_sources_upload_consent` controls the
 audio and transcript route independently. When both routes are enabled, audio

@@ -20,8 +20,9 @@ type AttachmentSender struct {
 }
 
 // SyncSender verifies the exact upload and protocol before disclosing sender
-// details. A concurrent replacement is retried from a fresh probe next pass.
-func (c *Client) SyncSender(ctx context.Context, occurrence SenderOccurrence, sender AttachmentSender) error {
+// details. After a valid probe, beforeWrite can persist the attempt before
+// the claim goes on the wire. A failed write needs a fresh probe next pass.
+func (c *Client) SyncSender(ctx context.Context, occurrence SenderOccurrence, sender AttachmentSender, beforeWrite func() error) error {
 	type claim struct {
 		AttachmentSender
 		Revision int64 `json:"revision"`
@@ -48,6 +49,11 @@ func (c *Client) SyncSender(ctx context.Context, occurrence SenderOccurrence, se
 	rev, err := post()
 	if err != nil {
 		return err
+	}
+	if beforeWrite != nil {
+		if err := beforeWrite(); err != nil {
+			return err
+		}
 	}
 	// Even at revision zero a withdrawal must fence an in-flight insertion.
 	request.Sender = &claim{sender, rev}
