@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -57,11 +58,16 @@ func TestMSMailWakePages(t *testing.T) {
 	require.NoError(err)
 	require.NoError(st.CompleteSyncAndPreserveSourceCursorContext(t.Context(), run, src.ID,
 		`{"retry:1":"mailbox-state-v1:/bad","old":"/bad","walk":"walk:/bad","empty":"mailbox-state-v1:","archive":"mailbox-state-v1:/start"}`))
+	var removed atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/start":
 			_, _ = fmt.Fprint(w, `{"value":[],"@odata.nextLink":"/end"}`)
 		case "/end":
+			if !removed.Load() {
+				http.NotFound(w, r)
+				return
+			}
 			_, _ = fmt.Fprint(w, `{"value":[{"id":"a","@removed":{"reason":"deleted"}}]}`)
 		default:
 			assert.Fail(t, "unexpected request", r.URL.Path)
@@ -71,6 +77,10 @@ func TestMSMailWakePages(t *testing.T) {
 	defer server.Close()
 	c := NewClient(server.URL, func(context.Context) (string, error) { return "tok", nil }, 1000)
 	got, err := c.Changed(t.Context(), st, src.ID)
+	require.NoError(err)
+	require.False(got)
+	removed.Store(true)
+	got, err = c.Changed(t.Context(), st, src.ID)
 	require.NoError(err)
 	require.True(got)
 }

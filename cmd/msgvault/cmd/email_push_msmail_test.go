@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"go.kenn.io/msgvault/internal/msmail"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 func graphWakeFixture(t *testing.T) (*store.Store, *invocation, *store.Source, emailPushBinding) {
@@ -54,6 +56,10 @@ func TestEmailPushMSMailOwnership(t *testing.T) {
 			factory := func(context.Context, *invocation, *store.Source) (*msmail.Client, error) {
 				if mode == "sync" {
 					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if strings.HasPrefix(r.URL.Path, "/me/mailFolders/") {
+							http.NotFound(w, r)
+							return
+						}
 						if r.URL.Path != "/me/mailFolders" {
 							assert.Fail(t, "unexpected request", r.URL.Path)
 						}
@@ -206,4 +212,68 @@ func TestEmailPushMSMailSharedBudget(t *testing.T) {
 		})
 		require.ErrorIs(t, err, stopped)
 	}
+}
+
+func TestEmailPushMSMailCronReplacementWhileWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+		ctx := t.Context()
+		st := testutil.NewSQLiteTestStore(t)
+		src, err := st.GetOrCreateSource(sourceTypeMSMail, "waiting@example.test")
+		require.NoError(err)
+		cfg := config.NewDefaultConfig()
+		cfg.HomeDir = t.TempDir()
+		cfg.Data.DataDir = cfg.HomeDir
+		state := testInvocationWithConfig(cfg)
+		gate := make(chan struct{}, 1)
+		state.graphMailGates[src.ID] = gate
+		gate <- struct{}{}
+		stop := errors.New("client setup reached")
+		factory := func(context.Context, *invocation, *store.Source) (*msmail.Client, error) { return nil, stop }
+		done := make(chan error, 1)
+		go func() {
+			_, err := scheduledMSMail(ctx, src, st, state, nil, factory)
+			done <- err
+		}()
+		synctest.Wait()
+		require.Empty(done)
+		_, _, err = st.RemoveSourceSerialized(ctx, src.ID)
+		require.NoError(err)
+		replacement, err := st.GetOrCreateSource(src.SourceType, src.Identifier)
+		require.NoError(err)
+		require.Equal(src.ID, replacement.ID)
+		<-gate
+		require.ErrorIs(<-done, store.ErrSourceNotFound)
+		_, err = scheduledMSMail(ctx, replacement, st, state, nil, factory)
+		require.ErrorIs(err, stop, "a later cron pass can select the replacement")
+	})
+}
+
+func TestEmailPushMSMailReplacementBeforeRun(t *testing.T) {
+	require := require.New(t)
+	st, _, src, b := graphWakeFixture(t)
+	ctx := t.Context()
+	execution, err := st.AcquireEmailPushExecution(ctx, src.ID, b.token)
+	require.NoError(err)
+	defer func() { require.NoError(execution.Release()) }()
+	bound := &msmail.BoundImport{Execution: execution, Current: func(ctx context.Context, st *store.Store) (*store.Source, error) {
+		old, err := b.current(ctx, st)
+		require.NoError(err)
+		_, _, err = st.RemoveSourceSerialized(ctx, src.ID)
+		require.NoError(err)
+		replacement, err := st.GetOrCreateSource(src.SourceType, src.Identifier)
+		require.NoError(err)
+		if !st.IsPostgreSQL() {
+			require.Equal(src.ID, replacement.ID)
+		}
+		_, token, err := st.BindEmailPushSource(ctx, replacement.ID)
+		require.NoError(err)
+		require.NotEqual(b.token, token)
+		return old, nil
+	}}
+	_, err = msmail.Import(ctx, st, nil, msmail.Options{Email: src.Identifier, Bound: bound}, slog.New(slog.DiscardHandler))
+	require.ErrorIs(err, store.ErrSourceNotFound)
+	var count int
+	require.NoError(st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM sync_runs").Scan(&count))
+	require.Zero(count)
 }

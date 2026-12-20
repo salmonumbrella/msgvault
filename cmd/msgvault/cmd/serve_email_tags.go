@@ -122,10 +122,10 @@ func (a *storeAPIAdapter) providerMessageTags(ctx context.Context, source *store
 		factory := a.microsoftTagClientFactory
 		if factory == nil {
 			factory = func(ctx context.Context, source *store.Source, write bool) (*msmail.Client, error) {
-				manager, err := newGraphMailManager(state, source)
-				if write {
-					manager, err = newGraphMailWriteManager(state, source)
+				if !write {
+					return graphMailClient(ctx, state, source)
 				}
+				manager, err := newGraphMailWriteManager(state, source)
 				if err != nil {
 					return nil, err
 				}
