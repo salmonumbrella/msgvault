@@ -1069,7 +1069,7 @@ Requires a `client_id` in either `[microsoft]` or the selected `[microsoft.apps.
 | `--headless` | `false` | Sign in with a device code instead of a local browser |
 | `--no-default-identity` | `false` | Do not auto-confirm the email address as this account's "me" identity. Saved across syncs and re-authorization; only explicit `--no-default-identity=false` clears the choice. See [saved identity choice](#saved-default-identity-choice) |
 | `--graph` | `false` | Sync through the Microsoft Graph mail API instead of IMAP. Creates an `msmail` account. Needs the `Mail.Read` permission. `delete-staged` asks for `Mail.ReadWrite` on first use |
-| `--sign-in` | | Microsoft sign-in name for IMAP. With `--graph`, the delegate who can read the shared mailbox |
+| `--sign-in` | | Microsoft sign-in name for IMAP. With `--graph`, the delegate for a read-only shared mailbox. Requires `Mail.Read.Shared` |
 | `--mail-write` | `false` | For personal Graph mail, request `Mail.ReadWrite` for category edits and remote deletion |
 
 IMAP checks Microsoft's `email` claim when present, and falls back to
@@ -1079,11 +1079,6 @@ previously accepted it with a warning. `--sign-in` permits that username only
 when `email` is absent, and failed checks keep your existing credentials. Graph
 mail and Teams also check your Microsoft profile when token identity fields
 differ or are absent, accepting your mailbox or an SMTP alias listed there.
-
-To archive a shared mailbox, run
-`msgvault add-o365 team@example.com --graph --sign-in alex@example.com`.
-Sign in as Alex and sync `team@example.com`. Shared mailboxes require
-`Mail.Read.Shared` and support neither category edits nor remote deletion.
 
 After you add the account, sync it with `msgvault sync-full`, or use
 `msgvault sync` for a `--graph` account. See

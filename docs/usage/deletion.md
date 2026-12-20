@@ -179,10 +179,9 @@ If you answer `y`, msgvault opens your browser for re-authorization. If you answ
 
 If you have a legacy token from before scope tracking was added, msgvault detects the insufficient scope from the API response and shows the same prompt. Moving Gmail messages to Trash does not require this elevated scope.
 
-Shared Microsoft Graph mailboxes are read-only. `delete-staged` stops before
-asking for write permission.
+Shared Microsoft Graph mailboxes are read-only. `delete-staged` skips the write permission prompt.
 
-Personal Microsoft Graph mail accounts sync with the `Mail.Read` permission. The first time you run `delete-staged` on a Microsoft Graph account, msgvault asks to upgrade the token to `Mail.ReadWrite` for both Trash and `--permanent`. If you answer `y`, msgvault opens your browser to grant it, and your existing token keeps working until the new grant succeeds. Your Entra app registration must list the delegated `Mail.ReadWrite` permission.
+Personal Microsoft Graph mail accounts sync with the `Mail.Read` permission. The first time you run `delete-staged` on a personal Microsoft Graph account, msgvault asks to upgrade the token to `Mail.ReadWrite` for both Trash and `--permanent`. If you answer `y`, msgvault opens your browser to grant it, and your existing token keeps working until the new grant succeeds. Your Entra app registration must list the delegated `Mail.ReadWrite` permission.
 
 On a host without a browser, use device-code sign-in:
 

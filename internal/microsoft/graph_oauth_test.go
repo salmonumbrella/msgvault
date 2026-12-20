@@ -519,10 +519,10 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 	t.Cleanup(srv.Close)
 	mgr.graphURL = srv.URL
 	for _, blank := range []string{"", "   "} {
-		require.ErrorContains(t, mgr.AuthorizeMail(ctx, blank, signer, ""), "cannot be blank")
+		require.ErrorContains(t, mgr.AuthorizeMail(ctx, blank, signer, nil), "cannot be blank")
 		assert.NoFileExists(t, mgr.TokenPath(blank))
 	}
-	require.NoError(t, mgr.AuthorizeMail(ctx, mailbox, signer, ""))
+	require.NoError(t, mgr.AuthorizeMail(ctx, mailbox, signer, nil))
 	original, err := os.ReadFile(mgr.TokenPath(mailbox))
 	require.NoError(t, err)
 	checkLegacy := func(raw []byte) {
@@ -576,8 +576,8 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 	next.graphURL, next.authorityURL = srv.URL, srv.URL
 	next.verifyIDTokenFn, next.browserFlowFn = testVerifyFn, mgr.browserFlowFn
 	actual = signer
-	require.ErrorContains(t, next.AuthorizeMail(ctx, mailbox, "pat@example.test", mgr.tokensDir), "conflicts")
-	require.NoError(t, next.AuthorizeMail(ctx, mailbox, "", mgr.tokensDir))
+	require.ErrorContains(t, next.AuthorizeMail(ctx, mailbox, "pat@example.test", &mgr.tokensDir), "conflicts")
+	require.NoError(t, next.AuthorizeMail(ctx, mailbox, "", &mgr.tokensDir))
 	assert.Contains(t, warnings.String(), "requires the saved tenant")
 	token, target, err := next.MailTokenSource(ctx, mailbox)
 	require.NoError(t, err)
@@ -595,6 +595,7 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 	checkLegacy(refreshed)
 	for _, invalid := range [][]byte{
 		bytes.Replace(refreshed, []byte(sharedMailFormat), []byte("msmail-shared-v2"), 1),
+		[]byte(`{"scopes":["msmail-shared-v2"],"shared_mail_v2":{"delegate":"alex@example.test"}}`),
 		bytes.Replace(refreshed, []byte(signer), nil, 1),
 		bytes.Replace(refreshed, []byte(scopeGraphMailShared), nil, 1),
 		[]byte(`{"access_token":"old","scopes":["https://graph.microsoft.com/Mail.Read.Shared"]}`),
@@ -602,11 +603,14 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 		require.NoError(t, os.WriteFile(next.TokenPath(mailbox), invalid, 0600))
 		_, err = next.TokenSource(ctx, mailbox)
 		require.ErrorContains(t, err, "shared mail")
-		require.Error(t, next.Authorize(ctx, mailbox))
+		require.ErrorContains(t, next.Authorize(ctx, mailbox), "unreadable grant")
+		after, err := os.ReadFile(next.TokenPath(mailbox))
+		require.NoError(t, err)
+		assert.Equal(t, invalid, after)
 	}
 	grant.Scopes = append(GraphMailWriteScopes(), scopeGraphMailShared)
 	require.NoError(t, saveTokenFile(next.tokensDir, next.TokenPath(mailbox), *grant))
-	require.ErrorContains(t, next.AuthorizePersonalMail(ctx, mailbox), "restore the original")
+	require.ErrorContains(t, next.AuthorizeMail(ctx, mailbox, "", new(string)), "restore the original")
 	write := NewGraphMailWriteManager("other", "common", "", next.tokensDir, nil)
 	write.browserFlowFn = func(context.Context, string, []string) (*oauth2.Token, string, error) {
 		assert.Fail(t, "unexpected consent")
@@ -617,5 +621,5 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 	require.ErrorContains(t, err, "read-only")
 	_, err = write.TokenSource(ctx, mailbox)
 	require.ErrorContains(t, err, "read-only")
-	require.ErrorContains(t, next.AuthorizeMail(ctx, mailbox, "", t.TempDir()), "conflicting grant")
+	require.ErrorContains(t, next.AuthorizeMail(ctx, mailbox, "", new(t.TempDir())), "conflicting grant")
 }

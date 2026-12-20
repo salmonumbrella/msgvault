@@ -787,25 +787,22 @@ to hide the extra copies, and pass `--undo` to reverse it.
 
 #### Shared Microsoft 365 mailboxes
 
-Add the delegated permission `Mail.Read.Shared` alongside `Mail.Read`. Use
-the mailbox address first and sign in as the delegate who has access to it.
+Add `Mail.Read.Shared` alongside `Mail.Read`, then sign in as the delegate, Alex.
 
 ```bash
 msgvault add-o365 team@example.com --graph --sign-in alex@example.com
 msgvault sync team@example.com
 ```
 
-Before replacing the grant, msgvault verifies Alex's identity and requests
-the first page of Inbox changes from the shared mailbox. Delegated delta
-support and tenant consent requirements have not been verified on live
-Microsoft accounts. If Microsoft rejects the check, the old grant stays in place.
+Use `--no-default-identity` at setup to avoid confirming `team@example.com`
+as a “me” identity. Adding the flag later leaves existing identities in place.
 
-Run `msgvault add-o365 team@example.com --graph` again to reauthorize. The
-saved grant retains the delegate and tenant, and the account retains its app.
-The saved tenant takes precedence over `--tenant` during reauthorization.
-If the grant is lost, restore it before reauthorizing the shared mailbox.
-Restore the original named app configuration before switching a shared mailbox to a new app.
-Shared mailboxes are read-only, including when the delegate can edit them in Outlook.
+Before saving a read-only grant, msgvault verifies Alex and reads the first Inbox delta page.
+Delegated delta and tenant consent remain unverified on live accounts.
+
+Reauthorize with `msgvault add-o365 team@example.com --graph`. This reuses
+the app, delegate and saved tenant, which overrides `--tenant`. Restore a lost
+grant or missing app configuration before reauthorizing or switching apps.
 
 ### Microsoft Graph Calendars
 

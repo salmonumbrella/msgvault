@@ -209,60 +209,43 @@ func (m *GraphManager) TokenPath(email string) string {
 // the grant. Mail app changes use AuthorizeMail with the original binding.
 func (m *GraphManager) Authorize(ctx context.Context, email string) error {
 	if m.tokenPrefix == "msmail_" {
-		return m.AuthorizeMail(ctx, email, "", "")
-	}
-	return m.authorize(ctx, email, tokenFile{})
-}
-
-// AuthorizePersonalMail recovers an account whose previous app was removed.
-// Never infer a delegate from the replacement app's credentials.
-func (m *GraphManager) AuthorizePersonalMail(ctx context.Context, email string) error {
-	if strings.TrimSpace(email) == "" {
-		return errors.New("mailbox address cannot be blank")
-	}
-	dst, err := m.loadTokenFile(email)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if dst != nil && dst.Delegate != "" {
-		return fmt.Errorf("restore the original OAuth app for shared mailbox %s", email)
+		return m.AuthorizeMail(ctx, email, "", nil)
 	}
 	return m.authorize(ctx, email, tokenFile{})
 }
 
 // AuthorizeMail preserves the source's mailbox identity across app changes.
-// currentDir is the existing source's token directory, empty for a new source.
-func (m *GraphManager) AuthorizeMail(ctx context.Context, email, signIn, currentDir string) error {
+// currentDir is nil for a new source. An empty directory on an existing
+// source means its original app is gone, so only personal recovery is safe.
+func (m *GraphManager) AuthorizeMail(ctx context.Context, email, signIn string, currentDir *string) error {
 	if strings.TrimSpace(email) == "" {
 		return errors.New("mailbox address cannot be blank")
 	}
-	path := m.TokenPath(email)
-	current := path
-	if currentDir != "" {
-		current = filepath.Join(currentDir, filepath.Base(path))
+	dst, err := m.loadTokenFile(email)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("restore the unreadable grant for %s: %w", email, err)
 	}
-	grant, err := readTokenFile(current)
-	if errors.Is(err, os.ErrNotExist) {
+	grant := dst
+	if currentDir != nil && *currentDir == "" {
+		grant = nil
+	} else if currentDir != nil && *currentDir != m.tokensDir {
+		grant, err = readTokenFile(filepath.Join(*currentDir, filepath.Base(m.TokenPath(email))))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("restore the unreadable grant for %s: %w", email, err)
+		}
+	}
+	if grant == nil {
 		// A lost personal token can be replaced by verifying the mailbox as usual.
-		// Without a prior grant we cannot safely switch an existing source to /users.
-		if currentDir != "" && signIn != "" {
+		if currentDir != nil && signIn != "" {
 			return fmt.Errorf("restore the existing grant for %s before using --sign-in", email)
 		}
 		grant = &tokenFile{Delegate: signIn}
-	} else if err != nil {
-		return fmt.Errorf("restore the unreadable grant for %s: %w", email, err)
 	}
 	if signIn != "" && !strings.EqualFold(signIn, grant.Delegate) {
 		return fmt.Errorf("--sign-in conflicts with the existing grant for %s", email)
 	}
-	if current != path {
-		dst, err := readTokenFile(path)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("read destination grant for %s: %w", email, err)
-		}
-		if dst != nil && (!strings.EqualFold(dst.Delegate, grant.Delegate) || (grant.Delegate != "" && dst.TenantID != grant.TenantID)) {
-			return fmt.Errorf("destination app has a conflicting grant for %s", email)
-		}
+	if dst != nil && (!strings.EqualFold(dst.Delegate, grant.Delegate) || (grant.Delegate != "" && dst.TenantID != grant.TenantID)) {
+		return fmt.Errorf("destination app has a conflicting grant for %s; restore the original OAuth app", email)
 	}
 	return m.authorize(ctx, email, *grant)
 }
