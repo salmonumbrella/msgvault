@@ -169,6 +169,7 @@ func archiveEvidenceCLI(t *testing.T, st *store.Store, cfg *config.Config) conte
 	})
 	t.Cleanup(func() { assert.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
 	server := httptest.NewTestServer(t, srv.Router())
+	server.Start() // The CLI creates its own HTTP client and needs a loopback URL.
 	ctx := configureRemoteDaemonForTest(t, server.URL)
 	resetSearchFlags()
 	t.Cleanup(resetSearchFlags)
