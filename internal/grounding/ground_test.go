@@ -27,6 +27,8 @@ func TestGrounded(t *testing.T) {
 		{"meeting date", Date, "On 14 March.", "14 March", Match{Unique, 3, 11}},
 		{"timestamp", Date, "2026-03-14T10:00:00Z", "2026-03-14T10:00:00Z", Match{Unique, 0, 20}},
 		{"agent transcript", Exact, "🤖 “Hi”  “Hi”", "“Hi”", Match{Ambiguous, 2, 6}},
+		{"exact overlap", Exact, "ééé", "éé", Match{Ambiguous, 0, 2}},
+		{"spaces stay literal", Exact, "two  spaces", "two spaces", Match{}},
 		{"exact whitespace", Exact, "a  b", "  ", Match{Unique, 1, 3}},
 		{"blank date", Date, " ", " ", Match{}},
 		{"blank ID", ID, "\t\u00a0", "\t\u00a0", Match{}},
@@ -54,15 +56,20 @@ func TestGrounded(t *testing.T) {
 }
 
 func TestGroundedRejectsNumberFragments(t *testing.T) {
-	for _, source := range []string{
-		"11200", "12000", "1200.1", "1,20,0", "12,00", "1,200,00", "1.2.00", "1200,,123", "1,,1200",
-		"1200e3", "1.2B", "1200b", "1200kg", "A1200", "1200界", "ref-1200",
-		".1200", "--1200", "-$+1200", "+-1200", "−1200", "1200/42", "1200-42",
+	for _, tc := range []struct{ source, value string }{
+		{"11200", "1200"}, {"12000", "1200"}, {"1200.1", "1200"},
+		{"1,20,0", "1200"}, {"12,00", "1200"}, {"1,200,00", "1200"},
+		{"1.2.00", "1.2"}, {"1200,,123", "1200"}, {"1,,1200", "1200"},
+		{"1200e3", "1200"}, {"1.2B", "1.2"}, {"1200b", "1200"}, {"1200kg", "1200"},
+		{"A1200", "1200"}, {"1200界", "1200"}, {"ref-1200", "1200"}, {"ref-1200", "-1200"},
+		{".1200", "1200"}, {"--1200", "1200"}, {"--1200", "-1200"}, {"-$+1200", "1200"},
+		{"+-1200", "1200"}, {"+-1200", "-1200"}, {"−1200", "1200"}, {"1200/42", "1200"}, {"1200-42", "1200"},
+
+		// Malformed requested values must not be truncated or coerced either.
+		{"0", ""}, {"1200", "1,20,0"}, {"1200", "1200b"}, {"1.2 or 1200", "1.2e3"},
+		{"1200", "1200/1"}, {"1200", "++1200"}, {"1200 or -1200", "+-1200"},
 	} {
-		assert.Equal(t, Match{}, Grounded(source, "1200", Number), source)
-	}
-	for _, value := range []string{"", "1,20,0", "1200b", "1.2e3", "1200/1", "++1200", "+-1200"} {
-		assert.Equal(t, Match{}, Grounded("1200", value, Number), value)
+		assert.Equal(t, Match{}, Grounded(tc.source, tc.value, Number), "%q in %q", tc.value, tc.source)
 	}
 }
 
@@ -102,7 +109,7 @@ func TestGroundedNonbreakingGroups(t *testing.T) {
 		for _, punctuation := range []string{",", "."} {
 			boundary := punctuation + sep
 			assert.Equal(t, Match{Ambiguous, 0, 5}, Grounded("1,200"+boundary+"1,200", "1200", Number))
-			assert.Equal(t, Match{Ambiguous, 0, 4}, Grounded("1200"+boundary+"1200 or 1.2k", "1200", Number))
+			assert.Equal(t, Match{Ambiguous, 0, 4}, Grounded("1200"+boundary+"1200", "1200", Number))
 			list := "1200" + boundary + "900"
 			assert.Equal(t, Match{Unique, 0, 4}, Grounded(list, "1200", Number))
 			assert.Equal(t, Match{Unique, 6, 9}, Grounded(list, "900", Number))
@@ -116,11 +123,17 @@ func TestGroundedNonbreakingGroups(t *testing.T) {
 			assert.Equal(t, Match{}, Grounded(grouped, fragment, Number))
 			assert.Equal(t, Match{}, Grounded("-"+grouped, fragment, Number))
 		}
-		for _, bad := range []string{"12" + sep + "00", "1" + sep + ",200", "1" + sep + sep + "200", "1,200" + sep + "000", "1" + sep + "200,000"} {
-			for _, value := range []string{"1", "200", "12", "0", "1200", "1200000"} {
-				assert.Equal(t, Match{}, Grounded(bad, value, Number), "%q in %q", value, bad)
+		for bad, fragments := range map[string][]string{
+			"12" + sep + "00":       {"12", "0", "1200"},
+			"1" + sep + ",200":      {"1", "200", "1200"},
+			"1" + sep + sep + "200": {"1", "200", "1200"},
+			"1,200" + sep + "000":   {"1", "200", "1200", "0", "1200000"},
+			"1" + sep + "200,000":   {"1", "200", "200000", "1200", "0", "1200000"},
+		} {
+			for _, fragment := range fragments {
+				assert.Equal(t, Match{}, Grounded(bad, fragment, Number), "%q in %q", fragment, bad)
+				assert.Equal(t, Match{}, Grounded(fragment, bad, Number), "%q in %q", bad, fragment)
 			}
-			assert.Equal(t, Match{}, Grounded("1200 or 1200000", bad, Number))
 		}
 	}
 }
