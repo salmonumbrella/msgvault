@@ -25,6 +25,8 @@ person, linking adds any unassigned participants in the combined group to
 that person. Linking cannot merge two saved profiles.
 
 Unlinking removes a direct link and preserves saved person membership.
+If the group splits, msgvault rejects previously accepted matches between
+participants on opposite sides of the split.
 Without a direct link, unlink succeeds without changes, even if the two
 participants are connected indirectly.
 

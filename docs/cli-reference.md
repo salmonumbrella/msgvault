@@ -4669,8 +4669,10 @@ adds all unassigned participants in the combined group to that person.
 It cannot merge two saved profiles.
 
 Use `unlink` to remove a direct link. Participants keep their saved person
-membership. If no direct link exists, `unlink` succeeds without changes,
-including when the two participants are connected only indirectly.
+membership. If the group splits, msgvault rejects previously accepted
+matches between participants on opposite sides of the split. If no direct
+link exists, `unlink` succeeds without changes, including when the two
+participants are connected only indirectly.
 
 ```bash
 msgvault identity link 17 42
