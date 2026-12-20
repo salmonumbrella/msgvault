@@ -260,7 +260,7 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 			syncErr = ctx.Err()
 			return summary, ctx.Err()
 		}
-		if opts.Limit > 0 && summary.MessagesAdded >= int64(opts.Limit) {
+		if opts.Limit > 0 && summary.MessagesAdded+cp.MessagesUpdated >= int64(opts.Limit) {
 			break
 		}
 		effective := td.Format
@@ -323,6 +323,10 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 		}
 	}
 
+	// Keep the last good checkpoint even when later threads succeeded.
+	if summary.HardErrors {
+		syncErr = errors.New("fbmessenger: incomplete import, retry skipped writes")
+	}
 	summary.Duration = time.Since(start)
 	return summary, nil
 }
@@ -528,11 +532,14 @@ func writeThreadToStore(
 		return err
 	}
 
+	checkpointDue := func(added int64) bool {
+		return !opts.NoResume && !summary.HardErrors && added%int64(opts.CheckpointEvery) == 0
+	}
 	checkpoint := func(index int) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if index >= 0 && !opts.NoResume && !summary.HardErrors && summary.MessagesAdded%int64(opts.CheckpointEvery) == 0 {
+		if index >= 0 && checkpointDue(summary.MessagesAdded) {
 			_ = saveFbmessengerCheckpoint(st, syncID, absRoot, threadIdx, index, cp, summary)
 		}
 		return nil
@@ -588,7 +595,7 @@ func writeThreadToStore(
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if opts.Limit > 0 && summary.MessagesAdded >= int64(opts.Limit) {
+		if opts.Limit > 0 && summary.MessagesAdded+cp.MessagesUpdated >= int64(opts.Limit) {
 			return errLimitReached
 		}
 		if len(m.Attachments) > 0 {
@@ -786,8 +793,7 @@ func writeThreadToStore(
 		const maxTextBatch = 200
 		pending := summary.MessagesAdded + int64(len(batch))
 		atLimit := opts.Limit > 0 && pending+cp.MessagesUpdated >= int64(opts.Limit)
-		atCheckpoint := !opts.NoResume && pending%int64(opts.CheckpointEvery) == 0
-		if len(batch) >= maxTextBatch || atLimit || atCheckpoint {
+		if len(batch) >= maxTextBatch || atLimit || checkpointDue(pending) {
 			if err := flush(); err != nil {
 				return err
 			}
@@ -815,9 +821,6 @@ func (item *textWrite) persist(ctx context.Context, st *store.Store, labels []in
 	}
 	for i, r := range item.message.Reactions {
 		pid := item.actorIDs[i]
-		if pid == 0 {
-			return fmt.Errorf("unresolved reaction actor at index %d", i)
-		}
 		if err := st.UpsertReaction(ctx, id, pid, "emoji", r.Reaction, item.message.SentAt); err != nil {
 			return fmt.Errorf("upsert reaction: %w", err)
 		}

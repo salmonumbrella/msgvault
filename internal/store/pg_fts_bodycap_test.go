@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil/messagebody"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -327,25 +328,6 @@ func TestPG_BackfillFTS_MultibyteOversizedBodyDoesNotWedge(t *testing.T) {
 	}
 }
 
-// denseShortTokenBody builds about 700 KB of distinct four-character tokens:
-// three ASCII letters and one two-byte Cyrillic letter. A distinct lexeme
-// costs more tsvector bytes than it takes as text, so this body overflows
-// PostgreSQL's limit even inside the byte and character caps.
-func denseShortTokenBody() string {
-	cyrillic := []rune("абвгдежзийклмнопрстуфхцчшщъыьэюя")
-	var b strings.Builder
-	for i := 0; b.Len() < 700_000; i++ {
-		n := i
-		for range 3 {
-			b.WriteByte(byte('a' + n%26))
-			n /= 26
-		}
-		b.WriteRune(cyrillic[n%len(cyrillic)])
-		b.WriteByte(' ')
-	}
-	return b.String()
-}
-
 // TestPG_PersistMessage_OverflowingIndexKeepsMessage verifies that a message
 // whose search entry overflows the tsvector limit is still archived, marked
 // unsearchable, and that a retry of the same write succeeds too.
@@ -355,7 +337,7 @@ func TestPG_PersistMessage_OverflowingIndexKeepsMessage(t *testing.T) {
 	f := storetest.New(t)
 	require.True(f.Store.FTS5Available(), "FTS must be available on PG")
 
-	body := denseShortTokenBody()
+	body := messagebody.DenseShortTokenBody()
 	persist := func() int64 {
 		t.Helper()
 		id, err := f.Store.PersistMessageContext(t.Context(), &store.MessagePersistData{
@@ -404,7 +386,7 @@ func TestPG_DirectFTSOverflowReturnsError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			assert, require := assert.New(t), require.New(t)
 			f := storetest.New(t)
-			body := denseShortTokenBody()
+			body := messagebody.DenseShortTokenBody()
 			raw := []byte("Content-Type: text/plain; charset=UTF-8\r\n\r\n" + body)
 			id, err := f.Store.PersistMessageContext(t.Context(), &store.MessagePersistData{
 				Message: &store.Message{
@@ -446,7 +428,7 @@ func TestPG_PersistMessage_IndexStoredFTS_MarksOverflowUnsearchable(t *testing.T
 	skipUnlessPostgres(t)
 	assert, require := assert.New(t), require.New(t)
 	f := storetest.New(t)
-	body := denseShortTokenBody()
+	body := messagebody.DenseShortTokenBody()
 	data := &store.MessagePersistData{
 		Message: &store.Message{
 			SourceID: f.Source.ID, ConversationID: f.ConvID,

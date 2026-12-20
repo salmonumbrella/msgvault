@@ -187,3 +187,27 @@ func TestImportMessenger_MissingDir(t *testing.T) {
 	assert.True(t, strings.Contains(msg, "not found") || strings.Contains(msg, "no such"),
 		"error should describe missing path, got %v", err)
 }
+
+func TestImportMessengerRefreshesCacheAfterPartialFailure(t *testing.T) {
+	t.Cleanup(saveMessengerState(t))
+	cfg := lifecycleTestConfig(t.TempDir())
+	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+	// json_simple commits the archived thread before the inbox reactions.
+	_, err := st.DB().ExecContext(t.Context(), `
+		CREATE TRIGGER reject_reaction BEFORE INSERT ON reactions
+		BEGIN SELECT RAISE(ROLLBACK, 'synthetic reaction failure'); END`)
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
+
+	importMessengerMe = "test.user@facebook.messenger"
+	importMessengerFormat = "json"
+	importMessengerLimit = 0
+	importMessengerCheckpointEvery = 200
+	cmd := &cobra.Command{Use: "import-messenger"}
+	cmd.SetContext(withStoreResolverConfig(t, cfg))
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	err = runImportMessenger(cmd, "../../../internal/fbmessenger/testdata/json_simple")
+	require.ErrorContains(t, err, "synthetic reaction failure")
+	assert.Equal(t, 1, countCachedMessages(t, cfg.AnalyticsDir(), 0))
+}

@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/messagebody"
 )
 
 func importFixture(t *testing.T, st *store.Store, rootDir string) *ImportSummary {
@@ -1639,6 +1639,7 @@ func TestImportDYI_TextBatchRollback(t *testing.T) {
 			}
 			require.NotNil(t, summary)
 			require.Equal(t, 1, summary.Errors)
+			assert.True(t, summary.HardErrors)
 			assert.Zero(t, summary.ReactionsAdded)
 			var reactions int
 			require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM reactions").Scan(&reactions))
@@ -1646,26 +1647,24 @@ func TestImportDYI_TextBatchRollback(t *testing.T) {
 			assert.Equal(t, 1, countMessages(t, st, "snippet = 'Old message in archive'"))
 			if action == "ROLLBACK" {
 				// Losing the savepoint aborts the entire inbox batch.
-				assert.True(t, summary.HardErrors)
 				assert.EqualValues(t, 1, summary.MessagesAdded)
 				assert.Zero(t, summary.FromMeCount)
 				assert.Equal(t, 1, countMessages(t, st, ""))
-
-				_, err = st.DB().ExecContext(t.Context(), "DROP TRIGGER reject_second_reaction")
-				require.NoError(t, err)
-				resumed := importFixture(t, st, root)
-				assert.True(t, resumed.WasResumed)
-				assert.Equal(t, 1, resumed.ThreadsProcessed)
-				assert.Equal(t, 4, countMessages(t, st, ""))
-				assert.Equal(t, 2, resumed.ReactionsAdded)
-				return
+			} else {
+				assert.EqualValues(t, 1, summary.MessagesSkipped)
+				assert.EqualValues(t, 3, summary.MessagesAdded)
+				assert.EqualValues(t, 2, summary.FromMeCount)
+				assert.Equal(t, 3, countMessages(t, st, ""))
+				assert.Equal(t, 2, countMessages(t, st, "snippet IN ('Hello','See you soon')"))
 			}
-			assert.True(t, summary.HardErrors)
-			assert.EqualValues(t, 1, summary.MessagesSkipped)
-			assert.EqualValues(t, 3, summary.MessagesAdded)
-			assert.EqualValues(t, 2, summary.FromMeCount)
-			assert.Equal(t, 3, countMessages(t, st, ""))
-			assert.Equal(t, 2, countMessages(t, st, "snippet IN ('Hello','See you soon')"))
+
+			_, err = st.DB().ExecContext(t.Context(), "DROP TRIGGER reject_second_reaction")
+			require.NoError(t, err)
+			resumed := importFixture(t, st, root)
+			assert.True(t, resumed.WasResumed)
+			assert.Equal(t, 1, resumed.ThreadsProcessed)
+			assert.Equal(t, 4, countMessages(t, st, ""))
+			assert.Equal(t, 2, resumed.ReactionsAdded)
 		})
 	}
 }
@@ -1703,25 +1702,14 @@ func TestImportDYI_TextBatchPostgresOverflow(t *testing.T) {
 	if !st.IsPostgreSQL() {
 		t.Skip("requires PostgreSQL tsvector limits")
 	}
-	// As in store's denseShortTokenBody, short distinct lexemes overflow
-	// tsvector even though the original text fits the body cap.
-	var body strings.Builder
-	for i := 0; body.Len() < 700_000; i++ {
-		n := i
-		for range 3 {
-			body.WriteByte(byte('a' + n%26))
-			n /= 26
-		}
-		body.WriteRune([]rune("абвгдежз")[n])
-		body.WriteByte(' ')
-	}
+	body := messagebody.DenseShortTokenBody()
 	root := writeMultiThreadFixture(t, 1)
 	path := filepath.Join(root, "your_activity_across_facebook", "messages", "inbox", "thread_00_OK", "message_1.json")
 	data := fmt.Sprintf(`{"participants":[{"name":"Test User"}],"title":"Test","messages":[
 		{"sender_name":"Test User","timestamp_ms":1600000000000,"content":"first"},
 		{"sender_name":"Test User","timestamp_ms":1600000001000,"content":"%s"},
 		{"sender_name":"Test User","timestamp_ms":1600000002000,"content":"last"}
-	]}`, body.String())
+	]}`, body)
 	require.NoError(t, os.WriteFile(path, []byte(data), 0600))
 	summary := importFixture(t, st, root)
 	require.Zero(t, summary.Errors)
@@ -1730,5 +1718,26 @@ func TestImportDYI_TextBatchPostgresOverflow(t *testing.T) {
 	var stored string
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT body_text FROM message_bodies
 		WHERE message_id = (SELECT id FROM messages WHERE search_fts = ''::tsvector)`).Scan(&stored))
-	assert.True(t, stored == body.String(), "the entire overflowing body survives")
+	assert.True(t, stored == body, "the entire overflowing body survives")
+}
+
+func TestImportDYI_TextBatchLimitIncludesCheckpointUpdates(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	const me = "test.user@facebook.messenger"
+	root, err := filepath.Abs("testdata/json_simple")
+	require.NoError(t, err)
+	src, err := st.GetOrCreateSource("facebook_messenger", me)
+	require.NoError(t, err)
+	syncID, err := st.StartSync(src.ID, "import-messenger")
+	require.NoError(t, err)
+	// Resume at the three-message inbox with one of two writes left.
+	cp := store.Checkpoint{MessagesUpdated: 1}
+	require.NoError(t, saveFbmessengerCheckpoint(st, syncID, root, 1, 0, &cp, &ImportSummary{MessagesProcessed: 1}))
+	require.NoError(t, st.FailSync(syncID, "interrupted"))
+
+	summary, err := ImportDYI(t.Context(), st, ImportOptions{Me: me, RootDir: root, Limit: 2})
+	require.NoError(t, err)
+	require.True(t, summary.WasResumed)
+	assert.EqualValues(t, 1, summary.MessagesAdded)
+	assert.Equal(t, 1, countMessages(t, st, ""))
 }

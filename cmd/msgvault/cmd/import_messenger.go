@@ -95,18 +95,21 @@ func runImportMessenger(cmd *cobra.Command, rootDir string) error {
 	_, _ = fmt.Fprintln(cmd.OutOrStdout())
 
 	summary, err := fbmessenger.ImportDYI(ctx, s, opts)
-	if err != nil {
-		if ctx.Err() != nil {
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "\nImport interrupted. Re-run to continue.")
-			return rebuildCacheAfterWrite(ctx, dbPath, state)
+	// Earlier threads may have committed before a cancellation or batch failure.
+	var refreshErr error
+	if summary != nil {
+		cleanupCtx := context.WithoutCancel(ctx)
+		if migrationErr := runPostSourceCreateMigrationsForInvocation(cleanupCtx, s, state); migrationErr != nil {
+			refreshErr = fmt.Errorf("post-source-create migrations: %w", migrationErr)
 		}
-		return fmt.Errorf("import failed: %w", err)
+		refreshErr = errors.Join(refreshErr, rebuildCacheAfterWrite(cleanupCtx, dbPath, state))
 	}
-
-	// The import committed. A stop request that lands now must not skip the
-	// migration that follows.
-	if err := runPostSourceCreateMigrationsForInvocation(context.WithoutCancel(ctx), s, state); err != nil {
-		return fmt.Errorf("post-source-create migrations: %w", err)
+	if err != nil {
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "\nImport interrupted. Re-run to continue.")
+			return refreshErr
+		}
+		return errors.Join(fmt.Errorf("import failed: %w", err), refreshErr)
 	}
 
 	_, _ = fmt.Fprintln(cmd.OutOrStdout())
@@ -133,7 +136,7 @@ func runImportMessenger(cmd *cobra.Command, rootDir string) error {
 			importMessengerMe, fbmessenger.Slug(fbmessenger.StripDomain(importMessengerMe)))
 	}
 
-	return rebuildCacheAfterWrite(ctx, dbPath, state)
+	return refreshErr
 }
 
 func init() {
