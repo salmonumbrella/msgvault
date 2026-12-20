@@ -259,3 +259,48 @@ func TestDraftFilesGmail(t *testing.T) {
 		})
 	}
 }
+
+func TestDraftFilesGmailSuperseded(t *testing.T) {
+	for _, op := range []string{"draft-edit", "draft-delete"} {
+		for _, receipt := range []string{"accepted", "unknown"} {
+			t.Run(op+"/"+receipt, func(t *testing.T) {
+				f := newSQLiteGmailDraftTestFixture(t)
+				path := draftTestFile(t, f.adapter)
+				client := &draftFileGmail{scriptedGmailDraftClient: f.client, mode: "ok"}
+				f.adapter.gmailDraftClientFactory = func(context.Context, *store.Source) (gmail.DraftAPI, error) { return client, nil }
+				draft := f.seedDraft(t)
+				client.observed = f.client.getDraft
+				client.mode = "altered"
+				if receipt == "unknown" {
+					client.mode = "uncertain"
+				}
+				_, err := runReviewLifecycle(t, f.adapter, "draft-edit", draft.DraftID, "--revision", "1", "--body", "pending", "--attach", path, "--json")
+				require.Error(t, err)
+				pending, err := f.store.GetGmailDraftContext(t.Context(), draft.DraftID)
+				require.NoError(t, err)
+				require.NotNil(t, pending.Pending)
+				if receipt == "accepted" {
+					require.Equal(t, "updated", pending.Pending.ReplacementGmailMessageID)
+				}
+				client.mode = "ok"
+				client.observed = &gmail.Draft{ID: draft.CurrentReceipt.GmailDraftID, Message: gmail.RawMessage{
+					ID: "external", ThreadID: draft.CurrentReceipt.ThreadID, Raw: gmailDraftTestRawWithAttachment("external@example.test"),
+				}}
+				events, err := f.lifecycle(t, op, draft, "another edit")
+				require.ErrorContains(t, err, "changed_externally")
+				require.Len(t, events, 1)
+				assert.Contains(t, events[0].Data, "changed_externally")
+				assert.Equal(t, 1, client.updateCalls)
+				assert.Zero(t, client.deleteCalls)
+				latest, err := f.store.GetGmailDraftContext(t.Context(), draft.DraftID)
+				require.NoError(t, err)
+				require.Nil(t, latest.Pending)
+				assert.Equal(t, int64(2), latest.Revision)
+				assert.Equal(t, "external", latest.CurrentReceipt.GmailMessageID)
+				_, err = f.lifecycle(t, "draft-delete", latest, "")
+				require.NoError(t, err)
+				assert.Equal(t, 1, client.deleteCalls)
+			})
+		}
+	}
+}
