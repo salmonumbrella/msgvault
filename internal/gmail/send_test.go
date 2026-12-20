@@ -130,7 +130,7 @@ func TestSendDraftTimeoutDoesNotReplay(t *testing.T) {
 	client := newDraftMutationClient(draftRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.Method == http.MethodGet {
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"d1","message":{"id":"m1","threadId":"t1","raw":"Ym9keQ=="}}`))}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"d1","message":{"id":"m1","threadId":"t1","raw":"Ym9keQ=="}}`))}, nil
 		}
 		return nil, context.DeadlineExceeded
 	}))
@@ -139,7 +139,7 @@ func TestSendDraftTimeoutDoesNotReplay(t *testing.T) {
 	var write *DraftWriteError
 	require.ErrorAs(t, err, &write)
 	assert.Equal(t, DraftStateRemoteUnknown, write.State)
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Equal(t, 2, calls)
 }
 
@@ -172,7 +172,7 @@ func TestSendInterruptedReceiptDoesNotReplay(t *testing.T) {
 	got, err := client.SendMessage(t.Context(), []byte("body"), "")
 	assert.Nil(t, got)
 	require.ErrorIs(t, err, errWriteOutcomeUnknown)
-	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.Equal(t, 1, calls)
 }
 
@@ -190,6 +190,6 @@ func TestSendMessageCancelledBeforeDispatch(t *testing.T) {
 	var write *DraftWriteError
 	require.ErrorAs(t, err, &write)
 	assert.Equal(t, DraftStateCancelled, write.State)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 0, calls)
 }
