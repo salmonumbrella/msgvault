@@ -208,11 +208,6 @@ func TestScheduledBeeperYieldFollowUpAfterFinishedPassDefers(t *testing.T) {
 	assert.Same(scheduler.ErrDeferUntilNextTrigger, err, "only a bare deferral ends the chain cleanly")
 	assert.Empty(visited, "the finished pass has no accounts left to resume")
 	assert.Zero(rebuilds)
-	err = runScheduledBeeperAttempts(jobctx.WithContinuation(t.Context()), func() (bool, error) { return true, nil }, accounts, rotation, nil, visit,
-		func() error { rebuilds++; return nil })
-	assert.Same(scheduler.ErrDeferUntilNextTrigger, err)
-	assert.Equal(1, rebuilds)
-	assert.Empty(visited)
 
 	require.NoError(t, runScheduledBeeperAttempts(t.Context(), nil, accounts, rotation, nil, visit, func() error { return nil }))
 	assert.Equal(accounts, visited, "the next trigger starts a new pass")
@@ -245,16 +240,22 @@ func TestScheduledBeeperStatePublication(t *testing.T) {
 		err = runScheduledBeeperAttempts(jobctx.WithContinuation(t.Context()), refresh, accounts, rotation, nil, attempt, rebuild)
 		assert.ErrorIs(t, err, scheduler.ErrDeferUntilNextTrigger)
 		assert.Equal(t, changed, errors.Is(err, rebuildErr))
+		if changed {
+			err = runScheduledBeeperAttempts(jobctx.WithContinuation(t.Context()), refresh, accounts, rotation, nil, attempt,
+				func() error { rebuilds++; return nil })
+			assert.Same(t, scheduler.ErrDeferUntilNextTrigger, err)
+		}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		err = runScheduledBeeperAttempts(ctx, refresh, accounts, rotation, nil, attempt, rebuild)
 		assert.ErrorIs(t, err, context.Canceled)
 		assert.NotErrorIs(t, err, rebuildErr)
-		assert.Equal(t, 2, scans)
 		assert.Equal(t, 1, attempts)
 		if changed {
-			assert.Equal(t, 2, rebuilds)
+			assert.Equal(t, 3, scans)
+			assert.Equal(t, 3, rebuilds)
 		} else {
+			assert.Equal(t, 2, scans)
 			assert.Equal(t, 1, rebuilds)
 		}
 	}

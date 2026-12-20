@@ -27,7 +27,7 @@ func TestBeeperArchive(t *testing.T) {
 		name                                                                                           string
 		before, desired, dry, whole, restricted, wrongSource, wrongAccount, missingState, failReadback bool
 		merged, mergedSource, syncActive, ignoreWrite, rejectWrite, failLocal                          bool
-		busy                                                                                           bool
+		busy, paused, historyOnly, excluded                                                            bool
 		wantCode                                                                                       string
 		writes                                                                                         int
 	}{
@@ -35,6 +35,10 @@ func TestBeeperArchive(t *testing.T) {
 		{name: "gate busy for local correction", before: true, desired: true, whole: true, busy: true},
 		{name: "archive", desired: true, whole: true, writes: 1},
 		{name: "local failure after verification", desired: true, whole: true, failLocal: true, writes: 1, wantCode: "remote_accepted_local_failed"},
+		{name: "paused account", desired: true, whole: true, paused: true, writes: 1, wantCode: "remote_accepted_local_failed"},
+		{name: "history only account", desired: true, whole: true, historyOnly: true, writes: 1, wantCode: "remote_accepted_local_failed"},
+		{name: "excluded account", desired: true, whole: true, excluded: true, writes: 1, wantCode: "remote_accepted_local_failed"},
+		{name: "excluded local correction", before: true, desired: true, whole: true, excluded: true, wantCode: "local_failed"},
 		{name: "archive during sync", desired: true, whole: true, syncActive: true, writes: 1},
 		{name: "unarchive", before: true, whole: true, writes: 1},
 		{name: "already archived", before: true, desired: true, whole: true},
@@ -119,6 +123,16 @@ func TestBeeperArchive(t *testing.T) {
 			t.Cleanup(provider.Close)
 			cfg := &config.Config{Data: config.DataConfig{DataDir: t.TempDir()}}
 			cfg.Beeper.URL = provider.URL
+			if tc.excluded {
+				cfg.Beeper.ExcludeAccounts = []string{source.Identifier}
+			}
+			if tc.paused {
+				requirements.NoError(st.SetArchiveMarker(t.Context(), store.BeeperReanchorMarkerKey(source.ID), "paused"))
+			}
+			if tc.historyOnly {
+				_, err = st.UpdateSourceSettingsContext(t.Context(), source.ID, store.SourceSettingsUpdate{HistoryOnly: new(true)})
+				requirements.NoError(err)
+			}
 			requirements.NoError(beeper.SaveToken(cfg.TokensDir(), "fixture"))
 			adapter := &storeAPIAdapter{store: st, config: cfg}
 			ref := agentgrant.SourceRef{Type: "beeper", Identifier: source.Identifier}
@@ -178,6 +192,11 @@ func TestBeeperArchive(t *testing.T) {
 				var failure *emailtags.MessageTagError
 				requirements.ErrorAs(err, &failure)
 				assertions.Equal(tc.wantCode, failure.Code)
+				if tc.paused || tc.historyOnly || tc.excluded {
+					requirements.NotNil(result)
+					assertions.True(result.Verified)
+					assertions.Equal(tc.before != tc.desired, result.Changed)
+				}
 			} else {
 				requirements.NoError(err)
 				assertions.Equal(chatID, result.ChatID)
@@ -213,7 +232,7 @@ func TestBeeperArchivePublishesVerifiedState(t *testing.T) {
 		MessageType: "beeper", SentAt: sql.NullTime{Time: at, Valid: true},
 	})
 	require.NoError(t, err)
-	_, err = st.ObserveProviderConversationsContext(ctx, source.ID, source.Identifier, at,
+	_, err = st.ObserveBeeperConversationsContext(ctx, source.ID, source.Identifier, at,
 		[]store.ProviderConversationObservation{{SourceConversationID: "quiet", IsArchived: new(false)}}, nil)
 	require.NoError(t, err)
 	_, err = buildCache(ctx, path, analytics, true)

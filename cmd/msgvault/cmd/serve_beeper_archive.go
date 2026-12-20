@@ -93,7 +93,12 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 	// Keep verified evidence even if the caller disconnects after the write.
 	evidenceCtx, cancel := localDraftEvidenceContext(ctx)
 	defer cancel()
-	changed, err := a.store.ObserveProviderConversationsContext(evidenceCtx, sourceID, source.Identifier, at, []store.ProviderConversationObservation{verified.Observation()}, nil)
+	var changed bool
+	if !a.config.Beeper.AccountIncluded(source.Identifier) {
+		err = store.ErrBeeperObservationSkipped
+	} else {
+		changed, err = a.store.ObserveBeeperConversationsContext(evidenceCtx, sourceID, source.Identifier, at, []store.ProviderConversationObservation{verified.Observation()}, nil)
+	}
 	if err != nil {
 		code := "local_failed"
 		if result.Changed {

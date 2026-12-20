@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -47,11 +48,40 @@ func (s *Store) ProviderConversationIDsContext(ctx context.Context, sourceID int
 	return ids, rows.Err()
 }
 
-// ObserveProviderConversationsContext replaces reported fields, including NULLs.
-// An expected Beeper account fences results collected before a source change.
-func (s *Store) ObserveProviderConversationsContext(
+// ErrBeeperObservationSkipped indicates that the source cannot accept live state.
+var ErrBeeperObservationSkipped = errors.New("Beeper source is ineligible for conversation state")
+
+// ObserveBeeperConversationsContext checks account eligibility under the source
+// lock so a merge cannot split a replacement. Callers must hold the exclusive
+// daemon operation gate from the first provider read through persistence.
+// Deleting an observation also removes its timestamp guard against older writes.
+func (s *Store) ObserveBeeperConversationsContext(
 	ctx context.Context, sourceID int64, account string, at time.Time,
 	seen []ProviderConversationObservation, gone []string,
+) (bool, error) {
+	check := func(tx *loggedTx) error {
+		var eligible bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM sources s LEFT JOIN source_settings ss ON ss.source_id=s.id
+			WHERE s.id=? AND s.source_type='beeper' AND s.identifier=?
+				AND NOT COALESCE(ss.history_only,FALSE) AND ss.merged_into_source_id IS NULL
+				AND NOT EXISTS (SELECT 1 FROM archive_metadata WHERE key=?)
+		)`, sourceID, account, BeeperReanchorMarkerKey(sourceID)).Scan(&eligible); err != nil {
+			return err
+		}
+		if !eligible {
+			return ErrBeeperObservationSkipped
+		}
+		return nil
+	}
+	return s.observeProviderConversationsContext(ctx, sourceID, at, seen, gone, check)
+}
+
+// observeProviderConversationsContext checks eligibility under the source lock,
+// replaces all reported fields (including NULLs), and removes only confirmed IDs.
+func (s *Store) observeProviderConversationsContext(
+	ctx context.Context, sourceID int64, at time.Time,
+	seen []ProviderConversationObservation, gone []string, check func(*loggedTx) error,
 ) (bool, error) {
 	if err := s.requireSyncSource(sourceID); err != nil {
 		return false, err
@@ -61,13 +91,8 @@ func (s *Store) ObserveProviderConversationsContext(
 	// and the source lock so an account merge cannot split a replacement.
 	lock := func(tx *loggedTx) error { return s.lockSyncSourceTx(ctx, tx, sourceID) }
 	err := s.withTxLockedContext(ctx, nil, lock, func(tx *loggedTx) error {
-		if account != "" {
-			var eligible bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sources s LEFT JOIN source_settings ss ON ss.source_id=s.id
- WHERE s.id=? AND s.source_type='beeper' AND s.identifier=? AND NOT COALESCE(ss.history_only,FALSE)
- AND ss.merged_into_source_id IS NULL AND NOT EXISTS (SELECT 1 FROM archive_metadata WHERE key=?))`, sourceID, account, BeeperReanchorMarkerKey(sourceID)).Scan(&eligible); err != nil || !eligible {
-				return err
-			}
+		if err := check(tx); err != nil {
+			return err
 		}
 		for _, o := range seen {
 			res, err := tx.ExecContext(ctx, `

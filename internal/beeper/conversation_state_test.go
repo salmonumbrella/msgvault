@@ -22,7 +22,7 @@ func TestRefreshConversationState(t *testing.T) {
 	f.addChat(container)
 	f.addChat(&fakeChat{ID: "first", AccountID: "one", DetailOnly: true, MergedIntoChatID: "container", State: map[string]any{"isArchived": true, "unreadCount": 0, "reminder": map[string]any{}}})
 	f.addChat(&fakeChat{ID: "second", AccountID: "two", DetailOnly: true, MergedIntoChatID: "container", State: map[string]any{"isArchived": false}})
-	f.addChat(&fakeChat{ID: "other", AccountID: "two"})
+	f.addChat(&fakeChat{ID: "other", AccountID: "two", State: map[string]any{"isArchived": true, "unreadCount": 2}})
 	imp, st, closeServer := newTestImporter(t, f)
 	t.Cleanup(closeServer)
 	sources := map[string]int64{}
@@ -53,7 +53,7 @@ func TestRefreshConversationState(t *testing.T) {
 	for _, account := range accounts[:2] {
 		check(account, "container", "inbox", "unread")
 		check(account, "first", "outside", "read")
-		check(account, "other", "unknown", "unknown")
+		check(account, "other", "outside", "unread")
 	}
 	check("excluded", "container", "unknown", "unknown")
 	check("paused", "container", "unknown", "unknown")
@@ -102,7 +102,7 @@ func TestRefreshConversationStateMissing(t *testing.T) {
 		require.NoError(t, err)
 		seen = append(seen, store.ProviderConversationObservation{SourceConversationID: id, IsArchived: new(true)})
 	}
-	_, err = st.ObserveProviderConversationsContext(ctx, src.ID, "one", time.Now().Add(-time.Hour), seen, nil)
+	_, err = st.ObserveBeeperConversationsContext(ctx, src.ID, "one", time.Now().Add(-time.Hour), seen, nil)
 	require.NoError(t, err)
 	f.addChat(&fakeChat{ID: "moved", DetailOnly: true, State: map[string]any{"isArchived": false}})
 	f.setChatGetFailure("failure", true)
@@ -117,6 +117,39 @@ func TestRefreshConversationStateMissing(t *testing.T) {
 	assert.False(t, archived)
 }
 
+func TestRefreshConversationStatePreemptedAfterNotFound(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	imp, st, closeServer := newTestImporter(t, f)
+	t.Cleanup(closeServer)
+	src, err := st.GetOrCreateSource("beeper", "one")
+	require.NoError(t, err)
+	var seen []store.ProviderConversationObservation
+	for _, id := range []string{"first", "second"} {
+		_, err = st.EnsureConversation(ctx, src.ID, id, id)
+		require.NoError(t, err)
+		seen = append(seen, store.ProviderConversationObservation{SourceConversationID: id, IsArchived: new(true)})
+	}
+	_, err = st.ObserveBeeperConversationsContext(ctx, src.ID, src.Identifier, time.Now().Add(-time.Hour), seen, nil)
+	require.NoError(t, err)
+
+	// Both IDs return 404. Stop after the first detail request regardless of map order.
+	changed, err := imp.RefreshConversationState(ctx, []string{"one"}, false, func() bool {
+		return len(f.requests()) >= 2
+	})
+	require.ErrorContains(t, err, "preempted")
+	assert.True(t, changed)
+	requests := f.requests()
+	require.Len(t, requests, 2)
+	ids, err := st.ProviderConversationIDsContext(ctx, src.ID)
+	require.NoError(t, err)
+	confirmed, _, _ := strings.Cut(strings.TrimPrefix(requests[1], "/v1/chats/"), "?")
+	want := map[string]bool{"first": true, "second": true}
+	require.Contains(t, want, confirmed)
+	want[confirmed] = false
+	assert.Equal(t, want, ids)
+}
+
 func TestRefreshConversationStatePartialListing(t *testing.T) {
 	for _, mode := range []string{"missing", "repeated", "error", "paused", "preempted"} {
 		t.Run(mode, func(t *testing.T) {
@@ -128,7 +161,7 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 				_, err = st.EnsureConversation(ctx, src.ID, id, id)
 				require.NoError(t, err)
 			}
-			_, err = st.ObserveProviderConversationsContext(ctx, src.ID, "one", time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "absent"}}, nil)
+			_, err = st.ObserveBeeperConversationsContext(ctx, src.ID, "one", time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "absent"}}, nil)
 			require.NoError(t, err)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/v1/chats/search" {
@@ -151,6 +184,15 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 			imp := NewImporter(st, NewClient(srv.URL, testToken, 10000))
+			if mode == "missing" || mode == "repeated" {
+				var listed []string
+				err := imp.client.AllChats(ctx, SearchChatsParams{}, func(chat Chat) error {
+					listed = append(listed, chat.ID)
+					return nil
+				})
+				require.NoError(t, err)
+				assert.Contains(t, listed, "quiet")
+			}
 			checks := 0
 			changed, err := imp.RefreshConversationState(ctx, []string{"one"}, false, func() bool { checks++; return mode == "preempted" && checks > 1 })
 			if mode == "paused" {

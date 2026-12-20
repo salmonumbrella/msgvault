@@ -262,13 +262,19 @@ func TestBuildCacheConversationState(t *testing.T) {
 			require.NoError(t, err)
 			at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 			var target, anchor int64
+			bob, err := st.EnsureParticipant("bob@example.test", "Bob", "example.test")
+			require.NoError(t, err)
 			for n, name := range []string{"quiet", "newer"} {
+				sender, display := alice, "Alice"
+				if name == "newer" {
+					sender, display = bob, "Bob"
+				}
 				conv, err := st.EnsureConversationWithType(src.ID, name, "direct_chat", name)
 				require.NoError(t, err)
 				for j, suffix := range []string{"a", "b"} {
-					id, err := st.UpsertMessage(&store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: name + suffix, MessageType: "beeper", SenderID: sql.NullInt64{Int64: alice, Valid: true}, SentAt: sql.NullTime{Time: at.Add(time.Duration(n*2+j) * time.Hour), Valid: true}})
+					id, err := st.UpsertMessage(&store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: name + suffix, MessageType: "beeper", SenderID: sql.NullInt64{Int64: sender, Valid: true}, SentAt: sql.NullTime{Time: at.Add(time.Duration(n*2+j) * time.Hour), Valid: true}})
 					require.NoError(t, err)
-					require.NoError(t, st.ReplaceMessageRecipients(id, "from", []int64{alice}, []string{"Alice"}))
+					require.NoError(t, st.ReplaceMessageRecipients(id, "from", []int64{sender}, []string{display}))
 					if n == 0 {
 						target, anchor = conv, id
 					}
@@ -285,7 +291,7 @@ func TestBuildCacheConversationState(t *testing.T) {
 			assert.Nil(t, first[0].UnreadCount)
 			observe := func(archived bool, when time.Time) {
 				t.Helper()
-				changed, err := st.ObserveProviderConversationsContext(ctx, src.ID, src.Identifier, when, []store.ProviderConversationObservation{{SourceConversationID: "quiet", IsArchived: &archived, UnreadCount: new(int64(0)), MarkedUnread: new(true), IsLowPriority: new(true), IsMuted: new(false), UnreadMentionsCount: new(int64(2))}}, nil)
+				changed, err := st.ObserveBeeperConversationsContext(ctx, src.ID, src.Identifier, when, []store.ProviderConversationObservation{{SourceConversationID: "quiet", IsArchived: &archived, UnreadCount: new(int64(0)), MarkedUnread: new(true), IsLowPriority: new(true), IsMuted: new(false), UnreadMentionsCount: new(int64(2))}}, nil)
 				require.NoError(t, err)
 				require.True(t, changed)
 				result, err := buildCache(ctx, path, analytics, false)
