@@ -11,6 +11,7 @@ import (
 
 type androidBatchProgress struct {
 	importProgressRecorder
+
 	pages [][3]int64
 }
 
