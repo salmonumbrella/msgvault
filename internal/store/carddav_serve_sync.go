@@ -55,6 +55,17 @@ func (s *Store) updateCardDAVProjectionsTx(ctx context.Context, tx *loggedTx, st
 	return rows.Err()
 }
 
+// ResetRestoredCardDAVTokens runs only against an unpublished SQLite restore.
+// A restored clock can reuse a sequence the device saw after the backup.
+func ResetRestoredCardDAVTokens(ctx context.Context, db *sql.DB) error {
+	var exists bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='carddav_book_clock')`).Scan(&exists); err != nil || !exists {
+		return err
+	}
+	_, err := db.ExecContext(ctx, `UPDATE carddav_book_clock SET signing_key=? WHERE id=1 AND EXISTS (SELECT 1 FROM carddav_devices)`, rand.Text())
+	return err
+}
+
 // Creating the clock and recording the initial members share one commit.
 func (s *Store) seedCardDAVBook(ctx context.Context) error {
 	return s.withTxContext(ctx, func(tx *loggedTx) error {
@@ -77,15 +88,34 @@ func (s *Store) seedCardDAVBook(ctx context.Context) error {
 // Person locks serialize writes to a UID. The transactional clock orders
 // distinct UIDs by commit, so a snapshot can never skip an outstanding write.
 func (c *cardDAVChanges) flush(ctx context.Context, tx *loggedTx) error {
-	removed := false
-	for _, uid := range slices.Sorted(maps.Keys(c.uids)) {
-		var id int64
-		var previous string
-		err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT p.id`+visibleCardDAVExports+` AND p.vcard_uid=?),0),
-			COALESCE((SELECT body_hash FROM carddav_book_changes WHERE uid=?),'')`, uid, uid).Scan(&id, &previous)
-		if err != nil {
+	// A catalog edit can touch every person. Resolve visibility in batches,
+	// keeping only currently or previously served members for rendering.
+	type candidate struct {
+		uid, previous string
+		id            int64
+	}
+	var members []candidate
+	err := queryInChunksWithValueExprContext(ctx, tx, slices.Collect(maps.Keys(c.uids)), nil, `
+		WITH affected(uid) AS (VALUES %s)
+		SELECT a.uid,COALESCE(v.id,0),COALESCE(c.body_hash,'')
+		FROM affected a
+		LEFT JOIN (SELECT p.vcard_uid,p.id`+visibleCardDAVExports+`) v ON v.vcard_uid=a.uid
+		LEFT JOIN carddav_book_changes c ON c.uid=a.uid
+		WHERE v.id IS NOT NULL OR c.body_hash<>''`, "(?)", func(rows *loggedRows) error {
+		var m candidate
+		if err := rows.Scan(&m.uid, &m.id, &m.previous); err != nil {
 			return err
 		}
+		members = append(members, m)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	slices.SortFunc(members, func(a, b candidate) int { return strings.Compare(a.uid, b.uid) })
+	removed := false
+	for _, member := range members {
+		uid, id, previous := member.uid, member.id, member.previous
 		hash := ""
 		if id != 0 {
 			snap, err := c.store.loadPersonVCardSnapshotTx(ctx, tx, id)
@@ -105,7 +135,7 @@ func (c *cardDAVChanges) flush(ctx context.Context, tx *loggedTx) error {
 			continue
 		}
 		var seq int64
-		err = tx.QueryRowContext(ctx, `UPDATE carddav_book_clock SET head=head+1 WHERE id=1 RETURNING head`).Scan(&seq)
+		err := tx.QueryRowContext(ctx, `UPDATE carddav_book_clock SET head=head+1 WHERE id=1 RETURNING head`).Scan(&seq)
 		if c.store.dialect.IsSerializationFailureError(err) {
 			return fmt.Errorf("%w: %w", errCardDAVClockConflict, err)
 		}
@@ -193,9 +223,10 @@ func (s *Store) CardDAVSyncToken(ctx context.Context, device string) (string, er
 	return token, err
 }
 
-// VisitCardDAVChanges validates the input and precondition before delivery.
-// A nil snapshot denotes a removal. Never resolve aliases for a retired UID.
-func (s *Store) VisitCardDAVChanges(ctx context.Context, device, token string, limit int, check func(string) error, visit func(string, *PersonVCardSnapshot) error) (string, bool, error) {
+// VisitCardDAVChanges validates the token before delivering any changes.
+// An empty hash denotes a removal. Never resolve aliases for a retired UID.
+// A caller requesting only ETags can use the journal without loading profiles.
+func (s *Store) VisitCardDAVChanges(ctx context.Context, device, token string, limit int, loadCards bool, visit func(string, string, *PersonVCardSnapshot) error) (string, bool, error) {
 	var next string
 	var more bool
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
@@ -208,12 +239,9 @@ func (s *Store) VisitCardDAVChanges(ctx context.Context, device, token string, l
 			return err
 		}
 		next = clock.token(clock.head, 0)
-		if err := check(next); err != nil {
-			return err
-		}
 		type change struct {
-			uid     string
-			seq, id int64
+			uid, hash string
+			seq, id   int64
 		}
 		delivered := 0
 		for {
@@ -222,7 +250,7 @@ func (s *Store) VisitCardDAVChanges(ctx context.Context, device, token string, l
 			if limit > 0 {
 				batchSize = min(batchSize, limit-delivered+1)
 			}
-			rows, err := tx.QueryContext(ctx, `SELECT c.uid,c.seq,COALESCE(v.id,0)
+			rows, err := tx.QueryContext(ctx, `SELECT c.uid,c.seq,COALESCE(v.id,0),c.body_hash
 				FROM carddav_book_changes c LEFT JOIN (SELECT p.vcard_uid,p.id`+visibleCardDAVExports+`) v ON v.vcard_uid=c.uid
 				WHERE c.seq>? AND (v.id IS NOT NULL OR c.seq>?) ORDER BY c.seq LIMIT ?`, pos, initial, batchSize)
 			if err != nil {
@@ -231,7 +259,7 @@ func (s *Store) VisitCardDAVChanges(ctx context.Context, device, token string, l
 			var batch []change
 			for rows.Next() {
 				var m change
-				if err := rows.Scan(&m.uid, &m.seq, &m.id); err != nil {
+				if err := rows.Scan(&m.uid, &m.seq, &m.id, &m.hash); err != nil {
 					_ = rows.Close()
 					return err
 				}
@@ -241,18 +269,23 @@ func (s *Store) VisitCardDAVChanges(ctx context.Context, device, token string, l
 				return err
 			}
 			for _, m := range batch {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				if limit > 0 && delivered == limit {
 					next, more = clock.token(pos, initial), true
 					return nil
 				}
 				var snap *PersonVCardSnapshot
-				if m.id != 0 {
+				if m.id == 0 {
+					m.hash = ""
+				} else if loadCards {
 					snap, err = s.loadPersonVCardSnapshotTx(ctx, tx, m.id)
 					if err != nil {
 						return err
 					}
 				}
-				if err := visit(m.uid, snap); err != nil {
+				if err := visit(m.uid, m.hash, snap); err != nil {
 					return err
 				}
 				pos = m.seq

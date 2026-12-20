@@ -60,10 +60,14 @@ func TestCardDAVServeArchiveUpgrade(t *testing.T) {
 		_, err = st.DB().ExecContext(ctx, stmt)
 		require.NoError(t, err)
 	}
-	require.NoError(t, st.InitSchemaContext(ctx))
+	finish, err := st.PrepareSchemaForDaemonContext(ctx)
+	require.NoError(t, err)
+	if finish != nil {
+		require.NoError(t, finish(ctx))
+	}
 	token, changes := localChanges(t, st, "")
 	assert.Equal(t, map[string]bool{"canonical": true}, changes)
-	require.NoError(t, st.InitSchemaContext(ctx))
+	require.NoError(t, st.InitSchemaUnlessCurrentContext(ctx))
 	again, changes := localChanges(t, st, token)
 	assert.Equal(t, token, again)
 	assert.Empty(t, changes)
@@ -167,7 +171,7 @@ func TestCardDAVServeConcurrentInferenceChange(t *testing.T) {
 func localChanges(t *testing.T, st *store.Store, token string) (string, map[string]bool) {
 	t.Helper()
 	changes := map[string]bool{}
-	next, more, err := st.VisitCardDAVChanges(t.Context(), "device", token, 0, func(string) error { return nil }, func(uid string, snap *store.PersonVCardSnapshot) error {
+	next, more, err := st.VisitCardDAVChanges(t.Context(), "device", token, 0, true, func(uid, _ string, snap *store.PersonVCardSnapshot) error {
 		assert.NotContains(t, changes, uid)
 		changes[uid] = snap != nil
 		return nil

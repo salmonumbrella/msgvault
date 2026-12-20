@@ -2,27 +2,24 @@ package carddav
 
 import (
 	"context"
-	"errors"
 	"net/url"
+	"slices"
 	"strings"
 
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/vcard"
 )
 
-var errDAVPrecondition = errors.New("DAV precondition failed")
-
-func (s *davStream) syncCollection(ctx context.Context, st *store.Store, device string, origin *url.URL, condition string) error {
+func (s *davStream) syncCollection(ctx context.Context, st *store.Store, device string) error {
 	q := s.request
-	check := func(current string) error {
-		if condition != "" && !matchBookCondition(condition, origin, current) {
-			return errDAVPrecondition
-		}
-		return nil
-	}
-	next, more, err := st.VisitCardDAVChanges(ctx, device, q.token, q.limit, check, func(uid string, snap *store.PersonVCardSnapshot) error {
+	wantCard := slices.Contains(q.props, AddressDataProperty)
+	next, more, err := st.VisitCardDAVChanges(ctx, device, q.token, q.limit, wantCard, func(uid, hash string, snap *store.PersonVCardSnapshot) error {
 		href := cardPath(uid)
-		if snap == nil {
+		if hash == "" {
 			return s.response(href, nil, "", true)
+		}
+		if !wantCard {
+			return s.liveMember(href, vcard.ResourceEnvelope{ETag: `"` + hash + `"`})
 		}
 		env, err := localCard(snap)
 		if err != nil {
@@ -46,7 +43,7 @@ func (s *davStream) syncCollection(ctx context.Context, st *store.Store, device 
 
 // A DAV If list is a conjunction. Alternative lists for a resource are
 // disjunctions. Only the People collection has a sync token and it has no ETag.
-func matchBookCondition(header string, origin *url.URL, current string) bool {
+func matchBookCondition(header string, origin *url.URL, path, current string) bool {
 	rest := strings.TrimSpace(header)
 	take := func(prefix string) bool {
 		var ok bool
@@ -89,7 +86,7 @@ func matchBookCondition(header string, origin *url.URL, current string) bool {
 					if !ok {
 						return false
 					}
-					equal = token == current
+					equal = (tagged || path == peoplePath) && token == current
 				case take("["):
 					tag, ok := read("]")
 					if !ok || !strings.HasSuffix(tag, "\"") || !(strings.HasPrefix(tag, "\"") || strings.HasPrefix(tag, "W/\"")) {

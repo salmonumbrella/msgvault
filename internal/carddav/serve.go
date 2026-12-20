@@ -101,6 +101,10 @@ func ReviewExport(ctx context.Context, st *store.Store, id int64, enable bool, t
 func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *url.URL, device string) {
 	path := r.URL.EscapedPath()
 	uid, member := memberUID(path)
+	report := r.Method == "REPORT"
+	var q davRequest
+	var err error
+	depth := r.Header.Get("Depth")
 	switch r.Method {
 	case http.MethodOptions:
 		w.Header().Set("DAV", "1, addressbook")
@@ -112,8 +116,62 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 			http.NotFound(w, r)
 			return
 		}
+	case "PROPFIND", "REPORT":
+		if !member && path != davRoot && path != principalPath && path != homePath && path != peoplePath || report && path != peoplePath {
+			http.NotFound(w, r)
+			return
+		}
+
+		q, err = parseDAVRequest(r.Body, report, origin)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, ErrXMLLimit) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			http.Error(w, "Invalid or unsupported DAV request", status)
+			return
+		}
+		if q.syncCollection && (depth != "" && depth != "0" || len(r.Header.Values("Depth")) > 1) {
+			http.Error(w, "Expected Depth 0", http.StatusBadRequest)
+			return
+		}
+		if depth != "" && depth != "0" && depth != "1" {
+			http.Error(w, "Expected Depth 0 or 1", http.StatusForbidden)
+			return
+		}
+		if member {
+			q.uids = []string{uid}
+		}
+	default:
+		http.Error(w, "Read only", http.StatusForbidden)
+		return
+	}
+	// Pin any collection precondition and requested token to the same
+	// snapshot as the response. Read the bounded request before opening it.
+	ctx := r.Context()
+	var current string
+	condition := strings.Join(r.Header.Values("If"), " ")
+	listsBook := path == peoplePath || path == homePath && depth == "1"
+	wantToken := r.Method == "PROPFIND" && listsBook && (slices.Contains(q.props, SyncTokenProperty) || slices.Contains(q.include, SyncTokenProperty))
+	if condition != "" || wantToken {
+		var release func()
+		ctx, release, err = st.BeginReadSnapshotContext(ctx)
+		if err == nil {
+			defer release()
+			current, err = st.CardDAVSyncToken(ctx, device)
+		}
+		if err != nil {
+			http.Error(w, "Book unavailable", http.StatusInternalServerError)
+			return
+		}
+		if condition != "" && !matchBookCondition(condition, origin, path, current) {
+			http.Error(w, "DAV precondition failed", http.StatusPreconditionFailed)
+			return
+		}
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		var env vcard.ResourceEnvelope
-		err := st.VisitCardDAVExports(r.Context(), []string{uid}, func(_ string, snap *store.PersonVCardSnapshot) error {
+		err := st.VisitCardDAVExports(ctx, []string{uid}, func(_ string, snap *store.PersonVCardSnapshot) error {
 			if snap == nil {
 				return nil
 			}
@@ -133,53 +191,12 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 		w.Header().Set("Content-Type", "text/vcard; charset=utf-8")
 		http.ServeContent(w, r, "contact.vcf", time.Time{}, bytes.NewReader(env.StoredBody))
 		return
-	case "PROPFIND", "REPORT":
-	default:
-		http.Error(w, "Read only", http.StatusForbidden)
-		return
 	}
-	report := r.Method == "REPORT"
-	if !member && path != davRoot && path != principalPath && path != homePath && path != peoplePath || report && path != peoplePath {
-		http.NotFound(w, r)
-		return
-	}
-	depth := r.Header.Get("Depth")
-	q, err := parseDAVRequest(r.Body, report, origin)
-	if err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, ErrXMLLimit) {
-			status = http.StatusRequestEntityTooLarge
-		}
-		http.Error(w, "Invalid or unsupported DAV request", status)
-		return
-	}
-	if q.syncCollection && (depth != "" && depth != "0" || len(r.Header.Values("Depth")) > 1) {
-		http.Error(w, "Expected Depth 0", http.StatusBadRequest)
-		return
-	}
-	if depth != "" && depth != "0" && depth != "1" {
-		http.Error(w, "Expected Depth 0 or 1", http.StatusForbidden)
-		return
-	}
-	if member {
-		q.uids = []string{uid}
-	}
-	stream := davStream{w: w, enc: xml.NewEncoder(w), request: q}
-	ctx := r.Context()
+	stream := davStream{w: w, enc: xml.NewEncoder(w), request: q, token: current}
 	if q.syncCollection {
-		err = stream.syncCollection(ctx, st, device, origin, strings.Join(r.Header.Values("If"), " "))
+		err = stream.syncCollection(ctx, st, device)
 	} else {
-		if !report && (path == peoplePath || path == homePath && depth == "1") && (slices.Contains(q.props, SyncTokenProperty) || slices.Contains(q.include, SyncTokenProperty)) {
-			var release func()
-			ctx, release, err = st.BeginReadSnapshotContext(ctx)
-			if err == nil {
-				defer release()
-				stream.token, err = st.CardDAVSyncToken(ctx, device)
-			}
-		}
-		if err == nil {
-			err = stream.respond(ctx, st, path, depth == "1")
-		}
+		err = stream.respond(ctx, st, path, depth == "1")
 	}
 	if err != nil {
 		if stream.started {
@@ -190,8 +207,6 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 			w.WriteHeader(http.StatusForbidden)
 			_ = stream.enc.Encode(element(dav("error"), element(dav("valid-sync-token"))))
-		case errors.Is(err, errDAVPrecondition):
-			http.Error(w, "DAV precondition failed", http.StatusPreconditionFailed)
 		default:
 			http.Error(w, "Book unavailable", http.StatusInternalServerError)
 		}

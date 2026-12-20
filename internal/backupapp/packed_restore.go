@@ -55,5 +55,12 @@ func (t *PackedRestoreTarget) OpenRestoreCatalog(
 	ctx context.Context,
 	db *sql.DB,
 ) (packstore.RestoreCatalog, error) {
-	return store.NewRestorePackCatalog(ctx, db)
+	catalog, err := store.NewRestorePackCatalog(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	if err := store.ResetRestoredCardDAVTokens(ctx, db); err != nil {
+		return nil, fmt.Errorf("reset restored CardDAV sync tokens: %w", err)
+	}
+	return catalog, nil
 }

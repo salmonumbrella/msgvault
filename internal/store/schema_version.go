@@ -79,6 +79,20 @@ func (s *Store) initCurrentSchemaContext(ctx context.Context, deferred *[]func(c
 	if err := s.validateArchiveUIDContext(ctx); err != nil {
 		return err
 	}
+	// Earlier builds of this schema had selections but no sync journal.
+	// The clock row is installed atomically with the initial membership.
+	exists, err := s.tableExistsContext(ctx, "carddav_book_clock")
+	if err != nil {
+		return err
+	}
+	if exists {
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM carddav_book_clock WHERE id=1)`).Scan(&exists); err != nil {
+			return err
+		}
+	}
+	if !exists {
+		return s.initSchemaPhasesContext(ctx, deferred)
+	}
 	if err := s.ensureAccountIdentityAddressKeys(ctx); err != nil {
 		return err
 	}

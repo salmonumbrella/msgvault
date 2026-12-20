@@ -65,7 +65,8 @@ An explicit PROPFIND for `DAV:sync-token` also returns the current token.
 
 If the collection returns 507 after a limited page, continue with that
 page’s token. Retry an interrupted request with the last token you saved.
-Tokens belong to one archive and device. The book keeps the latest 10,000
+Tokens belong to one archive and device. Restoring a backup invalidates
+earlier tokens. The book keeps the latest 10,000
 removal markers. If a token is too old or invalid, the server returns 403
 with `DAV:valid-sync-token`. Start again with an empty token and reconcile
 your copy against the complete listing.
