@@ -22,6 +22,19 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 )
 
+func TestOutputMessageIDOnlyAddresses(t *testing.T) {
+	peer := query.Address{ParticipantID: 42}
+	msg := &query.MessageDetail{
+		To: []query.Address{peer},
+		Cc: []query.Address{peer, {Email: "sam@example.com"}, peer},
+	}
+	var out bytes.Buffer
+	require.NoError(t, outputMessageText(&out, msg))
+	assert.NotContains(t, out.String(), "To:")
+	assert.Contains(t, out.String(), "Cc:      sam@example.com\n")
+	assert.Equal(t, []map[string]any{{"name": "", "email": "", "participant_id": int64(42)}}, messageJSONValue(msg)["to"])
+}
+
 func TestOutputMessageTextSanitizesMultilineBody(t *testing.T) {
 	assert := assert.New(t)
 	done := captureStdout(t)

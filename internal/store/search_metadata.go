@@ -65,6 +65,12 @@ LEFT JOIN message_recipients mr ON mr.id = roles.recipient_id
 ORDER BY roles.message_id, roles.recipient_id, roles.recipient_type`
 }
 
+// SearchMetadataOptions selects the optional fields allowed for this request.
+type SearchMetadataOptions struct {
+	IncludeSnippet      bool
+	IncludeParticipants bool
+}
+
 // SearchMetadata enriches a bounded result page without reading message bodies.
 type SearchMetadata struct {
 	Participants    []SearchParticipant
@@ -80,7 +86,7 @@ type SearchMetadata struct {
 const searchMetadataSnippetSQL = `SELECT rowid, snippet(messages_fts, -1, char(1), char(2), '…', 64)
 		FROM messages_fts WHERE messages_fts MATCH ? AND rowid BETWEEN ? AND ? AND +rowid IN (%s)`
 
-func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Query, includeSnippet bool) (map[int64]SearchMetadata, error) {
+func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Query, opts SearchMetadataOptions) (map[int64]SearchMetadata, error) {
 	result := make(map[int64]SearchMetadata, len(ids))
 	// The caller's search already chose these IDs, so hydrate them exactly.
 	// Semantic hits are not filtered by room policy here; re-filtering would
@@ -110,21 +116,23 @@ func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Qu
 	if err != nil {
 		return nil, fmt.Errorf("search attachment metadata: %w", err)
 	}
-	err = queryInChunksContext(ctx, s.db, ids, nil, searchParticipantsSQL(q != nil && q.IncludeCold), func(rows *loggedRows) error {
-		var id int64
-		var participant SearchParticipant
-		if err := rows.Scan(&id, &participant.Role, &participant.ParticipantID, &participant.Name, &participant.Email); err != nil {
-			return err
+	if opts.IncludeParticipants {
+		err = queryInChunksContext(ctx, s.db, ids, nil, searchParticipantsSQL(q != nil && q.IncludeCold), func(rows *loggedRows) error {
+			var id int64
+			var participant SearchParticipant
+			if err := rows.Scan(&id, &participant.Role, &participant.ParticipantID, &participant.Name, &participant.Email); err != nil {
+				return err
+			}
+			item := result[id]
+			item.Participants = append(item.Participants, participant)
+			result[id] = item
+			return nil
+		})
+		if err != nil {
+			return result, fmt.Errorf("search participants: %w", err)
 		}
-		item := result[id]
-		item.Participants = append(item.Participants, participant)
-		result[id] = item
-		return nil
-	})
-	if err != nil {
-		return result, fmt.Errorf("search participants: %w", err)
 	}
-	if len(ids) == 0 || !includeSnippet || !q.HasTextTerms() || s.IsPostgreSQL() || !s.ftsSearchReadyContext(ctx) {
+	if len(ids) == 0 || !opts.IncludeSnippet || !q.HasTextTerms() || s.IsPostgreSQL() || !s.ftsSearchReadyContext(ctx) {
 		return result, nil
 	}
 	expression := s.dialect.BuildFTSArg(q.TextTerms)

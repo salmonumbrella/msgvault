@@ -2521,7 +2521,12 @@ func (s *Server) handleCLISearch(w http.ResponseWriter, r *http.Request) {
 		results = results[:limit]
 	}
 	if includeSnippet {
-		metadata, err := s.searchMetadata(r.Context(), resultIDs(results), parsed, true)
+		grant := s.requestAuthentication(r).Grant
+		opts := store.SearchMetadataOptions{
+			IncludeSnippet:      true,
+			IncludeParticipants: grant == nil || grant.HasPermission(agentgrant.PermissionMessageRead),
+		}
+		metadata, err := s.searchMetadata(r.Context(), resultIDs(results), parsed, opts)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "search_failed", err.Error())
 			return
@@ -2530,7 +2535,7 @@ func (s *Server) handleCLISearch(w http.ResponseWriter, r *http.Request) {
 			if item, ok := metadata[results[i].ID]; ok {
 				results[i].AttachmentNames = item.AttachmentNames
 				results[i].MatchSnippet = item.MatchSnippet
-				if grant := s.requestAuthentication(r).Grant; grant == nil || grant.HasPermission(agentgrant.PermissionMessageRead) {
+				if opts.IncludeParticipants {
 					results[i].Participants = item.Participants
 				}
 			}

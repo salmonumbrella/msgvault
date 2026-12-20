@@ -27,7 +27,7 @@ func TestSearchMetadataUsesIndexAndAttachments(t *testing.T) {
 	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE messages SET attachment_count = 3 WHERE id = ?`), id)
 	require.NoError(err)
 	emptyID := f.NewMessage().WithSubject("Empty").Create(t, f.Store)
-	metadata, err := f.Store.GetSearchMetadata(t.Context(), []int64{id, emptyID, -1}, search.Parse("needle"), true)
+	metadata, err := f.Store.GetSearchMetadata(t.Context(), []int64{id, emptyID, -1}, search.Parse("needle"), store.SearchMetadataOptions{IncludeSnippet: true})
 	require.NoError(err)
 	assert.NotContains(metadata, int64(-1))
 	require.Contains(metadata, emptyID)
@@ -49,7 +49,7 @@ func TestSearchMetadataUsesIndexAndAttachments(t *testing.T) {
 		previousLogger := slog.Default()
 		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
 		t.Cleanup(func() { slog.SetDefault(previousLogger) })
-		metadata, err = f.Store.GetSearchMetadata(t.Context(), []int64{id}, search.Parse("needle"), true)
+		metadata, err = f.Store.GetSearchMetadata(t.Context(), []int64{id}, search.Parse("needle"), store.SearchMetadataOptions{IncludeSnippet: true})
 		require.NoError(err)
 		assert.Equal([]string{"plan.pdf", "budget.csv"}, metadata[id].AttachmentNames)
 		assert.Equal(3, metadata[id].AttachmentCount)
@@ -68,7 +68,7 @@ func TestSearchMetadataSkipsUnnamedAttachments(t *testing.T) {
 	require.NoError(err)
 	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE messages SET attachment_count = 2 WHERE id = ?`), id)
 	require.NoError(err)
-	metadata, err := f.Store.GetSearchMetadata(t.Context(), []int64{id}, nil, false)
+	metadata, err := f.Store.GetSearchMetadata(t.Context(), []int64{id}, nil, store.SearchMetadataOptions{IncludeParticipants: true})
 	require.NoError(err)
 	assert.Equal([]string{}, metadata[id].AttachmentNames)
 	assert.Equal(2, metadata[id].AttachmentCount)
@@ -97,12 +97,21 @@ func TestSearchMetadataORExcerpts(t *testing.T) {
 	require.NoError(err)
 	require.EqualValues(4, total)
 	require.Len(messages, 4)
-	metadata, err := f.Store.GetSearchMetadata(t.Context(), ids, q, true)
+	metadata, err := f.Store.GetSearchMetadata(t.Context(), ids, q, store.SearchMetadataOptions{IncludeSnippet: true})
 	require.NoError(err)
 	assert.Contains(metadata[ids[0]].MatchSnippet, "alpha beta")
 	assert.Contains(metadata[ids[1]].MatchSnippet, "gamma delta")
 	assert.Empty(metadata[ids[2]].MatchSnippet, "matching one term of a conjunction is not a text match")
 	assert.Contains(metadata[ids[3]].MatchSnippet, "projection meeting")
+}
+
+func searchMetadataExec(t *testing.T, st *store.Store) func(string, ...any) {
+	t.Helper()
+	return func(sql string, args ...any) {
+		t.Helper()
+		_, err := st.DB().ExecContext(t.Context(), st.Rebind(sql), args...)
+		require.NoError(t, err)
+	}
 }
 
 func TestSearchMetadataParticipantPage(t *testing.T) {
@@ -113,11 +122,7 @@ func TestSearchMetadataParticipantPage(t *testing.T) {
 	alex := f.EnsureParticipant("alex@example.com", "Alex", "example.com")
 	sam := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
 	lee := f.EnsureParticipant("lee@example.com", "Lee", "example.com")
-	exec := func(sql string, args ...any) {
-		t.Helper()
-		_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(sql), args...)
-		require.NoError(t, err)
-	}
+	exec := searchMetadataExec(t, f.Store)
 	exec("UPDATE participants SET email_address=NULL WHERE id=?", alex)
 	exec("UPDATE messages SET message_type='signal' WHERE id=?", chat)
 	exec("UPDATE messages SET sender_id=? WHERE id IN (?,?,?)", alex, chat, mail, other)
@@ -125,7 +130,7 @@ func TestSearchMetadataParticipantPage(t *testing.T) {
 	require.NoError(t, f.Store.ReplaceMessageRecipients(mail, "to", []int64{lee, alex}, []string{"Sam", "Sam"}))
 	require.NoError(t, f.Store.ReplaceMessageRecipients(mail, "cc", []int64{alex}, []string{"Alex"}))
 	require.NoError(t, f.Store.ReplaceMessageRecipients(mail, "bcc", []int64{lee}, []string{"Lee"}))
-	page, err := f.Store.GetSearchMetadata(t.Context(), []int64{mail, chat}, nil, false)
+	page, err := f.Store.GetSearchMetadata(t.Context(), []int64{mail, chat}, nil, store.SearchMetadataOptions{IncludeParticipants: true})
 	require.NoError(t, err)
 	assert.NotContains(t, page, other)
 	assert.Equal(t, []store.SearchParticipant{{Role: "from", ParticipantID: alex, Name: "Alex"}}, page[chat].Participants)
@@ -144,18 +149,14 @@ func TestSearchMetadataDirectChat(t *testing.T) {
 	sender := f.EnsureParticipant("me@example.com", "Me", "example.com")
 	peer := f.EnsureParticipant("peer@example.com", "Peer", "example.com")
 	other := f.EnsureParticipant("other@example.com", "Peer", "example.com")
-	exec := func(sql string, args ...any) {
-		t.Helper()
-		_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(sql), args...)
-		require.NoError(t, err)
-	}
+	exec := searchMetadataExec(t, f.Store)
 	exec("UPDATE messages SET sender_id=?,message_type='beeper' WHERE id=?", sender, id)
 	exec("UPDATE conversations SET conversation_type='direct_chat' WHERE id=?", f.ConvID)
 	require.NoError(t, f.Store.EnsureConversationParticipant(f.ConvID, sender, "member"))
 	require.NoError(t, f.Store.EnsureConversationParticipant(f.ConvID, peer, "member"))
 	participants := func(q *search.Query) []store.SearchParticipant {
 		t.Helper()
-		page, err := f.Store.GetSearchMetadata(t.Context(), []int64{id}, q, false)
+		page, err := f.Store.GetSearchMetadata(t.Context(), []int64{id}, q, store.SearchMetadataOptions{IncludeParticipants: true})
 		require.NoError(t, err)
 		return page[id].Participants
 	}
@@ -188,14 +189,19 @@ func TestSearchMetadataPreservesAttachmentsOnParticipantFailure(t *testing.T) {
 		t.Skip("SQLite fixture schema fault")
 	}
 	id := f.NewMessage().Create(t, f.Store)
-	_, err := f.Store.DB().ExecContext(t.Context(), `INSERT INTO attachments(message_id,filename,mime_type,size,storage_path) VALUES (?,'plan.pdf','application/pdf',10,'synthetic')`, id)
-	require.NoError(t, err)
-	_, err = f.Store.DB().ExecContext(t.Context(), "UPDATE messages SET attachment_count=1 WHERE id=?", id)
-	require.NoError(t, err)
-	_, err = f.Store.DB().ExecContext(t.Context(), "DROP TABLE participant_contact_observations")
-	require.NoError(t, err)
-	page, err := f.Store.GetSearchMetadata(t.Context(), []int64{id}, nil, false)
+	require.NoError(t, f.Store.UpsertFTS(id, "Plan", "needle context", "", "", ""))
+	require.NoError(t, f.Store.UpsertAttachment(t.Context(), id, "plan.pdf", "application/pdf", "synthetic", "", 10))
+	exec := searchMetadataExec(t, f.Store)
+	exec("UPDATE messages SET attachment_count=1 WHERE id=?", id)
+	exec("DROP TABLE participant_contact_observations")
+	page, err := f.Store.GetSearchMetadata(t.Context(), []int64{id}, nil, store.SearchMetadataOptions{IncludeParticipants: true})
 	require.ErrorContains(t, err, "search participants")
 	assert.Equal(t, []string{"plan.pdf"}, page[id].AttachmentNames)
 	assert.Equal(t, 1, page[id].AttachmentCount)
+
+	page, err = f.Store.GetSearchMetadata(t.Context(), []int64{id}, search.Parse("needle"), store.SearchMetadataOptions{IncludeSnippet: true})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"plan.pdf"}, page[id].AttachmentNames)
+	assert.Contains(t, page[id].MatchSnippet, "needle")
+	assert.Empty(t, page[id].Participants)
 }

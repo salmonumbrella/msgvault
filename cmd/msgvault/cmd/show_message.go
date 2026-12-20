@@ -127,23 +127,23 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 	_, _ = fmt.Fprintln(output, "───────────────────────────────────────────────────────────────────────────────")
 
 	// From
-	if len(msg.From) > 0 {
-		_, _ = fmt.Fprintf(output, "From:    %s\n", formatAddresses(msg.From))
+	if addresses := formatAddresses(msg.From); addresses != "" {
+		_, _ = fmt.Fprintf(output, "From:    %s\n", addresses)
 	}
 
 	// To
-	if len(msg.To) > 0 {
-		_, _ = fmt.Fprintf(output, "To:      %s\n", formatAddresses(msg.To))
+	if addresses := formatAddresses(msg.To); addresses != "" {
+		_, _ = fmt.Fprintf(output, "To:      %s\n", addresses)
 	}
 
 	// CC
-	if len(msg.Cc) > 0 {
-		_, _ = fmt.Fprintf(output, "Cc:      %s\n", formatAddresses(msg.Cc))
+	if addresses := formatAddresses(msg.Cc); addresses != "" {
+		_, _ = fmt.Fprintf(output, "Cc:      %s\n", addresses)
 	}
 
 	// BCC
-	if len(msg.Bcc) > 0 {
-		_, _ = fmt.Fprintf(output, "Bcc:     %s\n", formatAddresses(msg.Bcc))
+	if addresses := formatAddresses(msg.Bcc); addresses != "" {
+		_, _ = fmt.Fprintf(output, "Bcc:     %s\n", addresses)
 	}
 
 	// Subject
@@ -305,12 +305,12 @@ func outputMessageJSON(w io.Writer, msg *query.MessageDetail) error {
 }
 
 func formatAddresses(addrs []query.Address) string {
-	parts := make([]string, len(addrs))
-	for i, addr := range addrs {
+	parts := make([]string, 0, len(addrs))
+	for _, addr := range addrs {
 		if addr.Name != "" {
-			parts[i] = fmt.Sprintf("%s <%s>", addr.Name, addr.Email)
-		} else {
-			parts[i] = addr.Email
+			parts = append(parts, fmt.Sprintf("%s <%s>", addr.Name, addr.Email))
+		} else if addr.Email != "" {
+			parts = append(parts, addr.Email)
 		}
 	}
 	return strings.Join(parts, ", ")

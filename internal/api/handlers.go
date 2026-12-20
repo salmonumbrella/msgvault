@@ -1722,7 +1722,7 @@ func (s *Server) executeHybridSearch(
 	for _, m := range summaries {
 		byID[m.ID] = m
 	}
-	metadata, err := s.searchMetadata(reqCtx, hitIDs, nil, false)
+	metadata, err := s.searchMetadata(reqCtx, hitIDs, nil, store.SearchMetadataOptions{IncludeParticipants: true})
 	if err != nil {
 		hydrationDiag := SearchPhaseDiagnostics{
 			Phase:            "hydration",
