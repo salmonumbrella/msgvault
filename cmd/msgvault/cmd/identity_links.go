@@ -20,9 +20,15 @@ func newIdentityLinkCommand(action string) *cobra.Command {
 		Short: short,
 		Long: short + `.
 
-Use two distinct positive participant IDs. Removing a direct link can leave
-participants connected through other links. Neither command merges saved
-profiles. A stale cache means the change committed but analytics may lag.`,
+Use two distinct positive participant IDs. If one group belongs to a saved
+person, linking adds any unassigned participants in the combined group to
+that person. Linking cannot merge two saved profiles.
+
+Unlinking removes a direct link and preserves saved person membership.
+Without a direct link, unlink succeeds without changes, even if the two
+participants are connected indirectly.
+
+A stale cache means the change committed but analytics may lag.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, err := positivePersonCLIArg(cmd, args[0], "first participant")
@@ -33,8 +39,8 @@ profiles. A stale cache means the change committed but analytics may lag.`,
 			if err != nil {
 				return err
 			}
-			if err := validatePersonCLIParticipants(cmd, []int64{a, b}); err != nil {
-				return err
+			if a == b {
+				return usageErr(cmd, fmt.Errorf("duplicate participant ID %d", a))
 			}
 			ctx := cmd.Context()
 			client, _, err := OpenHTTPStore(ctx)

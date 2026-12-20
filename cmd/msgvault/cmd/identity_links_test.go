@@ -11,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
 )
 
@@ -48,7 +47,7 @@ func TestIdentityLinkCLI(t *testing.T) {
 				_, _ = io.WriteString(w, tc.response)
 			}))
 			t.Cleanup(server.Close)
-			ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
+			ctx := configureRemoteDaemonForTest(t, server.URL)
 			out, err := runIdentityLinkCLI(ctx, tc.action, "42", "17")
 			require.NoError(t, err)
 			assert.Equal(t, tc.text, out)
@@ -68,7 +67,7 @@ func TestIdentityLinkCLIRejectsInvalidPairsBeforeHTTP(t *testing.T) {
 		w.WriteHeader(http.StatusBadRequest)
 	}))
 	t.Cleanup(server.Close)
-	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
+	ctx := configureRemoteDaemonForTest(t, server.URL)
 	for _, action := range []string{"link", "unlink"} {
 		for _, tc := range []struct{ a, b, want string }{
 			{"bad", "2", "positive integer"},
@@ -102,7 +101,7 @@ func TestIdentityLinkCLIPropagatesErrors(t *testing.T) {
 				_, _ = io.WriteString(w, `{"error":"`+tc.code+`","message":"Cannot change link"}`)
 			}))
 			t.Cleanup(server.Close)
-			ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
+			ctx := configureRemoteDaemonForTest(t, server.URL)
 			out, err := runIdentityLinkCLI(ctx, tc.action, "1", "2", "--json")
 			var apiErr *daemonclient.APIError
 			require.ErrorAs(t, err, &apiErr)

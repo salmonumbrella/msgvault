@@ -4664,8 +4664,13 @@ below takes the ID named in its arguments.
 ### identity link and unlink
 
 When you know two accounts belong to the same person, link their participant
-IDs. Use `unlink` to remove the direct link if it exists. Other links can
-still connect the participants. Neither command merges saved profiles.
+IDs. If one group of linked participants belongs to a saved person, `link`
+adds all unassigned participants in the combined group to that person.
+It cannot merge two saved profiles.
+
+Use `unlink` to remove a direct link. Participants keep their saved person
+membership. If no direct link exists, `unlink` succeeds without changes,
+including when the two participants are connected only indirectly.
 
 ```bash
 msgvault identity link 17 42
