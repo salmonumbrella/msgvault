@@ -43,6 +43,7 @@ type fakeBeeperSend struct {
 	account      string
 	capabilities string
 	readback     string
+	parentState  string
 	replacement  string
 	receiptChat  string
 	merged       bool
@@ -62,7 +63,7 @@ func (f *fakeBeeperSend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+replacementChat+"/messages/"+replacementParent:
 		_, _ = fmt.Fprintf(w, `{"id":%q,"chatID":%q,"timestamp":%q}`, replacementParent, replacementChat, messageSendTestSentAt.Format(time.RFC3339))
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+messageSendTestChat+"/messages/"+messageSendTestReply:
-		_, _ = fmt.Fprintf(w, `{"id":%q,"chatID":%q,"timestamp":%q}`, messageSendTestReply, messageSendTestChat, messageSendTestSentAt.Format(time.RFC3339))
+		_, _ = fmt.Fprintf(w, `{"id":%q,"chatID":%q,"timestamp":%q,"isDeleted":%t,"isHidden":%t}`, messageSendTestReply, messageSendTestChat, messageSendTestSentAt.Format(time.RFC3339), f.parentState == "deleted", f.parentState == "hidden")
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+messageSendTestChat:
 		merge := "null"
 		if f.merged {
@@ -474,6 +475,8 @@ func TestMessageSendReplyReadback(t *testing.T) {
 		{"final ID", strings.Replace(confirmed, "pending-1", "final-1", 1), "confirmed"},
 		{"missing ID", strings.Replace(confirmed, "pending-1", "", 1), "unavailable"},
 		{"wrong chat", strings.Replace(confirmed, "direct", "other", 1), "unavailable"},
+		{"hidden", strings.Replace(confirmed, "{", `{"isHidden":true,`, 1), "unavailable"},
+		{"deleted", strings.Replace(confirmed, "{", `{"isDeleted":true,`, 1), "unavailable"},
 		{"reaction", strings.Replace(confirmed, "{", `{"type":"REACTION",`, 1), "unavailable"},
 		{"missing link", strings.Replace(confirmed, "remote-original", "", 1), "unavailable"},
 		{"timeout", "timeout", "unavailable"},
@@ -528,4 +531,19 @@ func TestMessageSendReplacementNeedsFreshCheck(t *testing.T) {
 	assert.Equal(t, "reply_not_fully_supported", output.Reason)
 	assert.Equal(t, replacementParent, output.ReplyToMessageID)
 	assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat, "GET /v1/chats/" + replacementChat, "GET /v1/chats/" + replacementChat + "/messages/" + replacementParent}, f.beeper.requests)
+}
+
+func TestMessageSendRefusesUnavailableParent(t *testing.T) {
+	for _, state := range []string{"deleted", "hidden"} {
+		t.Run(state, func(t *testing.T) {
+			f := newMessageSendFixture(t, "direct_chat")
+			f.beeper.parentState = state
+			id := f.archiveReplyMessage(t, messageSendTestReply)
+			file := filepath.Join(t.TempDir(), "photo.txt")
+			require.NoError(t, os.WriteFile(file, []byte("test"), 0600))
+			_, _, err := f.run(t, api.CLIRunRequest{}, "--file", file, "--reply-to", strconv.FormatInt(id, 10))
+			assertBeeperDraftCode(t, err, "invalid_reply_target")
+			assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat, "GET /v1/chats/" + messageSendTestChat + "/messages/" + messageSendTestReply}, f.beeper.requests)
+		})
+	}
 }
