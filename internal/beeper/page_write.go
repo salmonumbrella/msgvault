@@ -47,12 +47,12 @@ func (imp *Importer) processPage(ctx context.Context, cc *chatScope, messages []
 			if !mode.refresh || m.LinkedMessageID == "" {
 				continue
 			}
-			target, err := imp.reactionTarget(ctx, cc, m, existing, sum)
+			target, ok, err := imp.reactionTarget(ctx, cc, m, existing, sum)
 			if err != nil {
 				prepErr = err
 				break
 			}
-			if target == nil {
+			if !ok {
 				continue
 			}
 			p.m = target

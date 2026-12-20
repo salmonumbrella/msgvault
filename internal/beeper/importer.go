@@ -2129,48 +2129,48 @@ func persistsMessageRow(m *Message) bool {
 // target is expected churn; other fetch failures return errRetryPage so the
 // incremental cursor does not advance past the event — the reaction would
 // otherwise be lost, since its target is outside the reconcile window.
-func (imp *Importer) reactionTarget(ctx context.Context, cc *chatScope, m *Message, existing map[string]int64, sum *ImportSummary) (*Message, error) {
+func (imp *Importer) reactionTarget(ctx context.Context, cc *chatScope, m *Message, existing map[string]int64, sum *ImportSummary) (*Message, bool, error) {
 	requestCtx, cancel := cc.opts.requestContext(ctx)
 	target, err := imp.client.GetMessage(requestCtx, cc.chatID, m.LinkedMessageID)
 	cancel()
 	err = cc.opts.budgetError(ctx, err)
 	if errors.Is(err, errBeeperBudgetExpired) {
 		sum.Stopped = true
-		return nil, errRetryPage
+		return nil, false, errRetryPage
 	}
 	if errors.Is(err, ErrNotFound) {
 		imp.recordItem(cc.syncID, m.ID, "reaction", store.SyncRunItemStatusSkipped, "beeper_reaction_target_missing", err)
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		}
 		imp.recordItem(cc.syncID, m.ID, "reaction", store.SyncRunItemStatusError, "beeper_fetch_error", err)
 		sum.failChat(cc.chatID, false, err)
 		sum.FetchErrors++
 		sum.Errors++
-		return nil, errRetryPage
+		return nil, false, errRetryPage
 	}
 	if !cc.ownsMessage(target) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if target.IsDeleted {
-		return target, nil
+		return target, true, nil
 	}
 	if target.IsHidden || target.Type == "REACTION" {
-		return nil, nil
+		return nil, false, nil
 	}
 	if _, ok := existing[target.ID]; !ok && target.ID != m.LinkedMessageID {
 		found, lerr := imp.store.MessageExistsBatchContext(ctx, cc.sourceID, []string{target.ID})
 		if lerr != nil {
-			return nil, fmt.Errorf("look up archived Beeper message: %w", lerr)
+			return nil, false, fmt.Errorf("look up archived Beeper message: %w", lerr)
 		}
 		if id, ok := found[target.ID]; ok {
 			existing[target.ID] = id
 		}
 	}
-	return target, nil
+	return target, true, nil
 }
 
 // findInvalidatedMatch checks whether a live message not currently

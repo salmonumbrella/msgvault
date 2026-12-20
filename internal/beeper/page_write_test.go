@@ -89,7 +89,8 @@ func TestBackfillPageWriteFailures(t *testing.T) {
 				cc.opts.hasInvalidatedMessages = true
 				*sum = ImportSummary{}
 			}
-			if failure == "savepoint" {
+			switch failure {
+			case "savepoint":
 				// Deny the first auxiliary release, but allow subsequent cleanup.
 				denied := false
 				sqliteAuthorizerRefresher(t, st, func(action int, op, _, _ string) int {
@@ -100,9 +101,9 @@ func TestBackfillPageWriteFailures(t *testing.T) {
 					return sqlite3.SQLITE_OK
 				})()
 				release = func() { assert.True(t, denied) }
-			} else if failure == "body" {
+			case "body":
 				release = failWritesWhen(t, st, "message_bodies", "INSERT", "NEW.message_id IN (SELECT id FROM messages WHERE source_message_id = '!page:example.test-1')")
-			} else {
+			default:
 				// A deferred constraint permits every statement and fails only at commit.
 				_, err := st.DB().ExecContext(ctx, `CREATE TABLE bad_page (id INTEGER REFERENCES messages(id) DEFERRABLE INITIALLY DEFERRED);
  CREATE TRIGGER fail_page AFTER INSERT ON messages BEGIN INSERT INTO bad_page VALUES (-1); END;
@@ -120,17 +121,18 @@ func TestBackfillPageWriteFailures(t *testing.T) {
 			assert.False(t, cc.cs.Done)
 			found, err := st.MessageExistsBatchContext(ctx, sourceID, []string{chat.Msgs[0].ID, chat.Msgs[1].ID, chat.Msgs[2].ID})
 			require.NoError(t, err)
-			if failure == "body" {
+			switch failure {
+			case "body":
 				assert.Contains(t, found, chat.Msgs[0].ID)
 				assert.Contains(t, found, chat.Msgs[2].ID)
 				assert.NotContains(t, found, chat.Msgs[1].ID)
 				assert.EqualValues(t, 2, sum.MessagesAdded)
-			} else if failure == "rekey" {
+			case "rekey":
 				assert.NotContains(t, found, chat.Msgs[1].ID)
 				var count int
 				require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE source_message_id = 'msgvault-invalidated:1'`).Scan(&count))
 				assert.Equal(t, 1, count)
-			} else {
+			default:
 				assert.Empty(t, found)
 				assert.Empty(t, cc.cs.PendingReplies)
 				assert.Zero(t, sum.MessagesAdded)
@@ -210,8 +212,9 @@ func TestReactionTargetReusesBatchMiss(t *testing.T) {
 		}
 		return sqlite3.SQLITE_OK
 	})()
-	target, err := imp.reactionTarget(t.Context(), cc, &Message{LinkedMessageID: "p0"}, map[string]int64{}, &ImportSummary{})
+	target, ok, err := imp.reactionTarget(t.Context(), cc, &Message{LinkedMessageID: "p0"}, map[string]int64{}, &ImportSummary{})
 	require.NoError(t, err)
+	require.True(t, ok)
 	require.NotNil(t, target)
 	assert.Equal(t, "p0", target.ID)
 }

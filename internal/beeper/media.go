@@ -167,22 +167,20 @@ func effectiveMediaPolicy(opts ImportOptions) attachmentpolicy.Policy {
 	return policy
 }
 
-func (imp *Importer) persistAttachments(ctx context.Context, syncID, messageID int64, chatID string, m *Message, opts ImportOptions, sum *ImportSummary) bool {
+func (imp *Importer) persistAttachments(ctx context.Context, syncID, messageID int64, chatID string, m *Message, opts ImportOptions, sum *ImportSummary) {
 	refs, ok := imp.prepareAttachments(ctx, syncID, messageID, chatID, m, opts, sum, nil)
 	if !ok || refs == nil {
-		return ok
+		return
 	}
 	if err := imp.store.ReplaceMessageBeeperAttachments(messageID, refs); err != nil {
 		sum.Errors++
-		return false
+		return
 	}
 	// The rows above are already replaced; refresh the message's attachment
 	// flags even after a cancel so they match those rows.
 	if err := imp.store.RecomputeMessageAttachmentStatsContext(context.WithoutCancel(ctx), messageID); err != nil {
 		sum.Errors++
-		return false
 	}
-	return true
 }
 
 // prepareAttachments downloads a message's media into content-addressed
