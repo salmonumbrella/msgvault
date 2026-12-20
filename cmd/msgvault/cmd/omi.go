@@ -92,12 +92,10 @@ Examples:
 		if err != nil {
 			return err
 		}
-		key, err := cfg.ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+		key, err := requiredMeetingKey(cfg, src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+			fmt.Errorf("[[omi]] entry %q has no api_key\n\n%s", src.Identifier, omiConfigHint))
 		if err != nil {
 			return err
-		}
-		if key == "" {
-			return fmt.Errorf("[[omi]] entry %q has no api_key\n\n%s", src.Identifier, omiConfigHint)
 		}
 
 		// Probe conversation access with transcript inclusion.
@@ -190,12 +188,10 @@ Examples:
 			if err != nil {
 				return err
 			}
-			key, err := cfg.ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+			key, err := requiredMeetingKey(cfg, src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+				fmt.Errorf("[[omi]] entry %q has no api_key", src.Identifier))
 			if err != nil {
 				return err
-			}
-			if key == "" {
-				return fmt.Errorf("[[omi]] entry %q has no api_key", src.Identifier)
 			}
 			validatedSources = append(validatedSources, validatedOmiSource{
 				source: src, accountEmail: accountEmail, key: key,
@@ -285,7 +281,7 @@ Examples:
 
 // runConfiguredOmiSync is the daemon-scheduler entry point for one
 // [[omi]] source.
-func runConfiguredOmiSync(ctx context.Context, st *store.Store, paceDir string, src config.OmiSource) error {
+func runConfiguredOmiSync(ctx context.Context, st *store.Store, cfg *config.Config, src config.OmiSource) error {
 	source, err := st.GetSourceByTypeAndIdentifier(ctx, omi.SourceType, src.Identifier)
 	if err != nil && !errors.Is(err, store.ErrSourceNotFound) {
 		return recordSyncAttempt(ctx, omi.SourceType, src.Identifier, err)
@@ -293,18 +289,16 @@ func runConfiguredOmiSync(ctx context.Context, st *store.Store, paceDir string, 
 	if source != nil && source.MergedIntoSourceID != 0 {
 		return nil
 	}
-	key, err := scheduledConfig(ctx).ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+	key, err := requiredMeetingKey(cfg, src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+		fmt.Errorf("omi source %q has no api_key", src.Identifier))
 	if err != nil {
 		return recordSyncAttempt(ctx, omi.SourceType, src.Identifier, err)
-	}
-	if key == "" {
-		return recordSyncAttempt(ctx, omi.SourceType, src.Identifier, fmt.Errorf("omi source %q has no api_key", src.Identifier))
 	}
 	accountEmail, err := src.EffectiveAccountEmail()
 	if err != nil {
 		return recordSyncAttempt(ctx, omi.SourceType, src.Identifier, err)
 	}
-	imp := omi.NewImporter(st, newOmiClient(src.BaseURL, key, paceDir))
+	imp := omi.NewImporter(st, newOmiClient(src.BaseURL, key, omiPaceDir(cfg)))
 	sum, err := imp.Import(ctx, omi.ImportOptions{
 		Identifier:   src.Identifier,
 		AccountEmail: accountEmail,
@@ -343,14 +337,14 @@ func registerScheduledOmiJob(sched *scheduler.Scheduler, state *invocation, st *
 	if state == nil || state.cfg == nil {
 		return errors.New("configuration is unavailable")
 	}
-	paceDir := omiPaceDir(state.cfg)
+	cfg := state.cfg
 	return sched.AddJob(scheduler.Job{
 		Name:        jobName,
 		Schedule:    source.Schedule,
 		Preemptible: true,
 		MaxRuntime:  omiPassRuntime,
 		Run: projectionAfterScheduledSource(sched, invocationBoundJobRun(state, func(ctx context.Context) error {
-			return runConfiguredOmiSync(ctx, st, paceDir, source)
+			return runConfiguredOmiSync(ctx, st, cfg, source)
 		})),
 	})
 }

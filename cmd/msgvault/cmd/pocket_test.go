@@ -142,6 +142,6 @@ func TestScheduledPocketSyncRecordsFailure(t *testing.T) {
 		return nil
 	}}
 	src := config.PocketSource{Identifier: "personal", AccountEmail: "owner@example.com", APIKeyEnv: "POCKET_TEST_KEY"}
-	requirements.Error(runConfiguredPocketSync(withInvocation(t.Context(), state), st, src))
+	requirements.Error(runConfiguredPocketSync(withInvocation(t.Context(), state), st, state.cfg, src))
 	assertions.Equal([]any{pocket.SourceType}, sources)
 }

@@ -224,7 +224,7 @@ func finishPocketImport(ctx context.Context, sum *pocket.ImportSummary, importEr
 	return err
 }
 
-func runConfiguredPocketSync(ctx context.Context, st *store.Store, src config.PocketSource) error {
+func runConfiguredPocketSync(ctx context.Context, st *store.Store, cfg *config.Config, src config.PocketSource) error {
 	if _, err := st.GetSourceByTypeAndIdentifier(ctx, pocket.SourceType, src.Identifier); err != nil {
 		return recordSyncAttempt(ctx, pocket.SourceType, src.Identifier, fmt.Errorf("register Pocket with add-pocket first: %w", err))
 	}
@@ -232,7 +232,7 @@ func runConfiguredPocketSync(ctx context.Context, st *store.Store, src config.Po
 	if err != nil {
 		return recordSyncAttempt(ctx, pocket.SourceType, src.Identifier, err)
 	}
-	client, err := pocketClient(scheduledConfig(ctx), src)
+	client, err := pocketClient(cfg, src)
 	if err != nil {
 		return recordSyncAttempt(ctx, pocket.SourceType, src.Identifier, err)
 	}

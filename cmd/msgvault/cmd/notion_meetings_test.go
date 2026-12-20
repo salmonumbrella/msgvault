@@ -179,7 +179,7 @@ func TestRunNotionMeetingsProbeSurfacesSystemicUserListingFailures(t *testing.T)
 
 func TestRunConfiguredNotionMeetingsSyncRefusesRemovedSource(t *testing.T) {
 	st := testutil.NewTestStore(t)
-	err := runConfiguredNotionMeetingsSync(t.Context(), st, config.NotionMeetingsSource{
+	err := runConfiguredNotionMeetingsSync(t.Context(), st, lifecycleTestConfig(t.TempDir()), config.NotionMeetingsSource{
 		Identifier: "removed", Token: "secret-token",
 	})
 	require.Error(t, err)
@@ -261,7 +261,7 @@ func TestScheduledNotionSyncUsesUsersToken(t *testing.T) {
 	rebuildNotionMeetingsCacheAfterScheduledSync = func(context.Context, string) error { return nil }
 	t.Setenv("EXAMPLE_MEETINGS", "pat-example")
 	t.Setenv("EXAMPLE_USERS", "ntn-example")
-	err = runConfiguredNotionMeetingsSync(t.Context(), st, config.NotionMeetingsSource{Identifier: "work", AccountEmail: "owner@example.com", TokenEnv: "EXAMPLE_MEETINGS", UsersTokenEnv: "EXAMPLE_USERS"})
+	err = runConfiguredNotionMeetingsSync(t.Context(), st, lifecycleTestConfig(t.TempDir()), config.NotionMeetingsSource{Identifier: "work", AccountEmail: "owner@example.com", TokenEnv: "EXAMPLE_MEETINGS", UsersTokenEnv: "EXAMPLE_USERS"})
 	require.NoError(err)
 	assert.Equal(1, users.retrieved)
 	_, absent, err := configuredNotionClients(&config.Config{}, config.NotionMeetingsSource{Token: "pat-example"})

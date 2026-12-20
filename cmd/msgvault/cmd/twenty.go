@@ -241,7 +241,7 @@ func writeTwentySummary(out io.Writer, summary *twenty.ImportSummary) {
 		_, _ = fmt.Fprintln(out, "  Coverage: partial (limit stopped catalog scan)")
 	}
 }
-func runConfiguredTwentySync(ctx context.Context, st *store.Store, source config.TwentySource) error {
+func runConfiguredTwentySync(ctx context.Context, st *store.Store, cfg *config.Config, source config.TwentySource) error {
 	notRegistered := fmt.Errorf("twenty source %q is not registered; run msgvault add-twenty %s first", source.Identifier, source.Identifier)
 	registered, err := requireRegisteredMeetingSource(ctx, st, twenty.SourceType, source.Identifier, notRegistered)
 	if err != nil {
@@ -254,7 +254,7 @@ func runConfiguredTwentySync(ctx context.Context, st *store.Store, source config
 	if err != nil {
 		return recordSyncAttempt(ctx, twenty.SourceType, source.Identifier, err)
 	}
-	client, err := configuredTwentyClient(scheduledConfig(ctx), source)
+	client, err := configuredTwentyClient(cfg, source)
 	if err != nil {
 		return recordSyncAttempt(ctx, twenty.SourceType, source.Identifier, err)
 	}

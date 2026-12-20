@@ -890,7 +890,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		if err := sched.AddJob(scheduler.Job{
 			Name: jobName, Schedule: source.Schedule,
 			Run: scheduledSourceRun(func(ctx context.Context) error {
-				return runConfiguredPocketSync(ctx, s, source)
+				return runConfiguredPocketSync(ctx, s, cfg, source)
 			}),
 		}); err != nil {
 			logger.Error("failed to schedule pocket source", "source", source.Identifier, "error", err)
@@ -937,7 +937,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 			Name:     jobName,
 			Schedule: source.Schedule,
 			Run: scheduledSourceRun(func(ctx context.Context) error {
-				return runConfiguredGranolaSync(ctx, s, source)
+				return runConfiguredGranolaSync(ctx, s, cfg, source)
 			}),
 		}); err != nil {
 			logger.Error("failed to schedule granola source", "source", source.Identifier, "error", err)
@@ -1018,7 +1018,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 			Name:     jobName,
 			Schedule: source.Schedule,
 			Run: scheduledSourceRun(func(ctx context.Context) error {
-				return runConfiguredNotionMeetingsSync(ctx, s, source)
+				return runConfiguredNotionMeetingsSync(ctx, s, cfg, source)
 			}),
 		}); err != nil {
 			logger.Error("failed to schedule notion meeting source", "source", source.Identifier, "error", err)
@@ -1151,7 +1151,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		if err := sched.AddJob(scheduler.Job{
 			Name: jobName, Schedule: source.Schedule,
 			Run: scheduledSourceRun(func(ctx context.Context) error {
-				return runConfiguredTwentySync(ctx, s, source)
+				return runConfiguredTwentySync(ctx, s, cfg, source)
 			}),
 		}); err != nil {
 			logger.Error("failed to schedule Twenty source", "source", source.Identifier, "error", err)

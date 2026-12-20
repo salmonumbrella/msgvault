@@ -75,12 +75,10 @@ Examples:
 		if err != nil {
 			return err
 		}
-		key, err := cfg.ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+		key, err := requiredMeetingKey(cfg, src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+			fmt.Errorf("[[granola]] entry %q has no api_key\n\n%s", src.Identifier, granolaConfigHint))
 		if err != nil {
 			return err
-		}
-		if key == "" {
-			return fmt.Errorf("[[granola]] entry %q has no api_key\n\n%s", src.Identifier, granolaConfigHint)
 		}
 
 		// Live probe: one note is enough to prove the key works.
@@ -163,12 +161,10 @@ Examples:
 			if err != nil {
 				return err
 			}
-			key, err := cfg.ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+			key, err := requiredMeetingKey(cfg, src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+				fmt.Errorf("[[granola]] entry %q has no api_key", src.Identifier))
 			if err != nil {
 				return err
-			}
-			if key == "" {
-				return fmt.Errorf("[[granola]] entry %q has no api_key", src.Identifier)
 			}
 			validatedSources = append(validatedSources, validatedGranolaSource{
 				source: src, accountEmail: accountEmail, key: key,
@@ -232,7 +228,7 @@ Examples:
 
 // runConfiguredGranolaSync is the daemon-scheduler entry point for one
 // [[granola]] source.
-func runConfiguredGranolaSync(ctx context.Context, st *store.Store, src config.GranolaSource) error {
+func runConfiguredGranolaSync(ctx context.Context, st *store.Store, cfg *config.Config, src config.GranolaSource) error {
 	// Generic scheduler jobs and mutating daemon requests share the operation
 	// gate, so a registered source cannot be removed between this precheck and
 	// the importer's existing-source GetOrCreateSource call.
@@ -245,12 +241,10 @@ func runConfiguredGranolaSync(ctx context.Context, st *store.Store, src config.G
 	if registered.MergedIntoSourceID != 0 {
 		return nil
 	}
-	key, err := scheduledConfig(ctx).ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+	key, err := requiredMeetingKey(cfg, src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+		fmt.Errorf("granola source %q has no api_key", src.Identifier))
 	if err != nil {
 		return recordSyncAttempt(ctx, granola.SourceType, src.Identifier, err)
-	}
-	if key == "" {
-		return recordSyncAttempt(ctx, granola.SourceType, src.Identifier, fmt.Errorf("granola source %q has no api_key", src.Identifier))
 	}
 	accountEmail, err := src.EffectiveAccountEmail()
 	if err != nil {

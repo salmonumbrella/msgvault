@@ -328,7 +328,7 @@ func writeNotionMeetingsSummary(out io.Writer, summary *notionmeetings.ImportSum
 	}
 }
 
-func runConfiguredNotionMeetingsSync(ctx context.Context, st *store.Store, source config.NotionMeetingsSource) error {
+func runConfiguredNotionMeetingsSync(ctx context.Context, st *store.Store, cfg *config.Config, source config.NotionMeetingsSource) error {
 	notRegistered := fmt.Errorf(
 		"notion meeting source %q is not registered; run msgvault add-notion-meetings %s first",
 		source.Identifier, source.Identifier)
@@ -342,11 +342,11 @@ func runConfiguredNotionMeetingsSync(ctx context.Context, st *store.Store, sourc
 	if registered.MergedIntoSourceID != 0 {
 		return nil
 	}
-	accountEmail, err := source.EffectiveAccountEmail()
+	client, users, err := configuredNotionClients(cfg, source)
 	if err != nil {
 		return recordSyncAttempt(ctx, notionmeetings.SourceType, source.Identifier, err)
 	}
-	client, users, err := configuredNotionClients(scheduledConfig(ctx), source)
+	accountEmail, err := source.EffectiveAccountEmail()
 	if err != nil {
 		return recordSyncAttempt(ctx, notionmeetings.SourceType, source.Identifier, err)
 	}

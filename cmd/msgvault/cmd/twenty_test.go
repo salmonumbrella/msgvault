@@ -100,7 +100,7 @@ func TestTwentyCommandsUseInvocationConfiguration(t *testing.T) {
 func TestConfiguredTwentySyncRefusesRemovedSource(t *testing.T) {
 	require := require.New(t)
 	st := testutil.NewTestStore(t)
-	err := runConfiguredTwentySync(t.Context(), st, twentySourceConfig("removed"))
+	err := runConfiguredTwentySync(t.Context(), st, lifecycleTestConfig(t.TempDir()), twentySourceConfig("removed"))
 	require.ErrorContains(err, "add-twenty")
 }
 func TestConfiguredTwentySyncRefreshesWithUncanceledContext(t *testing.T) {
@@ -124,7 +124,7 @@ func TestConfiguredTwentySyncRefreshesWithUncanceledContext(t *testing.T) {
 		refreshes++
 		return nil
 	}
-	require.ErrorIs(runConfiguredTwentySync(ctx, st, twentySourceConfig("work")), context.Canceled)
+	require.ErrorIs(runConfiguredTwentySync(ctx, st, lifecycleTestConfig(t.TempDir()), twentySourceConfig("work")), context.Canceled)
 	assert.Equal(1, refreshes)
 }
 func TestServeTwentySyncNowCompletes(t *testing.T) {

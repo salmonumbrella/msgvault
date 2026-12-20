@@ -107,14 +107,6 @@ func invocationFromContext(ctx context.Context) *invocation {
 	return inv
 }
 
-// Scheduled jobs carry the active configuration on the invocation.
-func scheduledConfig(ctx context.Context) *config.Config {
-	if inv := invocationFromContext(ctx); inv != nil && inv.cfg != nil {
-		return inv.cfg
-	}
-	return &config.Config{}
-}
-
 func recordSyncAttempt(ctx context.Context, sourceType, identifier string, err error) error {
 	if state := invocationFromContext(ctx); state != nil {
 		state.recordSyncOutcome(ctx, sourceType, identifier, err)

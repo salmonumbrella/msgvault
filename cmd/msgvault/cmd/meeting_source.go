@@ -7,9 +7,18 @@ import (
 	"io"
 	"strings"
 
+	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/meetingidentity"
 	"go.kenn.io/msgvault/internal/store"
 )
+
+func requiredMeetingKey(cfg *config.Config, inline, file, env string, missing error) (string, error) {
+	key, err := cfg.ResolveConnectionSecret(inline, file, env)
+	if err == nil && key == "" {
+		return "", missing
+	}
+	return key, err
+}
 
 // registerMeetingSource registers a stable source label and confirms its
 // configured primary email even when the source already has aliases. Meeting

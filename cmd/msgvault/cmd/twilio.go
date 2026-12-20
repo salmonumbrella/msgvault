@@ -30,7 +30,6 @@ var (
 func twilioClientOptions(source config.TwilioSource) twilio.Options {
 	return twilio.Options{
 		AccountSID: source.AccountSID, APIKeySID: source.APIKeySID,
-
 		Region: source.Region, IntelligenceServiceSID: source.IntelligenceServiceSID,
 	}
 }

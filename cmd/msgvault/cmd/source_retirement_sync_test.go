@@ -78,7 +78,7 @@ func TestScheduledOmiSkipsRetiredSource(t *testing.T) {
 	src := config.OmiSource{Identifier: "history", AccountEmail: "owner@example.com", APIKey: "synthetic", BaseURL: server.URL}
 	cfg := lifecycleTestConfig(t.TempDir())
 	ctx := testInvocationContext(t.Context(), cfg, invocationOptions{})
-	require.NoError(runConfiguredOmiSync(ctx, st, t.TempDir(), src))
+	require.NoError(runConfiguredOmiSync(ctx, st, cfg, src))
 	_, err := omi.NewImporter(st, omi.NewPacedClient(server.URL, src.APIKey, t.TempDir())).Import(ctx,
 		omi.ImportOptions{Identifier: src.Identifier, AccountEmail: src.AccountEmail})
 	require.ErrorIs(err, store.ErrSourceRetired, "explicit imports must still report retirement")

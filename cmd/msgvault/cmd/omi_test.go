@@ -144,7 +144,7 @@ func TestScheduledOmiContinuesFullScanForOlderEdits(t *testing.T) {
 				assert.False(cacheNeedsBuild(cfg.DatabaseDSN(), analyticsDir).NeedsBuild)
 				return
 			case "scheduled":
-				require.NoError(runConfiguredOmiSync(t.Context(), st, t.TempDir(), source))
+				require.NoError(runConfiguredOmiSync(t.Context(), st, cfg, source))
 			default:
 				cfg.Omi = []config.OmiSource{source}
 				previousLimit, previousAfter, previousFull := syncOmiLimit, syncOmiAfter, syncOmiFull
@@ -227,7 +227,7 @@ func TestConfiguredOmiSyncAndCacheRefresh(t *testing.T) {
 			defer func() { rebuildOmiCacheAfterScheduledSync = original }()
 
 			t.Setenv("EXAMPLE_OMI_KEY", "omi_dev_synthetic")
-			err = runConfiguredOmiSync(t.Context(), st, t.TempDir(), config.OmiSource{Identifier: "work", AccountEmail: "owner@example.com", APIKeyEnv: "EXAMPLE_OMI_KEY", BaseURL: server.URL})
+			err = runConfiguredOmiSync(t.Context(), st, lifecycleTestConfig(t.TempDir()), config.OmiSource{Identifier: "work", AccountEmail: "owner@example.com", APIKeyEnv: "EXAMPLE_OMI_KEY", BaseURL: server.URL})
 			if failing {
 				require.Error(err)
 			} else {
@@ -239,7 +239,7 @@ func TestConfiguredOmiSyncAndCacheRefresh(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	st := testutil.NewTestStore(t)
-	err := runConfiguredOmiSync(t.Context(), st, t.TempDir(), config.OmiSource{Identifier: "missing", AccountEmail: "owner@example.com", APIKey: "test"})
+	err := runConfiguredOmiSync(t.Context(), st, lifecycleTestConfig(t.TempDir()), config.OmiSource{Identifier: "missing", AccountEmail: "owner@example.com", APIKey: "test"})
 	require.ErrorContains(err, "add-omi missing")
 	sources, err := st.ListSources(omi.SourceType)
 	require.NoError(err)
