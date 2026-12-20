@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 )
 
-func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, change emailtags.ArchiveChange, grant *agentgrant.Grant, _ func(context.Context) (func(), error)) (*emailtags.ArchiveResult, error) {
+func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, change emailtags.ArchiveChange, grant *agentgrant.Grant, acquireWrite func(context.Context) (func(), error)) (*emailtags.ArchiveResult, error) {
 	sourceID, chatID, err := a.store.MessageArchiveChatContext(ctx, id)
 	if err != nil {
 		return nil, err
@@ -34,6 +34,13 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 	}
 	if !change.WholeChat {
 		return nil, emailtags.Failure("invalid_request", "Beeper archives entire chats; set whole_chat=true", nil, nil)
+	}
+	if !change.DryRun && acquireWrite != nil {
+		release, err := acquireWrite(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 	}
 	token, err := beeper.LoadToken(a.config.TokensDir())
 	if err != nil {
@@ -83,12 +90,19 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 		verified = after
 	}
 	result.Verified = true
-	if _, err := a.store.ObserveProviderConversationsContext(ctx, sourceID, source.Identifier, at, []store.ProviderConversationObservation{verified.Observation()}, nil); err != nil {
+	// Keep verified evidence even if the caller disconnects after the write.
+	evidenceCtx, cancel := localDraftEvidenceContext(ctx)
+	defer cancel()
+	changed, err := a.store.ObserveProviderConversationsContext(evidenceCtx, sourceID, source.Identifier, at, []store.ProviderConversationObservation{verified.Observation()}, nil)
+	if err != nil {
 		code := "local_failed"
 		if result.Changed {
 			code = "remote_accepted_local_failed"
 		}
 		return result, emailtags.Failure(code, "Beeper archive verified but local state could not be saved", nil, err)
+	}
+	if changed {
+		a.refreshDraftCache(evidenceCtx, source)
 	}
 	return result, nil
 }

@@ -92,6 +92,8 @@ func TestTextConversationsParticipantIDs(t *testing.T) {
 
 	for _, target := range []string{
 		"/api/v1/text/conversations?read_state=inbox",
+		"/api/v1/text/conversations?read_state=%ZZ",
+		"/api/v1/text/conversations?read_state=unread&inbox_state=%ZZ",
 		"/api/v1/text/conversations?inbox_state=archived",
 		"/api/v1/text/conversations?read_state=read&read_state=unread",
 		"/api/v1/text/conversations?participant_id=0",

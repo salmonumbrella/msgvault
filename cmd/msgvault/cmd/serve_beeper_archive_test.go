@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,7 @@ import (
 	"go.kenn.io/msgvault/internal/beeper"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/emailtags"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -25,9 +27,12 @@ func TestBeeperArchive(t *testing.T) {
 		name                                                                                           string
 		before, desired, dry, whole, restricted, wrongSource, wrongAccount, missingState, failReadback bool
 		merged, mergedSource, syncActive, ignoreWrite, rejectWrite, failLocal                          bool
+		busy                                                                                           bool
 		wantCode                                                                                       string
 		writes                                                                                         int
 	}{
+		{name: "gate busy", desired: true, whole: true, busy: true},
+		{name: "gate busy for local correction", before: true, desired: true, whole: true, busy: true},
 		{name: "archive", desired: true, whole: true, writes: 1},
 		{name: "local failure after verification", desired: true, whole: true, failLocal: true, writes: 1, wantCode: "remote_accepted_local_failed"},
 		{name: "archive during sync", desired: true, whole: true, syncActive: true, writes: 1},
@@ -132,21 +137,44 @@ func TestBeeperArchive(t *testing.T) {
 				_, err = st.DB().ExecContext(t.Context(), fail)
 				requirements.NoError(err)
 			}
-			gates := 0
+			gates, releases, refreshes := 0, 0, 0
+			adapter.draftCacheRefresh = func(_ context.Context, account string) error {
+				assertions.Equal(source.Identifier, account)
+				refreshes++
+				return nil
+			}
+			busy := errors.New("write gate is busy")
 			result, err := adapter.ArchiveMessage(t.Context(), id, emailtags.ArchiveChange{Archived: &tc.desired, DryRun: tc.dry, WholeChat: tc.whole}, grant, func(context.Context) (func(), error) {
 				gates++
-				return nil, errors.New("write gate is busy")
+				if tc.busy {
+					return nil, busy
+				}
+				return func() { releases++ }, nil
 			})
-			assertions.Zero(gates)
+			if tc.dry || tc.restricted || tc.wrongSource || tc.mergedSource || !tc.whole {
+				assertions.Zero(gates)
+			} else {
+				assertions.Equal(1, gates)
+			}
+			if tc.busy {
+				assertions.ErrorIs(err, busy)
+				assertions.Zero(releases)
+			} else {
+				assertions.Equal(gates, releases)
+			}
 			var saved bool
 			saveErr := st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT is_archived FROM provider_conversation_observations WHERE conversation_id=?"), conv).Scan(&saved)
-			if tc.dry || tc.wantCode != "" {
+			if tc.dry || tc.busy || tc.wantCode != "" {
+				assertions.Zero(refreshes)
 				assertions.ErrorIs(saveErr, sql.ErrNoRows)
 			} else {
+				assertions.Equal(1, refreshes)
 				requirements.NoError(saveErr)
 				assertions.Equal(tc.desired, saved)
 			}
-			if tc.wantCode != "" {
+			if tc.busy {
+				assertions.Nil(result)
+			} else if tc.wantCode != "" {
 				var failure *emailtags.MessageTagError
 				requirements.ErrorAs(err, &failure)
 				assertions.Equal(tc.wantCode, failure.Code)
@@ -160,12 +188,70 @@ func TestBeeperArchive(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			assertions.Equal(tc.writes, writes)
-			if tc.restricted || tc.wrongSource || tc.mergedSource || !tc.whole {
+			if tc.busy || tc.restricted || tc.wrongSource || tc.mergedSource || !tc.whole {
 				assertions.Zero(reads)
 			}
 			if tc.dry {
 				assertions.Equal(tc.before, archived)
 			}
 		})
+	}
+}
+
+func TestBeeperArchivePublishesVerifiedState(t *testing.T) {
+	ctx := t.Context()
+	cfg := lifecycleTestConfig(t.TempDir())
+	path, analytics := cfg.DatabaseDSN(), cfg.AnalyticsDir()
+	st := testutil.NewSQLiteTestStoreAt(t, path)
+	source, err := st.GetOrCreateSource("beeper", "fixture")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversationWithType(source.ID, "quiet", "direct_chat", "Quiet")
+	require.NoError(t, err)
+	at := time.Now().UTC().Add(-time.Hour)
+	id, err := st.UpsertMessage(&store.Message{
+		SourceID: source.ID, ConversationID: conv, SourceMessageID: "message",
+		MessageType: "beeper", SentAt: sql.NullTime{Time: at, Valid: true},
+	})
+	require.NoError(t, err)
+	_, err = st.ObserveProviderConversationsContext(ctx, source.ID, source.Identifier, at,
+		[]store.ProviderConversationObservation{{SourceConversationID: "quiet", IsArchived: new(false)}}, nil)
+	require.NoError(t, err)
+	_, err = buildCache(ctx, path, analytics, true)
+	require.NoError(t, err)
+	check := func(inbox string) {
+		t.Helper()
+		engine, err := query.NewDuckDBEngine(ctx, analytics, path, st.DB())
+		require.NoError(t, err)
+		defer func() { _ = engine.Close() }()
+		rows, err := engine.ListConversations(ctx, query.TextFilter{InboxState: inbox})
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, conv, rows[0].ConversationID)
+	}
+	check("inbox")
+
+	// Beeper already archived this read chat. Only local state needs repair.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/v1/chats/quiet", r.URL.Path)
+		_, _ = w.Write([]byte(`{"id":"quiet","accountID":"fixture","isArchived":true,"unreadCount":0}`))
+	}))
+	t.Cleanup(server.Close)
+	cfg.Beeper.URL = server.URL
+	require.NoError(t, beeper.SaveToken(cfg.TokensDir(), "fixture"))
+	refreshes := 0
+	adapter := &storeAPIAdapter{store: st, config: cfg, draftCacheRefresh: func(context.Context, string) error {
+		refreshes++
+		_, err := buildCache(ctx, path, analytics, false)
+		require.NoError(t, err)
+		return nil
+	}}
+	for range 2 {
+		result, err := adapter.ArchiveMessage(ctx, id, emailtags.ArchiveChange{Archived: new(true), WholeChat: true}, nil, nil)
+		require.NoError(t, err)
+		assert.True(t, result.Verified)
+		assert.False(t, result.Changed)
+		assert.Equal(t, 1, refreshes)
+		check("outside")
 	}
 }

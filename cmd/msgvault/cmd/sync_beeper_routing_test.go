@@ -6,7 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,19 +39,19 @@ func TestScheduledBeeperAccountsKeepIndependentFailuresAcrossPartialPass(t *test
 	accounts := []string{"signal", "telegram"}
 	rebuild := func() error { return nil }
 	fail := func(string) (bool, error) { return false, errors.New("synthetic outage") }
-	require.Error(runScheduledBeeperAttempts(ctx, false, accounts, rotation, nil, fail, rebuild))
+	require.Error(runScheduledBeeperAttempts(ctx, nil, accounts, rotation, nil, fail, rebuild))
 	assert.Equal(2, events, "each account starts its own outage")
 	var visited []string
-	require.NoError(runScheduledBeeperAttempts(ctx, false, accounts, rotation, nil, func(account string) (bool, error) {
+	require.NoError(runScheduledBeeperAttempts(ctx, nil, accounts, rotation, nil, func(account string) (bool, error) {
 		visited = append(visited, account)
 		return true, nil // Budget exhausted before completing this account.
 	}, rebuild))
 	assert.Equal([]string{"signal"}, visited)
-	require.Error(runScheduledBeeperAttempts(ctx, false, accounts, rotation, nil, fail, rebuild))
+	require.Error(runScheduledBeeperAttempts(ctx, nil, accounts, rotation, nil, fail, rebuild))
 	assert.Equal(2, events, "a budget stop leaves both outages unresolved")
-	require.NoError(runScheduledBeeperAttempts(ctx, false, accounts, rotation, nil,
+	require.NoError(runScheduledBeeperAttempts(ctx, nil, accounts, rotation, nil,
 		func(string) (bool, error) { return false, nil }, rebuild))
-	require.Error(runScheduledBeeperAttempts(ctx, false, accounts, rotation, nil,
+	require.Error(runScheduledBeeperAttempts(ctx, nil, accounts, rotation, nil,
 		func(string) (bool, error) { return true, errors.New("synthetic outage") }, rebuild))
 	assert.Equal(3, events, "a stopped attempt still records a real error after recovery")
 }
@@ -172,7 +178,7 @@ func TestScheduledBeeperAttemptsRebuildAfterPartialFailure(t *testing.T) {
 	var attempted []string
 	rebuilds := 0
 	err := runScheduledBeeperAttempts(
-		t.Context(), false,
+		t.Context(), nil,
 		[]string{"signal", "telegram"},
 		&beeperAccountRotation{},
 		nil,
@@ -199,7 +205,7 @@ func TestScheduledBeeperAttemptsReturnsRefreshError(t *testing.T) {
 	refreshErr := errors.New("refresh failed")
 
 	err := runScheduledBeeperAttempts(
-		t.Context(), false,
+		t.Context(), nil,
 		[]string{"signal"},
 		&beeperAccountRotation{},
 		nil,
@@ -218,7 +224,7 @@ func TestScheduledBeeperAttemptsRotatesAfterStop(t *testing.T) {
 	noRebuild := func() error { return nil }
 
 	var first []string
-	require.NoError(t, runScheduledBeeperAttempts(t.Context(), false, accounts, rotation, nil,
+	require.NoError(t, runScheduledBeeperAttempts(t.Context(), nil, accounts, rotation, nil,
 		func(id string) (bool, error) {
 			first = append(first, id)
 			return id == "b", nil
@@ -226,7 +232,7 @@ func TestScheduledBeeperAttemptsRotatesAfterStop(t *testing.T) {
 	assert.Equal([]string{"a", "b"}, first, "a stopped account ends the job")
 
 	var second []string
-	require.NoError(t, runScheduledBeeperAttempts(t.Context(), false, accounts, rotation, nil,
+	require.NoError(t, runScheduledBeeperAttempts(t.Context(), nil, accounts, rotation, nil,
 		func(id string) (bool, error) {
 			second = append(second, id)
 			return false, nil
@@ -234,7 +240,7 @@ func TestScheduledBeeperAttemptsRotatesAfterStop(t *testing.T) {
 	assert.Equal([]string{"c", "a", "b"}, second, "the next run reaches accounts after the stopped account")
 
 	var third []string
-	require.NoError(t, runScheduledBeeperAttempts(t.Context(), false, accounts, rotation, nil,
+	require.NoError(t, runScheduledBeeperAttempts(t.Context(), nil, accounts, rotation, nil,
 		func(id string) (bool, error) {
 			third = append(third, id)
 			return false, nil
@@ -247,7 +253,7 @@ func TestScheduledBeeperAttemptsStopBetweenAccounts(t *testing.T) {
 	rotation := &beeperAccountRotation{}
 	var attempted []string
 	stopped := false
-	require.NoError(t, runScheduledBeeperAttempts(t.Context(), false, []string{"a", "b", "c"}, rotation,
+	require.NoError(t, runScheduledBeeperAttempts(t.Context(), nil, []string{"a", "b", "c"}, rotation,
 		func() bool { return stopped },
 		func(id string) (bool, error) {
 			attempted = append(attempted, id)
@@ -265,7 +271,7 @@ func TestScheduledBeeperAttemptsResumeAtAccountInterruptedByYield(t *testing.T) 
 	rotation := &beeperAccountRotation{}
 	ctx, cancel := context.WithCancel(t.Context())
 	var attempted []string
-	err := runScheduledBeeperAttempts(ctx, false, []string{"a", "b", "c"}, rotation, nil,
+	err := runScheduledBeeperAttempts(ctx, nil, []string{"a", "b", "c"}, rotation, nil,
 		func(id string) (bool, error) {
 			attempted = append(attempted, id)
 			if id == "b" {
@@ -299,10 +305,12 @@ func resetSyncBeeperRoutingGlobals(t *testing.T) {
 	t.Helper()
 	oldLimit := syncBeeperLimit
 	oldFull := syncBeeperFull
+	oldNoMedia := syncBeeperNoMedia
 	oldAccounts := syncBeeperAccounts
 	t.Cleanup(func() {
 		syncBeeperLimit = oldLimit
 		syncBeeperFull = oldFull
+		syncBeeperNoMedia = oldNoMedia
 		syncBeeperAccounts = oldAccounts
 	})
 	syncBeeperLimit = 0
@@ -373,7 +381,7 @@ func TestScheduledBeeperAttemptsRotateWhenEveryAccountStops(t *testing.T) {
 	rotation := &beeperAccountRotation{}
 	var attempted []string
 	for range 3 {
-		require.NoError(t, runScheduledBeeperAttempts(t.Context(), false, []string{"a", "b", "c"}, rotation, nil,
+		require.NoError(t, runScheduledBeeperAttempts(t.Context(), nil, []string{"a", "b", "c"}, rotation, nil,
 			func(id string) (bool, error) {
 				attempted = append(attempted, id)
 				return true, nil
@@ -422,5 +430,77 @@ func TestBeeperBackfillIncludesHistoryOnlyAccounts(t *testing.T) {
 		accounts, err := resolveBeeperAccounts(t.Context(), st, selection, testConfigValue(), true)
 		require.NoError(err)
 		assert.Equal([]string{source.Identifier}, accounts)
+	}
+}
+
+func TestBeeperFirstSyncObservesNewChat(t *testing.T) {
+	for _, mode := range []string{"manual", "scheduled"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := lifecycleTestConfig(t.TempDir())
+			cfg.Analytics.AutoBuildCache = false
+			cfg.Beeper.RateLimitQPS = 1000
+			st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+			_, err := st.GetOrCreateSource(sourceTypeBeeper, "signal")
+			require.NoError(t, err)
+			var scans atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/v1/accounts/signal":
+					_, _ = fmt.Fprint(w, `{"accountID":"signal","network":"Signal","user":{"id":"self"}}`)
+				case "/v1/chats/search":
+					if r.URL.Query().Get("accountIDs") == "" {
+						scans.Add(1)
+					}
+					_, _ = fmt.Fprint(w, `{"items":[{"id":"quiet","accountID":"signal","network":"Signal",
+						"title":"Example","type":"single","lastActivity":"2026-01-01T00:00:00Z",
+						"participants":{"items":[{"id":"peer","fullName":"Example"}],"total":1},
+						"isArchived":false,"isMarkedUnread":true,"unreadCount":0}]}`)
+				case "/v1/chats/quiet/messages":
+					if r.URL.Query().Get("cursor") != "" {
+						_, _ = fmt.Fprint(w, `{"items":[]}`)
+						return
+					}
+					_, _ = fmt.Fprint(w, `{"items":[{"id":"first","chatID":"quiet","accountID":"signal",
+						"senderID":"peer","timestamp":"2026-01-01T00:00:00Z","sortKey":"1","type":"TEXT",
+						"text":"Example"}],"oldestCursor":"1","newestCursor":"1"}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			cfg.Beeper.URL = server.URL
+			require.NoError(t, beeper.SaveToken(cfg.TokensDir(), "synthetic"))
+			ctx := withInvocation(t.Context(), testInvocationWithConfig(cfg))
+			if mode == "manual" {
+				require.NoError(t, st.Close())
+				resetSyncBeeperRoutingGlobals(t)
+				t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
+				cmd := newSyncBeeperCmd()
+				cmd.SetArgs([]string{})
+				require.NoError(t, cmd.ExecuteContext(ctx))
+				st, err = store.Open(cfg.DatabaseDSN())
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = st.Close() })
+			} else {
+				scheduledStateRefresh.Lock()
+				last := scheduledStateRefresh.last
+				scheduledStateRefresh.last = time.Time{}
+				scheduledStateRefresh.Unlock()
+				t.Cleanup(func() {
+					scheduledStateRefresh.Lock()
+					scheduledStateRefresh.last = last
+					scheduledStateRefresh.Unlock()
+				})
+				require.NoError(t, runConfiguredBeeperSync(ctx, st))
+			}
+			assert.Equal(t, int32(1), scans.Load())
+			var archived, marked bool
+			require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT obs.is_archived, obs.marked_unread
+				FROM messages m JOIN provider_conversation_observations obs ON obs.conversation_id=m.conversation_id`).
+				Scan(&archived, &marked))
+			assert.False(t, archived)
+			assert.True(t, marked)
+		})
 	}
 }

@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-08"
+last_edited: "2026-12-20"
 title: Beeper
 description: Archive every chat network connected to Beeper Desktop through its local API.
 ---
@@ -35,8 +35,9 @@ refuses merged chats and mismatched chat identities, and is not available to
 
 On `main`, filter Explore or a Saved View by `message_type = beeper` and
 `read_state = unread`. This includes chats marked unread by hand, even with
-zero unread messages. Add `inbox_state = inbox` to exclude archived chats,
-or use `inbox_state = outside` to find archived chats. Low-priority chats
+zero unread messages. Add `inbox_state = inbox` to exclude archived chats.
+To find all archived chats, remove the `read_state` filter and set
+`inbox_state = outside`. This includes read and unread chats. Low-priority chats
 still count as Inbox unless archived. Each result covers the whole chat and
 its anchor opens the thread.
 
@@ -48,18 +49,22 @@ msgvault query "SELECT id, title, unread_count FROM conversations
     AND NOT COALESCE(is_muted, false) ORDER BY unread_count DESC"
 ```
 
-Sync reads state before importing messages. A newly imported chat first
-qualifies on the next pass. A merged chat uses the container's state and can
+Sync reads state after importing messages so the same refresh includes
+newly imported chats. A merged chat uses the container's state and can
 appear once per source. A separately stored member uses its own state.
 
 These are the last observations from Beeper. Scheduled refreshes run at most
 once every five minutes and have a 45-second budget. Manual `sync-beeper`
-bypasses the interval. With `--account`, only the selected accounts refresh.
-Excluded and paused sources keep their previous observations. An incomplete
-scan keeps completed results and starts from the first page next time, so
-later chats can stay stale. A missing chat loses its state only after a
+bypasses the interval. Automatic account selection honors configured
+exclusions. Use `--account` to refresh only the accounts you name. This
+overrides exclusions for registered accounts eligible for sync. State
+refresh still skips sources marked for re-anchoring.
+
+An incomplete scan keeps completed results and starts from the first page
+next time, so later chats can stay stale. A missing chat loses its state only after a
 complete listing and a confirmed 404. Missing evidence reads as `unknown`.
-A verified archive or unarchive also saves state for the next publication.
+A verified archive or unarchive also saves state and requests a cache
+refresh when the local observation changes.
 
 ## Prerequisites
 

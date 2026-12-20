@@ -5083,13 +5083,18 @@ func (s *Server) handleTextConversations(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		s.rejectBadParam(w, newParamError("query", "text conversations query is malformed"))
+		return
+	}
 	filter, err := parseTextFilter(r)
 	if err != nil {
 		s.rejectBadParam(w, err)
 		return
 	}
 	for key, dst := range map[string]*string{"inbox_state": &filter.InboxState, "read_state": &filter.ReadState} {
-		values, ok := r.URL.Query()[key]
+		values, ok := params[key]
 		if !ok {
 			continue
 		}

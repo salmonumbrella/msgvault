@@ -46,7 +46,7 @@ func TestScheduledBeeperPassesShareTurnsWhileQueuedWorkKeepsAskingToYield(t *tes
 		require.NoError(registerScheduledBeeperJob(sched, "0 0 1 1 *", nil, func(ctx context.Context) error {
 			runs++
 			shouldStop := func() bool { return jobctx.PreemptionRequested(ctx) }
-			return runScheduledBeeperAttempts(ctx, false, accounts, rotation, shouldStop, func(id string) (bool, error) {
+			return runScheduledBeeperAttempts(ctx, nil, accounts, rotation, shouldStop, func(id string) (bool, error) {
 				// Every visit rechecks recent history before the backlog.
 				for done := false; !done; {
 					select {
@@ -118,7 +118,11 @@ func TestScheduledBeeperFinishedPassKeepsFailuresAfterYield(t *testing.T) {
 	ctx, requestPreemption := jobctx.WithPreemption(t.Context())
 	requestPreemption()
 	outage := errors.New("synthetic outage")
-	err := runScheduledBeeperAttempts(ctx, false, []string{"a", "b"}, &beeperAccountRotation{}, nil,
+	refresh := func() (bool, error) {
+		assert.Fail(t, "a preempted pass must yield before listing chats")
+		return false, nil
+	}
+	err := runScheduledBeeperAttempts(ctx, refresh, []string{"a", "b"}, &beeperAccountRotation{}, nil,
 		func(id string) (bool, error) {
 			if id == "a" {
 				return false, outage
@@ -143,18 +147,18 @@ func TestScheduledBeeperYieldFollowUpSkipsStoppedAccountUntilNextPass(t *testing
 	ctx, requestPreemption := jobctx.WithPreemption(t.Context())
 	requestPreemption()
 	var first []string
-	require.NoError(t, runScheduledBeeperAttempts(ctx, false, accounts, rotation, nil, visit(&first), func() error { return nil }))
+	require.NoError(t, runScheduledBeeperAttempts(ctx, nil, accounts, rotation, nil, visit(&first), func() error { return nil }))
 	assert.Equal([]string{"large"}, first)
 
 	followUp, requestFollowUpPreemption := jobctx.WithPreemption(jobctx.WithContinuation(t.Context()))
 	requestFollowUpPreemption()
 	var second []string
-	err := runScheduledBeeperAttempts(followUp, false, accounts, rotation, nil, visit(&second), func() error { return nil })
+	err := runScheduledBeeperAttempts(followUp, nil, accounts, rotation, nil, visit(&second), func() error { return nil })
 	assert.Equal([]string{"small"}, second, "the stopped account already had its turn this pass")
 	require.ErrorIs(t, err, scheduler.ErrDeferUntilNextTrigger)
 
 	var next []string
-	require.NoError(t, runScheduledBeeperAttempts(t.Context(), false, accounts, rotation, nil, visit(&next), func() error { return nil }))
+	require.NoError(t, runScheduledBeeperAttempts(t.Context(), nil, accounts, rotation, nil, visit(&next), func() error { return nil }))
 	assert.Equal([]string{"large"}, next, "the next pass resumes the stopped account")
 }
 
@@ -172,12 +176,12 @@ func TestScheduledBeeperSyncMergedIntoYieldFollowUpStartsNewPass(t *testing.T) {
 	ctx, requestPreemption := jobctx.WithPreemption(t.Context())
 	requestPreemption()
 	var first []string
-	require.NoError(t, runScheduledBeeperAttempts(ctx, false, accounts, rotation, nil, visit(&first), func() error { return nil }))
+	require.NoError(t, runScheduledBeeperAttempts(ctx, nil, accounts, rotation, nil, visit(&first), func() error { return nil }))
 	assert.Equal([]string{"large"}, first)
 
 	// "Sync now" merged into the queued follow-up, so the run is no continuation.
 	var manual []string
-	require.NoError(t, runScheduledBeeperAttempts(t.Context(), false, accounts, rotation, nil, visit(&manual), func() error { return nil }))
+	require.NoError(t, runScheduledBeeperAttempts(t.Context(), nil, accounts, rotation, nil, visit(&manual), func() error { return nil }))
 	assert.Equal([]string{"small", "large"}, manual, "a requested sync reaches the account the yield interrupted")
 }
 
@@ -194,23 +198,23 @@ func TestScheduledBeeperYieldFollowUpAfterFinishedPassDefers(t *testing.T) {
 		return false, nil
 	}
 
-	require.NoError(t, runScheduledBeeperAttempts(t.Context(), false, accounts, rotation, nil, visit, func() error { return nil }))
+	require.NoError(t, runScheduledBeeperAttempts(t.Context(), nil, accounts, rotation, nil, visit, func() error { return nil }))
 	assert.Equal(accounts, visited)
 
 	visited = nil
 	rebuilds := 0
-	err := runScheduledBeeperAttempts(jobctx.WithContinuation(t.Context()), false, accounts, rotation, nil, visit,
+	err := runScheduledBeeperAttempts(jobctx.WithContinuation(t.Context()), nil, accounts, rotation, nil, visit,
 		func() error { rebuilds++; return nil })
 	assert.Same(scheduler.ErrDeferUntilNextTrigger, err, "only a bare deferral ends the chain cleanly")
 	assert.Empty(visited, "the finished pass has no accounts left to resume")
 	assert.Zero(rebuilds)
-	err = runScheduledBeeperAttempts(jobctx.WithContinuation(t.Context()), true, accounts, rotation, nil, visit,
+	err = runScheduledBeeperAttempts(jobctx.WithContinuation(t.Context()), func() (bool, error) { return true, nil }, accounts, rotation, nil, visit,
 		func() error { rebuilds++; return nil })
 	assert.Same(scheduler.ErrDeferUntilNextTrigger, err)
 	assert.Equal(1, rebuilds)
 	assert.Empty(visited)
 
-	require.NoError(t, runScheduledBeeperAttempts(t.Context(), false, accounts, rotation, nil, visit, func() error { return nil }))
+	require.NoError(t, runScheduledBeeperAttempts(t.Context(), nil, accounts, rotation, nil, visit, func() error { return nil }))
 	assert.Equal(accounts, visited, "the next trigger starts a new pass")
 }
 
@@ -218,29 +222,38 @@ func TestScheduledBeeperStatePublication(t *testing.T) {
 	var interval beeperStateInterval
 	now := time.Now()
 	assert.True(t, interval.due(now))
+	assert.True(t, interval.begin(now))
+	assert.False(t, interval.begin(now.Add(time.Minute)))
 	assert.False(t, interval.due(now.Add(time.Minute)))
 	assert.True(t, interval.due(now.Add(5*time.Minute)))
 	for _, changed := range []bool{false, true} {
 		rotation := &beeperAccountRotation{}
 		accounts := []string{"one"}
-		attempts, rebuilds := 0, 0
+		attempts, rebuilds, scans := 0, 0, 0
+		refresh := func() (bool, error) {
+			assert.Equal(t, 1, attempts)
+			assert.Equal(t, scans, rebuilds)
+			scans++
+			return changed, nil
+		}
 		attempt := func(string) (bool, error) { attempts++; return false, nil }
 		rebuildErr := errors.New("publish failed")
 		rebuild := func() error { rebuilds++; return rebuildErr }
-		err := runScheduledBeeperAttempts(t.Context(), changed, accounts, rotation, nil, attempt, rebuild)
+		err := runScheduledBeeperAttempts(t.Context(), refresh, accounts, rotation, nil, attempt, rebuild)
 		assert.ErrorIs(t, err, rebuildErr)
 		assert.Equal(t, 1, rebuilds)
-		err = runScheduledBeeperAttempts(jobctx.WithContinuation(t.Context()), changed, accounts, rotation, nil, attempt, rebuild)
+		err = runScheduledBeeperAttempts(jobctx.WithContinuation(t.Context()), refresh, accounts, rotation, nil, attempt, rebuild)
 		assert.ErrorIs(t, err, scheduler.ErrDeferUntilNextTrigger)
 		assert.Equal(t, changed, errors.Is(err, rebuildErr))
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		err = runScheduledBeeperAttempts(ctx, changed, accounts, rotation, nil, attempt, rebuild)
+		err = runScheduledBeeperAttempts(ctx, refresh, accounts, rotation, nil, attempt, rebuild)
 		assert.ErrorIs(t, err, context.Canceled)
-		assert.Equal(t, changed, errors.Is(err, rebuildErr))
+		assert.NotErrorIs(t, err, rebuildErr)
+		assert.Equal(t, 2, scans)
 		assert.Equal(t, 1, attempts)
 		if changed {
-			assert.Equal(t, 3, rebuilds)
+			assert.Equal(t, 2, rebuilds)
 		} else {
 			assert.Equal(t, 1, rebuilds)
 		}

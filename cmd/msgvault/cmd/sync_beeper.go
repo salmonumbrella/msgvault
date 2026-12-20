@@ -70,13 +70,6 @@ Examples:
 			ctx, stop := withInterruptCancel(cmd, "\nInterrupted. Saving checkpoint...")
 			defer stop()
 
-			eligible, stateErr := filterBeeperReanchorMarkedAccounts(ctx, s, accountIDs)
-			if stateErr == nil {
-				_, stateErr = imp.RefreshConversationState(ctx, eligible, len(syncBeeperAccounts) > 0, nil)
-			}
-			if stateErr != nil {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Beeper conversation state: %v\n", stateErr)
-			}
 			syncErrors := runBeeperSyncAccounts(ctx, cmd.OutOrStdout(), s, accountIDs, len(syncBeeperAccounts) > 0,
 				func(ctx context.Context, accountID string) (*beeper.ImportSummary, error) {
 					opts := beeperImportOptions(accountID, cfg)
@@ -86,6 +79,20 @@ Examples:
 					opts.Progress = func(s string) { _, _ = fmt.Fprintln(cmd.OutOrStdout(), "  "+s) }
 					return imp.Import(ctx, opts)
 				})
+
+			// Resolve eligibility after import so new chats and verified anchors
+			// participate in the same pass.
+			var stateErr error
+			if !jobctx.StopRequested(ctx) {
+				var eligible []string
+				eligible, stateErr = filterBeeperReanchorMarkedAccounts(ctx, s, accountIDs)
+				if stateErr == nil {
+					_, stateErr = imp.RefreshConversationState(ctx, eligible, len(syncBeeperAccounts) > 0, nil)
+				}
+				if stateErr != nil {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Beeper conversation state: %v\n", stateErr)
+				}
+			}
 
 			// Successful accounts' messages must reach the analytics cache
 			// regardless of interruptions or per-account failures.
@@ -524,21 +531,35 @@ func runConfiguredBeeperSync(ctx context.Context, s *store.Store) error {
 		return err
 	}
 	imp := beeper.NewImporter(s, beeperClient(cfg, token))
-	deadline := time.Now().Add(scheduledBeeperBudget - 15*time.Second)
+	now := time.Now()
+	end := now.Add(scheduledBeeperBudget - 15*time.Second)
+	deadline := end
+	var refresh func() (bool, error)
+	if scheduledStateRefresh.due(now) {
+		// Reserve the pass inside the job budget. Imports may overrun their
+		// boundary, so also clamp the pass to the original deadline.
+		const stateBudget = 45 * time.Second
+		deadline = end.Add(-stateBudget)
+		refresh = func() (bool, error) {
+			start := time.Now()
+			if end.Sub(start) <= 5*time.Second || !scheduledStateRefresh.begin(start) {
+				return false, nil
+			}
+			pass, cancel := context.WithTimeout(ctx, min(stateBudget, time.Until(end)))
+			defer cancel()
+			changed, err := imp.RefreshConversationState(pass, accountIDs, false, func() bool {
+				return jobctx.PreemptionRequested(ctx)
+			})
+			if err != nil {
+				slog.Warn("Beeper conversation state refresh incomplete", "error", err)
+			}
+			return changed, err
+		}
+	}
 	shouldStop := func() bool {
 		return time.Now().After(deadline) || jobctx.PreemptionRequested(ctx)
 	}
-	var changed bool
-	var stateErr error
-	if scheduledStateRefresh.due(time.Now()) {
-		pass, cancel := context.WithTimeout(ctx, 45*time.Second)
-		changed, stateErr = imp.RefreshConversationState(pass, accountIDs, false, shouldStop)
-		cancel()
-		if stateErr != nil {
-			slog.Warn("Beeper conversation state refresh incomplete", "error", stateErr)
-		}
-	}
-	syncErr := runScheduledBeeperAttempts(ctx, changed, accountIDs, scheduledBeeperRotation, shouldStop,
+	return runScheduledBeeperAttempts(ctx, refresh, accountIDs, scheduledBeeperRotation, shouldStop,
 		func(accountID string) (bool, error) {
 			opts := beeperImportOptions(accountID, cfg)
 			opts.Scheduled = true
@@ -547,13 +568,9 @@ func runConfiguredBeeperSync(ctx context.Context, s *store.Store) error {
 			sum, err := imp.Import(ctx, opts)
 			return sum != nil && sum.Stopped, err
 		},
-		// Publish committed changes even when the job yielded before its first import.
+		// Publish committed imports and observations even after cancellation.
 		func() error { return rebuildCacheAfterScheduledSync(context.WithoutCancel(ctx), "beeper") },
 	)
-	if stateErr != nil {
-		return errors.Join(syncErr, stateErr)
-	}
-	return syncErr
 }
 
 type beeperStateInterval struct {
@@ -561,12 +578,20 @@ type beeperStateInterval struct {
 	last time.Time
 }
 
+const beeperStateRefreshInterval = 5 * time.Minute
+
 var scheduledStateRefresh beeperStateInterval
 
 func (b *beeperStateInterval) due(now time.Time) bool {
 	b.Lock()
 	defer b.Unlock()
-	if now.Sub(b.last) < 5*time.Minute {
+	return now.Sub(b.last) >= beeperStateRefreshInterval
+}
+
+func (b *beeperStateInterval) begin(now time.Time) bool {
+	b.Lock()
+	defer b.Unlock()
+	if now.Sub(b.last) < beeperStateRefreshInterval {
 		return false
 	}
 	b.last = now
@@ -676,7 +701,7 @@ func (r *beeperAccountRotation) completePass(accountIDs []string) bool {
 // completes the pass, it defers until the next trigger, so queued work cannot
 // chain follow-ups indefinitely.
 func runScheduledBeeperAttempts(
-	ctx context.Context, stateChanged bool,
+	ctx context.Context, refresh func() (bool, error),
 	accountIDs []string,
 	rotation *beeperAccountRotation,
 	shouldStop func() bool,
@@ -687,14 +712,6 @@ func runScheduledBeeperAttempts(
 	attempted := 0
 	resumeAt := ""
 	ordered := rotation.remaining(accountIDs, jobctx.Continuation(ctx))
-	if len(ordered) == 0 {
-		if stateChanged {
-			if err := rebuild(); err != nil {
-				return errors.Join(scheduler.ErrDeferUntilNextTrigger, err)
-			}
-		}
-		return scheduler.ErrDeferUntilNextTrigger
-	}
 	for idx, accountID := range ordered {
 		if ctx.Err() != nil {
 			// Cancelled between accounts (a yield or shutdown): start here next.
@@ -723,7 +740,17 @@ func runScheduledBeeperAttempts(
 			break
 		}
 	}
-	rotation.resumeAt(resumeAt)
+	if len(ordered) > 0 {
+		rotation.resumeAt(resumeAt)
+	}
+	var stateChanged bool
+	if refresh != nil && !jobctx.StopRequested(ctx) {
+		var err error
+		stateChanged, err = refresh()
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if attempted > 0 || stateChanged {
 		if err := rebuild(); err != nil {
 			errs = append(errs, err)
@@ -733,7 +760,10 @@ func runScheduledBeeperAttempts(
 		errs = append(errs, ctx.Err())
 		return errors.Join(errs...)
 	}
-	if rotation.completePass(accountIDs) && jobctx.PreemptionRequested(ctx) {
+	if len(ordered) == 0 || (rotation.completePass(accountIDs) && jobctx.PreemptionRequested(ctx)) {
+		if len(errs) == 0 {
+			return scheduler.ErrDeferUntilNextTrigger
+		}
 		return errors.Join(append([]error{scheduler.ErrDeferUntilNextTrigger}, errs...)...)
 	}
 	return errors.Join(errs...)
