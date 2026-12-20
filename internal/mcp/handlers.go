@@ -171,6 +171,7 @@ type handlers struct {
 	messageTags          MessageTagBackend
 	personCreator        PersonCreator
 	messageArchive       MessageArchiveBackend
+	providerActions      ProviderActionBackend
 	identityScoring      IdentityScoringBackend
 	drafts               DraftRunner
 	contactRoutesBackend ContactRoutesBackend

@@ -28,6 +28,7 @@ const (
 )
 
 var topLevelCommandGroups = map[string]string{
+	"provider-actions":         helpGroupRead,
 	"archive":                  helpGroupWrite,
 	"unarchive":                helpGroupWrite,
 	"cli":                      helpGroupOperations,

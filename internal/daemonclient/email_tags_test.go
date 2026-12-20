@@ -100,6 +100,9 @@ func TestMessageTagsClientPreservesLargePartialError(t *testing.T) {
 			assert.Equal([]string{"INBOX", "Label_42"}, result.Tags)
 			assert.Equal([]string{"INBOX"}, result.Before)
 			assert.Equal(tc.verified, result.Verified)
+			assert.Empty(result.AvailableTags)
+			assert.True(result.AvailableTagsOmitted)
+			assert.False(observed.AvailableTagsOmitted)
 			assert.Len(observed.AvailableTags, 200, "writing an error must preserve the provider's result")
 		})
 	}

@@ -32,22 +32,9 @@ func (s *Store) EmailTagReadTargetContext(ctx context.Context, id int64, mailbox
 }
 
 func (s *Store) emailTagTargetContext(ctx context.Context, id int64, mailbox string, includeSourceDeleted bool) (EmailTagTarget, error) {
-	var target EmailTagTarget
-	query := `SELECT m.id,m.source_id,m.source_message_id,s.source_type
- FROM messages m JOIN sources s ON s.id=m.source_id
- WHERE m.id=? AND m.deleted_at IS NULL`
-	if !includeSourceDeleted {
-		query += ` AND m.deleted_from_source_at IS NULL`
-	}
-	err := s.db.QueryRowContext(ctx, query, id).Scan(&target.ID, &target.SourceID, &target.SourceMessageID, &target.Provider)
-	if errors.Is(err, sql.ErrNoRows) {
-		return target, emailtags.Failure("message_not_found", "message is not present in the archive source", nil, ErrMessageNotFound)
-	}
+	target, err := s.messageActionTargetContext(ctx, id, includeSourceDeleted)
 	if err != nil {
-		return target, fmt.Errorf("resolve email tag target: %w", err)
-	}
-	if target.Provider == "" {
-		target.Provider = "gmail"
+		return target, err
 	}
 	if target.Provider != sourceTypeIMAP {
 		if mailbox != "" {
@@ -230,4 +217,32 @@ func GmailSystemRoleForLabelID(sourceLabelID string) string {
 		return LabelSystemRoleDrafts
 	}
 	return ""
+}
+
+// MessageActionTargetContext resolves the archived identity without requiring
+// a current IMAP membership or a provider that supports tag editing.
+func (s *Store) MessageActionTargetContext(ctx context.Context, id int64) (EmailTagTarget, error) {
+	return s.messageActionTargetContext(ctx, id, true)
+}
+
+func (s *Store) messageActionTargetContext(ctx context.Context, id int64, includeSourceDeleted bool) (EmailTagTarget, error) {
+	var target EmailTagTarget
+	query := `SELECT m.id,m.source_id,m.source_message_id,s.source_type
+ FROM messages m JOIN sources s ON s.id=m.source_id
+ WHERE m.id=? AND m.deleted_at IS NULL`
+	if !includeSourceDeleted {
+		query += ` AND m.deleted_from_source_at IS NULL`
+	}
+	err := s.db.QueryRowContext(ctx, query, id).Scan(&target.ID, &target.SourceID, &target.SourceMessageID, &target.Provider)
+	if errors.Is(err, sql.ErrNoRows) {
+		return target, emailtags.Failure("message_not_found", "message is not present in the archive source", nil, ErrMessageNotFound)
+	}
+	if err != nil {
+		return target, fmt.Errorf("resolve email tag target: %w", err)
+	}
+	if target.Provider == "" {
+		target.Provider = "gmail"
+	}
+
+	return target, nil
 }

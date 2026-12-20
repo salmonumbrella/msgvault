@@ -35,8 +35,13 @@ Use --dry-run with an edit to preview it without writing.`,
 			var input *emailtags.MessageTagChange
 			if len(change.Add)+len(change.Remove) > 0 {
 				input = &change
+			} else if change.ActionKey != "" {
+				return errors.New("--action-key requires --add or --remove")
 			} else if change.DryRun {
 				return errors.New("--dry-run requires --add or --remove")
+			}
+			if err := validateActionKeyFlag(cmd, change.ActionKey); err != nil {
+				return err
 			}
 			client := backend
 			if client == nil {
@@ -73,6 +78,7 @@ Use --dry-run with an edit to preview it without writing.`,
 			return err
 		},
 	}
+	cmd.Flags().StringVar(&change.ActionKey, "action-key", "", "Reuse for the same step, change for a fresh intent")
 	cmd.Flags().StringArrayVar(&change.Add, "add", nil, "Add native tag (repeatable)")
 	cmd.Flags().StringArrayVar(&change.Remove, "remove", nil, "Remove native tag (repeatable)")
 	cmd.Flags().StringVar(&change.Mailbox, "mailbox", "", "Exact recorded IMAP mailbox")

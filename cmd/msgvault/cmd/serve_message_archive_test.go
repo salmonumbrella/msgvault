@@ -39,6 +39,9 @@ type archiveProviderFixture struct {
 	messageID    string
 	connects     atomic.Int64
 	failReadback atomic.Bool
+	reads        atomic.Int64
+	writes       atomic.Int64
+	reject       atomic.Bool
 }
 
 type archiveRewriteTransport struct{ base *url.URL }
@@ -68,11 +71,18 @@ func newArchiveProviderFixture(t *testing.T, initialTags ...[]string) *archivePr
 		path := "/gmail/v1/users/me/messages/" + fixture.messageID
 		switch r.URL.Path {
 		case path:
+			assert.Equal(t, http.MethodGet, r.Method)
+			fixture.reads.Add(1)
 			if wrote && fixture.failReadback.Load() {
 				http.Error(w, "synthetic failure", http.StatusBadRequest)
 				return
 			}
 		case path + "/modify":
+			fixture.writes.Add(1)
+			if fixture.reject.Load() {
+				http.Error(w, "private fixture rejection", http.StatusBadRequest)
+				return
+			}
 			var delta struct {
 				Add    []string `json:"addLabelIds"`
 				Remove []string `json:"removeLabelIds"`
@@ -454,6 +464,10 @@ func TestArchiveOnlyGrantFailureBodyHidesLabels(t *testing.T) {
 			var failure *emailtags.MessageTagError
 			requirementsForTest.ErrorAs(err, &failure)
 			requirementsForTest.Equal("remote_unknown", failure.Code)
+			requirementsForTest.NotNil(failure.Receipt)
+			assertionsForTest.Empty(failure.Receipt.Add)
+			assertionsForTest.Empty(failure.Receipt.Remove)
+			assertionsForTest.Equal(emailtags.Unknown, failure.Receipt.Status)
 			if caller == "archive-only" {
 				assertionsForTest.Nil(failure.Result, "archive-only grant received message label state: %+v", failure.Result)
 			} else {

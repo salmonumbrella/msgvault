@@ -52,7 +52,7 @@ func TestMessageTagsCommandReadEditAndPartialJSON(t *testing.T) {
 	assert.True(backend.change.DryRun)
 	assert.Contains(out, `"dry_run":true`)
 	before := backend.calls
-	for _, args := range [][]string{{"0"}, {"7", "--dry-run"}} {
+	for _, args := range [][]string{{"0"}, {"7", "--dry-run"}, {"7", "--add", "Next", "--action-key="}} {
 		_, err := run(args...)
 		require.Error(err)
 	}

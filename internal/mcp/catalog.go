@@ -72,6 +72,7 @@ type catalogCapabilities struct {
 	personCardDAV        bool
 	messageTags          bool
 	messageArchive       bool
+	providerActions      bool
 	calEvents            bool
 	timeline             bool
 	personCreate         bool
@@ -178,6 +179,7 @@ func capabilitiesFor(opts ServeOptions) catalogCapabilities {
 		personCardDAV:        opts.PersonCardDAV != nil,
 		messageTags:          opts.MessageTags != nil,
 		messageArchive:       opts.MessageArchive != nil,
+		providerActions:      opts.ProviderActions != nil,
 		calEvents:            opts.CalEvents != nil,
 		timeline:             opts.Timeline != nil,
 		personCreate:         opts.PersonCreator != nil,
@@ -285,6 +287,7 @@ func operationDefinitions(capabilities catalogCapabilities) []toolDefinition {
 		messageTagDefinition(false),
 		messageTagDefinition(true),
 		messageArchiveDefinition(),
+		providerActionsDefinition(),
 		getIdentityMatchDefinition(),
 		getPersonMergeContextDefinition(),
 		getCardDAVPublicationDefinition(),

@@ -29,6 +29,7 @@ func messageTagDefinition(write bool) toolDefinition {
 			return &jsonschema.Schema{Type: schemaTypeArray, Items: stringSchema("Existing Gmail user label ID matched exactly, IMAP keyword atom compared without case, or Microsoft Graph category name of at most 255 Unicode characters, without commas, compared without case"), MaxItems: &maximum}
 		}
 		properties["add"], properties["remove"] = tags(), tags()
+		properties["action_key"] = actionKeySchema()
 		properties["dry_run"] = booleanSchema("Preview without writing; permissions may still be rejected on a later write")
 		definition = writeDefinition(ToolUpdateMessageTags, "Add or remove native tags on one message and verify by readback. Use Gmail user label IDs from get_message_tags, IMAP keywords, or Microsoft Graph category names. Preserve unrelated tags and system flags. Graph 429 returns provider_write_failed; retry after the limit clears. Partial or uncertain errors include the last observed result; read tags before retrying.", closedObject(properties, "message_id"), output, (*handlers).updateMessageTags)
 	}
@@ -53,6 +54,10 @@ func (h *handlers) messageTagsCall(ctx context.Context, req toolRequest, write b
 	var change *emailtags.MessageTagChange
 	if write {
 		change = &emailtags.MessageTagChange{Mailbox: mailbox}
+		change.ActionKey, err = actionKeyArg(args)
+		if err != nil {
+			return toolErrorResult(err.Error()), nil
+		}
 		change.DryRun, _ = args["dry_run"].(bool)
 		for _, field := range []string{"add", "remove"} {
 			values, ok := args[field].([]any)

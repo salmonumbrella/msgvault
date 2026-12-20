@@ -44,6 +44,8 @@ func TestArchiveMessageClientClassifiesWriteAndPreviewFailures(t *testing.T) {
 	requirements.NoError(err)
 	t.Cleanup(func() { requirements.NoError(client.Close()) })
 	archived := true
+	_, err = client.ArchiveMessage(t.Context(), 7, emailtags.ArchiveChange{ActionKey: "stable", Archived: &archived})
+	requirements.ErrorContains(err, "5.114.0")
 	_, err = client.ArchiveMessage(t.Context(), 7, emailtags.ArchiveChange{Archived: &archived})
 	var failure *emailtags.MessageTagError
 	requirements.ErrorAs(err, &failure)

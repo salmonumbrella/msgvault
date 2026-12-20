@@ -31,6 +31,11 @@ func TestArchiveMessageCommands(t *testing.T) {
 		command := newMessageArchiveCommand(archived, backend)
 		var output bytes.Buffer
 		command.SetOut(&output)
+		command.SetArgs([]string{"--message", "7", "--action-key="})
+		requirementsForTest.ErrorContains(command.ExecuteContext(t.Context()), "action_key")
+		assertionsForTest.Zero(backend.id)
+		command = newMessageArchiveCommand(archived, backend)
+		command.SetOut(&output)
 		command.SetArgs([]string{"--message", "7", "--dry-run", "--whole-chat", "--json"})
 		requirementsForTest.NoError(command.ExecuteContext(t.Context()))
 		assertionsForTest.Equal(int64(7), backend.id)
@@ -50,13 +55,16 @@ func TestArchiveMessageCommands(t *testing.T) {
 	}
 
 	failure := emailtags.Failure("remote_unknown", "Read current tags", &emailtags.MessageTagResult{Provider: "gmail", Tags: []string{"UNREAD"}}, nil)
+	failure.Receipt = &emailtags.Receipt{Action: emailtags.Action{Key: "step"}, Status: emailtags.Unknown}
 	backend := &cliArchiveBackend{failure: failure}
 	command := newMessageArchiveCommand(true, backend)
 	var output bytes.Buffer
 	command.SetOut(&output)
 	command.SetErr(&bytes.Buffer{})
-	command.SetArgs([]string{"--message", "7", "--json"})
+	command.SetArgs([]string{"--message", "7", "--json", "--action-key", "step"})
 	requirementsForTest.ErrorIs(command.ExecuteContext(t.Context()), failure)
 	assertionsForTest.Contains(output.String(), `"error":"remote_unknown"`)
 	assertionsForTest.Contains(output.String(), `"tags":["UNREAD"]`)
+	assertionsForTest.Contains(output.String(), `"action_key":"step"`)
+	assertionsForTest.Equal("step", backend.change.ActionKey)
 }

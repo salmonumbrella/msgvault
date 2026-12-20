@@ -69,6 +69,16 @@ func fetchKeywordFlags(conn *imapclient.Client, uid uint32) ([]string, error) {
 
 // MessageKeywords reads or changes custom keyword flags on one exact mailbox copy.
 func (c *Client) MessageKeywords(ctx context.Context, id DraftReceipt, input *emailtags.MessageTagChange) (*emailtags.MessageTagResult, error) {
+	return c.messageKeywords(ctx, id, input, false)
+}
+
+// ReconcileMessageKeywords checks an uncertain edit with the same PERMANENTFLAGS
+// as a write. EXAMINE can hide supported keywords. Never send STORE here.
+func (c *Client) ReconcileMessageKeywords(ctx context.Context, id DraftReceipt, change emailtags.MessageTagChange) (*emailtags.MessageTagResult, error) {
+	return c.messageKeywords(ctx, id, &change, true)
+}
+
+func (c *Client) messageKeywords(ctx context.Context, id DraftReceipt, input *emailtags.MessageTagChange, observe bool) (*emailtags.MessageTagResult, error) {
 	if id.Mailbox == "" || id.UIDValidity == 0 || id.UID == 0 {
 		return nil, emailtags.Failure("stale_identity", "IMAP tags require a stored mailbox UID and UIDVALIDITY; sync the account first", nil, nil)
 	}
@@ -121,43 +131,45 @@ func (c *Client) MessageKeywords(ctx context.Context, id DraftReceipt, input *em
 		}
 		// Even a satisfied change needs permanent keyword support: session flags
 		// cannot prove the requested tag is persisted for another mail client.
-		for _, tag := range append(slices.Clone(change.Add), change.Remove...) {
+		for _, tag := range slices.Concat(change.Add, change.Remove) {
 			if !result.CanCreateKeywords && !emailtags.Contains(permanent, tag, true) {
 				return emailtags.Failure("unsupported_keywords", "IMAP mailbox does not advertise persistent support for this keyword", result, nil)
 			}
 		}
-		add, remove := emailtags.Delta(result.Tags, change, true)
-		var set imaplib.UIDSet
-		set.AddNum(imaplib.UID(id.UID))
-		storeFlags := func(tags []string, op imaplib.StoreFlagsOp) error {
-			if len(tags) == 0 {
+		if !observe {
+			add, remove := emailtags.Delta(result.Tags, change, true)
+			var set imaplib.UIDSet
+			set.AddNum(imaplib.UID(id.UID))
+			storeFlags := func(tags []string, op imaplib.StoreFlagsOp) error {
+				if len(tags) == 0 {
+					return nil
+				}
+				values := make([]imaplib.Flag, len(tags))
+				for i, tag := range tags {
+					values[i] = imaplib.Flag(tag)
+				}
+				_, err := conn.Store(set, &imaplib.StoreFlags{Op: op, Silent: true, Flags: values}, nil).Collect()
+				if err != nil {
+					return fmt.Errorf("store IMAP keywords: %w", err)
+				}
 				return nil
 			}
-			values := make([]imaplib.Flag, len(tags))
-			for i, tag := range tags {
-				values[i] = imaplib.Flag(tag)
+			writeErr := storeFlags(add, imaplib.StoreFlagsAdd)
+			if writeErr == nil {
+				writeErr = storeFlags(remove, imaplib.StoreFlagsDel)
 			}
-			_, err := conn.Store(set, &imaplib.StoreFlags{Op: op, Silent: true, Flags: values}, nil).Collect()
-			if err != nil {
-				return fmt.Errorf("store IMAP keywords: %w", err)
-			}
-			return nil
-		}
-		writeErr := storeFlags(add, imaplib.StoreFlagsAdd)
-		if writeErr == nil {
-			writeErr = storeFlags(remove, imaplib.StoreFlagsDel)
-		}
-		if len(add)+len(remove) > 0 {
-			after, readErr := fetchKeywordFlags(conn, id.UID)
-			if readErr == nil {
-				result.Flags = after
-				result.Tags = keywordTags(after)
-			}
-			if writeErr != nil {
-				return emailtags.Failure("remote_unknown", "IMAP tag changes may have partially applied; read current tags before retrying", result, errors.Join(writeErr, readErr))
-			}
-			if readErr != nil {
-				return emailtags.Failure("remote_unknown", "IMAP accepted the write but readback failed; read tags and sync before retrying", result, readErr)
+			if len(add)+len(remove) > 0 {
+				after, readErr := fetchKeywordFlags(conn, id.UID)
+				if readErr == nil {
+					result.Flags = after
+					result.Tags = keywordTags(after)
+				}
+				if writeErr != nil {
+					return emailtags.Failure("remote_unknown", "IMAP tag changes may have partially applied; read current tags before retrying", result, errors.Join(writeErr, readErr))
+				}
+				if readErr != nil {
+					return emailtags.Failure("remote_unknown", "IMAP accepted the write but readback failed; read tags and sync before retrying", result, readErr)
+				}
 			}
 		}
 		if !emailtags.Verify(result.Tags, change, true) {

@@ -233,6 +233,23 @@ func TestMessageKeywordsPermanentFlagsPresence(t *testing.T) {
 		})
 	}
 }
+func TestMessageKeywordsReconcile(t *testing.T) {
+	c, id := newKeywordTestClientFor(t, keywordTestSession{permanent: []imapapi.Flag{"Next"}, readOnlyPermanent: []imapapi.Flag{}})
+	change := emailtags.MessageTagChange{Add: []string{"Next"}}
+	_, err := c.ReconcileMessageKeywords(t.Context(), id, change)
+	require.ErrorContains(t, err, "verification_failed")
+	result, err := c.MessageKeywords(t.Context(), id, &change)
+	require.NoError(t, err)
+	assert.Empty(t, result.Before, "observation must not have persisted the keyword")
+	change.Add = []string{"next"}
+	result, err = c.ReconcileMessageKeywords(t.Context(), id, change)
+	require.NoError(t, err)
+	assert.True(t, result.Verified)
+	assert.True(t, emailtags.Contains(result.Tags, "Next", true))
+	_, err = c.ReconcileMessageKeywords(t.Context(), id, emailtags.MessageTagChange{Remove: []string{"Unsupported"}})
+	require.ErrorContains(t, err, "unsupported_keywords")
+}
+
 func TestMessageKeywordsPartialWrite(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

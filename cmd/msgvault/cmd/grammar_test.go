@@ -151,7 +151,7 @@ func TestCLIGrammarAgentDelegatedCanonicalParity(t *testing.T) {
 		{"show"}, {"thread", "show"},
 		{"draft", "reply"}, {"draft", "compose"}, {"draft", "get"},
 		{"draft", "edit"}, {"draft", "delete"}, {"draft", "recover"},
-		{"archive"}, {"unarchive"}, {"search"}, {"stats"},
+		{"archive"}, {"unarchive"}, {"provider-actions"}, {"search"}, {"stats"},
 	} {
 		cmd, rest, err := rootCmd.Find(path)
 		require.NoError(err, "%v", path)

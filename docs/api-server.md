@@ -619,7 +619,7 @@ state of the entire Beeper chat containing a message.
 Requires API schema 5.49.0 and owner authorization or a `message.archive` grant
 for the message's source. Beeper requires `whole_chat: true`.
 Other providers return 501 `archive_unsupported`.
-Beeper chat archive state changes only in Beeper; the local archive does not change.
+Beeper stores chat archive state. The daemon saves the action receipt locally.
 
 ```json
 {"archived":true,"dry_run":false}
@@ -671,6 +671,27 @@ Readback failures return `remote_unknown`, mismatches return
 `remote_accepted_local_failed`, with the last observed label result when available
 to owners or grants with `message.read`. Archive-only grants receive the error code
 without label state.
+
+### Provider action receipts
+
+API 5.114.0 adds `action_key` (1–128 bytes) to tag and archive writes and
+returns a `receipt` on success and on errors after the claim. Check
+`api_schema_version` before sending a key to an older daemon. A missing key
+starts a fresh step. Each receipt identifies the key’s scope in `actor`
+(`owner` or `grant:<id>`).
+A conflicting target or change returns 409 `action_conflict`.
+
+`GET /api/v1/provider-actions` accepts `message_id`, `action_key`, or
+`failed=true`. Combine filters and page with `limit` (1–100, default 50)
+and `offset` (0–1000000). The response contains an `actions` array ordered by
+most recent update. Timestamps are Unix microseconds. No provider call occurs.
+Delegates require `message.archive` and `message_id`. Only archive steps
+from that grant within its current sender and source scope are visible.
+Beeper uses the whole chat, including steps requested via another message.
+
+Beeper writes acquire the same gate and source ownership as Gmail.
+A verified mismatch returns `verification_failed`. See
+[provider-actions](cli-reference.md#provider-actions) for recovery behavior.
 
 ### Native email tags
 
@@ -729,6 +750,11 @@ Microsoft Graph returns `provider: "msmail"` and category names in `tags`, with
 `available_tags` listing the observed categories (no master-category catalog or
 `MailboxSettings.Read` permission is required).
 
+Replaying an applied action key returns the saved result without contacting
+the provider. Replays and error snapshots set `available_tags_omitted: true`
+and return `available_tags: []` because the catalog is excluded. Read the tags
+again to get the current catalog.
+
 Reads return verified observed state, whereas previews return projected tags
 with `verified: false` and never update the archive. A successful write reads
 the tags back from the provider and then persists the observed Gmail labels,
@@ -741,9 +767,8 @@ Error responses include `error`, `message`, and, when available, `result` with
 the last observed state. If a verification `GET` fails after a matching
 mutation succeeds, the mutation response can supply newer tags. `before` keeps
 the original snapshot, `verified` stays `false`, and the archive stays
-unchanged until readback succeeds. Error snapshots omit `available_tags`. The
-daemon client accepts tag error responses up to 1 MiB so observed tags, flags,
-and recovery messages are not truncated.
+unchanged until readback succeeds. The daemon client accepts tag error responses
+up to 1 MiB so observed tags, flags, and recovery messages are not truncated.
 
 Status codes map as follows:
 
@@ -862,6 +887,10 @@ Start the server:
 msgvault serve
 ```
 
+For authenticated curl examples, set `MSGVAULT_AUTH_HEADER_FILE` to the path
+of a private file containing one header line, `Authorization: Bearer <api_key>`.
+Keep the file readable only by your account.
+
 Test connectivity:
 
 ```bash
@@ -869,7 +898,7 @@ Test connectivity:
 curl http://localhost:8080/health
 
 # Archive stats (auth required)
-curl -H "Authorization: Bearer your-secret-key" http://localhost:8080/api/v1/stats
+curl -H "@${MSGVAULT_AUTH_HEADER_FILE}" http://localhost:8080/api/v1/stats
 
 # Generated OpenAPI document
 curl http://localhost:8080/openapi.json
@@ -3282,7 +3311,7 @@ returns `201` / `created`, and retries return `200` / `updated`.
 
 ```bash
 curl http://localhost:8080/api/v1/import/meeting \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "@${MSGVAULT_AUTH_HEADER_FILE}" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {
@@ -3340,7 +3369,7 @@ for the same archived message. An unchanged retry writes nothing.
 
 ```bash
 curl http://localhost:8080/api/v1/import/message \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "@${MSGVAULT_AUTH_HEADER_FILE}" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {

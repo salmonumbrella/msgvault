@@ -3635,6 +3635,10 @@ type PatchPersonRelationshipErrorResponseJSON503 = ErrorResponse
 
 type PatchPersonRelationshipErrorResponseJSONDefault = ErrorResponse
 
+type ListProviderActionsResponse = ActionList
+
+type ListProviderActionsErrorResponse = ErrorResponse
+
 type RunQueryResponse = QueryResult
 
 type RunQueryResponseJSON = CacheBuildAccepted
@@ -7862,6 +7866,14 @@ type PatchPersonRelationshipResp struct {
 	JSON428      *PatchPersonRelationshipErrorResponseJSON428
 	JSON503      *PatchPersonRelationshipErrorResponseJSON503
 	JSONDefault  *PatchPersonRelationshipErrorResponseJSONDefault
+}
+
+type ListProviderActionsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListProviderActionsResponse
+	JSONDefault  *ListProviderActionsErrorResponse
 }
 
 type RunQueryResp struct {

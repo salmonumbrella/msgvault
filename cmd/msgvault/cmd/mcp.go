@@ -192,10 +192,11 @@ func delegatedMCPServeOptions(ctx context.Context, st *daemonclient.Client) (mcp
 		Drafts: daemonMCPDraftRunner{client: st}, DraftCommands: mcpDraftCommands(true), DelegatedOnly: true,
 		Engine: daemonclient.NewEngineAdapter(st), AttachmentReader: st,
 		Calendar: st, CalEvents: st, Timeline: st, GrantPermissions: grant.Permissions, Families: families,
-		Meetings: st, MeetingRecords: true, MeetingSuggestions: true,
-		MessageArchive:        st,
+		Meetings: st, MeetingRecords: true, MeetingSuggestions: true, MessageArchive: st,
 		OperationCapabilities: []string{mcpserver.ToolListChanges},
 	}
+	health, _ := st.Health(ctx)
+	enableProviderActions(&opts, st, health)
 	opts.Operations = &daemonMCPOperations{client: st, now: time.Now, supported: opts.OperationCapabilities, delegated: true}
 	return opts, nil
 }
@@ -291,10 +292,17 @@ func daemonMCPServeOptions(ctx context.Context, st *daemonclient.Client, state *
 	opts.PersonCardDAV = newDaemonMCPCardDAV(st, capabilities)
 	opts.MessageTags = st
 	opts.MessageArchive = st
+	enableProviderActions(&opts, st, health)
 	opts.IdentityScoring = st
 	opts.DeliveryPolicies = st
 	opts.DraftCommands = mcpDraftCommands(false)
 	return opts
+}
+
+func enableProviderActions(opts *mcpserver.ServeOptions, st *daemonclient.Client, health *generated.HealthResponse) {
+	if health != nil && health.APISchemaVersion != nil && daemonclient.APISchemaVersionAtLeast(*health.APISchemaVersion, daemonclient.ProviderActionsVersion) {
+		opts.ProviderActions = st
+	}
 }
 
 // probeKataDocbank reports whether the daemon can cite Docbank transcripts.

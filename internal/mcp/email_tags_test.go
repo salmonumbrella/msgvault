@@ -41,8 +41,12 @@ func TestEmailTagsToolsAvailabilityAndPartialResult(t *testing.T) {
 	require.NotEqual(true, got["isError"])
 	require.NotNil(backend.change)
 	assert.True(backend.change.DryRun)
+	got = rawCallTool(t, opts, ToolUpdateMessageTags, map[string]any{"message_id": float64(7), "add": []any{"Next"}, "action_key": ""})
+	assert.Equal(true, got["isError"])
+	assert.True(backend.change.DryRun)
 	backend.fail = true
-	got = rawCallTool(t, opts, ToolUpdateMessageTags, map[string]any{"message_id": float64(7), "add": []any{"Next"}})
+	got = rawCallTool(t, opts, ToolUpdateMessageTags, map[string]any{"message_id": float64(7), "add": []any{"Next"}, "action_key": "label"})
+	assert.Equal("label", backend.change.ActionKey)
 	assert.Equal(true, got["isError"])
 	data := toolStructuredContent(t, got)
 	assert.Equal("remote_unknown", data["error"])

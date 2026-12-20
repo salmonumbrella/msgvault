@@ -400,6 +400,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `sync_source` | source_write | `--allow-source-writes` | owner-only |
 | `update_slack_sync_policy` | source_write | `--allow-source-writes` | owner-only |
 | `run_people_sweep` | sweep_write | `--allow-sweep-writes` | owner-only |
+| `list_provider_actions` | read | — | message.archive |
 | `archive_message` | write | — | message.archive |
 | `create_saved_view` | write | — | owner-only |
 | `delete_saved_view` | write | — | owner-only |

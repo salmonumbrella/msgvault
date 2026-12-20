@@ -43,9 +43,11 @@ func TestDaemonMessageTagsMicrosoftSharedPath(t *testing.T) {
 		require.NoError(encodeErr)
 		require.NoError(os.WriteFile(tokenPath, data, 0o600))
 	}
+	var requests atomic.Int32
 	writes := new(atomic.Int32)
 	tags := []string{"Other"}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
 		assert.Equal("/me/messages/immutable-1", r.URL.Path)
 		if r.Method == http.MethodPatch {
 			writes.Add(1)
@@ -75,8 +77,14 @@ func TestDaemonMessageTagsMicrosoftSharedPath(t *testing.T) {
 	assert.Equal("insufficient_scope", failure.Code)
 	assert.Zero(writes.Load())
 	saveScopes(microsoft.GraphMailWriteScopes())
-	got, err := a.MessageTags(t.Context(), mid, &emailtags.MessageTagChange{Add: []string{"Next"}}, "", nil)
+	got, err := a.MessageTags(t.Context(), mid, &emailtags.MessageTagChange{ActionKey: "same", Add: []string{"Next"}}, "", nil)
 	require.NoError(err)
+	require.NotNil(got.Receipt)
+	calls := requests.Load()
+	replay, err := a.MessageTags(t.Context(), mid, &emailtags.MessageTagChange{ActionKey: "same", Add: []string{"NEXT"}}, "", nil)
+	require.NoError(err)
+	assertTagReplay(t, got, replay)
+	assert.Equal(calls, requests.Load())
 	assert.True(got.Verified)
 	assert.Equal(mid, got.MessageID)
 	msg, err := st.GetMessage(mid)

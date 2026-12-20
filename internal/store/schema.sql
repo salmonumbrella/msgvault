@@ -4621,3 +4621,27 @@ CREATE TABLE IF NOT EXISTS delivery_policy_audit (
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_policy_audit_latest
     ON delivery_policy_audit(person_uid, scope, revision DESC);
+
+-- Durable provider write receipts. A claim is uncertain until verified.
+CREATE TABLE IF NOT EXISTS provider_actions (
+    actor TEXT NOT NULL,
+    action_key TEXT NOT NULL,
+    source_id BIGINT NOT NULL,
+    message_id BIGINT NOT NULL,
+    chat_id TEXT NOT NULL,
+    account TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    provider_message_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    request_json TEXT NOT NULL,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    outcome_json TEXT NOT NULL DEFAULT '',
+    created_at_us BIGINT NOT NULL,
+    updated_at_us BIGINT NOT NULL,
+    PRIMARY KEY (action_key, actor)
+);
+CREATE INDEX IF NOT EXISTS idx_provider_actions_message ON provider_actions (message_id, updated_at_us DESC);
+CREATE INDEX IF NOT EXISTS idx_provider_actions_chat ON provider_actions (source_id, chat_id, updated_at_us DESC);
+CREATE INDEX IF NOT EXISTS idx_provider_actions_status ON provider_actions (status, updated_at_us DESC);

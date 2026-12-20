@@ -277,6 +277,17 @@ The restriction also applies to reads and reply parents. HTTP sessions also requ
 [message archiving](../api-server.md#message-archiving) for provider consent,
 readback, and errors.
 
+## Check a provider write
+
+Give each `archive_message` or `update_message_tags` step its own `action_key`.
+Call `list_provider_actions` with `message_id`, `action_key`, or `failed: true`
+to inspect stored receipts. Delegates need `message_id` and `message.archive`
+and can see their own authorized archive steps. Use the same `actor` (`owner` or
+`grant:<id>`) and original key to
+skip applied work or check unknown outcomes without writing. After a proven
+mismatch, repeat the failed step explicitly to retry. Use a new key for a
+new decision, including archiving again after restoring the message.
+
 ## Native email tags
 
 Call `get_message_tags` to read an archived message's live Gmail label IDs,
@@ -653,6 +664,7 @@ The MCP server exposes these tools to connected AI clients:
 | `aggregate` | Grouped statistics (top senders, recipients, domains, labels, mailing lists, or message volume by calendar year) | `group_by` (string: sender/recipient/domain/label/list/time), `limit` (int), `after` (string), `before` (string), `account` (string), `collection` (string) |
 | `query_sql` | Advanced read-only SQL over the published analytics cache. Returns rows and freshness metadata, or an accepted refresh job. | `sql` (string, required), `fresh` (bool, default false) |
 | `get_message_tags` | Read native Gmail labels, IMAP keywords, or Microsoft Graph categories. Read-only. | `message_id` (int, required), `mailbox` (string, IMAP only) |
+| `list_provider_actions` | Read stored tag and archive receipts | `message_id`, `action_key`, `failed`, `limit`, `offset` |
 | `archive_message` | Set a Gmail message or its entire Beeper chat archive state; requires `message.archive` for delegated calls | `message_id` (int, required), `archived` (bool, required), `dry_run` (bool), `whole_chat` (bool, required true for Beeper; source-wide grants only) |
 | `update_message_tags` | Add or remove native email tags through the daemon. Write-class. | `message_id` (int, required), `add` / `remove` (string arrays), `mailbox` (string, IMAP only), `dry_run` (bool) |
 | `list_saved_views` | List persistent reusable Saved Views and their complete definitions. Read-only. | — |
