@@ -194,6 +194,7 @@ func (s *Server) registerImageBackfill(api huma.API) {
 			item := &page.Files[idx]
 			item.Outcome, item.TextState, item.EmbeddingState = d.Outcome, d.TextState, d.EmbeddingState
 			files[idx].Outcome = item.Reason
+			files[idx].ReviewedPlan = item.Plan.Fingerprint
 		}
 		if in.Body.Apply && len(files) > 0 {
 			if err := r.Store.EnrollDocbankImages(ctx, r.Destination, name, profile.Fingerprint, files); err != nil {

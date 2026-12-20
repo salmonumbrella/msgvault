@@ -2007,6 +2007,7 @@ func (d *SQLiteDialect) LegacyColumnMigrations() []ColumnMigration {
 		{`ALTER TABLE sync_runs ADD COLUMN request_fingerprint TEXT`, "sync_runs.request_fingerprint"},
 		{`ALTER TABLE sync_runs ADD COLUMN operation_id TEXT`, "sync_runs.operation_id"},
 		{`ALTER TABLE docbank_attachment_processing ADD COLUMN image_profile TEXT NOT NULL DEFAULT ''`, "docbank_attachment_processing.image_profile"},
+		{`ALTER TABLE docbank_attachment_processing ADD COLUMN reviewed_plan TEXT NOT NULL DEFAULT ''`, "docbank_attachment_processing.reviewed_plan"},
 		{`ALTER TABLE docbank_attachment_processing ADD COLUMN receipt_node INTEGER NOT NULL DEFAULT 0`, "docbank_attachment_processing.receipt_node"},
 		{`ALTER TABLE docbank_attachment_processing ADD COLUMN receipt_version TEXT NOT NULL DEFAULT ''`, "docbank_attachment_processing.receipt_version"},
 		{`ALTER TABLE docbank_attachment_processing ADD COLUMN text_state TEXT NOT NULL DEFAULT ''`, "docbank_attachment_processing.text_state"},

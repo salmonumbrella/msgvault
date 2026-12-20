@@ -37,6 +37,9 @@ func (w *AttachmentMirror) startImage(ctx context.Context, d store.DocbankAttach
 	if reason != "" {
 		return documentProcessingAnswer{outcome: reason}, "", nil
 	}
+	if d.ReviewedPlan != "" && d.ReviewedPlan != plan.Fingerprint {
+		return documentProcessingAnswer{outcome: "blocked:plan_changed"}, "", nil
+	}
 	var visible bool
 	err = w.gated(ctx, func() (err error) {
 		visible, err = w.store.DocbankImageVisible(ctx, w.destination, sel.Profile, d)

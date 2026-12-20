@@ -668,6 +668,7 @@ func (d *PostgreSQLDialect) LegacyColumnMigrations() []ColumnMigration {
 		{`ALTER TABLE sync_runs ADD COLUMN IF NOT EXISTS request_fingerprint TEXT`, "sync_runs.request_fingerprint"},
 		{`ALTER TABLE sync_runs ADD COLUMN IF NOT EXISTS operation_id TEXT`, "sync_runs.operation_id"},
 		{`ALTER TABLE docbank_attachment_processing ADD COLUMN IF NOT EXISTS image_profile TEXT NOT NULL DEFAULT ''`, "docbank_attachment_processing.image_profile"},
+		{`ALTER TABLE docbank_attachment_processing ADD COLUMN IF NOT EXISTS reviewed_plan TEXT NOT NULL DEFAULT ''`, "docbank_attachment_processing.reviewed_plan"},
 		{`ALTER TABLE docbank_attachment_processing ADD COLUMN IF NOT EXISTS receipt_node BIGINT NOT NULL DEFAULT 0`, "docbank_attachment_processing.receipt_node"},
 		{`ALTER TABLE docbank_attachment_processing ADD COLUMN IF NOT EXISTS receipt_version TEXT NOT NULL DEFAULT ''`, "docbank_attachment_processing.receipt_version"},
 		{`ALTER TABLE docbank_attachment_processing ADD COLUMN IF NOT EXISTS text_state TEXT NOT NULL DEFAULT ''`, "docbank_attachment_processing.text_state"},

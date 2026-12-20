@@ -13,7 +13,7 @@ const imageJoin = ` FROM docbank_attachment_deliveries d LEFT JOIN docbank_attac
 
 // DocbankImages pages by receipt for catch-up, or by due time for enrolled work.
 func (s *Store) DocbankImages(ctx context.Context, dest, profile, fp, after string, limit int, due bool) ([]DocbankAttachmentProcessing, error) {
-	query := `SELECT d.content_hash,d.node_id,d.version_id,d.upload_name,COALESCE(p.fingerprint,''),COALESCE(p.outcome,''),COALESCE(p.job_id,''),COALESCE(p.text_state,''),COALESCE(p.embedding_state,''),COALESCE(p.recheck_until,0)` + imageJoin + s.documentSearchVisible()
+	query := `SELECT d.content_hash,d.node_id,d.version_id,d.upload_name,COALESCE(p.fingerprint,''),COALESCE(p.reviewed_plan,''),COALESCE(p.outcome,''),COALESCE(p.job_id,''),COALESCE(p.text_state,''),COALESCE(p.embedding_state,''),COALESCE(p.recheck_until,0)` + imageJoin + s.documentSearchVisible()
 	args := []any{profile, dest}
 	if due {
 		// Only fresh deliveries lack a fingerprint. A changed profile needs a new review.
@@ -31,11 +31,12 @@ func (s *Store) DocbankImages(ctx context.Context, dest, profile, fp, after stri
 	var result []DocbankAttachmentProcessing
 	for rows.Next() {
 		var d DocbankAttachmentProcessing
-		if err := rows.Scan(&d.ContentHash, &d.NodeID, &d.VersionID, &d.Name, &d.Fingerprint, &d.Outcome, &d.JobID, &d.TextState, &d.EmbeddingState, &d.RecheckUntil); err != nil {
+		if err := rows.Scan(&d.ContentHash, &d.NodeID, &d.VersionID, &d.Name, &d.Fingerprint, &d.ReviewedPlan, &d.Outcome, &d.JobID, &d.TextState, &d.EmbeddingState, &d.RecheckUntil); err != nil {
 			return nil, err
 		}
 		if d.Fingerprint != "" && d.Fingerprint != fp {
 			d.Outcome = "blocked:profile_changed"
+			d.ReviewedPlan = ""
 			d.JobID, d.TextState, d.EmbeddingState, d.RecheckUntil = "", "", "", 0
 		}
 		d.Fingerprint = fp
@@ -58,8 +59,8 @@ func (s *Store) EnrollDocbankImages(ctx context.Context, dest, profile, fp strin
 
 func (s *Store) enrollImage(q boundQuerier, dest, profile, fp string, d DocbankAttachmentProcessing, explicit bool) error {
 	query := `INSERT INTO docbank_attachment_processing AS p
- (destination_key,content_hash,receipt_node,receipt_version,image_profile,fingerprint,outcome,job_id,next_action_at)
- SELECT d.destination_key,d.content_hash,d.node_id,d.version_id,?,?,?,'',?
+ (destination_key,content_hash,receipt_node,receipt_version,image_profile,fingerprint,reviewed_plan,outcome,job_id,next_action_at)
+ SELECT d.destination_key,d.content_hash,d.node_id,d.version_id,?,?,?,?,'',?
  FROM docbank_attachment_deliveries d WHERE d.destination_key=? AND d.content_hash=? AND d.node_id=? AND d.version_id=? AND ` + imageDelivered
 	if explicit {
 		query += " AND " + s.documentSearchVisible()
@@ -69,9 +70,9 @@ func (s *Store) enrollImage(q boundQuerier, dest, profile, fp string, d DocbankA
 		query += "NOTHING"
 	} else {
 		query += `UPDATE SET receipt_node=excluded.receipt_node,receipt_version=excluded.receipt_version,
- image_profile=excluded.image_profile,fingerprint=excluded.fingerprint,outcome=excluded.outcome,job_id='',
- next_action_at=excluded.next_action_at,recheck_until=0,embedding_state='',
- text_state=CASE WHEN p.fingerprint=excluded.fingerprint AND p.image_profile=excluded.image_profile THEN p.text_state ELSE '' END
+ image_profile=excluded.image_profile,fingerprint=excluded.fingerprint,reviewed_plan=excluded.reviewed_plan,
+ outcome=excluded.outcome,job_id='',
+ next_action_at=excluded.next_action_at,recheck_until=0,embedding_state='',text_state=''
  WHERE p.image_profile<>excluded.image_profile OR p.fingerprint<>excluded.fingerprint
  OR (p.next_action_at IS NULL AND p.outcome<>'completed')`
 	}
@@ -80,7 +81,7 @@ func (s *Store) enrollImage(q boundQuerier, dest, profile, fp string, d DocbankA
 	if strings.HasPrefix(d.Outcome, "blocked:") || strings.HasPrefix(d.Outcome, "skipped:") {
 		outcome, next = d.Outcome, nil
 	}
-	_, err := q.Exec(query, profile, fp, outcome, next, dest, d.ContentHash, d.NodeID, d.VersionID)
+	_, err := q.Exec(query, profile, fp, d.ReviewedPlan, outcome, next, dest, d.ContentHash, d.NodeID, d.VersionID)
 	return err
 }
 
@@ -167,9 +168,6 @@ func (s *Store) DocbankImageCounts(ctx context.Context, dest, profile string) (D
 			}
 			r.Reasons[reason] += n
 		}
-		if text != "" {
-			r.Published += n
-		}
 		switch text {
 		case "ready":
 			r.Extracted += n
@@ -191,5 +189,6 @@ func (s *Store) DocbankImageCounts(ctx context.Context, dest, profile string) (D
 			r.Embedded += n
 		}
 	}
+	r.Published = r.Extracted + r.VerifiedEmpty
 	return r, rows.Err()
 }

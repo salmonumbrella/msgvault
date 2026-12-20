@@ -242,7 +242,7 @@ func TestDocbankImagesReceiptPaging(t *testing.T) {
 func TestDocbankImagesUpgradeKeepsDocuments(t *testing.T) {
 	ctx := t.Context()
 	st := storetest.New(t).Store
-	for _, col := range []string{"image_profile", "receipt_node", "receipt_version", "text_state", "embedding_state", "recheck_until"} {
+	for _, col := range []string{"image_profile", "reviewed_plan", "receipt_node", "receipt_version", "text_state", "embedding_state", "recheck_until"} {
 		_, err := st.DB().ExecContext(ctx, `ALTER TABLE docbank_attachment_processing DROP COLUMN `+col)
 		require.NoError(t, err)
 	}

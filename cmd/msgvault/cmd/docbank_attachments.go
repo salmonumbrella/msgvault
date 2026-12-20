@@ -97,15 +97,15 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 		if !apply && cmd.Flags().Changed("preview-token") {
 			return errors.New("--preview-token requires --apply")
 		}
+		if images && (limit < 1 || limit > 100) {
+			return errors.New("--limit must be between 1 and 100")
+		}
 		client, cleanup, err := open(cmd.Context())
 		if err != nil {
 			return err
 		}
 		defer cleanup()
 		if images {
-			if limit < 1 || limit > 100 {
-				return errors.New("--limit must be between 1 and 100")
-			}
 			page, err := client.BackfillDocbankImages(cmd.Context(), apply, after, limit, previewToken)
 			if err != nil {
 				return err

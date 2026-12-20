@@ -9,6 +9,7 @@ import (
 
 // DocbankAttachmentProcessing is the saved processing request for a mirrored file.
 type DocbankAttachmentProcessing struct {
+	ReviewedPlan   string // Docbank plan fingerprint from an explicit image preview.
 	Name           string
 	TextState      string
 	EmbeddingState string

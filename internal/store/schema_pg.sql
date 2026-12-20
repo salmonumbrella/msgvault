@@ -4039,6 +4039,7 @@ CREATE TRIGGER trg_loop_evidence_message_bodies AFTER INSERT OR UPDATE OR DELETE
 -- Processing requests belong to the mirrored file and Docbank profile fingerprint.
 CREATE TABLE IF NOT EXISTS docbank_attachment_processing (
  image_profile TEXT NOT NULL DEFAULT '',
+ reviewed_plan TEXT NOT NULL DEFAULT '',
  receipt_node BIGINT NOT NULL DEFAULT 0,
  receipt_version TEXT NOT NULL DEFAULT '',
  text_state TEXT NOT NULL DEFAULT '',
