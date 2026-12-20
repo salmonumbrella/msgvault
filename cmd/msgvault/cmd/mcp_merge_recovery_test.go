@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"log/slog"
+	"maps"
 	"net/http"
 	"testing"
 
@@ -94,13 +95,16 @@ func TestMCPMergeRecoveryAgainstDaemon(t *testing.T) {
 		shown = append(shown, request.Params.Message)
 		return &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 	}})
+	lookup := mcpLookup(t, session, "get_person_merge", map[string]any{"merge_id": merged.Merge.ID})
+	token := lookup.Meta["id_context"]
+	require.NotEmpty(token)
 	call := func(name string, args map[string]any) *sdkmcp.CallToolResult {
-		result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: name, Arguments: args})
-		require.NoError(err)
-		require.False(result.IsError, name)
-		return result
+		t.Helper()
+		args = maps.Clone(args)
+		args["id_context"] = token
+		return mcpLookup(t, session, name, args)
 	}
-	detail := loopToolOutput[mcpserver.MergeDetail](t, call("get_person_merge", map[string]any{"merge_id": merged.Merge.ID}))
+	detail := loopToolOutput[mcpserver.MergeDetail](t, lookup)
 	assert.Equal(merged.Merge.ID, detail.Merge.ID)
 	assert.Equal(len(detail.Rows), detail.RowCount)
 	assert.Nil(detail.NextRowOffset)
@@ -173,11 +177,10 @@ func TestMCPMergeRecoverySplitSelections(t *testing.T) {
 		return &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 	}})
 	split := func(merged *store.PersonMergeResult, participants []int64, key string) mcpserver.MergeSplitReceipt {
-		r, err := backend.ExecuteOperation(ctx, "get_person_edit_context", map[string]any{"person_id": merged.Person.ID})
-		require.NoError(err)
-		result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "split_person_merge", Arguments: map[string]any{"person_id": merged.Person.ID, "merge_id": merged.Merge.ID, "participant_ids": participants, "etag": r.ETag, "idempotency_key": key}})
-		require.NoError(err)
-		require.False(result.IsError, key)
+		t.Helper()
+		lookup := mcpLookup(t, session, "get_person_edit_context", map[string]any{"person_id": merged.Person.ID})
+		edit := loopToolOutput[mcpserver.PersonEditContext](t, lookup)
+		result := mcpLookup(t, session, "split_person_merge", map[string]any{"person_id": merged.Person.ID, "merge_id": merged.Merge.ID, "participant_ids": participants, "etag": edit.ETag, "idempotency_key": key, "id_context": lookup.Meta["id_context"]})
 		return loopToolOutput[mcpserver.MergeSplitReceipt](t, result)
 	}
 
