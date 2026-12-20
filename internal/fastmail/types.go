@@ -6,6 +6,7 @@ import (
 )
 
 const (
+	MailCapability        = "urn:ietf:params:jmap:mail"
 	CoreCapability        = "urn:ietf:params:jmap:core"
 	SubmissionCapability  = "urn:ietf:params:jmap:submission"
 	MaskedEmailCapability = "https://www.fastmail.com/dev/maskedemail"
@@ -58,6 +59,7 @@ type sessionResponse struct {
 }
 
 type sessionAccount struct {
+	IsReadOnly          *bool                     `json:"isReadOnly"`
 	AccountCapabilities map[string]jsontext.Value `json:"accountCapabilities"`
 }
 
@@ -78,9 +80,37 @@ type maskedEmailGetResponse struct {
 	} `json:"list"`
 }
 
-type identityGetResponse struct {
-	AccountID string `json:"accountId"`
-	List      []struct {
-		Email string `json:"email"`
-	} `json:"list"`
+type identityGetResponse = getResponse[identity]
+
+type getResponse[T any] struct {
+	AccountID string   `json:"accountId"`
+	List      []T      `json:"list"`
+	NotFound  []string `json:"notFound"`
+}
+
+type identity struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+}
+
+type address struct {
+	Email string `json:"email"`
+}
+
+type serverEmail struct {
+	ID     string    `json:"id"`
+	BlobID string    `json:"blobId"`
+	From   []address `json:"from"`
+	To     []address `json:"to"`
+	Cc     []address `json:"cc"`
+	Bcc    []address `json:"bcc"`
+}
+
+type submission struct {
+	IdentityID string `json:"identityId"`
+	EmailID    string `json:"emailId"`
+	Envelope   struct {
+		MailFrom address   `json:"mailFrom"`
+		RcptTo   []address `json:"rcptTo"`
+	} `json:"envelope"`
 }
