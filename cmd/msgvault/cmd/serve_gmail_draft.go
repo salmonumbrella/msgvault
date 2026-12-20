@@ -1045,8 +1045,10 @@ func (a *storeAPIAdapter) runCLIGmailDraftLifecycle(
 			}
 		} else {
 			if intent.ValidateOnly {
-				if _, err := a.forwardDraftAttachmentWrites(ctx, draft.CurrentMessageID, replacement); len(intent.Attach) == 0 && err != nil {
-					return draftReplyError("invalid_draft", err)
+				if len(intent.Attach) == 0 {
+					if _, err := a.forwardDraftAttachmentWrites(ctx, draft.CurrentMessageID, replacement); err != nil {
+						return draftReplyError("invalid_draft", err)
+					}
 				}
 			}
 			lint, done, lintErr := a.gateDraftLint(emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement), intent.draftLintOptions, intent.JSON, emit)
@@ -1325,7 +1327,7 @@ func (a *storeAPIAdapter) runGmailDraftEdit(
 			emit, intent, claimed, replacementReceipt, replacement.Raw, err,
 		)
 	}
-	if len(replacement.Parsed.Attachments) > 0 && imaplib.HasDraftFiles(replacement.Raw) {
+	if len(replacement.Parsed.Attachments) > 0 {
 		if updated.ID != draft.CurrentReceipt.GmailDraftID || updated.Message.ID == draft.CurrentReceipt.GmailMessageID {
 			return a.reportGmailDraftAcceptedLocalFailure(emit, intent, claimed, replacementReceipt, replacement.Raw, errors.New("unexpected Gmail draft update receipt"))
 		}

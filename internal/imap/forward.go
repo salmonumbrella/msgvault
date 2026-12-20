@@ -382,7 +382,7 @@ func BuildIMAPDraftReplacement(currentRaw []byte, body string, now time.Time, me
 		return buildDraftReplacement(currentRaw, body, now, messageID, files)
 	}
 	if !strings.EqualFold(mediaType, "multipart/mixed") || message.Header.Get(forwardMarkerHeader) != forwardMarkerValue || params["boundary"] == "" {
-		return ReplyDraft{}, errors.New("draft replacement does not support this multipart message")
+		return ReplyDraft{}, errors.New("plain-text draft replacement does not support this multipart message")
 	}
 	if !utf8.ValidString(body) || strings.ContainsAny(body, "\x00") {
 		return ReplyDraft{}, errors.New("invalid draft body")
