@@ -132,22 +132,18 @@ type contactCluster struct {
 
 type resolveContact func(int64) (*contactCluster, error)
 
-// Share the lazy link graph and resolved components across independent lookups.
+// Resolve only the requested components, caching every member for later lookups.
 func (s *Store) contactResolver(ctx context.Context, tx *loggedTx) resolveContact {
-	var adj map[int64][]int64
 	resolved := map[int64]*contactCluster{}
 	return func(id int64) (*contactCluster, error) {
 		if result := resolved[id]; result != nil {
 			return result, nil
 		}
-		if adj == nil {
-			edges, err := s.loadLinkEdgesTxContext(ctx, tx)
-			if err != nil {
-				return nil, err
-			}
-			adj = buildAdjacency(edges)
+		edges, err := s.loadComponentEdgesTxContext(ctx, tx, id, id)
+		if err != nil {
+			return nil, err
 		}
-		members := slices.Sorted(maps.Keys(componentOfAdj(id, adj)))
+		members := sortedComponentMembers(id, edges)
 		people, err := personIDsForParticipantsTx(ctx, tx, members)
 		if err != nil {
 			return nil, err
