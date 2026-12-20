@@ -147,23 +147,33 @@ func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, id int64,
 	}
 	// Keep extensions from newer writers at both levels. Only known fields
 	// are projected on reads.
-	var fields struct {
-		Status map[string]jsontext.Value `json:"beeper_status"`
-		Other  map[string]jsontext.Value `json:",inline"`
-	}
+	var fields map[string]jsontext.Value
 	if metadata.Valid && metadata.String != "" {
 		if err := json.Unmarshal([]byte(metadata.String), &fields); err != nil {
 			return fmt.Errorf("decode Beeper metadata: %w", err)
 		}
 	}
-	if _, versioned := fields.Status["version"]; versioned {
+	if fields == nil {
+		fields = make(map[string]jsontext.Value)
+	}
+	var status map[string]jsontext.Value
+	if raw, ok := fields["beeper_status"]; ok {
+		if err := json.Unmarshal(raw, &status); err != nil {
+			return fmt.Errorf("decode Beeper status: %w", err)
+		}
+	}
+	if _, versioned := status["version"]; versioned {
 		return nil // Only the unversioned format is safe to update.
 	}
 	encoded, err := json.Marshal(next)
 	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(encoded, &fields.Status); err != nil {
+	if err := json.Unmarshal(encoded, &status); err != nil {
+		return err
+	}
+	fields["beeper_status"], err = json.Marshal(status, json.Deterministic(true))
+	if err != nil {
 		return err
 	}
 	updated, err := json.Marshal(fields, json.Deterministic(true))

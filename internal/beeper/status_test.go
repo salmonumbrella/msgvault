@@ -277,7 +277,7 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 		m.IsSender, m.SenderID, m.SenderName, m.Seen = true, "@me:beeper.local", "Test User", false
 	}
 	f.addChat(chat)
-	imp, _, done := newTestImporter(t, f)
+	imp, st, done := newTestImporter(t, f)
 	t.Cleanup(done)
 	opts := ImportOptions{AccountID: "signal", NoMedia: true}
 	store.ConfigureSQLLogging(store.SQLLogOptions{FullTrace: true})
@@ -290,7 +290,13 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 	initial, err := imp.Import(ctx, opts)
 	require.NoError(t, err)
 	require.EqualValues(t, len(chat.Msgs), initial.MessagesAdded)
-	require.Contains(t, trace.String(), "UPDATE messages SET metadata =")
+	rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, []string{chat.Msgs[0].ID, chat.Msgs[1].ID})
+	require.NoError(t, err)
+	for _, m := range chat.Msgs {
+		status := store.ParseBeeperStatus(rows[m.ID].Metadata.String)
+		require.NotNil(t, status)
+		require.Equal(t, new(false), status.SeenByAny)
+	}
 	assert.NotContains(t, trace.String(), "SELECT metadata FROM messages WHERE id =")
 	trace.Reset()
 
