@@ -241,7 +241,8 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 
 		// A saved revision identifies immutable content. Replay before looking at
 		// mutable composer state, including whether the revision has been retired.
-		op.RequestHash = fielddigest.Sum("msgvault.beeper.request.v1", intent.payloadHash(source, strconv.FormatInt(intent.ReplyTo, 10), output.FileName, digest), intent.DraftID, strconv.FormatInt(intent.Revision, 10))
+		op.PayloadHash = intent.payloadHash(source, output.FileName, digest)
+		op.RequestHash = fielddigest.Sum("msgvault.beeper.request.v1", op.PayloadHash, intent.DraftID, strconv.FormatInt(intent.Revision, 10))
 		saved, err = a.store.BeeperSendOutcomeContext(ctx, op)
 		if err != nil {
 			return sendStorageError(err)
@@ -257,6 +258,23 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 			}
 		}
 	} else {
+		// Fresh owner sends can have a daemon-generated key. Recover it before
+		// contacting Beeper, even when the provider is still unreachable.
+		if intent.DraftID == "" {
+			unresolved, lookupErr := a.store.UnresolvedBeeperSendContext(ctx, op)
+			if lookupErr != nil {
+				return sendStorageError(lookupErr)
+			}
+			if unresolved != "" {
+				if req.Grant == nil {
+					output.OperationID, output.Status, output.Reason = unresolved, "operation_conflict", "unresolved_send"
+					if emitErr := emitMessageSend(emit, cliStreamStderr, intent.JSON, output); emitErr != nil {
+						return draftReplyError("output_failed", emitErr)
+					}
+				}
+				return sendStorageError(store.ErrBeeperSendConflict)
+			}
+		}
 		err = a.executeBeeperSend(ctx, source, intent, file, digest, &op, &output)
 		if err != nil {
 			return err
@@ -305,8 +323,10 @@ func sendStorageError(err error) error {
 	return draftReplyError("provider_unavailable", err)
 }
 
-func (intent messageSendIntent) payloadHash(source *store.Source, reply, name, digest string) string {
-	return fielddigest.Sum("msgvault.beeper.payload.v1", strconv.FormatInt(source.ID, 10), source.Identifier, intent.To, intent.Body, reply, name, digest)
+// Re-anchoring rewrites Beeper reply IDs. Fence the stable archive row
+// and preserve the actual wire ID separately in the recorded outcome.
+func (intent messageSendIntent) payloadHash(source *store.Source, name, digest string) string {
+	return fielddigest.Sum("msgvault.beeper.payload.v1", strconv.FormatInt(source.ID, 10), source.Identifier, intent.To, intent.Body, strconv.FormatInt(intent.ReplyTo, 10), name, digest)
 }
 
 // Snapshot before binding the request so the uploaded bytes cannot change.
@@ -337,7 +357,9 @@ func snapshotSendFile(cwd, path string) (*os.File, string, error) {
 
 func (a *storeAPIAdapter) executeBeeperSend(ctx context.Context, source *store.Source, intent messageSendIntent, file *os.File, digest string, op *store.BeeperSend, output *messageSendOutput) error {
 	params, client, err := a.prepareBeeperSend(ctx, source, &intent, file, output)
-	op.PayloadHash = intent.payloadHash(source, output.ReplyToMessageID, output.FileName, digest)
+	if intent.DraftID != "" {
+		op.PayloadHash = intent.payloadHash(source, output.FileName, digest)
+	}
 	claimed := false
 	var claimErr error
 	if err == nil {
@@ -569,6 +591,9 @@ func emitMessageSend(emit func(api.CLIRunEvent) error, stream string, asJSON boo
 	}
 	if output.FileName != "" {
 		fmt.Fprintf(&b, "file: %s\n", textutil.SanitizeTerminal(output.FileName))
+	}
+	if output.Reason == "unresolved_send" {
+		b.WriteString("Use --status-only with the operation ID above to inspect the earlier send.\n")
 	}
 	if output.Status == "remote_unknown" {
 		b.WriteString("Beeper may have sent this message. Read the chat before sending again.\n")

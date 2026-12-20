@@ -8,7 +8,7 @@ import (
 
 var ErrBeeperSendConflict = errors.New("operation ID, draft revision or unresolved Beeper send already claimed")
 
-// BeeperSend binds a caller's immutable request to the resolved wire payload.
+// BeeperSend binds a caller's immutable request to the resolved archive target and content.
 // The latter also fences a fresh copy of an uncertain draft under another ID.
 type BeeperSend struct {
 	SourceID                                       int64
@@ -41,6 +41,19 @@ func (s *Store) InspectBeeperSendContext(ctx context.Context, op *BeeperSend) (s
 		return "", nil
 	}
 	return outcome, err
+}
+
+// UnresolvedBeeperSendContext recovers an uncertain operation key after the
+// owner's response was lost. The partial unique index still gates the POST.
+func (s *Store) UnresolvedBeeperSendContext(ctx context.Context, op BeeperSend) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT operation_id FROM beeper_sends
+        WHERE source_id = ? AND account_id = ? AND payload_hash = ?
+        AND status = 'remote_unknown'`, op.SourceID, op.AccountID, op.PayloadHash).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
 }
 
 // RecordBeeperSendContext commits a refusal or, immediately before POST, an

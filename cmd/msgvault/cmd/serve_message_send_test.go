@@ -562,7 +562,7 @@ func TestMessageSendUncertain(t *testing.T) {
 			assertBeeperDraftCode(t, err, "operation_conflict")
 		}
 	}
-	assert.Len(t, f.beeper.requests, 3)
+	assert.Len(t, f.beeper.requests, 2)
 }
 
 func TestMessageSendFileReplay(t *testing.T) {
@@ -694,10 +694,10 @@ func TestMessageSendReconcileLostPost(t *testing.T) {
 	_, err = f.inspect(t, api.CLIRunRequest{}, f.source.ID, "lost", "--reconcile=sent")
 	assertBeeperDraftCode(t, err, "operation_conflict")
 	assertBeeperDraftCode(t, send("lost"), "confirmed_not_sent")
-	assert.Len(t, f.beeper.requests, 3)
+	assert.Len(t, f.beeper.requests, 2)
 	f.beeper.beforeReceipt = nil
 	require.NoError(t, send("new"))
-	assert.Len(t, f.beeper.requests, 5)
+	assert.Len(t, f.beeper.requests, 4)
 }
 
 func TestMessageSendReplyRekey(t *testing.T) {
@@ -715,6 +715,12 @@ func TestMessageSendReplyRekey(t *testing.T) {
 	require.NoError(t, err)
 	f.beeper.replyID = "new-reply"
 	assertBeeperDraftCode(t, send("first"), "remote_unknown")
+	assertBeeperDraftCode(t, send("second"), "operation_conflict")
+	assert.Equal(t, messageSendTestReply, f.beeper.sent["replyToMessageID"])
+	assert.Len(t, f.beeper.requests, 3)
+	out, err := f.inspect(t, api.CLIRunRequest{}, f.source.ID, "first", "--reconcile=not-sent")
+	require.NoError(t, err)
+	assert.Equal(t, messageSendTestReply, out.ReplyToMessageID)
 	require.NoError(t, send("second"))
 	assert.Equal(t, "new-reply", f.beeper.sent["replyToMessageID"])
 }
@@ -755,4 +761,32 @@ func TestMessageSendRejectsMalformedDraftIDBeforeClaim(t *testing.T) {
 	require.Empty(t, f.beeper.requests)
 	require.NoError(t, send(d.DraftID))
 	assert.Len(t, f.beeper.requests, 2)
+}
+
+func TestMessageSendRecoverGeneratedIDAfterLostResponses(t *testing.T) {
+	f := newMessageSendFixture(t, "direct_chat")
+	f.beeper.beforeReceipt = func() { panic(http.ErrAbortHandler) }
+	req := api.CLIRunRequest{Args: []string{"message", "send", "--source-id", strconv.FormatInt(f.source.ID, 10), "--to", messageSendTestChat, "--body", "hello"}}
+	err := f.adapter.runCLIMessageSend(t.Context(), req, func(api.CLIRunEvent) error { return io.ErrClosedPipe })
+	assertBeeperDraftCode(t, err, "remote_unknown")
+	_, events, err := f.run(t, f.delegated(), "--body", "hello", "--operation-id", "agent")
+	assertBeeperDraftCode(t, err, "operation_conflict")
+	assert.Empty(t, events)
+	out, events, err := f.run(t, api.CLIRunRequest{}, "--body", "hello")
+	assertBeeperDraftCode(t, err, "operation_conflict")
+	require.Len(t, events, 1)
+	assert.Equal(t, cliStreamStderr, events[0].Type)
+	require.NotEmpty(t, out.OperationID)
+	assert.Equal(t, "unresolved_send", out.Reason)
+	status, err := f.inspect(t, api.CLIRunRequest{}, f.source.ID, out.OperationID, "--status-only")
+	require.NoError(t, err)
+	assert.Equal(t, "remote_unknown", status.Status)
+	_, err = f.inspect(t, api.CLIRunRequest{}, f.source.ID, out.OperationID, "--reconcile=not-sent")
+	require.NoError(t, err)
+	assert.Len(t, f.beeper.requests, 2)
+	f.beeper.beforeReceipt = nil
+	retry, _, err := f.run(t, api.CLIRunRequest{}, "--body", "hello", "--operation-id", "replacement")
+	require.NoError(t, err)
+	assert.Equal(t, "accepted", retry.Status)
+	assert.Len(t, f.beeper.requests, 4)
 }

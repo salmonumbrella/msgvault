@@ -692,7 +692,14 @@ an old pending ID cannot establish a new match.
 `remote_unknown` means delivery is uncertain. Check the chat. Msgvault blocks
 another post of that payload or draft revision until the owner resolves it.
 
-Owners can recover an outcome even after removing an attachment. Use only
+If an owner loses the response containing a generated ID, repeating an
+identical fresh request while delivery is uncertain returns `operation_conflict`
+with the earlier `operation_id` and reason `unresolved_send`. This lookup
+does not contact Beeper. A reply remains blocked if Beeper reassigns the ID
+of the same archived target. If delivery was accepted, a fresh request with
+no ID can post again. Supply an ID up front to make retries safe.
+
+Owners who know the operation ID can recover an outcome even after removing an attachment. Use only
 the original source and operation ID. Neither command contacts Beeper.
 
 ```bash
