@@ -17,7 +17,6 @@ type IdentifierBackend interface {
 
 type identifierReceipt struct {
 	Status string `json:"status"`
-	More   bool   `json:"more"`
 }
 
 func identifierDefinitions() []toolDefinition {
@@ -28,7 +27,7 @@ func identifierDefinitions() []toolDefinition {
 		destructiveWriteDefinition(ToolReviewIdentifier, "Confirm a change as known or dismiss only this occurrence. Requires client confirmation.", closedObject(map[string]*jsonschema.Schema{
 			"message_id": safeIDSchema("Message reporting the change"), "evidence": stringSchema("Evidence token from the pending change"), "decision": stringSchema("Review decision", "acknowledge", "dismiss"),
 		}, "message_id", "evidence", "decision"), outputSchemaFor[identifierReceipt](), (*handlers).reviewIdentifier),
-		destructiveWriteDefinition(ToolBackfillIdentifiers, "Index up to 100 historical messages locally. Repeat while more is true. Requires client confirmation.", closedObject(map[string]*jsonschema.Schema{}), outputSchemaFor[identifierReceipt](), (*handlers).backfillIdentifiers),
+		destructiveWriteDefinition(ToolBackfillIdentifiers, "Index all remaining historical messages locally in resumable batches. Requires client confirmation.", closedObject(map[string]*jsonschema.Schema{}), outputSchemaFor[identifierReceipt](), (*handlers).backfillIdentifiers),
 	}
 }
 
@@ -88,12 +87,28 @@ func (h *handlers) reviewIdentifier(ctx context.Context, req toolRequest) (*tool
 }
 
 func (h *handlers) backfillIdentifiers(ctx context.Context, req toolRequest) (*toolResult, error) {
-	if err := req.confirmUserAction(ctx, "Index the next 100 archived messages for identifier changes locally?"); err != nil {
+	if err := req.confirmUserAction(ctx, "Index all remaining archived messages for identifier changes locally? Completed batches are saved if you cancel."); err != nil {
 		return confirmationToolError(err)
 	}
-	more, err := h.identifiers.BackfillIdentifiersContext(ctx)
-	if err != nil {
-		return toolErrorResult("Historical indexing failed"), nil
+	if err := h.indexIdentifierPages(ctx, req.reportProgress); err != nil {
+		return toolErrorResult("Historical indexing stopped. Run backfill_identifiers again to resume from the last committed batch."), nil
 	}
-	return jsonResult(identifierReceipt{Status: "ok", More: more})
+	return jsonResult(identifierReceipt{Status: "ok"})
+}
+
+func (h *handlers) indexIdentifierPages(ctx context.Context, report func(float64, string) error) error {
+	for page := 1; ; page++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		more, err := h.identifiers.BackfillIdentifiersContext(ctx)
+		if err != nil || !more {
+			return err
+		}
+		if report != nil {
+			if err := report(float64(page), "Indexed a batch of archived messages"); err != nil {
+				return err
+			}
+		}
+	}
 }

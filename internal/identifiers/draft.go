@@ -27,8 +27,9 @@ var (
 	bareBIC          = regexp.MustCompile(`(?i)\b[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?\b`)
 )
 
-// Candidates need no label: a match still requires an indexed pending claim.
-func (d DraftProbe) Candidates() []Claim {
+// Candidates includes speculative matches for pending values. The second
+// result reports whether the draft itself contains recognizable identifiers.
+func (d DraftProbe) Candidates() ([]Claim, bool) {
 	text := d.Subject + "\n" + d.Body + "\n" + strings.Join(d.Recipients, "\n")
 	list := Scan(text, "")
 	for _, n := range unlabelledNumber.FindAllString(text, -1) {
@@ -44,6 +45,14 @@ func (d DraftProbe) Candidates() []Claim {
 			list = append(list, Claim{"phone", v})
 		}
 	}
+	for _, v := range mailbox.FindAllString(text, -1) {
+		v = strings.ToLower(v)
+		_, host, _ := strings.Cut(v, "@")
+		list = append(list, Claim{"reply_to", v}, Claim{"reply_address", v}, Claim{"domain", host})
+	}
+	// Ordinary words like "tomorrow" match the bare BIC pattern. Only a
+	// labelled BIC or a match against pending evidence warrants a prompt.
+	identified := len(list) != 0
 	for _, v := range bareBIC.FindAllString(text, -1) {
 		list = append(list, Claim{"bic", strings.ToUpper(v)})
 	}
@@ -52,10 +61,5 @@ func (d DraftProbe) Candidates() []Claim {
 			list = append(list, Claim{"payment_link", u})
 		}
 	}
-	for _, v := range mailbox.FindAllString(text, -1) {
-		v = strings.ToLower(v)
-		_, host, _ := strings.Cut(v, "@")
-		list = append(list, Claim{"reply_to", v}, Claim{"reply_address", v}, Claim{"domain", host})
-	}
-	return list
+	return list, identified
 }

@@ -823,8 +823,10 @@ using identifiers with partial history also requires approval. A coverage
 warning alone does not mean a value changed.
 
 Existing archives and copied subsets show `incomplete` until the owner runs
-`backfill_identifiers` repeatedly and `more` is false. Indexing stays local
-and never follows payment links. These tools require unrestricted owner
+`backfill_identifiers`. One confirmation starts indexing all remaining messages
+in batches of up to 100. Clients can request progress notifications. If you
+cancel, run the tool again to resume after the last completed batch. Indexing
+stays local and never follows payment links. These tools require unrestricted owner
 access. Read-only sessions can inspect history but cannot review or backfill.
 
 ### Imported and structured records

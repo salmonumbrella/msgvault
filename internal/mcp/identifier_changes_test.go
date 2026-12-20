@@ -75,7 +75,10 @@ func TestIdentifierDraftConsent(t *testing.T) {
 	}
 }
 
-type identifierFixture struct{ decisions []string }
+type identifierFixture struct {
+	decisions []string
+	pages     int
+}
 
 func (f *identifierFixture) IdentifierHistoryContext(context.Context, int64, int64, string) (identifiers.History, error) {
 	return identifiers.History{Values: []identifiers.Value{}, Pending: []identifiers.Change{{Observation: identifiers.Observation{MessageID: 5, Claim: identifiers.Claim{Kind: "account", Value: "002"}}, Previous: []identifiers.Observation{}, Evidence: "change-5"}}}, nil
@@ -85,7 +88,8 @@ func (f *identifierFixture) ReviewIdentifierContext(_ context.Context, _ int64, 
 	return nil
 }
 func (f *identifierFixture) BackfillIdentifiersContext(context.Context) (bool, error) {
-	return false, nil
+	f.pages++
+	return f.pages < 3, nil
 }
 
 func TestIdentifierOwnerReview(t *testing.T) {
@@ -105,4 +109,36 @@ func TestIdentifierOwnerReview(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.IsError, "%v", result.Content)
 	assert.Equal(t, []string{"dismiss"}, backend.decisions)
+}
+
+func TestIdentifierBackfillConsent(t *testing.T) {
+	backend := &identifierFixture{}
+	session := draftConfirmationSession(t, ServeOptions{Identifiers: backend})
+	params := &sdkmcp.CallToolParams{Name: ToolBackfillIdentifiers, Arguments: map[string]any{}}
+	result, err := session.CallTool(t.Context(), params)
+	require.NoError(t, err)
+	require.True(t, result.NeedsInput())
+	require.Zero(t, backend.pages)
+	params.RequestState = result.RequestState
+	params.InputResponses = sdkmcp.InputResponseMap{"confirm": &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}}
+	params.SetProgressToken("index")
+	result, err = session.CallTool(t.Context(), params)
+	require.NoError(t, err)
+	require.False(t, result.IsError, "%v", result.Content)
+	require.False(t, result.NeedsInput())
+	assert.Equal(t, 3, backend.pages)
+}
+
+func TestIdentifierBackfillCancellation(t *testing.T) {
+	backend := &identifierFixture{}
+	h := handlers{identifiers: backend}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := h.indexIdentifierPages(ctx, func(page float64, _ string) error {
+		assert.Equal(t, 1.0, page)
+		cancel()
+		return nil
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, backend.pages)
 }

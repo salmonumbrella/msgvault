@@ -35,18 +35,7 @@ var (
 )
 
 func NearDomain(a, b string) bool {
-	if namematch.AtMostOne(a, b) || swaps.Replace(a) == swaps.Replace(b) {
-		return true
-	}
-	if len(a) != len(b) {
-		return false
-	}
-	for i := 0; i+1 < len(a); i++ {
-		if a[i] != b[i] {
-			return a[i] == b[i+1] && a[i+1] == b[i] && a[i+2:] == b[i+2:]
-		}
-	}
-	return false
+	return namematch.AtMostOne(a, b) || swaps.Replace(a) == swaps.Replace(b)
 }
 
 func ReplyTo(raw []byte) []Claim {
@@ -104,18 +93,14 @@ func Scan(text, markup string) []Claim {
 			out = append(out, c)
 		}
 	}
-	addLink := func(raw, label string) { add("payment_link", paymentURL(raw, payment.MatchString(label))) }
+	scanPart(text, add)
 	if markup != "" {
-		visible := preprocess.MaskReplyQuotes(authoredHTML(markup))
-		if strings.TrimSpace(text) == "" {
-			text = visible
-		}
-		for _, line := range strings.Split(visible, "\n") {
-			for _, p := range link.FindAllStringIndex(line, -1) {
-				addLink(line[p[0]:p[1]], line[:p[0]])
-			}
-		}
+		scanPart(authoredHTML(markup), add)
 	}
+	return out
+}
+
+func scanPart(text string, add func(string, string)) {
 	text = preprocess.MaskReplyQuotes(text)
 	for _, f := range sensitive.Scan(text) {
 		if f.Kind == "iban" {
@@ -147,9 +132,8 @@ func Scan(text, markup string) []Claim {
 		}
 	}
 	for _, p := range link.FindAllStringIndex(text, -1) {
-		addLink(text[p[0]:p[1]], text[:p[0]])
+		add("payment_link", paymentURL(text[p[0]:p[1]], payment.MatchString(text[:p[0]])))
 	}
-	return out
 }
 
 // authoredHTML keeps link destinations next to their labels and removes quoted

@@ -16,6 +16,11 @@ func TestIdentifierClaims(t *testing.T) {
 	assert.False(t, NearDomain("example.test", "different.test"))
 }
 
+func TestIdentifierAlternatives(t *testing.T) {
+	assert.ElementsMatch(t, []Claim{{"account", "123"}, {"account", "456"}, {"bic", "DEUTDEFF"}},
+		Scan("Account: 123\n> Account: 789", "<p>Account: 123</p><p>Account: 456</p><p>BIC: deutdeff</p><blockquote>Account: 999</blockquote>"))
+}
+
 func TestIdentifierFoldBaselineAndRecurrence(t *testing.T) {
 	makeObservation := func(id int64, value string) Observation {
 		return Observation{Claim: Claim{Kind: "account", Value: value}, MessageID: id}
@@ -47,7 +52,8 @@ func TestIdentifierDraftUsesIncomingNormalization(t *testing.T) {
 	} {
 		want := Claim{tc.kind, tc.want}
 		assert.Contains(t, Scan(tc.claim, ""), want)
-		assert.Contains(t, DraftProbe{Body: tc.bare}.Candidates(), want)
+		candidates, _ := DraftProbe{Body: tc.bare}.Candidates()
+		assert.Contains(t, candidates, want)
 	}
 	assert.Empty(t, Scan("Pay: https://checkout.stripe.com/c/pay/cs_session1", ""))
 }

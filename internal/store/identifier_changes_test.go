@@ -227,6 +227,14 @@ func TestIdentifierDraftBareClaims(t *testing.T) {
 		_, err := f.Store.PersistMessage(&store.MessagePersistData{Message: m, BodyText: sql.NullString{String: body, Valid: true}})
 		require.NoError(t, err)
 	}
+	_, err := f.Store.DB().ExecContext(t.Context(), "UPDATE archive_metadata SET value='0' WHERE key='identifier_cursor'")
+	require.NoError(t, err)
+	for body, incomplete := range map[string]bool{"See you tomorrow": false, "BIC: DEUTDEFF": true, "Account: 000123": true} {
+		review, err := f.Store.DraftIdentifierReviewContext(t.Context(), identifiers.DraftProbe{Body: body, Conversation: f.ConvID})
+		require.NoError(t, err)
+		assert.Equal(t, incomplete, review.Incomplete, body)
+		assert.False(t, review.Pending, body)
+	}
 	for _, body := range []string{"Use +4420712345", "dresdeff"} {
 		review, err := f.Store.DraftIdentifierReviewContext(t.Context(), identifiers.DraftProbe{Body: body})
 		require.NoError(t, err)
@@ -267,4 +275,67 @@ func BenchmarkIdentifierCommonDomain(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestIdentifierEnvelopeAfterMerge(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	const original, changed = "vendor@example.test", "vendor@exampel.test"
+	f.PersistEmail(storetest.EmailSpec{From: original, SentAt: time.Unix(1, 0)})
+	second := f.PersistEmail(storetest.EmailSpec{From: changed, SentAt: time.Unix(2, 0)})
+	a := f.EnsureParticipant(original, "Vendor", "example.test")
+	b := f.EnsureParticipant(changed, "Vendor", "exampel.test")
+	person, _, err := f.Store.CreatePersonFromParticipantContext(ctx, a)
+	require.NoError(t, err)
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("INSERT INTO person_participants(person_id,participant_id) VALUES(?,?)"), person.ID, b)
+	require.NoError(t, err)
+	check := func() {
+		t.Helper()
+		for kind, want := range map[string]string{"domain": "exampel.test", "reply_address": changed} {
+			h, err := f.Store.IdentifierHistoryContext(ctx, second, 0, kind)
+			require.NoError(t, err)
+			require.Len(t, h.Pending, 1, kind)
+			assert.Equal(t, want, h.Pending[0].Value)
+		}
+		review, err := f.Store.DraftIdentifierReviewContext(ctx, identifiers.DraftProbe{Recipients: []string{changed}})
+		require.NoError(t, err)
+		assert.True(t, review.Pending)
+	}
+	check()
+	require.NoError(t, f.Store.MergeParticipantsContext(ctx, b, a))
+	check()
+}
+
+func TestIdentifierMultipartHistory(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	sender := f.EnsureParticipant("billing@example.test", "Billing", "example.test")
+	var last int64
+	for i, account := range []string{"001", "002"} {
+		m := f.NewMessage().WithSentAt(time.Unix(int64(i+1), 0)).Build()
+		m.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+		id, err := f.Store.PersistMessage(&store.MessagePersistData{
+			Message:  m,
+			BodyText: sql.NullString{String: "See invoice", Valid: true},
+			BodyHTML: sql.NullString{String: "<p>Account: " + account + "</p>", Valid: true},
+		})
+		require.NoError(t, err)
+		last = id
+	}
+	read := func() identifiers.History {
+		h, err := f.Store.IdentifierHistoryContext(ctx, last, 0, "account")
+		require.NoError(t, err)
+		require.Len(t, h.Pending, 1)
+		assert.Equal(t, "002", h.Pending[0].Value)
+		return h
+	}
+	before := read()
+	_, err := f.Store.DB().ExecContext(ctx, "DELETE FROM identifier_claims")
+	require.NoError(t, err)
+	_, err = f.Store.DB().ExecContext(ctx, "UPDATE archive_metadata SET value='0' WHERE key='identifier_cursor'")
+	require.NoError(t, err)
+	more, err := f.Store.BackfillIdentifiersContext(ctx)
+	require.NoError(t, err)
+	assert.False(t, more)
+	assert.Equal(t, before, read())
 }

@@ -142,6 +142,10 @@ type identifierIdentity struct {
 	email, phone                string
 }
 
+// The participant identifies the counterparty today. Only legacy rows
+// without a From snapshot need its current address as a fallback.
+var identifierFromSQL = `COALESCE(NULLIF(TRIM(mr.email_address), ''), ` + participantSenderEmailSQL + `)`
+
 func (id identifierIdentity) predicate() (string, []any, string) {
 	if id.person != 0 {
 		return "p.id IN (SELECT participant_id FROM person_participants WHERE person_id=?)", []any{id.person}, fmt.Sprintf("person:%d", id.person)
@@ -189,7 +193,7 @@ func (s *Store) identifierHistory(ctx context.Context, r SQLReader, messageID, p
 		sourceFilter = " AND m.source_id=?"
 		args = append(args, who.source)
 	}
-	rows, err := r.QueryContext(ctx, matchingIdentifierAuthors(predicate)+` SELECT m.id,COALESCE(m.sent_at,m.received_at,m.internal_date),m.message_type,`+participantSenderEmailSQL+`,COALESCE(m.subject,''),COALESCE(m.snippet,''),COALESCE(c.title,''),COALESCE(CAST(m.metadata AS TEXT),''),
+	rows, err := r.QueryContext(ctx, matchingIdentifierAuthors(predicate)+` SELECT m.id,COALESCE(m.sent_at,m.received_at,m.internal_date),m.message_type,`+identifierFromSQL+`,COALESCE(m.subject,''),COALESCE(m.snippet,''),COALESCE(c.title,''),COALESCE(CAST(m.metadata AS TEXT),''),
  COALESCE(ic.kind,''),COALESCE(ic.value,''),COALESCE(d.evidence,''),COALESCE(d.decision,''),COALESCE(a.filename,'')`+identifierSender+`
  JOIN matching ON matching.id=m.id
  JOIN conversations c ON c.id=m.conversation_id
@@ -360,7 +364,8 @@ func (s *Store) DraftIdentifierReviewContext(ctx context.Context, d identifiers.
 		ids[d.Parent] = true
 	}
 	candidates := map[identifiers.Claim]bool{}
-	for _, c := range d.Candidates() {
+	list, identified := d.Candidates()
+	for _, c := range list {
 		if candidates[c] {
 			continue
 		}
@@ -373,10 +378,17 @@ func (s *Store) DraftIdentifierReviewContext(ctx context.Context, d identifiers.
 		switch c.Kind {
 		case "reply_address":
 			query = matchingIdentifierAuthors("LOWER(p.email_address)=?") + `
- SELECT MIN(m.id) FROM matching JOIN messages m ON m.id=matching.id
+ , mailboxes AS (
+ SELECT id FROM matching
+ UNION ALL
+ SELECT message_id FROM message_recipients WHERE recipient_type='from' AND LOWER(email_address)=?
+ )
+ SELECT MIN(m.id)` + identifierSender + `
+ JOIN mailboxes ON mailboxes.id=m.id
  WHERE NOT COALESCE(m.is_from_me,FALSE) AND NOT m.draft_authored AND m.deleted_at IS NULL
- GROUP BY m.source_id`
-			args = []any{c.Value}
+ AND LOWER(` + identifierFromSQL + `)=?
+ GROUP BY m.source_id,p.id`
+			args = []any{c.Value, c.Value, c.Value}
 		case "domain":
 			// An exact mailbox or another claim selects the counterparty.
 			// A shared host alone must never select unrelated people's histories.
@@ -400,7 +412,7 @@ func (s *Store) DraftIdentifierReviewContext(ctx context.Context, d identifiers.
 		}
 		rows.Close()
 	}
-	if d.Parent > 0 || len(candidates) > 0 {
+	if d.Parent > 0 || identified {
 		if err := reader.QueryRowContext(ctx, "SELECT value <> '-1' FROM archive_metadata WHERE key='identifier_cursor'").Scan(&result.Incomplete); err != nil {
 			return result, err
 		}

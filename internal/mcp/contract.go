@@ -10,6 +10,7 @@ import (
 )
 
 type toolRequest struct {
+	reportProgress                func(float64, string) error
 	arguments                     map[string]any
 	session                       *sdkmcp.ServerSession
 	inputResponses                sdkmcp.InputResponseMap

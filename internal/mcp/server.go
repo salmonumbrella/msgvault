@@ -269,16 +269,24 @@ func officialToolHandler(
 		var session *sdkmcp.ServerSession
 		var inputResponses sdkmcp.InputResponseMap
 		var toolName, requestState string
+		var reportProgress func(float64, string) error
 		if request != nil {
 			session = request.Session
 			if request.Params != nil {
 				inputResponses = request.Params.InputResponses
 				toolName = request.Params.Name
 				requestState = request.Params.RequestState
+				if token := request.Params.GetProgressToken(); session != nil && token != nil {
+					reportProgress = func(progress float64, message string) error {
+						return session.NotifyProgress(ctx, &sdkmcp.ProgressNotificationParams{
+							ProgressToken: token, Progress: progress, Message: message,
+						})
+					}
+				}
 			}
 		}
 		result, err := handler(ctx, toolRequest{
-			arguments: arguments, session: session, inputResponses: inputResponses,
+			arguments: arguments, session: session, inputResponses: inputResponses, reportProgress: reportProgress,
 			toolName: toolName, requestState: requestState, confirmations: confirmation.manager,
 			confirmationSessionKey:        confirmation.sessionKey,
 			requireConfirmationSessionKey: confirmation.requireSessionKey,
