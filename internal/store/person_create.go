@@ -475,30 +475,30 @@ func (s *Store) loadServiceFormattedContactOwnersTx(
 			NormalizationStripAtLower, NormalizationByAddressKind},
 	}
 	for kind, canonical := range canonicalNormalizations {
-		if !slices.ContainsFunc(points, func(point personCreateContactPoint) bool {
-			return point.kind == kind
-		}) {
+		requested := map[string]bool{}
+		for _, point := range points {
+			if point.kind == kind {
+				requested[point.normalized] = true
+			}
+		}
+		if len(requested) == 0 {
 			continue
 		}
 		excluded := placeholders(len(canonical))
 		args := append([]any{kind}, canonical...)
 		filter := ""
-		// Restrict ordinary email lookups before loading unrelated service
-		// contacts. Leave Unicode and control whitespace to Go's normalizer.
-		// Large invitations keep the single scan within both bind limits.
-		if kind == ContactAddressEmail && len(points) <= 500 {
-			var emails []any
-			for _, point := range points {
-				if point.kind == kind {
-					emails = append(emails, point.normalized)
-				}
+		// Filter ordinary emails in SQL within the bind limit. For larger
+		// requests scan once and retain only requested values after normalization,
+		// including Unicode and control whitespace handled by Go.
+		if kind == ContactAddressEmail && len(requested) <= 500 {
+			for email := range requested {
+				args = append(args, email)
 			}
 			expr := "original_value GLOB '*[^ -~]*' OR LOWER(TRIM(original_value))"
 			if s.IsPostgreSQL() {
 				expr = `original_value COLLATE "C" ~ '[^ -~]' OR LOWER(TRIM(original_value) COLLATE "C")`
 			}
-			filter = " AND (" + expr + " IN (" + placeholders(len(emails)) + "))"
-			args = append(args, emails...)
+			filter = " AND (" + expr + " IN (" + placeholders(len(requested)) + "))"
 		}
 		for _, lookup := range []struct {
 			owners map[string][]contactOwner
@@ -517,7 +517,7 @@ func (s *Store) loadServiceFormattedContactOwnersTx(
 				  AND o.active_until IS NULL AND o.superseded_at IS NULL
 				ORDER BY o.participant_id, o.id`},
 		} {
-			if err := loadServiceFormattedRowsTx(ctx, tx, lookup.owners, kind,
+			if err := loadServiceFormattedRowsTx(ctx, tx, lookup.owners, kind, requested,
 				lookup.query, args); err != nil {
 				return serviceFormattedContactOwners{}, err
 			}
@@ -528,7 +528,7 @@ func (s *Store) loadServiceFormattedContactOwnersTx(
 
 func loadServiceFormattedRowsTx(
 	ctx context.Context, tx *loggedTx, owners map[string][]contactOwner,
-	kind ContactAddressKind, query string, args []any,
+	kind ContactAddressKind, requested map[string]bool, query string, args []any,
 ) error {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -543,7 +543,7 @@ func loadServiceFormattedRowsTx(
 		}
 		// A value that does not normalize as this kind cannot match one.
 		canonical, err := NormalizeServiceValue(nil, kind, original)
-		if err != nil {
+		if err != nil || !requested[canonical] {
 			continue
 		}
 		// Rows arrive in owner ID order, so skipping a repeat of the last

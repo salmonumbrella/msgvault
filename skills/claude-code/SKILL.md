@@ -15,7 +15,8 @@ triggers:
 
 # msgvault-query
 
-For meeting preparation, use an occurrence ref from `calendar events --json` or
+For meeting preparation, use an occurrence ref from
+`msgvault calendar events --from YYYY-MM-DD --to YYYY-MM-DD --json` (exclusive end) or
 `list_calendar_events`. Call `msgvault calendar prep <ref> --json` or the owner-only
 `prepare_meeting` tool. Report the decision, warnings and exclusions. Stop on
 `skipped`. Show internal names and count, pending replies and omissions, then

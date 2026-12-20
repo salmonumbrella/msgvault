@@ -69,11 +69,6 @@ func (s *Store) PrepareMeetingContext(ctx context.Context, ref string, includeIn
 	if err := s.db.QueryRowContext(ctx, query, occ.SourceID, occ.MessageID).Scan(&format, &config); err != nil {
 		return MeetingPrep{}, fmt.Errorf("read calendar format: %w", err)
 	}
-	// Graph keeps the last confirmed payload when a series edit is cancelled.
-	if format == calevent.MSGraphRawFormat && occ.DeletedFromSource && occ.row.Event.Kind == calendarExceptionKind {
-		result.Skipped = "cancelled"
-		return result, nil
-	}
 	if occ.AllDay {
 		result.Skipped = "all_day"
 		return result, nil
@@ -173,7 +168,6 @@ func (s *Store) prepareAttendees(ctx context.Context, result MeetingPrep, attend
 
 func (r *MeetingPrep) eligibleGuests(candidates []calevent.Attendee, owners loopOwners, matches map[string]*personCreateMatches) []MeetingGuest {
 	var guests []MeetingGuest
-	seen := map[string]bool{}
 	for _, a := range candidates {
 		email := a.Email
 		switch {
@@ -181,10 +175,7 @@ func (r *MeetingPrep) eligibleGuests(candidates []calevent.Attendee, owners loop
 			r.Excluded.Owners++
 		case a.RSVP == "declined":
 			r.Excluded.DeclinedGuests++
-		case seen[email]:
-			r.Excluded.Duplicates++
 		default:
-			seen[email] = true
 			guests = append(guests, MeetingGuest{Email: email, DisplayName: a.DisplayName, Role: a.Role, RSVP: a.RSVP})
 		}
 	}
@@ -241,6 +232,10 @@ func (o loopOwners) ownsMatch(m *personCreateMatches) bool {
 
 // Keep declined addresses until linked owner aliases have been resolved.
 func (r *MeetingPrepExclusions) guestCandidates(attendees []calevent.Attendee, knownOwner func(calevent.Attendee) bool) ([]calevent.Attendee, map[string]*personCreateMatches) {
+	// Keep invitation order. A decline wins, then an explicit reply,
+	// then a pending invitation, then missing evidence.
+	rank := map[string]int{"needs_action": 1, "tentative": 2, "accepted": 3, "declined": 4}
+	positions := map[string]int{}
 	var candidates []calevent.Attendee
 	matches := map[string]*personCreateMatches{}
 	for _, a := range attendees {
@@ -248,11 +243,19 @@ func (r *MeetingPrepExclusions) guestCandidates(attendees []calevent.Attendee, k
 		switch {
 		case knownOwner(a):
 			r.Owners++
-		case a.Role == "room" || calevent.IsRoomAttendee(a.Email, false):
+		case a.Role == "room":
 			r.Rooms++
 		case a.Email == "":
 			r.MissingAddresses++
 		default:
+			if i, ok := positions[a.Email]; ok {
+				r.Duplicates++
+				if rank[a.RSVP] > rank[candidates[i].RSVP] {
+					candidates[i].RSVP = a.RSVP
+				}
+				continue
+			}
+			positions[a.Email] = len(candidates)
 			candidates = append(candidates, a)
 			matches[a.Email] = nil
 		}
@@ -280,7 +283,7 @@ func (s *Store) meetingGuestMatches(ctx context.Context, matches map[string]*per
 		for i, email := range emails {
 			points[i] = personCreateContactPoint{kind: ContactAddressEmail, normalized: email}
 		}
-		formatted, err := s.meetingFormattedOwnersTx(ctx, tx, points)
+		formatted, err := s.loadServiceFormattedContactOwnersTx(ctx, tx, points)
 		if err != nil {
 			return err
 		}
@@ -313,27 +316,6 @@ func (s *Store) meetingGuestMatches(ctx context.Context, matches map[string]*per
 		return nil
 	})
 	return owners, err
-}
-
-// Keep each service lookup filtered while resolving participant bindings
-// for all batches together. Non-ASCII rows can appear in every batch.
-func (s *Store) meetingFormattedOwnersTx(ctx context.Context, tx *loggedTx, points []personCreateContactPoint) (serviceFormattedContactOwners, error) {
-	if len(points) <= 500 {
-		return s.loadServiceFormattedContactOwnersTx(ctx, tx, points)
-	}
-	formatted := serviceFormattedContactOwners{persons: map[string][]contactOwner{}, participants: map[string][]contactOwner{}}
-	for batch := range slices.Chunk(points, 500) {
-		found, err := s.loadServiceFormattedContactOwnersTx(ctx, tx, batch)
-		if err != nil {
-			return serviceFormattedContactOwners{}, err
-		}
-		for _, point := range batch {
-			key := serviceFormattedContactKey(point.kind, point.normalized)
-			formatted.persons[key] = found.persons[key]
-			formatted.participants[key] = found.participants[key]
-		}
-	}
-	return formatted, nil
 }
 
 func (r *MeetingPrep) selectCards(guests []MeetingGuest, domains map[string]bool, matches map[string]*personCreateMatches, includeInternal bool) {
