@@ -55,8 +55,6 @@ var systemFolders = map[string]string{
 
 // Options configures one sync of one mailbox.
 type Options struct {
-	// ReserveProbe leaves one mailbox request slot for a concurrent delta check.
-	ReserveProbe   bool
 	Bound          *BoundImport
 	Email          string
 	AttachmentsDir string
@@ -705,11 +703,7 @@ func (s *syncer) download(ctx context.Context, folderID string, msgs []DeltaMess
 		}
 		return nil
 	})
-	workers := fetchWorkers
-	if s.opts.ReserveProbe {
-		workers--
-	}
-	for range workers {
+	for range fetchWorkers {
 		g.Go(func() error {
 			for m := range jobs {
 				raw, err := s.c.GetMIME(gctx, m.ID)

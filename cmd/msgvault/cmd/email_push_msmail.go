@@ -38,6 +38,14 @@ func runMSMailPushListener(ctx context.Context, b emailPushBinding, sched *sched
 }
 
 func checkMSMail(ctx context.Context, b emailPushBinding, st *store.Store, state *invocation, factory graphMailFactory) (bool, error) {
+	// A busy mailbox is already catching up. Don't queue a redundant scan.
+	gate := state.graphMailGates[b.sourceID]
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	default:
+		return false, nil
+	}
 	src, err := b.current(ctx, st)
 	if err != nil {
 		return false, err

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -34,11 +35,11 @@ func graphWakeFixture(t *testing.T) (*store.Store, *invocation, *store.Source, e
 	_, errs := s.AddAccountsFromConfig(cfg)
 	require.Empty(errs)
 	cfg.Accounts[0].Enabled = false
-	bindings, err := emailPushBindings(t.Context(), cfg, st, s, state.logger)
+	bindings, err := prepareEmailPush(t.Context(), cfg, st, s, state)
 	require.NoError(err)
 	require.Empty(bindings)
 	cfg.Accounts[0].Enabled = true
-	bindings, err = emailPushBindings(t.Context(), cfg, st, s, state.logger)
+	bindings, err = prepareEmailPush(t.Context(), cfg, st, s, state)
 	require.NoError(err)
 	require.Contains(bindings, src.Identifier)
 	return st, state, src, bindings[src.Identifier]
@@ -169,4 +170,40 @@ func TestEmailPushMSMailListener(t *testing.T) {
 		cancel()
 		<-done
 	})
+}
+
+func TestEmailPushMSMailSharedBudget(t *testing.T) {
+	st, state, src, b := graphWakeFixture(t)
+	ctx := t.Context()
+	stopped := errors.New("stop before network")
+	unexpected := func(context.Context, *invocation, *store.Source) (*msmail.Client, error) {
+		assert.Fail(t, "overlapping Graph clients")
+		return nil, stopped
+	}
+	// A scan in progress holds off both cron and wake imports. Neither
+	// should need to open the database while waiting to enter.
+	changed, err := checkMSMail(ctx, b, st, state, func(context.Context, *invocation, *store.Source) (*msmail.Client, error) {
+		require.Len(t, state.graphMailGates[src.ID], 1)
+		for _, binding := range []*emailPushBinding{nil, &b} {
+			wait, cancel := context.WithCancel(ctx)
+			cancel()
+			_, err := scheduledMSMail(wait, src, st, state, binding, unexpected)
+			assert.ErrorIs(t, err, context.Canceled)
+		}
+		return nil, stopped
+	})
+	require.ErrorIs(t, err, stopped)
+	require.False(t, changed)
+
+	// After the scan exits, each kind of import can enter. A check
+	// arriving during either import skips immediately.
+	for _, binding := range []*emailPushBinding{nil, &b} {
+		_, err := scheduledMSMail(ctx, src, st, state, binding, func(context.Context, *invocation, *store.Source) (*msmail.Client, error) {
+			changed, err := checkMSMail(ctx, b, st, state, unexpected)
+			assert.NoError(t, err)
+			assert.False(t, changed)
+			return nil, stopped
+		})
+		require.ErrorIs(t, err, stopped)
+	}
 }
