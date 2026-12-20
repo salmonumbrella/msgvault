@@ -49,24 +49,36 @@ func TestReplyTargetRejectsConflictingEvidence(t *testing.T) {
 		{"123#8", "comment:23", "github_comment", `{"id":23,"event":"reviewed"}`},
 		{"123#8", "review_comment:23", "github_comment", `{"id":23,"event":"commented"}`},
 		{"123#8", "review_comment:23", "github_comment", `{"id":23}`},
+		{"123#8", "review_comment:23", "github_comment", `{"id":23,"path":"file"}`},
+		{"123#8", "review_comment:23", "github_comment", `{"id":23,"pull_request_review_id":0}`},
+		{"123#8", "review_comment:23", "github_comment", `{"id":23,"pull_request_review_id":21,"event":"commented"}`},
 		{"123#8", "comment:23", "github_comment", `{"id":23,"event":"commented","issue_url":"https://example.test/repos/org/repo/issues/9"}`},
-		{"123#8", "review_comment:23", "github_comment", `{"id":23,"path":"file","pull_request_url":"https://example.test/repos/org/repo/pulls/9"}`},
-		{"123#8", "review_comment:23", "github_comment", `{"id":23,"path":"file","in_reply_to_id":null}`},
-		{"123#8", "review_comment:23", "github_comment", `{"id":23,"path":"file","in_reply_to_id":0}`},
+		{"123#8", "review_comment:23", "github_comment", `{"id":23,"pull_request_review_id":21,"pull_request_url":"https://example.test/repos/org/repo/pulls/9"}`},
+		{"123#8", "review_comment:23", "github_comment", `{"id":23,"pull_request_review_id":21,"in_reply_to_id":null}`},
+		{"123#8", "review_comment:23", "github_comment", `{"id":23,"pull_request_review_id":21,"in_reply_to_id":0}`},
 		{"D1", "discussion:D2", "github_thread", `{"id":"D2"}`},
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C2","replies":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}`},
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":[]}`},
-		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{}}`},
+		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"pageInfo":{"hasNextPage":false,"endCursor":null}}}`},
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"nodes":false,"pageInfo":{"hasNextPage":false,"endCursor":null}}}`},
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"nodes":[]}}`},
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"nodes":[],"pageInfo":{}}}`},
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":null}`},
 		{"D1", "comment:23", "github_comment", `{"id":23,"event":"commented"}`},
-		{"123#8", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{}}`},
+		{"123#8", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}`},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
-			// Use the conversation key verbatim, including malformed REST keys.
-			st, ids := archiveReplyFixture(t, threadState{Discussion: true, NodeID: tc.thread}, []threadMessage{
+			var thread threadState
+			switch tc.thread {
+			case "123#8":
+				thread = threadState{RepoID: 123, Number: 8}
+			case "0#8":
+				thread = threadState{Number: 8}
+			default:
+				// Preserve the node ID or malformed key without numeric formatting.
+				thread = threadState{Discussion: true, NodeID: tc.thread}
+			}
+			st, ids := archiveReplyFixture(t, thread, []threadMessage{
 				{key: tc.key, kind: tc.kind, body: "Example", raw: jsontext.Value(tc.raw)},
 			})
 			got, err := ResolveReplyTarget(t.Context(), st, ids[tc.key])
@@ -78,7 +90,8 @@ func TestReplyTargetRejectsConflictingEvidence(t *testing.T) {
 
 func TestReplyTargetArchiveIdentity(t *testing.T) {
 	ctx := t.Context()
-	st, ids := archiveReplyFixture(t, threadState{RepoID: 123, Number: 8}, []threadMessage{
+	thread := threadState{RepoID: 123, Number: 8}
+	st, ids := archiveReplyFixture(t, thread, []threadMessage{
 		{key: "issue:20", kind: "github_thread", body: "Opening", raw: jsontext.Value(`{"id":20,"number":8}`)},
 	})
 	id := ids["issue:20"]
@@ -93,40 +106,68 @@ func TestReplyTargetArchiveIdentity(t *testing.T) {
 	require.NoError(t, st.SetMessageMetadataContext(ctx, id, saved))
 	source, err := st.GetOrCreateSourceContext(ctx, SourceType, "1")
 	require.NoError(t, err)
-	require.NoError(t, st.MarkMessageDeletedBySourceMessageID(ctx, source.ID, false, "issue:20"))
-	_, err = ResolveReplyTarget(ctx, st, id)
-	assert.ErrorIs(t, err, store.ErrMessageNotFound)
-}
-
-func TestReplyTargetUnfollowedIssueOrPR(t *testing.T) {
-	ctx := t.Context()
-	thread := threadState{RepoID: 123, Number: 8}
-	st, ids := archiveReplyFixture(t, thread, []threadMessage{
-		{key: "issue:20", kind: "github_thread", body: "Opening", raw: jsontext.Value(`{"id":20,"number":8}`)},
-	})
-	source, err := st.GetOrCreateSourceContext(ctx, SourceType, "1")
-	require.NoError(t, err)
 	for _, closedAt := range []time.Time{{}, time.Now().Add(-24 * time.Hour)} {
 		thread.ClosedAt = closedAt
 		require.NoError(t, unfollow(ctx, st, source.ID, thread))
-		got, err := ResolveReplyTarget(ctx, st, ids["issue:20"])
+		got, err := ResolveReplyTarget(ctx, st, id)
 		require.ErrorContains(t, err, "deleted or inaccessible")
 		assert.Zero(t, got)
 	}
 
 	thread.ClosedAt = time.Now().Add(-closedFollowWindow - time.Hour)
 	require.NoError(t, unfollow(ctx, st, source.ID, thread))
-	got, err := ResolveReplyTarget(ctx, st, ids["issue:20"])
+	got, err := ResolveReplyTarget(ctx, st, id)
 	require.NoError(t, err)
 	assert.Equal(t, "top-level timeline comment", got.Destination)
+	require.NoError(t, st.MarkMessageDeletedBySourceMessageID(ctx, source.ID, false, "issue:20"))
+	_, err = ResolveReplyTarget(ctx, st, id)
+	assert.ErrorIs(t, err, store.ErrMessageNotFound)
+
+	for _, tc := range []struct{ platform, account string }{{messageimport.SourceType, "2"}, {SourceType, "login"}} {
+		other, err := st.GetOrCreateSourceContext(ctx, tc.platform, tc.account)
+		require.NoError(t, err)
+		write, err := messageimport.NewWriter(st, other).Write(ctx, messageimport.ImportedMessage{
+			ExternalID: "post", MessageType: "message",
+			Conversation: messageimport.MessageImportConversation{ExternalID: "thread", Title: "Example"},
+			Sender:       messageimport.MessageImportSender{Name: "Author"},
+			SentAt:       "2026-01-01T00:00:00Z", BodyMarkdown: "Opening",
+		})
+		require.NoError(t, err)
+		got, err := ResolveReplyTarget(ctx, st, write.MessageID)
+		require.ErrorContains(t, err, "no valid archived GitHub account")
+		assert.Zero(t, got)
+	}
 }
 
 func TestReplyTargetRejectsInvalidThreadState(t *testing.T) {
 	ctx := t.Context()
-	st, ids := archiveReplyFixture(t, threadState{Discussion: true, NodeID: "D1"}, []threadMessage{
-		{key: "discussion:D1", kind: "github_thread", body: "Opening", raw: jsontext.Value(`{"id":"D1"}`)},
-	})
+	thread := threadState{Discussion: true, NodeID: "D1"}
+	st, ids := archiveReplyFixture(t, thread, discussionOverflowMessages(t))
+	for key, want := range map[string]string{
+		"discussion:D1":         "top-level Discussion comment",
+		"discussion_comment:C1": "reply to Discussion comment C1",
+		"discussion_comment:C4": "reply to Discussion comment C4",
+	} {
+		got, err := ResolveReplyTarget(ctx, st, ids[key])
+		require.NoError(t, err)
+		assert.Equal(t, ReplyTarget{AccountID: 1, DiscussionID: "D1", MessageKey: key, Destination: want}, got)
+	}
+	for _, key := range []string{"discussion_comment:C2", "discussion_comment:C3"} {
+		_, err := ResolveReplyTarget(ctx, st, ids[key])
+		assert.ErrorContains(t, err, "top-level Discussion comment")
+	}
 	id := ids["discussion:D1"]
+	source, err := st.GetOrCreateSourceContext(ctx, SourceType, "1")
+	require.NoError(t, err)
+	require.NoError(t, unfollow(ctx, st, source.ID, thread))
+	target, err := ResolveReplyTarget(ctx, st, id)
+	require.ErrorContains(t, err, "deleted or inaccessible")
+	assert.Zero(t, target)
+	require.NoError(t, saveThread(ctx, st, source.ID, thread))
+	target, err = ResolveReplyTarget(ctx, st, id)
+	require.NoError(t, err)
+	assert.Equal(t, "top-level Discussion comment", target.Destination)
+
 	rows, err := st.GetArchivedMessagesSummariesByIDsContext(ctx, []int64{id})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
@@ -138,22 +179,43 @@ func TestReplyTargetRejectsInvalidThreadState(t *testing.T) {
 	}
 }
 
-func TestInlineReplyRequiresCheckedThreadToBePullRequest(t *testing.T) {
+func TestReplyTargetPullRequest(t *testing.T) {
 	ctx := t.Context()
-	thread := threadState{RepoID: 123, Number: 8, CheckedAt: time.Now().UTC()}
-	st, ids := archiveReplyFixture(t, thread, []threadMessage{
-		{key: "review_comment:23", kind: "github_comment", body: "Example", raw: jsontext.Value(`{"id":23,"path":"file"}`)},
-	})
+	thread := threadState{RepoID: 123, Number: 8}
+	st, ids := archiveReplyFixture(t, thread, pullRequestReviewMessages(t))
+	for key, want := range map[string]string{
+		"issue:20":          "top-level timeline comment",
+		"comment:23":        "top-level timeline comment",
+		"review_comment:23": "reply to inline review comment 23",
+	} {
+		got, err := ResolveReplyTarget(ctx, st, ids[key])
+		require.NoError(t, err)
+		assert.Equal(t, ReplyTarget{AccountID: 1, RepoID: 123, Number: 8, MessageKey: key, Destination: want}, got)
+	}
+	for _, key := range []string{"review:21", "event:22", "review_comment:25"} {
+		require.Contains(t, ids, key)
+		got, err := ResolveReplyTarget(ctx, st, ids[key])
+		require.Error(t, err)
+		assert.Zero(t, got)
+	}
+
+	// A review ID still identifies an inline comment when its path is absent.
+	id := ids["review_comment:23"]
+	saved, err := st.GetMessageMetadataContext(ctx, id)
+	require.NoError(t, err)
+	saved.String = strings.Replace(saved.String, `"path"`, `"missing"`, 1)
+	require.NoError(t, st.SetMessageMetadataContext(ctx, id, saved))
+	thread.CheckedAt = time.Now().UTC()
 	source, err := st.GetOrCreateSourceContext(ctx, SourceType, "1")
 	require.NoError(t, err)
 	require.NoError(t, saveThread(ctx, st, source.ID, thread))
-	got, err := ResolveReplyTarget(ctx, st, ids["review_comment:23"])
+	got, err := ResolveReplyTarget(ctx, st, id)
 	require.Error(t, err)
 	assert.Zero(t, got)
 
 	thread.PullRequest = true
 	require.NoError(t, saveThread(ctx, st, source.ID, thread))
-	got, err = ResolveReplyTarget(ctx, st, ids["review_comment:23"])
+	got, err = ResolveReplyTarget(ctx, st, id)
 	require.NoError(t, err)
 	assert.Equal(t, "reply to inline review comment 23", got.Destination)
 }

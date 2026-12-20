@@ -53,27 +53,22 @@ inaccessible, is no longer polled; your next activity on it follows it again.
 
 ## Inspect a reply target
 
-Use the numeric message ID from your archive to check where a reply would go.
-For example, to inspect message 42, run `msgvault source github reply-target 42`.
-The lookup needs no GitHub token. It reads the archive without contacting GitHub
-or posting a reply. Only GitHub can confirm the target still exists.
+Run `msgvault source github reply-target 42` with your archive message ID
+in place of `42`. The lookup needs no token and never contacts GitHub or posts.
 
-- An issue or pull request opening or timeline comment leads to a new
-  top-level timeline comment. The selected comment provides context only.
-- An inline review comment identifies the exact comment to reply to.
+- Issue and pull request openings and timeline comments lead to a new
+  top-level timeline comment.
+- Inline comments with a positive review ID lead to a reply to that comment.
 - A Discussion opening leads to a top-level comment. A top-level Discussion
-  comment identifies the parent for a reply.
+  comment becomes the parent of a reply.
 
 The command refuses nested replies, review summaries, events, deleted messages
-and records with missing or conflicting evidence. It never substitutes another
-parent or guesses a repository from a title.
+and missing or conflicting evidence. It never substitutes another parent.
 
-If GitHub reported a thread deleted or inaccessible, the command refuses
-targets in it until sync rediscovers it, with one exception. For issues and
-pull requests closed for more than 30 days, the archive cannot distinguish
-lost access or deletion from normal polling expiry. The command can still
-show the archived destination for those threads. Check GitHub for current
-availability.
+Threads GitHub reported deleted or inaccessible are refused until rediscovery.
+For issues and pull requests closed for more than 30 days, the archive cannot
+distinguish lost access or deletion from polling expiry, so lookup can still
+show a destination. Only GitHub can confirm current availability.
 
 ## Create a person from a GitHub profile
 

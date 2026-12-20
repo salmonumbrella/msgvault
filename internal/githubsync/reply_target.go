@@ -212,7 +212,7 @@ func (e replyEvidence) destination(thread threadState, kind, key string) (string
 		}
 		var reviewID int64
 		var path string
-		if inline && (e.ReviewID == nil || json.Unmarshal(e.ReviewID, &reviewID) == nil && reviewID > 0) &&
+		if json.Unmarshal(e.ReviewID, &reviewID) == nil && reviewID > 0 &&
 			(e.Path == nil || json.Unmarshal(e.Path, &path) == nil && path != "") {
 			return "reply to inline review comment " + suffix, nil
 		}
