@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -471,10 +472,10 @@ func hydrationLimit(kind string) error {
 
 // reconcileMarkdown uses complete page Markdown as a transcript fallback.
 func (m *HydratedMeeting) reconcileMarkdown(page *MarkdownPage) {
-	markdown := extractMarkdownTranscript(page.Markdown)
+	markdown, reliable := extractMarkdownTranscript(page.Markdown)
 	complete := !page.Truncated && len(page.UnknownBlockIDs) == 0
 	switch {
-	case !complete:
+	case !complete || !reliable:
 		m.markIncomplete(sectionTranscript, "markdown")
 	case markdown != "":
 		m.Transcript = markdown
@@ -519,11 +520,37 @@ func transcriptTemporarilyUnavailable(err error) bool {
 	return errors.As(err, &network) || errors.Is(err, io.EOF)
 }
 
-// extractMarkdownTranscript reads the transcript section of Notion-flavored
-// Markdown, falling back to a "Transcript" heading for page text.
-func extractMarkdownTranscript(markdown string) string {
-	if text, found := markdownTranscriptSection(markdown); found {
-		return text
+var (
+	meetingTag    = regexp.MustCompile(`<meeting-notes[[:space:]>]`)
+	transcriptTag = regexp.MustCompile(`<meeting-notes-section-transcript[[:space:]>]`)
+)
+
+// extractMarkdownTranscript reports whether the page is safe to use. Notion
+// returns the parent page, so a transcript among several meetings cannot be
+// attributed to the requested block. Only legacy pages use heading fallback.
+func extractMarkdownTranscript(markdown string) (string, bool) {
+	meetings := meetingTag.FindAllStringIndex(markdown, 2)
+	sections := transcriptTag.FindAllStringIndex(markdown, 2)
+	if len(meetings) != 0 || len(sections) != 0 {
+		if len(meetings) > 1 || len(sections) != 1 {
+			return "", false
+		}
+		start := sections[0][0]
+		section := markdown[start:]
+		if len(meetings) == 1 {
+			before, _, closed := strings.Cut(markdown, "</meeting-notes>")
+			if !closed || start < meetings[0][0] || start >= len(before) {
+				return "", false
+			}
+			section = before[start:]
+		}
+		_, rest, opened := strings.Cut(section, ">")
+		text, _, closed := strings.Cut(rest, "</meeting-notes-section-transcript>")
+		text = strings.TrimSpace(text)
+		if !opened || !closed || text == "" || text == "Transcript omitted" || text == "Transcript omitted. Fetch with include_transcript." {
+			return "", false
+		}
+		return text, true
 	}
 	lines := strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n")
 	for index, line := range lines {
@@ -536,7 +563,7 @@ func extractMarkdownTranscript(markdown string) string {
 			continue
 		}
 		if inline != "" {
-			return inline
+			return inline, true
 		}
 		end := len(lines)
 		if !isHeading {
@@ -549,37 +576,9 @@ func extractMarkdownTranscript(markdown string) string {
 				break
 			}
 		}
-		return strings.TrimSpace(strings.Join(lines[index+1:end], "\n"))
+		return strings.TrimSpace(strings.Join(lines[index+1:end], "\n")), true
 	}
-	return ""
-}
-
-const (
-	transcriptSectionOpen  = "<meeting-notes-section-transcript"
-	transcriptSectionClose = "</meeting-notes-section-transcript>"
-)
-
-// markdownTranscriptSection returns the first meeting transcript section. A
-// "Transcript omitted" placeholder means Notion did not load it, so it counts
-// as no transcript.
-func markdownTranscriptSection(markdown string) (string, bool) {
-	_, rest, found := strings.Cut(markdown, transcriptSectionOpen)
-	if !found {
-		return "", false
-	}
-	if rest == "" || (rest[0] != '>' && rest[0] != ' ' && rest[0] != '\t' && rest[0] != '\n') {
-		return "", false
-	}
-	open := strings.IndexByte(rest, '>')
-	end := strings.Index(rest, transcriptSectionClose)
-	if open < 0 || end < open {
-		return "", false
-	}
-	text := strings.TrimSpace(rest[open+1 : end])
-	if strings.HasPrefix(text, "Transcript omitted") {
-		return "", true
-	}
-	return text, true
+	return "", true
 }
 
 func markdownHeading(line string) (int, string, bool) {

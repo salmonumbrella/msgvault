@@ -268,3 +268,11 @@ func TestNotionSyncSummaryReportsPartialCoverage(t *testing.T) {
 	writeNotionMeetingsSummary(&out, &notionmeetings.ImportSummary{PartialCoverage: true})
 	assert.Contains(t, out.String(), "  Coverage: partial\n")
 }
+
+func TestSyncNotionMeetingsRejectsNegativeLimit(t *testing.T) {
+	previous := syncNotionMeetingsLimit
+	t.Cleanup(func() { syncNotionMeetingsLimit = previous })
+	syncNotionMeetingsLimit = -1
+	err := syncNotionMeetingsCmd.RunE(nil, nil)
+	require.ErrorContains(t, err, "--limit must be zero or greater")
+}

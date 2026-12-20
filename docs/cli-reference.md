@@ -1566,9 +1566,9 @@ msgvault sync-notion-meetings --probe
 ```
 
 Notion returns at most 50 meeting notes per query and provides no cursor, so
-msgvault pages back by creation time, up to 5,000 meetings per run. Every run
-hydrates and checksum-verifies the newest 50 meetings and any older meeting
-that is new or edited. Pass `--full` to hydrate every meeting and run matching
+msgvault pages back by creation time, up to 5,000 meetings per run. By default,
+it checks the newest 50 meetings and any older meeting that is new, edited,
+or needs a calendar owner update. Pass `--full` to hydrate every meeting and run matching
 snapshots through archive upsert so cursor and archive divergence can be
 repaired, and pass `--after` to filter discovered meetings locally. The summary
 reports partial coverage when msgvault could not list every meeting. Due transcript maintenance runs outside `--limit`.

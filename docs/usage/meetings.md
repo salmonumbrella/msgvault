@@ -955,14 +955,14 @@ msgvault sync-notion-meetings --after 2026-01-01
 ```
 
 Notion's Meeting Notes query returns at most 50 meetings and has no cursor.
-msgvault pages back through older meetings by creation time, one minute at a
-time, until Notion reports no more. One sync reads at most 5,000 meetings. If
-more than 50 meetings share a creation minute, msgvault skips the rest of that
-minute and reports partial coverage.
+msgvault starts each new query at the oldest creation minute on the previous
+page and discards duplicates. One sync discovers up to 5,000 distinct meetings
+in at most 200 queries. If either limit leaves more meetings, or more than 50
+meetings share a creation minute, msgvault reports partial coverage.
 
-Every run fetches the newest 50 meetings again and skips unchanged content.
-Older meetings are fetched only when they are new to msgvault or Notion reports
-an edit. Run with `--full` to fetch every meeting and send it through the
+By default, each run checks the newest 50 meetings again. It fetches older
+meetings when they are new, edited, or need a calendar owner update after an
+upgrade or account change. Run with `--full` to fetch every meeting and send it through the
 archive update path again, for example when stored sync state and archived
 content disagree.
 
@@ -973,8 +973,9 @@ content disagree.
 Meetings under data sources import their summary, notes, and transcript from
 their referenced section blocks. When a page meeting has no transcript section
 or its section reads completely empty, msgvault uses a complete transcript from
-the transcript section of the parent page's Markdown. An incomplete section keeps its saved text for
-retry.
+the transcript section of the parent page's Markdown. If the page contains
+multiple meeting notes or Notion omits the transcript section, msgvault keeps
+any saved transcript and retries.
 
 Provider or network errors, incomplete pagination, and request, response-size,
 block-count, and nesting limits can leave sections incomplete. msgvault keeps

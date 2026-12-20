@@ -27,8 +27,9 @@ const (
 	transcriptRetryCadence     = 6 * time.Hour
 	transcriptRetryWindow      = 7 * 24 * time.Hour
 	unknownTranscriptRetrySpan = 48 * time.Hour
-	// maxDiscoveryQueries bounds one run's discovery at 5,000 meeting notes.
-	maxDiscoveryQueries = 100
+	maxDiscoveredMeetings      = 5000
+	// Inclusive minute boundaries can repeat notes between pages.
+	maxDiscoveryQueries = 2 * maxDiscoveredMeetings / maxQueryResults
 )
 
 // Source is the read-only Notion surface required by a sync run.
@@ -75,9 +76,12 @@ type ImportSummary struct {
 }
 
 type knownMeeting struct {
-	LastEditedTime  string `json:"last_edited_time"`
-	SnapshotSHA256  string `json:"snapshot_sha256,omitempty"`
-	SnapshotVersion int    `json:"snapshot_version"`
+	// A nil owner predates calendar metadata. Track it per note because a
+	// limited sync may refresh only part of the discovery window.
+	CalendarOwner   *string `json:"calendar_owner,omitzero"`
+	LastEditedTime  string  `json:"last_edited_time"`
+	SnapshotSHA256  string  `json:"snapshot_sha256,omitempty"`
+	SnapshotVersion int     `json:"snapshot_version"`
 }
 
 type pendingTranscript struct {
@@ -210,7 +214,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		}
 	}()
 
-	result, newest, err := imp.discoverMeetings(ctx)
+	result, newest, err := imp.discoverMeetings(ctx, maxDiscoveredMeetings, maxDiscoveryQueries)
 	if err != nil {
 		sum.Errors++
 		return sum, err
@@ -246,18 +250,8 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 	work := make(map[string]MeetingNote)
 	workOrder := make([]string, 0, len(result.Results)+len(state.Pending))
 	due := make(map[string]bool)
-	seen := make(map[string]struct{}, len(result.Results))
 	for _, meeting := range result.Results {
-		id := strings.TrimSpace(meeting.ID)
-		if id == "" {
-			sum.Errors++
-			return sum, errors.New("notion discovery returned a meeting without an ID")
-		}
-		if _, duplicate := seen[id]; duplicate {
-			sum.Errors++
-			return sum, fmt.Errorf("notion discovery returned duplicate meeting ID %q", id)
-		}
-		seen[id] = struct{}{}
+		id := meeting.ID
 		visible[id] = meeting
 		if known, ok := state.Known[id]; ok {
 			next.Known[id] = known
@@ -298,6 +292,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		workOrder = append(workOrder, id)
 	}
 	sum.MaintenanceRetries = int64(len(due))
+	owner := strings.TrimSpace(opts.AccountEmail)
 	remaining := max(opts.Limit, 0)
 	for _, meeting := range result.Results {
 		id := meeting.ID
@@ -307,9 +302,10 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		if !opts.CreatedAfter.IsZero() && candidateTime(meeting).Before(opts.CreatedAfter) {
 			continue
 		}
-		// Older notes rarely change, so only new or edited ones are refetched.
+		// Older notes need a refresh when their calendar owner changes, even without a Notion edit.
 		if _, recent := newest[id]; !recent && !opts.Full {
-			if known, ok := state.Known[id]; ok && known.LastEditedTime == meeting.LastEditedTime {
+			if known, ok := state.Known[id]; ok && known.CalendarOwner != nil && *known.CalendarOwner == owner &&
+				known.SnapshotVersion == notionSnapshotVersion && known.LastEditedTime == meeting.LastEditedTime {
 				continue
 			}
 		}
@@ -519,7 +515,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		checksum := checksumBytes(snapshot.Raw)
 		known, exists := state.Known[id]
 		if archived.HasEvidence && exists && !opts.Full && known.SnapshotVersion == notionSnapshotVersion &&
-			known.SnapshotSHA256 == checksum {
+			known.SnapshotSHA256 == checksum && meetingarchive.JSONEvidenceEqual(archived.Metadata, snapshot.Metadata) {
 			// The archived meeting is current, but attendee linking may not
 			// have finished before an earlier run stopped.
 			if _, linkErr := archiver.LinkIdentities(ctx, source.ID, snapshot.Attendees); linkErr != nil {
@@ -528,6 +524,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 				continue
 			}
 			next.Known[id] = knownMeeting{
+				CalendarOwner:   &owner,
 				LastEditedTime:  meeting.LastEditedTime,
 				SnapshotSHA256:  checksum,
 				SnapshotVersion: notionSnapshotVersion,
@@ -550,6 +547,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 			continue
 		}
 		next.Known[id] = knownMeeting{
+			CalendarOwner:   &owner,
 			LastEditedTime:  meeting.LastEditedTime,
 			SnapshotSHA256:  checksum,
 			SnapshotVersion: notionSnapshotVersion,
@@ -686,6 +684,7 @@ func (imp *Importer) retrieveMeeting(ctx context.Context, id string) (MeetingNot
 }
 
 type archivedMeetingState struct {
+	Metadata         []byte
 	Evidence         rawEvidence
 	HasEvidence      bool
 	Body             string
@@ -715,7 +714,8 @@ func (imp *Importer) archivedState(ctx context.Context, sourceID int64, id strin
 	}
 	if metadata.Valid {
 		var decoded meetingMetadata
-		if json.Unmarshal([]byte(metadata.String), &decoded) == nil {
+		archived.Metadata = []byte(metadata.String)
+		if json.Unmarshal(archived.Metadata, &decoded) == nil {
 			archived.ResolvedUsers = decoded.ResolvedUsers
 			archived.MarkdownFallback = decoded.MarkdownTranscriptFallback
 		}
@@ -1019,12 +1019,12 @@ func preserveArchivedAttendeeRelationships(
 // because the query endpoint returns at most 50 notes and has no cursor. It
 // returns every note found and the IDs of the newest page, which is always
 // refreshed. HasMore reports notes left undiscovered.
-func (imp *Importer) discoverMeetings(ctx context.Context) (*QueryResult, map[string]struct{}, error) {
+func (imp *Importer) discoverMeetings(ctx context.Context, maxNotes, maxQueries int) (*QueryResult, map[string]struct{}, error) {
 	all := &QueryResult{}
 	seen := map[string]struct{}{}
 	var newest map[string]struct{}
 	var bound time.Time
-	for query := range maxDiscoveryQueries {
+	for query := range maxQueries {
 		page, err := imp.client.QueryMeetingNotes(ctx, maxQueryResults, bound)
 		if err != nil {
 			return nil, nil, fmt.Errorf("query Notion meeting notes: %w", err)
@@ -1055,6 +1055,11 @@ func (imp *Importer) discoverMeetings(ctx context.Context) (*QueryResult, map[st
 				}
 				continue
 			}
+			if len(all.Results) == maxNotes {
+				all.HasMore = true
+				return all, newest, nil
+			}
+			meeting.ID = id
 			seen[id] = struct{}{}
 			all.Results = append(all.Results, meeting)
 			fresh++
@@ -1065,7 +1070,7 @@ func (imp *Importer) discoverMeetings(ctx context.Context) (*QueryResult, map[st
 		if !page.HasMore {
 			return all, newest, nil
 		}
-		if len(page.Results) == 0 {
+		if len(page.Results) == 0 || len(all.Results) == maxNotes {
 			all.HasMore = true
 			return all, newest, nil
 		}
