@@ -214,9 +214,28 @@ func (m *GraphManager) Authorize(ctx context.Context, email string) error {
 	return m.authorize(ctx, email, tokenFile{})
 }
 
+// AuthorizePersonalMail recovers an account whose previous app was removed.
+// Never infer a delegate from the replacement app's credentials.
+func (m *GraphManager) AuthorizePersonalMail(ctx context.Context, email string) error {
+	if strings.TrimSpace(email) == "" {
+		return errors.New("mailbox address cannot be blank")
+	}
+	dst, err := m.loadTokenFile(email)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if dst != nil && dst.Delegate != "" {
+		return fmt.Errorf("restore the original OAuth app for shared mailbox %s", email)
+	}
+	return m.authorize(ctx, email, tokenFile{})
+}
+
 // AuthorizeMail preserves the source's mailbox identity across app changes.
 // currentDir is the existing source's token directory, empty for a new source.
 func (m *GraphManager) AuthorizeMail(ctx context.Context, email, signIn, currentDir string) error {
+	if strings.TrimSpace(email) == "" {
+		return errors.New("mailbox address cannot be blank")
+	}
 	path := m.TokenPath(email)
 	current := path
 	if currentDir != "" {
@@ -268,6 +287,9 @@ func (m *GraphManager) authorize(ctx context.Context, email string, grant tokenF
 	if grant.Delegate != "" {
 		signer = grant.Delegate
 		if grant.TenantID != "" {
+			if d.tenantID != grant.TenantID {
+				m.logger.Warn("Shared mailbox reauthorization requires the saved tenant, overriding the selected tenant", "mailbox", email, "selected", d.tenantID, "saved", grant.TenantID)
+			}
 			d.tenantID = grant.TenantID
 		}
 	}
@@ -279,6 +301,9 @@ func (m *GraphManager) authorize(ctx context.Context, email string, grant tokenF
 	if err != nil && claims != nil {
 		err = m.confirmMailbox(ctx, signer, token.AccessToken, err)
 		if err != nil {
+			if grant.Delegate != "" {
+				return fmt.Errorf("%w for shared mailbox %s; rerun the original command and sign in as %s", err, email, signer)
+			}
 			return fmt.Errorf("%w; run '%s' again and sign in to the account that owns %s", err, fmt.Sprintf(m.reauthCmd, email), signer)
 		}
 	}

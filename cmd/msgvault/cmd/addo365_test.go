@@ -235,3 +235,76 @@ func TestAddO365FailedNewGraphBindingLeavesNoSource(t *testing.T) {
 	_, err = s.GetSourceByIdentifier(ctx, "user@example.com")
 	require.ErrorIs(t, err, store.ErrSourceNotFound)
 }
+
+func TestAddO365SharedAndPersonalSync(t *testing.T) {
+	graph, app, identity, signIn := o365Graph, o365OAuthApp, noDefaultIdentityAddO365, o365SignIn
+	original := http.DefaultTransport
+	t.Cleanup(func() {
+		o365Graph, o365OAuthApp, noDefaultIdentityAddO365, o365SignIn = graph, app, identity, signIn
+		http.DefaultTransport = original
+	})
+	cfg := lifecycleTestConfig(t.TempDir())
+	cfg.Microsoft.Apps = map[string]config.MicrosoftApp{"org": {ClientID: "test-client"}}
+	state := testInvocationWithConfig(cfg)
+	ctx := withInvocation(t.Context(), state)
+	mgr, err := newGraphMailManager(state, &store.Source{OAuthApp: sql.NullString{String: "org", Valid: true}})
+	require.NoError(t, err)
+	const delegate = "alex@example.test"
+	var previousID int64
+	for _, tc := range []struct{ mailbox, root, grant, access string }{
+		{delegate, "/v1.0/me", `{"access_token":"personal"}`, "personal"},
+		{"team@example.test", "/v1.0/users/team@example.test", strings.Replace(sharedGraphGrant(t), `"access_token":"old"`, `"access_token":"old","refresh_token":"r","expiry":"2000-01-01T00:00:00Z"`, 1), "fresh"},
+	} {
+		path := mgr.TokenPath(tc.mailbox)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+		require.NoError(t, os.WriteFile(path, []byte(tc.grant), 0600))
+		cmd := newAddO365LocalCmd()
+		cmd.SetContext(ctx)
+		require.NoError(t, cmd.Flags().Parse([]string{"--graph", "--oauth-app=org", "--oauth-preflighted", "--no-default-identity"}))
+		if tc.mailbox != delegate {
+			require.NoError(t, cmd.Flags().Set("sign-in", delegate))
+		}
+		require.NoError(t, runAddO365Local(cmd, []string{tc.mailbox}))
+		s, cleanup, err := openWritableStoreAndInitForIngestInvocation(ctx, state)
+		require.NoError(t, err)
+		sources, err := s.GetSourcesByDisplayName(tc.mailbox)
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		source := sources[0]
+		assert.Equal(t, tc.mailbox, source.Identifier)
+		assert.Equal(t, "org", sourceOAuthApp(source))
+		assert.NotEqual(t, previousID, source.ID)
+		previousID = source.ID
+		var deltas int
+		http.DefaultTransport = testTransport(func(req *http.Request) (*http.Response, error) {
+			var body string
+			if req.URL.Path == "/org/oauth2/v2.0/token" {
+				body = `{"access_token":"fresh","token_type":"Bearer","expires_in":3600}`
+			} else {
+				assert.Equal(t, "Bearer "+tc.access, req.Header.Get("Authorization"))
+				root := tc.root + "/mailFolders"
+				assert.True(t, strings.HasPrefix(req.URL.Path, root), req.URL.Path)
+				switch req.URL.Path {
+				case root:
+					body = `{"value":[{"id":"inbox","displayName":"Inbox"}]}`
+				case root + "/inbox/messages/delta":
+					if deltas > 0 {
+						assert.Equal(t, "next", req.URL.Query().Get("cursor"))
+					}
+					deltas++
+					body = fmt.Sprintf(`{"value":[],"@odata.deltaLink":"https://graph.microsoft.com%s/inbox/messages/delta?cursor=next"}`, root)
+				default:
+					body = fmt.Sprintf(`{"id":%q}`, filepath.Base(req.URL.Path))
+				}
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		for range 2 {
+			sum, err := runMSMailSync(ctx, s, source, nil, state)
+			require.NoError(t, err)
+			assert.Equal(t, source.ID, sum.SourceID)
+		}
+		assert.Equal(t, 2, deltas)
+		cleanup()
+	}
+}

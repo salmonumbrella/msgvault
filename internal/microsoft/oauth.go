@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -808,6 +809,23 @@ type tokenFile struct {
 	TenantID string   `json:"tenant_id,omitempty"`
 }
 
+// Older readers treat an empty scope list as a personal grant. Keep both
+// credentials inside the envelope and advertise only an unsupported scope
+// to readers that cannot interpret the shared mailbox binding.
+const sharedMailFormat = "msmail-shared-v1"
+
+type storedGrant struct {
+	tokenFile
+	Shared *tokenFile `json:"shared_mail,omitempty"`
+}
+
+func (tf tokenFile) checkSharedMail() error {
+	if strings.TrimSpace(tf.Delegate) == "" || strings.TrimSpace(tf.TenantID) == "" || !slices.Contains(tf.Scopes, scopeGraphMailShared) {
+		return errors.New("shared mail grant requires a delegate, tenant and Mail.Read.Shared")
+	}
+	return nil
+}
+
 func (m *Manager) TokenPath(email string) string {
 	safe := sanitizeEmail(email)
 	return filepath.Join(m.tokensDir, "microsoft_"+safe+".json")
@@ -827,7 +845,14 @@ func saveTokenFile(tokensDir, path string, tf tokenFile) error {
 		return err
 	}
 
-	data, err := json.Marshal(tf, jsontext.WithIndent("  "), json.Deterministic(true))
+	stored := storedGrant{tokenFile: tf}
+	if tf.Delegate != "" {
+		if err := tf.checkSharedMail(); err != nil {
+			return err
+		}
+		stored = storedGrant{tokenFile: tokenFile{Scopes: []string{sharedMailFormat}}, Shared: &tf}
+	}
+	data, err := json.Marshal(stored, jsontext.WithIndent("  "), json.Deterministic(true))
 	if err != nil {
 		return err
 	}
@@ -843,11 +868,20 @@ func readTokenFile(path string) (*tokenFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	var tf tokenFile
-	if err := json.Unmarshal(data, &tf); err != nil {
+	var stored storedGrant
+	if err := json.Unmarshal(data, &stored); err != nil {
 		return nil, err
 	}
-	return &tf, nil
+	if stored.Shared != nil {
+		if !slices.Equal(stored.Scopes, []string{sharedMailFormat}) || stored.AccessToken != "" || stored.RefreshToken != "" || stored.Delegate != "" || stored.TenantID != "" {
+			return nil, errors.New("unsupported shared mail grant format")
+		}
+		return stored.Shared, stored.Shared.checkSharedMail()
+	}
+	if stored.Delegate != "" || slices.Contains(stored.Scopes, scopeGraphMailShared) || slices.Contains(stored.Scopes, sharedMailFormat) {
+		return nil, errors.New("missing shared mail grant binding")
+	}
+	return &stored.tokenFile, nil
 }
 
 func (m *Manager) HasToken(email string) bool {

@@ -196,7 +196,7 @@ func runSyncIncrementalLocal(cmd *cobra.Command, args []string) error {
 					continue
 				}
 				if !mgr.HasToken(src.Identifier) {
-					fmt.Printf("Skipping %s (no Microsoft Graph token - run 'add-o365 %s --graph' first)\n", src.Identifier, src.Identifier)
+					fmt.Printf("Skipping %s (no Microsoft Graph token - restore the grant for a shared mailbox or run 'add-o365 %s --graph' for a personal mailbox)\n", src.Identifier, src.Identifier)
 					continue
 				}
 				msmailTargets = append(msmailTargets, src)

@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -184,6 +185,18 @@ func TestAddO365ConsentUsesStoredAndExplicitApp(t *testing.T) {
 			require.NoError(t, cmd.Flags().Set("oauth-app", "other"))
 			_, err = preflightAddO365Authorize(cmd, "USER@example.com")
 			require.ErrorIs(t, err, requestErr)
+			if graph {
+				delete(cfg.Microsoft.Apps, "orgb")
+				_, err = preflightAddO365Authorize(cmd, "USER@example.com")
+				require.ErrorIs(t, err, requestErr)
+				require.ErrorIs(t, runAddO365Local(cmd, []string{"USER@example.com"}), requestErr)
+				oldSignIn := o365SignIn
+				t.Cleanup(func() { o365SignIn = oldSignIn })
+				require.NoError(t, cmd.Flags().Set("sign-in", "alex@example.test"))
+				_, err = preflightAddO365Authorize(cmd, "USER@example.com")
+				require.ErrorContains(t, err, "restore the original OAuth app")
+				require.ErrorContains(t, runAddO365Local(cmd, []string{"USER@example.com"}), "restore the original OAuth app")
+			}
 		})
 	}
 }
@@ -409,7 +422,16 @@ func TestAddO365SharedAppSwitch(t *testing.T) {
 		assert.Contains(t, req.Form.Get("scope"), "Mail.Read.Shared")
 		return nil, requestErr
 	})})
-	shared := `{"delegate":"alex@example.test","tenant_id":"org","access_token":"old"}`
+	for _, blank := range []string{"", "  "} {
+		cmd := newAddO365LocalCmd()
+		cmd.SetContext(ctx)
+		require.NoError(t, cmd.Flags().Parse([]string{"--graph", "--headless", "--oauth-app=b", "--sign-in=alex@example.test"}))
+		_, err = preflightAddO365Authorize(cmd, blank)
+		require.ErrorContains(t, err, "mailbox address cannot be blank")
+		require.ErrorContains(t, runAddO365Local(cmd, []string{blank}), "mailbox address cannot be blank")
+	}
+	assert.Zero(t, requests)
+	shared := sharedGraphGrant(t)
 	for _, tc := range []struct{ grant, flag, want string }{
 		{"", "--sign-in=alex@example.test", "restore"},
 		{`{"access_token":"personal"}`, "--sign-in=alex@example.test", "conflicts"},
@@ -446,4 +468,11 @@ func TestAddO365SharedAppSwitch(t *testing.T) {
 		assert.NoFileExists(t, b)
 	}
 	assert.Equal(t, 2, requests)
+}
+
+func sharedGraphGrant(t *testing.T) string {
+	t.Helper()
+	scopes, err := json.Marshal(append(microsoft.GraphMailScopes(), "https://graph.microsoft.com/Mail.Read.Shared"))
+	require.NoError(t, err)
+	return fmt.Sprintf(`{"scopes":["msmail-shared-v1"],"shared_mail":{"delegate":"alex@example.test","tenant_id":"org","access_token":"old","scopes":%s}}`, scopes)
 }

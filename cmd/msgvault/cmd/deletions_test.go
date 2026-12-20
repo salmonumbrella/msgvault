@@ -757,7 +757,7 @@ func TestPlanCLIDeleteStagedMSMailScopeEscalation(t *testing.T) {
 	assert.True(got.NeedsExecution)
 	assert.False(got.NeedsScopeEscalation)
 
-	require.NoError(os.WriteFile(tokenPath, []byte(`{"delegate":"alex@example.test","access_token":"a"}`), 0600))
+	require.NoError(os.WriteFile(tokenPath, []byte(sharedGraphGrant(t)), 0600))
 	_, err = planCLIDeleteStaged(testCtx, st, req)
 	require.ErrorContains(err, "read-only")
 }

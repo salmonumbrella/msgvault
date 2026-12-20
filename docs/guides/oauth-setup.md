@@ -802,7 +802,9 @@ Microsoft accounts. If Microsoft rejects the check, the old grant stays in place
 
 Run `msgvault add-o365 team@example.com --graph` again to reauthorize. The
 saved grant retains the delegate and tenant, and the account retains its app.
+The saved tenant takes precedence over `--tenant` during reauthorization.
 If the grant is lost, restore it before reauthorizing the shared mailbox.
+Restore the original named app configuration before switching a shared mailbox to a new app.
 Shared mailboxes are read-only, including when the delegate can edit them in Outlook.
 
 ### Microsoft Graph Calendars

@@ -470,7 +470,15 @@ func authorizeO365(cmd *cobra.Command, email string, mailWrite bool, app config.
 		if account != nil {
 			_, currentDir, err = microsoftMailApp(state.cfg, account.OAuthApp)
 			if err != nil {
-				return fmt.Errorf("resolve current OAuth app: %w", err)
+				// A removed app no longer identifies its token directory. Recover
+				// only by verifying personal ownership with the replacement app.
+				if o365SignIn != "" {
+					return fmt.Errorf("restore the original OAuth app before using --sign-in: %w", err)
+				}
+				if err := mgr.AuthorizePersonalMail(cmd.Context(), email); err != nil {
+					return fmt.Errorf("authorization failed: %w", err)
+				}
+				return nil
 			}
 		}
 		err = mgr.AuthorizeMail(cmd.Context(), email, strings.TrimSpace(o365SignIn), currentDir)
