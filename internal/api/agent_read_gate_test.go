@@ -1325,7 +1325,7 @@ func TestAgentPersonRead(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/people"+path, nil)
 		if secret == "" {
-			r.Header.Set("X-API-Key", "owner")
+			r.Header.Set("X-Api-Key", "owner")
 		} else {
 			r.Header.Set(apiprotocol.AgentTokenHeader, secret)
 		}
