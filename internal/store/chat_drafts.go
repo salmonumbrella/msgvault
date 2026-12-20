@@ -20,8 +20,9 @@ const ChatDraftIDPrefix = "chat-draft-"
 // Native keys are copied at creation so a later mapping
 // repair cannot retarget it.
 type ChatDraft struct {
-	Audience string
 	ChatwootDestination
+
+	Audience               string
 	DraftID                string
 	SourceID               int64
 	SourceType             string
@@ -107,10 +108,10 @@ func (s *Store) resolveChatDraftContext(ctx context.Context, q contextRowQuerier
 	var destination ChatwootDestination
 	if dest.sourceType == "chatwoot" {
 		if audience != "customer" && audience != "private-note" {
-			return ChatDraft{}, fmt.Errorf("Chatwoot requires --audience customer or private-note: %w", ErrChatDraftInvalidDestination)
+			return ChatDraft{}, fmt.Errorf("drafts for Chatwoot require --audience customer or private-note: %w", ErrChatDraftInvalidDestination)
 		}
 		id, err := strconv.ParseInt(dest.nativeID.String, 10, 64)
-		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != dest.nativeID.String || dest.conversationType.String != "direct_chat" {
+		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != dest.nativeID.String || dest.conversationType.String != string(MessageExportConversationDirectChat) {
 			return ChatDraft{}, fmt.Errorf("invalid Chatwoot conversation: %w", ErrChatDraftInvalidDestination)
 		}
 		destination, err = ChatwootDestinationFromMetadata(dest.metadata)

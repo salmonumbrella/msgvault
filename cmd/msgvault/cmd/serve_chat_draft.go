@@ -23,6 +23,7 @@ import (
 // the text never reaches the provider's composer.
 type chatDraftOutput struct {
 	draftRecipientAdvisory
+
 	Audience  string `json:"audience,omitempty"`
 	AccountID int64  `json:"account_id,omitzero"`
 	InboxID   int64  `json:"inbox_id,omitzero"`
