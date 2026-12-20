@@ -1313,6 +1313,13 @@ func TestAgentPersonRead(t *testing.T) {
 		assert.JSONEq(t, missing.Body.String(), denied.Body.String())
 	}
 	profilePath := fmt.Sprintf("/%d", c.ID)
+	identities := get(token, profilePath+"/identities", http.StatusOK)
+	var result PersonIdentitiesResponse
+	require.NoError(t, json.Unmarshal(identities.Body.Bytes(), &result))
+	assert.Equal(t, c.ID, result.PersonID)
+	assert.Equal(t, []PersonIdentity{{Kind: "email", Value: "recipient@example.test"}}, result.Identities)
+	assert.NotContains(t, identities.Body.String(), "private-alias")
+
 	profile := get(token, profilePath, 200)
 	assert.Empty(t, profile.Header().Get("ETag"))
 	assert.Equal(t, "no-store", profile.Header().Get("Cache-Control"))
