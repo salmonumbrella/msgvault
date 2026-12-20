@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -460,7 +461,7 @@ func TestBeeperReplyArguments(t *testing.T) {
 		{"--require-thread"}, {"--reply-to=1", "--require-thread=bad"}, {"--reply-to=1", "--require-thread", "--require-thread=false"}, {"--reply-to=1", "--reply-to=2"},
 	} {
 		base := []string{"--source-id=1", "--to=chat", "--body=hi"}
-		args := append(base, flags...)
+		args := slices.Concat(base, flags)
 		_, err := parseDraftComposeArgs(append([]string{"draft-compose"}, args...))
 		assertBeeperDraftCode(t, err, "invalid_args")
 		_, err = parseMessageSendArgs(append([]string{"message", "send"}, args...))

@@ -78,9 +78,10 @@ func parseMessageSendArgs(args []string) (messageSendIntent, error) {
 					return invalidMessageSendArgs("--%s accepts one boolean value", name)
 				}
 			}
-			if name == "json" {
+			switch name {
+			case "json":
 				intent.JSON = enabled
-			} else if name == "require-thread" {
+			case "require-thread":
 				intent.RequireThread = enabled
 			}
 			continue
