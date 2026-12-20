@@ -39,10 +39,12 @@ Default output is `--format json`:
 
 Suppose `list-accounts --json` shows one email source, `reader@example.com`
 with ID 7. Each message has one From address and none have been deleted.
-First check the account's all-time `stats` totals against the cache:
+The cache can lag after a sync. Use `--fresh` to include committed changes
+when checking the account's all-time `stats` totals. If a sync overlaps
+the comparison, rerun the commands once it finishes.
 
 ```bash
-msgvault query "SELECT COUNT(*) AS total_messages,
+msgvault query --fresh "SELECT COUNT(*) AS total_messages,
   COUNT(*) FILTER (WHERE deleted_from_source_at IS NULL) AS active_messages
 FROM v_messages WHERE source_id = 7"
 ```
@@ -53,7 +55,7 @@ filter and `-n 25` caps the list. For one source among several or more than
 25 senders, use SQL with the same UTC date bounds:
 
 ```bash
-msgvault query "SELECT COUNT(*) AS messages,
+msgvault query --fresh "SELECT COUNT(*) AS messages,
   COUNT(DISTINCT conversation_id) AS conversations,
   COUNT(*) FILTER (WHERE conversation_id IS NULL) AS missing_thread_ids,
   COUNT(DISTINCT NULLIF(from_email, '')) AS sender_addresses
@@ -66,9 +68,14 @@ WHERE source_id = 7
 - **4 messages, 2 conversations**. Count a shared thread once across senders.
   Report missing thread IDs separately.
 - **3 people**. The 3 sender addresses each belong to a different confirmed person.
-  Check aliases with `msgvault person identities <person_id> --json`. Count
-  each confirmed person once and report unresolved addresses separately.
-- **1 unique file**. Replace the SELECT list with `id` and keep the same
+  Use `SELECT DISTINCT from_email` with the same FROM and WHERE and append
+  `AND from_email <> ''`. For each address, run
+  `msgvault person directory --address <email> --json`. Substring matches
+  are candidates. Check each candidate's `id` with
+  `msgvault person identities <person_id> --json` for an exact email match.
+  Count each confirmed person ID once across aliases and report unresolved
+  addresses separately.
+- **1 unique file**. Use `SELECT id` with the original 2024
   FROM and WHERE. For each ID, inspect `msgvault show-message <id> --json`
   as in `msgvault-attachments`. Both threads contain the same PDF with the
   same SHA-256 `content_hash`. Count distinct nonempty hashes and report

@@ -85,11 +85,16 @@ func TestRender_AnalyticsCounts(t *testing.T) {
 	require.NotEmpty(t, analytics)
 	for _, want := range []string{
 		"msgvault stats --account reader@example.com --json",
+		`msgvault query --fresh "SELECT COUNT(*) AS total_messages`,
 		"COUNT(*) FILTER (WHERE deleted_from_source_at IS NULL) AS active_messages FROM v_messages WHERE source_id = 7",
 		"msgvault list-senders --json -n 25 --after 2024-01-01 --before 2025-01-01",
+		`msgvault query --fresh "SELECT COUNT(*) AS messages`,
 		"WHERE source_id = 7 AND sent_at >= TIMESTAMP '2024-01-01' AND sent_at < TIMESTAMP '2025-01-01'",
 		"COUNT(DISTINCT conversation_id)", "COUNT(DISTINCT NULLIF(from_email, ''))",
 		"4 messages", "2 conversations", "3 people", "1 unique file",
+		"SELECT DISTINCT from_email", "AND from_email <> ''",
+		"msgvault person directory --address <email> --json",
+		"msgvault person identities <person_id> --json", "exact email match",
 		"different confirmed person", "unresolved addresses",
 		"msgvault show-message <id> --json", "content_hash", "missing hashes",
 	} {
