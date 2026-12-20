@@ -694,15 +694,20 @@ func TestCardDAVDiscoveryPruneUsesGovernanceAwareImportedCleanup(t *testing.T) {
 	st, account, book := newCardDAVResourceStore(t)
 	input := remoteResource(book.CanonicalURL+"removed.vcf", "removed", "Removed", "removed@example.test", `"one"`)
 	preserved := remoteResource(book.CanonicalURL+"preserved.vcf", "preserved", "Preserved", "preserved@example.test", `"one"`)
+	selected := remoteResource(book.CanonicalURL+"selected.vcf", "selected", "Selected", "selected@example.test", `"one"`)
 	_, err := st.ApplyCardDAVSyncPlanContext(t.Context(), store.CardDAVSyncPlan{
 		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
-		SyncRevision: book.SyncRevision, Upserts: []store.CardDAVRemoteResource{input, preserved},
+		SyncRevision: book.SyncRevision, Upserts: []store.CardDAVRemoteResource{input, preserved, selected},
 	})
 	require.NoError(err)
 	mapping, err := st.GetCardDAVResourceContext(t.Context(), book.ID, input.Href)
 	require.NoError(err)
 	require.NotNil(mapping.PersonID)
 	personID := *mapping.PersonID
+	selectedMapping, err := st.GetCardDAVResourceContext(t.Context(), book.ID, selected.Href)
+	require.NoError(err)
+	require.NotNil(selectedMapping.PersonID)
+	selectLocalPerson(t, st, *selectedMapping.PersonID)
 	preservedMapping, err := st.GetCardDAVResourceContext(t.Context(), book.ID, preserved.Href)
 	require.NoError(err)
 	require.NotNil(preservedMapping.PersonID)
@@ -719,6 +724,7 @@ func TestCardDAVDiscoveryPruneUsesGovernanceAwareImportedCleanup(t *testing.T) {
 	})
 	require.NoError(err)
 	assert.Empty(books)
+	assert.Equal([]int64{*selectedMapping.PersonID}, exportedIDs(t, st))
 	_, err = st.GetPersonContext(t.Context(), personID)
 	require.ErrorIs(err, store.ErrPersonNotFound)
 	_, err = st.GetVCardResourceEnvelopeContext(t.Context(), "carddav:1", input.Href)

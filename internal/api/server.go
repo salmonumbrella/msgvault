@@ -884,6 +884,7 @@ func (s *Server) setupRouter() http.Handler {
 	h = s.requestSecurityMiddleware(h)
 	h = s.generalRateLimitMiddleware(h)
 	h = CORSMiddleware(corsConfig)(h)
+	h = s.davMiddleware(h)
 	h = s.timeoutMiddleware(h)
 	next := h
 	h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1560,6 +1561,9 @@ func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
 		ww := newTrackingResponseWriter(w)
 		defer func() {
 			if recovered := recover(); recovered != nil {
+				if err, ok := recovered.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+					panic(http.ErrAbortHandler)
+				}
 				s.logger.Error("panic serving request",
 					"panic", recovered,
 					pathKey, r.URL.Path,

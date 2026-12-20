@@ -142,6 +142,30 @@ func (p PreviewCardDAVPublicationPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
+type DisableCardDAVExportPath struct {
+	PersonID int64 `json:"person_id" validate:"gte=1"`
+}
+
+func (d DisableCardDAVExportPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type EnableCardDAVExportPath struct {
+	PersonID int64 `json:"person_id" validate:"gte=1"`
+}
+
+func (e EnableCardDAVExportPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(e))
+}
+
+type PreviewCardDAVExportPath struct {
+	PersonID int64 `json:"person_id" validate:"gte=1"`
+}
+
+func (p PreviewCardDAVExportPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
 type DeleteCLICollectionPath struct {
 	// Name Collection name
 	Name string `json:"name" validate:"required"`

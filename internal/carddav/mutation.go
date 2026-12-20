@@ -299,7 +299,7 @@ func (s *Service) renderPublicationEnvelope(
 func (s *Service) preparePublicationEnvelope(source *store.CardDAVPublicationReviewSource) (vcard.ResourceEnvelope, error) {
 	person, book, resource, snapshot := source.Person, source.Book, source.Resource, source.Snapshot
 	var err error
-	var envelope vcard.ResourceEnvelope
+	var envelope, prepared vcard.ResourceEnvelope
 	version := publicationVersion(book.SupportedVCardVersions)
 	if resource != nil {
 		if source.Envelope == nil {
@@ -313,24 +313,39 @@ func (s *Service) preparePublicationEnvelope(source *store.CardDAVPublicationRev
 		if err != nil {
 			return vcard.ResourceEnvelope{}, err
 		}
+		prepared, err = projectEnvelope(snapshot, envelope)
 	} else {
-		href, err := s.publicationHref(book.CanonicalURL, person.VCardUID)
+		var href string
+		href, err = s.publicationHref(book.CanonicalURL, person.VCardUID)
 		if err != nil {
 			return vcard.ResourceEnvelope{}, err
 		}
-		// The projector must own FN so scalar renames update it and a typed
-		// formatted name can replace it. Rendering supplies a nameless fallback.
-		raw := []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:" + vcard.EscapeText(person.VCardUID) +
-			"\r\nEND:VCARD\r\n")
-		envelope, err = vcard.ParseResourceEnvelope(raw)
-		if err != nil {
-			return vcard.ResourceEnvelope{}, err
-		}
-		envelope.SourceRef = fmt.Sprintf("carddav:%d", book.ID)
-		envelope.SourceResourceUID = href
-		envelope.Href = envelope.SourceResourceUID
-		envelope.CanonicalPersonUID = person.VCardUID
+		prepared, err = freshProjection(snapshot, href, fmt.Sprintf("carddav:%d", book.ID))
 	}
+	if err != nil {
+		return vcard.ResourceEnvelope{}, err
+	}
+	return prepared.PrepareWireRender(version)
+}
+
+func freshProjection(snapshot *store.PersonVCardSnapshot, href, sourceRef string) (vcard.ResourceEnvelope, error) {
+	person := snapshot.Profile.Person
+	// The projector must own FN so scalar renames update it and a typed
+	// formatted name can replace it. Rendering supplies a nameless fallback.
+	raw := []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:" + vcard.EscapeText(person.VCardUID) +
+		"\r\nEND:VCARD\r\n")
+	envelope, err := vcard.ParseResourceEnvelope(raw)
+	if err != nil {
+		return vcard.ResourceEnvelope{}, err
+	}
+	envelope.SourceRef = sourceRef
+	envelope.SourceResourceUID = href
+	envelope.Href = envelope.SourceResourceUID
+	envelope.CanonicalPersonUID = person.VCardUID
+	return projectEnvelope(snapshot, envelope)
+}
+
+func projectEnvelope(snapshot *store.PersonVCardSnapshot, envelope vcard.ResourceEnvelope) (vcard.ResourceEnvelope, error) {
 	prepared, err := vcardmap.ProjectPersonEnvelope(*snapshot, envelope)
 	if err != nil {
 		return vcard.ResourceEnvelope{}, fmt.Errorf("project person for CardDAV publication: %w", err)
@@ -348,7 +363,7 @@ func (s *Service) preparePublicationEnvelope(source *store.CardDAVPublicationRev
 			return vcard.ResourceEnvelope{}, err
 		}
 	}
-	return prepared.PrepareWireRender(version)
+	return prepared, nil
 }
 
 func publicationVersion(advertised []string) vcard.Version {

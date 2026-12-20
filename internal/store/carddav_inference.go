@@ -1361,14 +1361,7 @@ func (s *Store) lockCardDAVPublicationOperationTx(ctx context.Context, tx *logge
 	if err := s.lockCardDAVPublicationTargetTx(ctx, tx, bookID); err != nil {
 		return nil, err
 	}
-	if err := s.lockIdentityMutationTxContext(ctx, tx); err != nil {
-		return nil, err
-	}
-
-	if s.cardDAVReviewPersonLockHook != nil {
-		s.cardDAVReviewPersonLockHook()
-	}
-	if err := s.lockPersonVCardProjectionTx(ctx, tx, personID, ""); err != nil {
+	if err := s.lockCardDAVReviewPersonTx(ctx, tx, personID, ""); err != nil {
 		return nil, err
 	}
 	current, err := getCardDAVPublicationFrom(ctx, tx, personID, s.dialect.SelectForUpdate())

@@ -664,7 +664,9 @@ func ensurePersonMergeCardDAVStateTx(
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM carddav_publications WHERE person_id IN (?, ?)
  UNION ALL SELECT 1 FROM carddav_conflicts c JOIN carddav_resources r ON r.address_book_id=c.address_book_id AND r.href=c.href WHERE c.status='unresolved' AND c.local_mutation_intent IS NOT NULL AND r.person_id IN (?,?)
-	)`, survivorID, absorbedID, survivorID, absorbedID).Scan(&published); err != nil {
+ UNION ALL SELECT 1 FROM carddav_exports WHERE person_id=?
+		AND NOT EXISTS (SELECT 1 FROM carddav_exports WHERE person_id=?)
+	)`, survivorID, absorbedID, survivorID, absorbedID, absorbedID, survivorID).Scan(&published); err != nil {
 		return fmt.Errorf("check person merge CardDAV publications: %w", err)
 	}
 	if published {
@@ -2151,13 +2153,13 @@ func (s *Store) reconcilePersonDailyNotesTx(
 	}
 	for _, entryID := range entryIDs {
 		originalKey, err := personMergeIntegerRowKey(
-			[]string{"entry_id", "person_id"}, entryID, absorbedID,
+			[]string{"entry_id", personMergePersonIDColumn}, entryID, absorbedID,
 		)
 		if err != nil {
 			return err
 		}
 		currentKey, err := personMergeIntegerRowKey(
-			[]string{"entry_id", "person_id"}, entryID, survivorID,
+			[]string{"entry_id", personMergePersonIDColumn}, entryID, survivorID,
 		)
 		if err != nil {
 			return err

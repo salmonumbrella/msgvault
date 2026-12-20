@@ -423,6 +423,76 @@ type ListCardDAVRunsErrorResponseJSON503 = ErrorResponse
 
 type ListCardDAVRunsErrorResponseJSONDefault = ErrorResponse
 
+type ListCardDAVDevicesResponse = CardDAVDevicesResponse
+
+type ListCardDAVDevicesErrorResponse = ErrorResponse
+
+type ListCardDAVDevicesErrorResponseJSON = ErrorResponse
+
+type ListCardDAVDevicesErrorResponseJSONDefault = ErrorResponse
+
+type IssueCardDAVDeviceResponse = CardDAVDeviceResponse
+
+type IssueCardDAVDeviceErrorResponse = ErrorResponse
+
+type IssueCardDAVDeviceErrorResponseJSON = ErrorResponse
+
+type IssueCardDAVDeviceErrorResponseJSONDefault = ErrorResponse
+
+type RevokeCardDAVDeviceResponse = StatusMessageResponse
+
+type RevokeCardDAVDeviceErrorResponse = ErrorResponse
+
+type RevokeCardDAVDeviceErrorResponseJSON = ErrorResponse
+
+type RevokeCardDAVDeviceErrorResponseJSON500 = ErrorResponse
+
+type RevokeCardDAVDeviceErrorResponseJSON503 = ErrorResponse
+
+type RevokeCardDAVDeviceErrorResponseJSONDefault = ErrorResponse
+
+type DisableCardDAVExportResponse = StatusMessageResponse
+
+type DisableCardDAVExportErrorResponse = ErrorResponse
+
+type DisableCardDAVExportErrorResponseJSON = ErrorResponse
+
+type DisableCardDAVExportErrorResponseJSON500 = ErrorResponse
+
+type DisableCardDAVExportErrorResponseJSON503 = ErrorResponse
+
+type DisableCardDAVExportErrorResponseJSONDefault = ErrorResponse
+
+type EnableCardDAVExportResponse = StatusMessageResponse
+
+type EnableCardDAVExportErrorResponse = ErrorResponse
+
+type EnableCardDAVExportErrorResponseJSON = ErrorResponse
+
+type EnableCardDAVExportErrorResponseJSON409 = ErrorResponse
+
+type EnableCardDAVExportErrorResponseJSON413 = ErrorResponse
+
+type EnableCardDAVExportErrorResponseJSON500 = ErrorResponse
+
+type EnableCardDAVExportErrorResponseJSON503 = ErrorResponse
+
+type EnableCardDAVExportErrorResponseJSONDefault = ErrorResponse
+
+type PreviewCardDAVExportResponse = ExportPreview
+
+type PreviewCardDAVExportErrorResponse = ErrorResponse
+
+type PreviewCardDAVExportErrorResponseJSON = ErrorResponse
+
+type PreviewCardDAVExportErrorResponseJSON413 = ErrorResponse
+
+type PreviewCardDAVExportErrorResponseJSON500 = ErrorResponse
+
+type PreviewCardDAVExportErrorResponseJSON503 = ErrorResponse
+
+type PreviewCardDAVExportErrorResponseJSONDefault = ErrorResponse
+
 type GetCardDAVStatusResponse = CardDAVStatusResponse
 
 type GetCardDAVStatusErrorResponse = ErrorResponse
@@ -5055,6 +5125,107 @@ type ListCardDAVRunsResp struct {
 	JSON500      *ListCardDAVRunsErrorResponseJSON
 	JSON503      *ListCardDAVRunsErrorResponseJSON503
 	JSONDefault  *ListCardDAVRunsErrorResponseJSONDefault
+}
+
+type ListCardDAVDevicesResp503Headers struct {
+	RetryAfter string `header:"Retry-After"`
+}
+
+type ListCardDAVDevicesResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListCardDAVDevicesResponse
+	JSON500      *ListCardDAVDevicesErrorResponse
+	JSON503      *ListCardDAVDevicesErrorResponseJSON
+	Headers503   *ListCardDAVDevicesResp503Headers
+	JSONDefault  *ListCardDAVDevicesErrorResponseJSONDefault
+}
+
+type IssueCardDAVDeviceResp503Headers struct {
+	RetryAfter string `header:"Retry-After"`
+}
+
+type IssueCardDAVDeviceResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *IssueCardDAVDeviceResponse
+	JSON500      *IssueCardDAVDeviceErrorResponse
+	JSON503      *IssueCardDAVDeviceErrorResponseJSON
+	Headers503   *IssueCardDAVDeviceResp503Headers
+	JSONDefault  *IssueCardDAVDeviceErrorResponseJSONDefault
+}
+
+type RevokeCardDAVDeviceResp503Headers struct {
+	RetryAfter string `header:"Retry-After"`
+}
+
+type RevokeCardDAVDeviceResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *RevokeCardDAVDeviceResponse
+	JSON400      *RevokeCardDAVDeviceErrorResponse
+	JSON404      *RevokeCardDAVDeviceErrorResponseJSON
+	JSON500      *RevokeCardDAVDeviceErrorResponseJSON500
+	JSON503      *RevokeCardDAVDeviceErrorResponseJSON503
+	Headers503   *RevokeCardDAVDeviceResp503Headers
+	JSONDefault  *RevokeCardDAVDeviceErrorResponseJSONDefault
+}
+
+type DisableCardDAVExportResp503Headers struct {
+	RetryAfter string `header:"Retry-After"`
+}
+
+type DisableCardDAVExportResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *DisableCardDAVExportResponse
+	JSON400      *DisableCardDAVExportErrorResponse
+	JSON404      *DisableCardDAVExportErrorResponseJSON
+	JSON500      *DisableCardDAVExportErrorResponseJSON500
+	JSON503      *DisableCardDAVExportErrorResponseJSON503
+	Headers503   *DisableCardDAVExportResp503Headers
+	JSONDefault  *DisableCardDAVExportErrorResponseJSONDefault
+}
+
+type EnableCardDAVExportResp503Headers struct {
+	RetryAfter string `header:"Retry-After"`
+}
+
+type EnableCardDAVExportResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *EnableCardDAVExportResponse
+	JSON400      *EnableCardDAVExportErrorResponse
+	JSON404      *EnableCardDAVExportErrorResponseJSON
+	JSON409      *EnableCardDAVExportErrorResponseJSON409
+	JSON413      *EnableCardDAVExportErrorResponseJSON413
+	JSON500      *EnableCardDAVExportErrorResponseJSON500
+	JSON503      *EnableCardDAVExportErrorResponseJSON503
+	Headers503   *EnableCardDAVExportResp503Headers
+	JSONDefault  *EnableCardDAVExportErrorResponseJSONDefault
+}
+
+type PreviewCardDAVExportResp503Headers struct {
+	RetryAfter string `header:"Retry-After"`
+}
+
+type PreviewCardDAVExportResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *PreviewCardDAVExportResponse
+	JSON400      *PreviewCardDAVExportErrorResponse
+	JSON404      *PreviewCardDAVExportErrorResponseJSON
+	JSON413      *PreviewCardDAVExportErrorResponseJSON413
+	JSON500      *PreviewCardDAVExportErrorResponseJSON500
+	JSON503      *PreviewCardDAVExportErrorResponseJSON503
+	Headers503   *PreviewCardDAVExportResp503Headers
+	JSONDefault  *PreviewCardDAVExportErrorResponseJSONDefault
 }
 
 type GetCardDAVStatusResp503Headers struct {
