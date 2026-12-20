@@ -79,6 +79,7 @@ type APIMessage struct {
 	ConversationTitle    string
 	ConversationType     string
 	Calendar             *CalendarProjection
+	BeeperStatus         *BeeperStatus
 	ID                   int64
 	SourceID             int64
 	SourceMessageID      string
@@ -325,7 +326,7 @@ func (s *Store) GetMessageContext(ctx context.Context, id int64) (*APIMessage, e
 			m.size_estimate,
 			m.is_from_me,
 			m.deleted_from_source_at,
-			m.metadata
+			COALESCE(m.message_type = 'beeper' AND m.source_is_from_me, FALSE), m.metadata
 		FROM messages m
 		LEFT JOIN message_recipients mr ON mr.id = (
 			SELECT mr2.id FROM message_recipients mr2
@@ -344,6 +345,7 @@ func (s *Store) GetMessageContext(ctx context.Context, id int64) (*APIMessage, e
 	// keeps the API consistent and tolerant of either driver.
 	var sentAt, deletedAt nullableTimestamp
 	var isFromMe sql.NullBool
+	var outgoingBeeper bool
 	var metadata sql.NullString
 	err := s.db.QueryRowContext(ctx, query, append([]any{id}, scopeArgs...)...).Scan(
 		&m.ID,
@@ -366,6 +368,7 @@ func (s *Store) GetMessageContext(ctx context.Context, id int64) (*APIMessage, e
 		&m.SizeEstimate,
 		&isFromMe,
 		&deletedAt,
+		&outgoingBeeper,
 		&metadata,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -375,6 +378,9 @@ func (s *Store) GetMessageContext(ctx context.Context, id int64) (*APIMessage, e
 		return nil, err
 	}
 	m.ImportedRecords = mailrecords.ImportedFromMetadata(metadata.String)
+	if outgoingBeeper {
+		m.BeeperStatus = ParseBeeperStatus(metadata.String)
+	}
 	m.RelatedMessageID = RelatedMessageCandidate(m.ID, m.MessageType, metadata.String)
 	if m.MessageType == messageTypeCalendarEvent {
 		m.Calendar = ParseCalendarProjection(metadata.String)

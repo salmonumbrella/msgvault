@@ -288,3 +288,58 @@ func TestAgentAttachmentChunksReauthorize(t *testing.T) {
 		})
 	}
 }
+
+func TestBeeperReceiptAgentReads(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	add := func(identifier string, outgoing bool) (int64, int64) {
+		t.Helper()
+		src, err := st.GetOrCreateSource("beeper", identifier)
+		require.NoError(t, err)
+		conv, err := st.EnsureConversation(ctx, src.ID, "chat-"+identifier, "Synthetic")
+		require.NoError(t, err)
+		id, err := st.UpsertMessage(&store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: "item-" + identifier, MessageType: "beeper", IsFromMe: outgoing})
+		require.NoError(t, err)
+		require.NoError(t, st.SetMessageMetadataContext(ctx, id, sql.NullString{Valid: true, String: `{"beeper_status":{"seen_by_any":false,"seen_observed_at":"2026-10-05T12:00:00Z","send_status":"private","send_observed_at":"2026-10-05T12:00:00Z","error":"private","deliveredToUsers":["private"]}}`}))
+		return src.ID, id
+	}
+	source, id := add("permitted", true)
+	_, other := add("outside", true)
+	_, incoming := add("incoming", false)
+	srv := api.NewServerWithOptions(api.ServerOptions{Config: &config.Config{Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: slog.New(slog.DiscardHandler)})
+	server := httptest.NewServer(srv.Router())
+	t.Cleanup(server.Close)
+	owner, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: "owner", AllowInsecure: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close() })
+	msg, err := owner.GetMessageContext(ctx, incoming)
+	require.NoError(t, err)
+	assert.Nil(t, msg.BeeperStatus)
+	grant, err := owner.IssueAgentToken(ctx, "receipt reader", []string{"message.read"}, []int64{source}, nil, nil, time.Time{})
+	require.NoError(t, err)
+	agent, err := daemonclient.New(daemonclient.Config{URL: server.URL, AgentToken: grant.Secret, AllowInsecure: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = agent.Close() })
+	session := task5ConnectClient(t, agentServeOptions(t, agent), true)
+	for _, tool := range []string{ToolGetMessage, ToolListThread} {
+		t.Run(tool, func(t *testing.T) {
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: map[string]any{"id": id}})
+			require.NoError(t, err)
+			require.False(t, result.IsError, task5SDKResultText(result))
+			assert.NotContains(t, task5SDKResultText(result), "private")
+			data := task5StructuredAs[map[string]any](t, result)
+			if tool == ToolListThread {
+				messages, ok := data["messages"].([]any)
+				require.True(t, ok)
+				require.Len(t, messages, 1)
+				data, ok = messages[0].(map[string]any)
+				require.True(t, ok)
+			}
+			assert.Equal(t, map[string]any{"seen_by_any": false, "seen_observed_at": "2026-10-05T12:00:00Z"}, data["beeper_status"])
+			denied, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: map[string]any{"id": other}})
+			require.NoError(t, err)
+			assert.True(t, denied.IsError)
+			assert.NotContains(t, task5SDKResultText(denied), "beeper_status")
+		})
+	}
+}

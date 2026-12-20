@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-08"
+last_edited: "2026-12-20"
 title: Beeper
 description: Archive every chat network connected to Beeper Desktop through its local API.
 ---
@@ -30,6 +30,25 @@ Beeper token without requiring `[[beeper.drafts]]`; it requires `--whole-chat`,
 refuses merged chats and mismatched chat identities, and is not available to
 `--incoming-sender`-restricted delegated grants. See
 [archive and unarchive](../cli-reference.md#archive-and-unarchive).
+
+## Delivery and read receipts
+
+Message and thread JSON, including MCP `get_message` and `list_thread`, can
+include `beeper_status` for messages you sent. Each field depends on what
+the bridge reported.
+
+- `send_status` describes the send attempt. A successful send alone does
+  not confirm delivery.
+- `delivered_to_any: true` means Beeper listed at least one recipient.
+- `seen_by_any: true` means Beeper reported at least one read receipt.
+  An explicit `false` differs from a missing field, which means unknown.
+  One receipt in a group says nothing about the other members.
+
+`send_observed_at`, `delivery_observed_at`, and `seen_observed_at` record
+when sync observed each value change, in UTC. The actual events may have
+happened earlier. Sync keeps the last explicit report for each field and
+refreshes it only when it revisits that message. Reading the archive never
+requests receipts from Beeper or marks a message read.
 
 ## Prerequisites
 
