@@ -25,10 +25,12 @@ type AttachmentSender struct {
 func (c *Client) SyncSender(ctx context.Context, occurrence SenderOccurrence, sender AttachmentSender, beforeWrite func() error) error {
 	type claim struct {
 		AttachmentSender
+
 		Revision int64 `json:"revision"`
 	}
 	request := struct {
 		SenderOccurrence
+
 		Sender *claim `json:"sender,omitempty"`
 	}{SenderOccurrence: occurrence}
 	post := func() (int64, error) {

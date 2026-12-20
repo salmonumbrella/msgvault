@@ -52,6 +52,7 @@ func TestSyncSenderZeroRevisionWithdrawalAndConflict(t *testing.T) {
 		var body struct {
 			Sender *struct {
 				AttachmentSender
+
 				Revision *int64 `json:"revision"`
 			} `json:"sender"`
 		}
