@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	jsonv1 "encoding/json"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"strconv"
@@ -98,14 +97,10 @@ func returnedIDs(name string, output any) []archiveID {
 	if paths == nil || output == nil {
 		return nil
 	}
-	// The SDK and exact attribute handler both return validated JSON bytes.
-	raw, ok := output.(jsonv1.RawMessage)
+	// With JSON v2, the SDK's json.RawMessage aliases jsontext.Value.
+	raw, ok := output.(jsontext.Value)
 	if !ok {
-		exact, ok := output.(jsontext.Value)
-		if !ok {
-			return nil
-		}
-		raw = jsonv1.RawMessage(exact)
+		return nil
 	}
 	var root map[string]any
 	if json.Unmarshal(raw, &root, jsonexact.PreserveNumbers) != nil || root["error"] != nil {

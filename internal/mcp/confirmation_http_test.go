@@ -154,7 +154,6 @@ func TestHTTPSeenIDsBeforeConfirmation(t *testing.T) {
 	require.NotEmpty(t, call(handler, ToolDraftDelete, "d1", token, nil)["requestState"])
 	connection = apiprotocol.WithConnection(t.Context(), nil)
 	assert.Equal(t, true, call(handler, ToolDraftDelete, "d1", token, nil)["isError"])
-
 }
 
 func TestHTTPIDContextDiscovery(t *testing.T) {

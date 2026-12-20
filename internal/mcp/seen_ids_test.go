@@ -382,7 +382,7 @@ func TestSeenRenderedResults(t *testing.T) {
 	t.Cleanup(closeHandler)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	client := task5ConnectTransport(t, t.Context(), &sdkmcp.StreamableClientTransport{Endpoint: server.URL + "/mcp"})
+	client := task5ConnectTransport(t.Context(), t, &sdkmcp.StreamableClientTransport{Endpoint: server.URL + "/mcp"})
 	lookup, err := client.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolTimeline, Arguments: map[string]any{}})
 	require.NoError(t, err)
 	require.False(t, lookup.IsError)

@@ -431,10 +431,10 @@ func task5ConnectServer(t *testing.T, server *sdkmcp.Server) *sdkmcp.ClientSessi
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, serverSession.Close()) })
 
-	return task5ConnectTransport(t, ctx, clientTransport)
+	return task5ConnectTransport(ctx, t, clientTransport)
 }
 
-func task5ConnectTransport(t *testing.T, ctx context.Context, clientTransport sdkmcp.Transport) *sdkmcp.ClientSession {
+func task5ConnectTransport(ctx context.Context, t *testing.T, clientTransport sdkmcp.Transport) *sdkmcp.ClientSession {
 	t.Helper()
 	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "msgvault-contract-test", Version: "contract-test-version"}, nil)
 	clientSession, err := client.Connect(ctx, clientTransport, nil)
