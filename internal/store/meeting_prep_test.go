@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"database/sql"
 	"fmt"
-	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -326,15 +326,9 @@ func TestPrepareMeetingReadsOnlyRelatedLinks(t *testing.T) {
 
 func meetingSQLTrace(t *testing.T) *bytes.Buffer {
 	t.Helper()
-	var trace bytes.Buffer
-	previous := slog.Default()
 	ConfigureSQLLogging(SQLLogOptions{FullTrace: true, SlowMs: -1})
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&trace, nil)))
-	t.Cleanup(func() {
-		slog.SetDefault(previous)
-		ConfigureSQLLogging(SQLLogOptions{})
-	})
-	return &trace
+	t.Cleanup(func() { ConfigureSQLLogging(SQLLogOptions{}) })
+	return captureSlog(t)
 }
 
 func TestPrepareMeetingBatchesContactReads(t *testing.T) {
@@ -383,6 +377,7 @@ func TestPrepareMeetingServiceContacts(t *testing.T) {
 	}
 	want := add("Person")
 	add("Unrelated")
+	add("René")
 	_, id := calendarFixture(t, st, "event-example", calendarRaw)
 	// Google preparation needs only the projection, even when the
 	// archived payload can no longer be decompressed.
@@ -391,6 +386,22 @@ func TestPrepareMeetingServiceContacts(t *testing.T) {
 	p, err := st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d", id), false)
 	require.NoError(t, err)
 	assert.Equal(t, []string{fmt.Sprintf("person:%d", want)}, p.CardRefs)
+	trace := meetingSQLTrace(t)
+	matches := map[string]*personCreateMatches{"person@example.com": nil}
+	for _, n := range []int{500, 501, 1001} {
+		for len(matches) < n {
+			matches[fmt.Sprintf("guest%d@example.com", len(matches))] = nil
+		}
+		trace.Reset()
+		start := time.Now()
+		_, err := st.meetingGuestMatches(ctx, matches, nil)
+		require.NoError(t, err)
+		t.Logf("%d addresses: %s", n, time.Since(start))
+		assert.True(t, matches["person@example.com"].people[want])
+		assert.Len(t, matches, n)
+		assert.Equal(t, 2, strings.Count(trace.String(), "normalization NOT IN"))
+	}
+
 }
 
 func meetingInvitation(attendees []string) string {
@@ -449,4 +460,60 @@ func TestPrepareMeetingBatchesOwnerReads(t *testing.T) {
 	assert.Len(t, p.External, 500)
 	assert.Empty(t, p.CardRefs)
 	assert.Equal(t, 1, strings.Count(strings.ToLower(trace.String()), "person_participants"))
+}
+
+func TestPrepareMeetingDuplicateReplies(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	const missing = `{"email":"GUEST@example.com"}`
+	const declined = `{"email":"away@example.com","responseStatus":"declined"}`
+	_, id := calendarFixture(t, st, "event-example", calendarRaw)
+	for _, tc := range []struct{ status, want string }{
+		{"tentative", "tentative"}, {"needsAction", "needs_action"}, {"declined", "declined"},
+	} {
+		known := fmt.Sprintf(`{"email":"guest@example.com","responseStatus":%q}`, tc.status)
+		for _, pair := range [][]string{{missing, known}, {known, missing}} {
+			raw := meetingInvitation(append(pair, declined, declined))
+			require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(raw), "gcal_json"))
+			p, err := st.PrepareMeetingContext(t.Context(), fmt.Sprintf("evt:%d", id), false)
+			require.NoError(t, err)
+			assert.Equal(t, 2, p.Excluded.Duplicates)
+			if tc.want == "declined" {
+				assert.Empty(t, p.External)
+				assert.Equal(t, 2, p.Excluded.DeclinedGuests)
+				continue
+			}
+			assert.Equal(t, 1, p.Excluded.DeclinedGuests)
+			require.Len(t, p.External, 1)
+			assert.Equal(t, tc.want, p.External[0].RSVP)
+		}
+	}
+}
+
+func TestPrepareMeetingGraphDeletedEdit(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	ctx := t.Context()
+	const master = `{"id":"weekly","type":"seriesMaster","isAllDay":false,
+ "start":{"dateTime":"2027-03-09T14:00:00","timeZone":"UTC"},
+ "end":{"dateTime":"2027-03-09T14:30:00","timeZone":"UTC"},
+ "recurrence":{"pattern":{"type":"weekly","interval":1,"daysOfWeek":["tuesday"]},
+ "range":{"type":"numbered","numberOfOccurrences":2,"recurrenceTimeZone":"UTC"}}}`
+	id := meetingGraphFixture(t, st, "weekly", master)
+	edit := meetingGraphFixture(t, st, "edit", `{"id":"edit","type":"exception","seriesMasterId":"weekly","isAllDay":false,
+ "originalStart":"2027-03-16T14:00:00Z","originalStartTimeZone":"UTC",
+ "start":{"dateTime":"2027-03-16T15:00:00","timeZone":"UTC"},
+ "end":{"dateTime":"2027-03-16T15:30:00","timeZone":"UTC"}}`)
+	ref := fmt.Sprintf("evt:%d", edit)
+	occ, err := st.GetCalendarOccurrenceContext(ctx, ref)
+	require.NoError(t, err)
+	require.NoError(t, st.MarkMessagesDeletedBatch(ctx, occ.SourceID, []string{"weekly", "edit"}))
+	p, err := st.PrepareMeetingContext(ctx, ref, false)
+	require.NoError(t, err)
+	assert.Empty(t, p.Skipped)
+	cancelled := strings.TrimSuffix(master, "}") + `,"cancelledOccurrences":["OID.weekly.2027-03-16"]}`
+	require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(cancelled), calevent.MSGraphRawFormat))
+	for _, r := range []string{ref, fmt.Sprintf("evt:%d@20270316T140000Z", id)} {
+		p, err = st.PrepareMeetingContext(ctx, r, false)
+		require.NoError(t, err)
+		assert.Equal(t, "cancelled", p.Skipped)
+	}
 }
