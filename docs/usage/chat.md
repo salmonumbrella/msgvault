@@ -1342,7 +1342,10 @@ each message, conversation, person, managed draft, or deletion row ID in a
 successful tool result. For a pasted ID or after reconnecting, look it up
 again. For example, call `get_message` with `{"id":42}` before using
 `message_id: 42` in `draft_reply`. Use the returned `conversation_id` for
-chat drafts. For a pasted conversation number, call `list_messages` with
+chat drafts. For Beeper drafts using `to`, call `find_chat` and use the returned
+`source_conversation_id` with its matching `source_id`. Delegated callers can
+use `list_messages` when it returns both fields. Email addresses need no prior
+lookup. For a pasted conversation number, call `list_messages` with
 `conversation_id` and use the value in the result. For recurring meetings,
 copy the full occurrence reference from `list_calendar_events`. Viewing one
 occurrence does not authorize another date. For Kata, call

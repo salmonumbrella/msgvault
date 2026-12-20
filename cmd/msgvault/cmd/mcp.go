@@ -185,11 +185,13 @@ func delegatedMCPServeOptions(ctx context.Context, st *daemonclient.Client) (mcp
 		return mcpserver.ServeOptions{}, fmt.Errorf("read agent grant: %w", err)
 	}
 	families := &mcpserver.ArchiveFamilies{}
+	granted := make([]daemonclient.CLIAccount, 0, len(grant.Sources))
 	for _, source := range grant.Sources {
+		granted = append(granted, daemonclient.CLIAccount{ID: source.ID, Identifier: source.Identifier, Type: source.Type})
 		addMCPSourceFamilies(families, source.Type)
 	}
 	opts := mcpserver.ServeOptions{
-		Drafts: daemonMCPDraftRunner{client: st}, DraftCommands: mcpDraftCommands(true), DelegatedOnly: true,
+		Drafts: daemonMCPDraftRunner{client: st, granted: granted}, DraftCommands: mcpDraftCommands(true), DelegatedOnly: true,
 		Engine: daemonclient.NewEngineAdapter(st), AttachmentReader: st,
 		Calendar: st, CalEvents: st, Timeline: st, GrantPermissions: grant.Permissions, Families: families,
 		Meetings: st, MeetingRecords: true, MeetingSuggestions: true,

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/msgvault/internal/jsonexact"
+	"go.kenn.io/msgvault/internal/personcard"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -150,6 +151,34 @@ func returnedIDs(name string, output any) []archiveID {
 		}
 	}
 	collect(root, paths)
+	if name == ToolGetPersonCard && numericID(root["schema_version"]) == "1" {
+		for _, path := range []string{"card.items.cite.ref", "card.items.cite.evidence_ref", "card.meetings.recent.ref", "card.last_interaction.ref", "card.brief.citations", "card.brief.evidence"} {
+			walkIDPath(root, path, func(raw any) {
+				ref, _ := raw.(string)
+				if !personcard.ValidCitationRef(ref) {
+					return
+				}
+				if prefix, value, _ := strings.Cut(ref, ":"); prefix == "message" || prefix == "meeting" {
+					ref = "msg:" + value
+				}
+				ids = appendReference(ids, ref, false)
+			})
+		}
+	}
+	if name == ToolFindChat || name == ToolListMessages {
+		path := "results"
+		if name == ToolListMessages {
+			path = "data"
+		}
+		walkIDPath(root, path, func(raw any) {
+			row, _ := raw.(map[string]any)
+			source := numericID(row[toolArgSourceID])
+			chat, _ := row["source_conversation_id"].(string)
+			if source != "" && chat != "" && (name == ToolListMessages || row["source_type"] == "beeper") {
+				ids = append(ids, providerChat(source, chat))
+			}
+		})
+	}
 	if name == "get_person_network" {
 		walkIDPath(root, "nodes", func(value any) {
 			node, _ := value.(map[string]any)

@@ -33,7 +33,17 @@ func mcpDraftCommands(delegated bool) []string {
 	return commands
 }
 
-type daemonMCPDraftRunner struct{ client *daemonclient.Client }
+type daemonMCPDraftRunner struct {
+	client  *daemonclient.Client
+	granted []daemonclient.CLIAccount
+}
+
+func (r daemonMCPDraftRunner) DraftSources(ctx context.Context) ([]daemonclient.CLIAccount, error) {
+	if r.granted != nil {
+		return r.granted, nil
+	}
+	return r.client.GetCLIAccounts(ctx)
+}
 
 func (r daemonMCPDraftRunner) RunDraftCommand(ctx context.Context, request mcpserver.DraftCommandRequest) (mcpserver.DraftCommandResult, error) {
 	var result mcpserver.DraftCommandResult

@@ -26,6 +26,7 @@ const (
 	draftID        idKind = "draft"
 	rowKey         idKind = "selection row"
 	occurrenceID   idKind = "calendar occurrence"
+	providerChatID idKind = "Beeper chat"
 	maxSeenIDs            = 2 * maxLimit
 )
 
@@ -36,6 +37,10 @@ var lookupTool = map[idKind]string{
 	personID:       ToolGetPersonProfile,
 	draftID:        ToolDraftGet,
 	rowKey:         toolExploreDeletionSelection,
+}
+
+func providerChat(source, chat string) archiveID {
+	return archiveID{providerChatID, source + ":" + chat}
 }
 
 type archiveID struct {
@@ -229,9 +234,6 @@ func requestedIDs(args map[string]any) ([]requestedID, error) {
 			}
 		case "draft_id":
 			value, _ := raw.(string)
-			if err := validateDraftPosition(value); err != nil {
-				return nil, err
-			}
 			if value == "" {
 				return nil, errors.New("draft_id must be nonempty")
 			}
@@ -245,6 +247,18 @@ func requestedIDs(args map[string]any) ([]requestedID, error) {
 		}
 	}
 	return ids, nil
+}
+
+func (c *idCall) checkArguments(args map[string]any) error {
+	if id, ok := args["draft_id"].(string); ok {
+		if err := validateDraftPosition(id); err != nil {
+			return err
+		}
+	}
+	if !c.write {
+		return nil
+	}
+	return c.store.check(c.key, args)
 }
 
 func (s *seenIDs) check(key idSession, args map[string]any) error {

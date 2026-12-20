@@ -12,14 +12,23 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/daemonclient"
 )
 
 type draftTestRunner struct {
+	sources []daemonclient.CLIAccount
 	lookup  bool
 	result  DraftCommandResult
 	err     error
 	request DraftCommandRequest
 	calls   int
+}
+
+func (r *draftTestRunner) DraftSources(context.Context) ([]daemonclient.CLIAccount, error) {
+	if r.sources == nil {
+		return []daemonclient.CLIAccount{{ID: 9, Type: "imap", Identifier: "account"}}, nil
+	}
+	return r.sources, nil
 }
 
 func (r *draftTestRunner) RunDraftCommand(_ context.Context, request DraftCommandRequest) (DraftCommandResult, error) {
@@ -51,11 +60,18 @@ func TestDraftRemovalRequiresConfirmation(t *testing.T) {
 		assert := assert.New(t)
 		require := require.New(t)
 		runner := &draftTestRunner{}
-		session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{"draft-delete"}})
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolDraftDelete, Arguments: map[string]any{"draft_id": "-x", "revision": 1}})
-		require.NoError(err)
-		assert.True(result.IsError)
-		assert.False(result.NeedsInput())
+		session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{"draft-get", "draft-edit", "draft-delete"}})
+		for _, params := range []*sdkmcp.CallToolParams{
+			{Name: ToolDraftGet, Arguments: map[string]any{"draft_id": "-x"}},
+			{Name: ToolDraftEdit, Arguments: map[string]any{"draft_id": "-x", "revision": 1, "body": "text", "validate_only": true}},
+			{Name: ToolDraftDelete, Arguments: map[string]any{"draft_id": "-x", "revision": 1}},
+		} {
+			result, err := session.CallTool(t.Context(), params)
+			require.NoError(err)
+			assert.True(result.IsError)
+			assert.Contains(task5SDKResultText(result), "positional value must not begin")
+			assert.False(result.NeedsInput())
+		}
 		assert.Zero(runner.calls)
 	})
 	for _, tc := range []struct {

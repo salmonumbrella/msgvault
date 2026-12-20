@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/meetingcontent"
 	"go.kenn.io/msgvault/internal/peoplebrowser"
+	"go.kenn.io/msgvault/internal/personcard"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/query/querytest"
 	"go.kenn.io/msgvault/internal/store"
@@ -422,4 +424,86 @@ func TestSeenConversationRecovery(t *testing.T) {
 	readSeenTool(t, session, ToolListMessages, map[string]any{"conversation_id": 42})
 	readSeenTool(t, session, ToolDraftCompose, args)
 	require.Equal(t, 1, runner.calls)
+}
+
+type seenChatBackend struct{}
+
+func (seenChatBackend) SearchChats(_ context.Context, q store.ChatDiscoveryQuery) (*store.ChatDiscoveryPage, error) {
+	chat := "first@example.com"
+	if q.Query == "second" {
+		chat = "second@example.com"
+	}
+	return &store.ChatDiscoveryPage{Results: []store.ChatDiscoveryResult{{
+		MessageID: 7, ConversationID: 8, SourceID: 10, SourceType: "beeper", SourceConversationID: chat,
+	}}}, nil
+}
+
+func TestSeenBeeperRecipient(t *testing.T) {
+	runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"draft_id":"managed"}`}, sources: []daemonclient.CLIAccount{
+		{ID: 9, Type: "imap", Identifier: "mail"},
+		{ID: 10, Type: "beeper", Identifier: "phone", Alias: "work"},
+		{ID: 11, Type: "beeper", Identifier: "other"},
+	}}
+	opts := ServeOptions{Engine: &querytest.MockEngine{}, ChatDiscoveryBackend: seenChatBackend{}, Drafts: runner, DraftCommands: []string{"draft-compose"}, ConfirmSensitiveDrafts: true}
+	session := draftConfirmationSession(t, opts)
+	refuse := func(s *sdkmcp.ClientSession, args map[string]any) {
+		t.Helper()
+		result, err := s.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolDraftCompose, Arguments: args})
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		require.False(t, result.NeedsInput())
+		require.Contains(t, task5SDKResultText(result), ToolFindChat)
+	}
+	readSeenTool(t, session, ToolFindChat, map[string]any{"query": "first"})
+	args := map[string]any{"account": "WORK", "to": []string{" second@example.com "}, "body": "4111111111111111"}
+	refuse(session, args)
+	require.Zero(t, runner.calls)
+	args["body"] = "hello"
+	readSeenTool(t, session, ToolFindChat, map[string]any{"query": "second"})
+	readSeenTool(t, session, ToolDraftCompose, args)
+	require.Equal(t, []string{"10"}, runner.request.Flags["source-id"])
+	refuse(draftConfirmationSession(t, opts), args)
+	delete(args, "account")
+	args["source_id"] = 10
+	readSeenTool(t, session, ToolDraftCompose, args)
+	args["source_id"] = 11
+	refuse(session, args)
+	delete(args, "source_id")
+	args["account"] = "mail"
+	args["to"] = []string{"unseen@example.com"}
+	readSeenTool(t, session, ToolDraftCompose, args)
+	require.Equal(t, []string{"mail"}, runner.request.Flags["account"])
+	require.Equal(t, 3, runner.calls)
+}
+
+func TestSeenCardCitations(t *testing.T) {
+	card := personcard.Card{
+		Person: personcard.Person{PersonID: 7},
+		Items: []personcard.Item{
+			{Cite: personcard.Cite{Kind: "message", Ref: "message:42"}, UntrustedText: personcard.ItemText{Text: "message:44"}},
+			{Cite: personcard.Cite{Kind: "meeting", Ref: "meeting:43"}},
+			{Cite: personcard.Cite{Kind: "message", Ref: "message:44"}, UntrustedText: personcard.ItemText{Text: strings.Repeat("x", 8192)}},
+		},
+		Meetings: personcard.Meetings{Recent: []personcard.RecentMeeting{{Ref: "evt:9@20270301"}}},
+	}
+	output, err := personcard.BuildResult("person:7", card, personcard.Options{MaxBytes: 4096})
+	require.NoError(t, err)
+	require.Equal(t, 1, output.Omitted.Items)
+	runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"draft_id":"managed"}`}}
+	meetings := &recordingMeetingDecisionBackend{}
+	session := task5ConnectClient(t, ServeOptions{Engine: &querytest.MockEngine{}, PersonCardsBackend: &recordingPersonCardsBackend{result: output}, Meetings: meetings, MeetingRecords: true, MeetingDecisions: true, Drafts: runner, DraftCommands: []string{"draft-reply"}}, true)
+	readSeenTool(t, session, ToolGetPersonCard, map[string]any{"ref": "person:7"})
+	for _, id := range []int{42, 43, 44} {
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolDraftReply, Arguments: map[string]any{"message_id": id, "body": "reply"}})
+		require.NoError(t, err)
+		require.Equal(t, id == 44, result.IsError)
+	}
+	require.Equal(t, 2, runner.calls)
+	args := map[string]any{"left": "msg:43", "right": "evt:9@20270302"}
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "link_meeting", Arguments: args})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	args["right"] = "evt:9@20270301"
+	readSeenTool(t, session, "link_meeting", args)
+	require.Len(t, meetings.calls, 1)
 }

@@ -282,11 +282,9 @@ func officialToolHandler(
 				call.key.token, _ = arguments["id_context"].(string)
 				delete(arguments, "id_context")
 			}
-			if call.write {
-				if err := call.store.check(call.key, arguments); err != nil {
-					//nolint:nilerr // A refused target is a recoverable tool result, not a protocol failure.
-					return &sdkmcp.CallToolResult{IsError: true, Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: err.Error()}}}, nil, nil
-				}
+			if err := call.checkArguments(arguments); err != nil {
+				//nolint:nilerr // A refused target is a recoverable tool result, not a protocol failure.
+				return &sdkmcp.CallToolResult{IsError: true, Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: err.Error()}}}, nil, nil
 			}
 		}
 		result, err := handler(ctx, toolRequest{
