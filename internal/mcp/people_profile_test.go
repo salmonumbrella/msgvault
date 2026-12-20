@@ -41,7 +41,7 @@ func TestMCPGetPersonProfileListedOnlyWithPeopleAndReadOnly(t *testing.T) {
 
 	listed := toolsByName(t, rawListTools(t, peopleToolOptions(&profileReadingPeopleBackend{}), false))
 	require.Contains(t, listed, ToolGetPersonProfile)
-	assert.Equal([]string{"person_id", "vcard_uid"}, toolPropertyNames(t, listed[ToolGetPersonProfile]))
+	assert.Equal([]string{"id_context", "person_id", "vcard_uid"}, toolPropertyNames(t, listed[ToolGetPersonProfile]))
 	assert.Equal(true, toolReadOnlyHint(t, listed[ToolGetPersonProfile]))
 }
 

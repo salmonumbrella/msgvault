@@ -276,3 +276,52 @@ func familyDiscoveryMiddleware(server *sdkmcp.Server, opts ServeOptions, allowWr
 		}
 	}
 }
+
+type idCallKey struct{}
+type idCall struct {
+	store       *seenIDs
+	key         idSession
+	write       bool
+	renderedIDs []archiveID
+}
+
+// Bind the check to validated arguments in officialToolHandler. Record only
+// the final response after the SDK has accepted the output schema.
+func (s *seenIDs) middleware(writes map[string]bool, connection string) sdkmcp.Middleware {
+	return func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+		return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+			request, ok := req.(*sdkmcp.CallToolRequest)
+			if !ok || method != "tools/call" {
+				return next(ctx, method, req)
+			}
+			name := request.Params.Name
+			call := &idCall{store: s, write: writes[name], key: idSession{connection: connection}}
+			result, err := next(context.WithValue(ctx, idCallKey{}, call), method, req)
+			out, ok := result.(*sdkmcp.CallToolResult)
+			if err != nil || !ok || out == nil || out.IsError || out.NeedsInput() || call.key.session == nil {
+				return result, err
+			}
+			ids := call.renderedIDs
+			if ids == nil {
+				ids = returnedIDs(name, out.StructuredContent)
+			}
+			if len(ids) == 0 {
+				return result, nil
+			}
+			s.mu.Lock()
+			h, token := s.history(call.key, true)
+			if h != nil {
+				h.remember(ids)
+			}
+			s.mu.Unlock()
+			if token != "" {
+				if out.Meta == nil {
+					out.Meta = sdkmcp.Meta{}
+				}
+				out.Meta["id_context"] = token
+				out.Content = append(out.Content, &sdkmcp.TextContent{Text: "Pass id_context on subsequent calls in this session: " + token})
+			}
+			return result, nil
+		}
+	}
+}

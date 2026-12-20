@@ -115,7 +115,11 @@ func (h *handlers) timeline(ctx context.Context, request toolRequest) (*toolResu
 	_, req.BeforeSet = args["before"]
 	_, req.AfterSet = args["after"]
 
-	result, markdown, err := h.timelineBackend.Timeline(ctx, req)
+	// Request typed entries once, even for Markdown. Archived text can
+	// contain convincing references of its own.
+	format := req.Format
+	req.Format = "json"
+	result, _, err := h.timelineBackend.Timeline(ctx, req)
 	if err != nil {
 		if ambiguous, ok := errors.AsType[*timeline.ErrAmbiguousReference](err); ok {
 			data, marshalErr := json.Marshal(struct {
@@ -129,8 +133,33 @@ func (h *handlers) timeline(ctx context.Context, request toolRequest) (*toolResu
 		}
 		return toolErrorResult(err.Error()), nil
 	}
-	if req.Format == "markdown" {
+	if format == "markdown" {
+		markdown, entries := timeline.MarkdownWithEntries(result)
+		if call, ok := ctx.Value(idCallKey{}).(*idCall); ok && result != nil {
+			call.renderedIDs = markdownTimelineIDs(result, entries)
+		}
 		return jsonResult(timelineToolResponse{Format: "markdown", Markdown: markdown})
 	}
 	return jsonResult(timelineToolResponse{Format: "json", Timeline: result})
+}
+
+// Match the reference fields printed by timeline.writeEntry. Person IDs,
+// linked transcript IDs and open targets are only visible in JSON.
+func markdownTimelineIDs(result *timeline.Timeline, entries []timeline.RenderedEntry) []archiveID {
+	ids := make([]archiveID, 0, len(entries))
+	if result.Mode == timeline.ModeAnchor && result.Anchor != nil {
+		ids = appendReference(ids, result.Anchor.Ref, true)
+	}
+	for _, row := range entries {
+		switch row.Entry.Kind {
+		case "burst", "loop":
+			ids = appendReference(ids, row.Entry.AnchorRef, false)
+		case "meeting", "message":
+			ids = appendReference(ids, row.Entry.Ref, false)
+		}
+	}
+	for _, warning := range result.CalendarWarnings {
+		ids = appendReference(ids, warning.Ref, false)
+	}
+	return ids
 }

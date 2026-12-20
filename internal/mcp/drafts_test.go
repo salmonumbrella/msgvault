@@ -12,16 +12,30 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/daemonclient"
 )
 
 type draftTestRunner struct {
+	sources []daemonclient.CLIAccount
+	lookup  bool
 	result  DraftCommandResult
 	err     error
 	request DraftCommandRequest
 	calls   int
 }
 
+func (r *draftTestRunner) DraftSources(context.Context) ([]daemonclient.CLIAccount, error) {
+	if r.sources == nil {
+		return []daemonclient.CLIAccount{{ID: 9, Type: "imap", Identifier: "account"}}, nil
+	}
+	return r.sources, nil
+}
+
 func (r *draftTestRunner) RunDraftCommand(_ context.Context, request DraftCommandRequest) (DraftCommandResult, error) {
+	if r.lookup && request.Command == "draft-get" && request.Positional != "" {
+		data, err := json.Marshal(map[string]string{"draft_id": request.Positional})
+		return DraftCommandResult{Stdout: string(data)}, err
+	}
 	r.request = request
 	r.calls++
 	return r.result, r.err
@@ -46,11 +60,18 @@ func TestDraftRemovalRequiresConfirmation(t *testing.T) {
 		assert := assert.New(t)
 		require := require.New(t)
 		runner := &draftTestRunner{}
-		session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{"draft-delete"}})
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolDraftDelete, Arguments: map[string]any{"draft_id": "-x", "revision": 1}})
-		require.NoError(err)
-		assert.True(result.IsError)
-		assert.False(result.NeedsInput())
+		session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{"draft-get", "draft-edit", "draft-delete"}})
+		for _, params := range []*sdkmcp.CallToolParams{
+			{Name: ToolDraftGet, Arguments: map[string]any{"draft_id": "-x"}},
+			{Name: ToolDraftEdit, Arguments: map[string]any{"draft_id": "-x", "revision": 1, "body": "text", "validate_only": true}},
+			{Name: ToolDraftDelete, Arguments: map[string]any{"draft_id": "-x", "revision": 1}},
+		} {
+			result, err := session.CallTool(t.Context(), params)
+			require.NoError(err)
+			assert.True(result.IsError)
+			assert.Contains(task5SDKResultText(result), "positional value must not begin")
+			assert.False(result.NeedsInput())
+		}
 		assert.Zero(runner.calls)
 	})
 	for _, tc := range []struct {
@@ -64,11 +85,13 @@ func TestDraftRemovalRequiresConfirmation(t *testing.T) {
 		t.Run(tc.command, func(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
-			runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"status":"done"}`}}
+			runner := &draftTestRunner{lookup: true, result: DraftCommandResult{Stdout: `{"status":"done"}`}}
 			unanswered := rawCallTool(t, ServeOptions{Drafts: runner, DraftCommands: []string{tc.command}}, strings.ReplaceAll(tc.command, "-", "_"), tc.args)
-			require.NotEmpty(unanswered["inputRequests"], "a client unable to complete confirmation must leave the call pending")
+			require.Equal(true, unanswered["isError"])
+			assert.Empty(unanswered["inputRequests"])
 			assert.Zero(runner.calls)
-			session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{tc.command}})
+			session := draftConfirmationSession(t, ServeOptions{Engine: seenMessageEngine(7), Drafts: runner, DraftCommands: []string{tc.command, "draft-get"}})
+			readDraftTarget(t, session, tc.args)
 			name := strings.ReplaceAll(tc.command, "-", "_")
 			pending, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: tc.args})
 			require.NoError(err)
@@ -111,8 +134,9 @@ func TestDraftCreationAndEditRunWithoutConfirmation(t *testing.T) {
 		t.Run(tc.command, func(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
-			runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"status":"done"}`}}
-			session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{tc.command}})
+			runner := &draftTestRunner{lookup: true, result: DraftCommandResult{Stdout: `{"status":"done"}`}}
+			session := draftConfirmationSession(t, ServeOptions{Engine: seenMessageEngine(7), Drafts: runner, DraftCommands: []string{tc.command, "draft-get"}})
+			readDraftTarget(t, session, tc.args)
 			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: strings.ReplaceAll(tc.command, "-", "_"), Arguments: tc.args})
 			require.NoError(err)
 			assert.False(result.NeedsInput())
@@ -126,8 +150,9 @@ func TestDraftCreationAndEditRunWithoutConfirmation(t *testing.T) {
 func TestDraftConfirmationBindsToolAndArguments(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"status":"done"}`}}
-	session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{"draft-delete", "draft-recover"}})
+	runner := &draftTestRunner{lookup: true, result: DraftCommandResult{Stdout: `{"status":"done"}`}}
+	session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{"draft-delete", "draft-recover", "draft-get"}})
+	readDraftTarget(t, session, map[string]any{"draft_id": "d1"})
 	args := map[string]any{"draft_id": "d1", "revision": 1}
 	pending, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolDraftDelete, Arguments: args})
 	require.NoError(err)
@@ -308,7 +333,11 @@ func TestDraftToolResultShapes(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
 			runner := &draftTestRunner{result: DraftCommandResult{Stdout: tc.stdout}, err: tc.err}
-			result := confirmedCallTool(t, ServeOptions{Drafts: runner, DraftCommands: []string{tc.command}}, strings.ReplaceAll(tc.command, "-", "_"), tc.args, true)
+			session := draftConfirmationSession(t, ServeOptions{Engine: seenMessageEngine(7), Drafts: runner, DraftCommands: []string{tc.command}})
+			if tc.command == "draft-reply" {
+				readDraftTarget(t, session, tc.args)
+			}
+			result := confirmedSessionCall(t, session, strings.ReplaceAll(tc.command, "-", "_"), tc.args, true)
 			content, ok := result["content"].([]any)
 			require.True(ok)
 			require.NotEmpty(content)

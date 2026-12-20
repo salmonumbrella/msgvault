@@ -20,7 +20,9 @@ func TestMCPSetPersonContactList(t *testing.T) {
 			args["expected_value_id"] = 71
 		}
 		backend := &recordingPeopleBackend{attributes: &peoplebrowser.Attributes{Groups: []peoplebrowser.AttributeGroup{group}}, setWrite: &store.PersonAttributeWrite{Value: &store.PersonAttributeValue{ID: 72}}}
-		result := confirmedCallTool(t, peopleToolOptions(backend), "set_person_contact_list", args, true)
+		session := draftConfirmationSession(t, peopleToolOptions(backend))
+		readSeenTool(t, session, ToolGetPersonNotes, map[string]any{"person_id": 7})
+		result := confirmedSessionCall(t, session, ToolSetPersonContactList, args, true)
 		require.NotEqual(true, result["isError"], "result: %#v", result)
 		assert.Equal("renamed_frequency", backend.setRequest.Slug)
 		require.NotNil(backend.setRequest.Value.Integer)
@@ -36,7 +38,7 @@ func TestMCPSetPersonContactList(t *testing.T) {
 			assert.Equal(int64(71), *backend.setRequest.ExpectedValueID)
 		}
 		backend.setRequest = peoplebrowser.SetAttributeRequest{}
-		denied := confirmedCallTool(t, peopleToolOptions(backend), "set_person_contact_list", args, false)
+		denied := confirmedSessionCall(t, session, ToolSetPersonContactList, args, false)
 		assert.Equal(true, denied["isError"])
 		assert.Zero(backend.setRequest)
 	}

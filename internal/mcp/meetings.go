@@ -65,6 +65,14 @@ func (h *handlers) getMeetingContext(ctx context.Context, req toolRequest) (*too
 	if err != nil {
 		return nil, newInternalError("get meeting context", err)
 	}
+	if call, ok := ctx.Value(idCallKey{}).(*idCall); ok && result != nil && result.Format == meetingcontent.FormatMarkdown {
+		for _, ref := range result.MarkdownMeetingIDs(messageIDs) {
+			call.renderedIDs = append(call.renderedIDs, archiveID{messageID, strconv.FormatInt(ref.MessageID, 10)})
+			if ref.ConversationID > 0 {
+				call.renderedIDs = append(call.renderedIDs, archiveID{conversationID, strconv.FormatInt(ref.ConversationID, 10)})
+			}
+		}
+	}
 	return jsonResult(result)
 }
 

@@ -12,15 +12,14 @@ import (
 )
 
 type stubTimelineBackend struct {
-	gotReq   timeline.Request
-	result   *timeline.Timeline
-	markdown string
-	err      error
+	gotReq timeline.Request
+	result *timeline.Timeline
+	err    error
 }
 
 func (s *stubTimelineBackend) Timeline(_ context.Context, req timeline.Request) (*timeline.Timeline, string, error) {
 	s.gotReq = req
-	return s.result, s.markdown, s.err
+	return s.result, "", s.err
 }
 
 func TestMCPTimelineTool(t *testing.T) {
@@ -28,7 +27,7 @@ func TestMCPTimelineTool(t *testing.T) {
 
 	t.Run("markdown default returns typed markdown response", func(t *testing.T) {
 		require, assert := require.New(t), assert.New(t)
-		backend := &stubTimelineBackend{markdown: "# Timeline 2026-10-22\n"}
+		backend := &stubTimelineBackend{result: &timeline.Timeline{Mode: timeline.ModeDay, Timezone: "UTC", Window: timeline.Window{From: "2026-10-22", To: "2026-10-22"}}}
 		peer := newTask5RawStdioPeer(t, ServeOptions{
 			Engine:   &querytest.MockEngine{},
 			Timeline: backend,
@@ -46,7 +45,8 @@ func TestMCPTimelineTool(t *testing.T) {
 		structured, ok := resp.Result["structuredContent"].(map[string]any)
 		require.True(ok)
 		assert.Equal("markdown", structured["format"])
-		assert.Equal("# Timeline 2026-10-22\n", structured["markdown"])
+		assert.Equal("# Timeline 2026-10-22 (UTC)\n", structured["markdown"])
+		assert.Equal("json", backend.gotReq.Format)
 		assert.Equal("msg:42", backend.gotReq.Around)
 		assert.True(backend.gotReq.BeforeSet)
 		assert.Zero(backend.gotReq.Before)

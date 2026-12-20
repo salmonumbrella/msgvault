@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/msgvault/internal/daemonclient"
 	imaplib "go.kenn.io/msgvault/internal/imap"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -36,7 +37,7 @@ func mcpDraftTestDaemon(t *testing.T, adapter *storeAPIAdapter, wrap func(http.H
 	t.Helper()
 	handler := api.NewServerWithOptions(api.ServerOptions{
 		Config: &config.Config{HomeDir: t.TempDir(), Server: config.ServerConfig{APIKey: "owner-test-key", AgentAccess: true}},
-		Store:  adapter, Logger: slog.New(slog.DiscardHandler),
+		Store:  adapter, Engine: query.NewEngine(adapter.store.DB(), adapter.store.IsPostgreSQL()), Logger: slog.New(slog.DiscardHandler),
 	}).Router()
 	if wrap != nil {
 		handler = wrap(handler)
@@ -127,6 +128,14 @@ func mcpDraftResultText(t *testing.T, result *sdkmcp.CallToolResult) string {
 	return text.Text
 }
 
+func mcpLookup(t *testing.T, session *sdkmcp.ClientSession, name string, args map[string]any) *sdkmcp.CallToolResult {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
+	require.NoError(t, err)
+	require.False(t, result.IsError, "%v", result.Content)
+	return result
+}
+
 func TestMCPDelegatedDraftToolsUseAgentGrant(t *testing.T) {
 	fixture := newDraftReplyFixture(t)
 	adapter := fixture.grantedAdapter()
@@ -150,6 +159,12 @@ func TestMCPDelegatedDraftToolsUseAgentGrant(t *testing.T) {
 		}
 		assert.NotContains(names, "draft_send_as")
 		assert.NotContains(names, "calendar_create")
+		unseen, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolDraftReply, Arguments: map[string]any{"message_id": fixture.parentID, "body": "reply"}})
+		require.NoError(err)
+		assert.True(unseen.IsError)
+		assert.Contains(mcpDraftResultText(t, unseen), "get_message")
+		session = mcpDraftTestSession(mcpDraftAgentContext(t, server, fixture.source.ID, []string{"draft.create", "message.read"}), t)
+		mcpLookup(t, session, "get_message", map[string]any{"id": fixture.parentID})
 		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolDraftReply, Arguments: map[string]any{"message_id": fixture.parentID, "from": testutil.IMAPTestUsername, "body": "reply body"}})
 		require.NoError(err)
 		assert.False(result.IsError)
@@ -173,7 +188,11 @@ func TestMCPDelegatedDraftToolsUseAgentGrant(t *testing.T) {
 		require.NotEmpty(result.Content)
 		text, ok := result.Content[0].(*sdkmcp.TextContent)
 		require.True(ok)
-		assert.Equal("not_permitted", text.Text)
+		assert.Contains(text.Text, "get_message")
+		preview, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolDraftReply, Arguments: map[string]any{"message_id": fixture.parentID, "from": testutil.IMAPTestUsername, "body": "reply body", "validate_only": true}})
+		require.NoError(err)
+		assert.True(preview.IsError)
+		assert.Equal("not_permitted", mcpDraftResultText(t, preview))
 		assert.Equal(before, providerCalls.Load())
 	})
 	t.Run("command is not allowed through the daemon CLI runner", func(t *testing.T) {
@@ -186,7 +205,11 @@ func TestMCPDelegatedDraftToolsUseAgentGrant(t *testing.T) {
 		require.NoError(err)
 		assert.True(result.IsError)
 		text := mcpDraftResultText(t, result)
-		assert.Equal("command is not allowed through the daemon CLI runner", text)
+		assert.Contains(text, "draft_get")
+		preview, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolDraftEdit, Arguments: map[string]any{"draft_id": "test-draft", "revision": 1, "body": "replacement", "validate_only": true}})
+		require.NoError(err)
+		assert.True(preview.IsError)
+		assert.Equal("command is not allowed through the daemon CLI runner", mcpDraftResultText(t, preview))
 		assert.Equal(before, providerCalls.Load())
 	})
 }
@@ -197,25 +220,32 @@ func TestMCPDelegatedNeverSendsOwnerCredential(t *testing.T) {
 	fixture := newDraftReplyFixture(t)
 	var mu sync.Mutex
 	var headers []http.Header
+	var draftRequests int
 	var record atomic.Bool
 	server := mcpDraftTestDaemon(t, fixture.grantedAdapter(), func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if record.Load() {
 				mu.Lock()
 				headers = append(headers, r.Header.Clone())
+				if r.Method == http.MethodPost && r.URL.Path == "/api/v1/cli/run" {
+					draftRequests++
+				}
 				mu.Unlock()
 			}
 			next.ServeHTTP(w, r)
 		})
 	})
-	ctx := mcpDraftAgentContext(t, server, fixture.source.ID, []string{"draft.create"})
+	ctx := mcpDraftAgentContext(t, server, fixture.source.ID, []string{"draft.create", "message.read"})
 	record.Store(true)
 	session := mcpDraftTestSession(ctx, t)
-	_, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolDraftReply, Arguments: map[string]any{"message_id": fixture.parentID, "from": testutil.IMAPTestUsername, "body": "reply body"}})
-	require.NoError(err)
+	mcpLookup(t, session, "get_message", map[string]any{"id": fixture.parentID})
+	mu.Lock()
+	before := draftRequests
+	mu.Unlock()
+	mcpLookup(t, session, mcpserver.ToolDraftReply, map[string]any{"message_id": fixture.parentID, "from": testutil.IMAPTestUsername, "body": "reply body"})
 	mu.Lock()
 	defer mu.Unlock()
-	require.GreaterOrEqual(len(headers), 3)
+	require.Equal(before+1, draftRequests)
 	for _, header := range headers {
 		assert.NotEmpty(header.Get(apiprotocol.AgentTokenHeader))
 		for _, key := range []string{"X-Api-Key", "Authorization", "Cookie", apiprotocol.DaemonRuntimeTokenHeader} {
@@ -254,6 +284,7 @@ func TestMCPOwnerDraftGetMatchesCLI(t *testing.T) {
 	server := mcpDraftTestDaemon(t, fixture.grantedAdapter(), nil)
 	ctx := withStoreResolverConfig(t, &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Remote: config.RemoteConfig{URL: server.URL, APIKey: "owner-test-key", AllowInsecure: true}})
 	session := mcpDraftTestSession(ctx, t)
+	mcpLookup(t, session, "get_message", map[string]any{"id": fixture.parentID})
 	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolDraftReply, Arguments: map[string]any{"message_id": fixture.parentID, "from": testutil.IMAPTestUsername, "body": "reply body"}})
 	require.NoError(err)
 	require.False(result.IsError)

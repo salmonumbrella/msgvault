@@ -54,7 +54,7 @@ func TestAttributeToolContract(t *testing.T) {
 		tool, component, nested string
 		extra                   []string
 	}{
-		{"set_person_attribute", "SetPersonAttributeRequest", "", []string{"dry_run", "person_id", "slug"}},
+		{"set_person_attribute", "SetPersonAttributeRequest", "", []string{"dry_run", "id_context", "person_id", "slug"}},
 		{"create_attribute_definition", "CreateAttributeDefinitionRequest", "definition", nil},
 		{"patch_attribute_definition", "PatchAttributeDefinitionRequest", "changes", nil},
 	} {

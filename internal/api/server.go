@@ -1018,6 +1018,7 @@ func (s *Server) StartOnListener(ln net.Listener) error {
 	writeBudget := max(s.requestTimeout, DaemonLongRequestTimeout)
 	writeTimeout := writeBudget + 5*time.Second
 	server := &http.Server{
+		ConnContext:  apiprotocol.WithConnection,
 		Addr:         ln.Addr().String(),
 		Handler:      s.router,
 		ReadTimeout:  s.readTimeout,

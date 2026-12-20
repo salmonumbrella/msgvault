@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/msgvault/internal/loops"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
 	"go.kenn.io/msgvault/internal/mcpdiscovery"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -120,13 +121,20 @@ func TestMCPLoopsSDKDecisionsAndList(t *testing.T) {
 		}
 		return &sdkmcp.ElicitResult{Action: action, Content: map[string]any{"confirm": approved}}, nil
 	}})
+	var token any
 	call := func(name string, args map[string]any) *sdkmcp.CallToolResult {
 		t.Helper()
 		if args == nil {
 			args = map[string]any{}
 		}
+		if token != nil {
+			args["id_context"] = token
+		}
 		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
 		requirements.NoError(err)
+		if result.Meta["id_context"] != nil {
+			token = result.Meta["id_context"]
+		}
 		return result
 	}
 	list := loopToolOutput[generated.LoopListResponse](t, call("list_open_loops", nil))
@@ -298,7 +306,8 @@ func TestMCPLoopDeadlineCrossesApproval(t *testing.T) {
 				}
 			}
 			session := loopOperationMCPSession(t, backend, []mcpserver.OperationFamily{mcpserver.OperationFamilyLoops}, options)
-			params := &sdkmcp.CallToolParams{Name: "snooze_open_loop", Arguments: map[string]any{"message_id": anchor, "question_message_ids": []int64{anchor}, "until": deadline.Format(time.RFC3339Nano)}}
+			token := mcpLookup(t, session, "list_open_loops", map[string]any{}).Meta["id_context"]
+			params := &sdkmcp.CallToolParams{Name: "snooze_open_loop", Arguments: map[string]any{"id_context": token, "message_id": anchor, "question_message_ids": []int64{anchor}, "until": deadline.Format(time.RFC3339Nano)}}
 			result, err := session.CallTool(t.Context(), params)
 			requirements.NoError(err)
 			if resumed {
@@ -396,11 +405,12 @@ func TestMCPLoopIncompleteScanNeedsFreshApproval(t *testing.T) {
 	requirements.NoError(f.Store.DB().QueryRowContext(t.Context(), "SELECT id, conversation_id FROM messages WHERE subject = 'Can you send the contract?'").Scan(&anchor, &conversation))
 	_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind("UPDATE messages SET conversation_id = ?"), conversation)
 	requirements.NoError(err)
-	backend := sourceOperationFixture(t, api.NewServerWithOptions(api.ServerOptions{Config: config.NewDefaultConfig(), Store: &storeAPIAdapter{store: f.Store}, Logger: slog.New(slog.DiscardHandler)}))
+	backend := sourceOperationFixture(t, api.NewServerWithOptions(api.ServerOptions{Config: config.NewDefaultConfig(), Store: &storeAPIAdapter{store: f.Store}, Engine: query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL()), Logger: slog.New(slog.DiscardHandler)}))
 	session := loopOperationMCPSession(t, backend, []mcpserver.OperationFamily{mcpserver.OperationFamilyLoops}, &sdkmcp.ClientOptions{MultiRoundTrip: &sdkmcp.MultiRoundTripOptions{Disabled: true}})
+	token := mcpLookup(t, session, "get_message", map[string]any{"id": anchor}).Meta["id_context"]
 	call := func(state string) *sdkmcp.CallToolResult {
 		t.Helper()
-		params := &sdkmcp.CallToolParams{Name: "close_open_loop", Arguments: map[string]any{"message_id": anchor, "question_message_ids": []int64{anchor}}, RequestState: state}
+		params := &sdkmcp.CallToolParams{Name: "close_open_loop", Arguments: map[string]any{"id_context": token, "message_id": anchor, "question_message_ids": []int64{anchor}}, RequestState: state}
 		if state != "" {
 			params.InputResponses = sdkmcp.InputResponseMap{"confirm": &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}}
 		}

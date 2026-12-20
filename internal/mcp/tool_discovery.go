@@ -87,7 +87,10 @@ func discoverTools(definitions []toolDefinition, query string, limit int) (*tool
 		command := &cobra.Command{Use: definition.name, Short: definition.description, Run: func(*cobra.Command, []string) {}}
 		keywords := []string{definition.name}
 		for name, input := range definition.inputSchema.Properties {
-			keywords = append(keywords, name+" "+input.Description)
+			// Shared HTTP transport metadata should not affect relevance.
+			if name != "id_context" {
+				keywords = append(keywords, name+" "+input.Description)
+			}
 		}
 		clisearch.SetKeywords(command, keywords...)
 		root.AddCommand(command)

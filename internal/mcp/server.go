@@ -128,6 +128,8 @@ const ToolGetEmbeddingStatus = "get_embeddings_status"
 // the search_message_bodies tool, and Backend additionally enables the
 // find_similar_messages tool.
 type ServeOptions struct {
+	seen         *seenIDs
+	connectionID string
 	// DiscoverFamilies reads current archive inventory when a catalog is requested.
 	DiscoverFamilies func(context.Context) *ArchiveFamilies
 	Families         *ArchiveFamilies
@@ -272,6 +274,17 @@ func officialToolHandler(
 				inputResponses = request.Params.InputResponses
 				toolName = request.Params.Name
 				requestState = request.Params.RequestState
+			}
+		}
+		if call, ok := ctx.Value(idCallKey{}).(*idCall); ok {
+			call.key.session = session
+			if call.store.http {
+				call.key.token, _ = arguments["id_context"].(string)
+				delete(arguments, "id_context")
+			}
+			if err := call.checkArguments(arguments); err != nil {
+				//nolint:nilerr // A refused target is a recoverable tool result, not a protocol failure.
+				return &sdkmcp.CallToolResult{IsError: true, Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: err.Error()}}}, nil, nil
 			}
 		}
 		result, err := handler(ctx, toolRequest{
@@ -588,6 +601,24 @@ func newMCPServerWithPolicy(
 
 	definitions := authorizedOperationCatalog(opts, allowWrites)
 	operations := operationalCatalog(opts, allowWrites)
+	seen := opts.seen
+	if seen == nil {
+		seen = newSeenIDs(false)
+	}
+	writes := make(map[string]bool)
+	for i, d := range definitions {
+		writes[d.name] = !d.annotations.ReadOnlyHint
+		if seen.http {
+			addIDContext(&definitions[i], writes[d.name])
+		}
+	}
+	for i, d := range operations {
+		writes[d.definition.name] = d.writes
+		if seen.http {
+			addIDContext(&operations[i].definition, d.writes)
+		}
+	}
+	s.AddReceivingMiddleware(seen.middleware(writes, opts.connectionID))
 	h.toolDiscovery = toolDiscovery{definitions: definitions, discoverFamilies: opts.DiscoverFamilies}
 	for _, operation := range operations {
 		h.toolDiscovery.definitions = append(h.toolDiscovery.definitions, operation.definition)
@@ -691,6 +722,7 @@ func newMCPHTTPServerWithPolicy(
 	policy *invocationPolicy,
 ) *http.Server {
 	stdlibServer := &http.Server{
+		ConnContext:       apiprotocol.WithConnection,
 		Addr:              httpOpts.Addr,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -714,7 +746,8 @@ func newHTTPHandlerWithPolicy(opts ServeOptions, httpOpts HTTPOptions, policy *i
 		opts.downloads = &downloadCache{}
 	}
 	confirmations := newConfirmationChallenges()
-	closeHandler := func() { opts.downloads.close(); confirmations.close() }
+	opts.seen = newSeenIDs(true)
+	closeHandler := func() { opts.downloads.close(); confirmations.close(); opts.seen.close() }
 	// HTTP is stateless: bind confirmations to this listener's authenticated
 	// principal, not the retired Mcp-Session-Id header. The challenge store is
 	// private to this listener, including when it intentionally has no API key.
@@ -723,6 +756,7 @@ func newHTTPHandlerWithPolicy(opts ServeOptions, httpOpts HTTPOptions, policy *i
 	httpServer := sdkmcp.NewStreamableHTTPHandler(
 		func(r *http.Request) *sdkmcp.Server {
 			requestOpts := opts
+			requestOpts.connectionID = apiprotocol.ConnectionID(r)
 			if r.Header.Get("Mcp-Protocol-Version") < "2026-07-28" {
 				// Stateless HTTP cannot initiate form elicitation on older protocols.
 				requestOpts.legacyHTTP = true

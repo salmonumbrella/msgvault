@@ -83,7 +83,8 @@ func TestMCPPersonCardDAVCompletionMergeRouteGuards(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(client.Close()) })
 	opts := ServeOptions{Engine: &querytest.MockEngine{}, PersonCardDAV: client, AllowPersonMerges: true}
 	ids := map[string]any{"survivor_person_id": float64(left.ID), "absorbed_person_id": float64(right.ID)}
-	contextResult := rawCallTool(t, opts, ToolGetPersonMergeContext, ids)
+	session := draftConfirmationSession(t, opts)
+	contextResult := confirmedSessionCall(t, session, ToolGetPersonMergeContext, ids, false)
 	require.NotEqual(true, contextResult["isError"])
 	contextData := toolStructuredContent(t, contextResult)
 	survivor, ok := contextData["survivor"].(map[string]any)
@@ -100,19 +101,19 @@ func TestMCPPersonCardDAVCompletionMergeRouteGuards(t *testing.T) {
 		} else {
 			args["idempotency_key"] = strings.Repeat("x", 129)
 		}
-		result := confirmedCallTool(t, opts, ToolMergePerson, args, true)
+		result := confirmedSessionCall(t, session, ToolMergePerson, args, true)
 		assert.Equal(true, result["isError"])
 		assert.Contains(fmt.Sprint(result["content"]), code)
 	}
 	args["idempotency_key"] = "merge-mcp-1"
 	args["survivor_etag"] = fmt.Sprintf(`"person-%d-r999"`, left.ID)
-	stale := confirmedCallTool(t, opts, ToolMergePerson, args, true)
+	stale := confirmedSessionCall(t, session, ToolMergePerson, args, true)
 	assert.Equal(true, stale["isError"])
 	assert.Contains(fmt.Sprint(stale), "person_merge_revision_conflict")
 	args["survivor_etag"] = contextData["survivor_etag"]
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`INSERT INTO carddav_publications (person_id, desired) VALUES (?, TRUE)`), right.ID)
 	require.NoError(err)
-	blocked := confirmedCallTool(t, opts, ToolMergePerson, args, true)
+	blocked := confirmedSessionCall(t, session, ToolMergePerson, args, true)
 	assert.Equal(true, blocked["isError"])
 	assert.Contains(fmt.Sprint(blocked), "person_carddav_published")
 	_, err = st.GetPersonContext(t.Context(), right.ID)
@@ -120,7 +121,7 @@ func TestMCPPersonCardDAVCompletionMergeRouteGuards(t *testing.T) {
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`DELETE FROM carddav_publications WHERE person_id = ?`), right.ID)
 	require.NoError(err)
 	args["idempotency_key"] = "merge-mcp-2"
-	merged := confirmedCallTool(t, opts, ToolMergePerson, args, true, func(message string) {
+	merged := confirmedSessionCall(t, session, ToolMergePerson, args, true, func(message string) {
 		assert.Contains(message, `"Right"`)
 		assert.Contains(message, `"Left"`)
 		assert.Contains(message, "into")
@@ -130,7 +131,7 @@ func TestMCPPersonCardDAVCompletionMergeRouteGuards(t *testing.T) {
 	require.True(ok)
 	assert.InDelta(float64(left.ID), mergedPerson["id"], 0)
 	// The absorbed profile is gone; a prompt read must not block a valid retry.
-	retried := confirmedCallTool(t, opts, ToolMergePerson, args, true)
+	retried := confirmedSessionCall(t, session, ToolMergePerson, args, true)
 	require.NotEqual(true, retried["isError"], fmt.Sprint(retried))
 	assert.Equal(toolStructuredContent(t, merged), toolStructuredContent(t, retried))
 }
@@ -201,21 +202,22 @@ func TestMCPPersonCardDAVCompletionPublicationAndSyncRoutes(t *testing.T) {
 	require.NoError(err)
 	t.Cleanup(func() { assert.NoError(client.Close()) })
 	opts := ServeOptions{Engine: &querytest.MockEngine{}, PersonCardDAV: client, AllowCardDAVWrites: true}
-	publication := rawCallTool(t, opts, ToolGetCardDAVPublication, map[string]any{"person_id": float64(7)})
+	session := draftConfirmationSession(t, opts)
+	publication := confirmedSessionCall(t, session, ToolGetCardDAVPublication, map[string]any{"person_id": 7}, false)
 	assert.Equal(true, toolStructuredContent(t, publication)["inference_review_required"])
 	preview := rawCallTool(t, opts, ToolPreviewCardDAVPublication, map[string]any{"person_id": float64(7)})
 	assert.Equal(privateCard, toolStructuredContent(t, preview)["vcard"])
 	assert.Equal("token-1", toolStructuredContent(t, preview)["approval_token"])
-	stale := confirmedCallTool(t, opts, ToolApproveCardDAVPublication, map[string]any{"person_id": float64(7), "approval_token": "old-token"}, true)
+	stale := confirmedSessionCall(t, session, ToolApproveCardDAVPublication, map[string]any{"person_id": float64(7), "approval_token": "old-token"}, true)
 	assert.Equal(true, stale["isError"])
 	assert.Contains(fmt.Sprint(stale), "carddav_review_stale")
 	assert.NotContains(fmt.Sprint(stale), "Private Test")
 	assert.False(approved.Load())
-	tooLarge := confirmedCallTool(t, opts, ToolApproveCardDAVPublication, map[string]any{"person_id": float64(7), "approval_token": "too-large"}, true)
+	tooLarge := confirmedSessionCall(t, session, ToolApproveCardDAVPublication, map[string]any{"person_id": float64(7), "approval_token": "too-large"}, true)
 	assert.Equal(true, tooLarge["isError"])
 	assert.Contains(fmt.Sprint(tooLarge), "daemon request failed (413, microsoft_contact_too_large): Person 7's contact is over Outlook's 4 MB limit.")
 	assert.NotContains(fmt.Sprint(tooLarge), "Private Test")
-	approvedResult := confirmedCallTool(t, opts, ToolApproveCardDAVPublication, map[string]any{"person_id": float64(7), "approval_token": "token-1"}, true, func(message string) {
+	approvedResult := confirmedSessionCall(t, session, ToolApproveCardDAVPublication, map[string]any{"person_id": float64(7), "approval_token": "token-1"}, true, func(message string) {
 		assert.Contains(message, `"Private, Test" (person 7)`)
 		assert.Contains(message, "Personal")
 		assert.Contains(message, "queues")

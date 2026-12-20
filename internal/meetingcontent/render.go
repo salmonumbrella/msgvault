@@ -467,6 +467,60 @@ func serializePacket(packet Packet, format Format) (string, error) {
 	}
 }
 
+const (
+	markdownMessageID      = "Message ID"
+	markdownConversationID = "Conversation ID"
+)
+
+// MarkdownMeetingIDs returns only IDs proved by a successful explicit-ID
+// lookup. The store resolves every requested message before Render, which
+// prints one consecutive pair per admitted meeting. Untrusted sections can
+// add pairs but cannot remove the real one. Omit ambiguous conversations.
+func (p PacketResult) MarkdownMeetingIDs(requested []int64) []MeetingRef {
+	if p.Format != FormatMarkdown || p.SchemaVersion != 1 {
+		return nil
+	}
+	admitted := make(map[int64]int64, len(requested))
+	for _, id := range requested {
+		admitted[id] = -1
+	}
+	for _, id := range p.OmittedMessageIDs {
+		delete(admitted, id)
+	}
+	var message int64
+	for line := range strings.SplitSeq(p.Content, "\n") {
+		if previous, ok := admitted[message]; ok {
+			if id, valid := markdownIDField(line, markdownConversationID); valid {
+				if previous != -1 {
+					id = 0
+				}
+				admitted[message] = max(id, 0)
+			}
+		}
+		message, _ = markdownIDField(line, markdownMessageID)
+	}
+	var refs []MeetingRef
+	for _, id := range requested {
+		if conversation, ok := admitted[id]; ok && conversation >= 0 {
+			refs = append(refs, MeetingRef{MessageID: id, ConversationID: conversation})
+			delete(admitted, id)
+		}
+	}
+	return refs
+}
+
+func markdownIDField(line, label string) (int64, bool) {
+	value, ok := strings.CutPrefix(line, label+": ")
+	if !ok {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || strconv.FormatInt(id, 10) != value {
+		return 0, false
+	}
+	return id, true
+}
+
 func renderMarkdown(packet Packet) string {
 	var builder strings.Builder
 	builder.WriteString("# Meeting context\n\n")
@@ -483,8 +537,8 @@ func renderMarkdown(packet Packet) string {
 		builder.WriteString("[Archived meeting](")
 		builder.WriteString(entry.Meeting.ArchivePath)
 		builder.WriteString(")\n\n")
-		writeMarkdownField(&builder, "Message ID", strconv.FormatInt(entry.Meeting.MessageID, 10))
-		writeMarkdownField(&builder, "Conversation ID", strconv.FormatInt(entry.Meeting.ConversationID, 10))
+		writeMarkdownField(&builder, markdownMessageID, strconv.FormatInt(entry.Meeting.MessageID, 10))
+		writeMarkdownField(&builder, markdownConversationID, strconv.FormatInt(entry.Meeting.ConversationID, 10))
 		writeMarkdownField(&builder, "Source ID", strconv.FormatInt(entry.Meeting.SourceID, 10))
 		writeMarkdownField(&builder, "Source type", markdownCode(entry.Meeting.SourceType))
 		writeMarkdownField(&builder, "Source identifier", markdownCode(entry.Meeting.SourceIdentifier))

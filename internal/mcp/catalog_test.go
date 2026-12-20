@@ -120,6 +120,12 @@ func confirmedCallTool(t *testing.T, opts ServeOptions, name string, arguments m
 	clientSession, err := client.Connect(ctx, clientTransport, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, clientSession.Close()) })
+	return confirmedSessionCall(t, clientSession, name, arguments, confirmed, inspectPrompt...)
+}
+
+func confirmedSessionCall(t *testing.T, clientSession *sdkmcp.ClientSession, name string, arguments map[string]any, confirmed bool, inspectPrompt ...func(string)) map[string]any {
+	t.Helper()
+	ctx := t.Context()
 	result, err := clientSession.CallTool(ctx, &sdkmcp.CallToolParams{Name: name, Arguments: arguments})
 	require.NoError(t, err)
 	if result.NeedsInput() {
@@ -387,17 +393,17 @@ func TestCatalogSchemas(t *testing.T) {
 
 				byName := toolsByName(t, tools)
 
-				searchMessagesProperties := []string{"account", "limit", "offset", "query"}
-				semanticProperties := []string{"query"}
+				searchMessagesProperties := []string{"account", "id_context", "limit", "offset", "query"}
+				semanticProperties := []string{"id_context", "query"}
 				if shape.semantic {
 					searchMessagesProperties = append(searchMessagesProperties, "explain", "min_score", "mode")
-					semanticProperties = []string{"account", "explain", "limit", "min_score", "mode", "offset", "query"}
+					semanticProperties = []string{"account", "explain", "id_context", "limit", "min_score", "mode", "offset", "query"}
 				}
 				sort.Strings(searchMessagesProperties)
 				checks.Equal(searchMessagesProperties, toolPropertyNames(t, byName[ToolSearchMessages]))
 				checks.Equal(semanticProperties, toolPropertyNames(t, byName[ToolSemanticSearchMessages]))
 				checks.Equal(
-					[]string{"after", "before", "cursor", "directions", "filename", "limit", "mime_families", "person_id"},
+					[]string{"after", "before", "cursor", "directions", "filename", "id_context", "limit", "mime_families", "person_id"},
 					toolPropertyNames(t, byName[ToolSearchPersonFiles]),
 				)
 
@@ -409,7 +415,7 @@ func TestCatalogSchemas(t *testing.T) {
 				checks.Equal(searchInMessageProperties, toolPropertyNames(t, byName[ToolSearchInMessage]))
 				if shape.similar {
 					checks.Equal(
-						[]string{"account", "after", "before", "has_attachment", "limit", "message_id", "message_type"},
+						[]string{"account", "after", "before", "has_attachment", "id_context", "limit", "message_id", "message_type"},
 						toolPropertyNames(t, byName[ToolFindSimilarMessages]),
 					)
 				}

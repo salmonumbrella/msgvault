@@ -5,16 +5,20 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/sensitive"
 	"go.kenn.io/msgvault/internal/vector/preprocess"
 )
 
 // DraftRunner runs managed draft commands with the caller's daemon credential.
 type DraftRunner interface {
+	DraftSources(ctx context.Context) ([]daemonclient.CLIAccount, error)
 	RunDraftCommand(ctx context.Context, request DraftCommandRequest) (DraftCommandResult, error)
 }
 
@@ -82,6 +86,74 @@ var stableDraftDefinitions = func() map[string]toolDefinition {
 	return definitions
 }()
 
+func validateDraftPosition(value string) error {
+	if strings.HasPrefix(value, "-") {
+		return errors.New(`invalid_args: positional value must not begin with "-"`)
+	}
+	return nil
+}
+
+// The daemon interprets a single recipient as a provider chat ID only
+// for Beeper. Never classify an opaque chat ID by its spelling.
+func (h *handlers) checkDraftRecipient(ctx context.Context, args map[string]any, flags map[string][]string) error {
+	if args["validate_only"] == true || args["conversation"] != nil || len(flags["to"]) != 1 ||
+		len(flags["cc"])+len(flags["bcc"]) != 0 || stringArgument(args, "subject") != "" || stringArgument(args, "from") != "" {
+		return nil
+	}
+	account := strings.TrimSpace(stringArgument(args, toolArgAccount))
+	source := numericID(args[toolArgSourceID])
+	// The daemon rejects missing or conflicting selectors before routing.
+	if (account == "") == (source == "") {
+		return nil
+	}
+	sources, err := h.drafts.DraftSources(ctx)
+	if err != nil {
+		return errors.New("cannot resolve draft source")
+	}
+	// Grants omit aliases. Keep email-only grants on the daemon's usual resolution path.
+	if h.delegatedOnly && !slices.ContainsFunc(sources, func(s daemonclient.CLIAccount) bool { return s.Type == "beeper" }) {
+		return nil
+	}
+	var selected *daemonclient.CLIAccount
+	for i := range sources {
+		candidate := &sources[i]
+		if source != "" {
+			if source != strconv.FormatInt(candidate.ID, 10) {
+				continue
+			}
+		} else if !strings.EqualFold(account, candidate.Identifier) && !strings.EqualFold(account, candidate.DisplayName) && !strings.EqualFold(account, candidate.Alias) {
+			continue
+		}
+		if selected != nil {
+			return errors.New("ambiguous draft account, use source_id")
+		}
+		selected = candidate
+	}
+	if selected == nil {
+		return errors.New("unknown draft account, use source_id")
+	}
+	if selected.Type != "beeper" {
+		return nil
+	}
+	// Pin the selected chat source even if an alias changes before dispatch.
+	source = strconv.FormatInt(selected.ID, 10)
+	delete(flags, toolArgAccount)
+	flags["source-id"] = []string{source}
+	chat := strings.TrimSpace(flags["to"][0])
+	call, ok := ctx.Value(idCallKey{}).(*idCall)
+	if !ok {
+		return errors.New("missing draft session")
+	}
+	call.store.mu.Lock()
+	history, _ := call.store.history(call.key, false)
+	seen := history.has(providerChat(source, chat))
+	call.store.mu.Unlock()
+	if !seen {
+		return fmt.Errorf("to[0] expects a Beeper chat ID. %q was not returned for source %s in this session. Call find_chat or list_messages and use the returned source_conversation_id. Repeat the lookup after reconnecting", chat, source)
+	}
+	return nil
+}
+
 func draftToolHandler(command, positional string) catalogToolHandler {
 	return func(h *handlers, ctx context.Context, req toolRequest) (*toolResult, error) {
 		args := req.GetArguments()
@@ -109,12 +181,19 @@ func draftToolHandler(command, positional string) catalogToolHandler {
 				values = []string{stringArgument(args, key)}
 			}
 			if key == positional {
-				if strings.HasPrefix(values[0], "-") {
-					return toolErrorResult("invalid_args: positional value must not begin with \"-\""), nil
+				if positional == toolArgAccount {
+					if err := validateDraftPosition(values[0]); err != nil {
+						return toolErrorResult(err.Error()), nil
+					}
 				}
 				request.Positional = values[0]
 			} else if len(values) > 0 {
 				request.Flags[strings.ReplaceAll(key, "_", "-")] = values
+			}
+		}
+		if command == "draft-compose" {
+			if err := h.checkDraftRecipient(ctx, args, request.Flags); err != nil {
+				return toolErrorResult(err.Error()), nil
 			}
 		}
 		// Removal always asks; content confirmation is an operator opt-in because

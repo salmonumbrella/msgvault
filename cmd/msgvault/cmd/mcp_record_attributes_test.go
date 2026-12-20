@@ -140,6 +140,7 @@ func TestMCPAttributeNotesFallbackRouting(t *testing.T) {
 		approvals = append(approvals, request.Params.Message)
 		return attributeAccept(), nil
 	}}, "2025-06-18")
+	mcpLookup(t, session, "list_person_attributes", map[string]any{"person_id": person})
 	call := func(name string, args map[string]any) *sdkmcp.CallToolResult {
 		t.Helper()
 		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
@@ -169,6 +170,7 @@ func TestMCPAttributeProvenance(t *testing.T) {
 		approvals = append(approvals, request.Params.Message)
 		return attributeAccept(), nil
 	}}, "2025-06-18")
+	mcpLookup(t, session, "list_person_attributes", map[string]any{"person_id": person})
 	call := func(name string, args map[string]any) *sdkmcp.CallToolResult {
 		t.Helper()
 		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
@@ -330,6 +332,7 @@ func TestMCPAttributeEditDuringApproval(t *testing.T) {
 				var err error
 				if modern {
 					session := attributeSession(t, b, &attributeRaceBackend{daemonMCPOperations: b, race: compete}, &sdkmcp.ClientOptions{MultiRoundTrip: &sdkmcp.MultiRoundTripOptions{Disabled: true}}, "")
+					mcpLookup(t, session, "list_person_attributes", map[string]any{"person_id": person})
 					result, err = session.CallTool(t.Context(), params)
 					require.NoError(err)
 					require.NotEmpty(result.RequestState)
@@ -343,6 +346,7 @@ func TestMCPAttributeEditDuringApproval(t *testing.T) {
 						compete()
 						return attributeAccept(), nil
 					}}, "2025-06-18")
+					mcpLookup(t, session, "list_person_attributes", map[string]any{"person_id": person})
 					result, err = session.CallTool(t.Context(), params)
 				}
 				require.NoError(err)
@@ -365,6 +369,7 @@ func TestMCPAttributeExactTokens(t *testing.T) {
 	b, st, person := recordAttributesFixture(t)
 	attributeOperation(t, b, "create_attribute_definition", map[string]any{"definition": map[string]any{"slug": "metadata", "label": "Metadata", "value_type": "json", "field_type": "json"}})
 	session := attributeSession(t, b, nil, &sdkmcp.ClientOptions{MultiRoundTrip: &sdkmcp.MultiRoundTripOptions{Disabled: true}}, "")
+	mcpLookup(t, session, "list_person_attributes", map[string]any{"person_id": person})
 	attributeOperation(t, b, "create_attribute_definition", map[string]any{"definition": map[string]any{"slug": "large_integer", "label": "Large integer", "value_type": "integer", "field_type": "duration"}})
 	integerParams := &sdkmcp.CallToolParams{Name: "set_person_attribute", Arguments: map[string]any{"person_id": person, "slug": "large_integer", "value": map[string]any{"type": "integer", "integer": int64(9007199254740993)}}}
 	pending, err := session.CallTool(t.Context(), integerParams)

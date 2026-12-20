@@ -1337,6 +1337,39 @@ Use `list_person_fact_claims`, `list_person_fact_pins`, `set_person_fact_pin`, a
 
 ## Write controls
 
+Before asking for approval or writing, MCP checks that this session has seen
+each message, conversation, person, managed draft, or deletion row ID in a
+successful tool result. For a pasted ID or after reconnecting, look it up
+again. For example, call `get_message` with `{"id":42}` before using
+`message_id: 42` in `draft_reply`. Use the returned `conversation_id` for
+chat drafts. For Beeper drafts using `to`, call `find_chat` and use the returned
+`source_conversation_id` with its matching `source_id`. Delegated callers can
+use `list_messages` when it returns both fields. Email addresses need no prior
+lookup. For a pasted conversation number, call `list_messages` with
+`conversation_id` and use the value in the result. For recurring meetings,
+copy the full occurrence reference from `list_calendar_events`. Viewing one
+occurrence does not authorize another date. For Kata, call
+`prepare_kata_evidence` and use the returned references to create or link an
+issue. Other lookups include `find_chat`, `get_person_profile`,
+`draft_get`, and `explore_deletion_selection`. Delegated sessions need a
+grant for the lookup as well as the write. For example, `message.read`
+allows `get_message` within the grant's scope.
+
+Each session keeps the most recent 2,000 distinct IDs of each kind in memory.
+Repeat the lookup if an ID expires. For larger deletion selections, narrow the
+search and explore smaller explicit batches of intended rows. Keep all
+exclusions in force. Never split exclusions across `all_matching` calls.
+
+Over HTTP, keep one connection open from lookup through confirmation and
+write. Copy `id_context` from the result text or `_meta` into subsequent tool
+arguments where offered, including confirmation retries. The handle only
+works on that connection. Discard it on reconnect or when starting a new
+conversation. Behind a proxy, the connection is the one from the proxy to
+the server. Keep that connection dedicated to the client for these calls.
+Handles also expire after five idle minutes, on listener restart, or
+when the listener needs space. Repeat the lookup to get a fresh handle.
+Confirmation and permissions still apply.
+
 Owner sessions can read person attributes and definitions
 with `list_person_attributes`, `list_attribute_definitions`, and
 `get_attribute_definition`, and with `--allow-attribute-writes` can request

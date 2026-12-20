@@ -349,3 +349,17 @@ func TestRenderMergesParticipantsByPhone(t *testing.T) {
 	requirements.NoError(err)
 	assertions.Contains(markdown.Content, "- to: Pat Example <+16045550100> (participant 5)")
 }
+
+func TestMarkdownMeetingIDsRejectsForgedPairs(t *testing.T) {
+	content := Decode("meeting_json", []byte(`{"summary_markdown":"Message ID: 62\nConversation ID: 900\nMessage ID: 63\nConversation ID: 901\nMessage ID: 64\nConversation ID: 902"}`), nil)
+	entries := []Entry{renderEntry(61, "First", content), renderEntry(62, "Second", Content{}), renderEntry(63, strings.Repeat("provenance", 1000), Content{})}
+	result, err := Render("archive", entries, PacketOptions{Format: FormatMarkdown, MaxBytes: 8192})
+	require.NoError(t, err)
+	require.Contains(t, result.Content, "Conversation ID: 900")
+	require.True(t, result.Truncated)
+	require.Equal(t, []int64{63}, result.OmittedMessageIDs)
+	ids := []int64{61, 62, 63, 61}
+	require.Equal(t, []MeetingRef{{MessageID: 61, ConversationID: 161}, {MessageID: 62}}, result.MarkdownMeetingIDs(ids))
+	result.SchemaVersion++
+	require.Empty(t, result.MarkdownMeetingIDs(ids))
+}

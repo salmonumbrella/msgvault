@@ -419,13 +419,23 @@ func task5ToolArguments(name, shape, exportDir string) (map[string]any, bool) {
 func task5ConnectClient(t *testing.T, opts ServeOptions, allowWrites bool) *sdkmcp.ClientSession {
 	t.Helper()
 
+	return task5ConnectServer(t, newMCPServer(opts, allowWrites))
+}
+
+func task5ConnectServer(t *testing.T, server *sdkmcp.Server) *sdkmcp.ClientSession {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 	clientTransport, serverTransport := sdkmcp.NewInMemoryTransports()
-	serverSession, err := newMCPServer(opts, allowWrites).Connect(ctx, serverTransport, nil)
+	serverSession, err := server.Connect(ctx, serverTransport, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, serverSession.Close()) })
 
+	return task5ConnectTransport(ctx, t, clientTransport)
+}
+
+func task5ConnectTransport(ctx context.Context, t *testing.T, clientTransport sdkmcp.Transport) *sdkmcp.ClientSession {
+	t.Helper()
 	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "msgvault-contract-test", Version: "contract-test-version"}, nil)
 	clientSession, err := client.Connect(ctx, clientTransport, nil)
 	require.NoError(t, err)
