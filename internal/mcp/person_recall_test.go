@@ -138,6 +138,32 @@ func TestMCPRecallPersonFactsBudget(t *testing.T) {
 	})
 }
 
+func TestMCPRecallPersonFactsJSONRanking(t *testing.T) {
+	const raw = `{"detail":"flight\nTokyo","number":9007199254740993}`
+	b := recallFixture(
+		peoplebrowser.AttributeGroup{
+			Definition: store.AttributeDefinition{Label: "Update", Slug: "update", ValueType: store.AttributeValueText},
+			Current:    []store.PersonAttributeValue{recallText(1, 2, "Weather")},
+		},
+		peoplebrowser.AttributeGroup{
+			Definition: store.AttributeDefinition{Label: "Booking", Slug: "booking", ValueType: store.AttributeValueJSON},
+			Current: []store.PersonAttributeValue{{
+				ID: 2, CreatedAt: time.Unix(1, 0),
+				Value: store.AttributeValue{Type: store.AttributeValueJSON, JSON: []byte(raw)},
+			}},
+		},
+	)
+	want := personRecallResponse{PersonID: 7, Dropped: 1, Truncated: true, Rows: []personRecallRow{{
+		ValueID: 2, Text: personRecallText{Label: "Booking", Slug: "booking", Type: "json", Value: raw},
+	}}}
+	encoded, err := json.Marshal(want)
+	require.NoError(t, err)
+	for _, query := range []string{"Tokyo", "9007199254740993"} {
+		got := callRecall(t, b, map[string]any{"query": query, "max_bytes": len(encoded)})
+		assert.Equal(t, want, got, query)
+	}
+}
+
 func TestMCPRecallPersonFactsMultilineValue(t *testing.T) {
 	for _, sep := range []string{"\n", "\r\n", "\r"} {
 		b := recallFixture(peoplebrowser.AttributeGroup{Current: []store.PersonAttributeValue{

@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -111,6 +113,27 @@ func recallWords(s string) map[string]bool {
 	return words
 }
 
+// Match decoded JSON strings without changing the rendered value. Token.String
+// keeps number literals intact, including integers too large for float64.
+func (t personRecallText) searchableValue() string {
+	if t.Type != string(store.AttributeValueJSON) {
+		return t.Value
+	}
+	dec := jsontext.NewDecoder(strings.NewReader(t.Value))
+	var words strings.Builder
+	for {
+		token, err := dec.ReadToken()
+		if errors.Is(err, io.EOF) {
+			return words.String()
+		}
+		if err != nil {
+			return t.Value
+		}
+		words.WriteString(token.String())
+		words.WriteByte(' ')
+	}
+}
+
 func rankPersonFacts(rows []personRecallRow, query string) []personRecallRow {
 	terms := recallWords(query)
 	if len(terms) == 0 {
@@ -118,7 +141,7 @@ func rankPersonFacts(rows []personRecallRow, query string) []personRecallRow {
 	}
 	var matches []personRecallRow
 	for _, r := range rows {
-		for word := range recallWords(r.Text.Label + " " + r.Text.Slug + " " + r.Text.Value) {
+		for word := range recallWords(r.Text.Label + " " + r.Text.Slug + " " + r.Text.searchableValue()) {
 			if terms[word] {
 				r.score++
 			}
