@@ -284,7 +284,7 @@ func checkBeeperDestination(ctx context.Context, client *beeper.Client, source *
 		return draftReplyError("draft_required", errors.New("beeper no longer reports a direct chat"))
 	}
 	if replyTo != nil {
-		if err := client.VerifyArchivedMessage(ctx, output.ChatID, replyTo.SourceMessageID, replyTo.SentAt); err != nil {
+		if err := client.VerifyArchivedMessage(ctx, chat.AccountID, output.ChatID, replyTo.SourceMessageID, replyTo.SentAt); err != nil {
 			code := "provider_unavailable"
 			if errors.Is(err, beeper.ErrNotFound) || errors.Is(err, beeper.ErrArchivedMessageMismatch) {
 				code = "invalid_reply_target"
