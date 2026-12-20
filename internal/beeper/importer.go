@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -2023,6 +2024,22 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 		for id, stored := range archived {
 			existing[id] = stored.ID
 		}
+		// A context refresh can commit raw before its reply update fails.
+		// Resolve only already-linked parents outside the page in one batch,
+		// so checking unchanged links doesn't require a transaction per reply.
+		var offPage []string
+		for i := range page.Items {
+			m := &page.Items[i]
+			if m.LinkedMessageID != "" && existing[m.LinkedMessageID] == 0 && archived[m.ID].ReplyToMessageID.Valid &&
+				!m.Timestamp.Before(cutoff) && cc.ownsMessage(m) && persistsMessageRow(m) {
+				offPage = append(offPage, m.LinkedMessageID)
+			}
+		}
+		parents, err := imp.store.MessageExistsBatchContext(ctx, cc.sourceID, offPage)
+		if err != nil {
+			return fmt.Errorf("look up Beeper reply parents: %w", err)
+		}
+		maps.Copy(existing, parents)
 		reachedCutoff := false
 		processed := 0
 		for i := range page.Items {
@@ -2040,10 +2057,10 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 					return err
 				}
 				if unchanged {
-					// A reply archived before its parent links to nothing.
-					// Retry the link until the parent arrives; the chat's
-					// buffered pairs flush after the walk.
-					if m.LinkedMessageID != "" && !prior.ReplyToMessageID.Valid {
+					// Repair missing, replaced and removed links even if the
+					// provider payload matches. flushReplies guards retired parents.
+					link := prior.ReplyToMessageID
+					if (m.LinkedMessageID != "" && !link.Valid) || (link.Valid && link.Int64 != existing[m.LinkedMessageID]) {
 						cc.cs.PendingReplies = append(cc.cs.PendingReplies, [2]string{m.ID, m.LinkedMessageID})
 					}
 					sum.MessagesUnchanged++
@@ -2063,6 +2080,10 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 					return nil
 				}
 				return err
+			}
+			// persistMessage buffers nonempty targets only.
+			if m.LinkedMessageID == "" && archived[m.ID].ReplyToMessageID.Valid && persistsMessageRow(m) {
+				cc.cs.PendingReplies = append(cc.cs.PendingReplies, [2]string{m.ID, ""})
 			}
 			if sum.Stopped {
 				return nil
@@ -2381,6 +2402,9 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Messa
 		raw = marshaled
 	}
 	unfinished := !attachmentsStored || sum.Errors-errorsBefore > attachmentErrors
+	if unfinished && cc.syncID == 0 {
+		return errContextPartial
+	}
 	if unfinished {
 		marked = true
 		// Cleanup must finish after cancellation.
@@ -2776,6 +2800,9 @@ func (imp *Importer) nearbyLiveMessagesForReconnect(
 // interrupted run could leave current JSON with no record that the message
 // still needs work, and the reconcile pass would skip it.
 func (imp *Importer) recordUnfinished(ctx context.Context, cc *chatScope, m *Message, sum *ImportSummary) error {
+	if cc.syncID == 0 {
+		return nil
+	}
 	cc.cs.markUnfinished(m.ID, m.Timestamp)
 	if err := imp.checkpointNowContext(ctx, cc.syncID, cc.state, sum); err != nil {
 		return fmt.Errorf("checkpoint unfinished Beeper message: %w", err)
@@ -2868,6 +2895,10 @@ func (imp *Importer) flushReplies(ctx context.Context, cc *chatScope, sum *Impor
 			if ctx.Err() != nil {
 				return
 			}
+			// A context refresh has no checkpoint to retry this lookup.
+			if cc.syncID == 0 {
+				sum.Errors++
+			}
 			// Keep pending replies buffered when we cannot verify whether a
 			// retired parent has reconnected yet.
 			return
@@ -2934,6 +2965,9 @@ func (imp *Importer) checkpointNowContext(ctx context.Context, syncID int64, sta
 
 // recordItem records a per-item outcome on the sync run.
 func (imp *Importer) recordItem(syncID int64, sourceMessageID, phase, status, kind string, err error) {
+	if syncID == 0 {
+		return
+	}
 	msg := ""
 	if err != nil {
 		msg = err.Error()

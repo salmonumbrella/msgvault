@@ -2341,6 +2341,17 @@ func TestReanchorPreservesReplyLinkToDeletedRetiredParent(t *testing.T) {
 	var replyToAfter int64
 	require.NoError(st.DB().QueryRowContext(ctx, `SELECT COALESCE(reply_to_message_id, 0) FROM messages WHERE source_message_id = 'live-2'`).Scan(&replyToAfter))
 	assert.Equal(parentDBID, replyToAfter, "refreshing a reply must preserve its link to a retired parent deleted upstream")
+
+	// A context refresh also queues unchanged children for link repair.
+	var childID int64
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT id FROM messages WHERE source_message_id = 'live-2'`).Scan(&childID))
+	x := &contextFixture{imp: imp, id: childID, account: "signal"}
+	x.installTransport(t, f)
+	report, err := x.refresh(ctx)
+	require.NoError(err)
+	assert.False(report.AnchorChanged)
+	require.NoError(st.DB().QueryRowContext(ctx, st.Rebind(`SELECT COALESCE(reply_to_message_id, 0) FROM messages WHERE id = ?`), childID).Scan(&replyToAfter))
+	assert.Equal(parentDBID, replyToAfter)
 }
 
 func TestReanchorInvalidatesRouteEvidenceForGoneChatsOnApplyOnly(t *testing.T) {
