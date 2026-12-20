@@ -83,6 +83,52 @@ the raw MIME message (attachments included); `-o -` streams to stdout.
 
 ## Recipes
 
+### Did the daily trial change the production schedule?
+
+Start with the authorized session. In this example the assistant suggested
+daily production runs. The owner corrected it to “daily for the trial.”
+That correction limits the proposal. It doesn't establish the final schedule.
+
+With mailbox access, search the approved account for the trial name. Use
+`msgvault show-thread <id> --json` with the hit's message `id`. Follow
+later replies across pages. Suppose the owner's March 6 reply says “Cobalt lantern
+trial approved for weekdays only. Production stays weekly.”
+
+- With both sources, report that the owner narrowed the trial to weekdays
+  and kept production weekly. Cite the March 6 reply for both claims.
+- Without mailbox access, cite the owner's session turn. Daily runs came
+  up for the trial only. The final trial days and production schedule
+  remain unverified.
+
+Cite only sources the reader can open. Give the session turn or message
+author, date and ID where available. If a source is private to you, leave
+out its details and narrow the answer to the shared evidence.
+
+### Check local embeddings with the same example
+
+Use an isolated fixture daemon containing only synthetic messages, including
+the March 6 reply above. Confirm the CLI targets that daemon and its active
+index uses the approved local kennembed endpoint and model. Stop if unsure.
+The daemon's indexing worker sends message text to the embedding server.
+For vector search the daemon sends the query there too. A local CLI alone
+doesn't guarantee either request stays on this machine.
+
+```bash
+msgvault search '"Cobalt lantern trial"' --mode=fts --json
+msgvault embeddings status --json
+msgvault search 'how often should the pilot run each week' --mode=vector --explain --json
+```
+
+Record the reply's `id` from the phrase search and look for it in the
+paraphrase results. If the phrase misses, check the fixture text and FTS
+coverage first. If only the paraphrase misses, check source eligibility
+and pending work. Status can describe a building generation while search
+still uses the active one. Check the active model and ranking before
+drawing conclusions. Report missing coverage or errors. Never reindex
+a live mailbox or switch providers to make this check pass.
+
+### Paging and counts
+
 - Paginate: increase `--offset` by `--limit` until fewer than `--limit`
   rows come back (fts mode only).
 - Count matches for a filter: prefer the msgvault-analytics skill
