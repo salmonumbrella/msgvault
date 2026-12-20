@@ -131,7 +131,6 @@ func TestFamilyWithoutIDShowsHelp(t *testing.T) {
 	cmd := newRootCommand()
 	cmd.AddCommand(newFamilyCmd())
 	ensureHelpLayout(cmd)
-	ensureSilenceUsageWrapped(cmd)
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"--home", t.TempDir(), "family"})

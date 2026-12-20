@@ -16,11 +16,12 @@ import (
 func newFamilyCmd() *cobra.Command {
 	parent := newFamilyShowCmd()
 	parent.Use = "family <id>"
+	validate := parent.Args
 	parent.Args = func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
 			return pflag.ErrHelp
 		}
-		return cobra.ExactArgs(1)(cmd, args)
+		return validate(cmd, args)
 	}
 	parent.AddCommand(newFamilyShowCmd())
 	return parent
