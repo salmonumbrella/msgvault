@@ -51,6 +51,19 @@ func (s *Store) SetConversationMessagingRouteEvidence(ctx context.Context, conve
 // failure so quiet conversations from that source fail closed too. An empty
 // failure clears the marker after the account response provides valid proof.
 func (s *Store) SetSourceMessagingRouteFailureContext(ctx context.Context, sourceID int64, failure string) error {
+	return s.setSourceMessagingRouteFailure(ctx, sourceID, failure, nil)
+}
+
+const beeperNetworkPrefix = "beeper.connected_network:"
+
+// SetBeeperRouteAccountContext publishes both account decisions atomically.
+// Ordinary route lookup accepts transitional states. Preview requires a
+// connected account even for rooms skipped by this sync.
+func (s *Store) SetBeeperRouteAccountContext(ctx context.Context, sourceID int64, failure, connectedNetwork string) error {
+	return s.setSourceMessagingRouteFailure(ctx, sourceID, failure, &connectedNetwork)
+}
+
+func (s *Store) setSourceMessagingRouteFailure(ctx context.Context, sourceID int64, failure string, connectedNetwork *string) error {
 	if sourceID <= 0 {
 		return errors.New("invalid source messaging route failure")
 	}
@@ -62,6 +75,13 @@ func (s *Store) SetSourceMessagingRouteFailureContext(ctx context.Context, sourc
 	// The marker dirties every room of the source, so take the policy fence
 	// before any row lock, as reply repair does.
 	err := s.withConversationPolicySharedTx(ctx, nil, func(tx *loggedTx) error {
+		if connectedNetwork != nil {
+			_, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES(?,?)
+ ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE archive_metadata.value<>excluded.value`, fmt.Sprintf("%s%d", beeperNetworkPrefix, sourceID), *connectedNetwork)
+			if err != nil {
+				return err
+			}
+		}
 		var result sql.Result
 		var err error
 		if failure == "" {

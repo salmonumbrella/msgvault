@@ -2963,13 +2963,15 @@ archive. Supply exactly one canonical or retired UID. Unknown people return
 
 Each item in `items` contains only a response-local `ordinal`, `network`,
 `action` and masked `reason`. An empty list means there are no matching Full
-chats in this snapshot. An ordinal cannot identify a chat in a later request.
+chats in this snapshot. When the list is empty, a top-level `sync_required: true`
+requests normal sync because Beeper source evidence is missing, incomplete or
+stale. An ordinal cannot identify a chat in a later request.
 
 | Action | Meaning |
 | --- | --- |
 | `propose_link` | A unique trusted international phone matches a verified WhatsApp, Signal, Telegram or iMessage peer. iMessage also accepts an exact email. |
-| `already_linked` | The verified peer already belongs to this person. WeChat requires an existing binding. |
-| `review` | Check the reason for ambiguity, conflicting ownership or insufficient identity evidence. |
+| `already_linked` | The participant belongs to this person and an independent exact address confirms the scoped peer. |
+| `review` | Check the reason for ambiguity, conflicting ownership or insufficient identity evidence. WeChat requires a scoped binding that participant membership alone cannot establish. |
 | `sync_required` | Run normal sync to refresh missing, stale or incomplete proof. Provider fields may remain unavailable. |
 
 Preview never links people, checks parent merges, starts chats or authorizes sends.

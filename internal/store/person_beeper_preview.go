@@ -14,6 +14,7 @@ import (
 // BeeperPeerProof ties the current verified direct roster to separately
 // captured observations. Neither raw peer IDs nor addresses are copied.
 type BeeperPeerProof struct {
+	Version       int      `json:"version"`
 	ParticipantID int64    `json:"participant_id"`
 	PeerRef       string   `json:"peer_ref"`
 	AddressRefs   []string `json:"address_refs"`
@@ -33,7 +34,8 @@ func (e MessagingRouteEvidence) BeeperAddressReference(id int64, provider string
 }
 
 type BeeperPreview struct {
-	Items []BeeperPreviewItem `json:"items"`
+	SyncRequired bool                `json:"sync_required,omitzero"`
+	Items        []BeeperPreviewItem `json:"items"`
 }
 
 type BeeperPreviewItem struct {
@@ -53,7 +55,15 @@ type previewRoom struct {
 	observations       []ParticipantContactObservation
 }
 
+type previewSource struct {
+	id      int64
+	network string
+	synced  nullableTimestamp
+	failed  bool
+}
+
 type previewSnapshot struct {
+	sources           map[int64]previewSource
 	person            int64
 	rooms             []previewRoom
 	points            map[previewAddress][]PersonContactPoint
@@ -90,6 +100,22 @@ func (s *Store) PreviewBeeperContext(ctx context.Context, uid string) (*BeeperPr
 // and existing bindings. Expand the peer within this source even when
 // another room did not supply the address.
 func (s *Store) readBeeperPreview(ctx context.Context, tx *loggedTx, snap *previewSnapshot) error {
+	sources, err := readContactLookupRows(ctx, tx, `SELECT src.id,COALESCE(am.value,''),src.last_sync_at,
+ (srf.source_id IS NOT NULL OR EXISTS(SELECT 1 FROM archive_metadata marker WHERE marker.key='`+beeperReanchorMarkerPrefix+`' || CAST(src.id AS TEXT)))
+ FROM sources src LEFT JOIN archive_metadata am ON am.key='`+beeperNetworkPrefix+`' || CAST(src.id AS TEXT)
+ LEFT JOIN source_messaging_route_failures srf ON srf.source_id=src.id
+ WHERE src.source_type='beeper'`, func(row scanner) (*previewSource, error) {
+		var source previewSource
+		err := row.Scan(&source.id, &source.network, &source.synced, &source.failed)
+		return &source, err
+	})
+	if err != nil {
+		return err
+	}
+	snap.sources = make(map[int64]previewSource, len(sources))
+	for _, source := range sources {
+		snap.sources[source.id] = source
+	}
 	const active = `o.active_until IS NULL AND o.superseded_at IS NULL`
 	query := `WITH matched AS (
  SELECT o.source_id,o.participant_id,o.provider_user_id
@@ -131,6 +157,9 @@ func (s *Store) readBeeperPreview(ctx context.Context, tx *loggedTx, snap *previ
 		room.item = *item
 		if err := json.Unmarshal([]byte(item.metadata), &room.metadata); err != nil {
 			room.metadata = routeMetadata{}
+		}
+		if item.route.ConversationType == "group_chat" || room.metadata.Route != nil && (room.metadata.Route.Merged || room.metadata.Route.ProviderType == "group") {
+			continue
 		}
 		room.roster, _, err = messagingRoster(ctx, tx, id, snap.person)
 		if err != nil {
@@ -244,7 +273,7 @@ func (s previewSnapshot) decide(room previewRoom, now time.Time) previewDecision
 		return d
 	}
 	proof := e.BeeperPeer
-	if proof == nil || len(proof.PeerRef) != 64 || !e.SelfParticipantIDsComplete {
+	if s.sources[r.SourceID].network != e.Network || proof == nil || proof.Version != 1 || len(proof.PeerRef) != 64 || !e.SelfParticipantIDsComplete {
 		return d
 	}
 	others := 0
@@ -287,9 +316,9 @@ func (s previewSnapshot) decide(room previewRoom, now time.Time) previewDecision
 		d.Action, d.Reason = "review", "ownership_conflict"
 	case len(supported) != len(proof.AddressRefs):
 		d.Reason = "observation_missing"
-	case room.owner == s.person:
+	case room.owner == s.person && len(d.matches) > 0:
 		d.Action, d.Reason = "already_linked", "same_owner"
-	case r.Network == "wechat":
+	case room.owner == s.person || r.Network == "wechat":
 		d.Action, d.Reason = "review", "binding_required"
 	case len(d.matches) > 0:
 		d.Action, d.Reason = "propose_link", "exact_address"
@@ -300,7 +329,7 @@ func (s previewSnapshot) decide(room previewRoom, now time.Time) previewDecision
 }
 
 // An address may support different networks. Within one network, two
-// eligible accounts or two peers are ambiguous even on the last row.
+// accounts or two peers are ambiguous even on the last row.
 func planBeeperPreview(s previewSnapshot, now time.Time) *BeeperPreview {
 	type peerKey struct{ source, participant int64 }
 	type addressKey struct {
@@ -324,11 +353,31 @@ func planBeeperPreview(s previewSnapshot, now time.Time) *BeeperPreview {
 		if e := room.metadata.Route; e != nil && e.BeeperPeer != nil {
 			refs[e.BeeperPeer.PeerRef]++
 		}
-		for _, key := range d.matches {
-			matches[addressKey{d.Network, key}]++
+		// Count competing observations before requiring roster proof. A
+		// missing proof in a second account cannot make the first unique.
+		seen := make(map[addressKey]bool)
+		for _, o := range room.observations {
+			if o.ServiceSlug == nil {
+				continue
+			}
+			r.Network = *o.ServiceSlug
+			key := addressKey{r.Network, previewAddress{o.AddressKind, o.NormalizedValue}}
+			if !seen[key] && previewScope(o.ServiceSlug, o.ScopeKind, o.ScopeValue, r) {
+				seen[key] = true
+				matches[key]++
+			}
 		}
 	}
 	result := &BeeperPreview{Items: []BeeperPreviewItem{}}
+	if len(decisions) == 0 {
+		result.SyncRequired = len(s.sources) == 0
+		for _, src := range s.sources {
+			if src.failed || src.network == "" || !src.synced.Valid || now.Sub(src.synced.Time) > routeEvidenceMaxAge || src.synced.Time.After(now.Add(time.Minute)) {
+				result.SyncRequired = true
+				break
+			}
+		}
+	}
 	for i, d := range decisions {
 		room := s.rooms[i]
 		r := room.item.route
@@ -338,7 +387,7 @@ func planBeeperPreview(s previewSnapshot, now time.Time) *BeeperPreview {
 		if rooms[r.ConversationID] > 1 {
 			d.Action, d.Reason = "review", "ambiguous_peer"
 		}
-		if d.Action == "propose_link" {
+		if d.Action == "propose_link" || d.Action == "already_linked" {
 			if peers[peerKey{r.SourceID, room.participant}] > 1 || refs[room.metadata.Route.BeeperPeer.PeerRef] > 1 {
 				d.Action, d.Reason = "review", "repeated_peer"
 			}

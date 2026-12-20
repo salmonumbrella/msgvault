@@ -780,7 +780,8 @@ func (b BasisTotals) Validate() error {
 }
 
 type BeeperPreview struct {
-	Items []BeeperPreviewItem `json:"items" validate:"required"`
+	Items        []BeeperPreviewItem `json:"items" validate:"required"`
+	SyncRequired *bool               `json:"sync_required,omitempty"`
 }
 
 func (b BeeperPreview) Validate() error {

@@ -186,10 +186,6 @@ func (s *Server) handlePreviewBeeper(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := values.Get("person_uid")
-	if err := store.ValidatePersonMessagingRouteQuery(store.PersonMessagingRouteQuery{PersonUID: uid}); err != nil {
-		s.writeContactLookupError(w, err)
-		return
-	}
 	backend, ok := s.store.(ContactRouteStore)
 	if !ok {
 		s.writeContactLookupError(w, errors.New("contact route backend unavailable"))

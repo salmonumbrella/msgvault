@@ -111,7 +111,7 @@ func TestContactRoutesBeeperPreview(t *testing.T) {
 	require.NoError(t, err)
 	for query, status := range map[string]int{
 		"person_uid=" + p.VCardUID: 200, "person_uid=retired": 200, "person_uid=unknown": 404,
-		"person_uid=gone": 410, "": 400, "person_uid=%FF": 400, "person_uid=%20": 400,
+		"person_uid=gone": 410, "": 400, "person_uid=abc%00def": 400, "person_uid=%FF": 400, "person_uid=%20": 400,
 		"person_uid=" + p.VCardUID + "&person_uid=%ZZ":     400,
 		"person_uid=" + p.VCardUID + "&person_uid=retired": 400,
 	} {
@@ -121,7 +121,7 @@ func TestContactRoutesBeeperPreview(t *testing.T) {
 		assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 		assert.NotContains(t, w.Body.String(), p.VCardUID)
 		if status == 200 {
-			assert.JSONEq(t, `{"items":[]}`, w.Body.String())
+			assert.JSONEq(t, `{"items":[],"sync_required":true}`, w.Body.String())
 		}
 	}
 }

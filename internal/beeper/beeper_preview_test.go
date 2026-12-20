@@ -20,20 +20,35 @@ func previewChat() *fakeChat {
 }
 
 func TestBeeperPreviewOfflineAfterImport(t *testing.T) {
+	for _, network := range []string{"signal", "whatsapp", "telegram", "imessage", "wechat"} {
+		t.Run(network, func(t *testing.T) { checkPreviewImport(t, network) })
+	}
+}
+
+func checkPreviewImport(t *testing.T, network string) {
 	f := newFakeBeeper(t)
 	chat := previewChat()
+	chat.AccountID, chat.Network = network, network
+	peer := chat.Participants[1]
+	peer["id"] = "@" + network + "_peer:example.test"
+	kind, value := store.ContactAddressPhone, "+1 202 555 0123"
+	if network == "imessage" {
+		delete(peer, "phoneNumber")
+		peer["email"] = "peer@example.test"
+		kind, value = store.ContactAddressEmail, "peer@example.test"
+	}
 	f.addChat(chat)
 	imp, st := newHandlerTestImporter(t, f)
 	provider := f.handler()
 	imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/accounts/signal" {
-			_, _ = w.Write([]byte(`{"accountID":"signal","bridge":{"type":"signal"},"status":"connected"}`))
+		if r.URL.Path == "/v1/accounts/"+network {
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"accountID": network, "bridge": map[string]string{"type": network}, "status": "connected"}))
 			return
 		}
 		provider(w, r)
 	})
 	ctx := t.Context()
-	_, err := imp.Import(ctx, ImportOptions{AccountID: "signal", NoMedia: true})
+	_, err := imp.Import(ctx, ImportOptions{AccountID: network, NoMedia: true})
 	require.NoError(t, err)
 	imp.client.http.Transport = handlerTransport(func(http.ResponseWriter, *http.Request) { assert.Fail(t, "unexpected provider call") })
 	pid, err := st.EnsureParticipantByIdentifier("email", "synthetic@example.test", "Fixture")
@@ -41,7 +56,7 @@ func TestBeeperPreviewOfflineAfterImport(t *testing.T) {
 	person, _, err := st.CreatePersonFromParticipant(pid)
 	require.NoError(t, err)
 	add := func(personID int64) {
-		_, err := st.AddPersonContactPointContext(ctx, personID, store.PersonContactPointInput{AddressKind: store.ContactAddressPhone, OriginalValue: "+1 202 555 0123", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
+		_, err := st.AddPersonContactPointContext(ctx, personID, store.PersonContactPointInput{AddressKind: kind, OriginalValue: value, Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
 		require.NoError(t, err)
 	}
 	add(person.ID)
@@ -59,12 +74,41 @@ func TestBeeperPreviewOfflineAfterImport(t *testing.T) {
 	before, err := st.GetPersonMessagingRoutesContext(ctx, store.PersonMessagingRouteQuery{PersonUID: person.VCardUID})
 	require.NoError(t, err)
 	require.Empty(t, before.Routes.Items)
+	if network == "wechat" {
+		check("review")
+		return
+	}
 	check("propose_link")
+	if network != "signal" {
+		return
+	}
 	check("propose_link")
 	after, err := st.GetPersonMessagingRoutesContext(ctx, store.PersonMessagingRouteQuery{PersonUID: person.VCardUID})
 	require.NoError(t, err)
 	assert.Equal(t, before.Routes, after.Routes)
 	assert.Equal(t, before.ContactPoints, after.ContactPoints)
+	offline := imp.client.http.Transport
+	for _, state := range []struct{ status, network, want string }{
+		{"connecting", "signal", "sync_required"},
+		{"backfilling", "signal", "sync_required"},
+		{"connected", "telegram", "sync_required"},
+		{"connected", "signal", "propose_link"},
+	} {
+		readAccount := false
+		imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/accounts/signal" {
+				readAccount = true
+				require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"accountID": "signal", "bridge": map[string]string{"type": state.network}, "status": state.status}))
+				return
+			}
+			assert.Fail(t, "limited sync unexpectedly visited a room")
+		})
+		_, err = imp.Import(ctx, ImportOptions{AccountID: "signal", NoMedia: true, ShouldStop: func() bool { return readAccount }})
+		require.NoError(t, err)
+		require.True(t, readAccount)
+		imp.client.http.Transport = offline
+		check(state.want)
+	}
 	otherID, err := st.EnsureParticipantByIdentifier("email", "other@example.test", "Other")
 	require.NoError(t, err)
 	other, _, err := st.CreatePersonFromParticipant(otherID)

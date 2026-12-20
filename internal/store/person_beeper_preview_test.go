@@ -22,6 +22,7 @@ func TestBeeperPreviewAllNetworks(t *testing.T) {
 			require.NoError(t, err)
 			src, conv := messagingConversation(t, st, "account", "room", "direct_chat", id)
 			require.NoError(t, st.SetConversationPolicyOverride(ctx, src, "room", conversationpolicy.Full))
+			require.NoError(t, st.SetBeeperRouteAccountContext(ctx, src, "", network))
 			kind, value := store.ContactAddressPhone, "+12025550123"
 			if network == "imessage" {
 				kind, value = store.ContactAddressEmail, "peer@example.test"
@@ -44,7 +45,7 @@ func TestBeeperPreviewAllNetworks(t *testing.T) {
 			save := func() { require.NoError(t, st.SetConversationMessagingRouteEvidence(ctx, conv, e)) }
 			save()
 			preview("sync_required")
-			e.BeeperPeer = &store.BeeperPeerProof{ParticipantID: id, PeerRef: store.BeeperPeerReference(native), AddressRefs: []string{e.BeeperAddressReference(id, native, kind, value)}}
+			e.BeeperPeer = &store.BeeperPeerProof{Version: 1, ParticipantID: id, PeerRef: store.BeeperPeerReference(native), AddressRefs: []string{e.BeeperAddressReference(id, native, kind, value)}}
 			save()
 			if network == "wechat" {
 				preview("review")
@@ -91,8 +92,9 @@ func TestBeeperPreviewCompleteSnapshot(t *testing.T) {
 		account := fmt.Sprintf("account-%d", i)
 		src, id := messagingConversation(t, st, account, "room", "direct_chat", peer)
 		require.NoError(t, st.SetConversationPolicyOverride(ctx, src, "room", conversationpolicy.Full))
+		require.NoError(t, st.SetBeeperRouteAccountContext(ctx, src, "", "wechat"))
 		native := store.ProviderIdentityKey("wechat", "account", account, "native")
-		e := store.MessagingRouteEvidence{ChatID: "room", AccountID: account, Network: "wechat", ProviderType: "single", ObservedAt: time.Now().UTC(), MembershipComplete: true, ParticipantIDs: []int64{peer}, BeeperPeer: &store.BeeperPeerProof{ParticipantID: peer, PeerRef: store.BeeperPeerReference(native)}}
+		e := store.MessagingRouteEvidence{ChatID: "room", AccountID: account, Network: "wechat", ProviderType: "single", ObservedAt: time.Now().UTC(), MembershipComplete: true, ParticipantIDs: []int64{peer}, BeeperPeer: &store.BeeperPeerProof{Version: 1, ParticipantID: peer, PeerRef: store.BeeperPeerReference(native)}}
 		require.NoError(t, st.SetConversationMessagingRouteEvidence(ctx, id, e))
 	}
 	_, unrelated := messagingPerson(t, st, "unrelated")
@@ -102,6 +104,28 @@ func TestBeeperPreviewCompleteSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.Items, 101)
 	for i, item := range result.Items {
-		assert.Equal(t, store.BeeperPreviewItem{Ordinal: i + 1, Network: "wechat", Action: "already_linked", Reason: "same_owner"}, item)
+		assert.Equal(t, store.BeeperPreviewItem{Ordinal: i + 1, Network: "wechat", Action: "review", Reason: "binding_required"}, item)
 	}
+}
+
+func TestBeeperPreviewEmptySnapshot(t *testing.T) {
+	st := storetest.New(t).Store
+	ctx := t.Context()
+	person, _ := messagingPerson(t, st, "target")
+	check := func(want bool) {
+		t.Helper()
+		result, err := st.PreviewBeeperContext(ctx, person.VCardUID)
+		require.NoError(t, err)
+		assert.Empty(t, result.Items)
+		assert.Equal(t, want, result.SyncRequired)
+	}
+	check(true)
+	_, peer := messagingPerson(t, st, "unrelated")
+	src, _ := messagingConversation(t, st, "other", "room", "direct_chat", peer)
+	check(true)
+	require.NoError(t, st.SetBeeperRouteAccountContext(ctx, src, "", "signal"))
+	check(false)
+	_, err := st.DB().ExecContext(ctx, st.Rebind("UPDATE sources SET last_sync_at=? WHERE id=?"), time.Now().UTC().Add(-8*24*time.Hour), src)
+	require.NoError(t, err)
+	check(true)
 }

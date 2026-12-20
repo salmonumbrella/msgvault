@@ -113,7 +113,7 @@ func directPeerProof(e store.MessagingRouteEvidence, items []Participant, keys [
 			return nil
 		}
 		provider := providerUserIDScoped(e.Network, e.AccountID, nil, nil, &p.User)
-		proof = &store.BeeperPeerProof{ParticipantID: owners[keys[i]], PeerRef: store.BeeperPeerReference(provider)}
+		proof = &store.BeeperPeerProof{Version: 1, ParticipantID: owners[keys[i]], PeerRef: store.BeeperPeerReference(provider)}
 		for _, a := range observedAddresses(&p.User, provider) {
 			var normalized string
 			var err error

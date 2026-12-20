@@ -120,7 +120,7 @@ const maxRouteEvidenceIDs = 100
 const routeEvidenceMaxAge = 7 * 24 * time.Hour
 
 func ValidatePersonMessagingRouteQuery(q PersonMessagingRouteQuery) error {
-	validUID := strings.TrimSpace(q.PersonUID) != "" && utf8.ValidString(q.PersonUID) && len(q.PersonUID) <= 256
+	validUID := strings.TrimSpace(q.PersonUID) != "" && utf8.ValidString(q.PersonUID) && !strings.ContainsRune(q.PersonUID, 0) && len(q.PersonUID) <= 256
 	negativeID := q.SourceID < 0 || q.AfterConversationID < 0 || q.AfterContactPointID < 0 ||
 		q.AfterObservationID < 0 || q.AfterSuggestionID < 0
 	if !validUID || q.Limit < 0 || q.Limit > 100 || negativeID {

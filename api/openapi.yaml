@@ -900,6 +900,8 @@ components:
           items:
             $ref: "#/components/schemas/BeeperPreviewItem"
           type: array
+        sync_required:
+          type: boolean
       required:
         - items
       type: object
