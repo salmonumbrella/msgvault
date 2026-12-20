@@ -283,6 +283,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `set_person_contact_list` | profile_write | `--allow-profile-writes` | owner-only |
 | `set_person_display_name` | profile_write | `--allow-profile-writes` | owner-only |
 | `update_person_notes` | profile_write | `--allow-profile-writes` | owner-only |
+| `create_and_publish_contact` | publish_contact | `--auto-publish-contact-book` | owner-only |
 | `aggregate` | read | — | search.read |
 | `calendar_conflicts` | read | — | backend-dependent |
 | `calendar_freebusy` | read | — | backend-dependent |

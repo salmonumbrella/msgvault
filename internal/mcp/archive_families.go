@@ -35,7 +35,7 @@ func (f *ArchiveFamilies) allows(name string) bool {
 		return f.Meetings
 	case ToolFindChat:
 		return f.Chat
-	case ToolGetCardDAVPublication, ToolPreviewCardDAVPublication, ToolApproveCardDAVPublication, ToolSyncCardDAV, ToolGetCardDAVSyncStatus,
+	case ToolCreateAndPublishContact, ToolGetCardDAVPublication, ToolPreviewCardDAVPublication, ToolApproveCardDAVPublication, ToolSyncCardDAV, ToolGetCardDAVSyncStatus,
 		"resolve_carddav_conflict", "unpublish_carddav_person":
 		return f.CardDAV
 	}

@@ -29,6 +29,8 @@ func securityPolicyFor(class toolSecurityClass, opts ServeOptions) securityPolic
 		return securityPolicy{"identity_scoring", "--allow-identity-scoring", opts.AllowIdentityScoring}
 	case toolSecurityPersonMerge:
 		return securityPolicy{"person_merge", "--allow-person-merges", opts.AllowPersonMerges}
+	case toolSecurityPublishContact:
+		return securityPolicy{"publish_contact", "--auto-publish-contact-book", opts.AutoPublishContactBook > 0 && opts.AllowCardDAVWrites && opts.AllowProfileWrites && !opts.DelegatedOnly && !opts.legacyHTTP}
 	case toolSecurityCardDAVWrite:
 		return securityPolicy{"carddav_write", "--allow-carddav-writes", opts.AllowCardDAVWrites}
 	case toolSecurityCalendarWrite:

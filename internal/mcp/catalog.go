@@ -36,6 +36,7 @@ const (
 	toolSecurityIdentityScoring
 	toolSecurityPersonMerge
 	toolSecurityCardDAVWrite
+	toolSecurityPublishContact
 	toolSecurityCalendarWrite
 	toolSecurityKataWrite
 )
@@ -75,6 +76,7 @@ type catalogCapabilities struct {
 	calEvents            bool
 	timeline             bool
 	personCreate         bool
+	contactIdentity      bool
 	personCreateIfExists bool
 }
 
@@ -181,6 +183,7 @@ func capabilitiesFor(opts ServeOptions) catalogCapabilities {
 		calEvents:            opts.CalEvents != nil,
 		timeline:             opts.Timeline != nil,
 		personCreate:         opts.PersonCreator != nil,
+		contactIdentity:      opts.ContactIdentity != nil,
 		personCreateIfExists: opts.PersonCreateIfExists,
 	}
 }
@@ -335,6 +338,7 @@ func operationDefinitions(capabilities catalogCapabilities) []toolDefinition {
 		stageDeletionDefinition(capabilities.deletionSelection),
 		promotePersonDefinition(nil),
 		createPersonDefinition(capabilities.personCreateIfExists),
+		createAndPublishContactDefinition(),
 		acceptIdentityMatchDefinition(),
 		mergePersonDefinition(),
 		approveCardDAVPublicationDefinition(),

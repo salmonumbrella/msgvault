@@ -112,6 +112,53 @@ can remain an earlier successful run.
 If you previously configured a connection with a partition URL, reconnect it
 using `--icloud` to enable partition rediscovery.
 
+### Check both directions
+
+On the iPhone, save a new contact in the iCloud account connected to
+msgvault. Subscribe to that book, then run `msgvault sync-carddav` or wait
+for the next scheduled sync. Check the name and phone number in Directory.
+Sync again to confirm that the same profile remains.
+
+For the reverse direction, select that book as the write target. The MCP
+`create_person` tool requires profile writes and saves the person for
+[review](#review-inferred-changes-before-they-are-exported). Preview the
+vCard, check the name, phone number and destination, then approve publication.
+If you use MCP for approval, enable [CardDAV writes](chat.md#write-controls)
+and confirm the request. Check the iCloud account in Contacts on the iPhone
+after the device syncs.
+
+### Authorize a trusted agent to publish new contacts
+
+Give this permission only to a client you trust to send **any new name and
+mobile number** to the selected book without asking again. Anyone able to
+call the tool through that session can exercise the permission. Keep the
+default review workflow when you need to approve each write.
+
+Use `msgvault carddav books` to find the ID of the subscribed iCloud write
+target. For example, if the ID is 7, start the owner MCP session with
+
+```bash
+msgvault mcp --allow-profile-writes --allow-carddav-writes --auto-publish-contact-book 7
+```
+
+Ask the agent to call `create_and_publish_contact` with `name` and `phone`.
+The tool saves a new person and checks the exact vCard against the request
+before approving it. A matching phone number stops creation. A different
+write target, additional fields, an existing binding or a card outside the
+supported vCard 3.0 format stops automatic approval. The values retain their
+enrichment provenance. Later inferred edits still require review.
+
+If the tool reports a saved person ID, check that person's CardDAV status
+before retrying. The local profile survives publication errors, and a lost
+response can leave the remote outcome uncertain. Sync and check the iPhone
+for one contact with the expected name and number.
+
+The tool requires daemon API schema 5.59.0 or newer. For HTTP, use an
+authenticated owner connection, protocol `2026-07-28` or newer and the
+[HTTP write permissions](chat.md#write-controls). For `msgvault serve`, use
+`--mcp-auto-publish-contact-book` with the corresponding MCP write flags.
+Delegated clients cannot use this tool.
+
 ## Google Contacts
 
 To connect Google Contacts in the Web UI, select **Google Contacts** under

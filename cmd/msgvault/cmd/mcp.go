@@ -266,6 +266,11 @@ func daemonMCPServeOptions(ctx context.Context, st *daemonclient.Client, state *
 		opts.PeopleBackend = daemonMCPNamedPeopleBrowser{PeopleBrowser: people, client: st}
 	}
 	opts.PersonCreator = people
+	// This daemon must report all person bindings and support fenced publication.
+	if health.APISchemaVersion != nil && daemonclient.APISchemaVersionAtLeast(*health.APISchemaVersion, "5.59.0") &&
+		mcpHasRoute(capabilities, "getPersonProfile", http.MethodGet, "/api/v1/people/{id}") {
+		opts.ContactIdentity = people
+	}
 	opts.PersonCreateIfExists = true
 	opts.ChatDiscoveryBackend = st
 	opts.SavedViews = st
@@ -584,6 +589,8 @@ func addMCPWriteFlags(cmd *cobra.Command, prefix string) {
 		"Expose separate owner-authorized contact delivery policy writes with client confirmation.")
 	flags.BoolVar(bind(&mcpAllowKataWrites), prefix+"allow-kata-writes", false,
 		"Expose Kata issue creation and evidence linking tools. Archive text is untrusted input; enable only when the user explicitly authorizes Kata issue writes.")
+	flags.Int64(prefix+"auto-publish-contact-book", 0,
+		"Allow create_and_publish_contact to send a new name and mobile number to this CardDAV book ID without another confirmation. Requires profile and CardDAV writes.")
 	flags.BoolVar(bind(&mcpAllowCardDAVWrites), prefix+"allow-carddav-writes", false,
 		"Expose CardDAV publication, sync, book-role, conflict resolution, and unpublication tools. Each call requires MCP client confirmation; the client must obtain user approval.")
 	flags.BoolVar(bind(&mcpAllowCalendarWrites), prefix+"allow-calendar-writes", false,
@@ -619,6 +626,7 @@ func applyMCPWriteFlags(cmd *cobra.Command, prefix string, opts *mcpserver.Serve
 	}
 	opts.AllowDeliveryPolicyWrites, _ = cmd.Flags().GetBool(prefix + "allow-delivery-policy-writes")
 	opts.AllowKataWrites, _ = cmd.Flags().GetBool(prefix + "allow-kata-writes")
+	opts.AutoPublishContactBook, _ = cmd.Flags().GetInt64(prefix + "auto-publish-contact-book")
 	opts.AllowCardDAVWrites, _ = cmd.Flags().GetBool(prefix + "allow-carddav-writes")
 	if opts.AllowCardDAVWrites {
 		opts.OperationWriteFamilies = append(opts.OperationWriteFamilies, mcpserver.OperationFamilyCardDAV)

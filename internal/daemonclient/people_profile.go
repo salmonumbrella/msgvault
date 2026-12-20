@@ -20,14 +20,9 @@ var _ peoplebrowser.ProfileUIDReader = (*PeopleBrowser)(nil)
 // a single profile read may perform beyond the primary-employment projection.
 const maxProfileOrganizationLookups = 10
 
-// GetPersonProfile assembles one durable person's overview from the daemon's
-// existing authenticated person routes. The person lookup is authoritative: an
-// unknown ID surfaces the daemon's person_profile_not_found error. Sub-resource
-// reads that the daemon reports as absent degrade to empty values instead of
-// failing the whole read.
-func (b *PeopleBrowser) GetPersonProfile(
-	ctx context.Context, personID int64,
-) (*peoplebrowser.PersonProfile, error) {
+// GetPersonIdentity reads the current profile identity and CardDAV bindings
+// without fetching tracking, contact state or related profile details.
+func (b *PeopleBrowser) GetPersonIdentity(ctx context.Context, personID int64) (*store.Person, error) {
 	if personID < 1 {
 		return nil, errors.New("person ID must be positive")
 	}
@@ -41,7 +36,25 @@ func (b *PeopleBrowser) GetPersonProfile(
 	if err != nil {
 		return nil, err
 	}
-	profile := &peoplebrowser.PersonProfile{Person: *personFromGenerated(personResp.JSON200)}
+	if personResp.JSON200 == nil {
+		return nil, errors.New("empty person profile")
+	}
+	return personFromGenerated(personResp.JSON200), nil
+}
+
+// GetPersonProfile assembles one durable person's overview from the daemon's
+// existing authenticated person routes. The person lookup is authoritative: an
+// unknown ID surfaces the daemon's person_profile_not_found error. Sub-resource
+// reads that the daemon reports as absent degrade to empty values instead of
+// failing the whole read.
+func (b *PeopleBrowser) GetPersonProfile(
+	ctx context.Context, personID int64,
+) (*peoplebrowser.PersonProfile, error) {
+	person, err := b.GetPersonIdentity(ctx, personID)
+	if err != nil {
+		return nil, err
+	}
+	profile := &peoplebrowser.PersonProfile{Person: *person}
 
 	tracking, err := APIResponse(b.engine.store,
 		func(client *apiclient.Client) (*generated.GetPersonTrackingResp, error) {
