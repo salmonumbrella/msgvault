@@ -143,17 +143,17 @@ func (s *Store) meetingHasCopies(ctx context.Context) (bool, error) {
 }
 
 // meetingSameSourceSeries finds the visible series in the edit's calendar.
-func (s *Store) meetingSameSourceSeries(ctx context.Context, sourceID int64, providerID string, budget *int) (int64, error) {
+func (s *Store) meetingSameSourceSeries(ctx context.Context, sourceID int64, providerID string, budget *int) (CalendarEventRow, error) {
 	reader := s.meetingSQLReader(ctx)
 	seriesRows, err := queryCalendarEventRowsWithinBudget(ctx, reader, `m.source_id = ? AND e.provider_event_id = ? AND e.kind = 'series'`, []any{sourceID, providerID}, *budget)
 	if err != nil {
-		return 0, err
+		return CalendarEventRow{}, err
 	}
 	*budget -= len(seriesRows)
 	if len(seriesRows) > 0 {
-		return seriesRows[0].MessageID, nil
+		return seriesRows[0], nil
 	}
-	return 0, nil
+	return CalendarEventRow{}, nil
 }
 
 // recordMeetingCopyTx adds the edge that copy traversal and undo use.

@@ -213,8 +213,8 @@ func (s *Store) meetingPublicRef(ctx context.Context, endpoint meetingDecisionEn
 			if err != nil {
 				return "", err
 			}
-			if series != 0 {
-				endpoint.ID = series
+			if series.MessageID != 0 {
+				endpoint.ID = series.MessageID
 			} else {
 				endpoint.Key = ""
 			}

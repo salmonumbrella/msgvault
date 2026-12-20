@@ -84,6 +84,23 @@ func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCanc
 		return CalendarOccurrence{}, ErrCalendarOccurrenceNotFound
 	}
 	row := rows[0]
+	// Graph retains the old payload of a deleted edit. Only a matching
+	// exclusion on its master confirms cancellation of that occurrence.
+	if allowCancelled && row.DeletedFromSource && row.Event.Kind == calendarExceptionKind && row.Event.Original != nil && row.Event.Status != calendarCancelledStatus {
+		master, err := s.meetingSameSourceSeries(ctx, row.SourceID, row.Event.SeriesProviderID, &budget)
+		if err != nil {
+			return CalendarOccurrence{}, err
+		}
+		if slices.ContainsFunc(master.Event.Recurrence, graphExDate) {
+			excluded, err := s.graphOccurrenceCancelled(ctx, master, *row.Event.Original)
+			if err != nil {
+				return CalendarOccurrence{}, err
+			}
+			if excluded {
+				row.Event.Status = calendarCancelledStatus
+			}
+		}
+	}
 	// Prep needs only the cancellation decision. A sparse tombstone may
 	// have no bounds to expand, but its direct reference is already validated.
 	if allowCancelled && row.Event.Kind != calendarSeriesKind && row.Event.Status == calendarCancelledStatus {
