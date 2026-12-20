@@ -288,8 +288,18 @@ func LauncherArgs(argv []string) []string {
 		return []string{argv[0], "source", "muesli", "hook"}
 	}
 	args := slices.Clone(argv)
-	if len(args) > 1 && args[1] == "--version" {
-		args[1] = "version"
+	for i, arg := range args {
+		if i == 0 || arg != "--version" {
+			continue
+		}
+		// Only a complete set of global flags may precede the alias. Parse
+		// on a fresh root so we never consume flags on the real invocation.
+		flags := newRootCommand().PersistentFlags()
+		flags.SetInterspersed(false)
+		if flags.Parse(args[1:i]) == nil && flags.NArg() == 0 && flags.ArgsLenAtDash() < 0 {
+			args[i] = "version"
+			break
+		}
 	}
 	return args
 }

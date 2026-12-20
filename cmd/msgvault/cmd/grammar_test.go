@@ -191,6 +191,23 @@ func TestCLIGrammarImportGroupValidation(t *testing.T) {
 	assert.Contains(stderr.String(), "hint: run 'msgvault import --help' for flags and examples")
 }
 
+func TestLauncherArgsVersion(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	assert.Equal([]string{"msgvault", "version"}, LauncherArgs([]string{"msgvault", "--version"}))
+	assert.Equal([]string{"msgvault", "--home", "/tmp/example", "-v", "version", "--json"},
+		LauncherArgs([]string{"msgvault", "--home", "/tmp/example", "-v", "--version", "--json"}))
+	assert.Equal([]string{"msgvault", "--home", "--version", "version"},
+		LauncherArgs([]string{"msgvault", "--home", "--version", "--version"}))
+	for _, argv := range [][]string{
+		{"msgvault", "--home", "--version"},
+		{"msgvault", "search", "--version"},
+		{"msgvault", "--", "--version"},
+	} {
+		assert.Equal(argv, LauncherArgs(argv))
+	}
+}
+
 func TestLauncherArgsMuesliHook(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
