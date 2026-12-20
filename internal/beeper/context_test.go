@@ -91,7 +91,7 @@ func TestBeeperContextRefresh(t *testing.T) {
 	r, err := x.refresh(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		"/v1/accounts/signal", "/v1/chats/room", "/v1/chats/room/messages/room-1",
+		"/v1/accounts/signal", "/v1/chats/room?maxParticipantCount=-1", "/v1/chats/room/messages/room-1",
 		"/v1/chats/room/messages?cursor=1&direction=before",
 		"/v1/chats/room/messages?cursor=1&direction=after",
 		"/v1/chats/room/messages?cursor=0&direction=after",
