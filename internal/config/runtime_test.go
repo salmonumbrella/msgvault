@@ -546,6 +546,10 @@ func TestRuntimeListsIgnoreEmptyEntries(t *testing.T) { //nolint:paralleltest //
 
 func TestRuntimeConnectionSecretSnapshot(t *testing.T) { //nolint:paralleltest // process environment
 	const name = "MSGVAULT_TEST_CONNECTION"
+	for _, key := range []string{name, name + "_FILE"} {
+		t.Setenv(key, "")
+		require.NoError(t, os.Unsetenv(key))
+	}
 	t.Setenv(name+"_ENV", "MSGVAULT_TEST_ALTERNATE")
 	t.Setenv("MSGVAULT_TEST_ALTERNATE", "fallback")
 	source := environmentSecret(name)

@@ -163,12 +163,10 @@ func runNotionMeetingsProbe(ctx context.Context, out io.Writer, client notionMee
 }
 
 func configuredNotionClients(cfg *config.Config, source config.NotionMeetingsSource) (notionmeetings.Source, notionmeetings.UserSource, error) {
-	token, err := cfg.ResolveConnectionSecret(source.Token, source.TokenFile, source.TokenEnv)
+	token, err := requiredMeetingKey(cfg, source.Token, source.TokenFile, source.TokenEnv,
+		fmt.Errorf("[[notion_meetings]] entry %q has no token", source.Identifier))
 	if err != nil {
 		return nil, nil, err
-	}
-	if token == "" {
-		return nil, nil, fmt.Errorf("[[notion_meetings]] entry %q has no token", source.Identifier)
 	}
 	userKey, err := cfg.ResolveConnectionSecret(source.UsersToken, source.UsersTokenFile, source.UsersTokenEnv)
 	if err != nil {
