@@ -63,6 +63,7 @@ func TestGroundedRejectsNumberFragments(t *testing.T) {
 		{"1200e3", "1200"}, {"1.2B", "1.2"}, {"1200b", "1200"}, {"1200kg", "1200"},
 		{"A1200", "1200"}, {"1200界", "1200"}, {"ref-1200", "1200"}, {"ref-1200", "-1200"},
 		{".1200", "1200"}, {"--1200", "1200"}, {"--1200", "-1200"}, {"-$+1200", "1200"},
+		{"-$-€1200", "1200"}, {"-$-€1200", "-1200"},
 		{"+-1200", "1200"}, {"+-1200", "-1200"}, {"−1200", "1200"}, {"1200/42", "1200"}, {"1200-42", "1200"},
 
 		// Malformed requested values must not be truncated or coerced either.
@@ -88,6 +89,12 @@ func TestGroundedCurrencySigns(t *testing.T) {
 		{"-US$1,200 or 1200", "1200", Match{Unique, 13, 17}},
 		{"-1200", "US$-1,200", Match{Unique, 0, 5}},
 		{"-1200", "-US$1,200", Match{Unique, 0, 5}},
+		{"Refund -Mex$1,200", "1200", Match{}},
+		{"Refund -Mex$1,200", "-1200", Match{Unique, 7, 17}},
+		{"-Mex$1,200 or 1200", "1200", Match{Unique, 14, 18}},
+		{"-1200", "-Mex$1,200", Match{Unique, 0, 5}},
+		{"Mex$-1,200", "-1200", Match{Unique, 4, 10}},
+		{"+Mex$1,200", "1200", Match{Unique, 0, 10}},
 		{"💳 −€1.2k", "-1,200", Match{Unique, 2, 8}},
 		{"−€1.2k", "+1200", Match{}},
 		{"+£1,200", "1200", Match{Unique, 0, 7}},
@@ -139,7 +146,7 @@ func TestGroundedNonbreakingGroups(t *testing.T) {
 }
 
 func TestGroundedSpacedCurrency(t *testing.T) {
-	for _, gap := range []string{" ", "\t", "\u00a0", "\u202f"} {
+	for _, gap := range []string{" ", "\t", "\u00a0", "\u202f", "\u2009"} {
 		debit := "−€" + gap + "1\u202f200"
 		credit := "+" + gap + "$" + gap + "1,200"
 		assert.Equal(t, Match{Unique, 2, 10}, Grounded("🙂 "+debit, "-1200", Number))

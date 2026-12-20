@@ -16,19 +16,22 @@ func numberPattern(prefix, separator string) *regexp.Regexp {
 // Allow horizontal spacing only around a currency marker. A standalone
 // dash separated from a number can be a list marker or a range separator.
 const (
-	currencyGap = "[ \t\u00a0\u202f]*"
+	currencyGap = `[\t\p{Zs}]*`
 	sign        = `[+−-]`
-	// Include regional markers such as US$ on either side of a sign.
-	currency     = `[A-Z]{0,2}\p{Sc}` + currencyGap
-	signedPrefix = `(?:` + sign + currencyGap + currency + `|` + currency + sign + currencyGap + `|` + sign + `)`
+	currency    = `[A-Za-z]{0,3}\p{Sc}` + currencyGap
 )
+
+func signedPrefix(marker string) string {
+	return `(?:` + sign + currencyGap + marker + `|` + marker + sign + currencyGap + `|` + sign + `)`
+}
 
 var numberToken = numberPattern(`-?`, "[,.]")
 
+// Scan the entire signed marker so an unsupported prefix cannot expose
+// unsigned digits. Only accept short regional markers such as US$ or Mex$.
 // Punctuation followed by a space separates list items or sentences.
-// Repeated punctuation or repeated digit-group spaces stay together for validation.
-var amountToken = numberPattern(signedPrefix+`?`, "(?:[\u00a0\u202f]+|[\u00a0\u202f]*[,.]+)")
-var amountPrefix = regexp.MustCompile(`^(?:` + signedPrefix + `|` + currency + `)`)
+var amountToken = numberPattern(signedPrefix(`\p{L}*\p{Sc}`+currencyGap)+`?`, "(?:[\u00a0\u202f]+|[\u00a0\u202f]*[,.]+)")
+var amountPrefix = regexp.MustCompile(`^(?:` + signedPrefix(currency) + `|` + currency + `)`)
 var groupedDecimal = regexp.MustCompile(`^-?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?$`)
 var decimal = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 
