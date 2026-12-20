@@ -288,12 +288,12 @@ func (c *Config) ResolveConnectionSecret(value, file, env string) (string, error
 }
 
 // HasCredentialSource reports configuration without opening any files.
-func (t TaskIntegrationConfig) HasCredentialSource() bool {
+func (t *TaskIntegrationConfig) HasCredentialSource() bool {
 	return t.APIKey != "" || t.APIKeyFile != "" || t.APIKeyEnv != ""
 }
 
 // ResolveAPIKey rereads the selected task credential for each connection.
-func (t TaskIntegrationConfig) ResolveAPIKey() (string, error) {
+func (t *TaskIntegrationConfig) ResolveAPIKey() (string, error) {
 	return providercredentials.ResolveSecret(t.APIKey, t.APIKeyFile, t.APIKeyEnv)
 }
 

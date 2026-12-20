@@ -31,7 +31,7 @@ func ResolveSecret(inline, file, environment string) (string, error) {
 	}
 	ref, err := secretref.FromFields("credential", fields)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("select credential source: %w", err)
 	}
 	if ref.Value != "" {
 		value := strings.TrimSpace(ref.Value)

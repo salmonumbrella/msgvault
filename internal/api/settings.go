@@ -867,7 +867,8 @@ func (s *Server) buildSettingsResponse(
 			setting.Secret = &SecretSettingState{Configured: value != "", Hint: secretHint(value)}
 			for _, binding := range credentialBindings {
 				if definition.key == binding.credentialKey {
-					setting.Secret.Configured = binding.integration(cfg).HasCredentialSource()
+					integration := binding.integration(cfg)
+					setting.Secret.Configured = integration.HasCredentialSource()
 				}
 			}
 		} else {

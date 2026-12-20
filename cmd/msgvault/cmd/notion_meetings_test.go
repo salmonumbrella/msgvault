@@ -304,7 +304,7 @@ func TestNotionConnectionSecretPreflight(t *testing.T) {
 
 	err := syncNotionMeetingsCmd.RunE(cmd, nil)
 	require.ErrorIs(t, err, os.ErrNotExist)
-	assert.ErrorContains(t, err, "second")
+	require.ErrorContains(t, err, "second")
 	_, err = os.Stat(cfg.DatabaseDSN())
 	require.ErrorIs(t, err, os.ErrNotExist, "all selected accounts must validate before opening the archive")
 
