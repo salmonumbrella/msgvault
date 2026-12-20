@@ -335,7 +335,7 @@ func fetchMessageLabelsDetail(ctx context.Context, db store.SQLReader, rebind re
 // rebind rewrites the ? placeholders for the driver in use.
 func fetchParticipantsShared(ctx context.Context, db store.SQLReader, rebind rebindFunc, tablePrefix string, msg *MessageDetail) error {
 	rows, err := db.QueryContext(ctx, rebind(fmt.Sprintf(`
-		SELECT mr.recipient_type,
+		SELECT mr.recipient_type, p.id, mr.id AS recipient_id,
 		       COALESCE(NULLIF(`+identityindex.SenderAddressExpr("mr", "p")+`, ''), NULLIF(p.phone_number, ''), ''),
 		       %s
 		FROM %smessage_recipients mr
@@ -343,7 +343,7 @@ func fetchParticipantsShared(ctx context.Context, db store.SQLReader, rebind reb
 		WHERE mr.message_id = ?
 		  AND mr.recipient_type IN ('from', 'to', 'cc', 'bcc')
 		UNION ALL
-		SELECT 'from',
+		SELECT 'from', p.id, 0,
 		       COALESCE(NULLIF(p.email_address, ''), NULLIF(p.phone_number, ''), ''),
 		       COALESCE(%s, '')
 		FROM %smessages m
@@ -355,6 +355,7 @@ func fetchParticipantsShared(ctx context.Context, db store.SQLReader, rebind reb
 			WHERE mr_explicit.message_id = m.id
 			  AND mr_explicit.recipient_type = 'from'
 		  )
+		ORDER BY recipient_id
 	`,
 		recipientNameExprInSchema("mr", "p", tablePrefix), tablePrefix, tablePrefix,
 		participantNameExprInSchema("p", tablePrefix), tablePrefix, tablePrefix, tablePrefix,
@@ -365,11 +366,12 @@ func fetchParticipantsShared(ctx context.Context, db store.SQLReader, rebind reb
 	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
-		var recipType, email, name string
-		if err := rows.Scan(&recipType, &email, &name); err != nil {
+		var recipType string
+		var addr Address
+		var recipientID int64
+		if err := rows.Scan(&recipType, &addr.ParticipantID, &recipientID, &addr.Email, &addr.Name); err != nil {
 			return err
 		}
-		addr := Address{Email: email, Name: name}
 		switch recipType {
 		case "from":
 			msg.From = append(msg.From, addr)

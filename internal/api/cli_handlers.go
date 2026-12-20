@@ -914,8 +914,9 @@ type cliMessageResponse struct {
 }
 
 type cliMessageAddress struct {
-	Email string `json:"email"`
-	Name  string `json:"name"`
+	ParticipantID int64  `json:"participant_id,omitzero"`
+	Email         string `json:"email"`
+	Name          string `json:"name"`
 }
 
 type cliMessageAttachment struct {
@@ -2529,6 +2530,9 @@ func (s *Server) handleCLISearch(w http.ResponseWriter, r *http.Request) {
 			if item, ok := metadata[results[i].ID]; ok {
 				results[i].AttachmentNames = item.AttachmentNames
 				results[i].MatchSnippet = item.MatchSnippet
+				if grant := s.requestAuthentication(r).Grant; grant == nil || grant.HasPermission(agentgrant.PermissionMessageRead) {
+					results[i].Participants = item.Participants
+				}
 			}
 		}
 	}
@@ -3836,7 +3840,7 @@ func cliMessageResponseFromQuery(msg *query.MessageDetail) cliMessageResponse {
 func cliMessageAddresses(addrs []query.Address) []cliMessageAddress {
 	out := make([]cliMessageAddress, len(addrs))
 	for i, addr := range addrs {
-		out[i] = cliMessageAddress{Email: addr.Email, Name: addr.Name}
+		out[i] = cliMessageAddress{ParticipantID: addr.ParticipantID, Email: addr.Email, Name: addr.Name}
 	}
 	return out
 }

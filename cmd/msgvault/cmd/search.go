@@ -417,6 +417,7 @@ func outputSearchResultsJSON(results []query.MessageSummary) error {
 			"attachment_count":       msg.AttachmentCount,
 			"labels":                 msg.Labels,
 		}
+		addSearchAddresses(output[i], msg.Participants)
 		if msg.AttachmentNames != nil {
 			output[i]["attachment_names"] = msg.AttachmentNames
 		}

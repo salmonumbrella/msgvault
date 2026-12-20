@@ -495,7 +495,13 @@ func TestSearchCmd_FTSUsesLocalDaemonHTTPAndPreservesJSONOutput(t *testing.T) {
 	assert.Equal(1, int(searchRequests.Load()), "search endpoint calls")
 	assert.Contains(out, `"subject": "Lunch"`, "JSON output should preserve local result shape")
 	assert.Contains(out, `"hidden_text_present": true`)
-	assert.NotContains(out, `"total"`, "local JSON search output is a bare result array")
+	var hits []map[string]json.RawMessage
+	require.NoError(json.Unmarshal([]byte(out), &hits))
+	require.Len(hits, 1)
+	assert.JSONEq(`[{"participant_id":17,"name":"Alex","email":""}]`, string(hits[0]["from"]))
+	assert.JSONEq(`[{"participant_id":23,"name":"Sam","email":""},{"participant_id":21,"name":"Sam","email":""}]`, string(hits[0]["to"]))
+	assert.JSONEq(`[]`, string(hits[0]["cc"]))
+	assert.JSONEq(`[{"participant_id":35,"name":"Lee","email":"lee@example.com"}]`, string(hits[0]["bcc"]))
 }
 
 func TestSearchCmd_FTSCollectionSearchUsesDaemonHTTPAndPreservesBanner(t *testing.T) {
@@ -591,7 +597,13 @@ func searchHTTPDaemon(t *testing.T) (*httptest.Server, *atomic.Int32) {
 				"subject": "Lunch",
 				"snippet": "see you there",
 				"hidden_text_present": true,
-				"from_email": "alice@example.com",
+                "participants":[
+                 {"role":"from","participant_id":17,"name":"Alex","email":""},
+                 {"role":"to","participant_id":23,"name":"Sam","email":""},
+                 {"role":"to","participant_id":21,"name":"Sam","email":""},
+                 {"role":"bcc","participant_id":35,"name":"Lee","email":"lee@example.com"}
+                ],
+                "from_email": "alice@example.com",
 				"sent_at": "2024-01-02T03:04:05Z",
 				"size_estimate": 123,
 				"has_attachments": true,

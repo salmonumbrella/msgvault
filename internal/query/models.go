@@ -29,9 +29,10 @@ type AggregateRow struct {
 // MessageSummary represents a message in list views.
 // Contains enough information for display without fetching the full body.
 type MessageSummary struct {
-	AttachmentNames   []string `json:"attachment_names,omitzero"`
-	MatchSnippet      string   `json:"match_snippet,omitempty"`
-	HiddenTextPresent bool     `json:"hidden_text_present"`
+	Participants      []store.SearchParticipant `json:"participants,omitzero"`
+	AttachmentNames   []string                  `json:"attachment_names,omitzero"`
+	MatchSnippet      string                    `json:"match_snippet,omitempty"`
+	HiddenTextPresent bool                      `json:"hidden_text_present"`
 	// WebURL is derived by the daemon client for browser navigation.
 	WebURL                       string     `json:"web_url,omitempty"`
 	ID                           int64      `json:"id"`
@@ -118,8 +119,9 @@ type MessageDetail struct {
 
 // Address represents an email address with optional display name.
 type Address struct {
-	Email string
-	Name  string
+	ParticipantID int64 `json:"participant_id,omitzero"`
+	Email         string
+	Name          string
 }
 
 // AttachmentInfo represents attachment metadata.

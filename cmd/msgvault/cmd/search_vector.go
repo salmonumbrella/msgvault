@@ -199,6 +199,7 @@ func outputHybridResultsJSON(resp *daemonclient.CLIHybridSearch, explain bool) e
 			"snippet":             r.Message.Snippet,
 			"hidden_text_present": r.Message.HiddenTextPresent,
 		}
+		addSearchAddresses(row, r.Message.Participants)
 		if r.AttachmentCount != nil {
 			row["attachment_count"] = *r.AttachmentCount
 		}

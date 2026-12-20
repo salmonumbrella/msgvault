@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/search"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -102,4 +103,35 @@ func TestSearchMetadataORExcerpts(t *testing.T) {
 	assert.Contains(metadata[ids[1]].MatchSnippet, "gamma delta")
 	assert.Empty(metadata[ids[2]].MatchSnippet, "matching one term of a conjunction is not a text match")
 	assert.Contains(metadata[ids[3]].MatchSnippet, "projection meeting")
+}
+
+func TestSearchMetadataParticipantPage(t *testing.T) {
+	f := storetest.New(t)
+	chat := f.NewMessage().Create(t, f.Store)
+	mail := f.NewMessage().Create(t, f.Store)
+	other := f.NewMessage().Create(t, f.Store)
+	alex := f.EnsureParticipant("alex@example.com", "Alex", "example.com")
+	sam := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
+	lee := f.EnsureParticipant("lee@example.com", "Lee", "example.com")
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(sql), args...)
+		require.NoError(t, err)
+	}
+	exec("UPDATE participants SET email_address=NULL WHERE id=?", alex)
+	exec("UPDATE messages SET message_type='signal' WHERE id=?", chat)
+	exec("UPDATE messages SET sender_id=? WHERE id IN (?,?,?)", alex, chat, mail, other)
+	exec(`INSERT INTO message_recipients(message_id,participant_id,recipient_type,display_name) VALUES
+ (?,?,'from','Envelope'), (?,?,'to','Sam'), (?,?,'to','Sam'), (?,?,'cc','Alex'), (?,?,'bcc','Lee')`, mail, sam, mail, lee, mail, alex, mail, alex, mail, lee)
+	page, err := f.Store.GetSearchMetadata(t.Context(), []int64{mail, chat}, nil, false)
+	require.NoError(t, err)
+	assert.NotContains(t, page, other)
+	assert.Equal(t, []store.SearchParticipant{{Role: "from", ParticipantID: alex, Name: "Alex"}}, page[chat].Participants)
+	assert.Equal(t, []store.SearchParticipant{
+		{Role: "from", ParticipantID: sam, Name: "Envelope", Email: "sam@example.com"},
+		{Role: "to", ParticipantID: lee, Name: "Sam", Email: "lee@example.com"},
+		{Role: "to", ParticipantID: alex, Name: "Sam"},
+		{Role: "cc", ParticipantID: alex, Name: "Alex"},
+		{Role: "bcc", ParticipantID: lee, Name: "Lee", Email: "lee@example.com"},
+	}, page[mail].Participants)
 }

@@ -66,6 +66,7 @@ func TestAgentVerificationReads(t *testing.T) {
 			rows := masked["messages"]
 			if strings.HasPrefix(path, "/cli/search?") {
 				rows = masked["results"]
+				assertions.NotContains(string(rows), `"participants"`)
 			}
 			var messages []struct {
 				Subject           string `json:"subject"`
@@ -103,6 +104,13 @@ func TestAgentVerificationReads(t *testing.T) {
 				srv.Router().ServeHTTP(w, req)
 				assertions.Equal(http.StatusOK, w.Code, w.Body.String())
 				assertions.Contains(w.Body.String(), "482913")
+				if strings.HasPrefix(path, "/cli/search?") {
+					var response cliSearchResponse
+					requirements.NoError(json.Unmarshal(w.Body.Bytes(), &response))
+					requirements.Len(response.Results, 1)
+					requirements.Len(response.Results[0].Participants, 1)
+					assertions.Equal(participant, response.Results[0].Participants[0].ParticipantID)
+				}
 				assertions.NotContains(w.Body.String(), "[verification content masked]")
 				if strings.HasPrefix(path, "/search?") || strings.HasPrefix(path, "/search/fast?") || strings.HasPrefix(path, "/search/deep?") {
 					var revealed map[string]json.RawMessage

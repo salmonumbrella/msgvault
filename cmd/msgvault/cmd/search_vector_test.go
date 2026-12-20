@@ -172,6 +172,13 @@ func TestSearchCmd_VectorModeUsesLocalDaemonHTTPAndPreservesJSONOutput(t *testin
 	assert.Contains(out, `"hydration_ms": 3`, "hydration timing")
 	assert.Contains(out, `"from_email": "alice@example.com"`, "from_email")
 	assert.Contains(out, `"boosted": true`, "boosted")
+	var page struct {
+		Results []map[string]json.RawMessage `json:"results"`
+	}
+	require.NoError(json.Unmarshal([]byte(out), &page))
+	require.Len(page.Results, 1)
+	assert.JSONEq(`[{"participant_id":17,"name":"Alice","email":"alice@example.com"}]`, string(page.Results[0]["from"]))
+	assert.JSONEq(`[{"participant_id":27,"name":"Sam","email":""}]`, string(page.Results[0]["cc"]))
 	assert.Contains(out, srv.URL+"/messages/42", "browser URL")
 	assert.Contains(out, `"rrf_score": 0.5`, "rrf_score")
 	assert.NotContains(out, "bm25_score", "bm25 is hidden without --explain")
@@ -438,10 +445,11 @@ func writeVectorSearchResponse(
 			"state":       "active",
 		},
 		"results": []map[string]any{{
-			"id":      42,
-			"subject": "Lunch",
-			"from":    from,
-			"sent_at": "2024-01-02T03:04:05Z",
+			"id":           42,
+			"subject":      "Lunch",
+			"from":         from,
+			"participants": []map[string]any{{"role": "from", "participant_id": 17, "name": "Alice", "email": from}, {"role": "cc", "participant_id": 27, "name": "Sam", "email": ""}},
+			"sent_at":      "2024-01-02T03:04:05Z",
 			"score": map[string]any{
 				"rrf":             0.5,
 				"bm25":            1.25,

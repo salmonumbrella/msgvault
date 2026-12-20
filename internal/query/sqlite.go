@@ -201,21 +201,8 @@ func eligibleSenderEmailExpr(alias string) string {
 	return `COALESCE(` + identityindex.RelayAddressSubquery("m.id", "message_recipients") + `, NULLIF(` + eligibleParticipantEmailExpr(alias) + `, ''), '')`
 }
 
-// eligibleRecipientNameExpr keeps per-message names first while checking the
-// participant fallback fields against their own current evidence.
-// It follows recipientNameExpr's order: a relayed author's envelope address
-// precedes the participant's email, and a numeric X ID is the last label.
 func eligibleRecipientNameExpr(mrAlias, participantAlias string) string {
-	messageName := `CASE WHEN ` + store.FullParticipantNameWhere(participantAlias+`.id`, mrAlias+`.display_name`) +
-		` THEN NULLIF(TRIM(` + mrAlias + `.display_name), '') END`
-	displayName := `CASE WHEN ` + store.FullParticipantNameWhere(participantAlias+`.id`, participantAlias+`.display_name`) +
-		` THEN NULLIF(TRIM(` + participantAlias + `.display_name), '') END`
-	phone := `CASE WHEN ` + store.FullParticipantValueWhere(participantAlias+`.id`, `'phone'`, participantAlias+`.phone_number`) +
-		` THEN NULLIF(` + participantAlias + `.phone_number, '') END`
-	relayed := `CASE WHEN ` + mrAlias + `.is_relayed THEN NULLIF(` + mrAlias + `.email_address, '') END`
-	email := `CASE WHEN ` + store.FullParticipantValueWhere(participantAlias+`.id`, `'email'`, participantAlias+`.email_address`) +
-		` THEN NULLIF(` + participantAlias + `.email_address, '') END`
-	return `COALESCE(` + messageName + `, ` + displayName + `, ` + phone + `, ` + relayed + `, ` + email + `, ` + identityindex.ParticipantIdentifierExpr(participantAlias, "") + `, '')`
+	return store.EligibleRecipientNameExpr(mrAlias, participantAlias)
 }
 
 func eligibleParticipantAddressMatchSQL(alias string) string {

@@ -7,12 +7,60 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/msgvault/internal/identityindex"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
+// SearchParticipant pairs an archive identity with its message envelope.
+type SearchParticipant struct {
+	Role          string `json:"role"`
+	ParticipantID int64  `json:"participant_id"`
+	Name          string `json:"name"`
+	Email         string `json:"email"`
+}
+
+// EligibleRecipientNameExpr keeps per-message names first while checking the
+// participant fallback fields against their own current evidence.
+// It follows recipientNameExpr's order: a relayed author's envelope address
+// precedes the participant's email, and a numeric X ID is the last label.
+func EligibleRecipientNameExpr(mrAlias, participantAlias string) string {
+	messageName := `CASE WHEN ` + FullParticipantNameWhere(participantAlias+`.id`, mrAlias+`.display_name`) +
+		` THEN NULLIF(TRIM(` + mrAlias + `.display_name), '') END`
+	displayName := `CASE WHEN ` + FullParticipantNameWhere(participantAlias+`.id`, participantAlias+`.display_name`) +
+		` THEN NULLIF(TRIM(` + participantAlias + `.display_name), '') END`
+	phone := `CASE WHEN ` + FullParticipantValueWhere(participantAlias+`.id`, `'phone'`, participantAlias+`.phone_number`) +
+		` THEN NULLIF(` + participantAlias + `.phone_number, '') END`
+	relayed := `CASE WHEN ` + mrAlias + `.is_relayed THEN NULLIF(` + mrAlias + `.email_address, '') END`
+	email := `CASE WHEN ` + FullParticipantValueWhere(participantAlias+`.id`, `'email'`, participantAlias+`.email_address`) +
+		` THEN NULLIF(` + participantAlias + `.email_address, '') END`
+	return `COALESCE(` + messageName + `, ` + displayName + `, ` + phone + `, ` + relayed + `, ` + email + `, ` + identityindex.ParticipantIdentifierExpr(participantAlias, "") + `, '')`
+}
+
+// A chat sender supplies From only when the message has no explicit From.
+// Keep the page bounded on both sides of the union, including semantic hits.
+var searchParticipantsSQL = `WITH page AS (
+ SELECT m.id, m.sender_id FROM messages m WHERE m.id IN (%s) AND ` + FullMessageWhere("m") + `
+), roles AS (
+ SELECT mr.message_id, mr.recipient_type, mr.participant_id, mr.id AS recipient_id
+ FROM message_recipients mr JOIN page ON page.id = mr.message_id
+ WHERE mr.recipient_type IN ('from','to','cc','bcc')
+ UNION ALL
+ SELECT page.id, 'from', page.sender_id, NULL FROM page
+ WHERE page.sender_id IS NOT NULL AND NOT EXISTS (
+ SELECT 1 FROM message_recipients mr WHERE mr.message_id = page.id AND mr.recipient_type = 'from')
+)
+SELECT roles.message_id, roles.recipient_type, p.id, ` + EligibleRecipientNameExpr("mr", "p") + `,
+ COALESCE(CASE WHEN mr.is_relayed THEN NULLIF(mr.email_address,'') END,
+ CASE WHEN ` + FullParticipantValueWhere("p.id", "'email'", "p.email_address") + ` THEN NULLIF(p.email_address,'') END,
+ CASE WHEN ` + FullParticipantValueWhere("p.id", "'phone'", "p.phone_number") + ` THEN p.phone_number END, '')
+FROM roles JOIN participants p ON p.id = roles.participant_id
+LEFT JOIN message_recipients mr ON mr.id = roles.recipient_id
+ORDER BY roles.message_id, roles.recipient_id`
+
 // SearchMetadata enriches a bounded result page without reading message bodies.
 type SearchMetadata struct {
+	Participants    []SearchParticipant
 	AttachmentNames []string
 	AttachmentCount int
 	MatchSnippet    string
@@ -54,6 +102,20 @@ func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Qu
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search attachment metadata: %w", err)
+	}
+	err = queryInChunksContext(ctx, s.db, ids, nil, searchParticipantsSQL, func(rows *loggedRows) error {
+		var id int64
+		var participant SearchParticipant
+		if err := rows.Scan(&id, &participant.Role, &participant.ParticipantID, &participant.Name, &participant.Email); err != nil {
+			return err
+		}
+		item := result[id]
+		item.Participants = append(item.Participants, participant)
+		result[id] = item
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("search participants: %w", err)
 	}
 	if len(ids) == 0 || !includeSnippet || !q.HasTextTerms() || s.IsPostgreSQL() || !s.ftsSearchReadyContext(ctx) {
 		return result, nil
