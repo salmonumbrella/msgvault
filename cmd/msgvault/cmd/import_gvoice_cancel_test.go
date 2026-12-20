@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
+	"log/slog"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -58,18 +56,37 @@ func TestImportGvoiceCancelAtFinalCommitFinishesPostImportSteps(t *testing.T) {
 func writeGvoiceCLITexts(t *testing.T) string {
 	t.Helper()
 	voice := writeGvoiceCLIExportBase(t)
-	var html strings.Builder
-	html.WriteString(`<html><body><div class="hChatLog hfeed">`)
-	// Leave one more text to process after the first commit.
-	for i := range 51 {
-		fmt.Fprintf(&html, `<div class="message"><abbr class="dt" title="2024-01-02T03:00:%02d.000Z">Jan 2</abbr>
-<cite class="sender vcard"><a class="tel" href="tel:+12025550101"><span class="fn">Peer</span></a></cite>
-<q>text%d</q></div>`, i, i)
-	}
-	html.WriteString("</div></body></html>")
-	path := filepath.Join(voice, "Calls", "Peer - Text - 2024-01-02T03_00_00Z.html")
-	require.NoError(t, os.WriteFile(path, []byte(html.String()), 0o600))
+	testutil.WriteGvoiceTexts(t, voice, 51)
 	return voice
+}
+
+func TestImportGvoiceCancelInsideTextBatch(t *testing.T) {
+	cfg := lifecycleTestConfig(t.TempDir())
+	ctx, cancel := context.WithCancel(withStoreResolverConfig(t, cfg))
+	defer cancel()
+	markDaemonCLISubprocessForTest(t)
+	probe := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+	// Cancel after the second text rolls back to its savepoint, while
+	// the first text is still uncommitted.
+	_, err := probe.DB().ExecContext(ctx, `CREATE TRIGGER reject_text BEFORE INSERT ON messages
+		WHEN NEW.snippet = 'text1' BEGIN SELECT RAISE(ABORT, 'reject text'); END`)
+	require.NoError(t, err)
+	invocationFromContext(ctx).logger = slog.New(&cancelOnLogMessageHandler{
+		Handler: slog.DiscardHandler, message: "failed to import text entry", cancel: cancel,
+	})
+	cmd := &cobra.Command{Use: "import-gvoice"}
+	cmd.SetContext(ctx)
+	voice := writeGvoiceCLITexts(t)
+	restore := captureStdout(t)
+	err = runImportGvoice(cmd, []string{voice})
+	output := restore()
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.NoError(t, err)
+	assert.Contains(t, output, "Import interrupted.")
+	assert.Contains(t, output, "0 imported")
+	var count int
+	require.NoError(t, probe.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM messages").Scan(&count))
+	assert.Zero(t, count)
 }
 
 func TestImportGvoiceCancelPreservesStatsFailure(t *testing.T) {

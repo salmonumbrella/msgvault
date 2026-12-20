@@ -152,7 +152,7 @@ func (c *Client) Import(
 	phoneCache := map[string]int64{} // phone → participantID
 	nameEvidenceCache := map[string]struct{}{}
 	convCache := map[string]int64{} // threadID → conversationID
-	imported := 0
+	files := make(map[string]*textFile)
 
 	// Resolve owner participant once for all messages
 	ownerID, err := c.resolveParticipant(
@@ -165,7 +165,7 @@ func (c *Client) Import(
 
 	// Earlier batches remain committed even if a later batch rolls back.
 	finish := func(importErr error) (*ImportSummary, error) {
-		if imported > 0 || importErr == nil {
+		if summary.MessagesImported > 0 || importErr == nil {
 			// Refresh committed work even after cancellation.
 			if err := s.RecomputeConversationStatsContext(context.WithoutCancel(ctx), sourceID); err != nil {
 				importErr = errors.Join(importErr, fmt.Errorf("recompute stats: %w", err))
@@ -179,7 +179,7 @@ func (c *Client) Import(
 		if err := ctx.Err(); err != nil {
 			return finish(err)
 		}
-		if c.limit > 0 && imported >= c.limit {
+		if c.limit > 0 && summary.MessagesImported >= c.limit {
 			break
 		}
 
@@ -188,10 +188,18 @@ func (c *Client) Import(
 			const batchSize = 50
 			size := min(batchSize, len(c.index)-i)
 			if c.limit > 0 {
-				size = min(size, c.limit-imported)
+				size = min(size, c.limit-summary.MessagesImported)
 			}
 			var batch []*preparedText
-			files := make(map[string]*textFile)
+			// Keep ten interleaved threads together, but avoid pinning a
+			// whole export per entry. Like mbox and PST, stop adding files
+			// at 32 MiB of input. A single large thread can exceed it.
+			const maxFiles = 10
+			const batchBytes = 32 << 20
+			var retained int
+			if file := files[entry.FilePath]; file != nil {
+				retained = len(file.raw)
+			}
 			end := i + size
 			for ; i < end; i++ {
 				e := &c.index[i]
@@ -201,14 +209,28 @@ func (c *Client) Import(
 				if err := ctx.Err(); err != nil {
 					return finish(err)
 				}
+				cached := files[e.FilePath] != nil
+				if !cached && (len(files) >= maxFiles || retained >= batchBytes) {
+					break
+				}
 				text, err := c.prepareTextEntry(ctx, s, sourceID, e, ownerID, files,
 					phoneCache, nameEvidenceCache, convCache, summary)
+				if file := files[e.FilePath]; !cached && file != nil {
+					retained += len(file.raw)
+				}
 				if err != nil {
 					c.logger.Warn("failed to prepare text entry", "id", e.ID, "error", err)
 					summary.Skipped++
 					continue
 				}
 				batch = append(batch, text)
+			}
+			// Keep only the parsed thread continuing into the next batch.
+			last := c.index[i-1].FilePath
+			file := files[last]
+			clear(files)
+			if file != nil && i < len(c.index) && c.index[i].FilePath == last {
+				files[last] = file
 			}
 			if len(batch) == 0 {
 				continue
@@ -219,7 +241,6 @@ func (c *Client) Import(
 			}
 			summary.MessagesImported += written
 			summary.Skipped += len(batch) - written
-			imported += written
 
 		default:
 			i++
@@ -236,7 +257,6 @@ func (c *Client) Import(
 				summary.Skipped++
 				continue
 			}
-			imported++
 		}
 	}
 

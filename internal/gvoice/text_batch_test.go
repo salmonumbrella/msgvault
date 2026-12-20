@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,16 +17,7 @@ import (
 func textTakeout(tb testing.TB, count int) string {
 	tb.Helper()
 	dir := writeVoice(tb)
-	var html strings.Builder
-	html.WriteString(`<html><body><div class="hChatLog hfeed">`)
-	for i := range count {
-		fmt.Fprintf(&html, `<div class="message"><abbr class="dt" title="2024-01-02T03:%02d:%02d.000Z">Jan 2</abbr>
-<cite class="sender vcard"><a class="tel" href="tel:+12025550101"><span class="fn">Peer</span></a></cite>
-<q>text%d</q></div>`, i/60, i%60, i)
-	}
-	html.WriteString("</div></body></html>")
-	path := filepath.Join(dir, "Calls", "Peer - Text - 2024-01-02T03_00_00Z.html")
-	require.NoError(tb, os.WriteFile(path, []byte(html.String()), 0o600))
+	testutil.WriteGvoiceTexts(tb, dir, count)
 	return dir
 }
 
@@ -113,6 +103,48 @@ func TestTextBatchLateRollback(t *testing.T) {
 		"SELECT message_count, last_message_preview FROM conversations").Scan(&count, &preview))
 	assert.Equal(t, 50, count)
 	assert.Equal(t, "text49", preview)
+}
+
+func TestTextBatchReusesContinuingThread(t *testing.T) {
+	st := testutil.NewSQLiteTestStore(t)
+	client := newVoiceClient(t, textTakeout(t, 51), "")
+	require.NoError(t, client.buildIndex())
+	require.Len(t, client.index, 51)
+	// Remove the original at the first batch commit. The last message
+	// must come from the already parsed conversation.
+	removed := testutil.CancelAfterCommit(t, func() {
+		require.NoError(t, os.Remove(client.index[0].FilePath))
+	}, func() bool {
+		var count int
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM messages").Scan(&count))
+		return count == 50
+	})
+	summary, err := clientImport(t, client, st)
+	require.True(t, removed())
+	require.NoError(t, err)
+	assert.Equal(t, 51, summary.MessagesImported)
+	assert.Zero(t, summary.Skipped)
+}
+
+func TestTextBatchBoundsDistinctFiles(t *testing.T) {
+	st := testutil.NewSQLiteTestStore(t)
+	client := newVoiceClient(t, textTakeout(t, 11), "")
+	require.NoError(t, client.buildIndex())
+	require.Len(t, client.index, 11)
+	// Give each indexed text its own file without changing IDs or order.
+	original := client.index[0].FilePath
+	for i := 1; i < len(client.index); i++ {
+		path := fmt.Sprintf("%s.%d", original, i)
+		require.NoError(t, os.Link(original, path))
+		client.index[i].FilePath = path
+	}
+	_, err := st.DB().ExecContext(t.Context(), `CREATE TRIGGER reject_last BEFORE INSERT ON messages
+		WHEN NEW.snippet = 'text10' BEGIN SELECT RAISE(ROLLBACK, 'reject last'); END`)
+	require.NoError(t, err)
+	summary, err := clientImport(t, client, st)
+	require.ErrorContains(t, err, "reject last")
+	require.NotNil(t, summary)
+	assert.Equal(t, 10, summary.MessagesImported)
 }
 
 func TestTextBatchMissingOriginal(t *testing.T) {
