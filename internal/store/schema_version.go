@@ -89,6 +89,9 @@ func (s *Store) initCurrentSchemaContext(ctx context.Context, deferred *[]func(c
 	if err := s.reconcileSQLiteFTSCapabilityContext(ctx, deferred); err != nil {
 		return err
 	}
+	if err := s.seedCardDAVBook(ctx); err != nil {
+		return fmt.Errorf("initialize CardDAV book: %w", err)
+	}
 	if err := s.EnsureSeededAttributeDefinitionsContext(ctx); err != nil {
 		return fmt.Errorf("ensure seeded attribute definitions: %w", err)
 	}

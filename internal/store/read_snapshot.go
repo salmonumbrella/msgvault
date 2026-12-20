@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -37,6 +38,7 @@ func (s *Store) meetingSQLReader(ctx context.Context) SQLReader {
 type readSnapshotKey struct{}
 
 type readSnapshot struct {
+	cardDAVClock         atomic.Pointer[cardDAVClock]
 	db                   *sql.DB
 	tx                   *loggedTx
 	reader               SQLReader

@@ -188,7 +188,9 @@ func TestCardDAVServeSyncPages(t *testing.T) {
 	page := func(token string, person *store.Person, removed, more bool) string {
 		t.Helper()
 		body := fmt.Sprintf(`<sync-collection xmlns="DAV:"><sync-token>%s</sync-token><sync-level>infinite</sync-level>
- <limit><nresults>1</nresults></limit><prop><getetag/><unknown/><address-data xmlns="urn:ietf:params:xml:ns:carddav"><prop name="FN"/></address-data></prop></sync-collection>`, token)
+ <limit xmlns:x="urn:example"><nresults>1</nresults><x:hint><nresults>9</nresults></x:hint></limit>
+ <prop><getetag/><unknown xmlns="urn:example"/><address-data xmlns="urn:ietf:params:xml:ns:carddav">
+ <prop name="FN" hint="ignore"/><hint xmlns="urn:example">ignore</hint></address-data></prop></sync-collection>`, token)
 		w := serveRequest(t, st, "REPORT", peoplePath, "0", "", []byte(body), 207)
 		raw := w.Body.String()
 		assert.Equal(t, 1, strings.Count(raw, "<sync-token"))
@@ -212,6 +214,7 @@ func TestCardDAVServeSyncPages(t *testing.T) {
 		} else {
 			require.Len(t, row.PropStats, 2)
 			assert.Equal(t, 404, row.PropStats[1].StatusCode)
+			assert.Contains(t, raw, `<unknown xmlns="urn:example"`)
 			data := row.PropStats[0].Properties.AddressData
 			assert.Contains(t, data, "FN:"+*person.DisplayName)
 			assert.NotContains(t, data, "UID:")
@@ -254,8 +257,8 @@ func TestCardDAVServeSyncProtocol(t *testing.T) {
 	require.NoError(t, err)
 	serveRequest(t, st, "REPORT", peoplePath, "1", "", body, 400)
 	serveRequest(t, st, "REPORT", peoplePath, "infinity", "", body, 400)
-	extended := `<sync-collection xmlns="DAV:" xmlns:x="urn:example" x:mode="fast">
- <prop><getetag x:hint="current"/></prop><sync-level>1</sync-level>
+	extended := `<sync-collection xmlns="DAV:" xmlns:x="urn:example" x:mode="fast" hint="ignore">
+ <prop><getetag x:hint="current"/></prop><sync-level>1<x:hint>ignore</x:hint></sync-level>
  <x:extra><nested>ignore me</nested></x:extra><sync-token x:hint="empty"/></sync-collection>`
 	w := serveRequest(t, st, "REPORT", peoplePath, "0", "", []byte(extended), 207)
 	ms, err := ParseMultiStatus(w.Body.Bytes(), DefaultXMLLimits())
@@ -264,6 +267,9 @@ func TestCardDAVServeSyncProtocol(t *testing.T) {
 	depth := DefaultXMLLimits().MaxDepth
 	deep := strings.Replace(extended, "ignore me", strings.Repeat("<x:n>", depth)+strings.Repeat("</x:n>", depth), 1)
 	serveRequest(t, st, "REPORT", peoplePath, "0", "", []byte(deep), 413)
+	badVersion := strings.Replace(extended, "<getetag x:hint=\"current\"/>",
+		`<address-data xmlns="urn:ietf:params:xml:ns:carddav" version="4.0"/>`, 1)
+	serveRequest(t, st, "REPORT", peoplePath, "0", "", []byte(badVersion), 400)
 	for _, bad := range []string{"", "<sync-token/><sync-level>1</sync-level>", "<sync-level>1</sync-level><sync-level>1</sync-level><sync-token/><prop/>", "<sync-token/><sync-level>infinity</sync-level><prop/>", "<sync-token/><sync-level>1</sync-level><limit><nresults>0</nresults></limit><prop/>", "<sync-token/><sync-level>1</sync-level><prop/><prop/>", "<sync-token/><sync-level>1</sync-level><filter/><prop/>", "<sync-token/><sync-token/><sync-level>1</sync-level><prop/>"} {
 		serveRequest(t, st, "REPORT", peoplePath, "", "", []byte(`<sync-collection xmlns="DAV:">`+bad+`</sync-collection>`), 400)
 	}
@@ -271,7 +277,8 @@ func TestCardDAVServeSyncProtocol(t *testing.T) {
 		header string
 		status int
 	}{
-		{"(Not <not a URI>)", 412}, {"(Not <urn:token with spaces>)", 412}, {"(Not <urn:bad%zz>)", 412},
+		{"", 412}, {"(Not <not a URI>)", 412}, {"(Not <urn:token with spaces>)", 412}, {"(Not <urn:bad%zz>)", 412},
+		{`(Not [ "tag"])`, 412}, {`(Not ["tag" ])`, 412},
 		{`(Not ["])`, 412}, {`(Not ["bad tag"])`, 412}, {`(Not [W/"ok]tag"])`, 207},
 		{"(Not <urn:example:a[b>)", 412}, {"(Not <https://[::1]/a[b>)", 412},
 		{"(Not <https://[::1]/a>)", 207}, {"(Not <urn:example:a%5Bb>)", 207},
@@ -289,6 +296,12 @@ func TestCardDAVServeSyncProtocol(t *testing.T) {
 		ServeDAV(w, r, st, &url.URL{Scheme: "https", Host: r.Host}, "reader")
 		assert.Equal(t, condition.status, w.Code, condition.header)
 	}
+	r := httptest.NewRequestWithContext(t.Context(), "REPORT", "https://reader.example"+peoplePath, bytes.NewReader(body))
+	r.Header.Add("If", "(<"+old+">)")
+	r.Header.Add("If", "(<"+token+">)")
+	w = httptest.NewRecorder()
+	ServeDAV(w, r, st, &url.URL{Scheme: "https", Host: r.Host}, "reader")
+	assert.Equal(t, 412, w.Code)
 	path := cardPath(p.VCardUID)
 	query, err := AddressbookQueryBody([]PropertyName{GetETagProperty})
 	require.NoError(t, err)
@@ -299,7 +312,8 @@ func TestCardDAVServeSyncProtocol(t *testing.T) {
 		body         []byte
 		status       int
 	}{
-		{"GET", path, nil, 200}, {"HEAD", path, nil, 200}, {"PROPFIND", peoplePath, nil, 207}, {"REPORT", peoplePath, query, 207}, {"REPORT", peoplePath, multi, 207},
+		{"OPTIONS", peoplePath, nil, 200}, {"GET", path, nil, 200}, {"HEAD", path, nil, 200},
+		{"PROPFIND", peoplePath, nil, 207}, {"REPORT", peoplePath, query, 207}, {"REPORT", peoplePath, multi, 207},
 	} {
 		for input, want := range map[string]int{old: 412, token: req.status} {
 			r := httptest.NewRequestWithContext(t.Context(), req.method, "https://reader.example"+req.path, bytes.NewReader(req.body))

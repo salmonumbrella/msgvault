@@ -60,15 +60,20 @@ func (s *Store) RevokeCardDAVDevice(ctx context.Context, id string) error {
 
 func (s *Store) DisableCardDAVExport(ctx context.Context, id int64) error {
 	return s.withTxContext(ctx, func(tx *loggedTx) error {
-		if err := s.lockPersonVCardProjectionTx(ctx, tx, id, ""); err != nil {
-			return err
-		}
+		// Write the row even though withdrawal doesn't change the projection.
+		// A repeatable-read approval with a pre-withdrawal snapshot must
+		// conflict at its person lock before comparing identical card bytes.
 		var uid string
-		if err := tx.QueryRowContext(ctx, `SELECT vcard_uid FROM persons WHERE id=?`, id).Scan(&uid); err != nil {
+		err := tx.QueryRowContext(ctx, `UPDATE persons SET vcard_projection_revision=vcard_projection_revision
+			WHERE id=? RETURNING vcard_uid`, id).Scan(&uid)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrPersonNotFound
+		}
+		if err != nil {
 			return err
 		}
 		s.trackCardDAVUID(tx, uid)
-		_, err := tx.ExecContext(ctx, `DELETE FROM carddav_exports WHERE person_id=?`, id)
+		_, err = tx.ExecContext(ctx, `DELETE FROM carddav_exports WHERE person_id=?`, id)
 		return err
 	})
 }

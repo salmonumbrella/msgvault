@@ -49,7 +49,7 @@ func matchBookCondition(ctx context.Context, st *store.Store, header string, ori
 	take := func(prefix string) bool {
 		var ok bool
 		rest, ok = strings.CutPrefix(rest, prefix)
-		if ok && prefix != "<" {
+		if ok && prefix != "<" && prefix != "[" {
 			rest = strings.TrimSpace(rest)
 		}
 		return ok
@@ -101,7 +101,7 @@ func matchBookCondition(ctx context.Context, st *store.Store, header string, ori
 					if !ok {
 						return false, nil
 					}
-					rest = strings.TrimSpace(tail)
+					rest = tail
 					if !take("]") {
 						return false, nil
 					}

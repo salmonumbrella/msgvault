@@ -65,8 +65,8 @@ An explicit PROPFIND for `DAV:sync-token` also returns the current token.
 
 If the collection returns 507 after a limited page, continue with that
 page’s token. Retry an interrupted request with the last token you saved.
-Tokens belong to one archive and device. Restoring a backup invalidates
-earlier tokens. The book keeps the latest 10,000
+Tokens belong to one archive and device and survive ordinary restarts.
+The book keeps the latest 10,000
 removal markers. If a token is too old or invalid, the server returns 403
 with `DAV:valid-sync-token`. Start again with an empty token and reconcile
 your copy against the complete listing.
@@ -81,6 +81,27 @@ Owner controls under `/api/v1/carddav/serve` work independently of provider setu
 | `GET /people/{person_id}/preview` | Return `vcard` and `approval_token` |
 | `POST /people/{person_id}` | Enable with `{}` or a string `approval_token`. A null body or token returns 400. Missing required approval or stale review returns 409. |
 | `DELETE /people/{person_id}` | Withdraw the local card. An unknown person returns 404. Repeated withdrawal succeeds. |
+
+### Restore a served address book
+
+`msgvault backup restore` invalidates earlier sync tokens, including with
+`--loose-attachments`. Standalone SQLite backups made by deduplication or
+garbage collection get a fresh signing key when you start the restored copy.
+Review the restored device list and selections before allowing readers back
+in. A backup can bring back a revoked password or a withdrawn contact.
+
+For an external PostgreSQL dump or a manual SQLite file copy, **stop the
+daemon before recovery**. A restored database can reuse a sync position for
+a different edit, so a reader could miss a removal. If the restored archive
+has a `carddav_book_clock` table, run this statement in the restored database
+before starting the daemon.
+
+```sql
+UPDATE carddav_book_clock SET signing_key = '' WHERE id = 1;
+```
+
+Startup replaces the empty key. Readers must fetch a full listing again.
+Archives from before incremental sync get their first key during upgrade.
 
 ## Connect an address book
 

@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"context"
+	"net/http/httptest"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -59,6 +61,9 @@ func TestCardDAVServeArchiveUpgrade(t *testing.T) {
 	selectLocalPerson(t, st, held)
 	_, err = st.AppendPersonNoteContext(ctx, store.PersonNoteAppendInput{PersonID: held, Text: "Review", Source: store.ProvenanceExtraction})
 	require.NoError(t, err)
+	// Repairing the NOTE mapping bumps projections while upgrading.
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE attribute_definitions SET vcard_property=NULL WHERE universal_id=?`), store.AttributeUniversalIDNotes)
+	require.NoError(t, err)
 	for _, stmt := range []string{"DROP TABLE carddav_book_changes", "DROP TABLE carddav_book_clock", "UPDATE archive_metadata SET value='72' WHERE key='schema_version'"} {
 		_, err = st.DB().ExecContext(ctx, stmt)
 		require.NoError(t, err)
@@ -68,6 +73,10 @@ func TestCardDAVServeArchiveUpgrade(t *testing.T) {
 	if finish != nil {
 		require.NoError(t, finish(ctx))
 	}
+	notes, err := st.GetAttributeDefinitionBySlugContext(ctx, store.AttributeObjectPerson, store.AttributeSlugNotes)
+	require.NoError(t, err)
+	require.NotNil(t, notes.VCardProperty)
+	assert.Equal(t, "NOTE", *notes.VCardProperty)
 	token, changes := localChanges(t, st, "")
 	assert.Equal(t, map[string]bool{"canonical": true}, changes)
 	require.NoError(t, st.InitSchemaUnlessCurrentContext(ctx))
@@ -80,6 +89,79 @@ func TestCardDAVServeArchiveUpgrade(t *testing.T) {
 	assert.Equal(t, []int64{id}, exportedIDs(t, st))
 	require.NoError(t, st.DeletePersonContext(ctx, id, 1))
 	assert.Empty(t, exportedIDs(t, st))
+}
+
+func TestCardDAVServeStandaloneRestore(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	id := insertPerson(t, st, "first", "First Example")
+	second := insertPerson(t, st, "second", "Second Example")
+	selectLocalPerson(t, st, id)
+	device, password, err := st.IssueCardDAVDevice(ctx)
+	require.NoError(t, err)
+	before, err := st.CardDAVSyncToken(ctx, device)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "dedup-backup.db")
+	if !st.IsPostgreSQL() {
+		require.NoError(t, st.BackupDatabaseContext(ctx, path))
+		unchanged, err := st.CardDAVSyncToken(ctx, device)
+		require.NoError(t, err)
+		assert.Equal(t, before, unchanged)
+	}
+	selectLocalPerson(t, st, second)
+	later, err := st.CardDAVSyncToken(ctx, device)
+	require.NoError(t, err)
+	require.NotEqual(t, before, later)
+
+	if st.IsPostgreSQL() {
+		// Simulate restoring the three rows affected by the second approval,
+		// then follow the offline reset procedure for an external dump.
+		_, err = st.DB().ExecContext(ctx, `DELETE FROM carddav_exports WHERE person_id=$1`, second)
+		require.NoError(t, err)
+		_, err = st.DB().ExecContext(ctx, `DELETE FROM carddav_book_changes WHERE uid='second'`)
+		require.NoError(t, err)
+		_, err = st.DB().ExecContext(ctx, `UPDATE carddav_book_clock SET head=head-1`)
+		require.NoError(t, err)
+		_, err = st.DB().ExecContext(ctx, `UPDATE carddav_book_clock SET signing_key='' WHERE id=1`)
+		require.NoError(t, err)
+	} else {
+		st, err = store.OpenContext(ctx, path)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, st.Close()) })
+	}
+	_, err = st.CardDAVSyncToken(ctx, device)
+	require.Error(t, err, "never sign with the blank recovery key")
+	require.NoError(t, st.InitSchemaUnlessCurrentContext(ctx))
+	ok, err := st.AuthenticateCardDAVDevice(ctx, device, password)
+	require.NoError(t, err)
+	require.True(t, ok)
+	// The removal reuses the position of the second approval.
+	require.NoError(t, st.DisableCardDAVExport(ctx, id))
+	for _, token := range []string{before, later} {
+		_, _, err = st.VisitCardDAVChanges(ctx, device, token, 0, false, func(string, string, *store.PersonVCardSnapshot) error { return nil })
+		require.ErrorIs(t, err, store.ErrCardDAVSyncToken)
+	}
+	current, changes := localChanges(t, st, "")
+	assert.Empty(t, changes)
+	require.NoError(t, st.InitSchemaUnlessCurrentContext(ctx))
+	again, changes := localChanges(t, st, current)
+	assert.Equal(t, current, again)
+	assert.Empty(t, changes)
+}
+
+func TestCardDAVServeConditionalSnapshot(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	ctx, release, err := st.BeginReadSnapshotContext(t.Context())
+	require.NoError(t, err)
+	defer release()
+	token, err := st.CardDAVSyncToken(ctx, "first")
+	require.NoError(t, err)
+	visit := func(string, string, *store.PersonVCardSnapshot) error { return nil }
+	next, _, err := st.VisitCardDAVChanges(ctx, "first", token, 0, false, visit)
+	require.NoError(t, err)
+	assert.Equal(t, token, next)
+	_, _, err = st.VisitCardDAVChanges(ctx, "second", token, 0, false, visit)
+	require.ErrorIs(t, err, store.ErrCardDAVSyncToken)
 }
 
 func TestCardDAVServeCanonicalNamespace(t *testing.T) {
@@ -202,6 +284,44 @@ func TestCardDAVServeDependentChanges(t *testing.T) {
 	require.NoError(t, err)
 	_, changes = localChanges(t, st, token)
 	assert.Equal(t, map[string]bool{f.person.VCardUID: true}, changes)
+}
+
+func TestCardDAVServeConcurrentWithdrawal(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	if !st.IsPostgreSQL() {
+		t.Skip("requires PostgreSQL repeatable-read conflicts")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	id := insertPerson(t, st, "withdrawn", "Example")
+	selectLocalPerson(t, st, id)
+	before, _ := localChanges(t, st, "")
+	preview, err := carddav.ReviewExport(ctx, st, id, false, "")
+	require.NoError(t, err)
+	// Commit a withdrawal on a separate connection after approval has
+	// taken its snapshot but before it can lock this person.
+	st.SetCardDAVPublicationReviewBeforePersonLockHookForTest(sync.OnceFunc(func() {
+		require.NoError(t, st.DisableCardDAVExport(ctx, id))
+	}))
+	_, err = carddav.ReviewExport(ctx, st, id, true, preview.ApprovalToken)
+	require.ErrorIs(t, err, store.ErrCardDAVReviewStale)
+	get := func() int {
+		r := httptest.NewRequestWithContext(ctx, "GET", "https://reader.example/dav/books/people/withdrawn.vcf", nil)
+		w := httptest.NewRecorder()
+		carddav.ServeDAV(w, r, st, r.URL, "device")
+		return w.Code
+	}
+	assert.Equal(t, 404, get())
+	removed, delta := localChanges(t, st, before)
+	assert.Equal(t, map[string]bool{"withdrawn": false}, delta)
+	_, full := localChanges(t, st, "")
+	assert.Empty(t, full)
+	selectLocalPerson(t, st, id)
+	assert.Equal(t, 200, get())
+	_, delta = localChanges(t, st, removed)
+	_, full = localChanges(t, st, "")
+	assert.Equal(t, map[string]bool{"withdrawn": true}, delta)
+	assert.Equal(t, full, delta)
 }
 
 func TestCardDAVServeConcurrentBookChange(t *testing.T) {

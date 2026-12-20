@@ -58,6 +58,10 @@ func (s *Store) updateCardDAVProjectionsTx(ctx context.Context, tx *loggedTx, st
 // ResetRestoredCardDAVTokens runs only against an unpublished SQLite restore.
 // A restored clock can reuse a sequence the device saw after the backup.
 func ResetRestoredCardDAVTokens(ctx context.Context, db *sql.DB) error {
+	return setRestoredCardDAVKey(ctx, db, rand.Text())
+}
+
+func setRestoredCardDAVKey(ctx context.Context, db *sql.DB, key string) error {
 	if db == nil {
 		return errors.New("restore database is nil")
 	}
@@ -71,12 +75,22 @@ func ResetRestoredCardDAVTokens(ctx context.Context, db *sql.DB) error {
 	if version < 73 { // No People book clock before incremental sync.
 		return nil
 	}
-	_, err = db.ExecContext(ctx, `UPDATE carddav_book_clock SET signing_key=? WHERE id=1 AND EXISTS (SELECT 1 FROM carddav_devices)`, rand.Text())
+	_, err = db.ExecContext(ctx, `UPDATE carddav_book_clock SET signing_key=? WHERE id=1 AND EXISTS (SELECT 1 FROM carddav_devices)`, key)
 	return err
 }
 
 // Creating the clock and recording the initial members share one commit.
 func (s *Store) seedCardDAVBook(ctx context.Context) error {
+	// A blank key marks a restored copy. Keep ordinary restarts read-only
+	// and let only the first opener replace the blank key.
+	var restored bool
+	err := s.db.QueryRowContext(ctx, `SELECT signing_key='' FROM carddav_book_clock WHERE id=1`).Scan(&restored)
+	if err == nil && restored {
+		_, err = s.db.ExecContext(ctx, `UPDATE carddav_book_clock SET signing_key=? WHERE id=1 AND signing_key=''`, rand.Text())
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	return s.withTxContext(ctx, func(tx *loggedTx) error {
 		result, err := tx.ExecContext(ctx, `INSERT INTO carddav_book_clock(id,head,removal_floor,signing_key)
 			VALUES (1,0,0,?) ON CONFLICT(id) DO NOTHING`, rand.Text())
@@ -200,8 +214,19 @@ type cardDAVClock struct {
 }
 
 func readCardDAVClock(ctx context.Context, tx *loggedTx, device string) (cardDAVClock, error) {
+	// A conditional REPORT reads the same clock for If and its page.
+	snapshot, _ := ctx.Value(readSnapshotKey{}).(*readSnapshot)
+	cache := snapshot != nil && snapshot.tx == tx && !snapshot.writable
+	if cache {
+		if clock := snapshot.cardDAVClock.Load(); clock != nil && clock.device == device {
+			return *clock, nil
+		}
+	}
 	c := cardDAVClock{device: device}
-	err := tx.QueryRowContext(ctx, `SELECT head,removal_floor,signing_key FROM carddav_book_clock WHERE id=1`).Scan(&c.head, &c.floor, &c.key)
+	err := tx.QueryRowContext(ctx, `SELECT head,removal_floor,signing_key FROM carddav_book_clock WHERE id=1 AND signing_key<>''`).Scan(&c.head, &c.floor, &c.key)
+	if err == nil && cache {
+		snapshot.cardDAVClock.Store(&c)
+	}
 	return c, err
 }
 

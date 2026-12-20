@@ -72,9 +72,10 @@ func readDAVRequest(r io.Reader) (*davNode, error) {
 			if len(stack) == 1 {
 				syncReport = t.Name.Space == davNamespace && t.Name.Local == "sync-collection"
 			}
-			// Ignore extension subtrees in sync reports while still enforcing
-			// the document byte, element and depth limits.
-			if ignoredDepth > 0 || n.name == dav("sync-collection") && t.Name.Space != davNamespace && t.Name.Space != cardDAVNamespace {
+			// A foreign child of DAV:prop is a requested property. Elsewhere
+			// skip extension subtrees, still counting their depth and size.
+			extension := syncReport && n.name != dav("prop") && t.Name.Space != davNamespace && t.Name.Space != cardDAVNamespace
+			if ignoredDepth > 0 || extension {
 				ignoredDepth++
 				stack = append(stack, n)
 				continue
@@ -84,7 +85,7 @@ func readDAVRequest(r io.Reader) (*davNode, error) {
 				if a.Name.Space == "xmlns" || a.Name.Local == "xmlns" {
 					continue
 				}
-				if syncReport && a.Name.Space != "" && a.Name.Space != davNamespace && a.Name.Space != cardDAVNamespace {
+				if syncReport && !syncSelectorAttribute(child.name, a.Name) {
 					continue
 				}
 				if _, ok := child.attrs[a.Name.Local]; ok || a.Name.Space != "" {
@@ -114,6 +115,20 @@ func readDAVRequest(r io.Reader) (*davNode, error) {
 		return nil, errDAVRequest
 	}
 	return root.children[0], nil
+}
+
+// These are the only attributes with meaning in a sync-collection request.
+func syncSelectorAttribute(element PropertyName, attr xml.Name) bool {
+	if attr.Space != "" {
+		return false
+	}
+	switch element {
+	case AddressDataProperty:
+		return attr.Local == "content-type" || attr.Local == "version"
+	case card("prop"):
+		return attr.Local == "name" || attr.Local == "novalue"
+	}
+	return false
 }
 
 type davRequest struct {

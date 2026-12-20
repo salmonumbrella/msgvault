@@ -114,10 +114,7 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 	depth := r.Header.Get("Depth")
 	switch r.Method {
 	case http.MethodOptions:
-		w.Header().Set("DAV", "1, addressbook")
-		w.Header().Set("Allow", "OPTIONS, PROPFIND, REPORT, GET, HEAD")
-		w.WriteHeader(http.StatusOK)
-		return
+		// Evaluate If before advertising capabilities.
 	case http.MethodGet, http.MethodHead:
 		if !member {
 			http.NotFound(w, r)
@@ -157,10 +154,15 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 	// snapshot as the response. Read the bounded request before opening it.
 	ctx := r.Context()
 	var current string
-	condition := strings.Join(r.Header.Values("If"), " ")
+	// If is a single field. Only lists within that field are alternatives.
+	conditions := r.Header.Values("If")
+	if len(conditions) > 1 {
+		http.Error(w, "DAV precondition failed", http.StatusPreconditionFailed)
+		return
+	}
 	listsBook := path == peoplePath || path == homePath && depth == "1"
 	wantToken := r.Method == "PROPFIND" && listsBook && (slices.Contains(q.props, SyncTokenProperty) || slices.Contains(q.include, SyncTokenProperty))
-	if condition != "" || wantToken {
+	if len(conditions) != 0 || wantToken {
 		var release func()
 		ctx, release, err = st.BeginReadSnapshotContext(ctx)
 		if err == nil {
@@ -171,8 +173,8 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 			http.Error(w, "Book unavailable", http.StatusInternalServerError)
 			return
 		}
-		if condition != "" {
-			matched, err := matchBookCondition(ctx, st, condition, origin, path, current)
+		if len(conditions) != 0 {
+			matched, err := matchBookCondition(ctx, st, conditions[0], origin, path, current)
 			if err != nil {
 				http.Error(w, "Book unavailable", http.StatusInternalServerError)
 				return
@@ -182,6 +184,12 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 				return
 			}
 		}
+	}
+	if r.Method == http.MethodOptions {
+		w.Header().Set("DAV", "1, addressbook")
+		w.Header().Set("Allow", "OPTIONS, PROPFIND, REPORT, GET, HEAD")
+		w.WriteHeader(http.StatusOK)
+		return
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		var env vcard.ResourceEnvelope
