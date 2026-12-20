@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-16"
+last_edited: "2026-12-20"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -4932,6 +4932,11 @@ book; see the [CardDAV guide](/docs/usage/people-carddav/).
 
 | Command | Purpose |
 |---|---|
+| `carddav serve issue` | Print a device ID and password as JSON. The password appears only once. |
+| `carddav serve list` | List active reader IDs |
+| `carddav serve revoke <device-id>` | Revoke one reader |
+| `carddav serve enable <person-id> [--preview \| --approve TOKEN]` | Preview without enabling, approve the exact preview, or enable directly when no inference review is needed |
+| `carddav serve disable <person-id>` | Withdraw the local card independently of external publication |
 | `add-carddav <base-url> <username> [--connection <name>] [--schedule <cron>] [--disabled]` | Discover and save an account; password is prompted or read from piped stdin |
 | `add-carddav --google <email> [--connection <name>] [--oauth-app <name>] [--schedule <cron>] [--disabled]` | Connect Google Contacts using an authorized account token |
 | `add-carddav --icloud <apple-id> [--connection <name>] [--schedule <cron>] [--disabled]` | Discover the iCloud contacts partition using an app-specific password |

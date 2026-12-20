@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2026-12-20"
 title: CardDAV Contacts
 description: Bring address-book contacts into msgvault, publish selected profiles, and resolve competing edits.
 ---
@@ -8,10 +8,62 @@ Connect msgvault profiles to an external address book with CardDAV.
 You can import contacts, keep subscribed books in sync, and publish selected
 saved people so their contact details appear in your usual contacts app.
 
-msgvault acts as a CardDAV **client**. Each connection uses one account and can
+For external books, msgvault acts as a CardDAV **client**. Each connection uses one account and can
 hold several address books, and you can configure multiple independent
 connections. Publishing, unpublishing, and choosing the local side of a
 conflict can modify that external address book.
+
+## Serve selected people to read-only apps
+
+You can give mail apps, signing tools, and scripts access to one **People**
+address book directly from msgvault. All devices see the same selection.
+You can use this feature without connecting an external account.
+
+1. In the existing `[server]` section of `config.toml`, set
+   `carddav_serve = true` and choose a stable `api_port`, such as `8080`.
+   Restart the daemon. The book starts empty.
+2. Preview a person with `msgvault carddav serve enable 42 --preview`.
+   Review the entire vCard, including notes and inferred details.
+   Run `msgvault carddav serve enable 42 --approve TOKEN` with the returned
+   `approval_token`. You can omit both flags for people without inference history.
+3. Run `msgvault carddav serve issue` for each app. Save the password now.
+   Use the returned `device_id` as the username and `password` as the password.
+   A local app on the same machine can use `http://127.0.0.1:8080/dav/`.
+
+For remote readers, keep the daemon on loopback. Put an HTTPS reverse proxy
+in front of **only** the exact path `/.well-known/carddav` and the `/dav/`
+subtree. Preserve the public host, Authorization header, DAV methods and Depth
+header. Configure a trusted proxy with the external scheme and host for absolute
+URLs. Block every other path, including the Web UI and `/api/`. Basic credentials
+travel with every request, so use HTTPS outside loopback.
+
+Edit profiles in msgvault. Changes to inferred information hide the affected
+card until you preview and approve it again. Approval for a provider is separate.
+Run `msgvault carddav serve disable 42` to withdraw a card without deleting
+the person. Run `msgvault carddav serve list` to find device IDs and
+`msgvault carddav serve revoke DEVICE_ID` to stop one reader. Apps may retain
+copies they already downloaded. Turning off serving preserves selections and
+passwords for the next time you enable it.
+
+### Reader protocol and owner API
+
+Enable `server.carddav_serve` to redirect `/.well-known/carddav` to `/dav/`
+with HTTP 307. The DAV subtree requires a device ID and password via HTTP
+Basic, including for OPTIONS. PROPFIND with Depth 0 or 1 discovers the
+principal, home and `/dav/books/people/`. The book exposes `getctag`,
+`addressbook-multiget` and `addressbook-query`. GET and HEAD support ETags
+on vCard 3.0 members. Writes return 403. Incremental sync is unavailable.
+
+Owner controls under `/api/v1/carddav/serve` work independently of provider setup.
+
+| Method and relative path | Result |
+|---|---|
+| `POST /devices` | Return `device_id` and the only copy of the generated `password` |
+| `GET /devices` | Return `devices`, an array of IDs |
+| `POST /devices/revoke` | Revoke the JSON body's `device_id` |
+| `GET /people/{person_id}/preview` | Return `vcard` and `approval_token` |
+| `POST /people/{person_id}` | Enable with `{}` or a JSON `approval_token`. Missing required approval or stale review returns 409. |
+| `DELETE /people/{person_id}` | Withdraw the local card |
 
 ## Connect an address book
 

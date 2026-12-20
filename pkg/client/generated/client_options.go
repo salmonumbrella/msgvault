@@ -1715,6 +1715,191 @@ func (o *ListCardDAVRunsRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// RevokeCardDAVDeviceRequestOptions is the options needed to make a request to RevokeCardDAVDevice.
+type RevokeCardDAVDeviceRequestOptions struct {
+	Body *RevokeCardDAVDeviceBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *RevokeCardDAVDeviceRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *RevokeCardDAVDeviceRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *RevokeCardDAVDeviceRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *RevokeCardDAVDeviceRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *RevokeCardDAVDeviceRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// DisableCardDAVExportRequestOptions is the options needed to make a request to DisableCardDAVExport.
+type DisableCardDAVExportRequestOptions struct {
+	PathParams *DisableCardDAVExportPath
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *DisableCardDAVExportRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *DisableCardDAVExportRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *DisableCardDAVExportRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *DisableCardDAVExportRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *DisableCardDAVExportRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// EnableCardDAVExportRequestOptions is the options needed to make a request to EnableCardDAVExport.
+type EnableCardDAVExportRequestOptions struct {
+	PathParams *EnableCardDAVExportPath
+	Body       *EnableCardDAVExportBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *EnableCardDAVExportRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *EnableCardDAVExportRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *EnableCardDAVExportRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *EnableCardDAVExportRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *EnableCardDAVExportRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// PreviewCardDAVExportRequestOptions is the options needed to make a request to PreviewCardDAVExport.
+type PreviewCardDAVExportRequestOptions struct {
+	PathParams *PreviewCardDAVExportPath
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *PreviewCardDAVExportRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *PreviewCardDAVExportRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *PreviewCardDAVExportRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *PreviewCardDAVExportRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *PreviewCardDAVExportRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // GetCardDAVStatusRequestOptions is the options needed to make a request to GetCardDAVStatus.
 type GetCardDAVStatusRequestOptions struct {
 	Query *GetCardDAVStatusQuery

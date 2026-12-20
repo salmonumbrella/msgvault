@@ -72,6 +72,9 @@ func TestCopySubsetPreservesInferenceDebtWithoutApproval(t *testing.T) {
 			// subset's identity boundary merely because they have inference state.
 			excluded := inferencePerson(t, source, "excluded-subset@example.test")
 			inferenceNote(t, source, excluded.ID, ProvenanceExtraction, "Excluded inferred note")
+			_, _, err = source.IssueCardDAVDevice(t.Context())
+			require.NoError(err)
+			require.NoError(source.ReviewCardDAVExport(t.Context(), person.ID, true, func(*PersonVCardSnapshot, int64) error { return nil }))
 			switch test.legacy {
 			case "table":
 				_, err = source.db.Exec(`DROP TABLE person_carddav_inference_state`)
@@ -109,6 +112,12 @@ func TestCopySubsetPreservesInferenceDebtWithoutApproval(t *testing.T) {
 				assert.Equal(wantRows, stateRows)
 				require.NoError(destination.db.QueryRow(`SELECT COUNT(*) FROM carddav_accounts`).Scan(&accounts))
 				require.NoError(destination.db.QueryRow(`SELECT COUNT(*) FROM carddav_address_books`).Scan(&books))
+				devices, err := destination.CardDAVDevices(t.Context())
+				require.NoError(err)
+				assert.Empty(devices)
+				var exports int
+				require.NoError(destination.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM carddav_exports").Scan(&exports))
+				assert.Zero(exports)
 				assert.Zero(accounts)
 				assert.Zero(books)
 				require.NoError(destination.InitSchema())

@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-18"
+last_edited: "2026-12-20"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -1103,6 +1103,7 @@ setup, see [MCP Server](/docs/usage/chat/#streamablehttp-transport), or fetch
 
 | Key | Default | Description |
 |---|---|---|
+| `carddav_serve` | `false` | Serve the [read-only People book](usage/people-carddav.md#serve-selected-people-to-read-only-apps) on the daemon port. Requires device passwords even on loopback. All DAV requests use the per-IP rate limit. |
 | `api_port` | `0` (auto-select) | Port the server listens on; `0` picks an open port at startup and clients discover it automatically. Set a fixed port for remote/NAS deployments. |
 | `bind_addr` | `127.0.0.1` | Bind address, or `iface:NAME` to bind an address on a named interface |
 | `api_key` | — | API key for daemon/API authentication and bearer authentication on `msgvault mcp --http`; also authenticates native `/mcp` |

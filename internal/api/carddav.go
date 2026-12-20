@@ -1093,6 +1093,7 @@ func (c *CardDAVController) Runs(ctx context.Context, limit int, beforeID *int64
 }
 
 func (s *Server) registerCardDAVRoutes(api huma.API) {
+	s.registerCardDAVServeRoutes(api)
 	s.registerCardDAVParticipantBindingRoutes(api)
 	s.registerMicrosoftCardDAVAuthorization(api)
 	authorize := rawAPIV1Operation("beginGoogleCardDAVAuthorization", http.MethodPost, "/carddav/google/authorize", "Start Google Contacts authorization in a browser")
@@ -1562,6 +1563,7 @@ func isCardDAVUpgradePausedRequest(r *http.Request) bool {
 	cardDAVUpgradePausedMuxOnce.Do(func() {
 		cardDAVUpgradePausedMux = http.NewServeMux()
 		noop := func(http.ResponseWriter, *http.Request) {}
+		cardDAVUpgradePausedMux.HandleFunc("/api/v1/carddav/serve/", noop)
 		cardDAVUpgradePausedMux.HandleFunc("PATCH /api/v1/carddav/books/{id}", noop)
 		cardDAVUpgradePausedMux.HandleFunc("POST /api/v1/carddav/publications/{person_id}", noop)
 		cardDAVUpgradePausedMux.HandleFunc("DELETE /api/v1/carddav/publications/{person_id}", noop)

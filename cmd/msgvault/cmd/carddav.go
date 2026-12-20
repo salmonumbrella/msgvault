@@ -263,7 +263,7 @@ func newCardDAVCmd() *cobra.Command {
 	conflicts.AddCommand(&cobra.Command{Use: "show <conflict-id>", Short: "Show safe base, local, and remote summaries for a CardDAV conflict", Args: cobra.ExactArgs(1), RunE: runCardDAVConflictShow})
 	resolve := &cobra.Command{Use: "resolve <conflict-id> <keep_local|keep_remote>", Short: "Resolve one CardDAV conflict", Args: cobra.ExactArgs(2), RunE: runCardDAVResolve}
 	conflicts.AddCommand(resolve)
-	root.AddCommand(newCardDAVParticipantBindingsCmd(), books, conflicts, newAuthorizeGoogleCardDAVCmd(), newAuthorizeMicrosoftCardDAVCmd(), &cobra.Command{Use: "connections", Short: "List saved CardDAV connections", Args: cobra.NoArgs, RunE: runCardDAVConnections})
+	root.AddCommand(newCardDAVServeCmd(), newCardDAVParticipantBindingsCmd(), books, conflicts, newAuthorizeGoogleCardDAVCmd(), newAuthorizeMicrosoftCardDAVCmd(), &cobra.Command{Use: "connections", Short: "List saved CardDAV connections", Args: cobra.NoArgs, RunE: runCardDAVConnections})
 	return root
 }
 
@@ -360,16 +360,79 @@ func cardDAVCLIPositiveID(cmd *cobra.Command, raw string) (int64, error) {
 }
 
 func newPersonCardDAVCommand(action string, publish bool) *cobra.Command {
+	return cardDAVPersonAction(action, publish, false)
+}
+
+func newCardDAVServeCmd() *cobra.Command {
+	root := &cobra.Command{Use: "serve", Short: "Manage the local read-only People address book"}
+	root.AddCommand(cardDAVPersonAction("enable", true, true), cardDAVPersonAction("disable", false, true))
+	for _, device := range []struct {
+		use, short string
+		args       cobra.PositionalArgs
+	}{
+		{"issue", "Create a device and show its password once", cobra.NoArgs},
+		{"list", "List reader device IDs", cobra.NoArgs},
+		{"revoke <device-id>", "Revoke one device password", cobra.ExactArgs(1)},
+	} {
+		root.AddCommand(&cobra.Command{Use: device.use, Short: device.short, Args: device.args, RunE: runCardDAVDevice})
+	}
+	return root
+}
+
+func runCardDAVDevice(cmd *cobra.Command, args []string) error {
+	client, _, err := OpenHTTPStore(cmd.Context())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = client.Close() }()
+	var result any
+	switch cmd.Name() {
+	case "issue":
+		resp, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.IssueCardDAVDeviceResp, error) {
+			return api.IssueCardDAVDeviceWithResponse(cmd.Context())
+		})
+		if err != nil {
+			return err
+		}
+		result = resp.JSON200
+	case "list":
+		resp, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.ListCardDAVDevicesResp, error) {
+			return api.ListCardDAVDevicesWithResponse(cmd.Context())
+		})
+		if err != nil {
+			return err
+		}
+		result = resp.JSON200
+	case "revoke":
+		body := generated.RevokeCardDAVDeviceBody{DeviceID: args[0]}
+		resp, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.RevokeCardDAVDeviceResp, error) {
+			return api.RevokeCardDAVDeviceWithResponse(cmd.Context(), &generated.RevokeCardDAVDeviceRequestOptions{Body: &body})
+		})
+		if err != nil {
+			return err
+		}
+		result = resp.JSON200
+	}
+	return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), result, json.Deterministic(true))
+}
+
+func cardDAVPersonAction(action string, publish, local bool) *cobra.Command {
 	direction := "from"
 	if publish {
 		direction = "to"
 	}
 	cmd := &cobra.Command{Use: action + " <person-id>", Short: strings.ToUpper(action[:1]) + action[1:] + " a person " + direction + " CardDAV", Args: cobra.ExactArgs(1)}
+	if local {
+		cmd.Short = "Withdraw a person from the local People book"
+		if publish {
+			cmd.Short = "Serve a person in the local People book"
+		}
+	}
 	var preview bool
 	var approvalToken string
 	if publish {
 		cmd.Flags().BoolVar(&preview, "preview", false, "Print the exact vCard and approval token as JSON without publishing")
-		cmd.Flags().StringVar(&approvalToken, "approve", "", "Approve a --preview token; conflicts also need explicit keep_local resolution")
+		cmd.Flags().StringVar(&approvalToken, "approve", "", "Approve the exact vCard returned by --preview")
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		id, err := cardDAVCLIPositiveID(cmd, args[0])
@@ -385,6 +448,26 @@ func newPersonCardDAVCommand(action string, publish bool) *cobra.Command {
 		}
 		defer func() { _ = client.Close() }()
 		switch {
+		case local && preview:
+			resp, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.PreviewCardDAVExportResp, error) {
+				return api.PreviewCardDAVExportWithResponse(cmd.Context(), &generated.PreviewCardDAVExportRequestOptions{PathParams: &generated.PreviewCardDAVExportPath{PersonID: id}})
+			})
+			if err != nil {
+				return err
+			}
+			return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), resp.JSON200, json.Deterministic(true))
+		case local && publish:
+			body := generated.EnableCardDAVExportBody{}
+			if approvalToken != "" {
+				body.ApprovalToken = &approvalToken
+			}
+			_, err = daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.EnableCardDAVExportResp, error) {
+				return api.EnableCardDAVExportWithResponse(cmd.Context(), &generated.EnableCardDAVExportRequestOptions{PathParams: &generated.EnableCardDAVExportPath{PersonID: id}, Body: &body})
+			})
+		case local:
+			_, err = daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.DisableCardDAVExportResp, error) {
+				return api.DisableCardDAVExportWithResponse(cmd.Context(), &generated.DisableCardDAVExportRequestOptions{PathParams: &generated.DisableCardDAVExportPath{PersonID: id}})
+			})
 		case preview:
 			resp, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.PreviewCardDAVPublicationResp, error) {
 				return api.PreviewCardDAVPublicationWithResponse(cmd.Context(), &generated.PreviewCardDAVPublicationRequestOptions{PathParams: &generated.PreviewCardDAVPublicationPath{PersonID: id}})
@@ -406,6 +489,10 @@ func newPersonCardDAVCommand(action string, publish bool) *cobra.Command {
 			_, err = daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.UnpublishCardDAVPersonResp, error) {
 				return api.UnpublishCardDAVPersonWithResponse(cmd.Context(), &generated.UnpublishCardDAVPersonRequestOptions{PathParams: &generated.UnpublishCardDAVPersonPath{PersonID: id}})
 			})
+		}
+		if err == nil && local {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Person %d local CardDAV export updated\n", id)
+			return nil
 		}
 		if err == nil {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Person %d CardDAV publication updated\n", id)

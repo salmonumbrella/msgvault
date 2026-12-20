@@ -69,6 +69,12 @@ var operationPolicies = map[string]OperationPolicy{
 
 	"controlCalendar": {Delegated: true},
 
+	"issueCardDAVDevice":                  {},
+	"listCardDAVDevices":                  {},
+	"revokeCardDAVDevice":                 {},
+	"previewCardDAVExport":                {},
+	"enableCardDAVExport":                 {},
+	"disableCardDAVExport":                {},
 	"approveCardDAVPublication":           {},
 	"beginGoogleCardDAVAuthorization":     {},
 	"beginMicrosoftCardDAVAuthorization":  {},

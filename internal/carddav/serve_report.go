@@ -1,0 +1,354 @@
+package carddav
+
+import (
+	"bytes"
+	"encoding/xml"
+	"errors"
+	"io"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"go.kenn.io/msgvault/internal/netguard"
+	"go.kenn.io/msgvault/internal/vcard"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
+)
+
+var errDAVRequest = errors.New("invalid or unsupported DAV request")
+
+type davNode struct {
+	name     PropertyName
+	attrs    map[string]string
+	children []*davNode
+	text     strings.Builder
+}
+
+func dav(local string) PropertyName  { return PropertyName{Namespace: davNamespace, Local: local} }
+func card(local string) PropertyName { return PropertyName{Namespace: cardDAVNamespace, Local: local} }
+
+// Decode only the small DAV request grammar. Bound the tree before allocating
+// descendants, and never expand directives or load external resources.
+func readDAVRequest(r io.Reader) (*davNode, error) {
+	limits := DefaultXMLLimits()
+	body, err := io.ReadAll(io.LimitReader(r, limits.MaxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > limits.MaxBytes {
+		return nil, ErrXMLLimit
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil, nil
+	}
+	root := &davNode{}
+	stack := []*davNode{root}
+	dec := xml.NewDecoder(bytes.NewReader(body))
+	count := 0
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, errDAVRequest
+		}
+		n := stack[len(stack)-1]
+		switch t := tok.(type) {
+		case xml.Directive:
+			return nil, errDAVRequest
+		case xml.ProcInst:
+			if t.Target != "xml" || count != 0 {
+				return nil, errDAVRequest
+			}
+		case xml.StartElement:
+			count++
+			if count > limits.MaxElements || len(stack) > limits.MaxDepth {
+				return nil, ErrXMLLimit
+			}
+			child := &davNode{name: PropertyName{Namespace: t.Name.Space, Local: t.Name.Local}, attrs: map[string]string{}}
+			for _, a := range t.Attr {
+				if a.Name.Space == "xmlns" || a.Name.Local == "xmlns" {
+					continue
+				}
+				if _, ok := child.attrs[a.Name.Local]; ok || a.Name.Space != "" {
+					return nil, errDAVRequest
+				}
+				child.attrs[a.Name.Local] = a.Value
+			}
+			n.children = append(n.children, child)
+			stack = append(stack, child)
+		case xml.EndElement:
+			stack = stack[:len(stack)-1]
+		case xml.CharData:
+			if n.name == dav("href") || n.name == card("text-match") || n.name == card("nresults") {
+				n.text.Write(t)
+			} else if len(bytes.TrimSpace(t)) != 0 {
+				return nil, errDAVRequest
+			}
+		}
+	}
+	if len(root.children) != 1 {
+		return nil, errDAVRequest
+	}
+	return root.children[0], nil
+}
+
+type davRequest struct {
+	props     []PropertyName
+	namesOnly bool
+	uids      []string
+	filter    *davNode
+	limit     int
+}
+
+func memberUID(path string) (string, bool) {
+	name, ok := strings.CutPrefix(path, peoplePath)
+	if !ok || strings.Contains(name, "/") {
+		return "", false
+	}
+	raw, ok := strings.CutSuffix(name, ".vcf")
+	uid, err := url.PathUnescape(raw)
+	return uid, ok && err == nil && uid != "" && !strings.ContainsAny(uid, "\x00\r\n")
+}
+
+func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, error) {
+	var q davRequest
+	root, err := readDAVRequest(r)
+	if err != nil {
+		return q, err
+	}
+	if root == nil && !report {
+		return q, nil
+	}
+	if root == nil || len(root.attrs) > 0 {
+		return q, errDAVRequest
+	}
+	multi := root.name == card("addressbook-multiget")
+	query := root.name == card("addressbook-query")
+	if report && !multi && !query || !report && root.name != dav("propfind") {
+		return q, errDAVRequest
+	}
+	selected := false
+	for _, n := range root.children {
+		if len(n.attrs) > 0 && n.name != card("filter") {
+			return q, errDAVRequest
+		}
+		switch n.name {
+		case dav("prop"), dav("allprop"), dav("propname"):
+			if selected {
+				return q, errDAVRequest
+			}
+			selected = true
+			q.namesOnly = n.name == dav("propname")
+			if n.name != dav("prop") && len(n.children) > 0 {
+				return q, errDAVRequest
+			}
+			if n.name == dav("prop") {
+				q.props = []PropertyName{}
+			}
+			for _, p := range n.children {
+				if len(p.children) > 0 {
+					return q, errDAVRequest
+				}
+				for k, v := range p.attrs {
+					if !report || p.name != AddressDataProperty || !(k == "content-type" && v == "text/vcard" || k == "version" && v == "3.0") {
+						return q, errDAVRequest
+					}
+				}
+				q.props = append(q.props, p.name)
+			}
+		case dav("href"):
+			if !multi || len(n.children) > 0 {
+				return q, errDAVRequest
+			}
+			u, err := url.Parse(strings.TrimSpace(n.text.String()))
+			if err != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || u.Host != "" && !u.IsAbs() || u.IsAbs() && !netguard.SameOrigin(origin, u) {
+				return q, errDAVRequest
+			}
+			uid, ok := memberUID(u.EscapedPath())
+			if !ok {
+				return q, errDAVRequest
+			}
+			q.uids = append(q.uids, uid)
+			if len(q.uids) > DefaultXMLLimits().MaxResponses {
+				return q, ErrXMLLimit
+			}
+		case card("filter"):
+			if !query || q.filter != nil || !validFilter(n) {
+				return q, errDAVRequest
+			}
+			q.filter = n
+		case card("limit"):
+			if !query || q.limit != 0 || len(n.children) != 1 || n.children[0].name != card("nresults") || len(n.children[0].children)+len(n.children[0].attrs) > 0 {
+				return q, errDAVRequest
+			}
+			limit, err := strconv.ParseUint(strings.TrimSpace(n.children[0].text.String()), 10, 31)
+			if err != nil || limit == 0 {
+				return q, errDAVRequest
+			}
+			q.limit = int(limit)
+		default:
+			return q, errDAVRequest
+		}
+	}
+	if !selected || multi && len(q.uids) == 0 || query && q.filter == nil {
+		return q, errDAVRequest
+	}
+	return q, nil
+}
+
+func validFilter(n *davNode) bool {
+	if n.name == card("is-not-defined") {
+		return len(n.attrs)+len(n.children) == 0
+	}
+	if n.name == card("text-match") {
+		for k, v := range n.attrs {
+			switch k {
+			case "collation":
+				if v != "i;unicode-casemap" && v != "i;ascii-casemap" && v != "i;octet" {
+					return false
+				}
+			case "negate-condition":
+				if v != "yes" && v != "no" {
+					return false
+				}
+			case "match-type":
+				if v != "contains" && v != "equals" && v != "starts-with" && v != "ends-with" {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return len(n.children) == 0
+	}
+	if n.name != card("filter") && n.attrs["name"] == "" {
+		return false
+	}
+	for k, v := range n.attrs {
+		if k == "name" && n.name != card("filter") {
+			continue
+		}
+		if k != "test" || n.name == card("param-filter") || v != "anyof" && v != "allof" {
+			return false
+		}
+	}
+	for _, c := range n.children {
+		switch n.name {
+		case card("filter"):
+			if c.name != card("prop-filter") {
+				return false
+			}
+		default:
+			if c.name == card("is-not-defined") {
+				return len(n.children) == 1 && validFilter(c)
+			}
+			if c.name != card("text-match") && !(n.name == card("prop-filter") && c.name == card("param-filter")) {
+				return false
+			}
+			if n.name == card("param-filter") && len(n.children) > 1 {
+				return false
+			}
+		}
+		if !validFilter(c) {
+			return false
+		}
+	}
+	return true
+}
+
+func (n *davNode) combine(match func(*davNode) bool) bool {
+	all := n.attrs["test"] == "allof"
+	for _, c := range n.children {
+		if match(c) != all {
+			return !all
+		}
+	}
+	return all || len(n.children) == 0
+}
+
+func (n *davNode) absent() bool {
+	return len(n.children) == 1 && n.children[0].name == card("is-not-defined")
+}
+
+func (n *davNode) matches(body []byte) (bool, error) {
+	if n == nil || len(n.children) == 0 {
+		return true, nil
+	}
+	env, err := vcard.ParseResourceEnvelope(body)
+	if err != nil {
+		return false, err
+	}
+	return n.combine(func(f *davNode) bool {
+		for _, occ := range env.PropertyTree {
+			p := occ.Property
+			if !strings.EqualFold(p.Name, f.attrs["name"]) {
+				continue
+			}
+			if f.absent() {
+				return false
+			}
+			if f.combine(func(c *davNode) bool {
+				if c.name == card("text-match") {
+					value, err := vcard.UnescapeText(p.RawValue)
+					if err != nil {
+						value = p.RawValue
+					}
+					return c.matchText(value)
+				}
+				for _, param := range p.Parameters {
+					if !strings.EqualFold(param.Name, c.attrs["name"]) {
+						continue
+					}
+					if c.absent() {
+						return false
+					}
+					if len(c.children) == 0 {
+						return true
+					}
+					for _, v := range param.Values {
+						if c.children[0].matchText(v.Decoded) {
+							return true
+						}
+					}
+				}
+				return c.absent()
+			}) {
+				return true
+			}
+		}
+		return f.absent()
+	}), nil
+}
+
+func (n *davNode) matchText(value string) bool {
+	fold := func(s string) string {
+		switch n.attrs["collation"] {
+		case "i;octet":
+			return s
+		case "i;ascii-casemap":
+			return strings.Map(func(r rune) rune {
+				if r >= 'A' && r <= 'Z' {
+					return r + 32
+				}
+				return r
+			}, s)
+		default:
+			return norm.NFKC.String(cases.Fold().String(norm.NFKC.String(s)))
+		}
+	}
+	a, b := fold(value), fold(n.text.String())
+	var ok bool
+	switch n.attrs["match-type"] {
+	case "equals":
+		ok = a == b
+	case "starts-with":
+		ok = strings.HasPrefix(a, b)
+	case "ends-with":
+		ok = strings.HasSuffix(a, b)
+	default:
+		ok = strings.Contains(a, b)
+	}
+	return ok != (n.attrs["negate-condition"] == "yes")
+}

@@ -884,6 +884,7 @@ func (s *Server) setupRouter() http.Handler {
 	h = s.requestSecurityMiddleware(h)
 	h = s.generalRateLimitMiddleware(h)
 	h = CORSMiddleware(corsConfig)(h)
+	h = s.davMiddleware(h)
 	h = s.timeoutMiddleware(h)
 	next := h
 	h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

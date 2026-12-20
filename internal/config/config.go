@@ -281,6 +281,7 @@ func (a *AnalyticsConfig) Validate() error {
 
 // ServerConfig holds HTTP API server configuration.
 type ServerConfig struct {
+	CardDAVServe bool `toml:"carddav_serve"`
 	// Recording stream caps default to 4 GiB per file.
 	HexRecordingMaxBytes    int64         `toml:"hex_recording_max_bytes"`
 	MuesliRecordingMaxBytes int64         `toml:"muesli_recording_max_bytes"`

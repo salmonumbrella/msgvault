@@ -1999,6 +1999,35 @@ func (c CardDAVContactSummaryResponse) Validate() error {
 	return errors
 }
 
+type CardDAVDeviceRequest struct {
+	DeviceID string `json:"device_id" validate:"required,min=1"`
+}
+
+func (c CardDAVDeviceRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type CardDAVDeviceResponse struct {
+	DeviceID string `json:"device_id" validate:"required"`
+	Password string `json:"password" validate:"required"`
+}
+
+func (c CardDAVDeviceResponse) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type CardDAVDevicesResponse struct {
+	Devices []string `json:"devices" validate:"required"`
+}
+
+func (c CardDAVDevicesResponse) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type CardDAVExportRequest struct {
+	ApprovalToken *string `json:"approval_token,omitzero"`
+}
+
 type CardDAVGoogleAuthorizeRequest struct {
 	Connection  *string `json:"connection,omitzero"`
 	Email       string  `json:"email" validate:"required"`
@@ -5788,6 +5817,15 @@ type ExploreUnavailableAction struct {
 }
 
 func (e ExploreUnavailableAction) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(e))
+}
+
+type ExportPreview struct {
+	ApprovalToken string `json:"approval_token" validate:"required"`
+	Vcard         string `json:"vcard" validate:"required"`
+}
+
+func (e ExportPreview) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(e))
 }
 

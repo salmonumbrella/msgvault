@@ -42,6 +42,10 @@ type ReconcileCardDAVParticipantBindingsBody = CardDAVParticipantBindingOptions
 
 type ApproveCardDAVPublicationBody = CardDAVPublicationApprovalRequest
 
+type RevokeCardDAVDeviceBody = CardDAVDeviceRequest
+
+type EnableCardDAVExportBody = CardDAVExportRequest
+
 type SyncCardDAVBody = CardDAVSyncRequest
 
 type UpdateCLIAccountBody = UpdateRequest

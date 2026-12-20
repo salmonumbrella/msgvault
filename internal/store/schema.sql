@@ -381,6 +381,17 @@ CREATE TABLE IF NOT EXISTS persons (
     updated_at                DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Local readers and selection are independent of provider publication.
+CREATE TABLE IF NOT EXISTS carddav_devices (
+    device_id TEXT PRIMARY KEY NOT NULL,
+    password_digest TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS carddav_exports (
+    person_id INTEGER PRIMARY KEY REFERENCES persons(id) ON DELETE CASCADE,
+    approved_revision INTEGER NOT NULL
+);
+
 -- Inferred export inputs must be explicitly reviewed before publication. A
 -- missing row is the all-zero state so ordinary contacts cost no durable row.
 CREATE TABLE IF NOT EXISTS person_carddav_inference_state (

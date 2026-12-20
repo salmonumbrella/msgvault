@@ -362,6 +362,17 @@ CREATE TABLE IF NOT EXISTS persons (
     updated_at                TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Local readers and selection are independent of provider publication.
+CREATE TABLE IF NOT EXISTS carddav_devices (
+    device_id TEXT PRIMARY KEY NOT NULL,
+    password_digest TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS carddav_exports (
+    person_id BIGINT PRIMARY KEY REFERENCES persons(id) ON DELETE CASCADE,
+    approved_revision BIGINT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS person_carddav_inference_state (
     person_id BIGINT PRIMARY KEY REFERENCES persons(id) ON DELETE CASCADE,
     inference_revision BIGINT NOT NULL DEFAULT 0 CHECK (inference_revision >= 0),
