@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -47,6 +48,9 @@ func recallPersonFactsDefinition() toolDefinition {
 	return d
 }
 
+// Normalize before sanitizing so dropping a lone CR cannot join two words.
+var recallLineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
 func (h *handlers) recallPersonFacts(ctx context.Context, req toolRequest) (*toolResult, error) {
 	args := req.GetArguments()
 	id, err := requiredPeopleID(args, toolArgPersonID)
@@ -77,7 +81,7 @@ func (h *handlers) recallPersonFacts(ctx context.Context, req toolRequest) (*too
 			}
 			rows = append(rows, personRecallRow{ValueID: v.ID, created: v.CreatedAt, Text: personRecallText{
 				Label: textutil.SanitizeTerminal(d.Label), Slug: textutil.SanitizeTerminal(d.Slug),
-				Type: textutil.SanitizeTerminal(string(v.Value.Type)), Value: textutil.SanitizeTerminalMultiline(value),
+				Type: textutil.SanitizeTerminal(string(v.Value.Type)), Value: textutil.SanitizeTerminalMultiline(recallLineEndings.Replace(value)),
 			}})
 		}
 	}

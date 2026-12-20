@@ -105,15 +105,17 @@ func TestMCPRecallPersonFactsBudget(t *testing.T) {
 }
 
 func TestMCPRecallPersonFactsMultilineValue(t *testing.T) {
-	b := recallFixture(peoplebrowser.AttributeGroup{Current: []store.PersonAttributeValue{
-		recallText(1, 2, "Weather"),
-		recallText(2, 1, "Travel\nTokyo"),
-	}})
-	result := callRecall(t, b, map[string]any{"query": "travel", "max_bytes": 200})
-	require.Len(t, result.Rows, 1)
-	assert.Equal(t, "Travel\nTokyo", result.Rows[0].Text.Value)
-	assert.Equal(t, 1, result.Dropped)
-	assert.True(t, result.Truncated)
+	for _, sep := range []string{"\n", "\r\n", "\r"} {
+		b := recallFixture(peoplebrowser.AttributeGroup{Current: []store.PersonAttributeValue{
+			recallText(1, 2, "Weather"),
+			recallText(2, 1, "Travel"+sep+"Tokyo"),
+		}})
+		result := callRecall(t, b, map[string]any{"query": "travel", "max_bytes": 200})
+		require.Len(t, result.Rows, 1)
+		assert.Equal(t, "Travel\nTokyo", result.Rows[0].Text.Value, "separator %q", sep)
+		assert.Equal(t, 1, result.Dropped)
+		assert.True(t, result.Truncated)
+	}
 }
 
 func TestMCPRecallPersonFactsSDKBytes(t *testing.T) {
