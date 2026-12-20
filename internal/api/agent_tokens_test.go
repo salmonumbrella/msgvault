@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -843,8 +844,10 @@ func TestAgentTokenIncomingSendersIndependentOfDraftIdentities(t *testing.T) {
 			response := httptest.NewRecorder()
 			srv.Router().ServeHTTP(response, req)
 			requirementsForTest.Equal(tc.status, response.Code, response.Body.String())
-			if tc.name == "read with person.read" {
-				assertionsForTest.Contains(response.Body.String(), "incoming_senders cannot be combined with person.read")
+			for _, incompatible := range []string{"person.read", "calendar.read", "draft.edit", "draft.delete"} {
+				if slices.Contains(tc.permissions, incompatible) {
+					assertionsForTest.Contains(response.Body.String(), "incoming_senders cannot be combined with "+incompatible)
+				}
 			}
 			if tc.status != http.StatusCreated {
 				return
