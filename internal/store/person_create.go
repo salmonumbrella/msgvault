@@ -390,12 +390,12 @@ func (s *Store) refusePersonContactDuplicateTx(
 	formatted serviceFormattedContactOwners,
 ) error {
 	match := &PersonContactExistsError{Kind: kind, Value: value}
-	curated, curatedArgs := personCreateCuratedMatch(kind, value)
+	curated := personCreateCuratedMatch("= ?")
 	err := tx.QueryRowContext(ctx, `
 		SELECT c.person_id, COALESCE(p.display_name, '')
 		FROM person_contact_points c JOIN persons p ON p.id = c.person_id
 		WHERE `+curated+`
-		ORDER BY c.person_id LIMIT 1`, curatedArgs...).Scan(&match.PersonID, &match.Name)
+		ORDER BY c.person_id LIMIT 1`, kind, value).Scan(&match.PersonID, &match.Name)
 	if err == nil {
 		return match
 	}
@@ -568,11 +568,11 @@ func (s *Store) findObservedContactParticipantTx(
 	ctx context.Context, tx *loggedTx, kind ContactAddressKind, value string,
 	match *PersonContactExistsError,
 ) (bool, error) {
-	observed, observedArgs := personCreateObservedMatches(kind, value)
+	observed := personCreateObservedMatches(kind, "= ?")
 	err := tx.QueryRowContext(ctx, `
 		SELECT p.id, COALESCE(p.display_name, '') FROM participants p
 		WHERE p.id IN (SELECT participant_id FROM (`+observed+`) observed)
-		ORDER BY p.id LIMIT 1`, observedArgs...).Scan(&match.ParticipantID, &match.Name)
+		ORDER BY p.id LIMIT 1`, value, value, kind, value).Scan(&match.ParticipantID, &match.Name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
