@@ -32,6 +32,7 @@ daemon. The sent message reaches the archive on the next Beeper sync.`,
 	command.Flags().String("to", "", "archived Beeper chat ID")
 	command.Flags().String("body", "", "message text")
 	command.Flags().String("file", "", "one local file to attach")
+	command.Flags().Bool("require-thread", false, "require thread placement for a Beeper reply (currently returns an unsent draft)")
 	command.Flags().Int64("reply-to", 0, "archived message ID in this chat to reply to")
 	command.Flags().Bool("json", false, "emit one JSON result")
 	return command

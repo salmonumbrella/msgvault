@@ -24,7 +24,8 @@ func newDraftComposeCommand() *cobra.Command {
 	command.Flags().String("subject", "", "draft subject")
 	command.Flags().String("body", "", "draft body")
 	command.Flags().Int64("conversation", 0, "chat conversation for a local draft")
-	command.Flags().Int64("reply-to", 0, "archived chat message the local draft replies to")
+	command.Flags().Bool("require-thread", false, "require thread placement for a Beeper reply (currently returns an unsent draft)")
+	command.Flags().Int64("reply-to", 0, "archived parent for a local chat draft or unsaved Beeper preview")
 	addDraftLintFlags(command)
 	command.Flags().Bool("json", false, "emit one JSON result")
 	return command

@@ -47,7 +47,7 @@ var stableDraftDefinitions = func() map[string]toolDefinition {
 			"message_id": safeIDSchema("Archived parent message ID"), "body": stringSchema("Reply body"), "from": stringSchema("Confirmed source identity"), "all": booleanSchema("Reply to all visible recipients"), "account": stringSchema("Destination account"), "source_id": safeIDSchema("Destination source ID"),
 		}, "message_id", "body"), stableDraftOutputSchema, draftToolHandler("draft-reply", "message_id")),
 		"draft-compose": writeDefinition(ToolDraftCompose, "Run msgvault draft-compose through the daemon to create a draft. Msgvault never sends.", closedObject(map[string]*jsonschema.Schema{
-			"account": stringSchema("Source account"), "source_id": safeIDSchema("Source ID"), "from": stringSchema("Confirmed source identity"), "to": arraySchema(stringSchema("Recipient address or Beeper chat ID")), "cc": arraySchema(stringSchema("Cc recipient")), "bcc": arraySchema(stringSchema("Bcc recipient")), "subject": stringSchema("Draft subject"), "body": stringSchema("Draft body"), "conversation": safeIDSchema("Local chat conversation ID"), "reply_to": safeIDSchema("Archived chat message ID"),
+			"account": stringSchema("Source account"), "source_id": safeIDSchema("Source ID"), "from": stringSchema("Confirmed source identity"), "to": arraySchema(stringSchema("Recipient address or Beeper chat ID")), "cc": arraySchema(stringSchema("Cc recipient")), "bcc": arraySchema(stringSchema("Bcc recipient")), "subject": stringSchema("Draft subject"), "body": stringSchema("Draft body"), "conversation": safeIDSchema("Local chat conversation ID"), "reply_to": safeIDSchema("Archived chat message ID"), "require_thread": booleanSchema("Require thread placement for a Beeper reply preview"),
 		}), stableDraftOutputSchema, draftToolHandler("draft-compose", "")),
 		"draft-forward": writeDefinition(ToolDraftForward, "Run msgvault draft-forward through the daemon to create a forwarding draft. Msgvault never sends.", closedObject(map[string]*jsonschema.Schema{
 			"message_id": safeIDSchema("Archived message ID"), "from": stringSchema("Confirmed destination source identity"), "to": arraySchema(stringSchema("Recipient address")), "cc": arraySchema(stringSchema("Cc recipient")), "bcc": arraySchema(stringSchema("Bcc recipient")), "account": stringSchema("Destination account"), "source_id": safeIDSchema("Destination source ID"), "body": stringSchema("Forwarding note"),
@@ -95,7 +95,7 @@ func draftToolHandler(command, positional string) catalogToolHandler {
 					return toolErrorResult(err.Error()), nil
 				}
 				values = []string{strconv.FormatInt(id, 10)}
-			case "all", "strict", "validate_only":
+			case "all", "strict", "validate_only", "require_thread":
 				if enabled, _ := value.(bool); enabled {
 					values = []string{"true"}
 				}

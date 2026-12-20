@@ -145,8 +145,27 @@ func (c *Client) VerifyArchivedMessage(ctx context.Context, chatID, messageID st
 		return err
 	}
 	delta := message.Timestamp.Sub(sentAt)
-	if message.ID != messageID || message.ChatID != chatID || delta < -archivedSampleTolerance || delta > archivedSampleTolerance {
+	if message.Type == "REACTION" || message.ID != messageID || message.ChatID != chatID || delta < -archivedSampleTolerance || delta > archivedSampleTolerance {
 		return fmt.Errorf("archived reply target no longer matches Beeper: %w", ErrArchivedMessageMismatch)
 	}
 	return nil
+}
+
+// ReplyLink reads an accepted message once within a bounded retry window.
+// A pending ID may disappear before the first read. Never repeat the send.
+func (c *Client) ReplyLink(ctx context.Context, accountID, chatID, parentID string, receipt SendResult) string {
+	if receipt.ChatID != chatID {
+		return "mismatched"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	// A lookup by pendingMessageID can resolve to a different final ID.
+	msg, err := c.GetMessage(ctx, chatID, receipt.PendingMessageID)
+	if err != nil || msg.ID == "" || !msg.IsSender || msg.AccountID != accountID || msg.ChatID != chatID || msg.Type == "REACTION" || msg.LinkedMessageID == "" {
+		return "unavailable"
+	}
+	if msg.LinkedMessageID != parentID {
+		return "mismatched"
+	}
+	return "confirmed"
 }
