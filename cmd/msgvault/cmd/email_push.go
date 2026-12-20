@@ -102,7 +102,7 @@ type fastmailPushHTTPClientKey struct{}
 
 type emailPushBindingStore interface {
 	config.FastmailSourceStore
-	BindEmailPushSource(context.Context, int64) (*store.Source, string, error)
+	BindEmailPushSource(ctx context.Context, sourceID int64) (*store.Source, string, error)
 }
 
 func emailPushBindings(ctx context.Context, cfg *config.Config, st emailPushBindingStore, sched *scheduler.Scheduler, logger *slog.Logger) (map[string]emailPushBinding, error) {

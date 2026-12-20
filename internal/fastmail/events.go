@@ -14,7 +14,7 @@ import (
 )
 
 // ErrAccessDenied indicates the configured token cannot access JMAP.
-var ErrAccessDenied = errors.New("Fastmail JMAP access denied")
+var ErrAccessDenied = errors.New("fastmail JMAP access denied")
 
 func denied(status int) bool {
 	return status == http.StatusUnauthorized || status == http.StatusForbidden
@@ -97,6 +97,7 @@ func (c *Client) readEvents(ctx context.Context, endpoint, account string, wake 
 // an unterminated final event.
 type eventReader struct {
 	io.Reader
+
 	timer   *time.Timer
 	silence time.Duration
 }

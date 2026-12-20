@@ -133,7 +133,10 @@ func TestWatchMailSilenceAndCancellation(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				_, _ = io.WriteString(w, ": ping\n\n")
-				w.(http.Flusher).Flush()
+				if err := http.NewResponseController(w).Flush(); err != nil {
+					t.Errorf("flush ping: %v", err)
+					return
+				}
 				if timeout == time.Minute {
 					cancel()
 				}
