@@ -159,11 +159,12 @@ func TestDocbankAttachmentStatusCLI(t *testing.T) {
 				if strings.HasSuffix(tc.path, "/images") {
 					raw, err := io.ReadAll(r.Body)
 					assert.NoError(err)
-					if tc.name == "image preview command" {
+					switch tc.name {
+					case "image preview command":
 						assert.JSONEq(`{"apply":false,"limit":3,"after":"`+strings.Repeat("b", 64)+`"}`, string(raw))
-					} else if tc.name == "image apply" {
+					case "image apply":
 						assert.JSONEq(`{"apply":true,"preview_token":"reviewed","limit":3,"after":"`+strings.Repeat("a", 64)+`"}`, string(raw))
-					} else {
+					default:
 						assert.JSONEq(`{"apply":false,"after":"","limit":20}`, string(raw))
 					}
 				}

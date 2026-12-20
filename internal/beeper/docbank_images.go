@@ -76,7 +76,7 @@ func imagePublication(d *store.DocbankAttachmentProcessing, job docbankmedia.Job
 	case job.State == "completed" && len(job.EmbeddingJobIDs) == bindings && job.CompletedBindings == bindings:
 		d.EmbeddingState = "embedded"
 	case job.FailureCode != "" || job.State != "completed" && job.State != "partial" || job.State == "partial" && len(job.EmbeddingJobIDs) >= bindings:
-		d.EmbeddingState = "failed"
+		d.EmbeddingState = docbankStateFailed
 		return documentProcessingAnswer{outcome: "failed:" + processingCode(job.FailureCode, "embedding_failed")}
 	default:
 		if d.RecheckUntil == 0 {

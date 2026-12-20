@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -69,15 +70,17 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 		if i := result.Images; i != nil {
 			out := cmd.OutOrStdout()
 			if _, err := fmt.Fprintf(out, "Image profile: %s\nDelivered images: %d\nOff: %d\nHistorical: %d\nQueued: %d\nBlocked: %d\nSkipped: %d\nFailed images: %d\nPublished: %d\nText extracted: %d\nVerified empty: %d\nUnavailable: %d\nEmbeddings unconfigured: %d\nEmbeddings pending: %d\nEmbeddings unresolved: %d\nEmbeddings failed: %d\nEmbedded: %d\n", textutil.SanitizeTerminal(i.Profile), i.Delivered, i.Off, i.Historical, i.Queued, i.Blocked, i.Skipped, i.Failed, i.Published, i.Extracted, i.VerifiedEmpty, i.Unavailable, i.EmbeddingUnconfigured, i.EmbeddingPending, i.EmbeddingUnresolved, i.EmbeddingFailed, i.Embedded); err != nil {
-				return err
+				return fmt.Errorf("write status: %w", err)
 			}
 			for _, reason := range slices.Sorted(maps.Keys(i.Reasons)) {
 				if _, err := fmt.Fprintf(out, "%s: %d\n", textutil.SanitizeTerminal(reason), i.Reasons[reason]); err != nil {
-					return err
+					return fmt.Errorf("write status: %w", err)
 				}
 			}
 			_, err := fmt.Fprintf(out, "Retry: %s\nPixel search: %s\n", textutil.SanitizeTerminal(i.Retry), textutil.SanitizeTerminal(i.PixelSearch))
-			return err
+			if err != nil {
+				return fmt.Errorf("write status: %w", err)
+			}
 		}
 		return nil
 	}}
@@ -86,13 +89,13 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 	var limit int
 	backfill := &cobra.Command{Use: "backfill", Short: "Schedule discovery of all stored attachments and retry failed uploads", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if !images && (cmd.Flags().Changed("apply") || cmd.Flags().Changed(flagJSON) || cmd.Flags().Changed("after") || cmd.Flags().Changed("limit") || cmd.Flags().Changed("preview-token")) {
-			return fmt.Errorf("--apply, --preview-token, --json, --after and --limit require --images")
+			return errors.New("--apply, --preview-token, --json, --after and --limit require --images")
 		}
 		if apply && previewToken == "" {
-			return fmt.Errorf("--apply requires --preview-token from a fresh preview")
+			return errors.New("--apply requires --preview-token from a fresh preview")
 		}
 		if !apply && cmd.Flags().Changed("preview-token") {
-			return fmt.Errorf("--preview-token requires --apply")
+			return errors.New("--preview-token requires --apply")
 		}
 		client, cleanup, err := open(cmd.Context())
 		if err != nil {
@@ -101,7 +104,7 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 		defer cleanup()
 		if images {
 			if limit < 1 || limit > 100 {
-				return fmt.Errorf("--limit must be between 1 and 100")
+				return errors.New("--limit must be between 1 and 100")
 			}
 			page, err := client.BackfillDocbankImages(cmd.Context(), apply, after, limit, previewToken)
 			if err != nil {
@@ -141,7 +144,10 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 				fmt.Fprintf(&b, "Next page: --after %s\n", page.After)
 			}
 			_, err = fmt.Fprint(out, textutil.SanitizeTerminalMultiline(b.String()))
-			return err
+			if err != nil {
+				return fmt.Errorf("write image backfill: %w", err)
+			}
+			return nil
 		}
 		if err := client.BackfillDocbankAttachments(cmd.Context()); err != nil {
 			return err

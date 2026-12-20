@@ -76,7 +76,7 @@ func (s *Store) enrollImage(q boundQuerier, dest, profile, fp string, d DocbankA
  OR (p.next_action_at IS NULL AND p.outcome<>'completed')`
 	}
 	outcome := "queued"
-	var next any = s.timestampValue(time.Now().UTC())
+	next := s.timestampValue(time.Now().UTC())
 	if strings.HasPrefix(d.Outcome, "blocked:") || strings.HasPrefix(d.Outcome, "skipped:") {
 		outcome, next = d.Outcome, nil
 	}

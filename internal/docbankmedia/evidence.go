@@ -85,12 +85,13 @@ func (c *Client) ImageTextState(ctx context.Context, selector ProcessingSelector
 		}
 	}
 	// A settled receipt mismatch cannot be fixed by polling the same job.
-	switch err {
-	case nil, errVerifiedEmpty, ErrEvidenceUnavailable, ErrNoRendition, ErrProfileUnavailable, ErrRenditionFailed, ErrInvalidReceipt:
-	default:
-		if !errors.Is(err, ErrInvalidReceipt) && Retryable(err) {
-			return "unavailable", err
-		}
+	if errors.Is(err, errVerifiedEmpty) || errors.Is(err, ErrEvidenceUnavailable) ||
+		errors.Is(err, ErrNoRendition) || errors.Is(err, ErrProfileUnavailable) ||
+		errors.Is(err, ErrRenditionFailed) || errors.Is(err, ErrInvalidReceipt) {
+		return "unavailable", nil
+	}
+	if Retryable(err) {
+		return "unavailable", err
 	}
 	return "unavailable", nil
 }

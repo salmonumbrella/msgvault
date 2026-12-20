@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -205,9 +206,9 @@ func TestDocbankImageBackfill(t *testing.T) {
 	// Space the hashes so two distinct cursors select the same final page.
 	mid := f.CreateMessage("shots")
 	for i := 1; i <= 3; i++ {
-		hash := strings.Repeat(fmt.Sprint(i*2), 64)
+		hash := strings.Repeat(strconv.Itoa(i*2), 64)
 		require.NoError(t, f.Store.UpsertAttachmentRecord(ctx, mid, store.AttachmentWrite{Filename: fmt.Sprintf("%d.png", i), MIMEType: "image/png", ContentHash: hash, Size: 20, StoragePath: hash[:2] + "/" + hash, State: "stored"}))
-		require.NoError(t, f.Store.RecordDocbankAttachment(ctx, "attachments", store.DocbankAttachmentDelivery{ContentHash: hash, MIMEType: "image/png"}, store.DocbankAttachmentRef{NodeID: 7, VersionID: fmt.Sprint(i)}, ""))
+		require.NoError(t, f.Store.RecordDocbankAttachment(ctx, "attachments", store.DocbankAttachmentDelivery{ContentHash: hash, MIMEType: "image/png"}, store.DocbankAttachmentRef{NodeID: 7, VersionID: strconv.Itoa(i)}, ""))
 	}
 	var active atomic.Bool
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

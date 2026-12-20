@@ -668,7 +668,7 @@ func (w *AttachmentMirror) startProcessing(ctx context.Context, d store.DocbankA
 	selector := docbankmedia.ProcessingSelector{NodeID: d.NodeID, ContentVersionID: d.VersionID, Profile: w.options.DocumentProfile}
 	plan, err := w.client.PlanProcessing(ctx, selector)
 	if err != nil || plan.RenditionIneligibleReason != "" {
-		return docbankmedia.JobStatus{State: "failed", FailureCode: plan.RenditionIneligibleReason}, "", err
+		return docbankmedia.JobStatus{State: docbankStateFailed, FailureCode: plan.RenditionIneligibleReason}, "", err
 	}
 	jobID, err := w.client.StartProcessing(ctx, selector, plan.Fingerprint)
 	return docbankmedia.JobStatus{State: "queued"}, jobID, err
@@ -714,14 +714,14 @@ func processingAnswer(job docbankmedia.JobStatus, err error) documentProcessingA
 
 func processingJobAnswer(job docbankmedia.JobStatus) documentProcessingAnswer {
 	switch {
-	case job.State == "completed" || job.State == "partial" || job.Phase == "embedding" && slices.Contains([]string{"queued", "running", "retry_wait", "operator_required", "failed", "abandoned"}, job.State):
+	case job.State == "completed" || job.State == "partial" || job.Phase == "embedding" && slices.Contains([]string{"queued", "running", "retry_wait", "operator_required", docbankStateFailed, "abandoned"}, job.State):
 		// Docbank publishes rendition text before starting embeddings, even if embeddings fail.
 		return documentProcessingAnswer{outcome: "extracted"}
 	case job.State == "queued" || job.State == "running" || job.State == "retry_wait":
 		return documentProcessingAnswer{outcome: "requested", delay: store.BeeperMediaPollDelay}
 	case job.State == "operator_required":
 		return documentProcessingAnswer{outcome: job.State}
-	case job.State == "failed" || job.State == "abandoned":
+	case job.State == docbankStateFailed || job.State == "abandoned":
 		return documentProcessingAnswer{outcome: processingCode(job.FailureCode, job.State)}
 	default:
 		// A newer Docbank may add states; keep the job and look again later instead of guessing.
