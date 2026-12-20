@@ -210,9 +210,10 @@ func loadContactBasisTx(ctx context.Context, tx *loggedTx, kind ContactAddressKi
 			SELECT 0, participant_id, matched, value FROM (` + personCreateObservedMatches(kind, condition) + `) observed
 			ORDER BY 1, 2, 3`
 	binds := make([]string, len(requested))
-	args := make([]any, len(requested))
+	args := make([]any, 0, len(requested)+2)
 	for i, value := range requested {
-		binds[i], args[i] = "(CAST(? AS TEXT))", value
+		binds[i] = "(CAST(? AS TEXT))"
+		args = append(args, value)
 	}
 	rows, err := tx.QueryContext(ctx, fmt.Sprintf(query, strings.Join(binds, ",")), append(args, kind, kind)...)
 	if err != nil {

@@ -230,10 +230,12 @@ func writeMeetingPrep(out io.Writer, p store.MeetingPrep) error {
 				} else if status == "saved" {
 					status = "overflow"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", normalizeSearchTableText(g.DisplayName), normalizeSearchTableText(g.Email), g.Role, g.RSVP, status)
+				if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", normalizeSearchTableText(g.DisplayName), normalizeSearchTableText(g.Email), g.Role, g.RSVP, status); err != nil {
+					return fmt.Errorf("write meeting guest: %w", err)
+				}
 			}
 			if err := w.Flush(); err != nil {
-				return err
+				return fmt.Errorf("flush meeting guests: %w", err)
 			}
 		}
 	}

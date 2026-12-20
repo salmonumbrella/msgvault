@@ -12,6 +12,8 @@ import (
 	"go.kenn.io/msgvault/internal/mime"
 )
 
+const unknownRSVP = "unknown"
+
 // MeetingPrep selects saved profiles without reading the cards themselves.
 type MeetingPrep struct {
 	Ref           string                `json:"ref"`
@@ -88,7 +90,7 @@ func (s *Store) PrepareMeetingContext(ctx context.Context, ref string, includeIn
 			return MeetingPrep{}, err
 		}
 	}
-	reply := "unknown"
+	reply := unknownRSVP
 	if format == calevent.MSGraphRawFormat {
 		raw, err := s.meetingPrepRaw(ctx, occ.MessageID)
 		if err != nil {
@@ -132,7 +134,9 @@ func (s *Store) prepareAttendees(ctx context.Context, result MeetingPrep, attend
 		useSelf = source.Primary || source.CalendarID == "primary"
 	}
 	for _, a := range attendees {
-		if !(useSelf && a.IsCopySelf) && !(reply == "organizer" && a.Role == "organizer") {
+		isSelf := useSelf && a.IsCopySelf
+		isOrganizer := reply == "organizer" && a.Role == "organizer"
+		if !isSelf && !isOrganizer {
 			continue
 		}
 		if email := calevent.NormalizeEmail(a.Email); email != "" {
@@ -151,7 +155,7 @@ func (s *Store) prepareAttendees(ctx context.Context, result MeetingPrep, attend
 	isOwner := func(a calevent.Attendee) bool {
 		return knownOwner(a) || owners.ownsMatch(matches[calevent.NormalizeEmail(a.Email)])
 	}
-	if reply == "unknown" {
+	if reply == unknownRSVP {
 		reply = ownerResponse(attendees, isOwner)
 		if reply == "declined" {
 			result.Skipped = "declined_by_owner"
@@ -160,7 +164,7 @@ func (s *Store) prepareAttendees(ctx context.Context, result MeetingPrep, attend
 	}
 	result.Excluded = excluded
 	guests := result.eligibleGuests(candidates, owners, matches)
-	if reply == "unknown" {
+	if reply == unknownRSVP {
 		result.Warnings = append(result.Warnings, "unknown_owner_response")
 	}
 	result.selectCards(guests, domains, matches, includeInternal)
@@ -201,9 +205,9 @@ func (s *Store) meetingPrepRaw(ctx context.Context, id int64) ([]byte, error) {
 // other aliases. Within each tier a decline wins regardless of row order.
 func ownerResponse(attendees []calevent.Attendee, isOwner func(calevent.Attendee) bool) string {
 	for _, self := range []bool{true, false} {
-		reply := "unknown"
+		reply := unknownRSVP
 		for _, a := range attendees {
-			if a.IsCopySelf != self || a.RSVP == "" || a.RSVP == "unknown" || !isOwner(a) {
+			if a.IsCopySelf != self || a.RSVP == "" || a.RSVP == unknownRSVP || !isOwner(a) {
 				continue
 			}
 			if a.RSVP == "declined" {
@@ -211,11 +215,11 @@ func ownerResponse(attendees []calevent.Attendee, isOwner func(calevent.Attendee
 			}
 			reply = a.RSVP
 		}
-		if reply != "unknown" {
+		if reply != unknownRSVP {
 			return reply
 		}
 	}
-	return "unknown"
+	return unknownRSVP
 }
 
 func (o loopOwners) ownsMatch(m *personCreateMatches) bool {
