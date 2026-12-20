@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
@@ -44,6 +45,7 @@ type Importer struct {
 	client         *Client
 	agents         map[int64]Actor
 	resolvedActors map[string]int64
+	destinations   map[int64]store.ChatwootDestination
 	failedMedia    map[string]int64
 	requestBudget  int
 	boundsProbed   bool
@@ -198,6 +200,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 	scoped.store = imp.store.ScopedToSync(source.ID, syncID)
 	scoped.agents = map[int64]Actor{}
 	scoped.resolvedActors = map[string]int64{}
+	scoped.destinations = map[int64]store.ChatwootDestination{}
 	scoped.failedMedia = map[string]int64{}
 	scoped.boundsProbed = false
 	imp = &scoped
@@ -313,7 +316,29 @@ func (imp *Importer) syncSelfAgents(ctx context.Context, sourceID int64, selfAge
 	return imp.store.SyncChatwootSelfAgents(ctx, sourceID, wanted)
 }
 
-func (imp *Importer) listConversations(ctx context.Context, page int, inboxID int64, sortBy string) ([]Conversation, error) {
+func (c Conversation) destination() store.ChatwootDestination {
+	return store.ChatwootDestination{ContactID: max(0, c.Meta.Sender.ID), Channel: strings.TrimSpace(c.Meta.Channel)}
+}
+
+// Refresh archived context even when the message head has not advanced.
+// New conversations get their destination atomically with their first message.
+func (imp *Importer) refreshDestination(ctx context.Context, sourceID int64, c Conversation) error {
+	dest := c.destination()
+	if previous, ok := imp.destinations[c.ID]; ok && previous == dest {
+		return nil
+	}
+	id, found, err := imp.store.LookupConversationIDContext(ctx, sourceID, strconv.FormatInt(c.ID, 10))
+	if err != nil || !found {
+		return err
+	}
+	if err := imp.store.SetChatwootDestinationContext(ctx, id, dest); err != nil {
+		return err
+	}
+	imp.destinations[c.ID] = dest
+	return nil
+}
+
+func (imp *Importer) listConversations(ctx context.Context, sourceID int64, page int, inboxID int64, sortBy string) ([]Conversation, error) {
 	if page == math.MaxInt {
 		return nil, errors.New("chatwoot conversation page overflow")
 	}
@@ -327,6 +352,13 @@ func (imp *Importer) listConversations(ctx context.Context, page int, inboxID in
 		}
 		if sortBy == sortByActivity && index > 0 && c.LastActivityAt > batch[index-1].LastActivityAt {
 			return nil, errors.New("chatwoot did not honor conversation activity order")
+		}
+	}
+	for _, c := range batch {
+		if c.InboxID == inboxID {
+			if err := imp.refreshDestination(ctx, sourceID, c); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return batch, nil
@@ -359,7 +391,7 @@ func (imp *Importer) scanActivity(ctx context.Context, sourceID, inboxID int64, 
 			return false, nil
 		}
 		*requests++
-		batch, err := imp.listConversations(ctx, state.ActivityNextPage, inboxID, sortByActivity)
+		batch, err := imp.listConversations(ctx, sourceID, state.ActivityNextPage, inboxID, sortByActivity)
 		if err != nil {
 			return false, err
 		}
@@ -413,7 +445,7 @@ func (imp *Importer) listNextPages(ctx context.Context, sourceID, inboxID int64,
 			return nil
 		}
 		*requests++
-		batch, err := imp.listConversations(ctx, state.NextPage, inboxID, sortByCreated)
+		batch, err := imp.listConversations(ctx, sourceID, state.NextPage, inboxID, sortByCreated)
 		if err != nil {
 			return err
 		}
@@ -520,6 +552,11 @@ func (imp *Importer) processSavedWork(ctx context.Context, sourceID, syncID int6
 			}
 		}
 		if err == nil && !cs.idle() {
+			if !ok {
+				if err := imp.refreshDestination(ctx, sourceID, c); err != nil {
+					return err
+				}
+			}
 			err = imp.processConversation(ctx, sourceID, syncID, c, cs, state, opts, sum, requests, budget)
 		}
 		if err != nil {

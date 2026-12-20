@@ -728,20 +728,22 @@ type ChatwootDestination struct {
 
 // SetChatwootDestinationContext refreshes only the Chatwoot part of the metadata.
 func (s *Store) SetChatwootDestinationContext(ctx context.Context, conversationID int64, dest ChatwootDestination) error {
-	return s.updateConversationMetadataContext(ctx, conversationID, func(metadata map[string]jsontext.Value) (bool, error) {
-		const key = "chatwoot"
-		if dest == (ChatwootDestination{}) {
-			_, had := metadata[key]
-			delete(metadata, key)
-			return had, nil
-		}
-		raw, err := json.Marshal(dest)
-		if err != nil || sameJSONValue(metadata[key], raw) {
-			return false, err
-		}
-		metadata[key] = raw
-		return true, nil
-	})
+	return s.updateConversationMetadataContext(ctx, conversationID, dest.apply)
+}
+
+func (dest ChatwootDestination) apply(metadata map[string]jsontext.Value) (bool, error) {
+	const key = "chatwoot"
+	if dest == (ChatwootDestination{}) {
+		_, had := metadata[key]
+		delete(metadata, key)
+		return had, nil
+	}
+	raw, err := json.Marshal(dest)
+	if err != nil || sameJSONValue(metadata[key], raw) {
+		return false, err
+	}
+	metadata[key] = raw
+	return true, nil
 }
 
 // sameJSONValue reports whether two JSON values are semantically equal,

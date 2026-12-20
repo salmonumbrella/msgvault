@@ -60,6 +60,7 @@ type chatDraftDestination struct {
 	identifier       string
 	nativeID         sql.NullString
 	conversationType sql.NullString
+	metadata         sql.NullString
 	incomingSenders  []string
 }
 
@@ -68,10 +69,10 @@ func loadChatDraftDestination(
 ) (chatDraftDestination, error) {
 	var dest chatDraftDestination
 	err := q.QueryRowContext(ctx, `
-		SELECT c.source_id, s.source_type, s.identifier, c.source_conversation_id, c.conversation_type
+		SELECT c.source_id, s.source_type, s.identifier, c.source_conversation_id, c.conversation_type, c.metadata
 		FROM conversations c JOIN sources s ON s.id = c.source_id
 		WHERE c.id = ?
-	`, conversationID).Scan(&dest.sourceID, &dest.sourceType, &dest.identifier, &dest.nativeID, &dest.conversationType)
+	`, conversationID).Scan(&dest.sourceID, &dest.sourceType, &dest.identifier, &dest.nativeID, &dest.conversationType, &dest.metadata)
 	if errors.Is(err, sql.ErrNoRows) {
 		return dest, fmt.Errorf("conversation %d: %w", conversationID, ErrChatDraftInvalidDestination)
 	}
@@ -88,6 +89,11 @@ func loadChatDraftDestination(
 		return dest, fmt.Errorf("source type %q: %w", dest.sourceType, ErrChatDraftUnsupportedSource)
 	}
 	return dest, nil
+}
+
+// ValidChatwootAudience requires an explicit choice for a reply or internal note.
+func ValidChatwootAudience(audience string) bool {
+	return audience == "customer" || audience == "private-note"
 }
 
 // ResolveChatDraftContext checks the same destination and reply target as create,
@@ -108,19 +114,15 @@ func (s *Store) resolveChatDraftContext(ctx context.Context, q contextRowQuerier
 		Destination ChatwootDestination `json:"chatwoot"`
 	}
 	if dest.sourceType == "chatwoot" {
-		if audience != "customer" && audience != "private-note" {
+		if !ValidChatwootAudience(audience) {
 			return ChatDraft{}, fmt.Errorf("Chatwoot requires --audience customer or private-note: %w", ErrChatDraftInvalidDestination)
 		}
 		id, err := strconv.ParseInt(dest.nativeID.String, 10, 64)
 		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != dest.nativeID.String || dest.conversationType.String != "direct_chat" {
 			return ChatDraft{}, fmt.Errorf("invalid Chatwoot conversation: %w", ErrChatDraftInvalidDestination)
 		}
-		var raw sql.NullString
-		if err := q.QueryRowContext(ctx, `SELECT metadata FROM conversations WHERE id = ?`, conversationID).Scan(&raw); err != nil {
-			return ChatDraft{}, fmt.Errorf("read Chatwoot destination: %w", err)
-		}
-		if raw.String != "" {
-			if err := json.Unmarshal([]byte(raw.String), &metadata); err != nil {
+		if dest.metadata.String != "" {
+			if err := json.Unmarshal([]byte(dest.metadata.String), &metadata); err != nil {
 				return ChatDraft{}, fmt.Errorf("decode Chatwoot destination: %w", err)
 			}
 		}

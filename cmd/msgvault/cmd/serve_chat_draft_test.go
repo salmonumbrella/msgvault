@@ -309,9 +309,23 @@ func TestChatDraftChatwootCommands(t *testing.T) {
 	}
 	const inbox = "https://chat.example.test/accounts/3/inboxes/7"
 	id := conversation("chatwoot", inbox, "13")
+	other := conversation("chatwoot", inbox, "14")
+	conversationID, err := strconv.ParseInt(id, 10, 64)
+	require.NoError(t, err)
+	source, err := st.GetOrCreateSource("chatwoot", inbox)
+	require.NoError(t, err)
+	parent := func(key string) string {
+		t.Helper()
+		messageID, err := st.UpsertMessage(&store.Message{SourceID: source.ID, ConversationID: conversationID, SourceMessageID: key, MessageType: "chatwoot"})
+		require.NoError(t, err)
+		return strconv.FormatInt(messageID, 10)
+	}
+	first, second := parent("20"), parent("21")
 	for _, args := range [][]string{
 		{"--conversation", id}, {"--conversation", id, "--audience="}, {"--conversation", id, "--audience", "public"},
 		{"--conversation", id, "--audience", "private-note", "--audience", "customer"},
+		{"--conversation", id, "--conversation", other, "--audience", "private-note"},
+		{"--conversation", id, "--reply-to", first, "--reply-to", second, "--audience", "customer"},
 		{"--source-id", "1", "--to", "user@example.test", "--audience", "customer"},
 		{"--conversation", conversation("slack", "account", "C1"), "--audience", "customer"},
 		{"--conversation", conversation("chatwoot", inbox, "013"), "--audience", "customer"},
@@ -322,6 +336,9 @@ func TestChatDraftChatwootCommands(t *testing.T) {
 		_, err = run(append([]string{"draft-compose", "--body", "hello", "--validate-only"}, args...)...)
 		require.Error(t, err, args)
 	}
+	otherDrafts, err := run("draft-get", "--conversation", other, "--json")
+	require.NoError(t, err)
+	assert.JSONEq(t, "[]", otherDrafts)
 	for _, audience := range []string{"private-note", "customer"} {
 		args := []string{"draft-compose", "--conversation", id, "--body", "hello", "--audience", audience}
 		preview, err := run(append(args, "--validate-only")...)

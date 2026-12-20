@@ -764,32 +764,43 @@ func TestImportContractRelatedMessageSubset(t *testing.T) {
 func TestChatwootDraftDestinationRefresh(t *testing.T) {
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
-	client, err := NewClient("https://chat.example.test", 3, "synthetic-token")
-	require.NoError(t, err)
-	source, err := st.GetOrCreateSource(SourceType, SourceIdentifier(client.baseURL, 3, 7))
-	require.NoError(t, err)
-	imp := NewImporter(st, client)
-	imp.resolvedActors = map[string]int64{}
-	c := Conversation{ID: 13, AccountID: 3, InboxID: 7}
-	c.Meta.Sender = Actor{ID: 41, Type: "contact", Name: "Example"}
-	c.Meta.Channel = "Channel::WebWidget"
-	m := Message{ID: 27, AccountID: 3, InboxID: 7, ConversationID: c.ID, Content: "Hello", CreatedAt: 1700000000, MessageType: 1, Sender: &Actor{ID: 5, Type: "user", Name: "Agent"}}
-	persist := func() {
-		t.Helper()
-		_, err := imp.persistMessage(ctx, source.ID, c, m, ImportOptions{InboxID: 7, NoMedia: true}, &ImportSummary{})
-		require.NoError(t, err)
+	api := newContractAPI(t, 1000, nil)
+	api.AddMessage(13, 27, now())
+	api.AddMessage(14, 28, now())
+	api.ConversationMeta = map[int64]map[string]any{
+		13: {"sender": map[string]any{"id": 41, "name": "Example"}, "channel": "Channel::WebWidget"},
 	}
-	persist()
-	id, found, err := st.LookupConversationIDContext(ctx, source.ID, "13")
+	imp, source := contractRegister(t, st, api)
+	opts := ImportOptions{InboxID: 7, NoMedia: true}
+	first, err := imp.Import(ctx, opts)
 	require.NoError(t, err)
-	require.True(t, found)
-	raw, err := st.GetConversationMetadataContext(ctx, id)
+	require.Equal(t, 2, first.MessagesAdded)
+	draft := func(key string) store.ChatDraft {
+		t.Helper()
+		id, found, err := st.LookupConversationIDContext(ctx, source.ID, key)
+		require.NoError(t, err)
+		require.True(t, found)
+		d, err := st.CreateChatDraftContext(ctx, id, 0, "Hello", "customer", func(string, string) ([]string, error) { return nil, nil })
+		require.NoError(t, err)
+		return d
+	}
+	before := draft("13")
+	neighbor := draft("14")
+	assert.Equal(t, store.ChatwootDestination{ContactID: 41, Channel: "Channel::WebWidget"}, before.ChatwootDestination)
+	assert.Equal(t, int64(7), neighbor.ContactID)
+	require.NoError(t, st.SetConversationMetadataContext(ctx, before.ConversationID, sql.NullString{Valid: true, String: `{"other":true,"chatwoot":{"contact_id":41,"channel":"Channel::WebWidget"}}`}))
+	api.Mu.Lock()
+	api.ConversationMeta[13] = map[string]any{"sender": map[string]any{"id": 42, "name": "Replacement"}, "channel": "Channel::Email"}
+	api.Mu.Unlock()
+	second, err := imp.Import(ctx, opts)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"chatwoot":{"contact_id":41,"channel":"Channel::WebWidget"}}`, raw.String)
-	require.NoError(t, st.SetConversationMetadataContext(ctx, id, sql.NullString{Valid: true, String: `{"other":true}`}))
-	c.Meta.Channel = "Channel::Email"
-	persist()
-	raw, err = st.GetConversationMetadataContext(ctx, id)
+	assert.Zero(t, second.MessagesProcessed)
+	raw, err := st.GetConversationMetadataContext(ctx, before.ConversationID)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"other":true,"chatwoot":{"contact_id":41,"channel":"Channel::Email"}}`, raw.String)
+	assert.JSONEq(t, `{"other":true,"chatwoot":{"contact_id":42,"channel":"Channel::Email"}}`, raw.String)
+	assert.Equal(t, store.ChatwootDestination{ContactID: 42, Channel: "Channel::Email"}, draft("13").ChatwootDestination)
+	assert.Equal(t, neighbor.ChatwootDestination, draft("14").ChatwootDestination)
+	original, err := st.GetChatDraftContext(ctx, before.DraftID)
+	require.NoError(t, err)
+	assert.Equal(t, before, original)
 }

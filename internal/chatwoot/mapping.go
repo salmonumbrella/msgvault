@@ -163,7 +163,7 @@ func (imp *Importer) persistMessage(ctx context.Context, sourceID int64, c Conve
 		Metadata:     &meta, BodyText: sql.NullString{String: body, Valid: body != ""}, RawMIME: raw, RawFormat: "chatwoot_json", Recipients: recipients, PreserveLabels: true,
 		FTS: &store.FTSDoc{Subject: subject, Body: body, FromAddr: envelopeEmail(sender), ToAddrs: strings.Join(toEmails, " "), CcAddrs: strings.Join(ccEmails, " ")},
 	}
-	var messageID, conversationID int64
+	var messageID int64
 	unchanged := false
 	if previous, found := existing[sourceMessageID]; found {
 		stored, loadErr := imp.store.StoredMessagesContext(ctx, sourceID, "chatwoot_json", []string{sourceMessageID})
@@ -190,7 +190,7 @@ func (imp *Importer) persistMessage(ctx context.Context, sourceID int64, c Conve
 			}
 		}
 		if unchanged {
-			messageID, conversationID = row.ID, row.ConversationID
+			messageID = row.ID
 			if err = imp.store.SetConversationTitle(ctx, sourceID, row.ConversationID, title); err != nil {
 				return 0, err
 			}
@@ -202,25 +202,20 @@ func (imp *Importer) persistMessage(ctx context.Context, sourceID int64, c Conve
 		}
 	}
 	if !unchanged {
+		if _, archived := imp.destinations[c.ID]; !archived {
+			dest := c.destination()
+			data.Conversation.ChatwootDestination = &dest
+		}
 		messageID, err = imp.store.PersistMessageContext(ctx, data)
 		if err != nil {
 			return 0, err
 		}
-		var found bool
-		conversationID, found, err = imp.store.LookupConversationIDContext(ctx, sourceID, data.Conversation.SourceConversationID)
-		if err != nil {
-			return 0, err
-		}
-		if !found {
-			return 0, fmt.Errorf("missing Chatwoot conversation %d", c.ID)
+		if dest := data.Conversation.ChatwootDestination; dest != nil {
+			imp.destinations[c.ID] = *dest
 		}
 		if err = imp.store.RecomputeConversationStatsForMessageContext(ctx, messageID); err != nil {
 			return 0, err
 		}
-	}
-	dest := store.ChatwootDestination{ContactID: max(0, c.Meta.Sender.ID), Channel: strings.TrimSpace(c.Meta.Channel)}
-	if err = imp.store.SetChatwootDestinationContext(ctx, conversationID, dest); err != nil {
-		return 0, err
 	}
 	if _, found := existing[sourceMessageID]; !found {
 		sum.MessagesAdded++

@@ -23,9 +23,9 @@ func newDraftComposeCommand() *cobra.Command {
 	command.Flags().StringArray("bcc", nil, "Bcc recipient address, repeatable")
 	command.Flags().String("subject", "", "draft subject")
 	command.Flags().String("body", "", "draft body")
-	command.Flags().Int64("conversation", 0, "chat conversation for a local draft")
+	command.Flags().StringArray("conversation", nil, "chat conversation for a local draft")
 	command.Flags().StringArray("audience", nil, "required for Chatwoot: customer or private-note")
-	command.Flags().Int64("reply-to", 0, "archived chat message the local draft replies to")
+	command.Flags().StringArray("reply-to", nil, "archived chat message the local draft replies to")
 	addDraftLintFlags(command)
 	command.Flags().Bool("json", false, "emit one JSON result")
 	return command

@@ -429,6 +429,7 @@ type MessageLabelRef struct {
 // non-nil slice authoritatively replaces the roster unless
 // PreserveExistingParticipants requests additive merge semantics.
 type ConversationPersistData struct {
+	ChatwootDestination          *ChatwootDestination
 	SourceConversationID         string
 	ConversationType             string
 	Title                        string
@@ -3101,6 +3102,11 @@ func (s *Store) persistMessageWith(
 		)
 		if err != nil {
 			return 0, fmt.Errorf("ensure conversation: %w", err)
+		}
+		if dest := data.Conversation.ChatwootDestination; dest != nil {
+			if err := s.updateConversationMetadataWith(q, conversationID, true, dest.apply); err != nil {
+				return 0, fmt.Errorf("save Chatwoot destination: %w", err)
+			}
 		}
 		if data.Conversation.Participants != nil {
 			if data.Conversation.PreserveExistingParticipants {
