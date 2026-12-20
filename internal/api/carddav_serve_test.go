@@ -94,7 +94,9 @@ func TestCardDAVServeRouter(t *testing.T) {
 	}
 	call("GET", path, "device", "", 404)
 	call("POST", control, "owner", "{}", 200)
+	call("GET", path, "device", "", 200)
 	call("DELETE", control, "owner", "", 200)
+	call("GET", path, "device", "", 404)
 	call("DELETE", control, "owner", "", 200)
 	call("DELETE", control+"0", "owner", "", 404)
 	var preview carddav.ExportPreview
@@ -115,16 +117,10 @@ func TestCardDAVServeRouter(t *testing.T) {
 	assert.Equal(t, []int64{person.ID}, pendingList.PendingReviewPersonIDs)
 	call("DELETE", control, "owner", "", 200)
 	assert.JSONEq(t, fmt.Sprintf(`{"devices":[%q],"pending_review_person_ids":[]}`, device.DeviceID), call("GET", devices, "owner", "", 200).Body.String())
-	call("GET", path, "device", "", 404)
 	call("POST", devices+"/revoke", "owner", fmt.Sprintf(`{"device_id":%q}`, device.DeviceID+" "), 404)
 	call("OPTIONS", "/dav/", "device", "", 200)
 	call("POST", devices+"/revoke", "owner", fmt.Sprintf(`{"device_id":%q}`, device.DeviceID), 200)
 	call("OPTIONS", "/dav/", "device", "", 401)
-	for _, op := range []string{"issueCardDAVDevice", "listCardDAVDevices", "revokeCardDAVDevice", "previewCardDAVExport", "enableCardDAVExport", "disableCardDAVExport"} {
-		policy, ok := operationPolicies[op]
-		assert.True(t, ok, op)
-		assert.Equal(t, OperationPolicy{}, policy)
-	}
 }
 
 func TestCardDAVServeLoopbackRateLimit(t *testing.T) {

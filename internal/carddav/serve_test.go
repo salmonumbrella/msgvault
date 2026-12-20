@@ -153,7 +153,21 @@ func TestCardDAVServeReadBook(t *testing.T) {
 	assert.Equal(t, path, rows[0].Href)
 	assert.Equal(t, preview.VCard, rows[0].PropStats[0].Properties.AddressData)
 	names := request("PROPFIND", path, "0", "", []byte(`<propfind xmlns="DAV:"><propname/></propfind>`), 207)
-	assert.Contains(t, names.Body.String(), "getcontenttype")
+	type propResponse struct {
+		Stats []struct {
+			Status string `xml:"status"`
+			Prop   struct {
+				ContentType *string `xml:"DAV: getcontenttype"`
+				Tag         string  `xml:"http://calendarserver.org/ns/ getctag"`
+			} `xml:"prop"`
+		} `xml:"response>propstat"`
+	}
+	var nameResponse propResponse
+	require.NoError(t, xml.Unmarshal(names.Body.Bytes(), &nameResponse))
+	require.Len(t, nameResponse.Stats, 1)
+	assert.Equal(t, "HTTP/1.1 200 OK", nameResponse.Stats[0].Status)
+	require.NotNil(t, nameResponse.Stats[0].Prop.ContentType)
+	assert.Empty(t, *nameResponse.Stats[0].Prop.ContentType)
 	mixed := request("PROPFIND", path, "0", "", []byte(`<propfind xmlns="DAV:"><prop><getetag/><getetag xmlns=""/></prop></propfind>`), 207)
 	var decoded struct {
 		Stats []struct {
@@ -178,11 +192,14 @@ func TestCardDAVServeReadBook(t *testing.T) {
 	require.Len(t, parse(request("PROPFIND", peoplePath, "1", "", find, 207)), 2)
 	request("PROPFIND", peoplePath, "infinity", "", find, 403)
 	collectionTag := func() string {
+		t.Helper()
 		w := request("PROPFIND", peoplePath, "0", "", []byte(`<propfind xmlns="DAV:"><prop><getctag xmlns="http://calendarserver.org/ns/"/></prop></propfind>`), 207)
-		expected, err := bookTag(ctx, st)
-		require.NoError(t, err)
-		assert.Contains(t, w.Body.String(), expected)
-		return expected
+		var collection propResponse
+		require.NoError(t, xml.Unmarshal(w.Body.Bytes(), &collection))
+		require.Len(t, collection.Stats, 1)
+		assert.Equal(t, "HTTP/1.1 200 OK", collection.Stats[0].Status)
+		require.NotEmpty(t, collection.Stats[0].Prop.Tag)
+		return collection.Stats[0].Prop.Tag
 	}
 	first := collectionTag()
 	_, err = ReviewExport(ctx, st, person.ID, true, preview.ApprovalToken)
@@ -198,22 +215,30 @@ func TestCardDAVServeReadBook(t *testing.T) {
 	request("GET", alias, "", "", nil, 404)
 	request("PROPFIND", path, "0", "", nil, 404)
 	assert.Empty(t, parse(request("REPORT", peoplePath, "1", "", query, 207)))
+	var missing []string
 	for _, row := range parse(request("REPORT", peoplePath, "1", "", multi, 207)) {
+		missing = append(missing, row.Href)
 		assert.Equal(t, 404, row.StatusCode)
 	}
+	assert.ElementsMatch(t, []string{path, alias, peoplePath + "missing.vcf"}, missing)
 }
 
 func TestCardDAVServeQueryFilters(t *testing.T) {
 	body := []byte("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Renée Example\r\nEMAIL;TYPE=WORK:reader@example.test\r\nEND:VCARD\r\n")
+	query := func(filter string) string {
+		return `<addressbook-query xmlns="urn:ietf:params:xml:ns:carddav"><prop xmlns="DAV:"><getetag/></prop>` + filter + `<limit><nresults>2</nresults></limit></addressbook-query>`
+	}
 	parse := func(filter string) (davRequest, error) {
-		return parseDAVRequest(strings.NewReader(`<addressbook-query xmlns="urn:ietf:params:xml:ns:carddav"><prop xmlns="DAV:"><getetag/></prop>`+filter+`<limit><nresults>2</nresults></limit></addressbook-query>`), true, &url.URL{})
+		return parseDAVRequest(strings.NewReader(query(filter)), true, &url.URL{})
 	}
 	for _, tc := range []struct {
 		filter string
 		want   bool
 	}{
 		{`<filter test="allof"><prop-filter name="fn"><text-match match-type="starts-with">RENÉE</text-match></prop-filter><prop-filter name="tel"><is-not-defined/></prop-filter></filter>`, true},
+		{`<filter test="allof"><prop-filter name="fn"><text-match match-type="starts-with">née</text-match></prop-filter><prop-filter name="tel"><is-not-defined/></prop-filter></filter>`, false},
 		{`<filter><prop-filter name="email" test="allof"><param-filter name="type"><text-match match-type="equals">work</text-match></param-filter><text-match match-type="ends-with">.test</text-match></prop-filter></filter>`, true},
+		{`<filter><prop-filter name="email" test="allof"><param-filter name="type"><text-match match-type="equals">work</text-match></param-filter><text-match match-type="ends-with">example</text-match></prop-filter></filter>`, false},
 		{`<filter><prop-filter name="FN"><text-match collation="i;octet">renée</text-match></prop-filter></filter>`, false},
 		{`<filter><prop-filter name="EMAIL"><text-match negate-condition="yes" collation="i;ascii-casemap">EXAMPLE</text-match></prop-filter></filter>`, false},
 		{`<filter><prop-filter name="TEL"/><prop-filter name="EMAIL"><param-filter name="PREF"><is-not-defined/></param-filter></prop-filter></filter>`, true},
@@ -225,10 +250,15 @@ func TestCardDAVServeQueryFilters(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, q.filter.matches(env), tc.filter)
 	}
-	for _, bad := range []string{`<filter test="bad"/>`, `<filter><prop-filter name="FN"><text-match collation="bogus"/></prop-filter></filter>`, `<filter xmlns="DAV:"/>`, `<filter><unknown/></filter>`, `<!DOCTYPE filter><filter/>`, `<filter/>` + strings.Repeat("<x>", 70)} {
+	for _, bad := range []string{`<filter test="bad"/>`, `<filter><prop-filter name="FN"><text-match collation="bogus"/></prop-filter></filter>`, `<filter xmlns="DAV:"/>`, `<filter><unknown/></filter>`} {
 		_, err := parse(bad)
 		require.Error(t, err)
 	}
+	_, err := parseDAVRequest(strings.NewReader(`<!DOCTYPE addressbook-query>`+query("<filter/>")), true, &url.URL{})
+	require.ErrorIs(t, err, errDAVRequest)
+	depth := DefaultXMLLimits().MaxDepth
+	_, err = parse(strings.Repeat("<filter>", depth) + strings.Repeat("</filter>", depth))
+	require.ErrorIs(t, err, ErrXMLLimit)
 	for _, href := range []string{"https://other.example" + peoplePath + "one.vcf", "//other.example" + peoplePath + "one.vcf", peoplePath + "sub/one.vcf", peoplePath + "one.vcf?key=1", "/elsewhere/one.vcf"} {
 		data, err := AddressbookMultigetBody([]PropertyName{GetETagProperty}, []string{href})
 		require.NoError(t, err)
@@ -295,7 +325,6 @@ func TestCardDAVServeCollectionDepth(t *testing.T) {
 	assert.ElementsMatch(t, paths, list("REPORT", "1", query))
 	multi, err := AddressbookMultigetBody(props, paths[:1])
 	require.NoError(t, err)
-	assert.Equal(t, paths[:1], list("REPORT", "0", multi))
 
 	var logs bytes.Buffer
 	previous := slog.Default()

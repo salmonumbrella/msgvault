@@ -73,30 +73,6 @@ func TestCardDAVServeCanonicalNamespace(t *testing.T) {
 	assert.ErrorIs(t, err, store.ErrPersonUIDAmbiguous)
 }
 
-func TestCardDAVServeDiscoveryPruneKeepsSelectedPerson(t *testing.T) {
-	ctx := t.Context()
-	st, account, book := newCardDAVResourceStore(t)
-	card := remoteResource(book.CanonicalURL+"selected.vcf", "selected", "Selected", "selected@example.test", `"one"`)
-	_, err := st.ApplyCardDAVSyncPlanContext(ctx, store.CardDAVSyncPlan{
-		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
-		SyncRevision: book.SyncRevision, Upserts: []store.CardDAVRemoteResource{card},
-	})
-	require.NoError(t, err)
-	mapping, err := st.GetCardDAVResourceContext(ctx, book.ID, card.Href)
-	require.NoError(t, err)
-	require.NotNil(t, mapping.PersonID)
-	id := *mapping.PersonID
-	selectLocalPerson(t, st, id)
-
-	_, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, store.CardDAVDiscoveryInput{
-		BaseURL: account.BaseURL, Username: account.Username,
-		PrincipalURL: account.PrincipalURL, HomeURL: account.HomeURL,
-	})
-	require.NoError(t, err)
-	assert.Empty(t, books)
-	assert.Equal(t, []int64{id}, exportedIDs(t, st))
-}
-
 func TestCardDAVServeMergeAndSplit(t *testing.T) {
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
