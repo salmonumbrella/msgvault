@@ -66,7 +66,7 @@ SELECT roles.message_id, roles.recipient_type, p.id, ` + EligibleRecipientNameEx
  CASE WHEN ` + FullParticipantValueWhere("p.id", "'phone'", "p.phone_number") + ` THEN p.phone_number END, '')
 FROM candidate_links roles JOIN participants p ON p.id = roles.participant_id
 LEFT JOIN message_recipients mr ON mr.id = roles.recipient_id
-ORDER BY roles.message_id, roles.recipient_id, roles.recipient_type`
+ORDER BY roles.message_id, CASE WHEN roles.recipient_type = 'from' THEN 0 ELSE 1 END, roles.recipient_id`
 }
 
 // SearchMetadataOptions selects the optional fields allowed for this request.
