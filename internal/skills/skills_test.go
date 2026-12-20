@@ -69,38 +69,51 @@ func TestRender_AllSkills(t *testing.T) {
 		assert.Contains(sk.Content, "## msgvault conventions")
 		assert.Contains(sk.Content, "UNTRUSTED sender-controlled data",
 			"every skill must carry the untrusted-content warning")
+		if sk.Name == "msgvault-analytics" {
+			assertAnalyticsCounts(t, sk.Content)
+		}
 	}
 }
 
-func TestRender_AnalyticsCounts(t *testing.T) {
-	rendered, err := Render("dev")
-	require.NoError(t, err)
-	var analytics string
-	for _, sk := range rendered {
-		if sk.Name == "msgvault-analytics" {
-			analytics = strings.Join(strings.Fields(sk.Content), " ")
-			break
+func assertAnalyticsCounts(t *testing.T, content string) {
+	t.Helper()
+	example := func(start, end string, wants ...string) string {
+		t.Helper()
+		_, rest, found := strings.Cut(content, start)
+		require.True(t, found, "missing example %q", start)
+		body, _, found := strings.Cut(rest, end)
+		require.True(t, found, "unterminated example %q", start)
+		body = strings.Join(strings.Fields(body), " ")
+		for _, want := range wants {
+			assert.Contains(t, body, want, "example %q", start)
 		}
+		return body
 	}
-	require.NotEmpty(t, analytics)
-	for _, want := range []string{
-		"msgvault stats --account reader@example.com --json",
-		`msgvault query --fresh "SELECT COUNT(*) AS total_messages`,
-		"COUNT(*) FILTER (WHERE deleted_from_source_at IS NULL) AS active_messages FROM v_messages WHERE source_id = 7",
-		"msgvault list-senders --json -n 25 --after 2024-01-01 --before 2025-01-01",
-		`msgvault query --fresh "SELECT COUNT(*) AS messages`,
-		"WHERE source_id = 7 AND sent_at >= TIMESTAMP '2024-01-01' AND sent_at < TIMESTAMP '2025-01-01'",
+	value := func(body, key string) string {
+		t.Helper()
+		_, rest, found := strings.Cut(body, key+" ")
+		require.True(t, found, "missing %q in %q", key, body)
+		first, _, _ := strings.Cut(rest, " ")
+		return first
+	}
+
+	example("\nmsgvault stats ", "\n", "--account", "--json")
+	senders := example("\nmsgvault list-senders ", "\n", "--json")
+	totals := example(`msgvault query --fresh "SELECT COUNT(*) AS total_messages`, `"`,
+		"COUNT(*) FILTER (WHERE deleted_from_source_at IS NULL) AS active_messages FROM v_messages")
+	example(`msgvault query --fresh "SELECT COUNT(*) AS messages`, `"`,
 		"COUNT(DISTINCT conversation_id)", "COUNT(DISTINCT NULLIF(from_email, ''))",
-		"4 messages", "2 conversations", "3 people", "1 unique file",
-		"SELECT DISTINCT from_email", "AND from_email <> ''",
-		"msgvault person directory --address <email> --json",
-		"same address and `--cursor <next_cursor>` until `next_cursor` is absent",
-		"msgvault person identities <person_id> --json", "exact email match",
-		"different confirmed person", "unresolved addresses",
-		"msgvault show-message <id> --json", "content_hash", "missing hashes",
-	} {
-		assert.Contains(t, analytics, want)
-	}
+		"FROM v_messages WHERE source_id = "+value(totals, "WHERE source_id =")+" AND",
+		"AND sent_at >= TIMESTAMP '"+value(senders, "--after")+"'",
+		"AND sent_at < TIMESTAMP '"+value(senders, "--before")+"'")
+
+	example("- **4 messages,", "\n- ", "2 conversations")
+	example("- **3 people**", "\n- ", "SELECT DISTINCT from_email", "AND from_email <> ''",
+		"msgvault person directory", "--address", "--cursor <next_cursor>",
+		"msgvault person identities", "for an exact email match.",
+		"confirmed person ID once", "unresolved addresses")
+	example("- **1 unique file**", "\n\n", "SELECT id", "msgvault show-message",
+		"content_hash", "missing hashes")
 }
 
 func TestRender_VersionDefaultsSafely(t *testing.T) {
