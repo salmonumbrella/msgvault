@@ -21,6 +21,7 @@ type TapbackCleanup struct {
 type tapbackCleanup struct {
 	TapbackCleanup
 	preview  bool
+	writes   []tapbackWrite
 	archived map[int64]store.StoredMessage
 	actors   map[int64]string
 	senders  map[int64]int64
@@ -36,15 +37,18 @@ func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int
 		actors:         map[int64]string{},
 		senders:        map[int64]int64{},
 	}
-	check, err := c.verifySourceIdentity(ctx, s, sourceID)
-	if err != nil || check.archiveMatched == 0 {
-		plan.Unverified = true
-		return plan.TapbackCleanup, err
-	}
 	if err := c.prepareMessageColumns(ctx); err != nil {
 		return TapbackCleanup{}, err
 	}
 	if !c.hasTapbackColumns() {
+		return TapbackCleanup{}, fmt.Errorf("chat.db lacks required associated_message_type or associated_message_guid columns")
+	}
+	check, err := c.verifyCursorAnchors(ctx, s, sourceID)
+	if err != nil {
+		return TapbackCleanup{}, err
+	}
+	if !check.hasDBFirst {
+		plan.Unverified = true
 		return plan.TapbackCleanup, nil
 	}
 	groups := map[string][]messageRow{}
@@ -62,7 +66,7 @@ func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int
 		for i, msg := range events {
 			keys[i] = strconv.FormatInt(msg.ROWID, 10)
 		}
-		stored, err := s.StoredMessagesContext(ctx, sourceID, rawFormatIMessage, keys)
+		stored, err := s.TapbackMessagesContext(ctx, sourceID, rawFormatIMessage, keys)
 		if err != nil {
 			return TapbackCleanup{}, err
 		}
@@ -70,7 +74,7 @@ func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int
 			target := tapbackTarget(msg.AssocGUID)
 			groups[target] = append(groups[target], compactTapback(msg))
 			item, ok := stored[keys[i]]
-			if !ok || item.DeletedAt.Valid || item.ArchiveOnly {
+			if !ok {
 				continue
 			}
 			matched, err := checkArchivedMessageGUID(msg.ROWID, msg.GUID, item.Raw)
@@ -92,6 +96,24 @@ func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int
 			delete(groups, target)
 		}
 	}
+	if err := c.resolveCleanupSenders(ctx, s, groups, plan); err != nil {
+		return TapbackCleanup{}, err
+	}
+	if err := c.flushTapbacks(ctx, s, sourceID, groups, 0, nil, nil, &ImportSummary{}, plan); err != nil {
+		return TapbackCleanup{}, err
+	}
+	// Every candidate and target GUID must pass before the first reaction write.
+	for _, write := range plan.writes {
+		if err := write.save(ctx, s); err != nil {
+			return TapbackCleanup{UpdatedTargets: plan.UpdatedTargets}, fmt.Errorf("apply tapbacks to message %d: %w", write.messageID, err)
+		}
+		plan.UpdatedTargets++
+	}
+	return plan.TapbackCleanup, nil
+}
+
+func (c *Client) resolveCleanupSenders(ctx context.Context, s *store.Store, groups map[string][]messageRow, plan *tapbackCleanup) error {
+	var err error
 	participants := map[string]int64{}
 	for _, events := range groups {
 		for _, msg := range events {
@@ -107,24 +129,16 @@ func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int
 			pid, ok := participants[handle]
 			if !ok {
 				phone, email, _ := resolveHandle(handle)
-				switch {
-				case phone != "":
-					pid, err = s.PhoneParticipantContext(ctx, phone)
-				case email != "":
-					pid, err = s.EmailParticipantContext(ctx, email)
-				}
+				pid, err = lookupParticipant(ctx, s, phone, email)
 				if err != nil {
-					return TapbackCleanup{}, err
+					return err
 				}
 				participants[handle] = pid
 			}
 			plan.actors[msg.ROWID], plan.senders[msg.ROWID] = actor, pid
 		}
 	}
-	if err := c.flushTapbacks(ctx, s, sourceID, groups, 0, nil, nil, &ImportSummary{}, plan); err != nil {
-		return TapbackCleanup{UpdatedTargets: plan.UpdatedTargets}, err
-	}
-	return plan.TapbackCleanup, nil
+	return nil
 }
 
 // Cleanup needs event history across all dates, independent of import filters

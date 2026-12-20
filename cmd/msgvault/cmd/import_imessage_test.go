@@ -417,7 +417,9 @@ func TestTapbackCleanupCLI(t *testing.T) {
 			require.NoError(t, err)
 			src, err := st.GetOrCreateSource(sourceTypeAppleMessages, "original")
 			require.NoError(t, err)
-			assert.Contains(t, run("--db-path", path), "No verified overlap")
+			emptyPath, emptyChat := testutil.NewIMessageChatDB(t)
+			testutil.AddIMessageTapbackColumns(t, emptyChat)
+			assert.Contains(t, run("--db-path", emptyPath), "No verified overlap")
 			_, err = chat.ExecContext(ctx, `INSERT INTO message(guid,date,text) VALUES('photo',700000000,'Photo'),('heart',700000001,'Loved photo'),('other',700000002,'Other');
  INSERT INTO chat VALUES('chat','','chat');
  INSERT INTO chat_message_join VALUES(1,1),(1,2),(1,3)`)
@@ -428,6 +430,19 @@ func TestTapbackCleanupCLI(t *testing.T) {
 			_, err = c.ImportWithProgress(ctx, st, src.ID, nil)
 			require.NoError(t, err)
 			require.NoError(t, c.Close())
+			for _, apply := range []bool{false, true} {
+				t.Run(fmt.Sprintf("missing_columns_apply=%t", apply), func(t *testing.T) {
+					output, err := executeImessageImport(t, home, "--clean-tapbacks", "--db-path", path, fmt.Sprintf("--apply=%t", apply))
+					assert.ErrorContains(t, err, "column")
+					assert.NotContains(t, output, "Would hide")
+					assert.NotContains(t, output, "Hid ")
+					var visible, reactions int
+					require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT
+ (SELECT COUNT(*) FROM messages WHERE deleted_at IS NULL), (SELECT COUNT(*) FROM reactions)`).Scan(&visible, &reactions))
+					assert.Equal(t, 3, visible)
+					assert.Zero(t, reactions)
+				})
+			}
 			testutil.AddIMessageTapbackColumns(t, chat)
 			_, err = chat.ExecContext(ctx, `UPDATE message SET associated_message_guid='photo',associated_message_type=2000 WHERE ROWID=2`)
 			require.NoError(t, err)

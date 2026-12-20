@@ -150,6 +150,19 @@ func (c *Client) tapbackRowIDs(ctx context.Context, targets []string, cleanup bo
 	return ids, rows.Err()
 }
 
+func (cleanup *tapbackCleanup) readTargets(ctx context.Context, s *store.Store, sourceID int64, rowIDs map[string]int64) ([]string, map[string]store.StoredMessage, error) {
+	readMessages := s.StoredMessagesContext
+	if cleanup != nil {
+		readMessages = s.TapbackMessagesContext
+	}
+	keys := make([]string, 0, len(rowIDs))
+	for _, id := range rowIDs {
+		keys = append(keys, strconv.FormatInt(id, 10))
+	}
+	stored, err := readMessages(ctx, sourceID, rawFormatIMessage, keys)
+	return keys, stored, err
+}
+
 func (c *Client) flushTapbacks(
 	ctx context.Context, s *store.Store, sourceID int64, groups map[string][]messageRow,
 	ownerID int64, phones, emails map[string]int64, summary *ImportSummary, cleanup *tapbackCleanup,
@@ -169,11 +182,7 @@ func (c *Client) flushTapbacks(
 		if err != nil {
 			return err
 		}
-		keys := make([]string, 0, len(rowIDs))
-		for _, id := range rowIDs {
-			keys = append(keys, strconv.FormatInt(id, 10))
-		}
-		stored, err := s.StoredMessagesContext(ctx, sourceID, rawFormatIMessage, keys)
+		keys, stored, err := cleanup.readTargets(ctx, s, sourceID, rowIDs)
 		if err != nil {
 			return err
 		}
@@ -197,7 +206,7 @@ func (c *Client) flushTapbacks(
 			if err != nil {
 				return err
 			}
-			if !matched || (cleanup != nil && (item.DeletedAt.Valid || item.ArchiveOnly)) {
+			if !matched {
 				summary.TapbacksDropped += len(groups[target])
 				continue
 			}
@@ -414,20 +423,36 @@ func (data *tapbackMetadata) apply(
 		return nil
 	}
 	e.Owner = owner
+	return data.persist(ctx, s, messageID, desired, changed, cleanup)
+}
+
+func (data *tapbackMetadata) persist(ctx context.Context, s *store.Store, messageID int64, desired []store.ReactionRef, changed bool, cleanup *tapbackCleanup) error {
 	encoded, err := json.Marshal(data, json.Deterministic(true))
 	if err != nil {
 		return err
 	}
-	metadata := sql.NullString{String: string(encoded), Valid: true}
-	if !changed {
-		err = s.SetMessageMetadataContext(ctx, messageID, metadata)
-	} else {
-		err = s.ReplaceReactionsAndMetadataContext(ctx, messageID, desired, metadata)
+	write := tapbackWrite{messageID: messageID, metadata: sql.NullString{String: string(encoded), Valid: true}}
+	if changed {
+		write.reactions = desired
 	}
-	if err == nil && cleanup != nil {
-		cleanup.UpdatedTargets++
+	if cleanup == nil {
+		return write.save(ctx, s)
 	}
-	return err
+	cleanup.writes = append(cleanup.writes, write)
+	return nil
+}
+
+type tapbackWrite struct {
+	messageID int64
+	metadata  sql.NullString
+	reactions []store.ReactionRef // nil keeps existing reactions, an empty slice clears them.
+}
+
+func (w tapbackWrite) save(ctx context.Context, s *store.Store) error {
+	if w.reactions == nil {
+		return s.SetMessageMetadataContext(ctx, w.messageID, w.metadata)
+	}
+	return s.ReplaceReactionsAndMetadataContext(ctx, w.messageID, w.reactions, w.metadata)
 }
 
 func (e *tapbackEvidence) replay(actors map[string]int64, invalid map[int64]string) (map[int64]*store.ReactionRef, map[int64]appliedTapback) {

@@ -578,8 +578,6 @@ func (s *Store) MessageExistsBatchContext(ctx context.Context, sourceID int64, s
 // StoredMessage is the stored output of one message, for importers that
 // compare a freshly derived message before rewriting it.
 type StoredMessage struct {
-	DeletedAt      sql.NullTime
-	ArchiveOnly    bool
 	ID             int64
 	ConversationID int64
 	SenderID       sql.NullInt64
@@ -628,16 +626,26 @@ func sameStoredInstant(stored, derived sql.NullTime) bool {
 func (s *Store) StoredMessagesContext(
 	ctx context.Context, sourceID int64, rawFormat string, sourceMessageIDs []string,
 ) (map[string]StoredMessage, error) {
+	return s.storedMessages(ctx, sourceID, rawFormat, sourceMessageIDs, "")
+}
+
+// TapbackMessagesContext excludes hidden messages and archive-only merge copies.
+func (s *Store) TapbackMessagesContext(ctx context.Context, sourceID int64, rawFormat string, keys []string) (map[string]StoredMessage, error) {
+	return s.storedMessages(ctx, sourceID, rawFormat, keys, ` AND m.deleted_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM source_merge_archive_only_messages am WHERE am.message_id = m.id)`)
+}
+
+func (s *Store) storedMessages(ctx context.Context, sourceID int64, rawFormat string, sourceMessageIDs []string, filter string) (map[string]StoredMessage, error) {
 	result := make(map[string]StoredMessage, len(sourceMessageIDs))
 	err := queryInChunksContext(ctx, s.db, sourceMessageIDs, []any{rawFormat, sourceID}, `
 		SELECT m.source_message_id, m.id, m.conversation_id, m.sender_id,
 		       m.source_is_from_me, m.is_sent, m.subject, COALESCE(m.message_type, ''), m.sent_at,
 		       m.internal_date, m.snippet, COALESCE(m.size_estimate, 0),
 		       COALESCE(m.has_attachments, FALSE), m.reply_to_message_id,
-		       m.deleted_from_source_at, m.deleted_at, EXISTS (SELECT 1 FROM source_merge_archive_only_messages am WHERE am.message_id = m.id), r.raw_data, r.compression
+		       m.deleted_from_source_at, r.raw_data, r.compression
 		FROM messages m
 		LEFT JOIN message_raw r ON r.message_id = m.id AND r.raw_format = ?
-		WHERE m.source_id = ? AND m.source_message_id IN (%s)`,
+		WHERE m.source_id = ? AND m.source_message_id IN (%s)`+filter,
 		func(rows *loggedRows) error {
 			var sourceMessageID string
 			var stored StoredMessage
@@ -648,7 +656,7 @@ func (s *Store) StoredMessagesContext(
 				&stored.SourceIsFromMe, &stored.IsSent, &stored.Subject, &stored.MessageType, &stored.SentAt,
 				&stored.InternalDate, &stored.Snippet, &stored.SizeEstimate,
 				&stored.HasAttachments, &stored.ReplyToMessageID,
-				&stored.DeletedFromSourceAt, &stored.DeletedAt, &stored.ArchiveOnly, &raw, &compression,
+				&stored.DeletedFromSourceAt, &raw, &compression,
 			); err != nil {
 				return err
 			}

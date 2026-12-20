@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/search"
@@ -25,7 +26,111 @@ func legacyTapback(t *testing.T) *evidenceFixture {
 	return f
 }
 
-func TestTapbackCleanupReadsOnlyEvents(t *testing.T) {
+func legacyTapbackWithOtherChat(t *testing.T) (*evidenceFixture, *ImportSummary) {
+	t.Helper()
+	ctx := t.Context()
+	f := legacyTapback(t)
+	_, err := f.chat.ExecContext(ctx, `INSERT INTO message(guid,date,text,service) VALUES('other',700000002,'Other','iMessage');
+ INSERT INTO chat VALUES('other','','other');
+ INSERT INTO chat_message_join VALUES(2,3)`)
+	require.NoError(t, err)
+	c := f.client(t)
+	c.ResumeAfter(ctx, 2, "heart")
+	summary := f.importChat(t, c)
+	require.Equal(t, 1, summary.MessagesAdded)
+	return f, summary
+}
+
+func TestTapbackCleanupArchiveReads(t *testing.T) {
+	testutil.SkipIfPostgres(t, "counts SQLite raw payload reads with a temporary view")
+	ctx := t.Context()
+	f, _ := legacyTapbackWithOtherChat(t)
+	stored, err := f.st.StoredMessagesContext(ctx, f.srcID, rawFormatIMessage, []string{"1", "2", "3"})
+	require.NoError(t, err)
+	require.Len(t, stored, 3)
+	require.NotEqual(t, stored["1"].ConversationID, stored["3"].ConversationID)
+
+	// Count projected payloads, including repeated reads within one cleanup.
+	db := f.st.DB()
+	db.SetMaxOpenConns(1)
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	var reads []int64
+	err = conn.Raw(func(raw any) error {
+		return raw.(*sqlite3.SQLiteConn).RegisterFunc("record_raw", func(id int64, data []byte) []byte {
+			reads = append(reads, id)
+			return data
+		}, false)
+	})
+	require.NoError(t, conn.Close())
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `CREATE TEMP VIEW message_raw AS
+ SELECT message_id, record_raw(message_id, raw_data) AS raw_data, raw_format, compression, encryption_version
+ FROM main.message_raw`)
+	require.NoError(t, err)
+	for _, candidates := range []int{1, 0} {
+		var want []int64
+		if candidates == 1 {
+			want = []int64{stored["1"].ID, stored["2"].ID}
+		} else {
+			_, err = f.chat.ExecContext(ctx, "UPDATE message SET associated_message_type=NULL WHERE ROWID=2")
+			require.NoError(t, err)
+		}
+		for _, preview := range []bool{true, false} {
+			reads = nil
+			plan, err := f.client(t).CleanTapbacks(ctx, f.st, f.srcID, preview)
+			require.NoError(t, err)
+			assert.Len(t, plan.MessageIDs, candidates)
+			assert.ElementsMatch(t, want, reads, "candidates=%d preview=%t", candidates, preview)
+		}
+	}
+
+	_, err = f.chat.ExecContext(ctx, "ALTER TABLE message DROP COLUMN associated_message_guid")
+	require.NoError(t, err)
+	reads = nil
+	_, err = f.client(t).CleanTapbacks(ctx, f.st, f.srcID, true)
+	assert.ErrorContains(t, err, "column")
+	assert.Empty(t, reads)
+}
+
+func TestTapbackCleanupRejectsConflictingCursorAnchor(t *testing.T) {
+	ctx := t.Context()
+	f, summary := legacyTapbackWithOtherChat(t)
+	f.saveCursor(t, summary, false)
+	_, err := f.chat.ExecContext(ctx, "UPDATE message SET guid='wrong-source' WHERE ROWID=3")
+	require.NoError(t, err)
+	for _, preview := range []bool{true, false} {
+		plan, err := f.client(t).CleanTapbacks(ctx, f.st, f.srcID, preview)
+		require.ErrorAs(t, err, new(*MessageIdentityMismatchError))
+		assert.Empty(t, plan.MessageIDs)
+		f.assertTapbacks(t)
+	}
+}
+
+func TestTapbackCleanupChecksAllTargetsBeforeWriting(t *testing.T) {
+	ctx := t.Context()
+	f, _ := legacyTapbackWithOtherChat(t)
+	_, err := f.chat.ExecContext(ctx, `INSERT INTO message(guid,date,text,service) VALUES('like',700000003,'Liked other','iMessage');
+ INSERT INTO chat_message_join VALUES(2,4)`)
+	require.NoError(t, err)
+	c := f.client(t)
+	c.ResumeAfter(ctx, 3, "other")
+	require.Equal(t, 1, f.importChat(t, c).MessagesAdded)
+	_, err = f.chat.ExecContext(ctx, `UPDATE message SET guid='wrong' WHERE ROWID=3;
+ UPDATE message SET associated_message_guid='wrong',associated_message_type=2001 WHERE ROWID=4`)
+	require.NoError(t, err)
+	for _, preview := range []bool{true, false} {
+		plan, err := f.client(t).CleanTapbacks(ctx, f.st, f.srcID, preview)
+		var mismatch *MessageIdentityMismatchError
+		require.ErrorAs(t, err, &mismatch)
+		assert.Equal(t, int64(3), mismatch.ROWID)
+		assert.Empty(t, plan.MessageIDs)
+		assert.Zero(t, plan.UpdatedTargets)
+		f.assertTapbacks(t)
+	}
+}
+
+func TestTapbackCleanupScansOnlyEventColumns(t *testing.T) {
 	f := legacyTapback(t)
 	// An ordinary row with an unscannable date must never reach the event scanner.
 	_, err := f.chat.ExecContext(t.Context(), `

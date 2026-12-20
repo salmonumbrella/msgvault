@@ -1054,6 +1054,17 @@ func (c *Client) linkChatParticipants(
 	return nil
 }
 
+func lookupParticipant(ctx context.Context, s *store.Store, phone, email string) (int64, error) {
+	switch {
+	case phone != "":
+		return s.PhoneParticipantContext(ctx, phone)
+	case email != "":
+		return s.EmailParticipantContext(ctx, email)
+	default:
+		return 0, nil
+	}
+}
+
 // resolveParticipant resolves a handle ID to a participant ID in the
 // store, creating the participant if needed.
 func (c *Client) resolveParticipant(
@@ -1066,14 +1077,21 @@ func (c *Client) resolveParticipant(
 ) (int64, error) {
 	phone, email, _ := resolveHandle(handleID)
 
+	cache, key := emailCache, email
 	if phone != "" {
-		if pid, ok := phoneCache[phone]; ok {
-			return pid, nil
-		}
-		pid, err := s.PhoneParticipantContext(ctx, phone)
-		if err != nil {
-			return 0, err
-		}
+		cache, key = phoneCache, phone
+	}
+	if key == "" {
+		return 0, nil
+	}
+	if pid, ok := cache[key]; ok {
+		return pid, nil
+	}
+	pid, err := lookupParticipant(ctx, s, phone, email)
+	if err != nil {
+		return 0, err
+	}
+	if phone != "" {
 		if pid == 0 {
 			// Leave the display name for an import with contact names.
 			pid, err = s.EnsureParticipantByPhone(ctx, phone, "", "imessage")
@@ -1083,32 +1101,16 @@ func (c *Client) resolveParticipant(
 		if err != nil {
 			return 0, fmt.Errorf("resolve iMessage phone participant: %w", err)
 		}
-		phoneCache[phone] = pid
-		summary.ParticipantsResolved++
-		return pid, nil
-	}
-
-	if email != "" {
-		if pid, ok := emailCache[email]; ok {
-			return pid, nil
-		}
-		pid, err := s.EmailParticipantContext(ctx, email)
+	} else if pid == 0 {
+		result, err := s.EnsureParticipantsBatch(ctx, []mime.Address{{Email: email}})
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("ensure participant by email %s: %w", email, err)
 		}
-		if pid == 0 {
-			result, err := s.EnsureParticipantsBatch(ctx, []mime.Address{{Email: email}})
-			if err != nil {
-				return 0, fmt.Errorf("ensure participant by email %s: %w", email, err)
-			}
-			pid = result[email]
-		}
-		emailCache[email] = pid
-		summary.ParticipantsResolved++
-		return pid, nil
+		pid = result[email]
 	}
-
-	return 0, nil
+	cache[key] = pid
+	summary.ParticipantsResolved++
+	return pid, nil
 }
 
 func (c *Client) resolveImportedParticipant(
