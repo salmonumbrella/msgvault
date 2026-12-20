@@ -54,8 +54,9 @@ const (
 // Beeper Desktop backfills a network's older history over hours-to-weeks after
 // it is linked; those messages arrive with old timestamps, so they neither
 // advance a chat's lastActivity nor fall in the reconcile window, and a chat
-// already marked done would never see them. Probing costs one request per
-// completed chat, so it runs at most daily.
+// already marked done would never see them. The daily scan probes completed
+// chats for history and checks one latest page for receipts in quiet chats
+// with outgoing messages.
 // A variable so tests can disable the throttle.
 var tailScanInterval = 24 * time.Hour
 
@@ -71,6 +72,7 @@ var routeProbeTimeout = 15 * time.Second
 // PendingReplies buffer persistMessage appends to, keeping checkpoints
 // consistent with the cursor by construction).
 type chatScope struct {
+	statusRecords      map[string]store.MessageMetadataRecord
 	chatID             string
 	convID             int64
 	sourceID           int64
@@ -106,7 +108,7 @@ type mediaAttemptKey struct {
 
 // chatVisit records why a chat was enumerated. tailOnly means the chat would
 // have been excluded by the normal activity filter and is present solely for
-// the completed-history probe.
+// the periodic history and receipt checks.
 type chatVisit struct {
 	Chat
 
@@ -622,8 +624,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		}
 	}
 	// Record the scan only on a fetch-clean, complete run: a run that failed
-	// or stopped partway through may not have probed every chat, and
-	// re-probing costs one request per chat rather than any lost data.
+	// or stopped partway through may not have probed every chat.
 	if tailScan && sum.FetchErrors == 0 && tailScanComplete && !sum.Stopped {
 		state.LastTailScan = formatWatermark(start)
 		state.TailScanStarted = ""
@@ -1005,9 +1006,25 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 			return sum.MessagesProcessed - before, false, nil
 		}
 		if tailOnly && !reopened && cs.Newest != "" {
-			// This quiet chat was enumerated only for the probe. With no new
-			// history, its incremental and reconciliation paths have no work.
-			// Cursorless chats still need the empty-chat recovery below.
+			// A receipt can arrive without advancing chat activity. Keep
+			// incoming-only chats on the single-probe path.
+			if tailProbeComplete {
+				outgoing, err := imp.store.HasOutgoingBeeperMessages(ctx, cc.sourceID, cc.convID)
+				if err != nil {
+					return 0, false, err
+				}
+				if outgoing && opts.stopRequested() {
+					sum.Stopped = true
+					return 0, false, nil
+				}
+				if outgoing {
+					beforeErrors := sum.FetchErrors
+					err = imp.reconcileChat(ctx, cc, reconcileCutoff, true, sum)
+					if err != nil || sum.Stopped || sum.FetchErrors != beforeErrors {
+						return 0, false, err
+					}
+				}
+			}
 			imp.flushReplies(ctx, cc, sum)
 			return sum.MessagesProcessed - before, tailProbeComplete, nil
 		}
@@ -1030,7 +1047,7 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 	} else {
 		err = imp.incrementalChat(ctx, cc, sum)
 		if err == nil && !sum.Stopped && !cc.limitReached() {
-			err = imp.reconcileChat(ctx, cc, reconcileCutoff, sum)
+			err = imp.reconcileChat(ctx, cc, reconcileCutoff, false, sum)
 		}
 	}
 	if err != nil {
@@ -1517,7 +1534,7 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 		recent.add(pageIDs)
 
 		if len(ids) > 0 {
-			archived, err := imp.store.ArchivedSourceMessageIDs(ctx, cc.sourceID, ids)
+			archived, err := imp.statusPage(ctx, cc, ids)
 			if err != nil {
 				sum.Errors++
 				clearProbeCursor()
@@ -1525,6 +1542,9 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 			}
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return false, false, ctxErr
+			}
+			if err := imp.refreshPageStatus(ctx, cc, page.Items, archived); err != nil {
+				return false, false, err
 			}
 			for _, id := range ids {
 				if _, ok := archived[id]; !ok {
@@ -1761,7 +1781,7 @@ func (imp *Importer) backfillChat(ctx context.Context, cc *chatScope, state *Syn
 				persistIDs = append(persistIDs, m.ID)
 			}
 		}
-		existing, err := imp.store.MessageExistsBatchContext(ctx, cc.sourceID, persistIDs)
+		existing, err := imp.statusPage(ctx, cc, persistIDs)
 		if err != nil {
 			return fmt.Errorf("look up archived Beeper messages: %w", err)
 		}
@@ -1923,7 +1943,7 @@ func (imp *Importer) incrementalChat(ctx context.Context, cc *chatScope, sum *Im
 				persistIDs = append(persistIDs, m.LinkedMessageID)
 			}
 		}
-		existing, err := imp.store.MessageExistsBatchContext(ctx, cc.sourceID, persistIDs)
+		existing, err := imp.statusPage(ctx, cc, persistIDs)
 		if err != nil {
 			return fmt.Errorf("look up archived Beeper messages: %w", err)
 		}
@@ -1980,9 +2000,9 @@ func (imp *Importer) incrementalChat(ctx context.Context, cc *chatScope, sum *Im
 // catches in-place edits, deletions, and reaction changes on recent messages,
 // which the forward-only incremental cursor cannot observe. Messages that
 // match their archived copy are skipped, so a frequent schedule does not
-// rewrite the whole window on every run. Changes older than the window are
-// only repaired by --full runs (documented limitation).
-func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff time.Time, sum *ImportSummary) error {
+// rewrite the whole window on every run. A quiet daily visit checks only
+// receipts on the first page, without loading raw messages or walking back.
+func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff time.Time, receiptsOnly bool, sum *ImportSummary) error {
 	var insertFloor time.Time
 	if cc.cs.ReconcileAfter != "" {
 		if floor := parseReconcileAfter(cc.cs.ReconcileAfter); !floor.IsZero() && floor.After(cutoff) {
@@ -2015,13 +2035,16 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 				ownedIDs = append(ownedIDs, page.Items[i].ID)
 			}
 		}
+		existing, err := imp.statusPage(ctx, cc, ownedIDs)
+		if err != nil {
+			return err
+		}
+		if receiptsOnly {
+			return imp.refreshPageStatus(ctx, cc, page.Items, existing)
+		}
 		archived, err := imp.store.StoredMessagesContext(ctx, cc.sourceID, rawArchiveFormat, ownedIDs)
 		if err != nil {
 			return fmt.Errorf("look up archived Beeper messages: %w", err)
-		}
-		existing := make(map[string]int64, len(archived))
-		for id, stored := range archived {
-			existing[id] = stored.ID
 		}
 		reachedCutoff := false
 		processed := 0
@@ -2031,8 +2054,8 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 				reachedCutoff = true
 				// Older rows already on this page can gain receipts. Do not
 				// ingest older history or follow another page for them.
-				if prior, ok := archived[m.ID]; ok && cc.ownsMessage(m) {
-					if err := imp.refreshStatus(ctx, cc.opts.AccountID, prior.ID, m); err != nil {
+				if prior, ok := archived[m.ID]; ok {
+					if err := imp.refreshStatus(ctx, cc, prior.ID, m); err != nil {
 						return err
 					}
 				}
@@ -2048,7 +2071,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 				}
 				if unchanged {
 					// Raw JSON can predate the receipt projection.
-					if err := imp.refreshStatus(ctx, cc.opts.AccountID, prior.ID, m); err != nil {
+					if err := imp.refreshStatus(ctx, cc, prior.ID, m); err != nil {
 						return err
 					}
 					// A reply archived before its parent links to nothing.
@@ -2377,7 +2400,7 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Messa
 	if err := imp.persistReactions(ctx, cc.convID, messageID, m, sum); err != nil {
 		return err
 	}
-	if err := imp.refreshStatus(ctx, cc.opts.AccountID, messageID, m); err != nil {
+	if err := imp.refreshStatus(ctx, cc, messageID, m); err != nil {
 		return err
 	}
 	// Archive the exact original message JSON. m.Raw is captured verbatim at

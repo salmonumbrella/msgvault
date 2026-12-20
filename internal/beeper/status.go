@@ -79,17 +79,50 @@ func reportedStatus(m *Message) store.BeeperStatus {
 	return result
 }
 
-func (imp *Importer) refreshStatus(ctx context.Context, accountID string, id int64, m *Message) error {
-	if account := strings.TrimSpace(m.AccountID); account != "" && account != strings.TrimSpace(accountID) {
+// Load metadata alongside the IDs needed by the page walk. Consume each
+// record once so repeated IDs cannot merge against a stale observation.
+func (imp *Importer) statusPage(ctx context.Context, cc *chatScope, ids []string) (map[string]int64, error) {
+	records, err := imp.store.MessageMetadataBatch(ctx, cc.sourceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	cc.statusRecords = records
+	existing := make(map[string]int64, len(records))
+	for key, row := range records {
+		existing[key] = row.ID
+	}
+	return existing, nil
+}
+
+func (imp *Importer) refreshPageStatus(ctx context.Context, cc *chatScope, items []Message, existing map[string]int64) error {
+	for i := range items {
+		m := &items[i]
+		if id, ok := existing[m.ID]; ok && persistsMessageRow(m) {
+			if err := imp.refreshStatus(ctx, cc, id, m); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, id int64, m *Message) error {
+	if !messageBelongsToAccount(true, cc.opts.AccountID, m) {
 		return nil
 	}
 	report := reportedStatus(m)
 	if report == (store.BeeperStatus{}) {
 		return nil
 	}
-	metadata, err := imp.store.GetMessageMetadataContext(ctx, id)
-	if err != nil {
-		return err
+	row, ok := cc.statusRecords[m.ID]
+	delete(cc.statusRecords, m.ID)
+	metadata := row.Metadata
+	if !ok || row.ID != id {
+		var err error
+		metadata, err = imp.store.GetMessageMetadataContext(ctx, id)
+		if err != nil {
+			return err
+		}
 	}
 	prior := store.ParseBeeperStatus(metadata.String)
 	if prior == nil {
@@ -112,17 +145,22 @@ func (imp *Importer) refreshStatus(ctx context.Context, accountID string, id int
 	if next == *prior {
 		return nil
 	}
-	fields := make(map[string]jsontext.Value)
+	// Keep extensions from newer writers at both levels. Only known fields
+	// are projected on reads.
+	var fields struct {
+		Status map[string]jsontext.Value `json:"beeper_status"`
+		Other  map[string]jsontext.Value `json:",inline"`
+	}
 	if metadata.Valid && metadata.String != "" {
 		if err := json.Unmarshal([]byte(metadata.String), &fields); err != nil {
 			return fmt.Errorf("decode Beeper metadata: %w", err)
 		}
 	}
-	if fields == nil {
-		fields = make(map[string]jsontext.Value)
-	}
-	fields["beeper_status"], err = json.Marshal(next)
+	encoded, err := json.Marshal(next)
 	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(encoded, &fields.Status); err != nil {
 		return err
 	}
 	updated, err := json.Marshal(fields, json.Deterministic(true))

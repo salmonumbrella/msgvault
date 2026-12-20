@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json/v2"
 	"time"
 )
@@ -51,4 +52,14 @@ func ParseBeeperStatus(metadata string) *BeeperStatus {
 		return nil
 	}
 	return &s
+}
+
+// HasOutgoingBeeperMessages limits quiet-chat receipt checks to conversations
+// with at least one provider-confirmed outgoing message.
+func (s *Store) HasOutgoingBeeperMessages(ctx context.Context, sourceID, conversationID int64) (bool, error) {
+	var found bool
+	err := s.db.QueryRowContext(ctx, s.Rebind(`SELECT EXISTS (
+		SELECT 1 FROM messages WHERE source_id = ? AND conversation_id = ?
+		AND message_type = 'beeper' AND source_is_from_me)`), sourceID, conversationID).Scan(&found)
+	return found, err
 }

@@ -50,6 +50,11 @@ happened earlier. Sync keeps the last explicit report for each field and
 refreshes it only when it revisits that message. Reading the archive never
 requests receipts from Beeper or marks a message read.
 
+During the daily history check, sync also checks the latest page of quiet
+chats where you sent messages. It refreshes receipts on older archived
+messages returned by the history check, too. To recover a late receipt on
+a message outside these pages, run `msgvault sync-beeper --full`.
+
 ## Prerequisites
 
 - Beeper Desktop installed and running on the same machine as the msgvault
@@ -122,16 +127,16 @@ msgvault sync-beeper --full
 The first sync walks every chat's full locally available history. Because the
 API serves about 20 messages per request, this is a large one-time job for big
 archives, though it is fully resumable. You can interrupt it at any time, and
-the next run continues from the saved checkpoint. Later runs fetch only chats
-with new activity.
+the next run continues from the saved checkpoint. Later runs focus on active
+chats and periodically check quiet chats for older history and receipts.
 
 Every incremental run rechecks messages from the last 24 hours so edits,
 deletions, and reaction changes are captured. msgvault rewrites only messages
 that changed since they were archived and counts them as `updated` in the
 summary, while `added` counts only messages archived for the first time. Older
-in-place changes are picked up only by `--full` runs. If linking a reply to its
-original message fails, Sources names the failed reply and its chat, and the
-next sync that reads that chat retries it.
+edits, deletions, and reaction changes are picked up only by `--full` runs. If
+linking a reply to its original message fails, Sources names the failed reply
+and its chat, and the next sync that reads that chat retries it.
 
 | Flag | Default | Description |
 |---|---|---|

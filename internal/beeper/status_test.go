@@ -1,8 +1,11 @@
 package beeper
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json/v2"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,19 +61,17 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	f.addChat(chat)
 	imp, st, done := newTestImporter(t, f)
 	t.Cleanup(done)
-	syncChat := func() {
+	syncChat := func() int64 {
 		t.Helper()
-		_, err := imp.Import(ctx, ImportOptions{AccountID: "signal", NoMedia: true})
+		sum, err := imp.Import(ctx, ImportOptions{AccountID: "signal", NoMedia: true})
 		require.NoError(t, err)
+		return sum.SourceID
 	}
-	syncChat()
-	lookup := func(m *fakeMsg) int64 {
-		t.Helper()
-		var id int64
-		require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind("SELECT id FROM messages WHERE source_message_id = ?"), m.ID).Scan(&id))
-		return id
-	}
-	id, oldID := lookup(recent), lookup(old)
+	sourceID := syncChat()
+	ids, err := st.MessageExistsBatchContext(ctx, sourceID, []string{recent.ID, old.ID})
+	require.NoError(t, err)
+	require.Len(t, ids, 2)
+	id, oldID := ids[recent.ID], ids[old.ID]
 	read := func(id int64) *store.BeeperStatus {
 		t.Helper()
 		msg, err := st.GetMessageContext(ctx, id)
@@ -85,7 +86,7 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	assert.Nil(t, initial.DeliveryObservedAt)
 
 	// Simulate a pre-feature row with identical raw bytes and other metadata.
-	require.NoError(t, st.SetMessageMetadataContext(ctx, id, sql.NullString{String: `{"keep":true}`, Valid: true}))
+	require.NoError(t, st.SetMessageMetadataContext(ctx, id, sql.NullString{String: `{"keep":true,"beeper_status":{"extension":{"future":42}}}`, Valid: true}))
 	syncChat()
 	restored := read(id)
 	require.NotNil(t, restored)
@@ -124,6 +125,7 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	metadata, err := st.GetMessageMetadataContext(ctx, id)
 	require.NoError(t, err)
 	assert.Contains(t, metadata.String, "keep")
+	assert.Contains(t, metadata.String, "future")
 	for _, private := range []string{"secret", "hidden", "opaque", "another"} {
 		assert.NotContains(t, metadata.String, private)
 	}
@@ -141,4 +143,105 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	require.Len(t, window.Messages, 1)
 	assert.Equal(t, seen, window.Messages[0].BeeperStatus)
 	assert.Empty(t, f.requests())
+}
+
+// serial: changes tailScanInterval.
+func TestBeeperReceiptsQuietChatAndFullRecovery(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	f.pageSize = 2
+	now := time.Now().UTC().Truncate(time.Second)
+	quiet := budgetTestChat("!quiet:beeper.local", 8, now.Add(-60*24*time.Hour))
+	for i := range quiet.Msgs {
+		m := &quiet.Msgs[i]
+		m.IsSender, m.SenderID, m.SenderName, m.Seen = true, "@me:beeper.local", "Test User", false
+	}
+	f.addChat(quiet)
+	f.addChat(budgetTestChat("!active:beeper.local", 1, now.Add(-time.Hour)))
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	run := func(full bool) *ImportSummary {
+		t.Helper()
+		sum, err := imp.Import(ctx, ImportOptions{AccountID: "signal", Full: full, NoMedia: true})
+		require.NoError(t, err)
+		require.Zero(t, sum.FetchErrors)
+		require.Zero(t, sum.ChatsReopened)
+		return sum
+	}
+	initial := run(false)
+	require.True(t, latestBeeperState(t, imp).Chats[quiet.ID].Done)
+	check := func(index int, want bool) {
+		t.Helper()
+		key := quiet.Msgs[index].ID
+		rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, []string{key})
+		require.NoError(t, err)
+		status := store.ParseBeeperStatus(rows[key].Metadata.String)
+		require.NotNil(t, status)
+		assert.Equal(t, new(want), status.SeenByAny, "message %d", index)
+	}
+	for i := range quiet.Msgs {
+		quiet.Msgs[i].Seen = true
+	}
+	run(false)
+	check(7, false)
+
+	// The bridge re-serves three old rows. Neither these nor the two
+	// latest rows should require paging into the untouched middle.
+	quiet.TailCountdown = true
+	oldInterval := tailScanInterval
+	tailScanInterval = 0
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	f.resetRequests()
+	run(false)
+	var requests []string
+	for _, req := range f.requests() {
+		if strings.HasPrefix(req, "/v1/chats/"+quiet.ID+"/messages") && !strings.Contains(req, "/messages/") {
+			requests = append(requests, req)
+		}
+	}
+	require.Len(t, requests, 2)
+	assert.Contains(t, requests[0], "direction=before")
+	assert.NotContains(t, requests[1], "cursor=")
+	for i := range quiet.Msgs {
+		check(i, i < 3 || i >= 6)
+	}
+	run(true)
+	for i := range quiet.Msgs {
+		check(i, true)
+	}
+}
+
+// serial: captures the store SQL trace.
+func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	chat := recentChat()
+	for i := range chat.Msgs {
+		m := &chat.Msgs[i]
+		m.IsSender, m.SenderID, m.SenderName, m.Seen = true, "@me:beeper.local", "Test User", false
+	}
+	f.addChat(chat)
+	imp, _, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	initial, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	require.EqualValues(t, len(chat.Msgs), initial.MessagesAdded)
+
+	store.ConfigureSQLLogging(store.SQLLogOptions{FullTrace: true})
+	t.Cleanup(func() { store.ConfigureSQLLogging(store.SQLLogOptions{}) })
+	var trace bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&trace, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	// All five archived reports are unchanged and older than the cutoff.
+	// One archive lookup and one metadata batch cover the entire page.
+	cc := &chatScope{sourceID: initial.SourceID, chatID: chat.ID, opts: opts, cs: &ChatState{}}
+	sum := &ImportSummary{}
+	require.NoError(t, imp.reconcileChat(ctx, cc, time.Now(), false, sum))
+	require.Zero(t, sum.FetchErrors)
+	queries := strings.Count(trace.String(), `"msg":"sql`)
+	require.Positive(t, queries)
+	assert.LessOrEqual(t, queries, 2)
 }
