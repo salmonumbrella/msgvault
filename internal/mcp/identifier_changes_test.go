@@ -36,7 +36,7 @@ func TestIdentifierDraftConsent(t *testing.T) {
 			if mode == "unavailable" {
 				runner.failure = errors.New("offline")
 			}
-			session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{"draft-reply"}, ConfirmSensitiveDrafts: mode != "off"})
+			session := draftConfirmationSession(t, ServeOptions{Identifiers: &identifierFixture{}, Drafts: runner, DraftCommands: []string{"draft-reply"}, ConfirmSensitiveDrafts: mode != "off"})
 			args := map[string]any{"message_id": 5, "body": "Thanks."}
 			if mode == "validate" {
 				args["validate_only"] = true
@@ -78,9 +78,13 @@ func TestIdentifierDraftConsent(t *testing.T) {
 type identifierFixture struct {
 	decisions []string
 	pages     int
+	pending   []identifiers.Change
 }
 
 func (f *identifierFixture) IdentifierHistoryContext(context.Context, int64, int64, string) (identifiers.History, error) {
+	if f.pending != nil {
+		return identifiers.History{Values: []identifiers.Value{}, Pending: f.pending}, nil
+	}
 	return identifiers.History{Values: []identifiers.Value{}, Pending: []identifiers.Change{{Observation: identifiers.Observation{MessageID: 5, Claim: identifiers.Claim{Kind: "account", Value: "002"}}, Previous: []identifiers.Observation{}, Evidence: "change-5"}}}, nil
 }
 func (f *identifierFixture) ReviewIdentifierContext(_ context.Context, _ int64, _ string, decision string) error {
@@ -141,4 +145,53 @@ func TestIdentifierBackfillCancellation(t *testing.T) {
 	})
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 1, backend.pages)
+}
+
+func TestIdentifierDelegatedDraft(t *testing.T) {
+	runner := &previewRunner{failure: errors.New("owner only")}
+	runner.result.Stdout = `{"draft_id":"d1","revision":2}`
+	session := draftConfirmationSession(t, ServeOptions{
+		Drafts: runner, DraftCommands: []string{"draft-reply"},
+		DelegatedOnly: true, ConfirmSensitiveDrafts: true,
+	})
+	params := &sdkmcp.CallToolParams{Name: ToolDraftReply, Arguments: map[string]any{"message_id": 5, "body": "Thanks"}}
+	result, err := session.CallTool(t.Context(), params)
+	require.NoError(t, err)
+	require.False(t, result.IsError || result.NeedsInput())
+	require.Equal(t, 1, runner.calls)
+	params.Arguments = map[string]any{"message_id": 5, "body": "4111111111111111"}
+	result, err = session.CallTool(t.Context(), params)
+	require.NoError(t, err)
+	require.True(t, result.NeedsInput())
+	require.Equal(t, 1, runner.calls)
+	params.RequestState = result.RequestState
+	params.InputResponses = sdkmcp.InputResponseMap{"confirm": &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}}
+	result, err = session.CallTool(t.Context(), params)
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	assert.Equal(t, 2, runner.calls)
+	assert.Zero(t, runner.previews)
+	assert.Empty(t, runner.request.IdentifierReview)
+}
+
+func TestIdentifierReviewDistinguishesAccounts(t *testing.T) {
+	backend := &identifierFixture{}
+	for i, value := range []string{"10001234", "20001234"} {
+		backend.pending = append(backend.pending, identifiers.Change{
+			Observation: identifiers.Observation{MessageID: 5, Claim: identifiers.Claim{Kind: "account", Value: value}},
+			Evidence:    strings.Repeat([]string{"a", "b"}[i], 64),
+		})
+	}
+	session := draftConfirmationSession(t, ServeOptions{Identifiers: backend})
+	for _, c := range backend.pending {
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolReviewIdentifier, Arguments: map[string]any{
+			"message_id": 5, "evidence": c.Evidence, "decision": "acknowledge",
+		}})
+		require.NoError(t, err)
+		prompt, ok := result.InputRequests["confirm"].(*sdkmcp.ElicitParams)
+		require.True(t, ok)
+		assert.Contains(t, prompt.Message, "ending 1234")
+		assert.Contains(t, prompt.Message, c.Evidence[:12])
+		assert.NotContains(t, prompt.Message, c.Value)
+	}
 }

@@ -642,7 +642,7 @@ The MCP server exposes these tools to connected AI clients:
 | `get_message` | Get message details with windowed body paging | `id` (int, required), `offset` (int), `center_at` (int), `max_chars` (int), `body_format` (string: `auto`/`text`/`html`), `full_body` (bool), `include_segments` (bool), `collection` (string) |
 | `get_identifier_history` | Inspect known payment and contact details and pending changes for a sender | `message_id` or `person_id` with `kind` |
 | `review_identifier_change` | Acknowledge a value or dismiss one occurrence with confirmation | `message_id`, `evidence`, `decision` |
-| `backfill_identifiers` | Index the next 100 historical messages with confirmation | None |
+| `backfill_identifiers` | Confirm once to index all remaining historical messages in batches of up to 100. Cancel and resume from the last completed batch | None |
 | `get_message_records` | Read order, delivery, invoice and reservation records an email carries as schema.org markup | `message_id` (int, required) |
 | `list_message_collections` | List named collections and their source IDs; owner clients only, when the daemon advertises collection discovery. Empty collections match no messages. | — |
 | `list_messages` | List messages with filters | `from` (string), `to` (string), `label` (string), `after` (string), `before` (string), `has_attachment` (bool), `conversation_id` (int), `limit` (int), `offset` (int), `account` (string), `collection` (string) |

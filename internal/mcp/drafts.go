@@ -133,7 +133,7 @@ func draftToolHandler(command, positional string) catalogToolHandler {
 		}
 		findings := draftSensitiveFindings(args)
 		validateOnly, _ := args["validate_only"].(bool)
-		if h.sensitiveConfirm && !validateOnly && (command == "draft-compose" || command == "draft-forward" || command == "draft-edit" || command == "draft-reply") {
+		if h.sensitiveConfirm && !h.delegatedOnly && h.identifiers != nil && !validateOnly && (command == "draft-compose" || command == "draft-forward" || command == "draft-edit" || command == "draft-reply") {
 			if previewer, ok := h.drafts.(interface {
 				PreviewDraftIdentifiers(context.Context, DraftCommandRequest) (identifiers.DraftReview, error)
 			}); ok {

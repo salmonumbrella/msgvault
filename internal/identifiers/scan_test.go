@@ -14,6 +14,7 @@ func TestIdentifierClaims(t *testing.T) {
 	assert.True(t, NearDomain("example.test", "exampel.test"))
 	assert.True(t, NearDomain("example.test", "exarnple.test"))
 	assert.False(t, NearDomain("example.test", "different.test"))
+	assert.Empty(t, Scan("I changed my order number to 447700900123", ""))
 }
 
 func TestIdentifierAlternatives(t *testing.T) {

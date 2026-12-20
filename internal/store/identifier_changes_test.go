@@ -106,6 +106,16 @@ func TestIdentifierLinkedGuestsAndDraft(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, review.Pending)
 	}
+	for i, text := range []string{"Phone: +44 7700 900122", "I changed my number to +44 7700 900123"} {
+		require.NoError(t, f.Store.UpsertMessageBody(ids[i], sql.NullString{String: text, Valid: true}, sql.NullString{}))
+	}
+	h, err = f.Store.IdentifierHistoryContext(ctx, 0, person.ID, "phone")
+	require.NoError(t, err)
+	require.Len(t, h.Pending, 1)
+	assert.Equal(t, "+447700900123", h.Pending[0].Value)
+	parent, err := f.Store.DraftIdentifierReviewContext(ctx, identifiers.DraftProbe{Parent: ids[1]})
+	require.NoError(t, err)
+	assert.True(t, parent.Pending)
 	run("UPDATE messages SET message_type='email' WHERE id IN (?,?)", ids[0], ids[1])
 	h, err = f.Store.IdentifierHistoryContext(ctx, 0, person.ID, "domain")
 	require.NoError(t, err)
@@ -338,4 +348,41 @@ func TestIdentifierMultipartHistory(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, more)
 	assert.Equal(t, before, read())
+}
+
+func TestIdentifierPreviewIgnoresExcludedCopies(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	sender := f.EnsureParticipant("vendor@example.test", "Vendor", "example.test")
+	add := func(account string, sent bool) int64 {
+		m := f.NewMessage().Build()
+		m.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+		m.IsFromMe = sent
+		id, err := f.Store.PersistMessage(&store.MessagePersistData{Message: m, BodyText: sql.NullString{String: "Account: " + account, Valid: true}})
+		require.NoError(t, err)
+		return id
+	}
+	add("111", false)
+	live := add("222", false)
+	probe := identifiers.DraftProbe{Parent: live, Body: "Account: 222"}
+	before, err := f.Store.DraftIdentifierReviewContext(ctx, probe)
+	require.NoError(t, err)
+	require.True(t, before.Pending)
+	check := func() {
+		start := time.Now()
+		for range 10 {
+			after, err := f.Store.DraftIdentifierReviewContext(ctx, probe)
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+		}
+		t.Logf("10 previews took %v", time.Since(start))
+	}
+	check()
+	deleted := add("222", false)
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET deleted_at=CURRENT_TIMESTAMP WHERE id=?"), deleted)
+	require.NoError(t, err)
+	for range 100 {
+		add("222", true)
+	}
+	check()
 }

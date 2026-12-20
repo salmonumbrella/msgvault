@@ -137,6 +137,9 @@ func matchingIdentifierAuthors(predicate string) string {
 `
 }
 
+const identifierIdentityColumns = `COALESCE(pp.person_id,0),p.id,m.source_id,LOWER(COALESCE(p.email_address,'')),COALESCE(p.phone_number,'')`
+const incomingIdentifierMessage = `NOT COALESCE(m.is_from_me,FALSE) AND NOT m.draft_authored AND m.deleted_at IS NULL`
+
 type identifierIdentity struct {
 	person, participant, source int64
 	email, phone                string
@@ -175,7 +178,7 @@ func (s *Store) identifierHistory(ctx context.Context, r SQLReader, messageID, p
 	var empty identifiers.History
 	who := identifierIdentity{person: personID}
 	if messageID > 0 {
-		err := r.QueryRowContext(ctx, `SELECT COALESCE(pp.person_id,0),p.id,m.source_id,LOWER(COALESCE(p.email_address,'')),COALESCE(p.phone_number,'')`+identifierSender+"WHERE m.id=?", messageID).Scan(&who.person, &who.participant, &who.source, &who.email, &who.phone)
+		err := r.QueryRowContext(ctx, "SELECT "+identifierIdentityColumns+identifierSender+"WHERE m.id=?", messageID).Scan(&who.person, &who.participant, &who.source, &who.email, &who.phone)
 		if errors.Is(err, sql.ErrNoRows) {
 			return empty, nil
 		}
@@ -185,6 +188,11 @@ func (s *Store) identifierHistory(ctx context.Context, r SQLReader, messageID, p
 	} else if personID <= 0 {
 		return empty, errors.New("message or person required")
 	}
+	return s.historyForIdentity(ctx, r, who, kind)
+}
+
+func (s *Store) historyForIdentity(ctx context.Context, r SQLReader, who identifierIdentity, kind string) (identifiers.History, error) {
+	var empty identifiers.History
 	predicate, args, key := who.predicate()
 	// Drive both arms from indexed participant bindings. COALESCE on sender_id
 	// alone would force a scan of the entire archive on every message detail.
@@ -200,7 +208,7 @@ func (s *Store) identifierHistory(ctx context.Context, r SQLReader, messageID, p
  LEFT JOIN identifier_claims ic ON ic.message_id=m.id
  LEFT JOIN identifier_decisions d ON d.message_id=m.id
  LEFT JOIN attachments a ON a.message_id=m.id
- WHERE NOT COALESCE(m.is_from_me,FALSE) AND NOT m.draft_authored AND m.deleted_at IS NULL `+sourceFilter+`
+ WHERE `+incomingIdentifierMessage+sourceFilter+`
  ORDER BY COALESCE(m.sent_at,m.received_at,m.internal_date) ASC NULLS FIRST,m.id,ic.kind,ic.value`, args...)
 	if err != nil {
 		return empty, err
@@ -359,9 +367,30 @@ func (s *Store) DraftIdentifierReviewContext(ctx context.Context, d identifiers.
 	if err != nil {
 		return result, err
 	}
-	ids := map[int64]bool{}
+	// Multiple aliases, recipients and claims can select the same person.
+	// Resolve once per snapshot before reading any counterparty history.
+	authors := map[string]identifierIdentity{}
+	collect := func(query string, args ...any) error {
+		rows, err := reader.QueryContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var who identifierIdentity
+			if err := rows.Scan(&who.person, &who.participant, &who.source, &who.email, &who.phone); err != nil {
+				return err
+			}
+			_, _, key := who.predicate()
+			authors[key] = who
+		}
+		return rows.Err()
+	}
+	selectAuthors := "SELECT DISTINCT " + identifierIdentityColumns + identifierSender
 	if d.Parent > 0 {
-		ids[d.Parent] = true
+		if err := collect(selectAuthors+"WHERE m.id=? AND "+incomingIdentifierMessage, d.Parent); err != nil {
+			return result, err
+		}
 	}
 	candidates := map[identifiers.Claim]bool{}
 	list, identified := d.Candidates()
@@ -373,7 +402,7 @@ func (s *Store) DraftIdentifierReviewContext(ctx context.Context, d identifiers.
 		if len(candidates) > 512 {
 			return result, errors.New("too many draft identifiers")
 		}
-		query := "SELECT message_id FROM identifier_claims WHERE kind=? AND value=?"
+		query := selectAuthors + " JOIN identifier_claims ic ON ic.message_id=m.id WHERE ic.kind=? AND ic.value=? AND " + incomingIdentifierMessage
 		args := []any{c.Kind, c.Value}
 		switch c.Kind {
 		case "reply_address":
@@ -383,34 +412,18 @@ func (s *Store) DraftIdentifierReviewContext(ctx context.Context, d identifiers.
  UNION ALL
  SELECT message_id FROM message_recipients WHERE recipient_type='from' AND LOWER(email_address)=?
  )
- SELECT MIN(m.id)` + identifierSender + `
+ ` + selectAuthors + `
  JOIN mailboxes ON mailboxes.id=m.id
- WHERE NOT COALESCE(m.is_from_me,FALSE) AND NOT m.draft_authored AND m.deleted_at IS NULL
- AND LOWER(` + identifierFromSQL + `)=?
- GROUP BY m.source_id,p.id`
+ WHERE ` + incomingIdentifierMessage + ` AND LOWER(` + identifierFromSQL + `)=?`
 			args = []any{c.Value, c.Value, c.Value}
 		case "domain":
 			// An exact mailbox or another claim selects the counterparty.
 			// A shared host alone must never select unrelated people's histories.
 			continue
 		}
-		rows, err := reader.QueryContext(ctx, query, args...)
-		if err != nil {
+		if err := collect(query, args...); err != nil {
 			return result, err
 		}
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return result, err
-			}
-			ids[id] = true
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return result, err
-		}
-		rows.Close()
 	}
 	if d.Parent > 0 || identified {
 		if err := reader.QueryRowContext(ctx, "SELECT value <> '-1' FROM archive_metadata WHERE key='identifier_cursor'").Scan(&result.Incomplete); err != nil {
@@ -418,8 +431,8 @@ func (s *Store) DraftIdentifierReviewContext(ctx context.Context, d identifiers.
 		}
 	}
 	var evidence []string
-	for id := range ids {
-		h, err := s.identifierHistory(ctx, reader, id, 0, "")
+	for _, who := range authors {
+		h, err := s.historyForIdentity(ctx, reader, who, "")
 		if err != nil {
 			return result, err
 		}
@@ -428,13 +441,9 @@ func (s *Store) DraftIdentifierReviewContext(ctx context.Context, d identifiers.
 				evidence = append(evidence, c.Evidence)
 			}
 		}
-		for _, v := range h.Values {
-			for _, seen := range v.MessageIDs {
-				delete(ids, seen)
-			}
-		}
 	}
 	slices.Sort(evidence)
+	evidence = slices.Compact(evidence)
 	result.Pending = len(evidence) > 0
 	data, err := json.Marshal([]any{d, evidence, result.Incomplete})
 	if err != nil {

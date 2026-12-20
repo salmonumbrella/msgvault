@@ -26,7 +26,7 @@ type Claim struct {
 }
 
 var (
-	numeric    = regexp.MustCompile(`(?i)\b(account|acct|routing|aba|sort[ -]?code|phone|mobile|tel|whatsapp|new number|call me|text me)(?:[ \t]+(?:number|no\.?|at))?\b[ \t]*(?:is\b)?[ \t:#.=]*(\+?\(?[0-9](?:[ ().-]*[0-9]){2,})\b`)
+	numeric    = regexp.MustCompile(`(?i)\b(account|acct|routing|aba|sort[ -]?code|phone|mobile|tel|whatsapp|new number|changed my (?:phone )?number to|call me|text me)(?:[ \t]+(?:number|no\.?|at))?\b[ \t]*(?:is\b)?[ \t:#.=]*(\+?\(?[0-9](?:[ ().-]*[0-9]){2,})\b`)
 	bic        = regexp.MustCompile(`(?i)\b(?:swift(?:/bic)?|bic(?:/swift)?)(?: code)?[ \t:#=]+([a-z]{6}[a-z0-9]{2}(?:[a-z0-9]{3})?)\b`)
 	link       = regexp.MustCompile(`(?i)https?://[^\s<>"']+`)
 	payment    = regexp.MustCompile(`(?i)\b(pay(?:ment)?(?: (?:here|link|online|now|at|via|invoice))?|checkout)[ \t:=]*$`)

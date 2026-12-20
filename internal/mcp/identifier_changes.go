@@ -60,6 +60,18 @@ func (h *handlers) identifierHistory(ctx context.Context, req toolRequest) (*too
 	return jsonResult(history)
 }
 
+// Never interpolate free-form mailbox or URL text into an approval prompt.
+func identifierSuffix(c identifiers.Claim) string {
+	switch c.Kind {
+	case "account", "iban", "bic", "routing", "sort_code", "phone":
+		n := min(4, len(c.Value)/2)
+		if n > 0 {
+			return " ending " + c.Value[len(c.Value)-n:]
+		}
+	}
+	return ""
+}
+
 func (h *handlers) reviewIdentifier(ctx context.Context, req toolRequest) (*toolResult, error) {
 	args := req.GetArguments()
 	id, err := getIDArg(args, "message_id")
@@ -75,7 +87,8 @@ func (h *handlers) reviewIdentifier(ctx context.Context, req toolRequest) (*tool
 		if c.MessageID != id || c.Evidence != evidence {
 			continue
 		}
-		if err := req.confirmUserAction(ctx, fmt.Sprintf("Approve %s for the pending %s change on message %d?", decision, c.Kind, id)); err != nil {
+		prompt := fmt.Sprintf("Approve %s for the pending %s%s on message %d (evidence %.12s)?", decision, c.Kind, identifierSuffix(c.Claim), id, c.Evidence)
+		if err := req.confirmUserAction(ctx, prompt); err != nil {
 			return confirmationToolError(err)
 		}
 		if err := h.identifiers.ReviewIdentifierContext(ctx, id, evidence, decision); err != nil {
