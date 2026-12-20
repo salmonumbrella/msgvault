@@ -77,7 +77,10 @@ A stale cache means the change committed but analytics may lag.`,
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Identity revision: %d\nCache: %s\n",
 				result.IdentityRevision, result.CacheState)
-			return err
+			if err != nil {
+				return fmt.Errorf("write identity %s result: %w", action, err)
+			}
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the identity revision and cache state as JSON")
