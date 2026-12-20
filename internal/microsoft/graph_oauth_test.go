@@ -500,7 +500,7 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 		assert.Equal(t, signer, hint)
 		assert.ElementsMatch(t, append(GraphMailScopes(), scopeGraphMailShared), scopes)
 		id := makeIDToken(t, map[string]any{"email": actual, "tid": "org"})
-		tok := (&oauth2.Token{AccessToken: "candidate", RefreshToken: "refresh", Expiry: time.Now().Add(-time.Hour)}).WithExtra(map[string]any{"id_token": id})
+		tok := (&oauth2.Token{AccessToken: "candidate", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}).WithExtra(map[string]any{"id_token": id})
 		return tok, "", nil
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -579,13 +579,17 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 	require.ErrorContains(t, next.AuthorizeMail(ctx, mailbox, "pat@example.test", &mgr.tokensDir), "conflicts")
 	require.NoError(t, next.AuthorizeMail(ctx, mailbox, "", &mgr.tokensDir))
 	assert.Contains(t, warnings.String(), "requires the saved tenant")
+	grant, err := next.loadTokenFile(mailbox)
+	require.NoError(t, err)
+	grant.Expiry = time.Now().Add(-time.Hour)
+	require.NoError(t, saveTokenFile(next.tokensDir, next.TokenPath(mailbox), *grant))
 	token, target, err := next.MailTokenSource(ctx, mailbox)
 	require.NoError(t, err)
 	assert.Equal(t, mailbox, target)
 	access, err := token(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "fresh", access)
-	grant, err := next.loadTokenFile(mailbox)
+	grant, err = next.loadTokenFile(mailbox)
 	require.NoError(t, err)
 	assert.Equal(t, signer, grant.Delegate)
 	assert.Equal(t, "org", grant.TenantID)

@@ -29,9 +29,8 @@ import (
 // folders and messages, and a change log. A deltaLink encodes a position in
 // that log, so the next delta returns only the changes made after it.
 type fakeGraph struct {
-	sharedMailbox string
-	t             *testing.T
-	srv           *httptest.Server
+	t   *testing.T
+	srv *httptest.Server
 
 	mu         sync.Mutex
 	folders    []string            // folder IDs, in list order
@@ -137,14 +136,6 @@ func (f *fakeGraph) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p := r.URL.Path
-	if f.sharedMailbox != "" {
-		root := "/users/" + f.sharedMailbox + "/"
-		if !strings.HasPrefix(p, root) {
-			http.NotFound(w, r)
-			return
-		}
-		p = "/me/" + strings.TrimPrefix(p, root)
-	}
 	q := r.URL.Query()
 	switch {
 	case p == "/me/mailFolders":
@@ -287,11 +278,7 @@ func (f *fakeGraph) delta(w http.ResponseWriter, folder string, q map[string][]s
 		f.log = append(f.log, change{id, f.folder[id]})
 	}
 	link := func(kind string, vals ...string) string {
-		root := "/me"
-		if f.sharedMailbox != "" {
-			root = "/users/" + f.sharedMailbox
-		}
-		return f.srv.URL + root + "/mailFolders/" + folder + "/messages/delta?" + kind + "&" + strings.Join(vals, "&")
+		return f.srv.URL + "/me/mailFolders/" + folder + "/messages/delta?" + kind + "&" + strings.Join(vals, "&")
 	}
 	pos := get("pos")
 	if pos == "" {
@@ -380,7 +367,7 @@ func (f *fakeGraph) delta(w http.ResponseWriter, folder string, q map[string][]s
 
 func (f *fakeGraph) sync(t *testing.T, st *store.Store) (*Summary, error) {
 	t.Helper()
-	c := NewClient(f.srv.URL, func(context.Context) (string, error) { return "tok", nil }, 1000).ForMailbox(f.sharedMailbox)
+	c := NewClient(f.srv.URL, func(context.Context) (string, error) { return "tok", nil }, 1000)
 	dir := f.attachDir
 	if dir == "" {
 		dir = f.t.TempDir()
@@ -499,7 +486,6 @@ func TestImportExpiredTokenWalksAgain(t *testing.T) {
 	assert := assert.New(t)
 	st := testutil.NewTestStore(t)
 	f := newFakeGraph(t)
-	f.sharedMailbox = "team@example.test"
 	f.put("m1", "inbox")
 	f.put("m2", "inbox")
 	_, err := f.sync(t, st)
