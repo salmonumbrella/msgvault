@@ -18,7 +18,6 @@ const (
  ["Identity/get",{"accountId":"A","list":[{"id":"I","email":"mask@example.test"}]},"identity"],
  ["Email/get",{"accountId":"A","list":[{
  "id":"E","blobId":"B","from":[{"email":"mask@example.test"}],
- "sender":[{"email":"other@example.test"}],
  "to":[{"email":"to@example.test"}],"cc":[{"email":"copy@example.test"}],
  "bcc":[{"email":"hidden@example.test"},{"email":"to@example.test"}]
  }]},"email"]
@@ -141,7 +140,7 @@ func TestSubmitPreflight(t *testing.T) {
 		{name: "unapproved alias", old: "mask@example.test", new: "private@example.test"},
 		{name: "wrong email", old: `"E"`, new: `"other"`},
 		{name: "wrong blob", old: `"B"`, new: `"other"`},
-		{name: "extra From", old: `"from":[`, new: `"from":[{"email":"other@example.test"},`},
+		{name: "extra From", old: `"from":[{"email":"mask@example.test"}]`, new: `"from":[{"email":"mask@example.test"},{"email":"other@example.test"}]`},
 		{name: "wrong To", old: "to@example.test", new: "private@example.test"},
 		{name: "wrong Cc", old: "copy@example.test", new: "private@example.test"},
 		{name: "wrong Bcc", old: "hidden@example.test", new: "private@example.test"},
@@ -152,6 +151,9 @@ func TestSubmitPreflight(t *testing.T) {
 				tc.changeApproval(&a)
 			}
 			session := func(base string) sessionResponse {
+				if tc.changeApproval != nil {
+					assert.Fail(t, "invalid approval reached session discovery")
+				}
 				s := writableSession(base)
 				if tc.changeSession != nil {
 					tc.changeSession(s)
@@ -172,6 +174,19 @@ func TestSubmitPreflight(t *testing.T) {
 			assert.Zero(t, writes.Load())
 		})
 	}
+}
+
+// Make cancellation win even if the response arrives before net/http
+// observes the canceled request. A detached request still gets the success.
+type cancellationTransport struct{ http.RoundTripper }
+
+func (tr cancellationTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := tr.RoundTripper.RoundTrip(r)
+	if err == nil && r.Context().Err() != nil {
+		_ = resp.Body.Close()
+		return nil, r.Context().Err()
+	}
+	return resp, err
 }
 
 func TestSubmitOutcome(t *testing.T) {
@@ -199,7 +214,7 @@ func TestSubmitOutcome(t *testing.T) {
 		{"trailing garbage", createdTuple, "private", false},
 		{"oversized", createdTuple, strings.Repeat(" ", maxResponseBytes), false},
 		{"lost connection", "", "", false},
-		{"canceled", "", "", false},
+		{"canceled", createdTuple, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -210,10 +225,13 @@ func TestSubmitOutcome(t *testing.T) {
 					panic(http.ErrAbortHandler)
 				case "canceled":
 					cancel()
-					return
 				}
 				_, _ = io.WriteString(w, `{"methodResponses":[`+tc.tuples+`]}`+tc.suffix)
 			})
+			if tc.name == "canceled" {
+				client := s.client.httpClient
+				client.Transport = cancellationTransport{client.Transport}
+			}
 			got, err := s.Submit(ctx, approvedFixture())
 			want := ErrSubmissionUnknown
 			if tc.rejected {
