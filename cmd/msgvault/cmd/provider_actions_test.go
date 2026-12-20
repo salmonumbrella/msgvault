@@ -28,7 +28,7 @@ func assertTagReplay(t *testing.T, first, replay *emailtags.MessageTagResult) {
 
 func TestProviderActionRecovery(t *testing.T) {
 	ctx := t.Context()
-	_, source, id, _, _, client, provider := newArchiveDaemon(t)
+	st, source, id, _, _, client, provider := newArchiveDaemon(t)
 	archived := true
 	step := emailtags.ArchiveChange{ActionKey: "archive", Archived: &archived, DryRun: true}
 	_, err := client.ArchiveMessage(ctx, id, step)
@@ -44,6 +44,10 @@ func TestProviderActionRecovery(t *testing.T) {
 	require.ErrorAs(t, err, &failure)
 	require.NotNil(t, failure.Receipt)
 	assert.Equal(t, emailtags.Unknown, failure.Receipt.Status)
+	stored, err := st.ListProviderActionsContext(ctx, query, "", failure.Receipt.Action)
+	require.NoError(t, err)
+	require.Len(t, stored.Actions, 1)
+	assert.Equal(t, emailtags.Unknown, stored.Actions[0].Status)
 	assert.EqualValues(t, 1, provider.writes.Load())
 	reads := provider.reads.Load()
 	_, err = client.ArchiveMessage(ctx, id, step)
