@@ -456,6 +456,7 @@ func TestBeeperReplyPreviewSenderScope(t *testing.T) {
 
 func TestBeeperReplyArguments(t *testing.T) {
 	for _, flags := range [][]string{
+		{"--reply-to="}, {"--reply-to=1", "--require-thread="},
 		{"--require-thread"}, {"--reply-to=1", "--require-thread=bad"}, {"--reply-to=1", "--require-thread", "--require-thread=false"}, {"--reply-to=1", "--reply-to=2"},
 	} {
 		base := []string{"--source-id=1", "--to=chat", "--body=hi"}
@@ -493,17 +494,16 @@ func TestBeeperReplyGroupPreview(t *testing.T) {
 
 func TestBeeperReplyCobraForwarding(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		flags         []string
-		valid, thread bool
+		name        string
+		flags, want []string
 	}{
-		{"decimal", []string{"--reply-to", "010", "--require-thread"}, true, true},
-		{"explicit true", []string{"--reply-to=10", "--require-thread=true"}, true, true},
-		{"explicit false", []string{"--reply-to=010", "--require-thread=false"}, true, false},
-		{"empty flag", []string{"--reply-to=10", "--require-thread="}, false, false},
-		{"empty parent", []string{"--reply-to="}, false, false},
-		{"duplicate parent", []string{"--reply-to=10", "--reply-to=12"}, false, false},
-		{"conflicting flags", []string{"--reply-to=10", "--require-thread", "--require-thread=false"}, false, false},
+		{"decimal", []string{"--reply-to", "010", "--require-thread"}, []string{"--reply-to=010", "--require-thread=true"}},
+		{"explicit true", []string{"--reply-to=10", "--require-thread=true"}, []string{"--reply-to=10", "--require-thread=true"}},
+		{"explicit false", []string{"--reply-to=010", "--require-thread=false"}, []string{"--reply-to=010", "--require-thread=false"}},
+		{"empty flag", []string{"--reply-to=10", "--require-thread="}, []string{"--reply-to=10", "--require-thread="}},
+		{"empty parent", []string{"--reply-to="}, []string{"--reply-to="}},
+		{"duplicate parent", []string{"--reply-to=10", "--reply-to=12"}, []string{"--reply-to=10", "--reply-to=12"}},
+		{"conflicting flags", []string{"--reply-to=10", "--require-thread", "--require-thread=false"}, []string{"--reply-to=10", "--require-thread=true", "--require-thread=false"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := &cobra.Command{Use: "msgvault"}
@@ -512,27 +512,14 @@ func TestBeeperReplyCobraForwarding(t *testing.T) {
 			root.AddCommand(message, compose)
 			message.AddCommand(send)
 			for _, command := range []*cobra.Command{send, compose} {
-				require.NoError(t, command.ParseFlags(append([]string{"--source-id=1", "--to=chat", "--body=Yes"}, tc.flags...)))
+				require.NoError(t, command.ParseFlags(tc.flags))
 				args, err := daemonCLIArgsFromCobra(command, nil)
 				require.NoError(t, err)
-				var id int64
-				var thread bool
+				path := []string{"draft-compose"}
 				if command == send {
-					var intent messageSendIntent
-					intent, err = parseMessageSendArgs(args)
-					id, thread = intent.ReplyTo, intent.RequireThread
-				} else {
-					var intent draftComposeIntent
-					intent, err = parseDraftComposeArgs(args)
-					id, thread = intent.ReplyTo, intent.RequireThread
+					path = []string{"message", "send"}
 				}
-				if !tc.valid {
-					assertBeeperDraftCode(t, err, "invalid_args")
-					continue
-				}
-				require.NoError(t, err)
-				assert.Equal(t, int64(10), id)
-				assert.Equal(t, tc.thread, thread)
+				assert.Equal(t, append(path, tc.want...), args)
 			}
 		})
 	}
