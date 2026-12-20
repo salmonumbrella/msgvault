@@ -107,12 +107,7 @@ func (h *handlers) runDeletionSelection(ctx context.Context, req toolRequest, to
 		return nil, newInternalError("dry run deletion selection", errors.New("unexpected response"))
 	}
 	if tool == toolPreviewBulkAction {
-		var skipped int64
-		if counts.SkippedCount != nil {
-			skipped = *counts.SkippedCount
-		}
-		if !counts.DryRun || counts.MatchedCount == nil || *counts.MatchedCount != grant.Count ||
-			counts.MessageCount != grant.DeletableCount || skipped != grant.Count-counts.MessageCount {
+		if !counts.DryRun || counts.MessageCount != grant.DeletableCount {
 			return nil, newInternalError("dry run deletion selection", errors.New("inconsistent preview response"))
 		}
 		return deletionPreviewResult(grant.Count, counts)

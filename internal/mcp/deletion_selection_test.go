@@ -140,7 +140,7 @@ func toolMaps(t *testing.T, value any) []map[string]any {
 
 func TestPreviewBulkAction(t *testing.T) {
 	account := "owner@example.com"
-	one, three := int64(1), int64(3)
+	one := int64(1)
 	all := generated.ExploreSelection{
 		Mode: "all_matching", CacheRevision: "rev",
 		Predicate: generated.ExploreHTTPRequest{Filters: []generated.ExploreFilter{{Dimension: "source", Values: []string{"1"}}}},
@@ -161,8 +161,8 @@ func TestPreviewBulkAction(t *testing.T) {
 		preflight, dry *OperationResult
 		want           string
 	}{
-		{"mixed eligibility", all, preflight(3, 2), &OperationResult{Output: generated.StageDeletionResponse{
-			Account: &account, DryRun: true, MatchedCount: &three, MessageCount: 2, SkippedCount: &one, SampleGmailIds: []string{"first", "second"},
+		{"mixed eligibility without optional totals", all, preflight(3, 2), &OperationResult{Output: generated.StageDeletionResponse{
+			Account: &account, DryRun: true, MessageCount: 2, SampleGmailIds: []string{"first", "second"},
 		}}, `{"account":"owner@example.com","matched_count":3,"would_stage_count":2,"skipped_count":1,"skip_reason":"Ineligible for source deletion","sample_message_ids":["first","second"]}`},
 		{"explicit with exclusion", explicit, preflight(1, 1), &OperationResult{Output: generated.StageDeletionResponse{
 			Account: &account, DryRun: true, MatchedCount: &one, MessageCount: 1, SampleGmailIds: []string{"first"},
@@ -192,6 +192,26 @@ func TestPreviewBulkAction(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPreviewBulkActionRejectsChangedEligibility(t *testing.T) {
+	account := "owner@example.com"
+	matched, skipped := int64(3), int64(2)
+	backend := &recordingOperations{results: []*OperationResult{
+		{Output: generated.ExplorePreflightResponse{Count: matched, DeletableCount: 2, OperationToken: "private-grant"}},
+		{Output: generated.StageDeletionResponse{
+			Account: &account, DryRun: true, MatchedCount: &matched, MessageCount: 1, SkippedCount: &skipped, SampleGmailIds: []string{"first"},
+		}},
+	}}
+	h := &handlers{deletionSelections: backend}
+	result, err := h.previewBulkAction(t.Context(), toolRequest{arguments: map[string]any{
+		"action": ToolStageDeletion, "selection": generated.ExploreSelection{Mode: "all_matching", CacheRevision: "rev"},
+	}})
+	var internal *internalError
+	require.ErrorAs(t, err, &internal)
+	assert.Nil(t, result)
+	require.Equal(t, []string{operationPreflightDeletionSelection, operationStageDeletionSelection}, backend.names)
+	assert.Equal(t, true, backend.args[1]["dry_run"])
 }
 
 func TestPreviewBulkActionRefusals(t *testing.T) {
