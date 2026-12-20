@@ -128,7 +128,7 @@ func TestShowThreadPaginationAndIdentity(t *testing.T) {
 						"body_text":       body,
 						"snippet":         "stored preview",
 						"from":            []map[string]any{{"email": "alice@example.com", "name": "Alice", "participant_id": 17}},
-						"cc":              []map[string]any{{"email": "", "name": "Alex", "participant_id": 27}},
+						"to":              []map[string]any{{"email": "", "name": "Alex", "participant_id": 27}},
 						"message_type":    "imessage",
 						"has_attachments": true,
 					}))
@@ -198,7 +198,7 @@ func TestShowThreadPaginationAndIdentity(t *testing.T) {
 				require.Len(page.Messages, 1)
 				assert.Equal("stored preview", page.Messages[0]["snippet"])
 				assert.Equal([]any{map[string]any{"email": "alice@example.com", "name": "Alice", "participant_id": float64(17)}}, page.Messages[0]["from"])
-				assert.Equal([]any{map[string]any{"email": "", "name": "Alex", "participant_id": float64(27)}}, page.Messages[0]["cc"])
+				assert.Equal([]any{map[string]any{"email": "", "name": "Alex", "participant_id": float64(27)}}, page.Messages[0]["to"])
 				if tc.quotedBody {
 					assert.Empty(page.Messages[0]["body_text"])
 				} else {

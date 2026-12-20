@@ -26,7 +26,7 @@ func TestOutputMessageIDOnlyAddresses(t *testing.T) {
 	peer := query.Address{ParticipantID: 42}
 	msg := &query.MessageDetail{
 		To: []query.Address{peer},
-		Cc: []query.Address{peer, {Email: "sam@example.com"}, peer},
+		Cc: []query.Address{{ParticipantID: 43}, {ParticipantID: 44, Email: "sam@example.com"}, {ParticipantID: 45}},
 	}
 	var out bytes.Buffer
 	require.NoError(t, outputMessageText(&out, msg))
