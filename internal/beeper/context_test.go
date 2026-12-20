@@ -2,6 +2,7 @@ package beeper
 
 import (
 	"context"
+	"encoding/json/v2"
 	"net/http"
 	"strconv"
 	"testing"
@@ -70,6 +71,14 @@ func (x *contextFixture) appendMessage(id, parent string) {
 	x.chat.Msgs = append(x.chat.Msgs, m)
 }
 
+func (x *contextFixture) prependParent(id string) {
+	parent := x.chat.Msgs[0]
+	parent.ID, parent.Text = id, "earlier parent"
+	parent.SortKey--
+	parent.Timestamp = parent.Timestamp.Add(-time.Minute)
+	x.chat.Msgs = append([]fakeMsg{parent}, x.chat.Msgs...)
+}
+
 func TestBeeperContextRefresh(t *testing.T) {
 	x := newContextFixture(t)
 	ctx := t.Context()
@@ -109,11 +118,7 @@ func TestBeeperContextRefresh(t *testing.T) {
 	assert.Equal(t, x.id, rows["reply"].ReplyToMessageID.Int64)
 	assert.False(t, rows["orphan"].ReplyToMessageID.Valid)
 	assert.Empty(t, x.requests)
-	parent := x.chat.Msgs[0]
-	parent.ID, parent.Text = "unknown", "earlier parent"
-	parent.SortKey--
-	parent.Timestamp = parent.Timestamp.Add(-time.Minute)
-	x.chat.Msgs = append([]fakeMsg{parent}, x.chat.Msgs...)
+	x.prependParent("unknown")
 	r, err = x.refresh(ctx)
 	require.NoError(t, err)
 	assert.False(t, r.AnchorChanged)
@@ -369,5 +374,49 @@ func TestBeeperContextPageGaps(t *testing.T) {
 	assert.NotContains(t, rows, "later-20")
 	for _, m := range report.Messages {
 		assert.False(t, m.RepliesToAnchor)
+	}
+}
+
+func TestBeeperContextSyncRepairsInterruptedReply(t *testing.T) {
+	for _, parent := range []string{"earlier", ""} {
+		t.Run("parent="+parent, func(t *testing.T) {
+			x := newContextFixture(t)
+			ctx := t.Context()
+			s := x.imp.store
+			x.chat.Msgs[1].LinkedMessageID = "room-0"
+			initial, err := x.refresh(ctx)
+			require.NoError(t, err)
+			require.Len(t, initial.Messages, 2)
+
+			// The account cursor already includes the child. A normal sync will
+			// only see the edit during reconciliation.
+			x.chat.Msgs[1].LinkedMessageID = parent
+			if parent != "" {
+				x.prependParent(parent)
+			}
+			release := failWritesWhen(t, s, "messages", "UPDATE", "NEW.source_message_id = 'room-1' AND NEW.reply_to_message_id IS DISTINCT FROM OLD.reply_to_message_id")
+			_, err = x.refresh(ctx)
+			require.ErrorIs(t, err, errContextPartial)
+			release()
+			ids := []string{"room-1", "earlier"}
+			rows, err := s.StoredMessagesContext(ctx, x.source, rawArchiveFormat, ids)
+			require.NoError(t, err)
+			require.Equal(t, initial.Messages[0].ID, rows["room-1"].ReplyToMessageID.Int64)
+			var saved Message
+			require.NoError(t, json.Unmarshal(rows["room-1"].Raw, &saved))
+			require.Equal(t, parent, saved.LinkedMessageID)
+
+			_, err = x.imp.Import(ctx, ImportOptions{AccountID: "signal", NoMedia: true})
+			require.NoError(t, err)
+			rows, err = s.StoredMessagesContext(ctx, x.source, rawArchiveFormat, ids)
+			require.NoError(t, err)
+			link := rows["room-1"].ReplyToMessageID
+			if parent == "" {
+				assert.False(t, link.Valid)
+			} else {
+				require.Contains(t, rows, parent)
+				assert.Equal(t, rows[parent].ID, link.Int64)
+			}
+		})
 	}
 }
