@@ -29,6 +29,7 @@ type draftComposeIntent struct {
 	// ConversationID selects a local chat draft instead of an IMAP draft.
 	ConversationID int64
 	ReplyTo        int64
+	RequireThread  bool
 }
 
 func invalidDraftComposeArgs(format string, args ...any) (draftComposeIntent, error) {
@@ -41,7 +42,7 @@ func parseDraftComposeArgs(args []string) (draftComposeIntent, error) {
 	}
 	var intent draftComposeIntent
 	lintSeen := map[string]bool{}
-	var fromSet, accountSet, sourceIDSet, subjectSet, bodySet, jsonSet bool
+	var fromSet, accountSet, sourceIDSet, subjectSet, bodySet, jsonSet, threadSet bool
 	rest := args[1:]
 	for len(rest) > 0 {
 		arg := rest[0]
@@ -121,6 +122,18 @@ func parseDraftComposeArgs(args []string) (draftComposeIntent, error) {
 				}
 				intent.Bcc = append(intent.Bcc, value)
 			}
+		case "require-thread":
+			if threadSet {
+				return invalidDraftComposeArgs("--require-thread given more than once")
+			}
+			threadSet, intent.RequireThread = true, true
+			if hasValue {
+				enabled, err := strconv.ParseBool(value)
+				if err != nil {
+					return invalidDraftComposeArgs("--require-thread accepts one boolean value")
+				}
+				intent.RequireThread = enabled
+			}
 		case "strict", "validate-only":
 			if err := setDraftLintFlag(&intent.draftLintOptions, lintSeen, name, value, hasValue); err != nil {
 				return draftComposeIntent{}, err
@@ -138,14 +151,17 @@ func parseDraftComposeArgs(args []string) (draftComposeIntent, error) {
 			return invalidDraftComposeArgs("unknown flag --%s", name)
 		}
 	}
+	if threadSet && (intent.ReplyTo == 0 || intent.ConversationID != 0) {
+		return invalidDraftComposeArgs("--require-thread needs a Beeper --reply-to")
+	}
 	if intent.ConversationID != 0 {
 		if fromSet || accountSet || sourceIDSet || subjectSet || len(intent.To)+len(intent.Cc)+len(intent.Bcc) > 0 {
 			return invalidDraftComposeArgs("--conversation cannot be combined with --from, --account, --source-id, --subject, --to, --cc, or --bcc")
 		}
 		return intent, nil
 	}
-	if intent.ReplyTo != 0 {
-		return invalidDraftComposeArgs("--reply-to requires --conversation")
+	if intent.ReplyTo != 0 && len(intent.To) != 1 {
+		return invalidDraftComposeArgs("--reply-to requires --conversation or one Beeper --to")
 	}
 	if !accountSet && !sourceIDSet {
 		return invalidDraftComposeArgs("--account or --source-id is required")
@@ -178,6 +194,9 @@ func (a *storeAPIAdapter) runCLIComposeDraft(
 		Account: intent.Account, SourceID: intent.SourceID, SourceIDSet: intent.SourceIDSet,
 	}); err == nil && source.SourceType == "beeper" {
 		return a.runBeeperDraftCreate(ctx, req.Grant, intent, source, emit)
+	}
+	if intent.ReplyTo != 0 {
+		return draftReplyError("invalid_args", errors.New("--reply-to with --to requires one Beeper source"))
 	}
 	target, from, _, err := a.resolveDraftTarget(
 		ctx, nil, intent.Account, intent.SourceID, intent.SourceIDSet, intent.From, req.Grant, false,

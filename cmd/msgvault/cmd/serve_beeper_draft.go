@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/beeper"
 	"go.kenn.io/msgvault/internal/draftlint"
+	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
@@ -159,7 +160,8 @@ func (a *storeAPIAdapter) checkLiveBeeperDraft(ctx context.Context, grant *agent
 // runBeeperDraftCreate writes a new draft into an empty Beeper chat composer.
 // --to names the chat.
 func (a *storeAPIAdapter) runBeeperDraftCreate(ctx context.Context, grant *agentgrant.Grant, intent draftComposeIntent, source *store.Source, emit func(api.CLIRunEvent) error) error {
-	if _, err := authorizeDelegatedDraftSource(grant, source); err != nil {
+	selected, err := authorizeDelegatedDraftSource(grant, source)
+	if err != nil {
 		return err
 	}
 	if len(intent.To) != 1 || len(intent.Cc)+len(intent.Bcc) != 0 || intent.Subject != "" || intent.From != "" {
@@ -172,16 +174,26 @@ func (a *storeAPIAdapter) runBeeperDraftCreate(ctx context.Context, grant *agent
 		return err
 	}
 	chatID := strings.TrimSpace(intent.To[0])
+	output := messageSendOutput{ChatID: chatID, SourceID: source.ID}
+	if intent.ReplyTo != 0 && grant != nil {
+		ctx = sourcescope.WithIncomingSenders(ctx, map[int64][]string{source.ID: selected.IncomingSenderKeys})
+	}
 	if intent.ValidateOnly {
-		conversations, err := a.store.ConversationMetadataBatchContext(ctx, source.ID, []string{chatID})
-		if err != nil {
-			return draftReplyError("draft_read_failed", err)
-		}
-		if _, ok := conversations[chatID]; !ok {
-			return draftReplyError("chat_not_found", errors.New("chat is not archived under the selected source"))
-		}
-		if err := a.checkLiveBeeperDraft(ctx, grant, source.ID, chatID, intent.JSON, emit); err != nil {
-			return err
+		if intent.ReplyTo != 0 {
+			if _, _, err := a.beeperReplyNode(ctx, intent.ReplyTo, "", &output); err != nil {
+				return err
+			}
+		} else {
+			conversations, err := a.store.ConversationMetadataBatchContext(ctx, source.ID, []string{chatID})
+			if err != nil {
+				return draftReplyError("draft_read_failed", err)
+			}
+			if _, ok := conversations[chatID]; !ok {
+				return draftReplyError("chat_not_found", errors.New("chat is not archived under the selected source"))
+			}
+			if err := a.checkLiveBeeperDraft(ctx, grant, source.ID, chatID, intent.JSON, emit); err != nil {
+				return err
+			}
 		}
 	}
 	lint, done, err := a.gateDraftLint(draftlint.Input{Kind: "compose", Channel: "chat", Body: intent.Body}, intent.draftLintOptions, intent.JSON, emit)
@@ -197,6 +209,20 @@ func (a *storeAPIAdapter) runBeeperDraftCreate(ctx context.Context, grant *agent
 		return err
 	}
 	defer func() { _ = execution.Release() }()
+	if intent.ReplyTo != 0 {
+		parent, err := a.archivedBeeperReply(ctx, intent.ReplyTo, intent.RequireThread, &output)
+		if err != nil {
+			return err
+		}
+		output.Status, output.Body, output.Warnings = "preview", &intent.Body, lint.Warnings
+		if err := checkBeeperDestination(ctx, client, source, parent, &output); err != nil {
+			if output.Reason == "" {
+				return err
+			}
+			output.Status = "draft_required"
+		}
+		return emitMessageSend(emit, cliStreamStdout, intent.JSON, output)
+	}
 	// Recheck after acquiring the source lock to preserve the create backstop.
 	if err := a.checkLiveBeeperDraft(ctx, grant, source.ID, chatID, intent.JSON, emit); err != nil {
 		return err

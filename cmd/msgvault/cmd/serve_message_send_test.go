@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +29,8 @@ const (
 	messageSendTestAccount = "beeper-account"
 	messageSendTestChat    = "!direct:beeper.local"
 	messageSendTestReply   = "remote-original"
+	replacementChat        = "!replacement:beeper.local"
+	replacementParent      = "remote-new"
 )
 
 var messageSendTestSentAt = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
@@ -38,6 +41,11 @@ type fakeBeeperSend struct {
 	requests     []string
 	sent         map[string]any
 	account      string
+	capabilities string
+	readback     string
+	parentState  string
+	replacement  string
+	receiptChat  string
 	merged       bool
 	chatType     string // live chat type; empty means "single"
 	sendStatus   int
@@ -50,8 +58,16 @@ func (f *fakeBeeperSend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, r.Method+" "+r.URL.Path)
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+replacementChat:
+		_, _ = fmt.Fprintf(w, `{"id":%q,"accountID":%q,"type":"single","capabilities":{"reply":0,"thread":2}}`, replacementChat, f.account)
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+replacementChat+"/messages/"+replacementParent:
+		_, _ = fmt.Fprintf(w, `{"id":%q,"chatID":%q,"timestamp":%q}`, replacementParent, replacementChat, messageSendTestSentAt.Format(time.RFC3339))
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+messageSendTestChat+"/messages/"+messageSendTestReply:
-		_, _ = fmt.Fprintf(w, `{"id":%q,"chatID":%q,"timestamp":%q}`, messageSendTestReply, messageSendTestChat, messageSendTestSentAt.Format(time.RFC3339))
+		if f.parentState == "foreign account" {
+			_, _ = fmt.Fprintf(w, `{"id":%q,"chatID":%q,"timestamp":%q,"accountID":"other-account"}`, messageSendTestReply, messageSendTestChat, messageSendTestSentAt.Format(time.RFC3339))
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"id":%q,"chatID":%q,"timestamp":%q,"isDeleted":%t,"isHidden":%t}`, messageSendTestReply, messageSendTestChat, messageSendTestSentAt.Format(time.RFC3339), f.parentState == "deleted", f.parentState == "hidden")
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+messageSendTestChat:
 		merge := "null"
 		if f.merged {
@@ -61,7 +77,20 @@ func (f *fakeBeeperSend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if chatType == "" {
 			chatType = "single"
 		}
-		_, _ = fmt.Fprintf(w, `{"id":%q,"accountID":%q,"type":%q,"merge":%s}`, messageSendTestChat, f.account, chatType, merge)
+		chat := messageSendTestChat
+		if f.replacement != "" {
+			chat = f.replacement
+		}
+		_, _ = fmt.Fprintf(w, `{"id":%q,"accountID":%q,"type":%q,"merge":%s,"capabilities":%s}`, chat, f.account, chatType, merge, f.capabilities)
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+messageSendTestChat+"/messages/pending-1":
+		switch f.readback {
+		case "":
+			w.WriteHeader(http.StatusNotFound)
+		case "timeout":
+			<-r.Context().Done()
+		default:
+			_, _ = io.WriteString(w, f.readback)
+		}
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/assets/upload":
 		file, _, err := r.FormFile("file")
 		if err == nil {
@@ -80,7 +109,7 @@ func (f *fakeBeeperSend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(f.sendStatus)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"chatID":%q,"pendingMessageID":"pending-1"}`, messageSendTestChat)
+		_, _ = fmt.Fprintf(w, `{"chatID":%q,"pendingMessageID":"pending-1"}`, f.receiptChat)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -123,7 +152,7 @@ func newMessageSendFixture(t *testing.T, conversationType string) messageSendFix
 		ScopeAcknowledgement: store.DeliveryPersonAllRoutes, Actor: "owner", Reason: "test",
 	})
 	require.NoError(t, err)
-	fake := &fakeBeeperSend{account: messageSendTestAccount}
+	fake := &fakeBeeperSend{account: messageSendTestAccount, receiptChat: messageSendTestChat, capabilities: `{"reply":2,"thread":1}`}
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 	cfg := &config.Config{Data: config.DataConfig{DataDir: t.TempDir()}}
@@ -138,7 +167,12 @@ func newMessageSendFixture(t *testing.T, conversationType string) messageSendFix
 
 func (f messageSendFixture) run(t *testing.T, req api.CLIRunRequest, flags ...string) (messageSendOutput, []api.CLIRunEvent, error) {
 	t.Helper()
-	req.Args = append([]string{"message", "send", "--source-id", strconv.FormatInt(f.source.ID, 10), "--to", messageSendTestChat, "--json"}, flags...)
+	return f.runTo(t, req, messageSendTestChat, flags...)
+}
+
+func (f messageSendFixture) runTo(t *testing.T, req api.CLIRunRequest, chat string, flags ...string) (messageSendOutput, []api.CLIRunEvent, error) {
+	t.Helper()
+	req.Args = append([]string{"message", "send", "--source-id", strconv.FormatInt(f.source.ID, 10), "--to", chat, "--json"}, flags...)
 	var events []api.CLIRunEvent
 	err := f.adapter.runCLIMessageSend(t.Context(), req, func(event api.CLIRunEvent) error {
 		events = append(events, event)
@@ -167,11 +201,7 @@ func TestMessageSendDeliversAdmittedText(t *testing.T) {
 func TestMessageSendUploadsOneFileAndReplies(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
 	f := newMessageSendFixture(t, "direct_chat")
-	messageID, err := f.store.UpsertMessage(&store.Message{
-		ConversationID: f.conversationID, SourceID: f.source.ID, SourceMessageID: messageSendTestReply,
-		MessageType: "beeper", SentAt: sql.NullTime{Time: messageSendTestSentAt, Valid: true},
-	})
-	require.NoError(err)
+	messageID := f.archiveReplyMessage(t, messageSendTestReply)
 	cwd := t.TempDir()
 	require.NoError(os.WriteFile(filepath.Join(cwd, "photo.txt"), []byte("content"), 0o600))
 
@@ -187,7 +217,9 @@ func TestMessageSendUploadsOneFileAndReplies(t *testing.T) {
 		"GET /v1/chats/" + messageSendTestChat + "/messages/" + messageSendTestReply,
 		"POST /v1/assets/upload",
 		"POST /v1/chats/" + messageSendTestChat + "/messages",
+		"GET /v1/chats/" + messageSendTestChat + "/messages/pending-1",
 	}, f.beeper.requests)
+	assert.Equal("unavailable", output.Placement.Link)
 }
 
 // Refusals before admission or by the delivery policy never contact Beeper.
@@ -386,4 +418,153 @@ func TestParseMessageSendArgs(t *testing.T) {
 	}
 	_, err = parseMessageSendArgs([]string{"message", "send", "--source-id", "7", "--to", "chat", "--body", "hi", "--verbose=maybe"})
 	assertBeeperDraftCode(t, err, "invalid_args")
+}
+
+func (f messageSendFixture) archiveReplyMessage(t *testing.T, native string) int64 {
+	t.Helper()
+	id, err := f.store.UpsertMessage(&store.Message{
+		ConversationID: f.conversationID, SourceID: f.source.ID, SourceMessageID: native, MessageType: "beeper", SentAt: sql.NullTime{Time: messageSendTestSentAt, Valid: true},
+	})
+	require.NoError(t, err)
+	return id
+}
+
+func TestMessageSendPlacementBeforeUpload(t *testing.T) {
+	for _, tc := range []struct {
+		name, caps, reason string
+		thread             bool
+	}{
+		{"partial", `{"reply":2,"thread":1}`, "thread_not_fully_supported", true},
+		{"no selector", `{"reply":2,"thread":2}`, "thread_selector_unavailable", true},
+		{"missing", `{}`, "reply_not_fully_supported", false},
+		{"malformed", `{"reply":"2","thread":2}`, "reply_not_fully_supported", false},
+		{"future", `{"reply":3}`, "reply_not_fully_supported", false},
+		{"limited", `{"reply":1}`, "reply_not_fully_supported", false},
+		{"unknown thread", `{"reply":2,"thread":false}`, "thread_not_fully_supported", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMessageSendFixture(t, "direct_chat")
+			f.beeper.capabilities = tc.caps
+			id := f.archiveReplyMessage(t, messageSendTestReply)
+			file := filepath.Join(t.TempDir(), "photo.txt")
+			require.NoError(t, os.WriteFile(file, []byte("content"), 0600))
+			const body = " Yes\n  tomorrow\n"
+			output, events, err := f.run(t, api.CLIRunRequest{}, "--body", body, "--file", file, "--reply-to", strconv.FormatInt(id, 10), "--require-thread="+strconv.FormatBool(tc.thread))
+			assertBeeperDraftCode(t, err, "draft_required")
+			require.Len(t, events, 1)
+			assert.Equal(t, cliStreamStderr, events[0].Type)
+			assert.Equal(t, tc.reason, output.Reason)
+			require.NotNil(t, output.Body)
+			assert.Equal(t, body, *output.Body)
+			assert.Equal(t, file, output.File)
+			require.NotNil(t, output.Placement)
+			assert.Equal(t, id, output.Placement.ParentID)
+			assert.Equal(t, messageSendTestReply, output.ReplyToMessageID)
+			assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat, "GET /v1/chats/" + messageSendTestChat + "/messages/" + messageSendTestReply}, f.beeper.requests)
+		})
+	}
+}
+
+func TestMessageSendReplyReadback(t *testing.T) {
+	const confirmed = `{"id":"pending-1","accountID":"beeper-account","chatID":"!direct:beeper.local","isSender":true,"linkedMessageID":"remote-original"}`
+	for _, tc := range []struct{ name, response, want string }{
+		{"linked", confirmed, "confirmed"},
+		{"wrong parent", strings.Replace(confirmed, "remote-original", "other", 1), "mismatched"},
+		{"wrong sender", strings.Replace(confirmed, `"isSender":true`, `"isSender":false`, 1), "unavailable"},
+		{"wrong account", strings.Replace(confirmed, "beeper-account", "other", 1), "unavailable"},
+		{"final ID", strings.Replace(confirmed, "pending-1", "final-1", 1), "confirmed"},
+		{"missing ID", strings.Replace(confirmed, "pending-1", "", 1), "unavailable"},
+		{"wrong chat", strings.Replace(confirmed, "direct", "other", 1), "unavailable"},
+		{"hidden", strings.Replace(confirmed, "{", `{"isHidden":true,`, 1), "unavailable"},
+		{"deleted", strings.Replace(confirmed, "{", `{"isDeleted":true,`, 1), "unavailable"},
+		{"reaction", strings.Replace(confirmed, "{", `{"type":"REACTION",`, 1), "unavailable"},
+		{"missing link", strings.Replace(confirmed, "remote-original", "", 1), "unavailable"},
+		{"timeout", "timeout", "unavailable"},
+		{"wrong receipt", confirmed, "mismatched"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMessageSendFixture(t, "direct_chat")
+			id := f.archiveReplyMessage(t, messageSendTestReply)
+			f.beeper.readback = tc.response
+			if tc.name == "wrong receipt" {
+				f.beeper.receiptChat = "other"
+			}
+			output, _, err := f.run(t, api.CLIRunRequest{}, "--body", "Yes", "--reply-to", strconv.FormatInt(id, 10))
+			require.NoError(t, err)
+			assert.Equal(t, "accepted", output.Status)
+			assert.Equal(t, "pending-1", output.PendingMessageID)
+			require.NotNil(t, output.Placement)
+			assert.Equal(t, tc.want, output.Placement.Link)
+			assert.Equal(t, map[string]any{"text": "Yes", "replyToMessageID": messageSendTestReply}, f.beeper.sent)
+			f.beeper.mu.Lock()
+			defer f.beeper.mu.Unlock()
+			assert.Equal(t, 1, strings.Count(strings.Join(f.beeper.requests, "\n"), "POST "))
+			if tc.name == "wrong receipt" {
+				assert.Len(t, f.beeper.requests, 3)
+			}
+		})
+	}
+}
+
+func TestMessageSendReplacementNeedsFreshCheck(t *testing.T) {
+	f := newMessageSendFixture(t, "direct_chat")
+	id := f.archiveReplyMessage(t, messageSendTestReply)
+	f.beeper.replacement = replacementChat
+	flags := []string{"--body", "Yes", "--reply-to", strconv.FormatInt(id, 10)}
+	_, _, err := f.run(t, api.CLIRunRequest{}, flags...)
+	assertBeeperDraftCode(t, err, "provider_identity_mismatch")
+	assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat}, f.beeper.requests)
+	// Explicitly select a different admitted chat with its own archived parent.
+	peer, err := f.store.EnsureParticipantByIdentifier("email", "peer@example.test", "Avery Example")
+	require.NoError(t, err)
+	f.conversationID, err = f.store.EnsureConversationWithType(f.source.ID, replacementChat, "direct_chat", "Replacement")
+	require.NoError(t, err)
+	require.NoError(t, f.store.EnsureConversationParticipant(f.conversationID, peer, "member"))
+	require.NoError(t, f.store.SetConversationMessagingRouteEvidence(t.Context(), f.conversationID, store.MessagingRouteEvidence{
+		ChatID: replacementChat, AccountID: messageSendTestAccount, Network: "whatsapp", ProviderType: "single", ObservedAt: time.Now().UTC(), MembershipComplete: true, ParticipantIDs: []int64{peer},
+	}))
+	newID := f.archiveReplyMessage(t, replacementParent)
+	file := filepath.Join(t.TempDir(), "photo.txt")
+	require.NoError(t, os.WriteFile(file, []byte("test"), 0600))
+	output, _, err := f.runTo(t, api.CLIRunRequest{}, replacementChat, "--body", "Yes", "--file", file, "--reply-to", strconv.FormatInt(newID, 10))
+	assertBeeperDraftCode(t, err, "draft_required")
+	assert.Equal(t, "reply_not_fully_supported", output.Reason)
+	assert.Equal(t, replacementParent, output.ReplyToMessageID)
+	assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat, "GET /v1/chats/" + replacementChat, "GET /v1/chats/" + replacementChat + "/messages/" + replacementParent}, f.beeper.requests)
+}
+
+func TestMessageSendRefusesUnavailableParent(t *testing.T) {
+	for _, state := range []string{"deleted", "hidden"} {
+		t.Run(state, func(t *testing.T) {
+			f := newMessageSendFixture(t, "direct_chat")
+			f.beeper.parentState = state
+			id := f.archiveReplyMessage(t, messageSendTestReply)
+			file := filepath.Join(t.TempDir(), "photo.txt")
+			require.NoError(t, os.WriteFile(file, []byte("test"), 0600))
+			_, _, err := f.run(t, api.CLIRunRequest{}, "--file", file, "--reply-to", strconv.FormatInt(id, 10))
+			assertBeeperDraftCode(t, err, "invalid_reply_target")
+			assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat, "GET /v1/chats/" + messageSendTestChat + "/messages/" + messageSendTestReply}, f.beeper.requests)
+		})
+	}
+}
+
+func TestBeeperReplyRefusesForeignParentAccount(t *testing.T) {
+	for _, action := range []string{"preview", "send"} {
+		t.Run(action, func(t *testing.T) {
+			f := newMessageSendFixture(t, "direct_chat")
+			f.beeper.parentState = "foreign account"
+			f.beeper.capabilities = `{"reply":2,"thread":2}`
+			id := f.archiveReplyMessage(t, messageSendTestReply)
+			var err error
+			if action == "preview" {
+				_, err = f.preview(t, nil, id, "--json")
+			} else {
+				file := filepath.Join(t.TempDir(), "photo.txt")
+				require.NoError(t, os.WriteFile(file, []byte("content"), 0600))
+				_, _, err = f.run(t, api.CLIRunRequest{}, "--body", "Yes", "--file", file, "--reply-to", strconv.FormatInt(id, 10))
+			}
+			assert.Equal(t, []string{"GET /v1/chats/" + messageSendTestChat, "GET /v1/chats/" + messageSendTestChat + "/messages/" + messageSendTestReply}, f.beeper.requests)
+			assertBeeperDraftCode(t, err, "invalid_reply_target")
+		})
+	}
 }
