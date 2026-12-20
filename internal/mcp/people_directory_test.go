@@ -230,3 +230,49 @@ func TestMCPDirectoryCadence(t *testing.T) {
 	require.NotNil(backend.query.DueWithinDays)
 	assert.Equal(7, *backend.query.DueWithinDays)
 }
+
+func TestDelegatedPersonRead(t *testing.T) {
+	directory := &directoryPeopleBackend{page: &store.DirectoryPeoplePage{}}
+	profiles := &profileReadingPeopleBackend{profile: &peoplebrowser.PersonProfile{
+		Person:        store.Person{ID: 12, DisplayName: new("Reader")},
+		ContactPoints: []peoplebrowser.PersonContactPointSummary{{Kind: "email", Value: "reader@example.test"}, {Kind: "phone", Value: "+15555550100"}},
+	}}
+	opts := directoryToolOptions(directory)
+	opts.PeopleBackend = profiles
+	opts.DelegatedOnly = true
+	without := toolsByName(t, rawListTools(t, opts, false))
+	assert.NotContains(t, without, ToolGetPersonProfile)
+	assert.NotContains(t, without, ToolListDirectoryPeople)
+	opts.GrantPermissions = []string{"person.read"}
+	listed := toolsByName(t, rawListTools(t, opts, false))
+	require.Contains(t, listed, ToolListDirectoryPeople)
+	require.Contains(t, listed, ToolGetPersonProfile)
+	assert.Equal(t, []string{"cursor", "limit", "sort"}, toolPropertyNames(t, listed[ToolListDirectoryPeople]))
+	assert.Equal(t, []any{"name"}, toolInputProperty(t, listed[ToolListDirectoryPeople], "sort")["enum"])
+	assert.Equal(t, []string{"person_id"}, toolPropertyNames(t, listed[ToolGetPersonProfile]))
+	assert.NotContains(t, listed, ToolSearchPeople)
+	owner := opts
+	owner.DelegatedOnly = false
+	original := toolsByName(t, rawListTools(t, owner, false))
+	assert.Contains(t, toolPropertyNames(t, original[ToolListDirectoryPeople]), "address")
+	assert.Contains(t, toolPropertyNames(t, original[ToolGetPersonProfile]), "vcard_uid")
+	result := rawCallTool(t, opts, ToolListDirectoryPeople, map[string]any{"limit": 2})
+	require.NotEqual(t, true, result["isError"])
+	assert.Equal(t, store.DirectoryPeopleQuery{Limit: 2, Sort: "name"}, directory.query)
+	result = rawCallTool(t, opts, ToolGetPersonProfile, map[string]any{"person_id": 12})
+	values := toolStructuredContent(t, result)
+	assert.Equal(t, []any{"reader@example.test"}, values["emails"])
+	assert.Equal(t, []any{"+15555550100"}, values["phones"])
+	assert.NotContains(t, values, "contact_state")
+	assert.NotContains(t, values, "vcard_uid")
+	h := &handlers{delegatedOnly: true, peopleBackend: profiles, directoryBackend: directory}
+	for _, args := range []map[string]any{{"address": "reader"}, {"sort": "last_contact_desc"}, {"query": "reader"}, {"category": "friend"}} {
+		failed, err := h.listDirectoryPeople(t.Context(), toolRequest{arguments: args})
+		require.NoError(t, err)
+		assert.True(t, failed.isError)
+	}
+	failed, err := h.getPersonProfile(t.Context(), toolRequest{arguments: map[string]any{"vcard_uid": "hidden"}})
+	require.NoError(t, err)
+	assert.True(t, failed.isError)
+	assert.Empty(t, profiles.profileUID)
+}

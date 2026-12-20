@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/importer"
+	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -228,4 +229,36 @@ func countParticipants(t *testing.T, st *store.Store) int {
 	var count int
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM participants").Scan(&count))
 	return count
+}
+
+func TestScopedPersonIdentitiesRequireExactSourceEvidence(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	granted, msg, err := testutil.CreateIndexedSourceMessage(ctx, st, "work@example.test", "work", "Subject", "Body")
+	require.NoError(t, err)
+	other, err := st.GetOrCreateSource("test", "home@example.test")
+	require.NoError(t, err)
+	pid, err := st.EnsureParticipant("private@example.test", "Reader", "example.test")
+	require.NoError(t, err)
+	for _, value := range []string{"public@example.test", "hidden@example.test", "observed@example.test"} {
+		_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO participant_identifiers(participant_id,identifier_type,identifier_value,is_primary) VALUES (?,'email',?,FALSE)`), pid, value)
+		require.NoError(t, err)
+	}
+	require.NoError(t, st.ReplaceMessageRecipientSetContext(ctx, msg, store.RecipientSet{Type: "to", ParticipantIDs: []int64{pid}, EmailAddresses: []string{"PUBLIC@example.test"}}))
+	for sourceID, value := range map[int64]string{granted.ID: "observed@example.test", other.ID: "hidden@example.test"} {
+		_, err = st.RecordContactObservationContext(ctx, pid, store.ParticipantContactObservationInput{
+			SourceID: &sourceID, AddressKind: store.ContactAddressEmail, OriginalValue: value, Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceArchiveObservation},
+		})
+		require.NoError(t, err)
+	}
+	person, _, err := st.CreatePersonFromParticipantContext(ctx, pid)
+	require.NoError(t, err)
+	adapter := &storeAPIAdapter{store: st}
+	rows, err := adapter.ListPersonIdentitiesContext(sourcescope.WithSourceIDs(ctx, []int64{granted.ID}), person.ID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []api.PersonIdentity{{Kind: "email", Value: "public@example.test", Supported: true}, {Kind: "email", Value: "observed@example.test", Supported: true}}, rows)
+	owner, err := adapter.ListPersonIdentitiesContext(ctx, person.ID)
+	require.NoError(t, err)
+	assert.Contains(t, owner, api.PersonIdentity{Kind: "email", Value: "hidden@example.test", Supported: true})
+	assert.Contains(t, owner, api.PersonIdentity{Kind: "email", Value: "private@example.test", Supported: true})
 }

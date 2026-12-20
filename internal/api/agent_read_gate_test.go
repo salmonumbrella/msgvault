@@ -32,6 +32,7 @@ import (
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/timeline"
 )
 
 type agentReadGateTestStore interface {
@@ -1222,4 +1223,148 @@ func TestAgentChangeFeedRateLimitBeforeSnapshot(t *testing.T) {
 	assertions.Equal(int32(2), wrapped.readLimit.Load())
 	assertions.Equal(http.StatusTooManyRequests, get(token).Code)
 	assertions.Equal(int32(1), wrapped.probes.Load())
+}
+
+// The daemon adapter formats values for draft recipients. Exercise the same
+// two store reads here without importing the command package into the API.
+type scopedPeopleTestStore struct{ *store.Store }
+
+func (s scopedPeopleTestStore) TimelineSources() (timeline.Sources, error) {
+	return timeline.NewStoreSources(s.Store, &config.Config{})
+}
+
+func (s scopedPeopleTestStore) ListPersonIdentitiesContext(ctx context.Context, id int64) ([]PersonIdentity, error) {
+	person, err := s.GetPersonContext(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	values, err := s.GetParticipantIdentityContext(ctx, person.ParticipantIDs)
+	if err != nil {
+		return nil, err
+	}
+	var rows []PersonIdentity
+	for _, v := range values.Identifiers {
+		rows = append(rows, PersonIdentity{Kind: v.Type, Value: v.Value})
+	}
+	return rows, nil
+}
+
+func TestAgentPersonRead(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	src, msg, err := testutil.CreateIndexedSourceMessage(ctx, st, "work@example.test", "work", "Subject", "Body")
+	require.NoError(t, err)
+	_, outside, err := testutil.CreateIndexedSourceMessage(ctx, st, "home@example.test", "home", "Subject", "Body")
+	require.NoError(t, err)
+	participant := func(name string) int64 {
+		t.Helper()
+		id, err := st.EnsureParticipant(name+"@example.test", name, "example.test")
+		require.NoError(t, err)
+		return id
+	}
+	promote := func(pid int64, name string) *store.Person {
+		t.Helper()
+		p, _, err := st.CreatePersonFromParticipantWithDisplayNameContext(ctx, pid, &name)
+		require.NoError(t, err)
+		return p
+	}
+	sender, recipient, roster, hidden, other := participant("sender"), participant("recipient"), participant("roster"), participant("hidden"), participant("other")
+	conv, err := st.EnsureConversation(ctx, src.ID, "second", "Second")
+	require.NoError(t, err)
+	_, err = st.UpsertMessageContext(ctx, &store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: "second", MessageType: "email", SenderID: sql.NullInt64{Int64: sender, Valid: true}})
+	require.NoError(t, err)
+	require.NoError(t, st.EnsureConversationParticipant(conv, roster, "member"))
+	require.NoError(t, st.ReplaceMessageRecipientSetContext(ctx, msg, store.RecipientSet{Type: "to", ParticipantIDs: []int64{recipient}, EmailAddresses: []string{"recipient@example.test"}}))
+	require.NoError(t, st.ReplaceMessageRecipients(outside, "to", []int64{hidden, other}, nil))
+	_, err = st.LinkParticipants(recipient, other)
+	require.NoError(t, err)
+	a, b, c, d := promote(sender, "Alice"), promote(hidden, "Bob"), promote(recipient, "Carol"), promote(roster, "Dan")
+	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{HomeDir: t.TempDir(), Server: config.ServerConfig{APIKey: "owner", AgentAccess: true, AuthRateLimitRPS: new(0.0)}}, Store: scopedPeopleTestStore{st}, Logger: testLogger()})
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
+	ref := agentgrant.SourceRef{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}
+	issue := func(source agentgrant.SourceRef) string {
+		t.Helper()
+		_, token, _, err := srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.PermissionPersonRead}, []agentgrant.SourceRef{source}, time.Time{})
+		require.NoError(t, err)
+		return token
+	}
+	token := issue(ref)
+	get := func(secret, path string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/people"+path, nil)
+		if secret == "" {
+			r.Header.Set("X-API-Key", "owner")
+		} else {
+			r.Header.Set(apiprotocol.AgentTokenHeader, secret)
+		}
+		w := httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, r)
+		require.Equal(t, want, w.Code, "%s %s", path, w.Body.String())
+		return w
+	}
+	for _, suffix := range []string{"", "/identities"} {
+		denied := get(token, fmt.Sprintf("/%d%s", b.ID, suffix), 404)
+		missing := get(token, "/999999"+suffix, 404)
+		assert.JSONEq(t, missing.Body.String(), denied.Body.String())
+	}
+	profilePath := fmt.Sprintf("/%d", c.ID)
+	profile := get(token, profilePath, 200)
+	assert.Empty(t, profile.Header().Get("ETag"))
+	assert.Equal(t, "no-store", profile.Header().Get("Cache-Control"))
+	var person store.Person
+	require.NoError(t, json.Unmarshal(profile.Body.Bytes(), &person))
+	assert.Equal(t, []int64{recipient}, person.ParticipantIDs)
+	assert.Empty(t, person.VCardUID)
+	assert.Zero(t, person.Revision)
+	assert.Zero(t, person.CreatedAt)
+	assert.Zero(t, person.UpdatedAt)
+	assert.Empty(t, person.CardDAVBindings)
+	owner := get("", profilePath, 200)
+	assert.NotEmpty(t, owner.Header().Get("ETag"))
+	assert.Contains(t, owner.Body.String(), c.VCardUID)
+	cursor, firstCursor := "", ""
+	for _, expected := range []*store.Person{a, c, d} {
+		w := get(token, "/directory?limit=1&cursor="+cursor, 200)
+		var page DirectoryPeopleResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+		require.Len(t, page.People, 1)
+		row := page.People[0]
+		assert.Equal(t, expected.ID, row.ID)
+		assert.Equal(t, expected.DisplayName, row.DisplayName)
+		assert.Empty(t, row.ContactState)
+		assert.Empty(t, row.VCardUID)
+		assert.Zero(t, row.Revision)
+		assert.Empty(t, page.CadencePresets)
+		assert.Nil(t, row.LastContactAt)
+		cursor = page.NextCursor
+		if expected == a {
+			firstCursor = cursor
+		}
+		if expected != d {
+			require.NotEmpty(t, cursor)
+		}
+	}
+	assert.Empty(t, cursor)
+	_, err = st.UpdatePersonDisplayNameContext(ctx, a.ID, a.Revision, new("Updated"))
+	require.NoError(t, err)
+	get(token, "/directory?cursor="+firstCursor, 400)
+	_, wrong, _, err := srv.agentGrants.Issue("messages", []agentgrant.Permission{agentgrant.PermissionMessageRead}, []agentgrant.SourceRef{ref}, time.Time{})
+	require.NoError(t, err)
+	for _, filter := range []string{"address=hidden", "q=Alice", "category=friend", "sort=last_contact_desc", "cursor=bad"} {
+		get(token, "/directory?"+filter, 400)
+	}
+	get(token, profilePath+"/tracking", 401)
+	get(token, "", 401)
+	ref.IncomingSenderKeys = []string{"sender@example.test"}
+	restricted := issue(ref)
+	ref.IncomingSenderKeys = nil
+	ref.Identifier = "removed@example.test"
+	empty := issue(ref)
+	for _, path := range []string{profilePath, profilePath + "/identities", "/directory"} {
+		get(restricted, path, 403)
+		get(wrong, path, 403)
+	}
+	get(empty, profilePath, 404)
+	get(empty, profilePath+"/identities", 404)
+	assert.JSONEq(t, `{"people":[]}`, get(empty, "/directory", 200).Body.String())
 }

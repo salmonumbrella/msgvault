@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/contactcadence"
 	"go.kenn.io/msgvault/internal/namematch"
+	"go.kenn.io/msgvault/internal/sourcescope"
 )
 
 const (
@@ -138,6 +139,13 @@ func (s *Store) DirectoryPeoplePageContext(
 	normalized, err := normalizeDirectoryPeopleQuery(query)
 	if err != nil {
 		return nil, err
+	}
+	if sourcescope.Restricted(ctx) {
+		if normalized.sort != DirectoryPeopleSortName || query != (DirectoryPeopleQuery{Sort: query.Sort, Cursor: query.Cursor, Limit: query.Limit}) {
+			return nil, fmt.Errorf("%w: scoped directory supports only name order, limit and cursor", ErrInvalidDirectoryQuery)
+		}
+		normalized.fingerprint = directoryAnchorHash("scoped", normalized.fingerprint)
+		return s.scopedDirectoryPeople(ctx, normalized)
 	}
 	return s.directoryPeoplePageContext(ctx, normalized)
 }
@@ -820,4 +828,53 @@ func uniqueDirectoryStrings(values []string) []string {
 		return leftKey < rightKey
 	})
 	return result
+}
+
+// scopedDirectoryPeople bypasses the owner search index and activity projections.
+func (s *Store) scopedDirectoryPeople(ctx context.Context, q normalizedDirectoryPeopleQuery) (*DirectoryPeoplePage, error) {
+	reader := ReadDBContext(ctx, s.db.DB)
+	membership, args := participantInSourcesWhere("pp.participant_id", sourcescope.IDs(ctx))
+	from := ` FROM persons p WHERE EXISTS (SELECT 1 FROM person_participants pp WHERE pp.person_id=p.id AND ` + membership + `)`
+	const key = `LOWER(COALESCE(p.display_name,''))`
+	if q.cursor != "" {
+		cursor, err := decodeDirectoryPeopleCursor(q.cursor)
+		if err != nil || cursor.Fingerprint != q.fingerprint || cursor.Quality != 0 || cursor.EvaluatedAt != "" {
+			return nil, ErrInvalidDirectoryCursor
+		}
+		var anchor string
+		err = reader.QueryRowContext(ctx, s.Rebind("SELECT "+key+from+" AND p.id=?"), append(args, cursor.PersonID)...).Scan(&anchor)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrInvalidDirectoryCursor
+		}
+		if err != nil {
+			return nil, err
+		}
+		if cursor.AnchorHash != directoryAnchorHash("", anchor) {
+			return nil, ErrInvalidDirectoryCursor
+		}
+		from += " AND (" + key + ",p.id) > (?,?)"
+		args = append(args, anchor, cursor.PersonID)
+	}
+	rows, err := reader.QueryContext(ctx, s.Rebind("SELECT p.id,p.display_name,"+key+from+" ORDER BY "+key+",p.id LIMIT ?"), append(args, q.limit+1)...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	page := &DirectoryPeoplePage{People: []DirectoryPersonSummary{}}
+	var orderName string
+	for rows.Next() {
+		if len(page.People) == q.limit {
+			page.NextCursor, err = encodeDirectoryPeopleCursor(directoryPeopleCursor{Version: directoryCursorVersion, Fingerprint: q.fingerprint, AnchorHash: directoryAnchorHash("", orderName), PersonID: page.People[q.limit-1].ID})
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
+		var person DirectoryPersonSummary
+		if err := rows.Scan(&person.ID, &person.DisplayName, &orderName); err != nil {
+			return nil, err
+		}
+		page.People = append(page.People, person)
+	}
+	return page, rows.Err()
 }

@@ -223,7 +223,7 @@ var operationPolicies = map[string]OperationPolicy{
 	"listPersonFactTargets":              {},
 	"setPersonFactPin":                   {},
 
-	"listPersonIdentities": {},
+	"listPersonIdentities": {AgentReadPermission: agentgrant.PermissionPersonRead},
 
 	"getPersonMatchScoringStatus": {},
 	"listPersonMatchJudgments":    {},
@@ -249,8 +249,8 @@ var operationPolicies = map[string]OperationPolicy{
 	"createStandalonePerson": {},
 	"deletePerson":           {},
 	"getPersonByUID":         {},
-	"getPersonProfile":       {},
-	"listDirectoryPeople":    {},
+	"getPersonProfile":       {AgentReadPermission: agentgrant.PermissionPersonRead},
+	"listDirectoryPeople":    {AgentReadPermission: agentgrant.PermissionPersonRead},
 	"listPeople":             {},
 	"patchPerson":            {},
 	"searchPeople":           {},

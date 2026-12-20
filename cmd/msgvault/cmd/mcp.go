@@ -188,9 +188,12 @@ func delegatedMCPServeOptions(ctx context.Context, st *daemonclient.Client) (mcp
 	for _, source := range grant.Sources {
 		addMCPSourceFamilies(families, source.Type)
 	}
+	engine := daemonclient.NewEngineAdapter(st)
+	people := daemonclient.NewPeopleBrowser(engine)
 	opts := mcpserver.ServeOptions{
+		PeopleBackend: people, DirectoryBackend: people,
 		Drafts: daemonMCPDraftRunner{client: st}, DraftCommands: mcpDraftCommands(true), DelegatedOnly: true,
-		Engine: daemonclient.NewEngineAdapter(st), AttachmentReader: st,
+		Engine: engine, AttachmentReader: st,
 		Calendar: st, CalEvents: st, Timeline: st, GrantPermissions: grant.Permissions, Families: families,
 		Meetings: st, MeetingRecords: true, MeetingSuggestions: true,
 		MessageArchive:        st,
