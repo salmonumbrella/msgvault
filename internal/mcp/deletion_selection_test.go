@@ -87,6 +87,19 @@ func TestStageDeletionSelectionRefusesAmbiguousInputBeforeDaemon(t *testing.T) {
 	result, err := (&handlers{}).stageDeletion(t.Context(), toolRequest{arguments: map[string]any{"selection": selection}})
 	require.NoError(t, err)
 	assert.True(t, result.isError)
+
+	// A valid selection still cannot stage without a client to confirm it.
+	account := "owner@example.com"
+	matched := int64(1)
+	backend.results = []*OperationResult{
+		{Output: generated.ExplorePreflightResponse{Count: 1, DeletableCount: 1, OperationToken: "private-grant"}},
+		{Output: generated.StageDeletionResponse{Account: &account, DryRun: true, MatchedCount: &matched, MessageCount: 1}},
+	}
+	result, err = h.stageDeletion(t.Context(), toolRequest{arguments: map[string]any{"selection": selection}})
+	require.NoError(t, err)
+	assert.True(t, result.isError)
+	assert.Contains(t, result.text, "client confirmation is unavailable")
+	assert.Equal(t, []string{operationPreflightDeletionSelection, operationStageDeletionSelection}, backend.names)
 }
 
 // Stateless HTTP before protocol 2026-07-28 cannot ask the client to confirm,
@@ -127,55 +140,55 @@ func toolMaps(t *testing.T, value any) []map[string]any {
 
 func TestPreviewBulkAction(t *testing.T) {
 	account := "owner@example.com"
-	matched, skipped := int64(402), int64(2)
-	all := map[string]any{"mode": "all_matching", "cache_revision": "rev", "predicate": map[string]any{"limit": 1}, "search_provenance": map[string]any{}}
-	explicit := map[string]any{"mode": "explicit", "cache_revision": "rev", "predicate": map[string]any{}, "search_provenance": map[string]any{}, "row_keys": []string{"first", "second"}, "exclusions": []string{"second"}}
-	one := int64(1)
+	one, three := int64(1), int64(3)
+	all := generated.ExploreSelection{
+		Mode: "all_matching", CacheRevision: "rev",
+		Predicate: generated.ExploreHTTPRequest{Filters: []generated.ExploreFilter{{Dimension: "source", Values: []string{"1"}}}},
+	}
+	explicit := all
+	explicit.Mode = generated.ExploreSelectionModeExplicit
+	explicit.RowKeys = []string{"source:1:message:first", "source:1:message:second"}
+	explicit.Exclusions = []string{"source:1:message:second"}
+	preflight := func(total, eligible int64) *OperationResult {
+		return &OperationResult{Output: generated.ExplorePreflightResponse{Count: total, DeletableCount: eligible, OperationToken: "private-grant"}}
+	}
+	refusal := func(code string) *OperationResult {
+		return &OperationResult{IsError: true, Output: map[string]any{"error": code, "operation_may_have_completed": false}}
+	}
 	for _, tc := range []struct {
-		name            string
-		selection       map[string]any
-		total, eligible int64
-		dry             *generated.StageDeletionResponse
-		want            string
+		name           string
+		selection      generated.ExploreSelection
+		preflight, dry *OperationResult
+		want           string
 	}{
-		{"all pages", all, matched, 400, &generated.StageDeletionResponse{
-			Account: &account, DryRun: true, MatchedCount: &matched, MessageCount: 400, SkippedCount: &skipped, SampleGmailIds: []string{"a", "b"},
-		}, `{"account":"owner@example.com","matched_count":402,"would_stage_count":400,"skipped_count":2,"skip_reason":"Ineligible for source deletion","sample_message_ids":["a","b"]}`},
-		{"explicit with exclusion", explicit, one, one, &generated.StageDeletionResponse{
-			Account: &account, DryRun: true, MatchedCount: &one, MessageCount: 1, SampleGmailIds: []string{"a"},
-		}, `{"account":"owner@example.com","matched_count":1,"would_stage_count":1,"skipped_count":0,"sample_message_ids":["a"]}`},
-		{"none eligible", all, 3, 0, nil, `{"matched_count":3,"would_stage_count":0,"skipped_count":3,"skip_reason":"Ineligible for source deletion","sample_message_ids":[]}`},
+		{"mixed eligibility", all, preflight(3, 2), &OperationResult{Output: generated.StageDeletionResponse{
+			Account: &account, DryRun: true, MatchedCount: &three, MessageCount: 2, SkippedCount: &one, SampleGmailIds: []string{"first", "second"},
+		}}, `{"account":"owner@example.com","matched_count":3,"would_stage_count":2,"skipped_count":1,"skip_reason":"Ineligible for source deletion","sample_message_ids":["first","second"]}`},
+		{"explicit with exclusion", explicit, preflight(1, 1), &OperationResult{Output: generated.StageDeletionResponse{
+			Account: &account, DryRun: true, MatchedCount: &one, MessageCount: 1, SampleGmailIds: []string{"first"},
+		}}, `{"account":"owner@example.com","matched_count":1,"would_stage_count":1,"skipped_count":0,"sample_message_ids":["first"]}`},
+		{"none eligible", all, preflight(3, 0), nil, `{"matched_count":3,"would_stage_count":0,"skipped_count":3,"skip_reason":"Ineligible for source deletion","sample_message_ids":[]}`},
+		{"stale revision", all, refusal("archive_revision_changed"), nil, `{"error":"archive_revision_changed","operation_may_have_completed":false}`},
+		{"multiple accounts", generated.ExploreSelection{Mode: "all_matching", CacheRevision: "rev"}, preflight(2, 2), refusal("multi_account_selection"), `{"error":"multi_account_selection","operation_may_have_completed":false}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			grant := generated.ExplorePreflightResponse{Count: tc.total, DeletableCount: tc.eligible, OperationToken: "private-grant"}
-			backend := &recordingOperations{results: []*OperationResult{{Output: grant}}}
+			backend := &recordingOperations{results: []*OperationResult{tc.preflight}}
 			wantCalls := []string{operationPreflightDeletionSelection}
 			if tc.dry != nil {
-				backend.results = append(backend.results, &OperationResult{Output: *tc.dry})
+				backend.results = append(backend.results, tc.dry)
 				wantCalls = append(wantCalls, operationStageDeletionSelection)
 			}
 			h := &handlers{deletionSelections: backend}
 			result, err := h.previewBulkAction(t.Context(), toolRequest{arguments: map[string]any{"action": ToolStageDeletion, "selection": tc.selection}})
 			require.NoError(t, err)
-			require.False(t, result.isError, result.text)
+			assert.Equal(t, tc.preflight.IsError || (tc.dry != nil && tc.dry.IsError), result.isError)
 			assert.Empty(t, result.inputRequests)
 			assert.JSONEq(t, tc.want, string(result.structuredContent))
 			assert.JSONEq(t, tc.want, result.text)
 			require.Equal(t, wantCalls, backend.names)
-			selection := backend.args[0]["selection"].(generated.ExploreSelection)
-			assert.Equal(t, tc.selection["mode"], string(selection.Mode))
+			assert.Equal(t, map[string]any{"selection": tc.selection}, backend.args[0])
 			if tc.dry != nil {
-				assert.Equal(t, map[string]any{"dry_run": true, "selection": selection, "operation_token": "private-grant"}, backend.args[1])
-				if selection.Mode == generated.ExploreSelectionModeExplicit {
-					assert.Equal(t, []string{"first", "second"}, selection.RowKeys)
-					assert.Equal(t, []string{"second"}, selection.Exclusions)
-				}
-				backend.results = []*OperationResult{{Output: grant}, {Output: *tc.dry}}
-				stage, err := h.stageDeletion(t.Context(), toolRequest{arguments: map[string]any{"selection": tc.selection}})
-				require.NoError(t, err)
-				assert.True(t, stage.isError)
-				assert.Contains(t, stage.text, "client confirmation is unavailable")
-				assert.Len(t, backend.names, 4)
+				assert.Equal(t, map[string]any{"dry_run": true, "selection": tc.selection, "operation_token": "private-grant"}, backend.args[1])
 			}
 		})
 	}
@@ -197,19 +210,5 @@ func TestPreviewBulkActionRefusals(t *testing.T) {
 		{"action": ToolStageDeletion, "selection": unknown},
 	} {
 		assert.Error(t, schema.Validate(args), "arguments: %#v", args)
-	}
-
-	req := toolRequest{arguments: map[string]any{"action": ToolStageDeletion, "selection": selection}}
-	for _, code := range []string{"archive_revision_changed", "multi_account_selection"} {
-		backend := &recordingOperations{}
-		if code == "multi_account_selection" {
-			backend.results = append(backend.results, &OperationResult{Output: generated.ExplorePreflightResponse{Count: 2, DeletableCount: 2, OperationToken: "private-grant"}})
-		}
-		backend.results = append(backend.results, &OperationResult{IsError: true, Output: map[string]any{"error": code}})
-		h := &handlers{deletionSelections: backend}
-		result, err := h.previewBulkAction(t.Context(), req)
-		require.NoError(t, err)
-		require.True(t, result.isError)
-		assert.JSONEq(t, fmt.Sprintf(`{"error":%q}`, code), result.text)
 	}
 }
