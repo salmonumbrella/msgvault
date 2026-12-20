@@ -58,6 +58,8 @@ type previewRoom struct {
 type previewSource struct {
 	id      int64
 	network string
+	account string
+	bound   bool
 	synced  nullableTimestamp
 	failed  bool
 }
@@ -100,15 +102,19 @@ func (s *Store) PreviewBeeperContext(ctx context.Context, uid string) (*BeeperPr
 // and existing bindings. Expand the peer within this source even when
 // another room did not supply the address.
 func (s *Store) readBeeperPreview(ctx context.Context, tx *loggedTx, snap *previewSnapshot) error {
-	sources, err := readContactLookupRows(ctx, tx, `SELECT src.id,COALESCE(am.value,''),src.last_sync_at,
+	sources, err := readContactLookupRows(ctx, tx, `SELECT src.id,COALESCE(am.value,''),src.identifier,
+ EXISTS(SELECT 1 FROM person_participants pp
+ JOIN conversation_participants cp ON cp.participant_id=pp.participant_id AND cp.left_at IS NULL
+ JOIN conversations c ON c.id=cp.conversation_id WHERE pp.person_id=? AND c.source_id=src.id),
+ src.last_sync_at,
  (srf.source_id IS NOT NULL OR EXISTS(SELECT 1 FROM archive_metadata marker WHERE marker.key='`+beeperReanchorMarkerPrefix+`' || CAST(src.id AS TEXT)))
  FROM sources src LEFT JOIN archive_metadata am ON am.key='`+beeperNetworkPrefix+`' || CAST(src.id AS TEXT)
  LEFT JOIN source_messaging_route_failures srf ON srf.source_id=src.id
  WHERE src.source_type='beeper'`, func(row scanner) (*previewSource, error) {
 		var source previewSource
-		err := row.Scan(&source.id, &source.network, &source.synced, &source.failed)
+		err := row.Scan(&source.id, &source.network, &source.account, &source.bound, &source.synced, &source.failed)
 		return &source, err
-	})
+	}, snap.person)
 	if err != nil {
 		return err
 	}
@@ -146,6 +152,18 @@ func (s *Store) readBeeperPreview(ctx context.Context, tx *loggedTx, snap *previ
 	}, snap.person, snap.person)
 	if err != nil {
 		return err
+	}
+	if len(rooms) == 0 {
+		points, err := s.listPersonContactPointsTx(ctx, tx, snap.person, true)
+		if err != nil {
+			return err
+		}
+		for id, src := range snap.sources {
+			if !src.applies(points) {
+				delete(snap.sources, id)
+			}
+		}
+		return nil
 	}
 	for i := range rooms {
 		room := &rooms[i]
@@ -197,6 +215,37 @@ func (s *Store) readBeeperPreview(ctx context.Context, tx *loggedTx, snap *previ
 	return nil
 }
 
+func (src previewSource) applies(points []PersonContactPoint) bool {
+	if src.bound || len(points) == 0 {
+		return true
+	}
+	r := MessagingRoute{AccountID: src.account, Network: src.network}
+	for _, p := range points {
+		// A missing network could still resolve to the requested service.
+		service := p.ServiceSlug
+		if src.network == "" {
+			service = nil
+		}
+		if !previewScope(service, p.ScopeKind, p.ScopeValue, r) {
+			continue
+		}
+		if previewSupportsAddress(src.network, p.AddressKind) {
+			return true
+		}
+	}
+	return false
+}
+
+func previewSupportsAddress(network string, kind ContactAddressKind) bool {
+	switch kind {
+	case ContactAddressPhone:
+		return network == "" || previewNetwork(network) != "unknown" && network != "wechat"
+	case ContactAddressEmail:
+		return network == "" || network == "imessage"
+	}
+	return false
+}
+
 func previewNetwork(network string) string {
 	switch network {
 	case "whatsapp", "signal", "telegram", "imessage", "wechat":
@@ -245,6 +294,7 @@ func (s previewSnapshot) addressOwnership(key previewAddress, r MessagingRoute) 
 type previewDecision struct {
 	BeeperPreviewItem
 	matches []previewAddress
+	current map[previewAddress]bool
 }
 
 func (s previewSnapshot) decide(room previewRoom, now time.Time) previewDecision {
@@ -286,7 +336,7 @@ func (s previewSnapshot) decide(room previewRoom, now time.Time) previewDecision
 		d.Action, d.Reason = "review", "ambiguous_peer"
 		return d
 	}
-	supported := map[string]bool{}
+	current := map[previewAddress]bool{}
 	conflict := room.owner != 0 && room.owner != s.person
 	for _, o := range room.observations {
 		if o.AddressKind != ContactAddressPhone && o.AddressKind != ContactAddressEmail {
@@ -300,21 +350,24 @@ func (s previewSnapshot) decide(room previewRoom, now time.Time) previewDecision
 			continue
 		}
 		key := previewAddress{o.AddressKind, o.NormalizedValue}
-		trusted, shared := s.addressOwnership(key, r)
-		conflict = conflict || shared
 		ref := e.BeeperAddressReference(room.participant, *o.ProviderUserID, key.kind, key.value)
 		if ref == "" || !slices.Contains(proof.AddressRefs, ref) {
 			continue
 		}
-		supported[ref] = true
-		if trusted && r.Network != "wechat" && (key.kind == ContactAddressPhone || r.Network == "imessage") {
+		current[key] = true
+		trusted, shared := s.addressOwnership(key, r)
+		conflict = conflict || shared
+		if trusted && previewSupportsAddress(r.Network, key.kind) {
 			d.matches = append(d.matches, key)
 		}
+	}
+	if len(current) == len(proof.AddressRefs) {
+		d.current = current
 	}
 	switch {
 	case conflict:
 		d.Action, d.Reason = "review", "ownership_conflict"
-	case len(supported) != len(proof.AddressRefs):
+	case d.current == nil:
 		d.Reason = "observation_missing"
 	case room.owner == s.person && len(d.matches) > 0:
 		d.Action, d.Reason = "already_linked", "same_owner"
@@ -353,8 +406,8 @@ func planBeeperPreview(s previewSnapshot, now time.Time) *BeeperPreview {
 		if e := room.metadata.Route; e != nil && e.BeeperPeer != nil {
 			refs[e.BeeperPeer.PeerRef]++
 		}
-		// Count competing observations before requiring roster proof. A
-		// missing proof in a second account cannot make the first unique.
+		// A complete proof supersedes retained addresses. Without one,
+		// every observation still competes with other rooms.
 		seen := make(map[addressKey]bool)
 		for _, o := range room.observations {
 			if o.ServiceSlug == nil {
@@ -362,6 +415,9 @@ func planBeeperPreview(s previewSnapshot, now time.Time) *BeeperPreview {
 			}
 			r.Network = *o.ServiceSlug
 			key := addressKey{r.Network, previewAddress{o.AddressKind, o.NormalizedValue}}
+			if d.current != nil && !d.current[key.address] {
+				continue
+			}
 			if !seen[key] && previewScope(o.ServiceSlug, o.ScopeKind, o.ScopeValue, r) {
 				seen[key] = true
 				matches[key]++

@@ -25,6 +25,68 @@ func TestBeeperPreviewOfflineAfterImport(t *testing.T) {
 	}
 }
 
+func previewImporter(t *testing.T, f *fakeBeeper, network string) (*Importer, *store.Store) {
+	t.Helper()
+	imp, st := newHandlerTestImporter(t, f)
+	provider := f.handler()
+	imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/accounts/"+network {
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"accountID": network, "bridge": map[string]string{"type": network}, "status": "connected"}))
+			return
+		}
+		provider(w, r)
+	})
+	return imp, st
+}
+
+func TestBeeperPreviewReassignedPhone(t *testing.T) {
+	f := newFakeBeeper(t)
+	first := previewChat()
+	f.addChat(first)
+	imp, st := previewImporter(t, f, "signal")
+	ctx := t.Context()
+	syncChats := func() {
+		t.Helper()
+		_, err := imp.Import(ctx, ImportOptions{AccountID: "signal", NoMedia: true, Full: true})
+		require.NoError(t, err)
+	}
+	syncChats()
+	first.Participants[1]["phoneNumber"] = "+12025550124"
+	second := previewChat()
+	second.ID = "!second:example.test"
+	second.Participants[1]["id"] = "@signal_second:example.test"
+	second.Participants[1]["providerID"] = "second-peer"
+	f.addChat(second)
+	syncChats()
+	imp.client.http.Transport = handlerTransport(func(http.ResponseWriter, *http.Request) { assert.Fail(t, "unexpected provider call") })
+
+	owner := func(email, phone string) string {
+		t.Helper()
+		id, err := st.EnsureParticipantByIdentifier("email", email, "Fixture")
+		require.NoError(t, err)
+		person, _, err := st.CreatePersonFromParticipant(id)
+		require.NoError(t, err)
+		_, err = st.AddPersonContactPointContext(ctx, person.ID, store.PersonContactPointInput{
+			AddressKind: store.ContactAddressPhone, OriginalValue: phone, Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+		})
+		require.NoError(t, err)
+		return person.VCardUID
+	}
+	firstUID := owner("first@example.test", "+12025550124")
+	secondUID := owner("second@example.test", "+12025550123")
+	for i, uid := range []string{firstUID, secondUID} {
+		page, err := st.PreviewBeeperContext(ctx, uid)
+		require.NoError(t, err)
+		var proposed []int
+		for _, item := range page.Items {
+			if item.Action == "propose_link" {
+				proposed = append(proposed, item.Ordinal)
+			}
+		}
+		require.Equal(t, []int{i + 1}, proposed, page.Items)
+	}
+}
+
 func checkPreviewImport(t *testing.T, network string) {
 	f := newFakeBeeper(t)
 	chat := previewChat()
@@ -38,15 +100,7 @@ func checkPreviewImport(t *testing.T, network string) {
 		kind, value = store.ContactAddressEmail, "peer@example.test"
 	}
 	f.addChat(chat)
-	imp, st := newHandlerTestImporter(t, f)
-	provider := f.handler()
-	imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/accounts/"+network {
-			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"accountID": network, "bridge": map[string]string{"type": network}, "status": "connected"}))
-			return
-		}
-		provider(w, r)
-	})
+	imp, st := previewImporter(t, f, network)
 	ctx := t.Context()
 	_, err := imp.Import(ctx, ImportOptions{AccountID: network, NoMedia: true})
 	require.NoError(t, err)

@@ -128,4 +128,18 @@ func TestBeeperPreviewEmptySnapshot(t *testing.T) {
 	_, err := st.DB().ExecContext(ctx, st.Rebind("UPDATE sources SET last_sync_at=? WHERE id=?"), time.Now().UTC().Add(-8*24*time.Hour), src)
 	require.NoError(t, err)
 	check(true)
+
+	_, err = st.AddPersonContactPointContext(ctx, person.ID, store.PersonContactPointInput{
+		AddressKind: store.ContactAddressPhone, OriginalValue: "+12025550123", ServiceSlug: new("signal"),
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	other, _ := messagingConversation(t, st, "unrelated", "other-room", "direct_chat", peer)
+	require.NoError(t, st.SetBeeperRouteAccountContext(ctx, other, "", "whatsapp"))
+	check(true) // A fresh unrelated account cannot cover the expired Signal source.
+	_, err = st.DB().ExecContext(ctx, st.Rebind("UPDATE sources SET last_sync_at=? WHERE id=?"), time.Now().UTC(), src)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, st.Rebind("UPDATE sources SET last_sync_at=? WHERE id=?"), time.Now().UTC().Add(-8*24*time.Hour), other)
+	require.NoError(t, err)
+	check(false)
 }
