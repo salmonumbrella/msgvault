@@ -348,30 +348,23 @@ func TestPersonPaymentRejectsUnencodableUTCYear(t *testing.T) {
 func TestPersonPaymentSuccessorLookup(t *testing.T) {
 	st := storetest.New(t).Store
 	ctx := t.Context()
-	// A delete checks for predecessors once per removed version. Keep the
-	// chain small relative to unrelated owners so a scan is expensive.
-	_, err := st.DB().ExecContext(ctx, `WITH RECURSIVE n(i) AS (
-		SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000
-	) INSERT INTO person_payment_versions (
+	// A delete checks for predecessors once per removed version. Verify
+	// the leading index column independently of small-table planner costs.
+	query := `SELECT name FROM pragma_index_info('idx_person_payment_versions_superseded_by') WHERE seqno = 0`
+	if st.IsPostgreSQL() {
+		query = `SELECT pg_get_indexdef('idx_person_payment_versions_superseded_by'::regclass, 1, true)`
+	}
+	require.Equal(t, []string{"superseded_by"}, queryStrings(t, st, query))
+
+	_, err := st.DB().ExecContext(ctx, `WITH n(i) AS (VALUES (1), (2), (3), (4))
+	INSERT INTO person_payment_versions (
 		person_uid, instructions, message_id, source_type, source_identifier, sender, sent_at, valid_from
-	) SELECT CASE WHEN i <= 3 THEN 'chain' ELSE 'other-' || i END,
-		'{}', i, 'email', 'test', 'alex@example.com', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM n`)
+	) SELECT CASE WHEN i <= 3 THEN 'chain' ELSE 'other' END,
+		'{}', i, 'email', 'test', 'alex@example.com', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM n ORDER BY i`)
 	require.NoError(t, err)
 	_, err = st.DB().ExecContext(ctx, `UPDATE person_payment_versions
 		SET superseded_by = id + 1, retired_at = CURRENT_TIMESTAMP WHERE message_id IN (1, 2)`)
 	require.NoError(t, err)
-	_, err = st.DB().ExecContext(ctx, "ANALYZE person_payment_versions")
-	require.NoError(t, err)
-	const lookup = "SELECT 1 FROM person_payment_versions WHERE superseded_by = 3"
-	const index = "idx_person_payment_versions_superseded_by"
-	if st.IsPostgreSQL() {
-		assert.Contains(t, strings.Join(queryStrings(t, st, "EXPLAIN "+lookup+" FOR KEY SHARE"), "\n"), index)
-	} else {
-		var id, parent, unused int
-		var detail string
-		require.NoError(t, st.DB().QueryRowContext(ctx, "EXPLAIN QUERY PLAN "+lookup).Scan(&id, &parent, &unused, &detail))
-		assert.Contains(t, detail, index)
-	}
 	result, err := st.DB().ExecContext(ctx, "DELETE FROM person_payment_versions WHERE person_uid = 'chain'")
 	require.NoError(t, err)
 	deleted, err := result.RowsAffected()
