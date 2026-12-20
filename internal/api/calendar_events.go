@@ -12,6 +12,7 @@ import (
 )
 
 type CalendarEventStore interface {
+	PrepareMeetingContext(ctx context.Context, ref string, includeInternal bool) (store.MeetingPrep, error)
 	ListCalendarOccurrencesContext(ctx context.Context, from, to time.Time) (store.CalendarOccurrencePage, error)
 }
 
@@ -26,6 +27,13 @@ func (s *Server) registerCalendarEventsRoute(api huma.API) {
 	op.Errors = []int{400, 401, 403, 500, 503}
 	addErrorResponses(api, op.Responses, op.Errors...)
 	registerRawHumaRoute(api, op, s.handleCalendarEvents)
+
+	prep := rawAPIV1Operation("prepareMeeting", http.MethodGet, "/calendar/events/{ref}/prep", "Select person cards for a calendar occurrence (owner only)")
+	prep.Tags = []string{"Calendar"}
+	prep.Parameters = []*huma.Param{pathStringParam("ref", "Archived calendar occurrence reference"), queryBooleanParam("include_internal", "Preserve invitation order across domains")}
+	prep.Responses = jsonResponsesFor[store.MeetingPrep](api)
+	addErrorResponses(api, prep.Responses, 400, 401, 403, 404, 500, 503)
+	registerRawHumaRoute(api, prep, s.handlePrepareMeeting)
 }
 func (s *Server) handleCalendarEvents(w http.ResponseWriter, r *http.Request) {
 	from, err := time.Parse(time.RFC3339, r.URL.Query().Get("from"))
@@ -63,4 +71,33 @@ func (s *Server) handleCalendarEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, page)
+}
+
+func (s *Server) handlePrepareMeeting(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	include, _, err := queryBool(r, "include_internal")
+	if err != nil {
+		writeError(w, 400, "invalid_argument", err.Error())
+		return
+	}
+	backend, ok := s.store.(CalendarEventStore)
+	if !ok {
+		writeError(w, 503, "calendar_unavailable", "Archived calendar events are unavailable")
+		return
+	}
+	result, err := backend.PrepareMeetingContext(r.Context(), r.PathValue("ref"), include)
+	switch {
+	case err == nil:
+		writeJSON(w, 200, result)
+	case errors.Is(err, store.ErrCalendarOccurrenceNotFound):
+		writeError(w, 404, "not_found", "Calendar occurrence not found")
+	case errors.Is(err, store.ErrInvalidActivityRequest):
+		writeError(w, 400, "invalid_argument", err.Error())
+	case errors.Is(err, store.ErrQueryTooBroad):
+		writeError(w, 400, "query_too_broad", err.Error())
+	default:
+		if !s.writeIfContextError(w, err) {
+			writeError(w, 500, "calendar_failed", "Could not prepare meeting")
+		}
+	}
 }

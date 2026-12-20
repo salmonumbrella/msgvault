@@ -547,3 +547,21 @@ func graphRecurrence(g GraphEvent, e Event) []string {
 	}
 	return lines
 }
+
+// GraphBriefEvidence preserves a missing all-day flag and the mailbox
+// response, which may have no corresponding attendee.
+func GraphBriefEvidence(raw []byte) (*bool, string, error) {
+	var evidence struct {
+		AllDay *bool `json:"isAllDay"`
+		Status struct {
+			Response string `json:"response"`
+		} `json:"responseStatus"`
+	}
+	if err := json.Unmarshal(raw, &evidence); err != nil {
+		return nil, "", err
+	}
+	if evidence.Status.Response == "organizer" {
+		return evidence.AllDay, "organizer", nil
+	}
+	return evidence.AllDay, graphRSVP(evidence.Status.Response), nil
+}

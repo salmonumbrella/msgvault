@@ -39,3 +39,41 @@ func (c *Client) ListCalendarOccurrencesContext(ctx context.Context, from, to ti
 	}
 	return page, nil
 }
+
+func (c *Client) PrepareMeetingContext(ctx context.Context, ref string, includeInternal bool) (store.MeetingPrep, error) {
+	response, err := APIResponse(c, func(client *apiclient.Client) (*generated.PrepareMeetingResp, error) {
+		return client.PrepareMeetingWithResponse(ctx, &generated.PrepareMeetingRequestOptions{
+			PathParams: &generated.PrepareMeetingPath{Ref: ref},
+			Query:      &generated.PrepareMeetingQuery{IncludeInternal: &includeInternal},
+		})
+	})
+	if err != nil {
+		return store.MeetingPrep{}, err
+	}
+	if response.JSON200 == nil {
+		return store.MeetingPrep{}, errors.New("prepare meeting: empty response")
+	}
+	p := response.JSON200
+	return store.MeetingPrep{
+		Ref: p.Ref, Subject: p.Subject, Decision: p.Decision, Skipped: p.Skipped,
+		Warnings: p.Warnings, CardRefs: p.CardRefs, Overflow: int(p.Overflow),
+		InternalCount: int(p.InternalCount),
+		External:      meetingGuests(p.External), Internal: meetingGuests(p.Internal),
+		Excluded: store.MeetingPrepExclusions{
+			Owners: int(p.Excluded.Owners), Rooms: int(p.Excluded.Rooms),
+			MissingAddresses: int(p.Excluded.MissingAddresses),
+			DeclinedGuests:   int(p.Excluded.DeclinedGuests), Duplicates: int(p.Excluded.Duplicates),
+		},
+	}, nil
+}
+
+func meetingGuests(in []generated.MeetingGuest) []store.MeetingGuest {
+	out := make([]store.MeetingGuest, len(in))
+	for i, g := range in {
+		out[i] = store.MeetingGuest{
+			Email: g.Email, DisplayName: g.DisplayName, RSVP: g.Rsvp,
+			Role: g.Role, Match: g.Match, Selection: int(g.Selection),
+		}
+	}
+	return out
+}

@@ -390,12 +390,12 @@ func (s *Store) refusePersonContactDuplicateTx(
 	formatted serviceFormattedContactOwners,
 ) error {
 	match := &PersonContactExistsError{Kind: kind, Value: value}
-	curated, curatedArgs := personCreateCuratedMatch(kind, value)
+	curated := personCreateCuratedMatch("= ?")
 	err := tx.QueryRowContext(ctx, `
 		SELECT c.person_id, COALESCE(p.display_name, '')
 		FROM person_contact_points c JOIN persons p ON p.id = c.person_id
 		WHERE `+curated+`
-		ORDER BY c.person_id LIMIT 1`, curatedArgs...).Scan(&match.PersonID, &match.Name)
+		ORDER BY c.person_id LIMIT 1`, kind, value).Scan(&match.PersonID, &match.Name)
 	if err == nil {
 		return match
 	}
@@ -475,12 +475,31 @@ func (s *Store) loadServiceFormattedContactOwnersTx(
 			NormalizationStripAtLower, NormalizationByAddressKind},
 	}
 	for kind, canonical := range canonicalNormalizations {
-		if !slices.ContainsFunc(points, func(point personCreateContactPoint) bool {
-			return point.kind == kind
-		}) {
+		requested := map[string]bool{}
+		for _, point := range points {
+			if point.kind == kind {
+				requested[point.normalized] = true
+			}
+		}
+		if len(requested) == 0 {
 			continue
 		}
-		placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(canonical)), ", ")
+		excluded := placeholders(len(canonical))
+		args := append([]any{kind}, canonical...)
+		filter := ""
+		// Filter ordinary emails in SQL within the bind limit. For larger
+		// requests scan once and retain only requested values after normalization,
+		// including Unicode and control whitespace handled by Go.
+		if kind == ContactAddressEmail && len(requested) <= 500 {
+			for email := range requested {
+				args = append(args, email)
+			}
+			expr := "original_value GLOB '*[^ -~]*' OR LOWER(TRIM(original_value))"
+			if s.IsPostgreSQL() {
+				expr = `original_value COLLATE "C" ~ '[^ -~]' OR LOWER(TRIM(original_value) COLLATE "C")`
+			}
+			filter = " AND (" + expr + " IN (" + placeholders(len(requested)) + "))"
+		}
 		for _, lookup := range []struct {
 			owners map[string][]contactOwner
 			query  string
@@ -488,18 +507,18 @@ func (s *Store) loadServiceFormattedContactOwnersTx(
 			{owners.persons, `
 				SELECT c.person_id, COALESCE(p.display_name, ''), c.original_value
 				FROM person_contact_points c JOIN persons p ON p.id = c.person_id
-				WHERE c.address_kind = ? AND c.normalization NOT IN (` + placeholders + `)
+				WHERE c.address_kind = ? AND c.normalization NOT IN (` + excluded + `)` + filter + `
 				  AND c.active_until IS NULL AND c.superseded_at IS NULL
 				ORDER BY c.person_id, c.id`},
 			{owners.participants, `
 				SELECT o.participant_id, COALESCE(p.display_name, ''), o.original_value
 				FROM participant_contact_observations o JOIN participants p ON p.id = o.participant_id
-				WHERE o.address_kind = ? AND o.normalization NOT IN (` + placeholders + `)
+				WHERE o.address_kind = ? AND o.normalization NOT IN (` + excluded + `)` + filter + `
 				  AND o.active_until IS NULL AND o.superseded_at IS NULL
 				ORDER BY o.participant_id, o.id`},
 		} {
-			if err := loadServiceFormattedRowsTx(ctx, tx, lookup.owners, kind,
-				lookup.query, append([]any{kind}, canonical...)); err != nil {
+			if err := loadServiceFormattedRowsTx(ctx, tx, lookup.owners, kind, requested,
+				lookup.query, args); err != nil {
 				return serviceFormattedContactOwners{}, err
 			}
 		}
@@ -509,7 +528,7 @@ func (s *Store) loadServiceFormattedContactOwnersTx(
 
 func loadServiceFormattedRowsTx(
 	ctx context.Context, tx *loggedTx, owners map[string][]contactOwner,
-	kind ContactAddressKind, query string, args []any,
+	kind ContactAddressKind, requested map[string]bool, query string, args []any,
 ) error {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -524,7 +543,7 @@ func loadServiceFormattedRowsTx(
 		}
 		// A value that does not normalize as this kind cannot match one.
 		canonical, err := NormalizeServiceValue(nil, kind, original)
-		if err != nil {
+		if err != nil || !requested[canonical] {
 			continue
 		}
 		// Rows arrive in owner ID order, so skipping a repeat of the last
@@ -549,11 +568,11 @@ func (s *Store) findObservedContactParticipantTx(
 	ctx context.Context, tx *loggedTx, kind ContactAddressKind, value string,
 	match *PersonContactExistsError,
 ) (bool, error) {
-	observed, observedArgs := personCreateObservedMatches(kind, value)
+	observed := personCreateObservedMatches(kind, "= ?")
 	err := tx.QueryRowContext(ctx, `
 		SELECT p.id, COALESCE(p.display_name, '') FROM participants p
 		WHERE p.id IN (SELECT participant_id FROM (`+observed+`) observed)
-		ORDER BY p.id LIMIT 1`, observedArgs...).Scan(&match.ParticipantID, &match.Name)
+		ORDER BY p.id LIMIT 1`, value, value, kind, value).Scan(&match.ParticipantID, &match.Name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

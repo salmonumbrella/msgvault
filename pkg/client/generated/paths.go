@@ -62,6 +62,15 @@ func (g GetCacheBuildStatusPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(g))
 }
 
+type PrepareMeetingPath struct {
+	// Ref Archived calendar occurrence reference
+	Ref string `json:"ref" validate:"required"`
+}
+
+func (p PrepareMeetingPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
 type UpdateCardDAVBookRolesPath struct {
 	ID int64 `json:"id" validate:"gte=1"`
 }

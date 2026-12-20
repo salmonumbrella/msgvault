@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-11-23"
+last_edited: "2026-12-19"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -134,6 +134,23 @@ limits results to the grant's calendar sources (with optional delegated
 `account`, `collection`, `source_id`, or `source_ids` narrowing) and masks
 verification codes in subjects and attendees unless `verification.read` is also
 granted.
+
+### Prepare a calendar occurrence
+
+`GET /api/v1/calendar/events/{ref}/prep` (schema 5.114.0) accepts an occurrence
+ref from the events list and an optional boolean `include_internal`. Only the
+owner can use this read. Responses use `Cache-Control: no-store`.
+
+The CLI and MCP `prepare_meeting` share this decision. Use it for any calendar
+brief. A `skipped` decision gives the reason in `skipped` (`cancelled`, `all_day`
+or `declined_by_owner`). Otherwise `decision` is `prepare`, `internal_only` or
+`no_eligible_people`. Check `warnings`, `excluded` and `overflow` before presenting
+the brief. The `external` and `internal` lists include RSVP, match status and
+one-based selection number (zero for unselected guests). Fetch cards using
+`card_refs` in order, up to eight saved profiles. Setting `include_internal=true`
+preserves invitation order across groups. Classification stays the same.
+Every confirmed account email domain counts as internal, including shared
+providers such as Gmail.
 
 ### Telegram chats
 
@@ -869,7 +886,7 @@ Test connectivity:
 curl http://localhost:8080/health
 
 # Archive stats (auth required)
-curl -H "Authorization: Bearer your-secret-key" http://localhost:8080/api/v1/stats
+curl -H "X-API-Key: $MSGVAULT_API_KEY" http://localhost:8080/api/v1/stats
 
 # Generated OpenAPI document
 curl http://localhost:8080/openapi.json
@@ -3282,7 +3299,7 @@ returns `201` / `created`, and retries return `200` / `updated`.
 
 ```bash
 curl http://localhost:8080/api/v1/import/meeting \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "X-API-Key: $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {
@@ -3340,7 +3357,7 @@ for the same archived message. An unchanged retry writes nothing.
 
 ```bash
 curl http://localhost:8080/api/v1/import/message \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "X-API-Key: $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {

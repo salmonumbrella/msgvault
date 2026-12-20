@@ -27,7 +27,7 @@ func (f *ArchiveFamilies) allows(name string) bool {
 		return f.Slack
 	}
 	switch name {
-	case ToolListCalendarEvents:
+	case ToolListCalendarEvents, ToolPrepareMeeting:
 		return f.Calendar || f.CalendarRecords
 	case ToolGetMeetingRecord, ToolSuggestMeetingLinks, ToolLinkMeeting, ToolUnlinkMeeting, ToolResetMeetingLink:
 		return f.Meetings || f.Calendar || f.CalendarRecords
