@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/docbank/document/voyage"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
+	"go.kenn.io/msgvault/internal/fileutil"
 	"go.kenn.io/msgvault/internal/vector"
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // Register WebP decoding.
@@ -188,18 +189,6 @@ func (p *BuiltinProvider) VisualPolicy() MediaPolicy {
 	return MediaPolicy{MaxBytes: 20 << 20, MaxPixels: 64_000_000, IncludeImages: true, AuthorizedCapabilities: p.AuthorizedCapabilities()}
 }
 
-type builtinContextReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (r builtinContextReader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.r.Read(p)
-}
-
 type builtinContextWriter struct {
 	ctx context.Context
 	w   io.Writer
@@ -213,7 +202,7 @@ func (w builtinContextWriter) Write(p []byte) (int, error) {
 }
 
 func builtinJPEG(ctx context.Context, input *MediaInput) (*MediaInput, error) {
-	img, err := imaging.Decode(builtinContextReader{ctx: ctx, r: bytes.NewReader(input.Bytes)}, imaging.AutoOrientation(true))
+	img, err := imaging.Decode(&fileutil.ContextReader{Context: ctx, Reader: bytes.NewReader(input.Bytes)}, imaging.AutoOrientation(true))
 	if err != nil {
 		return nil, fmt.Errorf("decode image: %w", err)
 	}

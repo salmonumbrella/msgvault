@@ -521,26 +521,9 @@ func (r *Reconciler) reconcileCandidates(
 				publication, getErr := r.archive.GetVisualPublication(ctx, r.config.GenerationID, candidate.Owner)
 				if getErr == nil && publication.PreparedRevision == revision &&
 					publication.OutcomeKind == kind && publication.OutcomeReason == string(eligibility.Reason) {
-					if mode == reconcileDue {
-						unresolved, err := r.archive.HasVisualWaiter(ctx, r.config.GenerationID, candidate.Owner)
-						if err != nil {
-							return err
-						}
-						if unresolved {
-							claim, acquired, err := r.claim(ctx, candidate.Owner, revision, sourceFence)
-							if err != nil {
-								return err
-							}
-							if !acquired {
-								result.ActiveClaims++
-								continue
-							}
-							if err := rejectClaim(ctx, r.archive, claim, store.VisualOutcome{Kind: kind, Reason: string(eligibility.Reason)}); err != nil {
-								return err
-							}
-						}
+					if err := r.resolveTerminal(ctx, publication, sourceFence, nil, mode, result); err != nil {
+						return err
 					}
-					result.Terminal++
 					continue
 				}
 				if getErr != nil && !errors.Is(getErr, sql.ErrNoRows) {
@@ -620,26 +603,9 @@ func (r *Reconciler) reconcileCandidates(
 		// falls through to a fresh claim.
 		if getErr == nil && publication.OutcomeKind == OutcomeTerminal &&
 			publication.PreparedRevision == document.Revision {
-			if mode == reconcileDue {
-				unresolved, err := r.archive.HasVisualWaiter(ctx, r.config.GenerationID, candidate.Owner)
-				if err != nil {
-					return err
-				}
-				if unresolved {
-					claim, acquired, err := r.claimWithStamp(ctx, candidate.Owner, document.Revision, sourceFence, contentStamp)
-					if err != nil {
-						return err
-					}
-					if !acquired {
-						result.ActiveClaims++
-						continue
-					}
-					if err := rejectClaim(ctx, r.archive, claim, store.VisualOutcome{Kind: OutcomeTerminal, Reason: publication.OutcomeReason}); err != nil {
-						return err
-					}
-				}
+			if err := r.resolveTerminal(ctx, publication, sourceFence, contentStamp, mode, result); err != nil {
+				return err
 			}
-			result.Terminal++
 			continue
 		}
 		// During the baseline scan, a durable retryable outcome for this
@@ -694,6 +660,39 @@ func (r *Reconciler) reconcileCandidates(
 		result.Claimed++
 		result.Work = append(result.Work, WorkItem{Candidate: candidate, Document: document, Claim: claim, policyContext: ctx})
 	}
+	return nil
+}
+
+// resolveTerminal counts an unchanged terminal decision. Only the due queue
+// needs to reclaim it to clear a waiter left by interrupted work.
+func (r *Reconciler) resolveTerminal(
+	ctx context.Context,
+	publication store.VisualPublication,
+	sourceFence int64,
+	contentStamp *string,
+	mode reconcileMode,
+	result *ReconcileResult,
+) error {
+	if mode == reconcileDue {
+		unresolved, err := r.archive.HasVisualWaiter(ctx, r.config.GenerationID, publication.Owner)
+		if err != nil {
+			return err
+		}
+		if unresolved {
+			claim, acquired, err := r.claimWithStamp(ctx, publication.Owner, publication.PreparedRevision, sourceFence, contentStamp)
+			if err != nil {
+				return err
+			}
+			if !acquired {
+				result.ActiveClaims++
+				return nil
+			}
+			if err := rejectClaim(ctx, r.archive, claim, store.VisualOutcome{Kind: OutcomeTerminal, Reason: publication.OutcomeReason}); err != nil {
+				return err
+			}
+		}
+	}
+	result.Terminal++
 	return nil
 }
 

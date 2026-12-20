@@ -251,24 +251,32 @@ func TestReplayRestoresSameRevisionWithoutProviderWork(t *testing.T) {
 	require.Empty(initial.Work)
 	before := visualPublicationForMessage(t, f, generationID, messageID)
 
-	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
-		`UPDATE attachments SET filename = ? WHERE message_id = ?`), "renamed.png", messageID)
-	require.NoError(err)
-	stale := visualPublicationForMessage(t, f, generationID, messageID)
-	require.Equal(store.VisualPublicationStale, stale.State)
-
-	replayed, err := reconciler.Replay(t.Context())
-	require.NoError(err)
-	assert.Empty(replayed.Work)
-	assert.Equal(int64(1), replayed.AlreadyCurrent)
-	after := visualPublicationForMessage(t, f, generationID, messageID)
-	assert.Equal(store.VisualPublicationCurrent, after.State)
-	assert.Equal(before.CurrentVectorToken, after.CurrentVectorToken)
-	assert.Equal(before.PublishedRevision, after.PublishedRevision)
-	var refFence int64
-	require.NoError(f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(
-		"SELECT source_fence FROM visual_shared_input_refs WHERE generation_id=? AND message_id=?"), generationID, messageID).Scan(&refFence))
-	assert.Equal(after.SourceFence, refFence)
+	// The built-in provider consumes only media. Each edit must still
+	// fence any pending publication and run normal source reconciliation.
+	for _, edit := range []string{
+		"UPDATE attachments SET filename='renamed.png' WHERE message_id=?",
+		"UPDATE messages SET subject='new subject' WHERE id=?",
+		"INSERT INTO message_bodies(message_id,body_text) VALUES (?, 'caption')",
+		"UPDATE message_bodies SET body_text='changed caption' WHERE message_id=?",
+		"DELETE FROM message_bodies WHERE message_id=?",
+	} {
+		_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(edit), messageID)
+		require.NoError(err)
+		stale := visualPublicationForMessage(t, f, generationID, messageID)
+		require.Equal(store.VisualPublicationStale, stale.State, edit)
+		replayed, err := reconciler.Replay(t.Context())
+		require.NoError(err)
+		assert.Empty(replayed.Work, edit)
+		assert.Equal(int64(1), replayed.AlreadyCurrent, edit)
+		after := visualPublicationForMessage(t, f, generationID, messageID)
+		assert.Equal(store.VisualPublicationCurrent, after.State, edit)
+		assert.Equal(before.CurrentVectorToken, after.CurrentVectorToken, edit)
+		assert.Equal(before.PublishedRevision, after.PublishedRevision, edit)
+		var refFence int64
+		require.NoError(f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(
+			"SELECT source_fence FROM visual_shared_input_refs WHERE generation_id=? AND message_id=?"), generationID, messageID).Scan(&refFence), edit)
+		assert.Equal(after.SourceFence, refFence, edit)
+	}
 
 	forwardID := testVisualCandidate(t, f, "reconcile-forward", owner.BlobHash)
 	forward, err := reconciler.Replay(t.Context())
@@ -288,7 +296,6 @@ func TestReplayRestoresSameRevisionWithoutProviderWork(t *testing.T) {
 		require.NoError(f.Store.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM visual_shared_inputs").Scan(&remaining))
 		assert.Equal(1-i, remaining)
 	}
-
 }
 
 func TestFullReconcileRepairsDeliberatelyMissedEvent(t *testing.T) {

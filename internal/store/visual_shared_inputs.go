@@ -23,7 +23,6 @@ const (
 type SharedVisualInput struct {
 	State         SharedVisualInputState
 	ProducerToken string
-	LeaseExpires  time.Time
 	Vector        []float32
 }
 
@@ -33,6 +32,7 @@ type SharedVisualInputRequest struct {
 	InputKey          string
 	PolicyFingerprint string
 	ModelIdentity     string
+	MediaOnly         bool // The adapter never sends message text, even when present.
 	LeaseDuration     time.Duration
 }
 
@@ -247,27 +247,28 @@ func (s *Store) AcquireSharedVisualInput(ctx context.Context, request SharedVisu
 			now := time.Now().UTC()
 			var policy, identity, producer string
 			var storedDimension int
+			var mediaOnly bool
 			var expires time.Time
 			var encoded []byte
-			query := `SELECT policy_fingerprint,model_identity,dimension,producer_token,lease_expires_at,vector_bytes
+			query := `SELECT policy_fingerprint,model_identity,media_only,dimension,producer_token,lease_expires_at,vector_bytes
 				FROM visual_shared_inputs WHERE generation_id=? AND input_key=?`
 			if s.IsPostgreSQL() {
 				query += " FOR UPDATE"
 			}
 			err := q.QueryRow(query, request.Claim.GenerationID, request.InputKey).
-				Scan(&policy, &identity, &storedDimension, &producer, &expires, &encoded)
+				Scan(&policy, &identity, &mediaOnly, &storedDimension, &producer, &expires, &encoded)
 			if errors.Is(err, sql.ErrNoRows) {
 				expires = now.Add(request.LeaseDuration)
-				if _, err := q.Exec(`INSERT INTO visual_shared_inputs(generation_id,input_key,policy_fingerprint,model_identity,dimension,producer_token,lease_expires_at)
-					VALUES(?,?,?,?,?,?,?)`, request.Claim.GenerationID, request.InputKey, request.PolicyFingerprint,
-					request.ModelIdentity, dimension, token, expires); err != nil {
+				if _, err := q.Exec(`INSERT INTO visual_shared_inputs(generation_id,input_key,policy_fingerprint,model_identity,media_only,dimension,producer_token,lease_expires_at)
+					VALUES(?,?,?,?,?,?,?,?)`, request.Claim.GenerationID, request.InputKey, request.PolicyFingerprint,
+					request.ModelIdentity, request.MediaOnly, dimension, token, expires); err != nil {
 					return err
 				}
-				result.State, result.ProducerToken, result.LeaseExpires = SharedVisualInputProducer, token, expires
+				result.State, result.ProducerToken = SharedVisualInputProducer, token
 			} else if err != nil {
 				return err
 			} else {
-				if policy != request.PolicyFingerprint || identity != request.ModelIdentity || storedDimension != dimension {
+				if policy != request.PolicyFingerprint || identity != request.ModelIdentity || mediaOnly != request.MediaOnly || storedDimension != dimension {
 					return errors.New("shared visual input identity mismatch")
 				}
 				switch {
@@ -283,9 +284,9 @@ func (s *Store) AcquireSharedVisualInput(ctx context.Context, request SharedVisu
 						token, expires, request.Claim.GenerationID, request.InputKey); err != nil {
 						return err
 					}
-					result.State, result.ProducerToken, result.LeaseExpires = SharedVisualInputProducer, token, expires
+					result.State, result.ProducerToken = SharedVisualInputProducer, token
 				default:
-					result.State, result.LeaseExpires = SharedVisualInputWaiting, expires
+					result.State = SharedVisualInputWaiting
 				}
 			}
 			if err := attachSharedVisualReference(q, request); err != nil {
@@ -332,10 +333,7 @@ func attachSharedVisualReference(q querier, request SharedVisualInputRequest) er
 	return err
 }
 
-func validateSharedVisualVector(vector []float32, dimension int) error {
-	if dimension <= 0 || len(vector) != dimension {
-		return errors.New("invalid shared visual vector dimension")
-	}
+func validateSharedVisualVector(vector []float32) error {
 	if !float32blob.Finite(vector) {
 		return errors.New("non-finite shared visual vector")
 	}
@@ -343,7 +341,10 @@ func validateSharedVisualVector(vector []float32, dimension int) error {
 }
 
 func encodeSharedVisualVector(vector []float32, dimension int) ([]byte, error) {
-	if err := validateSharedVisualVector(vector, dimension); err != nil {
+	if len(vector) != dimension {
+		return nil, errors.New("invalid shared visual vector dimension")
+	}
+	if err := validateSharedVisualVector(vector); err != nil {
 		return nil, err
 	}
 	return float32blob.Encode(vector), nil
@@ -354,13 +355,13 @@ func decodeSharedVisualVector(encoded []byte, dimension int) ([]float32, error) 
 	if err != nil {
 		return nil, err
 	}
-	if err := validateSharedVisualVector(vector, dimension); err != nil {
+	if err := validateSharedVisualVector(vector); err != nil {
 		return nil, err
 	}
 	return vector, nil
 }
 
-// Only a filename-only update can bypass input invalidation. Filename is
+// A filename-only update can bypass attachment invalidation. Filename is
 // absent from the document and its revision. Always invalidate pending
 // tokens, and retain only references backed by a published, ready result.
 const visualAttachmentRenameSQL = `OLD.filename IS DISTINCT FROM NEW.filename
@@ -374,7 +375,7 @@ const visualAttachmentRenameSQL = `OLD.filename IS DISTINCT FROM NEW.filename
 	     NEW.attachment_metadata, NEW.attachment_role, NEW.role_source, NEW.source_part_key,
 	     NEW.content_id, NEW.encryption_version)`
 
-const visualReferencePublishedSQL = `EXISTS (
+const visualPublishedInputSQL = `EXISTS (
 	SELECT 1 FROM visual_publications vp
 	JOIN visual_shared_inputs si ON si.generation_id=vp.generation_id AND si.input_key=vp.shared_input_key
 	WHERE vp.generation_id=visual_shared_input_refs.generation_id
@@ -382,7 +383,13 @@ const visualReferencePublishedSQL = `EXISTS (
 	  AND vp.media_input_key=visual_shared_input_refs.media_input_key
 	  AND vp.published_revision=visual_shared_input_refs.revision
 	  AND vp.shared_input_key=visual_shared_input_refs.input_key
-	  AND vp.current_vector_token IS NOT NULL AND si.vector_bytes IS NOT NULL)`
+	  AND vp.current_vector_token IS NOT NULL AND si.vector_bytes IS NOT NULL`
+
+const visualReferencePublishedSQL = visualPublishedInputSQL + ")"
+
+// A missing caption does not prove that a provider ignores captions. Only
+// preserve inputs whose adapter explicitly excludes all message context.
+const visualPublishedMediaOnlySQL = visualPublishedInputSQL + " AND si.media_only)"
 
 func dropVisualReference(q querier, generationID int64, owner VisualOwner) error {
 	_, err := q.Exec(`DELETE FROM visual_shared_input_refs WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?`,

@@ -504,19 +504,17 @@ func (s *Store) ClaimVisualWork(
 				if _, err := q.Exec(`
 					INSERT INTO visual_work_waiters
 						(generation_id, message_id, blob_hash, media_input_key,
-						 proposed_revision, source_fence, claimed_content_stamp,
+						 proposed_revision,
 						 fencing_token, waiter_token, next_attempt_at)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 					ON CONFLICT (generation_id, message_id, blob_hash, media_input_key)
 					DO UPDATE SET input_key=NULL,
 					 proposed_revision=excluded.proposed_revision,
-					 source_fence=excluded.source_fence,
-					 claimed_content_stamp=excluded.claimed_content_stamp,
 					 fencing_token=excluded.fencing_token, waiter_token=excluded.waiter_token,
 					 next_attempt_at=excluded.next_attempt_at`,
 					claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash,
-					claim.Owner.MediaInputKey, claim.ProposedRevision, claim.SourceFence,
-					claim.ContentStamp, claim.FencingToken, claim.WaiterToken, claim.LeaseExpiresAt); err != nil {
+					claim.Owner.MediaInputKey, claim.ProposedRevision,
+					claim.FencingToken, claim.WaiterToken, claim.LeaseExpiresAt); err != nil {
 					return err
 				}
 				claimed = true
@@ -860,7 +858,7 @@ func (s *Store) RestoreVisualPublication(
 		if err != nil || rows != 1 {
 			return ErrVisualSourceChanged
 		}
-		// A filename-only rename retained the published reference. Refresh
+		// An input-preserving edit retained the published reference. Refresh
 		// its source fence only after the exact revision and token matched.
 		claim := prepared.Claim
 		if _, err := q.Exec(`UPDATE visual_shared_input_refs SET source_fence=?,claimed_content_stamp=?

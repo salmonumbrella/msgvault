@@ -175,12 +175,20 @@ func TestSharedVisualUpgradePreservesUnattributedPublication(t *testing.T) {
 	require.NoError(t, err)
 	// A v71 archive already recorded v12 of the attachment triggers and
 	// has no trigger referring to the new publication column.
-	drop := "DROP TRIGGER trg_visual_publication_attachment_update"
-	if f.Store.IsPostgreSQL() {
-		drop += " ON attachments"
+	for _, trigger := range []struct{ name, table string }{
+		{"trg_visual_publication_attachment_update", "attachments"},
+		{"trg_visual_publication_message_content_change", "messages"},
+		{"trg_visual_publication_message_body_insert", "message_bodies"},
+		{"trg_visual_publication_message_body_update", "message_bodies"},
+		{"trg_visual_publication_message_body_delete", "message_bodies"},
+	} {
+		drop := "DROP TRIGGER " + trigger.name
+		if f.Store.IsPostgreSQL() {
+			drop += " ON " + trigger.table
+		}
+		_, err = f.Store.DB().ExecContext(ctx, drop)
+		require.NoError(t, err)
 	}
-	_, err = f.Store.DB().ExecContext(ctx, drop)
-	require.NoError(t, err)
 	_, err = f.Store.DB().ExecContext(ctx, `UPDATE applied_migrations SET name='message_and_attachment_triggers_v12'
 		WHERE name='message_and_attachment_triggers_v13'`)
 	require.NoError(t, err)

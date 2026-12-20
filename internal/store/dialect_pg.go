@@ -1534,7 +1534,8 @@ func (d *PostgreSQLDialect) EnsureTriggers(q querier) error {
 		     EXECUTE FUNCTION invalidate_visual_publication_message_live()`,
 		`CREATE OR REPLACE FUNCTION invalidate_visual_publication_message_content() RETURNS trigger AS $$
 		 BEGIN
-		     DELETE FROM visual_shared_input_refs WHERE message_id = NEW.id;
+		     DELETE FROM visual_shared_input_refs WHERE message_id = NEW.id
+		          AND (OLD.message_type IS DISTINCT FROM NEW.message_type OR NOT ` + visualPublishedMediaOnlySQL + `);
 		     INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		     SELECT generation_id, pending_vector_token FROM visual_publications
 		     WHERE pending_vector_token IS NOT NULL AND message_id = NEW.id
@@ -1598,7 +1599,8 @@ func (d *PostgreSQLDialect) EnsureTriggers(q querier) error {
 		     ELSE
 		         target_message_id := NEW.message_id;
 		     END IF;
-		     DELETE FROM visual_shared_input_refs WHERE message_id = target_message_id;
+		     DELETE FROM visual_shared_input_refs WHERE message_id = target_message_id
+		          AND NOT ` + visualPublishedMediaOnlySQL + `;
 		     INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		     SELECT generation_id, pending_vector_token FROM visual_publications
 		     WHERE pending_vector_token IS NOT NULL AND message_id = target_message_id

@@ -1365,7 +1365,8 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		    AFTER UPDATE OF subject, message_type ON messages FOR EACH ROW
 		    WHEN OLD.subject IS NOT NEW.subject OR OLD.message_type IS NOT NEW.message_type
 		    BEGIN
-		        DELETE FROM visual_shared_input_refs WHERE message_id = NEW.id;
+		        DELETE FROM visual_shared_input_refs WHERE message_id = NEW.id
+		          AND (OLD.message_type IS DISTINCT FROM NEW.message_type OR NOT `+visualPublishedMediaOnlySQL+`);
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL AND message_id = NEW.id AND state <> 'tombstoned'
@@ -1421,7 +1422,8 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		`CREATE TRIGGER trg_visual_publication_message_body_insert
 		    AFTER INSERT ON message_bodies FOR EACH ROW
 		    BEGIN
-		        DELETE FROM visual_shared_input_refs WHERE message_id = NEW.message_id;
+		        DELETE FROM visual_shared_input_refs WHERE message_id = NEW.message_id
+		          AND NOT `+visualPublishedMediaOnlySQL+`;
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL AND message_id = NEW.message_id AND state <> 'tombstoned'
@@ -1442,7 +1444,8 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		`CREATE TRIGGER trg_visual_publication_message_body_delete
 		    AFTER DELETE ON message_bodies FOR EACH ROW
 		    BEGIN
-		        DELETE FROM visual_shared_input_refs WHERE message_id = OLD.message_id;
+		        DELETE FROM visual_shared_input_refs WHERE message_id = OLD.message_id
+		          AND NOT `+visualPublishedMediaOnlySQL+`;
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL AND message_id = OLD.message_id AND state <> 'tombstoned'
@@ -1464,7 +1467,8 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		    AFTER UPDATE OF body_text, body_html ON message_bodies FOR EACH ROW
 		    WHEN OLD.body_text IS NOT NEW.body_text OR OLD.body_html IS NOT NEW.body_html
 		    BEGIN
-		        DELETE FROM visual_shared_input_refs WHERE message_id = NEW.message_id;
+		        DELETE FROM visual_shared_input_refs WHERE message_id = NEW.message_id
+		          AND NOT `+visualPublishedMediaOnlySQL+`;
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
 		        SELECT generation_id, pending_vector_token FROM visual_publications
 		        WHERE pending_vector_token IS NOT NULL AND message_id = NEW.message_id AND state <> 'tombstoned'

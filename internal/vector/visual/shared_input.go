@@ -19,9 +19,10 @@ import (
 // mutable aliases, so their keys are for coverage only. A builtin key is usable
 // for inference reuse because discovery and every response verify the pin.
 type inputIdentity struct {
-	key    string
-	policy string
-	model  string
+	key       string
+	policy    string
+	model     string
+	mediaOnly bool
 }
 
 // Each adapter hashes exactly the ordered parts it will send for one owner.
@@ -102,7 +103,8 @@ func preparedIdentity(prepared preparedDocuments, index, dimension int) (inputId
 	}
 	d.field(policy)
 	d.field(revision)
-	return inputIdentity{key: hex.EncodeToString(d.Sum(nil)), policy: policy, model: revision}, nil
+	_, mediaOnly := prepared.(*preparedBuiltinDocuments)
+	return inputIdentity{key: hex.EncodeToString(d.Sum(nil)), policy: policy, model: revision, mediaOnly: mediaOnly}, nil
 }
 
 // Voyage retries the entire encoded batch. Kit sends singletons. Every worker
@@ -143,7 +145,7 @@ type sharedInput struct {
 
 func (w *Worker) acquireInput(ctx context.Context, claim store.VisualWorkClaim, id inputIdentity) (*sharedInput, error) {
 	shared := &sharedInput{request: store.SharedVisualInputRequest{
-		Claim: claim, InputKey: id.key, ModelIdentity: id.model, PolicyFingerprint: id.policy, LeaseDuration: w.config.LeaseDuration,
+		Claim: claim, InputKey: id.key, ModelIdentity: id.model, MediaOnly: id.mediaOnly, PolicyFingerprint: id.policy, LeaseDuration: w.config.LeaseDuration,
 	}}
 	err := mutateSupervisedClaim(ctx, claim, func(item *supervisedClaim) (bool, error) {
 		entry, err := w.archive.AcquireSharedVisualInput(ctx, shared.request)
