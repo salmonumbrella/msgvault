@@ -13,6 +13,7 @@ import (
 	"time"
 
 	imap "github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapserver"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/agentgrant"
@@ -116,6 +117,42 @@ func TestDraftFilesIMAP(t *testing.T) {
 	assert.NotContains(t, events[0].Data, "résumé.pdf")
 }
 
+// Keep the provider busy beyond the local evidence deadline. These fixtures
+// use real network connections and SQLite, outside a synctest bubble.
+func delayDraftReadback() {
+	time.Sleep(6 * time.Second) //nolint:kennlint // sleeptest: wait for the receipt context to expire during provider readback.
+}
+
+type slowDraftFetchSession struct {
+	imapserver.Session
+}
+
+func (s slowDraftFetchSession) Fetch(w *imapserver.FetchWriter, set imap.NumSet, opts *imap.FetchOptions) error {
+	if len(opts.BodySection) > 0 {
+		delayDraftReadback()
+	}
+	if err := s.Session.Fetch(w, set, opts); err != nil {
+		return fmt.Errorf("fetch draft: %w", err)
+	}
+	return nil
+}
+
+func TestDraftFilesIMAPSlowReadback(t *testing.T) {
+	addr, _ := startReviewCustomIMAPServer(t, func(session imapserver.Session) imapserver.Session {
+		return slowDraftFetchSession{Session: session}
+	})
+	f := newReviewDraftReplyFixtureAtAddr(t, addr)
+	a := f.grantedAdapter()
+	path := draftTestFile(t, a)
+	created := createReviewDraft(t, f, a, "initial")
+	_, err := runReviewLifecycle(t, a, "draft-edit", created.DraftID, "--revision", "1", "--body", "updated", "--attach", path, "--json")
+	require.NoError(t, err)
+	draft, err := f.store.GetIMAPDraftContext(t.Context(), created.DraftID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), draft.Revision)
+	assert.Nil(t, draft.Pending)
+}
+
 func TestDraftFilesIMAPRecovery(t *testing.T) {
 	for _, mode := range []string{"ok", "altered", "published", "missing"} {
 		t.Run(mode, func(t *testing.T) {
@@ -192,7 +229,11 @@ func (c *draftFileGmail) GetDraft(context.Context, string) (*gmail.Draft, error)
 		d.ID = "stale"
 	case "message":
 		d.Message.ID = "stale"
-	case "altered", "different":
+	case "slow":
+		if d.Message.ID == "updated" {
+			delayDraftReadback()
+		}
+	case "altered", "different", "omit", "repeat":
 		if d.Message.ID == "updated" {
 			d.Message.Raw = gmailDraftTestRawWithAttachment("changed@example.test")
 		}
@@ -200,7 +241,7 @@ func (c *draftFileGmail) GetDraft(context.Context, string) (*gmail.Draft, error)
 	return &d, nil
 }
 func TestDraftFilesGmail(t *testing.T) {
-	for _, mode := range []string{"read", "draft", "message", "altered", "different", "uncertain", "ok"} {
+	for _, mode := range []string{"read", "draft", "message", "altered", "different", "omit", "repeat", "slow", "uncertain", "ok"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newSQLiteGmailDraftTestFixture(t)
 			path := draftTestFile(t, f.adapter)
@@ -235,6 +276,27 @@ func TestDraftFilesGmail(t *testing.T) {
 				client.mode = "ok"
 			}
 			switch mode {
+			case "omit", "repeat":
+				require.NoError(t, os.WriteFile(path, []byte("replaced"), 0600))
+				args := []string{"draft-edit", created.DraftID, "--revision", "1", "--body", "keep", "--json"}
+				withFile := append(append([]string{}, args...), "--attach", path)
+				_, err := runReviewLifecycle(t, f.adapter, withFile...)
+				require.ErrorContains(t, err, "accepted_local_failed")
+				require.NoError(t, os.Remove(path))
+				client.mode = "ok"
+				if mode == "repeat" {
+					args = withFile
+				}
+				events, err := runReviewLifecycle(t, f.adapter, args...)
+				require.ErrorContains(t, err, "revision_mismatch")
+				require.Len(t, events, 1)
+				var recovered gmailDraftLifecycleOutput
+				require.NoError(t, json.Unmarshal([]byte(events[0].Data), &recovered))
+				assert.Equal(t, "recovered", recovered.Status)
+				assert.Equal(t, int64(2), recovered.Revision)
+				created.Attachments[0].SHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte("replaced")))
+				assert.Equal(t, created.Attachments, recovered.Attachments)
+				assert.Equal(t, 1, client.updateCalls)
 			case "different":
 				_, err := runReviewLifecycle(t, f.adapter, "draft-edit", created.DraftID, "--revision", "1", "--body", "keep", "--attach", path+".missing", "--json")
 				require.ErrorContains(t, err, "revision_mismatch")
@@ -250,6 +312,9 @@ func TestDraftFilesGmail(t *testing.T) {
 				require.NoError(t, edit())
 				assert.Equal(t, 1, client.updateCalls)
 			}
+			draft, err := f.store.GetGmailDraftContext(t.Context(), created.DraftID)
+			require.NoError(t, err)
+			assert.Nil(t, draft.Pending)
 			events, err := runReviewLifecycle(t, f.adapter, "draft-get", created.DraftID, "--json")
 			require.NoError(t, err)
 			var outputDraft gmailDraftLifecycleOutput

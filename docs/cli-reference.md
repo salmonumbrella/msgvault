@@ -689,6 +689,10 @@ Successful writes report each attachment's `filename`, decoded byte `size` and
 metadata with content access. If verification fails after acceptance, inspect
 the mailbox and operation receipt before retrying. Use `draft-recover` for a
 pending IMAP edit or retry the same Gmail edit to reconcile the recorded draft.
+When Gmail confirms a pending update, msgvault recovers the saved files without
+reopening local paths. A retry with explicit files returns `revision_mismatch`,
+as does a retry that omits files when the pending update changed them. Review
+the recovered revision and hashes before making another edit.
 
 ## draft-reply
 

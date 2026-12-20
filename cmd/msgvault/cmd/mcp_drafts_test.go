@@ -304,7 +304,11 @@ func TestMCPDraftToolPropertiesMatchCommandFlags(t *testing.T) {
 		require.True(ok)
 		for key := range inputProperties {
 			if key != positionals[tool.Name] {
-				properties = append(properties, strings.ReplaceAll(key, "_", "-"))
+				flag := strings.ReplaceAll(key, "_", "-")
+				if key == "attachments" {
+					flag = "attach"
+				}
+				properties = append(properties, flag)
 			}
 		}
 		sort.Strings(flags)

@@ -266,11 +266,7 @@ func (a *storeAPIAdapter) draftLifecycleOutput(
 	output := draftLifecycleMetadata(draft, status, providerObservation, observation)
 	output.Content = body
 	output.RawMIME = string(raw)
-	if status == "ok" || status == "edited" || status == "recovered" {
-		if parsed, err := msgmime.Parse(raw); err == nil {
-			output.Attachments = draftAttachmentMetadata(parsed)
-		}
-	}
+	output.Attachments = archivedDraftAttachments(status, raw)
 	if draft.Pending != nil {
 		output.CandidateContent = string(draft.Pending.Raw)
 	}
@@ -761,20 +757,23 @@ func (a *storeAPIAdapter) runDraftEdit(
 		return draftReplyError(code, err)
 	}
 	receipt := store.IMAPDraftReceipt{SourceID: source.ID, Mailbox: draft.CurrentReceipt.Mailbox, UIDValidity: appendResult.UIDValidity, UID: appendResult.UID}
-	evidenceCtx, cancel := localDraftEvidenceContext(ctx)
-	defer cancel()
-	if err := a.store.RecordIMAPDraftOutcomeContext(evidenceCtx, intent.DraftID, intent.Revision, appendResult.Code, &receipt); err != nil {
+	receiptCtx, cancelReceipt := localDraftEvidenceContext(ctx)
+	defer cancelReceipt()
+	if err := a.store.RecordIMAPDraftOutcomeContext(receiptCtx, intent.DraftID, intent.Revision, appendResult.Code, &receipt); err != nil {
 		appendObservation := &draftLifecycleObservation{
 			State: "present", Code: appendResult.Code, Mailbox: receipt.Mailbox,
 			UIDValidity: receipt.UIDValidity, UID: receipt.UID, Present: true,
 		}
-		output, outputErr := a.draftLifecycleOutput(evidenceCtx, claimed, "accepted_local_failed", appendObservation, nil)
+		output, outputErr := a.draftLifecycleOutput(receiptCtx, claimed, "accepted_local_failed", appendObservation, nil)
 		if outputErr == nil {
 			output.ManualReconciliation = true
 			_ = emitDraftLifecycleOutput(emit, cliStreamStderr, intent, output)
 		}
 		return draftReplyError("accepted_local_failed", err)
 	}
+	_, verifyErr := verifyIMAPDraft(ctx, client, receipt, replacement.Parsed)
+	evidenceCtx, cancel := localDraftEvidenceContext(ctx)
+	defer cancel()
 	reportAcceptedLocalFailure := func(cause error) error {
 		output := draftLifecycleOutput{
 			Status: "accepted_local_failed", DraftID: claimed.DraftID, Revision: claimed.Revision,
@@ -793,8 +792,8 @@ func (a *storeAPIAdapter) runDraftEdit(
 		_ = emitDraftLifecycleOutput(emit, cliStreamStderr, intent, output)
 		return draftReplyError("accepted_local_failed", cause)
 	}
-	if _, err := verifyIMAPDraft(ctx, client, receipt, replacement.Parsed); err != nil {
-		return reportAcceptedLocalFailure(err)
+	if verifyErr != nil {
+		return reportAcceptedLocalFailure(verifyErr)
 	}
 	currentMessage, currentMessageErr := a.store.GetMessageContext(evidenceCtx, draft.CurrentMessageID)
 	if currentMessageErr != nil {
