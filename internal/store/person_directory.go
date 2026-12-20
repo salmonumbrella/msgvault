@@ -142,9 +142,6 @@ func (s *Store) DirectoryPeoplePageContext(
 		return nil, err
 	}
 	if sourcescope.Restricted(ctx) {
-		if query != (DirectoryPeopleQuery{Cursor: query.Cursor, Limit: query.Limit}) {
-			return nil, fmt.Errorf("%w: scoped directory supports only limit and cursor", ErrInvalidDirectoryQuery)
-		}
 		return s.scopedDirectoryPeople(ctx, normalized)
 	}
 	return s.directoryPeoplePageContext(ctx, normalized)
