@@ -4387,9 +4387,10 @@ type DocbankAttachmentSummary struct {
 }
 
 type DocbankImageBackfill struct {
-	After string `json:"after" validate:"required"`
-	Apply bool   `json:"apply"`
-	Limit int64  `json:"limit" validate:"gte=1,lte=100"`
+	After        string  `json:"after" validate:"required"`
+	Apply        bool    `json:"apply"`
+	Limit        int64   `json:"limit" validate:"gte=1,lte=100"`
+	PreviewToken *string `json:"preview_token,omitzero"`
 }
 
 func (d DocbankImageBackfill) Validate() error {
@@ -4410,10 +4411,11 @@ func (d DocbankImageBackfill) Validate() error {
 }
 
 type DocbankImagePage struct {
-	After   string                `json:"after" validate:"required"`
-	Applied bool                  `json:"applied"`
-	Files   []DocbankImagePreview `json:"files" validate:"required"`
-	Profile ProcessingProfile     `json:"profile"`
+	After        string                `json:"after" validate:"required"`
+	Applied      bool                  `json:"applied"`
+	Files        []DocbankImagePreview `json:"files" validate:"required"`
+	PreviewToken string                `json:"preview_token" validate:"required"`
+	Profile      ProcessingProfile     `json:"profile"`
 }
 
 func (d DocbankImagePage) Validate() error {
@@ -4431,6 +4433,9 @@ func (d DocbankImagePage) Validate() error {
 			}
 		}
 	}
+	if err := typesValidator.Var(d.PreviewToken, "required"); err != nil {
+		errors = errors.Append("PreviewToken", err)
+	}
 	if v, ok := any(d.Profile).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Profile", err)
@@ -4443,11 +4448,14 @@ func (d DocbankImagePage) Validate() error {
 }
 
 type DocbankImagePreview struct {
-	ContentHash string             `json:"content_hash" validate:"required"`
-	Name        string             `json:"name" validate:"required"`
-	Plan        ProcessingPlan     `json:"plan"`
-	Reason      string             `json:"reason" validate:"required"`
-	Selector    ProcessingSelector `json:"selector"`
+	ContentHash    string             `json:"content_hash" validate:"required"`
+	EmbeddingState string             `json:"embedding_state" validate:"required"`
+	Name           string             `json:"name" validate:"required"`
+	Outcome        string             `json:"outcome" validate:"required"`
+	Plan           ProcessingPlan     `json:"plan"`
+	Reason         string             `json:"reason" validate:"required"`
+	Selector       ProcessingSelector `json:"selector"`
+	TextState      string             `json:"text_state" validate:"required"`
 }
 
 func (d DocbankImagePreview) Validate() error {
@@ -4455,8 +4463,14 @@ func (d DocbankImagePreview) Validate() error {
 	if err := typesValidator.Var(d.ContentHash, "required"); err != nil {
 		errors = errors.Append("ContentHash", err)
 	}
+	if err := typesValidator.Var(d.EmbeddingState, "required"); err != nil {
+		errors = errors.Append("EmbeddingState", err)
+	}
 	if err := typesValidator.Var(d.Name, "required"); err != nil {
 		errors = errors.Append("Name", err)
+	}
+	if err := typesValidator.Var(d.Outcome, "required"); err != nil {
+		errors = errors.Append("Outcome", err)
 	}
 	if v, ok := any(d.Plan).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
@@ -4471,6 +4485,9 @@ func (d DocbankImagePreview) Validate() error {
 			errors = errors.Append("Selector", err)
 		}
 	}
+	if err := typesValidator.Var(d.TextState, "required"); err != nil {
+		errors = errors.Append("TextState", err)
+	}
 	if len(errors) == 0 {
 		return nil
 	}
@@ -4480,6 +4497,7 @@ func (d DocbankImagePreview) Validate() error {
 type DocbankImageSummary struct {
 	Blocked               int64            `json:"blocked"`
 	Embedded              int64            `json:"embedded"`
+	EmbeddingFailed       int64            `json:"embedding_failed"`
 	EmbeddingPending      int64            `json:"embedding_pending"`
 	EmbeddingUnconfigured int64            `json:"embedding_unconfigured"`
 	EmbeddingUnresolved   int64            `json:"embedding_unresolved"`

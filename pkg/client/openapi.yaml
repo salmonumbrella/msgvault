@@ -4644,6 +4644,8 @@ components:
           maximum: 100
           minimum: 1
           type: integer
+        preview_token:
+          type: string
       required:
         - apply
         - after
@@ -4659,9 +4661,12 @@ components:
           items:
             $ref: "#/components/schemas/DocbankImagePreview"
           type: array
+        preview_token:
+          type: string
         profile:
           $ref: "#/components/schemas/ProcessingProfile"
       required:
+        - preview_token
         - applied
         - after
         - files
@@ -4671,7 +4676,11 @@ components:
       properties:
         content_hash:
           type: string
+        embedding_state:
+          type: string
         name:
+          type: string
+        outcome:
           type: string
         plan:
           $ref: "#/components/schemas/ProcessingPlan"
@@ -4679,7 +4688,12 @@ components:
           type: string
         selector:
           $ref: "#/components/schemas/ProcessingSelector"
+        text_state:
+          type: string
       required:
+        - outcome
+        - text_state
+        - embedding_state
         - name
         - content_hash
         - selector
@@ -4692,6 +4706,9 @@ components:
           format: int64
           type: integer
         embedded:
+          format: int64
+          type: integer
+        embedding_failed:
           format: int64
           type: integer
         embedding_pending:
@@ -4756,6 +4773,7 @@ components:
         - embedding_unconfigured
         - embedding_pending
         - embedding_unresolved
+        - embedding_failed
         - embedded
         - reasons
         - retry
@@ -28117,6 +28135,12 @@ paths:
     get:
       operationId: searchMedia
       parameters:
+        - description: Limit to one conversation ID
+          in: query
+          name: conversation_id
+          schema:
+            format: int64
+            type: integer
         - description: Words to find in recordings and attachments
           in: query
           name: q

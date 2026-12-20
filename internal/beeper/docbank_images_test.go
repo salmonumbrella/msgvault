@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"fmt"
+	"go.kenn.io/msgvault/internal/testutil/docbanktest"
 	"image"
 	"image/draw"
 	"image/png"
 	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync/atomic"
+
 	"testing"
 	"time"
 
@@ -51,59 +51,25 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 	file := files[0]
-	sel := docbankmedia.ProcessingSelector{NodeID: file.NodeID, ContentVersionID: file.VersionID, Profile: "ocr"}
-	var starts, polls atomic.Int32
-	var grant atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	sel := docbanktest.ProcessingSelector{NodeID: file.NodeID, ContentVersionID: file.VersionID, Profile: "ocr"}
+	h := r.processing
+	h.Profile, h.Selector, h.Fingerprint, h.ConsentState = "ocr", &sel, "fp", "revoked"
+	h.Bindings = []string{"text"}
+	h.Flow = []docbanktest.FlowHop{{Capability: "rendition"}, {Capability: "embedding", InputClasses: []string{"rendition_chunk"}}, {Capability: "query_embedding", InputClasses: []string{"query_text"}}}
+	r.evidence = func(w http.ResponseWriter, req *http.Request) {
 		write := func(v any) { assert.NoError(t, json.MarshalWrite(w, v)) }
 		switch req.URL.Path {
-		case "/api/v1/processing/profiles":
-			write([]map[string]any{{"name": "ocr", "fingerprint": "fp", "rendition": true, "embedding_bindings": []string{"text"}, "query_embedding_bindings": []string{"text"}}})
-		case "/api/v1/processing/plans":
-			state := "revoked"
-			if grant.Load() {
-				state = "active"
-			}
-			write(docbankmedia.ProcessingPlan{Fingerprint: "plan", ProfileFingerprint: "fp", Selector: sel, ConsentState: state, Flow: []docbankmedia.ProcessingFlowHop{{Capability: "rendition"}, {Capability: "embedding", InputClasses: []string{"rendition_chunk"}}, {Capability: "query_embedding", InputClasses: []string{"query_text"}}}})
-		case "/api/v1/processing/jobs":
-			var body struct {
-				Consent  *bool                           `json:"consent"`
-				Plan     string                          `json:"plan_fingerprint"`
-				Selector docbankmedia.ProcessingSelector `json:"selector"`
-			}
-			assert.NoError(t, json.UnmarshalRead(req.Body, &body))
-			assert.Equal(t, sel, body.Selector)
-			assert.Equal(t, "plan", body.Plan)
-			if assert.NotNil(t, body.Consent) {
-				assert.False(t, *body.Consent)
-			}
-			starts.Add(1)
-			write(map[string]any{"type": "job", "job": map[string]string{"id": "shared"}})
-		case "/api/v1/processing/jobs/shared":
-			job := docbankmedia.JobStatus{JobID: "shared", Phase: "embedding", State: "completed"}
-			switch polls.Add(1) {
-			case 1:
-				job.State = "partial"
-			case 2:
-			default:
-				job.EmbeddingJobIDs = []string{"binding"}
-				job.CompletedBindings = 1
-			}
-			write(job)
 		case "/api/v1/versions/" + file.VersionID:
 			write(map[string]any{"id": file.VersionID, "node_id": file.NodeID, "blob_hash": file.ContentHash})
 		case fmt.Sprintf("/api/v1/nodes/%d", file.NodeID):
 			write(map[string]any{"id": file.NodeID, "revision": 1, "current_version_id": file.VersionID})
 		case "/api/v1/renditions/text":
-			write(map[string]any{"source": map[string]any{"node_id": file.NodeID, "revision": 1, "version_id": file.VersionID, "blob_hash": file.ContentHash}, "state": "ready", "profile": map[string]string{"name": "ocr", "fingerprint": "fp"}, "attachment_id": "attachment", "build_id": "build", "artifact": map[string]string{"sha256": strings.Repeat("a", 64)}})
+			write(map[string]any{"source": map[string]any{"node_id": file.NodeID, "revision": 1, "version_id": file.VersionID, "blob_hash": file.ContentHash}, "state": "ready", "profile": map[string]string{"name": "ocr", "fingerprint": h.Fingerprint}, "attachment_id": "attachment", "build_id": "build", "artifact": map[string]string{"sha256": strings.Repeat("a", 64)}})
 		default:
 			t.Errorf("unexpected %s", req.URL.Path)
 			http.NotFound(w, req)
 		}
-	}))
-	defer srv.Close()
-	r.worker.client, err = docbankmedia.NewClient(srv.URL, nil)
-	require.NoError(t, err)
+	}
 	apply := func() {
 		require.NoError(t, st.EnrollDocbankImages(ctx, "dest", "ocr", "fp", files))
 		require.NoError(t, r.runBatch(ctx))
@@ -112,11 +78,19 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	assert.EqualValues(t, 1, counts().Historical)
 	apply()
 	assert.EqualValues(t, 1, counts().Reasons["consent_revoked"])
-	assert.Zero(t, starts.Load())
-	grant.Store(true)
+	assert.Empty(t, h.Jobs)
+	h.ConsentState = "active"
+	id := docbanktest.ProcessingJobID(file.VersionID, h.Fingerprint)
+	// Folder processing has already started the same build.
+	h.States[id] = [3]string{"running", "rendition", ""}
 	apply()
 	apply()
-	for i := range 3 {
+	for i, state := range []string{"partial", "completed", "completed"} {
+		h.States[id] = [3]string{state, "embedding", ""}
+		if i == 2 {
+			h.EmbeddingJobIDs = []string{"binding"}
+			h.CompletedBindings = 1
+		}
 		r.processingDue()
 		require.NoError(t, r.runBatch(ctx))
 		c := counts()
@@ -128,8 +102,28 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	}
 	apply()
 	assert.EqualValues(t, 1, counts().Embedded)
-	assert.EqualValues(t, 1, starts.Load())
-	assert.EqualValues(t, 3, polls.Load())
+	assert.Equal(t, []string{file.VersionID}, h.Jobs)
+	assert.Equal(t, []string{id, id, id}, h.Polls)
+	// An embedding failure on the next profile preserves the verified rendition.
+	h.Fingerprint = "changed"
+	id = docbanktest.ProcessingJobID(file.VersionID, h.Fingerprint)
+	h.States[id] = [3]string{"running", "embedding", ""}
+	require.NoError(t, r.runBatch(ctx))
+	h.States[id] = [3]string{"failed", "embedding", "provider_timeout"}
+	h.CompletedBindings = 0
+	r.processingDue()
+	require.NoError(t, r.runBatch(ctx))
+	assert.EqualValues(t, 1, counts().EmbeddingFailed)
+	assert.EqualValues(t, 1, counts().Extracted)
+	assert.EqualValues(t, 1, counts().Reasons["provider_timeout"])
+	h.States[id] = [3]string{"completed", "embedding", ""}
+	h.CompletedBindings = 1
+	require.NoError(t, st.EnrollDocbankImages(ctx, "dest", "ocr", h.Fingerprint, files))
+	require.NoError(t, r.runBatch(ctx))
+	r.processingDue()
+	require.NoError(t, r.runBatch(ctx))
+	assert.EqualValues(t, 1, counts().Embedded)
+	assert.Zero(t, counts().EmbeddingFailed)
 }
 
 func TestAttachmentMirrorImagePublication(t *testing.T) {

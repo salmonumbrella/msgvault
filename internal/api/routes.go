@@ -925,6 +925,7 @@ func rawRouteParameters(operationID string) []*huma.Param {
 		}, scopeParams()...)
 	case "searchMedia":
 		return []*huma.Param{
+			queryIntegerParam("conversation_id", "Limit to one conversation ID"),
 			queryStringParam("q", "Words to find in recordings and attachments", true),
 			queryStringParam("mode", "Search mode for recordings and attachments: lexical (default), semantic, or hybrid", false),
 			queryIntegerParam("person_id", "Durable person ID"),

@@ -51,10 +51,10 @@ func TestDocumentSearchPersonScopeUsesMessageAndDeliveryPK(t *testing.T) {
 	_, err = s.db.ExecContext(ctx, `ANALYZE`)
 	require.NoError(t, err)
 
-	scope := &personscope.Scope{
+	scope := &MediaSearchScope{Person: &personscope.Scope{
 		ParticipantIDs: []int64{person},
 		Directions:     []personscope.Direction{personscope.FromPerson},
-	}
+	}}
 	query, args := s.documentSearchVersionsQuery("attachments", scope)
 	joined := dbtest.ExplainQueryPlan(t, s.db.DB, s.Rebind(query), args...)
 	assert.Contains(t, joined, "MATERIALIZE scoped_messages", "person-scoped search must filter messages first:\n%s", joined)

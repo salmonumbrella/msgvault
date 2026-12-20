@@ -2374,7 +2374,9 @@ Schema 5.114.0 adds `images` to running mirror status and the owner-only
 Send `{"apply":false,"after":"","limit":20}` to preview a page of delivered
 images with live references. The response includes Docbank plans, providers,
 grant states, skip reasons and the last content hash in `after`. Resubmit
-with `apply` set to `true` to enroll that page and wake the mirror. Pass the
+with the same limit and cursor, the returned `preview_token`, and `apply`
+set to `true` to enroll that page and wake the mirror. A missing token or
+changed selection, plan or grant returns HTTP 409. Preview again. Pass the
 returned hash as `after` for the next page. The maximum limit is 100.
 Image backfill leaves upload discovery unchanged and never grants consent.
 
@@ -2509,7 +2511,8 @@ excerpt, and timing when Docbank recorded it. Pass `person_id` to scope to
 durable person bindings or `participant_id` to match the identity cluster used
 by Explore's **Person** filter; you cannot combine both. Repeated `direction`
 values filter by `from_person`, `to_person`, or `group` and require one of
-those IDs.
+those IDs. Supply one positive `conversation_id` to search recordings and
+attachments in a single chat, optionally intersecting a person filter.
 
 Recording search covers the full allowed population up to 4,096 distinct
 versions and source selectors. If your scope exceeds that ceiling, the endpoint

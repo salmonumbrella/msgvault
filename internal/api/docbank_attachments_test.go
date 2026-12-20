@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -201,7 +202,12 @@ func TestDocbankAttachmentFileReceipt(t *testing.T) {
 func TestDocbankImageBackfill(t *testing.T) {
 	ctx := t.Context()
 	f := storetest.New(t)
-	f.SeedDocumentAttachments(f.CreateMessage("shots"), []storetest.DocumentAttachment{{MIMEType: "image/png", VersionID: "one"}, {MIMEType: "image/png", VersionID: "two"}})
+	docs := make([]storetest.DocumentAttachment, 21)
+	for idx := range docs {
+		docs[idx] = storetest.DocumentAttachment{MIMEType: "image/png", VersionID: fmt.Sprint(idx + 1)}
+	}
+	f.SeedDocumentAttachments(f.CreateMessage("shots"), docs)
+	var active atomic.Bool
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/processing/profiles":
@@ -212,10 +218,14 @@ func TestDocbankImageBackfill(t *testing.T) {
 			}
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			input := "rendition_chunk"
-			if body.Selector.ContentVersionID == "two" {
+			state := "required"
+			if active.Load() {
+				state = "active"
+			}
+			if body.Selector.ContentVersionID == "2" {
 				input = "original_file"
 			}
-			assert.NoError(t, json.NewEncoder(w).Encode(docbankmedia.ProcessingPlan{Selector: body.Selector, ProfileFingerprint: "fp", Fingerprint: "plan", ConsentState: "required", DisclosedClasses: []string{"original_file"}, RetainedClasses: []string{"text"}, Flow: []docbankmedia.ProcessingFlowHop{{Capability: "rendition", ProviderID: "reader", TrustBoundary: "external", RuntimeDisclosure: docbankmedia.ProcessingRuntimeDisclosure{Model: "reader-v1"}}, {Capability: "embedding", InputClasses: []string{input}}}}))
+			assert.NoError(t, json.NewEncoder(w).Encode(docbankmedia.ProcessingPlan{Selector: body.Selector, ProfileFingerprint: "fp", Fingerprint: "plan", ConsentState: state, DisclosedClasses: []string{"original_file"}, RetainedClasses: []string{"text"}, Flow: []docbankmedia.ProcessingFlowHop{{Capability: "rendition", ProviderID: "reader", TrustBoundary: "external", RuntimeDisclosure: docbankmedia.ProcessingRuntimeDisclosure{Model: "reader-v1"}}, {Capability: "embedding", InputClasses: []string{input}}}}))
 		default:
 			t.Errorf("unexpected route %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -231,8 +241,10 @@ func TestDocbankImageBackfill(t *testing.T) {
 	s := NewServerWithOptions(ServerOptions{Config: cfg, Store: f.Store, Scheduler: sched, Logger: slog.New(slog.DiscardHandler)})
 	s.docbankAttachments = &DocbankAttachmentReader{Client: client, Store: f.Store, Destination: "attachments"}
 	router := s.Router()
+	var token string
+	limit := 20
 	post := func(apply bool, after string, status int) DocbankImagePage {
-		body := fmt.Sprintf(`{"apply":%t,"limit":1,"after":%q}`, apply, after)
+		body := fmt.Sprintf(`{"apply":%t,"limit":%d,"after":%q,"preview_token":%q}`, apply, limit, after, token)
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/integrations/docbank/attachments/backfill/images", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
@@ -247,23 +259,61 @@ func TestDocbankImageBackfill(t *testing.T) {
 	post(false, "", http.StatusConflict)
 	cfg.Integrations.Docbank.ImageProfile = "ocr"
 	preview := post(false, "", http.StatusOK)
-	require.Len(t, preview.Files, 1)
+	require.Len(t, preview.Files, 20)
 	assert.Equal(t, "blocked:consent_required", preview.Files[0].Reason)
 	assert.Equal(t, "reader-v1", preview.Files[0].Plan.Flow[0].RuntimeDisclosure.Model)
-	assert.Equal(t, preview.Files[0].ContentHash, preview.After)
+	assert.Equal(t, preview.Files[19].ContentHash, preview.After)
 	assert.Empty(t, sched.startedJobs)
 	counts, err := f.Store.DocbankImageCounts(ctx, "attachments", "ocr")
 	require.NoError(t, err)
-	assert.EqualValues(t, 2, counts.Historical)
+	assert.EqualValues(t, 21, counts.Historical)
+	post(true, "", http.StatusConflict)
+	token = preview.PreviewToken
+	limit = 1
+	post(true, "", http.StatusConflict)
+	limit = 20
+	post(true, preview.After, http.StatusConflict)
+	post(true, strings.Repeat("f", 64), http.StatusConflict)
+	active.Store(true)
+	post(true, "", http.StatusConflict)
+	active.Store(false)
+	first := preview.Files[0].ContentHash
+	exec := func(query string, args ...any) {
+		_, err := f.Store.DB().ExecContext(ctx, f.Store.Rebind(query), args...)
+		require.NoError(t, err)
+	}
+	exec(`UPDATE docbank_attachment_deliveries SET version_id='new' WHERE content_hash=?`, first)
+	post(true, "", http.StatusConflict)
+	exec(`UPDATE docbank_attachment_deliveries SET version_id='1' WHERE content_hash=?`, first)
+	exec(`UPDATE attachments SET attachment_state='pending' WHERE LOWER(content_hash)=?`, first)
+	post(true, "", http.StatusConflict)
+	assert.Empty(t, sched.startedJobs)
+	var enrolled int
+	require.NoError(t, f.Store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM docbank_attachment_processing").Scan(&enrolled))
+	assert.Zero(t, enrolled)
+	exec(`UPDATE attachments SET attachment_state='stored' WHERE LOWER(content_hash)=?`, first)
 	applied := post(true, "", http.StatusOK)
 	assert.Equal(t, preview.Files, applied.Files)
 	assert.True(t, applied.Applied)
+	post(true, "", http.StatusOK)
 	counts, err = f.Store.DocbankImageCounts(ctx, "attachments", "ocr")
 	require.NoError(t, err)
-	assert.EqualValues(t, 1, counts.Blocked)
-	assert.Equal(t, []string{DocbankAttachmentMirrorJob}, sched.startedJobs)
+	assert.EqualValues(t, 19, counts.Blocked)
+	assert.EqualValues(t, 1, counts.Skipped)
+	assert.Len(t, sched.startedJobs, 2)
 	second := post(false, applied.After, http.StatusOK)
 	require.Len(t, second.Files, 1)
-	assert.Equal(t, "skipped:non_text_embedding", second.Files[0].Reason)
+	token = second.PreviewToken
+	post(true, applied.After, http.StatusOK)
+	active.Store(true)
+	retry := post(false, applied.After, http.StatusOK)
+	assert.Equal(t, "blocked:consent_required", retry.Files[0].Outcome)
+	assert.Empty(t, retry.Files[0].Reason)
+	token = retry.PreviewToken
+	post(true, applied.After, http.StatusOK)
+	due, err := f.Store.DocbankImages(ctx, "attachments", "ocr", "fp", "", 20, true)
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	assert.Equal(t, "21", due[0].VersionID)
 	assert.Empty(t, post(false, second.After, http.StatusOK).Files)
 }

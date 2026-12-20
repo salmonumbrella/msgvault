@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/v2"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -121,24 +124,29 @@ func (s *Server) registerDocbankAttachmentRoutes(api huma.API) {
 }
 
 type DocbankImageBackfill struct {
-	Apply bool   `json:"apply"`
-	After string `json:"after" pattern:"^([a-f0-9]{64})?$"`
-	Limit int    `json:"limit" minimum:"1" maximum:"100" default:"20"`
+	PreviewToken string `json:"preview_token,omitempty"`
+	Apply        bool   `json:"apply"`
+	After        string `json:"after" pattern:"^([a-f0-9]{64})?$"`
+	Limit        int    `json:"limit" minimum:"1" maximum:"100" default:"20"`
 }
 
 type DocbankImagePreview struct {
-	Name        string                          `json:"name"`
-	ContentHash string                          `json:"content_hash"`
-	Selector    docbankmedia.ProcessingSelector `json:"selector"`
-	Plan        docbankmedia.ProcessingPlan     `json:"plan"`
-	Reason      string                          `json:"reason"`
+	Outcome        string                          `json:"outcome"`
+	TextState      string                          `json:"text_state"`
+	EmbeddingState string                          `json:"embedding_state"`
+	Name           string                          `json:"name"`
+	ContentHash    string                          `json:"content_hash"`
+	Selector       docbankmedia.ProcessingSelector `json:"selector"`
+	Plan           docbankmedia.ProcessingPlan     `json:"plan"`
+	Reason         string                          `json:"reason"`
 }
 
 type DocbankImagePage struct {
-	Applied bool                           `json:"applied"`
-	After   string                         `json:"after"`
-	Files   []DocbankImagePreview          `json:"files"`
-	Profile docbankmedia.ProcessingProfile `json:"profile"`
+	PreviewToken string                         `json:"preview_token"`
+	Applied      bool                           `json:"applied"`
+	After        string                         `json:"after"`
+	Files        []DocbankImagePreview          `json:"files"`
+	Profile      docbankmedia.ProcessingProfile `json:"profile"`
 }
 
 func (s *Server) registerImageBackfill(api huma.API) {
@@ -162,18 +170,30 @@ func (s *Server) registerImageBackfill(api huma.API) {
 			return nil, huma.Error500InternalServerError("read delivered images")
 		}
 		page := DocbankImagePage{Applied: in.Body.Apply, Profile: profile, Files: []DocbankImagePreview{}}
-		for idx, d := range files {
+		for _, d := range files {
 			sel := docbankmedia.ProcessingSelector{NodeID: d.NodeID, ContentVersionID: d.VersionID, Profile: name}
 			plan, reason, err := r.Client.PlanImage(ctx, sel, profile)
 			if err != nil {
 				reason = "blocked:" + docbankmedia.ImageErrorReason(err)
 			}
-			files[idx].Outcome = reason
-			if reason == "" && (d.Outcome == "completed" || d.Outcome == "requested" || d.Outcome == "queued") {
-				reason = d.Outcome
-			}
+
 			page.Files = append(page.Files, DocbankImagePreview{Name: d.Name, ContentHash: d.ContentHash, Selector: sel, Plan: plan, Reason: reason})
 			page.After = d.ContentHash
+		}
+		// Bind the review to receipts and disclosure, excluding mutable job progress.
+		reviewed, err := json.Marshal([]any{r.Destination, name, in.Body.After, in.Body.Limit, profile, page.Files}, json.Deterministic(true))
+		if err != nil {
+			return nil, huma.Error500InternalServerError("encode image preview")
+		}
+		digest := sha256.Sum256(reviewed)
+		page.PreviewToken = hex.EncodeToString(digest[:])
+		if in.Body.Apply && in.Body.PreviewToken != page.PreviewToken {
+			return nil, huma.Error409Conflict("missing or stale preview token, preview this page again")
+		}
+		for idx, d := range files {
+			item := &page.Files[idx]
+			item.Outcome, item.TextState, item.EmbeddingState = d.Outcome, d.TextState, d.EmbeddingState
+			files[idx].Outcome = item.Reason
 		}
 		if in.Body.Apply && len(files) > 0 {
 			if err := r.Store.EnrollDocbankImages(ctx, r.Destination, name, profile.Fingerprint, files); err != nil {

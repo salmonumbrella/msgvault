@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/docbankmedia"
-	"go.kenn.io/msgvault/internal/personscope"
+
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
@@ -1337,7 +1337,7 @@ func TestMediaSearchLocalMappingAfterDocbankBudget(t *testing.T) {
 			slowCtx, slowCancel := context.WithTimeout(t.Context(), time.Second)
 			defer slowCancel()
 			slow := func() { <-slowCtx.Done() }
-			resolve := func() (*personscope.Scope, error) {
+			resolve := func() (*store.MediaSearchScope, error) {
 				// The request still has time for local queries when Docbank's budget ends.
 				<-remoteCtx.Done()
 				return nil, nil //nolint:nilnil // No Person filter searches the full visible archive.
@@ -1873,9 +1873,12 @@ func TestMediaSearchGuardBypassesOperationGate(t *testing.T) {
 	assert.Equal(http.StatusTooManyRequests, w.Code, w.Body.String())
 }
 
-func TestMediaSearchImageTextScopedToParticipant(t *testing.T) {
+func TestMediaSearchImageTextScopedToConversation(t *testing.T) {
 	f := newMediaSearchFixture(t)
 	server := f.server(false)
+	server.mediaSearchRateLimiter.Close()
+	server.mediaSearchRateLimiter = NewRateLimiter(20, 20)
+	t.Cleanup(server.mediaSearchRateLimiter.Close)
 	first, second := f.document(t, server)
 	server.docbankAttachments.SearchProfile = "ocr"
 	participant := f.f.EnsureParticipant("reader@example.com", "Reader", "example.com")
@@ -1884,11 +1887,22 @@ func TestMediaSearchImageTextScopedToParticipant(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET conversation_id=? WHERE id=?`), other, second)
 	require.NoError(t, err)
-	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET sender_id=? WHERE id=?`), participant, first)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET sender_id=? WHERE id IN (?,?)`), participant, first, second)
 	require.NoError(t, err)
 	_, err = st.DB().ExecContext(t.Context(), `UPDATE docbank_attachment_deliveries SET mime_type='image/png' WHERE destination_key='attachments'`)
 	require.NoError(t, err)
 	f.documentReport.Results[0].Excerpt = "orchid ferry at noon"
+	for _, bad := range []string{"", "0", "-1", "abc", "1&conversation_id=2"} {
+		code, _, _ := searchMediaFor(t, server, "q=orchid&conversation_id="+bad)
+		assert.Equal(t, http.StatusBadRequest, code)
+	}
+	_, all, raw := searchMediaFor(t, server, "q=orchid")
+	require.NotNil(t, all.Attachments, raw)
+	require.Len(t, all.Attachments.Results, 2)
+	server.docbankAttachments.Folder = "/mirror"
+	hash := strings.Repeat("b", 64)
+	require.NoError(t, st.UpsertAttachmentRecord(t.Context(), second, store.AttachmentWrite{ContentHash: hash, Filename: "other.png", StoragePath: "bb/" + hash, State: "stored"}))
+	require.NoError(t, st.RecordDocbankAttachment(t.Context(), "attachments", store.DocbankAttachmentDelivery{ContentHash: hash, MIMEType: "image/png"}, store.DocbankAttachmentRef{NodeID: 8, VersionID: "00000000-0000-4000-8000-000000000002"}, ""))
 	for _, mode := range []string{"lexical", "semantic"} {
 		query := "orchid+ferry"
 		if mode == "semantic" {
@@ -1897,11 +1911,24 @@ func TestMediaSearchImageTextScopedToParticipant(t *testing.T) {
 			f.documentReport.Coverage = docbankmedia.SearchCoverage{State: "complete", BindingRequired: true, ScopedDocuments: 1, CompleteDocuments: 1}
 			f.documentReport.Results[0].Evidence = []docbankmedia.SearchEvidence{{Kind: "embedding"}}
 		}
-		code, response, raw := searchMediaFor(t, server, fmt.Sprintf("q=%s&mode=%s&participant_id=%d&direction=from_person", query, mode, participant))
+		code, response, raw := searchMediaFor(t, server, fmt.Sprintf("q=%s&mode=%s&conversation_id=%d", query, mode, f.f.ConvID))
 		require.Equal(t, http.StatusOK, code, raw)
 		require.NotNil(t, response.Attachments)
 		require.Len(t, response.Attachments.Results, 1, raw)
 		assert.Equal(t, first, response.Attachments.Results[0].MessageID)
-		assert.NotEqual(t, other, response.Attachments.Results[0].ConversationID)
+		assert.Equal(t, f.f.ConvID, response.Attachments.Results[0].ConversationID)
+		assert.Equal(t, []string{f.documentReport.Results[0].ContentVersionID}, f.documentRequests[len(f.documentRequests)-1].Fence.ContentVersionIDs)
 	}
+	otherSender := f.f.EnsureParticipant("other@example.com", "Other", "example.com")
+	query := fmt.Sprintf("q=boat&mode=semantic&conversation_id=%d", f.f.ConvID)
+	_, none, raw := searchMediaFor(t, server, query+fmt.Sprintf("&participant_id=%d&direction=from_person", otherSender))
+	require.NotNil(t, none.Attachments, raw)
+	assert.Empty(t, none.Attachments.Results)
+	f.duringDocumentSearch = func() {
+		_, err := st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET conversation_id=? WHERE id=?`), other, first)
+		assert.NoError(t, err)
+	}
+	_, moved, raw := searchMediaFor(t, server, query)
+	require.NotNil(t, moved.Attachments, raw)
+	assert.Empty(t, moved.Attachments.Results)
 }

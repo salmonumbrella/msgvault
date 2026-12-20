@@ -8,6 +8,7 @@ export interface DocbankImagePage {
   after: string;
   applied: boolean;
   files: DocbankImagePreview[];
+  preview_token: string;
   profile: ProcessingProfile;
   [key: string]: unknown;
 }

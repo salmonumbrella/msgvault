@@ -68,7 +68,7 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 		}
 		if i := result.Images; i != nil {
 			out := cmd.OutOrStdout()
-			if _, err := fmt.Fprintf(out, "Image profile: %s\nOff: %d\nHistorical: %d\nQueued: %d\nBlocked: %d\nSkipped: %d\nFailed images: %d\nPublished: %d\nText extracted: %d\nVerified empty: %d\nUnavailable: %d\nEmbeddings unconfigured: %d\nEmbeddings pending: %d\nEmbeddings unresolved: %d\nEmbedded: %d\n", textutil.SanitizeTerminal(i.Profile), i.Off, i.Historical, i.Queued, i.Blocked, i.Skipped, i.Failed, i.Published, i.Extracted, i.VerifiedEmpty, i.Unavailable, i.EmbeddingUnconfigured, i.EmbeddingPending, i.EmbeddingUnresolved, i.Embedded); err != nil {
+			if _, err := fmt.Fprintf(out, "Image profile: %s\nOff: %d\nHistorical: %d\nQueued: %d\nBlocked: %d\nSkipped: %d\nFailed images: %d\nPublished: %d\nText extracted: %d\nVerified empty: %d\nUnavailable: %d\nEmbeddings unconfigured: %d\nEmbeddings pending: %d\nEmbeddings unresolved: %d\nEmbeddings failed: %d\nEmbedded: %d\n", textutil.SanitizeTerminal(i.Profile), i.Off, i.Historical, i.Queued, i.Blocked, i.Skipped, i.Failed, i.Published, i.Extracted, i.VerifiedEmpty, i.Unavailable, i.EmbeddingUnconfigured, i.EmbeddingPending, i.EmbeddingUnresolved, i.EmbeddingFailed, i.Embedded); err != nil {
 				return err
 			}
 			for _, reason := range slices.Sorted(maps.Keys(i.Reasons)) {
@@ -82,9 +82,18 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 		return nil
 	}}
 	var images, apply, backfillJSON bool
-	var after string
+	var after, previewToken string
 	var limit int
 	backfill := &cobra.Command{Use: "backfill", Short: "Schedule discovery of all stored attachments and retry failed uploads", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if !images && (cmd.Flags().Changed("apply") || cmd.Flags().Changed(flagJSON) || cmd.Flags().Changed("after") || cmd.Flags().Changed("limit") || cmd.Flags().Changed("preview-token")) {
+			return fmt.Errorf("--apply, --preview-token, --json, --after and --limit require --images")
+		}
+		if apply && previewToken == "" {
+			return fmt.Errorf("--apply requires --preview-token from a fresh preview")
+		}
+		if !apply && cmd.Flags().Changed("preview-token") {
+			return fmt.Errorf("--preview-token requires --apply")
+		}
 		client, cleanup, err := open(cmd.Context())
 		if err != nil {
 			return err
@@ -94,7 +103,7 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 			if limit < 1 || limit > 100 {
 				return fmt.Errorf("--limit must be between 1 and 100")
 			}
-			page, err := client.BackfillDocbankImages(cmd.Context(), apply, after, limit)
+			page, err := client.BackfillDocbankImages(cmd.Context(), apply, after, limit, previewToken)
 			if err != nil {
 				return err
 			}
@@ -112,6 +121,9 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 			for _, file := range page.Files {
 				p := file.Plan
 				fmt.Fprintf(&b, "%s %s (node %d, version %s, profile %s) %s\n", file.ContentHash, file.Name, file.Selector.NodeID, file.Selector.ContentVersionID, file.Selector.Profile, file.Reason)
+				if file.Outcome != "" {
+					fmt.Fprintf(&b, "  Saved: %s  Text: %s  Embeddings: %s\n", file.Outcome, file.TextState, file.EmbeddingState)
+				}
 				fmt.Fprintf(&b, "  Grant: %s  Disclosed: %v  Retained: %v\n", p.ConsentState, p.DisclosedClasses, p.RetainedClasses)
 				for _, hop := range p.Flow {
 					rt := hop.RuntimeDisclosure
@@ -119,13 +131,17 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 				}
 			}
 			if page.After != "" {
+				if !page.Applied {
+					fmt.Fprintf(&b, "Apply: msgvault docbank attachments backfill --images --limit %d", limit)
+					if after != "" {
+						fmt.Fprintf(&b, " --after %s", after)
+					}
+					fmt.Fprintf(&b, " --apply --preview-token %s\n", page.PreviewToken)
+				}
 				fmt.Fprintf(&b, "Next page: --after %s\n", page.After)
 			}
 			_, err = fmt.Fprint(out, textutil.SanitizeTerminalMultiline(b.String()))
 			return err
-		}
-		if apply || backfillJSON || cmd.Flags().Changed("after") || cmd.Flags().Changed("limit") {
-			return fmt.Errorf("--apply, --json, --after and --limit require --images")
 		}
 		if err := client.BackfillDocbankAttachments(cmd.Context()); err != nil {
 			return err
@@ -137,6 +153,7 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 	}}
 	backfill.Flags().BoolVar(&images, "images", false, "Preview delivered images for text extraction")
 	backfill.Flags().BoolVar(&apply, "apply", false, "Enroll this image page and retry settled failures")
+	backfill.Flags().StringVar(&previewToken, "preview-token", "", "Token from the image preview being applied")
 	backfill.Flags().StringVar(&after, "after", "", "Start after this image content hash")
 	backfill.Flags().IntVar(&limit, "limit", 20, "Images per page (1 to 100)")
 	backfill.Flags().BoolVar(&backfillJSON, flagJSON, false, "Output the image page as JSON")

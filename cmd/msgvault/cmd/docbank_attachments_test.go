@@ -125,13 +125,19 @@ func TestDocbankAttachmentStatusCLI(t *testing.T) {
 			want:     `"last_error":"upload failed"`,
 		},
 		{
+			name: "image preview command", args: []string{"attachments", "backfill", "--images", "--limit", "3", "--after", strings.Repeat("b", 64)},
+			method: http.MethodPost, path: "/api/v1/integrations/docbank/attachments/backfill/images", status: http.StatusOK,
+			response: `{"applied":false,"after":"next","preview_token":"reviewed","files":[],"profile":{"rendition":true,"fingerprint":"fp","embedding_bindings":[],"query_embedding_bindings":[]}}`,
+			want:     "Apply: msgvault docbank attachments backfill --images --limit 3 --after " + strings.Repeat("b", 64) + " --apply --preview-token reviewed\nNext page: --after next",
+		},
+		{
 			name: "image preview", args: []string{"attachments", "backfill", "--images", "--json"},
 			method: http.MethodPost, path: "/api/v1/integrations/docbank/attachments/backfill/images", status: http.StatusOK,
 			response: `{"applied":false,"after":"","files":[],"profile":{"rendition":true,"fingerprint":"fp","embedding_bindings":[],"query_embedding_bindings":[]}}`,
 			want:     `"applied":false`,
 		},
 		{
-			name: "image apply", args: []string{"attachments", "backfill", "--images", "--apply", "--limit", "3", "--after", strings.Repeat("a", 64)},
+			name: "image apply", args: []string{"attachments", "backfill", "--images", "--apply", "--preview-token", "reviewed", "--limit", "3", "--after", strings.Repeat("a", 64)},
 			method: http.MethodPost, path: "/api/v1/integrations/docbank/attachments/backfill/images", status: http.StatusOK,
 			response: `{"applied":true,"after":"","files":[],"profile":{"rendition":true,"fingerprint":"fp","embedding_bindings":[],"query_embedding_bindings":[]}}`,
 			want:     "Applied (0 images)",
@@ -158,8 +164,10 @@ func TestDocbankAttachmentStatusCLI(t *testing.T) {
 				if strings.HasSuffix(tc.path, "/images") {
 					raw, err := io.ReadAll(r.Body)
 					assert.NoError(err)
-					if tc.name == "image apply" {
-						assert.JSONEq(`{"apply":true,"limit":3,"after":"`+strings.Repeat("a", 64)+`"}`, string(raw))
+					if tc.name == "image preview command" {
+						assert.JSONEq(`{"apply":false,"limit":3,"after":"`+strings.Repeat("b", 64)+`"}`, string(raw))
+					} else if tc.name == "image apply" {
+						assert.JSONEq(`{"apply":true,"preview_token":"reviewed","limit":3,"after":"`+strings.Repeat("a", 64)+`"}`, string(raw))
 					} else {
 						assert.JSONEq(`{"apply":false,"after":"","limit":20}`, string(raw))
 					}
@@ -261,4 +269,15 @@ func TestDocbankAttachmentGateDrain(t *testing.T) {
 	assert.NotContains(err.Error(), docbankAttachmentGateLabel)
 	assert.Equal(1, strings.Count(logs.String(), "Docbank attachment mirror unavailable"))
 	assert.Contains(logs.String(), "operation gate unavailable for "+docbankAttachmentGateLabel)
+}
+
+func TestDocbankAttachmentBackfillGuards(t *testing.T) {
+	for _, args := range [][]string{{"--apply=false"}, {"--json=false"}, {"--preview-token=x"}, {"--images", "--apply"}} {
+		cmd := newDocbankCmd(func(context.Context) (*daemonclient.Client, func(), error) {
+			t.Fatal("invalid arguments must not open the daemon")
+			return nil, nil, nil
+		})
+		cmd.SetArgs(append([]string{"attachments", "backfill"}, args...))
+		require.Error(t, cmd.ExecuteContext(t.Context()))
+	}
 }

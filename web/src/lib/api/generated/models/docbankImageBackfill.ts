@@ -11,4 +11,5 @@ export interface DocbankImageBackfill {
    * @maximum 100
    */
   limit: number;
+  preview_token?: string;
 }

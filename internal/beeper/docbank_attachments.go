@@ -595,16 +595,7 @@ func (w *AttachmentMirror) processProfile(ctx context.Context, deadline time.Tim
 			if !time.Now().Before(deadline) {
 				return true, errors.Join(failures.reported, failures.streak)
 			}
-			var answer documentProcessingAnswer
-			var jobID string
-			var err error
-			if images {
-				answer, jobID, err = w.processImage(ctx, &d, profile, deadline)
-			} else {
-				var job docbankmedia.JobStatus
-				job, jobID, err = w.askProcessing(ctx, d, deadline)
-				answer = processingAnswer(job, err)
-			}
+			answer, jobID, err := w.processFile(ctx, &d, profile, images, deadline)
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
@@ -647,18 +638,25 @@ func (w *AttachmentMirror) processProfile(ctx context.Context, deadline time.Tim
 	}
 }
 
-// askProcessing polls a saved job, or plans and starts one when there is none
-// or Docbank lost it, as restoring an older backup does.
-func (w *AttachmentMirror) askProcessing(ctx context.Context, d store.DocbankAttachmentProcessing, deadline time.Time) (docbankmedia.JobStatus, string, error) {
+// Poll a saved job before planning. Only a missing job loses its durable ID.
+func (w *AttachmentMirror) processFile(ctx context.Context, d *store.DocbankAttachmentProcessing, p docbankmedia.ProcessingProfile, images bool, deadline time.Time) (documentProcessingAnswer, string, error) {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	if d.JobID != "" {
 		job, err := w.client.JobStatus(ctx, d.JobID)
 		if !docbankmedia.IsNotFound(err) {
-			return job, d.JobID, err
+			if images {
+				return w.imageAnswer(ctx, d, p, job, err), d.JobID, err
+			}
+			return processingAnswer(job, err), d.JobID, err
 		}
+		d.RecheckUntil = 0
 	}
-	return w.startProcessing(ctx, d)
+	if images {
+		return w.startImage(ctx, *d, p)
+	}
+	job, id, err := w.startProcessing(ctx, *d)
+	return processingAnswer(job, err), id, err
 }
 
 // startProcessing plans the file's processing and starts a job.

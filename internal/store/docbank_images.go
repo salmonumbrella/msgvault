@@ -98,28 +98,29 @@ func (s *Store) RecordDocbankImage(ctx context.Context, dest, profile string, d 
 }
 
 type DocbankImageSummary struct {
-	Profile       string           `json:"profile"`
-	Off           int64            `json:"off"`
-	Historical    int64            `json:"historical"`
-	Queued        int64            `json:"queued"`
-	Blocked       int64            `json:"blocked"`
-	Skipped       int64            `json:"skipped"`
-	Failed        int64            `json:"failed"`
-	Published     int64            `json:"published"`
-	Extracted     int64            `json:"extracted"`
-	VerifiedEmpty int64            `json:"verified_empty"`
-	Unavailable   int64            `json:"unavailable"`
-	Unconfigured  int64            `json:"embedding_unconfigured"`
-	Pending       int64            `json:"embedding_pending"`
-	Unresolved    int64            `json:"embedding_unresolved"`
-	Embedded      int64            `json:"embedded"`
-	Reasons       map[string]int64 `json:"reasons"`
-	Retry         string           `json:"retry"`
-	PixelSearch   string           `json:"pixel_search"`
+	Profile         string           `json:"profile"`
+	Off             int64            `json:"off"`
+	Historical      int64            `json:"historical"`
+	Queued          int64            `json:"queued"`
+	Blocked         int64            `json:"blocked"`
+	Skipped         int64            `json:"skipped"`
+	Failed          int64            `json:"failed"`
+	Published       int64            `json:"published"`
+	Extracted       int64            `json:"extracted"`
+	VerifiedEmpty   int64            `json:"verified_empty"`
+	Unavailable     int64            `json:"unavailable"`
+	Unconfigured    int64            `json:"embedding_unconfigured"`
+	Pending         int64            `json:"embedding_pending"`
+	Unresolved      int64            `json:"embedding_unresolved"`
+	EmbeddingFailed int64            `json:"embedding_failed"`
+	Embedded        int64            `json:"embedded"`
+	Reasons         map[string]int64 `json:"reasons"`
+	Retry           string           `json:"retry"`
+	PixelSearch     string           `json:"pixel_search"`
 }
 
 func (s *Store) DocbankImageCounts(ctx context.Context, dest, profile string) (DocbankImageSummary, error) {
-	r := DocbankImageSummary{Profile: profile, Reasons: map[string]int64{}, Retry: "msgvault docbank attachments backfill --images --apply", PixelSearch: "msgvault multimodal status"}
+	r := DocbankImageSummary{Profile: profile, Reasons: map[string]int64{}, Retry: "Resolve the reported cause. Run msgvault docbank attachments backfill --images, review each page and use its --apply --preview-token command to retry failures. Repeat with each printed --after hash until empty.", PixelSearch: "msgvault multimodal status"}
 	rows, err := s.db.QueryContext(ctx, s.Rebind(`SELECT COALESCE(p.outcome,''),COALESCE(p.text_state,''),COALESCE(p.embedding_state,''),
  COALESCE(p.fingerprint<>(SELECT value FROM archive_metadata WHERE key=?),FALSE),COUNT(*)`+imageJoin+s.documentSearchVisible()+` GROUP BY 1,2,3,4`), "docbank-processing:"+dest+":"+profile, profile, dest)
 	if err != nil {
@@ -178,6 +179,8 @@ func (s *Store) DocbankImageCounts(ctx context.Context, dest, profile string) (D
 			r.Pending += n
 		case "unresolved":
 			r.Unresolved += n
+		case "failed":
+			r.EmbeddingFailed += n
 		case "embedded":
 			r.Embedded += n
 		}

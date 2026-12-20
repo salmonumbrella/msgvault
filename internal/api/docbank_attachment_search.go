@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/docbankmedia"
-	"go.kenn.io/msgvault/internal/personscope"
+
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -48,16 +48,16 @@ func docbankCallContext(ctx, remoteCtx context.Context) (context.Context, contex
 // SearchAttachments searches delivered mirrored attachments. Unscoped archive
 // searches with a configured mirror folder query Docbank once under that folder
 // and map hits to currently visible messages, falling back to an eligible
-// version fence if excluded files crowd out visible results. Person-scoped or
+// version fence if excluded files crowd out visible results. Filtered or
 // folderless searches fence exact delivered versions in bounded batches.
-func (reader *DocbankAttachmentReader) SearchAttachments(ctx, remoteCtx context.Context, query, mode string, limit int, scope *personscope.Scope, resolve func() (*personscope.Scope, error)) (MediaAttachmentSearch, error) {
+func (reader *DocbankAttachmentReader) SearchAttachments(ctx, remoteCtx context.Context, query, mode string, limit int, scope *store.MediaSearchScope, resolve func() (*store.MediaSearchScope, error)) (MediaAttachmentSearch, error) {
 	if scope == nil && reader.Folder != "" {
 		return reader.searchFolderAttachments(ctx, remoteCtx, query, mode, limit, resolve)
 	}
 	return reader.searchFencedAttachments(ctx, remoteCtx, query, mode, limit, scope, resolve, nil)
 }
 
-func (reader *DocbankAttachmentReader) searchFencedAttachments(ctx, remoteCtx context.Context, query, mode string, limit int, scope *personscope.Scope, resolve func() (*personscope.Scope, error), fallbackHits []docbankmedia.SearchHit) (MediaAttachmentSearch, error) {
+func (reader *DocbankAttachmentReader) searchFencedAttachments(ctx, remoteCtx context.Context, query, mode string, limit int, scope *store.MediaSearchScope, resolve func() (*store.MediaSearchScope, error), fallbackHits []docbankmedia.SearchHit) (MediaAttachmentSearch, error) {
 	response := MediaAttachmentSearch{Results: []MediaAttachmentResult{}, RequestedMode: mode, ActualMode: "unavailable", Coverage: docbankmedia.SearchCoverage{State: "unknown"}, Degradations: []string{}}
 	fail := func(err error) (MediaAttachmentSearch, error) {
 		response.Error = attachmentSearchError(err)
@@ -158,7 +158,7 @@ func applyAttachmentSearchReport(response *MediaAttachmentSearch, requestedMode 
 		(report.ActualMode != mediaSearchModeLexical && report.Coverage.State != "complete")
 }
 
-func (reader *DocbankAttachmentReader) searchFolderAttachments(ctx, remoteCtx context.Context, query, mode string, limit int, resolve func() (*personscope.Scope, error)) (MediaAttachmentSearch, error) {
+func (reader *DocbankAttachmentReader) searchFolderAttachments(ctx, remoteCtx context.Context, query, mode string, limit int, resolve func() (*store.MediaSearchScope, error)) (MediaAttachmentSearch, error) {
 	response := MediaAttachmentSearch{Results: []MediaAttachmentResult{}, RequestedMode: mode, ActualMode: "unavailable", Coverage: docbankmedia.SearchCoverage{State: "unknown"}, Degradations: []string{}}
 	hasVisible, err := reader.Store.HasVisibleDocumentSearchVersion(ctx, reader.Destination)
 	if err != nil {
@@ -224,7 +224,7 @@ func (reader *DocbankAttachmentReader) searchFolderAttachments(ctx, remoteCtx co
 
 // visible replaces response.Results with the hits' attachments in the current
 // scope, in the supplied hit order.
-func (reader *DocbankAttachmentReader) visible(ctx context.Context, response *MediaAttachmentSearch, hits []docbankmedia.SearchHit, limit int, resolve func() (*personscope.Scope, error)) error {
+func (reader *DocbankAttachmentReader) visible(ctx context.Context, response *MediaAttachmentSearch, hits []docbankmedia.SearchHit, limit int, resolve func() (*store.MediaSearchScope, error)) error {
 	response.Results = []MediaAttachmentResult{}
 	scope, err := resolve()
 	if err != nil {

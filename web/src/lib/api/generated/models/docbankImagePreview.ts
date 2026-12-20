@@ -6,9 +6,12 @@ import type { ProcessingSelector } from "./processingSelector";
 
 export interface DocbankImagePreview {
   content_hash: string;
+  embedding_state: string;
   name: string;
+  outcome: string;
   plan: ProcessingPlan;
   reason: string;
   selector: ProcessingSelector;
+  text_state: string;
   [key: string]: unknown;
 }

@@ -12,9 +12,27 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+type ProcessingSelector struct {
+	NodeID           int64  `json:"node_id"`
+	ContentVersionID string `json:"content_version_id"`
+	Profile          string `json:"profile"`
+}
+
+type FlowHop struct {
+	Capability   string   `json:"capability"`
+	InputClasses []string `json:"input_classes"`
+}
+
 // ProcessingHandler models Docbank's profile, plan, job stream, and status routes.
 // Configure fields between worker passes; request records are guarded by Mu.
 type ProcessingHandler struct {
+	Profile           string
+	Selector          *ProcessingSelector
+	ConsentState      string
+	Flow              []FlowHop
+	Bindings          []string
+	EmbeddingJobIDs   []string
+	CompletedBindings int
 	JobFaults         map[string]int
 	PollFaults        map[string]int
 	Reasons           map[string]string
@@ -38,7 +56,7 @@ func ProcessingJobID(version, fingerprint string) string {
 
 func NewProcessingHandler(t *testing.T) *ProcessingHandler {
 	t.Helper()
-	return &ProcessingHandler{JobFaults: map[string]int{}, PollFaults: map[string]int{}, Reasons: map[string]string{}, T: t, Fingerprint: strings.Repeat("a", 64), Rendition: true, PlanFingerprint: strings.Repeat("b", 64), Faults: map[string]int{}, States: map[string][3]string{}}
+	return &ProcessingHandler{Profile: "documents", JobFaults: map[string]int{}, PollFaults: map[string]int{}, Reasons: map[string]string{}, T: t, Fingerprint: strings.Repeat("a", 64), Rendition: true, PlanFingerprint: strings.Repeat("b", 64), Faults: map[string]int{}, States: map[string][3]string{}}
 }
 
 func (h *ProcessingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -48,25 +66,24 @@ func (h *ProcessingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/v1/processing/profiles":
 		assert.Equal(h.T, http.MethodGet, r.Method)
-		assert.NoError(h.T, json.MarshalWrite(w, []map[string]any{{"name": "documents", "fingerprint": h.Fingerprint, "rendition": h.Rendition}}))
+		assert.NoError(h.T, json.MarshalWrite(w, []map[string]any{{"name": h.Profile, "embedding_bindings": h.Bindings, "query_embedding_bindings": h.Bindings, "fingerprint": h.Fingerprint, "rendition": h.Rendition}}))
 	case "/api/v1/processing/plans", "/api/v1/processing/jobs":
 		assert.Equal(h.T, http.MethodPost, r.Method)
 		var input struct {
-			Selector struct {
-				NodeID  int64  `json:"node_id"`
-				Version string `json:"content_version_id"`
-				Profile string `json:"profile"`
-			} `json:"selector"`
-			Fingerprint string `json:"plan_fingerprint"`
-			Consent     *bool  `json:"consent"`
+			Selector    ProcessingSelector `json:"selector"`
+			Fingerprint string             `json:"plan_fingerprint"`
+			Consent     *bool              `json:"consent"`
 		}
 		if !assert.NoError(h.T, json.UnmarshalRead(r.Body, &input)) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		assert.Positive(h.T, input.Selector.NodeID)
-		assert.Equal(h.T, "documents", input.Selector.Profile)
-		version := input.Selector.Version
+		assert.Equal(h.T, h.Profile, input.Selector.Profile)
+		if h.Selector != nil {
+			assert.Equal(h.T, *h.Selector, input.Selector)
+		}
+		version := input.Selector.ContentVersionID
 		if r.URL.Path == "/api/v1/processing/plans" {
 			h.Plans = append(h.Plans, version)
 			if status := h.Faults[version]; status != 0 {
@@ -74,7 +91,7 @@ func (h *ProcessingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				assert.NoError(h.T, json.MarshalWrite(w, map[string]string{"code": h.Reasons[version]}))
 				return
 			}
-			assert.NoError(h.T, json.MarshalWrite(w, map[string]string{"fingerprint": h.PlanFingerprint, "rendition_ineligible_reason": h.IneligibleReasons[version]}))
+			assert.NoError(h.T, json.MarshalWrite(w, map[string]any{"selector": input.Selector, "profile_fingerprint": h.Fingerprint, "fingerprint": h.PlanFingerprint, "flow": h.Flow, "consent_state": h.ConsentState, "rendition_ineligible_reason": h.IneligibleReasons[version]}))
 		} else {
 			assert.Equal(h.T, h.PlanFingerprint, input.Fingerprint)
 			if assert.NotNil(h.T, input.Consent) {
@@ -104,6 +121,7 @@ func (h *ProcessingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		if id, ok := strings.CutPrefix(r.URL.Path, "/api/v1/processing/jobs/"); ok {
+			assert.Equal(h.T, http.MethodGet, r.Method)
 			h.Polls = append(h.Polls, id)
 			if status := h.PollFaults[id]; status != 0 {
 				w.WriteHeader(status)
@@ -115,7 +133,7 @@ func (h *ProcessingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				assert.NoError(h.T, json.MarshalWrite(w, map[string]string{"code": "not_found"}))
 				return
 			}
-			WriteJobStatus(w, id, state[0], state[1], state[2])
+			assert.NoError(h.T, json.MarshalWrite(w, map[string]any{"job_id": id, "state": state[0], "phase": state[1], "failure_code": state[2], "embedding_job_ids": h.EmbeddingJobIDs, "completed_bindings": h.CompletedBindings}))
 		} else {
 			http.Error(w, "unexpected processing route "+r.URL.Path, http.StatusNotFound)
 		}

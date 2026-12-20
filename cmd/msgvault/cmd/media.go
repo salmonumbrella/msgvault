@@ -20,8 +20,15 @@ func newMediaCmd(open func(context.Context) (*daemonclient.Client, func(), error
 	parent := &cobra.Command{Use: "media", Short: "Search transcripts and mirrored document text"}
 	var request daemonclient.MediaSearchOptions
 	var directions []string
+	var conversations []int64
 	var jsonOutput bool
 	search := &cobra.Command{Use: "search <query>", Short: "Find transcript and document text in visible messages", Args: cobra.MinimumNArgs(1), RunE: func(command *cobra.Command, args []string) (result error) {
+		if command.Flags().Changed("conversation") {
+			if len(conversations) != 1 || conversations[0] <= 0 {
+				return errors.New("--conversation requires one positive conversation ID")
+			}
+			request.ConversationID = conversations[0]
+		}
 		request.Query = strings.Join(args, " ")
 		if request.Limit < 1 || (command.Flags().Changed("person") && request.PersonID <= 0) {
 			return errors.New("limit and explicit --person must be positive")
@@ -100,6 +107,7 @@ func newMediaCmd(open func(context.Context) (*daemonclient.Client, func(), error
 		return nil
 	}}
 	search.Flags().StringVar(&request.Mode, "mode", "lexical", "Search mode: lexical, semantic, or hybrid")
+	search.Flags().Int64SliceVar(&conversations, "conversation", nil, "Limit to one conversation ID")
 	search.Flags().Int64Var(&request.PersonID, "person", 0, "Limit to one durable person")
 	search.Flags().StringSliceVar(&directions, "direction", nil, "Person relation: from_person, to_person, or group")
 	search.Flags().IntVarP(&request.Limit, "limit", "n", 20, "Maximum occurrences per list, 1 to 100")

@@ -32,6 +32,7 @@ import (
 type mirrorRig struct {
 	*docbanktest.UploadHandler
 
+	evidence   http.HandlerFunc
 	processing *docbanktest.ProcessingHandler
 	t          *testing.T
 	f          *storetest.Fixture
@@ -61,6 +62,10 @@ func newMirrorRig(t *testing.T) *mirrorRig {
 func (r *mirrorRig) serve(w http.ResponseWriter, req *http.Request) {
 	if strings.HasPrefix(req.URL.Path, "/api/v1/processing/") {
 		r.processing.ServeHTTP(w, req)
+		return
+	}
+	if r.evidence != nil && (strings.HasPrefix(req.URL.Path, "/api/v1/versions/") || strings.HasPrefix(req.URL.Path, "/api/v1/nodes/") || req.URL.Path == "/api/v1/renditions/text") {
+		r.evidence(w, req)
 		return
 	}
 	switch req.URL.Path {

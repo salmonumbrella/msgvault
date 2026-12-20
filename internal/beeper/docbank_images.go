@@ -8,29 +8,25 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 )
 
-func (w *AttachmentMirror) processImage(ctx context.Context, d *store.DocbankAttachmentProcessing, p docbankmedia.ProcessingProfile, deadline time.Time) (documentProcessingAnswer, string, error) {
-	ctx, cancel := context.WithDeadline(ctx, deadline)
-	defer cancel()
-	sel := docbankmedia.ProcessingSelector{NodeID: d.NodeID, ContentVersionID: d.VersionID, Profile: w.options.ImageProfile}
-	if d.JobID != "" {
-		job, err := w.client.JobStatus(ctx, d.JobID)
-		if err == nil {
-			answer := processingJobAnswer(job)
-			if answer.outcome == "extracted" {
-				if d.TextState == "" || d.TextState == "unavailable" {
-					d.TextState = w.client.ImageTextState(ctx, sel, d.ContentHash, p.Fingerprint)
-				}
-				answer = imagePublication(d, job, len(p.EmbeddingBindings), time.Now())
-			} else if answer.delay == 0 {
-				answer.outcome = "failed:" + answer.outcome
-			}
-			return answer, d.JobID, nil
-		}
-		if !docbankmedia.IsNotFound(err) {
-			return imageError(err), d.JobID, err
-		}
-		d.RecheckUntil = 0
+func (w *AttachmentMirror) imageAnswer(ctx context.Context, d *store.DocbankAttachmentProcessing, p docbankmedia.ProcessingProfile, job docbankmedia.JobStatus, err error) documentProcessingAnswer {
+	if err != nil {
+		return imageError(err)
 	}
+	answer := processingJobAnswer(job)
+	if answer.outcome == "extracted" {
+		if d.TextState == "" || d.TextState == "unavailable" {
+			sel := docbankmedia.ProcessingSelector{NodeID: d.NodeID, ContentVersionID: d.VersionID, Profile: w.options.ImageProfile}
+			d.TextState = w.client.ImageTextState(ctx, sel, d.ContentHash, p.Fingerprint)
+		}
+		answer = imagePublication(d, job, len(p.EmbeddingBindings), time.Now())
+	} else if answer.delay == 0 {
+		answer.outcome = "failed:" + answer.outcome
+	}
+	return answer
+}
+
+func (w *AttachmentMirror) startImage(ctx context.Context, d store.DocbankAttachmentProcessing, p docbankmedia.ProcessingProfile) (documentProcessingAnswer, string, error) {
+	sel := docbankmedia.ProcessingSelector{NodeID: d.NodeID, ContentVersionID: d.VersionID, Profile: w.options.ImageProfile}
 	plan, reason, err := w.client.PlanImage(ctx, sel, p)
 	if err != nil {
 		return imageError(err), "", err
@@ -40,7 +36,7 @@ func (w *AttachmentMirror) processImage(ctx context.Context, d *store.DocbankAtt
 	}
 	var visible bool
 	err = w.gated(ctx, func() (err error) {
-		visible, err = w.store.DocbankImageVisible(ctx, w.destination, sel.Profile, *d)
+		visible, err = w.store.DocbankImageVisible(ctx, w.destination, sel.Profile, d)
 		return err
 	})
 	if err != nil || !visible {
