@@ -37,14 +37,15 @@ func graphExDate(line string) bool {
 // can exclude dates for reasons unrelated to cancellation.
 func (s *Store) graphOccurrenceCancelled(ctx context.Context, row CalendarEventRow, identity calrecur.Identity) (bool, error) {
 	set, _, _, err := prepareCalendarRecurrence(row.Event)
-	if err != nil || !slices.Contains(set.ExDates, identity) {
-		return false, nil
+	// Leave invalid recurrence data to the normal expansion path.
+	if err == nil && slices.Contains(set.ExDates, identity) {
+		var graph bool
+		err = s.meetingSQLReader(ctx).QueryRowContext(ctx,
+			"SELECT EXISTS (SELECT 1 FROM message_raw WHERE message_id = ? AND raw_format = ?)",
+			row.MessageID, calevent.MSGraphRawFormat).Scan(&graph)
+		return graph, err
 	}
-	var graph bool
-	err = s.meetingSQLReader(ctx).QueryRowContext(ctx,
-		"SELECT EXISTS (SELECT 1 FROM message_raw WHERE message_id = ? AND raw_format = ?)",
-		row.MessageID, calevent.MSGraphRawFormat).Scan(&graph)
-	return graph, err
+	return false, nil
 }
 
 // GetCalendarOccurrenceContext resolves a single evt:<id>[@key] reference within

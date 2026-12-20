@@ -93,11 +93,11 @@ func TestPrepareMeetingOccurrence(t *testing.T) {
 		assert.Empty(t, p.CardRefs)
 	}
 	_, err := st.PrepareMeetingContext(sourcescope.WithSourceIDs(ctx, []int64{data.Message.SourceID + 1}), fmt.Sprintf("evt:%d", single), false)
-	assert.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
+	require.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
 	_, err = st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d@20270310T170000Z", cancel), false)
-	assert.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
+	require.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
 	_, err = st.PrepareMeetingContext(ctx, "msg:1", false)
-	assert.ErrorIs(t, err, ErrInvalidActivityRequest)
+	require.ErrorIs(t, err, ErrInvalidActivityRequest)
 	p, err := st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d@20270302T170000Z", master), false)
 	require.NoError(t, err)
 	assert.Equal(t, "no_eligible_people", p.Decision)
@@ -125,14 +125,14 @@ func TestPrepareMeetingGraphCancelledOccurrence(t *testing.T) {
 	assert.Equal(t, "skipped", p.Decision)
 	assert.Equal(t, "cancelled", p.Skipped)
 	_, err = st.GetCalendarOccurrenceContext(ctx, ref)
-	assert.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
+	require.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
 
 	p, err = st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d@20270309T140000Z", id), false)
 	require.NoError(t, err)
 	assert.Empty(t, p.Skipped)
 	for _, key := range []string{"20270316T140000Z", "20270323T130000Z"} {
 		_, err = st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d@%s", id, key), false)
-		assert.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
+		require.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
 	}
 }
 
@@ -152,9 +152,9 @@ func TestPrepareMeetingCancelledSeries(t *testing.T) {
 	assert.Equal(t, "skipped", p.Decision)
 	assert.Equal(t, "cancelled", p.Skipped)
 	_, err = st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d@20270316T170000Z", id), false)
-	assert.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
+	require.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
 	_, err = st.GetCalendarOccurrenceContext(ctx, ref)
-	assert.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
+	require.ErrorIs(t, err, ErrCalendarOccurrenceNotFound)
 }
 
 func TestPrepareMeetingIdentities(t *testing.T) {
