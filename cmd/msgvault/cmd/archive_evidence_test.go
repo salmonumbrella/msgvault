@@ -81,9 +81,14 @@ func TestArchiveAttachmentEvidence(t *testing.T) {
 		require.NoError(t, err, "%s %v", template.Name(), args)
 		return out
 	}
-	var hits []query.MessageSummary
+	type hit struct {
+		ID             int64  `json:"id"`
+		Subject        string `json:"subject"`
+		ConversationID int64  `json:"conversation_id"`
+	}
+	var hits []hit
 	for _, offset := range []string{"0", "2"} {
-		var rows []query.MessageSummary
+		var rows []hit
 		require.NoError(t, json.Unmarshal(run(searchCmd, "filename:plan.txt", "--limit", "2", "--offset", offset, "--json"), &rows))
 		require.Len(t, rows, 2)
 		hits = append(hits, rows...)
@@ -97,10 +102,11 @@ func TestArchiveAttachmentEvidence(t *testing.T) {
 	var thread []message
 	for _, offset := range []int{0, 2} {
 		var page struct {
-			ConversationID int64 `json:"conversation_id"`
-			Offset, Total  int
-			HasMore        bool `json:"has_more"`
-			Messages       []message
+			ConversationID int64     `json:"conversation_id"`
+			Offset         int       `json:"offset"`
+			Total          int       `json:"total"`
+			HasMore        bool      `json:"has_more"`
+			Messages       []message `json:"messages"`
 		}
 		require.NoError(t, json.Unmarshal(run(newShowThreadCmd(), id, "--limit", "2", "--offset", strconv.Itoa(offset), "--json"), &page))
 		require.Equal(t, target.ConversationID, page.ConversationID)
