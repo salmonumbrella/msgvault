@@ -2,7 +2,6 @@ package store_test
 
 import (
 	"context"
-	"net/http/httptest"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -151,13 +150,25 @@ func TestCardDAVServeStandaloneRestore(t *testing.T) {
 
 func TestCardDAVServeConditionalSnapshot(t *testing.T) {
 	st := testutil.NewTestStore(t)
+	id := insertPerson(t, st, "new", "Example")
 	ctx, release, err := st.BeginReadSnapshotContext(t.Context())
 	require.NoError(t, err)
 	defer release()
-	token, err := st.CardDAVSyncToken(ctx, "first")
+	token, err := st.CardDAVSyncToken(ctx, "device")
 	require.NoError(t, err)
-	visit := func(string, string, *store.PersonVCardSnapshot) error { return nil }
-	next, _, err := st.VisitCardDAVChanges(ctx, "first", token, 0, false, visit)
+	selectLocalPerson(t, st, id)
+	live, changes := localChanges(t, st, token)
+	require.NotEqual(t, token, live)
+	require.Equal(t, map[string]bool{"new": true}, changes)
+
+	pinned, err := st.CardDAVSyncToken(ctx, "device")
+	require.NoError(t, err)
+	assert.Equal(t, token, pinned)
+	visit := func(uid, _ string, _ *store.PersonVCardSnapshot) error {
+		assert.Fail(t, "unexpected member in pinned snapshot", "%s", uid)
+		return nil
+	}
+	next, _, err := st.VisitCardDAVChanges(ctx, "device", token, 0, false, visit)
 	require.NoError(t, err)
 	assert.Equal(t, token, next)
 	_, _, err = st.VisitCardDAVChanges(ctx, "second", token, 0, false, visit)
@@ -213,40 +224,80 @@ func TestCardDAVServeMergeAndSplit(t *testing.T) {
 	assert.NotContains(t, changes, split.NewPerson.VCardUID)
 }
 
-func TestCardDAVServeConcurrentInferenceChange(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	if !st.IsPostgreSQL() {
-		t.Skip("requires PostgreSQL repeatable-read conflicts")
-	}
-	id := insertPerson(t, st, "concurrent", "Example")
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	waiting, resume := make(chan struct{}), make(chan struct{})
-	st.SetCardDAVPublicationReviewBeforePersonLockHookForTest(func() {
-		close(waiting)
-		select {
-		case <-resume:
-		case <-ctx.Done():
+func TestCardDAVServeConcurrentApproval(t *testing.T) {
+	setup := func(t *testing.T) (context.Context, *store.Store, int64) {
+		t.Helper()
+		st := testutil.NewTestStore(t)
+		if !st.IsPostgreSQL() {
+			t.Skip("requires PostgreSQL repeatable-read conflicts")
 		}
-	})
-	done := make(chan error, 1)
-	go func() {
-		_, err := carddav.ReviewExport(ctx, st, id, true, "")
-		done <- err
-	}()
-	select {
-	case <-waiting:
-	case err := <-done:
-		require.FailNow(t, "approval returned before lock", "%v", err)
-	case <-ctx.Done():
-		require.NoError(t, ctx.Err())
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		t.Cleanup(cancel)
+		return ctx, st, insertPerson(t, st, "a", "First")
 	}
-	_, err := st.AppendPersonNoteContext(ctx, store.PersonNoteAppendInput{PersonID: id, Text: "New inferred detail", Source: store.ProvenanceExtraction})
-	close(resume)
-	approvalErr := <-done
-	require.NoError(t, err)
-	require.ErrorIs(t, approvalErr, store.ErrCardDAVReviewStale)
-	assert.Empty(t, exportedIDs(t, st))
+
+	// Commit once on another connection after approval takes its snapshot
+	// but before it locks the person, even if approval retries.
+	t.Run("inference change", func(t *testing.T) {
+		ctx, st, id := setup(t)
+		st.SetCardDAVPublicationReviewBeforePersonLockHookForTest(sync.OnceFunc(func() {
+			_, err := st.AppendPersonNoteContext(ctx, store.PersonNoteAppendInput{
+				PersonID: id, Text: "New inferred detail", Source: store.ProvenanceExtraction,
+			})
+			require.NoError(t, err)
+		}))
+		_, err := carddav.ReviewExport(ctx, st, id, true, "")
+		require.ErrorIs(t, err, store.ErrCardDAVReviewStale)
+		assert.Empty(t, exportedIDs(t, st))
+	})
+
+	t.Run("withdrawal", func(t *testing.T) {
+		ctx, st, id := setup(t)
+		selectLocalPerson(t, st, id)
+		before, _ := localChanges(t, st, "")
+		preview, err := carddav.ReviewExport(ctx, st, id, false, "")
+		require.NoError(t, err)
+		st.SetCardDAVPublicationReviewBeforePersonLockHookForTest(sync.OnceFunc(func() {
+			require.NoError(t, st.DisableCardDAVExport(ctx, id))
+		}))
+		_, err = carddav.ReviewExport(ctx, st, id, true, preview.ApprovalToken)
+		require.ErrorIs(t, err, store.ErrCardDAVReviewStale)
+		assert.Empty(t, exportedIDs(t, st))
+		removed, delta := localChanges(t, st, before)
+		assert.Equal(t, map[string]bool{"a": false}, delta)
+		_, full := localChanges(t, st, "")
+		assert.Empty(t, full)
+
+		selectLocalPerson(t, st, id)
+		assert.Equal(t, []int64{id}, exportedIDs(t, st))
+		_, delta = localChanges(t, st, removed)
+		_, full = localChanges(t, st, "")
+		assert.Equal(t, map[string]bool{"a": true}, delta)
+		assert.Equal(t, full, delta)
+	})
+
+	t.Run("unrelated book change", func(t *testing.T) {
+		ctx, st, a := setup(t)
+		b := insertPerson(t, st, "b", "Second")
+		selectLocalPerson(t, st, b)
+		before, _ := localChanges(t, st, "")
+		preview, err := carddav.ReviewExport(ctx, st, a, false, "")
+		require.NoError(t, err)
+		var middle string
+		st.SetCardDAVPublicationReviewBeforePersonLockHookForTest(sync.OnceFunc(func() {
+			_, err := st.AppendPersonNoteContext(ctx, store.PersonNoteAppendInput{
+				PersonID: b, Text: "Changed", Source: store.ProvenanceUser,
+			})
+			require.NoError(t, err)
+			var changes map[string]bool
+			middle, changes = localChanges(t, st, before)
+			assert.Equal(t, map[string]bool{"b": true}, changes)
+		}))
+		_, err = carddav.ReviewExport(ctx, st, a, true, preview.ApprovalToken)
+		require.NoError(t, err)
+		_, changes := localChanges(t, st, middle)
+		assert.Equal(t, map[string]bool{"a": true}, changes)
+	})
 }
 
 func localChanges(t *testing.T, st *store.Store, token string) (string, map[string]bool) {
@@ -264,11 +315,14 @@ func localChanges(t *testing.T, st *store.Store, token string) (string, map[stri
 
 func TestCardDAVServeDependentChanges(t *testing.T) {
 	ctx := t.Context()
-	f := newVCardProjectionFixture(t)
-	st := f.store
-	primary, err := st.SetPrimaryEmploymentContext(ctx, f.employment.ID, f.employment.Revision)
+	st := testutil.NewTestStore(t)
+	id := insertPerson(t, st, "employee", "Example")
+	org := mustOrganization(t, st, "Example Org")
+	primary, err := st.AddEmploymentContext(ctx, store.EmploymentInput{
+		PersonID: id, OrganizationID: org.ID, IsPrimary: new(true), Source: store.ProvenanceUser,
+	})
 	require.NoError(t, err)
-	selectLocalPerson(t, st, f.person.ID)
+	selectLocalPerson(t, st, id)
 	token, _ := localChanges(t, st, "")
 	_, err = st.SetPrimaryEmploymentContext(ctx, primary.ID, primary.Revision)
 	require.NoError(t, err)
@@ -280,87 +334,8 @@ func TestCardDAVServeDependentChanges(t *testing.T) {
 	same, changes := localChanges(t, st, token)
 	assert.Empty(t, changes)
 	assert.Equal(t, token, same)
-	_, err = st.ReplaceOrganizationContext(ctx, f.organization.ID, f.organization.Revision, store.OrganizationInput{Name: "New Employer", Kind: store.OrganizationKindCompany}, false)
+	_, err = st.ReplaceOrganizationContext(ctx, org.ID, org.Revision, store.OrganizationInput{Name: "New Employer", Kind: store.OrganizationKindCompany}, false)
 	require.NoError(t, err)
 	_, changes = localChanges(t, st, token)
-	assert.Equal(t, map[string]bool{f.person.VCardUID: true}, changes)
-}
-
-func TestCardDAVServeConcurrentWithdrawal(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	if !st.IsPostgreSQL() {
-		t.Skip("requires PostgreSQL repeatable-read conflicts")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	id := insertPerson(t, st, "withdrawn", "Example")
-	selectLocalPerson(t, st, id)
-	before, _ := localChanges(t, st, "")
-	preview, err := carddav.ReviewExport(ctx, st, id, false, "")
-	require.NoError(t, err)
-	// Commit a withdrawal on a separate connection after approval has
-	// taken its snapshot but before it can lock this person.
-	st.SetCardDAVPublicationReviewBeforePersonLockHookForTest(sync.OnceFunc(func() {
-		require.NoError(t, st.DisableCardDAVExport(ctx, id))
-	}))
-	_, err = carddav.ReviewExport(ctx, st, id, true, preview.ApprovalToken)
-	require.ErrorIs(t, err, store.ErrCardDAVReviewStale)
-	get := func() int {
-		r := httptest.NewRequestWithContext(ctx, "GET", "https://reader.example/dav/books/people/withdrawn.vcf", nil)
-		w := httptest.NewRecorder()
-		carddav.ServeDAV(w, r, st, r.URL, "device")
-		return w.Code
-	}
-	assert.Equal(t, 404, get())
-	removed, delta := localChanges(t, st, before)
-	assert.Equal(t, map[string]bool{"withdrawn": false}, delta)
-	_, full := localChanges(t, st, "")
-	assert.Empty(t, full)
-	selectLocalPerson(t, st, id)
-	assert.Equal(t, 200, get())
-	_, delta = localChanges(t, st, removed)
-	_, full = localChanges(t, st, "")
-	assert.Equal(t, map[string]bool{"withdrawn": true}, delta)
-	assert.Equal(t, full, delta)
-}
-
-func TestCardDAVServeConcurrentBookChange(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	if !st.IsPostgreSQL() {
-		t.Skip("requires PostgreSQL repeatable-read conflicts")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	a := insertPerson(t, st, "a", "First")
-	b := insertPerson(t, st, "b", "Second")
-	selectLocalPerson(t, st, b)
-	before, _ := localChanges(t, st, "")
-	preview, err := carddav.ReviewExport(ctx, st, a, false, "")
-	require.NoError(t, err)
-	waiting, resume := make(chan struct{}), make(chan struct{})
-	st.SetCardDAVPublicationReviewBeforePersonLockHookForTest(sync.OnceFunc(func() {
-		close(waiting)
-		select {
-		case <-resume:
-		case <-ctx.Done():
-		}
-	}))
-	done := make(chan error, 1)
-	go func() { _, err := carddav.ReviewExport(ctx, st, a, true, preview.ApprovalToken); done <- err }()
-	select {
-	case <-waiting:
-	case err := <-done:
-		require.FailNow(t, "approval returned before lock", "%v", err)
-	case <-ctx.Done():
-		require.NoError(t, ctx.Err())
-	}
-	_, err = st.AppendPersonNoteContext(ctx, store.PersonNoteAppendInput{PersonID: b, Text: "Changed", Source: store.ProvenanceUser})
-	middle, changes := localChanges(t, st, before)
-	close(resume)
-	approvalErr := <-done
-	require.NoError(t, err)
-	require.NoError(t, approvalErr)
-	assert.Equal(t, map[string]bool{"b": true}, changes)
-	_, changes = localChanges(t, st, middle)
-	assert.Equal(t, map[string]bool{"a": true}, changes)
+	assert.Equal(t, map[string]bool{"employee": true}, changes)
 }

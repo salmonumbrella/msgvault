@@ -354,18 +354,40 @@ func TestCardDAVServeCollectionDepth(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	hidden, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Hidden Example"})
 	require.NoError(t, err)
-	var paths []string
+	var people []*store.Person
 	for _, name := range []string{"First Example", "Second Example"} {
 		p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name})
 		require.NoError(t, err)
+		people = append(people, p)
+	}
+	logs := captureServeSQL(t)
+	_, err = st.CreateAttributeDefinitionContext(ctx, store.AttributeDefinitionInput{
+		ObjectType: store.AttributeObjectPerson, Slug: "sync_probe", UniversalID: "test-sync-probe", VCardProperty: new("X-SYNC-PROBE"),
+		Label: "Probe", ValueType: store.AttributeValueText, FieldType: store.AttributeFieldText,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(logs.String(), "carddav_book_changes"), logs.String())
+	logs.Reset()
+	var paths []string
+	for _, p := range people {
+		paths = append(paths, cardPath(p.VCardUID))
 		_, err = ReviewExport(ctx, st, p.ID, true, "")
 		require.NoError(t, err)
-		if len(paths) == 0 {
-			_, err = st.RetirePersonUIDAliasContext(ctx, "retired", &p.ID, "merge")
-			require.NoError(t, err)
-		}
-		paths = append(paths, cardPath(p.VCardUID))
 	}
+	// Approval and journaling share one profile load per card.
+	assert.Equal(t, len(people), strings.Count(logs.String(), "FROM person_media"), logs.String())
+	logs.Reset()
+	syncPage := syncBook(t, st, "")
+	require.Len(t, syncPage.Responses, len(people))
+	assert.Equal(t, 1, strings.Count(logs.String(), `"stmt":`), logs.String())
+	for _, row := range syncPage.Responses {
+		require.Len(t, row.PropStats, 1)
+		get := serveRequest(t, st, "GET", row.Href, "", "", nil, 200)
+		assert.Equal(t, get.Header().Get("ETag"), row.PropStats[0].Properties.GetETag)
+	}
+
+	_, err = st.RetirePersonUIDAliasContext(ctx, "retired", &people[0].ID, "merge")
+	require.NoError(t, err)
 	list := func(method, depth string, body []byte) []string {
 		t.Helper()
 		w := serveRequest(t, st, method, peoplePath, depth, "", body, 207)
@@ -386,7 +408,6 @@ func TestCardDAVServeCollectionDepth(t *testing.T) {
 	multi, err := AddressbookMultigetBody(props, paths[:1])
 	require.NoError(t, err)
 
-	logs := captureServeSQL(t)
 	for _, body := range []string{"<propname/>", "<prop><resourcetype/></prop>"} {
 		logs.Reset()
 		find := []byte(`<propfind xmlns="DAV:">` + body + `</propfind>`)

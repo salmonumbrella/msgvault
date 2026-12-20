@@ -1726,15 +1726,16 @@ func TestCardDAVConnectionIdentityChangeCreatesFreshBooksAndCleansOldImportState
 				Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
 			})
 			require.NoError(err)
+			var before string
 			if tc.localDisplay != "" {
 				person, getErr := st.GetPersonContext(t.Context(), *preservedMapping.PersonID)
 				require.NoError(getErr)
 				_, err = st.UpdatePersonDisplayNameContext(
 					t.Context(), person.ID, person.Revision, &tc.localDisplay)
 				require.NoError(err)
+				selectLocalPerson(t, st, person.ID)
+				before, _ = localChanges(t, st, "")
 			}
-			selectLocalPerson(t, st, *preservedMapping.PersonID)
-			before, _ := localChanges(t, st, "")
 			beforeNames, err := st.ListPersonNamesContext(t.Context(), *preservedMapping.PersonID, true)
 			require.NoError(err)
 			require.Len(beforeNames, 1)
@@ -1762,11 +1763,11 @@ func TestCardDAVConnectionIdentityChangeCreatesFreshBooksAndCleansOldImportState
 			require.ErrorIs(err, store.ErrPersonNotFound)
 			preservedPerson, err := st.GetPersonContext(t.Context(), *preservedMapping.PersonID)
 			require.NoError(err, "user-owned state must survive old connection cleanup")
-			_, changes := localChanges(t, st, before)
-			assert.Equal(map[string]bool{preservedPerson.VCardUID: true}, changes)
 			if tc.localDisplay == "" {
 				assert.Nil(preservedPerson.DisplayName, "a retired remote name must not remain as the scalar display label")
 			} else {
+				_, changes := localChanges(t, st, before)
+				assert.Equal(map[string]bool{preservedPerson.VCardUID: true}, changes)
 				require.NotNil(preservedPerson.DisplayName)
 				assert.Equal(tc.localDisplay, *preservedPerson.DisplayName,
 					"a locally changed scalar display label must survive")

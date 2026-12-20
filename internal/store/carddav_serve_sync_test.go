@@ -19,27 +19,49 @@ func TestCardDAVServeRemovalFloor(t *testing.T) {
 	st, id := newPersonFactLedgerStore(t)
 	before, err := st.CardDAVSyncToken(ctx, "device")
 	require.NoError(t, err)
+	first := inferencePerson(t, st, "first@example.com")
+	last := inferencePerson(t, st, "last@example.com")
+	require.NoError(t, st.ReviewCardDAVExport(ctx, first.ID, true, reviewLocalCard))
 	require.NoError(t, st.ReviewCardDAVExport(ctx, id, true, reviewLocalCard))
-	require.NoError(t, st.DisableCardDAVExport(ctx, id))
 	checkpoint, err := st.CardDAVSyncToken(ctx, "device")
 	require.NoError(t, err)
-	require.NoError(t, st.ReviewCardDAVExport(ctx, id, true, reviewLocalCard))
 	require.NoError(t, st.DisableCardDAVExport(ctx, id))
+	atRemoval, err := st.CardDAVSyncToken(ctx, "device")
+	require.NoError(t, err)
+	require.NoError(t, st.ReviewCardDAVExport(ctx, last.ID, true, reviewLocalCard))
+
+	var seen []string
+	visit := func(uid, hash string, _ *PersonVCardSnapshot) error {
+		assert.NotEmpty(t, hash)
+		seen = append(seen, uid)
+		return nil
+	}
+	page, more, err := st.VisitCardDAVChanges(ctx, "device", "", 1, false, visit)
+	require.NoError(t, err)
+	require.True(t, more)
+	require.NotEmpty(t, page)
+	require.Equal(t, []string{first.VCardUID}, seen)
 	require.NoError(t, st.withTxContext(ctx, func(tx *loggedTx) error { return pruneCardDAVRemovals(ctx, tx, 0) }))
 	current, err := st.CardDAVSyncToken(ctx, "device")
 	require.NoError(t, err)
+	// The first page stopped before the removal, but its initial snapshot already excluded it.
+	next, more, err := st.VisitCardDAVChanges(ctx, "device", page, 1, false, visit)
+	require.NoError(t, err)
+	assert.False(t, more)
+	assert.Equal(t, current, next)
+	for _, expired := range []string{before, checkpoint} {
+		_, _, err = st.VisitCardDAVChanges(ctx, "device", expired, 0, false, visit)
+		require.ErrorIs(t, err, ErrCardDAVSyncToken)
+	}
+	assert.Equal(t, []string{first.VCardUID, last.VCardUID}, seen)
 	require.NoError(t, st.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		clock, err := readCardDAVClock(ctx, tx, "device")
 		if err != nil {
 			return err
 		}
-		for _, invalid := range []string{before, checkpoint, clock.token(clock.head+1, 0)} {
-			_, _, err = clock.decode(invalid)
-			assert.ErrorIs(t, err, ErrCardDAVSyncToken)
-		}
-		_, _, err = clock.decode(current)
-		require.NoError(t, err)
-		_, _, err = clock.decode(clock.token(1, clock.head))
+		_, _, err = clock.decode(clock.token(clock.head+1, 0))
+		assert.ErrorIs(t, err, ErrCardDAVSyncToken)
+		_, _, err = clock.decode(atRemoval)
 		return err
 	}))
 }
@@ -58,6 +80,15 @@ func TestCardDAVServeRollback(t *testing.T) {
 		if err := tx.cardDAVChanges.flush(ctx, tx); err != nil {
 			return err
 		}
+		clock, err := readCardDAVClock(ctx, tx, "device")
+		if err != nil {
+			return err
+		}
+		position, _, err := clock.decode(before)
+		if err != nil {
+			return err
+		}
+		assert.Greater(t, clock.head, position)
 		return stop
 	})
 	require.ErrorIs(t, err, stop)

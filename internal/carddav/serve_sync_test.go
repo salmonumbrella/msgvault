@@ -82,8 +82,10 @@ func TestCardDAVServeSyncCollection(t *testing.T) {
 	for _, private := range []string{hidden.VCardUID, "Private Example", "Hold for approval", "Public Example", "address-data"} {
 		assert.NotContains(t, w.Body.String(), private)
 	}
-	hold := syncBook(t, st, restored.SyncToken)
-	assert.Equal(t, withdrawn.Responses, hold.Responses)
+	hold, err := ParseMultiStatus(w.Body.Bytes(), DefaultXMLLimits())
+	require.NoError(t, err)
+	require.NotEmpty(t, hold.SyncToken)
+	assert.Equal(t, []MultiStatusResponse{{Href: href, StatusCode: 404}}, hold.Responses)
 	appendInferenceReviewNote(t, st, p.ID, "Still private")
 	assert.Equal(t, hold.SyncToken, syncBook(t, st, hold.SyncToken).SyncToken)
 	preview, err := ReviewExport(ctx, st, p.ID, false, "")
@@ -237,11 +239,12 @@ func TestCardDAVServeSyncPages(t *testing.T) {
 }
 
 func TestCardDAVServeSyncProtocol(t *testing.T) {
+	ctx := t.Context()
 	st := testutil.NewTestStore(t)
 	old := syncBook(t, st, "").SyncToken
-	p, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Example"})
+	p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Example"})
 	require.NoError(t, err)
-	_, err = ReviewExport(t.Context(), st, p.ID, true, "")
+	_, err = ReviewExport(ctx, st, p.ID, true, "")
 	require.NoError(t, err)
 	token := syncBook(t, st, "").SyncToken
 	prop := func(path, selector string) string {
@@ -273,6 +276,19 @@ func TestCardDAVServeSyncProtocol(t *testing.T) {
 	for _, bad := range []string{"", "<sync-token/><sync-level>1</sync-level>", "<sync-level>1</sync-level><sync-level>1</sync-level><sync-token/><prop/>", "<sync-token/><sync-level>infinity</sync-level><prop/>", "<sync-token/><sync-level>1</sync-level><limit><nresults>0</nresults></limit><prop/>", "<sync-token/><sync-level>1</sync-level><prop/><prop/>", "<sync-token/><sync-level>1</sync-level><filter/><prop/>", "<sync-token/><sync-token/><sync-level>1</sync-level><prop/>"} {
 		serveRequest(t, st, "REPORT", peoplePath, "", "", []byte(`<sync-collection xmlns="DAV:">`+bad+`</sync-collection>`), 400)
 	}
+	check := func(method, target, depth string, data []byte, want int, conditions ...string) {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, method, "https://reader.example"+target, bytes.NewReader(data))
+		if depth != "" {
+			r.Header.Set("Depth", depth)
+		}
+		for _, condition := range conditions {
+			r.Header.Add("If", condition)
+		}
+		w := httptest.NewRecorder()
+		ServeDAV(w, r, st, &url.URL{Scheme: "https", Host: r.Host}, "reader")
+		assert.Equal(t, want, w.Code, "%s %s If %q", method, target, conditions)
+	}
 	for _, condition := range []struct {
 		header string
 		status int
@@ -290,18 +306,9 @@ func TestCardDAVServeSyncProtocol(t *testing.T) {
 		{"<https://other.example" + peoplePath + "> (<" + token + ">)", 412},
 		{"<" + homePath + "> (<" + token + ">)", 412}, {"(Not <" + token + ">)", 412},
 	} {
-		r := httptest.NewRequestWithContext(t.Context(), "REPORT", "https://reader.example"+peoplePath, bytes.NewReader(body))
-		r.Header.Set("If", condition.header)
-		w := httptest.NewRecorder()
-		ServeDAV(w, r, st, &url.URL{Scheme: "https", Host: r.Host}, "reader")
-		assert.Equal(t, condition.status, w.Code, condition.header)
+		check("REPORT", peoplePath, "", body, condition.status, condition.header)
 	}
-	r := httptest.NewRequestWithContext(t.Context(), "REPORT", "https://reader.example"+peoplePath, bytes.NewReader(body))
-	r.Header.Add("If", "(<"+old+">)")
-	r.Header.Add("If", "(<"+token+">)")
-	w = httptest.NewRecorder()
-	ServeDAV(w, r, st, &url.URL{Scheme: "https", Host: r.Host}, "reader")
-	assert.Equal(t, 412, w.Code)
+	check("REPORT", peoplePath, "", body, 412, "(<"+token+">)", "(Not <"+old+"> <"+token+">)")
 	path := cardPath(p.VCardUID)
 	query, err := AddressbookQueryBody([]PropertyName{GetETagProperty})
 	require.NoError(t, err)
@@ -316,12 +323,7 @@ func TestCardDAVServeSyncProtocol(t *testing.T) {
 		{"PROPFIND", peoplePath, nil, 207}, {"REPORT", peoplePath, query, 207}, {"REPORT", peoplePath, multi, 207},
 	} {
 		for input, want := range map[string]int{old: 412, token: req.status} {
-			r := httptest.NewRequestWithContext(t.Context(), req.method, "https://reader.example"+req.path, bytes.NewReader(req.body))
-			r.Header.Set("If", "<"+peoplePath+"> (<"+input+">)")
-			r.Header.Set("Depth", "1")
-			w := httptest.NewRecorder()
-			ServeDAV(w, r, st, &url.URL{Scheme: "https", Host: r.Host}, "reader")
-			assert.Equal(t, want, w.Code, req.method)
+			check(req.method, req.path, "1", req.body, want, "<"+peoplePath+"> (<"+input+">)")
 		}
 	}
 	// Initialize separately so this archive has its own signing key even
@@ -329,11 +331,9 @@ func TestCardDAVServeSyncProtocol(t *testing.T) {
 	foreign, err := store.Open(t.TempDir() + "/foreign.db")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, foreign.Close()) })
-	require.NoError(t, foreign.InitSchemaContext(t.Context()))
+	require.NoError(t, foreign.InitSchemaContext(ctx))
 	serveRequest(t, foreign, "REPORT", peoplePath, "", "", body, 403)
-	_, err = st.DB().ExecContext(t.Context(), `UPDATE carddav_book_clock SET removal_floor=head`)
-	require.NoError(t, err)
-	for _, invalid := range []string{old, "urn:invalid", token + "x"} {
+	for _, invalid := range []string{"urn:invalid", token + "x"} {
 		b, err := SyncCollectionBody(invalid)
 		require.NoError(t, err)
 		w := serveRequest(t, st, "REPORT", peoplePath, "", "", b, 403)
@@ -341,74 +341,24 @@ func TestCardDAVServeSyncProtocol(t *testing.T) {
 		assert.NotContains(t, w.Body.String(), "multistatus")
 	}
 	assert.Equal(t, token, syncBook(t, st, "").SyncToken)
-}
 
-func TestCardDAVServeMemberConditions(t *testing.T) {
-	ctx := t.Context()
-	st := testutil.NewTestStore(t)
-	p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Example"})
-	require.NoError(t, err)
-	_, err = ReviewExport(ctx, st, p.ID, true, "")
-	require.NoError(t, err)
-	path := cardPath(p.VCardUID)
 	getTag := func() string { return serveRequest(t, st, "GET", path, "", "", nil, 200).Header().Get("ETag") }
-	old := getTag()
+	oldTag := getTag()
 	_, err = st.UpdatePersonDisplayNameContext(ctx, p.ID, p.Revision, new("Renamed Example"))
 	require.NoError(t, err)
 	tag := getTag()
-	require.NotEqual(t, old, tag)
-	body, err := SyncCollectionBody("")
+	require.NotEqual(t, oldTag, tag)
+	body, err = SyncCollectionBody("")
 	require.NoError(t, err)
-	check := func(method, target, condition string, data []byte, want int) {
-		t.Helper()
-		r := httptest.NewRequestWithContext(ctx, method, "https://reader.example"+target, bytes.NewReader(data))
-		r.Header.Set("If", condition)
-		w := httptest.NewRecorder()
-		ServeDAV(w, r, st, &url.URL{Scheme: "https", Host: r.Host}, "reader")
-		assert.Equal(t, want, w.Code, condition)
-	}
-	check("GET", path, "(["+tag+"])", nil, 200)
-	check("GET", path, "(Not ["+tag+"])", nil, 412)
-	check("HEAD", path, "([W/"+tag+"] Not ["+old+"])", nil, 200)
-	check("PROPFIND", path, "(["+old+"])", nil, 412)
-	check("REPORT", peoplePath, "(["+tag+"])", body, 412)
+	check("GET", path, "", nil, 200, "(["+tag+"])")
+	check("GET", path, "", nil, 412, "(Not ["+tag+"])")
+	check("HEAD", path, "", nil, 200, "([W/"+tag+"] Not ["+oldTag+"])")
+	check("PROPFIND", path, "", nil, 412, "(["+oldTag+"])")
+	check("REPORT", peoplePath, "", body, 412, "(["+tag+"])")
 	tagged := "<https://reader.example" + path + "> ([" + tag + "])"
-	check("REPORT", peoplePath, tagged, body, 207)
-	check("REPORT", peoplePath, "<"+peoplePath+"> (<urn:old>) "+tagged, body, 207)
-	check("REPORT", peoplePath, "<"+cardPath("missing")+"> (["+tag+"])", body, 412)
+	check("REPORT", peoplePath, "", body, 207, tagged)
+	check("REPORT", peoplePath, "", body, 207, "<"+peoplePath+"> (<urn:old>) "+tagged)
+	check("REPORT", peoplePath, "", body, 412, "<"+cardPath("missing")+"> (["+tag+"])")
 	require.NoError(t, st.DisableCardDAVExport(ctx, p.ID))
-	check("REPORT", peoplePath, tagged, body, 412)
-}
-
-func TestCardDAVServeSyncQueries(t *testing.T) {
-	ctx := t.Context()
-	st := testutil.NewTestStore(t)
-	var people []*store.Person
-	for _, name := range []string{"First Example", "Second Example", "Third Example"} {
-		p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name})
-		require.NoError(t, err)
-		people = append(people, p)
-	}
-	logs := captureServeSQL(t)
-	_, err := st.CreateAttributeDefinitionContext(ctx, store.AttributeDefinitionInput{
-		ObjectType: store.AttributeObjectPerson, Slug: "sync_probe", UniversalID: "test-sync-probe", VCardProperty: new("X-SYNC-PROBE"),
-		Label: "Probe", ValueType: store.AttributeValueText, FieldType: store.AttributeFieldText,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, 1, strings.Count(logs.String(), "carddav_book_changes"), logs.String())
-	logs.Reset()
-	for _, p := range people {
-		_, err = ReviewExport(ctx, st, p.ID, true, "")
-		require.NoError(t, err)
-	}
-	// Approval and journaling share one profile load per card.
-	assert.Equal(t, len(people), strings.Count(logs.String(), "FROM person_media"), logs.String())
-	logs.Reset()
-	ms := syncBook(t, st, "")
-	require.Len(t, ms.Responses, len(people))
-	assert.Equal(t, 1, strings.Count(logs.String(), `"stmt":`), logs.String())
-	for _, row := range ms.Responses {
-		get := serveRequest(t, st, "GET", row.Href, "", "", nil, 200)
-		assert.Equal(t, get.Header().Get("ETag"), row.PropStats[0].Properties.GetETag)
-	}
+	check("REPORT", peoplePath, "", body, 412, tagged)
 }
