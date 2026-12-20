@@ -1047,8 +1047,16 @@ func TestVisualRetryReportsSubmissionWhileWorkIsPending(t *testing.T) {
 	srv := api.NewServerWithOptions(api.ServerOptions{
 		Config: cfg, Store: &storeAPIAdapter{store: st}, Logger: testDiscardLogger(),
 	})
+	submitted := make(chan store.VisualOwner, 1)
 	srv.SetVisualOperations(nil, nil,
-		func(context.Context, operations.PassScope, int64, string) error { return nil },
+		func(_ context.Context, _ operations.PassScope, messageID int64, hash string) error {
+			select {
+			case submitted <- store.VisualOwner{MessageID: messageID, BlobHash: hash}:
+			default:
+				return errors.New("duplicate retry submission")
+			}
+			return nil
+		},
 		func(context.Context, bool) (visual.Status, error) {
 			return visual.Status{Generation: store.VisualGeneration{ID: 7}, ActiveLeases: 1}, nil
 		}, nil,
@@ -1062,5 +1070,7 @@ func TestVisualRetryReportsSubmissionWhileWorkIsPending(t *testing.T) {
 	cmd.SetErr(io.Discard)
 	require.NoError(t, cmd.ParseFlags([]string{"--message", "42", "--hash", strings.Repeat("ab", 32)}))
 	require.NoError(t, cmd.RunE(cmd, nil))
+	require.Len(t, submitted, 1)
+	assert.Equal(t, store.VisualOwner{MessageID: 42, BlobHash: strings.Repeat("ab", 32)}, <-submitted)
 	assert.Equal(t, "Submitted retry for message 42 in generation #7\n", output.String())
 }

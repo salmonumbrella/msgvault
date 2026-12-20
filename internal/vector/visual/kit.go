@@ -81,7 +81,7 @@ func prepareKitMedia(documents []DocumentInput, transform func(*MediaInput) (*Me
 	inputs := make([]embedclient.Input, len(documents))
 	for i, doc := range documents {
 		if len(doc.Parts) != 1 || doc.Parts[0].Media == nil || doc.Parts[0].Text != "" {
-			return nil, providerError(ErrProviderConfiguration, 0, errors.New("Kit visual document requires one media part"))
+			return nil, providerError(ErrProviderConfiguration, 0, errors.New("visual document for Kit requires one media part"))
 		}
 		media := doc.Parts[0].Media
 		if transform != nil {

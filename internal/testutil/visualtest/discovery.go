@@ -2,7 +2,7 @@
 package visualtest
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"testing"
 
@@ -16,6 +16,6 @@ func RespondBuiltinDiscovery(t *testing.T, w http.ResponseWriter, r *http.Reques
 	if r.Method != http.MethodGet || r.URL.Path != "/v1/models/nomic-embed-multimodal-v1.5" {
 		return false
 	}
-	assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"model": vector.BuiltinVisualModel}))
+	assert.NoError(t, json.MarshalWrite(w, map[string]any{"model": vector.BuiltinVisualModel}))
 	return true
 }

@@ -495,7 +495,7 @@ func (s *Store) visualPublicationMessagePage(
 		if filter.AfterMessageID != 0 || filter.LimitMessages != 0 {
 			return nil, false, errors.New("explicit publication message IDs cannot be combined with pagination")
 		}
-		ids, err := normalizedPositiveIDs(filter.MessageIDs, 10_000)
+		ids, err := normalizedPositiveIDs(filter.MessageIDs)
 		if err != nil {
 			return nil, false, err
 		}

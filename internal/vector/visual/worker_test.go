@@ -36,6 +36,7 @@ func (p fakePreparedDocuments) embed(ctx context.Context) ([]EmbeddingResult, er
 
 type fakePreparingVisualProvider struct {
 	*fakeVisualProvider
+
 	prepareFunc func(context.Context, []DocumentInput) (preparedDocuments, error)
 }
 
@@ -493,6 +494,23 @@ func TestVisualPassCancelsAfterClaimLoss(t *testing.T) {
 	})
 }
 
+// Take the baseline only after the caller has observed the block. Renewals
+// before that point cannot show that the supervisor keeps making progress.
+func requireVisualClaimRenewal(t *testing.T, f *storetest.Fixture, claim store.VisualWorkClaim) {
+	t.Helper()
+	readExpiry := func() (time.Time, error) {
+		var expiry time.Time
+		err := f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`SELECT lease_expires_at FROM visual_work_claims WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=? AND proposed_revision=?`), claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash, claim.Owner.MediaInputKey, claim.ProposedRevision).Scan(&expiry)
+		return expiry, err
+	}
+	before, err := readExpiry()
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		expiry, err := readExpiry()
+		return err == nil && expiry.After(before)
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
 func TestVisualPassBlockedFinalizationDoesNotStopOtherRenewals(t *testing.T) {
 	f := storetest.New(t)
 	generation := testVisualGeneration(t, f)
@@ -534,13 +552,7 @@ func TestVisualPassBlockedFinalizationDoesNotStopOtherRenewals(t *testing.T) {
 		}
 	}()
 	<-started
-	// Wait for the database to show a renewed second lease while the first
-	// claim is still blocked in its final mutation.
-	require.Eventually(t, func() bool {
-		var expiry time.Time
-		err := f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`SELECT lease_expires_at FROM visual_work_claims WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=? AND proposed_revision=?`), second.GenerationID, second.Owner.MessageID, second.Owner.BlobHash, second.Owner.MediaInputKey, second.ProposedRevision).Scan(&expiry)
-		return err == nil && expiry.After(second.LeaseExpiresAt)
-	}, 5*time.Second, 10*time.Millisecond)
+	requireVisualClaimRenewal(t, f, second)
 	close(release)
 	released = true
 	require.NoError(t, <-done)
@@ -596,17 +608,7 @@ func TestVisualPassRenewsDuringBackendWrite(t *testing.T) {
 		released = true
 		require.FailNow(t, "worker exited before backend write", "%v", err)
 	}
-	readExpiry := func() (time.Time, error) {
-		var expiry time.Time
-		err := f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`SELECT lease_expires_at FROM visual_work_claims WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=? AND proposed_revision=?`), claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash, claim.Owner.MediaInputKey, claim.ProposedRevision).Scan(&expiry)
-		return expiry, err
-	}
-	before, err := readExpiry()
-	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		expiry, err := readExpiry()
-		return err == nil && expiry.After(before)
-	}, 5*time.Second, 10*time.Millisecond)
+	requireVisualClaimRenewal(t, f, claim)
 	close(release)
 	released = true
 	require.NoError(t, <-done)
@@ -641,30 +643,32 @@ func TestVisualWorkerProviderDeadlineDoesNotStopLaterOwner(t *testing.T) {
 	for _, wrapped := range []bool{false, true} {
 		t.Run(fmt.Sprintf("configuration_wrapper_%t", wrapped), func(t *testing.T) {
 			f, generation, work := workerFixture(t, 2)
-			provider := &fakeVisualProvider{embed: func(ctx context.Context, documents []DocumentInput) ([]EmbeddingResult, error) {
-				if documents[0].Owner == work[0].Document.Owner {
-					<-ctx.Done()
-					if wrapped {
-						return nil, providerError(ErrProviderConfiguration, 0, ctx.Err())
+			synctest.Test(t, func(t *testing.T) {
+				provider := &fakeVisualProvider{embed: func(ctx context.Context, documents []DocumentInput) ([]EmbeddingResult, error) {
+					if documents[0].Owner == work[0].Document.Owner {
+						<-ctx.Done()
+						if wrapped {
+							return nil, providerError(ErrProviderConfiguration, 0, ctx.Err())
+						}
+						return nil, ctx.Err()
 					}
-					return nil, ctx.Err()
-				}
-				return []EmbeddingResult{{Owner: documents[0].Owner, Vector: []float32{1, 2}}}, nil
-			}}
-			worker, err := NewWorker(f.Store, provider, newFakeVisualBackend(), WorkerConfig{
-				Dimension: 2, ProviderTimeout: 40 * time.Millisecond, LeaseDuration: 2 * time.Second,
-				RenewInterval: 100 * time.Millisecond, MaxBatchItems: 1,
+					return []EmbeddingResult{{Owner: documents[0].Owner, Vector: []float32{1, 2}}}, nil
+				}}
+				worker, err := NewWorker(f.Store, provider, newFakeVisualBackend(), WorkerConfig{
+					Dimension: 2, ProviderTimeout: 40 * time.Millisecond, LeaseDuration: 2 * time.Second,
+					RenewInterval: 100 * time.Millisecond, MaxBatchItems: 1,
+				})
+				require.NoError(t, err)
+				result, err := worker.Run(t.Context(), work)
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), result.Retryable)
+				assert.Equal(t, int64(1), result.Published)
+				assert.Equal(t, 2, provider.callCount())
+				publication, err := f.Store.GetVisualPublication(t.Context(), generation.ID, work[0].Candidate.Owner)
+				require.NoError(t, err)
+				assert.Equal(t, OutcomeRetryable, publication.OutcomeKind)
+				assert.Equal(t, "provider_timeout", publication.OutcomeReason)
 			})
-			require.NoError(t, err)
-			result, err := worker.Run(t.Context(), work)
-			require.NoError(t, err)
-			assert.Equal(t, int64(1), result.Retryable)
-			assert.Equal(t, int64(1), result.Published)
-			assert.Equal(t, 2, provider.callCount())
-			publication, err := f.Store.GetVisualPublication(t.Context(), generation.ID, work[0].Candidate.Owner)
-			require.NoError(t, err)
-			assert.Equal(t, OutcomeRetryable, publication.OutcomeKind)
-			assert.Equal(t, "provider_timeout", publication.OutcomeReason)
 		})
 	}
 }

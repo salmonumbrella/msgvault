@@ -3,7 +3,7 @@ package visual
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"image"
@@ -59,7 +59,7 @@ func verifyBuiltinServer(ctx context.Context, client *http.Client, endpoint stri
 	if err != nil {
 		return fmt.Errorf("discover builtin visual model: %w", err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("discover builtin visual model: HTTP %d", response.StatusCode)
 	}
@@ -277,8 +277,7 @@ func (p *preparedBuiltinDocuments) embed(ctx context.Context) ([]EmbeddingResult
 }
 
 func builtinConnectError(err error) error {
-	var providerErr *ProviderError
-	if errors.As(err, &providerErr) {
+	if _, ok := errors.AsType[*ProviderError](err); ok {
 		return err
 	}
 	return providerError(ErrProviderConfiguration, 0, err)

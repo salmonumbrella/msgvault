@@ -130,21 +130,41 @@ func TestBuiltinReuseConcurrentFollowerAndRestart(t *testing.T) {
 }
 
 func TestBuiltinFailedPublicationDoesNotRetainSuccessfulInference(t *testing.T) {
-	_, r, newWorker, calls := builtinReuseFixture(t, nil)
-	page, err := r.FullReconcile(t.Context())
-	require.NoError(t, err)
-	require.Len(t, page.Work, 2)
-	w := newWorker()
-	backend := w.backend.(*fakeVisualBackend)
-	backend.putErr = errors.New("synthetic write failure")
-	_, err = w.Run(t.Context(), page.Work[:1])
-	require.ErrorIs(t, err, backend.putErr)
-	backend.putErr = nil
-	result, err := newWorker().Run(t.Context(), page.Work[1:])
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, result.Published)
-	assert.Zero(t, result.CacheHits)
-	assert.EqualValues(t, 2, calls.Load())
+	for _, tc := range []struct {
+		name    string
+		wantErr error
+	}{
+		{"backend error", errors.New("synthetic write failure")},
+		{"canceled after write", context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, r, newWorker, calls := builtinReuseFixture(t, nil)
+			page, err := r.FullReconcile(t.Context())
+			require.NoError(t, err)
+			require.Len(t, page.Work, 2)
+			w := newWorker()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			backend, ok := w.backend.(*fakeVisualBackend)
+			require.True(t, ok)
+			if errors.Is(tc.wantErr, context.Canceled) {
+				backend.putPublication = func(VectorToken) { cancel() }
+			} else {
+				backend.putErr = tc.wantErr
+			}
+			result, err := w.Run(ctx, page.Work[:1])
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Zero(t, result.Published)
+			assert.Empty(t, backend.vectors)
+			backend.putErr = nil
+			backend.putPublication = nil
+			result, err = newWorker().Run(t.Context(), page.Work[1:])
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, result.Published)
+			assert.Zero(t, result.CacheHits)
+			assert.EqualValues(t, 2, calls.Load())
+		})
+	}
 }
 
 func TestVoyagePreparedIdentityIncludesOrderedContextWithoutReuse(t *testing.T) {
@@ -166,6 +186,15 @@ func TestVoyagePreparedIdentityIncludesOrderedContextWithoutReuse(t *testing.T) 
 	reordered := testDocument(t, 1, "first")
 	reordered.Parts[0], reordered.Parts[1] = reordered.Parts[1], reordered.Parts[0]
 	assert.NotEqual(t, first, key(reordered))
+
+	prepared, err := p.prepareDocuments(t.Context(), []DocumentInput{testDocument(t, 1, "first")})
+	require.NoError(t, err)
+	docs, ok := prepared.(*preparedVoyageDocuments)
+	require.True(t, ok)
+	docs.inputs[0].Parts[1].Media.Metadata.Width++
+	changed, err := preparedIdentity(docs, 0, 1024)
+	require.NoError(t, err)
+	assert.NotEqual(t, first, changed.key, "transport metadata contributes to the input key")
 }
 
 func TestHostedKitCountsTransportRetriesWithoutReusingAliases(t *testing.T) {
@@ -237,7 +266,8 @@ func TestBuiltinCacheHitRechecksSourceAtPublication(t *testing.T) {
 	result, err := w.Run(t.Context(), page.Work[:1])
 	require.NoError(t, err)
 	require.EqualValues(t, 1, result.Published)
-	backend := w.backend.(*fakeVisualBackend)
+	backend, ok := w.backend.(*fakeVisualBackend)
+	require.True(t, ok)
 	owner := page.Work[1].Claim.Owner
 	backend.putPublication = func(VectorToken) {
 		_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind("UPDATE messages SET subject=? WHERE id=?"), "changed while writing a hit", owner.MessageID)
@@ -250,27 +280,6 @@ func TestBuiltinCacheHitRechecksSourceAtPublication(t *testing.T) {
 	assert.Zero(t, result.Published)
 	assert.EqualValues(t, 1, calls.Load())
 	assert.Len(t, backend.vectors, 1)
-}
-
-func TestBuiltinCanceledBackendWriteDoesNotPublishOrStrandProducer(t *testing.T) {
-	_, r, newWorker, calls := builtinReuseFixture(t, nil)
-	page, err := r.FullReconcile(t.Context())
-	require.NoError(t, err)
-	require.Len(t, page.Work, 2)
-	w := newWorker()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	backend := w.backend.(*fakeVisualBackend)
-	backend.putPublication = func(VectorToken) { cancel() }
-	result, err := w.Run(ctx, page.Work[:1])
-	require.ErrorIs(t, err, context.Canceled)
-	assert.Zero(t, result.Published)
-	assert.Empty(t, backend.vectors)
-	backend.putPublication = nil
-	result, err = w.Run(t.Context(), page.Work[1:])
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, result.Published)
-	assert.EqualValues(t, 2, calls.Load())
 }
 
 // This fixture owns an immutable test deployment and uses the real Voyage
@@ -287,7 +296,11 @@ func (p pinnedContextProvider) prepareDocuments(ctx context.Context, docs []Docu
 	if err != nil {
 		return nil, err
 	}
-	return &pinnedContextDocuments{prepared.(*preparedVoyageDocuments)}, nil
+	voyageDocs, ok := prepared.(*preparedVoyageDocuments)
+	if !ok {
+		return nil, errors.New("unexpected prepared context input")
+	}
+	return &pinnedContextDocuments{voyageDocs}, nil
 }
 
 func contextWork(t *testing.T, provider *VoyageProvider, count int) (*storetest.Fixture, []WorkItem) {

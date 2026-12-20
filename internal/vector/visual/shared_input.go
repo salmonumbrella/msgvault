@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"hash"
 	"strconv"
@@ -29,7 +29,7 @@ type inputIdentity struct {
 // A provider can report coverage without opting into reuse.
 type keyedDocuments interface {
 	preparedDocuments
-	writeInput(*inputDigest, int) (policy string, err error)
+	writeInput(d *inputDigest, index int) (policy string, err error)
 }
 
 // verifiedDocuments is reserved for adapters that verify the deployment's
@@ -49,24 +49,30 @@ func (d *inputDigest) media(data []byte) {
 	d.field(strconv.Itoa(len(data)))
 	_, _ = d.Write(data)
 }
-func (d *inputDigest) kit(input embedclient.Input) {
+func (d *inputDigest) kit(inputs []embedclient.Input, index int) error {
+	if index < 0 || index >= len(inputs) {
+		return providerMalformedError(nil)
+	}
+	input := inputs[index]
 	d.field(string(input.Role))
 	d.field(input.Text)
 	d.field(input.MediaType)
 	d.media(input.Data)
+	return nil
 }
 
 func (p *preparedBuiltinDocuments) writeInput(d *inputDigest, index int) (string, error) {
 	d.field("builtin-jpeg-v1:768:normalization-none:pad256")
-	d.kit(p.inputs[index])
-	return p.owner.PolicyFingerprint(), nil
+	return p.owner.PolicyFingerprint(), d.kit(p.inputs, index)
 }
 func (p *preparedKitDocuments) writeInput(d *inputDigest, index int) (string, error) {
 	d.field("kit-media-v1")
-	d.kit(p.inputs[index])
-	return p.provider.PolicyFingerprint(), nil
+	return p.provider.PolicyFingerprint(), d.kit(p.inputs, index)
 }
 func (p *preparedVoyageDocuments) writeInput(d *inputDigest, index int) (string, error) {
+	if index < 0 || index >= len(p.inputs) {
+		return "", providerMalformedError(nil)
+	}
 	d.field("voyage-document-v1")
 	for _, part := range p.inputs[index].Parts {
 		if part.Media == nil {
@@ -75,7 +81,7 @@ func (p *preparedVoyageDocuments) writeInput(d *inputDigest, index int) (string,
 			continue
 		}
 		d.field("media")
-		metadata, err := json.Marshal(part.Media.Metadata)
+		metadata, err := json.Marshal(part.Media.Metadata, json.Deterministic(true))
 		if err != nil {
 			return "", err
 		}

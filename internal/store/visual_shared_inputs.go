@@ -187,10 +187,7 @@ func (s *Store) CommitSharedVisualPublication(ctx context.Context, request Share
 func (s *Store) withSharedVisualOwner(ctx context.Context, request SharedVisualInputRequest, fn func(querier, int) error) error {
 	return s.withConversationPolicySourceMaintenanceGate(ctx, func(tx *loggedTx) error {
 		q := boundQuerier{ctx: ctx, q: tx}
-		query := `SELECT state,dimension,COALESCE(consent_policy_fingerprint,'') FROM visual_generations WHERE id=? AND consented_at IS NOT NULL`
-		if s.IsPostgreSQL() {
-			query += ` FOR UPDATE`
-		}
+		query := `SELECT state,dimension,COALESCE(consent_policy_fingerprint,'') FROM visual_generations WHERE id=? AND consented_at IS NOT NULL` + s.dialect.SelectForUpdate()
 		var state VisualGenerationState
 		var dimension int
 		var policy string
@@ -251,10 +248,7 @@ func (s *Store) AcquireSharedVisualInput(ctx context.Context, request SharedVisu
 			var expires time.Time
 			var encoded []byte
 			query := `SELECT policy_fingerprint,model_identity,media_only,dimension,producer_token,lease_expires_at,vector_bytes
-				FROM visual_shared_inputs WHERE generation_id=? AND input_key=?`
-			if s.IsPostgreSQL() {
-				query += " FOR UPDATE"
-			}
+				FROM visual_shared_inputs WHERE generation_id=? AND input_key=?` + s.dialect.SelectForUpdate()
 			err := q.QueryRow(query, request.Claim.GenerationID, request.InputKey).
 				Scan(&policy, &identity, &mediaOnly, &storedDimension, &producer, &expires, &encoded)
 			if errors.Is(err, sql.ErrNoRows) {

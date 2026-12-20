@@ -814,7 +814,7 @@ func newVisualRuntime(
 				return "", fmt.Errorf("resolve local visual model: %w", err)
 			}
 			if resolved != vector.BuiltinVisualModel {
-				return "", fmt.Errorf("resolved local visual model does not match configured model")
+				return "", errors.New("resolved local visual model does not match configured model")
 			}
 			return localEmbeddingEndpointRestarting(ctx, embedlocal.Options{DataDir: dir, Executable: installation.Executable, Model: "nomic-embed-text", SkipOllama: true})
 		}

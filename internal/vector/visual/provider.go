@@ -31,11 +31,11 @@ type Provider interface {
 // preparedDocuments keeps the exact input to be dispatched after preparation.
 // Providers without a separate preparation stage continue to use Provider.
 type preparedDocuments interface {
-	embed(context.Context) ([]EmbeddingResult, error)
+	embed(ctx context.Context) ([]EmbeddingResult, error)
 }
 
 type preparingProvider interface {
-	prepareDocuments(context.Context, []DocumentInput) (preparedDocuments, error)
+	prepareDocuments(ctx context.Context, documents []DocumentInput) (preparedDocuments, error)
 }
 
 type SearchRequest struct {

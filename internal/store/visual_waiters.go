@@ -66,7 +66,7 @@ func (s *Store) ListDueVisualWaiters(ctx context.Context, generationID int64, no
 // input. Ordinary claims have no input key and use their own lease instead.
 func (s *Store) DeferredVisualOwners(ctx context.Context, generationID int64, candidates []VisualCandidate, now time.Time) (map[VisualOwner]bool, error) {
 	if len(candidates) == 0 {
-		return nil, nil
+		return map[VisualOwner]bool{}, nil
 	}
 	args := []any{generationID, now.UTC()}
 	seen := make(map[int64]bool)
@@ -110,7 +110,7 @@ func (s *Store) HasVisualWaiter(ctx context.Context, generationID int64, owner V
 // PruneInvalidVisualWaiters is called during source replay, before its page is
 // acknowledged. Policy maintenance uses the same live-authority predicate.
 func (s *Store) PruneInvalidVisualWaiters(ctx context.Context, generationID int64, messageIDs []int64) error {
-	ids, err := normalizedPositiveIDs(messageIDs, 10000)
+	ids, err := normalizedPositiveIDs(messageIDs)
 	if err != nil || len(ids) == 0 {
 		return err
 	}
