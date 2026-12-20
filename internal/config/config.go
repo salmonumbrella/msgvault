@@ -698,6 +698,9 @@ func (c SenderAuthConfig) Pins() map[int64][]string {
 }
 
 type Config struct {
+	Drafts struct {
+		AttachmentRoots []string `toml:"attachment_roots"`
+	} `toml:"drafts"`
 	RelayedSenders     []mime.RelayedSenderRule  `toml:"relayed_senders"`
 	SenderAuth         SenderAuthConfig          `toml:"sender_auth"`
 	ConversationPolicy ConversationPolicyConfig  `toml:"conversation_policy"`
@@ -1558,6 +1561,11 @@ type draftSelector struct {
 }
 
 func (c *Config) validateDraftSources(content []byte) error {
+	for _, root := range c.Drafts.AttachmentRoots {
+		if !filepath.IsAbs(root) {
+			return errors.New("drafts.attachment_roots requires absolute directories")
+		}
+	}
 	var raw struct {
 		SenderAuth struct {
 			Sources []draftSelector `toml:"sources"`

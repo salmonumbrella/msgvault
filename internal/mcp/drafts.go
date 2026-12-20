@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -70,6 +71,15 @@ var stableDraftDefinitions = func() map[string]toolDefinition {
 	}
 	for _, command := range []string{"draft-reply", "draft-compose", "draft-forward", "draft-edit"} {
 		definition := definitions[command]
+		if command != "draft-forward" {
+			files := arraySchema(closedObject(map[string]*jsonschema.Schema{
+				"path":     stringSchema("Absolute daemon file path under drafts.attachment_roots"),
+				"filename": stringSchema("Optional display basename"),
+			}, "path"))
+			files.MinItems = new(1)
+			files.Description = "Up to 10 MiB combined. On edit omit to keep files, supply to replace."
+			definition.inputSchema.Properties["attachments"] = files
+		}
 		definition.inputSchema.Properties["strict"] = booleanSchema("Refuse writes on lint errors")
 		definition.inputSchema.Properties["validate_only"] = booleanSchema("Validate without writing")
 		definition.description += " With validate_only, writes nothing."
@@ -99,6 +109,27 @@ func draftToolHandler(command, positional string) catalogToolHandler {
 				if enabled, _ := value.(bool); enabled {
 					values = []string{"true"}
 				}
+			case "attachments":
+				items, _ := value.([]any)
+				if len(items) == 0 {
+					return toolErrorResult("invalid_args: attachments must be nonempty"), nil
+				}
+				for _, item := range items {
+					file, _ := item.(map[string]any)
+					path, _ := file["path"].(string)
+					if path == "" || strings.Contains(path[len(filepath.VolumeName(path)):], ":") {
+						return toolErrorResult("invalid_args: invalid attachment path"), nil
+					}
+					if v, ok := file["filename"]; ok {
+						name, _ := v.(string)
+						if name == "" || strings.Contains(name, ":") {
+							return toolErrorResult("invalid_args: invalid attachment filename"), nil
+						}
+						path += ":" + name
+					}
+					values = append(values, path)
+				}
+				key = "attach"
 			case "to", "cc", "bcc":
 				var err error
 				values, err = stringArrayArg(args, key)

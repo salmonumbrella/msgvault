@@ -4,17 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"mime"
+	"os"
+	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
+	"go.kenn.io/msgvault/internal/gmail"
 	imaplib "go.kenn.io/msgvault/internal/imap"
 	msgmime "go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/store"
 )
 
-// forwardDraftAttachmentWrites carries a generated forward's catalog rows onto
-// its replacement message. It returns nil for other drafts, which carry no
-// attachments.
+// forwardDraftAttachmentWrites validates retained references without writing any blobs.
 func (a *storeAPIAdapter) forwardDraftAttachmentWrites(ctx context.Context, currentMessageID int64, replacement imaplib.ReplyDraft) ([]store.AttachmentWrite, error) {
 	if !imaplib.IsGeneratedForward(replacement.Raw) {
 		return nil, nil
@@ -113,4 +118,184 @@ func attachmentWriteFromRef(part msgmime.Attachment, ref store.AttachmentRef) st
 		State:         ref.State,
 		SkipReason:    ref.SkipReason,
 	}
+}
+
+const draftAttachmentBudget = 10 << 20
+
+func draftAttachmentSpec(spec string) (string, string, error) {
+	volume := filepath.VolumeName(spec)
+	path, name, renamed := strings.Cut(spec[len(volume):], ":")
+	path = volume + path
+	if !renamed {
+		name = filepath.Base(path)
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.TrimSpace(name) == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\:") || strings.IndexFunc(name, unicode.IsControl) >= 0 || !utf8.ValidString(name) {
+		return "", "", errors.New("--attach requires an absolute clean path[:filename] with a valid basename")
+	}
+	return path, name, nil
+}
+
+func readDraftFile(roots []string, path string, remaining int64) ([]byte, error) {
+	for _, dir := range roots {
+		rel, err := filepath.Rel(dir, path)
+		if err != nil || !filepath.IsAbs(dir) || !filepath.IsLocal(rel) {
+			continue
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		before, err := root.Stat(rel)
+		if err != nil {
+			return nil, err
+		}
+		if !before.Mode().IsRegular() {
+			return nil, errors.New("attachment must be a regular file")
+		}
+		f, err := root.Open(rel)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() || !os.SameFile(before, info) {
+			return nil, errors.New("attachment changed during open")
+		}
+		data, err := io.ReadAll(io.LimitReader(f, remaining+1))
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(data)) > remaining {
+			return nil, errors.New("draft attachments exceed 10 MiB combined")
+		}
+		return data, nil
+	}
+	return nil, errors.New("attachment path is outside configured drafts.attachment_roots")
+}
+
+func (a *storeAPIAdapter) draftFiles(specs []string) ([]imaplib.ForwardAttachment, error) {
+	var files []imaplib.ForwardAttachment
+	remaining := int64(draftAttachmentBudget)
+	for _, spec := range specs {
+		if a.config == nil {
+			return nil, errors.New("draft attachments disabled")
+		}
+		path, name, err := draftAttachmentSpec(spec)
+		if err != nil {
+			return nil, err
+		}
+		data, err := readDraftFile(a.config.Drafts.AttachmentRoots, path, remaining)
+		if err != nil {
+			return nil, err
+		}
+		remaining -= int64(len(data))
+		media := mime.TypeByExtension(filepath.Ext(name))
+		if media == "" || strings.HasPrefix(media, "multipart/") {
+			media = "application/octet-stream"
+		}
+		files = append(files, imaplib.ForwardAttachment{Filename: name, ContentType: media, Content: data})
+	}
+	return files, nil
+}
+
+type draftAttachmentInfo struct {
+	Filename string `json:"filename"`
+	Size     int    `json:"size"`
+	SHA256   string `json:"sha256"`
+}
+
+func draftAttachmentMetadata(parsed *msgmime.Message) []draftAttachmentInfo {
+	var infos []draftAttachmentInfo
+	for _, part := range parsed.Attachments {
+		infos = append(infos, draftAttachmentInfo{Filename: part.Filename, Size: part.Size, SHA256: part.ContentHash})
+	}
+	return infos
+}
+
+func draftAttachmentText(files []draftAttachmentInfo) string {
+	var out strings.Builder
+	for _, file := range files {
+		fmt.Fprintf(&out, "attachment %q (%d bytes) SHA-256 %s\n", file.Filename, file.Size, file.SHA256)
+	}
+	return out.String()
+}
+
+// Compare a multiset so repeated names and repeated bytes count separately.
+func verifyDraftAttachments(want *msgmime.Message, raw []byte) ([]draftAttachmentInfo, error) {
+	observed, err := msgmime.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	counts := map[draftAttachmentInfo]int{}
+	for _, info := range draftAttachmentMetadata(want) {
+		counts[info]++
+	}
+	files := draftAttachmentMetadata(observed)
+	if len(files) != len(want.Attachments) {
+		return nil, errors.New("stored draft attachment count changed")
+	}
+	for _, info := range files {
+		if counts[info] == 0 {
+			return nil, errors.New("stored draft attachment mismatch")
+		}
+		counts[info]--
+	}
+	return files, nil
+}
+
+func verifyIMAPDraft(ctx context.Context, client *imaplib.Client, receipt store.IMAPDraftReceipt, want *msgmime.Message) ([]draftAttachmentInfo, error) {
+	if len(want.Attachments) == 0 {
+		return nil, nil
+	}
+	raw, err := client.ReadDraft(ctx, draftProviderReceipt(receipt))
+	if err != nil {
+		return nil, err
+	}
+	return verifyDraftAttachments(want, raw)
+}
+
+func verifyGmailDraft(ctx context.Context, client gmail.DraftAPI, receipt store.GmailDraftReceipt, want *msgmime.Message) ([]draftAttachmentInfo, error) {
+	observed, err := client.GetDraft(ctx, receipt.GmailDraftID)
+	if err != nil {
+		return nil, err
+	}
+	if observed == nil || observed.ID == "" || observed.ID != receipt.GmailDraftID || observed.Message.ID == "" || observed.Message.ID != receipt.GmailMessageID {
+		return nil, errors.New("stored Gmail draft receipt mismatch")
+	}
+	return verifyDraftAttachments(want, observed.Message.Raw)
+}
+
+func (a *storeAPIAdapter) withDraftFiles(ctx context.Context, target *draftReplyTarget, draft imaplib.ReplyDraft, run func(context.Context) error) error {
+	if len(draft.Parsed.Attachments) == 0 {
+		return run(ctx)
+	}
+	return runWithAttachmentMutation(ctx, a.attachmentMaintenance, func(ctx context.Context) error {
+		writes, err := gmailObservedAttachmentWrites(a.config, draft.Parsed.Attachments, nil)
+		if err != nil {
+			return draftReplyError("attachment_storage_failed", err)
+		}
+		target.attachmentWrites = &writes
+		return run(ctx)
+	})
+}
+
+func (a *storeAPIAdapter) replacementAttachmentWrites(ctx context.Context, current int64, draft imaplib.ReplyDraft, replace bool) ([]store.AttachmentWrite, error) {
+	if len(draft.Parsed.Attachments) == 0 || (!replace && imaplib.IsGeneratedForward(draft.Raw)) {
+		return a.forwardDraftAttachmentWrites(ctx, current, draft)
+	}
+	refs, err := a.store.MessageMIMEAttachmentsContext(ctx, current)
+	if err != nil {
+		return nil, err
+	}
+	var retained []store.AttachmentRef
+	for _, ref := range refs {
+		if isStoredAttachmentRef(ref) {
+			retained = append(retained, ref)
+		}
+	}
+	return gmailObservedAttachmentWrites(a.config, draft.Parsed.Attachments, retained)
 }

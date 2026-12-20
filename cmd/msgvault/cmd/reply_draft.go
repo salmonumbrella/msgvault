@@ -21,6 +21,7 @@ func newDraftReplyCommand() *cobra.Command {
 		},
 	}
 	command.Flags().String(draftFromFlag, "", "confirmed source identity for the draft")
+	command.Flags().StringArray("attach", nil, "attach daemon file path[:filename] (repeatable, replaces files on edit)")
 	command.Flags().String("body", "", "reply body")
 	command.Flags().Bool("all", false, "reply to the parent sender and visible recipients")
 	command.Flags().String("account", "", "destination source account or display name")

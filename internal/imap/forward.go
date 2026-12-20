@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	attachmentMarker    = "X-Msgvault-Attachments"
 	forwardMarkerHeader = "X-Msgvault-Forward"
 	forwardMarkerValue  = "1"
 )
@@ -244,7 +245,7 @@ func writeQuotedPrintable(dst io.Writer, value string) error {
 func writeBinaryPart(writer *multipart.Writer, attachment ForwardAttachment) error {
 	header := textproto.MIMEHeader{}
 	contentType := attachment.ContentType
-	if contentType == "" {
+	if contentType == "" || (message.Header.Get(attachmentMarker) == "1" && message.Header.Get(forwardMarkerHeader) == "") {
 		contentType = "application/octet-stream"
 	}
 	params := make(map[string]string)
@@ -355,30 +356,34 @@ func validateForwardParsedAttachments(parsed *msgmime.Message, expected []Forwar
 	return nil
 }
 
+// HasDraftFiles identifies drafts containing files supplied through --attach.
+func HasDraftFiles(raw []byte) bool {
+	message, err := mail.ReadMessage(bytes.NewReader(raw))
+	return err == nil && message.Header.Get(attachmentMarker) == "1"
+}
+
 // IsGeneratedForward reports whether raw carries draft-forward's marker.
 func IsGeneratedForward(raw []byte) bool {
 	message, err := mail.ReadMessage(bytes.NewReader(raw))
 	return err == nil && strings.TrimSpace(message.Header.Get(forwardMarkerHeader)) == forwardMarkerValue
 }
 
-// BuildIMAPDraftReplacement updates the editable note of a generated forward.
-// Plain drafts keep the existing replacement contract; a multipart message
-// must carry the forward marker.
-func BuildIMAPDraftReplacement(currentRaw []byte, body string, now time.Time, messageID string) (ReplyDraft, error) {
+// BuildIMAPDraftReplacement keeps existing attachments when no new files are supplied.
+func BuildIMAPDraftReplacement(currentRaw []byte, body string, now time.Time, messageID string, files ...ForwardAttachment) (ReplyDraft, error) {
 	message, err := mail.ReadMessage(bytes.NewReader(currentRaw))
 	if err != nil {
 		return ReplyDraft{}, fmt.Errorf("read draft headers: %w", err)
 	}
 	contentType := message.Header.Get("Content-Type")
-	if contentType == "" {
-		return BuildDraftReplacement(currentRaw, body, now, messageID)
+	if contentType == "" || (message.Header.Get(attachmentMarker) == "1" && message.Header.Get(forwardMarkerHeader) == "") {
+		return buildDraftReplacement(currentRaw, body, now, messageID, files)
 	}
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		return ReplyDraft{}, fmt.Errorf("invalid draft Content-Type: %w", err)
 	}
 	if !strings.HasPrefix(strings.ToLower(mediaType), "multipart/") {
-		return BuildDraftReplacement(currentRaw, body, now, messageID)
+		return buildDraftReplacement(currentRaw, body, now, messageID, files)
 	}
 	if !strings.EqualFold(mediaType, "multipart/mixed") || message.Header.Get(forwardMarkerHeader) != forwardMarkerValue || params["boundary"] == "" {
 		return ReplyDraft{}, errors.New("draft replacement does not support this multipart message")
@@ -386,7 +391,7 @@ func BuildIMAPDraftReplacement(currentRaw []byte, body string, now time.Time, me
 	if !utf8.ValidString(body) || strings.ContainsAny(body, "\x00") {
 		return ReplyDraft{}, errors.New("invalid draft body")
 	}
-	newBody, boundary, err := rewriteForwardMultipart(message.Body, params["boundary"], body)
+	newBody, boundary, err := rewriteForwardMultipart(message.Body, params["boundary"], body, files...)
 	if err != nil {
 		return ReplyDraft{}, err
 	}
@@ -424,6 +429,9 @@ func BuildIMAPDraftReplacement(currentRaw []byte, body string, now time.Time, me
 		return ReplyDraft{}, errors.New("invalid draft Subject header")
 	}
 	var raw bytes.Buffer
+	if len(files) > 0 || message.Header.Get(attachmentMarker) == "1" {
+		raw.WriteString(attachmentMarker + ": 1\r\n")
+	}
 	writeForwardHeaders(&raw, from[0], to, cc, bcc, subject, messageID, now, boundary)
 	raw.Write(newBody)
 	parsed, err := msgmime.Parse(raw.Bytes())
@@ -435,7 +443,7 @@ func BuildIMAPDraftReplacement(currentRaw []byte, body string, now time.Time, me
 
 // rewriteForwardMultipart replaces the first (note) part and copies every
 // later part byte for byte.
-func rewriteForwardMultipart(body io.Reader, boundary, note string) ([]byte, string, error) {
+func rewriteForwardMultipart(body io.Reader, boundary, note string, files ...ForwardAttachment) ([]byte, string, error) {
 	reader := multipart.NewReader(body, boundary)
 	var out bytes.Buffer
 	writer := multipart.NewWriter(&out)
@@ -446,6 +454,15 @@ func rewriteForwardMultipart(body io.Reader, boundary, note string) ([]byte, str
 		}
 		if err != nil {
 			return nil, "", fmt.Errorf("read forward draft part: %w", err)
+		}
+		if index > 1 && len(files) > 0 {
+			disposition, _, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+			if err != nil || (disposition != "attachment" && disposition != "inline") {
+				return nil, "", errors.New("unsupported forward part")
+			}
+			if disposition == "attachment" && part.Header.Get("Content-ID") == "" {
+				continue
+			}
 		}
 		created, err := writer.CreatePart(part.Header)
 		if err != nil {
@@ -465,8 +482,51 @@ func rewriteForwardMultipart(body io.Reader, boundary, note string) ([]byte, str
 			return nil, "", err
 		}
 	}
+	if err := writeDraftFiles(writer, files); err != nil {
+		return nil, "", err
+	}
 	if err := writer.Close(); err != nil {
 		return nil, "", fmt.Errorf("close forwarded MIME: %w", err)
 	}
 	return out.Bytes(), writer.Boundary(), nil
+}
+
+func writeDraftFiles(writer *multipart.Writer, files []ForwardAttachment) error {
+	for _, file := range files {
+		if err := ValidateForwardAttachment(file); err != nil {
+			return err
+		}
+		if err := writeBinaryPart(writer, file); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Only the note and regular files emitted by the draft writer can be rebuilt.
+func checkAttachedLayout(body io.Reader, boundary string) error {
+	reader := multipart.NewReader(body, boundary)
+	for i := 0; ; i++ {
+		p, err := reader.NextRawPart()
+		if errors.Is(err, io.EOF) && i > 1 {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read attached draft part: %w", err)
+		}
+		media, _, err := mime.ParseMediaType(p.Header.Get("Content-Type"))
+		if err != nil {
+			return err
+		}
+		if i == 0 {
+			if media != "text/plain" || p.Header.Get("Content-Disposition") != "inline" || !strings.EqualFold(p.Header.Get("Content-Transfer-Encoding"), "quoted-printable") {
+				return errors.New("invalid draft text part")
+			}
+			continue
+		}
+		disposition, params, err := mime.ParseMediaType(p.Header.Get("Content-Disposition"))
+		if err != nil || disposition != "attachment" || params["filename"] == "" || strings.HasPrefix(media, "multipart/") || p.Header.Get("Content-ID") != "" {
+			return errors.New("unsupported attached draft layout")
+		}
+	}
 }

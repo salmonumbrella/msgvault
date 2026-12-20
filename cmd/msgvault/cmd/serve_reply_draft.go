@@ -36,6 +36,7 @@ const (
 )
 
 type draftReplyIntent struct {
+	Attach []string
 	draftLintOptions
 
 	MessageID   int64
@@ -63,6 +64,8 @@ type draftReplyTarget struct {
 }
 
 type draftReplyOutput struct {
+	Attachments          []draftAttachmentInfo `json:"attachments,omitempty"`
+	ManualReconciliation bool                  `json:"manual_reconciliation,omitempty"`
 	draftRecipientAdvisory
 
 	Status          string `json:"status"`
@@ -146,6 +149,15 @@ func parseDraftReplyArgs(args []string) (draftReplyIntent, error) {
 				return invalidDraftReplyArgs("--all accepts one flag without a value")
 			}
 			intent.ReplyAll, allSet = true, true
+		case "attach":
+
+			if !hasValue && len(rest) > 0 {
+				value, rest = rest[0], rest[1:]
+			}
+			if _, _, err := draftAttachmentSpec(value); err != nil {
+				return draftReplyIntent{}, draftReplyError("invalid_args", err)
+			}
+			intent.Attach = append(intent.Attach, value)
 		case "strict", "validate-only":
 			if err := setDraftLintFlag(&intent.draftLintOptions, lintSeen, name, value, hasValue); err != nil {
 				return draftReplyIntent{}, err
@@ -508,7 +520,11 @@ func (a *storeAPIAdapter) runCLIReplyDraft(
 	if err != nil {
 		return err
 	}
-	reply, err := imaplib.BuildReplyWithOptions(target.raw, from, intent.Body, imaplib.ReplyOptions{
+	files, err := a.draftFiles(intent.Attach)
+	if err != nil {
+		return draftReplyError("invalid_attachment", err)
+	}
+	reply, err := imaplib.BuildReplyWithOptions(target.raw, from, intent.Body, imaplib.ReplyOptions{Attachments: files,
 		ReplyAll: intent.ReplyAll, SelfAddresses: selfAddresses,
 	}, time.Now(), "")
 	if err != nil {
@@ -523,10 +539,12 @@ func (a *storeAPIAdapter) runCLIReplyDraft(
 		return err
 	}
 	target.lint = lint
-	if target.source.SourceType == sourceTypeGmail {
-		return a.runGmailReplyDraft(ctx, intent, target, reply, messageIDValue, emit)
-	}
-	return a.createDraft(ctx, target, reply, intent.JSON, emit)
+	return a.withDraftFiles(ctx, &target, reply, func(ctx context.Context) error {
+		if target.source.SourceType == sourceTypeGmail {
+			return a.runGmailReplyDraft(ctx, intent, target, reply, messageIDValue, emit)
+		}
+		return a.createDraft(ctx, target, reply, intent.JSON, emit)
+	})
 }
 
 // refreshDraftCache runs the daemon's best-effort analytics rebuild once the
@@ -618,6 +636,15 @@ func (a *storeAPIAdapter) createDraft(
 		Mailbox:         target.mailbox,
 		UID:             receipt.UID,
 		UIDValidity:     receipt.UIDValidity,
+	}
+	if !target.forward {
+		result.Attachments, err = verifyIMAPDraft(ctx, client, receiptModel, draft.Parsed)
+		if err != nil {
+			result.Status = draftReplyStatusLocalFailed
+			result.ManualReconciliation = true
+			_ = emitDraftReplyOutput(emit, cliStreamStderr, asJSON, result)
+			return draftReplyError(draftReplyStatusLocalFailed, err)
+		}
 	}
 	evidenceCtx, cancelEvidence := localDraftEvidenceContext(ctx)
 	defer cancelEvidence()
@@ -786,7 +813,7 @@ func emitDraftReplyOutput(emit func(api.CLIRunEvent) error, stream string, asJSO
 		text = fmt.Sprintf("remote accepted; local persistence failed, inspect operation %s\n", result.OperationRef)
 	}
 	if !asJSON && (result.Status == draftReplyStatusCreated || result.Status == draftReplyStatusLocalFailed) {
-		text += draftLintText(draftlint.Result{Warnings: result.Warnings})
+		text += draftAttachmentText(result.Attachments) + draftLintText(draftlint.Result{Warnings: result.Warnings})
 	}
 	return emit(api.CLIRunEvent{Type: stream, Data: text})
 }

@@ -196,3 +196,34 @@ func (c *Client) InspectDraft(ctx context.Context, receipt DraftReceipt) (DraftO
 	}
 	return observation, err
 }
+
+// ReadDraft fetches the live draft and its flags in one exact-UID operation.
+func (c *Client) ReadDraft(ctx context.Context, receipt DraftReceipt) ([]byte, error) {
+	if err := validateDraftReceipt(receipt); err != nil {
+		return nil, err
+	}
+	var raw []byte
+	err := c.withDraftConn(ctx, func(conn *imapclient.Client) error {
+		if _, _, err := c.selectDraftMailbox(conn, receipt, true, false); err != nil {
+			return err
+		}
+		section := &imaplib.FetchItemBodySection{Peek: true}
+		messages, err := conn.Fetch(imaplib.UIDSetNum(imaplib.UID(receipt.UID)), &imaplib.FetchOptions{UID: true, Flags: true, BodySection: []*imaplib.FetchItemBodySection{section}}).Collect()
+		if err != nil {
+			return err
+		}
+		for _, msg := range messages {
+			if msg == nil || uint32(msg.UID) != receipt.UID {
+				continue
+			}
+			if hasFlag(msg.Flags, imaplib.FlagDraft) && !hasFlag(msg.Flags, imaplib.FlagDeleted) {
+				raw = msg.FindBodySection(section)
+				if len(raw) > 0 {
+					return nil
+				}
+			}
+		}
+		return errors.New("stored draft unavailable for verification")
+	})
+	return raw, err
+}
