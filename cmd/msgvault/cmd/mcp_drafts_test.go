@@ -428,8 +428,28 @@ func TestMCPMessageSendDelegated(t *testing.T) {
 				require.Empty(t, f.beeper.requests)
 				return
 			}
-			assert.Contains(t, mcpDraftToolNames(t, session), mcpserver.ToolMessageSend)
+			listed, err := session.ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			var send *sdkmcp.Tool
+			for _, tool := range listed.Tools {
+				if tool.Name == mcpserver.ToolMessageSend {
+					send = tool
+				}
+			}
+			require.NotNil(t, send)
+			require.NotNil(t, send.Annotations)
+			require.NotNil(t, send.Annotations.DestructiveHint)
+			assert.True(t, *send.Annotations.DestructiveHint)
 			args := map[string]any{"source_id": f.source.ID, "to": messageSendTestChat, "body": "On my way", "operation_id": "mcp-1"}
+			for key, value := range map[string]any{"file": "example.txt", "status_only": true, "reconcile": "sent"} {
+				args[key] = value
+				invalid, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolMessageSend, Arguments: args})
+				require.NoError(t, err)
+				require.True(t, invalid.IsError)
+				assert.Contains(t, mcpDraftResultText(t, invalid), key)
+				delete(args, key)
+			}
+			require.Empty(t, f.beeper.requests)
 			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolMessageSend, Arguments: args})
 			require.NoError(t, err)
 			require.False(t, result.IsError, mcpDraftResultText(t, result))

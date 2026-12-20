@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -205,7 +204,7 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 	if grant := req.Grant; grant != nil {
 		ref := agentgrant.SourceRef{ID: source.ID, Type: source.SourceType, Identifier: source.Identifier}
 		granted, ok := grant.MatchingSource(ref)
-		if !ok || granted.ID != source.ID || source.Identifier == "" || !slices.Contains(granted.SenderKeys, source.Identifier) {
+		if !ok || granted.ID != source.ID || !granted.AllowsSender(source.Identifier) {
 			return draftReplyNotPermitted(errors.New("sender is not authorized for Beeper"))
 		}
 	}

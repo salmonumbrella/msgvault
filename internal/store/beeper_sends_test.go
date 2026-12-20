@@ -62,10 +62,14 @@ func TestBeeperSendReanchorPinsOnlyProvenIDs(t *testing.T) {
 	second := message("other")
 	third := message("third")
 	op := store.BeeperSend{OperationID: "one", SourceID: src.ID, AccountID: src.Identifier, RequestHash: "request", PayloadHash: "payload"}
-	require.NoError(t, st.RecordBeeperSendContext(ctx, op, "accepted", "result"))
+	require.NoError(t, st.RecordBeeperSendContext(ctx, op, "accepted", `{"chat_id":"chat","pending_message_id":"pending"}`))
 	unlinked := op
 	unlinked.OperationID = "two"
-	require.NoError(t, st.RecordBeeperSendContext(ctx, unlinked, "accepted", "result"))
+	require.NoError(t, st.RecordBeeperSendContext(ctx, unlinked, "accepted", `{"chat_id":"chat","pending_message_id":"unseen"}`))
+	beforeReplay := op
+	beforeReplay.OperationID = "three"
+	require.NoError(t, st.RecordBeeperSendContext(ctx, beforeReplay, "accepted", `{"chat_id":"chat","pending_message_id":"synced"}`))
+	synced := message("synced")
 	check := func(send store.BeeperSend, pending string, want int64) {
 		got, err := st.ArchivedBeeperSendContext(ctx, send, "chat", pending)
 		require.NoError(t, err)
@@ -74,9 +78,11 @@ func TestBeeperSendReanchorPinsOnlyProvenIDs(t *testing.T) {
 	check(op, "pending", first)
 	check(unlinked, "unseen", 0)
 	_, err = st.ApplyBeeperReanchor(ctx, src.ID, store.BeeperReanchorApply{SyncStateJSON: `{}`, Rekeys: []store.BeeperMessageRekey{
+		{MessageID: synced, NewSourceMessageID: "new-synced"},
 		{MessageID: first, NewSourceMessageID: "rekeyed"}, {MessageID: second, NewSourceMessageID: "pending"}, {MessageID: third, NewSourceMessageID: "unseen"},
 	}})
 	require.NoError(t, err)
 	check(op, "pending", first)
 	check(unlinked, "unseen", 0)
+	check(beforeReplay, "synced", synced)
 }

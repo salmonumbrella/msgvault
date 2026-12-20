@@ -99,11 +99,16 @@ func (g Grant) MatchesSource(src SourceRef) bool {
 // AllowsSender reports whether the grant permits one canonical sender on a
 // source. An empty SenderKeys set grants no sender authority.
 func (g Grant) AllowsSender(p Permission, src SourceRef, senderKey string) bool {
-	if senderKey == "" || !g.HasPermission(p) {
+	if !g.HasPermission(p) {
 		return false
 	}
 	source, ok := g.MatchingSource(src)
-	return ok && slices.Contains(source.SenderKeys, senderKey)
+	return ok && source.AllowsSender(senderKey)
+}
+
+// AllowsSender checks a canonical sender key on a matched grant source.
+func (source SourceRef) AllowsSender(senderKey string) bool {
+	return senderKey != "" && slices.Contains(source.SenderKeys, senderKey)
 }
 
 func cloneGrant(g Grant) Grant {
