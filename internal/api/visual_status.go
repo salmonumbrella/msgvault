@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	msgexport "go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/operations"
 	"go.kenn.io/msgvault/internal/vector/visual"
 )
@@ -138,12 +139,16 @@ func (s *Server) handleVisualBuild(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleVisualRetry(w http.ResponseWriter, r *http.Request) {
 	var request visualRetryRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	if err := json.UnmarshalRead(r.Body, &request); err != nil || request.MessageID <= 0 || strings.TrimSpace(request.BlobHash) == "" {
+	if err := json.UnmarshalRead(r.Body, &request); err != nil || request.MessageID <= 0 {
 		writeError(w, http.StatusBadRequest, "invalid_visual_owner", "message_id and blob_hash are required")
 		return
 	}
 	// Match RetryOwner's canonical target before deriving the invocation key.
 	request.BlobHash = strings.ToLower(strings.TrimSpace(request.BlobHash))
+	if msgexport.ValidateContentHash(request.BlobHash) != nil {
+		writeError(w, http.StatusBadRequest, "invalid_visual_owner", "blob_hash must be a SHA-256 hash")
+		return
+	}
 	s.vectorMu.RLock()
 	retry, statusFn := s.visualRetry, s.visualStatus
 	s.vectorMu.RUnlock()

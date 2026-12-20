@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"time"
 
 	"go.kenn.io/docbank/document/voyage"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/vector/float32blob"
 )
 
 type WorkerConfig struct {
@@ -288,7 +288,7 @@ func (w *Worker) validateEmbeddings(
 	usage := Usage{}
 	for _, embedding := range embeddings {
 		if _, exists := byOwner[embedding.Owner]; exists ||
-			len(embedding.Vector) != w.config.Dimension || !finiteVector(embedding.Vector) {
+			len(embedding.Vector) != w.config.Dimension || !float32blob.Finite(embedding.Vector) {
 			return nil, Usage{}, providerMalformedError(nil)
 		}
 		byOwner[embedding.Owner] = embedding.Vector
@@ -366,18 +366,6 @@ func (w *Worker) recordProviderFailure(
 		}
 	}
 	return nil
-}
-
-func finiteVector(vector []float32) bool {
-	if len(vector) == 0 {
-		return false
-	}
-	for _, value := range vector {
-		if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) {
-			return false
-		}
-	}
-	return true
 }
 
 func mergeUsage(total *Usage, next Usage) {

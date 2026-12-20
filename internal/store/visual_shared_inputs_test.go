@@ -188,3 +188,23 @@ func TestSharedVisualUpgradePreservesUnattributedPublication(t *testing.T) {
 	require.NoError(t, f.Store.DB().QueryRowContext(ctx, "SELECT count(*) FROM visual_shared_inputs").Scan(&rows))
 	require.Zero(t, rows)
 }
+
+func TestSharedVisualRenameFencesPendingProducer(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	gen := createVisualGeneration(t, f)
+	require.NoError(t, f.Store.ConsentVisualGeneration(ctx, gen.ID, "synthetic-policy-fingerprint"))
+	owner, attachment, fence := createVisualOwner(t, f, "rename-pending")
+	request := sharedVisualRequest(claimVisualOwner(t, f, gen.ID, owner, "rev", fence))
+	token := prepareSharedOwner(t, f, request, attachment)
+	entry, err := f.Store.AcquireSharedVisualInput(ctx, request)
+	require.NoError(t, err)
+	require.Equal(t, store.SharedVisualInputProducer, entry.State)
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE attachments SET filename=? WHERE id=?"), "renamed.png", attachment)
+	require.NoError(t, err)
+	err = f.Store.CommitSharedVisualPublication(ctx, request, entry.ProducerToken, make([]float32, gen.Dimension), token)
+	require.ErrorIs(t, err, store.ErrVisualSourceChanged)
+	var rows int
+	require.NoError(t, f.Store.DB().QueryRowContext(ctx, "SELECT count(*) FROM visual_shared_inputs").Scan(&rows))
+	require.Zero(t, rows)
+}

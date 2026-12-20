@@ -275,7 +275,7 @@ var multimodalRetryCmd = &cobra.Command{
 			return err
 		}
 		printVisualOperation(cmd.ErrOrStderr(), status.Operation)
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "Retried message %d in generation #%d\n", multimodalRetryMessageID, status.Generation.ID)
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "Submitted retry for message %d in generation #%d\n", multimodalRetryMessageID, status.Generation.ID)
 		if err != nil {
 			return fmt.Errorf("write visual retry status: %w", err)
 		}

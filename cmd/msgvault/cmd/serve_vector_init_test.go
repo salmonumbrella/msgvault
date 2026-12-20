@@ -1037,3 +1037,30 @@ message_types = ["email"]
 		})
 	}
 }
+
+func TestVisualRetryReportsSubmissionWhileWorkIsPending(t *testing.T) {
+	previousID, previousHash := multimodalRetryMessageID, multimodalRetryHash
+	t.Cleanup(func() { multimodalRetryMessageID, multimodalRetryHash = previousID, previousHash })
+	st := testutil.NewSQLiteTestStore(t)
+	cfg := config.NewDefaultConfig()
+	cfg.HomeDir, cfg.Data.DataDir = t.TempDir(), t.TempDir()
+	srv := api.NewServerWithOptions(api.ServerOptions{
+		Config: cfg, Store: &storeAPIAdapter{store: st}, Logger: testDiscardLogger(),
+	})
+	srv.SetVisualOperations(nil, nil,
+		func(context.Context, operations.PassScope, int64, string) error { return nil },
+		func(context.Context, bool) (visual.Status, error) {
+			return visual.Status{Generation: store.VisualGeneration{ID: 7}, ActiveLeases: 1}, nil
+		}, nil,
+	)
+	daemon := httptest.NewServer(srv.Router())
+	t.Cleanup(daemon.Close)
+	cmd := cloneCommandDefinition(multimodalRetryCmd, "retry")
+	cmd.SetContext(configureRemoteDaemonForTest(t, daemon.URL))
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(io.Discard)
+	require.NoError(t, cmd.ParseFlags([]string{"--message", "42", "--hash", strings.Repeat("ab", 32)}))
+	require.NoError(t, cmd.RunE(cmd, nil))
+	assert.Equal(t, "Submitted retry for message 42 in generation #7\n", output.String())
+}

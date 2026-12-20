@@ -235,35 +235,60 @@ func TestReplayDoesNotAdvanceCursorBeforeDurableDecision(t *testing.T) {
 func TestReplayRestoresSameRevisionWithoutProviderWork(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	f := storetest.New(t)
-	generation := testVisualGeneration(t, f)
-	messageID := testVisualCandidate(t, f, "reconcile-preserve", strings.Repeat("ab", 32))
-	reconciler := testReconciler(t, f, generation.ID,
-		memoryOpener{data: encodedPNG(t, 2, 2)}, "visual-test/preserve")
-
+	f, reconciler, newWorker, calls := builtinReuseFixture(t, nil, "reconcile-preserve")
+	generationID := reconciler.config.GenerationID
 	initial, err := reconciler.FullReconcile(t.Context())
 	require.NoError(err)
 	require.Len(initial.Work, 1)
-	publishReconciledWork(t, f, initial.Work[0])
+	owner := initial.Work[0].Claim.Owner
+	messageID := owner.MessageID
+	first, err := newWorker().Run(t.Context(), initial.Work)
+	require.NoError(err)
+	require.EqualValues(1, first.Published)
+	require.EqualValues(1, calls.Load())
 	initial, err = reconciler.FullReconcile(t.Context())
 	require.NoError(err)
 	require.Empty(initial.Work)
-	before := visualPublicationForMessage(t, f, generation.ID, messageID)
+	before := visualPublicationForMessage(t, f, generationID, messageID)
 
 	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
 		`UPDATE attachments SET filename = ? WHERE message_id = ?`), "renamed.png", messageID)
 	require.NoError(err)
-	stale := visualPublicationForMessage(t, f, generation.ID, messageID)
+	stale := visualPublicationForMessage(t, f, generationID, messageID)
 	require.Equal(store.VisualPublicationStale, stale.State)
 
 	replayed, err := reconciler.Replay(t.Context())
 	require.NoError(err)
 	assert.Empty(replayed.Work)
 	assert.Equal(int64(1), replayed.AlreadyCurrent)
-	after := visualPublicationForMessage(t, f, generation.ID, messageID)
+	after := visualPublicationForMessage(t, f, generationID, messageID)
 	assert.Equal(store.VisualPublicationCurrent, after.State)
 	assert.Equal(before.CurrentVectorToken, after.CurrentVectorToken)
 	assert.Equal(before.PublishedRevision, after.PublishedRevision)
+	var refFence int64
+	require.NoError(f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(
+		"SELECT source_fence FROM visual_shared_input_refs WHERE generation_id=? AND message_id=?"), generationID, messageID).Scan(&refFence))
+	assert.Equal(after.SourceFence, refFence)
+
+	forwardID := testVisualCandidate(t, f, "reconcile-forward", owner.BlobHash)
+	forward, err := reconciler.Replay(t.Context())
+	require.NoError(err)
+	require.Len(forward.Work, 1)
+	require.Equal(forwardID, forward.Work[0].Claim.Owner.MessageID)
+	hit, err := newWorker().Run(t.Context(), forward.Work)
+	require.NoError(err)
+	require.EqualValues(1, hit.CacheHits)
+	require.EqualValues(1, hit.Published)
+	assert.Zero(hit.ProviderInputs)
+	assert.EqualValues(1, calls.Load())
+	for i, id := range []int64{messageID, forwardID} {
+		_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind("DELETE FROM attachments WHERE message_id=?"), id)
+		require.NoError(err)
+		var remaining int
+		require.NoError(f.Store.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM visual_shared_inputs").Scan(&remaining))
+		assert.Equal(1-i, remaining)
+	}
+
 }
 
 func TestFullReconcileRepairsDeliberatelyMissedEvent(t *testing.T) {

@@ -1218,6 +1218,7 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		      OR OLD.encryption_version IS NOT NEW.encryption_version
 		    BEGIN
 		        DELETE FROM visual_shared_input_refs WHERE message_id=OLD.message_id
+		          AND NOT (`+visualAttachmentRenameSQL+` AND `+visualReferencePublishedSQL+`)
 		          AND (blob_hash=LOWER(COALESCE(OLD.content_hash,''))
 		               OR (COALESCE(OLD.content_hash,'')='' AND LOWER(OLD.storage_path)=SUBSTR(blob_hash,1,2)||'/'||blob_hash));
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)
@@ -1254,6 +1255,7 @@ func (d *SQLiteDialect) EnsureTriggers(q querier) error {
 		                       SUBSTR(blob_hash, 1, 2) || '/' || blob_hash));
 
 		        DELETE FROM visual_shared_input_refs WHERE message_id=NEW.message_id
+		          AND NOT (`+visualAttachmentRenameSQL+`)
 		          AND (blob_hash=LOWER(COALESCE(NEW.content_hash,''))
 		               OR (COALESCE(NEW.content_hash,'')='' AND LOWER(NEW.storage_path)=SUBSTR(blob_hash,1,2)||'/'||blob_hash));
 		        INSERT INTO visual_obsolete_tokens (generation_id, vector_token)

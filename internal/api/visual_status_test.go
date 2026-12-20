@@ -66,7 +66,7 @@ func TestVisualOperationPassScopeIsRequestOwnedStableAndPrivacyBounded(t *testin
 	assert := assert.New(t)
 	require := require.New(t)
 	privateRequestID := "private-browser-request-with-user-material"
-	privateHash := "private-retry-owner-hash"
+	privateHash := strings.Repeat("af", 32)
 	var buildScopes, resumeScopes, retryScopes []operations.PassScope
 	srv := NewServerWithOptions(ServerOptions{
 		Config: config.NewDefaultConfig(), Store: testutil.NewSQLiteTestStore(t), Logger: testLogger(),
@@ -243,6 +243,15 @@ func TestVisualRetryInvocationIncludesCanonicalTarget(t *testing.T) {
 		func(context.Context, bool) (visual.Status, error) { return visual.Status{}, nil }, nil,
 	)
 	router := srv.Router()
+	for _, hash := range []string{"", "ab", strings.Repeat("z", 64), strings.Repeat("a", 65)} {
+		body, err := json.Marshal(visualRetryRequest{MessageID: 42, BlobHash: hash})
+		require.NoError(err)
+		response := doRequest(t, router, http.MethodPost, "/api/v1/multimodal/retry", body, nil)
+		require.Equal(http.StatusBadRequest, response.Code, response.Body.String())
+		require.Contains(response.Body.String(), "invalid_visual_owner")
+	}
+	require.Empty(executed, "malformed hashes must not start a retry invocation")
+
 	first := visualRetryRequest{MessageID: 42, BlobHash: strings.Repeat("ab", 32)}
 	otherMessage := visualRetryRequest{MessageID: 43, BlobHash: first.BlobHash}
 	otherBlob := visualRetryRequest{MessageID: first.MessageID, BlobHash: strings.Repeat("cd", 32)}

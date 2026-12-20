@@ -860,6 +860,18 @@ func (s *Store) RestoreVisualPublication(
 		if err != nil || rows != 1 {
 			return ErrVisualSourceChanged
 		}
+		// A filename-only rename retained the published reference. Refresh
+		// its source fence only after the exact revision and token matched.
+		claim := prepared.Claim
+		if _, err := q.Exec(`UPDATE visual_shared_input_refs SET source_fence=?,claimed_content_stamp=?
+			WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=? AND revision=?
+			  AND input_key=(SELECT shared_input_key FROM visual_publications
+			    WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?)`,
+			claim.SourceFence, claim.ContentStamp, claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash,
+			claim.Owner.MediaInputKey, claim.ProposedRevision, claim.GenerationID, claim.Owner.MessageID,
+			claim.Owner.BlobHash, claim.Owner.MediaInputKey); err != nil {
+			return err
+		}
 		if err := releaseVisualClaim(q, s.dialect, prepared.Claim); err != nil {
 			return err
 		}

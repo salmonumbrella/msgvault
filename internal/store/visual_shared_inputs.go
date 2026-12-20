@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"math"
 	"time"
 
 	"go.kenn.io/msgvault/internal/vector/float32blob"
@@ -337,10 +336,8 @@ func validateSharedVisualVector(vector []float32, dimension int) error {
 	if dimension <= 0 || len(vector) != dimension {
 		return errors.New("invalid shared visual vector dimension")
 	}
-	for _, value := range vector {
-		if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) {
-			return errors.New("non-finite shared visual vector")
-		}
+	if !float32blob.Finite(vector) {
+		return errors.New("non-finite shared visual vector")
 	}
 	return nil
 }
@@ -362,6 +359,30 @@ func decodeSharedVisualVector(encoded []byte, dimension int) ([]float32, error) 
 	}
 	return vector, nil
 }
+
+// Only a filename-only update can bypass input invalidation. Filename is
+// absent from the document and its revision. Always invalidate pending
+// tokens, and retain only references backed by a published, ready result.
+const visualAttachmentRenameSQL = `OLD.filename IS DISTINCT FROM NEW.filename
+	AND (OLD.message_id, OLD.mime_type, OLD.size, OLD.content_hash, OLD.storage_path,
+	     OLD.media_type, OLD.width, OLD.height, OLD.duration_ms, OLD.source_attachment_id,
+	     OLD.attachment_metadata, OLD.attachment_role, OLD.role_source, OLD.source_part_key,
+	     OLD.content_id, OLD.encryption_version)
+	IS NOT DISTINCT FROM
+	    (NEW.message_id, NEW.mime_type, NEW.size, NEW.content_hash, NEW.storage_path,
+	     NEW.media_type, NEW.width, NEW.height, NEW.duration_ms, NEW.source_attachment_id,
+	     NEW.attachment_metadata, NEW.attachment_role, NEW.role_source, NEW.source_part_key,
+	     NEW.content_id, NEW.encryption_version)`
+
+const visualReferencePublishedSQL = `EXISTS (
+	SELECT 1 FROM visual_publications vp
+	JOIN visual_shared_inputs si ON si.generation_id=vp.generation_id AND si.input_key=vp.shared_input_key
+	WHERE vp.generation_id=visual_shared_input_refs.generation_id
+	  AND vp.message_id=visual_shared_input_refs.message_id AND vp.blob_hash=visual_shared_input_refs.blob_hash
+	  AND vp.media_input_key=visual_shared_input_refs.media_input_key
+	  AND vp.published_revision=visual_shared_input_refs.revision
+	  AND vp.shared_input_key=visual_shared_input_refs.input_key
+	  AND vp.current_vector_token IS NOT NULL AND si.vector_bytes IS NOT NULL)`
 
 func dropVisualReference(q querier, generationID int64, owner VisualOwner) error {
 	_, err := q.Exec(`DELETE FROM visual_shared_input_refs WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?`,

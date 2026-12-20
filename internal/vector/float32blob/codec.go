@@ -28,3 +28,16 @@ func Decode(blob []byte, dimension int) ([]float32, error) {
 	}
 	return vector, nil
 }
+
+// Finite reports whether a nonempty vector contains only finite values.
+func Finite(vector []float32) bool {
+	if len(vector) == 0 {
+		return false
+	}
+	for _, value := range vector {
+		if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) {
+			return false
+		}
+	}
+	return true
+}

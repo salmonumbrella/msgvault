@@ -22,14 +22,17 @@ import (
 	"go.kenn.io/msgvault/internal/vector"
 )
 
-func builtinReuseFixture(t *testing.T, first func(*http.Request)) (*storetest.Fixture, *Reconciler, func() *Worker, *atomic.Int64) {
+func builtinReuseFixture(t *testing.T, first func(*http.Request), names ...string) (*storetest.Fixture, *Reconciler, func() *Worker, *atomic.Int64) {
 	t.Helper()
 	f := storetest.New(t)
 	const fingerprint = "synthetic-builtin"
 	g, err := f.Store.EnsureVisualGeneration(t.Context(), store.VisualGenerationSpec{Fingerprint: fingerprint, Model: vector.BuiltinVisualModel, Dimension: 1024})
 	require.NoError(t, err)
 	require.NoError(t, f.Store.ConsentVisualGeneration(t.Context(), g.ID, fingerprint))
-	for _, name := range []string{"one", "two"} {
+	if len(names) == 0 {
+		names = []string{"one", "two"}
+	}
+	for _, name := range names {
 		testVisualCandidate(t, f, name, strings.Repeat("a", 64))
 	}
 	r := testReconciler(t, f, g.ID, memoryOpener{data: encodedPNG(t, 2, 2)}, "visual-test/builtin-reuse")
