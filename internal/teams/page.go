@@ -204,7 +204,7 @@ func (imp *Importer) prepareMessage(ctx context.Context, convID, sourceID int64,
 }
 
 // An auxiliary savepoint failure must escape the enclosing message savepoint.
-var errPageWrite = errors.New("Teams page savepoint failed")
+var errPageWrite = errors.New("savepoint failed for Teams page")
 
 // Preserve the importer's best-effort writes without leaving a failed SQL
 // statement in the surrounding transaction (notably on PostgreSQL).
@@ -221,7 +221,6 @@ func (imp *Importer) auxiliaryWrite(ctx context.Context, sum *ImportSummary, wri
 	}
 	if itemErr != nil {
 		sum.Errors++
-		return false, nil
 	}
-	return true, nil
+	return itemErr == nil, nil
 }

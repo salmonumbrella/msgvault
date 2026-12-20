@@ -68,7 +68,7 @@ FROM messages m LEFT JOIN message_raw r ON r.message_id=m.id`).Scan(&total, &fai
 	require.Len(t, queue.ids, total)
 	rows, err := st.DB().QueryContext(t.Context(), "SELECT id FROM messages")
 	require.NoError(t, err)
-	defer rows.Close()
+	defer func() { require.NoError(t, rows.Close()) }()
 	var stored []int64
 	for rows.Next() {
 		var id int64
