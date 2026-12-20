@@ -75,6 +75,11 @@ func (c *Client) discover(ctx context.Context, capability string) (*url.URL, ses
 		}
 	}
 	account, err := selectCapabilityAccount(session, capability)
+	// A server-wide Mail capability is unusable for push without one
+	// selectable mail account. Reconnecting cannot resolve that configuration.
+	if err != nil && capability == mailCapability {
+		return nil, sessionResponse{}, "", &CapabilityError{Capability: capability}
+	}
 	return endpoint, session, account, err
 }
 

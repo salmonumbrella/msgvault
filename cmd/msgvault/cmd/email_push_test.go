@@ -559,19 +559,29 @@ func TestEmailPushFastmailMissingMailAccessStopsListener(t *testing.T) {
 	st, cfg, src := emailPushFixture(t)
 	_, token, err := st.BindEmailPushSource(t.Context(), src.ID)
 	require.NoError(t, err)
-	const session = `{"capabilities":{"urn:ietf:params:jmap:core":{}}}`
-	client := fastmail.NewClient("synthetic-token", &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(session))}, nil
-	})})
-	binding := emailPushBinding{sourceID: src.ID, sourceType: src.SourceType, identifier: src.Identifier, token: token, fastmail: client}
-	var logs bytes.Buffer
-	state := testInvocationWithConfig(cfg)
-	state.logger = slog.New(slog.NewTextHandler(&logs, nil))
-	s := scheduler.New(func(context.Context, string) error { return errors.New("unexpected sync") })
-	runIMAPPushListener(t.Context(), binding, st, s, state, func(int) time.Duration {
-		t.Fatal("missing Mail access must not retry")
-		return 0
-	})
-	assert.Contains(t, logs.String(), "Mail access and restart the daemon")
-	assert.NotContains(t, logs.String(), "synthetic-token")
+	for name, session := range map[string]string{
+		"missing Mail capability": `{"capabilities":{"urn:ietf:params:jmap:core":{}}}`,
+		"no Mail account":         `{"capabilities":{"urn:ietf:params:jmap:core":{},"urn:ietf:params:jmap:mail":{}},"accounts":{"a":{"accountCapabilities":{}}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := fastmail.NewClient("synthetic-token", &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(session))}, nil
+			})})
+			binding := emailPushBinding{sourceID: src.ID, sourceType: src.SourceType, identifier: src.Identifier, token: token, fastmail: client}
+			var logs bytes.Buffer
+			state := testInvocationWithConfig(cfg)
+			state.logger = slog.New(slog.NewTextHandler(&logs, nil))
+			s := scheduler.New(func(context.Context, string) error { return errors.New("unexpected sync") })
+			_, errs := s.AddAccountsFromConfig(cfg)
+			require.Empty(t, errs)
+			runIMAPPushListener(t.Context(), binding, st, s, state, func(int) time.Duration {
+				t.Fatal("missing Mail access must not retry")
+				return 0
+			})
+			assert.True(t, s.IsScheduled(src.Identifier))
+			assert.Contains(t, logs.String(), "polling fallback retained")
+			assert.Contains(t, logs.String(), "Mail access and restart the daemon")
+			assert.NotContains(t, logs.String(), "synthetic-token")
+		})
+	}
 }
