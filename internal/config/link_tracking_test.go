@@ -55,6 +55,7 @@ poll_minutes = 30
 	assert.False(t, c.Eligible(42, true, true, false))
 
 	for _, bad := range []string{
+		strings.ReplaceAll(base, "skip_hosts", "skip_host"),
 		strings.ReplaceAll(base, "[42]", "[]"), strings.ReplaceAll(base, "[42]", "[42,0]"),
 		strings.ReplaceAll(base, "work", " "), strings.ReplaceAll(base, "dub", "other"),
 		strings.ReplaceAll(base, "TEST_DUB_KEY", ""), base + "activity = \"other\"\n",

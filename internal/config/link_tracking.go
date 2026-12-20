@@ -2,9 +2,10 @@ package config
 
 import (
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
+
+	"go.kenn.io/msgvault/internal/envutil"
 )
 
 // LinkTrackingConfig contains daemon consent and a credential reference only.
@@ -24,8 +25,6 @@ type LinkTrackingConfig struct {
 	Activity        string   `toml:"activity"`
 }
 
-var linkKeyName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
-
 func (c LinkTrackingConfig) validate() error {
 	const prefix = "integrations.link_tracking: "
 	if !c.Enabled {
@@ -36,7 +35,7 @@ func (c LinkTrackingConfig) validate() error {
 		return errors.New(prefix + "provider must be dub or shlink")
 	case strings.TrimSpace(c.Profile) == "":
 		return errors.New(prefix + "profile is required")
-	case !linkKeyName.MatchString(c.APIKeyEnv):
+	case !envutil.ValidName(c.APIKeyEnv):
 		return errors.New(prefix + "api_key_env must name an environment variable")
 	case len(c.SourceIDs) == 0 || slices.Min(c.SourceIDs) <= 0:
 		return errors.New(prefix + "source_ids must specify positive source IDs")

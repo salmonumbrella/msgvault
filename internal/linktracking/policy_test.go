@@ -49,3 +49,19 @@ messages.google.com chat.google.com voice.google.com youtube.com youtu.be youtub
 	}
 	assert.Equal(t, []string{"https://quoted.example/a(b)", "https://host.example/a(b)", "https://x.com.example.org/a(b(c))", "https://dest.example/a(b)", "HTTPS://例え.example/?t=5&utm_source=blog", "https://dest.example/a(b)"}, got)
 }
+
+func TestLinkTrackingAuthoredBoundaries(t *testing.T) {
+	for _, body := range []string{
+		"List-Unsubscribe: <https://mail.example/remove/abc>",
+		"Content-Location:\n https://file.example/path",
+		"``code ``` https://code.example/path ``",
+		"- ```<code>\n  https://code.example/path\n  ```",
+		"1. ~~~<code>\n   https://code.example/path\n   ~~~",
+		"https://0x7f.0x1/path",
+	} {
+		assert.Empty(t, Scan(body, Policy{}), body)
+	}
+	assert.Equal(t, []Span{{Start: 10, End: 27, URL: "https://a.example"}}, Scan("[FYI] see https://a.example", Policy{}))
+	const dest = "https://a.example/foo(bar),baz"
+	assert.Equal(t, []Span{{Start: 4, End: 4 + len(dest), URL: dest}}, Scan("[x]("+dest+" \"see https://title.example/secret here\")", Policy{}))
+}

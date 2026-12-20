@@ -2,7 +2,6 @@
 package linktracking
 
 import (
-	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"golang.org/x/net/idna"
 
 	"go.kenn.io/msgvault/internal/msgsegment"
+	"go.kenn.io/msgvault/internal/netguard"
 )
 
 // Span is a half-open byte range in the original message.
@@ -43,7 +43,7 @@ type excluded map[string]bool
 
 func exclusions(p Policy) excluded {
 	hosts := excluded{}
-	for _, h := range strings.Fields("localhost local internal lan home localdomain corp intranet private onion invalid test arpa dub.sh") {
+	for _, h := range strings.Fields("lan home localdomain corp intranet private onion invalid test arpa dub.sh") {
 		hosts[h] = true
 	}
 	if p.PreserveEmbeds {
@@ -77,10 +77,7 @@ func (skip excluded) allows(raw string) bool {
 		return false
 	}
 	h := hostName(u.Hostname())
-	if !strings.Contains(h, ".") || len(h) > 253 || strings.Contains(h, ":") {
-		return false
-	}
-	if _, err := netip.ParseAddr(h); err == nil {
+	if netguard.ProhibitedHostname(h) || len(h) > 253 || strings.Contains(h, ":") {
 		return false
 	}
 	for {
@@ -112,10 +109,10 @@ func (skip excluded) allows(raw string) bool {
 }
 
 var (
-	// Only consume complete inline destinations. Never scan a label or title as prose.
-	markdown = regexp.MustCompile(`^\[[^\[\]]*\]\(\s*([^\s<>]+?)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)(?:$|[\s.,!?;:])`)
-	htmlTag  = regexp.MustCompile(`(?i)</?[a-z][a-z0-9-]*(?:[\s>])`)
-	mimeLine = regexp.MustCompile(`(?i)^(content-[a-z-]+|mime-version|subject|from|to|cc|bcc):`)
+	listMarker  = regexp.MustCompile(`^(?:(?:[-+*]|[0-9]{1,9}[.)])\s+)+`)
+	markdownEnd = regexp.MustCompile(`^(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`)
+	htmlTag     = regexp.MustCompile(`(?i)</?[a-z][a-z0-9-]*(?:[\s>])`)
+	mimeLine    = regexp.MustCompile(`(?i)^((?:content|list)-[a-z-]+|mime-version|subject|from|to|cc|bcc):`)
 )
 
 // Scan returns ordered, non-overlapping spans. Refuse to guess where history
@@ -132,6 +129,7 @@ func Scan(body string, p Policy) []Span {
 		if part.Kind != msgsegment.Authored {
 			continue
 		}
+		header := false
 		offset := part.Start
 		for raw := range strings.SplitAfterSeq(body[part.Start:part.End], "\n") {
 			base := offset
@@ -144,11 +142,19 @@ func Scan(body string, p Policy) []Span {
 				}
 				continue
 			}
+			if header && (strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t")) {
+				continue
+			}
+			header = mimeLine.MatchString(trimmed)
+			if header {
+				continue
+			}
+			trimmed = trimmed[len(listMarker.FindString(trimmed)):]
 			if strings.HasPrefix(trimmed, "~~~") || strings.HasPrefix(trimmed, "```") {
 				fence = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
 				continue
 			}
-			if strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") || mimeLine.MatchString(trimmed) || htmlTag.MatchString(line) {
+			if strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") || htmlTag.MatchString(line) {
 				continue
 			}
 			var complete bool
@@ -167,22 +173,32 @@ func (skip excluded) scanLine(spans []Span, line string, base int) ([]Span, bool
 		start, end := i, i
 		switch line[i] {
 		case '`':
-			n := len(line[i:]) - len(strings.TrimLeft(line[i:], "`"))
-			closeAt := strings.Index(line[i+n:], line[i:i+n])
-			if closeAt < 0 {
+			i = codeEnd(line, i)
+			if i < 0 {
 				return spans, false
 			}
-			i += n + closeAt + n
 			continue
 		case '[':
-			m := markdown.FindStringSubmatchIndex(line[i:])
-			if m == nil {
+			closeAt := strings.IndexByte(line[i:], ']')
+			if closeAt < 0 || strings.Contains(line[i+1:i+closeAt], "[") {
 				return spans, false
 			}
-			start, end = i+m[2], i+m[3]
 			image := i > 0 && line[i-1] == '!'
-			i += m[1]
-			if image || balancedEnd(line[start:end]) != end-start {
+			i += closeAt + 1
+			if i == len(line) || line[i] != '(' {
+				continue
+			}
+			start = i + 1
+			end = destinationEnd(line, start)
+			if end < 0 {
+				return spans, false
+			}
+			tail := markdownEnd.FindString(line[end:])
+			if tail == "" {
+				return spans, false
+			}
+			i = end + len(tail)
+			if image {
 				continue
 			}
 		default:
@@ -259,4 +275,46 @@ func balancedEnd(s string) int {
 		return -1
 	}
 	return len(s)
+}
+
+// A Markdown code span closes only on a run with the opening width.
+func codeEnd(line string, start int) int {
+	width := len(line[start:]) - len(strings.TrimLeft(line[start:], "`"))
+	for i := start + width; i < len(line); {
+		next := strings.IndexByte(line[i:], '`')
+		if next < 0 {
+			break
+		}
+		i += next
+		n := len(line[i:]) - len(strings.TrimLeft(line[i:], "`"))
+		i += n
+		if n == width {
+			return i
+		}
+	}
+	return -1
+}
+
+// Find the outer closing parenthesis or the space before an optional title.
+func destinationEnd(line string, start int) int {
+	depth := 0
+	for i, r := range line[start:] {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				return start + i
+			}
+			depth--
+		case ' ', '\t':
+			if depth == 0 {
+				return start + i
+			}
+			return -1
+		case '<', '>', '\\':
+			return -1
+		}
+	}
+	return -1
 }

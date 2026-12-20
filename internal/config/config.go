@@ -1336,6 +1336,9 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 		slog.Warn("[attachments.documents] was removed; delete it and set [integrations.docbank] document_profile, see the Docbank section of docs/configuration.md; for Mistral run docbank processing probe --profile <name> --seeds <dir> (Docbank v0.17.0 or later)")
 	}
 	for _, key := range metadata.Undecoded() {
+		if len(key) >= 3 && strings.EqualFold(key[0], "integrations") && strings.EqualFold(key[1], "link_tracking") {
+			cfg.deferDaemonError(errors.New("unknown integrations.link_tracking config key"))
+		}
 		if len(key) > 0 && (key[0] == "facebook_messages" || key[0] == "instagram_messages") {
 			return nil, fmt.Errorf("unknown Meta inbox config key %q", key.String())
 		}
