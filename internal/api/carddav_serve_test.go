@@ -172,6 +172,7 @@ func TestCardDAVServeRouterAbortsInterruptedReport(t *testing.T) {
 	read, cancel := context.WithCancel(ctx)
 	defer cancel()
 	r := httptest.NewRequestWithContext(read, "REPORT", "/dav/books/people/", strings.NewReader(string(body)))
+	r.Header.Set("Depth", "1")
 	r.SetBasicAuth(id, password)
 	w := cancelAfterDAVMember{httptest.NewRecorder(), cancel}
 	require.PanicsWithValue(t, http.ErrAbortHandler, func() { srv.Router().ServeHTTP(w, r) })

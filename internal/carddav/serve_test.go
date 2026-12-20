@@ -3,6 +3,7 @@ package carddav
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -62,6 +63,16 @@ func TestCardDAVServeReviewScope(t *testing.T) {
 	assert.Empty(t, pending)
 }
 
+type cancelOnCardWrite struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (w cancelOnCardWrite) Write(p []byte) (int, error) {
+	w.cancel()
+	return w.ResponseRecorder.Write(p)
+}
+
 func TestCardDAVServeReadBook(t *testing.T) {
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
@@ -101,6 +112,14 @@ func TestCardDAVServeReadBook(t *testing.T) {
 	require.NoError(t, err)
 	get := request("GET", path, "", "", nil, 200)
 	assert.Equal(t, preview.VCard, get.Body.String())
+	read, cancel := context.WithCancel(ctx)
+	defer cancel()
+	w := cancelOnCardWrite{httptest.NewRecorder(), cancel}
+	ServeDAV(w, httptest.NewRequestWithContext(read, "GET", path, nil), st, &url.URL{})
+	require.ErrorIs(t, read.Err(), context.Canceled)
+	assert.Equal(t, 200, w.Code)
+	assert.Equal(t, preview.VCard, w.Body.String())
+
 	tag := get.Header().Get("ETag")
 	assert.Equal(t, vcard.ETagForBody(get.Body.Bytes()), tag)
 	assert.Equal(t, tag, request("GET", alias, "", "", nil, 200).Header().Get("ETag"))
@@ -219,6 +238,59 @@ func TestCardDAVServeTagsSurviveReopen(t *testing.T) {
 	current, err := ReviewExport(ctx, reopened, p.ID, false, "")
 	require.NoError(t, err)
 	assert.Equal(t, preview.VCard, current.VCard)
+}
+
+func TestCardDAVServeCollectionDepth(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	var paths []string
+	for _, name := range []string{"First Example", "Second Example"} {
+		p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name})
+		require.NoError(t, err)
+		_, err = ReviewExport(ctx, st, p.ID, true, "")
+		require.NoError(t, err)
+		paths = append(paths, cardPath(p.VCardUID))
+	}
+	list := func(method, depth string, body []byte) []string {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, method, peoplePath, bytes.NewReader(body))
+		if depth != "" {
+			r.Header.Set("Depth", depth)
+		}
+		w := httptest.NewRecorder()
+		ServeDAV(w, r, st, &url.URL{})
+		require.Equal(t, 207, w.Code)
+		ms, err := ParseMultiStatus(w.Body.Bytes(), DefaultXMLLimits())
+		require.NoError(t, err)
+		var hrefs []string
+		for _, row := range ms.Responses {
+			hrefs = append(hrefs, row.Href)
+		}
+		return hrefs
+	}
+	props := []PropertyName{GetETagProperty}
+	query, err := AddressbookQueryBody(props)
+	require.NoError(t, err)
+	assert.Empty(t, list("REPORT", "0", query))
+	assert.Empty(t, list("REPORT", "", query))
+	assert.ElementsMatch(t, paths, list("REPORT", "1", query))
+	multi, err := AddressbookMultigetBody(props, paths[:1])
+	require.NoError(t, err)
+	assert.Equal(t, paths[:1], list("REPORT", "0", multi))
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	store.ConfigureSQLLogging(store.SQLLogOptions{FullTrace: true})
+	t.Cleanup(func() { store.ConfigureSQLLogging(store.SQLLogOptions{}) })
+	for _, body := range []string{"<propname/>", "<prop><resourcetype/></prop>"} {
+		logs.Reset()
+		find := []byte(`<propfind xmlns="DAV:">` + body + `</propfind>`)
+		assert.ElementsMatch(t, []string{peoplePath, paths[0], paths[1]}, list("PROPFIND", "1", find))
+		assert.Contains(t, logs.String(), "carddav_exports")
+		assert.Equal(t, 1, strings.Count(logs.String(), `"stmt":`), logs.String())
+	}
 }
 
 func TestCardDAVServeSelectedFields(t *testing.T) {

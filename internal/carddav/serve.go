@@ -72,23 +72,26 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 			http.NotFound(w, r)
 			return
 		}
+		var env vcard.ResourceEnvelope
 		err := st.VisitCardDAVExports(r.Context(), []string{uid}, func(_ string, snap *store.PersonVCardSnapshot) error {
 			if snap == nil {
-				http.NotFound(w, r)
 				return nil
 			}
-			env, err := localCard(snap)
-			if err != nil {
-				return err
-			}
-			w.Header().Set("ETag", env.ETag)
-			w.Header().Set("Content-Type", "text/vcard; charset=utf-8")
-			http.ServeContent(w, r, "contact.vcf", time.Time{}, bytes.NewReader(env.StoredBody))
-			return nil
+			var err error
+			env, err = localCard(snap)
+			return err
 		})
 		if err != nil {
 			http.Error(w, "Card unavailable", 500)
+			return
 		}
+		if env.StoredBody == nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("ETag", env.ETag)
+		w.Header().Set("Content-Type", "text/vcard; charset=utf-8")
+		http.ServeContent(w, r, "contact.vcf", time.Time{}, bytes.NewReader(env.StoredBody))
 		return
 	case "PROPFIND", "REPORT":
 	default:
@@ -165,7 +168,8 @@ func (s *davStream) respond(ctx context.Context, st *store.Store, path string, c
 				return err
 			}
 		}
-	} else {
+	} else if children || q.uids != nil {
+		// Depth zero excludes children, but explicit member hrefs still apply.
 		_, err := s.members(ctx, st, false, true)
 		if errors.Is(err, errResultLimit) {
 			if err := s.emit(element(dav("response"), value(dav("href"), peoplePath), value(dav("status"), "HTTP/1.1 507 Insufficient Storage"), element(dav("error"), element(dav("number-of-matches-within-limits"))))); err != nil {
@@ -192,6 +196,20 @@ var errResultLimit = errors.New("query result limit reached")
 // Emit members before the collection so its tag uses the same renders.
 func (s *davStream) members(ctx context.Context, st *store.Store, wantTag, emit bool) (string, error) {
 	q := s.request
+	if !wantTag && emit && !q.report && q.uids == nil &&
+		(q.namesOnly || (!slices.Contains(q.props, GetETagProperty) && !slices.Contains(q.props, AddressDataProperty))) {
+		uids, err := st.CardDAVExportUIDs(ctx)
+		if err != nil {
+			return "", err
+		}
+		// A non-nil envelope identifies a member for property discovery.
+		for _, uid := range uids {
+			if err := s.response(cardPath(uid), &vcard.ResourceEnvelope{}, "", false); err != nil {
+				return "", err
+			}
+		}
+		return "", nil
+	}
 	count := 0
 	var pairs []string
 	err := st.VisitCardDAVExports(ctx, q.uids, func(uid string, snap *store.PersonVCardSnapshot) error {
