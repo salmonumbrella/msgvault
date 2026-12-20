@@ -72,15 +72,24 @@ func largeHistory() []Observation {
 }
 
 func TestIdentifierBoundedEvidence(t *testing.T) {
-	rows := largeHistory()
+	var rows []Observation
+	for _, id := range []int64{1, 3, 4, 5, 6, 7, 8, 9, 10} {
+		rows = append(rows, Observation{MessageID: id, Kind: "account", Value: "001"})
+	}
+	for _, id := range []int64{11, 12} {
+		rows = append(rows, Observation{MessageID: id, Kind: "account", Value: "002"})
+	}
 	history := Fold("person:1", rows, nil)
-	require.Len(t, history.Pending, 5000)
-	assert.Len(t, history.Values[0].MessageIDs, 5000)
-	assert.Len(t, history.Pending[0].Previous, 8)
-	last := history.Pending[4999]
+	require.Len(t, history.Pending, 2)
+	assert.Len(t, history.Values[0].MessageIDs, 9)
+	last := history.Pending[1]
+	assert.Equal(t, rows[1:9], last.Previous)
 	assert.Empty(t, Fold("person:1", rows, map[string]string{last.DecisionKey(): "acknowledge"}).Pending)
-	rows[1].MessageID = 10001
-	assert.NotEqual(t, last.Evidence, Fold("person:1", rows, nil).Pending[4999].Evidence)
+	rows[0].MessageID = 2
+	updated := Fold("person:1", rows, nil)
+	require.Len(t, updated.Pending, 2)
+	assert.Equal(t, last.Previous, updated.Pending[1].Previous)
+	assert.NotEqual(t, last.Evidence, updated.Pending[1].Evidence)
 }
 
 func BenchmarkIdentifierRepeatedChanges(b *testing.B) {

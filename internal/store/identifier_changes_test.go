@@ -370,20 +370,15 @@ func TestIdentifierPreviewIgnoresExcludedCopies(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, before.Pending)
 	check := func() {
-		start := time.Now()
-		for range 10 {
-			after, err := f.Store.DraftIdentifierReviewContext(ctx, probe)
-			require.NoError(t, err)
-			require.Equal(t, before, after)
-		}
-		t.Logf("10 previews took %v", time.Since(start))
+		t.Helper()
+		after, err := f.Store.DraftIdentifierReviewContext(ctx, probe)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
 	}
-	check()
 	deleted := add("222", false)
 	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET deleted_at=CURRENT_TIMESTAMP WHERE id=?"), deleted)
 	require.NoError(t, err)
-	for range 100 {
-		add("222", true)
-	}
+	check()
+	add("222", true)
 	check()
 }

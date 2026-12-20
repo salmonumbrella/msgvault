@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"testing"
 	"time"
 
@@ -23,19 +22,17 @@ import (
 func TestIdentifierAuthenticatedInvoice(t *testing.T) {
 	f := storetest.New(t)
 	sender := f.EnsureParticipant("vendor@example.test", "Vendor", "example.test")
-	var id int64
-	for n := 1; n <= 5; n++ {
-		msg := f.NewMessage().WithSourceMessageID(strconv.Itoa(n)).WithSentAt(time.Unix(int64(n), 0)).Build()
+	invoice := func(n int64, account string) int64 {
+		t.Helper()
+		msg := f.NewMessage().WithSentAt(time.Unix(n, 0)).Build()
 		msg.SenderID = sql.NullInt64{Int64: sender, Valid: true}
-		var err error
-		id, err = f.Store.UpsertMessage(msg)
+		id, err := f.Store.UpsertMessage(msg)
 		require.NoError(t, err)
-		account := "001"
-		if n == 5 {
-			account = "002"
-		}
 		require.NoError(t, f.Store.UpsertMessageBody(id, sql.NullString{String: "Account: " + account, Valid: true}, sql.NullString{}))
+		return id
 	}
+	previous := invoice(1, "001")
+	id := invoice(2, "002")
 	require.NoError(t, f.Store.UpsertMessageRaw(id, []byte("From: vendor@example.test\r\nAuthentication-Results: mx.example.test; spf=pass; dkim=pass; dmarc=pass header.from=example.test\r\n\r\n")))
 	cfg := &config.Config{Data: config.DataConfig{DataDir: t.TempDir()}}
 	cfg.SenderAuth.Sources = []config.SenderAuthSource{{SourceID: f.Source.ID, TrustedAuthservIDs: []string{"mx.example.test"}}}
@@ -68,7 +65,8 @@ func TestIdentifierAuthenticatedInvoice(t *testing.T) {
 		require.NotNil(t, got.Auth)
 		assert.True(t, got.Auth.Verified)
 		require.Len(t, got.Changes, 1)
-		assert.Len(t, got.Changes[0].Previous, 4)
+		require.Len(t, got.Changes[0].Previous, 1)
+		assert.Equal(t, previous, got.Changes[0].Previous[0].MessageID)
 	}
 	var history identifiers.History
 	require.NoError(t, json.Unmarshal(do("GET", fmt.Sprintf("/api/v1/identifiers?message_id=%d", id), nil, 200), &history))

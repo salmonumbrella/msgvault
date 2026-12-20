@@ -80,44 +80,34 @@ func TestIdentifierDraftConsent(t *testing.T) {
 	}
 }
 
+type identifierLookup struct {
+	messageID, personID int64
+	kind                string
+}
+
+type identifierApproval struct {
+	messageID          int64
+	evidence, decision string
+}
+
 type identifierFixture struct {
-	decisions []string
+	lookups   []identifierLookup
+	decisions []identifierApproval
 	pages     int
 	pending   []identifiers.Change
 }
 
-func (f *identifierFixture) IdentifierHistoryContext(context.Context, int64, int64, string) (identifiers.History, error) {
-	if f.pending != nil {
-		return identifiers.History{Values: []identifiers.Value{}, Pending: f.pending}, nil
-	}
-	return identifiers.History{Values: []identifiers.Value{}, Pending: []identifiers.Change{{MessageID: 5, Kind: "account", Value: "002", Previous: []identifiers.Observation{}, Evidence: "change-5"}}}, nil
+func (f *identifierFixture) IdentifierHistoryContext(_ context.Context, messageID, personID int64, kind string) (identifiers.History, error) {
+	f.lookups = append(f.lookups, identifierLookup{messageID, personID, kind})
+	return identifiers.History{Values: []identifiers.Value{}, Pending: f.pending}, nil
 }
-func (f *identifierFixture) ReviewIdentifierContext(_ context.Context, _ int64, _ string, decision string) error {
-	f.decisions = append(f.decisions, decision)
+func (f *identifierFixture) ReviewIdentifierContext(_ context.Context, id int64, evidence, decision string) error {
+	f.decisions = append(f.decisions, identifierApproval{id, evidence, decision})
 	return nil
 }
 func (f *identifierFixture) BackfillIdentifiersContext(context.Context) (bool, error) {
 	f.pages++
 	return f.pages < 3, nil
-}
-
-func TestIdentifierOwnerReview(t *testing.T) {
-	backend := &identifierFixture{}
-	session := draftConfirmationSession(t, ServeOptions{Identifiers: backend})
-	read, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolIdentifierHistory, Arguments: map[string]any{"message_id": 5}})
-	require.NoError(t, err)
-	require.False(t, read.IsError, "%v", read.Content)
-	params := &sdkmcp.CallToolParams{Name: ToolReviewIdentifier, Arguments: map[string]any{"message_id": 5, "evidence": "change-5", "decision": "dismiss"}}
-	result, err := session.CallTool(t.Context(), params)
-	require.NoError(t, err)
-	require.True(t, result.NeedsInput(), "%v", result.Content)
-	assert.Empty(t, backend.decisions)
-	params.RequestState = result.RequestState
-	params.InputResponses = sdkmcp.InputResponseMap{"confirm": &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}}
-	result, err = session.CallTool(t.Context(), params)
-	require.NoError(t, err)
-	require.False(t, result.IsError, "%v", result.Content)
-	assert.Equal(t, []string{"dismiss"}, backend.decisions)
 }
 
 func TestIdentifierBackfillConsent(t *testing.T) {
@@ -183,20 +173,42 @@ func TestIdentifierReviewDistinguishesAccounts(t *testing.T) {
 	backend := &identifierFixture{}
 	for i, value := range []string{"10001234", "20001234"} {
 		backend.pending = append(backend.pending, identifiers.Change{
-			MessageID: 5, Kind: "account", Value: value,
+			MessageID: 5, Kind: "account", Value: value, Previous: []identifiers.Observation{},
 			Evidence: strings.Repeat([]string{"a", "b"}[i], 64),
 		})
 	}
 	session := draftConfirmationSession(t, ServeOptions{Identifiers: backend})
-	for _, c := range backend.pending {
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolReviewIdentifier, Arguments: map[string]any{
-			"message_id": 5, "evidence": c.Evidence, "decision": "acknowledge",
-		}})
+	read, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolIdentifierHistory, Arguments: map[string]any{"message_id": 5}})
+	require.NoError(t, err)
+	require.False(t, read.IsError, "%v", read.Content)
+	require.Equal(t, []identifierLookup{{messageID: 5}}, backend.lookups)
+	history := task5StructuredAs[identifiers.History](t, read)
+	require.Len(t, history.Pending, 2)
+	for i, c := range history.Pending {
+		require.Equal(t, backend.pending[i].Value, c.Value)
+		require.Equal(t, backend.pending[i].Evidence, c.Evidence)
+		decision := []string{"acknowledge", "dismiss"}[i]
+		params := &sdkmcp.CallToolParams{Name: ToolReviewIdentifier, Arguments: map[string]any{
+			"message_id": c.MessageID, "evidence": c.Evidence, "decision": decision,
+		}}
+		result, err := session.CallTool(t.Context(), params)
 		require.NoError(t, err)
+		require.True(t, result.NeedsInput(), "%v", result.Content)
+		require.Len(t, backend.decisions, i)
 		prompt, ok := result.InputRequests["confirm"].(*sdkmcp.ElicitParams)
 		require.True(t, ok)
 		assert.Contains(t, prompt.Message, "ending 1234")
 		assert.Contains(t, prompt.Message, c.Evidence[:12])
 		assert.NotContains(t, prompt.Message, c.Value)
+		params.RequestState = result.RequestState
+		params.InputResponses = sdkmcp.InputResponseMap{"confirm": &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}}
+		result, err = session.CallTool(t.Context(), params)
+		require.NoError(t, err)
+		require.False(t, result.IsError, "%v", result.Content)
+		require.Len(t, backend.decisions, i+1)
+		assert.Equal(t, identifierApproval{5, c.Evidence, decision}, backend.decisions[i])
+	}
+	for _, lookup := range backend.lookups {
+		assert.Equal(t, identifierLookup{messageID: 5}, lookup)
 	}
 }
