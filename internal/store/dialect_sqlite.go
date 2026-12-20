@@ -405,21 +405,21 @@ func (d *SQLiteDialect) InsertOrIgnoreSuffix() string { return "" }
 // the dialect owns this detail so callers don't pass messageID twice.
 func (d *SQLiteDialect) FTSUpsert(q querier, doc FTSDoc) error {
 	_, err := q.Exec(
-		`INSERT OR REPLACE INTO messages_fts(rowid, message_id, subject, body, from_addr, to_addr, cc_addr)
-		VALUES (?, ?, ?, ?, ?, ?, ? || COALESCE(char(10) || NULLIF(`+voiceSearchSQL(false, "?")+`, ''), ''))`,
+		`INSERT OR REPLACE INTO messages_fts(rowid, message_id, subject, body, from_addr, to_addr, cc_addr, body_alt)
+		VALUES (?, ?, ?, ?, ?, ?, ? || COALESCE(char(10) || NULLIF(`+voiceSearchSQL(false, "?")+`, ''), ''), ?)`,
 		doc.MessageID, doc.MessageID, doc.Subject, doc.Body,
-		doc.FromAddr, doc.ToAddrs, doc.CcAddrs, doc.MessageID,
+		doc.FromAddr, doc.ToAddrs, doc.CcAddrs, doc.MessageID, doc.BodyAlt,
 	)
 	return err
 }
 
 // FTSMatches compares the stored FTS5 columns with doc.
 func (d *SQLiteDialect) FTSMatches(q querier, doc FTSDoc) (bool, error) {
-	var subject, body, fromAddr, toAddrs, ccAddrs, speech sql.NullString
+	var subject, body, fromAddr, toAddrs, ccAddrs, alt, speech sql.NullString
 	err := q.QueryRow(
-		`SELECT subject, body, from_addr, to_addr, cc_addr, `+voiceSearchSQL(false, "messages_fts.rowid")+` FROM messages_fts WHERE rowid = ?`,
+		`SELECT subject, body, from_addr, to_addr, cc_addr, body_alt, `+voiceSearchSQL(false, "messages_fts.rowid")+` FROM messages_fts WHERE rowid = ?`,
 		doc.MessageID,
-	).Scan(&subject, &body, &fromAddr, &toAddrs, &ccAddrs, &speech)
+	).Scan(&subject, &body, &fromAddr, &toAddrs, &ccAddrs, &alt, &speech)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -430,7 +430,7 @@ func (d *SQLiteDialect) FTSMatches(q querier, doc FTSDoc) (bool, error) {
 	if voice != "" {
 		voice = "\n" + voice
 	}
-	return subject.String == doc.Subject && body.String == doc.Body &&
+	return subject.String == doc.Subject && body.String == doc.Body && alt.String == doc.BodyAlt &&
 		fromAddr.String == doc.FromAddr && toAddrs.String == doc.ToAddrs &&
 		ccAddrs.String == doc.CcAddrs+voice, nil
 }
@@ -447,11 +447,11 @@ func (d *SQLiteDialect) FTSMatches(q querier, doc FTSDoc) (bool, error) {
 // Weights are positional over every column declared in messages_fts —
 // UNINDEXED columns count too even though they cannot match — so the
 // leading 1.0 is the placeholder for `message_id UNINDEXED`. The
-// remaining slots map to (subject, body, from_addr, to_addr, cc_addr).
+// remaining slots map to (subject, body, from_addr, to_addr, cc_addr, body_alt).
 // PostgreSQL applies setweight 'A'=1.0 to subject and 'B'=0.4 to sender,
 // with explicit C/D rank weights of 0.1 for recipients/body — a 10:4:1 ratio,
-// which bm25 reproduces as 10/1/4/1/1 across (subject, body, from, to,
-// cc). Generated voice transcripts share cc_addr to keep body-only search
+// which bm25 reproduces as 10/1/4/1/1/1 across (subject, body, from, to,
+// cc, body_alt). Generated voice transcripts share cc_addr to keep body-only search
 // scoped to source text. bm25 returns lower (more negative) scores for more relevant rows,
 // so callers ORDER BY this expression ascending (the default).
 //
@@ -469,7 +469,7 @@ func (d *SQLiteDialect) FTSSearchClause(rowIDs bool, _ []string) (join, where, o
 	}
 	return "JOIN messages_fts ON messages_fts.rowid = m.id",
 		where,
-		"bm25(messages_fts, 1.0, 10.0, 1.0, 4.0, 1.0, 1.0)",
+		"bm25(messages_fts, 1.0, 10.0, 1.0, 4.0, 1.0, 1.0, 1.0)",
 		0
 }
 
@@ -496,13 +496,16 @@ func (d *SQLiteDialect) InvalidateFTSForMessage(q querier, messageID int64) erro
 	return err
 }
 
+const sqliteBodyAltSQL = `CASE WHEN COALESCE(m.message_type, '') IN ('', 'email') AND mb.body_html <> ''
+	THEN msgvault_html_alternative(COALESCE(mb.body_text, ''), mb.body_html) ELSE '' END`
+
 // FTSBackfillBatchSQL returns the SQL to backfill FTS5 for a range of message IDs.
 // Parameters: fromID(?), toID(?)
 func (d *SQLiteDialect) FTSBackfillBatchSQL() string {
 	envelope := storedFTSEnvelopeSQL("GROUP_CONCAT")
-	return `INSERT OR REPLACE INTO messages_fts (rowid, message_id, subject, body, from_addr, to_addr, cc_addr)
+	return `INSERT OR REPLACE INTO messages_fts (rowid, message_id, subject, body, from_addr, to_addr, cc_addr, body_alt)
 		SELECT m.id, m.id, ` + envelope.subject + `, COALESCE(mb.body_text, ''), ` +
-		envelope.fromAddr + `, ` + envelope.toAddrs + `, ` + envelope.ccAddrs + ` || COALESCE(char(10) || NULLIF(` + voiceSearchSQL(false, "m.id") + `, ''), '')` + `
+		envelope.fromAddr + `, ` + envelope.toAddrs + `, ` + envelope.ccAddrs + ` || COALESCE(char(10) || NULLIF(` + voiceSearchSQL(false, "m.id") + `, ''), ''), ` + sqliteBodyAltSQL + `
 		FROM messages m
 		LEFT JOIN message_bodies mb ON mb.message_id = m.id
 		WHERE m.id >= ? AND m.id < ?`

@@ -370,14 +370,10 @@ func completeSavedMessage(ctx context.Context, st *store.Store, sourceID int64, 
 
 	// FTS: best-effort outside the transaction
 	if st.FTS5Available() {
-		fromAddr := joinEmails(parsed.From)
-		toAddrs := joinEmails(parsed.To)
-		ccAddrs := joinEmails(parsed.Cc)
-		if err := st.UpsertFTSContext(
-			postCommit,
-			messageID, subject, bodyText,
-			fromAddr, toAddrs, ccAddrs,
-		); err != nil {
+		if err := st.UpsertFTSDocContext(postCommit, store.FTSDoc{
+			MessageID: messageID, Subject: subject, Body: bodyText, BodyAlt: mime.HTMLAlternative(bodyText, bodyHTML),
+			FromAddr: joinEmails(parsed.From), ToAddrs: joinEmails(parsed.To), CcAddrs: joinEmails(parsed.Cc),
+		}); err != nil {
 			incomplete(fmt.Errorf("index message: %w", err))
 			log.Warn("failed to upsert FTS",
 				"message", messageID, "error", err,

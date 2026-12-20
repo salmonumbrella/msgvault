@@ -14,7 +14,7 @@ import (
 // Runtime-only consumers require an exact match and never run migrations.
 // TestSchemaVersionContract catches most missed bumps. API, cache and optional
 // vector backend versions are independent.
-const SchemaVersion = 71
+const SchemaVersion = 72
 
 // SchemaVersionContext reads the stored completion marker without migrating.
 // A missing marker identifies a legacy archive and returns zero.
@@ -141,6 +141,21 @@ func (s *Store) setFTSRebuildRequiredContext(ctx context.Context, required bool)
 	return err
 }
 
+// ensureSQLiteFTSAlternative replaces the old table before live writes start.
+// Commit the recovery marker with the new schema so a restart retries population.
+func (s *Store) ensureSQLiteFTSAlternative(ctx context.Context) error {
+	var current bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('messages_fts') WHERE name = 'body_alt')`).Scan(&current); err != nil || current {
+		return err
+	}
+	return s.withTxContext(ctx, func(tx *loggedTx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = excluded.value`, ftsRebuildRequiredMetadataKey); err != nil {
+			return err
+		}
+		return s.dialect.FTSRebuildSchema(ctx, tx)
+	})
+}
+
 func (s *Store) sqliteFTSTableExistsContext(ctx context.Context) (bool, error) {
 	var exists bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts')`).Scan(&exists)
@@ -171,6 +186,11 @@ func (s *Store) reconcileSQLiteFTSCapabilityContext(ctx context.Context, deferre
 			return err
 		}
 		ftsCreatedNow = available
+	}
+	if available {
+		if err := s.ensureSQLiteFTSAlternative(ctx); err != nil {
+			return fmt.Errorf("upgrade SQLite FTS: %w", err)
+		}
 	}
 	needsMetadata, err := s.metadataFTSNeedsWork(ctx, available)
 	if err != nil {

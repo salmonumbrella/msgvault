@@ -11,6 +11,8 @@ import (
 	"sync"
 
 	"github.com/mattn/go-sqlite3"
+
+	"go.kenn.io/msgvault/internal/mime"
 )
 
 // Available reports whether this build includes the SQLite driver.
@@ -44,6 +46,9 @@ func RegisterUnicodeLower(conn *sqlite3.SQLiteConn) error {
 func RegisterFunctions(conn *sqlite3.SQLiteConn) error {
 	if err := RegisterUnicodeLower(conn); err != nil {
 		return err
+	}
+	if err := conn.RegisterFunc("msgvault_html_alternative", mime.HTMLAlternative, true); err != nil {
+		return fmt.Errorf("register HTML alternative: %w", err)
 	}
 	if err := conn.RegisterFunc(TimestampKeyFunction, timestampKey, true); err != nil {
 		return fmt.Errorf("register %s: %w", TimestampKeyFunction, err)

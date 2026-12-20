@@ -876,3 +876,26 @@ func TestIsBodyPart_ContentTypeWithParams(t *testing.T) {
 		})
 	}
 }
+
+func TestEmailAlternatives(t *testing.T) {
+	for _, tc := range []struct{ plain, html, want string }{
+		{"Template", "", ""},
+		{"Template", "<script>hidden</script>", ""},
+		{"Wait", "<span>Wait < 5 days for refund</span>", "Wait < 5 days for refund"},
+		{"Template", "<section>Refund</section><section>Approved</section>", "Refund Approved"},
+		{"Template", `<span style="display:block">Refund</span><span style="display:block">Approved</span>`, "Refund Approved"},
+		{"Template", `<div style="display:inline">Re</div><div style="display:inline">fund</div>`, "Refund"},
+		{"Template", "<article>Re<b>fund</b></article><article>Approved</article>", "Refund Approved"},
+		{"Template", `<head><title>ignored</title></head><style>ignored</style><script>ignored</script><span hidden>ignored</span><i style="display:none">ignored</i>Visible`, "Visible"},
+		{"hello world", "<p>hello&nbsp;world</p>", ""},
+		{"  hello\r\n  world\t", "<p>hello&nbsp;world</p>", ""},
+		{"Template", `<div style="mso-hide:all">Refund approved</div>`, "Refund approved"},
+		{"Template", `<div style="display:flex"><span>Refund</span><span>Approved</span></div>`, "Refund Approved"},
+		{"Template", `<div style="display:grid"><span>Re<b>fund</b></span><span>Approved</span></div>`, "Refund Approved"},
+		{"Pay 40", "<p>Pay 41</p>", "Pay 41"},
+		{"  ", "<p>A &amp; B</p>", "A & B"},
+		{"one two", "<p>two one</p>", "two one"},
+	} {
+		assert.Equal(t, tc.want, HTMLAlternative(tc.plain, tc.html), tc.html)
+	}
+}

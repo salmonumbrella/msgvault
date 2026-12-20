@@ -17,8 +17,8 @@ import (
 
 func TestFTSDiagnosticDocuments(t *testing.T) {
 	for _, tc := range []struct {
-		name, body, issue string
-		change            func(*testing.T, *store.Store, int64)
+		name, body, issue, html string
+		change                  func(*testing.T, *store.Store, int64)
 	}{
 		{name: "matching", body: "private synthetic orchard"},
 		{name: "legitimately empty"},
@@ -41,12 +41,14 @@ func TestFTSDiagnosticDocuments(t *testing.T) {
 			require.NoError(t, err)
 		}},
 		{name: "input bound", body: strings.Repeat("x", 1_000_001)},
+		{name: "HTML input bound", html: strings.Repeat("x", 1_000_001)},
+		{name: "combined input bound", body: strings.Repeat("x", 500_000), html: strings.Repeat("y", 500_001)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, r := assert.New(t), require.New(t)
 			f := storetest.New(t)
 			id := f.CreateMessage("synthetic")
-			r.NoError(f.Store.UpsertMessageBodyContext(t.Context(), id, sql.NullString{String: tc.body, Valid: true}, sql.NullString{}))
+			r.NoError(f.Store.UpsertMessageBodyContext(t.Context(), id, sql.NullString{String: tc.body, Valid: true}, sql.NullString{String: tc.html, Valid: tc.html != ""}))
 			r.NoError(f.Store.IndexStoredMessageContext(t.Context(), id))
 			if tc.change != nil {
 				tc.change(t, f.Store, id)
@@ -66,7 +68,7 @@ func TestFTSDiagnosticDocuments(t *testing.T) {
 			r.Len(got.Entries, 1)
 			a.True(got.Complete)
 			a.Equal(id, got.Entries[0].MessageID)
-			if tc.name == "input bound" {
+			if strings.HasSuffix(tc.name, "input bound") {
 				a.Equal("incomplete", got.Outcome)
 				a.Equal("input_limit", got.Entries[0].Reason)
 				a.Equal(1, got.Inconclusive)

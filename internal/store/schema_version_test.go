@@ -484,6 +484,7 @@ var (
 		69: "46c6003138b2c113a8adf2fea6a46b9dcf82ebf9aa41fae783e67e65d31dc222",
 		70: "106553e11ee971c278f86b252ae206fce2e9d7975035c22d085440e1e0f9909f",
 		71: "242e5d4e81c28817dc8c9f0c28c7ee0027e1e2c0570e0eac6f9001e5c4f882b7",
+		72: "508474d9eb8a38fc6bc16cb61da455c5af5aa6d6d5214f2f164d2e82f4f57129",
 	}
 	schemaContractPostgresDigests = []string{
 		1:  "7c554ff06468af9bf30950e6e4f2954b52f84d7dd0e6708f4fdd932fda007ed3",
@@ -552,6 +553,7 @@ var (
 		69: "8f040b4463fad8577a7cc9c2896e644de6df6342c86cf4c3e5a498200e3e53c5",
 		70: "d9275e421295fba8fb4f42b456ce211701676f9371e0fa3decd75d41a6d4b48b",
 		71: "5a4958373bb801d36a26dc922316520f2f29499765c37103bd55ecc5e082eedc",
+		72: "f8a26248b79c96142eb0a78ebea7b3a7f390f80989b059b06941fe42af5797e7",
 	}
 )
 
@@ -1321,4 +1323,58 @@ func TestPrepareSchemaForDaemonDefersActivityProjectionRequeue(t *testing.T) {
 	appliedAfter, err := s.IsMigrationAppliedContext(ctx, "activity_projection_triggers_v6", 1)
 	require.NoError(err)
 	assert.True(appliedAfter)
+}
+
+func TestEmailAlternativesSQLiteUpgrade(t *testing.T) {
+	testutil.SkipIfPostgres(t, "SQLite FTS5")
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	s := testutil.NewSQLiteTestStoreAt(t, path)
+	src, err := s.GetOrCreateSource("gmail", "me@example.com")
+	require.NoError(t, err)
+	conv, err := s.EnsureConversation(ctx, src.ID, "thread", "subject")
+	require.NoError(t, err)
+	save := func(key string) int64 {
+		t.Helper()
+		id, err := s.UpsertMessage(&store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: key, MessageType: "email"})
+		require.NoError(t, err)
+		require.NoError(t, s.UpsertMessageBody(id, sql.NullString{String: key + "template", Valid: true}, sql.NullString{String: "<p>" + key + "answer</p>", Valid: true}))
+		return id
+	}
+	retained := save("retained")
+	_, err = s.DB().ExecContext(ctx, `DROP TABLE messages_fts;
+ CREATE VIRTUAL TABLE messages_fts USING fts5(message_id UNINDEXED, subject, body, from_addr, to_addr, cc_addr);
+ INSERT INTO messages_fts(rowid,message_id,body) SELECT message_id,message_id,body_text FROM message_bodies;
+ UPDATE archive_metadata SET value='71' WHERE key='schema_version'`)
+	require.NoError(t, err)
+	check := func(st *store.Store, term string, want ...int64) {
+		t.Helper()
+		hits, _, err := st.SearchMessages(term, 0, 10)
+		require.NoError(t, err)
+		var ids []int64
+		for _, hit := range hits {
+			ids = append(ids, hit.ID)
+		}
+		assert.Equal(t, want, ids, term)
+	}
+	check(s, "retainedtemplate", retained)
+	check(s, "retainedanswer")
+	_, err = s.PrepareSchemaForDaemonContext(ctx)
+	require.NoError(t, err)
+	assert.False(t, s.FTSSearchReady())
+	live := save("live")
+	require.NoError(t, s.IndexStoredMessageContext(ctx, live))
+	require.NoError(t, s.Close())
+	reopened, err := store.OpenForTest(ctx, path)
+	require.NoError(t, err)
+	defer func() { _ = reopened.Close() }()
+	finish, err := reopened.PrepareSchemaForDaemonContext(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, finish)
+	require.False(t, reopened.FTSSearchReady())
+	require.NoError(t, finish(ctx))
+	assert.True(t, reopened.FTSSearchReady())
+	check(reopened, "retainedtemplate", retained)
+	check(reopened, "retainedanswer", retained)
+	check(reopened, "liveanswer", live)
 }

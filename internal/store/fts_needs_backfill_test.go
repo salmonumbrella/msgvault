@@ -28,7 +28,7 @@ func TestSQLite_BackfillFTS_ColumnsizeZero(t *testing.T) {
 	f := storetest.New(t)
 	_, err := f.Store.DB().ExecContext(t.Context(), `DROP TABLE messages_fts;
 		CREATE VIRTUAL TABLE messages_fts USING fts5(
-			message_id UNINDEXED, subject, body, from_addr, to_addr, cc_addr, columnsize=0)`)
+			message_id UNINDEXED, subject, body, from_addr, to_addr, cc_addr, body_alt, columnsize=0)`)
 	require.NoError(err)
 	ids := f.CreateMessages(2)
 	for _, id := range ids {
@@ -99,8 +99,9 @@ func TestPG_BackfillFTSUpgradesLegacyEntries(t *testing.T) {
 	assert := assert.New(t)
 	skipUnlessPostgres(t)
 	f := storetest.New(t)
-	ids := f.CreateMessages(2)
-	for i, version := range []sql.NullInt64{{Int64: 2, Valid: true}, {}} {
+	ids := f.CreateMessages(3)
+	require.NoError(f.Store.UpsertMessageBodyContext(t.Context(), ids[2], sql.NullString{String: "template", Valid: true}, sql.NullString{String: "<p>htmlanswer</p>", Valid: true}))
+	for i, version := range []sql.NullInt64{{Int64: 2, Valid: true}, {}, {Int64: 3, Valid: true}} {
 		_, err := f.Store.DB().ExecContext(t.Context(), `UPDATE messages SET subject = 'stored marker', search_fts = setweight(to_tsvector('simple', 'obsolete phantom-marker'), 'B'), indexing_version = $2 WHERE id = $1`, ids[i], version)
 		require.NoError(err)
 	}
@@ -108,8 +109,9 @@ func TestPG_BackfillFTSUpgradesLegacyEntries(t *testing.T) {
 	require.NoError(f.Store.UpsertFTS(current, "current marker", "", "", "", ""))
 	n, err := f.Store.BackfillFTS(nil)
 	require.NoError(err)
-	assert.Equal(int64(2), n)
-	for term, want := range map[string][]int64{"stored marker": ids, "obsolete": nil, "phantom marker": nil, "current marker": {current}} {
+	assert.Equal(int64(3), n)
+	assert.False(f.Store.NeedsFTSBackfill())
+	for term, want := range map[string][]int64{"htmlanswer": {ids[2]}, "stored marker": ids, "obsolete": nil, "phantom marker": nil, "current marker": {current}} {
 		got, _, err := f.Store.SearchMessageIDsQueryContext(t.Context(), &search.Query{TextTerms: []string{term}}, 10)
 		require.NoError(err)
 		assert.ElementsMatch(want, got, term)

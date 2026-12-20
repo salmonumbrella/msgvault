@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-16"
+last_edited: "2026-12-19"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -5763,14 +5763,14 @@ The report always identifies `backend`. With `backend: "sqlite"`,
 `indexing_version: 0` means the version is not applicable: SQLite has no
 PostgreSQL-style document version. Zero does not mean missing or obsolete;
 use the entry state and issues for those findings. With `backend: "postgres"`,
-`indexing_version` reports the expected format, currently 3.
+`indexing_version` reports the expected format, currently 4.
 
-PostgreSQL uses the current v3 preparation, vector construction and NULL-safe
+PostgreSQL uses the current v4 preparation, vector construction and NULL-safe
 `search_fts_fields` comparison. A current version alone does not establish a
-match. An empty vector differs from a legitimate v3 empty document, which still
+match. An empty vector differs from a legitimate v4 empty document, which still
 contains separators. If the expected vector itself overflows, the result is
 `inconclusive`, with `expected_vector_overflow`; no cause is inferred from a
-stored empty vector. SQLite compares the five FTS5 content columns and row
+stored empty vector. SQLite compares the six FTS5 content columns and row
 identity. Saved voice transcripts share the Cc column on SQLite and use a
 separate field on PostgreSQL. These checks compare saved search documents. They
 do not verify the underlying index structure, how text was extracted from

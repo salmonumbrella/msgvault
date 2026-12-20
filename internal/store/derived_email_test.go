@@ -200,3 +200,34 @@ func TestUpdateArchivedEmailText(t *testing.T) {
 		assert.False(changed)
 	})
 }
+
+func TestEmailAlternativesRepair(t *testing.T) {
+	f, id := archivedEmailFixture(t)
+	ctx := t.Context()
+	body := sql.NullString{String: "Heizkörper", Valid: true}
+	html := sql.NullString{String: "<p>firstreply</p>", Valid: true}
+	require.NoError(t, f.Store.UpsertMessageBodyContext(ctx, id, body, html))
+	require.NoError(t, f.Store.IndexStoredMessageContext(ctx, id))
+	check := func(term string, want int64) {
+		t.Helper()
+		_, hits, err := f.Store.SearchMessages(term, 0, 10)
+		require.NoError(t, err)
+		assert.Equal(t, want, hits, term)
+	}
+	check("firstreply", 1)
+	html.String = "<p>secondreply</p>"
+	require.NoError(t, f.Store.UpsertMessageBodyContext(ctx, id, body, html))
+	check("firstreply", 0)
+	require.NoError(t, f.Store.UpsertFTSContext(ctx, id, "Stored subject", body.String, "", "", ""))
+	for _, want := range []bool{true, false} {
+		item, err := f.Store.ScanArchivedEmailContext(ctx, f.Source.ID, id-1, id)
+		require.NoError(t, err)
+		changed, err := f.Store.UpdateArchivedEmailTextContext(ctx, item, body, html, body)
+		require.NoError(t, err)
+		assert.Equal(t, want, changed)
+		check("secondreply", 1)
+		report, err := f.Store.DiagnoseFTSContext(ctx, store.FTSDiagnosticOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, 1, report.Matched)
+	}
+}

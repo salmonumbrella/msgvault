@@ -54,7 +54,7 @@ func TestBuildFTSBodyTermScopesExactBodyField(t *testing.T) {
 	t.Run("SQLite body column", func(t *testing.T) {
 		expr, arg := (SQLiteQueryDialect{}).BuildFTSBodyTerm([]string{"foo", "bar"})
 		assert.Equal(t, "messages_fts MATCH ?", expr)
-		assert.Equal(t, `body : ("foo"* "bar"*)`, arg)
+		assert.Equal(t, `{body body_alt} : ("foo"* "bar"*)`, arg)
 	})
 }
 
@@ -72,5 +72,5 @@ func TestSQLiteBuildFTSExclude(t *testing.T) {
 
 	bodyExclExpr, bodyExclArgs := d.BuildFTSBodyExclude([]string{"sam"})
 	assert.Equal(t, "m.id NOT IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)", bodyExclExpr)
-	assert.Equal(t, []any{`body : ("sam"*)`}, bodyExclArgs)
+	assert.Equal(t, []any{`{body body_alt} : ("sam"*)`}, bodyExclArgs)
 }
