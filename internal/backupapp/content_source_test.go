@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -889,7 +890,7 @@ func TestCardDAVServeRestoreRejectsNewerArchive(t *testing.T) {
 	require.NoError(t, err)
 	before, err := f.store.CardDAVSyncToken(ctx, device)
 	require.NoError(t, err)
-	_, err = f.store.DB().ExecContext(ctx, `UPDATE archive_metadata SET value=? WHERE key='schema_version'`, fmt.Sprint(store.SchemaVersion+1))
+	_, err = f.store.DB().ExecContext(ctx, `UPDATE archive_metadata SET value=? WHERE key='schema_version'`, strconv.Itoa(store.SchemaVersion+1))
 	require.NoError(t, err)
 
 	target := backupapp.NewPackedRestoreTarget(packstore.DefaultLimits())

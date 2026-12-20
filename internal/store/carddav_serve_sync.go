@@ -230,15 +230,17 @@ func readCardDAVClock(ctx context.Context, tx *loggedTx, device string) (cardDAV
 	return c, err
 }
 
-const syncTokenPrefix = "urn:msgvault:people:"
+const peopleBookURN = "urn:msgvault:people:"
 
 func (c cardDAVClock) token(position, initial int64) string {
-	payload := binary.BigEndian.AppendUint64(nil, uint64(position))
-	payload = binary.BigEndian.AppendUint64(payload, uint64(initial))
+	payload, err := binary.Append(nil, binary.BigEndian, []int64{position, initial})
+	if err != nil {
+		panic(err) // A pair of int64 values always has a fixed binary size.
+	}
 	mac := hmac.New(sha256.New, []byte(c.key))
-	_, _ = mac.Write([]byte(syncTokenPrefix + c.device))
+	_, _ = mac.Write([]byte(peopleBookURN + c.device))
 	_, _ = mac.Write(payload)
-	return syncTokenPrefix + base64.RawURLEncoding.EncodeToString(mac.Sum(payload))
+	return peopleBookURN + base64.RawURLEncoding.EncodeToString(mac.Sum(payload))
 }
 
 // During initial enumeration suppress removals through its starting head.
@@ -247,12 +249,15 @@ func (c cardDAVClock) decode(token string) (int64, int64, error) {
 	if token == "" {
 		return 0, c.head, nil
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(token, syncTokenPrefix))
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(token, peopleBookURN))
 	if err != nil || len(raw) != 16+sha256.Size {
 		return 0, 0, ErrCardDAVSyncToken
 	}
-	position := int64(binary.BigEndian.Uint64(raw))
-	initial := int64(binary.BigEndian.Uint64(raw[8:]))
+	var positions [2]int64
+	if _, err := binary.Decode(raw, binary.BigEndian, positions[:]); err != nil {
+		return 0, 0, ErrCardDAVSyncToken
+	}
+	position, initial := positions[0], positions[1]
 	if !hmac.Equal([]byte(token), []byte(c.token(position, initial))) || position < 0 || initial < 0 || max(position, initial) > c.head || max(position, initial) < c.floor {
 		return 0, 0, ErrCardDAVSyncToken
 	}

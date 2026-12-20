@@ -42,6 +42,14 @@ func (s *davStream) syncCollection(ctx context.Context, st *store.Store, device 
 	return s.finish()
 }
 
+func parseDAVResourceTag(ref string) (*url.URL, bool) {
+	u, err := url.Parse(ref)
+	if err != nil || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery || u.User != nil {
+		return nil, false
+	}
+	return u, u.IsAbs() || strings.HasPrefix(ref, "/") && u.Host == ""
+}
+
 // Conditions in one list must all match. Any list can satisfy If, even
 // across tagged resources, but malformed trailing input invalidates it all.
 func matchBookCondition(ctx context.Context, st *store.Store, header string, origin *url.URL, path, current string) (bool, error) {
@@ -69,8 +77,8 @@ func matchBookCondition(ctx context.Context, st *store.Store, header string, ori
 				return false, nil
 			}
 			ref, ok := read(">")
-			u, err := url.Parse(ref)
-			if !ok || err != nil || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery || u.User != nil || !u.IsAbs() && (!strings.HasPrefix(ref, "/") || u.Host != "") {
+			u, valid := parseDAVResourceTag(ref)
+			if !ok || !valid {
 				return false, nil
 			}
 			resolved := origin.ResolveReference(u)
@@ -88,7 +96,7 @@ func matchBookCondition(ctx context.Context, st *store.Store, header string, ori
 			valid, nonempty := true, false
 			for !take(")") {
 				negate := take("Not")
-				equal := false
+				var equal bool
 				switch {
 				case take("<"):
 					token, ok := read(">")
