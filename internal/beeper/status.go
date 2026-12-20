@@ -94,6 +94,20 @@ func (imp *Importer) statusPage(ctx context.Context, cc *chatScope, ids []string
 	return existing, nil
 }
 
+// Receipts can change without advancing chat activity. Incoming-only chats
+// need no extra request after the daily history probe.
+func (imp *Importer) refreshQuietReceipts(ctx context.Context, cc *chatScope, cutoff time.Time, sum *ImportSummary) error {
+	outgoing, err := imp.store.HasOutgoingBeeperMessages(ctx, cc.sourceID, cc.convID)
+	if err != nil || !outgoing {
+		return err
+	}
+	if cc.opts.stopRequested() {
+		sum.Stopped = true
+		return nil
+	}
+	return imp.reconcileChat(ctx, cc, cutoff, true, sum)
+}
+
 func (imp *Importer) refreshPageStatus(ctx context.Context, cc *chatScope, items []Message, existing map[string]int64) error {
 	for i := range items {
 		m := &items[i]

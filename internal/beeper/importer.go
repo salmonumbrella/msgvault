@@ -1005,28 +1005,24 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 		if sum.Stopped {
 			return sum.MessagesProcessed - before, false, nil
 		}
-		if tailOnly && !reopened && cs.Newest != "" {
-			// A receipt can arrive without advancing chat activity. Keep
-			// incoming-only chats on the single-probe path.
+		if tailOnly && cs.Newest != "" {
 			if tailProbeComplete {
-				outgoing, err := imp.store.HasOutgoingBeeperMessages(ctx, cc.sourceID, cc.convID)
-				if err != nil {
+				beforeErrors := sum.FetchErrors
+				err = imp.refreshQuietReceipts(ctx, cc, reconcileCutoff, sum)
+				if err != nil || sum.Stopped || sum.FetchErrors != beforeErrors {
 					return 0, false, err
 				}
-				if outgoing && opts.stopRequested() {
-					sum.Stopped = true
-					return 0, false, nil
-				}
-				if outgoing {
-					beforeErrors := sum.FetchErrors
-					err = imp.reconcileChat(ctx, cc, reconcileCutoff, true, sum)
-					if err != nil || sum.Stopped || sum.FetchErrors != beforeErrors {
-						return 0, false, err
-					}
-				}
 			}
-			imp.flushReplies(ctx, cc, sum)
-			return sum.MessagesProcessed - before, tailProbeComplete, nil
+			if !reopened {
+				imp.flushReplies(ctx, cc, sum)
+				return sum.MessagesProcessed - before, tailProbeComplete, nil
+			}
+		}
+		// Keep Done until the head check succeeds so a failed check retries
+		// as a quiet visit instead of resuming only the older backfill.
+		if reopened {
+			cs.Done = false
+			sum.ChatsReopened++
 		}
 	}
 
@@ -1466,9 +1462,8 @@ func (imp *Importer) recordReanchorRequired(ctx context.Context, opts ImportOpti
 	return errors.Join(verifyErr, markerErr)
 }
 
-// probeChatTail searches past a completed chat's oldest cursor and clears Done
-// when it finds messages the archive has never seen, so the backfill resumes
-// into history Beeper added after the chat was first walked.
+// probeChatTail reports whether a completed chat needs backfill past its
+// oldest cursor and whether the probe completed.
 //
 // The archive is consulted rather than just trusting a non-empty page: near the
 // beginning of history the API re-serves the tail it already returned (the same
@@ -1548,8 +1543,6 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 			}
 			for _, id := range ids {
 				if _, ok := archived[id]; !ok {
-					cc.cs.Done = false
-					sum.ChatsReopened++
 					clearProbeCursor()
 					return true, true, nil
 				}
@@ -1601,8 +1594,6 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 	// A very long event-only run is unusual. Route it through normal backfill
 	// rather than letting the probe bound hide content on every future scan.
 	clearProbeCursor()
-	cc.cs.Done = false
-	sum.ChatsReopened++
 	return true, true, nil
 }
 

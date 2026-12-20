@@ -267,6 +267,68 @@ func TestBeeperReceiptsQuietChatAndFullRecovery(t *testing.T) {
 	}
 }
 
+// serial: changes tailScanInterval.
+func TestBeeperReceiptQuietChatReopens(t *testing.T) {
+	oldInterval := tailScanInterval
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	for _, retry := range []bool{false, true} {
+		name := "same visit"
+		if retry {
+			name = "failed head retries"
+		}
+		t.Run(name, func(t *testing.T) {
+			tailScanInterval = oldInterval
+			ctx := t.Context()
+			f := newFakeBeeper(t)
+			f.pageSize = 2
+			now := time.Now().UTC().Truncate(time.Second)
+			quiet := budgetTestChat("!quiet:beeper.local", 4, now.Add(-60*24*time.Hour))
+			for i := range quiet.Msgs {
+				quiet.Msgs[i].SortKey += 100
+			}
+			head := &quiet.Msgs[len(quiet.Msgs)-1]
+			head.IsSender, head.SenderID, head.SenderName, head.Seen = true, "@me:beeper.local", "Test User", false
+			f.addChat(quiet)
+			f.addChat(budgetTestChat("!active:beeper.local", 1, now.Add(-time.Hour)))
+			imp, st, done := newTestImporter(t, f)
+			t.Cleanup(done)
+			opts := ImportOptions{AccountID: "signal", NoMedia: true}
+			initial, err := imp.Import(ctx, opts)
+			require.NoError(t, err)
+			require.True(t, latestBeeperState(t, imp).Chats[quiet.ID].Done)
+
+			// Both ends change without advancing lastActivity.
+			head.Seen = true
+			older := quiet.Msgs[0]
+			older.ID, older.SortKey, older.Timestamp = "older", 1, older.Timestamp.Add(-time.Hour)
+			f.prependMsgs(quiet.ID, older)
+			tailScanInterval = 0
+			if retry {
+				f.failMessageListCursor[quiet.ID] = ""
+			}
+			sum, err := imp.Import(ctx, opts)
+			if retry {
+				var partial *PartialSyncError
+				require.ErrorAs(t, err, &partial)
+				require.EqualValues(t, 1, sum.FetchErrors)
+				require.NotEmpty(t, latestBeeperState(t, imp).TailScanStarted)
+				delete(f.failMessageListCursor, quiet.ID)
+				tailScanInterval = oldInterval
+				sum, err = imp.Import(ctx, opts)
+			}
+			require.NoError(t, err)
+			require.EqualValues(t, 1, sum.ChatsReopened)
+			require.Zero(t, sum.FetchErrors)
+			rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, []string{older.ID, head.ID})
+			require.NoError(t, err)
+			require.Contains(t, rows, older.ID)
+			status := store.ParseBeeperStatus(rows[head.ID].Metadata.String)
+			require.NotNil(t, status)
+			assert.Equal(t, new(true), status.SeenByAny)
+		})
+	}
+}
+
 // serial: captures the store SQL trace.
 func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 	ctx := t.Context()
