@@ -312,34 +312,31 @@ func (c *Client) SearchChats(ctx context.Context, p SearchChatsParams) (*SearchC
 
 // AllChats pages through every chat matching p, invoking fn per chat.
 func (c *Client) AllChats(ctx context.Context, p SearchChatsParams, fn func(Chat) error) error {
-	_, err := c.walkChats(ctx, p, nil, fn)
-	return err
+	return c.walkChats(ctx, p, nil, fn)
 }
 
-// walkChats reports whether search reached its final page. Ordinary imports
-// can use a partial list, but reconciliation needs a complete one.
-func (c *Client) walkChats(ctx context.Context, p SearchChatsParams, beforePage func() error, fn func(Chat) error) (bool, error) {
+func (c *Client) walkChats(ctx context.Context, p SearchChatsParams, beforePage func() error, fn func(Chat) error) error {
 	cursors := map[string]bool{p.Cursor: true}
 	for {
 		if beforePage != nil {
 			if err := beforePage(); err != nil {
-				return false, err
+				return err
 			}
 		}
 		page, err := c.SearchChats(ctx, p)
 		if err != nil {
-			return false, err
+			return err
 		}
 		for _, ch := range page.Items {
 			if err := fn(ch); err != nil {
-				return false, err
+				return err
 			}
 		}
 		if !page.HasMore {
-			return true, nil
+			return nil
 		}
 		if page.OldestCursor == "" || cursors[page.OldestCursor] {
-			return false, nil
+			return errors.New("invalid Beeper chat continuation cursor")
 		}
 		p.Cursor = page.OldestCursor
 		cursors[p.Cursor] = true

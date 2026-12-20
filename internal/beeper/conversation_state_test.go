@@ -190,7 +190,7 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 					listed = append(listed, chat.ID)
 					return nil
 				})
-				require.NoError(t, err)
+				require.ErrorContains(t, err, "continuation cursor")
 				assert.Contains(t, listed, "quiet")
 			}
 			checks := 0
@@ -206,4 +206,31 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 			assert.Equal(t, map[string]bool{"absent": true, "quiet": mode != "paused"}, ids)
 		})
 	}
+}
+
+func TestImportRepeatedChatCursorPreservesCheckpoints(t *testing.T) {
+	f := newFakeBeeper(t)
+	ch := budgetTestChat("quiet", 1, time.Now().UTC().Truncate(time.Second))
+	f.addChat(ch)
+	handler := f.handler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chats/search" {
+			handler(w, r)
+			return
+		}
+		items := []map[string]any{{"id": ch.ID, "lastActivity": ch.LastActivity}}
+		if r.URL.Query().Has("cursor") {
+			items = nil
+		}
+		writeJSON(t, w, map[string]any{"items": items, "hasMore": true, "oldestCursor": "next"})
+	}))
+	t.Cleanup(srv.Close)
+	imp := NewImporter(testutil.NewTestStore(t), NewClient(srv.URL, testToken, 10000))
+	sum, err := imp.Import(t.Context(), ImportOptions{AccountID: ch.AccountID})
+	require.ErrorContains(t, err, "continuation cursor")
+	require.NotNil(t, sum)
+	state, err := imp.loadResumeState(t.Context(), sum.SourceID, false)
+	require.NoError(t, err)
+	assert.Empty(t, state.ListWatermark)
+	assert.Empty(t, state.LastTailScan)
 }

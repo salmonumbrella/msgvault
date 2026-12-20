@@ -66,7 +66,7 @@ func (i *Importer) RefreshConversationState(ctx context.Context, accounts []stri
 		return nil
 	}
 	list := func(account string) error {
-		complete, err := i.client.walkChats(requests, SearchChatsParams{AccountID: account}, interrupted, func(chat Chat) error {
+		return i.client.walkChats(requests, SearchChatsParams{AccountID: account}, interrupted, func(chat Chat) error {
 			seen[chat.ID] = chat.Observation()
 			if chat.Merge != nil {
 				for _, id := range chat.Merge.ChatIDs {
@@ -75,10 +75,6 @@ func (i *Importer) RefreshConversationState(ctx context.Context, accounts []stri
 			}
 			return nil
 		})
-		if err == nil && !complete {
-			return errors.New("invalid Beeper state continuation cursor")
-		}
-		return err
 	}
 	var scanErr error
 	if explicit {
