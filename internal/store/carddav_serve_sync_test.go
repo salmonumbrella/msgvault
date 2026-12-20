@@ -126,3 +126,75 @@ func TestCardDAVServeMembershipPlans(t *testing.T) {
 		})
 	}
 }
+
+func TestCardDAVServeDirectInferredEdits(t *testing.T) {
+	st, id := newPersonFactLedgerStore(t)
+	ctx := t.Context()
+	env := ValueEnvelopeInput{Source: ProvenanceExtraction}
+	_, err := st.AddPersonDateContext(ctx, id, PersonDateInput{DateKind: PersonDateCustom, DateText: new("Private"), Envelope: env})
+	require.NoError(t, err)
+	_, err = st.AddPersonMediaContext(ctx, id, PersonMediaInput{MediaKind: PersonMediaPhoto, URI: new("relative.jpg"), Envelope: env})
+	require.NoError(t, err)
+	assert.Zero(t, inferenceRevision(t, st, id))
+
+	category, err := st.AddPersonCategoryContext(ctx, id, PersonCategoryInput{OriginalValue: "Example", Envelope: env})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), inferenceRevision(t, st, id))
+	require.NoError(t, st.SupersedePersonCategoryContext(ctx, id, category.Envelope.ID, nil))
+	assert.Equal(t, int64(2), inferenceRevision(t, st, id))
+	date, err := st.AddPersonDateContext(ctx, id, PersonDateInput{DateKind: PersonDateBirthday, Date: PartialDate{Year: new(2001)}, Envelope: env})
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), inferenceRevision(t, st, id))
+	require.NoError(t, st.SupersedePersonDateContext(ctx, id, date.Envelope.ID, nil))
+	assert.Equal(t, int64(4), inferenceRevision(t, st, id))
+	media, err := st.AddPersonMediaContext(ctx, id, PersonMediaInput{MediaKind: PersonMediaPhoto, Data: []byte("photo"), Envelope: env})
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), inferenceRevision(t, st, id))
+	profile, err := st.GetPersonProfileContext(ctx, id)
+	require.NoError(t, err)
+	replace := func(data string) {
+		t.Helper()
+		profile, err = st.ApplyPersonProfilePatchContext(ctx, id, profile.Person.Revision, PersonProfilePatch{
+			Media: &PersonMediaPatch{Supersede: []int64{media.Envelope.ID}, Add: []PersonMediaInput{{
+				MediaKind: PersonMediaPhoto, Data: []byte(data), Envelope: env,
+			}}},
+		})
+		require.NoError(t, err)
+		media = &profile.Media[len(profile.Media)-1]
+	}
+	replace("photo")
+	assert.Equal(t, int64(5), inferenceRevision(t, st, id))
+	replace("other")
+	assert.Equal(t, int64(6), inferenceRevision(t, st, id))
+	require.NoError(t, st.SupersedePersonMediaContext(ctx, id, media.Envelope.ID, nil))
+	assert.Equal(t, int64(7), inferenceRevision(t, st, id))
+}
+
+func BenchmarkCardDAVServeCatalogEdit(b *testing.B) {
+	for _, approved := range []int{0, 10, 100} {
+		b.Run(fmt.Sprintf("approved=%d", approved), func(b *testing.B) {
+			ctx := b.Context()
+			st, err := OpenForTest(ctx, b.TempDir()+"/catalog.db")
+			require.NoError(b, err)
+			b.Cleanup(func() { require.NoError(b, st.Close()) })
+			require.NoError(b, st.InitSchemaContext(ctx))
+			for i := range 100 {
+				p, err := st.CreateStandalonePersonContext(ctx, PersonCreateInput{Name: fmt.Sprintf("Example %d", i)})
+				require.NoError(b, err)
+				if i < approved {
+					require.NoError(b, st.ReviewCardDAVExport(ctx, p.ID, true, reviewLocalCard))
+				}
+			}
+			def, err := st.CreateAttributeDefinitionContext(ctx, AttributeDefinitionInput{
+				ObjectType: AttributeObjectPerson, Slug: "catalog_probe", UniversalID: "test-catalog-probe", VCardProperty: new("X-CATALOG-PROBE"),
+				Label: "Probe", ValueType: AttributeValueText, FieldType: AttributeFieldText,
+			})
+			require.NoError(b, err)
+			b.ReportAllocs()
+			for b.Loop() {
+				def, err = st.UpdateAttributeDefinitionContext(ctx, def.ID, def.Revision, AttributeDefinitionUpdate{IsActive: new(!def.IsActive)})
+				require.NoError(b, err)
+			}
+		})
+	}
+}

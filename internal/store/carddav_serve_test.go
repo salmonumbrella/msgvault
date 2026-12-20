@@ -60,6 +60,32 @@ func TestCardDAVServeArchiveUpgrade(t *testing.T) {
 	selectLocalPerson(t, st, held)
 	_, err = st.AppendPersonNoteContext(ctx, store.PersonNoteAppendInput{PersonID: held, Text: "Review", Source: store.ProvenanceExtraction})
 	require.NoError(t, err)
+	// Version 72 did not track any of these inferred contributions. Include
+	// both a selected person and a never-selected person with inferred data.
+	category := insertPerson(t, st, "category", "Category")
+	birthday := insertPerson(t, st, "birthday", "Birthday")
+	photo := insertPerson(t, st, "photo", "Photo")
+	hidden := insertPerson(t, st, "hidden", "Private")
+	inferred := store.ValueEnvelopeInput{Source: store.ProvenanceEnrichment}
+	for _, person := range []int64{category, hidden} {
+		_, err = st.AddPersonCategoryContext(ctx, person, store.PersonCategoryInput{OriginalValue: "Private", Envelope: inferred})
+		require.NoError(t, err)
+	}
+	_, err = st.AddPersonDateContext(ctx, birthday, store.PersonDateInput{
+		DateKind: store.PersonDateBirthday, Date: store.PartialDate{Year: new(2001), Month: new(2), Day: new(3)}, Envelope: inferred,
+	})
+	require.NoError(t, err)
+	_, err = st.AddPersonMediaContext(ctx, photo, store.PersonMediaInput{
+		MediaKind: store.PersonMediaPhoto, MediaType: new("image/jpeg"), Data: []byte("fixture"), Envelope: inferred,
+	})
+	require.NoError(t, err)
+	for _, person := range []int64{category, birthday, photo} {
+		selectLocalPerson(t, st, person)
+	}
+	_, err = st.DB().ExecContext(ctx, st.Rebind("DELETE FROM person_carddav_inference_state WHERE person_id<>?"), held)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, "UPDATE carddav_exports SET approved_revision=0")
+	require.NoError(t, err)
 	// Repairing the NOTE mapping bumps projections while upgrading.
 	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE attribute_definitions SET vcard_property=NULL WHERE universal_id=?`), store.AttributeUniversalIDNotes)
 	require.NoError(t, err)
@@ -88,6 +114,54 @@ func TestCardDAVServeArchiveUpgrade(t *testing.T) {
 	assert.Equal(t, []int64{id}, exportedIDs(t, st))
 	require.NoError(t, st.DeletePersonContext(ctx, id, 1))
 	assert.Empty(t, exportedIDs(t, st))
+	pending, err := st.PendingCardDAVExportReviews(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []int64{held, category, birthday, photo}, pending)
+	for uid, person := range map[string]int64{"category": category, "birthday": birthday, "photo": photo} {
+		_, err = carddav.ReviewExport(ctx, st, person, true, "")
+		require.ErrorIs(t, err, store.ErrCardDAVReviewStale)
+		before, _ := localChanges(t, st, "")
+		selectLocalPerson(t, st, person)
+		_, changes := localChanges(t, st, before)
+		assert.Equal(t, map[string]bool{uid: true}, changes)
+	}
+	_, err = carddav.ReviewExport(ctx, st, hidden, true, "")
+	require.ErrorIs(t, err, store.ErrCardDAVReviewStale)
+	require.NoError(t, st.InitSchemaContext(ctx))
+	assert.ElementsMatch(t, []int64{category, birthday, photo}, exportedIDs(t, st))
+}
+
+func TestCardDAVServeMalformedLegacyExport(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	good := insertPerson(t, st, "valid", "Valid")
+	bad := insertPerson(t, st, "broken", "Broken")
+	selectLocalPerson(t, st, good)
+	selectLocalPerson(t, st, bad)
+	category, err := st.AddPersonCategoryContext(ctx, bad, store.PersonCategoryInput{
+		OriginalValue: "Example", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	// Phase 1 accepted a group that cannot be rendered as a vCard token.
+	for _, stmt := range []string{
+		"UPDATE person_categories SET vcard_group='bad group'",
+		"DROP TABLE carddav_book_changes", "DROP TABLE carddav_book_clock",
+		"UPDATE archive_metadata SET value='72' WHERE key='schema_version'",
+	} {
+		_, err = st.DB().ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+	require.NoError(t, st.InitSchemaUnlessCurrentContext(ctx))
+	token, changes := localChanges(t, st, "")
+	assert.Equal(t, map[string]bool{"valid": true}, changes)
+	pending, err := st.PendingCardDAVExportReviews(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{bad}, pending)
+	require.NoError(t, st.SupersedePersonCategoryContext(ctx, bad, category.Envelope.ID, nil))
+	assert.Equal(t, []int64{good}, exportedIDs(t, st))
+	selectLocalPerson(t, st, bad)
+	_, changes = localChanges(t, st, token)
+	assert.Equal(t, map[string]bool{"broken": true}, changes)
 }
 
 func TestCardDAVServeStandaloneRestore(t *testing.T) {
