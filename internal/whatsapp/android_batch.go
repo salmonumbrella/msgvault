@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"time"
 
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -16,10 +15,14 @@ var (
 	errMediaMetadata = errors.New("update attachment metadata")
 )
 
-type androidReaction struct {
-	participantID int64
-	value         string
-	createdAt     time.Time
+// ErrPartialAndroidImport marks a failed import with committed Android messages.
+var ErrPartialAndroidImport = errors.New("partial Android import")
+
+func androidImportError(summary *ImportSummary, err error) error {
+	if summary.MessagesAdded > 0 {
+		return fmt.Errorf("%w: %w", ErrPartialAndroidImport, err)
+	}
+	return err
 }
 
 type androidMessage struct {
@@ -29,7 +32,7 @@ type androidMessage struct {
 	senderAddr, quote string
 	media             *waMedia
 	attachment        store.AttachmentWrite
-	reactions         []androidReaction
+	reactions         []store.ReactionRef
 	written           bool
 }
 
@@ -65,12 +68,14 @@ func (imp *Importer) prepareAndroidAttachment(ctx context.Context, media waMedia
 	}
 }
 
-func (imp *Importer) writeAndroidPage(ctx context.Context, sourceID int64, items []androidMessage) ([]error, error) {
+func (imp *Importer) writeAndroidPage(ctx context.Context, sourceID, selfID int64, items []androidMessage) ([]error, error) {
 	var failures []error
 	if len(items) == 0 {
 		return nil, ctx.Err()
 	}
 	err := imp.store.WithSourceWriteTxContext(ctx, sourceID, func(ctx context.Context) error {
+		// Groups without a roster need membership even if a later page fails.
+		members := map[int64]struct{}{selfID: {}}
 		for i := range items {
 			item := &items[i]
 			var id int64
@@ -87,6 +92,9 @@ func (imp *Importer) writeAndroidPage(ctx context.Context, sourceID int64, items
 				continue
 			}
 			item.written = true
+			if item.message.SenderID.Valid {
+				members[item.message.SenderID.Int64] = struct{}{}
+			}
 			// Search is rebuildable. Isolate its errors so even a PostgreSQL
 			// statement failure leaves the canonical message intact.
 			if item.body.Valid {
@@ -99,6 +107,11 @@ func (imp *Importer) writeAndroidPage(ctx context.Context, sourceID int64, items
 				if indexErr != nil {
 					failures = append(failures, fmt.Errorf("upsert FTS: %w", indexErr))
 				}
+			}
+		}
+		for pid := range members {
+			if err := imp.store.EnsureConversationParticipantContext(ctx, items[0].message.ConversationID, pid, "member"); err != nil {
+				return fmt.Errorf("ensure conversation participant: %w", err)
 			}
 		}
 		return ctx.Err()
@@ -141,19 +154,18 @@ func (imp *Importer) writeAndroidMessage(ctx context.Context, item *androidMessa
 
 	if item.quote != "" {
 		// Read earlier rows in this transaction and prior imports alike.
-		var parent int64
-		err := store.ReadDBContext(ctx, imp.store.DB()).QueryRowContext(ctx, imp.store.Rebind(
-			"SELECT id FROM messages WHERE source_id = ? AND source_message_id = ?"), item.message.SourceID, item.quote).Scan(&parent)
-		if err == nil {
+		parents, err := imp.store.MessageExistsBatchContext(ctx, item.message.SourceID, []string{item.quote})
+		if err != nil {
+			return 0, fmt.Errorf("lookup reply: %w", err)
+		}
+		if parent, ok := parents[item.quote]; ok {
 			if err := imp.store.SetMessageReplyContext(ctx, messageID, parent); err != nil {
 				return 0, fmt.Errorf("%w: %w", errLinkReply, err)
 			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return 0, fmt.Errorf("lookup reply: %w", err)
 		}
 	}
 	for _, r := range item.reactions {
-		if err := imp.store.UpsertReaction(ctx, messageID, r.participantID, reactionTypeEmoji, r.value, r.createdAt); err != nil {
+		if err := imp.store.UpsertReaction(ctx, messageID, r.ParticipantID, r.Type, r.Value, r.CreatedAt); err != nil {
 			return 0, fmt.Errorf("upsert reaction: %w", err)
 		}
 	}

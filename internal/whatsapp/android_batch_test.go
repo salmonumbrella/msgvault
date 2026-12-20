@@ -39,6 +39,40 @@ func androidBatchFixture(t *testing.T) string {
 	})
 }
 
+func assertAndroidMembers(t *testing.T, db *sql.DB, phones ...string) {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), `SELECT p.phone_number FROM conversation_participants cp
+		JOIN participants p ON p.id = cp.participant_id
+		JOIN conversations c ON c.id = cp.conversation_id
+		WHERE c.source_conversation_id = '120255501234567-987654321@g.us'`)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, rows.Close()) }()
+	var got []string
+	for rows.Next() {
+		var phone string
+		require.NoError(t, rows.Scan(&phone))
+		got = append(got, phone)
+	}
+	require.NoError(t, rows.Err())
+	assert.ElementsMatch(t, phones, got)
+}
+
+func TestAndroidBatchMembershipFailureRollsBackFirstPage(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewSQLiteTestStore(t)
+	_, err := st.DB().ExecContext(ctx, `CREATE TRIGGER reject_member BEFORE INSERT ON conversation_participants
+		BEGIN SELECT RAISE(ABORT,'reject member'); END`)
+	require.NoError(t, err)
+	opts := DefaultOptions()
+	opts.Phone = "+12025550123"
+	_, err = NewImporter(st, nil).Import(ctx, androidBatchFixture(t), opts)
+	require.ErrorContains(t, err, "reject member")
+	assert.NotErrorIs(t, err, ErrPartialAndroidImport)
+	var stored int
+	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM messages").Scan(&stored))
+	assert.Zero(t, stored)
+}
+
 func TestAndroidBatchIsolatesFailedMessage(t *testing.T) {
 	ctx := t.Context()
 	st := testutil.NewSQLiteTestStore(t)
@@ -68,6 +102,7 @@ func TestAndroidBatchIsolatesFailedMessage(t *testing.T) {
 	assert.Equal(t, 3, messages)
 	assert.Equal(t, 2, replies)
 	assert.Equal(t, 1, reactions)
+	assertAndroidMembers(t, st.DB(), opts.Phone, "+12025550124")
 }
 
 func TestAndroidBatchRollbackKeepsLastCheckpoint(t *testing.T) {
@@ -82,6 +117,8 @@ func TestAndroidBatchRollbackKeepsLastCheckpoint(t *testing.T) {
 	progress := &androidBatchProgress{}
 	_, err = NewImporter(st, progress).Import(ctx, androidBatchFixture(t), opts)
 	require.ErrorContains(t, err, "abort page")
+	assert.ErrorIs(t, err, ErrPartialAndroidImport)
+	assertAndroidMembers(t, st.DB(), opts.Phone, "+12025550124", "+12025550125")
 	assert.Equal(t, [][3]int64{{2, 2, 0}}, progress.pages)
 	var processed, added, stored, counted int
 	var status string
@@ -107,6 +144,8 @@ func TestAndroidBatchReplyErrorFailsSyncAfterSiblingCommits(t *testing.T) {
 	progress := &androidBatchProgress{}
 	_, err = NewImporter(st, progress).Import(ctx, androidBatchFixture(t), opts)
 	require.ErrorContains(t, err, "link reply")
+	assert.ErrorIs(t, err, ErrPartialAndroidImport)
+	assertAndroidMembers(t, st.DB(), opts.Phone, "+12025550124", "+12025550125")
 	assert.Equal(t, [][3]int64{{5, 4, 0}}, progress.pages)
 	var status string
 	var stored, failed, linked int

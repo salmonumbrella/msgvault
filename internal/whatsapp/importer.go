@@ -193,11 +193,6 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 			}
 		}
 
-		// Track resolved sender participant IDs for participant fallback.
-		// After the message loop, we ensure each sender is a conversation
-		// participant — covers groups where group_participants is empty.
-		chatSenderIDs := make(map[int64]struct{})
-
 		// Process messages in batches.
 		chatAdded := int64(0)
 		afterID := int64(0)
@@ -287,47 +282,37 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 				}
 				// Resolve sender.
 				var senderID sql.NullInt64
+				var senderAddr string
 				if waMsg.FromMe == 1 {
 					senderID = sql.NullInt64{Int64: selfParticipantID, Valid: true}
+					senderAddr = opts.Phone
 				} else if waMsg.SenderServer.Valid && waMsg.SenderServer.String == "lid" {
-					// Lid JID — resolve via jid_map before trying NormalizePhone,
-					// because lid user strings can be 15 digits and pass E.164
-					// validation despite not being real phone numbers.
-					phone := resolveLidSender(waMsg.SenderJIDRowID, waMsg.SenderServer.String, lidMap)
-					if phone != "" {
-						pid, err := resolvePhone(phone)
-						if err != nil {
-							page.Errors++
-							imp.progress.OnError(fmt.Errorf("ensure sender participant %s: %w", phone, err))
-						} else {
-							senderID = sql.NullInt64{Int64: pid, Valid: true}
-						}
-					}
+					// A numeric LID can pass E.164 validation without being a phone.
+					senderAddr = resolveLidSender(waMsg.SenderJIDRowID, waMsg.SenderServer.String, lidMap)
 				} else if waMsg.SenderUser.Valid && waMsg.SenderUser.String != "" {
-					phone := NormalizePhone(waMsg.SenderUser.String, waMsg.SenderServer.String)
-					if phone != "" {
-						pid, err := resolvePhone(phone)
-						if err != nil {
-							page.Errors++
-							imp.progress.OnError(fmt.Errorf("ensure sender participant %s: %w", phone, err))
-						} else {
-							senderID = sql.NullInt64{Int64: pid, Valid: true}
-						}
-					}
+					senderAddr = NormalizePhone(waMsg.SenderUser.String, waMsg.SenderServer.String)
 				} else if !isGroupChat(chat) && waMsg.FromMe == 0 {
-					// In a direct chat, the other person is the sender.
-					phone := NormalizePhone(chat.User, chat.Server)
-					if phone != "" {
-						pid, err := resolvePhone(phone)
-						if err == nil {
+					// Infer direct-chat membership without indexing an absent sender.
+					if phone := NormalizePhone(chat.User, chat.Server); phone != "" {
+						if pid, err := resolvePhone(phone); err == nil {
 							senderID = sql.NullInt64{Int64: pid, Valid: true}
 						}
 					}
 				}
+				if waMsg.FromMe != 1 && senderAddr != "" {
+					pid, err := resolvePhone(senderAddr)
+					if err != nil {
+						page.Errors++
+						imp.progress.OnError(fmt.Errorf("ensure sender participant %s: %w", senderAddr, err))
+					} else {
+						senderID = sql.NullInt64{Int64: pid, Valid: true}
+					}
+				}
 
 				item := androidMessage{
-					message: mapMessage(waMsg, conversationID, source.ID, senderID),
-					quote:   quotedMap[waMsg.RowID].QuotedKeyID,
+					senderAddr: senderAddr,
+					message:    mapMessage(waMsg, conversationID, source.ID, senderID),
+					quote:      quotedMap[waMsg.RowID].QuotedKeyID,
 				}
 				item.raw, err = json.Marshal(waMsg, json.Deterministic(true))
 				if err != nil {
@@ -353,16 +338,6 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 				}
 
 				item.body = bodyText
-				senderAddr := ""
-				if waMsg.FromMe == 1 {
-					senderAddr = opts.Phone
-				} else if waMsg.SenderServer.Valid && waMsg.SenderServer.String == "lid" {
-					senderAddr = resolveLidSender(waMsg.SenderJIDRowID, waMsg.SenderServer.String, lidMap)
-				} else if waMsg.SenderUser.Valid {
-					senderAddr = NormalizePhone(waMsg.SenderUser.String, waMsg.SenderServer.String)
-				}
-
-				item.senderAddr = senderAddr
 				if media, ok := mediaMap[waMsg.RowID]; ok {
 					item.media = &media
 					item.attachment = imp.prepareAndroidAttachment(ctx, media, mapMediaType(waMsg.MessageType), opts)
@@ -404,18 +379,21 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 							reactorID = selfParticipantID
 						}
 
-						item.reactions = append(item.reactions, androidReaction{reactorID, reactionValue, time.Unix(r.Timestamp/1000, 0).UTC()})
+						item.reactions = append(item.reactions, store.ReactionRef{
+							ParticipantID: reactorID, Type: reactionTypeEmoji,
+							Value: reactionValue, CreatedAt: time.Unix(r.Timestamp/1000, 0).UTC(),
+						})
 					}
 				}
 				prepared = append(prepared, item)
 			}
-			failures, err := imp.writeAndroidPage(ctx, source.ID, prepared)
+			failures, err := imp.writeAndroidPage(ctx, source.ID, selfParticipantID, prepared)
 			if err != nil {
 				if ctx.Err() != nil {
 					err = ctx.Err()
 				}
 				syncErr = err
-				return nil, fmt.Errorf("write WhatsApp batch: %w", err)
+				return nil, androidImportError(summary, fmt.Errorf("write WhatsApp batch: %w", err))
 			}
 			page.Errors += int64(len(failures))
 			for i := range prepared {
@@ -430,9 +408,6 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 				}
 				if item.attachment.StoragePath != "" {
 					page.MediaCopied++
-				}
-				if item.message.SenderID.Valid {
-					chatSenderIDs[item.message.SenderID.Int64] = struct{}{}
 				}
 			}
 			chatAdded += page.MessagesAdded - summary.MessagesAdded
@@ -458,7 +433,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 			imp.progress.OnProgress(summary.MessagesProcessed, summary.MessagesAdded, summary.MessagesSkipped)
 
 			if syncErr != nil {
-				return nil, syncErr
+				return nil, androidImportError(summary, syncErr)
 			}
 			// If we got fewer than requested, we've finished this chat.
 			if len(messages) < remaining {
@@ -466,14 +441,10 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 			}
 		}
 
-		// Participant fallback: ensure every resolved sender is a conversation
-		// participant. Covers groups where group_participants is empty (newer
-		// WhatsApp versions) and any senders discovered via lid resolution.
-		for pid := range chatSenderIDs {
-			_ = imp.store.EnsureConversationParticipantContext(ctx, conversationID, pid, "member")
+		// Empty or entirely skipped chats have no message transaction.
+		if chatAdded == 0 {
+			_ = imp.store.EnsureConversationParticipantContext(ctx, conversationID, selfParticipantID, "member")
 		}
-		// Always include self as participant.
-		_ = imp.store.EnsureConversationParticipantContext(ctx, conversationID, selfParticipantID, "member")
 
 		imp.progress.OnChatComplete(chat.RawString, chatAdded)
 	}

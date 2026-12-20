@@ -204,7 +204,11 @@ func runWhatsAppImport(cmd *cobra.Command, sourcePath string) error {
 			}
 			return rebuildCacheAfterWrite(ctx, dbPath, state)
 		}
-		return fmt.Errorf("import failed: %w", err)
+		importErr := fmt.Errorf("import failed: %w", err)
+		if !noBuildCache && errors.Is(err, whatsapp.ErrPartialAndroidImport) {
+			return errors.Join(importErr, rebuildCacheAfterWrite(ctx, dbPath, state))
+		}
+		return importErr
 	}
 
 	// The import committed. A stop request that lands now must not skip
