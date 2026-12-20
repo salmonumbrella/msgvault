@@ -23,20 +23,7 @@ func denied(status int) bool {
 // WatchMail opens one JMAP event stream. Each wake requests reconciliation
 // from the archive's own progress. Never carry event IDs across connections.
 func (c *Client) WatchMail(ctx context.Context, wake func()) error {
-	endpoint, err := parseEndpoint(c.sessionURL)
-	if err != nil {
-		return err
-	}
-	session, err := c.fetchSession(ctx, endpoint)
-	if err != nil {
-		return err
-	}
-	for _, capability := range []string{CoreCapability, mailCapability} {
-		if !hasCapability(session.Capabilities, capability) {
-			return &CapabilityError{Capability: capability}
-		}
-	}
-	account, err := selectCapabilityAccount(session, mailCapability)
+	endpoint, session, account, err := c.discover(ctx, mailCapability)
 	if err != nil {
 		return err
 	}
@@ -84,6 +71,8 @@ func (c *Client) readEvents(ctx context.Context, endpoint, account string, wake 
 	if denied(resp.StatusCode) {
 		return ErrAccessDenied
 	}
+	// go-sse v0.11 checks only the first token of a mixed Content-Type.
+	// Require a single event stream media type, allowing MIME parameters.
 	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if resp.StatusCode != http.StatusOK || err != nil || media != "text/event-stream" {
 		return errors.New("invalid JMAP event stream response")

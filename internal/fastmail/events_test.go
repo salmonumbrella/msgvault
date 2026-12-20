@@ -129,3 +129,12 @@ func TestWatchMailOversizedRecord(t *testing.T) {
 	err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), func() { t.Error("oversized event dispatched") })
 	require.Error(t, err)
 }
+
+func TestWatchMailRejectsMixedContentType(t *testing.T) {
+	srv := newTestServer(t, mailSession, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream, application/json")
+		_, _ = io.WriteString(w, "event: state\ndata: "+`{"@type":"StateChange","changed":{"a":{"Email":"1"}}}`+"\n\n")
+	})
+	err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), func() { t.Error("mixed media response dispatched") })
+	require.ErrorContains(t, err, "invalid JMAP event stream response")
+}

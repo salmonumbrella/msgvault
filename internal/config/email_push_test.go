@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -66,4 +68,22 @@ func TestEmailPushFastmailIDs(t *testing.T) {
 	}
 	cfg.FastmailSourceIDs = []int64{2, 3, 4, 5, 6, 7, 8}
 	require.NoError(t, cfg.Validate())
+}
+
+func TestEmailPushUnknownFastmailSettingWarns(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte("[email_push]\nfastmail_source_id = [7]\nimap_source_ids = [8]\n"), 0o600))
+	snapshot, err := ReadConfigFile(path)
+	require.NoError(t, err)
+	cfg, err := LoadConfigFile(snapshot, dir)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{8}, cfg.EmailPush.IMAPSourceIDs)
+	assert.Empty(t, cfg.EmailPush.FastmailSourceIDs)
+	assert.Contains(t, logs.String(), "key=fastmail_source_id")
+	assert.Contains(t, logs.String(), "fastmail_source_ids")
 }

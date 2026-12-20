@@ -97,7 +97,12 @@ func (b emailPushBinding) current(ctx context.Context, st *store.Store) (*store.
 	return src, nil
 }
 
-func emailPushBindings(ctx context.Context, cfg *config.Config, st *store.Store, sched *scheduler.Scheduler, logger *slog.Logger) (map[string]emailPushBinding, error) {
+type emailPushBindingStore interface {
+	config.FastmailSourceStore
+	BindEmailPushSource(context.Context, int64) (*store.Source, string, error)
+}
+
+func emailPushBindings(ctx context.Context, cfg *config.Config, st emailPushBindingStore, sched *scheduler.Scheduler, logger *slog.Logger) (map[string]emailPushBinding, error) {
 	if err := cfg.EmailPush.Validate(); err != nil {
 		return nil, err
 	}
@@ -173,6 +178,9 @@ func emailPushBindings(ctx context.Context, cfg *config.Config, st *store.Store,
 		binding := emailPushBinding{sourceID: id, sourceType: src.SourceType, identifier: src.Identifier, token: token}
 		if item.label == "Fastmail" {
 			configured, err := cfg.FastmailSourceFor(st, id)
+			if errors.Is(err, config.ErrFastmailSourceLookup) {
+				return nil, fmt.Errorf("email push source %d: %w", id, err)
+			}
 			if err != nil || configured == nil {
 				logger.Warn(skipMsg, "source_id", id, "reason", "requires one matching [[fastmail]] configuration")
 				continue
@@ -397,11 +405,14 @@ func runIMAPPushListener(ctx context.Context, binding emailPushBinding, st *stor
 		}
 		disconnected := errors.Is(err, imaplib.ErrIdleDisconnected)
 		if binding.fastmail != nil {
-			disconnected = !errors.Is(err, fastmail.ErrAccessDenied)
+			_, missingCapability := errors.AsType[*fastmail.CapabilityError](err)
+			disconnected = !errors.Is(err, fastmail.ErrAccessDenied) && !missingCapability
 		}
 		if cause == nil && !disconnected {
 			reason := "authentication or configuration failure"
-			if errors.Is(err, imaplib.ErrIdleUnsupported) {
+			if binding.fastmail != nil {
+				reason = "check the Fastmail token's Mail access and restart the daemon"
+			} else if errors.Is(err, imaplib.ErrIdleUnsupported) {
 				reason = "IDLE unsupported"
 			}
 			logger.Warn(label+" listener stopped; polling fallback retained", "source_id", binding.sourceID, "reason", reason)
