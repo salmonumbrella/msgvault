@@ -3,6 +3,7 @@ package beeper
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -503,9 +504,7 @@ func (f *fakeBeeper) chatJSON(ch *fakeChat, listing bool) map[string]any {
 		"participants":     participants,
 		"lastActivity":     ch.LastActivity.UTC().Format(time.RFC3339Nano),
 	}
-	for k, v := range ch.State {
-		payload[k] = v
-	}
+	maps.Copy(payload, ch.State)
 	return payload
 }
 

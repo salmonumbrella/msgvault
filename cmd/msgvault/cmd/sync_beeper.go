@@ -575,6 +575,7 @@ func runConfiguredBeeperSync(ctx context.Context, s *store.Store) error {
 
 type beeperStateInterval struct {
 	sync.Mutex
+
 	last time.Time
 }
 

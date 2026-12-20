@@ -235,10 +235,10 @@ func TestScheduledBeeperStatePublication(t *testing.T) {
 		rebuildErr := errors.New("publish failed")
 		rebuild := func() error { rebuilds++; return rebuildErr }
 		err := runScheduledBeeperAttempts(t.Context(), refresh, accounts, rotation, nil, attempt, rebuild)
-		assert.ErrorIs(t, err, rebuildErr)
+		require.ErrorIs(t, err, rebuildErr)
 		assert.Equal(t, 1, rebuilds)
 		err = runScheduledBeeperAttempts(jobctx.WithContinuation(t.Context()), refresh, accounts, rotation, nil, attempt, rebuild)
-		assert.ErrorIs(t, err, scheduler.ErrDeferUntilNextTrigger)
+		require.ErrorIs(t, err, scheduler.ErrDeferUntilNextTrigger)
 		assert.Equal(t, changed, errors.Is(err, rebuildErr))
 		if changed {
 			err = runScheduledBeeperAttempts(jobctx.WithContinuation(t.Context()), refresh, accounts, rotation, nil, attempt,
@@ -248,8 +248,8 @@ func TestScheduledBeeperStatePublication(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		err = runScheduledBeeperAttempts(ctx, refresh, accounts, rotation, nil, attempt, rebuild)
-		assert.ErrorIs(t, err, context.Canceled)
-		assert.NotErrorIs(t, err, rebuildErr)
+		require.ErrorIs(t, err, context.Canceled)
+		require.NotErrorIs(t, err, rebuildErr)
 		assert.Equal(t, 1, attempts)
 		if changed {
 			assert.Equal(t, 3, scans)

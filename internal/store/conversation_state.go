@@ -49,7 +49,7 @@ func (s *Store) ProviderConversationIDsContext(ctx context.Context, sourceID int
 }
 
 // ErrBeeperObservationSkipped indicates that the source cannot accept live state.
-var ErrBeeperObservationSkipped = errors.New("Beeper source is ineligible for conversation state")
+var ErrBeeperObservationSkipped = errors.New("beeper source is ineligible for conversation state")
 
 // ObserveBeeperConversationsContext checks account eligibility under the source
 // lock so a merge cannot split a replacement. Callers must hold the exclusive

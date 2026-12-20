@@ -61,7 +61,7 @@ func (i *Importer) RefreshConversationState(ctx context.Context, accounts []stri
 			return err
 		}
 		if stop != nil && stop() {
-			return errors.New("Beeper state refresh preempted")
+			return errors.New("beeper state refresh preempted")
 		}
 		return nil
 	}
@@ -111,7 +111,7 @@ func (i *Importer) RefreshConversationState(ctx context.Context, accounts []stri
 			case err != nil:
 				errs = append(errs, err)
 			case chat.ID != id:
-				errs = append(errs, errors.New("Beeper returned a different chat"))
+				errs = append(errs, errors.New("beeper returned a different chat"))
 			default:
 				seen[id] = chat.Observation()
 			}

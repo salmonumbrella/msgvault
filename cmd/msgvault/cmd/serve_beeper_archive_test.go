@@ -171,7 +171,7 @@ func TestBeeperArchive(t *testing.T) {
 				assertions.Equal(1, gates)
 			}
 			if tc.busy {
-				assertions.ErrorIs(err, busy)
+				requirements.ErrorIs(err, busy)
 				assertions.Zero(releases)
 			} else {
 				assertions.Equal(gates, releases)
@@ -180,7 +180,7 @@ func TestBeeperArchive(t *testing.T) {
 			saveErr := st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT is_archived FROM provider_conversation_observations WHERE conversation_id=?"), conv).Scan(&saved)
 			if tc.dry || tc.busy || tc.wantCode != "" {
 				assertions.Zero(refreshes)
-				assertions.ErrorIs(saveErr, sql.ErrNoRows)
+				requirements.ErrorIs(saveErr, sql.ErrNoRows)
 			} else {
 				assertions.Equal(1, refreshes)
 				requirements.NoError(saveErr)
