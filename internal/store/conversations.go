@@ -726,6 +726,20 @@ type ChatwootDestination struct {
 	Channel   string `json:"channel,omitempty"`
 }
 
+// ChatwootDestinationFromMetadata reads only the archived provider context.
+// Older conversations without this metadata have an unknown destination.
+func ChatwootDestinationFromMetadata(raw sql.NullString) (ChatwootDestination, error) {
+	var metadata struct {
+		Destination ChatwootDestination `json:"chatwoot"`
+	}
+	if raw.Valid && strings.TrimSpace(raw.String) != "" {
+		if err := json.Unmarshal([]byte(raw.String), &metadata); err != nil {
+			return ChatwootDestination{}, fmt.Errorf("decode Chatwoot destination: %w", err)
+		}
+	}
+	return metadata.Destination, nil
+}
+
 // SetChatwootDestinationContext refreshes only the Chatwoot part of the metadata.
 func (s *Store) SetChatwootDestinationContext(ctx context.Context, conversationID int64, dest ChatwootDestination) error {
 	return s.updateConversationMetadataContext(ctx, conversationID, dest.apply)
@@ -962,28 +976,43 @@ func (s *Store) ConversationMetadataBatch(
 func (s *Store) ConversationMetadataBatchContext(ctx context.Context,
 	sourceID int64, sourceConversationIDs []string,
 ) (map[string]sql.NullString, error) {
-	if len(sourceConversationIDs) == 0 {
-		return make(map[string]sql.NullString), nil
-	}
-
 	metadata := make(map[string]sql.NullString)
-	err := queryInChunksContext(ctx, s.db, sourceConversationIDs, []any{sourceID},
-		`SELECT source_conversation_id, metadata
+	err := s.scanConversationMetadataBatch(ctx, sourceID, sourceConversationIDs, func(key string, row ConversationMetadataRow) { metadata[key] = row.Metadata })
+	if err != nil {
+		return nil, err
+	}
+	return metadata, nil
+}
+
+// ConversationMetadataRowsBatchContext also returns the local IDs needed
+// to update changed conversations without another lookup.
+func (s *Store) ConversationMetadataRowsBatchContext(ctx context.Context, sourceID int64, ids []string) (map[string]ConversationMetadataRow, error) {
+	result := make(map[string]ConversationMetadataRow)
+	err := s.scanConversationMetadataBatch(ctx, sourceID, ids, func(key string, row ConversationMetadataRow) { result[key] = row })
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *Store) scanConversationMetadataBatch(ctx context.Context, sourceID int64, ids []string, visit func(string, ConversationMetadataRow)) error {
+	err := queryInChunksContext(ctx, s.db, ids, []any{sourceID},
+		`SELECT source_conversation_id, id, metadata
 		 FROM conversations
 		 WHERE source_id = ? AND source_conversation_id IN (%s)`,
 		func(rows *loggedRows) error {
-			var sourceConversationID string
-			var value sql.NullString
-			if err := rows.Scan(&sourceConversationID, &value); err != nil {
+			var key string
+			var row ConversationMetadataRow
+			if err := rows.Scan(&key, &row.ID, &row.Metadata); err != nil {
 				return err
 			}
-			metadata[sourceConversationID] = value
+			visit(key, row)
 			return nil
 		})
 	if err != nil {
-		return nil, fmt.Errorf("load conversation metadata batch: %w", err)
+		return fmt.Errorf("load conversation metadata batch: %w", err)
 	}
-	return metadata, nil
+	return nil
 }
 
 // ConversationTitlesBatchContext loads archived titles by source conversation ID.

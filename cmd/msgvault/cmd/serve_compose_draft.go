@@ -11,7 +11,6 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	imaplib "go.kenn.io/msgvault/internal/imap"
 	"go.kenn.io/msgvault/internal/sourceops"
-	"go.kenn.io/msgvault/internal/store"
 )
 
 type draftComposeIntent struct {
@@ -85,7 +84,7 @@ func parseDraftComposeArgs(args []string) (draftComposeIntent, error) {
 				}
 				intent.SourceID, intent.SourceIDSet, sourceIDSet = id, true, true
 			case "audience":
-				if intent.Audience != "" || !store.ValidChatwootAudience(value) {
+				if intent.Audience != "" || strings.TrimSpace(value) == "" {
 					return invalidDraftComposeArgs("--audience must be given once as customer or private-note")
 				}
 				intent.Audience = value

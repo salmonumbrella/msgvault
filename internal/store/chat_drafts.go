@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -91,11 +90,6 @@ func loadChatDraftDestination(
 	return dest, nil
 }
 
-// ValidChatwootAudience requires an explicit choice for a reply or internal note.
-func ValidChatwootAudience(audience string) bool {
-	return audience == "customer" || audience == "private-note"
-}
-
 // ResolveChatDraftContext checks the same destination and reply target as create,
 // without starting a write transaction or allocating a draft ID.
 func (s *Store) ResolveChatDraftContext(ctx context.Context, conversationID, replyToMessageID int64, audience string, authorize ChatDraftAuthorizer) (ChatDraft, error) {
@@ -110,21 +104,18 @@ func (s *Store) resolveChatDraftContext(ctx context.Context, q contextRowQuerier
 	if strings.TrimSpace(dest.nativeID.String) == "" || strings.TrimSpace(dest.conversationType.String) == "" {
 		return ChatDraft{}, fmt.Errorf("conversation %d has no source key: %w", conversationID, ErrChatDraftInvalidDestination)
 	}
-	var metadata struct {
-		Destination ChatwootDestination `json:"chatwoot"`
-	}
+	var destination ChatwootDestination
 	if dest.sourceType == "chatwoot" {
-		if !ValidChatwootAudience(audience) {
+		if audience != "customer" && audience != "private-note" {
 			return ChatDraft{}, fmt.Errorf("Chatwoot requires --audience customer or private-note: %w", ErrChatDraftInvalidDestination)
 		}
 		id, err := strconv.ParseInt(dest.nativeID.String, 10, 64)
 		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != dest.nativeID.String || dest.conversationType.String != "direct_chat" {
 			return ChatDraft{}, fmt.Errorf("invalid Chatwoot conversation: %w", ErrChatDraftInvalidDestination)
 		}
-		if dest.metadata.String != "" {
-			if err := json.Unmarshal([]byte(dest.metadata.String), &metadata); err != nil {
-				return ChatDraft{}, fmt.Errorf("decode Chatwoot destination: %w", err)
-			}
+		destination, err = ChatwootDestinationFromMetadata(dest.metadata)
+		if err != nil {
+			return ChatDraft{}, err
 		}
 	} else if audience != "" {
 		return ChatDraft{}, fmt.Errorf("--audience requires Chatwoot: %w", ErrChatDraftInvalidDestination)
@@ -148,7 +139,7 @@ func (s *Store) resolveChatDraftContext(ctx context.Context, q contextRowQuerier
 		}
 	}
 	return ChatDraft{
-		Audience: audience, ChatwootDestination: metadata.Destination,
+		Audience: audience, ChatwootDestination: destination,
 		SourceID: dest.sourceID, SourceType: dest.sourceType, SourceIdentifier: dest.identifier,
 		ConversationID: conversationID, SourceConversationID: dest.nativeID.String,
 		ConversationType: dest.conversationType.String, ReplyToSourceMessageID: reply.String,

@@ -322,19 +322,39 @@ func (c Conversation) destination() store.ChatwootDestination {
 
 // Refresh archived context even when the message head has not advanced.
 // New conversations get their destination atomically with their first message.
-func (imp *Importer) refreshDestination(ctx context.Context, sourceID int64, c Conversation) error {
-	dest := c.destination()
-	if previous, ok := imp.destinations[c.ID]; ok && previous == dest {
-		return nil
+func (imp *Importer) refreshDestinations(ctx context.Context, sourceID, inboxID int64, batch []Conversation) error {
+	// Activity and reconciliation can report the same conversation in one sync.
+	latest := make(map[string]int, len(batch))
+	for i, c := range batch {
+		if c.InboxID == inboxID {
+			latest[strconv.FormatInt(c.ID, 10)] = i
+		}
 	}
-	id, found, err := imp.store.LookupConversationIDContext(ctx, sourceID, strconv.FormatInt(c.ID, 10))
-	if err != nil || !found {
+	ids := make([]string, 0, len(latest))
+	for key, index := range latest {
+		c := batch[index]
+		if previous, ok := imp.destinations[c.ID]; !ok || previous != c.destination() {
+			ids = append(ids, key)
+		}
+	}
+	archived, err := imp.store.ConversationMetadataRowsBatchContext(ctx, sourceID, ids)
+	if err != nil {
 		return err
 	}
-	if err := imp.store.SetChatwootDestinationContext(ctx, id, dest); err != nil {
-		return err
+	for key, row := range archived {
+		c := batch[latest[key]]
+		previous, err := store.ChatwootDestinationFromMetadata(row.Metadata)
+		if err != nil {
+			return err
+		}
+		dest := c.destination()
+		if previous != dest {
+			if err := imp.store.SetChatwootDestinationContext(ctx, row.ID, dest); err != nil {
+				return err
+			}
+		}
+		imp.destinations[c.ID] = dest
 	}
-	imp.destinations[c.ID] = dest
 	return nil
 }
 
@@ -354,12 +374,8 @@ func (imp *Importer) listConversations(ctx context.Context, sourceID int64, page
 			return nil, errors.New("chatwoot did not honor conversation activity order")
 		}
 	}
-	for _, c := range batch {
-		if c.InboxID == inboxID {
-			if err := imp.refreshDestination(ctx, sourceID, c); err != nil {
-				return nil, err
-			}
-		}
+	if err := imp.refreshDestinations(ctx, sourceID, inboxID, batch); err != nil {
+		return nil, err
 	}
 	return batch, nil
 }
@@ -553,7 +569,7 @@ func (imp *Importer) processSavedWork(ctx context.Context, sourceID, syncID int6
 		}
 		if err == nil && !cs.idle() {
 			if !ok {
-				if err := imp.refreshDestination(ctx, sourceID, c); err != nil {
+				if err := imp.refreshDestinations(ctx, sourceID, opts.InboxID, []Conversation{c}); err != nil {
 					return err
 				}
 			}

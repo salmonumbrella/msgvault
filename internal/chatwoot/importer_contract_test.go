@@ -1,9 +1,11 @@
 package chatwoot
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -803,4 +805,35 @@ func TestChatwootDraftDestinationRefresh(t *testing.T) {
 	original, err := st.GetChatDraftContext(ctx, before.DraftID)
 	require.NoError(t, err)
 	assert.Equal(t, before, original)
+}
+
+func TestChatwootDraftDestinationTransactions(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	source, err := st.GetOrCreateSource(SourceType, "https://chat.example.test/accounts/3/inboxes/7")
+	require.NoError(t, err)
+	batch := []Conversation{{ID: 13, InboxID: 7}, {ID: 14, InboxID: 7}}
+	for i := range batch {
+		c := &batch[i]
+		c.Meta.Sender.ID = c.ID + 100
+		id, err := st.EnsureConversationWithType(source.ID, strconv.FormatInt(c.ID, 10), "direct_chat", "Example")
+		require.NoError(t, err)
+		require.NoError(t, st.SetChatwootDestinationContext(t.Context(), id, c.destination()))
+	}
+	previous := slog.Default()
+	var logs bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	refresh := func(want int) {
+		t.Helper()
+		logs.Reset()
+		imp := &Importer{store: st, destinations: map[int64]store.ChatwootDestination{}}
+		require.NoError(t, imp.refreshDestinations(t.Context(), source.ID, 7, batch))
+		assert.Len(t, imp.destinations, 2)
+		assert.Equal(t, 1, strings.Count(logs.String(), "SELECT source_conversation_id, id, metadata"))
+		assert.Equal(t, want, strings.Count(logs.String(), "sql tx begin"))
+	}
+	refresh(0)
+	batch[0].Meta.Sender.ID++
+	refresh(1)
+	refresh(0)
 }
