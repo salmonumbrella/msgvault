@@ -81,6 +81,8 @@ func TestCardDAVWritesSucceedThroughMCP(t *testing.T) {
 	fake := newMCPDaemonClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/health":
+			_, _ = w.Write([]byte(`{"status":"ok","api_schema_version":"` + api.APISchemaVersion + `"}`))
 		case "GET /api/v1/mcp/capabilities":
 			caps := apiprotocol.MCPCapabilities{Version: 1, Routes: []apiprotocol.MCPRouteDescriptor{
 				{OperationID: "listCardDAVBooks", Method: "GET", Path: "/api/v1/carddav/books", QueryParameters: []string{"connection"}},
@@ -141,7 +143,8 @@ func TestCardDAVWritesSucceedThroughMCP(t *testing.T) {
 	// The resolution is bound to the conflict revision the owner was shown.
 	assertions.Equal(new(int64(4)), <-revisions)
 
-	result, err = session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "unpublish_carddav_person", Arguments: map[string]any{"person_id": 11}})
+	token := mcpLookup(t, session, "get_carddav_publication", map[string]any{"person_id": 11}).Meta["id_context"]
+	result, err = session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "unpublish_carddav_person", Arguments: map[string]any{"person_id": 11, "id_context": token}})
 	requirements.NoError(err)
 	requirements.False(result.IsError)
 	requirements.Len(prompts, 1)
@@ -485,6 +488,7 @@ func TestCardDAVUnpublishDisclosesOwnerAndKeepsPersonOnUnavailableConnection(t *
 		assert.Contains(request.Params.Message, "unpublish the person; this can remove a remote contact while retaining the local person")
 		return &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 	}})
+	args["id_context"] = mcpLookup(t, session, "get_carddav_publication", args).Meta["id_context"]
 	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "unpublish_carddav_person", Arguments: args})
 	require.NoError(err)
 	assert.True(approved)

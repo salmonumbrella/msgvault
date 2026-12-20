@@ -67,10 +67,10 @@ func (b *namedPromotionTestBackend) PromoteWithDisplayName(_ context.Context, pa
 func TestNamedPromotionSchemaIsLimitedToSupportingBackends(t *testing.T) {
 	legacy := &recordingPeopleBackend{}
 	legacyTools := toolsByName(t, rawListTools(t, peopleToolOptions(legacy), true))
-	assert.Equal(t, []string{"participant_id"}, toolPropertyNames(t, legacyTools[ToolPromotePerson]))
+	assert.Equal(t, []string{"id_context", "participant_id"}, toolPropertyNames(t, legacyTools[ToolPromotePerson]))
 	named := &namedPromotionTestBackend{recordingPeopleBackend: legacy}
 	namedTools := toolsByName(t, rawListTools(t, peopleToolOptions(named), true))
-	assert.Equal(t, []string{"display_name", "participant_id"}, toolPropertyNames(t, namedTools[ToolPromotePerson]))
+	assert.Equal(t, []string{"display_name", "id_context", "participant_id"}, toolPropertyNames(t, namedTools[ToolPromotePerson]))
 }
 
 func TestNamedPromotionWithoutDisplayNameNeedsNoConfirmation(t *testing.T) {
@@ -233,15 +233,15 @@ func TestMCPPeopleCapabilityAndWritePolicy(t *testing.T) {
 	for _, name := range []string{ToolSearchPeople, ToolListDirectoryPeople, ToolGetPersonNotes, ToolGetPersonProfile, ToolGetPersonRelationship, ToolPromotePerson, ToolUpdatePersonNotes} {
 		assert.Contains(writable, name)
 	}
-	assert.Equal([]string{"cursor", "limit", "query"}, toolPropertyNames(t, writable[ToolSearchPeople]))
-	assert.Equal([]string{"address", "cadence", "category", "contact_state", "cursor", "due_within_days", "last_contact_after", "last_contact_before", "limit", "organization", "organization_id", "primary_channel", "query", "sort"}, toolPropertyNames(t, writable[ToolListDirectoryPeople]))
+	assert.Equal([]string{"cursor", "id_context", "limit", "query"}, toolPropertyNames(t, writable[ToolSearchPeople]))
+	assert.Equal([]string{"address", "cadence", "category", "contact_state", "cursor", "due_within_days", "id_context", "last_contact_after", "last_contact_before", "limit", "organization", "organization_id", "primary_channel", "query", "sort"}, toolPropertyNames(t, writable[ToolListDirectoryPeople]))
 	assert.Equal([]any{"name", "last_contact_desc", "last_contact_asc", "most_overdue", "next_due"}, toolInputProperty(t, writable[ToolListDirectoryPeople], "sort")["enum"])
 	assert.Equal([]any{"active", "inactive"}, toolInputProperty(t, writable[ToolListDirectoryPeople], "contact_state")["enum"])
 	assert.InDelta(float64(store.DefaultDirectoryPeopleLimit), toolInputProperty(t, writable[ToolListDirectoryPeople], "limit")["default"], 0)
-	assert.Equal([]string{"person_id"}, toolPropertyNames(t, writable[ToolGetPersonNotes]))
+	assert.Equal([]string{"id_context", "person_id"}, toolPropertyNames(t, writable[ToolGetPersonNotes]))
 	assert.Equal([]string{"participant_id", "timezone", "year"}, toolPropertyNames(t, writable[ToolGetPersonRelationship]))
-	assert.Equal([]string{"participant_id"}, toolPropertyNames(t, writable[ToolPromotePerson]))
-	assert.Equal([]string{"expected_value_id", "mode", "person_id", bodyFormatText}, toolPropertyNames(t, writable[ToolUpdatePersonNotes]))
+	assert.Equal([]string{"id_context", "participant_id"}, toolPropertyNames(t, writable[ToolPromotePerson]))
+	assert.Equal([]string{"expected_value_id", "id_context", "mode", "person_id", bodyFormatText}, toolPropertyNames(t, writable[ToolUpdatePersonNotes]))
 	assert.Equal(true, toolReadOnlyHint(t, writable[ToolSearchPeople]))
 	assert.Equal(true, toolReadOnlyHint(t, writable[ToolListDirectoryPeople]))
 	assert.Equal(true, toolReadOnlyHint(t, writable[ToolGetPersonNotes]))
@@ -576,7 +576,7 @@ func TestMCPUpdatePersonNotesAppendIsAtomicAndRejectsCAS(t *testing.T) {
 		attributes:  &peoplebrowser.Attributes{PersonID: 7},
 		appendWrite: &store.PersonAttributeWrite{Value: &store.PersonAttributeValue{ID: 72, PersonID: 7, DefinitionSlug: store.AttributeSlugNotes, Value: store.AttributeValue{Type: store.AttributeValueText, Text: &text}}},
 	}
-	result := rawCallTool(t, peopleToolOptions(backend), ToolUpdatePersonNotes, map[string]any{"person_id": 7, bodyFormatText: "Fragment"})
+	result := updateSeenNotes(t, backend, map[string]any{"person_id": 7, bodyFormatText: "Fragment"})
 	assert.NotEqual(true, result["isError"], "result: %#v", result)
 	assert.Equal(int64(7), backend.attributesPersonID)
 	assert.Equal(peoplebrowser.AppendNoteRequest{
@@ -589,7 +589,7 @@ func TestMCPUpdatePersonNotesAppendIsAtomicAndRejectsCAS(t *testing.T) {
 	assert.Nil(structured["superseded"])
 
 	backend.appendRequest = peoplebrowser.AppendNoteRequest{}
-	rejected := rawCallTool(t, peopleToolOptions(backend), ToolUpdatePersonNotes, map[string]any{"person_id": 7, bodyFormatText: "Fragment", "mode": "append", "expected_value_id": 71})
+	rejected := updateSeenNotes(t, backend, map[string]any{"person_id": 7, bodyFormatText: "Fragment", "mode": "append", "expected_value_id": 71})
 	assert.Equal(true, rejected["isError"])
 	assert.Contains(toolErrorTextFromResult(t, rejected), "expected_value_id is not allowed with append")
 	assert.Equal(peoplebrowser.AppendNoteRequest{}, backend.appendRequest)
@@ -603,11 +603,11 @@ func TestMCPUpdatePersonNotesReplaceRequiresAndForwardsCAS(t *testing.T) {
 		attributes: &peoplebrowser.Attributes{PersonID: 7, Groups: []peoplebrowser.AttributeGroup{{Definition: store.AttributeDefinition{UniversalID: store.AttributeUniversalIDNotes, Slug: "notes_system"}, Current: []store.PersonAttributeValue{current}}}},
 		setWrite:   &store.PersonAttributeWrite{Value: &store.PersonAttributeValue{ID: 72, PersonID: 7, DefinitionSlug: store.AttributeSlugNotes, Value: store.AttributeValue{Type: store.AttributeValueText, Text: &newText}}, Superseded: &current},
 	}
-	missingCAS := rawCallTool(t, peopleToolOptions(backend), ToolUpdatePersonNotes, map[string]any{"person_id": 7, bodyFormatText: newText, "mode": "replace"})
+	missingCAS := updateSeenNotes(t, backend, map[string]any{"person_id": 7, bodyFormatText: newText, "mode": "replace"})
 	assert.Equal(true, missingCAS["isError"])
 	assert.Contains(toolErrorTextFromResult(t, missingCAS), "expected_value_id is required")
 
-	result := rawCallTool(t, peopleToolOptions(backend), ToolUpdatePersonNotes, map[string]any{"person_id": 7, bodyFormatText: newText, "mode": "replace", "expected_value_id": 71})
+	result := updateSeenNotes(t, backend, map[string]any{"person_id": 7, bodyFormatText: newText, "mode": "replace", "expected_value_id": 71})
 	assert.NotEqual(true, result["isError"], "result: %#v", result)
 	require.NotNil(t, backend.setRequest.ExpectedValueID)
 	assert.Equal(int64(71), *backend.setRequest.ExpectedValueID)
@@ -623,11 +623,11 @@ func TestMCPUpdatePersonNotesReplaceCreationRejectsCAS(t *testing.T) {
 	assert := assert.New(t)
 	newText := "First note"
 	backend := &recordingPeopleBackend{attributes: &peoplebrowser.Attributes{PersonID: 7, Groups: []peoplebrowser.AttributeGroup{{Definition: store.AttributeDefinition{UniversalID: store.AttributeUniversalIDNotes, Slug: "notes_system"}}}}, setWrite: &store.PersonAttributeWrite{Value: &store.PersonAttributeValue{ID: 72, PersonID: 7, DefinitionSlug: "notes_system", Value: store.AttributeValue{Type: store.AttributeValueText, Text: &newText}}}}
-	rejected := rawCallTool(t, peopleToolOptions(backend), ToolUpdatePersonNotes, map[string]any{"person_id": 7, bodyFormatText: newText, "mode": "replace", "expected_value_id": 71})
+	rejected := updateSeenNotes(t, backend, map[string]any{"person_id": 7, bodyFormatText: newText, "mode": "replace", "expected_value_id": 71})
 	assert.Equal(true, rejected["isError"])
 	assert.Contains(toolErrorTextFromResult(t, rejected), "expected_value_id must be omitted")
 
-	result := rawCallTool(t, peopleToolOptions(backend), ToolUpdatePersonNotes, map[string]any{"person_id": 7, bodyFormatText: newText, "mode": "replace"})
+	result := updateSeenNotes(t, backend, map[string]any{"person_id": 7, bodyFormatText: newText, "mode": "replace"})
 	assert.NotEqual(true, result["isError"], "result: %#v", result)
 	assert.Nil(backend.setRequest.ExpectedValueID)
 }
@@ -642,7 +642,7 @@ func TestMCPUpdatePersonNotesRequiresExplicitPromotion(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			assert := assert.New(t)
-			result := rawCallTool(t, peopleToolOptions(test.backend), ToolUpdatePersonNotes, map[string]any{"person_id": 11, bodyFormatText: "Note", "mode": test.mode})
+			result := updateSeenNotes(t, test.backend, map[string]any{"person_id": 11, bodyFormatText: "Note", "mode": test.mode})
 			assert.Equal(true, result["isError"])
 			message := toolErrorTextFromResult(t, result)
 			assert.Contains(message, "promote_person")
@@ -762,4 +762,18 @@ func TestMCPSearchPeopleUsesSummaryWithoutSenderCeilings(t *testing.T) {
 	rel := toolStructuredContent(t, relResult)
 	assert.Equal("contact", rel["sender_class_ceiling"])
 	assert.Equal("curated_person", rel["sender_class_ceiling_basis"])
+}
+
+func updateSeenNotes(t *testing.T, backend *recordingPeopleBackend, args map[string]any) map[string]any {
+	t.Helper()
+	session := draftConfirmationSession(t, peopleToolOptions(backend))
+	// The profile can disappear between reading it and writing notes.
+	err := backend.attributesErr
+	backend.attributesErr = nil
+	if backend.attributes == nil {
+		backend.attributes = &peoplebrowser.Attributes{PersonID: 11}
+	}
+	readSeenTool(t, session, ToolGetPersonNotes, map[string]any{"person_id": args["person_id"]})
+	backend.attributesErr = err
+	return confirmedSessionCall(t, session, ToolUpdatePersonNotes, args, true)
 }

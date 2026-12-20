@@ -1,0 +1,151 @@
+package mcp
+
+import (
+	"encoding/json/v2"
+	"strconv"
+	"strings"
+
+	"go.kenn.io/msgvault/internal/jsonexact"
+	"go.kenn.io/msgvault/internal/store"
+)
+
+// Only traverse declared entity paths. The same field names occur in SQL
+// projections, provider data, arbitrary attributes and echoed filters.
+type idPaths map[idKind]string
+
+var messagePage = idPaths{messageID: "data.id", conversationID: "data.conversation_id"}
+var draftReceipt = idPaths{draftID: "draft_id", messageID: toolArgMessageID, conversationID: "conversation_id"}
+var resultIDs = map[string]idPaths{
+	ToolSearchMessages:               messagePage,
+	ToolSearchMetadata:               messagePage,
+	ToolSearchMessageBodies:          messagePage,
+	ToolSemanticSearchMessages:       messagePage,
+	ToolListMessages:                 messagePage,
+	ToolSearchByDomains:              messagePage,
+	ToolGetMessage:                   {messageID: "id related_message_id linked_message_ids", conversationID: "conversation_id"},
+	ToolListThread:                   {messageID: "message_id messages.id", conversationID: "conversation_id"},
+	ToolListChanges:                  {messageID: "messages.id", conversationID: "messages.conversation_id"},
+	ToolFindSimilarMessages:          {messageID: "seed_message_id messages.id", conversationID: "messages.conversation_id"},
+	ToolExportEML:                    {messageID: toolArgMessageID, conversationID: "conversation_id"},
+	ToolGetMessageRecords:            {messageID: toolArgMessageID},
+	ToolGetMessageTags:               {messageID: toolArgMessageID},
+	ToolGetEmailFamily:               {messageID: "anchor_message_id members.message_id", conversationID: "members.conversation_id"},
+	ToolFindChat:                     {messageID: "results.message_id", conversationID: "results.conversation_id"},
+	ToolSearchVisualAttachments:      {messageID: "results.message_id", conversationID: "results.conversation_id"},
+	ToolSearchMedia:                  {messageID: "results.message_id attachments.results.message_id", conversationID: "results.conversation_id attachments.results.conversation_id"},
+	ToolSearchPersonFiles:            {messageID: "files.message_id", conversationID: "files.conversation_id"},
+	ToolRunSavedView:                 {messageID: "rows.anchor_message_id files.message_id", conversationID: "rows.conversation_id files.conversation_id"},
+	toolExploreDeletionSelection:     {rowKey: "rows.key", messageID: "rows.anchor_message_id", conversationID: "rows.conversation_id"},
+	ToolListCalendarEvents:           {messageID: "occurrences.message_id occurrences.series_message_id unexpandable.message_id"},
+	ToolGetMeetingRecord:             {messageID: "message_ids links.ref unexpandable.message_id"},
+	ToolSuggestMeetingLinks:          {messageID: "suggestions.ref suggestions.member_message_id unexpandable.message_id"},
+	ToolListMeetingActionItems:       {messageID: "rows.meeting.message_id", conversationID: "rows.meeting.conversation_id"},
+	ToolTimeline:                     {personID: "timeline.person.person_id", messageID: "timeline.anchor.ref"},
+	"list_open_loops":                {messageID: "items.anchor_message_id items.question_message_ids", conversationID: "items.conversation_id"},
+	"close_open_loop":                {messageID: "anchor_message_id"},
+	"snooze_open_loop":               {messageID: "anchor_message_id"},
+	"reopen_open_loop":               {messageID: "anchor_message_id"},
+	ToolDraftGet:                     {draftID: "draft_id data.draft_id", messageID: "message_id data.message_id", conversationID: "conversation_id data.conversation_id"},
+	ToolDraftCompose:                 draftReceipt,
+	ToolDraftReply:                   draftReceipt,
+	ToolDraftForward:                 draftReceipt,
+	ToolDraftEdit:                    draftReceipt,
+	ToolSearchPeople:                 {personID: "rows.person_id"}, // rows.id is a participant.
+	ToolListDirectoryPeople:          {personID: "people.id"},
+	ToolSearchSemanticPeople:         {personID: "results.person_id"},
+	ToolFindContactCandidates:        {personID: "candidates.person_id"},
+	ToolGetPersonProfile:             {personID: "person_id relationships.counterpart_person_id"},
+	ToolGetPersonNotes:               {personID: toolArgPersonID},
+	ToolGetPersonCard:                {personID: "card.person.person_id candidates.person_id"},
+	ToolGetPersonMessagingRoutes:     {personID: toolArgPersonID, conversationID: "routes.items.conversation_id"},
+	ToolPreviewPersonTiers:           {personID: "people.person_id"},
+	ToolExplainPersonTier:            {personID: toolArgPersonID},
+	ToolCreatePerson:                 {personID: "id"},
+	ToolPromotePerson:                {personID: "id"},
+	ToolGetPersonMergeContext:        {personID: "survivor.id absorbed.id"},
+	ToolListRelationships:            {personID: "rows.person_id"},
+	ToolGetIdentityMatch:             {personID: "left_person.person_id right_person.person_id"},
+	ToolListIdentityMatches:          {personID: "candidates.left_person.person_id candidates.right_person.person_id"},
+	ToolAcceptIdentityMatch:          {personID: "candidate.left_person.person_id candidate.right_person.person_id"},
+	ToolRejectIdentityMatch:          {personID: "candidate.left_person.person_id candidate.right_person.person_id"},
+	ToolPreviewCardDAVPublication:    {personID: toolArgPersonID},
+	"get_person_record_history":      {personID: "person.id"},
+	"list_person_merges":             {personID: "merges.merge.survivor_person_id merges.merge.absorbed_person_id merges.merge.current_person_id"},
+	"get_person_merge":               {personID: "merge.survivor_person_id merge.absorbed_person_id merge.current_person_id"},
+	"split_person_merge":             {personID: "source_person.id new_person.id"},
+	"list_person_fact_claims":        {personID: "evidence.subject_person_id"},
+	ToolGetCardDAVPublication:        {personID: toolArgPersonID},
+	"get_person_edit_context":        {personID: "person.id"},
+	"get_person_record":              {personID: "profile.person.id"},
+	"get_person_network":             {personID: "root_person_id"},
+	"get_person_relationship_record": {personID: "relationship.source_person_id relationship.target_person_id"},
+	"list_person_relationships":      {personID: "list.relationships.relationship.source_person_id list.relationships.relationship.target_person_id list.relationships.counterpart_person_id"},
+	"list_person_attributes":         {personID: toolArgPersonID},
+	"list_person_brief_versions":     {personID: "enrollment.person_id"},
+}
+
+func returnedIDs(name string, output any) []archiveID {
+	paths := resultIDs[name]
+	if paths == nil || output == nil {
+		return nil
+	}
+	raw, err := json.Marshal(output)
+	if err != nil {
+		return nil
+	}
+	var root map[string]any
+	if json.Unmarshal(raw, &root, jsonexact.PreserveNumbers) != nil || root["error"] != nil || root["recordings_error"] != nil {
+		return nil
+	}
+	var ids []archiveID
+	collect := func(value any, paths idPaths) {
+		for kind, fields := range paths {
+			for path := range strings.FieldsSeq(fields) {
+				walkIDPath(value, path, func(raw any) {
+					var id string
+					if kind == draftID || kind == rowKey {
+						id, _ = raw.(string)
+					} else if kind == messageID && (path == "ref" || strings.HasSuffix(path, ".ref") || path == "anchor_ref") {
+						text, _ := raw.(string)
+						if ref, err := store.ParseMeetingLinkRef(text); err == nil {
+							id = strconv.FormatInt(ref.MessageID, 10)
+						}
+					} else {
+						id = numericID(raw)
+					}
+					if id != "" {
+						ids = append(ids, archiveID{kind, id})
+					}
+				})
+			}
+		}
+	}
+	collect(root, paths)
+	if name == ToolTimeline {
+		for _, path := range []string{"open_loops", "upcoming", "days.meetings", "days.bursts", "days.notes", "history"} {
+			walkIDPath(root["timeline"], path, func(entry any) {
+				collect(entry, idPaths{messageID: "ref anchor_ref burst.anchor_message_id meeting.linked_transcript_ids open.args.id", conversationID: "open.args.conversation_id", personID: "meeting.attendees.person_id burst.people.person_id message.people.person_id loop.person.person_id"})
+			})
+		}
+	}
+	return ids
+}
+
+func walkIDPath(value any, path string, visit func(any)) {
+	if items, ok := value.([]any); ok {
+		for _, item := range items {
+			walkIDPath(item, path, visit)
+		}
+		return
+	}
+	if path == "" {
+		visit(value)
+		return
+	}
+	if object, ok := value.(map[string]any); ok {
+		key, rest, _ := strings.Cut(path, ".")
+		if child, ok := object[key]; ok {
+			walkIDPath(child, rest, visit)
+		}
+	}
+}

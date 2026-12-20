@@ -36,7 +36,7 @@ func TestArchiveMessageToolPolicyAndArguments(t *testing.T) {
 	result = rawCallTool(t, opts, ToolArchiveMessage, map[string]any{"message_id": float64(7)})
 	assert.Equal(t, true, result["isError"])
 	backend.failure = emailtags.Failure("archive_unsupported", "Gmail only", nil, nil)
-	result = rawCallTool(t, opts, ToolArchiveMessage, map[string]any{"message_id": float64(7), "archived": true})
+	result = afterMessageRead(t, opts, ToolArchiveMessage, map[string]any{"message_id": 7, "archived": true})
 	assert.Equal(t, "archive_unsupported", toolStructuredContent(t, result)["error"])
 	opts.DelegatedOnly = true
 	opts.GrantPermissions = []string{"message.read"}

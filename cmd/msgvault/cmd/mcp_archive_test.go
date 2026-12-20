@@ -32,7 +32,7 @@ import (
 func TestMCPDelegatedArchive(t *testing.T) {
 	requirements := require.New(t)
 	_, source, allowed, _, serverURL, owner, provider := newArchiveDaemon(t)
-	grant, err := owner.IssueAgentToken(t.Context(), "code reader", []string{"message.archive"}, []int64{source.ID}, nil, nil, time.Time{})
+	grant, err := owner.IssueAgentToken(t.Context(), "code reader", []string{"message.archive", "message.read"}, []int64{source.ID}, nil, nil, time.Time{})
 	requirements.NoError(err)
 	client, err := daemonclient.New(daemonclient.Config{URL: serverURL, AgentToken: grant.Secret, AllowInsecure: true})
 	requirements.NoError(err)
@@ -41,6 +41,7 @@ func TestMCPDelegatedArchive(t *testing.T) {
 	requirements.NoError(err)
 	session, closeSession := archiveMCPSession(t, opts)
 	defer closeSession()
+	mcpLookup(t, session, "get_message", map[string]any{"id": allowed})
 	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "archive_message", Arguments: map[string]any{"message_id": allowed, "archived": true}})
 	requirements.NoError(err)
 	requirements.False(result.IsError, "%v", result.Content)
@@ -391,18 +392,21 @@ func TestMCPArchiveLocalChatDrafts(t *testing.T) {
 	requirements.NoError(err)
 	conversation, err := st.EnsureConversationWithType(source.ID, "C1", "channel", "General")
 	requirements.NoError(err)
+	message, err := st.UpsertMessage(&store.Message{SourceID: source.ID, ConversationID: conversation, SourceMessageID: "first", MessageType: "slack"})
+	requirements.NoError(err)
 	server := mcpDraftTestDaemon(t, &storeAPIAdapter{store: st}, nil)
 	for _, delegated := range []bool{false, true} {
 		t.Run(map[bool]string{false: "owner", true: "delegated"}[delegated], func(t *testing.T) {
 			assert, require := assert.New(t), require.New(t)
 			ctx := withStoreResolverConfig(t, &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Remote: config.RemoteConfig{URL: server.URL, APIKey: "owner-test-key", AllowInsecure: true}})
 			if delegated {
-				ctx = mcpDraftAgentContext(t, server, source.ID, []string{"draft.create", "draft.edit"})
+				ctx = mcpDraftAgentContext(t, server, source.ID, []string{"draft.create", "draft.edit", "message.read"})
 			}
 			session := mcpDraftTestSession(ctx, t)
 			names := mcpDraftToolNames(t, session)
 			assert.Contains(names, "draft_compose")
 			assert.Contains(names, "draft_get")
+			mcpLookup(t, session, "get_message", map[string]any{"id": message})
 			created, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "draft_compose", Arguments: map[string]any{"conversation": conversation, "body": "local chat draft"}})
 			require.NoError(err)
 			require.False(created.IsError, "%v", created.Content)

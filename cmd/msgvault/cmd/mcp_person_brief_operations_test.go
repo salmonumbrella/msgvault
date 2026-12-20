@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -41,7 +42,10 @@ func TestMCPPersonBriefEnrollmentThroughNativeRouter(t *testing.T) {
 		}
 		return &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 	}})
+	token := mcpLookup(t, session, "list_person_brief_versions", map[string]any{"person_id": person.ID}).Meta["id_context"]
 	call := func(name string, args map[string]any) *sdkmcp.CallToolResult {
+		args = maps.Clone(args)
+		args["id_context"] = token
 		t.Helper()
 		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
 		require.NoError(err)

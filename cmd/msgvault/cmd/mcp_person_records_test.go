@@ -334,13 +334,19 @@ func TestPersonRecordLargeProfileAndSmallMedia(t *testing.T) {
 	})
 	t.Run("profile", func(t *testing.T) {
 		assertions, requirements := assert.New(t), require.New(t)
+		var token any
 		call := func(name string, args map[string]any) *sdkmcp.CallToolResult {
+			if name == "patch_person_record" {
+				args["id_context"] = token
+			}
 			t.Helper()
 			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
 			require.NoError(t, err)
 			return result
 		}
-		initial := loopToolOutput[mcpserver.StructuredPersonRecord](t, call("get_person_record", map[string]any{"person_id": id}))
+		first := call("get_person_record", map[string]any{"person_id": id})
+		token = first.Meta["id_context"]
+		initial := loopToolOutput[mcpserver.StructuredPersonRecord](t, first)
 		etag := initial.ETag
 		for batch := range 2 {
 			adds := make([]any, 200)

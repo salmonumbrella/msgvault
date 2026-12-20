@@ -117,10 +117,18 @@ func TestMCPStageDeletionSelectionConfirmsReviewedSelection(t *testing.T) {
 		}
 		return &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 	}})
+	tokens := map[*sdkmcp.ClientSession]any{}
 	call := func(session *sdkmcp.ClientSession, name string, args map[string]any) *sdkmcp.CallToolResult {
 		t.Helper()
+		if token := tokens[session]; token != nil {
+			args = maps.Clone(args)
+			args["id_context"] = token
+		}
 		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
 		require.NoError(t, err)
+		if result.Meta["id_context"] != nil {
+			tokens[session] = result.Meta["id_context"]
+		}
 		return result
 	}
 	manifests := func() []*deletion.Manifest {

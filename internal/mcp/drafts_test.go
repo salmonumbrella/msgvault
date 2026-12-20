@@ -15,6 +15,7 @@ import (
 )
 
 type draftTestRunner struct {
+	lookup  bool
 	result  DraftCommandResult
 	err     error
 	request DraftCommandRequest
@@ -22,6 +23,9 @@ type draftTestRunner struct {
 }
 
 func (r *draftTestRunner) RunDraftCommand(_ context.Context, request DraftCommandRequest) (DraftCommandResult, error) {
+	if r.lookup && request.Command == "draft-get" && request.Positional == "d1" {
+		return DraftCommandResult{Stdout: `{"draft_id":"d1"}`}, nil
+	}
 	r.request = request
 	r.calls++
 	return r.result, r.err
@@ -64,11 +68,13 @@ func TestDraftRemovalRequiresConfirmation(t *testing.T) {
 		t.Run(tc.command, func(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
-			runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"status":"done"}`}}
+			runner := &draftTestRunner{lookup: true, result: DraftCommandResult{Stdout: `{"status":"done"}`}}
 			unanswered := rawCallTool(t, ServeOptions{Drafts: runner, DraftCommands: []string{tc.command}}, strings.ReplaceAll(tc.command, "-", "_"), tc.args)
-			require.NotEmpty(unanswered["inputRequests"], "a client unable to complete confirmation must leave the call pending")
+			require.Equal(true, unanswered["isError"])
+			assert.Empty(unanswered["inputRequests"])
 			assert.Zero(runner.calls)
-			session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{tc.command}})
+			session := draftConfirmationSession(t, ServeOptions{Engine: seenMessageEngine(7), Drafts: runner, DraftCommands: []string{tc.command, "draft-get"}})
+			readDraftTarget(t, session, tc.args)
 			name := strings.ReplaceAll(tc.command, "-", "_")
 			pending, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: tc.args})
 			require.NoError(err)
@@ -111,8 +117,9 @@ func TestDraftCreationAndEditRunWithoutConfirmation(t *testing.T) {
 		t.Run(tc.command, func(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
-			runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"status":"done"}`}}
-			session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{tc.command}})
+			runner := &draftTestRunner{lookup: true, result: DraftCommandResult{Stdout: `{"status":"done"}`}}
+			session := draftConfirmationSession(t, ServeOptions{Engine: seenMessageEngine(7), Drafts: runner, DraftCommands: []string{tc.command, "draft-get"}})
+			readDraftTarget(t, session, tc.args)
 			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: strings.ReplaceAll(tc.command, "-", "_"), Arguments: tc.args})
 			require.NoError(err)
 			assert.False(result.NeedsInput())
@@ -126,8 +133,9 @@ func TestDraftCreationAndEditRunWithoutConfirmation(t *testing.T) {
 func TestDraftConfirmationBindsToolAndArguments(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"status":"done"}`}}
-	session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{"draft-delete", "draft-recover"}})
+	runner := &draftTestRunner{lookup: true, result: DraftCommandResult{Stdout: `{"status":"done"}`}}
+	session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{"draft-delete", "draft-recover", "draft-get"}})
+	readDraftTarget(t, session, map[string]any{"draft_id": "d1"})
 	args := map[string]any{"draft_id": "d1", "revision": 1}
 	pending, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolDraftDelete, Arguments: args})
 	require.NoError(err)
@@ -308,7 +316,11 @@ func TestDraftToolResultShapes(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
 			runner := &draftTestRunner{result: DraftCommandResult{Stdout: tc.stdout}, err: tc.err}
-			result := confirmedCallTool(t, ServeOptions{Drafts: runner, DraftCommands: []string{tc.command}}, strings.ReplaceAll(tc.command, "-", "_"), tc.args, true)
+			session := draftConfirmationSession(t, ServeOptions{Engine: seenMessageEngine(7), Drafts: runner, DraftCommands: []string{tc.command}})
+			if tc.command == "draft-reply" {
+				readDraftTarget(t, session, tc.args)
+			}
+			result := confirmedSessionCall(t, session, strings.ReplaceAll(tc.command, "-", "_"), tc.args, true)
 			content, ok := result["content"].([]any)
 			require.True(ok)
 			require.NotEmpty(content)
