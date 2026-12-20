@@ -15,7 +15,6 @@ import (
 func TestSyncBeeperContextUsesDaemon(t *testing.T) {
 	server, requests := newDaemonCLIRunnerTestServer(t, func(req daemonCLIRunTestRequest) {
 		assert.Equal(t, []string{"sync-beeper", "context", "--json", "42"}, req.Args)
-		assert.False(t, attachmentProducingCommand(req.Args))
 	}, `{"type":"stdout","data":"{\"anchor_changed\":true}\n"}`, `{"type":"complete"}`)
 	ctx := configureRemoteDaemonForTest(t, server.URL)
 	var out bytes.Buffer

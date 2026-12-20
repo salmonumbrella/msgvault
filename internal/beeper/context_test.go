@@ -22,10 +22,17 @@ type contextFixture struct {
 
 func newContextFixture(t *testing.T) *contextFixture {
 	t.Helper()
+	return seedContext(t, false)
+}
+
+func seedContext(t *testing.T, secondChat bool) *contextFixture {
+	t.Helper()
 	f := newFakeBeeper(t)
 	chat := budgetTestChat("room", 2, time.Now().UTC().Truncate(time.Second).Add(-time.Hour))
 	f.addChat(chat)
-	f.addChat(budgetTestChat("other", 1, chat.LastActivity))
+	if secondChat {
+		f.addChat(budgetTestChat("other", 1, chat.LastActivity))
+	}
 	imp, s := newHandlerTestImporter(t, f)
 	_, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
 	require.NoError(t, err)
@@ -102,16 +109,20 @@ func TestBeeperContextRefresh(t *testing.T) {
 	assert.Equal(t, x.id, rows["reply"].ReplyToMessageID.Int64)
 	assert.False(t, rows["orphan"].ReplyToMessageID.Valid)
 	assert.Empty(t, x.requests)
-	x.appendMessage("unknown", "")
+	parent := x.chat.Msgs[0]
+	parent.ID, parent.Text = "unknown", "earlier parent"
+	parent.SortKey--
+	parent.Timestamp = parent.Timestamp.Add(-time.Minute)
+	x.chat.Msgs = append([]fakeMsg{parent}, x.chat.Msgs...)
 	r, err = x.refresh(ctx)
 	require.NoError(t, err)
 	assert.False(t, r.AnchorChanged)
 	require.Len(t, r.Messages, 6)
-	assert.False(t, r.Messages[4].MissingParent)
+	assert.False(t, r.Messages[5].MissingParent)
 	rows, err = x.imp.store.StoredMessagesContext(ctx, x.source, rawArchiveFormat, []string{"orphan"})
 	require.NoError(t, err)
-	assert.Equal(t, r.Messages[5].ID, rows["orphan"].ReplyToMessageID.Int64)
-	x.chat.Msgs[4].LinkedMessageID = ""
+	assert.Equal(t, r.Messages[0].ID, rows["orphan"].ReplyToMessageID.Int64)
+	x.chat.Msgs[5].LinkedMessageID = ""
 	_, err = x.refresh(ctx)
 	require.NoError(t, err)
 	rows, err = x.imp.store.StoredMessagesContext(ctx, x.source, rawArchiveFormat, []string{"orphan"})
@@ -151,7 +162,7 @@ func TestBeeperContextRejectsBeforeWriting(t *testing.T) {
 		"duplicate":          func(x *contextFixture) { x.appendMessage("room-0", "") },
 	} {
 		t.Run(name, func(t *testing.T) {
-			x := newContextFixture(t)
+			x := seedContext(t, name == "other conversation" || name == "foreign parent")
 			x.chat.Msgs[1].Text = "must not persist"
 			change(x)
 			r, err := x.refresh(t.Context())
@@ -184,10 +195,14 @@ func TestBeeperContextBusyExcludedAndCancelled(t *testing.T) {
 	require.NoError(t, x.imp.store.DeleteArchiveMarker(ctx, marker))
 	cancelled, cancel := context.WithCancel(ctx)
 	defer cancel()
-	transport := x.imp.client.http.Transport
-	x.imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) { cancel() })
+	transport, ok := x.imp.client.http.Transport.(handlerTransport)
+	require.True(t, ok)
+	x.imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
+		transport(w, r)
+		cancel()
+	})
 	_, err = x.refresh(cancelled)
-	require.Error(t, err)
+	require.ErrorIs(t, err, context.Canceled)
 	x.imp.client.http.Transport = transport
 	_, err = x.refresh(ctx)
 	require.NoError(t, err)
@@ -225,20 +240,32 @@ func TestBeeperContextRetryAfterRevert(t *testing.T) {
 
 func TestBeeperContextInterruptedNeighbor(t *testing.T) {
 	x := newContextFixture(t)
-	x.appendMessage("later", "room-1")
+	ctx := t.Context()
+	x.appendMessage("reply", "room-1")
+	x.chat.Msgs[1].IsDeleted = true
 	release := failWrites(t, x.imp.store, "message_bodies", "INSERT")
-	_, err := x.refresh(t.Context())
+	_, err := x.refresh(ctx)
 	require.ErrorIs(t, err, errContextPartial)
 	release()
+	_, _, err = x.imp.store.MessageArchiveChatContext(ctx, x.id)
+	require.NoError(t, err)
 	sender := x.chat.Msgs[2].SenderID
 	x.chat.Msgs[2].SenderID = "different"
-	_, err = x.refresh(t.Context())
+	_, err = x.refresh(ctx)
 	require.ErrorIs(t, err, errContextIdentity)
 	x.chat.Msgs[2].SenderID = sender
-	r, err := x.refresh(t.Context())
+	report, err := x.refresh(ctx)
 	require.NoError(t, err)
-	require.Len(t, r.Messages, 3)
-	assert.True(t, r.Messages[2].RepliesToAnchor)
+	require.Len(t, report.Messages, 3)
+	assert.True(t, report.Messages[1].Deleted)
+	assert.True(t, report.Messages[2].RepliesToAnchor)
+	rows, err := x.imp.store.StoredMessagesContext(ctx, x.source, rawArchiveFormat, []string{"room-1", "reply"})
+	require.NoError(t, err)
+	assert.True(t, rows["room-1"].DeletedFromSourceAt.Valid)
+	assert.Equal(t, x.id, rows["reply"].ReplyToMessageID.Int64)
+	body, err := x.imp.store.GetMessageBodyText(ctx, rows["reply"].ID)
+	require.NoError(t, err)
+	assert.Equal(t, "reply", body)
 }
 
 func TestBeeperContextKeepsProgress(t *testing.T) {
@@ -250,9 +277,12 @@ func TestBeeperContextKeepsProgress(t *testing.T) {
 	prev, err := s.GetLastSuccessfulSyncContext(ctx, x.source)
 	require.NoError(t, err)
 	x.appendMessage("skipped", "")
-	x.appendMessage("boundary", "")
+	x.appendMessage("boundary", "room-0")
 	state := latestBeeperState(t, x.imp)
-	state.EnsureChat(x.chat.ID).ReconcileAfter = x.chat.Msgs[3].Timestamp.Format(time.RFC3339Nano)
+	cs := state.EnsureChat(x.chat.ID)
+	cs.PendingReplies = [][2]string{{"boundary", "room-0"}}
+	cs.Done, cs.Newest, cs.Oldest = false, "3", "0"
+	cs.ReconcileAfter = x.chat.Msgs[3].Timestamp.Format(time.RFC3339Nano)
 	blob, err := state.Marshal()
 	require.NoError(t, err)
 	run, err := s.StartSyncContext(ctx, x.source, "incremental")
@@ -272,9 +302,20 @@ func TestBeeperContextKeepsProgress(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, rows, "skipped")
 	assert.Contains(t, rows, "boundary")
+	// The interrupted backfill will flush the original parent without
+	// revisiting the child. Reject both removal and replacement up front.
+	x.chat.Msgs[0].Text = "must not persist"
+	for _, parent := range []string{"", "room-1"} {
+		x.chat.Msgs[3].LinkedMessageID = parent
+		_, err = x.refresh(ctx)
+		require.ErrorContains(t, err, "Resume the account sync")
+	}
+	body, err := s.GetMessageBodyText(ctx, r.Messages[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, "older edit", body)
 	x.chat.StuckHead = true
 	_, err = x.refresh(ctx)
-	require.Error(t, err)
+	require.ErrorIs(t, err, errContextWindow)
 	got, err := s.GetSourceByIDContext(ctx, x.source)
 	require.NoError(t, err)
 	assert.Equal(t, source.SyncCursor, got.SyncCursor)
@@ -284,36 +325,24 @@ func TestBeeperContextKeepsProgress(t *testing.T) {
 	interrupted, err := s.GetLatestCheckpointedSyncContext(ctx, x.source)
 	require.NoError(t, err)
 	assert.Equal(t, cp, interrupted)
-}
-
-func TestBeeperContextDeletedAnchorRetry(t *testing.T) {
-	x := newContextFixture(t)
-	ctx := t.Context()
-	x.appendMessage("reply", "room-1")
-	x.chat.Msgs[1].IsDeleted = true
-	release := failWrites(t, x.imp.store, "message_bodies", "INSERT")
-	_, err := x.refresh(ctx)
-	require.ErrorIs(t, err, errContextPartial)
-	release()
-	_, _, err = x.imp.store.MessageArchiveChatContext(ctx, x.id)
+	x.chat.StuckHead = false
+	x.chat.Msgs[0].Text = "older edit"
+	_, err = x.imp.Import(ctx, ImportOptions{AccountID: "signal", NoMedia: true})
 	require.NoError(t, err)
-	report, err := x.refresh(ctx)
+	require.Empty(t, latestBeeperState(t, x.imp).EnsureChat(x.chat.ID).PendingReplies)
+	_, err = x.refresh(ctx)
 	require.NoError(t, err)
-	require.Len(t, report.Messages, 3)
-	assert.True(t, report.Messages[1].Deleted)
-	assert.True(t, report.Messages[2].RepliesToAnchor)
-	rows, err := x.imp.store.StoredMessagesContext(ctx, x.source, rawArchiveFormat, []string{"room-1", "reply"})
+	rows, err = s.StoredMessagesContext(ctx, x.source, rawArchiveFormat, []string{"boundary"})
 	require.NoError(t, err)
-	assert.True(t, rows["room-1"].DeletedFromSourceAt.Valid)
-	assert.Equal(t, x.id, rows["reply"].ReplyToMessageID.Int64)
+	assert.Equal(t, x.id, rows["boundary"].ReplyToMessageID.Int64)
 }
 
 func TestBeeperContextPageGaps(t *testing.T) {
 	x := newContextFixture(t)
-	for i := range 25 {
+	for i := range 21 {
 		x.appendMessage("later-"+strconv.Itoa(i), "")
 	}
-	x.chat.Msgs[25].LinkedMessageID = "room-1"
+	x.chat.Msgs[22].LinkedMessageID = "room-1"
 	// Only the original older page has hasMore=false. All reverse
 	// probes retain the fake server's default true.
 	base, ok := x.imp.client.http.Transport.(handlerTransport)
@@ -331,6 +360,13 @@ func TestBeeperContextPageGaps(t *testing.T) {
 	assert.Contains(t, report.BeforeGap, "unknown")
 	assert.Contains(t, report.AfterGap, "reports more")
 	require.Len(t, report.Messages, 22)
+	rows, err := x.imp.store.StoredMessagesContext(t.Context(), x.source, rawArchiveFormat, []string{"later-0", "later-19", "later-20"})
+	require.NoError(t, err)
+	require.Contains(t, rows, "later-0")
+	require.Contains(t, rows, "later-19")
+	assert.Equal(t, rows["later-0"].ID, report.Messages[2].ID)
+	assert.Equal(t, rows["later-19"].ID, report.Messages[21].ID)
+	assert.NotContains(t, rows, "later-20")
 	for _, m := range report.Messages {
 		assert.False(t, m.RepliesToAnchor)
 	}

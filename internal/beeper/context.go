@@ -57,7 +57,12 @@ func (imp *Importer) RefreshContext(ctx context.Context, id int64, included func
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, lock.Release()) }()
+	defer func() {
+		if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
+			err = errors.Join(ctx.Err(), err)
+		}
+		err = errors.Join(err, lock.Release())
+	}()
 	if err = lock.RejectConflictingOperation(ctx); err != nil {
 		return nil, err
 	}
@@ -116,6 +121,21 @@ func (imp *Importer) RefreshContext(ctx context.Context, id int64, included func
 	if err != nil {
 		return nil, err
 	}
+	// A resumed backfill may flush a checkpointed reply without
+	// revisiting its child. Do not apply a change it would overwrite.
+	if len(cs.PendingReplies) > 0 {
+		buffered := make(map[string]string)
+		for _, pair := range cs.PendingReplies {
+			buffered[pair[0]] = pair[1] // last pair wins in flushReplies
+		}
+		for i := range window.messages {
+			m := &window.messages[i]
+			if parent, ok := buffered[m.ID]; ok && parent != m.LinkedMessageID {
+				return nil, errors.New("Beeper reply changed during an interrupted sync. Resume the account sync before refreshing context")
+			}
+		}
+		cs.PendingReplies = nil
+	}
 	scoped := NewImporter(s, imp.client)
 	scoped.res = newParticipantResolver(s, src.Identifier)
 	cc := &chatScope{sourceID: sid, chatID: chat, cs: cs, opts: ImportOptions{
@@ -144,7 +164,6 @@ func (imp *Importer) contextProgress(ctx context.Context, sid int64, chat string
 	if cs.ReconcileAfter != "" && parseReconcileAfter(cs.ReconcileAfter).IsZero() {
 		return nil, errors.New("invalid Beeper history boundary")
 	}
-	cs.PendingReplies = nil
 	return cs, nil
 }
 
@@ -163,48 +182,53 @@ func contextGap(more bool) string {
 // Pages are newest first. Sort keys are opaque, so prove adjacency by
 // walking back across each boundary instead of comparing cursor values.
 func (client *Client) contextWindow(ctx context.Context, a *Message) (*contextWindow, error) {
-	valid := func(m *Message) bool {
-		return m.AccountID == a.AccountID && m.ChatID == a.ChatID && strings.TrimSpace(m.ID) != "" && strings.TrimSpace(m.SortKey) != "" &&
-			!m.Timestamp.IsZero() && !strings.HasPrefix(m.ID, "msgvault-invalidated:") && !strings.HasPrefix(m.ID, "msgvault-archive:")
+	// The forward pages share one result set with the anchor. Reverse
+	// probes independently revisit messages in that set.
+	validator := func() func(*Message) bool {
+		ids, keys := map[string]bool{}, map[string]bool{}
+		return func(m *Message) bool {
+			if ids[m.ID] || keys[m.SortKey] {
+				return false
+			}
+			ids[m.ID], keys[m.SortKey] = true, true
+			return m.AccountID == a.AccountID && m.ChatID == a.ChatID && strings.TrimSpace(m.ID) != "" && strings.TrimSpace(m.SortKey) != "" &&
+				!m.Timestamp.IsZero() && !strings.HasPrefix(m.ID, "msgvault-invalidated:") && !strings.HasPrefix(m.ID, "msgvault-archive:")
+		}
 	}
+	valid := validator()
 	if !valid(a) {
 		return nil, errContextWindow
 	}
-	page := func(cursor, dir string) (*ListMessagesOutput, error) {
+	page := func(cursor, dir string, accept func(*Message) bool) (*ListMessagesOutput, error) {
 		p, err := client.ListMessagesPage(ctx, a.ChatID, cursor, dir)
 		if err != nil || len(p.Items) > 100 {
 			return nil, errContextWindow
 		}
-		ids, keys := map[string]bool{}, map[string]bool{}
 		for i := range p.Items {
 			m := &p.Items[i]
-			if !valid(m) || ids[m.ID] || keys[m.SortKey] || m.SortKey == cursor {
+			if !accept(m) || m.SortKey == cursor {
 				return nil, errContextWindow
 			}
-			ids[m.ID], keys[m.SortKey] = true, true
 		}
 		return p, nil
 	}
-	older, err := page(a.SortKey, "before")
+	older, err := page(a.SortKey, "before", valid)
 	if err != nil {
 		return nil, err
 	}
-	newer, err := page(a.SortKey, "after")
+	newer, err := page(a.SortKey, "after", valid)
 	if err != nil {
 		return nil, err
 	}
 	before, after := older.Items, newer.Items
 	window := slices.Concat(after, []Message{*a}, before)
-	ids, keys := map[string]bool{}, map[string]bool{}
-	for i := range window {
-		m := &window[i]
-		if ids[m.ID] || keys[m.SortKey] || i > 0 && m.Timestamp.After(window[i-1].Timestamp) {
+	for i := 1; i < len(window); i++ {
+		if window[i].Timestamp.After(window[i-1].Timestamp) {
 			return nil, errContextWindow
 		}
-		ids[m.ID], keys[m.SortKey] = true, true
 	}
 	verify := func(cursor, dir string) bool {
-		reverse, err := page(cursor, dir)
+		reverse, err := page(cursor, dir, validator())
 		if err != nil || len(reverse.Items) == 0 {
 			return false
 		}

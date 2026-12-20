@@ -671,6 +671,7 @@ func TestAttachmentProducingCommandExactAllowlist(t *testing.T) {
 			assert.False(t, attachmentProducingCommand([]string{command}))
 		})
 	}
+	assert.False(t, attachmentProducingCommand([]string{"sync-beeper", "context", "--json", "42"}))
 	assert.False(t, attachmentProducingCommand(nil))
 }
 
