@@ -61,9 +61,11 @@ contact = "operator@example.com"
 	}
 	assert.Contains(t, run("list"), "No subreddits")
 	assert.Contains(t, run("add", "r/GoLang"), "1 new post")
-	assert.Contains(t, run("sync", "r/golang"), "0 new posts")
 	assert.Contains(t, run("list"), "r/golang")
 	run("add", "r/example")
+	failures["example"] = true
+	assert.Contains(t, run("sync", "r/golang"), "r/golang")
+	delete(failures, "example")
 	failures["golang"] = true
 	out, err := runRootForTest(t, home, "source", "reddit", "sync")
 	require.ErrorContains(t, err, "1 of 2")

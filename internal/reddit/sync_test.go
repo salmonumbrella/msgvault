@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/jobctx"
 	"go.kenn.io/msgvault/internal/search"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -32,9 +33,9 @@ func pageJSON(after string, ids ...string) string {
 	return fmt.Sprintf(`{"kind":"Listing","data":{"after":%q,"children":[%s]}}`, after, strings.Join(posts, ","))
 }
 
-func listingFixture(t *testing.T, first, second *atomic.Value) Syncer {
+func listingFixture(t *testing.T, st *store.Store, first, second *atomic.Value, cursor string) Syncer {
 	t.Helper()
-	return fixture(t, func(w http.ResponseWriter, r *http.Request) {
+	return fixtureWithStore(t, st, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/access_token":
@@ -43,7 +44,7 @@ func listingFixture(t *testing.T, first, second *atomic.Value) Syncer {
 			_, _ = fmt.Fprint(w, publicAbout)
 		case "/r/golang/new":
 			if after := r.URL.Query().Get("after"); after != "" {
-				assert.Equal(t, "t3_c", after)
+				assert.Equal(t, cursor, after)
 				assert.NotEmpty(t, second.Load())
 				_, _ = fmt.Fprint(w, second.Load())
 			} else {
@@ -59,7 +60,7 @@ func TestRedditEmptyFollowThenTwoPages(t *testing.T) {
 	var first, second atomic.Value
 	first.Store(emptyListing)
 	second.Store(pageJSON("", "d"))
-	s := listingFixture(t, &first, &second)
+	s := listingFixture(t, testutil.NewTestStore(t), &first, &second, "t3_c")
 	ctx := t.Context()
 	require.ErrorContains(t, Remove(ctx, s.Store, "r/golang"), "r/golang is not followed")
 	_, err := s.Follow(ctx, "r/golang")
@@ -78,7 +79,7 @@ func TestRedditEmptyFollowThenTwoPages(t *testing.T) {
 func TestRedditNamedOperationsIsolateNewerState(t *testing.T) {
 	var first, second atomic.Value
 	first.Store(emptyListing)
-	s := listingFixture(t, &first, &second)
+	s := listingFixture(t, testutil.NewTestStore(t), &first, &second, "")
 	ctx := t.Context()
 	src, err := s.Store.GetOrCreateSourceContext(ctx, PublicSourceType, PublicIdentifier)
 	require.NoError(t, err)
@@ -106,8 +107,7 @@ func TestRedditNamedOperationsIsolateNewerState(t *testing.T) {
 func TestRedditReplayRepairsStats(t *testing.T) {
 	var first, second atomic.Value
 	first.Store(emptyListing)
-	s := listingFixture(t, &first, &second)
-	s.Store = testutil.NewSQLiteTestStore(t)
+	s := listingFixture(t, testutil.NewSQLiteTestStore(t), &first, &second, "")
 	ctx := t.Context()
 	_, err := s.Follow(ctx, "r/golang")
 	require.NoError(t, err)
@@ -138,11 +138,11 @@ func TestRedditReplayRepairsStats(t *testing.T) {
 
 func TestRedditSubscriptionReplay(t *testing.T) {
 	var first, second atomic.Value
-	first.Store(pageJSON("t3_b", "a", "b", "x", "y"))
+	first.Store(pageJSON("t3_y", "a", "b", "x", "y"))
 	second.Store("")
-	s := listingFixture(t, &first, &second)
+	s := listingFixture(t, testutil.NewTestStore(t), &first, &second, "t3_d")
 	ctx := t.Context()
-	csv, err := Import(ctx, s.Store, ImportOptions{RootDir: "testdata/export"})
+	account, err := s.Store.GetOrCreateSourceContext(ctx, "reddit", "owner")
 	require.NoError(t, err)
 	result, err := s.Follow(ctx, "r/Golang")
 	require.NoError(t, err)
@@ -153,7 +153,7 @@ func TestRedditSubscriptionReplay(t *testing.T) {
 	assert.Zero(t, result[0].Added)
 	source, err := s.Store.GetSourceByTypeAndIdentifier(ctx, PublicSourceType, PublicIdentifier)
 	require.NoError(t, err)
-	assert.NotEqual(t, csv.SourceID, source.ID)
+	assert.NotEqual(t, account.ID, source.ID)
 	ids, err := s.Store.MessageExistsBatchContext(ctx, source.ID, []string{"t3_a", "t3_b", "t3_x", "t3_y"})
 	require.NoError(t, err)
 	require.Len(t, ids, 2)
@@ -183,8 +183,8 @@ func TestRedditSubscriptionReplay(t *testing.T) {
 	_, err = s.Sync(ctx, "")
 	require.NoError(t, err)
 	// A looping cursor fails after a partial write. Keep the previous IDs.
-	first.Store(pageJSON("t3_c", "d"))
-	second.Store(pageJSON("t3_c", "e"))
+	first.Store(pageJSON("t3_d", "d"))
+	second.Store(pageJSON("t3_d", "e"))
 	result, err = s.Sync(ctx, "")
 	require.ErrorIs(t, err, ErrAllFailed)
 	assert.Equal(t, 2, result[0].Added)
