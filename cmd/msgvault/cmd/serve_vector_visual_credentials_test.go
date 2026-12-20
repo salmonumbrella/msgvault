@@ -28,14 +28,25 @@ import (
 	"go.kenn.io/docbank/document/voyage"
 	"go.kenn.io/docbank/document/voyage/voyagetest"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/conversationpolicy"
 	"go.kenn.io/msgvault/internal/providercredentials"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/sqlitevec"
 	"go.kenn.io/msgvault/internal/vector/visual"
 )
 
 type visualCredentialRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func builtinDiscoveryFixture(t *testing.T, w http.ResponseWriter, r *http.Request) bool {
+	t.Helper()
+	if r.Method != http.MethodGet || r.URL.Path != "/v1/models/nomic-embed-multimodal-v1.5" {
+		return false
+	}
+	assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"model": vector.BuiltinVisualModel}))
+	return true
+}
 
 func TestSetupVisualConsentMatchesCurrentGenerationAndManifest(t *testing.T) {
 	assert := assert.New(t)
@@ -249,14 +260,17 @@ func (o builtinMissingOpener) OpenStream(ctx context.Context, hash string) (io.R
 func TestBuiltinVisualRetrySkipsMissingFilesAndActivatesSearch(t *testing.T) {
 	var outage atomic.Bool
 	outage.Store(true)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if builtinDiscoveryFixture(t, w, r) {
+			return
+		}
 		if outage.Load() {
 			http.Error(w, "unavailable", http.StatusInternalServerError)
 			return
 		}
 		vec := make([]float32, 768)
 		vec[0] = 1
-		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"index": 0, "embedding": vec}}}))
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"model": vector.BuiltinVisualModel, "data": []any{map[string]any{"index": 0, "embedding": vec}}}))
 	}))
 	t.Cleanup(server.Close)
 	dir := t.TempDir()
@@ -489,6 +503,9 @@ func TestKitVisualSetupReportsCredentials(t *testing.T) {
 func TestBuiltinVisualRuntimeIndexesAndSearches(t *testing.T) {
 	var fail atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if builtinDiscoveryFixture(t, w, r) {
+			return
+		}
 		if fail.Load() {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -520,7 +537,7 @@ func TestBuiltinVisualRuntimeIndexesAndSearches(t *testing.T) {
 		}
 		vec := make([]float32, 768)
 		vec[0] = 1
-		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"index": 0, "embedding": vec}}}))
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"model": vector.BuiltinVisualModel, "data": []any{map[string]any{"index": 0, "embedding": vec}}}))
 	}))
 	t.Cleanup(server.Close)
 	dir := t.TempDir()
@@ -591,6 +608,10 @@ func TestBuiltinVisualRuntimeIndexesAndSearches(t *testing.T) {
 		require.NoError(t, err)
 		hash := fmt.Sprintf("%064x", i+1)
 		opener[hash] = opener[fmt.Sprintf("%064x", 3)]
+		if i == 4 {
+			// A distinct prepared input must reach the unauthorized provider.
+			opener[hash] = mediatest.JPEG(64, 64, color.Gray{Y: 200})
+		}
 		require.NoError(t, st.UpsertAttachmentRecord(t.Context(), id, store.AttachmentWrite{Filename: "photo.jpg", MIMEType: "image/jpeg", StoragePath: hash[:2] + "/" + hash, ContentHash: hash, Size: int64(len(opener[hash])), Role: store.AttachmentRoleStandalone, RoleSource: store.AttachmentRoleSourceImporterSemantics, SourcePartKey: "part:1"}))
 		if i == 3 {
 			require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin))
@@ -604,10 +625,103 @@ func TestBuiltinVisualRuntimeIndexesAndSearches(t *testing.T) {
 	require.ErrorIs(t, err, visual.ErrProviderUnauthorized)
 }
 
+func TestBuiltinVisualRuntimeReusesInferenceAcrossSearchableOwners(t *testing.T) {
+	var uploads atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if builtinDiscoveryFixture(t, w, r) {
+			return
+		}
+		var request struct {
+			Inputs []struct {
+				Role string `json:"role"`
+			} `json:"inputs"`
+		}
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
+			return
+		}
+		if !assert.Len(t, request.Inputs, 1) {
+			return
+		}
+		if request.Inputs[0].Role == "document" {
+			uploads.Add(1)
+		}
+		values := make([]float32, 768)
+		values[0] = 1
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"model": vector.BuiltinVisualModel, "data": []any{map[string]any{"index": 0, "embedding": values}}}))
+	}))
+	t.Cleanup(server.Close)
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "archive.db")
+	st := testutil.NewSQLiteTestStoreAt(t, mainPath)
+	backend, err := sqlitevec.Open(t.Context(), sqlitevec.Options{Path: filepath.Join(dir, "vectors.db"), MainPath: mainPath, MainDB: st.DB(), Dimension: 1024})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = backend.Close() })
+	source, err := st.GetOrCreateSource("gmail", "visual@example.test")
+	require.NoError(t, err)
+	hash := strings.Repeat("a", 64)
+	data := mediatest.JPEG(4, 4, color.White)
+	var owners []store.VisualOwner
+	for i := range 20 {
+		conversation, err := st.EnsureConversation(t.Context(), source.ID, fmt.Sprintf("thread-%d", i), "Thread")
+		require.NoError(t, err)
+		id, err := st.UpsertMessage(&store.Message{ConversationID: conversation, SourceID: source.ID, SourceMessageID: fmt.Sprintf("photo-%d", i), MessageType: "email"})
+		require.NoError(t, err)
+		require.NoError(t, st.UpsertAttachmentRecord(t.Context(), id, store.AttachmentWrite{Filename: "photo.jpg", MIMEType: "image/jpeg", StoragePath: hash[:2] + "/" + hash, ContentHash: hash, Size: int64(len(data)), Role: store.AttachmentRoleStandalone, RoleSource: store.AttachmentRoleSourceImporterSemantics, SourcePartKey: "part:1"}))
+		owners = append(owners, store.VisualOwner{MessageID: id, BlobHash: hash, MediaInputKey: visual.OriginalMediaInputKey})
+	}
+	cfg := config.NewDefaultConfig()
+	cfg.Vector.Multimodal.Enabled = true
+	cfg.Vector.Multimodal.Provider = "builtin"
+	cfg.Vector.ApplyDefaults()
+	runtime, err := newVisualRuntime(t.Context(), cfg.Vector, st, backend, kitTestOpener{hash: data}, visualRuntimeCredential{HTTPClient: server.Client(), ConnectBuiltin: func(context.Context) (string, error) { return server.URL + "/v1", nil }})
+	require.NoError(t, err)
+	builtin, ok := runtime.Provider.(*visual.BuiltinProvider)
+	require.True(t, ok)
+	require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin))
+	require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin))
+	assert.EqualValues(t, 1, uploads.Load())
+	tokens := make(map[string]bool)
+	for _, owner := range owners {
+		publication, err := st.GetVisualPublication(t.Context(), runtime.Generation.ID, owner)
+		require.NoError(t, err)
+		assert.Equal(t, store.VisualPublicationCurrent, publication.State)
+		tokens[publication.CurrentVectorToken] = true
+	}
+	assert.Len(t, tokens, len(owners))
+	search, err := visual.NewSearchService(st, runtime.Provider, runtime.Backend, true)
+	require.NoError(t, err)
+	checkVisible := func(visible []store.VisualOwner) {
+		t.Helper()
+		response, err := search.Search(t.Context(), visual.SearchQuery{Text: "bright square", Limit: 20})
+		require.NoError(t, err)
+		var got, want []int64
+		for _, owner := range visible {
+			want = append(want, owner.MessageID)
+		}
+		for _, hit := range response.Results {
+			got = append(got, hit.MessageID)
+		}
+		assert.ElementsMatch(t, want, got)
+		status, err := runtime.Reconciler.Status(t.Context(), visual.ProviderUsage{}, false, true)
+		require.NoError(t, err)
+		require.NotNil(t, status.InputCoverage)
+		assert.EqualValues(t, len(visible), status.InputCoverage.EligibleOccurrences)
+		assert.EqualValues(t, 1, status.InputCoverage.DistinctInputs)
+		assert.EqualValues(t, len(visible), status.Current)
+	}
+	checkVisible(owners)
+	require.NoError(t, st.SetConversationPolicyOverride(t.Context(), source.ID, "thread-0", conversationpolicy.Cold))
+	checkVisible(owners[1:])
+	assert.EqualValues(t, 1, uploads.Load())
+}
+
 func TestBuiltinVisualOutageDoesNotReplaceGeneration(t *testing.T) {
 	for _, existing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if builtinDiscoveryFixture(t, w, r) {
+					return
+				}
 				http.Error(w, "unavailable", http.StatusInternalServerError)
 			}))
 			t.Cleanup(server.Close)

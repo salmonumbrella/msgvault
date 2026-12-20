@@ -1743,6 +1743,7 @@ CREATE TABLE IF NOT EXISTS visual_publications (
     blob_hash TEXT NOT NULL,
     media_input_key TEXT NOT NULL,
     published_revision TEXT,
+    shared_input_key TEXT,
     prepared_revision TEXT,
     source_fence BIGINT NOT NULL DEFAULT 0,
     representative_attachment_id BIGINT,
@@ -1787,6 +1788,82 @@ CREATE TABLE IF NOT EXISTS visual_work_claims (
     updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (generation_id, message_id, blob_hash, media_input_key, proposed_revision)
 );
+
+-- Claim expiry or release must not erase the owner's retry work.
+CREATE TABLE IF NOT EXISTS visual_work_waiters (
+    generation_id BIGINT NOT NULL REFERENCES visual_generations(id) ON DELETE CASCADE,
+    message_id BIGINT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    blob_hash TEXT NOT NULL,
+    media_input_key TEXT NOT NULL,
+    proposed_revision TEXT NOT NULL,
+    source_fence BIGINT NOT NULL,
+    claimed_content_stamp TEXT NOT NULL,
+    fencing_token BIGINT NOT NULL,
+    waiter_token TEXT NOT NULL,
+    input_key TEXT,
+    next_attempt_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (generation_id, message_id, blob_hash, media_input_key)
+);
+CREATE INDEX IF NOT EXISTS idx_visual_work_waiters_due ON visual_work_waiters(generation_id, next_attempt_at, message_id);
+
+-- Shared visual input records are scoped to a generation and an exact,
+-- versioned prepared-input digest. A NULL vector denotes in-flight work.
+CREATE TABLE IF NOT EXISTS visual_shared_inputs (
+    generation_id BIGINT NOT NULL REFERENCES visual_generations(id) ON DELETE CASCADE,
+    input_key TEXT NOT NULL,
+    policy_fingerprint TEXT NOT NULL,
+    model_identity TEXT NOT NULL,
+    dimension INTEGER NOT NULL,
+    producer_token TEXT NOT NULL,
+    lease_expires_at TIMESTAMPTZ NOT NULL,
+    vector_bytes BYTEA,
+    PRIMARY KEY (generation_id, input_key)
+);
+CREATE TABLE IF NOT EXISTS visual_shared_input_refs (
+    generation_id BIGINT NOT NULL,
+    message_id BIGINT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    blob_hash TEXT NOT NULL,
+    media_input_key TEXT NOT NULL,
+    input_key TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    source_fence BIGINT NOT NULL,
+    claimed_content_stamp TEXT NOT NULL,
+    PRIMARY KEY (generation_id, message_id, blob_hash, media_input_key),
+    FOREIGN KEY (generation_id, input_key) REFERENCES visual_shared_inputs(generation_id, input_key) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_visual_shared_input_refs_key ON visual_shared_input_refs(generation_id, input_key);
+CREATE INDEX IF NOT EXISTS idx_visual_shared_input_refs_message ON visual_shared_input_refs(message_id);
+
+-- Garbage collection must also run on message FK cascades. The last
+-- reference owns both a ready vector and any outstanding producer lease.
+
+CREATE OR REPLACE FUNCTION collect_visual_shared_input() RETURNS trigger AS $$
+BEGIN
+    -- Take the same key lock as lookup before checking for surviving refs.
+    PERFORM 1 FROM visual_shared_inputs
+        WHERE generation_id=OLD.generation_id AND input_key=OLD.input_key FOR UPDATE;
+    DELETE FROM visual_shared_inputs
+        WHERE generation_id=OLD.generation_id AND input_key=OLD.input_key
+        AND NOT EXISTS (SELECT 1 FROM visual_shared_input_refs
+            WHERE generation_id=OLD.generation_id AND input_key=OLD.input_key);
+    RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS trg_collect_visual_shared_input ON visual_shared_input_refs;
+CREATE TRIGGER trg_collect_visual_shared_input AFTER DELETE ON visual_shared_input_refs
+    FOR EACH ROW EXECUTE FUNCTION collect_visual_shared_input();
+
+CREATE OR REPLACE FUNCTION retire_visual_shared_inputs() RETURNS trigger AS $$
+BEGIN
+    DELETE FROM visual_shared_inputs WHERE generation_id=NEW.id;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS trg_retire_visual_shared_inputs ON visual_generations;
+CREATE TRIGGER trg_retire_visual_shared_inputs AFTER UPDATE OF state, consent_policy_fingerprint ON visual_generations
+    FOR EACH ROW WHEN (NEW.state='retired' OR OLD.consent_policy_fingerprint IS DISTINCT FROM NEW.consent_policy_fingerprint)
+    EXECUTE FUNCTION retire_visual_shared_inputs();
+
 
 -- ============================================================================
 -- SYNC STATE

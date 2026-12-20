@@ -23,7 +23,7 @@ func (w *Worker) preparePublication(
 	); getErr == nil {
 		previousToken = publication.CurrentVectorToken
 	}
-	token, err = w.archive.PrepareVisualPublication(ctx, store.PreparedVisualPublication{
+	token, err = prepareClaim(ctx, w.archive, store.PreparedVisualPublication{
 		Claim:                      work.Claim,
 		RepresentativeAttachmentID: work.Candidate.RepresentativeAttachmentID,
 		Role:                       work.Candidate.Role, RoleSource: work.Candidate.RoleSource,
@@ -49,6 +49,7 @@ func (w *Worker) publish(
 	previousToken string,
 	vector []float32,
 	result *WorkerResult,
+	id inputIdentity, shared *sharedInput,
 ) error {
 	ctx = store.WithConversationPolicyVisualTokens(ctx, []string{token})
 	if err := store.CheckConversationPolicyAdmission(ctx); err != nil {
@@ -61,17 +62,26 @@ func (w *Worker) publish(
 			return err
 		}
 		w.discardToken(ctx, work, token, result)
-		_ = w.archive.ReleaseVisualWork(ctx, work.Claim)
+		_ = releaseClaim(ctx, w.archive, work.Claim)
 		result.Obsolete++
 		return nil
 	}
 	vectorToken := VectorToken(token)
 	if err := w.backend.PutUnpublished(ctx, vectorToken, vector); err != nil {
 		w.discardToken(ctx, work, token, result)
-		_ = w.archive.ReleaseVisualWork(ctx, work.Claim)
+		_ = releaseClaim(ctx, w.archive, work.Claim)
 		return err
 	}
-	if err := w.archive.CommitVisualPublication(ctx, work.Claim, token); err != nil {
+	err := claimMutation(ctx, work.Claim, true, func() error {
+		if shared != nil {
+			return w.archive.CommitSharedVisualPublication(ctx, shared.request, shared.entry.ProducerToken, vector, token)
+		}
+		if id.key != "" {
+			return w.archive.CommitVisualPublicationWithInputKey(ctx, work.Claim, token, id.key)
+		}
+		return w.archive.CommitVisualPublication(ctx, work.Claim, token)
+	})
+	if err != nil {
 		w.discardToken(ctx, work, token, result)
 		if errors.Is(err, store.ErrVisualSourceChanged) ||
 			errors.Is(err, store.ErrVisualClaimLost) ||
@@ -80,6 +90,12 @@ func (w *Worker) publish(
 			return nil
 		}
 		return err
+	}
+	if shared != nil {
+		if shared.entry.State == store.SharedVisualInputReady {
+			result.CacheHits++
+		}
+		shared.entry.ProducerToken = ""
 	}
 	result.Published++
 	// Best-effort prompt delete of the replaced vector. The commit already
@@ -97,6 +113,8 @@ func (w *Worker) publish(
 // If the backend delete fails, the token is parked on the owner's row so the
 // obsolete-token sweep retries the delete instead of orphaning the vector.
 func (w *Worker) discardToken(ctx context.Context, work WorkItem, token string, result *WorkerResult) {
+	// A canceled write may have reached the native backend.
+	ctx = context.WithoutCancel(ctx)
 	if err := w.backend.DeleteTokens(ctx, []VectorToken{VectorToken(token)}); err == nil {
 		return
 	}

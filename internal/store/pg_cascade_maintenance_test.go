@@ -53,6 +53,8 @@ func TestIndirectCascadeMaintenanceLocks(t *testing.T) {
 		"source_merge_preserved_attachments": "attachment_id",
 		"visual_publications":                "state",
 		"visual_work_claims":                 "lease_owner",
+		"visual_work_waiters":                "proposed_revision",
+		"visual_shared_input_refs":           "revision",
 		"loop_message_evidence":              "token",
 	} {
 		t.Run(table, func(t *testing.T) {
@@ -183,7 +185,7 @@ func TestCascadeWritersTakeMaintenanceGate(t *testing.T) {
 					AND mode='RowExclusiveLock' AND NOT granted),
 				EXISTS(SELECT 1 FROM pg_locks WHERE pid=$1 AND granted AND mode='RowExclusiveLock'
 					AND relation IN ('messages'::regclass, 'recording_references'::regclass,
-					'visual_publications'::regclass, 'visual_work_claims'::regclass,
+					'visual_publications'::regclass, 'visual_work_claims'::regclass, 'visual_work_waiters'::regclass, 'visual_shared_input_refs'::regclass,
 					'loop_message_evidence'::regclass))`, writerPID).Scan(&gateWait, &childLock))
 			assert.True(gateWait, "writer must wait at the maintenance gate")
 			assert.False(childLock, "writer must not hold a child write lock while waiting")

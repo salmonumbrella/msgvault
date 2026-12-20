@@ -48,6 +48,9 @@ func TestVisualColdPolicyCleanupRepairsProgressAndUnpreparedClaims(t *testing.T)
 	var claims int
 	requirements.NoError(f.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM visual_work_claims`).Scan(&claims))
 	assertions.Zero(claims, "claim-only work must not survive exclusion")
+	var waiters int
+	requirements.NoError(f.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM visual_work_waiters`).Scan(&waiters))
+	assertions.Zero(waiters, "excluded claim-only work must not retain its retry row")
 	requirements.NoError(f.Store.SetConversationPolicyOverride(ctx, f.Source.ID, "default-thread", conversationpolicy.Full))
 	_ = claimVisualOwner(t, f, visual.ID, owner, "fresh", fence)
 }

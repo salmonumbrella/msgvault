@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 )
 
 // advanceConversationPolicyCleanupSQL moves the cleanup target past anything
@@ -127,6 +128,52 @@ func (s *Store) ReconcileConversationPolicyMediaProgress(ctx context.Context) er
 			for _, key := range selected {
 				claimAfter = key
 				if _, err := tx.ExecContext(ctx, `DELETE FROM visual_work_claims WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=? AND proposed_revision=?`, key.GenerationID, key.Owner.MessageID, key.Owner.BlobHash, key.Owner.MediaInputKey, key.Revision); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if scanned < 500 {
+			break
+		}
+	}
+	waiterAfter := VisualPolicyCleanupCursor{}
+	for {
+		scanned := 0
+		err := s.withConversationPolicyWrite(ctx, func(tx *loggedTx) error {
+			rows, err := tx.QueryContext(ctx, `SELECT vw.generation_id,vw.message_id,vw.blob_hash,vw.media_input_key
+			 FROM (SELECT generation_id,message_id,blob_hash,media_input_key FROM visual_work_waiters
+			       UNION SELECT generation_id,message_id,blob_hash,media_input_key FROM visual_shared_input_refs) vw
+			 JOIN visual_generations g ON g.id=vw.generation_id
+			 WHERE (vw.generation_id,vw.message_id,vw.blob_hash,vw.media_input_key)>(?,?,?,?)
+			 AND NOT (`+visualPolicyOwnerCurrentSQL("vw")+`)
+			 ORDER BY vw.generation_id,vw.message_id,vw.blob_hash,vw.media_input_key LIMIT 500`,
+				waiterAfter.GenerationID, waiterAfter.Owner.MessageID, waiterAfter.Owner.BlobHash, waiterAfter.Owner.MediaInputKey)
+			if err != nil {
+				return err
+			}
+			var selected []VisualPolicyCleanupCursor
+			for rows.Next() {
+				var key VisualPolicyCleanupCursor
+				if err := rows.Scan(&key.GenerationID, &key.Owner.MessageID, &key.Owner.BlobHash, &key.Owner.MediaInputKey); err != nil {
+					_ = rows.Close()
+					return err
+				}
+				selected = append(selected, key)
+			}
+			if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+				return err
+			}
+			scanned = len(selected)
+			for _, key := range selected {
+				waiterAfter = key
+				if err := dropVisualReference(boundQuerier{ctx: ctx, q: tx}, key.GenerationID, key.Owner); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `DELETE FROM visual_work_waiters WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?`, key.GenerationID, key.Owner.MessageID, key.Owner.BlobHash, key.Owner.MediaInputKey); err != nil {
 					return err
 				}
 			}

@@ -55,6 +55,57 @@ func TestFullReconcileClaimsExactRevisionAndCompletesBaseline(t *testing.T) {
 	assert.Equal(consumer.BaselineSequence, sourceFence)
 }
 
+func TestReplayRecoversExpiredClaimWithoutPublication(t *testing.T) {
+	f := storetest.New(t)
+	generation := testVisualGeneration(t, f)
+	messageID := testVisualCandidate(t, f, "crashed-owner", strings.Repeat("a1", 32))
+	r := testReconciler(t, f, generation.ID, memoryOpener{data: encodedPNG(t, 2, 2)}, "visual-test/waiter-recovery")
+	first, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, first.Work, 1)
+	consumer, err := f.Store.GetAttachmentChangeConsumer(t.Context(), r.config.ConsumerKey)
+	require.NoError(t, err)
+	// Simulate another coordinator having completed the baseline before the
+	// claimant crashed, and expire the lease without making a publication.
+	require.NoError(t, f.Store.CompleteAttachmentChangeReconciliation(t.Context(), consumer.ConsumerKey, consumer.BaselineSequence))
+	require.NoError(t, f.Store.ReleaseVisualWork(t.Context(), first.Work[0].Claim))
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE visual_work_waiters SET next_attempt_at=? WHERE generation_id=?`), time.Now().Add(-time.Minute), generation.ID)
+	require.NoError(t, err)
+	_, err = f.Store.GetVisualPublication(t.Context(), generation.ID, first.Work[0].Claim.Owner)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	replayed, err := r.Replay(t.Context())
+	require.NoError(t, err)
+	require.Len(t, replayed.Work, 1)
+	assert.Equal(t, messageID, replayed.Work[0].Claim.Owner.MessageID)
+	assert.Greater(t, replayed.Work[0].Claim.FencingToken, first.Work[0].Claim.FencingToken)
+	publishReconciledWork(t, f, replayed.Work[0])
+	var remaining int
+	require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`SELECT COUNT(*) FROM visual_work_waiters WHERE generation_id=?`), generation.ID).Scan(&remaining))
+	assert.Zero(t, remaining)
+}
+
+func TestReplayRevokesUnpublishedWaiterAfterAttachmentDeletion(t *testing.T) {
+	f := storetest.New(t)
+	generation := testVisualGeneration(t, f)
+	messageID := testVisualCandidate(t, f, "removed-owner", strings.Repeat("a2", 32))
+	r := testReconciler(t, f, generation.ID, memoryOpener{data: encodedPNG(t, 2, 2)}, "visual-test/waiter-deletion")
+	first, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, first.Work, 1)
+	consumer, err := f.Store.GetAttachmentChangeConsumer(t.Context(), r.config.ConsumerKey)
+	require.NoError(t, err)
+	require.NoError(t, f.Store.CompleteAttachmentChangeReconciliation(t.Context(), consumer.ConsumerKey, consumer.BaselineSequence))
+	require.NoError(t, f.Store.ReleaseVisualWork(t.Context(), first.Work[0].Claim))
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`DELETE FROM attachments WHERE message_id=?`), messageID)
+	require.NoError(t, err)
+	result, err := r.Replay(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, result.Work)
+	var remaining int
+	require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`SELECT COUNT(*) FROM visual_work_waiters WHERE generation_id=?`), generation.ID).Scan(&remaining))
+	assert.Zero(t, remaining)
+}
+
 func TestFullReconcileMediaOnlyDoesNotReadMessageBody(t *testing.T) {
 	f := storetest.New(t)
 	generation := testVisualGeneration(t, f)

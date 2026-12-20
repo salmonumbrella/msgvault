@@ -285,3 +285,109 @@ func TestCapabilityChangeOnActiveGenerationReopensStatusCompleteness(t *testing.
 	assert.Equal(status.ConvergenceTotal, status.Converged,
 		"legacy counters alone cannot distinguish the reopened scan")
 }
+
+func TestVisualStatusCountsRepeatedOccurrencesSeparatelyFromOwners(t *testing.T) {
+	f := storetest.New(t)
+	generation := testVisualGeneration(t, f)
+	hash := strings.Repeat("b7", 32)
+	messageID := testVisualCandidate(t, f, "repeated", hash)
+	require.NoError(t, f.Store.UpsertAttachmentRecord(t.Context(), messageID, store.AttachmentWrite{
+		Filename: "copy.png", MIMEType: "image/png", StoragePath: hash[:2] + "/" + hash,
+		ContentHash: hash, Size: 10, Role: store.AttachmentRoleStandalone,
+		RoleSource: store.AttachmentRoleSourceImporterSemantics, SourcePartKey: "part:2",
+	}))
+	r := testReconciler(t, f, generation.ID, memoryOpener{data: encodedPNG(t, 2, 2)}, "visual-test/repeated")
+	status, err := r.Status(t.Context(), ProviderUsage{}, false, true)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), status.Eligible)
+	require.NotNil(t, status.InputCoverage)
+	assert.Equal(t, int64(2), status.InputCoverage.EligibleOccurrences)
+	assert.Zero(t, status.InputCoverage.DistinctInputs)
+	assert.False(t, status.InputCoverage.Complete, "an unprepared owner makes coverage partial")
+}
+
+func TestVisualStatusScopesOperationToRequestAndPolicy(t *testing.T) {
+	f := storetest.New(t)
+	generation := testVisualGeneration(t, f)
+	r := testReconciler(t, f, generation.ID, memoryOpener{}, "visual-test/request")
+	read := func(ctx context.Context) *OperationUsage {
+		status, err := r.Status(ctx, ProviderUsage{}, false, false)
+		require.NoError(t, err)
+		assert.Nil(t, status.InputCoverage)
+		if status.Operation != nil && status.Operation.ProviderRequests != nil {
+			assert.Equal(t, *status.Operation.ProviderRequests, status.Usage.Requests)
+		}
+		return status.Operation
+	}
+	ctx := WithOperationReport(t.Context())
+	record := StartOperationReport(ctx, f.Store)
+	record(WorkerResult{CacheHits: 3, ProviderInputs: 2, ProviderRequests: 1})
+	report := read(ctx)
+	require.NotNil(t, report)
+	assert.Equal(t, int64(3), report.CacheHits)
+	assert.Equal(t, new(int64(2)), report.ProviderInputs)
+	assert.Equal(t, new(int64(1)), report.ProviderRequests)
+	assert.Nil(t, read(t.Context()), "a separate status request cannot read earlier usage")
+
+	unknown := WithOperationReport(t.Context())
+	StartOperationReport(unknown, f.Store)(WorkerResult{ProviderInputsUnknown: true})
+	unavailable := read(unknown)
+	require.NotNil(t, unavailable)
+	assert.Nil(t, unavailable.ProviderInputs)
+	assert.Nil(t, unavailable.ProviderRequests)
+
+	noop := WithOperationReport(t.Context())
+	StartOperationReport(noop, f.Store)(WorkerResult{})
+	empty := read(noop)
+	require.NotNil(t, empty)
+	assert.Equal(t, new(int64(0)), empty.ProviderInputs)
+	assert.Zero(t, empty.CacheHits)
+
+	_, err := f.Store.DB().ExecContext(t.Context(), `INSERT INTO archive_metadata(key, value)
+		VALUES ('conversation_policy_revision', '999') ON CONFLICT(key) DO UPDATE SET value='999'`)
+	require.NoError(t, err)
+	assert.Nil(t, read(ctx), "a policy transition invalidates in-flight totals")
+}
+
+func TestVisualInputCoverageFiltersPublishedOwnersBeforeCleanup(t *testing.T) {
+	f := storetest.New(t)
+	generation := testVisualGeneration(t, f)
+	hash := strings.Repeat("b8", 32)
+	first := testVisualCandidate(t, f, "first-copy", hash)
+	second := testVisualCandidate(t, f, "second-copy", hash)
+	r := testReconciler(t, f, generation.ID, memoryOpener{data: encodedPNG(t, 2, 2)}, "visual-test/duplicates")
+	result, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, result.Work, 2)
+	for _, work := range result.Work {
+		token, err := f.Store.PrepareVisualPublication(t.Context(), store.PreparedVisualPublication{
+			Claim: work.Claim, RepresentativeAttachmentID: work.Candidate.RepresentativeAttachmentID,
+			Role: work.Candidate.Role, RoleSource: work.Candidate.RoleSource,
+		})
+		require.NoError(t, err)
+		require.NoError(t, f.Store.CommitVisualPublicationWithInputKey(t.Context(), work.Claim, token, strings.Repeat("c0", 32)))
+	}
+	result, err = r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, result.Work)
+	check := func(owners, distinct int64) {
+		t.Helper()
+		status, err := r.Status(t.Context(), ProviderUsage{}, false, true)
+		require.NoError(t, err)
+		require.NotNil(t, status.InputCoverage)
+		assert.Equal(t, owners, status.InputCoverage.EligibleOccurrences)
+		assert.Equal(t, distinct, status.InputCoverage.DistinctInputs)
+		assert.Equal(t, owners, status.Current)
+		progress, err := r.Status(t.Context(), ProviderUsage{}, false, false)
+		require.NoError(t, err)
+		assert.Equal(t, owners, progress.Current)
+	}
+	check(2, 1)
+	for i, id := range []int64{first, second} {
+		_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
+			`UPDATE messages SET deleted_from_source_at = CURRENT_TIMESTAMP WHERE id = ?`), id)
+		require.NoError(t, err)
+		remaining := int64(1 - i)
+		check(remaining, remaining)
+	}
+}

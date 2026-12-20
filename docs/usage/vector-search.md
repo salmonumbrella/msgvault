@@ -256,7 +256,7 @@ with the `pgvector` tag:
 
 ```toml
 [data]
-database_url = "postgres://user:pass@host:5432/msgvault?sslmode=require"
+database_url = "postgres://db.example.test:5432/msgvault?sslmode=require"
 
 [vector]
 enabled = true
@@ -945,6 +945,35 @@ msgvault multimodal status --json
 Review the Voyage manifest before enabling visual search. The manifest must be accessible on the daemon host. To configure the lane manually, set `enabled = true` and `capabilities_file` under `[vector.multimodal]`.
 
 Running `multimodal build --yes` records consent for the current generation and builds the index. If interrupted, run `multimodal resume` to continue. Changes to the generation or Voyage capability evidence require consent again. `multimodal status` reports coverage, stale items, retryable work, and pending changes.
+
+### Check visual embedding reuse
+
+The built-in model can reuse a saved vector when another eligible message has
+the same prepared image in the same generation and policy scope. Each message
+keeps its own search result. Hiding one message leaves the other results
+searchable. Archive backups include the saved vectors. Hosted providers do
+not currently supply a verified immutable model revision, so each new owner
+requires its own inference.
+
+Run `msgvault multimodal status --json` to inspect `input_coverage` for visible
+attachments. The `eligible` field counts message and file pairs. Attaching the
+same image twice in one message counts as one pair and two
+`eligible_occurrences`. The `distinct_inputs` count covers prepared inputs
+identified by current publications. It is partial while `complete` is false,
+including when some publications have no input identity or the change feed
+has pending work.
+
+Build, resume, and retry report the work for each pass in `operation`:
+
+- `cache_hits` counts new publications that reused a saved vector. Rerunning
+  a build with everything already current produces no hits.
+- `provider_inputs` counts document inputs sent for embedding. A request with
+  two documents contributes two inputs and one `provider_requests` attempt.
+  Retries count again. Unobservable transport counts are `null`.
+
+These figures describe the current request only. A policy change during the
+pass can suppress the report. A crash before publication can cause a later
+pass to repeat inference.
 
 ### Search and maintain
 

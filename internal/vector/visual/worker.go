@@ -1,14 +1,13 @@
 package visual
 
 import (
-	"go.kenn.io/docbank/document/voyage"
-
 	"context"
 	"errors"
 	"fmt"
 	"math"
 	"time"
 
+	"go.kenn.io/docbank/document/voyage"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -28,13 +27,16 @@ type WorkerResult struct {
 	Failed           int64
 	Skipped          int64
 
-	ProviderRequests int64
-	Published        int64
-	Retryable        int64
-	Terminal         int64
-	Obsolete         int64
-	CleanupFailures  int64
-	Usage            Usage
+	ProviderRequests      int64
+	ProviderInputs        int64
+	ProviderInputsUnknown bool
+	CacheHits             int64
+	Published             int64
+	Retryable             int64
+	Terminal              int64
+	Obsolete              int64
+	CleanupFailures       int64
+	Usage                 Usage
 }
 
 // Durable outcome kinds recorded with rejections. Terminal decisions are
@@ -71,6 +73,10 @@ func NewWorker(
 	if config.RenewInterval <= 0 || config.RenewInterval >= config.LeaseDuration {
 		return nil, errors.New("visual worker renewal interval must be shorter than its lease")
 	}
+	// Independently bound preparation and inference for every adapter input.
+	if _, ok := provider.(preparingProvider); ok && config.MaxBatchItems >= 0 {
+		config.MaxBatchItems = 1
+	}
 	if config.MaxBatchItems == 0 {
 		config.MaxBatchItems = voyage.MaxBatchItems
 	}
@@ -88,25 +94,22 @@ func NewWorker(
 // checks remain in the archive prepare/commit operations.
 func (w *Worker) Run(ctx context.Context, work []WorkItem) (result WorkerResult, runErr error) {
 	defer result.finalizeOutcomes()
+	if supervisorFromContext(ctx) == nil {
+		var finish func() error
+		ctx, finish = w.SupervisePass(ctx)
+		defer func() { runErr = errors.Join(runErr, finish()) }()
+	}
+	supervisor := supervisorFromContext(ctx)
+	for _, item := range work {
+		supervisor.register(item.Claim)
+	}
 	for start := 0; start < len(work); start += w.config.MaxBatchItems {
 		end := min(start+w.config.MaxBatchItems, len(work))
 		if err := w.runBatch(ctx, work[start:end], &result); err != nil {
-			return result, w.releaseClaims(ctx, work, err)
+			return result, err
 		}
 	}
 	return result, nil
-}
-
-func (w *Worker) releaseClaims(ctx context.Context, work []WorkItem, runErr error) error {
-	// Release claims even when the caller canceled, so work can be retried.
-	ctx = context.WithoutCancel(ctx)
-	for _, item := range work {
-		err := w.archive.ReleaseVisualWork(ctx, item.Claim)
-		if err != nil && !errors.Is(err, store.ErrVisualClaimLost) {
-			runErr = errors.Join(runErr, fmt.Errorf("release visual work: %w", err))
-		}
-	}
-	return runErr
 }
 
 // finalizeOutcomes projects durable attachment decisions, not provider calls
@@ -127,20 +130,9 @@ func (w *Worker) runBatch(
 	if len(work) == 0 {
 		return nil
 	}
-	claimed := append([]WorkItem(nil), work...)
-	releaseClaims := func(releaseCtx context.Context) error {
-		var releaseErr error
-		for _, item := range claimed {
-			releaseErr = errors.Join(releaseErr, w.archive.ReleaseVisualWork(releaseCtx, item.Claim))
-		}
-		return releaseErr
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	// Cancellation must release even claims rejected by pre-request admission.
-	defer func(releaseCtx context.Context) {
-		if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) || errors.Is(runErr, store.ErrConversationPolicyStale) {
-			runErr = errors.Join(runErr, releaseClaims(releaseCtx))
-		}
-	}(context.WithoutCancel(ctx))
 	// Every item retains the authority captured before its context/media reads.
 	for _, item := range work {
 		if item.policyContext != nil {
@@ -164,12 +156,6 @@ func (w *Worker) runBatch(
 	for index := range work {
 		token, previousToken, ok, err := w.preparePublication(ctx, work[index], result)
 		if err != nil {
-			// A hard failure here (including caller cancellation) must not
-			// strand the batch's claims until lease expiry: nothing was sent
-			// to the provider yet, so releasing is always safe.
-			if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, store.ErrConversationPolicyStale) {
-				err = errors.Join(err, releaseClaims(context.WithoutCancel(ctx)))
-			}
 			return err
 		}
 		if !ok {
@@ -184,28 +170,67 @@ func (w *Worker) runBatch(
 	}
 	work = live
 	documents := make([]DocumentInput, len(work))
-	claims := make([]store.VisualWorkClaim, len(work))
 	for index := range work {
 		documents[index] = work[index].Document
-		claims[index] = work[index].Claim
 	}
-
 	policyCtx := ctx
 	ctx = store.WithConversationPolicyVisualTokens(ctx, tokens)
 	if err := store.CheckConversationPolicyAdmission(ctx); err != nil {
 		return err
 	}
-	result.ProviderRequests++
-	providerCtx, cancel := context.WithTimeout(ctx, w.config.ProviderTimeout)
-	renewErr := make(chan error, 1)
-	stopRenewal := make(chan struct{})
-	go w.renewClaims(providerCtx, claims, stopRenewal, cancel, renewErr)
-	embeddings, err := w.provider.EmbedDocuments(providerCtx, documents)
-	close(stopRenewal)
-	renewalErr := <-renewErr
-	cancel()
-	if renewalErr != nil {
-		return fmt.Errorf("renew visual work claims: %w", renewalErr)
+	var embeddings []EmbeddingResult
+	var prepared preparedDocuments
+	var err error
+	if provider, ok := w.provider.(preparingProvider); ok {
+		prepareCtx, cancel := context.WithTimeout(ctx, w.config.ProviderTimeout)
+		prepared, err = provider.prepareDocuments(prepareCtx, documents)
+		if err == nil {
+			err = prepareCtx.Err()
+		}
+		cancel()
+		if err == nil && prepared == nil {
+			return providerError(ErrProviderConfiguration, 0, errors.New("visual provider returned no prepared input"))
+		}
+	}
+	var id inputIdentity
+	var shared *sharedInput
+	if err == nil {
+		if admissionErr := store.CheckConversationPolicyAdmission(ctx); admissionErr != nil {
+			return admissionErr
+		}
+		id, err = preparedIdentity(prepared, w.config.Dimension)
+		if err != nil {
+			return err
+		}
+		if id.model != "" {
+			shared, err = w.acquireInput(ctx, work[0].Claim, id)
+			if err != nil {
+				if errors.Is(err, store.ErrVisualClaimLost) || errors.Is(err, store.ErrVisualSourceChanged) || errors.Is(err, store.ErrVisualOwnerMissing) {
+					result.Obsolete++
+					return nil
+				}
+				return err
+			}
+			switch shared.entry.State {
+			case store.SharedVisualInputWaiting:
+				// Acquire recorded a durable waiter and relinquished the claim.
+				return nil
+			case store.SharedVisualInputReady:
+				return w.publish(ctx, work[0], tokens[0], previousTokens[0], shared.entry.Vector, result, id, shared)
+			case store.SharedVisualInputProducer:
+				defer func() {
+					if shared.entry.ProducerToken != "" {
+						runErr = errors.Join(runErr, w.abandonInput(ctx, shared))
+					}
+				}()
+			default:
+				return errors.New("unexpected shared visual input state")
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		embeddings, err = w.dispatch(ctx, documents, prepared, result)
 	}
 	if admissionErr := store.CheckConversationPolicyAdmission(policyCtx); admissionErr != nil {
 		// The provider billed this completed request even though a policy
@@ -237,47 +262,11 @@ func (w *Worker) runBatch(
 	}
 	mergeUsage(&result.Usage, usage)
 	for index := range work {
-		if err := w.publish(ctx, work[index], tokens[index], previousTokens[index], ordered[index], result); err != nil {
+		if err := w.publish(ctx, work[index], tokens[index], previousTokens[index], ordered[index], result, id, shared); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func (w *Worker) renewClaims(
-	ctx context.Context,
-	claims []store.VisualWorkClaim,
-	stop <-chan struct{},
-	cancel context.CancelFunc,
-	result chan<- error,
-) {
-	ticker := time.NewTicker(w.config.RenewInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-stop:
-			result <- nil
-			return
-		case <-ctx.Done():
-			result <- nil
-			return
-		case <-ticker.C:
-			for _, claim := range claims {
-				if err := w.archive.RenewVisualWork(
-					ctx, claim, w.config.Now(), w.config.LeaseDuration,
-				); err != nil {
-					if ctx.Err() != nil && (errors.Is(err, context.Canceled) ||
-						errors.Is(err, context.DeadlineExceeded)) {
-						result <- nil
-						return
-					}
-					cancel()
-					result <- err
-					return
-				}
-			}
-		}
-	}
 }
 
 func (w *Worker) validateEmbeddings(
@@ -314,11 +303,15 @@ func (w *Worker) recordProviderFailure(
 	err error,
 	result *WorkerResult,
 ) error {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	// A provider's per-request deadline is local to this owner. Record a
+	// retryable outcome and continue the pass when the parent is still live.
+	// Parent cancellation, by contrast, must end the pass and release claims.
+	localDeadline := errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
+	if !localDeadline && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 		releaseCtx := context.WithoutCancel(ctx)
 		var releaseErr error
 		for _, item := range work {
-			releaseErr = errors.Join(releaseErr, w.archive.ReleaseVisualWork(releaseCtx, item.Claim))
+			releaseErr = errors.Join(releaseErr, releaseClaim(releaseCtx, w.archive, item.Claim))
 		}
 		if releaseErr != nil {
 			return errors.Join(err, fmt.Errorf("release visual work: %w", releaseErr))
@@ -327,14 +320,16 @@ func (w *Worker) recordProviderFailure(
 	}
 	// Authentication and configuration failures affect the complete run, not
 	// one media owner. Keep claims retryable and surface the operator error.
-	if errors.Is(err, ErrProviderUnauthorized) || errors.Is(err, ErrProviderConfiguration) {
+	if !localDeadline && (errors.Is(err, ErrProviderUnauthorized) || errors.Is(err, ErrProviderConfiguration)) {
 		for _, item := range work {
-			_ = w.archive.ReleaseVisualWork(ctx, item.Claim)
+			_ = releaseClaim(ctx, w.archive, item.Claim)
 		}
 		return err
 	}
 	kind, reason := OutcomeRetryable, "provider_error"
-	if errors.Is(err, ErrProviderBatchTooLarge) {
+	if localDeadline {
+		reason = "provider_timeout"
+	} else if errors.Is(err, ErrProviderBatchTooLarge) {
 		kind, reason = OutcomeTerminal, string(ReasonProviderLimit)
 	} else if errors.Is(err, ErrProviderRejected) {
 		kind, reason = OutcomeTerminal, "provider_rejected"
@@ -342,7 +337,7 @@ func (w *Worker) recordProviderFailure(
 		reason = "provider_malformed_response"
 	}
 	for _, item := range work {
-		if rejectErr := w.archive.RejectVisualPublication(ctx, item.Claim, store.VisualOutcome{
+		if rejectErr := rejectClaim(ctx, w.archive, item.Claim, store.VisualOutcome{
 			Kind: kind, Reason: reason,
 		}); rejectErr != nil {
 			if errors.Is(rejectErr, store.ErrVisualClaimLost) ||

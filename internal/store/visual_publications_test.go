@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -478,6 +479,130 @@ func TestListAndPurgeRetiredVisualGenerations(t *testing.T) {
 	tokens, err := f.Store.ListVisualGenerationTokens(t.Context(), generation.ID)
 	require.NoError(err)
 	assert.Empty(tokens)
+}
+
+func TestVisualWaiterSurvivesOlderPublicationCommit(t *testing.T) {
+	f := storetest.New(t)
+	generation := createVisualGeneration(t, f)
+	owner, attachmentID, sourceFence := createVisualOwner(t, f, "waiter-new-revision")
+	older := claimVisualOwner(t, f, generation.ID, owner, "old", sourceFence)
+	token, err := f.Store.PrepareVisualPublication(t.Context(), store.PreparedVisualPublication{
+		Claim: older, RepresentativeAttachmentID: attachmentID,
+		Role: store.AttachmentRoleStandalone, RoleSource: store.AttachmentRoleSourceImporterSemantics,
+	})
+	require.NoError(t, err)
+	// Different daemon passes may use the same lease owner. A new revision
+	// must leave that live claim alone until it expires or is released.
+	blocked, acquired, err := f.Store.ClaimVisualWork(t.Context(), store.VisualClaimRequest{
+		GenerationID: generation.ID, Owner: owner, ProposedRevision: "new", LeaseOwner: older.LeaseOwner,
+		LeaseDuration: time.Minute, Now: time.Now().UTC(), SourceFence: sourceFence,
+	})
+	require.NoError(t, err)
+	require.False(t, acquired)
+	require.Equal(t, older.ProposedRevision, blocked.ProposedRevision)
+	require.NoError(t, f.Store.ReleaseVisualWork(t.Context(), older))
+	newer := claimVisualOwner(t, f, generation.ID, owner, "new", sourceFence)
+	require.ErrorIs(t, f.Store.CommitVisualPublication(t.Context(), older, token), store.ErrVisualClaimLost)
+	var revision string
+	var fence int64
+	require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`SELECT proposed_revision,fencing_token FROM visual_work_waiters WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?`), generation.ID, owner.MessageID, owner.BlobHash, owner.MediaInputKey).Scan(&revision, &fence))
+	assert.Equal(t, newer.ProposedRevision, revision)
+	assert.Equal(t, newer.FencingToken, fence)
+}
+
+func TestVisualClaimRecreatedWithSameNumericFenceRejectsOldIncarnation(t *testing.T) {
+	f := storetest.New(t)
+	generation := createVisualGeneration(t, f)
+	owner, attachmentID, sourceFence := createVisualOwner(t, f, "claim-incarnation")
+	older := claimVisualOwner(t, f, generation.ID, owner, "same-revision", sourceFence)
+	prepared := store.PreparedVisualPublication{Claim: older, RepresentativeAttachmentID: attachmentID,
+		Role: store.AttachmentRoleStandalone, RoleSource: store.AttachmentRoleSourceImporterSemantics}
+	oldToken, err := f.Store.PrepareVisualPublication(t.Context(), prepared)
+	require.NoError(t, err)
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`DELETE FROM visual_work_claims WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=?`), generation.ID, owner.MessageID, owner.BlobHash, owner.MediaInputKey)
+	require.NoError(t, err)
+	newer := claimVisualOwner(t, f, generation.ID, owner, "same-revision", sourceFence)
+	require.Equal(t, older.LeaseOwner, newer.LeaseOwner)
+	require.Equal(t, older.FencingToken, newer.FencingToken)
+	require.NotEqual(t, older.WaiterToken, newer.WaiterToken)
+	current, err := f.Store.VisualPolicyTokenCurrent(t.Context(), nil, oldToken)
+	require.NoError(t, err)
+	assert.False(t, current, "an old pending token must not inherit a recreated claim's authority")
+	require.ErrorIs(t, f.Store.CheckConversationPolicyVisualTokensTx(t.Context(), f.Store.DB(), []string{oldToken}), store.ErrConversationPolicyStale)
+	require.ErrorIs(t, f.Store.RenewVisualWork(t.Context(), older, time.Now().UTC(), time.Minute), store.ErrVisualClaimLost)
+	require.ErrorIs(t, f.Store.ReleaseVisualWork(t.Context(), older), store.ErrVisualClaimLost)
+	_, err = f.Store.PrepareVisualPublication(t.Context(), prepared)
+	require.ErrorIs(t, err, store.ErrVisualClaimLost)
+	require.ErrorIs(t, f.Store.CommitVisualPublication(t.Context(), older, oldToken), store.ErrVisualClaimLost)
+	prepared.Claim = newer
+	newToken, err := f.Store.PrepareVisualPublication(t.Context(), prepared)
+	require.NoError(t, err)
+	require.NoError(t, f.Store.CommitVisualPublication(t.Context(), newer, newToken))
+}
+
+func TestVisualPrepareRechecksLeaseAfterPostgresRowLock(t *testing.T) {
+	f := storetest.New(t)
+	if !f.Store.IsPostgreSQL() {
+		t.Skip("PostgreSQL row-lock behavior")
+	}
+	generation := createVisualGeneration(t, f)
+	owner, attachmentID, sourceFence := createVisualOwner(t, f, "blocked-claim")
+	claim := claimVisualOwner(t, f, generation.ID, owner, "revision", sourceFence)
+	tx, err := f.Store.DB().BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	var blockerPID int
+	require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT pg_backend_pid()`).Scan(&blockerPID))
+	_, err = tx.ExecContext(t.Context(), f.Store.Rebind(`UPDATE visual_work_claims SET lease_expires_at=? WHERE generation_id=? AND message_id=? AND blob_hash=? AND media_input_key=? AND proposed_revision=?`), time.Unix(0, 0).UTC(), claim.GenerationID, claim.Owner.MessageID, claim.Owner.BlobHash, claim.Owner.MediaInputKey, claim.ProposedRevision)
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.Store.PrepareVisualPublication(t.Context(), store.PreparedVisualPublication{
+			Claim: claim, RepresentativeAttachmentID: attachmentID,
+			Role: store.AttachmentRoleStandalone, RoleSource: store.AttachmentRoleSourceImporterSemantics,
+		})
+		done <- err
+	}()
+	consumed := false
+	defer func() {
+		if !consumed {
+			_ = tx.Rollback()
+			<-done
+		}
+	}()
+	// Observe the actual database lock wait, rather than relying on a sleep
+	// or assuming the prepare goroutine has reached its authority check.
+	require.Eventually(t, func() bool {
+		var blocked bool
+		err := f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))`), blockerPID).Scan(&blocked)
+		return err == nil && blocked
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, tx.Commit())
+	err = <-done
+	consumed = true
+	require.ErrorIs(t, err, store.ErrVisualClaimLost)
+	_, err = f.Store.GetVisualPublication(t.Context(), generation.ID, owner)
+	assert.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestRetiredVisualGenerationRejectsRestoreAndOutcome(t *testing.T) {
+	f := storetest.New(t)
+	generation := createVisualGeneration(t, f)
+	owner, attachmentID, sourceFence := createVisualOwner(t, f, "retired-claim")
+	claim := claimVisualOwner(t, f, generation.ID, owner, "revision", sourceFence)
+	prepared := store.PreparedVisualPublication{Claim: claim, RepresentativeAttachmentID: attachmentID,
+		Role: store.AttachmentRoleStandalone, RoleSource: store.AttachmentRoleSourceImporterSemantics}
+	token, err := f.Store.PrepareVisualPublication(t.Context(), prepared)
+	require.NoError(t, err)
+	require.NoError(t, f.Store.CommitVisualPublication(t.Context(), claim, token))
+	prepared.Claim = claimVisualOwner(t, f, generation.ID, owner, "revision", sourceFence)
+	require.NoError(t, f.Store.RetireVisualGeneration(t.Context(), generation.ID))
+	require.ErrorIs(t, f.Store.RestoreVisualPublication(t.Context(), prepared, token), store.ErrVisualClaimLost)
+	require.ErrorIs(t, f.Store.RejectVisualPublication(t.Context(), prepared.Claim, store.VisualOutcome{Kind: "terminal", Reason: "synthetic"}), store.ErrVisualClaimLost)
+	require.NoError(t, f.Store.PurgeRetiredVisualGeneration(t.Context(), generation.ID))
+	var waiters int
+	require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`SELECT COUNT(*) FROM visual_work_waiters WHERE generation_id=?`), generation.ID).Scan(&waiters))
+	assert.Zero(t, waiters)
 }
 
 func TestVisualSupersededTokensSurviveForSweep(t *testing.T) {

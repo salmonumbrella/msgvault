@@ -158,7 +158,7 @@ func (r *Reconciler) RetryOwner(ctx context.Context, messageID int64, blobHash s
 		}
 	}
 	result := ReconcileResult{SourceFence: highWater, Work: make([]WorkItem, 0, 1)}
-	if err := r.reconcileCandidates(ctx, candidates, highWater, &result, false); err != nil {
+	if err := r.reconcileCandidates(ctx, candidates, highWater, &result, false, false); err != nil {
 		return ReconcileResult{}, err
 	}
 	return result, nil
@@ -253,7 +253,7 @@ func (r *Reconciler) FullReconcile(ctx context.Context) (ReconcileResult, error)
 		if pageErr != nil {
 			return ReconcileResult{}, pageErr
 		}
-		if err := r.reconcileCandidates(ctx, page.Candidates, sourceFence, &result, true); err != nil {
+		if err := r.reconcileCandidates(ctx, page.Candidates, sourceFence, &result, true, false); err != nil {
 			return ReconcileResult{}, err
 		}
 		// Return one bounded page of claimed work to the caller for immediate
@@ -309,6 +309,9 @@ func (r *Reconciler) Replay(ctx context.Context) (ReconcileResult, error) {
 	}
 
 	result := ReconcileResult{Work: make([]WorkItem, 0)}
+	if err := r.archive.PruneInvalidVisualWaiterPage(ctx, r.config.GenerationID, 500); err != nil {
+		return ReconcileResult{}, err
+	}
 	maxPages := r.maxScanPages()
 	for pages := 0; ; pages++ {
 		if pages >= maxPages {
@@ -326,6 +329,9 @@ func (r *Reconciler) Replay(ctx context.Context) (ReconcileResult, error) {
 			if err := r.repairSourceFence(ctx); err != nil {
 				return ReconcileResult{}, err
 			}
+			if err := r.sweepVisualWaiters(ctx, &result); err != nil || len(result.Work) > 0 {
+				return result, err
+			}
 			return result, r.sweepStalePublications(ctx, &result)
 		}
 		messageIDs := affectedMessageIDs(changes)
@@ -336,10 +342,13 @@ func (r *Reconciler) Replay(ctx context.Context) (ReconcileResult, error) {
 		if err != nil {
 			return ReconcileResult{}, err
 		}
-		if err := r.reconcileCandidates(ctx, candidates.Candidates, sourceFence, &result, true); err != nil {
+		if err := r.reconcileCandidates(ctx, candidates.Candidates, sourceFence, &result, true, false); err != nil {
 			return ReconcileResult{}, err
 		}
 		if err := r.tombstoneMissingForMessages(ctx, messageIDs, candidates.Candidates, sourceFence, &result); err != nil {
+			return ReconcileResult{}, err
+		}
+		if err := r.archive.PruneInvalidVisualWaiters(ctx, r.config.GenerationID, messageIDs); err != nil {
 			return ReconcileResult{}, err
 		}
 		// Do not acknowledge source events merely because work was claimed.
@@ -364,6 +373,26 @@ func (r *Reconciler) Replay(ctx context.Context) (ReconcileResult, error) {
 		}
 		result.SourceFence = sourceFence
 	}
+}
+
+// sweepVisualWaiters retries claim-only owners even after the journal drains.
+func (r *Reconciler) sweepVisualWaiters(ctx context.Context, result *ReconcileResult) error {
+	ids, err := r.archive.ListDueVisualWaiterMessageIDs(ctx, r.config.GenerationID, r.config.Now(), r.config.MessageTypes, r.config.SourceIDs, r.config.PageSize)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	fence, err := r.archive.AttachmentChangeHighWater(ctx)
+	if err != nil {
+		return err
+	}
+	page, err := r.archive.ListVisualCandidates(ctx, store.VisualCandidateFilter{MessageIDs: ids, MessageTypes: r.config.MessageTypes, SourceIDs: r.config.SourceIDs})
+	if err != nil {
+		return err
+	}
+	if err := r.reconcileCandidates(ctx, page.Candidates, fence, result, false, true); err != nil {
+		return err
+	}
+	return r.archive.PruneInvalidVisualWaiters(ctx, r.config.GenerationID, ids)
 }
 
 // repairSourceFence moves the generation fence up to the consumer cursor. A
@@ -415,7 +444,7 @@ func (r *Reconciler) sweepStalePublications(ctx context.Context, result *Reconci
 	})
 	// The sweep is the retry path: retryable outcomes are re-claimed here,
 	// after the baseline completed, one bounded page per replay.
-	if err := r.reconcileCandidates(ctx, candidates.Candidates, sourceFence, result, false); err != nil {
+	if err := r.reconcileCandidates(ctx, candidates.Candidates, sourceFence, result, false, false); err != nil {
 		return err
 	}
 	return r.tombstoneMissingForMessages(ctx, messageIDs, candidates.Candidates, sourceFence, result)
@@ -427,6 +456,7 @@ func (r *Reconciler) reconcileCandidates(
 	sourceFence int64,
 	result *ReconcileResult,
 	skipRetryable bool,
+	resolveWaiters bool,
 ) error {
 	for _, candidate := range candidates {
 		// PageSize pages by message, but the paid-work bound must hold per
@@ -456,6 +486,25 @@ func (r *Reconciler) reconcileCandidates(
 				publication, getErr := r.archive.GetVisualPublication(ctx, r.config.GenerationID, candidate.Owner)
 				if getErr == nil && publication.PreparedRevision == revision &&
 					publication.OutcomeKind == kind && publication.OutcomeReason == string(eligibility.Reason) {
+					if resolveWaiters {
+						unresolved, err := r.archive.HasVisualWaiter(ctx, r.config.GenerationID, candidate.Owner)
+						if err != nil {
+							return err
+						}
+						if unresolved {
+							claim, acquired, err := r.claim(ctx, candidate.Owner, revision, sourceFence)
+							if err != nil {
+								return err
+							}
+							if !acquired {
+								result.ActiveClaims++
+								continue
+							}
+							if err := rejectClaim(ctx, r.archive, claim, store.VisualOutcome{Kind: kind, Reason: string(eligibility.Reason)}); err != nil {
+								return err
+							}
+						}
+					}
 					result.Terminal++
 					continue
 				}
@@ -471,7 +520,7 @@ func (r *Reconciler) reconcileCandidates(
 				result.ActiveClaims++
 				continue
 			}
-			if err := r.archive.RejectVisualPublication(ctx, claim, store.VisualOutcome{
+			if err := rejectClaim(ctx, r.archive, claim, store.VisualOutcome{
 				Kind: kind, Reason: string(eligibility.Reason),
 			}); err != nil {
 				// The journal holds a later change for this owner: that
@@ -517,8 +566,17 @@ func (r *Reconciler) reconcileCandidates(
 		publication, getErr := r.archive.GetVisualPublication(ctx, r.config.GenerationID, candidate.Owner)
 		if getErr == nil && publication.State == store.VisualPublicationCurrent &&
 			publication.PublishedRevision == document.Revision {
-			result.AlreadyCurrent++
-			continue
+			unresolved := false
+			if resolveWaiters {
+				unresolved, err = r.archive.HasVisualWaiter(ctx, r.config.GenerationID, candidate.Owner)
+				if err != nil {
+					return err
+				}
+			}
+			if !unresolved {
+				result.AlreadyCurrent++
+				continue
+			}
 		}
 		// A durable terminal provider decision for this exact document
 		// revision is converged: re-claiming would resubmit — and re-bill —
@@ -527,6 +585,25 @@ func (r *Reconciler) reconcileCandidates(
 		// falls through to a fresh claim.
 		if getErr == nil && publication.OutcomeKind == OutcomeTerminal &&
 			publication.PreparedRevision == document.Revision {
+			if resolveWaiters {
+				unresolved, err := r.archive.HasVisualWaiter(ctx, r.config.GenerationID, candidate.Owner)
+				if err != nil {
+					return err
+				}
+				if unresolved {
+					claim, acquired, err := r.claimWithStamp(ctx, candidate.Owner, document.Revision, sourceFence, contentStamp)
+					if err != nil {
+						return err
+					}
+					if !acquired {
+						result.ActiveClaims++
+						continue
+					}
+					if err := rejectClaim(ctx, r.archive, claim, store.VisualOutcome{Kind: OutcomeTerminal, Reason: publication.OutcomeReason}); err != nil {
+						return err
+					}
+				}
+			}
 			result.Terminal++
 			continue
 		}
@@ -564,7 +641,7 @@ func (r *Reconciler) reconcileCandidates(
 		}
 		if getErr == nil && publication.PublishedRevision == document.Revision &&
 			publication.CurrentVectorToken != "" {
-			err := r.archive.RestoreVisualPublication(ctx, store.PreparedVisualPublication{
+			err := restoreClaim(ctx, r.archive, store.PreparedVisualPublication{
 				Claim: claim, RepresentativeAttachmentID: candidate.RepresentativeAttachmentID,
 				Role: candidate.Role, RoleSource: candidate.RoleSource,
 			}, publication.CurrentVectorToken)
@@ -611,12 +688,18 @@ func (r *Reconciler) claimWithStamp(
 	sourceFence int64,
 	expectedContentStamp *string,
 ) (store.VisualWorkClaim, bool, error) {
-	return r.archive.ClaimVisualWork(ctx, store.VisualClaimRequest{
+	claim, acquired, err := r.archive.ClaimVisualWork(ctx, store.VisualClaimRequest{
 		GenerationID: r.config.GenerationID, Owner: owner, ProposedRevision: revision,
 		LeaseOwner: r.config.LeaseOwner, Now: r.config.Now(),
 		LeaseDuration: r.config.LeaseDuration, SourceFence: sourceFence,
 		ExpectedContentStamp: expectedContentStamp,
 	})
+	if err == nil && acquired {
+		if supervisor := supervisorFromContext(ctx); supervisor != nil {
+			supervisor.register(claim)
+		}
+	}
+	return claim, acquired, err
 }
 
 func (r *Reconciler) tombstoneMissingPublications(

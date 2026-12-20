@@ -192,13 +192,14 @@ func (s *Server) runVisualOperation(
 		writeError(w, http.StatusInternalServerError, "visual_operation_scope_failed", "Visual operation request identity is unavailable")
 		return
 	}
-	if err := run(r.Context(), scope); err != nil {
+	ctx := visual.WithOperationReport(r.Context())
+	if err := run(ctx, scope); err != nil {
 		writeError(w, http.StatusBadGateway, errorCode, err.Error())
 		return
 	}
 	// Operation responses feed polling loops after every pass, so they skip
 	// the full coverage scan and report only progress counters.
-	status, err := statusFn(r.Context(), false)
+	status, err := statusFn(ctx, false)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "visual_status_failed", err.Error())
 		return

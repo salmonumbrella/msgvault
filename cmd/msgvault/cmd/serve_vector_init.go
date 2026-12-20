@@ -273,12 +273,20 @@ func runVisualOperation(
 		return operations.TerminalReplayOutcome(terminal)
 	}
 	var result visual.WorkerResult
+	record := visual.StartOperationReport(ctx, vf.Archive)
 	defer func() {
+		record(result)
 		counters := visualEmbeddingCounters(result)
 		pass.checkpoint(ctx, counters)
 		pass.finish(ctx, counters, runErr)
 	}()
-	result, runErr = execute(ctx)
+	if vf.Worker != nil {
+		passCtx, finish := vf.Worker.SupervisePass(ctx)
+		result, runErr = execute(passCtx)
+		runErr = errors.Join(runErr, finish())
+	} else {
+		result, runErr = execute(ctx)
+	}
 	return runErr
 }
 
@@ -466,6 +474,10 @@ func runBuiltinVisualJob(ctx context.Context, vf *visualFeatures, builtin *visua
 			total.Succeeded += result.Succeeded
 			total.Failed += result.Failed
 			total.Skipped += result.Skipped
+			total.CacheHits += result.CacheHits
+			total.ProviderInputs += result.ProviderInputs
+			total.ProviderRequests += result.ProviderRequests
+			total.ProviderInputsUnknown = total.ProviderInputsUnknown || result.ProviderInputsUnknown
 			if err != nil || (result.Published == 0 && result.Terminal == 0 && !result.PageLimitReached) {
 				return total, err
 			}

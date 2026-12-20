@@ -145,6 +145,8 @@ func TestExclusiveLockTablesCoverCascade(t *testing.T) {
 	assert.Contains(cascadeTables, "recording_references", "must traverse messages")
 	assert.Contains(cascadeTables, "source_merge_preserved_attachments", "must traverse attachments")
 	assert.Contains(cascadeTables, "visual_work_claims", "must traverse messages")
+	assert.Contains(cascadeTables, "visual_work_waiters", "must traverse messages")
+	assert.Contains(cascadeTables, "visual_shared_input_refs", "must traverse messages")
 
 	var missing []string
 	for _, tbl := range cascadeTables {

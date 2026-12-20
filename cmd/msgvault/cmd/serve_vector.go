@@ -796,19 +796,25 @@ func newVisualRuntime(
 			if err != nil {
 				return "", fmt.Errorf("install local visual server: %w", err)
 			}
-			resolve := func(offline bool) error {
+			resolve := func(offline bool) (string, error) {
 				args := []string{"--data-dir", dir, "--resolve-model", "nomic-embed-multimodal-v1.5"}
 				if offline {
 					args = append(args, "--offline")
 				}
 				command := exec.CommandContext(ctx, installation.Executable, args...) //nolint:gosec // executable is installed by embedlocal
 				consolewindow.Hide(command)
-				return command.Run()
+				output, err := command.Output()
+				return strings.TrimSpace(string(output)), err
 			}
-			if err := resolve(true); err != nil {
-				if err := resolve(false); err != nil {
-					return "", fmt.Errorf("resolve local visual model: %w", err)
-				}
+			resolved, err := resolve(true)
+			if err != nil {
+				resolved, err = resolve(false)
+			}
+			if err != nil {
+				return "", fmt.Errorf("resolve local visual model: %w", err)
+			}
+			if resolved != vector.BuiltinVisualModel {
+				return "", fmt.Errorf("resolved local visual model does not match configured model")
 			}
 			return localEmbeddingEndpointRestarting(ctx, embedlocal.Options{DataDir: dir, Executable: installation.Executable, Model: "nomic-embed-text", SkipOllama: true})
 		}
@@ -876,12 +882,8 @@ func newVisualRuntime(
 	reconciler, err := visual.NewReconciler(mainStore, opener, visual.ReconcileConfig{
 		GenerationID: generation.ID, ConsumerKey: consumerKey,
 		MessageTypes: buildScope.MessageTypes, SourceIDs: buildScope.SourceIDs,
-		// Two maximum-size media items remain below the provider's 64 MiB
-		// encoded-request ceiling. The reconciler enforces this as a per-pass
-		// OWNER cap (not just a message page size), so each scheduled pass is
-		// bounded by two paid owners and roughly 40 MiB of decoded media even
-		// when one message carries many standalone attachments.
-		PageSize: 2, LeaseOwner: consumerKey, LeaseDuration: leaseDuration,
+		// Bound media memory while each owner gets its own preparation deadline.
+		PageSize: 1, LeaseOwner: consumerKey, LeaseDuration: leaseDuration,
 		MediaPolicy: mediaPolicy,
 		ContextPolicy: visual.ContextPolicy{ExcludeContext: vecCfg.Multimodal.UsesKit(), MaxChars: vecCfg.Multimodal.MaxContextChars,
 			InputVersion: fingerprint, EligibilityVersion: fingerprint},
@@ -889,14 +891,9 @@ func newVisualRuntime(
 	if err != nil {
 		return nil, err
 	}
-	// Batches beyond one item need the probed batch capability.
-	maxBatch := 1
-	if slices.Contains(provider.AuthorizedCapabilities(), voyage.CapabilityBatchLimits) {
-		maxBatch = 2
-	}
 	worker, err := visual.NewWorker(mainStore, provider, visualBackend, visual.WorkerConfig{
 		Dimension: vecCfg.Multimodal.Dimension, ProviderTimeout: providerTimeout,
-		LeaseDuration: leaseDuration, MaxBatchItems: maxBatch,
+		LeaseDuration: leaseDuration, MaxBatchItems: 1,
 	})
 	if err != nil {
 		return nil, err

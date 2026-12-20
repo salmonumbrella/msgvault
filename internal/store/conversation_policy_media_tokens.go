@@ -17,6 +17,7 @@ func (s *Store) CheckConversationPolicyVisualTokensTx(ctx context.Context, tx Co
  SELECT 1 FROM visual_publications vp
  JOIN visual_generations g ON g.id=vp.generation_id
  JOIN visual_work_claims wc ON wc.generation_id=vp.generation_id AND wc.message_id=vp.message_id AND wc.blob_hash=vp.blob_hash AND wc.media_input_key=vp.media_input_key AND wc.proposed_revision=vp.prepared_revision AND wc.source_fence=vp.source_fence
+ JOIN visual_work_waiters vw ON vw.generation_id=wc.generation_id AND vw.message_id=wc.message_id AND vw.blob_hash=wc.blob_hash AND vw.media_input_key=wc.media_input_key AND vw.proposed_revision=wc.proposed_revision AND vw.fencing_token=wc.fencing_token AND vw.waiter_token=SUBSTR(vp.pending_vector_token,1,32)
  JOIN messages m ON m.id=vp.message_id
  JOIN attachments a ON a.id=vp.representative_attachment_id AND a.message_id=m.id
  WHERE vp.pending_vector_token=? AND g.state IN ('building','active') AND wc.lease_expires_at>?

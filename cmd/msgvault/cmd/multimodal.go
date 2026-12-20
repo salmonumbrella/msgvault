@@ -180,6 +180,16 @@ var multimodalStatusCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("write visual status: %w", err)
 		}
+		if coverage := status.InputCoverage; coverage != nil {
+			label := ""
+			if !coverage.Complete {
+				label = " (partial)"
+			}
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Eligible occurrences: %d  distinct inputs: %d%s\n",
+				coverage.EligibleOccurrences, coverage.DistinctInputs, label); err != nil {
+				return fmt.Errorf("write visual coverage: %w", err)
+			}
+		}
 		return nil
 	},
 }
@@ -197,6 +207,20 @@ var multimodalBuildCmd = &cobra.Command{
 var multimodalResumeCmd = &cobra.Command{
 	Use: cmdUseResume, Short: "Resume a consented visual attachment build", Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error { return runVisualBuildLoop(cmd, false) },
+}
+
+func printVisualOperation(w io.Writer, usage *visual.OperationUsage) {
+	if usage == nil {
+		return
+	}
+	count := func(value *int64) string {
+		if value == nil {
+			return "unavailable"
+		}
+		return strconv.FormatInt(*value, 10)
+	}
+	_, _ = fmt.Fprintf(w, "visual pass: %d cache hits, provider inputs %s, provider requests %s\n",
+		usage.CacheHits, count(usage.ProviderInputs), count(usage.ProviderRequests))
 }
 
 func runVisualBuildLoop(cmd *cobra.Command, consent bool) error {
@@ -217,9 +241,10 @@ func runVisualBuildLoop(cmd *cobra.Command, consent bool) error {
 		if err != nil {
 			return err
 		}
+		printVisualOperation(cmd.ErrOrStderr(), status.Operation)
 		if status.ReconciliationComplete {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "visual embeddings: %d/%d current, %d stale, journal lag %d\n",
-				status.Current, status.Eligible, status.Stale, status.JournalLag)
+				status.Current, status.ConvergenceTotal, status.Stale, status.JournalLag)
 		} else {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "visual embeddings: baseline scan in progress (journal cursor %d/%d)\n",
 				status.JournalCursor, status.JournalHighWater)
@@ -249,6 +274,7 @@ var multimodalRetryCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		printVisualOperation(cmd.ErrOrStderr(), status.Operation)
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "Retried message %d in generation #%d\n", multimodalRetryMessageID, status.Generation.ID)
 		if err != nil {
 			return fmt.Errorf("write visual retry status: %w", err)
