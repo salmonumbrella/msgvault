@@ -15175,21 +15175,32 @@ type PersonPaymentResult struct {
 }
 
 type PersonPaymentVersion struct {
-	AttachmentID *int64              `json:"attachment_id,omitempty"`
-	ID           int64               `json:"id"`
-	Instructions PaymentInstructions `json:"instructions"`
-	MessageID    int64               `json:"message_id"`
-	RetiredAt    *time.Time          `json:"retired_at,omitempty"`
-	Sender       string              `json:"sender" validate:"required"`
-	SenderBound  bool                `json:"sender_bound"`
-	SenderID     int64               `json:"sender_id"`
-	SentAt       time.Time           `json:"sent_at" validate:"required"`
-	SupersededBy *int64              `json:"superseded_by,omitempty"`
-	ValidFrom    time.Time           `json:"valid_from" validate:"required"`
+	AttachmentHash *string `json:"attachment_hash,omitzero"`
+	AttachmentID   *int64  `json:"attachment_id,omitempty"`
+
+	// EvidenceStatus Original evidence metadata is available, changed, unavailable or unverified (hashless attachment).
+	EvidenceStatus   string              `json:"evidence_status" validate:"required"`
+	ID               int64               `json:"id"`
+	Instructions     PaymentInstructions `json:"instructions"`
+	MessageID        int64               `json:"message_id"`
+	RetiredAt        *time.Time          `json:"retired_at,omitempty"`
+	Sender           string              `json:"sender" validate:"required"`
+	SenderBound      bool                `json:"sender_bound"`
+	SenderID         *int64              `json:"sender_id,omitempty"`
+	SentAt           time.Time           `json:"sent_at" validate:"required"`
+	SourceIdentifier string              `json:"source_identifier" validate:"required"`
+	SourceMessageID  *string             `json:"source_message_id,omitzero"`
+	SourcePartKey    *string             `json:"source_part_key,omitzero"`
+	SourceType       string              `json:"source_type" validate:"required"`
+	SupersededBy     *int64              `json:"superseded_by,omitempty"`
+	ValidFrom        time.Time           `json:"valid_from" validate:"required"`
 }
 
 func (p PersonPaymentVersion) Validate() error {
 	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.EvidenceStatus, "required"); err != nil {
+		errors = errors.Append("EvidenceStatus", err)
+	}
 	if v, ok := any(p.Instructions).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Instructions", err)
@@ -15200,6 +15211,12 @@ func (p PersonPaymentVersion) Validate() error {
 	}
 	if err := typesValidator.Var(p.SentAt, "required"); err != nil {
 		errors = errors.Append("SentAt", err)
+	}
+	if err := typesValidator.Var(p.SourceIdentifier, "required"); err != nil {
+		errors = errors.Append("SourceIdentifier", err)
+	}
+	if err := typesValidator.Var(p.SourceType, "required"); err != nil {
+		errors = errors.Append("SourceType", err)
 	}
 	if err := typesValidator.Var(p.ValidFrom, "required"); err != nil {
 		errors = errors.Append("ValidFrom", err)

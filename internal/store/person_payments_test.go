@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,6 +48,7 @@ func TestPersonPaymentHistory(t *testing.T) {
 	assert.Equal(t, first, list[0].ID)
 	assert.True(t, list[0].SenderBound)
 	assert.Equal(t, &attachment, list[0].AttachmentID)
+	assert.Equal(t, "unverified", list[0].EvidenceStatus)
 	assert.Equal(t, second, list[1].ID)
 	assert.False(t, list[1].SenderBound)
 	assert.True(t, sent.Equal(list[0].ValidFrom))
@@ -179,4 +181,106 @@ func TestPersonPaymentProtectsCardDAVDeletionButAllowsRefresh(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, history, 1)
 	assert.Equal(t, "private-sentinel", history[0].Instructions.Handle)
+}
+
+func TestPersonPaymentRankAfterParticipantConsolidation(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	oldID := f.EnsureParticipant("alias@example.com", "Alex", "example.com")
+	newID := f.EnsureParticipant("alex@example.com", "Alex", "example.com")
+	person, _, err := f.Store.CreatePersonFromParticipant(oldID)
+	require.NoError(t, err)
+	for i, from := range []string{"alias@example.com", "forwarder@example.com"} {
+		msg := f.PersistEmail(storetest.EmailSpec{From: from, SentAt: time.Unix(int64(1000+i), 0)})
+		_, err = f.Store.WritePersonPayment(ctx, person.ID, 0, &store.PersonPaymentInput{
+			MessageID: msg, Instructions: store.PaymentInstructions{Method: "zelle", Handle: from}})
+		require.NoError(t, err)
+	}
+	require.NoError(t, f.Store.MergeParticipantsContext(ctx, oldID, newID))
+	list, err := f.Store.ListPersonPayments(ctx, person.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	assert.True(t, list[0].SenderBound)
+	assert.Equal(t, &newID, list[0].SenderID)
+	assert.Equal(t, "alias@example.com", list[0].Sender)
+	assert.False(t, list[1].SenderBound)
+}
+
+func TestPersonPaymentEvidenceAfterAttachmentRefreshAndReuse(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	st := f.Store
+	person, _, err := st.CreatePersonFromParticipant(f.EnsureParticipant("alex@example.com", "Alex", "example.com"))
+	require.NoError(t, err)
+	msg := f.PersistEmail(storetest.EmailSpec{From: "alex@example.com", SentAt: time.Unix(1000, 0)})
+	write := store.AttachmentWrite{Filename: "invoice.pdf", SourcePartKey: "mime:1", Role: store.AttachmentRoleStandalone}
+	save := func(hash string) int64 {
+		t.Helper()
+		write.ContentHash = hash
+		write.StoragePath = hash[:2] + "/" + hash
+		require.NoError(t, st.UpsertAttachmentRecord(ctx, msg, write))
+		var id int64
+		require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind("SELECT id FROM attachments WHERE message_id = ?"), msg).Scan(&id))
+		return id
+	}
+	original := strings.Repeat("ab", 32)
+	attachment := save(original)
+	input := store.PersonPaymentInput{MessageID: msg, AttachmentID: &attachment,
+		Instructions: store.PaymentInstructions{Method: "wise", Handle: "example"}}
+	_, err = st.WritePersonPayment(ctx, person.ID, 0, &input)
+	require.NoError(t, err)
+	check := func(status string) {
+		t.Helper()
+		list, err := st.ListPersonPayments(ctx, person.ID)
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		assert.Equal(t, status, list[0].EvidenceStatus)
+		assert.Equal(t, &original, list[0].AttachmentHash)
+		assert.Equal(t, &write.SourcePartKey, list[0].SourcePartKey)
+		assert.Equal(t, &attachment, list[0].AttachmentID)
+	}
+	check("available")
+	require.Equal(t, attachment, save(strings.Repeat("cd", 32)))
+	check("changed")
+	_, err = st.DB().ExecContext(ctx, st.Rebind("DELETE FROM attachments WHERE id = ?"), attachment)
+	require.NoError(t, err)
+	replacement := save(original)
+	if !st.IsPostgreSQL() {
+		require.Equal(t, attachment, replacement)
+	}
+	check("unavailable")
+}
+
+func TestPersonPaymentEvidenceAfterPurgeAndReimport(t *testing.T) {
+	f := storetest.New(t)
+	st := f.Store
+	if st.IsPostgreSQL() {
+		t.Skip("Message purge and automatic ID reuse are SQLite-only")
+	}
+	ctx := t.Context()
+	person, _, err := st.CreatePersonFromParticipant(f.EnsureParticipant("alex@example.com", "Alex", "example.com"))
+	require.NoError(t, err)
+	email := storetest.EmailSpec{From: "alex@example.com", SentAt: time.Unix(1000, 0)}
+	msg := f.PersistEmail(email)
+	_, err = st.WritePersonPayment(ctx, person.ID, 0, &store.PersonPaymentInput{
+		MessageID: msg, Instructions: store.PaymentInstructions{Method: "wise", Handle: "example"}})
+	require.NoError(t, err)
+	before, err := st.ListPersonPayments(ctx, person.ID)
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	require.NotNil(t, before[0].SourceMessageID)
+	require.Equal(t, "available", before[0].EvidenceStatus)
+	filter := store.PurgeFilter{MessageIDs: []int64{msg}}
+	plan, err := st.PlanPurgeContext(ctx, filter)
+	require.NoError(t, err)
+	deleted, err := st.ExecutePurgeContext(ctx, filter, plan.Total, plan.Digest)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), deleted)
+	require.Equal(t, msg, f.PersistEmail(email))
+	after, err := st.ListPersonPayments(ctx, person.ID)
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	assert.Equal(t, "unavailable", after[0].EvidenceStatus)
+	assert.Equal(t, before[0].SourceMessageID, after[0].SourceMessageID)
+	assert.Equal(t, storetest.OwnerAddress, after[0].SourceIdentifier)
 }

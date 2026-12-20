@@ -1213,31 +1213,6 @@ CREATE TABLE IF NOT EXISTS person_uid_aliases (
     created_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Keep the original UID across reversible merges. Evidence is a snapshot:
--- deleting an archived message must not erase the basis for a confirmation.
-CREATE TABLE IF NOT EXISTS person_payment_versions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    person_uid TEXT NOT NULL,
-    instructions TEXT NOT NULL,
-    message_id INTEGER NOT NULL,
-    attachment_id INTEGER,
-    sender_id INTEGER NOT NULL,
-    sender TEXT NOT NULL,
-    sent_at DATETIME NOT NULL,
-    valid_from DATETIME NOT NULL,
-    retired_at DATETIME,
-    superseded_by INTEGER REFERENCES person_payment_versions(id)
-);
-CREATE INDEX IF NOT EXISTS idx_person_payment_versions_uid ON person_payment_versions(person_uid);
-
-CREATE TABLE IF NOT EXISTS person_payment_reads (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    person_uid TEXT NOT NULL,
-    read_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    actor TEXT NOT NULL,
-    version_count INTEGER NOT NULL
-);
-
 -- Lossless remote CardDAV ledger. The href, not the remote UID, is the
 -- durable resource identity. Remote bytes remain available even when a
 -- lookup-only card is deliberately left unbound.
@@ -1668,6 +1643,42 @@ CREATE TABLE IF NOT EXISTS attachments (
     encryption_version INTEGER DEFAULT 0,
 
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Keep the original UID across reversible merges. Evidence is a snapshot:
+-- deleting an archived message must not erase the basis for a confirmation.
+CREATE TABLE IF NOT EXISTS person_payment_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_uid TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    message_id INTEGER NOT NULL,
+    attachment_id INTEGER,
+    -- Detached IDs above remain historical even if SQLite reuses a row ID.
+    live_message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+    live_attachment_id INTEGER REFERENCES attachments(id) ON DELETE SET NULL,
+    source_type TEXT NOT NULL,
+    source_identifier TEXT NOT NULL,
+    source_message_id TEXT,
+    source_part_key TEXT,
+    attachment_hash TEXT,
+    sender_id INTEGER REFERENCES participants(id) ON DELETE SET NULL,
+    sender TEXT NOT NULL,
+    sent_at DATETIME NOT NULL,
+    valid_from DATETIME NOT NULL,
+    retired_at DATETIME,
+    superseded_by INTEGER REFERENCES person_payment_versions(id)
+);
+CREATE INDEX IF NOT EXISTS idx_person_payment_versions_uid ON person_payment_versions(person_uid);
+CREATE INDEX IF NOT EXISTS idx_person_payment_versions_message ON person_payment_versions(live_message_id);
+CREATE INDEX IF NOT EXISTS idx_person_payment_versions_attachment ON person_payment_versions(live_attachment_id);
+CREATE INDEX IF NOT EXISTS idx_person_payment_versions_sender ON person_payment_versions(sender_id);
+
+CREATE TABLE IF NOT EXISTS person_payment_reads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_uid TEXT NOT NULL,
+    read_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    actor TEXT NOT NULL,
+    version_count INTEGER NOT NULL
 );
 
 -- ============================================================================

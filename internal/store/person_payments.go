@@ -44,17 +44,23 @@ type PersonPaymentInput struct {
 }
 
 type PersonPaymentVersion struct {
-	ID           int64               `json:"id"`
-	Instructions PaymentInstructions `json:"instructions"`
-	MessageID    int64               `json:"message_id"`
-	AttachmentID *int64              `json:"attachment_id,omitzero" nullable:"false"`
-	SenderID     int64               `json:"sender_id"`
-	Sender       string              `json:"sender"`
-	SenderBound  bool                `json:"sender_bound"`
-	SentAt       time.Time           `json:"sent_at"`
-	ValidFrom    time.Time           `json:"valid_from"`
-	RetiredAt    *time.Time          `json:"retired_at,omitzero" nullable:"false"`
-	SupersededBy *int64              `json:"superseded_by,omitzero" nullable:"false"`
+	ID               int64               `json:"id"`
+	Instructions     PaymentInstructions `json:"instructions"`
+	MessageID        int64               `json:"message_id"`
+	AttachmentID     *int64              `json:"attachment_id,omitzero" nullable:"false"`
+	SourceType       string              `json:"source_type"`
+	SourceIdentifier string              `json:"source_identifier"`
+	SourceMessageID  *string             `json:"source_message_id,omitzero" nullable:"false"`
+	SourcePartKey    *string             `json:"source_part_key,omitzero" nullable:"false"`
+	AttachmentHash   *string             `json:"attachment_hash,omitzero" nullable:"false"`
+	EvidenceStatus   string              `json:"evidence_status" doc:"Original evidence metadata is available, changed, unavailable or unverified (hashless attachment)."`
+	SenderID         *int64              `json:"sender_id,omitzero" nullable:"false"`
+	Sender           string              `json:"sender"`
+	SenderBound      bool                `json:"sender_bound"`
+	SentAt           time.Time           `json:"sent_at"`
+	ValidFrom        time.Time           `json:"valid_from"`
+	RetiredAt        *time.Time          `json:"retired_at,omitzero" nullable:"false"`
+	SupersededBy     *int64              `json:"superseded_by,omitzero" nullable:"false"`
 }
 
 func (p PaymentInstructions) valid() bool {
@@ -147,24 +153,27 @@ func (s *Store) WritePersonPayment(ctx context.Context, personID, previousID int
 }
 
 func insertPersonPaymentTx(ctx context.Context, tx *loggedTx, uid string, input *PersonPaymentInput) (int64, error) {
-	var senderID int64
-	var sender string
-	var sentAt time.Time
-	err := tx.QueryRowContext(ctx, `SELECT p.id, COALESCE(NULLIF(p.email_address,''), NULLIF(p.phone_number,''), p.display_name, ''), m.sent_at
+	var evidence PersonPaymentVersion
+	err := tx.QueryRowContext(ctx, `SELECT p.id,
+		COALESCE(NULLIF(p.email_address,''), NULLIF(p.phone_number,''), p.display_name, ''), m.sent_at,
+		src.source_type, src.identifier, m.source_message_id, a.source_part_key, a.content_hash
 		FROM messages m JOIN participants p ON p.id = m.sender_id
-		WHERE m.id = ? AND m.sent_at IS NOT NULL AND
-		(? = FALSE OR EXISTS (SELECT 1 FROM attachments a WHERE a.id = ? AND a.message_id = m.id))`,
-		input.MessageID, input.AttachmentID != nil, input.AttachmentID).Scan(&senderID, &sender, &sentAt)
+		JOIN sources src ON src.id = m.source_id
+		LEFT JOIN attachments a ON a.id = ? AND a.message_id = m.id
+		WHERE m.id = ? AND m.sent_at IS NOT NULL AND (? = FALSE OR a.id IS NOT NULL)`,
+		input.AttachmentID, input.MessageID, input.AttachmentID != nil).Scan(
+		&evidence.SenderID, &evidence.Sender, &evidence.SentAt, &evidence.SourceType,
+		&evidence.SourceIdentifier, &evidence.SourceMessageID, &evidence.SourcePartKey, &evidence.AttachmentHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrPaymentInput
 	}
 	if err != nil {
 		return 0, err
 	}
-	if strings.TrimSpace(sender) == "" || sentAt.IsZero() {
+	if strings.TrimSpace(evidence.Sender) == "" || evidence.SentAt.IsZero() {
 		return 0, ErrPaymentInput
 	}
-	validFrom := sentAt
+	validFrom := evidence.SentAt
 	if input.ValidFrom != nil {
 		validFrom = *input.ValidFrom
 	}
@@ -174,8 +183,13 @@ func insertPersonPaymentTx(ctx context.Context, tx *loggedTx, uid string, input 
 	}
 	var id int64
 	err = tx.QueryRowContext(ctx, `INSERT INTO person_payment_versions
-		(person_uid,instructions,message_id,attachment_id,sender_id,sender,sent_at,valid_from)
-		VALUES (?,?,?,?,?,?,?,?) RETURNING id`, uid, string(payload), input.MessageID, input.AttachmentID, senderID, sender, sentAt.UTC(), validFrom.UTC()).Scan(&id)
+		(person_uid, instructions, message_id, attachment_id, live_message_id, live_attachment_id,
+		source_type, source_identifier, source_message_id, source_part_key, attachment_hash,
+		sender_id, sender, sent_at, valid_from)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		uid, string(payload), input.MessageID, input.AttachmentID, input.MessageID, input.AttachmentID,
+		evidence.SourceType, evidence.SourceIdentifier, evidence.SourceMessageID, evidence.SourcePartKey,
+		evidence.AttachmentHash, evidence.SenderID, evidence.Sender, evidence.SentAt.UTC(), validFrom.UTC()).Scan(&id)
 	return id, err
 }
 
@@ -188,10 +202,24 @@ func (s *Store) ListPersonPayments(ctx context.Context, personID int64) ([]Perso
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT v.id, v.instructions, v.message_id, v.attachment_id,
+			v.source_type, v.source_identifier, v.source_message_id, v.source_part_key, v.attachment_hash,
 			v.sender_id, v.sender, v.sent_at, v.valid_from, v.retired_at, v.superseded_by,
-			EXISTS (SELECT 1 FROM person_participants pp WHERE pp.person_id = ? AND pp.participant_id = v.sender_id) AS sender_bound
-			FROM person_payment_versions v WHERE person_uid IN (`+personUIDsSQL+`)
-			ORDER BY (retired_at IS NULL) DESC, sender_bound DESC, valid_from DESC, id DESC`, personID, personID, personID)
+			EXISTS (SELECT 1 FROM person_participants pp WHERE pp.person_id = ? AND pp.participant_id = v.sender_id) AS sender_bound,
+			CASE
+				WHEN m.id IS NULL OR (v.attachment_id IS NOT NULL AND a.id IS NULL) THEN 'unavailable'
+				WHEN src.source_type <> v.source_type OR src.identifier <> v.source_identifier
+					OR m.source_message_id IS DISTINCT FROM v.source_message_id
+					OR a.source_part_key IS DISTINCT FROM v.source_part_key
+					OR a.content_hash IS DISTINCT FROM v.attachment_hash THEN 'changed'
+				WHEN v.attachment_id IS NOT NULL AND COALESCE(v.attachment_hash, '') = '' THEN 'unverified'
+				ELSE 'available'
+			END
+			FROM person_payment_versions v
+			LEFT JOIN messages m ON m.id = v.live_message_id
+			LEFT JOIN sources src ON src.id = m.source_id
+			LEFT JOIN attachments a ON a.id = v.live_attachment_id AND a.message_id = m.id
+			WHERE v.person_uid IN (`+personUIDsSQL+`)
+			ORDER BY (v.retired_at IS NULL) DESC, sender_bound DESC, v.valid_from DESC, v.id DESC`, personID, personID, personID)
 		if err != nil {
 			return err
 		}
@@ -200,8 +228,9 @@ func (s *Store) ListPersonPayments(ctx context.Context, personID int64) ([]Perso
 			var v PersonPaymentVersion
 			var payload string
 			if err := rows.Scan(&v.ID, &payload, &v.MessageID, &v.AttachmentID,
+				&v.SourceType, &v.SourceIdentifier, &v.SourceMessageID, &v.SourcePartKey, &v.AttachmentHash,
 				&v.SenderID, &v.Sender, &v.SentAt, &v.ValidFrom,
-				&v.RetiredAt, &v.SupersededBy, &v.SenderBound); err != nil {
+				&v.RetiredAt, &v.SupersededBy, &v.SenderBound, &v.EvidenceStatus); err != nil {
 				return err
 			}
 			if err := json.Unmarshal([]byte(payload), &v.Instructions); err != nil {

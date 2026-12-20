@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/store"
@@ -34,7 +33,7 @@ func (s *Server) registerPersonPaymentRoutes(api huma.API) {
 	} {
 		addPersonIDParameter(&op)
 		if op.Method == http.MethodPut || op.Method == http.MethodDelete {
-			op.Parameters = append(op.Parameters, &huma.Param{Name: "version_id", In: pathKey, Required: true, Description: "Current payment version ID", Schema: &huma.Schema{Type: huma.TypeInteger, Format: formatInt64}})
+			addPositiveInt64PathParameter(&op, "version_id", "Current payment version ID")
 		}
 		if op.Method == http.MethodPost || op.Method == http.MethodPut {
 			op.RequestBody = jsonRequestBodyFor[store.PersonPaymentInput](api)
@@ -72,12 +71,10 @@ func (s *Server) handlePersonPayments(w http.ResponseWriter, r *http.Request) {
 	}
 	var previousID int64
 	if r.Method != http.MethodPost {
-		id, err := strconv.ParseInt(r.PathValue("version_id"), 10, 64)
-		if err != nil || id <= 0 {
-			writeError(w, http.StatusBadRequest, "invalid_version", "Expected a positive version ID")
+		previousID, ok = positiveInt64PathID(w, r, "version_id", "invalid_version", "Version ID")
+		if !ok {
 			return
 		}
-		previousID = id
 	}
 	var input *store.PersonPaymentInput
 	if r.Method != http.MethodDelete {

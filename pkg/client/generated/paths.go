@@ -831,7 +831,11 @@ type RetirePersonPaymentPath struct {
 	ID int64 `json:"id"`
 
 	// VersionID Current payment version ID
-	VersionID int64 `json:"version_id"`
+	VersionID int64 `json:"version_id" validate:"gte=1"`
+}
+
+func (r RetirePersonPaymentPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
 type EditPersonPaymentPath struct {
@@ -839,7 +843,11 @@ type EditPersonPaymentPath struct {
 	ID int64 `json:"id"`
 
 	// VersionID Current payment version ID
-	VersionID int64 `json:"version_id"`
+	VersionID int64 `json:"version_id" validate:"gte=1"`
+}
+
+func (e EditPersonPaymentPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(e))
 }
 
 type GetPersonStructuredProfilePath struct {

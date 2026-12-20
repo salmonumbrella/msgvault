@@ -6187,6 +6187,10 @@ func (s *Store) mergeParticipantsTx(ctx context.Context, tx *loggedTx, oldID, ne
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET sender_id = ? WHERE sender_id = ?`, newID, oldID); err != nil {
 		return err
 	}
+	// Keep the sender label as confirmed, but follow the surviving participant for ranking.
+	if _, err := tx.ExecContext(ctx, `UPDATE person_payment_versions SET sender_id = ? WHERE sender_id = ?`, newID, oldID); err != nil {
+		return err
+	}
 	// Drop old rows that would collide with an existing row of the new
 	// participant, then repoint the remainder.
 	if err := repointReactionSourceEvents(ctx, tx, oldID, newID); err != nil {

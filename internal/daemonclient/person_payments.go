@@ -2,7 +2,6 @@ package daemonclient
 
 import (
 	"context"
-	"errors"
 
 	apiclient "go.kenn.io/msgvault/pkg/client"
 	"go.kenn.io/msgvault/pkg/client/generated"
@@ -17,9 +16,6 @@ func (c *Client) ListPersonPayments(ctx context.Context, personID int64) (*gener
 	if err != nil {
 		return nil, err
 	}
-	if resp.JSON200 == nil {
-		return nil, errors.New("empty payment response")
-	}
 	return resp.JSON200, nil
 }
 
@@ -31,9 +27,6 @@ func (c *Client) AddPersonPayment(ctx context.Context, personID int64, input gen
 	})
 	if err != nil {
 		return nil, err
-	}
-	if resp.JSON200 == nil {
-		return nil, errors.New("empty payment response")
 	}
 	return resp.JSON200, nil
 }
@@ -47,9 +40,6 @@ func (c *Client) EditPersonPayment(ctx context.Context, personID, versionID int6
 	if err != nil {
 		return nil, err
 	}
-	if resp.JSON200 == nil {
-		return nil, errors.New("empty payment response")
-	}
 	return resp.JSON200, nil
 }
 
@@ -61,9 +51,6 @@ func (c *Client) RetirePersonPayment(ctx context.Context, personID, versionID in
 	})
 	if err != nil {
 		return nil, err
-	}
-	if resp.JSON200 == nil {
-		return nil, errors.New("empty payment response")
 	}
 	return resp.JSON200, nil
 }

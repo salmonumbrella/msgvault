@@ -73,6 +73,16 @@ func TestPersonPaymentCLIThroughDaemon(t *testing.T) {
 	assert.Contains(t, output, "@private-sentinel")
 	assert.Contains(t, output, "@replacement")
 	assert.Contains(t, output, "superseded_by")
+	assert.Contains(t, output, `"evidence_status":"available"`)
+	assert.Contains(t, output, `"source_identifier":"test@example.com"`)
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		invalid := httptest.NewRequest(method, "/api/v1/people/"+personID+"/payments/0", strings.NewReader(input))
+		invalid.Header.Set("Content-Type", "application/json")
+		denied := httptest.NewRecorder()
+		srv.Router().ServeHTTP(denied, invalid)
+		assert.Equal(t, http.StatusBadRequest, denied.Code)
+		assert.Contains(t, denied.Body.String(), "invalid_version")
+	}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/people/"+personID+"/payments", strings.NewReader(`{"private-sentinel":true}`))
 	req.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()

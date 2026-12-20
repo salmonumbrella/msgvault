@@ -15433,9 +15433,14 @@ components:
     PersonPaymentVersion:
       additionalProperties: true
       properties:
+        attachment_hash:
+          type: string
         attachment_id:
           format: int64
           type: integer
+        evidence_status:
+          description: Original evidence metadata is available, changed, unavailable or unverified (hashless attachment).
+          type: string
         id:
           format: int64
           type: integer
@@ -15457,6 +15462,14 @@ components:
         sent_at:
           format: date-time
           type: string
+        source_identifier:
+          type: string
+        source_message_id:
+          type: string
+        source_part_key:
+          type: string
+        source_type:
+          type: string
         superseded_by:
           format: int64
           type: integer
@@ -15467,7 +15480,9 @@ components:
         - id
         - instructions
         - message_id
-        - sender_id
+        - source_type
+        - source_identifier
+        - evidence_status
         - sender
         - sender_bound
         - sent_at
@@ -34343,6 +34358,7 @@ paths:
           required: true
           schema:
             format: int64
+            minimum: 1
             type: integer
       responses:
         "200":
@@ -34396,6 +34412,7 @@ paths:
           required: true
           schema:
             format: int64
+            minimum: 1
             type: integer
       requestBody:
         content:

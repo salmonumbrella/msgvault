@@ -238,7 +238,7 @@ func (s *Server) handleGetPersonMerge(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	mergeID, ok := personMergePositivePathID(w, r, "merge_id", "invalid_merge_id", "Merge ID")
+	mergeID, ok := positiveInt64PathID(w, r, "merge_id", "invalid_merge_id", "Merge ID")
 	if !ok {
 		return
 	}
@@ -256,7 +256,7 @@ func (s *Server) handleGetPersonMergeSnapshot(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	mergeID, ok := personMergePositivePathID(w, r, "merge_id", "invalid_merge_id", "Merge ID")
+	mergeID, ok := positiveInt64PathID(w, r, "merge_id", "invalid_merge_id", "Merge ID")
 	if !ok {
 		return
 	}
@@ -280,7 +280,7 @@ func (s *Server) handleDecidePersonMergeCandidate(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
-	candidateID, ok := personMergePositivePathID(
+	candidateID, ok := positiveInt64PathID(
 		w, r, "candidate_id", "invalid_candidate_id", "Candidate ID",
 	)
 	if !ok {
@@ -500,7 +500,7 @@ func personOperationIdempotencyKey(w http.ResponseWriter, r *http.Request) (stri
 	return value, true
 }
 
-func personMergePositivePathID(
+func positiveInt64PathID(
 	w http.ResponseWriter, r *http.Request, name, code, label string,
 ) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)

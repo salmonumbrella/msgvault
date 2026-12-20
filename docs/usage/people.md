@@ -531,7 +531,17 @@ so leading zeros survive.
 Other optional wire fields include `bank_address`, `swift_bic`, `transit`,
 `institution`, `intermediary_bank` and `reference`. An optional `attachment_id`
 must belong to the message. The effective date defaults to the message time.
-The archive retains the sender and date even if the source is removed.
+The archive retains the sender, date, source account, provider message ID
+and available attachment key and content hash even if the source is removed.
+
+Check `evidence_status` before following a message or attachment ID. The IDs
+describe the original confirmation. A purge can free them for unrelated rows.
+`available` means the original rows still exist and their source identifiers
+and attachment hash match. It does not verify the message body. `unavailable`
+means a row was removed or detached, `changed` means the identifiers or hash
+differ, and `unverified` means the attachment had no archived hash. The
+original sender label stays fixed when participants merge. The sender ID
+and link to the person follow the surviving participant.
 
 The JSON list shows current versions before retired ones. Each group puts
 senders currently linked to the person first, then sorts by newest effective
