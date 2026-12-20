@@ -1009,17 +1009,17 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 			if tailProbeComplete {
 				beforeErrors := sum.FetchErrors
 				err = imp.refreshQuietReceipts(ctx, cc, reconcileCutoff, sum)
-				if err != nil || sum.Stopped || sum.FetchErrors != beforeErrors {
+				if err != nil || sum.Stopped {
 					return 0, false, err
 				}
+				// Retry a failed receipt check without blocking older history.
+				tailProbeComplete = sum.FetchErrors == beforeErrors
 			}
 			if !reopened {
 				imp.flushReplies(ctx, cc, sum)
 				return sum.MessagesProcessed - before, tailProbeComplete, nil
 			}
 		}
-		// Keep Done until the head check succeeds so a failed check retries
-		// as a quiet visit instead of resuming only the older backfill.
 		if reopened {
 			cs.Done = false
 			sum.ChatsReopened++
@@ -1538,7 +1538,7 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return false, false, ctxErr
 			}
-			if err := imp.refreshPageStatus(ctx, cc, page.Items, archived); err != nil {
+			if err := imp.refreshPageStatus(ctx, cc, page.Items, archived, sum); err != nil {
 				return false, false, err
 			}
 			for _, id := range ids {
@@ -2031,7 +2031,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			return err
 		}
 		if receiptsOnly {
-			return imp.refreshPageStatus(ctx, cc, page.Items, existing)
+			return imp.refreshPageStatus(ctx, cc, page.Items, existing, sum)
 		}
 		archived, err := imp.store.StoredMessagesContext(ctx, cc.sourceID, rawArchiveFormat, ownedIDs)
 		if err != nil {
@@ -2046,8 +2046,12 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 				// Older rows already on this page can gain receipts. Do not
 				// ingest older history or follow another page for them.
 				if prior, ok := archived[m.ID]; ok {
-					if err := imp.refreshStatus(ctx, cc, prior.ID, m); err != nil {
+					changed, err := imp.refreshStatus(ctx, cc, prior.ID, m)
+					if err != nil {
 						return err
+					}
+					if changed {
+						sum.MessagesUpdated++
 					}
 				}
 				continue
@@ -2062,8 +2066,14 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 				}
 				if unchanged {
 					// Raw JSON can predate the receipt projection.
-					if err := imp.refreshStatus(ctx, cc, prior.ID, m); err != nil {
+					changed, err := imp.refreshStatus(ctx, cc, prior.ID, m)
+					if err != nil {
 						return err
+					}
+					if changed {
+						sum.MessagesUpdated++
+					} else {
+						sum.MessagesUnchanged++
 					}
 					// A reply archived before its parent links to nothing.
 					// Retry the link until the parent arrives; the chat's
@@ -2071,7 +2081,6 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 					if m.LinkedMessageID != "" && !prior.ReplyToMessageID.Valid {
 						cc.cs.PendingReplies = append(cc.cs.PendingReplies, [2]string{m.ID, m.LinkedMessageID})
 					}
-					sum.MessagesUnchanged++
 					continue
 				}
 			} else if !insertFloor.IsZero() && m.Timestamp.Before(insertFloor) {
@@ -2396,7 +2405,7 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Messa
 	if !existed && cc.statusRecords != nil {
 		cc.statusRecords[m.ID] = store.MessageMetadataRecord{ID: messageID}
 	}
-	if err := imp.refreshStatus(ctx, cc, messageID, m); err != nil {
+	if _, err := imp.refreshStatus(ctx, cc, messageID, m); err != nil {
 		return err
 	}
 	// Archive the exact original message JSON. m.Raw is captured verbatim at

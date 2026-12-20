@@ -62,13 +62,13 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	f.addChat(chat)
 	imp, st, done := newTestImporter(t, f)
 	t.Cleanup(done)
-	syncChat := func() int64 {
+	syncChat := func() *ImportSummary {
 		t.Helper()
 		sum, err := imp.Import(ctx, ImportOptions{AccountID: "signal", NoMedia: true})
 		require.NoError(t, err)
-		return sum.SourceID
+		return sum
 	}
-	sourceID := syncChat()
+	sourceID := syncChat().SourceID
 	ids, err := st.MessageExistsBatchContext(ctx, sourceID, []string{recent.ID, old.ID})
 	require.NoError(t, err)
 	require.Len(t, ids, 2)
@@ -90,7 +90,12 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	// unknown send state must never appear as a provider report.
 	require.NoError(t, st.SetMessageMetadataContext(ctx, id, sql.NullString{String: `{"keep":true,"beeper_status":{"extension":{"future":42},"send_status":"private","send_observed_at":"2026-10-05T12:00:00Z"}}`, Valid: true}))
 	assert.Nil(t, read(id))
-	syncChat()
+	repair := syncChat()
+	assert.EqualValues(t, 1, repair.MessagesUpdated)
+	assert.Zero(t, repair.MessagesUnchanged)
+	replay := syncChat()
+	assert.Zero(t, replay.MessagesUpdated)
+	assert.EqualValues(t, 1, replay.MessagesUnchanged)
 	restored := read(id)
 	require.NotNil(t, restored)
 	require.NotNil(t, restored.SeenObservedAt)
@@ -104,7 +109,7 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	old.Text = "older edit outside the window"
 	recent.Seen = nil
 	recent.SendStatus = map[string]any{"status": "SUCCESS", "error": "secret", "reason": "secret", "deliveredToUsers": []string{"hidden"}}
-	syncChat()
+	assert.EqualValues(t, 2, syncChat().MessagesUpdated)
 	metadata, err := st.GetMessageMetadataContext(ctx, id)
 	require.NoError(t, err)
 	assert.NotContains(t, metadata.String, "secret")
@@ -248,7 +253,7 @@ func TestBeeperReceiptsQuietChatAndFullRecovery(t *testing.T) {
 	tailScanInterval = 0
 	t.Cleanup(func() { tailScanInterval = oldInterval })
 	f.resetRequests()
-	run(false)
+	assert.EqualValues(t, 5, run(false).MessagesUpdated)
 	var requests []string
 	for _, req := range f.requests() {
 		if strings.HasPrefix(req, "/v1/chats/"+quiet.ID+"/messages") && !strings.Contains(req, "/messages/") {
@@ -307,17 +312,29 @@ func TestBeeperReceiptQuietChatReopens(t *testing.T) {
 				f.failMessageListCursor[quiet.ID] = ""
 			}
 			sum, err := imp.Import(ctx, opts)
+			require.EqualValues(t, 1, sum.ChatsReopened)
+			require.EqualValues(t, 1, sum.MessagesAdded)
 			if retry {
 				var partial *PartialSyncError
 				require.ErrorAs(t, err, &partial)
 				require.EqualValues(t, 1, sum.FetchErrors)
 				require.NotEmpty(t, latestBeeperState(t, imp).TailScanStarted)
-				delete(f.failMessageListCursor, quiet.ID)
+				require.True(t, latestBeeperState(t, imp).Chats[quiet.ID].Done)
+				archived, lookupErr := st.MessageExistsBatchContext(ctx, initial.SourceID, []string{older.ID})
+				require.NoError(t, lookupErr)
+				require.Contains(t, archived, older.ID)
+
 				tailScanInterval = oldInterval
+				sum, err = imp.Import(ctx, opts)
+				require.ErrorAs(t, err, &partial)
+				require.EqualValues(t, 1, sum.FetchErrors)
+				require.Zero(t, sum.MessagesAdded)
+				require.Zero(t, sum.ChatsReopened)
+				delete(f.failMessageListCursor, quiet.ID)
 				sum, err = imp.Import(ctx, opts)
 			}
 			require.NoError(t, err)
-			require.EqualValues(t, 1, sum.ChatsReopened)
+			require.EqualValues(t, 1, sum.MessagesUpdated)
 			require.Zero(t, sum.FetchErrors)
 			rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, []string{older.ID, head.ID})
 			require.NoError(t, err)

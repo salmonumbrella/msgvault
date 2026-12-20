@@ -109,25 +109,29 @@ func (imp *Importer) refreshQuietReceipts(ctx context.Context, cc *chatScope, cu
 	return imp.reconcileChat(ctx, cc, cutoff, true, sum)
 }
 
-func (imp *Importer) refreshPageStatus(ctx context.Context, cc *chatScope, items []Message, existing map[string]int64) error {
+func (imp *Importer) refreshPageStatus(ctx context.Context, cc *chatScope, items []Message, existing map[string]int64, sum *ImportSummary) error {
 	for i := range items {
 		m := &items[i]
 		if id, ok := existing[m.ID]; ok {
-			if err := imp.refreshStatus(ctx, cc, id, m); err != nil {
+			changed, err := imp.refreshStatus(ctx, cc, id, m)
+			if err != nil {
 				return err
+			}
+			if changed {
+				sum.MessagesUpdated++
 			}
 		}
 	}
 	return nil
 }
 
-func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, id int64, m *Message) error {
+func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, id int64, m *Message) (bool, error) {
 	if !messageBelongsToAccount(true, cc.opts.AccountID, m) || !persistsMessageRow(m) {
-		return nil
+		return false, nil
 	}
 	report := reportedStatus(m)
 	if report == (store.BeeperStatus{}) {
-		return nil
+		return false, nil
 	}
 	row, ok := cc.statusRecords[m.ID]
 	delete(cc.statusRecords, m.ID)
@@ -136,7 +140,7 @@ func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, id int64,
 		var err error
 		metadata, err = imp.store.GetMessageMetadataContext(ctx, id)
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
 	prior := store.ParseBeeperStatus(metadata.String)
@@ -158,14 +162,14 @@ func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, id int64,
 		next.SeenObservedAt = &now
 	}
 	if next == *prior {
-		return nil
+		return false, nil
 	}
 	// Keep extensions from newer writers at both levels. Only known fields
 	// are projected on reads.
 	var fields map[string]jsontext.Value
 	if metadata.Valid && metadata.String != "" {
 		if err := json.Unmarshal([]byte(metadata.String), &fields); err != nil {
-			return fmt.Errorf("decode Beeper metadata: %w", err)
+			return false, fmt.Errorf("decode Beeper metadata: %w", err)
 		}
 	}
 	if fields == nil {
@@ -174,26 +178,27 @@ func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, id int64,
 	var status map[string]jsontext.Value
 	if raw, ok := fields["beeper_status"]; ok {
 		if err := json.Unmarshal(raw, &status); err != nil {
-			return fmt.Errorf("decode Beeper status: %w", err)
+			return false, fmt.Errorf("decode Beeper status: %w", err)
 		}
 	}
 	if _, versioned := status["version"]; versioned {
-		return nil // Only the unversioned format is safe to update.
+		return false, nil // Only the unversioned format is safe to update.
 	}
 	encoded, err := json.Marshal(next)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := json.Unmarshal(encoded, &status); err != nil {
-		return err
+		return false, err
 	}
 	fields["beeper_status"], err = json.Marshal(status, json.Deterministic(true))
 	if err != nil {
-		return err
+		return false, err
 	}
 	updated, err := json.Marshal(fields, json.Deterministic(true))
 	if err != nil {
-		return err
+		return false, err
 	}
-	return imp.store.SetMessageMetadataContext(ctx, id, sql.NullString{String: string(updated), Valid: true})
+	err = imp.store.SetMessageMetadataContext(ctx, id, sql.NullString{String: string(updated), Valid: true})
+	return err == nil, err
 }
