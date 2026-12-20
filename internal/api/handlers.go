@@ -535,8 +535,8 @@ type hybridGenerationSummary struct {
 // fields. Full bodies and headers are excluded; attachment names and counts
 // are included intentionally. Score is present only when explain=1 was requested.
 type hybridSearchItem struct {
-	Participants []store.SearchParticipant `json:"participants,omitzero"`
 	MessageSummary
+	Participants []store.SearchParticipant `json:"participants,omitzero"`
 
 	AttachmentNames []string `json:"attachment_names,omitzero"`
 	AttachmentCount *int     `json:"attachment_count,omitzero" nullable:"false"`

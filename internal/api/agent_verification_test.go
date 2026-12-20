@@ -105,7 +105,11 @@ func TestAgentVerificationReads(t *testing.T) {
 				assertions.Equal(http.StatusOK, w.Code, w.Body.String())
 				assertions.Contains(w.Body.String(), "482913")
 				if strings.HasPrefix(path, "/cli/search?") {
-					var response cliSearchResponse
+					var response struct {
+						Results []struct {
+							Participants []store.SearchParticipant `json:"participants"`
+						} `json:"results"`
+					}
 					requirements.NoError(json.Unmarshal(w.Body.Bytes(), &response))
 					requirements.Len(response.Results, 1)
 					requirements.Len(response.Results[0].Participants, 1)
