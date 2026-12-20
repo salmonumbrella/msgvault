@@ -260,5 +260,17 @@ func TestMCPDeletionSelectionRefusalAllowlist(t *testing.T) {
 		result, err := backend.ExecuteOperation(t.Context(), tc.operation, args)
 		require.NoError(t, err)
 		assertLoopRefusal(t, result, tc.want, tc.uncertain)
+
+		// The same refusal during a dry run cannot leave a partial manifest.
+		if tc.operation == "stage_deletion_selection" {
+			args["dry_run"] = true
+			result, err := backend.ExecuteOperation(t.Context(), tc.operation, args)
+			require.NoError(t, err)
+			want := tc.want
+			if tc.native == "stage_deletion_failed" {
+				want = "operation_refused"
+			}
+			assertLoopRefusal(t, result, want, false)
+		}
 	}
 }

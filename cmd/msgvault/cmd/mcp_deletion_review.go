@@ -100,12 +100,13 @@ func (b *daemonMCPOperations) executeDeletionReviewOperation(ctx context.Context
 		if err != nil || input.Selection == nil || input.Filter != nil || len(input.MessageIds) > 0 {
 			return operationFailure("invalid_arguments", false), true, nil //nolint:nilerr // Invalid arguments become a fixed structured tool refusal.
 		}
-		status := http.StatusCreated
+		options := &generated.StageDeletionRequestOptions{Body: &input}
 		if input.DryRun != nil && *input.DryRun {
-			status = http.StatusOK
+			result, err := readMCPQueryJSON[generated.StageDeletionResponse](ctx, b.client, "/api/v1/deletions", options, deletionSelectionRefusal)
+			return result, true, err
 		}
 		// A failed save may leave a partial manifest behind, so it is uncertain.
-		result, err := readMCPOperationJSONWithUncertainCodes[generated.StageDeletionResponse](ctx, b.client, http.MethodPost, "/api/v1/deletions", &generated.StageDeletionRequestOptions{Body: &input}, deletionSelectionRefusal, []string{"stage_deletion_failed"}, status)
+		result, err := readMCPOperationJSONWithUncertainCodes[generated.StageDeletionResponse](ctx, b.client, http.MethodPost, "/api/v1/deletions", options, deletionSelectionRefusal, []string{"stage_deletion_failed"}, http.StatusCreated)
 		return result, true, err
 	default:
 		return nil, false, nil
