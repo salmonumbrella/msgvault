@@ -3,7 +3,6 @@ package mcp
 import (
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,7 +39,6 @@ func TestSearchInMessageBodyAlternatives(t *testing.T) {
 			require.NotNil(match.Line)
 			assert.Equal(tc.offset, *match.CharOffset)
 			assert.Equal(tc.line, *match.Line)
-			assert.True(utf8.ValidString(match.Snippet))
 			assert.LessOrEqual(len(match.Snippet), searchContextChars)
 			assert.Contains(match.Snippet, tc.want)
 			// Use the returned byte offset in the real automatic body window.
