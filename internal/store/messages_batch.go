@@ -439,6 +439,8 @@ func (s *Store) persistMessagesBatchPG(
 		var probeReactions bool
 
 		var bodyIDs, embBumpIDs, rawIDs, newReactIDs []int64
+		var claimIDs []int64
+		var claimKinds, claimValues []string
 		var bodyTexts, bodyHTMLs []sql.NullString
 		var rawDatas [][]byte
 		var rawFormats []string
@@ -471,6 +473,11 @@ func (s *Store) persistMessagesBatchPG(
 				bodyIDs = append(bodyIDs, id)
 				bodyTexts = append(bodyTexts, d.BodyText)
 				bodyHTMLs = append(bodyHTMLs, d.BodyHTML)
+				for _, claim := range identifierBodyClaims(d.BodyText, d.BodyHTML) {
+					claimIDs = append(claimIDs, id)
+					claimKinds = append(claimKinds, claim.Kind)
+					claimValues = append(claimValues, claim.Value)
+				}
 			}
 			if existEmbChanged[i] {
 				embBumpIDs = append(embBumpIDs, id)
@@ -535,6 +542,12 @@ func (s *Store) persistMessagesBatchPG(
 		}
 
 		if len(bodyIDs) > 0 {
+			// The batch path excludes email. Replace body evidence in the same
+			// pipeline as the body write, without a round trip for every claim.
+			b.Queue("DELETE FROM identifier_claims WHERE message_id = ANY($1::bigint[]) AND kind <> 'reply_to'", bodyIDs)
+			b.Queue(`INSERT INTO identifier_claims(message_id,kind,value)
+ SELECT * FROM UNNEST($1::bigint[], $2::text[], $3::text[])`, claimIDs, claimKinds, claimValues)
+			execCount += 2
 			b.Queue(
 				`INSERT INTO message_bodies (message_id, body_text, body_html)
 				 SELECT u.id, u.body_text, u.body_html

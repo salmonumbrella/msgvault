@@ -19,13 +19,12 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/jsonexact"
 	"go.kenn.io/msgvault/internal/mcpdiscovery"
-
-	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.kenn.io/msgvault/internal/peoplebrowser"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/savedview"
@@ -51,6 +50,9 @@ const (
 	ToolSearchMessageBodies       = "search_message_bodies"
 	ToolSemanticSearchMessages    = "semantic_search_messages"
 	ToolGetMessage                = "get_message"
+	ToolIdentifierHistory         = "get_identifier_history"
+	ToolReviewIdentifier          = "review_identifier_change"
+	ToolBackfillIdentifiers       = "backfill_identifiers"
 	ToolGetMessageRecords         = "get_message_records"
 	ToolGetAttachment             = "get_attachment"
 	ToolExportAttachment          = "export_attachment"
@@ -238,6 +240,7 @@ type ServeOptions struct {
 	// recorded through the CLI/API, never by an MCP tool.
 	IdentityScoring IdentityScoringBackend
 	// Drafts runs managed draft commands with the caller's credential.
+	Identifiers   IdentifierBackend
 	Drafts        DraftRunner
 	DraftCommands []string
 	// Events exposes opt-in native MCP Events when the daemon enables them.
@@ -266,16 +269,24 @@ func officialToolHandler(
 		var session *sdkmcp.ServerSession
 		var inputResponses sdkmcp.InputResponseMap
 		var toolName, requestState string
+		var reportProgress func(float64, string) error
 		if request != nil {
 			session = request.Session
 			if request.Params != nil {
 				inputResponses = request.Params.InputResponses
 				toolName = request.Params.Name
 				requestState = request.Params.RequestState
+				if token := request.Params.GetProgressToken(); session != nil && token != nil {
+					reportProgress = func(progress float64, message string) error {
+						return session.NotifyProgress(ctx, &sdkmcp.ProgressNotificationParams{
+							ProgressToken: token, Progress: progress, Message: message,
+						})
+					}
+				}
 			}
 		}
 		result, err := handler(ctx, toolRequest{
-			arguments: arguments, session: session, inputResponses: inputResponses,
+			arguments: arguments, session: session, inputResponses: inputResponses, reportProgress: reportProgress,
 			toolName: toolName, requestState: requestState, confirmations: confirmation.manager,
 			confirmationSessionKey:        confirmation.sessionKey,
 			requireConfirmationSessionKey: confirmation.requireSessionKey,
@@ -542,6 +553,7 @@ func newMCPServerWithPolicy(
 		embeddingStatus:      opts.EmbeddingStatus,
 		delegatedOnly:        opts.DelegatedOnly,
 		sensitiveConfirm:     opts.ConfirmSensitiveDrafts,
+		identifiers:          opts.Identifiers,
 		downloads:            opts.downloads,
 		engine:               opts.Engine,
 		archiveSQLQuerier:    opts.ArchiveSQLQuerier,

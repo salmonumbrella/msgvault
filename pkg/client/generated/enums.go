@@ -1244,6 +1244,23 @@ func (h HexRemoteResultStatus) Validate() error {
 	}
 }
 
+type IdentifierReviewDecision string
+
+const (
+	Acknowledge IdentifierReviewDecision = "acknowledge"
+	Dismiss     IdentifierReviewDecision = "dismiss"
+)
+
+// Validate checks if the IdentifierReviewDecision value is valid
+func (i IdentifierReviewDecision) Validate() error {
+	switch i {
+	case Acknowledge, Dismiss:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid IdentifierReviewDecision value, got: %v", i))
+	}
+}
+
 type IdentityLinkResponseCacheState string
 
 const (
@@ -3603,6 +3620,31 @@ func (t TelemetryEventResponseStatus) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid TelemetryEventResponseStatus value, got: %v", t))
+	}
+}
+
+type GetIdentifierHistoryQueryKind string
+
+const (
+	Account                             GetIdentifierHistoryQueryKind = "account"
+	Bic                                 GetIdentifierHistoryQueryKind = "bic"
+	GetIdentifierHistoryQueryKindDomain GetIdentifierHistoryQueryKind = "domain"
+	GetIdentifierHistoryQueryKindPhone  GetIdentifierHistoryQueryKind = "phone"
+	Iban                                GetIdentifierHistoryQueryKind = "iban"
+	PaymentLink                         GetIdentifierHistoryQueryKind = "payment_link"
+	ReplyAddress                        GetIdentifierHistoryQueryKind = "reply_address"
+	ReplyTo                             GetIdentifierHistoryQueryKind = "reply_to"
+	Routing                             GetIdentifierHistoryQueryKind = "routing"
+	SortCode                            GetIdentifierHistoryQueryKind = "sort_code"
+)
+
+// Validate checks if the GetIdentifierHistoryQueryKind value is valid
+func (g GetIdentifierHistoryQueryKind) Validate() error {
+	switch g {
+	case Account, Bic, GetIdentifierHistoryQueryKindDomain, GetIdentifierHistoryQueryKindPhone, Iban, PaymentLink, ReplyAddress, ReplyTo, Routing, SortCode:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid GetIdentifierHistoryQueryKind value, got: %v", g))
 	}
 }
 

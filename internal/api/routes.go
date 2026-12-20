@@ -15,6 +15,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/msgvault/internal/deletion"
+	"go.kenn.io/msgvault/internal/identifiers"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/vector"
@@ -377,6 +378,9 @@ func (s *Server) registerHumaRoutes(api huma.API, apiV1 huma.API) {
 	s.registerPersonTierRoutes(apiV1)
 	s.registerEmailTagRoutes(apiV1)
 	s.registerMessageArchiveRoute(apiV1)
+	registerAPIV1RawHumaJSONRoute[identifiers.History](apiV1, "getIdentifierHistory", http.MethodGet, "/identifiers", "Read counterparty identifier history", s.handleIdentifierHistory)
+	registerAPIV1RawHumaJSONRouteWithRequest[IdentifierReview, IdentifierUpdate](apiV1, "reviewIdentifier", http.MethodPost, "/identifiers/review", "Review a pending identifier change", s.handleIdentifierUpdate, http.StatusOK)
+	registerAPIV1RawHumaJSONRoute[IdentifierUpdate](apiV1, "backfillIdentifiers", http.MethodPost, "/identifiers/backfill", "Index up to 100 historical messages", s.handleIdentifierUpdate)
 	s.registerPersonAgendaRoutes(apiV1)
 	s.registerKataIssueRoutes(apiV1)
 	s.registerPersonBriefRoutes(apiV1)
@@ -1087,6 +1091,10 @@ func rawRouteParameters(operationID string) []*huma.Param {
 		}, mergeParams(aggregateOptionParams(), messageFilterParams())...)
 	case "filterMessages":
 		return messageFilterParams()
+	case "getIdentifierHistory":
+		kind := queryStringParam("kind", "Identifier kind", false)
+		kind.Schema.Enum = stringsToAny(identifiers.Kinds())
+		return []*huma.Param{queryIntegerParam("message_id", "Message ID"), queryIntegerParam("person_id", "Person ID"), kind}
 	case "listChangedMessages":
 		return changesParams()
 	case "getGmailIDsByFilter":

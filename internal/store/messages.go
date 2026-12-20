@@ -2201,6 +2201,9 @@ func upsertMessageBody(
 	if err != nil {
 		return err
 	}
+	if err := indexIdentifierBody(q, messageID, bodyText, bodyHTML); err != nil {
+		return err
+	}
 	hiddenTextPresent := bodyHTML.Valid && mime.HTMLHasHiddenText(bodyHTML.String)
 	if !inserted || hiddenTextPresent {
 		if _, err := q.Exec(`UPDATE messages SET hidden_text_present = ? WHERE id = ? AND hidden_text_present <> ?`,
@@ -2333,7 +2336,10 @@ func upsertMessageRawWithFormat(q querier, messageID int64, rawData []byte, form
 			raw_format = excluded.raw_format,
 			compression = excluded.compression
 	`, messageID, compressed.Bytes(), format)
-	return err
+	if err != nil {
+		return err
+	}
+	return indexIdentifierRaw(q, messageID, rawData, format)
 }
 
 // ErrInvalidMessageRaw marks raw message data that cannot be decompressed.

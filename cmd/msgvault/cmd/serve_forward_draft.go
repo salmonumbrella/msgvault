@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
+	"go.kenn.io/msgvault/internal/identifiers"
 	imaplib "go.kenn.io/msgvault/internal/imap"
 	msgmime "go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/store"
@@ -144,7 +145,7 @@ func (a *storeAPIAdapter) runCLIForwardDraft(
 		if _, err := validateComposedDraftMetadata(draft); err != nil {
 			return err
 		}
-		lint, done, err := a.gateDraftLint(emailDraftLintInput("forward", intent.Body, draft), intent.draftLintOptions, intent.JSON, emit)
+		lint, done, err := a.gateDraftLint(ctx, identifiers.DraftProbe{Parent: intent.MessageID, Subject: draft.Parsed.Subject}, emailDraftLintInput("forward", intent.Body, draft), intent.draftLintOptions, intent.JSON, emit)
 		if done || err != nil {
 			return err
 		}

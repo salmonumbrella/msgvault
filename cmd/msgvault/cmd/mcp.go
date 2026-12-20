@@ -230,6 +230,9 @@ func daemonMCPServeOptions(ctx context.Context, st *daemonclient.Client, state *
 	if discoveryErr != nil {
 		log.Warn("operational MCP tools disabled because daemon discovery failed", "error", discoveryErr)
 	} else {
+		if mcpHasRoute(capabilities, "getIdentifierHistory", http.MethodGet, "/api/v1/identifiers") && mcpHasRoute(capabilities, "reviewIdentifier", http.MethodPost, "/api/v1/identifiers/review") && mcpHasRoute(capabilities, "backfillIdentifiers", http.MethodPost, "/api/v1/identifiers/backfill") {
+			opts.Identifiers = st
+		}
 		opts.CollectionScopesAvailable = mcpCollectionScopesAvailable(capabilities)
 		backend := newDaemonMCPOperations(st, capabilities)
 		opts.Operations = backend

@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/draftlint"
 	"go.kenn.io/msgvault/internal/gmail"
+	"go.kenn.io/msgvault/internal/identifiers"
 	imaplib "go.kenn.io/msgvault/internal/imap"
 	msgmime "go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/oauth"
@@ -1025,7 +1026,7 @@ func (a *storeAPIAdapter) runCLIGmailDraftLifecycle(
 					return draftReplyError("invalid_draft", err)
 				}
 			}
-			lint, done, lintErr := a.gateDraftLint(emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement), intent.draftLintOptions, intent.JSON, emit)
+			lint, done, lintErr := a.gateDraftLint(ctx, identifiers.DraftProbe{Current: draft.CurrentMessageID, Subject: replacement.Parsed.Subject}, emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement), intent.draftLintOptions, intent.JSON, emit)
 			if done || lintErr != nil {
 				return lintErr
 			}
@@ -1192,7 +1193,7 @@ func (a *storeAPIAdapter) runCLIGmailDraftLifecycle(
 			return draftReplyError("invalid_draft", buildErr)
 		}
 		if pendingEdit {
-			lint, done, lintErr := a.gateDraftLint(emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement), intent.draftLintOptions, intent.JSON, emit)
+			lint, done, lintErr := a.gateDraftLint(ctx, identifiers.DraftProbe{Current: draft.CurrentMessageID, Subject: replacement.Parsed.Subject}, emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement), intent.draftLintOptions, intent.JSON, emit)
 			if done || lintErr != nil {
 				return lintErr
 			}

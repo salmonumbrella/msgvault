@@ -65,6 +65,14 @@ func Is(c Content) bool {
 	return matched
 }
 
+// ClassifyFields reports whether these fields are sensitive on their own
+// and whether they contain cues that could make another field sensitive.
+// When either group has a cue, callers must check the complete message.
+func ClassifyFields(c Content) (sensitive, cue bool) {
+	matched, checker := scanContent(c, true)
+	return matched, checker.trailingCue || checker.linkContext
+}
+
 // Analyze extracts verification codes and cues from complete message content c.
 func Analyze(c Content) FieldChecker {
 	_, checker := scanContent(c, false)

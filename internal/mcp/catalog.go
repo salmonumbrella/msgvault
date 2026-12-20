@@ -213,6 +213,9 @@ func operationCatalog(opts ServeOptions, _ *handlers) []toolDefinition {
 	definitions := []toolDefinition{}
 	if !opts.DelegatedOnly {
 		definitions = slices.Clone(stableOperationCatalogs.get(capabilitiesFor(opts)))
+		if opts.Identifiers != nil {
+			definitions = append(definitions, identifierDefinitions()...)
+		}
 		if opts.DeliveryPolicies != nil {
 			definitions = append(definitions, stableDeliveryPolicyDefinitions...)
 		}

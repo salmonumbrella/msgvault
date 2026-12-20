@@ -8,6 +8,7 @@ import (
 	"maps"
 	"time"
 
+	"go.kenn.io/msgvault/internal/identifiers"
 	"go.kenn.io/msgvault/internal/mailrecords"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/senderauth"
@@ -77,6 +78,9 @@ type MessageDetail struct {
 	ImportedRecords  []mailrecords.ImportedRecord `json:"imported_records,omitempty"`
 	LinkedMessageIDs []int64                      `json:"linked_message_ids,omitempty"`
 
+	IdentifierHistoryIncomplete bool `json:"identifier_history_incomplete,omitempty"`
+
+	IdentifierChanges []identifiers.Change      `json:"identifier_changes,omitempty"`
 	SenderAuth        *senderauth.Verdict       `json:"sender_auth,omitempty"`
 	RelatedMessageID  *int64                    `json:"related_message_id,omitempty"`
 	ConversationTitle string                    `json:"conversation_title,omitempty"`

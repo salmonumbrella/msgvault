@@ -266,6 +266,15 @@ func CopySubsetWithOptions(
 		closeAndCleanup()
 		return nil, fmt.Errorf("reset copied conversation policy bootstrap: %w", err)
 	}
+	// The empty destination was complete before the raw and body rows were
+	// copied directly. Leave the first historical page for the owner to request.
+	if _, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value='0'
+ WHERE key='identifier_cursor' AND EXISTS (SELECT 1 FROM messages)`); err != nil {
+		_ = tx.Rollback()
+		closeAndCleanup()
+		return nil, fmt.Errorf("reset copied identifier backfill: %w", err)
+	}
+
 	// Copied rooms arrive without the source's future-activity times, so the
 	// empty destination's finished backfill must run again over them.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key = ?`, conversationPolicyFutureActivityBackfillKey); err != nil {

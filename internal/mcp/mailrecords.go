@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"go.kenn.io/msgvault/internal/identifiers"
 	"go.kenn.io/msgvault/internal/mailrecords"
 	"go.kenn.io/msgvault/internal/senderauth"
 	"go.kenn.io/msgvault/internal/verification"
@@ -12,8 +13,10 @@ import (
 type messageRecordsResponse struct {
 	mailrecords.Result
 
-	SenderAuth *senderauth.Verdict `json:"sender_auth,omitempty"`
-	MessageID  int64               `json:"message_id"`
+	IdentifierHistoryIncomplete bool                 `json:"identifier_history_incomplete,omitempty"`
+	IdentifierChanges           []identifiers.Change `json:"identifier_changes,omitempty"`
+	SenderAuth                  *senderauth.Verdict  `json:"sender_auth,omitempty"`
+	MessageID                   int64                `json:"message_id"`
 }
 
 func getMessageRecordsDefinition() toolDefinition {
@@ -51,5 +54,5 @@ func (h *handlers) getMessageRecords(ctx context.Context, req toolRequest) (*too
 	// Markup does not establish authorship, so field origin stays unknown,
 	// including for forwarded copies.
 	value := mailrecords.Extract(mailrecords.Input{HTML: msg.BodyHTML, Text: msg.BodyText, Imported: msg.ImportedRecords})
-	return jsonResult(messageRecordsResponse{MessageID: id, Result: value, SenderAuth: msg.SenderAuth})
+	return jsonResult(messageRecordsResponse{MessageID: id, Result: value, IdentifierHistoryIncomplete: msg.IdentifierHistoryIncomplete, IdentifierChanges: msg.IdentifierChanges, SenderAuth: msg.SenderAuth})
 }

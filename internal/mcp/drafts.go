@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"go.kenn.io/msgvault/internal/identifiers"
 	"go.kenn.io/msgvault/internal/sensitive"
 	"go.kenn.io/msgvault/internal/vector/preprocess"
 )
@@ -20,9 +21,10 @@ type DraftRunner interface {
 
 // DraftCommandRequest carries flags by their CLI names.
 type DraftCommandRequest struct {
-	Command    string
-	Positional string
-	Flags      map[string][]string
+	IdentifierReview string
+	Command          string
+	Positional       string
+	Flags            map[string][]string
 }
 
 // DraftCommandResult holds streamed command output.
@@ -130,7 +132,25 @@ func draftToolHandler(command, positional string) catalogToolHandler {
 			}
 		}
 		findings := draftSensitiveFindings(args)
-		if validateOnly, _ := args["validate_only"].(bool); h.sensitiveConfirm && len(findings) > 0 && !validateOnly {
+		validateOnly, _ := args["validate_only"].(bool)
+		if h.sensitiveConfirm && !h.delegatedOnly && h.identifiers != nil && !validateOnly && (command == "draft-compose" || command == "draft-forward" || command == "draft-edit" || command == "draft-reply") {
+			if previewer, ok := h.drafts.(interface {
+				PreviewDraftIdentifiers(ctx context.Context, request DraftCommandRequest) (identifiers.DraftReview, error)
+			}); ok {
+				review, err := previewer.PreviewDraftIdentifiers(ctx, request)
+				if err != nil || len(review.Token) != 64 {
+					return identifierToolFailure("Cannot verify pending identifier changes. Draft was not written.")
+				}
+				request.IdentifierReview = review.Token
+				if review.Incomplete {
+					findings = append(findings, draftFinding{Kind: "identifier_history_incomplete", Hint: "review " + review.Token[:12]})
+				}
+				if review.Pending {
+					findings = append(findings, draftFinding{Kind: "identifier_change", Hint: "review " + review.Token[:12]})
+				}
+			}
+		}
+		if h.sensitiveConfirm && len(findings) > 0 && !validateOnly {
 			if err := req.confirmUserAction(ctx, sensitiveDraftConfirmationMessage(req.toolName, findings)); err != nil {
 				return confirmationToolError(err)
 			}
@@ -195,6 +215,8 @@ func sensitiveDraftConfirmationMessage(toolName string, findings []draftFinding)
 	seen := make(map[string]bool)
 	var labels []string
 	for _, category := range []struct{ kind, label string }{
+		{"identifier_change", "a pending payment or contact change"},
+		{"identifier_history_incomplete", "an identifier with incomplete archive history"},
 		{"payment_card", "a payment card number"},
 		{"iban", "an IBAN"},
 		{"us_ssn", "a US Social Security number"},
@@ -218,7 +240,14 @@ func sensitiveDraftConfirmationMessage(toolName string, findings []draftFinding)
 			}
 		}
 	}
-	return "Approve " + toolName + "? The draft's subject or body may contain " + strings.Join(labels, ", ") + ". Approving creates or edits the draft; msgvault never sends."
+	intro := "The draft's subject or body may contain "
+	for _, finding := range findings {
+		if finding.Kind == "identifier_change" || finding.Kind == "identifier_history_incomplete" {
+			intro = "This draft may involve "
+			break
+		}
+	}
+	return "Approve " + toolName + "? " + intro + strings.Join(labels, ", ") + ". Approving creates or edits the draft; msgvault never sends."
 }
 
 // Preserve receipts if decoration fails: the mutation already succeeded.

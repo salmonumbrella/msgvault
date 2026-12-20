@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/draftlint"
+	"go.kenn.io/msgvault/internal/identifiers"
 	imaplib "go.kenn.io/msgvault/internal/imap"
 	msgmime "go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/store"
@@ -138,7 +139,7 @@ func parseDraftLifecycleArgs(args []string) (draftLifecycleIntent, error) {
 				return draftLifecycleIntent{}, draftReplyError("invalid_args", errors.New("draft-get accepts one positive --conversation"))
 			}
 			intent.ConversationID = parsed
-		case "strict", "validate-only":
+		case "strict", "validate-only", "identifier-review":
 			if err := setDraftLintFlag(&intent.draftLintOptions, lintSeen, name, value, hasValue); err != nil {
 				return draftLifecycleIntent{}, err
 			}
@@ -425,6 +426,10 @@ func (a *storeAPIAdapter) runCLIDraftLifecycle(
 	if err != nil {
 		return err
 	}
+	if req.Grant != nil && intent.IdentifierReview != "" {
+		return draftReplyError("not_permitted", errors.New("identifier review requires owner access"))
+	}
+
 	if intent.ConversationID != 0 || strings.HasPrefix(intent.DraftID, store.ChatDraftIDPrefix) {
 		return a.runCLIChatDraftLifecycle(ctx, intent, req.Grant, emit)
 	}
@@ -527,7 +532,7 @@ func (a *storeAPIAdapter) runCLIDraftLifecycle(
 		if _, err := a.forwardDraftAttachmentWrites(ctx, draft.CurrentMessageID, replacement); err != nil {
 			return draftReplyError("invalid_draft", err)
 		}
-		lint, done, lintErr := a.gateDraftLint(emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement), intent.draftLintOptions, intent.JSON, emit)
+		lint, done, lintErr := a.gateDraftLint(ctx, identifiers.DraftProbe{Current: draft.CurrentMessageID, Subject: replacement.Parsed.Subject}, emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement), intent.draftLintOptions, intent.JSON, emit)
 		if done || lintErr != nil {
 			return lintErr
 		}
@@ -603,7 +608,7 @@ func (a *storeAPIAdapter) runCLIDraftLifecycle(
 		return nil
 	}
 	if intent.Operation == api.CLIRunDraftEditCommand {
-		lint, done, lintErr := a.gateDraftLint(emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement), intent.draftLintOptions, intent.JSON, emit)
+		lint, done, lintErr := a.gateDraftLint(ctx, identifiers.DraftProbe{Current: draft.CurrentMessageID, Subject: replacement.Parsed.Subject}, emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement), intent.draftLintOptions, intent.JSON, emit)
 		if done || lintErr != nil {
 			return lintErr
 		}

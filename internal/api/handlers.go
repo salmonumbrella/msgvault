@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/deletion"
 	msgexport "go.kenn.io/msgvault/internal/export"
+	"go.kenn.io/msgvault/internal/identifiers"
 	imapclient "go.kenn.io/msgvault/internal/imap"
 	"go.kenn.io/msgvault/internal/mailrecords"
 	"go.kenn.io/msgvault/internal/meta"
@@ -417,9 +418,12 @@ type MessageDetail struct {
 	FromParticipantID int64                     `json:"from_participant_id,omitzero" doc:"Sender participant ID, populated for conversation windows."`
 	ToParticipants    []ConversationParticipant `json:"to_participants,omitempty" doc:"Recipient participants, populated for conversation windows."`
 
-	RelatedMessageID  *int64                    `json:"related_message_id,omitempty"`
-	ConversationTitle string                    `json:"conversation_title,omitempty" doc:"Conversation title, when available."`
-	TabTitle          string                    `json:"tab_title" doc:"Title suitable for a browser tab; empty when unavailable."`
+	RelatedMessageID            *int64 `json:"related_message_id,omitempty"`
+	ConversationTitle           string `json:"conversation_title,omitempty" doc:"Conversation title, when available."`
+	TabTitle                    string `json:"tab_title" doc:"Title suitable for a browser tab; empty when unavailable."`
+	IdentifierHistoryIncomplete bool   `json:"identifier_history_incomplete,omitempty"`
+
+	IdentifierChanges []identifiers.Change      `json:"identifier_changes,omitempty"`
 	SenderAuth        *senderauth.Verdict       `json:"sender_auth,omitempty"`
 	Calendar          *store.CalendarProjection `json:"calendar,omitempty" doc:"Calendar state for calendar events: status, sequence, start, end, all-day, time zone, and iCal UID. A field is null when the stored event does not carry it; calendar sync does not store a sequence of 0."`
 
@@ -924,6 +928,7 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 			}
 			s.maskMessageDetail(r, qMsg)
 			detail := messageDetailFromQuery(qMsg)
+			detail.IdentifierChanges, detail.IdentifierHistoryIncomplete = s.identifierChanges(r, id)
 			detail.SenderAuth = s.senderAuth(r.Context(), id, qMsg.SourceID, qMsg.MessageType, detail.FromEmail)
 			detail.Readout = s.senderClass(r.Context(), id, detail.FromEmail, detail.SenderAuth)
 			detail.BodyHTML = s.archivedRemoteImageHTML(r.Context(), id, detail.BodyHTML)
@@ -977,6 +982,7 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 	for _, att := range msg.Attachments {
 		attachments = append(attachments, attachmentInfoFromStore(att))
 	}
+	detail.IdentifierChanges, detail.IdentifierHistoryIncomplete = s.identifierChanges(r, id)
 	detail.SenderAuth = s.senderAuth(r.Context(), id, msg.SourceID, msg.MessageType, msg.FromEmail)
 	detail.Readout = s.senderClass(r.Context(), id, msg.FromEmail, detail.SenderAuth)
 	detail.Attachments = attachments

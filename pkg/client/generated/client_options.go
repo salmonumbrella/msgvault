@@ -5106,6 +5106,94 @@ func (o *GetFileContentRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// GetIdentifierHistoryRequestOptions is the options needed to make a request to GetIdentifierHistory.
+type GetIdentifierHistoryRequestOptions struct {
+	Query *GetIdentifierHistoryQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetIdentifierHistoryRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetIdentifierHistoryRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetIdentifierHistoryRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetIdentifierHistoryRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetIdentifierHistoryRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// ReviewIdentifierRequestOptions is the options needed to make a request to ReviewIdentifier.
+type ReviewIdentifierRequestOptions struct {
+	Body *ReviewIdentifierBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *ReviewIdentifierRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ReviewIdentifierRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ReviewIdentifierRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ReviewIdentifierRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *ReviewIdentifierRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // LinkIdentityParticipantsRequestOptions is the options needed to make a request to LinkIdentityParticipants.
 type LinkIdentityParticipantsRequestOptions struct {
 	Body *LinkIdentityParticipantsBody

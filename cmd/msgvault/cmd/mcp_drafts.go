@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -11,8 +12,11 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/identifiers"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
 )
+
+const draftFlagEnabled = "true"
 
 var mcpDraftCommandConstructors = map[string]func() *cobra.Command{
 	api.CLIRunDraftReplyCommand:   newDraftReplyCommand,
@@ -52,7 +56,7 @@ func (r daemonMCPDraftRunner) RunDraftCommand(ctx context.Context, request mcpse
 			}
 		}
 	}
-	if err := command.Flags().Set("json", "true"); err != nil {
+	if err := command.Flags().Set("json", draftFlagEnabled); err != nil {
 		return result, fmt.Errorf("set draft JSON output: %w", err)
 	}
 	var positional []string
@@ -69,6 +73,9 @@ func (r daemonMCPDraftRunner) RunDraftCommand(ctx context.Context, request mcpse
 	if err != nil {
 		return result, err
 	}
+	if request.IdentifierReview != "" {
+		args = append(args, "--identifier-review="+request.IdentifierReview)
+	}
 	var stdout, stderr strings.Builder
 	err = r.client.RunCLICommand(ctx, daemonclient.CLIRunRequest{Args: args}, func(stream, data string) error {
 		switch stream {
@@ -84,4 +91,19 @@ func (r daemonMCPDraftRunner) RunDraftCommand(ctx context.Context, request mcpse
 		return result, &mcpserver.DraftCommandError{Message: err.Error(), Stderr: result.Stderr}
 	}
 	return result, err
+}
+
+func (r daemonMCPDraftRunner) PreviewDraftIdentifiers(ctx context.Context, request mcpserver.DraftCommandRequest) (identifiers.DraftReview, error) {
+	request.Flags = maps.Clone(request.Flags)
+	request.Flags["validate-only"] = []string{draftFlagEnabled}
+	request.IdentifierReview = "preview"
+	result, err := r.RunDraftCommand(ctx, request)
+	var review identifiers.DraftReview
+	if err != nil {
+		return review, err
+	}
+	if err := json.Unmarshal([]byte(result.Stdout), &review); err != nil || review.Token == "" {
+		return review, errors.New("daemon did not provide identifier review")
+	}
+	return review, nil
 }

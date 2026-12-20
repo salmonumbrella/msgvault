@@ -799,11 +799,15 @@ func queryDetailFromAPIMessage(msg *store.APIMessage) *query.MessageDetail {
 		return nil
 	}
 	detail := &query.MessageDetail{
-		ImportedRecords:      msg.ImportedRecords,
-		LinkedMessageIDs:     msg.LinkedMessageIDs,
-		RelatedMessageID:     msg.RelatedMessageID,
-		ID:                   msg.ID,
-		IsFromMe:             msg.IsFromMe,
+		ImportedRecords:  msg.ImportedRecords,
+		LinkedMessageIDs: msg.LinkedMessageIDs,
+		RelatedMessageID: msg.RelatedMessageID,
+		ID:               msg.ID,
+		IsFromMe:         msg.IsFromMe,
+
+		IdentifierHistoryIncomplete: msg.IdentifierHistoryIncomplete,
+
+		IdentifierChanges:    msg.IdentifierChanges,
 		SenderAuth:           msg.SenderAuth,
 		Readout:              msg.Readout,
 		Calendar:             msg.Calendar,

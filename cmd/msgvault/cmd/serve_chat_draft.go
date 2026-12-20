@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/draftlint"
+	"go.kenn.io/msgvault/internal/identifiers"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
@@ -117,7 +118,7 @@ func (a *storeAPIAdapter) runCLIChatDraftCreate(
 			return chatDraftStoreError(err, grant)
 		}
 	}
-	lint, done, err := a.gateDraftLint(draftlint.Input{Kind: "compose", Channel: "chat", Body: intent.Body}, intent.draftLintOptions, intent.JSON, emit)
+	lint, done, err := a.gateDraftLint(ctx, identifiers.DraftProbe{Parent: intent.ReplyTo, Conversation: intent.ConversationID}, draftlint.Input{Kind: "compose", Channel: "chat", Body: intent.Body}, intent.draftLintOptions, intent.JSON, emit)
 	if done || err != nil {
 		return err
 	}
@@ -168,7 +169,7 @@ func (a *storeAPIAdapter) runCLIChatDraftLifecycle(
 		if draft.Revision != intent.Revision {
 			return draftReplyError("revision_mismatch", store.ErrChatDraftRevisionConflict)
 		}
-		lint, done, lintErr := a.gateDraftLint(draftlint.Input{Kind: "edit", Channel: "chat", Body: intent.Body}, intent.draftLintOptions, intent.JSON, emit)
+		lint, done, lintErr := a.gateDraftLint(ctx, identifiers.DraftProbe{ChatReply: draft.ReplyToSourceMessageID, Conversation: draft.ConversationID}, draftlint.Input{Kind: "edit", Channel: "chat", Body: intent.Body}, intent.draftLintOptions, intent.JSON, emit)
 		if done || lintErr != nil {
 			return lintErr
 		}

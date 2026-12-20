@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/draftlint"
+	"go.kenn.io/msgvault/internal/identifiers"
 	imaplib "go.kenn.io/msgvault/internal/imap"
 	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/oauth"
@@ -146,7 +147,7 @@ func parseDraftReplyArgs(args []string) (draftReplyIntent, error) {
 				return invalidDraftReplyArgs("--all accepts one flag without a value")
 			}
 			intent.ReplyAll, allSet = true, true
-		case "strict", "validate-only":
+		case "strict", "validate-only", "identifier-review":
 			if err := setDraftLintFlag(&intent.draftLintOptions, lintSeen, name, value, hasValue); err != nil {
 				return draftReplyIntent{}, err
 			}
@@ -501,6 +502,10 @@ func (a *storeAPIAdapter) runCLIReplyDraft(
 	if err != nil {
 		return err
 	}
+	if req.Grant != nil && intent.IdentifierReview != "" {
+		return draftReplyError("not_permitted", errors.New("identifier review requires owner access"))
+	}
+
 	target, from, selfAddresses, err := a.resolveDraftTarget(
 		ctx, &intent.MessageID, intent.Account, intent.SourceID, intent.SourceIDSet,
 		intent.From, req.Grant, true,
@@ -518,7 +523,7 @@ func (a *storeAPIAdapter) runCLIReplyDraft(
 	if err != nil {
 		return err
 	}
-	lint, done, err := a.gateDraftLint(emailDraftLintInput("reply", intent.Body, reply), intent.draftLintOptions, intent.JSON, emit)
+	lint, done, err := a.gateDraftLint(ctx, identifiers.DraftProbe{Parent: intent.MessageID, Subject: reply.Parsed.Subject}, emailDraftLintInput("reply", intent.Body, reply), intent.draftLintOptions, intent.JSON, emit)
 	if done || err != nil {
 		return err
 	}

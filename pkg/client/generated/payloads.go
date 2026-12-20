@@ -120,6 +120,8 @@ type SearchFilesBody = FileSearchHTTPRequest
 
 type SuggestFilesBody = FileSuggestionHTTPRequest
 
+type ReviewIdentifierBody = IdentifierReview
+
 type LinkIdentityParticipantsBody = IdentityLinkRequest
 
 type ReviewAcceptIdentityMatchCandidateBody = DecideIdentityMatchReviewedRequest
