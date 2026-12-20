@@ -3,9 +3,16 @@ package clirun
 import (
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/spf13/pflag"
 )
+
+// ParseMessageID checks a positive archive message ID at both CLI boundaries.
+func ParseMessageID(arg string) (int64, bool) {
+	id, err := strconv.ParseInt(arg, 10, 64)
+	return id, err == nil && id > 0
+}
 
 // AddLoggingFlags declares the root logging flags. The CLI forwards these
 // after the command words when it runs a command through the daemon, so the

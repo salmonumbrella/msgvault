@@ -403,6 +403,12 @@ func TestSyncUnfollowsDiscussionMissingFromLookup(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, threads, 1)
 	assert.True(t, threads[0].Unfollowed)
+	ids, err := st.MessageExistsBatchContext(t.Context(), first.SourceID, []string{"discussion:D1"})
+	require.NoError(t, err)
+	id := ids["discussion:D1"]
+	target, err := ResolveReplyTarget(t.Context(), st, id)
+	require.ErrorContains(t, err, "deleted or inaccessible")
+	assert.Empty(t, target)
 	_, err = syncer.Sync(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 2, lookups, "an unfollowed discussion is not looked up again")
@@ -411,6 +417,9 @@ func TestSyncUnfollowsDiscussionMissingFromLookup(t *testing.T) {
 	_, err = syncer.Sync(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 2, fetches, "newer activity follows the discussion again")
+	target, err = ResolveReplyTarget(t.Context(), st, id)
+	require.NoError(t, err)
+	assert.Equal(t, "top-level Discussion comment", target.Destination)
 }
 
 func TestSyncStopsFollowingLongClosedThreads(t *testing.T) {
