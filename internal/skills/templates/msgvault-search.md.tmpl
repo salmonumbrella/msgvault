@@ -88,9 +88,15 @@ If nothing matches, keep the authorized source and time window fixed.
 
 ### Search result JSON fields
 
+FTS returns a JSON array. Each hit includes
 `id`, `source_message_id`, `conversation_id`, `source_conversation_id`,
 `subject`, `snippet`, `from_email`, `from_name`, `sent_at` (RFC3339),
 `size_estimate`, `has_attachments`, `attachment_count`, `labels`.
+
+Vector and hybrid searches return a JSON object with a `results` array.
+Those hits omit `source_message_id` and `from_name`. Use the hit's `id`
+with `msgvault show-message <id> --json` to get the provider ID
+(`source_message_id`) and check `from` for the sender's name and address.
 
 ## Read a message
 
