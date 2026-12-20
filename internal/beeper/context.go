@@ -131,7 +131,7 @@ func (imp *Importer) RefreshContext(ctx context.Context, id int64, included func
 		for i := range window.messages {
 			m := &window.messages[i]
 			if parent, ok := buffered[m.ID]; ok && parent != m.LinkedMessageID {
-				return nil, errors.New("Beeper reply changed during an interrupted sync. Resume the account sync before refreshing context")
+				return nil, errors.New("the Beeper reply changed during an interrupted sync. Resume the account sync before refreshing context")
 			}
 		}
 		cs.PendingReplies = nil
