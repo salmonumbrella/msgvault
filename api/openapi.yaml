@@ -23944,6 +23944,11 @@ paths:
     get:
       operationId: searchCLI
       parameters:
+        - description: Include participant IDs and addresses
+          in: query
+          name: include_participants
+          schema:
+            type: boolean
         - description: Include attachment names and bounded FTS match context
           in: query
           name: include_snippet
@@ -36171,6 +36176,11 @@ paths:
         - description: Include score explanation when hybrid or vector search runs
           in: query
           name: explain
+          schema:
+            type: boolean
+        - description: Include participant IDs and addresses when vector or hybrid search runs
+          in: query
+          name: include_participants
           schema:
             type: boolean
         - description: Include scored semantic chunk excerpts when hybrid or vector search runs

@@ -242,14 +242,15 @@ func runHTTPSearch(cmd *cobra.Command, queryStr string) (result error) {
 	started := time.Now()
 
 	resp, err := s.GetCLISearch(cmd.Context(), daemonclient.CLISearchRequest{
-		Query:          queryStr,
-		IncludeSnippet: searchJSON || searchShowSnippet,
-		Account:        searchAccount,
-		Collection:     searchCollection,
-		MessageTypes:   searchMessageTypes,
-		DeletionScope:  searchRequestDeletionScope(cmd, state.cfg),
-		Limit:          searchLimit,
-		Offset:         searchOffset,
+		Query:               queryStr,
+		IncludeParticipants: searchJSON,
+		IncludeSnippet:      searchJSON || searchShowSnippet,
+		Account:             searchAccount,
+		Collection:          searchCollection,
+		MessageTypes:        searchMessageTypes,
+		DeletionScope:       searchRequestDeletionScope(cmd, state.cfg),
+		Limit:               searchLimit,
+		Offset:              searchOffset,
 	})
 	stopStatus()
 	if err != nil {

@@ -51,12 +51,13 @@ func runHybridSearch(cmd *cobra.Command, queryStr, mode string, explain bool) (r
 	started := time.Now()
 
 	resp, err := s.GetCLIHybridSearch(cmd.Context(), daemonclient.CLIHybridSearchRequest{
-		Query:        queryStr,
-		Account:      searchAccount,
-		Collection:   searchCollection,
-		MessageTypes: searchMessageTypes,
-		Mode:         mode,
-		Limit:        searchLimit,
+		IncludeParticipants: searchJSON,
+		Query:               queryStr,
+		Account:             searchAccount,
+		Collection:          searchCollection,
+		MessageTypes:        searchMessageTypes,
+		Mode:                mode,
+		Limit:               searchLimit,
 	})
 	if err != nil {
 		logger.Warn("vector search failed",

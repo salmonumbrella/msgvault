@@ -136,6 +136,7 @@ func TestSearchCmd_VectorModeUsesLocalDaemonHTTPAndPreservesJSONOutput(t *testin
 		requests.Add(1)
 		assert.Equal("/api/v1/search", r.URL.Path, "path")
 		assert.Equal("lunch", r.URL.Query().Get("q"), "query")
+		assert.Equal("true", r.URL.Query().Get("include_participants"))
 		assert.Equal("vector", r.URL.Query().Get("mode"), "mode")
 		assert.Equal("true", r.URL.Query().Get("explain"), "explain")
 		assert.Equal("alice@example.com", r.URL.Query().Get("account"), "account")

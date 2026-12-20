@@ -25,11 +25,13 @@ import (
 func TestOutputMessageIDOnlyAddresses(t *testing.T) {
 	peer := query.Address{ParticipantID: 42}
 	msg := &query.MessageDetail{
-		To: []query.Address{peer},
-		Cc: []query.Address{{ParticipantID: 43}, {ParticipantID: 44, Email: "sam@example.com"}, {ParticipantID: 45}},
+		From: []query.Address{{Name: "Alex", ParticipantID: 41}},
+		To:   []query.Address{peer},
+		Cc:   []query.Address{{ParticipantID: 43}, {ParticipantID: 44, Email: "sam@example.com"}, {ParticipantID: 45}},
 	}
 	var out bytes.Buffer
 	require.NoError(t, outputMessageText(&out, msg))
+	assert.Contains(t, out.String(), "From:    Alex\n")
 	assert.NotContains(t, out.String(), "To:")
 	assert.Contains(t, out.String(), "Cc:      sam@example.com\n")
 	assert.Equal(t, []map[string]any{{"name": "", "email": "", "participant_id": int64(42)}}, messageJSONValue(msg)["to"])

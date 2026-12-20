@@ -2423,6 +2423,11 @@ func (s *Server) handleCLISearch(w http.ResponseWriter, r *http.Request) {
 	account := r.URL.Query().Get("account")
 	collection := r.URL.Query().Get("collection")
 
+	includeParticipants, err := s.includeSearchParticipants(r)
+	if err != nil {
+		s.rejectBadParam(w, err)
+		return
+	}
 	includeSnippet := false
 	if r.URL.Query().Has("include_snippet") {
 		var err error
@@ -2520,11 +2525,10 @@ func (s *Server) handleCLISearch(w http.ResponseWriter, r *http.Request) {
 	if resp.HasMore {
 		results = results[:limit]
 	}
-	if includeSnippet {
-		grant := s.requestAuthentication(r).Grant
+	if includeSnippet || includeParticipants {
 		opts := store.SearchMetadataOptions{
-			IncludeSnippet:      true,
-			IncludeParticipants: grant == nil || grant.HasPermission(agentgrant.PermissionMessageRead),
+			IncludeSnippet:      includeSnippet,
+			IncludeParticipants: includeParticipants,
 		}
 		metadata, err := s.searchMetadata(r.Context(), resultIDs(results), parsed, opts)
 		if err != nil {
@@ -2533,8 +2537,10 @@ func (s *Server) handleCLISearch(w http.ResponseWriter, r *http.Request) {
 		}
 		for i := range results {
 			if item, ok := metadata[results[i].ID]; ok {
-				results[i].AttachmentNames = item.AttachmentNames
-				results[i].MatchSnippet = item.MatchSnippet
+				if includeSnippet {
+					results[i].AttachmentNames = item.AttachmentNames
+					results[i].MatchSnippet = item.MatchSnippet
+				}
 				results[i].Participants = item.Participants
 			}
 		}

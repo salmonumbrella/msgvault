@@ -307,7 +307,9 @@ func outputMessageJSON(w io.Writer, msg *query.MessageDetail) error {
 func formatAddresses(addrs []query.Address) string {
 	parts := make([]string, 0, len(addrs))
 	for _, addr := range addrs {
-		if addr.Name != "" {
+		if addr.Name != "" && addr.Email == "" {
+			parts = append(parts, addr.Name)
+		} else if addr.Name != "" {
 			parts = append(parts, fmt.Sprintf("%s <%s>", addr.Name, addr.Email))
 		} else if addr.Email != "" {
 			parts = append(parts, addr.Email)

@@ -916,6 +916,7 @@ func rawRouteParameters(operationID string) []*huma.Param {
 		return []*huma.Param{pathStringParam("job_id", "Historical import job ID")}
 	case "searchCLI":
 		return append([]*huma.Param{
+			queryBooleanParam("include_participants", "Include participant IDs and addresses"),
 			queryBooleanParam("include_snippet", "Include attachment names and bounded FTS match context"),
 			queryStringParam("q", "Search query; full text accepts standalone pipe-separated OR alternatives", true),
 			queryIntegerParam(limitParam, "Maximum number of rows to return"),
@@ -1069,6 +1070,7 @@ func rawRouteParameters(operationID string) []*huma.Param {
 			queryIntegerParam("page_size", "Page size (default 20, max 100 for fts; out-of-range values are clamped). Non-numeric values are rejected with 400."),
 			queryIntegerParam("offset", "Zero-based ranking offset for vector, hybrid, or auto search (default 0)"),
 			queryBooleanParam("explain", "Include score explanation when hybrid or vector search runs"),
+			queryBooleanParam("include_participants", "Include participant IDs and addresses when vector or hybrid search runs"),
 			queryBooleanParam("include_matches", "Include scored semantic chunk excerpts when hybrid or vector search runs"),
 			queryNumberParam("min_score", "Minimum chunk score for included excerpts; does not filter ranked messages"),
 			queryStringParam("message_type", "Message type filter; repeat or comma-separate for multiple values", false),

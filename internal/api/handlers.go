@@ -1605,6 +1605,11 @@ func (s *Server) executeHybridSearch(
 	scope cliScope, start time.Time,
 	allowFallback bool,
 ) (string, bool) {
+	includeParticipants, err := s.includeSearchParticipants(r)
+	if err != nil {
+		s.rejectBadParam(w, err)
+		return "", true
+	}
 	reqCtx := r.Context()
 	freeText := strings.Join(parsed.TextTerms, " ")
 
@@ -1724,7 +1729,7 @@ func (s *Server) executeHybridSearch(
 	for _, m := range summaries {
 		byID[m.ID] = m
 	}
-	metadata, err := s.searchMetadata(reqCtx, hitIDs, nil, store.SearchMetadataOptions{IncludeParticipants: true})
+	metadata, err := s.searchMetadata(reqCtx, hitIDs, nil, store.SearchMetadataOptions{IncludeParticipants: includeParticipants})
 	if err != nil {
 		hydrationDiag := SearchPhaseDiagnostics{
 			Phase:            "hydration",
@@ -1738,6 +1743,10 @@ func (s *Server) executeHybridSearch(
 			return "", true
 		}
 		s.logger.Warn("hybrid search metadata failed", "ids", len(hitIDs), "error", err)
+		if includeParticipants {
+			writeError(w, http.StatusInternalServerError, "search_failed", "Failed to load search participants")
+			return "", true
+		}
 	}
 	items := make([]hybridSearchItem, 0, len(pageHits))
 	for _, h := range pageHits {

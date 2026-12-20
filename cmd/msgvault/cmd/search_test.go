@@ -228,6 +228,7 @@ func TestSearchCmd_AccountFlagForwardsToRemoteHTTP(t *testing.T) {
 		requests.Add(1)
 		assert.Equal("/api/v1/cli/search", r.URL.Path, "path")
 		assert.Equal("alice@example.com", r.URL.Query().Get("account"), "account query")
+		assert.False(r.URL.Query().Has("include_participants"))
 		assert.Equal("hello", r.URL.Query().Get("q"), "query")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"results":[],"scope_label":"alice@example.com","scope_source_count":1}`))
@@ -584,6 +585,7 @@ func searchHTTPDaemon(t *testing.T) (*httptest.Server, *atomic.Int32) {
 			}`))
 			return
 		}
+		assert.Equal(t, "true", r.URL.Query().Get("include_participants"))
 		if r.URL.Query().Get("q") != "lunch" {
 			http.Error(w, "missing query", http.StatusBadRequest)
 			return

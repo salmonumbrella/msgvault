@@ -2,14 +2,25 @@ package api
 
 import (
 	"context"
+	"net/http"
 	"time"
 
+	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/hybrid"
 )
+
+func (s *Server) includeSearchParticipants(r *http.Request) (bool, error) {
+	requested, _, err := queryBool(r, "include_participants")
+	if err != nil || !requested {
+		return false, err
+	}
+	grant := s.requestAuthentication(r).Grant
+	return grant == nil || grant.HasPermission(agentgrant.PermissionMessageRead), nil
+}
 
 type searchMetadataProvider interface {
 	GetSearchMetadata(ctx context.Context, ids []int64, q *search.Query, opts store.SearchMetadataOptions) (map[int64]store.SearchMetadata, error)

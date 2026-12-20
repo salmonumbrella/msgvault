@@ -49,7 +49,7 @@ func TestAgentVerificationReads(t *testing.T) {
 	_, revealToken, _, err := srv.agentGrants.Issue("reveal", []agentgrant.Permission{agentgrant.PermissionSearchRead, agentgrant.PermissionMessageRead, agentgrant.PermissionVerificationRead}, []agentgrant.SourceRef{{ID: source.ID, Type: source.SourceType, Identifier: source.Identifier}}, time.Time{})
 	requirements.NoError(err)
 	for _, path := range []string{
-		"/search?q=verification", "/search/fast?q=verification", "/search/deep?q=verification&scope=body", "/cli/search?q=verification&include_snippet=true",
+		"/search?q=verification", "/search/fast?q=verification", "/search/deep?q=verification&scope=body", "/cli/search?q=verification&include_snippet=true&include_participants=true",
 		"/search/deep?q=verification",
 		"/messages/filter", "/messages", "/messages/changes", "/search/domains?domains=example.test",
 	} {

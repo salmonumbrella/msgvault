@@ -238,7 +238,7 @@ func TestAgentReadAuthorization(t *testing.T) {
 	}
 	_, multiToken, _, err := srv.agentGrants.Issue("multiple sources", []agentgrant.Permission{agentgrant.PermissionSearchRead}, []agentgrant.SourceRef{{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}, {ID: other.ID, Type: other.SourceType, Identifier: other.Identifier}}, time.Time{})
 	requirements.NoError(err)
-	for _, path := range []string{"/api/v1/cli/search?q=glacier&include_snippet=true", "/api/v1/cli/search?q=glacier&collection=mixed"} {
+	for _, path := range []string{"/api/v1/cli/search?q=glacier&include_snippet=true&include_participants=true", "/api/v1/cli/search?q=glacier&collection=mixed"} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		r.Header.Set(apiprotocol.AgentTokenHeader, multiToken)
 		w := httptest.NewRecorder()

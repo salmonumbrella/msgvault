@@ -170,14 +170,15 @@ type CLIInitDB struct {
 }
 
 type CLISearchRequest struct {
-	IncludeSnippet bool
-	Query          string
-	Account        string
-	Collection     string
-	DeletionScope  string
-	MessageTypes   []string
-	Limit          int
-	Offset         int
+	IncludeParticipants bool
+	IncludeSnippet      bool
+	Query               string
+	Account             string
+	Collection          string
+	DeletionScope       string
+	MessageTypes        []string
+	Limit               int
+	Offset              int
 }
 
 type CLISearch struct {
@@ -197,16 +198,17 @@ type CLISearch struct {
 }
 
 type CLIHybridSearchRequest struct {
-	Query          string
-	Account        string
-	Collection     string
-	MessageTypes   []string
-	Filter         query.MessageFilter
-	Mode           string
-	Limit          int
-	Offset         int
-	IncludeMatches bool
-	MinScore       float64
+	IncludeParticipants bool
+	Query               string
+	Account             string
+	Collection          string
+	MessageTypes        []string
+	Filter              query.MessageFilter
+	Mode                string
+	Limit               int
+	Offset              int
+	IncludeMatches      bool
+	MinScore            float64
 }
 
 type CLIHybridSearch struct {
@@ -909,14 +911,15 @@ func (c *Client) GetCLISearch(ctx context.Context, req CLISearchRequest) (*CLISe
 	resp, err := APIResponse(c, func(client *apiclient.Client) (*generated.SearchCLIResp, error) {
 		return client.SearchCLIWithResponse(ctx, &generated.SearchCLIRequestOptions{
 			Query: &generated.SearchCLIQuery{
-				Q:              req.Query,
-				IncludeSnippet: optionalBool(req.IncludeSnippet),
-				Account:        optionalString(req.Account),
-				Collection:     optionalString(req.Collection),
-				DeletionScope:  optionalString(req.DeletionScope),
-				MessageType:    optionalMessageTypes(req.MessageTypes),
-				Limit:          optionalPositiveInt64(req.Limit),
-				Offset:         optionalPositiveInt64(req.Offset),
+				Q:                   req.Query,
+				IncludeSnippet:      optionalBool(req.IncludeSnippet),
+				IncludeParticipants: optionalBool(req.IncludeParticipants),
+				Account:             optionalString(req.Account),
+				Collection:          optionalString(req.Collection),
+				DeletionScope:       optionalString(req.DeletionScope),
+				MessageType:         optionalMessageTypes(req.MessageTypes),
+				Limit:               optionalPositiveInt64(req.Limit),
+				Offset:              optionalPositiveInt64(req.Offset),
 			},
 		})
 	})
@@ -940,29 +943,30 @@ func (c *Client) GetCLIHybridSearch(
 	resp, err := APIResponse(c, func(client *apiclient.Client) (*generated.SearchMessagesResp, error) {
 		return client.SearchMessagesWithResponse(ctx, &generated.SearchMessagesRequestOptions{
 			Query: &generated.SearchMessagesQuery{
-				Q:               req.Query,
-				Mode:            optionalString(req.Mode),
-				Explain:         optionalBool(true),
-				Account:         optionalString(req.Account),
-				Collection:      optionalString(req.Collection),
-				MessageType:     optionalMessageTypes(req.MessageTypes),
-				PageSize:        optionalPositiveInt64(req.Limit),
-				Offset:          optionalPositiveInt64(req.Offset),
-				IncludeMatches:  optionalBool(req.IncludeMatches),
-				MinScore:        optionalFloat32(req.MinScore),
-				Sender:          optionalString(req.Filter.Sender),
-				Recipient:       optionalString(req.Filter.Recipient),
-				Domain:          optionalString(req.Filter.Domain),
-				Label:           optionalString(req.Filter.Label),
-				ListID:          optionalString(req.Filter.ListID),
-				AccountScopes:   encodedAccountScopes(req.Filter.AccountScopes),
-				TimePeriod:      optionalString(req.Filter.TimeRange.Period),
-				TimeGranularity: optionalString(timeGranularityToString(req.Filter.TimeRange.Granularity)),
-				ConversationID:  req.Filter.ConversationID,
-				SourceID:        req.Filter.SourceID,
-				AttachmentsOnly: optionalBool(req.Filter.WithAttachmentsOnly),
-				After:           optionalTimeRFC3339(req.Filter.After),
-				Before:          optionalTimeRFC3339(req.Filter.Before),
+				Q:                   req.Query,
+				Mode:                optionalString(req.Mode),
+				Explain:             optionalBool(true),
+				Account:             optionalString(req.Account),
+				Collection:          optionalString(req.Collection),
+				MessageType:         optionalMessageTypes(req.MessageTypes),
+				PageSize:            optionalPositiveInt64(req.Limit),
+				Offset:              optionalPositiveInt64(req.Offset),
+				IncludeMatches:      optionalBool(req.IncludeMatches),
+				IncludeParticipants: optionalBool(req.IncludeParticipants),
+				MinScore:            optionalFloat32(req.MinScore),
+				Sender:              optionalString(req.Filter.Sender),
+				Recipient:           optionalString(req.Filter.Recipient),
+				Domain:              optionalString(req.Filter.Domain),
+				Label:               optionalString(req.Filter.Label),
+				ListID:              optionalString(req.Filter.ListID),
+				AccountScopes:       encodedAccountScopes(req.Filter.AccountScopes),
+				TimePeriod:          optionalString(req.Filter.TimeRange.Period),
+				TimeGranularity:     optionalString(timeGranularityToString(req.Filter.TimeRange.Granularity)),
+				ConversationID:      req.Filter.ConversationID,
+				SourceID:            req.Filter.SourceID,
+				AttachmentsOnly:     optionalBool(req.Filter.WithAttachmentsOnly),
+				After:               optionalTimeRFC3339(req.Filter.After),
+				Before:              optionalTimeRFC3339(req.Filter.Before),
 			},
 		})
 	})
