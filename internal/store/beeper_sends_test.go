@@ -39,6 +39,44 @@ func TestBeeperSendInterruptedClaimSurvivesRestart(t *testing.T) {
 	got, err := reopened.BeeperSendOutcomeContext(t.Context(), op)
 	require.NoError(t, err)
 	require.Equal(t, "claim", got)
+	lost := op
 	op.OperationID = "other"
 	require.ErrorIs(t, reopened.RecordBeeperSendContext(t.Context(), op, "remote_unknown", "claim"), store.ErrBeeperSendConflict)
+	require.NoError(t, reopened.FinishBeeperSendContext(t.Context(), lost, "confirmed_not_sent", "owner checked"))
+	require.NoError(t, reopened.RecordBeeperSendContext(t.Context(), op, "remote_unknown", "new claim"))
+}
+
+func TestBeeperSendReanchorPinsOnlyProvenIDs(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	ctx := t.Context()
+	src, err := st.GetOrCreateSource("beeper", "work")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversationWithType(src.ID, "chat", "direct_chat", "chat")
+	require.NoError(t, err)
+	message := func(id string) int64 {
+		m, err := st.UpsertMessage(&store.Message{ConversationID: conv, SourceID: src.ID, SourceMessageID: id, MessageType: "beeper", IsFromMe: true})
+		require.NoError(t, err)
+		return m
+	}
+	first := message("pending")
+	second := message("other")
+	third := message("third")
+	op := store.BeeperSend{OperationID: "one", SourceID: src.ID, AccountID: src.Identifier, RequestHash: "request", PayloadHash: "payload"}
+	require.NoError(t, st.RecordBeeperSendContext(ctx, op, "accepted", "result"))
+	unlinked := op
+	unlinked.OperationID = "two"
+	require.NoError(t, st.RecordBeeperSendContext(ctx, unlinked, "accepted", "result"))
+	check := func(send store.BeeperSend, pending string, want int64) {
+		got, err := st.ArchivedBeeperSendContext(ctx, send, "chat", pending)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	check(op, "pending", first)
+	check(unlinked, "unseen", 0)
+	_, err = st.ApplyBeeperReanchor(ctx, src.ID, store.BeeperReanchorApply{SyncStateJSON: `{}`, Rekeys: []store.BeeperMessageRekey{
+		{MessageID: first, NewSourceMessageID: "rekeyed"}, {MessageID: second, NewSourceMessageID: "pending"}, {MessageID: third, NewSourceMessageID: "unseen"},
+	}})
+	require.NoError(t, err)
+	check(op, "pending", first)
+	check(unlinked, "unseen", 0)
 }

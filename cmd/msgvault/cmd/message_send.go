@@ -19,6 +19,10 @@ Delegated sends require message.send and an explicit Beeper sender. Supply a
 unique --operation-id for every delegated or draft send. Reuse it to check
 the outcome of the same request without another post.
 
+Owners can read a receipt with --status-only and --operation-id without
+the original file. After checking an uncertain delivery in Beeper, record
+--reconcile sent or --reconcile not-sent. Neither command posts a message.
+
 Each send is posted once and never retried. On remote_unknown, read the chat
 before sending again. --file reads a file on the daemon host and needs the local
 daemon. The sent message reaches the archive on the next Beeper sync.`,
@@ -32,6 +36,8 @@ daemon. The sent message reaches the archive on the next Beeper sync.`,
 			return runDaemonCLICommandHTTPFromCobra(cmd, nil)
 		},
 	}
+	command.Flags().Bool("status-only", false, "owner only: read an operation without posting")
+	command.Flags().String("reconcile", "", "owner only: record a checked outcome (sent or not-sent)")
 	command.Flags().String("operation-id", "", "unique ID to record and replay this operation")
 	command.Flags().String("draft-id", "", "managed Beeper draft to send")
 	command.Flags().Int64("revision", 0, "exact saved draft revision")

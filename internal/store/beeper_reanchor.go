@@ -666,6 +666,13 @@ func (s *Store) ApplyBeeperReanchor(
 			return fmt.Errorf("source %d: %w", sourceID, ErrSyncAlreadyRunning)
 		}
 
+		// Pending IDs are installation-local. A receipt already pinned to
+		// an archive row survives, but an unlinked ID can no longer prove a match.
+		if _, err := tx.ExecContext(ctx, `UPDATE beeper_sends SET lookup_allowed = FALSE
+            WHERE source_id = ? AND archived_message_id IS NULL AND lookup_allowed`, sourceID); err != nil {
+			return fmt.Errorf("invalidate Beeper receipt lookups: %w", err)
+		}
+
 		// Step 1: Retire all non-archival source_message_ids on this source to
 		// row-unique synthetic keys first so reassigned live IDs can never
 		// collide with or overwrite historical rows. Preserve both:

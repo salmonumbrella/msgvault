@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,6 +18,7 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/beeper"
 	"go.kenn.io/msgvault/internal/draftlint"
+	"go.kenn.io/msgvault/internal/fielddigest"
 	"go.kenn.io/msgvault/internal/opserr"
 	"go.kenn.io/msgvault/internal/sourceops"
 	"go.kenn.io/msgvault/internal/store"
@@ -24,6 +26,8 @@ import (
 )
 
 type messageSendIntent struct {
+	StatusOnly           bool
+	Reconcile            string
 	OperationID, DraftID string
 	Revision             int64
 	Account              string
@@ -74,13 +78,16 @@ func parseMessageSendArgs(args []string) (messageSendIntent, error) {
 		seen[name] = true
 		// Boolean flags never take the next argument as their value.
 		switch name {
-		case "json", "verbose", "log-sql":
+		case "status-only", "json", "verbose", "log-sql":
 			enabled := true
 			if hasValue {
 				var err error
 				if enabled, err = strconv.ParseBool(value); err != nil {
 					return invalidMessageSendArgs("--%s accepts one boolean value", name)
 				}
+			}
+			if name == "status-only" {
+				intent.StatusOnly = enabled
 			}
 			if name == "json" {
 				intent.JSON = enabled
@@ -117,6 +124,11 @@ func parseMessageSendArgs(args []string) (messageSendIntent, error) {
 			} else {
 				intent.ReplyTo = id
 			}
+		case "reconcile":
+			if value != "sent" && value != "not-sent" {
+				return invalidMessageSendArgs("--reconcile requires sent or not-sent")
+			}
+			intent.Reconcile = value
 		case "to":
 			intent.To = strings.TrimSpace(value)
 		case "body":
@@ -132,6 +144,11 @@ func parseMessageSendArgs(args []string) (messageSendIntent, error) {
 	switch {
 	case (intent.Account == "") == !intent.SourceIDSet:
 		return invalidMessageSendArgs("give exactly one of --account or --source-id")
+	case seen["status-only"] || seen["reconcile"]:
+		if intent.OperationID == "" || seen["status-only"] && (!intent.StatusOnly || seen["reconcile"]) || seen["draft-id"] || seen["revision"] || seen["to"] || seen["body"] || seen["file"] || seen["reply-to"] {
+			return invalidMessageSendArgs("use --operation-id and either --status-only or --reconcile without message arguments")
+		}
+		return intent, nil
 	case seen["draft-id"] || seen["revision"]:
 		if intent.OperationID == "" || intent.DraftID == "" || intent.Revision == 0 || seen["to"] || seen["file"] || seen["body"] || seen["reply-to"] {
 			return invalidMessageSendArgs("give --draft-id, --revision and --operation-id without content or destination overrides")
@@ -158,6 +175,10 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 	if err != nil {
 		return err
 	}
+	inspect := intent.StatusOnly || intent.Reconcile != ""
+	if req.Grant != nil && inspect {
+		return draftReplyNotPermitted(errors.New("only owners can inspect or reconcile sends"))
+	}
 	if req.Grant != nil && intent.File != "" {
 		return draftReplyNotPermitted(errors.New("only owners can attach files"))
 	}
@@ -177,14 +198,16 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 		}
 		return draftReplyError(code, err)
 	}
-	if err := authorizeDraftPolicy("beeper", a.beeperDraftPolicy, source.ID, source.SourceType); err != nil {
-		return err
+	// Owners can still recover evidence after disabling new sends.
+	if !inspect || source.SourceType != "beeper" {
+		if err := authorizeDraftPolicy("beeper", a.beeperDraftPolicy, source.ID, source.SourceType); err != nil {
+			return err
+		}
 	}
-
 	if grant := req.Grant; grant != nil {
 		ref := agentgrant.SourceRef{ID: source.ID, Type: source.SourceType, Identifier: source.Identifier}
 		granted, ok := grant.MatchingSource(ref)
-		if !ok || granted.ID != source.ID || !grant.AllowsSender(agentgrant.PermissionMessageSend, ref, source.Identifier) {
+		if !ok || granted.ID != source.ID || source.Identifier == "" || !slices.Contains(granted.SenderKeys, source.Identifier) {
 			return draftReplyNotPermitted(errors.New("Beeper sender is not authorized"))
 		}
 	}
@@ -194,27 +217,44 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 	}
 	defer func() { _ = execution.Release() }()
 	output := messageSendOutput{SourceID: source.ID, ChatID: intent.To, OperationID: intent.OperationID}
+	op := store.BeeperSend{OperationID: intent.OperationID, SourceID: source.ID, AccountID: source.Identifier, DraftID: intent.DraftID, Revision: intent.Revision}
+	var saved string
 	var file *os.File
 	var digest string
-	if intent.File != "" {
-		file, digest, err = snapshotSendFile(req.Cwd, intent.File)
+	if inspect {
+		saved, err = a.store.InspectBeeperSendContext(ctx, &op)
 		if err != nil {
-			return err
+			return sendStorageError(err)
 		}
-		defer func() { _ = file.Close() }()
-		output.FileName = filepath.Base(intent.File)
-	}
-	op := store.BeeperSend{OperationID: intent.OperationID, DraftID: intent.DraftID, Revision: intent.Revision}
-	// A saved revision identifies immutable content. Replay before looking at
-	// mutable composer state, including whether the revision has been retired.
-	op.RequestHash = sendDigest(intent.payloadHash(source, output.FileName, digest), intent.DraftID, strconv.FormatInt(intent.Revision, 10))
-	saved, err := a.store.BeeperSendOutcomeContext(ctx, op)
-	if err != nil {
-		return sendStorageError(err)
+		if saved == "" {
+			return draftReplyError("operation_not_found", errors.New("operation not found on this account"))
+		}
+	} else {
+		if intent.File != "" {
+			file, digest, err = snapshotSendFile(req.Cwd, intent.File)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = file.Close() }()
+			output.FileName = filepath.Base(intent.File)
+		}
+
+		// A saved revision identifies immutable content. Replay before looking at
+		// mutable composer state, including whether the revision has been retired.
+		op.RequestHash = fielddigest.Sum("msgvault.beeper.request.v1", intent.payloadHash(source, strconv.FormatInt(intent.ReplyTo, 10), output.FileName, digest), intent.DraftID, strconv.FormatInt(intent.Revision, 10))
+		saved, err = a.store.BeeperSendOutcomeContext(ctx, op)
+		if err != nil {
+			return sendStorageError(err)
+		}
 	}
 	if saved != "" {
 		if err = json.Unmarshal([]byte(saved), &output); err != nil {
 			return sendStorageError(err)
+		}
+		if intent.Reconcile != "" {
+			if err = a.reconcileBeeperSend(ctx, op, &output, intent.Reconcile); err != nil {
+				return err
+			}
 		}
 	} else {
 		err = a.executeBeeperSend(ctx, source, intent, file, digest, &op, &output)
@@ -223,17 +263,39 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 		}
 	}
 	stream := cliStreamStdout
-	if output.Status != "accepted" {
+	if !inspect && output.Status != "accepted" && output.Status != "confirmed_sent" {
 		stream = cliStreamStderr
 		err = draftReplyError(output.Status, errors.New(output.Status))
-	} else {
+	} else if output.Status == "accepted" {
 		// A missing row or unavailable archive lookup cannot undo acceptance.
-		output.ArchivedMessageID, _ = a.store.ArchivedBeeperSendContext(ctx, source.ID, output.ChatID, output.PendingMessageID)
+		output.ArchivedMessageID, _ = a.store.ArchivedBeeperSendContext(ctx, op, output.ChatID, output.PendingMessageID)
 	}
 	if emitErr := emitMessageSend(emit, stream, intent.JSON, output); emitErr != nil && err == nil {
 		return draftReplyError("output_failed", emitErr)
 	}
 	return err
+}
+
+func (a *storeAPIAdapter) reconcileBeeperSend(ctx context.Context, op store.BeeperSend, output *messageSendOutput, decision string) error {
+	status := "confirmed_not_sent"
+	if decision == "sent" {
+		status = "confirmed_sent"
+	}
+	if output.Status == status {
+		return nil
+	}
+	if output.Status != "remote_unknown" {
+		return sendStorageError(store.ErrBeeperSendConflict)
+	}
+	output.Status, output.Reason = status, "owner_confirmed"
+	raw, err := json.Marshal(output)
+	if err == nil {
+		err = a.store.FinishBeeperSendContext(ctx, op, status, string(raw))
+	}
+	if err != nil {
+		return sendStorageError(err)
+	}
+	return nil
 }
 
 func sendStorageError(err error) error {
@@ -243,16 +305,8 @@ func sendStorageError(err error) error {
 	return draftReplyError("provider_unavailable", err)
 }
 
-func (intent messageSendIntent) payloadHash(source *store.Source, name, digest string) string {
-	return sendDigest(strconv.FormatInt(source.ID, 10), source.Identifier, intent.To, intent.Body, strconv.FormatInt(intent.ReplyTo, 10), name, digest)
-}
-
-func sendDigest(values ...string) string {
-	h := sha256.New()
-	for _, v := range values {
-		fmt.Fprintf(h, "%d:%s", len(v), v)
-	}
-	return fmt.Sprintf("%x", h.Sum(nil))
+func (intent messageSendIntent) payloadHash(source *store.Source, reply, name, digest string) string {
+	return fielddigest.Sum("msgvault.beeper.payload.v1", strconv.FormatInt(source.ID, 10), source.Identifier, intent.To, intent.Body, reply, name, digest)
 }
 
 // Snapshot before binding the request so the uploaded bytes cannot change.
@@ -283,7 +337,7 @@ func snapshotSendFile(cwd, path string) (*os.File, string, error) {
 
 func (a *storeAPIAdapter) executeBeeperSend(ctx context.Context, source *store.Source, intent messageSendIntent, file *os.File, digest string, op *store.BeeperSend, output *messageSendOutput) error {
 	params, client, err := a.prepareBeeperSend(ctx, source, &intent, file, output)
-	op.PayloadHash = intent.payloadHash(source, output.FileName, digest)
+	op.PayloadHash = intent.payloadHash(source, output.ReplyToMessageID, output.FileName, digest)
 	claimed := false
 	var claimErr error
 	if err == nil {

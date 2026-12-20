@@ -1,12 +1,12 @@
 package kataevidence
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
-	"io"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"go.kenn.io/msgvault/internal/fielddigest"
 )
 
 // Canonicalize validates every identity and copies nested payloads so digest
@@ -85,12 +85,7 @@ func ID(r Reference) string {
 // encoding. Kata issues store these digests, so the bytes for a domain never
 // change: hashing different fields needs a new domain tag.
 func Digest(domain string, fields ...string) string {
-	hash := sha256.New()
-	for _, field := range append([]string{domain}, fields...) {
-		// A hash never fails to write.
-		_, _ = io.WriteString(hash, strconv.Itoa(len(field))+":"+field)
-	}
-	return hex.EncodeToString(hash.Sum(nil))
+	return fielddigest.Sum(domain, fields...)
 }
 
 func validIdentity(s string) bool {

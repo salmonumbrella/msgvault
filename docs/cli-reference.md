@@ -668,6 +668,8 @@ the `reason` and, when one person matched, the `person_uid`.
 |---|---|
 | `--account`, `--source-id` | Select exactly one Beeper source |
 | `--operation-id` | Unique request ID, required for delegated and draft sends |
+| `--status-only` | Owner only. Read a recorded outcome using the source and operation ID |
+| `--reconcile sent\|not-sent` | Owner only. Record the result of checking an uncertain delivery |
 | `--draft-id`, `--revision` | Exact managed draft and revision. Omit `--to`, `--body`, `--file` and `--reply-to` |
 | `--to` | Archived Beeper chat ID for fresh sends |
 | `--body` | Fresh message text, required unless attaching a file |
@@ -684,9 +686,25 @@ source, chat, text, reply, draft revision, file name or file bytes returns
 `accepted` includes Beeper's `pending_message_id`. Replay adds
 `archived_message_id` only when sync records that exact outgoing ID in the
 same chat on the same source. A different final ID leaves it absent.
+Once verified, the archive ID stays fixed. After re-anchoring Beeper,
+an old pending ID cannot establish a new match.
 `provider_rejected` means Beeper refused the upload or message.
 `remote_unknown` means delivery is uncertain. Check the chat. Msgvault blocks
-another post of that payload or draft revision even under a new ID.
+another post of that payload or draft revision until the owner resolves it.
+
+Owners can recover an outcome even after removing an attachment. Use only
+the original source and operation ID. Neither command contacts Beeper.
+
+```bash
+msgvault message send --source-id 42 --operation-id trip-17 --status-only
+# Only after confirming the message never went out
+msgvault message send --source-id 42 --operation-id trip-17 --reconcile not-sent
+```
+
+If the message went out, use `--reconcile sent`. This records `confirmed_sent`
+and retires the matching saved revision. If it did not, `confirmed_not_sent`
+preserves that draft and allows a fresh operation ID. Reusing the old ID
+returns the decision. Leave the operation unresolved if you cannot tell.
 
 ## draft-reply
 

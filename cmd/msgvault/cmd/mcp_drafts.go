@@ -46,8 +46,10 @@ func (r daemonMCPDraftRunner) RunDraftCommand(ctx context.Context, request mcpse
 		return result, &mcpserver.DraftCommandError{Message: "invalid_args: positional value must not begin with \"-\""}
 	}
 	if request.Command == api.CLIRunMessageSendCommand {
-		if _, ok := request.Flags["file"]; ok {
-			return result, &mcpserver.DraftCommandError{Message: "invalid_args: file unavailable"}
+		for _, name := range []string{"file", "reconcile", "status-only"} {
+			if _, ok := request.Flags[name]; ok {
+				return result, &mcpserver.DraftCommandError{Message: "invalid_args: " + name + " unavailable"}
+			}
 		}
 	}
 	command := constructor()
