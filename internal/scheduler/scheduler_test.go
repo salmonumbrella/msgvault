@@ -179,6 +179,43 @@ func TestAddAccountsFromConfigWithErrors(t *testing.T) {
 	assert.Len(t, errs, 1, "errs")
 }
 
+func TestSchedulerJobMaxStartDelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := New(nil)
+		var runs int
+		job := Job{
+			Name: "sweep", Schedule: "15 2 * * *", MaxStartDelay: time.Hour,
+			Run: func(context.Context) error {
+				runs++
+				return nil
+			},
+		}
+		require.NoError(t, s.AddJob(job))
+		job.Name = "unbounded"
+		job.MaxStartDelay = 0
+		require.NoError(t, s.AddJob(job))
+		s.Start()
+		t.Cleanup(func() { <-s.Stop().Done() })
+
+		fire := func(name string, delay time.Duration) {
+			t.Helper()
+			require.NoError(t, s.cron.TriggerEntryWithInfo(s.genericJobs[name], cron.RunInfo{
+				Trigger: cron.TriggerScheduled, ScheduledTime: time.Now().Add(-delay),
+			}))
+			synctest.Wait()
+		}
+
+		fire("sweep", time.Hour+time.Nanosecond)
+		assert.Zero(t, runs)
+		fire("sweep", time.Hour)
+		assert.Equal(t, 1, runs)
+		fire("sweep", 0)
+		assert.Equal(t, 2, runs)
+		fire("unbounded", 8*time.Hour)
+		assert.Equal(t, 3, runs)
+	})
+}
+
 func TestSchedulerGenericJobStatus(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
