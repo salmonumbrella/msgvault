@@ -4407,6 +4407,14 @@ func (a *storeAPIAdapter) DeleteAttributeDefinitionContext(
 	return a.store.DeleteAttributeDefinitionContext(ctx, id, expectedRevision)
 }
 
+func (a *storeAPIAdapter) ListPersonPayments(ctx context.Context, personID int64) ([]store.PersonPaymentVersion, error) {
+	return a.store.ListPersonPayments(ctx, personID)
+}
+
+func (a *storeAPIAdapter) WritePersonPayment(ctx context.Context, personID, previousID int64, input *store.PersonPaymentInput) (int64, error) {
+	return a.store.WritePersonPayment(ctx, personID, previousID, input)
+}
+
 func (a *storeAPIAdapter) ListPersonAttributeValuesContext(
 	ctx context.Context, personID int64, query store.PersonAttributeQuery,
 ) ([]store.PersonAttributeValue, error) {

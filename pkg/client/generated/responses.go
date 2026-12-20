@@ -3415,6 +3415,44 @@ type AppendPersonNoteErrorResponseJSON503 = ErrorResponse
 
 type AppendPersonNoteErrorResponseJSONDefault = ErrorResponse
 
+type ListPersonPaymentsResponse = PersonPaymentList
+
+type ListPersonPaymentsErrorResponse = ErrorResponse
+
+type ListPersonPaymentsErrorResponseJSON = ErrorResponse
+
+type ListPersonPaymentsErrorResponseJSONDefault = ErrorResponse
+
+type AddPersonPaymentResponse = PersonPaymentResult
+
+type AddPersonPaymentErrorResponse = ErrorResponse
+
+type AddPersonPaymentErrorResponseJSON = ErrorResponse
+
+type AddPersonPaymentErrorResponseJSON503 = ErrorResponse
+
+type AddPersonPaymentErrorResponseJSONDefault = ErrorResponse
+
+type RetirePersonPaymentResponse = PersonPaymentResult
+
+type RetirePersonPaymentErrorResponse = ErrorResponse
+
+type RetirePersonPaymentErrorResponseJSON = ErrorResponse
+
+type RetirePersonPaymentErrorResponseJSON503 = ErrorResponse
+
+type RetirePersonPaymentErrorResponseJSONDefault = ErrorResponse
+
+type EditPersonPaymentResponse = PersonPaymentResult
+
+type EditPersonPaymentErrorResponse = ErrorResponse
+
+type EditPersonPaymentErrorResponseJSON = ErrorResponse
+
+type EditPersonPaymentErrorResponseJSON503 = ErrorResponse
+
+type EditPersonPaymentErrorResponseJSONDefault = ErrorResponse
+
 type GetPersonStructuredProfileResponse = StructuredPersonProfile
 
 type GetPersonStructuredProfileErrorResponse = ErrorResponse
@@ -7597,6 +7635,49 @@ type AppendPersonNoteResp struct {
 	JSON409      *AppendPersonNoteErrorResponseJSON409
 	JSON503      *AppendPersonNoteErrorResponseJSON503
 	JSONDefault  *AppendPersonNoteErrorResponseJSONDefault
+}
+
+type ListPersonPaymentsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListPersonPaymentsResponse
+	JSON404      *ListPersonPaymentsErrorResponse
+	JSON503      *ListPersonPaymentsErrorResponseJSON
+	JSONDefault  *ListPersonPaymentsErrorResponseJSONDefault
+}
+
+type AddPersonPaymentResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *AddPersonPaymentResponse
+	JSON404      *AddPersonPaymentErrorResponse
+	JSON409      *AddPersonPaymentErrorResponseJSON
+	JSON503      *AddPersonPaymentErrorResponseJSON503
+	JSONDefault  *AddPersonPaymentErrorResponseJSONDefault
+}
+
+type RetirePersonPaymentResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *RetirePersonPaymentResponse
+	JSON404      *RetirePersonPaymentErrorResponse
+	JSON409      *RetirePersonPaymentErrorResponseJSON
+	JSON503      *RetirePersonPaymentErrorResponseJSON503
+	JSONDefault  *RetirePersonPaymentErrorResponseJSONDefault
+}
+
+type EditPersonPaymentResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *EditPersonPaymentResponse
+	JSON404      *EditPersonPaymentErrorResponse
+	JSON409      *EditPersonPaymentErrorResponseJSON
+	JSON503      *EditPersonPaymentErrorResponseJSON503
+	JSONDefault  *EditPersonPaymentErrorResponseJSONDefault
 }
 
 type GetPersonStructuredProfileResp200Headers struct {

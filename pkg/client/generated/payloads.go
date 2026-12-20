@@ -232,6 +232,10 @@ type MergePersonsBody = MergePersonRequest
 
 type AppendPersonNoteBody = AppendPersonNoteRequest
 
+type AddPersonPaymentBody = PersonPaymentInput
+
+type EditPersonPaymentBody = PersonPaymentInput
+
 type PatchPersonStructuredProfileBody = PersonProfilePatchRequest
 
 type SplitPersonMergeBody = SplitPersonRequest

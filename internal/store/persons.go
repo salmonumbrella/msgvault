@@ -516,6 +516,11 @@ func (s *Store) deletePersonOnce(ctx context.Context, input DeletePersonEnrichme
 			return fmt.Errorf("read person %d UID before delete: %w", id, err)
 		}
 
+		if _, err := tx.ExecContext(ctx, `DELETE FROM person_payment_versions
+			WHERE person_uid IN (`+personUIDsSQL+`)`, id, id); err != nil {
+			return fmt.Errorf("delete person payment history: %w", err)
+		}
+
 		var deletedUID string
 		err = tx.QueryRowContext(ctx,
 			`DELETE FROM persons WHERE id = ? AND revision = ? RETURNING vcard_uid`,
@@ -636,21 +641,17 @@ func (s *Store) GetPersonByUIDContext(ctx context.Context, uid string) (*Person,
 	return person, nil
 }
 
+const personUIDsSQL = `SELECT vcard_uid AS uid FROM persons WHERE id = ?
+UNION ALL SELECT retired_uid FROM person_uid_aliases WHERE surviving_person_id = ?`
+
 // ListPersonUIDsContext returns the person's canonical vCard UID followed by
 // every retired UID that currently resolves to that person. Cross-system
 // links can keep using an old UID across a merge and split reversal.
 func (s *Store) ListPersonUIDsContext(ctx context.Context, id int64) ([]string, error) {
 	var result []string
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
-		person, err := s.getPersonTx(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		result = append(result, person.VCardUID)
-		rows, err := tx.QueryContext(ctx, `SELECT retired_uid
-			FROM person_uid_aliases
-			WHERE surviving_person_id = ?
-			ORDER BY retired_uid`, id)
+		rows, err := tx.QueryContext(ctx, `SELECT uid FROM (`+personUIDsSQL+`) AS owned
+			ORDER BY CASE WHEN uid = (SELECT vcard_uid FROM persons WHERE id = ?) THEN 0 ELSE 1 END, uid`, id, id, id)
 		if err != nil {
 			return fmt.Errorf("list retired UIDs for person %d: %w", id, err)
 		}
@@ -669,6 +670,9 @@ func (s *Store) ListPersonUIDsContext(ctx context.Context, id int64) ([]string, 
 	})
 	if err != nil {
 		return nil, err
+	}
+	if len(result) == 0 {
+		return nil, ErrPersonNotFound
 	}
 	return result, nil
 }

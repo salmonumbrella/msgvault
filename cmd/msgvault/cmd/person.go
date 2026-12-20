@@ -794,7 +794,7 @@ func init() {
 	personCmd.AddCommand(personPromoteCmd, personGetCmd, personListCmd,
 		personSetDisplayNameCmd, personDeleteCmd, personTrackCmd, personUntrackCmd,
 		personMergeCmd, personSplitCmd, personMergeHistoryCmd, personMergeShowCmd,
-		personMergeCandidateCmd, personNotesCmd,
+		personMergeCandidateCmd, personNotesCmd, newPersonPaymentCmd(),
 		newPersonFilesCommand(defaultPersonFilesCommandDeps()), personSearchCmd,
 		newPersonFactsCommand(), newPersonDirectoryCommand(), newPersonIdentitiesCommand())
 	for _, command := range []*cobra.Command{

@@ -1532,6 +1532,43 @@ CREATE TABLE IF NOT EXISTS attachments (
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Keep the original UID across reversible merges. Evidence is a snapshot:
+-- deleting an archived message must not erase the basis for a confirmation.
+CREATE TABLE IF NOT EXISTS person_payment_versions (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    person_uid TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    message_id BIGINT NOT NULL,
+    attachment_id BIGINT,
+    -- Detached IDs above remain historical even if SQLite reuses a row ID.
+    live_message_id BIGINT REFERENCES messages(id) ON DELETE SET NULL,
+    live_attachment_id BIGINT REFERENCES attachments(id) ON DELETE SET NULL,
+    source_type TEXT NOT NULL,
+    source_identifier TEXT NOT NULL,
+    source_message_id TEXT,
+    source_part_key TEXT,
+    attachment_hash TEXT,
+    sender_id BIGINT REFERENCES participants(id) ON DELETE SET NULL,
+    sender TEXT NOT NULL,
+    sent_at TIMESTAMPTZ NOT NULL,
+    valid_from TIMESTAMPTZ NOT NULL,
+    retired_at TIMESTAMPTZ,
+    superseded_by BIGINT REFERENCES person_payment_versions(id)
+);
+CREATE INDEX IF NOT EXISTS idx_person_payment_versions_uid ON person_payment_versions(person_uid);
+CREATE INDEX IF NOT EXISTS idx_person_payment_versions_message ON person_payment_versions(live_message_id);
+CREATE INDEX IF NOT EXISTS idx_person_payment_versions_attachment ON person_payment_versions(live_attachment_id);
+CREATE INDEX IF NOT EXISTS idx_person_payment_versions_sender ON person_payment_versions(sender_id);
+CREATE INDEX IF NOT EXISTS idx_person_payment_versions_superseded_by ON person_payment_versions(superseded_by);
+
+CREATE TABLE IF NOT EXISTS person_payment_reads (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    person_uid TEXT NOT NULL,
+    read_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    actor TEXT NOT NULL,
+    version_count BIGINT NOT NULL
+);
+
 -- ============================================================================
 -- LABELS
 -- ============================================================================

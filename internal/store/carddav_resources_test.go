@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/internal/vcard"
 	"go.kenn.io/msgvault/internal/vcardmap"
 )
@@ -1228,9 +1230,10 @@ func TestCardDAVTombstoneDeletesOnlyUntouchedRemoteGovernedPerson(t *testing.T) 
 	st, account, book := newCardDAVResourceStore(t)
 	input := remoteResource(book.CanonicalURL+"alice.vcf", "remote-alice", "Alice", "alice@example.test", `"one"`)
 	protected := remoteResource(book.CanonicalURL+"protected.vcf", "remote-protected", "Protected", "protected@example.test", `"one"`)
+	payment := remoteResource(book.CanonicalURL+"payment.vcf", "remote-payment", "Payment", "payment@example.test", `"one"`)
 	_, err := st.ApplyCardDAVSyncPlanContext(t.Context(), store.CardDAVSyncPlan{
 		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
-		SyncRevision: book.SyncRevision, ReplaceAll: true, Upserts: []store.CardDAVRemoteResource{input, protected},
+		SyncRevision: book.SyncRevision, ReplaceAll: true, Upserts: []store.CardDAVRemoteResource{input, protected, payment},
 	})
 	require.NoError(err)
 	resource, err := st.GetCardDAVResourceContext(t.Context(), book.ID, input.Href)
@@ -1251,15 +1254,45 @@ func TestCardDAVTombstoneDeletesOnlyUntouchedRemoteGovernedPerson(t *testing.T) 
 	})
 	require.NoError(err)
 
+	// This contact has only payment history. It must still accept a remote
+	// address refresh before the book is emptied.
+	paymentResource, err := st.GetCardDAVResourceContext(t.Context(), book.ID, payment.Href)
+	require.NoError(err)
+	require.NotNil(paymentResource.PersonID)
+	paymentID := *paymentResource.PersonID
+	source, err := st.GetOrCreateSource("gmail", storetest.OwnerAddress)
+	require.NoError(err)
+	f := &storetest.Fixture{T: t, Store: st, Source: source}
+	msg := f.PersistEmail(storetest.EmailSpec{From: "other@example.com", SentAt: time.Unix(1000, 0)})
+	_, err = st.WritePersonPayment(t.Context(), paymentID, 0, &store.PersonPaymentInput{
+		MessageID: msg, Instructions: store.PaymentInstructions{Method: "wise", Handle: "private-sentinel"},
+	})
+	require.NoError(err)
+	changed := remoteResource(payment.Href, payment.RemoteUID, "Payment", "new@example.test", `"two"`)
+	changed.SemanticHash = "changed"
 	_, err = st.ApplyCardDAVSyncPlanContext(t.Context(), store.CardDAVSyncPlan{
 		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
-		SyncRevision: book.SyncRevision + 1, ReplaceAll: true,
+		SyncRevision: book.SyncRevision + 1, Upserts: []store.CardDAVRemoteResource{changed},
+	})
+	require.NoError(err)
+	points, err := st.ListPersonContactPointsContext(t.Context(), paymentID, true)
+	require.NoError(err)
+	assert.Equal([]string{"new@example.test"}, contactPointValues(points))
+
+	_, err = st.ApplyCardDAVSyncPlanContext(t.Context(), store.CardDAVSyncPlan{
+		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
+		SyncRevision: book.SyncRevision + 2, ReplaceAll: true,
 	})
 	require.NoError(err)
 	_, err = st.GetPersonContext(t.Context(), personID)
 	require.ErrorIs(err, store.ErrPersonNotFound)
 	_, err = st.GetPersonContext(t.Context(), protectedPerson.ID)
 	require.NoError(err, "delivery policy protects person from tombstone deletion")
+
+	history, err := st.ListPersonPayments(t.Context(), paymentID)
+	require.NoError(err)
+	require.Len(history, 1)
+	assert.Equal("private-sentinel", history[0].Instructions.Handle)
 
 	// A canonical UID match is locally governed and is only unmapped.
 	var curatedID int64

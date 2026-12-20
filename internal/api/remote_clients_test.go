@@ -110,6 +110,7 @@ func TestRemoteClientRoutes(t *testing.T) { //nolint:paralleltest // swaps the p
 	sources := `{"accounts":["owner@example.com"]}`
 	check(append(cases,
 		// Huma routes deny by default; other paths are refused before routing.
+		routeCase{reader, remoteClientTestReaderKey, http.MethodGet, "/api/v1/people/1/payments", "", http.StatusForbidden},
 		routeCase{reader, remoteClientTestReaderKey, http.MethodHead, "/health", "", http.StatusOK},
 		routeCase{reader, remoteClientTestReaderKey, http.MethodGet, "/", "", http.StatusForbidden},
 		routeCase{reader, remoteClientTestReaderKey, http.MethodPost, "/health", "", http.StatusForbidden},

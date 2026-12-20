@@ -11480,6 +11480,46 @@ func (p PatchSavedViewRequest) Validate() error {
 	return errors
 }
 
+type PaymentInstructions struct {
+	Handle *string      `json:"handle,omitzero"`
+	Method string       `json:"method" validate:"required"`
+	Note   *string      `json:"note,omitzero"`
+	Wire   *PaymentWire `json:"wire,omitempty"`
+}
+
+func (p PaymentInstructions) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Method, "required"); err != nil {
+		errors = errors.Append("Method", err)
+	}
+	if p.Wire != nil {
+		if v, ok := any(p.Wire).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Wire", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type PaymentWire struct {
+	Account          *string `json:"account,omitzero"`
+	BankAddress      *string `json:"bank_address,omitzero"`
+	BankName         *string `json:"bank_name,omitzero"`
+	Beneficiary      *string `json:"beneficiary,omitzero"`
+	Currency         *string `json:"currency,omitzero"`
+	Iban             *string `json:"iban,omitzero"`
+	Institution      *string `json:"institution,omitzero"`
+	IntermediaryBank *string `json:"intermediary_bank,omitzero"`
+	Reference        *string `json:"reference,omitzero"`
+	Routing          *string `json:"routing,omitzero"`
+	SwiftBic         *string `json:"swift_bic,omitzero"`
+	Transit          *string `json:"transit,omitzero"`
+}
+
 type PeopleCodexLoginRequest struct {
 	Name string `json:"name" validate:"required,min=1"`
 }
@@ -15081,6 +15121,105 @@ func (p PersonNetwork) Validate() error {
 				errors = errors.Append(fmt.Sprintf("Nodes[%d]", i), err)
 			}
 		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type PersonPaymentInput struct {
+	AttachmentID *int64              `json:"attachment_id,omitempty"`
+	Instructions PaymentInstructions `json:"instructions"`
+	MessageID    int64               `json:"message_id"`
+	ValidFrom    *time.Time          `json:"valid_from,omitempty"`
+}
+
+func (p PersonPaymentInput) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(p.Instructions).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Instructions", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type PersonPaymentList struct {
+	Versions []PersonPaymentVersion `json:"versions" validate:"required"`
+}
+
+func (p PersonPaymentList) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Versions, "required"); err != nil {
+		errors = errors.Append("Versions", err)
+	}
+	for i, item := range p.Versions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Versions[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type PersonPaymentResult struct {
+	ID int64 `json:"id"`
+}
+
+type PersonPaymentVersion struct {
+	AttachmentHash *string `json:"attachment_hash,omitzero"`
+	AttachmentID   *int64  `json:"attachment_id,omitempty"`
+
+	// EvidenceStatus Original evidence metadata is available, changed, unavailable or unverified (hashless attachment).
+	EvidenceStatus   string              `json:"evidence_status" validate:"required"`
+	ID               int64               `json:"id"`
+	Instructions     PaymentInstructions `json:"instructions"`
+	MessageID        int64               `json:"message_id"`
+	RetiredAt        *time.Time          `json:"retired_at,omitempty"`
+	Sender           string              `json:"sender" validate:"required"`
+	SenderBound      bool                `json:"sender_bound"`
+	SenderID         *int64              `json:"sender_id,omitempty"`
+	SentAt           time.Time           `json:"sent_at" validate:"required"`
+	SourceIdentifier string              `json:"source_identifier" validate:"required"`
+	SourceMessageID  *string             `json:"source_message_id,omitzero"`
+	SourcePartKey    *string             `json:"source_part_key,omitzero"`
+	SourceType       string              `json:"source_type" validate:"required"`
+	SupersededBy     *int64              `json:"superseded_by,omitempty"`
+	ValidFrom        time.Time           `json:"valid_from" validate:"required"`
+}
+
+func (p PersonPaymentVersion) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.EvidenceStatus, "required"); err != nil {
+		errors = errors.Append("EvidenceStatus", err)
+	}
+	if v, ok := any(p.Instructions).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Instructions", err)
+		}
+	}
+	if err := typesValidator.Var(p.Sender, "required"); err != nil {
+		errors = errors.Append("Sender", err)
+	}
+	if err := typesValidator.Var(p.SentAt, "required"); err != nil {
+		errors = errors.Append("SentAt", err)
+	}
+	if err := typesValidator.Var(p.SourceIdentifier, "required"); err != nil {
+		errors = errors.Append("SourceIdentifier", err)
+	}
+	if err := typesValidator.Var(p.SourceType, "required"); err != nil {
+		errors = errors.Append("SourceType", err)
+	}
+	if err := typesValidator.Var(p.ValidFrom, "required"); err != nil {
+		errors = errors.Append("ValidFrom", err)
 	}
 	if len(errors) == 0 {
 		return nil
