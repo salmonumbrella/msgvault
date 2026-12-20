@@ -1284,6 +1284,33 @@ func TestAgentPersonRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, new("private-alias"), c.DisplayName)
 	d := promote(roster, "Dan")
+
+	account, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, store.CardDAVDiscoveryInput{
+		ConnectionName: "personal", BaseURL: "https://contacts.example.test/dav", Username: "example",
+		PrincipalURL: "https://contacts.example.test/principal/",
+		HomeURL:      "https://contacts.example.test/books/",
+		Books: []store.CardDAVDiscoveredBook{{
+			CanonicalURL: "https://contacts.example.test/books/personal/", DisplayName: "Personal",
+		}},
+	})
+	require.NoError(t, err)
+	require.Len(t, books, 1)
+	_, err = st.ApplyCardDAVSyncPlanContext(ctx, store.CardDAVSyncPlan{
+		AddressBookID: books[0].ID, ConnectionGeneration: account.ConnectionGeneration,
+		SyncRevision: books[0].SyncRevision,
+		Upserts: []store.CardDAVRemoteResource{{
+			Href: books[0].CanonicalURL + "recipient.vcf", RemoteUID: c.VCardUID,
+			RemoteETag: `"one"`, SemanticHash: "recipient-card", DisplayName: "private-alias",
+			RemoteBody: []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:" + c.VCardUID + "\r\nFN:private-alias\r\nEND:VCARD\r\n"),
+		}},
+	})
+	require.NoError(t, err)
+	lastContact := time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO person_contact_state (
+		person_id, last_contact_channel, last_contact_at, interaction_count
+	) VALUES (?, 'email', ?, 1)`), c.ID, lastContact.Format(time.RFC3339))
+	require.NoError(t, err)
+
 	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{HomeDir: t.TempDir(), Server: config.ServerConfig{APIKey: "owner", AgentAccess: true, AuthRateLimitRPS: new(0.0)}}, Store: scopedPeopleTestStore{st}, Logger: testLogger()})
 	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
 	ref := agentgrant.SourceRef{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}
@@ -1334,8 +1361,20 @@ func TestAgentPersonRead(t *testing.T) {
 	assert.Empty(t, person.CardDAVBindings)
 	owner := get("", profilePath, 200)
 	assert.NotEmpty(t, owner.Header().Get("ETag"))
-	assert.Contains(t, owner.Body.String(), c.VCardUID)
 	assert.Contains(t, owner.Body.String(), "private-alias")
+	var ownerPerson store.Person
+	require.NoError(t, json.Unmarshal(owner.Body.Bytes(), &ownerPerson))
+	assert.Equal(t, c.VCardUID, ownerPerson.VCardUID)
+	require.Len(t, ownerPerson.CardDAVBindings, 1)
+	assert.Equal(t, c.VCardUID, ownerPerson.CardDAVBindings[0].RemoteUID)
+	ownerDirectory := get("", "/directory?sort=last_contact_desc&limit=1", http.StatusOK)
+	var ownerPage DirectoryPeopleResponse
+	require.NoError(t, json.Unmarshal(ownerDirectory.Body.Bytes(), &ownerPage))
+	require.Len(t, ownerPage.People, 1)
+	require.Equal(t, c.ID, ownerPage.People[0].ID)
+	require.NotNil(t, ownerPage.People[0].LastContactAt)
+	assert.Equal(t, lastContact, ownerPage.People[0].LastContactAt.UTC())
+
 	cursor, firstCursor := "", ""
 	for _, expected := range []*store.Person{a, c, d} {
 		w := get(token, "/directory?limit=1&cursor="+cursor, 200)

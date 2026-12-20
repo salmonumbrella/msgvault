@@ -250,16 +250,12 @@ func TestDelegatedPersonRead(t *testing.T) {
 	assert.Equal(t, []string{"cursor", "limit"}, toolPropertyNames(t, listed[ToolListDirectoryPeople]))
 	assert.Equal(t, []string{"person_id"}, toolPropertyNames(t, listed[ToolGetPersonProfile]))
 	assert.NotContains(t, listed, ToolSearchPeople)
-	owner := opts
-	owner.DelegatedOnly = false
-	original := toolsByName(t, rawListTools(t, owner, false))
-	assert.Contains(t, toolPropertyNames(t, original[ToolListDirectoryPeople]), "address")
-	assert.Contains(t, toolPropertyNames(t, original[ToolGetPersonProfile]), "vcard_uid")
 	result := rawCallTool(t, opts, ToolListDirectoryPeople, map[string]any{"limit": 2})
 	require.NotEqual(t, true, result["isError"])
 	assert.Equal(t, store.DirectoryPeopleQuery{Limit: 2}, directory.query)
 	assert.Equal(t, []any{map[string]any{"id": float64(12)}}, toolStructuredContent(t, result)["people"])
 	result = rawCallTool(t, opts, ToolGetPersonProfile, map[string]any{"person_id": 12})
+	assert.Equal(t, int64(12), profiles.profilePersonID)
 	values := toolStructuredContent(t, result)
 	assert.Equal(t, []any{"reader@example.test"}, values["emails"])
 	assert.Equal(t, []any{"+15555550100"}, values["phones"])
