@@ -80,6 +80,7 @@ func TestCardDAVServeInferredProfile(t *testing.T) {
 
 type pausedCardWriter struct {
 	*httptest.ResponseRecorder
+
 	started, resume chan struct{}
 }
 
