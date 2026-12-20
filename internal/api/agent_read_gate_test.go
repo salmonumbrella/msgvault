@@ -32,6 +32,7 @@ import (
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/timeline"
 )
 
 type agentReadGateTestStore interface {
@@ -1222,4 +1223,213 @@ func TestAgentChangeFeedRateLimitBeforeSnapshot(t *testing.T) {
 	assertions.Equal(int32(2), wrapped.readLimit.Load())
 	assertions.Equal(http.StatusTooManyRequests, get(token).Code)
 	assertions.Equal(int32(1), wrapped.probes.Load())
+}
+
+// The daemon adapter formats values for draft recipients. Exercise the same
+// two store reads here without importing the command package into the API.
+type scopedPeopleTestStore struct{ *store.Store }
+
+func (s scopedPeopleTestStore) TimelineSources() (timeline.Sources, error) {
+	return timeline.NewStoreSources(s.Store, &config.Config{})
+}
+
+func (s scopedPeopleTestStore) ListPersonIdentitiesContext(ctx context.Context, id int64) ([]PersonIdentity, error) {
+	person, err := s.GetPersonContext(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	values, err := s.GetParticipantIdentityContext(ctx, person.ParticipantIDs)
+	if err != nil {
+		return nil, err
+	}
+	var rows []PersonIdentity
+	for _, v := range values.Identifiers {
+		rows = append(rows, PersonIdentity{Kind: v.Type, Value: v.Value})
+	}
+	return rows, nil
+}
+
+func TestAgentPersonRead(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	src, msg, err := testutil.CreateIndexedSourceMessage(ctx, st, "work@example.test", "work", "Subject", "Body")
+	require.NoError(t, err)
+	home, outside, err := testutil.CreateIndexedSourceMessage(ctx, st, "home@example.test", "home", "Subject", "Body")
+	require.NoError(t, err)
+	participant := func(name string) int64 {
+		t.Helper()
+		id, err := st.EnsureParticipant(name+"@example.test", name, "example.test")
+		require.NoError(t, err)
+		return id
+	}
+	promote := func(pid int64, name string) *store.Person {
+		t.Helper()
+		p, _, err := st.CreatePersonFromParticipantWithDisplayNameContext(ctx, pid, &name)
+		require.NoError(t, err)
+		return p
+	}
+	other := participant("private-alias") // The first named member seeds the saved name.
+	sender, recipient, roster, hidden := participant("sender"), participant("recipient"), participant("roster"), participant("hidden")
+	conv, err := st.EnsureConversation(ctx, src.ID, "second", "Second")
+	require.NoError(t, err)
+	_, err = st.UpsertMessageContext(ctx, &store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: "second", MessageType: "email", SenderID: sql.NullInt64{Int64: sender, Valid: true}})
+	require.NoError(t, err)
+	require.NoError(t, st.EnsureConversationParticipant(conv, roster, "member"))
+	require.NoError(t, st.ReplaceMessageRecipientSetContext(ctx, msg, store.RecipientSet{Type: "to", ParticipantIDs: []int64{recipient}, EmailAddresses: []string{"recipient@example.test"}}))
+	require.NoError(t, st.ReplaceMessageRecipients(outside, "to", []int64{hidden, other}, nil))
+	_, err = st.LinkParticipants(recipient, other)
+	require.NoError(t, err)
+	a, b := promote(sender, "Zoe"), promote(hidden, "Bob")
+	c, _, err := st.CreatePersonFromParticipantContext(ctx, recipient)
+	require.NoError(t, err)
+	require.Equal(t, new("private-alias"), c.DisplayName)
+	d := promote(roster, "Dan")
+
+	account, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, store.CardDAVDiscoveryInput{
+		ConnectionName: "personal", BaseURL: "https://contacts.example.test/dav", Username: "example",
+		PrincipalURL: "https://contacts.example.test/principal/",
+		HomeURL:      "https://contacts.example.test/books/",
+		Books: []store.CardDAVDiscoveredBook{{
+			CanonicalURL: "https://contacts.example.test/books/personal/", DisplayName: "Personal",
+		}},
+	})
+	require.NoError(t, err)
+	require.Len(t, books, 1)
+	_, err = st.ApplyCardDAVSyncPlanContext(ctx, store.CardDAVSyncPlan{
+		AddressBookID: books[0].ID, ConnectionGeneration: account.ConnectionGeneration,
+		SyncRevision: books[0].SyncRevision,
+		Upserts: []store.CardDAVRemoteResource{{
+			Href: books[0].CanonicalURL + "recipient.vcf", RemoteUID: c.VCardUID,
+			RemoteETag: `"one"`, SemanticHash: "recipient-card", DisplayName: "private-alias",
+			RemoteBody: []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:" + c.VCardUID + "\r\nFN:private-alias\r\nEND:VCARD\r\n"),
+		}},
+	})
+	require.NoError(t, err)
+	lastContact := time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO person_contact_state (
+		person_id, last_contact_channel, last_contact_at, interaction_count
+	) VALUES (?, 'email', ?, 1)`), c.ID, lastContact.Format(time.RFC3339))
+	require.NoError(t, err)
+
+	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{HomeDir: t.TempDir(), Server: config.ServerConfig{APIKey: "owner", AgentAccess: true, AuthRateLimitRPS: new(0.0)}}, Store: scopedPeopleTestStore{st}, Logger: testLogger()})
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
+	ref := agentgrant.SourceRef{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}
+	issue := func(sources ...agentgrant.SourceRef) string {
+		t.Helper()
+		_, token, _, err := srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.PermissionPersonRead}, sources, time.Time{})
+		require.NoError(t, err)
+		return token
+	}
+	token := issue(ref)
+	get := func(secret, path string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/people"+path, nil)
+		if secret == "" {
+			r.Header.Set("X-Api-Key", "owner")
+		} else {
+			r.Header.Set(apiprotocol.AgentTokenHeader, secret)
+		}
+		w := httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, r)
+		require.Equal(t, want, w.Code, "%s %s", path, w.Body.String())
+		return w
+	}
+	for _, suffix := range []string{"", "/identities"} {
+		denied := get(token, fmt.Sprintf("/%d%s", b.ID, suffix), 404)
+		missing := get(token, "/999999"+suffix, 404)
+		assert.JSONEq(t, missing.Body.String(), denied.Body.String())
+	}
+	profilePath := fmt.Sprintf("/%d", c.ID)
+	identities := get(token, profilePath+"/identities", http.StatusOK)
+	var result PersonIdentitiesResponse
+	require.NoError(t, json.Unmarshal(identities.Body.Bytes(), &result))
+	assert.Equal(t, c.ID, result.PersonID)
+	assert.Equal(t, []PersonIdentity{{Kind: "email", Value: "recipient@example.test"}}, result.Identities)
+	assert.NotContains(t, identities.Body.String(), "private-alias")
+
+	profile := get(token, profilePath, 200)
+	assert.Empty(t, profile.Header().Get("ETag"))
+	assert.Equal(t, "no-store", profile.Header().Get("Cache-Control"))
+	var person store.Person
+	require.NoError(t, json.Unmarshal(profile.Body.Bytes(), &person))
+	assert.Equal(t, []int64{recipient}, person.ParticipantIDs)
+	assert.NotContains(t, profile.Body.String(), "display_name")
+	assert.Empty(t, person.VCardUID)
+	assert.Zero(t, person.Revision)
+	assert.Zero(t, person.CreatedAt)
+	assert.Zero(t, person.UpdatedAt)
+	assert.Empty(t, person.CardDAVBindings)
+	owner := get("", profilePath, 200)
+	assert.NotEmpty(t, owner.Header().Get("ETag"))
+	assert.Contains(t, owner.Body.String(), "private-alias")
+	var ownerPerson store.Person
+	require.NoError(t, json.Unmarshal(owner.Body.Bytes(), &ownerPerson))
+	assert.Equal(t, c.VCardUID, ownerPerson.VCardUID)
+	require.Len(t, ownerPerson.CardDAVBindings, 1)
+	assert.Equal(t, c.VCardUID, ownerPerson.CardDAVBindings[0].RemoteUID)
+	ownerDirectory := get("", "/directory?sort=last_contact_desc&limit=1", http.StatusOK)
+	var ownerPage DirectoryPeopleResponse
+	require.NoError(t, json.Unmarshal(ownerDirectory.Body.Bytes(), &ownerPage))
+	require.Len(t, ownerPage.People, 1)
+	require.Equal(t, c.ID, ownerPage.People[0].ID)
+	require.NotNil(t, ownerPage.People[0].LastContactAt)
+	assert.Equal(t, lastContact, ownerPage.People[0].LastContactAt.UTC())
+
+	cursor, firstCursor := "", ""
+	for _, expected := range []*store.Person{a, c, d} {
+		w := get(token, "/directory?limit=1&cursor="+cursor, 200)
+		var page DirectoryPeopleResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+		require.Len(t, page.People, 1)
+		row := page.People[0]
+		assert.Equal(t, expected.ID, row.ID)
+		assert.NotContains(t, w.Body.String(), "display_name")
+		assert.Empty(t, row.ContactState)
+		assert.Empty(t, row.VCardUID)
+		assert.Zero(t, row.Revision)
+		assert.Empty(t, page.CadencePresets)
+		assert.Nil(t, row.LastContactAt)
+		cursor = page.NextCursor
+		if expected == a {
+			firstCursor = cursor
+		}
+		if expected != d {
+			require.NotEmpty(t, cursor)
+		}
+	}
+	assert.Empty(t, cursor)
+	_, err = st.UpdatePersonDisplayNameContext(ctx, a.ID, a.Revision, new("Updated"))
+	require.NoError(t, err)
+	next := get(token, "/directory?limit=1&cursor="+firstCursor, 200)
+	var afterRename DirectoryPeopleResponse
+	require.NoError(t, json.Unmarshal(next.Body.Bytes(), &afterRename))
+	require.Len(t, afterRename.People, 1)
+	assert.Equal(t, c.ID, afterRename.People[0].ID)
+	// The first person remains visible, but the second grant also includes Bob.
+	homeRef := agentgrant.SourceRef{ID: home.ID, Type: home.SourceType, Identifier: home.Identifier}
+	both := issue(ref, homeRef)
+	get(both, "/directory?cursor="+firstCursor, 400)
+	var broader DirectoryPeopleResponse
+	require.NoError(t, json.Unmarshal(get(both, "/directory?limit=1", 200).Body.Bytes(), &broader))
+	require.NotEmpty(t, broader.NextCursor)
+	get(issue(homeRef, ref), "/directory?cursor="+broader.NextCursor, 200)
+	_, wrong, _, err := srv.agentGrants.Issue("messages", []agentgrant.Permission{agentgrant.PermissionMessageRead}, []agentgrant.SourceRef{ref}, time.Time{})
+	require.NoError(t, err)
+	for _, filter := range []string{"address=hidden", "q=Alice", "category=friend", "sort=name", "sort=last_contact_desc", "cursor=bad"} {
+		get(token, "/directory?"+filter, 400)
+	}
+	get(token, profilePath+"/tracking", 401)
+	get(token, "", 401)
+	ref.IncomingSenderKeys = []string{"sender@example.test"}
+	restricted := issue(ref)
+	ref.IncomingSenderKeys = nil
+	ref.Identifier = "removed@example.test"
+	empty := issue(ref)
+	for _, path := range []string{profilePath, profilePath + "/identities", "/directory"} {
+		get(restricted, path, 403)
+		get(wrong, path, 403)
+	}
+	get(empty, profilePath, 404)
+	get(empty, profilePath+"/identities", 404)
+	assert.JSONEq(t, `{"people":[]}`, get(empty, "/directory", 200).Body.String())
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/personenrichment"
+	"go.kenn.io/msgvault/internal/sourcescope"
 )
 
 var (
@@ -571,6 +572,30 @@ func (s *Store) GetPerson(id int64) (*Person, error) {
 }
 
 func (s *Store) GetPersonContext(ctx context.Context, id int64) (*Person, error) {
+	if sourcescope.Restricted(ctx) {
+		where, args := participantInSourcesWhere("pp.participant_id", sourcescope.IDs(ctx))
+		rows, err := ReadDBContext(ctx, s.db.DB).QueryContext(ctx, s.Rebind(`SELECT pp.participant_id
+            FROM person_participants pp WHERE pp.person_id=? AND `+where+` ORDER BY pp.participant_id`), append([]any{id}, args...)...)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		person := &Person{ID: id}
+		for rows.Next() {
+			var pid int64
+			if err := rows.Scan(&pid); err != nil {
+				return nil, err
+			}
+			person.ParticipantIDs = append(person.ParticipantIDs, pid)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		if len(person.ParticipantIDs) == 0 {
+			return nil, ErrPersonNotFound
+		}
+		return person, nil
+	}
 	var person *Person
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		var err error
@@ -1148,22 +1173,33 @@ func (s *Store) PersonInSources(ctx context.Context, participantIDs, sourceIDs [
 	if len(participantIDs) == 0 || len(sourceIDs) == 0 {
 		return false, nil
 	}
-	ps, ss := placeholders(len(participantIDs)), placeholders(len(sourceIDs))
-	query := fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM messages m WHERE m.sender_id IN (%s) AND m.source_id IN (%s)) OR
- EXISTS (SELECT 1 FROM message_recipients r JOIN messages m ON m.id = r.message_id WHERE r.participant_id IN (%s) AND m.source_id IN (%s)) OR
- EXISTS (SELECT 1 FROM conversation_participants cp JOIN conversations c ON c.id = cp.conversation_id WHERE cp.participant_id IN (%s) AND c.source_id IN (%s))`, ps, ss, ps, ss, ps, ss)
-	args := make([]any, 0, 3*(len(participantIDs)+len(sourceIDs)))
+	where, sources := participantInSourcesWhere("p.id", sourceIDs)
+	query := `SELECT EXISTS(SELECT 1 FROM participants p WHERE p.id IN (` + placeholders(len(participantIDs)) + `) AND ` + where + `)`
+	var args []any
+	for _, id := range participantIDs {
+		args = append(args, id)
+	}
+	args = append(args, sources...)
+	var found bool
+	if err := ReadDBContext(ctx, s.db.DB).QueryRowContext(ctx, s.Rebind(query), args...).Scan(&found); err != nil {
+		return false, fmt.Errorf("check person in sources: %w", err)
+	}
+	return found, nil
+}
+
+// participantInSourcesWhere checks a single binding, never the entire person.
+func participantInSourcesWhere(participant string, sourceIDs []int64) (string, []any) {
+	if len(sourceIDs) == 0 {
+		return "1=0", nil
+	}
+	in := placeholders(len(sourceIDs))
+	var args []any
 	for range 3 {
-		for _, id := range participantIDs {
-			args = append(args, id)
-		}
 		for _, id := range sourceIDs {
 			args = append(args, id)
 		}
 	}
-	var found bool
-	if err := s.db.QueryRowContext(ctx, s.Rebind(query), args...).Scan(&found); err != nil {
-		return false, fmt.Errorf("check person in sources: %w", err)
-	}
-	return found, nil
+	return `(EXISTS (SELECT 1 FROM messages m WHERE m.sender_id=` + participant + ` AND m.source_id IN (` + in + `)) OR
+        EXISTS (SELECT 1 FROM message_recipients r JOIN messages m ON m.id=r.message_id WHERE r.participant_id=` + participant + ` AND m.source_id IN (` + in + `)) OR
+        EXISTS (SELECT 1 FROM conversation_participants cp JOIN conversations c ON c.id=cp.conversation_id WHERE cp.participant_id=` + participant + ` AND c.source_id IN (` + in + `)))`, args
 }

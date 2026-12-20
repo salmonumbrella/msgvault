@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/msgvault/internal/beeperidentity"
+	"go.kenn.io/msgvault/internal/sourcescope"
 )
 
 // ParticipantIdentityContext is the live-store detail omitted from the
@@ -103,6 +104,12 @@ func (s *Store) getParticipantIdentityContext(ctx context.Context, reader SQLRea
 			args[i] = id
 		}
 		in := placeholders(len(chunk))
+		if sourcescope.Restricted(ctx) {
+			if err := s.readScopedIdentifiers(ctx, reader, &result.Identifiers, in, args); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if err := s.readParticipantIdentityMembers(ctx, reader, &result.Members, in, args, policyFilter); err != nil {
 			return nil, err
 		}
@@ -337,4 +344,83 @@ func memberContactAddresses(member ParticipantIdentityMember) []ParticipantIdent
 		addresses = append(addresses, ParticipantIdentifierContext{ParticipantID: member.ParticipantID, Type: string(field.kind), Value: field.value, NormalizedValue: normalized, ServiceSlug: string(field.kind)})
 	}
 	return addresses
+}
+
+// A source's participation proves membership, but cannot establish which of
+// several values on the same participant came from that source.
+func (s *Store) readScopedIdentifiers(ctx context.Context, reader SQLReader, dest *[]ParticipantIdentifierContext, in string, args []any) error {
+	sources := sourcescope.IDs(ctx)
+	if len(sources) == 0 {
+		return nil
+	}
+	scope := placeholders(len(sources))
+	stmt := `WITH members AS (SELECT id,email_address,phone_number FROM participants WHERE id IN (` + in + `)),
+    scoped_sources AS (SELECT id FROM sources WHERE id IN (` + scope + `)),
+    candidates AS (
+        SELECT id AS participant_id,'email' AS kind,email_address AS val FROM members
+        UNION ALL SELECT id,'phone',phone_number FROM members
+        UNION ALL SELECT participant_id,identifier_type,identifier_value FROM participant_identifiers WHERE participant_id IN (SELECT id FROM members) AND identifier_type IN ('email','phone')
+    )
+    SELECT o.participant_id,o.address_kind,o.normalized_value,TRUE FROM participant_contact_observations o
+    WHERE o.source_id IN (SELECT id FROM scoped_sources) AND o.participant_id IN (SELECT id FROM members)
+        AND o.address_kind IN ('email','phone') AND o.active_until IS NULL AND o.superseded_at IS NULL AND ` + FullObservationWhere("o") + `
+    UNION
+    SELECT r.participant_id,'email',r.email_address,TRUE FROM message_recipients r JOIN messages m ON m.id=r.message_id
+    WHERE m.source_id IN (SELECT id FROM scoped_sources) AND r.participant_id IN (SELECT id FROM members)
+        AND r.email_address<>'' AND ` + LiveMessagesWhere("m", true) + ` AND ` + FullMessageWhere("m") + `
+    UNION
+    SELECT v.participant_id,v.kind,v.val,FALSE FROM candidates v
+    WHERE v.val<>''
+    UNION
+    SELECT pi.participant_id,pi.identifier_type,pi.identifier_value,FALSE FROM participant_identifiers pi
+    WHERE pi.participant_id IN (SELECT id FROM members) AND pi.identifier_type NOT IN ('email','phone') AND EXISTS (
+        SELECT 1 FROM participant_contact_observations identifier_observation
+        JOIN sources identifier_source ON identifier_source.id=identifier_observation.source_id
+        WHERE identifier_source.id IN (SELECT id FROM scoped_sources) AND ` + fullIdentifierObservationWhere("pi", "identifier_observation", s.IsPostgreSQL()) + `
+        AND ` + providerIdentifierEvidenceWhere("pi", s.IsPostgreSQL()) + `)
+    ORDER BY 4 DESC,1,2,3`
+	var sourceArgs []any
+	for _, id := range sources {
+		sourceArgs = append(sourceArgs, id)
+	}
+	rows, err := reader.QueryContext(ctx, s.Rebind(stmt), append(args, sourceArgs...)...)
+	if err != nil {
+		return fmt.Errorf("read scoped identities: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	// Evidence sorts first. Match candidates using the producer's phone
+	// normalization and Unicode email casing regardless of database locale.
+	type addressKey struct {
+		participantID int64
+		kind, value   string
+	}
+	observed := make(map[addressKey]bool)
+	for rows.Next() {
+		var entry ParticipantIdentifierContext
+		var evidence bool
+		if err := rows.Scan(&entry.ParticipantID, &entry.Type, &entry.Value, &evidence); err != nil {
+			return err
+		}
+		if entry.Type == "email" || entry.Type == "phone" {
+			key := addressKey{entry.ParticipantID, entry.Type, entry.Value}
+			if entry.Type == "email" {
+				key.value = strings.ToLower(entry.Value)
+			} else if !evidence {
+				normalized, err := NormalizeServiceValue(nil, ContactAddressPhone, entry.Value)
+				if err != nil {
+					continue
+				}
+				key.value = normalized
+			}
+			if evidence {
+				observed[key] = true
+				continue
+			}
+			if !observed[key] {
+				continue
+			}
+		}
+		*dest = append(*dest, entry)
+	}
+	return rows.Err()
 }

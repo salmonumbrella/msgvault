@@ -329,7 +329,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `get_person_messaging_routes` | read | — | owner-only |
 | `get_person_network` | read | — | owner-only |
 | `get_person_notes` | read | — | owner-only |
-| `get_person_profile` | read | — | owner-only |
+| `get_person_profile` | read | — | person.read |
 | `get_person_record` | read | — | owner-only |
 | `get_person_record_history` | read | — | owner-only |
 | `get_person_record_media` | read | — | owner-only |
@@ -349,7 +349,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `list_carddav_runs` | read | — | owner-only |
 | `list_changes` | read | — | search.read |
 | `list_deletions` | read | — | owner-only |
-| `list_directory_people` | read | — | owner-only |
+| `list_directory_people` | read | — | person.read |
 | `list_identity_judgments` | read | — | owner-only |
 | `list_identity_matches` | read | — | owner-only |
 | `list_meeting_action_items` | read | — | owner-only |

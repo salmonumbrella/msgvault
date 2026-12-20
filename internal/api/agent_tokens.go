@@ -312,12 +312,16 @@ func (s *Server) handleIssueAgentToken(w http.ResponseWriter, r *http.Request) {
 			agentgrant.PermissionMessageArchive,
 			agentgrant.PermissionDraftCreate,
 		}
-		if len(selected) == 0 ||
-			slices.ContainsFunc(perms, func(permission agentgrant.Permission) bool { return !slices.Contains(allowed, permission) }) ||
-			!slices.ContainsFunc(perms, func(permission agentgrant.Permission) bool {
-				return permission != agentgrant.PermissionVerificationRead
-			}) {
-			writeError(w, http.StatusBadRequest, "invalid_sender", "incoming_senders requires only read, archive, or draft.create permissions and a nonempty sender list")
+		for _, permission := range perms {
+			if !slices.Contains(allowed, permission) {
+				writeError(w, http.StatusBadRequest, "invalid_sender", "incoming_senders cannot be combined with "+string(permission))
+				return
+			}
+		}
+		if len(selected) == 0 || !slices.ContainsFunc(perms, func(permission agentgrant.Permission) bool {
+			return permission != agentgrant.PermissionVerificationRead
+		}) {
+			writeError(w, http.StatusBadRequest, "invalid_sender", "incoming_senders requires a nonempty sender list and at least one permission other than verification.read")
 			return
 		}
 		keys := make([]string, 0, len(selected))

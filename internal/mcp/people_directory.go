@@ -49,8 +49,43 @@ func listDirectoryPeopleDefinition(_ *handlers) toolDefinition {
 	return definition
 }
 
+type scopedDirectoryPerson struct {
+	ID int64 `json:"id"`
+}
+type scopedDirectoryPage struct {
+	People     []scopedDirectoryPerson `json:"people"`
+	NextCursor string                  `json:"next_cursor,omitempty"`
+}
+
+func scopedDirectoryPeopleDefinition() toolDefinition {
+	d := listDirectoryPeopleDefinition(nil)
+	d.description = "Browse people in granted sources in ascending person ID order."
+	d.outputSchema = outputSchemaFor[scopedDirectoryPage]()
+	props := d.inputSchema.Properties
+	d.inputSchema = closedObject(map[string]*jsonschema.Schema{
+		toolArgLimit: props[toolArgLimit], toolArgCursor: props[toolArgCursor],
+	})
+	return d
+}
+
 func (h *handlers) listDirectoryPeople(ctx context.Context, req toolRequest) (*toolResult, error) {
 	args := req.GetArguments()
+	if h.delegatedOnly {
+		for k, v := range args {
+			switch k {
+			case toolArgLimit:
+				if _, err := nonnegativeInt64Arg(args, k); err != nil {
+					return toolErrorResult(err.Error()), nil
+				}
+			case toolArgCursor:
+				if _, ok := v.(string); !ok {
+					return toolErrorResult("cursor must be text"), nil
+				}
+			default:
+				return toolErrorResult("only limit and cursor are available"), nil
+			}
+		}
+	}
 	afterValue, hasAfter, err := parseDirectoryDate(args, "last_contact_after")
 	if err != nil {
 		return toolErrorResult(err.Error()), nil
@@ -97,7 +132,7 @@ func (h *handlers) listDirectoryPeople(ctx context.Context, req toolRequest) (*t
 		days := int(days64)
 		query.DueWithinDays = &days
 	}
-	if query.Sort == "" {
+	if !h.delegatedOnly && query.Sort == "" {
 		query.Sort = store.DirectoryPeopleSortLastContactDesc
 	}
 
@@ -113,6 +148,13 @@ func (h *handlers) listDirectoryPeople(ctx context.Context, req toolRequest) (*t
 	}
 	if page == nil {
 		return nil, newInternalError("list directory people", errors.New("empty response"))
+	}
+	if h.delegatedOnly {
+		result := scopedDirectoryPage{People: make([]scopedDirectoryPerson, len(page.People)), NextCursor: page.NextCursor}
+		for i, person := range page.People {
+			result.People[i].ID = person.ID
+		}
+		return jsonResult(result)
 	}
 	return jsonResult(page)
 }

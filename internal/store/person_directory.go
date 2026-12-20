@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/contactcadence"
 	"go.kenn.io/msgvault/internal/namematch"
+	"go.kenn.io/msgvault/internal/sourcescope"
 )
 
 const (
@@ -138,6 +140,9 @@ func (s *Store) DirectoryPeoplePageContext(
 	normalized, err := normalizeDirectoryPeopleQuery(query)
 	if err != nil {
 		return nil, err
+	}
+	if sourcescope.Restricted(ctx) {
+		return s.scopedDirectoryPeople(ctx, normalized)
 	}
 	return s.directoryPeoplePageContext(ctx, normalized)
 }
@@ -820,4 +825,57 @@ func uniqueDirectoryStrings(values []string) []string {
 		return leftKey < rightKey
 	})
 	return result
+}
+
+// scopedDirectoryPeople bypasses the owner search index and activity projections.
+func (s *Store) scopedDirectoryPeople(ctx context.Context, q normalizedDirectoryPeopleQuery) (*DirectoryPeoplePage, error) {
+	reader := ReadDBContext(ctx, s.db.DB)
+	sources := sourcescope.IDs(ctx)
+	slices.Sort(sources)
+	sources = slices.Compact(sources)
+	fingerprint := directoryAnchorHash("scoped-id", fmt.Sprint(sources))
+	membership, args := participantInSourcesWhere("pp.participant_id", sources)
+	from := ` FROM persons p WHERE EXISTS (SELECT 1 FROM person_participants pp WHERE pp.person_id=p.id AND ` + membership + `)`
+	if q.cursor != "" {
+		cursor, err := decodeDirectoryPeopleCursor(q.cursor)
+		if err != nil || cursor.Fingerprint != fingerprint || cursor.Quality != 0 || cursor.EvaluatedAt != "" ||
+			cursor.AnchorHash != directoryAnchorHash(fingerprint, strconv.FormatInt(cursor.PersonID, 10)) {
+			return nil, ErrInvalidDirectoryCursor
+		}
+		var exists bool
+		err = reader.QueryRowContext(ctx, s.Rebind("SELECT EXISTS(SELECT 1"+from+" AND p.id=?)"), append(args, cursor.PersonID)...).Scan(&exists)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, ErrInvalidDirectoryCursor
+		}
+		from += " AND p.id > ?"
+		args = append(args, cursor.PersonID)
+	}
+	rows, err := reader.QueryContext(ctx, s.Rebind("SELECT p.id"+from+" ORDER BY p.id LIMIT ?"), append(args, q.limit+1)...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	page := &DirectoryPeoplePage{People: []DirectoryPersonSummary{}}
+	for rows.Next() {
+		if len(page.People) == q.limit {
+			id := page.People[q.limit-1].ID
+			page.NextCursor, err = encodeDirectoryPeopleCursor(directoryPeopleCursor{
+				Version: directoryCursorVersion, Fingerprint: fingerprint, PersonID: id,
+				AnchorHash: directoryAnchorHash(fingerprint, strconv.FormatInt(id, 10)),
+			})
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
+		var person DirectoryPersonSummary
+		if err := rows.Scan(&person.ID); err != nil {
+			return nil, err
+		}
+		page.People = append(page.People, person)
+	}
+	return page, rows.Err()
 }

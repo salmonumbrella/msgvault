@@ -43,6 +43,23 @@ func (b *PeopleBrowser) GetPersonProfile(
 	}
 	profile := &peoplebrowser.PersonProfile{Person: *personFromGenerated(personResp.JSON200)}
 
+	if b.engine.store.agentToken != "" {
+		identities, err := APIResponse(b.engine.store, func(client *apiclient.Client) (*generated.ListPersonIdentitiesResp, error) {
+			return client.ListPersonIdentitiesWithResponse(ctx, &generated.ListPersonIdentitiesRequestOptions{
+				PathParams: &generated.ListPersonIdentitiesPath{ID: personID},
+			})
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, identity := range identities.JSON200.Identities {
+			if identity.Kind == "email" || identity.Kind == "phone" {
+				profile.ContactPoints = append(profile.ContactPoints, peoplebrowser.PersonContactPointSummary{Kind: identity.Kind, Value: identity.Value})
+			}
+		}
+		return profile, nil
+	}
+
 	tracking, err := APIResponse(b.engine.store,
 		func(client *apiclient.Client) (*generated.GetPersonTrackingResp, error) {
 			return client.GetPersonTrackingWithResponse(ctx,

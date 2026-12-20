@@ -34,8 +34,11 @@ type delegatedReadFixture struct {
 	permission agentgrant.Permission
 }
 
-func delegatedReads(identifier string, id, note, attachmentID int64, hash string) map[string]delegatedReadFixture {
+func delegatedReads(identifier string, id, note, attachmentID int64, hash string, personID int64) map[string]delegatedReadFixture {
 	return map[string]delegatedReadFixture{
+		"getPersonProfile":        {fmt.Sprintf("/api/v1/people/%d", personID), fmt.Sprintf(`"id":%d`, personID), agentgrant.PermissionPersonRead},
+		"listDirectoryPeople":     {"/api/v1/people/directory", fmt.Sprintf(`"id":%d`, personID), agentgrant.PermissionPersonRead},
+		"listPersonIdentities":    {fmt.Sprintf("/api/v1/people/%d/identities", personID), identifier, agentgrant.PermissionPersonRead},
 		"searchCLI":               {"/api/v1/cli/search?q=glacier", identifier, agentgrant.PermissionSearchRead},
 		"searchMessages":          {"/api/v1/search?q=glacier", identifier, agentgrant.PermissionSearchRead},
 		"fastSearch":              {"/api/v1/search/fast?q=glacier", identifier, agentgrant.PermissionSearchRead},
@@ -287,7 +290,7 @@ func TestDelegatedOperationAllowlistIsClosed(t *testing.T) {
 	noAuthRateLimit := 0.0
 	cfg := &config.Config{Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner", AgentAccess: true, AuthRateLimitRPS: &noAuthRateLimit}}
 	var src *store.Source
-	var id int64
+	var id, personID int64
 	for _, account := range []string{"allowed@example.test", "outside@example.test"} {
 		subject := "glacier " + account
 		source, messageID, err := testutil.CreateIndexedSourceMessage(t.Context(), st, account, "message", subject, subject)
@@ -297,6 +300,10 @@ func TestDelegatedOperationAllowlistIsClosed(t *testing.T) {
 		requirements.NoError(st.ReplaceMessageRecipients(messageID, "from", []int64{participant}, nil))
 		if src == nil {
 			src, id = source, messageID
+			requirements.NoError(st.ReplaceMessageRecipientSetContext(t.Context(), id, store.RecipientSet{Type: "from", ParticipantIDs: []int64{participant}, EmailAddresses: []string{account}}))
+			person, _, err := st.CreatePersonFromParticipantWithDisplayNameContext(t.Context(), participant, new("Scoped Reader"))
+			requirements.NoError(err)
+			personID = person.ID
 		}
 	}
 	note, err := st.PersistMessage(&store.MessagePersistData{Message: &store.Message{SourceID: src.ID, SourceMessageID: "meeting-note", MessageType: "meeting_transcript"}, Conversation: &store.ConversationPersistData{SourceConversationID: "meeting-note", ConversationType: "meeting"}, RawMIME: []byte(`{"summary_text":"Meeting"}`), RawFormat: "granola_json"})
@@ -311,13 +318,13 @@ func TestDelegatedOperationAllowlistIsClosed(t *testing.T) {
 	requirements.NoError(st.UpsertAttachment(t.Context(), id, "permitted.bin", "application/octet-stream", filepath.ToSlash(path), hash, 15))
 	var attachmentID int64
 	requirements.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT id FROM attachments WHERE message_id=?"), id).Scan(&attachmentID))
-	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
+	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: scopedPeopleTestStore{st}, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
 	// Cleanup runs after t.Context() is canceled.
 	t.Cleanup(func() { requirements.NoError(srv.Shutdown(context.WithoutCancel(t.Context()))) })
 	t.Cleanup(srv.agentGrants.Close)
-	_, secret, _, err := srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.PermissionDraftCreate, agentgrant.PermissionSearchRead, agentgrant.PermissionMessageRead, agentgrant.PermissionAttachmentRead, agentgrant.PermissionStatsRead, agentgrant.PermissionCalendarEventRead}, []agentgrant.SourceRef{{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}}, time.Time{})
+	_, secret, _, err := srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.PermissionPersonRead, agentgrant.PermissionDraftCreate, agentgrant.PermissionSearchRead, agentgrant.PermissionMessageRead, agentgrant.PermissionAttachmentRead, agentgrant.PermissionStatsRead, agentgrant.PermissionCalendarEventRead}, []agentgrant.SourceRef{{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}}, time.Time{})
 	requirements.NoError(err)
-	reads := delegatedReads(src.Identifier, id, note, attachmentID, hash)
+	reads := delegatedReads(src.Identifier, id, note, attachmentID, hash, personID)
 	allowed := make(map[string]bool, len(allowedDelegatedOps))
 	for _, op := range allowedDelegatedOps {
 		allowed[op] = true
@@ -377,7 +384,7 @@ func TestDelegatedOperationAllowlistIsClosed(t *testing.T) {
 	for op := range allowed {
 		assertions.True(seen[op], "missing preexisting delegated operation: "+op)
 	}
-	assertions.Len(reads, 25)
+	assertions.Len(reads, 28)
 	assertions.Equal(len(reads), testedReads)
 	assertions.Greater(denied, 10)
 }

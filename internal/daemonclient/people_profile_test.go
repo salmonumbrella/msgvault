@@ -2,6 +2,7 @@ package daemonclient
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -294,4 +295,30 @@ func TestPeopleBrowserPreservesFirstSeenWithoutDirectContact(t *testing.T) {
 	require.NotNil(profile.ContactState.Introducer.PersonID)
 	assert.Equal(int64(9), *profile.ContactState.Introducer.PersonID)
 	assert.Zero(profile.ContactState.ComputedAt)
+}
+
+func TestDelegatedPersonReadUsesOnlyProfileAndIdentities(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "fixture", r.Header.Get("X-Msgvault-Agent-Token"))
+		switch r.URL.Path {
+		case "/api/v1/people/51":
+			writePeopleBrowserJSON(t, w, 200, `{"id":51,"participant_ids":[42],"vcard_uid":"","revision":0,"created_at":"0001-01-01T00:00:00Z","updated_at":"0001-01-01T00:00:00Z"}`)
+		case "/api/v1/people/51/identities":
+			writePeopleBrowserJSON(t, w, 200, `{"person_id":51,"identities":[{"kind":"email","value":"reader@example.test","supported":true},{"kind":"phone","value":"+15555550100","supported":false},{"kind":"matrix","value":"other","supported":false}]}`)
+		default:
+			assert.Fail(t, "unexpected delegated request", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	engine, err := NewEngine(Config{URL: srv.URL, AllowInsecure: true, AgentToken: "fixture"})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, engine.Close()) })
+	profile, err := NewPeopleBrowser(engine).GetPersonProfile(t.Context(), 51)
+	require.NoError(t, err)
+	assert.Nil(t, profile.Person.DisplayName)
+	assert.Equal(t, []int64{42}, profile.Person.ParticipantIDs)
+	assert.Equal(t, []peoplebrowser.PersonContactPointSummary{{Kind: "email", Value: "reader@example.test"}, {Kind: "phone", Value: "+15555550100"}}, profile.ContactPoints)
+	assert.Nil(t, profile.Tracked)
+	assert.Nil(t, profile.Brief)
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/contactcadence"
+	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/personsearch"
@@ -329,6 +330,11 @@ func (s *Server) handleGetPersonProfile(w http.ResponseWriter, r *http.Request) 
 		s.writePersonError(w, err)
 		return
 	}
+	if sourcescope.Restricted(r.Context()) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, person)
+		return
+	}
 	s.fillPersonSenderCeiling(r.Context(), person)
 	writePerson(w, http.StatusOK, person)
 }
@@ -368,6 +374,14 @@ func (s *Server) handleListPeople(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDirectoryPeople(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if sourcescope.Restricted(r.Context()) {
+		for key := range r.URL.Query() {
+			if key != "limit" && key != "cursor" {
+				s.rejectBadParam(w, fmt.Errorf("%w: unsupported scoped directory filter", store.ErrInvalidDirectoryQuery))
+				return
+			}
+		}
+	}
 	query, err := directoryPeopleQuery(r.URL.Query())
 	if err != nil {
 		s.rejectBadParam(w, err)
