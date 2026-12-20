@@ -177,8 +177,8 @@ func (c *Client) CountFilteredMessages(ctx context.Context) int64 {
 	if err := c.prepareMessageColumns(ctx); err != nil {
 		c.logger.Warn("could not inspect iMessage columns for progress count", "error", err)
 	}
-	if c.messageColumns["associated_message_guid"] && c.messageColumns["associated_message_type"] {
-		sqlQuery += " AND (associated_message_type IS NULL OR associated_message_type NOT BETWEEN 2000 AND 2007 AND associated_message_type NOT BETWEEN 3000 AND 3007)"
+	if c.hasTapbackColumns() {
+		sqlQuery += " AND (associated_message_type IS NULL OR NOT " + tapbackPredicate + ")"
 	}
 	clause, args := c.dateFilter("date")
 	sqlQuery += clause
@@ -421,7 +421,7 @@ func (c *Client) fetchPage(
 	afterROWID int64,
 ) ([]messageRow, error) {
 	assocType, assocGUID, assocEmoji := "NULL", "NULL", "NULL"
-	if c.messageColumns["associated_message_guid"] && c.messageColumns["associated_message_type"] {
+	if c.hasTapbackColumns() {
 		assocType = "m.associated_message_type"
 		assocGUID = "m.associated_message_guid"
 		if c.messageColumns["associated_message_emoji"] {

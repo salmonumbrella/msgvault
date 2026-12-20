@@ -1287,6 +1287,10 @@ var tapbackBatch = regexp.MustCompile(`^tapbacks-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$`
 
 // HideTapbacks marks only still-visible messages from the verified source.
 func (s *Store) HideTapbacks(ctx context.Context, sourceID int64, ids []int64, batch string) (int64, error) {
+	// During a deferred upgrade the archive can still admit older purge writers.
+	if err := s.ValidateSchemaContext(ctx); err != nil {
+		return 0, err
+	}
 	return s.changeTapbackVisibility(ctx, sourceID, ids, batch, false)
 }
 

@@ -672,7 +672,7 @@ func TestAttachmentProducingCommandExactAllowlist(t *testing.T) {
 		})
 	}
 	assert.False(t, attachmentProducingCommand([]string{"import-imessage", "--clean-tapbacks"}))
-	assert.True(t, attachmentProducingCommand([]string{"import-imessage", "--clean-tapbacks=false"}))
+	assert.True(t, attachmentProducingCommand([]string{"import-imessage", "--clean-tapbacks", "--clean-tapbacks=false", "--", "--clean-tapbacks"}))
 	assert.False(t, attachmentProducingCommand(nil))
 }
 

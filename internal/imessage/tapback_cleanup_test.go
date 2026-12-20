@@ -25,6 +25,24 @@ func legacyTapback(t *testing.T) *evidenceFixture {
 	return f
 }
 
+func TestTapbackCleanupReadsOnlyEvents(t *testing.T) {
+	f := legacyTapback(t)
+	// An ordinary row with an unscannable date must never reach the event scanner.
+	_, err := f.chat.ExecContext(t.Context(), `
+ ALTER TABLE message DROP COLUMN text;
+ ALTER TABLE message DROP COLUMN attributedBody;
+ ALTER TABLE message DROP COLUMN associated_message_emoji;
+ ALTER TABLE chat_message_join DROP COLUMN message_id;
+ UPDATE message SET date='invalid' WHERE guid='target'`)
+	require.NoError(t, err)
+	c := f.client(t)
+	for _, preview := range []bool{true, false} {
+		plan, err := c.CleanTapbacks(t.Context(), f.st, f.srcID, preview)
+		require.NoError(t, err)
+		require.Len(t, plan.MessageIDs, 1)
+	}
+}
+
 func TestTapbackCleanup(t *testing.T) {
 	f := legacyTapback(t)
 	ctx := t.Context()

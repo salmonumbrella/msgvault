@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -462,19 +460,7 @@ func attachmentProducingCommand(args []string) bool {
 	}
 	switch args[0] {
 	case "import-imessage":
-		cleanup := false
-		for _, arg := range args[1:] {
-			if arg == "--" {
-				break
-			}
-			if arg == "--clean-tapbacks" {
-				cleanup = true
-			}
-			if value, ok := strings.CutPrefix(arg, "--clean-tapbacks="); ok {
-				cleanup, _ = strconv.ParseBool(value)
-			}
-		}
-		return !cleanup
+		return !cliBoolArg(args[1:], "--clean-tapbacks", false)
 	case "archive-remote-images",
 		"backfill-beeper-media",
 		"backfill-discord-media",

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 func TestTapbackMapping(t *testing.T) {
@@ -34,10 +35,8 @@ func TestTapbackMapping(t *testing.T) {
 func newTapbackFixture(t *testing.T) *evidenceFixture {
 	t.Helper()
 	f := newChatFixture(t)
-	_, err := f.chat.ExecContext(t.Context(), `ALTER TABLE message ADD COLUMN associated_message_guid TEXT;
- ALTER TABLE message ADD COLUMN associated_message_type INTEGER;
- ALTER TABLE message ADD COLUMN associated_message_emoji TEXT;
- INSERT INTO message (guid, date, text) VALUES ('target', 700000000, 'hello')`)
+	testutil.AddIMessageTapbackColumns(t, f.chat)
+	_, err := f.chat.ExecContext(t.Context(), `INSERT INTO message (guid, date, text) VALUES ('target', 700000000, 'hello')`)
 	require.NoError(t, err)
 	return f
 }

@@ -3,9 +3,9 @@ package imessage
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
-	"time"
 
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -36,10 +36,6 @@ func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int
 		actors:         map[int64]string{},
 		senders:        map[int64]int64{},
 	}
-	// Cleanup always considers the whole source, even on a reused import client.
-	scan := *c
-	scan.afterDate, scan.beforeDate, scan.limit = time.Time{}, time.Time{}, 0
-	c = &scan
 	check, err := c.verifySourceIdentity(ctx, s, sourceID)
 	if err != nil || check.archiveMatched == 0 {
 		plan.Unverified = true
@@ -48,28 +44,23 @@ func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int
 	if err := c.prepareMessageColumns(ctx); err != nil {
 		return TapbackCleanup{}, err
 	}
+	if !c.hasTapbackColumns() {
+		return plan.TapbackCleanup, nil
+	}
 	groups := map[string][]messageRow{}
 	var after int64
 	for {
-		page, err := c.fetchPage(ctx, after)
+		events, err := c.fetchTapbackPage(ctx, after)
 		if err != nil {
 			return TapbackCleanup{}, err
 		}
-		if len(page) == 0 {
+		if len(events) == 0 {
 			break
 		}
-		var keys []string
-		var events []messageRow
-		for _, msg := range page {
-			if msg.ROWID == after {
-				continue
-			}
-			after = msg.ROWID
-			if !isTapback(msg.AssocType) {
-				continue
-			}
-			keys = append(keys, strconv.FormatInt(after, 10))
-			events = append(events, msg)
+		after = events[len(events)-1].ROWID
+		keys := make([]string, len(events))
+		for i, msg := range events {
+			keys[i] = strconv.FormatInt(msg.ROWID, 10)
 		}
 		stored, err := s.StoredMessagesContext(ctx, sourceID, rawFormatIMessage, keys)
 		if err != nil {
@@ -134,6 +125,32 @@ func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int
 		return TapbackCleanup{UpdatedTargets: plan.UpdatedTargets}, err
 	}
 	return plan.TapbackCleanup, nil
+}
+
+// Cleanup needs event history across all dates, independent of import filters
+// and chat membership. Each event appears once even in multiple chats.
+func (c *Client) fetchTapbackPage(ctx context.Context, after int64) ([]messageRow, error) {
+	emoji := optionalColumn(c.messageColumns, "m", "associated_message_emoji", "NULL")
+	rows, err := c.db.QueryContext(ctx, `
+		SELECT m.ROWID, m.guid, m.date, m.is_from_me, h.id,
+		       m.associated_message_type, m.associated_message_guid, `+emoji+`
+		FROM message m LEFT JOIN handle h ON h.ROWID = m.handle_id
+		WHERE m.ROWID > ? AND `+tapbackPredicate+`
+		ORDER BY m.ROWID LIMIT ?`, after, c.pageSize)
+	if err != nil {
+		return nil, fmt.Errorf("query tapbacks: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var events []messageRow
+	for rows.Next() {
+		var msg messageRow
+		if err := rows.Scan(&msg.ROWID, &msg.GUID, &msg.Date, &msg.IsFromMe, &msg.HandleID,
+			&msg.AssocType, &msg.AssocGUID, &msg.AssocEmoji); err != nil {
+			return nil, fmt.Errorf("scan tapback: %w", err)
+		}
+		events = append(events, msg)
+	}
+	return events, rows.Err()
 }
 
 func (p *tapbackCleanup) resolve(msg messageRow) (string, int64, error) {

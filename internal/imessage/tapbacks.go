@@ -30,6 +30,12 @@ func (c *Client) prepareMessageColumns(ctx context.Context) error {
 	return nil
 }
 
+const tapbackPredicate = "(associated_message_type BETWEEN 2000 AND 2007 OR associated_message_type BETWEEN 3000 AND 3007)"
+
+func (c *Client) hasTapbackColumns() bool {
+	return c.messageColumns["associated_message_guid"] && c.messageColumns["associated_message_type"]
+}
+
 func isTapback(code *int64) bool {
 	return code != nil && ((*code >= 2000 && *code <= 2007) || (*code >= 3000 && *code <= 3007))
 }

@@ -809,9 +809,8 @@ func TestImportTapbackAttachments(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newImportFixture(t, attachmentpolicy.Policy{})
-			_, err := f.db.ExecContext(t.Context(), `ALTER TABLE message ADD COLUMN associated_message_guid TEXT;
-				ALTER TABLE message ADD COLUMN associated_message_type INTEGER;
-				UPDATE message SET guid = 'target' WHERE ROWID = 1`)
+			testutil.AddIMessageTapbackColumns(t, f.db)
+			_, err := f.db.ExecContext(t.Context(), `UPDATE message SET guid = 'target' WHERE ROWID = 1`)
 			require.NoError(t, err)
 			first, err := f.c.Import(t.Context(), f.st, f.source)
 			require.NoError(t, err)

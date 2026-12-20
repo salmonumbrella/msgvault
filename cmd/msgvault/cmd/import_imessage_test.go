@@ -428,9 +428,8 @@ func TestTapbackCleanupCLI(t *testing.T) {
 			_, err = c.ImportWithProgress(ctx, st, src.ID, nil)
 			require.NoError(t, err)
 			require.NoError(t, c.Close())
-			_, err = chat.ExecContext(ctx, `ALTER TABLE message ADD COLUMN associated_message_guid TEXT;
- ALTER TABLE message ADD COLUMN associated_message_type INTEGER;
- UPDATE message SET associated_message_guid='photo',associated_message_type=2000 WHERE ROWID=2`)
+			testutil.AddIMessageTapbackColumns(t, chat)
+			_, err = chat.ExecContext(ctx, `UPDATE message SET associated_message_guid='photo',associated_message_type=2000 WHERE ROWID=2`)
 			require.NoError(t, err)
 			_, err = st.DB().ExecContext(ctx, `UPDATE messages SET delete_batch_id='dedup-other',deleted_at=CURRENT_TIMESTAMP WHERE source_message_id='3'`)
 			require.NoError(t, err)
@@ -521,9 +520,8 @@ func TestTapbackCleanupPartialWrite(t *testing.T) {
 	t.Cleanup(func() { _ = c.Close() })
 	_, err = c.ImportWithProgress(ctx, st, src.ID, nil)
 	require.NoError(t, err)
-	_, err = chat.ExecContext(ctx, `ALTER TABLE message ADD COLUMN associated_message_guid TEXT;
- ALTER TABLE message ADD COLUMN associated_message_type INTEGER;
- UPDATE message SET associated_message_guid=CASE guid WHEN 'one' THEN 'first' ELSE 'second' END,associated_message_type=2000 WHERE ROWID>2`)
+	testutil.AddIMessageTapbackColumns(t, chat)
+	_, err = chat.ExecContext(ctx, `UPDATE message SET associated_message_guid=CASE guid WHEN 'one' THEN 'first' ELSE 'second' END,associated_message_type=2000 WHERE ROWID>2`)
 	require.NoError(t, err)
 	_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER fail_second BEFORE INSERT ON reactions WHEN EXISTS(SELECT 1 FROM reactions)
  BEGIN SELECT RAISE(ABORT,'second target failed'); END`)
