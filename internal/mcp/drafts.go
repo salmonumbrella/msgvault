@@ -135,11 +135,11 @@ func draftToolHandler(command, positional string) catalogToolHandler {
 		validateOnly, _ := args["validate_only"].(bool)
 		if h.sensitiveConfirm && !h.delegatedOnly && h.identifiers != nil && !validateOnly && (command == "draft-compose" || command == "draft-forward" || command == "draft-edit" || command == "draft-reply") {
 			if previewer, ok := h.drafts.(interface {
-				PreviewDraftIdentifiers(context.Context, DraftCommandRequest) (identifiers.DraftReview, error)
+				PreviewDraftIdentifiers(ctx context.Context, request DraftCommandRequest) (identifiers.DraftReview, error)
 			}); ok {
 				review, err := previewer.PreviewDraftIdentifiers(ctx, request)
 				if err != nil || len(review.Token) != 64 {
-					return toolErrorResult("Cannot verify pending identifier changes. Draft was not written."), nil
+					return identifierToolFailure("Cannot verify pending identifier changes. Draft was not written.")
 				}
 				request.IdentifierReview = review.Token
 				if review.Incomplete {

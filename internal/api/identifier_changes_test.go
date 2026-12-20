@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ func TestIdentifierAuthenticatedInvoice(t *testing.T) {
 	sender := f.EnsureParticipant("vendor@example.test", "Vendor", "example.test")
 	var id int64
 	for n := 1; n <= 5; n++ {
-		msg := f.NewMessage().WithSourceMessageID(fmt.Sprint(n)).WithSentAt(time.Unix(int64(n), 0)).Build()
+		msg := f.NewMessage().WithSourceMessageID(strconv.Itoa(n)).WithSentAt(time.Unix(int64(n), 0)).Build()
 		msg.SenderID = sql.NullInt64{Int64: sender, Valid: true}
 		var err error
 		id, err = f.Store.UpsertMessage(msg)

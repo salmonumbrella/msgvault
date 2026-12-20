@@ -42,9 +42,9 @@ func identifierChangesFromGenerated(changes []generated.IdentifierChange) []iden
 	}
 	out := make([]identifiers.Change, 0, len(changes))
 	for _, c := range changes {
-		change := identifiers.Change{Evidence: c.Evidence, NearDomain: stringValue(c.NearDomain), Observation: identifiers.Observation{MessageID: c.MessageID, Date: c.Date, Claim: identifiers.Claim{Kind: c.Kind, Value: c.Value}}}
+		change := identifiers.Change{Evidence: c.Evidence, NearDomain: stringValue(c.NearDomain), MessageID: c.MessageID, Date: c.Date, Kind: c.Kind, Value: c.Value}
 		for _, p := range c.Previous {
-			change.Previous = append(change.Previous, identifiers.Observation{MessageID: p.MessageID, Date: p.Date, Claim: identifiers.Claim{Kind: p.Kind, Value: p.Value}})
+			change.Previous = append(change.Previous, identifiers.Observation{MessageID: p.MessageID, Date: p.Date, Kind: p.Kind, Value: p.Value})
 		}
 		out = append(out, change)
 	}

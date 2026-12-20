@@ -14,9 +14,9 @@ import (
 )
 
 type identifierStore interface {
-	IdentifierHistoryContext(context.Context, int64, int64, string) (identifiers.History, error)
-	ReviewIdentifierContext(context.Context, int64, string, string) error
-	BackfillIdentifiersContext(context.Context) (bool, error)
+	IdentifierHistoryContext(ctx context.Context, messageID, personID int64, kind string) (identifiers.History, error)
+	ReviewIdentifierContext(ctx context.Context, messageID int64, evidence, decision string) error
+	BackfillIdentifiersContext(ctx context.Context) (bool, error)
 }
 
 type IdentifierReview struct {

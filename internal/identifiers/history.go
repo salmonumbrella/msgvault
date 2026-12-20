@@ -11,20 +11,23 @@ import (
 
 type Observation struct {
 	Claim
+
 	MessageID int64     `json:"message_id"`
 	Date      time.Time `json:"date"`
 }
 
 type Change struct {
-	decisionKey string
 	Observation
-	Previous   []Observation `json:"previous"`
-	NearDomain string        `json:"near_domain,omitempty"`
-	Evidence   string        `json:"evidence"`
+
+	decisionKey string
+	Previous    []Observation `json:"previous"`
+	NearDomain  string        `json:"near_domain,omitempty"`
+	Evidence    string        `json:"evidence"`
 }
 
 type Value struct {
 	Claim
+
 	FirstSeen  time.Time `json:"first_seen"`
 	LastSeen   time.Time `json:"last_seen"`
 	MessageIDs []int64   `json:"message_ids"`
@@ -104,7 +107,7 @@ func Fold(identity string, observations []Observation, decisions map[string]stri
 		if o.Kind == "domain" && !slices.Contains(b.domains, o.Value) {
 			b.domains = append(b.domains, o.Value)
 		}
-		fmt.Fprintf(b.digest, "%s:%d:%d;", key, o.Date.Unix(), o.Date.Nanosecond())
+		_, _ = fmt.Fprintf(b.digest, "%s:%d:%d;", key, o.Date.Unix(), o.Date.Nanosecond())
 		b.previous = append(b.previous, o)
 		if len(b.previous) > maxPrevious {
 			b.previous = b.previous[1:]

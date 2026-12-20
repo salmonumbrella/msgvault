@@ -10,38 +10,43 @@ import (
 
 // IdentifierBackend is available only on unrestricted owner connections.
 type IdentifierBackend interface {
-	IdentifierHistoryContext(context.Context, int64, int64, string) (identifiers.History, error)
-	ReviewIdentifierContext(context.Context, int64, string, string) error
-	BackfillIdentifiersContext(context.Context) (bool, error)
+	IdentifierHistoryContext(ctx context.Context, messageID, personID int64, kind string) (identifiers.History, error)
+	ReviewIdentifierContext(ctx context.Context, messageID int64, evidence, decision string) error
+	BackfillIdentifiersContext(ctx context.Context) (bool, error)
 }
 
 type identifierReceipt struct {
 	Status string `json:"status"`
 }
 
+// Report an MCP tool failure without exposing backend errors or archive data.
+func identifierToolFailure(message string) (*toolResult, error) {
+	return toolErrorResult(message), nil
+}
+
 func identifierDefinitions() []toolDefinition {
 	return []toolDefinition{
 		readDefinition(ToolIdentifierHistory, "Inspect untrusted payment and contact claims from one sender. Supply message_id, or person_id and kind. Incomplete means historical indexing has not finished.", closedObject(map[string]*jsonschema.Schema{
-			"message_id": safeIDSchema("Archived sender message"), "person_id": safeIDSchema("Linked person"), "kind": stringSchema("Identifier kind", identifiers.Kinds()...),
+			toolArgMessageID: safeIDSchema("Archived sender message"), toolArgPersonID: safeIDSchema("Linked person"), "kind": stringSchema("Identifier kind", identifiers.Kinds()...),
 		}), outputSchemaFor[identifiers.History](), (*handlers).identifierHistory),
 		destructiveWriteDefinition(ToolReviewIdentifier, "Confirm a change as known or dismiss only this occurrence. Requires client confirmation.", closedObject(map[string]*jsonschema.Schema{
-			"message_id": safeIDSchema("Message reporting the change"), "evidence": stringSchema("Evidence token from the pending change"), "decision": stringSchema("Review decision", "acknowledge", "dismiss"),
-		}, "message_id", "evidence", "decision"), outputSchemaFor[identifierReceipt](), (*handlers).reviewIdentifier),
+			toolArgMessageID: safeIDSchema("Message reporting the change"), "evidence": stringSchema("Evidence token from the pending change"), "decision": stringSchema("Review decision", "acknowledge", "dismiss"),
+		}, toolArgMessageID, "evidence", "decision"), outputSchemaFor[identifierReceipt](), (*handlers).reviewIdentifier),
 		destructiveWriteDefinition(ToolBackfillIdentifiers, "Index all remaining historical messages locally in resumable batches. Requires client confirmation.", closedObject(map[string]*jsonschema.Schema{}), outputSchemaFor[identifierReceipt](), (*handlers).backfillIdentifiers),
 	}
 }
 
 func (h *handlers) identifierHistory(ctx context.Context, req toolRequest) (*toolResult, error) {
 	args := req.GetArguments()
-	_, byMessage := args["message_id"]
-	_, byPerson := args["person_id"]
+	_, byMessage := args[toolArgMessageID]
+	_, byPerson := args[toolArgPersonID]
 	kind := stringArgument(args, "kind")
 	if byMessage == byPerson || byPerson && kind == "" {
 		return toolErrorResult("Supply one message_id or a person_id with kind"), nil
 	}
-	key := "message_id"
+	key := toolArgMessageID
 	if byPerson {
-		key = "person_id"
+		key = toolArgPersonID
 	}
 	id, err := getIDArg(args, key)
 	if err != nil {
@@ -55,7 +60,7 @@ func (h *handlers) identifierHistory(ctx context.Context, req toolRequest) (*too
 	}
 	history, err := h.identifiers.IdentifierHistoryContext(ctx, message, person, kind)
 	if err != nil {
-		return toolErrorResult("Cannot load identifier history"), nil
+		return identifierToolFailure("Cannot load identifier history")
 	}
 	return jsonResult(history)
 }
@@ -74,14 +79,14 @@ func identifierSuffix(c identifiers.Claim) string {
 
 func (h *handlers) reviewIdentifier(ctx context.Context, req toolRequest) (*toolResult, error) {
 	args := req.GetArguments()
-	id, err := getIDArg(args, "message_id")
+	id, err := getIDArg(args, toolArgMessageID)
 	if err != nil {
 		return toolErrorResult(err.Error()), nil
 	}
 	decision, evidence := stringArgument(args, "decision"), stringArgument(args, "evidence")
 	history, err := h.identifiers.IdentifierHistoryContext(ctx, id, 0, "")
 	if err != nil {
-		return toolErrorResult("Cannot load identifier history"), nil
+		return identifierToolFailure("Cannot load identifier history")
 	}
 	for _, c := range history.Pending {
 		if c.MessageID != id || c.Evidence != evidence {
@@ -92,7 +97,7 @@ func (h *handlers) reviewIdentifier(ctx context.Context, req toolRequest) (*tool
 			return confirmationToolError(err)
 		}
 		if err := h.identifiers.ReviewIdentifierContext(ctx, id, evidence, decision); err != nil {
-			return toolErrorResult("Review failed. Refresh identifier history before retrying."), nil
+			return identifierToolFailure("Review failed. Refresh identifier history before retrying.")
 		}
 		return jsonResult(identifierReceipt{Status: "ok"})
 	}
@@ -104,7 +109,7 @@ func (h *handlers) backfillIdentifiers(ctx context.Context, req toolRequest) (*t
 		return confirmationToolError(err)
 	}
 	if err := h.indexIdentifierPages(ctx, req.reportProgress); err != nil {
-		return toolErrorResult("Historical indexing stopped. Run backfill_identifiers again to resume from the last committed batch."), nil
+		return identifierToolFailure("Historical indexing stopped. Run backfill_identifiers again to resume from the last committed batch.")
 	}
 	return jsonResult(identifierReceipt{Status: "ok"})
 }

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -19,7 +20,7 @@ func TestIdentifierHistory(t *testing.T) {
 	ctx := t.Context()
 	sender := f.EnsureParticipant("vendor@example.test", "Vendor", "example.test")
 	invoice := func(n int, account string) int64 {
-		msg := f.NewMessage().WithSourceMessageID(fmt.Sprint(n)).WithSentAt(time.Unix(int64(n), 0)).Build()
+		msg := f.NewMessage().WithSourceMessageID(strconv.Itoa(n)).WithSentAt(time.Unix(int64(n), 0)).Build()
 		msg.SenderID = sql.NullInt64{Int64: sender, Valid: true}
 		id, err := f.Store.UpsertMessage(msg)
 		require.NoError(t, err)
@@ -76,7 +77,7 @@ func TestIdentifierLinkedGuestsAndDraft(t *testing.T) {
 	b := f.EnsureParticipant("guest@exampel.test", "Guest", "exampel.test")
 	var batch []*store.MessagePersistData
 	for i, sender := range []int64{a, b} {
-		msg := f.NewMessage().WithSourceMessageID(fmt.Sprint(i)).WithSentAt(time.Unix(int64(i+1), 0)).Build()
+		msg := f.NewMessage().WithSourceMessageID(strconv.Itoa(i)).WithSentAt(time.Unix(int64(i+1), 0)).Build()
 		msg.MessageType = []string{"slack", "teams"}[i]
 		msg.SenderID = sql.NullInt64{Int64: sender, Valid: true}
 		batch = append(batch, &store.MessagePersistData{Message: msg, PreserveLabels: true, BodyText: sql.NullString{String: fmt.Sprintf("Account: 01234%d", i), Valid: true}})
@@ -254,7 +255,7 @@ func TestIdentifierDraftBareClaims(t *testing.T) {
 
 func BenchmarkIdentifierCommonDomain(b *testing.B) {
 	for _, n := range []int{1, 1000} {
-		b.Run(fmt.Sprint(n), func(b *testing.B) {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
 			ctx := b.Context()
 			st, err := store.OpenForTest(ctx, filepath.Join(b.TempDir(), "common.db"))
 			require.NoError(b, err)

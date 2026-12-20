@@ -43,7 +43,7 @@ func indexIdentifierRaw(q querier, id int64, raw []byte, format string) error {
 	if _, err := q.Exec("DELETE FROM identifier_claims WHERE message_id=? AND kind = 'reply_to'", id); err != nil {
 		return err
 	}
-	if format != "" && format != "mime" {
+	if format != "" && format != emailLinkageRawFormat {
 		return nil
 	}
 	return putClaims(q, id, identifiers.ReplyTo(raw))
@@ -106,7 +106,7 @@ func (s *Store) BackfillIdentifiersContext(ctx context.Context) (bool, error) {
 					block = terminateHeaderBlock(header)
 				}
 			}
-			if err := indexIdentifierRaw(q, id, block, "mime"); err != nil {
+			if err := indexIdentifierRaw(q, id, block, emailLinkageRawFormat); err != nil {
 				return err
 			}
 			cursor = id
@@ -213,7 +213,7 @@ func (s *Store) historyForIdentity(ctx context.Context, r SQLReader, who identif
 	if err != nil {
 		return empty, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var messages []identifierMessage
 	decisions := map[string]string{}
 	for rows.Next() {
@@ -375,7 +375,7 @@ func (s *Store) DraftIdentifierReviewContext(ctx context.Context, d identifiers.
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var who identifierIdentity
 			if err := rows.Scan(&who.person, &who.participant, &who.source, &who.email, &who.phone); err != nil {

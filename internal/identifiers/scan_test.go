@@ -24,7 +24,7 @@ func TestIdentifierAlternatives(t *testing.T) {
 
 func TestIdentifierFoldBaselineAndRecurrence(t *testing.T) {
 	makeObservation := func(id int64, value string) Observation {
-		return Observation{Claim: Claim{Kind: "account", Value: value}, MessageID: id}
+		return Observation{Kind: "account", Value: value, MessageID: id}
 	}
 	rows := []Observation{makeObservation(1, "001"), makeObservation(1, "002"), makeObservation(2, "002"), makeObservation(3, "003"), makeObservation(4, "003")}
 	history := Fold("person:1", rows, nil)

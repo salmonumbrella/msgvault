@@ -14,6 +14,7 @@ import (
 
 type previewRunner struct {
 	draftTestRunner
+
 	review   identifiers.DraftReview
 	failure  error
 	previews int
@@ -50,7 +51,11 @@ func TestIdentifierDraftConsent(t *testing.T) {
 				assert.Equal(t, 1, runner.calls)
 				assert.False(t, result.NeedsInput())
 			case "unavailable":
-				assert.True(t, result.IsError)
+				require.True(t, result.IsError)
+				require.Len(t, result.Content, 1)
+				content, ok := result.Content[0].(*sdkmcp.TextContent)
+				require.True(t, ok)
+				assert.Equal(t, "Cannot verify pending identifier changes. Draft was not written.", content.Text)
 				assert.Zero(t, runner.calls)
 			default:
 				require.True(t, result.NeedsInput())
@@ -85,7 +90,7 @@ func (f *identifierFixture) IdentifierHistoryContext(context.Context, int64, int
 	if f.pending != nil {
 		return identifiers.History{Values: []identifiers.Value{}, Pending: f.pending}, nil
 	}
-	return identifiers.History{Values: []identifiers.Value{}, Pending: []identifiers.Change{{Observation: identifiers.Observation{MessageID: 5, Claim: identifiers.Claim{Kind: "account", Value: "002"}}, Previous: []identifiers.Observation{}, Evidence: "change-5"}}}, nil
+	return identifiers.History{Values: []identifiers.Value{}, Pending: []identifiers.Change{{MessageID: 5, Kind: "account", Value: "002", Previous: []identifiers.Observation{}, Evidence: "change-5"}}}, nil
 }
 func (f *identifierFixture) ReviewIdentifierContext(_ context.Context, _ int64, _ string, decision string) error {
 	f.decisions = append(f.decisions, decision)
@@ -139,7 +144,7 @@ func TestIdentifierBackfillCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	err := h.indexIdentifierPages(ctx, func(page float64, _ string) error {
-		assert.Equal(t, 1.0, page)
+		assert.InDelta(t, 1.0, page, 0)
 		cancel()
 		return nil
 	})
@@ -178,8 +183,8 @@ func TestIdentifierReviewDistinguishesAccounts(t *testing.T) {
 	backend := &identifierFixture{}
 	for i, value := range []string{"10001234", "20001234"} {
 		backend.pending = append(backend.pending, identifiers.Change{
-			Observation: identifiers.Observation{MessageID: 5, Claim: identifiers.Claim{Kind: "account", Value: value}},
-			Evidence:    strings.Repeat([]string{"a", "b"}[i], 64),
+			MessageID: 5, Kind: "account", Value: value,
+			Evidence: strings.Repeat([]string{"a", "b"}[i], 64),
 		})
 	}
 	session := draftConfirmationSession(t, ServeOptions{Identifiers: backend})

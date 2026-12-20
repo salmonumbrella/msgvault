@@ -16,6 +16,8 @@ import (
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
 )
 
+const draftFlagEnabled = "true"
+
 var mcpDraftCommandConstructors = map[string]func() *cobra.Command{
 	api.CLIRunDraftReplyCommand:   newDraftReplyCommand,
 	api.CLIRunDraftComposeCommand: newDraftComposeCommand,
@@ -54,7 +56,7 @@ func (r daemonMCPDraftRunner) RunDraftCommand(ctx context.Context, request mcpse
 			}
 		}
 	}
-	if err := command.Flags().Set("json", "true"); err != nil {
+	if err := command.Flags().Set("json", draftFlagEnabled); err != nil {
 		return result, fmt.Errorf("set draft JSON output: %w", err)
 	}
 	var positional []string
@@ -93,7 +95,7 @@ func (r daemonMCPDraftRunner) RunDraftCommand(ctx context.Context, request mcpse
 
 func (r daemonMCPDraftRunner) PreviewDraftIdentifiers(ctx context.Context, request mcpserver.DraftCommandRequest) (identifiers.DraftReview, error) {
 	request.Flags = maps.Clone(request.Flags)
-	request.Flags["validate-only"] = []string{"true"}
+	request.Flags["validate-only"] = []string{draftFlagEnabled}
 	request.IdentifierReview = "preview"
 	result, err := r.RunDraftCommand(ctx, request)
 	var review identifiers.DraftReview
