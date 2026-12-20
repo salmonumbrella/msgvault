@@ -466,7 +466,7 @@ func TestMessageSendReplyReadback(t *testing.T) {
 	for _, tc := range []struct{ name, response, want string }{
 		{"linked", confirmed, "confirmed"},
 		{"wrong parent", strings.Replace(confirmed, "remote-original", "other", 1), "mismatched"},
-		{"wrong sender", strings.Replace(confirmed, "true", "false", 1), "unavailable"},
+		{"wrong sender", strings.Replace(confirmed, `"isSender":true`, `"isSender":false`, 1), "unavailable"},
 		{"wrong account", strings.Replace(confirmed, "beeper-account", "other", 1), "unavailable"},
 		{"final ID", strings.Replace(confirmed, "pending-1", "final-1", 1), "confirmed"},
 		{"missing ID", strings.Replace(confirmed, "pending-1", "", 1), "unavailable"},

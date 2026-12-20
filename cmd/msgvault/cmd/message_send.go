@@ -1,6 +1,10 @@
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"strconv"
+
+	"github.com/spf13/cobra"
+)
 
 func newMessageSendCommand() *cobra.Command {
 	command := &cobra.Command{
@@ -43,5 +47,5 @@ func addReplyPlacementFlags(command *cobra.Command) {
 	flags := command.Flags()
 	flags.StringArray("reply-to", nil, "archived parent message ID in the selected chat")
 	flags.StringArray("require-thread", nil, "require thread placement for a Beeper reply (currently returns an unsent draft)")
-	flags.Lookup("require-thread").NoOptDefVal = "true"
+	flags.Lookup("require-thread").NoOptDefVal = strconv.FormatBool(true)
 }
