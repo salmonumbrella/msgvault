@@ -163,7 +163,8 @@ func (c *Client) requestWithRetryBudget(ctx context.Context, op Operation, metho
 	// (oauth.refreshHTTPTimeout per call) instead of sharing this deadline.
 	// Any other TokenSource keeps its own refresh behavior.
 	timeout := defaultTimeout
-	if op == OpMessagesGetRaw || op == OpDraftsGet {
+	sending := op == OpMessagesSend || op == OpDraftsSend
+	if op == OpMessagesGetRaw || op == OpDraftsGet || sending {
 		timeout = rawRequestTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -214,7 +215,15 @@ func (c *Client) requestWithRetryBudget(ctx context.Context, op Operation, metho
 			req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 		}
 
-		resp, err := c.httpClient.Do(req)
+		client := c.httpClient
+		if sending {
+			// A 307/308 can otherwise replay a POST inside Do, independently
+			// of our retry policy. Keep the shared client's policy unchanged.
+			once := *client
+			once.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			client = &once
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			if remoteMutation {
 				// A token failure, such as a refresh that could not be saved,
@@ -226,7 +235,7 @@ func (c *Client) requestWithRetryBudget(ctx context.Context, op Operation, metho
 					return nil, fmt.Errorf("http request: %w", err)
 				}
 				if (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) &&
-					!wroteRequest.Load() {
+					!wroteRequest.Load() && !sending {
 					return nil, fmt.Errorf("http request: %w", err)
 				}
 				return nil, fmt.Errorf("%w: http request: %w", errWriteOutcomeUnknown, err)
@@ -256,6 +265,10 @@ func (c *Client) requestWithRetryBudget(ctx context.Context, op Operation, metho
 		// Check for success
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return respBody, nil
+		}
+
+		if sending && (resp.StatusCode < 400 || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500) {
+			return nil, fmt.Errorf("%w: %w", errWriteOutcomeUnknown, newStatusError(resp.StatusCode, respBody))
 		}
 
 		// Handle specific error codes
