@@ -173,6 +173,17 @@ func TestSharedVisualUpgradePreservesUnattributedPublication(t *testing.T) {
 	generation, owner, _ := publishVisualOwner(t, f, "synthetic-legacy")
 	before, err := f.Store.GetVisualPublication(ctx, generation.ID, owner)
 	require.NoError(t, err)
+	// A v71 archive already recorded v12 of the attachment triggers and
+	// has no trigger referring to the new publication column.
+	drop := "DROP TRIGGER trg_visual_publication_attachment_update"
+	if f.Store.IsPostgreSQL() {
+		drop += " ON attachments"
+	}
+	_, err = f.Store.DB().ExecContext(ctx, drop)
+	require.NoError(t, err)
+	_, err = f.Store.DB().ExecContext(ctx, `UPDATE applied_migrations SET name='message_and_attachment_triggers_v12'
+		WHERE name='message_and_attachment_triggers_v13'`)
+	require.NoError(t, err)
 	_, err = f.Store.DB().ExecContext(ctx, "ALTER TABLE visual_publications DROP COLUMN shared_input_key")
 	require.NoError(t, err)
 	_, err = f.Store.DB().ExecContext(ctx, "UPDATE archive_metadata SET value='71' WHERE key='schema_version'")
@@ -187,6 +198,9 @@ func TestSharedVisualUpgradePreservesUnattributedPublication(t *testing.T) {
 	var rows int
 	require.NoError(t, f.Store.DB().QueryRowContext(ctx, "SELECT count(*) FROM visual_shared_inputs").Scan(&rows))
 	require.Zero(t, rows)
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE attachments SET filename=? WHERE message_id=?"), "renamed.png", owner.MessageID)
+	require.NoError(t, err)
+	assertVisualPublicationState(t, f, generation.ID, owner, store.VisualPublicationStale)
 }
 
 func TestSharedVisualRenameFencesPendingProducer(t *testing.T) {
