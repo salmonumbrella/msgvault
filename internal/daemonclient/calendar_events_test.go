@@ -45,24 +45,27 @@ func TestCalendarEventsClient(t *testing.T) {
 
 func TestPrepareMeetingClient(t *testing.T) {
 	const ref = "evt:40@20270301T170000Z"
+	const missing = "evt:41"
 	want := store.MeetingPrep{
 		Ref: ref, Subject: "Planning", Decision: "prepare",
 		Warnings:      []string{"unknown_owner_response"},
 		Excluded:      store.MeetingPrepExclusions{Owners: 1, Rooms: 2, MissingAddresses: 3, DeclinedGuests: 4, Duplicates: 5},
-		InternalCount: 1, Overflow: 2,
-		Internal: []store.MeetingGuest{{Email: "team@example.org", RSVP: "accepted", Selection: 1}},
-		External: []store.MeetingGuest{{Email: "guest@example.com", DisplayName: "Guest", Role: "organizer", Match: "saved", RSVP: "tentative", Selection: 2}},
-		CardRefs: []string{"person:9", "person:3"},
+		InternalCount: 1,
+		Internal:      []store.MeetingGuest{{Email: "team@example.org", Match: "saved", RSVP: "accepted", Selection: 1}},
+		External:      []store.MeetingGuest{{Email: "guest@example.com", DisplayName: "Guest", Role: "organizer", Match: "saved", RSVP: "tentative", Selection: 2}},
+		CardRefs:      []string{"person:9", "person:3"},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)
-		assert.Equal(t, "/api/v1/calendar/events/"+ref+"/prep", r.URL.Path)
 		assert.Equal(t, "synthetic-owner-key", r.Header.Get("X-Api-Key"))
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Query().Get("include_internal") == "true" {
+		if r.URL.Path == "/api/v1/calendar/events/"+ref+"/prep" {
+			assert.Equal(t, "true", r.URL.Query().Get("include_internal"))
 			assert.NoError(t, json.MarshalWrite(w, want))
 			return
 		}
+		assert.Equal(t, "/api/v1/calendar/events/"+missing+"/prep", r.URL.Path)
+		assert.Equal(t, "false", r.URL.Query().Get("include_internal"))
 		w.WriteHeader(http.StatusNotFound)
 		assert.NoError(t, json.MarshalWrite(w, map[string]string{"error": "not_found", "message": "Calendar occurrence not found"}))
 	}))
@@ -75,7 +78,7 @@ func TestPrepareMeetingClient(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 
-	_, err = client.PrepareMeetingContext(t.Context(), ref, false)
+	_, err = client.PrepareMeetingContext(t.Context(), missing, false)
 	var apiErr *daemonclient.APIError
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusNotFound, apiErr.Status)

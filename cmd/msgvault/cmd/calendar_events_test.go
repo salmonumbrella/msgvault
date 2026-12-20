@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
-	"fmt"
 	"log/slog"
 	"net/http/httptest"
 	"testing"
@@ -21,10 +20,12 @@ import (
 )
 
 type calendarEventsFakeClient struct {
-	calendarEventsClient
-	err      error
-	page     store.CalendarOccurrencePage
-	from, to time.Time
+	prep            store.MeetingPrep
+	ref             string
+	includeInternal bool
+	err             error
+	page            store.CalendarOccurrencePage
+	from, to        time.Time
 }
 
 func (f *calendarEventsFakeClient) ListCalendarOccurrencesContext(_ context.Context, from, to time.Time) (store.CalendarOccurrencePage, error) {
@@ -305,24 +306,17 @@ func TestCalendarEventsSkippedDateWindow(t *testing.T) {
 	}
 }
 
+func (f *calendarEventsFakeClient) PrepareMeetingContext(_ context.Context, ref string, includeInternal bool) (store.MeetingPrep, error) {
+	f.ref, f.includeInternal = ref, includeInternal
+	return f.prep, f.err
+}
+
 func TestCalendarPrepCommand(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	src, err := st.GetOrCreateSource("gcal", "calendar@example.com")
-	require.NoError(t, err)
-	id, err := st.PersistMessage(&store.MessagePersistData{
-		Message:      &store.Message{SourceID: src.ID, SourceMessageID: "prep", MessageType: "calendar_event", Subject: sql.NullString{String: "Planning", Valid: true}},
-		Conversation: &store.ConversationPersistData{SourceConversationID: "prep", ConversationType: "calendar", Title: "Planning"},
-		RawMIME:      []byte(`{"id":"prep","start":{"dateTime":"2027-03-02T17:00:00Z"},"end":{"dateTime":"2027-03-02T18:00:00Z"},"attendees":[{"email":"pat@outside.example","responseStatus":"tentative"}]}`), RawFormat: "gcal_json",
-	})
-	require.NoError(t, err)
-	cfg := &config.Config{Server: config.ServerConfig{APIKey: "synthetic-owner-key"}}
-	logger := slog.New(slog.DiscardHandler)
-	daemon := httptest.NewServer(api.NewServer(cfg, &storeAPIAdapter{store: st, config: cfg, logger: logger}, nil, logger).Router())
-	t.Cleanup(daemon.Close)
-	client, err := daemonclient.New(daemonclient.Config{URL: daemon.URL, APIKey: cfg.Server.APIKey, AllowInsecure: true, HTTPClient: daemon.Client()})
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, client.Close()) })
-	ref := fmt.Sprintf("evt:%d", id)
+	const ref = "evt:40@20270302T170000Z"
+	client := &calendarEventsFakeClient{prep: store.MeetingPrep{
+		Ref: ref, Subject: "Planning", Decision: "prepare",
+		External: []store.MeetingGuest{{Email: "pat@outside.example", RSVP: "tentative", Match: "unknown"}},
+	}}
 	run := func(args ...string) (string, error) {
 		cmd := newCalendarPrepCommand(func(context.Context) (calendarEventsClient, func(), error) { return client, func() {}, nil })
 		var out bytes.Buffer
@@ -334,19 +328,22 @@ func TestCalendarPrepCommand(t *testing.T) {
 	}
 	text, err := run(ref)
 	require.NoError(t, err)
+	assert.Equal(t, ref, client.ref)
+	assert.False(t, client.includeInternal)
 	assert.Contains(t, text, "External (1)")
 	assert.Contains(t, text, "tentative")
 	body, err := run(ref, "--include-internal", "--json")
 	require.NoError(t, err)
-	var got store.MeetingPrep
-	require.NoError(t, json.Unmarshal([]byte(body), &got))
-	want, err := st.PrepareMeetingContext(t.Context(), ref, true)
-	require.NoError(t, err)
-	expected, err := json.Marshal(want)
+	assert.Equal(t, ref, client.ref)
+	assert.True(t, client.includeInternal)
+	expected, err := json.Marshal(client.prep)
 	require.NoError(t, err)
 	assert.JSONEq(t, string(expected), body)
+	client.err = &daemonclient.APIError{Status: 400, Code: "invalid_request", Message: "invalid event reference"}
 	_, err = run("not-an-event")
-	require.Error(t, err)
+	require.ErrorIs(t, err, client.err)
+	assert.Equal(t, "not-an-event", client.ref)
+	client.err = nil
 	_, err = run(ref, "--dry-run")
 	require.ErrorContains(t, err, "only valid for live")
 }
