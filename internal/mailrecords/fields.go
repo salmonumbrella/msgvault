@@ -192,8 +192,8 @@ type guardSource struct {
 
 func newGuardSource(source string) guardSource {
 	guard := guardSource{lower: strings.ToLower(html.UnescapeString(source)), numbers: map[string]bool{}}
-	for _, span := range grounding.NumberTokens(source) {
-		guard.numbers[grounding.Ungroup(source[span[0]:span[1]])] = true
+	for _, token := range grounding.NumberTokens(source) {
+		guard.numbers[grounding.Ungroup(token)] = true
 	}
 	return guard
 }

@@ -12,16 +12,25 @@ func numberPattern(prefix, separator string) *regexp.Regexp {
 	return regexp.MustCompile(prefix + `[0-9]+(?:` + separator + `[0-9]+)*(?:[eE][+-]?[0-9]+)?[kKmMbB]?`)
 }
 
+// Allow horizontal spacing only around a currency marker. A standalone
+// dash separated from a number can be a list marker or a range separator.
+const (
+	currencyGap  = "[ \u00a0\u202f]*"
+	sign         = `[+−-]`
+	currency     = `\p{Sc}` + currencyGap
+	signedPrefix = `(?:` + sign + currencyGap + currency + `|` + currency + sign + currencyGap + `|` + sign + `)`
+)
+
 var numberToken = numberPattern(`-?`, "[,.]")
-var amountToken = numberPattern(`(?:[+−-]\p{Sc}?)?`, "[,.\u00a0\u202f]+")
-var amountPrefix = regexp.MustCompile(`^(?:[+−-]\p{Sc}?|\p{Sc}[+−-]?)`)
-var groupedDecimal = regexp.MustCompile(`^[+-]?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?$`)
+var amountToken = numberPattern(signedPrefix+`?`, "[,.\u00a0\u202f]+")
+var amountPrefix = regexp.MustCompile(`^(?:` + signedPrefix + `|` + currency + `)`)
+var groupedDecimal = regexp.MustCompile(`^-?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?$`)
 var decimal = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 
-// NumberTokens returns byte ranges, keeping malformed groups and exponents
+// NumberTokens returns mail record spellings, keeping malformed groups and exponents
 // together so they cannot supply a smaller number.
-func NumberTokens(source string) [][]int {
-	return numberToken.FindAllStringIndex(source, -1)
+func NumberTokens(source string) []string {
+	return numberToken.FindAllString(source, -1)
 }
 
 // Ungroup removes commas only from correctly grouped decimal spellings.
@@ -97,6 +106,11 @@ func matchNumber(source, value string) Match {
 		if result.Status == Unique {
 			result.Status = Ambiguous
 			break
+		}
+		// A leading currency symbol outside the sign is not part of the
+		// numeric span, consistent with unsigned amounts.
+		if i := strings.IndexAny(source[start:end], "+−-"); i > 0 {
+			start += i
 		}
 		result = runeMatch(source, start, end)
 	}
