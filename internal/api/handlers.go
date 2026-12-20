@@ -1735,7 +1735,7 @@ func (s *Server) executeHybridSearch(
 		if s.writeSearchDeadlineOrCancelError(reqCtx, w, err, "hybrid_search", mode, scoped, pageSize, hydrationDiag) {
 			return "", true
 		}
-		s.logger.Warn("hybrid attachment names failed", "ids", len(hitIDs), "error", err)
+		s.logger.Warn("hybrid search metadata failed", "ids", len(hitIDs), "error", err)
 	}
 	items := make([]hybridSearchItem, 0, len(pageHits))
 	for _, h := range pageHits {

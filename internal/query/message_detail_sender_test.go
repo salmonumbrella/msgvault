@@ -38,13 +38,14 @@ func seedMessageDetailSenderRows(t *testing.T, db *sql.DB) {
 		INSERT INTO sources (id, source_type, identifier) VALUES
 			(1, 'beeper', 'synthetic-network');
 		INSERT INTO conversations (id, source_id, source_conversation_id, conversation_type, title) VALUES
-			(1, 1, 'synthetic-chat', 'chat', 'Synthetic Chat');
+			(1, 1, 'synthetic-chat', 'direct_chat', 'Synthetic Chat');
 		INSERT INTO participants (id, email_address, display_name, phone_number, domain) VALUES
 			(1, 'sender@example.com', 'Test Sender', NULL, 'example.com'),
 			(2, 'explicit@example.net', 'Stored Explicit Sender', NULL, 'example.net'),
 			(3, NULL, NULL, '+15550100003', ''),
 			(4, 'email-only@example.org', NULL, NULL, 'example.org'),
 			(5, 'mention@example.com', 'Mentioned User', NULL, 'example.com');
+		INSERT INTO conversation_participants (conversation_id, participant_id) VALUES (1,1),(1,5);
 		INSERT INTO messages (
 			id, conversation_id, source_id, source_message_id, message_type,
 			sent_at, subject, snippet, size_estimate, has_attachments, sender_id
@@ -69,18 +70,23 @@ func assertMessageDetailSenderFallback(t *testing.T, reader messageDetailReader)
 	require.NotNil(t, byID)
 	assert.Equal(t, []Address{{ParticipantID: 1, Email: "sender@example.com", Name: "Test Sender"}}, byID.From)
 
+	// No eligible contact observations support the roster name or email.
+	assert.Equal(t, []Address{{ParticipantID: 5}}, byID.To)
 	bySourceID, err := reader.GetMessageBySourceID(ctx, "sender-only", nil)
 	require.NoError(t, err, "GetMessageBySourceID sender-only")
 	require.NotNil(t, bySourceID)
 	assert.Equal(t, byID.From, bySourceID.From)
+	assert.Equal(t, byID.To, bySourceID.To)
 
 	explicit, err := reader.GetMessage(ctx, 2)
 	require.NoError(t, err, "GetMessage explicit sender")
+	assert.Empty(t, explicit.To)
 	require.NotNil(t, explicit)
 	assert.Equal(t, []Address{{ParticipantID: 2, Email: "explicit@example.net", Name: "Per-message Sender"}}, explicit.From)
 
 	phone, err := reader.GetMessage(ctx, 3)
 	require.NoError(t, err, "GetMessage phone sender")
+	assert.Empty(t, phone.To)
 	require.NotNil(t, phone)
 	assert.Equal(t, []Address{{ParticipantID: 3, Email: "+15550100003", Name: "+15550100003"}}, phone.From)
 

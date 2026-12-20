@@ -121,8 +121,10 @@ func TestSearchMetadataParticipantPage(t *testing.T) {
 	exec("UPDATE participants SET email_address=NULL WHERE id=?", alex)
 	exec("UPDATE messages SET message_type='signal' WHERE id=?", chat)
 	exec("UPDATE messages SET sender_id=? WHERE id IN (?,?,?)", alex, chat, mail, other)
-	exec(`INSERT INTO message_recipients(message_id,participant_id,recipient_type,display_name) VALUES
- (?,?,'from','Envelope'), (?,?,'to','Sam'), (?,?,'to','Sam'), (?,?,'cc','Alex'), (?,?,'bcc','Lee')`, mail, sam, mail, lee, mail, alex, mail, alex, mail, lee)
+	require.NoError(t, f.Store.ReplaceMessageRecipients(mail, "from", []int64{sam}, []string{"Envelope"}))
+	require.NoError(t, f.Store.ReplaceMessageRecipients(mail, "to", []int64{lee, alex}, []string{"Sam", "Sam"}))
+	require.NoError(t, f.Store.ReplaceMessageRecipients(mail, "cc", []int64{alex}, []string{"Alex"}))
+	require.NoError(t, f.Store.ReplaceMessageRecipients(mail, "bcc", []int64{lee}, []string{"Lee"}))
 	page, err := f.Store.GetSearchMetadata(t.Context(), []int64{mail, chat}, nil, false)
 	require.NoError(t, err)
 	assert.NotContains(t, page, other)
@@ -134,4 +136,66 @@ func TestSearchMetadataParticipantPage(t *testing.T) {
 		{Role: "cc", ParticipantID: alex, Name: "Alex"},
 		{Role: "bcc", ParticipantID: lee, Name: "Lee", Email: "lee@example.com"},
 	}, page[mail].Participants)
+}
+
+func TestSearchMetadataDirectChat(t *testing.T) {
+	f := storetest.New(t)
+	id := f.NewMessage().Create(t, f.Store)
+	sender := f.EnsureParticipant("me@example.com", "Me", "example.com")
+	peer := f.EnsureParticipant("peer@example.com", "Peer", "example.com")
+	other := f.EnsureParticipant("other@example.com", "Peer", "example.com")
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(sql), args...)
+		require.NoError(t, err)
+	}
+	exec("UPDATE messages SET sender_id=?,message_type='beeper' WHERE id=?", sender, id)
+	exec("UPDATE conversations SET conversation_type='direct_chat' WHERE id=?", f.ConvID)
+	require.NoError(t, f.Store.EnsureConversationParticipant(f.ConvID, sender, "member"))
+	require.NoError(t, f.Store.EnsureConversationParticipant(f.ConvID, peer, "member"))
+	participants := func(q *search.Query) []store.SearchParticipant {
+		t.Helper()
+		page, err := f.Store.GetSearchMetadata(t.Context(), []int64{id}, q, false)
+		require.NoError(t, err)
+		return page[id].Participants
+	}
+	got := participants(nil)
+	require.Len(t, got, 2)
+	assert.Equal(t, "to", got[1].Role)
+	assert.Equal(t, peer, got[1].ParticipantID)
+	exec("UPDATE conversations SET conversation_type='group_chat' WHERE id=?", f.ConvID)
+	assert.Len(t, participants(nil), 1)
+	exec("UPDATE conversations SET conversation_type='direct_chat' WHERE id=?", f.ConvID)
+	exec("INSERT INTO conversation_policy(conversation_id,effective_tier) VALUES (?,'cold') ON CONFLICT(conversation_id) DO UPDATE SET effective_tier='cold'", f.ConvID)
+	assert.Empty(t, participants(nil))
+	assert.Empty(t, participants(&search.Query{}))
+	cold := &search.Query{IncludeCold: true}
+	assert.Equal(t, got, participants(cold))
+	exec("UPDATE sources SET source_type='beeper' WHERE id=?", f.Source.ID)
+	assert.Equal(t, []store.SearchParticipant{
+		{Role: "from", ParticipantID: sender},
+		{Role: "to", ParticipantID: peer},
+	}, participants(cold), "cold visibility grants IDs without authorizing contact fields")
+	require.NoError(t, f.Store.EnsureConversationParticipant(f.ConvID, other, "member"))
+	assert.Len(t, participants(cold), 1)
+	exec("UPDATE conversation_policy SET effective_tier='stub' WHERE conversation_id=?", f.ConvID)
+	assert.Empty(t, participants(cold))
+}
+
+func TestSearchMetadataPreservesAttachmentsOnParticipantFailure(t *testing.T) {
+	f := storetest.New(t)
+	if f.Store.IsPostgreSQL() {
+		t.Skip("SQLite fixture schema fault")
+	}
+	id := f.NewMessage().Create(t, f.Store)
+	_, err := f.Store.DB().ExecContext(t.Context(), `INSERT INTO attachments(message_id,filename,mime_type,size,storage_path) VALUES (?,'plan.pdf','application/pdf',10,'synthetic')`, id)
+	require.NoError(t, err)
+	_, err = f.Store.DB().ExecContext(t.Context(), "UPDATE messages SET attachment_count=1 WHERE id=?", id)
+	require.NoError(t, err)
+	_, err = f.Store.DB().ExecContext(t.Context(), "DROP TABLE participant_contact_observations")
+	require.NoError(t, err)
+	page, err := f.Store.GetSearchMetadata(t.Context(), []int64{id}, nil, false)
+	require.ErrorContains(t, err, "search participants")
+	assert.Equal(t, []string{"plan.pdf"}, page[id].AttachmentNames)
+	assert.Equal(t, 1, page[id].AttachmentCount)
 }

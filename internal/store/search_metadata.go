@@ -37,26 +37,33 @@ func EligibleRecipientNameExpr(mrAlias, participantAlias string) string {
 	return `COALESCE(` + messageName + `, ` + displayName + `, ` + phone + `, ` + relayed + `, ` + email + `, ` + identityindex.ParticipantIdentifierExpr(participantAlias, "") + `, '')`
 }
 
-// A chat sender supplies From only when the message has no explicit From.
-// Keep the page bounded on both sides of the union, including semantic hits.
-var searchParticipantsSQL = `WITH page AS (
- SELECT m.id, m.sender_id FROM messages m WHERE m.id IN (%s) AND ` + FullMessageWhere("m") + `
-), roles AS (
- SELECT mr.message_id, mr.recipient_type, mr.participant_id, mr.id AS recipient_id
- FROM message_recipients mr JOIN page ON page.id = mr.message_id
- WHERE mr.recipient_type IN ('from','to','cc','bcc')
+// DisplayMessageRolesCTE adds To only for a two-person direct chat whose
+// roster includes the sender. Mentions alone are not envelope recipients.
+func DisplayMessageRolesCTE(where string) string {
+	return messageRolesCTE(where, `
  UNION ALL
- SELECT page.id, 'from', page.sender_id, NULL FROM page
- WHERE page.sender_id IS NOT NULL AND NOT EXISTS (
- SELECT 1 FROM message_recipients mr WHERE mr.message_id = page.id AND mr.recipient_type = 'from')
-)
+ SELECT rm.id, rm.source_id, 'to', peer.participant_id, NULL, NULL
+ FROM requested_messages rm
+ JOIN conversations c ON c.id=rm.conversation_id AND c.conversation_type='direct_chat'
+ JOIN conversation_participants sender ON sender.conversation_id=c.id AND sender.participant_id=rm.sender_id
+ JOIN conversation_participants peer ON peer.conversation_id=c.id AND peer.participant_id<>rm.sender_id
+ WHERE sender.left_at IS NULL AND peer.left_at IS NULL
+ AND (SELECT COUNT(*) FROM conversation_participants members WHERE members.conversation_id=c.id)=2
+ AND NOT EXISTS (SELECT 1 FROM message_recipients explicit_role WHERE explicit_role.message_id=rm.id
+ AND (explicit_role.recipient_type IN ('to','cc','bcc')
+ OR (explicit_role.recipient_type='from' AND explicit_role.participant_id<>rm.sender_id)))`)
+}
+
+func searchParticipantsSQL(includeCold bool) string {
+	return DisplayMessageRolesCTE("m.id IN (%s) AND "+LexicalMessageWhere("m", includeCold)) + `
 SELECT roles.message_id, roles.recipient_type, p.id, ` + EligibleRecipientNameExpr("mr", "p") + `,
  COALESCE(CASE WHEN mr.is_relayed THEN NULLIF(mr.email_address,'') END,
  CASE WHEN ` + FullParticipantValueWhere("p.id", "'email'", "p.email_address") + ` THEN NULLIF(p.email_address,'') END,
  CASE WHEN ` + FullParticipantValueWhere("p.id", "'phone'", "p.phone_number") + ` THEN p.phone_number END, '')
-FROM roles JOIN participants p ON p.id = roles.participant_id
+FROM candidate_links roles JOIN participants p ON p.id = roles.participant_id
 LEFT JOIN message_recipients mr ON mr.id = roles.recipient_id
-ORDER BY roles.message_id, roles.recipient_id`
+ORDER BY roles.message_id, roles.recipient_id, roles.recipient_type`
+}
 
 // SearchMetadata enriches a bounded result page without reading message bodies.
 type SearchMetadata struct {
@@ -103,7 +110,7 @@ func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Qu
 	if err != nil {
 		return nil, fmt.Errorf("search attachment metadata: %w", err)
 	}
-	err = queryInChunksContext(ctx, s.db, ids, nil, searchParticipantsSQL, func(rows *loggedRows) error {
+	err = queryInChunksContext(ctx, s.db, ids, nil, searchParticipantsSQL(q != nil && q.IncludeCold), func(rows *loggedRows) error {
 		var id int64
 		var participant SearchParticipant
 		if err := rows.Scan(&id, &participant.Role, &participant.ParticipantID, &participant.Name, &participant.Email); err != nil {
@@ -115,7 +122,7 @@ func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Qu
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("search participants: %w", err)
+		return result, fmt.Errorf("search participants: %w", err)
 	}
 	if len(ids) == 0 || !includeSnippet || !q.HasTextTerms() || s.IsPostgreSQL() || !s.ftsSearchReadyContext(ctx) {
 		return result, nil

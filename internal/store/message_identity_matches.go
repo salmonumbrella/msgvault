@@ -122,6 +122,42 @@ func newIdentityCandidateSet() *identityCandidateSet {
 	}
 }
 
+// Keep messages without recipients in the attribution query. Display callers
+// join participants and can add a direct-chat peer without changing attribution.
+func messageRolesCTE(where, extraRoles string) string {
+	return `WITH requested_messages AS (
+			SELECT m.id, m.source_id, m.sender_id, m.conversation_id
+			FROM messages m
+			WHERE ` + where + `
+		), candidate_links AS (
+			SELECT rm.id AS message_id,
+			       rm.source_id,
+			       mr.recipient_type,
+			       mr.participant_id,
+			       mr.email_address AS envelope_address,
+			       mr.id AS recipient_id
+			FROM requested_messages rm
+			LEFT JOIN message_recipients mr
+			  ON mr.message_id = rm.id
+			 AND mr.recipient_type IN ('from', 'to', 'cc', 'bcc')
+			UNION ALL
+			SELECT rm.id AS message_id,
+			       rm.source_id,
+			       'from' AS recipient_type,
+			       rm.sender_id AS participant_id,
+			       NULL AS envelope_address,
+			       NULL AS recipient_id
+			FROM requested_messages rm
+			WHERE rm.sender_id IS NOT NULL
+			  AND NOT EXISTS (
+				SELECT 1
+				FROM message_recipients sender_row
+				WHERE sender_row.message_id = rm.id
+				  AND sender_row.recipient_type = 'from'
+			  )` + extraRoles + `
+		)`
+}
+
 // MatchMessageIdentitiesContext resolves requested messages in bounded batch
 // queries. It reads envelope metadata only; bodies, raw messages, and
 // attachments are never involved.
@@ -142,36 +178,7 @@ func matchMessageIdentitiesWith(
 	candidatesByMessage := make(map[int64]*messageIdentityCandidates, len(messageIDs))
 	sourceSet := make(map[int64]struct{})
 
-	err := queryInChunksContext(ctx, q, messageIDs, nil, `
-		WITH requested_messages AS (
-			SELECT m.id, m.source_id, m.sender_id
-			FROM messages m
-			WHERE m.id IN (%s)
-		), candidate_links AS (
-			SELECT rm.id AS message_id,
-			       rm.source_id,
-			       mr.recipient_type,
-			       mr.participant_id,
-			       mr.email_address AS envelope_address
-			FROM requested_messages rm
-			LEFT JOIN message_recipients mr
-			  ON mr.message_id = rm.id
-			 AND mr.recipient_type IN ('from', 'to', 'cc', 'bcc')
-			UNION ALL
-			SELECT rm.id AS message_id,
-			       rm.source_id,
-			       'from' AS recipient_type,
-			       rm.sender_id AS participant_id,
-			       NULL AS envelope_address
-			FROM requested_messages rm
-			WHERE rm.sender_id IS NOT NULL
-			  AND NOT EXISTS (
-				SELECT 1
-				FROM message_recipients sender_row
-				WHERE sender_row.message_id = rm.id
-				  AND sender_row.recipient_type = 'from'
-			  )
-		)
+	err := queryInChunksContext(ctx, q, messageIDs, nil, messageRolesCTE("m.id IN (%s)", "")+`
 		SELECT cl.message_id,
 		       cl.source_id,
 		       cl.recipient_type,
