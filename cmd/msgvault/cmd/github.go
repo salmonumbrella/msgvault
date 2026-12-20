@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/githubsync"
+	"go.kenn.io/msgvault/internal/opserr"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 // newConfiguredGitHubClient authenticates with the daemon's configured GitHub
@@ -79,4 +82,40 @@ func newSyncGitHubCmd() *cobra.Command {
 	return addManualSyncCacheFlags(cmd)
 }
 
-func init() { registerMetaSourceProvider("github", "Archive GitHub activity", newSyncGitHubCmd()) }
+func newGitHubReplyTargetCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:          "reply-target <message-id>",
+		Short:        "Show where a reply to an archived GitHub message would go",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil || id <= 0 {
+				return opserr.Invalid(errors.New("expected a positive archive message ID"))
+			}
+			if !isDaemonCLISubprocess() {
+				return runDaemonCLICommandHTTPFromCobra(cmd, args)
+			}
+			st, cleanup, err := openReadOnlyStoreForInvocation(cmd.Context(), invocationFromCommand(cmd))
+			if err != nil {
+				return err
+			}
+			defer cleanup()
+			target, err := githubsync.ResolveReplyTarget(cmd.Context(), st, id)
+			if err != nil {
+				return err
+			}
+			thread := fmt.Sprintf("Repository ID: %d\nIssue or PR number: %d", target.RepoID, target.Number)
+			if target.DiscussionID != "" {
+				thread = "Discussion node: " + textutil.SanitizeTerminal(target.DiscussionID)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Archived account ID: %d\n%s\nSelected message: %s\nDestination: %s\n",
+				target.AccountID, thread, textutil.SanitizeTerminal(target.MessageKey), textutil.SanitizeTerminal(target.Destination))
+			return err
+		},
+	}
+}
+
+func init() {
+	registerMetaSourceProvider("github", "Archive GitHub activity", newSyncGitHubCmd(), newGitHubReplyTargetCmd())
+}

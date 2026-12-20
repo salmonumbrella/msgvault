@@ -84,6 +84,14 @@ func saveThread(ctx context.Context, st *store.Store, sourceID int64, state thre
 	return st.SetConversationMetadataContext(ctx, id, sql.NullString{String: string(encoded), Valid: true})
 }
 
+func parseThreadKey(id string) (threadState, error) {
+	state := threadState{NodeID: id, Discussion: !strings.Contains(id, "#")}
+	if _, err := fmt.Sscanf(id, "%d#%d", &state.RepoID, &state.Number); !state.Discussion && err != nil {
+		return threadState{}, fmt.Errorf("invalid GitHub thread %q: %w", id, err)
+	}
+	return state, nil
+}
+
 func followedThreads(ctx context.Context, st *store.Store, sourceID int64) ([]threadState, error) {
 	ids, err := st.ListSourceConversationIDsContext(ctx, sourceID)
 	if err != nil {
@@ -95,9 +103,9 @@ func followedThreads(ctx context.Context, st *store.Store, sourceID int64) ([]th
 	}
 	threads := make([]threadState, 0, len(ids))
 	for _, id := range ids {
-		state := threadState{NodeID: id, Discussion: !strings.Contains(id, "#")}
-		if _, err := fmt.Sscanf(id, "%d#%d", &state.RepoID, &state.Number); !state.Discussion && err != nil {
-			return nil, fmt.Errorf("invalid GitHub thread %q: %w", id, err)
+		state, err := parseThreadKey(id)
+		if err != nil {
+			return nil, err
 		}
 		state.Malformed = !decodeThreadMetadata(metadata[id], &state)
 		threads = append(threads, state)

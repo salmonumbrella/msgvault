@@ -61,13 +61,27 @@ func TestDiscussionOverflowReplies(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"data":{"node":{"replies":{"nodes":[{"id":"C2","body":"overflow"}],"pageInfo":{}}}}}`)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"data":{"node":{"id":"D1","comments":{"nodes":[{"id":"C1","replies":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"next"}}}],"pageInfo":{}}}}}`)
+		_, _ = fmt.Fprint(w, `{"data":{"node":{"id":"D1","body":"Opening","comments":{"nodes":[{"id":"C1","body":"Comment","replies":{"nodes":[{"id":"C3","body":"Reply"}],"pageInfo":{"hasNextPage":true,"endCursor":"next"}}},{"id":"C4","body":"Empty","replies":{"nodes":[]}}],"pageInfo":{}}}}}`)
 	})
 	_, messages, err := client.discussion(t.Context(), &threadState{NodeID: "D1", Discussion: true})
 	require.NoError(t, err)
-	require.Len(t, messages, 3)
-	assert.Equal(t, "discussion_comment:C2", messages[2].key)
-	assert.Equal(t, "overflow", messages[2].body)
+	require.Len(t, messages, 5)
+	assert.Equal(t, "discussion_comment:C2", messages[3].key)
+	assert.Equal(t, "overflow", messages[3].body)
+	st, ids := archiveReplyFixture(t, threadState{Discussion: true, NodeID: "D1"}, messages)
+	for key, want := range map[string]string{
+		"discussion:D1":         "top-level Discussion comment",
+		"discussion_comment:C1": "reply to Discussion comment C1",
+		"discussion_comment:C4": "reply to Discussion comment C4",
+	} {
+		got, err := ResolveReplyTarget(t.Context(), st, ids[key])
+		require.NoError(t, err)
+		assert.Equal(t, ReplyTarget{AccountID: 1, DiscussionID: "D1", MessageKey: key, Destination: want}, got)
+	}
+	for _, key := range []string{"discussion_comment:C2", "discussion_comment:C3"} {
+		_, err := ResolveReplyTarget(t.Context(), st, ids[key])
+		assert.ErrorContains(t, err, "top-level Discussion comment")
+	}
 }
 
 func TestDiscussionOpeningEvidenceExcludesComments(t *testing.T) {

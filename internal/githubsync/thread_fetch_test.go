@@ -15,14 +15,29 @@ func TestPullRequestReviewAndMerge(t *testing.T) {
 	client := fakeGitHub(t, map[string]http.HandlerFunc{
 		"/repositories/123/issues/8":          body(`{"id":20,"number":8,"title":"Change","body":"Opening","user":{"login":"author"},"pull_request":{"url":"https://example.test/pulls/8"}}`),
 		"/repositories/123/pulls/8":           body(`{}`),
-		"/repositories/123/issues/8/timeline": body(`[{"id":24,"event":"reviewed","state":"COMMENTED","body":""},{"id":21,"event":"reviewed","state":"APPROVED","body":"","user":{"login":"reviewer"},"submitted_at":"2026-01-02T00:00:00Z"},{"id":22,"event":"merged","actor":{"login":"maintainer"},"created_at":"2026-01-03T00:00:00Z"}]`),
-		"/repositories/123/pulls/8/comments":  body(`[{"id":23,"body":"Inline","user":{"login":"reviewer"},"created_at":"2026-01-02T01:00:00Z"}]`),
+		"/repositories/123/issues/8/timeline": body(`[{"id":24,"event":"reviewed","state":"COMMENTED","body":""},{"id":21,"event":"reviewed","state":"APPROVED","body":"","user":{"login":"reviewer"},"submitted_at":"2026-01-02T00:00:00Z"},{"id":22,"event":"merged","actor":{"login":"maintainer"},"created_at":"2026-01-03T00:00:00Z"},{"id":23,"event":"commented","body":"Timeline"}]`),
+		"/repositories/123/pulls/8/comments":  body(`[{"id":23,"path":"file.go","body":"Inline","user":{"login":"reviewer"},"created_at":"2026-01-02T01:00:00Z"},{"id":25,"path":"file.go","in_reply_to_id":23,"body":"Reply"}]`),
 	})
 	_, messages, err := client.thread(t.Context(), &threadState{RepoID: 123, Number: 8})
 	require.NoError(t, err)
-	require.Len(t, messages, 4)
+	require.Len(t, messages, 6)
 	assert.Contains(t, messages[1].body, "approved")
-	assert.Equal(t, []string{"issue:20", "review:21", "event:22", "review_comment:23"}, []string{messages[0].key, messages[1].key, messages[2].key, messages[3].key})
+	st, ids := archiveReplyFixture(t, threadState{RepoID: 123, Number: 8}, messages)
+	for key, want := range map[string]string{
+		"issue:20":          "top-level timeline comment",
+		"comment:23":        "top-level timeline comment",
+		"review_comment:23": "reply to inline review comment 23",
+	} {
+		got, err := ResolveReplyTarget(t.Context(), st, ids[key])
+		require.NoError(t, err)
+		assert.Equal(t, ReplyTarget{AccountID: 1, RepoID: 123, Number: 8, MessageKey: key, Destination: want}, got)
+	}
+	for _, key := range []string{"review:21", "event:22", "review_comment:25"} {
+		require.Contains(t, ids, key)
+		got, err := ResolveReplyTarget(t.Context(), st, ids[key])
+		require.Error(t, err)
+		assert.Zero(t, got)
+	}
 }
 
 func TestUnchangedIssueUsesOneConditionalRequest(t *testing.T) {

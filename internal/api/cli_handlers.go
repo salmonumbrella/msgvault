@@ -1751,7 +1751,13 @@ func cliRunCommandAllowed(args []string) bool {
 		switch args[1] {
 		case "facebook-comments", "instagram-comments", "instagram-mentions", "facebook-messages", "instagram-messages":
 			return args[2] == "add" || args[2] == "sync"
-		case "github", "parcel":
+		case "github":
+			if len(args) == 4 && args[2] == "reply-target" {
+				id, err := strconv.ParseInt(args[3], 10, 64)
+				return err == nil && id > 0
+			}
+			return args[2] == "sync"
+		case "parcel":
 			return args[2] == "sync"
 		case "feeds":
 			switch args[2] {
