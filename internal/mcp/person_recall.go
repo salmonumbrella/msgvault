@@ -77,7 +77,7 @@ func (h *handlers) recallPersonFacts(ctx context.Context, req toolRequest) (*too
 			}
 			rows = append(rows, personRecallRow{ValueID: v.ID, created: v.CreatedAt, Text: personRecallText{
 				Label: textutil.SanitizeTerminal(d.Label), Slug: textutil.SanitizeTerminal(d.Slug),
-				Type: textutil.SanitizeTerminal(string(v.Value.Type)), Value: textutil.SanitizeTerminal(value),
+				Type: textutil.SanitizeTerminal(string(v.Value.Type)), Value: textutil.SanitizeTerminalMultiline(value),
 			}})
 		}
 	}
