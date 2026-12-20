@@ -2,8 +2,8 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,9 +15,10 @@ import (
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/clirun"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/store"
 )
 
-var messageSendArgs = []string{"message", "send", "--source-id=1", "--to=!chat:beeper.local", "--body=hi"}
+var messageSendArgs = []string{"message", "send", "--source-id=1", "--to=!chat:beeper.local", "--body=hi", "--operation-id=one"}
 
 func postMessageSend(t *testing.T, srv *Server, request CLIRunRequest, agentSecret string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -37,34 +38,44 @@ func postMessageSend(t *testing.T, srv *Server, request CLIRunRequest, agentSecr
 
 func TestCLIRunMessageSendRequiresSendGrant(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
-	runner := &recordingCLIRunner{mockStore: &mockStore{}}
-	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{}, Store: runner, Logger: slog.New(slog.DiscardHandler)})
-
-	rec := postMessageSend(t, srv, CLIRunRequest{Args: messageSendArgs}, "")
-	require.Equal(http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(messageSendArgs, runner.gotArgs, "the canonical path is the wire name")
-
-	runner.gotArgs = nil
-	rec = postMessageSend(t, srv, CLIRunRequest{Args: messageSendArgs, Env: map[string]string{clirun.EnvBeeperToken: "token"}}, "")
-	assert.Equal(http.StatusBadRequest, rec.Code)
-	assert.Contains(rec.Body.String(), "env_not_allowed")
-	assert.Nil(runner.gotArgs)
-
-	// A draft-creating agent grant cannot send.
-	delegated, secret := newDelegatedTestServer(t)
-	rec = postMessageSend(t, delegated, CLIRunRequest{Args: messageSendArgs}, secret)
-	assert.Equal(http.StatusBadRequest, rec.Code)
-	assert.Contains(rec.Body.String(), "command_not_allowed")
-	_, sendSecret, _, err := delegated.agentGrants.Issue("sender", []agentgrant.Permission{agentgrant.PermissionMessageSend}, []agentgrant.SourceRef{{ID: 1, Type: "beeper", Identifier: "account", SenderKeys: []string{"account"}}}, time.Time{})
-	require.NoError(err)
-	rec = postMessageSend(t, delegated, CLIRunRequest{Args: append(messageSendArgs, "--operation-id=one")}, sendSecret)
-	require.Equal(http.StatusOK, rec.Code, rec.Body.String())
-	rec = postMessageSend(t, delegated, CLIRunRequest{Args: messageSendArgs, Env: map[string]string{clirun.EnvBeeperToken: "token"}}, sendSecret)
-	assert.Equal(http.StatusBadRequest, rec.Code)
-	for _, args := range [][]string{{"message", "send-more"}, {"agent-token", "issue"}, {"person", "set-delivery-policy"}, {"draft-compose", "--body=hi"}} {
-		rec = postMessageSend(t, delegated, CLIRunRequest{Args: args}, sendSecret)
-		assert.Equal(http.StatusBadRequest, rec.Code)
+	source := agentgrant.SourceRef{ID: 1, Type: "beeper", Identifier: "account", SenderKeys: []string{"account"}}
+	stub := &stubSourceStore{src: &store.Source{ID: source.ID, SourceType: source.Type, Identifier: source.Identifier}}
+	var forwarded []CLIRunRequest
+	stub.runFunc = func(_ context.Context, req CLIRunRequest, _ func(CLIRunEvent) error) error {
+		forwarded = append(forwarded, req)
+		return nil
 	}
+	cfg := &config.Config{Server: config.ServerConfig{APIKey: "owner-key", AgentAccess: true}}
+	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: stub, Logger: testLogger(), Scheduler: newMockScheduler()})
+	srv.agentGrants = agentgrant.NewRegistry()
+	_, draftSecret, _, err := srv.agentGrants.Issue("drafter", []agentgrant.Permission{agentgrant.PermissionDraftCreate}, []agentgrant.SourceRef{source}, time.Time{})
+	require.NoError(err)
+	_, sendSecret, grant, err := srv.agentGrants.Issue("sender", []agentgrant.Permission{agentgrant.PermissionMessageSend}, []agentgrant.SourceRef{source}, time.Time{})
+	require.NoError(err)
+	request := CLIRunRequest{Args: messageSendArgs}
+	deny := func(req CLIRunRequest, secret, code string) {
+		t.Helper()
+		rec := postMessageSend(t, srv, req, secret)
+		assert.Equal(http.StatusBadRequest, rec.Code)
+		assert.Contains(rec.Body.String(), code)
+	}
+	deny(request, draftSecret, "command_not_allowed")
+	for _, secret := range []string{"", sendSecret} {
+		deny(CLIRunRequest{Args: messageSendArgs, Env: map[string]string{clirun.EnvBeeperToken: "token"}}, secret, "env_not_allowed")
+	}
+	for _, args := range [][]string{{"message", "send-more"}, {"agent-token", "issue"}, {"person", "set-delivery-policy"}, {"draft-compose", "--body=hi"}} {
+		deny(CLIRunRequest{Args: args}, sendSecret, "command_not_allowed")
+	}
+	require.Empty(forwarded)
+	for _, secret := range []string{"", sendSecret} {
+		rec := postMessageSend(t, srv, request, secret)
+		require.Equal(http.StatusOK, rec.Code, rec.Body.String())
+	}
+	require.Len(forwarded, 2)
+	assert.Equal(messageSendArgs, forwarded[0].Args)
+	assert.Nil(forwarded[0].Grant)
+	assert.Equal(messageSendArgs, forwarded[1].Args)
+	assert.Equal(&grant, forwarded[1].Grant)
 }
 
 func TestCLIRunMessageSendTakesTheOperationGate(t *testing.T) {

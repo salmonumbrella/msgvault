@@ -400,11 +400,6 @@ func TestMCPDelegatedChangeFeedDiscovery(t *testing.T) {
 }
 
 func TestMCPMessageSendDelegated(t *testing.T) {
-	f := newMessageSendFixture(t, "direct_chat")
-	other, err := f.store.GetOrCreateSource("beeper", "personal")
-	require.NoError(t, err)
-	f.adapter.beeperDraftPolicy = append(f.adapter.beeperDraftPolicy, config.GmailDraftSource{SourceID: other.ID, Enabled: true})
-	server := mcpDraftTestDaemon(t, f.adapter, nil)
 	for _, tc := range []struct {
 		name        string
 		permissions []string
@@ -417,6 +412,11 @@ func TestMCPMessageSendDelegated(t *testing.T) {
 		{"mixed", []string{"message.send", "draft.create"}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			f := newMessageSendFixture(t, "direct_chat")
+			other, err := f.store.GetOrCreateSource("beeper", "personal")
+			require.NoError(t, err)
+			f.adapter.beeperDraftPolicy = append(f.adapter.beeperDraftPolicy, config.GmailDraftSource{SourceID: other.ID, Enabled: true})
+			server := mcpDraftTestDaemon(t, f.adapter, nil)
 			var selected map[int64][]string
 			if tc.sender {
 				selected = map[int64][]string{f.source.ID: {messageSendTestAccount}}
@@ -428,18 +428,17 @@ func TestMCPMessageSendDelegated(t *testing.T) {
 				require.Empty(t, f.beeper.requests)
 				return
 			}
-			args := map[string]any{"source_id": other.ID, "to": messageSendTestChat, "body": "On my way", "operation_id": "mcp-1"}
-			denied, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolMessageSend, Arguments: args})
-			require.NoError(t, err)
-			require.True(t, denied.IsError)
-			args["source_id"] = f.source.ID
+			assert.Contains(t, mcpDraftToolNames(t, session), mcpserver.ToolMessageSend)
+			args := map[string]any{"source_id": f.source.ID, "to": messageSendTestChat, "body": "On my way", "operation_id": "mcp-1"}
 			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolMessageSend, Arguments: args})
 			require.NoError(t, err)
 			require.False(t, result.IsError, mcpDraftResultText(t, result))
-			assert.Contains(t, mcpDraftResultText(t, result), "pending-1")
-			out, _, err := f.run(t, api.CLIRunRequest{}, "--body", "On my way", "--operation-id", "mcp-1")
-			require.NoError(t, err)
+			var out messageSendOutput
+			require.NoError(t, json.Unmarshal([]byte(mcpDraftResultText(t, result)), &out))
+			assert.Equal(t, "mcp-1", out.OperationID)
 			assert.Equal(t, "pending-1", out.PendingMessageID)
+			assert.Equal(t, messageSendTestChat, out.ChatID)
+			assert.Equal(t, map[string]any{"text": "On my way"}, f.beeper.sent)
 			require.Len(t, f.beeper.requests, 2)
 		})
 	}

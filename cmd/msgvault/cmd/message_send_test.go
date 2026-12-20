@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -8,21 +10,51 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Each row is valid until one flag is duplicated or a numeric ID is replaced.
+var sendFlagCases = [][]string{
+	{"--account=work", "--to=chat", "--body=hi", "--file=example.txt", "--reply-to=1", "--json"},
+	{"--source-id=1", "--operation-id=id", "--draft-id=d", "--revision=1"},
+	{"--source-id=1", "--operation-id=id", "--status-only"},
+	{"--source-id=1", "--operation-id=id", "--reconcile=sent"},
+}
+
+func duplicateSendFlag(flag string) string {
+	name, _, _ := strings.Cut(flag, "=")
+	switch name {
+	case "--status-only":
+		return name
+	case "--json":
+		return name + "=false"
+	case "--reconcile":
+		return name + "=not-sent"
+	default:
+		return name + "=2"
+	}
+}
+
+func invalidSendIDArgs(check func([]string)) {
+	for _, args := range sendFlagCases[:2] {
+		for i, flag := range args {
+			name, _, _ := strings.Cut(flag, "=")
+			if name != "--source-id" && name != "--revision" && name != "--reply-to" {
+				continue
+			}
+			for _, value := range []string{"0", "-1", "+1", "0x10", "1_0", "9223372036854775808"} {
+				bad := slices.Clone(args)
+				bad[i] = name + "=" + value
+				check(bad)
+			}
+		}
+	}
+}
+
 func TestMessageSendRejectsDuplicateFlags(t *testing.T) {
-	for _, name := range []string{"account", "source-id", "operation-id", "draft-id", "revision", "to", "body", "file", "reply-to", "reconcile", "status-only", "json"} {
-		t.Run(name, func(t *testing.T) {
-			args := []string{"--" + name + "=1", "--" + name, "2"}
-			if name == "status-only" || name == "json" {
-				args = []string{"--" + name, "--" + name + "=false"}
-			}
-			if name == "reconcile" {
-				args = []string{"--reconcile=sent", "--reconcile=not-sent"}
-			}
-			err := newMessageSendCommand().ParseFlags(args)
-			require.ErrorContains(t, err, "more than once")
-			_, err = parseMessageSendArgs(append([]string{"message", "send"}, args...))
-			assertBeeperDraftCode(t, err, "invalid_args")
-		})
+	for _, args := range sendFlagCases {
+		require.NoError(t, newMessageSendCommand().ParseFlags(args))
+		for _, flag := range args {
+			err := newMessageSendCommand().ParseFlags(append(args, duplicateSendFlag(flag)))
+			require.ErrorContains(t, err, "more than once", flag)
+		}
 	}
 }
 
@@ -51,12 +83,7 @@ func TestMessageSendDecimalIDs(t *testing.T) {
 			assert.Equal(t, int64(10), got.ReplyTo)
 		}
 	}
-	for _, name := range []string{"source-id", "revision", "reply-to"} {
-		for _, value := range []string{"0", "-1", "+1", "0x10", "1_0", "9223372036854775808"} {
-			flag := "--" + name + "=" + value
-			require.ErrorContains(t, newMessageSendCommand().ParseFlags([]string{flag}), "positive decimal integer", flag)
-			_, err := parseMessageSendArgs([]string{"message", "send", flag})
-			assertBeeperDraftCode(t, err, "invalid_args")
-		}
-	}
+	invalidSendIDArgs(func(args []string) {
+		require.ErrorContains(t, newMessageSendCommand().ParseFlags(args), "positive decimal integer", args)
+	})
 }
