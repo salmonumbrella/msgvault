@@ -998,6 +998,15 @@ type GetParticipantQuery struct {
 	IncludeSenderCeiling *bool `json:"include_sender_ceiling,omitempty"`
 }
 
+type PreviewBeeperQuery struct {
+	// PersonUID Canonical or retired person UID. Tombstones return 410; unknown UIDs return 404.
+	PersonUID string `json:"person_uid" validate:"required"`
+}
+
+func (p PreviewBeeperQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
 type GetPersonByUIDQuery struct {
 	// UID Exact vCard UID or CardDAV resource UID
 	UID string `json:"uid" validate:"required,min=1"`

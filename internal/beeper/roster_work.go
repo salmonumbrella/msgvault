@@ -41,11 +41,16 @@ func rosterSignature(ch *Chat, accountID string) string {
 	type member struct {
 		ID, Username, Phone, Email, Name, Native string
 		Self, Admin                              bool
+		Flags                                    *peerFlags `json:",omitempty"`
 	}
 	members := make([]jsontext.Value, 0, len(ch.Participants.Items))
 	for _, p := range ch.Participants.Items {
 		native, _ := providerNativeUserID(p.Raw)
-		data, _ := json.Marshal(member{p.ID, p.Username, p.PhoneNumber, p.Email, p.FullName, native, p.IsSelf, p.IsAdmin}, json.Deterministic(true))
+		var flags *peerFlags
+		if ch.Type == "single" {
+			flags = directPeerFlags(p.Raw)
+		}
+		data, _ := json.Marshal(member{p.ID, p.Username, p.PhoneNumber, p.Email, p.FullName, native, p.IsSelf, p.IsAdmin, flags}, json.Deterministic(true))
 		members = append(members, data)
 	}
 	slices.SortFunc(members, func(a, b jsontext.Value) int { return bytes.Compare(a, b) })
@@ -301,6 +306,16 @@ func (imp *Importer) publishRosterEvidence(ctx context.Context, convID int64, ev
 			if items[i].IsSelf {
 				evidence.SelfParticipantIDs = append(evidence.SelfParticipantIDs, id)
 			}
+		}
+	}
+	evidence.BeeperPeer = nil
+	if evidence.MembershipComplete && evidence.BeeperConnected && evidence.Failure == "" && evidence.ProviderType == "single" && !evidence.Merged && len(items) == len(owners) {
+		full, err := imp.store.ConversationFullEligibleContext(ctx, convID)
+		if err != nil {
+			return err
+		}
+		if full {
+			evidence.BeeperPeer = directPeerProof(evidence, items, keys, owners)
 		}
 	}
 	return imp.store.SetConversationMessagingRouteEvidence(ctx, convID, evidence)

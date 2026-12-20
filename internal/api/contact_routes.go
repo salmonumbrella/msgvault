@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -12,6 +13,7 @@ import (
 
 // ContactRouteStore keeps discovery separate from identity mutation capabilities.
 type ContactRouteStore interface {
+	PreviewBeeperContext(ctx context.Context, uid string) (*store.BeeperPreview, error)
 	FindContactCandidatesContext(ctx context.Context, query store.ContactCandidateQuery) (*store.ContactCandidatePage, error)
 	GetPersonMessagingRoutesContext(ctx context.Context, query store.PersonMessagingRouteQuery) (*store.PersonMessagingRoutesPage, error)
 }
@@ -33,6 +35,12 @@ func (s *Server) registerContactRouteRoutes(api huma.API) {
 	routes.Responses = jsonResponsesFor[store.PersonMessagingRoutesPage](api)
 	addErrorResponses(api, routes.Responses, http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusGone, http.StatusServiceUnavailable)
 	registerRawHumaRoute(api, routes, s.handleGetPersonMessagingRoutes)
+
+	preview := rawAPIV1Operation("previewBeeper", http.MethodGet, "/people/beeper-preview", "Preview local Beeper direct chat links for one person without contacting a provider")
+	preview.Parameters = []*huma.Param{routes.Parameters[0]}
+	preview.Responses = jsonResponsesFor[store.BeeperPreview](api)
+	addErrorResponses(api, preview.Responses, http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusGone, http.StatusServiceUnavailable)
+	registerRawHumaRoute(api, preview, s.handlePreviewBeeper)
 }
 
 func contactIntegerParam(name string, minimum, maximum float64) *huma.Param {
@@ -168,4 +176,29 @@ func (s *Server) writeContactLookupError(w http.ResponseWriter, err error) {
 		s.logger.Error("contact lookup failed", "error", err)
 		writeError(w, http.StatusServiceUnavailable, "contact_lookup_unavailable", "Contact lookup is unavailable")
 	}
+}
+
+func (s *Server) handlePreviewBeeper(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(values["person_uid"]) != 1 {
+		s.writeContactLookupError(w, store.ErrInvalidContactLookup)
+		return
+	}
+	uid := values.Get("person_uid")
+	if err := store.ValidatePersonMessagingRouteQuery(store.PersonMessagingRouteQuery{PersonUID: uid}); err != nil {
+		s.writeContactLookupError(w, err)
+		return
+	}
+	backend, ok := s.store.(ContactRouteStore)
+	if !ok {
+		s.writeContactLookupError(w, errors.New("contact route backend unavailable"))
+		return
+	}
+	preview, err := backend.PreviewBeeperContext(r.Context(), uid)
+	if err != nil {
+		s.writeContactLookupError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, preview)
 }

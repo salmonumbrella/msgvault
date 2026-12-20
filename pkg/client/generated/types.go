@@ -779,6 +779,54 @@ func (b BasisTotals) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(b))
 }
 
+type BeeperPreview struct {
+	Items []BeeperPreviewItem `json:"items" validate:"required"`
+}
+
+func (b BeeperPreview) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(b.Items, "required"); err != nil {
+		errors = errors.Append("Items", err)
+	}
+	for i, item := range b.Items {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Items[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type BeeperPreviewItem struct {
+	Action  BeeperPreviewItemAction `json:"action" validate:"required"`
+	Network string                  `json:"network" validate:"required"`
+	Ordinal int64                   `json:"ordinal"`
+	Reason  string                  `json:"reason" validate:"required"`
+}
+
+func (b BeeperPreviewItem) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(b.Action).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Action", err)
+		}
+	}
+	if err := typesValidator.Var(b.Network, "required"); err != nil {
+		errors = errors.Append("Network", err)
+	}
+	if err := typesValidator.Var(b.Reason, "required"); err != nil {
+		errors = errors.Append("Reason", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type BodySearchContext struct {
 	ContextSnippets          []string `json:"context_snippets,omitempty"`
 	ContextSnippetsTruncated *bool    `json:"context_snippets_truncated,omitempty"`

@@ -304,6 +304,14 @@ func (s *Store) addPersonContactPointTx(
 	return getPersonContactPointTx(ctx, tx, personID, id)
 }
 
+// Collect every active owner before applying service and account scopes.
+// A service-specific lookup alone misses conflicting global points.
+func activeContactOwnersTx(ctx context.Context, tx *loggedTx, kind ContactAddressKind, value string) ([]PersonContactPoint, error) {
+	return readContactLookupRows(ctx, tx, personContactPointSelect+`
+ WHERE p.address_kind=? AND p.normalized_value=? AND p.active_until IS NULL AND p.superseded_at IS NULL
+ ORDER BY p.person_id,p.id`, scanPersonContactPoint, kind, value)
+}
+
 func (s *Store) listPersonContactPointsTx(
 	ctx context.Context, tx *loggedTx, personID int64, currentOnly bool,
 ) ([]PersonContactPoint, error) {
