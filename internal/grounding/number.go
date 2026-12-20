@@ -16,9 +16,10 @@ func numberPattern(prefix, separator string) *regexp.Regexp {
 // Allow horizontal spacing only around a currency marker. A standalone
 // dash separated from a number can be a list marker or a range separator.
 const (
-	currencyGap  = "[ \t\u00a0\u202f]*"
-	sign         = `[+−-]`
-	currency     = `\p{Sc}` + currencyGap
+	currencyGap = "[ \t\u00a0\u202f]*"
+	sign        = `[+−-]`
+	// Include regional markers such as US$ on either side of a sign.
+	currency     = `[A-Z]{0,2}\p{Sc}` + currencyGap
 	signedPrefix = `(?:` + sign + currencyGap + currency + `|` + currency + sign + currencyGap + `|` + sign + `)`
 )
 
