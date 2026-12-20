@@ -171,16 +171,23 @@ func TestMSMailDraftCompose(t *testing.T) {
 	events, err = lintRun(t, a, nil, "draft-get", id, "--json")
 	require.NoError(t, err)
 	saved := lintObject(t, events)
-	assert.Equal(t, "creation_revision", saved["content"])
+	assert.Equal(t, "creation", saved["revision_kind"])
+	assert.Equal(t, float64(1), saved["revision"])
+	content, ok := saved["content"].(string)
+	require.True(t, ok)
+	assert.Equal(t, "Hello\n世界", strings.ReplaceAll(content, "\r\n", "\n"))
 	assert.Equal(t, float64(src.ID), saved["source_id"])
 	assert.Equal(t, "immutable-1", saved["provider_id"])
 	assert.Contains(t, saved["raw_mime"], "From: <"+owner+">")
 	assert.Contains(t, saved["raw_mime"], "hidden@example.test")
-	assert.Contains(t, saved["raw_mime"], "Hello")
+	assert.Contains(t, saved["raw_mime"], "=E4=B8=96=E7=95=8C")
 	events, err = lintRun(t, a, nil, "draft-get", id)
 	require.NoError(t, err)
 	require.NotEmpty(t, events)
 	assert.Contains(t, events[0].Data, "creation revision 1")
+	assert.Contains(t, events[0].Data, "Subject: Résumé")
+	assert.Contains(t, events[0].Data, "Hello\n世界")
+	assert.NotContains(t, events[0].Data, "quoted-printable")
 	_, err = lintRun(t, a, nil, "draft-get", "immutable-1")
 	require.Error(t, err)
 	_, err = lintRun(t, a, &agentgrant.Grant{}, "draft-get", id)
@@ -196,7 +203,9 @@ func TestMSMailDraftLostOutput(t *testing.T) {
 	manager := microsoft.NewGraphMailManager("", "", "", cfg.TokensDir(), nil)
 	a := &storeAPIAdapter{store: st, config: cfg}
 	var ids []string
-	for _, mailbox := range []string{"first@example.test", "second@example.test"} {
+	mailboxes := []string{"first@example.test", "second@example.test"}
+	bodies := []string{"Confidential", "Confidential 日本語"}
+	for _, mailbox := range mailboxes {
 		src, err := st.GetOrCreateSource(sourceTypeMSMail, mailbox)
 		require.NoError(t, err)
 		require.NoError(t, st.AddAccountIdentity(src.ID, mailbox, "manual"))
@@ -224,7 +233,7 @@ func TestMSMailDraftLostOutput(t *testing.T) {
 			return msmail.NewClient(srv.URL, func(context.Context) (string, error) { return "synthetic", nil }, 1000), nil
 		}
 		ctx, cancel := context.WithCancel(t.Context())
-		req := api.CLIRunRequest{Args: []string{"draft-compose", "--source-id", strconv.FormatInt(policy.SourceID, 10), "--to", "to@example.test", "--subject", "Private", "--body", "Confidential", "--json"}}
+		req := api.CLIRunRequest{Args: []string{"draft-compose", "--source-id", strconv.FormatInt(policy.SourceID, 10), "--to", "to@example.test", "--subject", "Private", "--body", bodies[i], "--json"}}
 		err := a.RunCLICommand(ctx, req, func(api.CLIRunEvent) error {
 			if i == 0 {
 				return errors.New("private output error")
@@ -249,6 +258,7 @@ func TestMSMailDraftLostOutput(t *testing.T) {
 		require.NotEmpty(t, id)
 		assert.NotContains(t, ids, id)
 		ids = append(ids, id)
+		require.NoError(t, os.Remove(manager.TokenPath(mailboxes[i])))
 		delete(record, "time")
 		assert.Equal(t, map[string]any{"level": "ERROR", "msg": "Graph draft saved", "draft_id": id}, record)
 		a.microsoftTagClientFactory = func(context.Context, *store.Source, bool) (*msmail.Client, error) {
@@ -261,6 +271,12 @@ func TestMSMailDraftLostOutput(t *testing.T) {
 		assert.Equal(t, float64(policy.SourceID), saved["source_id"])
 		assert.Equal(t, "same-provider-id", saved["provider_id"])
 		assert.Contains(t, saved["raw_mime"], "Confidential")
+		assert.Equal(t, bodies[i], saved["content"])
+		events, err = lintRun(t, a, nil, "draft-get", id)
+		require.NoError(t, err)
+		require.NotEmpty(t, events)
+		assert.Contains(t, events[0].Data, "From: "+mailboxes[i])
+		assert.True(t, strings.HasSuffix(events[0].Data, "\n\n"+bodies[i]+"\n"))
 	}
 	assert.EqualValues(t, 2, posts.Load())
 }

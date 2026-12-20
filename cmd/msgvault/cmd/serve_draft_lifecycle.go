@@ -451,7 +451,9 @@ func (a *storeAPIAdapter) runCLIDraftLifecycle(
 				if intent.Operation != api.CLIRunDraftGetCommand {
 					return draftReplyError("not_supported", errors.New("Graph drafts support get only"))
 				}
-				return emitMSMailDraft(emit, cliStreamStdout, intent.JSON, msmailDraftOutput{Status: "ok", MSMailDraft: graph, Revision: 1, Content: "creation_revision"})
+				return emitMSMailDraft(emit, cliStreamStdout, intent.JSON, msmailDraftOutput{
+					Status: "ok", MSMailDraft: graph, Revision: 1, RevisionKind: "creation",
+				})
 			}
 			if !errors.Is(graphErr, store.ErrMSMailDraftNotFound) {
 				return draftReplyError("draft_read_failed", graphErr)

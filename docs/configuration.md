@@ -54,8 +54,9 @@ These cases stay strict:
 ## Microsoft Graph drafts
 
 Graph draft creation is disabled by default. Authorize the primary mailbox
-with `add-o365 --graph --mail-write` for delegated `Mail.ReadWrite`. This
-does not grant `Mail.Send`. Add one entry per source and restart the daemon.
+with `msgvault add-o365 <email> --graph --mail-write` for delegated
+`Mail.ReadWrite`. This does not grant `Mail.Send`. Add one entry per source
+and restart the daemon.
 
 ```toml
 [[msmail.drafts]]

@@ -25,11 +25,10 @@ import (
 )
 
 const (
-	gmailDraftStatusCreated     = "created"
-	gmailDraftStatusPending     = "pending"
-	gmailDraftStatusLocalFailed = "remote_accepted_local_failed"
-	gmailDraftDeleteOutcome     = "deleted"
-	gmailDraftAbsentOutcome     = "already_absent"
+	gmailDraftStatusCreated = draftReplyStatusCreated
+	gmailDraftStatusPending = "pending"
+	gmailDraftDeleteOutcome = "deleted"
+	gmailDraftAbsentOutcome = "already_absent"
 )
 
 // authorizeGmailDraft applies the daemon-start policy snapshot. Reads from
@@ -208,11 +207,11 @@ func (a *storeAPIAdapter) runGmailReplyDraft(
 		gmailDraftReplyPersistData(target, reply, receipt, messageIDValue),
 	)
 	if err != nil {
-		result.Status = gmailDraftStatusLocalFailed
+		result.Status = draftReplyStatusLocalFailed
 		appendDraftLint(&result.draftRecipientAdvisory, target.lint)
 		_ = emitGmailDraftReplyOutput(emit, cliStreamStderr, intent.JSON, result)
 		finish(true)
-		return draftReplyError(gmailDraftStatusLocalFailed, err)
+		return draftReplyError(draftReplyStatusLocalFailed, err)
 	}
 	result.DraftID = localDraft.DraftID
 	result.Revision = localDraft.Revision

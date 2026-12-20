@@ -578,7 +578,7 @@ For Microsoft Graph, tags are category names up to 255 Unicode characters
 without commas. Graph compares names without case while keeping provider
 spelling. Reads and previews use your existing read grant, while writes need
 `Mail.ReadWrite`, which you can grant with
-`msgvault add-o365 <account> --graph --mail-write`. The daemon never starts a
+`msgvault add-o365 <email> --graph --mail-write`. The daemon never starts a
 sign-in flow or replaces a read-only token during a tag edit. Every edit keeps
 unrelated categories and checks the provider version before replacing the
 category collection. If another client changed the message, read its tags and
@@ -785,8 +785,8 @@ Gmail lists as a primary or accepted send-as address.
 
 ### Outlook drafts through Graph
 
-Authorize the mailbox with `add-o365 --graph --mail-write`, enable
-`[[msmail.drafts]]` for its source ID and restart the daemon. Only the owner
+Authorize the mailbox with `msgvault add-o365 <email> --graph --mail-write`.
+Enable `[[msmail.drafts]]` for its source ID and restart the daemon. Only the owner
 can compose. Select the signed-in primary mailbox as the source and omit
 `--from`. Graph drafts use that confirmed address even when you have confirmed
 aliases. Display name overrides, aliases, shared mailboxes and delegated
@@ -798,6 +798,8 @@ msgvault draft get <draft-id> --json
 ```
 
 Use the returned `draft_id` for offline review of creation revision 1.
+JSON labels this copy with `"revision_kind": "creation"`. The `content` field
+contains the decoded body and `raw_mime` preserves the original message.
 Outlook edits appear through normal sync and leave that copy unchanged.
 Graph supports only plain-text compose and get. Use Outlook for edits.
 Replies, forwards, attachments, deletion, `draft recover` and sending are unsupported.
@@ -1101,7 +1103,7 @@ Requires a `client_id` in either `[microsoft]` or the selected `[microsoft.apps.
 | `--no-default-identity` | `false` | Do not auto-confirm the email address as this account's "me" identity. Saved across syncs and re-authorization; only explicit `--no-default-identity=false` clears the choice. See [saved identity choice](#saved-default-identity-choice) |
 | `--graph` | `false` | Sync through the Microsoft Graph mail API instead of IMAP. Creates an `msmail` account. Needs the `Mail.Read` permission. `delete-staged` asks for `Mail.ReadWrite` on first use |
 | `--sign-in` | | Microsoft sign-in name and browser login hint when it differs from the mailbox address. IMAP only; mutually exclusive with `--graph` |
-| `--mail-write` | `false` | With `--graph`, request `Mail.ReadWrite` for category edits and remote deletion |
+| `--mail-write` | `false` | With `--graph`, request `Mail.ReadWrite` for category edits, remote deletion and draft creation. This excludes `Mail.Send` |
 
 IMAP checks Microsoft's `email` claim when present, and falls back to
 `preferred_username` otherwise. If your username differs from the mailbox

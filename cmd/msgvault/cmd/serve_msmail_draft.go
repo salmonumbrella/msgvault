@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/draftlint"
 	imaplib "go.kenn.io/msgvault/internal/imap"
 	"go.kenn.io/msgvault/internal/microsoft"
+	msgmime "go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/msmail"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
@@ -31,18 +33,19 @@ func (a *storeAPIAdapter) authorizeMSMailDraft(ctx context.Context, source *stor
 	}
 	granted, err := manager.HasScopes(source.Identifier)
 	if err != nil || !granted {
-		return draftReplyError("insufficient_scope", errors.New("Graph drafts require Mail.ReadWrite. Reauthorize with add-o365 --graph --mail-write"))
+		return draftReplyError("insufficient_scope", errors.New("Graph drafts require Mail.ReadWrite. Reauthorize with msgvault add-o365 <email> --graph --mail-write"))
 	}
 	return nil
 }
 
 type msmailDraftOutput struct {
 	store.MSMailDraft
-	Status   string              `json:"status"`
-	Revision int                 `json:"revision,omitzero"`
-	Content  string              `json:"content,omitempty"`
-	Guidance string              `json:"guidance,omitempty"`
-	Warnings []draftlint.Warning `json:"warnings,omitempty"`
+	Status       string              `json:"status"`
+	Revision     int                 `json:"revision,omitzero"`
+	RevisionKind string              `json:"revision_kind,omitempty"`
+	Content      string              `json:"content,omitempty"`
+	Guidance     string              `json:"guidance,omitempty"`
+	Warnings     []draftlint.Warning `json:"warnings,omitempty"`
 }
 
 func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyTarget, draft imaplib.ReplyDraft, asJSON bool, emit func(api.CLIRunEvent) error) error {
@@ -69,7 +72,7 @@ func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyT
 		return draftReplyError("provider_unavailable", err)
 	}
 	_, primary, err := parseStoredMailbox(profile.Mail)
-	if err != nil || primary != store.NormalizeIdentifierForCompare(source.Identifier) || primary != store.NormalizeIdentifierForCompare(draft.Parsed.From[0].Email) {
+	if err != nil || primary != store.NormalizeIdentifierForCompare(source.Identifier) {
 		return draftReplyError("invalid_from", errors.New("the signed-in primary Graph mailbox must match the source and sender"))
 	}
 	out := msmailDraftOutput{MSMailDraft: store.MSMailDraft{SourceID: source.ID}, Warnings: target.lint.Warnings}
@@ -92,12 +95,12 @@ func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyT
 	defer cancel()
 	out.DraftID, err = a.store.PersistMSMailDraftContext(evidence, snapshot)
 	if err != nil {
-		out.Status = "remote_accepted_local_failed"
+		out.Status = draftReplyStatusLocalFailed
 		out.Guidance = "The Outlook draft was saved. Inspect Outlook Drafts before trying again."
 		_ = emitMSMailDraft(emit, cliStreamStderr, asJSON, out)
 		return draftReplyError(out.Status, err)
 	}
-	out.Status, out.Revision = "created", 1
+	out.Status, out.Revision = draftReplyStatusCreated, 1
 	err = emitMSMailDraft(emit, cliStreamStdout, asJSON, out)
 	// Even a successful stream write can be buffered when the client disconnects.
 	// Keep only the local handle so the owner can review the save without replay.
@@ -119,6 +122,15 @@ func emitMSMailDraft(emit func(api.CLIRunEvent) error, stream string, asJSON boo
 		return nil
 	}
 	var data string
+	var parsed *msgmime.Message
+	if out.RawMIME != "" {
+		var err error
+		parsed, err = msgmime.Parse([]byte(out.RawMIME))
+		if err != nil {
+			return draftReplyError("draft_read_failed", err)
+		}
+		out.Content = parsed.BodyText
+	}
 	if asJSON {
 		raw, err := json.Marshal(out)
 		if err != nil {
@@ -137,8 +149,14 @@ func emitMSMailDraft(emit func(api.CLIRunEvent) error, stream string, asJSON boo
 			data += ". " + out.Guidance
 		}
 		data += "\n" + draftLintText(draftlint.Result{Warnings: out.Warnings})
-		if out.RawMIME != "" {
-			data += textutil.SanitizeTerminalMultiline(out.RawMIME) + "\n"
+		if parsed != nil {
+			data += fmt.Sprintf("From: %s\nTo: %s\nCc: %s\nBcc: %s\nSubject: %s\n\n",
+				textutil.SanitizeTerminal(firstAddress(parsed.From)),
+				textutil.SanitizeTerminal(strings.Join(addressStrings(parsed.To), ", ")),
+				textutil.SanitizeTerminal(strings.Join(addressStrings(parsed.Cc), ", ")),
+				textutil.SanitizeTerminal(strings.Join(addressStrings(parsed.Bcc), ", ")),
+				textutil.SanitizeTerminal(parsed.Subject))
+			data += textutil.SanitizeTerminalMultiline(out.Content) + "\n"
 		}
 	}
 	return emit(api.CLIRunEvent{Type: stream, Data: data})
