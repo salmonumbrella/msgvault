@@ -401,7 +401,6 @@ func TestPrepareMeetingServiceContacts(t *testing.T) {
 		assert.Len(t, matches, n)
 		assert.Equal(t, 2, strings.Count(trace.String(), "normalization NOT IN"))
 	}
-
 }
 
 func meetingInvitation(attendees []string) string {
