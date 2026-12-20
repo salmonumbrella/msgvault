@@ -1718,7 +1718,7 @@ func TestImportDYI_TextBatchPostgresOverflow(t *testing.T) {
 	var stored string
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT body_text FROM message_bodies
 		WHERE message_id = (SELECT id FROM messages WHERE search_fts = ''::tsvector)`).Scan(&stored))
-	assert.True(t, stored == body, "the entire overflowing body survives")
+	assert.Equal(t, body, stored, "the entire overflowing body survives")
 }
 
 func TestImportDYI_TextBatchLimitIncludesCheckpointUpdates(t *testing.T) {

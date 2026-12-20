@@ -2,7 +2,6 @@ package fbmessenger
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -87,6 +86,22 @@ func TestImportDYI_CancelInLastThreadFailsSyncAndRefreshesStats(t *testing.T) {
 	assert.Equal(stored, counted, "conversation message counts must cover every committed message")
 }
 
+type cancelOnSkippedText struct {
+	slog.Handler
+	cancel context.CancelFunc
+}
+
+func (cancelOnSkippedText) Enabled(_ context.Context, level slog.Level) bool {
+	return level >= slog.LevelWarn
+}
+
+func (h cancelOnSkippedText) Handle(_ context.Context, record slog.Record) error {
+	if record.Message == "fbmessenger: skip text message" {
+		h.cancel()
+	}
+	return nil
+}
+
 // Cancel either while the second thread is writing or after a later thread
 // commits. Neither path may checkpoint past the rejected reaction.
 // Not parallel: CancelAfterCommit replaces the process-wide SQL logger.
@@ -127,14 +142,7 @@ func TestImportDYI_RetryRejectedText(t *testing.T) {
 			if phase == "mid-batch" {
 				// The warning fires inside the transaction, after the first
 				// message succeeded and the second savepoint rolled back.
-				opts.Logger = slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
-					ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
-						if a.Key == slog.MessageKey && a.Value.String() == "fbmessenger: skip text message" {
-							cancel()
-						}
-						return a
-					},
-				}))
+				opts.Logger = slog.New(cancelOnSkippedText{Handler: slog.DiscardHandler, cancel: cancel})
 			} else {
 				testutil.CancelAfterCommit(t, cancel, func() bool {
 					return countMessages(t, st, "snippet = 'hello from 2'") > 0
