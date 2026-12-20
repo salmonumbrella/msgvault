@@ -20,32 +20,20 @@ response requires separate authorization.
 
 A search request never authorizes ingestion. Confirm the archive owner,
 account and permitted time window. Keep delegated access within its grant.
-In owner mode, resolve `--home` (overrides `MSGVAULT_HOME`, default
-`~/.msgvault`) and `--config` (default `config.toml` in that home). Check
-`--remote`, `MSGVAULT_REMOTE_URL` and `[remote].url` without exposing secrets.
-If the intended remote is unavailable, stop. Use `--local` only for an
-intended local archive.
 
-For empty or stale results, recheck the destination and date filters.
-Where authorized, compare `type`, `id`, `message_count` and `last_sync` in
-`msgvault list-accounts --json`. Resolve duplicate addresses by source ID
-before adding or syncing anything. Report gaps without widening scope.
-
-### Only for explicitly authorized setup
-
-1. Before connecting accounts, use a clean environment and a disposable
-   local home (`tmp=$(mktemp -d)`, stop if it fails). Import a one-message
-   synthetic MBOX with
-   `msgvault --local --home "$tmp" import-mbox demo@example.test demo.mbox`.
-   Use the same flags to search for its unique subject and run `daemon stop`
-   before discarding the temporary home.
-2. Have the owner approve Gmail or Microsoft OAuth scopes or configure
-   IMAP credentials privately. Check the provider's help first. Stop if
-   the requested time window cannot be enforced. After initial Gmail or
-   IMAP sync, `msgvault sync --source-id <id>` fetches changes for one source.
-3. For files, check the importer accepts the layout (loose EML files
-   outside `.mailbox` directories are skipped). Resume an interrupted MBOX
-   import with the same identifier and unchanged file to reuse its checkpoint.
+- In owner mode, `--home` overrides `MSGVAULT_HOME` (default `~/.msgvault`).
+  Config defaults to `config.toml` there. With `--config` alone, its parent
+  directory becomes home.
+- Check the destination without exposing secrets. `--remote <name>` selects
+  `[remotes.<name>].url` over `MSGVAULT_REMOTE_URL` over `[remote].url`.
+  If the intended remote is unavailable, stop. Use `--local` only for an
+  intended local archive. Repeat destination flags after the subcommand on
+  every CLI call, including reads and syncs.
+- For empty or stale results, recheck date filters and, where authorized,
+  compare `type`, `id`, `message_count` and `last_sync` in
+  `msgvault list-accounts --json` or inspect MCP `list_source_status`.
+  Resolve duplicate addresses by source ID. Report gaps without widening
+  scope. For authorized setup, see `msgvault-search`.
 
 ### Working with the archive
 

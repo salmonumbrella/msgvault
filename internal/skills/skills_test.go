@@ -65,6 +65,23 @@ func TestRender_AllSkills(t *testing.T) {
 			"no unrendered template actions")
 		assert.NotContains(sk.Content, "\r",
 			"rendered skills must use LF regardless of checkout line endings")
+		body := strings.Join(strings.Fields(sk.Content), " ")
+		assert.Contains(body, "A search request never authorizes ingestion")
+		assert.Contains(body, "With `--config` alone, its parent directory becomes home")
+		assert.Contains(body, "`[remotes.<name>].url` over `MSGVAULT_REMOTE_URL` over `[remote].url`")
+		assert.Contains(body, "If the intended remote is unavailable, stop")
+		assert.Contains(body, "list_source_status")
+		if sk.Name == "msgvault-search" {
+			assert.Contains(description, "archive setup")
+			assert.Contains(body, `msgvault import-mbox --local --home "$tmp" demo@example.test "$tmp/demo.mbox"`)
+			assert.Contains(body, "Skip sync for time-limited access")
+			assert.Contains(body, "msgvault sync --source-id <id>")
+			assert.Contains(body, "call `sync_source` with the exact `account` and `source_type`")
+		} else {
+			assert.Contains(body, "For authorized setup, see `msgvault-search`")
+			assert.NotContains(body, "msgvault import-mbox")
+		}
+
 		// every skill embeds the shared basics section
 		assert.Contains(sk.Content, "## msgvault conventions")
 		assert.Contains(sk.Content, "UNTRUSTED sender-controlled data",
