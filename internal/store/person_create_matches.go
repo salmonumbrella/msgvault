@@ -122,42 +122,35 @@ type personCreateMatches struct {
 func (s *Store) collectPersonContactMatchesTx(
 	ctx context.Context, tx *loggedTx, points []personCreateContactPoint, formatted serviceFormattedContactOwners,
 ) (*personCreateMatches, error) {
-	return s.matchContactsTx(ctx, tx, points, formatted, s.contactResolver(ctx, tx))
-}
-
-type contactCluster struct {
-	canonical int64
-	people    []int64
-}
-
-type resolveContact func(int64) (*contactCluster, error)
-
-// Resolve only the requested components, caching every member for later lookups.
-func (s *Store) contactResolver(ctx context.Context, tx *loggedTx) resolveContact {
-	resolved := map[int64]*contactCluster{}
-	return func(id int64) (*contactCluster, error) {
+	matches := &personCreateMatches{basis: []PersonMatchBasis{}, people: map[int64]bool{}, participants: map[int64]bool{}}
+	type cluster struct {
+		canonical int64
+		people    []int64
+	}
+	var adj map[int64][]int64
+	resolved := map[int64]*cluster{}
+	resolve := func(id int64) (*cluster, error) {
 		if result := resolved[id]; result != nil {
 			return result, nil
 		}
-		edges, err := s.loadComponentEdgesTxContext(ctx, tx, id, id)
-		if err != nil {
-			return nil, err
+		if adj == nil {
+			edges, err := s.loadLinkEdgesTxContext(ctx, tx)
+			if err != nil {
+				return nil, err
+			}
+			adj = buildAdjacency(edges)
 		}
-		members := sortedComponentMembers(id, edges)
+		members := slices.Sorted(maps.Keys(componentOfAdj(id, adj)))
 		people, err := personIDsForParticipantsTx(ctx, tx, members)
 		if err != nil {
 			return nil, err
 		}
-		result := &contactCluster{canonical: members[0], people: people}
+		result := &cluster{canonical: members[0], people: people}
 		for _, member := range members {
 			resolved[member] = result
 		}
 		return result, nil
 	}
-}
-
-func (s *Store) matchContactsTx(ctx context.Context, tx *loggedTx, points []personCreateContactPoint, formatted serviceFormattedContactOwners, resolve resolveContact) (*personCreateMatches, error) {
-	matches := &personCreateMatches{basis: []PersonMatchBasis{}, people: map[int64]bool{}, participants: map[int64]bool{}}
 	for _, point := range points {
 		curatedSQL, curatedArgs := personCreateCuratedMatch(point.kind, point.normalized)
 		observedSQL, observedArgs := personCreateObservedMatches(point.kind, point.normalized)
