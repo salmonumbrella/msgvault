@@ -82,6 +82,13 @@ var stableDraftDefinitions = func() map[string]toolDefinition {
 	return definitions
 }()
 
+func validateDraftPosition(value string) error {
+	if strings.HasPrefix(value, "-") {
+		return errors.New(`invalid_args: positional value must not begin with "-"`)
+	}
+	return nil
+}
+
 func draftToolHandler(command, positional string) catalogToolHandler {
 	return func(h *handlers, ctx context.Context, req toolRequest) (*toolResult, error) {
 		args := req.GetArguments()
@@ -109,8 +116,8 @@ func draftToolHandler(command, positional string) catalogToolHandler {
 				values = []string{stringArgument(args, key)}
 			}
 			if key == positional {
-				if strings.HasPrefix(values[0], "-") {
-					return toolErrorResult("invalid_args: positional value must not begin with \"-\""), nil
+				if err := validateDraftPosition(values[0]); err != nil {
+					return toolErrorResult(err.Error()), nil
 				}
 				request.Positional = values[0]
 			} else if len(values) > 0 {

@@ -86,6 +86,7 @@ func TestHTTPSeenIDsBeforeConfirmation(t *testing.T) {
 		return handler
 	}
 	handler := start()
+	clientAddr := "192.0.2.1:1000"
 	call := func(h http.Handler, name, draft string, token, state any) map[string]any {
 		t.Helper()
 		args := map[string]any{"draft_id": draft}
@@ -103,6 +104,7 @@ func TestHTTPSeenIDsBeforeConfirmation(t *testing.T) {
 		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
 		require.NoError(t, err)
 		request := task3ModernRequest(t.Context(), "tools/call", name, string(body))
+		request.RemoteAddr = clientAddr
 		request.Header.Set("Authorization", "Bearer shared")
 		response, wire := task3Serve(h, request)
 		task3RequireSuccess(t, response, wire)
@@ -116,6 +118,16 @@ func TestHTTPSeenIDsBeforeConfirmation(t *testing.T) {
 	text, err := json.Marshal(lookup["content"])
 	require.NoError(t, err)
 	assert.Contains(t, string(text), token)
+	// A second client with the same API key gets a separate history unless
+	// it explicitly resumes the original session with its live handle.
+	clientAddr = "192.0.2.2:2000"
+	other := call(handler, ToolDraftGet, "d2", nil, nil)
+	otherMeta, ok := other["_meta"].(map[string]any)
+	require.True(t, ok)
+	otherToken, ok := otherMeta["id_context"].(string)
+	require.True(t, ok)
+	require.NotEqual(t, token, otherToken)
+	assert.Equal(t, true, call(handler, ToolDraftDelete, "d1", otherToken, nil)["isError"])
 	pending := call(handler, ToolDraftDelete, "d1", token, nil)
 	state := pending["requestState"]
 	require.NotEmpty(t, state, "%v", pending)

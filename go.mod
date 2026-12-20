@@ -44,6 +44,7 @@ require (
 	github.com/gorilla/css v1.0.1
 	github.com/gotd/contrib v0.26.0
 	github.com/gotd/td v0.166.1
+	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/icholy/digest v1.2.0
 	github.com/inbucket/html2text v1.0.0
 	github.com/jackc/pgx/v5 v5.13.0
@@ -144,7 +145,6 @@ require (
 	github.com/gotd/ige v0.3.0 // indirect
 	github.com/gotd/log v0.1.0 // indirect
 	github.com/gotd/neo v0.1.5 // indirect
-	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/hhrutter/tiff v1.0.7 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect

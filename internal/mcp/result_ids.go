@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"strconv"
 	"strings"
@@ -16,6 +18,9 @@ type idPaths map[idKind]string
 var messagePage = idPaths{messageID: "data.id", conversationID: "data.conversation_id"}
 var draftReceipt = idPaths{draftID: "draft_id", messageID: toolArgMessageID, conversationID: "conversation_id"}
 var resultIDs = map[string]idPaths{
+	"prepare_kata_evidence":          {messageID: "untrusted_text.evidence.reference.message_id"},
+	"get_kata_issue_context":         {messageID: "untrusted_text.passages.evidence.reference.message_id"},
+	"list_people_sweep_history":      {personID: "attempts.person_id"},
 	ToolSearchMessages:               messagePage,
 	ToolSearchMetadata:               messagePage,
 	ToolSearchMessageBodies:          messagePage,
@@ -41,7 +46,7 @@ var resultIDs = map[string]idPaths{
 	ToolSuggestMeetingLinks:          {messageID: "suggestions.ref suggestions.member_message_id unexpandable.message_id"},
 	ToolListMeetingActionItems:       {messageID: "rows.meeting.message_id", conversationID: "rows.meeting.conversation_id"},
 	ToolTimeline:                     {personID: "timeline.person.person_id", messageID: "timeline.anchor.ref"},
-	"list_open_loops":                {messageID: "items.anchor_message_id items.question_message_ids", conversationID: "items.conversation_id"},
+	"list_open_loops":                {messageID: "items.anchor_message_id items.question_message_ids", personID: "items.counterparty.person_id", conversationID: "items.conversation_id"},
 	"close_open_loop":                {messageID: "anchor_message_id"},
 	"snooze_open_loop":               {messageID: "anchor_message_id"},
 	"reopen_open_loop":               {messageID: "anchor_message_id"},
@@ -89,12 +94,17 @@ func returnedIDs(name string, output any) []archiveID {
 	if paths == nil || output == nil {
 		return nil
 	}
-	raw, err := json.Marshal(output)
-	if err != nil {
-		return nil
+	// The SDK and exact attribute handler both return validated JSON bytes.
+	raw, ok := output.(jsonv1.RawMessage)
+	if !ok {
+		exact, ok := output.(jsontext.Value)
+		if !ok {
+			return nil
+		}
+		raw = jsonv1.RawMessage(exact)
 	}
 	var root map[string]any
-	if json.Unmarshal(raw, &root, jsonexact.PreserveNumbers) != nil || root["error"] != nil || root["recordings_error"] != nil {
+	if json.Unmarshal(raw, &root, jsonexact.PreserveNumbers) != nil || root["error"] != nil {
 		return nil
 	}
 	var ids []archiveID
@@ -120,7 +130,24 @@ func returnedIDs(name string, output any) []archiveID {
 			}
 		}
 	}
+	if name == ToolSearchMedia {
+		// A failed search in one source can coexist with hits in the other.
+		if root["recordings_error"] != nil {
+			delete(root, "results")
+		}
+		if attachments, ok := root["attachments"].(map[string]any); ok && attachments["error"] != nil {
+			delete(root, "attachments")
+		}
+	}
 	collect(root, paths)
+	if name == "get_person_network" {
+		walkIDPath(root, "nodes", func(value any) {
+			node, _ := value.(map[string]any)
+			if node["kind"] == "person" {
+				collect(node, idPaths{personID: "entity_id"})
+			}
+		})
+	}
 	if name == ToolTimeline {
 		for _, path := range []string{"open_loops", "upcoming", "days.meetings", "days.bursts", "days.notes", "history"} {
 			walkIDPath(root["timeline"], path, func(entry any) {

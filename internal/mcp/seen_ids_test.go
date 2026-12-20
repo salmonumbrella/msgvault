@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"slices"
 	"strconv"
@@ -10,9 +11,11 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/query/querytest"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
 func seenMessageEngine(ids ...int64) *querytest.MockEngine {
@@ -105,11 +108,13 @@ func TestSeenIDsKinds(t *testing.T) {
 
 func TestSeenIDsWindow(t *testing.T) {
 	s := newSeenIDs(true)
+	require.Equal(t, 2000, s.limit)
+	s.limit = 3
 	now := time.Now()
 	s.now = func() time.Time { return now }
 	h, token := s.history(idSession{}, true)
 	key := idSession{token: token}
-	keys := make([]any, maxSeenIDs)
+	keys := make([]any, s.limit)
 	for i := range keys {
 		value := strconv.Itoa(i)
 		keys[i] = value
@@ -140,7 +145,8 @@ func TestReturnedIDs(t *testing.T) {
 		{ToolFindChat, `{"results":[{"message_id":3,"conversation_id":4}]}`, []archiveID{{messageID, "3"}, {conversationID, "4"}}},
 		{"list_person_attributes", `{"person_id":9007199254740993,"attributes":[{"value":{"person_id":7}}]}`, []archiveID{{personID, "9007199254740993"}}},
 		{ToolDraftGet, `{"data":[{"draft_id":"007"}]}`, []archiveID{{draftID, "007"}}},
-		{ToolSearchMedia, `{"results":[{"message_id":7}],"recordings_error":{}}`, nil},
+		{ToolSearchMedia, `{"results":[],"recordings_error":{},"attachments":{"results":[{"message_id":7}]}}`, []archiveID{{messageID, "7"}}},
+		{ToolSearchMedia, `{"results":[{"message_id":8}],"attachments":{"error":{},"results":[]}}`, []archiveID{{messageID, "8"}}},
 		{toolExploreDeletionSelection, `{"rows":[{"key":"k","anchor_message_id":5}],"predicate":{"message_id":6}}`, []archiveID{{rowKey, "k"}, {messageID, "5"}}},
 	} {
 		assert.ElementsMatch(t, tc.want, returnedIDs(tc.name, jsontext.Value(tc.body)), tc.name)
@@ -199,4 +205,79 @@ func TestSeenIDsContextLimit(t *testing.T) {
 	assert.NotContains(t, seen.histories, idSession{token: first})
 	seen.close()
 	assert.Empty(t, seen.histories)
+}
+
+type seenOperationBackend struct {
+	operationalTestBackend
+
+	output any
+}
+
+func (b seenOperationBackend) ExecuteOperation(context.Context, string, map[string]any) (*OperationResult, error) {
+	return &OperationResult{Output: b.output}, nil
+}
+
+func TestSeenPeopleFromOperations(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   map[string]any
+		output any
+	}{
+		{"get_person_network", map[string]any{"person_id": 1}, generated.PersonNetwork{
+			RootPersonID: 1, Depth: 1, Edges: []generated.NetworkEdge{},
+			Nodes: []generated.NetworkNode{
+				{Kind: "person", EntityID: 7, ID: "person:7", Label: "Person"},
+				{Kind: "organization", EntityID: 8, ID: "organization:8", Label: "Organization"},
+			},
+		}},
+		{"list_open_loops", map[string]any{}, generated.LoopListResponse{Items: []generated.LoopItem{{
+			AnchorMessageID: 44, ConversationID: 42, Channel: "email", Kind: "reply_owed",
+			Counterparty:       generated.LoopCounterparty{PersonID: new(int64(7)), ParticipantID: 8},
+			QuestionMessageIds: []int64{44}, Summary: "Question",
+		}}}},
+		{"list_people_sweep_history", map[string]any{}, SweepHistory{Runs: []SweepHistoryRun{}, Attempts: []SweepHistoryAttempt{{PersonID: 7, Status: "completed"}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := draftConfirmationSession(t, ServeOptions{
+				Operations:             seenOperationBackend{output: tc.output},
+				OperationCapabilities:  []string{tc.name, "set_person_tracking"},
+				OperationWriteFamilies: []OperationFamily{OperationFamilyPersonFacts},
+			})
+			readSeenTool(t, session, tc.name, tc.args)
+			track := func(id int) *sdkmcp.CallToolResult {
+				t.Helper()
+				result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "set_person_tracking", Arguments: map[string]any{"person_id": id, "tracked": true}})
+				require.NoError(t, err)
+				return result
+			}
+			refused := track(8)
+			require.True(t, refused.IsError)
+			require.False(t, refused.NeedsInput())
+			pending := track(7)
+			require.True(t, pending.NeedsInput(), "%v", pending.Content)
+		})
+	}
+}
+
+type partialMediaSearcher struct{}
+
+func (partialMediaSearcher) SearchMedia(context.Context, daemonclient.MediaSearchOptions) (generated.MediaSearchResponse, error) {
+	return generated.MediaSearchResponse{
+		ActualMode: "unavailable", Coverage: generated.SearchCoverage{State: "unknown"},
+		RecordingsError: &generated.ErrorResponse{ErrorData: "unavailable"},
+		Degradations:    []string{}, Results: []generated.MediaSearchResult{},
+		Attachments: &generated.MediaAttachmentSearch{
+			RequestedMode: "lexical", ActualMode: "lexical", Coverage: generated.SearchCoverage{State: "complete"},
+			Degradations: []string{}, Results: []generated.MediaAttachmentResult{{MessageID: 11, ConversationID: 12, AttachmentID: 13, Filename: "notes.pdf"}},
+		},
+	}, nil
+}
+
+func TestSeenAttachmentAfterRecordingSearchFailure(t *testing.T) {
+	runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"draft_id":"d1"}`}}
+	session := task5ConnectClient(t, ServeOptions{MediaSearcher: partialMediaSearcher{}, Drafts: runner, DraftCommands: []string{"draft-reply"}}, true)
+	readSeenTool(t, session, ToolSearchMedia, map[string]any{"query": "planning"})
+	readSeenTool(t, session, ToolDraftReply, map[string]any{"message_id": 11, "body": "reply"})
+	require.Equal(t, 1, runner.calls)
+	require.Equal(t, "11", runner.request.Positional)
 }

@@ -23,8 +23,9 @@ type draftTestRunner struct {
 }
 
 func (r *draftTestRunner) RunDraftCommand(_ context.Context, request DraftCommandRequest) (DraftCommandResult, error) {
-	if r.lookup && request.Command == "draft-get" && request.Positional == "d1" {
-		return DraftCommandResult{Stdout: `{"draft_id":"d1"}`}, nil
+	if r.lookup && request.Command == "draft-get" && request.Positional != "" {
+		data, err := json.Marshal(map[string]string{"draft_id": request.Positional})
+		return DraftCommandResult{Stdout: string(data)}, err
 	}
 	r.request = request
 	r.calls++

@@ -1,18 +1,17 @@
 package mcp
 
 import (
-	"container/list"
 	"crypto/rand"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"maps"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/hashicorp/golang-lru/v2/simplelru"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -37,13 +36,11 @@ type archiveID struct {
 	value string
 }
 
-type idWindow struct {
-	order   list.List
-	entries map[string]*list.Element
-}
+type idWindow = simplelru.LRU[string, struct{}]
 
 type idHistory struct {
 	kinds map[idKind]*idWindow
+	limit int
 	last  time.Time
 }
 
@@ -51,23 +48,20 @@ func (h *idHistory) remember(ids []archiveID) {
 	for _, id := range ids {
 		w := h.kinds[id.kind]
 		if w == nil {
-			w = &idWindow{entries: make(map[string]*list.Element)}
+			// Only a non-positive internal capacity is invalid.
+			var err error
+			w, err = simplelru.NewLRU[string, struct{}](h.limit, nil)
+			if err != nil {
+				panic(err)
+			}
 			h.kinds[id.kind] = w
 		}
-		if entry := w.entries[id.value]; entry != nil {
-			w.order.MoveToBack(entry)
-			continue
-		}
-		w.entries[id.value] = w.order.PushBack(id.value)
-		if len(w.entries) > maxSeenIDs {
-			oldest, _ := w.order.Remove(w.order.Front()).(string)
-			delete(w.entries, oldest)
-		}
+		w.Add(id.value, struct{}{})
 	}
 }
 
 func (h *idHistory) has(id archiveID) bool {
-	return h != nil && h.kinds[id.kind] != nil && h.kinds[id.kind].entries[id.value] != nil
+	return h != nil && h.kinds[id.kind] != nil && h.kinds[id.kind].Contains(id.value)
 }
 
 type idSession struct {
@@ -78,12 +72,13 @@ type idSession struct {
 type seenIDs struct {
 	mu        sync.Mutex
 	histories map[idSession]*idHistory
+	limit     int
 	http      bool
 	now       func() time.Time
 }
 
 func newSeenIDs(http bool) *seenIDs {
-	return &seenIDs{http: http, histories: make(map[idSession]*idHistory), now: time.Now}
+	return &seenIDs{limit: maxSeenIDs, http: http, histories: make(map[idSession]*idHistory), now: time.Now}
 }
 
 func (s *seenIDs) close() {
@@ -134,7 +129,7 @@ func (s *seenIDs) history(key idSession, create bool) (*idHistory, string) {
 			delete(s.histories, key)
 		}()
 	}
-	h := &idHistory{kinds: make(map[idKind]*idWindow), last: now}
+	h := &idHistory{limit: s.limit, kinds: make(map[idKind]*idWindow), last: now}
 	s.histories[key] = h
 	return h, key.token
 }
@@ -171,7 +166,7 @@ var guardedFields = []struct {
 }{
 	{toolArgMessageID, messageID}, {"reply_to", messageID}, {"conversation", conversationID}, {"conversation_id", conversationID},
 	{toolArgPersonID, personID}, {"source_person_id", personID}, {"target_person_id", personID}, {"survivor_person_id", personID}, {"absorbed_person_id", personID},
-	{"left", messageID}, {"right", messageID}, {"draft_id", draftID}, {"question_message_ids", messageID}, {"message_ids", messageID}, {"selection", rowKey},
+	{"left", messageID}, {"right", messageID}, {"draft_id", draftID}, {"question_message_ids", messageID}, {"message_ids", messageID}, {"selection", rowKey}, {"evidence", messageID},
 }
 
 func requestedIDs(args map[string]any) ([]requestedID, error) {
@@ -183,6 +178,17 @@ func requestedIDs(args map[string]any) ([]requestedID, error) {
 			continue
 		}
 		switch f.name {
+		case "evidence":
+			refs, _ := raw.([]any)
+			for i, ref := range refs {
+				obj, _ := ref.(map[string]any)
+				field := fmt.Sprintf("evidence[%d].message_id", i)
+				value := numericID(obj[toolArgMessageID])
+				if value == "" {
+					return nil, fmt.Errorf("%s must be a positive integer", field)
+				}
+				add(messageID, field, value)
+			}
 		case "selection":
 			selection, _ := raw.(map[string]any)
 			for _, field := range []string{"row_keys", "exclusions"} {
@@ -211,8 +217,8 @@ func requestedIDs(args map[string]any) ([]requestedID, error) {
 			add(messageID, f.name, strconv.FormatInt(ref.MessageID, 10))
 		case "draft_id":
 			value, _ := raw.(string)
-			if strings.HasPrefix(value, "-") {
-				return nil, errors.New(`invalid_args: positional value must not begin with "-"`)
+			if err := validateDraftPosition(value); err != nil {
+				return nil, err
 			}
 			if value == "" {
 				return nil, errors.New("draft_id must be nonempty")
@@ -243,8 +249,8 @@ func (s *seenIDs) check(key idSession, args map[string]any) error {
 		if !distinct[id.archiveID] {
 			distinct[id.archiveID] = true
 			counts[id.kind]++
-			if counts[id.kind] > maxSeenIDs {
-				return fmt.Errorf("too many distinct %s IDs (maximum %d). Narrow the search and re-explore smaller explicit batches of intended rows. Keep all exclusions in force. Never split exclusions across all_matching calls", id.kind, maxSeenIDs)
+			if counts[id.kind] > s.limit {
+				return fmt.Errorf("too many distinct %s IDs (maximum %d). Narrow the search and re-explore smaller explicit batches of intended rows. Keep all exclusions in force. Never split exclusions across all_matching calls", id.kind, s.limit)
 			}
 		}
 	}
