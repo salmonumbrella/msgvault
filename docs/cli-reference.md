@@ -2305,11 +2305,14 @@ msgvault source reddit list
 
 ## source reddit sync
 
-Check one subreddit or all subscriptions. Each check reads newest posts
-first until it reaches a previously seen post or Reddit stops returning
-pages. If no known post remains in a nonempty listing, the command warns
-of a possible gap and uses the latest page as the next checkpoint. Sync
-continues after individual failures and exits nonzero if any check failed.
+Check one subreddit or all subscriptions. Each check reads up to 10 pages
+of 100 posts per subreddit, newest first. It stops sooner if it reaches a
+previously seen post or Reddit runs out of pages.
+
+If more pages remain at the limit, or a nonempty listing no longer contains
+any of the previous checkpoint’s posts, the command warns of a possible gap.
+The next check uses the newest page as its checkpoint. Sync continues after
+individual failures and exits nonzero if any check failed.
 
 ```bash
 msgvault source reddit sync

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/jobctx"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -208,4 +209,68 @@ func TestRedditSubscriptionReplay(t *testing.T) {
 	obj, err = s.Store.GetConversationMetadataContext(ctx, post.ConversationID)
 	require.NoError(t, err)
 	assert.Equal(t, sql.NullString{String: `{"other":true}`, Valid: true}, obj)
+}
+
+func TestRedditPageBudgetAndPreemption(t *testing.T) {
+	ctx := t.Context()
+	yieldCtx, requestStop := jobctx.WithPreemption(ctx)
+	var reads atomic.Int32
+	var populated atomic.Bool
+	s := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/access_token":
+			_, _ = fmt.Fprint(w, `{"access_token":"token","expires_in":3600}`)
+		case "/r/golang/about":
+			_, _ = fmt.Fprint(w, publicAbout)
+		case "/r/example/about":
+			_, _ = fmt.Fprint(w, strings.ReplaceAll(publicAbout, "Golang", "example"))
+		case "/r/example/new":
+			_, _ = fmt.Fprint(w, emptyListing)
+		case "/r/golang/new":
+			if !populated.Load() {
+				_, _ = fmt.Fprint(w, emptyListing)
+				return
+			}
+			n := reads.Add(1)
+			if n == 1 {
+				requestStop()
+			}
+			if n > maxListingPages+1 {
+				http.Error(w, "over budget", 400)
+				return
+			}
+			id := fmt.Sprint(n)
+			if n == 2 {
+				id = "1" // Replay the partially archived first page.
+			}
+			_, _ = fmt.Fprint(w, pageJSON("t3_"+id, id))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	for _, name := range []string{"r/golang", "r/example"} {
+		_, err := s.Follow(ctx, name)
+		require.NoError(t, err)
+	}
+	before, err := List(ctx, s.Store)
+	require.NoError(t, err)
+	populated.Store(true)
+	_, err = s.Sync(yieldCtx, "")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, reads.Load())
+	after, err := List(ctx, s.Store)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+
+	results, err := s.Sync(ctx, "")
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	assert.EqualValues(t, maxListingPages+1, reads.Load())
+	assert.Equal(t, Result{Name: "r/golang", Added: maxListingPages - 1, Gap: true}, results[0])
+	assert.Equal(t, Result{Name: "r/example"}, results[1])
+	after, err = List(ctx, s.Store)
+	require.NoError(t, err)
+	assert.True(t, after[0].Gap)
+	assert.Equal(t, []string{"t3_1"}, after[0].Recent)
 }

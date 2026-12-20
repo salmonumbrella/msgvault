@@ -14,6 +14,10 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 )
 
+const maxListingPages = 10
+
+var errPreempted = errors.New("subreddit scan preempted")
+
 var ErrAllFailed = errors.New("every subreddit failed")
 
 type Result struct {
@@ -127,6 +131,9 @@ func (s Syncer) run(ctx context.Context, name string, follow bool) (results []Re
 		if ctx.Err() != nil {
 			return results, ctx.Err()
 		}
+		if errors.Is(err, errPreempted) {
+			break
+		}
 		if err == nil {
 			sub = next
 			sub.LastError = ""
@@ -162,7 +169,10 @@ func (r *run) scan(ctx context.Context, sub Subscription) (Subscription, error) 
 	var after string
 	seen := map[string]bool{}
 	var newest []string
-	for {
+	for number := 1; ; number++ {
+		if jobctx.StopRequested(ctx) {
+			return sub, errPreempted
+		}
 		page, err := r.client.page(ctx, sub.Name, after)
 		if err != nil {
 			return sub, err
@@ -179,15 +189,16 @@ func (r *run) scan(ctx context.Context, sub Subscription) (Subscription, error) 
 		if err := r.archive(ctx, sub.Name, page, ids); err != nil {
 			return sub, err
 		}
-		if sub.CheckedAt.IsZero() || overlap || page.After == "" {
+		more := !sub.CheckedAt.IsZero() && !overlap && page.After != ""
+		if more && (seen[page.After] || len(ids) == 0) {
+			return sub, errors.New("Reddit pagination stalled")
+		}
+		if !more || number == maxListingPages {
 			if len(newest) > 0 {
-				sub.Gap = len(sub.Recent) > 0 && !overlap
+				sub.Gap = more || (len(sub.Recent) > 0 && !overlap)
 				sub.Recent = newest
 			}
 			return sub, nil
-		}
-		if seen[page.After] || len(ids) == 0 {
-			return sub, errors.New("Reddit pagination stalled")
 		}
 		after = page.After
 		seen[after] = true
