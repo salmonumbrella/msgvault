@@ -217,6 +217,16 @@ func draftAttachmentMetadata(parsed *msgmime.Message) []draftAttachmentInfo {
 	return infos
 }
 
+func archivedDraftAttachments(status string, raw []byte) []draftAttachmentInfo {
+	switch status {
+	case "ok", "edited", "recovered":
+		if parsed, err := msgmime.Parse(raw); err == nil {
+			return draftAttachmentMetadata(parsed)
+		}
+	}
+	return nil
+}
+
 func draftAttachmentText(files []draftAttachmentInfo) string {
 	var out strings.Builder
 	for _, file := range files {
@@ -225,12 +235,16 @@ func draftAttachmentText(files []draftAttachmentInfo) string {
 	return out.String()
 }
 
-// Compare a multiset so repeated names and repeated bytes count separately.
 func verifyDraftAttachments(want *msgmime.Message, raw []byte) ([]draftAttachmentInfo, error) {
 	observed, err := msgmime.Parse(raw)
 	if err != nil {
 		return nil, err
 	}
+	return verifyParsedDraftAttachments(want, observed)
+}
+
+// Compare a multiset so repeated names and repeated bytes count separately.
+func verifyParsedDraftAttachments(want, observed *msgmime.Message) ([]draftAttachmentInfo, error) {
 	counts := map[draftAttachmentInfo]int{}
 	for _, info := range draftAttachmentMetadata(want) {
 		counts[info]++
