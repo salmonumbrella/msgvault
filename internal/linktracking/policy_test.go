@@ -65,3 +65,17 @@ func TestLinkTrackingAuthoredBoundaries(t *testing.T) {
 	const dest = "https://a.example/foo(bar),baz"
 	assert.Equal(t, []Span{{Start: 4, End: 4 + len(dest), URL: dest}}, Scan("[x]("+dest+" \"see https://title.example/secret here\")", Policy{}))
 }
+
+func TestLinkTrackingMarkdownReferences(t *testing.T) {
+	for _, body := range []string{
+		"![photo][img]\n\n[img]: https://files.example/photo",
+		"![photo][img]\n\n[img]:\n  https://files.example/photo",
+		"[see][doc]\n\n[doc]: https://files.example/doc\n  \"see https://title.example here\"",
+		"[doc]:\nhttps://files.example/doc\n'see https://title.example here'",
+	} {
+		assert.Empty(t, Scan(body, Policy{}), body)
+	}
+	const dest = "https://dest.example"
+	const prefix = `[see \] https://label.example here](`
+	assert.Equal(t, []Span{{Start: len(prefix), End: len(prefix) + len(dest), URL: dest}}, Scan(prefix+dest+")", Policy{}))
+}

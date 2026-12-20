@@ -109,6 +109,7 @@ func (skip excluded) allows(raw string) bool {
 }
 
 var (
+	label       = regexp.MustCompile(`^\[(?:\\.|[^\[\]\\])*\]`)
 	listMarker  = regexp.MustCompile(`^(?:(?:[-+*]|[0-9]{1,9}[.)])\s+)+`)
 	markdownEnd = regexp.MustCompile(`^(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`)
 	htmlTag     = regexp.MustCompile(`(?i)</?[a-z][a-z0-9-]*(?:[\s>])`)
@@ -129,7 +130,7 @@ func Scan(body string, p Policy) []Span {
 		if part.Kind != msgsegment.Authored {
 			continue
 		}
-		header := false
+		header, reference := false, false
 		offset := part.Start
 		for raw := range strings.SplitAfterSeq(body[part.Start:part.End], "\n") {
 			base := offset
@@ -152,6 +153,18 @@ func Scan(body string, p Policy) []Span {
 			trimmed = trimmed[len(listMarker.FindString(trimmed)):]
 			if strings.HasPrefix(trimmed, "~~~") || strings.HasPrefix(trimmed, "```") {
 				fence = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
+				continue
+			}
+			// A reference definition can continue onto later lines with
+			// a destination and a multiline title. Skip the whole paragraph.
+			if trimmed == "" {
+				reference = false
+			}
+			if reference {
+				continue
+			}
+			if name := label.FindString(trimmed); name != "" && strings.HasPrefix(trimmed[len(name):], ":") {
+				reference = true
 				continue
 			}
 			if strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") || htmlTag.MatchString(line) {
@@ -179,12 +192,12 @@ func (skip excluded) scanLine(spans []Span, line string, base int) ([]Span, bool
 			}
 			continue
 		case '[':
-			closeAt := strings.IndexByte(line[i:], ']')
-			if closeAt < 0 || strings.Contains(line[i+1:i+closeAt], "[") {
+			name := label.FindString(line[i:])
+			if name == "" {
 				return spans, false
 			}
 			image := i > 0 && line[i-1] == '!'
-			i += closeAt + 1
+			i += len(name)
 			if i == len(line) || line[i] != '(' {
 				continue
 			}
