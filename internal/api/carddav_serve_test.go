@@ -19,6 +19,7 @@ import (
 
 type pausedDAVWriter struct {
 	*httptest.ResponseRecorder
+
 	onWrite func()
 }
 
@@ -27,7 +28,11 @@ func (w *pausedDAVWriter) Write(p []byte) (int, error) {
 		w.onWrite()
 		w.onWrite = nil
 	}
-	return w.ResponseRecorder.Write(p)
+	n, err := w.ResponseRecorder.Write(p)
+	if err != nil {
+		return n, fmt.Errorf("record DAV response: %w", err)
+	}
+	return n, nil
 }
 
 func TestCardDAVServeRouter(t *testing.T) {
