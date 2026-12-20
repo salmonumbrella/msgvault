@@ -665,6 +665,35 @@ once and never retries. `accepted` returns Beeper's `pending_message_id`.
 means the message may have been sent; read the chat before sending again. The
 sent message reaches the archive on the next Beeper sync.
 
+## Draft attachments
+
+`draft-compose`, `draft-reply` and `draft-edit` accept repeated
+`--attach path[:filename]` for Gmail and IMAP email drafts. Supply an absolute
+path under a [configured directory](/docs/configuration/#draft-attachment-directories)
+on the daemon host. The optional basename changes the name shown to the recipient.
+Use paths without colons except a Windows drive prefix. New files can total up
+to 10 MiB per request. The provider can impose a smaller encoded message limit.
+
+```bash
+msgvault draft-reply 123 --body 'Please review' --attach /srv/draft-exports/form.pdf:final.pdf --json
+```
+
+On edit, omit `--attach` to keep files. Supplying one or more files replaces
+the existing file list and keeps forwarded quotes and inline content.
+`--validate-only` checks the files without saving or uploading them.
+The matching MCP write tools accept a nonempty array such as
+`"attachments": [{"path": "/srv/draft-exports/form.pdf", "filename": "final.pdf"}]`.
+
+Successful writes report each attachment's `filename`, decoded byte `size` and
+`sha256` after checking the mailbox copy. `draft-get` returns the archived
+metadata with content access. If verification fails after acceptance, inspect
+the mailbox and operation receipt before retrying. Use `draft-recover` for a
+pending IMAP edit or retry the same Gmail edit to reconcile the recorded draft.
+When Gmail confirms a pending update, msgvault recovers the saved files without
+reopening local paths. A retry with explicit files returns `revision_mismatch`,
+as does a retry that omits files when the pending update changed them. Review
+the recovered revision and hashes before making another edit.
+
 ## draft-reply
 
 Create a reply draft from an archived message on an authorized IMAP destination,
@@ -759,7 +788,7 @@ warning codes and permission rules.
 
 ## draft-compose
 
-Create a new plain-text IMAP or Gmail draft on one selected live source. Pass at least
+Create an IMAP or Gmail draft with a plain-text body and optional [attachments](#draft-attachments) on one selected live source. Pass at least
 one `--to`, `--cc`, or `--bcc` value; these flags are repeatable and keep their
 envelope roles.
 See [draft lint and validation](#draft-lint-and-validation) for shared write options.
@@ -927,7 +956,8 @@ options.
 - `--json` outputs one JSON result.
 
 In a draft created with `draft-forward`, `draft-edit --body` replaces your note
-and keeps the quoted text and attachments. Other drafts must be `text/plain`;
+and keeps the quoted text and attachments. Other drafts may be `text/plain` or
+contain [draft attachments](#draft-attachments) created by msgvault, and
 any other multipart draft returns `invalid_draft` before changing the provider
 draft.
 

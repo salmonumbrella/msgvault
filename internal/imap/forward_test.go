@@ -183,3 +183,27 @@ func TestBuildIMAPDraftReplacementWithoutContentType(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, draft.Parsed.BodyText, "Updated body")
 }
+
+func TestDraftFilesForwardReplacement(t *testing.T) {
+	current := buildTestForward(t, "original")
+	current.Raw = bytes.Replace(current.Raw, []byte("Content-Disposition: attachment;"), []byte("Content-ID: <report@example.test>\r\nContent-Disposition: attachment;"), 1)
+	require.Contains(t, string(current.Raw), "Content-ID: <report@example.test>")
+	_, err := BuildIMAPDraftReplacement(append([]byte(attachmentMarker+": 2\r\n"), current.Raw...), "note", time.Now(), "")
+	require.ErrorContains(t, err, "unsupported draft attachment version")
+	file := ForwardAttachment{Filename: "updated.bin", Content: []byte("new")}
+	edited, err := BuildIMAPDraftReplacement(current.Raw, "edit", time.Now(), "", file)
+	require.NoError(t, err)
+	kept, err := BuildIMAPDraftReplacement(edited.Raw, "edit again", time.Now(), "")
+	require.NoError(t, err)
+	for _, result := range []ReplyDraft{edited, kept} {
+		assert.Contains(t, result.Parsed.BodyText, "distinctive quoted text")
+		assert.True(t, HasDraftFiles(result.Raw))
+		assert.True(t, IsGeneratedForward(result.Raw))
+		require.Len(t, result.Parsed.Attachments, 2)
+		parts := map[string]string{}
+		for _, part := range result.Parsed.Attachments {
+			parts[part.Filename] = string(part.Content)
+		}
+		assert.Equal(t, map[string]string{"logo.png": "png", "updated.bin": "new"}, parts)
+	}
+}

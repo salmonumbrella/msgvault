@@ -409,3 +409,19 @@ func TestDraftStrictRefusalIncludesSensitiveContent(t *testing.T) {
 	assert.Equal("payment_card", refusal.Sensitive[0].Kind)
 	assert.Equal("ending 1111", refusal.Sensitive[0].Hint)
 }
+
+func TestDraftFilesMCP(t *testing.T) {
+	runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"status":"done"}`}}
+	session := draftConfirmationSession(t, ServeOptions{Drafts: runner, DraftCommands: []string{"draft-edit"}})
+	call := func(files []map[string]string) bool {
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolDraftEdit, Arguments: map[string]any{"draft_id": "d1", "revision": 1, "body": "hello", "attachments": files}})
+		require.NoError(t, err)
+		return result.IsError
+	}
+	for _, bad := range [][]map[string]string{{}, {{"path": "/docs/x:y"}}, {{"path": "/docs/x", "filename": "bad:name"}}, {{"path": "/docs/x", "extra": "discard"}}, {{"filename": "missing"}}} {
+		assert.True(t, call(bad))
+	}
+	assert.Zero(t, runner.calls)
+	assert.False(t, call([]map[string]string{{"path": "/docs/x", "filename": "a,b.pdf"}, {"path": "/docs/x"}}))
+	assert.Equal(t, []string{"/docs/x:a,b.pdf", "/docs/x"}, runner.request.Flags["attach"])
+}

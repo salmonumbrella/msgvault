@@ -39,6 +39,7 @@ func newDraftEditCommand() *cobra.Command {
 		RunE:  runDaemonCLICommandHTTPFromCobra,
 	}
 	command.Flags().Int64("revision", 0, "current draft revision")
+	command.Flags().StringArray("attach", nil, "attach daemon file path[:filename] (repeatable, replaces files on edit)")
 	command.Flags().String("body", "", "replacement plain-text body")
 	_ = command.MarkFlagRequired("revision")
 	_ = command.MarkFlagRequired("body")

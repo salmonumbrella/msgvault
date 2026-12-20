@@ -382,6 +382,15 @@ and the remote mailbox receipt. The draft is marked `\Draft` and saved locally
 with its original email content. Later syncs advance the mailbox cursor and
 reconcile any mailbox identifier changes.
 
+### Attach files
+
+[Draft attachments](/docs/cli-reference/#draft-attachments) also work on
+Microsoft 365 and Outlook.com accounts connected over IMAP. Graph-only accounts
+do not have a managed draft writer. The daemon appends a `multipart/mixed`
+draft, checks the mailbox UIDVALIDITY and fetches the exact UID with
+`BODY.PEEK[]` to verify the files and live `\Draft` flag. For edits it keeps
+the old UID until the replacement passes verification.
+
 ### If draft creation does not finish
 
 msgvault does not retry the remote write automatically. Check the reported
