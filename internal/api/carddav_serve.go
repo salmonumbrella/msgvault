@@ -38,18 +38,18 @@ func (s *Server) serveDAV(w http.ResponseWriter, r *http.Request) {
 		return s.archiveUpgradePending() || s.archiveUpgradeFailedFunc != nil && s.archiveUpgradeFailedFunc() || s.cardDAV == nil || s.cardDAV.store == nil
 	}
 	if unavailable() {
-		http.Error(w, "Book unavailable", 503)
+		http.Error(w, "Book unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	if s.operationGate != nil {
 		done, ok := beginGateWorkBounded(r.Context(), s.operationGate, "CardDAV read")
 		if !ok {
-			http.Error(w, "Book busy", 503)
+			http.Error(w, "Book busy", http.StatusServiceUnavailable)
 			return
 		}
 		defer done()
 		if unavailable() {
-			http.Error(w, "Book unavailable", 503)
+			http.Error(w, "Book unavailable", http.StatusServiceUnavailable)
 			return
 		}
 	}
@@ -58,18 +58,18 @@ func (s *Server) serveDAV(w http.ResponseWriter, r *http.Request) {
 		var err error
 		ok, err = s.cardDAV.store.AuthenticateCardDAVDevice(r.Context(), id, password)
 		if err != nil {
-			http.Error(w, "Book unavailable", 503)
+			http.Error(w, "Book unavailable", http.StatusServiceUnavailable)
 			return
 		}
 	}
 	if !ok {
 		w.Header().Set("WWW-Authenticate", `Basic realm="msgvault CardDAV"`)
-		http.Error(w, "Device credentials required", 401)
+		http.Error(w, "Device credentials required", http.StatusUnauthorized)
 		return
 	}
 	scheme, host, err := s.effectiveRequestOrigin(r)
 	if err != nil {
-		http.Error(w, "Invalid origin", 400)
+		http.Error(w, "Invalid origin", http.StatusBadRequest)
 		return
 	}
 	carddav.ServeDAV(w, r, s.cardDAV.store, &url.URL{Scheme: scheme, Host: host})

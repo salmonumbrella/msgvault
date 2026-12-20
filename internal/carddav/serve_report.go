@@ -40,7 +40,7 @@ func readDAVRequest(r io.Reader) (*davNode, error) {
 		return nil, ErrXMLLimit
 	}
 	if len(bytes.TrimSpace(body)) == 0 {
-		return nil, nil
+		return nil, io.EOF
 	}
 	root := &davNode{}
 	stack := []*davNode{root}
@@ -119,13 +119,16 @@ func memberUID(path string) (string, bool) {
 func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, error) {
 	q := davRequest{report: report}
 	root, err := readDAVRequest(r)
+	if errors.Is(err, io.EOF) {
+		if report {
+			return q, errDAVRequest
+		}
+		return q, nil
+	}
 	if err != nil {
 		return q, err
 	}
-	if root == nil && !report {
-		return q, nil
-	}
-	if root == nil || len(root.attrs) > 0 {
+	if len(root.attrs) > 0 {
 		return q, errDAVRequest
 	}
 	multi := root.name == card("addressbook-multiget")
@@ -166,7 +169,8 @@ func parseDAVRequest(r io.Reader, report bool, origin *url.URL) (davRequest, err
 					}
 				}
 				for k, v := range p.attrs {
-					if !report || p.name != AddressDataProperty || !(k == "content-type" && v == "text/vcard" || k == "version" && v == "3.0") {
+					supported := k == "content-type" && v == "text/vcard" || k == "version" && v == "3.0"
+					if !report || p.name != AddressDataProperty || !supported {
 						return q, errDAVRequest
 					}
 				}
@@ -225,7 +229,7 @@ func parseAddressFields(children []*davNode) (map[string]bool, error) {
 			return nil, errDAVRequest
 		}
 		for key, value := range field.attrs {
-			if key != "name" && !(key == "novalue" && (value == "yes" || value == "no")) {
+			if key != "name" && (key != "novalue" || value != "yes" && value != "no") {
 				return nil, errDAVRequest
 			}
 		}
@@ -280,7 +284,7 @@ func validFilter(n *davNode) bool {
 			if c.name == card("is-not-defined") {
 				return len(n.children) == 1 && validFilter(c)
 			}
-			if c.name != card("text-match") && !(n.name == card("prop-filter") && c.name == card("param-filter")) {
+			if c.name != card("text-match") && (n.name != card("prop-filter") || c.name != card("param-filter")) {
 				return false
 			}
 			if n.name == card("param-filter") && len(n.children) > 1 {

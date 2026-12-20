@@ -67,12 +67,17 @@ func TestCardDAVServeReviewScope(t *testing.T) {
 
 type cancelOnCardWrite struct {
 	*httptest.ResponseRecorder
+
 	cancel context.CancelFunc
 }
 
 func (w cancelOnCardWrite) Write(p []byte) (int, error) {
 	w.cancel()
-	return w.ResponseRecorder.Write(p)
+	n, err := w.ResponseRecorder.Write(p)
+	if err != nil {
+		return n, fmt.Errorf("record DAV response: %w", err)
+	}
+	return n, nil
 }
 
 func TestCardDAVServeReadBook(t *testing.T) {
@@ -173,7 +178,7 @@ func TestCardDAVServeReadBook(t *testing.T) {
 		Stats []struct {
 			Status string `xml:"status"`
 			ETag   struct {
-				XMLName xml.Name
+				XMLName xml.Name `xml:"getetag"`
 			} `xml:"prop>getetag"`
 		} `xml:"response>propstat"`
 	}
@@ -438,5 +443,15 @@ func TestCardDAVServeSelectedFields(t *testing.T) {
 		assert.NotContains(t, props.AddressData, "First Example")
 		assert.NotContains(t, props.AddressData, "NOTE")
 		assert.Equal(t, 400, request("REPORT", peoplePath, strings.Replace(report, `novalue="yes"`, `novalue="bad"`, 1)).Code)
+	}
+}
+
+func TestEmptyDAVRequest(t *testing.T) {
+	for _, body := range []string{"", " \r\n"} {
+		q, err := parseDAVRequest(strings.NewReader(body), false, &url.URL{})
+		require.NoError(t, err)
+		assert.Nil(t, q.props)
+		_, err = parseDAVRequest(strings.NewReader(body), true, &url.URL{})
+		require.ErrorIs(t, err, errDAVRequest)
 	}
 }

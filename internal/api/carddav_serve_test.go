@@ -138,6 +138,7 @@ func TestCardDAVServeLoopbackRateLimit(t *testing.T) {
 
 type cancelAfterDAVMember struct {
 	*httptest.ResponseRecorder
+
 	cancel context.CancelFunc
 }
 
@@ -146,7 +147,10 @@ func (w cancelAfterDAVMember) Write(p []byte) (int, error) {
 	if strings.Contains(w.Body.String(), "</response>") {
 		w.cancel()
 	}
-	return n, err
+	if err != nil {
+		return n, fmt.Errorf("record DAV response: %w", err)
+	}
+	return n, nil
 }
 
 func TestCardDAVServeRouterAbortsInterruptedReport(t *testing.T) {
@@ -174,4 +178,14 @@ func TestCardDAVServeRouterAbortsInterruptedReport(t *testing.T) {
 	require.PanicsWithValue(t, http.ErrAbortHandler, func() { srv.Router().ServeHTTP(w, r) })
 	assert.Equal(t, 207, w.Code)
 	assert.Equal(t, 1, strings.Count(w.Body.String(), "</response>"))
+}
+
+func TestRecoverMiddlewarePropagatesWrappedAbort(t *testing.T) {
+	srv := &Server{logger: testLogger()}
+	handler := srv.recoverMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(fmt.Errorf("interrupted DAV response: %w", http.ErrAbortHandler))
+	}))
+	require.PanicsWithValue(t, http.ErrAbortHandler, func() {
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/dav/", nil))
+	})
 }

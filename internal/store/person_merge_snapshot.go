@@ -165,7 +165,7 @@ var personMergeTableRegistry = map[string]personMergeTableSpec{
 		PersonReferences: []personMergeReference{directPersonReference("person_id")},
 	},
 	"person_tracking": {
-		TableName: "person_tracking", KeyColumn: "person_id", Snapshot: true,
+		TableName: "person_tracking", KeyColumn: personMergePersonIDColumn, Snapshot: true,
 		PersonReferences: []personMergeReference{directPersonReference("person_id")},
 	},
 	"vcard_resource_envelopes": {
@@ -177,15 +177,15 @@ var personMergeTableRegistry = map[string]personMergeTableSpec{
 		PersonReferences: []personMergeReference{directPersonReference("person_id")},
 	},
 	"carddav_exports": {
-		TableName: "carddav_exports", KeyColumn: "person_id", Snapshot: false,
+		TableName: "carddav_exports", KeyColumn: personMergePersonIDColumn, Snapshot: false,
 		PersonReferences: []personMergeReference{directPersonReference("person_id")},
 	},
 	"carddav_publications": {
-		TableName: "carddav_publications", KeyColumn: "person_id", Snapshot: false,
+		TableName: "carddav_publications", KeyColumn: personMergePersonIDColumn, Snapshot: false,
 		PersonReferences: []personMergeReference{directPersonReference("person_id")},
 	},
 	"person_carddav_inference_state": {
-		TableName: "person_carddav_inference_state", KeyColumn: "person_id", Snapshot: false,
+		TableName: "person_carddav_inference_state", KeyColumn: personMergePersonIDColumn, Snapshot: false,
 		PersonReferences: []personMergeReference{directPersonReference("person_id")},
 	},
 	"person_uid_aliases": {
@@ -364,11 +364,11 @@ var personMergeTableRegistry = map[string]personMergeTableSpec{
 	},
 	"activity_event_persons": {
 		TableName: "activity_event_persons", KeyColumn: "message_id",
-		KeyColumns: []string{"message_id", "person_id"}, Snapshot: false,
+		KeyColumns: []string{"message_id", personMergePersonIDColumn}, Snapshot: false,
 		PersonReferences: []personMergeReference{directPersonReference("person_id")},
 	},
 	"person_contact_state": {
-		TableName: "person_contact_state", KeyColumn: "person_id", Snapshot: false,
+		TableName: "person_contact_state", KeyColumn: personMergePersonIDColumn, Snapshot: false,
 		PersonReferences: []personMergeReference{directPersonReference("person_id")},
 	},
 	"delivery_policies": {
@@ -378,7 +378,7 @@ var personMergeTableRegistry = map[string]personMergeTableSpec{
 	},
 	"daily_note_entry_persons": {
 		TableName: "daily_note_entry_persons", KeyColumn: "entry_id",
-		KeyColumns: []string{"entry_id", "person_id"}, Snapshot: true,
+		KeyColumns: []string{"entry_id", personMergePersonIDColumn}, Snapshot: true,
 		PersonReferences: []personMergeReference{directPersonReference("person_id")},
 	},
 }

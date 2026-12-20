@@ -1561,8 +1561,8 @@ func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
 		ww := newTrackingResponseWriter(w)
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				if recovered == http.ErrAbortHandler {
-					panic(recovered)
+				if err, ok := recovered.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+					panic(http.ErrAbortHandler)
 				}
 				s.logger.Error("panic serving request",
 					"panic", recovered,

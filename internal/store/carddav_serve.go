@@ -34,7 +34,7 @@ func (s *Store) CardDAVDevices(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	ids := []string{}
 	for rows.Next() {
 		var id string
@@ -75,7 +75,7 @@ func (s *Store) PendingCardDAVExportReviews(ctx context.Context) ([]int64, error
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	ids := []int64{}
 	for rows.Next() {
 		var id int64
@@ -138,7 +138,7 @@ func visitCardDAVMembers(ctx context.Context, db contextRowsQuerier, visit func(
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	type member struct {
 		id  int64
 		uid string

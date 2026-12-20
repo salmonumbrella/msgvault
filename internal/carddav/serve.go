@@ -82,7 +82,7 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 			return err
 		})
 		if err != nil {
-			http.Error(w, "Card unavailable", 500)
+			http.Error(w, "Card unavailable", http.StatusInternalServerError)
 			return
 		}
 		if env.StoredBody == nil {
@@ -95,7 +95,7 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 		return
 	case "PROPFIND", "REPORT":
 	default:
-		http.Error(w, "Read only", 403)
+		http.Error(w, "Read only", http.StatusForbidden)
 		return
 	}
 	report := r.Method == "REPORT"
@@ -105,14 +105,14 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 	}
 	depth := r.Header.Get("Depth")
 	if depth != "" && depth != "0" && depth != "1" {
-		http.Error(w, "Expected Depth 0 or 1", 403)
+		http.Error(w, "Expected Depth 0 or 1", http.StatusForbidden)
 		return
 	}
 	q, err := parseDAVRequest(r.Body, report, origin)
 	if err != nil {
-		status := 400
+		status := http.StatusBadRequest
 		if errors.Is(err, ErrXMLLimit) {
-			status = 413
+			status = http.StatusRequestEntityTooLarge
 		}
 		http.Error(w, "Invalid or unsupported DAV request", status)
 		return
@@ -126,7 +126,7 @@ func ServeDAV(w http.ResponseWriter, r *http.Request, st *store.Store, origin *u
 		if stream.started {
 			panic(http.ErrAbortHandler)
 		}
-		http.Error(w, "Book unavailable", 500)
+		http.Error(w, "Book unavailable", http.StatusInternalServerError)
 	} else if !stream.started {
 		http.NotFound(w, r)
 	}
@@ -186,9 +186,12 @@ func (s *davStream) respond(ctx context.Context, st *store.Store, path string, c
 		return err
 	}
 	if err := s.enc.EncodeToken(xml.EndElement{Name: xml.Name{Space: davNamespace, Local: "multistatus"}}); err != nil {
-		return err
+		return fmt.Errorf("end DAV multistatus: %w", err)
 	}
-	return s.enc.Flush()
+	if err := s.enc.Flush(); err != nil {
+		return fmt.Errorf("flush DAV multistatus: %w", err)
+	}
+	return nil
 }
 
 var errResultLimit = errors.New("query result limit reached")
@@ -248,7 +251,7 @@ func (s *davStream) members(ctx context.Context, st *store.Store, wantTag, emit 
 }
 
 type davElement struct {
-	XMLName  xml.Name
+	XMLName  xml.Name     `xml:","`
 	Attrs    []xml.Attr   `xml:",any,attr"`
 	Text     string       `xml:",chardata"`
 	Children []davElement `xml:",any"`
@@ -269,13 +272,19 @@ func (s *davStream) start() error {
 	s.started = true
 	s.w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	s.w.WriteHeader(http.StatusMultiStatus)
-	return s.enc.EncodeToken(xml.StartElement{Name: xml.Name{Space: davNamespace, Local: "multistatus"}})
+	if err := s.enc.EncodeToken(xml.StartElement{Name: xml.Name{Space: davNamespace, Local: "multistatus"}}); err != nil {
+		return fmt.Errorf("start DAV multistatus: %w", err)
+	}
+	return nil
 }
 func (s *davStream) emit(e davElement) error {
 	if err := s.start(); err != nil {
 		return err
 	}
-	return s.enc.Encode(e)
+	if err := s.enc.Encode(e); err != nil {
+		return fmt.Errorf("encode DAV response: %w", err)
+	}
+	return nil
 }
 func (s *davStream) response(path string, env *vcard.ResourceEnvelope, tag string, missing bool) error {
 	parts := []davElement{value(dav("href"), path)}

@@ -29,12 +29,12 @@ func TestCardDAVServeCLI(t *testing.T) {
 		case "GET /api/v1/carddav/serve/people/11/preview":
 			_, _ = w.Write([]byte(`{"vcard":"BEGIN:VCARD","approval_token":"review"}`))
 		default:
-			if r.Method == "POST" {
+			if r.Method == http.MethodPost {
 				var body map[string]string
 				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 				if strings.HasSuffix(r.URL.Path, "/revoke") {
 					if body["device_id"] == "reader " {
-						w.WriteHeader(404)
+						w.WriteHeader(http.StatusNotFound)
 						_, _ = w.Write([]byte(`{"error":"not_found","message":"Device not found"}`))
 						return
 					}

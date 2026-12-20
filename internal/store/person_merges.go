@@ -2153,13 +2153,13 @@ func (s *Store) reconcilePersonDailyNotesTx(
 	}
 	for _, entryID := range entryIDs {
 		originalKey, err := personMergeIntegerRowKey(
-			[]string{"entry_id", "person_id"}, entryID, absorbedID,
+			[]string{"entry_id", personMergePersonIDColumn}, entryID, absorbedID,
 		)
 		if err != nil {
 			return err
 		}
 		currentKey, err := personMergeIntegerRowKey(
-			[]string{"entry_id", "person_id"}, entryID, survivorID,
+			[]string{"entry_id", personMergePersonIDColumn}, entryID, survivorID,
 		)
 		if err != nil {
 			return err
