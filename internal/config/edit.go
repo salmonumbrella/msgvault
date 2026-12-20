@@ -908,6 +908,7 @@ func validateEditableCandidate(cfg *Config) error {
 		"slack.schedule":                  cfg.Slack.Schedule,
 		"telegram.schedule":               cfg.Telegram.Schedule,
 		"inline.schedule":                 cfg.Inline.Schedule,
+		"reddit.schedule":                 cfg.Reddit.Schedule,
 		"feeds.schedule":                  cfg.Feeds.Schedule,
 		"github.schedule":                 cfg.GitHub.Schedule,
 		"imessage.schedule":               cfg.IMessage.Schedule,

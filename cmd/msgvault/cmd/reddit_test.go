@@ -1,0 +1,97 @@
+package cmd
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/reddit"
+	"go.kenn.io/msgvault/internal/testutil"
+)
+
+func redditFixture(t *testing.T) map[string]bool {
+	t.Helper()
+	t.Setenv("TEST_REDDIT_SECRET", "fixture")
+	failures := map[string]bool{}
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	http.DefaultTransport = testTransport(func(req *http.Request) (*http.Response, error) {
+		status := 200
+		body := `{"access_token":"token","expires_in":3600}`
+		if req.URL.Path != "/api/v1/access_token" {
+			name := strings.Split(req.URL.Path, "/")[2]
+			if failures[name] {
+				status = 403
+			}
+			if strings.HasSuffix(req.URL.Path, "/about") {
+				body = fmt.Sprintf(`{"kind":"t5","data":{"display_name":%q,"subreddit_type":"public"}}`, name)
+			} else {
+				body = fmt.Sprintf(`{"kind":"Listing","data":{"children":[{"kind":"t3","data":{"id":"%[1]s","name":"t3_%[1]s","subreddit":"%[1]s","title":"Example","permalink":"/r/%[1]s/comments/%[1]s/example/","created_utc":1712345678}}]}}`, name)
+			}
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})
+	return failures
+}
+
+func TestRedditCommands(t *testing.T) {
+	markDaemonCLISubprocessForTest(t)
+	home := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`[reddit]
+client_id = "app"
+client_secret_env = "TEST_REDDIT_SECRET"
+contact = "operator@example.com"
+`), 0600))
+	failures := redditFixture(t)
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := runRootForTest(t, home, append([]string{"source", "reddit"}, args...)...)
+		require.NoError(t, err)
+		return out
+	}
+	assert.Contains(t, run("list"), "No subreddits")
+	assert.Contains(t, run("add", "r/GoLang"), "1 new post")
+	assert.Contains(t, run("sync", "r/golang"), "0 new posts")
+	assert.Contains(t, run("list"), "r/golang")
+	run("add", "r/example")
+	failures["golang"] = true
+	out, err := runRootForTest(t, home, "source", "reddit", "sync")
+	require.ErrorContains(t, err, "1 of 2")
+	assert.Contains(t, out, "r/golang failed")
+	assert.Contains(t, out, "r/example: 0")
+	run("remove", "r/golang")
+	assert.NotContains(t, run("list"), "r/golang")
+}
+
+func TestRedditScheduledSync(t *testing.T) {
+	failures := redditFixture(t)
+	cfg := testConfigValue()
+	cfg.HomeDir = t.TempDir()
+	cfg.Data.DataDir = cfg.HomeDir
+	cfg.Analytics.AutoBuildCache = false
+	cfg.Reddit = config.RedditConfig{ClientID: "app", Contact: "operator@example.com", ClientSecretEnv: "TEST_REDDIT_SECRET"}
+	ctx := testInvocationContext(t.Context(), cfg, invocationOptions{})
+	st := testutil.NewTestStore(t)
+	syncer := reddit.Syncer{Store: st, Config: cfg.Reddit, Version: "test"}
+	for _, name := range []string{"r/golang", "r/example"} {
+		_, err := syncer.Follow(ctx, name)
+		require.NoError(t, err)
+	}
+	failures["golang"] = true
+	require.NoError(t, runConfiguredRedditSync(ctx, st))
+	failures["example"] = true
+	require.ErrorIs(t, runConfiguredRedditSync(ctx, st), reddit.ErrAllFailed)
+	job, ok := api.SchedulerJobNameForSource(reddit.PublicSourceType, reddit.PublicIdentifier)
+	require.True(t, ok)
+	assert.Equal(t, reddit.PublicSourceType, job)
+	_, ok = api.SchedulerJobNameForSource("reddit", "owner")
+	assert.False(t, ok)
+}

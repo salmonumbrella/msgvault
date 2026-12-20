@@ -188,6 +188,15 @@ func TestDelegatedCLIRunAdmission(t *testing.T) {
 		assert.Equal(t, "command_not_allowed", resp.Error)
 	})
 
+	t.Run("subreddit subscriptions require owner access", func(t *testing.T) {
+		for _, verb := range []string{"add", "list", "remove", "sync"} {
+			args := []string{"source", "reddit", verb}
+			if verb == "add" || verb == "remove" {
+				args = append(args, "r/golang")
+			}
+			assert.Equal(t, http.StatusBadRequest, sendDelegated(args), verb)
+		}
+	})
 	t.Run("query returns command_not_allowed for delegated", func(t *testing.T) {
 		// query is allowlisted for owner but not for delegated
 		bs, marshalErr := json.Marshal(CLIRunRequest{Args: []string{"query", "SELECT 1"}})

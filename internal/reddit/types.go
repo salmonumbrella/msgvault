@@ -1,4 +1,5 @@
-// Package reddit imports extracted Reddit account-data CSV exports.
+// Package reddit imports Reddit account-data CSV exports and archives
+// posts from public subreddits under a separate source.
 package reddit
 
 const batchSize = 100

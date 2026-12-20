@@ -1,0 +1,127 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+	"go.kenn.io/msgvault/internal/reddit"
+	"go.kenn.io/msgvault/internal/store"
+)
+
+func init() {
+	registerMetaSourceProvider("reddit", "Follow public subreddits",
+		addManualSyncCacheFlags(&cobra.Command{Use: "add r/name", Short: "Follow a public subreddit and archive its recent posts", Args: cobra.ExactArgs(1), RunE: runReddit}),
+		&cobra.Command{Use: "list", Short: "List followed subreddits and their status", Args: cobra.NoArgs, RunE: runReddit},
+		&cobra.Command{Use: "remove r/name", Short: "Stop following a subreddit and keep archived posts", Args: cobra.ExactArgs(1), RunE: runReddit},
+		addManualSyncCacheFlags(&cobra.Command{Use: "sync [r/name]", Short: "Archive new posts from one or all followed subreddits", Args: cobra.MaximumNArgs(1), RunE: runReddit}))
+}
+
+func runReddit(cmd *cobra.Command, args []string) error {
+	if !isDaemonCLISubprocess() {
+		return runDaemonCLICommandHTTPFromCobra(cmd, args)
+	}
+	state := invocationFromCommand(cmd)
+	if state == nil || state.cfg == nil {
+		return errors.New("configuration is unavailable")
+	}
+	st, cleanup, err := openWritableStoreAndInitForIngestInvocation(cmd.Context(), state)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	out := cmd.OutOrStdout()
+	var name string
+	if len(args) > 0 {
+		name = args[0]
+		if name == "" {
+			return errors.New("expected r/name")
+		}
+	}
+	switch cmd.Name() {
+	case "list":
+		subs, err := reddit.List(cmd.Context(), st)
+		if err != nil {
+			return err
+		}
+		return printSubreddits(out, subs)
+	case "remove":
+		if err := reddit.Remove(cmd.Context(), st, name); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(out, "Stopped following %s. Archived posts remain searchable.\n", name)
+		return err
+	}
+	ctx, stop := withInterruptCancel(cmd, "\nInterrupted. Saving Reddit progress...")
+	defer stop()
+	syncer := reddit.Syncer{Store: st, Config: state.cfg.Reddit, Version: Version}
+	var results []reddit.Result
+	if cmd.Name() == "add" {
+		results, err = syncer.Follow(ctx, name)
+		err = errors.Join(err, runPostSourceCreateMigrationsForInvocation(ctx, st, state))
+	} else {
+		results, err = syncer.Sync(ctx, name)
+		err = recordSyncAttempt(ctx, reddit.PublicSourceType, reddit.PublicIdentifier, err)
+	}
+	if err == nil && len(results) == 0 {
+		return printSubreddits(out, nil)
+	}
+	failed := 0
+	for _, r := range results {
+		if r.Err != nil {
+			failed++
+			_, _ = fmt.Fprintf(out, "%s failed: %v\n", r.Name, r.Err)
+			continue
+		}
+		_, _ = fmt.Fprintf(out, "%s: %d new %s\n", r.Name, r.Added, plural(int64(r.Added), "post", "posts"))
+		if r.Gap {
+			_, _ = fmt.Fprintln(out, "Warning: possible gap in archived posts. The listing no longer overlaps the previous check.")
+		}
+	}
+	if failed > 0 && err == nil {
+		err = fmt.Errorf("%d of %d subreddits failed", failed, len(results))
+	}
+	return errors.Join(err, rebuildCacheAfterManualSync(state.cfg.DatabaseDSN(), state))
+}
+
+func printSubreddits(out io.Writer, subs []reddit.Subscription) error {
+	if len(subs) == 0 {
+		_, err := fmt.Fprintln(out, "No subreddits followed. Add one with msgvault source reddit add r/name.")
+		return err
+	}
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "SUBREDDIT\tLAST CHECK\tSTATUS")
+	for _, sub := range subs {
+		status := "OK"
+		if sub.LastError != "" {
+			status = sub.LastError
+		} else if sub.Gap {
+			status = "Possible gap in archived posts"
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", sub.Name, sub.CheckedAt.Format(time.RFC3339), status)
+	}
+	return w.Flush()
+}
+
+func runConfiguredRedditSync(ctx context.Context, st *store.Store) error {
+	state := invocationFromContext(ctx)
+	if state == nil || state.cfg == nil {
+		return errors.New("configuration is unavailable")
+	}
+	syncer := reddit.Syncer{Store: st, Config: state.cfg.Reddit, Version: Version}
+	results, err := syncer.Sync(ctx, "")
+	for _, result := range results {
+		if result.Err != nil {
+			state.logger.WarnContext(ctx, "subreddit sync failed", "subreddit", result.Name, "error", result.Err)
+		} else if result.Gap {
+			state.logger.WarnContext(ctx, "possible gap in archived posts", "subreddit", result.Name)
+		}
+	}
+	err = recordSyncAttempt(ctx, reddit.PublicSourceType, reddit.PublicIdentifier, err)
+	// Refresh the cache for posts already written even after cancellation.
+	return errors.Join(err, rebuildCacheAfterScheduledSync(context.WithoutCancel(ctx), reddit.PublicSourceType))
+}

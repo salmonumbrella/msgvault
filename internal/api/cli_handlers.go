@@ -1753,7 +1753,7 @@ func cliRunCommandAllowed(args []string) bool {
 			return args[2] == "add" || args[2] == "sync"
 		case "github", "parcel":
 			return args[2] == "sync"
-		case "feeds":
+		case "feeds", "reddit":
 			switch args[2] {
 			case "add", "list", "remove", "sync":
 				return true

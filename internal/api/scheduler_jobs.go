@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/msgvault/internal/omi"
 	"go.kenn.io/msgvault/internal/plaud"
 	"go.kenn.io/msgvault/internal/pocket"
+	"go.kenn.io/msgvault/internal/reddit"
 	"go.kenn.io/msgvault/internal/synctechsms"
 	"go.kenn.io/msgvault/internal/twenty"
 	"go.kenn.io/msgvault/internal/twilio"
@@ -214,6 +215,8 @@ func SchedulerJobNameForSource(sourceType, identifier string) (string, bool) {
 		return GitHubJobName, true
 	case "parcel":
 		return ParcelJobName, true
+	case reddit.PublicSourceType:
+		return reddit.PublicSourceType, true
 	case feeds.SourceType:
 		return FeedsJobName, true
 	case sourceTypeMatrix:

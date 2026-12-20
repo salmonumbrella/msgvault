@@ -2294,6 +2294,34 @@ token_file = "github-token"
 | `token_file` | Empty | Owner-only file holding the token; relative paths resolve against `config.toml` |
 | `token_env` | `MSGVAULT_GITHUB_TOKEN` | Daemon environment variable holding the token; set either this or `token_file` |
 
+### `[reddit]` {#reddit}
+
+Before using [subreddit subscriptions](cli-reference.md#source-reddit-add),
+obtain Reddit approval for your app and confirm that your use permits
+persistent archival, backups and exports. msgvault skips visibly removed
+posts at import time. It does not expire archived posts or reconcile later
+deletions. Removing a subscription leaves existing posts in the archive.
+
+```toml
+[reddit]
+client_id = "your-app-client-id"
+client_secret_env = "REDDIT_CLIENT_SECRET"
+contact = "operator@example.com"
+enabled = true
+schedule = "15 * * * *"
+```
+
+Set the named secret variable in the daemon environment. Alternatively,
+use `client_secret_file` with a path to an owner-only secret file. The file
+takes precedence. Reddit receives the contact in the User-Agent for
+application-only OAuth requests.
+
+Set `enabled = true` and a five-field cron schedule for automatic checks.
+Manual add and sync use the same credentials without requiring a schedule.
+Check often enough that new posts fit within Reddit’s available listing
+history. The [Reddit account export import](cli-reference.md#import-reddit)
+is separate.
+
 ### `[feeds]` {#feeds}
 
 Schedule fetches for the RSS, Atom, and JSON feeds you follow with

@@ -2285,6 +2285,46 @@ Accepts `--build-cache` and `--no-build-cache`. Schedule it with the entry's
 
 ---
 
+## source reddit add
+
+Follow a public subreddit after configuring [Reddit](configuration.md#reddit).
+The first check archives up to 100 recent posts in one conversation. Search
+by title or post text. Comments and media files are excluded.
+
+```bash
+msgvault source reddit add r/golang
+```
+
+## source reddit list
+
+Show followed subreddits, the last check and any error or gap warning.
+
+```bash
+msgvault source reddit list
+```
+
+## source reddit sync
+
+Check one subreddit or all subscriptions. Each check reads newest posts
+first until it reaches a previously seen post or Reddit stops returning
+pages. If no known post remains in a nonempty listing, the command warns
+of a possible gap and uses the latest page as the next checkpoint. Sync
+continues after individual failures and exits nonzero if any check failed.
+
+```bash
+msgvault source reddit sync
+msgvault source reddit sync r/golang
+```
+
+## source reddit remove
+
+Stop checking a subreddit. Archived posts stay searchable. Following it
+again starts with the recent page and skips posts already archived.
+
+```bash
+msgvault source reddit remove r/golang
+```
+
 ## source feeds add
 
 Follow RSS 2.0, Atom, or JSON feeds and archive their items. See

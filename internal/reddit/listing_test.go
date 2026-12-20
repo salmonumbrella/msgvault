@@ -1,0 +1,168 @@
+package reddit
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/testutil"
+)
+
+type fixtureTransport struct{ target *url.URL }
+
+func (t fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	r := req.Clone(req.Context())
+	r.Host = req.URL.Host
+	r.URL.Scheme, r.URL.Host = t.target.Scheme, t.target.Host
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func fixture(t *testing.T, handle http.HandlerFunc) Syncer {
+	t.Helper()
+	t.Setenv("TEST_REDDIT_SECRET", "fixture-secret")
+	server := httptest.NewServer(handle)
+	t.Cleanup(server.Close)
+	target, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	return Syncer{Store: testutil.NewTestStore(t), Version: "test", transport: fixtureTransport{target},
+		Config: config.RedditConfig{ClientID: "app", ClientSecretEnv: "TEST_REDDIT_SECRET", Contact: "operator@example.com"}}
+}
+
+func TestRedditAppGrantAndRenewal(t *testing.T) {
+	var grants, reads atomic.Int32
+	s := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "msgvault/test (operator@example.com)", r.UserAgent())
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/access_token" {
+			assert.Equal(t, "www.reddit.com", r.Host)
+			assert.Equal(t, http.MethodPost, r.Method)
+			id, secret, ok := r.BasicAuth()
+			assert.True(t, ok)
+			assert.Equal(t, "app", id)
+			assert.Equal(t, "fixture-secret", secret)
+			assert.Equal(t, "client_credentials", r.FormValue("grant_type"))
+			expires := 3600
+			if grants.Add(1) == 1 {
+				expires = 1
+			}
+			_, _ = fmt.Fprintf(w, `{"access_token":"token%d","token_type":"bearer","expires_in":%d}`, grants.Load(), expires)
+			return
+		}
+		assert.Equal(t, "oauth.reddit.com", r.Host)
+		assert.Equal(t, fmt.Sprintf("Bearer token%d", grants.Load()), r.Header.Get("Authorization"))
+		switch reads.Add(1) {
+		case 1:
+			w.Header().Set("Retry-After", "0")
+			http.Error(w, "provider secret", 429)
+		case 2:
+			assert.Equal(t, "/r/golang/about", r.URL.Path)
+			_, _ = fmt.Fprint(w, publicAbout)
+		default:
+			assert.Equal(t, "/r/golang/new", r.URL.Path)
+			assert.Equal(t, "100", r.URL.Query().Get("limit"))
+			assert.Equal(t, "1", r.URL.Query().Get("raw_json"))
+			_, _ = fmt.Fprint(w, emptyListing)
+		}
+	})
+	results, err := s.Follow(t.Context(), "r/GoLang")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, int32(2), grants.Load())
+	assert.Equal(t, int32(3), reads.Load())
+	assert.Zero(t, results[0].Added)
+}
+
+const publicAbout = `{"kind":"t5","data":{"display_name":"Golang","subreddit_type":"public"}}`
+const emptyListing = `{"kind":"Listing","data":{"children":[],"after":null}}`
+
+func TestRedditPreflight(t *testing.T) {
+	var requests atomic.Int32
+	s := fixture(t, func(w http.ResponseWriter, r *http.Request) { requests.Add(1) })
+	for _, name := range []string{"golang", "r/all", "R/Popular", "r/mod", "r/friends", "r/random", "r/u_user", "r/a+b", "r/test/new", "r/..", "r/test?x", "r/a b", "r/Kelvin"} {
+		_, err := s.Follow(t.Context(), name)
+		assert.Error(t, err, name)
+	}
+	s.Config.ClientSecretEnv = ""
+	_, err := s.Follow(t.Context(), "r/golang")
+	require.ErrorContains(t, err, "client_secret_file")
+	assert.Zero(t, requests.Load())
+}
+
+func TestRedditGrantCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+	})
+	_, err := s.Follow(ctx, "r/golang")
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestRedditPublicListingOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, about, page string
+		status            int
+	}{
+		{"private", `{"kind":"t5","data":{"display_name":"golang","subreddit_type":"private"}}`, emptyListing, 200},
+		{"mismatch", `{"kind":"t5","data":{"display_name":"other","subreddit_type":"public"}}`, emptyListing, 200},
+		{"mixed", publicAbout, `{"kind":"Listing","data":{"children":[{"kind":"t3","data":{"subreddit":"other","name":"t3_a","id":"a"}}]}}`, 200},
+		{"bad fullname", publicAbout, `{"kind":"Listing","data":{"children":[{"kind":"t3","data":{"subreddit":"golang","name":"t3_a?","id":"a?"}}]}}`, 200},
+		{"missing children", publicAbout, `{"kind":"Listing","data":{}}`, 200},
+		{"denied", publicAbout, "fixture-secret", 403},
+		{"redirect", publicAbout, "fixture-secret", 302},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/v1/access_token":
+					_, _ = fmt.Fprint(w, `{"access_token":"fixture-secret"}`)
+				case "/r/golang/about":
+					_, _ = fmt.Fprint(w, tc.about)
+				case "/r/golang/new":
+					w.Header().Set("Location", "/unexpected")
+					w.WriteHeader(tc.status)
+					_, _ = fmt.Fprint(w, tc.page)
+				default:
+					assert.Fail(t, "unexpected redirect")
+				}
+			})
+			results, err := s.Follow(t.Context(), "r/golang")
+			require.ErrorIs(t, err, ErrAllFailed)
+			require.Len(t, results, 1)
+			require.Error(t, results[0].Err)
+			assert.NotContains(t, results[0].Err.Error(), "fixture-secret")
+			list, err := List(t.Context(), s.Store)
+			require.NoError(t, err)
+			assert.Empty(t, list)
+		})
+	}
+}
+
+func TestRedditQuotaReset(t *testing.T) {
+	s := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/access_token" {
+			_, _ = fmt.Fprint(w, `{"access_token":"token"}`)
+			return
+		}
+		w.Header().Set("X-Ratelimit-Remaining", "0.0")
+		w.Header().Set("X-Ratelimit-Reset", "60")
+		_, _ = fmt.Fprint(w, publicAbout)
+	})
+	c, err := newClient(t.Context(), s.Config, s.Version, s.transport)
+	require.NoError(t, err)
+	require.NoError(t, c.public(t.Context(), "r/golang"))
+	require.False(t, c.next.IsZero())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = c.page(ctx, "r/golang", "")
+	require.ErrorIs(t, err, context.Canceled)
+}
