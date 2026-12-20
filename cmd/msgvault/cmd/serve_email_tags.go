@@ -119,24 +119,7 @@ func (a *storeAPIAdapter) providerMessageTags(ctx context.Context, source *store
 				return nil, emailtags.Failure("insufficient_scope", "Microsoft category editing requires Mail.ReadWrite; reauthorize with add-o365 --graph --mail-write", nil, err)
 			}
 		}
-		factory := a.microsoftTagClientFactory
-		if factory == nil {
-			factory = func(ctx context.Context, source *store.Source, write bool) (*msmail.Client, error) {
-				manager, err := newGraphMailManager(state, source)
-				if write {
-					manager, err = newGraphMailWriteManager(state, source)
-				}
-				if err != nil {
-					return nil, err
-				}
-				token, err := manager.TokenSource(ctx, source.Identifier)
-				if err != nil {
-					return nil, err
-				}
-				return msmail.NewClient(msmail.GraphBaseURL, token, msmailQPS), nil
-			}
-		}
-		client, err := factory(ctx, source, write)
+		client, err := a.microsoftMailClient(ctx, source, write)
 		if err != nil {
 			return nil, emailtags.Failure("provider_unavailable", "Cannot connect to the Microsoft mailbox", nil, err)
 		}
@@ -194,4 +177,24 @@ func (a *storeAPIAdapter) providerMessageTags(ctx context.Context, source *store
 		return nil, emailtags.Failure("unsupported_provider", "Source does not support Gmail label editing", nil, nil)
 	}
 	return tagClient.MessageTags(ctx, target.SourceMessageID, change)
+}
+
+func (a *storeAPIAdapter) microsoftMailClient(ctx context.Context, source *store.Source, write bool) (*msmail.Client, error) {
+	if a.microsoftTagClientFactory != nil {
+		return a.microsoftTagClientFactory(ctx, source, write)
+	}
+	state := invocationFromContext(ctx)
+	newManager := newGraphMailManager
+	if write {
+		newManager = newGraphMailWriteManager
+	}
+	manager, err := newManager(state, source)
+	if err != nil {
+		return nil, err
+	}
+	token, err := manager.TokenSource(ctx, source.Identifier)
+	if err != nil {
+		return nil, err
+	}
+	return msmail.NewClient(msmail.GraphBaseURL, token, msmailQPS), nil
 }

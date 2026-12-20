@@ -446,6 +446,16 @@ func (a *storeAPIAdapter) runCLIDraftLifecycle(
 			return a.runDelegatedGmailDraftLifecycle(ctx, intent, req.Grant, err, emit)
 		}
 		if errors.Is(err, store.ErrIMAPDraftNotFound) {
+			graph, graphErr := a.store.GetMSMailDraftContext(ctx, intent.DraftID)
+			if graphErr == nil {
+				if intent.Operation != api.CLIRunDraftGetCommand {
+					return draftReplyError("not_supported", errors.New("Graph drafts support get only"))
+				}
+				return emitMSMailDraft(emit, cliStreamStdout, intent.JSON, msmailDraftOutput{Status: "ok", MSMailDraft: graph, Revision: 1, Content: "creation_revision"})
+			}
+			if !errors.Is(graphErr, store.ErrMSMailDraftNotFound) {
+				return draftReplyError("draft_read_failed", graphErr)
+			}
 			gmailDraft, gmailErr := a.store.GetGmailDraftContext(ctx, intent.DraftID)
 			if gmailErr == nil {
 				if intent.Operation == api.CLIRunDraftRecoverCommand {

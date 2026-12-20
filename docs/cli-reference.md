@@ -759,7 +759,7 @@ warning codes and permission rules.
 
 ## draft-compose
 
-Create a new plain-text IMAP or Gmail draft on one selected live source. Pass at least
+Create a new plain-text IMAP, Gmail or Microsoft Graph draft on one selected live source. Pass at least
 one `--to`, `--cc`, or `--bcc` value; these flags are repeatable and keep their
 envelope roles.
 See [draft lint and validation](#draft-lint-and-validation) for shared write options.
@@ -782,6 +782,26 @@ validate provider send-as rights. On a Gmail source, the draft is created
 through the Gmail API in a new thread, the source needs an enabled
 `[[gmail.drafts]]` entry, and the From address must be a confirmed identity that
 Gmail lists as a primary or accepted send-as address.
+
+### Outlook drafts through Graph
+
+Authorize the mailbox with `add-o365 --graph --mail-write`, enable
+`[[msmail.drafts]]` for its source ID and restart the daemon. Only the owner
+can compose. The confirmed sender and source must match the signed-in primary
+mailbox. Aliases, shared mailboxes and delegated senders are unsupported.
+
+```bash
+msgvault draft compose --source-id 42 --to recipient@example.com --subject Update --body 'Please review' --json
+msgvault draft get <draft-id> --json
+```
+
+Use the returned `draft_id` for offline review of creation revision 1.
+Outlook edits appear through normal sync and leave that copy unchanged.
+Graph supports only plain-text compose and get. Use Outlook for edits.
+Replies, forwards, attachments, deletion, recovery and sending are unsupported.
+For `remote_unknown`, inspect Outlook Drafts before retrying. For
+`remote_accepted_local_failed`, Outlook saved the draft but local recording
+failed. Use the returned provider ID and change key to identify the save.
 
 ### Draft to a person
 

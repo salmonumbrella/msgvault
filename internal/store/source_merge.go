@@ -153,6 +153,7 @@ func (s *Store) MergeSourcesContext(ctx context.Context, req MergeSourcesRequest
 			{table: "gmail_drafts", active: "discarded_at IS NULL OR pending_operation IS NOT NULL"},
 			{table: "imap_drafts", active: "discarded_at IS NULL OR pending_operation IS NOT NULL"},
 			{table: "beeper_drafts", active: "discarded_at IS NULL OR pending_operation IS NOT NULL"},
+			{table: "msmail_drafts", active: "1 = 1"},
 			{table: "chat_drafts", active: "1 = 1"},
 		} {
 			var count int

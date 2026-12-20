@@ -66,7 +66,7 @@ func (s *Store) CreateBeeperDraftContext(ctx context.Context, sourceID int64, ch
 	if sourceID <= 0 || strings.TrimSpace(chatID) == "" || text == "" {
 		return BeeperDraft{}, errors.New("invalid Beeper draft")
 	}
-	draftID, err := newIMAPDraftID()
+	draftID, err := newManagedDraftID()
 	if err != nil {
 		return BeeperDraft{}, err
 	}

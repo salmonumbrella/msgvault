@@ -179,6 +179,9 @@ func (a *storeAPIAdapter) runCLIComposeDraft(
 	}); err == nil && source.SourceType == "beeper" {
 		return a.runBeeperDraftCreate(ctx, req.Grant, intent, source, emit)
 	}
+	if invocationFromContext(ctx) == nil {
+		ctx = a.invocationContext(ctx)
+	}
 	target, from, _, err := a.resolveDraftTarget(
 		ctx, nil, intent.Account, intent.SourceID, intent.SourceIDSet, intent.From, req.Grant, false,
 	)
@@ -200,6 +203,9 @@ func (a *storeAPIAdapter) runCLIComposeDraft(
 		return err
 	}
 	target.lint = lint
+	if target.source.SourceType == sourceTypeMSMail {
+		return a.runMSMailDraft(ctx, target, draft, intent.JSON, emit)
+	}
 	if target.source.SourceType == sourceTypeGmail {
 		return a.runGmailNewDraft(ctx, target, draft, intent.JSON, emit)
 	}

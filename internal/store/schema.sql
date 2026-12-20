@@ -2279,6 +2279,16 @@ CREATE INDEX IF NOT EXISTS idx_chat_drafts_source
 CREATE INDEX IF NOT EXISTS idx_chat_drafts_conversation
     ON chat_drafts(conversation_id);
 
+-- The creation snapshot is independent of later Outlook edits and sync.
+CREATE TABLE IF NOT EXISTS msmail_drafts (
+    draft_id TEXT PRIMARY KEY,
+    source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    provider_id TEXT NOT NULL,
+    change_key TEXT NOT NULL,
+    raw_mime BLOB NOT NULL,
+    UNIQUE (source_id, provider_id)
+);
+
 -- Beeper drafts bind a chat's native composer, which holds the content, so
 -- the shared pending columns carry no archive message link.
 CREATE TABLE IF NOT EXISTS beeper_drafts (

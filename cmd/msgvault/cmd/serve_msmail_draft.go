@@ -1,0 +1,134 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+
+	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/draftlint"
+	imaplib "go.kenn.io/msgvault/internal/imap"
+	"go.kenn.io/msgvault/internal/microsoft"
+	"go.kenn.io/msgvault/internal/msmail"
+	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/textutil"
+)
+
+func (a *storeAPIAdapter) authorizeMSMailDraft(ctx context.Context, source *store.Source, from string) error {
+	if err := authorizeDraftPolicy(msmail.SourceType, a.msmailDraftPolicy, source.ID, source.SourceType); err != nil {
+		return err
+	}
+	_, sender, err := parseDraftSender(from)
+	_, mailbox, mailErr := parseStoredMailbox(source.Identifier)
+	if err != nil || mailErr != nil || sender != mailbox {
+		return draftReplyError("invalid_from", errors.New("Graph drafts require the source mailbox as sender"))
+	}
+	manager, err := newGraphMailWriteManager(invocationFromContext(ctx), source)
+	if err != nil {
+		return draftReplyError("invalid_source", err)
+	}
+	granted, err := manager.HasScopes(source.Identifier)
+	if err != nil || !granted {
+		return draftReplyError("insufficient_scope", errors.New("Graph drafts require Mail.ReadWrite. Reauthorize with add-o365 --graph --mail-write"))
+	}
+	return nil
+}
+
+type msmailDraftOutput struct {
+	store.MSMailDraft
+	Status   string              `json:"status"`
+	Revision int                 `json:"revision,omitzero"`
+	Content  string              `json:"content,omitempty"`
+	Guidance string              `json:"guidance,omitempty"`
+	Warnings []draftlint.Warning `json:"warnings,omitempty"`
+}
+
+func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyTarget, draft imaplib.ReplyDraft, asJSON bool, emit func(api.CLIRunEvent) error) error {
+	source := target.source
+	execution, err := a.store.AcquireSyncExecutionContext(ctx, source.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrSyncAlreadyActive) {
+			return draftReplyError("sync_active", err)
+		}
+		return draftReplyError("sync_lock_failed", err)
+	}
+	// No message cache change until normal sync imports the draft.
+	defer func() {
+		if err := execution.Release(); err != nil && a.logger != nil {
+			a.logger.Error("release Graph draft source", "source_id", source.ID, "error", err)
+		}
+	}()
+	client, err := a.microsoftMailClient(ctx, source, true)
+	if err != nil {
+		return draftReplyError("provider_unavailable", err)
+	}
+	profile, err := microsoft.MailboxProfile(ctx, client.Client)
+	if err != nil {
+		return draftReplyError("provider_unavailable", err)
+	}
+	_, primary, err := parseStoredMailbox(profile.Mail)
+	if err != nil || primary != store.NormalizeIdentifierForCompare(source.Identifier) || primary != store.NormalizeIdentifierForCompare(draft.Parsed.From[0].Email) {
+		return draftReplyError("invalid_from", errors.New("the signed-in primary Graph mailbox must match the source and sender"))
+	}
+	out := msmailDraftOutput{MSMailDraft: store.MSMailDraft{SourceID: source.ID}, Warnings: target.lint.Warnings}
+	receipt, err := client.CreateDraft(ctx, draft.Parsed)
+	if err != nil {
+		out.Status = "remote_unknown"
+		out.Guidance = "Inspect Outlook Drafts before trying again."
+		if msmail.DraftRejected(err) {
+			out.Status = "remote_rejected"
+			out.Guidance = "Graph draft was not saved."
+		}
+		_ = emitMSMailDraft(emit, cliStreamStderr, asJSON, out)
+		return draftReplyError(out.Status, fmt.Errorf("%s %w", out.Guidance, err))
+	}
+	out.ProviderID, out.ChangeKey = receipt.ID, receipt.ChangeKey
+	snapshot := out.MSMailDraft
+	snapshot.RawMIME = string(draft.Raw)
+	// Record a successful remote write even if the caller disconnected.
+	evidence, cancel := localDraftEvidenceContext(ctx)
+	defer cancel()
+	out.DraftID, err = a.store.PersistMSMailDraftContext(evidence, snapshot)
+	if err != nil {
+		out.Status = "remote_accepted_local_failed"
+		out.Guidance = "The Outlook draft was saved. Inspect Outlook Drafts before trying again."
+		_ = emitMSMailDraft(emit, cliStreamStderr, asJSON, out)
+		return draftReplyError(out.Status, err)
+	}
+	out.Status, out.Revision = "created", 1
+	if err := emitMSMailDraft(emit, cliStreamStdout, asJSON, out); err != nil {
+		return draftReplyError("output_failed", err)
+	}
+	return nil
+}
+
+func emitMSMailDraft(emit func(api.CLIRunEvent) error, stream string, asJSON bool, out msmailDraftOutput) error {
+	if emit == nil {
+		return nil
+	}
+	var data string
+	if asJSON {
+		raw, err := json.Marshal(out)
+		if err != nil {
+			return err
+		}
+		data = string(raw) + "\n"
+	} else {
+		data = "Graph draft " + out.Status
+		if out.DraftID != "" {
+			data += fmt.Sprintf(" %s creation revision %d", textutil.SanitizeTerminal(out.DraftID), out.Revision)
+		}
+		if out.ProviderID != "" {
+			data += fmt.Sprintf(" (provider ID %s, change key %s)", textutil.SanitizeTerminal(out.ProviderID), textutil.SanitizeTerminal(out.ChangeKey))
+		}
+		if out.Guidance != "" {
+			data += ". " + out.Guidance
+		}
+		data += "\n" + draftLintText(draftlint.Result{Warnings: out.Warnings})
+		if out.RawMIME != "" {
+			data += textutil.SanitizeTerminalMultiline(out.RawMIME) + "\n"
+		}
+	}
+	return emit(api.CLIRunEvent{Type: stream, Data: data})
+}

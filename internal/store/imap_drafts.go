@@ -64,7 +64,7 @@ func (s *Store) PersistIMAPDraftContext(
 	if build == nil {
 		return IMAPDraft{}, errors.New("persist IMAP draft requires a message builder")
 	}
-	draftID, err := newIMAPDraftID()
+	draftID, err := newManagedDraftID()
 	if err != nil {
 		return IMAPDraft{}, err
 	}
@@ -193,10 +193,10 @@ func validateIMAPDraftReceipt(receipt IMAPDraftReceipt) error {
 	return nil
 }
 
-func newIMAPDraftID() (string, error) {
+func newManagedDraftID() (string, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
-		return "", fmt.Errorf("generate IMAP draft ID: %w", err)
+		return "", fmt.Errorf("generate managed draft ID: %w", err)
 	}
 	return "draft-" + hex.EncodeToString(raw[:]), nil
 }

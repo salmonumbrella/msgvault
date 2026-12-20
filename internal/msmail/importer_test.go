@@ -534,6 +534,11 @@ func TestImportRefreshesChangedMessages(t *testing.T) {
 	_, err := f.sync(t, st)
 	require.NoError(err)
 
+	source, err := st.GetSourceByTypeAndIdentifier(t.Context(), SourceType, "me@example.com")
+	require.NoError(err)
+	id, err := st.PersistMSMailDraftContext(t.Context(), store.MSMailDraft{SourceID: source.ID, ProviderID: "d1", ChangeKey: "creation", RawMIME: raw("d1", 0)})
+	require.NoError(err)
+
 	f.version["d1"], f.version["m1"] = 1, 1
 	f.put("d1", "drafts")
 	f.put("m1", "inbox")
@@ -554,6 +559,10 @@ func TestImportRefreshesChangedMessages(t *testing.T) {
 	require.NoError(err)
 	assert.EqualValues(1, f.mimeCalls.Load(), "the walk downloads only the draft again")
 	assert.Equal(map[string]string{"d1": "body d1 v2", "m1": "body m1 v1"}, snippets(t, st))
+	saved, err := st.GetMSMailDraftContext(t.Context(), id)
+	require.NoError(err)
+	assert.Equal("creation", saved.ChangeKey)
+	assert.Equal(raw("d1", 0), saved.RawMIME)
 }
 
 // A message stored again replaces the attachments of its old MIME.

@@ -177,7 +177,7 @@ func (c *Client) do(ctx context.Context, method, rawURL string, reqBody []byte, 
 		}
 		tok, err := c.token(ctx)
 		if err != nil {
-			return nil, err
+			return nil, notSent(err, attempt, mode)
 		}
 		var reqReader io.Reader
 		if reqBody != nil {
@@ -198,7 +198,14 @@ func (c *Client) do(ctx context.Context, method, rawURL string, reqBody []byte, 
 		if ifMatch != "" {
 			req.Header.Set("If-Match", ifMatch)
 		}
-		resp, err := c.http.Do(req)
+		client := c.http
+		if mode == retryNone {
+			// A 307 or 308 could replay an unconditional write.
+			single := *client
+			single.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			client = &single
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()

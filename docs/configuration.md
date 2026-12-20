@@ -32,7 +32,7 @@ Those daemon-only settings are `[server]`, `MSGVAULT_API_PORT`, and
 `[people.identity_scoring]`, `[people.tiers]`, `[sync]`
 (`imap_max_commands_per_minute` and `imap_skip_folders`), the `phone` of
 enabled `[[whatsapp_apple]]` entries, `[[imap.drafts]]`, `[[gmail.drafts]]`,
-`[[beeper.drafts]]`, and `[[fastmail]]`.
+`[[msmail.drafts]]`, `[[beeper.drafts]]`, and `[[fastmail]]`.
 
 When a command encounters an invalid value in one of those daemon-only settings,
 it still runs and prints `Warning: invalid daemon config: ...` to stderr after
@@ -50,6 +50,18 @@ These cases stay strict:
 - The daemon's add-account API returns the reason when it refuses a request, and
   `msgvault add-synctech-sms-drive` fails at startup.
 - `msgvault update` also stays strict.
+
+## Microsoft Graph drafts
+
+Graph draft creation is disabled by default. Authorize the primary mailbox
+with `add-o365 --graph --mail-write` for delegated `Mail.ReadWrite`. This
+does not grant `Mail.Send`. Add one entry per source and restart the daemon.
+
+```toml
+[[msmail.drafts]]
+source_id = 42
+enabled = true
+```
 
 ## Remote deletion consent
 

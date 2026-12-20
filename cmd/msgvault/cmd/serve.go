@@ -1242,6 +1242,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		options:                state.options,
 		logger:                 logger,
 		draftPolicy:            snapshotIMAPDraftPolicy(cfg),
+		msmailDraftPolicy:      append([]config.GmailDraftSource(nil), cfg.MSMail.Drafts...),
 		gmailDraftPolicy:       snapshotGmailDraftPolicy(cfg),
 		beeperDraftPolicy:      snapshotBeeperDraftPolicy(cfg),
 		draftCacheRefresh:      refreshCacheAfterWrite,
@@ -2470,6 +2471,7 @@ type storeAPIAdapter struct {
 	logger                    *slog.Logger
 	draftPolicy               []config.IMAPDraftSource
 	draftClientFactory        func(context.Context, *store.Source) (*imaplib.Client, error)
+	msmailDraftPolicy         []config.GmailDraftSource
 	gmailDraftPolicy          []config.GmailDraftSource
 	beeperDraftPolicy         []config.GmailDraftSource
 	gmailDraftClientFactory   func(context.Context, *store.Source) (gmail.DraftAPI, error)

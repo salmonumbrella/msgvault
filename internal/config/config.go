@@ -759,6 +759,7 @@ type Config struct {
 	IMessage           IMessageConfig            `toml:"imessage"`
 	Deletion           DeletionConfig            `toml:"deletion"`
 	IMAP               IMAPConfig                `toml:"imap"`
+	MSMail             GmailConfig               `toml:"msmail"`
 	Gmail              GmailConfig               `toml:"gmail"`
 	MCPEvents          MCPEventsConfig           `toml:"mcp_events"`
 
@@ -820,12 +821,12 @@ type IMAPDraftSource struct {
 	Mailbox  string `toml:"mailbox"`
 }
 
-// GmailConfig contains operator-owned settings for Gmail draft mutations.
+// GmailConfig contains source grants for email draft mutations.
 type GmailConfig struct {
 	Drafts []GmailDraftSource `toml:"drafts"`
 }
 
-// GmailDraftSource grants one Gmail source permission to create, edit, or
+// GmailDraftSource grants one mail source permission to create, edit, or
 // delete drafts. The daemon copies this grant at startup.
 type GmailDraftSource struct {
 	SourceID int64 `toml:"source_id"`
@@ -1365,6 +1366,9 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 		if strings.HasPrefix(key.String(), "imap.drafts.") {
 			cfg.deferDaemonError(fmt.Errorf("unknown IMAP draft config key %q", key.String()))
 		}
+		if strings.HasPrefix(key.String(), "msmail.drafts.") {
+			cfg.deferDaemonError(fmt.Errorf("unknown MSMail draft config key %q", key.String()))
+		}
 		if strings.HasPrefix(key.String(), "gmail.drafts.") {
 			cfg.deferDaemonError(fmt.Errorf("unknown Gmail draft config key %q", key.String()))
 		}
@@ -1566,6 +1570,9 @@ func (c *Config) validateDraftSources(content []byte) error {
 		IMAP struct {
 			Drafts []draftSelector `toml:"drafts"`
 		} `toml:"imap"`
+		MSMail struct {
+			Drafts []draftSelector `toml:"drafts"`
+		} `toml:"msmail"`
 		Gmail struct {
 			Drafts []draftSelector `toml:"drafts"`
 		} `toml:"gmail"`
@@ -1576,6 +1583,10 @@ func (c *Config) validateDraftSources(content []byte) error {
 	_, _ = toml.Decode(string(content), &raw)
 	if err := validateDraftSelectors("imap.drafts", c.IMAP.Drafts, raw.IMAP.Drafts,
 		func(d IMAPDraftSource) int64 { return d.SourceID }, validateIMAPDraftMailbox); err != nil {
+		return err
+	}
+	if err := validateDraftSelectors("msmail.drafts", c.MSMail.Drafts, raw.MSMail.Drafts,
+		func(d GmailDraftSource) int64 { return d.SourceID }, nil); err != nil {
 		return err
 	}
 	if err := validateDraftSelectors("gmail.drafts", c.Gmail.Drafts, raw.Gmail.Drafts,
