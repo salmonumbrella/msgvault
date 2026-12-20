@@ -65,10 +65,15 @@ or posting a reply. Only GitHub can confirm the target still exists.
   comment identifies the parent for a reply.
 
 The command refuses nested replies, review summaries, events, deleted messages
-and records with missing or conflicting evidence. If GitHub reported a
-Discussion deleted or inaccessible, the command refuses targets in it until
-sync rediscovers it. The command never substitutes another parent or guesses
-a repository from a title.
+and records with missing or conflicting evidence. It never substitutes another
+parent or guesses a repository from a title.
+
+If GitHub reported a thread deleted or inaccessible, the command refuses
+targets in it until sync rediscovers it, with one exception. For issues and
+pull requests closed for more than 30 days, the archive cannot distinguish
+lost access or deletion from normal polling expiry. The command can still
+show the archived destination for those threads. Check GitHub for current
+availability.
 
 ## Create a person from a GitHub profile
 

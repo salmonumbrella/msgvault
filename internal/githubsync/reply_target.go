@@ -75,19 +75,19 @@ func ResolveReplyTarget(ctx context.Context, st *store.Store, messageID int64) (
 	if err != nil {
 		return ReplyTarget{}, err
 	}
+	savedThread, err := st.GetConversationMetadataContext(ctx, msg.ConversationID)
+	if err != nil {
+		return ReplyTarget{}, err
+	}
+	if !decodeThreadMetadata(savedThread, &thread) {
+		return ReplyTarget{}, errors.New("invalid archived GitHub thread metadata")
+	}
+	// After the polling window, Unfollowed alone cannot distinguish expiry from lost access.
+	if thread.Unfollowed && !thread.pastFollowWindow() {
+		return ReplyTarget{}, errors.New("GitHub reported this thread deleted or inaccessible")
+	}
 	target := ReplyTarget{AccountID: account, MessageKey: metadata.Message, Destination: destination}
 	if thread.Discussion {
-		// Unlike issues and PRs, Discussions never age out of polling.
-		savedThread, err := st.GetConversationMetadataContext(ctx, msg.ConversationID)
-		if err != nil {
-			return ReplyTarget{}, err
-		}
-		if !decodeThreadMetadata(savedThread, &thread) {
-			return ReplyTarget{}, errors.New("invalid archived GitHub Discussion metadata")
-		}
-		if thread.Unfollowed {
-			return ReplyTarget{}, errors.New("GitHub reported this Discussion deleted or inaccessible")
-		}
 		target.DiscussionID = thread.NodeID
 	} else {
 		target.RepoID, target.Number = thread.RepoID, thread.Number
