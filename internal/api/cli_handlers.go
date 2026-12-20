@@ -914,8 +914,9 @@ type cliMessageResponse struct {
 }
 
 type cliMessageAddress struct {
-	Email string `json:"email"`
-	Name  string `json:"name"`
+	ParticipantID int64  `json:"participant_id,omitzero"`
+	Email         string `json:"email"`
+	Name          string `json:"name"`
 }
 
 type cliMessageAttachment struct {
@@ -2422,6 +2423,11 @@ func (s *Server) handleCLISearch(w http.ResponseWriter, r *http.Request) {
 	account := r.URL.Query().Get("account")
 	collection := r.URL.Query().Get("collection")
 
+	includeParticipants, err := s.includeSearchParticipants(r)
+	if err != nil {
+		s.rejectBadParam(w, err)
+		return
+	}
 	includeSnippet := false
 	if r.URL.Query().Has("include_snippet") {
 		var err error
@@ -2519,16 +2525,23 @@ func (s *Server) handleCLISearch(w http.ResponseWriter, r *http.Request) {
 	if resp.HasMore {
 		results = results[:limit]
 	}
-	if includeSnippet {
-		metadata, err := s.searchMetadata(r.Context(), resultIDs(results), parsed, true)
+	if includeSnippet || includeParticipants {
+		opts := store.SearchMetadataOptions{
+			IncludeSnippet:      includeSnippet,
+			IncludeParticipants: includeParticipants,
+		}
+		metadata, err := s.searchMetadata(r.Context(), resultIDs(results), parsed, opts)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "search_failed", err.Error())
 			return
 		}
 		for i := range results {
 			if item, ok := metadata[results[i].ID]; ok {
-				results[i].AttachmentNames = item.AttachmentNames
-				results[i].MatchSnippet = item.MatchSnippet
+				if includeSnippet {
+					results[i].AttachmentNames = item.AttachmentNames
+					results[i].MatchSnippet = item.MatchSnippet
+				}
+				results[i].Participants = item.Participants
 			}
 		}
 	}
@@ -3836,7 +3849,7 @@ func cliMessageResponseFromQuery(msg *query.MessageDetail) cliMessageResponse {
 func cliMessageAddresses(addrs []query.Address) []cliMessageAddress {
 	out := make([]cliMessageAddress, len(addrs))
 	for i, addr := range addrs {
-		out[i] = cliMessageAddress{Email: addr.Email, Name: addr.Name}
+		out[i] = cliMessageAddress{ParticipantID: addr.ParticipantID, Email: addr.Email, Name: addr.Name}
 	}
 	return out
 }

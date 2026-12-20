@@ -537,8 +537,9 @@ type hybridGenerationSummary struct {
 type hybridSearchItem struct {
 	MessageSummary
 
-	AttachmentNames []string `json:"attachment_names,omitzero"`
-	AttachmentCount *int     `json:"attachment_count,omitzero" nullable:"false"`
+	Participants    []store.SearchParticipant `json:"participants,omitzero"`
+	AttachmentNames []string                  `json:"attachment_names,omitzero"`
+	AttachmentCount *int                      `json:"attachment_count,omitzero" nullable:"false"`
 
 	Score            *scoreBreakdown     `json:"score,omitzero" nullable:"false"`
 	Matches          []hybridSearchMatch `json:"matches,omitempty"`
@@ -660,7 +661,9 @@ func messageDetailFromQuery(qMsg *query.MessageDetail) MessageDetail {
 
 	toAddrs := make([]string, 0, len(qMsg.To))
 	for _, a := range qMsg.To {
-		toAddrs = append(toAddrs, a.Email)
+		if a.Email != "" {
+			toAddrs = append(toAddrs, a.Email)
+		}
 	}
 	ccAddrs := make([]string, 0, len(qMsg.Cc))
 	for _, a := range qMsg.Cc {
@@ -1602,6 +1605,11 @@ func (s *Server) executeHybridSearch(
 	scope cliScope, start time.Time,
 	allowFallback bool,
 ) (string, bool) {
+	includeParticipants, err := s.includeSearchParticipants(r)
+	if err != nil {
+		s.rejectBadParam(w, err)
+		return "", true
+	}
 	reqCtx := r.Context()
 	freeText := strings.Join(parsed.TextTerms, " ")
 
@@ -1721,7 +1729,7 @@ func (s *Server) executeHybridSearch(
 	for _, m := range summaries {
 		byID[m.ID] = m
 	}
-	metadata, err := s.searchMetadata(reqCtx, hitIDs, nil, false)
+	metadata, err := s.searchMetadata(reqCtx, hitIDs, nil, store.SearchMetadataOptions{IncludeParticipants: includeParticipants})
 	if err != nil {
 		hydrationDiag := SearchPhaseDiagnostics{
 			Phase:            "hydration",
@@ -1734,7 +1742,11 @@ func (s *Server) executeHybridSearch(
 		if s.writeSearchDeadlineOrCancelError(reqCtx, w, err, "hybrid_search", mode, scoped, pageSize, hydrationDiag) {
 			return "", true
 		}
-		s.logger.Warn("hybrid attachment names failed", "ids", len(hitIDs), "error", err)
+		s.logger.Warn("hybrid search metadata failed", "ids", len(hitIDs), "error", err)
+		if includeParticipants {
+			writeError(w, http.StatusInternalServerError, "search_failed", "Failed to load search participants")
+			return "", true
+		}
 	}
 	items := make([]hybridSearchItem, 0, len(pageHits))
 	for _, h := range pageHits {
@@ -1748,6 +1760,7 @@ func (s *Server) executeHybridSearch(
 		}
 		item := hybridSearchItem{MessageSummary: toMessageSummary(msg)}
 		if extra, ok := metadata[msg.ID]; ok {
+			item.Participants = extra.Participants
 			item.AttachmentNames = extra.AttachmentNames
 			item.AttachmentCount = &extra.AttachmentCount
 		}

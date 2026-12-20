@@ -343,6 +343,9 @@ func (e ExportCLIMessagesQuery) Validate() error {
 }
 
 type SearchCLIQuery struct {
+	// IncludeParticipants Include participant IDs and addresses
+	IncludeParticipants *bool `json:"include_participants,omitempty"`
+
 	// IncludeSnippet Include attachment names and bounded FTS match context
 	IncludeSnippet *bool `json:"include_snippet,omitempty"`
 
@@ -1390,6 +1393,9 @@ type SearchMessagesQuery struct {
 
 	// Explain Include score explanation when hybrid or vector search runs
 	Explain *bool `json:"explain,omitempty"`
+
+	// IncludeParticipants Include participant IDs and addresses when vector or hybrid search runs
+	IncludeParticipants *bool `json:"include_participants,omitempty"`
 
 	// IncludeMatches Include scored semantic chunk excerpts when hybrid or vector search runs
 	IncludeMatches *bool `json:"include_matches,omitempty"`

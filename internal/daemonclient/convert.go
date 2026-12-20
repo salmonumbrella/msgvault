@@ -317,6 +317,7 @@ func cliHybridSearchResultFromGenerated(item generated.HybridSearchItem) (CLIHyb
 	}
 	out := CLIHybridSearchResult{
 		Message: query.MessageSummary{
+			Participants:      searchParticipantsFromGenerated(item.Participants),
 			ID:                item.ID,
 			SourceID:          int64Value(item.SourceID),
 			SourceMessageID:   stringValue(item.SourceMessageID),
@@ -383,8 +384,17 @@ func queryAddressesFromStrings(addresses []string) []query.Address {
 	return out
 }
 
+func searchParticipantsFromGenerated(rows []generated.SearchParticipant) []store.SearchParticipant {
+	var out []store.SearchParticipant
+	for _, row := range rows {
+		out = append(out, store.SearchParticipant{Role: row.Role, ParticipantID: row.ParticipantID, Name: row.Name, Email: row.Email})
+	}
+	return out
+}
+
 func queryMessageSummaryFromGenerated(msg generated.CLIQueryMessageSummary) query.MessageSummary {
 	return query.MessageSummary{
+		Participants:         searchParticipantsFromGenerated(msg.Participants),
 		ID:                   msg.ID,
 		SourceID:             int64Value(msg.SourceID),
 		SourceMessageID:      msg.SourceMessageID,
@@ -478,8 +488,9 @@ func cliMessageAddressesFromGenerated(addresses []generated.CliMessageAddress) [
 	out := make([]query.Address, len(addresses))
 	for i, address := range addresses {
 		out[i] = query.Address{
-			Email: address.Email,
-			Name:  address.Name,
+			ParticipantID: int64Value(address.ParticipantID),
+			Email:         address.Email,
+			Name:          address.Name,
 		}
 	}
 	return out

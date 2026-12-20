@@ -22,6 +22,21 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 )
 
+func TestOutputMessageIDOnlyAddresses(t *testing.T) {
+	peer := query.Address{ParticipantID: 42}
+	msg := &query.MessageDetail{
+		From: []query.Address{{Name: "Alex", ParticipantID: 41}},
+		To:   []query.Address{peer},
+		Cc:   []query.Address{{ParticipantID: 43}, {ParticipantID: 44, Email: "sam@example.com"}, {ParticipantID: 45}},
+	}
+	var out bytes.Buffer
+	require.NoError(t, outputMessageText(&out, msg))
+	assert.Contains(t, out.String(), "From:    Alex\n")
+	assert.NotContains(t, out.String(), "To:")
+	assert.Contains(t, out.String(), "Cc:      sam@example.com\n")
+	assert.Equal(t, []map[string]any{{"name": "", "email": "", "participant_id": int64(42)}}, messageJSONValue(msg)["to"])
+}
+
 func TestOutputMessageTextSanitizesMultilineBody(t *testing.T) {
 	assert := assert.New(t)
 	done := captureStdout(t)
@@ -244,8 +259,10 @@ func messageHTTPDaemon(t *testing.T, bodyHTML string, hidden bool) (*httptest.Se
 			"sent_at":             "2024-01-02T03:04:05Z",
 			"size_estimate":       512,
 			"has_attachments":     false,
-			"from":                []map[string]string{{"email": "alice@example.com", "name": "Alice"}},
+			"from":                []map[string]any{{"email": "alice@example.com", "name": "Alice", "participant_id": 17}},
 			"to":                  []map[string]string{{"email": "bob@example.com", "name": "Bob"}},
+			"cc":                  []map[string]any{{"email": "sam@example.com", "name": "Sam", "participant_id": 21}},
+			"bcc":                 []map[string]any{{"email": "lee@example.com", "name": "Lee", "participant_id": 35}},
 			"labels":              []string{"INBOX"},
 			"attachments":         []any{},
 			"body_text":           "Hello over HTTP",
@@ -371,6 +388,10 @@ func TestShowMessageJSONPreservesRFCMessageIDFromDaemon(t *testing.T) {
 	var decoded map[string]any
 	require.NoError(json.Unmarshal([]byte(output), &decoded))
 	assert.Equal("Case-ID@example.test", decoded["rfc822_message_id"])
+	assert.Equal([]any{map[string]any{"email": "alice@example.com", "name": "Alice", "participant_id": float64(17)}}, decoded["from"])
+	assert.Equal([]any{map[string]any{"email": "bob@example.com", "name": "Bob"}}, decoded["to"])
+	assert.Equal([]any{map[string]any{"email": "sam@example.com", "name": "Sam", "participant_id": float64(21)}}, decoded["cc"])
+	assert.Equal([]any{map[string]any{"email": "lee@example.com", "name": "Lee", "participant_id": float64(35)}}, decoded["bcc"])
 }
 
 func TestOutputMessageJSONIncludesAbsentRFCMessageID(t *testing.T) {

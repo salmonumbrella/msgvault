@@ -228,6 +228,7 @@ func TestSearchCmd_AccountFlagForwardsToRemoteHTTP(t *testing.T) {
 		requests.Add(1)
 		assert.Equal("/api/v1/cli/search", r.URL.Path, "path")
 		assert.Equal("alice@example.com", r.URL.Query().Get("account"), "account query")
+		assert.False(r.URL.Query().Has("include_participants"))
 		assert.Equal("hello", r.URL.Query().Get("q"), "query")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"results":[],"scope_label":"alice@example.com","scope_source_count":1}`))
@@ -495,7 +496,13 @@ func TestSearchCmd_FTSUsesLocalDaemonHTTPAndPreservesJSONOutput(t *testing.T) {
 	assert.Equal(1, int(searchRequests.Load()), "search endpoint calls")
 	assert.Contains(out, `"subject": "Lunch"`, "JSON output should preserve local result shape")
 	assert.Contains(out, `"hidden_text_present": true`)
-	assert.NotContains(out, `"total"`, "local JSON search output is a bare result array")
+	var hits []map[string]json.RawMessage
+	require.NoError(json.Unmarshal([]byte(out), &hits))
+	require.Len(hits, 1)
+	assert.JSONEq(`[{"participant_id":17,"name":"Alex","email":""}]`, string(hits[0]["from"]))
+	assert.JSONEq(`[{"participant_id":23,"name":"Sam","email":""},{"participant_id":21,"name":"Sam","email":""}]`, string(hits[0]["to"]))
+	assert.JSONEq(`[]`, string(hits[0]["cc"]))
+	assert.JSONEq(`[{"participant_id":35,"name":"Lee","email":"lee@example.com"}]`, string(hits[0]["bcc"]))
 }
 
 func TestSearchCmd_FTSCollectionSearchUsesDaemonHTTPAndPreservesBanner(t *testing.T) {
@@ -578,6 +585,7 @@ func searchHTTPDaemon(t *testing.T) (*httptest.Server, *atomic.Int32) {
 			}`))
 			return
 		}
+		assert.Equal(t, "true", r.URL.Query().Get("include_participants"))
 		if r.URL.Query().Get("q") != "lunch" {
 			http.Error(w, "missing query", http.StatusBadRequest)
 			return
@@ -591,7 +599,13 @@ func searchHTTPDaemon(t *testing.T) (*httptest.Server, *atomic.Int32) {
 				"subject": "Lunch",
 				"snippet": "see you there",
 				"hidden_text_present": true,
-				"from_email": "alice@example.com",
+                "participants":[
+                 {"role":"from","participant_id":17,"name":"Alex","email":""},
+                 {"role":"to","participant_id":23,"name":"Sam","email":""},
+                 {"role":"to","participant_id":21,"name":"Sam","email":""},
+                 {"role":"bcc","participant_id":35,"name":"Lee","email":"lee@example.com"}
+                ],
+                "from_email": "alice@example.com",
 				"sent_at": "2024-01-02T03:04:05Z",
 				"size_estimate": 123,
 				"has_attachments": true,

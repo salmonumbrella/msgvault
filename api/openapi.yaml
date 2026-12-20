@@ -292,6 +292,9 @@ components:
           type: string
         Name:
           type: string
+        participant_id:
+          format: int64
+          type: integer
       required:
         - Email
         - Name
@@ -1188,6 +1191,10 @@ components:
           type: string
         message_type:
           type: string
+        participants:
+          items:
+            $ref: "#/components/schemas/SearchParticipant"
+          type: array
         sent_at:
           format: date-time
           type: string
@@ -3132,6 +3139,9 @@ components:
           type: string
         name:
           type: string
+        participant_id:
+          format: int64
+          type: integer
       required:
         - email
         - name
@@ -7213,6 +7223,10 @@ components:
           type: boolean
         message_type:
           type: string
+        participants:
+          items:
+            $ref: "#/components/schemas/SearchParticipant"
+          type: array
         score:
           $ref: "#/components/schemas/ScoreBreakdown"
         sent_at:
@@ -17133,6 +17147,24 @@ components:
       required:
         - query
       type: object
+    SearchParticipant:
+      additionalProperties: true
+      properties:
+        email:
+          type: string
+        name:
+          type: string
+        participant_id:
+          format: int64
+          type: integer
+        role:
+          type: string
+      required:
+        - role
+        - participant_id
+        - name
+        - email
+      type: object
     SearchPhaseDiagnostics:
       additionalProperties: true
       properties:
@@ -19849,7 +19881,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.113.0
+  version: 5.114.0
 openapi: 3.1.0
 paths:
   /api/ping:
@@ -23912,6 +23944,11 @@ paths:
     get:
       operationId: searchCLI
       parameters:
+        - description: Include participant IDs and addresses
+          in: query
+          name: include_participants
+          schema:
+            type: boolean
         - description: Include attachment names and bounded FTS match context
           in: query
           name: include_snippet
@@ -36139,6 +36176,11 @@ paths:
         - description: Include score explanation when hybrid or vector search runs
           in: query
           name: explain
+          schema:
+            type: boolean
+        - description: Include participant IDs and addresses when vector or hybrid search runs
+          in: query
+          name: include_participants
           schema:
             type: boolean
         - description: Include scored semantic chunk excerpts when hybrid or vector search runs

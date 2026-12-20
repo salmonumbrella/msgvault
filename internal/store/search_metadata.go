@@ -7,12 +7,77 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/msgvault/internal/identityindex"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
+// SearchParticipant pairs an archive identity with its message envelope.
+type SearchParticipant struct {
+	Role          string `json:"role"`
+	ParticipantID int64  `json:"participant_id"`
+	Name          string `json:"name"`
+	Email         string `json:"email"`
+}
+
+// EligibleRecipientNameExpr keeps per-message names first while checking the
+// participant fallback fields against their own current evidence.
+// It follows recipientNameExpr's order: a relayed author's envelope address
+// precedes the participant's email, and a numeric X ID is the last label.
+func EligibleRecipientNameExpr(mrAlias, participantAlias string) string {
+	messageName := `CASE WHEN ` + FullParticipantNameWhere(participantAlias+`.id`, mrAlias+`.display_name`) +
+		` THEN NULLIF(TRIM(` + mrAlias + `.display_name), '') END`
+	displayName := `CASE WHEN ` + FullParticipantNameWhere(participantAlias+`.id`, participantAlias+`.display_name`) +
+		` THEN NULLIF(TRIM(` + participantAlias + `.display_name), '') END`
+	phone := `CASE WHEN ` + FullParticipantValueWhere(participantAlias+`.id`, `'phone'`, participantAlias+`.phone_number`) +
+		` THEN NULLIF(` + participantAlias + `.phone_number, '') END`
+	relayed := `CASE WHEN ` + mrAlias + `.is_relayed THEN NULLIF(` + mrAlias + `.email_address, '') END`
+	email := `CASE WHEN ` + FullParticipantValueWhere(participantAlias+`.id`, `'email'`, participantAlias+`.email_address`) +
+		` THEN NULLIF(` + participantAlias + `.email_address, '') END`
+	return `COALESCE(` + messageName + `, ` + displayName + `, ` + phone + `, ` + relayed + `, ` + email + `, ` + identityindex.ParticipantIdentifierExpr(participantAlias, "") + `, '')`
+}
+
+// DisplayMessageRolesCTE adds To only for a two-person direct chat whose
+// roster includes the sender. Inline records the sender twice and leaves
+// delivery to the roster. Other From-only envelopes can be system activity
+// (Chatwoot). Mentions do not specify delivery.
+func DisplayMessageRolesCTE(where string) string {
+	return messageRolesCTE(where, `
+ UNION ALL
+ SELECT rm.id, rm.source_id, 'to', peer.participant_id, NULL, NULL
+ FROM requested_messages rm
+ JOIN sources src ON src.id=rm.source_id
+ JOIN conversations c ON c.id=rm.conversation_id AND c.conversation_type='direct_chat'
+ JOIN conversation_participants sender ON sender.conversation_id=c.id AND sender.participant_id=rm.sender_id
+ JOIN conversation_participants peer ON peer.conversation_id=c.id AND peer.participant_id<>rm.sender_id
+ WHERE sender.left_at IS NULL AND peer.left_at IS NULL
+ AND (SELECT COUNT(*) FROM conversation_participants members WHERE members.conversation_id=c.id)=2
+ AND NOT EXISTS (SELECT 1 FROM message_recipients explicit_role WHERE explicit_role.message_id=rm.id
+ AND (explicit_role.recipient_type IN ('to','cc','bcc')
+      OR (explicit_role.recipient_type='from'
+          AND (src.source_type<>'inline' OR explicit_role.participant_id<>rm.sender_id))))`)
+}
+
+func searchParticipantsSQL(includeCold bool) string {
+	return DisplayMessageRolesCTE("m.id IN (%s) AND "+LexicalMessageWhere("m", includeCold)) + `
+SELECT roles.message_id, roles.recipient_type, p.id, ` + EligibleRecipientNameExpr("mr", "p") + `,
+ COALESCE(CASE WHEN mr.is_relayed THEN NULLIF(mr.email_address,'') END,
+ CASE WHEN ` + FullParticipantValueWhere("p.id", "'email'", "p.email_address") + ` THEN NULLIF(p.email_address,'') END,
+ CASE WHEN ` + FullParticipantValueWhere("p.id", "'phone'", "p.phone_number") + ` THEN p.phone_number END, '')
+FROM candidate_links roles JOIN participants p ON p.id = roles.participant_id
+LEFT JOIN message_recipients mr ON mr.id = roles.recipient_id
+ORDER BY roles.message_id, CASE WHEN roles.recipient_type = 'from' THEN 0 ELSE 1 END, roles.recipient_id`
+}
+
+// SearchMetadataOptions selects the optional fields allowed for this request.
+type SearchMetadataOptions struct {
+	IncludeSnippet      bool
+	IncludeParticipants bool
+}
+
 // SearchMetadata enriches a bounded result page without reading message bodies.
 type SearchMetadata struct {
+	Participants    []SearchParticipant
 	AttachmentNames []string
 	AttachmentCount int
 	MatchSnippet    string
@@ -25,7 +90,7 @@ type SearchMetadata struct {
 const searchMetadataSnippetSQL = `SELECT rowid, snippet(messages_fts, -1, char(1), char(2), '…', 64)
 		FROM messages_fts WHERE messages_fts MATCH ? AND rowid BETWEEN ? AND ? AND +rowid IN (%s)`
 
-func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Query, includeSnippet bool) (map[int64]SearchMetadata, error) {
+func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Query, opts SearchMetadataOptions) (map[int64]SearchMetadata, error) {
 	result := make(map[int64]SearchMetadata, len(ids))
 	// The caller's search already chose these IDs, so hydrate them exactly.
 	// Semantic hits are not filtered by room policy here; re-filtering would
@@ -55,7 +120,23 @@ func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Qu
 	if err != nil {
 		return nil, fmt.Errorf("search attachment metadata: %w", err)
 	}
-	if len(ids) == 0 || !includeSnippet || !q.HasTextTerms() || s.IsPostgreSQL() || !s.ftsSearchReadyContext(ctx) {
+	if opts.IncludeParticipants {
+		err = queryInChunksContext(ctx, s.db, ids, nil, searchParticipantsSQL(q != nil && q.IncludeCold), func(rows *loggedRows) error {
+			var id int64
+			var participant SearchParticipant
+			if err := rows.Scan(&id, &participant.Role, &participant.ParticipantID, &participant.Name, &participant.Email); err != nil {
+				return err
+			}
+			item := result[id]
+			item.Participants = append(item.Participants, participant)
+			result[id] = item
+			return nil
+		})
+		if err != nil {
+			return result, fmt.Errorf("search participants: %w", err)
+		}
+	}
+	if len(ids) == 0 || !opts.IncludeSnippet || !q.HasTextTerms() || s.IsPostgreSQL() || !s.ftsSearchReadyContext(ctx) {
 		return result, nil
 	}
 	expression := s.dialect.BuildFTSArg(q.TextTerms)

@@ -242,14 +242,15 @@ func runHTTPSearch(cmd *cobra.Command, queryStr string) (result error) {
 	started := time.Now()
 
 	resp, err := s.GetCLISearch(cmd.Context(), daemonclient.CLISearchRequest{
-		Query:          queryStr,
-		IncludeSnippet: searchJSON || searchShowSnippet,
-		Account:        searchAccount,
-		Collection:     searchCollection,
-		MessageTypes:   searchMessageTypes,
-		DeletionScope:  searchRequestDeletionScope(cmd, state.cfg),
-		Limit:          searchLimit,
-		Offset:         searchOffset,
+		Query:               queryStr,
+		IncludeParticipants: searchJSON,
+		IncludeSnippet:      searchJSON || searchShowSnippet,
+		Account:             searchAccount,
+		Collection:          searchCollection,
+		MessageTypes:        searchMessageTypes,
+		DeletionScope:       searchRequestDeletionScope(cmd, state.cfg),
+		Limit:               searchLimit,
+		Offset:              searchOffset,
 	})
 	stopStatus()
 	if err != nil {
@@ -417,6 +418,7 @@ func outputSearchResultsJSON(results []query.MessageSummary) error {
 			"attachment_count":       msg.AttachmentCount,
 			"labels":                 msg.Labels,
 		}
+		addSearchAddresses(output[i], msg.Participants)
 		if msg.AttachmentNames != nil {
 			output[i]["attachment_names"] = msg.AttachmentNames
 		}

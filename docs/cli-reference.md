@@ -3932,6 +3932,15 @@ and hybrid modes.
 msgvault search <query> [flags]
 ```
 
+`search --json`, `show-message --json` and each message in `show-thread --json`
+include `from`, `to`, `cc` and `bcc` arrays. Each address includes `name`, `email`
+and the archive’s numeric `participant_id` when available. You can pass that ID
+to `person promote` even when a chat account has no email address. Delegated
+search needs `message.read` to include these addresses. In a direct chat with
+only the sender and one peer on the roster, `to` includes that peer when no
+address rows exist. Inline also records a `from` row, so the same rule applies
+when that row matches the sender and there are no explicit recipients.
+
 | Flag | Description |
 |---|---|
 | `-n`, `--limit N` | Maximum number of results (default: 50) |

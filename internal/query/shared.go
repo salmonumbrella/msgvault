@@ -334,42 +334,34 @@ func fetchMessageLabelsDetail(ctx context.Context, db store.SQLReader, rebind re
 // tablePrefix is "" for direct SQLite or "sqlite_db." for DuckDB's sqlite_scan.
 // rebind rewrites the ? placeholders for the driver in use.
 func fetchParticipantsShared(ctx context.Context, db store.SQLReader, rebind rebindFunc, tablePrefix string, msg *MessageDetail) error {
-	rows, err := db.QueryContext(ctx, rebind(fmt.Sprintf(`
-		SELECT mr.recipient_type,
-		       COALESCE(NULLIF(`+identityindex.SenderAddressExpr("mr", "p")+`, ''), NULLIF(p.phone_number, ''), ''),
-		       %s
-		FROM %smessage_recipients mr
-		JOIN %sparticipants p ON p.id = mr.participant_id
-		WHERE mr.message_id = ?
-		  AND mr.recipient_type IN ('from', 'to', 'cc', 'bcc')
-		UNION ALL
-		SELECT 'from',
-		       COALESCE(NULLIF(p.email_address, ''), NULLIF(p.phone_number, ''), ''),
-		       COALESCE(%s, '')
-		FROM %smessages m
-		JOIN %sparticipants p ON p.id = m.sender_id
-		WHERE m.id = ?
-		  AND NOT EXISTS (
-			SELECT 1
-			FROM %smessage_recipients mr_explicit
-			WHERE mr_explicit.message_id = m.id
-			  AND mr_explicit.recipient_type = 'from'
-		  )
-	`,
-		recipientNameExprInSchema("mr", "p", tablePrefix), tablePrefix, tablePrefix,
-		participantNameExprInSchema("p", tablePrefix), tablePrefix, tablePrefix, tablePrefix,
-	)), msg.ID, msg.ID)
+	// Only the inferred peer comes from the roster. Its contact fields may
+	// have been supplied by another room with stricter visibility.
+	const peer = "roles.recipient_type='to' AND roles.recipient_id IS NULL"
+	statement := store.DisplayMessageRolesCTE("m.id = ?") + `
+		SELECT roles.recipient_type, p.id,
+		CASE WHEN ` + peer + ` THEN COALESCE(NULLIF(` + eligibleParticipantEmailExpr("p") + `, ''), ` + eligibleParticipantPhoneExpr("p") + `)
+		ELSE COALESCE(NULLIF(` + identityindex.SenderAddressExpr("mr", "p") + `, ''), NULLIF(p.phone_number, ''), '') END,
+		CASE WHEN ` + peer + ` THEN ` + eligibleParticipantNameExpr("p") + `
+		ELSE ` + recipientNameExpr("mr", "p") + ` END
+		FROM candidate_links roles
+		JOIN ` + tablePrefix + `participants p ON p.id=roles.participant_id
+		LEFT JOIN message_recipients mr ON mr.id=roles.recipient_id
+		ORDER BY roles.recipient_id, roles.recipient_type`
+	if tablePrefix != "" {
+		statement = scannerPolicySQL(statement)
+	}
+	rows, err := db.QueryContext(ctx, rebind(statement), msg.ID)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
-		var recipType, email, name string
-		if err := rows.Scan(&recipType, &email, &name); err != nil {
+		var recipType string
+		var addr Address
+		if err := rows.Scan(&recipType, &addr.ParticipantID, &addr.Email, &addr.Name); err != nil {
 			return err
 		}
-		addr := Address{Email: email, Name: name}
 		switch recipType {
 		case "from":
 			msg.From = append(msg.From, addr)

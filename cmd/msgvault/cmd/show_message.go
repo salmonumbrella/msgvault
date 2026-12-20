@@ -127,23 +127,23 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 	_, _ = fmt.Fprintln(output, "───────────────────────────────────────────────────────────────────────────────")
 
 	// From
-	if len(msg.From) > 0 {
-		_, _ = fmt.Fprintf(output, "From:    %s\n", formatAddresses(msg.From))
+	if addresses := formatAddresses(msg.From); addresses != "" {
+		_, _ = fmt.Fprintf(output, "From:    %s\n", addresses)
 	}
 
 	// To
-	if len(msg.To) > 0 {
-		_, _ = fmt.Fprintf(output, "To:      %s\n", formatAddresses(msg.To))
+	if addresses := formatAddresses(msg.To); addresses != "" {
+		_, _ = fmt.Fprintf(output, "To:      %s\n", addresses)
 	}
 
 	// CC
-	if len(msg.Cc) > 0 {
-		_, _ = fmt.Fprintf(output, "Cc:      %s\n", formatAddresses(msg.Cc))
+	if addresses := formatAddresses(msg.Cc); addresses != "" {
+		_, _ = fmt.Fprintf(output, "Cc:      %s\n", addresses)
 	}
 
 	// BCC
-	if len(msg.Bcc) > 0 {
-		_, _ = fmt.Fprintf(output, "Bcc:     %s\n", formatAddresses(msg.Bcc))
+	if addresses := formatAddresses(msg.Bcc); addresses != "" {
+		_, _ = fmt.Fprintf(output, "Bcc:     %s\n", addresses)
 	}
 
 	// Subject
@@ -195,25 +195,35 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 	return nil
 }
 
-func messageJSONValue(msg *query.MessageDetail) map[string]any {
-	// Build address arrays
-	fromAddrs := make([]map[string]string, len(msg.From))
-	for i, addr := range msg.From {
-		fromAddrs[i] = map[string]string{keyEmail: addr.Email, "name": addr.Name}
+func addressJSONValue(addr query.Address) map[string]any {
+	value := map[string]any{keyEmail: addr.Email, "name": addr.Name}
+	if addr.ParticipantID != 0 {
+		value["participant_id"] = addr.ParticipantID
 	}
-	toAddrs := make([]map[string]string, len(msg.To))
-	for i, addr := range msg.To {
-		toAddrs[i] = map[string]string{keyEmail: addr.Email, "name": addr.Name}
-	}
-	ccAddrs := make([]map[string]string, len(msg.Cc))
-	for i, addr := range msg.Cc {
-		ccAddrs[i] = map[string]string{keyEmail: addr.Email, "name": addr.Name}
-	}
-	bccAddrs := make([]map[string]string, len(msg.Bcc))
-	for i, addr := range msg.Bcc {
-		bccAddrs[i] = map[string]string{keyEmail: addr.Email, "name": addr.Name}
-	}
+	return value
+}
 
+func addressesJSONValue(addrs []query.Address) []map[string]any {
+	values := make([]map[string]any, len(addrs))
+	for i, addr := range addrs {
+		values[i] = addressJSONValue(addr)
+	}
+	return values
+}
+
+func addSearchAddresses(row map[string]any, participants []store.SearchParticipant) {
+	byRole := map[string][]map[string]any{"from": {}, "to": {}, "cc": {}, "bcc": {}}
+	for _, p := range participants {
+		if _, ok := byRole[p.Role]; ok {
+			byRole[p.Role] = append(byRole[p.Role], addressJSONValue(query.Address{ParticipantID: p.ParticipantID, Email: p.Email, Name: p.Name}))
+		}
+	}
+	for role, values := range byRole {
+		row[role] = values
+	}
+}
+
+func messageJSONValue(msg *query.MessageDetail) map[string]any {
 	// Build attachment array
 	attachments := make([]map[string]any, len(msg.Attachments))
 	for i, att := range msg.Attachments {
@@ -243,10 +253,10 @@ func messageJSONValue(msg *query.MessageDetail) map[string]any {
 		"sent_at":                msg.SentAt.Format(time.RFC3339),
 		"size_estimate":          msg.SizeEstimate,
 		"has_attachments":        msg.HasAttachments,
-		"from":                   fromAddrs,
-		"to":                     toAddrs,
-		"cc":                     ccAddrs,
-		"bcc":                    bccAddrs,
+		"from":                   addressesJSONValue(msg.From),
+		"to":                     addressesJSONValue(msg.To),
+		"cc":                     addressesJSONValue(msg.Cc),
+		"bcc":                    addressesJSONValue(msg.Bcc),
 		"labels":                 msg.Labels,
 		"attachments":            attachments,
 		"body_text":              msg.BodyText,
@@ -295,12 +305,14 @@ func outputMessageJSON(w io.Writer, msg *query.MessageDetail) error {
 }
 
 func formatAddresses(addrs []query.Address) string {
-	parts := make([]string, len(addrs))
-	for i, addr := range addrs {
-		if addr.Name != "" {
-			parts[i] = fmt.Sprintf("%s <%s>", addr.Name, addr.Email)
-		} else {
-			parts[i] = addr.Email
+	parts := make([]string, 0, len(addrs))
+	for _, addr := range addrs {
+		if addr.Name != "" && addr.Email == "" {
+			parts = append(parts, addr.Name)
+		} else if addr.Name != "" {
+			parts = append(parts, fmt.Sprintf("%s <%s>", addr.Name, addr.Email))
+		} else if addr.Email != "" {
+			parts = append(parts, addr.Email)
 		}
 	}
 	return strings.Join(parts, ", ")
