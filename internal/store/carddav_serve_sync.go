@@ -162,14 +162,16 @@ func (c *cardDAVChanges) flush(ctx context.Context, tx *loggedTx) error {
 			hash = ""
 		} else if hash == "" {
 			snap, err := c.store.loadPersonVCardSnapshotTx(ctx, tx, id)
-			if err != nil {
+			if err != nil && !errors.Is(err, errVCardSnapshotEncoding) {
 				return err
 			}
-			// A store-only tool must never silently leave a visible card stale.
-			if cardDAVBodyHash == nil {
-				return errors.New("local CardDAV renderer unavailable")
+			if err == nil {
+				// A store-only tool must never silently leave a visible card stale.
+				if cardDAVBodyHash == nil {
+					return errors.New("local CardDAV renderer unavailable")
+				}
+				hash, err = cardDAVBodyHash(snap)
 			}
-			hash, err = cardDAVBodyHash(snap)
 			if err != nil {
 				if !c.seeding {
 					return err

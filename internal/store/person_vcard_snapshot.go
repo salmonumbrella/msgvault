@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -356,12 +357,14 @@ func (s *Store) loadVCardRelationshipTypesTx(
 	return result, nil
 }
 
+var errVCardSnapshotEncoding = errors.New("encode person vCard snapshot")
+
 // personVCardSnapshotFingerprint hashes the projection-relevant view of the
 // snapshot, so the fingerprint changes exactly when projected content does.
 func personVCardSnapshotFingerprint(snapshot *PersonVCardSnapshot) (string, error) {
 	encoded, err := json.Marshal(personVCardFingerprintView(snapshot), json.Deterministic(true), json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true), jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
 	if err != nil {
-		return "", fmt.Errorf("encode person vCard snapshot: %w", err)
+		return "", fmt.Errorf("%w: %w", errVCardSnapshotEncoding, err)
 	}
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:]), nil

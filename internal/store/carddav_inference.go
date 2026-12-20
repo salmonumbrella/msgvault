@@ -223,7 +223,8 @@ func (s *Store) inferredProfileValuesTx(ctx context.Context, tx *loggedTx, perso
 		return nil, err
 	}
 	for _, category := range categories {
-		if err := add("category", category.OriginalValue, category.Envelope); err != nil {
+		// Compare exact bytes even when a legacy SQLite value is invalid UTF-8.
+		if err := add("category", []byte(category.OriginalValue), category.Envelope); err != nil {
 			return nil, err
 		}
 	}
