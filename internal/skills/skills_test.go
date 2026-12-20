@@ -94,6 +94,7 @@ func TestRender_AnalyticsCounts(t *testing.T) {
 		"4 messages", "2 conversations", "3 people", "1 unique file",
 		"SELECT DISTINCT from_email", "AND from_email <> ''",
 		"msgvault person directory --address <email> --json",
+		"same address and `--cursor <next_cursor>` until `next_cursor` is absent",
 		"msgvault person identities <person_id> --json", "exact email match",
 		"different confirmed person", "unresolved addresses",
 		"msgvault show-message <id> --json", "content_hash", "missing hashes",
