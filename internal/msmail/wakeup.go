@@ -31,7 +31,7 @@ func (c *Client) Changed(ctx context.Context, st *store.Store, sourceID int64) (
 		}
 		for link != "" {
 			page, err := c.DeltaPage(ctx, link)
-			if errors.Is(err, msgraph.ErrGone) {
+			if errors.Is(err, msgraph.ErrGone) || errors.Is(err, msgraph.ErrNotFound) {
 				break
 			}
 			if err != nil {

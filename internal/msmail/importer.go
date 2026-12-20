@@ -106,17 +106,21 @@ func Import(ctx context.Context, st *store.Store, c *Client, opts Options, log *
 		mergeCursors(cursors, cp.CursorBefore.String)
 	}
 
-	rederive.Heal(ctx, log, st, src)
 	var syncID int64
 	if opts.Bound != nil {
 		syncID, err = opts.Bound.Execution.StartSyncContext(ctx, SourceType, "")
 	} else {
+		rederive.Heal(ctx, log, st, src)
 		syncID, err = st.StartSync(src.ID, SourceType)
 	}
 	if err != nil {
 		return nil, err
 	}
 	st = st.ScopedToSync(src.ID, syncID)
+	if opts.Bound != nil {
+		// Only the run transaction can rule out source replacement after Current.
+		rederive.Heal(ctx, log, st, src)
+	}
 	checkpoint := func() *store.Checkpoint {
 		blob, _ := json.Marshal(cursors, json.Deterministic(true))
 		return &store.Checkpoint{

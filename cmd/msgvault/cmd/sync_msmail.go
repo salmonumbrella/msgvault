@@ -80,6 +80,22 @@ func scheduledMSMail(ctx context.Context, src *store.Source, s *store.Store, sta
 	// Cron and wake imports share the mailbox budget with delta checks.
 	// Wait before taking source ownership, so cancellation leaves no run.
 	if gate := state.graphMailGates[src.ID]; gate != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if binding == nil {
+			// Cron selects the current incarnation, even after a listener retired.
+			// Pin it across the wait so this pass cannot recreate a removed source.
+			current, token, err := s.BindEmailPushSource(ctx, src.ID)
+			if err != nil {
+				return nil, err
+			}
+			if current.SourceType != sourceTypeMSMail || current.Identifier != src.Identifier {
+				return nil, errEmailPushBinding
+			}
+			binding = &emailPushBinding{sourceID: src.ID, sourceType: sourceTypeMSMail, identifier: src.Identifier, token: token}
+		}
+
 		select {
 		case gate <- struct{}{}:
 			defer func() { <-gate }()
@@ -90,7 +106,7 @@ func scheduledMSMail(ctx context.Context, src *store.Source, s *store.Store, sta
 	var bound *msmail.BoundImport
 	if binding != nil {
 		var execution *store.SyncExecution
-		execution, err = s.AcquireSyncExecutionContext(ctx, binding.sourceID)
+		execution, err = s.AcquireEmailPushExecution(ctx, binding.sourceID, binding.token)
 		if err != nil {
 			return nil, err
 		}
