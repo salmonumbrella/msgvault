@@ -484,6 +484,77 @@ selected person's current fields with `get_person_profile`. Attribute values
 retain their `source` and `active_from` provenance. Private Notes remain in the
 separate `get_person_notes` tool.
 
+## Confirm payment instructions
+
+Save instructions you have checked against an archived message. For example,
+put the following JSON in a private file named `method.json`. Use your own
+message ID and handle.
+
+```json
+{"message_id":42,"instructions":{"method":"venmo","handle":"@example","note":"Shared expenses"}}
+```
+
+```bash
+msgvault person payment add 7 < method.json
+msgvault person payment list 7
+msgvault person payment edit 7 12 < replacement.json
+msgvault person payment retire 7 13
+```
+
+Add each independent method separately. To replace version 12, supply a complete
+record with the same method and fresh evidence in `replacement.json`. The command
+returns the new ID. Retiring version 13 ends it without a replacement.
+An outdated version ID fails without changing the history.
+
+Use a `handle` for `zelle`, `interac`, `cash_app`, `venmo`, `paypal`, `wise` or
+`other`. For a wire, supply `account` or `iban`. All wire fields are strings
+so leading zeros survive.
+
+```json
+{
+  "message_id": 52,
+  "attachment_id": 8,
+  "valid_from": "2026-05-12T00:00:00Z",
+  "instructions": {
+    "method": "wire",
+    "wire": {
+      "beneficiary": "Alex Example",
+      "bank_name": "Example Bank",
+      "account": "000123",
+      "routing": "000456",
+      "currency": "USD"
+    }
+  }
+}
+```
+
+Other optional wire fields include `bank_address`, `swift_bic`, `transit`,
+`institution`, `intermediary_bank` and `reference`. An optional `attachment_id`
+must belong to the message. The effective date defaults to the message time.
+The archive retains the sender and date even if the source is removed.
+
+The JSON list shows current versions before retired ones. Each group puts
+senders currently linked to the person first, then sorts by newest effective
+date and highest ID. A linked sender (`sender_bound`) does not authenticate
+payment instructions. Check changes independently before sending money.
+
+The database and list output contain **full account details**. Keep input files,
+terminal output and backups private. Each successful list records the person
+UID, time, owner role and number of versions returned, including zero. If the
+receipt fails, the daemon withholds the list. Direct database access and
+privileged owner SQL fall outside this audit. Payment records stay out of
+profile fields, CardDAV, semantic search, ordinary exports and MCP. Deleting a
+person permanently removes their payment history and keeps the read receipts.
+
+### Payment API
+
+API schema `5.114.0` adds owner-only routes under `/api/v1/people/{id}/payments`.
+`GET` records a read receipt and returns a `versions` array with full account
+details. `POST` adds an independent method. Append `/{version_id}` for `PUT`
+to replace a current version or `DELETE` to retire it. Mutations return
+`{"id":13}` with the new or retired version ID. A stale or mismatched version
+returns HTTP 409.
+
 ## Keep private notes
 
 In **People → Details**, select **More fields** to add notes, pronunciation, and

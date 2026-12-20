@@ -201,6 +201,10 @@ var operationPolicies = map[string]OperationPolicy{
 
 	"appendPersonNote":     {},
 	"clearPersonAttribute": {},
+	"listPersonPayments":   {},
+	"addPersonPayment":     {},
+	"editPersonPayment":    {},
+	"retirePersonPayment":  {},
 	"listPersonAttributes": {},
 	"setPersonAttribute":   {},
 

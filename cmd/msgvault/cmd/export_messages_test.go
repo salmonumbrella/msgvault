@@ -446,6 +446,12 @@ func TestExportMessagesCommandPersonScopeUsesBoundParticipants(t *testing.T) {
 		_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET sender_id = ? WHERE source_id = ? AND source_message_id = ?`), id, source.ID, key)
 		requirements.NoError(err)
 	}
+	var evidence int64
+	requirements.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(
+		"SELECT id FROM messages WHERE source_id = ? AND sender_id = ?"), source.ID, alice).Scan(&evidence))
+	_, err = st.WritePersonPayment(t.Context(), person.ID, 0, &store.PersonPaymentInput{MessageID: evidence,
+		Instructions: store.PaymentInstructions{Method: "other", Handle: "private-sentinel"}})
+	requirements.NoError(err)
 	personIDText := strconv.FormatInt(person.ID, 10)
 	for _, selector := range []string{personIDText, "0", "-1", "999999", ""} {
 		t.Run(selector, func(t *testing.T) {
@@ -463,6 +469,7 @@ func TestExportMessagesCommandPersonScopeUsesBoundParticipants(t *testing.T) {
 				return
 			}
 			requirements.NoError(err)
+			assertions.NotContains(output.String(), "private-sentinel")
 			rows := decodeExportMessageRecords(t, output.Bytes())
 			requirements.Len(rows, 5)
 			assertions.Equal("0", rows[2]["id"])

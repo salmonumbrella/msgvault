@@ -4716,6 +4716,18 @@ current evidence before accepting a proposal. See the
 [people guide](usage/people.md#optional-identity-scoring) for consent and
 provider boundaries.
 
+### person payment
+
+| Command | Result |
+|---|---|
+| `person payment list <person-id>` | Record a receipt and print full current and past instructions as JSON |
+| `person payment add <person-id>` | Read a confirmed method from JSON on stdin and print its ID |
+| `person payment edit <person-id> <version-id>` | Read a complete same-method replacement from stdin and print its new ID |
+| `person payment retire <person-id> <version-id>` | Close a current version and print its ID |
+
+See [Confirm payment instructions](usage/people.md#confirm-payment-instructions)
+for source requirements, wire fields and privacy limits.
+
 ### person notes
 
 Read, replace, or append private Notes while keeping earlier values:

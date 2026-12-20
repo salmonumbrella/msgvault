@@ -264,6 +264,7 @@ string when checking already-imported source items.
 | Table family | What it preserves |
 |---|---|
 | `persons`, `person_participants` | Durable profiles and their bindings to observed participants |
+| `person_payment_versions`, `person_payment_reads` | Confirmed instructions, source snapshots and owner read receipts |
 | `attribute_definitions`, `person_attribute_values` | Typed profile fields, values, and history |
 | `organizations`, `employments`, `person_relationships` | Organization profiles, employment history, and dated relationships |
 | `person_fact_*` | Evidence, claims, resolutions, decisions, and pins |
