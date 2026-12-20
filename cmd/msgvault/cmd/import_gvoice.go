@@ -100,35 +100,37 @@ func runImportGvoice(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Println()
 
-	summary, err := client.Import(ctx, s, src.ID)
-	if err != nil {
-		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
-			fmt.Println("\nImport interrupted.")
-			printGvoiceSummary(summary, startTime)
-			return rebuildCacheAfterWrite(ctx, cfg.DatabaseDSN(), state)
-		}
-		importErr := fmt.Errorf("import failed: %w", err)
-		if summary != nil && summary.MessagesImported > 0 {
-			return errors.Join(importErr, rebuildCacheAfterWrite(ctx, cfg.DatabaseDSN(), state))
-		}
-		return importErr
+	summary, importErr := client.Import(ctx, s, src.ID)
+	interrupted := importErr != nil && importErr == ctx.Err()
+	var result error
+	if importErr != nil && !interrupted {
+		result = fmt.Errorf("import failed: %w", importErr)
 	}
 
-	phone := client.Identifier()
-	// The import committed. A stop request that lands now must not skip
-	// recording the owner or the migration that follows.
-	post := context.WithoutCancel(ctx)
-	// Auto-default-identity must run BEFORE the legacy migration
-	// retry — see comment in account_identity.go.
-	if !noDefaultIdentityImportGVoice && strings.HasPrefix(phone, "+") {
-		identityops.ConfirmDefaultIdentity(post, cmd.OutOrStdout(), s, src.ID, phone, phone, "phone-e164", state.logger)
-	}
-	if err := runPostSourceCreateMigrationsForInvocation(post, s, state); err != nil {
-		return fmt.Errorf("post-source-create migrations: %w", err)
+	if importErr == nil || (summary != nil && summary.MessagesImported > 0) {
+		// A later failure or stop request must not skip owner setup for committed messages.
+		post := context.WithoutCancel(ctx)
+		phone := client.Identifier()
+		// Auto-default-identity must run BEFORE the legacy migration
+		// retry — see comment in account_identity.go.
+		if !noDefaultIdentityImportGVoice && strings.HasPrefix(phone, "+") {
+			identityops.ConfirmDefaultIdentity(post, cmd.OutOrStdout(), s, src.ID, phone, phone, "phone-e164", state.logger)
+		}
+		if err := runPostSourceCreateMigrationsForInvocation(post, s, state); err != nil {
+			result = errors.Join(result, fmt.Errorf("post-source-create migrations: %w", err))
+		}
 	}
 
-	printGvoiceSummary(summary, startTime)
-	return rebuildCacheAfterWrite(ctx, cfg.DatabaseDSN(), state)
+	if interrupted {
+		fmt.Println("\nImport interrupted.")
+	} else if result == nil {
+		fmt.Println("\nGoogle Voice import complete!")
+	}
+	if result == nil {
+		printGvoiceSummary(summary, startTime)
+	}
+	// Conversation and participant writes survive even a first-batch rollback.
+	return errors.Join(result, rebuildCacheAfterWrite(ctx, cfg.DatabaseDSN(), state))
 }
 
 func buildGvoiceOpts(logger *slog.Logger) ([]gvoice.ClientOption, error) {
@@ -186,8 +188,7 @@ func printGvoiceSummary(
 		return
 	}
 	elapsed := time.Since(startTime)
-	fmt.Println()
-	fmt.Println("Google Voice import complete!")
+
 	fmt.Printf("  Duration:         %s\n", elapsed.Round(time.Second))
 	fmt.Printf(
 		"  Messages:         %d imported\n",

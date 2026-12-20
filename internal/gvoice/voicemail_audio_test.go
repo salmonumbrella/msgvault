@@ -527,7 +527,7 @@ func TestImportVoicemailRespectsDateFilterAndLimit(t *testing.T) {
 	assert.Equal(sourceMessageID(t, "leading-space-src.html"), onlyMessageSourceID(t, st))
 }
 
-func writeVoice(t *testing.T, fixtures ...voicemailFixture) string {
+func writeVoice(t testing.TB, fixtures ...voicemailFixture) string {
 	t.Helper()
 	require := require.New(t)
 	voice := t.TempDir()

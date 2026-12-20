@@ -1,6 +1,7 @@
 package gvoice
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -34,12 +35,6 @@ type Client struct {
 	logger         *slog.Logger
 	pageSize       int
 	attachmentsDir string
-
-	// LRU cache for parsed HTML files (avoid re-parsing when
-	// consecutive messages come from the same file)
-	lastFilePath string
-	lastMessages []textMessage
-	lastGroupPar []string
 }
 
 // ClientOption configures a Client.
@@ -196,7 +191,7 @@ func (c *Client) Import(
 				size = min(size, c.limit-imported)
 			}
 			var batch []*preparedText
-			raw := make(map[string][]byte)
+			files := make(map[string]*textFile)
 			end := i + size
 			for ; i < end; i++ {
 				e := &c.index[i]
@@ -206,24 +201,13 @@ func (c *Client) Import(
 				if err := ctx.Err(); err != nil {
 					return finish(err)
 				}
-				text, err := c.prepareTextEntry(ctx, s, sourceID, e, ownerID,
+				text, err := c.prepareTextEntry(ctx, s, sourceID, e, ownerID, files,
 					phoneCache, nameEvidenceCache, convCache, summary)
 				if err != nil {
 					c.logger.Warn("failed to prepare text entry", "id", e.ID, "error", err)
 					summary.Skipped++
 					continue
 				}
-				// Every message in a thread stores the same Takeout HTML.
-				if _, ok := raw[e.FilePath]; !ok {
-					data, err := os.ReadFile(e.FilePath)
-					if err != nil {
-						c.logger.Warn("failed to read text HTML", "id", e.ID, "error", err)
-						summary.Skipped++
-						continue
-					}
-					raw[e.FilePath] = data
-				}
-				text.raw = raw[e.FilePath]
 				batch = append(batch, text)
 			}
 			if len(batch) == 0 {
@@ -256,7 +240,7 @@ func (c *Client) Import(
 		}
 	}
 
-	return finish(nil)
+	return finish(ctx.Err())
 }
 
 func (c *Client) ensureLabels(
@@ -277,7 +261,14 @@ func (c *Client) ensureLabels(
 	return labels, nil
 }
 
+type textFile struct {
+	raw               []byte
+	messages          []textMessage
+	groupParticipants []string
+}
+
 type preparedText struct {
+	labels  []string
 	message store.Message
 	body    string
 	raw     []byte
@@ -292,18 +283,26 @@ func (c *Client) prepareTextEntry(
 	sourceID int64,
 	entry *indexEntry,
 	ownerID int64,
+	files map[string]*textFile,
 	phoneCache map[string]int64,
 	nameEvidenceCache map[string]struct{},
 	convCache map[string]int64,
 	summary *ImportSummary,
 ) (*preparedText, error) {
-	messages, groupParticipants, err := c.getCachedMessages(
-		entry.FilePath,
-	)
-	if err != nil {
-		return nil, err
+	file := files[entry.FilePath]
+	if file == nil {
+		raw, err := os.ReadFile(entry.FilePath)
+		if err != nil {
+			return nil, err
+		}
+		messages, group, err := parseTextHTML(bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		file = &textFile{raw: raw, messages: messages, groupParticipants: group}
+		files[entry.FilePath] = file
 	}
-
+	messages := file.messages
 	if entry.MessageIndex >= len(messages) {
 		return nil, fmt.Errorf(
 			"message index %d out of range (file has %d messages)",
@@ -352,13 +351,13 @@ func (c *Client) prepareTextEntry(
 		}
 	}
 
-	text := &preparedText{body: msg.Body, from: senderID}
+	text := &preparedText{body: msg.Body, from: senderID, raw: file.raw, labels: entry.Labels}
 	text.members = []int64{senderID, ownerID}
 	if contactID != senderID {
 		text.members = append(text.members, contactID)
 	}
 	var groupIDs []int64
-	for _, phone := range groupParticipants {
+	for _, phone := range file.groupParticipants {
 		pid, err := c.resolveParticipant(ctx, s, sourceID, phone, "", false,
 			phoneCache, nameEvidenceCache, summary)
 		if err != nil {
@@ -371,7 +370,7 @@ func (c *Client) prepareTextEntry(
 	text.members = append(text.members, groupIDs...)
 	if msg.IsMe {
 		text.from = ownerID
-		if entry.FileType == fileTypeGroup && len(groupParticipants) > 0 {
+		if entry.FileType == fileTypeGroup && len(file.groupParticipants) > 0 {
 			text.to = groupIDs
 		} else if contactID > 0 {
 			text.to = []int64{contactID}
@@ -487,7 +486,10 @@ func writeText(ctx context.Context, s *store.Store, text *preparedText, labelIDs
 		return 0, fmt.Errorf("write recipients: %w", err)
 	}
 
-	ids := []int64{labelIDs["sms"]}
+	var ids []int64
+	for _, label := range text.labels {
+		ids = append(ids, labelIDs[label])
+	}
 	if text.message.HasAttachments {
 		ids = append(ids, labelIDs["mms"])
 	}
@@ -1080,33 +1082,6 @@ func (c *Client) indexCallFile(
 		FileType:  ft,
 		Labels:    []string{label},
 	}, nil
-}
-
-// getCachedMessages returns parsed messages for a file, using a
-// simple LRU cache.
-func (c *Client) getCachedMessages(
-	filePath string,
-) ([]textMessage, []string, error) {
-	if c.lastFilePath == filePath {
-		return c.lastMessages, c.lastGroupPar, nil
-	}
-
-	f, err := os.Open(filePath)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = f.Close() }()
-
-	messages, groupParticipants, err := parseTextHTML(f)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	c.lastFilePath = filePath
-	c.lastMessages = messages
-	c.lastGroupPar = groupParticipants
-
-	return messages, groupParticipants, nil
 }
 
 func nullStr(s string) sql.NullString {

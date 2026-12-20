@@ -1,7 +1,9 @@
 package gvoice
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,18 +15,9 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
-func newTextTakeoutDir(t testing.TB) string {
-	t.Helper()
-	dir := t.TempDir()
-	require.NoError(t, os.Mkdir(filepath.Join(dir, "Calls"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "Phones.vcf"), []byte(
-		"BEGIN:VCARD\nVERSION:3.0\nitem1.TEL:+12025550100\nitem1.X-ABLabel:Google Voice\nEND:VCARD\n"), 0o600))
-	return dir
-}
-
 func textTakeout(t testing.TB, count int) string {
 	t.Helper()
-	dir := newTextTakeoutDir(t)
+	dir := writeVoice(t)
 	var html strings.Builder
 	html.WriteString(`<html><body><div class="hChatLog hfeed">`)
 	for i := range count {
@@ -36,6 +29,41 @@ func textTakeout(t testing.TB, count int) string {
 	path := filepath.Join(dir, "Calls", "Peer - Text - 2024-01-02T03_00_00Z.html")
 	require.NoError(t, os.WriteFile(path, []byte(html.String()), 0o600))
 	return dir
+}
+
+type cancelOnVoiceWarning struct {
+	slog.Handler
+	cancel context.CancelFunc
+}
+
+func (h cancelOnVoiceWarning) Enabled(_ context.Context, level slog.Level) bool {
+	return level >= slog.LevelWarn
+}
+
+func (h cancelOnVoiceWarning) Handle(context.Context, slog.Record) error {
+	h.cancel()
+	return nil
+}
+
+func TestTextBatchCancelOnLastSkippedEntry(t *testing.T) {
+	st := testutil.NewSQLiteTestStore(t)
+	_, err := st.DB().ExecContext(t.Context(), `CREATE TRIGGER reject_conversation BEFORE INSERT ON conversations
+		BEGIN SELECT RAISE(ABORT, 'reject conversation'); END`)
+	require.NoError(t, err)
+
+	// Interrupt as the importer reports the only entry's preparation failure.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	logger := slog.New(cancelOnVoiceWarning{slog.DiscardHandler, cancel})
+	client := newVoiceClient(t, textTakeout(t, 1), "", WithLogger(logger))
+	source, err := st.GetOrCreateSourceContext(ctx, "google_voice", client.Identifier())
+	require.NoError(t, err)
+	summary, err := client.Import(ctx, st, source.ID)
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.NotNil(t, summary)
+	assert.Equal(t, 1, summary.Skipped)
+	assert.Zero(t, summary.MessagesImported)
+	assert.ErrorIs(t, err, context.Canceled)
 }
 
 func TestTextBatchFailure(t *testing.T) {
@@ -92,8 +120,6 @@ func TestTextBatchMissingOriginal(t *testing.T) {
 	require.NoError(t, client.buildIndex())
 	require.Len(t, client.index, 2)
 	path := client.index[0].FilePath
-	_, _, err := client.getCachedMessages(path)
-	require.NoError(t, err)
 	require.NoError(t, os.Remove(path))
 
 	summary, err := clientImport(t, client, st)
