@@ -174,7 +174,7 @@ func TestImporterImportsSMSMMSCallsAndIsIdempotent(t *testing.T) {
 	assert.Zero(t, summary.CallsImported)
 	assert.Len(t, summary.MessageIDs, 1)
 	assertMessageCount(t, f.Store, 4)
-	assertRawFormats(t, f.Store, RawFormat, 4)
+	assertRawFormats(t, f.Store, 4)
 	var processed, added int
 	require.NoError(f.Store.DB().QueryRowContext(t.Context(), `SELECT messages_processed, messages_added FROM sync_runs ORDER BY id DESC LIMIT 1`).Scan(&processed, &added))
 	assert.Equal(t, 5, processed)
@@ -210,7 +210,7 @@ func TestImporterContinuesWhenFTSUpsertFails(t *testing.T) {
 	require.NoError(t, err, "ImportPath")
 	assert.Equal(t, 1, summary.SMSImported, "summary = %#v", summary)
 	assertMessageCount(t, f.Store, 1)
-	assertRawFormats(t, f.Store, RawFormat, 1)
+	assertRawFormats(t, f.Store, 1)
 	if f.Store.FTS5Available() {
 		_, err = f.Store.DB().ExecContext(t.Context(), ftsSchema)
 		require.NoError(t, err)
@@ -331,10 +331,10 @@ func assertMessageCount(t *testing.T, st *store.Store, want int) {
 	require.Equal(t, want, got, "message count")
 }
 
-func assertRawFormats(t *testing.T, st *store.Store, format string, want int) {
+func assertRawFormats(t *testing.T, st *store.Store, want int) {
 	t.Helper()
 	var got int
-	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT COUNT(*) FROM message_raw WHERE raw_format = ?`), format).Scan(&got), "count raw formats")
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT COUNT(*) FROM message_raw WHERE raw_format = ?`), RawFormat).Scan(&got), "count raw formats")
 	require.Equal(t, want, got, "raw format count")
 }
 
@@ -632,7 +632,7 @@ func TestSMSBatchRollsBackOnlyFailedMessage(t *testing.T) {
 	assert.Equal(t, 2, summary.RecordsProcessed)
 	assert.Len(t, summary.MessageIDs, 2)
 	assertMessageCount(t, f.Store, 2)
-	assertRawFormats(t, f.Store, RawFormat, 2)
+	assertRawFormats(t, f.Store, 2)
 	var processed, added int
 	require.NoError(t, f.Store.DB().QueryRowContext(ctx,
 		`SELECT messages_processed, messages_added FROM sync_runs WHERE status = 'failed'`).Scan(&processed, &added))
@@ -662,7 +662,7 @@ func TestSMSBatchDuplicateBeforeMalformedXML(t *testing.T) {
 	assert.Equal(t, 3, summary.RecordsProcessed)
 	assert.Equal(t, 2, summary.SMSImported)
 	assert.Len(t, summary.MessageIDs, 2)
-	assertRawFormats(t, f.Store, RawFormat, 2)
+	assertRawFormats(t, f.Store, 2)
 }
 
 func TestSMSBatchFailedCommitDoesNotAdvanceCheckpoint(t *testing.T) {
@@ -721,5 +721,5 @@ func TestSMSBatchSkipsMalformedRecords(t *testing.T) {
 	assert.Equal(t, 2, summary.RecordsProcessed)
 	assert.Len(t, summary.MessageIDs, 2)
 	assertMessageCount(t, f.Store, 2)
-	assertRawFormats(t, f.Store, RawFormat, 2)
+	assertRawFormats(t, f.Store, 2)
 }

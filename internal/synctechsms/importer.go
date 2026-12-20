@@ -284,10 +284,9 @@ func (i *Importer) importRecord(ctx context.Context, sourceID int64, record Reco
 		summary.MessageIDs = append(summary.MessageIDs, id)
 	}
 	if id != 0 && isNew {
-		switch record.Kind {
-		case RecordMMS:
+		if record.Kind == RecordMMS {
 			summary.MMSImported++
-		case RecordCall:
+		} else {
 			summary.CallsImported++
 		}
 	}
