@@ -91,3 +91,41 @@ func TestReplyTargetArchiveIdentity(t *testing.T) {
 	_, err = ResolveReplyTarget(ctx, st, id)
 	assert.ErrorIs(t, err, store.ErrMessageNotFound)
 }
+
+func TestReplyTargetUnfollowedIssueOrPR(t *testing.T) {
+	ctx := t.Context()
+	thread := threadState{RepoID: 123, Number: 8}
+	st, ids := archiveReplyFixture(t, thread, []threadMessage{
+		{key: "issue:20", kind: "github_thread", body: "Opening", raw: jsontext.Value(`{"id":20,"number":8}`)},
+	})
+	source, err := st.GetOrCreateSourceContext(ctx, SourceType, "1")
+	require.NoError(t, err)
+	for _, closedAt := range []time.Time{{}, time.Now().Add(-24 * time.Hour)} {
+		thread.ClosedAt = closedAt
+		require.NoError(t, unfollow(ctx, st, source.ID, thread))
+		got, err := ResolveReplyTarget(ctx, st, ids["issue:20"])
+		require.ErrorContains(t, err, "deleted or inaccessible")
+		assert.Zero(t, got)
+	}
+
+	thread.ClosedAt = time.Now().Add(-closedFollowWindow - time.Hour)
+	require.NoError(t, unfollow(ctx, st, source.ID, thread))
+	got, err := ResolveReplyTarget(ctx, st, ids["issue:20"])
+	require.NoError(t, err)
+	assert.Equal(t, "top-level timeline comment", got.Destination)
+}
+
+func TestReplyTargetRejectsNullDiscussionState(t *testing.T) {
+	ctx := t.Context()
+	st, ids := archiveReplyFixture(t, threadState{Discussion: true, NodeID: "D1"}, []threadMessage{
+		{key: "discussion:D1", kind: "github_thread", body: "Opening", raw: jsontext.Value(`{"id":"D1"}`)},
+	})
+	id := ids["discussion:D1"]
+	rows, err := st.GetArchivedMessagesSummariesByIDsContext(ctx, []int64{id})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.NoError(t, st.SetConversationMetadataContext(ctx, rows[0].ConversationID, sql.NullString{String: `{"github_v1":null}`, Valid: true}))
+	got, err := ResolveReplyTarget(ctx, st, id)
+	require.ErrorContains(t, err, "invalid archived GitHub thread metadata")
+	assert.Zero(t, got)
+}

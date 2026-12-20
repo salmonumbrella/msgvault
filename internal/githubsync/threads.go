@@ -40,6 +40,10 @@ type threadState struct {
 // polled for late replies.
 const closedFollowWindow = 30 * 24 * time.Hour
 
+func (t threadState) pastFollowWindow() bool {
+	return !t.Discussion && !t.ClosedAt.IsZero() && time.Since(t.ClosedAt) > closedFollowWindow
+}
+
 // fresh reports discovered activity newer than what the archive handled.
 func (t threadState) fresh() bool { return t.discovered.After(t.ActivityAt) }
 
@@ -122,5 +126,5 @@ func decodeThreadMetadata(raw sql.NullString, state *threadState) bool {
 		return false
 	}
 	value, ok := obj["github_v1"]
-	return !ok || json.Unmarshal(value, state) == nil
+	return !ok || (value.Kind() == '{' && json.Unmarshal(value, state) == nil)
 }
