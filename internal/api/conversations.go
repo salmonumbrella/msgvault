@@ -199,6 +199,7 @@ func (s *Server) handleGetConversation(w http.ResponseWriter, r *http.Request) {
 			Body:             message.Body,
 			BodyHTML:         s.archivedRemoteImageHTML(r.Context(), message.ID, message.BodyHTML),
 			BodyOmitted:      message.BodyOmitted,
+			BeeperStatus:     message.BeeperStatus,
 			IsFromMe:         message.IsFromMe,
 			Attachments:      make([]AttachmentInfo, 0, len(message.Attachments)),
 		}

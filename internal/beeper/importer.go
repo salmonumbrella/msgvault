@@ -2029,6 +2029,13 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			m := &page.Items[i]
 			if m.Timestamp.Before(cutoff) {
 				reachedCutoff = true
+				// Older rows already on this page can gain receipts. Do not
+				// ingest older history or follow another page for them.
+				if prior, ok := archived[m.ID]; ok && cc.ownsMessage(m) {
+					if err := imp.refreshStatus(ctx, cc.opts.AccountID, prior.ID, m); err != nil {
+						return err
+					}
+				}
 				continue
 			}
 			if !cc.ownsMessage(m) {
@@ -2040,6 +2047,10 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 					return err
 				}
 				if unchanged {
+					// Raw JSON can predate the receipt projection.
+					if err := imp.refreshStatus(ctx, cc.opts.AccountID, prior.ID, m); err != nil {
+						return err
+					}
 					// A reply archived before its parent links to nothing.
 					// Retry the link until the parent arrives; the chat's
 					// buffered pairs flush after the walk.
@@ -2364,6 +2375,9 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Messa
 		return err
 	}
 	if err := imp.persistReactions(ctx, cc.convID, messageID, m, sum); err != nil {
+		return err
+	}
+	if err := imp.refreshStatus(ctx, cc.opts.AccountID, messageID, m); err != nil {
 		return err
 	}
 	// Archive the exact original message JSON. m.Raw is captured verbatim at

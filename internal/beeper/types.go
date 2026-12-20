@@ -173,6 +173,11 @@ type Message struct {
 	LinkedMessageID string       `json:"linkedMessageID"` // reply target (or reaction target for REACTION events)
 	Mentions        []string     `json:"mentions"`        // mentioned user IDs or "@room"; null for legacy messages
 	Reactions       []Reaction   `json:"reactions"`
+
+	// Optional receipt shapes vary by bridge. Decode independently of content.
+	SendStatus jsontext.Value `json:"sendStatus,omitempty"`
+	Seen       jsontext.Value `json:"seen,omitempty"`
+
 	// Raw holds the exact original JSON for this message, captured during decode
 	// (see UnmarshalJSON). It is archived verbatim so no API field is lost to
 	// our partial struct modelling.

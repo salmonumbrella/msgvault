@@ -889,6 +889,7 @@ type cliMessageResponse struct {
 	SenderAuth           *senderauth.Verdict       `json:"sender_auth,omitempty"`
 	RelatedMessageID     *int64                    `json:"related_message_id,omitempty"`
 	Calendar             *store.CalendarProjection `json:"calendar,omitempty"`
+	BeeperStatus         *store.BeeperStatus       `json:"beeper_status,omitempty"`
 	ID                   int64                     `json:"id"`
 	SourceMessageID      string                    `json:"source_message_id"`
 	RFC822MessageID      string                    `json:"rfc822_message_id,omitempty"`
@@ -3805,6 +3806,7 @@ func cliMessageResponseFromQuery(msg *query.MessageDetail) cliMessageResponse {
 		Readout:              msg.Readout,
 		SenderAuth:           msg.SenderAuth,
 		Calendar:             msg.Calendar,
+		BeeperStatus:         msg.BeeperStatus,
 		ID:                   msg.ID,
 		SourceMessageID:      msg.SourceMessageID,
 		RFC822MessageID:      msg.RFC822MessageID,
