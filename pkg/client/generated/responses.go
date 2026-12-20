@@ -1591,6 +1591,18 @@ type GetHealthResponse = HealthResponse
 
 type GetHealthErrorResponse = ErrorResponse
 
+type GetIdentifierHistoryResponse = IdentifierHistory
+
+type GetIdentifierHistoryErrorResponse = ErrorResponse
+
+type BackfillIdentifiersResponse = IdentifierUpdate
+
+type BackfillIdentifiersErrorResponse = ErrorResponse
+
+type ReviewIdentifierResponse = IdentifierUpdate
+
+type ReviewIdentifierErrorResponse = ErrorResponse
+
 type RefreshIdentityCacheResponse = IdentityLinkResponse
 
 type RefreshIdentityCacheErrorResponse = ErrorResponse
@@ -5947,6 +5959,30 @@ type GetHealthResp struct {
 	StatusCode   int
 	JSON200      *GetHealthResponse
 	JSONDefault  *GetHealthErrorResponse
+}
+
+type GetIdentifierHistoryResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetIdentifierHistoryResponse
+	JSONDefault  *GetIdentifierHistoryErrorResponse
+}
+
+type BackfillIdentifiersResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *BackfillIdentifiersResponse
+	JSONDefault  *BackfillIdentifiersErrorResponse
+}
+
+type ReviewIdentifierResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ReviewIdentifierResponse
+	JSONDefault  *ReviewIdentifierErrorResponse
 }
 
 type RefreshIdentityCacheResp struct {

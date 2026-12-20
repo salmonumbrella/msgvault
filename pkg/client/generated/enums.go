@@ -1244,6 +1244,23 @@ func (h HexRemoteResultStatus) Validate() error {
 	}
 }
 
+type IdentifierReviewDecision string
+
+const (
+	Acknowledge IdentifierReviewDecision = "acknowledge"
+	Dismiss     IdentifierReviewDecision = "dismiss"
+)
+
+// Validate checks if the IdentifierReviewDecision value is valid
+func (i IdentifierReviewDecision) Validate() error {
+	switch i {
+	case Acknowledge, Dismiss:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid IdentifierReviewDecision value, got: %v", i))
+	}
+}
+
 type IdentityLinkResponseCacheState string
 
 const (

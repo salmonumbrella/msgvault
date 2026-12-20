@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/msgvault/internal/deletion"
 	msgexport "go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/githubsync"
+	"go.kenn.io/msgvault/internal/identifiers"
 	"go.kenn.io/msgvault/internal/identityops"
 	imapclient "go.kenn.io/msgvault/internal/imap"
 	"go.kenn.io/msgvault/internal/mailrecords"
@@ -886,6 +887,7 @@ type cliMessageResponse struct {
 	ImportedRecords  []mailrecords.ImportedRecord `json:"imported_records,omitempty"`
 	LinkedMessageIDs []int64                      `json:"linked_message_ids,omitempty"`
 
+	IdentifierChanges    []identifiers.Change      `json:"identifier_changes,omitempty"`
 	SenderAuth           *senderauth.Verdict       `json:"sender_auth,omitempty"`
 	RelatedMessageID     *int64                    `json:"related_message_id,omitempty"`
 	Calendar             *store.CalendarProjection `json:"calendar,omitempty"`
@@ -3596,6 +3598,7 @@ func (s *Server) handleCLIMessage(w http.ResponseWriter, r *http.Request) {
 	if len(msg.From) == 1 {
 		from = msg.From[0].Email
 	}
+	msg.IdentifierChanges = s.identifierChanges(r, msg.ID)
 	msg.SenderAuth = s.senderAuth(r.Context(), msg.ID, msg.SourceID, msg.MessageType, from)
 	msg.Readout = s.senderClass(r.Context(), msg.ID, from, msg.SenderAuth)
 	s.maskMessageDetail(r, msg)
@@ -3803,6 +3806,7 @@ func (s *Server) resolveCLIMessage(r *http.Request, idStr string) (*query.Messag
 func cliMessageResponseFromQuery(msg *query.MessageDetail) cliMessageResponse {
 	return cliMessageResponse{
 		Readout:              msg.Readout,
+		IdentifierChanges:    msg.IdentifierChanges,
 		SenderAuth:           msg.SenderAuth,
 		Calendar:             msg.Calendar,
 		ID:                   msg.ID,

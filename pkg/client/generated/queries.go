@@ -540,6 +540,17 @@ func (g GetEmbeddingStatusQuery) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(g))
 }
 
+type GetIdentifierHistoryQuery struct {
+	// MessageID Message ID
+	MessageID *int64 `json:"message_id,omitempty"`
+
+	// PersonID Person ID
+	PersonID *int64 `json:"person_id,omitempty"`
+
+	// Kind Identifier kind
+	Kind *string `json:"kind,omitempty"`
+}
+
 type ListIdentityMatchCandidatesQuery struct {
 	// State Candidate state filter (candidate, accepted, rejected, conflict); repeat or comma-separate for multiple values
 	State *string `json:"state,omitempty"`

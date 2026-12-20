@@ -3191,6 +3191,12 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 		return err
 	}
 
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO archive_metadata (key,value)
+ SELECT 'identifier_cursor', CASE WHEN EXISTS (SELECT 1 FROM messages) THEN '0' ELSE '-1' END
+ WHERE TRUE ON CONFLICT (key) DO NOTHING`); err != nil {
+		return fmt.Errorf("initialize identifier cursor: %w", err)
+	}
+
 	// Search requires policy rows for existing chats. Direct callers run this
 	// synchronously before publishing readiness; daemon upgrades defer it into
 	// the background upgrade pass before schema_version is stamped.

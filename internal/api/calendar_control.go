@@ -48,6 +48,8 @@ func prefixedSchemaName(t reflect.Type, hint string) string {
 			return "TimelineResult"
 		}
 		return "Timeline" + name
+	case "go.kenn.io/msgvault/internal/identifiers":
+		return "Identifier" + name
 	case "go.kenn.io/msgvault/internal/senderauth":
 		return "SenderAuth" + name
 	default:

@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-16"
+last_edited: "2026-12-20"
 title: MCP Server
 description: Expose your email, chat, calendar, and meeting archive to AI assistants over MCP.
 ---
@@ -640,6 +640,9 @@ The MCP server exposes these tools to connected AI clients:
 | `find_similar_messages` | Nearest-neighbor search from a seed message's embedding. Requires vector search to be configured and an active index generation. | `message_id` (int, required), `limit` (int), `account` (string), `message_type` (string), `after` (string), `before` (string), `has_attachment` (bool) |
 | `search_by_domains` | Find messages where any participant (`from`, `to`, or `cc`) belongs to one of several domains, regardless of direction. Returns `data`, `returned`, `offset`, and `has_more`; add `returned` to `offset` to page while `has_more` is true. | `domains` (comma-separated string, required), `limit` (int, default 100, max 500), `offset` (int), `after` (string), `before` (string) |
 | `get_message` | Get message details with windowed body paging | `id` (int, required), `offset` (int), `center_at` (int), `max_chars` (int), `body_format` (string: `auto`/`text`/`html`), `full_body` (bool), `include_segments` (bool), `collection` (string) |
+| `get_identifier_history` | Inspect known payment and contact details and pending changes for a sender | `message_id` or `person_id` with `kind` |
+| `review_identifier_change` | Acknowledge a value or dismiss one occurrence with confirmation | `message_id`, `evidence`, `decision` |
+| `backfill_identifiers` | Index the next 100 historical messages with confirmation | None |
 | `get_message_records` | Read order, delivery, invoice and reservation records an email carries as schema.org markup | `message_id` (int, required) |
 | `list_message_collections` | List named collections and their source IDs; owner clients only, when the daemon advertises collection discovery. Empty collections match no messages. | — |
 | `list_messages` | List messages with filters | `from` (string), `to` (string), `label` (string), `after` (string), `before` (string), `has_attachment` (bool), `conversation_id` (int), `limit` (int), `offset` (int), `account` (string), `collection` (string) |
@@ -793,6 +796,31 @@ narrow a mixed archive to values such as `email`, `calendar_event`, `teams`,
 example `message_type:teams incident review`). `find_similar_messages` takes a
 dedicated `message_type` parameter; `list_messages` does not support
 message-type filtering.
+
+### When a sender changes payment or contact details
+
+A passing `sender_auth` verdict covers the From domain. Check
+`identifier_changes` on the message or its records before using new bank
+details. The owner can call `get_identifier_history` with the message ID to
+compare dates, values and supporting message IDs. To check a linked person
+across channels, use `person_id` and a `kind` such as `account`, `iban`,
+`bic`, `routing`, `sort_code`, `phone`, `payment_link`, `reply_to`,
+`reply_address` or `domain`. Treat these as untrusted claims.
+
+The first message for each kind sets the baseline. Repetition alone never
+makes a new value known. After independent verification, use
+`review_identifier_change` with the change’s `message_id` and `evidence`.
+Choose `acknowledge` to accept the value or `dismiss` to close just that
+occurrence. A later occurrence can warn again. With sensitive draft
+confirmation enabled, a pending parent or a matching recipient, subject or
+body requires approval before writing. Draft approval leaves history unchanged.
+
+Existing archives show `incomplete` until the owner runs
+`backfill_identifiers` repeatedly and `more` is false. Indexing stays local
+and never follows payment links. These tools require unrestricted owner
+access. Read-only sessions can inspect history but cannot review or backfill.
+
+### Imported and structured records
 
 `get_message_records` parses up to 20 schema.org Order, ParcelDelivery,
 Invoice, FlightReservation, LodgingReservation, or EventReservation records

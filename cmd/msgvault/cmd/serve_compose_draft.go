@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/identifiers"
 	imaplib "go.kenn.io/msgvault/internal/imap"
 	"go.kenn.io/msgvault/internal/sourceops"
 )
@@ -121,7 +122,7 @@ func parseDraftComposeArgs(args []string) (draftComposeIntent, error) {
 				}
 				intent.Bcc = append(intent.Bcc, value)
 			}
-		case "strict", "validate-only":
+		case "strict", "validate-only", "identifier-review":
 			if err := setDraftLintFlag(&intent.draftLintOptions, lintSeen, name, value, hasValue); err != nil {
 				return draftComposeIntent{}, err
 			}
@@ -171,6 +172,10 @@ func (a *storeAPIAdapter) runCLIComposeDraft(
 	if err != nil {
 		return err
 	}
+	if req.Grant != nil && intent.IdentifierReview != "" {
+		return draftReplyError("not_permitted", errors.New("identifier review requires owner access"))
+	}
+
 	if intent.ConversationID != 0 {
 		return a.runCLIChatDraftCreate(ctx, intent, req.Grant, emit)
 	}
@@ -195,7 +200,7 @@ func (a *storeAPIAdapter) runCLIComposeDraft(
 	if _, err := validateComposedDraftMetadata(draft); err != nil {
 		return err
 	}
-	lint, done, err := a.gateDraftLint(emailDraftLintInput("compose", intent.Body, draft), intent.draftLintOptions, intent.JSON, emit)
+	lint, done, err := a.gateDraftLint(ctx, identifiers.DraftProbe{Subject: draft.Parsed.Subject}, emailDraftLintInput("compose", intent.Body, draft), intent.draftLintOptions, intent.JSON, emit)
 	if done || err != nil {
 		return err
 	}

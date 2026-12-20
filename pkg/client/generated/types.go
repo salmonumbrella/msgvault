@@ -2959,6 +2959,7 @@ type CliMessageResponse struct {
 	HasAttachments    bool                   `json:"has_attachments"`
 	HiddenTextPresent bool                   `json:"hidden_text_present"`
 	ID                int64                  `json:"id"`
+	IdentifierChanges []IdentifierChange     `json:"identifier_changes,omitempty"`
 	ImportedRecords   []ImportedRecord       `json:"imported_records,omitempty"`
 	Labels            []string               `json:"labels" validate:"required"`
 	LinkedMessageIds  []int64                `json:"linked_message_ids,omitempty"`
@@ -3042,6 +3043,13 @@ func (c CliMessageResponse) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("From[%d]", i), err)
+			}
+		}
+	}
+	for i, item := range c.IdentifierChanges {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("IdentifierChanges[%d]", i), err)
 			}
 		}
 	}
@@ -7017,6 +7025,135 @@ type HybridSearchTimings struct {
 	RetrievalMs      int64 `json:"retrieval_ms"`
 }
 
+type IdentifierChange struct {
+	Date       time.Time               `json:"date" validate:"required"`
+	Evidence   string                  `json:"evidence" validate:"required"`
+	Kind       string                  `json:"kind" validate:"required"`
+	MessageID  int64                   `json:"message_id"`
+	NearDomain *string                 `json:"near_domain,omitzero"`
+	Previous   []IdentifierObservation `json:"previous" validate:"required"`
+	Value      string                  `json:"value" validate:"required"`
+}
+
+func (i IdentifierChange) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(i.Date, "required"); err != nil {
+		errors = errors.Append("Date", err)
+	}
+	if err := typesValidator.Var(i.Evidence, "required"); err != nil {
+		errors = errors.Append("Evidence", err)
+	}
+	if err := typesValidator.Var(i.Kind, "required"); err != nil {
+		errors = errors.Append("Kind", err)
+	}
+	if err := typesValidator.Var(i.Previous, "required"); err != nil {
+		errors = errors.Append("Previous", err)
+	}
+	for i, item := range i.Previous {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Previous[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(i.Value, "required"); err != nil {
+		errors = errors.Append("Value", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type IdentifierHistory struct {
+	Incomplete bool               `json:"incomplete"`
+	Pending    []IdentifierChange `json:"pending" validate:"required"`
+	Values     []IdentifierValue  `json:"values" validate:"required"`
+}
+
+func (i IdentifierHistory) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(i.Pending, "required"); err != nil {
+		errors = errors.Append("Pending", err)
+	}
+	for i, item := range i.Pending {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Pending[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(i.Values, "required"); err != nil {
+		errors = errors.Append("Values", err)
+	}
+	for i, item := range i.Values {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Values[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type IdentifierObservation struct {
+	Date      time.Time `json:"date" validate:"required"`
+	Kind      string    `json:"kind" validate:"required"`
+	MessageID int64     `json:"message_id"`
+	Value     string    `json:"value" validate:"required"`
+}
+
+func (i IdentifierObservation) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(i))
+}
+
+type IdentifierReview struct {
+	Decision  IdentifierReviewDecision `json:"decision" validate:"required"`
+	Evidence  string                   `json:"evidence" validate:"required"`
+	MessageID int64                    `json:"message_id"`
+}
+
+func (i IdentifierReview) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(i.Decision).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Decision", err)
+		}
+	}
+	if err := typesValidator.Var(i.Evidence, "required"); err != nil {
+		errors = errors.Append("Evidence", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type IdentifierUpdate struct {
+	More   bool   `json:"more"`
+	Status string `json:"status" validate:"required"`
+}
+
+func (i IdentifierUpdate) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(i))
+}
+
+type IdentifierValue struct {
+	FirstSeen  time.Time `json:"first_seen" validate:"required"`
+	Kind       string    `json:"kind" validate:"required"`
+	Known      bool      `json:"known"`
+	LastSeen   time.Time `json:"last_seen" validate:"required"`
+	MessageIds []int64   `json:"message_ids" validate:"required"`
+	Value      string    `json:"value" validate:"required"`
+}
+
+func (i IdentifierValue) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(i))
+}
+
 type IdentityConfirmationOutcome struct {
 	Added      bool     `json:"added"`
 	Identifier string   `json:"identifier" validate:"required"`
@@ -9099,11 +9236,12 @@ type MessageDetail struct {
 	FromName          *string `json:"from_name,omitzero"`
 
 	// FromParticipantID Sender participant ID, populated for conversation windows.
-	FromParticipantID *int64  `json:"from_participant_id,omitempty"`
-	FromPhone         *string `json:"from_phone,omitzero"`
-	HasAttachments    bool    `json:"has_attachments"`
-	HiddenTextPresent bool    `json:"hidden_text_present"`
-	ID                int64   `json:"id"`
+	FromParticipantID *int64             `json:"from_participant_id,omitempty"`
+	FromPhone         *string            `json:"from_phone,omitzero"`
+	HasAttachments    bool               `json:"has_attachments"`
+	HiddenTextPresent bool               `json:"hidden_text_present"`
+	ID                int64              `json:"id"`
+	IdentifierChanges []IdentifierChange `json:"identifier_changes,omitempty"`
 
 	// ImportedRecords Explicit transactional claims supplied with an imported message
 	ImportedRecords []ImportedRecord `json:"imported_records,omitempty"`
@@ -9163,6 +9301,13 @@ func (m MessageDetail) Validate() error {
 	}
 	if err := typesValidator.Var(m.From, "required"); err != nil {
 		errors = errors.Append("From", err)
+	}
+	for i, item := range m.IdentifierChanges {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("IdentifierChanges[%d]", i), err)
+			}
+		}
 	}
 	for i, item := range m.ImportedRecords {
 		if v, ok := any(item).(runtime.Validator); ok {

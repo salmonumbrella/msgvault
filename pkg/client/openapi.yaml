@@ -3201,6 +3201,10 @@ components:
         id:
           format: int64
           type: integer
+        identifier_changes:
+          items:
+            $ref: "#/components/schemas/IdentifierChange"
+          type: array
         imported_records:
           items:
             $ref: "#/components/schemas/ImportedRecord"
@@ -7392,6 +7396,124 @@ components:
         - retrieval_ms
         - hydration_ms
       type: object
+    IdentifierChange:
+      properties:
+        date:
+          format: date-time
+          type: string
+        evidence:
+          type: string
+        kind:
+          type: string
+        message_id:
+          format: int64
+          type: integer
+        near_domain:
+          type: string
+        previous:
+          items:
+            $ref: "#/components/schemas/IdentifierObservation"
+          type: array
+        value:
+          type: string
+      required:
+        - previous
+        - evidence
+        - message_id
+        - date
+        - kind
+        - value
+      type: object
+    IdentifierHistory:
+      properties:
+        incomplete:
+          type: boolean
+        pending:
+          items:
+            $ref: "#/components/schemas/IdentifierChange"
+          type: array
+        values:
+          items:
+            $ref: "#/components/schemas/IdentifierValue"
+          type: array
+      required:
+        - values
+        - pending
+        - incomplete
+      type: object
+    IdentifierObservation:
+      properties:
+        date:
+          format: date-time
+          type: string
+        kind:
+          type: string
+        message_id:
+          format: int64
+          type: integer
+        value:
+          type: string
+      required:
+        - message_id
+        - date
+        - kind
+        - value
+      type: object
+    IdentifierReview:
+      additionalProperties: false
+      properties:
+        decision:
+          enum:
+            - acknowledge
+            - dismiss
+          type: string
+        evidence:
+          type: string
+        message_id:
+          format: int64
+          type: integer
+      required:
+        - message_id
+        - evidence
+        - decision
+      type: object
+    IdentifierUpdate:
+      properties:
+        more:
+          type: boolean
+        status:
+          type: string
+      required:
+        - status
+        - more
+      type: object
+    IdentifierValue:
+      properties:
+        first_seen:
+          format: date-time
+          type: string
+        kind:
+          type: string
+        known:
+          type: boolean
+        last_seen:
+          format: date-time
+          type: string
+        message_ids:
+          items:
+            format: int64
+            type: integer
+          type: array
+        value:
+          type: string
+      required:
+        - first_seen
+        - last_seen
+        - message_ids
+        - known
+        - kind
+        - value
+      type: object
     IdentityConfirmationOutcome:
       properties:
         added:
@@ -9282,6 +9404,10 @@ components:
         id:
           format: int64
           type: integer
+        identifier_changes:
+          items:
+            $ref: "#/components/schemas/IdentifierChange"
+          type: array
         imported_records:
           description: Explicit transactional claims supplied with an imported message
           items:
@@ -19522,7 +19648,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.113.0
+  version: 5.114.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:
@@ -25801,6 +25927,93 @@ paths:
       security:
         - apiKey: []
       summary: Get authenticated health details
+      tags:
+        - API
+  /api/v1/identifiers:
+    get:
+      operationId: getIdentifierHistory
+      parameters:
+        - description: Message ID
+          in: query
+          name: message_id
+          schema:
+            format: int64
+            type: integer
+        - description: Person ID
+          in: query
+          name: person_id
+          schema:
+            format: int64
+            type: integer
+        - description: Identifier kind
+          in: query
+          name: kind
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentifierHistory"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Read counterparty identifier history
+      tags:
+        - API
+  /api/v1/identifiers/backfill:
+    post:
+      operationId: backfillIdentifiers
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentifierUpdate"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Index up to 100 historical messages
+      tags:
+        - API
+  /api/v1/identifiers/review:
+    post:
+      operationId: reviewIdentifier
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IdentifierReview"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentifierUpdate"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Review a pending identifier change
       tags:
         - API
   /api/v1/identity/cache-refresh:

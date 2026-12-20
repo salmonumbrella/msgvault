@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/deletion"
 	"go.kenn.io/msgvault/internal/export"
+	"go.kenn.io/msgvault/internal/identifiers"
 	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/msgsegment"
 	"go.kenn.io/msgvault/internal/peoplebrowser"
@@ -141,6 +142,7 @@ type handlers struct {
 	toolDiscovery        toolDiscovery
 	embeddingStatus      EmbeddingStatusReader
 	delegatedOnly        bool
+	identifiers          IdentifierBackend
 	sensitiveConfirm     bool
 	downloads            *downloadCache
 	engine               query.Engine
@@ -1743,6 +1745,7 @@ func lineNumberAt(body string, byteOffset int) int {
 type getMessageResponse struct {
 	senderclass.Readout
 
+	IdentifierChanges    []identifiers.Change      `json:"identifier_changes,omitempty"`
 	SenderAuth           *senderauth.Verdict       `json:"sender_auth,omitempty"`
 	SegmentsVersion      string                    `json:"segments_version,omitempty" jsonschema:"Segment classification version, present when plain-text ranges were requested."`
 	Segments             []msgsegment.Segment      `json:"segments,omitempty" jsonschema:"Ranges overlapping this body window, with absolute, unclipped byte offsets."`
@@ -1854,6 +1857,7 @@ func (h *handlers) getMessage(ctx context.Context, req toolRequest) (*toolResult
 
 	response := getMessageResponse{
 		Readout:              msg.Readout,
+		IdentifierChanges:    msg.IdentifierChanges,
 		SenderAuth:           msg.SenderAuth,
 		Calendar:             msg.Calendar,
 		WebURL:               msg.WebURL,

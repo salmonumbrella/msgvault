@@ -1560,6 +1560,20 @@ CREATE TABLE IF NOT EXISTS message_labels (
 -- RAW DATA
 -- ============================================================================
 
+CREATE TABLE IF NOT EXISTS identifier_claims (
+    message_id BIGINT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY(message_id, kind, value)
+);
+CREATE INDEX IF NOT EXISTS idx_identifier_claim_value ON identifier_claims(kind, value, message_id);
+
+CREATE TABLE IF NOT EXISTS identifier_decisions (
+    message_id BIGINT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    evidence TEXT PRIMARY KEY,
+    decision TEXT NOT NULL CHECK (decision IN ('acknowledge', 'dismiss'))
+);
+
 CREATE TABLE IF NOT EXISTS message_bodies (
     message_id BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
     body_text TEXT,

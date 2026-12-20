@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/calevent"
+	"go.kenn.io/msgvault/internal/identifiers"
 	"go.kenn.io/msgvault/internal/identityindex"
 	"go.kenn.io/msgvault/internal/mailrecords"
 	"go.kenn.io/msgvault/internal/search"
@@ -74,6 +75,7 @@ type APIMessage struct {
 	ImportedRecords  []mailrecords.ImportedRecord
 	LinkedMessageIDs []int64
 
+	IdentifierChanges    []identifiers.Change `json:"identifier_changes,omitempty"`
 	SenderAuth           *senderauth.Verdict
 	RelatedMessageID     *int64
 	ConversationTitle    string

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -10,11 +11,16 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/draftlint"
+	"go.kenn.io/msgvault/internal/identifiers"
 	imaplib "go.kenn.io/msgvault/internal/imap"
+	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
-type draftLintOptions struct{ Strict, ValidateOnly bool }
+type draftLintOptions struct {
+	Strict, ValidateOnly bool
+	IdentifierReview     string
+}
 
 func addDraftLintFlags(command *cobra.Command) {
 	command.Flags().Bool("strict", false, "refuse writes on draft lint errors")
@@ -22,6 +28,14 @@ func addDraftLintFlags(command *cobra.Command) {
 }
 
 func setDraftLintFlag(options *draftLintOptions, seen map[string]bool, name, value string, hasValue bool) error {
+	if name == "identifier-review" {
+		if seen[name] || !hasValue || value == "" {
+			return draftReplyError("invalid_args", errors.New("invalid identifier review"))
+		}
+		seen[name] = true
+		options.IdentifierReview = value
+		return nil
+	}
 	const boolTrue = "true"
 	if seen[name] || hasValue && value != boolTrue && value != "false" {
 		return draftReplyError("invalid_args", fmt.Errorf("--%s accepts one boolean value", name))
@@ -100,8 +114,29 @@ func appendDraftLint(advisory *draftRecipientAdvisory, result draftlint.Result) 
 }
 
 // gateDraftLint is shared by create and edit paths before new provider writes.
-func (a *storeAPIAdapter) gateDraftLint(in draftlint.Input, options draftLintOptions, asJSON bool, emit func(api.CLIRunEvent) error) (draftlint.Result, bool, error) {
+func (a *storeAPIAdapter) gateDraftLint(ctx context.Context, probe identifiers.DraftProbe, in draftlint.Input, options draftLintOptions, asJSON bool, emit func(api.CLIRunEvent) error) (draftlint.Result, bool, error) {
 	result := draftlint.Check(in)
+	if options.IdentifierReview != "" {
+		if sourcescope.IDs(ctx) != nil || sourcescope.IncomingRestricted(ctx) {
+			return result, true, draftReplyError("not_permitted", errors.New("identifier review requires owner access"))
+		}
+		probe.Body = in.Body
+		probe.Recipients = append(append(append([]string{}, in.To...), in.Cc...), in.Bcc...)
+		verdict, err := a.store.DraftIdentifierReviewContext(ctx, probe)
+		if err != nil {
+			return result, true, draftReplyError("identifier_lookup_failed", err)
+		}
+		if options.IdentifierReview == "preview" && options.ValidateOnly {
+			data, err := json.Marshal(verdict)
+			if err != nil {
+				return result, true, err
+			}
+			return result, true, emit(api.CLIRunEvent{Type: cliStreamStdout, Data: string(data) + "\n"})
+		}
+		if verdict.Token != options.IdentifierReview {
+			return result, true, draftReplyError("identifier_review_changed", errors.New("resolved draft or identifier evidence changed"))
+		}
+	}
 	if options.ValidateOnly {
 		return result, true, emitValidatedDraft(emit, result, in, asJSON)
 	}

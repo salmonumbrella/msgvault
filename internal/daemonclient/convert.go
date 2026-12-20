@@ -444,6 +444,7 @@ func cliMessageDetailFromGenerated(resp *generated.GetCLIMessageResponse) *query
 		ImportedRecords:      importedRecordsFromGenerated(resp.ImportedRecords),
 		LinkedMessageIDs:     resp.LinkedMessageIds,
 		ID:                   resp.ID,
+		IdentifierChanges:    identifierChangesFromGenerated(resp.IdentifierChanges),
 		SenderAuth:           senderAuthFromGenerated(resp.SenderAuth),
 		Readout:              senderClassFromGenerated(resp.SenderClass, resp.SenderClassBasis, resp.SenderRelationship),
 		Calendar:             calendarProjectionFromGenerated(resp.Calendar),
