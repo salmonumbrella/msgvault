@@ -356,6 +356,12 @@ func TestDaemonCLIArgsFromCobraForwardsCommandFlagsAndPositionals(t *testing.T) 
 	})
 
 	require.NoError(cmd.Execute(), "execute")
+
+	restoreImessageFlags(t)
+	require.NoError(importImessageCmd.ParseFlags([]string{"--clean-tapbacks", "--apply"}))
+	got, err := daemonCLIArgsFromCobra(importImessageCmd, nil)
+	require.NoError(err)
+	assert.ElementsMatch([]string{"import-imessage", "--clean-tapbacks", "--apply"}, got)
 }
 
 func TestRunDaemonCLICommandHTTPOmitsCallerCwdForConfiguredRemote(t *testing.T) {

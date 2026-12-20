@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -459,6 +461,20 @@ func attachmentProducingCommand(args []string) bool {
 		return false
 	}
 	switch args[0] {
+	case "import-imessage":
+		cleanup := false
+		for _, arg := range args[1:] {
+			if arg == "--" {
+				break
+			}
+			if arg == "--clean-tapbacks" {
+				cleanup = true
+			}
+			if value, ok := strings.CutPrefix(arg, "--clean-tapbacks="); ok {
+				cleanup, _ = strconv.ParseBool(value)
+			}
+		}
+		return !cleanup
 	case "archive-remote-images",
 		"backfill-beeper-media",
 		"backfill-discord-media",
@@ -471,7 +487,6 @@ func attachmentProducingCommand(args []string) bool {
 		"import-emlx",
 		"import-gvoice",
 		"import-imazing-csv",
-		"import-imessage",
 		importMboxCommand,
 		"import-messages",
 		"import-messenger",

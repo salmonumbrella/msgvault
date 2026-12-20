@@ -1,0 +1,183 @@
+package imessage
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"strconv"
+	"time"
+
+	"go.kenn.io/msgvault/internal/store"
+)
+
+// TapbackCleanup reports only visible standalone messages found in chat.db.
+type TapbackCleanup struct {
+	UpdatedTargets int
+	Unverified     bool
+	Outcomes       map[int64]string
+	MessageIDs     []int64
+}
+
+type tapbackCleanup struct {
+	TapbackCleanup
+	preview  bool
+	archived map[int64]store.StoredMessage
+	actors   map[int64]string
+	senders  map[int64]int64
+}
+
+// CleanTapbacks replays complete histories without advancing import state.
+// The caller may hide the returned archive IDs only after a successful apply.
+func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int64, preview bool) (TapbackCleanup, error) {
+	plan := &tapbackCleanup{
+		TapbackCleanup: TapbackCleanup{Outcomes: map[int64]string{}},
+		preview:        preview,
+		archived:       map[int64]store.StoredMessage{},
+		actors:         map[int64]string{},
+		senders:        map[int64]int64{},
+	}
+	// Cleanup always considers the whole source, even on a reused import client.
+	scan := *c
+	scan.afterDate, scan.beforeDate, scan.limit = time.Time{}, time.Time{}, 0
+	c = &scan
+	check, err := c.verifySourceIdentity(ctx, s, sourceID)
+	if err != nil || check.archiveMatched == 0 {
+		plan.Unverified = true
+		return plan.TapbackCleanup, err
+	}
+	if err := c.prepareMessageColumns(ctx); err != nil {
+		return TapbackCleanup{}, err
+	}
+	groups := map[string][]messageRow{}
+	var after int64
+	for {
+		page, err := c.fetchPage(ctx, after)
+		if err != nil {
+			return TapbackCleanup{}, err
+		}
+		if len(page) == 0 {
+			break
+		}
+		var keys []string
+		var events []messageRow
+		for _, msg := range page {
+			if msg.ROWID == after {
+				continue
+			}
+			after = msg.ROWID
+			if !isTapback(msg.AssocType) {
+				continue
+			}
+			keys = append(keys, strconv.FormatInt(after, 10))
+			events = append(events, msg)
+		}
+		stored, err := s.StoredMessagesContext(ctx, sourceID, rawFormatIMessage, keys)
+		if err != nil {
+			return TapbackCleanup{}, err
+		}
+		for i, msg := range events {
+			target := tapbackTarget(msg.AssocGUID)
+			groups[target] = append(groups[target], compactTapback(msg))
+			item, ok := stored[keys[i]]
+			if !ok || item.DeletedAt.Valid || item.ArchiveOnly {
+				continue
+			}
+			matched, err := checkArchivedMessageGUID(msg.ROWID, msg.GUID, item.Raw)
+			if err != nil {
+				return TapbackCleanup{}, err
+			}
+			if !matched {
+				plan.Outcomes[msg.ROWID] = "missing event GUID"
+				continue
+			}
+			item.Raw = nil
+			plan.archived[msg.ROWID] = item
+			plan.Outcomes[msg.ROWID] = "missing, ambiguous or hidden target"
+		}
+	}
+	delete(groups, "")
+	for target, events := range groups {
+		if !slices.ContainsFunc(events, func(msg messageRow) bool { return plan.archived[msg.ROWID].ID != 0 }) {
+			delete(groups, target)
+		}
+	}
+	participants := map[string]int64{}
+	for _, events := range groups {
+		for _, msg := range events {
+			var handle, actor string
+			if msg.IsFromMe != 0 {
+				handle = cmp.Or(c.ownerHandle, defaultOwnerEmail)
+			} else if msg.HandleID != nil {
+				handle = *msg.HandleID
+				actor = tapbackActor(handle)
+			} else {
+				continue
+			}
+			pid, ok := participants[handle]
+			if !ok {
+				phone, email, _ := resolveHandle(handle)
+				switch {
+				case phone != "":
+					pid, err = s.PhoneParticipantContext(ctx, phone)
+				case email != "":
+					pid, err = s.EmailParticipantContext(ctx, email)
+				}
+				if err != nil {
+					return TapbackCleanup{}, err
+				}
+				participants[handle] = pid
+			}
+			plan.actors[msg.ROWID], plan.senders[msg.ROWID] = actor, pid
+		}
+	}
+	if err := c.flushTapbacks(ctx, s, sourceID, groups, 0, nil, nil, &ImportSummary{}, plan); err != nil {
+		return TapbackCleanup{UpdatedTargets: plan.UpdatedTargets}, err
+	}
+	return plan.TapbackCleanup, nil
+}
+
+func (p *tapbackCleanup) resolve(msg messageRow) (string, int64, error) {
+	return p.actors[msg.ROWID], p.senders[msg.ROWID], nil
+}
+
+// Only replay senders with a visible, verified standalone message.
+func (p *tapbackCleanup) candidates(events []messageRow, invalid map[int64]string) []messageRow {
+	selected := map[int64]bool{}
+	for _, msg := range events {
+		pid := p.senders[msg.ROWID]
+		item, ok := p.archived[msg.ROWID]
+		if !ok {
+			continue
+		}
+		p.Outcomes[msg.ROWID] = "unresolved sender"
+		if pid == 0 || !item.SenderID.Valid || item.SenderID.Int64 != pid {
+			invalid[pid] = "sender mismatch"
+			invalid[item.SenderID.Int64] = "sender mismatch"
+			continue
+		}
+		selected[pid] = true
+	}
+	return slices.DeleteFunc(events, func(msg messageRow) bool { return !selected[p.senders[msg.ROWID]] })
+}
+
+func (p *tapbackCleanup) record(events []messageRow, invalid map[int64]string, last map[int64]appliedTapback) {
+	for _, msg := range events {
+		item, ok := p.archived[msg.ROWID]
+		if !ok {
+			continue
+		}
+		pid := p.senders[msg.ROWID]
+		if reason := invalid[pid]; reason != "" {
+			p.Outcomes[msg.ROWID] = reason
+			continue
+		}
+		outcome := "superseded"
+		if *msg.AssocType >= 3000 {
+			outcome = "matching removal"
+		} else if last[pid].GUID == tapbackHash(msg.GUID) {
+			outcome = "final reaction"
+		}
+		p.Outcomes[msg.ROWID] = outcome
+		p.MessageIDs = append(p.MessageIDs, item.ID)
+	}
+}

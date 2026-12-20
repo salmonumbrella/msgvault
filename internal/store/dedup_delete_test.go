@@ -8,6 +8,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
@@ -354,4 +355,65 @@ func TestDeleteDedupedBatch_ThenUndoNoOps(t *testing.T) {
 	restored, err := f.Store.UndoDedup(t.Context(), "batch-noop")
 	require.NoError(err, "UndoDedup after delete")
 	assert.Equal(t, int64(0), restored, "UndoDedup after delete restored")
+}
+
+func TestDeleteDedupedPreservesTapbacks(t *testing.T) {
+	for _, mode := range []string{"batch", "all-hidden"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			f := storetest.New(t)
+			s := f.Store
+			keep := newRFC822Message(t, f, "keep", "duplicate")
+			drop := newRFC822Message(t, f, "drop", "duplicate")
+			src, err := s.GetOrCreateSource("apple_messages", "fixture")
+			require.NoError(t, err)
+			conv, err := s.EnsureConversation(ctx, src.ID, "chat", "Chat")
+			require.NoError(t, err)
+			legacy, err := s.UpsertMessage(&store.Message{
+				ConversationID: conv, SourceID: src.ID, SourceMessageID: "2", MessageType: "imessage",
+				HasAttachments: true, AttachmentCount: 1,
+			})
+			require.NoError(t, err)
+			const batch = "tapbacks-20261219-123456-deadbeef"
+			const path = "fixture/sticker.png"
+			require.NoError(t, s.UpsertAttachment(ctx, legacy, "sticker.png", "image/png", path, "fixture", 100))
+			_, err = s.MergeDuplicates(ctx, keep, []int64{drop}, "dedup-test")
+			require.NoError(t, err)
+			n, err := s.HideTapbacks(ctx, src.ID, []int64{legacy}, batch)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), n)
+			checkSticker := func() {
+				t.Helper()
+				var got string
+				require.NoError(t, s.DB().QueryRowContext(ctx, s.Rebind("SELECT storage_path FROM attachments WHERE message_id = ?"), legacy).Scan(&got))
+				assert.Equal(t, path, got)
+			}
+			checkSticker()
+			if mode == "batch" {
+				ids := []string{batch, "dedup-test"}
+				stats, total, err := s.CountDedupedBatchesContext(ctx, ids)
+				require.NoError(t, err)
+				require.Len(t, stats, 2)
+				assert.Zero(t, stats[0].Count)
+				assert.Equal(t, int64(1), total)
+				n, err = s.DeleteDedupedBatchesContext(ctx, ids)
+				require.NoError(t, err)
+			} else {
+				total, batches, err := s.CountAllDedupedContext(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), total)
+				assert.Equal(t, int64(1), batches)
+				n, batches, err = s.DeleteAllDedupedContext(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), batches)
+			}
+			assert.Equal(t, int64(1), n)
+			assertDedupDeleted(t, s, legacy, true)
+			n, err = s.UndoTapbacks(ctx, batch)
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), n)
+			assertDedupDeleted(t, s, legacy, false)
+			checkSticker()
+		})
+	}
 }

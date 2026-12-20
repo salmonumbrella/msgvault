@@ -3272,6 +3272,9 @@ trees, and voice notes.
 
 | Flag | Default | Description |
 |---|---|---|
+| `--clean-tapbacks` | `false` | Preview cleanup of standalone reaction messages |
+| `--apply` | `false` | With `--clean-tapbacks`, record reactions and hide represented messages |
+| `--undo` | — | With `--clean-tapbacks`, restore messages from a cleanup batch |
 | `--db-path` | `~/Library/Messages/chat.db` | Path to chat.db |
 | `--before` | — | Only messages before this date (YYYY-MM-DD) |
 | `--after` | — | Only messages after this date (YYYY-MM-DD) |
@@ -3285,6 +3288,31 @@ trees, and voice notes.
 
 The participant limit and the default size cap come from `[imessage]` in
 [Configuration](/docs/configuration/#imessage).
+
+### Clean up standalone reactions
+
+Reimporting leaves old standalone reactions in search results. Preview the
+counts and skip reasons before applying cleanup.
+
+```bash
+msgvault import-imessage --clean-tapbacks
+msgvault import-imessage --clean-tapbacks --apply
+msgvault import-imessage --clean-tapbacks --undo <batch>
+```
+
+Use the original `--db-path` and `--me`. Omit filters, limits, contact and
+attachment options. Preview and apply skip missing or unverifiable messages.
+An unmatched removal skips that sender’s entire history on that target,
+even a later add. Other senders remain eligible.
+
+Apply keeps bodies, raw data and attachments. The printed undo command restores
+visibility and counts without `chat.db` and keeps target reactions.
+`deduplicate --undo` rejects cleanup batches.
+
+If apply stops after saving reactions, fix the error and rerun it.
+Apply and undo refresh analytics unless you pass `--no-build-cache`.
+If refresh fails, visibility changes have committed. Fix the error and run
+`msgvault build-cache --full-rebuild`.
 
 See [Text Messages](/docs/usage/text-messages/) for usage examples.
 
@@ -5588,6 +5616,8 @@ opt in to cross-source deduplication.
 ## delete-deduped
 
 Permanently delete dedup-hidden messages from the selected msgvault archive.
+Both `--batch` and `--all-hidden` exclude messages hidden by
+`import-imessage --clean-tapbacks` from counts and deletion.
 
 ```bash
 msgvault delete-deduped --batch <batch-id>

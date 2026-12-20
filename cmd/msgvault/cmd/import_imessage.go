@@ -1,14 +1,17 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,6 +27,9 @@ import (
 )
 
 var (
+	cleanTapbacks, applyTapbacks bool
+	undoTapbacks                 string
+
 	importImessageDBPath        string
 	importImessageBefore        string
 	importImessageAfter         string
@@ -68,12 +74,26 @@ Examples:
   msgvault import-imessage --limit 100
   msgvault import-imessage --db-path /path/to/chat.db
   msgvault import-imessage --contacts ~/contacts.vcf`,
+	Args:    cobra.NoArgs,
 	PreRunE: validateImessageFlags,
 	RunE:    runImportImessage,
 }
 
-// validateImessageFlags rejects a bad --max-media-mb before the store opens.
+// Validate cleanup and import options before opening the store.
 func validateImessageFlags(cmd *cobra.Command, _ []string) error {
+	if !cleanTapbacks && (applyTapbacks || cmd.Flags().Changed("undo")) {
+		return usageErr(cmd, errors.New("--apply and --undo require --clean-tapbacks"))
+	}
+	if cmd.Flags().Changed("undo") && (applyTapbacks || undoTapbacks == "") {
+		return usageErr(cmd, errors.New("--undo requires a batch and cannot be combined with --apply"))
+	}
+	if cleanTapbacks {
+		for _, name := range []string{"after", "before", "limit", "contacts", "messages-root", "no-attachments", "max-media-mb"} {
+			if cmd.Flags().Changed(name) {
+				return usageErr(cmd, fmt.Errorf("--%s cannot be combined with --clean-tapbacks", name))
+			}
+		}
+	}
 	if importImessageMaxMediaMB < 0 {
 		return usageErr(cmd, errors.New("--max-media-mb must be non-negative"))
 	}
@@ -101,6 +121,10 @@ func runImportImessage(cmd *cobra.Command, args []string) error {
 	}
 	if !isDaemonCLISubprocess() {
 		return runDaemonCLICommandHTTPFromCobra(cmd, args)
+	}
+
+	if cleanTapbacks {
+		return runTapbackCleanup(cmd.Context(), state)
 	}
 
 	s, cleanup, err := openWritableStoreAndInitForIngestInvocation(cmd.Context(), state)
@@ -219,9 +243,13 @@ func finishImessageImport(ctx context.Context, s *store.Store, state *invocation
 		return nil
 	}
 
+	return refreshImessageCache(ctx, state, mutated || (summary != nil && summary.DatesCleared > 0))
+}
+
+func refreshImessageCache(ctx context.Context, state *invocation, force bool) error {
 	cfg := state.cfg
 	dbPath := cfg.DatabaseDSN()
-	if !store.IsPostgresURL(dbPath) && (mutated || (summary != nil && summary.DatesCleared > 0)) {
+	if !store.IsPostgresURL(dbPath) && force {
 		// Title/display_name updates aren't visible to the message-id-keyed
 		// staleness check, so the standard rebuildCacheAfterWrite would skip.
 		// A date clear also leaves the message ID unchanged, so it must re-export
@@ -544,6 +572,9 @@ func resolveImessageSource(s *store.Store) (*store.Source, error) {
 }
 
 func init() {
+	importImessageCmd.Flags().BoolVar(&cleanTapbacks, "clean-tapbacks", false, "preview cleanup of archived standalone reactions")
+	importImessageCmd.Flags().BoolVar(&applyTapbacks, "apply", false, "record reactions and hide represented messages with --clean-tapbacks")
+	importImessageCmd.Flags().StringVar(&undoTapbacks, "undo", "", "restore messages hidden by a --clean-tapbacks batch")
 	importImessageCmd.Flags().StringVar(
 		&importImessageDBPath, "db-path", "",
 		"path to chat.db (default: ~/Library/Messages/chat.db)",
@@ -585,4 +616,85 @@ func init() {
 		"skip analytics cache refresh after this import",
 	)
 	rootCmd.AddCommand(importImessageCmd)
+}
+
+func runTapbackCleanup(ctx context.Context, state *invocation) error {
+	open := openReadOnlyStoreForInvocation
+	if applyTapbacks || undoTapbacks != "" {
+		open = openInitializedStoreForInvocation
+	}
+	s, closeStore, err := open(ctx, state)
+	if err != nil {
+		return err
+	}
+	defer closeStore()
+	var changed int64
+	if undoTapbacks != "" {
+		changed, err = s.UndoTapbacks(ctx, undoTapbacks)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Restored %d standalone messages. Target reactions are unchanged.\n", changed)
+	} else {
+		sources, err := s.ListSourcesContext(ctx, sourceTypeAppleMessages)
+		if err != nil {
+			return err
+		}
+		src := store.SelectImessageSource(sources)
+		if src == nil {
+			fmt.Println("No iMessage source. 0 messages to hide.")
+			return nil
+		}
+		path, err := resolveChatDBPath(state.cfg.IMessage.DBPath)
+		if err != nil {
+			return err
+		}
+		client, err := imessage.NewClient(ctx, path, imessage.WithOwnerHandle(cmp.Or(importImessageMe, state.cfg.IMessage.Me)))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = client.Close() }()
+		result, err := client.CleanTapbacks(ctx, s, src.ID, !applyTapbacks)
+		if err != nil {
+			return tapbackApplyError(result, err)
+		}
+		if result.Unverified {
+			fmt.Println("No verified overlap with chat.db. No messages were classified or changed.")
+			return nil
+		}
+		fmt.Println("Counts cover visible standalone reactions found in chat.db. Missing source rows are excluded and unchanged.")
+		counts := map[string]int{}
+		for _, reason := range result.Outcomes {
+			counts[reason]++
+		}
+		for _, reason := range slices.Sorted(maps.Keys(counts)) {
+			fmt.Printf("%s: %d\n", reason, counts[reason])
+		}
+		if !applyTapbacks {
+			fmt.Printf("Would hide %d standalone messages and keep %d. Run again with --apply to hide them.\n", len(result.MessageIDs), len(result.Outcomes)-len(result.MessageIDs))
+			return nil
+		}
+		batch := "tapbacks-" + time.Now().Format("20060102-150405") + "-" + randomBatchToken()
+		changed, err = s.HideTapbacks(ctx, src.ID, result.MessageIDs, batch)
+		if err != nil {
+			return tapbackApplyError(result, err)
+		}
+		fmt.Printf("Hid %d standalone messages.\n", changed)
+		if changed > 0 {
+			fmt.Printf("Undo: msgvault import-imessage --clean-tapbacks --undo %s\n", batch)
+		}
+	}
+	if changed > 0 && !importImessageNoBuildCache {
+		if err := refreshImessageCache(ctx, state, true); err != nil {
+			return fmt.Errorf("visibility changes committed, but analytics refresh failed: %w. After fixing the error, run msgvault build-cache --full-rebuild", err)
+		}
+	}
+	return nil
+}
+
+func tapbackApplyError(result imessage.TapbackCleanup, err error) error {
+	if result.UpdatedTargets == 0 {
+		return err
+	}
+	return fmt.Errorf("saved reaction data on %d target messages, but no standalone messages were hidden. Fix the error and rerun the same --apply command safely: %w", result.UpdatedTargets, err)
 }

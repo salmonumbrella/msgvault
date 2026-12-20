@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -115,13 +114,17 @@ func tapbackTarget(associated *string) string {
 }
 
 // Read only the requested GUIDs, including targets older than the import cursor.
-func (c *Client) tapbackRowIDs(ctx context.Context, targets []string) (map[string]int64, error) {
+func (c *Client) tapbackRowIDs(ctx context.Context, targets []string, cleanup bool) (map[string]int64, error) {
 	args := make([]any, len(targets))
 	for i, guid := range targets {
 		args[i] = guid
 	}
 	in := strings.Repeat("?,", len(args)-1) + "?"
-	rows, err := c.db.QueryContext(ctx, `SELECT guid, MIN(ROWID) FROM message WHERE guid IN (`+in+`) GROUP BY guid`, args...)
+	query := `SELECT guid, MIN(ROWID), MAX(associated_message_type) FROM message WHERE guid IN (` + in + `) GROUP BY guid`
+	if cleanup {
+		query += ` HAVING COUNT(*) = 1`
+	}
+	rows, err := c.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("look up tapback targets: %w", err)
 	}
@@ -130,17 +133,20 @@ func (c *Client) tapbackRowIDs(ctx context.Context, targets []string) (map[strin
 	for rows.Next() {
 		var guid string
 		var id int64
-		if err := rows.Scan(&guid, &id); err != nil {
+		var code *int64
+		if err := rows.Scan(&guid, &id, &code); err != nil {
 			return nil, err
 		}
-		ids[guid] = id
+		if !cleanup || !isTapback(code) {
+			ids[guid] = id
+		}
 	}
 	return ids, rows.Err()
 }
 
 func (c *Client) flushTapbacks(
 	ctx context.Context, s *store.Store, sourceID int64, groups map[string][]messageRow,
-	ownerID int64, phones, emails map[string]int64, summary *ImportSummary,
+	ownerID int64, phones, emails map[string]int64, summary *ImportSummary, cleanup *tapbackCleanup,
 ) error {
 	resolve := func(msg messageRow) (string, int64, error) {
 		if msg.IsFromMe != 0 {
@@ -153,7 +159,7 @@ func (c *Client) flushTapbacks(
 		return tapbackActor(*msg.HandleID), pid, err
 	}
 	for targets := range slices.Chunk(slices.Collect(maps.Keys(groups)), sqliteBindChunkSize) {
-		rowIDs, err := c.tapbackRowIDs(ctx, targets)
+		rowIDs, err := c.tapbackRowIDs(ctx, targets, cleanup != nil)
 		if err != nil {
 			return err
 		}
@@ -185,7 +191,7 @@ func (c *Client) flushTapbacks(
 			if err != nil {
 				return err
 			}
-			if !matched {
+			if !matched || (cleanup != nil && (item.DeletedAt.Valid || item.ArchiveOnly)) {
 				summary.TapbacksDropped += len(groups[target])
 				continue
 			}
@@ -195,10 +201,10 @@ func (c *Client) flushTapbacks(
 					return fmt.Errorf("decode message metadata: %w", err)
 				}
 			}
-			if err := data.apply(ctx, s, item.ID, groups[target], reactions[item.ID], c.ownerHandle, resolve, summary); err != nil {
+			if err := data.apply(ctx, s, item.ID, groups[target], reactions[item.ID], c.ownerHandle, resolve, summary, cleanup); err != nil {
 				return fmt.Errorf("apply tapbacks to message %d: %w", item.ID, err)
 			}
-			if c.attachmentQuery == "" {
+			if cleanup != nil || c.attachmentQuery == "" {
 				continue
 			}
 			for _, event := range groups[target] {
@@ -216,7 +222,7 @@ func (c *Client) flushTapbacks(
 			}
 		}
 	}
-	if summary.TapbacksDropped > 0 {
+	if cleanup == nil && summary.TapbacksDropped > 0 {
 		c.logger.Warn("skipped iMessage tapbacks", "count", summary.TapbacksDropped)
 	}
 	return nil
@@ -285,7 +291,7 @@ func tapbackAliases(ctx context.Context, s *store.Store, selected map[int64]bool
 // A bounded import can deliver an older add after a newer removal.
 func (data *tapbackMetadata) apply(
 	ctx context.Context, s *store.Store, messageID int64, events []messageRow, existing []store.ReactionRef,
-	ownerHandle string, resolve func(messageRow) (string, int64, error), summary *ImportSummary,
+	ownerHandle string, resolve func(messageRow) (string, int64, error), summary *ImportSummary, cleanup *tapbackCleanup,
 ) error {
 	if data.Evidence == nil {
 		data.Evidence = &tapbackEvidence{Version: tapbackEvidenceVersion}
@@ -293,9 +299,14 @@ func (data *tapbackMetadata) apply(
 		return err
 	}
 	e := data.Evidence
-	seen := make(map[string]bool, len(e.Events))
-	for _, event := range e.Events {
-		seen[event.GUID] = true
+	invalid := map[int64]string{}
+	if cleanup != nil {
+		events = cleanup.candidates(events, invalid)
+		resolve = cleanup.resolve
+	}
+	seen := make(map[string]int, len(e.Events))
+	for i, event := range e.Events {
+		seen[event.GUID] = i
 	}
 	previous := len(e.Events)
 	actors := map[string]int64{}
@@ -310,15 +321,23 @@ func (data *tapbackMetadata) apply(
 			continue
 		}
 		actors[actor], selected[pid] = pid, true
-		key := tapbackHash(msg.GUID)
-		if !seen[key] {
-			event := appliedTapback{GUID: key, RowID: msg.ROWID, Date: msg.Date, Actor: &actor, Code: *msg.AssocType}
-			if msg.AssocEmoji != nil {
-				event.Emoji = *msg.AssocEmoji
-			}
-			e.Events = append(e.Events, event)
-			seen[key] = true
+		event := appliedTapback{GUID: tapbackHash(msg.GUID), RowID: msg.ROWID, Date: msg.Date, Actor: &actor, Code: *msg.AssocType}
+		if msg.AssocEmoji != nil {
+			event.Emoji = *msg.AssocEmoji
 		}
+		if cleanup != nil && (msg.GUID == "" || event.Code == 2006 && event.Emoji == "") {
+			invalid[pid] = "incomplete event"
+		}
+		if i, ok := seen[event.GUID]; ok {
+			old := e.Events[i]
+			if cleanup != nil && (old.RowID != event.RowID || old.Date != event.Date || old.Code != event.Code || old.Emoji != event.Emoji || *old.Actor != actor) {
+				invalid[pid] = "conflicting event"
+				invalid[actors[*old.Actor]] = "conflicting event"
+			}
+			continue
+		}
+		seen[event.GUID] = len(e.Events)
+		e.Events = append(e.Events, event)
 	}
 	if len(selected) == 0 {
 		return nil
@@ -362,7 +381,29 @@ func (data *tapbackMetadata) apply(
 			}
 		}
 	}
-	desired, changed := e.replay(s, actors, existing, oldState)
+	states, last := e.replay(actors, invalid)
+	if cleanup != nil {
+		// Discard only new evidence for incomplete histories. Keep all previously
+		// stored events and leave those senders' current reactions untouched.
+		e.Events = slices.DeleteFunc(e.Events, func(event appliedTapback) bool {
+			return seen[event.GUID] >= previous && invalid[actors[*event.Actor]] != ""
+		})
+		for pid := range invalid {
+			delete(states, pid)
+			delete(last, pid)
+		}
+		if invalid[ownerID] != "" {
+			owner = e.Owner
+			oldState = nil
+		}
+	}
+	desired, changed := reconcileTapbacks(s, states, last, existing, oldState)
+	if cleanup != nil {
+		cleanup.record(events, invalid, last)
+		if cleanup.preview {
+			return nil
+		}
+	}
 	if !changed && previous == len(e.Events) && owner == e.Owner {
 		return nil
 	}
@@ -373,23 +414,36 @@ func (data *tapbackMetadata) apply(
 	}
 	metadata := sql.NullString{String: string(encoded), Valid: true}
 	if !changed {
-		return s.SetMessageMetadataContext(ctx, messageID, metadata)
+		err = s.SetMessageMetadataContext(ctx, messageID, metadata)
+	} else {
+		err = s.ReplaceReactionsAndMetadataContext(ctx, messageID, desired, metadata)
 	}
-	return s.ReplaceReactionsAndMetadataContext(ctx, messageID, desired, metadata)
+	if err == nil && cleanup != nil {
+		cleanup.UpdatedTargets++
+	}
+	return err
 }
 
-func (e *tapbackEvidence) replay(s *store.Store, actors map[string]int64, existing []store.ReactionRef, oldState *store.ReactionRef) ([]store.ReactionRef, bool) {
+func (e *tapbackEvidence) replay(actors map[string]int64, invalid map[int64]string) (map[int64]*store.ReactionRef, map[int64]appliedTapback) {
 	slices.SortFunc(e.Events, func(a, b appliedTapback) int {
 		return cmp.Or(appleTimestampToTime(a.Date).Compare(appleTimestampToTime(b.Date)), cmp.Compare(a.RowID, b.RowID))
 	})
 	states := map[int64]*store.ReactionRef{}
-	latest := map[int64]time.Time{}
+	latest := map[int64]appliedTapback{}
 	for _, event := range e.Events {
 		if pid := actors[*event.Actor]; pid != 0 {
-			latest[pid] = appleTimestampToTime(event.Date)
-			states[pid] = foldTapback(states[pid], event, pid)
+			latest[pid] = event
+			before := states[pid]
+			states[pid] = foldTapback(before, event, pid)
+			if event.Code >= 3000 && before == states[pid] {
+				invalid[pid] = "unmatched removal"
+			}
 		}
 	}
+	return states, latest
+}
+
+func reconcileTapbacks(s *store.Store, states map[int64]*store.ReactionRef, latest map[int64]appliedTapback, existing []store.ReactionRef, oldState *store.ReactionRef) ([]store.ReactionRef, bool) {
 	desired := make([]store.ReactionRef, 0, len(existing))
 	changed := false
 	for _, reaction := range existing {
@@ -398,9 +452,10 @@ func (e *tapbackEvidence) replay(s *store.Store, actors map[string]int64, existi
 			changed = true
 			continue
 		}
-		if last, affected := latest[pid]; !affected || reaction.CreatedAt.After(last) {
+		if last, affected := latest[pid]; !affected || reaction.CreatedAt.After(appleTimestampToTime(last.Date)) {
 			desired = append(desired, reaction)
 			delete(states, pid)
+			delete(latest, pid)
 		} else if state := states[pid]; state == nil || !s.ReactionMatches(reaction, *state) {
 			changed = true
 		}

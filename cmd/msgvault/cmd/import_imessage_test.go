@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"testing"
 
@@ -181,13 +182,19 @@ func restoreImessageFlags(t *testing.T) {
 // against a temporary home holding config.toml.
 func runImessageImport(t *testing.T, home string, args ...string) {
 	t.Helper()
+	output, err := executeImessageImport(t, home, args...)
+	require.NoError(t, err, output)
+}
+
+func executeImessageImport(t *testing.T, home string, args ...string) (string, error) {
+	t.Helper()
 	restoreImessageFlags(t)
 	t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
 	rootCmd.SetArgs(append([]string{"--home", home, "import-imessage"}, args...))
 	done := captureStdout(t)
 	err := executeRootContext(t.Context(), rootCmd)
 	output := done()
-	require.NoError(t, err, output)
+	return output, err
 }
 
 func TestManualImessageImportUsesScheduledConfig(t *testing.T) {
@@ -375,4 +382,173 @@ func TestImportImessageNoBuildCacheSkipsCacheRefresh(t *testing.T) {
 	var count int
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM messages`).Scan(&count))
 	assert.Equal(t, 1, count)
+}
+
+func TestTapbackCleanupCLI(t *testing.T) {
+	for _, merge := range []bool{false, true} {
+		t.Run(fmt.Sprintf("merge=%t", merge), func(t *testing.T) {
+			ctx := t.Context()
+			home := t.TempDir()
+			path, chat := testutil.NewIMessageChatDB(t)
+			cfg := config.NewDefaultConfig()
+			cfg.Data.DataDir = home
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), fmt.Appendf(nil, "[imessage]\ndb_path = %q\n", path), 0600))
+			st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+			expectCacheFailure := false
+			run := func(args ...string) string {
+				var output string
+				t.Run("cleanup", func(t *testing.T) {
+					var err error
+					output, err = executeImessageImport(t, home, append([]string{"--clean-tapbacks"}, args...)...)
+					if expectCacheFailure {
+						require.ErrorContains(t, err, "visibility changes committed, but analytics refresh failed")
+						require.ErrorContains(t, err, "msgvault build-cache --full-rebuild")
+					} else {
+						require.NoError(t, err, output)
+					}
+				})
+				return output
+			}
+			assert.Contains(t, run("--db-path", path), "No iMessage source")
+			sources, err := st.ListSourcesContext(ctx, sourceTypeAppleMessages)
+			require.NoError(t, err)
+			assert.Empty(t, sources)
+			dest, err := st.GetOrCreateSource(sourceTypeAppleMessages, "destination")
+			require.NoError(t, err)
+			src, err := st.GetOrCreateSource(sourceTypeAppleMessages, "original")
+			require.NoError(t, err)
+			assert.Contains(t, run("--db-path", path), "No verified overlap")
+			_, err = chat.ExecContext(ctx, `INSERT INTO message(guid,date,text) VALUES('photo',700000000,'Photo'),('heart',700000001,'Loved photo'),('other',700000002,'Other');
+ INSERT INTO chat VALUES('chat','','chat');
+ INSERT INTO chat_message_join VALUES(1,1),(1,2),(1,3)`)
+			require.NoError(t, err)
+			c, err := imessage.NewClient(ctx, path)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = c.Close() })
+			_, err = c.ImportWithProgress(ctx, st, src.ID, nil)
+			require.NoError(t, err)
+			require.NoError(t, c.Close())
+			_, err = chat.ExecContext(ctx, `ALTER TABLE message ADD COLUMN associated_message_guid TEXT;
+ ALTER TABLE message ADD COLUMN associated_message_type INTEGER;
+ UPDATE message SET associated_message_guid='photo',associated_message_type=2000 WHERE ROWID=2`)
+			require.NoError(t, err)
+			_, err = st.DB().ExecContext(ctx, `UPDATE messages SET delete_batch_id='dedup-other',deleted_at=CURRENT_TIMESTAMP WHERE source_message_id='3'`)
+			require.NoError(t, err)
+			report := run("--db-path", path)
+			assert.Contains(t, report, "Would hide 1")
+			assert.Contains(t, report, "Missing source rows are excluded")
+			var count int
+			require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM reactions").Scan(&count))
+			assert.Zero(t, count)
+			args := []string{"--apply", "--db-path", path}
+			if merge {
+				args = append(args, "--no-build-cache")
+			} else {
+				require.NoError(t, os.WriteFile(cfg.AnalyticsDir(), []byte("blocked"), 0600))
+				expectCacheFailure = true
+			}
+			output := run(args...)
+			expectCacheFailure = false
+			require.Contains(t, output, "Hid 1")
+			batch := regexp.MustCompile(`tapbacks-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}`).FindString(output)
+			require.NotEmpty(t, batch)
+			assert.Contains(t, output, "import-imessage --clean-tapbacks --undo "+batch)
+			if !merge {
+				// A no-op must skip the blocked analytics cache.
+				assert.Contains(t, run("--apply", "--db-path", path), "Hid 0")
+			}
+			require.NoError(t, chat.Close())
+			require.NoError(t, os.Remove(path))
+			_, err = st.GetOrCreateSource(sourceTypeAppleMessages, "newer")
+			require.NoError(t, err)
+			if merge {
+				_, err = st.MergeSourcesContext(ctx, store.MergeSourcesRequest{FromSourceID: src.ID, IntoSourceID: dest.ID})
+				require.NoError(t, err)
+			}
+			undo := []string{"--undo", batch}
+			if merge {
+				undo = append(undo, "--no-build-cache")
+			} else {
+				expectCacheFailure = true
+			}
+			assert.Contains(t, run(undo...), "Restored 1")
+			if !merge {
+				expectCacheFailure = false
+				assert.Contains(t, run(undo...), "Restored 0")
+			}
+			require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM messages WHERE deleted_at IS NOT NULL AND delete_batch_id='dedup-other'").Scan(&count))
+			assert.Equal(t, 1, count)
+		})
+	}
+}
+
+func TestTapbackCleanupFlags(t *testing.T) {
+	t.Run("reject separated false", func(t *testing.T) {
+		restoreImessageFlags(t)
+		cmd := importImessageCmd
+		require.NoError(t, cmd.ParseFlags([]string{"--clean-tapbacks", "--apply", "false"}))
+		require.Error(t, cmd.ValidateArgs(cmd.Flags().Args()))
+	})
+	t.Run("explicit false keeps preview", func(t *testing.T) {
+		restoreImessageFlags(t)
+		cmd := importImessageCmd
+		require.NoError(t, cmd.ParseFlags([]string{"--clean-tapbacks", "--apply=false"}))
+		require.NoError(t, cmd.ValidateArgs(cmd.Flags().Args()))
+		require.NoError(t, validateImessageFlags(cmd, cmd.Flags().Args()))
+		assert.False(t, applyTapbacks)
+	})
+	for _, args := range [][]string{{"--apply"}, {"--undo", "batch"}, {"--clean-tapbacks", "--apply", "--undo", "batch"}, {"--clean-tapbacks", "--limit=1"}, {"--clean-tapbacks", "--after=2020-01-01"}} {
+		t.Run(fmt.Sprint(args), func(t *testing.T) {
+			restoreImessageFlags(t)
+			require.NoError(t, importImessageCmd.ParseFlags(args))
+			require.Error(t, validateImessageFlags(importImessageCmd, nil))
+		})
+	}
+}
+
+func TestTapbackCleanupPartialWrite(t *testing.T) {
+	ctx := t.Context()
+	home := t.TempDir()
+	path, chat := testutil.NewIMessageChatDB(t)
+	_, err := chat.ExecContext(ctx, `INSERT INTO message(guid,date,text) VALUES
+ ('first',700000000,'first'),('second',700000001,'second'),('one',700000002,'Loved first'),('two',700000003,'Loved second')`)
+	require.NoError(t, err)
+	st := testutil.NewSQLiteTestStoreAt(t, filepath.Join(home, "msgvault.db"))
+	src, err := st.GetOrCreateSource(sourceTypeAppleMessages, "original")
+	require.NoError(t, err)
+	c, err := imessage.NewClient(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	_, err = c.ImportWithProgress(ctx, st, src.ID, nil)
+	require.NoError(t, err)
+	_, err = chat.ExecContext(ctx, `ALTER TABLE message ADD COLUMN associated_message_guid TEXT;
+ ALTER TABLE message ADD COLUMN associated_message_type INTEGER;
+ UPDATE message SET associated_message_guid=CASE guid WHEN 'one' THEN 'first' ELSE 'second' END,associated_message_type=2000 WHERE ROWID>2`)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER fail_second BEFORE INSERT ON reactions WHEN EXISTS(SELECT 1 FROM reactions)
+ BEGIN SELECT RAISE(ABORT,'second target failed'); END`)
+	require.NoError(t, err)
+	args := []string{"--clean-tapbacks", "--db-path", path, "--apply", "--no-build-cache"}
+	checkFailure := func(reason string, saved int) {
+		t.Helper()
+		_, err := executeImessageImport(t, home, args...)
+		require.ErrorContains(t, err, reason)
+		require.ErrorContains(t, err, "saved reaction data on 1")
+		require.ErrorContains(t, err, "rerun the same --apply")
+		var visible, reactions int
+		require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM messages WHERE deleted_at IS NULL").Scan(&visible))
+		require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM reactions").Scan(&reactions))
+		assert.Equal(t, 4, visible)
+		require.Equal(t, saved, reactions)
+	}
+	checkFailure("second target failed", 1)
+	_, err = st.DB().ExecContext(ctx, `DROP TRIGGER fail_second;
+ CREATE TRIGGER fail_hide BEFORE UPDATE OF deleted_at ON messages BEGIN SELECT RAISE(ABORT,'hide failed'); END`)
+	require.NoError(t, err)
+	checkFailure("hide failed", 2)
+	_, err = st.DB().ExecContext(ctx, "DROP TRIGGER fail_hide")
+	require.NoError(t, err)
+	output, err := executeImessageImport(t, home, args...)
+	require.NoError(t, err)
+	assert.Contains(t, output, "Hid 2")
 }

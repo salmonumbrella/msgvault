@@ -341,10 +341,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 					continue
 				}
 				// Keep only the event fields while later pages import its target.
-				tapbacks[target] = append(tapbacks[target], messageRow{
-					ROWID: msg.ROWID, GUID: msg.GUID, Date: msg.Date, IsFromMe: msg.IsFromMe, ChatROWID: msg.ChatROWID,
-					HandleID: msg.HandleID, AssocType: msg.AssocType, AssocEmoji: msg.AssocEmoji,
-				})
+				tapbacks[target] = append(tapbacks[target], compactTapback(msg))
 				continue
 			}
 			undecodedBefore, attachmentsBefore := summary.BodiesUndecoded, summary.AttachmentFailures
@@ -383,7 +380,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 		}
 	}
 
-	if err := c.flushTapbacks(ctx, s, sourceID, tapbacks, ownerPID, phoneCache, emailCache, summary); err != nil {
+	if err := c.flushTapbacks(ctx, s, sourceID, tapbacks, ownerPID, phoneCache, emailCache, summary, nil); err != nil {
 		return summary, err
 	}
 
@@ -1153,4 +1150,11 @@ func originalEmailHandle(handleID string) string {
 		return ""
 	}
 	return strings.TrimSpace(handleID)
+}
+
+func compactTapback(msg messageRow) messageRow {
+	return messageRow{
+		ROWID: msg.ROWID, GUID: msg.GUID, Date: msg.Date, IsFromMe: msg.IsFromMe, ChatROWID: msg.ChatROWID,
+		HandleID: msg.HandleID, AssocType: msg.AssocType, AssocEmoji: msg.AssocEmoji,
+	}
 }
