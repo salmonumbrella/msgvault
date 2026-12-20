@@ -195,7 +195,7 @@ func (i *Importer) writeSMSBatch(ctx context.Context, sourceID int64, batch []pr
 	err := i.store.WithSourceWriteTxContext(ctx, sourceID, func(ctx context.Context) error {
 		for _, item := range batch {
 			var id int64
-			writeErr, txErr := i.store.WithMessageSavepointContext(ctx, func() error {
+			writeErr, txErr := i.store.WithSourceWriteSavepoint(ctx, func() error {
 				for _, participant := range []int64{item.remoteID, item.ownerID} {
 					if err := i.store.EnsureConversationParticipantContext(ctx, item.msg.ConversationID, participant, "member"); err != nil {
 						return err
@@ -471,7 +471,7 @@ func (i *Importer) indexTextMessage(ctx context.Context, id int64, msg *store.Me
 	if msg.MessageType == "sms" {
 		// PostgreSQL statement errors would otherwise abort the whole batch.
 		var txErr error
-		err, txErr = i.store.WithMessageSavepointContext(ctx, index)
+		err, txErr = i.store.WithSourceWriteSavepoint(ctx, index)
 		if txErr != nil {
 			return txErr
 		}

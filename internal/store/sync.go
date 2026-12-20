@@ -173,7 +173,7 @@ func (s *Store) withSyncMessageWriteContext(
 	messageID int64,
 	write func(querier) error,
 ) error {
-	if s.syncGeneration == nil && s.dialect.DriverName() != postgresDriverName {
+	if s.syncGeneration == nil && s.dialect.DriverName() != postgresDriverName && writableSnapshot(ctx, s.db.DB) == nil {
 		return write(boundQuerier{ctx: ctx, q: s.db})
 	}
 	// Unscoped attachment updates can invalidate visual publications, whose
@@ -282,27 +282,27 @@ func (s *Store) WithSourceWriteTxContext(ctx context.Context, sourceID int64, fn
 	})
 }
 
-// WithMessageSavepointContext isolates a message write inside WithSourceWriteTxContext.
-// A write error is recoverable after rollback. A transaction error must abort
-// the enclosing batch.
-func (s *Store) WithMessageSavepointContext(ctx context.Context, write func() error) (writeErr, txErr error) {
+// WithSourceWriteSavepoint isolates one item inside WithSourceWriteTxContext.
+// A recovered write error is returned separately from a transaction error.
+// The latter must abort the page, including when cancellation prevents cleanup.
+func (s *Store) WithSourceWriteSavepoint(ctx context.Context, write func() error) (itemErr, txErr error) {
 	tx := writableSnapshot(ctx, s.db.DB)
 	if tx == nil {
-		return nil, errors.New("message savepoint requires a source write transaction")
+		return nil, errors.New("source write savepoint outside transaction")
 	}
-	if _, err := tx.ExecContext(ctx, "SAVEPOINT source_message"); err != nil {
-		return nil, fmt.Errorf("create message savepoint: %w", err)
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT source_item"); err != nil {
+		return nil, err
 	}
-	writeErr = write()
-	if writeErr != nil {
-		if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT source_message"); err != nil {
-			return nil, errors.Join(writeErr, fmt.Errorf("roll back message savepoint: %w", err))
+	itemErr = write()
+	if itemErr != nil {
+		if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT source_item"); err != nil {
+			return nil, errors.Join(itemErr, err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT source_message"); err != nil {
-		return nil, errors.Join(writeErr, fmt.Errorf("release message savepoint: %w", err))
+	if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT source_item"); err != nil {
+		return nil, errors.Join(itemErr, err)
 	}
-	return writeErr, nil
+	return itemErr, nil
 }
 
 // withSyncSourceMaintenanceWriteContext serializes source-wide settings with

@@ -7399,7 +7399,7 @@ func (s *Store) EnsureConversationParticipantContext(ctx context.Context, conver
 			VALUES (?, ?, ?, %s)`, s.dialect.Now())), conversationID, participantID, role)
 		return err
 	}
-	if s.syncGeneration == nil {
+	if s.syncGeneration == nil && writableSnapshot(ctx, s.db.DB) == nil {
 		return write(boundQuerier{ctx: ctx, q: s.db})
 	}
 	return s.withTxContext(ctx, func(tx *loggedTx) error { return write(boundQuerier{ctx: ctx, q: tx}) })
