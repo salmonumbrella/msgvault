@@ -46,7 +46,7 @@ func (s *Server) registerTaskIntegrationRoutes(api huma.API) {
 
 func taskClientConfig(cfg config.TaskIntegrationConfig) (taskclient.IntegrationConfig, error) {
 	out := taskclient.IntegrationConfig{Enabled: cfg.Enabled, Endpoint: cfg.Endpoint, DefaultProject: cfg.DefaultProject, TrustPrivateNetwork: cfg.TrustPrivateNetwork}
-	if cfg.Enabled && cfg.HasCredentialSource() {
+	if cfg.Enabled {
 		key, err := cfg.ResolveAPIKey()
 		if err != nil {
 			return taskclient.IntegrationConfig{}, taskclient.ErrAuthenticationRequired

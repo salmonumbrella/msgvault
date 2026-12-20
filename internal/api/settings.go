@@ -1064,7 +1064,7 @@ func settingsEdits(current *config.Config, updates []SettingUpdate) ([]config.Ed
 			}
 			switch update.Secret.Action {
 			case "set":
-				if update.Secret.Value == "" {
+				if strings.TrimSpace(update.Secret.Value) == "" {
 					return nil, false, fmt.Errorf("setting %q cannot be set to an empty secret", update.Key)
 				}
 				value = update.Secret.Value

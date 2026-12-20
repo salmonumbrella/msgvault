@@ -2536,7 +2536,7 @@ enabled = true
 |---|---|---|
 | `identifier` | `default` for a single entry | Stable source label; required and unique when multiple entries exist |
 | `account_email` | required | Primary account identity; independent of the source label |
-| `api_key` | required for add/sync | Developer API key with `conversations:read` on this backend |
+| `api_key` | [Credential required](#connection-credentials) at registration and sync | Developer API key with `conversations:read` on this backend |
 | `base_url` | `https://api.omi.me` | HTTPS backend root, or HTTP loopback root, with optional proxy prefix; omit `/v1/dev`; credentials, query, and fragment are rejected |
 | `schedule` | empty | Five-field cron expression; empty disables daemon scheduling |
 | `enabled` | `false` | Enables scheduled sync when a schedule is present |
@@ -2572,7 +2572,7 @@ enabled = true
 |---|---|---|
 | `identifier` | `default` (single entry) | Source name used by `sync-granola <identifier>` and scheduler logs |
 | `account_email` | (required) | Normalized primary account identity used for `is_from_me` |
-| `api_key` | (required) | Granola API key (`grn_…`) |
+| `api_key` | [Credential required](#connection-credentials) | Granola API key (`grn_…`) |
 | `schedule` | — | Cron expression used by `msgvault serve` |
 | `enabled` | `false` | Whether the source is daemon-scheduled |
 
@@ -2670,7 +2670,7 @@ enabled = true
 | `identifier` | `default` (single entry) | Stable label for commands and the `twenty:<identifier>` scheduler job |
 | `account_email` | (required) | Actual primary email for account identity and organizer attribution |
 | `base_url` | (required) | API root: `https://api.twenty.com` for Cloud, or the self-hosted instance origin |
-| `api_key` | (required at registration/sync) | API key with read access to recordings, calendar events, and participants |
+| `api_key` | [Credential required](#connection-credentials) at registration and sync | API key with read access to recordings, calendar events, and participants |
 | `schedule` | — | Five-field cron expression used by `msgvault serve` |
 | `enabled` | `false` | Opt into daemon scheduling; manual sync remains available |
 
@@ -2764,7 +2764,7 @@ enabled = true
 |---|---|---|
 | `identifier` | `default` (single entry) | Source name used by commands and scheduler logs |
 | `account_email` | (required) | Normalized primary identity for relationships; it is not assumed to be the meeting organizer |
-| `token` | (required) | Meeting token; PAT or integration with Meeting Notes and Read Content access |
+| `token` | [Credential required](#connection-credentials) | Meeting token; PAT or integration with Meeting Notes and Read Content access |
 | `users_token` | — | Optional workspace integration token with Read user information including email addresses |
 | `schedule` | — | Cron expression used by `msgvault serve` |
 | `enabled` | `false` | Whether the source is daemon-scheduled |
@@ -2879,7 +2879,7 @@ schedule = "15 */6 * * *"
 |---|---|---|
 | `identifier` | `default` (single entry) | Stable source label; required with several entries |
 | `account_email` | Required | Your primary identity; not treated as a caller |
-| `api_key` | Required | Org API key |
+| `api_key` | [Credential required](#connection-credentials) | Org API key |
 | `encrypted_key` | — | Key for your own Twilio account connected to Bland. With it, Bland returns only inbound numbers associated with that account SID |
 | `enabled` | `false` | Allow daemon scheduling |
 | `schedule` | — | Five-field cron expression |

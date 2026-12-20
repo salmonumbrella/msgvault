@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -158,6 +159,26 @@ api_key_env="EXAMPLE_PRIVATE_NAME"
 			assert.Empty(t, loaded.Integrations.Tasks.APIKeyFile)
 			assert.Empty(t, loaded.Integrations.Tasks.APIKeyEnv)
 			assert.Equal(t, tc.want, loaded.Integrations.Tasks.APIKey)
+		})
+	}
+}
+
+func TestPatchSettingsConnectionSecretRejectsBlankReplacement(t *testing.T) {
+	t.Parallel()
+	for _, integration := range []string{"tasks", "kata"} {
+		t.Run(integration, func(t *testing.T) {
+			srv, path := newSettingsTestServer(t, `[integrations.`+integration+`]
+endpoint="https://tasks.example.com"
+api_key_file="private-path"
+api_key_env="EXAMPLE_PRIVATE_NAME"
+`)
+			before, err := os.ReadFile(path)
+			require.NoError(t, err)
+			resp := patchSettings(t, srv, `{"updates":[{"key":"integrations.`+integration+`.api_key","secret":{"action":"set","value":"   "}}]}`)
+			require.Equal(t, http.StatusBadRequest, resp.Code, resp.Body.String())
+			after, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, before, after, "rejecting a blank replacement must preserve both host selectors")
 		})
 	}
 }
