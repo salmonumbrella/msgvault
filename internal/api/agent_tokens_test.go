@@ -864,3 +864,17 @@ func TestAgentTokenIncomingSendersIndependentOfDraftIdentities(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentTokenSenderBeeperRequiresExactSelection(t *testing.T) {
+	src := &store.Source{ID: 42, SourceType: "beeper", Identifier: "Account-1"}
+	keys, err := senderKeysForSource(t.Context(), nil, src, nil, false)
+	require.NoError(t, err)
+	assert.Empty(t, keys)
+	for _, invalid := range [][]string{{"account-1"}, {"other"}, {"Account-1", "Account-1"}} {
+		_, err = senderKeysForSource(t.Context(), nil, src, invalid, true)
+		require.Error(t, err)
+	}
+	keys, err = senderKeysForSource(t.Context(), nil, src, []string{"Account-1"}, true)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Account-1"}, keys)
+}

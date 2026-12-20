@@ -2037,6 +2037,27 @@ CREATE TABLE IF NOT EXISTS beeper_drafts (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_beeper_drafts_live_chat
     ON beeper_drafts(source_id, chat_id) WHERE discarded_at IS NULL;
 
+-- The initial remote_unknown row survives a crash after claiming a send.
+CREATE TABLE IF NOT EXISTS beeper_sends (
+    operation_id TEXT PRIMARY KEY NOT NULL,
+    source_id BIGINT NOT NULL,
+    account_id TEXT NOT NULL,
+    archived_message_id BIGINT,
+    lookup_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+    request_hash TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    draft_id TEXT NOT NULL,
+    revision BIGINT NOT NULL,
+    status TEXT NOT NULL,
+    outcome TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_beeper_sends_unresolved
+    ON beeper_sends(payload_hash) WHERE status = 'remote_unknown';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_beeper_sends_revision
+    ON beeper_sends(draft_id, revision)
+    WHERE draft_id <> '' AND status IN ('accepted', 'confirmed_sent', 'remote_unknown');
+
 CREATE TABLE IF NOT EXISTS source_import_items (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     source_id BIGINT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,

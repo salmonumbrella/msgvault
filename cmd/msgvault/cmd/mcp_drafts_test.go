@@ -48,11 +48,16 @@ func mcpDraftTestDaemon(t *testing.T, adapter *storeAPIAdapter, wrap func(http.H
 
 func mcpDraftAgentContext(t *testing.T, server *httptest.Server, sourceID int64, permissions []string) context.Context {
 	t.Helper()
+	return mcpAgentSenderContext(t, server, []int64{sourceID}, permissions, nil)
+}
+
+func mcpAgentSenderContext(t *testing.T, server *httptest.Server, sourceIDs []int64, permissions []string, senders map[int64][]string) context.Context {
+	t.Helper()
 	require := require.New(t)
 	owner, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: "owner-test-key", AllowInsecure: true})
 	require.NoError(err)
 	t.Cleanup(func() { _ = owner.Close() })
-	grant, err := owner.IssueAgentToken(t.Context(), "MCP test agent", permissions, []int64{sourceID}, nil, nil, time.Time{})
+	grant, err := owner.IssueAgentToken(t.Context(), "MCP test agent", permissions, sourceIDs, senders, nil, time.Time{})
 	require.NoError(err)
 	tokenFile := filepath.Join(t.TempDir(), "agent.token")
 	require.NoError(os.WriteFile(tokenFile, []byte(grant.Secret+"\n"), 0o600))
@@ -392,4 +397,79 @@ func TestMCPDelegatedChangeFeedDiscovery(t *testing.T) {
 			assertions.Equal("permission_denied", body["error"])
 		})
 	}
+}
+
+func TestMCPMessageSendDelegated(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		permissions []string
+		sender      bool
+		allowed     bool
+	}{
+		{"save only", []string{"draft.create"}, false, false},
+		{"implicit sender", []string{"message.send", "draft.create"}, false, false},
+		{"send only", []string{"message.send"}, true, true},
+		{"mixed", []string{"message.send", "draft.create"}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMessageSendFixture(t, "direct_chat")
+			other, err := f.store.GetOrCreateSource("beeper", "personal")
+			require.NoError(t, err)
+			f.adapter.beeperDraftPolicy = append(f.adapter.beeperDraftPolicy, config.GmailDraftSource{SourceID: other.ID, Enabled: true})
+			server := mcpDraftTestDaemon(t, f.adapter, nil)
+			var selected map[int64][]string
+			if tc.sender {
+				selected = map[int64][]string{f.source.ID: {messageSendTestAccount}}
+			}
+			ctx := mcpAgentSenderContext(t, server, []int64{f.source.ID, other.ID}, tc.permissions, selected)
+			session := mcpDraftTestSession(ctx, t)
+			if !tc.allowed {
+				assert.NotContains(t, mcpDraftToolNames(t, session), mcpserver.ToolMessageSend)
+				require.Empty(t, f.beeper.requests)
+				return
+			}
+			listed, err := session.ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			var send *sdkmcp.Tool
+			for _, tool := range listed.Tools {
+				if tool.Name == mcpserver.ToolMessageSend {
+					send = tool
+				}
+			}
+			require.NotNil(t, send)
+			require.NotNil(t, send.Annotations)
+			require.NotNil(t, send.Annotations.DestructiveHint)
+			assert.True(t, *send.Annotations.DestructiveHint)
+			args := map[string]any{"source_id": f.source.ID, "to": messageSendTestChat, "body": "On my way", "operation_id": "mcp-1"}
+			for key, value := range map[string]any{"file": "example.txt", "status_only": true, "reconcile": "sent"} {
+				args[key] = value
+				invalid, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolMessageSend, Arguments: args})
+				require.NoError(t, err)
+				require.True(t, invalid.IsError)
+				assert.Contains(t, mcpDraftResultText(t, invalid), key)
+				delete(args, key)
+			}
+			require.Empty(t, f.beeper.requests)
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: mcpserver.ToolMessageSend, Arguments: args})
+			require.NoError(t, err)
+			require.False(t, result.IsError, mcpDraftResultText(t, result))
+			var out messageSendOutput
+			require.NoError(t, json.Unmarshal([]byte(mcpDraftResultText(t, result)), &out))
+			assert.Equal(t, "mcp-1", out.OperationID)
+			assert.Equal(t, "pending-1", out.PendingMessageID)
+			assert.Equal(t, messageSendTestChat, out.ChatID)
+			assert.Equal(t, map[string]any{"text": "On my way"}, f.beeper.sent)
+			require.Len(t, f.beeper.requests, 2)
+		})
+	}
+}
+
+func TestMCPMessageSendOwnerDefault(t *testing.T) {
+	f := newMessageSendFixture(t, "direct_chat")
+	server := mcpDraftTestDaemon(t, f.adapter, nil)
+	ctx := withStoreResolverConfig(t, &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Remote: config.RemoteConfig{URL: server.URL, APIKey: "owner-test-key", AllowInsecure: true}})
+	session := mcpDraftTestSession(ctx, t)
+	names := mcpDraftToolNames(t, session)
+	assert.Contains(t, names, mcpserver.ToolDraftCompose)
+	assert.NotContains(t, names, mcpserver.ToolMessageSend)
 }

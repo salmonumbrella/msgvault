@@ -22,7 +22,7 @@ const (
 	CLIRunDraftSendAsCommand  = "draft-send-as"
 )
 
-// CLIRunMessageSendCommand is the owner-only in-process Beeper send. It has no
+// CLIRunMessageSendCommand is the in-process Beeper send. It has no
 // legacy flat name, so its wire path is the canonical command path.
 const CLIRunMessageSendCommand = "message send"
 
@@ -75,6 +75,9 @@ func CLIRunDraftLifecyclePermissions(command string) []agentgrant.Permission {
 func delegatedCLIRunAdmitted(args []string, grant *agentgrant.Grant) bool {
 	if grant == nil || len(args) == 0 {
 		return false
+	}
+	if IsCLIRunMessageSend(args) {
+		return grant.HasPermission(agentgrant.PermissionMessageSend)
 	}
 	if IsCLIRunDraftReply(args) || IsCLIRunDraftCompose(args) {
 		return grant.HasPermission(agentgrant.PermissionDraftCreate)

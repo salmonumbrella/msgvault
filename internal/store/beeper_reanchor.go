@@ -666,6 +666,28 @@ func (s *Store) ApplyBeeperReanchor(
 			return fmt.Errorf("source %d: %w", sourceID, ErrSyncAlreadyRunning)
 		}
 
+		// A sync may have archived the message before anyone replayed its
+		// receipt. Pin it while pending IDs still belong to this installation.
+		chatID := "json_extract(beeper_sends.outcome, '$.chat_id')"
+		pendingID := "json_extract(beeper_sends.outcome, '$.pending_message_id')"
+		if s.IsPostgreSQL() {
+			chatID = "beeper_sends.outcome::json ->> 'chat_id'"
+			pendingID = "beeper_sends.outcome::json ->> 'pending_message_id'"
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE beeper_sends SET archived_message_id = (
+			SELECT m.id FROM messages m
+			JOIN conversations c ON c.id = m.conversation_id AND c.source_id = m.source_id
+			WHERE m.source_id = beeper_sends.source_id AND c.source_conversation_id = `+chatID+`
+			AND m.source_message_id = NULLIF(`+pendingID+`, '') AND m.source_is_from_me = TRUE
+		) WHERE source_id = ? AND account_id = ? AND status = 'accepted'
+			AND archived_message_id IS NULL AND lookup_allowed`, sourceID, sourceIdentifier); err != nil {
+			return fmt.Errorf("pin archived Beeper sends: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE beeper_sends SET lookup_allowed = FALSE
+            WHERE source_id = ? AND archived_message_id IS NULL AND lookup_allowed`, sourceID); err != nil {
+			return fmt.Errorf("invalidate Beeper receipt lookups: %w", err)
+		}
+
 		// Step 1: Retire all non-archival source_message_ids on this source to
 		// row-unique synthetic keys first so reassigned live IDs can never
 		// collide with or overwrite historical rows. Preserve both:

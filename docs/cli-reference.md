@@ -618,8 +618,8 @@ but local persistence failed, so sync the account.
 
 ## message send
 
-Send text, one file, or both to an archived Beeper chat right away. Unlike
-`draft-compose`, nothing waits in the composer. The command has no flat alias.
+Send text, one file, both, or an exact saved draft revision to an archived
+Beeper chat. The command has no flat alias.
 
 ```bash
 msgvault message send --source-id 42 --to '!room:beeper.local' --body 'On my way'
@@ -627,8 +627,18 @@ msgvault message send --source-id 42 --to '!room:beeper.local' --file ./photo.jp
 msgvault message send --account work --to '!room:beeper.local' --body 'Yes' --reply-to 1234
 ```
 
-Sending is owner only. Agent tokens and MCP tools cannot send. Each send passes
-these checks, in order, and the first failure stops it:
+To allow an agent to save drafts on two accounts but send only from source 42,
+give the exact Beeper account ID for that source. Omit the other sender.
+
+```bash
+msgvault agent-token issue --label assistant --permissions draft.create,message.send --source-ids 42,43 --sender 42=ACCOUNT_ID
+msgvault message send --source-id 42 --operation-id trip-17 --draft-id DRAFT_ID --revision 3
+```
+
+Only delegated sessions with an authorized Beeper sender offer the MCP tool
+`message_send`. It takes the same inputs with underscores, a single
+chat ID in `to`, and no file path. It always requires `operation_id`.
+Draft tools only save or manage drafts. Each new send must pass these checks.
 
 1. The source has an enabled `[[beeper.drafts]]` grant (see
    [Beeper chat drafts](#beeper-chat-drafts)); otherwise `draft_disabled`.
@@ -644,6 +654,11 @@ these checks, in order, and the first failure stops it:
 6. Beeper still reports a direct chat for the same account, and the archived
    `--reply-to` message is unchanged. A chat that has become a group since the
    last sync returns `draft_required` with reason `chat_not_direct`.
+7. The live composer is empty for a fresh message or matches the saved text
+   exactly for a draft. After an upload, msgvault rechecks the reply, chat,
+   composer and delivery policy before posting. A refusal leaves the draft
+   intact. Acceptance retires the saved revision locally without clearing the
+   Beeper composer.
 
 Chats have no per-address policy. Approve a person for every route with
 `msgvault person set-delivery-policy <person-uid> send_allowed
@@ -653,17 +668,52 @@ the `reason` and, when one person matched, the `person_uid`.
 | Flag | Contract |
 |---|---|
 | `--account`, `--source-id` | Select exactly one Beeper source |
-| `--to` | Archived Beeper chat ID |
-| `--body` | Message text; required unless `--file` is given |
-| `--file` | One file on the daemon host; a relative path needs the local daemon |
+| `--operation-id` | Unique request ID, required for delegated and draft sends |
+| `--status-only` | Owner only. Read a recorded outcome using the source and operation ID |
+| `--reconcile sent\|not-sent` | Owner only. Record the result of checking an uncertain delivery |
+| `--draft-id`, `--revision` | Exact managed draft and revision. Omit `--to`, `--body`, `--file` and `--reply-to` |
+| `--to` | Archived Beeper chat ID for fresh sends |
+| `--body` | Fresh message text, required unless attaching a file |
+| `--file` | Owner only. One file on the daemon host. A relative path needs the local daemon |
 | `--reply-to` | Archived message ID in the same chat to reply to |
 | `--json` | Return one JSON result |
 
-Beeper's send endpoint takes no idempotency key, so msgvault posts each message
-once and never retries. `accepted` returns Beeper's `pending_message_id`.
-`provider_rejected` means Beeper refused the upload or message. `remote_unknown`
-means the message may have been sent; read the chat before sending again. The
-sent message reaches the archive on the next Beeper sync.
+Choose an operation ID before sending so you can recover a lost response.
+For a fresh owner send, the CLI generates an ID if omitted and prints it
+to stderr before dispatch. Reuse that ID after a lost response. Repeat the same
+request and ID to read the recorded result without another post. Changing the
+source, chat, text, reply, draft revision, file name or file bytes returns
+`operation_conflict`. Retry `sync_active` with the same ID after sync finishes.
+
+`accepted` includes Beeper's `pending_message_id`. Replay adds
+`archived_message_id` only when sync records that exact outgoing ID in the
+same chat on the same source. A different final ID leaves it absent.
+Once verified, the archive ID stays fixed. After re-anchoring Beeper,
+an old pending ID cannot establish a new match.
+`provider_rejected` means Beeper refused the upload or message.
+`remote_unknown` means delivery is uncertain. Check the chat. Msgvault blocks
+another post of that payload or draft revision until the owner resolves it.
+
+If an owner loses the generated ID, repeating an
+identical fresh request while delivery is uncertain returns `operation_conflict`
+with the earlier `operation_id` and reason `unresolved_send`. This lookup
+does not contact Beeper. A reply remains blocked if Beeper reassigns the ID
+of the same archived target. If delivery was accepted, a fresh request with
+no ID can post again. Supply an ID up front to make retries safe.
+
+Owners who know the operation ID can recover an outcome even after removing an attachment. Use only
+the original source and operation ID. Neither command contacts Beeper.
+
+```bash
+msgvault message send --source-id 42 --operation-id trip-17 --status-only
+# Only after confirming the message never went out
+msgvault message send --source-id 42 --operation-id trip-17 --reconcile not-sent
+```
+
+If the message went out, use `--reconcile sent`. This records `confirmed_sent`
+and retires the matching saved revision. If it did not, `confirmed_not_sent`
+preserves that draft and allows a fresh operation ID. Reusing the old ID
+returns the decision. Leave the operation unresolved if you cannot tell.
 
 ## draft-reply
 
@@ -6304,11 +6354,12 @@ Start the Model Context Protocol server to connect AI assistants to your
 archive.
 
 Draft tools prepare and manage drafts through the selected daemon with the same
-commands and permissions as the CLI, and msgvault never sends messages. The
-owner gets eight draft tools.
+commands and permissions as the CLI. The owner gets eight draft tools.
+Only delegated sessions with `message.send` and a selected Beeper account
+offer the separate `message_send` tool.
 
 When you pass `--agent-url` and `--agent-token-file`, `msgvault mcp` serves
-scoped read tools, up to six delegated draft tools, and calendar tools over
+scoped read tools, up to six delegated draft tools, authorized Beeper sends, and calendar tools over
 stdio. Available tools follow the token's permissions and granted sources, and
 the daemon enforces those checks on every call. Delegated sessions refuse `--http`.
 
@@ -7722,16 +7773,17 @@ msgvault agent-token issue --label <name> \
 | Flag | Description |
 |---|---|
 | `--label <name>` | (required) Human-readable name for the grant |
-| `--permissions <perms>` | Comma-separated permissions: `search.read`, `message.read`, `attachment.read`, `stats.read`, `message.archive` for [archive and unarchive](#archive-and-unarchive), and the `verification.read` reveal modifier (see [scoped archive reads](#scoped-archive-reads)); `calendar.read` for availability, `calendar.event.read` for archived calendar events (`GET /api/v1/calendar/events` and MCP `list_calendar_events`) and provider-derived event details in delegated plans and write receipts, `calendar.write` for calendar mutations, and additional `calendar.invite` for guest changes; `draft.create` for `draft-reply`, `draft-compose`, and `draft-get`; `draft.edit` for `draft-get`, `draft-edit`, and `draft-recover`; `draft.delete` for `draft-get`, `draft-delete`, and `draft-recover` (see [managed drafts](#draft-get-draft-edit-draft-delete-and-draft-recover)) |
+| `--permissions <perms>` | Comma-separated permissions: `search.read`, `message.read`, `attachment.read`, `stats.read`, `message.archive` for [archive and unarchive](#archive-and-unarchive), and the `verification.read` reveal modifier (see [scoped archive reads](#scoped-archive-reads)); `calendar.read` for availability, `calendar.event.read` for archived calendar events (`GET /api/v1/calendar/events` and MCP `list_calendar_events`) and provider-derived event details in delegated plans and write receipts, `calendar.write` for calendar mutations, and additional `calendar.invite` for guest changes; `message.send` for [Beeper sends](#message-send) with an explicit sender, `draft.create` for `draft-reply`, `draft-compose`, and `draft-get`; `draft.edit` for `draft-get`, `draft-edit`, and `draft-recover`; `draft.delete` for `draft-get`, `draft-delete`, and `draft-recover` (see [managed drafts](#draft-get-draft-edit-draft-delete-and-draft-recover)) |
 | `--source-ids <ids>` | Comma-separated source IDs that the permissions apply to |
 | `--expires <expiry>` | Optional future RFC3339 timestamp or positive duration such as `24h`; the CLI clock converts a duration to absolute expiry |
-| `--sender <source-id>=<address>` | Restrict a source to one confirmed sender identity; repeat for multiple choices |
+| `--sender <source-id>=<address>` | Select an exact Beeper account ID or a confirmed mailbox identity. Repeat for multiple mailbox choices |
 | `--incoming-sender <source-id>=<address>` | Limit incoming senders; see [incoming sender restrictions](#restrict-incoming-senders) |
 
 The grant stays valid until you revoke it, it reaches its optional expiry, or
 the daemon restarts.
 
-If you omit `--sender` for a selected source, issuance snapshots every currently
+For Beeper, omitting `--sender` grants no send authority. For mailbox sources,
+omitting it snapshots every currently
 confirmed valid mailbox identity. All sender selections, whether explicit or
 snapshotted, are stored as canonical mailbox keys and remain fixed until the
 token is revoked. Adding an alias later does not expand an existing grant. A source

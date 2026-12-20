@@ -15,6 +15,7 @@ import (
 )
 
 var mcpDraftCommandConstructors = map[string]func() *cobra.Command{
+	api.CLIRunMessageSendCommand:  newMessageSendCommand,
 	api.CLIRunDraftReplyCommand:   newDraftReplyCommand,
 	api.CLIRunDraftComposeCommand: newDraftComposeCommand,
 	api.CLIRunDraftForwardCommand: newDraftForwardCommand,
@@ -27,10 +28,12 @@ var mcpDraftCommandConstructors = map[string]func() *cobra.Command{
 
 func mcpDraftCommands(delegated bool) []string {
 	commands := slices.Sorted(maps.Keys(mcpDraftCommandConstructors))
-	if delegated {
-		commands = slices.DeleteFunc(commands, func(command string) bool { return !agentDelegatedCommand(command) })
-	}
-	return commands
+	return slices.DeleteFunc(commands, func(command string) bool {
+		if delegated {
+			return !agentDelegatedCommand(command)
+		}
+		return command == api.CLIRunMessageSendCommand
+	})
 }
 
 type daemonMCPDraftRunner struct{ client *daemonclient.Client }
@@ -68,6 +71,10 @@ func (r daemonMCPDraftRunner) RunDraftCommand(ctx context.Context, request mcpse
 	args, err := daemonCLIArgsFromCobra(command, positional)
 	if err != nil {
 		return result, err
+	}
+	if request.Command == api.CLIRunMessageSendCommand {
+		// Standalone Cobra only knows the leaf name.
+		args = append([]string{"message"}, args...)
 	}
 	var stdout, stderr strings.Builder
 	err = r.client.RunCLICommand(ctx, daemonclient.CLIRunRequest{Args: args}, func(stream, data string) error {
