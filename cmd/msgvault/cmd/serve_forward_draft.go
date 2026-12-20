@@ -53,8 +53,8 @@ func parseDraftForwardArgs(args []string) (draftForwardIntent, error) {
 		switch {
 		case !isFlag:
 			positional = append(positional, args[i])
-		case name == "subject":
-			return invalid("unknown flag --subject")
+		case name == "subject" || name == "reply-to" || name == "require-thread":
+			return invalid("unknown flag --%s", name)
 		default:
 			composeArgs = append(composeArgs, args[i])
 			switch name {

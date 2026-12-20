@@ -657,7 +657,22 @@ the `reason` and, when one person matched, the `person_uid`.
 | `--body` | Message text; required unless `--file` is given |
 | `--file` | One file on the daemon host; a relative path needs the local daemon |
 | `--reply-to` | Archived message ID in the same chat to reply to |
+| `--require-thread` | Require thread placement with `--reply-to`. Currently always returns an unsent draft. |
 | `--json` | Return one JSON result |
+
+For a reply, the daemon checks the live chat's reply and thread levels before
+uploading a file. Only level 2 means full support. An ordinary reply needs full
+reply support and sends the exact native parent ID. With `--require-thread`,
+even full support for both features returns `thread_selector_unavailable`
+because Beeper's send API cannot require a thread. Limited or unknown support
+returns `reply_not_fully_supported` or `thread_not_fully_supported`. These
+refusals return `draft_required` with the unsent body and file path. If the
+destination changed, select the new archived chat and its parent explicitly.
+The daemon checks that route again.
+
+On acceptance, `placement.link` reports `confirmed`, `mismatched`, or
+`unavailable` from a bounded lookup by pending message ID. A confirmed link
+only verifies the parent. Treat the message as sent even if the lookup fails.
 
 Beeper's send endpoint takes no idempotency key, so msgvault posts each message
 once and never retries. `accepted` returns Beeper's `pending_message_id`.
@@ -797,7 +812,21 @@ msgvault draft-compose --account you@example.com \
 
 ### Beeper chat drafts
 
-On a Beeper source, `draft-compose` puts a text draft into the composer of an
+With `--reply-to`, `draft-compose` returns an unsaved preview. It leaves the
+composer untouched and creates no managed draft. For example,
+
+```bash
+msgvault draft-compose --source-id 42 --to '!room:beeper.local' --body 'Yes' --reply-to 1234 --require-thread --json
+```
+
+The result shows the exact archived and native parent IDs, authorized ancestors
+nearest first, any gap or cycle, and the live reply and thread levels. Missing
+and inaccessible ancestors appear as gaps without IDs. The daemon only checks
+the destination and parent with Beeper. `--validate-only` stays local. Use
+`require_thread` in the draft-compose MCP tool. See [message send](#message-send)
+for placement rules and refusal reasons.
+
+Without `--reply-to`, `draft-compose` puts a text draft into the composer of an
 existing chat. Pass the Beeper chat ID with `--to` and the draft text with
 `--body`; no other fields apply. Enable Beeper drafting per source in the daemon
 host's `config.toml`, the same way as Gmail, and keep Beeper Desktop running:
