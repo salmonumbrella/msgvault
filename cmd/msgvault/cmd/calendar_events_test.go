@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"fmt"
 	"log/slog"
 	"net/http/httptest"
 	"testing"
@@ -20,6 +21,7 @@ import (
 )
 
 type calendarEventsFakeClient struct {
+	calendarEventsClient
 	err      error
 	page     store.CalendarOccurrencePage
 	from, to time.Time
@@ -301,4 +303,50 @@ func TestCalendarEventsSkippedDateWindow(t *testing.T) {
 			assertions.Empty(page.Unexpandable)
 		})
 	}
+}
+
+func TestCalendarPrepCommand(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	src, err := st.GetOrCreateSource("gcal", "calendar@example.com")
+	require.NoError(t, err)
+	id, err := st.PersistMessage(&store.MessagePersistData{
+		Message:      &store.Message{SourceID: src.ID, SourceMessageID: "prep", MessageType: "calendar_event", Subject: sql.NullString{String: "Planning", Valid: true}},
+		Conversation: &store.ConversationPersistData{SourceConversationID: "prep", ConversationType: "calendar", Title: "Planning"},
+		RawMIME:      []byte(`{"id":"prep","start":{"dateTime":"2027-03-02T17:00:00Z"},"end":{"dateTime":"2027-03-02T18:00:00Z"},"attendees":[{"email":"pat@outside.example","responseStatus":"tentative"}]}`), RawFormat: "gcal_json",
+	})
+	require.NoError(t, err)
+	cfg := &config.Config{Server: config.ServerConfig{APIKey: "synthetic-owner-key"}}
+	logger := slog.New(slog.DiscardHandler)
+	daemon := httptest.NewServer(api.NewServer(cfg, &storeAPIAdapter{store: st, config: cfg, logger: logger}, nil, logger).Router())
+	t.Cleanup(daemon.Close)
+	client, err := daemonclient.New(daemonclient.Config{URL: daemon.URL, APIKey: cfg.Server.APIKey, AllowInsecure: true, HTTPClient: daemon.Client()})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, client.Close()) })
+	ref := fmt.Sprintf("evt:%d", id)
+	run := func(args ...string) (string, error) {
+		cmd := newCalendarPrepCommand(func(context.Context) (calendarEventsClient, func(), error) { return client, func() {}, nil })
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs(args)
+		err := cmd.ExecuteContext(t.Context())
+		return out.String(), err
+	}
+	text, err := run(ref)
+	require.NoError(t, err)
+	assert.Contains(t, text, "External (1)")
+	assert.Contains(t, text, "tentative")
+	body, err := run(ref, "--include-internal", "--json")
+	require.NoError(t, err)
+	var got store.MeetingPrep
+	require.NoError(t, json.Unmarshal([]byte(body), &got))
+	want, err := st.PrepareMeetingContext(t.Context(), ref, true)
+	require.NoError(t, err)
+	expected, err := json.Marshal(want)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(expected), body)
+	_, err = run("not-an-event")
+	require.Error(t, err)
+	_, err = run(ref, "--dry-run")
+	require.ErrorContains(t, err, "only valid for live")
 }

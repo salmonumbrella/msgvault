@@ -19,6 +19,7 @@ import (
 const calendarEventDeletedStatus = "deleted"
 
 type calendarEventsClient interface {
+	PrepareMeetingContext(ctx context.Context, ref string, includeInternal bool) (store.MeetingPrep, error)
 	ListCalendarOccurrencesContext(ctx context.Context, from, to time.Time) (store.CalendarOccurrencePage, error)
 }
 type calendarEventsOpen func(context.Context) (calendarEventsClient, func(), error)
@@ -39,22 +40,8 @@ func newCalendarEventsCommand(open calendarEventsOpen) *cobra.Command {
 	command.Flags().BoolVar(&jsonOutput, "json", false, "print occurrences and attendees as JSON")
 	_ = command.MarkFlagRequired("from")
 	_ = command.MarkFlagRequired("to")
-	// Shadow the live-command flags with hidden local copies so help does not
-	// offer them; RunE still rejects them if passed.
-	liveOnly := []string{"account", "dry-run", "read-only", "send-updates"}
-	command.Flags().String("account", "", "")
-	command.Flags().String("send-updates", "", "")
-	command.Flags().Bool("dry-run", false, "")
-	command.Flags().Bool("read-only", false, "")
-	for _, name := range liveOnly {
-		_ = command.Flags().MarkHidden(name)
-	}
+	command.PreRunE = archivedCalendarFlags(command)
 	command.RunE = func(cmd *cobra.Command, _ []string) error {
-		for _, name := range liveOnly {
-			if cmd.Flags().Changed(name) {
-				return usageErr(cmd, fmt.Errorf("--%s is only valid for live calendar commands", name))
-			}
-		}
 		bounds := make([]time.Time, 2)
 		for i, value := range []string{from, to} {
 			var err error
@@ -170,4 +157,86 @@ func calendarOccurrenceStatus(o store.CalendarOccurrence) string {
 		return calendarEventDeletedStatus
 	}
 	return o.Status
+}
+
+func archivedCalendarFlags(command *cobra.Command) func(*cobra.Command, []string) error {
+	// Shadow the live-command flags with hidden local copies so help does not
+	// offer them. Reject them before opening the daemon.
+	liveOnly := []string{"account", "dry-run", "read-only", "send-updates"}
+	command.Flags().String("account", "", "")
+	command.Flags().String("send-updates", "", "")
+	command.Flags().Bool("dry-run", false, "")
+	command.Flags().Bool("read-only", false, "")
+	for _, name := range liveOnly {
+		_ = command.Flags().MarkHidden(name)
+	}
+	return func(cmd *cobra.Command, _ []string) error {
+		for _, name := range liveOnly {
+			if cmd.Flags().Changed(name) {
+				return usageErr(cmd, fmt.Errorf("--%s is only valid for live calendar commands", name))
+			}
+		}
+		return nil
+	}
+}
+
+func newCalendarPrepCommand(open calendarEventsOpen) *cobra.Command {
+	var include, asJSON bool
+	command := &cobra.Command{Use: "prep <evt-ref>", Short: "Select person cards for an archived calendar occurrence", Args: cobra.ExactArgs(1)}
+	command.Flags().BoolVar(&include, "include-internal", false, "keep invitation order across domains")
+	command.Flags().BoolVar(&asJSON, "json", false, "print the decision and ordered card references as JSON")
+	command.PreRunE = archivedCalendarFlags(command)
+	command.RunE = func(cmd *cobra.Command, args []string) error {
+		client, cleanup, err := open(cmd.Context())
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		prep, err := client.PrepareMeetingContext(cmd.Context(), args[0], include)
+		if err != nil {
+			return err
+		}
+		if asJSON {
+			return json.MarshalWrite(cmd.OutOrStdout(), prep)
+		}
+		return writeMeetingPrep(cmd.OutOrStdout(), prep)
+	}
+	return command
+}
+
+func writeMeetingPrep(out io.Writer, p store.MeetingPrep) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s  %s\n%s", p.Ref, normalizeSearchTableText(p.Subject), p.Decision)
+	if p.Skipped != "" {
+		fmt.Fprintf(&b, ": %s", p.Skipped)
+	}
+	fmt.Fprintln(&b)
+	for _, warning := range p.Warnings {
+		fmt.Fprintf(&b, "Warning: %s\n", warning)
+	}
+	if p.Skipped == "" {
+		e := p.Excluded
+		fmt.Fprintf(&b, "owners: %d  rooms: %d  missing_addresses: %d  declined_guests: %d  duplicates: %d  overflow: %d\n", e.Owners, e.Rooms, e.MissingAddresses, e.DeclinedGuests, e.Duplicates, p.Overflow)
+		for _, group := range []struct {
+			name   string
+			guests []store.MeetingGuest
+		}{{"External", p.External}, {"Internal", p.Internal}} {
+			fmt.Fprintf(&b, "\n%s (%d)\n", group.name, len(group.guests))
+			w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+			for _, g := range group.guests {
+				status := g.Match
+				if g.Selection > 0 && g.Selection <= len(p.CardRefs) {
+					status = fmt.Sprintf("%d. %s", g.Selection, p.CardRefs[g.Selection-1])
+				} else if status == "saved" {
+					status = "overflow"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", normalizeSearchTableText(g.DisplayName), normalizeSearchTableText(g.Email), g.Role, g.RSVP, status)
+			}
+			if err := w.Flush(); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := io.WriteString(out, b.String())
+	return err
 }

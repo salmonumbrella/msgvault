@@ -314,19 +314,28 @@ func calendarExceptionWindow(dialect Dialect, lower, upper time.Time) (string, [
 	}
 }
 
-// Only sparse cancellations inherit omitted details from the master.
-func inheritCalendarCancellation(ctx context.Context, r *loggedDB, row, master CalendarEventRow) (CalendarEventRow, error) {
+// ICS already encodes the date type in DTSTART and needs no JSON evidence.
+func calendarSnapshot(ctx context.Context, r *loggedDB, id int64) (string, []byte, error) {
 	var stored []byte
 	var compression, format sql.NullString
-	if err := r.QueryRowContext(ctx, `SELECT raw_data, compression, raw_format FROM message_raw WHERE message_id = ?`, row.MessageID).Scan(&stored, &compression, &format); err != nil {
-		return row, fmt.Errorf("read cancellation evidence: %w", err)
+	if err := r.QueryRowContext(ctx, `SELECT raw_data, compression, raw_format FROM message_raw WHERE message_id = ?`, id).Scan(&stored, &compression, &format); err != nil {
+		return "", nil, fmt.Errorf("read calendar evidence: %w", err)
 	}
 	if format.String == rawFormatICS {
-		return inheritSparseCalendarCancellation(row, master, nil), nil
+		return format.String, nil, nil
 	}
 	raw, _, err := decodeMessageRawBounded(stored, compression, maxMeetingRawBytes, errMeetingRawTooLarge)
+	return format.String, raw, err
+}
+
+// Only sparse cancellations inherit omitted details from the master.
+func inheritCalendarCancellation(ctx context.Context, r *loggedDB, row, master CalendarEventRow) (CalendarEventRow, error) {
+	format, raw, err := calendarSnapshot(ctx, r, row.MessageID)
 	if err != nil {
 		return row, err
+	}
+	if format == rawFormatICS {
+		return inheritSparseCalendarCancellation(row, master, nil), nil
 	}
 	var fields map[string]any
 	if err := json.Unmarshal(raw, &fields); err != nil {
