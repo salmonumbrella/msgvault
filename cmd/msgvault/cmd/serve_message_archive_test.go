@@ -544,3 +544,41 @@ func TestArchivePreviewAuthorizesResolvedSourceDuringMerge(t *testing.T) {
 	assertionsForTest.Equal(source.ID, result.SourceID, "provider access remains bound to the authorized captured target")
 	assertionsForTest.True(result.DryRun)
 }
+
+func TestArchiveReplayLocalFailure(t *testing.T) {
+	st, source, id, adapter, _, _, provider := newArchiveDaemon(t)
+	ctx := t.Context()
+	setIdentity := func(value string) {
+		t.Helper()
+		_, err := st.DB().ExecContext(ctx, st.Rebind(`UPDATE messages SET source_message_id=? WHERE id=?`), value, id)
+		require.NoError(t, err)
+	}
+	factory := adapter.emailTagClientFactory
+	adapter.emailTagClientFactory = func(ctx context.Context, source *store.Source) (gmail.API, error) {
+		setIdentity("moved")
+		return factory(ctx, source)
+	}
+	change := emailtags.ArchiveChange{ActionKey: "archive-step", Archived: new(true)}
+	first, err := adapter.ArchiveMessage(ctx, id, change, nil, nil)
+	var failure *emailtags.MessageTagError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, "remote_accepted_local_failed", failure.Code)
+	require.NotNil(t, first)
+	require.NotNil(t, first.Receipt)
+	assert.Equal(t, source.ID, first.Receipt.SourceID)
+	require.Equal(t, emailtags.Applied, first.Receipt.Status)
+	setIdentity(provider.messageID)
+	adapter.emailTagClientFactory = factory
+	replay, err := adapter.ArchiveMessage(ctx, id, change, nil, nil)
+	assert.Equal(t, int64(1), provider.connects.Load())
+	var warning *emailtags.MessageTagError
+	require.ErrorAs(t, err, &warning)
+	assert.Equal(t, failure.Code, warning.Code)
+	assert.Contains(t, warning.Message, "sync")
+	assert.Equal(t, first.Receipt, warning.Receipt)
+	assert.Equal(t, first, replay)
+	require.NotNil(t, warning.Result)
+	assert.Equal(t, []string{"INBOX"}, warning.Result.Before)
+	assert.Empty(t, warning.Result.Tags)
+	assert.Empty(t, warning.Result.AvailableTags)
+}

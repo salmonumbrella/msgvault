@@ -47,20 +47,16 @@ func newMessageArchiveCommand(archived bool, backend messageArchiveBackend) *cob
 				return err
 			}
 			if err != nil {
-				return err
+				return actionReceiptError(err)
 			}
+			target := fmt.Sprintf("Message %d", id)
 			if result.ChatID != "" {
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Beeper chat %q: archived=%t changed=%t dry_run=%t\n", result.ChatID, result.Archived, result.Changed, result.DryRun)
-				if err != nil {
-					return fmt.Errorf("write Beeper archive result: %w", err)
-				}
-				return nil
+				target = fmt.Sprintf("Beeper chat %q", result.ChatID)
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Message %d: archived=%t changed=%t dry_run=%t\n", id, result.Archived, result.Changed, result.DryRun)
-			if err != nil {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s: archived=%t changed=%t dry_run=%t\n", target, result.Archived, result.Changed, result.DryRun); err != nil {
 				return fmt.Errorf("write message archive result: %w", err)
 			}
-			return nil
+			return writeActionReceipt(cmd, result.Receipt)
 		},
 	}
 	cmd.Flags().StringVar(&actionKey, "action-key", "", "Reuse for the same step, change for a fresh intent")

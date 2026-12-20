@@ -66,9 +66,6 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 	if locked != sourceID || chat != chatID || current.Identifier != source.Identifier || current.SourceType != sourceTypeBeeper {
 		return nil, emailtags.Failure("stale_identity", "Beeper chat identity changed", nil, nil)
 	}
-	if err := a.authorizeAction(ctx, grant, current, id); err != nil {
-		return nil, err
-	}
 	action := emailtags.Action{Key: change.ActionKey, MessageID: id, SourceID: sourceID, Account: source.Identifier, ChatID: chatID, Provider: sourceTypeBeeper, Kind: "archive", Archived: change.Archived}
 	result, receipt, err := runProviderAction(ctx, a.store, actionActor(grant), action, func(dispatch bool) (*emailtags.ArchiveResult, error) {
 		return a.runBeeperArchive(ctx, id, current, chatID, change, dispatch)

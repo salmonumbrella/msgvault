@@ -33,16 +33,7 @@ func runProviderAction[T any](ctx context.Context, s *store.Store, actor string,
 	}
 	r := &p.Receipt
 	if r.Status == emailtags.Applied {
-		var replay T
-		if err := json.Unmarshal([]byte(p.Outcome), &replay); err != nil {
-			failure := emailtags.Failure("local_failed", "Cannot load applied action result", nil, err)
-			failure.Receipt = r
-			return nil, r, failure
-		}
-		if tags, ok := any(&replay).(*emailtags.MessageTagResult); ok {
-			tags.AvailableTagsOmitted = true
-		}
-		return &replay, r, nil
+		return replayProviderAction[T](p.Outcome, r)
 	}
 	result, err := run(dispatch)
 	status, code, outcome := emailtags.Applied, "", ""
@@ -53,7 +44,7 @@ func runProviderAction[T any](ctx context.Context, s *store.Store, actor string,
 		}
 		code = failure.Code
 		switch {
-		case code == "remote_accepted_local_failed":
+		case code == tagSaveFailed:
 		case code == "verification_failed" && failure.Cause == nil:
 			status = emailtags.Failed
 		case !dispatch || code == "remote_unknown" || code == "verification_failed":
@@ -155,4 +146,22 @@ func (a *storeAPIAdapter) ListProviderActions(ctx context.Context, q emailtags.A
 		}
 	}
 	return a.store.ListProviderActionsContext(ctx, q, actor, target)
+}
+
+func replayProviderAction[T any](outcome string, r *emailtags.Receipt) (*T, *emailtags.Receipt, error) {
+	var replay T
+	if err := json.Unmarshal([]byte(outcome), &replay); err != nil {
+		failure := emailtags.Failure("local_failed", "Cannot load applied action result", nil, err)
+		failure.Receipt = r
+		return nil, r, failure
+	}
+	if tags, ok := any(&replay).(*emailtags.MessageTagResult); ok {
+		tags.AvailableTagsOmitted = true
+		if r.LastError == tagSaveFailed {
+			failure := tagSaveFailure(tags, nil)
+			failure.Receipt = r
+			return &replay, r, failure
+		}
+	}
+	return &replay, r, nil
 }

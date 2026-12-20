@@ -123,7 +123,7 @@ func (a *storeAPIAdapter) messageTags(ctx context.Context, id int64, change *ema
 		evidenceCtx, cancel := localDraftEvidenceContext(ctx)
 		defer cancel()
 		if err := a.store.SaveEmailTagsContext(evidenceCtx, target, result); err != nil {
-			return result, emailtags.Failure("remote_accepted_local_failed", "Provider tags were verified but could not be saved locally; sync the account", result, err)
+			return result, tagSaveFailure(result, err)
 		}
 		saved = true
 		return result, nil
@@ -234,4 +234,10 @@ func (a *storeAPIAdapter) authorizeTagWrite(ctx context.Context, source *store.S
 		}
 	}
 	return nil
+}
+
+const tagSaveFailed = "remote_accepted_local_failed"
+
+func tagSaveFailure(result *emailtags.MessageTagResult, err error) *emailtags.MessageTagError {
+	return emailtags.Failure(tagSaveFailed, "Provider tags were verified but could not be saved locally; sync the account", result, err)
 }
