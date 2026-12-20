@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hash"
 	"strconv"
 	"sync/atomic"
 
@@ -23,74 +24,102 @@ type inputIdentity struct {
 	model  string
 }
 
-func preparedIdentity(prepared preparedDocuments, dimension int) (inputIdentity, error) {
-	h := sha256.New()
-	field := func(value string) { writeRevisionField(h, value) }
-	media := func(data []byte) {
-		field(strconv.Itoa(len(data)))
-		_, _ = h.Write(data)
-	}
-	kit := func(input embedclient.Input) {
-		field(string(input.Role))
-		field(input.Text)
-		field(input.MediaType)
-		media(input.Data)
-	}
-	field("visual-input-v1")
-	field(strconv.Itoa(dimension))
-	var id inputIdentity
-	switch p := prepared.(type) {
-	case *preparedBuiltinDocuments:
-		field("builtin-jpeg-v1:768:normalization-none:pad256")
-		id.model = vector.BuiltinVisualModel
-		id.policy = p.owner.PolicyFingerprint()
-		kit(p.inputs[0])
-	case *preparedKitDocuments:
-		field("kit-media-v1")
-		id.policy = p.provider.PolicyFingerprint()
-		kit(p.inputs[0])
-	case *preparedVoyageDocuments:
-		field("voyage-document-v1")
-		id.policy = p.provider.PolicyFingerprint()
-		for _, part := range p.inputs[0].Parts {
-			if part.Media == nil {
-				field("text")
-				field(part.Text)
-				continue
-			}
-			field("media")
-			metadata, err := json.Marshal(part.Media.Metadata)
-			if err != nil {
-				return inputIdentity{}, err
-			}
-			field(string(metadata))
-			media(part.Media.Bytes)
-		}
-	default:
-		return inputIdentity{}, nil
-	}
-	field(id.policy)
-	field(id.model)
-	id.key = hex.EncodeToString(h.Sum(nil))
-	return id, nil
+// Each adapter hashes exactly the ordered parts it will send for one owner.
+// A provider can report coverage without opting into reuse.
+type keyedDocuments interface {
+	preparedDocuments
+	writeInput(*inputDigest, int) (policy string, err error)
 }
 
-// Each production dispatch contains one prepared document. Count at the
-// policy transport, below provider retries, excluding queries and discovery.
+// verifiedDocuments is reserved for adapters that verify the deployment's
+// immutable revision before lookup and enforce it on every inference response.
+// A configured model name or a generation fingerprint cannot supply this.
+type verifiedDocuments interface {
+	keyedDocuments
+	verifiedModelRevision() string
+}
+
+func (*preparedBuiltinDocuments) verifiedModelRevision() string { return vector.BuiltinVisualModel }
+
+type inputDigest struct{ hash.Hash }
+
+func (d *inputDigest) field(value string) { writeRevisionField(d, value) }
+func (d *inputDigest) media(data []byte) {
+	d.field(strconv.Itoa(len(data)))
+	_, _ = d.Write(data)
+}
+func (d *inputDigest) kit(input embedclient.Input) {
+	d.field(string(input.Role))
+	d.field(input.Text)
+	d.field(input.MediaType)
+	d.media(input.Data)
+}
+
+func (p *preparedBuiltinDocuments) writeInput(d *inputDigest, index int) (string, error) {
+	d.field("builtin-jpeg-v1:768:normalization-none:pad256")
+	d.kit(p.inputs[index])
+	return p.owner.PolicyFingerprint(), nil
+}
+func (p *preparedKitDocuments) writeInput(d *inputDigest, index int) (string, error) {
+	d.field("kit-media-v1")
+	d.kit(p.inputs[index])
+	return p.provider.PolicyFingerprint(), nil
+}
+func (p *preparedVoyageDocuments) writeInput(d *inputDigest, index int) (string, error) {
+	d.field("voyage-document-v1")
+	for _, part := range p.inputs[index].Parts {
+		if part.Media == nil {
+			d.field("text")
+			d.field(part.Text)
+			continue
+		}
+		d.field("media")
+		metadata, err := json.Marshal(part.Media.Metadata)
+		if err != nil {
+			return "", err
+		}
+		d.field(string(metadata))
+		d.media(part.Media.Bytes)
+	}
+	return p.provider.PolicyFingerprint(), nil
+}
+
+func preparedIdentity(prepared preparedDocuments, index, dimension int) (inputIdentity, error) {
+	inputs, ok := prepared.(keyedDocuments)
+	if !ok {
+		return inputIdentity{}, nil
+	}
+	d := &inputDigest{sha256.New()}
+	d.field("visual-input-v1")
+	d.field(strconv.Itoa(dimension))
+	policy, err := inputs.writeInput(d, index)
+	if err != nil {
+		return inputIdentity{}, err
+	}
+	var revision string
+	if verified, ok := inputs.(verifiedDocuments); ok {
+		revision = verified.verifiedModelRevision()
+	}
+	d.field(policy)
+	d.field(revision)
+	return inputIdentity{key: hex.EncodeToString(d.Sum(nil)), policy: policy, model: revision}, nil
+}
+
+// Voyage retries the entire encoded batch. Kit sends singletons. Every worker
+// split starts a new dispatch, so each transport attempt has a fixed width.
 type attemptCounterKey struct{}
 
 func (w *Worker) dispatch(ctx context.Context, documents []DocumentInput, prepared preparedDocuments, result *WorkerResult) ([]EmbeddingResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, w.config.ProviderTimeout)
 	defer cancel()
-	switch prepared.(type) {
-	case *preparedKitDocuments, *preparedVoyageDocuments, *preparedBuiltinDocuments:
+	if _, ok := prepared.(keyedDocuments); ok {
 		var attempts atomic.Int64
 		ctx = context.WithValue(ctx, attemptCounterKey{}, &attempts)
 		defer func() {
 			result.ProviderRequests += attempts.Load()
-			result.ProviderInputs += attempts.Load()
+			result.ProviderInputs += attempts.Load() * int64(len(documents))
 		}()
-	default:
+	} else {
 		result.ProviderInputsUnknown = true
 		result.ProviderRequests++
 	}

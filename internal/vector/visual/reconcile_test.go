@@ -1025,3 +1025,82 @@ func TestReplayClaimRacingLaterChangeDoesNotWedge(t *testing.T) {
 	publication := visualPublicationForMessage(t, f, generation.ID, messageID)
 	assert.Equal(store.VisualPublicationCurrent, publication.State)
 }
+
+func TestReplayDueWaiterSkipsEarlierRetryableAttachment(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	gen := testVisualGeneration(t, f)
+	first, second := strings.Repeat("11", 32), strings.Repeat("22", 32)
+	id := testVisualCandidate(t, f, "same-message", first)
+	require.NoError(t, f.Store.UpsertAttachmentRecord(ctx, id, store.AttachmentWrite{
+		Filename: "later.png", MIMEType: "image/png", StoragePath: second[:2] + "/" + second,
+		ContentHash: second, Size: 10, Role: store.AttachmentRoleStandalone,
+		RoleSource: store.AttachmentRoleSourceImporterSemantics, SourcePartKey: "part:2",
+	}))
+	opener := &countingOpener{data: encodedPNG(t, 2, 2), opens: make(map[string]int)}
+	r := testReconciler(t, f, gen.ID, opener, "visual-test/due-owner")
+	page, err := r.FullReconcile(ctx)
+	require.NoError(t, err)
+	require.Len(t, page.Work, 2)
+	require.Equal(t, first, page.Work[0].Claim.Owner.BlobHash)
+	require.NoError(t, f.Store.RejectVisualPublication(ctx, page.Work[0].Claim, store.VisualOutcome{Kind: OutcomeRetryable, Reason: "temporary"}))
+	require.NoError(t, f.Store.ReleaseVisualWork(ctx, page.Work[1].Claim))
+	require.NoError(t, f.Store.CompleteAttachmentChangeReconciliation(ctx, r.config.ConsumerKey, page.SourceFence))
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE visual_work_waiters SET next_attempt_at=? WHERE message_id=? AND blob_hash=?"), r.config.Now().Add(-time.Minute), id, second)
+	require.NoError(t, err)
+	clear(opener.opens)
+	r.config.PageSize = 1
+	next, err := r.Replay(ctx)
+	require.NoError(t, err)
+	require.Len(t, next.Work, 1)
+	assert.Equal(t, page.Work[1].Claim.Owner, next.Work[0].Claim.Owner)
+	assert.Zero(t, opener.opens[first], "the unrelated attachment must not even be opened")
+	assert.Positive(t, opener.opens[second])
+}
+
+func TestVisualAutomaticScansRespectSharedWaiterDeadline(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	gen := testVisualGeneration(t, f)
+	require.NoError(t, f.Store.ConsentVisualGeneration(ctx, gen.ID, "synthetic-policy"))
+	testVisualCandidate(t, f, "producer", strings.Repeat("ab", 32))
+	hash := strings.Repeat("cd", 32)
+	id := testVisualCandidate(t, f, "waiting", hash)
+	opener := &countingOpener{data: encodedPNG(t, 2, 2), opens: make(map[string]int)}
+	r := testReconciler(t, f, gen.ID, opener, "visual-test/deferred-owner")
+	page, err := r.FullReconcile(ctx)
+	require.NoError(t, err)
+	require.Len(t, page.Work, 2)
+	for i, work := range page.Work {
+		_, err = f.Store.PrepareVisualPublication(ctx, store.PreparedVisualPublication{
+			Claim: work.Claim, RepresentativeAttachmentID: work.Candidate.RepresentativeAttachmentID,
+			Role: work.Candidate.Role, RoleSource: work.Candidate.RoleSource,
+		})
+		require.NoError(t, err)
+		entry, err := f.Store.AcquireSharedVisualInput(ctx, store.SharedVisualInputRequest{
+			Claim: work.Claim, InputKey: strings.Repeat("ef", 32), PolicyFingerprint: "synthetic-policy",
+			ModelIdentity: "synthetic-model", LeaseDuration: time.Hour,
+		})
+		require.NoError(t, err)
+		if i == 0 {
+			require.Equal(t, store.SharedVisualInputProducer, entry.State)
+		} else {
+			require.Equal(t, store.SharedVisualInputWaiting, entry.State)
+		}
+	}
+	clear(opener.opens)
+	scan, err := r.FullReconcile(ctx)
+	require.NoError(t, err)
+	require.Empty(t, scan.Work)
+	require.NoError(t, f.Store.CompleteAttachmentChangeReconciliation(ctx, r.config.ConsumerKey, page.SourceFence))
+	replay, err := r.Replay(ctx)
+	require.NoError(t, err)
+	require.Empty(t, replay.Work)
+	require.Zero(t, opener.opens[hash], "baseline and stale sweeps must not reopen a deferred input")
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET subject=? WHERE id=?"), "changed context", id)
+	require.NoError(t, err)
+	replay, err = r.Replay(ctx)
+	require.NoError(t, err)
+	require.Len(t, replay.Work, 1)
+	assert.Equal(t, id, replay.Work[0].Claim.Owner.MessageID)
+}

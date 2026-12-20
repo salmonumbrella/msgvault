@@ -879,11 +879,16 @@ func newVisualRuntime(
 	if vecCfg.Multimodal.Provider == "builtin" {
 		leaseDuration, providerTimeout = 6*time.Minute, 5*time.Minute
 	}
+	// The two-owner bound keeps a pair of maximum-size media inputs below
+	// Voyage's encoded request limit. Only a successful batch probe opts in.
+	batchSize := 1
+	if slices.Contains(provider.AuthorizedCapabilities(), voyage.CapabilityBatchLimits) {
+		batchSize = 2
+	}
 	reconciler, err := visual.NewReconciler(mainStore, opener, visual.ReconcileConfig{
 		GenerationID: generation.ID, ConsumerKey: consumerKey,
 		MessageTypes: buildScope.MessageTypes, SourceIDs: buildScope.SourceIDs,
-		// Bound media memory while each owner gets its own preparation deadline.
-		PageSize: 1, LeaseOwner: consumerKey, LeaseDuration: leaseDuration,
+		PageSize: batchSize, LeaseOwner: consumerKey, LeaseDuration: leaseDuration,
 		MediaPolicy: mediaPolicy,
 		ContextPolicy: visual.ContextPolicy{ExcludeContext: vecCfg.Multimodal.UsesKit(), MaxChars: vecCfg.Multimodal.MaxContextChars,
 			InputVersion: fingerprint, EligibilityVersion: fingerprint},
@@ -893,7 +898,7 @@ func newVisualRuntime(
 	}
 	worker, err := visual.NewWorker(mainStore, provider, visualBackend, visual.WorkerConfig{
 		Dimension: vecCfg.Multimodal.Dimension, ProviderTimeout: providerTimeout,
-		LeaseDuration: leaseDuration, MaxBatchItems: 1,
+		LeaseDuration: leaseDuration, MaxBatchItems: batchSize,
 	})
 	if err != nil {
 		return nil, err

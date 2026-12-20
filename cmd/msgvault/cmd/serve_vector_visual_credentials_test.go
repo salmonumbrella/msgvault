@@ -32,21 +32,13 @@ import (
 	"go.kenn.io/msgvault/internal/providercredentials"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/visualtest"
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/sqlitevec"
 	"go.kenn.io/msgvault/internal/vector/visual"
 )
 
 type visualCredentialRoundTripFunc func(*http.Request) (*http.Response, error)
-
-func builtinDiscoveryFixture(t *testing.T, w http.ResponseWriter, r *http.Request) bool {
-	t.Helper()
-	if r.Method != http.MethodGet || r.URL.Path != "/v1/models/nomic-embed-multimodal-v1.5" {
-		return false
-	}
-	assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"model": vector.BuiltinVisualModel}))
-	return true
-}
 
 func TestSetupVisualConsentMatchesCurrentGenerationAndManifest(t *testing.T) {
 	assert := assert.New(t)
@@ -261,7 +253,7 @@ func TestBuiltinVisualRetrySkipsMissingFilesAndActivatesSearch(t *testing.T) {
 	var outage atomic.Bool
 	outage.Store(true)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if builtinDiscoveryFixture(t, w, r) {
+		if visualtest.RespondBuiltinDiscovery(t, w, r) {
 			return
 		}
 		if outage.Load() {
@@ -503,7 +495,7 @@ func TestKitVisualSetupReportsCredentials(t *testing.T) {
 func TestBuiltinVisualRuntimeIndexesAndSearches(t *testing.T) {
 	var fail atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if builtinDiscoveryFixture(t, w, r) {
+		if visualtest.RespondBuiltinDiscovery(t, w, r) {
 			return
 		}
 		if fail.Load() {
@@ -628,7 +620,7 @@ func TestBuiltinVisualRuntimeIndexesAndSearches(t *testing.T) {
 func TestBuiltinVisualRuntimeReusesInferenceAcrossSearchableOwners(t *testing.T) {
 	var uploads atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if builtinDiscoveryFixture(t, w, r) {
+		if visualtest.RespondBuiltinDiscovery(t, w, r) {
 			return
 		}
 		var request struct {
@@ -719,7 +711,7 @@ func TestBuiltinVisualOutageDoesNotReplaceGeneration(t *testing.T) {
 	for _, existing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if builtinDiscoveryFixture(t, w, r) {
+				if visualtest.RespondBuiltinDiscovery(t, w, r) {
 					return
 				}
 				http.Error(w, "unavailable", http.StatusInternalServerError)

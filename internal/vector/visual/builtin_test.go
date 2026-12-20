@@ -17,17 +17,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/document/media/mediatest"
+	"go.kenn.io/msgvault/internal/testutil/visualtest"
 	"go.kenn.io/msgvault/internal/vector"
 )
-
-func respondBuiltinDiscovery(t *testing.T, w http.ResponseWriter, r *http.Request) bool {
-	t.Helper()
-	if r.Method != http.MethodGet || r.URL.Path != "/v1/models/nomic-embed-multimodal-v1.5" {
-		return false
-	}
-	assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"model": vector.BuiltinVisualModel}))
-	return true
-}
 
 func TestBuiltinProvider(t *testing.T) {
 	var requests []struct {
@@ -39,7 +31,7 @@ func TestBuiltinProvider(t *testing.T) {
 		} `json:"inputs"`
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if respondBuiltinDiscovery(t, w, r) {
+		if visualtest.RespondBuiltinDiscovery(t, w, r) {
 			return
 		}
 		var request struct {
@@ -101,7 +93,7 @@ func TestBuiltinProviderReconnects(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if respondBuiltinDiscovery(t, w, r) {
+				if visualtest.RespondBuiltinDiscovery(t, w, r) {
 					return
 				}
 				values := make([]float32, 768)
@@ -127,7 +119,7 @@ func TestBuiltinProviderReconnects(t *testing.T) {
 func TestBuiltinProviderRejectsChangedResponseIdentity(t *testing.T) {
 	model := vector.BuiltinVisualModel
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if respondBuiltinDiscovery(t, w, r) {
+		if visualtest.RespondBuiltinDiscovery(t, w, r) {
 			return
 		}
 		values := make([]float32, 768)

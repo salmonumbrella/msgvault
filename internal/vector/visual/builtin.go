@@ -244,23 +244,16 @@ func builtinJPEG(ctx context.Context, input *MediaInput) (*MediaInput, error) {
 
 // prepareBuiltinDocuments converts media to the exact JPEG inputs sent to Kit.
 func prepareBuiltinDocuments(ctx context.Context, docs []DocumentInput) ([]embedclient.Input, error) {
-	copies := make([]DocumentInput, len(docs))
-	for i, doc := range docs {
-		if len(doc.Parts) != 1 || doc.Parts[0].Media == nil || doc.Parts[0].Text != "" {
-			return nil, providerError(ErrProviderConfiguration, 0, errors.New("builtin visual document requires one media part"))
-		}
-		copies[i] = doc
-		copies[i].Parts = append([]InputPart(nil), doc.Parts...)
-		media, err := builtinJPEG(ctx, doc.Parts[0].Media)
+	return prepareKitMedia(docs, func(input *MediaInput) (*MediaInput, error) {
+		media, err := builtinJPEG(ctx, input)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			return nil, providerError(ErrProviderRejected, 0, err)
 		}
-		copies[i].Parts[0].Media = media
-	}
-	return prepareKitDocuments(copies)
+		return media, nil
+	})
 }
 
 func (p *BuiltinProvider) EmbedDocuments(ctx context.Context, docs []DocumentInput) ([]EmbeddingResult, error) {

@@ -1,9 +1,12 @@
 package visual
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
+	"go.kenn.io/msgvault/internal/testutil/visualtest"
 	"go.kenn.io/msgvault/internal/vector"
 )
 
@@ -32,7 +36,7 @@ func builtinReuseFixture(t *testing.T, first func(*http.Request)) (*storetest.Fi
 	r.config.ContextPolicy.ExcludeContext = true
 	var calls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if respondBuiltinDiscovery(t, w, req) {
+		if visualtest.RespondBuiltinDiscovery(t, w, req) {
 			return
 		}
 		if calls.Add(1) == 1 && first != nil {
@@ -63,9 +67,13 @@ func TestBuiltinReuseConcurrentFollowerAndRestart(t *testing.T) {
 		case <-req.Context().Done():
 		}
 	})
+	r.config.PageSize = 20
+	for i := 2; i < 20; i++ {
+		testVisualCandidate(t, f, fmt.Sprintf("copy-%d", i), strings.Repeat("a", 64))
+	}
 	page, err := r.FullReconcile(t.Context())
 	require.NoError(t, err)
-	require.Len(t, page.Work, 2)
+	require.Len(t, page.Work, 20)
 	producer := newWorker()
 	done := make(chan error, 1)
 	go func() {
@@ -88,10 +96,14 @@ func TestBuiltinReuseConcurrentFollowerAndRestart(t *testing.T) {
 	assert.Zero(t, follower.ProviderInputs)
 	assert.Zero(t, follower.CacheHits)
 
-	// The losing owner must be discoverable without another source change.
-	ids, err := f.Store.ListDueVisualWaiterMessageIDs(t.Context(), r.config.GenerationID, r.config.Now(), nil, nil, 10)
+	// All followers must be discoverable without another source change.
+	due, err := f.Store.ListDueVisualWaiters(t.Context(), r.config.GenerationID, r.config.Now(), nil, nil, 20)
 	require.NoError(t, err)
-	require.Equal(t, []int64{page.Work[1].Claim.Owner.MessageID}, ids)
+	var waiting []store.VisualOwner
+	for _, item := range page.Work[1:] {
+		waiting = append(waiting, item.Claim.Owner)
+	}
+	require.ElementsMatch(t, waiting, due)
 	resume := func() WorkerResult {
 		t.Helper()
 		next, err := r.FullReconcile(t.Context())
@@ -100,7 +112,9 @@ func TestBuiltinReuseConcurrentFollowerAndRestart(t *testing.T) {
 		require.NoError(t, err)
 		return result
 	}
-	assert.EqualValues(t, 1, resume().CacheHits)
+	resumed := resume()
+	assert.EqualValues(t, 19, resumed.CacheHits)
+	assert.EqualValues(t, 19, resumed.Published)
 	noop := resume()
 	assert.Zero(t, noop.CacheHits)
 	assert.Zero(t, noop.ProviderInputs)
@@ -137,7 +151,7 @@ func TestVoyagePreparedIdentityIncludesOrderedContextWithoutReuse(t *testing.T) 
 	key := func(doc DocumentInput) string {
 		prepared, err := p.prepareDocuments(t.Context(), []DocumentInput{doc})
 		require.NoError(t, err)
-		id, err := preparedIdentity(prepared, 1024)
+		id, err := preparedIdentity(prepared, 0, 1024)
 		require.NoError(t, err)
 		require.Empty(t, id.model)
 		require.NotEmpty(t, id.key)
@@ -254,4 +268,105 @@ func TestBuiltinCanceledBackendWriteDoesNotPublishOrStrandProducer(t *testing.T)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, result.Published)
 	assert.EqualValues(t, 2, calls.Load())
+}
+
+// This fixture owns an immutable test deployment and uses the real Voyage
+// serializer and transport. Hosted Voyage itself cannot attest a revision.
+type pinnedContextProvider struct{ *VoyageProvider }
+type pinnedContextDocuments struct{ *preparedVoyageDocuments }
+
+func (*pinnedContextDocuments) verifiedModelRevision() string {
+	return "test-context-deployment@revision-1"
+}
+
+func (p pinnedContextProvider) prepareDocuments(ctx context.Context, docs []DocumentInput) (preparedDocuments, error) {
+	prepared, err := p.VoyageProvider.prepareDocuments(ctx, docs)
+	if err != nil {
+		return nil, err
+	}
+	return &pinnedContextDocuments{prepared.(*preparedVoyageDocuments)}, nil
+}
+
+func contextWork(t *testing.T, provider *VoyageProvider, count int) (*storetest.Fixture, []WorkItem) {
+	t.Helper()
+	f := storetest.New(t)
+	generation := testVisualGeneration(t, f)
+	require.NoError(t, f.Store.ConsentVisualGeneration(t.Context(), generation.ID, provider.PolicyFingerprint()))
+	for i := range count {
+		id := testVisualCandidate(t, f, fmt.Sprintf("context-%d", i), strings.Repeat("b", 64))
+		_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind("UPDATE messages SET subject=? WHERE id=?"), fmt.Sprintf("caption %d", i%2), id)
+		require.NoError(t, err)
+	}
+	r := testReconciler(t, f, generation.ID, memoryOpener{data: encodedPNG(t, 2, 2)}, "visual-test/context")
+	r.config.PageSize = count
+	page, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, page.Work, count)
+	return f, page.Work
+}
+
+func TestVerifiedContextRevisionReusesOnlyIdenticalCaptions(t *testing.T) {
+	var calls atomic.Int64
+	echo := echoVectors(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		echo(w, r)
+	}))
+	t.Cleanup(server.Close)
+	provider := newServerProvider(t, server, DefaultMediaPolicy())
+	f, work := contextWork(t, provider, 20)
+	worker, err := NewWorker(f.Store, pinnedContextProvider{provider}, newFakeVisualBackend(), WorkerConfig{Dimension: 1024, ProviderTimeout: 5 * time.Second, LeaseDuration: time.Minute})
+	require.NoError(t, err)
+	result, err := worker.Run(t.Context(), work)
+	require.NoError(t, err)
+	assert.EqualValues(t, 20, result.Published)
+	assert.EqualValues(t, 18, result.CacheHits)
+	assert.EqualValues(t, 2, result.ProviderInputs)
+	assert.EqualValues(t, 2, calls.Load())
+	assert.EqualValues(t, 22, result.Usage.TotalTokens)
+}
+
+func TestVoyageCountsAuthorizedBatchRetriesAndSplits(t *testing.T) {
+	var calls, inputs atomic.Int64
+	echo := echoVectors(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if !assert.NoError(t, err) {
+			return
+		}
+		var request struct {
+			Inputs []json.RawMessage `json:"inputs"`
+		}
+		if !assert.NoError(t, json.Unmarshal(body, &request)) {
+			return
+		}
+		inputs.Add(int64(len(request.Inputs)))
+		switch calls.Add(1) {
+		case 1:
+			assert.Len(t, request.Inputs, 2)
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+		case 2:
+			assert.Len(t, request.Inputs, 2)
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+		default:
+			assert.Len(t, request.Inputs, 1)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			echo(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	provider := newServerProvider(t, server, DefaultMediaPolicy())
+	f, work := contextWork(t, provider, 2)
+	worker, err := NewWorker(f.Store, provider, newFakeVisualBackend(), WorkerConfig{Dimension: 1024, ProviderTimeout: 5 * time.Second, LeaseDuration: time.Minute, MaxBatchItems: 2})
+	require.NoError(t, err)
+	result, err := worker.Run(t.Context(), work)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, result.Published)
+	assert.Zero(t, result.CacheHits)
+	assert.EqualValues(t, 4, calls.Load())
+	assert.EqualValues(t, 6, inputs.Load())
+	assert.Equal(t, calls.Load(), result.ProviderRequests)
+	assert.Equal(t, inputs.Load(), result.ProviderInputs)
+	assert.EqualValues(t, 22, result.Usage.TotalTokens)
 }

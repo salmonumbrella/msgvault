@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-// ListDueVisualWaiterMessageIDs finds eligible owners whose claim is no
+// ListDueVisualWaiters finds eligible owners whose claim is no
 // longer active. Unlike the stale-publication sweep it also finds work that
 // crashed before creating its first publication.
-func (s *Store) ListDueVisualWaiterMessageIDs(ctx context.Context, generationID int64, now time.Time, messageTypes []string, sourceIDs []int64, limit int) ([]int64, error) {
+func (s *Store) ListDueVisualWaiters(ctx context.Context, generationID int64, now time.Time, messageTypes []string, sourceIDs []int64, limit int) ([]VisualOwner, error) {
 	if generationID <= 0 || now.IsZero() || limit < 1 || limit > 1000 {
 		return nil, errors.New("invalid visual waiter query")
 	}
@@ -19,15 +19,13 @@ func (s *Store) ListDueVisualWaiterMessageIDs(ctx context.Context, generationID 
 	if err != nil {
 		return nil, err
 	}
-	where := `EXISTS (SELECT 1 FROM visual_work_waiters vw
-		JOIN visual_generations g ON g.id=vw.generation_id
-		WHERE vw.message_id=m.id AND vw.generation_id=? AND vw.next_attempt_at<=?
+	where := `vw.generation_id=? AND vw.next_attempt_at<=?
 		AND ` + visualPolicyOwnerCurrentSQL("vw") + `
 		AND NOT EXISTS (SELECT 1 FROM visual_work_claims wc
 		 WHERE wc.generation_id=vw.generation_id AND wc.message_id=vw.message_id
 		 AND wc.blob_hash=vw.blob_hash AND wc.media_input_key=vw.media_input_key
 		 AND wc.proposed_revision=vw.proposed_revision AND wc.fencing_token=vw.fencing_token
-		 AND wc.lease_expires_at>?))`
+		 AND wc.lease_expires_at>?)`
 	args := []any{generationID, now.UTC(), now.UTC()}
 	if len(types) > 0 {
 		where += " AND LOWER(TRIM(m.message_type)) IN (" + sqlPlaceholders(len(types)) + ")"
@@ -42,12 +40,61 @@ func (s *Store) ListDueVisualWaiterMessageIDs(ctx context.Context, generationID 
 		}
 	}
 	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, s.dialect.Rebind(`SELECT m.id FROM messages m WHERE `+where+` ORDER BY m.id LIMIT ?`), args...)
+	rows, err := s.db.QueryContext(ctx, s.dialect.Rebind(`SELECT vw.message_id,vw.blob_hash,vw.media_input_key
+		FROM visual_work_waiters vw
+		JOIN visual_generations g ON g.id=vw.generation_id
+		JOIN messages m ON m.id=vw.message_id
+		WHERE `+where+`
+		ORDER BY vw.next_attempt_at,vw.message_id,vw.blob_hash,vw.media_input_key LIMIT ?`), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list due visual waiters: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	return scanInt64Rows(rows)
+	var owners []VisualOwner
+	for rows.Next() {
+		var owner VisualOwner
+		if err := rows.Scan(&owner.MessageID, &owner.BlobHash, &owner.MediaInputKey); err != nil {
+			return nil, err
+		}
+		owners = append(owners, owner)
+	}
+	return owners, rows.Err()
+}
+
+// DeferredVisualOwners finds followers still waiting on a producer. An owner
+// edit invalidates its reference, allowing immediate evaluation of the new
+// input. Ordinary claims have no input key and use their own lease instead.
+func (s *Store) DeferredVisualOwners(ctx context.Context, generationID int64, candidates []VisualCandidate, now time.Time) (map[VisualOwner]bool, error) {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	args := []any{generationID, now.UTC()}
+	seen := make(map[int64]bool)
+	for _, candidate := range candidates {
+		if id := candidate.Owner.MessageID; !seen[id] {
+			args = append(args, id)
+			seen[id] = true
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT vw.message_id,vw.blob_hash,vw.media_input_key
+		FROM visual_work_waiters vw JOIN visual_shared_input_refs r
+		  ON r.generation_id=vw.generation_id AND r.message_id=vw.message_id
+		  AND r.blob_hash=vw.blob_hash AND r.media_input_key=vw.media_input_key
+		  AND r.input_key=vw.input_key AND r.revision=vw.proposed_revision
+		WHERE vw.generation_id=? AND vw.next_attempt_at>? AND vw.message_id IN (`+sqlPlaceholders(len(seen))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	deferred := make(map[VisualOwner]bool)
+	for rows.Next() {
+		var owner VisualOwner
+		if err := rows.Scan(&owner.MessageID, &owner.BlobHash, &owner.MediaInputKey); err != nil {
+			return nil, err
+		}
+		deferred[owner] = true
+	}
+	return deferred, rows.Err()
 }
 
 // HasVisualWaiter only selects a retry candidate. Resolution requires a fresh

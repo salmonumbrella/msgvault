@@ -158,7 +158,7 @@ func (r *Reconciler) RetryOwner(ctx context.Context, messageID int64, blobHash s
 		}
 	}
 	result := ReconcileResult{SourceFence: highWater, Work: make([]WorkItem, 0, 1)}
-	if err := r.reconcileCandidates(ctx, candidates, highWater, &result, false, false); err != nil {
+	if err := r.reconcileCandidates(ctx, candidates, highWater, &result, reconcileManual); err != nil {
 		return ReconcileResult{}, err
 	}
 	return result, nil
@@ -253,7 +253,7 @@ func (r *Reconciler) FullReconcile(ctx context.Context) (ReconcileResult, error)
 		if pageErr != nil {
 			return ReconcileResult{}, pageErr
 		}
-		if err := r.reconcileCandidates(ctx, page.Candidates, sourceFence, &result, true, false); err != nil {
+		if err := r.reconcileCandidates(ctx, page.Candidates, sourceFence, &result, reconcileScan); err != nil {
 			return ReconcileResult{}, err
 		}
 		// Return one bounded page of claimed work to the caller for immediate
@@ -342,7 +342,7 @@ func (r *Reconciler) Replay(ctx context.Context) (ReconcileResult, error) {
 		if err != nil {
 			return ReconcileResult{}, err
 		}
-		if err := r.reconcileCandidates(ctx, candidates.Candidates, sourceFence, &result, true, false); err != nil {
+		if err := r.reconcileCandidates(ctx, candidates.Candidates, sourceFence, &result, reconcileScan); err != nil {
 			return ReconcileResult{}, err
 		}
 		if err := r.tombstoneMissingForMessages(ctx, messageIDs, candidates.Candidates, sourceFence, &result); err != nil {
@@ -377,9 +377,13 @@ func (r *Reconciler) Replay(ctx context.Context) (ReconcileResult, error) {
 
 // sweepVisualWaiters retries claim-only owners even after the journal drains.
 func (r *Reconciler) sweepVisualWaiters(ctx context.Context, result *ReconcileResult) error {
-	ids, err := r.archive.ListDueVisualWaiterMessageIDs(ctx, r.config.GenerationID, r.config.Now(), r.config.MessageTypes, r.config.SourceIDs, r.config.PageSize)
-	if err != nil || len(ids) == 0 {
+	owners, err := r.archive.ListDueVisualWaiters(ctx, r.config.GenerationID, r.config.Now(), r.config.MessageTypes, r.config.SourceIDs, r.config.PageSize)
+	if err != nil || len(owners) == 0 {
 		return err
+	}
+	ids := make([]int64, len(owners))
+	for i, owner := range owners {
+		ids[i] = owner.MessageID
 	}
 	fence, err := r.archive.AttachmentChangeHighWater(ctx)
 	if err != nil {
@@ -389,7 +393,19 @@ func (r *Reconciler) sweepVisualWaiters(ctx context.Context, result *ReconcileRe
 	if err != nil {
 		return err
 	}
-	if err := r.reconcileCandidates(ctx, page.Candidates, fence, result, false, true); err != nil {
+	// A message may carry other stale attachments. Inspect only the exact
+	// owners selected by the queue, in due order, before bounding paid work.
+	byOwner := make(map[store.VisualOwner]store.VisualCandidate, len(page.Candidates))
+	for _, candidate := range page.Candidates {
+		byOwner[candidate.Owner] = candidate
+	}
+	due := make([]store.VisualCandidate, 0, len(owners))
+	for _, owner := range owners {
+		if candidate, ok := byOwner[owner]; ok {
+			due = append(due, candidate)
+		}
+	}
+	if err := r.reconcileCandidates(ctx, due, fence, result, reconcileDue); err != nil {
 		return err
 	}
 	return r.archive.PruneInvalidVisualWaiters(ctx, r.config.GenerationID, ids)
@@ -444,21 +460,40 @@ func (r *Reconciler) sweepStalePublications(ctx context.Context, result *Reconci
 	})
 	// The sweep is the retry path: retryable outcomes are re-claimed here,
 	// after the baseline completed, one bounded page per replay.
-	if err := r.reconcileCandidates(ctx, candidates.Candidates, sourceFence, result, false, false); err != nil {
+	if err := r.reconcileCandidates(ctx, candidates.Candidates, sourceFence, result, reconcileStale); err != nil {
 		return err
 	}
 	return r.tombstoneMissingForMessages(ctx, messageIDs, candidates.Candidates, sourceFence, result)
 }
+
+type reconcileMode uint8
+
+const (
+	reconcileScan reconcileMode = iota
+	reconcileStale
+	reconcileDue
+	reconcileManual
+)
 
 func (r *Reconciler) reconcileCandidates(
 	ctx context.Context,
 	candidates []store.VisualCandidate,
 	sourceFence int64,
 	result *ReconcileResult,
-	skipRetryable bool,
-	resolveWaiters bool,
+	mode reconcileMode,
 ) error {
+	var deferred map[store.VisualOwner]bool
+	if mode != reconcileManual {
+		var err error
+		deferred, err = r.archive.DeferredVisualOwners(ctx, r.config.GenerationID, candidates, r.config.Now())
+		if err != nil {
+			return err
+		}
+	}
 	for _, candidate := range candidates {
+		if deferred[candidate.Owner] {
+			continue
+		}
 		// PageSize pages by message, but the paid-work bound must hold per
 		// owner: one message can carry arbitrarily many standalone
 		// attachments. Stop claiming — and stop buffering media — once the
@@ -486,7 +521,7 @@ func (r *Reconciler) reconcileCandidates(
 				publication, getErr := r.archive.GetVisualPublication(ctx, r.config.GenerationID, candidate.Owner)
 				if getErr == nil && publication.PreparedRevision == revision &&
 					publication.OutcomeKind == kind && publication.OutcomeReason == string(eligibility.Reason) {
-					if resolveWaiters {
+					if mode == reconcileDue {
 						unresolved, err := r.archive.HasVisualWaiter(ctx, r.config.GenerationID, candidate.Owner)
 						if err != nil {
 							return err
@@ -567,7 +602,7 @@ func (r *Reconciler) reconcileCandidates(
 		if getErr == nil && publication.State == store.VisualPublicationCurrent &&
 			publication.PublishedRevision == document.Revision {
 			unresolved := false
-			if resolveWaiters {
+			if mode == reconcileDue {
 				unresolved, err = r.archive.HasVisualWaiter(ctx, r.config.GenerationID, candidate.Owner)
 				if err != nil {
 					return err
@@ -585,7 +620,7 @@ func (r *Reconciler) reconcileCandidates(
 		// falls through to a fresh claim.
 		if getErr == nil && publication.OutcomeKind == OutcomeTerminal &&
 			publication.PreparedRevision == document.Revision {
-			if resolveWaiters {
+			if mode == reconcileDue {
 				unresolved, err := r.archive.HasVisualWaiter(ctx, r.config.GenerationID, candidate.Owner)
 				if err != nil {
 					return err
@@ -611,8 +646,8 @@ func (r *Reconciler) reconcileCandidates(
 		// exact revision counts as evaluated so the cursor advances past it:
 		// re-claiming immediately would hammer a persistently failing
 		// provider every pass while starving every later owner. The
-		// post-completion stale sweep (skipRetryable=false) owns retries.
-		if skipRetryable && getErr == nil && publication.OutcomeKind == OutcomeRetryable &&
+		// post-completion stale sweep owns retries.
+		if mode == reconcileScan && getErr == nil && publication.OutcomeKind == OutcomeRetryable &&
 			publication.PreparedRevision == document.Revision {
 			result.Retryable++
 			continue

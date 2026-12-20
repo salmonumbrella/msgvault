@@ -48,9 +48,9 @@ func TestSharedVisualProducerHandoffAndReadyOwner(t *testing.T) {
 	require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), "SELECT count(*) FROM visual_shared_inputs WHERE vector_bytes IS NOT NULL").Scan(&readyCount))
 	require.Zero(t, readyCount)
 	require.NoError(t, f.Store.CommitSharedVisualPublication(t.Context(), producer, first.ProducerToken, vector, publication))
-	due, err := f.Store.ListDueVisualWaiterMessageIDs(t.Context(), generation.ID, time.Now().UTC().Add(time.Second), nil, nil, 10)
+	due, err := f.Store.ListDueVisualWaiters(t.Context(), generation.ID, time.Now().UTC().Add(time.Second), nil, nil, 10)
 	require.NoError(t, err)
-	assert.Contains(t, due, owner2.MessageID)
+	assert.Contains(t, due, owner2)
 
 	newOwner := sharedVisualRequest(claimVisualOwner(t, f, generation.ID, owner3, "revision-1", fence3))
 	ready, err := f.Store.AcquireSharedVisualInput(t.Context(), newOwner)

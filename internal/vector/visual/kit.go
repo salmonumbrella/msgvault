@@ -74,12 +74,23 @@ func (p *KitProvider) AuthorizedCapabilities() []string {
 // Keep this separate from dispatch so callers can identify the exact prepared
 // input without including message context that Kit does not send.
 func prepareKitDocuments(documents []DocumentInput) ([]embedclient.Input, error) {
+	return prepareKitMedia(documents, nil)
+}
+
+func prepareKitMedia(documents []DocumentInput, transform func(*MediaInput) (*MediaInput, error)) ([]embedclient.Input, error) {
 	inputs := make([]embedclient.Input, len(documents))
 	for i, doc := range documents {
 		if len(doc.Parts) != 1 || doc.Parts[0].Media == nil || doc.Parts[0].Text != "" {
 			return nil, providerError(ErrProviderConfiguration, 0, errors.New("Kit visual document requires one media part"))
 		}
 		media := doc.Parts[0].Media
+		if transform != nil {
+			var err error
+			media, err = transform(media)
+			if err != nil {
+				return nil, err
+			}
+		}
 		inputs[i] = embedclient.Input{Role: embedconfig.RoleDocument, MediaType: media.MIMEType, Data: media.Bytes}
 	}
 	return inputs, nil

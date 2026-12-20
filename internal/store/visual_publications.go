@@ -508,7 +508,7 @@ func (s *Store) ClaimVisualWork(
 						 fencing_token, waiter_token, next_attempt_at)
 					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 					ON CONFLICT (generation_id, message_id, blob_hash, media_input_key)
-					DO UPDATE SET input_key=CASE WHEN visual_work_waiters.proposed_revision=excluded.proposed_revision THEN visual_work_waiters.input_key ELSE NULL END,
+					DO UPDATE SET input_key=NULL,
 					 proposed_revision=excluded.proposed_revision,
 					 source_fence=excluded.source_fence,
 					 claimed_content_stamp=excluded.claimed_content_stamp,

@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/visualtest"
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/hybrid"
 	"go.kenn.io/msgvault/internal/vector/sqlitevec"
@@ -97,8 +98,7 @@ func newLocalActivationFixture(t *testing.T, model string) *localActivationFixtu
 	f := &localActivationFixture{ollamaTags: model != ""}
 	dir := t.TempDir()
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/v1/models/nomic-embed-multimodal-v1.5" {
-			assert.NoError(t, json.MarshalWrite(w, map[string]any{"model": vector.BuiltinVisualModel}))
+		if visualtest.RespondBuiltinDiscovery(t, w, r) {
 			return
 		}
 		if r.URL.Path == "/api/tags" {

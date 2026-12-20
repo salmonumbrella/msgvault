@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"go.kenn.io/docbank/document/voyage"
@@ -73,15 +74,19 @@ func NewWorker(
 	if config.RenewInterval <= 0 || config.RenewInterval >= config.LeaseDuration {
 		return nil, errors.New("visual worker renewal interval must be shorter than its lease")
 	}
-	// Independently bound preparation and inference for every adapter input.
-	if _, ok := provider.(preparingProvider); ok && config.MaxBatchItems >= 0 {
-		config.MaxBatchItems = 1
-	}
 	if config.MaxBatchItems == 0 {
 		config.MaxBatchItems = voyage.MaxBatchItems
 	}
 	if config.MaxBatchItems < 1 {
 		return nil, errors.New("visual worker batch size must be positive")
+	}
+	// Reusable inputs have independent leases and deadlines. Only the hosted
+	// Voyage adapter can dispatch a probed document batch.
+	if _, ok := provider.(preparingProvider); ok {
+		p, ok := provider.(*VoyageProvider)
+		if !ok || !slices.Contains(p.authorizedIDs, voyage.CapabilityBatchLimits) {
+			config.MaxBatchItems = 1
+		}
 	}
 	if config.Now == nil {
 		config.Now = func() time.Time { return time.Now().UTC() }
@@ -192,16 +197,19 @@ func (w *Worker) runBatch(
 			return providerError(ErrProviderConfiguration, 0, errors.New("visual provider returned no prepared input"))
 		}
 	}
-	var id inputIdentity
+	ids := make([]inputIdentity, len(work))
 	var shared *sharedInput
 	if err == nil {
 		if admissionErr := store.CheckConversationPolicyAdmission(ctx); admissionErr != nil {
 			return admissionErr
 		}
-		id, err = preparedIdentity(prepared, w.config.Dimension)
-		if err != nil {
-			return err
+		for index := range work {
+			ids[index], err = preparedIdentity(prepared, index, w.config.Dimension)
+			if err != nil {
+				return err
+			}
 		}
+		id := ids[0]
 		if id.model != "" {
 			shared, err = w.acquireInput(ctx, work[0].Claim, id)
 			if err != nil {
@@ -262,7 +270,7 @@ func (w *Worker) runBatch(
 	}
 	mergeUsage(&result.Usage, usage)
 	for index := range work {
-		if err := w.publish(ctx, work[index], tokens[index], previousTokens[index], ordered[index], result, id, shared); err != nil {
+		if err := w.publish(ctx, work[index], tokens[index], previousTokens[index], ordered[index], result, ids[index], shared); err != nil {
 			return err
 		}
 	}

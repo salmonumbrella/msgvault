@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"math"
 	"time"
+
+	"go.kenn.io/msgvault/internal/vector/float32blob"
 )
 
 type SharedVisualInputState string
@@ -332,30 +333,32 @@ func attachSharedVisualReference(q querier, request SharedVisualInputRequest) er
 	return err
 }
 
-func encodeSharedVisualVector(vector []float32, dimension int) ([]byte, error) {
-	if len(vector) != dimension || dimension <= 0 {
-		return nil, errors.New("invalid shared visual vector dimension")
+func validateSharedVisualVector(vector []float32, dimension int) error {
+	if dimension <= 0 || len(vector) != dimension {
+		return errors.New("invalid shared visual vector dimension")
 	}
-	encoded := make([]byte, dimension*4)
-	for index, value := range vector {
+	for _, value := range vector {
 		if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) {
-			return nil, errors.New("non-finite shared visual vector")
+			return errors.New("non-finite shared visual vector")
 		}
-		binary.LittleEndian.PutUint32(encoded[index*4:], math.Float32bits(value))
 	}
-	return encoded, nil
+	return nil
+}
+
+func encodeSharedVisualVector(vector []float32, dimension int) ([]byte, error) {
+	if err := validateSharedVisualVector(vector, dimension); err != nil {
+		return nil, err
+	}
+	return float32blob.Encode(vector), nil
 }
 
 func decodeSharedVisualVector(encoded []byte, dimension int) ([]float32, error) {
-	if dimension <= 0 || len(encoded) != dimension*4 {
-		return nil, errors.New("invalid stored shared visual vector")
+	vector, err := float32blob.Decode(encoded, dimension)
+	if err != nil {
+		return nil, err
 	}
-	vector := make([]float32, dimension)
-	for index := range vector {
-		vector[index] = math.Float32frombits(binary.LittleEndian.Uint32(encoded[index*4:]))
-		if math.IsNaN(float64(vector[index])) || math.IsInf(float64(vector[index]), 0) {
-			return nil, errors.New("non-finite stored shared visual vector")
-		}
+	if err := validateSharedVisualVector(vector, dimension); err != nil {
+		return nil, err
 	}
 	return vector, nil
 }
