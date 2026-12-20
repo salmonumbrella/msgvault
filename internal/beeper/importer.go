@@ -3,7 +3,6 @@ package beeper
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -68,7 +67,7 @@ var routeProbeTimeout = 15 * time.Second
 
 // chatScope carries per-chat state through the persist call chain: the chat
 // and store IDs, the run options, and the chat's cursor state (whose
-// PendingReplies buffer persistMessage appends to, keeping checkpoints
+// PendingReplies buffer writePage appends to, keeping checkpoints
 // consistent with the cursor by construction).
 type chatScope struct {
 	chatID             string
@@ -100,7 +99,7 @@ type chatScope struct {
 }
 
 type mediaAttemptKey struct {
-	messageID int64
+	messageID string
 	sourceID  string
 }
 
@@ -1733,16 +1732,13 @@ func (imp *Importer) backfillChat(ctx context.Context, cc *chatScope, state *Syn
 			deferredNewest = page.NewestCursor
 		}
 		deferUnverifiableCursors := startedWithoutPosition && cc.opts.hasAnyInvalidatedMessages && len(state.Anchors) == 0
-		if !deferUnverifiableCursors {
-			cs.UnverifiedBackfillCursor = ""
-			if cs.Newest == "" && deferredNewest != "" {
-				cs.Newest = deferredNewest
-			}
-		}
 		// The live API does not report hasMore=false at the beginning of
 		// history (observed stuck true): exhaustion is signalled by an empty
 		// page with null cursors.
 		if len(page.Items) == 0 {
+			if !deferUnverifiableCursors && cs.Newest == "" {
+				cs.Newest = deferredNewest
+			}
 			cs.Done = true
 			cs.ReanchorBackfill = false
 			cs.OldestUncertain = false
@@ -1773,6 +1769,7 @@ func (imp *Importer) backfillChat(ctx context.Context, cc *chatScope, state *Syn
 			cc.reconnectPeekedPage = nil
 			cc.reconnectHasPrev = hadPrevPage || cursor == ""
 		}
+		var messages []*Message
 		newItems := 0
 		sawPastInsertFloor := false
 		for i := range page.Items {
@@ -1806,15 +1803,16 @@ func (imp *Importer) backfillChat(ctx context.Context, cc *chatScope, state *Syn
 					}
 				}
 			}
-			if err := imp.processMessageWithExisting(ctx, cc, m, false, existing, sum); err != nil {
-				if errors.Is(err, errRetryPage) {
-					return nil
-				}
-				return err
-			}
-			if sum.Stopped {
+			messages = append(messages, m)
+		}
+		if err := imp.processPage(ctx, cc, messages, false, existing, sum); err != nil {
+			if errors.Is(err, errRetryPage) {
 				return nil
 			}
+			return err
+		}
+		if sum.Stopped {
+			return nil
 		}
 		if cc.opts.hasInvalidatedMessages {
 			prevPageItems = page.Items
@@ -1911,12 +1909,14 @@ func (imp *Importer) incrementalChat(ctx context.Context, cc *chatScope, sum *Im
 		if len(page.Items) == 0 {
 			return nil
 		}
+		var messages []*Message
 		persistIDs := make([]string, 0, len(page.Items))
 		for i := range page.Items {
 			m := &page.Items[i]
 			if !cc.ownsMessage(m) {
 				continue
 			}
+			messages = append(messages, m)
 			if persistsMessageRow(m) {
 				persistIDs = append(persistIDs, m.ID)
 			} else if m.Type == "REACTION" && m.LinkedMessageID != "" {
@@ -1927,33 +1927,21 @@ func (imp *Importer) incrementalChat(ctx context.Context, cc *chatScope, sum *Im
 		if err != nil {
 			return fmt.Errorf("look up archived Beeper messages: %w", err)
 		}
-		processed := 0
-		for i := range page.Items {
-			m := &page.Items[i]
-			if !cc.ownsMessage(m) {
-				processed++
-				continue
-			}
-			if err := imp.processMessageWithExisting(ctx, cc, m, true, existing, sum); err != nil {
-				if errors.Is(err, errRetryPage) {
-					if sum.Stopped {
-						return nil
-					}
-					return nil // cursor not advanced; next run retries this page
-				}
-				return err
-			}
-			if sum.Stopped {
+		if err := imp.processPage(ctx, cc, messages, true, existing, sum); err != nil {
+			if errors.Is(err, errRetryPage) {
 				return nil
 			}
-			processed++
+			return err
+		}
+		if sum.Stopped {
+			return nil
 		}
 		// A canceled auxiliary write only counts as an item error, so stop
 		// before the cursor moves past the item that missed it.
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		cc.chargeBudget(processed)
+		cc.chargeBudget(len(page.Items))
 		// A non-advancing cursor means the API is re-serving the same page
 		// (same misbehavior the backfill defends against): stop rather than
 		// spin forever.
@@ -2024,7 +2012,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			existing[id] = stored.ID
 		}
 		reachedCutoff := false
-		processed := 0
+		var messages []*Message
 		for i := range page.Items {
 			m := &page.Items[i]
 			if m.Timestamp.Before(cutoff) {
@@ -2058,18 +2046,18 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			// Targets in this window are re-persisted when they change,
 			// refreshing their embedded reactions[], so REACTION events need
 			// no refetch.
-			if err := imp.processMessageWithExisting(ctx, cc, m, false, existing, sum); err != nil {
-				if errors.Is(err, errRetryPage) {
-					return nil
-				}
-				return err
-			}
-			if sum.Stopped {
+			messages = append(messages, m)
+		}
+		if err := imp.processPage(ctx, cc, messages, false, existing, sum); err != nil {
+			if errors.Is(err, errRetryPage) {
 				return nil
 			}
-			processed++
+			return err
 		}
-		cc.chargeBudget(processed)
+		if sum.Stopped {
+			return nil
+		}
+		cc.chargeBudget(len(messages))
 		if cc.opts.stopRequested() {
 			sum.Stopped = true
 			return nil
@@ -2080,47 +2068,6 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 		cursor, direction = page.OldestCursor, "before"
 	}
 	return nil
-}
-
-// processMessage routes one message event: REACTION events refresh their
-// target (when refetchReactionTarget is set), deletions tombstone, hidden
-// events are skipped, and everything else persists.
-func (imp *Importer) processMessage(ctx context.Context, cc *chatScope, m *Message, refetchReactionTarget bool, sum *ImportSummary) error {
-	return imp.processMessageWithExisting(ctx, cc, m, refetchReactionTarget, nil, sum)
-}
-
-func (imp *Importer) processMessageWithExisting(ctx context.Context, cc *chatScope, m *Message, refetchReactionTarget bool, existing map[string]int64, sum *ImportSummary) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !cc.ownsMessage(m) {
-		return nil
-	}
-	if m.Type == "REACTION" {
-		// The target message's embedded reactions[] are the authoritative
-		// current state. Backfill and reconcile walks visit the target
-		// anyway; only the incremental walk must refetch it (the target is
-		// older than its cursor).
-		if !refetchReactionTarget || m.LinkedMessageID == "" {
-			return nil
-		}
-		return imp.refreshReactionTarget(ctx, cc, m, existing, sum)
-	}
-	if m.IsDeleted {
-		if err := imp.store.MarkMessageDeletedContext(ctx, cc.sourceID, m.ID); err != nil {
-			sum.Errors++
-		}
-		sum.MessagesProcessed++
-		return nil
-	}
-	if !persistsMessageRow(m) {
-		return nil
-	}
-	err := imp.persistMessage(ctx, cc, m, existing, sum)
-	if err == nil {
-		sum.MessagesProcessed++
-	}
-	return err
 }
 
 // matchesArchive reports whether m is unchanged since it was archived, so a
@@ -2189,60 +2136,54 @@ func pageMessageIDs(items []Message) []string {
 	return ids
 }
 
-// persistsMessageRow reports whether processMessage archives a message row.
+// persistsMessageRow reports whether processPage archives a message row.
 // Reactions update their target, deletions tombstone an existing row, and
 // hidden events are intentionally omitted.
 func persistsMessageRow(m *Message) bool {
 	return m.Type != "REACTION" && !m.IsDeleted && !m.IsHidden
 }
 
-// refreshReactionTarget re-fetches and re-persists the message a REACTION
+// reactionTarget re-fetches the message a REACTION
 // event points at, refreshing its embedded reactions (and any edit). A 404
 // target is expected churn; other fetch failures return errRetryPage so the
 // incremental cursor does not advance past the event — the reaction would
 // otherwise be lost, since its target is outside the reconcile window.
-func (imp *Importer) refreshReactionTarget(ctx context.Context, cc *chatScope, m *Message, existing map[string]int64, sum *ImportSummary) error {
+func (imp *Importer) reactionTarget(ctx context.Context, cc *chatScope, m *Message, existing map[string]int64, sum *ImportSummary) (*Message, error) {
 	requestCtx, cancel := cc.opts.requestContext(ctx)
 	target, err := imp.client.GetMessage(requestCtx, cc.chatID, m.LinkedMessageID)
 	cancel()
 	err = cc.opts.budgetError(ctx, err)
 	if errors.Is(err, errBeeperBudgetExpired) {
 		sum.Stopped = true
-		return errRetryPage
+		return nil, errRetryPage
 	}
 	if errors.Is(err, ErrNotFound) {
 		imp.recordItem(cc.syncID, m.ID, "reaction", store.SyncRunItemStatusSkipped, "beeper_reaction_target_missing", err)
-		return nil
+		return nil, nil
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		imp.recordItem(cc.syncID, m.ID, "reaction", store.SyncRunItemStatusError, "beeper_fetch_error", err)
 		sum.failChat(cc.chatID, false, err)
 		sum.FetchErrors++
 		sum.Errors++
-		return errRetryPage
+		return nil, errRetryPage
 	}
 	if !cc.ownsMessage(target) {
-		return nil
+		return nil, nil
 	}
 	if target.IsDeleted {
-		if derr := imp.store.MarkMessageDeletedContext(ctx, cc.sourceID, target.ID); derr != nil {
-			sum.Errors++
-		}
-		return nil
+		return target, nil
 	}
 	if target.IsHidden || target.Type == "REACTION" {
-		return nil
-	}
-	if existing == nil {
-		existing = make(map[string]int64)
+		return nil, nil
 	}
 	if _, ok := existing[target.ID]; !ok {
 		found, lerr := imp.store.MessageExistsBatchContext(ctx, cc.sourceID, []string{target.ID})
 		if lerr != nil {
-			return fmt.Errorf("look up archived Beeper message: %w", lerr)
+			return nil, fmt.Errorf("look up archived Beeper message: %w", lerr)
 		}
 		if id, ok := found[target.ID]; ok {
 			existing[target.ID] = id
@@ -2252,10 +2193,10 @@ func (imp *Importer) refreshReactionTarget(ctx context.Context, cc *chatScope, m
 	if !existed && cc.opts.hasInvalidatedMessages {
 		reconnectedID, skipInsert, rerr := imp.tryReconnectInvalidatedMessage(ctx, cc, target, sum)
 		if rerr != nil {
-			return rerr
+			return nil, rerr
 		}
 		if skipInsert {
-			return nil
+			return nil, nil
 		}
 		if reconnectedID > 0 {
 			existing[target.ID] = reconnectedID
@@ -2264,150 +2205,10 @@ func (imp *Importer) refreshReactionTarget(ctx context.Context, cc *chatScope, m
 	}
 	if !existed && !cc.opts.Full && !cc.cs.ReanchorBackfill && cc.cs.ReconcileAfter != "" {
 		if floor := parseReconcileAfter(cc.cs.ReconcileAfter); !floor.IsZero() && target.Timestamp.Before(floor) {
-			return nil
+			return nil, nil
 		}
 	}
-	if err := imp.persistMessage(ctx, cc, target, existing, sum); err != nil {
-		return err
-	}
-	sum.ReactionsRefreshed++
-	return nil
-}
-
-// persistMessage writes a single message via the granular store path.
-// Store-level failures are fatal (they indicate DB problems, not item churn);
-// per-item auxiliary failures (FTS, recipients, reactions) are counted and
-// recorded but do not abort the run. A rewrite of an archived message counts
-// as updated rather than added.
-func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Message, existing map[string]int64, sum *ImportSummary) (err error) {
-	if existing == nil {
-		var err error
-		existing, err = imp.store.MessageExistsBatchContext(ctx, cc.sourceID, []string{m.ID})
-		if err != nil {
-			return fmt.Errorf("look up archived Beeper message: %w", err)
-		}
-	}
-	_, existed := existing[m.ID]
-	if !existed && cc.opts.hasInvalidatedMessages {
-		reconnectedID, skipInsert, rerr := imp.tryReconnectInvalidatedMessage(ctx, cc, m, sum)
-		if rerr != nil {
-			return rerr
-		}
-		if skipInsert {
-			return nil
-		}
-		if reconnectedID > 0 {
-			existing[m.ID] = reconnectedID
-			existed = true
-		}
-	}
-	// A failed per-item write below marks the message unfinished, so the
-	// reconcile pass rewrites it even though its archived JSON matches.
-	// Failed downloads are excluded: their typed markers already drive retries.
-	errorsBefore := sum.Errors
-	msg, text := mapMessage(m, cc.convID, cc.sourceID)
-	senderPID, err := imp.res.resolveIDForPolicy(ctx, m.SenderID, m.SenderName, cc.convID)
-	if err != nil {
-		return err
-	}
-	if senderPID != 0 {
-		msg.SenderID = sql.NullInt64{Int64: senderPID, Valid: true}
-		if !cc.membershipComplete {
-			if cerr := imp.store.EnsureConversationParticipantContext(ctx, cc.convID, senderPID, "member"); cerr != nil {
-				sum.Errors++
-			}
-		}
-	}
-	messageID, err := imp.store.UpsertMessageContext(ctx, &msg)
-	if err != nil {
-		return err
-	}
-	existing[m.ID] = messageID
-	// The stored rows may now show a newer version than the archived JSON,
-	// which a later revert at the source would match. Any failure from here
-	// on marks the message unfinished so the reconcile pass still rewrites it.
-	marked := false
-	defer func() {
-		if err != nil && !marked {
-			// Cleanup must finish after cancellation.
-			err = errors.Join(err, imp.recordUnfinished(context.WithoutCancel(ctx), cc, m, sum))
-		}
-	}()
-	bodyHTML := MessageHTML(m)
-	if err := imp.store.UpsertMessageBodyContext(ctx, messageID, sql.NullString{String: text, Valid: text != ""}, sql.NullString{String: bodyHTML, Valid: bodyHTML != ""}); err != nil {
-		return err
-	}
-	if err := imp.store.UpsertFTSContext(ctx, messageID, "", text, m.SenderName, "", ""); err != nil {
-		sum.Errors++
-	}
-	if m.EditedTimestamp != nil && !m.EditedTimestamp.IsZero() {
-		if err := imp.store.SetMessageEditedContext(ctx, messageID); err != nil {
-			sum.Errors++
-		}
-	}
-
-	// Runs even without media downloads, so an edit that removed every
-	// attachment clears the stale rows.
-	attachmentErrorsBefore := sum.Errors
-	requestCtx, cancel := cc.opts.requestContext(ctx)
-	attachmentsStored := imp.persistAttachments(requestCtx, cc.syncID, messageID, cc.chatID, m, cc.opts, sum)
-	cancel()
-	if cc.opts.budgetExpired() {
-		sum.Stopped = true
-	}
-	attachmentErrors := sum.Errors - attachmentErrorsBefore
-	if attachmentsStored {
-		sum.mediaErrorsWithMarkers += attachmentErrors
-	}
-
-	if err := imp.persistMentions(ctx, cc.convID, messageID, m, sum); err != nil {
-		return err
-	}
-	if err := imp.persistReactions(ctx, cc.convID, messageID, m, sum); err != nil {
-		return err
-	}
-	// Archive the exact original message JSON. m.Raw is captured verbatim at
-	// decode time (Message.UnmarshalJSON) so it preserves every API field
-	// including ones we do not model; fall back to re-marshalling only if a
-	// message was constructed without going through a decode. It is written
-	// last because reconcileChat skips a message whose archived JSON matches:
-	// a run interrupted before this point must leave the message to be redone.
-	raw := []byte(m.Raw)
-	if len(raw) == 0 {
-		marshaled, merr := json.Marshal(m, json.Deterministic(true))
-		if merr != nil {
-			return fmt.Errorf("marshal beeper message raw archive: %w", merr)
-		}
-		raw = marshaled
-	}
-	unfinished := !attachmentsStored || sum.Errors-errorsBefore > attachmentErrors
-	if unfinished {
-		marked = true
-		// Cleanup must finish after cancellation.
-		if err := imp.recordUnfinished(context.WithoutCancel(ctx), cc, m, sum); err != nil {
-			return err
-		}
-	}
-	if err := imp.store.UpsertMessageRawWithFormatContext(ctx, messageID, raw, rawArchiveFormat); err != nil {
-		return fmt.Errorf("archive beeper message raw: %w", err)
-	}
-	if !unfinished {
-		delete(cc.cs.Unfinished, m.ID)
-	}
-
-	// Pages arrive newest-first, so a reply can precede its parent even
-	// within one page; buffer all pairs in the (checkpointed) chat state and
-	// link after the walk.
-	if m.LinkedMessageID != "" {
-		cc.cs.PendingReplies = append(cc.cs.PendingReplies, [2]string{m.ID, m.LinkedMessageID})
-	}
-
-	if existed {
-		sum.MessagesUpdated++
-	} else {
-		sum.MessagesAdded++
-	}
-	return nil
+	return target, nil
 }
 
 // tryReconnectInvalidatedMessage checks whether a live message not currently
@@ -2771,23 +2572,11 @@ func (imp *Importer) nearbyLiveMessagesForReconnect(
 	return out, beforeComplete && afterComplete, nil
 }
 
-// recordUnfinished marks m unfinished and checkpoints the state at once. The
-// checkpoint must land before the message's JSON is archived: otherwise an
-// interrupted run could leave current JSON with no record that the message
-// still needs work, and the reconcile pass would skip it.
-func (imp *Importer) recordUnfinished(ctx context.Context, cc *chatScope, m *Message, sum *ImportSummary) error {
-	cc.cs.markUnfinished(m.ID, m.Timestamp)
-	if err := imp.checkpointNowContext(ctx, cc.syncID, cc.state, sum); err != nil {
-		return fmt.Errorf("checkpoint unfinished Beeper message: %w", err)
-	}
-	return nil
-}
-
-// persistMentions writes "mention" recipient rows. No from/to rows are
+// resolveMentions collects "mention" recipient rows. No from/to rows are
 // written: sender attribution lives in messages.sender_id and membership in
 // conversation_participants (WhatsApp-importer precedent), which avoids a
 // messages × group-size row explosion.
-func (imp *Importer) persistMentions(ctx context.Context, convID, messageID int64, m *Message, sum *ImportSummary) error {
+func (imp *Importer) resolveMentions(ctx context.Context, convID int64, m *Message) ([]int64, error) {
 	var ids []int64
 	seen := map[int64]struct{}{}
 	for _, uid := range m.Mentions {
@@ -2796,7 +2585,7 @@ func (imp *Importer) persistMentions(ctx context.Context, convID, messageID int6
 		}
 		pid, err := imp.res.resolveIDForPolicy(ctx, uid, "", convID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if _, dup := seen[pid]; pid == 0 || dup {
 			continue
@@ -2804,21 +2593,18 @@ func (imp *Importer) persistMentions(ctx context.Context, convID, messageID int6
 		seen[pid] = struct{}{}
 		ids = append(ids, pid)
 	}
-	if err := imp.store.ReplaceMessageRecipientsContext(ctx, messageID, "mention", ids, make([]string, len(ids))); err != nil {
-		sum.Errors++
-	}
-	return nil
+	return ids, nil
 }
 
-// persistReactions replaces the message's reactions from the embedded set.
+// resolveReactions collects the message's reactions from the embedded set.
 // Embedded reactions carry no timestamp; created_at approximates with the
 // target message's timestamp (cosmetic only).
-func (imp *Importer) persistReactions(ctx context.Context, convID, messageID int64, m *Message, sum *ImportSummary) error {
+func (imp *Importer) resolveReactions(ctx context.Context, convID int64, m *Message) ([]store.ReactionRef, error) {
 	reactions := make([]store.ReactionRef, 0, len(m.Reactions))
 	for _, rc := range m.Reactions {
 		pid, err := imp.res.resolveIDForPolicy(ctx, rc.ParticipantID, "", convID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if pid == 0 {
 			continue
@@ -2834,10 +2620,7 @@ func (imp *Importer) persistReactions(ctx context.Context, convID, messageID int
 			CreatedAt:     m.Timestamp,
 		})
 	}
-	if err := imp.store.ReplaceReactionsContext(ctx, messageID, reactions); err != nil {
-		sum.Errors++
-	}
-	return nil
+	return reactions, nil
 }
 
 // flushReplies links the chat's buffered reply pairs now that both sides of

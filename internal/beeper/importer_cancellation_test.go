@@ -338,9 +338,9 @@ func TestProcessMessageCancellation(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			sum := &ImportSummary{}
-			err = NewImporter(st, nil).processMessage(ctx, &chatScope{
+			err = NewImporter(st, nil).processPage(ctx, &chatScope{
 				sourceID: sourceID, convID: convID, cs: &ChatState{}, membershipComplete: true,
-			}, message, false, sum)
+			}, []*Message{message}, false, nil, sum)
 			require.ErrorIs(err, context.Canceled)
 			assert.Zero(sum.MessagesProcessed)
 			var snippet string
