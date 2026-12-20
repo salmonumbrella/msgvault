@@ -69,7 +69,7 @@ func TestRedditAppGrantAndRenewal(t *testing.T) {
 		switch reads.Add(1) {
 		case 1:
 			w.Header().Set("Retry-After", "0")
-			http.Error(w, "provider secret", 429)
+			http.Error(w, "provider secret", http.StatusTooManyRequests)
 		case 2:
 			assert.Equal(t, "/r/golang/about", r.URL.Path)
 			_, _ = fmt.Fprint(w, publicAbout)
@@ -96,7 +96,7 @@ func TestRedditPreflight(t *testing.T) {
 	s := fixture(t, func(w http.ResponseWriter, r *http.Request) { requests.Add(1) })
 	for _, name := range []string{"golang", "r/all", "R/Popular", "r/mod", "r/friends", "r/random", "r/u_user", "r/a+b", "r/test/new", "r/..", "r/test?x", "r/a b", "r/Kelvin"} {
 		_, err := s.Follow(t.Context(), name)
-		assert.Error(t, err, name)
+		require.Error(t, err, name)
 	}
 	s.Config.ClientSecretEnv = ""
 	_, err := s.Follow(t.Context(), "r/golang")
@@ -136,7 +136,7 @@ func TestRedditPublicListingOnly(t *testing.T) {
 				case "/r/golang/about":
 					_, _ = fmt.Fprint(w, tc.about)
 				case "/r/golang/new":
-					assert.Equal(t, publicAbout, tc.about, "listing fetched before public subreddit verification")
+					assert.JSONEq(t, publicAbout, tc.about, "listing fetched before public subreddit verification")
 					w.Header().Set("Location", "/unexpected")
 					w.WriteHeader(tc.status)
 					_, _ = fmt.Fprint(w, tc.page)

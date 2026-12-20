@@ -191,7 +191,7 @@ func (r *run) scan(ctx context.Context, sub Subscription) (Subscription, error) 
 		}
 		more := !sub.CheckedAt.IsZero() && !overlap && page.After != ""
 		if more && (seen[page.After] || len(ids) == 0) {
-			return sub, errors.New("Reddit pagination stalled")
+			return sub, errors.New("subreddit pagination stalled")
 		}
 		if !more || number == maxListingPages {
 			if len(newest) > 0 {

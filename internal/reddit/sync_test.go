@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -244,10 +245,10 @@ func TestRedditPageBudgetAndPreemption(t *testing.T) {
 				requestStop()
 			}
 			if n > maxListingPages+1 {
-				http.Error(w, "over budget", 400)
+				http.Error(w, "over budget", http.StatusBadRequest)
 				return
 			}
-			id := fmt.Sprint(n)
+			id := strconv.Itoa(int(n))
 			if n == 2 {
 				id = "1" // Replay the partially archived first page.
 			}

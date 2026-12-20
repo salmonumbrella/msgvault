@@ -62,7 +62,10 @@ func runReddit(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		_, err := fmt.Fprintf(out, "Stopped following %s. Archived posts remain searchable.\n", name)
-		return err
+		if err != nil {
+			return fmt.Errorf("write removal confirmation: %w", err)
+		}
+		return nil
 	}
 	ctx, stop := withInterruptCancel(cmd, "\nInterrupted. Saving Reddit progress...")
 	defer stop()
@@ -99,7 +102,10 @@ func runReddit(cmd *cobra.Command, args []string) error {
 func printSubreddits(out io.Writer, subs []reddit.Subscription) error {
 	if len(subs) == 0 {
 		_, err := fmt.Fprintln(out, "No subreddits followed. Add one with msgvault source reddit add r/name.")
-		return err
+		if err != nil {
+			return fmt.Errorf("write empty subreddit list: %w", err)
+		}
+		return nil
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "SUBREDDIT\tLAST CHECK\tSTATUS")
@@ -112,7 +118,10 @@ func printSubreddits(out io.Writer, subs []reddit.Subscription) error {
 		}
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", sub.Name, sub.CheckedAt.Format(time.RFC3339), status)
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return fmt.Errorf("write subreddit list: %w", err)
+	}
+	return nil
 }
 
 func shouldScheduleReddit(cfg config.RedditConfig, logger *slog.Logger) bool {

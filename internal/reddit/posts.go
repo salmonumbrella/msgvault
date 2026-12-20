@@ -13,6 +13,7 @@ import (
 // go-reddit omits the removal category from its Post.
 type post struct {
 	api.Post
+
 	RemovedByCategory string `json:"removed_by_category"`
 	Removed           bool   `json:"removed"`
 }

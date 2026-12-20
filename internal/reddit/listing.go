@@ -61,9 +61,10 @@ func newClient(ctx context.Context, cfg config.RedditConfig, version string, bas
 		Transport: transport{base, agent}, Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	const endpoint = "https://www.reddit.com/api/v1/access_token"
 	grant := clientcredentials.Config{
 		ClientID: id, ClientSecret: secret,
-		TokenURL: "https://www.reddit.com/api/v1/access_token", AuthStyle: oauth2.AuthStyleInHeader,
+		TokenURL: endpoint, AuthStyle: oauth2.AuthStyleInHeader,
 	}
 	auth := httpClient
 	auth.Transport = &oauth2.Transport{
@@ -74,7 +75,7 @@ func newClient(ctx context.Context, cfg config.RedditConfig, version string, bas
 		api.WithBaseURL("https://oauth.reddit.com/"), api.WithHTTPClient(&auth),
 	)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create Reddit client: %w", err)
 	}
 	return &client{api: c}, nil
 }
@@ -100,13 +101,13 @@ func (c *client) get(ctx context.Context, path string, out any) error {
 		}
 		if resp == nil {
 			var failure *oauth2.RetrieveError
-			if errors.As(err, &failure) && failure.Response != nil && failure.Response.StatusCode == 429 {
+			if errors.As(err, &failure) && failure.Response != nil && failure.Response.StatusCode == http.StatusTooManyRequests {
 				c.next = time.Now().Add(httpretry.RetryAfter(failure.Response.Header.Get("Retry-After"), attempt, httpretry.ProviderMaxRetryAfter))
 				if attempt == 0 {
 					continue
 				}
 			}
-			return errors.New("Reddit request failed; check app credentials and connectivity")
+			return errors.New("subreddit request failed; check app credentials and connectivity")
 		}
 		if resp.Rate.Remaining == 0 {
 			c.next = resp.Rate.Reset
@@ -123,7 +124,7 @@ func (c *client) get(ctx context.Context, path string, out any) error {
 			if attempt == 0 {
 				continue
 			}
-			return errors.New("Reddit rate limit reached")
+			return errors.New("provider rate limit reached")
 		}
 		return fmt.Errorf("invalid Reddit response (HTTP %d)", resp.StatusCode)
 	}
