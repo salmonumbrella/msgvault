@@ -846,6 +846,10 @@ func TestAgentSearchDeadlineReleasesSnapshot(t *testing.T) {
 				}
 				select {
 				case response := <-responses:
+					if !canceled && strings.HasSuffix(path, "/stats") {
+						requirements.Contains(response.Body.String(), "retry later")
+						requirements.NotContains(response.Body.String(), "narrow the query")
+					}
 					requireErrorCode(t, response, http.StatusServiceUnavailable, code)
 				case <-time.After(transitionBudget):
 					requirements.FailNow("read did not honor its context")

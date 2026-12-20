@@ -345,7 +345,11 @@ func (s *Server) agentScopedStats(w http.ResponseWriter, r *http.Request, cli bo
 	}
 	stats, err := getCLIStatsForScope(r.Context(), bindCLIStoreContext(r.Context(), st), scope.ids)
 	if err != nil {
-		if s.writeIfContextError(w, err) {
+		if apiErr := contextAPIHTTPError(err); apiErr != nil {
+			if apiErr.ErrorResponse.Error == "query_timeout" {
+				apiErr.Message = "scoped statistics exceeded the server time limit; retry later"
+			}
+			writeAPIHTTPError(w, apiErr)
 			return
 		}
 		writeError(w, 500, "stats_failed", "Could not retrieve scoped statistics")
