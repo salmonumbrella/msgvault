@@ -71,7 +71,7 @@ func TestMSMailWakePages(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"value":[{"id":"a","@removed":{"reason":"deleted"}}]}`)
 		default:
 			assert.Fail(t, "unexpected request", r.URL.Path)
-			w.WriteHeader(400)
+			w.WriteHeader(http.StatusBadRequest)
 		}
 	}))
 	defer server.Close()

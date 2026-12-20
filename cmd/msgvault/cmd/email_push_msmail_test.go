@@ -77,7 +77,9 @@ func TestEmailPushMSMailOwnership(t *testing.T) {
 					require.NoError(err)
 					require.NotEqual(b.token, token)
 				}
-				return nil, nil
+				return msmail.NewClient("https://example.test", func(context.Context) (string, error) {
+					return "", errors.New("removed source must not reach Graph")
+				}, 1000), nil
 			}
 			sum, err := scheduledMSMail(ctx, src, st, state, &b, factory)
 			if mode == "sync" {
@@ -179,15 +181,16 @@ func TestEmailPushMSMailListener(t *testing.T) {
 	})
 }
 
+func failingGraphMailFactory(failure error) graphMailFactory {
+	return func(context.Context, *invocation, *store.Source) (*msmail.Client, error) { return nil, failure }
+}
+
 func TestEmailPushMSMailSharedBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st, state, src, b := graphWakeFixture(t)
 		ctx := t.Context()
 		stopped := errors.New("stop before network")
-		unexpected := func(context.Context, *invocation, *store.Source) (*msmail.Client, error) {
-			assert.Fail(t, "overlapping Graph clients")
-			return nil, stopped
-		}
+		unexpected := failingGraphMailFactory(errors.New("overlapping Graph clients"))
 		// A scan in progress holds off both cron and wake imports.
 		changed, err := checkMSMail(ctx, b, st, state, func(context.Context, *invocation, *store.Source) (*msmail.Client, error) {
 			for _, binding := range []*emailPushBinding{nil, &b} {
@@ -212,7 +215,7 @@ func TestEmailPushMSMailSharedBudget(t *testing.T) {
 		for _, binding := range []*emailPushBinding{nil, &b} {
 			_, err := scheduledMSMail(ctx, src, st, state, binding, func(context.Context, *invocation, *store.Source) (*msmail.Client, error) {
 				changed, err := checkMSMail(ctx, b, st, state, unexpected)
-				assert.NoError(t, err)
+				require.NoError(t, err)
 				assert.False(t, changed)
 				return nil, stopped
 			})
@@ -236,7 +239,7 @@ func TestEmailPushMSMailCronReplacementWhileWaiting(t *testing.T) {
 		state.graphMailGates[src.ID] = gate
 		gate <- struct{}{}
 		stop := errors.New("client setup reached")
-		factory := func(context.Context, *invocation, *store.Source) (*msmail.Client, error) { return nil, stop }
+		factory := failingGraphMailFactory(stop)
 		done := make(chan error, 1)
 		go func() {
 			_, err := scheduledMSMail(ctx, src, st, state, nil, factory)
