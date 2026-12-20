@@ -63,26 +63,28 @@ func (s *Store) PrepareMeetingContext(ctx context.Context, ref string, includeIn
 		result.Skipped = "all_day"
 		return result, nil
 	}
-	format, raw, err := calendarSnapshot(ctx, s.db, occ.MessageID)
-	if err != nil {
-		return MeetingPrep{}, err
+	var format string
+	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(raw_format, '') FROM message_raw WHERE message_id = ?", occ.MessageID).Scan(&format); err != nil {
+		return MeetingPrep{}, fmt.Errorf("read calendar format: %w", err)
 	}
 	reply := "unknown"
-	// Google and ICS encode date vs date-time in the start itself. Graph
-	// supplies an independent flag, even on a timed-looking occurrence.
 	if format == calevent.MSGraphRawFormat {
-		var allDay *bool
-		allDay, reply, err = calevent.GraphBriefEvidence(raw)
+		raw, err := s.meetingPrepRaw(ctx, occ.MessageID)
+		if err != nil {
+			return MeetingPrep{}, err
+		}
+		allDay, response, err := calevent.GraphBriefEvidence(raw)
 		if err != nil {
 			return MeetingPrep{}, err
 		}
 		if allDay == nil {
 			result.Warnings = append(result.Warnings, "unknown_all_day")
 		}
-	}
-	if reply == "declined" {
-		result.Skipped = "declined_by_owner"
-		return result, nil
+		reply = response
+		if reply == "declined" {
+			result.Skipped = "declined_by_owner"
+			return result, nil
+		}
 	}
 	identities, err := s.identityAddresses(ctx, "SELECT address FROM account_identities")
 	if err != nil {
@@ -98,9 +100,15 @@ func (s *Store) PrepareMeetingContext(ctx context.Context, ref string, includeIn
 			domains[mime.ExtractDomain(email)] = true
 		}
 	}
-	// A provider may mark only one copy of the owner's address as self.
+	// On a subscribed calendar the copy belongs to someone else. Only
+	// fall back to self without account identities, or for a Graph organizer
+	// explicitly identified by the mailbox response.
+	useSelf := len(addresses) == 0
 	for _, a := range occ.Attendees {
-		if email := calevent.NormalizeEmail(a.Email); a.IsCopySelf && email != "" {
+		if !(useSelf && a.IsCopySelf) && !(reply == "organizer" && a.Role == "organizer") {
+			continue
+		}
+		if email := calevent.NormalizeEmail(a.Email); email != "" {
 			addresses[email] = true
 		}
 	}
@@ -108,21 +116,37 @@ func (s *Store) PrepareMeetingContext(ctx context.Context, ref string, includeIn
 	if err != nil {
 		return MeetingPrep{}, err
 	}
+	isOwner := func(a calevent.Attendee) bool {
+		email := calevent.NormalizeEmail(a.Email)
+		return (useSelf && a.IsCopySelf) || addresses[email] || owners.ownsMatch(matches[email])
+	}
+	if reply == "unknown" {
+		attendees := occ.Attendees
+		if format == rawFormatICS && slices.ContainsFunc(attendees, func(a calevent.Attendee) bool {
+			return a.RSVP == "needs_action" && isOwner(a)
+		}) {
+			raw, err := s.meetingPrepRaw(ctx, occ.MessageID)
+			if err != nil {
+				return MeetingPrep{}, err
+			}
+			attendees, err = calevent.ICSBriefAttendees(raw, occ.row.Event.CalendarTimeZone)
+			if err != nil {
+				return MeetingPrep{}, err
+			}
+		}
+		reply = ownerResponse(attendees, isOwner)
+		if reply == "declined" {
+			result.Skipped = "declined_by_owner"
+			return result, nil
+		}
+	}
 	var guests []MeetingGuest
 	seen := map[string]bool{}
 	for _, a := range occ.Attendees {
 		email := calevent.NormalizeEmail(a.Email)
 		switch {
-		case a.IsCopySelf || addresses[email] || owners.ownsMatch(matches[email]):
+		case isOwner(a):
 			result.Excluded.Owners++
-			if a.RSVP == "declined" {
-				result.Skipped = "declined_by_owner"
-				result.Excluded = MeetingPrepExclusions{}
-				return result, nil
-			}
-			if a.RSVP != "" && a.RSVP != "unknown" {
-				reply = a.RSVP
-			}
 		case a.Role == "room" || calevent.IsRoomAttendee(email, false):
 			result.Excluded.Rooms++
 		case email == "":
@@ -143,8 +167,39 @@ func (s *Store) PrepareMeetingContext(ctx context.Context, ref string, includeIn
 	return result, nil
 }
 
+func (s *Store) meetingPrepRaw(ctx context.Context, id int64) ([]byte, error) {
+	var raw []byte
+	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
+		var err error
+		_, raw, err = s.loadMeetingRaw(ctx, tx, id)
+		return err
+	})
+	return raw, err
+}
+
+// A known reply from the owner's calendar copy takes precedence over
+// other aliases. Within each tier a decline wins regardless of row order.
+func ownerResponse(attendees []calevent.Attendee, isOwner func(calevent.Attendee) bool) string {
+	for _, self := range []bool{true, false} {
+		reply := "unknown"
+		for _, a := range attendees {
+			if a.IsCopySelf != self || a.RSVP == "" || a.RSVP == "unknown" || !isOwner(a) {
+				continue
+			}
+			if a.RSVP == "declined" {
+				return a.RSVP
+			}
+			reply = a.RSVP
+		}
+		if reply != "unknown" {
+			return reply
+		}
+	}
+	return "unknown"
+}
+
 func (o loopOwners) ownsMatch(m *personCreateMatches) bool {
-	if m == nil {
+	if m == nil || len(m.people)+len(m.participants) != 1 {
 		return false
 	}
 	for id := range m.people {
@@ -169,14 +224,22 @@ func (s *Store) meetingGuestMatches(ctx context.Context, attendees []calevent.At
 	var points []personCreateContactPoint
 	for _, a := range attendees {
 		email := calevent.NormalizeEmail(a.Email)
-		if _, seen := matches[email]; seen || email == "" || a.Role == "room" {
+		if email == "" || a.Role == "room" || calevent.IsRoomAttendee(email, false) {
 			continue
 		}
 		matches[email] = nil
-		points = append(points, personCreateContactPoint{kind: ContactAddressEmail, value: email, normalized: email})
 	}
-	if len(points) == 0 {
+	if len(matches) == 0 {
 		return matches, owners, nil
+	}
+	// Resolve curated account addresses even when only an alias is invited.
+	for email := range addresses {
+		if looksLikeEmail(email) {
+			matches[email] = nil
+		}
+	}
+	for _, email := range slices.Sorted(maps.Keys(matches)) {
+		points = append(points, personCreateContactPoint{kind: ContactAddressEmail, value: email, normalized: email})
 	}
 	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		formatted, err := s.loadServiceFormattedContactOwnersTx(ctx, tx, points)

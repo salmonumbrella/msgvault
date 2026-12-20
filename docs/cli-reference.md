@@ -2875,9 +2875,12 @@ who have yet to respond.
 
 Up to eight saved people get card numbers. External guests come first.
 Internal guests share an exact domain with one of your confirmed account
-addresses. They fill remaining slots, including all eight for an internal-only
-meeting. Use `--include-internal` to assign slots in invitation order across
-both groups. Pass each JSON `card_refs` entry in order to `msgvault person card`.
+addresses. This includes shared providers such as Gmail, so another Gmail
+user counts as internal if you have a confirmed Gmail address. Internal guests
+fill remaining slots, including all eight for an internal-only meeting.
+Use `--include-internal` to assign slots in invitation order across both groups
+without changing how guests are classified.
+Pass each JSON `card_refs` entry in order to `msgvault person card`.
 Guests without a unique saved profile stay listed with their match status.
 
 For live Google Calendar changes, see

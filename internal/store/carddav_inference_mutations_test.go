@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/personfacts"
 )
 
@@ -21,9 +22,9 @@ func inferenceRevision(t *testing.T, st *Store, id int64) int64 {
 
 func inferencePerson(t *testing.T, st *Store, email string) *Person {
 	t.Helper()
-	participant, err := st.EnsureParticipant(email, "Example", "example.com")
+	participant, err := st.EnsureParticipantContext(t.Context(), email, "Example", mime.ExtractDomain(email))
 	require.NoError(t, err)
-	person, _, err := st.CreatePersonFromParticipant(participant)
+	person, _, err := st.CreatePersonFromParticipantContext(t.Context(), participant)
 	require.NoError(t, err)
 	return person
 }

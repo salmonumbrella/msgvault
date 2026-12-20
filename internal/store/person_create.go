@@ -480,7 +480,26 @@ func (s *Store) loadServiceFormattedContactOwnersTx(
 		}) {
 			continue
 		}
-		placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(canonical)), ", ")
+		excluded := placeholders(len(canonical))
+		args := append([]any{kind}, canonical...)
+		filter := ""
+		// Restrict ordinary email lookups before loading unrelated service
+		// contacts. Leave Unicode and control whitespace to Go's normalizer.
+		// Large invitations keep the single scan within both bind limits.
+		if kind == ContactAddressEmail && len(points) <= 500 {
+			var emails []any
+			for _, point := range points {
+				if point.kind == kind {
+					emails = append(emails, point.normalized)
+				}
+			}
+			expr := "original_value GLOB '*[^ -~]*' OR LOWER(TRIM(original_value))"
+			if s.IsPostgreSQL() {
+				expr = `original_value COLLATE "C" ~ '[^ -~]' OR LOWER(TRIM(original_value) COLLATE "C")`
+			}
+			filter = " AND (" + expr + " IN (" + placeholders(len(emails)) + "))"
+			args = append(args, emails...)
+		}
 		for _, lookup := range []struct {
 			owners map[string][]contactOwner
 			query  string
@@ -488,18 +507,18 @@ func (s *Store) loadServiceFormattedContactOwnersTx(
 			{owners.persons, `
 				SELECT c.person_id, COALESCE(p.display_name, ''), c.original_value
 				FROM person_contact_points c JOIN persons p ON p.id = c.person_id
-				WHERE c.address_kind = ? AND c.normalization NOT IN (` + placeholders + `)
+				WHERE c.address_kind = ? AND c.normalization NOT IN (` + excluded + `)` + filter + `
 				  AND c.active_until IS NULL AND c.superseded_at IS NULL
 				ORDER BY c.person_id, c.id`},
 			{owners.participants, `
 				SELECT o.participant_id, COALESCE(p.display_name, ''), o.original_value
 				FROM participant_contact_observations o JOIN participants p ON p.id = o.participant_id
-				WHERE o.address_kind = ? AND o.normalization NOT IN (` + placeholders + `)
+				WHERE o.address_kind = ? AND o.normalization NOT IN (` + excluded + `)` + filter + `
 				  AND o.active_until IS NULL AND o.superseded_at IS NULL
 				ORDER BY o.participant_id, o.id`},
 		} {
 			if err := loadServiceFormattedRowsTx(ctx, tx, lookup.owners, kind,
-				lookup.query, append([]any{kind}, canonical...)); err != nil {
+				lookup.query, args); err != nil {
 				return serviceFormattedContactOwners{}, err
 			}
 		}

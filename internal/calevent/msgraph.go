@@ -560,5 +560,8 @@ func GraphBriefEvidence(raw []byte) (*bool, string, error) {
 	if err := json.Unmarshal(raw, &evidence); err != nil {
 		return nil, "", err
 	}
+	if evidence.Status.Response == "organizer" {
+		return evidence.AllDay, "organizer", nil
+	}
 	return evidence.AllDay, graphRSVP(evidence.Status.Response), nil
 }

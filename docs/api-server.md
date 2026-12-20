@@ -148,7 +148,9 @@ or `declined_by_owner`). Otherwise `decision` is `prepare`, `internal_only` or
 the brief. The `external` and `internal` lists include RSVP, match status and
 one-based selection number (zero for unselected guests). Fetch cards using
 `card_refs` in order, up to eight saved profiles. Setting `include_internal=true`
-preserves invitation order instead of prioritizing external guests.
+preserves invitation order across groups. Classification stays the same.
+Every confirmed account email domain counts as internal, including shared
+providers such as Gmail.
 
 ### Telegram chats
 
