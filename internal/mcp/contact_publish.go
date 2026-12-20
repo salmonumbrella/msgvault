@@ -20,7 +20,7 @@ type ContactIdentityReader interface {
 
 func createAndPublishContactDefinition() toolDefinition {
 	d := writeDefinition(ToolCreateAndPublishContact,
-		"Create a new person and publish only the supplied name and mobile number to the owner's configured CardDAV book without further confirmation. Use only for an explicit request to publish. Existing contacts are refused. If publication fails the saved person remains local for review.",
+		"Create a new person and publish only the supplied name and mobile number to the owner's configured CardDAV book without further confirmation. Use only for an explicit request to publish. Numbers already known to the archive are refused. Sync recent device changes first to avoid duplicates. If publication fails the saved person remains local for review.",
 		closedObject(map[string]*jsonschema.Schema{"name": stringSchema("Full name"), "phone": stringSchema("Mobile phone number")}, "name", "phone"),
 		outputSchemaFor[generated.CardDAVPublicationResponse](), (*handlers).createAndPublishContact)
 	d.annotations.OpenWorldHint = new(true)
@@ -31,16 +31,10 @@ func createAndPublishContactDefinition() toolDefinition {
 
 func (h *handlers) createAndPublishContact(ctx context.Context, req toolRequest) (*toolResult, error) {
 	args := req.GetArguments()
-	name, nameOK := args["name"].(string)
-	phone, phoneOK := args["phone"].(string)
-	if len(args) != 2 || !nameOK || !phoneOK {
-		return toolErrorResult("Only name and phone are accepted"), nil
-	}
+	name, _ := args["name"].(string)
+	phone, _ := args["phone"].(string)
 	name, phone = strings.TrimSpace(name), strings.TrimSpace(phone)
 	input := store.PersonCreateInput{Name: name, Phones: []store.PersonCreateContact{{Type: "cell", Value: phone}}, Source: store.ProvenanceEnrichment}
-	if err := store.ValidatePersonCreateInput(input); err != nil {
-		return toolErrorResult(err.Error()), nil
-	}
 	person, err := h.personCreator.CreatePerson(ctx, input)
 	if err != nil {
 		if personCreateRefusal(err) {

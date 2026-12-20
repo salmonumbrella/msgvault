@@ -141,9 +141,13 @@ target. For example, if the ID is 7, start the owner MCP session with
 msgvault mcp --allow-profile-writes --allow-carddav-writes --auto-publish-contact-book 7
 ```
 
+Sync recent iPhone changes first. Duplicate detection checks only the local
+archive. A matching number saved on the phone since the last sync can result
+in a second contact.
+
 Ask the agent to call `create_and_publish_contact` with `name` and `phone`.
 The tool saves a new person and checks the exact vCard against the request
-before approving it. A matching phone number stops creation. A different
+before approving it. A matching number in the archive stops creation. A different
 write target, additional fields, an existing binding or a card outside the
 supported vCard 3.0 format stops automatic approval. The values retain their
 enrichment provenance. Later inferred edits still require review.

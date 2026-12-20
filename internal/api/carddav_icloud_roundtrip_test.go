@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/xml"
 	"html"
 	"io"
 	"net"
@@ -29,9 +30,9 @@ const appleBookPath = "/123456/carddavhome/card/"
 // One contact in an already discovered collection. The partition, authentication
 // and TLS discovery tests live in internal/carddav. All dials here go to loopback.
 type appleBook struct {
-	mu               sync.Mutex
-	href, body, etag string
-	puts, gets       int
+	mu                  sync.Mutex
+	href, body, etag    string
+	puts, gets, queries int
 }
 
 func (b *appleBook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +40,25 @@ func (b *appleBook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer b.mu.Unlock()
 	switch r.Method {
 	case "REPORT":
+		// This collection advertises no sync token or multiget. Both ordinary
+		// and forced syncs must query the collection for a complete snapshot.
+		var query struct {
+			XMLName xml.Name `xml:"urn:ietf:params:xml:ns:carddav addressbook-query"`
+			Prop    struct {
+				ETag *struct{} `xml:"DAV: getetag"`
+				Data *struct{} `xml:"urn:ietf:params:xml:ns:carddav address-data"`
+			} `xml:"DAV: prop"`
+			Filter *struct {
+				Contents string `xml:",innerxml"`
+			} `xml:"urn:ietf:params:xml:ns:carddav filter"`
+			Other []xml.Name `xml:",any"`
+		}
+		if r.URL.RequestURI() != appleBookPath || r.Header.Get("Depth") != "1" || xml.NewDecoder(r.Body).Decode(&query) != nil ||
+			query.Prop.ETag == nil || query.Prop.Data == nil || query.Filter == nil || strings.TrimSpace(query.Filter.Contents) != "" || len(query.Other) > 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		b.queries++
 		var members string
 		if b.body != "" {
 			members = testutil.DAVPropResponse(b.href, "<D:getetag>"+b.etag+"</D:getetag><C:address-data>"+html.EscapeString(b.body)+"</C:address-data>")
@@ -85,6 +105,29 @@ func (b *appleBook) snapshot() (string, int) {
 	return b.body, b.puts
 }
 
+func (b *appleBook) syncBook(t *testing.T, client *daemonclient.Client, full bool) {
+	t.Helper()
+	b.mu.Lock()
+	before := b.queries
+	b.mu.Unlock()
+	result, err := client.SyncCardDAV(t.Context(), full, nil)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), result.Books)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	require.Equal(t, before+1, b.queries)
+}
+
+func appleMapping(t *testing.T, st *store.Store, bookID, personID int64, uid string) int64 {
+	t.Helper()
+	mappings, err := st.ListCardDAVResourcesContext(t.Context(), bookID)
+	require.NoError(t, err)
+	require.Len(t, mappings, 1)
+	assert.Equal(t, &personID, mappings[0].PersonID)
+	assert.Equal(t, uid, mappings[0].RemoteUID)
+	return mappings[0].ID
+}
+
 func appleDaemon(t *testing.T, remote *appleBook) (*daemonclient.Client, *store.Store, *carddav.Service, int64) {
 	t.Helper()
 	server := httptest.NewServer(remote)
@@ -102,7 +145,7 @@ func appleDaemon(t *testing.T, remote *appleBook) (*daemonclient.Client, *store.
 	_, books, err := st.ReplaceCardDAVDiscoveryContext(t.Context(), store.CardDAVDiscoveryInput{
 		BaseURL: base, Username: "synthetic", PrincipalURL: base + "/123456/principal/", HomeURL: base + "/123456/carddavhome/",
 		Books: []store.CardDAVDiscoveredBook{{
-			CanonicalURL: base + appleBookPath, DisplayName: "Contacts", SupportsMultiget: true,
+			CanonicalURL: base + appleBookPath, DisplayName: "Contacts",
 			SupportedVCardVersions: []string{"3.0"}, CanCreate: new(true), CanUpdate: new(true), CanDelete: new(true),
 		}},
 	})
@@ -144,20 +187,20 @@ func TestICloudRoundTripIPhone(t *testing.T) {
 			"N:Example;Casey;;;\r\nFN:Casey Example\r\nTEL;type=CELL;type=VOICE;type=pref:+12025550123\r\nUID:" + uid + "\r\nEND:VCARD\r\n"}
 	client, st, svc, bookID := appleDaemon(t, remote)
 	var person store.Person
+	var mappingID int64
 	for _, full := range []bool{true, false, true} {
-		_, err := client.SyncCardDAV(ctx, full, nil)
-		require.NoError(t, err)
+		remote.syncBook(t, client, full)
 		current := appleContact(t, st, "Casey Example", "+12025550123")
 		if person.ID != 0 {
 			assert.Equal(t, person.ID, current.ID)
 			assert.Equal(t, person.VCardUID, current.VCardUID)
 		}
+		id := appleMapping(t, st, bookID, current.ID, uid)
+		if mappingID != 0 {
+			assert.Equal(t, mappingID, id)
+		}
+		mappingID = id
 		person = current
-		mappings, err := st.ListCardDAVResourcesContext(ctx, bookID)
-		require.NoError(t, err)
-		require.Len(t, mappings, 1)
-		assert.Equal(t, uid, mappings[0].RemoteUID)
-		assert.Equal(t, &person.ID, mappings[0].PersonID)
 	}
 	_, puts := remote.snapshot()
 	require.Zero(t, puts)
@@ -172,8 +215,7 @@ func TestICloudRoundTripIPhone(t *testing.T) {
 	remote.body = strings.ReplaceAll(remote.body, "Casey Example", "Casey Remote")
 	remote.etag = `"phone-2"`
 	remote.mu.Unlock()
-	_, err = client.SyncCardDAV(ctx, true, nil)
-	require.NoError(t, err)
+	remote.syncBook(t, client, true)
 	conflicts, err := svc.ListConflicts(ctx)
 	require.NoError(t, err)
 	require.Len(t, conflicts, 1)
@@ -216,8 +258,7 @@ func TestICloudRoundTripMCP(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.IsError, "%v", result.Content)
 	person := appleContact(t, st, "Robin Example", "+12025550124")
-	_, err = client.SyncCardDAV(ctx, false, nil)
-	require.NoError(t, err)
+	remote.syncBook(t, client, false)
 	require.ErrorIs(t, svc.PublishPerson(ctx, person.ID), store.ErrCardDAVInferenceReviewRequired)
 	preview, err := client.PreviewCardDAVPublication(ctx, person.ID)
 	require.NoError(t, err)
@@ -229,9 +270,10 @@ func TestICloudRoundTripMCP(t *testing.T) {
 
 	_, err = client.ApproveCardDAVPublication(ctx, person.ID, preview.ApprovalToken)
 	require.NoError(t, err)
+	mappingID := appleMapping(t, st, bookID, person.ID, person.VCardUID)
 	for _, full := range []bool{false, true} {
-		_, err = client.SyncCardDAV(ctx, full, nil)
-		require.NoError(t, err)
+		remote.syncBook(t, client, full)
+		assert.Equal(t, mappingID, appleMapping(t, st, bookID, person.ID, person.VCardUID))
 		assert.Equal(t, person.ID, appleContact(t, st, "Robin Example", "+12025550124").ID)
 	}
 	body, puts := remote.snapshot()
@@ -240,11 +282,6 @@ func TestICloudRoundTripMCP(t *testing.T) {
 	assert.Contains(t, body, "UID:"+person.VCardUID)
 	assert.Contains(t, body, "FN:Robin Example")
 	assert.Contains(t, body, "TEL;TYPE=cell:+12025550124")
-	mappings, err := st.ListCardDAVResourcesContext(ctx, bookID)
-	require.NoError(t, err)
-	require.Len(t, mappings, 1)
-	assert.Equal(t, &person.ID, mappings[0].PersonID)
-	assert.Equal(t, person.VCardUID, mappings[0].RemoteUID)
 }
 
 // Interleave another writer exactly at a daemon boundary.
@@ -294,8 +331,15 @@ func TestICloudRoundTripAutoPublish(t *testing.T) {
 				"name": "Taylor Example", "phone": "+12025550125",
 			}}
 			if stage == "approved" {
-				for _, key := range []string{"source", "note", "if_exists"} {
-					denied, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: mcp.ToolCreateAndPublishContact, Arguments: map[string]any{"name": "Taylor Example", "phone": "+12025550125", key: "extra"}})
+				for _, bad := range []map[string]any{
+					{"name": "Taylor Example"},
+					{"name": "Taylor Example", "phone": 42},
+					{"name": " ", "phone": "+12025550125"},
+					{"name": "Taylor Example", "phone": "+12025550125", "note": "private"},
+					{"name": "Taylor Example", "phone": "+12025550125", "source": "user"},
+					{"name": "Taylor Example", "phone": "+12025550125", "if_exists": "return"},
+				} {
+					denied, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: mcp.ToolCreateAndPublishContact, Arguments: bad})
 					require.NoError(t, err)
 					require.True(t, denied.IsError)
 				}
@@ -334,9 +378,10 @@ func TestICloudRoundTripAutoPublish(t *testing.T) {
 			retry, err := session.CallTool(ctx, args)
 			require.NoError(t, err)
 			assert.True(t, retry.IsError)
+			mappingID := appleMapping(t, st, bookID, person.ID, person.VCardUID)
 			for _, full := range []bool{false, true} {
-				_, err = client.SyncCardDAV(ctx, full, nil)
-				require.NoError(t, err)
+				remote.syncBook(t, client, full)
+				assert.Equal(t, mappingID, appleMapping(t, st, bookID, person.ID, person.VCardUID))
 				assert.Equal(t, person.ID, appleContact(t, st, "Taylor Example", "+12025550125").ID)
 			}
 			_, puts = remote.snapshot()
