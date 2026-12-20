@@ -760,8 +760,9 @@ Lower value IDs break ties in each order. A value appears once, and remaining
 values follow the other order when one runs out.
 
 Without `max_bytes` you get every eligible value. A budget limits the compact
-JSON result, counted once across text and structured content. Recall stops
-before the first whole row that would exceed it. If even the empty result
+JSON text returned by the SDK, including escaped characters. Recall skips
+whole rows that exceed the remaining budget and tries the next rows in rank
+order. If even the empty result
 cannot fit, the tool returns an error. Check `truncated` and `dropped` before
 drawing conclusions. Omitted values may contradict the ones you see.
 

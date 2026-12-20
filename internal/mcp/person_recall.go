@@ -3,18 +3,15 @@ package mcp
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
-	"golang.org/x/text/cases"
-	"golang.org/x/text/unicode/norm"
 )
 
 type personRecallResponse struct {
@@ -57,8 +54,8 @@ func (h *handlers) recallPersonFacts(ctx context.Context, req toolRequest) (*too
 		return toolErrorResult(err.Error()), nil
 	}
 	limit, err := positiveInt64Arg(args, "max_bytes")
-	if err != nil || limit > int64(maxJSONSafeInteger) {
-		return toolErrorResult("max_bytes must be a positive safe integer"), nil
+	if err != nil {
+		return toolErrorResult(err.Error()), nil
 	}
 	attrs, err := h.peopleBackend.ListAttributes(ctx, id)
 	if err != nil {
@@ -104,7 +101,7 @@ func recallValue(v store.AttributeValue) (string, error) {
 
 func recallWords(s string) map[string]bool {
 	words := map[string]bool{}
-	for _, word := range strings.FieldsFunc(cases.Fold().String(norm.NFC.String(s)), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }) {
+	for _, word := range textutil.FoldedWords(s) {
 		words[word] = true
 	}
 	return words
@@ -152,38 +149,42 @@ func rankPersonFacts(rows []personRecallRow, query string) []personRecallRow {
 }
 
 func packPersonFacts(id int64, rows []personRecallRow, limit int64) (*toolResult, error) {
-	result := personRecallResponse{PersonID: id, Rows: rows}
 	if limit == 0 {
-		return jsonResult(result)
+		return jsonResult(personRecallResponse{PersonID: id, Rows: rows})
 	}
-	// Size each candidate once. Recompute only the empty envelope as
-	// dropped changes digit width and truncated switches to false.
+	// The SDK re-encodes structured content for its text fallback, escaping
+	// HTML and JavaScript separators. Measure that representation once per row.
+	result := personRecallResponse{PersonID: id, Dropped: len(rows), Truncated: len(rows) > 0}
+	empty, err := json.Marshal(result)
+	if err != nil {
+		return nil, newInternalError("size person recall", err)
+	}
+	if int64(len(empty)) > limit {
+		return toolErrorResult("max_bytes is too small for an empty recall response"), nil
+	}
 	var size int64
-	for n := 0; n <= len(rows); n++ {
-		envelope := personRecallResponse{PersonID: id, Dropped: len(rows) - n, Truncated: n < len(rows)}
-		data, err := json.Marshal(envelope, json.Deterministic(true))
-		if err != nil {
-			return nil, newInternalError("size person recall", err)
-		}
-		if size+int64(len(data)) > limit {
-			if n == 0 {
-				return toolErrorResult("max_bytes is too small for an empty recall response"), nil
-			}
-			break
-		}
-		result = envelope
-		result.Rows = rows[:n]
-		if n == len(rows) {
-			break
-		}
-		data, err = json.Marshal(rows[n], json.Deterministic(true))
+	for _, row := range rows {
+		data, err := json.Marshal(row, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
 		if err != nil {
 			return nil, newInternalError("size person fact", err)
 		}
-		if n > 0 {
-			size++
+		nextSize := size + int64(len(data))
+		if len(result.Rows) > 0 {
+			nextSize++
 		}
-		size += int64(len(data))
+		// Recompute the empty envelope as dropped changes digit width
+		// and truncated switches to false.
+		next := personRecallResponse{PersonID: id, Dropped: result.Dropped - 1, Truncated: result.Dropped > 1}
+		envelope, err := json.Marshal(next)
+		if err != nil {
+			return nil, newInternalError("size person recall", err)
+		}
+		if nextSize+int64(len(envelope)) > limit {
+			continue
+		}
+		next.Rows = append(result.Rows, row)
+		result = next
+		size = nextSize
 	}
 	return jsonResult(result)
 }

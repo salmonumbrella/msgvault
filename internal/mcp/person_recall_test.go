@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,8 +71,8 @@ func TestMCPRecallPersonFactsRanking(t *testing.T) {
 
 func TestMCPRecallPersonFactsBudget(t *testing.T) {
 	values := []store.PersonAttributeValue{recallText(1, 1, "travel \"東京\"")}
-	for id := int64(2); id <= 10; id++ {
-		values = append(values, recallText(id, id, "news"))
+	for id := int64(12); id <= 20; id++ {
+		values = append(values, recallText(id, id, "unrelated longer update"))
 	}
 	hidden := []store.PersonAttributeValue{recallText(11, 12, "travel secret")}
 	b := recallFixture(
@@ -81,7 +82,7 @@ func TestMCPRecallPersonFactsBudget(t *testing.T) {
 	full := callRecall(t, b, map[string]any{"query": "travel"})
 	require.Len(t, full.Rows, 10)
 	assert.Equal(t, int64(1), full.Rows[0].ValueID)
-	assert.Equal(t, int64(10), full.Rows[1].ValueID)
+	assert.Equal(t, int64(20), full.Rows[1].ValueID)
 	for _, n := range []int{0, 1, 2, 10} {
 		want := personRecallResponse{PersonID: 7, Rows: full.Rows[:n], Dropped: 10 - n, Truncated: n != 10}
 		encoded, err := json.Marshal(want)
@@ -101,6 +102,48 @@ func TestMCPRecallPersonFactsBudget(t *testing.T) {
 	empty := callRecall(t, recallFixture(), map[string]any{"max_bytes": 100})
 	assert.Empty(t, empty.Rows)
 	assert.False(t, empty.Truncated)
+}
+
+func TestMCPRecallPersonFactsSDKBytes(t *testing.T) {
+	const value = "A&B<>\u2028"
+	b := recallFixture(peoplebrowser.AttributeGroup{Current: []store.PersonAttributeValue{recallText(1, 1, value)}})
+	raw := rawCallTool(t, peopleToolOptions(b), ToolRecallPersonFacts, map[string]any{"person_id": 7})
+	task5AssertRawJSONParity(t, raw)
+	text := raw["content"].([]any)[0].(map[string]any)["text"].(string)
+	assert.Contains(t, text, `A\u0026B\u003c\u003e\u2028`)
+	exact := callRecall(t, b, map[string]any{"max_bytes": len(text)})
+	require.Len(t, exact.Rows, 1)
+	assert.Equal(t, value, exact.Rows[0].Text.Value)
+	short := callRecall(t, b, map[string]any{"max_bytes": len(text) - 1})
+	assert.Empty(t, short.Rows)
+	assert.Equal(t, 1, short.Dropped)
+	assert.True(t, short.Truncated)
+}
+
+func TestMCPRecallPersonFactsSkipsOversizedBio(t *testing.T) {
+	b := recallFixture(peoplebrowser.AttributeGroup{Current: []store.PersonAttributeValue{
+		recallText(1, 1, "Travel plans for Tokyo"),
+		recallText(2, 2, "Travel postponed until March"),
+		recallText(3, 3, strings.Repeat("Bio ", 256)),
+	}})
+	result := callRecall(t, b, map[string]any{"query": "travel plans", "max_bytes": 512})
+	require.Len(t, result.Rows, 2)
+	assert.Equal(t, "Travel plans for Tokyo", result.Rows[0].Text.Value)
+	assert.Equal(t, "Travel postponed until March", result.Rows[1].Text.Value)
+	assert.Equal(t, 1, result.Dropped)
+	assert.True(t, result.Truncated)
+}
+
+func TestMCPRecallPersonFactsMatchesFieldNames(t *testing.T) {
+	b := recallFixture(
+		peoplebrowser.AttributeGroup{Current: []store.PersonAttributeValue{recallText(1, 2, "news")}},
+		peoplebrowser.AttributeGroup{Definition: store.AttributeDefinition{Label: "Travel", Slug: "trip_plans"}, Current: []store.PersonAttributeValue{recallText(2, 1, "Tokyo")}},
+	)
+	for _, query := range []string{"travel", "plans"} {
+		result := callRecall(t, b, map[string]any{"query": query})
+		require.Len(t, result.Rows, 2)
+		assert.Equal(t, int64(2), result.Rows[0].ValueID, query)
+	}
 }
 
 func TestMCPRecallPersonFactsValues(t *testing.T) {
