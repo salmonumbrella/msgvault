@@ -38,7 +38,8 @@ func EligibleRecipientNameExpr(mrAlias, participantAlias string) string {
 }
 
 // DisplayMessageRolesCTE adds To only for a two-person direct chat whose
-// roster includes the sender. Mentions alone are not envelope recipients.
+// roster includes the sender and whose message has no envelope. A From-only
+// envelope can mean system activity (Chatwoot). Mentions are not an envelope.
 func DisplayMessageRolesCTE(where string) string {
 	return messageRolesCTE(where, `
  UNION ALL
@@ -50,8 +51,7 @@ func DisplayMessageRolesCTE(where string) string {
  WHERE sender.left_at IS NULL AND peer.left_at IS NULL
  AND (SELECT COUNT(*) FROM conversation_participants members WHERE members.conversation_id=c.id)=2
  AND NOT EXISTS (SELECT 1 FROM message_recipients explicit_role WHERE explicit_role.message_id=rm.id
- AND (explicit_role.recipient_type IN ('to','cc','bcc')
- OR (explicit_role.recipient_type='from' AND explicit_role.participant_id<>rm.sender_id)))`)
+ AND explicit_role.recipient_type IN ('from','to','cc','bcc'))`)
 }
 
 func searchParticipantsSQL(includeCold bool) string {

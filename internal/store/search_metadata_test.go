@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"bytes"
+	"database/sql"
 	"log/slog"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
@@ -181,6 +183,55 @@ func TestSearchMetadataDirectChat(t *testing.T) {
 	assert.Len(t, participants(cold), 1)
 	exec("UPDATE conversation_policy SET effective_tier='stub' WHERE conversation_id=?", f.ConvID)
 	assert.Empty(t, participants(cold))
+}
+
+func TestSearchMetadataChatwootActivityHasNoInferredRecipient(t *testing.T) {
+	f := storetest.New(t)
+	st := f.Store
+	src, err := st.GetOrCreateSource("chatwoot", "synthetic-inbox")
+	require.NoError(t, err)
+	agent := f.EnsureParticipant("agent@example.com", "Agent", "example.com")
+	contact := f.EnsureParticipant("contact@example.com", "Contact", "example.com")
+	engine := query.NewEngine(st.DB(), st.IsPostgreSQL())
+	for _, key := range []string{"activity", "reply"} {
+		recipients := []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{agent}}}
+		if key == "reply" {
+			recipients = append(recipients, store.RecipientSet{Type: "to", ParticipantIDs: []int64{contact}})
+		}
+		id, err := st.PersistMessageContext(t.Context(), &store.MessagePersistData{
+			Message: &store.Message{
+				SourceID: src.ID, SourceMessageID: key, MessageType: "chatwoot",
+				SenderID: sql.NullInt64{Int64: agent, Valid: true},
+			},
+			Conversation: &store.ConversationPersistData{
+				SourceConversationID: "thread", ConversationType: "direct_chat",
+				Participants: []store.ConversationParticipantRef{
+					{ParticipantID: agent, Role: "member"},
+					{ParticipantID: contact, Role: "member"},
+				},
+			},
+			Recipients: recipients,
+		})
+		require.NoError(t, err)
+		page, err := st.GetSearchMetadata(t.Context(), []int64{id}, nil, store.SearchMetadataOptions{IncludeParticipants: true})
+		require.NoError(t, err)
+		msg, err := engine.GetMessage(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, msg)
+		roles := page[id].Participants
+		require.NotEmpty(t, roles)
+		assert.Equal(t, "from", roles[0].Role)
+		if key == "activity" {
+			assert.Len(t, roles, 1)
+			assert.Empty(t, msg.To)
+			continue
+		}
+		require.Len(t, roles, 2)
+		assert.Equal(t, "to", roles[1].Role)
+		assert.Equal(t, contact, roles[1].ParticipantID)
+		require.Len(t, msg.To, 1)
+		assert.Equal(t, contact, msg.To[0].ParticipantID)
+	}
 }
 
 func TestSearchMetadataPreservesAttachmentsOnParticipantFailure(t *testing.T) {
