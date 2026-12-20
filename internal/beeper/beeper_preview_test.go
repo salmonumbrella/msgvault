@@ -31,7 +31,7 @@ func previewImporter(t *testing.T, f *fakeBeeper, network string) (*Importer, *s
 	provider := f.handler()
 	imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/accounts/"+network {
-			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"accountID": network, "bridge": map[string]string{"type": network}, "status": "connected"}))
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"accountID": network, "bridge": map[string]string{"type": network}, "status": "connected"}))
 			return
 		}
 		provider(w, r)
@@ -88,6 +88,7 @@ func TestBeeperPreviewReassignedPhone(t *testing.T) {
 }
 
 func checkPreviewImport(t *testing.T, network string) {
+	t.Helper()
 	f := newFakeBeeper(t)
 	chat := previewChat()
 	chat.AccountID, chat.Network = network, network
@@ -152,7 +153,7 @@ func checkPreviewImport(t *testing.T, network string) {
 		imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/v1/accounts/signal" {
 				readAccount = true
-				require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"accountID": "signal", "bridge": map[string]string{"type": state.network}, "status": state.status}))
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"accountID": "signal", "bridge": map[string]string{"type": state.network}, "status": state.status}))
 				return
 			}
 			assert.Fail(t, "limited sync unexpectedly visited a room")
@@ -180,7 +181,7 @@ func TestBeeperPreviewRefreshProof(t *testing.T) {
 	ctx := t.Context()
 	detail, err := imp.client.GetChat(ctx, chat.ID)
 	require.NoError(t, err)
-	_, err = st.EnsureConversationWithType(source, chat.ID, "direct_chat", "Fixture")
+	_, err = st.EnsureConversationWithType(source, chat.ID, string(store.MessageExportConversationDirectChat), "Fixture")
 	require.NoError(t, err)
 	opts := ImportOptions{AccountID: "signal", rosterState: &rosterWork{}, routeAccount: &Account{AccountID: "signal", Bridge: &AccountBridge{Type: "signal"}, Status: "connected"}}
 	refresh := func(want bool) {

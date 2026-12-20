@@ -250,10 +250,10 @@ func (s previewSnapshot) needsSync(now time.Time) bool {
 }
 
 func previewSupportsAddress(network string, kind ContactAddressKind) bool {
-	switch kind {
-	case ContactAddressPhone:
+	switch {
+	case kind == ContactAddressPhone:
 		return network == "" || previewNetwork(network) != "unknown" && network != "wechat"
-	case ContactAddressEmail:
+	case kind == ContactAddressEmail:
 		return network == "" || network == "imessage"
 	}
 	return false
@@ -304,8 +304,11 @@ func (s previewSnapshot) addressOwnership(key previewAddress, r MessagingRoute) 
 	return trusted, false
 }
 
+const previewActionReview = "review"
+
 type previewDecision struct {
 	BeeperPreviewItem
+
 	matches []previewAddress
 	current map[previewAddress]bool
 }
@@ -313,14 +316,15 @@ type previewDecision struct {
 func (s previewSnapshot) decide(room previewRoom, now time.Time) previewDecision {
 	r := room.item.route
 	e := room.metadata.Route
-	d := previewDecision{BeeperPreviewItem: BeeperPreviewItem{Network: "unknown", Action: "sync_required", Reason: "missing_proof"}}
+	var d previewDecision
+	d.Network, d.Action, d.Reason = "unknown", "sync_required", "missing_proof"
 	if e == nil {
 		return d
 	}
 	r.Network = e.Network
 	d.Network = previewNetwork(r.Network)
 	if e.Merged || e.ProviderType == "group" || r.ConversationType == "group_chat" {
-		d.Action, d.Reason = "review", "not_direct"
+		d.Action, d.Reason = previewActionReview, "not_direct"
 		return d
 	}
 	checkRouteBindings(&r, e)
@@ -332,7 +336,7 @@ func (s previewSnapshot) decide(room previewRoom, now time.Time) previewDecision
 		return d
 	}
 	if d.Network == "unknown" {
-		d.Action, d.Reason = "review", "unsupported_network"
+		d.Action, d.Reason = previewActionReview, "unsupported_network"
 		return d
 	}
 	proof := e.BeeperPeer
@@ -346,7 +350,7 @@ func (s previewSnapshot) decide(room previewRoom, now time.Time) previewDecision
 		}
 	}
 	if others != 1 || proof.ParticipantID != room.participant || !slices.Contains(room.roster, room.participant) || slices.Contains(e.SelfParticipantIDs, room.participant) {
-		d.Action, d.Reason = "review", "ambiguous_peer"
+		d.Action, d.Reason = previewActionReview, "ambiguous_peer"
 		return d
 	}
 	current := map[previewAddress]bool{}
@@ -379,17 +383,17 @@ func (s previewSnapshot) decide(room previewRoom, now time.Time) previewDecision
 	}
 	switch {
 	case conflict:
-		d.Action, d.Reason = "review", "ownership_conflict"
+		d.Action, d.Reason = previewActionReview, "ownership_conflict"
 	case d.current == nil:
 		d.Reason = "observation_missing"
 	case room.owner == s.person && len(d.matches) > 0:
 		d.Action, d.Reason = "already_linked", "same_owner"
 	case room.owner == s.person || r.Network == "wechat":
-		d.Action, d.Reason = "review", "binding_required"
+		d.Action, d.Reason = previewActionReview, "binding_required"
 	case len(d.matches) > 0:
 		d.Action, d.Reason = "propose_link", "exact_address"
 	default:
-		d.Action, d.Reason = "review", "no_trusted_match"
+		d.Action, d.Reason = previewActionReview, "no_trusted_match"
 	}
 	return d
 }
@@ -412,7 +416,7 @@ func planBeeperPreview(s previewSnapshot, now time.Time) *BeeperPreview {
 		d := s.decide(room, now)
 		decisions[i] = d
 		rooms[r.ConversationID]++
-		if r.ConversationType != "direct_chat" {
+		if r.ConversationType != string(MessageExportConversationDirectChat) {
 			continue
 		}
 		peers[peerKey{r.SourceID, room.participant}]++
@@ -448,15 +452,15 @@ func planBeeperPreview(s previewSnapshot, now time.Time) *BeeperPreview {
 			continue
 		}
 		if rooms[r.ConversationID] > 1 {
-			d.Action, d.Reason = "review", "ambiguous_peer"
+			d.Action, d.Reason = previewActionReview, "ambiguous_peer"
 		}
 		if d.Action == "propose_link" || d.Action == "already_linked" {
 			if peers[peerKey{r.SourceID, room.participant}] > 1 || refs[room.metadata.Route.BeeperPeer.PeerRef] > 1 {
-				d.Action, d.Reason = "review", "repeated_peer"
+				d.Action, d.Reason = previewActionReview, "repeated_peer"
 			}
 			for _, key := range d.matches {
 				if matches[addressKey{d.Network, key}] > 1 {
-					d.Action, d.Reason = "review", "ambiguous_address"
+					d.Action, d.Reason = previewActionReview, "ambiguous_address"
 				}
 			}
 		}
