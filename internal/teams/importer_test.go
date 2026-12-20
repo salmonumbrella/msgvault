@@ -1191,7 +1191,7 @@ func TestRawArchiveFailureFailsImport(t *testing.T) {
 			})
 			require.Error(err)
 			assert.Contains(err.Error(), "archive teams message raw")
-			assert.EqualValues(1, sum.MessagesAdded)
+			assert.Zero(sum.MessagesAdded)
 
 			src, err := st.GetOrCreateSource("teams", "me@example.com")
 			require.NoError(err)
@@ -1207,7 +1207,7 @@ func TestRawArchiveFailureFailsImport(t *testing.T) {
 			assert.Equal(1, failedRuns)
 			var added int
 			require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT messages_added FROM sync_runs WHERE source_id = ? AND status = 'failed'`), src.ID).Scan(&added))
-			assert.Equal(1, added)
+			assert.Zero(added)
 		})
 	}
 }

@@ -76,12 +76,10 @@ func TestBackfillInlineMediaCancelAfterReplaceRefreshesFlags(t *testing.T) {
 	assert.Equal(1, attachmentCount, "attachment_count must match the stored inline image")
 }
 
-// A cancel that lands while a synced message's reactions are resolved, after
-// its inline image rows commit, must still refresh its attachment flags. The
-// body shows one image twice: the message row counts both references until
-// the refresh counts the single stored row.
-func TestImportCancelAfterInlineImageRefreshesFlags(t *testing.T) {
-	assert, require := assert.New(t), require.New(t)
+// Resolving reactions happens before the page opens, even when the inline
+// image has already been downloaded.
+func TestImportCancelDuringPreparationLeavesNoMessage(t *testing.T) {
+	require := require.New(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
@@ -106,8 +104,6 @@ func TestImportCancelAfterInlineImageRefreshesFlags(t *testing.T) {
 			  "body":{"contentType":"html","content":"<img src=\"` + img + `\"><img src=\"` + img + `\">"},
 			  "reactions":[{"reactionType":"like","createdDateTime":"2025-02-01T00:00:02Z","user":{"user":{"id":"reactor","displayName":"Reactor","userIdentityType":"aadUser"}}}]}]}`))
 		case r.URL.Path == "/users/reactor":
-			// The reaction is resolved after the inline image rows commit
-			// and before the message's attachment flags are refreshed.
 			cancel()
 			http.Error(w, "404", http.StatusNotFound)
 		default:
@@ -124,23 +120,15 @@ func TestImportCancelAfterInlineImageRefreshesFlags(t *testing.T) {
 	})
 	require.ErrorIs(err, context.Canceled)
 
-	var msgID int64
-	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(
-		`SELECT id FROM messages WHERE source_message_id LIKE ?`), "%root").Scan(&msgID))
 	var rows int
-	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(
-		`SELECT COUNT(*) FROM attachments WHERE message_id = ? AND content_hash <> ''`), msgID).Scan(&rows))
-	require.Equal(1, rows, "the inline image row commits before the cancel")
-	hasAttachments, attachmentCount := messageAttachmentFlags(t, st, msgID)
-	assert.True(hasAttachments, "has_attachments must match the stored inline image")
-	assert.Equal(1, attachmentCount, "attachment_count must match the stored inline image")
+	require.NoError(st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM messages").Scan(&rows))
+	require.Zero(rows)
+	require.NoError(st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM attachments").Scan(&rows))
+	require.Zero(rows)
 }
 
-// A cancel that lands right after a synced message's inline image rows commit
-// fails the raw-archive write that follows, which ends the message's persist
-// early. The attachment flags must still be refreshed on that exit. The body
-// shows one image twice: the message row counts both references until the
-// refresh counts the single stored row.
+// A cancellation just after the page commits leaves consistent flags even
+// when the body references the same image twice.
 //
 // Not parallel: it replaces the process-wide slog default and SQL log options.
 func TestImportCancelAfterInlineImageCommitRefreshesFlags(t *testing.T) {
