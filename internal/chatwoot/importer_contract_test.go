@@ -760,3 +760,36 @@ func TestImportContractRelatedMessageSubset(t *testing.T) {
 	must.NoError(err)
 	checks.Nil(queried.RelatedMessageID)
 }
+
+func TestChatwootDraftDestinationRefresh(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	client, err := NewClient("https://chat.example.test", 3, "synthetic-token")
+	require.NoError(t, err)
+	source, err := st.GetOrCreateSource(SourceType, SourceIdentifier(client.baseURL, 3, 7))
+	require.NoError(t, err)
+	imp := NewImporter(st, client)
+	imp.resolvedActors = map[string]int64{}
+	c := Conversation{ID: 13, AccountID: 3, InboxID: 7}
+	c.Meta.Sender = Actor{ID: 41, Type: "contact", Name: "Example"}
+	c.Meta.Channel = "Channel::WebWidget"
+	m := Message{ID: 27, AccountID: 3, InboxID: 7, ConversationID: c.ID, Content: "Hello", CreatedAt: 1700000000, MessageType: 1, Sender: &Actor{ID: 5, Type: "user", Name: "Agent"}}
+	persist := func() {
+		t.Helper()
+		_, err := imp.persistMessage(ctx, source.ID, c, m, ImportOptions{InboxID: 7, NoMedia: true}, &ImportSummary{})
+		require.NoError(t, err)
+	}
+	persist()
+	id, found, err := st.LookupConversationIDContext(ctx, source.ID, "13")
+	require.NoError(t, err)
+	require.True(t, found)
+	raw, err := st.GetConversationMetadataContext(ctx, id)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"chatwoot":{"contact_id":41,"channel":"Channel::WebWidget"}}`, raw.String)
+	require.NoError(t, st.SetConversationMetadataContext(ctx, id, sql.NullString{Valid: true, String: `{"other":true}`}))
+	c.Meta.Channel = "Channel::Email"
+	persist()
+	raw, err = st.GetConversationMetadataContext(ctx, id)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"other":true,"chatwoot":{"contact_id":41,"channel":"Channel::Email"}}`, raw.String)
+}

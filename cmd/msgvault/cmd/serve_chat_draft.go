@@ -1,16 +1,19 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/chatwoot"
 	"go.kenn.io/msgvault/internal/draftlint"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
@@ -20,6 +23,11 @@ import (
 // the text never reaches the provider's composer.
 type chatDraftOutput struct {
 	draftRecipientAdvisory
+	Audience  string `json:"audience,omitempty"`
+	AccountID int64  `json:"account_id,omitzero"`
+	InboxID   int64  `json:"inbox_id,omitzero"`
+	ContactID int64  `json:"contact_id,omitzero"`
+	Channel   string `json:"channel,omitempty"`
 
 	Status                 string `json:"status"`
 	Location               string `json:"location"`
@@ -59,9 +67,11 @@ func redactChatDraft(grant *agentgrant.Grant, draft store.ChatDraft) store.ChatD
 	selected, ok := grant.MatchingSource(agentgrant.SourceRef{Type: draft.SourceType, Identifier: draft.SourceIdentifier})
 	if !ok || !grant.HasPermission(agentgrant.PermissionDraftEdit) {
 		draft.Body = ""
+		draft.ChatwootDestination = store.ChatwootDestination{}
 	}
 	if !ok || len(selected.IncomingSenderKeys) > 0 {
 		draft.ReplyToSourceMessageID = ""
+		draft.ChatwootDestination = store.ChatwootDestination{}
 	}
 	return draft
 }
@@ -102,15 +112,22 @@ func (a *storeAPIAdapter) runCLIChatDraftCreate(
 	}
 	authorized := false
 	restricted := false
+	var hideContact bool
 	checkSource := chatDraftAuthorizer(grant, agentgrant.PermissionDraftCreate)
 	authorize := func(sourceType, identifier string) ([]string, error) {
 		senders, err := checkSource(sourceType, identifier)
 		authorized = err == nil
+		if authorized && sourceType == chatwoot.SourceType {
+			if _, _, _, ok := chatwoot.ParseSourceIdentifier(identifier); !ok {
+				return nil, fmt.Errorf("invalid Chatwoot inbox: %w", store.ErrChatDraftInvalidDestination)
+			}
+			hideContact = len(senders) > 0
+		}
 		restricted = len(senders) > 0 && intent.ReplyTo != 0
 		return senders, err
 	}
 	if intent.ValidateOnly {
-		if _, err := a.store.ResolveChatDraftContext(ctx, intent.ConversationID, intent.ReplyTo, authorize); err != nil {
+		if _, err := a.store.ResolveChatDraftContext(ctx, intent.ConversationID, intent.ReplyTo, intent.Audience, authorize); err != nil {
 			if authorized && !restricted {
 				grant = nil
 			}
@@ -121,12 +138,15 @@ func (a *storeAPIAdapter) runCLIChatDraftCreate(
 	if done || err != nil {
 		return err
 	}
-	draft, err := a.store.CreateChatDraftContext(ctx, intent.ConversationID, intent.ReplyTo, intent.Body, authorize)
+	draft, err := a.store.CreateChatDraftContext(ctx, intent.ConversationID, intent.ReplyTo, intent.Body, intent.Audience, authorize)
 	if err != nil {
 		if authorized && !restricted {
 			grant = nil // the grant covers this source, so later errors reveal nothing to hide
 		}
 		return chatDraftStoreError(err, grant)
+	}
+	if hideContact {
+		draft.ChatwootDestination = store.ChatwootDestination{}
 	}
 	return emitChatDraftsWithLint(emit, intent.JSON, false, "created", lint, draft)
 }
@@ -203,11 +223,21 @@ func emitChatDraftsWithLint(emit func(api.CLIRunEvent) error, asJSON, list bool,
 			output.RecipientProvenanceStatus = "not_applicable"
 		}
 		appendDraftLint(&output.draftRecipientAdvisory, lint)
-		outputs = append(outputs, output)
+
 		fmt.Fprintf(&text, "location=msgvault draft=%s revision=%d status=%s source=%s source_type=%s conversation=%d conversation_type=%s source_conversation=%s",
 			textutil.SanitizeTerminal(d.DraftID), d.Revision, status, textutil.SanitizeTerminal(d.SourceIdentifier),
 			textutil.SanitizeTerminal(d.SourceType), d.ConversationID, textutil.SanitizeTerminal(d.ConversationType),
 			textutil.SanitizeTerminal(d.SourceConversationID))
+		if d.SourceType == chatwoot.SourceType {
+			_, output.AccountID, output.InboxID, _ = chatwoot.ParseSourceIdentifier(d.SourceIdentifier)
+			output.ContactID, output.Channel, output.Audience = d.ContactID, d.Channel, d.Audience
+			contact := "unknown"
+			if d.ContactID > 0 {
+				contact = strconv.FormatInt(d.ContactID, 10)
+			}
+			fmt.Fprintf(&text, " account=%d inbox=%d contact=%s channel=%s audience=%s", output.AccountID, output.InboxID, contact, cmp.Or(textutil.SanitizeTerminal(d.Channel), "unknown"), cmp.Or(textutil.SanitizeTerminal(d.Audience), "unknown"))
+		}
+		outputs = append(outputs, output)
 		if d.ReplyToSourceMessageID != "" {
 			text.WriteString(" reply_to=" + textutil.SanitizeTerminal(d.ReplyToSourceMessageID))
 		}

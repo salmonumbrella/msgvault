@@ -78,20 +78,15 @@ func TestChatDraftReplyIncomingSender(t *testing.T) {
 	}
 }
 
-func TestChatDraftThroughDraftCommands(t *testing.T) {
-	assert, require := assert.New(t), require.New(t)
-	st := testutil.NewTestStore(t)
-	source, err := st.GetOrCreateSource("slack", "slack-account")
-	require.NoError(err)
-	conversationID, err := st.EnsureConversationWithType(source.ID, "C1", "channel", "General")
-	require.NoError(err)
-	conversation := strconv.FormatInt(conversationID, 10)
+func draftCommandRunner(t *testing.T, st *store.Store) func(...string) (string, error) {
+	t.Helper()
+
 	server := httptest.NewServer(api.NewServerWithOptions(api.ServerOptions{
 		Config: &config.Config{HomeDir: t.TempDir()}, Store: &storeAPIAdapter{store: st}, Logger: slog.New(slog.DiscardHandler),
 	}).Router())
 	t.Cleanup(server.Close)
 	testCtx := configureRemoteDaemonForTest(t, server.URL)
-	run := func(args ...string) (string, error) {
+	return func(args ...string) (string, error) {
 		root := &cobra.Command{Use: "msgvault"}
 		root.SetContext(testCtx)
 		root.AddCommand(newDraftComposeCommand(), newDraftGetCommand(), newDraftEditCommand(), newDraftDeleteCommand(), newDraftRecoverCommand())
@@ -105,7 +100,17 @@ func TestChatDraftThroughDraftCommands(t *testing.T) {
 		}
 		return stdout.String() + stderr.String(), nil
 	}
+}
 
+func TestChatDraftThroughDraftCommands(t *testing.T) {
+	assert, require := assert.New(t), require.New(t)
+	st := testutil.NewTestStore(t)
+	source, err := st.GetOrCreateSource("slack", "slack-account")
+	require.NoError(err)
+	conversationID, err := st.EnsureConversationWithType(source.ID, "C1", "channel", "General")
+	require.NoError(err)
+	conversation := strconv.FormatInt(conversationID, 10)
+	run := draftCommandRunner(t, st)
 	createdJSON, err := run("draft-compose", "--conversation", conversation, "--body", "hello", "--json")
 	require.NoError(err)
 	var created chatDraftOutput
@@ -172,7 +177,7 @@ func TestChatDraftDelegatedGrantIsSourceScoped(t *testing.T) {
 	var created chatDraftOutput
 	require.NoError(json.Unmarshal([]byte(createdJSON), &created))
 
-	owned, err := st.CreateChatDraftContext(t.Context(), otherConversation, 0, "private", chatDraftAuthorizer(nil))
+	owned, err := st.CreateChatDraftContext(t.Context(), otherConversation, 0, "private", "", chatDraftAuthorizer(nil))
 	require.NoError(err)
 	for _, args := range [][]string{
 		{api.CLIRunDraftComposeCommand, "--conversation", strconv.FormatInt(otherConversation, 10), "--body", "x"},
@@ -204,7 +209,7 @@ func TestChatDraftLifecycleRedactsBodyAndReplyParent(t *testing.T) {
 	parentID, err := st.UpsertMessageContext(t.Context(), &store.Message{SourceID: source.ID, ConversationID: conversationID, SourceMessageID: nativeParentID, MessageType: "slack"})
 	requirements.NoError(err)
 	body := "private chat reply"
-	draft, err := st.CreateChatDraftContext(t.Context(), conversationID, parentID, body, chatDraftAuthorizer(nil))
+	draft, err := st.CreateChatDraftContext(t.Context(), conversationID, parentID, body, "", chatDraftAuthorizer(nil))
 	requirements.NoError(err)
 	grantFor := func(permission agentgrant.Permission) *agentgrant.Grant {
 		return &agentgrant.Grant{
@@ -280,10 +285,108 @@ func TestChatDraftLifecycleRedactsBodyAndReplyParent(t *testing.T) {
 	_, err = st.GetChatDraftContext(t.Context(), draft.DraftID)
 	requirements.Error(err)
 
-	textDraft, err := st.CreateChatDraftContext(t.Context(), conversationID, 0, body, chatDraftAuthorizer(nil))
+	textDraft, err := st.CreateChatDraftContext(t.Context(), conversationID, 0, body, "", chatDraftAuthorizer(nil))
 	requirements.NoError(err)
 	deletedText, err := run(grantFor(agentgrant.PermissionDraftDelete), api.CLIRunDraftDeleteCommand, textDraft.DraftID, "--revision", "1")
 	requirements.NoError(err)
 	assertions.Contains(deletedText, textDraft.DraftID)
 	assertions.NotContains(deletedText, body)
+}
+
+func TestChatDraftChatwootCommands(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	run := draftCommandRunner(t, st)
+	conversation := func(provider, identifier, key string) string {
+		t.Helper()
+		source, err := st.GetOrCreateSource(provider, identifier)
+		require.NoError(t, err)
+		id, err := st.EnsureConversationWithType(source.ID, key, "direct_chat", "Example")
+		require.NoError(t, err)
+		if provider == "chatwoot" {
+			require.NoError(t, st.SetChatwootDestinationContext(t.Context(), id, store.ChatwootDestination{ContactID: 41, Channel: "Email\x1b[31m"}))
+		}
+		return strconv.FormatInt(id, 10)
+	}
+	const inbox = "https://chat.example.test/accounts/3/inboxes/7"
+	id := conversation("chatwoot", inbox, "13")
+	for _, args := range [][]string{
+		{"--conversation", id}, {"--conversation", id, "--audience="}, {"--conversation", id, "--audience", "public"},
+		{"--conversation", id, "--audience", "private-note", "--audience", "customer"},
+		{"--source-id", "1", "--to", "user@example.test", "--audience", "customer"},
+		{"--conversation", conversation("slack", "account", "C1"), "--audience", "customer"},
+		{"--conversation", conversation("chatwoot", inbox, "013"), "--audience", "customer"},
+		{"--conversation", conversation("chatwoot", inbox+"/", "14"), "--audience", "customer"},
+	} {
+		_, err := run(append([]string{"draft-compose", "--body", "hello"}, args...)...)
+		require.Error(t, err, args)
+		_, err = run(append([]string{"draft-compose", "--body", "hello", "--validate-only"}, args...)...)
+		require.Error(t, err, args)
+	}
+	for _, audience := range []string{"private-note", "customer"} {
+		args := []string{"draft-compose", "--conversation", id, "--body", "hello", "--audience", audience}
+		preview, err := run(append(args, "--validate-only")...)
+		require.NoError(t, err)
+		assert.Contains(t, preview, "validated: valid=true")
+		assert.NotContains(t, preview, "contact=")
+		empty, err := run("draft-get", "--conversation", id, "--json")
+		require.NoError(t, err)
+		assert.JSONEq(t, "[]", empty)
+		raw, err := run(append(args, "--json")...)
+		require.NoError(t, err)
+		var d chatDraftOutput
+		require.NoError(t, json.Unmarshal([]byte(raw), &d))
+		assert.Equal(t, audience, d.Audience)
+		assert.Equal(t, int64(3), d.AccountID)
+		assert.Equal(t, int64(7), d.InboxID)
+		assert.Equal(t, int64(41), d.ContactID)
+		assert.Equal(t, "13", d.SourceConversationID)
+		listed, err := run("draft-get", "--conversation", id, "--json")
+		require.NoError(t, err)
+		var drafts []chatDraftOutput
+		require.NoError(t, json.Unmarshal([]byte(listed), &drafts))
+		require.Len(t, drafts, 1)
+		assert.Equal(t, audience, drafts[0].Audience)
+		text, err := run("draft-get", d.DraftID)
+		require.NoError(t, err)
+		assert.Contains(t, text, "account=3 inbox=7 contact=41 channel=Email")
+		assert.NotContains(t, text, "\x1b")
+		edited, err := run("draft-edit", d.DraftID, "--revision", "1", "--body", "edited")
+		require.NoError(t, err)
+		assert.Contains(t, edited, "audience="+audience)
+		_, err = run("draft-delete", d.DraftID, "--revision", "1")
+		require.Error(t, err)
+		_, err = run("draft-delete", d.DraftID, "--revision", "2")
+		require.NoError(t, err)
+	}
+}
+
+func TestChatDraftChatwootGrant(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	source, err := st.GetOrCreateSource("chatwoot", "https://chat.example.test/accounts/3/inboxes/7")
+	require.NoError(t, err)
+	id, err := st.EnsureConversationWithType(source.ID, "13", "direct_chat", "Example")
+	require.NoError(t, err)
+	require.NoError(t, st.SetChatwootDestinationContext(t.Context(), id, store.ChatwootDestination{ContactID: 41, Channel: "Email"}))
+	adapter := &storeAPIAdapter{store: st}
+	grant := &agentgrant.Grant{Permissions: []agentgrant.Permission{agentgrant.PermissionDraftCreate}, Sources: []agentgrant.SourceRef{{Type: source.SourceType, Identifier: source.Identifier, IncomingSenderKeys: []string{"allowed@example.test"}}}}
+	var out strings.Builder
+	emit := func(e api.CLIRunEvent) error { out.WriteString(e.Data); return nil }
+	req := api.CLIRunRequest{Grant: grant, Args: []string{"draft-compose", "--conversation", strconv.FormatInt(id, 10), "--audience", "private-note", "--body", "hello", "--json"}}
+	require.NoError(t, adapter.runCLIComposeDraft(t.Context(), req, emit))
+	var d chatDraftOutput
+	require.NoError(t, json.Unmarshal([]byte(out.String()), &d))
+	assert.Equal(t, "hello", d.Body)
+	assert.Zero(t, d.ContactID)
+	assert.Empty(t, d.Channel)
+	req.Args = []string{"draft-get", d.DraftID, "--json"}
+	for _, p := range []agentgrant.Permission{agentgrant.PermissionDraftEdit, agentgrant.PermissionDraftDelete} {
+		grant.Permissions = []agentgrant.Permission{p}
+		if p == agentgrant.PermissionDraftDelete {
+			grant.Sources[0].IncomingSenderKeys = nil
+		}
+		out.Reset()
+		require.NoError(t, adapter.runCLIDraftLifecycle(t.Context(), req, emit))
+		assert.NotContains(t, out.String(), "contact_id")
+		assert.NotContains(t, out.String(), "Email")
+	}
 }

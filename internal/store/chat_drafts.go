@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"go.kenn.io/msgvault/internal/sourcescope"
@@ -15,10 +17,12 @@ import (
 // ChatDraftIDPrefix marks draft IDs owned by the local chat draft table.
 const ChatDraftIDPrefix = "chat-draft-"
 
-// ChatDraft is unsent text kept in msgvault for one archived Slack, Teams, or
-// Discord conversation. Native keys are copied at creation so a later mapping
+// ChatDraft is unsent text kept in msgvault for one archived chat conversation.
+// Native keys are copied at creation so a later mapping
 // repair cannot retarget it.
 type ChatDraft struct {
+	Audience string
+	ChatwootDestination
 	DraftID                string
 	SourceID               int64
 	SourceType             string
@@ -45,7 +49,8 @@ var (
 const chatDraftSelect = `
 	SELECT d.draft_id, d.source_id, s.source_type, s.identifier, d.conversation_id,
 	       d.source_conversation_id, d.conversation_type,
-	       COALESCE(d.reply_to_source_message_id, ''), d.body, d.revision
+	       COALESCE(d.reply_to_source_message_id, ''), d.body, d.revision,
+	       COALESCE(d.audience, ''), COALESCE(d.contact_id, 0), COALESCE(d.channel, '')
 	FROM chat_drafts d JOIN sources s ON s.id = d.source_id
 `
 
@@ -78,7 +83,7 @@ func loadChatDraftDestination(
 		return dest, err
 	}
 	switch dest.sourceType {
-	case "slack", "slackdump", "teams", "discord":
+	case "slack", "slackdump", "teams", "discord", "chatwoot":
 	default:
 		return dest, fmt.Errorf("source type %q: %w", dest.sourceType, ErrChatDraftUnsupportedSource)
 	}
@@ -87,17 +92,40 @@ func loadChatDraftDestination(
 
 // ResolveChatDraftContext checks the same destination and reply target as create,
 // without starting a write transaction or allocating a draft ID.
-func (s *Store) ResolveChatDraftContext(ctx context.Context, conversationID, replyToMessageID int64, authorize ChatDraftAuthorizer) (ChatDraft, error) {
-	return s.resolveChatDraftContext(ctx, s.db, conversationID, replyToMessageID, authorize)
+func (s *Store) ResolveChatDraftContext(ctx context.Context, conversationID, replyToMessageID int64, audience string, authorize ChatDraftAuthorizer) (ChatDraft, error) {
+	return s.resolveChatDraftContext(ctx, s.db, conversationID, replyToMessageID, audience, authorize)
 }
 
-func (s *Store) resolveChatDraftContext(ctx context.Context, q contextRowQuerier, conversationID, replyToMessageID int64, authorize ChatDraftAuthorizer) (ChatDraft, error) {
+func (s *Store) resolveChatDraftContext(ctx context.Context, q contextRowQuerier, conversationID, replyToMessageID int64, audience string, authorize ChatDraftAuthorizer) (ChatDraft, error) {
 	dest, err := loadChatDraftDestination(ctx, q, conversationID, authorize)
 	if err != nil {
 		return ChatDraft{}, err
 	}
 	if strings.TrimSpace(dest.nativeID.String) == "" || strings.TrimSpace(dest.conversationType.String) == "" {
 		return ChatDraft{}, fmt.Errorf("conversation %d has no source key: %w", conversationID, ErrChatDraftInvalidDestination)
+	}
+	var metadata struct {
+		Destination ChatwootDestination `json:"chatwoot"`
+	}
+	if dest.sourceType == "chatwoot" {
+		if audience != "customer" && audience != "private-note" {
+			return ChatDraft{}, fmt.Errorf("Chatwoot requires --audience customer or private-note: %w", ErrChatDraftInvalidDestination)
+		}
+		id, err := strconv.ParseInt(dest.nativeID.String, 10, 64)
+		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != dest.nativeID.String || dest.conversationType.String != "direct_chat" {
+			return ChatDraft{}, fmt.Errorf("invalid Chatwoot conversation: %w", ErrChatDraftInvalidDestination)
+		}
+		var raw sql.NullString
+		if err := q.QueryRowContext(ctx, `SELECT metadata FROM conversations WHERE id = ?`, conversationID).Scan(&raw); err != nil {
+			return ChatDraft{}, fmt.Errorf("read Chatwoot destination: %w", err)
+		}
+		if raw.String != "" {
+			if err := json.Unmarshal([]byte(raw.String), &metadata); err != nil {
+				return ChatDraft{}, fmt.Errorf("decode Chatwoot destination: %w", err)
+			}
+		}
+	} else if audience != "" {
+		return ChatDraft{}, fmt.Errorf("--audience requires Chatwoot: %w", ErrChatDraftInvalidDestination)
 	}
 	var reply sql.NullString
 	if replyToMessageID != 0 {
@@ -117,13 +145,18 @@ func (s *Store) resolveChatDraftContext(ctx context.Context, q contextRowQuerier
 			return ChatDraft{}, fmt.Errorf("reply target %d: %w", replyToMessageID, ErrChatDraftInvalidDestination)
 		}
 	}
-	return ChatDraft{SourceID: dest.sourceID, SourceType: dest.sourceType, SourceIdentifier: dest.identifier, ConversationID: conversationID, SourceConversationID: dest.nativeID.String, ConversationType: dest.conversationType.String, ReplyToSourceMessageID: reply.String}, nil
+	return ChatDraft{
+		Audience: audience, ChatwootDestination: metadata.Destination,
+		SourceID: dest.sourceID, SourceType: dest.sourceType, SourceIdentifier: dest.identifier,
+		ConversationID: conversationID, SourceConversationID: dest.nativeID.String,
+		ConversationType: dest.conversationType.String, ReplyToSourceMessageID: reply.String,
+	}, nil
 }
 
 // CreateChatDraftContext stores unsent text for an archived conversation
 // without writing an archive message or contacting a provider.
 func (s *Store) CreateChatDraftContext(
-	ctx context.Context, conversationID, replyToMessageID int64, body string, authorize ChatDraftAuthorizer,
+	ctx context.Context, conversationID, replyToMessageID int64, body, audience string, authorize ChatDraftAuthorizer,
 ) (ChatDraft, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -132,7 +165,7 @@ func (s *Store) CreateChatDraftContext(
 	draftID := ChatDraftIDPrefix + hex.EncodeToString(raw[:])
 	var draft ChatDraft
 	err := s.withTxOptionsContext(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead}, func(tx *loggedTx) error {
-		destination, err := s.resolveChatDraftContext(ctx, tx, conversationID, replyToMessageID, authorize)
+		destination, err := s.resolveChatDraftContext(ctx, tx, conversationID, replyToMessageID, audience, authorize)
 		if err != nil {
 			return err
 		}
@@ -140,10 +173,11 @@ func (s *Store) CreateChatDraftContext(
 			INSERT INTO chat_drafts (
 				draft_id, source_id, conversation_id, source_conversation_id,
 				conversation_type, reply_to_source_message_id, body, revision,
-				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, 1, %s, %s)
+				audience, contact_id, channel, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, %s, %s)
 		`, s.dialect.ContentChangedNow(), s.dialect.Now()), draftID, destination.SourceID, conversationID,
-			destination.SourceConversationID, destination.ConversationType, sql.NullString{String: destination.ReplyToSourceMessageID, Valid: destination.ReplyToSourceMessageID != ""}, body); err != nil {
+			destination.SourceConversationID, destination.ConversationType, nullIfEmpty(destination.ReplyToSourceMessageID), body,
+			nullIfEmpty(destination.Audience), nullInt64(destination.ContactID), nullIfEmpty(destination.Channel)); err != nil {
 			return fmt.Errorf("insert chat draft: %w", err)
 		}
 		draft, err = loadChatDraft(ctx, tx, draftID)
@@ -239,7 +273,7 @@ func scanChatDraft(row scanner) (ChatDraft, error) {
 	err := row.Scan(
 		&draft.DraftID, &draft.SourceID, &draft.SourceType, &draft.SourceIdentifier,
 		&draft.ConversationID, &draft.SourceConversationID, &draft.ConversationType,
-		&draft.ReplyToSourceMessageID, &draft.Body, &draft.Revision,
+		&draft.ReplyToSourceMessageID, &draft.Body, &draft.Revision, &draft.Audience, &draft.ContactID, &draft.Channel,
 	)
 	return draft, err
 }

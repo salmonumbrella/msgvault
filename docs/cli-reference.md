@@ -994,7 +994,7 @@ provider checks, retention, retry behavior, and recovery limits.
 
 ### Local chat drafts
 
-Slack, Teams, and Discord conversations get drafts that live only in msgvault.
+Slack, Teams, Discord, and Chatwoot conversations get drafts that live only in msgvault.
 They never appear in the provider's composer and no command makes a provider
 request.
 
@@ -1002,6 +1002,9 @@ request.
 msgvault draft-compose --conversation <conversation-id> --body <text> [--reply-to <message-id>] [--json]
 msgvault draft-get --conversation <conversation-id> [--json]
 ```
+
+[Chatwoot drafts](guides/chatwoot.md#draft-a-reply-or-private-note) require
+`--audience customer` or `--audience private-note`. Other sources reject this flag.
 
 The conversation's source owns the draft. `--reply-to` names an archived
 message in the same conversation. `draft-get --conversation` lists that
