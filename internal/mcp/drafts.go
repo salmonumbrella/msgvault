@@ -18,7 +18,7 @@ import (
 
 // DraftRunner runs managed draft commands with the caller's daemon credential.
 type DraftRunner interface {
-	DraftSources(context.Context) ([]daemonclient.CLIAccount, error)
+	DraftSources(ctx context.Context) ([]daemonclient.CLIAccount, error)
 	RunDraftCommand(ctx context.Context, request DraftCommandRequest) (DraftCommandResult, error)
 }
 
