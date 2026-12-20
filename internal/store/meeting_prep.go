@@ -221,7 +221,8 @@ func (s *Store) meetingGuestMatches(ctx context.Context, attendees []calevent.At
 		return nil, owners, err
 	}
 	matches := map[string]*personCreateMatches{}
-	var points []personCreateContactPoint
+
+	// A declined address can still identify an owner through a linked alias.
 	for _, a := range attendees {
 		email := calevent.NormalizeEmail(a.Email)
 		if email == "" || a.Role == "room" || calevent.IsRoomAttendee(email, false) {
@@ -238,33 +239,20 @@ func (s *Store) meetingGuestMatches(ctx context.Context, attendees []calevent.At
 			matches[email] = nil
 		}
 	}
-	for _, email := range slices.Sorted(maps.Keys(matches)) {
-		points = append(points, personCreateContactPoint{kind: ContactAddressEmail, value: email, normalized: email})
+	for email := range matches {
+		matches[email] = &personCreateMatches{people: map[int64]bool{}, participants: map[int64]bool{}}
 	}
 	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
-		formatted, err := s.loadServiceFormattedContactOwnersTx(ctx, tx, points)
-		if err != nil {
+		emails := slices.Sorted(maps.Keys(matches))
+		if err := s.meetingContactOwners(ctx, tx, emails, matches); err != nil {
 			return err
 		}
-		resolve := s.contactResolver(ctx, tx)
-		for _, id := range slices.Collect(maps.Keys(owners.participants)) {
-			cluster, err := resolve(id)
-			if err != nil {
-				return err
-			}
-			owners.participants[cluster.canonical] = struct{}{}
-			for _, person := range cluster.people {
-				owners.persons[person] = struct{}{}
-			}
+		if err := meetingContactClusters(ctx, tx, matches, owners); err != nil {
+			return err
 		}
-		for _, p := range points {
-			m, err := s.matchContactsTx(ctx, tx, []personCreateContactPoint{p}, formatted, resolve)
-			if err != nil {
-				return err
-			}
-			matches[p.normalized] = m
+		for email, m := range matches {
 			// A self address may have a saved profile without an account participant.
-			if addresses[p.normalized] && len(m.people)+len(m.participants) == 1 {
+			if addresses[email] && len(m.people)+len(m.participants) == 1 {
 				for id := range m.people {
 					owners.persons[id] = struct{}{}
 				}
@@ -276,6 +264,130 @@ func (s *Store) meetingGuestMatches(ctx context.Context, attendees []calevent.At
 		return nil
 	})
 	return matches, owners, err
+}
+
+// Read the same four representations as person creation, retaining the
+// address so a hit for one guest cannot affect the others.
+func (s *Store) meetingContactOwners(ctx context.Context, tx *loggedTx, emails []string, matches map[string]*personCreateMatches) error {
+	const query = `WITH requested(email) AS (VALUES %s)
+		SELECT normalized_value, person_id, 0 FROM person_contact_points
+		WHERE address_kind = 'email' AND normalized_value IN (SELECT email FROM requested)
+		  AND active_until IS NULL AND superseded_at IS NULL
+		UNION ALL
+		SELECT LOWER(email_address), 0, id FROM participants
+		WHERE LOWER(email_address) IN (SELECT email FROM requested)
+		UNION ALL
+		SELECT LOWER(identifier_value), 0, participant_id FROM participant_identifiers
+		WHERE LOWER(identifier_value) IN (SELECT email FROM requested)
+		UNION ALL
+		SELECT normalized_value, 0, participant_id FROM participant_contact_observations
+		WHERE address_kind = 'email' AND normalized_value IN (SELECT email FROM requested)
+		  AND active_until IS NULL AND superseded_at IS NULL`
+	err := queryInChunksWithValueExprContext(ctx, tx, emails, nil, query, "(CAST(? AS TEXT))", func(rows *loggedRows) error {
+		var email string
+		var person, participant int64
+		if err := rows.Scan(&email, &person, &participant); err != nil {
+			return err
+		}
+		if person != 0 {
+			matches[email].people[person] = true
+		} else {
+			matches[email].participants[participant] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// Stay within the service lookup's filtered email limit.
+	for batch := range slices.Chunk(emails, 500) {
+		points := make([]personCreateContactPoint, len(batch))
+		for i, email := range batch {
+			points[i] = personCreateContactPoint{kind: ContactAddressEmail, normalized: email}
+		}
+		formatted, err := s.loadServiceFormattedContactOwnersTx(ctx, tx, points)
+		if err != nil {
+			return err
+		}
+		for _, email := range batch {
+			key := serviceFormattedContactKey(ContactAddressEmail, email)
+			for _, owner := range formatted.persons[key] {
+				matches[email].people[owner.id] = true
+			}
+			for _, owner := range formatted.participants[key] {
+				matches[email].participants[owner.id] = true
+			}
+		}
+	}
+	return nil
+}
+
+// Walk only components touched by the invitation or account identities.
+func meetingContactClusters(ctx context.Context, tx *loggedTx, matches map[string]*personCreateMatches, owners loopOwners) error {
+	ids := maps.Clone(owners.participants)
+	for _, m := range matches {
+		for id := range m.participants {
+			ids[id] = struct{}{}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var edges []linkEdge
+	err := queryInChunksContext(ctx, tx, slices.Collect(maps.Keys(ids)), nil, componentEdgesSQL, func(rows *loggedRows) error {
+		var e linkEdge
+		if err := rows.Scan(&e.a, &e.b); err != nil {
+			return err
+		}
+		edges = append(edges, e)
+		ids[e.a], ids[e.b] = struct{}{}, struct{}{}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	clusters := clustersFromEdges(edges)
+	for id := range ids {
+		if clusters[id] == 0 {
+			clusters[id] = id
+		}
+	}
+	bound := map[int64][]int64{}
+	err = queryInChunksContext(ctx, tx, slices.Collect(maps.Keys(ids)), nil,
+		`SELECT participant_id, person_id FROM person_participants WHERE participant_id IN (%s)`, func(rows *loggedRows) error {
+			var id, person int64
+			if err := rows.Scan(&id, &person); err != nil {
+				return err
+			}
+			root := clusters[id]
+			bound[root] = append(bound[root], person)
+			return nil
+		})
+	if err != nil {
+		return err
+	}
+	for id := range owners.participants {
+		root := clusters[id]
+		owners.participants[root] = struct{}{}
+		for _, person := range bound[root] {
+			owners.persons[person] = struct{}{}
+		}
+	}
+	for _, m := range matches {
+		curated := len(m.people) > 0
+		observed := m.participants
+		m.participants = map[int64]bool{}
+		for id := range observed {
+			root := clusters[id]
+			if !curated && len(bound[root]) == 0 {
+				m.participants[root] = true
+			}
+			for _, person := range bound[root] {
+				m.people[person] = true
+			}
+		}
+	}
+	return nil
 }
 
 func (r *MeetingPrep) selectCards(guests []MeetingGuest, domains map[string]bool, matches map[string]*personCreateMatches, includeInternal bool) {
