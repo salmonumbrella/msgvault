@@ -1,10 +1,13 @@
 package config
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -104,4 +107,41 @@ func TestDocbankAttachmentMirrorConfigValidation(t *testing.T) {
 			require.NoError(err)
 		})
 	}
+}
+
+func TestDocbankDestinationIdentity(t *testing.T) {
+	original := "http://docbank:8485/"
+	cfg := DocbankIntegrationConfig{URL: "https://new.example.test", DestinationURL: &original}
+	require.NoError(t, cfg.validate())
+	assert.Equal(t, original, cfg.DestinationIdentity())
+	cfg.DestinationURL = nil
+	assert.Equal(t, cfg.URL, cfg.DestinationIdentity())
+	for _, invalid := range []string{"", " ", "ftp://example.test", "http://user@example.test"} {
+		cfg.DestinationURL = &invalid
+		err := cfg.validate()
+		require.Error(t, err)
+		if strings.Contains(invalid, "user@") {
+			assert.NotContains(t, err.Error(), invalid)
+		}
+	}
+}
+
+func TestDocbankDestinationURLTOMLRoundTrip(t *testing.T) {
+	t.Setenv("MSGVAULT_HOME", t.TempDir())
+	file := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(file, []byte("[integrations.docbank]\nurl = \"https://new.example.test\"\ndestination_url = \"http://127.0.0.1:8487\"\n"), 0o600))
+	cfg, err := Load(file, "")
+	require.NoError(t, err)
+	require.NotNil(t, cfg.Integrations.Docbank.DestinationURL)
+	assert.Equal(t, "http://127.0.0.1:8487", cfg.Integrations.Docbank.DestinationIdentity())
+	var encoded bytes.Buffer
+	require.NoError(t, toml.NewEncoder(&encoded).Encode(cfg.Integrations.Docbank))
+	var decoded DocbankIntegrationConfig
+	_, err = toml.Decode(encoded.String(), &decoded)
+	require.NoError(t, err)
+	require.NotNil(t, decoded.DestinationURL)
+	assert.Equal(t, cfg.Integrations.Docbank.DestinationIdentity(), decoded.DestinationIdentity())
+	require.NoError(t, os.WriteFile(file, []byte("[integrations.docbank]\ndestination_url = \"\"\n"), 0o600))
+	_, err = Load(file, "")
+	require.Error(t, err)
 }

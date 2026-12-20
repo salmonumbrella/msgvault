@@ -1985,10 +1985,11 @@ Each unique file uploads once per destination under
 collisions and replays. Attachment and message details display the resulting
 Docbank file.
 
-Each content hash has one durable delivery per archive, Docbank URL, and
-folder. Duplicate bytes across many messages share the same file. Completed
-deliveries make no further upload requests. Changing the destination starts a
-new mirror. Disabling the mirror or changing its destination keeps existing
+Each content hash has one durable delivery per archive, Docbank destination
+identity, and folder. The identity defaults to `url` and can be preserved with
+`destination_url`. Duplicate bytes across many messages share the same file.
+Completed deliveries make no further upload requests. Choosing a different
+destination starts a new mirror. Disabling the mirror or changing its destination keeps existing
 delivery records and remote files, while attachment and message details show
 receipts only for the active destination. If you re-enable the earlier
 destination, its receipts reappear without re-uploading delivered files.
@@ -2059,6 +2060,7 @@ all_sources_upload_consent = true # allow audio from every captured source to le
 |---|---|---|
 | `enabled` | `false` | Schedule the stored-media job in `msgvault serve` |
 | `url` | — | Docbank base URL: HTTPS, or HTTP on a loopback address. User info, query strings and fragments are rejected |
+| `destination_url` | `url` | Original address identifying the same Docbank vault across address changes. Set before restarting; do not reuse it for a different vault |
 | `trust_private_network` | `false` | Also allow HTTP to DNS names and private, link-local, unspecified or CGNAT addresses on a network you trust; public literal IPs stay refused |
 | `api_key_env` | — | Name of the daemon environment variable that holds the Docbank API key. It is read for each request and sent as `X-Api-Key` |
 | `api_key` | — | Inline Docbank API key; takes priority over file and environment sources |
@@ -2074,6 +2076,31 @@ For containers on a trusted private network, set `url = "http://docbank:8485"`
 and `trust_private_network = true` in `[integrations.docbank]`. Keep in mind
 that this sends traffic, including your API key, in plaintext on that network.
 The Docbank and Kata opt-ins are independent and each defaults to `false`.
+
+Before restarting after moving the same vault, preserve its original address:
+
+```toml
+url = "http://docbank:8485"
+trust_private_network = true
+destination_url = "http://127.0.0.1:8487"
+```
+
+Keep `destination_url` through future moves, including rollback. Without it,
+an unrecognized existing attachment destination pauses the attachment, media,
+and recording-reference jobs. Check the daemon warning if status shows
+`worker_unavailable`. Restore the old address or declare the original address
+to resume.
+
+To start with a different vault, disable Docbank while still configured at the
+prior live address and restart once. Then configure and enable the new vault
+without carrying over the old `destination_url`. If no attachment checkpoint
+remains to identify the previous destination, media discovery can restart even
+without upload consent, and media and recording references may be submitted
+again under their respective consents. Deleted scan markers cannot be recovered.
+An older archive with no saved folder or delivered receipt cannot establish a
+folder-only change. To confirm a fresh mirror, restore the prior address and
+folder, disable Docbank, and restart once; the previous scan is retired.
+
 
 With `enabled = true` and `reference_consent = true`, the daemon routes Loom
 and Cap links from normalized message text and HTML across every message
@@ -2107,8 +2134,9 @@ used it before, set `all_sources_upload_consent = true` to resume sending
 audio, including Beeper recordings.
 
 Restart the daemon after changing any of these settings, including
-`reference_consent` or `reference_origins`. Pointing to a new `url` starts a
-separate delivery record while keeping earlier rows. Disabling the route stops
+`reference_consent` or `reference_origins`. A different destination normally
+starts a separate delivery record while keeping earlier rows; `destination_url`
+preserves the original identity across a move. Disabling the route stops
 the job and keeps its rows. A failed setup, such as an invalid `url`, does the
 same and logs a warning. `all_sources_upload_consent` covers transport only;
 the Docbank daemon's processing consent still decides whether a configured

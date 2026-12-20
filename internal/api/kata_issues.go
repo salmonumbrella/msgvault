@@ -361,7 +361,7 @@ func newKataIssueBackend(cfg *config.Config, messageStore MessageStore, logger *
 		if err == nil && ok {
 			evidence.WithDocbank(kataevidence.NewDocbankReader(archive, client, func(ctx context.Context) (string, error) {
 				uid, err := archive.ArchiveUIDContext(ctx)
-				return docbankmedia.DestinationKey(docbank.URL, uid), err
+				return docbankmedia.DestinationKey(docbank.DestinationIdentity(), uid), err
 			}, revisions.MediaRevision))
 		}
 	}

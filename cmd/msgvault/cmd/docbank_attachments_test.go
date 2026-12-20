@@ -160,7 +160,7 @@ func TestDocbankAttachmentStatusCLI(t *testing.T) {
 }
 
 func TestDocbankAttachmentConsumerLifecycle(t *testing.T) {
-	for _, change := range []string{"consent", "disabled", "folder", "endpoint"} {
+	for _, change := range []string{"consent", "disabled", "folder", "endpoint", "declared move and consent withdrawal", "configuration removed"} {
 		t.Run(change, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
@@ -187,6 +187,8 @@ func TestDocbankAttachmentConsumerLifecycle(t *testing.T) {
 			require.NoError(configureBeeperMediaJob(t.Context(), sched, nil, st, nil, t.TempDir(), t.TempDir(), cfg, nil))
 			_, err = st.GetAttachmentChangeConsumer(t.Context(), key)
 			require.NoError(err)
+			_, _, err = st.RegisterAttachmentChangeConsumer(t.Context(), store.BeeperMediaAttachmentConsumerKey)
+			require.NoError(err)
 			consumer, _, err := st.RegisterAttachmentChangeConsumer(t.Context(), "other-feature")
 			require.NoError(err)
 			require.NoError(st.CompleteAttachmentChangeReconciliation(t.Context(), consumer.ConsumerKey, consumer.BaselineSequence))
@@ -199,10 +201,35 @@ func TestDocbankAttachmentConsumerLifecycle(t *testing.T) {
 				cfg.AttachmentFolder = "/other"
 			case "endpoint":
 				cfg.URL = "https://other.example.com"
+			case "declared move and consent withdrawal":
+				original := cfg.URL
+				cfg.URL = "https://other.example.com"
+				cfg.DestinationURL = &original
+				cfg.AttachmentUploadConsent = false
+				cfg.AllSourcesUploadConsent = true
+				cfg.ReferenceConsent = true
+			case "configuration removed":
+				cfg = config.DocbankIntegrationConfig{}
 			}
 			gate := api.NewSerialOperationGate()
-			require.NoError(configureBeeperMediaJob(t.Context(), sched, gate, st, nil, t.TempDir(), t.TempDir(), cfg, nil))
-			if change == "consent" || change == "disabled" {
+			err = configureBeeperMediaJob(t.Context(), sched, gate, st, nil, t.TempDir(), t.TempDir(), cfg, nil)
+			if change == "endpoint" {
+				require.ErrorIs(err, store.ErrDocbankDestinationPaused)
+				assert.False(sched.IsJobScheduled(api.DocbankAttachmentMirrorJob))
+				assert.False(sched.IsJobScheduled(beeperMediaSubmitJob))
+				_, err = st.GetAttachmentChangeConsumer(t.Context(), store.BeeperMediaAttachmentConsumerKey)
+				require.NoError(err)
+				_, err = st.GetAttachmentChangeConsumer(t.Context(), key)
+				require.NoError(err)
+				return
+			}
+			require.NoError(err)
+			if change == "declared move and consent withdrawal" {
+				assert.True(sched.IsJobScheduled(beeperMediaSubmitJob))
+				require.NoError(configureRecordingReferenceJob(t.Context(), sched, gate, st, cfg, nil))
+				assert.True(sched.IsJobScheduled(recordingReferenceJob))
+			}
+			if change == "consent" || change == "disabled" || change == "declared move and consent withdrawal" || change == "configuration removed" {
 				reader, err = newDocbankAttachmentReader(t.Context(), nil, cfg, nil)
 				require.NoError(err)
 				assert.False(sched.IsJobScheduled(api.DocbankAttachmentMirrorJob))
@@ -230,8 +257,91 @@ func TestDocbankAttachmentGateDrain(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
 	err := configureBeeperMediaJob(t.Context(), sched, gate, st, nil, t.TempDir(), t.TempDir(), cfg, logger)
-	require.Error(err)
-	assert.NotContains(err.Error(), docbankAttachmentGateLabel)
+	require.ErrorIs(err, errDocbankDestinationSelection)
+	assert.Contains(err.Error(), docbankAttachmentGateLabel)
 	assert.Equal(1, strings.Count(logs.String(), "Docbank attachment mirror unavailable"))
 	assert.Contains(logs.String(), "operation gate unavailable for "+docbankAttachmentGateLabel)
+}
+
+func TestDocbankAttachmentAddressChangePreservesConsumer(t *testing.T) {
+	st := storetest.New(t).Store
+	sched := scheduler.New(nil)
+	t.Cleanup(func() { <-sched.Stop().Done() })
+	cfg := config.DocbankIntegrationConfig{Enabled: true, AttachmentUploadConsent: true, URL: "https://old.example.com"}
+	require.NoError(t, configureDocbankAttachmentJob(t.Context(), sched, nil, st, nil, t.TempDir(), cfg, nil))
+	destination, err := docbankAttachmentDestination(t.Context(), st, cfg)
+	require.NoError(t, err)
+	_, err = st.NextDocbankAttachmentPage(t.Context(), destination)
+	require.NoError(t, err)
+	before, err := st.GetAttachmentChangeConsumer(t.Context(), store.DocbankAttachmentConsumerKey(destination))
+	require.NoError(t, err)
+	cfg.URL = "https://new.example.com"
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	err = configureDocbankAttachmentJob(t.Context(), sched, nil, st, nil, t.TempDir(), cfg, logger)
+	require.Error(t, err)
+	assert.Contains(t, logs.String(), "restore the prior address")
+	assert.Contains(t, logs.String(), "original address for the same vault")
+	assert.Contains(t, logs.String(), "disable Docbank at the prior address")
+	assert.NotContains(t, logs.String(), cfg.URL)
+	assert.False(t, sched.IsJobScheduled(api.DocbankAttachmentMirrorJob))
+	afterPause, err := st.GetAttachmentChangeConsumer(t.Context(), store.DocbankAttachmentConsumerKey(destination))
+	require.NoError(t, err)
+	require.Equal(t, before, afterPause)
+	cfg.Enabled = false
+	require.ErrorIs(t, configureDocbankAttachmentJob(t.Context(), sched, nil, st, nil, t.TempDir(), cfg, nil), store.ErrDocbankDestinationPaused)
+	_, err = st.GetAttachmentChangeConsumer(t.Context(), store.DocbankAttachmentConsumerKey(destination))
+	require.NoError(t, err)
+	cfg.Enabled = true
+	old := "https://old.example.com"
+	cfg.DestinationURL = &old
+	require.NoError(t, configureDocbankAttachmentJob(t.Context(), sched, nil, st, nil, t.TempDir(), cfg, nil))
+	assert.True(t, sched.IsJobScheduled(api.DocbankAttachmentMirrorJob))
+	got, err := docbankAttachmentDestination(t.Context(), st, cfg)
+	require.NoError(t, err)
+	assert.Equal(t, destination, got)
+	after, err := st.GetAttachmentChangeConsumer(t.Context(), store.DocbankAttachmentConsumerKey(destination))
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	wrong := "https://wrong.example.com"
+	cfg.DestinationURL = &wrong
+	require.Error(t, configureDocbankAttachmentJob(t.Context(), sched, nil, st, nil, t.TempDir(), cfg, nil))
+	_, err = st.GetAttachmentChangeConsumer(t.Context(), store.DocbankAttachmentConsumerKey(destination))
+	require.NoError(t, err)
+	cfg.URL = "https://new.example.com"
+	cfg.DestinationURL = &cfg.URL
+	require.ErrorIs(t, configureDocbankAttachmentJob(t.Context(), sched, nil, st, nil, t.TempDir(), cfg, nil), store.ErrDocbankDestinationPaused)
+	// Disabling at the remembered live endpoint retires the old identity after a move.
+	cfg.Enabled = false
+	cfg.DestinationURL = nil
+	require.NoError(t, configureDocbankAttachmentJob(t.Context(), sched, nil, st, nil, t.TempDir(), cfg, nil))
+	_, err = st.GetAttachmentChangeConsumer(t.Context(), store.DocbankAttachmentConsumerKey(destination))
+	require.ErrorIs(t, err, store.ErrAttachmentChangeConsumerMissing)
+	cfg.URL = "https://different.example.com"
+	cfg.Enabled = true
+	require.NoError(t, configureDocbankAttachmentJob(t.Context(), sched, nil, st, nil, t.TempDir(), cfg, nil))
+}
+
+type rejectMirrorSelectionGate struct{ *api.SerialOperationGate }
+
+func (g *rejectMirrorSelectionGate) BeginLabeledWorkContext(ctx context.Context, label string) (func(), bool) {
+	if label == docbankAttachmentGateLabel {
+		return nil, false
+	}
+	return g.SerialOperationGate.BeginLabeledWorkContext(ctx, label)
+}
+
+func TestDocbankSelectionFailureStopsMedia(t *testing.T) {
+	st := storetest.New(t).Store
+	sched := scheduler.New(nil)
+	t.Cleanup(func() { <-sched.Stop().Done() })
+	_, _, err := st.RegisterAttachmentChangeConsumer(t.Context(), store.BeeperMediaAttachmentConsumerKey)
+	require.NoError(t, err)
+	gate := &rejectMirrorSelectionGate{api.NewSerialOperationGate()}
+	cfg := config.DocbankIntegrationConfig{Enabled: true, AttachmentUploadConsent: true, URL: "https://example.test"}
+	err = configureBeeperMediaJob(t.Context(), sched, gate, st, nil, t.TempDir(), t.TempDir(), cfg, nil)
+	require.ErrorIs(t, err, errDocbankDestinationSelection)
+	assert.False(t, sched.IsJobScheduled(beeperMediaSubmitJob))
+	_, err = st.GetAttachmentChangeConsumer(t.Context(), store.BeeperMediaAttachmentConsumerKey)
+	assert.NoError(t, err)
 }

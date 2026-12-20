@@ -36,7 +36,7 @@ func configureRecordingReferenceJob(ctx context.Context, sched *scheduler.Schedu
 		if err != nil {
 			return err
 		}
-		h := sha256.Sum256([]byte("recording-reference/v1\x00" + endpoint + "\x00" + uid))
+		h := sha256.Sum256([]byte("recording-reference/v1\x00" + strings.TrimRight(strings.TrimSpace(cfg.DestinationIdentity()), "/") + "\x00" + uid))
 		destination = "recording:" + hex.EncodeToString(h[:])
 		return st.ReconsiderBlockedRecordingReferences(ctx, destination)
 	}); err != nil {

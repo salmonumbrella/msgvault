@@ -677,12 +677,15 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err := registerFilenameDiscoveryJob(sched, s); err != nil {
 		return fmt.Errorf("schedule filename discovery: %w", err)
 	}
-	if err := configureBeeperMediaJob(ctx, mediaSched, operationGate, s, blobStore,
-		filepath.Join(cfg.Data.DataDir, "tmp", "beeper-media"), cfg.AttachmentsDir(), cfg.Integrations.Docbank, logger); err != nil {
-		logger.Warn("Beeper media submission unavailable", "error", err)
+	mediaErr := configureBeeperMediaJob(ctx, mediaSched, operationGate, s, blobStore,
+		filepath.Join(cfg.Data.DataDir, "tmp", "beeper-media"), cfg.AttachmentsDir(), cfg.Integrations.Docbank, logger)
+	if mediaErr != nil {
+		logger.Warn("Beeper media submission unavailable", "error", mediaErr)
 	}
-	if err := configureRecordingReferenceJob(ctx, mediaSched, operationGate, s, cfg.Integrations.Docbank, logger); err != nil {
-		logger.Warn("Recording reference submission unavailable", "error", err)
+	if !errors.Is(mediaErr, errDocbankDestinationSelection) {
+		if err := configureRecordingReferenceJob(ctx, mediaSched, operationGate, s, cfg.Integrations.Docbank, logger); err != nil {
+			logger.Warn("Recording reference submission unavailable", "error", err)
+		}
 	}
 	if err := registerActivityProjectionJob(
 		sched, s, cfg.Activity, logger); err != nil {
