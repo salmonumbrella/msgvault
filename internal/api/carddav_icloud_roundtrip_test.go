@@ -334,6 +334,10 @@ func TestICloudRoundTripAutoPublish(t *testing.T) {
 				for _, bad := range []map[string]any{
 					{"name": "Taylor Example"},
 					{"name": "Taylor Example", "phone": 42},
+					{"name": "Taylor Example", "phone": "2025550125"},
+					{"name": "Taylor Example", "phone": "+12025550125 ext 7"},
+					{"name": "Taylor Example", "phone": "+1-800-FLOWERS-5550125"},
+					{"name": "Taylor Example", "phone": "+44 (0)7700 900123"},
 					{"name": " ", "phone": "+12025550125"},
 					{"name": "Taylor Example", "phone": "+12025550125", "note": "private"},
 					{"name": "Taylor Example", "phone": "+12025550125", "source": "user"},

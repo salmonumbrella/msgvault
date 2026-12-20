@@ -146,6 +146,11 @@ archive. A matching number saved on the phone since the last sync can result
 in a second contact.
 
 Ask the agent to call `create_and_publish_contact` with `name` and `phone`.
+Start the number with `+` and a country code, for example `+1 (202) 555-0125`.
+Use 7 to 15 digits. Spaces, parentheses, hyphens and periods are allowed.
+Omit extensions and optional trunk prefixes such as `(0)`. The card uses the
+international number without separators.
+
 The tool saves a new person and checks the exact vCard against the request
 before approving it. A matching number in the archive stops creation. A different
 write target, additional fields, an existing binding or a card outside the

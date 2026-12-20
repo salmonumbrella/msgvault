@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"go.kenn.io/msgvault/internal/apiimport"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/vcard"
 	"go.kenn.io/msgvault/pkg/client/generated"
@@ -21,7 +22,7 @@ type ContactIdentityReader interface {
 func createAndPublishContactDefinition() toolDefinition {
 	d := writeDefinition(ToolCreateAndPublishContact,
 		"Create a new person and publish only the supplied name and mobile number to the owner's configured CardDAV book without further confirmation. Use only for an explicit request to publish. Numbers already known to the archive are refused. Sync recent device changes first to avoid duplicates. If publication fails the saved person remains local for review.",
-		closedObject(map[string]*jsonschema.Schema{"name": stringSchema("Full name"), "phone": stringSchema("Mobile phone number")}, "name", "phone"),
+		closedObject(map[string]*jsonschema.Schema{"name": stringSchema("Full name"), "phone": stringSchema("International mobile number starting with + and country code. No extensions or optional (0) prefix.")}, "name", "phone"),
 		outputSchemaFor[generated.CardDAVPublicationResponse](), (*handlers).createAndPublishContact)
 	d.annotations.OpenWorldHint = new(true)
 	d.security = toolSecurityPublishContact
@@ -34,6 +35,12 @@ func (h *handlers) createAndPublishContact(ctx context.Context, req toolRequest)
 	name, _ := args["name"].(string)
 	phone, _ := args["phone"].(string)
 	name, phone = strings.TrimSpace(name), strings.TrimSpace(phone)
+	// Archive imports can infer a country or discard non-dial characters.
+	// A standing publication grant must preserve every supplied digit.
+	number, err := apiimport.NormalizePhone("phone", phone)
+	if err != nil || !strings.HasPrefix(phone, "+") || strings.Contains(phone, "(0)") {
+		return toolErrorResult("Use an international mobile number starting with + and country code, without extensions or optional (0)."), nil
+	}
 	input := store.PersonCreateInput{Name: name, Phones: []store.PersonCreateContact{{Type: "cell", Value: phone}}, Source: store.ProvenanceEnrichment}
 	person, err := h.personCreator.CreatePerson(ctx, input)
 	if err != nil {
@@ -55,7 +62,7 @@ func (h *handlers) createAndPublishContact(ctx context.Context, req toolRequest)
 	preview, err := h.personCardDAV.PreviewCardDAVPublication(ctx, id)
 	if err != nil || preview == nil || preview.PersonID != id || preview.AddressBook.ID != h.contactBookID ||
 		preview.Kind != generated.CardDAVPublicationPreviewResponseKindCurrent || !preview.ReviewRequired || preview.ConflictID != nil || preview.ApprovalToken == "" ||
-		!matchesNewContact(preview.Vcard, person.VCardUID, name, phone) {
+		!matchesNewContact(preview.Vcard, person.VCardUID, name, number) {
 		return failed()
 	}
 
@@ -107,9 +114,7 @@ func matchesNewContact(body, uid, name, phone string) bool {
 				return false
 			}
 		case "TEL":
-			// The profile retains the input spelling. Its vCard TEL uses E.164.
-			expected, err := store.NormalizeServiceValue(nil, store.ContactAddressPhone, phone)
-			if err != nil || f.RawValue != expected || len(f.Parameters) != 1 {
+			if f.RawValue != phone || len(f.Parameters) != 1 {
 				return false
 			}
 			typ := f.Parameters[0]
