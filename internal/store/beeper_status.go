@@ -33,6 +33,7 @@ func ParseBeeperStatus(metadata string) *BeeperStatus {
 	var fields struct {
 		Status struct {
 			BeeperStatus
+
 			Version jsontext.Value `json:"version"`
 		} `json:"beeper_status"`
 	}

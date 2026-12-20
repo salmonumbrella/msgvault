@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -318,7 +319,7 @@ func TestBeeperReceiptAgentReads(t *testing.T) {
 	observed := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
 	want := &store.BeeperStatus{SeenByAny: new(false), SeenObservedAt: &observed}
 	assert.Equal(t, want, detail.BeeperStatus)
-	cli, err := owner.GetCLIMessage(ctx, fmt.Sprint(id))
+	cli, err := owner.GetCLIMessage(ctx, strconv.FormatInt(id, 10))
 	require.NoError(t, err)
 	require.NotNil(t, cli)
 	assert.Equal(t, want, cli.BeeperStatus)

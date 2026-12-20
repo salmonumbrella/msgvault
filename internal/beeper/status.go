@@ -15,10 +15,11 @@ import (
 // An opaque nonblank string is evidence only. Never interpret it as a
 // participant or an instant, including inside a group receipt.
 func seenScalar(v jsontext.Value) *bool {
-	switch v.Kind() {
-	case 't', 'f':
-		return new(v.Kind() == 't')
-	case '"':
+	kind := v.Kind()
+	if kind == 't' || kind == 'f' {
+		return new(kind == 't')
+	}
+	if kind == '"' {
 		var s string
 		if json.Unmarshal(v, &s) == nil && strings.TrimSpace(s) != "" {
 			return new(true)
