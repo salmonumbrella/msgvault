@@ -571,7 +571,9 @@ func TestConnectionSecretPaths(t *testing.T) { //nolint:paralleltest // process 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
 	t.Setenv("EXAMPLE_ALTERNATE", "fallback")
-	require.NoError(t, fileutil.SecureWriteFile(path, []byte(`[integrations.kata]
+	require.NoError(t, fileutil.SecureWriteFile(path, []byte(`[integrations.tasks]
+api_key_file="tasks.key"
+[integrations.kata]
 enabled=true
 api_key_file="key"
 api_key_env="EXAMPLE_ALTERNATE"
@@ -595,10 +597,23 @@ api_key_file="key"
 	assert.Equal(t, "local-value", value)
 	assert.Empty(t, cfg.Integrations.Kata.APIKey)
 	require.NoError(t, cfg.Save())
+	var saved Config
+	_, err = toml.DecodeFile(path, &saved)
+	require.NoError(t, err)
+	assert.Equal(t, "key", saved.Integrations.Kata.APIKeyFile)
+	assert.Equal(t, "tasks.key", saved.Integrations.Tasks.APIKeyFile)
+	assert.Empty(t, saved.Integrations.Kata.APIKey)
+	require.NoError(t, fileutil.SecureWriteFile(filepath.Join(dir, "tasks.key"), []byte("tasks-value"), 0o600))
 	reloaded, err := Load(path, dir)
 	require.NoError(t, err)
-	assert.Equal(t, "key", reloaded.Integrations.Kata.APIKeyFile)
-	assert.Empty(t, reloaded.Integrations.Kata.APIKey)
+	for want, integration := range map[string]TaskIntegrationConfig{
+		"local-value": reloaded.Integrations.Kata,
+		"tasks-value": reloaded.Integrations.Tasks,
+	} {
+		got, err := integration.ResolveAPIKey()
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
 }
 
 func TestConnectionSecretEnvironmentValidation(t *testing.T) {

@@ -202,7 +202,6 @@ func (d DocbankIntegrationConfig) validate() error {
 
 // TaskIntegrationConfig configures a task service connection.
 type TaskIntegrationConfig struct {
-	configPath          string
 	TrustPrivateNetwork bool   `toml:"trust_private_network"`
 	Enabled             bool   `toml:"enabled"`
 	Endpoint            string `toml:"endpoint"`

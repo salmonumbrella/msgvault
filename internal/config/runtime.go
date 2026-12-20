@@ -106,6 +106,8 @@ type runtimeConfigState struct {
 	serverKeyFile       runtimeSaveValue[string]
 	remoteKeyFile       runtimeSaveValue[string]
 	docbankKeyFile      runtimeSaveValue[string]
+	tasksKeyFile        runtimeSaveValue[string]
+	kataKeyFile         runtimeSaveValue[string]
 	allowInsecure       runtimeSaveValue[bool]
 	corsCredentials     runtimeSaveValue[bool]
 	remoteAllowInsecure runtimeSaveValue[bool]
@@ -124,6 +126,8 @@ func (s runtimeConfigState) restore(c *Config) {
 	s.serverKeyFile.restore(&c.Server.APIKeyFile)
 	s.remoteKeyFile.restore(&c.Remote.APIKeyFile)
 	s.docbankKeyFile.restore(&c.Integrations.Docbank.APIKeyFile)
+	s.tasksKeyFile.restore(&c.Integrations.Tasks.APIKeyFile)
+	s.kataKeyFile.restore(&c.Integrations.Kata.APIKeyFile)
 	s.allowInsecure.restore(&c.Server.AllowInsecure)
 	s.corsCredentials.restore(&c.Server.CORSCredentials)
 	s.remoteAllowInsecure.restore(&c.Remote.AllowInsecure)
@@ -262,16 +266,12 @@ func (c *Config) applyRuntimeOverrides(o RuntimeOverrides) error {
 }
 
 func (c *Config) credentialPath(path string) string {
-	return credentialPathFrom(c.configPath, path)
-}
-
-func credentialPathFrom(configPath, path string) string {
 	if path == "" {
 		return ""
 	}
 	path = expandPath(path)
-	if configPath != "" {
-		return resolveRelative(path, filepath.Dir(configPath))
+	if c.configPath != "" {
+		return resolveRelative(path, filepath.Dir(c.configPath))
 	}
 	return path
 }
@@ -292,17 +292,12 @@ func (t TaskIntegrationConfig) HasCredentialSource() bool {
 	return t.APIKey != "" || t.APIKeyFile != "" || t.APIKeyEnv != ""
 }
 
-// ResolveAPIKey uses the original config path even on a copied integration.
+// ResolveAPIKey rereads the selected task credential for each connection.
 func (t TaskIntegrationConfig) ResolveAPIKey() (string, error) {
-	return providercredentials.ResolveSecret(t.APIKey, credentialPathFrom(t.configPath, t.APIKeyFile), t.APIKeyEnv)
+	return providercredentials.ResolveSecret(t.APIKey, t.APIKeyFile, t.APIKeyEnv)
 }
 
 func (c *Config) resolveCredentialPaths() {
-	for _, task := range []*TaskIntegrationConfig{&c.Integrations.Tasks, &c.Integrations.Kata} {
-		if task.APIKeyFile != "" {
-			task.configPath = c.configPath
-		}
-	}
 	for _, entry := range []struct {
 		path   *string
 		record *runtimeSaveValue[string]
@@ -310,6 +305,8 @@ func (c *Config) resolveCredentialPaths() {
 		{&c.Server.APIKeyFile, &c.runtimeConfigState.serverKeyFile},
 		{&c.Remote.APIKeyFile, &c.runtimeConfigState.remoteKeyFile},
 		{&c.Integrations.Docbank.APIKeyFile, &c.runtimeConfigState.docbankKeyFile},
+		{&c.Integrations.Tasks.APIKeyFile, &c.runtimeConfigState.tasksKeyFile},
+		{&c.Integrations.Kata.APIKeyFile, &c.runtimeConfigState.kataKeyFile},
 	} {
 		if resolved := c.credentialPath(*entry.path); resolved != *entry.path {
 			entry.record.capture(*entry.path, resolved)
