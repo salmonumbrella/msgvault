@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"fmt"
-	"go.kenn.io/msgvault/internal/testutil/docbanktest"
 	"image"
 	"image/draw"
 	"image/png"
 	"net/http"
 	"strings"
-
 	"testing"
 	"time"
 
@@ -18,10 +16,34 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/docbankmedia"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil/docbanktest"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/math/fixed"
 )
+
+func TestAttachmentMirrorImageFirstPlanRetry(t *testing.T) {
+	ctx := t.Context()
+	r := newMirrorRig(t)
+	h := r.processing
+	h.Profile, h.ConsentState = "ocr", "active"
+	h.Flow = []docbanktest.FlowHop{{Capability: "rendition"}}
+	r.worker.options.ImageProfile = h.Profile
+	hash := r.add(ctx, "screenshot.png", "image/png", []byte("image fixture"))
+	require.NoError(t, r.f.Store.RecordDocbankAttachment(ctx, "dest", store.DocbankAttachmentDelivery{ContentHash: hash, MIMEType: "image/png", ImageProfile: h.Profile}, store.DocbankAttachmentRef{NodeID: 7, VersionID: "shot"}, ""))
+	h.Faults["shot"] = http.StatusServiceUnavailable
+	require.Error(t, r.runBatch(ctx))
+	counts, err := r.f.Store.DocbankImageCounts(ctx, "dest", h.Profile)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, counts.Queued)
+	assert.Zero(t, counts.Historical)
+	assert.Empty(t, h.Jobs)
+	delete(h.Faults, "shot")
+	r.processingDue()
+	require.NoError(t, r.runBatch(ctx))
+	assert.Equal(t, []string{"shot", "shot"}, h.Plans)
+	assert.Equal(t, []string{"shot"}, h.Jobs)
+}
 
 func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	ctx := t.Context()
@@ -56,6 +78,7 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	h.Profile, h.Selector, h.Fingerprint, h.ConsentState = "ocr", &sel, "fp", "revoked"
 	h.Bindings = []string{"text"}
 	h.Flow = []docbanktest.FlowHop{{Capability: "rendition"}, {Capability: "embedding", InputClasses: []string{"rendition_chunk"}}, {Capability: "query_embedding", InputClasses: []string{"query_text"}}}
+	evidenceState := "ready"
 	r.evidence = func(w http.ResponseWriter, req *http.Request) {
 		write := func(v any) { assert.NoError(t, json.MarshalWrite(w, v)) }
 		switch req.URL.Path {
@@ -64,7 +87,7 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 		case fmt.Sprintf("/api/v1/nodes/%d", file.NodeID):
 			write(map[string]any{"id": file.NodeID, "revision": 1, "current_version_id": file.VersionID})
 		case "/api/v1/renditions/text":
-			write(map[string]any{"source": map[string]any{"node_id": file.NodeID, "revision": 1, "version_id": file.VersionID, "blob_hash": file.ContentHash}, "state": "ready", "profile": map[string]string{"name": "ocr", "fingerprint": h.Fingerprint}, "attachment_id": "attachment", "build_id": "build", "artifact": map[string]string{"sha256": strings.Repeat("a", 64)}})
+			write(map[string]any{"source": map[string]any{"node_id": file.NodeID, "revision": 1, "version_id": file.VersionID, "blob_hash": file.ContentHash}, "state": evidenceState, "profile": map[string]string{"name": "ocr", "fingerprint": h.Fingerprint}, "attachment_id": "attachment", "build_id": "build", "artifact": map[string]string{"sha256": strings.Repeat("a", 64)}})
 		default:
 			t.Errorf("unexpected %s", req.URL.Path)
 			http.NotFound(w, req)
@@ -124,6 +147,35 @@ func TestAttachmentMirrorImageCatchup(t *testing.T) {
 	require.NoError(t, r.runBatch(ctx))
 	assert.EqualValues(t, 1, counts().Embedded)
 	assert.Zero(t, counts().EmbeddingFailed)
+
+	// A backup restore loses a published rendition before embedding completes.
+	h.Fingerprint = "restored"
+	id = docbanktest.ProcessingJobID(file.VersionID, h.Fingerprint)
+	h.States[id] = [3]string{"running", "embedding", ""}
+	require.NoError(t, r.runBatch(ctx))
+	r.processingDue()
+	require.NoError(t, r.runBatch(ctx))
+	assert.EqualValues(t, 1, counts().Extracted)
+	assert.EqualValues(t, 1, counts().Pending)
+	delete(h.States, id)
+	h.ConsentState = "revoked"
+	r.processingDue()
+	require.NoError(t, r.runBatch(ctx))
+	c := counts()
+	assert.EqualValues(t, 1, c.Blocked)
+	assert.Zero(t, c.Published)
+	assert.Zero(t, c.Extracted)
+	assert.Zero(t, c.Pending)
+
+	h.ConsentState = "active"
+	evidenceState = "verified_empty"
+	h.States[id] = [3]string{"completed", "embedding", ""}
+	require.NoError(t, st.EnrollDocbankImages(ctx, "dest", "ocr", h.Fingerprint, files))
+	require.NoError(t, r.runBatch(ctx))
+	r.processingDue()
+	require.NoError(t, r.runBatch(ctx))
+	assert.EqualValues(t, 1, counts().VerifiedEmpty)
+	assert.Zero(t, counts().Extracted)
 }
 
 func TestAttachmentMirrorImagePublication(t *testing.T) {

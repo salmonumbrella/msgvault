@@ -35,6 +35,9 @@ func (s *Store) DocbankImages(ctx context.Context, dest, profile, fp, after stri
 		}
 		if d.Fingerprint != fp {
 			d = DocbankAttachmentProcessing{ContentHash: d.ContentHash, NodeID: d.NodeID, VersionID: d.VersionID, Name: d.Name, Fingerprint: fp}
+			if due {
+				d.Outcome = "queued"
+			}
 		}
 		result = append(result, d)
 	}

@@ -650,7 +650,8 @@ func (w *AttachmentMirror) processFile(ctx context.Context, d *store.DocbankAtta
 			}
 			return processingAnswer(job, err), d.JobID, err
 		}
-		d.RecheckUntil = 0
+		// A restore can remove both the job and its published rendition.
+		d.TextState, d.EmbeddingState, d.RecheckUntil = "", "", 0
 	}
 	if images {
 		return w.startImage(ctx, *d, p)
