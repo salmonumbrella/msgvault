@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/docbankmedia"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/docbanktest"
@@ -195,4 +196,74 @@ func TestDocbankAttachmentFileReceipt(t *testing.T) {
 	require.NoError(json.Unmarshal(response.Body.Bytes(), &file))
 	assert.Equal(hash, file.ContentHash)
 	assert.Equal([]store.DocbankAttachmentRef{ref}, file.Docbank)
+}
+
+func TestDocbankImageBackfill(t *testing.T) {
+	ctx := t.Context()
+	f := storetest.New(t)
+	f.SeedDocumentAttachments(f.CreateMessage("shots"), []storetest.DocumentAttachment{{MIMEType: "image/png", VersionID: "one"}, {MIMEType: "image/png", VersionID: "two"}})
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/processing/profiles":
+			_, _ = fmt.Fprint(w, `[{"name":"ocr","rendition":true,"fingerprint":"fp","embedding_bindings":["text"],"query_embedding_bindings":["text"]}]`)
+		case "/api/v1/processing/plans":
+			var body struct {
+				Selector docbankmedia.ProcessingSelector `json:"selector"`
+			}
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			input := "rendition_chunk"
+			if body.Selector.ContentVersionID == "two" {
+				input = "original_file"
+			}
+			assert.NoError(t, json.NewEncoder(w).Encode(docbankmedia.ProcessingPlan{Selector: body.Selector, ProfileFingerprint: "fp", Fingerprint: "plan", ConsentState: "required", DisclosedClasses: []string{"original_file"}, RetainedClasses: []string{"text"}, Flow: []docbankmedia.ProcessingFlowHop{{Capability: "rendition", ProviderID: "reader", TrustBoundary: "external", RuntimeDisclosure: docbankmedia.ProcessingRuntimeDisclosure{Model: "reader-v1"}}, {Capability: "embedding", InputClasses: []string{input}}}}))
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer remote.Close()
+	client, err := docbankmedia.NewClient(remote.URL, nil)
+	require.NoError(t, err)
+	cfg := config.NewDefaultConfig()
+	cfg.Integrations.Docbank = config.DocbankIntegrationConfig{Enabled: true, AttachmentUploadConsent: true}
+	sched := newMockScheduler()
+	sched.scheduledJobs = map[string]bool{DocbankAttachmentMirrorJob: true}
+	s := NewServerWithOptions(ServerOptions{Config: cfg, Store: f.Store, Scheduler: sched, Logger: slog.New(slog.DiscardHandler)})
+	s.docbankAttachments = &DocbankAttachmentReader{Client: client, Store: f.Store, Destination: "attachments"}
+	router := s.Router()
+	post := func(apply bool, after string, status int) DocbankImagePage {
+		body := fmt.Sprintf(`{"apply":%t,"limit":1,"after":%q}`, apply, after)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/integrations/docbank/attachments/backfill/images", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, status, w.Code, w.Body.String())
+		var page DocbankImagePage
+		if status == http.StatusOK {
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+		}
+		return page
+	}
+	post(false, "", http.StatusConflict)
+	cfg.Integrations.Docbank.ImageProfile = "ocr"
+	preview := post(false, "", http.StatusOK)
+	require.Len(t, preview.Files, 1)
+	assert.Equal(t, "blocked:consent_required", preview.Files[0].Reason)
+	assert.Equal(t, "reader-v1", preview.Files[0].Plan.Flow[0].RuntimeDisclosure.Model)
+	assert.Equal(t, preview.Files[0].ContentHash, preview.After)
+	assert.Empty(t, sched.startedJobs)
+	counts, err := f.Store.DocbankImageCounts(ctx, "attachments", "ocr")
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, counts.Historical)
+	applied := post(true, "", http.StatusOK)
+	assert.Equal(t, preview.Files, applied.Files)
+	assert.True(t, applied.Applied)
+	counts, err = f.Store.DocbankImageCounts(ctx, "attachments", "ocr")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, counts.Blocked)
+	assert.Equal(t, []string{DocbankAttachmentMirrorJob}, sched.startedJobs)
+	second := post(false, applied.After, http.StatusOK)
+	require.Len(t, second.Files, 1)
+	assert.Equal(t, "skipped:non_text_embedding", second.Files[0].Reason)
+	assert.Empty(t, post(false, second.After, http.StatusOK).Files)
 }

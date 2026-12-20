@@ -24,3 +24,14 @@ func (c *Client) BackfillDocbankAttachments(ctx context.Context) error {
 	})
 	return err
 }
+
+func (c *Client) BackfillDocbankImages(ctx context.Context, apply bool, after string, limit int) (*generated.DocbankImagePage, error) {
+	body := generated.BackfillDocbankImagesBody{Apply: apply, After: after, Limit: int64(limit)}
+	resp, err := APIResponse(c, func(api *apiclient.Client) (*generated.BackfillDocbankImagesResp, error) {
+		return api.BackfillDocbankImagesWithResponse(ctx, &generated.BackfillDocbankImagesRequestOptions{Body: &body})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}

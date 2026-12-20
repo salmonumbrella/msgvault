@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/daemonclient"
@@ -65,14 +66,67 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 				}
 			}
 		}
+		if i := result.Images; i != nil {
+			out := cmd.OutOrStdout()
+			if _, err := fmt.Fprintf(out, "Image profile: %s\nOff: %d\nHistorical: %d\nQueued: %d\nBlocked: %d\nSkipped: %d\nFailed images: %d\nPublished: %d\nText extracted: %d\nVerified empty: %d\nUnavailable: %d\nEmbeddings unconfigured: %d\nEmbeddings pending: %d\nEmbeddings unresolved: %d\nEmbedded: %d\n", textutil.SanitizeTerminal(i.Profile), i.Off, i.Historical, i.Queued, i.Blocked, i.Skipped, i.Failed, i.Published, i.Extracted, i.VerifiedEmpty, i.Unavailable, i.EmbeddingUnconfigured, i.EmbeddingPending, i.EmbeddingUnresolved, i.Embedded); err != nil {
+				return err
+			}
+			for _, reason := range slices.Sorted(maps.Keys(i.Reasons)) {
+				if _, err := fmt.Fprintf(out, "%s: %d\n", textutil.SanitizeTerminal(reason), i.Reasons[reason]); err != nil {
+					return err
+				}
+			}
+			_, err := fmt.Fprintf(out, "Retry: %s\nPixel search: %s\n", textutil.SanitizeTerminal(i.Retry), textutil.SanitizeTerminal(i.PixelSearch))
+			return err
+		}
 		return nil
 	}}
+	var images, apply, backfillJSON bool
+	var after string
+	var limit int
 	backfill := &cobra.Command{Use: "backfill", Short: "Schedule discovery of all stored attachments and retry failed uploads", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		client, cleanup, err := open(cmd.Context())
 		if err != nil {
 			return err
 		}
 		defer cleanup()
+		if images {
+			if limit < 1 || limit > 100 {
+				return fmt.Errorf("--limit must be between 1 and 100")
+			}
+			page, err := client.BackfillDocbankImages(cmd.Context(), apply, after, limit)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if backfillJSON {
+				return json.MarshalEncode(jsontext.NewEncoder(out), page, json.Deterministic(true))
+			}
+			var b strings.Builder
+			if page.Applied {
+				b.WriteString("Applied")
+			} else {
+				b.WriteString("Preview")
+			}
+			fmt.Fprintf(&b, " (%d images)\nText bindings: %v\nQuery bindings: %v\n", len(page.Files), page.Profile.EmbeddingBindings, page.Profile.QueryEmbeddingBindings)
+			for _, file := range page.Files {
+				p := file.Plan
+				fmt.Fprintf(&b, "%s %s (node %d, version %s, profile %s) %s\n", file.ContentHash, file.Name, file.Selector.NodeID, file.Selector.ContentVersionID, file.Selector.Profile, file.Reason)
+				fmt.Fprintf(&b, "  Grant: %s  Disclosed: %v  Retained: %v\n", p.ConsentState, p.DisclosedClasses, p.RetainedClasses)
+				for _, hop := range p.Flow {
+					rt := hop.RuntimeDisclosure
+					fmt.Fprintf(&b, "  %s via %s (%s), input %v, processors %s / %s, model %s %s, endpoint %s\n", hop.Capability, hop.ProviderID, hop.TrustBoundary, hop.InputClasses, rt.ImmediateProcessor, rt.UltimateProcessor, rt.Model, rt.ModelRevision, rt.Endpoint)
+				}
+			}
+			if page.After != "" {
+				fmt.Fprintf(&b, "Next page: --after %s\n", page.After)
+			}
+			_, err = fmt.Fprint(out, textutil.SanitizeTerminalMultiline(b.String()))
+			return err
+		}
+		if apply || backfillJSON || cmd.Flags().Changed("after") || cmd.Flags().Changed("limit") {
+			return fmt.Errorf("--apply, --json, --after and --limit require --images")
+		}
 		if err := client.BackfillDocbankAttachments(cmd.Context()); err != nil {
 			return err
 		}
@@ -81,6 +135,11 @@ func newDocbankCmd(open func(context.Context) (*daemonclient.Client, func(), err
 		}
 		return nil
 	}}
+	backfill.Flags().BoolVar(&images, "images", false, "Preview delivered images for text extraction")
+	backfill.Flags().BoolVar(&apply, "apply", false, "Enroll this image page and retry settled failures")
+	backfill.Flags().StringVar(&after, "after", "", "Start after this image content hash")
+	backfill.Flags().IntVar(&limit, "limit", 20, "Images per page (1 to 100)")
+	backfill.Flags().BoolVar(&backfillJSON, flagJSON, false, "Output the image page as JSON")
 	status.Flags().BoolVar(&jsonOutput, flagJSON, false, "Output structured JSON")
 	attachments.AddCommand(status, backfill)
 	parent.AddCommand(attachments)

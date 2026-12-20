@@ -177,3 +177,82 @@ func TestDocbankAttachmentProcessingBackfillRetriesRecoverableOutcomes(t *testin
 	assert.Empty(jobID)
 	assert.True(next.After(time.Now()))
 }
+
+func TestDocbankImagesReceiptPaging(t *testing.T) {
+	ctx := t.Context()
+	f := storetest.New(t)
+	st := f.Store
+	mid := f.CreateMessage("visible")
+	f.SeedDocumentAttachments(mid, []storetest.DocumentAttachment{
+		{MIMEType: "image/png", VersionID: "v1"}, {MIMEType: "application/pdf", VersionID: "pdf"},
+		{MIMEType: "image/jpeg", VersionID: "v2"}, {MIMEType: "image/png", VersionID: "v3"},
+	})
+	page := func(after string, due bool) []store.DocbankAttachmentProcessing {
+		files, err := st.DocbankImages(ctx, "attachments", "ocr", "fp", after, 2, due)
+		require.NoError(t, err)
+		return files
+	}
+	enroll := func(files []store.DocbankAttachmentProcessing) {
+		require.NoError(t, st.EnrollDocbankImages(ctx, "attachments", "ocr", "fp", files))
+	}
+	require.Empty(t, page("", true))
+	first := page("", false)
+	require.Len(t, first, 2)
+	require.Equal(t, "v1", first[0].VersionID)
+	require.Equal(t, "v2", first[1].VersionID)
+	enroll(first)
+	require.Len(t, page("", true), 2)
+	first[0].TextState, first[0].EmbeddingState, first[0].Outcome = "ready", "embedded", "completed"
+	first[1].Outcome = "skipped:unsupported"
+	for _, d := range first {
+		require.NoError(t, st.RecordDocbankImage(ctx, "attachments", "ocr", d, time.Time{}))
+	}
+	require.Empty(t, page("", true))
+	require.Equal(t, first, page("", false))
+	first[1].Outcome = ""
+	tail := page(first[1].ContentHash, false)
+	require.Len(t, tail, 1)
+	require.Equal(t, "v3", tail[0].VersionID)
+	enroll(first)
+	retry := page("", true)
+	require.Len(t, retry, 1)
+	d := retry[0]
+	d.JobID, d.RecheckUntil, d.Outcome = "pending", 123, "requested"
+	require.NoError(t, st.RecordDocbankImage(ctx, "attachments", "ocr", d, time.Now().Add(time.Hour)))
+	enroll(first)
+	require.NoError(t, st.RetryDocbankAttachments(ctx, "attachments"))
+	require.Empty(t, page("", true))
+	require.Equal(t, d, page("", false)[1])
+	require.NoError(t, st.RecordDocbankAttachment(ctx, "attachments", store.DocbankAttachmentDelivery{ContentHash: first[0].ContentHash, MIMEType: "image/png", ImageProfile: "ocr"}, store.DocbankAttachmentRef{NodeID: 8, VersionID: "replacement"}, ""))
+	require.NoError(t, st.RecordDocbankImage(ctx, "attachments", "ocr", first[0], time.Time{}))
+	due := page("", true)
+	require.Len(t, due, 1)
+	assert.Equal(t, "replacement", due[0].VersionID)
+	assert.Empty(t, due[0].TextState)
+	assert.Empty(t, due[0].JobID)
+	_, err := st.DB().ExecContext(ctx, st.Rebind(`DELETE FROM attachments WHERE message_id=?`), mid)
+	require.NoError(t, err)
+	require.Empty(t, page("", false))
+	require.Empty(t, page("", true))
+	visible, err := st.DocbankImageVisible(ctx, "attachments", "ocr", d)
+	require.NoError(t, err)
+	assert.False(t, visible)
+}
+
+func TestDocbankImagesUpgradeKeepsDocuments(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t).Store
+	for _, col := range []string{"image_profile", "receipt_node", "receipt_version", "text_state", "embedding_state", "recheck_until"} {
+		_, err := st.DB().ExecContext(ctx, `ALTER TABLE docbank_attachment_processing DROP COLUMN `+col)
+		require.NoError(t, err)
+	}
+	_, err := st.DB().ExecContext(ctx, `INSERT INTO docbank_attachment_processing(destination_key,content_hash,fingerprint,outcome,job_id) VALUES ('archive','pdf','profile','requested','existing-job')`)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, `UPDATE archive_metadata SET value='71' WHERE key='schema_version'`)
+	require.NoError(t, err)
+	require.NoError(t, st.InitSchemaContext(ctx))
+	var id, profile string
+	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT job_id,image_profile FROM docbank_attachment_processing WHERE content_hash='pdf'`).Scan(&id, &profile))
+	assert.Equal(t, "existing-job", id)
+	assert.Empty(t, profile)
+}

@@ -9,12 +9,16 @@ import (
 
 // DocbankAttachmentProcessing is the saved processing request for a mirrored file.
 type DocbankAttachmentProcessing struct {
-	ContentHash string
-	NodeID      int64
-	VersionID   string
-	Fingerprint string
-	Outcome     string
-	JobID       string
+	Name           string
+	TextState      string
+	EmbeddingState string
+	RecheckUntil   int64
+	ContentHash    string
+	NodeID         int64
+	VersionID      string
+	Fingerprint    string
+	Outcome        string
+	JobID          string
 }
 
 // DocbankAttachmentProcessingSummary reports the current profile's local job outcomes.

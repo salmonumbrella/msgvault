@@ -31,6 +31,7 @@ attachment_folder = "/msgvault/files"
 attachment_search_profile = "existing-profile"
 asr_profile = "voice-asr"
 document_profile = " supplied-transcript "
+image_profile = " receipt-ocr "
 reference_consent = true
 reference_origins = ["https://cap.example.test"]
 `
@@ -41,7 +42,7 @@ reference_origins = ["https://cap.example.test"]
 	assert.Equal(DocbankIntegrationConfig{
 		Enabled: true, URL: "http://127.0.0.1:8080",
 		APIKeyEnv: "DOCBANK_TEST_KEY", AllSourcesUploadConsent: true, ASRProfile: "voice-asr",
-		AttachmentUploadConsent: true, AttachmentFolder: "/msgvault/files", DocumentProfile: "supplied-transcript", AttachmentSearchProfile: "existing-profile",
+		AttachmentUploadConsent: true, AttachmentFolder: "/msgvault/files", DocumentProfile: "supplied-transcript", ImageProfile: "receipt-ocr", AttachmentSearchProfile: "existing-profile",
 		ReferenceConsent: true, ReferenceOrigins: []string{"https://cap.example.test"},
 	}, cfg.Integrations.Docbank)
 	require.NoError(os.WriteFile(path, []byte("[integrations.docbank]\nreference_origins = [\"https://cap.example.test\", \"https://example.test/s/private-token\"]\n"), 0o600))
@@ -76,6 +77,7 @@ func TestBeeperDocbankConfigDefaultsDisabled(t *testing.T) {
 
 	cfg, err := Load(path, "")
 	require.NoError(err)
+	assert.Empty(cfg.Integrations.Docbank.ImageProfile)
 	assert.False(cfg.Integrations.Docbank.Enabled)
 	assert.False(cfg.Integrations.Docbank.AllSourcesUploadConsent)
 	assert.Equal("/msgvault", cfg.Integrations.Docbank.MirrorFolder())

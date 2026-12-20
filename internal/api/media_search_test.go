@@ -1872,3 +1872,36 @@ func TestMediaSearchGuardBypassesOperationGate(t *testing.T) {
 	server.Router().ServeHTTP(w, limited)
 	assert.Equal(http.StatusTooManyRequests, w.Code, w.Body.String())
 }
+
+func TestMediaSearchImageTextScopedToParticipant(t *testing.T) {
+	f := newMediaSearchFixture(t)
+	server := f.server(false)
+	first, second := f.document(t, server)
+	server.docbankAttachments.SearchProfile = "ocr"
+	participant := f.f.EnsureParticipant("reader@example.com", "Reader", "example.com")
+	st := f.f.Store
+	other, err := st.EnsureConversation(t.Context(), f.f.Source.ID, "other-chat", "Other chat")
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET conversation_id=? WHERE id=?`), other, second)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET sender_id=? WHERE id=?`), participant, first)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(t.Context(), `UPDATE docbank_attachment_deliveries SET mime_type='image/png' WHERE destination_key='attachments'`)
+	require.NoError(t, err)
+	f.documentReport.Results[0].Excerpt = "orchid ferry at noon"
+	for _, mode := range []string{"lexical", "semantic"} {
+		query := "orchid+ferry"
+		if mode == "semantic" {
+			query = "midday+boat"
+			f.documentReport.RequestedMode, f.documentReport.ActualMode = mode, mode
+			f.documentReport.Coverage = docbankmedia.SearchCoverage{State: "complete", BindingRequired: true, ScopedDocuments: 1, CompleteDocuments: 1}
+			f.documentReport.Results[0].Evidence = []docbankmedia.SearchEvidence{{Kind: "embedding"}}
+		}
+		code, response, raw := searchMediaFor(t, server, fmt.Sprintf("q=%s&mode=%s&participant_id=%d&direction=from_person", query, mode, participant))
+		require.Equal(t, http.StatusOK, code, raw)
+		require.NotNil(t, response.Attachments)
+		require.Len(t, response.Attachments.Results, 1, raw)
+		assert.Equal(t, first, response.Attachments.Results[0].MessageID)
+		assert.NotEqual(t, other, response.Attachments.Results[0].ConversationID)
+	}
+}

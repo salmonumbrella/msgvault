@@ -4465,6 +4465,12 @@ END;
 
 -- Processing requests belong to the mirrored file and Docbank profile fingerprint.
 CREATE TABLE IF NOT EXISTS docbank_attachment_processing (
+ image_profile TEXT NOT NULL DEFAULT '',
+ receipt_node INTEGER NOT NULL DEFAULT 0,
+ receipt_version TEXT NOT NULL DEFAULT '',
+ text_state TEXT NOT NULL DEFAULT '',
+ embedding_state TEXT NOT NULL DEFAULT '',
+ recheck_until INTEGER NOT NULL DEFAULT 0,
  destination_key TEXT NOT NULL,
  content_hash TEXT NOT NULL,
  fingerprint TEXT NOT NULL,

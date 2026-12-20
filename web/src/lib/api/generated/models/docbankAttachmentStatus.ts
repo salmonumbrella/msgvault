@@ -4,10 +4,12 @@
 import type { DocbankAttachmentProcessingSummary } from "./docbankAttachmentProcessingSummary";
 import type { DocbankAttachmentStatusState } from "./docbankAttachmentStatusState";
 import type { DocbankAttachmentSummary } from "./docbankAttachmentSummary";
+import type { DocbankImageSummary } from "./docbankImageSummary";
 
 export interface DocbankAttachmentStatus {
   counts?: DocbankAttachmentSummary;
   folder: string;
+  images?: DocbankImageSummary;
   last_error?: string;
   processing?: DocbankAttachmentProcessingSummary;
   state: DocbankAttachmentStatusState;

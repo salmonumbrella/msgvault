@@ -11,6 +11,7 @@ import (
 
 // DocbankAttachmentStatus reports mirror outcomes and scan progress.
 type DocbankAttachmentStatus struct {
+	Images        *store.DocbankImageSummary                `json:"images,omitempty"`
 	State         string                                    `json:"state" enum:"running,docbank_disabled,consent_off,worker_unavailable"`
 	UploadConsent bool                                      `json:"upload_consent"`
 	Folder        string                                    `json:"folder"`
@@ -35,6 +36,7 @@ type DocbankAttachmentReader struct {
 }
 
 func (s *Server) registerDocbankAttachmentRoutes(api huma.API) {
+	s.registerImageBackfill(api)
 	statusOp := rawAPIV1Operation("getDocbankAttachmentStatus", http.MethodGet,
 		"/integrations/docbank/attachments", "Read attachment mirror status")
 	statusOp.Errors = append(statusOp.Errors, http.StatusServiceUnavailable)
@@ -59,13 +61,24 @@ func (s *Server) registerDocbankAttachmentRoutes(api huma.API) {
 			return nil, huma.Error500InternalServerError("read attachment mirror status")
 		}
 		result := DocbankAttachmentStatus{State: "running", UploadConsent: true, Folder: reader.Folder, Counts: &counts}
-		if s.cfg != nil && s.cfg.Integrations.Docbank.DocumentProfile != "" {
+		var imageProfile string
+		if s.cfg != nil {
+			imageProfile = s.cfg.Integrations.Docbank.ImageProfile
+		}
+		images, err := reader.Store.DocbankImageCounts(ctx, reader.Destination, imageProfile)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("read image processing status")
+		}
+		result.Images = &images
+		if imageProfile != "" || s.cfg != nil && s.cfg.Integrations.Docbank.DocumentProfile != "" {
 			for _, job := range s.scheduler.JobStatus() {
 				if job.Name == DocbankAttachmentMirrorJob {
 					result.LastError = job.LastError
 					break
 				}
 			}
+		}
+		if s.cfg != nil && s.cfg.Integrations.Docbank.DocumentProfile != "" {
 			processing, err := reader.Store.DocbankAttachmentProcessingCounts(ctx, reader.Destination, s.cfg.Integrations.Docbank.DocumentProfile)
 			if err != nil {
 				return nil, huma.Error500InternalServerError("read attachment processing status")
@@ -104,5 +117,72 @@ func (s *Server) registerDocbankAttachmentRoutes(api huma.API) {
 		return &struct {
 			Body DocbankAttachmentBackfillResponse
 		}{Body: DocbankAttachmentBackfillResponse{Status: "scheduled"}}, nil
+	})
+}
+
+type DocbankImageBackfill struct {
+	Apply bool   `json:"apply"`
+	After string `json:"after" pattern:"^([a-f0-9]{64})?$"`
+	Limit int    `json:"limit" minimum:"1" maximum:"100" default:"20"`
+}
+
+type DocbankImagePreview struct {
+	Name        string                          `json:"name"`
+	ContentHash string                          `json:"content_hash"`
+	Selector    docbankmedia.ProcessingSelector `json:"selector"`
+	Plan        docbankmedia.ProcessingPlan     `json:"plan"`
+	Reason      string                          `json:"reason"`
+}
+
+type DocbankImagePage struct {
+	Applied bool                           `json:"applied"`
+	After   string                         `json:"after"`
+	Files   []DocbankImagePreview          `json:"files"`
+	Profile docbankmedia.ProcessingProfile `json:"profile"`
+}
+
+func (s *Server) registerImageBackfill(api huma.API) {
+	op := rawAPIV1Operation("backfillDocbankImages", http.MethodPost, "/integrations/docbank/attachments/backfill/images", "Preview or enroll one page of delivered images for text extraction")
+	op.Errors = append(op.Errors, http.StatusConflict, http.StatusServiceUnavailable)
+	huma.Register(api, op, func(ctx context.Context, in *struct{ Body DocbankImageBackfill }) (*struct{ Body DocbankImagePage }, error) {
+		if s.cfg == nil || !s.cfg.Integrations.Docbank.Enabled || !s.cfg.Integrations.Docbank.AttachmentUploadConsent || s.cfg.Integrations.Docbank.ImageProfile == "" {
+			return nil, huma.Error409Conflict("enable Docbank, attachment_upload_consent and image_profile first")
+		}
+		r := s.docbankAttachments
+		if r == nil || r.Store == nil || r.Client == nil || s.scheduler == nil || !s.scheduler.IsJobScheduled(DocbankAttachmentMirrorJob) {
+			return nil, huma.Error503ServiceUnavailable("attachment mirror unavailable")
+		}
+		name := s.cfg.Integrations.Docbank.ImageProfile
+		profile, err := r.Client.Profile(ctx, name)
+		if err != nil {
+			return nil, huma.Error503ServiceUnavailable("image_profile unavailable in Docbank")
+		}
+		files, err := r.Store.DocbankImages(ctx, r.Destination, name, profile.Fingerprint, in.Body.After, in.Body.Limit, false)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("read delivered images")
+		}
+		page := DocbankImagePage{Applied: in.Body.Apply, Profile: profile, Files: []DocbankImagePreview{}}
+		for idx, d := range files {
+			sel := docbankmedia.ProcessingSelector{NodeID: d.NodeID, ContentVersionID: d.VersionID, Profile: name}
+			plan, reason, err := r.Client.PlanImage(ctx, sel, profile)
+			if err != nil {
+				reason = "blocked:" + docbankmedia.ImageErrorReason(err)
+			}
+			files[idx].Outcome = reason
+			if reason == "" && (d.Outcome == "completed" || d.Outcome == "requested" || d.Outcome == "queued") {
+				reason = d.Outcome
+			}
+			page.Files = append(page.Files, DocbankImagePreview{Name: d.Name, ContentHash: d.ContentHash, Selector: sel, Plan: plan, Reason: reason})
+			page.After = d.ContentHash
+		}
+		if in.Body.Apply && len(files) > 0 {
+			if err := r.Store.EnrollDocbankImages(ctx, r.Destination, name, profile.Fingerprint, files); err != nil {
+				return nil, huma.Error500InternalServerError("enroll delivered images")
+			}
+			if _, err := s.scheduler.StartJob(DocbankAttachmentMirrorJob, false); err != nil {
+				return nil, huma.Error503ServiceUnavailable("start attachment mirror job")
+			}
+		}
+		return &struct{ Body DocbankImagePage }{Body: page}, nil
 	})
 }

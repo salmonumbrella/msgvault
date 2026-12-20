@@ -1921,6 +1921,7 @@ document_profile = "documents"
 |---------|---------|--------|
 | `attachment_upload_consent` | `false` | Allow attachment bytes from all sources, including future imports, to leave msgvault. Without consent, status reports mirroring as disabled |
 | `document_profile` | Empty | Docbank profile used to process mirrored attachments and search their text |
+| `image_profile` | Empty | Opt in to text extraction for newly mirrored images using an existing Docbank profile |
 | `attachment_folder` | `/msgvault` | Clean absolute virtual directory path; missing directories are created in Docbank |
 | `attachment_search_profile` | `""` | Name an existing Docbank processing profile for semantic/hybrid attachment retrieval. Does not queue processing or embeddings |
 
@@ -1936,6 +1937,19 @@ consent in Docbank across documents for that profile:
 
 msgvault always sends `consent:false`, keeping processing consent inside
 Docbank.
+
+For screenshots, set `image_profile` separately. Choose an image reader with
+a rendition stage. Optional embeddings must all use `rendition_chunk` input.
+The mirror skips profiles that would also embed the original file or pixels.
+Review and grant the image profile in Docbank as above. Upload consent alone
+never grants permission to run a reader or an embedding model.
+
+New images enter the queue on delivery. For earlier uploads, preview one
+page with `msgvault docbank attachments backfill --images`. Add `--apply`
+to enroll it. Only images with a visible message reference qualify. For
+semantic search, set `attachment_search_profile` to the same profile and
+check that its text embedding binding also supports query embeddings.
+Use `msgvault multimodal status` for the independent pixel index.
 
 The mirror also requests processing for files uploaded before you enabled
 `document_profile` or before an upgrade, and changing the profile in Docbank

@@ -54,6 +54,7 @@ type AttachmentMirrorOptions struct {
 	Folder          string
 	AttachmentsDir  string
 	DocumentProfile string
+	ImageProfile    string
 }
 
 func NewAttachmentMirror(
@@ -229,6 +230,7 @@ func (u *attachmentUploader) send(ctx context.Context, d store.DocbankAttachment
 	u.endStreak(nil)
 	ref.Endpoint, ref.Folder = strings.TrimRight(strings.TrimSpace(w.options.URL), "/"), w.options.Folder
 	return w.gated(ctx, func() error {
+		d.ImageProfile = w.options.ImageProfile
 		return w.store.RecordDocbankAttachment(ctx, w.destination, d, ref, reason)
 	})
 }
@@ -521,14 +523,27 @@ func (w *AttachmentMirror) replayChange(ctx context.Context, change store.Attach
 
 // processDocuments visits due files until every request has an outcome or a next look.
 func (w *AttachmentMirror) processDocuments(ctx context.Context, deadline time.Time) (bool, error) {
-	if w.options.DocumentProfile == "" {
+	if w.options.ImageProfile == "" {
+		return w.processProfile(ctx, deadline, w.options.DocumentProfile, false)
+	}
+	split := deadline
+	if w.options.DocumentProfile != "" {
+		split = time.Now().Add(time.Until(deadline) / 2)
+	}
+	images, imageErr := w.processProfile(ctx, split, w.options.ImageProfile, true)
+	docs, docErr := w.processProfile(ctx, deadline, w.options.DocumentProfile, false)
+	return images || docs, errors.Join(imageErr, docErr)
+}
+
+func (w *AttachmentMirror) processProfile(ctx context.Context, deadline time.Time, name string, images bool) (bool, error) {
+	if name == "" {
 		return false, nil
 	}
 	if !time.Now().Before(deadline) {
 		return true, nil
 	}
 	actionCtx, cancel := context.WithDeadline(ctx, deadline)
-	profile, err := w.client.Profile(actionCtx, w.options.DocumentProfile)
+	profile, err := w.client.Profile(actionCtx, name)
 	cancel()
 	if ctx.Err() != nil {
 		return false, ctx.Err()
@@ -536,17 +551,20 @@ func (w *AttachmentMirror) processDocuments(ctx context.Context, deadline time.T
 	if !time.Now().Before(deadline) {
 		return true, nil
 	}
-	if err == nil && !profile.Rendition {
+	if !images && err == nil && !profile.Rendition {
 		err = errors.New("profile cannot extract text")
 	}
 	if err != nil {
+		if images {
+			return false, fmt.Errorf("image_profile %q: %w", name, err)
+		}
 		if processingAnswer(docbankmedia.JobStatus{}, err).blocked {
 			return false, w.processingBlocked(err)
 		}
-		return false, fmt.Errorf("document_profile %q: %w", w.options.DocumentProfile, err)
+		return false, fmt.Errorf("document_profile %q: %w", name, err)
 	}
 	if err := w.gated(ctx, func() error {
-		return w.store.SaveDocbankAttachmentProcessingFingerprint(ctx, w.destination, w.options.DocumentProfile, profile.Fingerprint)
+		return w.store.SaveDocbankAttachmentProcessingFingerprint(ctx, w.destination, name, profile.Fingerprint)
 	}); err != nil {
 		return false, endMediaPass(err)
 	}
@@ -557,6 +575,10 @@ func (w *AttachmentMirror) processDocuments(ctx context.Context, deadline time.T
 		}
 		var files []store.DocbankAttachmentProcessing
 		err := w.gated(ctx, func() (err error) {
+			if images {
+				files, err = w.store.DocbankImages(ctx, w.destination, name, profile.Fingerprint, "", 20, true)
+				return err
+			}
 			files, err = w.store.DocbankAttachmentsToProcess(ctx, w.destination, profile.Fingerprint, 20)
 			return err
 		})
@@ -573,12 +595,21 @@ func (w *AttachmentMirror) processDocuments(ctx context.Context, deadline time.T
 			if !time.Now().Before(deadline) {
 				return true, errors.Join(failures.reported, failures.streak)
 			}
-			job, jobID, err := w.askProcessing(ctx, d, deadline)
+			var answer documentProcessingAnswer
+			var jobID string
+			var err error
+			if images {
+				answer, jobID, err = w.processImage(ctx, &d, profile, deadline)
+			} else {
+				var job docbankmedia.JobStatus
+				job, jobID, err = w.askProcessing(ctx, d, deadline)
+				answer = processingAnswer(job, err)
+			}
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
 			budgetExpired := !time.Now().Before(deadline)
-			answer := processingAnswer(job, err)
+
 			if d.JobID != "" && jobID == d.JobID && errors.Is(err, docbankmedia.ErrInvalidReceipt) {
 				answer = documentProcessingAnswer{delay: store.BeeperMediaRetryDelay, retry: true}
 			}
@@ -595,6 +626,9 @@ func (w *AttachmentMirror) processDocuments(ctx context.Context, deadline time.T
 				next = time.Now().UTC().Add(answer.delay)
 			}
 			if saveErr := w.gated(ctx, func() error {
+				if images {
+					return w.store.RecordDocbankImage(ctx, w.destination, name, d, next)
+				}
 				return w.store.RecordDocbankAttachmentProcessing(ctx, w.destination, d, next)
 			}); saveErr != nil {
 				return false, errors.Join(failures.reported, failures.streak, err, endMediaPass(saveErr))

@@ -869,7 +869,7 @@ Test connectivity:
 curl http://localhost:8080/health
 
 # Archive stats (auth required)
-curl -H "Authorization: Bearer your-secret-key" http://localhost:8080/api/v1/stats
+curl -H "Authorization: Bearer $MSGVAULT_API_KEY" http://localhost:8080/api/v1/stats
 
 # Generated OpenAPI document
 curl http://localhost:8080/openapi.json
@@ -2369,6 +2369,15 @@ recent blocking error, including missing consent or a missing profile. Because
 status reads saved job outcomes from the archive, it makes no live Docbank
 request.
 
+Schema 5.114.0 adds `images` to running mirror status and the owner-only
+`POST /api/v1/integrations/docbank/attachments/backfill/images` route.
+Send `{"apply":false,"after":"","limit":20}` to preview a page of delivered
+images with live references. The response includes Docbank plans, providers,
+grant states, skip reasons and the last content hash in `after`. Resubmit
+with `apply` set to `true` to enroll that page and wake the mirror. Pass the
+returned hash as `after` for the next page. The maximum limit is 100.
+Image backfill leaves upload discovery unchanged and never grants consent.
+
 Call `POST /api/v1/integrations/docbank/attachments/backfill` to reset
 discovery and requeue failed deliveries as sending intents with attempts reset
 in a single transaction. Backfill requests processing again for files that
@@ -3282,7 +3291,7 @@ returns `201` / `created`, and retries return `200` / `updated`.
 
 ```bash
 curl http://localhost:8080/api/v1/import/meeting \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {
@@ -3340,7 +3349,7 @@ for the same archived message. An unchanged retry writes nothing.
 
 ```bash
 curl http://localhost:8080/api/v1/import/message \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {

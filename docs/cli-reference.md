@@ -6688,6 +6688,27 @@ structured output. When `document_profile` is set, a running mirror also prints
 reflecting local job outcomes for the profile fingerprint last read by the
 worker.
 
+With `image_profile` set, preview older images before enrolling them.
+
+```bash
+msgvault docbank attachments backfill --images --limit 20
+msgvault docbank attachments backfill --images --limit 20 --apply
+```
+
+Preview lists the files, providers, models, disclosure, retention and Docbank
+grant state without starting jobs. Use `--json` for structured output.
+The default page holds 20 images, with a maximum of 100. Pass the returned
+`after` hash to `--after` on both commands for the next page. Stop when the
+page is empty. A page includes successes and skips so repeating it preserves
+pending jobs and completed results. After fixing a grant or provider failure,
+apply that page again.
+
+`status --json` reports image delivery separately from published renditions,
+verified nonempty text, empty or unavailable text, and text embeddings.
+If Docbank publishes before all embedding jobs appear, the mirror checks
+for five minutes before marking the result unresolved. Reapply the page to
+retry. See `msgvault multimodal status` for pixel search.
+
 `backfill` restarts discovery and retries failed uploads, and requires
 attachment upload consent plus a running attachment mirror job. It resets
 discovery and requeues failed files with reset attempt counts in one

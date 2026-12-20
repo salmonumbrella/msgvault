@@ -1849,6 +1849,20 @@ type BackfillDocbankAttachmentsErrorResponseJSON500 = APIHTTPError
 
 type BackfillDocbankAttachmentsErrorResponseJSON503 = APIHTTPError
 
+type BackfillDocbankImagesResponse = DocbankImagePage
+
+type BackfillDocbankImagesErrorResponse = APIHTTPError
+
+type BackfillDocbankImagesErrorResponseJSON = APIHTTPError
+
+type BackfillDocbankImagesErrorResponseJSON409 = APIHTTPError
+
+type BackfillDocbankImagesErrorResponseJSON422 = APIHTTPError
+
+type BackfillDocbankImagesErrorResponseJSON500 = APIHTTPError
+
+type BackfillDocbankImagesErrorResponseJSON503 = APIHTTPError
+
 type PrepareKataEvidenceResponse = KataEvidencePrepareResponse
 
 type PrepareKataEvidenceErrorResponse = ErrorResponse
@@ -6170,6 +6184,19 @@ type BackfillDocbankAttachmentsResp struct {
 	JSON409      *BackfillDocbankAttachmentsErrorResponseJSON409
 	JSON500      *BackfillDocbankAttachmentsErrorResponseJSON500
 	JSON503      *BackfillDocbankAttachmentsErrorResponseJSON503
+}
+
+type BackfillDocbankImagesResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *BackfillDocbankImagesResponse
+	JSON400      *BackfillDocbankImagesErrorResponse
+	JSON401      *BackfillDocbankImagesErrorResponseJSON
+	JSON409      *BackfillDocbankImagesErrorResponseJSON409
+	JSON422      *BackfillDocbankImagesErrorResponseJSON422
+	JSON500      *BackfillDocbankImagesErrorResponseJSON500
+	JSON503      *BackfillDocbankImagesErrorResponseJSON503
 }
 
 type PrepareKataEvidenceResp struct {

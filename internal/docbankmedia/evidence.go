@@ -69,6 +69,25 @@ func DestinationKey(endpoint, archiveUID string) string {
 // ask the node why. A version Docbank no longer holds returns
 // ErrEvidenceUnavailable.
 func (c *Client) EvidenceIdentity(ctx context.Context, contentVersionID, contentSHA256, profile string) (EvidenceWindowRequest, error) {
+	return c.evidenceIdentity(ctx, contentVersionID, contentSHA256, profile, "")
+}
+
+var errVerifiedEmpty = errors.New("verified empty rendition")
+
+func (c *Client) ImageTextState(ctx context.Context, selector ProcessingSelector, hash, fp string) string {
+	id, err := c.evidenceIdentity(ctx, selector.ContentVersionID, hash, selector.Profile, fp)
+	if id.NodeID == selector.NodeID && fp != "" {
+		if err == nil {
+			return "ready"
+		}
+		if errors.Is(err, errVerifiedEmpty) {
+			return "verified_empty"
+		}
+	}
+	return "unavailable"
+}
+
+func (c *Client) evidenceIdentity(ctx context.Context, contentVersionID, contentSHA256, profile, fp string) (EvidenceWindowRequest, error) {
 	var version struct {
 		ID       string `json:"id"`
 		NodeID   int64  `json:"node_id"`
@@ -123,7 +142,8 @@ func (c *Client) EvidenceIdentity(ctx context.Context, contentVersionID, content
 			Size      int64  `json:"size"`
 		} `json:"source"`
 		Profile struct {
-			Name string `json:"name"`
+			Name        string `json:"name"`
+			Fingerprint string `json:"fingerprint"`
 		} `json:"profile"`
 		AttachmentID string `json:"attachment_id"`
 		BuildID      string `json:"build_id"`
@@ -140,13 +160,13 @@ func (c *Client) EvidenceIdentity(ctx context.Context, contentVersionID, content
 	if receipt.State == "failed" {
 		return EvidenceWindowRequest{NodeID: node.ID}, ErrRenditionFailed
 	}
-	if receipt.State == "historical_unavailable" || receipt.State == "verified_empty" {
+	if receipt.State == "historical_unavailable" || receipt.State == "verified_empty" && fp == "" {
 		return EvidenceWindowRequest{NodeID: node.ID}, ErrEvidenceUnavailable
 	}
 	if receipt.State == "unprocessed" {
 		return EvidenceWindowRequest{NodeID: node.ID}, ErrNoRendition
 	}
-	if receipt.State != "ready" {
+	if receipt.State != "ready" && receipt.State != "verified_empty" {
 		return EvidenceWindowRequest{NodeID: node.ID}, ErrInvalidReceipt
 	}
 	identity := EvidenceWindowRequest{NodeID: version.NodeID, ContentVersionID: version.ID, ContentSHA256: version.BlobHash,
@@ -156,7 +176,13 @@ func (c *Client) EvidenceIdentity(ctx context.Context, contentVersionID, content
 	}
 	if receipt.Source.NodeID != node.ID || receipt.Source.Revision != node.Revision || receipt.Source.VersionID != version.ID ||
 		receipt.Source.BlobHash != version.BlobHash || receipt.Source.Size != version.Size || receipt.Profile.Name != profile ||
-		identity.RenditionAttachmentID == "" || identity.BuildID == "" || identity.RenditionSHA256 == "" {
+		identity.RenditionAttachmentID == "" || identity.BuildID == "" || fp != "" && receipt.Profile.Fingerprint != fp {
+		return EvidenceWindowRequest{}, ErrInvalidReceipt
+	}
+	if receipt.State == "verified_empty" {
+		return identity, errVerifiedEmpty
+	}
+	if identity.RenditionSHA256 == "" {
 		return EvidenceWindowRequest{}, ErrInvalidReceipt
 	}
 	return identity, nil

@@ -56,7 +56,7 @@ func TestEvidenceWindowWire(t *testing.T) {
 				return
 			}
 			writeJSON(w, map[string]any{"state": receiptState, "source": map[string]any{"node_id": selected.NodeID, "revision": selected.Revision,
-				"version_id": selected.VersionID, "blob_hash": selected.BlobHash, "size": selected.Size}, "profile": map[string]any{"name": selected.Profile},
+				"version_id": selected.VersionID, "blob_hash": selected.BlobHash, "size": selected.Size}, "profile": map[string]any{"name": selected.Profile, "fingerprint": "fp"},
 				"attachment_id": attachment, "build_id": build, "artifact": map[string]any{"sha256": rendition}})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/evidence/windows":
 			var request docbankmedia.EvidenceWindowRequest
@@ -105,6 +105,12 @@ func TestEvidenceWindowWire(t *testing.T) {
 	require.NoError(err)
 	assert.Equal("revised", window.Text)
 
+	sel := docbankmedia.ProcessingSelector{NodeID: 7, ContentVersionID: version, Profile: "ocr"}
+	assert.Equal("ready", client.ImageTextState(t.Context(), sel, content, "fp"))
+	assert.Equal("unavailable", client.ImageTextState(t.Context(), sel, content, "other"))
+	sel.NodeID = 9
+	assert.Equal("unavailable", client.ImageTextState(t.Context(), sel, content, "fp"))
+	sel.NodeID = 7
 	for state, want := range map[string]error{
 		"failed":                 docbankmedia.ErrRenditionFailed,
 		"historical_unavailable": docbankmedia.ErrEvidenceUnavailable,
@@ -123,6 +129,9 @@ func TestEvidenceWindowWire(t *testing.T) {
 		require.ErrorIs(err, want, "receipt state %q", state)
 		_, isHTTP := errors.AsType[*docbankmedia.HTTPError](err)
 		assert.False(isHTTP, "receipt state %q is not a Docbank HTTP failure", state)
+		if state == "verified_empty" {
+			assert.Equal("verified_empty", client.ImageTextState(t.Context(), sel, content, "fp"))
+		}
 		if state == "unprocessed" {
 			assert.Equal(int64(7), identity.NodeID, "the caller asks the node why nothing was selected")
 		}

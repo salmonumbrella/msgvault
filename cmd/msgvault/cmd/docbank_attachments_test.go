@@ -125,6 +125,24 @@ func TestDocbankAttachmentStatusCLI(t *testing.T) {
 			want:     `"last_error":"upload failed"`,
 		},
 		{
+			name: "image preview", args: []string{"attachments", "backfill", "--images", "--json"},
+			method: http.MethodPost, path: "/api/v1/integrations/docbank/attachments/backfill/images", status: http.StatusOK,
+			response: `{"applied":false,"after":"","files":[],"profile":{"rendition":true,"fingerprint":"fp","embedding_bindings":[],"query_embedding_bindings":[]}}`,
+			want:     `"applied":false`,
+		},
+		{
+			name: "image apply", args: []string{"attachments", "backfill", "--images", "--apply", "--limit", "3", "--after", strings.Repeat("a", 64)},
+			method: http.MethodPost, path: "/api/v1/integrations/docbank/attachments/backfill/images", status: http.StatusOK,
+			response: `{"applied":true,"after":"","files":[],"profile":{"rendition":true,"fingerprint":"fp","embedding_bindings":[],"query_embedding_bindings":[]}}`,
+			want:     "Applied (0 images)",
+		},
+		{
+			name: "image status", args: []string{"attachments", "status", "--json"},
+			method: http.MethodGet, path: "/api/v1/integrations/docbank/attachments", status: http.StatusOK,
+			response: `{"state":"running","upload_consent":true,"folder":"/msgvault","images":{"profile":"ocr","extracted":2,"embedded":1,"reasons":{"consent_required":1}}}`,
+			want:     `"embedded":1`,
+		},
+		{
 			name: "backfill", args: []string{"attachments", "backfill"},
 			method: http.MethodPost, path: "/api/v1/integrations/docbank/attachments/backfill", status: http.StatusAccepted,
 			response: `{"status":"scheduled"}`,
@@ -137,6 +155,15 @@ func TestDocbankAttachmentStatusCLI(t *testing.T) {
 			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(tc.method, r.Method)
 				assert.Equal(tc.path, r.URL.Path)
+				if strings.HasSuffix(tc.path, "/images") {
+					raw, err := io.ReadAll(r.Body)
+					assert.NoError(err)
+					if tc.name == "image apply" {
+						assert.JSONEq(`{"apply":true,"limit":3,"after":"`+strings.Repeat("a", 64)+`"}`, string(raw))
+					} else {
+						assert.JSONEq(`{"apply":false,"after":"","limit":20}`, string(raw))
+					}
+				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tc.status)
 				_, _ = io.WriteString(w, tc.response)
