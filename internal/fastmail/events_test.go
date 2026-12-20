@@ -60,7 +60,7 @@ data: "changed":{"a":{"Mailbox":"3"}}}
 				_, _ = io.WriteString(w, tc.body)
 			})
 			wakes := 0
-			err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), func() { wakes++ })
+			err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), nil, func() { wakes++ })
 			require.True(t, requested.Load())
 			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 			assert.Equal(t, tc.wakes, wakes)
@@ -93,7 +93,7 @@ func TestWatchMailHTTPFailures(t *testing.T) {
 					}
 				}))
 				defer srv.Close()
-				err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), func() { t.Error("unexpected hint") })
+				err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), nil, func() { t.Error("unexpected hint") })
 				require.Error(t, err)
 				assert.NotContains(t, err.Error(), "private provider text")
 				assert.False(t, redirected.Load())
@@ -105,13 +105,15 @@ func TestWatchMailHTTPFailures(t *testing.T) {
 			})
 		}
 	}
-	for _, media := range []string{"text/plain", "text/event-stream, application/json"} {
-		t.Run(media, func(t *testing.T) {
+	for _, media := range [][]string{{"text/plain"}, {"text/event-stream, application/json"}, {"text/event-stream", "application/json"}} {
+		t.Run(strings.Join(media, "+"), func(t *testing.T) {
 			srv := newTestServer(t, mailSession, func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", media)
+				for _, value := range media {
+					w.Header().Add("Content-Type", value)
+				}
 				_, _ = io.WriteString(w, "event: state\ndata: "+emailChange+"\n\n")
 			})
-			err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), func() { t.Error("invalid media response dispatched") })
+			err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), nil, func() { t.Error("invalid media response dispatched") })
 			require.ErrorContains(t, err, "invalid JMAP event stream response")
 		})
 	}
@@ -121,7 +123,7 @@ func TestWatchMailRejectsUntrustedStream(t *testing.T) {
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("cross-origin request") }))
 	defer other.Close()
 	srv := newTestServer(t, func(string) sessionResponse { return mailSession(other.URL) }, nil)
-	err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), func() { t.Error("unexpected hint") })
+	err := newClient(testToken, srv.Client(), srv.URL+"/session").WatchMail(t.Context(), nil, func() { t.Error("unexpected hint") })
 	require.ErrorContains(t, err, "cross-origin")
 }
 
@@ -144,7 +146,7 @@ func TestWatchMailSilenceAndCancellation(t *testing.T) {
 			}))
 			defer srv.Close()
 			client := newClient(testToken, srv.Client(), srv.URL)
-			err := client.readEvents(ctx, srv.URL, "a", func() { t.Error("unexpected hint") }, timeout)
+			err := client.readEvents(ctx, srv.URL, "a", nil, func() { t.Error("unexpected hint") }, timeout)
 			require.ErrorIs(t, err, context.Canceled)
 		})
 	}

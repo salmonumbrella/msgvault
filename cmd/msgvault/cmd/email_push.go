@@ -390,15 +390,11 @@ func runIMAPPushListener(ctx context.Context, binding emailPushBinding, st *stor
 				stop()
 			}
 		}
-		connected := false
-		err = binding.watch(sessionCtx, src, state, func() {
-			if !connected {
-				connected = true
-				attempt = 0
-				logger.Info(label+" listener connected", "source_id", binding.sourceID)
-			}
-			admit()
+		connected := sync.OnceFunc(func() {
+			attempt = 0
+			logger.Info(label+" listener connected", "source_id", binding.sourceID)
 		})
+		err = binding.watch(sessionCtx, src, state, connected, admit)
 		// Capture before cleanup: only a failed source check should force
 		// a reconnect, not cancelSession's ordinary cancellation below.
 		cause := context.Cause(sessionCtx)
@@ -428,16 +424,19 @@ func runIMAPPushListener(ctx context.Context, binding emailPushBinding, st *stor
 	}
 }
 
-func (b emailPushBinding) watch(ctx context.Context, src *store.Source, state *invocation, wake func()) error {
+func (b emailPushBinding) watch(ctx context.Context, src *store.Source, state *invocation, connected, wake func()) error {
 	if b.fastmail != nil {
-		return b.fastmail.WatchMail(ctx, wake)
+		return b.fastmail.WatchMail(ctx, connected, wake)
 	}
 	watcher, err := newEmailPushIMAPWatcher(ctx, src, state)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = watcher.Close() }()
-	return watcher.WatchInbox(ctx, wake)
+	return watcher.WatchInbox(ctx, func() {
+		connected()
+		wake()
+	})
 }
 
 func imapPushRetryDelay(attempt int) time.Duration {

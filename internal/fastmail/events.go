@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/tmaxmax/go-sse"
@@ -20,9 +21,12 @@ func denied(status int) bool {
 	return status == http.StatusUnauthorized || status == http.StatusForbidden
 }
 
+const pingInterval = time.Minute
+
 // WatchMail opens one JMAP event stream. Each wake requests reconciliation
 // from the archive's own progress. Never carry event IDs across connections.
-func (c *Client) WatchMail(ctx context.Context, wake func()) error {
+// The optional healthy callback reports sustained activity once per stream.
+func (c *Client) WatchMail(ctx context.Context, healthy, wake func()) error {
 	endpoint, session, account, err := c.discover(ctx, mailCapability)
 	if err != nil {
 		return err
@@ -34,7 +38,7 @@ func (c *Client) WatchMail(ctx context.Context, wake func()) error {
 	raw, err := template.Expand(uritemplate.Values{
 		"types":      uritemplate.String("Email,Mailbox"),
 		"closeafter": uritemplate.String("no"),
-		"ping":       uritemplate.String("60"),
+		"ping":       uritemplate.String(strconv.Itoa(int(pingInterval / time.Second))),
 	})
 	if err != nil || raw == "" {
 		return errors.New("expand JMAP event source template")
@@ -43,10 +47,10 @@ func (c *Client) WatchMail(ctx context.Context, wake func()) error {
 	if err != nil {
 		return err
 	}
-	return c.readEvents(ctx, stream.String(), account, wake, 3*time.Minute)
+	return c.readEvents(ctx, stream.String(), account, healthy, wake, 3*pingInterval)
 }
 
-func (c *Client) readEvents(ctx context.Context, endpoint, account string, wake func(), silence time.Duration) error {
+func (c *Client) readEvents(ctx context.Context, endpoint, account string, healthy, wake func(), silence time.Duration) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -71,16 +75,20 @@ func (c *Client) readEvents(ctx context.Context, endpoint, account string, wake 
 	if denied(resp.StatusCode) {
 		return ErrAccessDenied
 	}
-	// go-sse v0.11 checks only the first token of a mixed Content-Type.
-	// Require a single event stream media type, allowing MIME parameters.
-	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if resp.StatusCode != http.StatusOK || err != nil || media != "text/event-stream" {
+	if !validEventStream(resp) {
 		return errors.New("invalid JMAP event stream response")
 	}
+	started := time.Now()
 	reader := &eventReader{Reader: resp.Body, timer: timer, silence: silence}
 	for event, err := range sse.Read(reader, nil) {
 		if err != nil || ctx.Err() != nil {
 			break
+		}
+		// A server may send a state change and immediately drop the stream.
+		// Only sustained activity should reset reconnect backoff.
+		if healthy != nil && (event.Type == "ping" || event.Type == "state") && time.Since(started) >= pingInterval {
+			healthy()
+			healthy = nil
 		}
 		if event.Type == "state" && mailChanged(event.Data, account) {
 			wake()
@@ -90,6 +98,17 @@ func (c *Client) readEvents(ctx context.Context, endpoint, account string, wake 
 		return ctx.Err()
 	}
 	return io.ErrUnexpectedEOF
+}
+
+func validEventStream(resp *http.Response) bool {
+	// go-sse v0.11 checks only the first token of a mixed Content-Type.
+	// Require a single event stream media type, allowing MIME parameters.
+	types := resp.Header.Values("Content-Type")
+	if resp.StatusCode != http.StatusOK || len(types) != 1 {
+		return false
+	}
+	media, _, err := mime.ParseMediaType(types[0])
+	return err == nil && media == "text/event-stream"
 }
 
 // Reset on bytes, including comment heartbeats. A JMAP stream never ends

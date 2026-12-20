@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	imapapi "github.com/emersion/go-imap/v2"
@@ -469,26 +470,104 @@ func TestEmailPushFastmailBinding(t *testing.T) {
 	}
 }
 
+const fastmailPushSession = `{"capabilities":{"urn:ietf:params:jmap:core":{},"urn:ietf:params:jmap:mail":{}},"accounts":{"a":{"accountCapabilities":{"urn:ietf:params:jmap:mail":{}}}},"eventSourceUrl":"/events"}`
+const fastmailPushEvent = "event: state\ndata: " + `{"@type":"StateChange","changed":{"a":{"Email":"opaque"}}}` + "\n\n"
+
+func TestEmailPushFastmailRetryBackoff(t *testing.T) {
+	for _, quiet := range []bool{true, false} {
+		name := "short changes"
+		if quiet {
+			name = "quiet pings"
+		}
+		t.Run(name, func(t *testing.T) {
+			st, cfg, src := emailPushFixture(t)
+			_, token, err := st.BindEmailPushSource(t.Context(), src.ID)
+			require.NoError(t, err)
+			synctest.Test(t, func(t *testing.T) {
+				var discoveries int
+				client := fastmail.NewClient("synthetic-token", &http.Client{Transport: testTransport(func(r *http.Request) (*http.Response, error) {
+					resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(fastmailPushSession))}
+					if r.URL.Path != "/events" {
+						discoveries++
+						switch {
+						case discoveries <= 2:
+							resp.StatusCode = http.StatusServiceUnavailable
+						case discoveries > 3 && quiet, discoveries > 4:
+							resp.StatusCode = http.StatusForbidden
+						}
+						return resp, nil
+					}
+					resp.Header.Set("Content-Type", "text/event-stream")
+					resp.Body = io.NopCloser(strings.NewReader(fastmailPushEvent))
+					if quiet {
+						reader, writer := io.Pipe()
+						resp.Body = reader
+						go func() {
+							defer func() { _ = writer.Close() }()
+							for range 2 {
+								synctest.Sleep(time.Minute)
+								_, _ = io.WriteString(writer, "event: ping\ndata: {}\n\n")
+							}
+						}()
+					}
+					return resp, nil
+				})})
+				binding := emailPushBinding{sourceID: src.ID, sourceType: src.SourceType, identifier: src.Identifier, token: token, fastmail: client}
+				var logs bytes.Buffer
+				state := testInvocationWithConfig(cfg)
+				state.logger = slog.New(slog.NewTextHandler(&logs, nil))
+				var wakes atomic.Int32
+				s := scheduler.New(func(context.Context, string) error { wakes.Add(1); return nil }).WithLogger(slog.New(slog.DiscardHandler))
+				require.NoError(t, s.AddAccount(src.Identifier, "0 0 * * *"))
+				var attempts []int
+				runIMAPPushListener(t.Context(), binding, st, s, state, func(attempt int) time.Duration {
+					attempts = append(attempts, attempt)
+					return 0
+				})
+				synctest.Wait()
+				<-s.Stop().Done()
+				if quiet {
+					assert.Equal(t, []int{0, 1, 0}, attempts)
+					assert.Zero(t, wakes.Load())
+					assert.Equal(t, 1, strings.Count(logs.String(), "Fastmail listener connected"))
+				} else {
+					assert.Equal(t, []int{0, 1, 2, 3}, attempts)
+					assert.Positive(t, wakes.Load())
+				}
+			})
+		})
+	}
+}
+
 func TestEmailPushFastmailStartupWakesScheduledAccount(t *testing.T) {
 	st, cfg, src, _ := emailPushIMAPFixture(t)
+	other, err := st.GetOrCreateSource(sourceTypeIMAP, "imap://other@example.test")
+	require.NoError(t, err)
+	cfg.Accounts = append(cfg.Accounts, config.AccountSchedule{Email: other.Identifier, Schedule: "0 0 * * *", Enabled: true})
 	cfg.EmailPush = config.EmailPushConfig{FastmailSourceIDs: []int64{src.ID}}
 	cfg.Fastmail = []config.FastmailSource{{SourceID: src.ID, APIToken: "synthetic-token"}}
 	state := testInvocationWithConfig(cfg)
 	state.logger = slog.New(slog.DiscardHandler)
 	cfg.Analytics.AutoBuildCache = false
 	s := scheduler.New(func(context.Context, string) error { return errors.New("unexpected ordinary sync") }).WithLogger(state.logger)
+	syncDone := make(chan error, 1)
+	s.WithRunWrapper(func(fn func(context.Context) error) func(context.Context) error {
+		return func(ctx context.Context) error {
+			err := fn(ctx)
+			syncDone <- err
+			return err
+		}
+	})
 	t.Cleanup(func() { <-s.Stop().Done() })
 	_, errs := s.AddAccountsFromConfig(cfg)
 	require.Empty(t, errs)
-	const session = `{"capabilities":{"urn:ietf:params:jmap:core":{},"urn:ietf:params:jmap:mail":{}},"accounts":{"a":{"accountCapabilities":{"urn:ietf:params:jmap:mail":{}}}},"eventSourceUrl":"/events"}`
-	const event = "event: state\ndata: " + `{"@type":"StateChange","changed":{"a":{"Email":"opaque"}}}` + "\n\n"
 	discoveries := 0
 	client := &http.Client{Transport: testTransport(func(r *http.Request) (*http.Response, error) {
 		assert.Equal(t, "Bearer synthetic-token", r.Header.Get("Authorization"))
-		resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(session))}
+		resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(fastmailPushSession))}
 		if r.URL.Path == "/events" {
 			resp.Header.Set("Content-Type", "text/event-stream")
-			resp.Body = io.NopCloser(strings.NewReader(event))
+			resp.Body = io.NopCloser(strings.NewReader(fastmailPushEvent))
 		} else {
 			discoveries++
 			if discoveries > 1 {
@@ -508,14 +587,19 @@ func TestEmailPushFastmailStartupWakesScheduledAccount(t *testing.T) {
 	require.NoError(t, ctx.Err())
 	require.Equal(t, 2, discoveries)
 	require.True(t, s.IsScheduled(src.Identifier))
-	require.Eventually(t, func() bool {
-		for _, status := range s.Status() {
-			if status.Email == src.Identifier {
-				return !status.LastRun.IsZero()
-			}
-		}
-		return false
-	}, 5*time.Second, 10*time.Millisecond)
+	count := func(id int64) int {
+		var got int
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT COUNT(*) FROM messages WHERE source_id = ?"), id).Scan(&got))
+		return got
+	}
+	select {
+	case err := <-syncDone:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		require.NoError(t, ctx.Err())
+	}
+	assert.Equal(t, 1, count(src.ID))
+	assert.Zero(t, count(other.ID))
 }
 
 type unavailableFastmailCatalog struct{ *store.Store }
