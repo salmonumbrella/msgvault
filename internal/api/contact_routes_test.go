@@ -20,6 +20,7 @@ func TestContactRoutesHTTPReadsAndErrors(t *testing.T) {
 
 	t.Parallel()
 	srv, st := newIdentityLinkTestServer(t)
+	srv.rateLimiter.burst = 32 // Allow the full route table from one test client.
 	pid := st.mustParticipant(t, "contact-http@example.test", "Avery Example", "example.test")
 	p, _, err := st.Store.CreatePersonFromParticipant(pid)
 	requirements.NoError(err)
