@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -45,9 +46,10 @@ func redditFixture(t *testing.T) map[string]bool {
 func TestRedditCommands(t *testing.T) {
 	markDaemonCLISubprocessForTest(t)
 	home := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(home, "reddit-secret"), []byte("fixture"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`[reddit]
 client_id = "app"
-client_secret_env = "TEST_REDDIT_SECRET"
+client_secret_file = "reddit-secret"
 contact = "operator@example.com"
 `), 0600))
 	failures := redditFixture(t)
@@ -67,8 +69,24 @@ contact = "operator@example.com"
 	require.ErrorContains(t, err, "1 of 2")
 	assert.Contains(t, out, "r/golang failed")
 	assert.Contains(t, out, "r/example: 0")
+	out, err = runRootForTest(t, home, "source", "reddit", "remove", "r/golnag")
+	require.ErrorContains(t, err, "r/golnag is not followed")
+	assert.NotContains(t, out, "Stopped following")
 	run("remove", "r/golang")
 	assert.NotContains(t, run("list"), "r/golang")
+}
+
+func TestRedditMissingSchedule(t *testing.T) {
+	var log strings.Builder
+	logger := slog.New(slog.NewTextHandler(&log, nil))
+	var cfg config.RedditConfig
+	assert.False(t, shouldScheduleReddit(cfg, logger))
+	assert.Empty(t, log.String())
+	cfg.Enabled = true
+	assert.False(t, shouldScheduleReddit(cfg, logger))
+	assert.Contains(t, log.String(), "[reddit].schedule")
+	cfg.Schedule = "@hourly"
+	assert.True(t, shouldScheduleReddit(cfg, logger))
 }
 
 func TestRedditScheduledSync(t *testing.T) {

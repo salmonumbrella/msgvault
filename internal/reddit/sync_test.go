@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/search"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 func pageJSON(after string, ids ...string) string {
@@ -30,11 +31,9 @@ func pageJSON(after string, ids ...string) string {
 	return fmt.Sprintf(`{"kind":"Listing","data":{"after":%q,"children":[%s]}}`, after, strings.Join(posts, ","))
 }
 
-func TestRedditSubscriptionReplay(t *testing.T) {
-	var first, second atomic.Value
-	first.Store(pageJSON("t3_b", "a", "b", "x", "y"))
-	second.Store("")
-	s := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+func listingFixture(t *testing.T, first, second *atomic.Value) Syncer {
+	t.Helper()
+	return fixture(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/access_token":
@@ -53,6 +52,87 @@ func TestRedditSubscriptionReplay(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
+}
+
+func TestRedditEmptyFollowThenTwoPages(t *testing.T) {
+	var first, second atomic.Value
+	first.Store(emptyListing)
+	second.Store(pageJSON("", "d"))
+	s := listingFixture(t, &first, &second)
+	ctx := t.Context()
+	require.ErrorContains(t, Remove(ctx, s.Store, "r/golang"), "r/golang is not followed")
+	_, err := s.Follow(ctx, "r/golang")
+	require.NoError(t, err)
+	first.Store(pageJSON("t3_c", "b", "c"))
+	result, err := s.Sync(ctx, "")
+	require.NoError(t, err)
+	assert.Equal(t, 3, result[0].Added)
+	assert.False(t, result[0].Gap)
+	second.Store("")
+	result, err = s.Sync(ctx, "")
+	require.NoError(t, err)
+	assert.Zero(t, result[0].Added)
+}
+
+func TestRedditNamedOperationsIsolateNewerState(t *testing.T) {
+	var first, second atomic.Value
+	first.Store(emptyListing)
+	s := listingFixture(t, &first, &second)
+	ctx := t.Context()
+	src, err := s.Store.GetOrCreateSourceContext(ctx, PublicSourceType, PublicIdentifier)
+	require.NoError(t, err)
+	id, err := s.Store.EnsureConversationWithTypeContext(ctx, src.ID, "r/example", "chat", "r/example")
+	require.NoError(t, err)
+	raw := sql.NullString{Valid: true, String: `{"reddit":{"name":"r/example","future":true}}`}
+	require.NoError(t, s.Store.SetConversationMetadataContext(ctx, id, raw))
+	_, err = s.Follow(ctx, "r/golang")
+	require.NoError(t, err)
+	_, err = s.Sync(ctx, "r/golang")
+	require.NoError(t, err)
+	require.NoError(t, Remove(ctx, s.Store, "r/golang"))
+	_, err = s.Follow(ctx, "r/example")
+	require.ErrorContains(t, err, "future")
+	_, err = s.Sync(ctx, "r/example")
+	require.ErrorContains(t, err, "future")
+	require.ErrorContains(t, Remove(ctx, s.Store, "r/example"), "future")
+	_, err = List(ctx, s.Store)
+	require.ErrorContains(t, err, "future")
+	got, err := s.Store.GetConversationMetadataContext(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, raw, got)
+}
+
+func TestRedditReplayRepairsStats(t *testing.T) {
+	var first, second atomic.Value
+	first.Store(emptyListing)
+	s := listingFixture(t, &first, &second)
+	s.Store = testutil.NewSQLiteTestStore(t)
+	ctx := t.Context()
+	_, err := s.Follow(ctx, "r/golang")
+	require.NoError(t, err)
+	db := s.Store.DB()
+	_, err = db.ExecContext(ctx, `CREATE TRIGGER fail_stats BEFORE UPDATE OF message_count ON conversations
+	WHEN NEW.message_count = 1 BEGIN SELECT RAISE(ABORT, 'stats failed'); END`)
+	require.NoError(t, err)
+	first.Store(pageJSON("", "b"))
+	result, err := s.Sync(ctx, "")
+	require.ErrorIs(t, err, ErrAllFailed)
+	require.ErrorContains(t, result[0].Err, "stats failed")
+	_, err = db.ExecContext(ctx, "DROP TRIGGER fail_stats")
+	require.NoError(t, err)
+	result, err = s.Sync(ctx, "")
+	require.NoError(t, err)
+	assert.Zero(t, result[0].Added)
+	var count int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT message_count FROM conversations WHERE source_conversation_id = 'r/golang'").Scan(&count))
+	assert.Equal(t, 1, count)
+}
+
+func TestRedditSubscriptionReplay(t *testing.T) {
+	var first, second atomic.Value
+	first.Store(pageJSON("t3_b", "a", "b", "x", "y"))
+	second.Store("")
+	s := listingFixture(t, &first, &second)
 	ctx := t.Context()
 	csv, err := Import(ctx, s.Store, ImportOptions{RootDir: "testdata/export"})
 	require.NoError(t, err)
@@ -118,7 +198,7 @@ func TestRedditSubscriptionReplay(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, result[0].Gap)
 	require.NoError(t, Remove(ctx, s.Store, "r/GoLang"))
-	require.NoError(t, Remove(ctx, s.Store, "r/golang"))
+	require.ErrorContains(t, Remove(ctx, s.Store, "r/golang"), "r/golang is not followed")
 	s.Config.ClientSecretEnv = ""
 	result, err = s.Sync(ctx, "")
 	require.NoError(t, err)

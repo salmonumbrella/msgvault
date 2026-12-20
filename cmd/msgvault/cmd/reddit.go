@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/reddit"
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -19,6 +21,12 @@ func init() {
 		&cobra.Command{Use: "list", Short: "List followed subreddits and their status", Args: cobra.NoArgs, RunE: runReddit},
 		&cobra.Command{Use: "remove r/name", Short: "Stop following a subreddit and keep archived posts", Args: cobra.ExactArgs(1), RunE: runReddit},
 		addManualSyncCacheFlags(&cobra.Command{Use: "sync [r/name]", Short: "Archive new posts from one or all followed subreddits", Args: cobra.MaximumNArgs(1), RunE: runReddit}))
+}
+
+func redditSyncer(st *store.Store, state *invocation) reddit.Syncer {
+	cfg := state.cfg.Reddit
+	cfg.ClientSecretFile = state.cfg.ResolveCredentialPath(cfg.ClientSecretFile)
+	return reddit.Syncer{Store: st, Config: cfg, Version: Version}
 }
 
 func runReddit(cmd *cobra.Command, args []string) error {
@@ -58,7 +66,7 @@ func runReddit(cmd *cobra.Command, args []string) error {
 	}
 	ctx, stop := withInterruptCancel(cmd, "\nInterrupted. Saving Reddit progress...")
 	defer stop()
-	syncer := reddit.Syncer{Store: st, Config: state.cfg.Reddit, Version: Version}
+	syncer := redditSyncer(st, state)
 	var results []reddit.Result
 	if cmd.Name() == "add" {
 		results, err = syncer.Follow(ctx, name)
@@ -107,12 +115,19 @@ func printSubreddits(out io.Writer, subs []reddit.Subscription) error {
 	return w.Flush()
 }
 
+func shouldScheduleReddit(cfg config.RedditConfig, logger *slog.Logger) bool {
+	if cfg.Enabled && cfg.Schedule == "" {
+		logger.Warn("Reddit is enabled but has no schedule; set [reddit].schedule to sync automatically")
+	}
+	return cfg.Enabled && cfg.Schedule != ""
+}
+
 func runConfiguredRedditSync(ctx context.Context, st *store.Store) error {
 	state := invocationFromContext(ctx)
 	if state == nil || state.cfg == nil {
 		return errors.New("configuration is unavailable")
 	}
-	syncer := reddit.Syncer{Store: st, Config: state.cfg.Reddit, Version: Version}
+	syncer := redditSyncer(st, state)
 	results, err := syncer.Sync(ctx, "")
 	for _, result := range results {
 		if result.Err != nil {

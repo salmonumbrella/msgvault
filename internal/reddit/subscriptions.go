@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -58,24 +59,53 @@ func List(ctx context.Context, st *store.Store) ([]Subscription, error) {
 	}
 	var result []Subscription
 	for _, row := range rows {
-		if !row.Metadata.Valid || row.Metadata.String == "" {
-			continue
-		}
-		var obj struct {
-			Reddit *Subscription `json:"reddit"`
-		}
-		if err := json.Unmarshal([]byte(row.Metadata.String), &obj); err != nil {
+		obj, err := decodeMetadata(row.Metadata, "")
+		if err != nil {
 			return nil, err
 		}
 		if obj.Reddit != nil {
-			name, err := normalizeName(obj.Reddit.Name)
-			if err != nil || name != obj.Reddit.Name {
-				return nil, errors.New("invalid stored subreddit")
-			}
 			result = append(result, *obj.Reddit)
 		}
 	}
 	return result, nil
+}
+
+type metadata struct {
+	Reddit *Subscription             `json:"reddit,omitzero"`
+	Other  map[string]jsontext.Value `json:",inline"`
+}
+
+func decodeMetadata(raw sql.NullString, expected string) (metadata, error) {
+	var obj metadata
+	if raw.Valid && raw.String != "" {
+		// Preserve sibling keys but refuse to overwrite newer Reddit state.
+		if err := json.Unmarshal([]byte(raw.String), &obj, json.RejectUnknownMembers(true)); err != nil {
+			return obj, err
+		}
+	}
+	if sub := obj.Reddit; sub != nil {
+		name, err := normalizeName(sub.Name)
+		if err != nil || name != sub.Name || (expected != "" && expected != name) {
+			return obj, errors.New("invalid stored subreddit")
+		}
+	}
+	return obj, nil
+}
+
+func lookup(ctx context.Context, st *store.Store, name string) (int64, *Subscription, error) {
+	src, err := st.GetSourceByTypeAndIdentifier(ctx, PublicSourceType, PublicIdentifier)
+	if errors.Is(err, store.ErrSourceNotFound) {
+		return 0, nil, nil
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	rows, err := st.ConversationMetadataBatchContext(ctx, src.ID, []string{name})
+	if err != nil {
+		return 0, nil, err
+	}
+	obj, err := decodeMetadata(rows[name], name)
+	return src.ID, obj.Reddit, err
 }
 
 func Remove(ctx context.Context, st *store.Store, raw string) error {
@@ -83,23 +113,14 @@ func Remove(ctx context.Context, st *store.Store, raw string) error {
 	if err != nil {
 		return err
 	}
-	src, err := st.GetSourceByTypeAndIdentifier(ctx, PublicSourceType, PublicIdentifier)
-	if errors.Is(err, store.ErrSourceNotFound) {
-		return nil
-	}
+	id, sub, err := lookup(ctx, st, name)
 	if err != nil {
 		return err
 	}
-	ids, err := st.ListSourceConversationIDsContext(ctx, src.ID)
-	if err != nil {
-		return err
+	if sub == nil {
+		return fmt.Errorf("%s is not followed", name)
 	}
-	for _, id := range ids {
-		if id == name {
-			return save(ctx, st, src.ID, name, nil)
-		}
-	}
-	return nil
+	return save(ctx, st, id, name, nil)
 }
 
 func save(ctx context.Context, st *store.Store, sourceID int64, name string, sub *Subscription) error {
@@ -111,24 +132,18 @@ func save(ctx context.Context, st *store.Store, sourceID int64, name string, sub
 	if err != nil {
 		return err
 	}
-	obj := map[string]jsontext.Value{}
-	if old.Valid && old.String != "" {
-		if err := json.Unmarshal([]byte(old.String), &obj); err != nil {
+	obj, err := decodeMetadata(old, name)
+	if err != nil {
+		return err
+	}
+	// A writer may have committed a post before its stats refresh failed.
+	// A retry skips existing posts, so repair stats before saving progress.
+	if sub != nil && sub.LastError == "" && (obj.Reddit == nil || obj.Reddit.LastError != "") {
+		if err := st.RecomputeConversationStatsForConversationContext(ctx, id); err != nil {
 			return err
 		}
 	}
-	if obj == nil {
-		obj = make(map[string]jsontext.Value)
-	}
-	if sub == nil {
-		delete(obj, "reddit")
-	} else {
-		value, err := json.Marshal(sub)
-		if err != nil {
-			return err
-		}
-		obj["reddit"] = value
-	}
+	obj.Reddit = sub
 	data, err := json.Marshal(obj, json.Deterministic(true))
 	if err != nil {
 		return err

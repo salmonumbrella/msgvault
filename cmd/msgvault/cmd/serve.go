@@ -848,7 +848,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	if cfg.Reddit.Enabled && cfg.Reddit.Schedule != "" {
+	if shouldScheduleReddit(cfg.Reddit, logger) {
 		if err := sched.AddJob(scheduler.Job{
 			Name: reddit.PublicSourceType, Schedule: cfg.Reddit.Schedule, Preemptible: true,
 			Run: scheduledSourceRun(func(ctx context.Context) error { return runConfiguredRedditSync(ctx, s) }),

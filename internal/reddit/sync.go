@@ -59,20 +59,25 @@ type run struct {
 }
 
 func (s Syncer) run(ctx context.Context, name string, follow bool) (results []Result, retErr error) {
-	subs, err := List(ctx, s.Store)
-	if err != nil {
-		return nil, err
-	}
-	if name != "" {
-		i := slices.IndexFunc(subs, func(sub Subscription) bool { return sub.Name == name })
-		switch {
-		case i >= 0:
-			subs = subs[i : i+1]
-		case follow:
-			subs = []Subscription{{Name: name}}
-		default:
-			return nil, fmt.Errorf("%s is not followed", name)
+	var subs []Subscription
+	if name == "" {
+		var err error
+		subs, err = List(ctx, s.Store)
+		if err != nil {
+			return nil, err
 		}
+	} else {
+		_, sub, err := lookup(ctx, s.Store, name)
+		if err != nil {
+			return nil, err
+		}
+		if sub == nil {
+			if !follow {
+				return nil, fmt.Errorf("%s is not followed", name)
+			}
+			sub = &Subscription{Name: name}
+		}
+		subs = []Subscription{*sub}
 	}
 	if len(subs) == 0 {
 		return nil, nil
@@ -174,7 +179,7 @@ func (r *run) scan(ctx context.Context, sub Subscription) (Subscription, error) 
 		if err := r.archive(ctx, sub.Name, page, ids); err != nil {
 			return sub, err
 		}
-		if len(sub.Recent) == 0 || overlap || page.After == "" {
+		if sub.CheckedAt.IsZero() || overlap || page.After == "" {
 			if len(newest) > 0 {
 				sub.Gap = len(sub.Recent) > 0 && !overlap
 				sub.Recent = newest

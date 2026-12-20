@@ -71,7 +71,7 @@ func newClient(ctx context.Context, cfg config.RedditConfig, version string, bas
 		Source: grant.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, &httpClient)),
 	}
 	c, err := api.NewReadonlyClient(
-		api.WithBaseURL("https://oauth.reddit.com/"), api.WithHTTPClient(&auth), api.WithUserAgent(agent),
+		api.WithBaseURL("https://oauth.reddit.com/"), api.WithHTTPClient(&auth),
 	)
 	if err != nil {
 		return nil, err
