@@ -428,6 +428,22 @@ func TestRefreshingAccessTokenPersistsToEachManagerFileAndNamesProduct(t *testin
 	graph := NewGraphManager("client", "common", "", t.TempDir(), slog.Default())
 	graph.authorityURL = srv.URL
 	expired := &oauth2.Token{AccessToken: "stale", RefreshToken: "r1", TokenType: "Bearer", Expiry: time.Now().Add(-time.Hour)}
+	t.Run("legacy personal Graph mail", func(t *testing.T) {
+		const email = "user@example.com"
+		mail := NewGraphMailManager("client", "common", "", t.TempDir(), nil)
+		mail.authorityURL = srv.URL
+		require.NoError(t, mail.saveToken(email, expired, nil, ""))
+		token, err := mail.TokenSource(t.Context(), email)
+		require.NoError(t, err)
+		_, err = token(t.Context())
+		require.NoError(t, err)
+		saved, err := mail.loadTokenFile(email)
+		require.NoError(t, err)
+		assert.Equal(t, GraphMailScopes(), saved.Scopes)
+		ok, err := mail.HasScopes(email)
+		require.NoError(t, err)
+		assert.True(t, ok)
+	})
 	managers := []struct {
 		product string
 		path    string

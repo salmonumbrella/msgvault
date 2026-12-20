@@ -401,6 +401,7 @@ func (m *GraphManager) MailTokenSource(ctx context.Context, email string) (msgra
 	return refreshingAccessToken(ts, tf, email, "Microsoft Graph", func(tok *oauth2.Token) error {
 		updated := *tf
 		updated.Token = *tok
+		updated.Scopes = scopes
 		return saveTokenFile(m.tokensDir, m.TokenPath(email), updated)
 	}), target, nil
 }
