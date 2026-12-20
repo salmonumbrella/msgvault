@@ -88,6 +88,7 @@ func TestImportDYI_CancelInLastThreadFailsSyncAndRefreshesStats(t *testing.T) {
 
 type cancelOnSkippedText struct {
 	slog.Handler
+
 	cancel context.CancelFunc
 }
 
