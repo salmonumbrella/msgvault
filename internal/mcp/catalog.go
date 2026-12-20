@@ -332,6 +332,7 @@ func operationDefinitions(capabilities catalogCapabilities) []toolDefinition {
 		searchVisualAttachmentsDefinition(),
 		embeddingStatusDefinition(),
 		semanticSearchMessagesDefinition(nil, capabilities.semanticSearch),
+		previewBulkActionDefinition(),
 		stageDeletionDefinition(capabilities.deletionSelection),
 		promotePersonDefinition(nil),
 		createPersonDefinition(capabilities.personCreateIfExists),
@@ -972,6 +973,20 @@ func searchByDomainsDefinition(_ *handlers) toolDefinition {
 		outputSchemaFor[searchByDomainsResponse](),
 		(*handlers).searchByDomains,
 	)
+}
+
+func previewBulkActionDefinition() toolDefinition {
+	input := closedObject(map[string]*jsonschema.Schema{
+		"action": stringSchema("Action to preview", ToolStageDeletion),
+	}, "action", "selection")
+	input.Properties["selection"] = selectionProperty(input)
+	// Keep the same session restrictions as staging even though preview is read-only.
+	definition := writeDefinition(toolPreviewBulkAction,
+		"Preview stage_deletion for an Explore selection without creating a manifest. Eligible messages must belong to one account. Quote the exact matched_count, would_stage_count and skipped_count. To proceed, call stage_deletion with only the selection for separate confirmation.",
+		input, operationalOutputSchema(outputSchemaFor[bulkActionPreview]()), (*handlers).previewBulkAction)
+	definition.annotations = toolAnnotations(true)
+	definition.availability = func(c catalogCapabilities) bool { return c.deletionSelection }
+	return definition
 }
 
 func stageDeletionDefinition(selection bool) toolDefinition {

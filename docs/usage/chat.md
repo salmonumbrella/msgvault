@@ -664,6 +664,7 @@ The MCP server exposes these tools to connected AI clients:
 | `list_deletions` | List staged deletion batches, optionally by status. | Optional `status`: `pending`, `in_progress`, `completed`, `failed`, or `cancelled` |
 | `get_deletion` | Read a staged batch lifecycle receipt. | Required `batch_id` |
 | `explore_deletion_selection` | Browse native rows and get the predicate, revisions, and row keys for a `stage_deletion` selection. Owner sessions with writes enabled, when the daemon supports selection staging. | Native explore fields: `query`, `search_mode`, `filters`, `sort`, `limit`, `cursor` |
+| `preview_bulk_action` | Count matches, eligible messages and skips for an Explore selection without staging. | `action` ("stage_deletion"), `selection` (object) |
 | `stage_deletion` | Stage every match its source can delete (creates manifest only); refuses above 100000 Gmail, Microsoft Graph, or IMAP matches | `query` (string) OR structured filters: `from` (string), `domain` (string), `label` (string), `after` (string), `before` (string), `has_attachment` (bool); optional: `account` (string); OR only `selection` (object) when the daemon supports selection staging |
 | `find_contact_candidates` | Find durable people by saved or observed names; returns stable UIDs and explicit ambiguity. Available with daemon API schema 3.20.0 or newer. | `query` (required), `limit` (1–100, default 20), `after_id` |
 | `get_email_family` | Read the other archived copies, replies and forwards of an email across accounts, with each copy's direction and the header evidence connecting it. Owner-only and read-only. Available with daemon API schema 5.12.0 or newer. | `message_id` (int, required) |
@@ -1452,8 +1453,19 @@ To stage exactly the messages you reviewed, call `explore_deletion_selection`
 first. Build a `selection` from its response: the returned `predicate`
 unchanged, `cache_revision`, `search_provenance`, any `candidate_snapshot_id`,
 and either `mode: "all_matching"` with optional `exclusions` or
-`mode: "explicit"` with `row_keys`. Pass only that `selection` to
-`stage_deletion`. The daemon runs a dry run first, and your client must confirm
+`mode: "explicit"` with `row_keys`.
+
+To review before approval, call `preview_bulk_action` with
+`action: "stage_deletion"` and your `selection`. Quote `matched_count`,
+`would_stage_count`, and `skipped_count` exactly. The totals cover the full
+selection after exclusions, including matches beyond the current page.
+The preview explains skips and shows sample source message IDs when eligible
+messages exist. Eligible messages must belong to one account. If you get
+`multi_account_selection`, narrow the selection to one account.
+Preview creates no manifest and makes no changes to the archive or provider.
+
+To proceed, pass only that `selection` to `stage_deletion`. The daemon repeats
+the checks and dry run, and your client must confirm
 a prompt that shows the account, mode, query, filters, selected rows,
 exclusions, matched, staged, and skipped counts, and up to 10 sample message
 IDs. If the archive or search index changed since you explored, or the search

@@ -137,6 +137,20 @@ func TestMCPStageDeletionSelectionConfirmsReviewedSelection(t *testing.T) {
 	require.NotNil(t, firstPage.NextCursor)
 	nextPage := loopToolOutput[exploredSelection](t, call(session, "explore_deletion_selection", map[string]any{"filters": sourceFilter["filters"], "limit": 1, "cursor": *firstPage.NextCursor}))
 	assert.Equal(t, firstPage.Predicate, nextPage.Predicate)
+	// Preview the whole predicate from a single page, before any confirmation.
+	preview := loopToolOutput[struct {
+		Matched    int      `json:"matched_count"`
+		WouldStage int      `json:"would_stage_count"`
+		Samples    []string `json:"sample_message_ids"`
+	}](t, call(session, "preview_bulk_action", map[string]any{
+		"action": "stage_deletion", "selection": firstPage.selection("all_matching", nil),
+	}))
+	assert.Equal(t, 2, preview.Matched)
+	assert.Equal(t, 2, preview.WouldStage)
+	assert.ElementsMatch(t, []string{"first", "second"}, preview.Samples)
+	assert.Empty(t, disclosure)
+	assert.Empty(t, manifests())
+
 	firstKey := fmt.Sprintf("source:%d:message:first", source.ID)
 	firstIndex := slices.IndexFunc(explored.Rows, func(row generated.EntryRow) bool { return row.Key == firstKey })
 	require.NotEqual(t, -1, firstIndex)

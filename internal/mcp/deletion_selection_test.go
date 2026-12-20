@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/query/querytest"
+	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
 func TestDeletionSelectionToolsFollowStageDeletion(t *testing.T) {
@@ -28,12 +29,17 @@ func TestDeletionSelectionToolsFollowStageDeletion(t *testing.T) {
 			assert.NotContains(t, tools, operationStageDeletionSelection)
 			if !tc.available {
 				assert.NotContains(t, tools, toolExploreDeletionSelection)
+				assert.NotContains(t, tools, toolPreviewBulkAction)
 				if stage, ok := tools[ToolStageDeletion]; ok {
 					assert.NotContains(t, toolPropertyNames(t, stage), "selection")
 				}
 				return
 			}
 			assert.Contains(t, tools, toolExploreDeletionSelection)
+			require.Contains(t, tools, toolPreviewBulkAction)
+			preview := tools[toolPreviewBulkAction]
+			assert.ElementsMatch(t, []string{"action", "selection"}, toolPropertyNames(t, preview))
+			assert.Subset(t, preview["annotations"], map[string]any{"readOnlyHint": true})
 			require.Contains(t, tools, ToolStageDeletion)
 			assert.Contains(t, toolPropertyNames(t, tools[ToolStageDeletion]), "selection")
 			assert.NotContains(t, toolPropertyNames(t, tools[ToolStageDeletion]), "operation_token")
@@ -41,10 +47,20 @@ func TestDeletionSelectionToolsFollowStageDeletion(t *testing.T) {
 	}
 }
 
-type recordingOperations struct{ names []string }
+type recordingOperations struct {
+	names   []string
+	args    []map[string]any
+	results []*OperationResult
+}
 
-func (r *recordingOperations) ExecuteOperation(_ context.Context, name string, _ map[string]any) (*OperationResult, error) {
+func (r *recordingOperations) ExecuteOperation(_ context.Context, name string, args map[string]any) (*OperationResult, error) {
 	r.names = append(r.names, name)
+	r.args = append(r.args, args)
+	if len(r.results) > 0 {
+		result := r.results[0]
+		r.results = r.results[1:]
+		return result, nil
+	}
 	return &OperationResult{IsError: true, Output: map[string]any{"error": "unexpected_call"}}, nil
 }
 
@@ -88,6 +104,7 @@ func TestDeletionSelectionHiddenOnLegacyHTTP(t *testing.T) {
 	tools := toolsByName(t, toolMaps(t, listed.Result["tools"]))
 	names := task3ToolNames(t, listed)
 	assert.NotContains(t, names, toolExploreDeletionSelection)
+	assert.NotContains(t, names, toolPreviewBulkAction)
 	require.Contains(t, names, ToolStageDeletion)
 	properties := toolPropertyNames(t, tools[ToolStageDeletion])
 	assert.Contains(t, properties, "query")
@@ -105,4 +122,90 @@ func toolMaps(t *testing.T, value any) []map[string]any {
 		tools = append(tools, tool)
 	}
 	return tools
+}
+
+func TestPreviewBulkAction(t *testing.T) {
+	account := "owner@example.com"
+	matched, skipped := int64(402), int64(2)
+	all := map[string]any{"mode": "all_matching", "cache_revision": "rev", "predicate": map[string]any{"limit": 1}, "search_provenance": map[string]any{}}
+	explicit := map[string]any{"mode": "explicit", "cache_revision": "rev", "predicate": map[string]any{}, "search_provenance": map[string]any{}, "row_keys": []string{"first", "second"}, "exclusions": []string{"second"}}
+	one := int64(1)
+	for _, tc := range []struct {
+		name            string
+		selection       map[string]any
+		total, eligible int64
+		dry             *generated.StageDeletionResponse
+		want            string
+	}{
+		{"all pages", all, matched, 400, &generated.StageDeletionResponse{
+			Account: &account, DryRun: true, MatchedCount: &matched, MessageCount: 400, SkippedCount: &skipped, SampleGmailIds: []string{"a", "b"},
+		}, `{"account":"owner@example.com","matched_count":402,"would_stage_count":400,"skipped_count":2,"skip_reason":"Ineligible for source deletion","sample_message_ids":["a","b"]}`},
+		{"explicit with exclusion", explicit, one, one, &generated.StageDeletionResponse{
+			Account: &account, DryRun: true, MatchedCount: &one, MessageCount: 1, SampleGmailIds: []string{"a"},
+		}, `{"account":"owner@example.com","matched_count":1,"would_stage_count":1,"skipped_count":0,"sample_message_ids":["a"]}`},
+		{"none eligible", all, 3, 0, nil, `{"matched_count":3,"would_stage_count":0,"skipped_count":3,"skip_reason":"Ineligible for source deletion","sample_message_ids":[]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grant := generated.ExplorePreflightResponse{Count: tc.total, DeletableCount: tc.eligible, OperationToken: "private-grant"}
+			backend := &recordingOperations{results: []*OperationResult{{Output: grant}}}
+			wantCalls := []string{operationPreflightDeletionSelection}
+			if tc.dry != nil {
+				backend.results = append(backend.results, &OperationResult{Output: *tc.dry})
+				wantCalls = append(wantCalls, operationStageDeletionSelection)
+			}
+			h := &handlers{deletionSelections: backend}
+			result, err := h.previewBulkAction(t.Context(), toolRequest{arguments: map[string]any{"action": ToolStageDeletion, "selection": tc.selection}})
+			require.NoError(t, err)
+			require.False(t, result.isError, result.text)
+			assert.Empty(t, result.inputRequests)
+			assert.JSONEq(t, tc.want, string(result.structuredContent))
+			assert.JSONEq(t, tc.want, result.text)
+			require.Equal(t, wantCalls, backend.names)
+			selection := backend.args[0]["selection"].(generated.ExploreSelection)
+			assert.Equal(t, tc.selection["mode"], string(selection.Mode))
+			if tc.dry != nil {
+				assert.Equal(t, map[string]any{"dry_run": true, "selection": selection, "operation_token": "private-grant"}, backend.args[1])
+				if selection.Mode == generated.ExploreSelectionModeExplicit {
+					assert.Equal(t, []string{"first", "second"}, selection.RowKeys)
+					assert.Equal(t, []string{"second"}, selection.Exclusions)
+				}
+				backend.results = []*OperationResult{{Output: grant}, {Output: *tc.dry}}
+				stage, err := h.stageDeletion(t.Context(), toolRequest{arguments: map[string]any{"selection": tc.selection}})
+				require.NoError(t, err)
+				assert.True(t, stage.isError)
+				assert.Contains(t, stage.text, "client confirmation is unavailable")
+				assert.Len(t, backend.names, 4)
+			}
+		})
+	}
+}
+
+func TestPreviewBulkActionRefusals(t *testing.T) {
+	backend := &recordingOperations{}
+	h := &handlers{deletionSelections: backend}
+	selection := map[string]any{"mode": "all_matching", "cache_revision": "rev", "predicate": map[string]any{}, "search_provenance": map[string]any{}}
+	for _, args := range []map[string]any{
+		{"action": "delete", "selection": selection},
+		{"action": ToolStageDeletion, "selection": nil},
+		{"action": ToolStageDeletion, "selection": selection, "extra": true},
+		{"action": ToolStageDeletion, "selection": map[string]any{"predicate": map[string]any{"unknown": 1}}},
+	} {
+		result, err := h.previewBulkAction(t.Context(), toolRequest{arguments: args})
+		require.NoError(t, err)
+		assert.True(t, result.isError)
+	}
+	assert.Empty(t, backend.names)
+	req := toolRequest{arguments: map[string]any{"action": ToolStageDeletion, "selection": selection}}
+	for _, code := range []string{"archive_revision_changed", "multi_account_selection"} {
+		backend := &recordingOperations{}
+		if code == "multi_account_selection" {
+			backend.results = append(backend.results, &OperationResult{Output: generated.ExplorePreflightResponse{Count: 2, DeletableCount: 2, OperationToken: "private-grant"}})
+		}
+		backend.results = append(backend.results, &OperationResult{IsError: true, Output: map[string]any{"error": code}})
+		h.deletionSelections = backend
+		result, err := h.previewBulkAction(t.Context(), req)
+		require.NoError(t, err)
+		require.True(t, result.isError)
+		assert.JSONEq(t, fmt.Sprintf(`{"error":%q}`, code), result.text)
+	}
 }
