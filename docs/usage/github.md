@@ -51,6 +51,23 @@ and refetches a discussion only when its `updatedAt` changes. An issue or pull
 request closed for more than 30 days, or a thread GitHub reports deleted or
 inaccessible, is no longer polled; your next activity on it follows it again.
 
+## Inspect a reply target
+
+Use the numeric message ID from your archive to check where a reply would go.
+For example, to inspect message 42, run `msgvault source github reply-target 42`.
+The lookup needs no GitHub token. It reads the archive without contacting GitHub
+or posting a reply. Only GitHub can confirm the target still exists.
+
+- An issue or pull request opening or timeline comment leads to a new
+  top-level timeline comment. The selected comment provides context only.
+- An inline review comment identifies the exact comment to reply to.
+- A Discussion opening leads to a top-level comment. A top-level Discussion
+  comment identifies the parent for a reply.
+
+The command refuses nested replies, review summaries, events, deleted messages
+and records with missing or conflicting evidence. It never substitutes another
+parent or guesses a repository from a title.
+
 ## Create a person from a GitHub profile
 
 `msgvault person create --github <login>` creates a person from the user's

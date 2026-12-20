@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/fileutil"
+	"go.kenn.io/msgvault/internal/messageimport"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -98,5 +99,49 @@ func TestGitHubSyncEarlyFailureDoesNotConfirmNumericIdentity(t *testing.T) {
 			require.Len(t, identities, 1)
 			assert.Equal(t, "author", identities[0].Address)
 		})
+	}
+}
+
+func TestGitHubReplyTarget(t *testing.T) {
+	t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
+	t.Setenv(config.DefaultGitHubTokenEnv, "")
+	cfg := config.NewDefaultConfig()
+	cfg.HomeDir = t.TempDir()
+	cfg.Data.DataDir = cfg.HomeDir
+	ctx := testInvocationContext(t.Context(), cfg, invocationOptions{})
+	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+	archive := func(platform, account string) string {
+		t.Helper()
+		source, err := st.GetOrCreateSourceContext(ctx, platform, account)
+		require.NoError(t, err)
+		writer := messageimport.NewWriter(st, source, messageimport.WithSenderIdentifierType("github"))
+		write, err := writer.Write(ctx, messageimport.ImportedMessage{
+			ExternalID: "comment:23", MessageType: "github_comment",
+			Conversation: messageimport.MessageImportConversation{ExternalID: "123#8", Title: "Example"},
+			Sender:       messageimport.MessageImportSender{Name: "Author", ID: "author"},
+			SentAt:       "2026-01-01T00:00:00Z", BodyMarkdown: "Timeline",
+			Metadata: map[string]any{"github": map[string]any{"id": 23, "event": "commented"}},
+		})
+		require.NoError(t, err)
+		return strconv.FormatInt(write.MessageID, 10)
+	}
+	var out, stderr bytes.Buffer
+	run := func(id string) error {
+		out.Reset()
+		stderr.Reset()
+		cmd := newGitHubReplyTargetCmd()
+		cmd.SetArgs([]string{id})
+		cmd.SetOut(&out)
+		cmd.SetErr(&stderr)
+		return cmd.ExecuteContext(ctx)
+	}
+	require.NoError(t, run(archive("github", "1")))
+	assert.Equal(t, "Archived account ID: 1\nRepository ID: 123\nIssue or PR number: 8\nSelected message: comment:23\nDestination: top-level timeline comment\n", out.String())
+	assert.Empty(t, stderr.String())
+	for _, id := range []string{"0", "comment:23", archive("github", "login"), archive("messages", "2")} {
+		require.Error(t, run(id))
+		assert.Empty(t, out.String())
+		assert.NotEmpty(t, stderr.String())
+		assert.NotContains(t, stderr.String(), "Usage:")
 	}
 }
