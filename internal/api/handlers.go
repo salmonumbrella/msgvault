@@ -536,10 +536,10 @@ type hybridGenerationSummary struct {
 // are included intentionally. Score is present only when explain=1 was requested.
 type hybridSearchItem struct {
 	MessageSummary
-	Participants []store.SearchParticipant `json:"participants,omitzero"`
 
-	AttachmentNames []string `json:"attachment_names,omitzero"`
-	AttachmentCount *int     `json:"attachment_count,omitzero" nullable:"false"`
+	Participants    []store.SearchParticipant `json:"participants,omitzero"`
+	AttachmentNames []string                  `json:"attachment_names,omitzero"`
+	AttachmentCount *int                      `json:"attachment_count,omitzero" nullable:"false"`
 
 	Score            *scoreBreakdown     `json:"score,omitzero" nullable:"false"`
 	Matches          []hybridSearchMatch `json:"matches,omitempty"`
