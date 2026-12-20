@@ -45,8 +45,11 @@ const identityCmdUse = "identity"
 
 var identityCmd = &cobra.Command{
 	Use:   identityCmdUse,
-	Short: "Manage the confirmed \"me\" identifiers for each account",
-	Long: `Each account has one identity: the set of identifiers (email
+	Short: "Manage account identifiers, participant links, and identity matches",
+	Long: `Use link and unlink to manage direct links between participants, or matches
+to review suggested matches.
+
+Each account has one identity: the set of identifiers (email
 addresses, phone numbers, chat handles, synthetic identifiers) that mean
 "me" inside that account. Dedup's sent-copy detection compares a message's
 From: against the identifiers confirmed for the message's account.
@@ -677,7 +680,7 @@ func init() {
 	identityCmd.AddCommand(identityRemoveCmd)
 	identityCmd.AddCommand(identityDiscoverCmd)
 	identityCmd.AddCommand(identityImportCmd)
-	identityCmd.AddCommand(newIdentityMatchesCommand())
+	identityCmd.AddCommand(newIdentityMatchesCommand(), newIdentityLinkCommand("link"), newIdentityLinkCommand("unlink"))
 
 	identityListCmd.Flags().StringVar(&identityListAccount,
 		"account", "", "Restrict to a single account")
