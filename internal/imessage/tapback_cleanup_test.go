@@ -51,6 +51,9 @@ func TestTapbackCleanupArchiveReads(t *testing.T) {
 	require.Len(t, stored, 3)
 	require.NotEqual(t, stored["1"].ConversationID, stored["3"].ConversationID)
 
+	// Without a cursor, only a matching candidate can establish overlap.
+	require.NoError(t, f.st.UpdateSourceSyncState(ctx, f.srcID, ""))
+
 	// Count projected payloads, including repeated reads within one cleanup.
 	db := f.st.DB()
 	db.SetMaxOpenConns(1)
@@ -85,6 +88,7 @@ func TestTapbackCleanupArchiveReads(t *testing.T) {
 			reads = nil
 			plan, err := f.client(t).CleanTapbacks(ctx, f.st, f.srcID, preview)
 			require.NoError(t, err)
+			assert.Equal(t, candidates == 0, plan.Unverified)
 			assert.Len(t, plan.MessageIDs, candidates)
 			assert.ElementsMatch(t, want, reads, "candidates=%d preview=%t", candidates, preview)
 		}
@@ -96,6 +100,24 @@ func TestTapbackCleanupArchiveReads(t *testing.T) {
 	_, err = f.client(t).CleanTapbacks(ctx, f.st, f.srcID, true)
 	require.ErrorContains(t, err, "column")
 	assert.Empty(t, reads)
+}
+
+func TestTapbackCleanupVerifiedZeroVsDisjoint(t *testing.T) {
+	ctx := t.Context()
+	f := newEvidenceFixture(t)
+	testutil.AddIMessageTapbackColumns(t, f.chat)
+	for _, disjoint := range []bool{false, true} {
+		if disjoint {
+			_, err := f.chat.ExecContext(ctx, `UPDATE message SET ROWID=ROWID+100, guid='other-' || guid`)
+			require.NoError(t, err)
+		}
+		for _, preview := range []bool{true, false} {
+			plan, err := f.client(t).CleanTapbacks(ctx, f.st, f.srcID, preview)
+			require.NoError(t, err)
+			assert.Equal(t, disjoint, plan.Unverified, "preview=%t", preview)
+			assert.Empty(t, plan.MessageIDs)
+		}
+	}
 }
 
 func TestTapbackCleanupRejectsConflictingCursorAnchor(t *testing.T) {

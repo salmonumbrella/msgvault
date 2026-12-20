@@ -3272,6 +3272,7 @@ trees, and voice notes.
 
 | Flag | Default | Description |
 |---|---|---|
+| `--source-id` | — | Select an active Apple Messages source by positive ID for cleanup preview or apply only |
 | `--clean-tapbacks` | `false` | Preview cleanup of standalone reaction messages |
 | `--apply` | `false` | With `--clean-tapbacks`, record reactions and hide represented messages |
 | `--undo` | — | With `--clean-tapbacks`, restore messages from a cleanup batch |
@@ -3300,7 +3301,13 @@ msgvault import-imessage --clean-tapbacks --apply
 msgvault import-imessage --clean-tapbacks --undo <batch>
 ```
 
-Use the original `--db-path` and `--me`. Omit filters, limits, contact and
+Preview and apply prefer the newest active non-local source, then the local
+source. To clean another archive, pass the same `--source-id <id>` and original
+`--db-path` and `--me` to both commands. Merged sources are retired. Undo
+uses the batch alone. If neither a saved cursor nor an archived reaction
+matches by ROWID and GUID, cleanup reports unverified overlap and stops.
+
+Omit filters, limits, contact and
 attachment options. Preview and apply skip missing or unverifiable messages.
 An unmatched removal skips that sender’s entire history on that target,
 even a later add. Other senders remain eligible.

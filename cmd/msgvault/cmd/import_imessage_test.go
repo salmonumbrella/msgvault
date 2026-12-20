@@ -496,6 +496,69 @@ func TestTapbackCleanupCLI(t *testing.T) {
 	}
 }
 
+func TestTapbackCleanupSelectOlderSource(t *testing.T) {
+	ctx := t.Context()
+	home := t.TempDir()
+	st := testutil.NewSQLiteTestStoreAt(t, filepath.Join(home, "msgvault.db"))
+	seed := func(name string) (int64, string) {
+		t.Helper()
+		src, err := st.GetOrCreateSource(sourceTypeAppleMessages, name)
+		require.NoError(t, err)
+		path, chat := testutil.NewIMessageChatDB(t)
+		_, err = chat.ExecContext(ctx, `INSERT INTO message(guid,date,text) VALUES
+ (?,700000000,'Photo'), (?,700000001,'Loved photo')`, name+"-photo", name+"-heart")
+		require.NoError(t, err)
+		c, err := imessage.NewClient(ctx, path)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.Close() })
+		summary, err := c.ImportWithProgress(ctx, st, src.ID, nil)
+		require.NoError(t, err)
+		require.Equal(t, 2, summary.MessagesAdded)
+		testutil.AddIMessageTapbackColumns(t, chat)
+		_, err = chat.ExecContext(ctx, `UPDATE message SET associated_message_guid=?, associated_message_type=2000 WHERE ROWID=2`, name+"-photo")
+		require.NoError(t, err)
+		return src.ID, path
+	}
+	older, path := seed("older")
+	newer, _ := seed("newer")
+	args := []string{"--clean-tapbacks", "--source-id", strconv.FormatInt(older, 10), "--db-path", path}
+	t.Run("preview", func(t *testing.T) {
+		output, err := executeImessageImport(t, home, args...)
+		require.NoError(t, err)
+		assert.Contains(t, output, "Would hide 1")
+	})
+	output, err := executeImessageImport(t, home, append(args, "--apply", "--no-build-cache")...)
+	require.NoError(t, err)
+	assert.Contains(t, output, "Hid 1")
+	for _, id := range []int64{older, newer} {
+		var hidden bool
+		require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT deleted_at IS NOT NULL FROM messages
+ WHERE source_id=? AND source_message_id='2'`, id).Scan(&hidden))
+		assert.Equal(t, id == older, hidden, "source %d", id)
+	}
+}
+
+func TestTapbackCleanupUnavailableSource(t *testing.T) {
+	ctx := t.Context()
+	home := t.TempDir()
+	st := testutil.NewSQLiteTestStoreAt(t, filepath.Join(home, "msgvault.db"))
+	active, err := st.GetOrCreateSource(sourceTypeAppleMessages, "active")
+	require.NoError(t, err)
+	retired, err := st.GetOrCreateSource(sourceTypeAppleMessages, "retired")
+	require.NoError(t, err)
+	_, err = st.MergeSourcesContext(ctx, store.MergeSourcesRequest{FromSourceID: retired.ID, IntoSourceID: active.ID})
+	require.NoError(t, err)
+	other, err := st.GetOrCreateSource("gmail", "other@example.test")
+	require.NoError(t, err)
+	for _, id := range []int64{retired.ID, other.ID, other.ID + 1} {
+		t.Run(strconv.FormatInt(id, 10), func(t *testing.T) {
+			_, err := executeImessageImport(t, home, "--clean-tapbacks", "--source-id", strconv.FormatInt(id, 10),
+				"--db-path", filepath.Join(home, "missing.db"))
+			require.ErrorContains(t, err, "not an active Apple Messages source")
+		})
+	}
+}
+
 func TestTapbackCleanupFlags(t *testing.T) {
 	t.Run("reject separated false", func(t *testing.T) {
 		restoreImessageFlags(t)
@@ -511,7 +574,14 @@ func TestTapbackCleanupFlags(t *testing.T) {
 		require.NoError(t, validateImessageFlags(cmd, cmd.Flags().Args()))
 		assert.False(t, applyTapbacks)
 	})
-	for _, args := range [][]string{{"--apply"}, {"--undo", "batch"}, {"--clean-tapbacks", "--apply", "--undo", "batch"}, {"--clean-tapbacks", "--limit=1"}, {"--clean-tapbacks", "--after=2020-01-01"}} {
+	for _, args := range [][]string{
+		{"--source-id=1"},
+		{"--clean-tapbacks", "--source-id=0"},
+		{"--clean-tapbacks", "--apply", "--source-id=-1"},
+		{"--clean-tapbacks", "--source-id=1", "--undo", "batch"},
+		{"--apply"}, {"--undo", "batch"}, {"--clean-tapbacks", "--apply", "--undo", "batch"},
+		{"--clean-tapbacks", "--limit=1"}, {"--clean-tapbacks", "--after=2020-01-01"},
+	} {
 		t.Run(fmt.Sprint(args), func(t *testing.T) {
 			restoreImessageFlags(t)
 			require.NoError(t, importImessageCmd.ParseFlags(args))

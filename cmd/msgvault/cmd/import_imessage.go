@@ -29,6 +29,7 @@ import (
 var (
 	cleanTapbacks, applyTapbacks bool
 	undoTapbacks                 string
+	tapbackSourceID              int64
 
 	importImessageDBPath        string
 	importImessageBefore        string
@@ -81,6 +82,14 @@ Examples:
 
 // Validate cleanup and import options before opening the store.
 func validateImessageFlags(cmd *cobra.Command, _ []string) error {
+	if cmd.Flags().Changed("source-id") {
+		if !cleanTapbacks || cmd.Flags().Changed("undo") {
+			return usageErr(cmd, errors.New("--source-id requires --clean-tapbacks preview or apply"))
+		}
+		if tapbackSourceID <= 0 {
+			return usageErr(cmd, errors.New("--source-id must be positive"))
+		}
+	}
 	if !cleanTapbacks && (applyTapbacks || cmd.Flags().Changed("undo")) {
 		return usageErr(cmd, errors.New("--apply and --undo require --clean-tapbacks"))
 	}
@@ -572,6 +581,7 @@ func resolveImessageSource(s *store.Store) (*store.Source, error) {
 }
 
 func init() {
+	importImessageCmd.Flags().Int64Var(&tapbackSourceID, "source-id", 0, "active Apple Messages source ID for --clean-tapbacks preview or apply")
 	importImessageCmd.Flags().BoolVar(&cleanTapbacks, "clean-tapbacks", false, "preview cleanup of archived standalone reactions")
 	importImessageCmd.Flags().BoolVar(&applyTapbacks, "apply", false, "record reactions and hide represented messages with --clean-tapbacks")
 	importImessageCmd.Flags().StringVar(&undoTapbacks, "undo", "", "restore messages hidden by a --clean-tapbacks batch")
@@ -618,6 +628,21 @@ func init() {
 	rootCmd.AddCommand(importImessageCmd)
 }
 
+func tapbackCleanupSource(ctx context.Context, s *store.Store, id int64) (*store.Source, error) {
+	sources, err := s.ListSourcesContext(ctx, sourceTypeAppleMessages)
+	if err != nil {
+		return nil, err
+	}
+	if id != 0 {
+		sources = slices.DeleteFunc(sources, func(src *store.Source) bool { return src.ID != id })
+	}
+	src := store.SelectImessageSource(sources)
+	if id != 0 && src == nil {
+		return nil, fmt.Errorf("source %d is not an active Apple Messages source", id)
+	}
+	return src, nil
+}
+
 func runTapbackCleanup(ctx context.Context, state *invocation) error {
 	open := openReadOnlyStoreForInvocation
 	if applyTapbacks || undoTapbacks != "" {
@@ -636,11 +661,10 @@ func runTapbackCleanup(ctx context.Context, state *invocation) error {
 		}
 		fmt.Printf("Restored %d standalone messages. Target reactions are unchanged.\n", changed)
 	} else {
-		sources, err := s.ListSourcesContext(ctx, sourceTypeAppleMessages)
+		src, err := tapbackCleanupSource(ctx, s, tapbackSourceID)
 		if err != nil {
 			return err
 		}
-		src := store.SelectImessageSource(sources)
 		if src == nil {
 			fmt.Println("No iMessage source. 0 messages to hide.")
 			return nil

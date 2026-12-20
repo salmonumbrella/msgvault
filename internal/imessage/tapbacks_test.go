@@ -107,6 +107,21 @@ func TestImportTapbacks(t *testing.T) {
 	}
 }
 
+func TestImportTapbacksResumeIgnoresOldTargetType(t *testing.T) {
+	ctx := t.Context()
+	f := newTapbackFixture(t)
+	c := f.client(t)
+	first := f.importChat(t, c)
+	// Resolving an already archived target needs only its GUID and ROWID.
+	_, err := f.chat.ExecContext(ctx, `UPDATE message SET associated_message_type='unreadable' WHERE guid='target';
+ INSERT INTO message (guid, date, associated_message_guid, associated_message_type)
+ VALUES ('heart', 700000001, 'target', 2000)`)
+	require.NoError(t, err)
+	c.ResumeAfter(ctx, first.LastROWID, first.LastGUID)
+	f.importChat(t, c)
+	f.assertTapbacks(t, tapbackResult{"peer@example.test", "love"})
+}
+
 func TestImportTapbacksResumedEmojiAndOrdering(t *testing.T) {
 	f := newTapbackFixture(t)
 	_, err := f.chat.ExecContext(t.Context(), `INSERT INTO message (guid, date, text) VALUES ('other', 700000001, 'second')`)

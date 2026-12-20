@@ -631,7 +631,7 @@ func (s *Store) StoredMessagesContext(
 
 // TapbackMessagesContext excludes hidden messages and archive-only merge copies.
 func (s *Store) TapbackMessagesContext(ctx context.Context, sourceID int64, rawFormat string, keys []string) (map[string]StoredMessage, error) {
-	return s.storedMessages(ctx, sourceID, rawFormat, keys, ` AND m.deleted_at IS NULL
+	return s.storedMessages(ctx, sourceID, rawFormat, keys, " AND "+LiveMessagesWhere("m", false)+`
  AND NOT EXISTS (SELECT 1 FROM source_merge_archive_only_messages am WHERE am.message_id = m.id)`)
 }
 

@@ -49,10 +49,6 @@ func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int
 	if err != nil {
 		return TapbackCleanup{}, err
 	}
-	if !check.hasDBFirst {
-		plan.Unverified = true
-		return plan.TapbackCleanup, nil
-	}
 	groups := map[string][]messageRow{}
 	var after int64
 	for {
@@ -91,6 +87,9 @@ func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int
 			plan.archived[msg.ROWID] = item
 			plan.Outcomes[msg.ROWID] = "missing, ambiguous or hidden target"
 		}
+	}
+	if !check.cursorMatched && len(plan.archived) == 0 {
+		return TapbackCleanup{Unverified: true}, nil
 	}
 	delete(groups, "")
 	for target, events := range groups {
@@ -174,7 +173,8 @@ func (p *tapbackCleanup) resolve(msg messageRow) (string, int64, error) {
 }
 
 // Only replay senders with a visible, verified standalone message.
-func (p *tapbackCleanup) candidates(events []messageRow, invalid map[int64]string) []messageRow {
+func (p *tapbackCleanup) candidates(events []messageRow) ([]messageRow, map[int64]string) {
+	invalid := map[int64]string{}
 	selected := map[int64]bool{}
 	for _, msg := range events {
 		pid := p.senders[msg.ROWID]
@@ -190,7 +190,7 @@ func (p *tapbackCleanup) candidates(events []messageRow, invalid map[int64]strin
 		}
 		selected[pid] = true
 	}
-	return slices.DeleteFunc(events, func(msg messageRow) bool { return !selected[p.senders[msg.ROWID]] })
+	return slices.DeleteFunc(events, func(msg messageRow) bool { return !selected[p.senders[msg.ROWID]] }), invalid
 }
 
 func (p *tapbackCleanup) record(events []messageRow, invalid map[int64]string, last map[int64]appliedTapback) {

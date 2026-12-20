@@ -126,9 +126,15 @@ func (c *Client) tapbackRowIDs(ctx context.Context, targets []string, cleanup bo
 		args[i] = guid
 	}
 	in := strings.Repeat("?,", len(args)-1) + "?"
-	query := `SELECT guid, MIN(ROWID), MAX(associated_message_type) FROM message WHERE guid IN (` + in + `) GROUP BY guid`
+	var guid string
+	var id int64
+	var code *int64
+	dest := []any{&guid, &id}
+	grouped := ` FROM message WHERE guid IN (` + in + `) GROUP BY guid`
+	query := `SELECT guid, MIN(ROWID)` + grouped
 	if cleanup {
-		query += ` HAVING COUNT(*) = 1`
+		query = `SELECT guid, MIN(ROWID), MAX(associated_message_type)` + grouped + ` HAVING COUNT(*) = 1`
+		dest = append(dest, &code)
 	}
 	rows, err := c.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -137,10 +143,7 @@ func (c *Client) tapbackRowIDs(ctx context.Context, targets []string, cleanup bo
 	defer func() { _ = rows.Close() }()
 	ids := make(map[string]int64, len(targets))
 	for rows.Next() {
-		var guid string
-		var id int64
-		var code *int64
-		if err := rows.Scan(&guid, &id, &code); err != nil {
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		if !cleanup || !isTapback(code) {
@@ -314,9 +317,9 @@ func (data *tapbackMetadata) apply(
 		return err
 	}
 	e := data.Evidence
-	invalid := map[int64]string{}
+	var invalid map[int64]string
 	if cleanup != nil {
-		events = cleanup.candidates(events, invalid)
+		events, invalid = cleanup.candidates(events)
 		resolve = cleanup.resolve
 	}
 	seen := make(map[string]int, len(e.Events))
@@ -466,7 +469,7 @@ func (e *tapbackEvidence) replay(actors map[string]int64, invalid map[int64]stri
 			latest[pid] = event
 			before := states[pid]
 			states[pid] = foldTapback(before, event, pid)
-			if event.Code >= 3000 && before == states[pid] {
+			if invalid != nil && event.Code >= 3000 && before == states[pid] {
 				invalid[pid] = "unmatched removal"
 			}
 		}
