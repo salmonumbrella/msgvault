@@ -143,10 +143,10 @@ func draftToolHandler(command, positional string) catalogToolHandler {
 				}
 				request.IdentifierReview = review.Token
 				if review.Incomplete {
-					findings = append(findings, draftFinding{Finding: sensitive.Finding{Kind: "identifier_history_incomplete", Hint: "review " + review.Token[:12]}})
+					findings = append(findings, draftFinding{Kind: "identifier_history_incomplete", Hint: "review " + review.Token[:12]})
 				}
 				if review.Pending {
-					findings = append(findings, draftFinding{Finding: sensitive.Finding{Kind: "identifier_change", Hint: "review " + review.Token[:12]}})
+					findings = append(findings, draftFinding{Kind: "identifier_change", Hint: "review " + review.Token[:12]})
 				}
 			}
 		}
