@@ -1,0 +1,149 @@
+package mcp
+
+import (
+	"encoding/json/v2"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/peoplebrowser"
+	"go.kenn.io/msgvault/internal/query/querytest"
+	"go.kenn.io/msgvault/internal/store"
+)
+
+func recallFixture(groups ...peoplebrowser.AttributeGroup) *recordingPeopleBackend {
+	return &recordingPeopleBackend{attributes: &peoplebrowser.Attributes{PersonID: 7, Groups: groups}}
+}
+
+func recallText(id, seconds int64, text string) store.PersonAttributeValue {
+	return store.PersonAttributeValue{ID: id, CreatedAt: time.Unix(seconds, 0), Value: store.AttributeValue{Type: store.AttributeValueText, Text: &text}}
+}
+
+func callRecall(t *testing.T, b *recordingPeopleBackend, args map[string]any) personRecallResponse {
+	t.Helper()
+	args["person_id"] = 7
+	raw := rawCallTool(t, peopleToolOptions(b), ToolRecallPersonFacts, args)
+	task5AssertRawJSONParity(t, raw)
+	text := raw["content"].([]any)[0].(map[string]any)["text"].(string)
+	if limit, ok := args["max_bytes"].(int); ok {
+		require.LessOrEqual(t, len(text), limit)
+	}
+	var result personRecallResponse
+	require.NoError(t, json.Unmarshal([]byte(text), &result))
+	assert.Equal(t, int64(7), result.PersonID)
+	return result
+}
+
+func TestMCPRecallPersonFactsRanking(t *testing.T) {
+	b := recallFixture(peoplebrowser.AttributeGroup{Current: []store.PersonAttributeValue{
+		recallText(5, 5, "news"),
+		recallText(4, 5, "weather"),
+		recallText(3, 3, "travel travel travel"),
+		recallText(2, 1, "Travel café"),
+		recallText(1, 2, "travel"),
+	}})
+	for _, tc := range []struct {
+		q    string
+		want []int64
+	}{
+		{"", []int64{5, 4, 3, 2, 1}},
+		{"!?", []int64{5, 4, 3, 2, 1}},
+		{"trav", []int64{4, 5, 3, 1, 2}},
+		{"travel travel CAFE\u0301", []int64{2, 4, 1, 5, 3}},
+		{"weather news travel", []int64{1, 4, 2, 5, 3}},
+	} {
+		args := map[string]any{}
+		if tc.q != "" {
+			args["query"] = tc.q
+		}
+		result := callRecall(t, b, args)
+		var ids []int64
+		for _, r := range result.Rows {
+			ids = append(ids, r.ValueID)
+		}
+		assert.Equal(t, tc.want, ids, tc.q)
+		assert.Zero(t, result.Dropped)
+		assert.False(t, result.Truncated)
+	}
+}
+
+func TestMCPRecallPersonFactsBudget(t *testing.T) {
+	values := []store.PersonAttributeValue{recallText(1, 1, "travel \"東京\"")}
+	for id := int64(2); id <= 10; id++ {
+		values = append(values, recallText(id, id, "news"))
+	}
+	hidden := []store.PersonAttributeValue{recallText(11, 12, "travel secret")}
+	b := recallFixture(
+		peoplebrowser.AttributeGroup{Definition: store.AttributeDefinition{IsSensitive: true}, Current: hidden},
+		peoplebrowser.AttributeGroup{Definition: store.AttributeDefinition{UniversalID: store.AttributeUniversalIDNotes}, Current: hidden},
+		peoplebrowser.AttributeGroup{Current: values})
+	full := callRecall(t, b, map[string]any{"query": "travel"})
+	require.Len(t, full.Rows, 10)
+	assert.Equal(t, int64(1), full.Rows[0].ValueID)
+	assert.Equal(t, int64(10), full.Rows[1].ValueID)
+	for _, n := range []int{0, 1, 2, 10} {
+		want := personRecallResponse{PersonID: 7, Rows: full.Rows[:n], Dropped: 10 - n, Truncated: n != 10}
+		encoded, err := json.Marshal(want)
+		require.NoError(t, err)
+		got := callRecall(t, b, map[string]any{"query": "travel", "max_bytes": len(encoded)})
+		assert.Equal(t, want, got)
+		if n == 0 {
+			raw := rawCallTool(t, peopleToolOptions(b), ToolRecallPersonFacts, map[string]any{"person_id": 7, "max_bytes": len(encoded) - 1})
+			assert.Contains(t, toolErrorTextFromResult(t, raw), "max_bytes")
+			continue
+		}
+		short := callRecall(t, b, map[string]any{"query": "travel", "max_bytes": len(encoded) - 1})
+		assert.Equal(t, full.Rows[:n-1], short.Rows)
+		assert.Equal(t, 11-n, short.Dropped)
+		assert.True(t, short.Truncated)
+	}
+	empty := callRecall(t, recallFixture(), map[string]any{"max_bytes": 100})
+	assert.Empty(t, empty.Rows)
+	assert.False(t, empty.Truncated)
+}
+
+func TestMCPRecallPersonFactsValues(t *testing.T) {
+	b := recallFixture(peoplebrowser.AttributeGroup{
+		Definition: store.AttributeDefinition{Label: "\x1b[31mTrip", Slug: "travel_plans"},
+		Current: []store.PersonAttributeValue{
+			{ID: 1, Value: store.AttributeValue{Type: store.AttributeValueDate, Date: new("2026-03-07")}},
+			{ID: 2, Value: store.AttributeValue{Type: store.AttributeValueJSON, JSON: []byte(`{"x":1}`)}},
+			{ID: 3, Value: store.AttributeValue{Type: store.AttributeValueRecordReference, RecordType: new("person"), RecordID: new(int64(8))}},
+			{ID: 4, Value: store.AttributeValue{Type: store.AttributeValueRecordReference, RecordType: new("organization"), RecordID: new(int64(9))}},
+		}})
+	raw := rawCallTool(t, peopleToolOptions(b), ToolRecallPersonFacts, map[string]any{"person_id": 7})
+	rows := toolStructuredContent(t, raw)["rows"].([]any)
+	require.Len(t, rows, 4)
+	for i, value := range []string{"2026-03-07", `{"x":1}`, "person:8", "organization:9"} {
+		assert.Equal(t, map[string]any{"value_id": float64(i + 1), "untrusted_text": map[string]any{
+			"label": "Trip", "slug": "travel_plans", "type": []string{"date", "json", "record_reference", "record_reference"}[i], "value": value,
+		}}, rows[i])
+	}
+	assert.Equal(t, int64(7), b.attributesPersonID)
+}
+
+func TestMCPRecallPersonFactsContract(t *testing.T) {
+	withoutPeople := toolsByName(t, rawListTools(t, ServeOptions{Engine: &querytest.MockEngine{}}, true))
+	assert.NotContains(t, withoutPeople, ToolRecallPersonFacts)
+	b := recallFixture()
+	opts := peopleToolOptions(b)
+	listed := toolsByName(t, rawListTools(t, opts, false))
+	tool := listed[ToolRecallPersonFacts]
+	assert.Equal(t, []string{"max_bytes", "person_id", "query"}, toolPropertyNames(t, tool))
+	assert.Equal(t, true, toolReadOnlyHint(t, tool))
+	assert.Contains(t, tool, "outputSchema")
+	for _, args := range []map[string]any{
+		{},
+		{"person_id": 0},
+		{"person_id": 7, "query": 1},
+		{"person_id": 7, "max_bytes": 0},
+		{"person_id": 7, "max_bytes": 1.5},
+		{"person_id": 7, "max_bytes": 1 << 53}} {
+		assert.Equal(t, true, rawCallTool(t, opts, ToolRecallPersonFacts, args)["isError"], "%v", args)
+	}
+	assert.Zero(t, b.attributesPersonID)
+	b.attributesErr = codedPeopleError{code: "person_profile_not_found"}
+	missing := rawCallTool(t, opts, ToolRecallPersonFacts, map[string]any{"person_id": 404})
+	assert.Contains(t, toolErrorTextFromResult(t, missing), personProfileNotFoundMessage)
+}

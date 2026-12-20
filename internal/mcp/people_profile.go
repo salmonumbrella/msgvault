@@ -297,6 +297,10 @@ func (h *handlers) getPersonProfile(ctx context.Context, req toolRequest) (*tool
 	return jsonResult(personProfileResponse(*profile))
 }
 
+func profileAttributeVisible(definition store.AttributeDefinition) bool {
+	return !definition.IsSensitive && definition.UniversalID != store.AttributeUniversalIDNotes
+}
+
 func personProfileResponse(profile peoplebrowser.PersonProfile) getPersonProfileResponse {
 	response := getPersonProfileResponse{
 		SenderCeilingReadout: profile.Person.SenderCeilingReadout,
@@ -325,7 +329,7 @@ func personProfileResponse(profile peoplebrowser.PersonProfile) getPersonProfile
 	response.LastTalked.Brief = personProfileBriefResponse(profile.Brief)
 	for _, group := range profile.Attributes {
 		definition := group.Definition
-		if definition.IsSensitive || definition.UniversalID == store.AttributeUniversalIDNotes {
+		if !profileAttributeVisible(definition) {
 			continue
 		}
 		if definition.UniversalID == store.AttributeUniversalIDPrimaryChannel {

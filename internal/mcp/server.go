@@ -74,6 +74,7 @@ const (
 	ToolListRelationships         = "list_relationships"
 	ToolGetPersonNotes            = "get_person_notes"
 	ToolGetPersonProfile          = "get_person_profile"
+	ToolRecallPersonFacts         = "recall_person_facts"
 	ToolGetPersonRelationship     = "get_person_relationship"
 	ToolGetPersonAgenda           = "get_person_agenda"
 	ToolPreviewPersonTiers        = "preview_person_tiers"
