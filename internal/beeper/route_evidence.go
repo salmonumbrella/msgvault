@@ -119,18 +119,17 @@ func directPeerProof(e store.MessagingRouteEvidence, items []Participant, keys [
 			var err error
 			switch a.Kind {
 			case store.ContactAddressPhone:
-				if !strings.HasPrefix(strings.TrimSpace(a.Value), "+") {
-					continue
-				}
 				normalized, err = apiimport.NormalizePhone("phone", a.Value)
 			case store.ContactAddressEmail:
 				normalized, err = apiimport.NormalizeEmail("email", a.Value)
 			default:
 				continue
 			}
-			if err == nil {
-				proof.AddressRefs = append(proof.AddressRefs, e.BeeperAddressReference(proof.ParticipantID, provider, a.Kind, normalized))
+			// Dropping a supplied address could hide a different owner.
+			if err != nil || (a.Kind == store.ContactAddressPhone && !strings.HasPrefix(strings.TrimSpace(a.Value), "+")) {
+				return nil
 			}
+			proof.AddressRefs = append(proof.AddressRefs, e.BeeperAddressReference(proof.ParticipantID, provider, a.Kind, normalized))
 		}
 	}
 	return proof

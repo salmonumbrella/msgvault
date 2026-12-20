@@ -102,6 +102,7 @@ func checkPreviewImport(t *testing.T, network string) {
 	}
 	f.addChat(chat)
 	imp, st := previewImporter(t, f, network)
+	provider := imp.client.http.Transport
 	ctx := t.Context()
 	_, err := imp.Import(ctx, ImportOptions{AccountID: network, NoMedia: true})
 	require.NoError(t, err)
@@ -110,11 +111,11 @@ func checkPreviewImport(t *testing.T, network string) {
 	require.NoError(t, err)
 	person, _, err := st.CreatePersonFromParticipant(pid)
 	require.NoError(t, err)
-	add := func(personID int64) {
+	add := func(personID int64, kind store.ContactAddressKind, value string) {
 		_, err := st.AddPersonContactPointContext(ctx, personID, store.PersonContactPointInput{AddressKind: kind, OriginalValue: value, Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
 		require.NoError(t, err)
 	}
-	add(person.ID)
+	add(person.ID, kind, value)
 	check := func(action string) {
 		page, err := st.PreviewBeeperContext(ctx, person.VCardUID)
 		require.NoError(t, err)
@@ -134,15 +135,30 @@ func checkPreviewImport(t *testing.T, network string) {
 		return
 	}
 	check("propose_link")
-	if network != "signal" {
+	if network != "imessage" && network != "signal" {
 		return
 	}
-	check("propose_link")
+	otherID, err := st.EnsureParticipantByIdentifier("email", "other@example.test", "Other")
+	require.NoError(t, err)
+	other, _, err := st.CreatePersonFromParticipant(otherID)
+	require.NoError(t, err)
+	offline := imp.client.http.Transport
+	if network == "imessage" {
+		add(other.ID, store.ContactAddressPhone, "+12025550123")
+		peer["phoneNumber"] = "0012025550123"
+		for range 2 {
+			imp.client.http.Transport = provider
+			_, err = imp.Import(ctx, ImportOptions{AccountID: network, NoMedia: true, Full: true})
+			require.NoError(t, err)
+			imp.client.http.Transport = offline
+			check("sync_required")
+		}
+		return
+	}
 	after, err := st.GetPersonMessagingRoutesContext(ctx, store.PersonMessagingRouteQuery{PersonUID: person.VCardUID})
 	require.NoError(t, err)
 	assert.Equal(t, before.Routes, after.Routes)
 	assert.Equal(t, before.ContactPoints, after.ContactPoints)
-	offline := imp.client.http.Transport
 	for _, state := range []struct{ status, network, want string }{
 		{"connecting", "signal", "sync_required"},
 		{"backfilling", "signal", "sync_required"},
@@ -164,11 +180,7 @@ func checkPreviewImport(t *testing.T, network string) {
 		imp.client.http.Transport = offline
 		check(state.want)
 	}
-	otherID, err := st.EnsureParticipantByIdentifier("email", "other@example.test", "Other")
-	require.NoError(t, err)
-	other, _, err := st.CreatePersonFromParticipant(otherID)
-	require.NoError(t, err)
-	add(other.ID)
+	add(other.ID, kind, value)
 	check("review")
 }
 
