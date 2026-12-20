@@ -384,6 +384,24 @@ Delegated sessions select tools from the grant's sources and permissions. They
 require daemon API schema 3.9.0 or newer. Upgrade the daemon when the bridge
 requests it.
 
+With daemon API schema 5.114.0 or newer, grant `person.read` alone or
+alongside message reads. A saved person is visible if a linked participant
+sent or received a message or belonged to a conversation in a granted
+source. Incoming sender restrictions cannot be combined with this permission.
+
+- Call `list_directory_people` or `GET /api/v1/people/directory` to browse IDs
+  and saved names with `limit`, `cursor` and optional `sort=name`.
+- Pass a `person_id` to `get_person_profile` for the saved name, emails and
+  phone numbers. The HTTP API returns the ID, name and matching participant
+  IDs at `GET /api/v1/people/{id}`. Fetch archived identities separately at
+  `GET /api/v1/people/{id}/identities`. Each value requires an observation
+  or recipient address in a granted source.
+
+Both HTTP detail routes return the same 404 for hidden and missing people.
+Search filters, UID lookups, activity, cadence, tracking and briefs remain
+unavailable. Required metadata fields such as revision and timestamps use
+empty or zero values. Scoped profiles have no revision ETag.
+
 With optional write flags off, the default stdio `tools/list` response budget
 (including output schemas) is capped in tests at 267,380 bytes for an mbox-only
 archive and 330,913 bytes with every family available.

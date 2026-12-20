@@ -223,6 +223,12 @@ func operationCatalog(opts ServeOptions, _ *handlers) []toolDefinition {
 	if opts.DelegatedOnly && opts.Engine != nil {
 		for _, definition := range stableOperationCatalogs.get(capabilitiesFor(opts)) {
 			if permission, ok := agentToolPermission(definition.name); ok && slices.Contains(opts.GrantPermissions, string(permission)) {
+				switch definition.name {
+				case ToolGetPersonProfile:
+					definition = scopedPersonProfileDefinition()
+				case ToolListDirectoryPeople:
+					definition = scopedDirectoryPeopleDefinition()
+				}
 				definitions = append(definitions, definition)
 			}
 		}
