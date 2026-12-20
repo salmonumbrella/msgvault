@@ -6,6 +6,8 @@ import (
 	"net/mail"
 	"slices"
 	"strings"
+
+	messagemail "github.com/emersion/go-message/mail"
 )
 
 // Envelope is the complete set of bare mailbox addresses approved by the
@@ -21,9 +23,13 @@ type Envelope struct {
 // recipient slice which we sort in place.
 func prepare(raw []byte, approved Envelope) (string, []byte, error) {
 	header, body, ok := bytes.Cut(raw, []byte("\r\n\r\n"))
-	lines := bytes.Count(raw, []byte("\r\n"))
-	if !ok || bytes.IndexByte(raw, 0) >= 0 || lines != bytes.Count(raw, []byte("\n")) || lines != bytes.Count(raw, []byte("\r")) {
+	if !ok {
 		return "", nil, errors.New("expected CRLF message")
+	}
+	for line := range bytes.SplitSeq(raw, []byte("\r\n")) {
+		if len(line) > 998 || bytes.ContainsAny(line, "\r\n\x00") {
+			return "", nil, errors.New("invalid SMTP message line")
+		}
 	}
 	m, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
@@ -34,13 +40,17 @@ func prepare(raw []byte, approved Envelope) (string, []byte, error) {
 	if err != nil || len(h["From"]) != 1 || len(from) != 1 || !mailbox(from[0].Address) || from[0].Address != approved.From {
 		return "", nil, errors.New("unapproved From")
 	}
-	id := h.Get("Message-ID")
-	if len(h["Message-Id"]) != 1 || !strings.HasPrefix(id, "<") || !strings.HasSuffix(id, ">") || !mailbox(id[1:len(id)-1]) {
+	fields := messagemail.HeaderFromMap(h)
+	ids, err := fields.MsgIDList("Message-ID")
+	if err != nil || len(h["Message-Id"]) != 1 || len(ids) != 1 {
 		return "", nil, errors.New("invalid Message-ID")
 	}
 	var recipients []string
 	for _, key := range []string{"To", "Cc", "Bcc"} {
 		for _, value := range h[key] {
+			if key == "Bcc" && value == "" {
+				continue
+			}
 			addresses, err := mail.ParseAddressList(value)
 			if err != nil {
 				return "", nil, errors.New("invalid recipient list")
@@ -83,10 +93,7 @@ func prepare(raw []byte, approved Envelope) (string, []byte, error) {
 	}
 	wire.WriteString("\r\n")
 	wire.Write(body)
-	if len(body) > 0 && !bytes.HasSuffix(body, []byte("\r\n")) {
-		wire.WriteString("\r\n")
-	}
-	return id[1 : len(id)-1], wire.Bytes(), nil
+	return ids[0], wire.Bytes(), nil
 }
 
 // net/mail unquotes local parts. Only accept bare ASCII addr-specs that

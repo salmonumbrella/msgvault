@@ -53,18 +53,40 @@ func TestPrepare(t *testing.T) {
 	}
 }
 
-func TestFinalLine(t *testing.T) {
-	header, _, _ := strings.Cut(message, "MIME-Version:")
-	header += "Content-Transfer-Encoding: quoted-printable\r\n\r\n"
-	for _, tc := range []struct{ body, want string }{
-		{"", ""},
-		{"draft", "draft\r\n"},
-		{"draft\r\n", "draft\r\n"},
-		{"draft\r\n\r\n", "draft\r\n\r\n"},
+func TestEmptyBcc(t *testing.T) {
+	raw := strings.Replace(message, blind, "Bcc:\r\n", 1)
+	approved := Envelope{From: from, Recipients: []string{"to@example.org", "cc@example.org"}}
+	_, wire, err := prepare([]byte(raw), approved)
+	require.NoError(t, err)
+	assert.Equal(t, strings.Replace(message, blind, "", 1), string(wire))
+	_, _, err = prepare([]byte(raw), approval())
+	assert.Error(t, err)
+}
+
+func TestMessageID(t *testing.T) {
+	for _, invalid := range []string{"<one@example.org> <two@example.org>", "<one@two@three>", "<reply@[bad literal]>", "<reply@[unclosed>"} {
+		_, _, err := prepare([]byte(strings.Replace(message, "<reply@example.org>", invalid, 1)), approval())
+		assert.Errorf(t, err, "%s", invalid)
+	}
+	raw := strings.Replace(message, "<reply@example.org>", "<reply@[local]>", 1)
+	id, _, err := prepare([]byte(raw), approval())
+	require.NoError(t, err)
+	assert.Equal(t, "reply@[local]", id)
+}
+
+func TestLineLimit(t *testing.T) {
+	limit := strings.Repeat("é", 499)
+	_, _, err := prepare([]byte("X: "+strings.Repeat("a", 995)+"\r\n"+message+limit), approval())
+	require.NoError(t, err)
+	for name, raw := range map[string]string{
+		"header": "X: " + strings.Repeat("a", 996) + "\r\n" + message,
+		"body":   message + limit + "x\r\nnext\r\n",
+		"final":  message + limit + "x",
 	} {
-		_, wire, err := prepare([]byte(header+tc.body), approval())
-		require.NoError(t, err)
-		assert.Equal(t, strings.Replace(header, blind, "", 1)+tc.want, string(wire))
+		t.Run(name, func(t *testing.T) {
+			_, _, err := prepare([]byte(raw), approval())
+			assert.Error(t, err)
+		})
 	}
 }
 
@@ -105,6 +127,8 @@ func fixtureTLS(t *testing.T) (*tls.Config, *tls.Config) {
 }
 
 func TestSubmission(t *testing.T) {
+	draft, _, _ := strings.Cut(message, "MIME-Version:")
+	draft += "Content-Transfer-Encoding: quoted-printable\r\n\r\n"
 	const accepted = "250 accepted"
 	const utfHeader = "Subject: café\r\n"
 	for _, tc := range []struct {
@@ -112,10 +136,16 @@ func TestSubmission(t *testing.T) {
 		startTLS           bool
 		final              string
 		prefix, suffix     string
+		raw                string
 		extensions, params string
 		missing            string
 	}{
 		{name: "accepted", final: accepted},
+		{name: "empty body", raw: draft, final: accepted},
+		{name: "unterminated body", raw: draft + "draft", final: accepted},
+		{name: "terminated body", raw: draft + "draft\r\n", final: accepted},
+		{name: "trailing blank line", raw: draft + "draft\r\n\r\n", final: accepted},
+		{name: "dot at line limit", raw: draft + "." + strings.Repeat("a", 997), final: accepted},
 		{name: "upgraded", startTLS: true, final: accepted},
 		{name: "refused recipient"},
 		{name: "rejected", final: "550 rejected"},
@@ -138,7 +168,11 @@ func TestSubmission(t *testing.T) {
 				clientTLS.ServerName = "wrong.example.org"
 			}
 			approved := approval()
-			_, wire, err := prepare([]byte(tc.prefix+message+tc.suffix), approved)
+			raw := tc.raw
+			if raw == "" {
+				raw = tc.prefix + message + tc.suffix
+			}
+			_, wire, err := prepare([]byte(raw), approved)
 			require.NoError(t, err)
 			result := make(chan error, 1)
 			go func() {
@@ -210,7 +244,7 @@ func TestSubmission(t *testing.T) {
 			}
 			expect("DATA")
 			send("354 proceed")
-			for line := range strings.SplitSeq(strings.TrimSuffix(string(wire), "\r\n"), "\r\n") {
+			for line := range strings.SplitSeq(strings.TrimSuffix(strings.Replace(raw, blind, "", 1), "\r\n"), "\r\n") {
 				if strings.HasPrefix(line, ".") {
 					line = "." + line
 				}
