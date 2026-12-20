@@ -117,14 +117,20 @@ func followedThreads(ctx context.Context, st *store.Store, sourceID int64) ([]th
 	return threads, nil
 }
 
-func decodeThreadMetadata(raw sql.NullString, state *threadState) bool {
+func threadMetadata(raw sql.NullString) (map[string]jsontext.Value, error) {
 	if !raw.Valid || raw.String == "" {
-		return true
+		return nil, nil
 	}
-	obj := map[string]jsontext.Value{}
-	if err := json.Unmarshal([]byte(raw.String), &obj); err != nil {
+	var obj map[string]jsontext.Value
+	err := json.Unmarshal([]byte(raw.String), &obj)
+	return obj, err
+}
+
+func decodeThreadMetadata(raw sql.NullString, state *threadState) bool {
+	obj, err := threadMetadata(raw)
+	if err != nil {
 		return false
 	}
 	value, ok := obj["github_v1"]
-	return !ok || (value.Kind() == '{' && json.Unmarshal(value, state) == nil)
+	return !ok || json.Unmarshal(value, state) == nil
 }
