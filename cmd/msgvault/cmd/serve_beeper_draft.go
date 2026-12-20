@@ -180,7 +180,7 @@ func (a *storeAPIAdapter) runBeeperDraftCreate(ctx context.Context, grant *agent
 	}
 	if intent.ValidateOnly {
 		if intent.ReplyTo != 0 {
-			if _, _, err := a.beeperReplyNode(ctx, intent.ReplyTo, &output); err != nil {
+			if _, _, err := a.beeperReplyNode(ctx, intent.ReplyTo, "", &output); err != nil {
 				return err
 			}
 		} else {

@@ -33,8 +33,8 @@ type beeperReplyEvidence struct {
 	LinkedMessageID string `json:"linkedMessageID"`
 }
 
-func (a *storeAPIAdapter) beeperReplyNode(ctx context.Context, id int64, output *messageSendOutput) (*store.BeeperReplyNode, *beeperReplyEvidence, error) {
-	node, err := a.store.BeeperReplyNodeContext(ctx, output.SourceID, output.ChatID, id)
+func (a *storeAPIAdapter) beeperReplyNode(ctx context.Context, id int64, nativeID string, output *messageSendOutput) (*store.BeeperReplyNode, *beeperReplyEvidence, error) {
+	node, err := a.store.BeeperReplyNodeContext(ctx, output.SourceID, output.ChatID, id, nativeID)
 	if err != nil && !errors.Is(err, store.ErrMessageNotFound) {
 		return nil, nil, draftReplyError("draft_read_failed", err)
 	}
@@ -57,13 +57,9 @@ func (a *storeAPIAdapter) archivedBeeperReply(ctx context.Context, id int64, thr
 	}
 	seen := map[int64]bool{}
 	var parent *store.BeeperReplyNode
+	var nativeID string
 	for {
-		if seen[id] {
-			p.Gap = "cycle"
-			break
-		}
-		seen[id] = true
-		m, raw, err := a.beeperReplyNode(ctx, id, output)
+		m, raw, err := a.beeperReplyNode(ctx, id, nativeID, output)
 		if err != nil {
 			if parent == nil || !errors.Is(err, store.ErrMessageNotFound) {
 				return nil, err
@@ -71,14 +67,19 @@ func (a *storeAPIAdapter) archivedBeeperReply(ctx context.Context, id int64, thr
 			p.Gap = "missing"
 			break
 		}
+		if seen[m.ID] {
+			p.Gap = "cycle"
+			break
+		}
+		seen[m.ID] = true
 		if parent == nil {
 			parent = m
 			output.ReplyToMessageID = m.SourceMessageID
 		} else {
-			p.Ancestors = append(p.Ancestors, beeperAncestor{ID: id, MessageID: m.SourceMessageID})
+			p.Ancestors = append(p.Ancestors, beeperAncestor{ID: m.ID, MessageID: m.SourceMessageID})
 		}
 		if m.ReplyTo.Valid {
-			id = m.ReplyTo.Int64
+			id, nativeID = m.ReplyTo.Int64, ""
 			continue
 		}
 		if raw == nil {
@@ -88,14 +89,11 @@ func (a *storeAPIAdapter) archivedBeeperReply(ctx context.Context, id int64, thr
 		if raw.LinkedMessageID == "" {
 			break
 		}
-		ids, err := a.store.MessageExistsBatchContext(ctx, output.SourceID, []string{raw.LinkedMessageID})
-		if err != nil {
-			return nil, draftReplyError("draft_read_failed", err)
-		}
-		if id = ids[raw.LinkedMessageID]; id == 0 {
+		if m.RawReanchored {
 			p.Gap = "missing"
 			break
 		}
+		id, nativeID = 0, raw.LinkedMessageID
 	}
 	output.Placement = p
 	return parent, nil
