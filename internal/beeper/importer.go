@@ -2381,6 +2381,9 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Messa
 		raw = marshaled
 	}
 	unfinished := !attachmentsStored || sum.Errors-errorsBefore > attachmentErrors
+	if unfinished && cc.syncID == 0 {
+		return errContextPartial
+	}
 	if unfinished {
 		marked = true
 		// Cleanup must finish after cancellation.
@@ -2776,6 +2779,9 @@ func (imp *Importer) nearbyLiveMessagesForReconnect(
 // interrupted run could leave current JSON with no record that the message
 // still needs work, and the reconcile pass would skip it.
 func (imp *Importer) recordUnfinished(ctx context.Context, cc *chatScope, m *Message, sum *ImportSummary) error {
+	if cc.syncID == 0 {
+		return nil
+	}
 	cc.cs.markUnfinished(m.ID, m.Timestamp)
 	if err := imp.checkpointNowContext(ctx, cc.syncID, cc.state, sum); err != nil {
 		return fmt.Errorf("checkpoint unfinished Beeper message: %w", err)
@@ -2934,6 +2940,9 @@ func (imp *Importer) checkpointNowContext(ctx context.Context, syncID int64, sta
 
 // recordItem records a per-item outcome on the sync run.
 func (imp *Importer) recordItem(syncID int64, sourceMessageID, phase, status, kind string, err error) {
+	if syncID == 0 {
+		return
+	}
 	msg := ""
 	if err != nil {
 		msg = err.Error()

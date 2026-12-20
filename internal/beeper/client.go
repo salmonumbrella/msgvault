@@ -92,6 +92,7 @@ type Client struct {
 	http          *http.Client
 	limiter       *rate.Limiter
 	retryAfterMax time.Duration
+	maxJSONBytes  int64
 }
 
 // NewClient creates a Client. baseURL is injected so tests can point at
@@ -115,7 +116,7 @@ func NewClient(baseURL string, token TokenFunc, qps float64) *Client {
 // get fetches path, respecting the rate limiter and retrying on 429/5xx with
 // Retry-After or exponential back-off.
 func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
-	return c.fetch(ctx, path, 0, false)
+	return c.fetch(ctx, path, c.maxJSONBytes, false)
 }
 
 // fetch is get with an optional response-size cap (0 = unlimited). Bodies are

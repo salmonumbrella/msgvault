@@ -113,3 +113,17 @@ func TestCLIRunGateNormalizesCanonicalDelegatedDraft(t *testing.T) {
 	require.NoError(err)
 	assert.True(skip, "unadmitted canonical delegated draft command must skip the operation gate")
 }
+
+func TestBeeperContextDeniesDelegatedRun(t *testing.T) {
+	runner := &recordingCLIRunner{mockStore: &mockStore{}}
+	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{}, Store: runner, Logger: slog.New(slog.DiscardHandler)})
+	ctx := withPreclassifiedAuth(t.Context(), requestAuthentication{Mode: AuthModeDelegated, Grant: &agentgrant.Grant{Permissions: []agentgrant.Permission{agentgrant.PermissionDraftCreate}}})
+	body, err := json.Marshal(CLIRunRequest{Args: []string{"source", "beeper", "sync", "context", "42"}})
+	require.NoError(t, err)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/cli/run", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	srv.handleCLIRun(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "command_not_allowed")
+	assert.Empty(t, runner.gotArgs)
+}

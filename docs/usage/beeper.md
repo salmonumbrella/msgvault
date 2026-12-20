@@ -38,6 +38,27 @@ refuses merged chats and mismatched chat identities, and is not available to
 - A Beeper Desktop access token. To create one, open **Settings → Developer**
   in Beeper Desktop.
 
+## Check for replies before answering
+
+Use the local message ID from an archive search to refresh one conversation.
+
+```sh
+msgvault source beeper sync context 42
+msgvault source beeper sync context 42 --json
+```
+
+The owner can also use `msgvault sync-beeper context 42`. The daemon verifies
+the active account, chat and message, then saves up to one page on each side
+without advancing account sync progress or downloading media. Ordinary archive
+reads stay offline. If Beeper cannot confirm the window around the message,
+the command stops before saving it.
+
+The report shows the UTC check time, whether the anchor changed, and archive
+IDs in chronological order. Only an explicit reply link earns the
+`[reply to anchor]` label. A missing parent may be outside the window.
+Coverage beyond each page is uncertain even when Beeper returns no more
+messages. The refresh respects the keep-history boundary for new messages.
+
 ## Review identities across sources
 
 Beeper can expose the same person across several networks, or through both a
