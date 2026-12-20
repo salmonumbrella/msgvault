@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -23,11 +24,12 @@ func TestBeeperArchive(t *testing.T) {
 	for _, tc := range []struct {
 		name                                                                                           string
 		before, desired, dry, whole, restricted, wrongSource, wrongAccount, missingState, failReadback bool
-		merged, mergedSource, syncActive, ignoreWrite, rejectWrite                                     bool
+		merged, mergedSource, syncActive, ignoreWrite, rejectWrite, failLocal                          bool
 		wantCode                                                                                       string
 		writes                                                                                         int
 	}{
 		{name: "archive", desired: true, whole: true, writes: 1},
+		{name: "local failure after verification", desired: true, whole: true, failLocal: true, writes: 1, wantCode: "remote_accepted_local_failed"},
 		{name: "archive during sync", desired: true, whole: true, syncActive: true, writes: 1},
 		{name: "unarchive", before: true, whole: true, writes: 1},
 		{name: "already archived", before: true, desired: true, whole: true},
@@ -122,12 +124,28 @@ func TestBeeperArchive(t *testing.T) {
 				ref.Identifier = "other"
 			}
 			grant := &agentgrant.Grant{Permissions: []agentgrant.Permission{agentgrant.PermissionMessageArchive}, Sources: []agentgrant.SourceRef{ref}}
+			if tc.failLocal {
+				fail := `CREATE TRIGGER fail_observation BEFORE INSERT ON provider_conversation_observations BEGIN SELECT RAISE(ABORT,'fixture'); END`
+				if st.IsPostgreSQL() {
+					fail = "ALTER TABLE provider_conversation_observations ADD CONSTRAINT fixture_archive_failure CHECK (NOT is_archived)"
+				}
+				_, err = st.DB().ExecContext(t.Context(), fail)
+				requirements.NoError(err)
+			}
 			gates := 0
 			result, err := adapter.ArchiveMessage(t.Context(), id, emailtags.ArchiveChange{Archived: &tc.desired, DryRun: tc.dry, WholeChat: tc.whole}, grant, func(context.Context) (func(), error) {
 				gates++
 				return nil, errors.New("write gate is busy")
 			})
 			assertions.Zero(gates)
+			var saved bool
+			saveErr := st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT is_archived FROM provider_conversation_observations WHERE conversation_id=?"), conv).Scan(&saved)
+			if tc.dry || tc.wantCode != "" {
+				assertions.ErrorIs(saveErr, sql.ErrNoRows)
+			} else {
+				requirements.NoError(saveErr)
+				assertions.Equal(tc.desired, saved)
+			}
 			if tc.wantCode != "" {
 				var failure *emailtags.MessageTagError
 				requirements.ErrorAs(err, &failure)

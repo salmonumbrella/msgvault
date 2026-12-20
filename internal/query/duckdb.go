@@ -923,6 +923,11 @@ func (e *DuckDBEngine) parquetCTEsWithTierFilter(tierFilter string) string {
 		"CAST(source_conversation_id AS VARCHAR) AS source_conversation_id",
 	}
 	var convExtra []string
+	for _, col := range conversationStateColumns {
+		if !e.hasCol(datasetConversations, col.name) {
+			convExtra = append(convExtra, col.defaultExpr)
+		}
+	}
 	if e.hasCol(datasetConversations, "title") {
 		convReplace = append(convReplace, "COALESCE(CAST(title AS VARCHAR), '') AS title")
 	} else {

@@ -101,16 +101,22 @@ type ChatMerge struct {
 
 // Chat is a conversation on one account.
 type Chat struct {
-	IsArchived       *bool            `json:"isArchived"`
-	Merge            *ChatMerge       `json:"merge"`
-	MergedIntoChatID string           `json:"mergedIntoChatID"`
-	ID               string           `json:"id"` // Matrix room ID, globally unique
-	AccountID        string           `json:"accountID"`
-	Network          string           `json:"network"`
-	Title            string           `json:"title"`
-	Type             string           `json:"type"` // "single" | "group"
-	Participants     ChatParticipants `json:"participants"`
-	LastActivity     time.Time        `json:"lastActivity"`
+	IsArchived          *bool            `json:"isArchived"`
+	UnreadCount         *int64           `json:"unreadCount"`
+	UnreadMentionsCount *int64           `json:"unreadMentionsCount"`
+	IsMarkedUnread      *bool            `json:"isMarkedUnread"`
+	IsLowPriority       *bool            `json:"isLowPriority"`
+	IsMuted             *bool            `json:"isMuted"`
+	IsPinned            *bool            `json:"isPinned"`
+	Merge               *ChatMerge       `json:"merge"`
+	MergedIntoChatID    string           `json:"mergedIntoChatID"`
+	ID                  string           `json:"id"` // Matrix room ID, globally unique
+	AccountID           string           `json:"accountID"`
+	Network             string           `json:"network"`
+	Title               string           `json:"title"`
+	Type                string           `json:"type"` // "single" | "group"
+	Participants        ChatParticipants `json:"participants"`
+	LastActivity        time.Time        `json:"lastActivity"`
 	// Draft is the composer draft as sent: absent, null, or an object.
 	Draft jsontext.Value `json:"draft"`
 }

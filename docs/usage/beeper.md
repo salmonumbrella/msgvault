@@ -31,6 +31,36 @@ refuses merged chats and mismatched chat identities, and is not available to
 `--incoming-sender`-restricted delegated grants. See
 [archive and unarchive](../cli-reference.md#archive-and-unarchive).
 
+## Find unread and archived chats
+
+On `main`, filter Explore or a Saved View by `message_type = beeper` and
+`read_state = unread`. This includes chats marked unread by hand, even with
+zero unread messages. Add `inbox_state = inbox` to exclude archived chats,
+or use `inbox_state = outside` to find archived chats. Low-priority chats
+still count as Inbox unless archived. Each result covers the whole chat and
+its anchor opens the thread.
+
+To skip muted chats and sort by Beeper's unread count, run:
+
+```bash
+msgvault query "SELECT id, title, unread_count FROM conversations
+  WHERE read_state = 'unread' AND inbox_state = 'inbox'
+    AND NOT COALESCE(is_muted, false) ORDER BY unread_count DESC"
+```
+
+Sync reads state before importing messages. A newly imported chat first
+qualifies on the next pass. A merged chat uses the container's state and can
+appear once per source. A separately stored member uses its own state.
+
+These are the last observations from Beeper. Scheduled refreshes run at most
+once every five minutes and have a 45-second budget. Manual `sync-beeper`
+bypasses the interval. With `--account`, only the selected accounts refresh.
+Excluded and paused sources keep their previous observations. An incomplete
+scan keeps completed results and starts from the first page next time, so
+later chats can stay stale. A missing chat loses its state only after a
+complete listing and a confirmed 404. Missing evidence reads as `unknown`.
+A verified archive or unarchive also saves state for the next publication.
+
 ## Prerequisites
 
 - Beeper Desktop installed and running on the same machine as the msgvault

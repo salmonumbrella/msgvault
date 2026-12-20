@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/deletion"
+	"go.kenn.io/msgvault/internal/explorecatalog"
 	msgexport "go.kenn.io/msgvault/internal/export"
 	imapclient "go.kenn.io/msgvault/internal/imap"
 	"go.kenn.io/msgvault/internal/mailrecords"
@@ -3075,6 +3076,14 @@ type SearchFastResponse struct {
 }
 
 type TextConversationRow struct {
+	InboxState          string `json:"inbox_state"`
+	ReadState           string `json:"read_state"`
+	UnreadCount         *int64 `json:"unread_count"`
+	UnreadMentionsCount *int64 `json:"unread_mentions_count"`
+	IsMuted             *bool  `json:"is_muted"`
+	IsLowPriority       *bool  `json:"is_low_priority"`
+	IsPinned            *bool  `json:"is_pinned"`
+
 	ConversationID   int64  `json:"conversation_id"`
 	Title            string `json:"title"`
 	SourceType       string `json:"source_type"`
@@ -3633,6 +3642,14 @@ func toTextConversationRow(row query.ConversationRow) TextConversationRow {
 		lastMessageAt = row.LastMessageAt.UTC().Format(time.RFC3339)
 	}
 	return TextConversationRow{
+		InboxState:          row.InboxState,
+		ReadState:           row.ReadState,
+		UnreadCount:         row.UnreadCount,
+		UnreadMentionsCount: row.UnreadMentionsCount,
+		IsMuted:             row.IsMuted,
+		IsLowPriority:       row.IsLowPriority,
+		IsPinned:            row.IsPinned,
+
 		ConversationID:   row.ConversationID,
 		Title:            row.Title,
 		SourceType:       row.SourceType,
@@ -5070,6 +5087,17 @@ func (s *Server) handleTextConversations(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		s.rejectBadParam(w, err)
 		return
+	}
+	for key, dst := range map[string]*string{"inbox_state": &filter.InboxState, "read_state": &filter.ReadState} {
+		values, ok := r.URL.Query()[key]
+		if !ok {
+			continue
+		}
+		if len(values) != 1 || explorecatalog.ValidateMailboxStates(key, values) != nil {
+			writeError(w, http.StatusBadRequest, "invalid_"+key, "Invalid "+key)
+			return
+		}
+		*dst = values[0]
 	}
 	if filter.Pagination.Limit <= 0 {
 		filter.Pagination.Limit = 100

@@ -380,7 +380,9 @@ func TestEngineTextMethodsUseGeneratedClientAdapter(t *testing.T) {
 	store := newGeneratedClientAdapterStore(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/text/conversations":
-			assert.Equal("sms", r.URL.Query().Get("source_type"), "source_type")
+			assert.Equal("beeper", r.URL.Query().Get("source_type"), "source_type")
+			assert.Equal("inbox", r.URL.Query().Get("inbox_state"))
+			assert.Equal("unread", r.URL.Query().Get("read_state"))
 			assert.Equal("+15555550123", r.URL.Query().Get("contact_phone"), "contact_phone")
 			assert.Equal("25", r.URL.Query().Get("limit"), "limit")
 			assert.Equal("count", r.URL.Query().Get("sort"), "sort")
@@ -391,13 +393,20 @@ func TestEngineTextMethodsUseGeneratedClientAdapter(t *testing.T) {
 				"limit":    25,
 				"conversations": []map[string]any{
 					{
-						"conversation_id":   77,
-						"title":             "Family",
-						"source_type":       "sms",
-						"message_count":     3,
-						"participant_count": 2,
-						"last_message_at":   "2024-01-15T10:30:00Z",
-						"last_preview":      "see you soon",
+						"conversation_id":       77,
+						"title":                 "Family",
+						"source_type":           "beeper",
+						"inbox_state":           "inbox",
+						"read_state":            "unread",
+						"unread_count":          0,
+						"unread_mentions_count": nil,
+						"is_muted":              false,
+						"is_low_priority":       true,
+						"is_pinned":             nil,
+						"message_count":         3,
+						"participant_count":     2,
+						"last_message_at":       "2024-01-15T10:30:00Z",
+						"last_preview":          "see you soon",
 					},
 				},
 			})
@@ -441,14 +450,21 @@ func TestEngineTextMethodsUseGeneratedClientAdapter(t *testing.T) {
 
 	conversations, err := textEngine.ListConversations(t.Context(), query.TextFilter{
 		ContactPhone: "+15555550123",
-		SourceType:   "sms",
-		Pagination:   query.Pagination{Limit: 25},
-		SortField:    query.TextSortByCount,
+		SourceType:   "beeper", InboxState: "inbox", ReadState: "unread",
+		Pagination: query.Pagination{Limit: 25},
+		SortField:  query.TextSortByCount,
 	})
 	require.NoError(err, "ListConversations")
 	require.Len(conversations, 1, "conversations")
 	assert.Equal(int64(77), conversations[0].ConversationID)
 	assert.Equal("Family", conversations[0].Title)
+	assert.Equal("unread", conversations[0].ReadState)
+	assert.Equal("inbox", conversations[0].InboxState)
+	assert.Equal(new(int64(0)), conversations[0].UnreadCount)
+	assert.Nil(conversations[0].UnreadMentionsCount)
+	assert.Equal(new(false), conversations[0].IsMuted)
+	assert.Equal(new(true), conversations[0].IsLowPriority)
+	assert.Nil(conversations[0].IsPinned)
 	assert.Equal("2024-01-15T10:30:00Z", conversations[0].LastMessageAt.UTC().Format(time.RFC3339))
 
 	aggregates, err := textEngine.TextAggregate(t.Context(), query.TextViewLabels, query.TextAggregateOptions{

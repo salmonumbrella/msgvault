@@ -203,6 +203,7 @@ func (e *DuckDBEngine) listConversations(
 	ctx context.Context, filter TextFilter,
 ) ([]ConversationRow, error) {
 	where, args := e.buildTextFilterConditions(filter)
+	stateWhere, args := filter.conversationConditions("conv", args)
 
 	// Sort clause.
 	var orderBy string
@@ -252,13 +253,14 @@ func (e *DuckDBEngine) listConversations(
 			cs.message_count,
 			cs.participant_count,
 			cs.last_message_at,
-			COALESCE(cs.last_preview, '') AS last_preview
+			COALESCE(cs.last_preview, '') AS last_preview, conv.inbox_state,conv.read_state,conv.unread_count,conv.unread_mentions_count,conv.is_muted,conv.is_low_priority,conv.is_pinned
 		FROM conv_stats cs
 		JOIN conv ON conv.id = cs.conversation_id
 		LEFT JOIN src ON src.id = cs.source_id
+		WHERE TRUE %s
 		ORDER BY %s
 		LIMIT ? OFFSET ?
-	`, e.parquetCTEs(), where, orderBy)
+	`, e.parquetCTEs(), where, stateWhere, orderBy)
 
 	args = append(args, limit, filter.Pagination.Offset)
 
@@ -280,6 +282,7 @@ func (e *DuckDBEngine) listConversations(
 			&row.ParticipantCount,
 			&lastAt,
 			&row.LastPreview,
+			&row.InboxState, &row.ReadState, &row.UnreadCount, &row.UnreadMentionsCount, &row.IsMuted, &row.IsLowPriority, &row.IsPinned,
 		); err != nil {
 			return nil, fmt.Errorf("scan conversation: %w", err)
 		}

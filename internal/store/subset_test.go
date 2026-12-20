@@ -5436,6 +5436,7 @@ func TestCopySubsetPreservesProviderMailboxObservations(t *testing.T) {
 		`INSERT INTO conversations (id, source_id, conversation_type, title, message_count, participant_count)
 			VALUES (3, 3, 'email_thread', 'Thread 3', 1, 2)`,
 		`UPDATE messages SET source_id = 3, conversation_id = 3 WHERE id = 3`,
+		`INSERT INTO provider_conversation_observations (conversation_id,unread_count,changed_at) VALUES (3,7,CURRENT_TIMESTAMP)`,
 		`INSERT INTO provider_mailbox_observations (message_id, is_inbox, provider_read) VALUES (3, FALSE, TRUE)`,
 	} {
 		_, err = source.DB().ExecContext(t.Context(), statement)
@@ -5462,6 +5463,9 @@ func TestCopySubsetPreservesProviderMailboxObservations(t *testing.T) {
 	}
 	require.NoError(rows.Err())
 	assert.Equal([]string{"3:outside:read"}, got)
+	var unread int
+	require.NoError(destination.DB().QueryRowContext(t.Context(), "SELECT unread_count FROM provider_conversation_observations WHERE conversation_id=3").Scan(&unread))
+	assert.Equal(7, unread)
 
 	legacyPath := createTestSourceDB(t, t.TempDir(), 1)
 	legacy, err := sql.Open(sqliteutil.DriverName(), legacyPath+"?_foreign_keys=OFF")

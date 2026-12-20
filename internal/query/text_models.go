@@ -42,6 +42,14 @@ func (v TextViewType) String() string {
 
 // ConversationRow represents a conversation in the Conversations view.
 type ConversationRow struct {
+	InboxState          string
+	ReadState           string
+	UnreadCount         *int64
+	UnreadMentionsCount *int64
+	IsMuted             *bool
+	IsLowPriority       *bool
+	IsPinned            *bool
+
 	ConversationID   int64
 	Title            string
 	SourceType       string
@@ -65,19 +73,20 @@ const (
 // Note: conversation scope for ListConversationMessages is passed as
 // an explicit parameter, not through this filter.
 type TextFilter struct {
-	SourceID       *int64
-	ParticipantIDs []int64
-	SearchQuery    string
-	ContactPhone   string
-	ContactName    string
-	SourceType     string
-	Label          string
-	TimeRange      TimeRange
-	After          *time.Time
-	Before         *time.Time
-	Pagination     Pagination
-	SortField      TextSortField
-	SortDirection  SortDirection
+	InboxState, ReadState string
+	SourceID              *int64
+	ParticipantIDs        []int64
+	SearchQuery           string
+	ContactPhone          string
+	ContactName           string
+	SourceType            string
+	Label                 string
+	TimeRange             TimeRange
+	After                 *time.Time
+	Before                *time.Time
+	Pagination            Pagination
+	SortField             TextSortField
+	SortDirection         SortDirection
 }
 
 // TextAggregateOptions configures a text aggregate query.

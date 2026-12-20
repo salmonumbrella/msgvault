@@ -166,7 +166,7 @@ func (e *LiveExploreEngine) Explore(ctx context.Context, request ExploreRequest)
 	fullConversations := `WITH full_conversations AS MATERIALIZED (
  SELECT allowed_conversation.id FROM conversations allowed_conversation WHERE ` + store.FullConversationWhere("allowed_conversation") + `
 ), `
-	entryCore := buildScalarAnalyticalEntriesCTEWithSource("entry_core", false, true, "s.identifier", "NOT ("+archiveOnlyDeletionTargetGuard+")", full)
+	entryCore := buildScalarAnalyticalEntriesCTEWithSource("entry_core", false, true, "s.identifier", "NOT ("+archiveOnlyDeletionTargetGuard+")", full, liveConversationsSQL)
 	// Projecting every message's provider state costs a pass over the whole
 	// archive, so count and paging use it only when a filter reads it, and the
 	// page hydration below projects just its own messages.
@@ -257,7 +257,7 @@ func (e *LiveExploreEngine) Explore(ctx context.Context, request ExploreRequest)
 	if len(hydratedValues) == 0 {
 		return response, nil
 	}
-	// Only conversation rows lack an anchor, and they have no provider state.
+	// Conversation state comes from the conversation join, independent of mail.
 	pageMailboxState := noMailboxStateSQL
 	if len(anchors) > 0 {
 		pageMailboxState = "SELECT * FROM (" + store.MailboxStateSelectSQL("") + ") state WHERE message_id IN (" +
@@ -471,10 +471,10 @@ func buildSQLiteExplorePageSQL(pageMailboxState string, values []string) string 
  ELSE COALESCE(NULLIF(m.subject, ''), NULLIF(c.title, ''), m.snippet, '') END,
  COALESCE(m.snippet, ''),
  '[]', '[]', NULL, 0, 0, 0, 0,
- COALESCE(mailbox.inbox_state, 'unknown'), COALESCE(mailbox.read_state, 'unknown'),
+ COALESCE(mailbox.inbox_state, c.inbox_state, 'unknown'), COALESCE(mailbox.read_state, c.read_state, 'unknown'),
  0, ?, NULL, COALESCE(senders.sender_label, ''), ''
  FROM page p JOIN messages m ON m.id = p.anchor_id
- JOIN sources s ON s.id = m.source_id LEFT JOIN conversations c ON c.id = m.conversation_id
+ JOIN sources s ON s.id = m.source_id LEFT JOIN ` + liveConversationsSQL + ` c ON c.id = m.conversation_id
  LEFT JOIN page_senders senders ON senders.sender_message_id = p.anchor_id
  LEFT JOIN page_mailbox_state mailbox ON mailbox.message_id = p.anchor_id
  ORDER BY p.position`

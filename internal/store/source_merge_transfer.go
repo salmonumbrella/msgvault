@@ -29,6 +29,9 @@ func (s *Store) applySourceMergePlan(ctx context.Context, tx *loggedTx, from, in
 	}
 	conversations := map[int64]int64{}
 	for _, c := range plan.conversations {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM provider_conversation_observations WHERE conversation_id = ?`, c.id); err != nil {
+			return fmt.Errorf("drop departing conversation state: %w", err)
+		}
 		// A later merge can move a destination room again. Keep every earlier
 		// source-to-room provenance row pointed at the room's current destination.
 		if _, err := tx.ExecContext(ctx, `UPDATE source_merge_conversations

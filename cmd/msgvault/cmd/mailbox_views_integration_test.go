@@ -21,7 +21,7 @@ import (
 
 // Uses the production cache built from three synthetic provider sync snapshots.
 // Both listeners and the SDK exercise the actual serialized transport contracts.
-func assertProviderMailboxSavedViewMCP(t *testing.T, st *store.Store, path, analytics string) {
+func assertProviderMailboxSavedViewMCP(t *testing.T, st *store.Store, path, analytics string, expectedChats bool) {
 	t.Helper()
 	requirements := require.New(t)
 	assertions := assert.New(t)
@@ -36,6 +36,17 @@ func assertProviderMailboxSavedViewMCP(t *testing.T, st *store.Store, path, anal
 	defer daemon.Close()
 	client, err := daemonclient.New(daemonclient.Config{URL: daemon.URL, APIKey: cfg.Server.APIKey, AllowInsecure: true, Context: t.Context()})
 	requirements.NoError(err)
+	if expectedChats {
+		rows, err := daemonclient.NewEngineAdapter(client).ListConversations(t.Context(), query.TextFilter{
+			SourceType: "beeper", InboxState: "inbox", ReadState: "unread", Pagination: query.Pagination{Limit: 1},
+		})
+		requirements.NoError(err)
+		requirements.Len(rows, 1)
+		assertions.Equal("quiet", rows[0].Title)
+		assertions.Equal(new(false), rows[0].IsMuted)
+		assertions.Nil(rows[0].IsPinned)
+		assertions.Equal(new(int64(0)), rows[0].UnreadCount)
+	}
 	opts := mcpserver.ServeOptions{Engine: engine, SavedViews: client}
 	handler, closeHandler := mcpserver.NewHTTPHandler(opts, mcpserver.HTTPOptions{AllowWrites: true})
 	defer closeHandler()
@@ -69,8 +80,15 @@ func assertProviderMailboxSavedViewMCP(t *testing.T, st *store.Store, path, anal
 		Rows []query.EntryRow `json:"rows"`
 	}
 	requirements.NoError(json.Unmarshal(wire, &page))
-	// Gmail's message is read by now, so the filters must reach the engine.
-	requirements.Len(page.Rows, 2)
+	if expectedChats {
+		requirements.Len(page.Rows, 1)
+		assertions.Equal(int64(2), page.Rows[0].MessageCount)
+		assertions.NotNil(page.Rows[0].AnchorMessageID)
+		assertions.NotNil(page.Rows[0].ConversationID)
+	} else {
+		// Gmail's message is read by now, so the filters must reach the engine.
+		requirements.Len(page.Rows, 2)
+	}
 	for _, row := range page.Rows {
 		assertions.Equal("inbox", row.InboxState)
 		assertions.Equal("unread", row.ReadState)

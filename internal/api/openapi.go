@@ -505,7 +505,8 @@ import (
 // 5.111.0 adds run IDs and cancellation for CLI runs and reports interrupted mail imports.
 // 5.112.0 adds the built-in visual search provider to settings.
 // 5.113.0 lets entry exploration and Saved Views sort oldest first (occurred_at asc).
-const APISchemaVersion = "5.113.0"
+// 5.114.0 adds provider state filters and fields to text conversations.
+const APISchemaVersion = "5.114.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
 // used by the daemon. It binds no socket and needs no database.
@@ -1173,6 +1174,20 @@ func applyClientCodegenExtensions(doc *huma.OpenAPI) {
 			if property := schema.Properties["content_available"]; property != nil {
 				setCodegenGoType(property, "*bool")
 				nullableSchemaProperty(schema, "content_available")
+			}
+		}
+	}
+	if row := schemas["TextConversationRow"]; row != nil {
+		for name, goType := range map[string]string{
+			"unread_count":          "*int64",
+			"unread_mentions_count": "*int64",
+			"is_muted":              "*bool",
+			"is_low_priority":       "*bool",
+			"is_pinned":             "*bool",
+		} {
+			if property := row.Properties[name]; property != nil {
+				setCodegenGoType(property, goType)
+				nullableSchemaProperty(row, name)
 			}
 		}
 	}

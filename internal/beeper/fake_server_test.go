@@ -41,6 +41,8 @@ type fakeMsg struct {
 }
 
 type fakeChat struct {
+	State            map[string]any
+	DetailOnly       bool
 	Merge            *ChatMerge
 	MergedIntoChatID string
 	DetailTruncated  bool
@@ -407,6 +409,9 @@ func (f *fakeBeeper) writeChatSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	var matched []*fakeChat
 	for _, ch := range f.chats {
+		if ch.DetailOnly {
+			continue
+		}
 		filterAccountID := ch.AccountID
 		if ch.SearchAccountID != "" {
 			filterAccountID = ch.SearchAccountID
@@ -487,7 +492,7 @@ func (f *fakeBeeper) chatJSON(ch *fakeChat, listing bool) map[string]any {
 	if !ch.ParticipantsTotalUnknown {
 		participants["total"] = len(ch.Participants)
 	}
-	return map[string]any{
+	payload := map[string]any{
 		"merge":            ch.Merge,
 		"mergedIntoChatID": ch.MergedIntoChatID,
 		"id":               ch.ID,
@@ -497,8 +502,11 @@ func (f *fakeBeeper) chatJSON(ch *fakeChat, listing bool) map[string]any {
 		"type":             ch.Type,
 		"participants":     participants,
 		"lastActivity":     ch.LastActivity.UTC().Format(time.RFC3339Nano),
-		"unreadCount":      0,
 	}
+	for k, v := range ch.State {
+		payload[k] = v
+	}
+	return payload
 }
 
 func (f *fakeBeeper) writeMessages(w http.ResponseWriter, r *http.Request, chatID string) {

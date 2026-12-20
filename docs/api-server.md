@@ -869,7 +869,7 @@ Test connectivity:
 curl http://localhost:8080/health
 
 # Archive stats (auth required)
-curl -H "Authorization: Bearer your-secret-key" http://localhost:8080/api/v1/stats
+curl -H "Authorization: Bearer $MSGVAULT_API_KEY" http://localhost:8080/api/v1/stats
 
 # Generated OpenAPI document
 curl http://localhost:8080/openapi.json
@@ -985,6 +985,20 @@ and bounds, and leave `noresume` set to `false` if you want to reuse saved
 progress. There is no dedicated cancellation endpoint for these jobs.
 
 ## API endpoints
+
+### Filter text conversations
+
+On `main` (API 5.114.0), `GET /api/v1/text/conversations` accepts one
+`inbox_state` (`inbox`, `outside`, `unknown`) and one `read_state` (`read`,
+`unread`, `unknown`). Both filters apply before pagination. For example,
+`?source_type=beeper&inbox_state=inbox&read_state=unread` selects unarchived
+chats with unread messages or a manual unread mark.
+
+Rows include both states and nullable `unread_count`, `unread_mentions_count`,
+`is_muted`, `is_low_priority` and `is_pinned`. Counts come from the provider.
+A missing value is null. A zero count means read unless marked unread.
+[Observed chat state](usage/beeper.md#find-unread-and-archived-chats) can
+change the list revision even when no new messages arrive.
 
 ### Query the analytics cache {#post-apiv1query}
 
@@ -3282,7 +3296,7 @@ returns `201` / `created`, and retries return `200` / `updated`.
 
 ```bash
 curl http://localhost:8080/api/v1/import/meeting \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {
@@ -3340,7 +3354,7 @@ for the same archived message. An unchanged retry writes nothing.
 
 ```bash
 curl http://localhost:8080/api/v1/import/message \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {

@@ -212,6 +212,16 @@ func withSQLiteTextSnapshot[T any](
 
 func snapshotFieldBytes(value any) []byte {
 	switch typed := value.(type) {
+	case *int64:
+		if typed != nil {
+			return fmt.Append(nil, *typed)
+		}
+		return nil
+	case *bool:
+		if typed != nil {
+			return snapshotFieldBytes(*typed)
+		}
+		return nil
 	case time.Time:
 		return []byte(typed.UTC().Format(time.RFC3339Nano))
 	case bool:
@@ -237,6 +247,7 @@ func scanTextConversationSnapshotRow(rows *sql.Rows) (ConversationRow, []any, er
 		&lastAt,
 		&row.LastPreview,
 		&totalSize,
+		&row.InboxState, &row.ReadState, &row.UnreadCount, &row.UnreadMentionsCount, &row.IsMuted, &row.IsLowPriority, &row.IsPinned,
 	); err != nil {
 		return ConversationRow{}, nil, err
 	}
@@ -254,6 +265,7 @@ func scanTextConversationSnapshotRow(rows *sql.Rows) (ConversationRow, []any, er
 		lastAt.String,
 		row.LastPreview,
 		totalSize,
+		row.InboxState, row.ReadState, row.UnreadCount, row.UnreadMentionsCount, row.IsMuted, row.IsLowPriority, row.IsPinned,
 	}, nil
 }
 
@@ -385,6 +397,7 @@ func (e *SQLiteEngine) sqliteTextSnapshotQuery(scope TextSnapshotScope) (string,
 	}
 	orderBy += " " + sqliteDirection(scope.Filter.SortDirection) + ", c.id DESC"
 	args = append(slices.Clone(args), args...)
+	stateWhere, args := scope.Filter.conversationConditions("c", args)
 	return fmt.Sprintf(`
 		SELECT
 			c.id,
@@ -400,14 +413,14 @@ func (e *SQLiteEngine) sqliteTextSnapshotQuery(scope TextSnapshotScope) (string,
 				 ORDER BY m.sent_at DESC, m.id DESC LIMIT 1),
 				''
 			) AS last_preview,
-			COALESCE(SUM(m.size_estimate), 0) AS total_size
-		FROM conversations c
+			COALESCE(SUM(m.size_estimate), 0) AS total_size, c.inbox_state,c.read_state,c.unread_count,c.unread_mentions_count,c.is_muted,c.is_low_priority,c.is_pinned
+		FROM `+liveConversationsSQL+` c
 		JOIN messages m ON m.conversation_id = c.id
 		LEFT JOIN sources s ON s.id = m.source_id
 		WHERE %s
-		GROUP BY c.id, c.title, s.source_type
+		GROUP BY c.id, c.title, s.source_type, c.inbox_state,c.read_state,c.unread_count,c.unread_mentions_count,c.is_muted,c.is_low_priority,c.is_pinned
 		ORDER BY %s
-	`, where, where, orderBy), args
+	`, where, where+stateWhere, orderBy), args
 }
 
 // sqliteTimestampLayouts lists the datetime string formats emitted by SQLite
@@ -605,27 +618,9 @@ func (e *SQLiteEngine) ListConversations(
 
 	var results []ConversationRow
 	for rows.Next() {
-		var row ConversationRow
-		var lastAtStr sql.NullString
-		var totalSize int64
-		if err := rows.Scan(
-			&row.ConversationID,
-			&row.Title,
-			&row.SourceType,
-			&row.MessageCount,
-			&row.ParticipantCount,
-			&lastAtStr,
-			&row.LastPreview,
-			&totalSize,
-		); err != nil {
+		row, _, err := scanTextConversationSnapshotRow(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan conversation: %w", err)
-		}
-		// MAX(sent_at) returns a string from SQLite; parse it manually so that
-		// the scan works regardless of column affinity on the aggregated value.
-		if lastAtStr.Valid && lastAtStr.String != "" {
-			if t, err := parseSQLiteTimestamp(lastAtStr.String); err == nil {
-				row.LastMessageAt = t
-			}
 		}
 		results = append(results, row)
 	}

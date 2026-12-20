@@ -82,13 +82,18 @@ func TestTextConversationsParticipantIDs(t *testing.T) {
 	engine := &participantFilterTextEngine{MockEngine: &querytest.MockEngine{}}
 	srv := newTestServerWithEngine(t, engine)
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/text/conversations?participant_id=11&participant_id=14", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/text/conversations?participant_id=11&participant_id=14&read_state=unread&inbox_state=outside", nil)
 	response := httptest.NewRecorder()
 	srv.Router().ServeHTTP(response, req)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	assert.Equal(t, []int64{11, 14}, engine.filter.ParticipantIDs)
+	assert.Equal(t, "unread", engine.filter.ReadState)
+	assert.Equal(t, "outside", engine.filter.InboxState)
 
 	for _, target := range []string{
+		"/api/v1/text/conversations?read_state=inbox",
+		"/api/v1/text/conversations?inbox_state=archived",
+		"/api/v1/text/conversations?read_state=read&read_state=unread",
 		"/api/v1/text/conversations?participant_id=0",
 		"/api/v1/text/conversations?participant_id=invalid",
 	} {

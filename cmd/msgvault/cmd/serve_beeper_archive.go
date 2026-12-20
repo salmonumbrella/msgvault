@@ -5,10 +5,12 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/beeper"
 	"go.kenn.io/msgvault/internal/emailtags"
+	"go.kenn.io/msgvault/internal/store"
 )
 
 func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, change emailtags.ArchiveChange, grant *agentgrant.Grant, _ func(context.Context) (func(), error)) (*emailtags.ArchiveResult, error) {
@@ -51,6 +53,7 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 		}
 		return chat, nil
 	}
+	at := time.Now()
 	before, err := read()
 	if err != nil {
 		return nil, err
@@ -59,6 +62,7 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 	if change.DryRun {
 		return result, nil
 	}
+	verified := before
 	if result.Changed {
 		if err := client.ArchiveChat(ctx, chatID, *change.Archived); err != nil {
 			if writeErr, ok := errors.AsType[*beeper.ArchiveWriteError](err); ok &&
@@ -68,6 +72,7 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 			}
 			return nil, emailtags.Failure("remote_unknown", "Beeper archive outcome is unknown; retry the desired state", nil, err)
 		}
+		at = time.Now()
 		after, err := read()
 		if err != nil {
 			return nil, emailtags.Failure("remote_unknown", "Cannot verify Beeper archive state; retry the desired state", nil, err)
@@ -75,7 +80,15 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 		if *after.IsArchived != *change.Archived {
 			return nil, emailtags.Failure("remote_unknown", "Beeper archive state did not match; retry the desired state", nil, nil)
 		}
+		verified = after
 	}
 	result.Verified = true
+	if _, err := a.store.ObserveProviderConversationsContext(ctx, sourceID, source.Identifier, at, []store.ProviderConversationObservation{verified.Observation()}, nil); err != nil {
+		code := "local_failed"
+		if result.Changed {
+			code = "remote_accepted_local_failed"
+		}
+		return result, emailtags.Failure(code, "Beeper archive verified but local state could not be saved", nil, err)
+	}
 	return result, nil
 }
