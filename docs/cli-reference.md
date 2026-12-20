@@ -800,7 +800,16 @@ msgvault draft get <draft-id> --json
 Use the returned `draft_id` for offline review of creation revision 1.
 Outlook edits appear through normal sync and leave that copy unchanged.
 Graph supports only plain-text compose and get. Use Outlook for edits.
-Replies, forwards, attachments, deletion, recovery and sending are unsupported.
+Replies, forwards, attachments, deletion, `draft recover` and sending are unsupported.
+
+If compose output is lost, check the daemon log for `Graph draft saved` at
+the time of the request. The background daemon normally writes to `serve.log`
+in the data directory. With file logging enabled, use
+`msgvault logs --grep "Graph draft saved"`. The daemon logs the local
+`draft_id` at error level for detected output failures and info level otherwise.
+Use `msgvault draft get <draft-id> --json` to verify the source and content
+before retrying. If no record is available, check Outlook Drafts first.
+
 For `remote_unknown`, inspect Outlook Drafts before retrying. For
 `remote_accepted_local_failed`, Outlook saved the draft but local recording
 failed. Use the returned provider ID and change key to identify the save.

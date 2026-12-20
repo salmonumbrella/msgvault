@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 )
 
 var ErrMSMailDraftNotFound = errors.New("Graph draft not found")
@@ -18,8 +17,9 @@ type MSMailDraft struct {
 	RawMIME    string `json:"raw_mime,omitempty"`
 }
 
+// PersistMSMailDraftContext records a receipt validated by msmail.Client.CreateDraft.
 func (s *Store) PersistMSMailDraftContext(ctx context.Context, d MSMailDraft) (string, error) {
-	if d.SourceID <= 0 || strings.TrimSpace(d.ProviderID) == "" || strings.TrimSpace(d.ChangeKey) == "" || d.RawMIME == "" {
+	if d.SourceID <= 0 || d.RawMIME == "" {
 		return "", errors.New("incomplete Graph draft")
 	}
 	id, err := newManagedDraftID()

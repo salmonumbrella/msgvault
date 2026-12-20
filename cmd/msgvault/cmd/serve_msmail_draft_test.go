@@ -3,6 +3,8 @@ package cmd
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -186,4 +188,79 @@ func TestMSMailDraftCompose(t *testing.T) {
 	_, err = lintRun(t, a, nil, "draft-delete", id, "--revision", "1")
 	require.Error(t, err)
 	assert.Equal(t, before, requests.Load())
+}
+
+func TestMSMailDraftLostOutput(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	cfg := lifecycleTestConfig(t.TempDir())
+	manager := microsoft.NewGraphMailManager("", "", "", cfg.TokensDir(), nil)
+	a := &storeAPIAdapter{store: st, config: cfg}
+	var ids []string
+	for _, mailbox := range []string{"first@example.test", "second@example.test"} {
+		src, err := st.GetOrCreateSource(sourceTypeMSMail, mailbox)
+		require.NoError(t, err)
+		require.NoError(t, st.AddAccountIdentity(src.ID, mailbox, "manual"))
+		writeGraphMailScopes(t, manager.TokenPath(mailbox), microsoft.GraphMailWriteScopes())
+		a.msmailDraftPolicy = append(a.msmailDraftPolicy, config.GmailDraftSource{SourceID: src.ID, Enabled: true})
+	}
+	var posts atomic.Int32
+	for i, policy := range a.msmailDraftPolicy {
+		var log strings.Builder
+		a.logger = slog.New(slog.NewJSONHandler(&log, nil))
+		a.microsoftTagClientFactory = func(_ context.Context, source *store.Source, _ bool) (*msmail.Client, error) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/me":
+					assert.NoError(t, json.MarshalWrite(w, map[string]string{"mail": source.Identifier}))
+				case "/me/messages":
+					posts.Add(1)
+					w.WriteHeader(http.StatusCreated)
+					_, _ = w.Write([]byte(`{"id":"same-provider-id","changeKey":"private-key","isDraft":true}`))
+				default:
+					assert.Fail(t, "unexpected Graph request", r.URL.Path)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			return msmail.NewClient(srv.URL, func(context.Context) (string, error) { return "synthetic", nil }, 1000), nil
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		req := api.CLIRunRequest{Args: []string{"draft-compose", "--source-id", strconv.FormatInt(policy.SourceID, 10), "--to", "to@example.test", "--subject", "Private", "--body", "Confidential", "--json"}}
+		err := a.RunCLICommand(ctx, req, func(api.CLIRunEvent) error {
+			if i == 0 {
+				return errors.New("private output error")
+			}
+			cancel() // A buffered write can succeed after disconnect.
+			return nil
+		})
+		cancel()
+		if i == 0 {
+			var coded *api.CLIRunCodedError
+			require.ErrorAs(t, err, &coded)
+			assert.Equal(t, "output_failed", coded.Code)
+			assert.NotContains(t, coded.Err.Error(), "private output error")
+		} else {
+			require.NoError(t, err)
+		}
+
+		var record map[string]any
+		require.NoError(t, json.Unmarshal([]byte(log.String()), &record))
+		id, ok := record["draft_id"].(string)
+		require.True(t, ok)
+		require.NotEmpty(t, id)
+		assert.NotContains(t, ids, id)
+		ids = append(ids, id)
+		delete(record, "time")
+		assert.Equal(t, map[string]any{"level": "ERROR", "msg": "Graph draft saved", "draft_id": id}, record)
+		a.microsoftTagClientFactory = func(context.Context, *store.Source, bool) (*msmail.Client, error) {
+			assert.Fail(t, "offline draft get requested a Graph client")
+			return nil, errors.New("offline")
+		}
+		events, err := lintRun(t, a, nil, "draft-get", id, "--json")
+		require.NoError(t, err)
+		saved := lintObject(t, events)
+		assert.Equal(t, float64(policy.SourceID), saved["source_id"])
+		assert.Equal(t, "same-provider-id", saved["provider_id"])
+		assert.Contains(t, saved["raw_mime"], "Confidential")
+	}
+	assert.EqualValues(t, 2, posts.Load())
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/draftlint"
@@ -97,8 +98,18 @@ func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyT
 		return draftReplyError(out.Status, err)
 	}
 	out.Status, out.Revision = "created", 1
-	if err := emitMSMailDraft(emit, cliStreamStdout, asJSON, out); err != nil {
-		return draftReplyError("output_failed", err)
+	err = emitMSMailDraft(emit, cliStreamStdout, asJSON, out)
+	// Even a successful stream write can be buffered when the client disconnects.
+	// Keep only the local handle so the owner can review the save without replay.
+	if a.logger != nil {
+		level := slog.LevelInfo
+		if err != nil || ctx.Err() != nil || emit == nil {
+			level = slog.LevelError
+		}
+		a.logger.Log(evidence, level, "Graph draft saved", "draft_id", out.DraftID)
+	}
+	if err != nil {
+		return draftReplyError("output_failed", errors.New("Graph draft saved. Check the daemon log for the draft ID"))
 	}
 	return nil
 }
