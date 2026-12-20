@@ -76,3 +76,15 @@ func TestEmailPushMSMailConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestEmailPushMSMailUnknownKey(t *testing.T) {
+	require := require.New(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	require.NoError(os.WriteFile(path, []byte("[email_push]\nmsmail_source_id = [23]\n"), 0o600))
+	snapshot, err := ReadConfigFile(path)
+	require.NoError(err)
+	_, err = LoadConfigFile(snapshot, dir)
+	require.ErrorContains(err, "email_push.msmail_source_id")
+	require.ErrorContains(err, "email_push.msmail_source_ids")
+}

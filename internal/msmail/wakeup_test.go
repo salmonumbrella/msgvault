@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,37 +73,4 @@ func TestMSMailWakePages(t *testing.T) {
 	got, err := c.Changed(t.Context(), st, src.ID)
 	require.NoError(err)
 	require.True(got)
-}
-
-func TestMSMailWakeRequestBudget(t *testing.T) {
-	for _, order := range []string{"probe-first", "download-first", "no-probe"} {
-		t.Run(order, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				// Hold each request at the token callback, before any network I/O.
-				started := make(chan struct{}, 8)
-				token := func(ctx context.Context) (string, error) { started <- struct{}{}; <-ctx.Done(); return "", ctx.Err() }
-				probe := NewClient("https://example.test", token, 1000)
-				s := syncer{c: NewClient("https://example.test", token, 1000), opts: Options{ReserveProbe: order != "no-probe"}}
-				scan := func() { _, _ = probe.DeltaPage(ctx, "/delta") }
-				if order == "probe-first" {
-					go scan()
-					synctest.Wait()
-				}
-				done := make(chan error, 1)
-				go func() {
-					done <- s.download(ctx, "archive", []DeltaMessage{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}, {ID: "e"}})
-				}()
-				synctest.Sleep(time.Second)
-				if order == "download-first" {
-					go scan()
-				}
-				synctest.Wait()
-				require.Len(t, started, 4)
-				cancel()
-				require.ErrorIs(t, <-done, context.Canceled)
-			})
-		})
-	}
 }

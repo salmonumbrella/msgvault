@@ -64,6 +64,7 @@ type invocation struct {
 	syncFailures       *telemetry.SyncFailures
 	syncAttempts       *syncAttempts
 	imapFolderAccounts *sync.Once
+	graphMailGates     map[int64]chan struct{}
 }
 
 type invocationContextKey struct{}
@@ -74,6 +75,7 @@ func newInvocation() *invocation {
 		logger:             slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})),
 		sends:              &posthog.SendGroup{},
 		imapFolderAccounts: new(sync.Once),
+		graphMailGates:     make(map[int64]chan struct{}),
 	}
 }
 

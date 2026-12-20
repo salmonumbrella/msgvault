@@ -1696,9 +1696,9 @@ The checks use existing credentials and need no public webhook.
 Each check reads the saved deltas for previously synced folders. A change in
 any folder prompts a normal mailbox sync. Only the sync advances the cursors.
 An idle mailbox with 20 folders typically costs 20 requests per check. The
-daemon waits a minute between checks, longer if Graph requests a delay. Syncs
-for selected sources use three parallel downloads to leave one request slot
-for checks. Keep cron enabled for the first sync, new folders, expired links
+daemon waits a minute between checks, longer if Graph requests a delay. The
+daemon skips checks during a mailbox sync. A sync waits for any check on the
+same mailbox to finish so both stay within Graph’s request limits. Keep cron enabled for the first sync, new folders, expired links
 and scans that exceed the one-minute time limit.
 
 #### Gmail notifications

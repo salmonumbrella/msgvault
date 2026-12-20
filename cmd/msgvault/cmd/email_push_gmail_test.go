@@ -367,8 +367,10 @@ credentials_file = %q
 		})
 	_, scheduleErrors := sched.AddAccountsFromConfig(state.cfg)
 	requirements.Empty(scheduleErrors)
-	runtime, err := startEmailPush(t.Context(), state.cfg, st, sched, state, nil, func(context.Context, string) (*oauth.Manager, error) { return manager, nil })
+	bindings, err := prepareEmailPush(t.Context(), state.cfg, st, sched, state)
 	requirements.NoError(err)
+	runtime := startEmailPush(t.Context(), bindings, state.cfg, st, sched, state, nil, func(context.Context, string) (*oauth.Manager, error) { return manager, nil })
+
 	releaseDeliveryOnce := sync.OnceFunc(func() { close(provider.releaseDelivery) })
 	releaseOnce := sync.OnceFunc(func() { close(provider.releasePull) })
 	t.Cleanup(func() { releaseDeliveryOnce(); releaseOnce(); runtime.Stop(); <-sched.Stop().Done() })

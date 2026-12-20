@@ -286,15 +286,26 @@ func (r *emailPushRuntime) Stop() {
 	r.wg.Wait()
 }
 
-func startEmailPush(ctx context.Context, cfg *config.Config, st *store.Store, sched *scheduler.Scheduler, state *invocation, maintenance *attachmentMaintenance, getOAuthMgr func(context.Context, string) (*oauth.Manager, error)) (*emailPushRuntime, error) {
+// prepareEmailPush runs before scheduler startup. All invocation copies share
+// the same gates, which are read-only once the first listener can run.
+func prepareEmailPush(ctx context.Context, cfg *config.Config, st *store.Store, sched *scheduler.Scheduler, state *invocation) (map[string]emailPushBinding, error) {
 	bindings, err := emailPushBindings(ctx, cfg, st, sched, state.logger)
 	if err != nil {
 		return nil, err
 	}
+	for _, b := range bindings {
+		if b.sourceType == sourceTypeMSMail {
+			state.graphMailGates[b.sourceID] = make(chan struct{}, 1)
+		}
+	}
+	return bindings, nil
+}
+
+func startEmailPush(ctx context.Context, bindings map[string]emailPushBinding, cfg *config.Config, st *store.Store, sched *scheduler.Scheduler, state *invocation, maintenance *attachmentMaintenance, getOAuthMgr func(context.Context, string) (*oauth.Manager, error)) *emailPushRuntime {
 	listenerCtx, cancel := context.WithCancel(ctx)
 	runtime := &emailPushRuntime{cancel: cancel}
 	if len(bindings) == 0 {
-		return runtime, nil
+		return runtime
 	}
 	run := func(ctx context.Context, src *store.Source) (*gmail.SyncSummary, error) {
 		defer queueActivityProjection(sched, state.logger)
@@ -333,7 +344,7 @@ func startEmailPush(ctx context.Context, cfg *config.Config, st *store.Store, sc
 			}
 		}
 	}
-	return runtime, nil
+	return runtime
 }
 
 func runIMAPPushListener(ctx context.Context, binding emailPushBinding, st *store.Store, sched *scheduler.Scheduler, state *invocation, retryDelay func(int) time.Duration) {

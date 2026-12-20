@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"time"
 
 	"go.kenn.io/msgvault/internal/identityops"
@@ -64,7 +63,6 @@ func importMSMail(ctx context.Context, s *store.Store, src *store.Source, progre
 	return msmail.Import(ctx, s, client, msmail.Options{
 		Email:          src.Identifier,
 		Bound:          bound,
-		ReserveProbe:   slices.Contains(cfg.EmailPush.MSMailSourceIDs, src.ID),
 		AttachmentsDir: cfg.AttachmentsDir(),
 		RelayedSenders: cfg.RelayedSenders,
 		Progress:       progress,
@@ -79,6 +77,16 @@ func runScheduledMSMailSync(ctx context.Context, src *store.Source, s *store.Sto
 }
 
 func scheduledMSMail(ctx context.Context, src *store.Source, s *store.Store, state *invocation, binding *emailPushBinding, factory graphMailFactory) (sum *msmail.Summary, err error) {
+	// Cron and wake imports share the mailbox budget with delta checks.
+	// Wait before taking source ownership, so cancellation leaves no run.
+	if gate := state.graphMailGates[src.ID]; gate != nil {
+		select {
+		case gate <- struct{}{}:
+			defer func() { <-gate }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	var bound *msmail.BoundImport
 	if binding != nil {
 		var execution *store.SyncExecution
