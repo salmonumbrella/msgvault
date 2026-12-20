@@ -30,6 +30,11 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	r.Header.Set("User-Agent", t.agent)
 	resp, err := t.base.RoundTrip(r)
 	if err == nil {
+		// go-reddit rejects literal "0" before decoding even a successful
+		// response. Its quota parser still reads "0.0" as zero.
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 && resp.Header.Get("X-Ratelimit-Remaining") == "0" {
+			resp.Header.Set("X-Ratelimit-Remaining", "0.0")
+		}
 		// go-reddit buffers the response to check for errors even on HTTP 200.
 		resp.Body = struct {
 			io.Reader

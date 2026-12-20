@@ -156,13 +156,15 @@ func TestRedditPublicListingOnly(t *testing.T) {
 	}
 }
 
-type quotaTransport struct{}
+type quotaTransport struct{ handle http.HandlerFunc }
 
-func (quotaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (q quotaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	w := httptest.NewRecorder()
 	w.Header().Set("Content-Type", "application/json")
 	if req.URL.Path == "/api/v1/access_token" {
 		_, _ = fmt.Fprint(w, `{"access_token":"token"}`)
+	} else if q.handle != nil {
+		q.handle(w, req)
 	} else {
 		w.Header().Set("X-Ratelimit-Remaining", "0.0")
 		w.Header().Set("X-Ratelimit-Reset", "60")
@@ -190,5 +192,45 @@ func TestRedditQuotaReset(t *testing.T) {
 		assert.Equal(t, 59*time.Second, time.Since(start))
 		require.NoError(t, c.public(t.Context(), "r/golang"))
 		assert.Equal(t, time.Minute, time.Since(start))
+	})
+}
+
+func TestRedditQuotaOnSuccessfulRetry(t *testing.T) {
+	t.Setenv("TEST_REDDIT_SECRET", "fixture-secret")
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		reads := 0
+		transport := quotaTransport{handle: func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/r/golang/about" {
+				_, _ = fmt.Fprint(w, publicAbout)
+				return
+			}
+			reads++
+			switch reads {
+			case 1:
+				_, _ = fmt.Fprint(w, emptyListing)
+			case 2:
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(http.StatusTooManyRequests)
+			case 3:
+				assert.Equal(t, time.Second, time.Since(start))
+				w.Header().Set("X-Ratelimit-Remaining", "0")
+				w.Header().Set("X-Ratelimit-Reset", "60")
+				_, _ = fmt.Fprint(w, pageJSON("t3_a", "a"))
+			default:
+				assert.Equal(t, "t3_a", r.URL.Query().Get("after"))
+				assert.Equal(t, 61*time.Second, time.Since(start))
+				_, _ = fmt.Fprint(w, emptyListing)
+			}
+		}}
+		s := Syncer{Store: testutil.NewSQLiteTestStore(t), transport: transport,
+			Config: config.RedditConfig{ClientID: "app", ClientSecretEnv: "TEST_REDDIT_SECRET", Contact: "operator@example.com"}}
+		_, err := s.Follow(t.Context(), "r/golang")
+		require.NoError(t, err)
+		results, err := s.Sync(t.Context(), "r/golang")
+		require.NoError(t, err, "%+v", results)
+		require.Len(t, results, 1)
+		assert.Equal(t, 1, results[0].Added)
+		assert.Equal(t, 4, reads)
 	})
 }
