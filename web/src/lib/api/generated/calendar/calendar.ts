@@ -6,6 +6,9 @@ import type {
   CalendarRequest,
   CalendarResult,
   ListCalendarEventsParams,
+  MeetingPrep,
+  PrepareMeetingParams,
+  PrepareMeetingPathParameters,
 } from "../models";
 
 import { orvalFetch } from "../../runtime";
@@ -66,6 +69,23 @@ export const listCalendarEvents = (
 ) => {
   return orvalFetch<CalendarOccurrencePage>(
     { url: `/api/v1/calendar/events`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * @summary Select person cards for a calendar occurrence (owner only)
+ */
+export const prepareMeeting = (
+  { ref }: PrepareMeetingPathParameters,
+  params?: PrepareMeetingParams,
+  options?: SecondParameter<typeof orvalFetch<MeetingPrep>>,
+) => {
+  return orvalFetch<MeetingPrep>(
+    {
+      url: `/api/v1/calendar/events/${encodeURIComponent(String(ref))}/prep`,
+      method: "GET",
+      params,
+    },
     options,
   );
 };

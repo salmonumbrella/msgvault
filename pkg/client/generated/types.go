@@ -8773,6 +8773,19 @@ func (m MeetingExploreScope) Validate() error {
 	return errors
 }
 
+type MeetingGuest struct {
+	DisplayName string `json:"display_name" validate:"required"`
+	Email       string `json:"email" validate:"required"`
+	Match       string `json:"match" validate:"required"`
+	Role        string `json:"role" validate:"required"`
+	Rsvp        string `json:"rsvp" validate:"required"`
+	Selection   int64  `json:"selection"`
+}
+
+func (m MeetingGuest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(m))
+}
+
 type MeetingImportRequest struct {
 	Meeting Meeting `json:"meeting"`
 	Source  Source  `json:"source"`
@@ -8882,6 +8895,79 @@ type MeetingPerson struct {
 
 func (m MeetingPerson) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(m))
+}
+
+type MeetingPrep struct {
+	CardRefs      []string              `json:"card_refs" validate:"required"`
+	Decision      string                `json:"decision" validate:"required"`
+	Excluded      MeetingPrepExclusions `json:"excluded"`
+	External      []MeetingGuest        `json:"external" validate:"required"`
+	Internal      []MeetingGuest        `json:"internal" validate:"required"`
+	InternalCount int64                 `json:"internal_count"`
+	Overflow      int64                 `json:"overflow"`
+	Ref           string                `json:"ref" validate:"required"`
+	Skipped       string                `json:"skipped" validate:"required"`
+	Subject       string                `json:"subject" validate:"required"`
+	Warnings      []string              `json:"warnings" validate:"required"`
+}
+
+func (m MeetingPrep) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(m.CardRefs, "required"); err != nil {
+		errors = errors.Append("CardRefs", err)
+	}
+	if err := typesValidator.Var(m.Decision, "required"); err != nil {
+		errors = errors.Append("Decision", err)
+	}
+	if v, ok := any(m.Excluded).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Excluded", err)
+		}
+	}
+	if err := typesValidator.Var(m.External, "required"); err != nil {
+		errors = errors.Append("External", err)
+	}
+	for i, item := range m.External {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("External[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(m.Internal, "required"); err != nil {
+		errors = errors.Append("Internal", err)
+	}
+	for i, item := range m.Internal {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Internal[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(m.Ref, "required"); err != nil {
+		errors = errors.Append("Ref", err)
+	}
+	if err := typesValidator.Var(m.Skipped, "required"); err != nil {
+		errors = errors.Append("Skipped", err)
+	}
+	if err := typesValidator.Var(m.Subject, "required"); err != nil {
+		errors = errors.Append("Subject", err)
+	}
+	if err := typesValidator.Var(m.Warnings, "required"); err != nil {
+		errors = errors.Append("Warnings", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type MeetingPrepExclusions struct {
+	DeclinedGuests   int64 `json:"declined_guests"`
+	Duplicates       int64 `json:"duplicates"`
+	MissingAddresses int64 `json:"missing_addresses"`
+	Owners           int64 `json:"owners"`
+	Rooms            int64 `json:"rooms"`
 }
 
 type MeetingRecord struct {

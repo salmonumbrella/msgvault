@@ -48,7 +48,7 @@ func TestCalendarEventsRoute(t *testing.T) {
 		want              string
 	}{
 		{"prep owner", prep, "", nil, 200, `"ref":"evt:42"`},
-		{"prep delegated", prep, readSecret, nil, 403, ""},
+		{"prep delegated", prep, readSecret, nil, http.StatusUnauthorized, `"error":"unauthorized"`},
 		{"prep remote", prep, "synthetic-reader-key", nil, 403, ""},
 		{"prep missing", prep, "", store.ErrCalendarOccurrenceNotFound, 404, "not_found"},
 		{"prep invalid option", strings.Replace(prep, "true", "sometimes", 1), "", nil, 400, "invalid_argument"},

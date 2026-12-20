@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"net/http"
-	"net/url"
 	"time"
 
 	"go.kenn.io/msgvault/internal/calevent"
@@ -44,20 +42,20 @@ func (c *Client) ListCalendarOccurrencesContext(ctx context.Context, from, to ti
 }
 
 func (c *Client) PrepareMeetingContext(ctx context.Context, ref string, includeInternal bool) (store.MeetingPrep, error) {
-	path := "/api/v1/calendar/events/" + url.PathEscape(ref) + "/prep"
-	if includeInternal {
-		path += "?include_internal=true"
-	}
-	resp, err := c.DoGeneratedRequestWithContext(ctx, http.MethodGet, path, nil)
+	response, err := APIResponse(c, func(client *apiclient.Client) (*generated.PrepareMeetingResp, error) {
+		return client.PrepareMeetingWithResponse(ctx, &generated.PrepareMeetingRequestOptions{
+			PathParams: &generated.PrepareMeetingPath{Ref: ref},
+			Query:      &generated.PrepareMeetingQuery{IncludeInternal: &includeInternal},
+		})
+	})
 	if err != nil {
 		return store.MeetingPrep{}, err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return store.MeetingPrep{}, HandleErrorResponse(resp)
+	if response.JSON200 == nil {
+		return store.MeetingPrep{}, errors.New("prepare meeting: empty response")
 	}
 	var result store.MeetingPrep
-	if err := json.UnmarshalRead(resp.Body, &result); err != nil {
+	if err := json.Unmarshal(response.Body, &result); err != nil {
 		return store.MeetingPrep{}, err
 	}
 	return result, nil

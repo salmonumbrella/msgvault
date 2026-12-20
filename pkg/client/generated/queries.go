@@ -147,6 +147,11 @@ func (l ListCalendarEventsQuery) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(l))
 }
 
+type PrepareMeetingQuery struct {
+	// IncludeInternal Preserve invitation order across domains
+	IncludeInternal *bool `json:"include_internal,omitempty"`
+}
+
 type ListCardDAVBooksQuery struct {
 	// Connection Saved connection name; omit for all connections
 	Connection *string `json:"connection,omitempty"`
