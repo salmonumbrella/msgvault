@@ -122,14 +122,21 @@ type personCreateMatches struct {
 func (s *Store) collectPersonContactMatchesTx(
 	ctx context.Context, tx *loggedTx, points []personCreateContactPoint, formatted serviceFormattedContactOwners,
 ) (*personCreateMatches, error) {
-	matches := &personCreateMatches{basis: []PersonMatchBasis{}, people: map[int64]bool{}, participants: map[int64]bool{}}
-	type cluster struct {
-		canonical int64
-		people    []int64
-	}
+	return s.matchContactsTx(ctx, tx, points, formatted, s.contactResolver(ctx, tx))
+}
+
+type contactCluster struct {
+	canonical int64
+	people    []int64
+}
+
+type resolveContact func(int64) (*contactCluster, error)
+
+// Share the lazy link graph and resolved components across independent lookups.
+func (s *Store) contactResolver(ctx context.Context, tx *loggedTx) resolveContact {
 	var adj map[int64][]int64
-	resolved := map[int64]*cluster{}
-	resolve := func(id int64) (*cluster, error) {
+	resolved := map[int64]*contactCluster{}
+	return func(id int64) (*contactCluster, error) {
 		if result := resolved[id]; result != nil {
 			return result, nil
 		}
@@ -145,12 +152,16 @@ func (s *Store) collectPersonContactMatchesTx(
 		if err != nil {
 			return nil, err
 		}
-		result := &cluster{canonical: members[0], people: people}
+		result := &contactCluster{canonical: members[0], people: people}
 		for _, member := range members {
 			resolved[member] = result
 		}
 		return result, nil
 	}
+}
+
+func (s *Store) matchContactsTx(ctx context.Context, tx *loggedTx, points []personCreateContactPoint, formatted serviceFormattedContactOwners, resolve resolveContact) (*personCreateMatches, error) {
+	matches := &personCreateMatches{basis: []PersonMatchBasis{}, people: map[int64]bool{}, participants: map[int64]bool{}}
 	for _, point := range points {
 		curatedSQL, curatedArgs := personCreateCuratedMatch(point.kind, point.normalized)
 		observedSQL, observedArgs := personCreateObservedMatches(point.kind, point.normalized)

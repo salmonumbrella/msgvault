@@ -31,6 +31,10 @@ var ErrCalendarOccurrenceNotFound = errors.New("calendar occurrence not found")
 // GetCalendarOccurrenceContext resolves a single evt:<id>[@key] reference within
 // the caller's source scope without scanning unrelated calendar series.
 func (s *Store) GetCalendarOccurrenceContext(ctx context.Context, rawRef string) (CalendarOccurrence, error) {
+	return s.calendarOccurrence(ctx, rawRef, false)
+}
+
+func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCancelled bool) (CalendarOccurrence, error) {
 	ref, err := ParseMeetingLinkRef(rawRef)
 	if err != nil || ref.Kind != meetingRefEvent {
 		return CalendarOccurrence{}, fmt.Errorf("%w: invalid calendar event reference", ErrInvalidActivityRequest)
@@ -60,6 +64,13 @@ func (s *Store) GetCalendarOccurrenceContext(ctx context.Context, rawRef string)
 		return CalendarOccurrence{}, ErrCalendarOccurrenceNotFound
 	}
 	row := rows[0]
+	// Prep needs only the cancellation decision. A sparse tombstone may
+	// have no bounds to expand, but its direct reference is already validated.
+	if allowCancelled && row.Event.Kind != calendarSeriesKind && row.Event.Status == calendarCancelledStatus {
+		occ, _ := untimedMeetingCopy(row)
+		occ.Ref = key.ref()
+		return occ, nil
+	}
 	var page CalendarOccurrencePage
 	identity := ref.Identity
 	if identity == (calrecur.Identity{}) && row.Event.Original != nil {
