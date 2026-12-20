@@ -79,9 +79,13 @@ If nothing matches, keep the authorized source and time window fixed.
 1. Check the account, date boundaries and any index warnings on stderr.
 2. Drop the phrase, then try a sender alias or the date filters alone.
    If those find mail, try one distinctive word at a time.
-3. For uncertain wording, try a paraphrase such as `run the pilot every
-   day` in hybrid mode. If embeddings are unavailable, report that gap
-   and use FTS. Report the scope searched and any incomplete coverage.
+3. If authorized to search retained cold conversations, retry with
+   `--mode=fts --include-cold` in the same account and time window.
+   Vector and hybrid searches exclude cold conversations.
+4. For uncertain wording, try a paraphrase such as `run the pilot every
+   day` in hybrid mode without `--include-cold`. If embeddings are unavailable,
+   report that gap and use FTS. Report the scope searched and any incomplete
+   coverage.
    A miss alone never warrants a sync, reindex or provider change.
 
 ### Scoping flags
@@ -112,9 +116,13 @@ Open the matching hit by its numeric `id`. For each message in thread
 order, keep the search scope, sender, `id`, `source_message_id` and
 `sent_at` including its UTC offset or `Z`.
 
-To confirm account scope, repeat the search with `--account` and match
-the same numeric `id`. An account can include multiple sources, such as
-linked calendars. In that case, report the account scope and leave the
+If the search used `--account`, keep that account without rerunning the
+search. For an unscoped or collection hit, retry with `--account` for an
+authorized candidate account, replacing `--collection` if present.
+Confirm the same numeric `id` before attributing the hit to that account.
+
+An account can include multiple sources, such as linked calendars.
+In that case, report the account scope and leave the
 exact source unconfirmed unless separate evidence identifies it.
 
 Read the author's own words in `body_text` alongside any quoted history.
