@@ -56,8 +56,9 @@ the command stops before saving it.
 The report shows the UTC check time, whether the anchor changed, and archive
 IDs in chronological order. Only an explicit reply link earns the
 `[reply to anchor]` label. A missing parent may be outside the window.
-Coverage beyond each page is uncertain even when Beeper returns no more
-messages. The refresh respects the keep-history boundary for new messages.
+Each side shows whether Beeper reports more messages. That signal is
+unreliable, so a quiet page cannot rule out later replies. The refresh respects
+the keep-history boundary for new messages.
 
 ## Review identities across sources
 

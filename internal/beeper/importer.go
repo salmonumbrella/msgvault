@@ -2874,6 +2874,10 @@ func (imp *Importer) flushReplies(ctx context.Context, cc *chatScope, sum *Impor
 			if ctx.Err() != nil {
 				return
 			}
+			// A context refresh has no checkpoint to retry this lookup.
+			if cc.syncID == 0 {
+				sum.Errors++
+			}
 			// Keep pending replies buffered when we cannot verify whether a
 			// retired parent has reconnected yet.
 			return

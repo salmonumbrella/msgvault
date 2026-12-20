@@ -77,6 +77,10 @@ func (imp *Importer) RefreshContext(ctx context.Context, id int64, included func
 	if err != nil || retired {
 		return nil, errContextIdentity
 	}
+	anyRetired, err := s.HasAnyInvalidatedBeeperMessages(ctx, sid)
+	if err != nil {
+		return nil, err
+	}
 	key, err := s.GetMessageSourceID(ctx, id)
 	if err != nil || strings.HasPrefix(key, "msgvault-invalidated:") || strings.HasPrefix(key, "msgvault-archive:") {
 		return nil, errContextIdentity
@@ -114,7 +118,9 @@ func (imp *Importer) RefreshContext(ctx context.Context, id int64, included func
 	}
 	scoped := NewImporter(s, imp.client)
 	scoped.res = newParticipantResolver(s, src.Identifier)
-	cc := &chatScope{sourceID: sid, chatID: chat, cs: cs, opts: ImportOptions{AccountID: src.Identifier, NoMedia: true}}
+	cc := &chatScope{sourceID: sid, chatID: chat, cs: cs, opts: ImportOptions{
+		AccountID: src.Identifier, NoMedia: true, hasAnyInvalidatedMessages: anyRetired,
+	}}
 	return scoped.saveContext(ctx, cc, id, anchor, window)
 }
 
@@ -142,9 +148,21 @@ func (imp *Importer) contextProgress(ctx context.Context, sid int64, chat string
 	return cs, nil
 }
 
+type contextWindow struct {
+	messages              []Message
+	moreBefore, moreAfter bool
+}
+
+func contextGap(more bool) string {
+	if more {
+		return "Beeper reports more messages beyond this window (unconfirmed)"
+	}
+	return "coverage beyond this window is unknown"
+}
+
 // Pages are newest first. Sort keys are opaque, so prove adjacency by
 // walking back across each boundary instead of comparing cursor values.
-func (client *Client) contextWindow(ctx context.Context, a *Message) ([]Message, error) {
+func (client *Client) contextWindow(ctx context.Context, a *Message) (*contextWindow, error) {
 	valid := func(m *Message) bool {
 		return m.AccountID == a.AccountID && m.ChatID == a.ChatID && strings.TrimSpace(m.ID) != "" && strings.TrimSpace(m.SortKey) != "" &&
 			!m.Timestamp.IsZero() && !strings.HasPrefix(m.ID, "msgvault-invalidated:") && !strings.HasPrefix(m.ID, "msgvault-archive:")
@@ -152,7 +170,7 @@ func (client *Client) contextWindow(ctx context.Context, a *Message) ([]Message,
 	if !valid(a) {
 		return nil, errContextWindow
 	}
-	page := func(cursor, dir string) ([]Message, error) {
+	page := func(cursor, dir string) (*ListMessagesOutput, error) {
 		p, err := client.ListMessagesPage(ctx, a.ChatID, cursor, dir)
 		if err != nil || len(p.Items) > 100 {
 			return nil, errContextWindow
@@ -165,16 +183,17 @@ func (client *Client) contextWindow(ctx context.Context, a *Message) ([]Message,
 			}
 			ids[m.ID], keys[m.SortKey] = true, true
 		}
-		return p.Items, nil
+		return p, nil
 	}
-	before, err := page(a.SortKey, "before")
+	older, err := page(a.SortKey, "before")
 	if err != nil {
 		return nil, err
 	}
-	after, err := page(a.SortKey, "after")
+	newer, err := page(a.SortKey, "after")
 	if err != nil {
 		return nil, err
 	}
+	before, after := older.Items, newer.Items
 	window := slices.Concat(after, []Message{*a}, before)
 	ids, keys := map[string]bool{}, map[string]bool{}
 	for i := range window {
@@ -185,10 +204,11 @@ func (client *Client) contextWindow(ctx context.Context, a *Message) ([]Message,
 		ids[m.ID], keys[m.SortKey] = true, true
 	}
 	verify := func(cursor, dir string) bool {
-		back, err := page(cursor, dir)
-		if err != nil || len(back) == 0 {
+		reverse, err := page(cursor, dir)
+		if err != nil || len(reverse.Items) == 0 {
 			return false
 		}
+		back := reverse.Items
 		if dir == "after" {
 			slices.Reverse(back)
 		}
@@ -219,7 +239,7 @@ func (client *Client) contextWindow(ctx context.Context, a *Message) ([]Message,
 		return nil, errContextWindow
 	}
 	slices.Reverse(window)
-	return window, nil
+	return &contextWindow{messages: window, moreBefore: older.HasMore, moreAfter: newer.HasMore}, nil
 }
 
 func (imp *Importer) contextIdentity(ctx context.Context, prior store.StoredMessage, m *Message, anchor bool) bool {
@@ -243,7 +263,8 @@ func (imp *Importer) contextIdentity(ctx context.Context, prior store.StoredMess
 		old.AccountID == m.AccountID && old.SenderID == m.SenderID && old.IsSender == m.IsSender && old.Timestamp.Equal(m.Timestamp)
 }
 
-func (imp *Importer) saveContext(ctx context.Context, cc *chatScope, id int64, a *Message, window []Message) (*ContextReport, error) {
+func (imp *Importer) saveContext(ctx context.Context, cc *chatScope, id int64, a *Message, pages *contextWindow) (*ContextReport, error) {
+	window := pages.messages
 	ids := pageMessageIDs(window)
 	for i := range window {
 		if parent := window[i].LinkedMessageID; parent != "" {
@@ -284,8 +305,11 @@ func (imp *Importer) saveContext(ctx context.Context, cc *chatScope, id int64, a
 			rows[m.ID] = row
 		}
 	}
-	const gap = "coverage beyond this window is unknown"
-	report := &ContextReport{CheckedAt: time.Now().UTC(), AnchorChanged: !sameJSON(rows[a.ID].Raw, a.Raw), BeforeGap: gap, AfterGap: gap}
+	report := &ContextReport{
+		CheckedAt: time.Now().UTC(), AnchorChanged: !sameJSON(rows[a.ID].Raw, a.Raw),
+		BeforeGap: contextGap(pages.moreBefore), AfterGap: contextGap(pages.moreAfter),
+	}
+	var skippedBefore, skippedAfter bool
 	floor := parseReconcileAfter(cc.cs.ReconcileAfter)
 	parents := make(map[int64]string)
 	sum := &ImportSummary{}
@@ -295,9 +319,9 @@ func (imp *Importer) saveContext(ctx context.Context, cc *chatScope, id int64, a
 		prior, found := rows[m.ID]
 		if !found && m.Timestamp.Before(floor) {
 			if pos == "after" {
-				report.AfterGap = "messages skipped at keep-history boundary"
+				skippedAfter = true
 			} else {
-				report.BeforeGap = "older messages skipped at keep-history boundary"
+				skippedBefore = true
 			}
 			continue
 		}
@@ -308,7 +332,8 @@ func (imp *Importer) saveContext(ctx context.Context, cc *chatScope, id int64, a
 		if err != nil {
 			return nil, errContextPartial
 		}
-		if !same || len(pending[m.ID].Raw) > 0 || prior.DeletedFromSourceAt.Valid {
+		rewrite := !same || len(pending[m.ID].Raw) > 0 || prior.DeletedFromSourceAt.Valid
+		if rewrite && !(m.ID == a.ID && a.IsDeleted) {
 			// With no sync checkpoint, leave the previous evidence readable but
 			// ineligible for matchesArchive until all derived writes succeed.
 			if found && !m.IsDeleted && len(prior.Raw) > 0 {
@@ -333,7 +358,9 @@ func (imp *Importer) saveContext(ctx context.Context, cc *chatScope, id int64, a
 			item.Snippet = textutil.SanitizeTerminal(textutil.PrefixRunes(bodyText(m), 100))
 			item.RepliesToAnchor = m.LinkedMessageID == a.ID
 			parents[item.ID] = m.LinkedMessageID
-			if m.LinkedMessageID != "" || prior.ReplyToMessageID.Valid {
+			// persistMessage queues rewritten links. Repair unchanged
+			// children and clear links that the provider removed.
+			if (!rewrite && m.LinkedMessageID != "") || (m.LinkedMessageID == "" && prior.ReplyToMessageID.Valid) {
 				cc.cs.PendingReplies = append(cc.cs.PendingReplies, [2]string{m.ID, m.LinkedMessageID})
 			}
 		}
@@ -347,6 +374,21 @@ func (imp *Importer) saveContext(ctx context.Context, cc *chatScope, id int64, a
 		return nil, errors.Join(ctx.Err(), errContextPartial)
 	}
 
+	// A provider tombstone prevents resolving the archive ID again.
+	// Write it last so every partial refresh can be retried. Conversation
+	// stats include provider tombstones and exclude only local deletions.
+	if a.IsDeleted {
+		if err := imp.processMessageWithExisting(ctx, cc, a, false, existing, sum); err != nil || sum.Errors != 0 {
+			return nil, errors.Join(ctx.Err(), errContextPartial)
+		}
+	}
+	const skipped = ". Messages skipped at keep-history boundary"
+	if skippedBefore {
+		report.BeforeGap += skipped
+	}
+	if skippedAfter {
+		report.AfterGap += skipped
+	}
 	for i := range report.Messages {
 		item := &report.Messages[i]
 		parent := parents[item.ID]

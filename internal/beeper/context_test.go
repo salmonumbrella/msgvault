@@ -3,6 +3,7 @@ package beeper
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -33,7 +34,13 @@ func newContextFixture(t *testing.T) *contextFixture {
 	require.NoError(t, err)
 	x := &contextFixture{imp: imp, chat: chat, source: source, id: rows["room-1"].ID, account: "signal"}
 	require.Positive(t, x.id)
-	imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
+	x.installTransport(t, f)
+	return x
+}
+
+func (x *contextFixture) installTransport(t *testing.T, f *fakeBeeper) {
+	t.Helper()
+	x.imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)
 		x.requests = append(x.requests, r.URL.RequestURI())
 		if r.URL.Path == "/v1/accounts/signal" {
@@ -42,7 +49,6 @@ func newContextFixture(t *testing.T) *contextFixture {
 		}
 		f.handler()(w, r)
 	})
-	return x
 }
 
 func (x *contextFixture) refresh(ctx context.Context) (*ContextReport, error) {
@@ -51,7 +57,7 @@ func (x *contextFixture) refresh(ctx context.Context) (*ContextReport, error) {
 
 func (x *contextFixture) appendMessage(id, parent string) {
 	m := x.chat.Msgs[len(x.chat.Msgs)-1]
-	m.ID, m.Text, m.LinkedMessageID = id, id, parent
+	m.ID, m.Text, m.LinkedMessageID, m.Type = id, id, parent, "TEXT"
 	m.SortKey++
 	m.Timestamp = m.Timestamp.Add(time.Minute)
 	x.chat.Msgs = append(x.chat.Msgs, m)
@@ -100,10 +106,17 @@ func TestBeeperContextRefresh(t *testing.T) {
 	r, err = x.refresh(ctx)
 	require.NoError(t, err)
 	assert.False(t, r.AnchorChanged)
+	require.Len(t, r.Messages, 6)
 	assert.False(t, r.Messages[4].MissingParent)
 	rows, err = x.imp.store.StoredMessagesContext(ctx, x.source, rawArchiveFormat, []string{"orphan"})
 	require.NoError(t, err)
 	assert.Equal(t, r.Messages[5].ID, rows["orphan"].ReplyToMessageID.Int64)
+	x.chat.Msgs[4].LinkedMessageID = ""
+	_, err = x.refresh(ctx)
+	require.NoError(t, err)
+	rows, err = x.imp.store.StoredMessagesContext(ctx, x.source, rawArchiveFormat, []string{"orphan"})
+	require.NoError(t, err)
+	assert.False(t, rows["orphan"].ReplyToMessageID.Valid)
 }
 
 func TestBeeperContextSingletonAndDeletion(t *testing.T) {
@@ -253,6 +266,8 @@ func TestBeeperContextKeepsProgress(t *testing.T) {
 	require.Len(t, r.Messages, 3)
 	assert.Equal(t, "older edit", r.Messages[0].Snippet)
 	assert.Equal(t, "boundary", r.Messages[2].Snippet)
+	assert.Contains(t, r.AfterGap, "reports more")
+	assert.Contains(t, r.AfterGap, "keep-history")
 	rows, err := s.StoredMessagesContext(ctx, x.source, rawArchiveFormat, []string{"skipped", "boundary"})
 	require.NoError(t, err)
 	assert.NotContains(t, rows, "skipped")
@@ -269,4 +284,54 @@ func TestBeeperContextKeepsProgress(t *testing.T) {
 	interrupted, err := s.GetLatestCheckpointedSyncContext(ctx, x.source)
 	require.NoError(t, err)
 	assert.Equal(t, cp, interrupted)
+}
+
+func TestBeeperContextDeletedAnchorRetry(t *testing.T) {
+	x := newContextFixture(t)
+	ctx := t.Context()
+	x.appendMessage("reply", "room-1")
+	x.chat.Msgs[1].IsDeleted = true
+	release := failWrites(t, x.imp.store, "message_bodies", "INSERT")
+	_, err := x.refresh(ctx)
+	require.ErrorIs(t, err, errContextPartial)
+	release()
+	_, _, err = x.imp.store.MessageArchiveChatContext(ctx, x.id)
+	require.NoError(t, err)
+	report, err := x.refresh(ctx)
+	require.NoError(t, err)
+	require.Len(t, report.Messages, 3)
+	assert.True(t, report.Messages[1].Deleted)
+	assert.True(t, report.Messages[2].RepliesToAnchor)
+	rows, err := x.imp.store.StoredMessagesContext(ctx, x.source, rawArchiveFormat, []string{"room-1", "reply"})
+	require.NoError(t, err)
+	assert.True(t, rows["room-1"].DeletedFromSourceAt.Valid)
+	assert.Equal(t, x.id, rows["reply"].ReplyToMessageID.Int64)
+}
+
+func TestBeeperContextPageGaps(t *testing.T) {
+	x := newContextFixture(t)
+	for i := range 25 {
+		x.appendMessage("later-"+strconv.Itoa(i), "")
+	}
+	x.chat.Msgs[25].LinkedMessageID = "room-1"
+	// Only the original older page has hasMore=false. All reverse
+	// probes retain the fake server's default true.
+	base, ok := x.imp.client.http.Transport.(handlerTransport)
+	require.True(t, ok)
+	x.imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery == "cursor=1&direction=before" {
+			f := newFakeBeeper(t)
+			writeJSON(t, w, map[string]any{"items": []map[string]any{f.messageJSON(x.chat, &x.chat.Msgs[0])}, "hasMore": false})
+			return
+		}
+		base(w, r)
+	})
+	report, err := x.refresh(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, report.BeforeGap, "unknown")
+	assert.Contains(t, report.AfterGap, "reports more")
+	require.Len(t, report.Messages, 22)
+	for _, m := range report.Messages {
+		assert.False(t, m.RepliesToAnchor)
+	}
 }
