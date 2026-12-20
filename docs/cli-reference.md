@@ -7475,6 +7475,7 @@ Print version, commit, build date, and platform information.
 ```bash
 msgvault version
 msgvault version --json
+msgvault --version [--json]
 ```
 
 A binary built from a GitHub release tarball also prints `source:`, the time of

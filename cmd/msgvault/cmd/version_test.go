@@ -81,6 +81,25 @@ func TestSourceArchiveStampsCommit(t *testing.T) {
 	assert.True(t, committed.Equal(got), "committed %s, archive says %s", committed, got)
 }
 
+func TestVersionAlias(t *testing.T) {
+	run := func(command string, flags ...string) string {
+		t.Helper()
+		root := newRootCommand()
+		root.AddCommand(newVersionCommand())
+		argv := LauncherArgs(append([]string{"msgvault", command}, flags...))
+		root.SetArgs(argv[1:])
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(io.Discard)
+		require.NoError(t, executeRootContext(t.Context(), root))
+		return out.String()
+	}
+	assert.Equal(t, run("version"), run("--version"))
+	assert.JSONEq(t, run("version", "--json"), run("--version", "--json"))
+	argv := []string{"msgvault", "search", "--", "--version"}
+	assert.Equal(t, argv, LauncherArgs(argv))
+}
+
 func TestVersionCommand(t *testing.T) {
 	version, commit, buildDate, distribution, source := Version, Commit, BuildDate, Distribution, sourceTime
 	t.Cleanup(func() {
