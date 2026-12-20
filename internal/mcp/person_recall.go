@@ -186,8 +186,9 @@ func packPersonFacts(id int64, rows []personRecallRow, limit int64) (*toolResult
 		if nextSize+int64(len(envelope)) > limit {
 			continue
 		}
-		next.Rows = append(result.Rows, row)
-		result = next
+		result.Rows = append(result.Rows, row)
+		result.Dropped = next.Dropped
+		result.Truncated = next.Truncated
 		size = nextSize
 	}
 	return jsonResult(result)

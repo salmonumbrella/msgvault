@@ -25,8 +25,7 @@ func callRecall(t *testing.T, b *recordingPeopleBackend, args map[string]any) pe
 	t.Helper()
 	args["person_id"] = 7
 	raw := rawCallTool(t, peopleToolOptions(b), ToolRecallPersonFacts, args)
-	task5AssertRawJSONParity(t, raw)
-	text := raw["content"].([]any)[0].(map[string]any)["text"].(string)
+	text := task5AssertRawJSONParity(t, raw)
 	if limit, ok := args["max_bytes"].(int); ok {
 		require.LessOrEqual(t, len(text), limit)
 	}
@@ -114,8 +113,7 @@ func TestMCPRecallPersonFactsBudget(t *testing.T) {
 		const value = "A&B<>\u2028"
 		b := recallFixture(peoplebrowser.AttributeGroup{Current: []store.PersonAttributeValue{recallText(1, 1, value)}})
 		raw := rawCallTool(t, peopleToolOptions(b), ToolRecallPersonFacts, map[string]any{"person_id": 7})
-		task5AssertRawJSONParity(t, raw)
-		text := raw["content"].([]any)[0].(map[string]any)["text"].(string)
+		text := task5AssertRawJSONParity(t, raw)
 		assert.Contains(t, text, `A\u0026B\u003c\u003e\u2028`)
 		exact := callRecall(t, b, map[string]any{"max_bytes": len(text)})
 		require.Len(t, exact.Rows, 1)
@@ -165,7 +163,8 @@ func TestMCPRecallPersonFactsValues(t *testing.T) {
 		group(4, "agency", store.AttributeValue{Type: store.AttributeValueRecordReference, RecordType: new("organization"), RecordID: new(int64(9))}),
 	)
 	raw := rawCallTool(t, peopleToolOptions(b), ToolRecallPersonFacts, map[string]any{"person_id": 7})
-	rows := toolStructuredContent(t, raw)["rows"].([]any)
+	rows, ok := toolStructuredContent(t, raw)["rows"].([]any)
+	require.True(t, ok, "expected an array of recall rows")
 	require.Len(t, rows, 4)
 	for i, want := range []struct{ slug, typ, value string }{
 		{"departure", "date", "2026-03-07"},
