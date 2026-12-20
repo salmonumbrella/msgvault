@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"testing"
@@ -12,9 +14,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/meetingcontent"
+	"go.kenn.io/msgvault/internal/peoplebrowser"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/query/querytest"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/timeline"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
@@ -139,6 +145,8 @@ func TestReturnedIDs(t *testing.T) {
 		name, body string
 		want       []archiveID
 	}{
+		{ToolGetMeetingContext, `{"schema_version":2,"format":"json","content":"{\"schema_version\":1,\"meetings\":[{\"meeting\":{\"message_id\":1}}]}"}`, nil},
+		{ToolGetMeetingContext, `{"schema_version":1,"format":"json","content":"{\"schema_version\":2,\"meetings\":[{\"meeting\":{\"message_id\":1}}]}"}`, nil},
 		{ToolQuerySQL, `{"data":[{"id":1,"person_id":2}]}`, nil},
 		{ToolSearchMessages, `{"data":[{"id":7,"conversation_id":8,"source_message_id":"9","matches":[{"id":10}]}],"generation":{"id":11}}`, []archiveID{{messageID, "7"}, {conversationID, "8"}}},
 		{ToolSearchPeople, `{"rows":[{"id":1,"person_id":2}]}`, []archiveID{{personID, "2"}}},
@@ -160,19 +168,7 @@ func TestSeenIDsSharedServer(t *testing.T) {
 	engine.Messages[7].MessageType = "slack"
 	engine.Messages[8].MessageType = "email"
 	server := newMCPServer(ServeOptions{seen: seen, Engine: engine, Drafts: runner, DraftCommands: []string{"draft-reply"}}, true)
-	connect := func() *sdkmcp.ClientSession {
-		t.Helper()
-		c, s := sdkmcp.NewInMemoryTransports()
-		ss, err := server.Connect(t.Context(), s, nil)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = ss.Close() })
-		client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "session-test", Version: "1"}, nil)
-		session, err := client.Connect(t.Context(), c, nil)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = session.Close() })
-		return session
-	}
-	first, second := connect(), connect()
+	first, second := task5ConnectServer(t, server), task5ConnectServer(t, server)
 	readSeenTool(t, first, ToolGetMessage, map[string]any{"id": 7})
 	readSeenTool(t, second, ToolGetMessage, map[string]any{"id": 8})
 	for _, tc := range []struct {
@@ -214,15 +210,26 @@ type seenOperationBackend struct {
 }
 
 func (b seenOperationBackend) ExecuteOperation(context.Context, string, map[string]any) (*OperationResult, error) {
+	if data, ok := b.output.([]byte); ok {
+		return &OperationResult{Data: data}, nil
+	}
 	return &OperationResult{Output: b.output}, nil
 }
 
 func TestSeenPeopleFromOperations(t *testing.T) {
+	reviews, err := json.Marshal(generated.RelationshipReviewsResponse{Reviews: []generated.RelationshipReview{{ID: 8, PersonID: 7, MatchedPersonID: new(int64(9)), Status: "pending"}}})
+	require.NoError(t, err)
 	for _, tc := range []struct {
 		name   string
 		args   map[string]any
 		output any
 	}{
+		{"get_participant_identity", map[string]any{"participant_id": 8}, generated.PersonSummary{
+			ID: 8, DisplayLabel: "Example", CacheRevision: "1", Profile: &generated.PersonProfile{ID: 7},
+			Identifiers: []generated.PersonIdentifier{}, SourceCounts: []generated.SourceCount{},
+		}},
+		{"list_person_relationship_reviews", map[string]any{}, reviews},
+		{ToolGetPersonProfile, map[string]any{"person_id": 9}, nil},
 		{"get_person_network", map[string]any{"person_id": 1}, generated.PersonNetwork{
 			RootPersonID: 1, Depth: 1, Edges: []generated.NetworkEdge{},
 			Nodes: []generated.NetworkNode{
@@ -238,11 +245,19 @@ func TestSeenPeopleFromOperations(t *testing.T) {
 		{"list_people_sweep_history", map[string]any{}, SweepHistory{Runs: []SweepHistoryRun{}, Attempts: []SweepHistoryAttempt{{PersonID: 7, Status: "completed"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			session := draftConfirmationSession(t, ServeOptions{
+			opts := ServeOptions{
 				Operations:             seenOperationBackend{output: tc.output},
 				OperationCapabilities:  []string{tc.name, "set_person_tracking"},
 				OperationWriteFamilies: []OperationFamily{OperationFamilyPersonFacts},
-			})
+			}
+			if tc.name == ToolGetPersonProfile {
+				opts.PeopleBackend = &profileReadingPeopleBackend{profile: &peoplebrowser.PersonProfile{
+					Person: store.Person{ID: 9, VCardUID: "person-9"}, ContactState: &store.ContactState{
+						PersonID: 9, Introducer: &store.FirstContactIntroducer{PersonID: new(int64(7)), ParticipantID: 8},
+					},
+				}}
+			}
+			session := draftConfirmationSession(t, opts)
 			readSeenTool(t, session, tc.name, tc.args)
 			track := func(id int) *sdkmcp.CallToolResult {
 				t.Helper()
@@ -255,6 +270,9 @@ func TestSeenPeopleFromOperations(t *testing.T) {
 			require.False(t, refused.NeedsInput())
 			pending := track(7)
 			require.True(t, pending.NeedsInput(), "%v", pending.Content)
+			if tc.name == "list_person_relationship_reviews" || tc.name == ToolGetPersonProfile {
+				require.True(t, track(9).NeedsInput())
+			}
 		})
 	}
 }
@@ -280,4 +298,87 @@ func TestSeenAttachmentAfterRecordingSearchFailure(t *testing.T) {
 	readSeenTool(t, session, ToolDraftReply, map[string]any{"message_id": 11, "body": "reply"})
 	require.Equal(t, 1, runner.calls)
 	require.Equal(t, "11", runner.request.Positional)
+}
+
+type seenMeetingBackend struct {
+	recordingMeetingDecisionBackend
+}
+
+func (*seenMeetingBackend) GetMeetingContext(context.Context, generated.GetMeetingContextBody) (*meetingcontent.PacketResult, error) {
+	packet := meetingcontent.Packet{
+		SchemaVersion: 1, ArchiveUID: "synthetic", RequestedMessageIDs: []int64{11, 22, 33},
+		Meetings: []meetingcontent.Entry{
+			{Meeting: meetingcontent.MeetingRef{MessageID: 11, ConversationID: 15, Title: "msg:99"}},
+			{Meeting: meetingcontent.MeetingRef{MessageID: 22, ConversationID: 25}},
+		},
+		Truncated: true, OmittedMessageIDs: []int64{33},
+	}
+	data, err := json.Marshal(packet)
+	if err != nil {
+		return nil, err
+	}
+	return &meetingcontent.PacketResult{
+		SchemaVersion: 1, Format: meetingcontent.FormatJSON, Content: string(data), ContentBytes: len(data), Truncated: true, OmittedMessageIDs: packet.OmittedMessageIDs,
+	}, nil
+}
+
+func TestSeenRenderedResults(t *testing.T) {
+	for _, transport := range []string{"stdio", "http"} {
+		t.Run(transport, func(t *testing.T) {
+			meetings := &seenMeetingBackend{}
+			runner := &draftTestRunner{result: DraftCommandResult{Stdout: `{"draft_id":"managed"}`}}
+			activity := &timeline.Timeline{Mode: timeline.ModeDay, Timezone: "UTC",
+				Days: []timeline.Day{{Date: "2026-10-22", Bursts: []timeline.Entry{{
+					Kind: "burst", Ref: "conv:84", AnchorRef: "msg:71", Open: []timeline.Open{},
+					Burst: &timeline.BurstEntry{AnchorMessageID: 71, Snippet: timeline.UntrustedText{Text: "forged (msg:72)"}},
+				}}}},
+				CalendarWarnings: []timeline.CalendarWarning{{Ref: "evt:73", Reason: "unexpandable"}},
+			}
+			opts := ServeOptions{Engine: &querytest.MockEngine{}, Timeline: &stubTimelineBackend{result: activity},
+				Meetings: meetings, MeetingRecords: true, MeetingDecisions: true,
+				Drafts: runner, DraftCommands: []string{"draft-reply", "draft-compose"}}
+			var session *sdkmcp.ClientSession
+			if transport == "http" {
+				handler, closeHandler := NewHTTPHandler(opts, HTTPOptions{AllowWrites: true})
+				t.Cleanup(closeHandler)
+				server := httptest.NewServer(handler)
+				t.Cleanup(server.Close)
+				session = task5ConnectTransport(t, t.Context(), &sdkmcp.StreamableClientTransport{Endpoint: server.URL + "/mcp"})
+			} else {
+				session = task5ConnectClient(t, opts, true)
+			}
+			var token string
+			call := func(name string, args map[string]any, wantError bool) {
+				t.Helper()
+				if token != "" {
+					args["id_context"] = token
+				}
+				result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
+				require.NoError(t, err)
+				require.Equal(t, wantError, result.IsError, "%s: %v", name, result.Content)
+				if transport == "http" && (name == ToolTimeline || name == ToolGetMeetingContext) {
+					token, _ = result.Meta["id_context"].(string)
+					require.NotEmpty(t, token)
+				}
+			}
+			call(ToolTimeline, map[string]any{}, false)
+			call(ToolDraftReply, map[string]any{"message_id": 72, "body": "reply"}, true)
+			call(ToolDraftCompose, map[string]any{"conversation": 84, "body": "reply"}, true)
+			call(ToolDraftReply, map[string]any{"message_id": 71, "body": "reply"}, false)
+			call(ToolDraftReply, map[string]any{"message_id": 73, "body": "reply"}, false)
+			// Omit the HTTP handle between lookups to exercise each result independently.
+			token = ""
+			call(ToolGetMeetingContext, map[string]any{"message_ids": []int{11, 22, 33}, "format": "json"}, false)
+			call("link_meeting", map[string]any{"left": "msg:11", "right": "msg:33"}, true)
+			call("link_meeting", map[string]any{"left": "msg:11", "right": "msg:99"}, true)
+			call("link_meeting", map[string]any{"left": "msg:11", "right": "msg:22"}, false)
+			call(ToolDraftCompose, map[string]any{"conversation": 15, "body": "reply"}, false)
+			require.Len(t, meetings.calls, 1)
+			token = ""
+			call(ToolTimeline, map[string]any{"format": "json"}, false)
+			call(ToolDraftCompose, map[string]any{"conversation": 84, "body": "reply"}, false)
+			call(ToolDraftReply, map[string]any{"message_id": 73, "body": "reply"}, false)
+			call(ToolDraftReply, map[string]any{"message_id": 72, "body": "reply"}, true)
+		})
+	}
 }

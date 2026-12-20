@@ -44,8 +44,9 @@ var resultIDs = map[string]idPaths{
 	ToolListCalendarEvents:           {messageID: "occurrences.message_id occurrences.series_message_id unexpandable.message_id"},
 	ToolGetMeetingRecord:             {messageID: "message_ids links.ref unexpandable.message_id"},
 	ToolSuggestMeetingLinks:          {messageID: "suggestions.ref suggestions.member_message_id unexpandable.message_id"},
+	ToolGetMeetingContext:            {messageID: "meetings.meeting.message_id", conversationID: "meetings.meeting.conversation_id"},
 	ToolListMeetingActionItems:       {messageID: "rows.meeting.message_id", conversationID: "rows.meeting.conversation_id"},
-	ToolTimeline:                     {personID: "timeline.person.person_id", messageID: "timeline.anchor.ref"},
+	ToolTimeline:                     {personID: "timeline.person.person_id", messageID: "timeline.anchor.ref timeline.calendar_warnings.ref"},
 	"list_open_loops":                {messageID: "items.anchor_message_id items.question_message_ids", personID: "items.counterparty.person_id", conversationID: "items.conversation_id"},
 	"close_open_loop":                {messageID: "anchor_message_id"},
 	"snooze_open_loop":               {messageID: "anchor_message_id"},
@@ -59,7 +60,7 @@ var resultIDs = map[string]idPaths{
 	ToolListDirectoryPeople:          {personID: "people.id"},
 	ToolSearchSemanticPeople:         {personID: "results.person_id"},
 	ToolFindContactCandidates:        {personID: "candidates.person_id"},
-	ToolGetPersonProfile:             {personID: "person_id relationships.counterpart_person_id"},
+	ToolGetPersonProfile:             {personID: "person_id relationships.counterpart_person_id contact_state.introducer.person_id"},
 	ToolGetPersonNotes:               {personID: toolArgPersonID},
 	ToolGetPersonCard:                {personID: "card.person.person_id candidates.person_id"},
 	ToolGetPersonMessagingRoutes:     {personID: toolArgPersonID, conversationID: "routes.items.conversation_id"},
@@ -82,11 +83,14 @@ var resultIDs = map[string]idPaths{
 	ToolGetCardDAVPublication:        {personID: toolArgPersonID},
 	"get_person_edit_context":        {personID: "person.id"},
 	"get_person_record":              {personID: "profile.person.id"},
+	"get_participant_identity":       {personID: "profile.id"},
 	"get_person_network":             {personID: "root_person_id"},
 	"get_person_relationship_record": {personID: "relationship.source_person_id relationship.target_person_id"},
 	"list_person_relationships":      {personID: "list.relationships.relationship.source_person_id list.relationships.relationship.target_person_id list.relationships.counterpart_person_id"},
-	"list_person_attributes":         {personID: toolArgPersonID},
-	"list_person_brief_versions":     {personID: "enrollment.person_id"},
+
+	"list_person_relationship_reviews": {personID: "list.reviews.person_id list.reviews.matched_person_id"},
+	"list_person_attributes":           {personID: toolArgPersonID},
+	"list_person_brief_versions":       {personID: "enrollment.person_id"},
 }
 
 func returnedIDs(name string, output any) []archiveID {
@@ -107,6 +111,18 @@ func returnedIDs(name string, output any) []archiveID {
 	if json.Unmarshal(raw, &root, jsonexact.PreserveNumbers) != nil || root["error"] != nil {
 		return nil
 	}
+	if name == ToolGetMeetingContext {
+		// Only v1 JSON packets declare these paths. Requested and omitted IDs
+		// are bookkeeping, not meetings included in the rendered packet.
+		if root["format"] != "json" || numericID(root["schema_version"]) != "1" {
+			return nil
+		}
+		content, _ := root["content"].(string)
+		root = nil
+		if json.Unmarshal([]byte(content), &root, jsonexact.PreserveNumbers) != nil || numericID(root["schema_version"]) != "1" {
+			return nil
+		}
+	}
 	var ids []archiveID
 	collect := func(value any, paths idPaths) {
 		for kind, fields := range paths {
@@ -117,9 +133,8 @@ func returnedIDs(name string, output any) []archiveID {
 						id, _ = raw.(string)
 					} else if kind == messageID && (path == "ref" || strings.HasSuffix(path, ".ref") || path == "anchor_ref") {
 						text, _ := raw.(string)
-						if ref, err := store.ParseMeetingLinkRef(text); err == nil {
-							id = strconv.FormatInt(ref.MessageID, 10)
-						}
+						ids = appendReference(ids, text, name == ToolTimeline)
+						return
 					} else {
 						id = numericID(raw)
 					}
@@ -175,4 +190,15 @@ func walkIDPath(value any, path string, visit func(any)) {
 			walkIDPath(child, rest, visit)
 		}
 	}
+}
+
+func appendReference(ids []archiveID, text string, allowConversation bool) []archiveID {
+	if value, ok := strings.CutPrefix(text, "conv:"); ok && allowConversation {
+		if n, err := strconv.ParseInt(value, 10, 64); err == nil && n > 0 {
+			return append(ids, archiveID{conversationID, strconv.FormatInt(n, 10)})
+		}
+	} else if ref, err := store.ParseMeetingLinkRef(text); err == nil {
+		return append(ids, archiveID{messageID, strconv.FormatInt(ref.MessageID, 10)})
+	}
+	return ids
 }

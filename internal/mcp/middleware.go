@@ -279,9 +279,10 @@ func familyDiscoveryMiddleware(server *sdkmcp.Server, opts ServeOptions, allowWr
 
 type idCallKey struct{}
 type idCall struct {
-	store *seenIDs
-	key   idSession
-	write bool
+	store       *seenIDs
+	key         idSession
+	write       bool
+	renderedIDs []archiveID
 }
 
 // Bind the check to validated arguments in officialToolHandler. Record only
@@ -300,7 +301,10 @@ func (s *seenIDs) middleware(writes map[string]bool) sdkmcp.Middleware {
 			if err != nil || !ok || out == nil || out.IsError || out.NeedsInput() || call.key.session == nil {
 				return result, err
 			}
-			ids := returnedIDs(name, out.StructuredContent)
+			ids := call.renderedIDs
+			if ids == nil {
+				ids = returnedIDs(name, out.StructuredContent)
+			}
 			if len(ids) == 0 {
 				return result, nil
 			}

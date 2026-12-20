@@ -166,7 +166,7 @@ var guardedFields = []struct {
 }{
 	{toolArgMessageID, messageID}, {"reply_to", messageID}, {"conversation", conversationID}, {"conversation_id", conversationID},
 	{toolArgPersonID, personID}, {"source_person_id", personID}, {"target_person_id", personID}, {"survivor_person_id", personID}, {"absorbed_person_id", personID},
-	{"left", messageID}, {"right", messageID}, {"draft_id", draftID}, {"question_message_ids", messageID}, {"message_ids", messageID}, {"selection", rowKey}, {"evidence", messageID},
+	{"left", messageID}, {"right", messageID}, {"draft_id", draftID}, {"question_message_ids", messageID}, {"selection", rowKey}, {"evidence", messageID},
 }
 
 func requestedIDs(args map[string]any) ([]requestedID, error) {
@@ -200,7 +200,7 @@ func requestedIDs(args map[string]any) ([]requestedID, error) {
 					add(rowKey, fmt.Sprintf("selection.%s[%d]", field, i), k)
 				}
 			}
-		case "question_message_ids", "message_ids":
+		case "question_message_ids":
 			values, err := positiveInt64ArrayArg(args, f.name)
 			if err != nil {
 				return nil, err
