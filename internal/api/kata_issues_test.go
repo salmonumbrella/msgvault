@@ -293,6 +293,7 @@ func TestKataIssueBackendOpenListsAndSearches(t *testing.T) {
 // captureKataDestination observes the lookup while preserving the real store behavior.
 type captureKataDestination struct {
 	*store.Store
+
 	destination string
 }
 

@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -413,7 +412,7 @@ func TestDocbankAttachmentConsumerRemovalLocksOnlyRetiredConsumers(t *testing.T)
 	require.NoError(err)
 	err = f.Store.SelectDocbankAttachmentDestination(t.Context(), active, endpoint, endpoint, uid, "/active")
 	var pgErr *pgconn.PgError
-	require.True(errors.As(err, &pgErr), "expected PostgreSQL lock conflict, got %v", err)
+	require.ErrorAs(err, &pgErr, "expected PostgreSQL lock conflict, got %v", err)
 	require.Equal("55P03", pgErr.Code)
 	require.NoError(tx.Rollback())
 	require.NoError(f.Store.SelectDocbankAttachmentDestination(t.Context(), active, endpoint, endpoint, uid, "/active"))
