@@ -201,16 +201,17 @@ func TestRegistryLifecycle(t *testing.T) {
 func TestDraftPermissionsRemainIndependent(t *testing.T) {
 	assertions := assert.New(t)
 	src := SourceRef{ID: 1, Type: "imap", Identifier: "alice@example.com"}
-	for _, permission := range []Permission{PermissionDraftCreate, PermissionDraftEdit, PermissionDraftDelete} {
+	for _, permission := range []Permission{PermissionDraftCreate, PermissionDraftEdit, PermissionDraftDelete, PermissionMessageSend} {
 		grant := Grant{Permissions: []Permission{permission}, Sources: []SourceRef{src}}
 		assertions.True(grant.Allows(permission, src))
-		for _, other := range []Permission{PermissionDraftCreate, PermissionDraftEdit, PermissionDraftDelete} {
+		for _, other := range []Permission{PermissionDraftCreate, PermissionDraftEdit, PermissionDraftDelete, PermissionMessageSend} {
 			if other == permission {
 				continue
 			}
 			assertions.False(grant.Allows(other, src))
 		}
 	}
+	assertions.Equal(PermissionMessageSend, mustKnownPermission(t, "message.send"))
 	assertions.Equal(PermissionDraftEdit, mustKnownPermission(t, "draft.edit"))
 	assertions.Equal(PermissionDraftDelete, mustKnownPermission(t, "draft.delete"))
 }

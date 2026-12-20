@@ -124,6 +124,15 @@ func senderKeysForSource(
 	selected []string,
 	selectedSet bool,
 ) ([]string, error) {
+	if source.SourceType == "beeper" {
+		if len(selected) == 0 {
+			return nil, nil
+		}
+		if len(selected) != 1 || selected[0] == "" || selected[0] != source.Identifier {
+			return nil, fmt.Errorf("sender must equal the Beeper account ID on source %d", source.ID)
+		}
+		return selected, nil
+	}
 	if resolver == nil {
 		if selectedSet && len(selected) > 0 {
 			return nil, errors.New("sender selections are unavailable")

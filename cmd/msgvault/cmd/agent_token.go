@@ -216,11 +216,11 @@ func init() {
 	agentTokenIssueCmd.Flags().StringVar(&agentTokenLabel, "label", "",
 		"Human-readable label for the token (required)")
 	agentTokenIssueCmd.Flags().StringSliceVar(&agentTokenPermissions, "permissions", nil,
-		"Comma-separated permissions (search.read, message.read, verification.read, attachment.read, stats.read, message.archive, draft.create, draft.edit, draft.delete, calendar.read, calendar.event.read, calendar.write, calendar.invite)")
+		"Comma-separated permissions (search.read, message.read, verification.read, attachment.read, stats.read, message.archive, message.send, draft.create, draft.edit, draft.delete, calendar.read, calendar.event.read, calendar.write, calendar.invite)")
 	agentTokenIssueCmd.Flags().StringVar(&agentTokenSourceIDs, "source-ids", "",
 		"Comma-separated list of source IDs the token may access")
 	agentTokenIssueCmd.Flags().StringArrayVar(&agentTokenSenders, "sender", nil,
-		"Restrict one source's sender identity (repeat as SOURCE_ID=ADDRESS)")
+		"Select a sender (SOURCE_ID=ADDRESS or SOURCE_ID=BEEPER_ACCOUNT_ID for message.send)")
 	agentTokenIssueCmd.Flags().StringArrayVar(&agentTokenIncomingSenders, "incoming-sender", nil,
 		"Restrict reads and archive writes to incoming From addresses (repeat as SOURCE_ID=ADDRESS)")
 	agentTokenIssueCmd.Flags().BoolVar(&agentTokenJSON, flagJSON, false, "Output as JSON")

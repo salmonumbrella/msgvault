@@ -14,6 +14,11 @@ is send_allowed ('msgvault person set-delivery-policy <person-uid> send_allowed
 --person-all-routes'). Every other chat is refused with draft_required before
 Beeper is contacted. Text with draft lint errors is refused.
 
+To send a saved draft, give --draft-id and --revision instead of chat and content.
+Delegated sends require message.send and an explicit Beeper sender. Supply a
+unique --operation-id for every delegated or draft send. Reuse it to check
+the outcome of the same request without another post.
+
 Each send is posted once and never retried. On remote_unknown, read the chat
 before sending again. --file reads a file on the daemon host and needs the local
 daemon. The sent message reaches the archive on the next Beeper sync.`,
@@ -27,6 +32,9 @@ daemon. The sent message reaches the archive on the next Beeper sync.`,
 			return runDaemonCLICommandHTTPFromCobra(cmd, nil)
 		},
 	}
+	command.Flags().String("operation-id", "", "unique ID to record and replay this operation")
+	command.Flags().String("draft-id", "", "managed Beeper draft to send")
+	command.Flags().Int64("revision", 0, "exact saved draft revision")
 	command.Flags().String("account", "", "source account or display name")
 	command.Flags().Int64("source-id", 0, "exact source ID")
 	command.Flags().String("to", "", "archived Beeper chat ID")

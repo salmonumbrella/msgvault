@@ -15,6 +15,7 @@ import (
 )
 
 var mcpDraftCommandConstructors = map[string]func() *cobra.Command{
+	api.CLIRunMessageSendCommand:  newMessageSendCommand,
 	api.CLIRunDraftReplyCommand:   newDraftReplyCommand,
 	api.CLIRunDraftComposeCommand: newDraftComposeCommand,
 	api.CLIRunDraftForwardCommand: newDraftForwardCommand,
@@ -44,6 +45,11 @@ func (r daemonMCPDraftRunner) RunDraftCommand(ctx context.Context, request mcpse
 	if strings.HasPrefix(request.Positional, "-") {
 		return result, &mcpserver.DraftCommandError{Message: "invalid_args: positional value must not begin with \"-\""}
 	}
+	if request.Command == api.CLIRunMessageSendCommand {
+		if _, ok := request.Flags["file"]; ok {
+			return result, &mcpserver.DraftCommandError{Message: "invalid_args: file unavailable"}
+		}
+	}
 	command := constructor()
 	for _, name := range slices.Sorted(maps.Keys(request.Flags)) {
 		for _, value := range request.Flags[name] {
@@ -68,6 +74,10 @@ func (r daemonMCPDraftRunner) RunDraftCommand(ctx context.Context, request mcpse
 	args, err := daemonCLIArgsFromCobra(command, positional)
 	if err != nil {
 		return result, err
+	}
+	if request.Command == api.CLIRunMessageSendCommand {
+		// Standalone Cobra only knows the leaf name.
+		args = append([]string{"message"}, args...)
 	}
 	var stdout, stderr strings.Builder
 	err = r.client.RunCLICommand(ctx, daemonclient.CLIRunRequest{Args: args}, func(stream, data string) error {

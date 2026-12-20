@@ -243,6 +243,14 @@ Schema 5.86.0 adds `POST /api/v1/carddav/google/sign-in`, which streams a Google
 
 Schema 5.85.0 adds draft lint warnings, `--strict`, and `--validate-only` previews to the draft commands that `POST /api/v1/cli/run` accepts.
 
+Schema 5.114.0 admits `message send` through `POST /api/v1/cli/run` for
+`message.send` grants. At issuance, select each authorized Beeper sender
+explicitly in `sender_selections`, for example `{"42":["ACCOUNT_ID"]}`.
+Only that source ID and exact account can send. Draft permissions alone
+cannot send. Delegated requests require `--operation-id` and cannot pass
+`--file` or environment overrides. See [message send](cli-reference.md#message-send)
+for draft revisions, replay and receipt matching.
+
 Schema 5.111.0 adds optional `run_id` to CLI runs and `DELETE /api/v1/cli/runs/{id}` to request cancellation. Run IDs cannot be `.` or `..`. A stopped mail import emits an `outcome` event with `data` set to `interrupted` before its terminal error; an independent failure has no such outcome.
 
 Schema 5.79.0 adds `sender_class_ceiling` and `sender_class_ceiling_basis` to
@@ -869,7 +877,7 @@ Test connectivity:
 curl http://localhost:8080/health
 
 # Archive stats (auth required)
-curl -H "Authorization: Bearer your-secret-key" http://localhost:8080/api/v1/stats
+curl -H "Authorization: Bearer ${MSGVAULT_API_KEY}" http://localhost:8080/api/v1/stats
 
 # Generated OpenAPI document
 curl http://localhost:8080/openapi.json
@@ -3282,7 +3290,7 @@ returns `201` / `created`, and retries return `200` / `updated`.
 
 ```bash
 curl http://localhost:8080/api/v1/import/meeting \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer ${MSGVAULT_API_KEY}" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {
@@ -3340,7 +3348,7 @@ for the same archived message. An unchanged retry writes nothing.
 
 ```bash
 curl http://localhost:8080/api/v1/import/message \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer ${MSGVAULT_API_KEY}" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {

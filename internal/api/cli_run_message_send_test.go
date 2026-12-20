@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/clirun"
 	"go.kenn.io/msgvault/internal/config"
@@ -33,7 +35,7 @@ func postMessageSend(t *testing.T, srv *Server, request CLIRunRequest, agentSecr
 	return rec
 }
 
-func TestCLIRunMessageSendIsOwnerOnly(t *testing.T) {
+func TestCLIRunMessageSendRequiresSendGrant(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
 	runner := &recordingCLIRunner{mockStore: &mockStore{}}
 	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{}, Store: runner, Logger: slog.New(slog.DiscardHandler)})
@@ -53,6 +55,16 @@ func TestCLIRunMessageSendIsOwnerOnly(t *testing.T) {
 	rec = postMessageSend(t, delegated, CLIRunRequest{Args: messageSendArgs}, secret)
 	assert.Equal(http.StatusBadRequest, rec.Code)
 	assert.Contains(rec.Body.String(), "command_not_allowed")
+	_, sendSecret, _, err := delegated.agentGrants.Issue("sender", []agentgrant.Permission{agentgrant.PermissionMessageSend}, []agentgrant.SourceRef{{ID: 1, Type: "beeper", Identifier: "account", SenderKeys: []string{"account"}}}, time.Time{})
+	require.NoError(err)
+	rec = postMessageSend(t, delegated, CLIRunRequest{Args: append(messageSendArgs, "--operation-id=one")}, sendSecret)
+	require.Equal(http.StatusOK, rec.Code, rec.Body.String())
+	rec = postMessageSend(t, delegated, CLIRunRequest{Args: messageSendArgs, Env: map[string]string{clirun.EnvBeeperToken: "token"}}, sendSecret)
+	assert.Equal(http.StatusBadRequest, rec.Code)
+	for _, args := range [][]string{{"message", "send-more"}, {"agent-token", "issue"}, {"person", "set-delivery-policy"}, {"draft-compose", "--body=hi"}} {
+		rec = postMessageSend(t, delegated, CLIRunRequest{Args: args}, sendSecret)
+		assert.Equal(http.StatusBadRequest, rec.Code)
+	}
 }
 
 func TestCLIRunMessageSendTakesTheOperationGate(t *testing.T) {
