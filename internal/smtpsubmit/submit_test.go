@@ -2,6 +2,7 @@ package smtpsubmit
 
 import (
 	"bufio"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
@@ -48,8 +49,45 @@ func TestPrepare(t *testing.T) {
 		strings.Replace(message, "\r\n", "\n", 1),
 	} {
 		_, _, err := prepare([]byte(raw), approval())
-		assert.Error(t, err, raw)
+		assert.Errorf(t, err, "%s", raw)
 	}
+}
+
+func TestFinalLine(t *testing.T) {
+	header, _, _ := strings.Cut(message, "MIME-Version:")
+	header += "Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+	for _, tc := range []struct{ body, want string }{
+		{"", ""},
+		{"draft", "draft\r\n"},
+		{"draft\r\n", "draft\r\n"},
+		{"draft\r\n\r\n", "draft\r\n\r\n"},
+	} {
+		_, wire, err := prepare([]byte(header+tc.body), approval())
+		require.NoError(t, err)
+		assert.Equal(t, strings.Replace(header, blind, "", 1)+tc.want, string(wire))
+	}
+}
+
+func TestSubmitPreflight(t *testing.T) {
+	valid := Endpoint{Host: "smtp.example.org", Port: 465, Username: "user", Password: rand.Text()}
+	for _, invalidate := range []func(*Endpoint){
+		func(e *Endpoint) { e.Host = "" },
+		func(e *Endpoint) { e.Port = 0 },
+		func(e *Endpoint) { e.Username = "" },
+		func(e *Endpoint) { e.Password = "" },
+		func(e *Endpoint) { e.Password += "\x00" },
+	} {
+		e := valid
+		invalidate(&e)
+		id, err := e.Submit(t.Context(), []byte(message), approval())
+		require.EqualError(t, err, "missing or invalid SMTP endpoint or credentials")
+		assert.Empty(t, id)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	id, err := valid.Submit(ctx, []byte(message), approval())
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, id)
 }
 
 func fixtureTLS(t *testing.T) (*tls.Config, *tls.Config) {
@@ -67,18 +105,27 @@ func fixtureTLS(t *testing.T) (*tls.Config, *tls.Config) {
 }
 
 func TestSubmission(t *testing.T) {
+	const accepted = "250 accepted"
+	const utfHeader = "Subject: café\r\n"
 	for _, tc := range []struct {
-		name     string
-		startTLS bool
-		final    string
+		name               string
+		startTLS           bool
+		final              string
+		prefix, suffix     string
+		extensions, params string
+		missing            string
 	}{
-		{"accepted", false, "250 accepted"},
-		{"upgraded", true, "250 accepted"},
-		{"refused recipient", false, ""},
-		{"rejected", false, "550 rejected"},
-		{"lost reply", true, ""},
-		{"no upgrade", true, ""},
-		{"wrong host", false, ""},
+		{name: "accepted", final: accepted},
+		{name: "upgraded", startTLS: true, final: accepted},
+		{name: "refused recipient"},
+		{name: "rejected", final: "550 rejected"},
+		{name: "lost reply", startTLS: true},
+		{name: "no upgrade", startTLS: true},
+		{name: "wrong host"},
+		{name: "missing SMTPUTF8", prefix: utfHeader, extensions: "250-8BITMIME\r\n", missing: "SMTPUTF8 required for message headers"},
+		{name: "missing 8BITMIME", startTLS: true, suffix: "café", extensions: "250-SMTPUTF8\r\n", missing: "8BITMIME required for message body"},
+		{name: "negotiated", startTLS: true, prefix: utfHeader, suffix: "café", final: accepted,
+			extensions: "250-8BITMIME\r\n250-SMTPUTF8\r\n", params: " BODY=8BITMIME SMTPUTF8"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clientTLS, serverTLS := fixtureTLS(t)
@@ -90,11 +137,12 @@ func TestSubmission(t *testing.T) {
 			if tc.name == "wrong host" {
 				clientTLS.ServerName = "wrong.example.org"
 			}
-			_, wire, err := prepare([]byte(message), approval())
+			approved := approval()
+			_, wire, err := prepare([]byte(tc.prefix+message+tc.suffix), approved)
 			require.NoError(t, err)
 			result := make(chan error, 1)
 			go func() {
-				err := endpoint.submit(client, clientTLS, wire, approval())
+				err := endpoint.submit(client, clientTLS, wire, approved)
 				_ = client.Close()
 				result <- err
 				close(result)
@@ -125,7 +173,7 @@ func TestSubmission(t *testing.T) {
 					require.Error(t, <-result)
 					return
 				}
-				send("250-server\r\n250 STARTTLS")
+				send("250-server\r\n250-8BITMIME\r\n250 STARTTLS")
 				expect("STARTTLS")
 				send("220 upgrade")
 			}
@@ -142,15 +190,19 @@ func TestSubmission(t *testing.T) {
 				send("220 hello")
 			}
 			expect("EHLO localhost")
-			send("250-server\r\n250 AUTH PLAIN")
+			send("250-server\r\n" + tc.extensions + "250 AUTH PLAIN")
+			if tc.missing != "" {
+				require.EqualError(t, <-result, tc.missing)
+				return
+			}
 			expect("AUTH PLAIN " + base64.StdEncoding.EncodeToString([]byte("\x00user\x00"+endpoint.Password)))
 			send("235 authenticated")
-			expect("MAIL FROM:<" + from + ">")
+			expect("MAIL FROM:<" + from + ">" + tc.params)
 			send("250 ok")
-			for _, addr := range approval().Recipients {
+			for _, addr := range []string{"blind@example.org", "cc@example.org", "other@example.org", "to@example.org"} {
 				expect("RCPT TO:<" + addr + ">")
-				if addr == "blind@example.org" && tc.name == "refused recipient" {
-					send("550 refused blind@example.org")
+				if addr == "other@example.org" && tc.name == "refused recipient" {
+					send("550 refused other@example.org")
 					require.EqualError(t, <-result, "SMTP recipient refused")
 					return
 				}

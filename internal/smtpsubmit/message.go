@@ -17,10 +17,12 @@ type Envelope struct {
 
 // prepare requires wire-format MIME. Remove whole blind fields (including
 // continuations) from the original bytes so MIME and reply headers survive
-// without a parse/render round trip.
+// without a parse/render round trip. The caller supplies an owned
+// recipient slice which we sort in place.
 func prepare(raw []byte, approved Envelope) (string, []byte, error) {
 	header, body, ok := bytes.Cut(raw, []byte("\r\n\r\n"))
-	if !ok || bytes.IndexByte(raw, 0) >= 0 || bytes.Count(raw, []byte("\r\n")) != bytes.Count(raw, []byte("\n")) || bytes.Count(raw, []byte("\r\n")) != bytes.Count(raw, []byte("\r")) {
+	lines := bytes.Count(raw, []byte("\r\n"))
+	if !ok || bytes.IndexByte(raw, 0) >= 0 || lines != bytes.Count(raw, []byte("\n")) || lines != bytes.Count(raw, []byte("\r")) {
 		return "", nil, errors.New("expected CRLF message")
 	}
 	m, err := mail.ReadMessage(bytes.NewReader(raw))
@@ -51,10 +53,9 @@ func prepare(raw []byte, approved Envelope) (string, []byte, error) {
 			}
 		}
 	}
-	want := slices.Clone(approved.Recipients)
-	slices.Sort(want)
+	slices.Sort(approved.Recipients)
 	slices.Sort(recipients)
-	if len(recipients) == 0 || !slices.Equal(recipients, want) {
+	if len(recipients) == 0 || !slices.Equal(recipients, approved.Recipients) {
 		return "", nil, errors.New("unapproved recipients")
 	}
 
@@ -82,6 +83,9 @@ func prepare(raw []byte, approved Envelope) (string, []byte, error) {
 	}
 	wire.WriteString("\r\n")
 	wire.Write(body)
+	if len(body) > 0 && !bytes.HasSuffix(body, []byte("\r\n")) {
+		wire.WriteString("\r\n")
+	}
 	return id[1 : len(id)-1], wire.Bytes(), nil
 }
 

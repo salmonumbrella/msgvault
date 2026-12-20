@@ -3,9 +3,11 @@
 package smtpsubmit
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
 	"net/smtp"
 	"net/textproto"
@@ -13,15 +15,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Endpoint requires SMTP AUTH PLAIN over verified TLS. By default TLS
 // begins immediately. STARTTLS requires a successful upgrade before AUTH.
 type Endpoint struct {
-	Host               string
-	Port               uint16
-	STARTTLS           bool
-	Username, Password string
+	Host     string
+	Port     uint16
+	STARTTLS bool
+	Username string
+	Password string `json:"-"`
 }
 
 // ErrUnknown means the server may have accepted the message. Do not retry.
@@ -29,8 +33,15 @@ var ErrUnknown = errors.New("SMTP acceptance unknown")
 
 // Submit returns the bare Message-ID and nil on acceptance. A non-nil
 // error means no acceptance unless errors.Is(err, ErrUnknown).
+// MIME must use CRLF. SMTP terminates a nonempty final body line with
+// CRLF if absent, including for quoted-printable drafts.
 func (e Endpoint) Submit(ctx context.Context, raw []byte, approved Envelope) (string, error) {
-	if e.Host == "" || strings.TrimSpace(e.Host) != e.Host || e.Port == 0 || e.Username == "" || e.Password == "" || strings.ContainsAny(e.Username, "\x00") || strings.ContainsAny(e.Password, "\x00") {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if e.Host == "" || strings.TrimSpace(e.Host) != e.Host || e.Port == 0 ||
+		e.Username == "" || e.Password == "" ||
+		strings.ContainsRune(e.Username, 0) || strings.ContainsRune(e.Password, 0) {
 		return "", errors.New("missing or invalid SMTP endpoint or credentials")
 	}
 	approved.Recipients = slices.Clone(approved.Recipients)
@@ -43,9 +54,9 @@ func (e Endpoint) Submit(ctx context.Context, raw []byte, approved Envelope) (st
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(e.Host, strconv.Itoa(int(e.Port))))
 	if err != nil {
-		return id, err
+		return id, fmt.Errorf("dial SMTP server: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	config := &tls.Config{ServerName: e.Host, MinVersion: tls.VersionTLS12}
@@ -67,6 +78,15 @@ func (e Endpoint) submit(conn net.Conn, config *tls.Config, wire []byte, envelop
 		if err := c.StartTLS(config); err != nil {
 			return errors.New("SMTP TLS upgrade failed")
 		}
+	}
+	// net/smtp.Mail sets both parameters automatically when advertised.
+	// Check the post-TLS capabilities against the actual transmitted bytes.
+	header, body, _ := bytes.Cut(wire, []byte("\r\n\r\n"))
+	if ok, _ := c.Extension("SMTPUTF8"); !ok && hasHighByte(header) {
+		return errors.New("SMTPUTF8 required for message headers")
+	}
+	if ok, _ := c.Extension("8BITMIME"); !ok && hasHighByte(body) {
+		return errors.New("8BITMIME required for message body")
 	}
 	// Never propagate server text, which may echo credentials or addresses.
 	ok, methods := c.Extension("AUTH")
@@ -93,11 +113,19 @@ func (e Endpoint) submit(conn net.Conn, config *tls.Config, wire []byte, envelop
 		return errors.New("SMTP body write failed")
 	}
 	if err := w.Close(); err != nil {
-		var reply *textproto.Error
-		if errors.As(err, &reply) && reply.Code >= 400 && reply.Code < 600 {
+		if reply, ok := errors.AsType[*textproto.Error](err); ok && reply.Code >= 400 && reply.Code < 600 {
 			return errors.New("SMTP message rejected")
 		}
 		return ErrUnknown
 	}
 	return nil
+}
+
+func hasHighByte(data []byte) bool {
+	for _, b := range data {
+		if b >= utf8.RuneSelf {
+			return true
+		}
+	}
+	return false
 }
