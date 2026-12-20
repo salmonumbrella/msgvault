@@ -4350,6 +4350,20 @@ CREATE INDEX IF NOT EXISTS idx_docbank_attachments_ready
 CREATE INDEX IF NOT EXISTS idx_docbank_attachment_receipts
  ON docbank_attachment_deliveries(content_hash, state);
 
+-- Sender references belong to a message lifetime, even when SQLite reuses its ID.
+CREATE TABLE IF NOT EXISTS docbank_message_refs (
+ message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ message_ref TEXT NOT NULL UNIQUE
+);
+-- An empty fingerprint records an attempted write with an unknown outcome.
+CREATE TABLE IF NOT EXISTS docbank_sender_claims (
+ message_ref TEXT NOT NULL REFERENCES docbank_message_refs(message_ref) ON DELETE CASCADE,
+ destination_key TEXT NOT NULL,
+ version_id TEXT NOT NULL,
+ fingerprint TEXT NOT NULL,
+ PRIMARY KEY (message_ref, destination_key, version_id)
+);
+
 -- Chat policy. Supported chat sources need a policy row for default search.
 CREATE TABLE IF NOT EXISTS conversation_policy (
  conversation_id INTEGER PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,

@@ -50,10 +50,11 @@ type AttachmentMirror struct {
 // AttachmentMirrorOptions is the part of the Docbank config the mirror needs.
 // The config package imports this one through recordingref, so it cannot be named here.
 type AttachmentMirrorOptions struct {
-	URL             string
-	Folder          string
-	AttachmentsDir  string
-	DocumentProfile string
+	URL                     string
+	Folder                  string
+	AttachmentsDir          string
+	DocumentProfile         string
+	AttachmentSenderConsent bool
 }
 
 func NewAttachmentMirror(
@@ -98,11 +99,21 @@ func (w *AttachmentMirror) runPass(ctx context.Context, deadline time.Time) (boo
 		return false, endMediaPass(err)
 	}
 	processMore, processErr := w.processDocuments(ctx, queueDeadline)
-	uploadMore, err := w.drain(ctx, deadline)
+	// Leave a share of each pass for existing senders even during continuous imports.
+	uploadDeadline := deadline
+	if w.options.AttachmentSenderConsent {
+		uploadDeadline = deadline.Add(-time.Until(deadline) / 10)
+	}
+	uploadMore, err := w.drain(ctx, uploadDeadline)
 	if errors.Is(err, errBeeperMediaGateBusy) {
 		return false, processErr
 	}
-	return discoverMore || replayMore || processMore || uploadMore, errors.Join(processErr, endMediaPass(err))
+	var senderMore bool
+	var senderErr error
+	if w.options.AttachmentSenderConsent {
+		senderMore, senderErr = w.syncSenders(ctx, deadline)
+	}
+	return discoverMore || replayMore || processMore || uploadMore || senderMore, errors.Join(processErr, endMediaPass(err), endMediaPass(senderErr))
 }
 
 // gated runs one Store step under the operation gate so backup freeze sees no writer.

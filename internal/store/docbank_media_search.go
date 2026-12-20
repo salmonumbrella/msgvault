@@ -149,7 +149,6 @@ func (s *Store) HasVisibleDocumentSearchVersion(ctx context.Context, destination
 func (s *Store) documentSearchVersionsQuery(destination string, scope *personscope.Scope) (string, []any) {
 	if scope != nil {
 		visible, scopeArgs := documentSearchMessageWhere(scope)
-		fileHash := `LOWER(COALESCE(NULLIF(a.content_hash,''), SUBSTR(a.storage_path,4)))`
 		query := `WITH scoped_messages AS MATERIALIZED (
  SELECT m.id, COALESCE(m.sent_at,m.received_at,m.internal_date) AS occurred_at
  FROM messages m
@@ -160,7 +159,7 @@ func (s *Store) documentSearchVersionsQuery(destination string, scope *personsco
  FROM scoped_messages m
  JOIN attachments a ON a.message_id = m.id
  JOIN docbank_attachment_deliveries d
-  ON d.destination_key = ? AND d.content_hash = ` + fileHash + ` AND d.state = 'delivered'
+  ON d.destination_key = ? AND d.content_hash = ` + docbankAttachmentHashSQL + ` AND d.state = 'delivered'
   AND (` + documentSearchFormats + `)
  WHERE ` + docbankAttachmentEligibleWhere() + `
  GROUP BY d.version_id

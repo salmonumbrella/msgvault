@@ -156,6 +156,13 @@ func TestDocbankAttachmentStatus(t *testing.T) {
 	assert.Empty(withoutProfile.LastError)
 	assert.Nil(withoutProfile.Processing)
 
+	cfg.Integrations.Docbank.AttachmentSenderConsent = true
+	var senderOnly DocbankAttachmentStatus
+	require.NoError(json.Unmarshal(get().Body.Bytes(), &senderOnly))
+	assert.Equal(lastError, senderOnly.LastError)
+	assert.Nil(senderOnly.Processing)
+	cfg.Integrations.Docbank.AttachmentSenderConsent = false
+
 	cfg.Integrations.Docbank.DocumentProfile = "documents"
 	require.NoError(f.Store.RecordDocbankAttachment(t.Context(), "destination", store.DocbankAttachmentDelivery{ContentHash: hash}, store.DocbankAttachmentRef{NodeID: 7, VersionID: "a"}, ""))
 	require.NoError(f.Store.SaveDocbankAttachmentProcessingFingerprint(t.Context(), "destination", "documents", "fp"))
