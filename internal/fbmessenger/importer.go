@@ -310,7 +310,7 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 		// Persist per-thread checkpoint so resume can skip fully
 		// committed threads. Advance ThreadIndex to threadIdx+1
 		// because this thread is now fully processed.
-		if !opts.NoResume {
+		if !opts.NoResume && !summary.HardErrors {
 			_ = saveFbmessengerCheckpoint(st, syncID, absRoot, threadIdx+1, 0, &cp, summary)
 		}
 	}
@@ -512,13 +512,65 @@ func writeThreadToStore(
 		return err
 	}
 
-	// Iterate messages.
+	checkpoint := func(index int) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if index >= 0 && !opts.NoResume && !summary.HardErrors && summary.MessagesAdded%int64(opts.CheckpointEvery) == 0 {
+			_ = saveFbmessengerCheckpoint(st, syncID, absRoot, threadIdx, index, cp, summary)
+		}
+		return nil
+	}
+
+	// Keep participant resolution and attachment I/O outside the source lock.
+	// Snapshot recipients as we go: later messages may add missing senders.
+	var batch []messageWrite
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		next := *summary
+		last := -1
+		err := st.WithSourceWriteTxContext(ctx, sourceID, func(txCtx context.Context) error {
+			for i := range batch {
+				item := &batch[i]
+				result := next
+				itemErr, txErr := st.WithSourceWriteSavepoint(txCtx, func() error {
+					return item.persist(txCtx, st, "", logger, &result)
+				})
+				if txErr != nil {
+					return txErr
+				}
+				if itemErr != nil {
+					next.Errors++
+					next.MessagesSkipped++
+					logger.Warn("fbmessenger: skip text message", "index", item.message.Index, "err", itemErr)
+					continue
+				}
+				next = result
+				last = item.message.Index
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("write text batch: %w", err)
+		}
+		*summary = next
+		batch = batch[:0]
+		return checkpoint(last)
+	}
+
 	for mi, m := range thread.Messages {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if opts.Limit > 0 && summary.MessagesAdded >= int64(opts.Limit) {
 			return errLimitReached
+		}
+		if len(m.Attachments) > 0 {
+			if err := flush(); err != nil {
+				return err
+			}
 		}
 		summary.MessagesProcessed++
 		if preserve[mi] {
@@ -551,7 +603,6 @@ func writeThreadToStore(
 			if Slug(senderName) == meLocal {
 				isFromMe = true
 				senderID = sql.NullInt64{Int64: meID, Valid: true}
-				summary.FromMeCount++
 			}
 		}
 
@@ -589,9 +640,6 @@ func writeThreadToStore(
 			if err == nil && priorID.Valid {
 				senderID = priorID
 				isFromMe = priorIsFromMe
-				if priorIsFromMe {
-					summary.FromMeCount++
-				}
 				if priorName.Valid && priorName.String != "" {
 					senderName = priorName.String
 					nameToID[senderName] = priorID.Int64
@@ -624,41 +672,6 @@ func writeThreadToStore(
 			HasAttachments:  len(m.Attachments) > 0,
 			AttachmentCount: len(m.Attachments),
 		}
-		messageID, err := st.UpsertMessageContext(ctx, msgRow)
-		if err != nil {
-			summary.Errors++
-			summary.MessagesSkipped++
-			logger.Warn("fbmessenger: upsert message", "err", err)
-			continue
-		}
-		summary.MessagesAdded++
-
-		// Body.
-		bodyText := sql.NullString{String: m.Body, Valid: m.Body != ""}
-		if err := st.UpsertMessageBodyContext(ctx, messageID, bodyText, sql.NullString{}); err != nil {
-			summary.Errors++
-			logger.Warn("fbmessenger: upsert body", "err", err)
-		}
-
-		// Raw bytes — store once per thread (first message only) to avoid bloat.
-		if mi == 0 && len(thread.RawBytes) > 0 {
-			if err := st.UpsertMessageRawWithFormatContext(ctx, messageID, thread.RawBytes, rawFormat); err != nil {
-				logger.Warn("fbmessenger: upsert raw", "err", err)
-			}
-		}
-
-		// Recipients: from = sender, to = other participants.
-		// Only rewrite "from" when we have a valid sender — otherwise on
-		// re-import we would clobber a previously-recorded sender with an
-		// empty row.
-		if senderID.Valid {
-			fromIDs := []int64{senderID.Int64}
-			fromNames := []string{senderName}
-			if err := st.ReplaceMessageRecipientsContext(ctx, messageID, "from", fromIDs, fromNames); err != nil {
-				logger.Warn("fbmessenger: replace from recipients", "err", err)
-			}
-		}
-
 		var toIDs []int64
 		var toNames []string
 		seenPID := make(map[int64]bool)
@@ -685,98 +698,6 @@ func writeThreadToStore(
 			toNames = append(toNames, "")
 			seenPID[meID] = true
 		}
-		_ = st.ReplaceMessageRecipientsContext(ctx, messageID, "to", toIDs, toNames)
-
-		// Labels.
-		if parentLabelID != 0 {
-			_ = st.LinkMessageLabel(ctx, messageID, parentLabelID)
-		}
-		if sectionLabelID != 0 {
-			_ = st.LinkMessageLabel(ctx, messageID, sectionLabelID)
-		}
-
-		// Attachments.
-		for ai := range m.Attachments {
-			att := m.Attachments[ai]
-			summary.AttachmentsFound++
-			storagePath, contentHash, size := handleAttachment(ctx, att, opts.AttachmentsDir)
-			if storagePath != "" {
-				summary.AttachmentsStored++
-			}
-			syntheticHash := fbAttachmentHash(att, ai)
-			hash := contentHash
-			storedContent := storagePath != "" && contentHash != ""
-			existingContentHash := contentHash
-			if !storedContent && existingContentHash == "" {
-				existingContentHash = hashAttachmentSource(att)
-			}
-			if !storedContent {
-				stored, err := hasStoredAttachment(ctx, st, messageID, existingContentHash, syntheticHash)
-				if err != nil {
-					logger.Warn("fbmessenger: check stored attachment", "err", err)
-				} else if stored {
-					if err := deleteLegacyHashlessAttachment(ctx, st, messageID); err != nil {
-						logger.Warn("fbmessenger: delete legacy hashless attachment", "err", err)
-					}
-					if err := deleteSyntheticPlaceholderAttachment(ctx, st, messageID, syntheticHash); err != nil {
-						logger.Warn("fbmessenger: delete synthetic attachment placeholder", "err", err)
-					}
-					continue
-				}
-			}
-			if !storedContent {
-				hash = syntheticHash
-			} else if err := deleteFailedStoredAttachment(ctx, st, messageID, contentHash); err != nil {
-				logger.Warn("fbmessenger: delete failed stored attachment", "err", err)
-			}
-			role := store.AttachmentRoleStandalone
-			roleSource := store.AttachmentRoleSourceImporterSemantics
-			if att.Kind == "sticker" {
-				role = store.AttachmentRoleSticker
-				roleSource = store.AttachmentRoleSourceProviderExplicit
-			}
-			if err := st.UpsertAttachmentRecord(ctx, messageID, store.AttachmentWrite{
-				Filename: att.Filename, MIMEType: att.MimeType, StoragePath: storagePath,
-				ContentHash: hash, Size: int64(size), SourceAttachmentID: att.URI,
-				MediaType: att.Kind, Role: role, RoleSource: roleSource,
-				SourcePartKey: syntheticHash,
-			}); err != nil {
-				logger.Warn("fbmessenger: upsert attachment", "err", err)
-				continue
-			}
-			if err := deleteLegacyHashlessAttachment(ctx, st, messageID); err != nil {
-				logger.Warn("fbmessenger: delete legacy hashless attachment", "err", err)
-			}
-			if storedContent {
-				if err := deleteSyntheticPlaceholderAttachment(ctx, st, messageID, syntheticHash); err != nil {
-					logger.Warn("fbmessenger: delete synthetic attachment placeholder", "err", err)
-				}
-			} else if contentHash != "" {
-				if err := deleteFailedStoredAttachment(ctx, st, messageID, contentHash); err != nil {
-					logger.Warn("fbmessenger: delete failed stored attachment", "err", err)
-				}
-			} else if err := deleteFailedStoredAttachmentByMetadata(ctx, st, messageID, att.Filename, att.MimeType); err != nil {
-				logger.Warn("fbmessenger: delete failed stored attachment", "err", err)
-			}
-		}
-
-		// Reactions: first-class rows and body-append already done.
-		for _, r := range m.Reactions {
-			actorAddr := Address(r.Actor)
-			m2, err := st.EnsureParticipantsBatch(ctx, []mime.Address{actorAddr})
-			if err != nil {
-				continue
-			}
-			pid := m2[actorAddr.Email]
-			if pid == 0 {
-				continue
-			}
-			if err := st.UpsertReaction(ctx, messageID, pid, "emoji", r.Reaction, m.SentAt); err == nil {
-				summary.ReactionsAdded++
-			}
-		}
-
-		// FTS indexing.
 		fromAddr := ""
 		if senderID.Valid {
 			fromAddr = nameToEmail[senderName]
@@ -785,22 +706,222 @@ func writeThreadToStore(
 			}
 		}
 		toAddr := strings.Join(nameToEmailsList(nameToEmail, opts.Me, senderName), " ")
-		if err := st.UpsertFTSContext(ctx, messageID, thread.Title, m.Body, fromAddr, toAddr, ""); err != nil {
-			logger.Warn("fbmessenger: upsert fts", "err", err)
-		}
 
-		// Checkpoint every N messages within a long thread. We save
-		// the current thread index (not threadIdx+1) because this
-		// thread is still in progress; we also record the last
-		// message index so an observer can see progress, though
-		// resume skips at thread granularity only.
-		if !opts.NoResume && summary.MessagesAdded > 0 && summary.MessagesAdded%int64(opts.CheckpointEvery) == 0 {
-			_ = saveFbmessengerCheckpoint(st, syncID, absRoot, threadIdx, m.Index, cp, summary)
+		item := messageWrite{
+			message: m, row: msgRow, senderName: senderName, toIDs: toIDs, toNames: toNames,
+			fromAddr: fromAddr, toAddr: toAddr, title: thread.Title, labels: []int64{parentLabelID, sectionLabelID},
+		}
+		if mi == 0 {
+			item.raw = thread.RawBytes
+			item.rawFormat = rawFormat
+		}
+		if len(m.Attachments) > 0 {
+			if err := item.persist(ctx, st, opts.AttachmentsDir, logger, summary); err != nil {
+				summary.Errors++
+				summary.MessagesSkipped++
+				logger.Warn("fbmessenger: upsert message", "err", err)
+				continue
+			}
+			if err := checkpoint(m.Index); err != nil {
+				return err
+			}
+			continue
+		}
+		if len(m.Reactions) > 0 {
+			actors := make([]mime.Address, len(m.Reactions))
+			for i, r := range m.Reactions {
+				actors[i] = Address(r.Actor)
+			}
+			ids, err := st.EnsureParticipantsBatch(ctx, actors)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				summary.Errors++
+				summary.MessagesSkipped++
+				logger.Warn("fbmessenger: resolve reactions", "err", err)
+				continue
+			}
+			for _, actor := range actors {
+				item.actorIDs = append(item.actorIDs, ids[actor.Email])
+			}
+		}
+		batch = append(batch, item)
+		const maxTextBatch = 200
+		pending := summary.MessagesAdded + int64(len(batch))
+		atLimit := opts.Limit > 0 && pending >= int64(opts.Limit)
+		atCheckpoint := !opts.NoResume && pending%int64(opts.CheckpointEvery) == 0
+		if len(batch) >= maxTextBatch || atLimit || atCheckpoint {
+			if err := flush(); err != nil {
+				return err
+			}
 		}
 	}
-	// The writes above log and skip failures, so a cancellation may have
-	// skipped one; report it so ImportDYI does not checkpoint past this thread.
+	if err := flush(); err != nil {
+		return err
+	}
 	return ctx.Err()
+}
+
+type messageWrite struct {
+	message          Message
+	row              *store.Message
+	senderName       string
+	toIDs            []int64
+	toNames          []string
+	fromAddr, toAddr string
+	title            string
+	labels           []int64
+	raw              []byte
+	rawFormat        string
+	actorIDs         []int64
+}
+
+func (item *messageWrite) persist(ctx context.Context, st *store.Store, dir string, logger *slog.Logger, summary *ImportSummary) error {
+	m := item.message
+	textOnly := len(m.Attachments) == 0
+	messageID, err := st.UpsertMessageContext(ctx, item.row)
+	if err != nil {
+		return fmt.Errorf("upsert message: %w", err)
+	}
+	summary.MessagesAdded++
+	if item.row.IsFromMe {
+		summary.FromMeCount++
+	}
+	// Media messages retain their best-effort writes outside the batch.
+	bodyText := sql.NullString{String: m.Body, Valid: m.Body != ""}
+	if err := st.UpsertMessageBodyContext(ctx, messageID, bodyText, sql.NullString{}); err != nil {
+		if textOnly {
+			return fmt.Errorf("upsert body: %w", err)
+		}
+		summary.Errors++
+		logger.Warn("fbmessenger: upsert body", "err", err)
+	}
+	if len(item.raw) > 0 {
+		if err := st.UpsertMessageRawWithFormatContext(ctx, messageID, item.raw, item.rawFormat); err != nil {
+			if textOnly {
+				return fmt.Errorf("upsert raw: %w", err)
+			}
+			logger.Warn("fbmessenger: upsert raw", "err", err)
+		}
+	}
+	if item.row.SenderID.Valid {
+		if err := st.ReplaceMessageRecipientsContext(ctx, messageID, "from", []int64{item.row.SenderID.Int64}, []string{item.senderName}); err != nil {
+			if textOnly {
+				return fmt.Errorf("replace from recipients: %w", err)
+			}
+			logger.Warn("fbmessenger: replace from recipients", "err", err)
+		}
+	}
+	if err := st.ReplaceMessageRecipientsContext(ctx, messageID, "to", item.toIDs, item.toNames); err != nil && textOnly {
+		return fmt.Errorf("replace to recipients: %w", err)
+	}
+	for _, labelID := range item.labels {
+		if labelID != 0 {
+			if err := st.LinkMessageLabel(ctx, messageID, labelID); err != nil && textOnly {
+				return fmt.Errorf("link label: %w", err)
+			}
+		}
+	}
+	if !textOnly {
+		writeAttachments(ctx, st, messageID, m.Attachments, dir, logger, summary)
+	}
+	for i, r := range m.Reactions {
+		var pid int64
+		if textOnly {
+			pid = item.actorIDs[i]
+		} else {
+			actor := Address(r.Actor)
+			ids, err := st.EnsureParticipantsBatch(ctx, []mime.Address{actor})
+			if err != nil {
+				continue
+			}
+			pid = ids[actor.Email]
+		}
+		if pid == 0 {
+			continue
+		}
+		if err := st.UpsertReaction(ctx, messageID, pid, "emoji", r.Reaction, m.SentAt); err != nil {
+			if textOnly {
+				return fmt.Errorf("upsert reaction: %w", err)
+			}
+			continue
+		}
+		summary.ReactionsAdded++
+	}
+	if err := st.UpsertFTSContext(ctx, messageID, item.title, m.Body, item.fromAddr, item.toAddr, ""); err != nil {
+		if textOnly {
+			return fmt.Errorf("upsert fts: %w", err)
+		}
+		logger.Warn("fbmessenger: upsert fts", "err", err)
+	}
+	return nil
+}
+
+func writeAttachments(ctx context.Context, st *store.Store, messageID int64, attachments []Attachment, dir string, logger *slog.Logger, summary *ImportSummary) {
+	for ai := range attachments {
+		att := attachments[ai]
+		summary.AttachmentsFound++
+		storagePath, contentHash, size := handleAttachment(ctx, att, dir)
+		if storagePath != "" {
+			summary.AttachmentsStored++
+		}
+		syntheticHash := fbAttachmentHash(att, ai)
+		hash := contentHash
+		storedContent := storagePath != "" && contentHash != ""
+		existingContentHash := contentHash
+		if !storedContent && existingContentHash == "" {
+			existingContentHash = hashAttachmentSource(att)
+		}
+		if !storedContent {
+			stored, err := hasStoredAttachment(ctx, st, messageID, existingContentHash, syntheticHash)
+			if err != nil {
+				logger.Warn("fbmessenger: check stored attachment", "err", err)
+			} else if stored {
+				if err := deleteLegacyHashlessAttachment(ctx, st, messageID); err != nil {
+					logger.Warn("fbmessenger: delete legacy hashless attachment", "err", err)
+				}
+				if err := deleteSyntheticPlaceholderAttachment(ctx, st, messageID, syntheticHash); err != nil {
+					logger.Warn("fbmessenger: delete synthetic attachment placeholder", "err", err)
+				}
+				continue
+			}
+		}
+		if !storedContent {
+			hash = syntheticHash
+		} else if err := deleteFailedStoredAttachment(ctx, st, messageID, contentHash); err != nil {
+			logger.Warn("fbmessenger: delete failed stored attachment", "err", err)
+		}
+		role := store.AttachmentRoleStandalone
+		roleSource := store.AttachmentRoleSourceImporterSemantics
+		if att.Kind == "sticker" {
+			role = store.AttachmentRoleSticker
+			roleSource = store.AttachmentRoleSourceProviderExplicit
+		}
+		if err := st.UpsertAttachmentRecord(ctx, messageID, store.AttachmentWrite{
+			Filename: att.Filename, MIMEType: att.MimeType, StoragePath: storagePath,
+			ContentHash: hash, Size: int64(size), SourceAttachmentID: att.URI,
+			MediaType: att.Kind, Role: role, RoleSource: roleSource,
+			SourcePartKey: syntheticHash,
+		}); err != nil {
+			logger.Warn("fbmessenger: upsert attachment", "err", err)
+			continue
+		}
+		if err := deleteLegacyHashlessAttachment(ctx, st, messageID); err != nil {
+			logger.Warn("fbmessenger: delete legacy hashless attachment", "err", err)
+		}
+		if storedContent {
+			if err := deleteSyntheticPlaceholderAttachment(ctx, st, messageID, syntheticHash); err != nil {
+				logger.Warn("fbmessenger: delete synthetic attachment placeholder", "err", err)
+			}
+		} else if contentHash != "" {
+			if err := deleteFailedStoredAttachment(ctx, st, messageID, contentHash); err != nil {
+				logger.Warn("fbmessenger: delete failed stored attachment", "err", err)
+			}
+		} else if err := deleteFailedStoredAttachmentByMetadata(ctx, st, messageID, att.Filename, att.MimeType); err != nil {
+			logger.Warn("fbmessenger: delete failed stored attachment", "err", err)
+		}
+	}
 }
 
 // saveFbmessengerCheckpoint marshals a fbmessengerCheckpoint JSON blob

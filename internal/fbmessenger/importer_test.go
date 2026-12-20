@@ -1614,3 +1614,67 @@ func BenchmarkImportDYI(b *testing.B) {
 		b.StartTimer()
 	}
 }
+
+// The middle inbox message has two reactions. Reject the second after the
+// message, its body, recipients, labels and first reaction have been written.
+func TestImportDYI_TextBatchRollback(t *testing.T) {
+	for _, action := range []string{"ABORT", "ROLLBACK"} {
+		t.Run(action, func(t *testing.T) {
+			st := testutil.NewSQLiteTestStore(t)
+			_, err := st.DB().ExecContext(t.Context(), fmt.Sprintf(`
+				CREATE TRIGGER reject_second_reaction BEFORE INSERT ON reactions
+				WHEN EXISTS (SELECT 1 FROM reactions WHERE message_id = NEW.message_id)
+				BEGIN SELECT RAISE(%s, 'synthetic reaction failure'); END`, action))
+			require.NoError(t, err)
+			summary := importFixture(t, st, "testdata/json_simple")
+			require.Equal(t, 1, summary.Errors)
+			assert.Zero(t, summary.ReactionsAdded)
+			var reactions int
+			require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM reactions").Scan(&reactions))
+			assert.Zero(t, reactions)
+			assert.Equal(t, 1, countMessages(t, st, "snippet = 'Old message in archive'"))
+			if action == "ROLLBACK" {
+				// Losing the savepoint aborts the entire inbox batch.
+				assert.True(t, summary.HardErrors)
+				assert.EqualValues(t, 1, summary.MessagesAdded)
+				assert.Zero(t, summary.FromMeCount)
+				assert.Equal(t, 1, countMessages(t, st, ""))
+				return
+			}
+			assert.False(t, summary.HardErrors)
+			assert.EqualValues(t, 1, summary.MessagesSkipped)
+			assert.EqualValues(t, 3, summary.MessagesAdded)
+			assert.EqualValues(t, 2, summary.FromMeCount)
+			assert.Equal(t, 3, countMessages(t, st, ""))
+			assert.Equal(t, 2, countMessages(t, st, "snippet IN ('Hello','See you soon')"))
+		})
+	}
+}
+
+func TestImportDYI_TextBatchLimitAfterRejection(t *testing.T) {
+	st := testutil.NewSQLiteTestStore(t)
+	root := writeMultiThreadFixture(t, 1)
+	path := filepath.Join(root, "your_activity_across_facebook", "messages", "inbox", "thread_00_OK", "message_1.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{
+		"participants":[{"name":"Test User"}],"title":"Test",
+		"messages":[
+			{"sender_name":"Other","timestamp_ms":1600000000000,"content":"first"},
+			{"sender_name":"Other","timestamp_ms":1600000001000,"content":"reject"},
+			{"sender_name":"Other","timestamp_ms":1600000002000,"content":"third"},
+			{"sender_name":"Other","timestamp_ms":1600000003000,"content":"fourth"}
+		]}`), 0600))
+	_, err := st.DB().ExecContext(t.Context(), `
+		CREATE TRIGGER reject_body BEFORE INSERT ON message_bodies
+		WHEN NEW.body_text = 'reject'
+		BEGIN SELECT RAISE(ABORT, 'synthetic body failure'); END`)
+	require.NoError(t, err)
+	summary, err := ImportDYI(t.Context(), st, ImportOptions{
+		Me: "test.user@facebook.messenger", RootDir: root, Limit: 2,
+	})
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, summary.MessagesProcessed)
+	assert.EqualValues(t, 2, summary.MessagesAdded)
+	assert.EqualValues(t, 1, summary.MessagesSkipped)
+	assert.Equal(t, 2, countMessages(t, st, ""))
+	assert.Equal(t, 2, countMessages(t, st, "snippet IN ('first','third') AND sender_id IS NOT NULL"))
+}

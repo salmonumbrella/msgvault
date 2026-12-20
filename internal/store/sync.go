@@ -173,7 +173,7 @@ func (s *Store) withSyncMessageWriteContext(
 	messageID int64,
 	write func(querier) error,
 ) error {
-	if s.syncGeneration == nil && s.dialect.DriverName() != postgresDriverName {
+	if s.syncGeneration == nil && s.dialect.DriverName() != postgresDriverName && writableSnapshot(ctx, s.db.DB) == nil {
 		return write(boundQuerier{ctx: ctx, q: s.db})
 	}
 	// Unscoped attachment updates can invalidate visual publications, whose
@@ -280,6 +280,29 @@ func (s *Store) WithSourceWriteTxContext(ctx context.Context, sourceID int64, fn
 		}
 		return s.applyAttributionFlipsTx(tx)
 	})
+}
+
+// WithSourceWriteSavepoint isolates one item inside WithSourceWriteTxContext.
+// A recovered write error is returned separately from a transaction error.
+// The latter must abort the page, including when cancellation prevents cleanup.
+func (s *Store) WithSourceWriteSavepoint(ctx context.Context, write func() error) (itemErr, txErr error) {
+	tx := writableSnapshot(ctx, s.db.DB)
+	if tx == nil {
+		return nil, errors.New("source write savepoint outside transaction")
+	}
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT source_item"); err != nil {
+		return nil, err
+	}
+	itemErr = write()
+	if itemErr != nil {
+		if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT source_item"); err != nil {
+			return nil, errors.Join(itemErr, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT source_item"); err != nil {
+		return nil, errors.Join(itemErr, err)
+	}
+	return itemErr, nil
 }
 
 // withSyncSourceMaintenanceWriteContext serializes source-wide settings with
