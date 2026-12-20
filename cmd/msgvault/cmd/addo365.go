@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/msgvault/internal/identityops"
 	imapclient "go.kenn.io/msgvault/internal/imap"
 	"go.kenn.io/msgvault/internal/microsoft"
+	"go.kenn.io/msgvault/internal/msmail"
 	"go.kenn.io/msgvault/internal/oauth"
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -97,7 +98,7 @@ func preflightAddO365Authorize(cmd *cobra.Command, email string) (string, error)
 	if app.ClientID == "" {
 		return "", requireMicrosoftOAuthConfig(cfg)
 	}
-	if err := authorizeO365(cmd, email, mailWrite, app, dir); err != nil {
+	if err := authorizeO365(cmd, email, mailWrite, app, dir, account); err != nil {
 		return "", err
 	}
 	if err := cmd.Flags().Set("oauth-app", binding.resolvedApp); err != nil {
@@ -244,7 +245,10 @@ See the docs for Azure AD app registration setup.
 
 With --graph, the account syncs through the Microsoft Graph mail API instead
 of IMAP. Use it when IMAP is turned off for the mailbox. It needs the Mail.Read
-permission on the app registration. The first delete-staged for the account
+permission on the app registration. For a shared mailbox, pass --sign-in with
+the delegate's address and add Mail.Read.Shared. Shared mailboxes are read-only.
+
+For personal Graph mail, the first delete-staged for the account
 asks for Mail.ReadWrite, which the app registration must also list. A Graph
 account can request it during sign-in with --mail-write for category editing.
 The Graph account is separate: if the mailbox is also synced over IMAP, the
@@ -255,7 +259,8 @@ Examples:
   msgvault add-o365 user@outlook.com --headless
   msgvault add-o365 user@company.com --tenant my-tenant-id
   msgvault add-o365 user@company.com --sign-in jdoe@company.onmicrosoft.com
-  msgvault add-o365 user@company.com --graph`,
+  msgvault add-o365 user@company.com --graph
+  msgvault add-o365 team@company.com --graph --sign-in alex@company.com`,
 		Args: cobra.ExactArgs(1),
 		RunE: runAddO365Local,
 	}
@@ -267,8 +272,7 @@ Examples:
 		"Sign in with a device code instead of a local browser")
 	cmd.Flags().BoolVar(&o365Graph, "graph", false, "sync through the Microsoft Graph mail API instead of IMAP")
 	cmd.Flags().StringVar(&o365SignIn, "sign-in", "",
-		"Microsoft sign-in name and browser login hint when it differs from the mailbox address (IMAP only)")
-	cmd.MarkFlagsMutuallyExclusive("graph", "sign-in")
+		"Microsoft sign-in name for IMAP or delegate for a read-only shared Graph mailbox")
 	cmd.Flags().Bool("mail-write", false, "With --graph, authorize category editing and remote deletion")
 	registerO365Flags(cmd)
 	return cmd
@@ -359,7 +363,7 @@ func runAddO365Local(cmd *cobra.Command, args []string) error {
 		fmt.Println("Switching OAuth app...")
 	}
 	if o365Graph {
-		return runAddO365GraphLocal(cmd, email, mailWrite, s, source, binding, app, dir)
+		return runAddO365GraphLocal(cmd, email, mailWrite, s, source, binding, app, dir, account)
 	}
 	msMgr := microsoft.NewManager(app.ClientID, o365AppTenant(app), app.EffectiveRedirectURI(), dir, logger)
 
@@ -368,7 +372,7 @@ func runAddO365Local(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if !preflighted {
-		if err := authorizeO365(cmd, email, mailWrite, app, dir); err != nil {
+		if err := authorizeO365(cmd, email, mailWrite, app, dir, account); err != nil {
 			return err
 		}
 	}
@@ -426,6 +430,12 @@ func o365MailWrite(cmd *cobra.Command) (bool, error) {
 	if write && !o365Graph {
 		return false, errors.New("--mail-write requires --graph")
 	}
+	if cmd.Flags().Changed("sign-in") && strings.TrimSpace(o365SignIn) == "" {
+		return false, errors.New("--sign-in cannot be blank")
+	}
+	if write && o365SignIn != "" {
+		return false, fmt.Errorf("--mail-write: %w", msmail.ErrSharedReadOnly)
+	}
 	return write, nil
 }
 
@@ -438,7 +448,7 @@ func o365AppTenant(app config.MicrosoftConfig) string {
 
 // authorizeO365 runs the Microsoft sign-in for the account kind: Graph mail
 // with --graph, IMAP otherwise.
-func authorizeO365(cmd *cobra.Command, email string, mailWrite bool, app config.MicrosoftConfig, dir string) error {
+func authorizeO365(cmd *cobra.Command, email string, mailWrite bool, app config.MicrosoftConfig, dir string, account *daemonclient.CLIAccount) error {
 	state := invocationFromCommand(cmd)
 	if state == nil || state.cfg == nil {
 		return errors.New("configuration is unavailable")
@@ -456,7 +466,14 @@ func authorizeO365(cmd *cobra.Command, email string, mailWrite bool, app config.
 		if o365Headless {
 			mgr.UseDeviceCode()
 		}
-		err = mgr.Authorize(cmd.Context(), email)
+		var currentDir string
+		if account != nil {
+			_, currentDir, err = microsoftMailApp(state.cfg, account.OAuthApp)
+			if err != nil {
+				return fmt.Errorf("resolve current OAuth app: %w", err)
+			}
+		}
+		err = mgr.AuthorizeMail(cmd.Context(), email, strings.TrimSpace(o365SignIn), currentDir)
 	} else {
 		mgr := microsoft.NewManager(app.ClientID, tenant, redirect, dir, logger)
 		if o365Headless {
@@ -475,7 +492,7 @@ func authorizeO365(cmd *cobra.Command, email string, mailWrite bool, app config.
 
 // runAddO365GraphLocal creates an msmail source, the Graph mail counterpart of
 // the IMAP source that add-o365 makes by default.
-func runAddO365GraphLocal(cmd *cobra.Command, email string, mailWrite bool, s *store.Store, source *store.Source, binding addAccountBinding, app config.MicrosoftConfig, dir string) error {
+func runAddO365GraphLocal(cmd *cobra.Command, email string, mailWrite bool, s *store.Store, source *store.Source, binding addAccountBinding, app config.MicrosoftConfig, dir string, account *daemonclient.CLIAccount) error {
 	state := invocationFromCommand(cmd)
 	if state == nil || state.cfg == nil {
 		return errors.New("configuration is unavailable")
@@ -485,7 +502,7 @@ func runAddO365GraphLocal(cmd *cobra.Command, email string, mailWrite bool, s *s
 		return err
 	}
 	if !preflighted {
-		if err := authorizeO365(cmd, email, mailWrite, app, dir); err != nil {
+		if err := authorizeO365(cmd, email, mailWrite, app, dir, account); err != nil {
 			return err
 		}
 	}

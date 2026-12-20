@@ -773,7 +773,7 @@ account with type `msmail`. Each mail folder becomes a label. The first sync
 downloads every folder, and later syncs fetch only changes, including folder
 moves and deletes. The daemon schedules the account like any other.
 
-To delete messages at the source with `delete-staged`, also add the delegated
+For personal mail, to delete messages with `delete-staged`, also add the delegated
 permission `Mail.ReadWrite`. Sync does not use this permission; the first
 `delete-staged` run for the account prompts you to upgrade the token. See
 [Deleting Email](/docs/usage/deletion/).
@@ -784,6 +784,26 @@ To sync Microsoft contacts, also add the delegated permission
 A Graph account is stored as a separate account. If you also sync the same
 mailbox over IMAP, your vault holds two copies. Run `msgvault dedup --collection`
 to hide the extra copies, and pass `--undo` to reverse it.
+
+#### Shared Microsoft 365 mailboxes
+
+Add the delegated permission `Mail.Read.Shared` alongside `Mail.Read`. Use
+the mailbox address first and sign in as the delegate who has access to it.
+
+```bash
+msgvault add-o365 team@example.com --graph --sign-in alex@example.com
+msgvault sync team@example.com
+```
+
+Before replacing the grant, msgvault verifies Alex's identity and requests
+the first page of Inbox changes from the shared mailbox. Delegated delta
+support and tenant consent requirements have not been verified on live
+Microsoft accounts. If Microsoft rejects the check, the old grant stays in place.
+
+Run `msgvault add-o365 team@example.com --graph` again to reauthorize. The
+saved grant retains the delegate and tenant, and the account retains its app.
+If the grant is lost, restore it before reauthorizing the shared mailbox.
+Shared mailboxes are read-only, including when the delegate can edit them in Outlook.
 
 ### Microsoft Graph Calendars
 

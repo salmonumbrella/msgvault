@@ -32,20 +32,31 @@ func newGraphMailWriteManager(state *invocation, src *store.Source) (*microsoft.
 	return microsoft.NewGraphMailWriteManager(app.ClientID, app.EffectiveTenantID(), app.EffectiveRedirectURI(), dir, state.logger), nil
 }
 
+func newMSMailClient(ctx context.Context, state *invocation, src *store.Source, write bool) (*msmail.Client, error) {
+	manager := newGraphMailManager
+	if write {
+		manager = newGraphMailWriteManager
+	}
+	mgr, err := manager(state, src)
+	if err != nil {
+		return nil, err
+	}
+	token, target, err := mgr.MailTokenSource(ctx, src.Identifier)
+	if err != nil {
+		return nil, err
+	}
+	return msmail.NewClient(msmail.GraphBaseURL, token, msmailQPS).ForMailbox(target), nil
+}
+
 // runMSMailSync syncs one Graph mail account. The first run downloads every
 // folder; later runs fetch only the changes.
 func runMSMailSync(ctx context.Context, s *store.Store, src *store.Source, progress func(string), state *invocation) (*msmail.Summary, error) {
 	cfg := state.cfg
-	mgr, err := newGraphMailManager(state, src)
+	client, err := newMSMailClient(ctx, state, src, false)
 	if err != nil {
 		return nil, err
 	}
 	email := src.Identifier
-	tokenFn, err := mgr.TokenSource(ctx, email)
-	if err != nil {
-		return nil, err
-	}
-	client := msmail.NewClient(msmail.GraphBaseURL, tokenFn, msmailQPS)
 	return msmail.Import(ctx, s, client, msmail.Options{
 		Email:          email,
 		AttachmentsDir: cfg.AttachmentsDir(),

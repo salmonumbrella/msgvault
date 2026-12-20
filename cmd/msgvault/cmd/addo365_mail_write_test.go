@@ -378,3 +378,72 @@ func TestAddO365ReauthorizesSelectedSource(t *testing.T) {
 		})
 	}
 }
+
+func TestAddO365SharedAppSwitch(t *testing.T) {
+	graph, headless, app, signIn := o365Graph, o365Headless, o365OAuthApp, o365SignIn
+	t.Cleanup(func() { o365Graph, o365Headless, o365OAuthApp, o365SignIn = graph, headless, app, signIn })
+	const mailbox = "team@example.test"
+	dir := t.TempDir()
+	cfg := lifecycleTestConfig(dir)
+	cfg.Microsoft.Apps = map[string]config.MicrosoftApp{"a": {ClientID: "client-a"}, "b": {ClientID: "client-b"}}
+	st := testutil.NewSQLiteTestStoreAt(t, filepath.Join(dir, "msgvault.db"))
+	source, err := st.GetOrCreateSource(sourceTypeMSMail, mailbox)
+	require.NoError(t, err)
+	require.NoError(t, st.UpdateSourceOAuthApp(t.Context(), source.ID, sql.NullString{String: "a", Valid: true}))
+	startStoreAPIDaemon(t, dir, st, nil)
+	ctx := withStoreResolverConfig(t, cfg)
+	tokenPath := func(app string) string {
+		_, dir, err := microsoftMailApp(cfg, app)
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(dir, 0700))
+		return microsoft.NewGraphMailManager("", "", "", dir, nil).TokenPath(mailbox)
+	}
+	a, b := tokenPath("a"), tokenPath("b")
+	requestErr := errors.New("synthetic device failure")
+	requests := 0
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+		requests++
+		assert.NoError(t, req.ParseForm())
+		assert.Equal(t, "client-b", req.Form.Get("client_id"))
+		assert.Equal(t, "/org/oauth2/v2.0/devicecode", req.URL.Path)
+		assert.Contains(t, req.Form.Get("scope"), "Mail.Read.Shared")
+		return nil, requestErr
+	})})
+	shared := `{"delegate":"alex@example.test","tenant_id":"org","access_token":"old"}`
+	for _, tc := range []struct{ grant, flag, want string }{
+		{"", "--sign-in=alex@example.test", "restore"},
+		{`{"access_token":"personal"}`, "--sign-in=alex@example.test", "conflicts"},
+		{shared, "--sign-in=pat@example.test", "conflicts"},
+		{shared, "--sign-in= ", "cannot be blank"},
+		{shared, "--mail-write", "read-only"},
+		{shared, "", ""},
+	} {
+		if tc.grant != "" {
+			require.NoError(t, os.WriteFile(a, []byte(tc.grant), 0600))
+		}
+		cmd := newAddO365LocalCmd()
+		cmd.SetContext(ctx)
+		flags := []string{"--graph", "--headless", "--oauth-app=b"}
+		if tc.flag != "" {
+			flags = append(flags, tc.flag)
+		}
+		require.NoError(t, cmd.Flags().Parse(flags))
+		require.NoError(t, cmd.ValidateFlagGroups())
+		_, err = preflightAddO365Authorize(cmd, mailbox)
+		localErr := runAddO365Local(cmd, []string{mailbox})
+		if tc.want == "" {
+			require.ErrorIs(t, err, requestErr)
+			require.ErrorIs(t, localErr, requestErr)
+		} else {
+			require.ErrorContains(t, err, tc.want)
+			require.ErrorContains(t, localErr, tc.want)
+		}
+		if tc.grant != "" {
+			data, err := os.ReadFile(a)
+			require.NoError(t, err)
+			assert.Equal(t, tc.grant, string(data))
+		}
+		assert.NoFileExists(t, b)
+	}
+	assert.Equal(t, 2, requests)
+}

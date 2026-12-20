@@ -115,6 +115,9 @@ func (a *storeAPIAdapter) providerMessageTags(ctx context.Context, source *store
 				return nil, emailtags.Failure("provider_unavailable", "Cannot connect to the Microsoft mailbox", nil, err)
 			}
 			granted, err := manager.HasScopes(source.Identifier)
+			if errors.Is(err, msmail.ErrSharedReadOnly) {
+				return nil, emailtags.Failure("insufficient_scope", err.Error(), nil, err)
+			}
 			if err != nil || !granted {
 				return nil, emailtags.Failure("insufficient_scope", "Microsoft category editing requires Mail.ReadWrite; reauthorize with add-o365 --graph --mail-write", nil, err)
 			}
@@ -122,18 +125,7 @@ func (a *storeAPIAdapter) providerMessageTags(ctx context.Context, source *store
 		factory := a.microsoftTagClientFactory
 		if factory == nil {
 			factory = func(ctx context.Context, source *store.Source, write bool) (*msmail.Client, error) {
-				manager, err := newGraphMailManager(state, source)
-				if write {
-					manager, err = newGraphMailWriteManager(state, source)
-				}
-				if err != nil {
-					return nil, err
-				}
-				token, err := manager.TokenSource(ctx, source.Identifier)
-				if err != nil {
-					return nil, err
-				}
-				return msmail.NewClient(msmail.GraphBaseURL, token, msmailQPS), nil
+				return newMSMailClient(ctx, state, source, write)
 			}
 		}
 		client, err := factory(ctx, source, write)

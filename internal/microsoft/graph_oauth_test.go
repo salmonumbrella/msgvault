@@ -470,3 +470,98 @@ func TestRefreshingAccessTokenPersistsToEachManagerFileAndNamesProduct(t *testin
 		})
 	}
 }
+
+func TestGraphSharedMailAuthorization(t *testing.T) {
+	const mailbox = "team@example.test"
+	const signer = "alex@example.test"
+	ctx := t.Context()
+	mgr := NewGraphMailManager("client", "common", "", t.TempDir(), nil)
+	mgr.verifyIDTokenFn = testVerifyFn
+	actual := signer
+	mgr.browserFlowFn = func(_ context.Context, hint string, scopes []string) (*oauth2.Token, string, error) {
+		assert.Equal(t, signer, hint)
+		assert.ElementsMatch(t, append(GraphMailScopes(), scopeGraphMailShared), scopes)
+		id := makeIDToken(t, map[string]any{"email": actual, "tid": "org"})
+		tok := (&oauth2.Token{AccessToken: "candidate", RefreshToken: "refresh", Expiry: time.Now().Add(-time.Hour)}).WithExtra(map[string]any{"id_token": id})
+		return tok, "", nil
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/org/oauth2/v2.0/token":
+			_, _ = w.Write([]byte(`{"access_token":"fresh","token_type":"Bearer","expires_in":3600}`))
+		case "/users/team@example.test/mailFolders/inbox/messages/delta":
+			assert.Equal(t, "Bearer candidate", r.Header.Get("Authorization"))
+			assert.Equal(t, "receivedDateTime,categories,isRead", r.URL.Query().Get("$select"))
+			_, _ = w.Write([]byte(`{"value":[],"@odata.nextLink":"opaque"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	mgr.graphURL = srv.URL
+	require.NoError(t, mgr.AuthorizeMail(ctx, mailbox, signer, ""))
+	original, err := os.ReadFile(mgr.TokenPath(mailbox))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, user, body string
+		status           int
+	}{
+		{"wrong signer", "pat@example.test", `{"mail":"team@example.test"}`, 200},
+		{"forbidden", signer, `{"error":{"code":"ErrorAccessDenied"}}`, 403},
+		{"no link", signer, `{"value":[]}`, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			actual = tc.user
+			failed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.user != signer {
+					assert.Equal(t, "/me", r.URL.Path)
+				} else {
+					assert.Equal(t, "/users/team@example.test/mailFolders/inbox/messages/delta", r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(failed.Close)
+			mgr.graphURL = failed.URL
+			err := mgr.Authorize(ctx, mailbox)
+			require.ErrorContains(t, err, signer)
+			assert.ErrorContains(t, err, mailbox)
+			saved, err := os.ReadFile(mgr.TokenPath(mailbox))
+			require.NoError(t, err)
+			assert.Equal(t, original, saved)
+		})
+	}
+	next := NewGraphMailManager("other", "common", "", t.TempDir(), nil)
+	next.graphURL, next.authorityURL = srv.URL, srv.URL
+	next.verifyIDTokenFn, next.browserFlowFn = testVerifyFn, mgr.browserFlowFn
+	actual = signer
+	require.ErrorContains(t, next.AuthorizeMail(ctx, mailbox, "pat@example.test", mgr.tokensDir), "conflicts")
+	require.NoError(t, next.AuthorizeMail(ctx, mailbox, "", mgr.tokensDir))
+	token, target, err := next.MailTokenSource(ctx, mailbox)
+	require.NoError(t, err)
+	assert.Equal(t, mailbox, target)
+	access, err := token(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "fresh", access)
+	grant, err := next.loadTokenFile(mailbox)
+	require.NoError(t, err)
+	assert.Equal(t, signer, grant.Delegate)
+	assert.Equal(t, "org", grant.TenantID)
+	assert.Equal(t, "fresh", grant.AccessToken)
+	grant.Scopes = GraphMailWriteScopes()
+	require.NoError(t, saveTokenFile(next.tokensDir, next.TokenPath(mailbox), *grant))
+	_, err = next.TokenSource(ctx, mailbox)
+	require.ErrorContains(t, err, "Mail.Read.Shared")
+	write := NewGraphMailWriteManager("other", "common", "", next.tokensDir, nil)
+	write.browserFlowFn = func(context.Context, string, []string) (*oauth2.Token, string, error) {
+		assert.Fail(t, "unexpected consent")
+		return nil, "", nil
+	}
+	require.ErrorContains(t, write.Authorize(ctx, mailbox), "read-only")
+	_, err = write.HasScopes(mailbox)
+	require.ErrorContains(t, err, "read-only")
+	_, err = write.TokenSource(ctx, mailbox)
+	require.ErrorContains(t, err, "read-only")
+	require.ErrorContains(t, next.AuthorizeMail(ctx, mailbox, "", t.TempDir()), "conflicting grant")
+}
