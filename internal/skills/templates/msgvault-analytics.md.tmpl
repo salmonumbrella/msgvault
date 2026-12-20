@@ -11,16 +11,15 @@ description: Aggregate statistics and SQL analytics over a msgvault message arch
 
 ```bash
 msgvault stats
-msgvault stats --account you@gmail.com
 msgvault list-accounts --json
+msgvault stats --account reader@example.com --json
 msgvault list-senders --json -n 25 --after 2024-01-01 --before 2025-01-01
 msgvault list-domains --json
 msgvault list-labels --json
 ```
 
 `list-senders`/`list-domains`/`list-labels` JSON rows are
-`{key, count, total_size, attachment_size}`. `stats` is text-only
-(no `--json`).
+`{key, count, total_size, attachment_size}`. `stats` covers all dates.
 
 ## Custom SQL
 
@@ -35,6 +34,46 @@ msgvault query --format csv "SELECT * FROM v_senders ORDER BY message_count DESC
 Default output is `--format json`:
 `{"columns": [...], "rows": [[...]], "row_count": N}`. Also `csv` and
 `table`.
+
+### Choose a unit before counting
+
+Suppose `list-accounts --json` shows one email source, `reader@example.com`
+with ID 7. Each message has one From address and none have been deleted.
+First check the account's all-time `stats` totals against the cache:
+
+```bash
+msgvault query "SELECT COUNT(*) AS total_messages,
+  COUNT(*) FILTER (WHERE deleted_from_source_at IS NULL) AS active_messages
+FROM v_messages WHERE source_id = 7"
+```
+
+For 2024, the `list-senders` command above returns three rows with counts
+2, 1 and 1. That covers all four messages here. The command has no account
+filter and `-n 25` caps the list. For one source among several or more than
+25 senders, use SQL with the same UTC date bounds:
+
+```bash
+msgvault query "SELECT COUNT(*) AS messages,
+  COUNT(DISTINCT conversation_id) AS conversations,
+  COUNT(*) FILTER (WHERE conversation_id IS NULL) AS missing_thread_ids,
+  COUNT(DISTINCT NULLIF(from_email, '')) AS sender_addresses
+FROM v_messages
+WHERE source_id = 7
+  AND sent_at >= TIMESTAMP '2024-01-01'
+  AND sent_at < TIMESTAMP '2025-01-01'"
+```
+
+- **4 messages, 2 conversations**. Count a shared thread once across senders.
+  Report missing thread IDs separately.
+- **3 people**. The 3 sender addresses each belong to a different confirmed person.
+  Check aliases with `msgvault person identities <person_id> --json`. Count
+  each confirmed person once and report unresolved addresses separately.
+- **1 unique file**. Replace the SELECT list with `id` and keep the same
+  FROM and WHERE. For each ID, inspect `msgvault show-message <id> --json`
+  as in `msgvault-attachments`. Both threads contain the same PDF with the
+  same SHA-256 `content_hash`. Count distinct nonempty hashes and report
+  missing hashes separately. Filenames can repeat across different files.
+  Joining attachment rows can multiply message counts.
 
 ### Convenience views
 

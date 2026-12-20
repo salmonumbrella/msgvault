@@ -72,6 +72,31 @@ func TestRender_AllSkills(t *testing.T) {
 	}
 }
 
+func TestRender_AnalyticsCounts(t *testing.T) {
+	rendered, err := Render("dev")
+	require.NoError(t, err)
+	var analytics string
+	for _, sk := range rendered {
+		if sk.Name == "msgvault-analytics" {
+			analytics = strings.Join(strings.Fields(sk.Content), " ")
+			break
+		}
+	}
+	require.NotEmpty(t, analytics)
+	for _, want := range []string{
+		"msgvault stats --account reader@example.com --json",
+		"COUNT(*) FILTER (WHERE deleted_from_source_at IS NULL) AS active_messages FROM v_messages WHERE source_id = 7",
+		"msgvault list-senders --json -n 25 --after 2024-01-01 --before 2025-01-01",
+		"WHERE source_id = 7 AND sent_at >= TIMESTAMP '2024-01-01' AND sent_at < TIMESTAMP '2025-01-01'",
+		"COUNT(DISTINCT conversation_id)", "COUNT(DISTINCT NULLIF(from_email, ''))",
+		"4 messages", "2 conversations", "3 people", "1 unique file",
+		"different confirmed person", "unresolved addresses",
+		"msgvault show-message <id> --json", "content_hash", "missing hashes",
+	} {
+		assert.Contains(t, analytics, want)
+	}
+}
+
 func TestRender_VersionDefaultsSafely(t *testing.T) {
 	rendered, err := Render("dev")
 	require.NoError(t, err)
