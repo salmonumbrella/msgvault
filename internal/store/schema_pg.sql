@@ -1559,6 +1559,7 @@ CREATE INDEX IF NOT EXISTS idx_person_payment_versions_uid ON person_payment_ver
 CREATE INDEX IF NOT EXISTS idx_person_payment_versions_message ON person_payment_versions(live_message_id);
 CREATE INDEX IF NOT EXISTS idx_person_payment_versions_attachment ON person_payment_versions(live_attachment_id);
 CREATE INDEX IF NOT EXISTS idx_person_payment_versions_sender ON person_payment_versions(sender_id);
+CREATE INDEX IF NOT EXISTS idx_person_payment_versions_superseded_by ON person_payment_versions(superseded_by);
 
 CREATE TABLE IF NOT EXISTS person_payment_reads (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

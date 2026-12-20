@@ -36,8 +36,11 @@ func TestPersonPaymentHistory(t *testing.T) {
 	_, err = st.WritePersonPayment(ctx, person.ID, 0, &input)
 	require.ErrorIs(t, err, store.ErrPaymentInput)
 	input.MessageID = source
+	before, err := st.LoadPersonVCardSnapshotContext(ctx, person.ID)
+	require.NoError(t, err)
 	first, err := st.WritePersonPayment(ctx, person.ID, 0, &input)
 	require.NoError(t, err)
+	require.ErrorIs(t, st.DeletePersonContext(ctx, person.ID, person.Revision), store.ErrPersonRevisionConflict)
 	input.MessageID = other
 	input.AttachmentID = nil
 	input.Instructions.Handle = "@second"
@@ -61,8 +64,11 @@ func TestPersonPaymentHistory(t *testing.T) {
 	input.ValidFrom = new(sent.Add(time.Hour * 2))
 	wireID, err := st.WritePersonPayment(ctx, person.ID, 0, &input)
 	require.NoError(t, err)
+	current, err := st.GetPersonContext(ctx, person.ID)
+	require.NoError(t, err)
 	_, err = st.WritePersonPayment(ctx, person.ID, second, nil)
 	require.NoError(t, err)
+	require.ErrorIs(t, st.DeletePersonContext(ctx, person.ID, current.Revision), store.ErrPersonRevisionConflict)
 	_, err = st.WritePersonPayment(ctx, person.ID, second, nil)
 	require.ErrorIs(t, err, store.ErrPaymentConflict)
 	_, err = st.DB().ExecContext(ctx, st.Rebind("DELETE FROM messages WHERE id = ?"), source)
@@ -82,6 +88,8 @@ func TestPersonPaymentHistory(t *testing.T) {
 	require.NoError(t, err)
 	card, err := st.LoadPersonVCardSnapshotContext(ctx, person.ID)
 	require.NoError(t, err)
+	assert.Equal(t, before.ProjectionRevision, card.ProjectionRevision)
+	assert.Equal(t, before.Fingerprint, card.Fingerprint)
 	document, err := st.LoadPersonSemanticDocumentContext(ctx, person.ID)
 	require.NoError(t, err)
 	raw, err := json.Marshal([]any{profile, card, document})
@@ -92,7 +100,7 @@ func TestPersonPaymentHistory(t *testing.T) {
 	list, err = st.ListPersonPayments(ctx, person.ID)
 	require.Error(t, err)
 	assert.Nil(t, list)
-	require.NoError(t, st.DeletePersonContext(ctx, person.ID, person.Revision))
+	require.NoError(t, st.DeletePersonContext(ctx, person.ID, profile.Person.Revision))
 	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM person_payment_versions").Scan(&count))
 	assert.Zero(t, count)
 }
@@ -111,6 +119,8 @@ func TestPersonPaymentMergeAndReplacement(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.WritePersonPayment(ctx, a.ID, first, &input)
 	require.ErrorIs(t, err, store.ErrPaymentConflict)
+	b, err = st.GetPersonContext(ctx, b.ID)
+	require.NoError(t, err)
 	merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{SurvivorID: a.ID, AbsorbedID: b.ID, ExpectedSurvivorRevision: a.Revision, ExpectedAbsorbedRevision: b.Revision, IdempotencyKey: "payment-merge", Actor: "test"})
 	require.NoError(t, err)
 	input.Instructions.Handle = "replacement"
@@ -123,6 +133,9 @@ func TestPersonPaymentMergeAndReplacement(t *testing.T) {
 	}
 	err1, err2 := <-results, <-results
 	require.NotEqual(t, err1 == nil, err2 == nil, "expected one committed replacement: %v, %v", err1, err2)
+	require.ErrorIs(t, st.DeletePersonContext(ctx, a.ID, merged.Person.Revision), store.ErrPersonRevisionConflict)
+	a, err = st.GetPersonContext(ctx, a.ID)
+	require.NoError(t, err)
 	list, err := st.ListPersonPayments(ctx, a.ID)
 	require.NoError(t, err)
 	require.Len(t, list, 2)
@@ -132,7 +145,7 @@ func TestPersonPaymentMergeAndReplacement(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrPaymentConflict)
 	split, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
 		SourcePersonID: a.ID, MergeID: merged.Merge.ID, ParticipantIDs: b.ParticipantIDs,
-		ExpectedSourceRevision: merged.Person.Revision, IdempotencyKey: "payment-split", Actor: "test"})
+		ExpectedSourceRevision: a.Revision, IdempotencyKey: "payment-split", Actor: "test"})
 	require.NoError(t, err)
 	require.True(t, split.ExactReversal)
 	restored, err := st.ListPersonPayments(ctx, split.NewPerson.ID)
@@ -330,4 +343,38 @@ func TestPersonPaymentRejectsUnencodableUTCYear(t *testing.T) {
 	assert.Equal(t, "original", versions[0].Instructions.Handle)
 	_, err = json.Marshal(versions)
 	require.NoError(t, err)
+}
+
+func TestPersonPaymentSuccessorLookup(t *testing.T) {
+	st := storetest.New(t).Store
+	ctx := t.Context()
+	// A delete checks for predecessors once per removed version. Keep the
+	// chain small relative to unrelated owners so a scan is expensive.
+	_, err := st.DB().ExecContext(ctx, `WITH RECURSIVE n(i) AS (
+		SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000
+	) INSERT INTO person_payment_versions (
+		person_uid, instructions, message_id, source_type, source_identifier, sender, sent_at, valid_from
+	) SELECT CASE WHEN i <= 3 THEN 'chain' ELSE 'other-' || i END,
+		'{}', i, 'email', 'test', 'alex@example.com', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM n`)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, `UPDATE person_payment_versions
+		SET superseded_by = id + 1, retired_at = CURRENT_TIMESTAMP WHERE message_id IN (1, 2)`)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, "ANALYZE person_payment_versions")
+	require.NoError(t, err)
+	const lookup = "SELECT 1 FROM person_payment_versions WHERE superseded_by = 3"
+	const index = "idx_person_payment_versions_superseded_by"
+	if st.IsPostgreSQL() {
+		assert.Contains(t, strings.Join(queryStrings(t, st, "EXPLAIN "+lookup+" FOR KEY SHARE"), "\n"), index)
+	} else {
+		var id, parent, unused int
+		var detail string
+		require.NoError(t, st.DB().QueryRowContext(ctx, "EXPLAIN QUERY PLAN "+lookup).Scan(&id, &parent, &unused, &detail))
+		assert.Contains(t, detail, index)
+	}
+	result, err := st.DB().ExecContext(ctx, "DELETE FROM person_payment_versions WHERE person_uid = 'chain'")
+	require.NoError(t, err)
+	deleted, err := result.RowsAffected()
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), deleted)
 }

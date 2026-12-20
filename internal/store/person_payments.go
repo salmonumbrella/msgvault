@@ -126,6 +126,14 @@ func (s *Store) WritePersonPayment(ctx context.Context, personID, previousID int
 				return err
 			}
 		}
+		// Permanent deletion discards payment history. Invalidate its CAS
+		// token without changing the card or freezing remote-owned fields.
+		if err := s.advanceCardDAVAutomaticBindingBaselineTx(ctx, tx, personID); err != nil {
+			return err
+		}
+		if err := s.bumpPersonRecordRevisionsTx(ctx, tx, personID); err != nil {
+			return err
+		}
 		if previousID == 0 {
 			return nil
 		}
