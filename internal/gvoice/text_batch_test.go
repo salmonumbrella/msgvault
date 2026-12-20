@@ -15,9 +15,9 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
-func textTakeout(t testing.TB, count int) string {
-	t.Helper()
-	dir := writeVoice(t)
+func textTakeout(tb testing.TB, count int) string {
+	tb.Helper()
+	dir := writeVoice(tb)
 	var html strings.Builder
 	html.WriteString(`<html><body><div class="hChatLog hfeed">`)
 	for i := range count {
@@ -27,12 +27,13 @@ func textTakeout(t testing.TB, count int) string {
 	}
 	html.WriteString("</div></body></html>")
 	path := filepath.Join(dir, "Calls", "Peer - Text - 2024-01-02T03_00_00Z.html")
-	require.NoError(t, os.WriteFile(path, []byte(html.String()), 0o600))
+	require.NoError(tb, os.WriteFile(path, []byte(html.String()), 0o600))
 	return dir
 }
 
 type cancelOnVoiceWarning struct {
 	slog.Handler
+
 	cancel context.CancelFunc
 }
 
@@ -63,7 +64,7 @@ func TestTextBatchCancelOnLastSkippedEntry(t *testing.T) {
 	require.NotNil(t, summary)
 	assert.Equal(t, 1, summary.Skipped)
 	assert.Zero(t, summary.MessagesImported)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestTextBatchFailure(t *testing.T) {

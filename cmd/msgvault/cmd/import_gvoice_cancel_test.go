@@ -91,8 +91,8 @@ func TestImportGvoiceCancelPreservesStatsFailure(t *testing.T) {
 	cmd.SetContext(ctx)
 	err = runImportGvoice(cmd, []string{writeGvoiceCLITexts(t)})
 	require.True(t, canceled())
-	assert.ErrorContains(t, err, "reject voice stats")
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "reject voice stats")
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestImportGvoiceRollbackFinalizesCommittedWork(t *testing.T) {
@@ -119,7 +119,7 @@ func TestImportGvoiceRollbackFinalizesCommittedWork(t *testing.T) {
 			cmd.SetContext(ctx)
 			err = runImportGvoice(cmd, []string{writeGvoiceCLITexts(t)})
 			require.ErrorContains(t, err, "reject voice batch")
-			assert.ErrorIs(t, err, cacheErr)
+			require.ErrorIs(t, err, cacheErr)
 
 			// Conversation preparation survives even a first-batch rollback.
 			var sourceID int64

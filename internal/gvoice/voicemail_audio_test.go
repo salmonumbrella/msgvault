@@ -527,10 +527,10 @@ func TestImportVoicemailRespectsDateFilterAndLimit(t *testing.T) {
 	assert.Equal(sourceMessageID(t, "leading-space-src.html"), onlyMessageSourceID(t, st))
 }
 
-func writeVoice(t testing.TB, fixtures ...voicemailFixture) string {
-	t.Helper()
-	require := require.New(t)
-	voice := t.TempDir()
+func writeVoice(tb testing.TB, fixtures ...voicemailFixture) string {
+	tb.Helper()
+	require := require.New(tb)
+	voice := tb.TempDir()
 	calls := filepath.Join(voice, "Calls")
 	require.NoError(os.MkdirAll(calls, 0o700))
 	phones, err := os.ReadFile(filepath.Join("testdata", "voicemail", "phones.vcf"))

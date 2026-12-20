@@ -101,7 +101,7 @@ func runImportGvoice(cmd *cobra.Command, args []string) error {
 	fmt.Println()
 
 	summary, importErr := client.Import(ctx, s, src.ID)
-	interrupted := importErr != nil && importErr == ctx.Err()
+	interrupted := importErr != nil && importErr == ctx.Err() //nolint:errorlint // Only bare cancellation is a clean stop. A joined error must surface the other failure.
 	var result error
 	if importErr != nil && !interrupted {
 		result = fmt.Errorf("import failed: %w", importErr)
