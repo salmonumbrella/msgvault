@@ -87,6 +87,9 @@ func TestPrepareMessageSelectors(t *testing.T) {
 		{name: "quote", body: text, quote: "Send the budget by Friday.", excerpt: "Send the budget by Friday.", start: 13},
 		{name: "missing quote", body: text, quote: "Send the budget on Monday.", err: kataevidence.ErrQuoteNotFound},
 		{name: "repeated quote", body: text, quote: "Send", err: kataevidence.ErrQuoteAmbiguous},
+		{name: "overlapping quote", body: "ééé", quote: "éé", err: kataevidence.ErrQuoteAmbiguous},
+		{name: "curly quotes stay literal", body: "I’m here", quote: "I'm here", err: kataevidence.ErrQuoteNotFound},
+		{name: "spaces stay literal", body: "two  spaces", quote: "two spaces", err: kataevidence.ErrQuoteNotFound},
 		{name: "HTML-only body", column: "body_html", body: "<p>Send the <b>budget</b> &amp; notes</p>", excerpt: "Send the budget & notes"},
 		{name: "no source message ID", body: "Send the budget", noSourceID: true, err: kataevidence.ErrUnsupported},
 	} {

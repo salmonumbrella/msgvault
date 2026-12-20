@@ -125,6 +125,8 @@ func TestRecordGuard(t *testing.T) {
 		{"entity", "A &amp; B", "A & B", true},
 		{"invented text", "Acme", "Elsewhere", false},
 		{"decimal", "Total 1,234.50", jsontext.Value("1234.50"), true},
+		{"negative grouped decimal", "Total -1,200.00", jsontext.Value("-1200.00"), true},
+		{"preserve decimal scale", "Total 1,200.00", jsontext.Value("1200"), false},
 		{"separate numbers", "1 and 2", jsontext.Value("12"), false},
 		{"comma list", "1,2", jsontext.Value("12"), false},
 		{"suffix expansion", "1.5k", jsontext.Value("1500"), false},

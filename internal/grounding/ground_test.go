@@ -1,0 +1,62 @@
+package grounding
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestGrounded(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		kind          Kind
+		source, value string
+		want          Match
+	}{
+		{"email amount", Number, "Due $1.2k.", "1200", Match{Unique, 5, 9}},
+		{"Beeper grouped", Number, "💬 1,200", "1.2K", Match{Unique, 2, 7}},
+		{"Signal millions", Number, "3M", "3,000,000", Match{Unique, 0, 2}},
+		{"WhatsApp signed", Number, "€-1,200.50", "-1.2005k", Match{Unique, 1, 10}},
+		{"Telegram positive", Number, "+3,000,000", "3m", Match{Unique, 0, 10}},
+		{"labeled amount", Number, "Due:1200", "+1.2k", Match{Unique, 4, 8}},
+		{"equivalent amounts", Number, "1,200 then 1200.00", "1.2k", Match{Ambiguous, 0, 5}},
+		{"iMessage quote", Text, "🙂  ‘Hi’\t\n  Zoe!", " 'Hi'\u00a0Zoe ", Match{Unique, 3, 14}},
+		{"Slack overlap", Text, "ééé", "éé", Match{Ambiguous, 0, 2}},
+		{"Teams ID", ID, "α007 (007).", "007", Match{Unique, 6, 9}},
+		{"meeting date", Date, "On 14 March.", "14 March", Match{Unique, 3, 11}},
+		{"timestamp", Date, "2026-03-14T10:00:00Z", "2026-03-14T10:00:00Z", Match{Unique, 0, 20}},
+		{"agent transcript", Exact, "🤖 “Hi”  “Hi”", "“Hi”", Match{Ambiguous, 2, 6}},
+		{"exact whitespace", Exact, "a  b", "  ", Match{Unique, 1, 3}},
+		{"blank", Text, "some text", " \t", Match{}},
+		{"empty", Exact, "some text", "", Match{}},
+		{"case", Text, "Move", "move", Match{}},
+		{"date format", Date, "2026-03-14", "14 March", Match{}},
+		{"partial date", Date, "2026-03-14", "03-14", Match{}},
+		{"date in timestamp", Date, "2026-03-14T10:00Z", "2026-03-14", Match{}},
+		{"larger day", Date, "114 March", "14 March", Match{}},
+		{"leading zeros", ID, "0007", "007", Match{}},
+		{"ID case", ID, "Id007", "ID007", Match{}},
+		{"compound ID", ID, "case-007", "007", Match{}},
+		{"unicode suffix", ID, "007界", "007", Match{}},
+		{"precision", Number, "9007199254740993", "9007199254740992", Match{}},
+		{"wrong sign", Number, "-1200", "1200", Match{}},
+		{"different amount", Number, "900", "1200", Match{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, Grounded(tc.source, tc.value, tc.kind))
+		})
+	}
+}
+
+func TestGroundedRejectsNumberFragments(t *testing.T) {
+	for _, source := range []string{
+		"11200", "12000", "1200.1", "1,20,0", "12,00", "1,200,00", "1.2.00", "1200,,123", "1,,1200",
+		"1200e3", "1.2B", "1200b", "1200kg", "A1200", "1200界", "ref-1200",
+		".1200", "--1200", "+-1200", "−1200", "1200/42", "1200-42",
+	} {
+		assert.Equal(t, Match{}, Grounded(source, "1200", Number), source)
+	}
+	for _, value := range []string{"", "1,20,0", "1200b", "1.2e3", "1200/1", "++1200", "+-1200"} {
+		assert.Equal(t, Match{}, Grounded("1200", value, Number), value)
+	}
+}
