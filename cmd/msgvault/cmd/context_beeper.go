@@ -59,7 +59,7 @@ func writeBeeperContext(out io.Writer, r *beeper.ContextReport, asJSON bool) err
 		return json.MarshalWrite(out, r, json.Deterministic(true))
 	}
 	if _, err := fmt.Fprintf(out, "Checked %s  Anchor changed: %t\nBefore: %s\nAfter: %s\n", r.CheckedAt.Format(time.RFC3339), r.AnchorChanged, r.BeforeGap, r.AfterGap); err != nil {
-		return err
+		return fmt.Errorf("write Beeper context: %w", err)
 	}
 	for _, m := range r.Messages {
 		label := m.Position
@@ -73,7 +73,7 @@ func writeBeeperContext(out io.Writer, r *beeper.ContextReport, asJSON bool) err
 			label += " [deleted]"
 		}
 		if _, err := fmt.Fprintf(out, "%d  %s  %s  %s\n", m.ID, m.Timestamp.Format(time.RFC3339), label, m.Snippet); err != nil {
-			return err
+			return fmt.Errorf("write Beeper context: %w", err)
 		}
 	}
 	return nil

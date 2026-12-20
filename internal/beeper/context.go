@@ -17,9 +17,9 @@ import (
 const pendingContextFormat = "beeper_json_pending"
 
 var (
-	errContextIdentity = errors.New("Beeper context unavailable: cannot verify archived and live identities")
-	errContextWindow   = errors.New("Beeper cannot reliably center a window around this message")
-	errContextPartial  = errors.New("Beeper context refresh incomplete, some messages may have been saved")
+	errContextIdentity = errors.New("cannot verify archived and live Beeper identities")
+	errContextWindow   = errors.New("cannot reliably center a Beeper window around this message")
+	errContextPartial  = errors.New("incomplete Beeper context refresh, some messages may have been saved")
 )
 
 type ContextReport struct {
@@ -351,7 +351,7 @@ func (imp *Importer) saveContext(ctx context.Context, cc *chatScope, id int64, a
 			}
 			continue
 		}
-		if !persistsMessageRow(m) && !(found && m.IsDeleted && m.Type != "REACTION") {
+		if !persistsMessageRow(m) && (!found || !m.IsDeleted || m.Type == "REACTION") {
 			continue
 		}
 		same, err := imp.matchesArchive(ctx, cc, m, prior)
@@ -359,7 +359,7 @@ func (imp *Importer) saveContext(ctx context.Context, cc *chatScope, id int64, a
 			return nil, errContextPartial
 		}
 		rewrite := !same || len(pending[m.ID].Raw) > 0 || prior.DeletedFromSourceAt.Valid
-		if rewrite && !(m.ID == a.ID && a.IsDeleted) {
+		if rewrite && (m.ID != a.ID || !a.IsDeleted) {
 			// With no sync checkpoint, leave the previous evidence readable but
 			// ineligible for matchesArchive until all derived writes succeed.
 			if found && !m.IsDeleted && len(prior.Raw) > 0 {

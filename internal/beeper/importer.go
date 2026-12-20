@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -2038,9 +2039,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 		if err != nil {
 			return fmt.Errorf("look up Beeper reply parents: %w", err)
 		}
-		for key, id := range parents {
-			existing[key] = id
-		}
+		maps.Copy(existing, parents)
 		reachedCutoff := false
 		processed := 0
 		for i := range page.Items {
