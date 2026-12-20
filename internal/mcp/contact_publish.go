@@ -38,7 +38,10 @@ func (h *handlers) createAndPublishContact(ctx context.Context, req toolRequest)
 	// Archive imports can infer a country or discard non-dial characters.
 	// A standing publication grant must preserve every supplied digit.
 	number, err := apiimport.NormalizePhone("phone", phone)
-	if err != nil || !strings.HasPrefix(phone, "+") || strings.Contains(phone, "(0)") {
+	if err != nil {
+		return toolErrorResult(err.Error()), nil
+	}
+	if !strings.HasPrefix(phone, "+") || strings.Contains(phone, "(0)") {
 		return toolErrorResult("Use an international mobile number starting with + and country code, without extensions or optional (0)."), nil
 	}
 	input := store.PersonCreateInput{Name: name, Phones: []store.PersonCreateContact{{Type: "cell", Value: phone}}, Source: store.ProvenanceEnrichment}

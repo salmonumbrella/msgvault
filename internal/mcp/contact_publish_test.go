@@ -59,6 +59,7 @@ func TestCreateAndPublishContactExactCard(t *testing.T) {
 
 type boundContact struct {
 	PersonCardDAVBackend
+
 	person   store.Person
 	approved bool
 }
@@ -76,7 +77,7 @@ func (b *boundContact) GetPersonIdentity(context.Context, int64) (*store.Person,
 }
 func (b *boundContact) ApproveCardDAVPublication(context.Context, int64, string) (*generated.CardDAVPublicationResponse, error) {
 	b.approved = true
-	return nil, nil
+	return nil, assert.AnError
 }
 
 func TestCreateAndPublishContactBindingBeforePreview(t *testing.T) {

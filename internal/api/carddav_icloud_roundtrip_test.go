@@ -287,6 +287,7 @@ func TestICloudRoundTripMCP(t *testing.T) {
 // Interleave another writer exactly at a daemon boundary.
 type contactRace struct {
 	*daemonclient.Client
+
 	store *store.Store
 	stage string
 }
@@ -357,7 +358,9 @@ func TestICloudRoundTripAutoPublish(t *testing.T) {
 			if stage != "approved" {
 				require.True(t, result.IsError)
 				require.NotEmpty(t, result.Content)
-				msg := result.Content[0].(*sdkmcp.TextContent).Text
+				content, ok := result.Content[0].(*sdkmcp.TextContent)
+				require.True(t, ok)
+				msg := content.Text
 				assert.Contains(t, msg, "Saved person")
 				assert.NotContains(t, msg, "Private note")
 				if stage != "other book" {
