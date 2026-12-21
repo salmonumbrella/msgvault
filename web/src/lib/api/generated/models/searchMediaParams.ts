@@ -12,6 +12,10 @@ export type SearchMediaParams = {
    */
   mode?: string;
   /**
+   * Limit to one conversation ID
+   */
+  conversation_id?: number;
+  /**
    * Durable person ID
    */
   person_id?: number;
