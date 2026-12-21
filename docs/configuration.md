@@ -305,6 +305,10 @@ consent to a provider. You also need to track a person before the sweep
 maintains their facts. [Conversation briefs](usage/people-briefs.md) share this
 provider and schedule, with separate enrollment and interval controls.
 
+If the scheduler dispatches a sweep more than an hour late, for example
+after the computer wakes from sleep, it skips that run. Pending work stays
+available for the next sweep. Manual runs are unaffected.
+
 | Key                      | Default      | Description                                                                                                                                                                                        |
 | ------------------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `enabled`                | `false`      | Run the scheduled people sweep with the selected provider.                                                                                                                                         |

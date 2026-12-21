@@ -26,7 +26,12 @@ func addPeopleSweepJob(
 	if !cfg.Enabled {
 		return nil
 	}
-	return s.AddJob(scheduler.Job{Name: peopleSweepJobName, Schedule: cfg.Schedule, Run: run})
+	return s.AddJob(scheduler.Job{
+		Name:          peopleSweepJobName,
+		Schedule:      cfg.Schedule,
+		MaxStartDelay: time.Hour,
+		Run:           run,
+	})
 }
 
 func newPeopleSweepScheduledRun(
