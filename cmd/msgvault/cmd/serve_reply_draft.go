@@ -269,7 +269,7 @@ func (a *storeAPIAdapter) selectDraftSender(
 ) (string, []string, error) {
 	eligible, selfAddresses := confirmedDraftIdentities(identities)
 	if source.SourceType == sourceTypeMSMail {
-		primary, mailbox, err := parseStoredMailbox(source.Identifier)
+		primary, mailbox, err := parseMSMailDraftMailbox(source.Identifier)
 		if err != nil {
 			return "", nil, draftReplyError("invalid_from", err)
 		}
@@ -277,8 +277,8 @@ func (a *storeAPIAdapter) selectDraftSender(
 			return "", nil, draftReplyError("invalid_from", errors.New("the Graph source mailbox is not a confirmed identity"))
 		}
 		if requested != "" {
-			address, key, err := parseDraftSender(requested)
-			if err != nil || address.Name != "" || key != mailbox {
+			_, key, err := parseMSMailDraftMailbox(requested)
+			if err != nil || key != mailbox {
 				return "", nil, draftReplyError("invalid_from", errors.New("drafts in Graph require the source mailbox as sender"))
 			}
 		}

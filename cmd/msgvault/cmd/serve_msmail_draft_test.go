@@ -126,6 +126,8 @@ func TestMSMailDraftCompose(t *testing.T) {
 	require.NoError(t, st.AddAccountIdentity(src.ID, "alias@example.test", "manual"))
 	refused("invalid_from", "--from", "alias@example.test")
 	refused("invalid_from", "--from", "Other Name <"+owner+">")
+	refused("invalid_from", "--from", "<"+owner+">")
+	refused("invalid_from", "--from", owner+",")
 	refused("draft_lint_failed", "--strict", "--body", "Hi FIRST_NAME")
 	events, err := compose("--validate-only", "--body", "Hi FIRST_NAME")
 	require.NoError(t, err)
@@ -137,7 +139,10 @@ func TestMSMailDraftCompose(t *testing.T) {
 	refused("sync_active", "--body", "test")
 	require.NoError(t, lock.Release())
 	assert.Zero(t, f.requests.Load())
-	for _, mail := range []string{"", "other@example.test"} {
+	for _, mail := range []string{
+		"", "other@example.test", "Owner <" + owner + ">", "<" + owner + ">",
+		owner + ", other@example.test", owner + "\r\n", "\t" + owner, "bad address@example.test",
+	} {
 		f.primary.Store(mail)
 		refused("invalid_from", "--body", "test")
 	}
@@ -277,7 +282,7 @@ func TestMSMailDraftCompose(t *testing.T) {
 
 func TestMSMailDraftRecipientOnly(t *testing.T) {
 	const (
-		owner = "Owner@example.test"
+		owner = `"Draft Owner"@example.test`
 		to    = `"Sales Team"@example.test`
 		cc    = `"Copy Desk"@example.test`
 		bcc   = `"Blind Copy"@example.test`

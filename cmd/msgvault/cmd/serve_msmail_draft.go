@@ -10,6 +10,8 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/draftlint"
@@ -20,6 +22,20 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
+
+// Graph supplies an addr-spec, including any local-part quotes. Parse it
+// inside angle brackets so names, groups and address lists are invalid.
+func parseMSMailDraftMailbox(value string) (*mail.Address, string, error) {
+	if !utf8.ValidString(value) || strings.TrimSpace(value) != value ||
+		strings.IndexFunc(value, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return nil, "", errors.New("invalid Graph mailbox")
+	}
+	address, err := mail.ParseAddress("<" + value + ">")
+	if err != nil || address.Name != "" {
+		return nil, "", errors.New("invalid Graph mailbox")
+	}
+	return address, store.NormalizeIdentifierForCompare(address.Address), nil
+}
 
 func (a *storeAPIAdapter) authorizeMSMailDraft(ctx context.Context, source *store.Source) error {
 	if err := authorizeDraftPolicy(msmail.SourceType, a.msmailDraftPolicy, source.ID, source.SourceType); err != nil {
@@ -109,8 +125,8 @@ func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyT
 	if err != nil {
 		return draftReplyError("provider_unavailable", err)
 	}
-	_, primary, err := parseStoredMailbox(profile.Mail)
-	if err != nil || primary != store.NormalizeIdentifierForCompare(source.Identifier) {
+	_, primary, err := parseMSMailDraftMailbox(profile.Mail)
+	if err != nil || len(draft.Parsed.From) != 1 || primary != store.NormalizeIdentifierForCompare(draft.Parsed.From[0].Email) {
 		return draftReplyError("invalid_from", errors.New("the signed-in primary Graph mailbox must match the source and sender"))
 	}
 	out := msmailDraftOutput{SourceID: source.ID, Warnings: target.lint.Warnings}
