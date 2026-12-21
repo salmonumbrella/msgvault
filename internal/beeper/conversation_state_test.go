@@ -33,9 +33,10 @@ func TestRefreshConversationState(t *testing.T) {
 		sources[account] = src.ID
 		resolved[account] = src
 		chats := []string{"container"}
-		if account == "one" {
+		switch account {
+		case "one":
 			chats = append(chats, "first")
-		} else if account == "two" {
+		case "two":
 			chats = append(chats, "other")
 		}
 		for _, chat := range chats {

@@ -11,15 +11,17 @@ type ConversationStateColumn struct {
 	Name, Type, Default, Expression string
 }
 
+const conversationStateNull = "NULL"
+
 // ConversationStateColumns defines the shared export schema and SQL projections.
 var ConversationStateColumns = []ConversationStateColumn{
 	{"inbox_state", "VARCHAR", "'unknown'", "CASE WHEN obs.is_archived THEN 'outside' WHEN NOT obs.is_archived THEN 'inbox' ELSE 'unknown' END"},
 	{"read_state", "VARCHAR", "'unknown'", "CASE WHEN obs.unread_count > 0 OR obs.marked_unread THEN 'unread' WHEN obs.unread_count = 0 THEN 'read' ELSE 'unknown' END"},
-	{"unread_count", "BIGINT", "NULL", "obs.unread_count"},
-	{"unread_mentions_count", "BIGINT", "NULL", "obs.unread_mentions_count"},
-	{"is_muted", "BOOLEAN", "NULL", "obs.is_muted"},
-	{"is_low_priority", "BOOLEAN", "NULL", "obs.is_low_priority"},
-	{"is_pinned", "BOOLEAN", "NULL", "obs.is_pinned"},
+	{"unread_count", "BIGINT", conversationStateNull, "obs.unread_count"},
+	{"unread_mentions_count", "BIGINT", conversationStateNull, "obs.unread_mentions_count"},
+	{"is_muted", "BOOLEAN", conversationStateNull, "obs.is_muted"},
+	{"is_low_priority", "BOOLEAN", conversationStateNull, "obs.is_low_priority"},
+	{"is_pinned", "BOOLEAN", conversationStateNull, "obs.is_pinned"},
 }
 
 // ConversationStateSQL projects the nullable provider facts joined as obs.

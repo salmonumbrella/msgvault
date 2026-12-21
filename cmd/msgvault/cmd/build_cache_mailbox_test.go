@@ -327,6 +327,24 @@ func TestBuildCacheConversationState(t *testing.T) {
 				assert.Equal(t, int64(2), row.MessageCount)
 				assert.Equal(t, inbox, row.InboxState)
 				assert.Equal(t, "unread", row.ReadState)
+				people, err := engine.SearchPeople(ctx, query.PersonSearchRequest{Explore: req})
+				require.NoError(t, err)
+				require.Len(t, people.Rows, 1)
+				assert.Equal(t, alice, people.Rows[0].ID)
+				// Person activity counts the chat as one logical entry, while
+				// Explore reports both messages in that conversation.
+				assert.Equal(t, int64(1), people.Rows[0].ActivityCount)
+				unfiltered, err := engine.SearchPeople(ctx, query.PersonSearchRequest{Explore: query.ExploreRequest{Context: query.Context{ParticipantIDs: []int64{alice}}}})
+				require.NoError(t, err)
+				require.Len(t, unfiltered.Rows, 1)
+				assert.Equal(t, people.Rows[0].ActivityCount, unfiltered.Rows[0].ActivityCount)
+				wrong := "outside"
+				if inbox == "outside" {
+					wrong = "inbox"
+				}
+				people, err = engine.SearchPeople(ctx, query.PersonSearchRequest{Explore: query.ExploreRequest{Context: query.Context{ParticipantIDs: []int64{alice}, InboxStates: []string{wrong}, ReadStates: []string{"unread"}}}})
+				require.NoError(t, err)
+				assert.Empty(t, people.Rows)
 				checkDataset(inbox, "unread", true)
 			}
 			observe(false, at)
