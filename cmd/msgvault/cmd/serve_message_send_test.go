@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -134,7 +133,7 @@ type messageSendFixture struct {
 func messageSendAttachment(t *testing.T) string {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "photo.txt")
-	require.NoError(t, os.WriteFile(file, []byte("content"), 0o600))
+	writeFile(t, file, "content")
 	return file
 }
 

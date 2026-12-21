@@ -289,9 +289,6 @@ func (s *Store) BeeperReplyNodeContext(ctx context.Context, sourceID int64, chat
 		node.RawReanchored = json.Unmarshal([]byte(metadata.String), &meta) != nil || meta.RawSourceMessageID != ""
 	}
 	node.SentAt = sentAt.Time
-	node.Raw, err = decodeMessageRaw(compressed, compression)
-	if err != nil && !errors.Is(err, ErrInvalidMessageRaw) {
-		return nil, err
-	}
+	node.Raw, _ = decodeMessageRaw(compressed, compression) // Corrupt raw data leaves a gap when no reply edge is available.
 	return &node, nil
 }
