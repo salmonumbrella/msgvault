@@ -66,7 +66,7 @@ func TestChatDraftReplyIncomingSender(t *testing.T) {
 			req := api.CLIRunRequest{Grant: grant, Args: []string{api.CLIRunDraftComposeCommand, "--conversation", strconv.FormatInt(conversation, 10), "--reply-to", strconv.FormatInt(messages[tc.sender], 10), "--body", "reply", "--json"}}
 			emit := func(event api.CLIRunEvent) error { output.WriteString(event.Data); return nil }
 			preview := req
-			preview.Args = append(req.Args, "--validate-only")
+			preview.Args = append(preview.Args, "--validate-only")
 			err := adapter.runCLIComposeDraft(t.Context(), preview, emit)
 			if tc.allowed {
 				requirements.NoError(err)

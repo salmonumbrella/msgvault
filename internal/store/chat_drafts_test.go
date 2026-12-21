@@ -233,6 +233,43 @@ func TestChatDraftSlackRawEvidence(t *testing.T) {
 	}
 }
 
+func TestChatDraftSlackIncomingReplies(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	src, err := st.GetOrCreateSource("slack", "workspace")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversationWithType(src.ID, "C1", "channel", "General")
+	require.NoError(t, err)
+	message := func(native string) int64 {
+		t.Helper()
+		id, err := st.UpsertMessageContext(ctx, &store.Message{
+			SourceID: src.ID, ConversationID: conv, SourceMessageID: native, MessageType: "slack",
+		})
+		require.NoError(t, err)
+		return id
+	}
+	root := message("C1:12.000200")
+	draft, err := st.CreateChatDraftContext(ctx, conv, root, "reply", allowChatDraft)
+	require.NoError(t, err)
+
+	// Keep the invalid links in place when a valid reply finally arrives.
+	for _, tc := range []struct {
+		reply string
+		want  string
+	}{
+		{"C1:12.000199", ""},
+		{"C1:12.0002000", ""},
+		{"C12:12.000201", ""},
+		{"C1:13.bad", ""},
+		{"C1:12.000200000000000001", "12.000200"},
+	} {
+		require.NoError(t, st.SetMessageReplyContext(ctx, message(tc.reply), root))
+		got, err := st.GetChatDraftContext(ctx, draft.DraftID)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, got.SlackThreadTS, tc.reply)
+	}
+}
+
 func TestChatDraftSlackLinkBoundaries(t *testing.T) {
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
