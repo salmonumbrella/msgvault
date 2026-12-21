@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"go.kenn.io/msgvault/internal/sourcescope"
@@ -27,6 +29,7 @@ type ChatDraft struct {
 	SourceConversationID   string
 	ConversationType       string
 	ReplyToSourceMessageID string
+	SlackThreadTS          string // Derived from current archive evidence, never persisted.
 	Body                   string
 	Revision               int64
 }
@@ -42,12 +45,22 @@ var (
 	ErrChatDraftUnsupportedSource  = errors.New("unsupported chat draft source")
 )
 
-const chatDraftSelect = `
+const maxDraftSlackRawBytes = 1 << 20
+
+var chatDraftSelect = fmt.Sprintf(`
 	SELECT d.draft_id, d.source_id, s.source_type, s.identifier, d.conversation_id,
 	       d.source_conversation_id, d.conversation_type,
-	       COALESCE(d.reply_to_source_message_id, ''), d.body, d.revision
+	       COALESCE(d.reply_to_source_message_id, ''), d.body, d.revision,
+	       m.reply_to_message_id, root.source_message_id, raw.raw_data, raw.compression
 	FROM chat_drafts d JOIN sources s ON s.id = d.source_id
-`
+	LEFT JOIN messages m ON s.source_type IN ('slack', 'slackdump')
+	    AND m.source_id = d.source_id AND m.conversation_id = d.conversation_id
+	    AND m.source_message_id = d.reply_to_source_message_id
+	LEFT JOIN messages root ON root.id = m.reply_to_message_id
+	    AND root.source_id = d.source_id AND root.conversation_id = d.conversation_id
+	LEFT JOIN message_raw raw ON raw.message_id = m.id AND m.reply_to_message_id IS NULL
+	    AND raw.raw_format = 'slack_json' AND length(raw.raw_data) <= %d
+`, maxDraftSlackRawBytes)
 
 type chatDraftDestination struct {
 	sourceID         int64
@@ -103,13 +116,13 @@ func (s *Store) resolveChatDraftContext(ctx context.Context, q contextRowQuerier
 	if replyToMessageID != 0 {
 		// A grant restricted to some incoming senders may reply only to them.
 		var scope string
-		args := []any{replyToMessageID, conversationID}
+		args := []any{replyToMessageID, conversationID, dest.sourceID}
 		if len(dest.incomingSenders) > 0 {
 			replyCtx := sourcescope.WithIncomingSenders(ctx, map[int64][]string{dest.sourceID: dest.incomingSenders})
 			clause, senderArgs := s.incomingScopeClause(replyCtx, "m.id", "m.source_id")
 			scope, args = clause, append(args, senderArgs...)
 		}
-		err := q.QueryRowContext(ctx, `SELECT m.source_message_id FROM messages m WHERE m.id = ? AND m.conversation_id = ?`+scope, args...).Scan(&reply)
+		err := q.QueryRowContext(ctx, `SELECT m.source_message_id FROM messages m WHERE m.id = ? AND m.conversation_id = ? AND m.source_id = ?`+scope, args...).Scan(&reply)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return ChatDraft{}, fmt.Errorf("read chat draft reply target: %w", err)
 		}
@@ -236,12 +249,58 @@ func chatDraftWriteResult(ctx context.Context, tx *loggedTx, draftID string, res
 
 func scanChatDraft(row scanner) (ChatDraft, error) {
 	var draft ChatDraft
+	var link sql.NullInt64
+	var root, compression sql.NullString
+	var raw []byte
 	err := row.Scan(
 		&draft.DraftID, &draft.SourceID, &draft.SourceType, &draft.SourceIdentifier,
 		&draft.ConversationID, &draft.SourceConversationID, &draft.ConversationType,
 		&draft.ReplyToSourceMessageID, &draft.Body, &draft.Revision,
+		&link, &root, &raw, &compression,
 	)
+	if err == nil && (link.Valid || len(raw) > 0) {
+		draft.SlackThreadTS = draft.slackThreadTS(link.Valid, root.String, raw, compression)
+	}
 	return draft, err
+}
+
+var slackDraftTimestamp = regexp.MustCompile(`^[0-9]+[.][0-9]+$`)
+
+func (d ChatDraft) slackThreadTS(linked bool, root string, raw []byte, compression sql.NullString) string {
+	prefix := d.SourceConversationID + ":"
+	ts, ok := strings.CutPrefix(d.ReplyToSourceMessageID, prefix)
+	if !ok || !slackDraftTimestamp.MatchString(ts) {
+		return ""
+	}
+	// A broken or out-of-scope link must not fall back to raw data.
+	if linked {
+		rootTS, ok := strings.CutPrefix(root, prefix)
+		if !ok || !slackDraftTimestamp.MatchString(rootTS) {
+			return ""
+		}
+		return rootTS
+	}
+
+	data, _, err := decodeMessageRawBounded(raw, compression, maxDraftSlackRawBytes, ErrInvalidMessageRaw)
+	if err != nil {
+		return ""
+	}
+	// Distinguish an omitted thread_ts (top level) from an explicit null.
+	var msg struct {
+		TS       string  `json:"ts"`
+		ThreadTS *string `json:"thread_ts"`
+	}
+	msg.ThreadTS = new(string)
+	if jsonv2.Unmarshal(data, &msg) != nil || msg.TS != ts || msg.ThreadTS == nil {
+		return ""
+	}
+	if *msg.ThreadTS == "" {
+		return ts
+	}
+	if !slackDraftTimestamp.MatchString(*msg.ThreadTS) {
+		return ""
+	}
+	return *msg.ThreadTS
 }
 
 func loadChatDraft(ctx context.Context, q contextRowQuerier, draftID string) (ChatDraft, error) {

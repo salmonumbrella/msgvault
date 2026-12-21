@@ -1016,6 +1016,13 @@ restrictions apply to `--reply-to` and omit the native reply parent ID from
 draft list, get, edit, and delete output. Removing the source or conversation
 deletes its local drafts.
 
+For Slack and Slackdump replies, `reply_to` (`reply_to_source_message_id` in JSON)
+identifies the message you selected. When the archive identifies the original
+message in the thread, `thread_ts` shows its Slack timestamp. A later sync or
+repair can change this value without changing the draft revision. If the root
+is unknown, you can still review and edit the draft. Sender-restricted tokens
+never see `thread_ts`. This local information does not confirm delivery.
+
 ## draft-send-as
 
 List Gmail send-as identities for an owner-invoked Gmail account:

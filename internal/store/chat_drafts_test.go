@@ -34,6 +34,7 @@ func TestChatDraftLifecycleKeepsDraftsOutOfArchive(t *testing.T) {
 			assertions.Equal(source.ID, created.SourceID)
 			assertions.Equal(provider+"-conversation", created.SourceConversationID)
 			assertions.Equal(provider+"-message", created.ReplyToSourceMessageID)
+			assertions.Empty(created.SlackThreadTS)
 
 			listed, err := st.ListChatDraftsContext(t.Context(), conversationID, allowChatDraft)
 			requirements.NoError(err)
@@ -88,4 +89,129 @@ func TestChatDraftCreateRejectsWrongDestination(t *testing.T) {
 	listed, err := st.ListChatDraftsContext(t.Context(), slackConversation, allowChatDraft)
 	requirements.NoError(err)
 	assertions.Empty(listed)
+}
+
+func TestChatDraftSlackThreadRepair(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	source, err := st.GetOrCreateSource("slack", "workspace")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversationWithType(source.ID, "C1", "channel", "General")
+	require.NoError(t, err)
+	const selected = "C1:12.000200"
+	child, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: selected, MessageType: "slack"})
+	require.NoError(t, err)
+	require.NoError(t, st.UpsertMessageRawWithFormatContext(ctx, child, []byte("{"), "slack_json"))
+	draft, err := st.CreateChatDraftContext(ctx, conv, child, "reply", allowChatDraft)
+	require.NoError(t, err)
+	assert.Empty(t, draft.SlackThreadTS)
+	assert.Equal(t, selected, draft.ReplyToSourceMessageID)
+
+	_, err = st.UpsertMessageContext(ctx, &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "C1:10.000100", MessageType: "slack"})
+	require.NoError(t, err)
+	require.NoError(t, st.SetReplyToContext(ctx, source.ID, selected, "C1:10.000100"))
+	draft.SlackThreadTS = "10.000100"
+	got, err := st.GetChatDraftContext(ctx, draft.DraftID)
+	require.NoError(t, err)
+	assert.Equal(t, draft, got)
+	listed, err := st.ListChatDraftsContext(ctx, conv, allowChatDraft)
+	require.NoError(t, err)
+	assert.Equal(t, []store.ChatDraft{draft}, listed)
+	edited, err := st.UpdateChatDraftContext(ctx, draft.DraftID, 1, "edited")
+	require.NoError(t, err)
+	draft.Body, draft.Revision = "edited", 2
+	assert.Equal(t, draft, edited)
+
+	_, err = st.DB().ExecContext(ctx, "DELETE FROM messages WHERE id = $1", child)
+	require.NoError(t, err)
+	draft.SlackThreadTS = ""
+	listed, err = st.ListChatDraftsContext(ctx, conv, allowChatDraft)
+	require.NoError(t, err)
+	assert.Equal(t, []store.ChatDraft{draft}, listed)
+	edited, err = st.UpdateChatDraftContext(ctx, draft.DraftID, 2, "still here")
+	require.NoError(t, err)
+	assert.Empty(t, edited.SlackThreadTS)
+	assert.Equal(t, selected, edited.ReplyToSourceMessageID)
+}
+
+func TestChatDraftSlackRawEvidence(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	source, err := st.GetOrCreateSource("slackdump", "export")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversationWithType(source.ID, "C1", "channel", "General")
+	require.NoError(t, err)
+	id, err := st.UpsertMessageContext(t.Context(), &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "C1:12.000200", MessageType: "slack"})
+	require.NoError(t, err)
+	const top = `{"ts":"12.000200"}`
+	oversized := top + strings.Repeat(" ", 1<<20)
+	for _, tc := range []struct{ name, raw, want string }{
+		{"missing", "", ""},
+		{"top", top, "12.000200"},
+		{"self", `{"ts":"12.000200","thread_ts":"12.000200"}`, "12.000200"},
+		{"broadcast before root", `{"ts":"12.000200","subtype":"thread_broadcast","thread_ts":"10.000100"}`, "10.000100"},
+		{"different selection", `{"ts":"12.0002","thread_ts":"10.000100"}`, ""},
+		{"invalid root", `{"ts":"12.000200","thread_ts":"10.1e2"}`, ""},
+		{"null root", `{"ts":"12.000200","thread_ts":null}`, ""},
+		{"wrong format", top, ""},
+		{"corrupt zlib", top, ""},
+		{"oversized compressed", oversized, ""},
+		{"oversized plain", oversized, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			if tc.raw != "" {
+				format := "slack_json"
+				if tc.name == "wrong format" {
+					format = "mime"
+				}
+				require.NoError(t, st.UpsertMessageRawWithFormatContext(ctx, id, []byte(tc.raw), format))
+				var updateErr error
+				switch tc.name {
+				case "oversized plain":
+					_, updateErr = st.DB().ExecContext(ctx, "UPDATE message_raw SET raw_data = $1, compression = NULL WHERE message_id = $2", []byte(tc.raw), id)
+				case "corrupt zlib":
+					_, updateErr = st.DB().ExecContext(ctx, "UPDATE message_raw SET raw_data = $1 WHERE message_id = $2", []byte(tc.raw), id)
+				}
+				require.NoError(t, updateErr)
+			}
+			draft, err := st.CreateChatDraftContext(ctx, conv, id, "reply", allowChatDraft)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, draft.SlackThreadTS)
+			assert.Equal(t, "C1:12.000200", draft.ReplyToSourceMessageID)
+		})
+	}
+}
+
+func TestChatDraftSlackLinkBoundaries(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	src, err := st.GetOrCreateSource("slack", "workspace")
+	require.NoError(t, err)
+	other, err := st.GetOrCreateSource("slack", "other")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversationWithType(src.ID, "C1", "channel", "General")
+	require.NoError(t, err)
+	elsewhere, err := st.EnsureConversationWithType(src.ID, "C2", "channel", "Other")
+	require.NoError(t, err)
+	message := func(source, conversation int64, native string) int64 {
+		id, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: source, ConversationID: conversation, SourceMessageID: native, MessageType: "slack"})
+		require.NoError(t, err)
+		return id
+	}
+	foreign := message(other.ID, conv, "C1:10.000100")
+	_, err = st.CreateChatDraftContext(ctx, conv, foreign, "reply", allowChatDraft)
+	require.ErrorIs(t, err, store.ErrChatDraftInvalidDestination)
+	child := message(src.ID, conv, "C1:12.000200")
+	require.NoError(t, st.UpsertMessageRawWithFormatContext(ctx, child, []byte(`{"ts":"12.000200"}`), "slack_json"))
+	wrongChannel := message(src.ID, conv, "C12:12.000200")
+	require.NoError(t, st.SetMessageReplyContext(ctx, wrongChannel, child))
+	invalid, err := st.CreateChatDraftContext(ctx, conv, wrongChannel, "reply", allowChatDraft)
+	require.NoError(t, err)
+	assert.Empty(t, invalid.SlackThreadTS)
+	for _, root := range []int64{foreign, message(src.ID, elsewhere, "C1:11.000100"), message(src.ID, conv, "C12:10.000100"), message(src.ID, conv, "C1:10.bad")} {
+		require.NoError(t, st.SetMessageReplyContext(ctx, child, root))
+		draft, err := st.CreateChatDraftContext(ctx, conv, child, "reply", allowChatDraft)
+		require.NoError(t, err)
+		assert.Empty(t, draft.SlackThreadTS)
+	}
 }

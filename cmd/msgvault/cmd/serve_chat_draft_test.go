@@ -26,11 +26,12 @@ func TestChatDraftReplyIncomingSender(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	source, err := st.GetOrCreateSource(kind, "account@example.test")
 	requirements.NoError(err)
-	conversation, err := st.EnsureConversationWithType(source.ID, "channel", "channel", "Synthetic")
+	conversation, err := st.EnsureConversationWithType(source.ID, "C1", "channel", "Synthetic")
 	requirements.NoError(err)
 	messages := make(map[string]int64)
+	native := map[string]string{"allowed": "C1:12.000200", "denied": "C1:10.000100", "missing": "C1:13.000300"}
 	for _, sender := range []string{"allowed", "denied", "missing"} {
-		data := &store.MessagePersistData{Message: &store.Message{SourceID: source.ID, ConversationID: conversation, SourceMessageID: "provider-" + sender, MessageType: kind}}
+		data := &store.MessagePersistData{Message: &store.Message{SourceID: source.ID, ConversationID: conversation, SourceMessageID: native[sender], MessageType: kind}}
 		if sender != "missing" {
 			participant, err := st.EnsureParticipant(sender+"@example.test", "", "example.test")
 			requirements.NoError(err)
@@ -40,6 +41,7 @@ func TestChatDraftReplyIncomingSender(t *testing.T) {
 		requirements.NoError(err)
 		messages[sender] = id
 	}
+	requirements.NoError(st.SetMessageReplyContext(t.Context(), messages["allowed"], messages["denied"]))
 	adapter := &storeAPIAdapter{store: st}
 	for _, tc := range []struct {
 		name, sender   string
@@ -49,8 +51,8 @@ func TestChatDraftReplyIncomingSender(t *testing.T) {
 		{"allowed", "allowed", []string{"allowed@example.test"}, false, true},
 		{"denied", "denied", []string{"allowed@example.test"}, false, false},
 		{"missing", "missing", []string{"allowed@example.test"}, false, false},
-		{"unrestricted", "denied", nil, false, true},
-		{"owner", "denied", nil, true, true},
+		{"unrestricted", "allowed", nil, false, true},
+		{"owner", "allowed", nil, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertions, requirements := assert.New(t), require.New(t)
@@ -62,10 +64,31 @@ func TestChatDraftReplyIncomingSender(t *testing.T) {
 			}
 			var output strings.Builder
 			req := api.CLIRunRequest{Grant: grant, Args: []string{api.CLIRunDraftComposeCommand, "--conversation", strconv.FormatInt(conversation, 10), "--reply-to", strconv.FormatInt(messages[tc.sender], 10), "--body", "reply", "--json"}}
-			err := adapter.runCLIComposeDraft(t.Context(), req, func(event api.CLIRunEvent) error { output.WriteString(event.Data); return nil })
+			emit := func(event api.CLIRunEvent) error { output.WriteString(event.Data); return nil }
+			preview := req
+			preview.Args = append(req.Args, "--validate-only")
+			err := adapter.runCLIComposeDraft(t.Context(), preview, emit)
 			if tc.allowed {
 				requirements.NoError(err)
-				assertions.Contains(output.String(), "provider-"+tc.sender)
+				assertions.NotContains(output.String(), "thread_ts")
+			} else {
+				requirements.Error(err)
+				assertions.Equal("not_permitted", err.Error())
+			}
+			var count int
+			requirements.NoError(st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM chat_drafts").Scan(&count))
+			assertions.Equal(before, count)
+			output.Reset()
+			err = adapter.runCLIComposeDraft(t.Context(), req, emit)
+			if tc.allowed {
+				requirements.NoError(err)
+				assertions.Contains(output.String(), native[tc.sender])
+				if len(tc.keys) > 0 {
+					assertions.NotContains(output.String(), "thread_ts")
+					assertions.NotContains(output.String(), "10.000100")
+				} else {
+					assertions.Contains(output.String(), `"thread_ts":"10.000100"`)
+				}
 			} else {
 				requirements.Error(err)
 				assertions.Equal("not_permitted", err.Error())
@@ -111,6 +134,7 @@ func TestChatDraftThroughDraftCommands(t *testing.T) {
 	var created chatDraftOutput
 	require.NoError(json.Unmarshal([]byte(createdJSON), &created))
 	assert.Equal("msgvault", created.Location)
+	assert.NotContains(createdJSON, "thread_ts")
 	assert.Equal("C1", created.SourceConversationID)
 	assert.Equal("not_applicable", created.RecipientProvenanceStatus)
 	listJSON, err := run("draft-get", "--conversation", conversation, "--json")
@@ -200,9 +224,12 @@ func TestChatDraftLifecycleRedactsBodyAndReplyParent(t *testing.T) {
 	requirements.NoError(err)
 	conversationID, err := st.EnsureConversationWithType(source.ID, "C1", "channel", "General")
 	requirements.NoError(err)
-	const nativeParentID = "private-parent"
+	const nativeParentID = "C1:12.000200"
+	rootID, err := st.UpsertMessageContext(t.Context(), &store.Message{SourceID: source.ID, ConversationID: conversationID, SourceMessageID: "C1:10.000100", MessageType: "slack"})
+	requirements.NoError(err)
 	parentID, err := st.UpsertMessageContext(t.Context(), &store.Message{SourceID: source.ID, ConversationID: conversationID, SourceMessageID: nativeParentID, MessageType: "slack"})
 	requirements.NoError(err)
+	requirements.NoError(st.SetMessageReplyContext(t.Context(), parentID, rootID))
 	body := "private chat reply"
 	draft, err := st.CreateChatDraftContext(t.Context(), conversationID, parentID, body, chatDraftAuthorizer(nil))
 	requirements.NoError(err)
@@ -222,10 +249,14 @@ func TestChatDraftLifecycleRedactsBodyAndReplyParent(t *testing.T) {
 		return output.String(), err
 	}
 
+	text, err := run(nil, api.CLIRunDraftGetCommand, draft.DraftID)
+	requirements.NoError(err)
+	assertions.Contains(text, "reply_to=C1:12.000200 thread_ts=10.000100")
 	withEdit, err := run(grantFor(agentgrant.PermissionDraftEdit), api.CLIRunDraftGetCommand, draft.DraftID, "--json")
 	requirements.NoError(err)
 	assertions.Contains(withEdit, body)
 	assertions.Contains(withEdit, nativeParentID)
+	assertions.Contains(withEdit, `"thread_ts":"10.000100"`)
 	scopedEdit := grantFor(agentgrant.PermissionDraftEdit)
 	scopedEdit.Sources[0].IncomingSenderKeys = []string{"allowed@example.test"}
 	for _, target := range [][]string{{draft.DraftID}, {"--conversation", strconv.FormatInt(conversationID, 10)}} {
@@ -234,6 +265,7 @@ func TestChatDraftLifecycleRedactsBodyAndReplyParent(t *testing.T) {
 		assertions.Contains(out, draft.DraftID)
 		assertions.Contains(out, body)
 		assertions.NotContains(out, nativeParentID)
+		assertions.NotContains(out, "thread_ts")
 	}
 
 	for _, tc := range []struct {
@@ -270,9 +302,17 @@ func TestChatDraftLifecycleRedactsBodyAndReplyParent(t *testing.T) {
 		})
 	}
 
-	deleted, err := run(grantFor(agentgrant.PermissionDraftDelete), api.CLIRunDraftDeleteCommand, draft.DraftID, "--revision", "1", "--json")
+	edited, err := run(scopedEdit, api.CLIRunDraftEditCommand, draft.DraftID, "--revision", "1", "--body", "updated")
 	requirements.NoError(err)
-	assertions.NotContains(deleted, body)
+	assertions.NotContains(edited, nativeParentID)
+	assertions.NotContains(edited, "thread_ts")
+	scopedDelete := grantFor(agentgrant.PermissionDraftDelete)
+	scopedDelete.Sources[0].IncomingSenderKeys = []string{"allowed@example.test"}
+	deleted, err := run(scopedDelete, api.CLIRunDraftDeleteCommand, draft.DraftID, "--revision", "2", "--json")
+	requirements.NoError(err)
+	assertions.NotContains(deleted, "updated")
+	assertions.NotContains(deleted, nativeParentID)
+	assertions.NotContains(deleted, "thread_ts")
 	var deletedJSON chatDraftOutput
 	requirements.NoError(json.Unmarshal([]byte(deleted), &deletedJSON))
 	assertions.Equal("deleted", deletedJSON.Status)
