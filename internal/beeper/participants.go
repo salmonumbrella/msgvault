@@ -49,7 +49,7 @@ type participantResolver struct {
 	accountID    string
 	rich         map[string]richEntry // phone/email-based resolutions
 	fallback     map[string]int64     // bare-ID fallbacks; upgraded when metadata appears
-	mergedAway   map[int64]bool       // participants merged away this run; made on first merge
+	mergedInto   map[int64]int64      // deleted participant ID to surviving ID
 	messageUsers map[string]User
 	roomOwners   map[string]bool
 }
@@ -107,7 +107,7 @@ func (r *participantResolver) resolveUserForPolicy(ctx context.Context, u *User,
 		return 0, err
 	}
 	if result.MergedParticipantID != 0 {
-		r.forgetMerged(result.MergedParticipantID)
+		r.forgetMerged(result.MergedParticipantID, result.ParticipantID)
 	}
 	if identity.Phone != "" || identity.Email != "" {
 		r.rich[identity.IdentifierValue] = richEntry{pid: result.ParticipantID, byPhone: result.ByPhone}
@@ -205,7 +205,7 @@ func (r *participantResolver) mergeInto(ctx context.Context, loser, winner int64
 	err := r.store.MergeParticipantsContext(ctx, loser, winner)
 	switch {
 	case err == nil:
-		r.forgetMerged(loser)
+		r.forgetMerged(loser, winner)
 		return winner, nil
 	case errors.Is(err, store.ErrIdentifierAddressConflict):
 		return loser, nil
@@ -256,7 +256,7 @@ func (r *participantResolver) forgetUser(userID string) {
 // rememberRosterOwner skips owners merged away during this run.
 func (r *participantResolver) rememberRosterOwner(userID string, owner int64) {
 	r.forgetUser(userID)
-	if !r.mergedAway[owner] {
+	if r.mergedInto[owner] == 0 {
 		r.fallback[r.identifierForUser(userID)] = owner
 	}
 }
@@ -264,11 +264,11 @@ func (r *participantResolver) rememberRosterOwner(userID string, owner int64) {
 // forgetMerged drops cached entries for a deleted participant, so the next
 // lookup reads the identifier's current owner. The loser is never cached again
 // this run.
-func (r *participantResolver) forgetMerged(loser int64) {
-	if r.mergedAway == nil {
-		r.mergedAway = make(map[int64]bool)
+func (r *participantResolver) forgetMerged(loser, winner int64) {
+	if r.mergedInto == nil {
+		r.mergedInto = make(map[int64]int64)
 	}
-	r.mergedAway[loser] = true
+	r.mergedInto[loser] = winner
 	for key, e := range r.rich {
 		if e.pid == loser {
 			delete(r.rich, key)
@@ -327,7 +327,7 @@ func (r *participantResolver) useMessageRoster(ctx context.Context, sourceID int
 			continue
 		}
 		owner, err := strconv.ParseInt(receipt.Name, 10, 64)
-		if err == nil && owner > 0 && !r.mergedAway[owner] {
+		if err == nil && owner > 0 && r.mergedInto[owner] == 0 {
 			r.fallback[key] = owner
 			r.roomOwners[key] = true
 		}

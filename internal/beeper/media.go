@@ -167,8 +167,24 @@ func effectiveMediaPolicy(opts ImportOptions) attachmentpolicy.Policy {
 	return policy
 }
 
-// persistAttachments downloads a message's media into content-addressed
-// storage and replaces the message's Beeper attachment rows. Media already
+func (imp *Importer) persistAttachments(ctx context.Context, syncID, messageID int64, chatID string, m *Message, opts ImportOptions, sum *ImportSummary) {
+	refs, ok := imp.prepareAttachments(ctx, syncID, messageID, chatID, m, opts, sum, nil)
+	if !ok || refs == nil {
+		return
+	}
+	if err := imp.store.ReplaceMessageBeeperAttachments(messageID, refs); err != nil {
+		sum.Errors++
+		return
+	}
+	// The rows above are already replaced; refresh the message's attachment
+	// flags even after a cancel so they match those rows.
+	if err := imp.store.RecomputeMessageAttachmentStatsContext(context.WithoutCancel(ctx), messageID); err != nil {
+		sum.Errors++
+	}
+}
+
+// prepareAttachments downloads a message's media into content-addressed
+// storage and prepares the message's Beeper attachment rows. Media already
 // downloaded for this message (matched by source_attachment_id) is kept
 // as-is, so re-persisting a message never re-fetches its attachments; the
 // same holds for media the source reported as permanently unavailable. Failed
@@ -178,22 +194,32 @@ func effectiveMediaPolicy(opts ImportOptions) attachmentpolicy.Policy {
 // only becomes terminal once the message is old (assetNotFoundMaxAge) and a
 // later run's not-found confirms the previous run's provisional miss (see
 // isConfirmedAssetNotFound). The message itself is always archived
-// regardless. It reports false when a store read or write failed, which
+// regardless. It reports false when a store read failed, which
 // leaves no marker to drive a retry.
-func (imp *Importer) persistAttachments(ctx context.Context, syncID, messageID int64, chatID string, m *Message, opts ImportOptions, sum *ImportSummary) bool {
+func (imp *Importer) prepareAttachments(ctx context.Context, syncID, messageID int64, chatID string, m *Message, opts ImportOptions, sum *ImportSummary, prior []store.AttachmentRef) ([]store.AttachmentRef, bool) {
 	if imp.mediaFailures == nil {
 		imp.mediaFailures = make(map[mediaAttemptKey]store.AttachmentRef)
 	}
-	existing, err := imp.store.MessageBeeperAttachments(ctx, messageID)
-	if err != nil {
-		sum.Errors++
-		return false
+	var existing map[string]store.AttachmentRef
+	if prior != nil {
+		existing = make(map[string]store.AttachmentRef, len(prior))
+		for _, ref := range prior {
+			existing[ref.SourceAttachmentID] = ref
+		}
+	} else if messageID != 0 {
+		var err error
+		existing, err = imp.store.MessageBeeperAttachments(ctx, messageID)
+		if err != nil {
+			sum.Errors++
+			return nil, false
+		}
 	}
 	// Media removed at the source (e.g. an edit) falls through with zero
 	// refs: the replace below clears the stale rows, including pending
 	// markers that BackfillMedia would otherwise revisit forever.
 	if len(m.Attachments) == 0 && len(existing) == 0 {
-		return true
+		// Repeat an explicit clear in case the previous event rolls back.
+		return prior, true
 	}
 	policy := effectiveMediaPolicy(opts)
 	maxBytes := policy.MaxBytes
@@ -206,7 +232,7 @@ func (imp *Importer) persistAttachments(ctx context.Context, syncID, messageID i
 			continue
 		}
 		sourceAttID := beeperAttachmentID(ref)
-		attemptKey := mediaAttemptKey{messageID: messageID, sourceID: sourceAttID}
+		attemptKey := mediaAttemptKey{messageID: m.ID, sourceID: sourceAttID}
 		previous, hadPrevious := existing[sourceAttID]
 		if hadPrevious && previous.ContentHash != "" {
 			// Re-persisting already-downloaded media: keep the blob as-is but
@@ -376,17 +402,7 @@ func (imp *Importer) persistAttachments(ctx context.Context, syncID, messageID i
 		refs = append(refs, stored)
 		sum.AttachmentsDownloaded++
 	}
-	if err := imp.store.ReplaceMessageBeeperAttachments(messageID, refs); err != nil {
-		sum.Errors++
-		return false
-	}
-	// The rows above are already replaced; refresh the message's attachment
-	// flags even after a cancel so they match those rows.
-	if err := imp.store.RecomputeMessageAttachmentStatsContext(context.WithoutCancel(ctx), messageID); err != nil {
-		sum.Errors++
-		return false
-	}
-	return true
+	return refs, true
 }
 
 func setBeeperAttachmentRole(ref *store.AttachmentRef, att *Attachment, isPreview bool) {

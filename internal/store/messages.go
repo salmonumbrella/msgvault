@@ -4657,7 +4657,7 @@ func (s *Store) MarkMessageDeletedContext(ctx context.Context, sourceID int64, s
 		`, s.dialect.Now()), sourceID, sourceMessageID)
 		return err
 	}
-	if s.syncGeneration == nil {
+	if s.syncGeneration == nil && writableSnapshot(ctx, s.db.DB) == nil {
 		return write(boundQuerier{ctx: ctx, q: s.db})
 	}
 	return s.withTxContext(ctx, func(tx *loggedTx) error { return write(boundQuerier{ctx: ctx, q: tx}) })
@@ -7495,7 +7495,7 @@ func (s *Store) EnsureConversationParticipantContext(ctx context.Context, conver
 			VALUES (?, ?, ?, %s)`, s.dialect.Now())), conversationID, participantID, role)
 		return err
 	}
-	if s.syncGeneration == nil {
+	if s.syncGeneration == nil && writableSnapshot(ctx, s.db.DB) == nil {
 		return write(boundQuerier{ctx: ctx, q: s.db})
 	}
 	return s.withTxContext(ctx, func(tx *loggedTx) error { return write(boundQuerier{ctx: ctx, q: tx}) })
@@ -8217,7 +8217,7 @@ func (s *Store) RecomputeMessageAttachmentStatsContext(ctx context.Context, mess
 		}
 		return recomputeMessageAttachmentStatsWith(q, messageID)
 	}
-	if s.syncGeneration == nil {
+	if s.syncGeneration == nil && writableSnapshot(ctx, s.db.DB) == nil {
 		return write(boundQuerier{ctx: ctx, q: s.db})
 	}
 	return s.withTxContext(ctx, func(tx *loggedTx) error { return write(boundQuerier{ctx: ctx, q: tx}) })
@@ -8436,7 +8436,12 @@ func (s *Store) MessageTeamsInlineAttachments(ctx context.Context, messageID int
 // pending-download markers whose storage_path holds the source asset URL, so
 // a later retry pass can find and repair them.
 func (s *Store) ReplaceMessageBeeperAttachments(messageID int64, refs []AttachmentRef) error {
-	return s.withTx(func(tx *loggedTx) error {
+	return s.ReplaceMessageBeeperAttachmentsContext(context.Background(), messageID, refs)
+}
+
+// ReplaceMessageBeeperAttachmentsContext joins an import page transaction when present.
+func (s *Store) ReplaceMessageBeeperAttachmentsContext(ctx context.Context, messageID int64, refs []AttachmentRef) error {
+	return s.withTxContext(ctx, func(tx *loggedTx) error {
 		metadataChanged, err := s.beeperAttachmentMetadataChangedTx(tx, messageID, refs)
 		if err != nil {
 			return err
