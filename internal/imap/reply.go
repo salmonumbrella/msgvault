@@ -405,6 +405,9 @@ func buildDraftReplacement(currentRaw []byte, body string, now time.Time, messag
 	if err := validateSingletonHeaders(message.Header); err != nil {
 		return ReplyDraft{}, err
 	}
+	if marker := message.Header.Get(attachmentMarker); marker != "" && marker != "1" {
+		return ReplyDraft{}, errors.New("unsupported draft attachment version")
+	}
 	mixed := false
 	contentType := message.Header.Get("Content-Type")
 	if contentType != "" {

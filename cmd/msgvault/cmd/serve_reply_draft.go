@@ -36,7 +36,7 @@ const (
 )
 
 type draftReplyIntent struct {
-	Attach []string
+	Attach []draftFileSpec
 	draftLintOptions
 
 	MessageID   int64
@@ -151,13 +151,11 @@ func parseDraftReplyArgs(args []string) (draftReplyIntent, error) {
 			intent.ReplyAll, allSet = true, true
 		case "attach":
 
-			if !hasValue && len(rest) > 0 {
-				value, rest = rest[0], rest[1:]
-			}
-			if _, _, err := draftAttachmentSpec(value); err != nil {
+			spec, err := parseDraftAttachment(value, hasValue, &rest)
+			if err != nil {
 				return draftReplyIntent{}, draftReplyError("invalid_args", err)
 			}
-			intent.Attach = append(intent.Attach, value)
+			intent.Attach = append(intent.Attach, spec)
 		case "strict", "validate-only":
 			if err := setDraftLintFlag(&intent.draftLintOptions, lintSeen, name, value, hasValue); err != nil {
 				return draftReplyIntent{}, err

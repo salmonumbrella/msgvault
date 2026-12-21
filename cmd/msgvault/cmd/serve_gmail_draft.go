@@ -494,9 +494,9 @@ func (a *storeAPIAdapter) observedGmailDraftAttachmentWrites(
 	for i := range parsed.Attachments {
 		parsed.Attachments[i].Filename = textutil.EnsureUTF8(parsed.Attachments[i].Filename)
 	}
-	isForward := imaplib.IsGeneratedForward(observed.Message.Raw)
+	managedFiles := imaplib.IsGeneratedForward(observed.Message.Raw) || imaplib.HasDraftFiles(observed.Message.Raw)
 	var retainedRefs []store.AttachmentRef
-	if isForward {
+	if managedFiles {
 		currentRefs, err := a.store.MessageMIMEAttachmentsContext(ctx, currentMessageID)
 		if err != nil {
 			return nil, false, err
@@ -515,7 +515,7 @@ func (a *storeAPIAdapter) observedGmailDraftAttachmentWrites(
 		return nil, false, err
 	}
 	existingID, alreadyArchived := existing[observed.Message.ID]
-	if alreadyArchived && !isForward {
+	if alreadyArchived && !managedFiles {
 		return nil, false, nil
 	}
 	if alreadyArchived {
@@ -1131,15 +1131,25 @@ func (a *storeAPIAdapter) runCLIGmailDraftLifecycle(
 		if parseErr != nil {
 			return draftReplyError("invalid_draft", parseErr)
 		}
-		if len(want.Attachments) > 0 {
-			if observed.Message.ID == draft.CurrentReceipt.GmailMessageID || draft.Pending.ReplacementGmailMessageID != "" && observed.Message.ID != draft.Pending.ReplacementGmailMessageID {
+		if observed.Message.ID == draft.CurrentReceipt.GmailMessageID {
+			// An uncertain update may never have reached Gmail. Only release the
+			// claim if Gmail still shows the original and no acceptance was recorded.
+			if len(want.Attachments) > 0 && draft.Pending.ReplacementGmailMessageID != "" {
+				return draftReplyError("pending_operation", store.ErrGmailDraftPending)
+			}
+			if len(intent.Attach) > 0 {
+				files, err = a.draftFiles(intent.Attach)
+				if err != nil {
+					return draftReplyError("invalid_attachment", err)
+				}
+			}
+		} else if len(want.Attachments) > 0 {
+			if draft.Pending.ReplacementGmailMessageID != "" && observed.Message.ID != draft.Pending.ReplacementGmailMessageID {
 				return draftReplyError("pending_operation", store.ErrGmailDraftPending)
 			}
 			if _, err := verifyDraftAttachments(want, observed.Message.Raw); err != nil {
 				return draftReplyError("attachment_verification_failed", err)
 			}
-		} else if len(intent.Attach) > 0 {
-			return draftReplyError("pending_operation", store.ErrGmailDraftPending)
 		}
 	}
 	recovered := draft.Pending != nil && draft.Pending.Operation == store.GmailDraftOperationEdit &&
@@ -1169,21 +1179,27 @@ func (a *storeAPIAdapter) runCLIGmailDraftLifecycle(
 			GmailMessageID: observed.Message.ID, ThreadID: observed.Message.ThreadID,
 		}
 		participants := gmailDraftParticipants(parsed)
-		writes, replaceAttachments, attachmentErr := a.observedGmailDraftAttachmentWrites(
-			evidenceCtx, source.ID, draft.CurrentMessageID, observed, parsed,
-		)
-		if attachmentErr != nil {
-			return draftReplyError("local_persistence_failed", attachmentErr)
-		}
-		var attachmentWrites *[]store.AttachmentWrite
-		if replaceAttachments {
-			attachmentWrites = &writes
-		}
-		adopted, adoptErr := a.store.AdoptGmailDraftObservationContext(
-			evidenceCtx, intent.DraftID, intent.Revision, observedReceipt, participants,
-			gmailDraftMessagePersistDataWithAttachments(source.ID, replyTo.Int64, parsed, observed.Message.Raw, observedReceipt,
-				messageRFC822ID(parsed), attachmentWrites),
-		)
+		var adopted store.GmailDraft
+		adoptErr := a.withAttachmentParts(evidenceCtx, parsed, func(evidenceCtx context.Context) error {
+			writes, replaceAttachments, attachmentErr := a.observedGmailDraftAttachmentWrites(
+				evidenceCtx, source.ID, draft.CurrentMessageID, observed, parsed,
+			)
+			if attachmentErr != nil {
+				return draftReplyError("local_persistence_failed", attachmentErr)
+			}
+			var attachmentWrites *[]store.AttachmentWrite
+			if replaceAttachments {
+				attachmentWrites = &writes
+			}
+			var err error
+			adopted, err = a.store.AdoptGmailDraftObservationContext(
+				evidenceCtx, intent.DraftID, intent.Revision, observedReceipt, participants,
+				gmailDraftMessagePersistDataWithAttachments(source.ID, replyTo.Int64, parsed, observed.Message.Raw, observedReceipt,
+					messageRFC822ID(parsed), attachmentWrites),
+			)
+
+			return err
+		})
 		if adoptErr != nil {
 			return draftReplyError("local_persistence_failed", adoptErr)
 		}
@@ -1194,7 +1210,8 @@ func (a *storeAPIAdapter) runCLIGmailDraftLifecycle(
 		if recovered {
 			status = "recovered"
 			replacement, buildErr := imaplib.BuildIMAPDraftReplacement(observed.Message.Raw, intent.Body, time.Now(), "")
-			matched = intent.Operation == api.CLIRunDraftEditCommand && buildErr == nil && replacement.Parsed.BodyText == parsed.BodyText
+			// Reconciliation verifies the recorded snapshot, never a new path.
+			matched = len(intent.Attach) == 0 && intent.Operation == api.CLIRunDraftEditCommand && buildErr == nil && replacement.Parsed.BodyText == parsed.BodyText
 		}
 		output, outputErr := a.gmailDraftLifecycleOutput(evidenceCtx, adopted, status, &gmailDraftLifecycleObservation{
 			State: "changed", Code: status, GmailDraftID: observed.ID,
@@ -1241,7 +1258,9 @@ func (a *storeAPIAdapter) runCLIGmailDraftLifecycle(
 			}
 			intent.lint = lint
 		}
-		return a.runGmailDraftEdit(ctx, intent, draft, source, client, replacement, finish, refresh, emit)
+		return a.withAttachmentParts(ctx, replacement.Parsed, func(ctx context.Context) error {
+			return a.runGmailDraftEdit(ctx, intent, draft, source, client, replacement, finish, refresh, emit)
+		})
 	}
 	return a.runGmailDraftDelete(ctx, intent, draft, client, finish, refresh, emit)
 }

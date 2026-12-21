@@ -2,6 +2,7 @@ package imap
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -71,12 +72,6 @@ func BuildForward(options ForwardOptions, now time.Time, messageID string) (Repl
 	if strings.ContainsAny(headerSummary, "\x00") || !utf8.ValidString(headerSummary) {
 		return ReplyDraft{}, errors.New("invalid forwarded header summary")
 	}
-	for _, attachment := range options.Attachments {
-		if err := ValidateForwardAttachment(attachment); err != nil {
-			return ReplyDraft{}, err
-		}
-	}
-
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	if err := writeTextPart(writer, options.Body); err != nil {
@@ -85,10 +80,8 @@ func BuildForward(options ForwardOptions, now time.Time, messageID string) (Repl
 	if err := writeTextPart(writer, quotedTextWithHeader(headerSummary, options.QuotedText)); err != nil {
 		return ReplyDraft{}, err
 	}
-	for _, attachment := range options.Attachments {
-		if err := writeBinaryPart(writer, attachment); err != nil {
-			return ReplyDraft{}, err
-		}
+	if err := writeDraftFiles(writer, options.Attachments); err != nil {
+		return ReplyDraft{}, err
 	}
 	if err := writer.Close(); err != nil {
 		return ReplyDraft{}, fmt.Errorf("close forwarded MIME: %w", err)
@@ -245,7 +238,7 @@ func writeQuotedPrintable(dst io.Writer, value string) error {
 func writeBinaryPart(writer *multipart.Writer, attachment ForwardAttachment) error {
 	header := textproto.MIMEHeader{}
 	contentType := attachment.ContentType
-	if contentType == "" || (message.Header.Get(attachmentMarker) == "1" && message.Header.Get(forwardMarkerHeader) == "") {
+	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
 	params := make(map[string]string)
@@ -338,20 +331,20 @@ func validateForwardParsedAttachments(parsed *msgmime.Message, expected []Forwar
 	if len(parts) != len(expected) {
 		return fmt.Errorf("forwarded MIME attachment count mismatch: emitted %d, expected %d", len(parts), len(expected))
 	}
-	used := make([]bool, len(expected))
+	type occurrence struct {
+		name, contentID string
+		hash            [sha256.Size]byte
+	}
+	counts := make(map[occurrence]int, len(expected))
+	for _, want := range expected {
+		counts[occurrence{want.Filename, strings.Trim(want.ContentID, "<>"), sha256.Sum256(want.Content)}]++
+	}
 	for i, part := range parts {
-		match := -1
-		for j, want := range expected {
-			if used[j] || part.Filename != want.Filename || part.ContentID != strings.Trim(want.ContentID, "<>") || !bytes.Equal(part.Content, want.Content) {
-				continue
-			}
-			match = j
-			break
-		}
-		if match < 0 {
+		key := occurrence{part.Filename, part.ContentID, sha256.Sum256(part.Content)}
+		if counts[key] == 0 {
 			return fmt.Errorf("forwarded MIME attachment %d does not match archived occurrence", i)
 		}
-		used[match] = true
+		counts[key]--
 	}
 	return nil
 }
@@ -375,6 +368,9 @@ func BuildIMAPDraftReplacement(currentRaw []byte, body string, now time.Time, me
 		return ReplyDraft{}, fmt.Errorf("read draft headers: %w", err)
 	}
 	contentType := message.Header.Get("Content-Type")
+	if marker := message.Header.Get(attachmentMarker); marker != "" && marker != "1" {
+		return ReplyDraft{}, errors.New("unsupported draft attachment version")
+	}
 	if contentType == "" || (message.Header.Get(attachmentMarker) == "1" && message.Header.Get(forwardMarkerHeader) == "") {
 		return buildDraftReplacement(currentRaw, body, now, messageID, files)
 	}
@@ -438,11 +434,23 @@ func BuildIMAPDraftReplacement(currentRaw []byte, body string, now time.Time, me
 	if err != nil {
 		return ReplyDraft{}, fmt.Errorf("parse forwarded replacement: %w", err)
 	}
+	if len(files) > 0 {
+		// The quote and retained inline resources are outside the replacement list.
+		var regular msgmime.Message
+		for _, part := range parsed.Attachments {
+			if part.Disposition == "attachment" {
+				regular.Attachments = append(regular.Attachments, part)
+			}
+		}
+		if err := validateForwardParsedAttachments(&regular, files); err != nil {
+			return ReplyDraft{}, err
+		}
+	}
 	return ReplyDraft{Raw: raw.Bytes(), Parsed: parsed}, nil
 }
 
-// rewriteForwardMultipart replaces the first (note) part and copies every
-// later part byte for byte.
+// rewriteForwardMultipart replaces the first (note) part. A file list replaces
+// standalone attachments and preserves the quote and inline resources.
 func rewriteForwardMultipart(body io.Reader, boundary, note string, files ...ForwardAttachment) ([]byte, string, error) {
 	reader := multipart.NewReader(body, boundary)
 	var out bytes.Buffer
@@ -460,7 +468,7 @@ func rewriteForwardMultipart(body io.Reader, boundary, note string, files ...For
 			if err != nil || (disposition != "attachment" && disposition != "inline") {
 				return nil, "", errors.New("unsupported forward part")
 			}
-			if disposition == "attachment" && part.Header.Get("Content-ID") == "" {
+			if disposition == "attachment" {
 				continue
 			}
 		}

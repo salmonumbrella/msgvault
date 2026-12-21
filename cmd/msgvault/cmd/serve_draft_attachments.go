@@ -122,7 +122,12 @@ func attachmentWriteFromRef(part msgmime.Attachment, ref store.AttachmentRef) st
 
 const draftAttachmentBudget = 10 << 20
 
-func draftAttachmentSpec(spec string) (string, string, error) {
+type draftFileSpec struct{ path, name string }
+
+func parseDraftAttachment(spec string, hasValue bool, rest *[]string) (draftFileSpec, error) {
+	if !hasValue && len(*rest) > 0 {
+		spec, *rest = (*rest)[0], (*rest)[1:]
+	}
 	volume := filepath.VolumeName(spec)
 	path, name, renamed := strings.Cut(spec[len(volume):], ":")
 	path = volume + path
@@ -130,9 +135,9 @@ func draftAttachmentSpec(spec string) (string, string, error) {
 		name = filepath.Base(path)
 	}
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.TrimSpace(name) == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\:") || strings.IndexFunc(name, unicode.IsControl) >= 0 || !utf8.ValidString(name) {
-		return "", "", errors.New("--attach requires an absolute clean path[:filename] with a valid basename")
+		return draftFileSpec{}, errors.New("--attach requires an absolute clean path[:filename] with a valid basename")
 	}
-	return path, name, nil
+	return draftFileSpec{path, name}, nil
 }
 
 func readDraftFile(roots []string, path string, remaining int64) ([]byte, error) {
@@ -177,27 +182,23 @@ func readDraftFile(roots []string, path string, remaining int64) ([]byte, error)
 	return nil, errors.New("attachment path is outside configured drafts.attachment_roots")
 }
 
-func (a *storeAPIAdapter) draftFiles(specs []string) ([]imaplib.ForwardAttachment, error) {
+func (a *storeAPIAdapter) draftFiles(specs []draftFileSpec) ([]imaplib.ForwardAttachment, error) {
 	var files []imaplib.ForwardAttachment
 	remaining := int64(draftAttachmentBudget)
 	for _, spec := range specs {
 		if a.config == nil {
 			return nil, errors.New("draft attachments disabled")
 		}
-		path, name, err := draftAttachmentSpec(spec)
-		if err != nil {
-			return nil, err
-		}
-		data, err := readDraftFile(a.config.Drafts.AttachmentRoots, path, remaining)
+		data, err := readDraftFile(a.config.Drafts.AttachmentRoots, spec.path, remaining)
 		if err != nil {
 			return nil, err
 		}
 		remaining -= int64(len(data))
-		media := mime.TypeByExtension(filepath.Ext(name))
+		media := mime.TypeByExtension(filepath.Ext(spec.name))
 		if media == "" || strings.HasPrefix(media, "multipart/") {
 			media = "application/octet-stream"
 		}
-		files = append(files, imaplib.ForwardAttachment{Filename: name, ContentType: media, Content: data})
+		files = append(files, imaplib.ForwardAttachment{Filename: spec.name, ContentType: media, Content: data})
 	}
 	return files, nil
 }
@@ -274,7 +275,7 @@ func (a *storeAPIAdapter) withDraftFiles(ctx context.Context, target *draftReply
 		return run(ctx)
 	}
 	return runWithAttachmentMutation(ctx, a.attachmentMaintenance, func(ctx context.Context) error {
-		writes, err := gmailObservedAttachmentWrites(a.config, draft.Parsed.Attachments, nil)
+		writes, err := gmailDraftAttachmentWrites(a.config, draft.Parsed.Attachments)
 		if err != nil {
 			return draftReplyError("attachment_storage_failed", err)
 		}
@@ -298,4 +299,11 @@ func (a *storeAPIAdapter) replacementAttachmentWrites(ctx context.Context, curre
 		}
 	}
 	return gmailObservedAttachmentWrites(a.config, draft.Parsed.Attachments, retained)
+}
+
+func (a *storeAPIAdapter) withAttachmentParts(ctx context.Context, parsed *msgmime.Message, run func(context.Context) error) error {
+	if parsed == nil || len(parsed.Attachments) == 0 {
+		return run(ctx)
+	}
+	return runWithAttachmentMutation(ctx, a.attachmentMaintenance, run)
 }
