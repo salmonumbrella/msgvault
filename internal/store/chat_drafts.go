@@ -199,8 +199,9 @@ func (s *Store) ListChatDraftsContext(
 		return nil, fmt.Errorf("list chat drafts: %w", err)
 	}
 	// Finish reading the list before looking up roots on the same connection.
+	roots := make(map[slackDraftRootKey]string)
 	for i := range drafts {
-		drafts[i], err = drafts[i].validateSlackRoot(ctx, s.db)
+		drafts[i], err = drafts[i].validateSlackRoot(ctx, s.db, roots)
 		if err != nil {
 			return nil, err
 		}
@@ -294,20 +295,49 @@ func (d ChatDraft) slackThreadTS(linked bool, root string, hasRaw bool, raw []by
 	if hasRaw {
 		threadTS = slackDraftRawThreadTS(ts, raw, compression)
 	}
-	if !linked {
-		return threadTS
+	if linked {
+		// Reimport can update the selected payload before repairing its link.
+		rootTS, ok := strings.CutPrefix(root, prefix)
+		if !ok || !slackDraftTimestamp.MatchString(rootTS) || (threadTS != "" && threadTS != rootTS) {
+			return ""
+		}
+		threadTS = rootTS
+	} else if threadTS == ts {
+		return ts
 	}
-	// Reimport can update the selected payload before repairing its link.
-	rootTS, ok := strings.CutPrefix(root, prefix)
-	if !ok || rootTS == ts || !slackDraftTimestamp.MatchString(rootTS) || (threadTS != "" && threadTS != rootTS) {
+	if threadTS == "" || !slackDraftBefore(threadTS, ts) {
 		return ""
 	}
-	return rootTS
+	return threadTS
 }
 
-func (d ChatDraft) validateSlackRoot(ctx context.Context, q contextRowQuerier) (ChatDraft, error) {
+// Compare validated decimal timestamps without rounding fractional seconds.
+func slackDraftBefore(a, b string) bool {
+	as, af, _ := strings.Cut(a, ".")
+	bs, bf, _ := strings.Cut(b, ".")
+	as, bs = strings.TrimLeft(as, "0"), strings.TrimLeft(bs, "0")
+	if len(as) != len(bs) {
+		return len(as) < len(bs)
+	}
+	if as != bs {
+		return as < bs
+	}
+	return strings.TrimRight(af, "0") < strings.TrimRight(bf, "0")
+}
+
+type slackDraftRootKey struct {
+	source, conversation int64
+	native               string
+}
+
+func (d ChatDraft) validateSlackRoot(ctx context.Context, q contextRowQuerier, roots map[slackDraftRootKey]string) (ChatDraft, error) {
 	native := d.SourceConversationID + ":" + d.SlackThreadTS
 	if d.SlackThreadTS == "" || native == d.ReplyToSourceMessageID {
+		return d, nil
+	}
+	key := slackDraftRootKey{d.SourceID, d.ConversationID, native}
+	if ts, ok := roots[key]; ok {
+		d.SlackThreadTS = ts
 		return d, nil
 	}
 	var linked, hasRaw bool
@@ -318,14 +348,15 @@ func (d ChatDraft) validateSlackRoot(ctx context.Context, q contextRowQuerier) (
 		FROM messages m LEFT JOIN message_raw raw ON raw.message_id = m.id
 		WHERE m.source_id = ? AND m.conversation_id = ? AND m.source_message_id = ?
 	`, d.SourceID, d.ConversationID, native).Scan(&linked, &hasRaw, &raw, &compression)
-	if errors.Is(err, sql.ErrNoRows) {
-		return d, nil // A partial archive may contain only the reply.
-	}
-	if err != nil {
+	// A partial archive may contain only the reply.
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return ChatDraft{}, fmt.Errorf("read Slack draft root: %w", err)
 	}
 	if linked || (hasRaw && slackDraftRawThreadTS(d.SlackThreadTS, raw, compression) != d.SlackThreadTS) {
 		d.SlackThreadTS = ""
+	}
+	if roots != nil {
+		roots[key] = d.SlackThreadTS
 	}
 	return d, nil
 }
@@ -361,7 +392,7 @@ func slackDraftRawThreadTS(ts string, raw []byte, compression sql.NullString) st
 func loadChatDraft(ctx context.Context, q contextRowQuerier, draftID string) (ChatDraft, error) {
 	draft, err := scanChatDraft(q.QueryRowContext(ctx, chatDraftSelect+`WHERE d.draft_id = ?`, draftID))
 	if err == nil {
-		return draft.validateSlackRoot(ctx, q)
+		return draft.validateSlackRoot(ctx, q, nil)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return ChatDraft{}, fmt.Errorf("draft %q: %w", draftID, ErrChatDraftNotFound)

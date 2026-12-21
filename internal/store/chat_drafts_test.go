@@ -187,6 +187,9 @@ func TestChatDraftSlackRawEvidence(t *testing.T) {
 	for _, tc := range []struct{ name, raw, want, wantLinked string }{
 		{"missing", "", "12.000200", "12.000200"},
 		{"reply without stored parent", `{"ts":"12.000200","thread_ts":"10.000100"}`, "10.000100", ""},
+		{"earlier fraction", `{"ts":"12.000200","thread_ts":"0012.000199999999999999999"}`, "0012.000199999999999999999", ""},
+		{"same instant different spelling", `{"ts":"12.000200","thread_ts":"012.0002"}`, "", ""},
+		{"later raw root", `{"ts":"12.000200","thread_ts":"100.000300"}`, "", ""},
 		{"top", top, "12.000200", "12.000200"},
 		{"self", `{"ts":"12.000200","thread_ts":"12.000200"}`, "12.000200", "12.000200"},
 		{"broadcast missing root", `{"ts":"12.000200","subtype":"thread_broadcast"}`, "", ""},
@@ -239,8 +242,6 @@ func TestChatDraftSlackLinkBoundaries(t *testing.T) {
 	require.NoError(t, err)
 	conv, err := st.EnsureConversationWithType(src.ID, "C1", "channel", "General")
 	require.NoError(t, err)
-	foreignConv, err := st.EnsureConversationWithType(other.ID, "C1", "channel", "General")
-	require.NoError(t, err)
 	elsewhere, err := st.EnsureConversationWithType(src.ID, "C12", "channel", "Other")
 	require.NoError(t, err)
 	message := func(source, conversation int64, native string) int64 {
@@ -260,7 +261,6 @@ func TestChatDraftSlackLinkBoundaries(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, unlinked.SlackThreadTS)
 
-	require.NoError(t, st.UpsertMessageRawWithFormatContext(ctx, child, []byte(`{"ts":"12.000200"}`), "slack_json"))
 	badTimestamp := message(src.ID, conv, "C1:12.bad")
 	require.NoError(t, st.SetMessageReplyContext(ctx, badTimestamp, child))
 	invalid, err := st.CreateChatDraftContext(ctx, conv, badTimestamp, "reply", allowChatDraft)
@@ -268,17 +268,25 @@ func TestChatDraftSlackLinkBoundaries(t *testing.T) {
 	assert.Empty(t, invalid.SlackThreadTS)
 	intermediate := checkSlackDraftIntermediate(t, st, src.ID, conv, message)
 
-	for _, root := range []int64{
-		intermediate,
-		message(other.ID, foreignConv, "C1:10.000100"),
-		message(src.ID, elsewhere, "C12:10.000100"),
-		message(src.ID, conv, "C1:10.bad"),
+	// Keep the selection free of raw evidence so only the link determines the root.
+	for _, tc := range []struct {
+		name string
+		root int64
+		want string
+	}{
+		{"valid earlier root", message(src.ID, conv, "C1:9.000100"), "9.000100"},
+		{"intermediate", intermediate, ""},
+		// Keep the channel prefix and vary only one ownership field at a time.
+		{"other source", message(other.ID, conv, "C1:10.000100"), ""},
+		{"other conversation", message(src.ID, elsewhere, "C1:10.000101"), ""},
+		{"invalid timestamp", message(src.ID, conv, "C1:10.bad"), ""},
+		{"later linked root", message(src.ID, conv, "C1:12.000201"), ""},
 	} {
-		require.NoError(t, st.SetMessageReplyContext(ctx, child, root))
+		require.NoError(t, st.SetMessageReplyContext(ctx, child, tc.root))
 		draft, err := st.CreateChatDraftContext(ctx, conv, child, "reply", allowChatDraft)
 		require.NoError(t, err)
 		assert.Equal(t, "C1:12.000200", draft.ReplyToSourceMessageID)
-		assert.Empty(t, draft.SlackThreadTS)
+		assert.Equal(t, tc.want, draft.SlackThreadTS, tc.name)
 	}
 }
 
