@@ -19,6 +19,7 @@ type API struct {
 	Mu                  sync.Mutex
 	Conversations       map[int64][]map[string]any
 	ConversationInboxID int64
+	ConversationMeta    map[int64]map[string]any
 	// ConversationAccountID overrides the account a conversation reports.
 	ConversationAccountID int64
 	PageSize              int
@@ -193,6 +194,9 @@ func (api *API) conversation(id int64) map[string]any {
 		"id": id, "account_id": accountID, "inbox_id": inboxID, "status": "resolved", "created_at": int64(1767225500), "updated_at": api.UpdatedAt[id], "last_activity_at": api.activity(id),
 		"meta":     map[string]any{"sender": api.Contact, "assignee": api.Assignee},
 		"messages": []any{private}, "last_non_activity_message": private,
+	}
+	if meta, ok := api.ConversationMeta[id]; ok {
+		result["meta"] = meta
 	}
 	if _, ok := api.UpdatedAt[id]; !ok {
 		delete(result, "updated_at")
