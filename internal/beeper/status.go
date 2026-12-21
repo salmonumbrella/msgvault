@@ -2,7 +2,6 @@ package beeper
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"strings"
@@ -114,12 +113,8 @@ func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, existing 
 		row = store.MessageMetadataRecord{ID: messageID, Metadata: metadata}
 		existing[m.ID] = row
 	}
-	updated, changed, err := store.MergeBeeperStatus(row.Metadata.String, report, time.Now().UTC())
+	changed, err := imp.store.MergeBeeperStatusContext(ctx, &row, report, time.Now().UTC())
 	if err != nil || !changed {
-		return false, err
-	}
-	row.Metadata = sql.NullString{String: updated, Valid: true}
-	if err := imp.store.SetMessageMetadataContext(ctx, row.ID, row.Metadata); err != nil {
 		return false, err
 	}
 	// A repeated ID on this page must merge against the latest write.

@@ -61,12 +61,10 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 			} else {
 				require.Equal(t, &BeeperStatus{SeenByAny: new(true), SeenObservedAt: &now}, ParseBeeperStatus(row.Metadata.String))
 			}
-			updated, write, err := MergeBeeperStatus(row.Metadata.String, report, at)
+			write, err := st.MergeBeeperStatusContext(ctx, &row, report, at)
 			require.NoError(t, err)
 			require.Equal(t, wantChange, write)
-			if write {
-				require.NoError(t, st.SetMessageMetadataContext(ctx, row.ID, sql.NullString{String: updated, Valid: true}))
-			}
+			assert.Contains(t, row.Metadata.String, `"provider":"beeper"`)
 		}
 		if !wantChange {
 			assert.Empty(t, observer.Statements(), "unchanged replay should need only the preload")

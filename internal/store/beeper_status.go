@@ -1,8 +1,11 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"time"
 )
 
@@ -72,9 +75,9 @@ func decodeBeeperMetadata(metadata string) (beeperMetadata, bool) {
 	return fields, true
 }
 
-// MergeBeeperStatus timestamps changed signals independently. An absent
+// mergeBeeperStatus timestamps changed signals independently. An absent
 // report leaves the last observation intact. Opaque records stay untouched.
-func MergeBeeperStatus(metadata string, report BeeperStatus, now time.Time) (string, bool, error) {
+func mergeBeeperStatus(metadata string, report BeeperStatus, now time.Time) (string, bool, error) {
 	fields, ok := decodeBeeperMetadata(metadata)
 	if !ok {
 		return metadata, false, nil
@@ -98,4 +101,44 @@ func MergeBeeperStatus(metadata string, report BeeperStatus, now time.Time) (str
 	}
 	updated, err := json.Marshal(fields, json.Deterministic(true))
 	return string(updated), err == nil, err
+}
+
+// MergeBeeperStatusContext updates a preloaded outgoing Beeper record in place
+// after commit. Receipt-only writes cannot affect meeting or calendar projections.
+func (s *Store) MergeBeeperStatusContext(ctx context.Context, row *MessageMetadataRecord, report BeeperStatus, now time.Time) (bool, error) {
+	updated, changed, err := mergeBeeperStatus(row.Metadata.String, report, now)
+	if err != nil || !changed {
+		return false, err
+	}
+	err = s.withTxContext(ctx, func(tx *loggedTx) error {
+		if err := s.lockMeetingEvidenceWith(ctx, tx, row.ID); err != nil {
+			return err
+		}
+		q := boundQuerier{ctx: ctx, q: tx}
+		if err := s.requireSyncMessageSourceTx(q, row.ID); err != nil {
+			return err
+		}
+		// The preload precedes the lock. Never replace intervening metadata edits.
+		result, err := q.Exec(fmt.Sprintf(`
+			UPDATE messages SET metadata = %[1]s
+			WHERE id = ? AND message_type = 'beeper' AND source_is_from_me = TRUE
+			  AND source_id IN (SELECT id FROM sources WHERE source_type = 'beeper')
+			  AND metadata IS NOT DISTINCT FROM %[1]s`, s.dialect.JSONBindExpr()), updated, row.ID, row.Metadata)
+		if err != nil {
+			return fmt.Errorf("update Beeper status for message %d: %w", row.ID, err)
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return fmt.Errorf("Beeper status conflict for message %d: stale metadata or ineligible row", row.ID)
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	row.Metadata = sql.NullString{String: updated, Valid: true}
+	return true, nil
 }
