@@ -385,7 +385,7 @@ func TestMessageSendProviderOutcomes(t *testing.T) {
 func TestMessageSendRefusesChatThatIsNoLongerDirect(t *testing.T) {
 	for _, chatType := range []string{"group", "channel"} {
 		t.Run(chatType, func(t *testing.T) {
-			assert, require := assert.New(t), require.New(t)
+			assert := assert.New(t)
 			f := newMessageSendFixture(t, "direct_chat")
 			f.beeper.chatType = chatType
 			req := api.CLIRunRequest{Cwd: filepath.Dir(messageSendAttachment(t))}
