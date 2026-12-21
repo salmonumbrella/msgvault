@@ -159,22 +159,22 @@ func sharedLink(m *Message) string {
 
 // mapMessage converts a Beeper API Message into a store.Message plus the
 // plain-text body. conversationID and sourceID are internal DB IDs. The
-// message's own numeric id is the source_message_id (unique per installation;
-// guarded by the SyncState anchor probe).
+// message's numeric ID is unique only within a Beeper installation.
 func mapMessage(m *Message, conversationID, sourceID int64) (store.Message, string) {
 	text := bodyText(m)
 	msg := store.Message{
-		ConversationID:  conversationID,
-		SourceID:        sourceID,
-		SourceMessageID: m.ID,
-		MessageType:     messageType,
-		SentAt:          sql.NullTime{Time: m.Timestamp, Valid: !m.Timestamp.IsZero()},
-		ReceivedAt:      sql.NullTime{Time: m.Timestamp, Valid: !m.Timestamp.IsZero()},
-		IsFromMe:        m.IsSender,
-		Snippet:         sql.NullString{String: textutil.PrefixRunes(text, 100), Valid: text != ""},
-		SizeEstimate:    messageSizeEstimate(m, text),
-		HasAttachments:  len(m.Attachments) > 0,
-		AttachmentCount: len(m.Attachments),
+		ConversationID:      conversationID,
+		SourceID:            sourceID,
+		SourceMessageID:     m.ID,
+		MessageType:         messageType,
+		RequireSameIdentity: true,
+		SentAt:              sql.NullTime{Time: m.Timestamp, Valid: !m.Timestamp.IsZero()},
+		ReceivedAt:          sql.NullTime{Time: m.Timestamp, Valid: !m.Timestamp.IsZero()},
+		IsFromMe:            m.IsSender,
+		Snippet:             sql.NullString{String: textutil.PrefixRunes(text, 100), Valid: text != ""},
+		SizeEstimate:        messageSizeEstimate(m, text),
+		HasAttachments:      len(m.Attachments) > 0,
+		AttachmentCount:     len(m.Attachments),
 	}
 	return msg, text
 }

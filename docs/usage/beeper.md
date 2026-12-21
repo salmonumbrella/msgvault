@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-08"
+last_edited: "2026-12-16"
 title: Beeper
 description: Archive every chat network connected to Beeper Desktop through its local API.
 ---
@@ -507,19 +507,22 @@ sources appears twice in search. To search one copy, see
 - **Reinstalling Beeper Desktop.** Beeper's message IDs are stable only per
   installation. On every run, msgvault verifies several anchor messages across
   distinct chats. Ordinary churn, such as deleting an anchored chat, is
-  tolerated, and msgvault checks recently archived messages against the source
-  only when no anchor survives. If the installation was rebuilt, sync stops
-  with an error and marks the account as needing re-anchor. Scheduled syncs and
-  unfiltered manual runs pause that account instead of retrying the same failing
-  work, and Sources shows it as unscheduled with `Re-anchor required`. To
+  tolerated. If no anchor survives, msgvault checks a sample of recent messages.
+  Even when the anchors match, msgvault checks each message before replacing
+  it. If the same ID turns up in another chat or with a different send time,
+  sync keeps the archived message and marks the account as needing re-anchor.
+  Media backfill also checks fetched message identity and pauses on a mismatch.
+  Scheduled syncs and unfiltered manual runs skip that account, and Sources
+  shows it as unscheduled with `Re-anchor required`. To
   recover without deleting archived history or losing source identity, preview
   candidate anchors with `msgvault sync-beeper reanchor --account <id>`, resolve
   any ambiguous or unmatched chats with `--anchor` (`keep-history` anchors at
   the live head and skips existing unarchived live messages in normal syncs,
   while `backfill` imports live history and may duplicate unmatched archived
   messages), and apply with `--yes`.
-  After re-anchoring (or after restoring the original Beeper Desktop database),
-  run `msgvault sync-beeper --account <id>` to resume syncing.
+  After re-anchoring, run `msgvault sync-beeper --account <id>` to resume
+  syncing. For an anchor mismatch, restoring the original Beeper Desktop
+  database also allows syncing to resume.
 - **Remote daemons.** The Beeper API is loopback-only, so the msgvault daemon
   must run on the same machine as Beeper Desktop.
 - **iMessage.** Beeper carries iMessage only on macOS, so archiving it this way

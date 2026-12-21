@@ -758,6 +758,7 @@ func (imp *Importer) applyOperatorResolution(
 		rekeys := []store.BeeperMessageRekey{{
 			MessageID:          archEv.dbID,
 			NewSourceMessageID: liveMsg.ID,
+			NewTimestamp:       liveMsg.Timestamp,
 		}}
 		remappedArch := map[int64]bool{archEv.dbID: true}
 		remappedLive := map[string]bool{liveMsg.ID: true}
@@ -1221,6 +1222,7 @@ func collectUnambiguousRekeys(
 		rekeys = append(rekeys, store.BeeperMessageRekey{
 			MessageID:          archived[aIdx].dbID,
 			NewSourceMessageID: live[lIdx].ID,
+			NewTimestamp:       live[lIdx].Timestamp,
 		})
 		remappedLive[live[lIdx].ID] = true
 	}

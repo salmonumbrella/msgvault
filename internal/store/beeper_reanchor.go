@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -43,6 +44,8 @@ type BeeperArchivedMessage struct {
 type BeeperMessageRekey struct {
 	MessageID          int64
 	NewSourceMessageID string
+	// A verified pair can correct the timestamp used to guard later edits.
+	NewTimestamp time.Time
 }
 
 // BeeperReanchorApply holds the validated message rekeys, gone conversations
@@ -439,6 +442,7 @@ func (s *Store) RekeyInvalidatedBeeperMessage(
 	ctx context.Context,
 	sourceID, messageID int64,
 	newSourceMessageID string,
+	timestamp time.Time,
 ) (bool, error) {
 	if messageID <= 0 {
 		return false, fmt.Errorf("invalid archived message ID %d", messageID)
@@ -452,14 +456,14 @@ func (s *Store) RekeyInvalidatedBeeperMessage(
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
 		res, err := tx.ExecContext(ctx, `
 			UPDATE messages
-			SET source_message_id = ?
+			SET source_message_id = ?, sent_at = ?, received_at = ?
 			WHERE id = ?
 			  AND source_id = ?
 			  AND source_message_id LIKE 'msgvault-invalidated:%'
 			  AND NOT EXISTS (
 			      SELECT 1 FROM source_merge_archive_only_messages am WHERE am.message_id = messages.id
 			  )
-		`, newSourceMessageID, messageID, sourceID)
+		`, newSourceMessageID, timestamp, timestamp, messageID, sourceID)
 		if err != nil {
 			return fmt.Errorf("rekey invalidated beeper message %d to %q: %w", messageID, newSourceMessageID, err)
 		}
@@ -471,6 +475,16 @@ func (s *Store) RekeyInvalidatedBeeperMessage(
 			return nil
 		}
 		rekeyed = true
+		if err := s.recomputeConversationStatsWith(boundQuerier{ctx: ctx, q: tx}, "id = (SELECT conversation_id FROM messages WHERE id = ?)", messageID); err != nil {
+			return err
+		}
+		var conversationID sql.NullInt64
+		if err := tx.QueryRowContext(ctx, `SELECT conversation_id FROM messages WHERE id = ?`, messageID).Scan(&conversationID); err != nil {
+			return err
+		}
+		if err := markConversationPolicyActivityDirtyWith(boundQuerier{ctx: ctx, q: tx}, conversationID.Int64); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
 			UPDATE beeper_media_occurrences
 			SET source_message_id = ?, updated_at = %s
@@ -742,16 +756,18 @@ func (s *Store) ApplyBeeperReanchor(
 		result.RetiredCount = retiredCount
 
 		// Step 2: Bind verified overlap messages to their reassigned live IDs.
+		changedConversations := make(map[int64]struct{})
 		for _, rk := range req.Rekeys {
+			ts := sql.NullTime{Time: rk.NewTimestamp, Valid: !rk.NewTimestamp.IsZero()}
 			res, err := tx.ExecContext(ctx, `
 				UPDATE messages
-				SET source_message_id = ?
+				SET source_message_id = ?, sent_at = COALESCE(?, sent_at), received_at = COALESCE(?, received_at)
 				WHERE source_id = ?
 				  AND id = ?
 				  AND NOT EXISTS (
 				      SELECT 1 FROM source_merge_archive_only_messages am WHERE am.message_id = messages.id
 				  )
-			`, rk.NewSourceMessageID, sourceID, rk.MessageID)
+			`, rk.NewSourceMessageID, ts, ts, sourceID, rk.MessageID)
 			if err != nil {
 				return fmt.Errorf("rekey archived message %d to %q: %w", rk.MessageID, rk.NewSourceMessageID, err)
 			}
@@ -763,6 +779,29 @@ func (s *Store) ApplyBeeperReanchor(
 				return fmt.Errorf("archived message %d not found on source %d", rk.MessageID, sourceID)
 			}
 			result.RekeyedCount++
+			if ts.Valid {
+				var conversationID sql.NullInt64
+				if err := tx.QueryRowContext(ctx, `SELECT conversation_id FROM messages WHERE id = ?`, rk.MessageID).Scan(&conversationID); err != nil {
+					return err
+				}
+				if conversationID.Valid {
+					changedConversations[conversationID.Int64] = struct{}{}
+				}
+			}
+		}
+		conversationIDs := make([]int64, 0, len(changedConversations))
+		for conversationID := range changedConversations {
+			conversationIDs = append(conversationIDs, conversationID)
+		}
+		slices.Sort(conversationIDs)
+		q := boundQuerier{ctx: ctx, q: tx}
+		for _, conversationID := range conversationIDs {
+			if err := s.recomputeConversationStatsWith(q, "id = ?", conversationID); err != nil {
+				return err
+			}
+			if err := markConversationPolicyActivityDirtyWith(q, conversationID); err != nil {
+				return err
+			}
 		}
 
 		// Step 2b: Keep docbank media occurrence links aligned with retired and

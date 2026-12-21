@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -42,11 +43,21 @@ func messageBody(m Message) string {
 // download counts from its first failure; a pending recording or transcript from the message.
 func (imp *Importer) persistMessage(ctx context.Context, sourceID int64, c Conversation, m Message, opts ImportOptions, sum *ImportSummary) (refreshFrom int64, resultErr error) {
 	defer func() {
-		if resultErr != nil {
+		if resultErr != nil && !errors.Is(resultErr, store.ErrMessageIdentityMismatch) {
 			resultErr = &fatalImportError{resultErr}
 		}
 	}()
+	id := strconv.FormatInt(m.ID, 10)
+	sent := sql.NullTime{Time: time.Unix(m.CreatedAt, 0).UTC(), Valid: m.CreatedAt > 0}
+	if err := imp.store.CheckMessageIdentityContext(ctx, sourceID, id, strconv.FormatInt(c.ID, 10), sent); err != nil {
+		return 0, err
+	}
 	if deletedAtSource(m) {
+		callID := "call:" + id
+		callConversation := "call:" + strconv.FormatInt(c.ID, 10) + ":" + id
+		if err := imp.store.CheckMessageIdentityContext(ctx, sourceID, callID, callConversation, sql.NullTime{}); err != nil {
+			return 0, err
+		}
 		return 0, imp.markDeletedAtSource(ctx, sourceID, m.ID)
 	}
 	var sender Actor
@@ -156,8 +167,9 @@ func (imp *Importer) persistMessage(ctx context.Context, sourceID int64, c Conve
 	}
 	data := &store.MessagePersistData{
 		Message: &store.Message{SourceID: sourceID, SourceMessageID: sourceMessageID, MessageType: SourceType,
-			SentAt:   sql.NullTime{Time: time.Unix(m.CreatedAt, 0).UTC(), Valid: m.CreatedAt > 0},
-			SenderID: sql.NullInt64{Int64: senderID, Valid: senderID > 0}, IdentityDerivedIsFromMe: true,
+			RequireSameIdentity: true,
+			SentAt:              sql.NullTime{Time: time.Unix(m.CreatedAt, 0).UTC(), Valid: m.CreatedAt > 0},
+			SenderID:            sql.NullInt64{Int64: senderID, Valid: senderID > 0}, IdentityDerivedIsFromMe: true,
 			Subject: sql.NullString{String: subject, Valid: true}, Snippet: sql.NullString{String: meetingarchive.Snippet(body), Valid: body != ""}, SizeEstimate: int64(len(body)), PreserveAttachmentStats: true},
 		Conversation: &store.ConversationPersistData{SourceConversationID: strconv.FormatInt(c.ID, 10), ConversationType: "direct_chat", Title: title, Participants: members, PreserveExistingParticipants: true},
 		Metadata:     &meta, BodyText: sql.NullString{String: body, Valid: body != ""}, RawMIME: raw, RawFormat: "chatwoot_json", Recipients: recipients, PreserveLabels: true,

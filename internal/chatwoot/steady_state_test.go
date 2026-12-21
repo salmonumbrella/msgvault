@@ -1,6 +1,7 @@
 package chatwoot
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -408,6 +409,60 @@ func TestCappedArtifactReadStillReachesSkippedIDs(t *testing.T) {
 			if rotation {
 				checks.Contains(savedState(t, st, source).Conversations["1"].Artifacts, "100")
 			}
+		})
+	}
+}
+
+func TestImportRejectsReusedMessageID(t *testing.T) {
+	t.Parallel()
+	for _, mismatch := range []string{"conversation", "timestamp", "deleted"} {
+		t.Run(mismatch, func(t *testing.T) {
+			ctx := t.Context()
+			api := newContractAPI(t, 1000, nil)
+			at := now().Add(-time.Minute)
+			api.AddMessage(1, 101, at)
+			st := testutil.NewTestStore(t)
+			imp, source := contractRegister(t, st, api)
+			opts := ImportOptions{InboxID: 7, Full: true}
+			_, err := imp.Import(ctx, opts)
+			require.NoError(t, err)
+			api.Conversations[1][0]["content"] = "legitimate edit"
+			_, err = imp.Import(ctx, opts)
+			require.NoError(t, err)
+			before, err := st.StoredMessagesContext(ctx, source.ID, "chatwoot_json", []string{"101"})
+			require.NoError(t, err)
+			require.Contains(t, before, "101")
+
+			delete(api.Conversations, 1)
+			conversation := int64(1)
+			if mismatch == "conversation" {
+				conversation = 2
+			} else {
+				at = at.Add(time.Second)
+			}
+			api.AddMessage(conversation, 101, at)
+			api.Conversations[conversation][0]["content"] = "unrelated replacement"
+			if mismatch == "deleted" {
+				api.Conversations[conversation][0]["content_attributes"] = map[string]any{"deleted": true}
+			}
+			api.AddMessage(3, 303, at)
+			_, err = imp.Import(ctx, opts)
+			require.ErrorIs(t, err, store.ErrMessageIdentityMismatch)
+			require.ErrorContains(t, err, "101")
+			require.ErrorContains(t, err, fmt.Sprintf("conversation %d", conversation))
+			other, err := st.StoredMessagesContext(ctx, source.ID, "chatwoot_json", []string{"303"})
+			require.NoError(t, err)
+			require.Contains(t, other, "303")
+			opts.Full = false
+			_, err = imp.Import(ctx, opts)
+			require.ErrorIs(t, err, store.ErrMessageIdentityMismatch)
+			after, err := st.StoredMessagesContext(ctx, source.ID, "chatwoot_json", []string{"101"})
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+
+			body, err := st.GetMessageBodyText(ctx, before["101"].ID)
+			require.NoError(t, err)
+			assert.Equal(t, "legitimate edit", body)
 		})
 	}
 }
