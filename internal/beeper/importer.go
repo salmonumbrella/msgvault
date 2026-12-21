@@ -1501,14 +1501,32 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 		for i := range page.Items {
 			m := &page.Items[i]
 			pageIDs = append(pageIDs, m.ID)
-			if recent.contains(m.ID) {
-				continue
+			if !recent.contains(m.ID) {
+				newItems++
 			}
-			newItems++
 			if cc.ownsMessage(m) && persistsMessageRow(m) {
 				ids = append(ids, m.ID)
 			}
 		}
+		archived, err := imp.store.MessageMetadataBatch(ctx, cc.sourceID, ids)
+		if err != nil {
+			sum.Errors++
+			clearProbeCursor()
+			return false, false, nil //nolint:nilerr // keep the scan due so the next run retries this best-effort lookup
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, false, ctxErr
+		}
+		// A quiet chat may have no other visit. Refresh only archived
+		// rows without spending the incremental walk’s budget.
+		for i := range page.Items {
+			if _, err := imp.refreshArchivedStatus(ctx, cc, &page.Items[i], archived, sum); err != nil {
+				return false, false, err
+			}
+		}
+		// Overlapping IDs can carry new receipts, but only fresh IDs
+		// participate in history discovery and cursor advancement.
+		ids = slices.DeleteFunc(ids, recent.contains)
 		if newItems == 0 {
 			clearProbeCursor()
 			cc.cs.OldestUncertain = false
@@ -1517,22 +1535,6 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 		recent.add(pageIDs)
 
 		if len(ids) > 0 {
-			archived, err := imp.store.MessageMetadataBatch(ctx, cc.sourceID, ids)
-			if err != nil {
-				sum.Errors++
-				clearProbeCursor()
-				return false, false, nil //nolint:nilerr // keep the scan due so the next run retries this best-effort lookup
-			}
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return false, false, ctxErr
-			}
-			// A quiet chat may have no other visit. Refresh only archived
-			// rows without spending the incremental walk’s budget.
-			for i := range page.Items {
-				if _, err := imp.refreshArchivedStatus(ctx, cc, &page.Items[i], archived, sum); err != nil {
-					return false, false, err
-				}
-			}
 			for _, id := range ids {
 				if _, ok := archived[id]; !ok {
 					cc.cs.Done = false
@@ -1764,7 +1766,7 @@ func (imp *Importer) backfillChat(ctx context.Context, cc *chatScope, state *Syn
 		persistIDs := make([]string, 0, len(page.Items))
 		for i := range page.Items {
 			m := &page.Items[i]
-			if !recent.contains(m.ID) && cc.ownsMessage(m) && persistsMessageRow(m) {
+			if cc.ownsMessage(m) && persistsMessageRow(m) {
 				persistIDs = append(persistIDs, m.ID)
 			}
 		}
@@ -1785,6 +1787,9 @@ func (imp *Importer) backfillChat(ctx context.Context, cc *chatScope, state *Syn
 		for i := range page.Items {
 			m := &page.Items[i]
 			if recent.contains(m.ID) {
+				if _, err := imp.refreshArchivedStatus(ctx, cc, m, existing, sum); err != nil {
+					return err
+				}
 				continue
 			}
 			newItems++
@@ -2030,7 +2035,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			existing[key] = store.MessageMetadataRecord{ID: row.ID, Metadata: row.Metadata}
 		}
 		reachedCutoff := false
-		before := sum.MessagesProcessed
+		processed := 0
 		for i := range page.Items {
 			m := &page.Items[i]
 			if m.Timestamp.Before(cutoff) {
@@ -2045,13 +2050,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			if !cc.ownsMessage(m) {
 				continue
 			}
-			prior, ok := archived[m.ID]
-			// Only a live archived row can be tombstoned. Replayed or
-			// unknown deletions must leave room for older changes.
-			if m.IsDeleted && (!ok || prior.DeletedFromSourceAt.Valid) {
-				continue
-			}
-			if ok {
+			if prior, ok := archived[m.ID]; ok {
 				unchanged, err := imp.matchesArchive(ctx, cc, m, prior)
 				if err != nil {
 					return err
@@ -2091,8 +2090,9 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			if sum.Stopped {
 				return nil
 			}
+			processed++
 		}
-		cc.chargeBudget(int(sum.MessagesProcessed - before))
+		cc.chargeBudget(processed)
 		if cc.opts.stopRequested() {
 			sum.Stopped = true
 			return nil
