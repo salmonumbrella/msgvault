@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -72,7 +73,15 @@ func TestChatDraftCreateRejectsWrongDestination(t *testing.T) {
 	otherConversation, err := st.EnsureConversationWithType(slack.ID, "C2", "channel", "two")
 	requirements.NoError(err)
 	otherMessage, err := st.UpsertMessage(&store.Message{
-		SourceID: slack.ID, ConversationID: otherConversation, SourceMessageID: "m2", MessageType: "chat",
+		SourceID: slack.ID, ConversationID: otherConversation, SourceMessageID: "C2:10.000100", MessageType: "slack",
+	})
+	requirements.NoError(err)
+	foreign, err := st.GetOrCreateSource("slack", "other")
+	requirements.NoError(err)
+	foreignConversation, err := st.EnsureConversationWithType(foreign.ID, "C1", "channel", "one")
+	requirements.NoError(err)
+	foreignMessage, err := st.UpsertMessage(&store.Message{
+		SourceID: foreign.ID, ConversationID: foreignConversation, SourceMessageID: "C1:10.000100", MessageType: "slack",
 	})
 	requirements.NoError(err)
 	mail, err := st.GetOrCreateSource("imap", "you@example.com")
@@ -81,6 +90,8 @@ func TestChatDraftCreateRejectsWrongDestination(t *testing.T) {
 	requirements.NoError(err)
 
 	_, err = st.CreateChatDraftContext(t.Context(), slackConversation, otherMessage, "x", allowChatDraft)
+	requirements.ErrorIs(err, store.ErrChatDraftInvalidDestination)
+	_, err = st.CreateChatDraftContext(t.Context(), slackConversation, foreignMessage, "x", allowChatDraft)
 	requirements.ErrorIs(err, store.ErrChatDraftInvalidDestination)
 	_, err = st.CreateChatDraftContext(t.Context(), mailConversation, 0, "x", allowChatDraft)
 	requirements.ErrorIs(err, store.ErrChatDraftUnsupportedSource)
@@ -194,24 +205,27 @@ func TestChatDraftSlackLinkBoundaries(t *testing.T) {
 	require.NoError(t, err)
 	conv, err := st.EnsureConversationWithType(src.ID, "C1", "channel", "General")
 	require.NoError(t, err)
-	elsewhere, err := st.EnsureConversationWithType(src.ID, "C2", "channel", "Other")
+	foreignConv, err := st.EnsureConversationWithType(other.ID, "C1", "channel", "General")
+	require.NoError(t, err)
+	elsewhere, err := st.EnsureConversationWithType(src.ID, "C12", "channel", "Other")
 	require.NoError(t, err)
 	message := func(source, conversation int64, native string) int64 {
 		id, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: source, ConversationID: conversation, SourceMessageID: native, MessageType: "slack"})
 		require.NoError(t, err)
 		return id
 	}
-	foreign := message(other.ID, conv, "C1:10.000100")
-	_, err = st.CreateChatDraftContext(ctx, conv, foreign, "reply", allowChatDraft)
-	require.ErrorIs(t, err, store.ErrChatDraftInvalidDestination)
 	child := message(src.ID, conv, "C1:12.000200")
 	require.NoError(t, st.UpsertMessageRawWithFormatContext(ctx, child, []byte(`{"ts":"12.000200"}`), "slack_json"))
-	wrongChannel := message(src.ID, conv, "C12:12.000200")
-	require.NoError(t, st.SetMessageReplyContext(ctx, wrongChannel, child))
-	invalid, err := st.CreateChatDraftContext(ctx, conv, wrongChannel, "reply", allowChatDraft)
+	badTimestamp := message(src.ID, conv, "C1:12.bad")
+	require.NoError(t, st.SetMessageReplyContext(ctx, badTimestamp, child))
+	invalid, err := st.CreateChatDraftContext(ctx, conv, badTimestamp, "reply", allowChatDraft)
 	require.NoError(t, err)
 	assert.Empty(t, invalid.SlackThreadTS)
-	for _, root := range []int64{foreign, message(src.ID, elsewhere, "C1:11.000100"), message(src.ID, conv, "C12:10.000100"), message(src.ID, conv, "C1:10.bad")} {
+	for _, root := range []int64{
+		message(other.ID, foreignConv, "C1:10.000100"),
+		message(src.ID, elsewhere, "C12:10.000100"),
+		message(src.ID, conv, "C1:10.bad"),
+	} {
 		require.NoError(t, st.SetMessageReplyContext(ctx, child, root))
 		draft, err := st.CreateChatDraftContext(ctx, conv, child, "reply", allowChatDraft)
 		require.NoError(t, err)
