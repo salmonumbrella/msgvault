@@ -4088,7 +4088,7 @@ Docbank integration:
 
 ```bash
 msgvault media search "quarterly numbers"
-msgvault media search "quarterly numbers" --person 7 --direction from_person --limit 20 --json
+msgvault media search "quarterly numbers" --conversation 42 --person 7 --direction from_person --limit 20 --json
 ```
 
 `--mode lexical` is the default. `--mode semantic` and `--mode hybrid` search

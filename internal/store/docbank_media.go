@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
-	"go.kenn.io/msgvault/internal/personscope"
 )
 
 // beeperMediaLocalGapCodes are source gaps that a daemon restart cannot fix.
@@ -751,7 +750,7 @@ func (s *Store) ListMessageMediaOccurrences(
 const containingTitleMCVSQL = "COALESCE(NULLIF(m.subject, ''), NULLIF(cv.title, ''), '')"
 
 func (s *Store) listMessageOccurrenceRows(
-	ctx context.Context, destination string, messageID int64, scope *personscope.Scope, fullOnly bool,
+	ctx context.Context, destination string, messageID int64, scope *MediaSearchScope, fullOnly bool,
 ) ([]MessageMediaOccurrence, error) {
 	where := ""
 	if fullOnly {
@@ -763,7 +762,7 @@ func (s *Store) listMessageOccurrenceRows(
 		args = append(args, messageID)
 	}
 	if scope != nil {
-		predicate, values := personscope.MessagePredicate(*scope, "m", "cv")
+		predicate, values := scope.predicate()
 		where += " AND (" + predicate + ")"
 		args = append(args, values...)
 	}

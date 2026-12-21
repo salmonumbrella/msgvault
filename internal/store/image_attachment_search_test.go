@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/personscope"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -25,7 +26,7 @@ func TestImageAttachmentSearchFencesAndRevalidatesVisibleOccurrences(t *testing.
 	}
 	formats = append(formats, storetest.DocumentAttachment{MIMEType: "audio/mpeg", VersionID: "00000000-0000-4000-8000-000000000004"}, storetest.DocumentAttachment{MIMEType: "video/mp4", VersionID: "00000000-0000-4000-8000-000000000005"})
 	f.SeedDocumentAttachments(mid, formats)
-	scope := &personscope.Scope{ParticipantIDs: []int64{participant}, Directions: []personscope.Direction{personscope.FromPerson}}
+	scope := &store.MediaSearchScope{Person: &personscope.Scope{ParticipantIDs: []int64{participant}, Directions: []personscope.Direction{personscope.FromPerson}}}
 	ids, err := f.Store.DocumentSearchVersions(t.Context(), "attachments", scope)
 	require.NoError(err)
 	require.ElementsMatch([]string{"00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003"}, ids)
@@ -36,7 +37,7 @@ func TestImageAttachmentSearchFencesAndRevalidatesVisibleOccurrences(t *testing.
 	other, err := f.Store.DocumentSearchVersions(t.Context(), "other-destination", scope)
 	require.NoError(err)
 	assert.Empty(other)
-	otherScope := &personscope.Scope{ParticipantIDs: []int64{participant + 100}, Directions: []personscope.Direction{personscope.FromPerson}}
+	otherScope := &store.MediaSearchScope{Person: &personscope.Scope{ParticipantIDs: []int64{participant + 100}, Directions: []personscope.Direction{personscope.FromPerson}}}
 	other, err = f.Store.DocumentSearchVersions(t.Context(), "attachments", otherScope)
 	require.NoError(err)
 	assert.Empty(other)

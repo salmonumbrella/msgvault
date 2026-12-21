@@ -345,3 +345,5 @@ msgvault search 'planning the next release after:2026-01-01' --mode vector --sor
 `after:` and `newer_than:` narrow candidates before semantic ranking. Passing `--sort date` displays the retrieved vector or hybrid page newest first; it does not select the newest messages from the entire archive. Increase `--limit` to consider more ranked hits. Leave `--sort` unset to preserve ranking.
 
 When a first-page FTS query with free text finds nothing and hybrid is usable, search suggests `--mode hybrid` on stderr while keeping JSON stdout parseable.
+
+Use `msgvault media search "phrase" --conversation 42` to limit media search to one conversation.

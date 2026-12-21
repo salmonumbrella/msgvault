@@ -9,18 +9,35 @@ import (
 	"go.kenn.io/msgvault/internal/personscope"
 )
 
+// MediaSearchScope intersects the selected conversation and current person membership.
+type MediaSearchScope struct {
+	ConversationID int64
+	Person         *personscope.Scope
+}
+
+func (scope *MediaSearchScope) predicate() (string, []any) {
+	if scope.Person == nil {
+		return "m.conversation_id = ?", []any{scope.ConversationID}
+	}
+	predicate, args := personscope.MessagePredicate(*scope.Person, "m", "cv")
+	if scope.ConversationID != 0 {
+		return "(" + predicate + ") AND m.conversation_id = ?", append(args, scope.ConversationID)
+	}
+	return predicate, args
+}
+
 // ListMediaSearchOccurrences reads the complete live population for a
 // destination. Like default lexical search, it leaves out cold rooms.
-func (s *Store) ListMediaSearchOccurrences(ctx context.Context, destination string, scope *personscope.Scope) ([]MessageMediaOccurrence, error) {
+func (s *Store) ListMediaSearchOccurrences(ctx context.Context, destination string, scope *MediaSearchScope) ([]MessageMediaOccurrence, error) {
 	return s.listMessageOccurrenceRows(ctx, destination, 0, scope, true)
 }
 
 // MediaSearchLocalGaps counts audio that has no current mapping to search.
-func (s *Store) MediaSearchLocalGaps(ctx context.Context, destination string, scope *personscope.Scope) (unavailable int, err error) {
+func (s *Store) MediaSearchLocalGaps(ctx context.Context, destination string, scope *MediaSearchScope) (unavailable int, err error) {
 	where := ""
 	args := []any{destination}
 	if scope != nil {
-		predicate, values := personscope.MessagePredicate(*scope, "m", "cv")
+		predicate, values := scope.predicate()
 		where = " AND (" + predicate + ")"
 		args = append(args, values...)
 	}
@@ -68,20 +85,20 @@ func (s *Store) documentSearchAttachmentMatch() string {
 	return `a.id IN (` + attachmentIDs + `)`
 }
 
-func documentSearchMessageWhere(scope *personscope.Scope) (string, []any) {
+func documentSearchMessageWhere(scope *MediaSearchScope) (string, []any) {
 	// Document search follows default lexical search and leaves out cold rooms.
 	where := LiveMessagesWhere("m", true) + " AND " + FullMessageWhere("m")
 	var args []any
 	if scope != nil {
-		predicate, values := personscope.MessagePredicate(*scope, "m", "cv")
+		predicate, values := scope.predicate()
 		where += " AND (" + predicate + ")"
 		args = append(args, values...)
 	}
 	return where, args
 }
 
-// documentSearchRows shares attachment eligibility, visibility, and person scope.
-func (s *Store) documentSearchRows(destination string, scope *personscope.Scope, deliveryFilter string, deliveryArgs []any) (string, string, []any) {
+// documentSearchRows shares attachment eligibility, visibility, and search scope.
+func (s *Store) documentSearchRows(destination string, scope *MediaSearchScope, deliveryFilter string, deliveryArgs []any) (string, string, []any) {
 	args := append([]any{destination}, deliveryArgs...)
 	visible, scopeArgs := documentSearchMessageWhere(scope)
 	// Materialize indexed receipt matches before applying message visibility.
@@ -146,7 +163,7 @@ func (s *Store) HasVisibleDocumentSearchVersion(ctx context.Context, destination
 	return found, nil
 }
 
-func (s *Store) documentSearchVersionsQuery(destination string, scope *personscope.Scope) (string, []any) {
+func (s *Store) documentSearchVersionsQuery(destination string, scope *MediaSearchScope) (string, []any) {
 	if scope != nil {
 		visible, scopeArgs := documentSearchMessageWhere(scope)
 		fileHash := `LOWER(COALESCE(NULLIF(a.content_hash,''), SUBSTR(a.storage_path,4)))`
@@ -172,7 +189,7 @@ func (s *Store) documentSearchVersionsQuery(destination string, scope *personsco
 }
 
 // DocumentSearchVersions returns visible delivered document versions, newest message first.
-func (s *Store) DocumentSearchVersions(ctx context.Context, destination string, scope *personscope.Scope) ([]string, error) {
+func (s *Store) DocumentSearchVersions(ctx context.Context, destination string, scope *MediaSearchScope) ([]string, error) {
 	query, args := s.documentSearchVersionsQuery(destination, scope)
 	rows, err := s.db.QueryContext(ctx, s.Rebind(query), args...)
 	if err != nil {
@@ -195,7 +212,7 @@ func (s *Store) DocumentSearchVersions(ctx context.Context, destination string, 
 
 // DocumentSearchOccurrences maps hit versions to their current visible attachments.
 // Each version returns at most limit+1 rows so callers can detect truncation.
-func (s *Store) DocumentSearchOccurrences(ctx context.Context, destination string, scope *personscope.Scope, versionIDs []string, limit int) ([]DocumentSearchOccurrence, error) {
+func (s *Store) DocumentSearchOccurrences(ctx context.Context, destination string, scope *MediaSearchScope, versionIDs []string, limit int) ([]DocumentSearchOccurrence, error) {
 	var result []DocumentSearchOccurrence
 	if len(versionIDs) == 0 {
 		return result, nil

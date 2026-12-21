@@ -30,7 +30,7 @@ func TestMediaSearchCLIDaemonRoundTrip(t *testing.T) {
 		attachmentsError string
 		terminal         bool
 	}{
-		{name: "table", args: []string{"search", "quarterly", "numbers", "--person", "7", "--direction", "from_person"}, status: 200, want: []string{"Recordings mode lexical; coverage complete", "generated", "quarterly numbers", "report.pdf", "More may match"}},
+		{name: "table", args: []string{"search", "quarterly", "numbers", "--conversation", "19", "--person", "7", "--direction", "from_person"}, status: 200, want: []string{"Recordings mode lexical; coverage complete", "generated", "quarterly numbers", "report.pdf", "More may match"}},
 		{name: "recordings unavailable", args: []string{"search", "quartz"}, status: 200, recordingsError: "media_search_unavailable", want: []string{"partial true", "Docbank transcript search is unavailable", "Attachments mode lexical; coverage unknown; partial false; truncated true", "report.pdf", "More may match"}, absent: []string{"quarterly numbers", "generated"}},
 		{name: "attachments unavailable", args: []string{"search", "quarterly numbers"}, status: 200, attachmentsError: "transport", want: []string{"Recordings mode lexical; coverage complete", "generated", "quarterly numbers", "Attachments mode unavailable; coverage unknown; partial false; truncated false", "Attachment search is unavailable."}, absent: []string{"report.pdf", "More may match"}},
 		{name: "terminal", args: []string{"search", "quarterly numbers"}, status: 200, terminal: true},
@@ -50,6 +50,7 @@ func TestMediaSearchCLIDaemonRoundTrip(t *testing.T) {
 				assert.Equal("/api/v1/media/search", r.URL.Path)
 				switch test.name {
 				case "table":
+					assert.Equal("19", r.URL.Query().Get("conversation_id"))
 					assert.Equal("quarterly numbers", r.URL.Query().Get("q"))
 					assert.Equal("7", r.URL.Query().Get("person_id"))
 					assert.Equal("from_person", r.URL.Query().Get("direction"))
@@ -145,7 +146,7 @@ func TestMediaSearchCLIDaemonRoundTrip(t *testing.T) {
 
 func TestMediaSearchCLINumericGuards(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{{"search", "words", "--person", "-1"}, {"search", "words", "--limit", "0"}} {
+	for _, args := range [][]string{{"search", "words", "--conversation", "0"}, {"search", "words", "--person", "-1"}, {"search", "words", "--limit", "0"}} {
 		command := newMediaCmd(func(context.Context) (*daemonclient.Client, func(), error) {
 			require.FailNow(t, "numeric validation must precede opening the daemon")
 			return nil, nil, nil

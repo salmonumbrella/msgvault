@@ -25,6 +25,9 @@ func TestMediaSearchMCPDaemonRoundTrip(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"invalid_media_search","message":"invalid media search"}`))
 			return
 		}
+		if r.URL.Query().Get("q") == "quarterly numbers" {
+			assert.Equal("12", r.URL.Query().Get("conversation_id"))
+		}
 		assert.Equal("7", r.URL.Query().Get("person_id"))
 		assert.Equal([]string{"from_person"}, r.URL.Query()["direction"])
 		w.Header().Set("Content-Type", "application/json")
@@ -42,7 +45,7 @@ func TestMediaSearchMCPDaemonRoundTrip(t *testing.T) {
 	require.NoError(err)
 	t.Cleanup(func() { _ = client.Close() })
 	h := &handlers{mediaSearcher: client}
-	response := runTool[generated.MediaSearchResponse](t, ToolSearchMedia, h.searchMedia, map[string]any{"query": "quarterly numbers", "person_id": float64(7), "directions": []any{"from_person"}})
+	response := runTool[generated.MediaSearchResponse](t, ToolSearchMedia, h.searchMedia, map[string]any{"query": "quarterly numbers", "conversation_id": float64(12), "person_id": float64(7), "directions": []any{"from_person"}})
 	require.Len(response.Results, 1)
 	assert.Equal(int64(11), response.Results[0].MessageID)
 	assert.Equal(generated.MediaSearchResultOriginSupplied, response.Results[0].Origin)
@@ -53,6 +56,10 @@ func TestMediaSearchMCPDaemonRoundTrip(t *testing.T) {
 	require.NotNil(semantic.Attachments)
 	require.Len(semantic.Attachments.Results, 1)
 	assert.Empty(semantic.Attachments.Results[0].Excerpt)
+	for _, id := range []float64{0, -1} {
+		bad := runToolExpectError(t, ToolSearchMedia, h.searchMedia, map[string]any{"query": "words", "conversation_id": id})
+		assert.Contains(resultText(t, bad), "conversation_id")
+	}
 	tools := toolsByName(t, rawListTools(t, ServeOptions{MediaSearcher: client}, false))
 	assert.ElementsMatch([]any{"lexical", "semantic", "hybrid"}, toolInputProperty(t, tools[ToolSearchMedia], "mode")["enum"])
 	delegated := runToolExpectError(t, ToolSearchMedia, h.searchMedia, map[string]any{"query": "words", "limit": float64(101), "directions": []any{"from_person"}})

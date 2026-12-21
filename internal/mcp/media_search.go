@@ -19,11 +19,12 @@ type MediaSearcher interface {
 
 func searchMediaDefinition() toolDefinition {
 	definition := readDefinition(ToolSearchMedia, "Find text in recording transcripts and Docbank-extracted mirrored attachments as visible messages. Recordings preserve origin, optional timing, and partial coverage. Recordings and attachments support lexical, semantic, and hybrid retrieval and report the actual mode, coverage, partial status, degradations, truncation, and error. Attachment coverage counts versions delivered to Docbank. Semantic requires a configured Docbank processing profile with embeddings for each list; hybrid can fall back to lexical. Semantic/hybrid may send the query to Docbank's configured embedding provider.", closedObject(map[string]*jsonschema.Schema{
-		toolArgQuery:    stringSchema("Words to find"),
-		toolArgMode:     stringSchema("Retrieval mode for recordings and attachments", "lexical", "semantic", "hybrid"),
-		toolArgPersonID: safeIDSchema("Optional durable person ID"),
-		"directions":    {Type: schemaTypeArray, Items: stringSchema("Person relation", "from_person", "to_person", "group")},
-		toolArgLimit:    boundedIntegerSchema("Maximum occurrences per list, default 20", 1, 100),
+		toolArgQuery:      stringSchema("Words to find"),
+		toolArgMode:       stringSchema("Retrieval mode for recordings and attachments", "lexical", "semantic", "hybrid"),
+		"conversation_id": safeIDSchema("Optional conversation ID"),
+		toolArgPersonID:   safeIDSchema("Optional durable person ID"),
+		"directions":      {Type: schemaTypeArray, Items: stringSchema("Person relation", "from_person", "to_person", "group")},
+		toolArgLimit:      boundedIntegerSchema("Maximum occurrences per list, default 20", 1, 100),
 	}, toolArgQuery), outputSchemaFor[generated.MediaSearchResponse](), (*handlers).searchMedia)
 	definition.availability = func(capabilities catalogCapabilities) bool { return capabilities.mediaSearch }
 	return definition
@@ -37,6 +38,10 @@ func (h *handlers) searchMedia(ctx context.Context, req toolRequest) (*toolResul
 	}
 	if h.mediaSearcher == nil {
 		return toolErrorResult("media_search_unavailable: media search requires the daemon"), nil
+	}
+	conversationID, err := positiveInt64Arg(args, "conversation_id")
+	if err != nil {
+		return toolErrorResult(err.Error()), nil
 	}
 	personID, err := positiveInt64Arg(args, toolArgPersonID)
 	if err != nil {
@@ -56,7 +61,7 @@ func (h *handlers) searchMedia(ctx context.Context, req toolRequest) (*toolResul
 	if int64(int(limit)) != limit {
 		return toolErrorResult("limit is out of range"), nil
 	}
-	request := daemonclient.MediaSearchOptions{Query: query, PersonID: personID, Limit: int(limit), Mode: "lexical"}
+	request := daemonclient.MediaSearchOptions{Query: query, ConversationID: conversationID, PersonID: personID, Limit: int(limit), Mode: "lexical"}
 	if mode, exists := args[toolArgMode].(string); exists {
 		request.Mode = mode
 	}
