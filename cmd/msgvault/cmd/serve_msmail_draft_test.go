@@ -102,7 +102,7 @@ func TestMSMailDraftCompose(t *testing.T) {
 	var denied *api.CLIRunCodedError
 	require.ErrorAs(t, err, &denied)
 	assert.Equal(t, "not_permitted", denied.Code)
-	require.EqualError(t, denied.Err, "Graph drafts require owner access")
+	require.EqualError(t, denied.Err, "drafts in Graph require owner access")
 	refused("invalid_from", "--from", "alias@example.test")
 	require.NoError(t, st.AddAccountIdentity(src.ID, "alias@example.test", "manual"))
 	refused("invalid_from", "--from", "alias@example.test")
@@ -237,7 +237,7 @@ func TestMSMailDraftCompose(t *testing.T) {
 	content, ok := saved["content"].(string)
 	require.True(t, ok)
 	assert.Equal(t, "Hello\n世界", strings.ReplaceAll(content, "\r\n", "\n"))
-	assert.Equal(t, float64(src.ID), saved["source_id"])
+	assert.InDelta(t, src.ID, saved["source_id"], 0)
 	assert.Equal(t, "immutable-1", saved["provider_id"])
 	assert.Contains(t, saved["raw_mime"], "From: <"+owner+">")
 	assert.Contains(t, saved["raw_mime"], "hidden@example.test")

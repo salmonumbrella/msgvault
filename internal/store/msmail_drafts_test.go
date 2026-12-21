@@ -33,7 +33,7 @@ func TestMSMailDraftOwnership(t *testing.T) {
 	_, err = st.DB().ExecContext(ctx, st.Rebind("DELETE FROM sources WHERE id = ?"), second.ID)
 	require.NoError(t, err)
 	_, err = st.GetMSMailDraftContext(ctx, secondID)
-	assert.ErrorIs(t, err, store.ErrMSMailDraftNotFound)
+	require.ErrorIs(t, err, store.ErrMSMailDraftNotFound)
 	got, err := st.GetMSMailDraftContext(ctx, id)
 	require.NoError(t, err)
 	original.DraftID = id

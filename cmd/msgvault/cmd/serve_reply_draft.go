@@ -397,7 +397,7 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 
 	if source.SourceType == sourceTypeMSMail {
 		if grant != nil {
-			return draftReplyTarget{}, "", nil, draftReplyNotPermitted(errors.New("Graph drafts require owner access"))
+			return draftReplyTarget{}, "", nil, draftReplyNotPermitted(errors.New("drafts in Graph require owner access"))
 		}
 		if requestedFrom == "" {
 			requestedFrom = source.Identifier
@@ -461,7 +461,7 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 		}
 	case sourceTypeMSMail:
 		if parentID != nil {
-			return draftReplyTarget{}, "", nil, draftReplyError("not_supported", errors.New("Graph supports new drafts only"))
+			return draftReplyTarget{}, "", nil, draftReplyError("not_supported", errors.New("only new drafts are supported in Graph"))
 		}
 		if err := a.authorizeMSMailDraft(ctx, source, from); err != nil {
 			return draftReplyTarget{}, "", nil, err

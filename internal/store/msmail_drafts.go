@@ -6,7 +6,7 @@ import (
 	"errors"
 )
 
-var ErrMSMailDraftNotFound = errors.New("Graph draft not found")
+var ErrMSMailDraftNotFound = errors.New("managed Graph draft not found")
 
 // MSMailDraft retains only revision one. Sync owns subsequent Outlook content.
 type MSMailDraft struct {

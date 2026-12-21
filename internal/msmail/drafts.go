@@ -41,7 +41,7 @@ func (c *Client) CreateDraft(ctx context.Context, m *msgmime.Message) (DraftRece
 	}
 	var receipt DraftReceipt
 	if json.Unmarshal(raw, &receipt) != nil || !receipt.IsDraft || strings.TrimSpace(receipt.ID) == "" || strings.TrimSpace(receipt.ChangeKey) == "" {
-		return DraftReceipt{}, errors.New("Graph did not confirm draft creation")
+		return DraftReceipt{}, errors.New("draft creation was not confirmed by Graph")
 	}
 	return receipt, nil
 }

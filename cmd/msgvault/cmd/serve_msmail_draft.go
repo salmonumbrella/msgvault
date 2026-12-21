@@ -76,8 +76,7 @@ func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyT
 	if err != nil || primary != store.NormalizeIdentifierForCompare(source.Identifier) {
 		return draftReplyError("invalid_from", errors.New("the signed-in primary Graph mailbox must match the source and sender"))
 	}
-	out := msmailDraftOutput{Warnings: target.lint.Warnings}
-	out.SourceID = source.ID
+	out := msmailDraftOutput{SourceID: source.ID, Warnings: target.lint.Warnings}
 	receipt, err := client.CreateDraft(ctx, draft.Parsed)
 	if err != nil {
 		out.Status = "remote_unknown"
@@ -114,7 +113,7 @@ func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyT
 		a.logger.Log(evidence, level, "Graph draft saved", "draft_id", out.DraftID)
 	}
 	if err != nil {
-		return draftReplyError("output_failed", errors.New("Graph draft saved. Check the daemon log for the draft ID"))
+		return draftReplyError("output_failed", errors.New("draft saved in Graph. Check the daemon log for the draft ID"))
 	}
 	return nil
 }
