@@ -3,9 +3,11 @@ package synctechsms
 import (
 	"bytes"
 	"database/sql"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -172,7 +174,7 @@ func TestImporterImportsSMSMMSCallsAndIsIdempotent(t *testing.T) {
 	assert.Zero(t, summary.CallsImported)
 	assert.Len(t, summary.MessageIDs, 1)
 	assertMessageCount(t, f.Store, 4)
-	assertRawFormats(t, f.Store, RawFormat, 4)
+	assertRawFormats(t, f.Store, 4)
 	var processed, added int
 	require.NoError(f.Store.DB().QueryRowContext(t.Context(), `SELECT messages_processed, messages_added FROM sync_runs ORDER BY id DESC LIMIT 1`).Scan(&processed, &added))
 	assert.Equal(t, 5, processed)
@@ -208,7 +210,7 @@ func TestImporterContinuesWhenFTSUpsertFails(t *testing.T) {
 	require.NoError(t, err, "ImportPath")
 	assert.Equal(t, 1, summary.SMSImported, "summary = %#v", summary)
 	assertMessageCount(t, f.Store, 1)
-	assertRawFormats(t, f.Store, RawFormat, 1)
+	assertRawFormats(t, f.Store, 1)
 	if f.Store.FTS5Available() {
 		_, err = f.Store.DB().ExecContext(t.Context(), ftsSchema)
 		require.NoError(t, err)
@@ -329,10 +331,10 @@ func assertMessageCount(t *testing.T, st *store.Store, want int) {
 	require.Equal(t, want, got, "message count")
 }
 
-func assertRawFormats(t *testing.T, st *store.Store, format string, want int) {
+func assertRawFormats(t *testing.T, st *store.Store, want int) {
 	t.Helper()
 	var got int
-	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT COUNT(*) FROM message_raw WHERE raw_format = ?`), format).Scan(&got), "count raw formats")
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT COUNT(*) FROM message_raw WHERE raw_format = ?`), RawFormat).Scan(&got), "count raw formats")
 	require.Equal(t, want, got, "raw format count")
 }
 
@@ -565,4 +567,159 @@ func TestImporterRestoresAttachments(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "hello", string(data))
 	})
+}
+
+func rejectBadRecipients(t *testing.T, st *store.Store) string {
+	t.Helper()
+	ctx := t.Context()
+	drop := "DROP TRIGGER reject_recipient"
+	var err error
+	if st.IsPostgreSQL() {
+		_, err = st.DB().ExecContext(ctx, `CREATE FUNCTION reject_recipient() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				IF NEW.recipient_type = 'to' AND (SELECT subject FROM messages WHERE id = NEW.message_id) = 'bad' THEN
+					RAISE EXCEPTION 'rejected recipient';
+				END IF;
+				RETURN NEW;
+			END $$`)
+		require.NoError(t, err)
+		_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER reject_recipient BEFORE INSERT ON message_recipients
+			FOR EACH ROW EXECUTE FUNCTION reject_recipient()`)
+		drop += " ON message_recipients"
+	} else {
+		_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER reject_recipient BEFORE INSERT ON message_recipients
+			WHEN NEW.recipient_type = 'to' AND (SELECT subject FROM messages WHERE id = NEW.message_id) = 'bad'
+			BEGIN SELECT RAISE(ABORT, 'rejected recipient'); END`)
+	}
+	require.NoError(t, err)
+	return drop
+}
+
+func TestSMSBatchBoundsRejectedRecords(t *testing.T) {
+	f := storetest.New(t)
+	rejectBadRecipients(t, f.Store)
+	const rejected = 2 * smsBatchSize
+	var records strings.Builder
+	fmt.Fprintf(&records, `<smses count="%d">`, rejected+1)
+	for n := range rejected {
+		fmt.Fprintf(&records, `<sms address="+15550100001" date="%d" type="1" body="bad" />`, 1717214400000+int64(n)*1000)
+	}
+	records.WriteString(`<sms address="+15550100001" date="1717214600000" type="1" body="after" /></smses>`)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "sms.xml"), records.String())
+	imp := NewImporter(f.Store, ImportOptions{OwnerPhone: "+15550000001", IncludeSMS: true})
+	summary, err := imp.ImportPath(t.Context(), dir)
+	require.ErrorContains(t, err, fmt.Sprintf("rejected %d SMS records", rejected))
+	assert.Equal(t, smsErrorSampleSize, strings.Count(err.Error(), "rejected recipient"))
+	assert.Equal(t, 1, summary.SMSImported)
+	assertMessageCount(t, f.Store, 1)
+}
+
+func TestSMSBatchRollsBackOnlyFailedMessage(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	drop := rejectBadRecipients(t, f.Store)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "sms.xml"), `<smses count="3">
+  <sms address="+15550100001" date="1717214400000" type="1" body="before" />
+  <sms address="+15550100001" date="1717214401000" type="1" body="bad" />
+  <sms address="+15550100001" date="1717214402000" type="2" body="after" />
+</smses>`)
+	imp := NewImporter(f.Store, ImportOptions{OwnerPhone: "+15550000001", IncludeSMS: true})
+	summary, err := imp.ImportPath(ctx, dir)
+	require.ErrorContains(t, err, "rejected recipient")
+	assert.Equal(t, 2, summary.SMSImported)
+	assert.Equal(t, 2, summary.RecordsProcessed)
+	assert.Len(t, summary.MessageIDs, 2)
+	assertMessageCount(t, f.Store, 2)
+	assertRawFormats(t, f.Store, 2)
+	var processed, added int
+	require.NoError(t, f.Store.DB().QueryRowContext(ctx,
+		`SELECT messages_processed, messages_added FROM sync_runs WHERE status = 'failed'`).Scan(&processed, &added))
+	assert.Equal(t, 2, processed)
+	assert.Equal(t, 2, added)
+
+	_, err = f.Store.DB().ExecContext(ctx, drop)
+	require.NoError(t, err)
+	summary, err = imp.ImportPath(ctx, dir)
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.SMSImported)
+	assert.Len(t, summary.MessageIDs, 1)
+	assertMessageCount(t, f.Store, 3)
+}
+
+func TestSMSBatchDuplicateBeforeMalformedXML(t *testing.T) {
+	f := storetest.New(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "sms.xml"), `<smses count="3">
+  <sms address="+15550100001" date="1717214400000" type="1" body="same" />
+  <sms address="+15550100001" date="1717214400000" type="1" body="same" />
+  <sms address="+15550100001" date="1717214401000" type="1" body="last" />
+</broken>`)
+	imp := NewImporter(f.Store, ImportOptions{OwnerPhone: "+15550000001", IncludeSMS: true})
+	summary, err := imp.ImportPath(t.Context(), dir)
+	require.ErrorContains(t, err, "read messages XML")
+	assert.Equal(t, 3, summary.RecordsProcessed)
+	assert.Equal(t, 2, summary.SMSImported)
+	assert.Len(t, summary.MessageIDs, 2)
+	assertRawFormats(t, f.Store, 2)
+}
+
+func TestSMSBatchFailedCommitDoesNotAdvanceCheckpoint(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	// Let every message savepoint succeed and fail only at the outer commit.
+	_, err := f.Store.DB().ExecContext(ctx, `CREATE TABLE fail_commit (
+		missing BIGINT REFERENCES messages(id) DEFERRABLE INITIALLY DEFERRED
+	)`)
+	require.NoError(t, err)
+	wantErr := "FOREIGN KEY"
+	if f.Store.IsPostgreSQL() {
+		wantErr = "fail_commit_missing_fkey"
+		_, err = f.Store.DB().ExecContext(ctx, `CREATE FUNCTION defer_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN INSERT INTO fail_commit VALUES (-1); RETURN NEW; END $$`)
+		require.NoError(t, err)
+		_, err = f.Store.DB().ExecContext(ctx, `CREATE TRIGGER defer_failure AFTER INSERT ON messages
+			FOR EACH ROW EXECUTE FUNCTION defer_failure()`)
+	} else {
+		_, err = f.Store.DB().ExecContext(ctx, `CREATE TRIGGER defer_failure AFTER INSERT ON messages
+			BEGIN INSERT INTO fail_commit VALUES (-1); END`)
+	}
+	require.NoError(t, err)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "sms.xml"), `<smses count="1">
+  <sms address="+15550100001" date="1717214400000" type="1" body="uncommitted" />
+</smses>`)
+	imp := NewImporter(f.Store, ImportOptions{OwnerPhone: "+15550000001", IncludeSMS: true})
+	summary, err := imp.ImportPath(ctx, dir)
+	require.ErrorContains(t, err, wantErr)
+	assert.Empty(t, summary.MessageIDs)
+	assert.Zero(t, summary.SMSImported)
+	assert.Zero(t, summary.RecordsProcessed)
+	assertMessageCount(t, f.Store, 0)
+	var processed, added int
+	require.NoError(t, f.Store.DB().QueryRowContext(ctx,
+		`SELECT messages_processed, messages_added FROM sync_runs WHERE status = 'failed'`).Scan(&processed, &added))
+	assert.Zero(t, processed)
+	assert.Zero(t, added)
+}
+
+func TestSMSBatchSkipsMalformedRecords(t *testing.T) {
+	f := storetest.New(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "sms.xml"), `<smses count="4">
+  <sms address="+15550100001" date="1717214400000" type="1" body="before" />
+  <sms address=" " date="1717214401000" type="1" body="missing address" />
+  <sms address="+15550100001" date="1717214402000000" type="1" body="microseconds" />
+  <sms address="+15550100001" date="1717214403000" type="2" body="after" />
+</smses>`)
+	imp := NewImporter(f.Store, ImportOptions{OwnerPhone: "+15550000001", IncludeSMS: true})
+	summary, err := imp.ImportPath(t.Context(), dir)
+	require.ErrorContains(t, err, "missing SMS address")
+	require.ErrorContains(t, err, "marshal raw record")
+	assert.Equal(t, 2, summary.SMSImported)
+	assert.Equal(t, 2, summary.RecordsProcessed)
+	assert.Len(t, summary.MessageIDs, 2)
+	assertMessageCount(t, f.Store, 2)
+	assertRawFormats(t, f.Store, 2)
 }

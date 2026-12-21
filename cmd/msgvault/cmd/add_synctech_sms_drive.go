@@ -300,10 +300,10 @@ func runSynctechSMSDriveSourceWithClient(ctx context.Context, st *store.Store, s
 		}
 	}
 	if summary.FilesImported > 0 || len(summary.MessageIDs) > 0 {
-		// Records commit one at a time, so a cancel or failure partway
-		// through a file, even the first, still leaves saved messages whose
-		// conversations need current statistics. MessageIDs also holds an
-		// MMS message whose attachments failed after its row committed.
+		// SMS messages commit in batches, while MMS and calls commit individually.
+		// Even if the first file fails or is canceled, committed messages need
+		// current conversation statistics. MessageIDs includes MMS messages
+		// whose attachments failed after their rows committed.
 		if err := st.RecomputeConversationStatsContext(context.WithoutCancel(ctx), source.ID); err != nil {
 			return summary, errors.Join(importErr, fmt.Errorf("recompute conversation stats: %w", err))
 		}
