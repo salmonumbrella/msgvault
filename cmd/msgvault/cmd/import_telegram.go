@@ -28,9 +28,9 @@ func newImportTelegramCmd() *cobra.Command {
 "Machine-readable JSON" export directory.
 
 Chats, plain-text messages, senders, and exported media are copied into the
-local archive. The exporting user is taken from the export's
-personal_information; pass --me <numeric-id> to override it (required for
-single-chat exports, which do not identify the owner).
+local archive. For a full export, msgvault reads your Telegram user ID from
+personal_information.user_id. If you pass --me, it must match that ID.
+Single-chat exports omit the owner ID, so you must pass --me <numeric-id>.
 
 Service messages (membership changes, calls, pins) are not imported.
 Re-importing adds new messages, fills missing media and updates the text of
@@ -55,7 +55,7 @@ Examples:
 			return runImportTelegram(cmd, args[0], opts)
 		},
 	}
-	cmd.Flags().StringVar(&opts.Me, "me", "", "your numeric Telegram user ID (overrides the export's owner)")
+	cmd.Flags().StringVar(&opts.Me, "me", "", "your numeric Telegram user ID (required for single-chat exports and must match the owner of a full export)")
 	cmd.Flags().IntVar(&opts.Limit, "limit", 0, "maximum messages to add (0 imports all)")
 	cmd.Flags().BoolVar(&opts.NoDefaultIdentity, "no-default-identity", false, noDefaultIdentityHelp)
 	cmd.Flags().BoolVar(&opts.NoResume, "no-resume", false, "ignore any existing checkpoint and start fresh")

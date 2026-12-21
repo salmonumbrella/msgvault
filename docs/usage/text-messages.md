@@ -725,8 +725,10 @@ media you want to keep, and import the directory containing `result.json`:
 msgvault import-telegram /path/to/TelegramExport
 ```
 
-Full exports identify your account automatically. For a single-chat export,
-pass your numeric Telegram user ID with `--me`:
+Full exports identify your account automatically. If you pass `--me` and it
+differs from the export's owner ID, the import stops and reports both IDs.
+
+For a single-chat export, pass your numeric Telegram user ID with `--me`:
 
 ```bash
 msgvault import-telegram --me 482111 /path/to/chat-export
