@@ -2006,7 +2006,10 @@ CREATE TABLE IF NOT EXISTS chat_drafts (
     body TEXT NOT NULL,
     revision BIGINT NOT NULL CHECK (revision > 0),
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+    audience TEXT,
+    contact_id BIGINT,
+    channel TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_drafts_source

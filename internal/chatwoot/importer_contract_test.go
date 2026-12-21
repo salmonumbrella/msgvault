@@ -1,9 +1,11 @@
 package chatwoot
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -759,4 +761,69 @@ func TestImportContractRelatedMessageSubset(t *testing.T) {
 	queried, err := engine.GetMessage(t.Context(), id)
 	must.NoError(err)
 	checks.Nil(queried.RelatedMessageID)
+}
+
+func TestChatwootDraftDestinationRefresh(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	api := newContractAPI(t, 1000, nil)
+	api.AddMessage(13, 27, now())
+	api.AddMessage(14, 28, now())
+	api.ConversationMeta = map[int64]map[string]any{
+		13: {"sender": map[string]any{"id": 41, "name": "Example"}, "channel": "Channel::WebWidget"},
+	}
+	imp, source := contractRegister(t, st, api)
+	opts := ImportOptions{InboxID: 7, NoMedia: true}
+	first, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	require.Equal(t, 2, first.MessagesAdded)
+	keys := []string{"13", "14"}
+	before, err := st.ConversationMetadataRowsBatchContext(ctx, source.ID, keys)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	assert.JSONEq(t, `{"chatwoot":{"contact_id":41,"channel":"Channel::WebWidget"}}`, before["13"].Metadata.String)
+	assert.JSONEq(t, `{"chatwoot":{"contact_id":7}}`, before["14"].Metadata.String)
+	require.NoError(t, st.SetConversationMetadataContext(ctx, before["13"].ID, sql.NullString{Valid: true, String: `{"other":true,"chatwoot":{"contact_id":41,"channel":"Channel::WebWidget"}}`}))
+	api.Mu.Lock()
+	api.ConversationMeta[13] = map[string]any{"sender": map[string]any{"id": 42, "name": "Replacement"}, "channel": "Channel::Email"}
+	api.Mu.Unlock()
+	second, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	assert.Zero(t, second.MessagesProcessed)
+	after, err := st.ConversationMetadataRowsBatchContext(ctx, source.ID, keys)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"other":true,"chatwoot":{"contact_id":42,"channel":"Channel::Email"}}`, after["13"].Metadata.String)
+	assert.Equal(t, before["14"], after["14"])
+}
+
+func TestChatwootDraftDestinationTransactions(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	source, err := st.GetOrCreateSource(SourceType, "https://chat.example.test/accounts/3/inboxes/7")
+	require.NoError(t, err)
+	batch := []Conversation{{ID: 13, InboxID: 7}, {ID: 14, InboxID: 7}}
+	for i := range batch {
+		c := &batch[i]
+		c.Meta.Sender.ID = c.ID + 100
+		id, err := st.EnsureConversationWithType(source.ID, strconv.FormatInt(c.ID, 10), "direct_chat", "Example")
+		require.NoError(t, err)
+		require.NoError(t, st.SetChatwootDestinationContext(t.Context(), id, c.destination()))
+	}
+	previous := slog.Default()
+	var logs bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	refresh := func(want int) {
+		t.Helper()
+		logs.Reset()
+		imp := &Importer{store: st, destinations: map[int64]store.ChatwootDestination{}}
+		require.NoError(t, imp.refreshDestinations(t.Context(), source.ID, 7, batch))
+		assert.Len(t, imp.destinations, 2)
+		assert.Equal(t, 1, strings.Count(strings.ToLower(logs.String()), " from conversations "))
+		assert.Equal(t, want, strings.Count(logs.String(), "sql tx begin"))
+	}
+	refresh(0)
+	batch[0].Meta.Sender.ID = 201
+	batch[1].Meta.Sender.ID = 202
+	refresh(2)
+	refresh(0)
 }

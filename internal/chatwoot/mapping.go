@@ -202,9 +202,16 @@ func (imp *Importer) persistMessage(ctx context.Context, sourceID int64, c Conve
 		}
 	}
 	if !unchanged {
+		if _, archived := imp.destinations[c.ID]; !archived {
+			dest := c.destination()
+			data.Conversation.ChatwootDestination = &dest
+		}
 		messageID, err = imp.store.PersistMessageContext(ctx, data)
 		if err != nil {
 			return 0, err
+		}
+		if dest := data.Conversation.ChatwootDestination; dest != nil {
+			imp.destinations[c.ID] = *dest
 		}
 		if err = imp.store.RecomputeConversationStatsForMessageContext(ctx, messageID); err != nil {
 			return 0, err
