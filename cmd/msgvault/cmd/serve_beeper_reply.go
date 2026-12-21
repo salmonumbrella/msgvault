@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/msgvault/internal/beeper"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
@@ -41,7 +42,7 @@ func (a *storeAPIAdapter) beeperReplyNode(ctx context.Context, id int64, nativeI
 	if node != nil && json.Unmarshal(node.Raw, &raw) != nil {
 		raw = nil
 	}
-	if node == nil || raw != nil && raw.Type == "REACTION" {
+	if node == nil || beeper.IsRetiredBeeperSourceMessageID(node.SourceMessageID) || raw != nil && raw.Type == "REACTION" {
 		return nil, nil, draftReplyError("invalid_reply_target", fmt.Errorf("--reply-to must name an archived message in this chat: %w", store.ErrMessageNotFound))
 	}
 	return node, raw, nil

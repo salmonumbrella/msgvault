@@ -47,6 +47,7 @@ type fakeBeeperSend struct {
 	receiptChat  string
 	merged       bool
 	chatType     string // live chat type; empty means "single"
+	chatStatus   int
 	sendStatus   int
 	uploadStatus int
 	upload       string
@@ -75,6 +76,11 @@ func (f *fakeBeeperSend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = fmt.Fprintf(w, `{"id":%q,"chatID":%q,"timestamp":%q,"isDeleted":%t,"isHidden":%t}`, messageSendTestReply, messageSendTestChat, messageSendTestSentAt.Format(time.RFC3339), f.parentState == "deleted", f.parentState == "hidden")
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/chats/"+messageSendTestChat:
+		if f.chatStatus != 0 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(f.chatStatus)
+			return
+		}
 		merge := "null"
 		if f.merged {
 			merge = "{}"
@@ -619,5 +625,34 @@ func TestBeeperReplyParentTimeout(t *testing.T) {
 			_, err = f.store.LiveBeeperDraftContext(t.Context(), f.source.ID, messageSendTestChat)
 			assert.ErrorIs(t, err, store.ErrBeeperDraftNotFound)
 		})
+	}
+}
+
+func TestBeeperReplyChatUnavailable(t *testing.T) {
+	f := newMessageSendFixture(t, "direct_chat")
+	f.beeper.chatStatus = http.StatusServiceUnavailable
+	id := f.archiveReplyMessage(t, messageSendTestReply)
+	const body = "First\nSecond\n"
+	file := messageSendAttachment(t)
+	send, _, err := f.run(t, api.CLIRunRequest{}, "--body", body, "--file", file, "--reply-to", strconv.FormatInt(id, 10), "--require-thread")
+	assertBeeperDraftCode(t, err, "draft_required")
+	assert.Equal(t, file, send.File)
+	data, err := f.preview(t, nil, id, "--require-thread", "--json")
+	require.NoError(t, err)
+	var preview messageSendOutput
+	require.NoError(t, json.Unmarshal([]byte(data), &preview))
+	for _, output := range []messageSendOutput{preview, send} {
+		assert.Equal(t, "draft_required", output.Status)
+		assert.Equal(t, "chat_lookup_failed", output.Reason)
+		require.NotNil(t, output.Body)
+		assert.Equal(t, body, *output.Body)
+		require.NotNil(t, output.Placement)
+		assert.Equal(t, "thread", output.Placement.Requested)
+		assert.Nil(t, output.Placement.Reply)
+		assert.Nil(t, output.Placement.Thread)
+	}
+	require.NotEmpty(t, f.beeper.requests)
+	for _, request := range f.beeper.requests {
+		assert.Equal(t, "GET /v1/chats/"+messageSendTestChat, request)
 	}
 }

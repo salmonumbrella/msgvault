@@ -558,3 +558,29 @@ func TestBeeperReplyReassignedIDs(t *testing.T) {
 	assert.Equal(t, []beeperAncestor{{ID: ancestor, MessageID: "43"}}, fresh.Ancestors)
 	assert.Empty(t, fresh.Gap)
 }
+
+func TestBeeperReplyPartialReanchor(t *testing.T) {
+	f := newMessageSendFixture(t, "direct_chat")
+	parent := f.archiveReplyMessage(t, "old-parent")
+	ancestor := f.archiveReplyMessage(t, "old-ancestor")
+	require.NoError(t, f.store.SetMessageReplyContext(t.Context(), parent, ancestor))
+	_, err := f.store.ApplyBeeperReanchor(t.Context(), f.source.ID, store.BeeperReanchorApply{
+		SyncStateJSON: "{}", Rekeys: []store.BeeperMessageRekey{{MessageID: parent, NewSourceMessageID: messageSendTestReply}},
+	})
+	require.NoError(t, err)
+
+	_, err = f.preview(t, nil, ancestor, "--json")
+	assertBeeperDraftCode(t, err, "invalid_reply_target")
+	_, _, err = f.run(t, api.CLIRunRequest{}, "--body", "Yes", "--reply-to", strconv.FormatInt(ancestor, 10))
+	assertBeeperDraftCode(t, err, "invalid_reply_target")
+	assert.Empty(t, f.beeper.requests)
+
+	data, err := f.preview(t, nil, parent, "--json")
+	require.NoError(t, err)
+	assert.NotContains(t, data, "msgvault-invalidated:")
+	var output messageSendOutput
+	require.NoError(t, json.Unmarshal([]byte(data), &output))
+	require.NotNil(t, output.Placement)
+	assert.Empty(t, output.Placement.Ancestors)
+	assert.Equal(t, "missing", output.Placement.Gap)
+}
