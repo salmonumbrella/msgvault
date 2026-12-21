@@ -553,6 +553,7 @@ func graphRecurrence(g GraphEvent, e Event) []string {
 func GraphBriefEvidence(raw []byte) (*bool, string, error) {
 	var evidence struct {
 		GraphEvent
+
 		IsAllDay *bool `json:"isAllDay"`
 	}
 	if err := json.Unmarshal(raw, &evidence); err != nil {

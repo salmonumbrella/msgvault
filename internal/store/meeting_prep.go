@@ -309,9 +309,9 @@ func (s *Store) meetingGuestMatches(ctx context.Context, matches map[string]*per
 	}
 	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		emails := slices.Sorted(maps.Keys(matches))
-		points := make([]personCreateContactPoint, len(emails))
-		for i, email := range emails {
-			points[i] = personCreateContactPoint{kind: ContactAddressEmail, normalized: email}
+		points := make([]personCreateContactPoint, 0, len(emails)+len(phones))
+		for _, email := range emails {
+			points = append(points, personCreateContactPoint{kind: ContactAddressEmail, normalized: email})
 		}
 		for phone := range phones {
 			points = append(points, personCreateContactPoint{kind: ContactAddressPhone, normalized: phone})
