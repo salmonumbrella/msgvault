@@ -610,7 +610,7 @@ func (imp *Importer) BackfillMedia(ctx context.Context, opts ImportOptions) (*Im
 			// A gone chat falls through: the message fetch below observes it
 			// and clears the markers.
 		}
-		if isRetiredBeeperSourceMessageID(item.SourceMessageID) {
+		if IsRetiredBeeperSourceMessageID(item.SourceMessageID) {
 			archived, aerr := imp.store.GetBeeperArchivedMessageByID(ctx, src.ID, item.ConversationID, item.MessageID)
 			if aerr != nil && !errors.Is(aerr, sql.ErrNoRows) {
 				err = aerr
@@ -677,7 +677,8 @@ func (imp *Importer) BackfillMedia(ctx context.Context, opts ImportOptions) (*Im
 	return sum, nil
 }
 
-func isRetiredBeeperSourceMessageID(sourceMessageID string) bool {
+// IsRetiredBeeperSourceMessageID reports whether an archive key has replaced the provider ID.
+func IsRetiredBeeperSourceMessageID(sourceMessageID string) bool {
 	return strings.HasPrefix(sourceMessageID, "msgvault-invalidated:") ||
 		strings.HasPrefix(sourceMessageID, "msgvault-archive:")
 }

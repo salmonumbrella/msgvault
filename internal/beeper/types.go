@@ -111,6 +111,7 @@ type Chat struct {
 	Type             string           `json:"type"` // "single" | "group"
 	Participants     ChatParticipants `json:"participants"`
 	LastActivity     time.Time        `json:"lastActivity"`
+	Capabilities     jsontext.Value   `json:"capabilities,omitempty"`
 	// Draft is the composer draft as sent: absent, null, or an object.
 	Draft jsontext.Value `json:"draft"`
 }
@@ -374,4 +375,24 @@ func (sum *ImportSummary) failChat(chatID string, media bool, err error) {
 		cf.FetchErrors++
 	}
 	cf.LastError = err.Error()
+}
+
+// ReplyLevels decodes each capability independently. Only level 2 is full.
+// Unknown levels and missing fields stay nil, distinct from level zero.
+func (c Chat) ReplyLevels() (reply, thread *int) {
+	var fields struct {
+		Reply  jsontext.Value `json:"reply"`
+		Thread jsontext.Value `json:"thread"`
+	}
+	if json.Unmarshal(c.Capabilities, &fields) != nil {
+		return nil, nil
+	}
+	level := func(raw jsontext.Value) *int {
+		var value *int
+		if json.Unmarshal(raw, &value) != nil || value == nil || *value < -2 || *value > 2 {
+			return nil
+		}
+		return value
+	}
+	return level(fields.Reply), level(fields.Thread)
 }

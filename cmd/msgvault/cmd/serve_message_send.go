@@ -20,14 +20,15 @@ import (
 )
 
 type messageSendIntent struct {
-	Account     string
-	SourceID    int64
-	SourceIDSet bool
-	To          string
-	Body        string
-	File        string
-	ReplyTo     int64
-	JSON        bool
+	Account       string
+	SourceID      int64
+	SourceIDSet   bool
+	To            string
+	Body          string
+	File          string
+	ReplyTo       int64
+	RequireThread bool
+	JSON          bool
 }
 
 type messageSendOutput struct {
@@ -39,6 +40,9 @@ type messageSendOutput struct {
 	PendingMessageID string              `json:"pending_message_id,omitempty"`
 	ReplyToMessageID string              `json:"reply_to_message_id,omitempty"`
 	FileName         string              `json:"file_name,omitempty"`
+	Placement        *beeperPlacement    `json:"placement,omitempty"`
+	Body             *string             `json:"body,omitempty"`
+	File             string              `json:"file,omitempty"`
 	Warnings         []draftlint.Warning `json:"warnings,omitempty"`
 }
 
@@ -66,7 +70,7 @@ func parseMessageSendArgs(args []string) (messageSendIntent, error) {
 		seen[name] = true
 		// Boolean flags never take the next argument as their value.
 		switch name {
-		case "json", "verbose", "log-sql":
+		case "json", "verbose", "log-sql", "require-thread":
 			enabled := true
 			if hasValue {
 				var err error
@@ -74,8 +78,11 @@ func parseMessageSendArgs(args []string) (messageSendIntent, error) {
 					return invalidMessageSendArgs("--%s accepts one boolean value", name)
 				}
 			}
-			if name == "json" {
+			switch name {
+			case "json":
 				intent.JSON = enabled
+			case "require-thread":
+				intent.RequireThread = enabled
 			}
 			continue
 		}
@@ -113,6 +120,8 @@ func parseMessageSendArgs(args []string) (messageSendIntent, error) {
 	switch {
 	case (intent.Account == "") == !intent.SourceIDSet:
 		return invalidMessageSendArgs("give exactly one of --account or --source-id")
+	case seen["require-thread"] && intent.ReplyTo == 0:
+		return invalidMessageSendArgs("--require-thread needs --reply-to")
 	case intent.To == "":
 		return invalidMessageSendArgs("--to names the archived chat")
 	case seen["file"] && intent.File == "":
@@ -178,17 +187,6 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 		defer func() { _ = file.Close() }()
 		output.FileName = filepath.Base(file.Name())
 	}
-	var replyTo *store.APIMessage
-	if intent.ReplyTo != 0 {
-		replyTo, err = a.store.GetMessageContext(ctx, intent.ReplyTo)
-		if err != nil && !errors.Is(err, store.ErrMessageNotFound) {
-			return draftReplyError("provider_unavailable", err)
-		}
-		if err != nil || replyTo.SourceID != source.ID || replyTo.SourceConversationID != intent.To {
-			return draftReplyError("invalid_reply_target", errors.New("--reply-to must name an archived message in this chat"))
-		}
-		output.ReplyToMessageID = replyTo.SourceMessageID
-	}
 	client, err := a.beeperDraftClient()
 	if err != nil {
 		return err
@@ -198,6 +196,13 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 		return err
 	}
 	defer func() { _ = execution.Release() }()
+	var replyTo *store.BeeperReplyNode
+	if intent.ReplyTo != 0 {
+		replyTo, err = a.archivedBeeperReply(ctx, intent.ReplyTo, intent.RequireThread, &output)
+		if err != nil {
+			return err
+		}
+	}
 	err = a.store.WithChatDeliveryAdmissionContext(ctx, source.ID, intent.To, func(ctx context.Context) error {
 		return sendBeeperMessage(ctx, client, source, intent, replyTo, file, &output)
 	})
@@ -221,6 +226,10 @@ func (a *storeAPIAdapter) runCLIMessageSend(ctx context.Context, req api.CLIRunR
 		err = draftReplyError(code, err)
 	}
 	if err != nil {
+		if output.Placement != nil && output.Status == "draft_required" {
+			output.Body = &intent.Body
+			output.File = intent.File
+		}
 		stream = cliStreamStderr
 	}
 	if emitErr := emitMessageSend(emit, stream, intent.JSON, output); emitErr != nil && err == nil {
@@ -253,35 +262,55 @@ func openMessageSendFile(cwd, path string) (*os.File, error) {
 	return file, nil
 }
 
-// sendBeeperMessage checks the live chat and reply target, then uploads the
-// file and posts the message once. Only the final post can leave the outcome
-// unknown.
-func sendBeeperMessage(ctx context.Context, client *beeper.Client, source *store.Source, intent messageSendIntent, replyTo *store.APIMessage, file *os.File, output *messageSendOutput) error {
-	chat, err := client.GetChat(ctx, intent.To)
+func checkBeeperDestination(ctx context.Context, client *beeper.Client, source *store.Source, replyTo *store.BeeperReplyNode, output *messageSendOutput) error {
+	chat, err := client.GetChat(ctx, output.ChatID)
 	switch {
 	case errors.Is(err, beeper.ErrNotFound):
 		return draftReplyError("chat_not_found", err)
+	case err != nil && replyTo != nil:
+		output.Reason = "chat_lookup_failed"
+		return draftReplyError("draft_required", err)
 	case err != nil:
 		return draftReplyError("provider_unavailable", err)
-	case chat.ID != intent.To || chat.AccountID != source.Identifier:
+	case chat.ID != output.ChatID || chat.AccountID != source.Identifier:
 		return draftReplyError("provider_identity_mismatch", errors.New("beeper returned another chat"))
 	case chat.Merge != nil:
 		return draftReplyError("not_supported", errors.New("send to a member chat, not a merged chat"))
-	case !chat.IsDirect():
+	}
+	if replyTo != nil {
+		output.Placement.Reply, output.Placement.Thread = chat.ReplyLevels()
+	}
+	if !chat.IsDirect() {
 		// Archived route proof can be days old; a chat that has since become
 		// a group would reach recipients the delivery policy never admitted.
 		output.Reason = "chat_not_direct"
 		return draftReplyError("draft_required", errors.New("beeper no longer reports a direct chat"))
 	}
 	if replyTo != nil {
-		if err := client.VerifyArchivedMessage(ctx, intent.To, replyTo.SourceMessageID, replyTo.SentAt); err != nil {
-			code := "provider_unavailable"
-			if errors.Is(err, beeper.ErrNotFound) || errors.Is(err, beeper.ErrArchivedMessageMismatch) {
-				code = "invalid_reply_target"
-			}
-			return draftReplyError(code, err)
+		err := client.VerifyArchivedMessage(ctx, chat.AccountID, output.ChatID, replyTo.SourceMessageID, replyTo.SentAt)
+		if errors.Is(err, beeper.ErrNotFound) || errors.Is(err, beeper.ErrArchivedMessageMismatch) {
+			return draftReplyError("invalid_reply_target", err)
+		}
+		// An inconclusive parent lookup cannot undo a known placement refusal.
+		if reason := output.Placement.refusal(); reason != "" {
+			output.Reason = reason
+			return draftReplyError("draft_required", errors.New(reason))
+		}
+		if err != nil {
+			return draftReplyError("provider_unavailable", err)
 		}
 	}
+	return nil
+}
+
+// sendBeeperMessage checks the live chat and reply target, then uploads the
+// file and posts the message once. Only the final post can leave the outcome
+// unknown.
+func sendBeeperMessage(ctx context.Context, client *beeper.Client, source *store.Source, intent messageSendIntent, replyTo *store.BeeperReplyNode, file *os.File, output *messageSendOutput) error {
+	if err := checkBeeperDestination(ctx, client, source, replyTo, output); err != nil {
+		return err
+	}
+	var err error
 	params := beeper.SendParams{Text: intent.Body, ReplyToMessageID: output.ReplyToMessageID}
 	if file != nil {
 		if params.UploadID, err = client.UploadAsset(ctx, file, output.FileName); err != nil {
@@ -292,7 +321,11 @@ func sendBeeperMessage(ctx context.Context, client *beeper.Client, source *store
 	if err != nil {
 		return draftReplyError(beeperSendFailureCode(err, true), err)
 	}
-	output.ChatID, output.PendingMessageID = receipt.ChatID, receipt.PendingMessageID
+	output.PendingMessageID = receipt.PendingMessageID
+	if output.Placement != nil {
+		output.Placement.Link = client.ReplyLink(ctx, source.Identifier, intent.To, output.ReplyToMessageID, receipt)
+	}
+	output.ChatID = receipt.ChatID
 	return nil
 }
 
@@ -327,6 +360,15 @@ func emitMessageSend(emit func(api.CLIRunEvent) error, stream string, asJSON boo
 		fmt.Fprintf(&b, "reason: %s\n", textutil.SanitizeTerminal(output.Reason))
 	}
 	fmt.Fprintf(&b, "beeper chat: %s\n", textutil.SanitizeTerminal(output.ChatID))
+	if output.Placement != nil {
+		output.Placement.writeText(&b, output.ReplyToMessageID)
+	}
+	if output.Body != nil {
+		fmt.Fprintf(&b, "unsent draft:\n%s\n", textutil.SanitizeTerminalMultiline(*output.Body))
+	}
+	if output.File != "" {
+		output.FileName = output.File
+	}
 	if output.PersonUID != "" {
 		fmt.Fprintf(&b, "person: %s\n", textutil.SanitizeTerminal(output.PersonUID))
 	}
