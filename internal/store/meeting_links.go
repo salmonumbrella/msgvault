@@ -36,12 +36,14 @@ func ParseMeetingLinkRef(value string) (MeetingLinkRef, error) {
 	if hasKey {
 		var base string
 		base, identity, ok = calrecur.ParseInstanceID("event_" + key)
-		if !ok || base != "event" {
+		if !ok || base != "event" || identity == (calrecur.Identity{}) {
 			return MeetingLinkRef{}, errors.New("invalid occurrence key")
 		}
 	}
 	return MeetingLinkRef{Kind: kind, MessageID: id, Identity: identity}, nil
 }
+
+type meetingSourceConfigsKey struct{}
 
 func (s *Store) meetingEventRows(ctx context.Context, predicate string, args []any, budget *int) ([]CalendarEventRow, error) {
 	rows, err := queryCalendarEventRowsWithinBudget(ctx, s.meetingSQLReader(ctx), predicate, args, *budget)
@@ -49,19 +51,22 @@ func (s *Store) meetingEventRows(ctx context.Context, predicate string, args []a
 		return nil, err
 	}
 	*budget -= len(rows)
-	owners := make(map[int64]string)
+	configs, _ := ctx.Value(meetingSourceConfigsKey{}).(map[int64]calendarSourceConfig)
+	if configs == nil {
+		configs = make(map[int64]calendarSourceConfig)
+	}
 	for i := range rows {
-		owner, ok := owners[rows[i].SourceID]
+		source, ok := configs[rows[i].SourceID]
 		if !ok {
 			var config sql.NullString
 			err = s.meetingSQLReader(ctx).QueryRowContext(ctx, `SELECT sync_config FROM sources WHERE id=?`, rows[i].SourceID).Scan(&config)
 			if err != nil {
 				return nil, err
 			}
-			owner = calendarMailbox(config)
-			owners[rows[i].SourceID] = owner
+			source = parseCalendarSourceConfig(config)
+			configs[rows[i].SourceID] = source
 		}
-		rows[i].CalendarID = owner
+		rows[i].CalendarID = source.mailbox()
 	}
 	return rows, nil
 }

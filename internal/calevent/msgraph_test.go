@@ -294,3 +294,11 @@ func TestGraphAllDayDateReadsConvertedBounds(t *testing.T) {
 	assertions.Equal("2027-01-12", GraphAllDayDate(converted, "UTC", "Europe/Berlin"))
 	assertions.Equal("2027-01-12", GraphAllDayDate(converted, "tzone://Microsoft/Custom", "Europe/Berlin"))
 }
+
+func TestGraphBriefEvidenceIgnoresUnrelatedFields(t *testing.T) {
+	day, reply, err := GraphBriefEvidence([]byte(`{"isAllDay":false,"responseStatus":{"response":"tentativelyAccepted"},"exceptionOccurrences":[{"id":"edit","type":"exception","seriesMasterId":"weekly","originalStart":"2027-01-12T14:00:00Z","attendees":[{"emailAddress":{"address":"guest@example.com"}}]}]}`))
+	require.NoError(t, err)
+	require.NotNil(t, day)
+	assert.False(t, *day)
+	assert.Equal(t, "tentative", reply)
+}

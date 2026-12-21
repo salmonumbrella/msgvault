@@ -37,6 +37,9 @@ func TestCalendarEventsRoute(t *testing.T) {
 	srv.agentGrants = agentgrant.NewRegistry()
 	_, secret, _, err := srv.agentGrants.Issue("calendar", []agentgrant.Permission{agentgrant.PermissionCalendarWrite}, []agentgrant.SourceRef{{ID: 1, Type: "gcal", Identifier: "calendar@example.com"}}, time.Time{})
 	require.NoError(t, err)
+	_, readSecret, _, err := srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.PermissionCalendarEventRead}, []agentgrant.SourceRef{{ID: 1, Type: "gcal", Identifier: "calendar@example.com"}}, time.Time{})
+	require.NoError(t, err)
+	const prep = "/api/v1/calendar/events/evt:42/prep?include_internal=true"
 	path := "/api/v1/calendar/events?from=2027-03-01T00:00:00Z&to=2027-04-01T00:00:00Z"
 	for _, tc := range []struct {
 		name, path, token string
@@ -44,6 +47,13 @@ func TestCalendarEventsRoute(t *testing.T) {
 		status            int
 		want              string
 	}{
+		{"prep owner", prep, "", nil, 200, `"ref":"evt:42"`},
+		{"prep delegated", prep, readSecret, nil, http.StatusUnauthorized, `"error":"unauthorized"`},
+		{"prep remote", prep, "synthetic-reader-key", nil, 403, ""},
+		{"prep missing", prep, "", store.ErrCalendarOccurrenceNotFound, 404, "not_found"},
+		{"prep empty option", strings.TrimSuffix(prep, "true"), "", nil, 400, "invalid_argument"},
+		{"prep repeated option", prep + "&include_internal=false", "", nil, 400, "invalid_argument"},
+		{"prep invalid option", strings.Replace(prep, "true", "sometimes", 1), "", nil, 400, "invalid_argument"},
 		{"owner", path, "", nil, 200, `"message_id":42`},
 		{"delegated without calendar.event.read", path, secret, nil, 403, ""},
 		{"remote", path, "synthetic-reader-key", nil, 403, ""},
@@ -56,7 +66,7 @@ func TestCalendarEventsRoute(t *testing.T) {
 			backend.err = tc.err
 			before := backend.calls
 			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.path, nil)
-			if tc.name == "remote" {
+			if strings.HasSuffix(tc.name, "remote") {
 				r.Header.Set("X-Api-Key", tc.token)
 			} else if tc.token != "" {
 				r.Header.Set(apiprotocol.AgentTokenHeader, tc.token)
@@ -66,10 +76,13 @@ func TestCalendarEventsRoute(t *testing.T) {
 			w := httptest.NewRecorder()
 			srv.Router().ServeHTTP(w, r)
 			require.Equal(t, tc.status, w.Code, w.Body.String())
+			if tc.name == "prep owner" {
+				assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+			}
 			if tc.want != "" {
 				assert.Contains(t, w.Body.String(), tc.want)
 			}
-			if tc.status == 401 || tc.status == 403 {
+			if tc.status == 401 || tc.status == 403 || tc.want == "invalid_argument" {
 				assert.Equal(t, before, backend.calls)
 			}
 		})
@@ -242,4 +255,12 @@ func TestCalendarEventsVerificationMasking(t *testing.T) {
 			assertions.Equal("Bob", page.Occurrences[2].Attendees[0].DisplayName)
 		})
 	}
+}
+
+func (s *calendarEventsTestStore) PrepareMeetingContext(_ context.Context, ref string, include bool) (store.MeetingPrep, error) {
+	s.calls++
+	if !include {
+		return store.MeetingPrep{}, store.ErrInvalidActivityRequest
+	}
+	return store.MeetingPrep{Ref: ref}, s.err
 }

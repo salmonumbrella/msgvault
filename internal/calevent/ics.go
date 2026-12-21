@@ -73,15 +73,12 @@ func DecodeICS(raw, metadata []byte, calendarZone string) (Event, bool, error) {
 		return Event{}, false, nil
 	}
 	// A MIME-only cancellation can omit both METHOD and DTSTART in retained raw.
-	components, err := parseICS(raw, "", calendarZone, meta.Status == "cancelled")
+	component, err := storedICSComponent(raw, calendarZone, icsOptions{retainedCancellation: meta.Status == "cancelled"})
 	if err != nil {
 		return Event{}, false, err
 	}
-	if len(components) != 1 {
-		return Event{}, false, errors.New("stored ICS requires one VEVENT")
-	}
-	e := components[0].Event
-	e.ICalUID = components[0].UID
+	e := component.Event
+	e.ICalUID = component.UID
 	if meta.Status != "" {
 		e.Status = meta.Status
 		if e.Status == "cancelled" && e.Kind == kindException {
@@ -116,10 +113,33 @@ func encodeICSEvent(cal *ical.Calendar, zones []*ical.Component, event *ical.Com
 // byte for byte; each event of a larger file keeps its own VEVENT and the
 // shared calendar lines. An unsupported zone rejects the calendar.
 func ParseICS(raw []byte, method, calendarZone string) ([]ICSComponent, error) {
-	return parseICS(raw, method, calendarZone, false)
+	return parseICS(raw, method, calendarZone, icsOptions{})
 }
 
-func parseICS(raw []byte, method, calendarZone string, retainedCancellation bool) (out []ICSComponent, err error) {
+type icsOptions struct {
+	retainedCancellation    bool
+	preserveMissingResponse bool
+}
+
+// ICSBriefAttendees distinguishes absent PARTSTAT from explicit NEEDS-ACTION.
+// Ordinary calendar reads keep the RFC 5545 default for absent PARTSTAT.
+func ICSBriefAttendees(raw []byte, calendarZone string) ([]Attendee, error) {
+	component, err := storedICSComponent(raw, calendarZone, icsOptions{preserveMissingResponse: true})
+	return component.Event.Attendees, err
+}
+
+func storedICSComponent(raw []byte, calendarZone string, opts icsOptions) (ICSComponent, error) {
+	components, err := parseICS(raw, "", calendarZone, opts)
+	if err != nil {
+		return ICSComponent{}, err
+	}
+	if len(components) != 1 {
+		return ICSComponent{}, errors.New("stored ICS requires one VEVENT")
+	}
+	return components[0], nil
+}
+
+func parseICS(raw []byte, method, calendarZone string, opts icsOptions) (out []ICSComponent, err error) {
 	defer func() {
 		if recover() != nil {
 			out = nil
@@ -180,7 +200,7 @@ func parseICS(raw []byte, method, calendarZone string, retainedCancellation bool
 		if err := normalizeICSParams(comp.Props); err != nil {
 			return nil, fmt.Errorf("VEVENT %d: %w", index+1, err)
 		}
-		result, err := parseICSEvent(comp, method, loc, retainedCancellation)
+		result, err := parseICSEvent(comp, method, loc, opts)
 		if err != nil {
 			return nil, fmt.Errorf("VEVENT %d: %w", index+1, err)
 		}
@@ -304,7 +324,7 @@ func icsDuration(value string) (int, time.Duration, error) {
 	return int(days), time.Duration(secs) * time.Second, nil
 }
 
-func parseICSEvent(comp *ical.Component, method string, loc *time.Location, retainedCancellation bool) (ICSComponent, error) {
+func parseICSEvent(comp *ical.Component, method string, loc *time.Location, opts icsOptions) (ICSComponent, error) {
 	p := comp.Props
 	c := ICSComponent{OrganizerEmail: icsEmail(p.Get("ORGANIZER"))}
 	for name, target := range map[string]*string{"UID": &c.UID, "SUMMARY": &c.Summary, "DESCRIPTION": &c.Description, "LOCATION": &c.Location} {
@@ -340,7 +360,7 @@ func parseICSEvent(comp *ical.Component, method string, loc *time.Location, reta
 	if err != nil {
 		return ICSComponent{}, fmt.Errorf("DTSTART: %w", err)
 	}
-	if start.IsZero() && e.Status != "cancelled" && !retainedCancellation {
+	if start.IsZero() && e.Status != "cancelled" && !opts.retainedCancellation {
 		return ICSComponent{}, errors.New("active event requires DTSTART")
 	}
 	end, endAllDay, err := icsTime(p.Get("DTEND"), loc)
@@ -500,7 +520,11 @@ func parseICSEvent(comp *ical.Component, method string, loc *time.Location, reta
 			rsvp = "declined"
 		case "TENTATIVE":
 			rsvp = "tentative"
-		case "", "NEEDS-ACTION":
+		case "":
+			if !opts.preserveMissingResponse {
+				rsvp = "needs_action"
+			}
+		case "NEEDS-ACTION":
 			rsvp = "needs_action"
 		}
 		e.Attendees = append(e.Attendees, Attendee{Email: email, DisplayName: textutil.ReplaceNUL(a.Params.Get("CN")), Role: role, RSVP: rsvp})

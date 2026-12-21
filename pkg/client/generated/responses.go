@@ -181,6 +181,22 @@ type ListCalendarEventsErrorResponseJSON503 = ErrorResponse
 
 type ListCalendarEventsErrorResponseJSONDefault = ErrorResponse
 
+type PrepareMeetingResponse = MeetingPrep
+
+type PrepareMeetingErrorResponse = ErrorResponse
+
+type PrepareMeetingErrorResponseJSON = ErrorResponse
+
+type PrepareMeetingErrorResponseJSON403 = ErrorResponse
+
+type PrepareMeetingErrorResponseJSON404 = ErrorResponse
+
+type PrepareMeetingErrorResponseJSON500 = ErrorResponse
+
+type PrepareMeetingErrorResponseJSON503 = ErrorResponse
+
+type PrepareMeetingErrorResponseJSONDefault = ErrorResponse
+
 type SaveCardDAVAccountResponse = CardDAVAccountResponse
 
 type SaveCardDAVAccountErrorResponse = ErrorResponse
@@ -4724,6 +4740,20 @@ type ListCalendarEventsResp struct {
 	JSON500      *ListCalendarEventsErrorResponseJSON500
 	JSON503      *ListCalendarEventsErrorResponseJSON503
 	JSONDefault  *ListCalendarEventsErrorResponseJSONDefault
+}
+
+type PrepareMeetingResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *PrepareMeetingResponse
+	JSON400      *PrepareMeetingErrorResponse
+	JSON401      *PrepareMeetingErrorResponseJSON
+	JSON403      *PrepareMeetingErrorResponseJSON403
+	JSON404      *PrepareMeetingErrorResponseJSON404
+	JSON500      *PrepareMeetingErrorResponseJSON500
+	JSON503      *PrepareMeetingErrorResponseJSON503
+	JSONDefault  *PrepareMeetingErrorResponseJSONDefault
 }
 
 type SaveCardDAVAccountResp503Headers struct {

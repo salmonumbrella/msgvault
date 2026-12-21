@@ -13,3 +13,7 @@ func (a *storeAPIAdapter) ListCalendarOccurrencesContext(ctx context.Context, fr
 }
 
 var _ api.CalendarEventStore = (*storeAPIAdapter)(nil)
+
+func (a *storeAPIAdapter) PrepareMeetingContext(ctx context.Context, ref string, includeInternal bool) (store.MeetingPrep, error) {
+	return a.store.PrepareMeetingContext(ctx, ref, includeInternal)
+}

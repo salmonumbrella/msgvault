@@ -11,6 +11,7 @@ import (
 const ToolListCalendarEvents = "list_calendar_events"
 
 type CalendarEventsBackend interface {
+	PrepareMeetingContext(ctx context.Context, ref string, includeInternal bool) (store.MeetingPrep, error)
 	ListCalendarOccurrencesContext(ctx context.Context, from, to time.Time) (store.CalendarOccurrencePage, error)
 }
 
@@ -54,4 +55,33 @@ func (h *handlers) listCalendarEvents(ctx context.Context, req toolRequest) (*to
 		return toolErrorResult(err.Error()), nil
 	}
 	return jsonResult(page)
+}
+
+const ToolPrepareMeeting = "prepare_meeting"
+
+func prepareMeetingDefinition() toolDefinition {
+	d := readDefinition(ToolPrepareMeeting, untrustedCalendarContent+" Select up to eight saved people for an archived calendar occurrence (owner only). Fetch card_refs in order with get_person_card.",
+		closedObject(map[string]*jsonschema.Schema{
+			"ref":              stringSchema("Occurrence ref from list_calendar_events"),
+			"include_internal": booleanSchema("Preserve invitation order across domains"),
+		}, "ref"), outputSchemaFor[store.MeetingPrep](), (*handlers).prepareMeeting)
+	d.availability = func(c catalogCapabilities) bool { return c.meetingPrep }
+	return d
+}
+
+func (h *handlers) prepareMeeting(ctx context.Context, req toolRequest) (*toolResult, error) {
+	if h.delegatedOnly || h.calEvents == nil {
+		return toolErrorResult("Meeting preparation requires owner access"), nil
+	}
+	args := req.GetArguments()
+	ref, _ := args["ref"].(string)
+	if ref == "" {
+		return toolErrorResult("ref is required"), nil
+	}
+	include, _ := args["include_internal"].(bool)
+	result, err := h.calEvents.PrepareMeetingContext(ctx, ref, include)
+	if err != nil {
+		return toolErrorResult(err.Error()), nil
+	}
+	return jsonResult(result)
 }

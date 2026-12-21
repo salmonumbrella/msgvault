@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-16"
+last_edited: "2026-12-19"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -2864,6 +2864,28 @@ cancelled copy. JSON carries the series master ID separately in
 events that could not be expanded. If the query is too broad, narrow the date window.
 This command rejects `--account`, `--dry-run`, `--read-only`, and
 `--send-updates`.
+
+Use the occurrence ref from that list to prepare a meeting as the archive owner.
+
+```bash
+msgvault calendar prep evt:377@20270302T170000Z [--include-internal] [--json]
+```
+
+Preparation skips cancelled events, all-day events and invitations you declined.
+Missing all-day information or an unknown owner response produces a warning.
+The result counts excluded owners, rooms, missing addresses, declined guests
+and duplicates. It includes separate organizers, tentative guests and guests
+who have yet to respond.
+
+Up to eight saved people get card numbers. External guests come first.
+Internal guests share an exact domain with one of your confirmed account
+addresses. This includes shared providers such as Gmail, so another Gmail
+user counts as internal if you have a confirmed Gmail address. Internal guests
+fill remaining slots, including all eight for an internal-only meeting.
+Use `--include-internal` to assign slots in invitation order across both groups
+without changing how guests are classified.
+Pass each JSON `card_refs` entry in order to `msgvault person card`.
+Guests without a unique saved profile stay listed with their match status.
 
 For live Google Calendar changes, see
 [Calendar event setup](usage/calendar.md#control-events) for consent and source

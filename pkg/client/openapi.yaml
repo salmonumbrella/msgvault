@@ -8900,6 +8900,29 @@ components:
         - cache_revision
         - search_provenance
       type: object
+    MeetingGuest:
+      properties:
+        display_name:
+          type: string
+        email:
+          type: string
+        match:
+          type: string
+        role:
+          type: string
+        rsvp:
+          type: string
+        selection:
+          format: int64
+          type: integer
+      required:
+        - email
+        - display_name
+        - rsvp
+        - role
+        - match
+        - selection
+      type: object
     MeetingImportRequest:
       additionalProperties: false
       properties:
@@ -9007,6 +9030,77 @@ components:
           description: International phone number starting with + or 00; normalized to E.164
           maxLength: 64
           type: string
+      type: object
+    MeetingPrep:
+      properties:
+        card_refs:
+          items:
+            type: string
+          type: array
+        decision:
+          type: string
+        excluded:
+          $ref: "#/components/schemas/MeetingPrepExclusions"
+        external:
+          items:
+            $ref: "#/components/schemas/MeetingGuest"
+          type: array
+        internal:
+          items:
+            $ref: "#/components/schemas/MeetingGuest"
+          type: array
+        internal_count:
+          format: int64
+          type: integer
+        overflow:
+          format: int64
+          type: integer
+        ref:
+          type: string
+        skipped:
+          type: string
+        subject:
+          type: string
+        warnings:
+          items:
+            type: string
+          type: array
+      required:
+        - ref
+        - subject
+        - decision
+        - skipped
+        - warnings
+        - excluded
+        - external
+        - internal
+        - internal_count
+        - card_refs
+        - overflow
+      type: object
+    MeetingPrepExclusions:
+      properties:
+        declined_guests:
+          format: int64
+          type: integer
+        duplicates:
+          format: int64
+          type: integer
+        missing_addresses:
+          format: int64
+          type: integer
+        owners:
+          format: int64
+          type: integer
+        rooms:
+          format: int64
+          type: integer
+      required:
+        - owners
+        - rooms
+        - missing_addresses
+        - declined_guests
+        - duplicates
       type: object
     MeetingRecord:
       properties:
@@ -19522,7 +19616,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.114.0
+  version: 5.115.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:
@@ -20640,6 +20734,75 @@ paths:
       security:
         - apiKey: []
       summary: List archived calendar occurrences
+      tags:
+        - Calendar
+  /api/v1/calendar/events/{ref}/prep:
+    get:
+      operationId: prepareMeeting
+      parameters:
+        - description: Archived calendar occurrence reference
+          in: path
+          name: ref
+          required: true
+          schema:
+            type: string
+        - description: Preserve invitation order across domains
+          in: query
+          name: include_internal
+          schema:
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeetingPrep"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Select person cards for a calendar occurrence (owner only)
       tags:
         - Calendar
   /api/v1/carddav/account:

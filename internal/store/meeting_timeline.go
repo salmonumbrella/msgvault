@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/msgvault/internal/calevent"
 	"go.kenn.io/msgvault/internal/calrecur"
 )
 
@@ -28,9 +29,32 @@ type TimelinePersonMeeting struct {
 // not match any visible archived calendar occurrence.
 var ErrCalendarOccurrenceNotFound = errors.New("calendar occurrence not found")
 
+func graphExDate(line string) bool {
+	return strings.HasPrefix(line, "EXDATE:") || strings.HasPrefix(line, "EXDATE;")
+}
+
+// Graph projects cancelledOccurrences as local EXDATEs. Other providers
+// can exclude dates for reasons unrelated to cancellation.
+func (s *Store) graphOccurrenceCancelled(ctx context.Context, row CalendarEventRow, identity calrecur.Identity) (bool, error) {
+	set, _, _, err := prepareCalendarRecurrence(row.Event)
+	// Leave invalid recurrence data to the normal expansion path.
+	if err == nil && slices.Contains(set.ExDates, identity) {
+		var graph bool
+		err = s.meetingSQLReader(ctx).QueryRowContext(ctx,
+			"SELECT EXISTS (SELECT 1 FROM message_raw WHERE message_id = ? AND raw_format = ?)",
+			row.MessageID, calevent.MSGraphRawFormat).Scan(&graph)
+		return graph, err
+	}
+	return false, nil
+}
+
 // GetCalendarOccurrenceContext resolves a single evt:<id>[@key] reference within
 // the caller's source scope without scanning unrelated calendar series.
 func (s *Store) GetCalendarOccurrenceContext(ctx context.Context, rawRef string) (CalendarOccurrence, error) {
+	return s.calendarOccurrence(ctx, rawRef, false)
+}
+
+func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCancelled bool) (CalendarOccurrence, error) {
 	ref, err := ParseMeetingLinkRef(rawRef)
 	if err != nil || ref.Kind != meetingRefEvent {
 		return CalendarOccurrence{}, fmt.Errorf("%w: invalid calendar event reference", ErrInvalidActivityRequest)
@@ -42,7 +66,7 @@ func (s *Store) GetCalendarOccurrenceContext(ctx context.Context, rawRef string)
 	defer release()
 
 	budget := calrecur.RequestReadBudget
-	key, err := s.meetingOccurrenceKey(ctx, endpointFromRef(ref), &budget)
+	key, row, err := s.resolveMeetingOccurrence(ctx, endpointFromRef(ref), &budget, true)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return CalendarOccurrence{}, ErrCalendarOccurrenceNotFound
@@ -52,14 +76,15 @@ func (s *Store) GetCalendarOccurrenceContext(ctx context.Context, rawRef string)
 		}
 		return CalendarOccurrence{}, err
 	}
-	rows, err := s.meetingEventRows(ctx, "e.message_id = ?", []any{key.ID}, &budget)
-	if err != nil {
-		return CalendarOccurrence{}, err
+	rows := []CalendarEventRow{row}
+	// Prep needs only the cancellation decision. A sparse tombstone may
+	// have no bounds to expand, but its direct reference is already validated.
+	if allowCancelled && row.Event.Kind != calendarSeriesKind && row.Event.Status == calendarCancelledStatus {
+		occ, _ := untimedMeetingCopy(row)
+		occ.Ref = key.ref()
+		return occ, nil
 	}
-	if len(rows) == 0 {
-		return CalendarOccurrence{}, ErrCalendarOccurrenceNotFound
-	}
-	row := rows[0]
+	cancelled := allowCancelled && row.Event.Status == calendarCancelledStatus
 	var page CalendarOccurrencePage
 	identity := ref.Identity
 	if identity == (calrecur.Identity{}) && row.Event.Original != nil {
@@ -70,22 +95,71 @@ func (s *Store) GetCalendarOccurrenceContext(ctx context.Context, rawRef string)
 		if parseErr != nil {
 			return CalendarOccurrence{}, fmt.Errorf("%w: invalid occurrence date", ErrInvalidActivityRequest)
 		}
-		page, err = s.meetingExpandWindow(ctx, rows, at.Add(-48*time.Hour), at.Add(48*time.Hour), &budget)
-	} else if row.Event.Start != nil {
-		page, err = s.meetingExpandWindow(ctx, rows, row.Event.Start.Add(-24*time.Hour), row.Event.Start.Add(24*time.Hour), &budget)
-	} else if identity != (calrecur.Identity{}) {
-		// Expand sparse recurring-event exceptions (such as cancellations with
-		// originalStartTime and no start/end) together with their related master
-		// so inherited occurrence bounds and metadata are populated.
-		at, parseErr := meetingIdentityTime(identity)
-		if parseErr != nil {
-			return CalendarOccurrence{}, fmt.Errorf("%w: invalid occurrence date", ErrInvalidActivityRequest)
+		from, to := at.Add(-48*time.Hour), at.Add(48*time.Hour)
+		if allowCancelled && slices.ContainsFunc(row.Event.Recurrence, graphExDate) {
+			excluded, err := s.graphOccurrenceCancelled(ctx, row, identity)
+			if err != nil {
+				return CalendarOccurrence{}, err
+			}
+			if excluded {
+				cancelled = true
+				rows[0].Event.Recurrence = slices.DeleteFunc(slices.Clone(row.Event.Recurrence), graphExDate)
+			}
 		}
-		page, err = s.meetingExpandWindow(ctx, rows, at.Add(-48*time.Hour), at.Add(48*time.Hour), &budget)
-	} else if row.Event.End != nil {
-		page, err = s.meetingExpandWindow(ctx, rows, row.Event.End.Add(-24*time.Hour), row.Event.End.Add(24*time.Hour), &budget)
+		if cancelled {
+			// resolveMeetingOccurrence already redirected explicit edits. Validate
+			// the remaining key against the original rule on a local copy.
+			rows[0].Event.Status = ""
+			rows[0].DeletedFromSource = false
+			page, err = s.expandCalendarRows(ctx, rows, from, to, false, &budget)
+		} else {
+			page, err = s.meetingExpandWindow(ctx, rows, from, to, &budget)
+		}
 	} else {
-		page, err = s.expandCalendarRows(ctx, rows, time.Time{}, time.Time{}, false, &budget)
+		var from, to time.Time
+		switch {
+		case row.Event.Start != nil:
+			from, to = row.Event.Start.Add(-24*time.Hour), row.Event.Start.Add(24*time.Hour)
+		case identity != (calrecur.Identity{}):
+			// Sparse exceptions inherit bounds from their series.
+			at, parseErr := meetingIdentityTime(identity)
+			if parseErr != nil {
+				return CalendarOccurrence{}, fmt.Errorf("%w: invalid occurrence date", ErrInvalidActivityRequest)
+			}
+			from, to = at.Add(-48*time.Hour), at.Add(48*time.Hour)
+		case row.Event.End != nil:
+			from, to = row.Event.End.Add(-24*time.Hour), row.Event.End.Add(24*time.Hour)
+		}
+		if allowCancelled && row.Event.Kind == calendarExceptionKind && row.Event.Original != nil {
+			rows, err = s.meetingRelatedRows(ctx, rows, from, to, &budget)
+			if err != nil {
+				return CalendarOccurrence{}, err
+			}
+			// Graph can cancel an edit before sync marks it deleted.
+			// Check the master already loaded for expansion.
+			for _, master := range rows {
+				if master.Event.Kind != calendarSeriesKind || !slices.ContainsFunc(master.Event.Recurrence, graphExDate) {
+					continue
+				}
+				excluded, err := s.graphOccurrenceCancelled(ctx, master, *row.Event.Original)
+				if err != nil {
+					return CalendarOccurrence{}, err
+				}
+				if excluded {
+					occ, _ := untimedMeetingCopy(row)
+					occ.Ref, occ.Status = key.ref(), calendarCancelledStatus
+					return occ, nil
+				}
+			}
+			page, err = s.expandCalendarRows(ctx, rows, from, to, false, &budget)
+			if err == nil && budget < 0 {
+				return CalendarOccurrence{}, calendarRecurrenceBudgetError()
+			}
+		} else if from.IsZero() && to.IsZero() {
+			page, err = s.expandCalendarRows(ctx, rows, from, to, false, &budget)
+		} else {
+			page, err = s.meetingExpandWindow(ctx, rows, from, to, &budget)
+		}
 	}
 	if err != nil {
 		return CalendarOccurrence{}, err
@@ -106,10 +180,13 @@ func (s *Store) GetCalendarOccurrenceContext(ctx context.Context, rawRef string)
 	wantRef := key.ref()
 	for _, occ := range page.Occurrences {
 		if occ.Ref == wantRef {
+			if cancelled {
+				occ.Status = calendarCancelledStatus
+			}
 			return checkBounds(occ)
 		}
 		// Single events and exceptions already had their occurrence key validated
-		// by meetingOccurrenceKey above, so matching by MessageID accepts valid
+		// by resolveMeetingOccurrence above, so matching by MessageID accepts valid
 		// keyed single-event refs (evt:<id>@<key>) and exception refs.
 		if row.Event.Kind != calendarSeriesKind && occ.MessageID == key.ID {
 			return checkBounds(occ)

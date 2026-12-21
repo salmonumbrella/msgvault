@@ -67,3 +67,32 @@ func TestCalendarEventsTool(t *testing.T) {
 		})
 	}
 }
+
+func (s *calendarEventsTestBackend) PrepareMeetingContext(_ context.Context, ref string, include bool) (store.MeetingPrep, error) {
+	s.calls++
+	if !include || ref != "evt:7" {
+		return store.MeetingPrep{}, store.ErrInvalidActivityRequest
+	}
+	return store.MeetingPrep{Ref: ref, Decision: "prepare", CardRefs: []string{"person:8"}}, nil
+}
+
+func TestPrepareMeetingTool(t *testing.T) {
+	backend := &calendarEventsTestBackend{}
+	opts := ServeOptions{Engine: &querytest.MockEngine{}, CalEvents: backend, Families: &ArchiveFamilies{CalendarRecords: true}}
+	assert.Contains(t, toolsByName(t, rawListTools(t, opts, false)), ToolPrepareMeeting)
+	args := map[string]any{"ref": "evt:7", "include_internal": true}
+	result := rawCallTool(t, opts, ToolPrepareMeeting, args)
+	require.NotEqual(t, true, result["isError"], fmt.Sprint(result))
+	assert.Contains(t, fmt.Sprint(result), "person:8")
+	opts.Families = &ArchiveFamilies{Meetings: true}
+	assert.NotContains(t, toolsByName(t, rawListTools(t, opts, false)), ToolPrepareMeeting)
+	opts.Families = &ArchiveFamilies{CalendarRecords: true}
+	opts.DelegatedOnly = true
+	opts.GrantPermissions = []string{"calendar.event.read"}
+	assert.NotContains(t, toolsByName(t, rawListTools(t, opts, false)), ToolPrepareMeeting)
+	h := &handlers{delegatedOnly: true, calEvents: backend}
+	denied, err := h.prepareMeeting(t.Context(), toolRequest{arguments: args})
+	require.NoError(t, err)
+	assert.True(t, denied.isError)
+	assert.Equal(t, 1, backend.calls)
+}
