@@ -22,18 +22,10 @@ type stateSource struct {
 }
 
 // RefreshConversationState uses an unfiltered listing even on incremental imports.
-func (i *Importer) RefreshConversationState(ctx context.Context, accounts []string, explicit bool) error {
-	if len(accounts) == 0 {
-		return nil
-	}
+func (i *Importer) RefreshConversationState(ctx context.Context, accounts []*store.Source, explicit bool) error {
 	var errs []error
 	var sources []stateSource
-	for _, account := range accounts {
-		src, err := i.store.GetSourceByTypeAndIdentifier(ctx, "beeper", account)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
+	for _, src := range accounts {
 		held, err := i.store.ListSourceConversationIDsContext(ctx, src.ID)
 		if err != nil {
 			errs = append(errs, err)
@@ -50,7 +42,7 @@ func (i *Importer) RefreshConversationState(ctx context.Context, accounts []stri
 			}
 		}
 		if len(ids) > 0 {
-			sources = append(sources, stateSource{src.ID, account, ids})
+			sources = append(sources, stateSource{src.ID, src.Identifier, ids})
 		}
 	}
 	if len(sources) == 0 {

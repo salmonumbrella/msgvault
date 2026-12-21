@@ -136,6 +136,55 @@ func liveExploreFixture(t *testing.T) sqliteExploreFixture {
 	return sqliteExploreFixture{live, b.BuildEngine(), st, path}
 }
 
+func TestSQLiteExploreConversationStateRelation(t *testing.T) {
+	fixture := liveExploreFixture(t)
+	_, err := fixture.store.DB().ExecContext(t.Context(), `INSERT INTO provider_conversation_observations
+ (conversation_id, is_archived, unread_count, changed_at) VALUES (900, 1, 2, ?)`, time.Now())
+	require.NoError(t, err)
+
+	unfiltered := ExploreRequest{}
+	assert.NotContains(t, buildLiveExploreEntryCore(unfiltered, ""), "provider_conversation_observations")
+	page, err := fixture.live.Explore(t.Context(), unfiltered)
+	require.NoError(t, err)
+	var found, foundUnknown bool
+	for _, row := range page.Rows {
+		if row.ConversationID != nil && *row.ConversationID == 901 {
+			foundUnknown = true
+			assert.Equal(t, "unknown", row.InboxState)
+			assert.Equal(t, "unknown", row.ReadState)
+		}
+		if row.ConversationID != nil && *row.ConversationID == 900 {
+			found = true
+			assert.Equal(t, "outside", row.InboxState)
+			assert.Equal(t, "unread", row.ReadState)
+		}
+	}
+	assert.True(t, found)
+	assert.True(t, foundUnknown)
+
+	for _, filter := range []Context{{InboxStates: []string{"outside"}}, {ReadStates: []string{"unread"}}} {
+		request := ExploreRequest{Context: filter}
+		assert.Contains(t, buildLiveExploreEntryCore(request, ""), "provider_conversation_observations")
+		page, err := fixture.live.Explore(t.Context(), request)
+		require.NoError(t, err)
+		var matched bool
+		for _, row := range page.Rows {
+			if row.ConversationID != nil {
+				assert.NotEqual(t, int64(901), *row.ConversationID)
+			}
+			if len(filter.InboxStates) > 0 {
+				assert.NotEqual(t, "unknown", row.InboxState)
+			} else {
+				assert.NotEqual(t, "unknown", row.ReadState)
+			}
+			if row.ConversationID != nil && *row.ConversationID == 900 {
+				matched = true
+			}
+		}
+		assert.True(t, matched)
+	}
+}
+
 func TestSQLiteExploreMatchesCache(t *testing.T) {
 	t.Parallel()
 	fixture := liveExploreFixture(t)

@@ -83,10 +83,9 @@ Examples:
 			var stateErr error
 			if !jobctx.StopRequested(ctx) {
 				eligible, filterErr := filterBeeperStateAccounts(ctx, s, accountIDs)
-				stateErr = filterErr
-				stateErr = errors.Join(stateErr, imp.RefreshConversationState(ctx, eligible, len(syncBeeperAccounts) > 0))
+				stateErr = errors.Join(filterErr, imp.RefreshConversationState(ctx, eligible, len(syncBeeperAccounts) > 0))
 				if stateErr != nil {
-					stateErr = fmt.Errorf("Beeper conversation state: %w", stateErr)
+					stateErr = fmt.Errorf("beeper conversation state: %w", stateErr)
 				}
 			}
 
@@ -403,11 +402,16 @@ func filterBeeperReanchorMarkedAccounts(
 	s *store.Store,
 	accountIDs []string,
 ) ([]string, error) {
-	return filterBeeperAccounts(ctx, s, accountIDs, true)
+	sources, err := filterBeeperAccounts(ctx, s, accountIDs, true)
+	eligible := make([]string, 0, len(sources))
+	for _, source := range sources {
+		eligible = append(eligible, source.Identifier)
+	}
+	return eligible, err
 }
 
-func filterBeeperStateAccounts(ctx context.Context, s *store.Store, accountIDs []string) ([]string, error) {
-	var eligible []string
+func filterBeeperStateAccounts(ctx context.Context, s *store.Store, accountIDs []string) ([]*store.Source, error) {
+	var eligible []*store.Source
 	var errs []error
 	for _, account := range accountIDs {
 		accounts, err := filterBeeperAccounts(ctx, s, []string{account}, false)
@@ -417,8 +421,8 @@ func filterBeeperStateAccounts(ctx context.Context, s *store.Store, accountIDs [
 	return eligible, errors.Join(errs...)
 }
 
-func filterBeeperAccounts(ctx context.Context, s *store.Store, accountIDs []string, scheduled bool) ([]string, error) {
-	eligible := make([]string, 0, len(accountIDs))
+func filterBeeperAccounts(ctx context.Context, s *store.Store, accountIDs []string, scheduled bool) ([]*store.Source, error) {
+	eligible := make([]*store.Source, 0, len(accountIDs))
 	for _, accountID := range accountIDs {
 		source, err := s.GetSourceByTypeAndIdentifier(ctx, sourceTypeBeeper, accountID)
 		if err != nil {
@@ -443,7 +447,7 @@ func filterBeeperAccounts(ctx context.Context, s *store.Store, accountIDs []stri
 				"reason", reason)
 			continue
 		}
-		eligible = append(eligible, accountID)
+		eligible = append(eligible, source)
 	}
 	return eligible, nil
 }

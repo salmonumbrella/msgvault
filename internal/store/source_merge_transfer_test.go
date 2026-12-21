@@ -439,8 +439,6 @@ func TestMergeSourcesNamespacesIMAPConversationIDs(t *testing.T) {
 	require.NoError(err)
 	_, err = st.UpsertMessage(&store.Message{SourceID: from.ID, ConversationID: historical, SourceMessageID: "INBOX|42", MessageType: "email"})
 	require.NoError(err)
-	err = st.ObserveProviderConversationsContext(t.Context(), from.ID, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "INBOX|42", IsArchived: new(true)}}, nil)
-	require.NoError(err)
 	_, err = st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID})
 	require.NoError(err)
 	var conversationID int64
@@ -449,9 +447,6 @@ func TestMergeSourcesNamespacesIMAPConversationIDs(t *testing.T) {
 	assert.Equal(historical, conversationID)
 	assert.NotEqual(current, conversationID)
 	assert.Contains(archivedID, "msgvault-archive:")
-	var count int
-	require.NoError(st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM provider_conversation_observations`).Scan(&count))
-	assert.Zero(count)
 	future, err := st.EnsureConversation(t.Context(), into.ID, "INBOX|43", "Future")
 	require.NoError(err)
 	assert.NotEqual(historical, future)

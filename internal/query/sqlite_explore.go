@@ -117,6 +117,20 @@ func (e *LiveExploreEngine) BeginExploreSnapshot(ctx context.Context) (context.C
 	return ctx, release, revision, nil
 }
 
+func buildLiveExploreEntryCore(request ExploreRequest, full string) string {
+	conversations := "conversations"
+	filtered := len(request.Context.InboxStates) > 0 || len(request.Context.ReadStates) > 0
+	if filtered {
+		conversations = liveConversationsSQL
+	}
+	entryCore := buildScalarAnalyticalEntriesCTEWithSource("entry_core", false, true, "s.identifier", "NOT ("+archiveOnlyDeletionTargetGuard+")", full, conversations)
+	if !filtered {
+		entryCore = strings.ReplaceAll(entryCore, "c.inbox_state", "NULL")
+		entryCore = strings.ReplaceAll(entryCore, "c.read_state", "NULL")
+	}
+	return entryCore
+}
+
 // ArchiveEmpty reports whether the archive holds no messages at all, as
 // opposed to a request whose filters match none of them.
 func (e *LiveExploreEngine) ArchiveEmpty(ctx context.Context) (bool, error) {
@@ -166,7 +180,7 @@ func (e *LiveExploreEngine) Explore(ctx context.Context, request ExploreRequest)
 	fullConversations := `WITH full_conversations AS MATERIALIZED (
  SELECT allowed_conversation.id FROM conversations allowed_conversation WHERE ` + store.FullConversationWhere("allowed_conversation") + `
 ), `
-	entryCore := buildScalarAnalyticalEntriesCTEWithSource("entry_core", false, true, "s.identifier", "NOT ("+archiveOnlyDeletionTargetGuard+")", full, liveConversationsSQL)
+	entryCore := buildLiveExploreEntryCore(request, full)
 	// Projecting every message's provider state costs a pass over the whole
 	// archive, so count and paging use it only when a filter reads it, and the
 	// page hydration below projects just its own messages.

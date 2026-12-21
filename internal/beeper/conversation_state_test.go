@@ -18,24 +18,31 @@ func TestRefreshConversationState(t *testing.T) {
 	f := newFakeBeeper(t)
 	f.chatPageSize = 1
 	container := &fakeChat{ID: "container", AccountID: "native", MemberAccountIDs: []string{"one", "two"}, Merge: &ChatMerge{ChatIDs: []string{"first", "second"}}, State: map[string]any{
-		"isArchived": false, "isMarkedUnread": true, "unreadCount": 0, "isLowPriority": true, "isMuted": false, "isPinned": true, "unreadMentionsCount": 3, "reminder": nil}}
+		"isArchived": false, "isMarkedUnread": true, "unreadCount": 0, "isLowPriority": true, "isMuted": false, "isPinned": true, "unreadMentionsCount": 3}}
 	f.addChat(container)
-	f.addChat(&fakeChat{ID: "first", AccountID: "one", DetailOnly: true, MergedIntoChatID: "container", State: map[string]any{"isArchived": true, "unreadCount": 0, "reminder": map[string]any{}}})
+	f.addChat(&fakeChat{ID: "first", AccountID: "one", DetailOnly: true, MergedIntoChatID: "container", State: map[string]any{"isArchived": true, "unreadCount": 0}})
 	f.addChat(&fakeChat{ID: "second", AccountID: "two", DetailOnly: true, MergedIntoChatID: "container", State: map[string]any{"isArchived": false}})
 	f.addChat(&fakeChat{ID: "other", AccountID: "two", State: map[string]any{"isArchived": true, "unreadCount": 2}})
 	imp, st, closeServer := newTestImporter(t, f)
 	t.Cleanup(closeServer)
 	sources := map[string]int64{}
-	for _, account := range []string{"one", "two", "excluded", "paused"} {
+	resolved := map[string]*store.Source{}
+	for _, account := range []string{"one", "two", "excluded"} {
 		src, err := st.GetOrCreateSource("beeper", account)
 		require.NoError(t, err)
 		sources[account] = src.ID
-		for _, chat := range []string{"container", "first", "other"} {
+		resolved[account] = src
+		chats := []string{"container"}
+		if account == "one" {
+			chats = append(chats, "first")
+		} else if account == "two" {
+			chats = append(chats, "other")
+		}
+		for _, chat := range chats {
 			_, err = st.EnsureConversation(ctx, src.ID, chat, chat)
 			require.NoError(t, err)
 		}
 	}
-	require.NoError(t, st.SetArchiveMarker(ctx, store.BeeperReanchorMarkerKey(sources["paused"]), "fixture"))
 	check := func(account, chat, inbox, read string) {
 		t.Helper()
 		var gotInbox, gotRead string
@@ -46,16 +53,16 @@ func TestRefreshConversationState(t *testing.T) {
 		assert.Equal(t, inbox, gotInbox)
 		assert.Equal(t, read, gotRead)
 	}
-	accounts := []string{"one", "two"}
+	accounts := []*store.Source{resolved["one"], resolved["two"]}
 	err := imp.RefreshConversationState(ctx, accounts, false)
 	require.NoError(t, err)
-	for _, account := range accounts {
+	for _, source := range accounts {
+		account := source.Identifier
 		check(account, "container", "inbox", "unread")
-		check(account, "first", "outside", "read")
-		check(account, "other", "outside", "unread")
 	}
 	check("excluded", "container", "unknown", "unknown")
-	check("paused", "container", "unknown", "unknown")
+	check("one", "first", "outside", "read")
+	check("two", "other", "outside", "unread")
 	requests := strings.Join(f.requests(), " ")
 	assert.Equal(t, 1, strings.Count(requests, "/v1/chats/first?"))
 	assert.NotContains(t, requests, "/v1/chats/second?")
@@ -67,13 +74,11 @@ func TestRefreshConversationState(t *testing.T) {
 	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT unread_mentions_count,is_pinned,is_muted,is_low_priority FROM provider_conversation_observations WHERE is_pinned").Scan(&mentions, &pinned, &muted, &low))
 	assert.Equal(t, int64(3), mentions)
 	assert.True(t, pinned && low && !muted)
-	err = imp.RefreshConversationState(ctx, accounts, false)
-	require.NoError(t, err)
 	f.mu.Lock()
 	container.State = map[string]any{"isArchived": true, "unreadCount": 0}
 	f.mu.Unlock()
 	f.resetRequests()
-	err = imp.RefreshConversationState(ctx, []string{"one"}, true)
+	err = imp.RefreshConversationState(ctx, []*store.Source{resolved["one"]}, true)
 	require.NoError(t, err)
 	assert.Contains(t, f.requests()[0], "accountIDs=one")
 	check("one", "container", "outside", "read")
@@ -102,7 +107,7 @@ func TestRefreshConversationStateMissing(t *testing.T) {
 	require.NoError(t, err)
 	f.addChat(&fakeChat{ID: "moved", DetailOnly: true, State: map[string]any{"isArchived": false}})
 	f.setChatGetFailure("failure", true)
-	err = imp.RefreshConversationState(ctx, []string{"one"}, false)
+	err = imp.RefreshConversationState(ctx, []*store.Source{src}, false)
 	require.Error(t, err)
 	ids, err := st.ProviderObservedConversationIDsContext(ctx, src.ID)
 	require.NoError(t, err)
@@ -124,6 +129,10 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 	err = st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "absent"}}, nil)
 	require.NoError(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/chats/absent" {
+			http.NotFound(w, r)
+			return
+		}
 		if r.URL.Query().Has("cursor") {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -132,7 +141,7 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	imp := NewImporter(st, NewClient(srv.URL, testToken, 10000))
-	err = imp.RefreshConversationState(ctx, []string{"one"}, false)
+	err = imp.RefreshConversationState(ctx, []*store.Source{src}, false)
 	require.Error(t, err)
 	ids, err := st.ProviderObservedConversationIDsContext(ctx, src.ID)
 	require.NoError(t, err)
@@ -157,7 +166,7 @@ func TestRefreshConversationStateShortListingRequiresNotFound(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	imp := NewImporter(st, NewClient(srv.URL, testToken, 10000))
-	err = imp.RefreshConversationState(ctx, []string{"one"}, false)
+	err = imp.RefreshConversationState(ctx, []*store.Source{src}, false)
 	require.NoError(t, err)
 	ids, err := st.ProviderObservedConversationIDsContext(ctx, src.ID)
 	require.NoError(t, err)

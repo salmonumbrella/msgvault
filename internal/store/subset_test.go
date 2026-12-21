@@ -5424,7 +5424,7 @@ func TestCopySubsetKeepsAccountAttributionConsistent(t *testing.T) {
 	}, copiedIdentities(true), "--include-identity copies every confirmed address of an included source")
 }
 
-func TestCopySubsetPreservesProviderMailboxObservations(t *testing.T) {
+func TestCopySubsetPreservesProviderObservations(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	sourcePath := createTestSourceDB(t, t.TempDir(), 3)

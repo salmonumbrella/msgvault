@@ -110,6 +110,9 @@ func TestProviderConversationStateAtomicAndScoped(t *testing.T) {
 	require.Error(t, err)
 	err = scoped.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), seen[:1], nil)
 	require.NoError(t, err)
+	ids, err = st.ProviderObservedConversationIDsContext(ctx, other.ID)
+	require.NoError(t, err)
+	assert.Empty(t, ids)
 }
 
 func TestProviderConversationStateSameChatInTwoSources(t *testing.T) {
@@ -123,7 +126,12 @@ func TestProviderConversationStateSameChatInTwoSources(t *testing.T) {
 		_, err = st.EnsureConversation(ctx, src.ID, "shared-chat", "Shared")
 		require.NoError(t, err)
 	}
-	for _, source := range sources {
+	err := st.ObserveProviderConversationsContext(ctx, sources[0], time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "shared-chat", MarkedUnread: new(true)}}, nil)
+	require.NoError(t, err)
+	ids, err := st.ProviderObservedConversationIDsContext(ctx, sources[1])
+	require.NoError(t, err)
+	assert.Empty(t, ids)
+	for _, source := range sources[1:] {
 		err := st.ObserveProviderConversationsContext(ctx, source, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "shared-chat", MarkedUnread: new(true)}}, nil)
 		require.NoError(t, err)
 	}

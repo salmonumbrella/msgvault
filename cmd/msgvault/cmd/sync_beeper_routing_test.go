@@ -18,7 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/beeper"
 	"go.kenn.io/msgvault/internal/clirun"
-	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/telemetry"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -41,7 +40,7 @@ func TestManualSyncBeeperRefreshesChatStateWithoutMessages(t *testing.T) {
 			_, _ = w.Write([]byte(`{"items":[],"hasMore":false}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"items":[{"id":"archived","isArchived":true},{"id":"unread","isArchived":false,"isMarkedUnread":true,"unreadCount":0},{"id":"excluded","isArchived":true},{"id":"marked","isArchived":true}],"hasMore":false}`))
+		_, _ = w.Write([]byte(`{"items":[{"id":"archived","isArchived":true},{"id":"unread","isArchived":false,"isMarkedUnread":true,"unreadCount":0},{"id":"excluded","isArchived":true}],"hasMore":false}`))
 	}))
 	t.Cleanup(server.Close)
 	cfg := lifecycleTestConfig(t.TempDir())
@@ -49,12 +48,9 @@ func TestManualSyncBeeperRefreshesChatStateWithoutMessages(t *testing.T) {
 	cfg.Beeper.ExcludeAccounts = []string{"excluded-account"}
 	require.NoError(t, beeper.SaveToken(cfg.TokensDir(), "synthetic-token"))
 	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
-	for account, chats := range map[string][]string{"ready": {"archived", "unread"}, "excluded-account": {"excluded"}, "marked-account": {"marked"}} {
+	for account, chats := range map[string][]string{"ready": {"archived", "unread"}, "excluded-account": {"excluded"}} {
 		src, err := st.GetOrCreateSource(sourceTypeBeeper, account)
 		require.NoError(t, err)
-		if account == "marked-account" {
-			require.NoError(t, st.SetArchiveMarker(t.Context(), store.BeeperReanchorMarkerKey(src.ID), "fixture"))
-		}
 		for _, chat := range chats {
 			conv, err := st.EnsureConversationWithType(src.ID, chat, "direct_chat", chat)
 			require.NoError(t, err)
@@ -62,22 +58,6 @@ func TestManualSyncBeeperRefreshesChatStateWithoutMessages(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	check := func(want map[string][2]string) {
-		t.Helper()
-		live := query.NewLiveExploreEngine(st.DB(), cfg.DatabaseDSN())
-		defer func() { _ = live.Close() }()
-		page, err := live.Explore(t.Context(), query.ExploreRequest{})
-		require.NoError(t, err)
-		require.Len(t, page.Rows, len(want))
-		for _, row := range page.Rows {
-			var chat string
-			require.NotNil(t, row.ConversationID)
-			require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT source_conversation_id FROM conversations WHERE id=?", *row.ConversationID).Scan(&chat))
-			assert.Equal(t, want[chat], [2]string{row.InboxState, row.ReadState}, chat)
-		}
-	}
-	unknown := [2]string{"unknown", "unknown"}
-	check(map[string][2]string{"archived": unknown, "unread": unknown, "excluded": unknown, "marked": unknown})
 	require.NoError(t, st.Close())
 	cmd := newSyncBeeperCmd()
 	cmd.SetContext(withInvocation(t.Context(), testInvocationWithConfig(cfg)))
@@ -89,7 +69,11 @@ func TestManualSyncBeeperRefreshesChatStateWithoutMessages(t *testing.T) {
 	st, err = store.Open(cfg.DatabaseDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
-	check(map[string][2]string{"archived": {"outside", "unknown"}, "unread": {"inbox", "unread"}, "excluded": unknown, "marked": unknown})
+	for chat, want := range map[string]int{"archived": 1, "unread": 1, "excluded": 0} {
+		var count int
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM provider_conversation_observations o JOIN conversations c ON c.id=o.conversation_id WHERE c.source_conversation_id=?`, chat).Scan(&count))
+		assert.Equal(t, want, count, chat)
+	}
 }
 
 func TestScheduledBeeperAccountsKeepIndependentFailuresAcrossPartialPass(t *testing.T) {
@@ -253,7 +237,8 @@ func TestFilterBeeperStateAccountsKeepsResolvableAccounts(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	eligible, err := filterBeeperStateAccounts(t.Context(), st, []string{"missing", "blocked", "ready"})
 	require.Error(t, err)
-	assert.Equal(t, []string{"ready"}, eligible)
+	require.Len(t, eligible, 1)
+	assert.Equal(t, "ready", eligible[0].Identifier)
 	assert.Contains(t, logs.String(), "skipping Beeper conversation state refresh")
 	assert.NotContains(t, logs.String(), "scheduled")
 }

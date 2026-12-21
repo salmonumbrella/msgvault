@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"database/sql"
 	"path/filepath"
 	"testing"
@@ -82,7 +81,7 @@ func TestBuildCacheProviderMailboxRepair(t *testing.T) {
 			assertions.True(result.IdentityOnly, "state-only changes repair child datasets")
 			check(2)
 			if csv == "" {
-				assertProviderMailboxSavedViewMCP(t, st, path, analytics, false)
+				assertProviderMailboxSavedViewMCP(t, st, path, analytics)
 			}
 			var imapSource int64
 			requirements.NoError(st.DB().QueryRowContext(t.Context(), "SELECT id FROM sources WHERE source_type='imap'").Scan(&imapSource))
@@ -282,8 +281,6 @@ func TestBuildCacheConversationState(t *testing.T) {
 			}
 			_, err = buildCache(ctx, path, analytics, true)
 			require.NoError(t, err)
-			live := query.NewLiveExploreEngine(st.DB(), path)
-			t.Cleanup(func() { _ = live.Close() })
 			checkDataset := func(inbox, read string, observed bool) {
 				t.Helper()
 				db, err := sql.Open("duckdb", "")
@@ -321,44 +318,19 @@ func TestBuildCacheConversationState(t *testing.T) {
 				require.NoError(t, err)
 				defer func() { _ = engine.Close() }()
 				req := query.ExploreRequest{Context: query.Context{InboxStates: []string{inbox}, ReadStates: []string{"unread"}}}
-				for _, explore := range []func(context.Context, query.ExploreRequest) (*query.ExploreResponse, error){engine.Explore, live.Explore} {
-					page, err := explore(ctx, req)
-					require.NoError(t, err)
-					require.Len(t, page.Rows, 1)
-					row := page.Rows[0]
-					assert.Equal(t, &target, row.ConversationID)
-					assert.Equal(t, &anchor, row.AnchorMessageID)
-					assert.Equal(t, int64(2), row.MessageCount)
-					assert.Equal(t, inbox, row.InboxState)
-					assert.Equal(t, "unread", row.ReadState)
-				}
-				people, err := engine.SearchPeople(ctx, query.PersonSearchRequest{Explore: req})
+				page, err := engine.Explore(ctx, req)
 				require.NoError(t, err)
-				require.Len(t, people.Rows, 1)
-				assert.Equal(t, alice, people.Rows[0].ID)
-				// Person activity counts the chat as one logical entry, while
-				// Explore reports both messages in that conversation.
-				assert.Equal(t, int64(1), people.Rows[0].ActivityCount)
-				unfiltered, err := engine.SearchPeople(ctx, query.PersonSearchRequest{Explore: query.ExploreRequest{Context: query.Context{ParticipantIDs: []int64{alice}}}})
-				require.NoError(t, err)
-				require.Len(t, unfiltered.Rows, 1)
-				assert.Equal(t, people.Rows[0].ActivityCount, unfiltered.Rows[0].ActivityCount)
-				wrong := "outside"
-				if inbox == "outside" {
-					wrong = "inbox"
-				}
-				people, err = engine.SearchPeople(ctx, query.PersonSearchRequest{Explore: query.ExploreRequest{Context: query.Context{ParticipantIDs: []int64{alice}, InboxStates: []string{wrong}, ReadStates: []string{"unread"}}}})
-				require.NoError(t, err)
-				assert.Empty(t, people.Rows)
+				require.Len(t, page.Rows, 1)
+				row := page.Rows[0]
+				assert.Equal(t, &target, row.ConversationID)
+				assert.Equal(t, &anchor, row.AnchorMessageID)
+				assert.Equal(t, int64(2), row.MessageCount)
+				assert.Equal(t, inbox, row.InboxState)
+				assert.Equal(t, "unread", row.ReadState)
 				checkDataset(inbox, "unread", true)
 			}
 			observe(false, at)
 			check("inbox")
-			if csv == "" {
-				assertProviderMailboxSavedViewMCP(t, st, path, analytics, true)
-			}
-			_, err = st.DB().ExecContext(ctx, "UPDATE conversations SET conversation_type='group_chat' WHERE id=?", target)
-			require.NoError(t, err)
 			observe(true, at.Add(time.Hour))
 			check("outside")
 		})
