@@ -662,6 +662,9 @@ type SearchMediaQuery struct {
 	// Mode Search mode for recordings and attachments: lexical (default), semantic, or hybrid
 	Mode *string `json:"mode,omitempty"`
 
+	// ConversationID Limit to one conversation ID
+	ConversationID *int64 `json:"conversation_id,omitempty"`
+
 	// PersonID Durable person ID
 	PersonID *int64 `json:"person_id,omitempty"`
 

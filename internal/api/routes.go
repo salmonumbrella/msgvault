@@ -927,6 +927,7 @@ func rawRouteParameters(operationID string) []*huma.Param {
 		return []*huma.Param{
 			queryStringParam("q", "Words to find in recordings and attachments", true),
 			queryStringParam("mode", "Search mode for recordings and attachments: lexical (default), semantic, or hybrid", false),
+			queryIntegerParam("conversation_id", "Limit to one conversation ID"),
 			queryIntegerParam("person_id", "Durable person ID"),
 			queryIntegerParam("participant_id", "Observed participant ID; selects its current Explore identity cluster; mutually exclusive with person_id"),
 			queryRefArrayParam("direction", "Person relation: from_person, to_person, or group"),

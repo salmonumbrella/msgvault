@@ -71,10 +71,10 @@ func BenchmarkDocumentSearch(b *testing.B) {
 	for _, count := range []int{5000, 25000, 100000} {
 		b.Run(fmt.Sprintf("attachments=%d", count), func(b *testing.B) {
 			st, smallPerson, sample := seedDocumentSearchBenchStore(b, count)
-			scope := &personscope.Scope{
+			scope := &store.MediaSearchScope{Person: &personscope.Scope{
 				ParticipantIDs: []int64{smallPerson},
 				Directions:     []personscope.Direction{personscope.FromPerson},
-			}
+			}}
 			b.Run("HasVisible", func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {

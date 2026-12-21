@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/docbankmedia"
-	"go.kenn.io/msgvault/internal/personscope"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
@@ -283,7 +282,7 @@ func TestMediaSearchParametersAndAuthorization(t *testing.T) {
 
 	t.Parallel()
 	f := newMediaSearchFixture(t)
-	for _, query := range []string{"q=words&mode=semantic", "q=words&mode=hybrid", "q=words&mode=invalid", "q=words&limit=101", "q=words&person_id=0", "q=words&participant_id=7&person_id=7", "q=words&direction=from_person", "q=words&person_id=7&direction=invalid", "q=words&person_id=7&direction=", "q=" + url.QueryEscape(strings.Repeat("x", 8193))} {
+	for _, query := range []string{"q=words&mode=semantic", "q=words&mode=hybrid", "q=words&mode=invalid", "q=words&limit=101", "q=words&person_id=0", "q=words&conversation_id=0", "q=words&conversation_id=-1", "q=words&conversation_id=1&conversation_id=2", "q=words&participant_id=7&person_id=7", "q=words&direction=from_person", "q=words&conversation_id=1&direction=from_person", "q=words&person_id=7&direction=invalid", "q=words&person_id=7&direction=", "q=" + url.QueryEscape(strings.Repeat("x", 8193))} {
 		status, _, raw := searchMediaFor(t, f.server(true), query)
 		want := http.StatusBadRequest
 		switch {
@@ -338,6 +337,8 @@ func TestMediaSearchOversizedPopulation(t *testing.T) {
 	status, _, raw := searchMediaFor(t, f.server(true), "q=quarterly+numbers")
 	assert.Equal(http.StatusBadRequest, status, raw)
 	assert.Contains(raw, "media_search_scope_limit")
+	assert.Contains(raw, "--conversation")
+	assert.Contains(raw, "conversation_id")
 	assert.Empty(f.requests)
 }
 
@@ -1337,7 +1338,7 @@ func TestMediaSearchLocalMappingAfterDocbankBudget(t *testing.T) {
 			slowCtx, slowCancel := context.WithTimeout(t.Context(), time.Second)
 			defer slowCancel()
 			slow := func() { <-slowCtx.Done() }
-			resolve := func() (*personscope.Scope, error) {
+			resolve := func() (*store.MediaSearchScope, error) {
 				// The request still has time for local queries when Docbank's budget ends.
 				<-remoteCtx.Done()
 				return nil, nil //nolint:nilnil // No Person filter searches the full visible archive.
@@ -1871,4 +1872,41 @@ func TestMediaSearchGuardBypassesOperationGate(t *testing.T) {
 	w = httptest.NewRecorder()
 	server.Router().ServeHTTP(w, limited)
 	assert.Equal(http.StatusTooManyRequests, w.Code, w.Body.String())
+}
+
+func TestMediaSearchConversationScope(t *testing.T) {
+	f := newMediaSearchFixture(t)
+	firstAudio := f.match(t, "scope-first")
+	secondAudio := f.match(t, "scope-second")
+	fullReport := f.report
+	f.duringSearch = func() {
+		fence := f.requests[len(f.requests)-1].Fence.ContentVersionIDs
+		f.report = fullReport
+		f.report.Results = slices.DeleteFunc(slices.Clone(fullReport.Results), func(hit docbankmedia.SearchHit) bool {
+			return !slices.Contains(fence, hit.ContentVersionID)
+		})
+		f.report.MediaSelections = slices.DeleteFunc(slices.Clone(fullReport.MediaSelections), func(selection docbankmedia.SearchMediaSelection) bool {
+			return !slices.Contains(fence, selection.ContentVersionID)
+		})
+		f.report.Coverage.ScopedDocuments, f.report.Coverage.CompleteDocuments = len(f.report.Results), len(f.report.Results)
+	}
+	server := f.server(false)
+	firstDoc, secondDoc := f.document(t, server)
+	other, err := f.f.Store.EnsureConversation(t.Context(), f.f.Source.ID, "other-chat", "Other chat")
+	require.NoError(t, err)
+	_, err = f.f.Store.DB().ExecContext(t.Context(), f.f.Store.Rebind(`UPDATE messages SET conversation_id=? WHERE id IN (?,?)`), other, secondAudio.messageID, secondDoc)
+	require.NoError(t, err)
+	participant := f.f.EnsureParticipant("speaker@example.com", "Speaker", "example.com")
+	person, _, err := f.f.Store.CreatePersonFromParticipant(participant)
+	require.NoError(t, err)
+	_, err = f.f.Store.DB().ExecContext(t.Context(), f.f.Store.Rebind(`UPDATE messages SET sender_id=? WHERE id IN (?,?,?,?)`), participant, firstAudio.messageID, secondAudio.messageID, firstDoc, secondDoc)
+	require.NoError(t, err)
+	status, response, raw := searchMediaFor(t, server, fmt.Sprintf("q=quartz&conversation_id=%d&person_id=%d", f.f.ConvID, person.ID))
+	require.Equal(t, http.StatusOK, status, raw)
+	require.Len(t, response.Results, 1, raw)
+	assert.Equal(t, firstAudio.messageID, response.Results[0].MessageID)
+	assert.Equal(t, []string{firstAudio.contentVersionID}, f.requests[0].Fence.ContentVersionIDs)
+	require.NotNil(t, response.Attachments)
+	require.Len(t, response.Attachments.Results, 1, raw)
+	assert.Equal(t, firstDoc, response.Attachments.Results[0].MessageID)
 }

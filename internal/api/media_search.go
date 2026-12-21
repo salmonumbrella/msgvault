@@ -89,6 +89,11 @@ func (s *Server) handleMediaSearch(w http.ResponseWriter, r *http.Request) {
 	if !found {
 		limit = 20
 	}
+	conversationID, _, conversationErr := queryInt64(r, "conversation_id")
+	if values, ok := r.URL.Query()["conversation_id"]; ok && (len(values) != 1 || conversationErr != nil || conversationID <= 0) {
+		s.rejectBadParam(w, errors.New("conversation_id must be a single positive integer"))
+		return
+	}
 	personID, _, personErr := queryInt64(r, "person_id")
 	participantID, _, participantErr := queryInt64(r, "participant_id")
 	directions := make([]personscope.Direction, 0)
@@ -129,15 +134,22 @@ func (s *Server) handleMediaSearch(w http.ResponseWriter, r *http.Request) {
 	if participantID > 0 {
 		reference = resolver.Reference{Kind: resolver.ReferenceParticipant, ID: participantID}
 	}
-	resolve := func() (*personscope.Scope, error) {
-		if reference.ID == 0 {
-			return nil, nil //nolint:nilnil // No person scope searches the full visible archive.
+	resolve := func() (*store.MediaSearchScope, error) {
+		if conversationID == 0 && reference.ID == 0 {
+			return nil, nil //nolint:nilnil // Unfiltered search.
 		}
+		scope := &store.MediaSearchScope{ConversationID: conversationID}
 		if participantID > 0 {
-			return s.participantScope(r.Context(), reader.Store, participantID, directions)
+			person, err := s.participantScope(r.Context(), reader.Store, participantID, directions)
+			scope.Person = person
+			return scope, err
 		}
-		resolution, err := resolver.Resolve(r.Context(), reader.Store, reference, directions)
-		return &resolution.Scope, err
+		if personID > 0 {
+			resolution, err := resolver.Resolve(r.Context(), reader.Store, reference, directions)
+			scope.Person = &resolution.Scope
+			return scope, err
+		}
+		return scope, nil
 	}
 	scope, err := resolve()
 	if err != nil {
@@ -217,7 +229,7 @@ func mediaSearchFailure(err error) (int, ErrorResponse) {
 	case errors.Is(err, errMediaSearchMode):
 		return http.StatusServiceUnavailable, ErrorResponse{Error: "media_search_mode_unavailable", Message: "Set integrations.docbank.recording_search_profile to a Docbank transcript profile with embeddings for semantic recording search."}
 	case errors.Is(err, errMediaSearchScope):
-		return http.StatusBadRequest, ErrorResponse{Error: "media_search_scope_limit", Message: "Search supports at most 4096 media versions and source selectors; add a Person filter in the browser, set --person in the CLI, or person_id or participant_id in the API to narrow the scope"}
+		return http.StatusBadRequest, ErrorResponse{Error: "media_search_scope_limit", Message: "Search supports at most 4096 media versions and source selectors; add a Person filter in the browser, set --person or --conversation in the CLI, or person_id, participant_id, or conversation_id in the API to narrow the scope"}
 	case httpError && httpErr.Status == http.StatusBadRequest:
 		return http.StatusBadRequest, ErrorResponse{Error: "invalid_media_search", Message: "Docbank rejected the search query"}
 	default:
@@ -273,7 +285,7 @@ func mediaSearchSource(o store.MessageMediaOccurrence) docbankmedia.SearchMediaS
 	return docbankmedia.SearchMediaSource{SourceID: o.DocbankSourceID, SourceVersionID: o.SourceVersionID, ContentVersionID: o.ContentVersionID}
 }
 
-func (reader *MessageRecordingReader) search(ctx, remoteCtx context.Context, query, mode string, limit int, scope *personscope.Scope, resolve func() (*personscope.Scope, error)) (MediaSearchResponse, error) {
+func (reader *MessageRecordingReader) search(ctx, remoteCtx context.Context, query, mode string, limit int, scope *store.MediaSearchScope, resolve func() (*store.MediaSearchScope, error)) (MediaSearchResponse, error) {
 	response := MediaSearchResponse{ActualMode: "unavailable", Degradations: []string{}, Results: []MediaSearchResult{}, Coverage: docbankmedia.SearchCoverage{State: "unknown"}}
 	profile, actual, err := searchProfile(mode, reader.SearchProfile)
 	if err != nil {

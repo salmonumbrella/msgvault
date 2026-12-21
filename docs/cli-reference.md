@@ -4088,7 +4088,7 @@ Docbank integration:
 
 ```bash
 msgvault media search "quarterly numbers"
-msgvault media search "quarterly numbers" --person 7 --direction from_person --limit 20 --json
+msgvault media search "quarterly numbers" --conversation 42 --person 7 --direction from_person --limit 20 --json
 ```
 
 `--mode lexical` is the default. `--mode semantic` and `--mode hybrid` search
@@ -4096,7 +4096,8 @@ recording transcripts and mirrored attachment content by meaning through
 Docbank, using `recording_search_profile` for recordings and
 `attachment_search_profile` for attachments (see
 [semantic media search](usage/searching.md#search-spoken-words)). `--limit`
-accepts 1 to 100 message occurrences. `--direction` accepts `from_person`,
+accepts 1 to 100 message occurrences. `--conversation` selects one positive
+conversation ID and combines with `--person`. `--direction` accepts `from_person`,
 `to_person`, or `group` and requires `--person`.
 
 The recordings table prints message, conversation, and attachment IDs, supplied

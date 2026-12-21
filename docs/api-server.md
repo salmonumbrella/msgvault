@@ -869,7 +869,7 @@ Test connectivity:
 curl http://localhost:8080/health
 
 # Archive stats (auth required)
-curl -H "Authorization: Bearer your-secret-key" http://localhost:8080/api/v1/stats
+curl -H "Authorization: Bearer $MSGVAULT_API_KEY" http://localhost:8080/api/v1/stats
 
 # Generated OpenAPI document
 curl http://localhost:8080/openapi.json
@@ -2500,14 +2500,16 @@ excerpt, and timing when Docbank recorded it. Pass `person_id` to scope to
 durable person bindings or `participant_id` to match the identity cluster used
 by Explore's **Person** filter; you cannot combine both. Repeated `direction`
 values filter by `from_person`, `to_person`, or `group` and require one of
-those IDs.
+those IDs. API schema 5.115.0 adds `conversation_id`, which must be a single
+positive ID and intersects with any person filter. A conversation with no
+visible live messages — unknown, deleted, or cold — returns no results.
 
 Recording search covers the full allowed population up to 4,096 distinct
 versions and source selectors. If your scope exceeds that ceiling, the endpoint
 returns `media_search_scope_limit` before contacting Docbank; narrow it with
-`person_id` or `participant_id`. A recording with more than 64 distinct current
-supplied transcript input IDs is omitted from search, with its message
-occurrences counted in `unavailable_occurrences` and `partial=true` (repeated
+`person_id`, `participant_id`, or `conversation_id`. A recording with more
+than 64 distinct current supplied transcript input IDs is omitted from search,
+with its message occurrences counted in `unavailable_occurrences` and `partial=true` (repeated
 occurrences of the same input count once). An unconfigured or unreachable
 integration returns `media_search_unavailable`.
 
@@ -3282,7 +3284,7 @@ returns `201` / `created`, and retries return `200` / `updated`.
 
 ```bash
 curl http://localhost:8080/api/v1/import/meeting \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {
@@ -3340,7 +3342,7 @@ for the same archived message. An unchanged retry writes nothing.
 
 ```bash
 curl http://localhost:8080/api/v1/import/message \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {

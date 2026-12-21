@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,9 +68,25 @@ func TestDocumentSearchVersionsAndOccurrences(t *testing.T) {
 				visible = append(visible, mid)
 			}
 		}
-		scope := &personscope.Scope{ParticipantIDs: []int64{participant}, Directions: []personscope.Direction{personscope.FromPerson}}
+		scope := &store.MediaSearchScope{Person: &personscope.Scope{ParticipantIDs: []int64{participant}, Directions: []personscope.Direction{personscope.FromPerson}}}
+		unrestricted, err := f.Store.DocumentSearchVersions(t.Context(), "attachments", nil)
+		require.NoError(err)
+		zeroScope, err := f.Store.DocumentSearchVersions(t.Context(), "attachments", &store.MediaSearchScope{})
+		require.NoError(err)
+		assert.NotEmpty(unrestricted)
+		assert.Equal(unrestricted, zeroScope)
+		conversationOnly, err := f.Store.DocumentSearchVersions(t.Context(), "attachments", &store.MediaSearchScope{ConversationID: f.ConvID})
+		require.NoError(err)
+		assert.Contains(conversationOnly, versionIDs["other person"])
+		intersection, err := f.Store.DocumentSearchVersions(t.Context(), "attachments", &store.MediaSearchScope{ConversationID: f.ConvID, Person: scope.Person})
+		require.NoError(err)
+		assert.NotContains(intersection, versionIDs["other person"])
+		empty, err := f.Store.DocumentSearchVersions(t.Context(), "attachments", &store.MediaSearchScope{ConversationID: f.ConvID + 100000, Person: scope.Person})
+		require.NoError(err)
+		assert.Empty(empty)
 		ids, err := f.Store.DocumentSearchVersions(t.Context(), "attachments", scope)
 		require.NoError(err)
+		assert.Equal(ids, intersection, "conversation and person scope must retain matching documents")
 		assert.Equal([]string{"00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000004", "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000008", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000009"}, ids)
 		occurrences, err := f.Store.DocumentSearchOccurrences(t.Context(), "attachments", scope, ids, 100)
 		require.NoError(err)
@@ -265,4 +282,29 @@ func TestHasVisibleDocumentSearchVersion(t *testing.T) {
 	has, err = f.Store.HasVisibleDocumentSearchVersion(t.Context(), "attachments")
 	require.NoError(err)
 	assert.False(has, "deleted message attachment is no longer visible")
+}
+
+func TestMediaSearchConversationOccurrencesAndGaps(t *testing.T) {
+	f := storetest.New(t)
+	source, err := f.Store.GetOrCreateSource("beeper", "signal")
+	require.NoError(t, err)
+	first, err := f.Store.EnsureConversation(t.Context(), source.ID, "default-thread", "First")
+	require.NoError(t, err)
+	second, err := f.Store.EnsureConversation(t.Context(), source.ID, "other-thread", "Second")
+	require.NoError(t, err)
+	a := addBeeperAudio(t, f.Store, source.ID, first, "mapped", strings.Repeat("a", 64))
+	retainAudio(t, f.Store, a.mapping("destination", "revision", ""), "occurrence")
+	addBeeperAudio(t, f.Store, source.ID, second, "unmapped", strings.Repeat("b", 64))
+	all, err := f.Store.ListMediaSearchOccurrences(t.Context(), "destination", nil)
+	require.NoError(t, err)
+	require.Len(t, all, 1)
+	selected, err := f.Store.ListMediaSearchOccurrences(t.Context(), "destination", &store.MediaSearchScope{ConversationID: second})
+	require.NoError(t, err)
+	assert.Empty(t, selected)
+	gaps, err := f.Store.MediaSearchLocalGaps(t.Context(), "destination", nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, gaps)
+	gaps, err = f.Store.MediaSearchLocalGaps(t.Context(), "destination", &store.MediaSearchScope{ConversationID: first})
+	require.NoError(t, err)
+	assert.Zero(t, gaps)
 }
