@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/msgvault/internal/messageimport"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
@@ -53,22 +54,16 @@ func ResolveReplyTarget(ctx context.Context, st *store.Store, messageID int64) (
 	if err != nil {
 		return ReplyTarget{}, err
 	}
-	var metadata struct {
-		Platform     string `json:"platform"`
-		Account      string `json:"source_identifier"`
-		Message      string `json:"external_message_id"`
-		Conversation string `json:"external_conversation_id"`
-		Provider     struct {
-			GitHub replyEvidence `json:"github"`
-		} `json:"provider_metadata"`
-	}
+	var metadata messageimport.Metadata[struct {
+		GitHub replyEvidence `json:"github"`
+	}]
 	if !saved.Valid || json.Unmarshal([]byte(saved.String), &metadata) != nil ||
-		metadata.Platform != SourceType || metadata.Account != source.Identifier ||
-		metadata.Message != msg.SourceMessageID || metadata.Conversation != msg.SourceConversationID {
+		metadata.Platform != SourceType || metadata.SourceIdentifier != source.Identifier ||
+		metadata.ExternalMessageID != msg.SourceMessageID || metadata.ExternalConversationID != msg.SourceConversationID {
 		return ReplyTarget{}, errors.New("missing or inconsistent GitHub message metadata")
 	}
-	thread, err := parseThreadKey(metadata.Conversation)
-	if err != nil || thread.key() != metadata.Conversation ||
+	thread, err := parseThreadKey(msg.SourceConversationID)
+	if err != nil || thread.key() != msg.SourceConversationID ||
 		(!thread.Discussion && (thread.RepoID <= 0 || thread.Number <= 0)) ||
 		(thread.Discussion && !validNodeID(thread.NodeID)) {
 		return ReplyTarget{}, errors.New("invalid archived GitHub thread key")
@@ -84,11 +79,11 @@ func ResolveReplyTarget(ctx context.Context, st *store.Store, messageID int64) (
 	if thread.Unfollowed && !thread.pastFollowWindow() {
 		return ReplyTarget{}, errors.New("GitHub reported this thread deleted or inaccessible")
 	}
-	destination, err := metadata.Provider.GitHub.destination(thread, msg.MessageType, metadata.Message, msg.Subject)
+	destination, err := metadata.ProviderMetadata.GitHub.destination(thread, msg.MessageType, msg.SourceMessageID, msg.Subject)
 	if err != nil {
 		return ReplyTarget{}, err
 	}
-	target := ReplyTarget{AccountID: account, MessageKey: metadata.Message, Destination: destination}
+	target := ReplyTarget{AccountID: account, MessageKey: msg.SourceMessageID, Destination: destination}
 	if thread.Discussion {
 		target.DiscussionID = thread.NodeID
 	} else {
@@ -103,6 +98,9 @@ func validNodeID(id string) bool {
 
 // Keep presence distinct from null, especially for in_reply_to_id.
 type replyEvidence struct {
+	PullRequest *struct {
+		URL jsontext.Value `json:"url"`
+	} `json:"pull_request"`
 	RepoURL  jsontext.Value `json:"repository_url"`
 	IssueURL jsontext.Value `json:"issue_url"`
 	PullURL  jsontext.Value `json:"pull_request_url"`
@@ -127,11 +125,12 @@ func (e replyEvidence) matchesURLs(prefix, subject string, thread threadState) b
 		}
 		name = match[1]
 	}
-	if e.RepoURL != nil && prefix != "issue" || e.IssueURL != nil && prefix != "comment" ||
+	if (e.RepoURL != nil || e.PullRequest != nil) && prefix != "issue" || e.IssueURL != nil && prefix != "comment" ||
 		e.PullURL != nil && prefix != "review_comment" {
 		return false
 	}
-	return matchesParentURL(e.RepoURL, "", thread, name) &&
+	return (e.PullRequest == nil || matchesParentURL(e.PullRequest.URL, "pulls", thread, name)) &&
+		matchesParentURL(e.RepoURL, "", thread, name) &&
 		matchesParentURL(e.IssueURL, "issues", thread, name) &&
 		matchesParentURL(e.PullURL, "pulls", thread, name)
 }
@@ -159,8 +158,7 @@ func matchesParentURL(raw jsontext.Value, resource string, thread threadState, n
 	parts := strings.Split(repo, "/")
 	n := len(parts)
 	if n >= 3 && parts[n-3] == "repos" {
-		return parts[n-2] != "" && parts[n-1] != "" &&
-			(name == "" || strings.EqualFold(name, parts[n-2]+"/"+parts[n-1]))
+		return strings.EqualFold(name, parts[n-2]+"/"+parts[n-1])
 	}
 	return n >= 2 && parts[n-2] == "repositories" && parts[n-1] == strconv.FormatInt(thread.RepoID, 10)
 }
@@ -183,7 +181,7 @@ func (e replyEvidence) destination(thread threadState, kind, key, subject string
 	if thread.Discussion {
 		var node string
 		if json.Unmarshal(e.ID, &node) != nil || !validNodeID(node) || node != suffix ||
-			inline || e.Event != nil || e.Number != nil || e.RepoURL != nil || e.IssueURL != nil || e.PullURL != nil {
+			inline || e.Event != nil || e.Number != nil || e.PullRequest != nil || e.RepoURL != nil || e.IssueURL != nil || e.PullURL != nil {
 			return "", invalid
 		}
 		switch {

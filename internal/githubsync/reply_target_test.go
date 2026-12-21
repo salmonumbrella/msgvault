@@ -17,6 +17,15 @@ import (
 
 func archiveReplyFixture(t *testing.T, thread threadState, messages []threadMessage) (*store.Store, map[string]int64) {
 	t.Helper()
+	title := "Example"
+	if !thread.Discussion {
+		title = fmt.Sprintf("Org/Repo#%d Example", thread.Number)
+	}
+	return archiveTitledReplyFixture(t, thread, title, messages)
+}
+
+func archiveTitledReplyFixture(t *testing.T, thread threadState, title string, messages []threadMessage) (*store.Store, map[string]int64) {
+	t.Helper()
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
 	source, err := st.GetOrCreateSourceContext(ctx, SourceType, "1")
@@ -29,10 +38,6 @@ func archiveReplyFixture(t *testing.T, thread threadState, messages []threadMess
 		}
 	}
 	writer := messageimport.NewWriter(st, source, messageimport.WithSenderIdentifierType("github"))
-	title := "Example"
-	if !thread.Discussion {
-		title = fmt.Sprintf("Org/Repo#%d Example", thread.Number)
-	}
 	_, err = archiveMessages(ctx, writer, thread, title, messages)
 	require.NoError(t, err)
 	ids, err := st.MessageExistsBatchContext(ctx, source.ID, keys)
@@ -46,6 +51,10 @@ func TestReplyTargetRejectsConflictingEvidence(t *testing.T) {
 		{"123#8extra", "issue:20", "github_thread", `{"id":20,"number":8}`},
 		{"0123#8", "issue:20", "github_thread", `{"id":20,"number":8}`},
 		{"0#8", "issue:20", "github_thread", `{"id":20,"number":8}`},
+		{"123#8", "issue:20", "github_thread", `{"id":20,"number":8,"pull_request":{"url":"https://example.test/repos/org/repo/pulls/9"}}`},
+		{"123#8", "issue:20", "github_thread", `{"id":20,"number":8,"pull_request":{"url":"https://example.test/repos/org/other/pulls/8"}}`},
+		{"123#8", "issue:20", "github_thread", `{"id":20,"number":8,"pull_request":{"url":"https://example.test/pulls/8"}}`},
+		{"123#8", "issue:20", "github_thread", `{"id":20,"number":8,"pull_request":{"url":null}}`},
 		{"123#8", "issue:20", "github_thread", `{"id":20,"number":9}`},
 		{"123#8", "issue:20", "github_thread", `{"id":20,"number":8,"repository_url":"https://example.test/repos/other/project"}`},
 		{"123#8", "issue:20", "github_thread", `{"id":20,"number":8,"repository_url":"https://example.test/repositories/456"}`},
@@ -102,14 +111,15 @@ func TestReplyTargetRejectsConflictingEvidence(t *testing.T) {
 }
 
 func TestReplyTargetMatchingRepositoryURLs(t *testing.T) {
-	const key = "review_comment:23"
+	// Keep the provider ID exact beyond float64 integer precision.
+	const key = "review_comment:9007199254740993"
 	st, ids := archiveReplyFixture(t, threadState{RepoID: 123, Number: 8}, []threadMessage{
 		{key: "issue:20", kind: "github_thread", body: "Opening", raw: jsontext.Value(`{"id":20,"number":8,"repository_url":"https://example.test/repos/org/repo"}`)},
-		{key: key, kind: "github_comment", body: "Example", raw: jsontext.Value(`{"id":23,"pull_request_review_id":21,"pull_request_url":"https://example.test/repositories/123/pulls/8"}`)},
+		{key: key, kind: "github_comment", body: "Example", raw: jsontext.Value(`{"id":9007199254740993,"pull_request_review_id":21,"pull_request_url":"https://example.test/repositories/123/pulls/8"}`)},
 	})
 	got, err := ResolveReplyTarget(t.Context(), st, ids[key])
 	require.NoError(t, err)
-	assert.Equal(t, "reply to inline review comment 23", got.Destination)
+	assert.Equal(t, "reply to inline review comment 9007199254740993", got.Destination)
 	got, err = ResolveReplyTarget(t.Context(), st, ids["issue:20"])
 	require.NoError(t, err)
 	assert.Equal(t, "top-level timeline comment", got.Destination)
@@ -216,10 +226,23 @@ func TestReplyTargetRejectsInvalidThreadState(t *testing.T) {
 	}
 }
 
+func TestReplyTargetUnverifiedRepository(t *testing.T) {
+	opening := strings.Replace(pullRequestOpening, `"repository_url":"https://api.github.com/repos/org/repo",`, "", 1)
+	title, messages := pullRequestReviewMessages(t, opening)
+	require.Equal(t, "#8 Change", title)
+	st, ids := archiveTitledReplyFixture(t, threadState{RepoID: 123, Number: 8}, title, messages)
+	for _, key := range []string{"issue:20", "comment:23", "review_comment:23"} {
+		got, err := ResolveReplyTarget(t.Context(), st, ids[key])
+		require.ErrorContains(t, err, "supported reply target", key)
+		assert.Zero(t, got)
+	}
+}
+
 func TestReplyTargetPullRequest(t *testing.T) {
 	ctx := t.Context()
 	thread := threadState{RepoID: 123, Number: 8}
-	st, ids := archiveReplyFixture(t, thread, pullRequestReviewMessages(t))
+	title, messages := pullRequestReviewMessages(t, pullRequestOpening)
+	st, ids := archiveTitledReplyFixture(t, thread, title, messages)
 	for key, want := range map[string]string{
 		"issue:20":          "top-level timeline comment",
 		"comment:23":        "top-level timeline comment",
