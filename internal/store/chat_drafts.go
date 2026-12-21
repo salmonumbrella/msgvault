@@ -285,13 +285,18 @@ func (d ChatDraft) slackThreadTS(linked bool, root string, raw []byte, compressi
 	if err != nil {
 		return ""
 	}
-	// Distinguish an omitted thread_ts (top level) from an explicit null.
+	// Distinguish an omitted thread_ts from an explicit null.
 	var msg struct {
 		TS       string  `json:"ts"`
+		Subtype  string  `json:"subtype"`
 		ThreadTS *string `json:"thread_ts"`
 	}
 	msg.ThreadTS = new(string)
 	if jsonv2.Unmarshal(data, &msg) != nil || msg.TS != ts || msg.ThreadTS == nil {
+		return ""
+	}
+	// A broadcast is always a reply, even when the export omits its root.
+	if msg.Subtype == "thread_broadcast" && (*msg.ThreadTS == "" || *msg.ThreadTS == ts) {
 		return ""
 	}
 	if *msg.ThreadTS == "" {
