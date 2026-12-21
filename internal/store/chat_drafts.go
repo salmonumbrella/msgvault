@@ -328,10 +328,7 @@ func slackDraftBefore(a, b string) bool {
 	return strings.TrimRight(af, "0") < strings.TrimRight(bf, "0")
 }
 
-type chatDraftReader interface {
-	contextRowQuerier
-	contextRowsQuerier
-}
+type chatDraftReader = identityMatchReviewQuerier
 
 func (d ChatDraft) hasLaterSlackReply(ctx context.Context, q contextRowsQuerier, rootID int64) (bool, error) {
 	rows, err := q.QueryContext(ctx, `
