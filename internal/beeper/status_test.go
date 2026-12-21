@@ -325,63 +325,119 @@ func TestBeeperReceiptReconciliationLimit(t *testing.T) {
 		chat.Msgs[i].Seen = true
 	}
 	opts.Limit = 1
-	for visit, changes := range []int{2, 2, 0} {
+	for _, changes := range []int{4, 0} {
 		f.resetRequests()
 		cc := &chatScope{sourceID: initial.SourceID, chatID: chat.ID, opts: opts, cs: &ChatState{}}
 		sum := &ImportSummary{}
 		require.NoError(t, imp.reconcileChat(ctx, cc, chat.Msgs[2].Timestamp, sum))
 		assert.EqualValues(t, changes, sum.MessagesUpdated)
 		assert.EqualValues(t, changes, sum.MessagesProcessed)
-		assert.Len(t, f.requests(), min(visit+1, 2))
+		assert.Len(t, f.requests(), 2)
 		rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, ids)
 		require.NoError(t, err)
 		for i, id := range ids {
 			status := store.ParseBeeperStatus(rows[id].Metadata.String)
 			require.NotNil(t, status)
-			assert.Equal(t, new(i < 2 && visit > 0), status.SeenByAny)
+			assert.Equal(t, new(i < 2), status.SeenByAny)
 		}
 	}
 }
 
-func TestBeeperReceiptLimitPastDeletions(t *testing.T) {
+func TestBeeperReconciliationEventPageLimit(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newFakeBeeper(t)
+	f.pageSize = 1
 	base := time.Now().UTC().Add(-time.Hour)
-	chat := budgetTestChat("!deleted:beeper.local", 4, base)
-	for i := range 2 {
-		outgoingReceipt(&chat.Msgs[i])
-	}
-	chat.Msgs[3].IsDeleted = true // Never archived.
+	chat := budgetTestChat("!events:beeper.local", 2, base)
 	f.addChat(chat)
-	imp, st, done := newTestImporter(t, f)
+	imp, _, done := newTestImporter(t, f)
 	t.Cleanup(done)
 	opts := ImportOptions{AccountID: "signal", NoMedia: true}
 	initial, err := imp.Import(ctx, opts)
 	require.NoError(t, err)
 
-	chat.Msgs[2].IsDeleted = true
-	chat.Msgs[0].Seen, chat.Msgs[1].Seen = true, true
-	ids := []string{chat.Msgs[0].ID, chat.Msgs[1].ID, chat.Msgs[2].ID, chat.Msgs[3].ID}
-	archived, err := st.StoredMessagesContext(ctx, initial.SourceID, rawArchiveFormat, ids)
-	require.NoError(t, err)
-	require.Contains(t, archived, ids[0])
 	opts.Limit = 1
-	// Finish the deletion and both older receipts on the first page.
-	for _, processed := range []int{3, 0} {
+	event := &chat.Msgs[1]
+	check := func(processed int) {
+		t.Helper()
+		f.resetRequests()
 		cc := &chatScope{sourceID: initial.SourceID, chatID: chat.ID, opts: opts, cs: &ChatState{}}
 		sum := &ImportSummary{}
-		cc.convID = archived[ids[0]].ConversationID
 		require.NoError(t, imp.reconcileChat(ctx, cc, base, sum))
+		assert.Len(t, f.requests(), 1)
 		assert.EqualValues(t, processed, sum.MessagesProcessed)
-		rows, err := st.StoredMessagesContext(ctx, initial.SourceID, rawArchiveFormat, ids)
-		require.NoError(t, err)
-		assert.NotContains(t, rows, ids[3])
-		assert.True(t, rows[ids[2]].DeletedFromSourceAt.Valid)
-		for _, id := range ids[:2] {
-			status := store.ParseBeeperStatus(rows[id].Metadata.String)
-			require.NotNil(t, status)
-			assert.Equal(t, new(true), status.SeenByAny)
-		}
+	}
+	event.IsHidden = true
+	check(0)
+	event.IsHidden = false
+	event.Type = "REACTION"
+	check(0)
+	event.Type = "TEXT"
+	event.IsDeleted = true
+	check(1)
+	check(1) // Replayed tombstone.
+	event.ID = "unknown"
+	check(1)
+}
+
+func TestBeeperReceiptOverlappingHistory(t *testing.T) {
+	t.Parallel()
+	for _, walk := range []string{"probe", "backfill"} {
+		t.Run(walk, func(t *testing.T) {
+			ctx := t.Context()
+			f := newFakeBeeper(t)
+			chat := budgetTestChat("!overlap:beeper.local", 3, time.Now().UTC().Add(-time.Hour))
+			for i := range chat.Msgs {
+				outgoingReceipt(&chat.Msgs[i])
+			}
+			f.addChat(chat)
+			imp, st, done := newTestImporter(t, f)
+			t.Cleanup(done)
+			opts := ImportOptions{AccountID: "signal", NoMedia: true}
+			initial, err := imp.Import(ctx, opts)
+			require.NoError(t, err)
+			a, b, c := chat.Msgs[0], chat.Msgs[1], chat.Msgs[2]
+			ids := []string{a.ID, b.ID}
+			rows, err := st.StoredMessagesContext(ctx, initial.SourceID, rawArchiveFormat, ids)
+			require.NoError(t, err)
+			require.Len(t, rows, 2)
+
+			// Newest first: B A | A C | C B. A changes on the mixed
+			// page and B changes on the wholly repeated terminal page.
+			f.pageSize = 2
+			chat.Msgs = []fakeMsg{b, c, c, a, a, b}
+			for i := range chat.Msgs {
+				chat.Msgs[i].SortKey = i
+			}
+			chat.Msgs[3].Seen, chat.Msgs[0].Seen = true, true
+			f.resetRequests()
+			state := latestBeeperState(t, imp)
+			cs := &ChatState{Oldest: "6", OldestUncertain: true}
+			cc := &chatScope{sourceID: initial.SourceID, convID: rows[a.ID].ConversationID, chatID: chat.ID, opts: opts, cs: cs, state: state}
+			sum := &ImportSummary{}
+			if walk == "probe" {
+				cs.Done = true
+				reopened, complete, err := imp.probeChatTail(ctx, cc, sum)
+				require.NoError(t, err)
+				assert.False(t, reopened)
+				assert.True(t, complete)
+				assert.EqualValues(t, 2, sum.MessagesUpdated)
+			} else {
+				require.NoError(t, imp.backfillChat(ctx, cc, state, sum))
+				assert.EqualValues(t, 5, sum.MessagesUpdated)
+			}
+			assert.Len(t, f.requests(), 3)
+			assert.True(t, cs.Done)
+			assert.False(t, cs.OldestUncertain)
+			assert.Equal(t, "2", cs.Oldest)
+			updated, err := st.MessageMetadataBatch(ctx, initial.SourceID, ids)
+			require.NoError(t, err)
+			for _, id := range ids {
+				status := store.ParseBeeperStatus(updated[id].Metadata.String)
+				require.NotNil(t, status)
+				assert.Equal(t, new(true), status.SeenByAny, id)
+			}
+		})
 	}
 }
