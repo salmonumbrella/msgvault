@@ -211,7 +211,7 @@ func TestBeeperReceiptReadsRejectOtherSource(t *testing.T) {
 	assert.Nil(t, detail.BeeperStatus)
 	reader, ok := engine.(query.OriginalMessageReader)
 	require.True(t, ok)
-	thread, err := reader.ListThread(ctx, query.ThreadQuery{MessageRef: query.MessageRef{ID: id}})
+	thread, err := reader.ListThread(ctx, query.ThreadQuery{ID: id})
 	require.NoError(t, err)
 	require.Len(t, thread.Messages, 1)
 	assert.Nil(t, thread.Messages[0].BeeperStatus)
