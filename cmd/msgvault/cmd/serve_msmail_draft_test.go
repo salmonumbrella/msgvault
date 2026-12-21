@@ -307,7 +307,9 @@ func TestMSMailDraftRecipientOnly(t *testing.T) {
 	t.Run("empty content", func(t *testing.T) {
 		events, err := lintRun(t, a, nil, "draft-get", id, "--json")
 		require.NoError(t, err)
-		assert.Equal(t, "", lintObject(t, events)["content"])
+		content := lintObject(t, events)["content"]
+		require.IsType(t, "", content)
+		assert.Empty(t, content)
 	})
 }
 

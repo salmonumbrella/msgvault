@@ -51,7 +51,7 @@ type msmailDraftOutput struct {
 func msmailDraftMessage(draft imaplib.ReplyDraft) (*msgmime.Message, error) {
 	wire, err := mail.ReadMessage(bytes.NewReader(draft.Raw))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse draft headers: %w", err)
 	}
 	message := *draft.Parsed
 	for _, field := range []struct {
