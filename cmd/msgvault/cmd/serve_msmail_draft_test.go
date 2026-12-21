@@ -314,7 +314,7 @@ func TestMSMailDraftRecipientOnly(t *testing.T) {
 			assert.Equal(t, "refused", result["status"])
 			assert.Contains(t, result["guidance"], "Rephrase --subject")
 		} else {
-			assert.Contains(t, events[0].Data, "MIME decoding changes this Graph draft subject. Rephrase --subject")
+			assert.Contains(t, events[0].Data, "the parsed Graph draft subject differs from --subject. Rephrase --subject")
 		}
 	}
 	assert.Zero(t, f.requests.Load())

@@ -198,7 +198,7 @@ func (a *storeAPIAdapter) runCLIComposeDraft(
 	if target.source.SourceType == sourceTypeMSMail {
 		// A literal MIME encoded-word can decode to a different subject.
 		if draft.Parsed.Subject != intent.Subject {
-			const guidance = "MIME decoding changes this Graph draft subject. Rephrase --subject using plain text without MIME encoded-words."
+			const guidance = "the parsed Graph draft subject differs from --subject. Rephrase --subject using plain text without leading or trailing whitespace or MIME encoded-words"
 			_ = emitMSMailDraft(emit, cliStreamStderr, intent.JSON, msmailDraftOutput{
 				SourceID: target.source.ID, Status: "refused", Guidance: guidance,
 			})
