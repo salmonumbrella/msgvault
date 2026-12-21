@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil/messagebody"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -212,7 +213,7 @@ func TestPGFTSDiagnosticVersionAuxiliaryAndOverflow(t *testing.T) {
 		{name: "wrong auxiliary", body: strings.Repeat("orchard ", 260), sql: `search_fts_fields = ARRAY['unrelated']`, issue: "auxiliary_mismatch"},
 		{name: "unnecessary auxiliary", body: "orchard", sql: `search_fts_fields = ARRAY['unrelated']`, issue: "auxiliary_mismatch"},
 		{name: "unexplained empty vector", body: "", sql: `search_fts = ''::tsvector`, issue: "document_mismatch"},
-		{name: "overflow terminal", body: denseShortTokenBody(), reason: "expected_vector_overflow"},
+		{name: "overflow terminal", body: messagebody.DenseShortTokenBody(), reason: "expected_vector_overflow"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, r := assert.New(t), require.New(t)

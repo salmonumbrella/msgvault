@@ -27,6 +27,9 @@ import (
 // checkpoint past a partially-imported thread.
 var errLimitReached = errors.New("fbmessenger: import limit reached")
 
+// errTextBatch distinguishes a failed transaction from a rejected message.
+var errTextBatch = errors.New("write text batch")
+
 // fbmessengerCheckpoint is the JSON payload stored in
 // sync_runs.cursor_before that records progress through a DYI import so
 // a subsequent run can skip already-processed threads. RootDir is
@@ -34,9 +37,15 @@ var errLimitReached = errors.New("fbmessenger: import limit reached")
 // directory; ThreadIndex and LastMessageIndex describe the most
 // recent committed position.
 type fbmessengerCheckpoint struct {
-	RootDir          string `json:"root_dir"`
-	ThreadIndex      int    `json:"thread_index"`
-	LastMessageIndex int    `json:"last_message_index"`
+	RootDir          string         `json:"root_dir"`
+	ThreadIndex      int            `json:"thread_index"`
+	LastMessageIndex int            `json:"last_message_index"`
+	ThreadStart      *messageCounts `json:"thread_start,omitempty"`
+}
+
+type messageCounts struct {
+	Processed int64 `json:"processed"`
+	Added     int64 `json:"added"`
 }
 
 // ImportOptions configures ImportDYI.
@@ -88,6 +97,12 @@ type ImportSummary struct {
 	Errors               int
 	HardErrors           bool
 	WasResumed           bool
+	Paused               bool
+
+	// Keep prior runs out of the per-invocation write limit. A retry
+	// replays the whole current thread, even across both export formats.
+	restored    messageCounts
+	threadStart messageCounts
 }
 
 // ImportDYI imports a Facebook Messenger DYI export into the store.
@@ -160,25 +175,28 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 						prior.RootDir, absRoot,
 					)
 				}
-				// Treat any well-formed checkpoint as resumable. A
-				// checkpoint saved mid-way through the first thread
-				// has ThreadIndex == 0; the outer loop still starts
-				// at threadIdx=0 either way, but resuming lets us
-				// carry cumulative counters forward and emit the
-				// "resuming" log so a user-visible interrupt during
-				// thread 0 is reflected in the summary.
+				// Replay the entire thread, including both formats. Older
+				// boundary cursors only have totals on the sync run.
 				startThreadIdx = prior.ThreadIndex
 				summary.WasResumed = true
-				cp.MessagesProcessed = prev.MessagesProcessed
-				cp.MessagesAdded = prev.MessagesAdded
-				cp.MessagesUpdated = prev.MessagesUpdated
-				cp.ErrorsCount = prev.ErrorsCount
-				summary.MessagesProcessed = prev.MessagesProcessed
-				summary.MessagesAdded = prev.MessagesAdded
+				if prior.ThreadStart != nil {
+					summary.restored = *prior.ThreadStart
+				} else if startThreadIdx > 0 {
+					// Legacy cursors used zero for a thread boundary. For a
+					// partial thread, estimate its prefix from the zero-based
+					// index since no per-thread skip counts were recorded.
+					var replay int64
+					if prior.LastMessageIndex > 0 {
+						replay = int64(prior.LastMessageIndex) + 1
+					}
+					summary.restored.Processed = max(0, prev.MessagesProcessed-replay)
+					summary.restored.Added = max(0, prev.MessagesAdded-replay)
+				}
+				cp.PageToken = prev.CursorBefore.String
 				logger.Info("fbmessenger: resuming import",
 					"root", absRoot,
 					"thread_index", startThreadIdx,
-					"processed", cp.MessagesProcessed,
+					"processed", prev.MessagesProcessed,
 				)
 			}
 		}
@@ -191,9 +209,16 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 	st = st.ScopedToSync(source.ID, syncID)
 	var syncErr error
 	defer func() {
-		if syncErr != nil {
-			_ = st.FailSync(syncID, syncErr.Error())
-		} else {
+		// Report committed neighbors even when the cursor must stay put.
+		summary.setCheckpointCounts(&cp)
+		summary.MessagesProcessed = cp.MessagesProcessed
+		summary.MessagesAdded = cp.MessagesAdded
+		switch {
+		case syncErr != nil:
+			_ = st.InterruptSyncWithCheckpoint(ctx, syncID, syncErr, &cp)
+		case summary.Paused:
+			_ = st.PauseSyncWithCheckpoint(ctx, syncID, &cp)
+		default:
 			_ = st.CompleteSync(syncID, "")
 		}
 	}()
@@ -233,11 +258,24 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 	// Guard against a checkpoint that points past the current list
 	// (e.g. export shrunk); fall through to a full scan in that
 	// case since the source_message_id upsert will dedupe.
-	if startThreadIdx > len(threads) {
+	if startThreadIdx < 0 || startThreadIdx > len(threads) {
 		logger.Warn("fbmessenger: checkpoint thread_index out of range; restarting full scan",
 			"checkpoint", startThreadIdx, "threads", len(threads))
 		startThreadIdx = 0
 		summary.WasResumed = false
+		summary.restored = messageCounts{}
+	}
+	summary.threadStart = summary.restored
+	if !opts.NoResume {
+		// A rejection can precede the very first periodic checkpoint.
+		token, err := json.Marshal(fbmessengerCheckpoint{
+			RootDir: absRoot, ThreadIndex: startThreadIdx, ThreadStart: &summary.threadStart,
+		}, json.Deterministic(true))
+		if err != nil {
+			syncErr = err
+			return summary, err
+		}
+		cp.PageToken = string(token)
 	}
 
 	// Threads written before a failure or cancel stay committed, so refresh
@@ -257,7 +295,7 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 			syncErr = ctx.Err()
 			return summary, ctx.Err()
 		}
-		if opts.Limit > 0 && summary.MessagesAdded >= int64(opts.Limit) {
+		if opts.Limit > 0 && summary.MessagesAdded+cp.MessagesUpdated >= int64(opts.Limit) {
 			break
 		}
 		effective := td.Format
@@ -291,14 +329,18 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 				return summary, err
 			}
 			if errors.Is(err, errLimitReached) {
-				// Limit tripped mid-thread: do not advance the
-				// checkpoint past this thread, so a subsequent
-				// non-limited run re-scans it and picks up the
-				// remaining messages via source_message_id dedup.
+				// A shorter retry may stop before reaching a rejected write.
+				// Keep this thread resumable until it has been replayed.
+				summary.Paused = summary.WasResumed && !summary.HardErrors
 				break
 			}
 			summary.Errors++
 			summary.HardErrors = true
+			if errors.Is(err, errTextBatch) {
+				// Completing the sync would invalidate the last committed checkpoint.
+				syncErr = err
+				return summary, err
+			}
 			logger.Warn("fbmessenger: thread failed", "thread", td.Name, "err", err)
 			// Don't advance the checkpoint on a hard thread error.
 			// source_message_id dedup makes retry safe on the next
@@ -310,13 +352,18 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 		// Persist per-thread checkpoint so resume can skip fully
 		// committed threads. Advance ThreadIndex to threadIdx+1
 		// because this thread is now fully processed.
-		if !opts.NoResume {
+		if !opts.NoResume && !summary.HardErrors {
+			summary.threadStart = summary.totals()
 			_ = saveFbmessengerCheckpoint(st, syncID, absRoot, threadIdx+1, 0, &cp, summary)
 		}
 	}
 
+	// Keep the last good checkpoint even when later threads succeeded.
+	if summary.HardErrors {
+		syncErr = errors.New("fbmessenger: incomplete import, retry skipped writes")
+	}
 	summary.Duration = time.Since(start)
-	return summary, nil
+	return summary, syncErr
 }
 
 // sectionLabelNames returns the section label name mapping.
@@ -500,8 +547,16 @@ func writeThreadToStore(
 	}
 
 	// Determine label IDs for this thread.
-	parentLabelID := labelIDs["Messenger"]
-	sectionLabelID := labelIDs[sectionLabelName(td.Section)]
+	var labels []int64
+	for _, name := range []string{"Messenger", sectionLabelName(td.Section)} {
+		if id := labelIDs[name]; id != 0 {
+			labels = append(labels, id)
+		}
+	}
+	onFTSError := func(err error) error {
+		logger.Warn("fbmessenger: upsert fts", "err", err)
+		return nil
+	}
 
 	// Raw bytes format tag.
 	rawFormat := "fbmessenger_" + thread.Format
@@ -512,13 +567,76 @@ func writeThreadToStore(
 		return err
 	}
 
-	// Iterate messages.
+	checkpointDue := func(added int64) bool {
+		return !opts.NoResume && !summary.HardErrors && added%int64(opts.CheckpointEvery) == 0
+	}
+	checkpoint := func(index int) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if index >= 0 && checkpointDue(summary.MessagesAdded) {
+			_ = saveFbmessengerCheckpoint(st, syncID, absRoot, threadIdx, index, cp, summary)
+		}
+		return nil
+	}
+
+	// Keep participant resolution and attachment I/O outside the source lock.
+	// Snapshot recipients as we go: later messages may add missing senders.
+	var batch []textWrite
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		next := *summary
+		last := -1
+		err := st.WithSourceWriteTxContext(ctx, sourceID, func(txCtx context.Context) error {
+			for i := range batch {
+				if err := txCtx.Err(); err != nil {
+					return err
+				}
+				item := &batch[i]
+				itemErr, txErr := st.WithSourceWriteSavepoint(txCtx, func() error {
+					return item.persist(txCtx, st, labels)
+				})
+				if txErr != nil {
+					return txErr
+				}
+				if itemErr != nil {
+					next.Errors++
+					next.MessagesSkipped++
+					// Resume must retry this thread even if its neighbors commit.
+					next.HardErrors = true
+					logger.Warn("fbmessenger: skip text message", "index", item.message.Index, "err", itemErr)
+					continue
+				}
+				next.MessagesAdded++
+				if item.data.Message.IsFromMe {
+					next.FromMeCount++
+				}
+				next.ReactionsAdded += len(item.actorIDs)
+				last = item.message.Index
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("%w: %w", errTextBatch, err)
+		}
+		*summary = next
+		batch = batch[:0]
+		return checkpoint(last)
+	}
+
 	for mi, m := range thread.Messages {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if opts.Limit > 0 && summary.MessagesAdded >= int64(opts.Limit) {
+		if opts.Limit > 0 && summary.MessagesAdded+cp.MessagesUpdated >= int64(opts.Limit) {
 			return errLimitReached
+		}
+		if len(m.Attachments) > 0 {
+			if err := flush(); err != nil {
+				return err
+			}
 		}
 		summary.MessagesProcessed++
 		if preserve[mi] {
@@ -551,7 +669,6 @@ func writeThreadToStore(
 			if Slug(senderName) == meLocal {
 				isFromMe = true
 				senderID = sql.NullInt64{Int64: meID, Valid: true}
-				summary.FromMeCount++
 			}
 		}
 
@@ -589,9 +706,6 @@ func writeThreadToStore(
 			if err == nil && priorID.Valid {
 				senderID = priorID
 				isFromMe = priorIsFromMe
-				if priorIsFromMe {
-					summary.FromMeCount++
-				}
 				if priorName.Valid && priorName.String != "" {
 					senderName = priorName.String
 					nameToID[senderName] = priorID.Int64
@@ -624,41 +738,6 @@ func writeThreadToStore(
 			HasAttachments:  len(m.Attachments) > 0,
 			AttachmentCount: len(m.Attachments),
 		}
-		messageID, err := st.UpsertMessageContext(ctx, msgRow)
-		if err != nil {
-			summary.Errors++
-			summary.MessagesSkipped++
-			logger.Warn("fbmessenger: upsert message", "err", err)
-			continue
-		}
-		summary.MessagesAdded++
-
-		// Body.
-		bodyText := sql.NullString{String: m.Body, Valid: m.Body != ""}
-		if err := st.UpsertMessageBodyContext(ctx, messageID, bodyText, sql.NullString{}); err != nil {
-			summary.Errors++
-			logger.Warn("fbmessenger: upsert body", "err", err)
-		}
-
-		// Raw bytes — store once per thread (first message only) to avoid bloat.
-		if mi == 0 && len(thread.RawBytes) > 0 {
-			if err := st.UpsertMessageRawWithFormatContext(ctx, messageID, thread.RawBytes, rawFormat); err != nil {
-				logger.Warn("fbmessenger: upsert raw", "err", err)
-			}
-		}
-
-		// Recipients: from = sender, to = other participants.
-		// Only rewrite "from" when we have a valid sender — otherwise on
-		// re-import we would clobber a previously-recorded sender with an
-		// empty row.
-		if senderID.Valid {
-			fromIDs := []int64{senderID.Int64}
-			fromNames := []string{senderName}
-			if err := st.ReplaceMessageRecipientsContext(ctx, messageID, "from", fromIDs, fromNames); err != nil {
-				logger.Warn("fbmessenger: replace from recipients", "err", err)
-			}
-		}
-
 		var toIDs []int64
 		var toNames []string
 		seenPID := make(map[int64]bool)
@@ -685,98 +764,6 @@ func writeThreadToStore(
 			toNames = append(toNames, "")
 			seenPID[meID] = true
 		}
-		_ = st.ReplaceMessageRecipientsContext(ctx, messageID, "to", toIDs, toNames)
-
-		// Labels.
-		if parentLabelID != 0 {
-			_ = st.LinkMessageLabel(ctx, messageID, parentLabelID)
-		}
-		if sectionLabelID != 0 {
-			_ = st.LinkMessageLabel(ctx, messageID, sectionLabelID)
-		}
-
-		// Attachments.
-		for ai := range m.Attachments {
-			att := m.Attachments[ai]
-			summary.AttachmentsFound++
-			storagePath, contentHash, size := handleAttachment(ctx, att, opts.AttachmentsDir)
-			if storagePath != "" {
-				summary.AttachmentsStored++
-			}
-			syntheticHash := fbAttachmentHash(att, ai)
-			hash := contentHash
-			storedContent := storagePath != "" && contentHash != ""
-			existingContentHash := contentHash
-			if !storedContent && existingContentHash == "" {
-				existingContentHash = hashAttachmentSource(att)
-			}
-			if !storedContent {
-				stored, err := hasStoredAttachment(ctx, st, messageID, existingContentHash, syntheticHash)
-				if err != nil {
-					logger.Warn("fbmessenger: check stored attachment", "err", err)
-				} else if stored {
-					if err := deleteLegacyHashlessAttachment(ctx, st, messageID); err != nil {
-						logger.Warn("fbmessenger: delete legacy hashless attachment", "err", err)
-					}
-					if err := deleteSyntheticPlaceholderAttachment(ctx, st, messageID, syntheticHash); err != nil {
-						logger.Warn("fbmessenger: delete synthetic attachment placeholder", "err", err)
-					}
-					continue
-				}
-			}
-			if !storedContent {
-				hash = syntheticHash
-			} else if err := deleteFailedStoredAttachment(ctx, st, messageID, contentHash); err != nil {
-				logger.Warn("fbmessenger: delete failed stored attachment", "err", err)
-			}
-			role := store.AttachmentRoleStandalone
-			roleSource := store.AttachmentRoleSourceImporterSemantics
-			if att.Kind == "sticker" {
-				role = store.AttachmentRoleSticker
-				roleSource = store.AttachmentRoleSourceProviderExplicit
-			}
-			if err := st.UpsertAttachmentRecord(ctx, messageID, store.AttachmentWrite{
-				Filename: att.Filename, MIMEType: att.MimeType, StoragePath: storagePath,
-				ContentHash: hash, Size: int64(size), SourceAttachmentID: att.URI,
-				MediaType: att.Kind, Role: role, RoleSource: roleSource,
-				SourcePartKey: syntheticHash,
-			}); err != nil {
-				logger.Warn("fbmessenger: upsert attachment", "err", err)
-				continue
-			}
-			if err := deleteLegacyHashlessAttachment(ctx, st, messageID); err != nil {
-				logger.Warn("fbmessenger: delete legacy hashless attachment", "err", err)
-			}
-			if storedContent {
-				if err := deleteSyntheticPlaceholderAttachment(ctx, st, messageID, syntheticHash); err != nil {
-					logger.Warn("fbmessenger: delete synthetic attachment placeholder", "err", err)
-				}
-			} else if contentHash != "" {
-				if err := deleteFailedStoredAttachment(ctx, st, messageID, contentHash); err != nil {
-					logger.Warn("fbmessenger: delete failed stored attachment", "err", err)
-				}
-			} else if err := deleteFailedStoredAttachmentByMetadata(ctx, st, messageID, att.Filename, att.MimeType); err != nil {
-				logger.Warn("fbmessenger: delete failed stored attachment", "err", err)
-			}
-		}
-
-		// Reactions: first-class rows and body-append already done.
-		for _, r := range m.Reactions {
-			actorAddr := Address(r.Actor)
-			m2, err := st.EnsureParticipantsBatch(ctx, []mime.Address{actorAddr})
-			if err != nil {
-				continue
-			}
-			pid := m2[actorAddr.Email]
-			if pid == 0 {
-				continue
-			}
-			if err := st.UpsertReaction(ctx, messageID, pid, "emoji", r.Reaction, m.SentAt); err == nil {
-				summary.ReactionsAdded++
-			}
-		}
-
-		// FTS indexing.
 		fromAddr := ""
 		if senderID.Valid {
 			fromAddr = nameToEmail[senderName]
@@ -785,27 +772,210 @@ func writeThreadToStore(
 			}
 		}
 		toAddr := strings.Join(nameToEmailsList(nameToEmail, opts.Me, senderName), " ")
-		if err := st.UpsertFTSContext(ctx, messageID, thread.Title, m.Body, fromAddr, toAddr, ""); err != nil {
-			logger.Warn("fbmessenger: upsert fts", "err", err)
-		}
 
-		// Checkpoint every N messages within a long thread. We save
-		// the current thread index (not threadIdx+1) because this
-		// thread is still in progress; we also record the last
-		// message index so an observer can see progress, though
-		// resume skips at thread granularity only.
-		if !opts.NoResume && summary.MessagesAdded > 0 && summary.MessagesAdded%int64(opts.CheckpointEvery) == 0 {
-			_ = saveFbmessengerCheckpoint(st, syncID, absRoot, threadIdx, m.Index, cp, summary)
+		data := store.MessagePersistData{
+			Message:        msgRow,
+			BodyText:       sql.NullString{String: m.Body, Valid: m.Body != ""},
+			PreserveLabels: true,
+			FTS:            &store.FTSDoc{Subject: thread.Title, Body: m.Body, FromAddr: fromAddr, ToAddrs: toAddr},
+			OnFTSError:     onFTSError,
+		}
+		if senderID.Valid {
+			data.Recipients = append(data.Recipients, store.RecipientSet{
+				Type: "from", ParticipantIDs: []int64{senderID.Int64}, DisplayNames: []string{senderName},
+			})
+		}
+		data.Recipients = append(data.Recipients, store.RecipientSet{Type: "to", ParticipantIDs: toIDs, DisplayNames: toNames})
+		if mi == 0 {
+			data.RawMIME = thread.RawBytes
+			data.RawFormat = rawFormat
+		}
+		if len(m.Attachments) > 0 {
+			if err := writeMedia(ctx, st, m, &data, labels, opts.AttachmentsDir, logger, summary); err != nil {
+				summary.Errors++
+				summary.MessagesSkipped++
+				summary.HardErrors = true
+				logger.Warn("fbmessenger: upsert message", "err", err)
+				continue
+			}
+			if err := checkpoint(m.Index); err != nil {
+				return err
+			}
+			continue
+		}
+		item := textWrite{message: m, data: data}
+		if len(m.Reactions) > 0 {
+			actors := make([]mime.Address, len(m.Reactions))
+			for i, r := range m.Reactions {
+				actors[i] = Address(r.Actor)
+			}
+			ids, err := st.EnsureParticipantsBatch(ctx, actors)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				summary.Errors++
+				summary.MessagesSkipped++
+				summary.HardErrors = true
+				logger.Warn("fbmessenger: resolve reactions", "err", err)
+				continue
+			}
+			for _, actor := range actors {
+				item.actorIDs = append(item.actorIDs, ids[actor.Email])
+			}
+		}
+		batch = append(batch, item)
+		const maxTextBatch = 200
+		pending := summary.MessagesAdded + int64(len(batch))
+		atLimit := opts.Limit > 0 && pending+cp.MessagesUpdated >= int64(opts.Limit)
+		if len(batch) >= maxTextBatch || atLimit || checkpointDue(pending) {
+			if err := flush(); err != nil {
+				return err
+			}
 		}
 	}
-	// The writes above log and skip failures, so a cancellation may have
-	// skipped one; report it so ImportDYI does not checkpoint past this thread.
+	if err := flush(); err != nil {
+		return err
+	}
 	return ctx.Err()
 }
 
+type textWrite struct {
+	message  Message
+	data     store.MessagePersistData
+	actorIDs []int64
+}
+
+func (item *textWrite) persist(ctx context.Context, st *store.Store, labels []int64) error {
+	id, err := st.PersistMessageContext(ctx, &item.data)
+	if err != nil {
+		return err
+	}
+	if err := st.AddMessageLabels(ctx, id, labels); err != nil {
+		return fmt.Errorf("add labels: %w", err)
+	}
+	for i, r := range item.message.Reactions {
+		pid := item.actorIDs[i]
+		if err := st.UpsertReaction(ctx, id, pid, "emoji", r.Reaction, item.message.SentAt); err != nil {
+			return fmt.Errorf("upsert reaction: %w", err)
+		}
+	}
+	return nil
+}
+
+// Media keeps its best-effort writes outside the text transaction.
+func writeMedia(ctx context.Context, st *store.Store, m Message, data *store.MessagePersistData, labels []int64, dir string, logger *slog.Logger, summary *ImportSummary) error {
+	id, err := st.UpsertMessageContext(ctx, data.Message)
+	if err != nil {
+		return err
+	}
+	summary.MessagesAdded++
+	if data.Message.IsFromMe {
+		summary.FromMeCount++
+	}
+	if err := st.UpsertMessageBodyContext(ctx, id, data.BodyText, data.BodyHTML); err != nil {
+		summary.Errors++
+		logger.Warn("fbmessenger: upsert body", "err", err)
+	}
+	if len(data.RawMIME) > 0 {
+		if err := st.UpsertMessageRawWithFormatContext(ctx, id, data.RawMIME, data.RawFormat); err != nil {
+			logger.Warn("fbmessenger: upsert raw", "err", err)
+		}
+	}
+	for _, rs := range data.Recipients {
+		if err := st.ReplaceMessageRecipientsContext(ctx, id, rs.Type, rs.ParticipantIDs, rs.DisplayNames); err != nil {
+			logger.Warn("fbmessenger: replace recipients", "type", rs.Type, "err", err)
+		}
+	}
+	for _, labelID := range labels {
+		_ = st.LinkMessageLabel(ctx, id, labelID)
+	}
+	writeAttachments(ctx, st, id, m.Attachments, dir, logger, summary)
+	for _, r := range m.Reactions {
+		actor := Address(r.Actor)
+		ids, err := st.EnsureParticipantsBatch(ctx, []mime.Address{actor})
+		if err != nil {
+			continue
+		}
+		if pid := ids[actor.Email]; pid != 0 && st.UpsertReaction(ctx, id, pid, "emoji", r.Reaction, m.SentAt) == nil {
+			summary.ReactionsAdded++
+		}
+	}
+	doc := data.FTS
+	if err := st.UpsertFTSContext(ctx, id, doc.Subject, doc.Body, doc.FromAddr, doc.ToAddrs, ""); err != nil {
+		logger.Warn("fbmessenger: upsert fts", "err", err)
+	}
+	return nil
+}
+
+func writeAttachments(ctx context.Context, st *store.Store, messageID int64, attachments []Attachment, dir string, logger *slog.Logger, summary *ImportSummary) {
+	for ai := range attachments {
+		att := attachments[ai]
+		summary.AttachmentsFound++
+		storagePath, contentHash, size := handleAttachment(ctx, att, dir)
+		if storagePath != "" {
+			summary.AttachmentsStored++
+		}
+		syntheticHash := fbAttachmentHash(att, ai)
+		hash := contentHash
+		storedContent := storagePath != "" && contentHash != ""
+		existingContentHash := contentHash
+		if !storedContent && existingContentHash == "" {
+			existingContentHash = hashAttachmentSource(att)
+		}
+		if !storedContent {
+			stored, err := hasStoredAttachment(ctx, st, messageID, existingContentHash, syntheticHash)
+			if err != nil {
+				logger.Warn("fbmessenger: check stored attachment", "err", err)
+			} else if stored {
+				if err := deleteLegacyHashlessAttachment(ctx, st, messageID); err != nil {
+					logger.Warn("fbmessenger: delete legacy hashless attachment", "err", err)
+				}
+				if err := deleteSyntheticPlaceholderAttachment(ctx, st, messageID, syntheticHash); err != nil {
+					logger.Warn("fbmessenger: delete synthetic attachment placeholder", "err", err)
+				}
+				continue
+			}
+		}
+		if !storedContent {
+			hash = syntheticHash
+		} else if err := deleteFailedStoredAttachment(ctx, st, messageID, contentHash); err != nil {
+			logger.Warn("fbmessenger: delete failed stored attachment", "err", err)
+		}
+		role := store.AttachmentRoleStandalone
+		roleSource := store.AttachmentRoleSourceImporterSemantics
+		if att.Kind == "sticker" {
+			role = store.AttachmentRoleSticker
+			roleSource = store.AttachmentRoleSourceProviderExplicit
+		}
+		if err := st.UpsertAttachmentRecord(ctx, messageID, store.AttachmentWrite{
+			Filename: att.Filename, MIMEType: att.MimeType, StoragePath: storagePath,
+			ContentHash: hash, Size: int64(size), SourceAttachmentID: att.URI,
+			MediaType: att.Kind, Role: role, RoleSource: roleSource,
+			SourcePartKey: syntheticHash,
+		}); err != nil {
+			logger.Warn("fbmessenger: upsert attachment", "err", err)
+			continue
+		}
+		if err := deleteLegacyHashlessAttachment(ctx, st, messageID); err != nil {
+			logger.Warn("fbmessenger: delete legacy hashless attachment", "err", err)
+		}
+		if storedContent {
+			if err := deleteSyntheticPlaceholderAttachment(ctx, st, messageID, syntheticHash); err != nil {
+				logger.Warn("fbmessenger: delete synthetic attachment placeholder", "err", err)
+			}
+		} else if contentHash != "" {
+			if err := deleteFailedStoredAttachment(ctx, st, messageID, contentHash); err != nil {
+				logger.Warn("fbmessenger: delete failed stored attachment", "err", err)
+			}
+		} else if err := deleteFailedStoredAttachmentByMetadata(ctx, st, messageID, att.Filename, att.MimeType); err != nil {
+			logger.Warn("fbmessenger: delete failed stored attachment", "err", err)
+		}
+	}
+}
+
 // saveFbmessengerCheckpoint marshals a fbmessengerCheckpoint JSON blob
-// into sync_runs.cursor_before along with the counter fields. Errors
-// are returned to the caller but ImportDYI logs rather than aborts.
+// into sync_runs.cursor_before along with the counter fields.
 func saveFbmessengerCheckpoint(
 	st *store.Store, syncID int64,
 	absRoot string, threadIdx int, lastMsgIdx int,
@@ -815,15 +985,28 @@ func saveFbmessengerCheckpoint(
 		RootDir:          absRoot,
 		ThreadIndex:      threadIdx,
 		LastMessageIndex: lastMsgIdx,
+		ThreadStart:      &summary.threadStart,
 	}, json.Deterministic(true))
 	if err != nil {
 		return fmt.Errorf("marshal fbmessenger checkpoint: %w", err)
 	}
 	cp.PageToken = string(b)
-	cp.MessagesProcessed = summary.MessagesProcessed
-	cp.MessagesAdded = summary.MessagesAdded
-	cp.ErrorsCount = int64(summary.Errors)
+	summary.setCheckpointCounts(cp)
 	return st.UpdateSyncCheckpoint(syncID, cp)
+}
+
+func (summary *ImportSummary) totals() messageCounts {
+	return messageCounts{
+		Processed: summary.restored.Processed + summary.MessagesProcessed,
+		Added:     summary.restored.Added + summary.MessagesAdded,
+	}
+}
+
+func (summary *ImportSummary) setCheckpointCounts(cp *store.Checkpoint) {
+	totals := summary.totals()
+	cp.MessagesProcessed = totals.Processed
+	cp.MessagesAdded = totals.Added
+	cp.ErrorsCount = int64(summary.Errors)
 }
 
 func nameToEmailsList(m map[string]string, me, skipName string) []string {

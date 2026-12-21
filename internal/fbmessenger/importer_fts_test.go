@@ -79,3 +79,18 @@ func TestImportDYI_ReactionsDualPath(t *testing.T) {
 	require.NoError(err)
 	assert.GreaterOrEqual(n, 1, "fts match reacted")
 }
+
+func TestImportDYI_TextBatchSQLiteIndexFailure(t *testing.T) {
+	st := testutil.NewSQLiteTestStore(t)
+	require.True(t, st.FTS5Available())
+	_, err := st.DB().ExecContext(t.Context(), "DROP TABLE messages_fts")
+	require.NoError(t, err)
+	summary := importFixture(t, st, "testdata/json_simple")
+	assert.Zero(t, summary.Errors)
+	assert.EqualValues(t, 4, summary.MessagesAdded)
+	assert.Equal(t, 2, summary.ReactionsAdded)
+	var body string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT body_text FROM message_bodies
+		WHERE message_id = (SELECT id FROM messages WHERE snippet LIKE 'café%')`).Scan(&body))
+	assert.Contains(t, body, "café time?")
+}
