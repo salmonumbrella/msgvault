@@ -36,7 +36,11 @@ func TestBeeperReceiptWriteGuards(t *testing.T) {
 			require.NoError(t, err)
 			row := store.MessageMetadataRecord{ID: id}
 			changed, err := st.MergeBeeperStatusContext(ctx, &row, report, now)
-			require.ErrorContains(t, err, "ineligible")
+			if tc.outgoing {
+				require.ErrorContains(t, err, "ineligible")
+			} else {
+				require.NoError(t, err)
+			}
 			assert.False(t, changed)
 			got, err := st.GetMessageMetadataContext(ctx, id)
 			require.NoError(t, err)

@@ -2119,6 +2119,10 @@ func TestImportTailReceiptPreservesIncrementalLimit(t *testing.T) {
 
 	// Activity since the last sync is already outside the reconciliation window.
 	chat.Msgs[0].Seen = true
+	// The probe also sees a sender correction for an archived incoming message.
+	correctedID := chat.Msgs[1].ID
+	outgoingReceipt(&chat.Msgs[1])
+	chat.Msgs[1].Seen = true
 	chat.LastActivity = now.Add(-72 * time.Hour)
 	chat.Msgs = append(chat.Msgs, fakeMsg{ID: "new", SortKey: 3, Timestamp: chat.LastActivity,
 		Text: "new message", SenderID: "@signal_ann:beeper.local", SenderName: "Ann"})
@@ -2129,10 +2133,24 @@ func TestImportTailReceiptPreservesIncrementalLimit(t *testing.T) {
 	sum, err := imp.Import(ctx, opts)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, sum.MessagesAdded)
-	rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, []string{chat.Msgs[0].ID, "new"})
+	rows, err := st.StoredMessagesContext(ctx, initial.SourceID, rawArchiveFormat,
+		[]string{chat.Msgs[0].ID, correctedID, "new"})
 	require.NoError(t, err)
 	assert.Contains(t, rows, "new")
 	status := store.ParseBeeperStatus(rows[chat.Msgs[0].ID].Metadata.String)
+	require.NotNil(t, status)
+	assert.Equal(t, new(true), status.SeenByAny)
+	require.Contains(t, rows, correctedID)
+	assert.Equal(t, sql.NullBool{Valid: true}, rows[correctedID].SourceIsFromMe)
+	assert.Nil(t, store.ParseBeeperStatus(rows[correctedID].Metadata.String))
+
+	// Only ordinary message persistence can apply the correction and its receipt.
+	_, err = imp.Import(ctx, ImportOptions{AccountID: opts.AccountID, Full: true})
+	require.NoError(t, err)
+	rows, err = st.StoredMessagesContext(ctx, initial.SourceID, rawArchiveFormat, []string{correctedID})
+	require.NoError(t, err)
+	assert.Equal(t, sql.NullBool{Bool: true, Valid: true}, rows[correctedID].SourceIsFromMe)
+	status = store.ParseBeeperStatus(rows[correctedID].Metadata.String)
 	require.NotNil(t, status)
 	assert.Equal(t, new(true), status.SeenByAny)
 }
