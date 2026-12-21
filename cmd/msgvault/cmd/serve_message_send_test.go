@@ -629,30 +629,40 @@ func TestBeeperReplyParentTimeout(t *testing.T) {
 }
 
 func TestBeeperReplyChatUnavailable(t *testing.T) {
-	f := newMessageSendFixture(t, "direct_chat")
-	f.beeper.chatStatus = http.StatusServiceUnavailable
-	id := f.archiveReplyMessage(t, messageSendTestReply)
-	const body = "First\nSecond\n"
-	file := messageSendAttachment(t)
-	send, _, err := f.run(t, api.CLIRunRequest{}, "--body", body, "--file", file, "--reply-to", strconv.FormatInt(id, 10), "--require-thread")
-	assertBeeperDraftCode(t, err, "draft_required")
-	assert.Equal(t, file, send.File)
-	data, err := f.preview(t, nil, id, "--require-thread", "--json")
-	require.NoError(t, err)
-	var preview messageSendOutput
-	require.NoError(t, json.Unmarshal([]byte(data), &preview))
-	for _, output := range []messageSendOutput{preview, send} {
-		assert.Equal(t, "draft_required", output.Status)
-		assert.Equal(t, "chat_lookup_failed", output.Reason)
-		require.NotNil(t, output.Body)
-		assert.Equal(t, body, *output.Body)
-		require.NotNil(t, output.Placement)
-		assert.Equal(t, "thread", output.Placement.Requested)
-		assert.Nil(t, output.Placement.Reply)
-		assert.Nil(t, output.Placement.Thread)
-	}
-	require.NotEmpty(t, f.beeper.requests)
-	for _, request := range f.beeper.requests {
-		assert.Equal(t, "GET /v1/chats/"+messageSendTestChat, request)
+	for _, requested := range []string{"reply", "thread"} {
+		t.Run(requested, func(t *testing.T) {
+			f := newMessageSendFixture(t, "direct_chat")
+			f.beeper.chatStatus = http.StatusServiceUnavailable
+			id := f.archiveReplyMessage(t, messageSendTestReply)
+			const body = "First\nSecond\n"
+			file := messageSendAttachment(t)
+			sendArgs := []string{"--body", body, "--file", file, "--reply-to", strconv.FormatInt(id, 10)}
+			previewArgs := []string{"--json"}
+			if requested == "thread" {
+				sendArgs = append(sendArgs, "--require-thread")
+				previewArgs = append(previewArgs, "--require-thread")
+			}
+			send, _, err := f.run(t, api.CLIRunRequest{}, sendArgs...)
+			assertBeeperDraftCode(t, err, "draft_required")
+			assert.Equal(t, file, send.File)
+			data, err := f.preview(t, nil, id, previewArgs...)
+			require.NoError(t, err)
+			var preview messageSendOutput
+			require.NoError(t, json.Unmarshal([]byte(data), &preview))
+			for _, output := range []messageSendOutput{preview, send} {
+				assert.Equal(t, "draft_required", output.Status)
+				assert.Equal(t, "chat_lookup_failed", output.Reason)
+				require.NotNil(t, output.Body)
+				assert.Equal(t, body, *output.Body)
+				require.NotNil(t, output.Placement)
+				assert.Equal(t, requested, output.Placement.Requested)
+				assert.Nil(t, output.Placement.Reply)
+				assert.Nil(t, output.Placement.Thread)
+			}
+			require.NotEmpty(t, f.beeper.requests)
+			for _, request := range f.beeper.requests {
+				assert.Equal(t, "GET /v1/chats/"+messageSendTestChat, request)
+			}
+		})
 	}
 }

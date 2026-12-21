@@ -267,7 +267,7 @@ func checkBeeperDestination(ctx context.Context, client *beeper.Client, source *
 	switch {
 	case errors.Is(err, beeper.ErrNotFound):
 		return draftReplyError("chat_not_found", err)
-	case err != nil && replyTo != nil && output.Placement.Requested == "thread":
+	case err != nil && replyTo != nil:
 		output.Reason = "chat_lookup_failed"
 		return draftReplyError("draft_required", err)
 	case err != nil:
