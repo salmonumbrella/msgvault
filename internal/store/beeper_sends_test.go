@@ -105,6 +105,9 @@ func TestBeeperSendSourceLifecycle(t *testing.T) {
 			require.NoError(t, err)
 
 			require.NoError(t, remove())
+			var remaining int
+			require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind("SELECT COUNT(*) FROM beeper_sends WHERE source_id = ?"), from.ID).Scan(&remaining))
+			require.Zero(t, remaining)
 			recreated, err := st.GetOrCreateSource("beeper", from.Identifier)
 			require.NoError(t, err)
 			op.SourceID = recreated.ID
@@ -251,8 +254,32 @@ func TestBeeperSendValidateReceipt(t *testing.T) {
 	src, err := st.GetOrCreateSource("beeper", "work")
 	require.NoError(t, err)
 	op := store.BeeperSend{SourceID: src.ID, AccountID: src.Identifier, OperationID: "op", RequestHash: "req", PayloadHash: "payload"}
-	for _, raw := range []string{"", "{", "null", "{}", `{"status":"refused"}`, `{"status":"accepted","chat_id":"chat","pending_message_id":42}`, `{"status":"accepted","pending_message_id":"42"}`, `{"status":"accepted","chat_id":"chat","operation_id":"other"}`} {
-		require.Error(t, st.RecordBeeperSendContext(ctx, op, "accepted", raw))
+	for name, raw := range map[string]string{
+		"empty":              "",
+		"malformed":          "{",
+		"null":               "null",
+		"missing status":     "{}",
+		"wrong status":       `{"status":"refused"}`,
+		"numeric pending ID": `{"status":"accepted","chat_id":"chat","pending_message_id":42}`,
+		"missing chat":       `{"status":"accepted","pending_message_id":"42"}`,
+		"wrong operation":    `{"status":"accepted","chat_id":"chat","pending_message_id":"42","operation_id":"other"}`,
+		"missing pending ID": `{"status":"accepted","chat_id":"chat"}`,
+		"blank pending ID":   `{"status":"accepted","chat_id":"chat","pending_message_id":" "}`,
+		"future format":      `{"status":"accepted","chat_id":"chat","pending_message_id":"42","version":2}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			send := op
+			send.OperationID = name
+			send.PayloadHash = name
+			require.ErrorIs(t, st.RecordBeeperSendContext(ctx, send, "accepted", raw), store.ErrInvalidBeeperSend)
+			send.OperationID += "-finish"
+			const claim = `{"status":"remote_unknown"}`
+			require.NoError(t, st.RecordBeeperSendContext(ctx, send, "remote_unknown", claim))
+			require.ErrorIs(t, st.FinishBeeperSendContext(ctx, send, "accepted", raw), store.ErrInvalidBeeperSend)
+			got, err := st.BeeperSendOutcomeContext(ctx, send)
+			require.NoError(t, err)
+			require.JSONEq(t, claim, got)
+		})
 	}
 	conv, err := st.EnsureConversationWithType(src.ID, "chat", "direct_chat", "chat")
 	require.NoError(t, err)
@@ -262,4 +289,11 @@ func TestBeeperSendValidateReceipt(t *testing.T) {
 	id, err := st.ArchivedBeeperSendContext(ctx, op)
 	require.NoError(t, err)
 	require.Zero(t, id)
+
+	_, err = st.DB().ExecContext(ctx, `UPDATE beeper_sends SET outcome =
+		'{"status":"accepted","chat_id":"chat","pending_message_id":"42","version":2}' WHERE operation_id = 'op'`)
+	require.NoError(t, err)
+	got, err := st.BeeperSendOutcomeContext(ctx, op)
+	require.ErrorIs(t, err, store.ErrInvalidBeeperSend)
+	require.Empty(t, got)
 }

@@ -2045,7 +2045,7 @@ CREATE TABLE IF NOT EXISTS beeper_sends (
     operation_id TEXT NOT NULL,
     request_hash TEXT NOT NULL,
     payload_hash TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('remote_unknown', 'accepted', 'refused', 'confirmed_sent', 'confirmed_not_sent')),
+    status TEXT NOT NULL,
     outcome TEXT NOT NULL,
     chat_id TEXT NOT NULL DEFAULT '',
     pending_message_id TEXT NOT NULL DEFAULT '',

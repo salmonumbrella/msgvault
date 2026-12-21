@@ -19,6 +19,8 @@ type BeeperSend struct {
 	RequestHash, PayloadHash string
 }
 
+// A receipt is replayed verbatim. Reject unknown fields so older readers
+// cannot accept outcomes whose semantics they do not understand.
 type beeperReceipt struct {
 	Status      string `json:"status"`
 	OperationID string `json:"operation_id"`
@@ -33,10 +35,10 @@ func (op BeeperSend) receipt(status, outcome string) (beeperReceipt, error) {
 	var r beeperReceipt
 	if op.SourceID <= 0 || strings.TrimSpace(op.AccountID) == "" || strings.TrimSpace(op.OperationID) == "" ||
 		strings.TrimSpace(op.RequestHash) == "" || strings.TrimSpace(op.PayloadHash) == "" ||
-		json.Unmarshal([]byte(outcome), &r) != nil || r.Status != status ||
+		json.Unmarshal([]byte(outcome), &r, json.RejectUnknownMembers(true)) != nil || r.Status != status ||
 		r.OperationID != "" && r.OperationID != op.OperationID || r.SourceID != 0 && r.SourceID != op.SourceID ||
 		r.AccountID != "" && r.AccountID != op.AccountID || r.ArchivedID != 0 ||
-		status == "accepted" && strings.TrimSpace(r.ChatID) == "" ||
+		status == "accepted" && r.PendingID == "" ||
 		r.PendingID != "" && (strings.TrimSpace(r.PendingID) == "" || strings.TrimSpace(r.ChatID) == "") {
 		return r, ErrInvalidBeeperSend
 	}
@@ -119,8 +121,12 @@ func (s *Store) RecordBeeperSendContext(ctx context.Context, op BeeperSend, stat
 		return ErrInvalidBeeperSend
 	}
 	return s.withTxContext(ctx, func(tx *loggedTx) error {
-		// Serialize claim creation with the unresolved checks in source removal and merge.
+		// Follow merge's lock order. Reanchor must not reassign an ID
+		// between checking for an existing message and inserting the receipt.
 		if err := s.lockIdentityMutationTxContext(ctx, tx); err != nil {
+			return err
+		}
+		if err := lockSourceMaintenance(ctx, tx); err != nil {
 			return err
 		}
 		return requireSendUpdate(tx.ExecContext(ctx, `INSERT INTO beeper_sends
