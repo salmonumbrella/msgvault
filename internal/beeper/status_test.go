@@ -178,6 +178,45 @@ func TestBeeperReceiptReconciliation(t *testing.T) {
 	assert.Equal(t, new(false), full.SeenByAny)
 }
 
+func TestBeeperReceiptReadsRejectOtherSource(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	source, err := st.GetOrCreateSourceContext(ctx, "gmail", "synthetic@example.test")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversation(ctx, source.ID, "chat", "Synthetic")
+	require.NoError(t, err)
+	id, err := st.UpsertMessageContext(ctx, &store.Message{
+		SourceID: source.ID, ConversationID: conv, SourceMessageID: "item",
+		MessageType: "beeper", IsFromMe: true,
+	})
+	require.NoError(t, err)
+	const metadata = `{"beeper_status":{"seen_by_any":true,"seen_observed_at":"2026-10-05T12:00:00Z"}}`
+	require.NoError(t, st.SetMessageMetadataContext(ctx, id, sql.NullString{String: metadata, Valid: true}))
+	require.NotNil(t, store.ParseBeeperStatus(metadata))
+
+	msg, err := st.GetMessageContext(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, msg)
+	assert.Nil(t, msg.BeeperStatus)
+	window, err := st.GetConversationWindowContext(ctx, conv, id, 0, 0, nil, nil)
+	require.NoError(t, err)
+	require.Len(t, window.Messages, 1)
+	assert.Nil(t, window.Messages[0].BeeperStatus)
+
+	engine := query.NewEngine(st.DB(), st.IsPostgreSQL())
+	detail, err := engine.GetMessage(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, detail)
+	assert.Nil(t, detail.BeeperStatus)
+	reader, ok := engine.(query.OriginalMessageReader)
+	require.True(t, ok)
+	thread, err := reader.ListThread(ctx, query.ThreadQuery{MessageRef: query.MessageRef{ID: id}})
+	require.NoError(t, err)
+	require.Len(t, thread.Messages, 1)
+	assert.Nil(t, thread.Messages[0].BeeperStatus)
+}
+
 func TestBeeperReceiptReconciliationSkipsNonContentEvents(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -288,6 +327,45 @@ func TestBeeperReceiptPageUpdates(t *testing.T) {
 		assert.Empty(t, existing)
 		assert.Zero(t, sum.MessagesAdded)
 	})
+}
+
+func TestBeeperReceiptReconciliationRepeatedID(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	chat := budgetTestChat("!repeat:beeper.local", 1, time.Now().UTC().Add(-time.Hour))
+	outgoingReceipt(&chat.Msgs[0])
+	f.addChat(chat)
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	initial, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	a := chat.Msgs[0]
+	archive := func() store.StoredMessage {
+		t.Helper()
+		rows, err := st.StoredMessagesContext(ctx, initial.SourceID, rawArchiveFormat, []string{a.ID})
+		require.NoError(t, err)
+		require.Contains(t, rows, a.ID)
+		return rows[a.ID]
+	}
+	before := archive()
+	// The fake serves newest first. B changes the archived A, then A returns.
+	b := a
+	b.SortKey, b.Text, b.Seen = a.SortKey+1, "intermediate edit", true
+	chat.Msgs = []fakeMsg{a, b}
+	cc := &chatScope{sourceID: initial.SourceID, convID: before.ConversationID, chatID: chat.ID, opts: opts, cs: &ChatState{}}
+	sum := &ImportSummary{}
+	require.NoError(t, imp.reconcileChat(ctx, cc, a.Timestamp.Add(-time.Minute), sum))
+	require.EqualValues(t, 2, sum.MessagesUpdated)
+	after := archive()
+	assert.JSONEq(t, string(before.Raw), string(after.Raw))
+	msg, err := st.GetMessageContext(ctx, before.ID)
+	require.NoError(t, err)
+	require.NotNil(t, msg)
+	assert.Equal(t, a.Text, msg.BodyText)
+	require.NotNil(t, msg.BeeperStatus)
+	assert.Equal(t, new(false), msg.BeeperStatus.SeenByAny)
 }
 
 func TestBeeperReceiptReconciliationLimit(t *testing.T) {

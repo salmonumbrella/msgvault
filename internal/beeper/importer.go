@@ -575,9 +575,9 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 			break
 		}
 		fetchErrorsBefore := sum.FetchErrors
-		var convCount int64
+		processedBefore := sum.MessagesProcessed
 		var chatComplete bool
-		convCount, chatComplete, err = imp.syncChat(
+		_, chatComplete, err = imp.syncChat(
 			ctx, syncID, src.ID, ch, opts, state, reconcileCutoff, tailScan, visit.tailOnly, sum,
 		)
 		if err != nil {
@@ -596,7 +596,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		}
 		sum.ChatsProcessed++
 		if opts.Progress != nil {
-			opts.Progress(fmt.Sprintf("chat %d/%d (%s): %d messages", idx+1, total, ch.Network, convCount))
+			opts.Progress(fmt.Sprintf("chat %d/%d (%s): %d messages", idx+1, total, ch.Network, sum.MessagesProcessed-processedBefore))
 		}
 		// Flush checkpoint so an interrupted run can resume from this point.
 		imp.checkpoint(ctx, syncID, state, sum)
@@ -2093,6 +2093,12 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			}
 			if sum.Stopped {
 				return nil
+			}
+			// A later copy of this ID must compare against the version just
+			// written. Keep the row identity for the re-anchor floor check.
+			if prior, ok := archived[m.ID]; ok && persistsMessageRow(m) {
+				prior.Raw = m.Raw
+				archived[m.ID] = prior
 			}
 			processed++
 		}

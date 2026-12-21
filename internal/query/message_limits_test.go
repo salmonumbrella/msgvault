@@ -69,4 +69,19 @@ func TestBoundedDuckDBMessageDetails(t *testing.T) {
 			assert.Equal(t, raw, got)
 		}
 	})
+	t.Run("receipt source", func(t *testing.T) {
+		ctx := t.Context()
+		_, err := db.ExecContext(ctx, `UPDATE sqlite_db.messages SET message_type = 'beeper',
+			source_is_from_me = true, metadata = '{"beeper_status":{"seen_by_any":true,"seen_observed_at":"2026-10-05T12:00:00Z"}}' WHERE id = 1`)
+		require.NoError(t, err)
+		detail, err := getMessageByQueryShared(ctx, db, noopRebind, nil, "sqlite_db.", "m.id = ?", 1)
+		require.NoError(t, err)
+		assert.Nil(t, detail.BeeperStatus)
+		_, err = db.ExecContext(ctx, `UPDATE sqlite_db.sources SET source_type = 'beeper' WHERE id = 1`)
+		require.NoError(t, err)
+		detail, err = getMessageByQueryShared(ctx, db, noopRebind, nil, "sqlite_db.", "m.id = ?", 1)
+		require.NoError(t, err)
+		require.NotNil(t, detail.BeeperStatus)
+		assert.Equal(t, new(true), detail.BeeperStatus.SeenByAny)
+	})
 }

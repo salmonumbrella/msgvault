@@ -544,11 +544,12 @@ func getMessageByQueryShared(ctx context.Context, db store.SQLReader, rebind reb
 			m.hidden_text_present,
 			COALESCE(m.is_from_me, FALSE),
 			m.deleted_from_source_at,
-			COALESCE(m.message_type = 'beeper' AND m.source_is_from_me, FALSE), m.metadata
+			COALESCE(m.message_type = 'beeper' AND m.source_is_from_me
+			       AND EXISTS (SELECT 1 FROM %ssources s WHERE s.id = m.source_id AND s.source_type = 'beeper'), FALSE), m.metadata
 		FROM %smessages m
 		LEFT JOIN %sconversations conv ON conv.id = m.conversation_id
 		WHERE %s
-	`, tablePrefix, tablePrefix, whereClause)
+	`, tablePrefix, tablePrefix, tablePrefix, whereClause)
 
 	var msg MessageDetail
 	var sentAt, receivedAt, deletedAt sql.NullTime

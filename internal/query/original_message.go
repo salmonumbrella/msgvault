@@ -367,7 +367,8 @@ func (e *SQLiteEngine) ListThread(ctx context.Context, q ThreadQuery) (*ThreadPa
 	statement := `
 		SELECT m.id, COALESCE(m.source_message_id, ''), COALESCE(m.subject, ''), m.sent_at,
 		       COALESCE(m.attachment_count, 0), m.deleted_from_source_at,
-		       CASE WHEN m.message_type = 'beeper' AND m.source_is_from_me THEN m.metadata END,
+		       CASE WHEN m.message_type = 'beeper' AND m.source_is_from_me
+			       AND EXISTS (SELECT 1 FROM sources s WHERE s.id = m.source_id AND s.source_type = 'beeper') THEN m.metadata END,
 		       CASE WHEN EXISTS (
 		           SELECT 1 FROM message_raw mr
 		           WHERE mr.message_id = m.id AND mr.raw_format = 'mime'

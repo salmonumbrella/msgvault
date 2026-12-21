@@ -267,7 +267,8 @@ func (s *Store) GetConversationWindowContext(
 			m.is_from_me,
 			m.deleted_from_source_at,
 			COALESCE(LENGTH(mb.body_text), 0) + COALESCE(LENGTH(mb.body_html), 0),
-			CASE WHEN (m.message_type = 'beeper' AND m.source_is_from_me)
+			CASE WHEN (m.message_type = 'beeper' AND m.source_is_from_me
+			       AND EXISTS (SELECT 1 FROM sources s WHERE s.id = m.source_id AND s.source_type = 'beeper'))
 			       OR m.message_type IN ('chatwoot', 'meeting_transcript') THEN m.metadata END
 		FROM selected
 		JOIN messages m ON m.id = selected.id

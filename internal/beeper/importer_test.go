@@ -2039,6 +2039,7 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 	recent := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	f := newFakeBeeper(t)
 	quiet := budgetTestChat("!quiet-probe:beeper.local", 3, base)
+	quiet.Network = "Quiet Signal" // Distinguish the two chats in progress output.
 	quiet.TailCountdown = true
 	// Identity probes run before the installation is confirmed and cannot
 	// refresh receipts. Leave the newest message incoming as the anchor.
@@ -2072,11 +2073,18 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 	opts.Limit = 1
 	for _, changes := range []int64{2, 0} {
 		f.resetRequests()
+		var quietProgress string
+		opts.Progress = func(line string) {
+			if _, count, ok := strings.Cut(line, "("+quiet.Network+"): "); ok {
+				quietProgress = count
+			}
+		}
 		sum, err := imp.Import(t.Context(), opts)
 		require.NoError(err)
 		assert.Zero(sum.ChatsReopened)
 		assert.Equal(changes, sum.MessagesUpdated)
 		assert.Equal(changes, sum.MessagesProcessed)
+		assert.Equal(strconv.FormatInt(sum.MessagesProcessed, 10)+" messages", quietProgress)
 		after := latestBeeperState(t, imp).Chats[quiet.ID]
 		assert.True(after.Done)
 		assert.Equal(before.Oldest, after.Oldest)

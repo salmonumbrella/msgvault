@@ -326,7 +326,8 @@ func (s *Store) GetMessageContext(ctx context.Context, id int64) (*APIMessage, e
 			m.size_estimate,
 			m.is_from_me,
 			m.deleted_from_source_at,
-			COALESCE(m.message_type = 'beeper' AND m.source_is_from_me, FALSE), m.metadata
+			COALESCE(m.message_type = 'beeper' AND m.source_is_from_me
+			       AND EXISTS (SELECT 1 FROM sources s WHERE s.id = m.source_id AND s.source_type = 'beeper'), FALSE), m.metadata
 		FROM messages m
 		LEFT JOIN message_recipients mr ON mr.id = (
 			SELECT mr2.id FROM message_recipients mr2
