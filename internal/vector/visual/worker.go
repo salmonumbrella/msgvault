@@ -17,8 +17,10 @@ type WorkerConfig struct {
 	ProviderTimeout time.Duration
 	LeaseDuration   time.Duration
 	RenewInterval   time.Duration
-	MaxBatchItems   int
-	Now             func() time.Time
+	// MaxBatchItems caps distinct provider inputs per request. Each input may
+	// carry multiple owner claims, all renewed and published separately.
+	MaxBatchItems int
+	Now           func() time.Time
 }
 
 type WorkerResult struct {

@@ -186,7 +186,7 @@ func (s *Store) visualCandidateMessagePage(
 		AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id)`
 	if filter.BlobHash != "" {
 		hashMatch, pathMatch := docbankAttachmentMatch("a", "?")
-		where += " AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND (" + hashMatch + " OR (" + pathMatch + ")))"
+		where += " AND m.id IN (SELECT a.message_id FROM attachments a WHERE " + hashMatch + " OR (" + pathMatch + "))"
 		args = append(args, filter.BlobHash, filter.BlobHash, filter.BlobHash)
 	}
 	if len(messageTypes) > 0 {

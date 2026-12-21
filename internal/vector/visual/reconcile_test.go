@@ -992,19 +992,17 @@ func TestFullReconcileDiscoversSharedInputBeyondSeedPage(t *testing.T) {
 	assert.Equal(t, 1, provider.callCount())
 }
 
-func TestFullReconcileSiblingBudgetAndExplicitRetry(t *testing.T) {
+func TestRetryOwnerDoesNotDiscoverSiblings(t *testing.T) {
 	f, _, r := sharedVisualFixture(t, 5, true)
-	r.config.PageSize = 1
-	r.config.MaxScanPagesPerPass = 1
-	first, err := r.FullReconcile(t.Context())
+	r.config.PageSize = 2
+	page, err := f.Store.ListVisualCandidates(t.Context(), store.VisualCandidateFilter{LimitMessages: 1})
 	require.NoError(t, err)
-	require.Len(t, first.Work, 2)
-	for _, item := range first.Work {
-		require.NoError(t, f.Store.ReleaseVisualWork(t.Context(), item.Claim))
-	}
-	retry, err := r.RetryOwner(t.Context(), first.Work[0].Candidate.Owner.MessageID, first.Work[0].Candidate.Owner.BlobHash)
+	require.Len(t, page.Candidates, 1)
+	owner := page.Candidates[0].Owner
+	retry, err := r.RetryOwner(t.Context(), owner.MessageID, owner.BlobHash)
 	require.NoError(t, err)
 	require.Len(t, retry.Work, 1)
+	assert.Equal(t, owner, retry.Work[0].Candidate.Owner)
 }
 
 func TestFullReconcileSiblingsRequireEqualRevision(t *testing.T) {
@@ -1047,18 +1045,103 @@ func TestFullReconcileSiblingUsesOnlyMatchingBlobAndScope(t *testing.T) {
 }
 
 func TestReplaySharesInputAcrossOwners(t *testing.T) {
-	f, _, r := sharedVisualFixture(t, 0, true)
+	f, generation, r := sharedVisualFixture(t, 0, true)
+	r.config.PageSize = 2
 	_, err := r.FullReconcile(t.Context())
 	require.NoError(t, err)
-	for i := range 5 {
+	for i := range 20 {
 		testVisualCandidate(t, f, "replay-shared-"+string(rune('a'+i)), strings.Repeat("ab", 32))
 	}
-	r.config.PageSize = 100
+	consumer, err := f.Store.GetAttachmentChangeConsumer(t.Context(), r.config.ConsumerKey)
+	require.NoError(t, err)
+	require.True(t, consumer.ReconciliationComplete)
 	result, err := r.Replay(t.Context())
 	require.NoError(t, err)
-	require.Len(t, result.Work, 5)
+	require.Len(t, result.Work, 20)
 	provider := &fakeVisualProvider{callback: func(docs []DocumentInput) { require.Len(t, docs, 1) }}
 	published, err := newTestVisualWorker(t, f, provider, newFakeVisualBackend()).Run(t.Context(), result.Work)
 	require.NoError(t, err)
-	assert.Equal(t, int64(5), published.Published)
+	assert.Equal(t, int64(20), published.Published)
+	// Later journal pages observe the sibling publications as current rather
+	// than billing again; acknowledgement still drains one page at a time.
+	for range 30 {
+		replayed, err := r.Replay(t.Context())
+		require.NoError(t, err)
+		require.Empty(t, replayed.Work)
+	}
+	assert.Equal(t, 1, provider.callCount())
+	highWater, err := f.Store.AttachmentChangeHighWater(t.Context())
+	require.NoError(t, err)
+	consumer, err = f.Store.GetAttachmentChangeConsumer(t.Context(), r.config.ConsumerKey)
+	require.NoError(t, err)
+	assert.Equal(t, highWater, consumer.LastSequence)
+	for _, item := range result.Work {
+		publication := visualPublicationForMessage(t, f, generation.ID, item.Candidate.Owner.MessageID)
+		assert.Equal(t, store.VisualPublicationCurrent, publication.State)
+	}
+}
+
+func TestFullReconcileSiblingsPastCurrentPrefix(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 12, true)
+	r.config.PageSize = 2
+	r.config.MaxScanPagesPerPass = 3
+	first, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, first.Work, 8)
+	for _, item := range first.Work {
+		publishReconciledWork(t, f, item)
+	}
+	r.config.MaxScanPagesPerPass = 2
+	var next ReconcileResult
+	for range 4 {
+		next, err = r.FullReconcile(t.Context())
+		require.NoError(t, err)
+		if len(next.Work) > 0 {
+			break
+		}
+	}
+	require.Len(t, next.Work, 4)
+}
+
+func TestFullReconcileSiblingsPastDistinctContexts(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 13, false)
+	r.config.PageSize = 2
+	r.config.MaxScanPagesPerPass = 2
+	_, err := f.Store.DB().ExecContext(t.Context(), `UPDATE messages SET subject = CASE WHEN id <= 10 THEN CAST(id AS TEXT) ELSE 'shared' END`)
+	require.NoError(t, err)
+	for range 5 {
+		result, err := r.FullReconcile(t.Context())
+		require.NoError(t, err)
+		require.Len(t, result.Work, 2)
+		for _, item := range result.Work {
+			publishReconciledWork(t, f, item)
+		}
+	}
+	result, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, result.Work, 3)
+	assert.Equal(t, result.Work[0].Document.Revision, result.Work[2].Document.Revision)
+}
+
+func TestFullReconcileSiblingBudget(t *testing.T) {
+	_, _, r := sharedVisualFixture(t, 8, true)
+	r.config.PageSize = 2
+	r.config.MaxScanPagesPerPass = 1
+	result, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, result.Work, 4) // Two seeds and at most two inspected siblings.
+}
+
+func TestFullReconcileSiblingBudgetComparesAllSeedRevisions(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 4, false)
+	r.config.PageSize = 2
+	r.config.MaxScanPagesPerPass = 1
+	_, err := f.Store.DB().ExecContext(t.Context(), `UPDATE messages SET subject = CASE WHEN id IN (1,3) THEN 'first' ELSE 'second' END`)
+	require.NoError(t, err)
+	result, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, result.Work, 4)
+	assert.Equal(t, result.Work[0].Document.Revision, result.Work[2].Document.Revision)
+	assert.Equal(t, result.Work[1].Document.Revision, result.Work[3].Document.Revision)
+	assert.NotEqual(t, result.Work[0].Document.Revision, result.Work[1].Document.Revision)
 }

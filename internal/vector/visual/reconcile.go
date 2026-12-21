@@ -256,7 +256,7 @@ func (r *Reconciler) FullReconcile(ctx context.Context) (ReconcileResult, error)
 		if err := r.reconcileCandidates(ctx, page.Candidates, sourceFence, &result, true); err != nil {
 			return ReconcileResult{}, err
 		}
-		if err := r.claimSiblings(ctx, &result, sourceFence, true); err != nil {
+		if err := r.claimSiblings(ctx, &result, sourceFence); err != nil {
 			return ReconcileResult{}, err
 		}
 		// Return one bounded page of claimed work to the caller for immediate
@@ -342,7 +342,13 @@ func (r *Reconciler) Replay(ctx context.Context) (ReconcileResult, error) {
 		if err := r.reconcileCandidates(ctx, candidates.Candidates, sourceFence, &result, true); err != nil {
 			return ReconcileResult{}, err
 		}
-		if err := r.claimSiblings(ctx, &result, sourceFence, true); err != nil {
+		// Discover against a snapshot of all arrived owners without acknowledging
+		// their journal pages. Prepare and commit still reject later changes.
+		siblingFence, err := r.archive.AttachmentChangeHighWater(ctx)
+		if err != nil {
+			return ReconcileResult{}, err
+		}
+		if err := r.claimSiblings(ctx, &result, siblingFence); err != nil {
 			return ReconcileResult{}, err
 		}
 		if err := r.tombstoneMissingForMessages(ctx, messageIDs, candidates.Candidates, sourceFence, &result); err != nil {
@@ -502,7 +508,7 @@ func (r *Reconciler) reconcileCandidates(
 	return nil
 }
 
-func (r *Reconciler) reconcileEligible(ctx context.Context, candidate store.VisualCandidate, media *MediaInput, wantedRevision string, sourceFence int64, result *ReconcileResult, skipRetryable bool) error {
+func (r *Reconciler) candidateDocument(ctx context.Context, candidate store.VisualCandidate, media *MediaInput, sourceFence int64) (DocumentInput, *string, error) {
 	var messageContext store.VisualMessageContext
 	var contentStamp *string
 	if !r.config.ContextPolicy.ExcludeContext {
@@ -510,9 +516,9 @@ func (r *Reconciler) reconcileEligible(ctx context.Context, candidate store.Visu
 		messageContext, err = r.archive.GetVisualMessageContext(ctx, candidate.Owner.MessageID)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return nil
+				return DocumentInput{}, nil, sql.ErrNoRows
 			}
-			return err
+			return DocumentInput{}, nil, err
 		}
 		contentStamp = &messageContext.ContentStamp
 	}
@@ -525,11 +531,26 @@ func (r *Reconciler) reconcileEligible(ctx context.Context, candidate store.Visu
 		Role: candidate.Role, SourceSequence: sourceFence, Policy: r.config.ContextPolicy,
 	})
 	if err != nil {
+		return DocumentInput{}, nil, err
+	}
+	return document, contentStamp, nil
+}
+
+func (r *Reconciler) reconcileEligible(ctx context.Context, candidate store.VisualCandidate, media *MediaInput, wantedRevision string, sourceFence int64, result *ReconcileResult, skipRetryable bool) error {
+	document, contentStamp, err := r.candidateDocument(ctx, candidate, media, sourceFence)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	if wantedRevision != "" && document.Revision != wantedRevision {
 		return nil
 	}
+	return r.reconcileDocument(ctx, candidate, document, contentStamp, sourceFence, result, skipRetryable)
+}
+
+func (r *Reconciler) reconcileDocument(ctx context.Context, candidate store.VisualCandidate, document DocumentInput, contentStamp *string, sourceFence int64, result *ReconcileResult, skipRetryable bool) error {
 	publication, getErr := r.archive.GetVisualPublication(ctx, r.config.GenerationID, candidate.Owner)
 	if getErr == nil && publication.State == store.VisualPublicationCurrent &&
 		publication.PublishedRevision == document.Revision {
@@ -600,16 +621,39 @@ func (r *Reconciler) reconcileEligible(ctx context.Context, candidate store.Visu
 	return nil
 }
 
-func (r *Reconciler) claimSiblings(ctx context.Context, result *ReconcileResult, sourceFence int64, skipRetryable bool) error {
+func (r *Reconciler) claimSiblings(ctx context.Context, result *ReconcileResult, sourceFence int64) error {
 	budget := r.config.PageSize * r.maxScanPages()
 	seen := make(map[store.VisualOwner]bool)
+	byBlob := make(map[string][]WorkItem)
+	var blobs []string
 	for _, item := range result.Work {
 		seen[item.Candidate.Owner] = true
+		hash := item.Candidate.Owner.BlobHash
+		if len(byBlob[hash]) == 0 {
+			blobs = append(blobs, hash)
+		}
+		byBlob[hash] = append(byBlob[hash], item)
 	}
-	seeds := append([]WorkItem(nil), result.Work...)
-	for _, seed := range seeds {
-		for after := int64(0); budget > 0; {
-			page, err := r.archive.ListVisualCandidates(ctx, store.VisualCandidateFilter{BlobHash: seed.Candidate.Owner.BlobHash, AfterMessageID: after, LimitMessages: min(budget, 1000), MessageTypes: r.config.MessageTypes, SourceIDs: r.config.SourceIDs})
+	for _, hash := range blobs {
+		seeds := byBlob[hash]
+		revisions := make(map[string]bool)
+		// The ordinary scan owns the earlier prefix. Start at the first
+		// claimed seed so current owners and earlier context mismatches do
+		// not consume the discovery budget again on each pass.
+		after := seeds[0].Candidate.Owner.MessageID
+		var media *MediaInput
+		for _, seed := range seeds {
+			after = min(after, seed.Candidate.Owner.MessageID)
+			revisions[seed.Document.Revision] = true
+		}
+		for _, part := range seeds[0].Document.Parts {
+			if part.Media != nil {
+				media = part.Media
+				break
+			}
+		}
+		for budget > 0 {
+			page, err := r.archive.ListVisualCandidates(ctx, store.VisualCandidateFilter{BlobHash: hash, AfterMessageID: after, LimitMessages: min(budget, 1000), MessageTypes: r.config.MessageTypes, SourceIDs: r.config.SourceIDs})
 			if err != nil {
 				return err
 			}
@@ -621,26 +665,27 @@ func (r *Reconciler) claimSiblings(ctx context.Context, result *ReconcileResult,
 					break
 				}
 				budget--
-				// Skipped siblings remain for the ordinary scan; only claims count here.
-				sibling := ReconcileResult{}
-				var media *MediaInput
-				for _, part := range seed.Document.Parts {
-					if part.Media != nil {
-						media = part.Media
-						break
-					}
+				seen[candidate.Owner] = true
+				// Compare every seed revision in one scan of this blob; each
+				// candidate's context is read at most once per pass.
+				document, stamp, err := r.candidateDocument(ctx, candidate, media, sourceFence)
+				if errors.Is(err, sql.ErrNoRows) {
+					continue
 				}
-				if err := r.reconcileEligible(seed.policyContext, candidate, media, seed.Document.Revision, sourceFence, &sibling, skipRetryable); err != nil {
+				if err != nil {
+					return err
+				}
+				if !revisions[document.Revision] {
+					continue
+				}
+				sibling := ReconcileResult{}
+				if err := r.reconcileDocument(ctx, candidate, document, stamp, sourceFence, &sibling, true); err != nil {
 					return err
 				}
 				result.Claimed += sibling.Claimed
 				result.Work = append(result.Work, sibling.Work...)
-				if len(sibling.Work) > 0 {
-					seen[candidate.Owner] = true
-				}
 			}
 			// Non-authoritative occurrences can produce an empty owner page.
-			// Charge that lookup too so discovery stays bounded.
 			if len(page.Candidates) == 0 {
 				budget -= min(budget, 1000)
 			}
