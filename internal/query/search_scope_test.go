@@ -753,3 +753,18 @@ func TestRelatedMessageIncomingScope(t *testing.T) {
 	requirements.NoError(err)
 	checkRelated(&target)
 }
+
+func TestEmailAlternativesOversizedHTMLKeepsPlainContext(t *testing.T) {
+	f := storetest.New(t)
+	id := f.CreateMessage("oversized")
+	ctx := t.Context()
+	// Markup alone exceeds the one MiB per-request budget.
+	html := "<p>" + strings.Repeat(" ", 1<<20) + "reply</p>"
+	require.NoError(t, f.Store.UpsertMessageBodyContext(ctx, id, sql.NullString{String: "plain ending", Valid: true}, sql.NullString{String: html, Valid: true}))
+	require.NoError(t, f.Store.IndexStoredMessageContext(ctx, id))
+	engine := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL()).(query.MessageBodySearcher)
+	got, err := engine.SearchMessageBodies(ctx, &search.Query{TextTerms: []string{"ending"}}, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, got.Messages, 1)
+	assert.Contains(t, strings.Join(got.Messages[0].BodyContextSnippets, " "), "plain ending")
+}

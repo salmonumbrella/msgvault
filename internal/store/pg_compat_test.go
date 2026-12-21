@@ -436,3 +436,77 @@ func TestUpsertAttachment_Concurrent(t *testing.T) {
 // silenceUnused references the imports the test would otherwise drop on
 // builds where some helpers are tag-gated.
 var _ = store.Source{}
+
+func TestEmailAlternativesPhrases(t *testing.T) {
+	ctx := t.Context()
+	f := storetest.New(t)
+	id := f.CreateMessage("alternatives")
+	engine := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL()).(query.MessageBodySearcher)
+	for _, prefix := range []string{"", strings.Repeat("filler ", 256)} {
+		require.NoError(t, f.Store.UpsertMessageBodyContext(ctx, id, sql.NullString{String: prefix + "payment pending", Valid: true}, sql.NullString{String: "<p>refund issued</p>", Valid: true}))
+		_, err := f.Store.BackfillFTS(nil)
+		require.NoError(t, err)
+		for _, tc := range []struct {
+			terms, exclude []string
+			hits           int
+		}{
+			{[]string{"payment pending"}, nil, 1},
+			{[]string{"refund issued"}, nil, 1},
+			{[]string{"pending", "refund"}, nil, 1},
+			{[]string{"pending refund"}, nil, 0},
+			{[]string{"pending"}, []string{"pending refund"}, 1},
+			{[]string{"pending"}, []string{"refund issued"}, 0},
+		} {
+			q := &search.Query{TextTerms: tc.terms, Exclude: search.Exclusions{TextTerms: tc.exclude}}
+			ids, _, err := f.Store.SearchMessageIDsQueryContext(ctx, q, 10)
+			require.NoError(t, err)
+			assert.Len(t, ids, tc.hits, "%+v", tc)
+			got, err := engine.SearchMessageBodies(ctx, q, 10, 0)
+			require.NoError(t, err, "%+v", tc)
+			require.Len(t, got.Messages, tc.hits, "%+v", tc)
+			if prefix == "" && len(tc.terms) == 2 {
+				assert.ElementsMatch(t, []string{"payment pending", "refund issued"}, got.Messages[0].BodyContextSnippets)
+				assert.False(t, got.Messages[0].BodyContextSnippetsTruncated)
+			}
+			if tc.hits > 0 && slices.Contains(tc.terms, "refund issued") {
+				assert.Contains(t, strings.Join(got.Messages[0].BodyContextSnippets, " "), "refund issued")
+			}
+		}
+	}
+}
+
+func TestEmailAlternativesUnicode61(t *testing.T) {
+	testutil.SkipIfPostgres(t, "SQLite unicode61 tokenizer")
+	f := storetest.New(t)
+	ctx := t.Context()
+	id := f.CreateMessage("unicode")
+	require.NoError(t, f.Store.UpsertMessageBodyContext(ctx, id, sql.NullString{String: "co-op CO", Valid: true}, sql.NullString{String: "<p>co&#776;op CO₂</p>", Valid: true}))
+	require.NoError(t, f.Store.IndexStoredMessageContext(ctx, id))
+	for _, term := range []string{"coop", "CO₂"} {
+		ids, _, err := f.Store.SearchMessageIDsQueryContext(ctx, &search.Query{TextTerms: []string{term}}, 10)
+		require.NoError(t, err)
+		assert.Equal(t, []int64{id}, ids, term)
+	}
+}
+
+func TestEmailAlternativesHTMLBoundaries(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	id := f.CreateMessage("boundaries")
+	html := `<section>Refund</section><section>Approved</section><article>Wait < 5 days for credit</article>
+ <span style="display:block">Payment</span><span style="display:block">issued</span>
+ <div style="display:flex"><span>Claim</span><span>accepted</span></div>
+ <p style="mso-hide:all">reimbursement</p>`
+	require.NoError(t, f.Store.UpsertMessageBodyContext(ctx, id, sql.NullString{String: "template", Valid: true}, sql.NullString{String: html, Valid: true}))
+	require.NoError(t, f.Store.IndexStoredMessageContext(ctx, id))
+	check := func() {
+		t.Helper()
+		ids, _, err := f.Store.SearchMessageIDsQueryContext(ctx, &search.Query{TextTerms: []string{"approved", "credit", "issued", "accepted", "reimbursement"}}, 10)
+		require.NoError(t, err)
+		assert.Equal(t, []int64{id}, ids)
+	}
+	check()
+	_, err := f.Store.RebuildFTSContext(ctx, nil)
+	require.NoError(t, err)
+	check()
+}

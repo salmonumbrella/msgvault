@@ -35,11 +35,90 @@ type htmlTextState struct {
 	color, background       string
 }
 
+func (s htmlTextState) hidesText() bool {
+	return s.hidden || s.invisible || s.tiny || s.color == "transparent" || s.color != "" && s.color == s.background
+}
+
+// HTMLAlternative extracts visible wording for search and the CLI notice.
+// Normalize only whitespace, since the search tokenizers differ on Unicode.
+func HTMLAlternative(plain, rawHTML string) string {
+	if rawHTML == "" {
+		return ""
+	}
+	doc, err := html.Parse(strings.NewReader(strings.TrimPrefix(rawHTML, "\ufeff")))
+	if err != nil {
+		return ""
+	}
+	var out strings.Builder
+	appendAlternative(&out, doc, htmlTextState{}, inlineStyles{})
+	words := strings.Fields(out.String())
+	if slices.Equal(words, strings.Fields(plain)) {
+		return ""
+	}
+	return strings.Join(words, " ")
+}
+
+// Keep inline runs together (e.g. re<b>fund</b>) and separate block text.
+func appendAlternative(out *strings.Builder, node *html.Node, state htmlTextState, styles inlineStyles) {
+	block, separateItems := false, false
+	switch node.Type {
+	case html.TextNode:
+		if !state.hidesText() {
+			out.WriteString(node.Data)
+		}
+		return
+	case html.ElementNode:
+		switch node.Data {
+		case "head", "script", "style", "template", "noscript", "title":
+			return
+		case "address", "article", "aside", "blockquote", "br", "caption", "dd", "details", "dialog", "div", "dl", "dt",
+			"fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr",
+			"legend", "li", "main", "menu", "nav", "ol", "p", "pre", "section", "summary", "table", "td", "th", "tr", "ul":
+			block = true
+		}
+		style := inlineHTMLStyle(node, styles)
+		switch style["display"] {
+		case "flex", "grid", "inline-flex", "inline-grid":
+			separateItems = true
+			block = style["display"] == "flex" || style["display"] == "grid"
+		case "block", "table", "table-row", "table-cell", "list-item", "flow-root":
+			block = true
+		case "inline", "inline-block", "inline-table", "contents":
+			block = false
+		}
+		state = hiddenHTMLElement(node, state, style)
+		if state.hidden {
+			return
+		}
+	}
+	if block {
+		out.WriteByte(' ')
+	}
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		appendAlternative(out, child, state, styles)
+		if separateItems && child.NextSibling != nil {
+			out.WriteByte(' ')
+		}
+	}
+	if block {
+		out.WriteByte(' ')
+	}
+}
+
 func htmlHasHiddenText(node *html.Node, state htmlTextState, styles inlineStyles) bool {
 	if node.Type == html.ElementNode {
-		state = hiddenHTMLElement(node, state, styles)
+		style := inlineHTMLStyle(node, styles)
+		state = hiddenHTMLElement(node, state, style)
+		// Outlook-only rules and unchecked styles warrant a warning, but
+		// neither proves the text is absent in other clients.
+		state.hidden = state.hidden || style["mso-hide"] == "all"
+		for _, attr := range node.Attr {
+			if attr.Key == "style" && len(attr.Val) > maxInlineStyleBytes {
+				state.hidden = true
+			}
+		}
 	}
-	if state.hidden || state.invisible || state.tiny || state.color == "transparent" || state.color != "" && state.color == state.background {
+	if state.hidesText() {
 		if node.Type == html.TextNode && readableHTMLText(node.Data) && node.Parent != nil && node.Parent.Data != "style" && node.Parent.Data != "script" {
 			return true
 		}
@@ -185,7 +264,7 @@ func (styles inlineStyles) parse(style string) []inlineDeclaration {
 
 // maxInlineStyleBytes bounds the CSS parser's work on one attribute, which grows quadratically
 // with unbalanced parentheses. Real inline styles are far smaller; a longer one cannot be
-// checked and counts as hiding.
+// checked and triggers a warning.
 const maxInlineStyleBytes = 8 << 10
 
 func inlineHTMLDeclarations(value string) []*css.Declaration {
@@ -404,12 +483,12 @@ func decodeInlineCSSEscapes(value string) string {
 	})
 }
 
-func hiddenHTMLElement(node *html.Node, state htmlTextState, styles inlineStyles) htmlTextState {
+func hiddenHTMLElement(node *html.Node, state htmlTextState, style map[string]string) htmlTextState {
 	for _, attr := range node.Attr {
-		state.hidden = state.hidden || attr.Key == "hidden" || attr.Key == "style" && len(attr.Val) > maxInlineStyleBytes
+		state.hidden = state.hidden || attr.Key == "hidden"
 	}
 	var clipped, zeroHeight, positioned, offscreen, image bool
-	for property, value := range inlineHTMLStyle(node, styles) {
+	for property, value := range style {
 		switch property {
 		case "color":
 			switch {
@@ -428,8 +507,6 @@ func hiddenHTMLElement(node *html.Node, state htmlTextState, styles inlineStyles
 			image = value == "image"
 		case "display":
 			state.hidden = state.hidden || value == "none"
-		case "mso-hide":
-			state.hidden = state.hidden || value == "all"
 		case "opacity":
 			// Browsers clamp negative opacity to zero.
 			number, _, valid := inlineCSSLength(value)

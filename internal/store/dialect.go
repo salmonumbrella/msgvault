@@ -7,12 +7,13 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/identityindex"
+	"go.kenn.io/msgvault/internal/mime"
 )
 
 // CurrentFTSIndexingVersion identifies the PostgreSQL search format.
-// Version 3 normalizes punctuation before building the weighted vector.
+// Version 4 indexes distinct HTML alternatives with a phrase boundary.
 const (
-	CurrentFTSIndexingVersion = 3
+	CurrentFTSIndexingVersion = 4
 	postgresDriverName        = "pgx"
 )
 
@@ -22,11 +23,20 @@ type FTSDoc struct {
 	MessageID   int64
 	Subject     string
 	Body        string
+	BodyAlt     string
 	FromAddr    string
 	ToAddrs     string
 	CcAddrs     string
 	voice       string
 	voiceLoaded bool
+}
+
+// ftsBodyAlternative limits HTML indexing to email, including legacy rows.
+func ftsBodyAlternative(messageType, plain, html string) string {
+	if !IsEmailMessageType(messageType) {
+		return ""
+	}
+	return mime.HTMLAlternative(plain, html)
 }
 
 type ftsEnvelopeExpressions struct {

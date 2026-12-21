@@ -10,8 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
@@ -102,7 +104,26 @@ func showHTTPMessage(cmd *cobra.Command, idStr string) (result error) {
 	if msg.HiddenTextPresent {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Warning: this message's HTML may hide text.")
 	}
+	if differentHTMLWording(msg) {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "The HTML version has different wording. Use show-message --json to inspect body_html.")
+	}
 	return outputMessageText(cmd.OutOrStdout(), msg)
+}
+
+// HTML-only messages may have a generated text part containing link targets.
+func differentHTMLWording(msg *query.MessageDetail) bool {
+	if !store.IsEmailMessageType(msg.MessageType) || strings.TrimSpace(msg.BodyText) == "" {
+		return false
+	}
+	alt := mime.HTMLAlternative(msg.BodyText, msg.BodyHTML)
+	// Ignore wrapping and sentence punctuation, but retain symbols such as
+	// currency signs that full-text search discards.
+	wording := func(s string) string {
+		return strings.Join(strings.FieldsFunc(s, func(r rune) bool {
+			return unicode.IsSpace(r) || strings.ContainsRune(".,;:!?", r)
+		}), " ")
+	}
+	return alt != "" && !strings.EqualFold(wording(alt), wording(msg.BodyText)) && msg.BodyText != mime.HTMLBodyText(msg.BodyHTML)
 }
 
 func outputMessageText(w io.Writer, msg *query.MessageDetail) error {

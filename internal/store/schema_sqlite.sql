@@ -31,5 +31,6 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     from_addr,
     to_addr,
     cc_addr,
+    body_alt,
     tokenize='unicode61 remove_diacritics 1'
 );

@@ -124,7 +124,7 @@ func (s *Store) reindexVoiceMessages(ctx context.Context, tx *loggedTx, ids []in
 			return fmt.Errorf("load voice message sender: %w", err)
 		}
 		row.fts.FromAddr = beeperFTSSender(raw, compression, row.fts.FromAddr)
-		row.fts.Body = row.body
+		row.setSearchBody(row.body, row.html)
 		if _, err := s.upsertFTSOrUnsearchable(q, row.fts); err != nil {
 			return fmt.Errorf("index voice transcript: %w", err)
 		}
