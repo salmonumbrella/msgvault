@@ -268,6 +268,22 @@ func (a *storeAPIAdapter) selectDraftSender(
 	source *store.Source,
 ) (string, []string, error) {
 	eligible, selfAddresses := confirmedDraftIdentities(identities)
+	if source.SourceType == sourceTypeMSMail {
+		primary, mailbox, err := parseStoredMailbox(source.Identifier)
+		if err != nil {
+			return "", nil, draftReplyError("invalid_from", err)
+		}
+		if _, ok := eligible[mailbox]; !ok {
+			return "", nil, draftReplyError("invalid_from", errors.New("the Graph source mailbox is not a confirmed identity"))
+		}
+		if requested != "" {
+			address, key, err := parseDraftSender(requested)
+			if err != nil || address.Name != "" || key != mailbox {
+				return "", nil, draftReplyError("invalid_from", errors.New("drafts in Graph require the source mailbox as sender"))
+			}
+		}
+		return primary.String(), selfAddresses, nil
+	}
 	ref := draftSourceRef(source)
 	if requested == "" {
 		matches := make(map[string]string)
@@ -387,7 +403,7 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 			}
 			return draftReplyTarget{}, "", nil, draftReplyError("invalid_source", fmt.Errorf("resolve destination source: %w", err))
 		}
-	} else if parentSource != nil && (parentSource.SourceType == "imap" || parentSource.SourceType == sourceTypeGmail) {
+	} else if parentSource != nil && (parentSource.SourceType == "imap" || parentSource.SourceType == sourceTypeGmail || parentSource.SourceType == sourceTypeMSMail) {
 		source = parentSource
 	} else if parentSource != nil {
 		return draftReplyTarget{}, "", nil, draftReplyError("invalid_source", errors.New("an offline parent requires --account or --source-id for a live destination"))
@@ -399,8 +415,8 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 		if grant != nil {
 			return draftReplyTarget{}, "", nil, draftReplyNotPermitted(errors.New("drafts in Graph require owner access"))
 		}
-		if requestedFrom == "" {
-			requestedFrom = source.Identifier
+		if parentID != nil {
+			return draftReplyTarget{}, "", nil, draftReplyError("not_supported", errors.New("only new drafts are supported in Graph"))
 		}
 	}
 	if _, err := authorizeDelegatedDraftSource(grant, source); err != nil {
@@ -460,10 +476,7 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 			return draftReplyTarget{}, "", nil, draftReplyError("invalid_source", fmt.Errorf("source %d sync config identifier does not match the source", source.ID))
 		}
 	case sourceTypeMSMail:
-		if parentID != nil {
-			return draftReplyTarget{}, "", nil, draftReplyError("not_supported", errors.New("only new drafts are supported in Graph"))
-		}
-		if err := a.authorizeMSMailDraft(ctx, source, from); err != nil {
+		if err := a.authorizeMSMailDraft(ctx, source); err != nil {
 			return draftReplyTarget{}, "", nil, err
 		}
 	case sourceTypeGmail:

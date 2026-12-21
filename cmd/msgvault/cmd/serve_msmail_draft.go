@@ -1,11 +1,13 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/mail"
 	"strings"
 
 	"go.kenn.io/msgvault/internal/api"
@@ -18,14 +20,9 @@ import (
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
-func (a *storeAPIAdapter) authorizeMSMailDraft(ctx context.Context, source *store.Source, from string) error {
+func (a *storeAPIAdapter) authorizeMSMailDraft(ctx context.Context, source *store.Source) error {
 	if err := authorizeDraftPolicy(msmail.SourceType, a.msmailDraftPolicy, source.ID, source.SourceType); err != nil {
 		return err
-	}
-	address, sender, err := parseDraftSender(from)
-	_, mailbox, mailErr := parseStoredMailbox(source.Identifier)
-	if err != nil || mailErr != nil || address.Name != "" || sender != mailbox {
-		return draftReplyError("invalid_from", errors.New("drafts in Graph require the source mailbox as sender"))
 	}
 	manager, err := newGraphMailWriteManager(invocationFromContext(ctx), source)
 	if err != nil {
@@ -44,12 +41,47 @@ type msmailDraftOutput struct {
 	Status       string              `json:"status"`
 	Revision     int                 `json:"revision,omitzero"`
 	RevisionKind string              `json:"revision_kind,omitempty"`
-	Content      string              `json:"content,omitempty"`
+	Content      *string             `json:"content,omitzero"`
 	Guidance     string              `json:"guidance,omitempty"`
 	Warnings     []draftlint.Warning `json:"warnings,omitempty"`
 }
 
+// Archive parsing folds mailbox case for matching. Graph needs the original
+// recipient addresses from the headers rendered by BuildCompose.
+func msmailDraftMessage(draft imaplib.ReplyDraft) (*msgmime.Message, error) {
+	wire, err := mail.ReadMessage(bytes.NewReader(draft.Raw))
+	if err != nil {
+		return nil, err
+	}
+	message := *draft.Parsed
+	for _, field := range []struct {
+		name string
+		dst  *[]msgmime.Address
+	}{
+		{"To", &message.To}, {"Cc", &message.Cc}, {"Bcc", &message.Bcc},
+	} {
+		value := wire.Header.Get(field.name)
+		if value == "" {
+			*field.dst = nil
+			continue
+		}
+		addresses, err := mail.ParseAddressList(value)
+		if err != nil {
+			return nil, fmt.Errorf("parse draft %s: %w", field.name, err)
+		}
+		*field.dst = make([]msgmime.Address, len(addresses))
+		for i, address := range addresses {
+			(*field.dst)[i] = msgmime.Address{Name: address.Name, Email: address.Address}
+		}
+	}
+	return &message, nil
+}
+
 func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyTarget, draft imaplib.ReplyDraft, asJSON bool, emit func(api.CLIRunEvent) error) error {
+	message, err := msmailDraftMessage(draft)
+	if err != nil {
+		return draftReplyError("invalid_compose_metadata", err)
+	}
 	source := target.source
 	execution, err := a.store.AcquireSyncExecutionContext(ctx, source.ID)
 	if err != nil {
@@ -77,7 +109,7 @@ func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyT
 		return draftReplyError("invalid_from", errors.New("the signed-in primary Graph mailbox must match the source and sender"))
 	}
 	out := msmailDraftOutput{SourceID: source.ID, Warnings: target.lint.Warnings}
-	receipt, err := client.CreateDraft(ctx, draft.Parsed)
+	receipt, err := client.CreateDraft(ctx, message)
 	if err != nil {
 		out.Status = "remote_unknown"
 		out.Guidance = "Inspect Outlook Drafts before trying again."
@@ -130,7 +162,7 @@ func emitMSMailDraft(emit func(api.CLIRunEvent) error, stream string, asJSON boo
 		if err != nil {
 			return draftReplyError("draft_read_failed", err)
 		}
-		out.Content = parsed.BodyText
+		out.Content = &parsed.BodyText
 	}
 	if asJSON {
 		raw, err := json.Marshal(out)
@@ -157,7 +189,7 @@ func emitMSMailDraft(emit func(api.CLIRunEvent) error, stream string, asJSON boo
 				textutil.SanitizeTerminal(strings.Join(addressStrings(parsed.Cc), ", ")),
 				textutil.SanitizeTerminal(strings.Join(addressStrings(parsed.Bcc), ", ")),
 				textutil.SanitizeTerminal(parsed.Subject))
-			data += textutil.SanitizeTerminalMultiline(out.Content) + "\n"
+			data += textutil.SanitizeTerminalMultiline(parsed.BodyText) + "\n"
 		}
 	}
 	return emit(api.CLIRunEvent{Type: stream, Data: data})

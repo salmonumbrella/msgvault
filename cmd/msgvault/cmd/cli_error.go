@@ -165,7 +165,7 @@ func classifyCLIError(cmd *cobra.Command, err error) *cliError {
 			}
 		}
 		if result.Hint == "" {
-			result.Hint = hintForAPICode(code)
+			result.Hint = commandAPIHint(cmd, code)
 		}
 	}
 	if hint := recoveryHint(err); hint != "" {
@@ -273,6 +273,22 @@ func usageErr(cmd *cobra.Command, err error) error {
 	}
 }
 
+func commandAPIHint(cmd *cobra.Command, code string) string {
+	hint := hintForAPICode(code)
+	if cmd == nil || cmd.Name() != "draft-compose" {
+		return hint
+	}
+	switch code {
+	case "invalid_from":
+		return hint + ". For Graph drafts, select the signed-in primary mailbox as the source and omit --from"
+	case "insufficient_scope":
+		return hint + ". For Graph drafts, reauthorize with 'msgvault add-o365 <email> --graph --mail-write'"
+	case "not_permitted":
+		return "For Graph drafts, ask the archive owner to compose using owner access. For other providers, " + hint
+	}
+	return hint
+}
+
 func hintForAPICode(code string) string {
 	switch code {
 	case "message_not_found", "raw_message_not_found":
@@ -288,11 +304,11 @@ func hintForAPICode(code string) string {
 	case "revision_mismatch":
 		return "reload the current draft and its revision with 'msgvault draft get <draft-id> --json' before retrying"
 	case "invalid_from", "from_ambiguous":
-		return "list confirmed senders with 'msgvault identity list --json' and select one with --from. For Graph drafts, select the signed-in primary mailbox as the source and omit --from"
+		return "list confirmed senders with 'msgvault identity list --json' and select one with --from"
 	case "draft_exists", "draft_conflict":
 		return "inspect the existing provider draft before retrying"
 	case "insufficient_scope":
-		return "check the provider account authorization and required permissions. For Graph drafts, reauthorize with 'msgvault add-o365 <email> --graph --mail-write'"
+		return "check the provider account authorization and required permissions"
 	case "not_permitted":
 		return "ask the archive owner to check the source and sender permissions with 'msgvault agent-token list'"
 	}
