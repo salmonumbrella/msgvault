@@ -2904,8 +2904,9 @@ func (c CliInitDBResponse) Validate() error {
 }
 
 type CliMessageAddress struct {
-	Email string `json:"email" validate:"required"`
-	Name  string `json:"name" validate:"required"`
+	Email         string `json:"email" validate:"required"`
+	Name          string `json:"name" validate:"required"`
+	ParticipantID *int64 `json:"participant_id,omitempty"`
 }
 
 func (c CliMessageAddress) Validate() error {

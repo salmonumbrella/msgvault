@@ -915,8 +915,9 @@ type cliMessageResponse struct {
 }
 
 type cliMessageAddress struct {
-	Email string `json:"email"`
-	Name  string `json:"name"`
+	ParticipantID int64  `json:"participant_id,omitzero"`
+	Email         string `json:"email"`
+	Name          string `json:"name"`
 }
 
 type cliMessageAttachment struct {
@@ -3847,7 +3848,7 @@ func cliMessageResponseFromQuery(msg *query.MessageDetail) cliMessageResponse {
 func cliMessageAddresses(addrs []query.Address) []cliMessageAddress {
 	out := make([]cliMessageAddress, len(addrs))
 	for i, addr := range addrs {
-		out[i] = cliMessageAddress{Email: addr.Email, Name: addr.Name}
+		out[i] = cliMessageAddress{ParticipantID: addr.ParticipantID, Email: addr.Email, Name: addr.Name}
 	}
 	return out
 }

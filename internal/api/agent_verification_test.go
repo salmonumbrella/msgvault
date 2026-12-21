@@ -153,6 +153,9 @@ func TestAgentVerificationDetailAlternatives(t *testing.T) {
 			assertions := assert.New(t)
 			_, id, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "reader@example.test", tc.name, tc.subject, tc.text)
 			requirements.NoError(err)
+			participant, err := st.EnsureParticipant("sender@example.test", "", "example.test")
+			requirements.NoError(err)
+			requirements.NoError(st.ReplaceMessageRecipients(id, "from", []int64{participant}, nil))
 			requirements.NoError(st.UpsertMessageBody(id, sql.NullString{String: tc.text, Valid: true}, sql.NullString{String: tc.html, Valid: true}))
 			if tc.name == "read summary" {
 				_, err = st.DB().ExecContext(t.Context(), st.Rebind("UPDATE messages SET snippet = ? WHERE id = ?"), "…code is 4829", id)
@@ -190,6 +193,13 @@ func TestAgentVerificationDetailAlternatives(t *testing.T) {
 						srv.Router().ServeHTTP(w, req)
 						assertions.Equal(http.StatusOK, w.Code, w.Body.String())
 						responses[mode] = w.Body.String()
+						if strings.HasPrefix(path, "/cli/message?") {
+							if mode == "masked" && tc.name != "ordinary" {
+								assertions.NotContains(w.Body.String(), `"participant_id"`)
+							} else {
+								assertions.Contains(w.Body.String(), `"participant_id"`)
+							}
+						}
 						if strings.HasPrefix(path, "/attachments/") {
 							var attachment AttachmentInfo
 							requirements.NoError(json.Unmarshal(w.Body.Bytes(), &attachment))

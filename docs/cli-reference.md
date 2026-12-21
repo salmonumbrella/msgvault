@@ -6749,6 +6749,11 @@ marks hidden text rather than malicious intent. MCP
 Archive schema 16 backfills older mail once at archive initialization, and new
 HTML writes refresh the flag automatically.
 
+In JSON output, each `from`, `to`, `cc`, and `bcc` address includes
+`participant_id`, the archive participant ID used by person and identity
+commands, when the archive knows the participant. Messages in
+`show-thread --json` carry the same field.
+
 ## show-thread
 
 Read a conversation in chronological order with quoted reply history stripped,
