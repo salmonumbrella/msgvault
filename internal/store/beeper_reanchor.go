@@ -666,6 +666,11 @@ func (s *Store) ApplyBeeperReanchor(
 			return fmt.Errorf("source %d: %w", sourceID, ErrSyncAlreadyRunning)
 		}
 
+		// Freeze both matches and misses before the installation can reuse IDs.
+		if _, err := tx.ExecContext(ctx, pinBeeperSend, sourceID, sourceIdentifier); err != nil {
+			return fmt.Errorf("pin archived Beeper sends: %w", err)
+		}
+
 		// Step 1: Retire all non-archival source_message_ids on this source to
 		// row-unique synthetic keys first so reassigned live IDs can never
 		// collide with or overwrite historical rows. Preserve both:

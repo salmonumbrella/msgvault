@@ -383,6 +383,16 @@ func (s *Store) purgeMessagesTx(
 		return 0, fmt.Errorf("preserve meeting decisions: %w", err)
 	}
 
+	// Pinned receipts unlink by foreign key. Also retire pending lookups
+	// for provider IDs being purged before the first receipt lookup.
+	if _, err := q.Exec(`
+		UPDATE beeper_sends SET lookup_allowed = FALSE
+		WHERE lookup_allowed AND pending_message_id <> '' AND (source_id, pending_message_id) IN (
+			SELECT source_id, source_message_id FROM messages WHERE `+targetSQL+`)
+	`, targetArgs...); err != nil {
+		return 0, fmt.Errorf("retire purged Beeper receipt lookups: %w", err)
+	}
+
 	result, err := q.Exec(`
 		DELETE FROM messages
 		WHERE `+targetSQL, targetArgs...)

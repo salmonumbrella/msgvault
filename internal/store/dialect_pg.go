@@ -2339,7 +2339,7 @@ var exclusiveLockTables = []string{
 	"source_merge_attachments", "source_merge_preserved_attachments",
 	"sync_operations",
 	"source_import_items", "sync_run_items", "sync_checkpoints",
-	"imap_folder_state", "imap_message_memberships", "imap_drafts", "gmail_drafts", "chat_drafts", "beeper_drafts",
+	"imap_folder_state", "imap_message_memberships", "imap_drafts", "gmail_drafts", "chat_drafts", "beeper_drafts", "beeper_sends",
 	"loop_decisions", "loop_message_evidence",
 	"meta_comment_replies",
 }
