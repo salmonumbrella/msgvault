@@ -132,7 +132,7 @@ func (s *Store) MergeBeeperStatusContext(ctx context.Context, row *MessageMetada
 			return err
 		}
 		if n != 1 {
-			return fmt.Errorf("Beeper status conflict for message %d: stale metadata or ineligible row", row.ID)
+			return fmt.Errorf("status conflict for Beeper message %d: stale metadata or ineligible row", row.ID)
 		}
 		return nil
 	})
