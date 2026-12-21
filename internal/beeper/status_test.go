@@ -262,11 +262,15 @@ func TestBeeperReceiptReconciliationLimit(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newFakeBeeper(t)
-	f.pageSize = 2
+	f.pageSize = 4
 	base := time.Now().UTC().Add(-time.Hour)
-	chat := budgetTestChat("!limit:beeper.local", 4, base)
+	chat := budgetTestChat("!limit:beeper.local", 6, base)
+	// Each newest-first visit must skip both events before spending its limit.
+	chat.Msgs[5].Type = "REACTION"
+	chat.Msgs[5].LinkedMessageID = chat.Msgs[3].ID
+	chat.Msgs[4].IsHidden = true
 	var ids []string
-	for i := range chat.Msgs {
+	for i := range chat.Msgs[:4] {
 		outgoingReceipt(&chat.Msgs[i])
 		ids = append(ids, chat.Msgs[i].ID)
 	}
@@ -278,8 +282,8 @@ func TestBeeperReceiptReconciliationLimit(t *testing.T) {
 	require.NoError(t, err)
 	rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, ids)
 	require.NoError(t, err)
-	// The first page has matching raw bytes but no projection. The next
-	// page predates the cutoff and has delayed reports.
+	// The first two archived messages have matching raw bytes but no
+	// projection. The next page predates the cutoff and has delayed reports.
 	for _, id := range ids[2:] {
 		require.NoError(t, st.SetMessageMetadataContext(ctx, rows[id].ID, sql.NullString{}))
 	}
