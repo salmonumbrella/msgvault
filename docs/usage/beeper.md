@@ -47,8 +47,10 @@ the bridge reported.
 `send_observed_at`, `delivery_observed_at`, and `seen_observed_at` record
 when sync observed each value change, in UTC. The actual events may have
 happened earlier. Sync keeps the last explicit report for each field and
-refreshes it only when it revisits that message. Reading the archive never
-requests receipts from Beeper or marks a message read.
+refreshes it when processing messages, including older messages returned
+during a quiet chat’s history check. Sync ignores receipts from identity
+checks because it has yet to confirm the Beeper installation. Reading the
+archive never requests receipts from Beeper or marks a message read.
 
 Run `msgvault sync-beeper --full` to revisit older messages that ordinary
 sync no longer checks. Sync ignores receipts explicitly attributed to

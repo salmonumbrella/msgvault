@@ -9,10 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 func TestBeeperReportedStatus(t *testing.T) {
@@ -256,6 +258,36 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 	require.Zero(t, sum.FetchErrors)
 	queries := strings.Count(trace.String(), `"msg":"sql`)
 	assert.Equal(t, 1, queries, "%s", trace.String())
+
+	t.Run("changed reports", func(t *testing.T) {
+		testutil.SkipIfPostgres(t, "SQLite authorizer observes reads inside metadata transactions")
+		// The SQL trace omits transaction QueryRow calls. Expire cached
+		// statements before each page and change one report at a time so
+		// each metadata access is prepared once per visit.
+		var reads, writes int
+		refresh := sqliteAuthorizerRefresher(t, st, func(action int, table, column, _ string) int {
+			if table == "messages" && column == "metadata" {
+				switch action {
+				case sqlite3.SQLITE_READ:
+					reads++
+				case sqlite3.SQLITE_UPDATE:
+					writes++
+				}
+			}
+			return sqlite3.SQLITE_OK
+		})
+		for i := range chat.Msgs {
+			chat.Msgs[i].Seen = true
+			reads, writes = 0, 0
+			refresh()
+			sum := &ImportSummary{}
+			require.NoError(t, imp.reconcileChat(t.Context(), cc, time.Now(), sum))
+			require.EqualValues(t, 1, sum.MessagesUpdated)
+			assert.Equal(t, 1, writes)
+			// One page lookup plus the meeting and calendar projection reads.
+			assert.Equal(t, 1+2*writes, reads)
+		}
+	})
 }
 
 func TestBeeperReceiptReconciliationLimit(t *testing.T) {

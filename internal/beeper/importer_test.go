@@ -2038,10 +2038,13 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 	base := time.Now().Add(-60 * 24 * time.Hour).UTC().Truncate(time.Second)
 	recent := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	f := newFakeBeeper(t)
-	quiet := budgetTestChat("!quiet-probe:beeper.local", 2, base)
+	quiet := budgetTestChat("!quiet-probe:beeper.local", 3, base)
 	quiet.TailCountdown = true
-	for i := range quiet.Msgs {
-		outgoingReceipt(&quiet.Msgs[i])
+	// Identity probes run before the installation is confirmed and cannot
+	// refresh receipts. Leave the newest message incoming as the anchor.
+	outgoing := quiet.Msgs[:2]
+	for i := range outgoing {
+		outgoingReceipt(&outgoing[i])
 	}
 	f.addChat(quiet)
 	f.addChat(&fakeChat{
@@ -2059,8 +2062,8 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 	initial, err := imp.Import(t.Context(), opts)
 	require.NoError(err)
 	before := latestBeeperState(t, imp).Chats[quiet.ID]
-	for i := range quiet.Msgs {
-		quiet.Msgs[i].Seen = true
+	for i := range outgoing {
+		outgoing[i].Seen = true
 	}
 
 	oldInterval := tailScanInterval
@@ -2089,7 +2092,8 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 		assert.Contains(quietRequests[0], "direction=before")
 		rows, err := st.MessageMetadataBatch(t.Context(), initial.SourceID, []string{quiet.Msgs[0].ID, quiet.Msgs[1].ID})
 		require.NoError(err)
-		for i, msg := range quiet.Msgs {
+		for i, msg := range outgoing {
+			assert.NotContains(f.requests(), "/v1/chats/"+quiet.ID+"/messages/"+msg.ID)
 			status := store.ParseBeeperStatus(rows[msg.ID].Metadata.String)
 			require.NotNil(status)
 			assert.Equal(new(i == 1 || visit > 0), status.SeenByAny)

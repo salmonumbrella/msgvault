@@ -84,6 +84,11 @@ func (imp *Importer) refreshArchivedStatus(ctx context.Context, cc *chatScope, m
 	if _, ok := existing[m.ID]; !ok || !persistsMessageRow(m) || cc.limitReached() {
 		return false, nil
 	}
+	return imp.refreshAndCountStatus(ctx, cc, m, existing, sum)
+}
+
+// refreshAndCountStatus accounts for an eligible archived row with budget remaining.
+func (imp *Importer) refreshAndCountStatus(ctx context.Context, cc *chatScope, m *Message, existing map[string]store.MessageMetadataRecord, sum *ImportSummary) (bool, error) {
 	changed, err := imp.refreshStatus(ctx, cc, existing, m)
 	if changed {
 		cc.chargeBudget(1)

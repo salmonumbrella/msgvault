@@ -2047,14 +2047,20 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			if !cc.ownsMessage(m) {
 				continue
 			}
-			if prior, ok := archived[m.ID]; ok {
+			prior, ok := archived[m.ID]
+			// Only a live archived row can be tombstoned. Replayed or
+			// unknown deletions must leave room for older changes.
+			if m.IsDeleted && (!ok || prior.DeletedFromSourceAt.Valid) {
+				continue
+			}
+			if ok {
 				unchanged, err := imp.matchesArchive(ctx, cc, m, prior)
 				if err != nil {
 					return err
 				}
 				if unchanged {
 					// Raw JSON can predate the receipt projection.
-					changed, err := imp.refreshArchivedStatus(ctx, cc, m, existing, sum)
+					changed, err := imp.refreshAndCountStatus(ctx, cc, m, existing, sum)
 					if err != nil {
 						return err
 					}
