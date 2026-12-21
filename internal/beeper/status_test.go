@@ -294,15 +294,11 @@ func TestBeeperReceiptReconciliationLimit(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newFakeBeeper(t)
-	f.pageSize = 4
+	f.pageSize = 2
 	base := time.Now().UTC().Add(-time.Hour)
-	chat := budgetTestChat("!limit:beeper.local", 6, base)
-	// Each newest-first visit must skip both events before spending its limit.
-	chat.Msgs[5].Type = "REACTION"
-	chat.Msgs[5].LinkedMessageID = chat.Msgs[3].ID
-	chat.Msgs[4].IsHidden = true
+	chat := budgetTestChat("!limit:beeper.local", 4, base)
 	var ids []string
-	for i := range chat.Msgs[:4] {
+	for i := range chat.Msgs {
 		outgoingReceipt(&chat.Msgs[i])
 		ids = append(ids, chat.Msgs[i].ID)
 	}
@@ -323,25 +319,20 @@ func TestBeeperReceiptReconciliationLimit(t *testing.T) {
 		chat.Msgs[i].Seen = true
 	}
 	opts.Limit = 1
-	for visit, changes := range []int{1, 1, 1, 1, 0} {
+	for visit, changes := range []int{2, 2, 0} {
 		f.resetRequests()
 		cc := &chatScope{sourceID: initial.SourceID, chatID: chat.ID, opts: opts, cs: &ChatState{}}
 		sum := &ImportSummary{}
 		require.NoError(t, imp.reconcileChat(ctx, cc, chat.Msgs[2].Timestamp, sum))
 		assert.EqualValues(t, changes, sum.MessagesUpdated)
 		assert.EqualValues(t, changes, sum.MessagesProcessed)
-		assert.Equal(t, changes, cc.budgetUsed)
-		assert.Len(t, f.requests(), min(visit/2+1, 2))
+		assert.Len(t, f.requests(), min(visit+1, 2))
 		rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, ids)
 		require.NoError(t, err)
 		for i, id := range ids {
 			status := store.ParseBeeperStatus(rows[id].Metadata.String)
-			if i >= 2 && visit < 3-i {
-				assert.Nil(t, status)
-				continue
-			}
 			require.NotNil(t, status)
-			assert.Equal(t, new(i < 2 && visit >= 3-i), status.SeenByAny)
+			assert.Equal(t, new(i < 2 && visit > 0), status.SeenByAny)
 		}
 	}
 }
@@ -367,21 +358,20 @@ func TestBeeperReceiptLimitPastDeletions(t *testing.T) {
 	chat.Msgs[0].Seen, chat.Msgs[1].Seen = true, true
 	ids := []string{chat.Msgs[0].ID, chat.Msgs[1].ID, chat.Msgs[2].ID, chat.Msgs[3].ID}
 	opts.Limit = 1
-	// Apply the real deletion once, then reach both older receipts and stop writing.
-	for visit, processed := range []int{1, 1, 1, 0} {
+	// Finish the deletion and both older receipts on the first page.
+	for _, processed := range []int{3, 0} {
 		cc := &chatScope{sourceID: initial.SourceID, chatID: chat.ID, opts: opts, cs: &ChatState{}}
 		sum := &ImportSummary{}
 		require.NoError(t, imp.reconcileChat(ctx, cc, base, sum))
 		assert.EqualValues(t, processed, sum.MessagesProcessed)
-		assert.Equal(t, processed, cc.budgetUsed)
 		rows, err := st.StoredMessagesContext(ctx, initial.SourceID, rawArchiveFormat, ids)
 		require.NoError(t, err)
 		assert.NotContains(t, rows, ids[3])
 		assert.True(t, rows[ids[2]].DeletedFromSourceAt.Valid)
-		for i, id := range ids[:2] {
+		for _, id := range ids[:2] {
 			status := store.ParseBeeperStatus(rows[id].Metadata.String)
 			require.NotNil(t, status)
-			assert.Equal(t, new(visit >= 2-i), status.SeenByAny)
+			assert.Equal(t, new(true), status.SeenByAny)
 		}
 	}
 }

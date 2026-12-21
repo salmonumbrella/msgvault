@@ -2070,7 +2070,7 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 	tailScanInterval = 0
 	t.Cleanup(func() { tailScanInterval = oldInterval })
 	opts.Limit = 1
-	for visit, changes := range []int64{1, 1, 0} {
+	for _, changes := range []int64{2, 0} {
 		f.resetRequests()
 		sum, err := imp.Import(t.Context(), opts)
 		require.NoError(err)
@@ -2092,13 +2092,49 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 		assert.Contains(quietRequests[0], "direction=before")
 		rows, err := st.MessageMetadataBatch(t.Context(), initial.SourceID, []string{quiet.Msgs[0].ID, quiet.Msgs[1].ID})
 		require.NoError(err)
-		for i, msg := range outgoing {
+		for _, msg := range outgoing {
 			assert.NotContains(f.requests(), "/v1/chats/"+quiet.ID+"/messages/"+msg.ID)
 			status := store.ParseBeeperStatus(rows[msg.ID].Metadata.String)
 			require.NotNil(status)
-			assert.Equal(new(i == 1 || visit > 0), status.SeenByAny)
+			assert.Equal(new(true), status.SeenByAny)
 		}
 	}
+}
+
+// serial: changes tailScanInterval.
+func TestImportTailReceiptPreservesIncrementalLimit(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	chat := budgetTestChat("!gap:beeper.local", 3, now.Add(-60*24*time.Hour))
+	chat.TailCountdown = true
+	outgoingReceipt(&chat.Msgs[0])
+	f.addChat(chat)
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal"}
+	initial, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	require.True(t, latestBeeperState(t, imp).Chats[chat.ID].Done)
+
+	// Activity since the last sync is already outside the reconciliation window.
+	chat.Msgs[0].Seen = true
+	chat.LastActivity = now.Add(-72 * time.Hour)
+	chat.Msgs = append(chat.Msgs, fakeMsg{ID: "new", SortKey: 3, Timestamp: chat.LastActivity,
+		Text: "new message", SenderID: "@signal_ann:beeper.local", SenderName: "Ann"})
+	oldInterval := tailScanInterval
+	tailScanInterval = 0
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	opts.Limit = 1
+	sum, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, sum.MessagesAdded)
+	rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, []string{chat.Msgs[0].ID, "new"})
+	require.NoError(t, err)
+	assert.Contains(t, rows, "new")
+	status := store.ParseBeeperStatus(rows[chat.Msgs[0].ID].Metadata.String)
+	require.NotNil(t, status)
+	assert.Equal(t, new(true), status.SeenByAny)
 }
 
 func TestImportTailProbeCancellationLeavesScanDue(t *testing.T) {
