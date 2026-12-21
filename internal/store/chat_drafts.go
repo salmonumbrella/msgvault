@@ -57,6 +57,7 @@ var chatDraftSelect = fmt.Sprintf(`
 	    AND m.source_id = d.source_id AND m.conversation_id = d.conversation_id
 	    AND m.source_message_id = d.reply_to_source_message_id
 	LEFT JOIN messages root ON root.id = m.reply_to_message_id
+	    AND root.reply_to_message_id IS NULL
 	    AND root.source_id = d.source_id AND root.conversation_id = d.conversation_id
 	LEFT JOIN message_raw raw ON raw.message_id = m.id AND m.reply_to_message_id IS NULL
 	    AND raw.raw_format = 'slack_json' AND length(raw.raw_data) <= %d

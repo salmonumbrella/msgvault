@@ -78,10 +78,10 @@ func TestChatDraftCreateRejectsWrongDestination(t *testing.T) {
 	requirements.NoError(err)
 	foreign, err := st.GetOrCreateSource("slack", "other")
 	requirements.NoError(err)
-	foreignConversation, err := st.EnsureConversationWithType(foreign.ID, "C1", "channel", "one")
-	requirements.NoError(err)
+	// Deliberately inconsistent archive row: the destination conversation matches,
+	// so only the message's foreign source can disqualify it.
 	foreignMessage, err := st.UpsertMessage(&store.Message{
-		SourceID: foreign.ID, ConversationID: foreignConversation, SourceMessageID: "C1:10.000100", MessageType: "slack",
+		SourceID: foreign.ID, ConversationID: slackConversation, SourceMessageID: "C1:10.000100", MessageType: "slack",
 	})
 	requirements.NoError(err)
 	mail, err := st.GetOrCreateSource("imap", "you@example.com")
@@ -221,7 +221,10 @@ func TestChatDraftSlackLinkBoundaries(t *testing.T) {
 	invalid, err := st.CreateChatDraftContext(ctx, conv, badTimestamp, "reply", allowChatDraft)
 	require.NoError(t, err)
 	assert.Empty(t, invalid.SlackThreadTS)
+	intermediate := message(src.ID, conv, "C1:11.000100")
+	require.NoError(t, st.SetMessageReplyContext(ctx, intermediate, message(src.ID, conv, "C1:10.000100")))
 	for _, root := range []int64{
+		intermediate,
 		message(other.ID, foreignConv, "C1:10.000100"),
 		message(src.ID, elsewhere, "C12:10.000100"),
 		message(src.ID, conv, "C1:10.bad"),
@@ -229,6 +232,7 @@ func TestChatDraftSlackLinkBoundaries(t *testing.T) {
 		require.NoError(t, st.SetMessageReplyContext(ctx, child, root))
 		draft, err := st.CreateChatDraftContext(ctx, conv, child, "reply", allowChatDraft)
 		require.NoError(t, err)
+		assert.Equal(t, "C1:12.000200", draft.ReplyToSourceMessageID)
 		assert.Empty(t, draft.SlackThreadTS)
 	}
 }
