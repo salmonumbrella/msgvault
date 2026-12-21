@@ -254,3 +254,75 @@ func TestMSMailDraftCompose(t *testing.T) {
 	require.EqualError(t, err, "draft_not_found")
 	assert.Equal(t, before, requests.Load())
 }
+
+func TestMSMailDraftRecipientOnly(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	const owner = "owner@example.test"
+	src, err := st.GetOrCreateSource(sourceTypeMSMail, owner)
+	require.NoError(t, err)
+	require.NoError(t, st.AddAccountIdentity(src.ID, owner, "manual"))
+	cfg := lifecycleTestConfig(t.TempDir())
+	tokenPath := microsoft.NewGraphMailManager("", "", "", cfg.TokensDir(), nil).TokenPath(owner)
+	writeGraphMailScopes(t, tokenPath, microsoft.GraphMailWriteScopes())
+
+	var posted atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /me":
+			assert.NoError(t, json.MarshalWrite(w, map[string]string{"mail": owner}))
+		case "POST /me/messages":
+			var payload map[string]any
+			assert.NoError(t, json.UnmarshalRead(r.Body, &payload))
+			posted.Store(payload)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"draft","changeKey":"key","isDraft":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	a := &storeAPIAdapter{
+		store: st, config: cfg,
+		msmailDraftPolicy: []config.GmailDraftSource{{SourceID: src.ID, Enabled: true}},
+		microsoftTagClientFactory: func(context.Context, *store.Source, bool) (*msmail.Client, error) {
+			return msmail.NewClient(srv.URL, func(context.Context) (string, error) { return "synthetic", nil }, 1000), nil
+		},
+	}
+	events, err := lintRun(t, a, nil, "draft-compose", "--source-id", strconv.FormatInt(src.ID, 10),
+		"--to", "Sales@example.test", "--cc", "CopyDesk@example.test", "--bcc", "BlindCopy@example.test", "--json")
+	require.NoError(t, err)
+	id, ok := lintObject(t, events)["draft_id"].(string)
+	require.True(t, ok)
+	payload, ok := posted.Load().(map[string]any)
+	require.True(t, ok)
+	for role, address := range map[string]string{
+		"toRecipients":  "Sales@example.test",
+		"ccRecipients":  "CopyDesk@example.test",
+		"bccRecipients": "BlindCopy@example.test",
+	} {
+		t.Run(role, func(t *testing.T) {
+			assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"address": address}}}, payload[role])
+		})
+	}
+	t.Run("empty content", func(t *testing.T) {
+		events, err := lintRun(t, a, nil, "draft-get", id, "--json")
+		require.NoError(t, err)
+		assert.Equal(t, "", lintObject(t, events)["content"])
+	})
+}
+
+func TestMSMailDraftImplicitReply(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	src, err := st.GetOrCreateSource(sourceTypeMSMail, "owner@example.test")
+	require.NoError(t, err)
+	require.NoError(t, st.AddAccountIdentity(src.ID, src.Identifier, "manual"))
+	conv, err := st.EnsureConversation(t.Context(), src.ID, "thread", "Thread")
+	require.NoError(t, err)
+	id, err := st.UpsertMessage(&store.Message{
+		SourceID: src.ID, ConversationID: conv, SourceMessageID: "parent", MessageType: "email",
+	})
+	require.NoError(t, err)
+	a := &storeAPIAdapter{store: st, config: lifecycleTestConfig(t.TempDir())}
+	_, err = lintRun(t, a, nil, "draft-reply", strconv.FormatInt(id, 10), "--body", "Reply")
+	require.EqualError(t, err, "not_supported")
+}

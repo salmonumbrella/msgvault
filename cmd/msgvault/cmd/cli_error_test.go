@@ -82,8 +82,8 @@ func TestClassifyCLIErrorExitCodesAndHints(t *testing.T) {
 			wantHint: "inspect the existing provider draft",
 		},
 		{
-			name:     "insufficient scope API error",
-			cmd:      search,
+			name:     "insufficient Graph draft scope",
+			cmd:      newDraftComposeCommand(),
 			err:      &daemonclient.APIError{Status: http.StatusForbidden, Code: "insufficient_scope", Message: "denied"},
 			wantExit: 7,
 			wantCode: "insufficient_scope",
@@ -91,7 +91,7 @@ func TestClassifyCLIErrorExitCodesAndHints(t *testing.T) {
 		},
 		{
 			name:     "invalid Graph draft sender",
-			cmd:      search,
+			cmd:      newDraftComposeCommand(),
 			err:      &daemonclient.APIError{Status: http.StatusBadRequest, Code: "invalid_from", Message: "denied"},
 			wantExit: 3,
 			wantCode: "invalid_from",
@@ -157,6 +157,28 @@ func TestClassifyCLIErrorExitCodesAndHints(t *testing.T) {
 			} else {
 				assert.Contains(got.Hint, tc.wantHint)
 			}
+		})
+	}
+}
+
+func TestGraphDraftRecoveryHints(t *testing.T) {
+	t.Run("owner access", func(t *testing.T) {
+		err := &daemonclient.APIError{Status: http.StatusForbidden, Code: "not_permitted"}
+		got := classifyCLIError(newDraftComposeCommand(), err)
+		assert.Equal(t, 7, got.ExitCode)
+		assert.Contains(t, got.Hint, "Graph")
+		assert.Contains(t, got.Hint, "owner access")
+	})
+	for code, hint := range map[string]string{
+		"not_permitted":      "agent-token list",
+		"insufficient_scope": "provider account authorization",
+		"invalid_from":       "identity list",
+	} {
+		t.Run("search "+code, func(t *testing.T) {
+			got := classifyCLIError(&cobra.Command{Use: "search"}, &daemonclient.APIError{Code: code})
+			assert.Contains(t, got.Hint, hint)
+			assert.NotContains(t, got.Hint, "Graph")
+			assert.NotContains(t, got.Hint, "add-o365")
 		})
 	}
 }
