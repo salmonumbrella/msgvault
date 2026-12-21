@@ -17,7 +17,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 const whatsappIdentityTestPhone = "+15555550100"
@@ -58,6 +60,60 @@ func TestImportWhatsAppDoesNotConfirmIdentityWithNoDefaultIdentity(t *testing.T)
 	require.NoError(t, err)
 	assert.Empty(t, whatsappIdentityTestIdentities(t, home))
 	assert.Len(t, whatsappIdentityTestSources(t, home), 1)
+}
+
+func TestImportWhatsAppFinalizesPartialAndroidImport(t *testing.T) {
+	home := t.TempDir()
+	fixture := filepath.Join(t.TempDir(), "msgstore.db")
+	db, err := sql.Open("sqlite3", fixture)
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), `
+		CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT);
+		CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER, hidden INTEGER, subject TEXT, sort_timestamp INTEGER);
+		CREATE TABLE message (_id INTEGER PRIMARY KEY, chat_row_id INTEGER, from_me INTEGER,
+			key_id TEXT, sender_jid_row_id INTEGER, timestamp INTEGER, message_type INTEGER,
+			text_data TEXT, status INTEGER, starred INTEGER);
+		CREATE TABLE message_media (message_row_id INTEGER, mime_type TEXT, file_size INTEGER,
+			file_path TEXT, width INTEGER, height INTEGER, media_duration INTEGER);
+		CREATE TABLE message_quoted (message_row_id INTEGER, key_id TEXT);
+		INSERT INTO jid VALUES (1,'15555550101','s.whatsapp.net','15555550101@s.whatsapp.net');
+		INSERT INTO chat VALUES (1,1,0,'Example',1000);
+		INSERT INTO message VALUES
+			(1,1,0,'parent',1,1700000000000,0,'first',0,0),
+			(2,1,1,'reply',NULL,1700000001000,0,'second',0,0);
+		INSERT INTO message_quoted VALUES (2,'parent');`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	path := filepath.Join(home, "msgvault.db")
+	st := testutil.NewSQLiteTestStoreAt(t, path)
+	email, err := st.GetOrCreateSource("gmail", "mailbox@example.com")
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(t.Context(), `CREATE TRIGGER reject_reply BEFORE UPDATE OF reply_to_message_id ON messages
+		WHEN NEW.reply_to_message_id IS NOT NULL BEGIN SELECT RAISE(ABORT,'reject reply'); END`)
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
+
+	var analyticsDir string
+	output, err := runWhatsAppIdentityCommandContext(t, func(ctx context.Context) context.Context {
+		cfg := invocationFromContext(ctx).cfg
+		cfg.Identity.Addresses = []string{"legacy@example.com"}
+		analyticsDir = cfg.AnalyticsDir()
+		return ctx
+	}, home, fixture, false)
+	require.ErrorContains(t, err, "reject reply")
+	assert.NotContains(t, output, "Import complete!")
+	assert.Len(t, whatsappIdentityTestIdentities(t, home), 1)
+	st, err = store.Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	ids, err := st.ListAccountIdentities(email.ID)
+	require.NoError(t, err)
+	require.Len(t, ids, 1)
+	assert.Equal(t, "legacy@example.com", ids[0].Address)
+	readiness, err := query.InspectCacheReadiness(analyticsDir)
+	require.NoError(t, err)
+	assert.Equal(t, query.CacheReady, readiness)
 }
 
 func TestImportWhatsAppDoesNotConfirmIdentityOnHardError(t *testing.T) {

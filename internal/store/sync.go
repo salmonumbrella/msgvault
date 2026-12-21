@@ -282,6 +282,29 @@ func (s *Store) WithSourceWriteTxContext(ctx context.Context, sourceID int64, fn
 	})
 }
 
+// WithSourceWriteSavepoint isolates one item inside WithSourceWriteTxContext.
+// A recovered write error is returned separately from a transaction error.
+// The latter must abort the page, including when cancellation prevents cleanup.
+func (s *Store) WithSourceWriteSavepoint(ctx context.Context, write func() error) (itemErr, txErr error) {
+	tx := writableSnapshot(ctx, s.db.DB)
+	if tx == nil {
+		return nil, errors.New("source write savepoint outside transaction")
+	}
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT source_item"); err != nil {
+		return nil, err
+	}
+	itemErr = write()
+	if itemErr != nil {
+		if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT source_item"); err != nil {
+			return nil, errors.Join(itemErr, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT source_item"); err != nil {
+		return nil, errors.Join(itemErr, err)
+	}
+	return itemErr, nil
+}
+
 // withSyncSourceMaintenanceWriteContext serializes source-wide settings with
 // other maintenance writes before taking the per-source lock. Keep the source
 // lock ahead of the sync-generation fence, matching sync start and ordinary

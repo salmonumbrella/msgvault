@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/msgvault/internal/export"
@@ -35,7 +36,6 @@ func NewImporter(s *store.Store, progress ImportProgress) *Importer {
 // Import detects the WhatsApp database schema and imports its messages.
 func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOptions) (*ImportSummary, error) {
 	startTime := time.Now()
-	summary := &ImportSummary{}
 
 	waDB, err := openReadOnlyDatabase(ctx, waDBPath)
 	if err != nil {
@@ -69,7 +69,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 	if opts.DisplayName != "" {
 		_ = imp.store.UpdateSourceDisplayNameContext(ctx, source.ID, opts.DisplayName)
 	}
-	summary.SourceID = source.ID
+	summary := &ImportSummary{SourceID: source.ID, Android: true}
 
 	// Start a sync run for tracking.
 	syncID, err := imp.store.StartSync(source.ID, "whatsapp_import")
@@ -119,24 +119,24 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 		batchSize = 1000
 	}
 
-	// Track key_id → message_id for reply threading within each chat.
-	// Scoped per chat to bound memory; cross-chat quotes won't thread
-	// but that's rare and the quoted text is still in the message body.
-	keyIDToMsgID := make(map[string]int64)
-
+	// Keep earlier commits reflected in conversation counts even when a later
+	// batch fails or cancellation lands between pages.
+	refreshStats := sync.OnceFunc(func() {
+		if err := imp.store.RecomputeConversationStatsContext(context.WithoutCancel(ctx), source.ID); err != nil {
+			imp.progress.OnError(fmt.Errorf("recompute conversation stats: %w", err))
+		}
+	})
+	defer refreshStats()
 	totalLimit := opts.Limit
-	totalAdded := int64(0)
 
 	for _, chat := range chats {
-		// Clear reply map per chat to prevent unbounded growth.
-		clear(keyIDToMsgID)
 		if ctx.Err() != nil {
 			syncErr = ctx.Err()
 			return nil, ctx.Err()
 		}
 
 		// Check global limit.
-		if totalLimit > 0 && totalAdded >= int64(totalLimit) {
+		if totalLimit > 0 && summary.MessagesAdded >= int64(totalLimit) {
 			break
 		}
 
@@ -192,13 +192,9 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 			}
 		}
 
-		// Track resolved sender participant IDs for participant fallback.
-		// After the message loop, we ensure each sender is a conversation
-		// participant — covers groups where group_participants is empty.
-		chatSenderIDs := make(map[int64]struct{})
-
 		// Process messages in batches.
 		chatAdded := int64(0)
+		pageCommitted := false
 		afterID := int64(0)
 
 		for {
@@ -210,7 +206,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 			// Check global limit for this batch.
 			remaining := batchSize
 			if totalLimit > 0 {
-				left := int64(totalLimit) - totalAdded
+				left := int64(totalLimit) - summary.MessagesAdded
 				if left <= 0 {
 					break
 				}
@@ -258,84 +254,72 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 				quotedMap = make(map[int64]waQuoted)
 			}
 
+			// Resolve identities and copy media before taking the source writer.
+			page := *summary
+			// Each phone lookup takes the exclusive identity lock in its own
+			// transaction. Reuse successful resolutions within this page only.
+			participants := make(map[string]int64)
+			resolvePhone := func(phone string) (int64, error) {
+				if id, ok := participants[phone]; ok {
+					return id, nil
+				}
+				id, err := imp.store.EnsureParticipantByPhone(ctx, phone, "", "whatsapp")
+				if err == nil {
+					participants[phone] = id
+				}
+				return id, err
+			}
+			prepared := make([]androidMessage, 0, len(messages))
 			for _, waMsg := range messages {
-				summary.MessagesProcessed++
-				afterID = waMsg.RowID
-
-				// Skip system messages and calls.
-				if isSkippedType(waMsg.MessageType) {
-					summary.MessagesSkipped++
+				if err := ctx.Err(); err != nil {
+					syncErr = err
+					return nil, err
+				}
+				page.MessagesProcessed++
+				if isSkippedType(waMsg.MessageType) || waMsg.KeyID == "" {
+					page.MessagesSkipped++
 					continue
 				}
-
-				// Skip messages with empty key_id — they can't be uniquely
-				// identified for upsert and would collide with each other.
-				if waMsg.KeyID == "" {
-					summary.MessagesSkipped++
-					continue
-				}
-
 				// Resolve sender.
 				var senderID sql.NullInt64
+				var senderAddr string
 				if waMsg.FromMe == 1 {
 					senderID = sql.NullInt64{Int64: selfParticipantID, Valid: true}
+					senderAddr = opts.Phone
 				} else if waMsg.SenderServer.Valid && waMsg.SenderServer.String == "lid" {
-					// Lid JID — resolve via jid_map before trying NormalizePhone,
-					// because lid user strings can be 15 digits and pass E.164
-					// validation despite not being real phone numbers.
-					phone := resolveLidSender(waMsg.SenderJIDRowID, waMsg.SenderServer.String, lidMap)
-					if phone != "" {
-						pid, err := imp.store.EnsureParticipantByPhone(ctx, phone, "", "whatsapp")
-						if err != nil {
-							summary.Errors++
-							imp.progress.OnError(fmt.Errorf("ensure sender participant %s: %w", phone, err))
-						} else {
-							senderID = sql.NullInt64{Int64: pid, Valid: true}
-						}
-					}
+					// A numeric LID can pass E.164 validation without being a phone.
+					senderAddr = resolveLidSender(waMsg.SenderJIDRowID, waMsg.SenderServer.String, lidMap)
 				} else if waMsg.SenderUser.Valid && waMsg.SenderUser.String != "" {
-					phone := NormalizePhone(waMsg.SenderUser.String, waMsg.SenderServer.String)
-					if phone != "" {
-						pid, err := imp.store.EnsureParticipantByPhone(ctx, phone, "", "whatsapp")
-						if err != nil {
-							summary.Errors++
-							imp.progress.OnError(fmt.Errorf("ensure sender participant %s: %w", phone, err))
-						} else {
-							senderID = sql.NullInt64{Int64: pid, Valid: true}
-						}
-					}
+					senderAddr = NormalizePhone(waMsg.SenderUser.String, waMsg.SenderServer.String)
 				} else if !isGroupChat(chat) && waMsg.FromMe == 0 {
-					// In a direct chat, the other person is the sender.
-					phone := NormalizePhone(chat.User, chat.Server)
-					if phone != "" {
-						pid, err := imp.store.EnsureParticipantByPhone(ctx, phone, "", "whatsapp")
-						if err == nil {
+					// Infer direct-chat membership without indexing an absent sender.
+					if phone := NormalizePhone(chat.User, chat.Server); phone != "" {
+						if pid, err := resolvePhone(phone); err == nil {
 							senderID = sql.NullInt64{Int64: pid, Valid: true}
 						}
 					}
 				}
-
-				// Track sender for participant fallback.
-				if senderID.Valid {
-					chatSenderIDs[senderID.Int64] = struct{}{}
+				if waMsg.FromMe != 1 && senderAddr != "" {
+					pid, err := resolvePhone(senderAddr)
+					if err != nil {
+						page.Errors++
+						imp.progress.OnError(fmt.Errorf("ensure sender participant %s: %w", senderAddr, err))
+					} else {
+						senderID = sql.NullInt64{Int64: pid, Valid: true}
+					}
 				}
 
-				// Build and upsert the message.
-				msg := mapMessage(waMsg, conversationID, source.ID, senderID)
-				messageID, err := imp.store.UpsertMessageContext(ctx, &msg)
+				item := androidMessage{
+					senderAddr: senderAddr,
+					message:    mapMessage(waMsg, conversationID, source.ID, senderID),
+					quote:      quotedMap[waMsg.RowID].QuotedKeyID,
+				}
+				item.raw, err = json.Marshal(waMsg, json.Deterministic(true))
 				if err != nil {
-					summary.Errors++
-					imp.progress.OnError(fmt.Errorf("upsert message %s: %w", waMsg.KeyID, err))
+					page.Errors++
+					imp.progress.OnError(fmt.Errorf("marshal message %s: %w", waMsg.KeyID, err))
 					continue
 				}
-
-				// Track for reply threading.
-				keyIDToMsgID[waMsg.KeyID] = messageID
-
-				summary.MessagesAdded++
-				chatAdded++
-				totalAdded++
-
 				// Store message body.
 				bodyText := sql.NullString{}
 				if waMsg.TextData.Valid && waMsg.TextData.String != "" {
@@ -352,105 +336,12 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 						}
 					}
 				}
-				if bodyText.Valid {
-					_ = imp.store.UpsertMessageBodyContext(ctx, messageID, bodyText, sql.NullString{})
-				}
 
-				// Store raw JSON for re-parsing.
-				rawJSON, err := json.Marshal(waMsg, json.Deterministic(true))
-				if err == nil {
-					_ = imp.store.UpsertMessageRawWithFormatContext(ctx, messageID, rawJSON, "whatsapp_json")
-				}
-
-				// Handle media/attachments.
+				item.body = bodyText
 				if media, ok := mediaMap[waMsg.RowID]; ok {
-					summary.AttachmentsFound++
-					mediaType := mapMediaType(waMsg.MessageType)
-
-					storagePath, contentHash, storedSize := imp.handleMediaFile(ctx, media, opts)
-					if storagePath != "" {
-						summary.MediaCopied++
-					}
-
-					mimeType := ""
-					if media.MimeType.Valid {
-						mimeType = media.MimeType.String
-					}
-
-					filename := ""
-					if media.FilePath.Valid {
-						filename = filepath.Base(media.FilePath.String)
-					}
-
-					size := int64(0)
-					if storagePath != "" {
-						size = storedSize
-					} else if media.FileSize.Valid {
-						size = media.FileSize.Int64
-					}
-
-					// Only insert attachment row when we have actual content.
-					// Without --media-dir, storagePath and contentHash are both
-					// empty; inserting would create broken records.
-					if storagePath != "" || contentHash != "" {
-						role := store.AttachmentRoleStandalone
-						roleSource := store.AttachmentRoleSourceImporterSemantics
-						if mediaType == "sticker" {
-							role = store.AttachmentRoleSticker
-							roleSource = store.AttachmentRoleSourceProviderExplicit
-						}
-						err := imp.store.UpsertAttachmentRecord(ctx, messageID, store.AttachmentWrite{
-							Filename: filename, MIMEType: mimeType, StoragePath: storagePath,
-							ContentHash: contentHash, Size: size, MediaType: mediaType,
-							Role: role, RoleSource: roleSource, SourcePartKey: "whatsapp:media",
-						})
-						if err != nil {
-							summary.Errors++
-							imp.progress.OnError(fmt.Errorf("upsert attachment for message %s: %w", waMsg.KeyID, err))
-						}
-					} else {
-						// No media stored — clear attachment flags set by mapMessage
-						// so Parquet/TUI queries don't show phantom attachments.
-						// Only clear if the message has no pre-existing attachment rows
-						// (a previous import with --media-dir may have created them).
-						var existingCount int
-						_ = imp.store.DB().QueryRowContext(
-							ctx,
-							imp.store.Rebind("SELECT COUNT(*) FROM attachments WHERE message_id = ?"),
-							messageID,
-						).Scan(&existingCount)
-						if existingCount == 0 {
-							_ = imp.store.RecomputeMessageAttachmentStatsContext(ctx, messageID)
-						}
-					}
-
-					// Store media metadata in the attachments table is done above.
-					// For extra metadata (width, height, duration, media_type),
-					// update via a direct SQL call for provider dimensions and duration.
-					if mediaType != "" || (media.Width.Valid && media.Width.Int64 > 0) {
-						if err := imp.updateAttachmentMetadata(ctx, messageID, contentHash, mediaType, media); err != nil {
-							syncErr = err
-							return nil, fmt.Errorf("update attachment metadata: %w", err)
-						}
-					}
+					item.media = &media
+					item.attachment = imp.prepareAndroidAttachment(ctx, media, mapMediaType(waMsg.MessageType), opts)
 				}
-
-				// Handle quoted/reply messages.
-				if quoted, ok := quotedMap[waMsg.RowID]; ok {
-					if replyToMsgID, found := keyIDToMsgID[quoted.QuotedKeyID]; found {
-						if err := imp.setReplyTo(ctx, messageID, replyToMsgID); err != nil {
-							syncErr = err
-							return nil, fmt.Errorf("link reply: %w", err)
-						}
-					} else if dbMsgID, lookupErr := imp.lookupMessageByKeyID(ctx, source.ID, quoted.QuotedKeyID); lookupErr == nil && dbMsgID > 0 {
-						// Found in DB from a previous import run or another chat.
-						if err := imp.setReplyTo(ctx, messageID, dbMsgID); err != nil {
-							syncErr = err
-							return nil, fmt.Errorf("link reply: %w", err)
-						}
-					}
-				}
-
 				// Handle reactions.
 				if reactions, ok := reactionMap[waMsg.RowID]; ok {
 					for _, r := range reactions {
@@ -466,9 +357,9 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 							if phone == "" {
 								continue
 							}
-							pid, err := imp.store.EnsureParticipantByPhone(ctx, phone, "", "whatsapp")
+							pid, err := resolvePhone(phone)
 							if err != nil {
-								summary.Errors++
+								page.Errors++
 								continue
 							}
 							reactorID = pid
@@ -477,9 +368,9 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 							if phone == "" {
 								continue // Non-phone JID — skip reaction.
 							}
-							pid, err := imp.store.EnsureParticipantByPhone(ctx, phone, "", "whatsapp")
+							pid, err := resolvePhone(phone)
 							if err != nil {
-								summary.Errors++
+								page.Errors++
 								continue
 							}
 							reactorID = pid
@@ -488,30 +379,48 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 							reactorID = selfParticipantID
 						}
 
-						createdAt := time.Unix(r.Timestamp/1000, 0).UTC()
-						if err := imp.store.UpsertReaction(ctx, messageID, reactorID, reactionTypeEmoji, reactionValue, createdAt); err != nil {
-							summary.Errors++
-							imp.progress.OnError(fmt.Errorf("upsert reaction: %w", err))
-						} else {
-							summary.ReactionsAdded++
-						}
+						item.reactions = append(item.reactions, store.ReactionRef{
+							ParticipantID: reactorID, Type: reactionTypeEmoji,
+							Value: reactionValue, CreatedAt: time.Unix(r.Timestamp/1000, 0).UTC(),
+						})
 					}
 				}
+				prepared = append(prepared, item)
+			}
+			failures, err := imp.writeAndroidPage(ctx, source.ID, selfParticipantID, prepared)
+			if err != nil {
+				if ctx.Err() != nil {
+					err = ctx.Err()
+				}
+				syncErr = err
+				return summary, fmt.Errorf("write WhatsApp batch: %w", err)
+			}
+			pageCommitted = pageCommitted || len(prepared) > 0
+			page.Errors += int64(len(failures))
+			for i := range prepared {
+				item := &prepared[i]
+				if !item.written {
+					continue
+				}
+				page.MessagesAdded++
+				page.ReactionsAdded += int64(len(item.reactions))
+				if item.media != nil {
+					page.AttachmentsFound++
+				}
+				if item.attachment.StoragePath != "" {
+					page.MediaCopied++
+				}
+			}
+			chatAdded += page.MessagesAdded - summary.MessagesAdded
 
-				// FTS indexing.
-				if bodyText.Valid {
-					senderAddr := ""
-					if waMsg.FromMe == 1 {
-						senderAddr = opts.Phone
-					} else if waMsg.SenderServer.Valid && waMsg.SenderServer.String == "lid" {
-						senderAddr = resolveLidSender(waMsg.SenderJIDRowID, waMsg.SenderServer.String, lidMap)
-					} else if waMsg.SenderUser.Valid {
-						senderAddr = NormalizePhone(waMsg.SenderUser.String, waMsg.SenderServer.String)
-					}
-					if err := imp.store.UpsertFTSContext(ctx, messageID, "", bodyText.String, senderAddr, "", ""); err != nil {
-						summary.Errors++
-						imp.progress.OnError(fmt.Errorf("upsert FTS: %w", err))
-					}
+			*summary = page
+			afterID = messages[len(messages)-1].RowID
+			for _, failure := range failures {
+				imp.progress.OnError(failure)
+				// Reply and media metadata failures still fail the sync.
+				// Finish accounting for the committed siblings first.
+				if errors.Is(failure, errLinkReply) || errors.Is(failure, errMediaMetadata) {
+					syncErr = failure
 				}
 			}
 
@@ -524,29 +433,23 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 
 			imp.progress.OnProgress(summary.MessagesProcessed, summary.MessagesAdded, summary.MessagesSkipped)
 
+			if syncErr != nil {
+				return summary, syncErr
+			}
 			// If we got fewer than requested, we've finished this chat.
 			if len(messages) < remaining {
 				break
 			}
 		}
 
-		// Participant fallback: ensure every resolved sender is a conversation
-		// participant. Covers groups where group_participants is empty (newer
-		// WhatsApp versions) and any senders discovered via lid resolution.
-		for pid := range chatSenderIDs {
-			_ = imp.store.EnsureConversationParticipantContext(ctx, conversationID, pid, "member")
+		// Empty or entirely skipped chats have no message transaction.
+		if !pageCommitted {
+			_ = imp.store.EnsureConversationParticipantContext(ctx, conversationID, selfParticipantID, "member")
 		}
-		// Always include self as participant.
-		_ = imp.store.EnsureConversationParticipantContext(ctx, conversationID, selfParticipantID, "member")
 
 		imp.progress.OnChatComplete(chat.RawString, chatAdded)
 	}
-	// Update denormalised conversation counts for the WhatsApp source. Chats
-	// written before a cancel stay committed, so refresh them even when the
-	// import is stopping.
-	if err := imp.store.RecomputeConversationStatsContext(context.WithoutCancel(ctx), source.ID); err != nil {
-		imp.progress.OnError(fmt.Errorf("recompute conversation stats: %w", err))
-	}
+	refreshStats()
 	// A cancel during the last chat's queries or writes ends its loops as
 	// errors, past the cancellation checks above. Report it so the run is
 	// not recorded as completed.
@@ -652,26 +555,6 @@ func (imp *Importer) updateAttachmentMetadata(
 
 	return imp.store.UpdateAttachmentMediaMetadataContext(
 		ctx, messageID, contentHash, mediaType, width, height, durationMS)
-}
-
-// lookupMessageByKeyID looks up a previously imported message by its WhatsApp key_id.
-// Returns 0 if not found.
-func (imp *Importer) lookupMessageByKeyID(ctx context.Context, sourceID int64, keyID string) (int64, error) {
-	var msgID int64
-	err := imp.store.DB().QueryRowContext(
-		ctx,
-		imp.store.Rebind(`SELECT id FROM messages WHERE source_id = ? AND source_message_id = ?`),
-		sourceID, keyID,
-	).Scan(&msgID)
-	if err == sql.ErrNoRows {
-		return 0, nil
-	}
-	return msgID, err
-}
-
-// setReplyTo sets the reply_to_message_id on a message.
-func (imp *Importer) setReplyTo(ctx context.Context, messageID, replyToID int64) error {
-	return imp.store.SetMessageReplyContext(ctx, messageID, replyToID)
 }
 
 // verifyWhatsAppDB checks that the database looks like a WhatsApp msgstore.db.
