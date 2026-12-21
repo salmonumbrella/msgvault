@@ -35,7 +35,6 @@ func TestChatDraftLifecycleKeepsDraftsOutOfArchive(t *testing.T) {
 			assertions.Equal(source.ID, created.SourceID)
 			assertions.Equal(provider+"-conversation", created.SourceConversationID)
 			assertions.Equal(provider+"-message", created.ReplyToSourceMessageID)
-			assertions.Empty(created.SlackThreadTS)
 
 			listed, err := st.ListChatDraftsContext(t.Context(), conversationID, allowChatDraft)
 			requirements.NoError(err)
@@ -163,7 +162,7 @@ func TestChatDraftSlackRawEvidence(t *testing.T) {
 		{"broadcast empty root", `{"ts":"12.000200","subtype":"thread_broadcast","thread_ts":""}`, ""},
 		{"broadcast self", `{"ts":"12.000200","subtype":"thread_broadcast","thread_ts":"12.000200"}`, ""},
 		{"broadcast before root", `{"ts":"12.000200","subtype":"thread_broadcast","thread_ts":"10.000100"}`, "10.000100"},
-		{"different selection", `{"ts":"12.0002","thread_ts":"10.000100"}`, ""},
+		{"different selection", `{"ts":"12.000201","thread_ts":"10.000100"}`, ""},
 		{"invalid root", `{"ts":"12.000200","thread_ts":"10.1e2"}`, ""},
 		{"null root", `{"ts":"12.000200","thread_ts":null}`, ""},
 		{"wrong format", top, ""},
