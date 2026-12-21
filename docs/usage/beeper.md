@@ -512,7 +512,9 @@ A merged chat appears once per source that holds it.
 State reflects the last successful observation, not a live query of Beeper.
 Chats without observed state, and fields Beeper does not report, are unknown.
 Scheduled syncs do not refresh chat state; run the manual command again to
-update it.
+update it. Explore shows refreshed state after the analytics cache rebuild that
+follows sync, subject to your auto-build settings. Every message row in a chat
+carries that chat’s state.
 
 ## Caveats
 

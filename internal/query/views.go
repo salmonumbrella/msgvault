@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/identityindex"
+	"go.kenn.io/msgvault/internal/store"
 )
 
 // QueryResult holds raw SQL query results in a columnar format.
@@ -94,15 +95,13 @@ type optionalCol struct {
 	defaultExpr string
 }
 
-var conversationStateColumns = []optionalCol{
-	{"inbox_state", "CAST(inbox_state AS VARCHAR) AS inbox_state", "CAST('unknown' AS VARCHAR) AS inbox_state"},
-	{"read_state", "CAST(read_state AS VARCHAR) AS read_state", "CAST('unknown' AS VARCHAR) AS read_state"},
-	{"unread_count", "CAST(unread_count AS BIGINT) AS unread_count", "CAST(NULL AS BIGINT) AS unread_count"},
-	{"unread_mentions_count", "CAST(unread_mentions_count AS BIGINT) AS unread_mentions_count", "CAST(NULL AS BIGINT) AS unread_mentions_count"},
-	{"is_muted", "CAST(is_muted AS BOOLEAN) AS is_muted", "CAST(NULL AS BOOLEAN) AS is_muted"},
-	{"is_low_priority", "CAST(is_low_priority AS BOOLEAN) AS is_low_priority", "CAST(NULL AS BOOLEAN) AS is_low_priority"},
-	{"is_pinned", "CAST(is_pinned AS BOOLEAN) AS is_pinned", "CAST(NULL AS BOOLEAN) AS is_pinned"},
-}
+var conversationStateColumns = func() []optionalCol {
+	cols := make([]optionalCol, 0, len(store.ConversationStateColumns))
+	for _, c := range store.ConversationStateColumns {
+		cols = append(cols, optionalCol{c.Name, "CAST(" + c.Name + " AS " + c.Type + ") AS " + c.Name, "CAST(" + c.Default + " AS " + c.Type + ") AS " + c.Name})
+	}
+	return cols
+}()
 
 // buildViewSQL generates the CREATE OR REPLACE VIEW statement for
 // a single view definition, using the probed column set to decide

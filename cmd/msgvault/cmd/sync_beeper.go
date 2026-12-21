@@ -82,13 +82,11 @@ Examples:
 
 			var stateErr error
 			if !jobctx.StopRequested(ctx) {
-				var eligible []string
-				eligible, stateErr = filterBeeperReanchorMarkedAccounts(ctx, s, accountIDs)
-				if stateErr == nil {
-					_, stateErr = imp.RefreshConversationState(ctx, eligible, len(syncBeeperAccounts) > 0)
-				}
+				eligible, filterErr := filterBeeperStateAccounts(ctx, s, accountIDs)
+				stateErr = filterErr
+				stateErr = errors.Join(stateErr, imp.RefreshConversationState(ctx, eligible, len(syncBeeperAccounts) > 0))
 				if stateErr != nil {
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Beeper conversation state: %v\n", stateErr)
+					stateErr = fmt.Errorf("Beeper conversation state: %w", stateErr)
 				}
 			}
 
@@ -405,6 +403,21 @@ func filterBeeperReanchorMarkedAccounts(
 	s *store.Store,
 	accountIDs []string,
 ) ([]string, error) {
+	return filterBeeperAccounts(ctx, s, accountIDs, true)
+}
+
+func filterBeeperStateAccounts(ctx context.Context, s *store.Store, accountIDs []string) ([]string, error) {
+	var eligible []string
+	var errs []error
+	for _, account := range accountIDs {
+		accounts, err := filterBeeperAccounts(ctx, s, []string{account}, false)
+		eligible = append(eligible, accounts...)
+		errs = append(errs, err)
+	}
+	return eligible, errors.Join(errs...)
+}
+
+func filterBeeperAccounts(ctx context.Context, s *store.Store, accountIDs []string, scheduled bool) ([]string, error) {
 	eligible := make([]string, 0, len(accountIDs))
 	for _, accountID := range accountIDs {
 		source, err := s.GetSourceByTypeAndIdentifier(ctx, sourceTypeBeeper, accountID)
@@ -419,7 +432,11 @@ func filterBeeperReanchorMarkedAccounts(
 			return nil, err
 		}
 		if marked {
-			slog.Warn("skipping scheduled Beeper sync until manual anchor verification",
+			message := "skipping Beeper conversation state refresh until manual anchor verification"
+			if scheduled {
+				message = "skipping scheduled Beeper sync until manual anchor verification"
+			}
+			slog.Warn(message,
 				"source_id", source.ID,
 				"account", accountID,
 				"hint", syncalert.ReanchorHint(source.ID, accountID),

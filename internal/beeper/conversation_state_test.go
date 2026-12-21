@@ -47,9 +47,8 @@ func TestRefreshConversationState(t *testing.T) {
 		assert.Equal(t, read, gotRead)
 	}
 	accounts := []string{"one", "two"}
-	changed, err := imp.RefreshConversationState(ctx, accounts, false)
+	err := imp.RefreshConversationState(ctx, accounts, false)
 	require.NoError(t, err)
-	assert.True(t, changed)
 	for _, account := range accounts {
 		check(account, "container", "inbox", "unread")
 		check(account, "first", "outside", "read")
@@ -68,23 +67,20 @@ func TestRefreshConversationState(t *testing.T) {
 	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT unread_mentions_count,is_pinned,is_muted,is_low_priority FROM provider_conversation_observations WHERE is_pinned").Scan(&mentions, &pinned, &muted, &low))
 	assert.Equal(t, int64(3), mentions)
 	assert.True(t, pinned && low && !muted)
-	changed, err = imp.RefreshConversationState(ctx, accounts, false)
+	err = imp.RefreshConversationState(ctx, accounts, false)
 	require.NoError(t, err)
-	assert.False(t, changed)
 	f.mu.Lock()
 	container.State = map[string]any{"isArchived": true, "unreadCount": 0}
 	f.mu.Unlock()
 	f.resetRequests()
-	changed, err = imp.RefreshConversationState(ctx, []string{"one"}, true)
+	err = imp.RefreshConversationState(ctx, []string{"one"}, true)
 	require.NoError(t, err)
-	assert.True(t, changed)
 	assert.Contains(t, f.requests()[0], "accountIDs=one")
 	check("one", "container", "outside", "read")
 	check("two", "container", "inbox", "unread")
 	f.resetRequests()
-	changed, err = imp.RefreshConversationState(ctx, accounts, true)
+	err = imp.RefreshConversationState(ctx, accounts, true)
 	require.NoError(t, err)
-	assert.True(t, changed)
 	assert.Contains(t, strings.Join(f.requests(), " "), "accountIDs=two")
 	check("two", "container", "outside", "read")
 }
@@ -102,13 +98,12 @@ func TestRefreshConversationStateMissing(t *testing.T) {
 		require.NoError(t, err)
 		seen = append(seen, store.ProviderConversationObservation{SourceConversationID: id, IsArchived: new(true)})
 	}
-	_, err = st.ObserveProviderConversationsContext(ctx, src.ID, time.Now().Add(-time.Hour), seen, nil)
+	err = st.ObserveProviderConversationsContext(ctx, src.ID, time.Now().Add(-time.Hour), seen, nil)
 	require.NoError(t, err)
 	f.addChat(&fakeChat{ID: "moved", DetailOnly: true, State: map[string]any{"isArchived": false}})
 	f.setChatGetFailure("failure", true)
-	changed, err := imp.RefreshConversationState(ctx, []string{"one"}, false)
+	err = imp.RefreshConversationState(ctx, []string{"one"}, false)
 	require.Error(t, err)
-	assert.True(t, changed)
 	ids, err := st.ProviderObservedConversationIDsContext(ctx, src.ID)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]bool{"moved": true, "failure": true}, ids)
@@ -126,7 +121,7 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 		_, err = st.EnsureConversation(ctx, src.ID, id, id)
 		require.NoError(t, err)
 	}
-	_, err = st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "absent"}}, nil)
+	err = st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "absent"}}, nil)
 	require.NoError(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Has("cursor") {
@@ -137,9 +132,8 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	imp := NewImporter(st, NewClient(srv.URL, testToken, 10000))
-	changed, err := imp.RefreshConversationState(ctx, []string{"one"}, false)
+	err = imp.RefreshConversationState(ctx, []string{"one"}, false)
 	require.Error(t, err)
-	assert.True(t, changed)
 	ids, err := st.ProviderObservedConversationIDsContext(ctx, src.ID)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]bool{"absent": true, "quiet": true}, ids)
@@ -152,7 +146,7 @@ func TestRefreshConversationStateShortListingRequiresNotFound(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.EnsureConversation(ctx, src.ID, "retained", "retained")
 	require.NoError(t, err)
-	_, err = st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "retained", IsArchived: new(true)}}, nil)
+	err = st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "retained", IsArchived: new(true)}}, nil)
 	require.NoError(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/chats/search" {
@@ -163,7 +157,7 @@ func TestRefreshConversationStateShortListingRequiresNotFound(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	imp := NewImporter(st, NewClient(srv.URL, testToken, 10000))
-	_, err = imp.RefreshConversationState(ctx, []string{"one"}, false)
+	err = imp.RefreshConversationState(ctx, []string{"one"}, false)
 	require.NoError(t, err)
 	ids, err := st.ProviderObservedConversationIDsContext(ctx, src.ID)
 	require.NoError(t, err)

@@ -2,18 +2,34 @@ package store
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
+// ConversationStateColumn describes an exported provider state column.
+type ConversationStateColumn struct {
+	Name, Type, Default, Expression string
+}
+
+// ConversationStateColumns defines the shared export schema and SQL projections.
+var ConversationStateColumns = []ConversationStateColumn{
+	{"inbox_state", "VARCHAR", "'unknown'", "CASE WHEN obs.is_archived THEN 'outside' WHEN NOT obs.is_archived THEN 'inbox' ELSE 'unknown' END"},
+	{"read_state", "VARCHAR", "'unknown'", "CASE WHEN obs.unread_count > 0 OR obs.marked_unread THEN 'unread' WHEN obs.unread_count = 0 THEN 'read' ELSE 'unknown' END"},
+	{"unread_count", "BIGINT", "NULL", "obs.unread_count"},
+	{"unread_mentions_count", "BIGINT", "NULL", "obs.unread_mentions_count"},
+	{"is_muted", "BOOLEAN", "NULL", "obs.is_muted"},
+	{"is_low_priority", "BOOLEAN", "NULL", "obs.is_low_priority"},
+	{"is_pinned", "BOOLEAN", "NULL", "obs.is_pinned"},
+}
+
 // ConversationStateSQL projects the nullable provider facts joined as obs.
-const ConversationStateSQL = `
- CASE WHEN obs.is_archived THEN 'outside'
-      WHEN NOT obs.is_archived THEN 'inbox'
-      ELSE 'unknown' END AS inbox_state,
- CASE WHEN obs.unread_count > 0 OR obs.marked_unread THEN 'unread'
-      WHEN obs.unread_count = 0 THEN 'read'
-      ELSE 'unknown' END AS read_state,
- obs.unread_count, obs.unread_mentions_count, obs.is_muted, obs.is_low_priority, obs.is_pinned`
+var ConversationStateSQL = func() string {
+	fields := make([]string, 0, len(ConversationStateColumns))
+	for _, c := range ConversationStateColumns {
+		fields = append(fields, c.Expression+" AS "+c.Name)
+	}
+	return strings.Join(fields, ", ")
+}()
 
 // ProviderConversationObservation holds one complete report. Nil fields clear
 // previously reported values rather than defaulting to zero or false.
@@ -51,16 +67,15 @@ func (s *Store) ProviderObservedConversationIDsContext(ctx context.Context, sour
 func (s *Store) ObserveProviderConversationsContext(
 	ctx context.Context, sourceID int64, at time.Time,
 	seen []ProviderConversationObservation, gone []string,
-) (bool, error) {
+) error {
 	if err := s.requireSyncSource(sourceID); err != nil {
-		return false, err
+		return err
 	}
-	changed := false
 	// Lock the source so an account merge cannot split a replacement.
 	lock := func(tx *loggedTx) error { return s.lockSyncSourceTx(ctx, tx, sourceID) }
-	err := s.withTxLockedContext(ctx, nil, lock, func(tx *loggedTx) error {
+	return s.withTxLockedContext(ctx, nil, lock, func(tx *loggedTx) error {
 		for _, o := range seen {
-			res, err := tx.ExecContext(ctx, `
+			_, err := tx.ExecContext(ctx, `
 				INSERT INTO provider_conversation_observations AS old (
 					conversation_id, is_archived, unread_count, marked_unread, unread_mentions_count,
 					is_low_priority, is_muted, is_pinned, changed_at
@@ -89,25 +104,14 @@ func (s *Store) ObserveProviderConversationsContext(
 			if err != nil {
 				return err
 			}
-			n, err := res.RowsAffected()
-			if err != nil {
-				return err
-			}
-			changed = changed || n > 0
 		}
 		for _, id := range gone {
-			res, err := tx.ExecContext(ctx, `DELETE FROM provider_conversation_observations WHERE changed_at<=? AND conversation_id IN
+			_, err := tx.ExecContext(ctx, `DELETE FROM provider_conversation_observations WHERE changed_at<=? AND conversation_id IN
  (SELECT id FROM conversations WHERE source_id=? AND source_conversation_id=?)`, at.UTC(), sourceID, id)
 			if err != nil {
 				return err
 			}
-			n, err := res.RowsAffected()
-			if err != nil {
-				return err
-			}
-			changed = changed || n > 0
 		}
 		return nil
 	})
-	return changed && err == nil, err
 }

@@ -19,11 +19,10 @@ func TestProviderConversationState(t *testing.T) {
 	require.NoError(t, err)
 	at := time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)
 	report := store.ProviderConversationObservation{SourceConversationID: "chat", IsArchived: new(false), IsLowPriority: new(true), UnreadCount: new(int64(0)), MarkedUnread: new(true), IsPinned: new(false), IsMuted: new(true), UnreadMentionsCount: new(int64(2))}
-	save := func(when time.Time, want bool, o ...store.ProviderConversationObservation) {
+	save := func(when time.Time, o ...store.ProviderConversationObservation) {
 		t.Helper()
-		changed, err := st.ObserveProviderConversationsContext(ctx, src.ID, when, o, nil)
+		err := st.ObserveProviderConversationsContext(ctx, src.ID, when, o, nil)
 		require.NoError(t, err)
-		assert.Equal(t, want, changed)
 	}
 	check := func(inbox, read string) {
 		t.Helper()
@@ -39,8 +38,8 @@ func TestProviderConversationState(t *testing.T) {
 		assert.Equal(t, report.IsLowPriority, low)
 		assert.Equal(t, report.IsPinned, pinned)
 	}
-	save(at, true, report, store.ProviderConversationObservation{SourceConversationID: "absent"})
-	save(at.Add(time.Hour), false, report)
+	save(at, report, store.ProviderConversationObservation{SourceConversationID: "absent"})
+	save(at.Add(time.Hour), report)
 	check("inbox", "unread")
 	var stamp time.Time
 	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT changed_at FROM provider_conversation_observations").Scan(&stamp))
@@ -51,20 +50,19 @@ func TestProviderConversationState(t *testing.T) {
 		assert.Equal(t, 1, count)
 	}
 	older := at.Add(-time.Second)
-	save(older, false, store.ProviderConversationObservation{SourceConversationID: "chat"})
-	changed, err := st.ObserveProviderConversationsContext(ctx, src.ID, older, nil, []string{"chat"})
+	save(older, store.ProviderConversationObservation{SourceConversationID: "chat"})
+	err = st.ObserveProviderConversationsContext(ctx, src.ID, older, nil, []string{"chat"})
 	require.NoError(t, err)
-	assert.False(t, changed)
 	check("inbox", "unread")
 	report.IsArchived = new(true)
 	report.MarkedUnread = nil
-	save(at.Add(time.Second), true, report)
+	save(at.Add(time.Second), report)
 	check("outside", "read")
 	report = store.ProviderConversationObservation{SourceConversationID: "chat"}
-	save(at.Add(2*time.Second), true, report)
+	save(at.Add(2*time.Second), report)
 	check("unknown", "unknown")
 	report.UnreadCount = new(int64(1))
-	save(at.Add(time.Hour), true, report)
+	save(at.Add(time.Hour), report)
 	check("unknown", "unread")
 	_, err = st.DB().ExecContext(ctx, st.Rebind("DELETE FROM conversations WHERE id=?"), id)
 	require.NoError(t, err)
@@ -91,9 +89,8 @@ func TestProviderConversationStateAtomicAndScoped(t *testing.T) {
 	_, err = st.DB().ExecContext(ctx, fail)
 	require.NoError(t, err)
 	seen := []store.ProviderConversationObservation{{SourceConversationID: "first", UnreadCount: new(int64(1))}, {SourceConversationID: "second", UnreadCount: new(int64(2))}}
-	changed, err := st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), seen, nil)
+	err = st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), seen, nil)
 	require.ErrorContains(t, err, "fixture")
-	assert.False(t, changed)
 	ids, err := st.ProviderObservedConversationIDsContext(ctx, src.ID)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]bool{}, ids)
@@ -104,17 +101,15 @@ func TestProviderConversationStateAtomicAndScoped(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.EnsureConversation(ctx, other.ID, "first", "first")
 	require.NoError(t, err)
-	changed, err = scoped.ObserveProviderConversationsContext(ctx, other.ID, time.Now(), seen[:1], nil)
+	err = scoped.ObserveProviderConversationsContext(ctx, other.ID, time.Now(), seen[:1], nil)
 	require.ErrorContains(t, err, "scoped to source")
-	assert.False(t, changed)
 	ids, err = st.ProviderObservedConversationIDsContext(ctx, other.ID)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]bool{}, ids)
-	_, err = st.ScopedToSync(src.ID, run+1).ObserveProviderConversationsContext(ctx, src.ID, time.Now(), seen[:1], nil)
+	err = st.ScopedToSync(src.ID, run+1).ObserveProviderConversationsContext(ctx, src.ID, time.Now(), seen[:1], nil)
 	require.Error(t, err)
-	changed, err = scoped.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), seen[:1], nil)
+	err = scoped.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), seen[:1], nil)
 	require.NoError(t, err)
-	assert.True(t, changed)
 }
 
 func TestProviderConversationStateSameChatInTwoSources(t *testing.T) {
@@ -129,9 +124,8 @@ func TestProviderConversationStateSameChatInTwoSources(t *testing.T) {
 		require.NoError(t, err)
 	}
 	for _, source := range sources {
-		changed, err := st.ObserveProviderConversationsContext(ctx, source, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "shared-chat", MarkedUnread: new(true)}}, nil)
+		err := st.ObserveProviderConversationsContext(ctx, source, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "shared-chat", MarkedUnread: new(true)}}, nil)
 		require.NoError(t, err)
-		assert.True(t, changed)
 	}
 	for _, source := range sources {
 		ids, err := st.ProviderObservedConversationIDsContext(ctx, source)

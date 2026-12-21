@@ -284,10 +284,9 @@ func TestMergeSourcesTransfersAndPreservesEvidence(t *testing.T) {
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET content_changed_at = ? WHERE id IN (?, ?, ?)`), time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), duplicate, unique, repeated)
 	require.NoError(err)
 	for _, src := range []*store.Source{from, into} {
-		changed, err := st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(),
+		err := st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(),
 			[]store.ProviderConversationObservation{{SourceConversationID: "!shared:example.test", UnreadCount: new(src.ID)}}, nil)
 		require.NoError(err)
-		require.True(changed)
 	}
 	require.NoError(st.SetArchiveMarker(ctx, store.BeeperReanchorMarkerKey(into.ID), "synthetic anchors"))
 	req := store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID, DryRun: true}
@@ -440,9 +439,8 @@ func TestMergeSourcesNamespacesIMAPConversationIDs(t *testing.T) {
 	require.NoError(err)
 	_, err = st.UpsertMessage(&store.Message{SourceID: from.ID, ConversationID: historical, SourceMessageID: "INBOX|42", MessageType: "email"})
 	require.NoError(err)
-	changed, err := st.ObserveProviderConversationsContext(t.Context(), from.ID, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "INBOX|42", IsArchived: new(true)}}, nil)
+	err = st.ObserveProviderConversationsContext(t.Context(), from.ID, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "INBOX|42", IsArchived: new(true)}}, nil)
 	require.NoError(err)
-	require.True(changed)
 	_, err = st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID})
 	require.NoError(err)
 	var conversationID int64

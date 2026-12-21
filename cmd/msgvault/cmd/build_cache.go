@@ -987,7 +987,11 @@ func acquireCacheBuildLock(ctx context.Context, analyticsDir string) (*flock.Flo
 
 func (s *cacheSourceSnapshot) conversationStateExport(prefix string) (string, string) {
 	if !s.hasConversationState {
-		return "'unknown' AS inbox_state, 'unknown' AS read_state, CAST(NULL AS BIGINT) AS unread_count, CAST(NULL AS BIGINT) AS unread_mentions_count, CAST(NULL AS BOOLEAN) AS is_muted, CAST(NULL AS BOOLEAN) AS is_low_priority, CAST(NULL AS BOOLEAN) AS is_pinned", ""
+		var fields []string
+		for _, c := range store.ConversationStateColumns {
+			fields = append(fields, "CAST("+c.Default+" AS "+c.Type+") AS "+c.Name)
+		}
+		return strings.Join(fields, ", "), ""
 	}
 	return store.ConversationStateSQL, " LEFT JOIN " + prefix + "provider_conversation_observations obs ON obs.conversation_id=c.id"
 }
@@ -1000,7 +1004,11 @@ func (s *cacheSourceSnapshot) conversationStateExport(prefix string) (string, st
 func (s *cacheSourceSnapshot) conversationsExportSelectSQL(lastMessageID int64) string {
 	fields, join := s.conversationStateExport("sqlite_db.")
 	if s.csvSnapshot {
-		fields = "inbox_state,read_state,unread_count,unread_mentions_count,is_muted,is_low_priority,is_pinned"
+		var names []string
+		for _, c := range store.ConversationStateColumns {
+			names = append(names, c.Name)
+		}
+		fields = strings.Join(names, ",")
 		join = ""
 	}
 	return fmt.Sprintf(`SELECT
@@ -2555,6 +2563,10 @@ func (s *cacheSourceSnapshot) tables(through int64, afterMessageIDs map[string]i
 	// VARCHAR, which breaks downstream SQL that binds these columns against
 	// typed Parquet (e.g. COALESCE(BIGINT, VARCHAR) is a binder error).
 	fields, join := s.conversationStateExport("")
+	var stateTypes []string
+	for _, c := range store.ConversationStateColumns {
+		stateTypes = append(stateTypes, "'"+c.Name+"':'"+c.Type+"'")
+	}
 	return []cacheSnapshotTable{
 		{"cache_unsent_messages", unsentMessagesSQL(through), "types={'message_id': 'BIGINT'}", nil},
 		// deleted_at is exported so the main COPY query can apply the
@@ -2599,7 +2611,7 @@ func (s *cacheSourceSnapshot) tables(through int64, afterMessageIDs map[string]i
 		{"sources", "SELECT id, identifier, source_type FROM sources",
 			"types={'id': 'BIGINT', 'identifier': 'VARCHAR', 'source_type': 'VARCHAR'}", identityColumns("identifier")},
 		{tableConversations, "SELECT id, source_id, source_conversation_id, title, COALESCE(CAST(conversation_type AS TEXT), 'email_thread') AS conversation_type, " + fields + " FROM conversations c" + join,
-			"types={'id': 'BIGINT', 'source_id': 'BIGINT', 'source_conversation_id': 'VARCHAR', 'title': 'VARCHAR', 'conversation_type': 'VARCHAR','inbox_state':'VARCHAR','read_state':'VARCHAR','unread_count':'BIGINT','unread_mentions_count':'BIGINT','is_muted':'BOOLEAN','is_low_priority':'BOOLEAN','is_pinned':'BOOLEAN'}", identityColumns("source_conversation_id")},
+			"types={'id': 'BIGINT', 'source_id': 'BIGINT', 'source_conversation_id': 'VARCHAR', 'title': 'VARCHAR', 'conversation_type': 'VARCHAR'," + strings.Join(stateTypes, ",") + "}", identityColumns("source_conversation_id")},
 		{tableConversationParticipants, "SELECT conversation_id, participant_id FROM conversation_participants",
 			"types={'conversation_id': 'BIGINT', 'participant_id': 'BIGINT'}", nil},
 	}

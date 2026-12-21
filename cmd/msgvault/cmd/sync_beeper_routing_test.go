@@ -240,6 +240,24 @@ func TestFilterBeeperReanchorMarkedAccounts(t *testing.T) {
 	assert.Contains(logs.String(), fmt.Sprintf("msgvault update-account --source-id %d --history-only", blocked.ID))
 }
 
+func TestFilterBeeperStateAccountsKeepsResolvableAccounts(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	blocked, err := st.GetOrCreateSource(sourceTypeBeeper, "blocked")
+	require.NoError(t, err)
+	_, err = st.GetOrCreateSource(sourceTypeBeeper, "ready")
+	require.NoError(t, err)
+	require.NoError(t, st.SetArchiveMarker(t.Context(), store.BeeperReanchorMarkerKey(blocked.ID), "verification required"))
+	previous := slog.Default()
+	var logs bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	eligible, err := filterBeeperStateAccounts(t.Context(), st, []string{"missing", "blocked", "ready"})
+	require.Error(t, err)
+	assert.Equal(t, []string{"ready"}, eligible)
+	assert.Contains(t, logs.String(), "skipping Beeper conversation state refresh")
+	assert.NotContains(t, logs.String(), "scheduled")
+}
+
 func TestScheduledBeeperAttemptsRebuildAfterPartialFailure(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

@@ -22,9 +22,9 @@ type stateSource struct {
 }
 
 // RefreshConversationState uses an unfiltered listing even on incremental imports.
-func (i *Importer) RefreshConversationState(ctx context.Context, accounts []string, explicit bool) (bool, error) {
+func (i *Importer) RefreshConversationState(ctx context.Context, accounts []string, explicit bool) error {
 	if len(accounts) == 0 {
-		return false, nil
+		return nil
 	}
 	var errs []error
 	var sources []stateSource
@@ -54,7 +54,7 @@ func (i *Importer) RefreshConversationState(ctx context.Context, accounts []stri
 		}
 	}
 	if len(sources) == 0 {
-		return false, errors.Join(errs...)
+		return errors.Join(errs...)
 	}
 	at := time.Now()
 	seen := map[string]store.ProviderConversationObservation{}
@@ -107,7 +107,6 @@ func (i *Importer) RefreshConversationState(ctx context.Context, accounts []stri
 	if scanErr != nil {
 		errs = append(errs, scanErr)
 	}
-	changed := false
 	for _, src := range sources {
 		var observations []store.ProviderConversationObservation
 		var removed []string
@@ -121,11 +120,10 @@ func (i *Importer) RefreshConversationState(ctx context.Context, accounts []stri
 		if len(observations)+len(removed) == 0 {
 			continue
 		}
-		wrote, err := i.store.ObserveProviderConversationsContext(ctx, src.id, at, observations, removed)
-		changed = changed || wrote
+		err := i.store.ObserveProviderConversationsContext(ctx, src.id, at, observations, removed)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("save Beeper source %d state: %w", src.id, err))
 		}
 	}
-	return changed, errors.Join(errs...)
+	return errors.Join(errs...)
 }

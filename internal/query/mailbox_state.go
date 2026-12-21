@@ -7,7 +7,7 @@ import (
 )
 
 // The legacy conversations.unread_count defaults to zero even without a report.
-const liveConversationsSQL = `(SELECT c.id,c.source_conversation_id,c.title,c.conversation_type,` + store.ConversationStateSQL + `
+var liveConversationsSQL = `(SELECT c.id,c.source_conversation_id,c.title,c.conversation_type,` + store.ConversationStateSQL + `
  FROM conversations c LEFT JOIN provider_conversation_observations obs ON obs.conversation_id=c.id)`
 
 // mailboxStateConditions filters either projected Explore columns or facts

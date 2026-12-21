@@ -309,9 +309,8 @@ func TestBuildCacheConversationState(t *testing.T) {
 			checkDataset("unknown", "unknown", false)
 			observe := func(archived bool, when time.Time) {
 				t.Helper()
-				changed, err := st.ObserveProviderConversationsContext(ctx, src.ID, when, []store.ProviderConversationObservation{{SourceConversationID: "quiet", IsArchived: &archived, UnreadCount: new(int64(0)), MarkedUnread: new(true), IsLowPriority: new(true), IsMuted: new(false), UnreadMentionsCount: new(int64(2))}}, nil)
+				err := st.ObserveProviderConversationsContext(ctx, src.ID, when, []store.ProviderConversationObservation{{SourceConversationID: "quiet", IsArchived: &archived, UnreadCount: new(int64(0)), MarkedUnread: new(true), IsLowPriority: new(true), IsMuted: new(false), UnreadMentionsCount: new(int64(2))}}, nil)
 				require.NoError(t, err)
-				require.True(t, changed)
 				result, err := buildCache(ctx, path, analytics, false)
 				require.NoError(t, err)
 				assert.True(t, result.IdentityOnly)
