@@ -20,6 +20,8 @@ import (
 // fakeMsg is one message held by the fake Beeper server. Messages live in a
 // per-chat slice ordered oldest→newest; SortKey doubles as the cursor value.
 type fakeMsg struct {
+	Seen            any
+	SendStatus      any
 	ID              string
 	ChatID          string // overrides ch.ID when set (e.g. member chat in a merge container)
 	AccountID       string // overrides ch.AccountID when set (e.g. member account in a merge container)
@@ -641,6 +643,12 @@ func (f *fakeBeeper) messageJSON(ch *fakeChat, m *fakeMsg) map[string]any {
 		"type":       typ,
 		"isSender":   m.IsSender,
 		"isDeleted":  m.IsDeleted,
+	}
+	if m.Seen != nil {
+		out["seen"] = m.Seen
+	}
+	if m.SendStatus != nil {
+		out["sendStatus"] = m.SendStatus
 	}
 	if !m.OmitAccountID {
 		accountID := ch.AccountID

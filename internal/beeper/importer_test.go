@@ -2038,14 +2038,16 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 	base := time.Now().Add(-60 * 24 * time.Hour).UTC().Truncate(time.Second)
 	recent := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	f := newFakeBeeper(t)
-	f.addChat(&fakeChat{
-		ID: "!quiet-probe:beeper.local", AccountID: "signal", Network: "Signal", Title: "Quiet", Type: "single",
-		LastActivity: base,
-		Participants: []map[string]any{{"id": "@me:beeper.local", "isSelf": true}},
-		Msgs: []fakeMsg{
-			{ID: "q1", SortKey: 1, Timestamp: base, Text: "quiet", SenderID: "@signal_ann:beeper.local", SenderName: "Ann"},
-		},
-	})
+	quiet := budgetTestChat("!quiet-probe:beeper.local", 3, base)
+	quiet.Network = "Quiet Signal" // Distinguish the two chats in progress output.
+	quiet.TailCountdown = true
+	// Identity probes run before the installation is confirmed and cannot
+	// refresh receipts. Leave the newest message incoming as the anchor.
+	outgoing := quiet.Msgs[:2]
+	for i := range outgoing {
+		outgoingReceipt(&outgoing[i])
+	}
+	f.addChat(quiet)
 	f.addChat(&fakeChat{
 		ID: "!active-probe:beeper.local", AccountID: "signal", Network: "Signal", Title: "Active", Type: "single",
 		LastActivity: recent,
@@ -2054,30 +2056,111 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 			{ID: "a1", SortKey: 1, Timestamp: recent, Text: "active", SenderID: "@signal_ann:beeper.local", SenderName: "Ann"},
 		},
 	})
-	imp, _, done := newTestImporter(t, f)
-	defer done()
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
 
-	_, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal"})
+	opts := ImportOptions{AccountID: "signal"}
+	initial, err := imp.Import(t.Context(), opts)
 	require.NoError(err)
+	before := latestBeeperState(t, imp).Chats[quiet.ID]
+	for i := range outgoing {
+		outgoing[i].Seen = true
+	}
 
 	oldInterval := tailScanInterval
 	tailScanInterval = 0
 	t.Cleanup(func() { tailScanInterval = oldInterval })
-	f.resetRequests()
+	opts.Limit = 1
+	for _, changes := range []int64{2, 0} {
+		f.resetRequests()
+		var quietProgress string
+		opts.Progress = func(line string) {
+			if _, count, ok := strings.Cut(line, "("+quiet.Network+"): "); ok {
+				quietProgress = count
+			}
+		}
+		sum, err := imp.Import(t.Context(), opts)
+		require.NoError(err)
+		assert.Zero(sum.ChatsReopened)
+		assert.Equal(changes, sum.MessagesUpdated)
+		assert.Equal(changes, sum.MessagesProcessed)
+		assert.Equal(strconv.FormatInt(sum.MessagesProcessed, 10)+" messages", quietProgress)
+		after := latestBeeperState(t, imp).Chats[quiet.ID]
+		assert.True(after.Done)
+		assert.Equal(before.Oldest, after.Oldest)
+		assert.Equal(before.Newest, after.Newest)
 
-	sum, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal"})
-	require.NoError(err)
-	assert.Zero(sum.ChatsReopened)
-
-	var quietRequests []string
-	for _, req := range f.requests() {
-		if strings.Contains(req, "/v1/chats/!quiet-probe:beeper.local/messages") &&
-			!strings.Contains(req, "/messages/") {
-			quietRequests = append(quietRequests, req)
+		var quietRequests []string
+		for _, req := range f.requests() {
+			if path, _, _ := strings.Cut(req, "?"); path == "/v1/chats/"+quiet.ID+"/messages" {
+				quietRequests = append(quietRequests, req)
+			}
+		}
+		require.Len(quietRequests, 1, "a tail-only chat needs only its tail probe")
+		assert.Contains(quietRequests[0], "direction=before")
+		rows, err := st.MessageMetadataBatch(t.Context(), initial.SourceID, []string{quiet.Msgs[0].ID, quiet.Msgs[1].ID})
+		require.NoError(err)
+		for _, msg := range outgoing {
+			assert.NotContains(f.requests(), "/v1/chats/"+quiet.ID+"/messages/"+msg.ID)
+			status := store.ParseBeeperStatus(rows[msg.ID].Metadata.String)
+			require.NotNil(status)
+			assert.Equal(new(true), status.SeenByAny)
 		}
 	}
-	require.Len(quietRequests, 1, "an unchanged tail-only chat needs only its tail probe")
-	assert.Contains(quietRequests[0], "direction=before")
+}
+
+// serial: changes tailScanInterval.
+func TestImportTailReceiptPreservesIncrementalLimit(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	chat := budgetTestChat("!gap:beeper.local", 3, now.Add(-60*24*time.Hour))
+	chat.TailCountdown = true
+	outgoingReceipt(&chat.Msgs[0])
+	f.addChat(chat)
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal"}
+	initial, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	require.True(t, latestBeeperState(t, imp).Chats[chat.ID].Done)
+
+	// Activity since the last sync is already outside the reconciliation window.
+	chat.Msgs[0].Seen = true
+	// The probe also sees a sender correction for an archived incoming message.
+	correctedID := chat.Msgs[1].ID
+	outgoingReceipt(&chat.Msgs[1])
+	chat.Msgs[1].Seen = true
+	chat.LastActivity = now.Add(-72 * time.Hour)
+	chat.Msgs = append(chat.Msgs, fakeMsg{ID: "new", SortKey: 3, Timestamp: chat.LastActivity,
+		Text: "new message", SenderID: "@signal_ann:beeper.local", SenderName: "Ann"})
+	oldInterval := tailScanInterval
+	tailScanInterval = 0
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	opts.Limit = 1
+	sum, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, sum.MessagesAdded)
+	rows, err := st.StoredMessagesContext(ctx, initial.SourceID, rawArchiveFormat,
+		[]string{chat.Msgs[0].ID, correctedID, "new"})
+	require.NoError(t, err)
+	assert.Contains(t, rows, "new")
+	status := store.ParseBeeperStatus(rows[chat.Msgs[0].ID].Metadata.String)
+	require.NotNil(t, status)
+	assert.Equal(t, new(true), status.SeenByAny)
+	require.Contains(t, rows, correctedID)
+	assert.Equal(t, sql.NullBool{Valid: true}, rows[correctedID].SourceIsFromMe)
+	assert.Nil(t, store.ParseBeeperStatus(rows[correctedID].Metadata.String))
+
+	// Only ordinary message persistence can apply the correction and its receipt.
+	_, err = imp.Import(ctx, ImportOptions{AccountID: opts.AccountID, Full: true})
+	require.NoError(t, err)
+	rows, err = st.StoredMessagesContext(ctx, initial.SourceID, rawArchiveFormat, []string{correctedID})
+	require.NoError(t, err)
+	assert.Equal(t, sql.NullBool{Bool: true, Valid: true}, rows[correctedID].SourceIsFromMe)
+	status = store.ParseBeeperStatus(rows[correctedID].Metadata.String)
+	require.NotNil(t, status)
+	assert.Equal(t, new(true), status.SeenByAny)
 }
 
 func TestImportTailProbeCancellationLeavesScanDue(t *testing.T) {

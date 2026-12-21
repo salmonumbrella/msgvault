@@ -1758,6 +1758,7 @@ type getMessageResponse struct {
 	RelatedMessageID     *int64                    `json:"related_message_id,omitempty"`
 	LinkedMessageIDs     []int64                   `json:"linked_message_ids,omitempty"`
 	Calendar             *store.CalendarProjection `json:"calendar,omitempty"`
+	BeeperStatus         *store.BeeperStatus       `json:"beeper_status,omitempty"`
 	Snippet              string                    `json:"snippet"`
 	SentAt               time.Time                 `json:"sent_at"`
 	ReceivedAt           *time.Time                `json:"received_at,omitempty"`
@@ -1856,6 +1857,7 @@ func (h *handlers) getMessage(ctx context.Context, req toolRequest) (*toolResult
 		Readout:              msg.Readout,
 		SenderAuth:           msg.SenderAuth,
 		Calendar:             msg.Calendar,
+		BeeperStatus:         msg.BeeperStatus,
 		WebURL:               msg.WebURL,
 		ID:                   msg.ID,
 		SourceMessageID:      msg.SourceMessageID,

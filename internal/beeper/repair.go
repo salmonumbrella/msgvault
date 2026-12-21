@@ -15,7 +15,7 @@ import (
 
 // rawArchiveFormat is the message_raw.raw_format tag Beeper messages archive
 // under; the repair reads back exactly what the importer wrote.
-const rawArchiveFormat = "beeper_json"
+const rawArchiveFormat = store.BeeperRawFormat
 
 // rederiveVersion identifies this package's derivation logic. Bump it whenever
 // a change would produce different body text, snippets or attachment metadata

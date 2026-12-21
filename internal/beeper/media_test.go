@@ -1347,6 +1347,37 @@ func TestImportBoundsRepeatedAssetAttemptsAcrossIncrementalAndReconcile(t *testi
 	assert.Len(assetRequests(f), 3, "the incremental and reconcile passes share one retry budget")
 }
 
+func TestImportReconcilePendingMediaDoesNotStarveReceipt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	chat := budgetTestChat("!retry:beeper.local", 2, time.Now().UTC().Add(-time.Hour))
+	outgoingReceipt(&chat.Msgs[0])
+	chat.Msgs[1].Type = "IMAGE"
+	chat.Msgs[1].Attachments = mediaChat().Msgs[0].Attachments
+	f.addChat(chat)
+	f.setAssetError("mxc://beeper.local/photo1", http.StatusInternalServerError, `{"message":"temporary failure"}`)
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := mediaImportOptions(t)
+	initial, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, initial.AttachmentsPending)
+
+	opts.Limit = 1
+	chat.Msgs[0].Seen = true
+	for range 2 {
+		sum, err := imp.Import(ctx, opts)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, sum.AttachmentsPending)
+		rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, []string{chat.Msgs[0].ID})
+		require.NoError(t, err)
+		status := store.ParseBeeperStatus(rows[chat.Msgs[0].ID].Metadata.String)
+		require.NotNil(t, status)
+		assert.Equal(t, new(true), status.SeenByAny)
+	}
+}
+
 func TestImportReconcileRetriesPendingMediaOnUnchangedMessage(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)

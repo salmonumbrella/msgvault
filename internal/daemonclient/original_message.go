@@ -145,6 +145,7 @@ func threadPageFromGenerated(page *generated.ThreadPage) *query.ThreadPage {
 			Cc:                  addressesFromGenerated(msg.Cc),
 			HasRaw:              msg.HasRaw,
 			AttachmentCount:     int(msg.AttachmentCount),
+			BeeperStatus:        beeperStatusFromGenerated(msg.BeeperStatus),
 			DeletedFromSourceAt: copyTime(msg.DeletedFromSourceAt),
 		})
 	}

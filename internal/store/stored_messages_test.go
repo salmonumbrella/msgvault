@@ -59,6 +59,9 @@ func TestStoredMessagesContext(t *testing.T) {
 	persistStoredMessage(t, st, source.ID, conversationID, "other-format", []byte(`{}`), "whatsapp_android_json")
 	persistStoredMessage(t, st, other.ID, otherConversationID, "foreign", raw, "whatsapp_apple_json")
 
+	metadata := sql.NullString{String: `{"provider":"whatsapp"}`, Valid: true}
+	require.NoError(st.SetMessageMetadataContext(ctx, firstID, metadata))
+
 	stored, err := st.StoredMessagesContext(
 		ctx, source.ID, "whatsapp_apple_json", []string{"first", "other-format", "foreign", "missing"},
 	)
@@ -66,6 +69,7 @@ func TestStoredMessagesContext(t *testing.T) {
 	require.Len(stored, 2)
 	first := stored["first"]
 	assert.Equal(firstID, first.ID)
+	assert.Equal(sql.NullString{}, first.Metadata)
 	assert.Equal(conversationID, first.ConversationID)
 	assert.Equal(raw, first.Raw)
 	assert.Equal("whatsapp", first.MessageType)

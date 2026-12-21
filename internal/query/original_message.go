@@ -291,6 +291,8 @@ type ThreadQuery struct {
 
 // ThreadMessage is one archived message in a conversation listing.
 type ThreadMessage struct {
+	BeeperStatus *store.BeeperStatus `json:"beeper_status,omitempty"`
+
 	ID                  int64      `json:"id"`
 	SourceMessageID     string     `json:"source_message_id"`
 	Subject             string     `json:"subject"`
@@ -365,6 +367,8 @@ func (e *SQLiteEngine) ListThread(ctx context.Context, q ThreadQuery) (*ThreadPa
 	statement := `
 		SELECT m.id, COALESCE(m.source_message_id, ''), COALESCE(m.subject, ''), m.sent_at,
 		       COALESCE(m.attachment_count, 0), m.deleted_from_source_at,
+		       CASE WHEN m.message_type = 'beeper' AND m.source_is_from_me
+			       AND EXISTS (SELECT 1 FROM sources s WHERE s.id = m.source_id AND s.source_type = 'beeper') THEN m.metadata END,
 		       CASE WHEN EXISTS (
 		           SELECT 1 FROM message_raw mr
 		           WHERE mr.message_id = m.id AND mr.raw_format = 'mime'
@@ -387,13 +391,15 @@ func (e *SQLiteEngine) ListThread(ctx context.Context, q ThreadQuery) (*ThreadPa
 	for rows.Next() {
 		var msg ThreadMessage
 		var sentAt, deletedAt sql.NullTime
+		var metadata sql.NullString
 		var hasRaw int
 		if err := rows.Scan(&msg.ID, &msg.SourceMessageID, &msg.Subject, &sentAt,
-			&msg.AttachmentCount, &deletedAt, &hasRaw); err != nil {
+			&msg.AttachmentCount, &deletedAt, &metadata, &hasRaw); err != nil {
 			return nil, fmt.Errorf("scan thread message: %w", err)
 		}
 		msg.SentAt = utcTimePtr(sentAt)
 		msg.DeletedFromSourceAt = utcTimePtr(deletedAt)
+		msg.BeeperStatus = store.ParseBeeperStatus(metadata.String)
 		msg.HasRaw = hasRaw == 1
 		msg.From, msg.To, msg.Cc = []Address{}, []Address{}, []Address{}
 		page.Messages = append(page.Messages, msg)

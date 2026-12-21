@@ -20,13 +20,19 @@ func (messageExportSinkFunc) Source(MessageExportSource) error             { ret
 func (messageExportSinkFunc) Conversation(MessageExportConversation) error { return nil }
 func (f messageExportSinkFunc) Message(message MessageExportMessage) error { return f(message) }
 
+func newSQLObservedStore(t *testing.T) (*Store, *sqlobserve.Observer) {
+	t.Helper()
+	db, observer := sqlobserve.OpenFile(t, filepath.Join(t.TempDir(), "store.db")+testSQLiteParams, nil)
+	dialect := &SQLiteDialect{}
+	s := &Store{db: newLoggedDB(db, dialect.Rebind), dialect: dialect}
+	require.NoError(t, s.InitSchema())
+	return s, observer
+}
+
 func TestExportMessagesReadsWindowOnce(t *testing.T) {
 	assertions := assert.New(t)
 	requirements := require.New(t)
-	db, observer := sqlobserve.OpenFile(t, filepath.Join(t.TempDir(), "message-export-window.db")+testSQLiteParams, nil)
-	dialect := &SQLiteDialect{}
-	s := &Store{db: newLoggedDB(db, dialect.Rebind), dialect: dialect}
-	requirements.NoError(s.InitSchema())
+	s, observer := newSQLObservedStore(t)
 	const messageCount = 3*messageExportPageSize + 1
 	seedLiveMessages(t, s, messageCount)
 	_, err := s.db.Exec("ANALYZE")

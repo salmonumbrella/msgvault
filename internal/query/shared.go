@@ -544,14 +544,16 @@ func getMessageByQueryShared(ctx context.Context, db store.SQLReader, rebind reb
 			m.hidden_text_present,
 			COALESCE(m.is_from_me, FALSE),
 			m.deleted_from_source_at,
-			m.metadata
+			COALESCE(m.message_type = 'beeper' AND m.source_is_from_me
+			       AND EXISTS (SELECT 1 FROM %ssources s WHERE s.id = m.source_id AND s.source_type = 'beeper'), FALSE), m.metadata
 		FROM %smessages m
 		LEFT JOIN %sconversations conv ON conv.id = m.conversation_id
 		WHERE %s
-	`, tablePrefix, tablePrefix, whereClause)
+	`, tablePrefix, tablePrefix, tablePrefix, whereClause)
 
 	var msg MessageDetail
 	var sentAt, receivedAt, deletedAt sql.NullTime
+	var outgoingBeeper bool
 	var metadata sql.NullString
 	err := db.QueryRowContext(ctx, rebind(query), args...).Scan(
 		&msg.ID,
@@ -572,6 +574,7 @@ func getMessageByQueryShared(ctx context.Context, db store.SQLReader, rebind reb
 		&msg.HiddenTextPresent,
 		&msg.IsFromMe,
 		&deletedAt,
+		&outgoingBeeper,
 		&metadata,
 	)
 	if err == sql.ErrNoRows {
@@ -582,6 +585,9 @@ func getMessageByQueryShared(ctx context.Context, db store.SQLReader, rebind reb
 	}
 
 	msg.ImportedRecords = mailrecords.ImportedFromMetadata(metadata.String)
+	if outgoingBeeper {
+		msg.BeeperStatus = store.ParseBeeperStatus(metadata.String)
+	}
 	msg.RelatedMessageID = store.RelatedMessageCandidate(msg.ID, msg.MessageType, metadata.String)
 	related := []store.APIMessage{{ID: msg.ID, SourceID: msg.SourceID, MessageType: msg.MessageType, RelatedMessageID: msg.RelatedMessageID}}
 	if err := store.PopulateRelatedMessagesContext(ctx, db, rebind, lower, tablePrefix, related); err != nil {

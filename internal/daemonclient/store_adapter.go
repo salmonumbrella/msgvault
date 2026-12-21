@@ -132,6 +132,7 @@ func generatedDetailToAPIMessage(m *generated.MessageDetail) *store.APIMessage {
 		SenderAuth:        senderAuthFromGenerated(m.SenderAuth),
 		Readout:           senderClassFromGenerated(m.SenderClass, m.SenderClassBasis, m.SenderRelationship),
 		Calendar:          calendarProjectionFromGenerated(m.Calendar),
+		BeeperStatus:      beeperStatusFromGenerated(m.BeeperStatus),
 		SourceID:          int64Value(m.SourceID),
 		SourceMessageID:   stringValue(m.SourceMessageID),
 		ConversationID:    int64Value(m.ConversationID),

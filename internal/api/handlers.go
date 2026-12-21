@@ -422,6 +422,7 @@ type MessageDetail struct {
 	TabTitle          string                    `json:"tab_title" doc:"Title suitable for a browser tab; empty when unavailable."`
 	SenderAuth        *senderauth.Verdict       `json:"sender_auth,omitempty"`
 	Calendar          *store.CalendarProjection `json:"calendar,omitempty" doc:"Calendar state for calendar events: status, sequence, start, end, all-day, time zone, and iCal UID. A field is null when the stored event does not carry it; calendar sync does not store a sequence of 0."`
+	BeeperStatus      *store.BeeperStatus       `json:"beeper_status,omitempty"`
 
 	Body     string  `json:"body"`
 	BodyText *string `json:"body_text,omitzero" nullable:"false" doc:"Stored plain-text body of a single message, which can be generated from HTML and is empty when no plain text is stored; conversation windows leave it unset. Older servers omit this field; body keeps its HTML fallback."`
@@ -722,6 +723,7 @@ func messageDetailFromQuery(qMsg *query.MessageDetail) MessageDetail {
 		SizeBytes:         qMsg.SizeEstimate,
 		IsFromMe:          qMsg.IsFromMe,
 		Calendar:          qMsg.Calendar,
+		BeeperStatus:      qMsg.BeeperStatus,
 		Body:              body,
 		BodyText:          new(qMsg.BodyText),
 		BodyHTML:          qMsg.BodyHTML,
@@ -971,6 +973,7 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 		BodyHTML:          msg.BodyHTML,
 		IsFromMe:          msg.IsFromMe,
 		Calendar:          msg.Calendar,
+		BeeperStatus:      msg.BeeperStatus,
 	}
 
 	attachments := make([]AttachmentInfo, 0, len(msg.Attachments))

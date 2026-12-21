@@ -447,6 +447,7 @@ func cliMessageDetailFromGenerated(resp *generated.GetCLIMessageResponse) *query
 		SenderAuth:           senderAuthFromGenerated(resp.SenderAuth),
 		Readout:              senderClassFromGenerated(resp.SenderClass, resp.SenderClassBasis, resp.SenderRelationship),
 		Calendar:             calendarProjectionFromGenerated(resp.Calendar),
+		BeeperStatus:         beeperStatusFromGenerated(resp.BeeperStatus),
 		SourceMessageID:      resp.SourceMessageID,
 		RFC822MessageID:      stringValue(resp.Rfc822MessageID),
 		ConversationID:       resp.ConversationID,
@@ -1025,6 +1026,20 @@ func docbankRefsFromGenerated(refs []generated.DocbankAttachmentRef) []store.Doc
 		result[i] = store.DocbankAttachmentRef{Endpoint: ref.Endpoint, Folder: ref.Folder, NodeID: ref.NodeID, VersionID: ref.VersionID, BlobHash: ref.BlobHash}
 	}
 	return result
+}
+
+func beeperStatusFromGenerated(status *generated.BeeperStatus) *store.BeeperStatus {
+	if status == nil {
+		return nil
+	}
+	return &store.BeeperStatus{
+		SendStatus:         stringValue(status.SendStatus),
+		SendObservedAt:     status.SendObservedAt,
+		DeliveredToAny:     boolValue(status.DeliveredToAny),
+		DeliveryObservedAt: status.DeliveryObservedAt,
+		SeenByAny:          status.SeenByAny,
+		SeenObservedAt:     status.SeenObservedAt,
+	}
 }
 
 func calendarProjectionFromGenerated(calendar *generated.CalendarProjection) *store.CalendarProjection {

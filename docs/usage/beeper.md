@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-08"
+last_edited: "2026-12-21"
 title: Beeper
 description: Archive every chat network connected to Beeper Desktop through its local API.
 ---
@@ -30,6 +30,40 @@ Beeper token without requiring `[[beeper.drafts]]`; it requires `--whole-chat`,
 refuses merged chats and mismatched chat identities, and is not available to
 `--incoming-sender`-restricted delegated grants. See
 [archive and unarchive](../cli-reference.md#archive-and-unarchive).
+
+## Delivery and read receipts
+
+Message and thread JSON, including MCP `get_message` and `list_thread`, can
+include `beeper_status` for messages you sent. Each field depends on what
+the bridge reported.
+
+- `send_status` describes the send attempt. A successful send alone does
+  not confirm delivery.
+- `delivered_to_any: true` means Beeper listed at least one recipient.
+- `seen_by_any: true` means Beeper reported at least one read receipt.
+  An explicit `false` differs from a missing field, which means unknown.
+  One receipt in a group says nothing about the other members.
+
+`send_observed_at`, `delivery_observed_at`, and `seen_observed_at` record
+when sync observed each value change, in UTC. The actual events may have
+happened earlier. Sync keeps the last explicit report for each field and
+refreshes it when processing messages, including older messages returned
+during a quiet chat’s history check.
+
+During reconciliation, changes to the fetched raw JSON, even if only a
+receipt changed, follow ordinary message processing. Sync counts those
+messages toward the shared `--limit` at the end of each page. Metadata-only
+receipt repairs do not count when the raw JSON already matches, when a
+message predates the reconciliation cutoff, or when sync checks the tail
+of a quiet chat’s history.
+
+Sync ignores receipts from identity checks because it has yet to confirm
+the Beeper installation. Reading the archive never requests receipts
+from Beeper or marks a message read.
+
+Run `msgvault sync-beeper --full` to revisit older messages that ordinary
+sync no longer checks. Sync ignores receipts explicitly attributed to
+another account, even in chats that Beeper lists under a single account.
 
 ## Prerequisites
 
@@ -103,21 +137,21 @@ msgvault sync-beeper --full
 The first sync walks every chat's full locally available history. Because the
 API serves about 20 messages per request, this is a large one-time job for big
 archives, though it is fully resumable. You can interrupt it at any time, and
-the next run continues from the saved checkpoint. Later runs fetch only chats
-with new activity.
+the next run continues from the saved checkpoint. Later runs focus on active
+chats and periodically check all chats for older history.
 
 Every incremental run rechecks messages from the last 24 hours so edits,
 deletions, and reaction changes are captured. msgvault rewrites only messages
 that changed since they were archived and counts them as `updated` in the
 summary, while `added` counts only messages archived for the first time. Older
-in-place changes are picked up only by `--full` runs. If linking a reply to its
-original message fails, Sources names the failed reply and its chat, and the
-next sync that reads that chat retries it.
+edits, deletions, and reaction changes are picked up only by `--full` runs. If
+linking a reply to its original message fails, Sources names the failed reply
+and its chat, and the next sync that reads that chat retries it.
 
 | Flag | Default | Description |
 |---|---|---|
 | `--account` | all registered | Beeper accountID to sync (repeatable) |
-| `--limit` | `0` | Max messages per chat this run (limited backfills resume next run) |
+| `--limit` | `0` | Messages per chat per run (0 = unlimited). Sync finishes each fetched page, so it can exceed the limit. Backfills resume next run. |
 | `--full` | `false` | Ignore stored cursors and re-fetch every message (repairs rows in place) |
 | `--no-media` | `false` | Skip attachment downloads for this run |
 

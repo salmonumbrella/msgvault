@@ -173,6 +173,11 @@ type Message struct {
 	LinkedMessageID string       `json:"linkedMessageID"` // reply target (or reaction target for REACTION events)
 	Mentions        []string     `json:"mentions"`        // mentioned user IDs or "@room"; null for legacy messages
 	Reactions       []Reaction   `json:"reactions"`
+
+	// Optional receipt shapes vary by bridge. Decode independently of content.
+	SendStatus jsontext.Value `json:"sendStatus,omitempty"`
+	Seen       jsontext.Value `json:"seen,omitempty"`
+
 	// Raw holds the exact original JSON for this message, captured during decode
 	// (see UnmarshalJSON). It is archived verbatim so no API field is lost to
 	// our partial struct modelling.
@@ -225,7 +230,7 @@ type ImportOptions struct {
 	// AccountID is the Beeper account to sync (e.g. "whatsapp", "signal").
 	// It doubles as the msgvault source identifier.
 	AccountID string
-	// Limit caps the number of messages processed per chat (0 = no limit).
+	// Limit is checked between pages per chat (0 = no limit).
 	// A limited backfill leaves the chat resumable, not complete.
 	Limit int
 	// Full ignores the prior sync cursor and any interrupted checkpoint so
