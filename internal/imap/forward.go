@@ -333,14 +333,14 @@ func validateForwardParsedAttachments(parsed *msgmime.Message, expected []Forwar
 	}
 	type occurrence struct {
 		name, contentID string
-		hash            [sha256.Size]byte
+		hash            string
 	}
 	counts := make(map[occurrence]int, len(expected))
 	for _, want := range expected {
-		counts[occurrence{want.Filename, strings.Trim(want.ContentID, "<>"), sha256.Sum256(want.Content)}]++
+		counts[occurrence{want.Filename, strings.Trim(want.ContentID, "<>"), fmt.Sprintf("%x", sha256.Sum256(want.Content))}]++
 	}
 	for i, part := range parts {
-		key := occurrence{part.Filename, part.ContentID, sha256.Sum256(part.Content)}
+		key := occurrence{part.Filename, part.ContentID, part.ContentHash}
 		if counts[key] == 0 {
 			return fmt.Errorf("forwarded MIME attachment %d does not match archived occurrence", i)
 		}

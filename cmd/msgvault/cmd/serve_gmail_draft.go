@@ -497,14 +497,10 @@ func (a *storeAPIAdapter) observedGmailDraftAttachmentWrites(
 	managedFiles := imaplib.IsGeneratedForward(observed.Message.Raw) || imaplib.HasDraftFiles(observed.Message.Raw)
 	var retainedRefs []store.AttachmentRef
 	if managedFiles {
-		currentRefs, err := a.store.MessageMIMEAttachmentsContext(ctx, currentMessageID)
+		var err error
+		retainedRefs, err = a.storedDraftRefs(ctx, currentMessageID)
 		if err != nil {
 			return nil, false, err
-		}
-		for _, ref := range currentRefs {
-			if isStoredAttachmentRef(ref) {
-				retainedRefs = append(retainedRefs, ref)
-			}
 		}
 		if writes, err := prepareIMAPDraftAttachmentWrites(ctx, parsed, retainedRefs); err == nil && writes != nil {
 			return writes, true, nil
@@ -519,15 +515,9 @@ func (a *storeAPIAdapter) observedGmailDraftAttachmentWrites(
 		return nil, false, nil
 	}
 	if alreadyArchived {
-		existingRefs, err := a.store.MessageMIMEAttachmentsContext(ctx, existingID)
+		storedExisting, err := a.storedDraftRefs(ctx, existingID)
 		if err != nil {
 			return nil, false, err
-		}
-		storedExisting := make([]store.AttachmentRef, 0, len(existingRefs))
-		for _, ref := range existingRefs {
-			if isStoredAttachmentRef(ref) {
-				storedExisting = append(storedExisting, ref)
-			}
 		}
 		if writes, err := prepareIMAPDraftAttachmentWrites(ctx, parsed, storedExisting); err == nil && writes != nil {
 			return nil, false, nil
@@ -1128,34 +1118,35 @@ func (a *storeAPIAdapter) runCLIGmailDraftLifecycle(
 	if observed == nil || observed.ID != draft.CurrentReceipt.GmailDraftID || observed.Message.ID == "" {
 		return draftReplyError("receipt_mismatch", errors.New("Gmail draft receipt mismatch"))
 	}
-	if draft.Pending != nil && draft.Pending.Operation == store.GmailDraftOperationEdit {
+	pendingUpdate := draft.Pending != nil && draft.Pending.Operation == store.GmailDraftOperationEdit
+	// A third message ID supersedes the candidate. Adopt that external
+	// revision below without replaying the requested edit or delete.
+	recovered := pendingUpdate && observed.Message.ID != draft.CurrentReceipt.GmailMessageID &&
+		observed.Message.ID == draft.Pending.ReplacementGmailMessageID
+	switch {
+	case recovered:
 		want, parseErr := msgmime.Parse(draft.Pending.Raw)
 		if parseErr != nil {
 			return draftReplyError("invalid_draft", parseErr)
 		}
-		if observed.Message.ID == draft.CurrentReceipt.GmailMessageID {
-			// An uncertain update may never have reached Gmail. Only release the
-			// claim if Gmail still shows the original and no acceptance was recorded.
-			if len(want.Attachments) > 0 && draft.Pending.ReplacementGmailMessageID != "" {
-				return draftReplyError("pending_operation", store.ErrGmailDraftPending)
-			}
-			if len(intent.Attach) > 0 {
-				files, err = a.draftFiles(intent.Attach)
-				if err != nil {
-					return draftReplyError("invalid_attachment", err)
-				}
-			}
-		} else if len(want.Attachments) > 0 {
-			if draft.Pending.ReplacementGmailMessageID != "" && observed.Message.ID != draft.Pending.ReplacementGmailMessageID {
-				return draftReplyError("pending_operation", store.ErrGmailDraftPending)
-			}
+		if len(want.Attachments) > 0 {
 			if _, err := verifyDraftAttachments(want, observed.Message.Raw); err != nil {
 				return draftReplyError("attachment_verification_failed", err)
 			}
 		}
+	case pendingUpdate && observed.Message.ID == draft.CurrentReceipt.GmailMessageID:
+		// An uncertain update may never have reached Gmail. Retry only if
+		// Gmail still shows the original and no acceptance was recorded.
+		if draft.Pending.ReplacementGmailMessageID != "" {
+			return draftReplyError("pending_operation", store.ErrGmailDraftPending)
+		}
+		if len(intent.Attach) > 0 {
+			files, err = a.draftFiles(intent.Attach)
+			if err != nil {
+				return draftReplyError("invalid_attachment", err)
+			}
+		}
 	}
-	recovered := draft.Pending != nil && draft.Pending.Operation == store.GmailDraftOperationEdit &&
-		observed.Message.ID == draft.Pending.ReplacementGmailMessageID
 	if draft.Pending != nil {
 		// Release the resolved claim before retrying or adopting the observation.
 		// Adoption also reuses a replacement already archived by sync.

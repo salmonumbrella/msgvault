@@ -288,6 +288,14 @@ func (a *storeAPIAdapter) replacementAttachmentWrites(ctx context.Context, curre
 	if len(draft.Parsed.Attachments) == 0 || (!replace && imaplib.IsGeneratedForward(draft.Raw)) {
 		return a.forwardDraftAttachmentWrites(ctx, current, draft)
 	}
+	retained, err := a.storedDraftRefs(ctx, current)
+	if err != nil {
+		return nil, err
+	}
+	return gmailObservedAttachmentWrites(a.config, draft.Parsed.Attachments, retained)
+}
+
+func (a *storeAPIAdapter) storedDraftRefs(ctx context.Context, current int64) ([]store.AttachmentRef, error) {
 	refs, err := a.store.MessageMIMEAttachmentsContext(ctx, current)
 	if err != nil {
 		return nil, err
@@ -298,7 +306,7 @@ func (a *storeAPIAdapter) replacementAttachmentWrites(ctx context.Context, curre
 			retained = append(retained, ref)
 		}
 	}
-	return gmailObservedAttachmentWrites(a.config, draft.Parsed.Attachments, retained)
+	return retained, nil
 }
 
 func (a *storeAPIAdapter) withAttachmentParts(ctx context.Context, parsed *msgmime.Message, run func(context.Context) error) error {
