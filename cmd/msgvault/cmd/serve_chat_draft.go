@@ -33,6 +33,7 @@ type chatDraftOutput struct {
 	SourceConversationID   string `json:"source_conversation_id"`
 	ConversationType       string `json:"conversation_type"`
 	ReplyToSourceMessageID string `json:"reply_to_source_message_id,omitempty"`
+	SlackThreadTS          string `json:"thread_ts,omitempty"`
 }
 
 // chatDraftAuthorizer admits the owner, or a grant holding one of permissions
@@ -62,6 +63,7 @@ func redactChatDraft(grant *agentgrant.Grant, draft store.ChatDraft) store.ChatD
 	}
 	if !ok || len(selected.IncomingSenderKeys) > 0 {
 		draft.ReplyToSourceMessageID = ""
+		draft.SlackThreadTS = ""
 	}
 	return draft
 }
@@ -127,6 +129,10 @@ func (a *storeAPIAdapter) runCLIChatDraftCreate(
 			grant = nil // the grant covers this source, so later errors reveal nothing to hide
 		}
 		return chatDraftStoreError(err, grant)
+	}
+	// The selected sender was authorized, but the root may have another sender.
+	if restricted {
+		draft.SlackThreadTS = ""
 	}
 	return emitChatDraftsWithLint(emit, intent.JSON, false, "created", lint, draft)
 }
@@ -198,6 +204,7 @@ func emitChatDraftsWithLint(emit func(api.CLIRunEvent) error, asJSON, list bool,
 			SourceID: d.SourceID, SourceType: d.SourceType, Source: d.SourceIdentifier,
 			ConversationID: d.ConversationID, SourceConversationID: d.SourceConversationID,
 			ConversationType: d.ConversationType, ReplyToSourceMessageID: d.ReplyToSourceMessageID,
+			SlackThreadTS: d.SlackThreadTS,
 		}
 		if status == "created" {
 			output.RecipientProvenanceStatus = "not_applicable"
@@ -210,6 +217,9 @@ func emitChatDraftsWithLint(emit func(api.CLIRunEvent) error, asJSON, list bool,
 			textutil.SanitizeTerminal(d.SourceConversationID))
 		if d.ReplyToSourceMessageID != "" {
 			text.WriteString(" reply_to=" + textutil.SanitizeTerminal(d.ReplyToSourceMessageID))
+		}
+		if d.SlackThreadTS != "" {
+			text.WriteString(" thread_ts=" + textutil.SanitizeTerminal(d.SlackThreadTS))
 		}
 		text.WriteString("\nbody:\n" + textutil.SanitizeTerminalMultiline(d.Body) + "\n")
 	}
