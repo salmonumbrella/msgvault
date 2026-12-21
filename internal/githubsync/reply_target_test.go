@@ -163,6 +163,23 @@ func TestReplyTargetOpening(t *testing.T) {
 	}
 }
 
+func TestReplyTargetManagedOwner(t *testing.T) {
+	st, ids := archiveTitledReplyFixture(t, threadState{RepoID: 123, Number: 8}, "octo_corp/repo#8 Change", []threadMessage{
+		{key: "comment:23", kind: "github_comment", body: "Timeline", raw: jsontext.Value(`{"id":23,"event":"commented","issue_url":"https://example.test/repos/octo_corp/repo/issues/8"}`)},
+		{key: "review_comment:23", kind: "github_comment", body: "Inline", raw: jsontext.Value(`{"id":23,"pull_request_review_id":21,"pull_request_url":"https://example.test/repos/octo_corp/repo/pulls/8"}`)},
+	})
+	for key, want := range map[string]string{
+		"comment:23":        "top-level timeline comment",
+		"review_comment:23": "reply to inline review comment 23",
+	} {
+		t.Run(key, func(t *testing.T) {
+			got, err := ResolveReplyTarget(t.Context(), st, ids[key])
+			require.NoError(t, err)
+			assert.Equal(t, want, got.Destination)
+		})
+	}
+}
+
 func TestReplyTargetMatchingRepositoryURLs(t *testing.T) {
 	// Keep the provider ID exact beyond float64 integer precision.
 	const key = "review_comment:9007199254740993"

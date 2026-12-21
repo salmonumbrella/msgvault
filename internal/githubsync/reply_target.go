@@ -115,7 +115,7 @@ type replyEvidence struct {
 	Path     jsontext.Value `json:"path"`
 }
 
-var archivedRepoPrefix = regexp.MustCompile(`^([a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+)#([1-9][0-9]*)( |$)`)
+var archivedRepoPrefix = regexp.MustCompile(`^([a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+)#([1-9][0-9]*)( |$)`)
 
 func (e replyEvidence) matchesURLs(prefix, id, subject string, thread threadState) bool {
 	// Compare only the subject saved with this message. The conversation
