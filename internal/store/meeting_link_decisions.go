@@ -129,56 +129,68 @@ func (s *Store) validateMeetingInput(ctx context.Context, endpoint meetingDecisi
 
 // meetingOccurrenceKey identifies an occurrence from its own calendar row.
 func (s *Store) meetingOccurrenceKey(ctx context.Context, endpoint meetingDecisionEndpoint, budget *int) (meetingDecisionEndpoint, error) {
+	key, _, err := s.resolveMeetingOccurrence(ctx, endpoint, budget, false)
+	return key, err
+}
+
+// Key-only callers do not need to load the calendar mailbox.
+func (s *Store) resolveMeetingOccurrence(ctx context.Context, endpoint meetingDecisionEndpoint, budget *int, withMailbox bool) (meetingDecisionEndpoint, CalendarEventRow, error) {
 	id, ok, err := s.resolveMeetingMessage(ctx, endpoint.ID)
 	if err != nil {
-		return endpoint, err
+		return endpoint, CalendarEventRow{}, err
 	}
 	if !ok {
-		return endpoint, sql.ErrNoRows
+		return endpoint, CalendarEventRow{}, sql.ErrNoRows
 	}
 	endpoint.ID = id
 	if endpoint.Kind == meetingRefMessage {
 		var exists bool
 		err := s.meetingSQLReader(ctx).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND message_type='meeting_transcript')`, id).Scan(&exists)
 		if err != nil {
-			return endpoint, err
+			return endpoint, CalendarEventRow{}, err
 		}
 		if !exists {
-			return endpoint, sql.ErrNoRows
+			return endpoint, CalendarEventRow{}, sql.ErrNoRows
 		}
 		endpoint.Key = ""
-		return endpoint, nil
+		return endpoint, CalendarEventRow{}, nil
 	}
-	rows, err := queryCalendarEventRowsWithinBudget(ctx, s.meetingSQLReader(ctx), `e.message_id = ?`, []any{id}, *budget)
+	var rows []CalendarEventRow
+	if withMailbox {
+		rows, err = s.meetingEventRows(ctx, "e.message_id = ?", []any{id}, budget)
+	} else {
+		rows, err = queryCalendarEventRowsWithinBudget(ctx, s.meetingSQLReader(ctx), "e.message_id = ?", []any{id}, *budget)
+		*budget -= len(rows)
+	}
 	if err != nil {
-		return endpoint, err
+		return endpoint, CalendarEventRow{}, err
 	}
-	*budget -= len(rows)
 	if len(rows) == 0 {
-		return endpoint, sql.ErrNoRows
+		return endpoint, CalendarEventRow{}, sql.ErrNoRows
 	}
 	row := rows[0]
 	switch row.Event.Kind {
 	case calendarSeriesKind:
 		if endpoint.Key == "" {
-			return endpoint, ErrMeetingOccurrenceRequired
+			return endpoint, CalendarEventRow{}, ErrMeetingOccurrenceRequired
 		}
 		edits, err := s.meetingEventRows(ctx, `m.source_id=? AND e.series_provider_id=? AND e.kind='exception'`, []any{row.SourceID, row.Event.ProviderEventID}, budget)
 		if err != nil {
-			return endpoint, err
+			return endpoint, CalendarEventRow{}, err
 		}
 		for _, edit := range edits {
 			if edit.Event.Original != nil && edit.Event.Original.Key() == endpoint.Key {
 				endpoint.ID = edit.MessageID
-				return endpoint, nil
+				return endpoint, edit, nil
 			}
 		}
 		edits, err = s.meetingOccurrenceEdits(ctx, endpoint, budget)
 		if err != nil {
-			return endpoint, err
+			return endpoint, CalendarEventRow{}, err
 		}
 		if len(edits) == 1 {
-			endpoint.ID = edits[0].MessageID
+			row = edits[0]
+			endpoint.ID = row.MessageID
 		}
 	case calendarExceptionKind:
 		key := ""
@@ -186,7 +198,7 @@ func (s *Store) meetingOccurrenceKey(ctx context.Context, endpoint meetingDecisi
 			key = row.Event.Original.Key()
 		}
 		if endpoint.Key != "" && endpoint.Key != key {
-			return endpoint, sql.ErrNoRows
+			return endpoint, CalendarEventRow{}, sql.ErrNoRows
 		}
 		endpoint.Key = key
 	default:
@@ -195,11 +207,11 @@ func (s *Store) meetingOccurrenceKey(ctx context.Context, endpoint meetingDecisi
 			key = (calrecur.Identity{Instant: *row.Event.Start, Date: row.Event.StartDate, AllDay: row.Event.AllDay}).Key()
 		}
 		if endpoint.Key != "" && endpoint.Key != key {
-			return endpoint, sql.ErrNoRows
+			return endpoint, CalendarEventRow{}, sql.ErrNoRows
 		}
 		endpoint.Key = key
 	}
-	return endpoint, nil
+	return endpoint, row, nil
 }
 
 func (s *Store) meetingPublicRef(ctx context.Context, endpoint meetingDecisionEndpoint, budget *int) (string, error) {

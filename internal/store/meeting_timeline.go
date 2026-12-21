@@ -66,7 +66,7 @@ func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCanc
 	defer release()
 
 	budget := calrecur.RequestReadBudget
-	key, err := s.meetingOccurrenceKey(ctx, endpointFromRef(ref), &budget)
+	key, row, err := s.resolveMeetingOccurrence(ctx, endpointFromRef(ref), &budget, true)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return CalendarOccurrence{}, ErrCalendarOccurrenceNotFound
@@ -76,17 +76,10 @@ func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCanc
 		}
 		return CalendarOccurrence{}, err
 	}
-	rows, err := s.meetingEventRows(ctx, "e.message_id = ?", []any{key.ID}, &budget)
-	if err != nil {
-		return CalendarOccurrence{}, err
-	}
-	if len(rows) == 0 {
-		return CalendarOccurrence{}, ErrCalendarOccurrenceNotFound
-	}
-	row := rows[0]
-	// Graph retains the old payload of a deleted edit. Only a matching
-	// exclusion on its master confirms cancellation of that occurrence.
-	if allowCancelled && row.DeletedFromSource && row.Event.Kind == calendarExceptionKind && row.Event.Original != nil && row.Event.Status != calendarCancelledStatus {
+	rows := []CalendarEventRow{row}
+	// A Graph master can record cancellation before sync marks the old
+	// edit deleted. The deletion flag alone is never sufficient.
+	if allowCancelled && row.Event.Kind == calendarExceptionKind && row.Event.Original != nil && row.Event.Status != calendarCancelledStatus {
 		master, err := s.meetingSameSourceSeries(ctx, row.SourceID, row.Event.SeriesProviderID, &budget)
 		if err != nil {
 			return CalendarOccurrence{}, err
@@ -131,9 +124,10 @@ func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCanc
 			}
 		}
 		if cancelled {
-			// meetingOccurrenceKey already redirected explicit edits. Validate
+			// resolveMeetingOccurrence already redirected explicit edits. Validate
 			// the remaining key against the original rule on a local copy.
 			rows[0].Event.Status = ""
+			rows[0].DeletedFromSource = false
 			page, err = s.expandCalendarRows(ctx, rows, from, to, false, &budget)
 		} else {
 			page, err = s.meetingExpandWindow(ctx, rows, from, to, &budget)
@@ -179,7 +173,7 @@ func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCanc
 			return checkBounds(occ)
 		}
 		// Single events and exceptions already had their occurrence key validated
-		// by meetingOccurrenceKey above, so matching by MessageID accepts valid
+		// by resolveMeetingOccurrence above, so matching by MessageID accepts valid
 		// keyed single-event refs (evt:<id>@<key>) and exception refs.
 		if row.Event.Kind != calendarSeriesKind && occ.MessageID == key.ID {
 			return checkBounds(occ)

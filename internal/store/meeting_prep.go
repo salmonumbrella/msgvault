@@ -163,7 +163,33 @@ func (s *Store) prepareAttendees(ctx context.Context, result MeetingPrep, attend
 		result.Warnings = append(result.Warnings, "unknown_owner_response")
 	}
 	result.selectCards(guests, domains, matches, includeInternal)
+	if err := s.fillInternalGuestNames(ctx, result.Internal, matches); err != nil {
+		return MeetingPrep{}, err
+	}
 	return result, nil
+}
+
+// Selection has already deduplicated saved people, including overflow guests.
+func (s *Store) fillInternalGuestNames(ctx context.Context, guests []MeetingGuest, matches map[string]*personCreateMatches) error {
+	missing := map[int64]*MeetingGuest{}
+	for i := range guests {
+		g := &guests[i]
+		if g.DisplayName == "" && g.Match == "saved" {
+			for id := range matches[g.Email].people {
+				missing[id] = g
+			}
+		}
+	}
+	return queryInChunksContext(ctx, s.db, slices.Sorted(maps.Keys(missing)), nil,
+		`SELECT id, COALESCE(display_name, '') FROM persons WHERE id IN (%s)`, func(rows *loggedRows) error {
+			var id int64
+			var name string
+			if err := rows.Scan(&id, &name); err != nil {
+				return err
+			}
+			missing[id].DisplayName = name
+			return nil
+		})
 }
 
 func (r *MeetingPrep) eligibleGuests(candidates []calevent.Attendee, owners loopOwners, matches map[string]*personCreateMatches) []MeetingGuest {
@@ -273,9 +299,12 @@ func (s *Store) meetingGuestMatches(ctx context.Context, matches map[string]*per
 		return owners, err
 	}
 	// Resolve curated account addresses even when only an alias is invited.
-	for email := range addresses {
-		if looksLikeEmail(email) {
-			matches[email] = nil
+	phones := map[string]bool{}
+	for address := range addresses {
+		if looksLikeEmail(address) {
+			matches[address] = nil
+		} else if phone, err := NormalizeServiceValue(nil, ContactAddressPhone, address); err == nil {
+			phones[phone] = true
 		}
 	}
 	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
@@ -284,13 +313,22 @@ func (s *Store) meetingGuestMatches(ctx context.Context, matches map[string]*per
 		for i, email := range emails {
 			points[i] = personCreateContactPoint{kind: ContactAddressEmail, normalized: email}
 		}
+		for phone := range phones {
+			points = append(points, personCreateContactPoint{kind: ContactAddressPhone, normalized: phone})
+		}
 		formatted, err := s.loadServiceFormattedContactOwnersTx(ctx, tx, points)
 		if err != nil {
 			return err
 		}
+		var ownerMatches []*personCreateMatches
 		clusters, bound, err := matchContactPointsTx(ctx, tx, points, formatted, owners.participants, func(point personCreateContactPoint) *personCreateMatches {
 			m := newPersonCreateMatches()
-			matches[point.normalized] = m
+			if point.kind == ContactAddressEmail {
+				matches[point.normalized] = m
+			}
+			if point.kind == ContactAddressPhone || addresses[point.normalized] {
+				ownerMatches = append(ownerMatches, m)
+			}
 			return m
 		})
 		if err != nil {
@@ -303,9 +341,9 @@ func (s *Store) meetingGuestMatches(ctx context.Context, matches map[string]*per
 				owners.persons[person] = struct{}{}
 			}
 		}
-		for email, m := range matches {
+		for _, m := range ownerMatches {
 			// A self address may have a saved profile without an account participant.
-			if addresses[email] && len(m.people)+len(m.participants) == 1 {
+			if len(m.people)+len(m.participants) == 1 {
 				for id := range m.people {
 					owners.persons[id] = struct{}{}
 				}
