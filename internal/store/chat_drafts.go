@@ -51,7 +51,13 @@ var chatDraftSelect = fmt.Sprintf(`
 	SELECT d.draft_id, d.source_id, s.source_type, s.identifier, d.conversation_id,
 	       d.source_conversation_id, d.conversation_type,
 	       COALESCE(d.reply_to_source_message_id, ''), d.body, d.revision,
-	       m.reply_to_message_id, root.source_message_id, raw.raw_data, raw.compression
+	       m.reply_to_message_id, root.source_message_id, raw.message_id IS NOT NULL,
+	       CASE WHEN raw.raw_format = 'slack_json' AND length(raw.raw_data) <= %d
+	            THEN raw.raw_data END, raw.compression,
+	       CASE WHEN m.reply_to_message_id IS NULL AND raw.message_id IS NULL THEN EXISTS (
+	           SELECT 1 FROM messages reply WHERE reply.reply_to_message_id = m.id
+	               AND reply.source_id = m.source_id AND reply.conversation_id = m.conversation_id
+	       ) ELSE FALSE END
 	FROM chat_drafts d JOIN sources s ON s.id = d.source_id
 	LEFT JOIN messages m ON s.source_type IN ('slack', 'slackdump')
 	    AND m.source_id = d.source_id AND m.conversation_id = d.conversation_id
@@ -59,8 +65,8 @@ var chatDraftSelect = fmt.Sprintf(`
 	LEFT JOIN messages root ON root.id = m.reply_to_message_id
 	    AND root.reply_to_message_id IS NULL
 	    AND root.source_id = d.source_id AND root.conversation_id = d.conversation_id
-	LEFT JOIN message_raw raw ON raw.message_id = m.id AND m.reply_to_message_id IS NULL
-	    AND raw.raw_format = 'slack_json' AND length(raw.raw_data) <= %d
+	LEFT JOIN message_raw raw ON raw.message_id =
+	    CASE WHEN m.reply_to_message_id IS NULL THEN m.id ELSE root.id END
 `, maxDraftSlackRawBytes)
 
 type chatDraftDestination struct {
@@ -252,22 +258,23 @@ func scanChatDraft(row scanner) (ChatDraft, error) {
 	var draft ChatDraft
 	var link sql.NullInt64
 	var root, compression sql.NullString
+	var hasRaw, hasReplies bool
 	var raw []byte
 	err := row.Scan(
 		&draft.DraftID, &draft.SourceID, &draft.SourceType, &draft.SourceIdentifier,
 		&draft.ConversationID, &draft.SourceConversationID, &draft.ConversationType,
 		&draft.ReplyToSourceMessageID, &draft.Body, &draft.Revision,
-		&link, &root, &raw, &compression,
+		&link, &root, &hasRaw, &raw, &compression, &hasReplies,
 	)
-	if err == nil && (link.Valid || len(raw) > 0) {
-		draft.SlackThreadTS = draft.slackThreadTS(link.Valid, root.String, raw, compression)
+	if err == nil && (link.Valid || hasRaw || hasReplies) {
+		draft.SlackThreadTS = draft.slackThreadTS(link.Valid, root.String, hasRaw, raw, compression)
 	}
 	return draft, err
 }
 
 var slackDraftTimestamp = regexp.MustCompile(`^[0-9]+[.][0-9]+$`)
 
-func (d ChatDraft) slackThreadTS(linked bool, root string, raw []byte, compression sql.NullString) string {
+func (d ChatDraft) slackThreadTS(linked bool, root string, hasRaw bool, raw []byte, compression sql.NullString) string {
 	prefix := d.SourceConversationID + ":"
 	ts, ok := strings.CutPrefix(d.ReplyToSourceMessageID, prefix)
 	if !ok || !slackDraftTimestamp.MatchString(ts) {
@@ -279,9 +286,20 @@ func (d ChatDraft) slackThreadTS(linked bool, root string, raw []byte, compressi
 		if !ok || !slackDraftTimestamp.MatchString(rootTS) {
 			return ""
 		}
-		return rootTS
+		ts = rootTS
 	}
+	// Without a raw record, the scoped link or incoming replies establish the root.
+	if !hasRaw {
+		return ts
+	}
+	threadTS := slackDraftRawThreadTS(ts, raw, compression)
+	if linked && threadTS != ts {
+		return ""
+	}
+	return threadTS
+}
 
+func slackDraftRawThreadTS(ts string, raw []byte, compression sql.NullString) string {
 	data, _, err := decodeMessageRawBounded(raw, compression, maxDraftSlackRawBytes, ErrInvalidMessageRaw)
 	if err != nil {
 		return ""

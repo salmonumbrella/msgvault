@@ -145,30 +145,38 @@ func TestChatDraftSlackThreadRepair(t *testing.T) {
 }
 
 func TestChatDraftSlackRawEvidence(t *testing.T) {
+	ctx := t.Context()
 	st := testutil.NewTestStore(t)
 	source, err := st.GetOrCreateSource("slackdump", "export")
 	require.NoError(t, err)
 	conv, err := st.EnsureConversationWithType(source.ID, "C1", "channel", "General")
 	require.NoError(t, err)
-	id, err := st.UpsertMessageContext(t.Context(), &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "C1:12.000200", MessageType: "slack"})
+	id, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "C1:12.000200", MessageType: "slack"})
+	require.NoError(t, err)
+	const reply = "C1:13.000300"
+	child, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: reply, MessageType: "slack"})
+	require.NoError(t, err)
+	require.NoError(t, st.SetMessageReplyContext(ctx, child, id))
+	linked, err := st.CreateChatDraftContext(ctx, conv, child, "reply", allowChatDraft)
 	require.NoError(t, err)
 	const top = `{"ts":"12.000200"}`
 	oversized := top + strings.Repeat(" ", 1<<20)
-	for _, tc := range []struct{ name, raw, want string }{
-		{"missing", "", ""},
-		{"top", top, "12.000200"},
-		{"self", `{"ts":"12.000200","thread_ts":"12.000200"}`, "12.000200"},
-		{"broadcast missing root", `{"ts":"12.000200","subtype":"thread_broadcast"}`, ""},
-		{"broadcast empty root", `{"ts":"12.000200","subtype":"thread_broadcast","thread_ts":""}`, ""},
-		{"broadcast self", `{"ts":"12.000200","subtype":"thread_broadcast","thread_ts":"12.000200"}`, ""},
-		{"broadcast before root", `{"ts":"12.000200","subtype":"thread_broadcast","thread_ts":"10.000100"}`, "10.000100"},
-		{"different selection", `{"ts":"12.000201","thread_ts":"10.000100"}`, ""},
-		{"invalid root", `{"ts":"12.000200","thread_ts":"10.1e2"}`, ""},
-		{"null root", `{"ts":"12.000200","thread_ts":null}`, ""},
-		{"wrong format", top, ""},
-		{"corrupt zlib", top, ""},
-		{"oversized compressed", oversized, ""},
-		{"oversized plain", oversized, ""},
+	for _, tc := range []struct{ name, raw, want, wantLinked string }{
+		{"missing", "", "12.000200", "12.000200"},
+		{"reply without stored parent", `{"ts":"12.000200","thread_ts":"10.000100"}`, "10.000100", ""},
+		{"top", top, "12.000200", "12.000200"},
+		{"self", `{"ts":"12.000200","thread_ts":"12.000200"}`, "12.000200", "12.000200"},
+		{"broadcast missing root", `{"ts":"12.000200","subtype":"thread_broadcast"}`, "", ""},
+		{"broadcast empty root", `{"ts":"12.000200","subtype":"thread_broadcast","thread_ts":""}`, "", ""},
+		{"broadcast self", `{"ts":"12.000200","subtype":"thread_broadcast","thread_ts":"12.000200"}`, "", ""},
+		{"broadcast before root", `{"ts":"12.000200","subtype":"thread_broadcast","thread_ts":"10.000100"}`, "10.000100", ""},
+		{"different selection", `{"ts":"12.000201","thread_ts":"10.000100"}`, "", ""},
+		{"invalid root", `{"ts":"12.000200","thread_ts":"10.1e2"}`, "", ""},
+		{"null root", `{"ts":"12.000200","thread_ts":null}`, "", ""},
+		{"wrong format", top, "", ""},
+		{"corrupt zlib", top, "", ""},
+		{"oversized compressed", oversized, "", ""},
+		{"oversized plain", oversized, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -191,6 +199,10 @@ func TestChatDraftSlackRawEvidence(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, draft.SlackThreadTS)
 			assert.Equal(t, "C1:12.000200", draft.ReplyToSourceMessageID)
+			got, err := st.GetChatDraftContext(ctx, linked.DraftID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantLinked, got.SlackThreadTS)
+			assert.Equal(t, reply, got.ReplyToSourceMessageID)
 		})
 	}
 }
@@ -214,6 +226,16 @@ func TestChatDraftSlackLinkBoundaries(t *testing.T) {
 		return id
 	}
 	child := message(src.ID, conv, "C1:12.000200")
+	for _, foreign := range []int64{
+		message(other.ID, conv, "C1:13.000300"),
+		message(src.ID, elsewhere, "C12:13.000300"),
+	} {
+		require.NoError(t, st.SetMessageReplyContext(ctx, foreign, child))
+	}
+	unlinked, err := st.CreateChatDraftContext(ctx, conv, child, "reply", allowChatDraft)
+	require.NoError(t, err)
+	assert.Empty(t, unlinked.SlackThreadTS)
+
 	require.NoError(t, st.UpsertMessageRawWithFormatContext(ctx, child, []byte(`{"ts":"12.000200"}`), "slack_json"))
 	badTimestamp := message(src.ID, conv, "C1:12.bad")
 	require.NoError(t, st.SetMessageReplyContext(ctx, badTimestamp, child))
