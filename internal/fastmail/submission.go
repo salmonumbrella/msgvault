@@ -181,6 +181,9 @@ func singleResult[T any](raw jsontext.Value, method methodExpectation) (T, error
 	return result.List[0], nil
 }
 
+// RFC 8620 §1.2 defines the Id wire type.
+var jmapID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,255}$`)
+
 func submissionOutcome(response jmapResponse, method methodExpectation, emailID string) (SubmissionResult, error) {
 	if len(response.MethodResponses) != 1 {
 		return SubmissionResult{}, ErrSubmissionUnknown
@@ -219,7 +222,7 @@ func submissionOutcome(response jmapResponse, method methodExpectation, emailID 
 		len(result.Created)+len(result.NotCreated) != 1 {
 		return SubmissionResult{}, ErrSubmissionUnknown
 	}
-	if created := result.Created["send"]; strings.TrimSpace(created.ID) != "" {
+	if created := result.Created["send"]; jmapID.MatchString(created.ID) {
 		var echoed string
 		if created.EmailID != nil && (json.Unmarshal(created.EmailID, &echoed) != nil || echoed != emailID) {
 			return SubmissionResult{}, ErrSubmissionUnknown

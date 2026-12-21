@@ -245,3 +245,32 @@ func TestSubmitOutcome(t *testing.T) {
 		})
 	}
 }
+
+func TestSubmitCreatedID(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		valid    bool
+	}{
+		{"embedded space", "S 1", false},
+		{"punctuation", "S.1", false},
+		{"non ASCII", "Sé", false},
+		{"too long", strings.Repeat("S", 256), false},
+		{"maximum length", strings.Repeat("Az0_-", 51), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tuple := strings.Replace(createdTuple, `"S"`, `"`+tc.id+`"`, 1)
+			s, writes := fixtureSubmitter(t, writableSession, approvedRead, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, `{"methodResponses":[`+tuple+`]}`)
+			})
+			got, err := s.Submit(t.Context(), approvedFixture())
+			assert.Equal(t, int32(1), writes.Load())
+			if tc.valid {
+				require.NoError(t, err)
+				assert.Equal(t, SubmissionResult{EmailID: "E", SubmissionID: tc.id}, got)
+				return
+			}
+			require.ErrorIs(t, err, ErrSubmissionUnknown)
+			assert.Zero(t, got)
+		})
+	}
+}
