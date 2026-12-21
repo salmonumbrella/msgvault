@@ -130,7 +130,7 @@ func TestChatDraftSlackThreadRepair(t *testing.T) {
 	edited, err := st.UpdateChatDraftContext(ctx, draft.DraftID, 1, "edited")
 	require.NoError(t, err)
 	draft.Body, draft.Revision = "edited", 2
-	assert.Equal(t, draft, edited)
+	checkSlackDraftRelink(t, st, child, draft, edited)
 
 	_, err = st.DB().ExecContext(ctx, "DELETE FROM messages WHERE id = $1", child)
 	require.NoError(t, err)
@@ -142,6 +142,29 @@ func TestChatDraftSlackThreadRepair(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, edited.SlackThreadTS)
 	assert.Equal(t, selected, edited.ReplyToSourceMessageID)
+}
+
+func checkSlackDraftRelink(t *testing.T, st *store.Store, child int64, draft, edited store.ChatDraft) {
+	t.Helper()
+	assert.Equal(t, draft, edited)
+	ctx := t.Context()
+	// A reimport updates the selected reply before repairing its old link.
+	corrected, err := st.UpsertMessageContext(ctx, &store.Message{
+		SourceID: draft.SourceID, ConversationID: draft.ConversationID, SourceMessageID: "C1:11.000100", MessageType: "slack",
+	})
+	require.NoError(t, err)
+	require.NoError(t, st.UpsertMessageRawWithFormatContext(ctx, child,
+		[]byte(`{"ts":"12.000200","thread_ts":"11.000100"}`), "slack_json"))
+	draft.SlackThreadTS = ""
+	got, err := st.GetChatDraftContext(ctx, draft.DraftID)
+	require.NoError(t, err)
+	assert.Equal(t, draft, got)
+
+	require.NoError(t, st.SetMessageReplyContext(ctx, child, corrected))
+	draft.SlackThreadTS = "11.000100"
+	got, err = st.GetChatDraftContext(ctx, draft.DraftID)
+	require.NoError(t, err)
+	assert.Equal(t, draft, got)
 }
 
 func TestChatDraftSlackRawEvidence(t *testing.T) {
@@ -242,8 +265,8 @@ func TestChatDraftSlackLinkBoundaries(t *testing.T) {
 	invalid, err := st.CreateChatDraftContext(ctx, conv, badTimestamp, "reply", allowChatDraft)
 	require.NoError(t, err)
 	assert.Empty(t, invalid.SlackThreadTS)
-	intermediate := message(src.ID, conv, "C1:11.000100")
-	require.NoError(t, st.SetMessageReplyContext(ctx, intermediate, message(src.ID, conv, "C1:10.000100")))
+	intermediate := checkSlackDraftIntermediate(t, st, src.ID, conv, message)
+
 	for _, root := range []int64{
 		intermediate,
 		message(other.ID, foreignConv, "C1:10.000100"),
@@ -256,4 +279,26 @@ func TestChatDraftSlackLinkBoundaries(t *testing.T) {
 		assert.Equal(t, "C1:12.000200", draft.ReplyToSourceMessageID)
 		assert.Empty(t, draft.SlackThreadTS)
 	}
+}
+
+func checkSlackDraftIntermediate(t *testing.T, st *store.Store, source, conv int64, message func(int64, int64, string) int64) int64 {
+	t.Helper()
+	ctx := t.Context()
+	intermediate := message(source, conv, "C1:11.000100")
+	require.NoError(t, st.SetMessageReplyContext(ctx, intermediate, message(source, conv, "C1:10.000100")))
+	// The unlinked selection names an archived reply as its root.
+	const selected = "C1:14.000400"
+	rawOnly := message(source, conv, selected)
+	require.NoError(t, st.UpsertMessageRawWithFormatContext(ctx, rawOnly,
+		[]byte(`{"ts":"14.000400","thread_ts":"11.000100"}`), "slack_json"))
+	draft, err := st.CreateChatDraftContext(ctx, conv, rawOnly, "reply", allowChatDraft)
+	require.NoError(t, err)
+	assert.Empty(t, draft.SlackThreadTS)
+	assert.Equal(t, selected, draft.ReplyToSourceMessageID)
+	edited, err := st.UpdateChatDraftContext(ctx, draft.DraftID, draft.Revision, "edited")
+	require.NoError(t, err)
+	assert.Empty(t, edited.SlackThreadTS)
+	assert.Equal(t, selected, edited.ReplyToSourceMessageID)
+	assert.Equal(t, "edited", edited.Body)
+	return intermediate
 }

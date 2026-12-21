@@ -47,13 +47,15 @@ var (
 
 const maxDraftSlackRawBytes = 1 << 20
 
-var chatDraftSelect = fmt.Sprintf(`
+var draftSlackRawColumns = fmt.Sprintf(`raw.message_id IS NOT NULL,
+	       CASE WHEN raw.raw_format = 'slack_json' AND length(raw.raw_data) <= %d
+	            THEN raw.raw_data END, raw.compression`, maxDraftSlackRawBytes)
+
+var chatDraftSelect = `
 	SELECT d.draft_id, d.source_id, s.source_type, s.identifier, d.conversation_id,
 	       d.source_conversation_id, d.conversation_type,
 	       COALESCE(d.reply_to_source_message_id, ''), d.body, d.revision,
-	       m.reply_to_message_id, root.source_message_id, raw.message_id IS NOT NULL,
-	       CASE WHEN raw.raw_format = 'slack_json' AND length(raw.raw_data) <= %d
-	            THEN raw.raw_data END, raw.compression,
+	       m.reply_to_message_id, root.source_message_id, ` + draftSlackRawColumns + `,
 	       CASE WHEN m.reply_to_message_id IS NULL AND raw.message_id IS NULL THEN EXISTS (
 	           SELECT 1 FROM messages reply WHERE reply.reply_to_message_id = m.id
 	               AND reply.source_id = m.source_id AND reply.conversation_id = m.conversation_id
@@ -63,11 +65,9 @@ var chatDraftSelect = fmt.Sprintf(`
 	    AND m.source_id = d.source_id AND m.conversation_id = d.conversation_id
 	    AND m.source_message_id = d.reply_to_source_message_id
 	LEFT JOIN messages root ON root.id = m.reply_to_message_id
-	    AND root.reply_to_message_id IS NULL
 	    AND root.source_id = d.source_id AND root.conversation_id = d.conversation_id
-	LEFT JOIN message_raw raw ON raw.message_id =
-	    CASE WHEN m.reply_to_message_id IS NULL THEN m.id ELSE root.id END
-`, maxDraftSlackRawBytes)
+	LEFT JOIN message_raw raw ON raw.message_id = m.id
+`
 
 type chatDraftDestination struct {
 	sourceID         int64
@@ -180,6 +180,21 @@ func (s *Store) ListChatDraftsContext(
 	if _, err := loadChatDraftDestination(ctx, s.db, conversationID, authorize); err != nil {
 		return nil, err
 	}
+	drafts, err := s.readChatDrafts(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	// Finish reading the list before looking up roots on the same connection.
+	for i := range drafts {
+		drafts[i], err = drafts[i].validateSlackRoot(ctx, s.db)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return drafts, nil
+}
+
+func (s *Store) readChatDrafts(ctx context.Context, conversationID int64) ([]ChatDraft, error) {
 	rows, err := s.db.QueryContext(ctx, chatDraftSelect+`
 		WHERE d.conversation_id = ? ORDER BY d.created_at, d.draft_id
 	`, conversationID)
@@ -280,23 +295,47 @@ func (d ChatDraft) slackThreadTS(linked bool, root string, hasRaw bool, raw []by
 	if !ok || !slackDraftTimestamp.MatchString(ts) {
 		return ""
 	}
-	// A broken or out-of-scope link must not fall back to raw data.
-	if linked {
-		rootTS, ok := strings.CutPrefix(root, prefix)
-		if !ok || !slackDraftTimestamp.MatchString(rootTS) {
-			return ""
-		}
-		ts = rootTS
+	if !linked && !hasRaw {
+		return ts // Incoming replies establish this root.
 	}
-	// Without a raw record, the scoped link or incoming replies establish the root.
-	if !hasRaw {
-		return ts
+	var threadTS string
+	if hasRaw {
+		threadTS = slackDraftRawThreadTS(ts, raw, compression)
 	}
-	threadTS := slackDraftRawThreadTS(ts, raw, compression)
-	if linked && threadTS != ts {
+	if !linked {
+		return threadTS
+	}
+	// Reimport can update the selected payload before repairing its link.
+	rootTS, ok := strings.CutPrefix(root, prefix)
+	if !ok || rootTS == ts || !slackDraftTimestamp.MatchString(rootTS) || (threadTS != "" && threadTS != rootTS) {
 		return ""
 	}
-	return threadTS
+	return rootTS
+}
+
+func (d ChatDraft) validateSlackRoot(ctx context.Context, q contextRowQuerier) (ChatDraft, error) {
+	native := d.SourceConversationID + ":" + d.SlackThreadTS
+	if d.SlackThreadTS == "" || native == d.ReplyToSourceMessageID {
+		return d, nil
+	}
+	var linked, hasRaw bool
+	var raw []byte
+	var compression sql.NullString
+	err := q.QueryRowContext(ctx, `
+		SELECT m.reply_to_message_id IS NOT NULL, `+draftSlackRawColumns+`
+		FROM messages m LEFT JOIN message_raw raw ON raw.message_id = m.id
+		WHERE m.source_id = ? AND m.conversation_id = ? AND m.source_message_id = ?
+	`, d.SourceID, d.ConversationID, native).Scan(&linked, &hasRaw, &raw, &compression)
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, nil // A partial archive may contain only the reply.
+	}
+	if err != nil {
+		return ChatDraft{}, fmt.Errorf("read Slack draft root: %w", err)
+	}
+	if linked || (hasRaw && slackDraftRawThreadTS(d.SlackThreadTS, raw, compression) != d.SlackThreadTS) {
+		d.SlackThreadTS = ""
+	}
+	return d, nil
 }
 
 func slackDraftRawThreadTS(ts string, raw []byte, compression sql.NullString) string {
@@ -329,11 +368,11 @@ func slackDraftRawThreadTS(ts string, raw []byte, compression sql.NullString) st
 
 func loadChatDraft(ctx context.Context, q contextRowQuerier, draftID string) (ChatDraft, error) {
 	draft, err := scanChatDraft(q.QueryRowContext(ctx, chatDraftSelect+`WHERE d.draft_id = ?`, draftID))
+	if err == nil {
+		return draft.validateSlackRoot(ctx, q)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return ChatDraft{}, fmt.Errorf("draft %q: %w", draftID, ErrChatDraftNotFound)
 	}
-	if err != nil {
-		return ChatDraft{}, fmt.Errorf("load chat draft %q: %w", draftID, err)
-	}
-	return draft, nil
+	return ChatDraft{}, fmt.Errorf("load chat draft %q: %w", draftID, err)
 }
