@@ -3,19 +3,94 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/beeper"
 	"go.kenn.io/msgvault/internal/clirun"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/telemetry"
 	"go.kenn.io/msgvault/internal/testutil"
 )
+
+func TestManualSyncBeeperRefreshesChatStateWithoutMessages(t *testing.T) {
+	resetSyncBeeperRoutingGlobals(t)
+	t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/chats/archived/messages/archived-message" || r.URL.Path == "/v1/chats/unread/messages/unread-message" {
+			_, _ = w.Write([]byte(`{"id":"fixture","timestamp":"2026-01-01T00:00:00Z"}`))
+			return
+		}
+		if r.URL.Path != "/v1/chats/search" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("accountIDs") != "" {
+			_, _ = w.Write([]byte(`{"items":[],"hasMore":false}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[{"id":"archived","isArchived":true},{"id":"unread","isArchived":false,"isMarkedUnread":true,"unreadCount":0},{"id":"excluded","isArchived":true},{"id":"marked","isArchived":true}],"hasMore":false}`))
+	}))
+	t.Cleanup(server.Close)
+	cfg := lifecycleTestConfig(t.TempDir())
+	cfg.Beeper.URL = server.URL
+	cfg.Beeper.ExcludeAccounts = []string{"excluded-account"}
+	require.NoError(t, beeper.SaveToken(cfg.TokensDir(), "synthetic-token"))
+	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+	for account, chats := range map[string][]string{"ready": {"archived", "unread"}, "excluded-account": {"excluded"}, "marked-account": {"marked"}} {
+		src, err := st.GetOrCreateSource(sourceTypeBeeper, account)
+		require.NoError(t, err)
+		if account == "marked-account" {
+			require.NoError(t, st.SetArchiveMarker(t.Context(), store.BeeperReanchorMarkerKey(src.ID), "fixture"))
+		}
+		for _, chat := range chats {
+			conv, err := st.EnsureConversationWithType(src.ID, chat, "direct_chat", chat)
+			require.NoError(t, err)
+			_, err = st.UpsertMessage(&store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: chat + "-message", MessageType: "beeper", SentAt: sql.NullTime{Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true}})
+			require.NoError(t, err)
+		}
+	}
+	check := func(want map[string][2]string) {
+		t.Helper()
+		live := query.NewLiveExploreEngine(st.DB(), cfg.DatabaseDSN())
+		defer func() { _ = live.Close() }()
+		page, err := live.Explore(t.Context(), query.ExploreRequest{})
+		require.NoError(t, err)
+		require.Len(t, page.Rows, len(want))
+		for _, row := range page.Rows {
+			var chat string
+			require.NotNil(t, row.ConversationID)
+			require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT source_conversation_id FROM conversations WHERE id=?", *row.ConversationID).Scan(&chat))
+			assert.Equal(t, want[chat], [2]string{row.InboxState, row.ReadState}, chat)
+		}
+	}
+	unknown := [2]string{"unknown", "unknown"}
+	check(map[string][2]string{"archived": unknown, "unread": unknown, "excluded": unknown, "marked": unknown})
+	require.NoError(t, st.Close())
+	cmd := newSyncBeeperCmd()
+	cmd.SetContext(withInvocation(t.Context(), testInvocationWithConfig(cfg)))
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&output)
+	require.NoError(t, cmd.Execute(), output.String())
+	var err error
+	st, err = store.Open(cfg.DatabaseDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	check(map[string][2]string{"archived": {"outside", "unknown"}, "unread": {"inbox", "unread"}, "excluded": unknown, "marked": unknown})
+}
 
 func TestScheduledBeeperAccountsKeepIndependentFailuresAcrossPartialPass(t *testing.T) {
 	assert := assert.New(t)
@@ -299,10 +374,12 @@ func resetSyncBeeperRoutingGlobals(t *testing.T) {
 	t.Helper()
 	oldLimit := syncBeeperLimit
 	oldFull := syncBeeperFull
+	oldNoMedia := syncBeeperNoMedia
 	oldAccounts := syncBeeperAccounts
 	t.Cleanup(func() {
 		syncBeeperLimit = oldLimit
 		syncBeeperFull = oldFull
+		syncBeeperNoMedia = oldNoMedia
 		syncBeeperAccounts = oldAccounts
 	})
 	syncBeeperLimit = 0

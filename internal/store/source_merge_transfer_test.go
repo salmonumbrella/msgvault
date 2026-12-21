@@ -283,6 +283,12 @@ func TestMergeSourcesTransfersAndPreservesEvidence(t *testing.T) {
 	require.NoError(err)
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET content_changed_at = ? WHERE id IN (?, ?, ?)`), time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), duplicate, unique, repeated)
 	require.NoError(err)
+	for _, src := range []*store.Source{from, into} {
+		changed, err := st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(),
+			[]store.ProviderConversationObservation{{SourceConversationID: "!shared:example.test", UnreadCount: new(src.ID)}}, nil)
+		require.NoError(err)
+		require.True(changed)
+	}
 	require.NoError(st.SetArchiveMarker(ctx, store.BeeperReanchorMarkerKey(into.ID), "synthetic anchors"))
 	req := store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID, DryRun: true}
 	preview, err := st.MergeSourcesContext(ctx, req)
@@ -302,6 +308,12 @@ func TestMergeSourcesTransfersAndPreservesEvidence(t *testing.T) {
 	unresolved, err = st.ListUnresolvedConversationIDs(ctx, into.ID)
 	require.NoError(err)
 	assert.Contains(unresolved, "!shared:example.test")
+	var count, kept, unread int64
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT COUNT(*), MAX(conversation_id), MAX(unread_count)
+		FROM provider_conversation_observations`).Scan(&count, &kept, &unread))
+	assert.Equal(int64(1), count)
+	assert.Equal(destChat, kept)
+	assert.Equal(into.ID, unread)
 	preview.DryRun = false
 	assert.Equal(preview, result)
 	for _, id := range []int64{duplicate, unique, repeated} {
@@ -428,6 +440,9 @@ func TestMergeSourcesNamespacesIMAPConversationIDs(t *testing.T) {
 	require.NoError(err)
 	_, err = st.UpsertMessage(&store.Message{SourceID: from.ID, ConversationID: historical, SourceMessageID: "INBOX|42", MessageType: "email"})
 	require.NoError(err)
+	changed, err := st.ObserveProviderConversationsContext(t.Context(), from.ID, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "INBOX|42", IsArchived: new(true)}}, nil)
+	require.NoError(err)
+	require.True(changed)
 	_, err = st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID})
 	require.NoError(err)
 	var conversationID int64
@@ -436,6 +451,9 @@ func TestMergeSourcesNamespacesIMAPConversationIDs(t *testing.T) {
 	assert.Equal(historical, conversationID)
 	assert.NotEqual(current, conversationID)
 	assert.Contains(archivedID, "msgvault-archive:")
+	var count int
+	require.NoError(st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM provider_conversation_observations`).Scan(&count))
+	assert.Zero(count)
 	future, err := st.EnsureConversation(t.Context(), into.ID, "INBOX|43", "Future")
 	require.NoError(err)
 	assert.NotEqual(historical, future)

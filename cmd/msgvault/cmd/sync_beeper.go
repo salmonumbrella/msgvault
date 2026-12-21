@@ -80,9 +80,21 @@ Examples:
 					return imp.Import(ctx, opts)
 				})
 
+			var stateErr error
+			if !jobctx.StopRequested(ctx) {
+				var eligible []string
+				eligible, stateErr = filterBeeperReanchorMarkedAccounts(ctx, s, accountIDs)
+				if stateErr == nil {
+					_, stateErr = imp.RefreshConversationState(ctx, eligible, len(syncBeeperAccounts) > 0)
+				}
+				if stateErr != nil {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Beeper conversation state: %v\n", stateErr)
+				}
+			}
+
 			// Successful accounts' messages must reach the analytics cache
 			// regardless of interruptions or per-account failures.
-			cacheErr := rebuildCacheAfterManualSync(dbPath, state)
+			cacheErr := errors.Join(stateErr, rebuildCacheAfterManualSync(dbPath, state))
 			if ctx.Err() != nil {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "\nInterrupted — re-run sync-beeper to resume.")
 				return cacheErr

@@ -502,6 +502,18 @@ Linking users does not merge their messages, so a chat archived from both
 sources appears twice in search. To search one copy, see
 [Search one copy of overlapping chats](searching.md#search-one-copy-of-overlapping-chats).
 
+## Find unread and archived chats
+
+Run `msgvault sync-beeper` to refresh the last observed chat state, even when
+there are no new messages. In Explore or a Saved View, filter Beeper chats by
+`read_state=unread` or `inbox_state=outside` to find unread or archived chats.
+A merged chat appears once per source that holds it.
+
+State reflects the last successful observation, not a live query of Beeper.
+Chats without observed state, and fields Beeper does not report, are unknown.
+Scheduled syncs do not refresh chat state; run the manual command again to
+update it.
+
 ## Caveats
 
 - **Reinstalling Beeper Desktop.** Beeper's message IDs are stable only per
