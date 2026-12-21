@@ -110,7 +110,10 @@ func newGitHubReplyTargetCmd() *cobra.Command {
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Archived account ID: %d\n%s\nSelected message: %s\nDestination: %s\n",
 				target.AccountID, thread, target.MessageKey, target.Destination)
-			return err
+			if err != nil {
+				return fmt.Errorf("write GitHub reply target: %w", err)
+			}
+			return nil
 		},
 	}
 }
