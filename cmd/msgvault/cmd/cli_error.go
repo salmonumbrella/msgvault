@@ -275,7 +275,7 @@ func usageErr(cmd *cobra.Command, err error) error {
 
 func commandAPIHint(cmd *cobra.Command, code string) string {
 	hint := hintForAPICode(code)
-	if cmd == nil || cmd.Name() != "draft-compose" {
+	if cmd == nil || stableCommandPath(cmd) != "draft-compose" {
 		return hint
 	}
 	switch code {

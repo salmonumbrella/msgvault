@@ -195,6 +195,11 @@ func (a *storeAPIAdapter) runCLIComposeDraft(
 	if _, err := validateComposedDraftMetadata(draft); err != nil {
 		return err
 	}
+	if target.source.SourceType == sourceTypeMSMail {
+		if err := restoreMSMailDraftEnvelope(draft.Raw, draft.Parsed); err != nil {
+			return draftReplyError("invalid_compose_metadata", err)
+		}
+	}
 	lint, done, err := a.gateDraftLint(emailDraftLintInput("compose", intent.Body, draft), intent.draftLintOptions, intent.JSON, emit)
 	if done || err != nil {
 		return err

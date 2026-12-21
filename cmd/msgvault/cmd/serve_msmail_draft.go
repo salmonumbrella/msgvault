@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/mail"
-	"strings"
 
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/draftlint"
@@ -46,19 +45,18 @@ type msmailDraftOutput struct {
 	Warnings     []draftlint.Warning `json:"warnings,omitempty"`
 }
 
-// Archive parsing folds mailbox case for matching. Graph needs the original
-// recipient addresses from the headers rendered by BuildCompose.
-func msmailDraftMessage(draft imaplib.ReplyDraft) (*msgmime.Message, error) {
-	wire, err := mail.ReadMessage(bytes.NewReader(draft.Raw))
+// Archive parsing folds mailbox case. Restore the original BuildCompose
+// headers for validation, Graph submission and offline review.
+func restoreMSMailDraftEnvelope(raw []byte, message *msgmime.Message) error {
+	wire, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
-		return nil, fmt.Errorf("parse draft headers: %w", err)
+		return fmt.Errorf("parse draft headers: %w", err)
 	}
-	message := *draft.Parsed
 	for _, field := range []struct {
 		name string
 		dst  *[]msgmime.Address
 	}{
-		{"To", &message.To}, {"Cc", &message.Cc}, {"Bcc", &message.Bcc},
+		{"From", &message.From}, {"To", &message.To}, {"Cc", &message.Cc}, {"Bcc", &message.Bcc},
 	} {
 		value := wire.Header.Get(field.name)
 		if value == "" {
@@ -67,21 +65,17 @@ func msmailDraftMessage(draft imaplib.ReplyDraft) (*msgmime.Message, error) {
 		}
 		addresses, err := mail.ParseAddressList(value)
 		if err != nil {
-			return nil, fmt.Errorf("parse draft %s: %w", field.name, err)
+			return fmt.Errorf("parse draft %s: %w", field.name, err)
 		}
 		*field.dst = make([]msgmime.Address, len(addresses))
 		for i, address := range addresses {
 			(*field.dst)[i] = msgmime.Address{Name: address.Name, Email: address.Address}
 		}
 	}
-	return &message, nil
+	return nil
 }
 
 func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyTarget, draft imaplib.ReplyDraft, asJSON bool, emit func(api.CLIRunEvent) error) error {
-	message, err := msmailDraftMessage(draft)
-	if err != nil {
-		return draftReplyError("invalid_compose_metadata", err)
-	}
 	source := target.source
 	execution, err := a.store.AcquireSyncExecutionContext(ctx, source.ID)
 	if err != nil {
@@ -109,7 +103,7 @@ func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyT
 		return draftReplyError("invalid_from", errors.New("the signed-in primary Graph mailbox must match the source and sender"))
 	}
 	out := msmailDraftOutput{SourceID: source.ID, Warnings: target.lint.Warnings}
-	receipt, err := client.CreateDraft(ctx, message)
+	receipt, err := client.CreateDraft(ctx, draft.Parsed)
 	if err != nil {
 		out.Status = "remote_unknown"
 		out.Guidance = "Inspect Outlook Drafts before trying again."
@@ -158,9 +152,15 @@ func emitMSMailDraft(emit func(api.CLIRunEvent) error, stream string, asJSON boo
 	var parsed *msgmime.Message
 	if out.RawMIME != "" {
 		var err error
-		parsed, err = msgmime.Parse([]byte(out.RawMIME))
+		raw := []byte(out.RawMIME)
+		parsed, err = msgmime.Parse(raw)
 		if err != nil {
 			return draftReplyError("draft_read_failed", err)
+		}
+		if !asJSON {
+			if err := restoreMSMailDraftEnvelope(raw, parsed); err != nil {
+				return draftReplyError("draft_read_failed", err)
+			}
 		}
 		out.Content = &parsed.BodyText
 	}
@@ -184,10 +184,10 @@ func emitMSMailDraft(emit func(api.CLIRunEvent) error, stream string, asJSON boo
 		data += "\n" + draftLintText(draftlint.Result{Warnings: out.Warnings})
 		if parsed != nil {
 			data += fmt.Sprintf("From: %s\nTo: %s\nCc: %s\nBcc: %s\nSubject: %s\n\n",
-				textutil.SanitizeTerminal(firstAddress(parsed.From)),
-				textutil.SanitizeTerminal(strings.Join(addressStrings(parsed.To), ", ")),
-				textutil.SanitizeTerminal(strings.Join(addressStrings(parsed.Cc), ", ")),
-				textutil.SanitizeTerminal(strings.Join(addressStrings(parsed.Bcc), ", ")),
+				textutil.SanitizeTerminal(forwardAddressList(parsed.From)),
+				textutil.SanitizeTerminal(forwardAddressList(parsed.To)),
+				textutil.SanitizeTerminal(forwardAddressList(parsed.Cc)),
+				textutil.SanitizeTerminal(forwardAddressList(parsed.Bcc)),
 				textutil.SanitizeTerminal(parsed.Subject))
 			data += textutil.SanitizeTerminalMultiline(parsed.BodyText) + "\n"
 		}

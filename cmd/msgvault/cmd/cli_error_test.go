@@ -162,9 +162,16 @@ func TestClassifyCLIErrorExitCodesAndHints(t *testing.T) {
 }
 
 func TestGraphDraftRecoveryHints(t *testing.T) {
+	if helpTestSubprocess(t) {
+		return
+	}
+	ensureCommandGrammar(rootCmd)
 	t.Run("owner access", func(t *testing.T) {
+		cmd, rest, findErr := rootCmd.Find([]string{"draft", "compose"})
+		require.NoError(t, findErr)
+		require.Empty(t, rest)
 		err := &daemonclient.APIError{Status: http.StatusForbidden, Code: "not_permitted"}
-		got := classifyCLIError(newDraftComposeCommand(), err)
+		got := classifyCLIError(cmd, err)
 		assert.Equal(t, 7, got.ExitCode)
 		assert.Contains(t, got.Hint, "Graph")
 		assert.Contains(t, got.Hint, "owner access")

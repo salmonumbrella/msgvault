@@ -25,41 +25,42 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
-func TestMSMailDraftCompose(t *testing.T) {
+type msmailDraftFixture struct {
+	adapter       *storeAPIAdapter
+	source        *store.Source
+	tokenPath     string
+	primary       atomic.Value
+	requests      atomic.Int32
+	posts         atomic.Int32
+	failureStatus atomic.Int32
+}
+
+func newMSMailDraftFixture(t *testing.T, owner string, checkPost func(map[string]any)) *msmailDraftFixture {
+	t.Helper()
 	st := testutil.NewTestStore(t)
-	const owner = "owner@example.test"
 	src, err := st.GetOrCreateSource(sourceTypeMSMail, owner)
 	require.NoError(t, err)
 	require.NoError(t, st.AddAccountIdentity(src.ID, owner, "manual"))
 	cfg := lifecycleTestConfig(t.TempDir())
 	tokenPath := microsoft.NewGraphMailManager("", "", "", cfg.TokensDir(), nil).TokenPath(owner)
-	var primary atomic.Value
-	primary.Store(owner)
-	var requests, posts, failureStatus atomic.Int32
+	f := &msmailDraftFixture{source: src, tokenPath: tokenPath}
+	f.primary.Store(owner)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
+		f.requests.Add(1)
 		switch r.URL.Path {
 		case "/me":
 			assert.Equal(t, http.MethodGet, r.Method)
-			assert.NoError(t, json.MarshalWrite(w, map[string]any{"mail": primary.Load(), "userPrincipalName": owner, "proxyAddresses": []string{"smtp:" + owner}}))
+			assert.NoError(t, json.MarshalWrite(w, map[string]any{"mail": f.primary.Load(), "userPrincipalName": owner, "proxyAddresses": []string{"smtp:" + owner}}))
 		case "/me/messages":
-			n := strconv.Itoa(int(posts.Add(1)))
+			n := strconv.Itoa(int(f.posts.Add(1)))
 			assert.Equal(t, http.MethodPost, r.Method)
 			assert.Contains(t, r.Header.Get("Prefer"), `IdType="ImmutableId"`)
 			var payload map[string]any
 			assert.NoError(t, json.UnmarshalRead(r.Body, &payload))
 			assert.NotContains(t, payload, "sender")
 			assert.NotContains(t, payload, "from")
-			assert.Equal(t, "Résumé", payload["subject"])
-			body, _ := payload["body"].(map[string]any)
-			assert.Equal(t, "Text", body["contentType"])
-			content, _ := body["content"].(string)
-			assert.Equal(t, "Hello\n世界", strings.ReplaceAll(content, "\r\n", "\n"))
-			assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"name": "Zoë", "address": "to@example.test"}}, map[string]any{"emailAddress": map[string]any{"address": "two@example.test"}}}, payload["toRecipients"])
-			for role, address := range map[string]string{"ccRecipients": "copy@example.test", "bccRecipients": "hidden@example.test"} {
-				assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"address": address}}}, payload[role])
-			}
-			if status := failureStatus.Load(); status != 0 {
+			checkPost(payload)
+			if status := f.failureStatus.Load(); status != 0 {
 				w.WriteHeader(int(status))
 				_, _ = w.Write([]byte(`{"error":{"code":"InvalidRecipient","message":"hidden@example.test"}}`))
 				return
@@ -74,10 +75,28 @@ func TestMSMailDraftCompose(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	a := &storeAPIAdapter{store: st, config: cfg, microsoftTagClientFactory: func(_ context.Context, _ *store.Source, write bool) (*msmail.Client, error) {
+	f.adapter = &storeAPIAdapter{store: st, config: cfg, microsoftTagClientFactory: func(_ context.Context, _ *store.Source, write bool) (*msmail.Client, error) {
 		assert.True(t, write)
 		return msmail.NewClient(srv.URL, func(context.Context) (string, error) { return "synthetic", nil }, 1000), nil
 	}}
+	return f
+}
+
+func TestMSMailDraftCompose(t *testing.T) {
+	const owner = "owner@example.test"
+	f := newMSMailDraftFixture(t, owner, func(payload map[string]any) {
+		assert.Equal(t, "Résumé", payload["subject"])
+		body, _ := payload["body"].(map[string]any)
+		assert.Equal(t, "Text", body["contentType"])
+		content, _ := body["content"].(string)
+		assert.Equal(t, "Hello\n世界", strings.ReplaceAll(content, "\r\n", "\n"))
+		assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"name": "Zoë", "address": "to@example.test"}}, map[string]any{"emailAddress": map[string]any{"address": "two@example.test"}}}, payload["toRecipients"])
+		for role, address := range map[string]string{"ccRecipients": "copy@example.test", "bccRecipients": "hidden@example.test"} {
+			assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"address": address}}}, payload[role])
+		}
+	})
+	a, src := f.adapter, f.source
+	st := a.store
 	args := []string{"draft-compose", "--source-id", strconv.FormatInt(src.ID, 10), "--to", "Zoë <to@example.test>", "--to", "two@example.test", "--cc", "copy@example.test", "--bcc", "hidden@example.test", "--subject", "Résumé", "--json"}
 	compose := func(extra ...string) ([]api.CLIRunEvent, error) { return lintRun(t, a, nil, append(args, extra...)...) }
 	refused := func(code string, extra ...string) {
@@ -89,16 +108,16 @@ func TestMSMailDraftCompose(t *testing.T) {
 	}
 	refused("draft_disabled")
 	a.msmailDraftPolicy = []config.GmailDraftSource{{SourceID: src.ID, Enabled: true}}
-	writeGraphMailScopes(t, tokenPath, microsoft.GraphMailScopes())
+	writeGraphMailScopes(t, f.tokenPath, microsoft.GraphMailScopes())
 	refused("insufficient_scope")
-	writeGraphMailScopes(t, tokenPath, microsoft.GraphMailWriteScopes())
+	writeGraphMailScopes(t, f.tokenPath, microsoft.GraphMailWriteScopes())
 	grant := &agentgrant.Grant{
 		ID:          "graph-grant",
 		Permissions: []agentgrant.Permission{agentgrant.PermissionDraftCreate},
 		Sources:     []agentgrant.SourceRef{{ID: src.ID, Type: src.SourceType, Identifier: owner, SenderKeys: []string{owner}}},
 	}
 	composeArgs := slices.Concat(args, []string{"--body", "Hello\n世界"})
-	_, err = lintRun(t, a, grant, composeArgs...)
+	_, err := lintRun(t, a, grant, composeArgs...)
 	var denied *api.CLIRunCodedError
 	require.ErrorAs(t, err, &denied)
 	assert.Equal(t, "not_permitted", denied.Code)
@@ -117,13 +136,13 @@ func TestMSMailDraftCompose(t *testing.T) {
 	require.NoError(t, err)
 	refused("sync_active", "--body", "test")
 	require.NoError(t, lock.Release())
-	assert.Zero(t, requests.Load())
+	assert.Zero(t, f.requests.Load())
 	for _, mail := range []string{"", "other@example.test"} {
-		primary.Store(mail)
+		f.primary.Store(mail)
 		refused("invalid_from", "--body", "test")
 	}
-	assert.Zero(t, posts.Load())
-	primary.Store("OWNER@example.test")
+	assert.Zero(t, f.posts.Load())
+	f.primary.Store("OWNER@example.test")
 	events, err = compose("--body", "Hello\n世界")
 	require.NoError(t, err)
 	created := lintObject(t, events)
@@ -133,14 +152,14 @@ func TestMSMailDraftCompose(t *testing.T) {
 	assert.InDelta(t, 1, created["revision"], 0)
 	assert.Equal(t, "immutable-1", created["provider_id"])
 	assert.Equal(t, "key-1", created["change_key"])
-	assert.EqualValues(t, 1, posts.Load())
+	assert.EqualValues(t, 1, f.posts.Load())
 
-	before := requests.Load()
+	before := f.requests.Load()
 	_, err = lintRun(t, a, grant, "draft-get", id)
 	require.EqualError(t, err, "not_permitted")
 	_, err = lintRun(t, a, nil, "draft-delete", id, "--revision", "1")
 	require.EqualError(t, err, "not_supported")
-	assert.Equal(t, before, requests.Load())
+	assert.Equal(t, before, f.requests.Load())
 
 	// Temporarily limit the store to one draft per source to fail the next insert.
 	_, err = st.DB().ExecContext(t.Context(), "CREATE UNIQUE INDEX fail_graph_insert ON msmail_drafts (source_id)")
@@ -197,7 +216,7 @@ func TestMSMailDraftCompose(t *testing.T) {
 		{http.StatusBadRequest, "remote_rejected"},
 		{http.StatusBadGateway, "remote_unknown"},
 	} {
-		failureStatus.Store(tc.status)
+		f.failureStatus.Store(tc.status)
 		events, err = compose("--body", "Hello\n世界")
 		var coded *api.CLIRunCodedError
 		require.ErrorAs(t, err, &coded)
@@ -211,8 +230,8 @@ func TestMSMailDraftCompose(t *testing.T) {
 			assert.Contains(t, result["guidance"], "Outlook Drafts")
 		}
 	}
-	before = requests.Load()
-	require.NoError(t, os.Remove(tokenPath))
+	before = f.requests.Load()
+	require.NoError(t, os.Remove(f.tokenPath))
 	a.msmailDraftPolicy = nil
 	into, err := st.GetOrCreateSource(sourceTypeMSMail, "live@example.test")
 	require.NoError(t, err)
@@ -252,58 +271,37 @@ func TestMSMailDraftCompose(t *testing.T) {
 	assert.NotContains(t, events[0].Data, "quoted-printable")
 	_, err = lintRun(t, a, nil, "draft-get", "immutable-1")
 	require.EqualError(t, err, "draft_not_found")
-	assert.Equal(t, before, requests.Load())
+	assert.Equal(t, before, f.requests.Load())
 }
 
 func TestMSMailDraftRecipientOnly(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	const owner = "owner@example.test"
-	src, err := st.GetOrCreateSource(sourceTypeMSMail, owner)
-	require.NoError(t, err)
-	require.NoError(t, st.AddAccountIdentity(src.ID, owner, "manual"))
-	cfg := lifecycleTestConfig(t.TempDir())
-	tokenPath := microsoft.NewGraphMailManager("", "", "", cfg.TokensDir(), nil).TokenPath(owner)
-	writeGraphMailScopes(t, tokenPath, microsoft.GraphMailWriteScopes())
-
-	var posted atomic.Value
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method + " " + r.URL.Path {
-		case "GET /me":
-			assert.NoError(t, json.MarshalWrite(w, map[string]string{"mail": owner}))
-		case "POST /me/messages":
-			var payload map[string]any
-			assert.NoError(t, json.UnmarshalRead(r.Body, &payload))
-			posted.Store(payload)
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":"draft","changeKey":"key","isDraft":true}`))
-		default:
-			http.NotFound(w, r)
+	const owner = "Owner@example.test"
+	f := newMSMailDraftFixture(t, owner, func(payload map[string]any) {
+		assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"name": "Zoë", "address": "Sales@example.test"}}}, payload["toRecipients"])
+		for role, address := range map[string]string{"ccRecipients": "CopyDesk@example.test", "bccRecipients": "BlindCopy@example.test"} {
+			assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"address": address}}}, payload[role])
 		}
-	}))
-	t.Cleanup(srv.Close)
-	a := &storeAPIAdapter{
-		store: st, config: cfg,
-		msmailDraftPolicy: []config.GmailDraftSource{{SourceID: src.ID, Enabled: true}},
-		microsoftTagClientFactory: func(context.Context, *store.Source, bool) (*msmail.Client, error) {
-			return msmail.NewClient(srv.URL, func(context.Context) (string, error) { return "synthetic", nil }, 1000), nil
-		},
-	}
-	events, err := lintRun(t, a, nil, "draft-compose", "--source-id", strconv.FormatInt(src.ID, 10),
-		"--to", "Sales@example.test", "--cc", "CopyDesk@example.test", "--bcc", "BlindCopy@example.test", "--json")
+	})
+	a := f.adapter
+	a.msmailDraftPolicy = []config.GmailDraftSource{{SourceID: f.source.ID, Enabled: true}}
+	writeGraphMailScopes(t, f.tokenPath, microsoft.GraphMailWriteScopes())
+	args := []string{"draft-compose", "--source-id", strconv.FormatInt(f.source.ID, 10),
+		"--to", "Zoë <Sales@example.test>", "--cc", "CopyDesk@example.test", "--bcc", "BlindCopy@example.test"}
+	events, err := lintRun(t, a, nil, append(args, "--validate-only")...)
+	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	assert.Contains(t, events[0].Data, "to: Sales@example.test\ncc: CopyDesk@example.test\nbcc: BlindCopy@example.test\n")
+	assert.Zero(t, f.requests.Load())
+
+	events, err = lintRun(t, a, nil, append(args, "--json")...)
 	require.NoError(t, err)
 	id, ok := lintObject(t, events)["draft_id"].(string)
 	require.True(t, ok)
-	payload, ok := posted.Load().(map[string]any)
-	require.True(t, ok)
-	for role, address := range map[string]string{
-		"toRecipients":  "Sales@example.test",
-		"ccRecipients":  "CopyDesk@example.test",
-		"bccRecipients": "BlindCopy@example.test",
-	} {
-		t.Run(role, func(t *testing.T) {
-			assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"address": address}}}, payload[role])
-		})
-	}
+	assert.EqualValues(t, 1, f.posts.Load())
+	events, err = lintRun(t, a, nil, "draft-get", id)
+	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	assert.Contains(t, events[0].Data, "From: Owner@example.test\nTo: Zoë <Sales@example.test>\nCc: CopyDesk@example.test\nBcc: BlindCopy@example.test\n")
 	t.Run("empty content", func(t *testing.T) {
 		events, err := lintRun(t, a, nil, "draft-get", id, "--json")
 		require.NoError(t, err)
