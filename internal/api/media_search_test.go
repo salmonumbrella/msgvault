@@ -1876,6 +1876,18 @@ func TestMediaSearchConversationScope(t *testing.T) {
 	f := newMediaSearchFixture(t)
 	firstAudio := f.match(t, "scope-first")
 	secondAudio := f.match(t, "scope-second")
+	fullReport := f.report
+	f.duringSearch = func() {
+		fence := f.requests[len(f.requests)-1].Fence.ContentVersionIDs
+		f.report = fullReport
+		f.report.Results = slices.DeleteFunc(slices.Clone(fullReport.Results), func(hit docbankmedia.SearchHit) bool {
+			return !slices.Contains(fence, hit.ContentVersionID)
+		})
+		f.report.MediaSelections = slices.DeleteFunc(slices.Clone(fullReport.MediaSelections), func(selection docbankmedia.SearchMediaSelection) bool {
+			return !slices.Contains(fence, selection.ContentVersionID)
+		})
+		f.report.Coverage.ScopedDocuments, f.report.Coverage.CompleteDocuments = len(f.report.Results), len(f.report.Results)
+	}
 	server := f.server(false)
 	firstDoc, secondDoc := f.document(t, server)
 	other, err := f.f.Store.EnsureConversation(t.Context(), f.f.Source.ID, "other-chat", "Other chat")
@@ -1886,6 +1898,7 @@ func TestMediaSearchConversationScope(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, raw)
 	require.Len(t, response.Results, 1, raw)
 	assert.Equal(t, firstAudio.messageID, response.Results[0].MessageID)
+	assert.Equal(t, []string{firstAudio.contentVersionID}, f.requests[0].Fence.ContentVersionIDs)
 	require.NotNil(t, response.Attachments)
 	require.Len(t, response.Attachments.Results, 1, raw)
 	assert.Equal(t, firstDoc, response.Attachments.Results[0].MessageID)
