@@ -16,7 +16,7 @@ func TestMapMessageSizeEstimateIsBodyBytes(t *testing.T) {
 		LastModifiedDateTime: time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC),
 		Body:                 MessageBody{ContentType: "text", Content: "standup moved to 10"},
 	}
-	msg, body := mapMessage(gm, 10, 20, chatSourceMessageID("chatA", gm.ID))
+	msg, body := mapMessage(gm, 10, 20, chatSourceMessageID("chatA", gm.ID), len(hostedRe.FindAllString(gm.Body.Content, -1)))
 	assert.Equal(t, int64(len(body)), msg.SizeEstimate)
 	assert.Positive(t, msg.SizeEstimate)
 }
@@ -37,7 +37,7 @@ func TestMapMessageBasics(t *testing.T) {
 		Body:                 MessageBody{ContentType: "html", Content: "<p>hi there</p>"},
 		Attachments:          []Attachment{{ContentType: "reference", ContentURL: "http://sp/f", Name: "f.docx"}},
 	}
-	msg, text := mapMessage(gm, 10, 20, chatSourceMessageID("chatA", gm.ID))
+	msg, text := mapMessage(gm, 10, 20, chatSourceMessageID("chatA", gm.ID), len(hostedRe.FindAllString(gm.Body.Content, -1)))
 	assert.Equal("teams", msg.MessageType)
 	assert.Equal("chat:chatA:m1", msg.SourceMessageID)
 	assert.True(msg.SentAt.Valid)
@@ -56,7 +56,7 @@ func TestMapMessageIgnoresContentlessGraphAttachments(t *testing.T) {
 		Attachments:          []Attachment{{ContentType: "application/vnd.microsoft.card.adaptive", Name: "card"}},
 	}
 
-	msg, text := mapMessage(gm, 10, 20, chatSourceMessageID("chatA", gm.ID))
+	msg, text := mapMessage(gm, 10, 20, chatSourceMessageID("chatA", gm.ID), len(hostedRe.FindAllString(gm.Body.Content, -1)))
 	assert.False(t, msg.HasAttachments)
 	assert.Equal(t, 0, msg.AttachmentCount)
 	assert.Equal(t, "card only", text)
@@ -96,7 +96,7 @@ func TestMapMessageRecording(t *testing.T) {
 		Body:                 MessageBody{ContentType: "html", Content: "<systemEventMessage/>"},
 		EventDetail:          json.RawMessage([]byte(`{"@odata.type":"#microsoft.graph.callRecordingEventMessageDetail","callRecordingUrl":"https://sp/rec.mp4","callRecordingDisplayName":"Dev guild"}`)),
 	}
-	msg, text := mapMessage(gm, 10, 20, chatSourceMessageID("chatA", gm.ID))
+	msg, text := mapMessage(gm, 10, 20, chatSourceMessageID("chatA", gm.ID), len(hostedRe.FindAllString(gm.Body.Content, -1)))
 	assert.Contains(text, "📹 recording")
 	assert.Contains(text, "https://sp/rec.mp4")
 	assert.True(msg.HasAttachments)
@@ -117,7 +117,7 @@ func TestMapMessageHostedContentCountsInlineImages(t *testing.T) {
 		},
 	}
 
-	msg, _ := mapMessage(gm, 10, 20, chatSourceMessageID("chatA", gm.ID))
+	msg, _ := mapMessage(gm, 10, 20, chatSourceMessageID("chatA", gm.ID), len(hostedRe.FindAllString(gm.Body.Content, -1)))
 	assert.True(msg.HasAttachments)
 	assert.Equal(2, msg.AttachmentCount)
 }

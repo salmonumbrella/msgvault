@@ -59,9 +59,9 @@ func TestTeamsColdLookupMemoPreservesAdmission(t *testing.T) {
 	defer srv.Close()
 	imp := NewImporter(st, NewClient(srv.URL, func(context.Context) (string, error) { return "synthetic", nil }, 1000))
 	for _, id := range []string{"lookup-1", "lookup-2"} {
-		_, persisted, err := imp.persistMessage(t.Context(), room, source, id, lookupMessage(id), ImportOptions{}, &ImportSummary{}, nil)
+		err := imp.persistMessages(t.Context(), room, source, []ChatMessage{*lookupMessage(id)}, conversationBatch{key: func(id string) string { return id }, complete: new(bool)}, &ImportSummary{})
 		requirements.NoError(err)
-		requirements.True(persisted)
+		requirements.Positive(messageIDBySourceMessageID(t, st, id))
 		archived, err := st.InspectMessage(id)
 		requirements.NoError(err)
 		assertions.Equal("Retained lookup text", archived.BodyText)
@@ -116,9 +116,9 @@ func TestTeamsColdRosterSeedsRawLookup(t *testing.T) {
 	assertions.Empty(imp.res.mail)
 	requirements.Len(imp.resolveRosterMembers(t.Context(), room, roster.members), 1)
 	for _, id := range []string{"roster-1", "roster-2"} {
-		_, persisted, err := imp.persistMessage(t.Context(), room, source, id, lookupMessage(id), ImportOptions{}, &ImportSummary{}, nil)
+		err := imp.persistMessages(t.Context(), room, source, []ChatMessage{*lookupMessage(id)}, conversationBatch{key: func(id string) string { return id }, complete: new(bool)}, &ImportSummary{})
 		requirements.NoError(err)
-		requirements.True(persisted)
+		requirements.Positive(messageIDBySourceMessageID(t, st, id))
 	}
 	assertions.Zero(calls.Load(), "fetched roster email supplies repeated Cold message identities")
 	assertions.Empty(imp.res.mail)
@@ -160,9 +160,9 @@ func TestTeamsNegativeLookupMemoExpiresWithResolver(t *testing.T) {
 			defer srv.Close()
 			imp := NewImporter(st, NewClient(srv.URL, func(context.Context) (string, error) { return "synthetic", nil }, 1000))
 			for _, id := range []string{"negative-1", "negative-2"} {
-				_, persisted, err := imp.persistMessage(t.Context(), room, source, id, lookupMessage(id), ImportOptions{}, &ImportSummary{}, nil)
+				err := imp.persistMessages(t.Context(), room, source, []ChatMessage{*lookupMessage(id)}, conversationBatch{key: func(id string) string { return id }, complete: new(bool)}, &ImportSummary{})
 				requirements.NoError(err)
-				requirements.True(persisted)
+				requirements.Positive(messageIDBySourceMessageID(t, st, id))
 			}
 			assertions.EqualValues(1, calls.Load(), "empty and failed directory results are memo hits")
 			assertions.Empty(imp.res.mail)

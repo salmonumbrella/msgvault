@@ -4657,7 +4657,7 @@ func (s *Store) MarkMessageDeletedContext(ctx context.Context, sourceID int64, s
 		`, s.dialect.Now()), sourceID, sourceMessageID)
 		return err
 	}
-	if s.syncGeneration == nil {
+	if s.syncGeneration == nil && writableSnapshot(ctx, s.db.DB) == nil {
 		return write(boundQuerier{ctx: ctx, q: s.db})
 	}
 	return s.withTxContext(ctx, func(tx *loggedTx) error { return write(boundQuerier{ctx: ctx, q: tx}) })
@@ -7495,7 +7495,7 @@ func (s *Store) EnsureConversationParticipantContext(ctx context.Context, conver
 			VALUES (?, ?, ?, %s)`, s.dialect.Now())), conversationID, participantID, role)
 		return err
 	}
-	if s.syncGeneration == nil {
+	if s.syncGeneration == nil && writableSnapshot(ctx, s.db.DB) == nil {
 		return write(boundQuerier{ctx: ctx, q: s.db})
 	}
 	return s.withTxContext(ctx, func(tx *loggedTx) error { return write(boundQuerier{ctx: ctx, q: tx}) })
@@ -8217,7 +8217,7 @@ func (s *Store) RecomputeMessageAttachmentStatsContext(ctx context.Context, mess
 		}
 		return recomputeMessageAttachmentStatsWith(q, messageID)
 	}
-	if s.syncGeneration == nil {
+	if s.syncGeneration == nil && writableSnapshot(ctx, s.db.DB) == nil {
 		return write(boundQuerier{ctx: ctx, q: s.db})
 	}
 	return s.withTxContext(ctx, func(tx *loggedTx) error { return write(boundQuerier{ctx: ctx, q: tx}) })
@@ -8422,6 +8422,19 @@ func (s *Store) ReplaceMessageInlineAttachments(ctx context.Context, messageID i
 		}
 		return recomputeMessageSizeEstimateWith(boundQuerier{ctx: ctx, q: tx}, messageID)
 	})
+}
+
+// TeamsInlineMessageID finds the row that MigrateSourceMessageID will keep,
+// including a legacy ID only when it belongs to this conversation.
+func (s *Store) TeamsInlineMessageID(ctx context.Context, sourceID, convID int64, key, legacy string) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM messages WHERE source_id=? AND
+(source_message_id=? OR (conversation_id=? AND source_message_id=?))
+ORDER BY CASE WHEN source_message_id=? THEN 0 ELSE 1 END LIMIT 1`, sourceID, key, convID, legacy, key).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
 }
 
 // MessageTeamsInlineAttachments returns Teams-managed inline media rows keyed
@@ -9390,17 +9403,22 @@ func (s *Store) MessagesWithSlackAttachmentsContext(ctx context.Context, message
 // rows (source_attachment_id 'teams:inline:%'), whose URL-backed storage_path
 // records a durable pending/skipped/failed outcome, not a link attachment.
 func (s *Store) ReplaceMessageLinkAttachments(messageID int64, refs []AttachmentRef) error {
-	return s.withTx(func(tx *loggedTx) error {
-		before, err := readRecordingPointers(context.Background(), tx, messageID, "source_attachment_id, storage_path")
+	return s.ReplaceMessageLinkAttachmentsContext(context.Background(), messageID, refs)
+}
+
+// ReplaceMessageLinkAttachmentsContext joins the import page transaction when present.
+func (s *Store) ReplaceMessageLinkAttachmentsContext(ctx context.Context, messageID int64, refs []AttachmentRef) error {
+	return s.withTxContext(ctx, func(tx *loggedTx) error {
+		before, err := readRecordingPointers(ctx, tx, messageID, "source_attachment_id, storage_path")
 		if err != nil {
 			return err
 		}
-		if err := s.replaceMessageAttachmentsWhereTx(tx, messageID,
+		if err := s.replaceMessageAttachmentsWhereTxContext(ctx, tx, messageID,
 			`(storage_path LIKE 'http://%' OR storage_path LIKE 'https://%')
 			 AND COALESCE(source_attachment_id, '') NOT LIKE 'teams:inline:%'`, refs); err != nil {
 			return err
 		}
-		after, err := readRecordingPointers(context.Background(), tx, messageID, "source_attachment_id, storage_path")
+		after, err := readRecordingPointers(ctx, tx, messageID, "source_attachment_id, storage_path")
 		if err != nil {
 			return err
 		}

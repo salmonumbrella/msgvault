@@ -315,32 +315,27 @@ func (imp *Importer) syncChats(ctx context.Context, sourceID, syncID int64, opts
 		if since != "" {
 			maxTime, _ = time.Parse(time.RFC3339Nano, since)
 		}
-		var convCount int
-		var persistedIDs []int64
-		for i := range msgs {
-			if opts.Limit > 0 && convCount >= opts.Limit {
-				break
-			}
-			gm := &msgs[i]
-			messageID, added, perr := imp.persistMessage(ctx, convID, sourceID, chatSourceMessageID(ch.ID, gm.ID), gm, chatOpts, sum, toRecips)
-			if added {
-				sum.MessagesAdded++
-			}
-			if errors.Is(perr, errDeletionUnsaved) {
-				chatComplete = false
-			} else if perr != nil {
-				return perr
-			}
-			if messageID != 0 {
-				persistedIDs = append(persistedIDs, messageID)
-			}
-			if ch.ChatType == "meeting" {
-				if err := imp.persistCall(ctx, sourceID, convID, opts, ch, gm, messageID, sum, &chatComplete); err != nil {
-					return fmt.Errorf("archive chat %s call: %w", ch.ID, err)
+		convCount := len(msgs)
+		if opts.Limit > 0 {
+			convCount = min(convCount, opts.Limit)
+		}
+		err = imp.persistMessages(ctx, convID, sourceID, msgs[:convCount], conversationBatch{
+			key:  func(id string) string { return chatSourceMessageID(ch.ID, id) },
+			opts: chatOpts, to: toRecips, complete: &chatComplete,
+			afterCommit: func(gm *ChatMessage, messageID int64) error {
+				if ch.ChatType == "meeting" {
+					if err := imp.persistCall(ctx, sourceID, convID, opts, ch, gm, messageID, sum, &chatComplete); err != nil {
+						return fmt.Errorf("archive chat %s call: %w", ch.ID, err)
+					}
 				}
-			}
-			sum.MessagesProcessed++
-			convCount++
+				return nil
+			},
+		}, sum)
+		if err != nil {
+			return err
+		}
+		for i := range msgs[:convCount] {
+			gm := &msgs[i]
 			// Track the latest lastModifiedDateTime across persisted messages using
 			// time.Time comparison to avoid any lexicographic-width hazard with
 			// variable-precision fractional seconds.
@@ -348,8 +343,7 @@ func (imp *Importer) syncChats(ctx context.Context, sourceID, syncID int64, opts
 				maxTime = t
 			}
 		}
-		// A canceled auxiliary write only counts as an item error, so stop
-		// before the cursor moves past the message that missed it.
+		// Check cancellation before advancing the cursor.
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -359,23 +353,11 @@ func (imp *Importer) syncChats(ctx context.Context, sourceID, syncID int64, opts
 				return err
 			}
 		}
-		// Resolve direct replies after every fetched parent has been persisted;
-		// Graph may return the child first.
-		for i := range msgs {
-			if msgs[i].ReplyToID != "" {
-				if err := imp.store.SetReplyToContext(ctx, sourceID, chatSourceMessageID(ch.ID, msgs[i].ID), chatSourceMessageID(ch.ID, msgs[i].ReplyToID)); err != nil {
-					return err
-				}
-			}
-		}
-		if _, err := imp.store.RefreshConversationPolicyIfNeeded(ctx, []int64{convID}, time.Now()); err != nil {
-			return err
-		}
 		truncated := pageTruncated || (opts.Limit > 0 && convCount < len(msgs))
 		if chatComplete && !truncated && !maxTime.IsZero() {
 			state.SetChatCursor(ch.ID, maxTime.Format(time.RFC3339Nano))
 		}
-		imp.enqueueEmbeddings(ctx, opts, sum, persistedIDs)
+
 		sum.ChatsProcessed++
 
 		// Emit per-conversation progress (1-based index).
@@ -572,8 +554,8 @@ func (imp *Importer) syncChannels(ctx context.Context, sourceID, syncID int64, o
 			channelTruncated := false
 			snapshotComplete := false
 
-			// Phase 0: collect all messages for this channel into a single slice,
-			// deduped by ID. This ensures that when we link replies in phase 2,
+			// Collect all messages for this channel into a single slice,
+			// deduped by ID. This ensures that when we link replies,
 			// the parent is already persisted regardless of page order.
 			seen := make(map[string]int)
 			var collected []ChatMessage
@@ -692,60 +674,25 @@ func (imp *Importer) syncChannels(ctx context.Context, sourceID, syncID int64, o
 				}
 			}
 
-			// Phase 1: persist collected messages, respecting the per-conversation
-			// limit. Track messages with ReplyToID for the linking phase.
-			var toLink []ChatMessage
-			convCount := 0
-			var persistedIDs []int64
+			// Persist collected messages, respecting the per-conversation
+			// limit. Link replies only after all batches commit.
+			convCount := len(collected)
+			if opts.Limit > 0 {
+				convCount = min(convCount, opts.Limit)
+			}
 			channelOpts := opts
 			channelOpts.MediaConversation = attachmentpolicy.Conversation{
 				Type:             conversationTypeChannel,
 				ParticipantCount: roster.policyCount(opts.MediaPolicy),
 			}
-			for i := range collected {
-				if opts.Limit > 0 && convCount >= opts.Limit {
-					break
-				}
-				gm := &collected[i]
-				messageID, added, perr := imp.persistMessage(ctx, convID, sourceID, channelSourceMessageID(team.ID, ch.ID, gm.ID), gm, channelOpts, sum, nil)
-				if added {
-					sum.MessagesAdded++
-				}
-				if errors.Is(perr, errDeletionUnsaved) {
-					channelComplete = false
-				} else if perr != nil {
-					return perr
-				}
-				if messageID != 0 {
-					persistedIDs = append(persistedIDs, messageID)
-				}
-				sum.MessagesProcessed++
-				convCount++
-				if gm.ReplyToID != "" {
-					toLink = append(toLink, *gm)
-				}
-			}
-
-			// Phase 2: link replies to their parents. All persisted messages are
-			// now in the store, so SetReplyTo will always find the parent regardless
-			// of the order they appeared in the collected batch.
-			for i := range toLink {
-				if serr := imp.store.SetReplyToContext(ctx, sourceID,
-					channelSourceMessageID(team.ID, ch.ID, toLink[i].ID),
-					channelSourceMessageID(team.ID, ch.ID, toLink[i].ReplyToID)); serr != nil {
-					sum.Errors++
-				}
-			}
-			if _, err := imp.store.RefreshConversationPolicyIfNeeded(ctx, []int64{convID}, time.Now()); err != nil {
+			err = imp.persistMessages(ctx, convID, sourceID, collected[:convCount], conversationBatch{
+				key:  func(id string) string { return channelSourceMessageID(team.ID, ch.ID, id) },
+				opts: channelOpts, complete: &channelComplete, channel: true,
+			}, sum)
+			if err != nil {
 				return err
 			}
 
-			// A canceled reply link or auxiliary write only counts as an
-			// item error. Stop before the delta advances: a checkpoint past
-			// those messages would never re-collect them.
-			if err := ctx.Err(); err != nil {
-				return err
-			}
 			if snapshotComplete && channelComplete {
 				present := make(map[string]struct{}, len(collected))
 				for _, gm := range collected {
@@ -763,7 +710,7 @@ func (imp *Importer) syncChannels(ctx context.Context, sourceID, syncID int64, o
 			if channelComplete && newDelta != "" {
 				state.SetChannelDelta(key, newDelta)
 			}
-			imp.enqueueEmbeddings(ctx, opts, sum, persistedIDs)
+
 			sum.ChannelsProcessed++
 
 			// Emit per-conversation progress.
@@ -1050,8 +997,6 @@ func (imp *Importer) refreshMembership(
 	return roster.memberCount
 }
 
-var errDeletionUnsaved = errors.New("teams deletion not saved")
-
 // recordDeletionFailure counts a deletion that could not be saved and names
 // the message in the run's failed items so the run reports what to retry.
 // It records with context.WithoutCancel(ctx) so a canceled run still keeps
@@ -1068,8 +1013,8 @@ func (imp *Importer) recordDeletionFailure(ctx context.Context, sum *ImportSumma
 	})
 }
 
-// persistMessage returns the internal ID and whether the message is new.
-func (imp *Importer) persistMessage(ctx context.Context, convID, sourceID int64, sourceMessageID string, gm *ChatMessage, opts ImportOptions, sum *ImportSummary, toRecips []recipientRef) (int64, bool, error) {
+func (imp *Importer) writeMessage(ctx context.Context, convID, sourceID int64, p *preparedMessage, sum *ImportSummary, toRecips []recipientRef) (int64, bool, error) {
+	gm, sourceMessageID := p.gm, p.key
 	if gm.DeletedDateTime == nil {
 		if err := imp.store.ClearMessageDeletedFromSourceContext(ctx, sourceID, sourceMessageID); err != nil {
 			return 0, false, err
@@ -1081,26 +1026,19 @@ func (imp *Importer) persistMessage(ctx context.Context, convID, sourceID int64,
 	}
 	if gm.DeletedDateTime != nil {
 		if err := imp.store.MarkMessageDeletedContext(ctx, sourceID, sourceMessageID); err != nil {
-			if reportErr := imp.recordDeletionFailure(ctx, sum, sourceMessageID, err); reportErr != nil {
-				return 0, false, fmt.Errorf("save deletion of Teams post %s: %w; record failure: %w", sourceMessageID, err, reportErr)
-			}
-			return 0, false, errDeletionUnsaved
+			return 0, false, err
 		}
 		return 0, false, nil
 	}
-	msg, text := mapMessage(gm, convID, sourceID, sourceMessageID)
-	if gm.From != nil {
-		pid, rerr := imp.res.resolve(ctx, identityOf(gm.From), convID)
-		if rerr != nil {
-			return 0, false, rerr
-		}
-		if pid != 0 {
-			msg.SenderID = sql.NullInt64{Int64: pid, Valid: true}
-		}
+	msg, text := mapMessage(gm, convID, sourceID, sourceMessageID, p.hostedCount)
+	if p.sender != 0 {
+		msg.SenderID = sql.NullInt64{Int64: imp.res.currentID(p.sender), Valid: true}
 	}
 	if msg.SenderID.Valid {
-		if err := imp.store.EnsureConversationParticipantContext(ctx, convID, msg.SenderID.Int64, "member"); err != nil {
-			sum.Errors++
+		if _, err := imp.auxiliaryWrite(ctx, sum, func() error {
+			return imp.store.EnsureConversationParticipantContext(ctx, convID, msg.SenderID.Int64, "member")
+		}); err != nil {
+			return 0, false, err
 		}
 	}
 	messageID, err := imp.store.UpsertMessageContext(ctx, &msg)
@@ -1112,17 +1050,16 @@ func (imp *Importer) persistMessage(ctx context.Context, convID, sourceID int64,
 		bodyHTML = sql.NullString{String: gm.Body.Content, Valid: true}
 	}
 	if err := imp.store.UpsertMessageBodyContext(ctx, messageID, sql.NullString{String: text, Valid: text != ""}, bodyHTML); err != nil {
-		return messageID, !exists, err
+		return 0, false, err
 	}
-	if imp.downloadInlineImages(ctx, messageID, gm.Body.Content, opts, sum) {
-		// The attachment rows are already replaced; refresh the message's
-		// attachment flags on every later exit, even after a cancel, so they
-		// match those rows.
-		defer func() {
-			if err := imp.store.RecomputeMessageAttachmentStatsContext(context.WithoutCancel(ctx), messageID); err != nil {
-				sum.Errors++
-			}
-		}()
+	if p.inline != nil {
+		if ok, err := imp.auxiliaryWrite(ctx, sum, func() error {
+			return imp.store.ReplaceMessageInlineAttachments(ctx, messageID, p.inline.refs, p.inline.preserveLegacy)
+		}); err != nil {
+			return 0, false, err
+		} else if ok {
+			sum.InlineImagesCopied += p.inline.copied
+		}
 	}
 	// Archive the exact original message JSON. gm.Raw is captured verbatim at
 	// decode time (ChatMessage.UnmarshalJSON), so it preserves every Graph field
@@ -1132,21 +1069,23 @@ func (imp *Importer) persistMessage(ctx context.Context, convID, sourceID int64,
 	if len(raw) == 0 {
 		marshaled, marshalErr := json.Marshal(gm, json.Deterministic(true))
 		if marshalErr != nil {
-			return messageID, !exists, fmt.Errorf("marshal teams message raw archive: %w", marshalErr)
+			return 0, false, fmt.Errorf("marshal teams message raw archive: %w", marshalErr)
 		}
 		raw = marshaled
 	}
 	if len(raw) > 0 {
 		if err := imp.store.UpsertMessageRawWithFormatContext(ctx, messageID, raw, "teams_json"); err != nil {
-			return messageID, !exists, fmt.Errorf("archive teams message raw: %w", err)
+			return 0, false, fmt.Errorf("archive teams message raw: %w", err)
 		}
 	}
 	senderName := ""
 	if id := identityOf(gm.From); id != nil {
 		senderName = id.DisplayName
 	}
-	if err := imp.store.UpsertFTSContext(ctx, messageID, msg.Subject.String, text, senderName, "", ""); err != nil {
-		sum.Errors++
+	if _, err := imp.auxiliaryWrite(ctx, sum, func() error {
+		return imp.store.UpsertFTSContext(ctx, messageID, msg.Subject.String, text, senderName, "", "")
+	}); err != nil {
+		return 0, false, err
 	}
 
 	// Capture the sender participant ID for filtering "to" rows.
@@ -1161,8 +1100,10 @@ func (imp *Importer) persistMessage(ctx context.Context, convID, sourceID int64,
 			fromNames = append(fromNames, "")
 		}
 	}
-	if err := imp.store.ReplaceMessageRecipientsContext(ctx, messageID, "from", fromIDs, fromNames); err != nil {
-		sum.Errors++
+	if _, err := imp.auxiliaryWrite(ctx, sum, func() error {
+		return imp.store.ReplaceMessageRecipientsContext(ctx, messageID, "from", fromIDs, fromNames)
+	}); err != nil {
+		return 0, false, err
 	}
 
 	// Write "to" rows (all members except the sender). nil means member lookup
@@ -1181,57 +1122,31 @@ func (imp *Importer) persistMessage(ctx context.Context, convID, sourceID int64,
 			toNames = append(toNames, r.Name)
 		}
 		toIDs, toNames = dedupRecipients(toIDs, toNames)
-		if err := imp.store.ReplaceMessageRecipientsContext(ctx, messageID, "to", toIDs, toNames); err != nil {
-			sum.Errors++
+		if _, err := imp.auxiliaryWrite(ctx, sum, func() error { return imp.store.ReplaceMessageRecipientsContext(ctx, messageID, "to", toIDs, toNames) }); err != nil {
+			return 0, false, err
 		}
 	}
 
 	// Write "mention" rows.
-	var mentionIDs []int64
-	var mentionNames []string
-	for i := range gm.Mentions {
-		m := &gm.Mentions[i]
-		if m.Mentioned == nil {
-			continue
-		}
-		id := identityOf(m.Mentioned)
-		if id == nil {
-			continue
-		}
-		pid, rerr := imp.res.resolve(ctx, id, convID)
-		if rerr != nil || pid == 0 {
-			continue
-		}
-		mentionIDs = append(mentionIDs, pid)
-		mentionNames = append(mentionNames, id.DisplayName)
-	}
+	mentionIDs, mentionNames := p.mentions, p.names
 	// A later mention can merge an earlier one into another participant.
 	for i, pid := range mentionIDs {
 		mentionIDs[i] = imp.res.currentID(pid)
 	}
 	mentionIDs, mentionNames = dedupRecipients(mentionIDs, mentionNames)
-	if err := imp.store.ReplaceMessageRecipientsContext(ctx, messageID, "mention", mentionIDs, mentionNames); err != nil {
-		sum.Errors++
+	if _, err := imp.auxiliaryWrite(ctx, sum, func() error {
+		return imp.store.ReplaceMessageRecipientsContext(ctx, messageID, "mention", mentionIDs, mentionNames)
+	}); err != nil {
+		return 0, false, err
 	}
 
-	reactions := make([]store.ReactionRef, 0, len(gm.Reactions))
-	for _, rc := range gm.Reactions {
-		pid, _ := imp.res.resolve(ctx, identityOf(rc.User), convID)
-		if pid != 0 {
-			reactions = append(reactions, store.ReactionRef{
-				ParticipantID: pid,
-				Type:          rc.ReactionType,
-				Value:         rc.ReactionType,
-				CreatedAt:     rc.CreatedDateTime,
-			})
-		}
-	}
+	reactions := p.reactions
 	for i := range reactions {
 		reactions[i].ParticipantID = imp.res.currentID(reactions[i].ParticipantID)
 	}
-	if err := imp.store.ReplaceReactionsContext(ctx, messageID, reactions); err != nil {
-		sum.Errors++
-	} else {
+	if ok, err := imp.auxiliaryWrite(ctx, sum, func() error { return imp.store.ReplaceReactionsContext(ctx, messageID, reactions) }); err != nil {
+		return 0, false, err
+	} else if ok {
 		sum.ReactionsAdded += int64(len(reactions))
 	}
 
@@ -1260,10 +1175,13 @@ func (imp *Importer) persistMessage(ctx context.Context, convID, sourceID int64,
 			SourceAttachmentID: "teams:link:" + attachmentID,
 		})
 	}
-	if err := imp.store.ReplaceMessageLinkAttachments(messageID, linkAttachments); err != nil {
-		sum.Errors++
-	} else {
+	if ok, err := imp.auxiliaryWrite(ctx, sum, func() error { return imp.store.ReplaceMessageLinkAttachmentsContext(ctx, messageID, linkAttachments) }); err != nil {
+		return 0, false, err
+	} else if ok {
 		sum.AttachmentsFound += int64(len(linkAttachments))
+	}
+	if _, err := imp.auxiliaryWrite(ctx, sum, func() error { return imp.store.RecomputeMessageAttachmentStatsContext(ctx, messageID) }); err != nil {
+		return 0, false, err
 	}
 	return messageID, !exists, nil
 }
@@ -1341,24 +1259,39 @@ func hostedFetchPath(baseURL, rawURL string) string {
 	return p
 }
 
-// downloadInlineImages scans bodyHTML for Graph hostedContents $value URLs and
-// replaces the message's Teams-managed inline attachment rows with the current
-// set. If any current hosted image cannot be fetched, existing rows are
-// preserved so a transient Graph failure does not erase already-downloaded
-// media.
+type inlineImages struct {
+	refs           []store.AttachmentRef
+	preserveLegacy bool
+	copied         int64
+}
+
+// Backfill runs independently of the page writer.
 func (imp *Importer) downloadInlineImages(ctx context.Context, messageID int64, bodyHTML string, opts ImportOptions, sum *ImportSummary) bool {
-	raws := hostedRe.FindAllString(bodyHTML, -1)
-	if len(raws) == 0 {
-		if err := imp.store.ReplaceMessageInlineAttachments(ctx, messageID, nil, false); err != nil {
-			sum.Errors++
-			return false
-		}
-		return true
+	images := imp.prepareInlineImages(ctx, messageID, hostedRe.FindAllString(bodyHTML, -1), opts, sum)
+	if images == nil {
+		return false
 	}
-	existing, err := imp.store.MessageTeamsInlineAttachments(ctx, messageID)
-	if err != nil {
+	if err := imp.store.ReplaceMessageInlineAttachments(ctx, messageID, images.refs, images.preserveLegacy); err != nil {
 		sum.Errors++
 		return false
+	}
+	sum.InlineImagesCopied += images.copied
+	return true
+}
+
+// A nil result preserves existing rows when the replacement cannot be prepared.
+func (imp *Importer) prepareInlineImages(ctx context.Context, messageID int64, raws []string, opts ImportOptions, sum *ImportSummary) *inlineImages {
+	if len(raws) == 0 {
+		return &inlineImages{}
+	}
+	var existing map[string]store.AttachmentRef
+	if messageID != 0 {
+		var err error
+		existing, err = imp.store.MessageTeamsInlineAttachments(ctx, messageID)
+		if err != nil {
+			sum.Errors++
+			return nil
+		}
 	}
 	policy := opts.MediaPolicy
 	maxBytes := policy.MaxBytes
@@ -1383,7 +1316,7 @@ func (imp *Importer) downloadInlineImages(ctx context.Context, messageID int64, 
 		fetchPath := hostedFetchPath(imp.client.BaseURL(), raw)
 		if fetchPath == "" {
 			sum.Errors++
-			return false
+			return nil
 		}
 		sourceAttachmentID := "teams:inline:" + fetchPath
 		if previous, ok := existing[sourceAttachmentID]; ok && previous.ContentHash != "" {
@@ -1451,12 +1384,7 @@ func (imp *Importer) downloadInlineImages(ctx context.Context, messageID int64, 
 		})
 		copied++
 	}
-	if err := imp.store.ReplaceMessageInlineAttachments(ctx, messageID, refs, !replacementComplete); err != nil {
-		sum.Errors++
-		return false
-	}
-	sum.InlineImagesCopied += copied
-	return true
+	return &inlineImages{refs: refs, preserveLegacy: !replacementComplete, copied: copied}
 }
 
 // identityOf extracts the primary Identity from an IdentitySet,

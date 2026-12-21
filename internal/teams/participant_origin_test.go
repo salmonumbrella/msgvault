@@ -63,9 +63,9 @@ func TestTeamsTeamRosterFetchDoesNotAdmitRichIdentity(t *testing.T) {
 	assertions.Equal("teams-roster@example.test", imp.res.mail["synthetic-object"], "Cold replay cannot replace admitted mail cache")
 	now := time.Now().UTC()
 	message := &ChatMessage{ID: "retained-message", CreatedDateTime: now, LastModifiedDateTime: now, From: &IdentitySet{User: &Identity{ID: "cold-sender@example.test", DisplayName: "Cold sender", UserIdentityType: "emailUser"}}, Body: MessageBody{ContentType: "text", Content: "Retained Teams text"}, Mentions: []Mention{{Mentioned: &IdentitySet{User: &Identity{ID: "synthetic-object", DisplayName: "Cold mention", UserIdentityType: "aadUser"}}}}, Reactions: []Reaction{{ReactionType: "like", CreatedDateTime: now, User: &IdentitySet{User: &Identity{ID: "cold-reactor@example.test", DisplayName: "Cold reactor", UserIdentityType: "emailUser"}}}}, Raw: []byte(`{"id":"retained-message","body":{"contentType":"text","content":"Retained Teams text"}}`)}
-	_, persisted, err := imp.persistMessage(t.Context(), room, src.ID, "retained-message", message, ImportOptions{}, &ImportSummary{}, nil)
+	err = imp.persistMessages(t.Context(), room, src.ID, []ChatMessage{*message}, conversationBatch{key: func(id string) string { return id }, complete: new(bool)}, &ImportSummary{})
 	requirements.NoError(err)
-	requirements.True(persisted)
+	requirements.Positive(messageIDBySourceMessageID(t, st, message.ID))
 	requirements.NoError(st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM participants WHERE email_address IN ('changed-cold@example.test','cold-sender@example.test','cold-reactor@example.test') OR display_name IN ('Changed cold name','Cold sender','Cold mention','Cold reactor')`).Scan(&rich))
 	assertions.Zero(rich, "cached roster and every message identity still require current origin admission")
 	archived, err := st.InspectMessage("retained-message")
