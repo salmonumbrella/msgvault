@@ -27,6 +27,7 @@ type draftComposeIntent struct {
 	Body        string
 	JSON        bool
 	// ConversationID selects a local chat draft instead of an IMAP draft.
+	Audience       string
 	ConversationID int64
 	ReplyTo        int64
 }
@@ -52,7 +53,7 @@ func parseDraftComposeArgs(args []string) (draftComposeIntent, error) {
 		}
 		name, value, hasValue := strings.Cut(nameValue, "=")
 		switch name {
-		case draftFromFlag, "account", "source-id", "subject", "body", "to", "cc", "bcc", "conversation", "reply-to":
+		case draftFromFlag, "account", "source-id", "subject", "body", "to", "cc", "bcc", "conversation", "reply-to", "audience":
 			if !hasValue {
 				if len(rest) == 0 {
 					return invalidDraftComposeArgs("--%s requires a value", name)
@@ -82,6 +83,11 @@ func parseDraftComposeArgs(args []string) (draftComposeIntent, error) {
 					return invalidDraftComposeArgs("source ID must be a positive integer")
 				}
 				intent.SourceID, intent.SourceIDSet, sourceIDSet = id, true, true
+			case "audience":
+				if intent.Audience != "" || strings.TrimSpace(value) == "" {
+					return invalidDraftComposeArgs("--audience must be given once as customer or private-note")
+				}
+				intent.Audience = value
 			case "conversation", "reply-to":
 				id, parseErr := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 				if parseErr != nil || id <= 0 {
@@ -143,6 +149,9 @@ func parseDraftComposeArgs(args []string) (draftComposeIntent, error) {
 			return invalidDraftComposeArgs("--conversation cannot be combined with --from, --account, --source-id, --subject, --to, --cc, or --bcc")
 		}
 		return intent, nil
+	}
+	if intent.Audience != "" {
+		return invalidDraftComposeArgs("--audience requires --conversation")
 	}
 	if intent.ReplyTo != 0 {
 		return invalidDraftComposeArgs("--reply-to requires --conversation")

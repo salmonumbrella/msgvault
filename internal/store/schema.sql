@@ -2270,7 +2270,10 @@ CREATE TABLE IF NOT EXISTS chat_drafts (
     body TEXT NOT NULL,
     revision INTEGER NOT NULL CHECK (revision > 0),
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    audience TEXT,
+    contact_id INTEGER,
+    channel TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_drafts_source

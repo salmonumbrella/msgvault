@@ -123,6 +123,30 @@ runs resume that saved work until it completes. If you omit the profile
 argument, commands select all configured profiles, and a failing profile or
 inbox does not stop healthy ones from being processed.
 
+## Draft a reply or private note
+
+Use the local conversation ID. Choose `customer` for a reply or `private-note`
+for an internal note. Both stay in msgvault. Nothing is sent to Chatwoot.
+
+```bash
+msgvault draft-compose --conversation 42 --audience customer --body 'Thanks for the details.'
+msgvault draft-compose --conversation 42 --audience private-note --body 'Check the replacement date.'
+msgvault draft-get --conversation 42
+msgvault draft-get <draft-id>
+msgvault draft-edit <draft-id> --revision 1 --body 'Check the order date.'
+msgvault draft-delete <draft-id> --revision 2
+```
+
+Use the current revision to edit or discard a draft. To change the audience,
+discard the draft and create another. An optional `--reply-to` refers to a local
+message in the same conversation and never chooses the audience.
+
+Check the account, inbox, conversation, contact ID, channel and audience in
+the draft output. Contact and channel reflect the archive at creation time.
+Older imports and restricted grants may show them as `unknown` or omit them
+from JSON. No command checks the live destination. Add `--validate-only` to
+check a proposed draft and see lint results without saving it.
+
 ## Find voice notes and calls
 
 When Chatwoot provides voice-note transcripts, you can search them alongside
