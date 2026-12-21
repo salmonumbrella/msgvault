@@ -58,12 +58,11 @@ func restoreMSMailDraftEnvelope(raw []byte, message *msgmime.Message) error {
 	}{
 		{"From", &message.From}, {"To", &message.To}, {"Cc", &message.Cc}, {"Bcc", &message.Bcc},
 	} {
-		value := wire.Header.Get(field.name)
-		if value == "" {
+		addresses, err := wire.Header.AddressList(field.name)
+		if errors.Is(err, mail.ErrHeaderNotPresent) {
 			*field.dst = nil
 			continue
 		}
-		addresses, err := mail.ParseAddressList(value)
 		if err != nil {
 			return fmt.Errorf("parse draft %s: %w", field.name, err)
 		}
@@ -73,6 +72,16 @@ func restoreMSMailDraftEnvelope(raw []byte, message *msgmime.Message) error {
 		}
 	}
 	return nil
+}
+
+// net/mail removes local-part quotes. Format only at output time because
+// draft lint already formats the parsed addresses itself.
+func formatMSMailDraftRecipients(message *msgmime.Message) {
+	for _, recipients := range [][]msgmime.Address{message.To, message.Cc, message.Bcc} {
+		for i := range recipients {
+			recipients[i].Email = draftMailbox(recipients[i].Email)
+		}
+	}
 }
 
 func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyTarget, draft imaplib.ReplyDraft, asJSON bool, emit func(api.CLIRunEvent) error) error {
@@ -103,6 +112,7 @@ func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyT
 		return draftReplyError("invalid_from", errors.New("the signed-in primary Graph mailbox must match the source and sender"))
 	}
 	out := msmailDraftOutput{SourceID: source.ID, Warnings: target.lint.Warnings}
+	formatMSMailDraftRecipients(draft.Parsed)
 	receipt, err := client.CreateDraft(ctx, draft.Parsed)
 	if err != nil {
 		out.Status = "remote_unknown"
@@ -161,6 +171,7 @@ func emitMSMailDraft(emit func(api.CLIRunEvent) error, stream string, asJSON boo
 			if err := restoreMSMailDraftEnvelope(raw, parsed); err != nil {
 				return draftReplyError("draft_read_failed", err)
 			}
+			formatMSMailDraftRecipients(parsed)
 		}
 		out.Content = &parsed.BodyText
 	}

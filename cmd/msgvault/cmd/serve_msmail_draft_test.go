@@ -275,10 +275,15 @@ func TestMSMailDraftCompose(t *testing.T) {
 }
 
 func TestMSMailDraftRecipientOnly(t *testing.T) {
-	const owner = "Owner@example.test"
+	const (
+		owner = "Owner@example.test"
+		to    = `"Sales Team"@example.test`
+		cc    = `"Copy Desk"@example.test`
+		bcc   = `"Blind Copy"@example.test`
+	)
 	f := newMSMailDraftFixture(t, owner, func(payload map[string]any) {
-		assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"name": "Zoë", "address": "Sales@example.test"}}}, payload["toRecipients"])
-		for role, address := range map[string]string{"ccRecipients": "CopyDesk@example.test", "bccRecipients": "BlindCopy@example.test"} {
+		assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"name": "Zoë", "address": to}}}, payload["toRecipients"])
+		for role, address := range map[string]string{"ccRecipients": cc, "bccRecipients": bcc} {
 			assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"address": address}}}, payload[role])
 		}
 	})
@@ -286,11 +291,18 @@ func TestMSMailDraftRecipientOnly(t *testing.T) {
 	a.msmailDraftPolicy = []config.GmailDraftSource{{SourceID: f.source.ID, Enabled: true}}
 	writeGraphMailScopes(t, f.tokenPath, microsoft.GraphMailWriteScopes())
 	args := []string{"draft-compose", "--source-id", strconv.FormatInt(f.source.ID, 10),
-		"--to", "Zoë <Sales@example.test>", "--cc", "CopyDesk@example.test", "--bcc", "BlindCopy@example.test"}
+		"--to", "Zoë <" + to + ">", "--cc", cc, "--bcc", bcc}
+	_, err := lintRun(t, a, nil, append(args, "--subject", "=?UTF-8?Q?Hello?=")...)
+	var coded *api.CLIRunCodedError
+	require.ErrorAs(t, err, &coded)
+	assert.Equal(t, "invalid_compose_metadata", coded.Code)
+	assert.ErrorContains(t, coded.Err, "cannot preserve this subject")
+	assert.Zero(t, f.requests.Load())
+
 	events, err := lintRun(t, a, nil, append(args, "--validate-only")...)
 	require.NoError(t, err)
 	require.NotEmpty(t, events)
-	assert.Contains(t, events[0].Data, "to: Sales@example.test\ncc: CopyDesk@example.test\nbcc: BlindCopy@example.test\n")
+	assert.Contains(t, events[0].Data, "to: "+to+"\ncc: "+cc+"\nbcc: "+bcc+"\n")
 	assert.Zero(t, f.requests.Load())
 
 	events, err = lintRun(t, a, nil, append(args, "--json")...)
@@ -301,7 +313,7 @@ func TestMSMailDraftRecipientOnly(t *testing.T) {
 	events, err = lintRun(t, a, nil, "draft-get", id)
 	require.NoError(t, err)
 	require.NotEmpty(t, events)
-	assert.Contains(t, events[0].Data, "From: Owner@example.test\nTo: Zoë <Sales@example.test>\nCc: CopyDesk@example.test\nBcc: BlindCopy@example.test\n")
+	assert.Contains(t, events[0].Data, "From: "+owner+"\nTo: Zoë <"+to+">\nCc: "+cc+"\nBcc: "+bcc+"\n")
 	t.Run("empty content", func(t *testing.T) {
 		events, err := lintRun(t, a, nil, "draft-get", id, "--json")
 		require.NoError(t, err)
