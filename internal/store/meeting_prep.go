@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -126,7 +127,7 @@ func (s *Store) prepareAttendees(ctx context.Context, result MeetingPrep, attend
 		}
 	}
 	// Google self identifies the calendar copy, which can be a subscription.
-	useSelf := len(domains) == 0
+	useSelf := format == calevent.MSGraphRawFormat || len(domains) == 0
 	fallbackSelf := false
 	if format == gcalmodel.RawFormat {
 		useSelf = source.Primary || source.CalendarID == "primary"
@@ -325,6 +326,7 @@ func (r *MeetingPrepExclusions) guestCandidates(attendees []calevent.Attendee, k
 		default:
 			if i, ok := positions[a.Email]; ok {
 				r.Duplicates++
+				candidates[i].DisplayName = cmp.Or(candidates[i].DisplayName, a.DisplayName)
 				candidates[i].RSVP = strongerRSVP(candidates[i].RSVP, a.RSVP)
 				continue
 			}
@@ -351,8 +353,9 @@ func (s *Store) meetingGuestMatches(ctx context.Context, matches map[string]*per
 			matches[address] = nil
 			continue
 		}
-		// Phone normalization discards letters, including those in handles.
-		if strings.IndexFunc(address, func(r rune) bool {
+		// Account identities can be numeric handles. Require an explicit
+		// international prefix before normalizing a standalone phone.
+		if !strings.HasPrefix(address, "+") || strings.IndexFunc(address, func(r rune) bool {
 			return !unicode.IsDigit(r) && !unicode.IsSpace(r) && !strings.ContainsRune("+().-", r)
 		}) >= 0 {
 			continue
@@ -420,6 +423,7 @@ func (r *MeetingPrep) selectCards(guests []MeetingGuest, domains map[string]bool
 			representative[ref] = i
 			continue
 		}
+		name := cmp.Or(guests[first].DisplayName, g.DisplayName)
 		reply := strongerRSVP(guests[first].RSVP, g.RSVP)
 		if internal(guests[first]) && !internal(*g) {
 			if includeInternal {
@@ -429,7 +433,9 @@ func (r *MeetingPrep) selectCards(guests []MeetingGuest, domains map[string]bool
 				representative[ref] = i
 			}
 		}
-		guests[representative[ref]].RSVP = reply
+		selected := &guests[representative[ref]]
+		selected.DisplayName = cmp.Or(selected.DisplayName, name)
+		selected.RSVP = reply
 	}
 	var order, colleagues []int
 	for i, ref := range refs {

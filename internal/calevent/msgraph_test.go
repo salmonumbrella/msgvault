@@ -296,7 +296,7 @@ func TestGraphAllDayDateReadsConvertedBounds(t *testing.T) {
 }
 
 func TestGraphBriefEvidenceIgnoresUnrelatedFields(t *testing.T) {
-	day, reply, err := GraphBriefEvidence([]byte(`{"isAllDay":false,"responseStatus":{"response":"tentativelyAccepted"},"exceptionOccurrences":[{"attendees":{}}]}`))
+	day, reply, err := GraphBriefEvidence([]byte(`{"isAllDay":false,"responseStatus":{"response":"tentativelyAccepted"},"exceptionOccurrences":[{"id":"edit","type":"exception","seriesMasterId":"weekly","originalStart":"2027-01-12T14:00:00Z","attendees":[{"emailAddress":{"address":"guest@example.com"}}]}]}`))
 	require.NoError(t, err)
 	require.NotNil(t, day)
 	assert.False(t, *day)

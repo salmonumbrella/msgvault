@@ -77,23 +77,6 @@ func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCanc
 		return CalendarOccurrence{}, err
 	}
 	rows := []CalendarEventRow{row}
-	// A Graph master can record cancellation before sync marks the old
-	// edit deleted. The deletion flag alone is never sufficient.
-	if allowCancelled && row.Event.Kind == calendarExceptionKind && row.Event.Original != nil && row.Event.Status != calendarCancelledStatus {
-		master, err := s.meetingSameSourceSeries(ctx, row.SourceID, row.Event.SeriesProviderID, &budget)
-		if err != nil {
-			return CalendarOccurrence{}, err
-		}
-		if slices.ContainsFunc(master.Event.Recurrence, graphExDate) {
-			excluded, err := s.graphOccurrenceCancelled(ctx, master, *row.Event.Original)
-			if err != nil {
-				return CalendarOccurrence{}, err
-			}
-			if excluded {
-				row.Event.Status = calendarCancelledStatus
-			}
-		}
-	}
 	// Prep needs only the cancellation decision. A sparse tombstone may
 	// have no bounds to expand, but its direct reference is already validated.
 	if allowCancelled && row.Event.Kind != calendarSeriesKind && row.Event.Status == calendarCancelledStatus {
@@ -132,21 +115,51 @@ func (s *Store) calendarOccurrence(ctx context.Context, rawRef string, allowCanc
 		} else {
 			page, err = s.meetingExpandWindow(ctx, rows, from, to, &budget)
 		}
-	} else if row.Event.Start != nil {
-		page, err = s.meetingExpandWindow(ctx, rows, row.Event.Start.Add(-24*time.Hour), row.Event.Start.Add(24*time.Hour), &budget)
-	} else if identity != (calrecur.Identity{}) {
-		// Expand sparse recurring-event exceptions (such as cancellations with
-		// originalStartTime and no start/end) together with their related master
-		// so inherited occurrence bounds and metadata are populated.
-		at, parseErr := meetingIdentityTime(identity)
-		if parseErr != nil {
-			return CalendarOccurrence{}, fmt.Errorf("%w: invalid occurrence date", ErrInvalidActivityRequest)
-		}
-		page, err = s.meetingExpandWindow(ctx, rows, at.Add(-48*time.Hour), at.Add(48*time.Hour), &budget)
-	} else if row.Event.End != nil {
-		page, err = s.meetingExpandWindow(ctx, rows, row.Event.End.Add(-24*time.Hour), row.Event.End.Add(24*time.Hour), &budget)
 	} else {
-		page, err = s.expandCalendarRows(ctx, rows, time.Time{}, time.Time{}, false, &budget)
+		var from, to time.Time
+		switch {
+		case row.Event.Start != nil:
+			from, to = row.Event.Start.Add(-24*time.Hour), row.Event.Start.Add(24*time.Hour)
+		case identity != (calrecur.Identity{}):
+			// Sparse exceptions inherit bounds from their series.
+			at, parseErr := meetingIdentityTime(identity)
+			if parseErr != nil {
+				return CalendarOccurrence{}, fmt.Errorf("%w: invalid occurrence date", ErrInvalidActivityRequest)
+			}
+			from, to = at.Add(-48*time.Hour), at.Add(48*time.Hour)
+		case row.Event.End != nil:
+			from, to = row.Event.End.Add(-24*time.Hour), row.Event.End.Add(24*time.Hour)
+		}
+		if allowCancelled && row.Event.Kind == calendarExceptionKind && row.Event.Original != nil {
+			rows, err = s.meetingRelatedRows(ctx, rows, from, to, &budget)
+			if err != nil {
+				return CalendarOccurrence{}, err
+			}
+			// Graph can cancel an edit before sync marks it deleted.
+			// Check the master already loaded for expansion.
+			for _, master := range rows {
+				if master.Event.Kind != calendarSeriesKind || !slices.ContainsFunc(master.Event.Recurrence, graphExDate) {
+					continue
+				}
+				excluded, err := s.graphOccurrenceCancelled(ctx, master, *row.Event.Original)
+				if err != nil {
+					return CalendarOccurrence{}, err
+				}
+				if excluded {
+					occ, _ := untimedMeetingCopy(row)
+					occ.Ref, occ.Status = key.ref(), calendarCancelledStatus
+					return occ, nil
+				}
+			}
+			page, err = s.expandCalendarRows(ctx, rows, from, to, false, &budget)
+			if err == nil && budget < 0 {
+				return CalendarOccurrence{}, calendarRecurrenceBudgetError()
+			}
+		} else if from.IsZero() && to.IsZero() {
+			page, err = s.expandCalendarRows(ctx, rows, from, to, false, &budget)
+		} else {
+			page, err = s.meetingExpandWindow(ctx, rows, from, to, &budget)
+		}
 	}
 	if err != nil {
 		return CalendarOccurrence{}, err

@@ -84,7 +84,7 @@ func TestPrepareMeetingOccurrence(t *testing.T) {
 	data, master := calendarFixture(t, st, "weekly", `{"id":"weekly","start":{"dateTime":"2027-03-02T17:00:00Z"},"end":{"dateTime":"2027-03-02T18:00:00Z"},"recurrence":["RRULE:FREQ=WEEKLY;COUNT=3"]}`)
 	require.NoError(t, st.AddAccountIdentity(data.Message.SourceID, "alias@team.example", "manual"))
 	_, cancel := calendarFixture(t, st, "cancel", `{"id":"cancel","status":"cancelled","recurringEventId":"weekly","originalStartTime":{"dateTime":"2027-03-09T17:00:00Z"}}`)
-	_, single := calendarFixture(t, st, "single", `{"id":"single","status":"cancelled"}`)
+	_, single := calendarFixture(t, st, "single", `{"id":"single","status":"cancelled","attendees":[{"email":"person@example.com"}]}`)
 	_, day := calendarFixture(t, st, "day", `{"id":"day","start":{"date":"2027-03-03"},"end":{"date":"2027-03-04"},"attendees":[{"self":true,"responseStatus":"declined"}]}`)
 	calendarFixture(t, st, "edit", `{"id":"edit","recurringEventId":"weekly","originalStartTime":{"dateTime":"2027-03-16T17:00:00Z"},"start":{"dateTime":"2027-03-16T18:00:00Z"},"end":{"dateTime":"2027-03-16T19:00:00Z"},"attendees":[{"email":"ALIAS@team.example","responseStatus":"declined"}]}`)
 	// Only the master and requested edit should consume the read budget.
@@ -99,7 +99,7 @@ func TestPrepareMeetingOccurrence(t *testing.T) {
 		id          int64
 		key, reason string
 	}{
-		{single, "", "cancelled"}, {cancel, "", "cancelled"}, {master, "@20270309T170000Z", "cancelled"}, {day, "", "all_day"}, {master, "@20270316T170000Z", "declined_by_owner"},
+		{cancel, "", "cancelled"}, {master, "@20270309T170000Z", "cancelled"}, {day, "", "all_day"}, {master, "@20270316T170000Z", "declined_by_owner"},
 	} {
 		p, err := st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d%s", tc.id, tc.key), false)
 		require.NoError(t, err)
@@ -116,27 +116,49 @@ func TestPrepareMeetingOccurrence(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "no_eligible_people", p.Decision)
 	assert.Equal(t, []string{"unknown_owner_response"}, p.Warnings)
-}
 
-func TestPrepareMeetingReusesOccurrence(t *testing.T) {
-	st := newRFC822IDBackfillBackendStore(t)
-	_, id := calendarFixture(t, st, "single", `{"id":"single","status":"cancelled","attendees":[{"email":"person@example.com"}]}`)
-	calendarFixture(t, st, "other", `{"id":"other","start":{"dateTime":"2027-03-02T17:00:00Z"},"end":{"dateTime":"2027-03-02T18:00:00Z"},"recurrence":["RRULE:FREQ=WEEKLY;COUNT=2"]}`)
-	reader := &calendarQueryReader{SQLReader: st.db.DB}
-	ctx := WithReadSnapshotReaderContext(t.Context(), st.db.DB, reader)
-	ref := fmt.Sprintf("evt:%d", id)
-	parsed, err := ParseMeetingLinkRef(ref)
-	require.NoError(t, err)
-	budget := 1
-	_, err = st.meetingOccurrenceKey(ctx, endpointFromRef(parsed), &budget)
-	require.NoError(t, err)
-	keyReads := len(reader.queries)
-	reader.queries = nil
-	p, err := st.PrepareMeetingContext(ctx, ref, false)
-	require.NoError(t, err)
-	assert.Equal(t, "cancelled", p.Skipped)
-	// The mailbox is the only additional read before a cancellation decision.
-	assert.LessOrEqual(t, len(reader.queries), keyReads+1)
+	t.Run("standalone cancellation", func(t *testing.T) {
+		reader := &calendarQueryReader{SQLReader: st.db.DB}
+		ctx := WithReadSnapshotReaderContext(t.Context(), st.db.DB, reader)
+		ref := fmt.Sprintf("evt:%d", single)
+		parsed, err := ParseMeetingLinkRef(ref)
+		require.NoError(t, err)
+		budget := 1
+		_, err = st.meetingOccurrenceKey(ctx, endpointFromRef(parsed), &budget)
+		require.NoError(t, err)
+		keyReads := len(reader.queries)
+		reader.queries = nil
+		p, err := st.PrepareMeetingContext(ctx, ref, false)
+		require.NoError(t, err)
+		assert.Equal(t, "cancelled", p.Skipped)
+		assert.Empty(t, p.CardRefs)
+		// The mailbox is the only additional read before a cancellation decision.
+		assert.LessOrEqual(t, len(reader.queries), keyReads+1)
+	})
+
+	t.Run("all-day series", func(t *testing.T) {
+		_, id := calendarFixture(t, st, "day-series", `{"id":"day-series","start":{"date":"2027-03-03"},"end":{"date":"2027-03-04"},"recurrence":["RRULE:FREQ=WEEKLY;COUNT=3"]}`)
+		var cancellations []int64
+		for _, date := range []string{"2027-03-10", "2027-03-17"} {
+			_, cancel := calendarFixture(t, st, date, fmt.Sprintf(`{"id":%q,"recurringEventId":"day-series","status":"cancelled","originalStartTime":{"date":%q}}`, date, date))
+			cancellations = append(cancellations, cancel)
+		}
+		ref, err := ParseMeetingLinkRef(fmt.Sprintf("evt:%d@20270310", id))
+		require.NoError(t, err)
+		budget := 2
+		key, err := st.meetingOccurrenceKey(t.Context(), endpointFromRef(ref), &budget)
+		require.NoError(t, err)
+		assert.Equal(t, cancellations[0], key.ID)
+
+		reader := &calendarQueryReader{SQLReader: st.db.DB}
+		ctx := WithReadSnapshotReaderContext(t.Context(), st.db.DB, reader)
+		p, err := st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d@20270303", id), false)
+		require.NoError(t, err)
+		assert.Equal(t, "all_day", p.Skipped)
+		queries := strings.Join(reader.queries, "\n")
+		assert.Equal(t, 1, strings.Count(queries, "sync_config"))
+		assert.NotContains(t, queries, "message_raw")
+	})
 }
 
 func TestPrepareMeetingGraphCancelledOccurrence(t *testing.T) {
@@ -427,13 +449,15 @@ func TestPrepareMeetingServiceContacts(t *testing.T) {
 	p, err := st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d", id), false)
 	require.NoError(t, err)
 	assert.Equal(t, []string{fmt.Sprintf("person:%d", want)}, p.CardRefs)
-	matches := map[string]*personCreateMatches{"person@example.com": nil}
 	for _, n := range []int{500, 501, 1001} {
+		// The saved address sorts last, including in each partial batch.
+		matches := map[string]*personCreateMatches{"person@example.com": nil}
 		for len(matches) < n {
 			matches[fmt.Sprintf("guest%d@example.com", len(matches))] = nil
 		}
 		_, err := st.meetingGuestMatches(ctx, matches, nil)
 		require.NoError(t, err)
+		require.NotNil(t, matches["person@example.com"])
 		assert.True(t, matches["person@example.com"].people[want])
 		assert.Len(t, matches, n)
 
@@ -446,40 +470,36 @@ func TestPrepareMeetingServiceContacts(t *testing.T) {
 			"SELECT COUNT(*) FROM person_contact_points WHERE "+filter, args...).Scan(&count))
 		assert.Equal(t, 2, count)
 	}
+
+	for i, phone := range []string{"+1 (202) 555-0123", "+1 (202) 555-0199"} {
+		person := inferencePerson(t, st, fmt.Sprintf("saved%d@example.com", i))
+		_, err := st.AddPersonContactPointContext(ctx, person.ID, PersonContactPointInput{
+			AddressKind: ContactAddressPhone, ServiceSlug: new("telegram"), OriginalValue: phone,
+			Envelope: ValueEnvelopeInput{Source: ProvenanceUser},
+		})
+		require.NoError(t, err)
+		id, err := st.EnsureParticipantContext(ctx, fmt.Sprintf("observed%d@example.com", i), "Observed", "example.com")
+		require.NoError(t, err)
+		_, err = st.RecordContactObservationContext(ctx, id, ParticipantContactObservationInput{
+			AddressKind: ContactAddressPhone, ServiceSlug: new("telegram"), OriginalValue: phone,
+			Envelope: ValueEnvelopeInput{Source: ProvenanceArchiveObservation},
+		})
+		require.NoError(t, err)
+	}
+	filter, args, err := st.serviceContactPredicate(ContactAddressPhone, []string{"+12025550123"})
+	require.NoError(t, err)
+	for _, table := range []string{"person_contact_points", "participant_contact_observations"} {
+		var phone string
+		var count int
+		query := "SELECT COUNT(*), MIN(original_value) FROM " + table + " WHERE address_kind = 'phone' AND " + filter
+		require.NoError(t, st.db.QueryRowContext(ctx, query, args...).Scan(&count, &phone))
+		assert.Equal(t, 1, count)
+		assert.Equal(t, "+1 (202) 555-0123", phone)
+	}
 }
 
 func meetingInvitation(attendees []string) string {
 	return fmt.Sprintf(`{"id":"event-example","start":{"dateTime":"2027-03-02T17:00:00Z"},"end":{"dateTime":"2027-03-02T18:00:00Z"},"attendees":[%s]}`, strings.Join(attendees, ","))
-}
-
-func TestPrepareMeetingGoogleCalendarSelf(t *testing.T) {
-	st := newRFC822IDBackfillBackendStore(t)
-	guest := inferencePerson(t, st, "person@example.com")
-	for _, tc := range []struct {
-		calendar, config string
-		primary          bool
-	}{
-		{"alias@team.example", `{"account_email":"me@team.example","calendar_id":"alias@team.example","primary":true,"access_role":"owner"}`, true},
-		{"shared@team.example", `{"account_email":"me@team.example","calendar_id":"shared@team.example","access_role":"reader"}`, false},
-	} {
-		raw := meetingInvitation([]string{
-			fmt.Sprintf(`{"email":%q,"self":true,"responseStatus":"declined"}`, tc.calendar),
-			`{"email":"person@example.com","responseStatus":"accepted"}`,
-		})
-		data, id := calendarFixture(t, st, "event-example", raw, tc.calendar)
-		require.NoError(t, st.UpdateSourceSyncConfig(t.Context(), data.Message.SourceID, tc.config))
-		require.NoError(t, st.AddAccountIdentity(data.Message.SourceID, "me@team.example", "manual"))
-		p, err := st.PrepareMeetingContext(t.Context(), fmt.Sprintf("evt:%d", id), false)
-		require.NoError(t, err)
-		if tc.primary {
-			assert.Equal(t, "declined_by_owner", p.Skipped)
-			assert.Empty(t, p.CardRefs)
-		} else {
-			assert.Equal(t, "prepare", p.Decision)
-			assert.Equal(t, 1, p.Excluded.DeclinedGuests)
-			assert.Equal(t, []string{fmt.Sprintf("person:%d", guest.ID)}, p.CardRefs)
-		}
-	}
 }
 
 func TestPrepareMeetingSelfEvidence(t *testing.T) {
@@ -517,6 +537,35 @@ func TestPrepareMeetingSelfEvidence(t *testing.T) {
 	assert.Equal(t, "guest@other.example", p.External[0].Email)
 	require.NoError(t, st.AddAccountIdentity(source, "alias@other.example", "manual"))
 	assert.Equal(t, "internal_only", read(primary).Decision)
+
+	t.Run("primary and shared calendars", func(t *testing.T) {
+		guest := inferencePerson(t, st, "person@example.com")
+		for _, tc := range []struct {
+			calendar, config string
+			primary          bool
+		}{
+			{"alias@team.example", `{"account_email":"me@team.example","calendar_id":"alias@team.example","primary":true,"access_role":"owner"}`, true},
+			{"shared@team.example", `{"account_email":"me@team.example","calendar_id":"shared@team.example","access_role":"reader"}`, false},
+		} {
+			raw := meetingInvitation([]string{
+				fmt.Sprintf(`{"email":%q,"self":true,"responseStatus":"declined"}`, tc.calendar),
+				`{"email":"person@example.com","responseStatus":"accepted"}`,
+			})
+			data, id := calendarFixture(t, st, "event-example", raw, tc.calendar)
+			require.NoError(t, st.UpdateSourceSyncConfig(t.Context(), data.Message.SourceID, tc.config))
+			require.NoError(t, st.AddAccountIdentity(data.Message.SourceID, "me@team.example", "manual"))
+			p, err := st.PrepareMeetingContext(t.Context(), fmt.Sprintf("evt:%d", id), false)
+			require.NoError(t, err)
+			if tc.primary {
+				assert.Equal(t, "declined_by_owner", p.Skipped)
+				assert.Empty(t, p.CardRefs)
+			} else {
+				assert.Equal(t, "prepare", p.Decision)
+				assert.Equal(t, 1, p.Excluded.DeclinedGuests)
+				assert.Equal(t, []string{fmt.Sprintf("person:%d", guest.ID)}, p.CardRefs)
+			}
+		}
+	})
 }
 
 func TestPrepareMeetingStandalonePhoneOwner(t *testing.T) {
@@ -531,7 +580,6 @@ func TestPrepareMeetingStandalonePhoneOwner(t *testing.T) {
 	raw := meetingInvitation([]string{
 		`{"email":"one@example.com"}`,
 		`{"email":"alias@other.example","responseStatus":"accepted"}`,
-		`{"email":"two@example.com"}`,
 	})
 	data, id := calendarFixture(t, st, "event-example", raw)
 	require.NoError(t, st.AddAccountIdentity(data.Message.SourceID, "user2025550123", "manual"))
@@ -541,14 +589,24 @@ func TestPrepareMeetingStandalonePhoneOwner(t *testing.T) {
 	assert.Zero(t, p.Excluded.Owners)
 	assert.Len(t, p.CardRefs, 1)
 
+	require.NoError(t, st.AddAccountIdentity(data.Message.SourceID, "2025550123", "manual"))
+	declined := strings.Replace(raw, "accepted", "declined", 1)
+	require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(declined), "gcal_json"))
+	p, err = st.PrepareMeetingContext(ctx, ref, false)
+	require.NoError(t, err)
+	assert.Equal(t, "prepare", p.Decision)
+	assert.Equal(t, 1, p.Excluded.DeclinedGuests)
+
+	require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(raw), "gcal_json"))
 	require.NoError(t, st.AddAccountIdentity(data.Message.SourceID, "+1 (202) 555-0123", "manual"))
 	p, err = st.PrepareMeetingContext(ctx, ref, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, p.Excluded.Owners)
-	assert.Len(t, p.External, 2)
+	require.Len(t, p.External, 1)
+	assert.Equal(t, "one@example.com", p.External[0].Email)
 	assert.Empty(t, p.CardRefs)
 	assert.Empty(t, p.Warnings)
-	require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(strings.Replace(raw, "accepted", "declined", 1)), "gcal_json"))
+	require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(declined), "gcal_json"))
 	p, err = st.PrepareMeetingContext(ctx, ref, false)
 	require.NoError(t, err)
 	assert.Equal(t, "declined_by_owner", p.Skipped)
@@ -589,10 +647,11 @@ func TestPrepareMeetingAliasReplies(t *testing.T) {
 	})
 	require.NoError(t, err)
 	for _, tc := range []struct{ internal, external string }{
-		{"tentative", "unknown"}, {"declined", "needsAction"},
+		{"tentative", `{"email":"guest@outside.example"}`},
+		{"declined", `{"email":"guest@outside.example","responseStatus":"needsAction"}`},
 	} {
-		work := fmt.Sprintf(`{"email":"guest@team.example","responseStatus":%q}`, tc.internal)
-		other := fmt.Sprintf(`{"email":"guest@outside.example","responseStatus":%q}`, tc.external)
+		work := fmt.Sprintf(`{"email":"guest@team.example","displayName":"Pat","responseStatus":%q}`, tc.internal)
+		other := tc.external
 		for _, pair := range [][]string{{work, other}, {other, work}} {
 			require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(meetingInvitation(pair)), "gcal_json"))
 			for _, include := range []bool{false, true} {
@@ -609,43 +668,75 @@ func TestPrepareMeetingAliasReplies(t *testing.T) {
 				require.Len(t, p.External, 1)
 				assert.Equal(t, "guest@outside.example", p.External[0].Email)
 				assert.Equal(t, "tentative", p.External[0].RSVP)
+				assert.Equal(t, "Pat", p.External[0].DisplayName)
 				assert.Equal(t, []string{fmt.Sprintf("person:%d", guest.ID)}, p.CardRefs)
 			}
 		}
 	}
-}
 
-func TestPrepareMeetingDuplicateReplies(t *testing.T) {
-	st := newRFC822IDBackfillBackendStore(t)
-	const missing = `{"email":"GUEST@example.com"}`
-	const declined = `{"email":"away@example.com","responseStatus":"declined"}`
-	_, id := calendarFixture(t, st, "event-example", calendarRaw)
-	for _, tc := range []struct{ status, want string }{
-		{"tentative", "tentative"}, {"needsAction", "needs_action"}, {"declined", "declined"},
-	} {
-		known := fmt.Sprintf(`{"email":"guest@example.com","responseStatus":%q}`, tc.status)
-		for _, pair := range [][]string{{missing, known}, {known, missing}} {
-			raw := meetingInvitation(append(pair, declined, declined))
-			require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(raw), "gcal_json"))
-			p, err := st.PrepareMeetingContext(t.Context(), fmt.Sprintf("evt:%d", id), false)
-			require.NoError(t, err)
-			assert.Equal(t, 2, p.Excluded.Duplicates)
-			if tc.want == "declined" {
-				assert.Empty(t, p.External)
-				assert.Equal(t, 2, p.Excluded.DeclinedGuests)
-				continue
+	t.Run("same address", func(t *testing.T) {
+		const missing = `{"email":"PAT@team.example"}`
+		const declined = `{"email":"away@example.com","responseStatus":"declined"}`
+		for _, tc := range []struct{ status, want string }{
+			{"tentative", "tentative"}, {"needsAction", "needs_action"}, {"declined", "declined"},
+		} {
+			known := fmt.Sprintf(`{"email":"pat@team.example","displayName":"Pat","responseStatus":%q}`, tc.status)
+			for _, pair := range [][]string{{missing, known}, {known, missing}} {
+				raw := meetingInvitation(append(pair, declined, declined))
+				require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(raw), "gcal_json"))
+				p, err := st.PrepareMeetingContext(t.Context(), fmt.Sprintf("evt:%d", id), false)
+				require.NoError(t, err)
+				assert.Equal(t, 2, p.Excluded.Duplicates)
+				if tc.want == "declined" {
+					assert.Empty(t, p.Internal)
+					assert.Equal(t, 2, p.Excluded.DeclinedGuests)
+					continue
+				}
+				assert.Equal(t, 1, p.Excluded.DeclinedGuests)
+				require.Len(t, p.Internal, 1)
+				assert.Equal(t, tc.want, p.Internal[0].RSVP)
+				assert.Equal(t, "Pat", p.Internal[0].DisplayName)
+				assert.Equal(t, "unknown", p.Internal[0].Match)
 			}
-			assert.Equal(t, 1, p.Excluded.DeclinedGuests)
-			require.Len(t, p.External, 1)
-			assert.Equal(t, tc.want, p.External[0].RSVP)
 		}
-	}
+	})
 }
 
-func TestPrepareMeetingGraphDeletedEdit(t *testing.T) {
+func TestPrepareMeetingGraphMailboxSelf(t *testing.T) {
 	st := newRFC822IDBackfillBackendStore(t)
 	ctx := t.Context()
-	const master = `{"id":"weekly","type":"seriesMaster","isAllDay":false,
+	const raw = `{"id":"invite","isAllDay":false,
+	"start":{"dateTime":"2027-03-09T14:00:00","timeZone":"UTC"},
+	"end":{"dateTime":"2027-03-09T14:30:00","timeZone":"UTC"},
+	"attendees":[{"emailAddress":{"address":"me@team.example"},"status":{"response":"accepted"}}]}`
+	id := meetingGraphFixture(t, st, "invite", raw)
+	rows := calendarRows(t, st, id)
+	require.Len(t, rows, 1)
+	removed, err := st.RemoveAccountIdentityContext(ctx, rows[0].SourceID, "me@team.example")
+	require.NoError(t, err)
+	require.Equal(t, int64(1), removed)
+	other, err := st.GetOrCreateSource("gcal", "other@example.com")
+	require.NoError(t, err)
+	require.NoError(t, st.AddAccountIdentity(other.ID, "other@example.com", "manual"))
+	inferencePerson(t, st, "me@team.example")
+
+	ref := fmt.Sprintf("evt:%d", id)
+	p, err := st.PrepareMeetingContext(ctx, ref, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, p.Excluded.Owners)
+	assert.Empty(t, p.CardRefs)
+	assert.Empty(t, p.Warnings)
+
+	declined := strings.Replace(raw, "accepted", "declined", 1)
+	require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(declined), calevent.MSGraphRawFormat))
+	p, err = st.PrepareMeetingContext(ctx, ref, false)
+	require.NoError(t, err)
+	assert.Equal(t, "declined_by_owner", p.Skipped)
+}
+
+func meetingGraphSeriesEdit(t *testing.T, st *Store) (int64, int64, string) {
+	t.Helper()
+	const master = `{"id":"weekly","type":"seriesMaster","isAllDay":false,"attendees":[{"emailAddress":{"address":"guest@example.com"}}],
  "start":{"dateTime":"2027-03-09T14:00:00","timeZone":"UTC"},
  "end":{"dateTime":"2027-03-09T14:30:00","timeZone":"UTC"},
  "recurrence":{"pattern":{"type":"weekly","interval":1,"daysOfWeek":["tuesday"]},
@@ -655,6 +746,40 @@ func TestPrepareMeetingGraphDeletedEdit(t *testing.T) {
  "originalStart":"2027-03-16T14:00:00Z","originalStartTimeZone":"UTC",
  "start":{"dateTime":"2027-03-16T15:00:00","timeZone":"UTC"},
  "end":{"dateTime":"2027-03-16T15:30:00","timeZone":"UTC"}}`)
+	return id, edit, master
+}
+
+func TestPrepareMeetingActiveEditReads(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	_, graph, _ := meetingGraphSeriesEdit(t, st)
+	calendarFixture(t, st, "series", `{"id":"series","start":{"dateTime":"2027-03-02T17:00:00Z"},"end":{"dateTime":"2027-03-02T18:00:00Z"},"recurrence":["RRULE:FREQ=WEEKLY;COUNT=2"],"attendees":[{"email":"guest@example.com"}]}`)
+	_, google := calendarFixture(t, st, "moved", `{"id":"moved","recurringEventId":"series","originalStartTime":{"dateTime":"2027-03-09T17:00:00Z"},"start":{"dateTime":"2027-03-09T18:00:00Z"},"end":{"dateTime":"2027-03-09T19:00:00Z"}}`)
+	source := icsSource(t, st)
+	family := strings.Replace(string(calendarFamilyDocument()), "SUMMARY:Original series", "ATTENDEE:mailto:guest@example.com\r\nSUMMARY:Original series", 1)
+	_, err := importICalendarForTest(t, st, source, []byte(family))
+	require.NoError(t, err)
+	ids := emailEvents(t, st, source)
+	require.Len(t, ids, 2)
+
+	for provider, id := range map[string]int64{"Google": google, "Graph": graph, "ICS": ids[1]} {
+		t.Run(provider, func(t *testing.T) {
+			reader := &calendarQueryReader{SQLReader: st.db.DB}
+			ctx := WithReadSnapshotReaderContext(t.Context(), st.db.DB, reader)
+			occ, err := st.calendarOccurrence(ctx, fmt.Sprintf("evt:%d", id), true)
+			require.NoError(t, err)
+			assert.Equal(t, id, occ.MessageID)
+			// Read the direct edit and its series window once each.
+			queries := strings.Join(reader.queries, "\n")
+			assert.Equal(t, 2, strings.Count(queries, calendarEventSelect))
+			assert.Equal(t, 2, strings.Count(queries, "FROM calendar_event_attendees"))
+		})
+	}
+}
+
+func TestPrepareMeetingGraphDeletedEdit(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	ctx := t.Context()
+	id, edit, master := meetingGraphSeriesEdit(t, st)
 	ref := fmt.Sprintf("evt:%d", edit)
 	occ, err := st.GetCalendarOccurrenceContext(ctx, ref)
 	require.NoError(t, err)
@@ -665,37 +790,18 @@ func TestPrepareMeetingGraphDeletedEdit(t *testing.T) {
 		for _, r := range []string{ref, fmt.Sprintf("evt:%d@20270316T140000Z", id)} {
 			p, err := st.PrepareMeetingContext(ctx, r, false)
 			require.NoError(t, err)
-			assert.Equal(t, want, p.Skipped)
+			assert.Equal(t, want, p.Skipped, r)
+			if want == "cancelled" {
+				assert.Equal(t, "skipped", p.Decision, r)
+				assert.Empty(t, p.CardRefs, r)
+			}
 		}
 	}
 	check("cancelled")
-	require.NoError(t, st.MarkMessagesDeletedBatch(ctx, occ.SourceID, []string{"weekly", "edit"}))
+	require.NoError(t, st.MarkMessagesDeletedBatch(ctx, occ.SourceID, []string{"edit"}))
 	check("cancelled")
 	require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(master), calevent.MSGraphRawFormat))
 	check("")
-}
-
-func TestPrepareMeetingAllDayReads(t *testing.T) {
-	st := newRFC822IDBackfillBackendStore(t)
-	_, id := calendarFixture(t, st, "day", `{"id":"day","start":{"date":"2027-03-03"},"end":{"date":"2027-03-04"},"recurrence":["RRULE:FREQ=WEEKLY;COUNT=3"]}`)
-	for _, date := range []string{"2027-03-10", "2027-03-17"} {
-		calendarFixture(t, st, date, fmt.Sprintf(`{"id":%q,"recurringEventId":"day","status":"cancelled","originalStartTime":{"date":%q}}`, date, date))
-	}
-	ref, err := ParseMeetingLinkRef(fmt.Sprintf("evt:%d@20270310", id))
-	require.NoError(t, err)
-	budget := 2
-	key, err := st.meetingOccurrenceKey(t.Context(), endpointFromRef(ref), &budget)
-	require.NoError(t, err)
-	assert.NotEqual(t, id, key.ID)
-
-	reader := &calendarQueryReader{SQLReader: st.db.DB}
-	ctx := WithReadSnapshotReaderContext(t.Context(), st.db.DB, reader)
-	p, err := st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d@20270303", id), false)
-	require.NoError(t, err)
-	assert.Equal(t, "all_day", p.Skipped)
-	queries := strings.Join(reader.queries, "\n")
-	assert.Equal(t, 1, strings.Count(queries, "sync_config"))
-	assert.NotContains(t, queries, "message_raw")
 }
 
 func TestPrepareMeetingObservedNames(t *testing.T) {
@@ -720,34 +826,4 @@ func TestPrepareMeetingObservedNames(t *testing.T) {
 		assert.Equal(t, name, p.Internal[i].DisplayName)
 	}
 	assert.Empty(t, p.CardRefs)
-}
-
-func TestPrepareMeetingServicePhoneCandidates(t *testing.T) {
-	st := newRFC822IDBackfillBackendStore(t)
-	ctx := t.Context()
-	for i, phone := range []string{"+1 (202) 555-0123", "+1 (202) 555-0199"} {
-		person := inferencePerson(t, st, fmt.Sprintf("saved%d@example.com", i))
-		_, err := st.AddPersonContactPointContext(ctx, person.ID, PersonContactPointInput{
-			AddressKind: ContactAddressPhone, ServiceSlug: new("telegram"), OriginalValue: phone,
-			Envelope: ValueEnvelopeInput{Source: ProvenanceUser},
-		})
-		require.NoError(t, err)
-		id, err := st.EnsureParticipantContext(ctx, fmt.Sprintf("observed%d@example.com", i), "Observed", "example.com")
-		require.NoError(t, err)
-		_, err = st.RecordContactObservationContext(ctx, id, ParticipantContactObservationInput{
-			AddressKind: ContactAddressPhone, ServiceSlug: new("telegram"), OriginalValue: phone,
-			Envelope: ValueEnvelopeInput{Source: ProvenanceArchiveObservation},
-		})
-		require.NoError(t, err)
-	}
-	filter, args, err := st.serviceContactPredicate(ContactAddressPhone, []string{"+12025550123"})
-	require.NoError(t, err)
-	for _, table := range []string{"person_contact_points", "participant_contact_observations"} {
-		var phone string
-		var count int
-		query := "SELECT COUNT(*), MIN(original_value) FROM " + table + " WHERE address_kind = 'phone' AND " + filter
-		require.NoError(t, st.db.QueryRowContext(ctx, query, args...).Scan(&count, &phone))
-		assert.Equal(t, 1, count)
-		assert.Equal(t, "+1 (202) 555-0123", phone)
-	}
 }

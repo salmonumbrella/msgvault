@@ -451,19 +451,9 @@ func TestSyncMarksTheEditOfACancelledOccurrenceDeleted(t *testing.T) {
 	ts.state.cancelEdit = true
 	_, err = ts.run("me@example.com")
 	requirements.NoError(err)
-	ctx := t.Context()
-	var edit, series int64
 	var deleted bool
-	requirements.NoError(ts.st.DB().QueryRowContext(ctx, `SELECT id, deleted_from_source_at IS NOT NULL FROM messages WHERE source_message_id = 'exc-1'`).Scan(&edit, &deleted))
+	requirements.NoError(ts.st.DB().QueryRowContext(t.Context(), `SELECT deleted_from_source_at IS NOT NULL FROM messages WHERE source_message_id = 'exc-1'`).Scan(&deleted))
 	assert.True(t, deleted, "a cancelled edit is deleted, not undone")
-	requirements.NoError(ts.st.DB().QueryRowContext(ctx, `SELECT id FROM messages WHERE source_message_id = 'series-1'`).Scan(&series))
-	for _, ref := range []string{fmt.Sprintf("evt:%d", edit), fmt.Sprintf("evt:%d@20270119T140000Z", series)} {
-		prep, err := ts.st.PrepareMeetingContext(ctx, ref, false)
-		requirements.NoError(err, ref)
-		assert.Equal(t, "skipped", prep.Decision, ref)
-		assert.Equal(t, "cancelled", prep.Skipped, ref)
-		assert.Empty(t, prep.CardRefs, ref)
-	}
 }
 
 func TestSyncPlacesTheEditOfAConvertedAllDaySeries(t *testing.T) {
