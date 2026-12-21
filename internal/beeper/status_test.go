@@ -3,7 +3,11 @@ package beeper
 import (
 	"database/sql"
 	"encoding/json/v2"
+	"fmt"
+	"net/http"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mattn/go-sqlite3"
@@ -12,6 +16,7 @@ import (
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"golang.org/x/time/rate"
 )
 
 func TestBeeperReportedStatus(t *testing.T) {
@@ -599,4 +604,503 @@ func TestBeeperTailReceiptBatchesMetadata(t *testing.T) {
 	})()
 	probe(0)
 	assert.Equal(t, 1, reads)
+}
+
+func TestBeeperReceiptCursorWrap(t *testing.T) {
+	cs := &ChatState{Oldest: "oldest"}
+	page := &ListMessagesOutput{Items: []Message{{ID: "one"}}, HasMore: true, OldestCursor: "next"}
+	assert.Equal(t, "next", nextReceiptCursor(page, "current", cs))
+	assert.Empty(t, nextReceiptCursor(page, "next", cs))
+	page.OldestCursor = "oldest"
+	assert.Empty(t, nextReceiptCursor(page, "current", cs))
+	page.OldestCursor = "next"
+	page.HasMore = false
+	assert.Empty(t, nextReceiptCursor(page, "current", cs))
+	page.HasMore = true
+	page.Items = nil
+	assert.Empty(t, nextReceiptCursor(page, "current", cs))
+}
+
+// Serial: changes tailScanInterval.
+func TestBeeperReceiptDailyRotation(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	f.pageSize = 2
+	chat := budgetTestChat("!receipt-rotation:example.test", 8, time.Now().UTC().Add(-60*24*time.Hour))
+	for i := range chat.Msgs {
+		outgoingReceipt(&chat.Msgs[i])
+	}
+	f.addChat(chat)
+	f.addChat(budgetTestChat("!discovery:example.test", 1, time.Now().UTC().Add(-time.Hour)))
+	imp, st, done := newTestImporter(t, f)
+	imp.client.limiter.SetLimit(rate.Inf)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	initial, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	chat.Msgs[3].Seen = true
+	require.NoError(t, st.MarkMessageDeletedContext(ctx, initial.SourceID, chat.Msgs[3].ID))
+	oldInterval := tailScanInterval
+	tailScanInterval = 0
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	for range 2 {
+		_, err = imp.Import(ctx, opts)
+		require.NoError(t, err)
+	}
+	rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, []string{chat.Msgs[3].ID})
+	require.NoError(t, err)
+	status := store.ParseBeeperStatus(rows[chat.Msgs[3].ID].Metadata.String)
+	require.NotNil(t, status)
+	assert.Equal(t, new(true), status.SeenByAny)
+	deleted, err := st.MessageDeletedFromSourceContext(ctx, initial.SourceID, chat.Msgs[3].ID)
+	require.NoError(t, err)
+	assert.True(t, deleted)
+	observed := status.SeenObservedAt
+	_, err = imp.Import(ctx, opts)
+	require.NoError(t, err)
+	rows, err = st.MessageMetadataBatch(ctx, initial.SourceID, []string{chat.Msgs[3].ID})
+	require.NoError(t, err)
+	assert.Equal(t, observed, store.ParseBeeperStatus(rows[chat.Msgs[3].ID].Metadata.String).SeenObservedAt)
+}
+
+// Serial: changes scan timing.
+func TestBeeperReceiptBudgetPreservesReopenedHistory(t *testing.T) {
+	oldInterval := tailScanInterval
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	f := newFakeBeeper(t)
+	f.pageSize = 2
+	now := time.Now().UTC().Truncate(time.Second)
+	quiet := budgetTestChat("!quiet:example.test", 4, now.Add(-60*24*time.Hour))
+	outgoingReceipt(&quiet.Msgs[3])
+	f.addChat(quiet)
+	f.addChat(budgetTestChat("!active:example.test", 1, now.Add(-time.Hour)))
+	imp, st, done := newTestImporter(t, f)
+	imp.client.limiter.SetLimit(rate.Inf)
+	t.Cleanup(done)
+	ctx := t.Context()
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	initial, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	older := quiet.Msgs[0]
+	older.ID, older.SortKey, older.Timestamp = "older", -1, older.Timestamp.Add(-time.Hour)
+	f.prependMsgs(quiet.ID, older)
+	tailScanInterval = 0
+	// Two requests leave room for discovery and forward sync, then
+	// forward sync and backfill on retry. Polling first consumes both.
+	opts.ShouldStop = func() bool {
+		n := 0
+		for _, req := range f.requests() {
+			if strings.HasPrefix(req, "/v1/chats/"+quiet.ID+"/messages") && !strings.Contains(req, "/messages/") {
+				n++
+			}
+		}
+		return n >= 2
+	}
+	for visit := range 2 {
+		f.resetRequests()
+		sum, err := imp.Import(ctx, opts)
+		require.NoError(t, err)
+		require.True(t, sum.Stopped)
+		if visit == 0 {
+			assert.EqualValues(t, 1, sum.ChatsReopened)
+			assert.False(t, latestBeeperState(t, imp).Chats[quiet.ID].Done)
+		}
+	}
+	archived, err := st.MessageExistsBatchContext(ctx, initial.SourceID, []string{older.ID})
+	require.NoError(t, err)
+	assert.Contains(t, archived, older.ID)
+}
+
+// Serial: changes scan timing.
+func TestBeeperReceiptBudgetResumesDailyRotation(t *testing.T) {
+	f := newFakeBeeper(t)
+	f.pageSize, f.chatPageSize = 2, 10
+	imp, st := newHandlerTestImporter(t, f)
+	imp.client.limiter.SetLimit(rate.Inf)
+	synctest.Test(t, func(t *testing.T) {
+		t.Cleanup(func() { require.NoError(t, st.Close()) })
+		ctx := t.Context()
+		now := time.Now().UTC()
+		first := budgetTestChat("!quiet1:example.test", 8, now.Add(-60*24*time.Hour))
+		next := budgetTestChat("!quiet2:example.test", 8, now.Add(-61*24*time.Hour))
+		for _, m := range []*fakeMsg{&first.Msgs[7], &first.Msgs[5], &first.Msgs[3], &next.Msgs[7], &next.Msgs[5], &next.Msgs[3]} {
+			outgoingReceipt(m)
+		}
+		f.addChat(first)
+		f.addChat(next)
+		f.addChat(budgetTestChat("!active:example.test", 1, now.Add(-time.Hour)))
+		opts := ImportOptions{AccountID: "signal", NoMedia: true}
+		initial, err := imp.Import(ctx, opts)
+		require.NoError(t, err)
+
+		// Each tick has room for the quiet chat's tail and head, but no third page.
+		quietPages := func() int {
+			pages := 0
+			for _, req := range f.requests() {
+				path, _, _ := strings.Cut(req, "?")
+				if strings.HasPrefix(path, "/v1/chats/!quiet") && strings.HasSuffix(path, "/messages") {
+					pages++
+				}
+			}
+			return pages
+		}
+		opts.ShouldStop = func() bool { return quietPages() >= 2 }
+		for day, older := range []int{5, 3} {
+			time.Sleep(25 * time.Hour)
+			seen := day == 0
+			first.Msgs[7].Seen, next.Msgs[7].Seen = seen, seen
+			first.Msgs[older].Seen = true
+			next.Msgs[older].Seen = true
+			total := 0
+			laterStopped := false
+			for tick := range 6 {
+				f.resetRequests()
+				sum, err := imp.Import(ctx, opts)
+				require.NoError(t, err)
+				total += quietPages()
+				state := latestBeeperState(t, imp)
+				if sum.Stopped && state.Chats[next.ID].ReceiptHead == state.TailScanStarted && state.TailScanStarted != "" {
+					laterStopped = true
+				}
+				if tick == 0 {
+					require.True(t, sum.Stopped)
+				}
+				if !sum.Stopped {
+					break
+				}
+			}
+			assert.True(t, laterStopped, "later chat must resume its older page on a subsequent tick")
+			assert.Equal(t, 6, total, "two tails, two latest pages and two rotating pages")
+			head, old, later, laterOld := first.Msgs[7].ID, first.Msgs[older].ID, next.Msgs[7].ID, next.Msgs[older].ID
+			rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, []string{head, old, later, laterOld})
+			require.NoError(t, err)
+			for id, want := range map[string]bool{head: seen, old: true, later: seen, laterOld: true} {
+				status := store.ParseBeeperStatus(rows[id].Metadata.String)
+				require.NotNil(t, status)
+				assert.Equal(t, new(want), status.SeenByAny, "day %d, message %s", day+1, id)
+			}
+			require.Empty(t, latestBeeperState(t, imp).TailScanStarted)
+		}
+	})
+}
+
+// Serial: changes tailScanInterval.
+func TestBeeperReceiptRejectedCursorKeepsRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		code    int
+		missing bool
+	}{
+		{"bad request", http.StatusBadRequest, false},
+		{"forbidden", http.StatusForbidden, false},
+		{"not found", http.StatusNotFound, false},
+		{"chat removed", http.StatusNotFound, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldInterval := tailScanInterval
+			tailScanInterval = 0
+			t.Cleanup(func() { tailScanInterval = oldInterval })
+			ctx := t.Context()
+			f := newFakeBeeper(t)
+			f.pageSize = 2
+			chat := budgetTestChat("!cursor:example.test", 10, time.Now().UTC().Add(-48*time.Hour))
+			outgoingReceipt(&chat.Msgs[9])
+			f.addChat(chat)
+			f.addChat(budgetTestChat("!discovery:example.test", 1, time.Now().UTC().Add(-time.Hour)))
+			imp, st := newHandlerTestImporter(t, f)
+			imp.client.limiter.SetLimit(rate.Inf)
+			opts := ImportOptions{AccountID: "signal", NoMedia: true}
+			initial, err := imp.Import(ctx, opts)
+			require.NoError(t, err)
+			var convID int64
+			err = st.DB().QueryRowContext(ctx, st.Rebind(`SELECT id FROM conversations WHERE source_id = ? AND source_conversation_id = ?`), initial.SourceID, chat.ID).Scan(&convID)
+			require.NoError(t, err)
+			_, err = imp.Import(ctx, opts)
+			require.NoError(t, err)
+			saved := latestBeeperState(t, imp).Chats[chat.ID].ReceiptCursor
+			require.NotEmpty(t, saved)
+			provider := f.handler()
+			imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/chats/"+chat.ID+"/messages" && r.URL.Query().Get("cursor") == saved {
+					http.Error(w, "expired cursor", tc.code)
+					return
+				}
+				provider(w, r)
+			})
+			sum, err := imp.Import(ctx, opts)
+			require.NoError(t, err)
+			assert.Zero(t, sum.FetchErrors)
+			state := latestBeeperState(t, imp)
+			if tc.code == http.StatusNotFound {
+				assert.Empty(t, state.Chats[chat.ID].ReceiptCursor)
+				assert.Empty(t, state.Chats[chat.ID].ReceiptHead)
+				require.NotEmpty(t, state.TailScanStarted)
+			} else {
+				assert.Equal(t, saved, state.Chats[chat.ID].ReceiptCursor)
+				assert.Empty(t, state.TailScanStarted)
+			}
+			routeMetadata, err := st.GetConversationMetadataContext(ctx, convID)
+			require.NoError(t, err)
+			var metadata struct {
+				Route store.MessagingRouteEvidence `json:"messaging_route"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(routeMetadata.String), &metadata))
+			assert.True(t, metadata.Route.MembershipComplete)
+			if tc.missing {
+				imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/v1/chats/"+chat.ID+"/messages" {
+						http.NotFound(w, r)
+						return
+					}
+					provider(w, r)
+				})
+				sum, err = imp.Import(ctx, opts)
+				require.Error(t, err)
+				assert.Positive(t, sum.FetchErrors)
+				routeMetadata, err = st.GetConversationMetadataContext(ctx, convID)
+				require.NoError(t, err)
+				metadata.Route = store.MessagingRouteEvidence{}
+				require.NoError(t, json.Unmarshal([]byte(routeMetadata.String), &metadata))
+				assert.False(t, metadata.Route.MembershipComplete)
+			} else {
+				imp.client.http.Transport = handlerTransport(provider)
+				_, err = imp.Import(ctx, opts)
+				require.NoError(t, err)
+				assert.Empty(t, latestBeeperState(t, imp).TailScanStarted)
+			}
+		})
+	}
+}
+
+// Serial: changes tailScanInterval.
+func TestBeeperReceiptLimitDoesNotSeedState(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	f.pageSize = 2
+	chat := budgetTestChat("!limited:example.test", 8, time.Now().UTC().Add(-48*time.Hour))
+	for i := range chat.Msgs {
+		outgoingReceipt(&chat.Msgs[i])
+	}
+	f.addChat(chat)
+	f.addChat(budgetTestChat("!discovery:example.test", 1, time.Now().UTC().Add(-time.Hour)))
+	imp, _, done := newTestImporter(t, f)
+	imp.client.limiter.SetLimit(rate.Inf)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	_, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	oldInterval := tailScanInterval
+	tailScanInterval = 0
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	opts.Limit = 1
+	_, err = imp.Import(ctx, opts)
+	require.NoError(t, err)
+	state := latestBeeperState(t, imp)
+	assert.Empty(t, state.Chats[chat.ID].ReceiptHead)
+	assert.Empty(t, state.Chats[chat.ID].ReceiptCursor)
+	assert.Empty(t, state.TailScanStarted)
+}
+
+// Serial: changes tailScanInterval.
+func TestBeeperReceiptTransientAndUnauthorizedKeepCursor(t *testing.T) {
+	oldInterval := tailScanInterval
+	tailScanInterval = 0
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	for _, code := range []int{http.StatusServiceUnavailable, http.StatusUnauthorized} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			ctx := t.Context()
+			f := newFakeBeeper(t)
+			f.pageSize = 2
+			chat := budgetTestChat("!failure:example.test", 10, time.Now().UTC().Add(-48*time.Hour))
+			outgoingReceipt(&chat.Msgs[9])
+			f.addChat(chat)
+			f.addChat(budgetTestChat("!discovery:example.test", 1, time.Now().UTC().Add(-time.Hour)))
+			imp, _ := newHandlerTestImporter(t, f)
+			imp.client.limiter.SetLimit(rate.Inf)
+			opts := ImportOptions{AccountID: "signal", NoMedia: true}
+			_, err := imp.Import(ctx, opts)
+			require.NoError(t, err)
+			_, err = imp.Import(ctx, opts)
+			require.NoError(t, err)
+			saved := latestBeeperState(t, imp).Chats[chat.ID].ReceiptCursor
+			require.NotEmpty(t, saved)
+			provider := f.handler()
+			imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/chats/"+chat.ID+"/messages" && r.URL.Query().Get("cursor") == saved {
+					w.Header().Set("Retry-After", "0")
+					http.Error(w, "synthetic failure", code)
+					return
+				}
+				provider(w, r)
+			})
+			sum, err := imp.Import(ctx, opts)
+			if code == http.StatusUnauthorized {
+				require.Error(t, err)
+				assert.Positive(t, sum.FetchErrors)
+			} else {
+				require.NoError(t, err)
+				assert.Zero(t, sum.FetchErrors)
+				assert.Zero(t, sum.Errors)
+				assert.Empty(t, latestBeeperState(t, imp).TailScanStarted)
+			}
+			assert.Equal(t, saved, latestBeeperState(t, imp).Chats[chat.ID].ReceiptCursor)
+		})
+	}
+}
+
+// Serial: changes tailScanInterval.
+func TestBeeperReceiptPersistentFailureDoesNotHoldDailyScan(t *testing.T) {
+	oldInterval := tailScanInterval
+	tailScanInterval = 0
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		f := newFakeBeeper(t)
+		f.pageSize = 2
+		quiet := budgetTestChat("!persistent:example.test", 10, time.Now().UTC().Add(-48*time.Hour))
+		outgoingReceipt(&quiet.Msgs[9])
+		active := budgetTestChat("!discovery:example.test", 1, time.Now().UTC().Add(-time.Hour))
+		f.addChat(quiet)
+		f.addChat(active)
+		imp, st := newHandlerTestImporter(t, f)
+		t.Cleanup(func() { require.NoError(t, st.Close()) })
+		imp.client.limiter.SetLimit(rate.Inf)
+		opts := ImportOptions{AccountID: "signal", NoMedia: true}
+		_, err := imp.Import(ctx, opts)
+		require.NoError(t, err)
+		// The next scan needs a distinct cycle ID under the frozen synctest clock.
+		time.Sleep(time.Second)
+		_, err = imp.Import(ctx, opts)
+		require.NoError(t, err)
+		saved := latestBeeperState(t, imp).Chats[quiet.ID].ReceiptCursor
+		require.NotEmpty(t, saved)
+		provider := f.handler()
+		failures := 0
+		imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/chats/"+quiet.ID+"/messages" && r.URL.Query().Get("cursor") == saved {
+				failures++
+				w.Header().Set("Retry-After", "0")
+				http.Error(w, "synthetic failure", http.StatusServiceUnavailable)
+				return
+			}
+			provider(w, r)
+		})
+		for cycle := range 2 {
+			before := latestBeeperState(t, imp)
+			previousFailures := failures
+			time.Sleep(25 * time.Hour)
+			f.appendMsg(active.ID, fakeMsg{ID: fmt.Sprintf("fresh-%d", cycle), SortKey: cycle + 1, Timestamp: time.Now().UTC(), Text: "new", SenderID: "@signal_ann:beeper.local"})
+			sum, err := imp.Import(ctx, opts)
+			require.NoError(t, err)
+			assert.Zero(t, sum.FetchErrors)
+			assert.Zero(t, sum.Errors)
+			state := latestBeeperState(t, imp)
+			assert.Empty(t, state.TailScanStarted)
+			assert.Greater(t, state.LastTailScan, before.LastTailScan)
+			assert.Greater(t, state.ListWatermark, before.ListWatermark)
+			assert.Equal(t, saved, state.Chats[quiet.ID].ReceiptCursor)
+			assert.Greater(t, failures, previousFailures)
+			var skipped int
+			require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_run_items WHERE status = 'skipped' AND error_kind = 'beeper_receipt_cursor_unavailable'`).Scan(&skipped))
+			assert.Equal(t, cycle+1, skipped)
+		}
+	})
+}
+
+// Serial: changes tailScanInterval.
+func TestBeeperReceiptIncompleteProbeSkipsHead(t *testing.T) {
+	oldInterval := tailScanInterval
+	tailScanInterval = 0
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	for _, fail := range []bool{false, true} {
+		name := "uncertain boundary"
+		if fail {
+			name = "page error"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			f := newFakeBeeper(t)
+			f.pageSize = 1
+			chat := budgetTestChat("!incomplete:example.test", 30, time.Now().UTC().Add(-60*24*time.Hour))
+			outgoingReceipt(&chat.Msgs[29])
+			f.addChat(chat)
+			f.addChat(budgetTestChat("!active:example.test", 1, time.Now().UTC().Add(-time.Hour)))
+			imp, st, done := newTestImporter(t, f)
+			imp.client.limiter.SetLimit(rate.Inf)
+			t.Cleanup(done)
+			opts := ImportOptions{AccountID: "signal", NoMedia: true}
+			initial, err := imp.Import(ctx, opts)
+			require.NoError(t, err)
+			run, err := st.GetLastSuccessfulSync(initial.SourceID)
+			require.NoError(t, err)
+			state, err := LoadSyncState(run.CursorAfter.String)
+			require.NoError(t, err)
+			state.Chats[chat.ID].Oldest = "29"
+			state.Chats[chat.ID].OldestUncertain = true
+			blob, err := state.Marshal()
+			require.NoError(t, err)
+			_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE sync_runs SET cursor_after = ? WHERE id = ?`), blob, run.ID)
+			require.NoError(t, err)
+			if fail {
+				f.failMessageListCursor[chat.ID] = "28"
+			}
+			f.resetRequests()
+			sum, err := imp.Import(ctx, opts)
+			if fail {
+				require.Error(t, err)
+				assert.Positive(t, sum.FetchErrors)
+			} else {
+				require.NoError(t, err)
+			}
+			state = latestBeeperState(t, imp)
+			assert.NotEmpty(t, state.TailScanStarted)
+			assert.Empty(t, state.Chats[chat.ID].ReceiptHead)
+			assert.Empty(t, state.Chats[chat.ID].ReceiptCursor)
+			var headReads int
+			for _, req := range f.requests() {
+				path, query, _ := strings.Cut(req, "?")
+				if path == "/v1/chats/"+chat.ID+"/messages" && !strings.Contains(query, "cursor=") {
+					headReads++
+				}
+			}
+			assert.Zero(t, headReads, "incomplete quiet probe must not read the receipt head")
+		})
+	}
+}
+
+// Serial: changes tailScanInterval.
+func TestBeeperReceiptSinglePageTailCountdown(t *testing.T) {
+	oldInterval := tailScanInterval
+	tailScanInterval = 0
+	t.Cleanup(func() { tailScanInterval = oldInterval })
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	f.pageSize = 2
+	chat := budgetTestChat("!single:example.test", 2, time.Now().UTC().Add(-60*24*time.Hour))
+	chat.TailCountdown = true
+	outgoingReceipt(&chat.Msgs[1])
+	f.addChat(chat)
+	f.addChat(budgetTestChat("!active:example.test", 1, time.Now().UTC().Add(-time.Hour)))
+	imp, _, done := newTestImporter(t, f)
+	imp.client.limiter.SetLimit(rate.Inf)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	_, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	for range 2 {
+		f.resetRequests()
+		_, err = imp.Import(ctx, opts)
+		require.NoError(t, err)
+		assert.Empty(t, latestBeeperState(t, imp).Chats[chat.ID].ReceiptCursor)
+		var pages []string
+		for _, req := range f.requests() {
+			path, _, _ := strings.Cut(req, "?")
+			if path == "/v1/chats/"+chat.ID+"/messages" {
+				pages = append(pages, req)
+			}
+		}
+		require.Len(t, pages, 2, "one probe and one head, with no rotating page")
+		assert.Contains(t, pages[0], "cursor=0&direction=before")
+		assert.NotContains(t, pages[1], "cursor=")
+	}
 }

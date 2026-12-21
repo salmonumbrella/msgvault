@@ -31,6 +31,10 @@ type ChatState struct {
 	// visited this chat, so a budget-limited scan resumes instead of
 	// re-probing the same chats every run.
 	TailProbed string `json:"tail_probed,omitempty"`
+	// ReceiptCursor is the next older receipt page.
+	ReceiptCursor string `json:"receipt_cursor,omitempty"`
+	// ReceiptHead identifies the cycle whose receipt head was read.
+	ReceiptHead string `json:"receipt_head,omitempty"`
 	// Gone records that Beeper reported this chat missing. Unfiltered scans
 	// skip it until a chat listing returns it again.
 	Gone bool `json:"gone,omitzero"`
@@ -178,6 +182,8 @@ func (s *SyncState) Merge(other *SyncState) {
 		}
 		cs.Visited = ocs.Visited
 		cs.TailProbeCursor = ocs.TailProbeCursor
+		cs.ReceiptCursor = ocs.ReceiptCursor
+		cs.ReceiptHead = ocs.ReceiptHead
 		cs.PendingReplies = ocs.PendingReplies
 		cs.Done = ocs.Done
 		cs.Gone = ocs.Gone
