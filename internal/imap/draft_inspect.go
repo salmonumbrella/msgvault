@@ -210,7 +210,7 @@ func (c *Client) ReadDraft(ctx context.Context, receipt DraftReceipt) ([]byte, e
 		section := &imaplib.FetchItemBodySection{Peek: true}
 		messages, err := conn.Fetch(imaplib.UIDSetNum(imaplib.UID(receipt.UID)), &imaplib.FetchOptions{UID: true, Flags: true, BodySection: []*imaplib.FetchItemBodySection{section}}).Collect()
 		if err != nil {
-			return err
+			return fmt.Errorf("fetch draft: %w", err)
 		}
 		for _, msg := range messages {
 			if msg == nil || uint32(msg.UID) != receipt.UID {

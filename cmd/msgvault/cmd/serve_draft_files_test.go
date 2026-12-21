@@ -50,7 +50,7 @@ func TestDraftFileRoots(t *testing.T) {
 		if err == nil {
 			_, err = a.draftFiles([]draftFileSpec{file})
 		}
-		assert.Error(t, err, "%q", spec)
+		require.Error(t, err, "%q", spec)
 	}
 	require.NoError(t, os.Truncate(path, draftAttachmentBudget))
 	file, err := parseDraftAttachment(path, true, nil)
@@ -164,6 +164,7 @@ func TestDraftFilesIMAPRecovery(t *testing.T) {
 
 type draftFileGmail struct {
 	*scriptedGmailDraftClient
+
 	observed *gmail.Draft
 	mode     string
 }

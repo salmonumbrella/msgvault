@@ -14,9 +14,9 @@ import (
 )
 
 type draftComposeIntent struct {
-	Attach []draftFileSpec
 	draftLintOptions
 
+	Attach      []draftFileSpec
 	From        string
 	Account     string
 	SourceID    int64

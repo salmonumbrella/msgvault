@@ -1116,7 +1116,7 @@ func (a *storeAPIAdapter) runCLIGmailDraftLifecycle(
 		return draftReplyError(code, err)
 	}
 	if observed == nil || observed.ID != draft.CurrentReceipt.GmailDraftID || observed.Message.ID == "" {
-		return draftReplyError("receipt_mismatch", errors.New("Gmail draft receipt mismatch"))
+		return draftReplyError("receipt_mismatch", errors.New("stored Gmail draft receipt mismatch"))
 	}
 	pendingUpdate := draft.Pending != nil && draft.Pending.Operation == store.GmailDraftOperationEdit
 	// A third message ID supersedes the candidate. Adopt that external

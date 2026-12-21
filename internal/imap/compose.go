@@ -143,7 +143,7 @@ func renderPlainTextDraft(envelope plainTextEnvelope, body string, now time.Time
 			return ReplyDraft{}, err
 		}
 		if err := writer.Close(); err != nil {
-			return ReplyDraft{}, err
+			return ReplyDraft{}, fmt.Errorf("close draft multipart writer: %w", err)
 		}
 	} else {
 		writeHeader("Content-Type", `text/plain; charset="utf-8"`)
