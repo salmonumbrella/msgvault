@@ -282,7 +282,7 @@ func TestMediaSearchParametersAndAuthorization(t *testing.T) {
 
 	t.Parallel()
 	f := newMediaSearchFixture(t)
-	for _, query := range []string{"q=words&mode=semantic", "q=words&mode=hybrid", "q=words&mode=invalid", "q=words&limit=101", "q=words&person_id=0", "q=words&conversation_id=0", "q=words&conversation_id=-1", "q=words&conversation_id=1&conversation_id=2", "q=words&participant_id=7&person_id=7", "q=words&direction=from_person", "q=words&person_id=7&direction=invalid", "q=words&person_id=7&direction=", "q=" + url.QueryEscape(strings.Repeat("x", 8193))} {
+	for _, query := range []string{"q=words&mode=semantic", "q=words&mode=hybrid", "q=words&mode=invalid", "q=words&limit=101", "q=words&person_id=0", "q=words&conversation_id=0", "q=words&conversation_id=-1", "q=words&conversation_id=1&conversation_id=2", "q=words&participant_id=7&person_id=7", "q=words&direction=from_person", "q=words&conversation_id=1&direction=from_person", "q=words&person_id=7&direction=invalid", "q=words&person_id=7&direction=", "q=" + url.QueryEscape(strings.Repeat("x", 8193))} {
 		status, _, raw := searchMediaFor(t, f.server(true), query)
 		want := http.StatusBadRequest
 		switch {
@@ -337,6 +337,8 @@ func TestMediaSearchOversizedPopulation(t *testing.T) {
 	status, _, raw := searchMediaFor(t, f.server(true), "q=quarterly+numbers")
 	assert.Equal(http.StatusBadRequest, status, raw)
 	assert.Contains(raw, "media_search_scope_limit")
+	assert.Contains(raw, "--conversation")
+	assert.Contains(raw, "conversation_id")
 	assert.Empty(f.requests)
 }
 
@@ -1894,7 +1896,12 @@ func TestMediaSearchConversationScope(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.f.Store.DB().ExecContext(t.Context(), f.f.Store.Rebind(`UPDATE messages SET conversation_id=? WHERE id IN (?,?)`), other, secondAudio.messageID, secondDoc)
 	require.NoError(t, err)
-	status, response, raw := searchMediaFor(t, server, fmt.Sprintf("q=quartz&conversation_id=%d", f.f.ConvID))
+	participant := f.f.EnsureParticipant("speaker@example.com", "Speaker", "example.com")
+	person, _, err := f.f.Store.CreatePersonFromParticipant(participant)
+	require.NoError(t, err)
+	_, err = f.f.Store.DB().ExecContext(t.Context(), f.f.Store.Rebind(`UPDATE messages SET sender_id=? WHERE id IN (?,?,?,?)`), participant, firstAudio.messageID, secondAudio.messageID, firstDoc, secondDoc)
+	require.NoError(t, err)
+	status, response, raw := searchMediaFor(t, server, fmt.Sprintf("q=quartz&conversation_id=%d&person_id=%d", f.f.ConvID, person.ID))
 	require.Equal(t, http.StatusOK, status, raw)
 	require.Len(t, response.Results, 1, raw)
 	assert.Equal(t, firstAudio.messageID, response.Results[0].MessageID)

@@ -4096,7 +4096,8 @@ recording transcripts and mirrored attachment content by meaning through
 Docbank, using `recording_search_profile` for recordings and
 `attachment_search_profile` for attachments (see
 [semantic media search](usage/searching.md#search-spoken-words)). `--limit`
-accepts 1 to 100 message occurrences. `--direction` accepts `from_person`,
+accepts 1 to 100 message occurrences. `--conversation` selects one positive
+conversation ID and combines with `--person`. `--direction` accepts `from_person`,
 `to_person`, or `group` and requires `--person`.
 
 The recordings table prints message, conversation, and attachment IDs, supplied

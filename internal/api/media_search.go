@@ -229,7 +229,7 @@ func mediaSearchFailure(err error) (int, ErrorResponse) {
 	case errors.Is(err, errMediaSearchMode):
 		return http.StatusServiceUnavailable, ErrorResponse{Error: "media_search_mode_unavailable", Message: "Set integrations.docbank.recording_search_profile to a Docbank transcript profile with embeddings for semantic recording search."}
 	case errors.Is(err, errMediaSearchScope):
-		return http.StatusBadRequest, ErrorResponse{Error: "media_search_scope_limit", Message: "Search supports at most 4096 media versions and source selectors; add a Person filter in the browser, set --person in the CLI, or person_id or participant_id in the API to narrow the scope"}
+		return http.StatusBadRequest, ErrorResponse{Error: "media_search_scope_limit", Message: "Search supports at most 4096 media versions and source selectors; add a Person filter in the browser, set --person or --conversation in the CLI, or person_id, participant_id, or conversation_id in the API to narrow the scope"}
 	case httpError && httpErr.Status == http.StatusBadRequest:
 		return http.StatusBadRequest, ErrorResponse{Error: "invalid_media_search", Message: "Docbank rejected the search query"}
 	default:

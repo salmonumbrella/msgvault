@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -281,4 +282,29 @@ func TestHasVisibleDocumentSearchVersion(t *testing.T) {
 	has, err = f.Store.HasVisibleDocumentSearchVersion(t.Context(), "attachments")
 	require.NoError(err)
 	assert.False(has, "deleted message attachment is no longer visible")
+}
+
+func TestMediaSearchConversationOccurrencesAndGaps(t *testing.T) {
+	f := storetest.New(t)
+	source, err := f.Store.GetOrCreateSource("beeper", "signal")
+	require.NoError(t, err)
+	first, err := f.Store.EnsureConversation(t.Context(), source.ID, "default-thread", "First")
+	require.NoError(t, err)
+	second, err := f.Store.EnsureConversation(t.Context(), source.ID, "other-thread", "Second")
+	require.NoError(t, err)
+	a := addBeeperAudio(t, f.Store, source.ID, first, "mapped", strings.Repeat("a", 64))
+	retainAudio(t, f.Store, a.mapping("destination", "revision", ""), "occurrence")
+	addBeeperAudio(t, f.Store, source.ID, second, "unmapped", strings.Repeat("b", 64))
+	all, err := f.Store.ListMediaSearchOccurrences(t.Context(), "destination", nil)
+	require.NoError(t, err)
+	require.Len(t, all, 1)
+	selected, err := f.Store.ListMediaSearchOccurrences(t.Context(), "destination", &store.MediaSearchScope{ConversationID: second})
+	require.NoError(t, err)
+	assert.Empty(t, selected)
+	gaps, err := f.Store.MediaSearchLocalGaps(t.Context(), "destination", nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, gaps)
+	gaps, err = f.Store.MediaSearchLocalGaps(t.Context(), "destination", &store.MediaSearchScope{ConversationID: first})
+	require.NoError(t, err)
+	assert.Zero(t, gaps)
 }

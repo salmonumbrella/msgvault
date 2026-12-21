@@ -301,6 +301,8 @@ msgvault search from:alice@example.com --json
 
 Run `msgvault media search "quarterly numbers"` to find matching recording transcripts as their visible messages. A shared recording returns each live message occurrence. Add `--person 7 --direction from_person` to limit results to recordings from one person, or add `--json` for IDs, origin, plain excerpts, timing, coverage, and optional `filename`, `containing_title`, and `occurred_at` fields.
 
+Use `msgvault media search "phrase" --conversation 42` to limit media search to one conversation. A conversation with no visible live messages — unknown, deleted, or cold — returns no results.
+
 By default, media search uses lexical retrieval through your configured Docbank integration. It searches the full allowed population within [the API scope limits](https://github.com/kenn-io/msgvault/blob/main/docs/api-server.md#media-transcript-search). Pass `--mode semantic` to find transcripts that say the same thing in different words, or `--mode hybrid` to combine meaning and keywords. Set [`recording_search_profile`](../configuration.md#send-stored-audio-to-docbank) to the Docbank profile that embedded your transcripts; without it, hybrid falls back to keywords with `semantic_unconfigured`. If Docbank has no embeddings for the transcripts, the result reports `semantic_unavailable` alongside keyword matches.
 
 An empty recording result proves no match only when coverage is complete and `partial=false`. Recording search requires Docbank's source-selected search contract, and older servers report search unavailable. See [the CLI reference](https://github.com/kenn-io/msgvault/blob/main/docs/cli-reference.md#media-search) for flags, [the API contract](https://github.com/kenn-io/msgvault/blob/main/docs/api-server.md#media-transcript-search) for coverage fields, and [Messages search](../web-ui.md#recording-matches) for browser recording search and its Person filter. Run `msgvault show-message <message_id>` to read a result in context.
@@ -345,5 +347,3 @@ msgvault search 'planning the next release after:2026-01-01' --mode vector --sor
 `after:` and `newer_than:` narrow candidates before semantic ranking. Passing `--sort date` displays the retrieved vector or hybrid page newest first; it does not select the newest messages from the entire archive. Increase `--limit` to consider more ranked hits. Leave `--sort` unset to preserve ranking.
 
 When a first-page FTS query with free text finds nothing and hybrid is usable, search suggests `--mode hybrid` on stderr while keeping JSON stdout parseable.
-
-Use `msgvault media search "phrase" --conversation 42` to limit media search to one conversation. A conversation with no visible live messages — unknown, deleted, or cold — returns no results.
