@@ -226,3 +226,48 @@ func TestVisualColdPolicyKitChecksRoomBeforeUpload(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrConversationPolicyStale)
 	assert.Equal(t, int64(0), requests.Load(), "a Cold room's attachment must not be uploaded")
 }
+
+func TestVisualSharedInputSiblingPolicyDenial(t *testing.T) {
+	f, generation, r := sharedVisualFixture(t, 3, true)
+	r.config.PageSize = 1
+	var denied int64
+	require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), `SELECT MAX(id) FROM messages`).Scan(&denied))
+	var conversationID int64
+	require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`INSERT INTO conversations(source_id, source_conversation_id, conversation_type) VALUES (?, 'denied', 'email_thread') RETURNING id`), f.Source.ID).Scan(&conversationID))
+	_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE messages SET conversation_id = ? WHERE id = ?`), conversationID, denied)
+	require.NoError(t, err)
+	require.NoError(t, f.Store.SetConversationPolicyOverride(t.Context(), f.Source.ID, "denied", conversationpolicy.Cold))
+	reconciled, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, reconciled.Work, 2)
+	for _, item := range reconciled.Work {
+		assert.NotEqual(t, denied, item.Candidate.Owner.MessageID)
+	}
+	provider := &fakeVisualProvider{callback: func(docs []DocumentInput) { require.Len(t, docs, 1) }}
+	result, err := newTestVisualWorker(t, f, provider, newFakeVisualBackend()).Run(t.Context(), reconciled.Work)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), result.Published)
+	publications, err := f.Store.ListVisualPublications(t.Context(), generation.ID, store.VisualPublicationFilter{MessageIDs: []int64{denied}})
+	require.NoError(t, err)
+	assert.Empty(t, publications.Publications)
+}
+
+func TestVisualSharedInputPolicyChangeReleasesEveryClaim(t *testing.T) {
+	f, generation, r := sharedVisualFixture(t, 5, true)
+	r.config.PageSize = 1
+	reconciled, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, reconciled.Work, 5)
+	provider := &fakeVisualProvider{callback: func(docs []DocumentInput) {
+		require.Len(t, docs, 1)
+		require.NoError(t, f.Store.SetConversationPolicyOverride(t.Context(), f.Source.ID, "default-thread", conversationpolicy.Cold))
+	}}
+	backend := newFakeVisualBackend()
+	result, err := newTestVisualWorker(t, f, provider, backend).Run(t.Context(), reconciled.Work)
+	require.ErrorIs(t, err, store.ErrConversationPolicyStale)
+	assert.Zero(t, result.Published)
+	assert.Empty(t, backend.vectors)
+	claims, err := f.Store.CountActiveVisualClaims(t.Context(), generation.ID, time.Now())
+	require.NoError(t, err)
+	assert.Zero(t, claims)
+}

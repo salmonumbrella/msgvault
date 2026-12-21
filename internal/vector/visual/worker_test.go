@@ -535,3 +535,109 @@ func TestKitConfigurationFailureCanRecover(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), result.Published)
 }
+
+// Shared fixtures use the real reconciler so revisions and claims remain valid.
+func sharedVisualFixture(t *testing.T, count int, excludeContext bool) (*storetest.Fixture, store.VisualGeneration, *Reconciler) {
+	t.Helper()
+	f := storetest.New(t)
+	generation := testVisualGeneration(t, f)
+	for i := range count {
+		testVisualCandidate(t, f, "shared-"+string(rune('a'+i)), strings.Repeat("ab", 32))
+	}
+	r := testReconciler(t, f, generation.ID, memoryOpener{data: encodedPNG(t, 2, 2)}, "visual-test/shared")
+	r.config.ContextPolicy.ExcludeContext = excludeContext
+	return f, generation, r
+}
+
+func TestVisualWorkerSharesInputAcrossBatches(t *testing.T) {
+	f, generation, r := sharedVisualFixture(t, 5, true)
+	reconciled, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, reconciled.Work, 5)
+	provider := &fakeVisualProvider{embed: func(_ context.Context, docs []DocumentInput) ([]EmbeddingResult, error) {
+		require.Len(t, docs, 1)
+		return []EmbeddingResult{{Owner: docs[0].Owner, Vector: []float32{1, 2}, Usage: Usage{Available: true, TotalTokens: 7}}}, nil
+	}}
+	backend := newFakeVisualBackend()
+	worker := newTestVisualWorker(t, f, provider, backend)
+	worker.config.MaxBatchItems = 1
+	result, err := worker.Run(t.Context(), reconciled.Work)
+	require.NoError(t, err)
+	assert.Equal(t, 1, provider.callCount())
+	assert.Equal(t, int64(5), result.Published)
+	assert.Equal(t, int64(7), result.Usage.TotalTokens)
+	assert.Len(t, backend.vectors, 5)
+	for _, item := range reconciled.Work {
+		publication, err := f.Store.GetVisualPublication(t.Context(), generation.ID, item.Candidate.Owner)
+		require.NoError(t, err)
+		assert.Equal(t, store.VisualPublicationCurrent, publication.State)
+		assert.Equal(t, []float32{1, 2}, backend.vectors[VectorToken(publication.CurrentVectorToken)])
+	}
+}
+
+func TestVisualWorkerSharedInputOwnerFence(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 3, false)
+	reconciled, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	provider := &fakeVisualProvider{callback: func(docs []DocumentInput) {
+		require.Len(t, docs, 1)
+		_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE messages SET subject = 'edited' WHERE id = ?`), reconciled.Work[1].Candidate.Owner.MessageID)
+		require.NoError(t, err)
+	}}
+	result, err := newTestVisualWorker(t, f, provider, newFakeVisualBackend()).Run(t.Context(), reconciled.Work)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), result.Published)
+	assert.Equal(t, int64(1), result.Obsolete)
+	assert.Equal(t, int64(3), result.Attempted)
+}
+
+func TestVisualWorkerSharedRejectionBisectsGroups(t *testing.T) {
+	f, generation, r := sharedVisualFixture(t, 3, true)
+	testVisualCandidate(t, f, "good", strings.Repeat("cd", 32))
+	reconciled, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	provider := &fakeVisualProvider{embed: func(_ context.Context, docs []DocumentInput) ([]EmbeddingResult, error) {
+		for _, doc := range docs {
+			if doc.Owner.BlobHash == strings.Repeat("ab", 32) {
+				return nil, ErrProviderRejected
+			}
+		}
+		require.Len(t, docs, 1)
+		return []EmbeddingResult{{Owner: docs[0].Owner, Vector: []float32{1, 2}}}, nil
+	}}
+	result, err := newTestVisualWorker(t, f, provider, newFakeVisualBackend()).Run(t.Context(), reconciled.Work)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), result.Terminal)
+	assert.Equal(t, int64(1), result.Published)
+	assert.Equal(t, 3, provider.callCount())
+	for _, item := range reconciled.Work {
+		if item.Candidate.Owner.BlobHash != strings.Repeat("ab", 32) {
+			continue
+		}
+		publication, err := f.Store.GetVisualPublication(t.Context(), generation.ID, item.Candidate.Owner)
+		require.NoError(t, err)
+		assert.Equal(t, "provider_rejected", publication.OutcomeReason)
+	}
+}
+
+func TestVisualWorkerKeepsDistinctContexts(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 3, false)
+	_, err := f.Store.DB().ExecContext(t.Context(), `UPDATE messages SET subject = 'different' WHERE id = (SELECT MAX(id) FROM messages)`)
+	require.NoError(t, err)
+	reconciled, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	provider := &fakeVisualProvider{callback: func(docs []DocumentInput) { require.Len(t, docs, 2) }}
+	backend := newFakeVisualBackend()
+	result, err := newTestVisualWorker(t, f, provider, backend).Run(t.Context(), reconciled.Work)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), result.Published)
+	assert.Equal(t, 1, provider.callCount())
+	for _, item := range reconciled.Work {
+		publication := visualPublicationForMessage(t, f, item.Claim.GenerationID, item.Candidate.Owner.MessageID)
+		expected := []float32{1, 2}
+		if item.Candidate.Owner.MessageID == reconciled.Work[2].Candidate.Owner.MessageID {
+			expected = []float32{2, 2}
+		}
+		assert.Equal(t, expected, backend.vectors[VectorToken(publication.CurrentVectorToken)])
+	}
+}

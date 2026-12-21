@@ -974,3 +974,91 @@ func TestReplayClaimRacingLaterChangeDoesNotWedge(t *testing.T) {
 	publication := visualPublicationForMessage(t, f, generation.ID, messageID)
 	assert.Equal(store.VisualPublicationCurrent, publication.State)
 }
+
+func TestFullReconcileDiscoversSharedInputBeyondSeedPage(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 5, true)
+	r.config.PageSize = 2
+	// Context is deliberately different; media-only siblings still share.
+	_, err := f.Store.DB().ExecContext(t.Context(), `UPDATE messages SET subject = CAST(id AS TEXT)`)
+	require.NoError(t, err)
+	reconciled, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, reconciled.Work, 5)
+	assert.Equal(t, int64(2), reconciled.CandidateOwners)
+	provider := &fakeVisualProvider{callback: func(docs []DocumentInput) { require.Len(t, docs, 1) }}
+	result, err := newTestVisualWorker(t, f, provider, newFakeVisualBackend()).Run(t.Context(), reconciled.Work)
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), result.Published)
+	assert.Equal(t, 1, provider.callCount())
+}
+
+func TestFullReconcileSiblingBudgetAndExplicitRetry(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 5, true)
+	r.config.PageSize = 1
+	r.config.MaxScanPagesPerPass = 1
+	first, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, first.Work, 2)
+	for _, item := range first.Work {
+		require.NoError(t, f.Store.ReleaseVisualWork(t.Context(), item.Claim))
+	}
+	retry, err := r.RetryOwner(t.Context(), first.Work[0].Candidate.Owner.MessageID, first.Work[0].Candidate.Owner.BlobHash)
+	require.NoError(t, err)
+	require.Len(t, retry.Work, 1)
+}
+
+func TestFullReconcileSiblingsRequireEqualRevision(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 3, false)
+	r.config.PageSize = 1
+	_, err := f.Store.DB().ExecContext(t.Context(), `UPDATE messages SET subject = 'different' WHERE id = (SELECT MAX(id) FROM messages)`)
+	require.NoError(t, err)
+	result, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, result.Work, 2)
+	assert.Equal(t, result.Work[0].Document.Revision, result.Work[1].Document.Revision)
+}
+
+func TestFullReconcileSiblingUsesOnlyMatchingBlobAndScope(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 3, true)
+	r.config.PageSize = 1
+	r.config.SourceIDs = []int64{f.Source.ID}
+	outside := testVisualCandidate(t, f, "outside-scope", strings.Repeat("ab", 32))
+	source, err := f.Store.GetOrCreateSource("gmail", "outside@example.test")
+	require.NoError(t, err)
+	conversationID, err := f.Store.EnsureConversation(t.Context(), source.ID, "outside-thread", "Outside scope")
+	require.NoError(t, err)
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE messages SET source_id = ?, conversation_id = ? WHERE id = ?`), source.ID, conversationID, outside)
+	require.NoError(t, err)
+	var last int64
+	require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), `SELECT MAX(id) FROM messages WHERE source_id = `+strconv.FormatInt(f.Source.ID, 10)).Scan(&last))
+	require.NoError(t, f.Store.UpsertAttachmentRecord(t.Context(), last, store.AttachmentWrite{
+		Filename: "other.png", MIMEType: "image/png", ContentHash: strings.Repeat("cd", 32), StoragePath: "cd/" + strings.Repeat("cd", 32), Size: 10,
+		Role: store.AttachmentRoleStandalone, RoleSource: store.AttachmentRoleSourceImporterSemantics, SourcePartKey: "other",
+	}))
+	// Declared metadata does not change the prepared bytes or revision.
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE attachments SET mime_type = 'application/octet-stream', role_source = ? WHERE message_id = ?`), store.AttachmentRoleSourceProviderExplicit, last)
+	require.NoError(t, err)
+	result, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, result.Work, 3)
+	for _, item := range result.Work {
+		assert.Equal(t, strings.Repeat("ab", 32), item.Candidate.Owner.BlobHash)
+	}
+}
+
+func TestReplaySharesInputAcrossOwners(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 0, true)
+	_, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	for i := range 5 {
+		testVisualCandidate(t, f, "replay-shared-"+string(rune('a'+i)), strings.Repeat("ab", 32))
+	}
+	r.config.PageSize = 100
+	result, err := r.Replay(t.Context())
+	require.NoError(t, err)
+	require.Len(t, result.Work, 5)
+	provider := &fakeVisualProvider{callback: func(docs []DocumentInput) { require.Len(t, docs, 1) }}
+	published, err := newTestVisualWorker(t, f, provider, newFakeVisualBackend()).Run(t.Context(), result.Work)
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), published.Published)
+}

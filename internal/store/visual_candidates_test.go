@@ -206,3 +206,25 @@ func assertVisualOwners(t *testing.T, f *storetest.Fixture, want []store.VisualO
 	}
 	assert.Equal(t, want, got)
 }
+
+func TestVisualCandidateBlobFilterPagesHashAndCASOwners(t *testing.T) {
+	f := storetest.New(t)
+	hash := strings.Repeat("ab", 32)
+	first := f.CreateMessage("hash-owner")
+	second := f.CreateMessage("cas-owner")
+	writeVisualAttachment(t, f, first, "shared", strings.ToUpper(hash), "", store.AttachmentRoleStandalone, store.AttachmentRoleSourceImporterSemantics)
+	writeVisualAttachment(t, f, first, "other", strings.Repeat("cd", 32), "", store.AttachmentRoleStandalone, store.AttachmentRoleSourceImporterSemantics)
+	writeVisualAttachment(t, f, second, "shared", "", hash[:2]+"/"+hash, store.AttachmentRoleStandalone, store.AttachmentRoleSourceProviderExplicit)
+	page, err := f.Store.ListVisualCandidates(t.Context(), store.VisualCandidateFilter{BlobHash: hash, LimitMessages: 1})
+	require.NoError(t, err)
+	require.Len(t, page.Candidates, 1)
+	assert.True(t, page.HasMore)
+	assert.Equal(t, first, page.Candidates[0].Owner.MessageID)
+	assert.Equal(t, hash, page.Candidates[0].Owner.BlobHash)
+	next, err := f.Store.ListVisualCandidates(t.Context(), store.VisualCandidateFilter{BlobHash: hash, LimitMessages: 1, AfterMessageID: page.NextAfterMessageID})
+	require.NoError(t, err)
+	require.Len(t, next.Candidates, 1)
+	assert.False(t, next.HasMore)
+	assert.Equal(t, second, next.Candidates[0].Owner.MessageID)
+	assert.Equal(t, hash, next.Candidates[0].Owner.BlobHash)
+}
