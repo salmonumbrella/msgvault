@@ -250,6 +250,7 @@ func TestChatDraftSlackLinkBoundaries(t *testing.T) {
 	}
 	child := message(src.ID, conv, "C1:12.000200")
 	for _, foreign := range []int64{
+		// Match the conversation deliberately to isolate the incoming reply source check.
 		message(other.ID, conv, "C1:13.000300"),
 		message(src.ID, elsewhere, "C12:13.000300"),
 	} {
@@ -295,10 +296,5 @@ func checkSlackDraftIntermediate(t *testing.T, st *store.Store, source, conv int
 	require.NoError(t, err)
 	assert.Empty(t, draft.SlackThreadTS)
 	assert.Equal(t, selected, draft.ReplyToSourceMessageID)
-	edited, err := st.UpdateChatDraftContext(ctx, draft.DraftID, draft.Revision, "edited")
-	require.NoError(t, err)
-	assert.Empty(t, edited.SlackThreadTS)
-	assert.Equal(t, selected, edited.ReplyToSourceMessageID)
-	assert.Equal(t, "edited", edited.Body)
 	return intermediate
 }

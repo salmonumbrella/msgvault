@@ -180,21 +180,6 @@ func (s *Store) ListChatDraftsContext(
 	if _, err := loadChatDraftDestination(ctx, s.db, conversationID, authorize); err != nil {
 		return nil, err
 	}
-	drafts, err := s.readChatDrafts(ctx, conversationID)
-	if err != nil {
-		return nil, err
-	}
-	// Finish reading the list before looking up roots on the same connection.
-	for i := range drafts {
-		drafts[i], err = drafts[i].validateSlackRoot(ctx, s.db)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return drafts, nil
-}
-
-func (s *Store) readChatDrafts(ctx context.Context, conversationID int64) ([]ChatDraft, error) {
 	rows, err := s.db.QueryContext(ctx, chatDraftSelect+`
 		WHERE d.conversation_id = ? ORDER BY d.created_at, d.draft_id
 	`, conversationID)
@@ -212,6 +197,13 @@ func (s *Store) readChatDrafts(ctx context.Context, conversationID int64) ([]Cha
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list chat drafts: %w", err)
+	}
+	// Finish reading the list before looking up roots on the same connection.
+	for i := range drafts {
+		drafts[i], err = drafts[i].validateSlackRoot(ctx, s.db)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return drafts, nil
 }

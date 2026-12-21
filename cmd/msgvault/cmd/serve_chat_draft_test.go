@@ -70,6 +70,7 @@ func TestChatDraftReplyIncomingSender(t *testing.T) {
 			err := adapter.runCLIComposeDraft(t.Context(), preview, emit)
 			if tc.allowed {
 				requirements.NoError(err)
+				requirements.Contains(output.String(), `"status":"validated"`)
 				assertions.NotContains(output.String(), "thread_ts")
 			} else {
 				requirements.Error(err)
@@ -304,6 +305,7 @@ func TestChatDraftLifecycleRedactsBodyAndReplyParent(t *testing.T) {
 
 	edited, err := run(scopedEdit, api.CLIRunDraftEditCommand, draft.DraftID, "--revision", "1", "--body", "updated")
 	requirements.NoError(err)
+	requirements.Contains(edited, draft.DraftID)
 	assertions.NotContains(edited, nativeParentID)
 	assertions.NotContains(edited, "thread_ts")
 	scopedDelete := grantFor(agentgrant.PermissionDraftDelete)
