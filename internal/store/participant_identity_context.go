@@ -354,71 +354,59 @@ func (s *Store) readScopedIdentifiers(ctx context.Context, reader SQLReader, des
 		return nil
 	}
 	scope := placeholders(len(sources))
-	stmt := `WITH members AS (SELECT id,email_address,phone_number FROM participants WHERE id IN (` + in + `)),
-    scoped_sources AS (SELECT id FROM sources WHERE id IN (` + scope + `)),
-    candidates AS (
-        SELECT id AS participant_id,'email' AS kind,email_address AS val FROM members
-        UNION ALL SELECT id,'phone',phone_number FROM members
-        UNION ALL SELECT participant_id,identifier_type,identifier_value FROM participant_identifiers WHERE participant_id IN (SELECT id FROM members) AND identifier_type IN ('email','phone')
-    )
-    SELECT o.participant_id,o.address_kind,o.normalized_value,TRUE FROM participant_contact_observations o
-    WHERE o.source_id IN (SELECT id FROM scoped_sources) AND o.participant_id IN (SELECT id FROM members)
+	stmt := `WITH scoped_sources AS (SELECT id FROM sources WHERE id IN (` + scope + `))
+    SELECT o.participant_id,o.address_kind,o.original_value FROM participant_contact_observations o
+    WHERE o.source_id IN (SELECT id FROM scoped_sources) AND o.participant_id IN (` + in + `)
         AND o.address_kind IN ('email','phone') AND o.active_until IS NULL AND o.superseded_at IS NULL AND ` + FullObservationWhere("o") + `
     UNION
-    SELECT r.participant_id,'email',r.email_address,TRUE FROM message_recipients r JOIN messages m ON m.id=r.message_id
-    WHERE m.source_id IN (SELECT id FROM scoped_sources) AND r.participant_id IN (SELECT id FROM members)
+    SELECT r.participant_id,'email',r.email_address FROM message_recipients r JOIN messages m ON m.id=r.message_id
+    WHERE m.source_id IN (SELECT id FROM scoped_sources) AND r.participant_id IN (` + in + `)
         AND r.email_address<>'' AND ` + LiveMessagesWhere("m", true) + ` AND ` + FullMessageWhere("m") + `
     UNION
-    SELECT v.participant_id,v.kind,v.val,FALSE FROM candidates v
-    WHERE v.val<>''
-    UNION
-    SELECT pi.participant_id,pi.identifier_type,pi.identifier_value,FALSE FROM participant_identifiers pi
-    WHERE pi.participant_id IN (SELECT id FROM members) AND pi.identifier_type NOT IN ('email','phone') AND EXISTS (
+    SELECT pi.participant_id,pi.identifier_type,pi.identifier_value FROM participant_identifiers pi
+    WHERE pi.participant_id IN (` + in + `) AND pi.identifier_type NOT IN ('email','phone') AND EXISTS (
         SELECT 1 FROM participant_contact_observations identifier_observation
         JOIN sources identifier_source ON identifier_source.id=identifier_observation.source_id
         WHERE identifier_source.id IN (SELECT id FROM scoped_sources) AND ` + fullIdentifierObservationWhere("pi", "identifier_observation", s.IsPostgreSQL()) + `
         AND ` + providerIdentifierEvidenceWhere("pi", s.IsPostgreSQL()) + `)
-    ORDER BY 4 DESC,1,2,3`
-	var sourceArgs []any
+    ORDER BY 1,2,3`
+	var queryArgs []any
 	for _, id := range sources {
-		sourceArgs = append(sourceArgs, id)
+		queryArgs = append(queryArgs, id)
 	}
-	rows, err := reader.QueryContext(ctx, s.Rebind(stmt), append(args, sourceArgs...)...)
+	for range 3 {
+		queryArgs = append(queryArgs, args...)
+	}
+	rows, err := reader.QueryContext(ctx, s.Rebind(stmt), queryArgs...)
 	if err != nil {
 		return fmt.Errorf("read scoped identities: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	// Evidence sorts first. Match candidates using the producer's phone
-	// normalization and Unicode email casing regardless of database locale.
 	type addressKey struct {
 		participantID int64
 		kind, value   string
 	}
-	observed := make(map[addressKey]bool)
+	seen := make(map[addressKey]bool)
 	for rows.Next() {
 		var entry ParticipantIdentifierContext
-		var evidence bool
-		if err := rows.Scan(&entry.ParticipantID, &entry.Type, &entry.Value, &evidence); err != nil {
+		if err := rows.Scan(&entry.ParticipantID, &entry.Type, &entry.Value); err != nil {
 			return err
 		}
 		if entry.Type == "email" || entry.Type == "phone" {
 			key := addressKey{entry.ParticipantID, entry.Type, entry.Value}
 			if entry.Type == "email" {
 				key.value = strings.ToLower(entry.Value)
-			} else if !evidence {
+			} else {
 				normalized, err := NormalizeServiceValue(nil, ContactAddressPhone, entry.Value)
 				if err != nil {
 					continue
 				}
 				key.value = normalized
 			}
-			if evidence {
-				observed[key] = true
+			if seen[key] {
 				continue
 			}
-			if !observed[key] {
-				continue
-			}
+			seen[key] = true
 		}
 		*dest = append(*dest, entry)
 	}

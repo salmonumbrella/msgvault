@@ -7751,6 +7751,7 @@ msgvault --agent-url https://archive.example.test \
 | Permission | Granted reads |
 |---|---|
 | `search.read` | Keyword search with snippets and body-match excerpts, metadata lists, fast search, aggregate counts, domain search, and the message change feed (`GET /api/v1/messages/changes` / MCP `list_changes`) |
+| `person.read` | Directory, profile and identity reads limited to evidence in granted sources |
 | `message.read` | Message bodies and metadata, containing threads, transactional email records (`get_message_records`), meeting records (`get_meeting_record`), and meeting link suggestions (`suggest_meeting_links`) |
 | `attachment.read` | Attachment metadata and stored bytes; message access alone does not grant bytes |
 | `stats.read` | Statistics within the granted sources; global database size is omitted |
@@ -7823,7 +7824,7 @@ msgvault agent-token issue --label <name> \
 | Flag | Description |
 |---|---|
 | `--label <name>` | (required) Human-readable name for the grant |
-| `--permissions <perms>` | Comma-separated permissions: `search.read`, `message.read`, `attachment.read`, `stats.read`, `message.archive` for [archive and unarchive](#archive-and-unarchive), and the `verification.read` reveal modifier (see [scoped archive reads](#scoped-archive-reads)); `calendar.read` for availability, `calendar.event.read` for archived calendar events (`GET /api/v1/calendar/events` and MCP `list_calendar_events`) and provider-derived event details in delegated plans and write receipts, `calendar.write` for calendar mutations, and additional `calendar.invite` for guest changes; `draft.create` for `draft-reply`, `draft-compose`, and `draft-get`; `draft.edit` for `draft-get`, `draft-edit`, and `draft-recover`; `draft.delete` for `draft-get`, `draft-delete`, and `draft-recover` (see [managed drafts](#draft-get-draft-edit-draft-delete-and-draft-recover)) |
+| `--permissions <perms>` | Comma-separated permissions: `search.read`, `message.read`, `person.read`, `attachment.read`, `stats.read`, `message.archive` for [archive and unarchive](#archive-and-unarchive), and the `verification.read` reveal modifier (see [scoped archive reads](#scoped-archive-reads)); `calendar.read` for availability, `calendar.event.read` for archived calendar events (`GET /api/v1/calendar/events` and MCP `list_calendar_events`) and provider-derived event details in delegated plans and write receipts, `calendar.write` for calendar mutations, and additional `calendar.invite` for guest changes; `draft.create` for `draft-reply`, `draft-compose`, and `draft-get`; `draft.edit` for `draft-get`, `draft-edit`, and `draft-recover`; `draft.delete` for `draft-get`, `draft-delete`, and `draft-recover` (see [managed drafts](#draft-get-draft-edit-draft-delete-and-draft-recover)) |
 | `--source-ids <ids>` | Comma-separated source IDs that the permissions apply to |
 | `--expires <expiry>` | Optional future RFC3339 timestamp or positive duration such as `24h`; the CLI clock converts a duration to absolute expiry |
 | `--sender <source-id>=<address>` | Restrict a source to one confirmed sender identity; repeat for multiple choices |

@@ -842,14 +842,6 @@ func (s *Store) scopedDirectoryPeople(ctx context.Context, q normalizedDirectory
 			cursor.AnchorHash != directoryAnchorHash(fingerprint, strconv.FormatInt(cursor.PersonID, 10)) {
 			return nil, ErrInvalidDirectoryCursor
 		}
-		var exists bool
-		err = reader.QueryRowContext(ctx, s.Rebind("SELECT EXISTS(SELECT 1"+from+" AND p.id=?)"), append(args, cursor.PersonID)...).Scan(&exists)
-		if err != nil {
-			return nil, err
-		}
-		if !exists {
-			return nil, ErrInvalidDirectoryCursor
-		}
 		from += " AND p.id > ?"
 		args = append(args, cursor.PersonID)
 	}

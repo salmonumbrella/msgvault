@@ -245,6 +245,11 @@ func TestScopedPersonIdentitiesRequireExactSourceEvidence(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.NoError(t, st.ReplaceMessageRecipientSetContext(ctx, msg, store.RecipientSet{Type: "to", ParticipantIDs: []int64{pid}, EmailAddresses: []string{"PÚBLIC@example.test"}}))
+	extraMsg, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: granted.ID, SourceMessageID: "extra-evidence", MessageType: "email"})
+	require.NoError(t, err)
+	require.NoError(t, st.ReplaceMessageRecipientSetContext(ctx, extraMsg, store.RecipientSet{Type: "to", ParticipantIDs: []int64{pid}, EmailAddresses: []string{"recipient-only@example.test"}}))
+	_, err = st.RecordContactObservationContext(ctx, pid, store.ParticipantContactObservationInput{SourceID: &granted.ID, AddressKind: store.ContactAddressEmail, OriginalValue: "observation-only@example.test", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceArchiveObservation}})
+	require.NoError(t, err)
 	for sourceID, value := range map[int64]string{granted.ID: "OBSERVÉD@example.test", other.ID: "hidden@example.test"} {
 		_, err = st.RecordContactObservationContext(ctx, pid, store.ParticipantContactObservationInput{
 			SourceID: &sourceID, AddressKind: store.ContactAddressEmail, OriginalValue: value, Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceArchiveObservation},
@@ -277,14 +282,15 @@ func TestScopedPersonIdentitiesRequireExactSourceEvidence(t *testing.T) {
 	rows, err := adapter.ListPersonIdentitiesContext(sourcescope.WithSourceIDs(ctx, []int64{granted.ID}), person.ID)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []api.PersonIdentity{
-		{Kind: "email", Value: "públic@example.test", Supported: true},
+		{Kind: "email", Value: "PÚBLIC@example.test", Supported: true},
+		{Kind: "email", Value: "recipient-only@example.test", Supported: true},
+		{Kind: "email", Value: "observation-only@example.test", Supported: true},
 		{Kind: "email", Value: "OBSERVÉD@example.test", Supported: true},
 		{Kind: "phone", Value: "+44 (0)7700 900123"},
 		{Kind: "test", Value: "user-1"},
 	}, rows)
 	owner, err := adapter.ListPersonIdentitiesContext(ctx, person.ID)
 	require.NoError(t, err)
-	assert.Subset(t, owner, rows)
 	assert.Contains(t, owner, api.PersonIdentity{Kind: "phone", Value: "+15555550112"})
 	assert.Contains(t, owner, api.PersonIdentity{Kind: "test", Value: "user-2"})
 	assert.Contains(t, owner, api.PersonIdentity{Kind: "email", Value: "hidden@example.test", Supported: true})

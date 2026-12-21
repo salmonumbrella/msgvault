@@ -1418,6 +1418,23 @@ func TestAgentPersonRead(t *testing.T) {
 	for _, filter := range []string{"address=hidden", "q=Alice", "category=friend", "sort=name", "sort=last_contact_desc", "cursor=bad"} {
 		get(token, "/directory?"+filter, 400)
 	}
+	current, err := st.GetPersonContext(ctx, c.ID)
+	require.NoError(t, err)
+	_, err = st.MergePersonsContext(ctx, store.PersonMergeRequest{
+		SurvivorID: c.ID, AbsorbedID: b.ID, ExpectedSurvivorRevision: current.Revision,
+		ExpectedAbsorbedRevision: b.Revision, Actor: "test", IdempotencyKey: "scoped-merge",
+	})
+	require.NoError(t, err)
+	for _, suffix := range []string{"", "/identities"} {
+		retired := get(token, fmt.Sprintf("/%d%s", b.ID, suffix), 404)
+		missing := get(token, "/999999"+suffix, 404)
+		assert.JSONEq(t, missing.Body.String(), retired.Body.String())
+	}
+	require.NoError(t, json.Unmarshal(get(token, profilePath, 200).Body.Bytes(), &person))
+	assert.Equal(t, []int64{recipient}, person.ParticipantIDs)
+	require.NoError(t, json.Unmarshal(get(token, profilePath+"/identities", 200).Body.Bytes(), &result))
+	assert.Equal(t, []PersonIdentity{{Kind: "email", Value: "recipient@example.test"}}, result.Identities)
+	get(token, "/by-uid?uid="+b.VCardUID, 401)
 	get(token, profilePath+"/tracking", 401)
 	get(token, "", 401)
 	ref.IncomingSenderKeys = []string{"sender@example.test"}
