@@ -6,10 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 func TestBeeperReportedStatus(t *testing.T) {
@@ -432,4 +434,81 @@ func TestBeeperReceiptOverlappingHistory(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBeeperIdentityProbesLeaveReceiptsUnchanged(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	chat := budgetTestChat("!receipt-anchor:example.test", 1, time.Now().Add(-time.Hour))
+	msg := &chat.Msgs[0]
+	outgoingReceipt(msg)
+	f.addChat(chat)
+	imp, st := newHandlerTestImporter(t, f)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	initial, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	state := latestBeeperState(t, imp)
+	require.Len(t, state.Anchors, 1)
+	require.Equal(t, msg.ID, state.Anchors[0].MessageID)
+	metadata := func() sql.NullString {
+		t.Helper()
+		rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, []string{msg.ID})
+		require.NoError(t, err)
+		require.Contains(t, rows, msg.ID)
+		return rows[msg.ID].Metadata
+	}
+	before := metadata()
+	msg.Seen = true
+	msg.Timestamp = msg.Timestamp.Add(time.Hour)
+	// The first mismatch pauses the source. A manual retry probes it read-only.
+	for range 2 {
+		_, err = imp.Import(ctx, opts)
+		require.ErrorIs(t, err, ErrNeedsReanchor)
+		assert.Equal(t, before, metadata())
+	}
+	state.Anchors = nil
+	require.ErrorIs(t, imp.verifyAnchorsReadOnly(ctx, initial.SourceID, opts.AccountID, state), ErrNeedsReanchor)
+	assert.Equal(t, before, metadata(), "archived sample verification must also leave receipts alone")
+}
+
+func TestBeeperTailReceiptBatchesMetadata(t *testing.T) {
+	t.Parallel()
+	testutil.SkipIfPostgres(t, "SQLite authorizer counts metadata reads")
+	f := newFakeBeeper(t)
+	chat := budgetTestChat("!receipt-page:example.test", 4, time.Now().Add(-48*time.Hour))
+	for i := range chat.Msgs[:3] {
+		outgoingReceipt(&chat.Msgs[i])
+	}
+	f.addChat(chat)
+	imp, st := newHandlerTestImporter(t, f)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	initial, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	chat.TailCountdown = true
+	for i := range chat.Msgs[:3] {
+		chat.Msgs[i].Seen = true
+	}
+	cc := &chatScope{chatID: chat.ID, sourceID: initial.SourceID, opts: opts, cs: latestBeeperState(t, imp).Chats[chat.ID]}
+	probe := func(want int64) {
+		t.Helper()
+		var sum ImportSummary
+		reopened, complete, err := imp.probeChatTail(t.Context(), cc, &sum)
+		require.NoError(t, err)
+		require.False(t, reopened)
+		require.True(t, complete)
+		require.Equal(t, want, sum.MessagesUpdated)
+	}
+	probe(3)
+
+	// On unchanged replay no guarded UPDATE reads metadata, only the page preload.
+	reads := 0
+	sqliteAuthorizerRefresher(t, st, func(action int, table, column, _ string) int {
+		if action == sqlite3.SQLITE_READ && table == "messages" && column == "metadata" {
+			reads++
+		}
+		return sqlite3.SQLITE_OK
+	})()
+	probe(0)
+	assert.Equal(t, 1, reads)
 }

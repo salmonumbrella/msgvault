@@ -1080,3 +1080,46 @@ func TestImportBudgetAtCompletedChatStillAdvancesCycle(t *testing.T) {
 	}
 	assert.Equal(t, 6, countBeeperMessages(t, imp), "a completed chat stays visited when cleanup notices the stop")
 }
+
+func TestTailReceiptStopKeepsMessageTurn(t *testing.T) {
+	t.Parallel()
+	f := newFakeBeeper(t)
+	chat := budgetTestChat("!receipt-stop:example.test", 2, time.Now().Add(-48*time.Hour))
+	outgoingReceipt(&chat.Msgs[0])
+	f.addChat(chat)
+	imp, _ := newHandlerTestImporter(t, f)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	initial, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	detail, err := imp.client.GetChat(t.Context(), chat.ID)
+	require.NoError(t, err)
+	state := latestBeeperState(t, imp)
+	state.TailScanStarted = tailScanCycleID(time.Now().Add(time.Hour))
+	cs := state.Chats[chat.ID]
+	newest := cs.Newest
+	chat.TailCountdown = true
+	chat.Msgs[0].Seen = true
+
+	// Let the tail repair finish, then exhaust the budget fetching the first new page.
+	provider := f.handler()
+	imp.client.http.Transport = handlerTransport(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("direction") == "after" {
+			<-r.Context().Done()
+			return
+		}
+		provider(w, r)
+	})
+	synctest.Test(t, func(t *testing.T) {
+		opts.Scheduled = true
+		opts.StopAt = time.Now().Add(30 * time.Second)
+		var sum ImportSummary
+		_, complete, err := imp.syncChat(t.Context(), 0, initial.SourceID, detail, opts, state, time.Now(), true, false, &sum)
+		require.NoError(t, err)
+		require.True(t, sum.Stopped)
+		require.False(t, complete)
+		require.EqualValues(t, 1, sum.MessagesUpdated)
+		assert.Equal(t, newest, cs.Newest)
+		require.Equal(t, "done", cs.RosterWork.Phase)
+		assert.False(t, cs.RosterWork.MemberFirst, "a receipt repair must not consume the message turn")
+	})
+}
