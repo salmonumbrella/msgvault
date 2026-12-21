@@ -41,7 +41,7 @@ type threadState struct {
 const closedFollowWindow = 30 * 24 * time.Hour
 
 func (t threadState) pastFollowWindow() bool {
-	return !t.Discussion && !t.ClosedAt.IsZero() && time.Since(t.ClosedAt) > closedFollowWindow
+	return !t.ClosedAt.IsZero() && time.Since(t.ClosedAt) > closedFollowWindow
 }
 
 // fresh reports discovered activity newer than what the archive handled.

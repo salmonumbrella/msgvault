@@ -77,7 +77,7 @@ func ResolveReplyTarget(ctx context.Context, st *store.Store, messageID int64) (
 		return ReplyTarget{}, errors.New("invalid archived GitHub thread metadata")
 	}
 	// After the polling window, Unfollowed alone cannot distinguish expiry from lost access.
-	if thread.Unfollowed && !thread.pastFollowWindow() {
+	if thread.Unfollowed && (thread.Discussion || !thread.pastFollowWindow()) {
 		return ReplyTarget{}, errors.New("GitHub reported this thread deleted or inaccessible")
 	}
 	destination, err := metadata.ProviderMetadata.GitHub.destination(thread, msg.MessageType, msg.SourceMessageID, msg.Subject)
@@ -117,7 +117,7 @@ type replyEvidence struct {
 
 var archivedRepoPrefix = regexp.MustCompile(`^([a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+)#([1-9][0-9]*)( |$)`)
 
-func (e replyEvidence) matchesURLs(prefix, subject string, thread threadState) bool {
+func (e replyEvidence) matchesURLs(prefix, id, subject string, thread threadState) bool {
 	// Compare only the subject saved with this message. The conversation
 	// title may reflect a later repository rename.
 	var name string
@@ -127,22 +127,29 @@ func (e replyEvidence) matchesURLs(prefix, subject string, thread threadState) b
 		}
 		name = match[1]
 	}
-	if (e.RepoURL != nil || e.PullRequest != nil) && prefix != "issue" || e.IssueURL != nil && prefix != "comment" ||
-		e.PullURL != nil && prefix != "review_comment" {
-		return false
+	number := strconv.Itoa(thread.Number)
+	issue, pull := "/issues/"+number, "/pulls/"+number
+	switch prefix {
+	case "issue":
+		// A PR opening can carry the issue API URL or its pull request URL.
+		return e.IssueURL == nil && e.PullURL == nil &&
+			(matchesRepoURL(e.URL, issue, thread, name) ||
+				e.PullRequest != nil && matchesRepoURL(e.URL, pull, thread, name)) &&
+			(e.PullRequest == nil || matchesRepoURL(e.PullRequest.URL, pull, thread, name)) &&
+			matchesRepoURL(e.RepoURL, "", thread, name)
+	case "comment":
+		return e.RepoURL == nil && e.PullRequest == nil && e.PullURL == nil &&
+			matchesRepoURL(e.URL, "/issues/comments/"+id, thread, name) &&
+			matchesRepoURL(e.IssueURL, issue, thread, name)
+	case "review_comment":
+		return e.RepoURL == nil && e.PullRequest == nil && e.IssueURL == nil &&
+			matchesRepoURL(e.URL, "/pulls/comments/"+id, thread, name) &&
+			matchesRepoURL(e.PullURL, pull, thread, name)
 	}
-	// A PR opening can carry the issue API URL or its pull request URL.
-	if prefix == "issue" && !matchesParentURL(e.URL, "issues", thread, name) &&
-		(e.PullRequest == nil || !matchesParentURL(e.URL, "pulls", thread, name)) {
-		return false
-	}
-	return (e.PullRequest == nil || matchesParentURL(e.PullRequest.URL, "pulls", thread, name)) &&
-		matchesParentURL(e.RepoURL, "", thread, name) &&
-		matchesParentURL(e.IssueURL, "issues", thread, name) &&
-		matchesParentURL(e.PullURL, "pulls", thread, name)
+	return false
 }
 
-func matchesParentURL(raw jsontext.Value, resource string, thread threadState, name string) bool {
+func matchesRepoURL(raw jsontext.Value, suffix string, thread threadState, name string) bool {
 	if raw == nil {
 		return true
 	}
@@ -154,13 +161,9 @@ func matchesParentURL(raw jsontext.Value, resource string, thread threadState, n
 	if err != nil {
 		return false
 	}
-	repo := u.Path
-	if resource != "" {
-		var ok bool
-		repo, ok = strings.CutSuffix(repo, "/"+resource+"/"+strconv.Itoa(thread.Number))
-		if !ok {
-			return false
-		}
+	repo, ok := strings.CutSuffix(u.Path, suffix)
+	if !ok {
+		return false
 	}
 	parts := strings.Split(repo, "/")
 	n := len(parts)
@@ -204,11 +207,9 @@ func (e replyEvidence) destination(thread threadState, kind, key, subject string
 		}
 		return "", invalid
 	}
-	if !e.matchesURLs(prefix, subject, thread) {
-		return "", invalid
-	}
 	var id int64
-	if json.Unmarshal(e.ID, &id) != nil || id <= 0 || strconv.FormatInt(id, 10) != suffix || e.Replies != nil {
+	if json.Unmarshal(e.ID, &id) != nil || id <= 0 || strconv.FormatInt(id, 10) != suffix ||
+		e.Replies != nil || !e.matchesURLs(prefix, suffix, subject, thread) {
 		return "", invalid
 	}
 	switch {

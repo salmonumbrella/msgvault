@@ -46,6 +46,11 @@ func archiveTitledReplyFixture(t *testing.T, thread threadState, title string, m
 	return st, ids
 }
 
+const (
+	timelineCommentURLPrefix = `{"id":23,"event":"commented","issue_url":"https://example.test/repos/org/repo/issues/8","url":"https://example.test/repos/org/`
+	inlineCommentURLPrefix   = `{"id":23,"pull_request_review_id":21,"pull_request_url":"https://example.test/repos/org/repo/pulls/8","url":"https://example.test/repos/org/`
+)
+
 func TestReplyTargetRejectsConflictingEvidence(t *testing.T) {
 	for _, tc := range []struct{ thread, key, kind, raw string }{
 		{"123#8extra", "issue:20", "github_thread", `{"id":20,"number":8}`},
@@ -58,6 +63,12 @@ func TestReplyTargetRejectsConflictingEvidence(t *testing.T) {
 		{"123#8", "issue:20", "github_thread", `{"id":20,"number":9}`},
 		{"123#8", "issue:20", "github_thread", `{"id":20,"number":8,"repository_url":"https://example.test/repos/other/project"}`},
 		{"123#8", "issue:20", "github_thread", `{"id":20,"number":8,"repository_url":"https://example.test/repositories/456"}`},
+		{"123#8", "comment:23", "github_comment", timelineCommentURLPrefix + `repo/issues/comments/24"}`},
+		{"123#8", "review_comment:23", "github_comment", inlineCommentURLPrefix + `repo/pulls/comments/24"}`},
+		{"123#8", "comment:23", "github_comment", timelineCommentURLPrefix + `repo/pulls/comments/23"}`},
+		{"123#8", "review_comment:23", "github_comment", inlineCommentURLPrefix + `repo/issues/comments/23"}`},
+		{"123#8", "comment:23", "github_comment", timelineCommentURLPrefix + `other/issues/comments/23"}`},
+		{"123#8", "review_comment:23", "github_comment", inlineCommentURLPrefix + `other/pulls/comments/23"}`},
 		{"123#8", "comment:23", "github_comment", `{"id":23,"event":"commented","issue_url":"https://example.test/repos/other/project/issues/8"}`},
 		{"123#8", "review_comment:23", "github_comment", `{"id":23,"pull_request_review_id":21,"pull_request_url":"https://example.test/repos/org/other/pulls/8"}`},
 		{"123#8", "comment:23", "github_comment", `{"id":23,"event":"commented","pull_request_url":"https://example.test/repos/org/repo/pulls/8"}`},
@@ -157,11 +168,19 @@ func TestReplyTargetMatchingRepositoryURLs(t *testing.T) {
 	const key = "review_comment:9007199254740993"
 	st, ids := archiveReplyFixture(t, threadState{RepoID: 123, Number: 8}, []threadMessage{
 		{key: "issue:20", kind: "github_thread", body: "Opening", raw: jsontext.Value(`{"id":20,"number":8,"repository_url":"https://example.test/repos/org/repo"}`)},
+		{key: "comment:23", kind: "github_comment", body: "Example", raw: jsontext.Value(timelineCommentURLPrefix + `repo/issues/comments/23"}`)},
+		{key: "review_comment:23", kind: "github_comment", body: "Example", raw: jsontext.Value(inlineCommentURLPrefix + `repo/pulls/comments/23"}`)},
 		{key: key, kind: "github_comment", body: "Example", raw: jsontext.Value(`{"id":9007199254740993,"pull_request_review_id":21,"pull_request_url":"https://example.test/repositories/123/pulls/8"}`)},
 	})
 	got, err := ResolveReplyTarget(t.Context(), st, ids[key])
 	require.NoError(t, err)
 	assert.Equal(t, "reply to inline review comment 9007199254740993", got.Destination)
+	got, err = ResolveReplyTarget(t.Context(), st, ids["comment:23"])
+	require.NoError(t, err)
+	assert.Equal(t, "top-level timeline comment", got.Destination)
+	got, err = ResolveReplyTarget(t.Context(), st, ids["review_comment:23"])
+	require.NoError(t, err)
+	assert.Equal(t, "reply to inline review comment 23", got.Destination)
 	got, err = ResolveReplyTarget(t.Context(), st, ids["issue:20"])
 	require.NoError(t, err)
 	assert.Equal(t, "top-level timeline comment", got.Destination)
