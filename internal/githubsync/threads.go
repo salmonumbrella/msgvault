@@ -112,7 +112,7 @@ func followedThreads(ctx context.Context, st *store.Store, sourceID int64) ([]th
 		if err != nil {
 			return nil, err
 		}
-		state.Malformed = !decodeThreadMetadata(metadata[id], &state)
+		state.Malformed = !decodeThreadMetadata(metadata[id], &state, false)
 		threads = append(threads, state)
 	}
 	return threads, nil
@@ -127,11 +127,23 @@ func threadMetadata(raw sql.NullString) (map[string]jsontext.Value, error) {
 	return obj, err
 }
 
-func decodeThreadMetadata(raw sql.NullString, state *threadState) bool {
+func decodeThreadMetadata(raw sql.NullString, state *threadState, strict bool) bool {
 	obj, err := threadMetadata(raw)
 	if err != nil {
 		return false
 	}
 	value, ok := obj["github_v1"]
+	// Sync tolerates unknown versions and null state. Reply lookup must
+	// understand the saved state before reporting a destination.
+	if strict {
+		if obj == nil || (ok && value.Kind() != '{') {
+			return false
+		}
+		for key := range obj {
+			if strings.HasPrefix(key, "github_v") && key != "github_v1" {
+				return false
+			}
+		}
+	}
 	return !ok || json.Unmarshal(value, state) == nil
 }

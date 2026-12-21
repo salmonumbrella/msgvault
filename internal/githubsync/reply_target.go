@@ -2,12 +2,12 @@ package githubsync
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -77,14 +77,14 @@ func ResolveReplyTarget(ctx context.Context, st *store.Store, messageID int64) (
 	if err != nil {
 		return ReplyTarget{}, err
 	}
-	if !decodeReplyThread(savedThread, &thread) {
+	if !decodeThreadMetadata(savedThread, &thread, true) {
 		return ReplyTarget{}, errors.New("invalid archived GitHub thread metadata")
 	}
 	// After the polling window, Unfollowed alone cannot distinguish expiry from lost access.
 	if thread.Unfollowed && !thread.pastFollowWindow() {
 		return ReplyTarget{}, errors.New("GitHub reported this thread deleted or inaccessible")
 	}
-	destination, err := metadata.Provider.GitHub.destination(thread, msg.MessageType, metadata.Message)
+	destination, err := metadata.Provider.GitHub.destination(thread, msg.MessageType, metadata.Message, msg.Subject)
 	if err != nil {
 		return ReplyTarget{}, err
 	}
@@ -97,27 +97,13 @@ func ResolveReplyTarget(ctx context.Context, st *store.Store, messageID int64) (
 	return target, nil
 }
 
-// Lookup must understand every saved version before reporting a destination.
-func decodeReplyThread(raw sql.NullString, thread *threadState) bool {
-	obj, err := threadMetadata(raw)
-	if err != nil || obj == nil {
-		return false
-	}
-	for key := range obj {
-		if strings.HasPrefix(key, "github_v") && key != "github_v1" {
-			return false
-		}
-	}
-	value, ok := obj["github_v1"]
-	return !ok || (value.Kind() == '{' && json.Unmarshal(value, thread) == nil)
-}
-
 func validNodeID(id string) bool {
 	return strings.TrimSpace(id) != "" && !strings.Contains(id, "#") && textutil.SanitizeTerminal(id) == id
 }
 
 // Keep presence distinct from null, especially for in_reply_to_id.
 type replyEvidence struct {
+	RepoURL  jsontext.Value `json:"repository_url"`
 	IssueURL jsontext.Value `json:"issue_url"`
 	PullURL  jsontext.Value `json:"pull_request_url"`
 	ID       jsontext.Value `json:"id"`
@@ -129,7 +115,28 @@ type replyEvidence struct {
 	Path     jsontext.Value `json:"path"`
 }
 
-func matchesParentURL(raw jsontext.Value, resource string, thread threadState) bool {
+var archivedRepoPrefix = regexp.MustCompile(`^([a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+)#([1-9][0-9]*)( |$)`)
+
+func (e replyEvidence) matchesURLs(prefix, subject string, thread threadState) bool {
+	// Compare only the subject saved with this message. The conversation
+	// title may reflect a later repository rename.
+	var name string
+	if match := archivedRepoPrefix.FindStringSubmatch(subject); match != nil {
+		if match[2] != strconv.Itoa(thread.Number) {
+			return false
+		}
+		name = match[1]
+	}
+	if e.RepoURL != nil && prefix != "issue" || e.IssueURL != nil && prefix != "comment" ||
+		e.PullURL != nil && prefix != "review_comment" {
+		return false
+	}
+	return matchesParentURL(e.RepoURL, "", thread, name) &&
+		matchesParentURL(e.IssueURL, "issues", thread, name) &&
+		matchesParentURL(e.PullURL, "pulls", thread, name)
+}
+
+func matchesParentURL(raw jsontext.Value, resource string, thread threadState, name string) bool {
 	if raw == nil {
 		return true
 	}
@@ -141,14 +148,19 @@ func matchesParentURL(raw jsontext.Value, resource string, thread threadState) b
 	if err != nil {
 		return false
 	}
-	repo, ok := strings.CutSuffix(u.Path, "/"+resource+"/"+strconv.Itoa(thread.Number))
-	if !ok {
-		return false
+	repo := u.Path
+	if resource != "" {
+		var ok bool
+		repo, ok = strings.CutSuffix(repo, "/"+resource+"/"+strconv.Itoa(thread.Number))
+		if !ok {
+			return false
+		}
 	}
 	parts := strings.Split(repo, "/")
 	n := len(parts)
 	if n >= 3 && parts[n-3] == "repos" {
-		return parts[n-2] != "" && parts[n-1] != ""
+		return parts[n-2] != "" && parts[n-1] != "" &&
+			(name == "" || strings.EqualFold(name, parts[n-2]+"/"+parts[n-1]))
 	}
 	return n >= 2 && parts[n-2] == "repositories" && parts[n-1] == strconv.FormatInt(thread.RepoID, 10)
 }
@@ -161,7 +173,7 @@ func validRepliesConnection(raw jsontext.Value) bool {
 	return json.Unmarshal(raw, &replies) == nil && replies.Nodes.Kind() == '[' && replies.PageInfo.Kind() == '{'
 }
 
-func (e replyEvidence) destination(thread threadState, kind, key string) (string, error) {
+func (e replyEvidence) destination(thread threadState, kind, key, subject string) (string, error) {
 	prefix, suffix, _ := strings.Cut(key, ":")
 	invalid := errors.New("GitHub message does not establish a supported reply target")
 	if e.Parent != nil {
@@ -171,7 +183,7 @@ func (e replyEvidence) destination(thread threadState, kind, key string) (string
 	if thread.Discussion {
 		var node string
 		if json.Unmarshal(e.ID, &node) != nil || !validNodeID(node) || node != suffix ||
-			inline || e.Event != nil || e.Number != nil || e.IssueURL != nil || e.PullURL != nil {
+			inline || e.Event != nil || e.Number != nil || e.RepoURL != nil || e.IssueURL != nil || e.PullURL != nil {
 			return "", invalid
 		}
 		switch {
@@ -187,7 +199,7 @@ func (e replyEvidence) destination(thread threadState, kind, key string) (string
 		}
 		return "", invalid
 	}
-	if !matchesParentURL(e.IssueURL, "issues", thread) || !matchesParentURL(e.PullURL, "pulls", thread) {
+	if !e.matchesURLs(prefix, subject, thread) {
 		return "", invalid
 	}
 	var id int64
