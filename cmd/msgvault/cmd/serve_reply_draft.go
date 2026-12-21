@@ -268,6 +268,22 @@ func (a *storeAPIAdapter) selectDraftSender(
 	source *store.Source,
 ) (string, []string, error) {
 	eligible, selfAddresses := confirmedDraftIdentities(identities)
+	if source.SourceType == sourceTypeMSMail {
+		primary, mailbox, err := parseMSMailDraftMailbox(source.Identifier)
+		if err != nil {
+			return "", nil, draftReplyError("invalid_from", err)
+		}
+		if _, ok := eligible[mailbox]; !ok {
+			return "", nil, draftReplyError("invalid_from", errors.New("the Graph source mailbox is not a confirmed identity"))
+		}
+		if requested != "" {
+			_, key, err := parseMSMailDraftMailbox(requested)
+			if err != nil || key != mailbox {
+				return "", nil, draftReplyError("invalid_from", errors.New("drafts in Graph require the source mailbox as sender"))
+			}
+		}
+		return primary.String(), selfAddresses, nil
+	}
 	ref := draftSourceRef(source)
 	if requested == "" {
 		matches := make(map[string]string)
@@ -332,7 +348,7 @@ func (a *storeAPIAdapter) selectDraftSender(
 
 // resolveDraftTarget authorizes the parent and destination sources before it
 // reads parent recipients or original MIME, and it completes sender, policy,
-// and provider configuration checks before any IMAP or Gmail write.
+// and provider configuration checks before any email draft write.
 func (a *storeAPIAdapter) resolveDraftTarget(
 	ctx context.Context,
 	parentID *int64,
@@ -387,7 +403,7 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 			}
 			return draftReplyTarget{}, "", nil, draftReplyError("invalid_source", fmt.Errorf("resolve destination source: %w", err))
 		}
-	} else if parentSource != nil && (parentSource.SourceType == "imap" || parentSource.SourceType == sourceTypeGmail) {
+	} else if parentSource != nil && (parentSource.SourceType == "imap" || parentSource.SourceType == sourceTypeGmail || parentSource.SourceType == sourceTypeMSMail) {
 		source = parentSource
 	} else if parentSource != nil {
 		return draftReplyTarget{}, "", nil, draftReplyError("invalid_source", errors.New("an offline parent requires --account or --source-id for a live destination"))
@@ -395,6 +411,14 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 		return draftReplyTarget{}, "", nil, draftReplyError("invalid_source", errors.New("--account or --source-id is required"))
 	}
 
+	if source.SourceType == sourceTypeMSMail {
+		if grant != nil {
+			return draftReplyTarget{}, "", nil, draftReplyNotPermitted(errors.New("drafts in Graph require owner access"))
+		}
+		if parentID != nil {
+			return draftReplyTarget{}, "", nil, draftReplyError("not_supported", errors.New("only new drafts are supported in Graph"))
+		}
+	}
 	if _, err := authorizeDelegatedDraftSource(grant, source); err != nil {
 		return draftReplyTarget{}, "", nil, err
 	}
@@ -450,6 +474,10 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 		}
 		if imapConfig.Identifier() != source.Identifier {
 			return draftReplyTarget{}, "", nil, draftReplyError("invalid_source", fmt.Errorf("source %d sync config identifier does not match the source", source.ID))
+		}
+	case sourceTypeMSMail:
+		if err := a.authorizeMSMailDraft(ctx, source); err != nil {
+			return draftReplyTarget{}, "", nil, err
 		}
 	case sourceTypeGmail:
 		// A reply joins the parent's Gmail thread, so it must stay on the parent's

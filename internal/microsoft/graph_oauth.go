@@ -229,16 +229,25 @@ func (m *GraphManager) Authorize(ctx context.Context, email string) error {
 	return m.saveToken(email, token, scopes, tenantID)
 }
 
+// GraphProfile identifies the signed-in mailbox and its aliases.
+type GraphProfile struct {
+	Mail              string   `json:"mail"`
+	UserPrincipalName string   `json:"userPrincipalName"`
+	ProxyAddresses    []string `json:"proxyAddresses"`
+}
+
+func MailboxProfile(ctx context.Context, client *msgraph.Client) (GraphProfile, error) {
+	var me GraphProfile
+	err := client.GetJSON(ctx, "/me?$select=mail,userPrincipalName,proxyAddresses", &me)
+	return me, err
+}
+
 // confirmMailbox accepts a sign-in name that differs from email when the
 // signed-in user's Graph profile lists email as its mailbox or an alias.
 func (m *GraphManager) confirmMailbox(ctx context.Context, email, accessToken string, identityErr error) error {
 	client := msgraph.NewClient(m.graphURL, func(context.Context) (string, error) { return accessToken, nil }, 0)
-	var me struct {
-		Mail              string   `json:"mail"`
-		UserPrincipalName string   `json:"userPrincipalName"`
-		ProxyAddresses    []string `json:"proxyAddresses"`
-	}
-	if err := client.GetJSON(ctx, "/me?$select=mail,userPrincipalName,proxyAddresses", &me); err != nil {
+	me, err := MailboxProfile(ctx, client)
+	if err != nil {
 		return fmt.Errorf("%w; could not confirm the signed-in mailbox: %w", identityErr, err)
 	}
 	addrs := []string{me.Mail, me.UserPrincipalName}

@@ -578,7 +578,7 @@ For Microsoft Graph, tags are category names up to 255 Unicode characters
 without commas. Graph compares names without case while keeping provider
 spelling. Reads and previews use your existing read grant, while writes need
 `Mail.ReadWrite`, which you can grant with
-`msgvault add-o365 <account> --graph --mail-write`. The daemon never starts a
+`msgvault add-o365 <email> --graph --mail-write`. The daemon never starts a
 sign-in flow or replaces a read-only token during a tag edit. Every edit keeps
 unrelated categories and checks the provider version before replacing the
 category collection. If another client changed the message, read its tags and
@@ -759,7 +759,7 @@ warning codes and permission rules.
 
 ## draft-compose
 
-Create a new plain-text IMAP or Gmail draft on one selected live source. Pass at least
+Create a new plain-text IMAP, Gmail or Microsoft Graph draft on one selected live source. Pass at least
 one `--to`, `--cc`, or `--bcc` value; these flags are repeatable and keep their
 envelope roles.
 See [draft lint and validation](#draft-lint-and-validation) for shared write options.
@@ -782,6 +782,39 @@ validate provider send-as rights. On a Gmail source, the draft is created
 through the Gmail API in a new thread, the source needs an enabled
 `[[gmail.drafts]]` entry, and the From address must be a confirmed identity that
 Gmail lists as a primary or accepted send-as address.
+
+### Outlook drafts through Graph
+
+Authorize the mailbox with `msgvault add-o365 <email> --graph --mail-write`.
+Enable `[[msmail.drafts]]` for its source ID and restart the daemon. Only the owner
+can compose. Select the signed-in primary mailbox as the source and omit
+`--from`. Graph drafts use that confirmed address even when you have confirmed
+aliases. Display name overrides, aliases, shared mailboxes and delegated
+senders are unsupported.
+
+```bash
+msgvault draft compose --source-id 42 --to recipient@example.com --subject Update --body 'Please review' --json
+msgvault draft get <draft-id> --json
+```
+
+Use the returned `draft_id` for offline review of creation revision 1.
+JSON labels this copy with `"revision_kind": "creation"`. The `content` field
+contains the decoded body and `raw_mime` preserves the original message.
+Outlook edits appear through normal sync and leave that copy unchanged.
+Graph supports only plain-text compose and get. Use Outlook for edits.
+Replies, forwards, attachments, deletion, `draft recover` and sending are unsupported.
+
+If compose output is lost, check the daemon log for `Graph draft saved` at
+the time of the request. The background daemon normally writes to `serve.log`
+in the data directory. With file logging enabled, use
+`msgvault logs --grep "Graph draft saved"`. The daemon logs the local
+`draft_id` at error level for detected output failures and info level otherwise.
+Use `msgvault draft get <draft-id> --json` to verify the source and content
+before retrying. If no record is available, check Outlook Drafts first.
+
+For `remote_unknown`, inspect Outlook Drafts before retrying. For
+`remote_accepted_local_failed`, Outlook saved the draft but local recording
+failed. Use the returned provider ID and change key to identify the save.
 
 ### Draft to a person
 
@@ -1070,7 +1103,7 @@ Requires a `client_id` in either `[microsoft]` or the selected `[microsoft.apps.
 | `--no-default-identity` | `false` | Do not auto-confirm the email address as this account's "me" identity. Saved across syncs and re-authorization; only explicit `--no-default-identity=false` clears the choice. See [saved identity choice](#saved-default-identity-choice) |
 | `--graph` | `false` | Sync through the Microsoft Graph mail API instead of IMAP. Creates an `msmail` account. Needs the `Mail.Read` permission. `delete-staged` asks for `Mail.ReadWrite` on first use |
 | `--sign-in` | | Microsoft sign-in name and browser login hint when it differs from the mailbox address. IMAP only; mutually exclusive with `--graph` |
-| `--mail-write` | `false` | With `--graph`, request `Mail.ReadWrite` for category edits and remote deletion |
+| `--mail-write` | `false` | With `--graph`, request `Mail.ReadWrite` for category edits, remote deletion and draft creation. This excludes `Mail.Send` |
 
 IMAP checks Microsoft's `email` claim when present, and falls back to
 `preferred_username` otherwise. If your username differs from the mailbox

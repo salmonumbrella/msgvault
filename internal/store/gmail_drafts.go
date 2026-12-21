@@ -67,7 +67,7 @@ func (s *Store) PersistGmailDraftContext(
 	if build == nil {
 		return GmailDraft{}, errors.New("persist Gmail draft requires a message builder")
 	}
-	draftID, err := newIMAPDraftID()
+	draftID, err := newManagedDraftID()
 	if err != nil {
 		return GmailDraft{}, err
 	}

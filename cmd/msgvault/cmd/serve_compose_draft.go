@@ -195,11 +195,27 @@ func (a *storeAPIAdapter) runCLIComposeDraft(
 	if _, err := validateComposedDraftMetadata(draft); err != nil {
 		return err
 	}
+	if target.source.SourceType == sourceTypeMSMail {
+		// A literal MIME encoded-word can decode to a different subject.
+		if draft.Parsed.Subject != intent.Subject {
+			const guidance = "the parsed Graph draft subject differs from --subject. Rephrase --subject using plain text without leading or trailing whitespace or MIME encoded-words"
+			_ = emitMSMailDraft(emit, cliStreamStderr, intent.JSON, msmailDraftOutput{
+				SourceID: target.source.ID, Status: "refused", Guidance: guidance,
+			})
+			return draftReplyError("invalid_args", errors.New(guidance))
+		}
+		if err := restoreMSMailDraftEnvelope(draft.Raw, draft.Parsed); err != nil {
+			return draftReplyError("invalid_compose_metadata", err)
+		}
+	}
 	lint, done, err := a.gateDraftLint(emailDraftLintInput("compose", intent.Body, draft), intent.draftLintOptions, intent.JSON, emit)
 	if done || err != nil {
 		return err
 	}
 	target.lint = lint
+	if target.source.SourceType == sourceTypeMSMail {
+		return a.runMSMailDraft(ctx, target, draft, intent.JSON, emit)
+	}
 	if target.source.SourceType == sourceTypeGmail {
 		return a.runGmailNewDraft(ctx, target, draft, intent.JSON, emit)
 	}

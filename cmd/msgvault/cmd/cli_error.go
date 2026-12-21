@@ -165,7 +165,7 @@ func classifyCLIError(cmd *cobra.Command, err error) *cliError {
 			}
 		}
 		if result.Hint == "" {
-			result.Hint = hintForAPICode(code)
+			result.Hint = commandAPIHint(cmd, code)
 		}
 	}
 	if hint := recoveryHint(err); hint != "" {
@@ -271,6 +271,22 @@ func usageErr(cmd *cobra.Command, err error) error {
 		ExitCode: 2,
 		Err:      err,
 	}
+}
+
+func commandAPIHint(cmd *cobra.Command, code string) string {
+	hint := hintForAPICode(code)
+	if cmd == nil || stableCommandPath(cmd) != "draft-compose" {
+		return hint
+	}
+	switch code {
+	case "invalid_from":
+		return hint + ". For Graph drafts, select the signed-in primary mailbox as the source and omit --from"
+	case "insufficient_scope":
+		return hint + ". For Graph drafts, reauthorize with 'msgvault add-o365 <email> --graph --mail-write'"
+	case "not_permitted":
+		return "For Graph drafts, ask the archive owner to compose using owner access. For other providers, " + hint
+	}
+	return hint
 }
 
 func hintForAPICode(code string) string {

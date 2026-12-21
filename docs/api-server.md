@@ -243,6 +243,11 @@ Schema 5.86.0 adds `POST /api/v1/carddav/google/sign-in`, which streams a Google
 
 Schema 5.85.0 adds draft lint warnings, `--strict`, and `--validate-only` previews to the draft commands that `POST /api/v1/cli/run` accepts.
 
+Schema 5.115.0 extends `POST /api/v1/cli/run` with owner-only Graph
+`draft-compose` and offline `draft-get`. Creation returns `draft_id`,
+`revision`, `provider_id` and `change_key`. Get includes `raw_mime` from the
+creation revision. Check Outlook before repeating an uncertain write.
+
 Schema 5.111.0 adds optional `run_id` to CLI runs and `DELETE /api/v1/cli/runs/{id}` to request cancellation. Run IDs cannot be `.` or `..`. A stopped mail import emits an `outcome` event with `data` set to `interrupted` before its terminal error; an independent failure has no such outcome.
 
 Schema 5.79.0 adds `sender_class_ceiling` and `sender_class_ceiling_basis` to
@@ -869,7 +874,7 @@ Test connectivity:
 curl http://localhost:8080/health
 
 # Archive stats (auth required)
-curl -H "Authorization: Bearer your-secret-key" http://localhost:8080/api/v1/stats
+curl -H "Authorization: Bearer $MSGVAULT_API_KEY" http://localhost:8080/api/v1/stats
 
 # Generated OpenAPI document
 curl http://localhost:8080/openapi.json
@@ -3282,7 +3287,7 @@ returns `201` / `created`, and retries return `200` / `updated`.
 
 ```bash
 curl http://localhost:8080/api/v1/import/meeting \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {
@@ -3340,7 +3345,7 @@ for the same archived message. An unchanged retry writes nothing.
 
 ```bash
 curl http://localhost:8080/api/v1/import/message \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {
