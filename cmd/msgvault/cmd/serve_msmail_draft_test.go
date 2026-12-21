@@ -90,14 +90,14 @@ func TestMSMailDraftCompose(t *testing.T) {
 		assert.Equal(t, "Text", body["contentType"])
 		content, _ := body["content"].(string)
 		assert.Equal(t, "Hello\n世界", strings.ReplaceAll(content, "\r\n", "\n"))
-		assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"name": "Zoë", "address": "to@example.test"}}, map[string]any{"emailAddress": map[string]any{"address": "two@example.test"}}}, payload["toRecipients"])
+		assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"name": "Zoë", "address": "to@example.test"}}, map[string]any{"emailAddress": map[string]any{"name": "alice@example.test, Bob", "address": "two@example.test"}}}, payload["toRecipients"])
 		for role, address := range map[string]string{"ccRecipients": "copy@example.test", "bccRecipients": "hidden@example.test"} {
 			assert.Equal(t, []any{map[string]any{"emailAddress": map[string]any{"address": address}}}, payload[role])
 		}
 	})
 	a, src := f.adapter, f.source
 	st := a.store
-	args := []string{"draft-compose", "--source-id", strconv.FormatInt(src.ID, 10), "--to", "Zoë <to@example.test>", "--to", "two@example.test", "--cc", "copy@example.test", "--bcc", "hidden@example.test", "--subject", "Résumé", "--json"}
+	args := []string{"draft-compose", "--source-id", strconv.FormatInt(src.ID, 10), "--to", "Zoë <to@example.test>", "--to", `"alice@example.test, Bob" <two@example.test>`, "--cc", "copy@example.test", "--bcc", "hidden@example.test", "--subject", "Résumé", "--json"}
 	compose := func(extra ...string) ([]api.CLIRunEvent, error) { return lintRun(t, a, nil, append(args, extra...)...) }
 	refused := func(code string, extra ...string) {
 		t.Helper()
@@ -265,6 +265,7 @@ func TestMSMailDraftCompose(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, events)
 	assert.Contains(t, events[0].Data, "creation revision 1")
+	assert.Contains(t, events[0].Data, `To: Zoë <to@example.test>, "alice@example.test, Bob" <two@example.test>`+"\n")
 	assert.Contains(t, events[0].Data, "Subject: Résumé")
 	assert.Contains(t, events[0].Data, "From: "+owner)
 	assert.True(t, strings.HasSuffix(events[0].Data, "\n\nHello\n世界\n"))
@@ -292,11 +293,25 @@ func TestMSMailDraftRecipientOnly(t *testing.T) {
 	writeGraphMailScopes(t, f.tokenPath, microsoft.GraphMailWriteScopes())
 	args := []string{"draft-compose", "--source-id", strconv.FormatInt(f.source.ID, 10),
 		"--to", "Zoë <" + to + ">", "--cc", cc, "--bcc", bcc}
-	_, err := lintRun(t, a, nil, append(args, "--subject", "=?UTF-8?Q?Hello?=")...)
-	var coded *api.CLIRunCodedError
-	require.ErrorAs(t, err, &coded)
-	assert.Equal(t, "invalid_compose_metadata", coded.Code)
-	assert.ErrorContains(t, coded.Err, "cannot preserve this subject")
+	for _, asJSON := range []bool{false, true} {
+		bad := append(args, "--subject", "=?UTF-8?Q?Hello?=")
+		if asJSON {
+			bad = append(bad, "--json")
+		}
+		events, err := lintRun(t, a, nil, bad...)
+		require.EqualError(t, err, "invalid_args")
+		require.Len(t, events, 1)
+		assert.Equal(t, cliStreamStderr, events[0].Type)
+		assert.NotContains(t, events[0].Data, "Hello")
+		assert.NotContains(t, events[0].Data, "example.test")
+		if asJSON {
+			result := lintObject(t, events)
+			assert.Equal(t, "refused", result["status"])
+			assert.Contains(t, result["guidance"], "Rephrase --subject")
+		} else {
+			assert.Contains(t, events[0].Data, "MIME decoding changes this Graph draft subject. Rephrase --subject")
+		}
+	}
 	assert.Zero(t, f.requests.Load())
 
 	events, err := lintRun(t, a, nil, append(args, "--validate-only")...)

@@ -198,7 +198,11 @@ func (a *storeAPIAdapter) runCLIComposeDraft(
 	if target.source.SourceType == sourceTypeMSMail {
 		// A literal MIME encoded-word can decode to a different subject.
 		if draft.Parsed.Subject != intent.Subject {
-			return draftReplyError("invalid_compose_metadata", errors.New("cannot preserve this subject verbatim in a Graph draft MIME header"))
+			const guidance = "MIME decoding changes this Graph draft subject. Rephrase --subject using plain text without MIME encoded-words."
+			_ = emitMSMailDraft(emit, cliStreamStderr, intent.JSON, msmailDraftOutput{
+				SourceID: target.source.ID, Status: "refused", Guidance: guidance,
+			})
+			return draftReplyError("invalid_args", errors.New(guidance))
 		}
 		if err := restoreMSMailDraftEnvelope(draft.Raw, draft.Parsed); err != nil {
 			return draftReplyError("invalid_compose_metadata", err)

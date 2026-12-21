@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/mail"
+	"strconv"
+	"strings"
 
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/draftlint"
@@ -154,6 +156,24 @@ func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyT
 	return nil
 }
 
+// Render decoded names without re-encoding Unicode as MIME encoded-words.
+func msmailDraftAddressList(addresses []msgmime.Address) string {
+	values := make([]string, len(addresses))
+	for i, address := range addresses {
+		mailbox := draftMailbox(address.Email)
+		name := address.Name
+		if name == "" {
+			values[i] = mailbox
+			continue
+		}
+		if strings.ContainsAny(name, `()<>@,;:\".[]`) || strings.TrimSpace(name) != name {
+			name = strconv.Quote(name)
+		}
+		values[i] = name + " <" + mailbox + ">"
+	}
+	return strings.Join(values, ", ")
+}
+
 func emitMSMailDraft(emit func(api.CLIRunEvent) error, stream string, asJSON bool, out msmailDraftOutput) error {
 	if emit == nil {
 		return nil
@@ -171,7 +191,6 @@ func emitMSMailDraft(emit func(api.CLIRunEvent) error, stream string, asJSON boo
 			if err := restoreMSMailDraftEnvelope(raw, parsed); err != nil {
 				return draftReplyError("draft_read_failed", err)
 			}
-			formatMSMailDraftRecipients(parsed)
 		}
 		out.Content = &parsed.BodyText
 	}
@@ -195,10 +214,10 @@ func emitMSMailDraft(emit func(api.CLIRunEvent) error, stream string, asJSON boo
 		data += "\n" + draftLintText(draftlint.Result{Warnings: out.Warnings})
 		if parsed != nil {
 			data += fmt.Sprintf("From: %s\nTo: %s\nCc: %s\nBcc: %s\nSubject: %s\n\n",
-				textutil.SanitizeTerminal(forwardAddressList(parsed.From)),
-				textutil.SanitizeTerminal(forwardAddressList(parsed.To)),
-				textutil.SanitizeTerminal(forwardAddressList(parsed.Cc)),
-				textutil.SanitizeTerminal(forwardAddressList(parsed.Bcc)),
+				textutil.SanitizeTerminal(msmailDraftAddressList(parsed.From)),
+				textutil.SanitizeTerminal(msmailDraftAddressList(parsed.To)),
+				textutil.SanitizeTerminal(msmailDraftAddressList(parsed.Cc)),
+				textutil.SanitizeTerminal(msmailDraftAddressList(parsed.Bcc)),
 				textutil.SanitizeTerminal(parsed.Subject))
 			data += textutil.SanitizeTerminalMultiline(parsed.BodyText) + "\n"
 		}
