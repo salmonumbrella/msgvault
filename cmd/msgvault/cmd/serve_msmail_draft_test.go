@@ -299,7 +299,7 @@ func TestMSMailDraftRecipientOnly(t *testing.T) {
 	args := []string{"draft-compose", "--source-id", strconv.FormatInt(f.source.ID, 10),
 		"--to", "Zoë <" + to + ">", "--cc", cc, "--bcc", bcc}
 	for _, asJSON := range []bool{false, true} {
-		bad := append(args, "--subject", "=?UTF-8?Q?Hello?=")
+		bad := slices.Concat(args, []string{"--subject", "=?UTF-8?Q?Hello?="})
 		if asJSON {
 			bad = append(bad, "--json")
 		}
