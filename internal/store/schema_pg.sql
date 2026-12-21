@@ -2037,6 +2037,28 @@ CREATE TABLE IF NOT EXISTS beeper_drafts (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_beeper_drafts_live_chat
     ON beeper_drafts(source_id, chat_id) WHERE discarded_at IS NULL;
 
+-- Keep owner receipts through a restart. A pending provider ID can only
+-- locate a message before re-anchoring and before its first pin.
+CREATE TABLE IF NOT EXISTS beeper_sends (
+    source_id BIGINT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    status TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    chat_id TEXT NOT NULL DEFAULT '',
+    pending_message_id TEXT NOT NULL DEFAULT '',
+    archived_message_id BIGINT REFERENCES messages(id) ON DELETE SET NULL,
+    lookup_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+    PRIMARY KEY (source_id, account_id, operation_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_beeper_sends_archived_message_id
+    ON beeper_sends(archived_message_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_beeper_sends_unresolved
+    ON beeper_sends(source_id, account_id, payload_hash) WHERE status = 'remote_unknown';
+
 CREATE TABLE IF NOT EXISTS source_import_items (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     source_id BIGINT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,

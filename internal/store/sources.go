@@ -214,6 +214,15 @@ func (s *Store) requireSourceRemovalAllowed(ctx context.Context, q contextStatem
 	if merged {
 		return fmt.Errorf("source %d cannot be removed: %w", sourceID, ErrSourceMergeParticipant)
 	}
+	var operationID string
+	err := q.QueryRowContext(ctx, s.dialect.Rebind(`SELECT operation_id FROM beeper_sends
+        WHERE source_id = ? AND status = 'remote_unknown' ORDER BY operation_id LIMIT 1`), sourceID).Scan(&operationID)
+	if err == nil {
+		return fmt.Errorf("resolve uncertain Beeper send %q before removing source %d: %w", operationID, sourceID, ErrBeeperSendConflict)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check unresolved Beeper sends: %w", err)
+	}
 	return nil
 }
 

@@ -153,6 +153,7 @@ func (s *Store) MergeSourcesContext(ctx context.Context, req MergeSourcesRequest
 			{table: "gmail_drafts", active: "discarded_at IS NULL OR pending_operation IS NOT NULL"},
 			{table: "imap_drafts", active: "discarded_at IS NULL OR pending_operation IS NOT NULL"},
 			{table: "beeper_drafts", active: "discarded_at IS NULL OR pending_operation IS NOT NULL"},
+			{table: "beeper_sends", active: "status = 'remote_unknown'"},
 			{table: "chat_drafts", active: "1 = 1"},
 		} {
 			var count int
@@ -173,6 +174,12 @@ func (s *Store) MergeSourcesContext(ctx context.Context, req MergeSourcesRequest
 		policyState, err := s.captureSourceConversationPolicyTx(ctx, tx, req.FromSourceID, req.IntoSourceID)
 		if err != nil {
 			return err
+		}
+		// Transfer rewrites both the source and provider message IDs.
+		if from.SourceType == "beeper" {
+			if _, err := tx.ExecContext(ctx, pinBeeperSend, from.ID, from.Identifier); err != nil {
+				return fmt.Errorf("pin archived Beeper sends: %w", err)
+			}
 		}
 		if err := s.applySourceMergePlan(ctx, tx, req.FromSourceID, req.IntoSourceID, plan); err != nil {
 			return fmt.Errorf("transfer source archive: %w", err)
