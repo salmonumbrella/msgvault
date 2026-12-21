@@ -8,8 +8,8 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// ParseMessageID checks a positive archive message ID at both CLI boundaries.
-func ParseMessageID(arg string) (int64, bool) {
+// ParsePositiveID parses a positive decimal int64 argument.
+func ParsePositiveID(arg string) (int64, bool) {
 	id, err := strconv.ParseInt(arg, 10, 64)
 	return id, err == nil && id > 0
 }

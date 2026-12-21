@@ -78,6 +78,8 @@ func TestReplyTargetRejectsConflictingEvidence(t *testing.T) {
 		{"123#8", "comment:23", "github_comment", `{"id":23,"event":"commented","issue_url":"https://example.test/repositories/456/issues/8"}`},
 		{"123#8", "review_comment:23", "github_comment", `{"id":23,"pull_request_review_id":21,"in_reply_to_id":null}`},
 		{"123#8", "review_comment:23", "github_comment", `{"id":23,"pull_request_review_id":21,"in_reply_to_id":0}`},
+		{"D 1", "discussion:D 1", "github_thread", `{"id":"D 1"}`},
+		{"D1", "discussion_comment:C\t1", "github_comment", `{"id":"C\t1","replies":{"nodes":[],"pageInfo":{}}}`},
 		{"D1", "discussion:D2", "github_thread", `{"id":"D2"}`},
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C2","replies":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}`},
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":[]}`},
@@ -106,6 +108,46 @@ func TestReplyTargetRejectsConflictingEvidence(t *testing.T) {
 			got, err := ResolveReplyTarget(t.Context(), st, ids[tc.key])
 			require.Error(t, err)
 			assert.Zero(t, got)
+		})
+	}
+}
+
+func TestReplyTargetOpening(t *testing.T) {
+	const issue = `{"id":20,"number":8,"repository_url":"https://example.test/repos/org/repo",`
+	const pr = issue + `"pull_request":{"url":"https://example.test/repos/org/repo/pulls/8"},`
+	for _, tc := range []struct {
+		name        string
+		pullRequest bool
+		raw         string
+		valid       bool
+	}{
+		{"numeric", false, issue + `"url":"https://example.test/repositories/123/issues/8"}`, true},
+		{"PR issue URL", true, pr + `"url":"https://example.test/repos/org/repo/issues/8"}`, true},
+		{"PR pull URL", true, pr + `"url":"https://example.test/repos/org/repo/pulls/8"}`, true},
+		{"wrong repository", false, issue + `"url":"https://example.test/repositories/456/issues/8"}`, false},
+		{"wrong name", false, issue + `"url":"https://example.test/repos/org/other/issues/8"}`, false},
+		{"wrong number", true, pr + `"url":"https://example.test/repos/org/repo/issues/9"}`, false},
+		{"issue with pull URL", false, issue + `"url":"https://example.test/repos/org/repo/pulls/8"}`, false},
+		{"null URL", false, issue + `"url":null}`, false},
+		{"checked issue", false, pullRequestOpening, false},
+		{"checked PR", true, `{"id":20,"number":8}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			thread := threadState{RepoID: 123, Number: 8, CheckedAt: time.Now().UTC(), PullRequest: tc.pullRequest}
+			st, ids := archiveReplyFixture(t, thread, []threadMessage{
+				{key: "issue:20", kind: "github_thread", body: "Opening", raw: jsontext.Value(tc.raw)},
+			})
+			source, err := st.GetOrCreateSourceContext(t.Context(), SourceType, "1")
+			require.NoError(t, err)
+			require.NoError(t, saveThread(t.Context(), st, source.ID, thread))
+			got, err := ResolveReplyTarget(t.Context(), st, ids["issue:20"])
+			if tc.valid {
+				require.NoError(t, err)
+				assert.Equal(t, "top-level timeline comment", got.Destination)
+			} else {
+				require.Error(t, err)
+				assert.Zero(t, got)
+			}
 		})
 	}
 }

@@ -1768,7 +1768,7 @@ func cliRunCommandAllowed(args []string) bool {
 				if clirun.Parse(flags, args[3:]) != nil || flags.NArg() != 1 {
 					return false
 				}
-				_, ok := clirun.ParseMessageID(flags.Arg(0))
+				_, ok := clirun.ParsePositiveID(flags.Arg(0))
 				return ok
 			}
 			return args[2] == "sync"

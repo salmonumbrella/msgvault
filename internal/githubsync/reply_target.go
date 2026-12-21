@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"go.kenn.io/msgvault/internal/messageimport"
 	"go.kenn.io/msgvault/internal/store"
@@ -93,7 +94,7 @@ func ResolveReplyTarget(ctx context.Context, st *store.Store, messageID int64) (
 }
 
 func validNodeID(id string) bool {
-	return strings.TrimSpace(id) != "" && !strings.Contains(id, "#") && textutil.SanitizeTerminal(id) == id
+	return id != "" && !strings.ContainsFunc(id, unicode.IsSpace) && !strings.Contains(id, "#") && textutil.SanitizeTerminal(id) == id
 }
 
 // Keep presence distinct from null, especially for in_reply_to_id.
@@ -101,6 +102,7 @@ type replyEvidence struct {
 	PullRequest *struct {
 		URL jsontext.Value `json:"url"`
 	} `json:"pull_request"`
+	URL      jsontext.Value `json:"url"`
 	RepoURL  jsontext.Value `json:"repository_url"`
 	IssueURL jsontext.Value `json:"issue_url"`
 	PullURL  jsontext.Value `json:"pull_request_url"`
@@ -127,6 +129,11 @@ func (e replyEvidence) matchesURLs(prefix, subject string, thread threadState) b
 	}
 	if (e.RepoURL != nil || e.PullRequest != nil) && prefix != "issue" || e.IssueURL != nil && prefix != "comment" ||
 		e.PullURL != nil && prefix != "review_comment" {
+		return false
+	}
+	// A PR opening can carry the issue API URL or its pull request URL.
+	if prefix == "issue" && !matchesParentURL(e.URL, "issues", thread, name) &&
+		(e.PullRequest == nil || !matchesParentURL(e.URL, "pulls", thread, name)) {
 		return false
 	}
 	return (e.PullRequest == nil || matchesParentURL(e.PullRequest.URL, "pulls", thread, name)) &&
@@ -206,6 +213,9 @@ func (e replyEvidence) destination(thread threadState, kind, key, subject string
 	}
 	switch {
 	case prefix == "issue" && kind == "github_thread" && !inline && e.Event == nil:
+		if !thread.CheckedAt.IsZero() && thread.PullRequest != (e.PullRequest != nil) {
+			return "", invalid
+		}
 		var number int
 		if json.Unmarshal(e.Number, &number) == nil && number == thread.Number {
 			return "top-level timeline comment", nil

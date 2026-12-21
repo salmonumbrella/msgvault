@@ -88,7 +88,7 @@ func newGitHubReplyTargetCmd() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, ok := clirun.ParseMessageID(args[0])
+			id, ok := clirun.ParsePositiveID(args[0])
 			if !ok {
 				return opserr.Invalid(errors.New("expected a positive archive message ID"))
 			}

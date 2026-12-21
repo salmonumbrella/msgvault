@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/carddav"
+	"go.kenn.io/msgvault/internal/clirun"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/microsoft"
@@ -352,8 +352,8 @@ func runCardDAVResolve(cmd *cobra.Command, args []string) error {
 	return err
 }
 func cardDAVCLIPositiveID(cmd *cobra.Command, raw string) (int64, error) {
-	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id <= 0 {
+	id, ok := clirun.ParsePositiveID(raw)
+	if !ok {
 		return 0, usageErr(cmd, errors.New("ID must be a positive integer"))
 	}
 	return id, nil
