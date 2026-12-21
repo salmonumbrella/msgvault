@@ -439,10 +439,17 @@ func nativeParticipantIdentifierHistoryWhere(identifier string) string {
  OR (native_source.source_type IN ('google_messages','google-messages') AND ` + typeValue + ` IN ('google_messages','google-messages'))
  OR (native_source.source_type IN ('signal','signal_export') AND ` + typeValue + ` IN ('signal','signal_aci','signal_pni'))
  OR EXISTS(SELECT 1 FROM communication_services native_service WHERE native_service.slug=native_source.source_type AND native_service.slug=` + typeValue + `))`
-	return `EXISTS(SELECT 1 FROM messages native_message JOIN sources native_source ON native_source.id=native_message.source_id
-	 WHERE native_source.source_type IN ('apple_messages','imessage','whatsapp','sms','synctech-sms','synctech_sms','google_messages','google-messages','imazing_csv','google_voice','google-voice','signal','signal_export','line')
- AND ` + providerMatch + `
- AND (native_message.sender_id=` + identifier + `.participant_id OR EXISTS(SELECT 1 FROM message_recipients native_recipient WHERE native_recipient.message_id=native_message.id AND native_recipient.participant_id=` + identifier + `.participant_id)))`
+	// Separate the two roles so SQLite can probe each participant index
+	// instead of walking every message from a matching source.
+	sourceMatch := `JOIN sources native_source ON native_source.id=native_message.source_id
+ WHERE native_source.source_type IN ('apple_messages','imessage','whatsapp','sms','synctech-sms','synctech_sms','google_messages','google-messages','imazing_csv','google_voice','google-voice','signal','signal_export','line')
+ AND ` + providerMatch
+	return `(EXISTS(SELECT 1 FROM messages native_message ` + sourceMatch + `
+ AND native_message.sender_id=` + identifier + `.participant_id)
+ OR EXISTS(SELECT 1 FROM message_recipients native_recipient
+ JOIN messages native_message ON native_message.id=native_recipient.message_id
+ ` + sourceMatch + `
+ AND native_recipient.participant_id=` + identifier + `.participant_id))`
 }
 
 // FullParticipantNameWhere returns the SQL predicate for using one exact raw
