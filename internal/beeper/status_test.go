@@ -460,6 +460,13 @@ func TestBeeperIdentityProbesLeaveReceiptsUnchanged(t *testing.T) {
 	}
 	before := metadata()
 	msg.Seen = true
+	require.NoError(t, imp.verifyAnchors(ctx, 0, initial.SourceID, opts.AccountID, state))
+	assert.Equal(t, before, metadata())
+	require.NoError(t, imp.verifyAnchorsReadOnly(ctx, initial.SourceID, opts.AccountID, state))
+	assert.Equal(t, before, metadata())
+	require.NoError(t, imp.verifyArchivedSample(ctx, initial.SourceID, opts.AccountID, state, false))
+	assert.Equal(t, before, metadata())
+
 	msg.Timestamp = msg.Timestamp.Add(time.Hour)
 	// The first mismatch pauses the source. A manual retry probes it read-only.
 	for range 2 {
@@ -486,7 +493,8 @@ func TestBeeperTailReceiptBatchesMetadata(t *testing.T) {
 	initial, err := imp.Import(t.Context(), opts)
 	require.NoError(t, err)
 	chat.TailCountdown = true
-	for i := range chat.Msgs[:3] {
+	// The incoming fourth row must be ignored even with a receipt.
+	for i := range chat.Msgs {
 		chat.Msgs[i].Seen = true
 	}
 	cc := &chatScope{chatID: chat.ID, sourceID: initial.SourceID, opts: opts, cs: latestBeeperState(t, imp).Chats[chat.ID]}
@@ -498,6 +506,8 @@ func TestBeeperTailReceiptBatchesMetadata(t *testing.T) {
 		require.False(t, reopened)
 		require.True(t, complete)
 		require.Equal(t, want, sum.MessagesUpdated)
+		require.Equal(t, want, sum.MessagesProcessed)
+		require.Zero(t, cc.messagesMoved)
 	}
 	probe(3)
 

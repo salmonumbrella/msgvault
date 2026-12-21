@@ -80,6 +80,7 @@ type chatScope struct {
 	cs                 *ChatState
 	membershipComplete bool
 	budgetUsed         int
+	messagesMoved      int64 // Excludes receipt-only repairs counted in the import summary.
 	// tailScan asks a completed chat to re-probe the oldest end of its history
 	// before settling into the incremental path (see tailScanInterval).
 	tailScan bool
@@ -913,9 +914,9 @@ func chatActivityCutoff(opts ImportOptions, state *SyncState, reconcileCutoff ti
 }
 
 // syncChat ensures the conversation and its participants, then backfills or
-// incrementally extends the chat's messages. Returns the processed message
-// count, whether the chat work completed, and any fatal error.
-func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *Chat, opts ImportOptions, state *SyncState, reconcileCutoff time.Time, tailScan, tailOnly bool, sum *ImportSummary) (_ int64, chatComplete bool, err error) {
+// incrementally extends the chat's messages. Returns the number of messages
+// processed by the walk, whether the chat completed, and any fatal error.
+func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *Chat, opts ImportOptions, state *SyncState, reconcileCutoff time.Time, tailScan, tailOnly bool, sum *ImportSummary) (messagesMoved int64, chatComplete bool, err error) {
 	cs := state.EnsureChat(ch.ID)
 	cs.Merged = isMergeContainer(ch)
 	if cs.RosterWork == nil {
@@ -924,12 +925,11 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 	opts.rosterState = cs.RosterWork
 	opts.skipRoster = !cs.RosterWork.MemberFirst && (opts.Scheduled || !opts.StopAt.IsZero() || opts.ShouldStop != nil)
 	cs.RosterWork.MemberFirst = !cs.RosterWork.MemberFirst
-	before := sum.MessagesProcessed
 	convID, membershipComplete, membership, err := imp.ensureConversation(
 		ctx, syncID, sourceID, ch, opts, sum,
 	)
 	defer func() {
-		finishRosterTurn(cs, sum.MessagesProcessed > before || chatComplete && err == nil)
+		finishRosterTurn(cs, messagesMoved > 0 || chatComplete && err == nil)
 	}()
 	defer func() {
 		if convID == 0 {
@@ -999,17 +999,17 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 		var reopened bool
 		reopened, tailProbeComplete, err = imp.probeChatTail(ctx, cc, sum)
 		if err != nil {
-			return sum.MessagesProcessed - before, false, err
+			return cc.messagesMoved, false, err
 		}
 		if sum.Stopped {
-			return sum.MessagesProcessed - before, false, nil
+			return cc.messagesMoved, false, nil
 		}
 		if tailOnly && !reopened && cs.Newest != "" {
 			// This quiet chat was enumerated only for the probe. With no new
 			// history, its incremental and reconciliation paths have no work.
 			// Cursorless chats still need the empty-chat recovery below.
 			imp.flushReplies(ctx, cc, sum)
-			return sum.MessagesProcessed - before, tailProbeComplete, nil
+			return cc.messagesMoved, tailProbeComplete, nil
 		}
 	}
 
@@ -1034,10 +1034,10 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 		}
 	}
 	if err != nil {
-		return sum.MessagesProcessed - before, tailProbeComplete, err
+		return cc.messagesMoved, tailProbeComplete, err
 	}
 	if sum.Stopped {
-		return sum.MessagesProcessed - before, false, nil
+		return cc.messagesMoved, false, nil
 	}
 
 	// Reply pairs link parents by lookup, so flushing waits until the
@@ -1046,7 +1046,7 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 	if cs.Done {
 		imp.flushReplies(ctx, cc, sum)
 	}
-	return sum.MessagesProcessed - before, tailProbeComplete, nil
+	return cc.messagesMoved, tailProbeComplete, nil
 }
 
 // stopBeforeMessages ends a visit whose roster turn used the budget. Roster
@@ -1495,20 +1495,25 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 			cc.cs.OldestUncertain = false
 			return false, true, nil
 		}
-		ids := make([]string, 0, len(page.Items))
+		preloadIDs := make([]string, 0, len(page.Items))
+		freshIDs := make([]string, 0, len(page.Items))
 		pageIDs := make([]string, 0, len(page.Items))
 		newItems := 0
 		for i := range page.Items {
 			m := &page.Items[i]
 			pageIDs = append(pageIDs, m.ID)
-			if !recent.contains(m.ID) {
+			fresh := !recent.contains(m.ID)
+			if fresh {
 				newItems++
 			}
 			if cc.ownsMessage(m) && persistsMessageRow(m) {
-				ids = append(ids, m.ID)
+				preloadIDs = append(preloadIDs, m.ID)
+				if fresh {
+					freshIDs = append(freshIDs, m.ID)
+				}
 			}
 		}
-		archived, err := imp.store.MessageMetadataBatch(ctx, cc.sourceID, ids)
+		archived, err := imp.store.MessageMetadataBatch(ctx, cc.sourceID, preloadIDs)
 		if err != nil {
 			sum.Errors++
 			clearProbeCursor()
@@ -1526,7 +1531,6 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 		}
 		// Overlapping IDs can carry new receipts, but only fresh IDs
 		// participate in history discovery and cursor advancement.
-		ids = slices.DeleteFunc(ids, recent.contains)
 		if newItems == 0 {
 			clearProbeCursor()
 			cc.cs.OldestUncertain = false
@@ -1534,8 +1538,8 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 		}
 		recent.add(pageIDs)
 
-		if len(ids) > 0 {
-			for _, id := range ids {
+		if len(freshIDs) > 0 {
+			for _, id := range freshIDs {
 				if _, ok := archived[id]; !ok {
 					cc.cs.Done = false
 					sum.ChatsReopened++
@@ -2134,6 +2138,7 @@ func (imp *Importer) processMessageWithExisting(ctx context.Context, cc *chatSco
 			sum.Errors++
 		}
 		sum.MessagesProcessed++
+		cc.messagesMoved++
 		return nil
 	}
 	if !persistsMessageRow(m) {
@@ -2142,6 +2147,7 @@ func (imp *Importer) processMessageWithExisting(ctx context.Context, cc *chatSco
 	err := imp.persistMessage(ctx, cc, m, existing, sum)
 	if err == nil {
 		sum.MessagesProcessed++
+		cc.messagesMoved++
 	}
 	return err
 }

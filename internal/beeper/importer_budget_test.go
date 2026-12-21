@@ -1113,8 +1113,10 @@ func TestTailReceiptStopKeepsMessageTurn(t *testing.T) {
 		opts.Scheduled = true
 		opts.StopAt = time.Now().Add(30 * time.Second)
 		var sum ImportSummary
-		_, complete, err := imp.syncChat(t.Context(), 0, initial.SourceID, detail, opts, state, time.Now(), true, false, &sum)
+		moved, complete, err := imp.syncChat(t.Context(), 0, initial.SourceID, detail, opts, state, time.Now(), true, false, &sum)
 		require.NoError(t, err)
+		require.Zero(t, moved)
+		require.EqualValues(t, 1, sum.MessagesProcessed)
 		require.True(t, sum.Stopped)
 		require.False(t, complete)
 		require.EqualValues(t, 1, sum.MessagesUpdated)
