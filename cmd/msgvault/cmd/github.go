@@ -8,8 +8,10 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/msgvault/internal/clirun"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/githubsync"
+	"go.kenn.io/msgvault/internal/opserr"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -79,4 +81,43 @@ func newSyncGitHubCmd() *cobra.Command {
 	return addManualSyncCacheFlags(cmd)
 }
 
-func init() { registerMetaSourceProvider("github", "Archive GitHub activity", newSyncGitHubCmd()) }
+func newGitHubReplyTargetCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:          "reply-target <message-id>",
+		Short:        "Show where a reply to an archived GitHub message would go",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, ok := clirun.ParsePositiveID(args[0])
+			if !ok {
+				return opserr.Invalid(errors.New("expected a positive archive message ID"))
+			}
+			if !isDaemonCLISubprocess() {
+				return runDaemonCLICommandHTTPFromCobra(cmd, args)
+			}
+			st, cleanup, err := openReadOnlyStoreForInvocation(cmd.Context(), invocationFromCommand(cmd))
+			if err != nil {
+				return err
+			}
+			defer cleanup()
+			target, err := githubsync.ResolveReplyTarget(cmd.Context(), st, id)
+			if err != nil {
+				return err
+			}
+			thread := fmt.Sprintf("Repository ID: %d\nIssue or PR number: %d", target.RepoID, target.Number)
+			if target.DiscussionID != "" {
+				thread = "Discussion node: " + target.DiscussionID
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Archived account ID: %d\n%s\nSelected message: %s\nDestination: %s\n",
+				target.AccountID, thread, target.MessageKey, target.Destination)
+			if err != nil {
+				return fmt.Errorf("write GitHub reply target: %w", err)
+			}
+			return nil
+		},
+	}
+}
+
+func init() {
+	registerMetaSourceProvider("github", "Archive GitHub activity", newSyncGitHubCmd(), newGitHubReplyTargetCmd())
+}

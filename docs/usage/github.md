@@ -51,6 +51,25 @@ and refetches a discussion only when its `updatedAt` changes. An issue or pull
 request closed for more than 30 days, or a thread GitHub reports deleted or
 inaccessible, is no longer polled; your next activity on it follows it again.
 
+## Inspect a reply target
+
+Run `msgvault source github reply-target 42` with your archive message ID
+in place of `42`. The lookup needs no token and never contacts GitHub or posts.
+
+- Issue and pull request openings and timeline comments lead to a new
+  top-level timeline comment.
+- Inline comments with a positive review ID lead to a reply to that comment.
+- A Discussion opening leads to a top-level comment. A top-level Discussion
+  comment becomes the parent of a reply.
+
+The command refuses nested replies, review summaries, events, deleted messages
+and missing or conflicting evidence. It never substitutes another parent.
+
+Threads GitHub reported deleted or inaccessible are refused until rediscovery.
+For issues and pull requests closed for more than 30 days, the archive cannot
+distinguish lost access or deletion from polling expiry, so lookup can still
+show a destination. Only GitHub can confirm current availability.
+
 ## Create a person from a GitHub profile
 
 `msgvault person create --github <login>` creates a person from the user's

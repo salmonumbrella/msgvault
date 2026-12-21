@@ -4,7 +4,8 @@ Usage:
   msgvault source github [command]
 
 Available Commands:
-  sync        Archive threads touched by your GitHub account
+  reply-target Show where a reply to an archived GitHub message would go
+  sync         Archive threads touched by your GitHub account
 
 Flags:
   -h, --help[=true|false]   help for github

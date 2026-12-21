@@ -40,6 +40,10 @@ type threadState struct {
 // polled for late replies.
 const closedFollowWindow = 30 * 24 * time.Hour
 
+func (t threadState) pastFollowWindow() bool {
+	return !t.ClosedAt.IsZero() && time.Since(t.ClosedAt) > closedFollowWindow
+}
+
 // fresh reports discovered activity newer than what the archive handled.
 func (t threadState) fresh() bool { return t.discovered.After(t.ActivityAt) }
 
@@ -66,11 +70,12 @@ func saveThread(ctx context.Context, st *store.Store, sourceID int64, state thre
 	if err != nil {
 		return err
 	}
-	obj := map[string]jsontext.Value{}
-	if metadata.Valid && metadata.String != "" {
-		if err := json.Unmarshal([]byte(metadata.String), &obj); err != nil {
-			return err
-		}
+	obj, err := threadMetadata(metadata)
+	if err != nil {
+		return err
+	}
+	if obj == nil {
+		obj = make(map[string]jsontext.Value)
 	}
 	value, err := json.Marshal(state)
 	if err != nil {
@@ -84,6 +89,14 @@ func saveThread(ctx context.Context, st *store.Store, sourceID int64, state thre
 	return st.SetConversationMetadataContext(ctx, id, sql.NullString{String: string(encoded), Valid: true})
 }
 
+func parseThreadKey(id string) (threadState, error) {
+	state := threadState{NodeID: id, Discussion: !strings.Contains(id, "#")}
+	if _, err := fmt.Sscanf(id, "%d#%d", &state.RepoID, &state.Number); !state.Discussion && err != nil {
+		return threadState{}, fmt.Errorf("invalid GitHub thread %q: %w", id, err)
+	}
+	return state, nil
+}
+
 func followedThreads(ctx context.Context, st *store.Store, sourceID int64) ([]threadState, error) {
 	ids, err := st.ListSourceConversationIDsContext(ctx, sourceID)
 	if err != nil {
@@ -95,24 +108,42 @@ func followedThreads(ctx context.Context, st *store.Store, sourceID int64) ([]th
 	}
 	threads := make([]threadState, 0, len(ids))
 	for _, id := range ids {
-		state := threadState{NodeID: id, Discussion: !strings.Contains(id, "#")}
-		if _, err := fmt.Sscanf(id, "%d#%d", &state.RepoID, &state.Number); !state.Discussion && err != nil {
-			return nil, fmt.Errorf("invalid GitHub thread %q: %w", id, err)
+		state, err := parseThreadKey(id)
+		if err != nil {
+			return nil, err
 		}
-		state.Malformed = !decodeThreadMetadata(metadata[id], &state)
+		state.Malformed = !decodeThreadMetadata(metadata[id], &state, false)
 		threads = append(threads, state)
 	}
 	return threads, nil
 }
 
-func decodeThreadMetadata(raw sql.NullString, state *threadState) bool {
+func threadMetadata(raw sql.NullString) (map[string]jsontext.Value, error) {
 	if !raw.Valid || raw.String == "" {
-		return true
+		return map[string]jsontext.Value{}, nil
 	}
-	obj := map[string]jsontext.Value{}
-	if err := json.Unmarshal([]byte(raw.String), &obj); err != nil {
+	var obj map[string]jsontext.Value
+	err := json.Unmarshal([]byte(raw.String), &obj)
+	return obj, err
+}
+
+func decodeThreadMetadata(raw sql.NullString, state *threadState, strict bool) bool {
+	obj, err := threadMetadata(raw)
+	if err != nil {
 		return false
 	}
 	value, ok := obj["github_v1"]
+	// Sync tolerates unknown versions and null state. Reply lookup must
+	// understand the saved state before reporting a destination.
+	if strict {
+		if obj == nil || (ok && value.Kind() != '{') {
+			return false
+		}
+		for key := range obj {
+			if strings.HasPrefix(key, "github_v") && key != "github_v1" {
+				return false
+			}
+		}
+	}
 	return !ok || json.Unmarshal(value, state) == nil
 }

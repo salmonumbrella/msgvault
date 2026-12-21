@@ -36,13 +36,16 @@ type Snapshot struct {
 	Sender               MessageImportSender
 }
 
-type messageMetadata struct {
+type messageMetadata = Metadata[map[string]any]
+
+// Metadata is the archived message envelope with a provider-specific payload.
+type Metadata[P any] struct {
 	Platform               string                       `json:"platform"`
 	SourceIdentifier       string                       `json:"source_identifier"`
 	ExternalMessageID      string                       `json:"external_message_id"`
 	ExternalConversationID string                       `json:"external_conversation_id"`
 	URL                    string                       `json:"url,omitempty"`
-	ProviderMetadata       map[string]any               `json:"provider_metadata,omitempty"`
+	ProviderMetadata       P                            `json:"provider_metadata,omitempty"`
 	ImportedRecords        []mailrecords.ImportedRecord `json:"imported_records,omitempty"`
 }
 
