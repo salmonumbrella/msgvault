@@ -54,6 +54,8 @@ func TestReplyTargetRejectsConflictingEvidence(t *testing.T) {
 		{"123#8", "review_comment:23", "github_comment", `{"id":23,"pull_request_review_id":21,"event":"commented"}`},
 		{"123#8", "comment:23", "github_comment", `{"id":23,"event":"commented","issue_url":"https://example.test/repos/org/repo/issues/9"}`},
 		{"123#8", "review_comment:23", "github_comment", `{"id":23,"pull_request_review_id":21,"pull_request_url":"https://example.test/repos/org/repo/pulls/9"}`},
+		{"123#8", "review_comment:23", "github_comment", `{"id":23,"pull_request_review_id":21,"pull_request_url":"https://example.test/repositories/456/pulls/8"}`},
+		{"123#8", "comment:23", "github_comment", `{"id":23,"event":"commented","issue_url":"https://example.test/repositories/456/issues/8"}`},
 		{"123#8", "review_comment:23", "github_comment", `{"id":23,"pull_request_review_id":21,"in_reply_to_id":null}`},
 		{"123#8", "review_comment:23", "github_comment", `{"id":23,"pull_request_review_id":21,"in_reply_to_id":0}`},
 		{"D1", "discussion:D2", "github_thread", `{"id":"D2"}`},
@@ -62,7 +64,7 @@ func TestReplyTargetRejectsConflictingEvidence(t *testing.T) {
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"pageInfo":{"hasNextPage":false,"endCursor":null}}}`},
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"nodes":false,"pageInfo":{"hasNextPage":false,"endCursor":null}}}`},
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"nodes":[]}}`},
-		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"nodes":[],"pageInfo":{}}}`},
+		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"nodes":[],"pageInfo":false}}`},
 		{"D1", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":null}`},
 		{"D1", "comment:23", "github_comment", `{"id":23,"event":"commented"}`},
 		{"123#8", "discussion_comment:C1", "github_comment", `{"id":"C1","replies":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}`},
@@ -86,6 +88,26 @@ func TestReplyTargetRejectsConflictingEvidence(t *testing.T) {
 			assert.Zero(t, got)
 		})
 	}
+}
+
+func TestReplyTargetMatchingRepositoryID(t *testing.T) {
+	const key = "review_comment:23"
+	st, ids := archiveReplyFixture(t, threadState{RepoID: 123, Number: 8}, []threadMessage{
+		{key: key, kind: "github_comment", body: "Example", raw: jsontext.Value(`{"id":23,"pull_request_review_id":21,"pull_request_url":"https://example.test/repositories/123/pulls/8"}`)},
+	})
+	got, err := ResolveReplyTarget(t.Context(), st, ids[key])
+	require.NoError(t, err)
+	assert.Equal(t, "reply to inline review comment 23", got.Destination)
+}
+
+func TestReplyTargetIgnoresDiscussionChildren(t *testing.T) {
+	const key = "discussion_comment:C1"
+	st, ids := archiveReplyFixture(t, threadState{Discussion: true, NodeID: "D1"}, []threadMessage{
+		{key: key, kind: "github_comment", body: "Example", raw: jsontext.Value(`{"id":"C1","replies":{"nodes":[{"id":"","body":42}],"pageInfo":{}}}`)},
+	})
+	got, err := ResolveReplyTarget(t.Context(), st, ids[key])
+	require.NoError(t, err)
+	assert.Equal(t, "reply to Discussion comment C1", got.Destination)
 }
 
 func TestReplyTargetArchiveIdentity(t *testing.T) {

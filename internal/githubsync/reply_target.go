@@ -97,11 +97,10 @@ func ResolveReplyTarget(ctx context.Context, st *store.Store, messageID int64) (
 	return target, nil
 }
 
-// Sync can recover null state by rediscovering the thread. Lookup only
-// has the archived evidence, so it must understand every saved version.
+// Lookup must understand every saved version before reporting a destination.
 func decodeReplyThread(raw sql.NullString, thread *threadState) bool {
 	obj, err := threadMetadata(raw)
-	if err != nil || (raw.Valid && raw.String != "" && obj == nil) {
+	if err != nil || obj == nil {
 		return false
 	}
 	for key := range obj {
@@ -130,7 +129,7 @@ type replyEvidence struct {
 	Path     jsontext.Value `json:"path"`
 }
 
-func matchesParentURL(raw jsontext.Value, resource string, number int) bool {
+func matchesParentURL(raw jsontext.Value, resource string, thread threadState) bool {
 	if raw == nil {
 		return true
 	}
@@ -139,27 +138,27 @@ func matchesParentURL(raw jsontext.Value, resource string, number int) bool {
 		return false
 	}
 	u, err := url.Parse(link)
-	return err == nil && strings.HasSuffix(u.Path, "/"+resource+"/"+strconv.Itoa(number))
+	if err != nil {
+		return false
+	}
+	repo, ok := strings.CutSuffix(u.Path, "/"+resource+"/"+strconv.Itoa(thread.Number))
+	if !ok {
+		return false
+	}
+	parts := strings.Split(repo, "/")
+	n := len(parts)
+	if n >= 3 && parts[n-3] == "repos" {
+		return parts[n-2] != "" && parts[n-1] != ""
+	}
+	return n >= 2 && parts[n-2] == "repositories" && parts[n-1] == strconv.FormatInt(thread.RepoID, 10)
 }
 
 func validRepliesConnection(raw jsontext.Value) bool {
 	var replies struct {
-		Nodes    []gqlPost `json:"nodes"`
-		PageInfo struct {
-			HasNextPage *bool          `json:"hasNextPage"`
-			EndCursor   jsontext.Value `json:"endCursor"`
-		} `json:"pageInfo"`
+		Nodes    jsontext.Value `json:"nodes"`
+		PageInfo jsontext.Value `json:"pageInfo"`
 	}
-	if json.Unmarshal(raw, &replies) != nil || replies.Nodes == nil || replies.PageInfo.HasNextPage == nil {
-		return false
-	}
-	for _, node := range replies.Nodes {
-		if !validNodeID(node.ID) {
-			return false
-		}
-	}
-	cursor := replies.PageInfo.EndCursor.Kind()
-	return cursor == '"' || (cursor == 'n' && !*replies.PageInfo.HasNextPage)
+	return json.Unmarshal(raw, &replies) == nil && replies.Nodes.Kind() == '[' && replies.PageInfo.Kind() == '{'
 }
 
 func (e replyEvidence) destination(thread threadState, kind, key string) (string, error) {
@@ -188,7 +187,7 @@ func (e replyEvidence) destination(thread threadState, kind, key string) (string
 		}
 		return "", invalid
 	}
-	if !matchesParentURL(e.IssueURL, "issues", thread.Number) || !matchesParentURL(e.PullURL, "pulls", thread.Number) {
+	if !matchesParentURL(e.IssueURL, "issues", thread) || !matchesParentURL(e.PullURL, "pulls", thread) {
 		return "", invalid
 	}
 	var id int64

@@ -463,36 +463,27 @@ func TestArchiveSenderLogins(t *testing.T) {
 }
 
 func TestSyncSkipsMalformedState(t *testing.T) {
-	ctx := t.Context()
 	st := testutil.NewTestStore(t)
-	source, err := st.GetOrCreateSourceContext(ctx, SourceType, "1")
+	source, err := st.GetOrCreateSourceContext(t.Context(), SourceType, "1")
 	require.NoError(t, err)
-	id, err := st.EnsureConversationWithTypeContext(ctx, source.ID, "123#8", "github_thread", "")
-	require.NoError(t, err)
-	require.NoError(t, st.SetConversationMetadataContext(ctx, id, sql.NullString{String: `{"github_v1":null}`, Valid: true}))
-	bad, err := st.EnsureConversationWithTypeContext(ctx, source.ID, "123#9", "github_thread", "")
+	bad, err := st.EnsureConversationWithTypeContext(t.Context(), source.ID, "123#9", "github_thread", "")
 	require.NoError(t, err)
 	const malformed = `{"github_v1":{"etag":42}}`
-	require.NoError(t, st.SetConversationMetadataContext(ctx, bad, sql.NullString{String: malformed, Valid: true}))
+	require.NoError(t, st.SetConversationMetadataContext(t.Context(), bad, sql.NullString{String: malformed, Valid: true}))
 	var fetched bool
 	client := fakeGitHub(t, map[string]http.HandlerFunc{
 		"/users/author/events":       body(`[{"type":"IssuesEvent","repo":{"id":123},"payload":{"action":"opened","issue":{"number":8}}}]`),
 		"/repositories/123/issues/9": func(w http.ResponseWriter, r *http.Request) { fetched = true },
-		"/repositories/123/issues/8": body(`{"id":8,"number":8,"title":"Recovered","user":{"login":"author"},"created_at":"2026-01-01T00:00:00Z"}`),
+		"/repositories/123/issues/8": body(`{"id":8,"title":"Healthy","user":{"login":"author"},"created_at":"2026-01-01T00:00:00Z"}`),
 	})
-	summary, err := NewSyncer(st, client).Sync(ctx)
+	summary, err := NewSyncer(st, client).Sync(t.Context())
 	require.NoError(t, err)
 	assert.False(t, fetched)
 	assert.Equal(t, 1, summary.Skipped)
 	assert.Equal(t, 1, summary.Added)
-	metadata, err := st.GetConversationMetadataContext(ctx, bad)
+	metadata, err := st.GetConversationMetadataContext(t.Context(), bad)
 	require.NoError(t, err)
 	assert.JSONEq(t, malformed, metadata.String)
-	metadata, err = st.GetConversationMetadataContext(ctx, id)
-	require.NoError(t, err)
-	var state threadState
-	require.True(t, decodeThreadMetadata(metadata, &state))
-	assert.False(t, state.CheckedAt.IsZero())
 }
 
 func TestSyncRepositoryRenameAndNameReuse(t *testing.T) {

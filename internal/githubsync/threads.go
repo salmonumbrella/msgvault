@@ -70,11 +70,12 @@ func saveThread(ctx context.Context, st *store.Store, sourceID int64, state thre
 	if err != nil {
 		return err
 	}
-	obj := map[string]jsontext.Value{}
-	if metadata.Valid && metadata.String != "" {
-		if err := json.Unmarshal([]byte(metadata.String), &obj); err != nil {
-			return err
-		}
+	obj, err := threadMetadata(metadata)
+	if err != nil {
+		return err
+	}
+	if obj == nil {
+		obj = make(map[string]jsontext.Value)
 	}
 	value, err := json.Marshal(state)
 	if err != nil {
@@ -132,5 +133,5 @@ func decodeThreadMetadata(raw sql.NullString, state *threadState) bool {
 		return false
 	}
 	value, ok := obj["github_v1"]
-	return !ok || value.Kind() == 'n' || json.Unmarshal(value, state) == nil
+	return !ok || json.Unmarshal(value, state) == nil
 }
