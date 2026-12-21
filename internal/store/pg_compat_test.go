@@ -441,7 +441,8 @@ func TestEmailAlternativesPhrases(t *testing.T) {
 	ctx := t.Context()
 	f := storetest.New(t)
 	id := f.CreateMessage("alternatives")
-	engine := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL()).(query.MessageBodySearcher)
+	engine, ok := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL()).(query.MessageBodySearcher)
+	require.True(t, ok, "production query engine must expose exact body search")
 	for _, prefix := range []string{"", strings.Repeat("filler ", 256)} {
 		require.NoError(t, f.Store.UpsertMessageBodyContext(ctx, id, sql.NullString{String: prefix + "payment pending", Valid: true}, sql.NullString{String: "<p>refund issued</p>", Valid: true}))
 		_, err := f.Store.BackfillFTS(nil)
