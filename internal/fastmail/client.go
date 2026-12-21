@@ -25,7 +25,7 @@ const (
 	identityCallID = "identity"
 )
 
-// Client reads identity inventory metadata from Fastmail's JMAP endpoint.
+// Client reads mail change hints and identity inventory metadata from Fastmail's JMAP endpoint.
 type Client struct {
 	apiToken   string
 	httpClient *http.Client
@@ -56,6 +56,33 @@ func newClient(apiToken string, httpClient *http.Client, sessionURL string) *Cli
 	}
 }
 
+// discover selects the primary or sole account for the requested JMAP operation.
+func (c *Client) discover(ctx context.Context, capability string) (*url.URL, sessionResponse, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, sessionResponse{}, "", err
+	}
+	endpoint, err := parseEndpoint(c.sessionURL)
+	if err != nil {
+		return nil, sessionResponse{}, "", errors.New("invalid JMAP session endpoint")
+	}
+	session, err := c.fetchSession(ctx, endpoint)
+	if err != nil {
+		return nil, sessionResponse{}, "", err
+	}
+	for _, required := range []string{CoreCapability, capability} {
+		if !hasCapability(session.Capabilities, required) {
+			return nil, sessionResponse{}, "", &CapabilityError{Capability: required}
+		}
+	}
+	account, err := selectCapabilityAccount(session, capability)
+	// A server-wide Mail capability is unusable for push without one
+	// selectable mail account. Reconnecting cannot resolve that configuration.
+	if err != nil && capability == mailCapability {
+		return nil, sessionResponse{}, "", &CapabilityError{Capability: capability}
+	}
+	return endpoint, session, account, err
+}
+
 // ListIdentityRecords reads all Masked Email records and, when available,
 // standard JMAP submission identities. It performs one JMAP method request.
 //
@@ -64,26 +91,7 @@ func newClient(apiToken string, httpClient *http.Client, sessionURL string) *Cli
 // more records than that limit (Fastmail advertises 4096) fail with a typed
 // *ObjectLimitError instead of an opaque method error.
 func (c *Client) ListIdentityRecords(ctx context.Context) ([]Record, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	sessionURL, err := parseEndpoint(c.sessionURL)
-	if err != nil {
-		return nil, errors.New("invalid JMAP session endpoint")
-	}
-	session, err := c.fetchSession(ctx, sessionURL)
-	if err != nil {
-		return nil, err
-	}
-	if !hasCapability(session.Capabilities, CoreCapability) {
-		return nil, &CapabilityError{Capability: CoreCapability}
-	}
-	if !hasCapability(session.Capabilities, MaskedEmailCapability) {
-		return nil, &CapabilityError{Capability: MaskedEmailCapability}
-	}
-
-	maskedAccountID, err := selectCapabilityAccount(session, MaskedEmailCapability)
+	sessionURL, session, maskedAccountID, err := c.discover(ctx, MaskedEmailCapability)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +161,9 @@ func (c *Client) fetchSession(ctx context.Context, endpoint *url.URL) (sessionRe
 		return sessionResponse{}, fmt.Errorf("request JMAP session from %s: transport failure", endpoint.Host)
 	}
 	defer func() { _ = response.Body.Close() }()
+	if denied(response.StatusCode) {
+		return sessionResponse{}, fmt.Errorf("%w: HTTP status %d", ErrAccessDenied, response.StatusCode)
+	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return sessionResponse{}, fmt.Errorf(
 			"JMAP session at %s returned HTTP status %d",
