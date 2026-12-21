@@ -2255,6 +2255,17 @@ account has participated in. Configure the token and schedule as described in
 
 ---
 
+## source github reply-target
+
+`msgvault source github reply-target <message-id>` takes one positive numeric
+archive message ID. It prints the archived account ID, repository ID and issue
+or pull request number (or Discussion node), selected message key and reply
+destination. If the archive cannot establish a supported target, the command
+exits nonzero and writes the reason to stderr. See
+[GitHub reply targets](usage/github.md#inspect-a-reply-target).
+
+---
+
 ## source caldav add
 
 Discover the calendars of a configured [`[[caldav]]`](configuration.md#caldav-sources)

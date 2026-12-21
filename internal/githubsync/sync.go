@@ -180,7 +180,7 @@ func (s *Syncer) Sync(ctx context.Context) (summary Summary, retErr error) {
 			// Unchanged since the last fetch. Discovery reports every change, so a
 			// closed discussion costs nothing to keep following.
 			continue
-		case !thread.ClosedAt.IsZero() && time.Since(thread.ClosedAt) > closedFollowWindow:
+		case thread.pastFollowWindow():
 			if err := unfollow(ctx, st, source.ID, thread); err != nil {
 				return summary, err
 			}

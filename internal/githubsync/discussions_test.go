@@ -46,7 +46,8 @@ func TestDiscussionDiscoveryKeepsEarlierPageOnError(t *testing.T) {
 	assert.Equal(t, "D1", refs[0].key())
 }
 
-func TestDiscussionOverflowReplies(t *testing.T) {
+func discussionOverflowMessages(t *testing.T) []threadMessage {
+	t.Helper()
 	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Query     string         `json:"query"`
@@ -61,13 +62,18 @@ func TestDiscussionOverflowReplies(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"data":{"node":{"replies":{"nodes":[{"id":"C2","body":"overflow"}],"pageInfo":{}}}}}`)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"data":{"node":{"id":"D1","comments":{"nodes":[{"id":"C1","replies":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"next"}}}],"pageInfo":{}}}}}`)
+		_, _ = fmt.Fprint(w, `{"data":{"node":{"id":"D1","body":"Opening","comments":{"nodes":[{"id":"C1","body":"Comment","replies":{"nodes":[{"id":"C3","body":"Reply"}],"pageInfo":{"hasNextPage":true,"endCursor":"next"}}},{"id":"C4","body":"Empty","replies":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}],"pageInfo":{}}}}}`)
 	})
 	_, messages, err := client.discussion(t.Context(), &threadState{NodeID: "D1", Discussion: true})
 	require.NoError(t, err)
-	require.Len(t, messages, 3)
-	assert.Equal(t, "discussion_comment:C2", messages[2].key)
-	assert.Equal(t, "overflow", messages[2].body)
+	require.Len(t, messages, 5)
+	return messages
+}
+
+func TestDiscussionOverflowReplies(t *testing.T) {
+	messages := discussionOverflowMessages(t)
+	assert.Equal(t, "discussion_comment:C2", messages[3].key)
+	assert.Equal(t, "overflow", messages[3].body)
 }
 
 func TestDiscussionOpeningEvidenceExcludesComments(t *testing.T) {
