@@ -48,10 +48,15 @@ the bridge reported.
 when sync observed each value change, in UTC. The actual events may have
 happened earlier. Sync keeps the last explicit report for each field and
 refreshes it when processing messages, including older messages returned
-during a quiet chat’s history check. Receipt-only updates during history
-checks and reconciliation do not count toward the shared `--limit`. This
-includes repairs when the archived JSON already matches. Reconciliation
-charges the budget after each page for ordinary message processing.
+during a quiet chat’s history check.
+
+During reconciliation, changes to the fetched raw JSON, even if only a
+receipt changed, follow ordinary message processing. Sync counts those
+messages toward the shared `--limit` at the end of each page. Metadata-only
+receipt repairs do not count when the raw JSON already matches, when a
+message predates the reconciliation cutoff, or when sync checks the tail
+of a quiet chat’s history.
+
 Sync ignores receipts from identity checks because it has yet to confirm
 the Beeper installation. Reading the archive never requests receipts
 from Beeper or marks a message read.

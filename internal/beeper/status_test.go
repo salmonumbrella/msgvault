@@ -320,7 +320,7 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 	})
 
 	t.Run("unarchived reaction target", func(t *testing.T) {
-		// The floor keeps this target out of the archive on both calls.
+		// The floor keeps this target out of the archive.
 		target := chat.Msgs[0]
 		target.ID = "unarchived"
 		f.appendMsg(chat.ID, target)
@@ -330,8 +330,6 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 		trace.Reset()
 		require.NoError(t, imp.refreshReactionTarget(t.Context(), &scope, reaction, map[string]store.MessageMetadataRecord{}, sum))
 		assert.NotContains(t, trace.String(), `"msg":"sql`)
-		require.NoError(t, imp.refreshReactionTarget(t.Context(), &scope, reaction, nil, sum))
-		assert.Equal(t, 1, strings.Count(trace.String(), `"msg":"sql`))
 	})
 }
 

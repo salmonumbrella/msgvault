@@ -2260,14 +2260,12 @@ func (imp *Importer) refreshReactionTarget(ctx context.Context, cc *chatScope, m
 		return nil
 	}
 	// Incremental pages preload every linked ID, including misses.
-	if _, known := existing[target.ID]; !known && (existing == nil || target.ID != m.LinkedMessageID) {
+	if _, known := existing[target.ID]; !known && target.ID != m.LinkedMessageID {
 		found, lerr := imp.store.MessageMetadataBatch(ctx, cc.sourceID, []string{target.ID})
 		if lerr != nil {
 			return fmt.Errorf("look up archived Beeper message: %w", lerr)
 		}
-		if existing == nil {
-			existing = found
-		} else if row, ok := found[target.ID]; ok {
+		if row, ok := found[target.ID]; ok {
 			existing[target.ID] = row
 		}
 	}
