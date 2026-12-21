@@ -1520,7 +1520,7 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 		// A quiet chat may have no other visit. Refresh only archived
 		// rows without spending the incremental walk’s budget.
 		for i := range page.Items {
-			if _, err := imp.refreshArchivedStatus(ctx, cc, &page.Items[i], archived, sum); err != nil {
+			if err := imp.refreshArchivedStatus(ctx, cc, &page.Items[i], archived, sum); err != nil {
 				return false, false, err
 			}
 		}
@@ -1787,7 +1787,7 @@ func (imp *Importer) backfillChat(ctx context.Context, cc *chatScope, state *Syn
 		for i := range page.Items {
 			m := &page.Items[i]
 			if recent.contains(m.ID) {
-				if _, err := imp.refreshArchivedStatus(ctx, cc, m, existing, sum); err != nil {
+				if err := imp.refreshArchivedStatus(ctx, cc, m, existing, sum); err != nil {
 					return err
 				}
 				continue
@@ -2042,7 +2042,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 				reachedCutoff = true
 				// Older rows already on this page can gain receipts. Do not
 				// ingest older history or follow another page for them.
-				if _, err := imp.refreshArchivedStatus(ctx, cc, m, existing, sum); err != nil {
+				if err := imp.refreshArchivedStatus(ctx, cc, m, existing, sum); err != nil {
 					return err
 				}
 				continue
@@ -2057,7 +2057,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 				}
 				if unchanged {
 					// Raw JSON can predate the receipt projection.
-					changed, err := imp.refreshArchivedStatus(ctx, cc, m, existing, sum)
+					changed, err := imp.refreshKnownStatus(ctx, cc, m, existing, prior.ID, sum)
 					if err != nil {
 						return err
 					}

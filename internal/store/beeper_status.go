@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+// BeeperRawFormat identifies the archived Beeper message JSON.
+const BeeperRawFormat = "beeper_json"
+
 // BeeperStatus records the last explicit report for each signal. Times are
 // local sync observations, never receipt times or provider timestamps.
 type BeeperStatus struct {

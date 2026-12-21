@@ -629,7 +629,7 @@ func (s *Store) StoredMessagesContext(
 ) (map[string]StoredMessage, error) {
 	result := make(map[string]StoredMessage, len(sourceMessageIDs))
 	metadata := "NULL"
-	if rawFormat == "beeper_json" {
+	if rawFormat == BeeperRawFormat {
 		metadata = "m.metadata"
 	}
 	err := queryInChunksContext(ctx, s.db, sourceMessageIDs, []any{rawFormat, sourceID}, `

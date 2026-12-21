@@ -80,12 +80,17 @@ func (cc *chatScope) reportedStatus(m *Message) store.BeeperStatus {
 	return result
 }
 
-func (imp *Importer) refreshArchivedStatus(ctx context.Context, cc *chatScope, m *Message, existing map[string]store.MessageMetadataRecord, sum *ImportSummary) (bool, error) {
+func (imp *Importer) refreshArchivedStatus(ctx context.Context, cc *chatScope, m *Message, existing map[string]store.MessageMetadataRecord, sum *ImportSummary) error {
 	row, ok := existing[m.ID]
 	if !ok || !persistsMessageRow(m) {
-		return false, nil
+		return nil
 	}
-	changed, err := imp.refreshStatus(ctx, cc, existing, m, row.ID)
+	_, err := imp.refreshKnownStatus(ctx, cc, m, existing, row.ID, sum)
+	return err
+}
+
+func (imp *Importer) refreshKnownStatus(ctx context.Context, cc *chatScope, m *Message, existing map[string]store.MessageMetadataRecord, messageID int64, sum *ImportSummary) (bool, error) {
+	changed, err := imp.refreshStatus(ctx, cc, existing, m, messageID)
 	if changed {
 		sum.MessagesProcessed++
 		sum.MessagesUpdated++

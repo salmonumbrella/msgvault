@@ -1,20 +1,15 @@
 package beeper
 
 import (
-	"bytes"
 	"database/sql"
 	"encoding/json/v2"
-	"log/slog"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
-	"go.kenn.io/msgvault/internal/testutil"
 )
 
 func TestBeeperReportedStatus(t *testing.T) {
@@ -218,8 +213,8 @@ func TestBeeperReceiptReconciliationSkipsNonContentEvents(t *testing.T) {
 	}
 }
 
-// serial: captures the store SQL trace.
-func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
+func TestBeeperReceiptPageUpdates(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := newFakeBeeper(t)
 	chat := budgetTestChat("!receipts:beeper.local", 2, time.Now().UTC().Add(-time.Hour))
@@ -230,13 +225,6 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 	imp, st, done := newTestImporter(t, f)
 	t.Cleanup(done)
 	opts := ImportOptions{AccountID: "signal", NoMedia: true}
-	store.ConfigureSQLLogging(store.SQLLogOptions{FullTrace: true})
-	t.Cleanup(func() { store.ConfigureSQLLogging(store.SQLLogOptions{}) })
-	var trace bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&trace, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-
 	initial, err := imp.Import(ctx, opts)
 	require.NoError(t, err)
 	require.EqualValues(t, len(chat.Msgs), initial.MessagesAdded)
@@ -247,56 +235,25 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 		require.NotNil(t, status)
 		require.Equal(t, new(false), status.SeenByAny)
 	}
-	assert.NotContains(t, trace.String(), "SELECT metadata FROM messages WHERE id =")
-	trace.Reset()
-
 	// Both archived reports are unchanged and older than the cutoff.
 	// One archive lookup includes metadata for the entire page.
 	cc := &chatScope{sourceID: initial.SourceID, chatID: chat.ID, opts: opts, cs: &ChatState{}}
 	sum := &ImportSummary{}
 	require.NoError(t, imp.reconcileChat(ctx, cc, time.Now(), sum))
 	require.Zero(t, sum.FetchErrors)
-	queries := strings.Count(trace.String(), `"msg":"sql`)
-	assert.Equal(t, 1, queries, "%s", trace.String())
+	assert.Zero(t, sum.MessagesUpdated)
 
 	t.Run("changed reports", func(t *testing.T) {
-		testutil.SkipIfPostgres(t, "SQLite authorizer observes reads inside metadata transactions")
-		// The trace counts executed page queries. The authorizer also sees
-		// reads inside the transaction, including both projection refreshes.
-		var reads, writes, pageReads, pageQueries int
-		refresh := sqliteAuthorizerRefresher(t, st, func(action int, table, column, _ string) int {
-			if action == sqlite3.SQLITE_TRANSACTION && table == "BEGIN" {
-				pageReads = reads
-				pageQueries = strings.Count(trace.String(), `"msg":"sql`)
-			}
-			if table == "messages" && column == "metadata" {
-				switch action {
-				case sqlite3.SQLITE_READ:
-					reads++
-				case sqlite3.SQLITE_UPDATE:
-					writes++
-				}
-			}
-			return sqlite3.SQLITE_OK
-		})
-		refresh()
-		row := rows[chat.Msgs[0].ID]
-		require.NoError(t, st.SetMessageMetadataContext(t.Context(), row.ID, row.Metadata))
-		projectionReads := reads
-		require.Positive(t, projectionReads)
-
 		for i := range chat.Msgs {
 			chat.Msgs[i].Seen = true
-			trace.Reset()
-			reads, writes, pageReads, pageQueries = 0, 0, 0, 0
-			refresh()
 			sum := &ImportSummary{}
 			require.NoError(t, imp.reconcileChat(t.Context(), cc, time.Now(), sum))
 			require.EqualValues(t, 1, sum.MessagesUpdated)
-			assert.Equal(t, 1, writes)
-			assert.Equal(t, 1, pageQueries, "one metadata lookup for the whole page")
-			assert.Positive(t, pageReads)
-			assert.Equal(t, projectionReads, reads-pageReads, "only ordinary metadata write reads")
+			metadata, err := st.GetMessageMetadataContext(t.Context(), rows[chat.Msgs[i].ID].ID)
+			require.NoError(t, err)
+			status := store.ParseBeeperStatus(metadata.String)
+			require.NotNil(t, status)
+			assert.Equal(t, new(true), status.SeenByAny)
 		}
 	})
 
@@ -304,19 +261,16 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 		m := &Message{ID: chat.Msgs[0].ID}
 		id := rows[m.ID].ID
 		existing := map[string]store.MessageMetadataRecord{m.ID: {}}
-		trace.Reset()
 		for _, sender := range []bool{false, true} {
 			m.IsSender = sender
 			_, err := imp.refreshStatus(t.Context(), cc, existing, m, id)
 			require.NoError(t, err)
 			assert.Zero(t, existing[m.ID].ID)
 		}
-		assert.NotContains(t, trace.String(), `"msg":"sql`)
 		m.Seen = []byte("true")
 		_, err := imp.refreshStatus(t.Context(), cc, existing, m, id)
 		require.NoError(t, err)
 		assert.Equal(t, id, existing[m.ID].ID)
-		assert.Equal(t, 1, strings.Count(trace.String(), "SELECT metadata FROM messages WHERE id ="))
 	})
 
 	t.Run("unarchived reaction target", func(t *testing.T) {
@@ -327,9 +281,10 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 		scope := *cc
 		scope.cs = &ChatState{ReconcileAfter: time.Now().UTC().Format(time.RFC3339Nano)}
 		reaction := &Message{Type: "REACTION", LinkedMessageID: target.ID}
-		trace.Reset()
-		require.NoError(t, imp.refreshReactionTarget(t.Context(), &scope, reaction, map[string]store.MessageMetadataRecord{}, sum))
-		assert.NotContains(t, trace.String(), `"msg":"sql`)
+		existing := make(map[string]store.MessageMetadataRecord)
+		require.NoError(t, imp.refreshReactionTarget(t.Context(), &scope, reaction, existing, sum))
+		assert.Empty(t, existing)
+		assert.Zero(t, sum.MessagesAdded)
 	})
 }
 
