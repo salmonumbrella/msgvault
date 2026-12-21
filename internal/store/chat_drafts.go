@@ -56,10 +56,8 @@ var chatDraftSelect = `
 	       d.source_conversation_id, d.conversation_type,
 	       COALESCE(d.reply_to_source_message_id, ''), d.body, d.revision,
 	       m.reply_to_message_id, root.source_message_id, ` + draftSlackRawColumns + `,
-	       CASE WHEN m.reply_to_message_id IS NULL AND raw.message_id IS NULL AND EXISTS (
-	           SELECT 1 FROM messages reply WHERE reply.reply_to_message_id = m.id
-	               AND reply.source_id = m.source_id AND reply.conversation_id = m.conversation_id
-	       ) THEN m.id ELSE 0 END
+	       CASE WHEN m.reply_to_message_id IS NULL AND raw.message_id IS NULL
+	            THEN COALESCE(m.id, 0) ELSE 0 END
 	FROM chat_drafts d JOIN sources s ON s.id = d.source_id
 	LEFT JOIN messages m ON s.source_type IN ('slack', 'slackdump')
 	    AND m.source_id = d.source_id AND m.conversation_id = d.conversation_id
@@ -301,7 +299,7 @@ func (d ChatDraft) slackThreadTS(linked bool, root string, hasRaw bool, raw []by
 	if linked {
 		// Reimport can update the selected payload before repairing its link.
 		rootTS, ok := strings.CutPrefix(root, prefix)
-		if !ok || !slackDraftTimestamp.MatchString(rootTS) || (threadTS != "" && threadTS != rootTS) {
+		if !ok || !slackDraftTimestamp.MatchString(rootTS) || (hasRaw && threadTS != rootTS) {
 			return ""
 		}
 		threadTS = rootTS

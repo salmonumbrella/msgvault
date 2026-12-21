@@ -117,6 +117,9 @@ func TestChatDraftSlackThreadRepair(t *testing.T) {
 	assert.Empty(t, draft.SlackThreadTS)
 	assert.Equal(t, selected, draft.ReplyToSourceMessageID)
 
+	// A repaired link is sufficient when the selected payload is absent.
+	_, err = st.DB().ExecContext(ctx, "DELETE FROM message_raw WHERE message_id = $1", child)
+	require.NoError(t, err)
 	_, err = st.UpsertMessageContext(ctx, &store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "C1:10.000100", MessageType: "slack"})
 	require.NoError(t, err)
 	require.NoError(t, st.SetReplyToContext(ctx, source.ID, selected, "C1:10.000100"))
@@ -153,9 +156,20 @@ func checkSlackDraftRelink(t *testing.T, st *store.Store, child int64, draft, ed
 		SourceID: draft.SourceID, ConversationID: draft.ConversationID, SourceMessageID: "C1:11.000100", MessageType: "slack",
 	})
 	require.NoError(t, err)
-	require.NoError(t, st.UpsertMessageRawWithFormatContext(ctx, child,
-		[]byte(`{"ts":"12.000200","thread_ts":"11.000100"}`), "slack_json"))
+	const reply = `{"ts":"12.000200","thread_ts":"11.000100"}`
 	draft.SlackThreadTS = ""
+	for _, tc := range []struct{ name, raw string }{
+		{"corrupt selected payload", "{"},
+		{"oversized corrected reply", reply + strings.Repeat(" ", 1<<20)},
+		{"broadcast self", `{"ts":"12.000200","subtype":"thread_broadcast","thread_ts":"12.000200"}`},
+	} {
+		require.NoError(t, st.UpsertMessageRawWithFormatContext(ctx, child, []byte(tc.raw), "slack_json"))
+		got, err := st.GetChatDraftContext(ctx, draft.DraftID)
+		require.NoError(t, err)
+		assert.Equal(t, draft, got, tc.name)
+	}
+
+	require.NoError(t, st.UpsertMessageRawWithFormatContext(ctx, child, []byte(reply), "slack_json"))
 	got, err := st.GetChatDraftContext(ctx, draft.DraftID)
 	require.NoError(t, err)
 	assert.Equal(t, draft, got)
