@@ -261,15 +261,20 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 
 	t.Run("changed reports", func(t *testing.T) {
 		testutil.SkipIfPostgres(t, "SQLite authorizer observes reads inside metadata transactions")
-		// The SQL trace omits transaction QueryRow calls. Expire cached
-		// statements before each page and change one report at a time so
-		// each metadata access is prepared once per visit.
-		var reads, writes int
+		// SQLite can prepare a statement more than once. Count executed
+		// queries in the trace, then guard against a per-row lookup inside
+		// the write transaction, where QueryRow calls aren't logged.
+		var queries, writes, txReads int
 		refresh := sqliteAuthorizerRefresher(t, st, func(action int, table, column, _ string) int {
+			if action == sqlite3.SQLITE_TRANSACTION && table == "BEGIN" {
+				queries = strings.Count(trace.String(), `"msg":"sql`)
+			}
 			if table == "messages" && column == "metadata" {
 				switch action {
 				case sqlite3.SQLITE_READ:
-					reads++
+					if queries > 0 && writes == 0 {
+						txReads++
+					}
 				case sqlite3.SQLITE_UPDATE:
 					writes++
 				}
@@ -278,14 +283,15 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 		})
 		for i := range chat.Msgs {
 			chat.Msgs[i].Seen = true
-			reads, writes = 0, 0
+			trace.Reset()
+			queries, writes, txReads = 0, 0, 0
 			refresh()
 			sum := &ImportSummary{}
 			require.NoError(t, imp.reconcileChat(t.Context(), cc, time.Now(), sum))
 			require.EqualValues(t, 1, sum.MessagesUpdated)
 			assert.Equal(t, 1, writes)
-			// One page lookup plus the meeting and calendar projection reads.
-			assert.Equal(t, 1+2*writes, reads)
+			assert.Equal(t, 1, queries, "one metadata lookup for the whole page")
+			assert.Zero(t, txReads, "no metadata reread before the update")
 		}
 	})
 }
@@ -357,11 +363,15 @@ func TestBeeperReceiptLimitPastDeletions(t *testing.T) {
 	chat.Msgs[2].IsDeleted = true
 	chat.Msgs[0].Seen, chat.Msgs[1].Seen = true, true
 	ids := []string{chat.Msgs[0].ID, chat.Msgs[1].ID, chat.Msgs[2].ID, chat.Msgs[3].ID}
+	archived, err := st.StoredMessagesContext(ctx, initial.SourceID, rawArchiveFormat, ids)
+	require.NoError(t, err)
+	require.Contains(t, archived, ids[0])
 	opts.Limit = 1
 	// Finish the deletion and both older receipts on the first page.
 	for _, processed := range []int{3, 0} {
 		cc := &chatScope{sourceID: initial.SourceID, chatID: chat.ID, opts: opts, cs: &ChatState{}}
 		sum := &ImportSummary{}
+		cc.convID = archived[ids[0]].ConversationID
 		require.NoError(t, imp.reconcileChat(ctx, cc, base, sum))
 		assert.EqualValues(t, processed, sum.MessagesProcessed)
 		rows, err := st.StoredMessagesContext(ctx, initial.SourceID, rawArchiveFormat, ids)

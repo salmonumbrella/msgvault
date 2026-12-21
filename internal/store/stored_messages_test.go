@@ -63,7 +63,8 @@ func TestStoredMessagesContext(t *testing.T) {
 	require.NoError(st.SetMessageMetadataContext(ctx, firstID, metadata))
 	rows, err := st.MessageMetadataBatch(ctx, source.ID, []string{"first"})
 	require.NoError(err)
-	require.Equal(metadata, rows["first"].Metadata)
+	require.True(rows["first"].Metadata.Valid)
+	require.JSONEq(metadata.String, rows["first"].Metadata.String)
 
 	stored, err := st.StoredMessagesContext(
 		ctx, source.ID, "whatsapp_apple_json", []string{"first", "other-format", "foreign", "missing"},

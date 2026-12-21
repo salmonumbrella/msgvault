@@ -41,9 +41,9 @@ type beeperMetadata struct {
 	Status struct {
 		BeeperStatus
 		Version jsontext.Value            `json:"version,omitzero"`
-		Extra   map[string]jsontext.Value `json:",inline"`
+		Extra   map[string]jsontext.Value `json:",embed"`
 	} `json:"beeper_status"`
-	Extra map[string]jsontext.Value `json:",inline"`
+	Extra map[string]jsontext.Value `json:",embed"`
 }
 
 func decodeBeeperMetadata(metadata string) (beeperMetadata, bool) {

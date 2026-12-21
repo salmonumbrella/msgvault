@@ -1527,7 +1527,7 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 				return false, false, ctxErr
 			}
 			// A quiet chat may have no other visit. Refresh only archived
-			// rows on this page, independently of the history boundary.
+			// rows without spending the incremental walk’s budget.
 			for i := range page.Items {
 				if _, err := imp.refreshArchivedStatus(ctx, cc, &page.Items[i], archived, sum); err != nil {
 					return false, false, err
@@ -2030,10 +2030,8 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			existing[key] = store.MessageMetadataRecord{ID: row.ID, Metadata: row.Metadata}
 		}
 		reachedCutoff := false
+		before := sum.MessagesProcessed
 		for i := range page.Items {
-			if cc.limitReached() {
-				break
-			}
 			m := &page.Items[i]
 			if m.Timestamp.Before(cutoff) {
 				reachedCutoff = true
@@ -2060,7 +2058,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 				}
 				if unchanged {
 					// Raw JSON can predate the receipt projection.
-					changed, err := imp.refreshAndCountStatus(ctx, cc, m, existing, sum)
+					changed, err := imp.refreshArchivedStatus(ctx, cc, m, existing, sum)
 					if err != nil {
 						return err
 					}
@@ -2084,7 +2082,6 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			// Targets in this window are re-persisted when they change,
 			// refreshing their embedded reactions[], so REACTION events need
 			// no refetch.
-			before := sum.MessagesProcessed
 			if err := imp.processMessageWithExisting(ctx, cc, m, false, existing, sum); err != nil {
 				if errors.Is(err, errRetryPage) {
 					return nil
@@ -2094,8 +2091,8 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			if sum.Stopped {
 				return nil
 			}
-			cc.chargeBudget(int(sum.MessagesProcessed - before))
 		}
+		cc.chargeBudget(int(sum.MessagesProcessed - before))
 		if cc.opts.stopRequested() {
 			sum.Stopped = true
 			return nil

@@ -230,7 +230,7 @@ type ImportOptions struct {
 	// AccountID is the Beeper account to sync (e.g. "whatsapp", "signal").
 	// It doubles as the msgvault source identifier.
 	AccountID string
-	// Limit caps the number of messages processed per chat (0 = no limit).
+	// Limit is checked between pages per chat (0 = no limit).
 	// A limited backfill leaves the chat resumable, not complete.
 	Limit int
 	// Full ignores the prior sync cursor and any interrupted checkpoint so

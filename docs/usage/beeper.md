@@ -48,7 +48,9 @@ the bridge reported.
 when sync observed each value change, in UTC. The actual events may have
 happened earlier. Sync keeps the last explicit report for each field and
 refreshes it when processing messages, including older messages returned
-during a quiet chat’s history check. Sync ignores receipts from identity
+during a quiet chat’s history check. Receipt updates during history checks
+leave the full `--limit` available for new messages. Reconciliation counts
+updates toward the shared limit after each page. Sync ignores receipts from identity
 checks because it has yet to confirm the Beeper installation. Reading the
 archive never requests receipts from Beeper or marks a message read.
 
@@ -142,7 +144,7 @@ and its chat, and the next sync that reads that chat retries it.
 | Flag | Default | Description |
 |---|---|---|
 | `--account` | all registered | Beeper accountID to sync (repeatable) |
-| `--limit` | `0` | Max messages per chat this run (limited backfills resume next run) |
+| `--limit` | `0` | Messages per chat per run (0 = unlimited). Sync finishes each fetched page, so it can exceed the limit. Backfills resume next run. |
 | `--full` | `false` | Ignore stored cursors and re-fetch every message (repairs rows in place) |
 | `--no-media` | `false` | Skip attachment downloads for this run |
 
