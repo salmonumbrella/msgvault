@@ -2075,8 +2075,8 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 		sum, err := imp.Import(t.Context(), opts)
 		require.NoError(err)
 		assert.Zero(sum.ChatsReopened)
-		assert.EqualValues(changes, sum.MessagesUpdated)
-		assert.EqualValues(changes, sum.MessagesProcessed)
+		assert.Equal(changes, sum.MessagesUpdated)
+		assert.Equal(changes, sum.MessagesProcessed)
 		after := latestBeeperState(t, imp).Chats[quiet.ID]
 		assert.True(after.Done)
 		assert.Equal(before.Oldest, after.Oldest)
