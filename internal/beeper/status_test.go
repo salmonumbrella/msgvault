@@ -257,3 +257,55 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 	queries := strings.Count(trace.String(), `"msg":"sql`)
 	assert.Equal(t, 1, queries, "%s", trace.String())
 }
+
+func TestBeeperReceiptReconciliationLimit(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	f.pageSize = 2
+	base := time.Now().UTC().Add(-time.Hour)
+	chat := budgetTestChat("!limit:beeper.local", 4, base)
+	var ids []string
+	for i := range chat.Msgs {
+		outgoingReceipt(&chat.Msgs[i])
+		ids = append(ids, chat.Msgs[i].ID)
+	}
+	f.addChat(chat)
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	initial, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+	rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, ids)
+	require.NoError(t, err)
+	// The first page has matching raw bytes but no projection. The next
+	// page predates the cutoff and has delayed reports.
+	for _, id := range ids[2:] {
+		require.NoError(t, st.SetMessageMetadataContext(ctx, rows[id].ID, sql.NullString{}))
+	}
+	for i := range 2 {
+		chat.Msgs[i].Seen = true
+	}
+	opts.Limit = 1
+	for visit, changes := range []int{1, 1, 1, 1, 0} {
+		f.resetRequests()
+		cc := &chatScope{sourceID: initial.SourceID, chatID: chat.ID, opts: opts, cs: &ChatState{}}
+		sum := &ImportSummary{}
+		require.NoError(t, imp.reconcileChat(ctx, cc, chat.Msgs[2].Timestamp, sum))
+		assert.EqualValues(t, changes, sum.MessagesUpdated)
+		assert.EqualValues(t, changes, sum.MessagesProcessed)
+		assert.Equal(t, changes, cc.budgetUsed)
+		assert.Len(t, f.requests(), min(visit/2+1, 2))
+		rows, err := st.MessageMetadataBatch(ctx, initial.SourceID, ids)
+		require.NoError(t, err)
+		for i, id := range ids {
+			status := store.ParseBeeperStatus(rows[id].Metadata.String)
+			if i >= 2 && visit < 3-i {
+				assert.Nil(t, status)
+				continue
+			}
+			require.NotNil(t, status)
+			assert.Equal(t, new(i < 2 && visit >= 3-i), status.SeenByAny)
+		}
+	}
+}

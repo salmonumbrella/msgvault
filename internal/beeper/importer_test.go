@@ -2038,14 +2038,12 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 	base := time.Now().Add(-60 * 24 * time.Hour).UTC().Truncate(time.Second)
 	recent := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	f := newFakeBeeper(t)
-	f.addChat(&fakeChat{
-		ID: "!quiet-probe:beeper.local", AccountID: "signal", Network: "Signal", Title: "Quiet", Type: "single",
-		LastActivity: base,
-		Participants: []map[string]any{{"id": "@me:beeper.local", "isSelf": true}},
-		Msgs: []fakeMsg{
-			{ID: "q1", SortKey: 1, Timestamp: base, Text: "quiet", SenderID: "@signal_ann:beeper.local", SenderName: "Ann"},
-		},
-	})
+	quiet := budgetTestChat("!quiet-probe:beeper.local", 2, base)
+	quiet.TailCountdown = true
+	for i := range quiet.Msgs {
+		outgoingReceipt(&quiet.Msgs[i])
+	}
+	f.addChat(quiet)
 	f.addChat(&fakeChat{
 		ID: "!active-probe:beeper.local", AccountID: "signal", Network: "Signal", Title: "Active", Type: "single",
 		LastActivity: recent,
@@ -2054,30 +2052,49 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 			{ID: "a1", SortKey: 1, Timestamp: recent, Text: "active", SenderID: "@signal_ann:beeper.local", SenderName: "Ann"},
 		},
 	})
-	imp, _, done := newTestImporter(t, f)
-	defer done()
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
 
-	_, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal"})
+	opts := ImportOptions{AccountID: "signal"}
+	initial, err := imp.Import(t.Context(), opts)
 	require.NoError(err)
+	before := latestBeeperState(t, imp).Chats[quiet.ID]
+	for i := range quiet.Msgs {
+		quiet.Msgs[i].Seen = true
+	}
 
 	oldInterval := tailScanInterval
 	tailScanInterval = 0
 	t.Cleanup(func() { tailScanInterval = oldInterval })
-	f.resetRequests()
+	opts.Limit = 1
+	for visit, changes := range []int64{1, 1, 0} {
+		f.resetRequests()
+		sum, err := imp.Import(t.Context(), opts)
+		require.NoError(err)
+		assert.Zero(sum.ChatsReopened)
+		assert.EqualValues(changes, sum.MessagesUpdated)
+		assert.EqualValues(changes, sum.MessagesProcessed)
+		after := latestBeeperState(t, imp).Chats[quiet.ID]
+		assert.True(after.Done)
+		assert.Equal(before.Oldest, after.Oldest)
+		assert.Equal(before.Newest, after.Newest)
 
-	sum, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal"})
-	require.NoError(err)
-	assert.Zero(sum.ChatsReopened)
-
-	var quietRequests []string
-	for _, req := range f.requests() {
-		if strings.Contains(req, "/v1/chats/!quiet-probe:beeper.local/messages") &&
-			!strings.Contains(req, "/messages/") {
-			quietRequests = append(quietRequests, req)
+		var quietRequests []string
+		for _, req := range f.requests() {
+			if strings.Contains(req, "/v1/chats/"+quiet.ID+"/messages") {
+				quietRequests = append(quietRequests, req)
+			}
+		}
+		require.Len(quietRequests, 1, "a tail-only chat needs only its tail probe")
+		assert.Contains(quietRequests[0], "direction=before")
+		rows, err := st.MessageMetadataBatch(t.Context(), initial.SourceID, []string{quiet.Msgs[0].ID, quiet.Msgs[1].ID})
+		require.NoError(err)
+		for i, msg := range quiet.Msgs {
+			status := store.ParseBeeperStatus(rows[msg.ID].Metadata.String)
+			require.NotNil(status)
+			assert.Equal(new(i == 1 || visit > 0), status.SeenByAny)
 		}
 	}
-	require.Len(quietRequests, 1, "an unchanged tail-only chat needs only its tail probe")
-	assert.Contains(quietRequests[0], "direction=before")
 }
 
 func TestImportTailProbeCancellationLeavesScanDue(t *testing.T) {
