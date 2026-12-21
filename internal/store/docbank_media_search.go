@@ -17,7 +17,10 @@ type MediaSearchScope struct {
 
 func (scope *MediaSearchScope) predicate() (string, []any) {
 	if scope.Person == nil {
-		return "m.conversation_id = ?", []any{scope.ConversationID}
+		if scope.ConversationID != 0 {
+			return "m.conversation_id = ?", []any{scope.ConversationID}
+		}
+		return "1=1", nil
 	}
 	predicate, args := personscope.MessagePredicate(*scope.Person, "m", "cv")
 	if scope.ConversationID != 0 {

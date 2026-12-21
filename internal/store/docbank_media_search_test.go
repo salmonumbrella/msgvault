@@ -68,6 +68,12 @@ func TestDocumentSearchVersionsAndOccurrences(t *testing.T) {
 			}
 		}
 		scope := &store.MediaSearchScope{Person: &personscope.Scope{ParticipantIDs: []int64{participant}, Directions: []personscope.Direction{personscope.FromPerson}}}
+		unrestricted, err := f.Store.DocumentSearchVersions(t.Context(), "attachments", nil)
+		require.NoError(err)
+		zeroScope, err := f.Store.DocumentSearchVersions(t.Context(), "attachments", &store.MediaSearchScope{})
+		require.NoError(err)
+		assert.NotEmpty(unrestricted)
+		assert.Equal(unrestricted, zeroScope)
 		conversationOnly, err := f.Store.DocumentSearchVersions(t.Context(), "attachments", &store.MediaSearchScope{ConversationID: f.ConvID})
 		require.NoError(err)
 		assert.Contains(conversationOnly, versionIDs["other person"])

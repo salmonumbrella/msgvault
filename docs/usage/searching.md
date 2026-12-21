@@ -346,4 +346,4 @@ msgvault search 'planning the next release after:2026-01-01' --mode vector --sor
 
 When a first-page FTS query with free text finds nothing and hybrid is usable, search suggests `--mode hybrid` on stderr while keeping JSON stdout parseable.
 
-Use `msgvault media search "phrase" --conversation 42` to limit media search to one conversation.
+Use `msgvault media search "phrase" --conversation 42` to limit media search to one conversation. A conversation with no visible live messages — unknown, deleted, or cold — returns no results.

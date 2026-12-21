@@ -22,14 +22,10 @@ func newMediaCmd(open func(context.Context) (*daemonclient.Client, func(), error
 	var directions []string
 	var jsonOutput bool
 	search := &cobra.Command{Use: "search <query>", Short: "Find transcript and document text in visible messages", Args: cobra.MinimumNArgs(1), RunE: func(command *cobra.Command, args []string) (result error) {
-		if command.Flags().Changed("conversation") {
-			if request.ConversationID <= 0 {
-				return errors.New("--conversation requires one positive conversation ID")
-			}
-		}
 		request.Query = strings.Join(args, " ")
-		if request.Limit < 1 || (command.Flags().Changed("person") && request.PersonID <= 0) {
-			return errors.New("limit and explicit --person must be positive")
+		if request.Limit < 1 || (command.Flags().Changed("person") && request.PersonID <= 0) ||
+			(command.Flags().Changed("conversation") && request.ConversationID <= 0) {
+			return errors.New("limit and explicit --person and --conversation must be positive")
 		}
 		request.Directions = make([]personscope.Direction, len(directions))
 		for i, direction := range directions {
