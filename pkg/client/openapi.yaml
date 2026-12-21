@@ -879,6 +879,30 @@ components:
         - count
         - total_seconds
       type: object
+    BeeperStatus:
+      properties:
+        delivered_to_any:
+          description: True when at least one recipient was listed as delivered.
+          type: boolean
+        delivery_observed_at:
+          format: date-time
+          nullable: true
+          type: string
+        seen_by_any:
+          description: Whether Beeper reported any seen receipt. Omitted if unknown.
+          nullable: true
+          type: boolean
+        seen_observed_at:
+          format: date-time
+          nullable: true
+          type: string
+        send_observed_at:
+          format: date-time
+          nullable: true
+          type: string
+        send_status:
+          type: string
+      type: object
     BodySearchContext:
       properties:
         context_snippets:
@@ -3173,6 +3197,8 @@ components:
           items:
             $ref: "#/components/schemas/CliMessageAddress"
           type: array
+        beeper_status:
+          $ref: "#/components/schemas/BeeperStatus"
         body_html:
           type: string
         body_text:
@@ -9239,6 +9265,8 @@ components:
           items:
             type: string
           type: array
+        beeper_status:
+          $ref: "#/components/schemas/BeeperStatus"
         body:
           type: string
         body_html:
@@ -18570,6 +18598,8 @@ components:
         attachment_count:
           format: int64
           type: integer
+        beeper_status:
+          $ref: "#/components/schemas/BeeperStatus"
         cc:
           items:
             $ref: "#/components/schemas/Address"
@@ -19522,7 +19552,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.114.0
+  version: 5.115.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:

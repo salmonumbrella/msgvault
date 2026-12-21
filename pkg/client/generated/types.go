@@ -779,6 +779,18 @@ func (b BasisTotals) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(b))
 }
 
+type BeeperStatus struct {
+	// DeliveredToAny True when at least one recipient was listed as delivered.
+	DeliveredToAny     *bool      `json:"delivered_to_any,omitempty"`
+	DeliveryObservedAt *time.Time `json:"delivery_observed_at,omitempty"`
+
+	// SeenByAny Whether Beeper reported any seen receipt. Omitted if unknown.
+	SeenByAny      *bool      `json:"seen_by_any,omitempty"`
+	SeenObservedAt *time.Time `json:"seen_observed_at,omitempty"`
+	SendObservedAt *time.Time `json:"send_observed_at,omitempty"`
+	SendStatus     *string    `json:"send_status,omitzero"`
+}
+
 type BodySearchContext struct {
 	ContextSnippets          []string `json:"context_snippets,omitempty"`
 	ContextSnippetsTruncated *bool    `json:"context_snippets_truncated,omitempty"`
@@ -2949,6 +2961,7 @@ func (c CliMessageAttachment) Validate() error {
 type CliMessageResponse struct {
 	Attachments       []CliMessageAttachment `json:"attachments" validate:"required"`
 	Bcc               []CliMessageAddress    `json:"bcc" validate:"required"`
+	BeeperStatus      *BeeperStatus          `json:"beeper_status,omitempty"`
 	BodyHTML          string                 `json:"body_html" validate:"required"`
 	BodyText          string                 `json:"body_text" validate:"required"`
 	Calendar          *CalendarProjection    `json:"calendar,omitempty"`
@@ -3004,6 +3017,13 @@ func (c CliMessageResponse) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Bcc[%d]", i), err)
+			}
+		}
+	}
+	if c.BeeperStatus != nil {
+		if v, ok := any(c.BeeperStatus).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("BeeperStatus", err)
 			}
 		}
 	}
@@ -9079,11 +9099,12 @@ type MergeRequest struct {
 }
 
 type MessageDetail struct {
-	Attachments []AttachmentInfo `json:"attachments" validate:"required"`
-	Bcc         []string         `json:"bcc,omitempty"`
-	Body        string           `json:"body" validate:"required"`
-	BodyHTML    *string          `json:"body_html,omitzero"`
-	BodyOmitted *bool            `json:"body_omitted,omitempty"`
+	Attachments  []AttachmentInfo `json:"attachments" validate:"required"`
+	Bcc          []string         `json:"bcc,omitempty"`
+	BeeperStatus *BeeperStatus    `json:"beeper_status,omitempty"`
+	Body         string           `json:"body" validate:"required"`
+	BodyHTML     *string          `json:"body_html,omitzero"`
+	BodyOmitted  *bool            `json:"body_omitted,omitempty"`
 
 	// BodyText Stored plain-text body of a single message, which can be generated from HTML and is empty when no plain text is stored; conversation windows leave it unset. Older servers omit this field; body keeps its HTML fallback.
 	BodyText       *string             `json:"body_text,omitzero"`
@@ -9148,6 +9169,13 @@ func (m MessageDetail) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Attachments[%d]", i), err)
+			}
+		}
+	}
+	if m.BeeperStatus != nil {
+		if v, ok := any(m.BeeperStatus).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("BeeperStatus", err)
 			}
 		}
 	}
@@ -18730,20 +18758,28 @@ func (t TextSearchResponse) Validate() error {
 }
 
 type ThreadMessage struct {
-	AttachmentCount     int64      `json:"attachment_count"`
-	Cc                  []Address  `json:"cc" validate:"required"`
-	DeletedFromSourceAt *time.Time `json:"deleted_from_source_at,omitempty"`
-	From                []Address  `json:"from" validate:"required"`
-	HasRaw              bool       `json:"has_raw"`
-	ID                  int64      `json:"id"`
-	SentAt              *time.Time `json:"sent_at,omitempty"`
-	SourceMessageID     string     `json:"source_message_id" validate:"required"`
-	Subject             string     `json:"subject" validate:"required"`
-	To                  []Address  `json:"to" validate:"required"`
+	AttachmentCount     int64         `json:"attachment_count"`
+	BeeperStatus        *BeeperStatus `json:"beeper_status,omitempty"`
+	Cc                  []Address     `json:"cc" validate:"required"`
+	DeletedFromSourceAt *time.Time    `json:"deleted_from_source_at,omitempty"`
+	From                []Address     `json:"from" validate:"required"`
+	HasRaw              bool          `json:"has_raw"`
+	ID                  int64         `json:"id"`
+	SentAt              *time.Time    `json:"sent_at,omitempty"`
+	SourceMessageID     string        `json:"source_message_id" validate:"required"`
+	Subject             string        `json:"subject" validate:"required"`
+	To                  []Address     `json:"to" validate:"required"`
 }
 
 func (t ThreadMessage) Validate() error {
 	var errors runtime.ValidationErrors
+	if t.BeeperStatus != nil {
+		if v, ok := any(t.BeeperStatus).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("BeeperStatus", err)
+			}
+		}
+	}
 	if err := typesValidator.Var(t.Cc, "required"); err != nil {
 		errors = errors.Append("Cc", err)
 	}

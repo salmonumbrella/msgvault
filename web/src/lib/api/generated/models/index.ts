@@ -49,6 +49,7 @@ export * from "./backupFreezeBeginResponse";
 export * from "./backupFreezeEndRequest";
 export * from "./backupFreezeEndResponse";
 export * from "./basisTotals";
+export * from "./beeperStatus";
 export * from "./bodySearchContext";
 export * from "./buildCLICacheParams";
 export * from "./buildingSummary";
