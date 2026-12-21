@@ -156,3 +156,12 @@ func (s *Store) MergeBeeperStatusContext(ctx context.Context, row *MessageMetada
 	row.Metadata = sql.NullString{String: updated, Valid: true}
 	return true, nil
 }
+
+// HasOutgoingBeeperMessages reports whether this source sent a message in the conversation.
+func (s *Store) HasOutgoingBeeperMessages(ctx context.Context, sourceID, conversationID int64) (bool, error) {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, s.Rebind(`SELECT EXISTS (SELECT 1 FROM messages
+		WHERE source_id = ? AND conversation_id = ? AND message_type = 'beeper'
+		AND source_is_from_me = TRUE)`), sourceID, conversationID).Scan(&exists)
+	return exists, err
+}

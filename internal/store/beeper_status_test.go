@@ -87,3 +87,27 @@ func TestBeeperReceiptPreservesConcurrentMetadataAndDeletion(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"keep":true,"beeper_status":{"seen_by_any":true,"seen_observed_at":"2026-01-01T00:00:00Z"}}`, got.String)
 }
+
+func TestHasOutgoingBeeperMessages(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	source, err := st.GetOrCreateSourceContext(ctx, "beeper", "one@example.test")
+	require.NoError(t, err)
+	other, err := st.GetOrCreateSourceContext(ctx, "beeper", "two@example.test")
+	require.NoError(t, err)
+	chat, err := st.EnsureConversation(ctx, source.ID, "chat", "Chat")
+	require.NoError(t, err)
+	_, err = st.UpsertMessageContext(ctx, &store.Message{SourceID: source.ID, ConversationID: chat, SourceMessageID: "incoming", MessageType: "beeper"})
+	require.NoError(t, err)
+	got, err := st.HasOutgoingBeeperMessages(ctx, source.ID, chat)
+	require.NoError(t, err)
+	assert.False(t, got)
+	_, err = st.UpsertMessageContext(ctx, &store.Message{SourceID: source.ID, ConversationID: chat, SourceMessageID: "outgoing", MessageType: "beeper", IsFromMe: true})
+	require.NoError(t, err)
+	got, err = st.HasOutgoingBeeperMessages(ctx, source.ID, chat)
+	require.NoError(t, err)
+	assert.True(t, got)
+	got, err = st.HasOutgoingBeeperMessages(ctx, other.ID, chat)
+	require.NoError(t, err)
+	assert.False(t, got)
+}

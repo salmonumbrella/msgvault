@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"strings"
 	"time"
 
@@ -119,5 +120,93 @@ func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, existing 
 	}
 	// A repeated ID on this page must merge against the latest write.
 	existing[m.ID] = row
+	return true, nil
+}
+
+// nextReceiptCursor wraps at the known oldest message or an exhausted page.
+func nextReceiptCursor(page *ListMessagesOutput, readCursor string, cs *ChatState) string {
+	if len(page.Items) == 0 || !page.HasMore || page.OldestCursor == "" || page.OldestCursor == readCursor || page.OldestCursor == cs.Oldest {
+		return ""
+	}
+	return page.OldestCursor
+}
+
+func (imp *Importer) refreshReceipts(ctx context.Context, cc *chatScope, sum *ImportSummary) (bool, error) {
+	cs := cc.cs
+	if cc.opts.Limit != 0 || !cc.tailScan || !cs.Done {
+		return true, nil
+	}
+	outgoing, err := imp.store.HasOutgoingBeeperMessages(ctx, cc.sourceID, cc.convID)
+	if err != nil || !outgoing {
+		return err == nil, err
+	}
+	cycle := cc.state.TailScanStarted
+	read := func(cursor string) (*ListMessagesOutput, bool, error) {
+		page, err := imp.listMessagesPage(ctx, cc.opts, cc.chatID, cursor, "before")
+		if errors.Is(err, errBeeperBudgetExpired) {
+			sum.Stopped = true
+			return nil, false, nil
+		}
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
+		if err != nil {
+			if cursor != "" && errors.Is(err, ErrNotFound) {
+				cs.ReceiptCursor, cs.ReceiptHead = "", ""
+				imp.recordItem(cc.syncID, cc.chatID, "fetch", store.SyncRunItemStatusSkipped, "beeper_receipt_cursor_rejected", err)
+				return nil, false, nil
+			}
+			if cursor != "" && !errors.Is(err, ErrUnauthorized) {
+				imp.recordItem(cc.syncID, cc.chatID, "fetch", store.SyncRunItemStatusSkipped, "beeper_receipt_cursor_unavailable", err)
+				return nil, true, nil
+			}
+			return nil, false, imp.recordChatFetchError(ctx, cc, sum, err)
+		}
+		ids := make([]string, 0, len(page.Items))
+		for i := range page.Items {
+			m := &page.Items[i]
+			if cc.ownsMessage(m) && persistsMessageRow(m) {
+				ids = append(ids, m.ID)
+			}
+		}
+		existing, err := imp.store.MessageMetadataBatch(ctx, cc.sourceID, ids)
+		if err != nil {
+			return nil, false, err
+		}
+		for i := range page.Items {
+			m := &page.Items[i]
+			if cc.ownsMessage(m) {
+				if err := imp.refreshArchivedStatus(ctx, cc, m, existing, sum); err != nil {
+					return nil, false, err
+				}
+			}
+		}
+		return page, true, nil
+	}
+	if cs.ReceiptHead != cycle {
+		page, complete, err := read("")
+		if !complete || err != nil {
+			return false, err
+		}
+		cs.ReceiptHead = cycle
+		if cs.ReceiptCursor == "" {
+			cs.ReceiptCursor = nextReceiptCursor(page, "", cs)
+		}
+	}
+	if cs.ReceiptCursor != "" {
+		if cc.opts.stopRequested() {
+			sum.Stopped = true
+			return false, nil
+		}
+		cursor := cs.ReceiptCursor
+		page, complete, err := read(cursor)
+		if !complete || err != nil {
+			return false, err
+		}
+		if page == nil {
+			return true, nil
+		}
+		cs.ReceiptCursor = nextReceiptCursor(page, cursor, cs)
+	}
 	return true, nil
 }

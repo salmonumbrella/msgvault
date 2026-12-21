@@ -47,15 +47,17 @@ the bridge reported.
 `send_observed_at`, `delivery_observed_at`, and `seen_observed_at` record
 when sync observed each value change, in UTC. The actual events may have
 happened earlier. Sync keeps the last explicit report for each field and
-refreshes it when processing messages, including older messages returned
-during a quiet chat’s history check.
+refreshes it when processing messages. The daily history check reads the latest
+page of quiet chats where you sent messages and rotates through at most one
+older page per visit, wrapping at the oldest. Newly discovered history takes
+priority. Long chats may take several days to refresh a late receipt; a positive
+`--limit` defers extra pages until the next unlimited daily check.
 
 During reconciliation, changes to the fetched raw JSON, even if only a
 receipt changed, follow ordinary message processing. Sync counts those
 messages toward the shared `--limit` at the end of each page. Metadata-only
 receipt repairs do not count when the raw JSON already matches, when a
-message predates the reconciliation cutoff, or when sync checks the tail
-of a quiet chat’s history.
+message predates the reconciliation cutoff, or during dedicated receipt checks.
 
 Sync ignores receipts from identity checks because it has yet to confirm
 the Beeper installation. Reading the archive never requests receipts

@@ -996,6 +996,10 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 	// Re-open a completed chat whose oldest end has grown since it was walked;
 	// clearing Done routes it back through the backfill path below.
 	if cs.Done && tailScan && cs.TailProbed != state.TailScanStarted {
+		if tailOnly && cs.ReceiptHead == state.TailScanStarted {
+			complete, err := imp.refreshReceipts(ctx, cc, sum)
+			return cc.messagesMoved, complete, err
+		}
 		var reopened bool
 		reopened, tailProbeComplete, err = imp.probeChatTail(ctx, cc, sum)
 		if err != nil {
@@ -1009,7 +1013,11 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *C
 			// history, its incremental and reconciliation paths have no work.
 			// Cursorless chats still need the empty-chat recovery below.
 			imp.flushReplies(ctx, cc, sum)
-			return cc.messagesMoved, tailProbeComplete, nil
+			if tailProbeComplete {
+				complete, err := imp.refreshReceipts(ctx, cc, sum)
+				return cc.messagesMoved, complete, err
+			}
+			return cc.messagesMoved, false, nil
 		}
 	}
 

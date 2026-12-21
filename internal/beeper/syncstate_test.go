@@ -108,3 +108,20 @@ func TestSyncStateMergePreservesExplicitTailScanClears(t *testing.T) {
 	assert.Empty(base.TailScanStarted, "the newer checkpoint explicitly ended its scan")
 	assert.Empty(base.Chats["!a:x"].TailProbeCursor, "the newer checkpoint cleared the tail probe cursor")
 }
+
+func TestSyncStateReceiptCheckpoint(t *testing.T) {
+	state := NewSyncState()
+	state.EnsureChat("room").ReceiptCursor = "old"
+	state.EnsureChat("room").ReceiptHead = "cycle"
+	blob, err := state.Marshal()
+	require.NoError(t, err)
+	checkpoint, err := LoadSyncState(blob)
+	require.NoError(t, err)
+	assert.Equal(t, "old", checkpoint.Chats["room"].ReceiptCursor)
+	assert.Equal(t, "cycle", checkpoint.Chats["room"].ReceiptHead)
+	checkpoint.Chats["room"].ReceiptCursor = ""
+	checkpoint.Chats["room"].ReceiptHead = ""
+	state.Merge(checkpoint)
+	assert.Empty(t, state.Chats["room"].ReceiptCursor)
+	assert.Empty(t, state.Chats["room"].ReceiptHead)
+}
