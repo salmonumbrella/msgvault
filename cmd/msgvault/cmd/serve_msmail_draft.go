@@ -25,7 +25,7 @@ func (a *storeAPIAdapter) authorizeMSMailDraft(ctx context.Context, source *stor
 	address, sender, err := parseDraftSender(from)
 	_, mailbox, mailErr := parseStoredMailbox(source.Identifier)
 	if err != nil || mailErr != nil || address.Name != "" || sender != mailbox {
-		return draftReplyError("invalid_from", errors.New("Graph drafts require the source mailbox as sender"))
+		return draftReplyError("invalid_from", errors.New("drafts in Graph require the source mailbox as sender"))
 	}
 	manager, err := newGraphMailWriteManager(invocationFromContext(ctx), source)
 	if err != nil {
@@ -33,13 +33,14 @@ func (a *storeAPIAdapter) authorizeMSMailDraft(ctx context.Context, source *stor
 	}
 	granted, err := manager.HasScopes(source.Identifier)
 	if err != nil || !granted {
-		return draftReplyError("insufficient_scope", errors.New("Graph drafts require Mail.ReadWrite. Reauthorize with msgvault add-o365 <email> --graph --mail-write"))
+		return draftReplyError("insufficient_scope", errors.New("drafts in Graph require Mail.ReadWrite. Reauthorize with msgvault add-o365 <email> --graph --mail-write"))
 	}
 	return nil
 }
 
 type msmailDraftOutput struct {
 	store.MSMailDraft
+
 	Status       string              `json:"status"`
 	Revision     int                 `json:"revision,omitzero"`
 	RevisionKind string              `json:"revision_kind,omitempty"`
@@ -75,7 +76,8 @@ func (a *storeAPIAdapter) runMSMailDraft(ctx context.Context, target draftReplyT
 	if err != nil || primary != store.NormalizeIdentifierForCompare(source.Identifier) {
 		return draftReplyError("invalid_from", errors.New("the signed-in primary Graph mailbox must match the source and sender"))
 	}
-	out := msmailDraftOutput{MSMailDraft: store.MSMailDraft{SourceID: source.ID}, Warnings: target.lint.Warnings}
+	out := msmailDraftOutput{Warnings: target.lint.Warnings}
+	out.SourceID = source.ID
 	receipt, err := client.CreateDraft(ctx, draft.Parsed)
 	if err != nil {
 		out.Status = "remote_unknown"

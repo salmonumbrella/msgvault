@@ -66,7 +66,7 @@ func TestMSMailDraftFailures(t *testing.T) {
 			assert.Zero(t, other.Load())
 			if tc.status == 0 {
 				require.ErrorIs(t, err, msgraph.ErrNotSent)
-				assert.ErrorIs(t, err, cause)
+				require.ErrorIs(t, err, cause)
 				assert.Zero(t, posts.Load())
 			} else {
 				assert.EqualValues(t, 1, posts.Load())

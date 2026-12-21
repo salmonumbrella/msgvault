@@ -449,7 +449,7 @@ func (a *storeAPIAdapter) runCLIDraftLifecycle(
 			graph, graphErr := a.store.GetMSMailDraftContext(ctx, intent.DraftID)
 			if graphErr == nil {
 				if intent.Operation != api.CLIRunDraftGetCommand {
-					return draftReplyError("not_supported", errors.New("Graph drafts support get only"))
+					return draftReplyError("not_supported", errors.New("only get is supported for Graph drafts"))
 				}
 				return emitMSMailDraft(emit, cliStreamStdout, intent.JSON, msmailDraftOutput{
 					Status: "ok", MSMailDraft: graph, Revision: 1, RevisionKind: "creation",

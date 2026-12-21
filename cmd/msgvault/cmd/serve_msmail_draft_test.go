@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -96,12 +97,12 @@ func TestMSMailDraftCompose(t *testing.T) {
 		Permissions: []agentgrant.Permission{agentgrant.PermissionDraftCreate},
 		Sources:     []agentgrant.SourceRef{{ID: src.ID, Type: src.SourceType, Identifier: owner, SenderKeys: []string{owner}}},
 	}
-	composeArgs := append(args, "--body", "Hello\n世界")
+	composeArgs := slices.Concat(args, []string{"--body", "Hello\n世界"})
 	_, err = lintRun(t, a, grant, composeArgs...)
 	var denied *api.CLIRunCodedError
 	require.ErrorAs(t, err, &denied)
 	assert.Equal(t, "not_permitted", denied.Code)
-	assert.EqualError(t, denied.Err, "Graph drafts require owner access")
+	require.EqualError(t, denied.Err, "Graph drafts require owner access")
 	refused("invalid_from", "--from", "alias@example.test")
 	require.NoError(t, st.AddAccountIdentity(src.ID, "alias@example.test", "manual"))
 	refused("invalid_from", "--from", "alias@example.test")
@@ -129,7 +130,7 @@ func TestMSMailDraftCompose(t *testing.T) {
 	id, ok := created["draft_id"].(string)
 	require.True(t, ok)
 	assert.NotEqual(t, "immutable-1", id)
-	assert.Equal(t, float64(1), created["revision"])
+	assert.InDelta(t, 1, created["revision"], 0)
 	assert.Equal(t, "immutable-1", created["provider_id"])
 	assert.Equal(t, "key-1", created["change_key"])
 	assert.EqualValues(t, 1, posts.Load())
@@ -226,13 +227,13 @@ func TestMSMailDraftCompose(t *testing.T) {
 		require.NoError(t, err)
 		saved := lintObject(t, events)
 		assert.Equal(t, "immutable-"+strconv.Itoa(i+3), saved["provider_id"])
-		assert.Equal(t, float64(src.ID), saved["source_id"])
+		assert.InDelta(t, src.ID, saved["source_id"], 0)
 	}
 	events, err = lintRun(t, a, nil, "draft-get", id, "--json")
 	require.NoError(t, err)
 	saved := lintObject(t, events)
 	assert.Equal(t, "creation", saved["revision_kind"])
-	assert.Equal(t, float64(1), saved["revision"])
+	assert.InDelta(t, 1, saved["revision"], 0)
 	content, ok := saved["content"].(string)
 	require.True(t, ok)
 	assert.Equal(t, "Hello\n世界", strings.ReplaceAll(content, "\r\n", "\n"))
