@@ -261,38 +261,77 @@ func TestBeeperReceiptPageBatchesMetadata(t *testing.T) {
 
 	t.Run("changed reports", func(t *testing.T) {
 		testutil.SkipIfPostgres(t, "SQLite authorizer observes reads inside metadata transactions")
-		// SQLite can prepare a statement more than once. Count executed
-		// queries in the trace, then guard against a per-row lookup inside
-		// the write transaction, where QueryRow calls aren't logged.
-		var queries, writes, txReads int
+		// The trace counts executed page queries. The authorizer also sees
+		// reads inside the transaction, including both projection refreshes.
+		var reads, writes, pageReads, pageQueries int
 		refresh := sqliteAuthorizerRefresher(t, st, func(action int, table, column, _ string) int {
 			if action == sqlite3.SQLITE_TRANSACTION && table == "BEGIN" {
-				queries = strings.Count(trace.String(), `"msg":"sql`)
+				pageReads = reads
+				pageQueries = strings.Count(trace.String(), `"msg":"sql`)
 			}
 			if table == "messages" && column == "metadata" {
 				switch action {
 				case sqlite3.SQLITE_READ:
-					if queries > 0 && writes == 0 {
-						txReads++
-					}
+					reads++
 				case sqlite3.SQLITE_UPDATE:
 					writes++
 				}
 			}
 			return sqlite3.SQLITE_OK
 		})
+		refresh()
+		row := rows[chat.Msgs[0].ID]
+		require.NoError(t, st.SetMessageMetadataContext(t.Context(), row.ID, row.Metadata))
+		projectionReads := reads
+		require.Positive(t, projectionReads)
+
 		for i := range chat.Msgs {
 			chat.Msgs[i].Seen = true
 			trace.Reset()
-			queries, writes, txReads = 0, 0, 0
+			reads, writes, pageReads, pageQueries = 0, 0, 0, 0
 			refresh()
 			sum := &ImportSummary{}
 			require.NoError(t, imp.reconcileChat(t.Context(), cc, time.Now(), sum))
 			require.EqualValues(t, 1, sum.MessagesUpdated)
 			assert.Equal(t, 1, writes)
-			assert.Equal(t, 1, queries, "one metadata lookup for the whole page")
-			assert.Zero(t, txReads, "no metadata reread before the update")
+			assert.Equal(t, 1, pageQueries, "one metadata lookup for the whole page")
+			assert.Positive(t, pageReads)
+			assert.Equal(t, projectionReads, reads-pageReads, "only ordinary metadata write reads")
 		}
+	})
+
+	t.Run("reconnected row", func(t *testing.T) {
+		m := &Message{ID: chat.Msgs[0].ID}
+		id := rows[m.ID].ID
+		existing := map[string]store.MessageMetadataRecord{m.ID: {}}
+		trace.Reset()
+		for _, sender := range []bool{false, true} {
+			m.IsSender = sender
+			_, err := imp.refreshStatus(t.Context(), cc, existing, m, id)
+			require.NoError(t, err)
+			assert.Zero(t, existing[m.ID].ID)
+		}
+		assert.NotContains(t, trace.String(), `"msg":"sql`)
+		m.Seen = []byte("true")
+		_, err := imp.refreshStatus(t.Context(), cc, existing, m, id)
+		require.NoError(t, err)
+		assert.Equal(t, id, existing[m.ID].ID)
+		assert.Equal(t, 1, strings.Count(trace.String(), "SELECT metadata FROM messages WHERE id ="))
+	})
+
+	t.Run("unarchived reaction target", func(t *testing.T) {
+		// The floor keeps this target out of the archive on both calls.
+		target := chat.Msgs[0]
+		target.ID = "unarchived"
+		f.appendMsg(chat.ID, target)
+		scope := *cc
+		scope.cs = &ChatState{ReconcileAfter: time.Now().UTC().Format(time.RFC3339Nano)}
+		reaction := &Message{Type: "REACTION", LinkedMessageID: target.ID}
+		trace.Reset()
+		require.NoError(t, imp.refreshReactionTarget(t.Context(), &scope, reaction, map[string]store.MessageMetadataRecord{}, sum))
+		assert.NotContains(t, trace.String(), `"msg":"sql`)
+		require.NoError(t, imp.refreshReactionTarget(t.Context(), &scope, reaction, nil, sum))
+		assert.Equal(t, 1, strings.Count(trace.String(), `"msg":"sql`))
 	})
 }
 

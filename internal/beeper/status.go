@@ -81,10 +81,11 @@ func (cc *chatScope) reportedStatus(m *Message) store.BeeperStatus {
 }
 
 func (imp *Importer) refreshArchivedStatus(ctx context.Context, cc *chatScope, m *Message, existing map[string]store.MessageMetadataRecord, sum *ImportSummary) (bool, error) {
-	if _, ok := existing[m.ID]; !ok || !persistsMessageRow(m) {
+	row, ok := existing[m.ID]
+	if !ok || !persistsMessageRow(m) {
 		return false, nil
 	}
-	changed, err := imp.refreshStatus(ctx, cc, existing, m)
+	changed, err := imp.refreshStatus(ctx, cc, existing, m, row.ID)
 	if changed {
 		sum.MessagesProcessed++
 		sum.MessagesUpdated++
@@ -92,12 +93,22 @@ func (imp *Importer) refreshArchivedStatus(ctx context.Context, cc *chatScope, m
 	return changed, err
 }
 
-func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, existing map[string]store.MessageMetadataRecord, m *Message) (bool, error) {
+func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, existing map[string]store.MessageMetadataRecord, m *Message, messageID int64) (bool, error) {
 	report := cc.reportedStatus(m)
 	if report == (store.BeeperStatus{}) {
 		return false, nil
 	}
 	row := existing[m.ID]
+	// Reconnected rows missed the preload. Keep the ID mismatch until
+	// a report needs the archived metadata, even across repeated IDs.
+	if row.ID != messageID {
+		metadata, err := imp.store.GetMessageMetadataContext(ctx, messageID)
+		if err != nil {
+			return false, err
+		}
+		row = store.MessageMetadataRecord{ID: messageID, Metadata: metadata}
+		existing[m.ID] = row
+	}
 	updated, changed, err := store.MergeBeeperStatus(row.Metadata.String, report, time.Now().UTC())
 	if err != nil || !changed {
 		return false, err

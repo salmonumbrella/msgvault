@@ -2259,15 +2259,15 @@ func (imp *Importer) refreshReactionTarget(ctx context.Context, cc *chatScope, m
 	if target.IsHidden || target.Type == "REACTION" {
 		return nil
 	}
-	if existing == nil {
-		existing = make(map[string]store.MessageMetadataRecord)
-	}
-	if _, ok := existing[target.ID]; !ok {
+	// Incremental pages preload every linked ID, including misses.
+	if _, known := existing[target.ID]; !known && (existing == nil || target.ID != m.LinkedMessageID) {
 		found, lerr := imp.store.MessageMetadataBatch(ctx, cc.sourceID, []string{target.ID})
 		if lerr != nil {
 			return fmt.Errorf("look up archived Beeper message: %w", lerr)
 		}
-		if row, ok := found[target.ID]; ok {
+		if existing == nil {
+			existing = found
+		} else if row, ok := found[target.ID]; ok {
 			existing[target.ID] = row
 		}
 	}
@@ -2388,18 +2388,10 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Messa
 	if err := imp.persistReactions(ctx, cc.convID, messageID, m, sum); err != nil {
 		return err
 	}
-	// Reconnected rows were absent from the batch. Load their metadata
-	// before merging observations under the newly assigned source ID.
-	row := existing[m.ID]
-	if existed && row.ID != messageID {
-		row.Metadata, err = imp.store.GetMessageMetadataContext(ctx, messageID)
-		if err != nil {
-			return err
-		}
+	if !existed {
+		existing[m.ID] = store.MessageMetadataRecord{ID: messageID}
 	}
-	row.ID = messageID
-	existing[m.ID] = row
-	if _, err := imp.refreshStatus(ctx, cc, existing, m); err != nil {
+	if _, err := imp.refreshStatus(ctx, cc, existing, m, messageID); err != nil {
 		return err
 	}
 	// Archive the exact original message JSON. m.Raw is captured verbatim at
