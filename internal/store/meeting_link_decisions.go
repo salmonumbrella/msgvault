@@ -174,7 +174,20 @@ func (s *Store) resolveMeetingOccurrence(ctx context.Context, endpoint meetingDe
 		if endpoint.Key == "" {
 			return endpoint, CalendarEventRow{}, ErrMeetingOccurrenceRequired
 		}
-		edits, err := s.meetingEventRows(ctx, `m.source_id=? AND e.series_provider_id=? AND e.kind='exception'`, []any{row.SourceID, row.Event.ProviderEventID}, budget)
+		ref, err := endpoint.meetingRef()
+		if err != nil {
+			return endpoint, CalendarEventRow{}, err
+		}
+		predicate := `m.source_id=? AND e.series_provider_id=? AND e.kind='exception'`
+		args := []any{row.SourceID, row.Event.ProviderEventID}
+		if ref.Identity.AllDay {
+			predicate += " AND e.original_start_date=?"
+			args = append(args, ref.Identity.Date)
+		} else {
+			predicate += " AND e.original_start_at=?"
+			args = append(args, ref.Identity.Instant)
+		}
+		edits, err := s.meetingEventRows(ctx, predicate, args, budget)
 		if err != nil {
 			return endpoint, CalendarEventRow{}, err
 		}

@@ -488,15 +488,12 @@ func (s *Store) loadServiceFormattedContactOwnersTx(
 		}
 		excluded := placeholders(len(canonical))
 		args := append([]any{kind}, canonical...)
-		filter := ""
-		if kind == ContactAddressEmail {
-			predicate, values, err := s.serviceEmailPredicate(slices.Collect(maps.Keys(requested)))
-			if err != nil {
-				return serviceFormattedContactOwners{}, err
-			}
-			filter = " AND " + predicate
-			args = append(args, values...)
+		predicate, values, err := s.serviceContactPredicate(kind, slices.Collect(maps.Keys(requested)))
+		if err != nil {
+			return serviceFormattedContactOwners{}, err
 		}
+		filter := " AND " + predicate
+		args = append(args, values...)
 		for _, lookup := range []struct {
 			owners map[string][]contactOwner
 			query  string
@@ -525,25 +522,41 @@ func (s *Store) loadServiceFormattedContactOwnersTx(
 
 // Keep one lookup per table even beyond the bind budget. Go still handles
 // Unicode case folding and whitespace that SQL LOWER and TRIM can miss.
-func (s *Store) serviceEmailPredicate(emails []string) (string, []any, error) {
+func (s *Store) serviceContactPredicate(kind ContactAddressKind, contacts []string) (string, []any, error) {
 	expr := "original_value GLOB '*[^ -~]*' OR LOWER(TRIM(original_value))"
 	if s.IsPostgreSQL() {
 		expr = `original_value COLLATE "C" ~ '[^ -~]' OR LOWER(TRIM(original_value) COLLATE "C")`
 	}
-	if len(emails) <= 500 {
-		args := make([]any, len(emails))
-		for i, email := range emails {
-			args[i] = email
+	if kind == ContactAddressPhone {
+		// Country and dialing prefixes can vary. Use only the trailing
+		// digits to narrow candidates, leaving exact matching to Go.
+		// Keep unusual formats and trunk prefixes for the same reason.
+		stripped := strippedPhoneSQL("original_value")
+		expr = stripped + " GLOB '*[^+0-9]*' OR original_value LIKE '%(0)%' OR SUBSTR(" + stripped + ", -7)"
+		if s.IsPostgreSQL() {
+			expr = stripped + ` COLLATE "C" ~ '[^+0-9]' OR original_value LIKE '%(0)%' OR RIGHT(` + stripped + ", 7)"
+		}
+		for i, phone := range contacts {
+			if len(phone) < 7 || len(phone) != utf8.RuneCountInString(phone) {
+				return "1=1", nil, nil
+			}
+			contacts[i] = phone[len(phone)-7:]
+		}
+	}
+	if len(contacts) <= 500 {
+		args := make([]any, len(contacts))
+		for i, contact := range contacts {
+			args[i] = contact
 		}
 		return "(" + expr + " IN (" + placeholders(len(args)) + "))", args, nil
 	}
-	encoded, err := json.Marshal(emails)
+	encoded, err := json.Marshal(contacts)
 	if err != nil {
-		return "", nil, fmt.Errorf("encode service emails: %w", err)
+		return "", nil, fmt.Errorf("encode service contacts: %w", err)
 	}
 	values := "SELECT value FROM json_each(?)"
 	if s.IsPostgreSQL() {
-		values = "SELECT value FROM jsonb_array_elements_text(CAST(? AS jsonb)) AS email(value)"
+		values = "SELECT value FROM jsonb_array_elements_text(CAST(? AS jsonb)) AS contact(value)"
 	}
 	return "(" + expr + " IN (" + values + "))", []any{string(encoded)}, nil
 }

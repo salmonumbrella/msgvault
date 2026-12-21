@@ -2,10 +2,11 @@ package store
 
 import (
 	"context"
-	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
+	"unicode"
 
 	"go.kenn.io/msgvault/internal/calevent"
 	"go.kenn.io/msgvault/internal/gcal/gcalmodel"
@@ -54,6 +55,9 @@ func (s *Store) PrepareMeetingContext(ctx context.Context, ref string, includeIn
 		return MeetingPrep{}, err
 	}
 	defer release()
+	// Resolution and expansion may visit the same calendar several times.
+	configs := make(map[int64]calendarSourceConfig)
+	ctx = context.WithValue(ctx, meetingSourceConfigsKey{}, configs)
 	occ, err := s.calendarOccurrence(ctx, ref, true)
 	if err != nil {
 		return MeetingPrep{}, err
@@ -63,15 +67,14 @@ func (s *Store) PrepareMeetingContext(ctx context.Context, ref string, includeIn
 		result.Skipped = "cancelled"
 		return result, nil
 	}
-	var format, config string
-	const query = `SELECT COALESCE(r.raw_format, ''), COALESCE(CAST(s.sync_config AS TEXT), '')
-		FROM message_raw r JOIN sources s ON s.id = ? WHERE r.message_id = ?`
-	if err := s.db.QueryRowContext(ctx, query, occ.SourceID, occ.MessageID).Scan(&format, &config); err != nil {
-		return MeetingPrep{}, fmt.Errorf("read calendar format: %w", err)
-	}
 	if occ.AllDay {
 		result.Skipped = "all_day"
 		return result, nil
+	}
+	var format string
+	const query = `SELECT COALESCE(raw_format, '') FROM message_raw WHERE message_id = ?`
+	if err := s.db.QueryRowContext(ctx, query, occ.MessageID).Scan(&format); err != nil {
+		return MeetingPrep{}, fmt.Errorf("read calendar format: %w", err)
 	}
 	if format == rawFormatICS && slices.ContainsFunc(occ.Attendees, func(a calevent.Attendee) bool {
 		return a.RSVP == "needs_action"
@@ -104,10 +107,10 @@ func (s *Store) PrepareMeetingContext(ctx context.Context, ref string, includeIn
 			return result, nil
 		}
 	}
-	return s.prepareAttendees(ctx, result, occ.Attendees, format, config, reply, includeInternal)
+	return s.prepareAttendees(ctx, result, occ.Attendees, format, configs[occ.SourceID], reply, includeInternal)
 }
 
-func (s *Store) prepareAttendees(ctx context.Context, result MeetingPrep, attendees []calevent.Attendee, format, config, reply string, includeInternal bool) (MeetingPrep, error) {
+func (s *Store) prepareAttendees(ctx context.Context, result MeetingPrep, attendees []calevent.Attendee, format string, source calendarSourceConfig, reply string, includeInternal bool) (MeetingPrep, error) {
 	identities, err := s.identityAddresses(ctx, "SELECT address FROM account_identities")
 	if err != nil {
 		return MeetingPrep{}, err
@@ -124,9 +127,12 @@ func (s *Store) prepareAttendees(ctx context.Context, result MeetingPrep, attend
 	}
 	// Google self identifies the calendar copy, which can be a subscription.
 	useSelf := len(domains) == 0
-	var source calendarSourceConfig
-	if format == gcalmodel.RawFormat && json.Unmarshal([]byte(config), &source) == nil && (source.Primary || source.CalendarID != "") {
+	fallbackSelf := false
+	if format == gcalmodel.RawFormat {
 		useSelf = source.Primary || source.CalendarID == "primary"
+		fallbackSelf = !useSelf && source.CalendarID == "" && slices.ContainsFunc(attendees, func(a calevent.Attendee) bool {
+			return a.IsCopySelf
+		})
 	}
 	for _, a := range attendees {
 		isSelf := useSelf && a.IsCopySelf
@@ -152,6 +158,20 @@ func (s *Store) prepareAttendees(ctx context.Context, result MeetingPrep, attend
 	}
 	if reply == unknownRSVP {
 		reply = ownerResponse(attendees, isOwner)
+		// Without calendar metadata, trust a copy only when no confirmed
+		// owner (including a linked alias) supplied a response.
+		if reply == unknownRSVP && fallbackSelf {
+			useSelf = true
+			for _, a := range attendees {
+				if email := calevent.NormalizeEmail(a.Email); a.IsCopySelf && email != "" {
+					addresses[email] = true
+					owners.addOwnerMatch(matches[email])
+				}
+			}
+			excluded = MeetingPrepExclusions{}
+			candidates, _ = excluded.guestCandidates(attendees, knownOwner)
+			reply = ownerResponse(attendees, isOwner)
+		}
 		if reply == "declined" {
 			result.Skipped = "declined_by_owner"
 			return result, nil
@@ -171,17 +191,25 @@ func (s *Store) prepareAttendees(ctx context.Context, result MeetingPrep, attend
 
 // Selection has already deduplicated saved people, including overflow guests.
 func (s *Store) fillInternalGuestNames(ctx context.Context, guests []MeetingGuest, matches map[string]*personCreateMatches) error {
-	missing := map[int64]*MeetingGuest{}
+	saved, observed := map[int64]*MeetingGuest{}, map[int64]*MeetingGuest{}
 	for i := range guests {
 		g := &guests[i]
-		if g.DisplayName == "" && g.Match == "saved" {
+		if g.DisplayName != "" {
+			continue
+		}
+		switch g.Match {
+		case "observed_only":
+			for id := range matches[g.Email].participants {
+				observed[id] = g
+			}
+		case "saved":
 			for id := range matches[g.Email].people {
-				missing[id] = g
+				saved[id] = g
 			}
 		}
 	}
-	return queryInChunksContext(ctx, s.db, slices.Sorted(maps.Keys(missing)), nil,
-		`SELECT id, COALESCE(display_name, '') FROM persons WHERE id IN (%s)`, func(rows *loggedRows) error {
+	fill := func(missing map[int64]*MeetingGuest, query string) error {
+		return queryInChunksContext(ctx, s.db, slices.Sorted(maps.Keys(missing)), nil, query, func(rows *loggedRows) error {
 			var id int64
 			var name string
 			if err := rows.Scan(&id, &name); err != nil {
@@ -190,6 +218,11 @@ func (s *Store) fillInternalGuestNames(ctx context.Context, guests []MeetingGues
 			missing[id].DisplayName = name
 			return nil
 		})
+	}
+	if err := fill(saved, `SELECT id, COALESCE(display_name, '') FROM persons WHERE id IN (%s)`); err != nil {
+		return err
+	}
+	return fill(observed, `SELECT id, COALESCE(display_name, '') FROM participants WHERE id IN (%s)`)
 }
 
 func (r *MeetingPrep) eligibleGuests(candidates []calevent.Attendee, owners loopOwners, matches map[string]*personCreateMatches) []MeetingGuest {
@@ -234,6 +267,19 @@ func ownerResponse(attendees []calevent.Attendee, isOwner func(calevent.Attendee
 		}
 	}
 	return unknownRSVP
+}
+
+// A self address may have a saved profile without an account participant.
+func (o loopOwners) addOwnerMatch(m *personCreateMatches) {
+	if m == nil || len(m.people)+len(m.participants) != 1 {
+		return
+	}
+	for id := range m.people {
+		o.persons[id] = struct{}{}
+	}
+	for id := range m.participants {
+		o.participants[id] = struct{}{}
+	}
 }
 
 func (o loopOwners) ownsMatch(m *personCreateMatches) bool {
@@ -303,7 +349,15 @@ func (s *Store) meetingGuestMatches(ctx context.Context, matches map[string]*per
 	for address := range addresses {
 		if looksLikeEmail(address) {
 			matches[address] = nil
-		} else if phone, err := NormalizeServiceValue(nil, ContactAddressPhone, address); err == nil {
+			continue
+		}
+		// Phone normalization discards letters, including those in handles.
+		if strings.IndexFunc(address, func(r rune) bool {
+			return !unicode.IsDigit(r) && !unicode.IsSpace(r) && !strings.ContainsRune("+().-", r)
+		}) >= 0 {
+			continue
+		}
+		if phone, err := NormalizeServiceValue(nil, ContactAddressPhone, address); err == nil {
 			phones[phone] = true
 		}
 	}
@@ -342,15 +396,7 @@ func (s *Store) meetingGuestMatches(ctx context.Context, matches map[string]*per
 			}
 		}
 		for _, m := range ownerMatches {
-			// A self address may have a saved profile without an account participant.
-			if len(m.people)+len(m.participants) == 1 {
-				for id := range m.people {
-					owners.persons[id] = struct{}{}
-				}
-				for id := range m.participants {
-					owners.participants[id] = struct{}{}
-				}
-			}
+			owners.addOwnerMatch(m)
 		}
 		return nil
 	})

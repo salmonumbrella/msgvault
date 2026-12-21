@@ -670,17 +670,24 @@ type calendarSourceConfig struct {
 	Primary      bool   `json:"primary"`
 }
 
+func parseCalendarSourceConfig(syncConfig sql.NullString) calendarSourceConfig {
+	var cfg calendarSourceConfig
+	if syncConfig.Valid && strings.TrimSpace(syncConfig.String) != "" {
+		if err := json.Unmarshal([]byte(syncConfig.String), &cfg); err != nil {
+			return calendarSourceConfig{}
+		}
+	}
+	return cfg
+}
+
 // calendarMailbox maps a calendar source to the mailbox it belongs to: the
 // account email for the primary calendar, or a calendar ID that is itself a
 // mailbox. Google group and resource calendars map to "".
 func calendarMailbox(syncConfig sql.NullString) string {
-	if !syncConfig.Valid || strings.TrimSpace(syncConfig.String) == "" {
-		return ""
-	}
-	var cfg calendarSourceConfig
-	if err := json.Unmarshal([]byte(syncConfig.String), &cfg); err != nil {
-		return ""
-	}
+	return parseCalendarSourceConfig(syncConfig).mailbox()
+}
+
+func (cfg calendarSourceConfig) mailbox() string {
 	address := cfg.CalendarID
 	if cfg.Primary || cfg.CalendarID == "primary" {
 		address = cfg.AccountEmail

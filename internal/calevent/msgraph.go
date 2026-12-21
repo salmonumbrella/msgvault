@@ -552,9 +552,10 @@ func graphRecurrence(g GraphEvent, e Event) []string {
 // response, which may have no corresponding attendee.
 func GraphBriefEvidence(raw []byte) (*bool, string, error) {
 	var evidence struct {
-		GraphEvent
-
-		IsAllDay *bool `json:"isAllDay"`
+		IsAllDay       *bool `json:"isAllDay"`
+		ResponseStatus struct {
+			Response string `json:"response"`
+		} `json:"responseStatus"`
 	}
 	if err := json.Unmarshal(raw, &evidence); err != nil {
 		return nil, "", err
