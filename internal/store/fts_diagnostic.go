@@ -215,11 +215,12 @@ func (s *Store) diagnoseFTSMessage(ctx context.Context, id int64) (FTSDiagnostic
 	q := boundQuerier{ctx: ctx, q: tx}
 	var present bool
 	var version sql.NullInt64
-	query := `SELECT EXISTS(SELECT 1 FROM messages_fts WHERE rowid = m.id), NULL FROM messages m WHERE m.id = ?`
+	var messageType string
+	query := `SELECT EXISTS(SELECT 1 FROM messages_fts WHERE rowid = m.id), NULL, COALESCE(m.message_type, '') FROM messages m WHERE m.id = ?`
 	if pg {
-		query = `SELECT search_fts IS NOT NULL, indexing_version FROM messages WHERE id = ?`
+		query = `SELECT search_fts IS NOT NULL, indexing_version, COALESCE(message_type, '') FROM messages WHERE id = ?`
 	}
-	err = q.QueryRow(query, id).Scan(&present, &version)
+	err = q.QueryRow(query, id).Scan(&present, &version, &messageType)
 	if errors.Is(err, sql.ErrNoRows) {
 		e.Reason = "message_disappeared"
 		return e, nil
@@ -279,7 +280,12 @@ func (s *Store) diagnoseFTSMessage(ctx context.Context, id int64) (FTSDiagnostic
 	}
 	// Read only this message's body by primary key. Apply the size limit in SQL
 	// so the read neither scans other bodies nor transfers an unbounded value.
-	err = q.QueryRow(`SELECT `+boundedText("COALESCE(body_text, '')")+` FROM message_bodies WHERE message_id = ?`, id).Scan(&doc.Body)
+	var html string
+	htmlExpr := "''"
+	if IsEmailMessageType(messageType) {
+		htmlExpr = boundedText("COALESCE(body_html, '')")
+	}
+	err = q.QueryRow(`SELECT `+boundedText("COALESCE(body_text, '')")+`, `+htmlExpr+` FROM message_bodies WHERE message_id = ?`, id).Scan(&doc.Body, &html)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return e, err
 	}
@@ -291,7 +297,7 @@ func (s *Store) diagnoseFTSMessage(ctx context.Context, id int64) (FTSDiagnostic
 	if err := q.QueryRow(query, id).Scan(&doc.Subject, &doc.FromAddr, &doc.ToAddrs, &doc.CcAddrs, &doc.voice); err != nil {
 		return e, err
 	}
-	for _, value := range []string{doc.Body, doc.Subject, doc.FromAddr, doc.ToAddrs, doc.CcAddrs, doc.voice} {
+	for _, value := range []string{doc.Body, html, doc.Subject, doc.FromAddr, doc.ToAddrs, doc.CcAddrs, doc.voice} {
 		// PostgreSQL substr counts characters, but this check counts bytes.
 		// Multibyte text can therefore reach the limit sooner.
 		if len(value) > ftsDiagnosticChars {
@@ -299,11 +305,16 @@ func (s *Store) diagnoseFTSMessage(ctx context.Context, id int64) (FTSDiagnostic
 			return e, nil
 		}
 	}
+	doc.BodyAlt = ftsBodyAlternative(messageType, doc.Body, html)
+	if len(doc.Body)+len(doc.BodyAlt) > ftsDiagnosticChars {
+		e.Reason = "input_limit"
+		return e, nil
+	}
 	emptyDoc := doc
 	if pg {
 		emptyDoc, _ = preparePostgresFTSDoc(doc)
 	}
-	e.EmptyDocument = emptyDoc.Subject == "" && emptyDoc.Body == "" && emptyDoc.FromAddr == "" &&
+	e.EmptyDocument = emptyDoc.Subject == "" && emptyDoc.Body == "" && emptyDoc.BodyAlt == "" && emptyDoc.FromAddr == "" &&
 		emptyDoc.ToAddrs == "" && emptyDoc.CcAddrs == "" && emptyDoc.voice == ""
 	var content, auxiliary bool
 	if pg {
@@ -314,8 +325,8 @@ func (s *Store) diagnoseFTSMessage(ctx context.Context, id int64) (FTSDiagnostic
 		if doc.voice != "" {
 			doc.CcAddrs += "\n" + doc.voice
 		}
-		err = q.QueryRow(`SELECT COALESCE(subject,'') = ? AND COALESCE(body,'') = ? AND COALESCE(from_addr,'') = ? AND COALESCE(to_addr,'') = ? AND COALESCE(cc_addr,'') = ?, COALESCE(message_id = ?, FALSE) FROM messages_fts WHERE rowid = ?`,
-			doc.Subject, doc.Body, doc.FromAddr, doc.ToAddrs, doc.CcAddrs, id, id).Scan(&content, &auxiliary)
+		err = q.QueryRow(`SELECT COALESCE(subject,'') = ? AND COALESCE(body,'') = ? AND COALESCE(body_alt,'') = ? AND COALESCE(from_addr,'') = ? AND COALESCE(to_addr,'') = ? AND COALESCE(cc_addr,'') = ?, COALESCE(message_id = ?, FALSE) FROM messages_fts WHERE rowid = ?`,
+			doc.Subject, doc.Body, doc.BodyAlt, doc.FromAddr, doc.ToAddrs, doc.CcAddrs, id, id).Scan(&content, &auxiliary)
 	}
 	if s.dialect.IsFTSValueTooLargeError(err) {
 		// If even the expected search data is too large, we cannot establish

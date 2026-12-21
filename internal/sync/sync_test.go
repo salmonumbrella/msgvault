@@ -6540,3 +6540,35 @@ func TestStopOnExpiredHistoryRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestEmailAlternativesSync(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	ctx := t.Context()
+	src, err := st.GetOrCreateSource("gmail", "me@example.com")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversation(ctx, src.ID, "thread", "subject")
+	require.NoError(t, err)
+	s := New(nil, st, &Options{SourceType: "gmail", AttachmentsDir: t.TempDir()})
+	for _, kind := range []string{"email", "", "google_chat"} {
+		data := &messageData{
+			message:  &store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: "id-" + kind, MessageType: kind},
+			bodyText: "template", bodyHTML: "<p>actualreply</p>", threadID: "thread",
+		}
+		id, err := s.persistMessage(ctx, data, nil)
+		require.NoError(t, err)
+		ids, _, err := st.SearchMessageIDsQueryContext(ctx, &search.Query{TextTerms: []string{"actualreply"}}, 10)
+		require.NoError(t, err)
+		want := "actualreply"
+		if kind == "google_chat" {
+			want = ""
+		}
+		assert.Equal(t, want != "", slices.Contains(ids, id))
+		snapshot := buildPreparedSnapshot(data, nil, nil, nil)
+		snapshot.Message.SourceMessageID = "prepared-" + kind
+		preparedID, err := st.PersistMessageContext(ctx, snapshot)
+		require.NoError(t, err)
+		ids, _, err = st.SearchMessageIDsQueryContext(ctx, &search.Query{TextTerms: []string{"actualreply"}}, 10)
+		require.NoError(t, err)
+		assert.Equal(t, want != "", slices.Contains(ids, preparedID))
+	}
+}

@@ -9,12 +9,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/sqliteutil"
 )
 
 func newFTSProbeDB(tb testing.TB, columnsizeZero bool) *sql.DB {
 	tb.Helper()
 	req := require.New(tb)
-	db, err := sql.Open("sqlite3", filepath.Join(tb.TempDir(), "probe.db"))
+	db, err := sql.Open(sqliteutil.DriverName(), filepath.Join(tb.TempDir(), "probe.db"))
 	req.NoError(err)
 	tb.Cleanup(func() { req.NoError(db.Close()) })
 	_, err = db.ExecContext(tb.Context(), "CREATE TABLE messages (id INTEGER PRIMARY KEY)")
@@ -131,12 +132,12 @@ func TestSQLiteFTSProbeQueryPlan(t *testing.T) {
 					ALTER TABLE messages ADD COLUMN sender_id INTEGER;
 					ALTER TABLE messages ADD COLUMN conversation_id INTEGER;
 					CREATE TABLE conversations (id INTEGER PRIMARY KEY, title TEXT);
-					CREATE TABLE message_bodies (message_id INTEGER PRIMARY KEY, body_text TEXT);
+					CREATE TABLE message_bodies (message_id INTEGER PRIMARY KEY, body_text TEXT,body_html TEXT);
 					CREATE TABLE voice_transcripts (message_id INTEGER, attachment_id INTEGER, vault_uid TEXT, source_id TEXT, source_version_id TEXT, content_version_id TEXT, transcript_text TEXT);
 					CREATE TABLE participants (id INTEGER PRIMARY KEY, email_address TEXT, phone_number TEXT);
 					CREATE TABLE message_recipients (message_id INTEGER, participant_id INTEGER, recipient_type TEXT, display_name TEXT, email_address TEXT, is_relayed BOOLEAN NOT NULL DEFAULT FALSE);
 					DROP TABLE messages_fts;
-					CREATE VIRTUAL TABLE messages_fts USING fts5(message_id UNINDEXED, subject, body, from_addr, to_addr, cc_addr)`)
+					CREATE VIRTUAL TABLE messages_fts USING fts5(message_id UNINDEXED, subject, body, from_addr, to_addr, cc_addr, body_alt)`)
 				req.NoError(err)
 				query, err = (&SQLiteDialect{}).FTSBackfillMissingBatchSQL(t.Context(), db)
 				req.NoError(err)

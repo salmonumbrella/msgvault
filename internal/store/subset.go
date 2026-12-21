@@ -3032,7 +3032,7 @@ func populateFTS(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx, `
 		INSERT OR REPLACE INTO messages_fts(
 			rowid, message_id, subject, body,
-			from_addr, to_addr, cc_addr
+			from_addr, to_addr, cc_addr, body_alt
 		)
 		SELECT m.id, m.id, COALESCE(m.subject, ''),
 			COALESCE(mb.body_text, ''),
@@ -3060,7 +3060,7 @@ func populateFTS(ctx context.Context, db *sql.DB) error {
 				JOIN participants p ON p.id = mr.participant_id
 				WHERE mr.message_id = m.id
 				  AND mr.recipient_type = 'cc'
-			), '')
+			), ''), `+sqliteBodyAltSQL+`
 		FROM messages m
 		LEFT JOIN message_bodies mb ON mb.message_id = m.id`)
 	return err

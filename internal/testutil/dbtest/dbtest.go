@@ -488,7 +488,7 @@ func (tdb *TestDB) EnableFTS() {
 	_, _ = tdb.DB.ExecContext(tdb.T.Context(), `DROP TABLE IF EXISTS messages_fts`)
 
 	_, err := tdb.DB.ExecContext(tdb.T.Context(), `
-		CREATE VIRTUAL TABLE messages_fts USING fts5(message_id UNINDEXED, subject, body, from_addr, to_addr, cc_addr, tokenize='unicode61 remove_diacritics 1');
+		CREATE VIRTUAL TABLE messages_fts USING fts5(message_id UNINDEXED, subject, body, from_addr, to_addr, cc_addr, body_alt, tokenize='unicode61 remove_diacritics 1');
 	`)
 	if err != nil {
 		tdb.T.Skipf("FTS5 not available in this SQLite build: %v", err)

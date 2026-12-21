@@ -1463,3 +1463,50 @@ func TestImportMbox_InterruptedImagesStayPending(t *testing.T) {
 		})
 	}
 }
+
+func TestImportMbox_EmailAlternatives(t *testing.T) {
+	testutil.SkipIfPostgres(t, "SQLite FTS5")
+	ctx := t.Context()
+	tmp := t.TempDir()
+	st := testutil.NewSQLiteTestStoreAt(t, filepath.Join(tmp, "archive.db"))
+	path := filepath.Join(tmp, "test.mbox")
+	require.NoError(t, os.WriteFile(path, []byte(`From test@example.com Mon Dec 14 10:00:00 2026
+From: Sender <sender@example.com>
+To: me@example.com
+Subject: Alternative parts differ
+Date: Mon, 14 Dec 2026 10:00:00 +0000
+Message-ID: <alt-differ-1@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary=b
+
+--b
+Content-Type: text/plain; charset=utf-8
+
+Plaintextonly wording.
+--b
+Content-Type: text/html; charset=utf-8
+
+<p>Htmlonly wording.</p>
+--b--
+`), 0600))
+	summary, err := ImportMbox(ctx, st, path, MboxImportOptions{SourceType: "mbox", Identifier: "me@example.com", AttachmentsDir: filepath.Join(tmp, "attachments")})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), summary.MessagesAdded)
+	var id int64
+	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT id FROM messages").Scan(&id))
+	for _, stage := range []string{"import", "rebuild"} {
+		if stage == "rebuild" {
+			_, err = st.RebuildFTSContext(ctx, nil)
+			require.NoError(t, err)
+		}
+		for _, term := range []string{"Plaintextonly", "Htmlonly"} {
+			var hits int
+			require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT count(*) FROM messages_fts WHERE rowid = ? AND messages_fts MATCH ?", id, term).Scan(&hits))
+			assert.Equal(t, 1, hits, "%s %s", stage, term)
+		}
+		var plain, html string
+		require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT body_text,body_html FROM message_bodies WHERE message_id = ?", id).Scan(&plain, &html))
+		assert.Equal(t, "Plaintextonly wording.", plain)
+		assert.Equal(t, "<p>Htmlonly wording.</p>", html)
+	}
+}

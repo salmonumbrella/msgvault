@@ -1108,6 +1108,15 @@ func TestGmailDraftExternalAdoptionPersistsAttachments(t *testing.T) {
 }
 
 func TestGmailDraftExternalAdoptionUsesHTMLWhenPlainTextBlank(t *testing.T) {
+	checkAdoptedAlternative(t, " ", "html reply zebrafish")
+}
+
+func TestEmailAlternativesDraftAdoption(t *testing.T) {
+	checkAdoptedAlternative(t, "stale template", "stale template")
+}
+
+func checkAdoptedAlternative(t *testing.T, plain, expected string) {
+	t.Helper()
 	require := require.New(t)
 	assert := assert.New(t)
 	fixture := newGmailDraftTestFixture(t)
@@ -1118,7 +1127,7 @@ func TestGmailDraftExternalAdoptionUsesHTMLWhenPlainTextBlank(t *testing.T) {
 		"Message-ID: <gmail-external-blank@example.test>\r\n" +
 		"MIME-Version: 1.0\r\n" +
 		"Content-Type: multipart/alternative; boundary=\"b1\"\r\n\r\n" +
-		"--b1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n \r\n\r\n" +
+		"--b1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + plain + "\r\n\r\n" +
 		"--b1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>html reply zebrafish</p>\r\n" +
 		"--b1--\r\n"
 	fixture.client.getDraft = &gmail.Draft{
@@ -1137,9 +1146,13 @@ func TestGmailDraftExternalAdoptionUsesHTMLWhenPlainTextBlank(t *testing.T) {
 	require.NoError(err)
 	message, err := fixture.store.GetMessageContext(t.Context(), adopted.CurrentMessageID)
 	require.NoError(err)
-	assert.Contains(message.BodyText, "html reply zebrafish")
-	assert.Contains(message.Snippet, "html reply zebrafish")
+	assert.Contains(message.BodyText, expected)
+	assert.Contains(message.Snippet, expected)
 	assert.Contains(message.BodyHTML, "html reply zebrafish")
+	matches, _, err := fixture.store.SearchMessages("zebrafish", 0, 10)
+	require.NoError(err)
+	require.Len(matches, 1)
+	assert.Equal(adopted.CurrentMessageID, matches[0].ID)
 }
 
 func TestGmailDraftCancellationClearsClaim(t *testing.T) {
