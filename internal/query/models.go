@@ -118,8 +118,9 @@ type MessageDetail struct {
 
 // Address represents an email address with optional display name.
 type Address struct {
-	Email string
-	Name  string
+	ParticipantID int64 `json:"-"`
+	Email         string
+	Name          string
 }
 
 // AttachmentInfo represents attachment metadata.

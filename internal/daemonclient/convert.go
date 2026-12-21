@@ -478,8 +478,9 @@ func cliMessageAddressesFromGenerated(addresses []generated.CliMessageAddress) [
 	out := make([]query.Address, len(addresses))
 	for i, address := range addresses {
 		out[i] = query.Address{
-			Email: address.Email,
-			Name:  address.Name,
+			ParticipantID: int64Value(address.ParticipantID),
+			Email:         address.Email,
+			Name:          address.Name,
 		}
 	}
 	return out
