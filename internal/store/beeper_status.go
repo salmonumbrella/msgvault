@@ -77,7 +77,7 @@ func MergeBeeperStatus(metadata string, report BeeperStatus, now time.Time) (str
 	}
 	next := &fields.Status.BeeperStatus
 	prior := *next
-	if ValidBeeperSendStatus(report.SendStatus) && report.SendStatus != prior.SendStatus {
+	if report.SendStatus != "" && report.SendStatus != prior.SendStatus {
 		next.SendStatus = report.SendStatus
 		next.SendObservedAt = &now
 	}

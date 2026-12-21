@@ -2078,6 +2078,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			// Targets in this window are re-persisted when they change,
 			// refreshing their embedded reactions[], so REACTION events need
 			// no refetch.
+			before := sum.MessagesProcessed
 			if err := imp.processMessageWithExisting(ctx, cc, m, false, existing, sum); err != nil {
 				if errors.Is(err, errRetryPage) {
 					return nil
@@ -2087,7 +2088,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			if sum.Stopped {
 				return nil
 			}
-			cc.chargeBudget(1)
+			cc.chargeBudget(int(sum.MessagesProcessed - before))
 		}
 		if cc.opts.stopRequested() {
 			sum.Stopped = true
