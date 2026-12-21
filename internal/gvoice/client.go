@@ -1,8 +1,10 @@
 package gvoice
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -33,12 +35,6 @@ type Client struct {
 	logger         *slog.Logger
 	pageSize       int
 	attachmentsDir string
-
-	// LRU cache for parsed HTML files (avoid re-parsing when
-	// consecutive messages come from the same file)
-	lastFilePath string
-	lastMessages []textMessage
-	lastGroupPar []string
 }
 
 // ClientOption configures a Client.
@@ -156,7 +152,7 @@ func (c *Client) Import(
 	phoneCache := map[string]int64{} // phone → participantID
 	nameEvidenceCache := map[string]struct{}{}
 	convCache := map[string]int64{} // threadID → conversationID
-	imported := 0
+	files := make(map[string]*textFile)
 
 	// Resolve owner participant once for all messages
 	ownerID, err := c.resolveParticipant(
@@ -167,32 +163,87 @@ func (c *Client) Import(
 		return nil, fmt.Errorf("resolve owner: %w", err)
 	}
 
-	for _, entry := range c.index {
-		if err := ctx.Err(); err != nil {
-			return summary, err
+	// Earlier batches remain committed even if a later batch rolls back.
+	finish := func(importErr error) (*ImportSummary, error) {
+		if summary.MessagesImported > 0 || importErr == nil {
+			// Refresh committed work even after cancellation.
+			if err := s.RecomputeConversationStatsContext(context.WithoutCancel(ctx), sourceID); err != nil {
+				importErr = errors.Join(importErr, fmt.Errorf("recompute stats: %w", err))
+			}
 		}
-		if c.limit > 0 && imported >= c.limit {
+		return summary, importErr
+	}
+
+	for i := 0; i < len(c.index); {
+		entry := c.index[i]
+		if err := ctx.Err(); err != nil {
+			return finish(err)
+		}
+		if c.limit > 0 && summary.MessagesImported >= c.limit {
 			break
 		}
 
 		switch entry.FileType {
 		case fileTypeText, fileTypeGroup:
-			n, err := c.importTextEntry(
-				ctx, s, sourceID, &entry, ownerID,
-				labelIDs, phoneCache, nameEvidenceCache, convCache, summary,
-			)
-			if err != nil {
-				c.logger.Warn(
-					"failed to import text entry",
-					"id", entry.ID,
-					"error", err,
-				)
-				summary.Skipped++
+			const batchSize = 50
+			size := min(batchSize, len(c.index)-i)
+			if c.limit > 0 {
+				size = min(size, c.limit-summary.MessagesImported)
+			}
+			var batch []*preparedText
+			// Keep ten interleaved threads together, but avoid pinning a
+			// whole export per entry. Like mbox and PST, stop adding files
+			// at 32 MiB of input. A single large thread can exceed it.
+			const maxFiles = 10
+			const batchBytes = 32 << 20
+			var retained int
+			if file := files[entry.FilePath]; file != nil {
+				retained = len(file.raw)
+			}
+			end := i + size
+			for ; i < end; i++ {
+				e := &c.index[i]
+				if e.FileType != fileTypeText && e.FileType != fileTypeGroup {
+					break
+				}
+				if err := ctx.Err(); err != nil {
+					return finish(err)
+				}
+				cached := files[e.FilePath] != nil
+				if !cached && (len(files) >= maxFiles || retained >= batchBytes) {
+					break
+				}
+				text, err := c.prepareTextEntry(ctx, s, sourceID, e, ownerID, files,
+					phoneCache, nameEvidenceCache, convCache, summary)
+				if file := files[e.FilePath]; !cached && file != nil {
+					retained += len(file.raw)
+				}
+				if err != nil {
+					c.logger.Warn("failed to prepare text entry", "id", e.ID, "error", err)
+					summary.Skipped++
+					continue
+				}
+				batch = append(batch, text)
+			}
+			// Keep only the parsed thread continuing into the next batch.
+			last := c.index[i-1].FilePath
+			file := files[last]
+			clear(files)
+			if file != nil && i < len(c.index) && c.index[i].FilePath == last {
+				files[last] = file
+			}
+			if len(batch) == 0 {
 				continue
 			}
-			imported += n
+			written, err := c.writeTextBatch(ctx, s, sourceID, batch, labelIDs)
+			if err != nil {
+				return finish(fmt.Errorf("write text batch: %w", err))
+			}
+			summary.MessagesImported += written
+			summary.Skipped += len(batch) - written
 
 		default:
+			i++
 			if err := c.importCallEntry(
 				ctx, s, sourceID, &entry, ownerID,
 				labelIDs, phoneCache, nameEvidenceCache, convCache, summary,
@@ -206,15 +257,10 @@ func (c *Client) Import(
 				summary.Skipped++
 				continue
 			}
-			imported++
 		}
 	}
 
-	if err := s.RecomputeConversationStatsContext(ctx, sourceID); err != nil {
-		return summary, fmt.Errorf("recompute stats: %w", err)
-	}
-
-	return summary, nil
+	return finish(ctx.Err())
 }
 
 func (c *Client) ensureLabels(
@@ -235,27 +281,50 @@ func (c *Client) ensureLabels(
 	return labels, nil
 }
 
-func (c *Client) importTextEntry(
+type textFile struct {
+	raw               []byte
+	messages          []textMessage
+	groupParticipants []string
+}
+
+type preparedText struct {
+	labels  []string
+	message store.Message
+	body    string
+	raw     []byte
+	members []int64
+	from    int64
+	to      []int64
+}
+
+func (c *Client) prepareTextEntry(
 	ctx context.Context,
 	s *store.Store,
 	sourceID int64,
 	entry *indexEntry,
 	ownerID int64,
-	labelIDs map[string]int64,
+	files map[string]*textFile,
 	phoneCache map[string]int64,
 	nameEvidenceCache map[string]struct{},
 	convCache map[string]int64,
 	summary *ImportSummary,
-) (int, error) {
-	messages, groupParticipants, err := c.getCachedMessages(
-		entry.FilePath,
-	)
-	if err != nil {
-		return 0, err
+) (*preparedText, error) {
+	file := files[entry.FilePath]
+	if file == nil {
+		raw, err := os.ReadFile(entry.FilePath)
+		if err != nil {
+			return nil, err
+		}
+		messages, group, err := parseTextHTML(bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		file = &textFile{raw: raw, messages: messages, groupParticipants: group}
+		files[entry.FilePath] = file
 	}
-
+	messages := file.messages
 	if entry.MessageIndex >= len(messages) {
-		return 0, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"message index %d out of range (file has %d messages)",
 			entry.MessageIndex, len(messages),
 		)
@@ -277,7 +346,7 @@ func (c *Client) importTextEntry(
 		convCache, summary,
 	)
 	if err != nil {
-		return 0, fmt.Errorf("ensure conversation: %w", err)
+		return nil, fmt.Errorf("ensure conversation: %w", err)
 	}
 
 	// Resolve sender
@@ -286,7 +355,7 @@ func (c *Client) importTextEntry(
 		phoneCache, nameEvidenceCache, summary,
 	)
 	if err != nil {
-		return 0, fmt.Errorf("resolve sender: %w", err)
+		return nil, fmt.Errorf("resolve sender: %w", err)
 	}
 
 	// For direct chats, resolve the other party (the non-Me participant).
@@ -298,37 +367,36 @@ func (c *Client) importTextEntry(
 			ctx, s, sourceID, messages, phoneCache, nameEvidenceCache, summary,
 		)
 		if err != nil {
-			return 0, fmt.Errorf("resolve contact: %w", err)
+			return nil, fmt.Errorf("resolve contact: %w", err)
 		}
 	}
 
-	// Ensure conversation participant
-	if senderID > 0 {
-		_ = s.EnsureConversationParticipantContext(ctx, convID, senderID, "member")
+	text := &preparedText{body: msg.Body, from: senderID, raw: file.raw, labels: entry.Labels}
+	text.members = []int64{senderID, ownerID}
+	if contactID != senderID {
+		text.members = append(text.members, contactID)
 	}
-
-	// Ensure the resolved contact is a conversation participant.
-	if contactID > 0 && contactID != senderID {
-		_ = s.EnsureConversationParticipantContext(ctx, convID, contactID, "member")
-	}
-
-	// Ensure owner as conversation participant
-	if ownerID > 0 {
-		_ = s.EnsureConversationParticipantContext(ctx, convID, ownerID, "member")
-	}
-
-	// Ensure group participants
-	for _, phone := range groupParticipants {
-		pid, pErr := c.resolveParticipant(
-			ctx, s, sourceID, phone, "", false,
-			phoneCache, nameEvidenceCache, summary,
-		)
-		if pErr == nil && pid > 0 {
-			_ = s.EnsureConversationParticipantContext(
-				ctx,
-				convID, pid, "member",
-			)
+	var groupIDs []int64
+	for _, phone := range file.groupParticipants {
+		pid, err := c.resolveParticipant(ctx, s, sourceID, phone, "", false,
+			phoneCache, nameEvidenceCache, summary)
+		if err != nil {
+			return nil, fmt.Errorf("resolve group participant: %w", err)
 		}
+		if pid > 0 {
+			groupIDs = append(groupIDs, pid)
+		}
+	}
+	text.members = append(text.members, groupIDs...)
+	if msg.IsMe {
+		text.from = ownerID
+		if entry.FileType == fileTypeGroup && len(file.groupParticipants) > 0 {
+			text.to = groupIDs
+		} else if contactID > 0 {
+			text.to = []int64{contactID}
+		}
+	} else if ownerID > 0 {
+		text.to = []int64{ownerID}
 	}
 
 	// Build message
@@ -347,7 +415,7 @@ func (c *Client) importTextEntry(
 
 	hasAttachments := len(msg.Attachments) > 0
 
-	msgID, err := s.UpsertMessageContext(ctx, &store.Message{
+	text.message = store.Message{
 		SourceID:        sourceID,
 		SourceMessageID: entry.ID,
 		ConversationID:  convID,
@@ -358,7 +426,59 @@ func (c *Client) importTextEntry(
 		IsFromMe:        isFromMe,
 		HasAttachments:  hasAttachments,
 		SizeEstimate:    int64(len(msg.Body)),
+	}
+	return text, nil
+}
+
+func (c *Client) writeTextBatch(ctx context.Context, s *store.Store, sourceID int64,
+	batch []*preparedText, labelIDs map[string]int64,
+) (int, error) {
+	written := 0
+	err := s.WithSourceWriteTxContext(ctx, sourceID, func(ctx context.Context) error {
+		for _, text := range batch {
+			var msgID int64
+			msgErr, txErr := s.WithSourceWriteSavepoint(ctx, func() error {
+				var err error
+				msgID, err = writeText(ctx, s, text, labelIDs)
+				return err
+			})
+			if txErr != nil {
+				return txErr
+			}
+			if msgErr != nil {
+				c.logger.Warn("failed to import text entry", "id", text.message.SourceMessageID, "error", msgErr)
+				continue
+			}
+			// Search is best effort. Roll back a failed index write separately
+			// so PostgreSQL can continue the transaction with the text intact.
+			indexErr, txErr := s.WithSourceWriteSavepoint(ctx, func() error {
+				return s.IndexStoredMessageContext(ctx, msgID)
+			})
+			if txErr != nil {
+				return txErr
+			}
+			if indexErr != nil {
+				c.logger.Warn("failed to index message for search", "message_id", msgID, "error", indexErr)
+			}
+			written++
+		}
+		return nil
 	})
+	if err != nil {
+		return 0, err
+	}
+	return written, nil
+}
+
+func writeText(ctx context.Context, s *store.Store, text *preparedText, labelIDs map[string]int64) (int64, error) {
+	for _, id := range text.members {
+		if id > 0 {
+			if err := s.EnsureConversationParticipantContext(ctx, text.message.ConversationID, id, "member"); err != nil {
+				return 0, fmt.Errorf("ensure conversation participant: %w", err)
+			}
+		}
+	}
+	msgID, err := s.UpsertMessageContext(ctx, &text.message)
 	if err != nil {
 		return 0, fmt.Errorf("upsert message: %w", err)
 	}
@@ -367,47 +487,33 @@ func (c *Client) importTextEntry(
 	if err := s.UpsertMessageBodyContext(
 		ctx,
 		msgID,
-		sql.NullString{String: msg.Body, Valid: msg.Body != ""},
+		sql.NullString{String: text.body, Valid: text.body != ""},
 		sql.NullString{},
 	); err != nil {
 		return 0, fmt.Errorf("upsert message body: %w", err)
 	}
 
-	// Store raw HTML
-	rawData, rErr := os.ReadFile(entry.FilePath)
-	if rErr == nil {
-		_ = s.UpsertMessageRawWithFormatContext(
-			ctx,
-			msgID, rawData, "gvoice_html",
-		)
+	if err := s.UpsertMessageRawWithFormatContext(ctx, msgID, text.raw, "gvoice_html"); err != nil {
+		return 0, fmt.Errorf("store raw HTML: %w", err)
 	}
-
-	// Write message_recipients
-	if err := c.writeTextRecipients(
-		ctx, s, sourceID, msgID, msg, ownerID, senderID, contactID, entry.FileType,
-		groupParticipants, phoneCache, nameEvidenceCache, summary,
-	); err != nil {
-		return 0, fmt.Errorf("write message recipients: %w", err)
-	}
-	if err := s.IndexStoredMessageContext(ctx, msgID); err != nil {
-		c.logger.Warn("failed to index message for search", "message_id", msgID, "error", err)
-	}
-
-	// Link labels
-	for _, labelName := range entry.Labels {
-		if lid, ok := labelIDs[labelName]; ok {
-			_ = s.LinkMessageLabel(ctx, msgID, lid)
+	if text.from > 0 {
+		if err := s.ReplaceMessageRecipientsContext(ctx, msgID, "from", []int64{text.from}, nil); err != nil {
+			return 0, fmt.Errorf("write sender: %w", err)
 		}
 	}
-	// Add mms label if has attachments
-	if hasAttachments {
-		if lid, ok := labelIDs["mms"]; ok {
-			_ = s.LinkMessageLabel(ctx, msgID, lid)
-		}
+	// Replace even an empty recipient list to clear stale rows on re-import.
+	if err := s.ReplaceMessageRecipientsContext(ctx, msgID, "to", text.to, nil); err != nil {
+		return 0, fmt.Errorf("write recipients: %w", err)
 	}
 
-	summary.MessagesImported++
-	return 1, nil
+	var ids []int64
+	for _, label := range text.labels {
+		ids = append(ids, labelIDs[label])
+	}
+	if text.message.HasAttachments {
+		ids = append(ids, labelIDs["mms"])
+	}
+	return msgID, s.AddMessageLabels(ctx, msgID, ids)
 }
 
 func (c *Client) importCallEntry(
@@ -671,104 +777,6 @@ func (c *Client) storeVoicemailAudio(
 
 	if err := s.UpsertAttachmentRecordWithStats(ctx, msgID, write, invalidateCache); err != nil {
 		return fmt.Errorf("write voicemail audio record: %w", err)
-	}
-	return nil
-}
-
-// writeTextRecipients writes from/to rows for a text message.
-// IsMe=true: from=owner, to=contact(s). IsMe=false: from=sender, to=owner.
-// contactID is the other party in a direct chat (may differ from senderID
-// for outbound messages where senderID == ownerID).
-func (c *Client) writeTextRecipients(
-	ctx context.Context,
-	s *store.Store,
-	sourceID int64,
-	msgID int64,
-	msg textMessage,
-	ownerID, senderID, contactID int64,
-	ft fileType,
-	groupParticipants []string,
-	phoneCache map[string]int64,
-	nameEvidenceCache map[string]struct{},
-	summary *ImportSummary,
-) error {
-	if msg.IsMe {
-		// From: owner
-		if ownerID > 0 {
-			if err := s.ReplaceMessageRecipientsContext(
-				ctx,
-				msgID, "from", []int64{ownerID}, nil,
-			); err != nil {
-				return err
-			}
-		}
-		// To: group participants or the contact (not the sender, who is
-		// the owner for outbound messages).
-		// Always call Replace even with an empty slice to clear stale rows.
-		toIDs := c.collectRecipientIDs(
-			ctx, s, sourceID, ft, contactID, groupParticipants,
-			phoneCache, nameEvidenceCache, summary,
-		)
-		if err := s.ReplaceMessageRecipientsContext(
-			ctx,
-			msgID, "to", toIDs, nil,
-		); err != nil {
-			return err
-		}
-	} else {
-		// From: external sender
-		if senderID > 0 {
-			if err := s.ReplaceMessageRecipientsContext(
-				ctx,
-				msgID, "from", []int64{senderID}, nil,
-			); err != nil {
-				return err
-			}
-		}
-		// To: owner. Always call Replace to clear stale rows on re-import.
-		var toIDs []int64
-		if ownerID > 0 {
-			toIDs = []int64{ownerID}
-		}
-		if err := s.ReplaceMessageRecipientsContext(
-			ctx,
-			msgID, "to", toIDs, nil,
-		); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// collectRecipientIDs returns the "to" participant IDs for an
-// outgoing text message. For group chats, all group participants
-// (excluding the owner). For direct chats, the contact sender ID.
-func (c *Client) collectRecipientIDs(
-	ctx context.Context,
-	s *store.Store,
-	sourceID int64,
-	ft fileType,
-	contactID int64,
-	groupParticipants []string,
-	phoneCache map[string]int64,
-	nameEvidenceCache map[string]struct{},
-	summary *ImportSummary,
-) []int64 {
-	if ft == fileTypeGroup && len(groupParticipants) > 0 {
-		var ids []int64
-		for _, phone := range groupParticipants {
-			pid, err := c.resolveParticipant(
-				ctx, s, sourceID, phone, "", false,
-				phoneCache, nameEvidenceCache, summary,
-			)
-			if err == nil && pid > 0 {
-				ids = append(ids, pid)
-			}
-		}
-		return ids
-	}
-	if contactID > 0 {
-		return []int64{contactID}
 	}
 	return nil
 }
@@ -1094,33 +1102,6 @@ func (c *Client) indexCallFile(
 		FileType:  ft,
 		Labels:    []string{label},
 	}, nil
-}
-
-// getCachedMessages returns parsed messages for a file, using a
-// simple LRU cache.
-func (c *Client) getCachedMessages(
-	filePath string,
-) ([]textMessage, []string, error) {
-	if c.lastFilePath == filePath {
-		return c.lastMessages, c.lastGroupPar, nil
-	}
-
-	f, err := os.Open(filePath)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = f.Close() }()
-
-	messages, groupParticipants, err := parseTextHTML(f)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	c.lastFilePath = filePath
-	c.lastMessages = messages
-	c.lastGroupPar = groupParticipants
-
-	return messages, groupParticipants, nil
 }
 
 func nullStr(s string) sql.NullString {

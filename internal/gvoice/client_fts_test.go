@@ -18,9 +18,7 @@ func TestImportIndexesMessageBodies(t *testing.T) {
 	for _, kind := range []string{"Text", "Received"} {
 		t.Run(kind, func(t *testing.T) {
 			assert, require := assert.New(t), require.New(t)
-			voice := t.TempDir()
-			require.NoError(os.Mkdir(filepath.Join(voice, "Calls"), 0o700))
-			require.NoError(os.WriteFile(filepath.Join(voice, "Phones.vcf"), []byte("BEGIN:VCARD\nVERSION:3.0\nitem1.TEL:+12025550100\nitem1.X-ABLabel:Google Voice\nEND:VCARD\n"), 0o600))
+			voice := writeVoice(t)
 			content, token, imported := sampleTextHTML, "Awesome", 2
 			if kind == "Received" {
 				data, err := os.ReadFile(filepath.Join("testdata", "voicemail", "received-with-audio.html"))
@@ -45,7 +43,7 @@ func TestImportIndexesMessageBodies(t *testing.T) {
 			require.Len(ids, 1)
 			id := ids[0]
 
-			// Keep the text identity's first 50 body bytes fixed and use a fresh parser cache.
+			// Keep the text identity's first 50 body bytes fixed.
 			require.NoError(os.WriteFile(htmlPath, []byte(strings.ReplaceAll(content, token, "replacementmarker")), 0o600))
 			importVoice(t, st, voice, t.TempDir())
 			ids, _, err = st.SearchMessageIDsQueryContext(t.Context(), &search.Query{TextTerms: []string{"replacementmarker"}}, 10)
