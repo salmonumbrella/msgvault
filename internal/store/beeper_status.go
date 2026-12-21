@@ -119,11 +119,12 @@ func (s *Store) MergeBeeperStatusContext(ctx context.Context, row *MessageMetada
 			return err
 		}
 		// The preload precedes the lock. Never replace intervening metadata edits.
-		result, err := q.Exec(fmt.Sprintf(`
-			UPDATE messages SET metadata = %[1]s
-			WHERE id = ? AND message_type = 'beeper' AND source_is_from_me = TRUE
+		bind := s.dialect.JSONBindExpr()
+		guard := `id = ? AND message_type = 'beeper'
 			  AND source_id IN (SELECT id FROM sources WHERE source_type = 'beeper')
-			  AND metadata IS NOT DISTINCT FROM %[1]s`, s.dialect.JSONBindExpr()), updated, row.ID, row.Metadata)
+			  AND metadata IS NOT DISTINCT FROM ` + bind
+		result, err := q.Exec(`UPDATE messages SET metadata = `+bind+`
+			WHERE `+guard+` AND source_is_from_me = TRUE`, updated, row.ID, row.Metadata)
 		if err != nil {
 			return fmt.Errorf("update Beeper status for message %d: %w", row.ID, err)
 		}
@@ -131,12 +132,25 @@ func (s *Store) MergeBeeperStatusContext(ctx context.Context, row *MessageMetada
 		if err != nil {
 			return err
 		}
+		if n == 0 {
+			// A probe can see a sender correction before ordinary sync archives it.
+			// Skip only if attribution alone prevented the write.
+			var unverified bool
+			if err := q.QueryRow(`SELECT EXISTS (SELECT 1 FROM messages
+				WHERE `+guard+` AND source_is_from_me IS NOT TRUE)`, row.ID, row.Metadata).Scan(&unverified); err != nil {
+				return fmt.Errorf("check Beeper sender for message %d: %w", row.ID, err)
+			}
+			if unverified {
+				changed = false
+				return nil
+			}
+		}
 		if n != 1 {
 			return fmt.Errorf("status conflict for Beeper message %d: stale metadata or ineligible row", row.ID)
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil || !changed {
 		return false, err
 	}
 	row.Metadata = sql.NullString{String: updated, Valid: true}

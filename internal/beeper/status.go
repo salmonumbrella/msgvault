@@ -60,7 +60,7 @@ func (cc *chatScope) reportedStatus(m *Message) store.BeeperStatus {
 		Status    jsontext.Value `json:"status"`
 		Delivered jsontext.Value `json:"deliveredToUsers"`
 	}
-	if m.SendStatus.Kind() != '{' || json.Unmarshal(m.SendStatus, &send) != nil {
+	if json.Unmarshal(m.SendStatus, &send) != nil {
 		return result
 	}
 	var status string
