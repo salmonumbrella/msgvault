@@ -313,3 +313,43 @@ func TestBeeperReceiptReconciliationLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestBeeperReceiptLimitPastDeletions(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newFakeBeeper(t)
+	base := time.Now().UTC().Add(-time.Hour)
+	chat := budgetTestChat("!deleted:beeper.local", 4, base)
+	for i := range 2 {
+		outgoingReceipt(&chat.Msgs[i])
+	}
+	chat.Msgs[3].IsDeleted = true // Never archived.
+	f.addChat(chat)
+	imp, st, done := newTestImporter(t, f)
+	t.Cleanup(done)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	initial, err := imp.Import(ctx, opts)
+	require.NoError(t, err)
+
+	chat.Msgs[2].IsDeleted = true
+	chat.Msgs[0].Seen, chat.Msgs[1].Seen = true, true
+	ids := []string{chat.Msgs[0].ID, chat.Msgs[1].ID, chat.Msgs[2].ID, chat.Msgs[3].ID}
+	opts.Limit = 1
+	// Apply the real deletion once, then reach both older receipts and stop writing.
+	for visit, processed := range []int{1, 1, 1, 0} {
+		cc := &chatScope{sourceID: initial.SourceID, chatID: chat.ID, opts: opts, cs: &ChatState{}}
+		sum := &ImportSummary{}
+		require.NoError(t, imp.reconcileChat(ctx, cc, base, sum))
+		assert.EqualValues(t, processed, sum.MessagesProcessed)
+		assert.Equal(t, processed, cc.budgetUsed)
+		rows, err := st.StoredMessagesContext(ctx, initial.SourceID, rawArchiveFormat, ids)
+		require.NoError(t, err)
+		assert.NotContains(t, rows, ids[3])
+		assert.True(t, rows[ids[2]].DeletedFromSourceAt.Valid)
+		for i, id := range ids[:2] {
+			status := store.ParseBeeperStatus(rows[id].Metadata.String)
+			require.NotNil(t, status)
+			assert.Equal(t, new(visit >= 2-i), status.SeenByAny)
+		}
+	}
+}
