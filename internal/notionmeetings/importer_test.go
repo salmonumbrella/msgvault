@@ -2,6 +2,7 @@ package notionmeetings
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -20,16 +21,38 @@ import (
 type fakeImportSource struct {
 	*fakeHydrationSource
 
-	query    *QueryResult
-	queryErr error
+	query        *QueryResult
+	queryErr     error
+	laterPageErr error
+	pageSize     int
+	bounds       []time.Time
 }
 
-func (f *fakeImportSource) QueryMeetingNotes(context.Context, int) (*QueryResult, error) {
+// QueryMeetingNotes serves f.query newest first. A bound keeps only notes
+// created in or before its minute, like the Notion created_time filter.
+func (f *fakeImportSource) QueryMeetingNotes(_ context.Context, limit int, createdOnOrBefore time.Time) (*QueryResult, error) {
+	f.bounds = append(f.bounds, createdOnOrBefore)
 	if f.queryErr != nil {
 		return nil, f.queryErr
 	}
-	result := *f.query
-	result.Results = append([]MeetingNote(nil), f.query.Results...)
+	if !createdOnOrBefore.IsZero() && f.laterPageErr != nil {
+		return nil, f.laterPageErr
+	}
+	if f.pageSize > 0 {
+		limit = min(limit, f.pageSize)
+	}
+	result := QueryResult{HasMore: f.query.HasMore}
+	for _, meeting := range f.query.Results {
+		if !createdOnOrBefore.IsZero() && !parseNotionTime(meeting.CreatedTime).Before(createdOnOrBefore.Add(time.Minute)) {
+			continue
+		}
+		result.Results = append(result.Results, meeting)
+	}
+	if limit > 0 && len(result.Results) > limit {
+		result.Results, result.HasMore = result.Results[:limit], true
+	} else if !createdOnOrBefore.IsZero() {
+		result.HasMore = false
+	}
 	for i := range result.Results {
 		raw, err := json.Marshal(result.Results[i])
 		if err != nil {
@@ -710,14 +733,83 @@ func TestImporterLimitAndAfterRemainLocalVisibleSetBounds(t *testing.T) {
 func TestImporterRecordsPartialCoverageWithoutLooping(t *testing.T) {
 	assert := assert.New(t)
 	st, source, imp := newImporterFixture(t)
-	source.query.HasMore = true
+	// More notes than one page share a creation minute, which the
+	// minute-precision filter cannot split.
+	source.query = &QueryResult{Results: numberedMeetings(source, maxQueryResults+1, func(int) string { return "2026-08-29T09:59:00Z" })}
 
 	summary, err := imp.Import(t.Context(), ImportOptions{Identifier: "work"})
 	require.NoError(t, err)
 	state := lastNotionState(t, st, summary.SourceID)
 	assert.True(state.Coverage.HasMore)
-	assert.Equal(1, state.Coverage.Returned)
+	assert.Equal(maxQueryResults, state.Coverage.Returned)
 	assert.True(summary.PartialCoverage)
+	minute := time.Date(2026, 8, 29, 9, 59, 0, 0, time.UTC)
+	assert.Equal([]time.Time{{}, minute, minute.Add(-time.Minute)}, source.bounds)
+}
+
+func TestImporterStopsOnEmptyPageThatReportsMore(t *testing.T) {
+	assert := assert.New(t)
+	st, source, imp := newImporterFixture(t)
+	source.query = &QueryResult{HasMore: true}
+
+	summary, err := imp.Import(t.Context(), ImportOptions{Identifier: "work"})
+	require.NoError(t, err)
+	assert.True(summary.PartialCoverage)
+	assert.True(lastNotionState(t, st, summary.SourceID).Coverage.HasMore)
+	assert.Len(source.bounds, 1)
+}
+
+// numberedMeetings returns synthetic meetings newest first, created at
+// created(i), and registers their headers with the hydration fake.
+func numberedMeetings(source *fakeImportSource, n int, created func(int) string) []MeetingNote {
+	meetings := make([]MeetingNote, 0, n)
+	for i := range n {
+		meeting := hydrationMeeting()
+		meeting.ID = fmt.Sprintf("meeting-%03d", i)
+		meeting.CreatedTime = created(i)
+		raw, err := json.Marshal(meeting)
+		if err != nil {
+			panic(err)
+		}
+		meeting.Raw = nil
+		source.blocks[meeting.ID] = &Block{Object: "block", ID: meeting.ID, Type: "meeting_notes", Parent: meeting.Parent, Raw: raw}
+		meetings = append(meetings, meeting)
+	}
+	return meetings
+}
+
+func TestImporterPagesPastFiftyMeetingsByCreationTime(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	st, source, imp := newImporterFixture(t)
+	base := time.Date(2026, 8, 29, 9, 0, 0, 0, time.UTC)
+	// Two notes per minute, so each page ends partway through a minute and
+	// the next page repeats the notes already seen from it.
+	source.query = &QueryResult{HasMore: true, Results: numberedMeetings(source, 120, func(i int) string {
+		return base.Add(-time.Duration(i/2) * time.Minute).Add(-time.Duration(i%2) * time.Second).Format(time.RFC3339)
+	})}
+
+	first, err := imp.Import(t.Context(), ImportOptions{Identifier: "work"})
+	require.NoError(err)
+	assert.Equal(int64(120), first.MeetingsAdded)
+	assert.False(first.PartialCoverage)
+	state := lastNotionState(t, st, first.SourceID)
+	assert.Len(state.Known, 120)
+	assert.False(state.Coverage.HasMore)
+	require.Len(source.bounds, 3)
+	assert.True(source.bounds[0].IsZero())
+	assert.Equal(base.Add(-25*time.Minute), source.bounds[1])
+	assert.Equal(base.Add(-49*time.Minute), source.bounds[2])
+
+	source.bounds = nil
+	edited := source.query.Results[100]
+	edited.LastEditedTime = "2026-08-29T11:00:00Z"
+	source.query.Results[100] = edited
+	second, err := imp.Import(t.Context(), ImportOptions{Identifier: "work"})
+	require.NoError(err)
+	// The newest page is always refreshed; older notes only when edited.
+	assert.Equal(int64(maxQueryResults+1), second.MeetingsProcessed)
+	assert.Len(lastNotionState(t, st, second.SourceID).Known, 120)
 }
 
 func TestImporterHardFailureRetainsLastSuccessfulState(t *testing.T) {
@@ -839,7 +931,7 @@ func TestImporterKeepsLastReadableSnapshotWhenEvidenceExceedsLimit(t *testing.T)
 	assert.True(t, result.PartialCoverage)
 	raw, err := st.GetMessageRaw(id)
 	require.NoError(t, err)
-	assert.Equal(t, checksumBytes(before), checksumBytes(raw))
+	assert.Equal(t, sha256.Sum256(before), sha256.Sum256(raw))
 	body, err := st.GetMessageBodyText(t.Context(), id)
 	require.NoError(t, err)
 	assert.Contains(t, body, "summary content ")
@@ -1561,7 +1653,7 @@ func TestImporterArchivesMetadataWhileContentIsPending(t *testing.T) {
 	assert.Equal(int64(1), summary.MeetingsAdded)
 	state := lastNotionState(t, st, summary.SourceID)
 	require.Contains(state.Known, "meeting-1")
-	assert.NotEmpty(state.Known["meeting-1"].SnapshotSHA256)
+	assert.Equal(notionSnapshotVersion, state.Known["meeting-1"].SnapshotVersion)
 
 	var body string
 	require.NoError(st.DB().QueryRowContext(t.Context(), `
@@ -1925,4 +2017,127 @@ func TestImporterRetainsActionsWhenReplacementSectionFails(t *testing.T) {
 			assert.Equal(t, "Saved action", content.Actions[0].Title)
 		})
 	}
+}
+
+func TestImporterRefreshesCalendarMetadataPerMeeting(t *testing.T) {
+	st, source, imp := newImporterFixture(t)
+	source.pageSize = 2
+	source.query.Results = numberedMeetings(source, 3, func(i int) string {
+		return imp.now().Add(-time.Duration(i) * time.Minute).Format(time.RFC3339)
+	})
+	for i := range source.query.Results {
+		source.query.Results[i].MeetingNotes.CalendarEvent.EventID = fmt.Sprintf("event-%d", i)
+	}
+	opts := ImportOptions{Identifier: "work", AccountEmail: "original@example.com"}
+	first, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	// Simulate a pre-calendar cursor with unchanged raw evidence.
+	state := lastNotionState(t, st, first.SourceID)
+	for id, note := range state.Known {
+		note.CalendarOwner = nil
+		state.Known[id] = note
+	}
+	cursor, err := state.marshal()
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind("UPDATE sync_runs SET cursor_after = ? WHERE source_id = ?"), cursor, first.SourceID)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(t.Context(), "UPDATE messages SET metadata = NULL")
+	require.NoError(t, err)
+
+	for _, owner := range []string{"original@example.com", "corrected@example.com"} {
+		opts.AccountEmail = owner
+		opts.Limit = 1
+		limited, err := imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), limited.MeetingsUpdated)
+		opts.Limit = 0
+		rest, err := imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+		assert.Equal(t, int64(2), rest.MeetingsUpdated)
+		for i, meeting := range source.query.Results {
+			var raw string
+			require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(
+				"SELECT metadata FROM messages WHERE source_message_id = ?"), meeting.ID).Scan(&raw))
+			var metadata meetingMetadata
+			require.NoError(t, json.Unmarshal([]byte(raw), &metadata))
+			assert.Equal(t, owner, metadata.CalendarOwner)
+			assert.Equal(t, fmt.Sprintf("event-%d", i), metadata.CalendarEventID)
+		}
+	}
+}
+
+func TestDiscoveryCountsUniqueMeetingsAcrossOverlaps(t *testing.T) {
+	source := &fakeImportSource{fakeHydrationSource: completeHydrationSource(), pageSize: 3}
+	base := time.Date(2026, 8, 29, 9, 0, 0, 0, time.UTC)
+	source.query = &QueryResult{Results: numberedMeetings(source, 7, func(i int) string {
+		return base.Add(-time.Duration(i) * time.Minute).Format(time.RFC3339)
+	})}
+	imp := NewImporter(nil, source)
+	for _, tc := range []struct {
+		maxNotes, maxQueries, want int
+		partial                    bool
+	}{
+		{7, 3, 7, false},
+		{6, 3, 6, true},
+		{7, 2, 5, true},
+	} {
+		result, _, err := imp.discoverMeetings(t.Context(), tc.maxNotes, tc.maxQueries)
+		require.NoError(t, err)
+		require.Len(t, result.Results, tc.want)
+		assert.Equal(t, tc.partial, result.HasMore)
+		for i, meeting := range result.Results {
+			assert.Equal(t, source.query.Results[i].ID, meeting.ID)
+		}
+	}
+}
+
+func TestImporterLaterPageFailureRetainsCursor(t *testing.T) {
+	st, source, imp := newImporterFixture(t)
+	opts := ImportOptions{Identifier: "work"}
+	first, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	before := lastNotionState(t, st, first.SourceID)
+	source.query.HasMore = true
+	source.laterPageErr = errors.New("second page unavailable")
+	failed, err := imp.Import(t.Context(), opts)
+	require.ErrorIs(t, err, source.laterPageErr)
+	assert.Zero(t, failed.MeetingsProcessed)
+	assert.Equal(t, before, lastNotionState(t, st, first.SourceID))
+}
+
+func TestImporterRestoresOlderCalendarLinkAfterFailedAccountChange(t *testing.T) {
+	st, source, imp := newImporterFixture(t)
+	source.pageSize = 2
+	source.query.Results = numberedMeetings(source, 4, func(i int) string {
+		return imp.now().Add(-time.Duration(i) * time.Minute).Format(time.RFC3339)
+	})
+	source.query.Results[2].MeetingNotes.CalendarEvent.EventID = "event-a"
+	checkOwner := func(owner string) {
+		t.Helper()
+		var raw, link string
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), `
+			SELECT m.metadata, d.link_key FROM messages m
+			JOIN meeting_details d ON d.message_id = m.id
+			WHERE m.source_message_id = 'meeting-002'`).Scan(&raw, &link))
+		var metadata meetingMetadata
+		require.NoError(t, json.Unmarshal([]byte(raw), &metadata))
+		assert.Equal(t, owner, metadata.CalendarOwner)
+		assert.JSONEq(t, fmt.Sprintf(`["google_event_id",%q,"event-a",""]`, owner), link)
+	}
+	opts := ImportOptions{Identifier: "work", AccountEmail: "a@example.com"}
+	_, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	checkOwner(opts.AccountEmail)
+
+	opts.AccountEmail = "b@example.com"
+	source.blockErrs = map[string]error{"meeting-003": errors.New("last meeting unavailable")}
+	_, err = imp.Import(t.Context(), opts)
+	require.ErrorIs(t, err, source.blockErrs["meeting-003"])
+	checkOwner(opts.AccountEmail)
+
+	source.blockErrs = nil
+	opts.AccountEmail = "a@example.com"
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	checkOwner(opts.AccountEmail)
 }

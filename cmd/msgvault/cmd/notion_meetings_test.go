@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,7 +28,7 @@ func (fakeNotionProbe) RetrievePageMarkdown(_ context.Context, id string, _ bool
 	return &notionmeetings.MarkdownPage{Object: "page_markdown", ID: id, Raw: []byte(fmt.Sprintf(`{"object":"page_markdown","id":%q,"markdown":""}`, id))}, nil
 }
 
-func (f fakeNotionProbe) QueryMeetingNotes(context.Context, int) (*notionmeetings.QueryResult, error) {
+func (f fakeNotionProbe) QueryMeetingNotes(context.Context, int, time.Time) (*notionmeetings.QueryResult, error) {
 	return f.result, f.err
 }
 
@@ -266,4 +267,12 @@ func TestNotionSyncSummaryReportsPartialCoverage(t *testing.T) {
 	var out bytes.Buffer
 	writeNotionMeetingsSummary(&out, &notionmeetings.ImportSummary{PartialCoverage: true})
 	assert.Contains(t, out.String(), "  Coverage: partial\n")
+}
+
+func TestSyncNotionMeetingsRejectsNegativeLimit(t *testing.T) {
+	previous := syncNotionMeetingsLimit
+	t.Cleanup(func() { syncNotionMeetingsLimit = previous })
+	syncNotionMeetingsLimit = -1
+	err := syncNotionMeetingsCmd.RunE(nil, nil)
+	require.ErrorContains(t, err, "--limit must be zero or greater")
 }
