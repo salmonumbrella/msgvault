@@ -51,6 +51,22 @@ These cases stay strict:
   `msgvault add-synctech-sms-drive` fails at startup.
 - `msgvault update` also stays strict.
 
+## Draft attachment directories
+
+By default the daemon cannot attach local files. To allow files, set absolute
+directories on the daemon host and restart the daemon.
+
+```toml
+[drafts]
+attachment_roots = ["/srv/draft-exports"]
+```
+
+Choose a dedicated directory of approved files. Every caller allowed to compose,
+reply or edit an email draft can copy files from these directories into a
+mailbox. Keep secrets and unrelated documents elsewhere. Existing provider and
+sender grants still apply. The daemon accepts regular files only and limits new
+files to 10 MiB combined per request. See [draft attachments](/docs/cli-reference/#draft-attachments).
+
 ## Remote deletion consent
 
 Starting in v0.20.0, remote deletion is permanently opt-in. You can enable it

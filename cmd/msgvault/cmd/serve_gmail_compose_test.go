@@ -270,6 +270,7 @@ func TestGmailForwardRetainsAttachmentsThroughEdit(t *testing.T) {
 	f.client.updateDraft = &gmail.Draft{ID: draft.CurrentReceipt.GmailDraftID, Message: gmail.RawMessage{
 		ID: "edited-message", ThreadID: draft.CurrentReceipt.ThreadID,
 	}}
+	f.client.storeUpdate = true
 	_, err = f.lifecycle(t, api.CLIRunDraftEditCommand, draft, "new note")
 	require.NoError(err)
 	latest, err := f.store.GetGmailDraft(out.DraftID)
@@ -286,6 +287,27 @@ func TestGmailForwardRetainsAttachmentsThroughEdit(t *testing.T) {
 	assert.Equal([]byte("retained bytes"), edited.Attachments[0].Content)
 	assert.Contains(edited.BodyText, "Original text")
 	assert.Contains(edited.BodyText, "new note")
+
+	// A generated forward has no local-file marker, but the next edit
+	// still needs a fresh readback before reporting the retained file.
+	require.False(imaplib.HasDraftFiles(editedRaw))
+	f.client.storeUpdate = false
+	f.client.updateDraft = &gmail.Draft{ID: latest.CurrentReceipt.GmailDraftID, Message: gmail.RawMessage{
+		ID: "lost-file", ThreadID: latest.CurrentReceipt.ThreadID, Raw: gmailDraftTestRaw("another note", "new@example.test"),
+	}}
+	f.client.updateHook = func() { f.client.getDraft = f.client.updateDraft }
+	events, err = f.lifecycle(t, api.CLIRunDraftEditCommand, latest, "another note")
+	require.ErrorContains(err, "accepted_local_failed")
+	require.Len(events, 1)
+	var failure gmailDraftLifecycleOutput
+	require.NoError(json.Unmarshal([]byte(events[0].Data), &failure))
+	assert.Empty(failure.Attachments)
+	assert.Equal("lost-file", failure.PendingReplacementGmailMessageID)
+	pending, err := f.store.GetGmailDraft(out.DraftID)
+	require.NoError(err)
+	require.NotNil(pending.Pending)
+	assert.Equal(latest.CurrentReceipt, pending.CurrentReceipt)
+	assert.Equal("lost-file", pending.Pending.ReplacementGmailMessageID)
 }
 
 func TestGmailForwardRecoveryPreservesAttachmentCatalog(t *testing.T) {
@@ -427,6 +449,7 @@ func TestGmailForwardRecoveryPreservesAttachmentCatalog(t *testing.T) {
 			f.client.updateDraft = &gmail.Draft{ID: adopted.CurrentReceipt.GmailDraftID, Message: gmail.RawMessage{
 				ID: "post-recovery-edit", ThreadID: adopted.CurrentReceipt.ThreadID,
 			}}
+			f.client.storeUpdate = true
 			_, err = f.lifecycle(t, api.CLIRunDraftEditCommand, adopted, "after recovery note")
 			require.NoError(err)
 			edited, err := f.store.GetGmailDraft(out.DraftID)
@@ -557,6 +580,7 @@ func TestGmailForwardExternalAttachmentEditWhenSynced(t *testing.T) {
 		f.client.updateDraft = &gmail.Draft{ID: adopted.CurrentReceipt.GmailDraftID, Message: gmail.RawMessage{
 			ID: "post-adopt-edit", ThreadID: adopted.CurrentReceipt.ThreadID,
 		}}
+		f.client.storeUpdate = true
 		_, err = f.lifecycle(t, api.CLIRunDraftEditCommand, adopted, "revised after adopt")
 		require.NoError(err)
 		edited, err := f.store.GetGmailDraft(out.DraftID)

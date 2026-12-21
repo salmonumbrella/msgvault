@@ -4,9 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	stdmime "mime"
-	"mime/quotedprintable"
+	"mime/multipart"
 	"net/mail"
 	"strings"
 	"time"
@@ -57,7 +56,7 @@ func BuildCompose(options ComposeOptions, now time.Time, messageID string) (Repl
 	}
 	return renderPlainTextDraft(plainTextEnvelope{
 		From: []*mail.Address{from}, To: to, Cc: cc, Bcc: bcc,
-		Subject: options.Subject, MessageID: messageID,
+		Attachments: options.Attachments, Subject: options.Subject, MessageID: messageID,
 	}, options.Body, now)
 }
 
@@ -132,19 +131,34 @@ func renderPlainTextDraft(envelope plainTextEnvelope, body string, now time.Time
 		writeFoldedHeader(&raw, "References", formatMessageIDs(envelope.References))
 	}
 	writeHeader("MIME-Version", "1.0")
-	writeHeader("Content-Type", `text/plain; charset="utf-8"`)
-	writeHeader("Content-Transfer-Encoding", "quoted-printable")
-	raw.WriteString("\r\n")
-	qp := quotedprintable.NewWriter(&raw)
-	if _, err := io.WriteString(qp, body); err != nil {
-		return ReplyDraft{}, fmt.Errorf("encode draft body: %w", err)
-	}
-	if err := qp.Close(); err != nil {
-		return ReplyDraft{}, fmt.Errorf("close draft body: %w", err)
+	if len(envelope.Attachments) > 0 {
+		writer := multipart.NewWriter(&raw)
+		writeHeader(attachmentMarker, "1")
+		writeHeader("Content-Type", stdmime.FormatMediaType("multipart/mixed", map[string]string{"boundary": writer.Boundary()}))
+		raw.WriteString("\r\n")
+		if err := writeTextPart(writer, body); err != nil {
+			return ReplyDraft{}, err
+		}
+		if err := writeDraftFiles(writer, envelope.Attachments); err != nil {
+			return ReplyDraft{}, err
+		}
+		if err := writer.Close(); err != nil {
+			return ReplyDraft{}, fmt.Errorf("close draft multipart writer: %w", err)
+		}
+	} else {
+		writeHeader("Content-Type", `text/plain; charset="utf-8"`)
+		writeHeader("Content-Transfer-Encoding", "quoted-printable")
+		raw.WriteString("\r\n")
+		if err := writeQuotedPrintable(&raw, body); err != nil {
+			return ReplyDraft{}, err
+		}
 	}
 	parsed, err := msgmime.Parse(raw.Bytes())
 	if err != nil {
 		return ReplyDraft{}, fmt.Errorf("parse composed draft: %w", err)
+	}
+	if err := validateForwardParsedAttachments(parsed, envelope.Attachments); err != nil {
+		return ReplyDraft{}, err
 	}
 	return ReplyDraft{Raw: raw.Bytes(), Parsed: parsed}, nil
 }

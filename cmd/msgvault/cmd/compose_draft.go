@@ -22,6 +22,7 @@ func newDraftComposeCommand() *cobra.Command {
 	command.Flags().StringArray("cc", nil, "Cc recipient address, repeatable")
 	command.Flags().StringArray("bcc", nil, "Bcc recipient address, repeatable")
 	command.Flags().String("subject", "", "draft subject")
+	command.Flags().StringArray("attach", nil, "attach daemon file path[:filename] (repeatable, replaces files on edit)")
 	command.Flags().String("body", "", "draft body")
 	command.Flags().Int64("conversation", 0, "chat conversation for a local draft")
 	command.Flags().Int64("reply-to", 0, "archived chat message the local draft replies to")

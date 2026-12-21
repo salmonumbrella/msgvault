@@ -16,6 +16,7 @@ import (
 type draftComposeIntent struct {
 	draftLintOptions
 
+	Attach      []draftFileSpec
 	From        string
 	Account     string
 	SourceID    int64
@@ -121,6 +122,13 @@ func parseDraftComposeArgs(args []string) (draftComposeIntent, error) {
 				}
 				intent.Bcc = append(intent.Bcc, value)
 			}
+		case "attach":
+
+			spec, err := parseDraftAttachment(value, hasValue, &rest)
+			if err != nil {
+				return draftComposeIntent{}, draftReplyError("invalid_args", err)
+			}
+			intent.Attach = append(intent.Attach, spec)
 		case "strict", "validate-only":
 			if err := setDraftLintFlag(&intent.draftLintOptions, lintSeen, name, value, hasValue); err != nil {
 				return draftComposeIntent{}, err
@@ -172,11 +180,17 @@ func (a *storeAPIAdapter) runCLIComposeDraft(
 		return err
 	}
 	if intent.ConversationID != 0 {
+		if len(intent.Attach) > 0 {
+			return draftReplyError("invalid_args", errors.New("--attach requires an email draft"))
+		}
 		return a.runCLIChatDraftCreate(ctx, intent, req.Grant, emit)
 	}
 	if source, err := sourceops.ResolveExactOneContext(ctx, a.store, sourceops.Selector{
 		Account: intent.Account, SourceID: intent.SourceID, SourceIDSet: intent.SourceIDSet,
 	}); err == nil && source.SourceType == "beeper" {
+		if len(intent.Attach) > 0 {
+			return draftReplyError("invalid_args", errors.New("--attach requires an email draft"))
+		}
 		return a.runBeeperDraftCreate(ctx, req.Grant, intent, source, emit)
 	}
 	target, from, _, err := a.resolveDraftTarget(
@@ -185,7 +199,11 @@ func (a *storeAPIAdapter) runCLIComposeDraft(
 	if err != nil {
 		return err
 	}
-	draft, err := imaplib.BuildCompose(imaplib.ComposeOptions{
+	files, err := a.draftFiles(intent.Attach)
+	if err != nil {
+		return draftReplyError("invalid_attachment", err)
+	}
+	draft, err := imaplib.BuildCompose(imaplib.ComposeOptions{Attachments: files,
 		From: from, To: intent.To, Cc: intent.Cc, Bcc: intent.Bcc,
 		Subject: intent.Subject, Body: intent.Body,
 	}, time.Now(), "")
@@ -200,8 +218,10 @@ func (a *storeAPIAdapter) runCLIComposeDraft(
 		return err
 	}
 	target.lint = lint
-	if target.source.SourceType == sourceTypeGmail {
-		return a.runGmailNewDraft(ctx, target, draft, intent.JSON, emit)
-	}
-	return a.createDraft(ctx, target, draft, intent.JSON, emit)
+	return a.withDraftFiles(ctx, &target, draft, func(ctx context.Context) error {
+		if target.source.SourceType == sourceTypeGmail {
+			return a.runGmailNewDraft(ctx, target, draft, intent.JSON, emit)
+		}
+		return a.createDraft(ctx, target, draft, intent.JSON, emit)
+	})
 }

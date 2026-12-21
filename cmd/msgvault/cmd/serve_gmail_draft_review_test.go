@@ -33,6 +33,7 @@ type scriptedGmailDraftClient struct {
 	updateDraft    *gmail.Draft
 	updateErr      error
 	updateHook     func()
+	storeUpdate    bool
 	deleteErr      error
 	deleteHook     func()
 	sendAs         []gmail.SendAs
@@ -77,7 +78,7 @@ func (c *scriptedGmailDraftClient) GetDraft(context.Context, string) (*gmail.Dra
 	return c.getDraft, nil
 }
 
-func (c *scriptedGmailDraftClient) UpdateDraft(context.Context, string, []byte, string) (*gmail.Draft, error) {
+func (c *scriptedGmailDraftClient) UpdateDraft(_ context.Context, _ string, raw []byte, _ string) (*gmail.Draft, error) {
 	c.updateCalls++
 	if c.updateHook != nil {
 		c.updateHook()
@@ -87,6 +88,11 @@ func (c *scriptedGmailDraftClient) UpdateDraft(context.Context, string, []byte, 
 	}
 	if c.updateDraft == nil {
 		return nil, errors.New("test Gmail update was not configured")
+	}
+	if c.storeUpdate {
+		stored := *c.updateDraft
+		stored.Message.Raw = append([]byte(nil), raw...)
+		c.getDraft = &stored
 	}
 	return c.updateDraft, nil
 }
