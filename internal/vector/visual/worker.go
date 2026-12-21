@@ -17,8 +17,10 @@ type WorkerConfig struct {
 	ProviderTimeout time.Duration
 	LeaseDuration   time.Duration
 	RenewInterval   time.Duration
-	MaxBatchItems   int
-	Now             func() time.Time
+	// MaxBatchItems caps distinct provider inputs per request. Each input may
+	// carry multiple owner claims, all renewed and published separately.
+	MaxBatchItems int
+	Now           func() time.Time
 }
 
 type WorkerResult struct {
@@ -88,13 +90,31 @@ func NewWorker(
 // checks remain in the archive prepare/commit operations.
 func (w *Worker) Run(ctx context.Context, work []WorkItem) (result WorkerResult, runErr error) {
 	defer result.finalizeOutcomes()
-	for start := 0; start < len(work); start += w.config.MaxBatchItems {
-		end := min(start+w.config.MaxBatchItems, len(work))
-		if err := w.runBatch(ctx, work[start:end], &result); err != nil {
+	groups := groupVisualWork(work)
+	for start := 0; start < len(groups); start += w.config.MaxBatchItems {
+		end := min(start+w.config.MaxBatchItems, len(groups))
+		if err := w.runBatch(ctx, groups[start:end], &result); err != nil {
 			return result, w.releaseClaims(ctx, work, err)
 		}
 	}
 	return result, nil
+}
+
+// Revision covers the prepared media and context; provider configuration is
+// fixed within a run, so equal revisions can share inference across owners.
+func groupVisualWork(work []WorkItem) [][]WorkItem {
+	groups := make([][]WorkItem, 0)
+	byRevision := make(map[string]int)
+	for _, item := range work {
+		index, ok := byRevision[item.Document.Revision]
+		if !ok {
+			index = len(groups)
+			byRevision[item.Document.Revision] = index
+			groups = append(groups, nil)
+		}
+		groups[index] = append(groups[index], item)
+	}
+	return groups
 }
 
 func (w *Worker) releaseClaims(ctx context.Context, work []WorkItem, runErr error) error {
@@ -121,9 +141,13 @@ func (r *WorkerResult) finalizeOutcomes() {
 
 func (w *Worker) runBatch(
 	ctx context.Context,
-	work []WorkItem,
+	groups [][]WorkItem,
 	result *WorkerResult,
 ) (runErr error) {
+	var work []WorkItem
+	for _, group := range groups {
+		work = append(work, group...)
+	}
 	if len(work) == 0 {
 		return nil
 	}
@@ -183,10 +207,15 @@ func (w *Worker) runBatch(
 		return nil
 	}
 	work = live
-	documents := make([]DocumentInput, len(work))
+	groups = groupVisualWork(work)
+	representatives := make([]WorkItem, len(groups))
+	documents := make([]DocumentInput, len(groups))
+	for index, group := range groups {
+		representatives[index] = group[0]
+		documents[index] = group[0].Document
+	}
 	claims := make([]store.VisualWorkClaim, len(work))
 	for index := range work {
-		documents[index] = work[index].Document
 		claims[index] = work[index].Claim
 	}
 
@@ -222,22 +251,26 @@ func (w *Worker) runBatch(
 		// does not identify the offending document, and recording terminal
 		// outcomes for the whole batch would permanently exclude valid
 		// neighbors. Only a rejected SINGLETON is a durable decision.
-		if (errors.Is(err, ErrProviderBatchTooLarge) || errors.Is(err, ErrProviderRejected)) && len(work) > 1 {
-			middle := len(work) / 2
-			if err := w.runBatch(policyCtx, work[:middle], result); err != nil {
+		if (errors.Is(err, ErrProviderBatchTooLarge) || errors.Is(err, ErrProviderRejected)) && len(groups) > 1 {
+			middle := len(groups) / 2
+			if err := w.runBatch(policyCtx, groups[:middle], result); err != nil {
 				return err
 			}
-			return w.runBatch(policyCtx, work[middle:], result)
+			return w.runBatch(policyCtx, groups[middle:], result)
 		}
 		return w.recordProviderFailure(ctx, work, err, result)
 	}
-	ordered, usage, err := w.validateEmbeddings(work, embeddings)
+	ordered, usage, err := w.validateEmbeddings(representatives, embeddings)
 	if err != nil {
 		return w.recordProviderFailure(ctx, work, err, result)
 	}
 	mergeUsage(&result.Usage, usage)
+	vectors := make(map[string][]float32, len(groups))
+	for index, group := range groups {
+		vectors[group[0].Document.Revision] = ordered[index]
+	}
 	for index := range work {
-		if err := w.publish(ctx, work[index], tokens[index], previousTokens[index], ordered[index], result); err != nil {
+		if err := w.publish(ctx, work[index], tokens[index], previousTokens[index], vectors[work[index].Document.Revision], result); err != nil {
 			return err
 		}
 	}

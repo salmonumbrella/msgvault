@@ -26,6 +26,13 @@ func TestVisualColdPolicyOriginalReconciliationAuthority(t *testing.T) {
 			assertions := assert.New(t)
 
 			f, _, work := workerFixture(t, 2)
+			if duringRequest {
+				shared, _, r := sharedVisualFixture(t, 2, true)
+				reconciled, err := r.FullReconcile(t.Context())
+				require.NoError(t, err)
+				require.Len(t, reconciled.Work, 2)
+				f, work = shared, reconciled.Work
+			}
 			transition := func() {
 				require.NoError(t, f.Store.SetConversationPolicyOverride(t.Context(), f.Source.ID, "default-thread", conversationpolicy.Cold))
 				require.NoError(t, f.Store.SetConversationPolicyOverride(t.Context(), f.Source.ID, "default-thread", conversationpolicy.Full))
@@ -225,4 +232,22 @@ func TestVisualColdPolicyKitChecksRoomBeforeUpload(t *testing.T) {
 	_, err = provider.EmbedDocuments(ctx, []DocumentInput{item.Document})
 	require.ErrorIs(t, err, store.ErrConversationPolicyStale)
 	assert.Equal(t, int64(0), requests.Load(), "a Cold room's attachment must not be uploaded")
+}
+
+func TestVisualSharedInputSiblingPolicyDenial(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 4, true)
+	r.config.PageSize = 2
+	var denied int64
+	require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), `SELECT MAX(id) FROM messages`).Scan(&denied))
+	conversationID, err := f.Store.EnsureConversation(t.Context(), f.Source.ID, "denied", "Denied conversation")
+	require.NoError(t, err)
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE messages SET conversation_id = ? WHERE id = ?`), conversationID, denied)
+	require.NoError(t, err)
+	require.NoError(t, f.Store.SetConversationPolicyOverride(t.Context(), f.Source.ID, "denied", conversationpolicy.Cold))
+	reconciled, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, reconciled.Work, 3)
+	for _, item := range reconciled.Work {
+		assert.NotEqual(t, denied, item.Candidate.Owner.MessageID)
+	}
 }

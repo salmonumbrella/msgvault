@@ -974,3 +974,189 @@ func TestReplayClaimRacingLaterChangeDoesNotWedge(t *testing.T) {
 	publication := visualPublicationForMessage(t, f, generation.ID, messageID)
 	assert.Equal(store.VisualPublicationCurrent, publication.State)
 }
+
+func TestFullReconcileDiscoversSharedInputBeyondSeedPage(t *testing.T) {
+	_, _, r := sharedVisualFixture(t, 5, true)
+	r.config.PageSize = 2
+	reconciled, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, reconciled.Work, 5)
+	assert.Equal(t, int64(2), reconciled.CandidateOwners)
+}
+
+func TestReplayStaleSweepSharesRetryableInputAcrossOwners(t *testing.T) {
+	f, generation, r := sharedVisualFixture(t, 3, true)
+	r.config.PageSize = 2
+	initial, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, initial.Work, 3)
+	provider := &fakeVisualProvider{
+		callback: func(docs []DocumentInput) { require.Len(t, docs, 1) },
+		embed: func(context.Context, []DocumentInput) ([]EmbeddingResult, error) {
+			return nil, errors.New("temporary provider failure")
+		},
+	}
+	worker := newTestVisualWorker(t, f, provider, newFakeVisualBackend())
+	failed, err := worker.Run(t.Context(), initial.Work)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), failed.Retryable)
+	assert.Equal(t, 1, provider.callCount())
+	for _, item := range initial.Work {
+		publication := visualPublicationForMessage(t, f, generation.ID, item.Candidate.Owner.MessageID)
+		assert.Equal(t, OutcomeRetryable, publication.OutcomeKind)
+	}
+
+	completed, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, completed.Work)
+	consumer, err := f.Store.GetAttachmentChangeConsumer(t.Context(), r.config.ConsumerKey)
+	require.NoError(t, err)
+	require.True(t, consumer.ReconciliationComplete)
+	changes, err := f.Store.ListAttachmentChanges(t.Context(), r.config.ConsumerKey, r.config.PageSize)
+	require.NoError(t, err)
+	require.Empty(t, changes, "the retry must come from the stale sweep")
+
+	provider.embed = nil
+	retry, err := r.Replay(t.Context())
+	require.NoError(t, err)
+	require.Len(t, retry.Work, 3)
+	recovered, err := worker.Run(t.Context(), retry.Work)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), recovered.Published)
+	assert.Equal(t, 2, provider.callCount(), "one shared input on each pass")
+	for _, item := range initial.Work {
+		publication := visualPublicationForMessage(t, f, generation.ID, item.Candidate.Owner.MessageID)
+		assert.Equal(t, store.VisualPublicationCurrent, publication.State)
+	}
+}
+
+func TestRetryOwnerDoesNotDiscoverSiblings(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 5, true)
+	r.config.PageSize = 2
+	page, err := f.Store.ListVisualCandidates(t.Context(), store.VisualCandidateFilter{LimitMessages: 1})
+	require.NoError(t, err)
+	require.Len(t, page.Candidates, 1)
+	owner := page.Candidates[0].Owner
+	retry, err := r.RetryOwner(t.Context(), owner.MessageID, owner.BlobHash)
+	require.NoError(t, err)
+	require.Len(t, retry.Work, 1)
+	assert.Equal(t, owner, retry.Work[0].Candidate.Owner)
+}
+
+func TestFullReconcileSiblingsRequireEqualRevision(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 4, false)
+	r.config.PageSize = 2
+	_, err := f.Store.DB().ExecContext(t.Context(), `UPDATE messages SET subject = 'different' WHERE id = (SELECT MAX(id) FROM messages)`)
+	require.NoError(t, err)
+	result, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, result.Work, 3)
+	assert.Equal(t, result.Work[0].Document.Revision, result.Work[2].Document.Revision)
+}
+
+func TestFullReconcileSiblingUsesOnlyMatchingBlobAndScope(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 3, true)
+	r.config.PageSize = 2
+	r.config.SourceIDs = []int64{f.Source.ID}
+	outside := testVisualCandidate(t, f, "outside-scope", strings.Repeat("ab", 32))
+	source, err := f.Store.GetOrCreateSource("gmail", "outside@example.test")
+	require.NoError(t, err)
+	conversationID, err := f.Store.EnsureConversation(t.Context(), source.ID, "outside-thread", "Outside scope")
+	require.NoError(t, err)
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE messages SET source_id = ?, conversation_id = ? WHERE id = ?`), source.ID, conversationID, outside)
+	require.NoError(t, err)
+	var last int64
+	require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), `SELECT MAX(id) FROM messages WHERE source_id = `+strconv.FormatInt(f.Source.ID, 10)).Scan(&last))
+	require.NoError(t, f.Store.UpsertAttachmentRecord(t.Context(), last, store.AttachmentWrite{
+		Filename: "other.png", MIMEType: "image/png", ContentHash: strings.Repeat("cd", 32), StoragePath: "cd/" + strings.Repeat("cd", 32), Size: 10,
+		Role: store.AttachmentRoleStandalone, RoleSource: store.AttachmentRoleSourceImporterSemantics, SourcePartKey: "other",
+	}))
+	result, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, result.Work, 3)
+	for _, item := range result.Work {
+		assert.Equal(t, strings.Repeat("ab", 32), item.Candidate.Owner.BlobHash)
+	}
+}
+
+func TestReplaySharesInputAcrossOwners(t *testing.T) {
+	f, generation, r := sharedVisualFixture(t, 0, true)
+	r.config.PageSize = 2
+	_, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	for i := range 4 {
+		testVisualCandidate(t, f, "replay-shared-"+string(rune('a'+i)), strings.Repeat("ab", 32))
+	}
+	consumer, err := f.Store.GetAttachmentChangeConsumer(t.Context(), r.config.ConsumerKey)
+	require.NoError(t, err)
+	require.True(t, consumer.ReconciliationComplete)
+	result, err := r.Replay(t.Context())
+	require.NoError(t, err)
+	require.Len(t, result.Work, 4)
+	provider := &fakeVisualProvider{callback: func(docs []DocumentInput) { require.Len(t, docs, 1) }}
+	published, err := newTestVisualWorker(t, f, provider, newFakeVisualBackend()).Run(t.Context(), result.Work)
+	require.NoError(t, err)
+	assert.Equal(t, int64(4), published.Published)
+	// Replay acknowledges the remaining journal entries for current siblings.
+	replayed, err := r.Replay(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, replayed.Work)
+	assert.Equal(t, 1, provider.callCount())
+	highWater, err := f.Store.AttachmentChangeHighWater(t.Context())
+	require.NoError(t, err)
+	consumer, err = f.Store.GetAttachmentChangeConsumer(t.Context(), r.config.ConsumerKey)
+	require.NoError(t, err)
+	assert.Equal(t, highWater, consumer.LastSequence)
+	for _, item := range result.Work {
+		publication := visualPublicationForMessage(t, f, generation.ID, item.Candidate.Owner.MessageID)
+		assert.Equal(t, store.VisualPublicationCurrent, publication.State)
+	}
+}
+
+func TestFullReconcileSiblingsPastCurrentPrefix(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 9, true)
+	r.config.PageSize = 2
+	r.config.MaxScanPagesPerPass = 2
+	first, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, first.Work, 6)
+	for _, item := range first.Work {
+		publishReconciledWork(t, f, item)
+	}
+	r.config.MaxScanPagesPerPass = 1
+	var next ReconcileResult
+	for range 4 {
+		next, err = r.FullReconcile(t.Context())
+		require.NoError(t, err)
+		if len(next.Work) > 0 {
+			break
+		}
+	}
+	require.Len(t, next.Work, 3)
+}
+
+func TestFullReconcileSiblingBudget(t *testing.T) {
+	_, _, r := sharedVisualFixture(t, 5, true)
+	r.config.PageSize = 2
+	r.config.MaxScanPagesPerPass = 1
+	result, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, result.Work, 4) // Two seeds and at most two inspected siblings.
+}
+
+func TestFullReconcileSiblingBudgetComparesAllSeedRevisions(t *testing.T) {
+	f, _, r := sharedVisualFixture(t, 4, false)
+	r.config.PageSize = 2
+	r.config.MaxScanPagesPerPass = 1
+	page, err := f.Store.ListVisualCandidates(t.Context(), store.VisualCandidateFilter{})
+	require.NoError(t, err)
+	require.Len(t, page.Candidates, 4)
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE messages SET subject = CASE WHEN id IN (?, ?) THEN 'first' ELSE 'second' END`), page.Candidates[0].Owner.MessageID, page.Candidates[2].Owner.MessageID)
+	require.NoError(t, err)
+	result, err := r.FullReconcile(t.Context())
+	require.NoError(t, err)
+	require.Len(t, result.Work, 4)
+	assert.Equal(t, result.Work[0].Document.Revision, result.Work[2].Document.Revision)
+	assert.Equal(t, result.Work[1].Document.Revision, result.Work[3].Document.Revision)
+	assert.NotEqual(t, result.Work[0].Document.Revision, result.Work[1].Document.Revision)
+}

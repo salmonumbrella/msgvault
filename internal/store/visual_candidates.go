@@ -20,6 +20,8 @@ type VisualCandidateFilter struct {
 	LimitMessages  int
 	MessageIDs     []int64
 	MessageTypes   []string
+	// BlobHash restricts owners to one canonical content hash.
+	BlobHash string
 	// SourceIDs restricts candidates to these accounts; empty means every
 	// account.
 	SourceIDs []int64
@@ -71,6 +73,7 @@ func (s *Store) ListVisualCandidates(
 	ctx context.Context,
 	filter VisualCandidateFilter,
 ) (VisualCandidatePage, error) {
+	filter.BlobHash = strings.ToLower(strings.TrimSpace(filter.BlobHash))
 	messageIDs, hasMore, err := s.visualCandidateMessagePage(ctx, filter)
 	if err != nil || len(messageIDs) == 0 {
 		return VisualCandidatePage{HasMore: hasMore}, err
@@ -130,6 +133,9 @@ func (s *Store) ListVisualCandidates(
 			page.Counts.UnavailableOccurrences++
 			continue
 		}
+		if filter.BlobHash != "" && hash != filter.BlobHash {
+			continue
+		}
 		candidate.Owner.BlobHash = hash
 		candidate.Owner.MediaInputKey = VisualOriginalMediaInputKey
 		candidate.OccurrenceCount = 1
@@ -178,6 +184,11 @@ func (s *Store) visualCandidateMessagePage(
 	args := []any{filter.AfterMessageID}
 	where := `m.id > ? AND ` + (LiveMessagesWhere("m", true) + " AND " + FullMessageWhere("m")) + `
 		AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id)`
+	if filter.BlobHash != "" {
+		hashMatch, pathMatch := docbankAttachmentMatch("a", "?")
+		where += " AND m.id IN (SELECT a.message_id FROM attachments a WHERE " + hashMatch + " OR (" + pathMatch + "))"
+		args = append(args, filter.BlobHash, filter.BlobHash, filter.BlobHash)
+	}
 	if len(messageTypes) > 0 {
 		where += " AND LOWER(TRIM(m.message_type)) IN (" + sqlPlaceholders(len(messageTypes)) + ")"
 		for _, messageType := range messageTypes {

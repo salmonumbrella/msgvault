@@ -256,6 +256,9 @@ func (r *Reconciler) FullReconcile(ctx context.Context) (ReconcileResult, error)
 		if err := r.reconcileCandidates(ctx, page.Candidates, sourceFence, &result, true); err != nil {
 			return ReconcileResult{}, err
 		}
+		if err := r.claimSiblings(ctx, &result, sourceFence, true); err != nil {
+			return ReconcileResult{}, err
+		}
 		// Return one bounded page of claimed work to the caller for immediate
 		// provider execution. The next pass resumes from this page's start —
 		// its claimed owners have become AlreadyCurrent or carry durable
@@ -339,6 +342,15 @@ func (r *Reconciler) Replay(ctx context.Context) (ReconcileResult, error) {
 		if err := r.reconcileCandidates(ctx, candidates.Candidates, sourceFence, &result, true); err != nil {
 			return ReconcileResult{}, err
 		}
+		// Discover against a snapshot of all arrived owners without acknowledging
+		// their journal pages. Prepare and commit still reject later changes.
+		siblingFence, err := r.archive.AttachmentChangeHighWater(ctx)
+		if err != nil {
+			return ReconcileResult{}, err
+		}
+		if err := r.claimSiblings(ctx, &result, siblingFence, true); err != nil {
+			return ReconcileResult{}, err
+		}
 		if err := r.tombstoneMissingForMessages(ctx, messageIDs, candidates.Candidates, sourceFence, &result); err != nil {
 			return ReconcileResult{}, err
 		}
@@ -418,6 +430,9 @@ func (r *Reconciler) sweepStalePublications(ctx context.Context, result *Reconci
 	if err := r.reconcileCandidates(ctx, candidates.Candidates, sourceFence, result, false); err != nil {
 		return err
 	}
+	if err := r.claimSiblings(ctx, result, sourceFence, false); err != nil {
+		return err
+	}
 	return r.tombstoneMissingForMessages(ctx, messageIDs, candidates.Candidates, sourceFence, result)
 }
 
@@ -445,7 +460,6 @@ func (r *Reconciler) reconcileCandidates(
 			return fmt.Errorf("inspect visual candidate for message %d: %w",
 				candidate.Owner.MessageID, err)
 		}
-		owner := visualOwner(candidate.Owner)
 		if !eligibility.Eligible {
 			revision := rejectionRevision(candidate, eligibility.Reason, r.config)
 			kind := OutcomeTerminal
@@ -490,97 +504,192 @@ func (r *Reconciler) reconcileCandidates(
 			}
 			continue
 		}
-		var messageContext store.VisualMessageContext
-		var contentStamp *string
-		if !r.config.ContextPolicy.ExcludeContext {
-			var err error
-			messageContext, err = r.archive.GetVisualMessageContext(ctx, candidate.Owner.MessageID)
+		document, contentStamp, err := r.candidateDocument(ctx, candidate, eligibility.Media, sourceFence)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := r.reconcileDocument(ctx, candidate, document, contentStamp, sourceFence, result, skipRetryable); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Reconciler) candidateDocument(ctx context.Context, candidate store.VisualCandidate, media *MediaInput, sourceFence int64) (DocumentInput, *string, error) {
+	var messageContext store.VisualMessageContext
+	var contentStamp *string
+	if !r.config.ContextPolicy.ExcludeContext {
+		var err error
+		messageContext, err = r.archive.GetVisualMessageContext(ctx, candidate.Owner.MessageID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return DocumentInput{}, nil, sql.ErrNoRows
+			}
+			return DocumentInput{}, nil, err
+		}
+		contentStamp = &messageContext.ContentStamp
+	}
+	document, _, err := AssembleDocument(AssembleRequest{
+		Owner: visualOwner(candidate.Owner), Media: media,
+		Context: MessageContext{
+			Subject: messageContext.Subject, Body: messageContext.Body,
+			MessageType: messageContext.MessageType, Filename: candidate.Filename,
+		},
+		Role: candidate.Role, SourceSequence: sourceFence, Policy: r.config.ContextPolicy,
+	})
+	if err != nil {
+		return DocumentInput{}, nil, err
+	}
+	return document, contentStamp, nil
+}
+
+func (r *Reconciler) reconcileDocument(ctx context.Context, candidate store.VisualCandidate, document DocumentInput, contentStamp *string, sourceFence int64, result *ReconcileResult, skipRetryable bool) error {
+	publication, getErr := r.archive.GetVisualPublication(ctx, r.config.GenerationID, candidate.Owner)
+	if getErr == nil && publication.State == store.VisualPublicationCurrent &&
+		publication.PublishedRevision == document.Revision {
+		result.AlreadyCurrent++
+		return nil
+	}
+	// A durable terminal provider decision for this exact document
+	// revision is converged: re-claiming would resubmit — and re-bill —
+	// the same media every pass and hold reconciliation open forever.
+	// Any context or media change produces a different revision and
+	// falls through to a fresh claim.
+	if getErr == nil && publication.OutcomeKind == OutcomeTerminal &&
+		publication.PreparedRevision == document.Revision {
+		result.Terminal++
+		return nil
+	}
+	// During the baseline scan, a durable retryable outcome for this
+	// exact revision counts as evaluated so the cursor advances past it:
+	// re-claiming immediately would hammer a persistently failing
+	// provider every pass while starving every later owner. The
+	// post-completion stale sweep (skipRetryable=false) owns retries.
+	if skipRetryable && getErr == nil && publication.OutcomeKind == OutcomeRetryable &&
+		publication.PreparedRevision == document.Revision {
+		result.Retryable++
+		return nil
+	}
+	if getErr != nil && !errors.Is(getErr, sql.ErrNoRows) {
+		return getErr
+	}
+	// The journal holds a later change for this owner: that page
+	// reconciles it. A claim fenced here is refused at prepare on every
+	// pass, and the page would never be acknowledged.
+	journaled, err := r.archive.VisualOwnerChangedAfter(ctx, candidate.Owner, sourceFence)
+	if err != nil {
+		return err
+	}
+	if journaled {
+		return nil
+	}
+	claim, acquired, err := r.claimWithStamp(ctx, candidate.Owner, document.Revision,
+		sourceFence, contentStamp)
+	if err != nil {
+		return err
+	}
+	if !acquired {
+		result.ActiveClaims++
+		return nil
+	}
+	if getErr == nil && publication.PublishedRevision == document.Revision &&
+		publication.CurrentVectorToken != "" {
+		err := r.archive.RestoreVisualPublication(ctx, store.PreparedVisualPublication{
+			Claim: claim, RepresentativeAttachmentID: candidate.RepresentativeAttachmentID,
+			Role: candidate.Role, RoleSource: candidate.RoleSource,
+		}, publication.CurrentVectorToken)
+		if err == nil {
+			result.AlreadyCurrent++
+			return nil
+		}
+		if !errors.Is(err, store.ErrVisualSourceChanged) &&
+			!errors.Is(err, store.ErrVisualClaimLost) &&
+			!errors.Is(err, store.ErrVisualOwnerMissing) {
+			return err
+		}
+		return nil
+	}
+	result.Claimed++
+	result.Work = append(result.Work, WorkItem{Candidate: candidate, Document: document, Claim: claim, policyContext: ctx})
+	return nil
+}
+
+func (r *Reconciler) claimSiblings(ctx context.Context, result *ReconcileResult, sourceFence int64, skipRetryable bool) error {
+	budget := r.config.PageSize * r.maxScanPages()
+	seen := make(map[store.VisualOwner]bool)
+	byBlob := make(map[string][]WorkItem)
+	var blobs []string
+	for _, item := range result.Work {
+		seen[item.Candidate.Owner] = true
+		hash := item.Candidate.Owner.BlobHash
+		if len(byBlob[hash]) == 0 {
+			blobs = append(blobs, hash)
+		}
+		byBlob[hash] = append(byBlob[hash], item)
+	}
+	for _, hash := range blobs {
+		seeds := byBlob[hash]
+		revisions := make(map[string]bool)
+		// The ordinary scan owns the earlier prefix. Start at the first
+		// claimed seed so current owners and earlier context mismatches do
+		// not consume the discovery budget again on each pass.
+		after := seeds[0].Candidate.Owner.MessageID
+		var media *MediaInput
+		for _, seed := range seeds {
+			after = min(after, seed.Candidate.Owner.MessageID)
+			revisions[seed.Document.Revision] = true
+		}
+		for _, part := range seeds[0].Document.Parts {
+			if part.Media != nil {
+				media = part.Media
+				break
+			}
+		}
+		for budget > 0 {
+			page, err := r.archive.ListVisualCandidates(ctx, store.VisualCandidateFilter{BlobHash: hash, AfterMessageID: after, LimitMessages: min(budget, 1000), MessageTypes: r.config.MessageTypes, SourceIDs: r.config.SourceIDs})
 			if err != nil {
+				return err
+			}
+			for _, candidate := range page.Candidates {
+				if seen[candidate.Owner] {
+					continue
+				}
+				if budget == 0 {
+					break
+				}
+				budget--
+				seen[candidate.Owner] = true
+				// Compare every seed revision in one scan of this blob; each
+				// candidate's context is read at most once per pass.
+				document, stamp, err := r.candidateDocument(ctx, candidate, media, sourceFence)
 				if errors.Is(err, sql.ErrNoRows) {
 					continue
 				}
-				return err
+				if err != nil {
+					return err
+				}
+				if !revisions[document.Revision] {
+					continue
+				}
+				sibling := ReconcileResult{}
+				if err := r.reconcileDocument(ctx, candidate, document, stamp, sourceFence, &sibling, skipRetryable); err != nil {
+					return err
+				}
+				result.Claimed += sibling.Claimed
+				result.Work = append(result.Work, sibling.Work...)
 			}
-			contentStamp = &messageContext.ContentStamp
-		}
-		document, _, err := AssembleDocument(AssembleRequest{
-			Owner: owner, Media: eligibility.Media,
-			Context: MessageContext{
-				Subject: messageContext.Subject, Body: messageContext.Body,
-				MessageType: messageContext.MessageType, Filename: candidate.Filename,
-			},
-			Role: candidate.Role, SourceSequence: sourceFence, Policy: r.config.ContextPolicy,
-		})
-		if err != nil {
-			return err
-		}
-		publication, getErr := r.archive.GetVisualPublication(ctx, r.config.GenerationID, candidate.Owner)
-		if getErr == nil && publication.State == store.VisualPublicationCurrent &&
-			publication.PublishedRevision == document.Revision {
-			result.AlreadyCurrent++
-			continue
-		}
-		// A durable terminal provider decision for this exact document
-		// revision is converged: re-claiming would resubmit — and re-bill —
-		// the same media every pass and hold reconciliation open forever.
-		// Any context or media change produces a different revision and
-		// falls through to a fresh claim.
-		if getErr == nil && publication.OutcomeKind == OutcomeTerminal &&
-			publication.PreparedRevision == document.Revision {
-			result.Terminal++
-			continue
-		}
-		// During the baseline scan, a durable retryable outcome for this
-		// exact revision counts as evaluated so the cursor advances past it:
-		// re-claiming immediately would hammer a persistently failing
-		// provider every pass while starving every later owner. The
-		// post-completion stale sweep (skipRetryable=false) owns retries.
-		if skipRetryable && getErr == nil && publication.OutcomeKind == OutcomeRetryable &&
-			publication.PreparedRevision == document.Revision {
-			result.Retryable++
-			continue
-		}
-		if getErr != nil && !errors.Is(getErr, sql.ErrNoRows) {
-			return getErr
-		}
-		// The journal holds a later change for this owner: that page
-		// reconciles it. A claim fenced here is refused at prepare on every
-		// pass, and the page would never be acknowledged.
-		journaled, err := r.archive.VisualOwnerChangedAfter(ctx, candidate.Owner, sourceFence)
-		if err != nil {
-			return err
-		}
-		if journaled {
-			continue
-		}
-		claim, acquired, err := r.claimWithStamp(ctx, candidate.Owner, document.Revision,
-			sourceFence, contentStamp)
-		if err != nil {
-			return err
-		}
-		if !acquired {
-			result.ActiveClaims++
-			continue
-		}
-		if getErr == nil && publication.PublishedRevision == document.Revision &&
-			publication.CurrentVectorToken != "" {
-			err := r.archive.RestoreVisualPublication(ctx, store.PreparedVisualPublication{
-				Claim: claim, RepresentativeAttachmentID: candidate.RepresentativeAttachmentID,
-				Role: candidate.Role, RoleSource: candidate.RoleSource,
-			}, publication.CurrentVectorToken)
-			if err == nil {
-				result.AlreadyCurrent++
-				continue
+			// Non-authoritative occurrences can produce an empty owner page.
+			if len(page.Candidates) == 0 {
+				budget -= min(budget, 1000)
 			}
-			if !errors.Is(err, store.ErrVisualSourceChanged) &&
-				!errors.Is(err, store.ErrVisualClaimLost) &&
-				!errors.Is(err, store.ErrVisualOwnerMissing) {
-				return err
+			if !page.HasMore {
+				break
 			}
-			continue
+			after = page.NextAfterMessageID
 		}
-		result.Claimed++
-		result.Work = append(result.Work, WorkItem{Candidate: candidate, Document: document, Claim: claim, policyContext: ctx})
 	}
 	return nil
 }
