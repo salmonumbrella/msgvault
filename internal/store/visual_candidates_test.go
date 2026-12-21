@@ -211,6 +211,8 @@ func TestVisualCandidateBlobFilterPagesHashAndCASOwners(t *testing.T) {
 	f := storetest.New(t)
 	hash := strings.Repeat("ab", 32)
 	first := f.CreateMessage("hash-owner")
+	unrelated := f.CreateMessage("other-blob-owner")
+	writeVisualAttachment(t, f, unrelated, "other", strings.Repeat("cd", 32), "", store.AttachmentRoleStandalone, store.AttachmentRoleSourceImporterSemantics)
 	second := f.CreateMessage("cas-owner")
 	writeVisualAttachment(t, f, first, "shared", strings.ToUpper(hash), "", store.AttachmentRoleStandalone, store.AttachmentRoleSourceImporterSemantics)
 	writeVisualAttachment(t, f, first, "other", strings.Repeat("cd", 32), "", store.AttachmentRoleStandalone, store.AttachmentRoleSourceImporterSemantics)

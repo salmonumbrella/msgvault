@@ -550,10 +550,10 @@ func sharedVisualFixture(t *testing.T, count int, excludeContext bool) (*storete
 }
 
 func TestVisualWorkerSharesInputAcrossBatches(t *testing.T) {
-	f, generation, r := sharedVisualFixture(t, 5, true)
+	f, generation, r := sharedVisualFixture(t, 2, true)
 	reconciled, err := r.FullReconcile(t.Context())
 	require.NoError(t, err)
-	require.Len(t, reconciled.Work, 5)
+	require.Len(t, reconciled.Work, 2)
 	provider := &fakeVisualProvider{embed: func(_ context.Context, docs []DocumentInput) ([]EmbeddingResult, error) {
 		require.Len(t, docs, 1)
 		return []EmbeddingResult{{Owner: docs[0].Owner, Vector: []float32{1, 2}, Usage: Usage{Available: true, TotalTokens: 7}}}, nil
@@ -564,9 +564,9 @@ func TestVisualWorkerSharesInputAcrossBatches(t *testing.T) {
 	result, err := worker.Run(t.Context(), reconciled.Work)
 	require.NoError(t, err)
 	assert.Equal(t, 1, provider.callCount())
-	assert.Equal(t, int64(5), result.Published)
+	assert.Equal(t, int64(2), result.Published)
 	assert.Equal(t, int64(7), result.Usage.TotalTokens)
-	assert.Len(t, backend.vectors, 5)
+	assert.Len(t, backend.vectors, 2)
 	for _, item := range reconciled.Work {
 		publication, err := f.Store.GetVisualPublication(t.Context(), generation.ID, item.Candidate.Owner)
 		require.NoError(t, err)

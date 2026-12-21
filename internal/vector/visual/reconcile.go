@@ -256,7 +256,7 @@ func (r *Reconciler) FullReconcile(ctx context.Context) (ReconcileResult, error)
 		if err := r.reconcileCandidates(ctx, page.Candidates, sourceFence, &result, true); err != nil {
 			return ReconcileResult{}, err
 		}
-		if err := r.claimSiblings(ctx, &result, sourceFence); err != nil {
+		if err := r.claimSiblings(ctx, &result, sourceFence, true); err != nil {
 			return ReconcileResult{}, err
 		}
 		// Return one bounded page of claimed work to the caller for immediate
@@ -348,7 +348,7 @@ func (r *Reconciler) Replay(ctx context.Context) (ReconcileResult, error) {
 		if err != nil {
 			return ReconcileResult{}, err
 		}
-		if err := r.claimSiblings(ctx, &result, siblingFence); err != nil {
+		if err := r.claimSiblings(ctx, &result, siblingFence, true); err != nil {
 			return ReconcileResult{}, err
 		}
 		if err := r.tombstoneMissingForMessages(ctx, messageIDs, candidates.Candidates, sourceFence, &result); err != nil {
@@ -430,6 +430,9 @@ func (r *Reconciler) sweepStalePublications(ctx context.Context, result *Reconci
 	if err := r.reconcileCandidates(ctx, candidates.Candidates, sourceFence, result, false); err != nil {
 		return err
 	}
+	if err := r.claimSiblings(ctx, result, sourceFence, false); err != nil {
+		return err
+	}
 	return r.tombstoneMissingForMessages(ctx, messageIDs, candidates.Candidates, sourceFence, result)
 }
 
@@ -501,7 +504,14 @@ func (r *Reconciler) reconcileCandidates(
 			}
 			continue
 		}
-		if err := r.reconcileEligible(ctx, candidate, eligibility.Media, "", sourceFence, result, skipRetryable); err != nil {
+		document, contentStamp, err := r.candidateDocument(ctx, candidate, eligibility.Media, sourceFence)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := r.reconcileDocument(ctx, candidate, document, contentStamp, sourceFence, result, skipRetryable); err != nil {
 			return err
 		}
 	}
@@ -534,20 +544,6 @@ func (r *Reconciler) candidateDocument(ctx context.Context, candidate store.Visu
 		return DocumentInput{}, nil, err
 	}
 	return document, contentStamp, nil
-}
-
-func (r *Reconciler) reconcileEligible(ctx context.Context, candidate store.VisualCandidate, media *MediaInput, wantedRevision string, sourceFence int64, result *ReconcileResult, skipRetryable bool) error {
-	document, contentStamp, err := r.candidateDocument(ctx, candidate, media, sourceFence)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if wantedRevision != "" && document.Revision != wantedRevision {
-		return nil
-	}
-	return r.reconcileDocument(ctx, candidate, document, contentStamp, sourceFence, result, skipRetryable)
 }
 
 func (r *Reconciler) reconcileDocument(ctx context.Context, candidate store.VisualCandidate, document DocumentInput, contentStamp *string, sourceFence int64, result *ReconcileResult, skipRetryable bool) error {
@@ -621,7 +617,7 @@ func (r *Reconciler) reconcileDocument(ctx context.Context, candidate store.Visu
 	return nil
 }
 
-func (r *Reconciler) claimSiblings(ctx context.Context, result *ReconcileResult, sourceFence int64) error {
+func (r *Reconciler) claimSiblings(ctx context.Context, result *ReconcileResult, sourceFence int64, skipRetryable bool) error {
 	budget := r.config.PageSize * r.maxScanPages()
 	seen := make(map[store.VisualOwner]bool)
 	byBlob := make(map[string][]WorkItem)
@@ -679,7 +675,7 @@ func (r *Reconciler) claimSiblings(ctx context.Context, result *ReconcileResult,
 					continue
 				}
 				sibling := ReconcileResult{}
-				if err := r.reconcileDocument(ctx, candidate, document, stamp, sourceFence, &sibling, true); err != nil {
+				if err := r.reconcileDocument(ctx, candidate, document, stamp, sourceFence, &sibling, skipRetryable); err != nil {
 					return err
 				}
 				result.Claimed += sibling.Claimed
