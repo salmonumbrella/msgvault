@@ -101,7 +101,7 @@ func TestReplyTargetArchiveIdentity(t *testing.T) {
 		changed := strings.Replace(saved.String, `"`+field+`"`, `"missing"`, 1)
 		require.NoError(t, st.SetMessageMetadataContext(ctx, id, sql.NullString{String: changed, Valid: true}))
 		_, err = ResolveReplyTarget(ctx, st, id)
-		assert.Error(t, err, field)
+		require.Error(t, err, field)
 	}
 	require.NoError(t, st.SetMessageMetadataContext(ctx, id, saved))
 	source, err := st.GetOrCreateSourceContext(ctx, SourceType, "1")
@@ -121,7 +121,7 @@ func TestReplyTargetArchiveIdentity(t *testing.T) {
 	assert.Equal(t, "top-level timeline comment", got.Destination)
 	require.NoError(t, st.MarkMessageDeletedBySourceMessageID(ctx, source.ID, false, "issue:20"))
 	_, err = ResolveReplyTarget(ctx, st, id)
-	assert.ErrorIs(t, err, store.ErrMessageNotFound)
+	require.ErrorIs(t, err, store.ErrMessageNotFound)
 
 	for _, tc := range []struct{ platform, account string }{{messageimport.SourceType, "2"}, {SourceType, "login"}} {
 		other, err := st.GetOrCreateSourceContext(ctx, tc.platform, tc.account)
@@ -154,7 +154,7 @@ func TestReplyTargetRejectsInvalidThreadState(t *testing.T) {
 	}
 	for _, key := range []string{"discussion_comment:C2", "discussion_comment:C3"} {
 		_, err := ResolveReplyTarget(ctx, st, ids[key])
-		assert.ErrorContains(t, err, "top-level Discussion comment")
+		require.ErrorContains(t, err, "top-level Discussion comment")
 	}
 	id := ids["discussion:D1"]
 	source, err := st.GetOrCreateSourceContext(ctx, SourceType, "1")
