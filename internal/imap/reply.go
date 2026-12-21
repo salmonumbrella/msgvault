@@ -388,7 +388,7 @@ func writeFoldedHeader(raw *bytes.Buffer, name, value string) {
 // BuildDraftReplacement keeps the envelope and thread headers of a plain-text
 // draft while replacing its body and assigning a new Date and Message-ID.
 func BuildDraftReplacement(currentRaw []byte, body string, now time.Time, messageID string) (ReplyDraft, error) {
-	return buildDraftReplacement(currentRaw, body, now, messageID, nil)
+	return BuildIMAPDraftReplacement(currentRaw, body, now, messageID)
 }
 
 func buildDraftReplacement(currentRaw []byte, body string, now time.Time, messageID string, files []ForwardAttachment) (ReplyDraft, error) {
@@ -404,9 +404,6 @@ func buildDraftReplacement(currentRaw []byte, body string, now time.Time, messag
 	}
 	if err := validateSingletonHeaders(message.Header); err != nil {
 		return ReplyDraft{}, err
-	}
-	if marker := message.Header.Get(attachmentMarker); marker != "" && marker != "1" {
-		return ReplyDraft{}, errors.New("unsupported draft attachment version")
 	}
 	mixed := false
 	contentType := message.Header.Get("Content-Type")

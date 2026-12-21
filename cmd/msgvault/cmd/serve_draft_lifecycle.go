@@ -551,8 +551,10 @@ func (a *storeAPIAdapter) runCLIDraftLifecycle(
 		if buildErr != nil {
 			return draftReplyError("invalid_draft", buildErr)
 		}
-		if _, err := a.forwardDraftAttachmentWrites(ctx, draft.CurrentMessageID, replacement); len(intent.Attach) == 0 && err != nil {
-			return draftReplyError("invalid_draft", err)
+		if len(intent.Attach) == 0 {
+			if _, err := a.forwardDraftAttachmentWrites(ctx, draft.CurrentMessageID, replacement); err != nil {
+				return draftReplyError("invalid_draft", err)
+			}
 		}
 		lint, done, lintErr := a.gateDraftLint(emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement), intent.draftLintOptions, intent.JSON, emit)
 		if done || lintErr != nil {
