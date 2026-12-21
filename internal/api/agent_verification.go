@@ -231,6 +231,11 @@ func (s *Server) maskMessageDetail(r *http.Request, msg *query.MessageDetail) {
 		content := messageVerificationContent(msg.Subject, msg.Snippet, msg.ConversationTitle, msg.BodyText, msg.BodyHTML, len(msg.Attachments), func(i int) string { return msg.Attachments[i].Filename })
 		if verification.Is(content) || mailrecords.WithholdsImported(content, msg.ImportedRecords) {
 			msg.Subject, msg.Snippet, msg.ConversationTitle, msg.BodyText, msg.BodyHTML = verification.Masked, verification.Masked, verification.Masked, verification.Masked, ""
+			for _, addresses := range [][]query.Address{msg.From, msg.To, msg.Cc, msg.Bcc} {
+				for i := range addresses {
+					addresses[i].ParticipantID = 0
+				}
+			}
 			msg.ImportedRecords = nil
 			for i := range msg.Attachments {
 				msg.Attachments[i].Filename = verification.Masked
