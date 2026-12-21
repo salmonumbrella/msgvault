@@ -73,15 +73,12 @@ func DecodeICS(raw, metadata []byte, calendarZone string) (Event, bool, error) {
 		return Event{}, false, nil
 	}
 	// A MIME-only cancellation can omit both METHOD and DTSTART in retained raw.
-	components, err := parseICS(raw, "", calendarZone, icsOptions{retainedCancellation: meta.Status == "cancelled"})
+	component, err := storedICSComponent(raw, calendarZone, icsOptions{retainedCancellation: meta.Status == "cancelled"})
 	if err != nil {
 		return Event{}, false, err
 	}
-	if len(components) != 1 {
-		return Event{}, false, errors.New("stored ICS requires one VEVENT")
-	}
-	e := components[0].Event
-	e.ICalUID = components[0].UID
+	e := component.Event
+	e.ICalUID = component.UID
 	if meta.Status != "" {
 		e.Status = meta.Status
 		if e.Status == "cancelled" && e.Kind == kindException {
@@ -127,14 +124,19 @@ type icsOptions struct {
 // ICSBriefAttendees distinguishes absent PARTSTAT from explicit NEEDS-ACTION.
 // Ordinary calendar reads keep the RFC 5545 default for absent PARTSTAT.
 func ICSBriefAttendees(raw []byte, calendarZone string) ([]Attendee, error) {
-	components, err := parseICS(raw, "", calendarZone, icsOptions{preserveMissingResponse: true})
+	component, err := storedICSComponent(raw, calendarZone, icsOptions{preserveMissingResponse: true})
+	return component.Event.Attendees, err
+}
+
+func storedICSComponent(raw []byte, calendarZone string, opts icsOptions) (ICSComponent, error) {
+	components, err := parseICS(raw, "", calendarZone, opts)
 	if err != nil {
-		return nil, err
+		return ICSComponent{}, err
 	}
 	if len(components) != 1 {
-		return nil, errors.New("stored ICS requires one VEVENT")
+		return ICSComponent{}, errors.New("stored ICS requires one VEVENT")
 	}
-	return components[0].Event.Attendees, nil
+	return components[0], nil
 }
 
 func parseICS(raw []byte, method, calendarZone string, opts icsOptions) (out []ICSComponent, err error) {

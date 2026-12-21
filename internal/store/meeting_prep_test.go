@@ -400,6 +400,14 @@ func TestPrepareMeetingServiceContacts(t *testing.T) {
 		assert.True(t, matches["person@example.com"].people[want])
 		assert.Len(t, matches, n)
 		assert.Equal(t, 2, strings.Count(trace.String(), "normalization NOT IN"))
+
+		// Both service lookups must still filter ordinary addresses in SQL
+		// when the invitation exceeds the bind budget.
+		for line := range strings.SplitSeq(trace.String(), "\n") {
+			if strings.Contains(line, "normalization NOT IN") {
+				assert.Contains(t, line, "LOWER(TRIM(original_value")
+			}
+		}
 	}
 }
 
@@ -437,6 +445,37 @@ func TestPrepareMeetingGoogleCalendarSelf(t *testing.T) {
 	}
 }
 
+func TestPrepareMeetingSelfEvidence(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	ctx := t.Context()
+	raw := meetingInvitation([]string{
+		`{"email":"alias@other.example","self":true,"responseStatus":"declined"}`,
+		`{"email":"guest@other.example"}`,
+	})
+	data, id := calendarFixture(t, st, "event-example", raw)
+	source := data.Message.SourceID
+	require.NoError(t, st.AddAccountIdentity(source, "+12025550123", "manual"))
+	read := func(config string) MeetingPrep {
+		t.Helper()
+		require.NoError(t, st.UpdateSourceSyncConfig(ctx, source, config))
+		p, err := st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d", id), false)
+		require.NoError(t, err)
+		return p
+	}
+	assert.Equal(t, "declined_by_owner", read(`{}`).Skipped)
+	assert.Equal(t, 1, read(`{"calendar_id":"shared@other.example"}`).Excluded.DeclinedGuests)
+
+	require.NoError(t, st.AddAccountIdentity(source, "me@team.example", "manual"))
+	require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(strings.Replace(raw, "declined", "accepted", 1)), "gcal_json"))
+	const primary = `{"primary":true,"calendar_id":"alias@other.example","account_email":"me@team.example"}`
+	p := read(primary)
+	assert.Equal(t, 1, p.Excluded.Owners)
+	require.Len(t, p.External, 1)
+	assert.Equal(t, "guest@other.example", p.External[0].Email)
+	require.NoError(t, st.AddAccountIdentity(source, "alias@other.example", "manual"))
+	assert.Equal(t, "internal_only", read(primary).Decision)
+}
+
 func TestPrepareMeetingBatchesOwnerReads(t *testing.T) {
 	st := newRFC822IDBackfillBackendStore(t)
 	owner := inferencePerson(t, st, "account@team.example")
@@ -459,6 +498,43 @@ func TestPrepareMeetingBatchesOwnerReads(t *testing.T) {
 	assert.Len(t, p.External, 500)
 	assert.Empty(t, p.CardRefs)
 	assert.Equal(t, 1, strings.Count(strings.ToLower(trace.String()), "person_participants"))
+}
+
+func TestPrepareMeetingAliasReplies(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	ctx := t.Context()
+	data, id := calendarFixture(t, st, "event-example", calendarRaw)
+	require.NoError(t, st.AddAccountIdentity(data.Message.SourceID, "me@team.example", "manual"))
+	guest := inferencePerson(t, st, "guest@outside.example")
+	_, err := st.AddPersonContactPointContext(ctx, guest.ID, PersonContactPointInput{
+		AddressKind: ContactAddressEmail, OriginalValue: "guest@team.example", Envelope: ValueEnvelopeInput{Source: ProvenanceUser},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct{ internal, external string }{
+		{"tentative", "unknown"}, {"declined", "needsAction"},
+	} {
+		work := fmt.Sprintf(`{"email":"guest@team.example","responseStatus":%q}`, tc.internal)
+		other := fmt.Sprintf(`{"email":"guest@outside.example","responseStatus":%q}`, tc.external)
+		for _, pair := range [][]string{{work, other}, {other, work}} {
+			require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(meetingInvitation(pair)), "gcal_json"))
+			for _, include := range []bool{false, true} {
+				p, err := st.PrepareMeetingContext(ctx, fmt.Sprintf("evt:%d", id), include)
+				require.NoError(t, err)
+				assert.Equal(t, 1, p.Excluded.Duplicates)
+				assert.Empty(t, p.Internal)
+				if tc.internal == "declined" {
+					assert.Equal(t, 1, p.Excluded.DeclinedGuests)
+					assert.Equal(t, "no_eligible_people", p.Decision)
+					assert.Empty(t, p.CardRefs)
+					continue
+				}
+				require.Len(t, p.External, 1)
+				assert.Equal(t, "guest@outside.example", p.External[0].Email)
+				assert.Equal(t, "tentative", p.External[0].RSVP)
+				assert.Equal(t, []string{fmt.Sprintf("person:%d", guest.ID)}, p.CardRefs)
+			}
+		}
+	}
 }
 
 func TestPrepareMeetingDuplicateReplies(t *testing.T) {

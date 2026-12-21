@@ -123,7 +123,7 @@ func (s *Store) prepareAttendees(ctx context.Context, result MeetingPrep, attend
 		}
 	}
 	// Google self identifies the calendar copy, which can be a subscription.
-	useSelf := len(addresses) == 0
+	useSelf := len(domains) == 0
 	var source calendarSourceConfig
 	if format == gcalmodel.RawFormat && json.Unmarshal([]byte(config), &source) == nil && (source.Primary || source.CalendarID != "") {
 		useSelf = source.Primary || source.CalendarID == "primary"
@@ -170,14 +170,11 @@ func (r *MeetingPrep) eligibleGuests(candidates []calevent.Attendee, owners loop
 	var guests []MeetingGuest
 	for _, a := range candidates {
 		email := a.Email
-		switch {
-		case owners.ownsMatch(matches[email]):
+		if owners.ownsMatch(matches[email]) {
 			r.Excluded.Owners++
-		case a.RSVP == "declined":
-			r.Excluded.DeclinedGuests++
-		default:
-			guests = append(guests, MeetingGuest{Email: email, DisplayName: a.DisplayName, Role: a.Role, RSVP: a.RSVP})
+			continue
 		}
+		guests = append(guests, MeetingGuest{Email: email, DisplayName: a.DisplayName, Role: a.Role, RSVP: a.RSVP})
 	}
 	return guests
 }
@@ -230,11 +227,17 @@ func (o loopOwners) ownsMatch(m *personCreateMatches) bool {
 	return false
 }
 
-// Keep declined addresses until linked owner aliases have been resolved.
-func (r *MeetingPrepExclusions) guestCandidates(attendees []calevent.Attendee, knownOwner func(calevent.Attendee) bool) ([]calevent.Attendee, map[string]*personCreateMatches) {
-	// Keep invitation order. A decline wins, then an explicit reply,
-	// then a pending invitation, then missing evidence.
+// A decline wins across duplicate addresses and aliases alike.
+func strongerRSVP(first, next string) string {
 	rank := map[string]int{"needs_action": 1, "tentative": 2, "accepted": 3, "declined": 4}
+	if rank[next] > rank[first] {
+		return next
+	}
+	return first
+}
+
+// Keep declined addresses until linked owner and guest aliases have been resolved.
+func (r *MeetingPrepExclusions) guestCandidates(attendees []calevent.Attendee, knownOwner func(calevent.Attendee) bool) ([]calevent.Attendee, map[string]*personCreateMatches) {
 	positions := map[string]int{}
 	var candidates []calevent.Attendee
 	matches := map[string]*personCreateMatches{}
@@ -250,9 +253,7 @@ func (r *MeetingPrepExclusions) guestCandidates(attendees []calevent.Attendee, k
 		default:
 			if i, ok := positions[a.Email]; ok {
 				r.Duplicates++
-				if rank[a.RSVP] > rank[candidates[i].RSVP] {
-					candidates[i].RSVP = a.RSVP
-				}
+				candidates[i].RSVP = strongerRSVP(candidates[i].RSVP, a.RSVP)
 				continue
 			}
 			positions[a.Email] = len(candidates)
@@ -335,6 +336,7 @@ func (r *MeetingPrep) selectCards(guests []MeetingGuest, domains map[string]bool
 			representative[ref] = i
 			continue
 		}
+		reply := strongerRSVP(guests[first].RSVP, g.RSVP)
 		if internal(guests[first]) && !internal(*g) {
 			if includeInternal {
 				// Show the external alias at the person's first invitation.
@@ -343,11 +345,16 @@ func (r *MeetingPrep) selectCards(guests []MeetingGuest, domains map[string]bool
 				representative[ref] = i
 			}
 		}
+		guests[representative[ref]].RSVP = reply
 	}
 	var order, colleagues []int
 	for i, ref := range refs {
 		if ref != "" && representative[ref] != i {
 			r.Excluded.Duplicates++
+			continue
+		}
+		if guests[i].RSVP == "declined" {
+			r.Excluded.DeclinedGuests++
 			continue
 		}
 		if !includeInternal && internal(guests[i]) {

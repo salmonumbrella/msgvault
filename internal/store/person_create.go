@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/mail"
 	"regexp"
 	"slices"
@@ -487,18 +489,13 @@ func (s *Store) loadServiceFormattedContactOwnersTx(
 		excluded := placeholders(len(canonical))
 		args := append([]any{kind}, canonical...)
 		filter := ""
-		// Filter ordinary emails in SQL within the bind limit. For larger
-		// requests scan once and retain only requested values after normalization,
-		// including Unicode and control whitespace handled by Go.
-		if kind == ContactAddressEmail && len(requested) <= 500 {
-			for email := range requested {
-				args = append(args, email)
+		if kind == ContactAddressEmail {
+			predicate, values, err := s.serviceEmailPredicate(slices.Collect(maps.Keys(requested)))
+			if err != nil {
+				return serviceFormattedContactOwners{}, err
 			}
-			expr := "original_value GLOB '*[^ -~]*' OR LOWER(TRIM(original_value))"
-			if s.IsPostgreSQL() {
-				expr = `original_value COLLATE "C" ~ '[^ -~]' OR LOWER(TRIM(original_value) COLLATE "C")`
-			}
-			filter = " AND (" + expr + " IN (" + placeholders(len(requested)) + "))"
+			filter = " AND " + predicate
+			args = append(args, values...)
 		}
 		for _, lookup := range []struct {
 			owners map[string][]contactOwner
@@ -524,6 +521,31 @@ func (s *Store) loadServiceFormattedContactOwnersTx(
 		}
 	}
 	return owners, nil
+}
+
+// Keep one lookup per table even beyond the bind budget. Go still handles
+// Unicode case folding and whitespace that SQL LOWER and TRIM can miss.
+func (s *Store) serviceEmailPredicate(emails []string) (string, []any, error) {
+	expr := "original_value GLOB '*[^ -~]*' OR LOWER(TRIM(original_value))"
+	if s.IsPostgreSQL() {
+		expr = `original_value COLLATE "C" ~ '[^ -~]' OR LOWER(TRIM(original_value) COLLATE "C")`
+	}
+	if len(emails) <= 500 {
+		args := make([]any, len(emails))
+		for i, email := range emails {
+			args[i] = email
+		}
+		return "(" + expr + " IN (" + placeholders(len(args)) + "))", args, nil
+	}
+	encoded, err := json.Marshal(emails)
+	if err != nil {
+		return "", nil, fmt.Errorf("encode service emails: %w", err)
+	}
+	values := "SELECT value FROM json_each(?)"
+	if s.IsPostgreSQL() {
+		values = "SELECT value FROM jsonb_array_elements_text(CAST(? AS jsonb)) AS email(value)"
+	}
+	return "(" + expr + " IN (" + values + "))", []any{string(encoded)}, nil
 }
 
 func loadServiceFormattedRowsTx(

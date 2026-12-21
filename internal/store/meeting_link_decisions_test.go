@@ -1738,6 +1738,7 @@ func TestParseMeetingLinkRef(t *testing.T) {
 		want  MeetingLinkRef
 	}{
 		{"msg:5", MeetingLinkRef{Kind: "msg", MessageID: 5}},
+		{"evt:9", MeetingLinkRef{Kind: "evt", MessageID: 9}},
 		{"evt:9@20270314", MeetingLinkRef{Kind: "evt", MessageID: 9, Identity: calrecur.Identity{Date: "2027-03-14", AllDay: true}}},
 		{"evt:10@20270314T100000Z", MeetingLinkRef{Kind: "evt", MessageID: 10, Identity: calrecur.Identity{Instant: time.Date(2027, 3, 14, 10, 0, 0, 0, time.UTC)}}},
 	} {
@@ -1745,7 +1746,7 @@ func TestParseMeetingLinkRef(t *testing.T) {
 		require.NoError(err)
 		assert.Equal(tc.want, ref)
 	}
-	for _, input := range []string{"msg:5@20270314", "evt:9@", "evt:9@20270230", "evt:0", "other:5"} {
+	for _, input := range []string{"msg:5@20270314", "evt:9@", "evt:9@00010101T000000Z", "evt:9@20270230", "evt:0", "other:5"} {
 		_, err := ParseMeetingLinkRef(input)
 		require.Error(err, input)
 	}

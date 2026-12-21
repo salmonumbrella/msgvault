@@ -51,6 +51,8 @@ func TestCalendarEventsRoute(t *testing.T) {
 		{"prep delegated", prep, readSecret, nil, http.StatusUnauthorized, `"error":"unauthorized"`},
 		{"prep remote", prep, "synthetic-reader-key", nil, 403, ""},
 		{"prep missing", prep, "", store.ErrCalendarOccurrenceNotFound, 404, "not_found"},
+		{"prep empty option", strings.TrimSuffix(prep, "true"), "", nil, 400, "invalid_argument"},
+		{"prep repeated option", prep + "&include_internal=false", "", nil, 400, "invalid_argument"},
 		{"prep invalid option", strings.Replace(prep, "true", "sometimes", 1), "", nil, 400, "invalid_argument"},
 		{"owner", path, "", nil, 200, `"message_id":42`},
 		{"delegated without calendar.event.read", path, secret, nil, 403, ""},
@@ -80,7 +82,7 @@ func TestCalendarEventsRoute(t *testing.T) {
 			if tc.want != "" {
 				assert.Contains(t, w.Body.String(), tc.want)
 			}
-			if tc.status == 401 || tc.status == 403 {
+			if tc.status == 401 || tc.status == 403 || tc.want == "invalid_argument" {
 				assert.Equal(t, before, backend.calls)
 			}
 		})

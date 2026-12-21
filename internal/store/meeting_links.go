@@ -36,7 +36,7 @@ func ParseMeetingLinkRef(value string) (MeetingLinkRef, error) {
 	if hasKey {
 		var base string
 		base, identity, ok = calrecur.ParseInstanceID("event_" + key)
-		if !ok || base != "event" {
+		if !ok || base != "event" || identity == (calrecur.Identity{}) {
 			return MeetingLinkRef{}, errors.New("invalid occurrence key")
 		}
 	}

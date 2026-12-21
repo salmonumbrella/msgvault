@@ -425,12 +425,7 @@ func (s *Store) loopOwnerIdentities(ctx context.Context) (loopOwners, error) {
 // ownerParticipants leaves person bindings to the caller so meeting prep
 // can resolve them together with all invited participants.
 func (s *Store) ownerParticipants(ctx context.Context) (loopOwners, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT p.id FROM account_identities ai
-		JOIN participants p ON `+ownerEmailMatch("p.email_address", "ai.address")+`
-		UNION ALL
-		SELECT pi.participant_id FROM account_identities ai
-		JOIN participant_identifiers pi ON `+ownerIdentifierMatch("pi.identifier_type", "pi.identifier_value", "ai.address", identifierWithoutPrimaryEmail))
+	rows, err := s.db.QueryContext(ctx, OwnerParticipantIDsSQL())
 	if err != nil {
 		return loopOwners{}, fmt.Errorf("load owner identities: %w", err)
 	}

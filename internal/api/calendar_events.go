@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -75,10 +76,14 @@ func (s *Server) handleCalendarEvents(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePrepareMeeting(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	include, _, err := queryBool(r, "include_internal")
-	if err != nil {
-		writeError(w, 400, "invalid_argument", err.Error())
-		return
+	var include bool
+	if values, ok := r.URL.Query()["include_internal"]; ok {
+		var err error
+		include, err = strconv.ParseBool(values[0])
+		if len(values) != 1 || err != nil {
+			writeError(w, 400, "invalid_argument", "include_internal must be a single boolean")
+			return
+		}
 	}
 	backend, ok := s.store.(CalendarEventStore)
 	if !ok {
