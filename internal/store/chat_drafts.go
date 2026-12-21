@@ -332,8 +332,9 @@ type chatDraftReader = identityMatchReviewQuerier
 
 func (d ChatDraft) hasLaterSlackReply(ctx context.Context, q contextRowsQuerier, rootID int64) (bool, error) {
 	rows, err := q.QueryContext(ctx, `
-		SELECT source_message_id FROM messages
-		WHERE reply_to_message_id = ? AND source_id = ? AND conversation_id = ?
+		SELECT m.source_message_id, `+draftSlackRawColumns+`
+		FROM messages m LEFT JOIN message_raw raw ON raw.message_id = m.id
+		WHERE m.reply_to_message_id = ? AND m.source_id = ? AND m.conversation_id = ?
 	`, rootID, d.SourceID, d.ConversationID)
 	if err != nil {
 		return false, err
@@ -341,12 +342,17 @@ func (d ChatDraft) hasLaterSlackReply(ctx context.Context, q contextRowsQuerier,
 	defer func() { _ = rows.Close() }()
 	prefix := d.SourceConversationID + ":"
 	for rows.Next() {
-		var native sql.NullString
-		if err := rows.Scan(&native); err != nil {
+		var native, compression sql.NullString
+		var hasRaw bool
+		var raw []byte
+		if err := rows.Scan(&native, &hasRaw, &raw, &compression); err != nil {
 			return false, err
 		}
 		ts, ok := strings.CutPrefix(native.String, prefix)
-		if ok && slackDraftTimestamp.MatchString(ts) && slackDraftBefore(d.SlackThreadTS, ts) {
+		if !ok || !slackDraftTimestamp.MatchString(ts) || !slackDraftBefore(d.SlackThreadTS, ts) {
+			continue
+		}
+		if !hasRaw || slackDraftRawThreadTS(ts, raw, compression) == d.SlackThreadTS {
 			return true, nil
 		}
 	}

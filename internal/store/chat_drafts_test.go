@@ -255,15 +255,23 @@ func TestChatDraftSlackIncomingReplies(t *testing.T) {
 	// Keep the invalid links in place when a valid reply finally arrives.
 	for _, tc := range []struct {
 		reply string
+		raw   string
 		want  string
 	}{
-		{"C1:12.000199", ""},
-		{"C1:12.0002000", ""},
-		{"C12:12.000201", ""},
-		{"C1:13.bad", ""},
-		{"C1:12.000200000000000001", "12.000200"},
+		{"C1:12.000199", "", ""},
+		{"C1:12.0002000", "", ""},
+		{"C12:12.000201", "", ""},
+		{"C1:13.bad", "", ""},
+		// Reimport corrects the reply's raw root before repairing its old link.
+		{"C1:12.000201", `{"ts":"12.000201","thread_ts":"10.000100"}`, ""},
+		{"C1:12.000200000000000001", "", "12.000200"},
+		{"C1:12.000200000000000001", `{"ts":"12.000200000000000001","thread_ts":"12.000200"}`, "12.000200"},
 	} {
-		require.NoError(t, st.SetMessageReplyContext(ctx, message(tc.reply), root))
+		id := message(tc.reply)
+		require.NoError(t, st.SetMessageReplyContext(ctx, id, root))
+		if tc.raw != "" {
+			require.NoError(t, st.UpsertMessageRawWithFormatContext(ctx, id, []byte(tc.raw), "slack_json"))
+		}
 		got, err := st.GetChatDraftContext(ctx, draft.DraftID)
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, got.SlackThreadTS, tc.reply)
