@@ -1,0 +1,227 @@
+package cmd
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	imap "github.com/emersion/go-imap/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/gmail"
+	imaplib "go.kenn.io/msgvault/internal/imap"
+	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
+)
+
+func draftTestFile(t *testing.T, a *storeAPIAdapter) string {
+	t.Helper()
+	root := t.TempDir()
+	if a.config == nil {
+		a.config = &config.Config{}
+	}
+	a.config.Data.DataDir = t.TempDir()
+	a.config.Drafts.AttachmentRoots = []string{root}
+	path := filepath.Join(root, "original,copy.pdf")
+	require.NoError(t, os.WriteFile(path, []byte("approved"), 0600))
+	return path
+}
+
+func TestDraftFileRoots(t *testing.T) {
+	a := &storeAPIAdapter{}
+	path := draftTestFile(t, a)
+	root := filepath.Dir(path)
+	outside := filepath.Join(t.TempDir(), "out")
+	require.NoError(t, os.WriteFile(outside, []byte("outside"), 0600))
+	link := filepath.Join(root, "link")
+	require.NoError(t, os.Symlink(outside, link))
+	for _, spec := range []string{"", "relative", root, outside, link, root + "/../out", path + ":", path + ":..", path + ":foo/bar", path + ":x:y", path + ":bad\nname", path + ":a\\b"} {
+		_, err := a.draftFiles([]string{spec})
+		assert.Error(t, err, "%q", spec)
+	}
+	require.NoError(t, os.Truncate(path, draftAttachmentBudget))
+	files, err := a.draftFiles([]string{path})
+	require.NoError(t, err)
+	require.Len(t, files[0].Content, draftAttachmentBudget)
+	_, err = a.draftFiles([]string{path, path})
+	require.ErrorContains(t, err, "10 MiB")
+	a.config.Drafts.AttachmentRoots = nil
+	_, err = a.draftFiles([]string{path})
+	require.Error(t, err)
+}
+
+func TestDraftFilesIMAP(t *testing.T) {
+	f := newDraftReplyFixture(t)
+	a := f.grantedAdapter()
+	path := draftTestFile(t, a)
+	command := newDraftReplyCommand()
+	args := []string{strconv.FormatInt(f.parentID, 10), "--from", testutil.IMAPTestUsername, "--body", "initial", "--attach", path + ":résumé.pdf", "--attach", path + ":résumé.pdf", "--json"}
+	require.NoError(t, command.ParseFlags(args))
+	argv, err := daemonCLIArgsFromCobra(command, command.Flags().Args())
+	require.NoError(t, err)
+	var output string
+	emit := func(e api.CLIRunEvent) error { output = e.Data; return nil }
+	require.NoError(t, a.runCLIReplyDraft(t.Context(), api.CLIRunRequest{Args: append(argv, "--validate-only")}, emit))
+	_, err = os.Stat(a.config.AttachmentsDir())
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NoError(t, a.runCLIReplyDraft(t.Context(), api.CLIRunRequest{Args: argv}, emit))
+	var created draftReplyOutput
+	require.NoError(t, json.Unmarshal([]byte(output), &created))
+	expected := draftAttachmentInfo{Filename: "résumé.pdf", Size: 8, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("approved")))}
+	assert.Equal(t, []draftAttachmentInfo{expected, expected}, created.Attachments)
+	require.NoError(t, os.Remove(path))
+	events, err := runReviewLifecycle(t, a, "draft-edit", created.DraftID, "--revision", "1", "--body", "keep", "--json")
+	require.NoError(t, err)
+	var edited draftLifecycleOutput
+	require.NoError(t, json.Unmarshal([]byte(events[0].Data), &edited))
+	assert.Equal(t, created.Attachments, edited.Attachments)
+	assert.Contains(t, edited.RawMIME, "In-Reply-To:")
+	refs, err := a.store.MessageMIMEAttachmentsContext(t.Context(), edited.MessageID)
+	require.NoError(t, err)
+	require.Len(t, refs, 2)
+	assert.NotEqual(t, refs[0].SourcePartKey, refs[1].SourcePartKey)
+	require.NoError(t, os.WriteFile(path, []byte("replacement"), 0600))
+	_, err = runReviewLifecycle(t, a, "draft-edit", created.DraftID, "--revision", "2", "--body", "replace", "--attach", path+":updated.pdf", "--json")
+	require.NoError(t, err)
+	events, err = runReviewLifecycle(t, a, "draft-get", created.DraftID)
+	require.NoError(t, err)
+	assert.Contains(t, events[0].Data, "updated.pdf")
+	assert.Contains(t, events[0].Data, fmt.Sprintf("%x", sha256.Sum256([]byte("replacement"))))
+	assert.NotContains(t, events[0].Data, "résumé.pdf")
+}
+
+func TestDraftFilesIMAPRecovery(t *testing.T) {
+	for _, mode := range []string{"ok", "altered", "published", "missing"} {
+		t.Run(mode, func(t *testing.T) {
+			f, user := newDraftRecoveryFixture(t)
+			draftTestFile(t, f.adapter)
+			build := func(content string) []byte {
+				d, err := imaplib.BuildCompose(imaplib.ComposeOptions{From: "alice@example.com", To: []string{"bob@example.com"}, Body: "text", Attachments: []imaplib.ForwardAttachment{{Filename: "test.pdf", Content: []byte(content)}}}, time.Now(), "draft@example.com")
+				require.NoError(t, err)
+				return d.Raw
+			}
+			candidate := build("approved")
+			if mode != "missing" {
+				raw := candidate
+				if mode != "ok" {
+					raw = build("tampered")
+				}
+				testutil.AppendIMAPRawMessage(t, user, "Drafts", raw)
+				reviewStoreFlagsForLifecycle(t, f.config.Addr(), 2, imap.StoreFlagsAdd, imap.FlagDraft)
+			}
+			next := recoveryUIDNext(t, f)
+			_, err := f.store.ClaimIMAPDraftContext(t.Context(), f.draft.DraftID, 1, store.IMAPDraftOperationEdit, candidate)
+			require.NoError(t, err)
+			receipt := store.IMAPDraftReceipt{SourceID: f.source.ID, Mailbox: "Drafts", UIDValidity: 1, UID: 2}
+			require.NoError(t, f.store.RecordIMAPDraftOutcomeContext(t.Context(), f.draft.DraftID, 1, "append_uidplus", &receipt))
+			revision := "1"
+			if mode == "published" {
+				publishRecoveryReplacement(t, f, candidate)
+				revision = "2"
+			}
+			events, err := runReviewLifecycle(t, f.adapter, draftRecoverCommand, f.draft.DraftID, "--revision", revision, "--json")
+			if mode == "ok" {
+				require.NoError(t, err)
+				assert.Contains(t, events[0].Data, "test.pdf")
+				assert.Equal(t, uint32(1), reviewDraftMailboxCount(t, f.config.Addr()))
+			} else {
+				require.ErrorContains(t, err, "attachment_verification_failed")
+				assert.Equal(t, next-1, reviewDraftMailboxCount(t, f.config.Addr()))
+				latest, err := f.store.GetIMAPDraftContext(t.Context(), f.draft.DraftID)
+				require.NoError(t, err)
+				require.NotNil(t, latest.Pending)
+			}
+			assert.Equal(t, next, recoveryUIDNext(t, f))
+		})
+	}
+}
+
+type draftFileGmail struct {
+	*scriptedGmailDraftClient
+	observed *gmail.Draft
+	mode     string
+}
+
+func (c *draftFileGmail) CreateDraft(ctx context.Context, raw []byte, thread string) (*gmail.Draft, error) {
+	d, err := c.scriptedGmailDraftClient.CreateDraft(ctx, raw, thread)
+	c.observed = d
+	return d, err
+}
+func (c *draftFileGmail) UpdateDraft(_ context.Context, id string, raw []byte, thread string) (*gmail.Draft, error) {
+	c.updateCalls++
+	c.observed = &gmail.Draft{ID: id, Message: gmail.RawMessage{ID: "updated", Raw: raw, ThreadID: thread}}
+	return c.observed, nil
+}
+func (c *draftFileGmail) GetDraft(context.Context, string) (*gmail.Draft, error) {
+	c.getCalls++
+	d := *c.observed
+	switch c.mode {
+	case "read":
+		return nil, errors.New("read failed")
+	case "draft":
+		d.ID = "stale"
+	case "message":
+		d.Message.ID = "stale"
+	case "altered":
+		if d.Message.ID == "updated" {
+			d.Message.Raw = gmailDraftTestRawWithAttachment("changed@example.test")
+		}
+	}
+	return &d, nil
+}
+func TestDraftFilesGmail(t *testing.T) {
+	for _, mode := range []string{"read", "draft", "message", "altered", "ok"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newSQLiteGmailDraftTestFixture(t)
+			path := draftTestFile(t, f.adapter)
+			client := &draftFileGmail{scriptedGmailDraftClient: f.client, mode: mode}
+			f.adapter.gmailDraftClientFactory = func(context.Context, *store.Source) (gmail.DraftAPI, error) { return client, nil }
+			var output string
+			err := f.adapter.runCLIComposeDraft(t.Context(), api.CLIRunRequest{Args: []string{"draft-compose", "--source-id", strconv.FormatInt(f.source.ID, 10), "--from", f.source.Identifier, "--to", "user@example.test", "--bcc", "copy@example.test", "--body", "test", "--attach", path, "--json"}}, func(e api.CLIRunEvent) error { output = e.Data; return nil })
+			assert.Equal(t, 1, client.createCalls)
+			assert.Equal(t, 1, client.getCalls)
+			var created gmailDraftReplyOutput
+			require.NoError(t, json.Unmarshal([]byte(output), &created))
+			if mode != "ok" && mode != "altered" {
+				require.ErrorContains(t, err, gmailDraftStatusLocalFailed)
+				assert.True(t, created.ManualReconciliation)
+				assert.Empty(t, created.Attachments)
+				assert.NotEmpty(t, created.GmailMessageID)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, created.Attachments, 1)
+			require.NoError(t, os.Remove(path))
+			edit := func() error {
+				_, err := runReviewLifecycle(t, f.adapter, "draft-edit", created.DraftID, "--revision", "1", "--body", "keep", "--json")
+				return err
+			}
+			if mode == "altered" {
+				require.Error(t, edit())
+				require.ErrorContains(t, edit(), "attachment_verification_failed")
+				pending, err := f.store.GetGmailDraftContext(t.Context(), created.DraftID)
+				require.NoError(t, err)
+				require.NotNil(t, pending.Pending)
+				client.mode = "ok"
+			}
+			require.NoError(t, edit())
+			assert.Equal(t, 1, client.updateCalls)
+			events, err := runReviewLifecycle(t, f.adapter, "draft-get", created.DraftID, "--json")
+			require.NoError(t, err)
+			var outputDraft gmailDraftLifecycleOutput
+			require.NoError(t, json.Unmarshal([]byte(events[0].Data), &outputDraft))
+			assert.Equal(t, created.Attachments, outputDraft.Attachments)
+			assert.Contains(t, outputDraft.RawMIME, "copy@example.test")
+			assert.Equal(t, int64(2), outputDraft.Revision)
+		})
+	}
+}

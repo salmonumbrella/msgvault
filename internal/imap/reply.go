@@ -24,21 +24,24 @@ type ReplyDraft struct {
 
 // ReplyOptions selects the recipients for a reply.
 type ReplyOptions struct {
+	Attachments   []ForwardAttachment
 	ReplyAll      bool
 	SelfAddresses []string
 }
 
 // ComposeOptions describes a new plain-text message.
 type ComposeOptions struct {
-	From    string
-	To      []string
-	Cc      []string
-	Bcc     []string
-	Subject string
-	Body    string
+	Attachments []ForwardAttachment
+	From        string
+	To          []string
+	Cc          []string
+	Bcc         []string
+	Subject     string
+	Body        string
 }
 
 type plainTextEnvelope struct {
+	Attachments                []ForwardAttachment
 	From, To, Cc, Bcc, ReplyTo []*mail.Address
 	Subject                    string
 	MessageID                  string
@@ -111,7 +114,7 @@ func BuildReplyWithOptions(parentRaw []byte, from, body string, options ReplyOpt
 	}
 
 	return renderPlainTextDraft(plainTextEnvelope{
-		From: []*mail.Address{fromAddress}, To: to, Cc: cc,
+		Attachments: options.Attachments, From: []*mail.Address{fromAddress}, To: to, Cc: cc,
 		Subject:   normalizeReplySubject(decodeHeader(parent.Header.Get("Subject"))),
 		MessageID: messageID, InReplyTo: messageIDList(parentID), References: references,
 	}, body, now)
@@ -385,6 +388,10 @@ func writeFoldedHeader(raw *bytes.Buffer, name, value string) {
 // BuildDraftReplacement keeps the envelope and thread headers of a plain-text
 // draft while replacing its body and assigning a new Date and Message-ID.
 func BuildDraftReplacement(currentRaw []byte, body string, now time.Time, messageID string) (ReplyDraft, error) {
+	return buildDraftReplacement(currentRaw, body, now, messageID, nil)
+}
+
+func buildDraftReplacement(currentRaw []byte, body string, now time.Time, messageID string, files []ForwardAttachment) (ReplyDraft, error) {
 	if len(currentRaw) == 0 {
 		return ReplyDraft{}, errors.New("draft message is empty")
 	}
@@ -398,13 +405,19 @@ func BuildDraftReplacement(currentRaw []byte, body string, now time.Time, messag
 	if err := validateSingletonHeaders(message.Header); err != nil {
 		return ReplyDraft{}, err
 	}
+	mixed := false
 	contentType := message.Header.Get("Content-Type")
 	if contentType != "" {
-		mediaType, _, err := stdmime.ParseMediaType(contentType)
+		mediaType, params, err := stdmime.ParseMediaType(contentType)
 		if err != nil {
 			return ReplyDraft{}, fmt.Errorf("invalid draft Content-Type: %w", err)
 		}
-		if !strings.EqualFold(mediaType, "text/plain") {
+		mixed = mediaType == "multipart/mixed" && message.Header.Get(attachmentMarker) == "1"
+		if mixed {
+			if err := checkAttachedLayout(message.Body, params["boundary"]); err != nil {
+				return ReplyDraft{}, err
+			}
+		} else if !strings.EqualFold(mediaType, "text/plain") {
 			return ReplyDraft{}, errors.New("draft replacement requires a plain-text message")
 		}
 	}
@@ -412,7 +425,12 @@ func BuildDraftReplacement(currentRaw []byte, body string, now time.Time, messag
 	if err != nil {
 		return ReplyDraft{}, fmt.Errorf("parse draft MIME: %w", err)
 	}
-	if len(parsedCurrent.Attachments) != 0 || parsedCurrent.BodyHTML != "" {
+	if mixed && len(files) == 0 {
+		for _, part := range parsedCurrent.Attachments {
+			files = append(files, ForwardAttachment{Filename: part.Filename, ContentType: part.ContentType, Content: part.Content})
+		}
+	}
+	if (len(parsedCurrent.Attachments) != 0) != mixed || parsedCurrent.BodyHTML != "" {
 		return ReplyDraft{}, errors.New("draft replacement does not support multipart or attachments")
 	}
 
@@ -463,7 +481,7 @@ func BuildDraftReplacement(currentRaw []byte, body string, now time.Time, messag
 	}
 
 	return renderPlainTextDraft(plainTextEnvelope{
-		From: from, To: to, Cc: cc, Bcc: bcc, ReplyTo: replyTo,
+		Attachments: files, From: from, To: to, Cc: cc, Bcc: bcc, ReplyTo: replyTo,
 		Subject: subject, MessageID: messageID,
 		InReplyTo: inReplyTo, References: references,
 	}, body, now)
