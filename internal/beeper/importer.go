@@ -1761,7 +1761,7 @@ func (imp *Importer) backfillChat(ctx context.Context, cc *chatScope, state *Syn
 				persistIDs = append(persistIDs, m.ID)
 			}
 		}
-		existing, err := imp.store.MessageExistsBatchContext(ctx, cc.sourceID, persistIDs)
+		existing, err := imp.store.MessageMetadataBatch(ctx, cc.sourceID, persistIDs)
 		if err != nil {
 			return fmt.Errorf("look up archived Beeper messages: %w", err)
 		}
@@ -1800,7 +1800,7 @@ func (imp *Importer) backfillChat(ctx context.Context, cc *chatScope, state *Syn
 						if skipInsert || reconnectedID == 0 {
 							continue
 						}
-						existing[m.ID] = reconnectedID
+						existing[m.ID] = store.MessageMetadataRecord{}
 					} else {
 						continue
 					}
@@ -1923,7 +1923,7 @@ func (imp *Importer) incrementalChat(ctx context.Context, cc *chatScope, sum *Im
 				persistIDs = append(persistIDs, m.LinkedMessageID)
 			}
 		}
-		existing, err := imp.store.MessageExistsBatchContext(ctx, cc.sourceID, persistIDs)
+		existing, err := imp.store.MessageMetadataBatch(ctx, cc.sourceID, persistIDs)
 		if err != nil {
 			return fmt.Errorf("look up archived Beeper messages: %w", err)
 		}
@@ -1980,8 +1980,7 @@ func (imp *Importer) incrementalChat(ctx context.Context, cc *chatScope, sum *Im
 // catches in-place edits, deletions, and reaction changes on recent messages,
 // which the forward-only incremental cursor cannot observe. Messages that
 // match their archived copy are skipped, so a frequent schedule does not
-// rewrite the whole window on every run. Changes older than the window are
-// only repaired by --full runs (documented limitation).
+// rewrite the whole window on every run.
 func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff time.Time, sum *ImportSummary) error {
 	var insertFloor time.Time
 	if cc.cs.ReconcileAfter != "" {
@@ -2019,9 +2018,9 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 		if err != nil {
 			return fmt.Errorf("look up archived Beeper messages: %w", err)
 		}
-		existing := make(map[string]int64, len(archived))
-		for id, stored := range archived {
-			existing[id] = stored.ID
+		existing := make(map[string]store.MessageMetadataRecord, len(archived))
+		for key, row := range archived {
+			existing[key] = store.MessageMetadataRecord{ID: row.ID, Metadata: row.Metadata}
 		}
 		reachedCutoff := false
 		processed := 0
@@ -2031,10 +2030,8 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 				reachedCutoff = true
 				// Older rows already on this page can gain receipts. Do not
 				// ingest older history or follow another page for them.
-				if prior, ok := archived[m.ID]; ok && cc.ownsMessage(m) {
-					if err := imp.refreshStatus(ctx, cc.opts.AccountID, prior.ID, m); err != nil {
-						return err
-					}
+				if err := imp.refreshArchivedStatus(ctx, cc, m, existing, sum); err != nil {
+					return err
 				}
 				continue
 			}
@@ -2048,8 +2045,14 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 				}
 				if unchanged {
 					// Raw JSON can predate the receipt projection.
-					if err := imp.refreshStatus(ctx, cc.opts.AccountID, prior.ID, m); err != nil {
+					changed, err := imp.refreshStatus(ctx, cc, existing, m)
+					if err != nil {
 						return err
+					}
+					if changed {
+						sum.MessagesUpdated++
+					} else {
+						sum.MessagesUnchanged++
 					}
 					// A reply archived before its parent links to nothing.
 					// Retry the link until the parent arrives; the chat's
@@ -2057,7 +2060,6 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 					if m.LinkedMessageID != "" && !prior.ReplyToMessageID.Valid {
 						cc.cs.PendingReplies = append(cc.cs.PendingReplies, [2]string{m.ID, m.LinkedMessageID})
 					}
-					sum.MessagesUnchanged++
 					continue
 				}
 			} else if !insertFloor.IsZero() && m.Timestamp.Before(insertFloor) {
@@ -2100,7 +2102,7 @@ func (imp *Importer) processMessage(ctx context.Context, cc *chatScope, m *Messa
 	return imp.processMessageWithExisting(ctx, cc, m, refetchReactionTarget, nil, sum)
 }
 
-func (imp *Importer) processMessageWithExisting(ctx context.Context, cc *chatScope, m *Message, refetchReactionTarget bool, existing map[string]int64, sum *ImportSummary) error {
+func (imp *Importer) processMessageWithExisting(ctx context.Context, cc *chatScope, m *Message, refetchReactionTarget bool, existing map[string]store.MessageMetadataRecord, sum *ImportSummary) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -2212,7 +2214,7 @@ func persistsMessageRow(m *Message) bool {
 // target is expected churn; other fetch failures return errRetryPage so the
 // incremental cursor does not advance past the event — the reaction would
 // otherwise be lost, since its target is outside the reconcile window.
-func (imp *Importer) refreshReactionTarget(ctx context.Context, cc *chatScope, m *Message, existing map[string]int64, sum *ImportSummary) error {
+func (imp *Importer) refreshReactionTarget(ctx context.Context, cc *chatScope, m *Message, existing map[string]store.MessageMetadataRecord, sum *ImportSummary) error {
 	requestCtx, cancel := cc.opts.requestContext(ctx)
 	target, err := imp.client.GetMessage(requestCtx, cc.chatID, m.LinkedMessageID)
 	cancel()
@@ -2248,15 +2250,15 @@ func (imp *Importer) refreshReactionTarget(ctx context.Context, cc *chatScope, m
 		return nil
 	}
 	if existing == nil {
-		existing = make(map[string]int64)
+		existing = make(map[string]store.MessageMetadataRecord)
 	}
 	if _, ok := existing[target.ID]; !ok {
-		found, lerr := imp.store.MessageExistsBatchContext(ctx, cc.sourceID, []string{target.ID})
+		found, lerr := imp.store.MessageMetadataBatch(ctx, cc.sourceID, []string{target.ID})
 		if lerr != nil {
 			return fmt.Errorf("look up archived Beeper message: %w", lerr)
 		}
-		if id, ok := found[target.ID]; ok {
-			existing[target.ID] = id
+		if row, ok := found[target.ID]; ok {
+			existing[target.ID] = row
 		}
 	}
 	_, existed := existing[target.ID]
@@ -2269,7 +2271,7 @@ func (imp *Importer) refreshReactionTarget(ctx context.Context, cc *chatScope, m
 			return nil
 		}
 		if reconnectedID > 0 {
-			existing[target.ID] = reconnectedID
+			existing[target.ID] = store.MessageMetadataRecord{}
 			existed = true
 		}
 	}
@@ -2290,10 +2292,10 @@ func (imp *Importer) refreshReactionTarget(ctx context.Context, cc *chatScope, m
 // per-item auxiliary failures (FTS, recipients, reactions) are counted and
 // recorded but do not abort the run. A rewrite of an archived message counts
 // as updated rather than added.
-func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Message, existing map[string]int64, sum *ImportSummary) (err error) {
+func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Message, existing map[string]store.MessageMetadataRecord, sum *ImportSummary) (err error) {
 	if existing == nil {
 		var err error
-		existing, err = imp.store.MessageExistsBatchContext(ctx, cc.sourceID, []string{m.ID})
+		existing, err = imp.store.MessageMetadataBatch(ctx, cc.sourceID, []string{m.ID})
 		if err != nil {
 			return fmt.Errorf("look up archived Beeper message: %w", err)
 		}
@@ -2308,7 +2310,7 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Messa
 			return nil
 		}
 		if reconnectedID > 0 {
-			existing[m.ID] = reconnectedID
+			existing[m.ID] = store.MessageMetadataRecord{}
 			existed = true
 		}
 	}
@@ -2333,7 +2335,6 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Messa
 	if err != nil {
 		return err
 	}
-	existing[m.ID] = messageID
 	// The stored rows may now show a newer version than the archived JSON,
 	// which a later revert at the source would match. Any failure from here
 	// on marks the message unfinished so the reconcile pass still rewrites it.
@@ -2377,7 +2378,18 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *Messa
 	if err := imp.persistReactions(ctx, cc.convID, messageID, m, sum); err != nil {
 		return err
 	}
-	if err := imp.refreshStatus(ctx, cc.opts.AccountID, messageID, m); err != nil {
+	// Reconnected rows were absent from the batch. Load their metadata
+	// before merging observations under the newly assigned source ID.
+	row := existing[m.ID]
+	if existed && row.ID != messageID {
+		row.Metadata, err = imp.store.GetMessageMetadataContext(ctx, messageID)
+		if err != nil {
+			return err
+		}
+	}
+	row.ID = messageID
+	existing[m.ID] = row
+	if _, err := imp.refreshStatus(ctx, cc, existing, m); err != nil {
 		return err
 	}
 	// Archive the exact original message JSON. m.Raw is captured verbatim at

@@ -15,10 +15,11 @@ import (
 // An opaque nonblank string is evidence only. Never interpret it as a
 // participant or an instant, including inside a group receipt.
 func seenScalar(v jsontext.Value) *bool {
-	switch v.Kind() {
-	case 't', 'f':
-		return new(v.Kind() == 't')
-	case '"':
+	kind := v.Kind()
+	if kind == 't' || kind == 'f' {
+		return new(kind == 't')
+	}
+	if kind == '"' {
 		var s string
 		if json.Unmarshal(v, &s) == nil && strings.TrimSpace(s) != "" {
 			return new(true)
@@ -50,9 +51,10 @@ func seenByAny(v jsontext.Value) *bool {
 	return nil
 }
 
-func reportedStatus(m *Message) store.BeeperStatus {
+func (cc *chatScope) reportedStatus(m *Message) store.BeeperStatus {
 	var result store.BeeperStatus
-	if !m.IsSender {
+	// Even in non-merged chats, ignore receipts attributed to another account.
+	if !m.IsSender || !messageBelongsToAccount(true, cc.opts.AccountID, m) {
 		return result
 	}
 	result.SeenByAny = seenByAny(m.Seen)
@@ -79,18 +81,24 @@ func reportedStatus(m *Message) store.BeeperStatus {
 	return result
 }
 
-func (imp *Importer) refreshStatus(ctx context.Context, accountID string, id int64, m *Message) error {
-	if account := strings.TrimSpace(m.AccountID); account != "" && account != strings.TrimSpace(accountID) {
+func (imp *Importer) refreshArchivedStatus(ctx context.Context, cc *chatScope, m *Message, existing map[string]store.MessageMetadataRecord, sum *ImportSummary) error {
+	if _, ok := existing[m.ID]; !ok || !persistsMessageRow(m) {
 		return nil
 	}
-	report := reportedStatus(m)
+	changed, err := imp.refreshStatus(ctx, cc, existing, m)
+	if changed {
+		sum.MessagesUpdated++
+	}
+	return err
+}
+
+func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, existing map[string]store.MessageMetadataRecord, m *Message) (bool, error) {
+	report := cc.reportedStatus(m)
 	if report == (store.BeeperStatus{}) {
-		return nil
+		return false, nil
 	}
-	metadata, err := imp.store.GetMessageMetadataContext(ctx, id)
-	if err != nil {
-		return err
-	}
+	row := existing[m.ID]
+	metadata := row.Metadata
 	prior := store.ParseBeeperStatus(metadata.String)
 	if prior == nil {
 		prior = &store.BeeperStatus{}
@@ -110,24 +118,48 @@ func (imp *Importer) refreshStatus(ctx context.Context, accountID string, id int
 		next.SeenObservedAt = &now
 	}
 	if next == *prior {
-		return nil
+		return false, nil
 	}
-	fields := make(map[string]jsontext.Value)
+	// Keep extensions from newer writers at both levels. Only known fields
+	// are projected on reads.
+	var fields map[string]jsontext.Value
 	if metadata.Valid && metadata.String != "" {
 		if err := json.Unmarshal([]byte(metadata.String), &fields); err != nil {
-			return fmt.Errorf("decode Beeper metadata: %w", err)
+			return false, fmt.Errorf("decode Beeper metadata: %w", err)
 		}
 	}
 	if fields == nil {
 		fields = make(map[string]jsontext.Value)
 	}
-	fields["beeper_status"], err = json.Marshal(next)
+	var status map[string]jsontext.Value
+	if raw, ok := fields["beeper_status"]; ok {
+		if err := json.Unmarshal(raw, &status); err != nil {
+			return false, fmt.Errorf("decode Beeper status: %w", err)
+		}
+	}
+	if _, versioned := status["version"]; versioned {
+		return false, nil // Only the unversioned format is safe to update.
+	}
+	encoded, err := json.Marshal(next)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if err := json.Unmarshal(encoded, &status); err != nil {
+		return false, err
+	}
+	fields["beeper_status"], err = json.Marshal(status, json.Deterministic(true))
+	if err != nil {
+		return false, err
 	}
 	updated, err := json.Marshal(fields, json.Deterministic(true))
 	if err != nil {
-		return err
+		return false, err
 	}
-	return imp.store.SetMessageMetadataContext(ctx, id, sql.NullString{String: string(updated), Valid: true})
+	row.Metadata = sql.NullString{String: string(updated), Valid: true}
+	if err := imp.store.SetMessageMetadataContext(ctx, row.ID, row.Metadata); err != nil {
+		return false, err
+	}
+	// A repeated ID on this page must merge against the latest write.
+	existing[m.ID] = row
+	return true, nil
 }

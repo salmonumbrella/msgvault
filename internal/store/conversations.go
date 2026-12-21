@@ -267,7 +267,6 @@ func (s *Store) GetConversationWindowContext(
 			m.is_from_me,
 			m.deleted_from_source_at,
 			COALESCE(LENGTH(mb.body_text), 0) + COALESCE(LENGTH(mb.body_html), 0),
-			COALESCE(m.message_type = 'beeper' AND m.source_is_from_me, FALSE),
 			CASE WHEN (m.message_type = 'beeper' AND m.source_is_from_me)
 			       OR m.message_type IN ('chatwoot', 'meeting_transcript') THEN m.metadata END
 		FROM selected
@@ -299,7 +298,6 @@ func (s *Store) GetConversationWindowContext(
 		var message APIMessage
 		var sentAt, deletedAt nullableTimestamp
 		var isFromMe sql.NullBool
-		var outgoingBeeper bool
 		var metadata sql.NullString
 		var bodySize int64
 		var hasIdentityLink bool
@@ -325,7 +323,6 @@ func (s *Store) GetConversationWindowContext(
 			&isFromMe,
 			&deletedAt,
 			&bodySize,
-			&outgoingBeeper,
 			&metadata,
 		); err != nil {
 			return nil, fmt.Errorf("scan conversation message: %w", err)
@@ -333,7 +330,7 @@ func (s *Store) GetConversationWindowContext(
 		if !hasIdentityLink && calevent.IsRoomAttendee(message.FromEmail, false) {
 			message.FromParticipantID = 0
 		}
-		if outgoingBeeper {
+		if message.MessageType == "beeper" {
 			message.BeeperStatus = ParseBeeperStatus(metadata.String)
 		}
 		message.RelatedMessageID = RelatedMessageCandidate(message.ID, message.MessageType, metadata.String)
