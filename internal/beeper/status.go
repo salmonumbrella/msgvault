@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"fmt"
 	"strings"
 	"time"
 
@@ -81,15 +80,17 @@ func (cc *chatScope) reportedStatus(m *Message) store.BeeperStatus {
 	return result
 }
 
-func (imp *Importer) refreshArchivedStatus(ctx context.Context, cc *chatScope, m *Message, existing map[string]store.MessageMetadataRecord, sum *ImportSummary) error {
-	if _, ok := existing[m.ID]; !ok || !persistsMessageRow(m) {
-		return nil
+func (imp *Importer) refreshArchivedStatus(ctx context.Context, cc *chatScope, m *Message, existing map[string]store.MessageMetadataRecord, sum *ImportSummary) (bool, error) {
+	if _, ok := existing[m.ID]; !ok || !persistsMessageRow(m) || cc.limitReached() {
+		return false, nil
 	}
 	changed, err := imp.refreshStatus(ctx, cc, existing, m)
 	if changed {
+		cc.chargeBudget(1)
+		sum.MessagesProcessed++
 		sum.MessagesUpdated++
 	}
-	return err
+	return changed, err
 }
 
 func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, existing map[string]store.MessageMetadataRecord, m *Message) (bool, error) {
@@ -98,64 +99,11 @@ func (imp *Importer) refreshStatus(ctx context.Context, cc *chatScope, existing 
 		return false, nil
 	}
 	row := existing[m.ID]
-	metadata := row.Metadata
-	prior := store.ParseBeeperStatus(metadata.String)
-	if prior == nil {
-		prior = &store.BeeperStatus{}
-	}
-	next := *prior
-	now := time.Now().UTC()
-	if report.SendStatus != "" && report.SendStatus != prior.SendStatus {
-		next.SendStatus = report.SendStatus
-		next.SendObservedAt = &now
-	}
-	if report.DeliveredToAny && !prior.DeliveredToAny {
-		next.DeliveredToAny = true
-		next.DeliveryObservedAt = &now
-	}
-	if report.SeenByAny != nil && (prior.SeenByAny == nil || *report.SeenByAny != *prior.SeenByAny) {
-		next.SeenByAny = report.SeenByAny
-		next.SeenObservedAt = &now
-	}
-	if next == *prior {
-		return false, nil
-	}
-	// Keep extensions from newer writers at both levels. Only known fields
-	// are projected on reads.
-	var fields map[string]jsontext.Value
-	if metadata.Valid && metadata.String != "" {
-		if err := json.Unmarshal([]byte(metadata.String), &fields); err != nil {
-			return false, fmt.Errorf("decode Beeper metadata: %w", err)
-		}
-	}
-	if fields == nil {
-		fields = make(map[string]jsontext.Value)
-	}
-	var status map[string]jsontext.Value
-	if raw, ok := fields["beeper_status"]; ok {
-		if err := json.Unmarshal(raw, &status); err != nil {
-			return false, fmt.Errorf("decode Beeper status: %w", err)
-		}
-	}
-	if _, versioned := status["version"]; versioned {
-		return false, nil // Only the unversioned format is safe to update.
-	}
-	encoded, err := json.Marshal(next)
-	if err != nil {
+	updated, changed, err := store.MergeBeeperStatus(row.Metadata.String, report, time.Now().UTC())
+	if err != nil || !changed {
 		return false, err
 	}
-	if err := json.Unmarshal(encoded, &status); err != nil {
-		return false, err
-	}
-	fields["beeper_status"], err = json.Marshal(status, json.Deterministic(true))
-	if err != nil {
-		return false, err
-	}
-	updated, err := json.Marshal(fields, json.Deterministic(true))
-	if err != nil {
-		return false, err
-	}
-	row.Metadata = sql.NullString{String: string(updated), Valid: true}
+	row.Metadata = sql.NullString{String: updated, Valid: true}
 	if err := imp.store.SetMessageMetadataContext(ctx, row.ID, row.Metadata); err != nil {
 		return false, err
 	}

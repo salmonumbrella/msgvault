@@ -1517,7 +1517,7 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 		recent.add(pageIDs)
 
 		if len(ids) > 0 {
-			archived, err := imp.store.ArchivedSourceMessageIDs(ctx, cc.sourceID, ids)
+			archived, err := imp.store.MessageMetadataBatch(ctx, cc.sourceID, ids)
 			if err != nil {
 				sum.Errors++
 				clearProbeCursor()
@@ -1525,6 +1525,13 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 			}
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return false, false, ctxErr
+			}
+			// A quiet chat may have no other visit. Refresh only archived
+			// rows on this page, independently of the history boundary.
+			for i := range page.Items {
+				if _, err := imp.refreshArchivedStatus(ctx, cc, &page.Items[i], archived, sum); err != nil {
+					return false, false, err
+				}
 			}
 			for _, id := range ids {
 				if _, ok := archived[id]; !ok {
@@ -2023,14 +2030,16 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			existing[key] = store.MessageMetadataRecord{ID: row.ID, Metadata: row.Metadata}
 		}
 		reachedCutoff := false
-		processed := 0
 		for i := range page.Items {
+			if cc.limitReached() {
+				break
+			}
 			m := &page.Items[i]
 			if m.Timestamp.Before(cutoff) {
 				reachedCutoff = true
 				// Older rows already on this page can gain receipts. Do not
 				// ingest older history or follow another page for them.
-				if err := imp.refreshArchivedStatus(ctx, cc, m, existing, sum); err != nil {
+				if _, err := imp.refreshArchivedStatus(ctx, cc, m, existing, sum); err != nil {
 					return err
 				}
 				continue
@@ -2045,13 +2054,11 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 				}
 				if unchanged {
 					// Raw JSON can predate the receipt projection.
-					changed, err := imp.refreshStatus(ctx, cc, existing, m)
+					changed, err := imp.refreshArchivedStatus(ctx, cc, m, existing, sum)
 					if err != nil {
 						return err
 					}
-					if changed {
-						sum.MessagesUpdated++
-					} else {
+					if !changed {
 						sum.MessagesUnchanged++
 					}
 					// A reply archived before its parent links to nothing.
@@ -2080,9 +2087,8 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			if sum.Stopped {
 				return nil
 			}
-			processed++
+			cc.chargeBudget(1)
 		}
-		cc.chargeBudget(processed)
 		if cc.opts.stopRequested() {
 			sum.Stopped = true
 			return nil

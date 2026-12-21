@@ -29,22 +29,30 @@ func ValidBeeperSendStatus(status string) bool {
 // ParseBeeperStatus projects only the known fields, even for imported metadata.
 // Callers restrict the projection to source-confirmed outgoing Beeper rows.
 func ParseBeeperStatus(metadata string) *BeeperStatus {
-	var fields struct {
-		Status struct {
-			BeeperStatus
+	fields, ok := decodeBeeperMetadata(metadata)
+	if !ok || fields.Status.BeeperStatus == (BeeperStatus{}) {
+		return nil
+	}
+	return &fields.Status.BeeperStatus
+}
 
-			Version jsontext.Value `json:"version"`
-		} `json:"beeper_status"`
+// Keep extensions at both levels separate from the public projection.
+type beeperMetadata struct {
+	Status struct {
+		BeeperStatus
+		Version jsontext.Value            `json:"version,omitzero"`
+		Extra   map[string]jsontext.Value `json:",inline"`
+	} `json:"beeper_status"`
+	Extra map[string]jsontext.Value `json:",inline"`
+}
+
+func decodeBeeperMetadata(metadata string) (beeperMetadata, bool) {
+	var fields beeperMetadata
+	// Only the unversioned format is safe to interpret or update.
+	if metadata != "" && (json.Unmarshal([]byte(metadata), &fields) != nil || fields.Status.Version != nil) {
+		return beeperMetadata{}, false
 	}
-	if metadata == "" || json.Unmarshal([]byte(metadata), &fields) != nil {
-		return nil
-	}
-	// The current format is unversioned. A future writer may change the
-	// meaning of familiar field names when it declares a version.
-	if fields.Status.Version != nil {
-		return nil
-	}
-	s := fields.Status.BeeperStatus
+	s := &fields.Status.BeeperStatus
 	if !ValidBeeperSendStatus(s.SendStatus) || s.SendObservedAt == nil || s.SendObservedAt.IsZero() {
 		s.SendStatus = ""
 		s.SendObservedAt = nil
@@ -57,8 +65,33 @@ func ParseBeeperStatus(metadata string) *BeeperStatus {
 		s.SeenByAny = nil
 		s.SeenObservedAt = nil
 	}
-	if s == (BeeperStatus{}) {
-		return nil
+	return fields, true
+}
+
+// MergeBeeperStatus timestamps changed signals independently. An absent
+// report leaves the last observation intact. Opaque records stay untouched.
+func MergeBeeperStatus(metadata string, report BeeperStatus, now time.Time) (string, bool, error) {
+	fields, ok := decodeBeeperMetadata(metadata)
+	if !ok {
+		return metadata, false, nil
 	}
-	return &s
+	next := &fields.Status.BeeperStatus
+	prior := *next
+	if ValidBeeperSendStatus(report.SendStatus) && report.SendStatus != prior.SendStatus {
+		next.SendStatus = report.SendStatus
+		next.SendObservedAt = &now
+	}
+	if report.DeliveredToAny && !prior.DeliveredToAny {
+		next.DeliveredToAny = true
+		next.DeliveryObservedAt = &now
+	}
+	if report.SeenByAny != nil && (prior.SeenByAny == nil || *report.SeenByAny != *prior.SeenByAny) {
+		next.SeenByAny = report.SeenByAny
+		next.SeenObservedAt = &now
+	}
+	if *next == prior {
+		return metadata, false, nil
+	}
+	updated, err := json.Marshal(fields, json.Deterministic(true))
+	return string(updated), err == nil, err
 }

@@ -2081,7 +2081,7 @@ func TestImportTailOnlyUnchangedChatSkipsIncrementalAndReconcile(t *testing.T) {
 
 		var quietRequests []string
 		for _, req := range f.requests() {
-			if strings.Contains(req, "/v1/chats/"+quiet.ID+"/messages") {
+			if path, _, _ := strings.Cut(req, "?"); path == "/v1/chats/"+quiet.ID+"/messages" {
 				quietRequests = append(quietRequests, req)
 			}
 		}
