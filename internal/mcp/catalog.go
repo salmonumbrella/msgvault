@@ -683,6 +683,7 @@ func searchMessageBodiesDefinition(_ *handlers) toolDefinition {
 		ToolSearchMessageBodies,
 		searchIntro+
 			"Results are ordered newest-first (by sent date). "+
+			"Messages deleted from their source are excluded. "+
 			"Paginate with offset/limit (default limit 20, max 50). Response: data, returned, offset, has_more. "+
 			"Body search does not return a total; use has_more to detect more pages. "+
 			"Delegated body search requires one selected account; pass account when the grant covers several accounts.",
