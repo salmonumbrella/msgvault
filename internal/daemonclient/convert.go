@@ -439,7 +439,12 @@ func cliMessageDetailFromGenerated(resp *generated.GetCLIMessageResponse) *query
 	if resp == nil {
 		return &query.MessageDetail{}
 	}
+	var reactions []query.ReactionSummary
+	for _, r := range resp.Reactions {
+		reactions = append(reactions, query.ReactionSummary{Name: r.Name, Count: int(r.Count), VotersIncomplete: r.VotersIncomplete})
+	}
 	return &query.MessageDetail{
+		Reactions:            reactions,
 		RelatedMessageID:     resp.RelatedMessageID,
 		ImportedRecords:      importedRecordsFromGenerated(resp.ImportedRecords),
 		LinkedMessageIDs:     resp.LinkedMessageIds,

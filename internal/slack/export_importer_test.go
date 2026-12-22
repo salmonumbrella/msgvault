@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
 	"go.kenn.io/msgvault/internal/conversationpolicy"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -757,4 +758,30 @@ func TestImportSlackdumpMentionsFollowMergeOfEarlierMention(t *testing.T) {
 	}
 	requirements.NoError(rows.Err())
 	assertions.Equal([]int64{survivor}, mentions)
+}
+
+func TestImportSlackdumpReactionCoverage(t *testing.T) {
+	t.Parallel()
+	st := testutil.NewTestStore(t)
+	engine := query.NewEngine(st.DB(), st.IsPostgreSQL())
+	defer func() { _ = engine.Close() }()
+	root := copySlackdumpFixture(t)
+	var id int64
+	for _, voters := range []string{`"UALICE","UBOB"`, `"UALICE"`, `"UALICE","UBOB"`} {
+		data := `[{"type":"message","ts":"1704067200.000001","user":"UALICE","text":"Tuesday?","reactions":[{"name":"thumbsup","count":2,"users":[` + voters + `]}]}]`
+		require.NoError(t, os.WriteFile(filepath.Join(root, "general", "2024-01-01.json"), []byte(data), 0o644))
+		summary, err := ImportSlackdump(t.Context(), st, root, SlackdumpImportOptions{Me: "UALICE"})
+		require.NoError(t, err)
+		if id == 0 {
+			require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT id FROM messages WHERE source_id = ? AND source_message_id = ?"), summary.SourceID, "C001:1704067200.000001").Scan(&id))
+		}
+		msg, err := engine.GetMessage(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, msg)
+		incomplete := voters == `"UALICE"`
+		assert.Equal(t, []query.ReactionSummary{{Name: "thumbsup", Count: 2, VotersIncomplete: incomplete}}, msg.Reactions)
+		rows, err := st.MessageReactionsBatchContext(t.Context(), []int64{id})
+		require.NoError(t, err)
+		assert.Len(t, rows[id], 1+strings.Count(voters, ","))
+	}
 }

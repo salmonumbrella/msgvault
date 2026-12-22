@@ -159,6 +159,17 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 	if len(msg.Labels) > 0 {
 		_, _ = fmt.Fprintf(output, "Labels:  %s\n", textutil.SanitizeTerminal(strings.Join(msg.Labels, ", ")))
 	}
+	if len(msg.Reactions) > 0 {
+		parts := make([]string, 0, len(msg.Reactions))
+		for _, r := range msg.Reactions {
+			part := fmt.Sprintf("%s %d", textutil.SanitizeTerminal(r.Name), r.Count)
+			if r.VotersIncomplete {
+				part += " (voter list incomplete)"
+			}
+			parts = append(parts, part)
+		}
+		_, _ = fmt.Fprintf(output, "Reactions: %s\n", strings.Join(parts, ", "))
+	}
 	if msg.DeletedAt != nil {
 		_, _ = fmt.Fprintf(output, "Deleted from source: %s\n", msg.DeletedAt.UTC().Format(time.RFC3339))
 	}
@@ -256,6 +267,9 @@ func messageJSONValue(msg *query.MessageDetail) map[string]any {
 
 	if msg.SenderAuth != nil {
 		output["sender_auth"] = msg.SenderAuth
+	}
+	if len(msg.Reactions) > 0 {
+		output["reactions"] = msg.Reactions
 	}
 	if len(msg.ImportedRecords) != 0 {
 		output["imported_records"] = msg.ImportedRecords

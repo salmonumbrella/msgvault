@@ -984,6 +984,7 @@ export * from "./putSettingsProviderCredentialPathParameters";
 export * from "./putSourceSyncSettingsPathParameters";
 export * from "./queryRequest";
 export * from "./queryResult";
+export * from "./reactionSummary";
 export * from "./reference";
 export * from "./referenceKind";
 export * from "./rejectedCandidate";

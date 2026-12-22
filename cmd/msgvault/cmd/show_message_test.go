@@ -117,6 +117,7 @@ func TestShowMessageUsesLocalDaemonHTTPAndPreservesTextOutput(t *testing.T) {
 	assert.Contains(out, "To:      Bob <bob@example.com>", "to")
 	assert.Contains(out, "Subject: Test Subject", "subject")
 	assert.Contains(out, "Hello over HTTP", "body")
+	assert.Contains(out, "Labels:  INBOX\nReactions: thumbsup 2 (voter list incomplete)\n")
 }
 
 func TestShowMessageHTTPNotFoundPreservesCLIError(t *testing.T) {
@@ -247,6 +248,7 @@ func messageHTTPDaemon(t *testing.T, bodyHTML string, hidden bool) (*httptest.Se
 			"from":                []map[string]string{{"email": "alice@example.com", "name": "Alice"}},
 			"to":                  []map[string]string{{"email": "bob@example.com", "name": "Bob"}},
 			"labels":              []string{"INBOX"},
+			"reactions":           []map[string]any{{"name": "thumbsup", "count": 2, "voters_incomplete": true}},
 			"attachments":         []any{},
 			"body_text":           "Hello over HTTP",
 			"body_html":           bodyHTML,
@@ -441,4 +443,32 @@ func TestOutputMessageShowsLinkedMessages(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(out.Bytes(), &decoded))
 	assert.Equal(t, msg.LinkedMessageIDs, decoded.LinkedMessageIDs)
+}
+
+func TestOutputMessageReactions(t *testing.T) {
+	complete := query.ReactionSummary{Name: "thumbsup", Count: 2}
+	for _, tc := range []struct {
+		name      string
+		reactions []query.ReactionSummary
+		want      string
+	}{
+		{"none", nil, ""},
+		{"complete", []query.ReactionSummary{complete}, "thumbsup 2"},
+		{"incomplete", []query.ReactionSummary{{Name: "thumbsup", Count: 2, VotersIncomplete: true}, {Name: "eyes", Count: 1}}, "thumbsup 2 (voter list incomplete), eyes 1"},
+		{"escape", []query.ReactionSummary{{Name: "eyes\x1b[2J", Count: 1}}, "eyes 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := &query.MessageDetail{Reactions: tc.reactions}
+			var out bytes.Buffer
+			require.NoError(t, outputMessageText(&out, msg))
+			got, ok := messageJSONValue(msg)["reactions"]
+			if tc.want == "" {
+				assert.False(t, ok)
+				assert.NotContains(t, out.String(), "Reactions:")
+				return
+			}
+			assert.Equal(t, tc.reactions, got)
+			assert.Contains(t, out.String(), "Reactions: "+tc.want+"\n")
+		})
+	}
 }

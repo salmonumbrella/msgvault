@@ -10057,3 +10057,10 @@ func TestHandleSourceStatusIncludesPersistedDiscordSkips(t *testing.T) {
 		"Messages/c200000000000000001/messages.json · record 2: empty record",
 	}, got.Unresolved.Groups[0].Examples)
 }
+
+func TestCLIMessageResponseReactions(t *testing.T) {
+	t.Parallel()
+	msg := &query.MessageDetail{Reactions: []query.ReactionSummary{{Name: "thumbsup", Count: 2, VotersIncomplete: true}}}
+	resp := cliMessageResponseFromQuery(msg)
+	assert.Equal(t, msg.Reactions, resp.Reactions)
+}

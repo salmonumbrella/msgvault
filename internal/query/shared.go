@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -33,6 +34,7 @@ const (
 	datasetMessageRecords           = "message_records"
 	messageTypeDimension            = "message_type"
 	messageTypeEmail                = "email"
+	messageTypeSlack                = "slack"
 	messageTypeCalendar             = "calendar_event"
 	timeGranularityMonth            = "month"
 	timeGranularityDay              = "day"
@@ -483,11 +485,8 @@ func extractBodyFromRawShared(ctx context.Context, db store.SQLReader, rebind re
 	return body, nil
 }
 
-// getMessageRawShared retrieves and decompresses raw MIME data for a message.
-// Returns nil, nil if no original MIME is stored or if the message is an
-// internal deduplication loser (deleted_at). Source-deleted rows remain archive
-// data and are available to raw MIME consumers.
-func getMessageRawShared(ctx context.Context, db store.SQLReader, rebind rebindFunc, tablePrefix string, messageID int64) ([]byte, error) {
+// getMessageRawShared retrieves the requested original format for a live archive row.
+func getMessageRawShared(ctx context.Context, db store.SQLReader, rebind rebindFunc, tablePrefix string, messageID int64, format string) ([]byte, error) {
 	var compressed []byte
 	var compression sql.NullString
 	var storedBytes int64
@@ -498,8 +497,8 @@ func getMessageRawShared(ctx context.Context, db store.SQLReader, rebind rebindF
 		SELECT %s, mr.compression, %s
 		FROM %smessage_raw mr
 		JOIN %smessages m ON m.id = mr.message_id
-		WHERE mr.message_id = ? AND mr.raw_format = 'mime' AND %s
-	`, rawColumn, rawSize, tablePrefix, tablePrefix, store.LiveMessagesWhere("m", false))), messageID).Scan(&compressed, &compression, &storedBytes)
+		WHERE mr.message_id = ? AND mr.raw_format = ? AND %s
+	`, rawColumn, rawSize, tablePrefix, tablePrefix, store.LiveMessagesWhere("m", false))), messageID, format).Scan(&compressed, &compression, &storedBytes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -581,6 +580,12 @@ func getMessageByQueryShared(ctx context.Context, db store.SQLReader, rebind reb
 		return nil, fmt.Errorf("get message: %w", err)
 	}
 
+	if msg.MessageType == messageTypeSlack {
+		// Reaction details are optional even when the stored original exceeds the client limit.
+		if raw, err := getMessageRawShared(ctx, db, rebind, tablePrefix, msg.ID, "slack_json"); err == nil && len(raw) > 0 {
+			msg.Reactions = slackReactionSummaries(raw)
+		}
+	}
 	msg.ImportedRecords = mailrecords.ImportedFromMetadata(metadata.String)
 	msg.RelatedMessageID = store.RelatedMessageCandidate(msg.ID, msg.MessageType, metadata.String)
 	related := []store.APIMessage{{ID: msg.ID, SourceID: msg.SourceID, MessageType: msg.MessageType, RelatedMessageID: msg.RelatedMessageID}}
@@ -748,4 +753,22 @@ func compareDeletionTargetRowsNewestFirst(a, b deletionTargetRow) int {
 	default:
 		return cmp.Compare(b.target.MessageID, a.target.MessageID)
 	}
+}
+
+func slackReactionSummaries(raw []byte) []ReactionSummary {
+	var message struct {
+		Reactions []struct {
+			Name  string   `json:"name"`
+			Count int      `json:"count"`
+			Users []string `json:"users"`
+		} `json:"reactions"`
+	}
+	if json.Unmarshal(raw, &message) != nil {
+		return nil
+	}
+	var summaries []ReactionSummary
+	for _, r := range message.Reactions {
+		summaries = append(summaries, ReactionSummary{Name: r.Name, Count: r.Count, VotersIncomplete: len(r.Users) < r.Count})
+	}
+	return summaries
 }
