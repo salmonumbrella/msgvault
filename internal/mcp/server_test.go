@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"net"
@@ -25,6 +26,8 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/deletion"
 	"go.kenn.io/msgvault/internal/export"
@@ -773,6 +776,45 @@ func TestSearchMessageBodies(t *testing.T) {
 			map[string]any{"query": "needle"})
 		assert.Contains(t, resultText(t, r), "does not support exact body-only search")
 	})
+}
+
+func TestSearchMessageBodiesExcludesSourceDeletedBeforeLimit(t *testing.T) {
+	require := require.New(t)
+	f := storetest.New(t)
+	st := f.Store
+	addMessage := func(name string, sentAt time.Time) int64 {
+		t.Helper()
+		id := f.NewMessage().WithSourceMessageID(name).WithSentAt(sentAt).Create(t, st)
+		require.NoError(st.UpsertMessageBody(id, sql.NullString{String: name + " shuttle instructions", Valid: true}, sql.NullString{}))
+		return id
+	}
+	sentAt := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
+	woodbridge := addMessage("Woodbridge", sentAt)
+	addMessage("Eastbridge", sentAt.Add(time.Hour))
+	_, err := st.BackfillFTS(nil)
+	require.NoError(err)
+	require.NoError(st.MarkMessageDeletedContext(t.Context(), f.Source.ID, "Eastbridge"))
+
+	cfg := &config.Config{Server: config.ServerConfig{APIKey: "owner"}}
+	cfg.Data.DataDir = t.TempDir()
+	server := httptest.NewServer(api.NewServerWithOptions(api.ServerOptions{
+		Config: cfg,
+		Store:  st,
+		Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()),
+		Logger: slog.New(slog.DiscardHandler),
+	}).Router())
+	t.Cleanup(server.Close)
+	client, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: "owner", AllowInsecure: true})
+	require.NoError(err)
+	t.Cleanup(func() { _ = client.Close() })
+
+	engine := daemonclient.NewEngineAdapter(client)
+	h := newTestHandlers(engine)
+	resp := runTool[paginatedSearchMessages](t, "search_message_bodies", h.searchMessageBodies,
+		map[string]any{"query": "shuttle", "limit": float64(1)})
+	require.Len(resp.Data, 1)
+	assert.Equal(t, woodbridge, resp.Data[0].ID)
+	assert.False(t, resp.HasMore)
 }
 
 func TestSearchTools_RealEngineScopeIsolation(t *testing.T) {
