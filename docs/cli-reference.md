@@ -2968,8 +2968,15 @@ remote daemon is unavailable.
 
 Files with `METHOD:ADD` are rejected as unsupported.
 
-A cancellation keeps the event's last accepted title, times, participants, and
-raw iCalendar data, marking it cancelled without erasing those details.
+A cancellation marks the event cancelled and keeps any title, location, times,
+or guests it leaves out. A title, location, or start time (with any end time) it
+supplies replaces the earlier one. Repeat rules and extra or excluded dates
+apply only if the invitation has none, and new guests are added. Its description
+and comments join the earlier description, so you can search for both. If the
+cancellation arrives first, the first older invitation you import fills in what
+it left out. When details are combined, the raw iCalendar data holds both
+calendars.
+Re-importing a cancellation that is already archived does not add its details.
 
 ### Invitations in email
 

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/calevent"
+	"go.kenn.io/msgvault/internal/search"
 )
 
 func TestICalendarRevisionPrecedence(t *testing.T) {
@@ -53,22 +54,6 @@ func testICalendarCancelledDetailsRevisionOrder(t *testing.T) {
 			assertions.Equal(updated, stored)
 		})
 	}
-	t.Run("cancellation arrives first", func(t *testing.T) {
-		r := require.New(t)
-		st := newRFC822IDBackfillBackendStore(t)
-		source := icsSource(t, st)
-		_, err := importICalendarForTest(t, st, source, cancel)
-		r.NoError(err)
-		result, err := importICalendarForTest(t, st, source, updated)
-		r.NoError(err)
-		r.Equal(1, result.Unchanged)
-		ids := emailEvents(t, st, source)
-		r.Len(ids, 1)
-		row := calendarRows(t, st, ids[0])[0]
-		r.Equal("cancelled", row.Event.Status)
-		r.Empty(row.Subject)
-		r.Nil(row.Event.Start)
-	})
 	for _, tc := range []struct {
 		name    string
 		rebuild bool
@@ -159,4 +144,164 @@ func testICalendarCancelledDetailsStamp(t *testing.T) {
 	row := calendarRows(t, st, ids[0])[0]
 	assertions.Equal("Initial", row.Subject)
 	assertions.Equal("cancelled", row.Event.Status)
+}
+
+func TestICalendarCancellationDetails(t *testing.T) {
+	const organizer = "ORGANIZER:mailto:organizer@example.com"
+	const original = "RECURRENCE-ID:20270110T120000Z"
+	const rule = "RRULE:FREQ=DAILY;COUNT=3"
+	for _, tc := range []struct {
+		name, invitation, cancellation string
+	}{
+		{"moved occurrence", original, original},
+		{"series with exclusion", rule, "EXDATE:20270121T150000Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newRFC822IDBackfillBackendStore(t)
+			source := icsSource(t, st)
+			for _, doc := range [][]byte{
+				calendarDocument("REQUEST", "SEQUENCE:1\r\nDTSTART:20270120T150000Z\r\nDTEND:20270120T160000Z\r\n"+tc.invitation+"\r\n"+organizer),
+				calendarDocument("CANCEL", "SEQUENCE:2\r\nCOMMENT:Refund\r\n"+tc.cancellation+"\r\n"+organizer),
+			} {
+				_, err := importICalendarForTest(t, st, source, doc)
+				require.NoError(t, err)
+			}
+			ids := emailEvents(t, st, source)
+			require.Len(t, ids, 1)
+			metadata, err := st.GetMessageMetadata(ids[0])
+			require.NoError(t, err)
+			var revision calevent.ICSMetadata
+			require.NoError(t, json.Unmarshal([]byte(metadata.String), &revision))
+			assert.Equal(t, "cancelled", revision.Status)
+			assert.Equal(t, "2027-01-20T15:00:00Z", revision.Start)
+			assert.Equal(t, "2027-01-20T16:00:00Z", revision.End)
+			if tc.invitation == rule {
+				assert.Equal(t, []string{rule}, calendarRows(t, st, ids[0])[0].Event.Recurrence)
+			}
+		})
+	}
+	const visit = "SEQUENCE:1\r\nDTSTART:20270110T120000Z\r\nSUMMARY:Westbridge inspection\r\nCOMMENT:Parking\r\nDESCRIPTION:Pay at reception\r\n" + organizer
+	invite := calendarDocument("REQUEST", "DTSTAMP:20270101T120000Z\r\n"+visit)
+	cancel := calendarDocument("CANCEL", "SEQUENCE:2\r\nCOMMENT:Parking\r\nCOMMENT:Refundable\r\nDESCRIPTION:Request reimbursement by Friday\r\n"+organizer)
+	for _, tc := range []struct {
+		name    string
+		reverse bool
+	}{
+		{"file", false},
+		{"file reversed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := require.New(t)
+			st := newRFC822IDBackfillBackendStore(t)
+			docs := [][]byte{invite, cancel}
+			if tc.reverse {
+				docs[0], docs[1] = docs[1], docs[0]
+			}
+			source := icsSource(t, st)
+			for _, doc := range docs {
+				result, err := importICalendarForTest(t, st, source, doc)
+				r.NoError(err)
+				r.Equal(1, result.Changed)
+			}
+			ids := emailEvents(t, st, source)
+			r.Len(ids, 1)
+			row := calendarRows(t, st, ids[0])[0]
+			r.Equal("cancelled", row.Event.Status)
+			r.Equal("Westbridge inspection", row.Subject)
+			r.NotNil(row.Event.Start)
+			r.Equal("2027-01-10T12:00:00Z", row.Event.Start.Format(time.RFC3339))
+			metadata, err := st.GetMessageMetadata(ids[0])
+			r.NoError(err)
+			var revision calevent.ICSMetadata
+			r.NoError(json.Unmarshal([]byte(metadata.String), &revision))
+			r.Equal(int64(2), revision.Sequence)
+			r.Equal("cancelled", revision.Status)
+			hits := func(query string, want int) {
+				t.Helper()
+				_, total, err := st.SearchMessagesQueryContext(t.Context(), search.Parse(query), 0, 10)
+				r.NoError(err)
+				assert.EqualValues(t, want, total)
+			}
+			if tc.reverse {
+				from := time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC)
+				page, err := st.ListCalendarOccurrencesContext(t.Context(), from, from.AddDate(0, 0, 1))
+				r.NoError(err)
+				r.Len(page.Occurrences, 1)
+				r.Equal("cancelled", page.Occurrences[0].Status)
+				hits("Westbridge", 1)
+			}
+			hits("reimbursement", 1)
+			hits("Refundable", 1)
+			stored, err := st.GetMessageRaw(ids[0])
+			r.NoError(err)
+			for _, doc := range docs {
+				r.Contains(string(stored), string(doc))
+			}
+			r.NoError(st.withTxContext(t.Context(), func(tx *loggedTx) error { return st.refreshCalendarEventProjectionWith(t.Context(), tx, ids[0]) }))
+			r.Equal(row.Event, calendarRows(t, st, ids[0])[0].Event)
+			hits("reception", 1)
+			for _, doc := range docs {
+				items, err := prepareICalendar(doc, "", false)
+				r.NoError(err)
+				items[0].sender = "organizer@example.com"
+				result, err := st.PersistICalendarContext(t.Context(), source, items)
+				r.NoError(err)
+				r.Equal(1, result.Unchanged)
+			}
+		})
+	}
+}
+
+func TestICalendarCancellationFirstFill(t *testing.T) {
+	invite := calendarDocument("REQUEST", "SEQUENCE:2\r\nDTSTART;VALUE=DATE:20270110")
+	cancel := calendarDocument("CANCEL", "SEQUENCE:3")
+	for _, tc := range []struct {
+		name          string
+		first, second []byte
+	}{
+		{"same start", calendarDocument("CANCEL", "SEQUENCE:3\r\nDTSTART;VALUE=DATE:20270110"), invite},
+		{"untitled invitation first", invite, cancel},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newRFC822IDBackfillBackendStore(t)
+			source := icsSource(t, st)
+			for i, doc := range [][]byte{
+				tc.first, tc.second,
+				calendarDocument("REQUEST", "SEQUENCE:1\r\nDTSTART;VALUE=DATE:20270110\r\nSUMMARY:Obsolete\r\nATTENDEE:mailto:obsolete@example.com"),
+			} {
+				result, err := importICalendarForTest(t, st, source, doc)
+				require.NoError(t, err)
+				if i == 2 {
+					require.Equal(t, 1, result.Unchanged)
+				} else {
+					require.Equal(t, 1, result.Changed)
+				}
+			}
+			ids := emailEvents(t, st, source)
+			require.Len(t, ids, 1)
+			row := calendarRows(t, st, ids[0])[0]
+			assert.Empty(t, row.Subject)
+			assert.Empty(t, row.Event.Attendees)
+			assert.Equal(t, "2027-01-10", row.Event.StartDate)
+		})
+	}
+}
+
+func TestICalendarCancellationMIMEOnly(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	const organizer = "ORGANIZER:mailto:organizer@example.com"
+	doc := calendarDocument("CANCEL", "SEQUENCE:2\r\nCOMMENT:First\r\n"+organizer)
+	email := strings.Replace(string(inviteEmail(doc)), "METHOD:CANCEL\r\n", "", 1)
+	_, source := persistInviteEmail(t, st, "first", []byte(strings.Replace(email, "text/calendar", "text/calendar; method=CANCEL", 1)))
+	persistInviteEmail(t, st, "second", inviteEmail(calendarDocument("CANCEL", "SEQUENCE:3\r\nCOMMENT:Second\r\n"+organizer)))
+	persistInviteEmail(t, st, "booking", inviteEmail(calendarDocument("REQUEST", "SEQUENCE:1\r\nDTSTART:20270110T120000Z\r\nSUMMARY:Visit\r\n"+organizer)))
+	ids := emailEvents(t, st, source)
+	require.Len(t, ids, 1)
+	row := calendarRows(t, st, ids[0])[0]
+	assert.Equal(t, "Visit", row.Subject)
+	assert.Equal(t, "cancelled", row.Event.Status)
+	raw, err := st.GetMessageRaw(ids[0])
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "COMMENT:First")
+	assert.Contains(t, string(raw), "COMMENT:Second")
 }

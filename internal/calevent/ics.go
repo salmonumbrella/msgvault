@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/mail"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -51,6 +52,7 @@ type ICSMetadata struct {
 }
 
 type ICSComponent struct {
+	hasEnd                                         bool
 	Event                                          Event
 	UID                                            string
 	Sequence                                       int64
@@ -76,15 +78,12 @@ func DecodeICS(raw, metadata []byte, calendarZone string) (Event, bool, error) {
 		return Event{}, false, nil
 	}
 	// A MIME-only cancellation can omit both METHOD and DTSTART in retained raw.
-	components, err := parseICS(raw, "", calendarZone, meta.Status == "cancelled")
+	c, _, err := readStoredICS(raw, calendarZone, meta.Status == "cancelled")
 	if err != nil {
 		return Event{}, false, err
 	}
-	if len(components) != 1 {
-		return Event{}, false, errors.New("stored ICS requires one VEVENT")
-	}
-	e := components[0].Event
-	e.ICalUID = components[0].UID
+	e := c.Event
+	e.ICalUID = c.UID
 	if meta.Status != "" {
 		e.Status = meta.Status
 		if e.Status == "cancelled" && e.Kind == kindException {
@@ -94,6 +93,112 @@ func DecodeICS(raw, metadata []byte, calendarZone string) (Event, bool, error) {
 		}
 	}
 	return e, true, nil
+}
+
+// MergeICSCancellation preserves each calendar's bytes and local time zone.
+// A nil Raw means the accepted revision needs no detail update.
+func MergeICSCancellation(stored, incoming []byte, fill bool, limit int) (ICSComponent, error) {
+	old, waiting, err := readStoredICS(stored, "", true)
+	if err != nil || (fill && !waiting) {
+		return ICSComponent{}, err
+	}
+	if len(stored)+len(incoming)+2 > limit {
+		return ICSComponent{}, errors.New("combined calendar exceeds size limit")
+	}
+	if fill {
+		stored, incoming = incoming, stored
+	} else if shown, _, err := readStoredICS(stored, "", false); err == nil {
+		// An active invitation's COMMENT was never indexed. Merged calendars fail this read.
+		old.Description = shown.Description
+	}
+	raw := bytes.Join([][]byte{stored, incoming}, []byte("\r\n"))
+	c, _, err := readStoredICS(raw, "", true)
+	if err != nil || (!fill && old.Summary == c.Summary && old.Description == c.Description && old.Location == c.Location && reflect.DeepEqual(old.Event, c.Event)) {
+		return ICSComponent{}, err
+	}
+	c.Raw = raw
+	return c, nil
+}
+
+// Split before charset conversion so each retained calendar decodes independently.
+func readStoredICS(raw []byte, zone string, cancelled bool) (ICSComponent, bool, error) {
+	var c ICSComponent
+	var waiting bool
+	for c.Raw == nil || len(raw) > 0 {
+		part := raw
+		if cancelled {
+			offset := 0
+			for line := range bytes.Lines(raw) {
+				offset += len(line)
+				if bytes.EqualFold(bytes.TrimRight(line, "\r\n"), []byte("END:VCALENDAR")) {
+					part = raw[:offset]
+					break
+				}
+			}
+		}
+		raw = bytes.TrimLeft(raw[len(part):], "\r\n")
+		components, err := parseICS(part, "", zone, cancelled)
+		if err != nil {
+			return ICSComponent{}, false, err
+		}
+		if len(components) != 1 {
+			return ICSComponent{}, false, errors.New("stored ICS requires one VEVENT")
+		}
+		if c.Raw == nil {
+			c = components[0]
+			waiting = c.Event.Status == "cancelled" || c.Event.Start == nil
+		} else if err := c.overlay(components[0]); err != nil {
+			return ICSComponent{}, false, err
+		}
+	}
+	return c, waiting, nil
+}
+
+func (c *ICSComponent) overlay(next ICSComponent) error {
+	if strings.TrimSpace(next.Summary) != "" {
+		c.Summary = next.Summary
+	}
+	if strings.TrimSpace(next.Location) != "" {
+		c.Location = next.Location
+	}
+	if d, had := strings.TrimSpace(next.Description), strings.TrimSpace(c.Description); d != had && strings.Contains("\n"+d+"\n", "\n"+had+"\n") {
+		c.Description = d
+	} else if !strings.Contains("\n"+had+"\n", "\n"+d+"\n") {
+		c.Description = strings.TrimSpace(c.Description + "\n" + d)
+	}
+	e, n := &c.Event, next.Event
+	if n.Start != nil {
+		if !next.hasEnd && e.Start != nil && e.AllDay == n.AllDay {
+			end := n.Start.Add(e.End.Sub(*e.Start))
+			if n.AllDay {
+				first, _ := time.Parse(time.DateOnly, e.StartDate)
+				last, _ := time.Parse(time.DateOnly, e.EndDate)
+				moved, _ := time.Parse(time.DateOnly, n.StartDate)
+				n.EndDate = moved.Add(last.Sub(first)).Format(time.DateOnly)
+				loc, _ := LoadZone(n.CalendarTimeZone)
+				boundary, _, err := calrecur.CivilDateBoundary(n.EndDate, loc)
+				if err != nil {
+					return err
+				}
+				end = boundary.UTC()
+			}
+			n.End = &end
+		}
+		e.Start, e.End, e.AllDay = n.Start, n.End, n.AllDay
+		e.StartDate, e.EndDate = n.StartDate, n.EndDate
+		e.EventTimeZone, e.CalendarTimeZone = n.EventTimeZone, n.CalendarTimeZone
+	}
+	if len(e.Recurrence) == 0 {
+		e.Recurrence, e.Kind, e.SeriesProviderID = n.Recurrence, n.Kind, n.SeriesProviderID
+	}
+	existing, seen := len(e.Attendees), make(map[string]bool)
+	for i, a := range slices.Concat(e.Attendees, n.Attendees) {
+		if i >= existing && !seen[a.Email] {
+			e.Attendees = append(e.Attendees, a)
+		}
+		seen[a.Email] = true
+	}
+	return nil
 }
 
 // icsEventZoneComponents keeps only the VTIMEZONE definitions an event references.
@@ -339,6 +444,19 @@ func parseICSEvent(comp *ical.Component, method string, loc *time.Location, reta
 	if method == "CANCEL" {
 		e.Status = "cancelled"
 	}
+	if e.Status == "cancelled" || retainedCancellation {
+		for _, comment := range p.Values("COMMENT") {
+			parts, err := comment.TextList()
+			value := strings.Join(parts, ",")
+			if err != nil {
+				value = comment.Value
+			}
+			if strings.TrimSpace(value) != "" {
+				c.Description = strings.TrimSpace(c.Description + "\n" + textutil.ReplaceNUL(value))
+			}
+		}
+	}
+	c.hasEnd = p.Get("DTEND") != nil || p.Get("DURATION") != nil
 	start, allDay, err := icsTime(p.Get("DTSTART"), loc)
 	if err != nil {
 		return ICSComponent{}, fmt.Errorf("DTSTART: %w", err)
