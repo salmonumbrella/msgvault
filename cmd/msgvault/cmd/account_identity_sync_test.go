@@ -314,12 +314,12 @@ func TestAddIMAPDefaultIdentityScheduledSync(t *testing.T) {
 }
 
 func TestAddMicrosoftDefaultIdentityOptOut(t *testing.T) {
-	savedGraph := o365Graph
+	savedGraph, savedSignIn := o365Graph, o365SignIn
 	savedO365, savedTeams := noDefaultIdentityAddO365, noDefaultIdentityAddTeams
 	savedO365Headless, savedTeamsHeadless := o365Headless, teamsHeadless
 	savedO365Tenant, savedTeamsTenant := o365TenantID, teamsTenantID
 	t.Cleanup(func() {
-		o365Graph = savedGraph
+		o365Graph, o365SignIn = savedGraph, savedSignIn
 		noDefaultIdentityAddO365, noDefaultIdentityAddTeams = savedO365, savedTeams
 		o365Headless, teamsHeadless = savedO365Headless, savedTeamsHeadless
 		o365TenantID, teamsTenantID = savedO365Tenant, savedTeamsTenant
@@ -332,6 +332,8 @@ func TestAddMicrosoftDefaultIdentityOptOut(t *testing.T) {
 	}{
 		{"o365", newAddO365LocalCmd, nil, "msgvault sync-full user@example.com\n"},
 		{"graph", newAddO365LocalCmd, []string{"--graph"}, "msgvault sync user@example.com\n"},
+		{"shared", newAddO365LocalCmd, []string{"--graph", "--sign-in=alex@example.com"}, "msgvault sync user@example.com\n"},
+		{"shared opt in", newAddO365LocalCmd, []string{"--graph", "--sign-in=alex@example.com"}, "msgvault sync user@example.com\n"},
 		{"teams", newAddTeamsLocalCmd, nil, "msgvault sync-teams user@example.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -344,7 +346,14 @@ func TestAddMicrosoftDefaultIdentityOptOut(t *testing.T) {
 			mgr := microsoft.NewManager(cfg.Microsoft.ClientID, "common", cfg.Microsoft.EffectiveRedirectURI(), cfg.TokensDir(), testDiscardLogger())
 			require.NoError(os.MkdirAll(cfg.TokensDir(), 0700))
 			require.NoError(os.WriteFile(mgr.TokenPath(email), []byte(`{"access_token":"synthetic-token"}`), 0600))
-			for _, flag := range []string{"--no-default-identity", "", "--no-default-identity=false"} {
+			flags := []string{"--no-default-identity", "", "--no-default-identity=false"}
+			switch tc.name {
+			case "shared":
+				flags[0] = ""
+			case "shared opt in":
+				flags = []string{"--no-default-identity=false", ""}
+			}
+			for _, flag := range flags {
 				cmd := tc.newCommand()
 				args := append([]string{email, "--" + oauthPreflightedFlag}, tc.args...)
 				if flag != "" {
@@ -362,7 +371,7 @@ func TestAddMicrosoftDefaultIdentityOptOut(t *testing.T) {
 				sources, err := st.ListSources("")
 				require.NoError(err)
 				require.Len(sources, 1)
-				if tc.name == "graph" {
+				if len(tc.args) > 0 && tc.args[0] == "--graph" {
 					// Identity setup precedes token loading. With no Graph token,
 					// the real scheduled path stops before making network requests.
 					err := runScheduledMSMailSync(ctx, sources[0], st, invocationFromContext(ctx))
@@ -372,7 +381,7 @@ func TestAddMicrosoftDefaultIdentityOptOut(t *testing.T) {
 				}
 				ids, err := st.ListAccountIdentities(sources[0].ID)
 				require.NoError(err)
-				if flag == "--no-default-identity=false" {
+				if flag == "--no-default-identity=false" || tc.name == "shared opt in" {
 					require.Len(ids, 1, "explicit false restores the default")
 					assert.Equal(email, ids[0].Address)
 				} else {

@@ -812,8 +812,7 @@ type tokenFile struct {
 // Older readers treat an empty scope list as a personal grant. Keep both
 // credentials inside the envelope and advertise only an unsupported scope
 // to readers that cannot interpret the shared mailbox binding.
-const sharedMailPrefix = "msmail-shared-"
-const sharedMailFormat = sharedMailPrefix + "v1"
+const sharedMailFormat = "msmail-shared-v1"
 
 type storedGrant struct {
 	tokenFile
@@ -879,9 +878,6 @@ func readTokenFile(path string) (*tokenFile, error) {
 			return nil, errors.New("unsupported shared mail grant format")
 		}
 		return stored.Shared, stored.Shared.checkSharedMail()
-	}
-	if stored.Delegate != "" || slices.Contains(stored.Scopes, scopeGraphMailShared) || slices.ContainsFunc(stored.Scopes, func(s string) bool { return strings.HasPrefix(s, sharedMailPrefix) }) {
-		return nil, errors.New("missing shared mail grant binding")
 	}
 	return &stored.tokenFile, nil
 }

@@ -166,15 +166,15 @@ func TestAddO365ConsentUsesStoredAndExplicitApp(t *testing.T) {
 			requestErr := errors.New("consent failed")
 			ctx := withStoreResolverConfig(t, cfg)
 			expectedClient := "client-b"
-			expectShared := false
+			sharedTenant := ""
 			requests := 0
 			ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
 				requests++
 				if err := req.ParseForm(); err != nil {
 					return nil, err
 				}
-				if expectShared {
-					assert.Equal(t, "/org/oauth2/v2.0/devicecode", req.URL.Path)
+				if sharedTenant != "" {
+					assert.Equal(t, "/"+sharedTenant+"/oauth2/v2.0/devicecode", req.URL.Path)
 					assert.Contains(t, req.Form.Get("scope"), "Mail.Read.Shared")
 				}
 				assert.Equal(t, expectedClient, req.Form.Get("client_id"))
@@ -196,7 +196,6 @@ func TestAddO365ConsentUsesStoredAndExplicitApp(t *testing.T) {
 			require.ErrorIs(t, err, requestErr)
 			if graph {
 				requests = 0
-				expectShared = true
 				tokenPath := func(app string) string {
 					_, dir, err := microsoftMailApp(cfg, app)
 					require.NoError(t, err)
@@ -215,14 +214,16 @@ func TestAddO365ConsentUsesStoredAndExplicitApp(t *testing.T) {
 				assert.Zero(t, requests)
 				shared := sharedGraphGrant(t)
 				for _, tc := range []struct{ grant, flag, want string }{
-					{"", "--sign-in=alex@example.test", "restore"},
+					{"", "--sign-in=alex@example.test", ""},
 					{`{"access_token":"personal"}`, "--sign-in=alex@example.test", "conflicts"},
 					{shared, "--sign-in=pat@example.test", "conflicts"},
 					{shared, "--sign-in= ", "cannot be blank"},
 					{shared, "--mail-write", "read-only"},
 					{shared, "", ""},
 				} {
+					sharedTenant = "common"
 					if tc.grant != "" {
+						sharedTenant = "org"
 						require.NoError(t, os.WriteFile(storedPath, []byte(tc.grant), 0600))
 					}
 					cmd := newAddO365LocalCmd()
@@ -249,8 +250,8 @@ func TestAddO365ConsentUsesStoredAndExplicitApp(t *testing.T) {
 					}
 					assert.NoFileExists(t, replacementPath)
 				}
-				assert.Equal(t, 2, requests)
-				expectShared = false
+				assert.Equal(t, 4, requests)
+				sharedTenant = ""
 				require.NoError(t, os.Remove(storedPath))
 				delete(cfg.Microsoft.Apps, "orgb")
 				cmd = newAddO365LocalCmd()

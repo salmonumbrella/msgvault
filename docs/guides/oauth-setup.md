@@ -816,15 +816,18 @@ msgvault add-o365 team@example.com --graph --sign-in alex@example.com
 msgvault sync team@example.com
 ```
 
-Use `--no-default-identity` at setup to avoid confirming `team@example.com`
-as a “me” identity. Adding the flag later leaves existing identities in place.
+New shared mailboxes start with automatic identity confirmation turned off.
+To count `team@example.com` as a “me” identity, add `--no-default-identity=false`
+at setup or when reauthorizing. Later syncs and reauthorization keep your choice.
+For your own mailbox, omit `--sign-in`.
 
 Before saving a read-only grant, msgvault verifies Alex and reads the first Inbox delta page.
 Delegated delta and tenant consent remain unverified on live accounts.
 
 Reauthorize with `msgvault add-o365 team@example.com --graph`. This reuses
 the app, delegate and saved tenant, which overrides `--tenant`. Restore a lost
-grant or missing app configuration before reauthorizing or switching apps.
+or unreadable grant by repeating the setup command with `--sign-in`. If the
+original OAuth app configuration is missing, restore it first.
 
 ### Microsoft Graph Calendars
 

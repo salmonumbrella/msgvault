@@ -49,9 +49,6 @@ func (c *Client) MessageTags(ctx context.Context, id string, input *emailtags.Me
 	}
 	var change emailtags.MessageTagChange
 	if input != nil {
-		if c.root != "/me" && !input.DryRun {
-			return nil, ErrSharedReadOnly
-		}
 		change = *input
 	}
 	snapshot, err := c.readCategories(ctx, id)

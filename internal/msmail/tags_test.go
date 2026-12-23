@@ -193,62 +193,33 @@ func TestMessageTagsMicrosoftIncompleteSnapshotDoesNotWrite(t *testing.T) {
 	}
 }
 
-func TestSharedMailboxReadsAndRejectsWrites(t *testing.T) {
-	const root = "/users/team%23ops@example.test"
+func TestSharedMailboxReads(t *testing.T) {
 	ctx := t.Context()
-	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		assert.Equal(t, http.MethodGet, r.Method)
-		var body string
-		switch r.URL.EscapedPath() {
-		case root + "/mailFolders":
-			body = `{"value":[{"id":"a/b","displayName":"Parent","childFolderCount":1}]}`
-		case root + "/mailFolders/a%2Fb/childFolders":
-			body = `{"value":[{"id":"c","displayName":"Child"}]}`
-		case root + "/mailFolders/inbox":
-			body = `{"id":"id"}`
-		case root + "/messages/a%2Fb":
-			body = `{"id":"a/b","categories":["Blue"],"parentFolderId":"c"}`
-		case root + "/messages/a%2Fb/$value":
-			body = "mime"
-		case root + "/mailFolders/c/messages/delta":
-			body = `{"@odata.nextLink":"/opaque?cursor=a%2Fb"}`
-		case "/opaque":
-			assert.Equal(t, "cursor=a%2Fb", r.URL.RawQuery)
-			body = `{"@odata.deltaLink":"end"}`
-		default:
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = w.Write([]byte(body))
-	}))
-	t.Cleanup(srv.Close)
-	c := NewClient(srv.URL, func(context.Context) (string, error) { return "token", nil }, 1000).ForMailbox("team#ops@example.test")
+	f := newFakeGraph(t)
+	f.root = "/users/team%23ops@example.test"
+	f.pageSize = 1
+	f.put("a", "inbox")
+	f.put("b", "inbox")
+	f.categories = map[string][]string{"a": {"Blue"}}
+	c := NewClient(f.srv.URL, func(context.Context) (string, error) { return "token", nil }, 1000).ForMailbox("team#ops@example.test")
 	folders, err := c.ListFolders(ctx)
 	require.NoError(t, err)
 	require.Len(t, folders, 2)
-	assert.Equal(t, "Parent/Child", folders[1].Path)
-	_, err = c.WellKnownFolderID(ctx, "inbox")
+	id, err := c.WellKnownFolderID(ctx, "inbox")
 	require.NoError(t, err)
-	page, err := c.DeltaPage(ctx, c.DeltaStartURL("c"))
+	page, err := c.DeltaPage(ctx, c.DeltaStartURL(id))
 	require.NoError(t, err)
+	require.NotEmpty(t, page.NextLink)
 	page, err = c.DeltaPage(ctx, page.NextLink)
 	require.NoError(t, err)
-	assert.Equal(t, "end", page.DeltaLink)
-	raw, err := c.GetMIME(ctx, "a/b")
+	assert.NotEmpty(t, page.DeltaLink)
+	mime, err := c.GetMIME(ctx, "a")
 	require.NoError(t, err)
-	assert.Equal(t, "mime", string(raw))
-	info, err := c.LookupMessage(ctx, "a/b")
+	assert.Equal(t, raw("a", 0), string(mime))
+	info, err := c.LookupMessage(ctx, "a")
 	require.NoError(t, err)
-	assert.Equal(t, "c", info.ParentFolderID)
-	tags, err := c.MessageTags(ctx, "a/b", nil)
+	assert.Equal(t, "inbox", info.ParentFolderID)
+	tags, err := c.MessageTags(ctx, "a", nil)
 	require.NoError(t, err)
 	assert.True(t, tags.Verified)
-	before := calls.Load()
-	_, err = c.MessageTags(ctx, "a/b", &emailtags.MessageTagChange{})
-	require.ErrorIs(t, err, ErrSharedReadOnly)
-	require.ErrorIs(t, c.TrashMessage(ctx, "a/b"), ErrSharedReadOnly)
-	require.ErrorIs(t, c.DeleteMessage(ctx, "a/b"), ErrSharedReadOnly)
-	assert.Equal(t, before, calls.Load())
 }

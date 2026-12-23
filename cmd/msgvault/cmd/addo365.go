@@ -508,6 +508,11 @@ func runAddO365GraphLocal(cmd *cobra.Command, email string, mailWrite bool, s *s
 		}
 	}
 
+	if source == nil && o365SignIn != "" && !cmd.Flags().Changed("no-default-identity") {
+		if err := cmd.Flags().Set("no-default-identity", "true"); err != nil {
+			return err
+		}
+	}
 	source, err = s.RegisterMicrosoftMail(cmd.Context(), source, sourceTypeMSMail, email, sql.NullString{String: binding.resolvedApp, Valid: binding.resolvedApp != ""}, "")
 	if err != nil {
 		return fmt.Errorf("store OAuth app: %w", err)

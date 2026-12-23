@@ -221,24 +221,23 @@ func (m *GraphManager) AuthorizeMail(ctx context.Context, email, signIn string, 
 	if strings.TrimSpace(email) == "" {
 		return errors.New("mailbox address cannot be blank")
 	}
-	dst, err := m.loadTokenFile(email)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("restore the unreadable grant for %s: %w", email, err)
+	// Only readable grants establish a binding. Recovery still has to prove
+	// mailbox ownership or delegated access before replacing the file.
+	readGrant := func(path string) *tokenFile {
+		grant, err := readTokenFile(path)
+		if err != nil {
+			return nil
+		}
+		return grant
 	}
+	dst := readGrant(m.TokenPath(email))
 	grant := dst
 	if currentDir != nil && *currentDir == "" {
 		grant = nil
 	} else if currentDir != nil && *currentDir != m.tokensDir {
-		grant, err = readTokenFile(filepath.Join(*currentDir, filepath.Base(m.TokenPath(email))))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("restore the unreadable grant for %s: %w", email, err)
-		}
+		grant = readGrant(filepath.Join(*currentDir, filepath.Base(m.TokenPath(email))))
 	}
 	if grant == nil {
-		// A lost personal token can be replaced by verifying the mailbox as usual.
-		if currentDir != nil && signIn != "" {
-			return fmt.Errorf("restore the existing grant for %s before using --sign-in", email)
-		}
 		grant = &tokenFile{Delegate: signIn}
 	}
 	if signIn != "" && !strings.EqualFold(signIn, grant.Delegate) {
@@ -287,6 +286,9 @@ func (m *GraphManager) authorize(ctx context.Context, email string, grant tokenF
 			if grant.Delegate != "" {
 				return fmt.Errorf("%w for shared mailbox %s; rerun the original command and sign in as %s", err, email, signer)
 			}
+			if m.tokenPrefix == "msmail_" {
+				return fmt.Errorf("%w; sign in to the account that owns %s or use --sign-in <delegate> for a shared mailbox", err, signer)
+			}
 			return fmt.Errorf("%w; run '%s' again and sign in to the account that owns %s", err, fmt.Sprintf(m.reauthCmd, email), signer)
 		}
 	}
@@ -295,6 +297,9 @@ func (m *GraphManager) authorize(ctx context.Context, email string, grant tokenF
 	}
 	if grant.Delegate == "" {
 		return m.saveToken(email, token, scopes, claims.TenantID)
+	}
+	if m.confirmMailbox(ctx, email, token.AccessToken, errors.New("mailbox not on profile")) == nil {
+		return fmt.Errorf("%s is your own mailbox; run 'add-o365 %s --graph' without --sign-in", email, email)
 	}
 	if grant.TenantID != "" && grant.TenantID != claims.TenantID {
 		return fmt.Errorf("tenant changed for shared mailbox %s", email)

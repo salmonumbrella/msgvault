@@ -497,8 +497,12 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 	mgr.verifyIDTokenFn = testVerifyFn
 	actual := signer
 	mgr.browserFlowFn = func(_ context.Context, hint string, scopes []string) (*oauth2.Token, string, error) {
-		assert.Equal(t, signer, hint)
-		assert.ElementsMatch(t, append(GraphMailScopes(), scopeGraphMailShared), scopes)
+		if hint == mailbox {
+			assert.ElementsMatch(t, GraphMailScopes(), scopes)
+		} else {
+			assert.Equal(t, signer, hint)
+			assert.ElementsMatch(t, append(GraphMailScopes(), scopeGraphMailShared), scopes)
+		}
 		id := makeIDToken(t, map[string]any{"email": actual, "tid": "org"})
 		tok := (&oauth2.Token{AccessToken: "candidate", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}).WithExtra(map[string]any{"id_token": id})
 		return tok, "", nil
@@ -508,6 +512,8 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 		switch r.URL.Path {
 		case "/org/oauth2/v2.0/token":
 			_, _ = w.Write([]byte(`{"access_token":"fresh","token_type":"Bearer","expires_in":3600}`))
+		case "/me":
+			_, _ = w.Write([]byte(`{"mail":"alex@example.test"}`))
 		case "/users/team@example.test/mailFolders/inbox/messages/delta":
 			assert.Equal(t, "Bearer candidate", r.Header.Get("Authorization"))
 			assert.Equal(t, "receivedDateTime,categories,isRead", r.URL.Query().Get("$select"))
@@ -522,6 +528,19 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 		require.ErrorContains(t, mgr.AuthorizeMail(ctx, blank, signer, nil), "cannot be blank")
 		assert.NoFileExists(t, mgr.TokenPath(blank))
 	}
+	require.ErrorContains(t, mgr.Authorize(ctx, mailbox), "--sign-in")
+	assert.NoFileExists(t, mgr.TokenPath(mailbox))
+	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/me", r.URL.Path)
+		_, _ = w.Write([]byte(`{"mail":"team@example.test"}`))
+	}))
+	t.Cleanup(own.Close)
+	mgr.graphURL = own.URL
+	require.ErrorContains(t, mgr.AuthorizeMail(ctx, mailbox, signer, nil), "add-o365 "+mailbox+" --graph' without --sign-in")
+	assert.NoFileExists(t, mgr.TokenPath(mailbox))
+	mgr.graphURL = srv.URL
+	require.NoError(t, mgr.AuthorizeMail(ctx, mailbox, signer, &mgr.tokensDir))
+	require.NoError(t, os.WriteFile(mgr.TokenPath(mailbox), []byte("{"), 0600))
 	require.NoError(t, mgr.AuthorizeMail(ctx, mailbox, signer, nil))
 	original, err := os.ReadFile(mgr.TokenPath(mailbox))
 	require.NoError(t, err)
@@ -551,6 +570,10 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			actual = tc.user
 			failed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/me" && tc.user == signer {
+					http.NotFound(w, r)
+					return
+				}
 				if tc.user != signer {
 					assert.Equal(t, "/me", r.URL.Path)
 				} else {
@@ -600,15 +623,13 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 	checkLegacy(refreshed)
 	for _, invalid := range [][]byte{
 		bytes.Replace(refreshed, []byte(sharedMailFormat), []byte("msmail-shared-v2"), 1),
-		[]byte(`{"scopes":["msmail-shared-v2"],"shared_mail_v2":{"delegate":"alex@example.test"}}`),
 		bytes.Replace(refreshed, []byte(signer), nil, 1),
 		bytes.Replace(refreshed, []byte(scopeGraphMailShared), nil, 1),
-		[]byte(`{"access_token":"old","scopes":["https://graph.microsoft.com/Mail.Read.Shared"]}`),
 	} {
 		require.NoError(t, os.WriteFile(next.TokenPath(mailbox), invalid, 0600))
 		_, err = next.TokenSource(ctx, mailbox)
 		require.ErrorContains(t, err, "shared mail")
-		require.ErrorContains(t, next.Authorize(ctx, mailbox), "unreadable grant")
+		require.ErrorContains(t, next.Authorize(ctx, mailbox), "sign in to the account that owns")
 		after, err := os.ReadFile(next.TokenPath(mailbox))
 		require.NoError(t, err)
 		assert.Equal(t, invalid, after)

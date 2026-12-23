@@ -158,9 +158,6 @@ func (c *Client) BatchDeleteMessages(context.Context, []string) error {
 }
 
 func (c *Client) post(ctx context.Context, id, action string, body any) error {
-	if c.root != "/me" {
-		return ErrSharedReadOnly
-	}
 	path := c.root + "/messages/" + url.PathEscape(id) + "/" + action
 	err := c.Post(ctx, path, body)
 	if errors.Is(err, msgraph.ErrNotFound) {
