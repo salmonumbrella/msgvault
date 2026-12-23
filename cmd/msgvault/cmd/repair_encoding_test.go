@@ -533,3 +533,22 @@ func TestRepairEncodingCancelledAfterCommittedBatchResetsEmbeddings(t *testing.T
 	require.NoError(st.DB().QueryRowContext(t.Context(), `SELECT embed_gen FROM messages WHERE id = 6`).Scan(&unrepairedGen))
 	assert.Equal(sql.NullInt64{Int64: 1, Valid: true}, unrepairedGen, "an unrepaired message keeps its embedding")
 }
+
+func TestRepairEncodingSkipsCacheOnPostgreSQL(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	if !st.IsPostgreSQL() {
+		t.Skip("requires PostgreSQL")
+	}
+	dir := t.TempDir()
+	state := newInvocation()
+	state.cfg = &config.Config{HomeDir: dir, Data: config.DataConfig{DataDir: dir}}
+	setTestDatabaseURL(t, st, state.cfg)
+	state.logger = testDiscardLogger()
+	cmd := &cobra.Command{}
+	cmd.SetContext(withInvocation(t.Context(), state))
+
+	output := captureStdout(t)
+	err := runRepairEncodingLocal(cmd)
+	assert.NotContains(t, output(), "Analytics cache rebuilt")
+	assert.NoError(t, err)
+}
