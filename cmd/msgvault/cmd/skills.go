@@ -158,11 +158,14 @@ func runSkillsUninstall(out io.Writer, agents []string, dir string) error {
 	if err != nil {
 		return err
 	}
-	var hookErrors []error
+	var hookErr error
+	if dir == "" {
+		hookErr = removeBriefing(out, roots)
+	}
 	for _, root := range roots {
 		removed, err := skills.Uninstall(root.Dir)
 		if err != nil {
-			return fmt.Errorf("uninstall skills for %s: %w", root.Agent, err)
+			return errors.Join(hookErr, fmt.Errorf("uninstall skills for %s: %w", root.Agent, err))
 		}
 		if len(removed) == 0 {
 			_, _ = fmt.Fprintf(out, "%s: no msgvault skills found\n", root.Agent)
@@ -170,17 +173,22 @@ func runSkillsUninstall(out io.Writer, agents []string, dir string) error {
 		for _, path := range removed {
 			_, _ = fmt.Fprintf(out, "%s: removed %s\n", root.Agent, path)
 		}
-		if dir == "" {
-			result, err := agenthook.Uninstall(agenthook.Agent(root.Agent), agenthook.InstallOptions{Marker: briefingCommand})
-			if errors.Is(err, agenthook.ErrForeignHook) {
-				_, _ = fmt.Fprintf(out, "%s: kept a briefing hook msgvault did not write in %s\n", root.Agent, result.ConfigPath)
-			} else if err != nil {
-				hookErrors = append(hookErrors, fmt.Errorf("remove briefing for %s: %w", root.Agent, err))
-				continue
-			}
-			if result.Changed {
-				_, _ = fmt.Fprintf(out, "%s: removed briefing hook from %s\n", root.Agent, result.ConfigPath)
-			}
+	}
+	return hookErr
+}
+
+func removeBriefing(out io.Writer, roots []skills.AgentDir) error {
+	var hookErrors []error
+	for _, root := range roots {
+		result, err := agenthook.Uninstall(agenthook.Agent(root.Agent), agenthook.InstallOptions{Marker: briefingCommand})
+		if errors.Is(err, agenthook.ErrForeignHook) {
+			_, _ = fmt.Fprintf(out, "%s: kept a briefing hook msgvault did not write in %s\n", root.Agent, result.ConfigPath)
+		} else if err != nil {
+			hookErrors = append(hookErrors, fmt.Errorf("remove briefing for %s: %w", root.Agent, err))
+			continue
+		}
+		if result.Changed {
+			_, _ = fmt.Fprintf(out, "%s: removed briefing hook from %s\n", root.Agent, result.ConfigPath)
 		}
 	}
 	return errors.Join(hookErrors...)
@@ -194,7 +202,6 @@ func init() {
 	skillsInstallCmd.Flags().Bool(
 		"force", false, "overwrite skill files that lack the msgvault marker")
 	skillsInstallCmd.Flags().Bool("briefing", false, "add a session-start hook that shares recent activity with your model provider")
-	skillsInstallCmd.MarkFlagsMutuallyExclusive("briefing", "dir")
 	skillsInstallCmd.MarkFlagsMutuallyExclusive("agent", "dir")
 
 	skillsUninstallCmd.Flags().StringSlice(
@@ -206,4 +213,7 @@ func init() {
 	skillsCmd.AddCommand(skillsInstallCmd)
 	skillsCmd.AddCommand(skillsUninstallCmd)
 	rootCmd.AddCommand(skillsCmd)
+	for _, name := range []string{"dir", "home", "config", localValue, remoteFlag} {
+		skillsInstallCmd.MarkFlagsMutuallyExclusive("briefing", name)
+	}
 }

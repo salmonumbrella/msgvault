@@ -60,7 +60,15 @@ func briefEntry(e Entry) Entry {
 		e.Loop = &l
 	case e.Meeting != nil:
 		m := *e.Meeting
-		m.Title = clipText(m.Title.Text, 120)
+		title := m.Title.Text
+		for _, prefix := range []string{"Call from ", "Call to "} {
+			name, ok := strings.CutPrefix(title, prefix)
+			if ok && (!strings.ContainsFunc(name, unicode.IsSpace) || !strings.ContainsFunc(name, unicode.IsLetter)) {
+				title = prefix + briefName(name)
+				break
+			}
+		}
+		m.Title = clipText(title, 120)
 		e.Meeting = &m
 	case e.Burst != nil:
 		b := *e.Burst
@@ -85,11 +93,9 @@ func briefPeople(people []Person) []Person {
 
 func briefName(name string) string {
 	name = strings.TrimSpace(name)
-	if at := strings.LastIndexByte(name, '@'); at >= 0 && !strings.ContainsFunc(name, unicode.IsSpace) {
+	if at := strings.LastIndexByte(name, '@'); at > 0 && !strings.ContainsFunc(name[at+1:], unicode.IsSpace) {
 		name = "Address at " + name[at+1:]
-	} else if strings.HasPrefix(strings.TrimLeftFunc(name, func(r rune) bool {
-		return unicode.Is(unicode.Cf, r)
-	}), "+") || !strings.ContainsFunc(name, unicode.IsLetter) {
+	} else {
 		var digits []rune
 		for _, r := range name {
 			if unicode.IsDigit(r) {

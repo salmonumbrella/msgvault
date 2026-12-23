@@ -184,12 +184,38 @@ func TestSkillsBriefing(t *testing.T) {
 	assert.Contains(t, out.String(), "codex: removed briefing hook from "+codex)
 }
 
-func TestSkillsBriefingRejectsDir(t *testing.T) {
-	flags := skillsInstallCmd.Flags()
-	for _, name := range []string{"briefing", "dir"} {
-		flag := flags.Lookup(name)
-		t.Cleanup(func() { flag.Changed = false; require.NoError(t, flag.Value.Set(flag.DefValue)) })
+func TestSkillsBriefingBrokenSkill(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	var out bytes.Buffer
+	original := `{"other":true,"hooks":{}}`
+	files := []string{".claude/settings.json", ".codex/hooks.json"}
+	for _, file := range files {
+		path := filepath.Join(home, file)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+		require.NoError(t, os.WriteFile(path, []byte(original), 0600))
 	}
-	require.NoError(t, flags.Parse([]string{"--briefing", "--dir", t.TempDir()}))
-	require.Error(t, skillsInstallCmd.ValidateFlagGroups())
+	require.NoError(t, runSkillsInstall(&out, nil, "", false, true))
+	broken := filepath.Join(home, ".claude", "skills", "msgvault-broken", "SKILL.md")
+	require.NoError(t, os.MkdirAll(broken, 0700))
+	require.ErrorContains(t, runSkillsUninstall(&out, nil, ""), broken)
+	for _, file := range files {
+		data, err := os.ReadFile(filepath.Join(home, file))
+		require.NoError(t, err)
+		assert.JSONEq(t, original, string(data))
+	}
+}
+
+func TestSkillsBriefingRejectsOverrides(t *testing.T) {
+	for _, name := range []string{"dir", "home", "config", "local", "remote"} {
+		t.Run(name, func(t *testing.T) {
+			flags := skillsInstallCmd.Flags()
+			for _, key := range []string{"briefing", name} {
+				flag := flags.Lookup(key)
+				t.Cleanup(func() { flag.Changed = false; require.NoError(t, flag.Value.Set(flag.DefValue)) })
+			}
+			require.NoError(t, flags.Parse([]string{"--briefing", "--" + name + "=true"}))
+			require.ErrorContains(t, skillsInstallCmd.ValidateFlagGroups(), name)
+		})
+	}
 }

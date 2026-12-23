@@ -45,7 +45,9 @@ func TestBriefNames(t *testing.T) {
 		"taro.@example.com":           "Address at example.com",
 		"Alice":                       "Alice",
 		"Alice @ Acme":                "Alice @ Acme",
-		"Studio 5550100":              "Studio 5550100",
+		"Studio 5550100":              "Phone ending 0100",
+		"alice smith@example.com":     "Address at example.com",
+		"@taro":                       "@taro",
 	} {
 		p := timeline.Person{Name: name}
 		got := timeline.Brief(&timeline.Timeline{
@@ -55,6 +57,22 @@ func TestBriefNames(t *testing.T) {
 		assert.Equal(t, 2, strings.Count(got, want), name)
 		if name != want {
 			assert.NotContains(t, got, name)
+		}
+	}
+}
+
+func TestBriefCallTitles(t *testing.T) {
+	for title, want := range map[string]string{
+		"Call from +15550100001":        "Call from Phone ending 0001",
+		"Call from +1 555 010 0001":     "Call from Phone ending 0001",
+		"Call to alice@example.com":     "Call to Address at example.com",
+		"Call to review invoice 100234": "Call to review invoice 100234",
+	} {
+		m := &timeline.MeetingEntry{Title: timeline.UntrustedText{Text: title}}
+		got := timeline.Brief(&timeline.Timeline{Upcoming: []timeline.Entry{{Kind: "meeting", Meeting: m}}})
+		assert.Contains(t, got, want, title)
+		if title != want {
+			assert.NotContains(t, got, title)
 		}
 	}
 }
