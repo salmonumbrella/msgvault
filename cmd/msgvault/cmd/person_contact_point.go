@@ -30,7 +30,7 @@ func newPersonContactPointCommand() *cobra.Command {
 		flags := command.Flags()
 		flags.StringArrayVar(&emails, keyEmail, nil, "Email address"+suffix+" (repeatable)")
 		flags.StringArrayVar(&phones, "phone", nil, "Phone number"+suffix+" (repeatable)")
-		flags.StringVar(&address, "address", "", "Postal address (exact text for removal)")
+		flags.Var(&onceString{value: &address}, "address", "Postal address (exact text for removal)")
 		flags.BoolVar(&asJSON, flagJSON, false, "Output the updated profile as JSON")
 		command.RunE = func(cmd *cobra.Command, args []string) error {
 			id, err := positivePersonCLIArg(cmd, args[0], "person")

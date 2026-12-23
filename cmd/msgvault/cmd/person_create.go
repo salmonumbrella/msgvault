@@ -17,6 +17,25 @@ import (
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
+// onceString is a string flag that refuses a repeat instead of keeping only the
+// last value.
+type onceString struct {
+	value *string
+	set   bool
+}
+
+func (s *onceString) Set(value string) error {
+	if s.set {
+		return errors.New("flag may be given only once")
+	}
+	*s.value, s.set = value, true
+	return nil
+}
+
+func (s *onceString) String() string { return *s.value }
+
+func (s *onceString) Type() string { return "string" }
+
 type personDetailFlags struct {
 	input          store.PersonCreateInput
 	emails, phones []string
@@ -31,7 +50,7 @@ func (f *personDetailFlags) bind(command *cobra.Command) {
 		"Phone number with optional :type; repeat for multiple numbers")
 	flags.StringVar(&f.input.Org, "org", "", "Current organization")
 	flags.StringVar(&f.input.Title, "title", "", "Job title at --org (requires --org)")
-	flags.StringVar(&f.input.Address, "address", "", "Postal address")
+	flags.Var(&onceString{value: &f.input.Address}, "address", "Postal address")
 	flags.StringVar(&f.input.Note, "note", "", "Private profile note")
 	flags.BoolVar(&f.publish, "publish", false,
 		"Publish the new person to CardDAV")

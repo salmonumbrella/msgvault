@@ -107,4 +107,25 @@ func TestPersonContactPointCommands(t *testing.T) {
 		assert.Equal(t, before.Person.Revision, after.Person.Revision)
 		assert.Equal(t, before.Addresses, after.Addresses)
 	})
+
+	t.Run("repeated address is refused on add and promote", func(t *testing.T) {
+		_, err := run("add", "--address", "Two", "--address", "Three")
+		require.ErrorContains(t, err, "--address")
+		err = newPersonPromoteCommand().ParseFlags([]string{"--address", "Two", "--address", "Three"})
+		require.ErrorContains(t, err, "--address")
+	})
+
+	t.Run("repeated address prevents removal", func(t *testing.T) {
+		_, err := run("add", "--address", "One")
+		require.NoError(t, err)
+		before, err := st.GetPersonProfileContext(t.Context(), person.ID)
+		require.NoError(t, err)
+
+		_, err = run("remove", "--address", "Missing", "--address", "One")
+		assert.ErrorContains(t, err, "--address")
+		after, err := st.GetPersonProfileContext(t.Context(), person.ID)
+		require.NoError(t, err)
+		assert.Equal(t, before.Person.Revision, after.Person.Revision)
+		assert.Equal(t, before.Addresses, after.Addresses)
+	})
 }
