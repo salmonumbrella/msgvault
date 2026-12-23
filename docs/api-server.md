@@ -172,7 +172,7 @@ multiple JSON objects, and caps the request body at 1 MiB.
 | `scope`, `original_start` | Recurring scope `single` (default), `all`, or `future` for update/delete; original occurrence start is RFC3339 or an all-day date |
 | `destination` | Required calendar ID or alias for move |
 | `response` | Required self RSVP: `accepted`, `declined`, or `tentative` |
-| `time_min`, `time_max`, `calendar_ids`, `time_zone` | Availability range, selected calendars (at most 50), and IANA time zone; explicit `calendar_ids` are the only calendars validated and authorized |
+| `time_min`, `time_max`, `calendar_ids`, `time_zone` | Availability range, selected calendars (at most 50), and IANA time zone; explicit `calendar_ids` are the only calendars validated and authorized; `conflicts` needs at least two different calendars |
 | `dry_run`, `read_only` | Verify and plan without writes; reject all event mutations |
 | `expected_plan_fingerprint` | Optional precondition from a prior dry run; return 409 `calendar_plan_changed` before writing if the current write plan, normalized OAuth account, or normalized notification mode differs |
 
@@ -992,7 +992,7 @@ progress. There is no dedicated cancellation endpoint for these jobs.
 
 ### Filter text conversations
 
-On `main` (API 5.119.0), `GET /api/v1/text/conversations` accepts one
+On `main` (API 5.121.0), `GET /api/v1/text/conversations` accepts one
 `inbox_state` (`inbox`, `outside`, `unknown`) and one `read_state` (`read`,
 `unread`, `unknown`). Both filters apply before pagination. For example,
 `?source_type=beeper&inbox_state=inbox&read_state=unread` selects unarchived
