@@ -1,3 +1,3 @@
 ### Bug fixes
 
-- Semantic and hybrid search now return only the chosen sender's messages when you filter by sender name over HTTP. The filters `to:`, `cc:`, `bcc:`, and their `-` forms match complete email addresses exactly. Other email text matches part of an address. Phone numbers must match as stored, as in `renewal -to:+12025550101`. HTTP keyword search now returns an error for `sender_name` instead of ignoring it.
+- Semantic and hybrid search over HTTP now return only that sender's messages when you filter by `sender_name`; HTTP keyword search rejects the filter instead of ignoring it. In semantic, hybrid, and HTTP keyword search, `to:`, `cc:`, `bcc:`, and their `-` forms now match phone numbers as stored, as in `renewal -to:+12025550101`. In semantic and hybrid search, a complete email address in these filters now matches exactly.
