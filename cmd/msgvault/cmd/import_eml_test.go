@@ -8,11 +8,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/importer"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -160,4 +162,82 @@ func TestPrintNotImportedListsThreeFilesUnderRoot(t *testing.T) {
 		"  "+filepath.Join("Inbox.mailbox", "b.eml")+": over the size limit\n"+
 		"  "+filepath.Join("Sent.mailbox", "c.eml")+": missing attachments and images\n"+
 		"  and 1 more\n", out.String())
+}
+
+func TestImportEMLUndatedLists(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "archive.db")
+	st := testutil.NewSQLiteTestStoreAt(t, path)
+	importMail := func(account string, messages ...string) int64 {
+		t.Helper()
+		dir := t.TempDir()
+		box := filepath.Join(dir, "Inbox.mailbox")
+		require.NoError(t, os.Mkdir(box, 0o700))
+		for i, message := range messages {
+			require.NoError(t, os.WriteFile(filepath.Join(box, strconv.Itoa(i)+".eml"), []byte(message), 0o600))
+		}
+		summary, err := importer.ImportEMLDir(ctx, st, dir, importer.EMLImportOptions{
+			SourceType: "eml", Identifier: account, AttachmentsDir: filepath.Join(root, "attachments"),
+		})
+		require.NoError(t, err)
+		require.Equal(t, int64(len(messages)), summary.MessagesAdded)
+		return summary.SourceID
+	}
+	const dated = "From: ann@a.example\r\nDate: Mon, 1 Jan 2024 12:00:00 +0000\r\nSubject: hello\r\n\r\none"
+	source := importMail("first@example.com", dated,
+		"From: bob@b.example\r\nSubject: hello\r\n\r\ntwo",
+		"From: cat@c.example\r\nDate: sometime last week\r\nSubject: hello\r\n\r\nthree")
+	analytics := filepath.Join(root, "analytics")
+	_, err := buildCache(ctx, path, analytics, true)
+	require.NoError(t, err)
+	engine, err := query.NewDuckDBEngine(ctx, analytics, path, st.DB())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = engine.Close() })
+
+	views := []query.ViewType{query.ViewSenders, query.ViewDomains}
+	for _, view := range views {
+		rows, err := engine.Aggregate(ctx, view, query.AggregateOptions{})
+		require.NoError(t, err)
+		assert.Len(t, rows, 3)
+	}
+
+	const extra = "From: ann@a.example\r\nSubject: hello\r\n\r\nfour"
+	importMail("second@example.com", extra)
+	after := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	before := after.AddDate(2, 0, 0)
+	for _, view := range views {
+		rows, err := engine.Aggregate(ctx, view, query.AggregateOptions{Limit: 1})
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, int64(2), rows[0].Count)
+		assert.Equal(t, int64(len(dated)+len(extra)), rows[0].TotalSize)
+		assert.Equal(t, int64(3), rows[0].TotalUnique)
+
+		rows, err = engine.Aggregate(ctx, view, query.AggregateOptions{SourceID: &source})
+		require.NoError(t, err)
+		require.Len(t, rows, 3)
+		for _, row := range rows {
+			assert.Equal(t, int64(1), row.Count)
+		}
+
+		for _, opts := range []query.AggregateOptions{{After: &after}, {Before: &before}, {SearchQuery: "example"}} {
+			rows, err := engine.Aggregate(ctx, view, opts)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			assert.Equal(t, int64(1), rows[0].Count)
+		}
+	}
+
+	for _, filter := range []query.MessageFilter{{Sender: "bob@b.example"}, {Domain: "b.example"}} {
+		messages, err := engine.ListMessages(ctx, filter)
+		require.NoError(t, err)
+		require.Len(t, messages, 1)
+		assert.Equal(t, "bob@b.example", messages[0].FromEmail)
+
+		filter.After = &after
+		messages, err = engine.ListMessages(ctx, filter)
+		require.NoError(t, err)
+		assert.Empty(t, messages)
+	}
 }

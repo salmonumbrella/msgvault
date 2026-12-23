@@ -5645,7 +5645,8 @@ half-deleted.
 
 ## list-senders
 
-List top senders by message count.
+List top senders by message count. Messages without a date count unless you
+set `--after` or `--before`.
 
 ```bash
 msgvault list-senders [flags]
@@ -5666,7 +5667,8 @@ stdout stays a bare array.
 
 ## list-domains
 
-List top sender domains by message count.
+List top sender domains by message count. Messages without a date count unless you
+set `--after` or `--before`.
 
 ```bash
 msgvault list-domains [flags]

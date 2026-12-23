@@ -1630,7 +1630,7 @@ func getViewDef(view ViewType, granularity TimeGranularity, tablePrefix string) 
 }
 
 // runAggregation executes a generic aggregation query using the view definition.
-func (e *DuckDBEngine) runAggregation(ctx context.Context, def aggViewDef, whereClause string, args []any, opts AggregateOptions) ([]AggregateRow, error) {
+func (e *DuckDBEngine) runAggregation(ctx context.Context, def aggViewDef, whereClause string, args []any, opts AggregateOptions, undated []AggregateRow) ([]AggregateRow, error) {
 	limit := opts.Limit
 	if limit == 0 {
 		limit = 100
@@ -1645,27 +1645,41 @@ func (e *DuckDBEngine) runAggregation(ctx context.Context, def aggViewDef, where
 		groupExpr = def.groupExpr
 	}
 
-	query := fmt.Sprintf(`
-		WITH %s
-		SELECT key, count, total_size, attachment_size, attachment_count, total_unique
-		FROM (
+	grouped := fmt.Sprintf(`
 			SELECT
 				%s as key,
 				COUNT(*) as count,
 				COALESCE(SUM(CAST(msg.size_estimate AS BIGINT)), 0) as total_size,
 				CAST(COALESCE(SUM(att.attachment_size), 0) AS BIGINT) as attachment_size,
-				CAST(COALESCE(SUM(att.attachment_count), 0) AS BIGINT) as attachment_count,
-				COUNT(*) OVER() as total_unique
+				CAST(COALESCE(SUM(att.attachment_count), 0) AS BIGINT) as attachment_count
 			FROM msg
 			%s
 			LEFT JOIN att ON att.message_id = msg.id
 			WHERE %s
 			GROUP BY %s
-		)
-		%s
-		LIMIT ?
-	`, e.parquetCTEs(), def.keyExpr, def.joinClause, fullWhere, groupExpr, e.sortClause(opts))
+	`, def.keyExpr, def.joinClause, fullWhere, groupExpr)
 
+	if len(undated) > 0 {
+		values := make([]string, len(undated))
+		for i, row := range undated {
+			values[i] = "(?, ?, ?, ?, ?)"
+			args = append(args, row.Key, row.Count, row.TotalSize, row.AttachmentSize, row.AttachmentCount)
+		}
+		grouped = fmt.Sprintf(`
+			SELECT key, SUM(count)::BIGINT AS count, SUM(total_size)::BIGINT AS total_size,
+				SUM(attachment_size)::BIGINT AS attachment_size,
+				SUM(attachment_count)::BIGINT AS attachment_count
+			FROM (%s UNION ALL VALUES %s)
+			GROUP BY key
+		`, grouped, strings.Join(values, ", "))
+	}
+
+	query := fmt.Sprintf(`
+		WITH %s
+		SELECT *, COUNT(*) OVER() AS total_unique
+		FROM (%s)
+		%s LIMIT ?
+	`, e.parquetCTEs(), grouped, e.sortClause(opts))
 	args = append(args, limit)
 	return e.executeAggregateQuery(ctx, query, args)
 }
@@ -1692,16 +1706,6 @@ func (e *DuckDBEngine) sortClause(opts AggregateOptions) string {
 	return fmt.Sprintf("ORDER BY %s %s", field, dir)
 }
 
-// aggregateByView is the generic implementation for all AggregateBy* methods.
-func (e *DuckDBEngine) aggregateByView(ctx context.Context, view ViewType, opts AggregateOptions) ([]AggregateRow, error) {
-	def, err := getViewDef(view, opts.TimeGranularity, "")
-	if err != nil {
-		return nil, err
-	}
-	where, args := e.buildWhereClause(opts, def.keyColumns...)
-	return e.runAggregation(ctx, def, where, args, opts)
-}
-
 // Aggregate performs grouping based on the provided ViewType.
 func (e *DuckDBEngine) Aggregate(ctx context.Context, groupBy ViewType, opts AggregateOptions) ([]AggregateRow, error) {
 	release, err := e.acquireQuerySlot(ctx)
@@ -1712,7 +1716,20 @@ func (e *DuckDBEngine) Aggregate(ctx context.Context, groupBy ViewType, opts Agg
 		return nil, err
 	}
 	defer release()
-	return e.aggregateByView(ctx, groupBy, opts)
+	def, err := getViewDef(groupBy, opts.TimeGranularity, "")
+	if err != nil {
+		return nil, err
+	}
+	var undated []AggregateRow
+	if e.sqliteEngine != nil && (groupBy == ViewSenders || groupBy == ViewDomains) &&
+		opts.After == nil && opts.Before == nil && strings.TrimSpace(opts.SearchQuery) == "" {
+		undated, err = e.sqliteEngine.undatedAggregate(ctx, groupBy, opts)
+		if err != nil {
+			return nil, err
+		}
+	}
+	where, args := e.buildWhereClause(opts, def.keyColumns...)
+	return e.runAggregation(ctx, def, where, args, opts, undated)
 }
 
 // buildFilterConditions builds WHERE conditions from a MessageFilter.
@@ -2001,7 +2018,7 @@ func (e *DuckDBEngine) SubAggregate(ctx context.Context, filter MessageFilter, g
 	where += whereSb1064.String()
 	args = append(args, searchArgs...)
 
-	return e.runAggregation(ctx, def, where, args, opts)
+	return e.runAggregation(ctx, def, where, args, opts, nil)
 }
 
 // executeAggregateQuery runs an aggregate query and returns the results.
@@ -2209,6 +2226,17 @@ func (e *DuckDBEngine) ListMessages(ctx context.Context, filter MessageFilter) (
 		return nil, err
 	}
 	defer release()
+
+	if e.sqliteEngine != nil && (filter.Sender != "" || filter.Domain != "") &&
+		filter.After == nil && filter.Before == nil && filter.TimeRange.Period == "" {
+		found, err := e.sqliteEngine.hasUndated(ctx, filter)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			return e.sqliteEngine.ListMessages(ctx, filter)
+		}
+	}
 
 	where, args := e.buildFilterConditions(filter)
 

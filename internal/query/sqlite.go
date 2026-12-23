@@ -744,7 +744,32 @@ func (e *SQLiteEngine) SubAggregate(ctx context.Context, filter MessageFilter, g
 
 // Aggregate performs grouping based on the provided ViewType.
 func (e *SQLiteEngine) Aggregate(ctx context.Context, groupBy ViewType, opts AggregateOptions) ([]AggregateRow, error) {
+	return e.aggregate(ctx, groupBy, opts)
+}
+
+// Selecting IDs through idx_messages_sent_at keeps SQLite from scanning the
+// entire account for sent_at IS NULL when a source filter is present.
+const undatedMessages = "m.id IN (SELECT id FROM messages WHERE sent_at IS NULL)"
+
+func (e *SQLiteEngine) undatedAggregate(ctx context.Context, groupBy ViewType, opts AggregateOptions) ([]AggregateRow, error) {
+	opts.Limit = -1 // Apply the limit only after merging with dated mail.
+	return e.aggregate(ctx, groupBy, opts, undatedMessages)
+}
+
+func (e *SQLiteEngine) hasUndated(ctx context.Context, filter MessageFilter) (bool, error) {
+	joins, conditions, args := e.buildFilterJoinsAndConditions(filter)
+	conditions, args = appendIDFilter(conditions, args, "m.source_id", nil, sourcescope.IDs(ctx))
+	conditions, args = e.appendIncomingScope(ctx, conditions, args)
+	conditions = append(conditions, undatedMessages)
+	query := "SELECT EXISTS (SELECT 1 FROM messages m " + joins + " WHERE " + strings.Join(conditions, " AND ") + ")"
+	var found bool
+	err := e.queryRowContext(ctx, query, args...).Scan(&found)
+	return found, err
+}
+
+func (e *SQLiteEngine) aggregate(ctx context.Context, groupBy ViewType, opts AggregateOptions, extra ...string) ([]AggregateRow, error) {
 	conditions, args := optsToFilterConditions(e.dialect, opts, "m.")
+	conditions = append(conditions, extra...)
 	if defaultsToEmail(search.ParseOR(opts.SearchQuery), nil, opts.AccountScopes) {
 		conditions = append(conditions, emailOnlyFilterM)
 	}
