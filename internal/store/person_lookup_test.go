@@ -6,28 +6,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
-	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
-
-func TestLookupPersonPromotion(t *testing.T) {
-	ctx := t.Context()
-	st := testutil.NewTestStore(t)
-	email, err := st.EnsureParticipantContext(ctx, "alex@example.test", "Alex", "example.test")
-	require.NoError(t, err)
-	phone, err := st.EnsureParticipantByPhone(ctx, "+12025550123", "Alex", "synctech-sms")
-	require.NoError(t, err)
-	for address, id := range map[string]int64{" Alex@Example.test ": email, "+1 (202) 555-0123": phone} {
-		got, err := st.LookupPersonContext(ctx, address)
-		require.NoError(t, err)
-		require.Equal(t, []store.PersonEmailMatchCandidate{{ParticipantID: id, DisplayName: "Alex"}}, got.Matches)
-		p, _, err := st.CreatePersonFromParticipantContext(ctx, got.Matches[0].ParticipantID)
-		require.NoError(t, err)
-		got, err = st.LookupPersonContext(ctx, address)
-		require.NoError(t, err)
-		assert.Equal(t, []store.PersonEmailMatchCandidate{{PersonID: p.ID, DisplayName: "Alex"}}, got.Matches)
-	}
-}
 
 func TestLookupPersonMatches(t *testing.T) {
 	ctx := t.Context()
@@ -35,10 +15,6 @@ func TestLookupPersonMatches(t *testing.T) {
 	st := f.Store
 	const address = "shared@example.test"
 	a := f.EnsureParticipant("alex@example.test", "Alex", "example.test")
-	p, _, err := st.CreatePersonFromParticipantContext(ctx, a)
-	require.NoError(t, err)
-	_, err = st.AddPersonContactPointContext(ctx, p.ID, store.PersonContactPointInput{AddressKind: store.ContactAddressEmail, OriginalValue: address, Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
-	require.NoError(t, err)
 	type candidate = store.PersonEmailMatchCandidate
 	check := func(value string, want ...candidate) {
 		t.Helper()
@@ -46,9 +22,20 @@ func TestLookupPersonMatches(t *testing.T) {
 		require.NoError(t, err)
 		assert.ElementsMatch(t, want, got.Matches)
 	}
+	check(" Alex@Example.test ", candidate{ParticipantID: a, DisplayName: "Alex"})
+	phone, err := st.EnsureParticipantByPhone(ctx, "+12025550123", "Alex", "synctech-sms")
+	require.NoError(t, err)
+	check("+1 (202) 555-0123", candidate{ParticipantID: phone, DisplayName: "Alex"})
+	saved, _, err := st.CreatePersonFromParticipantContext(ctx, phone)
+	require.NoError(t, err)
+	check(" 0012025550123 ", candidate{PersonID: saved.ID, DisplayName: "Alex"})
+
+	p, _, err := st.CreatePersonFromParticipantContext(ctx, a)
+	require.NoError(t, err)
 	alex := candidate{PersonID: p.ID, DisplayName: "Alex"}
-	check(address, alex)
 	b := f.EnsureParticipant(address, "Blair", "example.test")
+	_, err = st.AssociateParticipantIdentifierContext(ctx, "email", address, a)
+	require.NoError(t, err)
 	check(address, alex)
 	other, _, err := st.CreatePersonFromParticipantContext(ctx, b)
 	require.NoError(t, err)

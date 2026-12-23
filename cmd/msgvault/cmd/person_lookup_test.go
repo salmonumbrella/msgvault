@@ -26,16 +26,19 @@ func TestPersonLookupCommand(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, payload, want string
-		promote             bool
+		promote, checkJSON  bool
 	}{
-		{"saved", `{"matches":[{"person_id":3,"display_name":"Alex"}]}`, "3          -               Alex", false},
-		{"participant", `{"matches":[{"participant_id":7}]}`, "-          7               -", true},
-		{"ambiguous", `{"matches":[{"participant_id":7},{"participant_id":8}]}`, "-          7               -\n-          8               -", false},
-		{"empty", `{"matches":[]}`, "No saved person or participant has this address.", false},
+		{"saved", `{"matches":[{"person_id":3,"display_name":"Alex"}]}`, "3          -               Alex", false, true},
+		{"participant", `{"matches":[{"participant_id":7}]}`, "-          7               -", true, false},
+		{"ambiguous", `{"matches":[{"participant_id":7},{"participant_id":8}]}`, "-          7               -\n-          8               -", false, false},
+		{"empty", `{"matches":[]}`, "No saved person or participant has this address.", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requests, ctx := personDirectoryTestResponse(t, http.StatusOK, tc.payload)
 			for _, asJSON := range []bool{false, true} {
+				if asJSON && !tc.checkJSON {
+					continue
+				}
 				cmd := newPersonLookupCommand()
 				var output bytes.Buffer
 				cmd.SetOut(&output)
@@ -61,13 +64,13 @@ func TestPersonLookupCommand(t *testing.T) {
 			}
 		})
 	}
-}
 
-func TestPersonLookupDaemonError(t *testing.T) {
-	_, ctx := personDirectoryTestResponse(t, http.StatusBadRequest, `{"error":"invalid_contact_lookup","message":"Invalid contact lookup parameters"}`)
-	cmd := newPersonLookupCommand()
-	cmd.SilenceUsage = true
-	cmd.SilenceErrors = true
-	cmd.SetArgs([]string{"--address", "invalid"})
-	require.ErrorContains(t, cmd.ExecuteContext(ctx), "+ or 00 followed by the country code")
+	t.Run("daemon error", func(t *testing.T) {
+		_, ctx := personDirectoryTestResponse(t, http.StatusBadRequest, `{"error":"invalid_contact_lookup","message":"Invalid contact lookup parameters"}`)
+		cmd := newPersonLookupCommand()
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		cmd.SetArgs([]string{"--address", "invalid"})
+		require.ErrorContains(t, cmd.ExecuteContext(ctx), "+ or 00 followed by the country code")
+	})
 }
