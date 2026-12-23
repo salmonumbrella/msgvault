@@ -63,20 +63,14 @@ describe('SimilarMessages', () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
-  it('says when no other conversation has a similar message', async () => {
-    const { client } = serve(() => Response.json({ messages: [] }));
-    render(SimilarMessages, { props: { client, messageID: 1 } });
-    await toggle();
-
-    await screen.findByText('No similar messages in other conversations.');
-  });
-
   it.each([
-    { code: 'vector_not_enabled', detail: 'not configured', shown: 'Search by meaning is off.' },
-    { code: 'index_stale', detail: 'index stale: run `msgvault embeddings build --full-rebuild` to rebuild', shown: 'The search index needs rebuilding.' }
-  ])('points to Settings for $code', async ({ code, detail, shown }) => {
+    { code: 'empty', status: 200, shown: 'No similar messages in other conversations.' },
+    { code: 'vector_not_enabled', status: 503, detail: 'not configured', shown: 'Search by meaning is off.' },
+    { code: 'index_stale', status: 503, detail: 'index stale: run `msgvault embeddings build --full-rebuild` to rebuild', shown: 'The search index needs rebuilding.' },
+    { code: 'message_not_embedded', status: 404, detail: 'not indexed', shown: "This message isn't in the semantic index." }
+  ])('shows $code without a retry', async ({ code, status, detail, shown }) => {
     const openSettings = vi.fn();
-    const { client } = serve(() => Response.json({ error: code, message: detail }, { status: 503 }));
+    const { client } = serve(() => Response.json(status === 200 ? { messages: [] } : { error: code, message: detail }, { status }));
     render(SimilarMessages, {
       props: { client, messageID: 1 },
       context: new Map([['msgvault:open-search-settings', openSettings]])
@@ -85,17 +79,10 @@ describe('SimilarMessages', () => {
 
     await screen.findByText(shown);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: 'Open Settings' }));
-    expect(openSettings).toHaveBeenCalledOnce();
-  });
-
-  it('offers no retry for a message outside the semantic index', async () => {
-    const { client } = serve(() => Response.json({ error: 'message_not_embedded', message: 'not indexed' }, { status: 404 }));
-    render(SimilarMessages, { props: { client, messageID: 1 } });
-    await toggle();
-
-    await screen.findByText("This message isn't in the semantic index.");
-    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    if (code === 'vector_not_enabled' || code === 'index_stale') {
+      await fireEvent.click(screen.getByRole('button', { name: 'Open Settings' }));
+      expect(openSettings).toHaveBeenCalledOnce();
+    }
   });
 
   it("shows the daemon's message for another failure and retries", async () => {

@@ -8187,21 +8187,6 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	assert.Equal(new(2), resp.Messages[0].AttachmentCount, "attachment_count")
 	assert.Empty(backend.searchFilter.Exclude.ConversationIDs)
 
-	archive.summariesErr = errors.New("summary read failed")
-	w = httptest.NewRecorder()
-	srv.Router().ServeHTTP(w, req)
-	require.Equal(http.StatusInternalServerError, w.Code, w.Body.String())
-	var failure ErrorResponse
-	require.NoError(json.NewDecoder(w.Body).Decode(&failure))
-	assert.Equal("internal_error", failure.Error)
-	archive.summariesErr = nil
-
-	metadataStore.metadataErr = errors.New("metadata read failed")
-	w = httptest.NewRecorder()
-	srv.Router().ServeHTTP(w, req)
-	require.Equal(http.StatusInternalServerError, w.Code, w.Body.String())
-	metadataStore.metadataErr = nil
-
 	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=1&exclude_conversation=true", nil)
 	w = httptest.NewRecorder()
 	srv.Router().ServeHTTP(w, req)
@@ -8355,13 +8340,11 @@ func TestHandleSearch_HybridHydrationContextErrorReturns503(t *testing.T) {
 	assert.Equal("query_canceled", resp.Error, "error code")
 }
 
-// TestHandleSimilarSearch_HydrationContextErrorReturns503 verifies the similar
-// search path surfaces a canceled hydration as a structured 503.
-func TestHandleSimilarSearch_HydrationContextErrorReturns503(t *testing.T) {
+func TestHandleSimilarSearch_HydrationErrors(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
-	store := &mockStore{
+	archive := &mockStore{
 		messages: []APIMessage{
 			{ID: 1, Subject: "seed", From: "seed@example.com", Snippet: "..."},
 			{ID: 2, Subject: "second", From: "a@example.com", Snippet: "..."},
@@ -8382,9 +8365,10 @@ func TestHandleSimilarSearch_HydrationContextErrorReturns503(t *testing.T) {
 			{MessageID: 2, Score: 0.9, Rank: 2},
 		},
 	}
+	metadataStore := &similarMetadataStore{mockStore: archive}
 	srv := NewServerWithOptions(ServerOptions{
 		Config:    &config.Config{Server: config.ServerConfig{APIPort: 8080}},
-		Store:     store,
+		Store:     metadataStore,
 		VectorCfg: cfg,
 		Backend:   backend,
 		Logger:    testLogger(),
@@ -8398,6 +8382,20 @@ func TestHandleSimilarSearch_HydrationContextErrorReturns503(t *testing.T) {
 	var resp ErrorResponse
 	require.NoError(json.NewDecoder(w.Body).Decode(&resp), "decode")
 	assert.Equal("query_canceled", resp.Error, "error code")
+
+	archive.summariesErr = errors.New("summary read failed")
+	w = httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, req)
+	require.Equal(http.StatusInternalServerError, w.Code, w.Body.String())
+	var failure ErrorResponse
+	require.NoError(json.NewDecoder(w.Body).Decode(&failure))
+	assert.Equal("internal_error", failure.Error)
+	archive.summariesErr = nil
+
+	metadataStore.metadataErr = errors.New("metadata read failed")
+	w = httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, req)
+	require.Equal(http.StatusInternalServerError, w.Code, w.Body.String())
 }
 
 // TestHandleSearch_HybridPoolSaturatedAlwaysEmitted regression-guards

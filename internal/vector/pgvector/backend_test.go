@@ -404,6 +404,11 @@ func TestBackend_LoadVector_RoundTrip(t *testing.T) {
 	for i := range original {
 		assert.InDelta(t, original[i], got[i], 0, "dim[%d]", i)
 	}
+
+	_, err = db.ExecContext(ctx, `INSERT INTO messages (id) VALUES (2)`)
+	require.NoError(err)
+	_, err = b.LoadVector(ctx, 2)
+	require.ErrorIs(err, vector.ErrMessageNotEmbedded)
 }
 
 // TestBackend_Delete_RemovesAndUpdatesCount confirms Delete removes
