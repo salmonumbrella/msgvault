@@ -1103,3 +1103,9 @@ func TestParse_RelativeMonthsClampToMonthEnd(t *testing.T) {
 		})
 	}
 }
+
+func TestParseRelativeDateOverflow(t *testing.T) {
+	for _, op := range []string{"older_than", "newer_than"} {
+		assert.Error(t, Parse(op+":2147483648y").Err())
+	}
+}

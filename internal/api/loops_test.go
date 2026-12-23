@@ -35,6 +35,7 @@ func newLoopFixture(t *testing.T) *loopFixture {
 	owed := f.PersistEmail(storetest.EmailSpec{Thread: "owed", From: alex, To: []string{owner}, Subject: "Contract draft", Body: "Can you send the contract?", SentAt: now.Add(-5 * 24 * time.Hour)})
 	f.PersistEmail(storetest.EmailSpec{Thread: "asked", From: owner, To: []string{sam}, Subject: "Lunch Friday?", Body: "Are you free?", SentAt: now.Add(-20 * 24 * time.Hour)})
 	server := NewServerWithOptions(ServerOptions{Config: config.NewDefaultConfig(), Store: f.Store, Scheduler: newMockScheduler(), Logger: testLogger()})
+	t.Cleanup(func() { shutdownLoopServer(t, server) })
 	return &loopFixture{f: f, router: server.Router(), owed: owed}
 }
 
@@ -187,7 +188,7 @@ func TestListLoopsHeldDuringBackupFreezeWithoutWritingEvidence(t *testing.T) { /
 
 func TestListLoopsRejectsBadQuery(t *testing.T) {
 	l := newLoopFixture(t)
-	for _, query := range []string{"?limit=0", "?limit=201", "?person_id=0", "?person_id=x", "?limit=1&limit=2", "?person_id=%ZZ", "?limit=%ZZ"} {
+	for _, query := range []string{"?limit=0", "?limit=201", "?person_id=0", "?person_id=x", "?limit=1&limit=2", "?person_id=%ZZ", "?limit=%ZZ", "?source=x&collection=y", "?kind=other", "?channel=sms", "?older_than=2h", "?source=", "?collection=", "?cursor=", "?kind=reply_owed&kind=reply_owed", "?source=missing"} {
 		t.Run(query, func(t *testing.T) {
 			assert := assert.New(t)
 			assert.Equal(http.StatusBadRequest, l.do(t, http.MethodGet, "/api/v1/loops"+query, "").Code)
@@ -488,4 +489,58 @@ func TestLoopBackfillStopsWhenServerShutsDown(t *testing.T) {
 	assert.Equal(first, result.Items[0].AnchorMessageID)
 	assert.Equal(second, result.Items[1].AnchorMessageID)
 	assert.Equal(reads+1, st.reads.Load())
+}
+
+func TestListLoopsPages(t *testing.T) {
+	l := newLoopFixture(t)
+	first := l.list(t, "?limit=1")
+	require.NotEmpty(t, first.NextCursor)
+	require.Len(t, first.Items, 1)
+	assert.Equal(t, 20, first.Items[0].WaitingDays)
+	for _, tc := range []struct {
+		fixture *loopFixture
+		query   string
+	}{
+		{l, "garbage"}, {l, first.NextCursor + "&kind=reply_owed"}, {newLoopFixture(t), first.NextCursor},
+	} {
+		w := tc.fixture.do(t, http.MethodGet, "/api/v1/loops?cursor="+tc.query, "")
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Contains(t, w.Body.String(), "invalid_cursor")
+	}
+	w := l.do(t, http.MethodPost, fmt.Sprintf("/api/v1/loops/%d/done", first.Items[0].AnchorMessageID), "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	last := l.list(t, "?cursor="+first.NextCursor)
+	require.Len(t, last.Items, 1)
+	assert.Equal(t, l.owed, last.Items[0].AnchorMessageID)
+	assert.Empty(t, last.NextCursor)
+}
+
+func TestListLoopsScope(t *testing.T) {
+	l := newLoopFixture(t)
+	ids := []int64{l.f.Source.ID}
+	_, err := l.f.Store.CreateCollection("Selected", "", ids)
+	require.NoError(t, err)
+	for _, q := range []string{"?source=" + storetest.OwnerAddress, fmt.Sprintf("?source=%d", ids[0]), "?collection=Selected"} {
+		assert.Len(t, l.list(t, q).Items, 2)
+	}
+	assert.Empty(t, l.list(t, "?channel=chat").Items)
+	assert.Len(t, l.list(t, "?older_than=2w").Items, 1)
+	require.NoError(t, l.f.Store.RemoveSourcesFromCollection("Selected", ids))
+	w := l.do(t, http.MethodGet, "/api/v1/loops?collection=Selected", "")
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "empty_scope")
+}
+
+func TestListLoopsIncompletePage(t *testing.T) {
+	t.Cleanup(loops.OverrideListEvidenceBudgetForTest(2))
+	l := newLoopFixture(t)
+	l.f.PersistEmail(storetest.EmailSpec{Thread: "extra", From: storetest.OwnerAddress, To: []string{"other@example.test"}, Body: "Are you free?", SentAt: time.Now().Add(-15 * 24 * time.Hour)})
+	first := l.list(t, "?limit=1")
+	require.True(t, first.CoverageIncomplete)
+	assert.True(t, first.Truncated)
+	assert.Empty(t, first.NextCursor)
+	page := l.list(t, "?limit=1")
+	require.NotEmpty(t, page.NextCursor)
+	rest := l.list(t, "?cursor="+page.NextCursor)
+	assert.Len(t, rest.Items, 2)
 }

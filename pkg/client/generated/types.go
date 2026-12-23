@@ -8004,6 +8004,9 @@ type LoopItem struct {
 
 	// Summary The email subject, or the chat message text
 	Summary string `json:"summary" validate:"required"`
+
+	// WaitingDays Whole days waiting for a reply
+	WaitingDays int64 `json:"waiting_days"`
 }
 
 func (l LoopItem) Validate() error {
@@ -8042,6 +8045,9 @@ type LoopListResponse struct {
 	// CoverageIncomplete True when more history remains after checking 1,000 uncached messages; another request reuses saved evidence to continue
 	CoverageIncomplete bool       `json:"coverage_incomplete"`
 	Items              []LoopItem `json:"items" validate:"required"`
+
+	// NextCursor Continue with the same filters
+	NextCursor *string `json:"next_cursor,omitzero"`
 
 	// SkippedUnparseable Stored originals that failed to parse and were passed over; a reply in one may have settled a listed loop
 	SkippedUnparseable int64 `json:"skipped_unparseable"`

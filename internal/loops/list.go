@@ -17,8 +17,25 @@ import (
 
 // Options selects which loops List returns. A zero Limit means the default.
 type Options struct {
-	PersonID int64
-	Limit    int
+	Kind       string
+	Channel    store.ActivityChannel
+	SourceIDs  []int64
+	OwedBefore *time.Time
+	After      *Position
+	PersonID   int64
+	Limit      int
+}
+
+// Position identifies a loop in oldest-first order.
+type Position struct {
+	OwedSince time.Time
+	AnchorID  int64
+}
+
+func (l Loop) Position() Position { return Position{l.OwedSince, l.Anchor.ID} }
+
+func (p Position) compare(other Position) int {
+	return cmp.Or(p.OwedSince.Compare(other.OwedSince), cmp.Compare(p.AnchorID, other.AnchorID))
 }
 
 // Result is the oldest-first slice of open loops. Truncated is set when more
@@ -184,13 +201,18 @@ func List(ctx context.Context, st Store, opts Options, now time.Time) (Result, e
 		return Result{}, err
 	}
 	var kept []Loop
-	unparsed, err := find(ctx, st, store.LoopQuery{PersonID: opts.PersonID}, now, marks,
+	unparsed, err := find(ctx, st, store.LoopQuery{PersonID: opts.PersonID, Channel: opts.Channel, SourceIDs: opts.SourceIDs}, now, marks,
 		func(l Loop) error {
 			if opts.PersonID != 0 && l.Counterparty.PersonID != opts.PersonID {
 				return nil
 			}
-			at, _ := slices.BinarySearchFunc(kept, l, func(a, b Loop) int {
-				return cmp.Or(a.OwedSince.Compare(b.OwedSince), cmp.Compare(a.Anchor.ID, b.Anchor.ID))
+			if opts.Kind != "" && l.Kind != opts.Kind ||
+				opts.OwedBefore != nil && l.OwedSince.After(*opts.OwedBefore) ||
+				opts.After != nil && l.Position().compare(*opts.After) <= 0 {
+				return nil
+			}
+			at, _ := slices.BinarySearchFunc(kept, l.Position(), func(a Loop, b Position) int {
+				return a.Position().compare(b)
 			})
 			kept = slices.Insert(kept, at, l)
 			kept = kept[:min(len(kept), opts.Limit+1)]

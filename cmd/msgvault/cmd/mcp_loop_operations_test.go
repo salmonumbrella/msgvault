@@ -138,6 +138,14 @@ func TestMCPLoopsSDKDecisionsAndList(t *testing.T) {
 	assertions.ElementsMatch([]string{"reply_owed", "awaiting_reply"}, kinds)
 	truncated := loopToolOutput[generated.LoopListResponse](t, call("list_open_loops", map[string]any{"limit": 1}))
 	assertions.True(truncated.Truncated)
+	requirements.NotNil(truncated.NextCursor)
+	next := loopToolOutput[generated.LoopListResponse](t, call("list_open_loops", map[string]any{"cursor": *truncated.NextCursor}))
+	requirements.Len(next.Items, 1)
+	assertions.NotEqual(truncated.Items[0].AnchorMessageID, next.Items[0].AnchorMessageID)
+	owed := loopToolOutput[generated.LoopListResponse](t, call("list_open_loops", map[string]any{"kind": "reply_owed"}))
+	requirements.Len(owed.Items, 1)
+	assertions.Equal("reply_owed", string(owed.Items[0].Kind))
+	assertions.Equal("invalid_cursor", loopToolFailure(t, call("list_open_loops", map[string]any{"cursor": "bad"}))["error"])
 	assertions.Len(truncated.Items, 1)
 	person, _, err := f.Store.CreatePersonFromParticipant(f.EnsureParticipant("alex@example.test", "", "example.test"))
 	requirements.NoError(err)
@@ -193,7 +201,7 @@ func TestMCPLoopArgumentValidationAndDateResolution(t *testing.T) {
 		args map[string]any
 	}{
 		{"list_open_loops", map[string]any{"limit": 0}}, {"list_open_loops", map[string]any{"limit": 201}}, {"list_open_loops", map[string]any{"limit": 1.5}},
-		{"list_open_loops", map[string]any{"person_id": 0}}, {"list_open_loops", map[string]any{"person_id": int64(1 << 53)}}, {"list_open_loops", map[string]any{"kind": "reply_owed"}},
+		{"list_open_loops", map[string]any{"person_id": 0}}, {"list_open_loops", map[string]any{"person_id": int64(1 << 53)}}, {"list_open_loops", map[string]any{"unknown": "reply_owed"}},
 		{"close_open_loop", map[string]any{"message_id": 0, "question_message_ids": []int64{anchor}}}, {"close_open_loop", map[string]any{"message_id": int64(1 << 53), "question_message_ids": []int64{anchor}}}, {"close_open_loop", map[string]any{"message_id": anchor, "question_message_ids": []int64{anchor}, "note": "x"}},
 		{"close_open_loop", map[string]any{"message_id": anchor}}, {"close_open_loop", map[string]any{"message_id": anchor, "question_message_ids": []int64{}}}, {"close_open_loop", map[string]any{"message_id": anchor, "question_message_ids": []int64{0}}},
 		{"snooze_open_loop", map[string]any{"message_id": anchor, "until": "2027-01-02"}},
@@ -469,9 +477,9 @@ func TestMCPLoopListExposesSkippedUnparseable(t *testing.T) {
 func TestMCPLoopDiscoveryRequiresEveryDescriptorDetail(t *testing.T) {
 	_, backend, _ := loopOperationFixture(t)
 	for _, tc := range []struct{ name, id string }{{"list_open_loops", "listLoops"}, {"close_open_loop", "markLoopDone"}, {"snooze_open_loop", "snoozeLoop"}, {"reopen_open_loop", "reopenLoop"}} {
-		for _, mutation := range []string{"missing", "method", "path", "query-person", "query-limit", "query-questions", "body"} {
+		for _, mutation := range []string{"missing", "method", "path", "query-person", "query-limit", "old-query", "query-questions", "body"} {
 			t.Run(tc.id+"/"+mutation, func(t *testing.T) {
-				if (mutation == "query-person" || mutation == "query-limit") && tc.id != "listLoops" || mutation == "body" && tc.id != "snoozeLoop" ||
+				if (mutation == "old-query" || mutation == "query-person" || mutation == "query-limit") && tc.id != "listLoops" || mutation == "body" && tc.id != "snoozeLoop" ||
 					mutation == "query-questions" && tc.id != "markLoopDone" && tc.id != "snoozeLoop" {
 					return
 				}
@@ -489,6 +497,8 @@ func TestMCPLoopDiscoveryRequiresEveryDescriptorDetail(t *testing.T) {
 						route.Method = http.MethodDelete
 					case "path":
 						route.Path += "/extra"
+					case "old-query":
+						route.QueryParameters = []string{"person_id", "limit"}
 					case "query-person":
 						route.QueryParameters = []string{"limit"}
 					case "query-limit":

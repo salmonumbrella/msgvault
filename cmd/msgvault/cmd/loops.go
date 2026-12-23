@@ -46,10 +46,21 @@ func newLoopsListCommand() *cobra.Command {
   msgvault loops list --limit 10 --json
   msgvault loops list --person 42`,
 	}
+	command.Flags().StringVar(&opts.Kind, "kind", "", "reply_owed or awaiting_reply")
+	command.Flags().StringVar(&opts.Channel, "channel", "", "email or chat")
+	command.Flags().StringVar(&opts.OlderThan, "older-than", "", "Minimum wait such as 2w")
+	command.Flags().StringVar(&opts.Source, "source", "", "Account or source ID")
+	command.Flags().StringVar(&opts.Collection, "collection", "", "Collection name")
+	command.Flags().StringVar(&opts.Cursor, "cursor", "", "Next cursor from the previous page with the same filters")
 	command.Flags().IntVar(&opts.Limit, "limit", loops.DefaultLimit, "Maximum loops (1 through 200)")
 	command.Flags().Int64Var(&opts.PersonID, "person", 0, "Show loops with this person ID")
 	command.Flags().BoolVar(&jsonOutput, flagJSON, false, "Output as JSON")
 	command.RunE = func(cmd *cobra.Command, _ []string) error {
+		for _, name := range []string{"kind", "channel", "older-than", "source", "collection", "cursor"} {
+			if flag := cmd.Flags().Lookup(name); flag.Changed && strings.TrimSpace(flag.Value.String()) == "" {
+				return usageErr(cmd, fmt.Errorf("--%s cannot be empty", name))
+			}
+		}
 		if cmd.Flags().Changed("person") && opts.PersonID <= 0 {
 			return usageErr(cmd, errors.New("--person must be a positive person ID"))
 		}
@@ -64,7 +75,7 @@ func newLoopsListCommand() *cobra.Command {
 			if jsonOutput {
 				return writeJSONOutput(cmd, result)
 			}
-			return writeLoops(cmd.OutOrStdout(), result, opts.Limit, time.Now())
+			return writeLoops(cmd.OutOrStdout(), result, time.Now())
 		})
 	}
 	return command
@@ -206,7 +217,7 @@ func withLoopsClient(cmd *cobra.Command, run func(*daemonclient.Client) error) e
 
 type loopRow struct{ age, with, subject, id string }
 
-func writeLoops(w io.Writer, result generated.LoopListResponse, limit int, now time.Time) error {
+func writeLoops(w io.Writer, result generated.LoopListResponse, now time.Time) error {
 	sections := []struct {
 		title, kind string
 		rows        []loopRow
@@ -250,12 +261,8 @@ func writeLoops(w io.Writer, result generated.LoopListResponse, limit int, now t
 		}
 	}
 	var notes strings.Builder
-	if result.Truncated {
-		if limit < loops.MaxLimit {
-			fmt.Fprintf(&notes, "Showing the oldest %d. Use --limit up to %d to see more.\n", limit, loops.MaxLimit)
-		} else {
-			fmt.Fprintf(&notes, "Showing the oldest %d; more loops remain.\n", limit)
-		}
+	if result.NextCursor != nil {
+		fmt.Fprintf(&notes, "More loops remain. Next cursor: %s\n", *result.NextCursor)
 	}
 	writeLoopWarnings(&notes, result.SkippedUnparseable, result.CoverageIncomplete)
 	if notes.Len() > 0 {

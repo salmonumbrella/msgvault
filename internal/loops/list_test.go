@@ -780,3 +780,46 @@ func TestListChatDoesNotReadMIMEOriginal(t *testing.T) {
 	assert.Equal(store.ChannelChat, result.Loops[0].Channel)
 	assert.Zero(counted.originals, "chat detection must skip email MIME evidence")
 }
+
+func TestListLoopPagesAndFilters(t *testing.T) {
+	f := storetest.New(t)
+	var want []int64
+	for i := range 205 {
+		id := f.PersistEmail(storetest.EmailSpec{Thread: strconv.Itoa(i), From: me, To: []string{alex}, Body: "Are you free?", SentAt: ago(10*day - time.Duration(i/3)*time.Minute)})
+		want = append(want, id)
+	}
+	f.PersistEmail(storetest.EmailSpec{Thread: "owed", From: me, To: []string{alex}, Body: "Hi", SentAt: ago(4 * day)})
+	owed := f.PersistEmail(storetest.EmailSpec{Thread: "owed", From: alex, To: []string{me}, Body: "Can you send the contract?", SentAt: ago(3 * day)})
+	opts := loops.Options{Limit: 200, Kind: loops.AwaitingReply}
+	first := list(t, f, opts)
+	require.Len(t, first.Loops, 200)
+	require.True(t, first.Truncated)
+	opts.After = new(first.Loops[199].Position())
+	second := list(t, f, opts)
+	assert.False(t, second.Truncated)
+	var got []int64
+	for _, l := range append(first.Loops, second.Loops...) {
+		got = append(got, l.Anchor.ID)
+	}
+	assert.Equal(t, want, got)
+	only := list(t, f, loops.Options{Limit: 10, Kind: loops.ReplyOwed})
+	require.Len(t, only.Loops, 1)
+	assert.Equal(t, owed, only.Loops[0].Anchor.ID)
+}
+
+func TestListLoopScope(t *testing.T) {
+	f := storetest.New(t)
+	f.PersistEmail(storetest.EmailSpec{Thread: "one", From: me, To: []string{alex}, Body: "Are you free?", SentAt: ago(5 * day)})
+	for _, tc := range []struct {
+		opts loops.Options
+		want int
+	}{
+		{loops.Options{Channel: store.ChannelChat}, 0},
+		{loops.Options{Channel: store.ChannelEmail, SourceIDs: []int64{f.Source.ID}}, 1},
+		{loops.Options{SourceIDs: []int64{f.Source.ID + 1}}, 0},
+		{loops.Options{OwedBefore: new(ago(5 * day))}, 1},
+		{loops.Options{OwedBefore: new(ago(5*day + time.Second))}, 0},
+	} {
+		assert.Len(t, list(t, f, tc.opts).Loops, tc.want, "%+v", tc.opts)
+	}
+}

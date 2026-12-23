@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
-	"go.kenn.io/msgvault/internal/loops"
+
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -66,6 +66,17 @@ func TestLoopsListReadsTheDaemonAndPassesLimit(t *testing.T) {
 	require.NoError(json.Unmarshal([]byte(output), &decoded))
 	require.Len(decoded.Items, 1)
 	assert.True(decoded.Truncated, "--limit reached the daemon")
+	require.NotNil(decoded.NextCursor)
+	output, err = runLoops(ctx, t, "list", "--cursor", *decoded.NextCursor)
+	require.NoError(err)
+	assert.Contains(output, "Contract draft")
+	assert.NotContains(output, "Lunch Friday")
+	output, err = runLoops(ctx, t, "list", "--kind", "awaiting_reply", "--channel", "email", "--older-than", "4d", "--source", storetest.OwnerAddress)
+	require.NoError(err)
+	assert.Contains(output, "Lunch Friday")
+	assert.NotContains(output, "Contract draft")
+	output, err = runLoops(ctx, t, "list", "--collection", "missing")
+	require.Error(err)
 	output, err = runLoops(ctx, t, "list", "--person", strconv.FormatInt(personID, 10), "--json")
 	require.NoError(err)
 	var filtered generated.LoopListResponse
@@ -84,6 +95,12 @@ func TestLoopsListRejectsBadFlags(t *testing.T) {
 	t.Cleanup(server.Close)
 	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
 	for _, args := range [][]string{
+		{"list", "--kind="},
+		{"list", "--channel="},
+		{"list", "--older-than="},
+		{"list", "--source="},
+		{"list", "--collection="},
+		{"list", "--cursor="},
 		{"list", "--limit", "201"}, {"list", "--limit", "0"},
 		{"list", "--person", "0"}, {"list", "--person", "-1"},
 		{"done", "7", "--questions", "7,0"}, {"snooze", "7", "--until", "48h", "--questions", "-1"},
@@ -144,28 +161,28 @@ func TestWriteLoopsLayout(t *testing.T) {
 		}
 	}
 	var out strings.Builder
-	require.NoError(writeLoops(&out, generated.LoopListResponse{Truncated: true, Items: []generated.LoopItem{
+	require.NoError(writeLoops(&out, generated.LoopListResponse{Truncated: true, NextCursor: new("token"), Items: []generated.LoopItem{
 		item("awaiting_reply", "email", "Lunch Friday?", 120*time.Hour, "Sam Rivera", "", 4380),
 		item("reply_owed", "email", "Contract draft", 72*time.Hour, "Alex Example", "alex@example.test", 4521),
-	}}, 50, now))
+	}}, now))
 	assert.Equal(`Waiting on you
   3d   Alex Example <alex@example.test>   Contract draft   4521
 Waiting on them
   5d   Sam Rivera                         Lunch Friday?    4380
 
-Showing the oldest 50. Use --limit up to 200 to see more.
+More loops remain. Next cursor: token
 `, out.String(), "a truncated page does not claim totals")
 
 	out.Reset()
-	require.NoError(writeLoops(&out, generated.LoopListResponse{Truncated: true, Items: []generated.LoopItem{
+	require.NoError(writeLoops(&out, generated.LoopListResponse{Truncated: true, NextCursor: new("token"), Items: []generated.LoopItem{
 		item("awaiting_reply", "email", "Lunch Friday?", 120*time.Hour, "Sam Rivera", "", 4380),
-	}}, loops.MaxLimit, now))
-	assert.Contains(out.String(), "Showing the oldest 200; more loops remain.\n")
+	}}, now))
+	assert.Contains(out.String(), "More loops remain. Next cursor: token\n")
 
 	out.Reset()
 	require.NoError(writeLoops(&out, generated.LoopListResponse{SkippedUnparseable: 2, Items: []generated.LoopItem{
 		item("reply_owed", "email", "Contract draft", 72*time.Hour, "Alex Example", "alex@example.test", 4521),
-	}}, 50, now))
+	}}, now))
 	assert.Equal(`Waiting on you
   3d   Alex Example <alex@example.test>   Contract draft   4521
 
@@ -175,25 +192,25 @@ Showing the oldest 50. Use --limit up to 200 to see more.
 	out.Reset()
 	require.NoError(writeLoops(&out, generated.LoopListResponse{Items: []generated.LoopItem{
 		item("reply_owed", "chat", strings.Repeat("x", 80), 5*time.Hour, "", "+15550100", 4600),
-	}}, 50, now))
+	}}, now))
 	assert.Contains(out.String(), "  5h   +15550100   "+strings.Repeat("x", 57)+"...   4600\n", "a chat snippet is cut to 60 runes")
 
 	out.Reset()
-	require.NoError(writeLoops(&out, generated.LoopListResponse{}, 50, now))
+	require.NoError(writeLoops(&out, generated.LoopListResponse{}, now))
 	assert.Equal("No open loops.\n", out.String(), "no line about unreadable messages when there are none")
 
 	out.Reset()
-	require.NoError(writeLoops(&out, generated.LoopListResponse{SkippedUnparseable: 1}, 50, now))
+	require.NoError(writeLoops(&out, generated.LoopListResponse{SkippedUnparseable: 1}, now))
 	assert.Equal("No open loops.\n1 stored message could not be read, so a reply in it may have settled a loop.\n", out.String())
 
 	out.Reset()
-	require.NoError(writeLoops(&out, generated.LoopListResponse{CoverageIncomplete: true}, 50, now))
+	require.NoError(writeLoops(&out, generated.LoopListResponse{CoverageIncomplete: true}, now))
 	assert.Equal("No open loops.\nMore history remains. Run the list again to continue checking.\n", out.String())
 
 	out.Reset()
 	require.NoError(writeLoops(&out, generated.LoopListResponse{Items: []generated.LoopItem{
 		item("awaiting_reply", "email", "", 80*time.Hour, "", "", 1),
-	}}, 50, now))
+	}}, now))
 	assert.Contains(out.String(), "(unknown)   (no subject)")
 	assert.NotContains(out.String(), "Waiting on you")
 }

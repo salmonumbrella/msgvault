@@ -634,6 +634,24 @@ type SearchIntegrationTasksQuery struct {
 }
 
 type ListLoopsQuery struct {
+	// Kind reply_owed or awaiting_reply
+	Kind *string `json:"kind,omitempty"`
+
+	// Channel email or chat
+	Channel *string `json:"channel,omitempty"`
+
+	// OlderThan Minimum wait such as 2w
+	OlderThan *string `json:"older_than,omitempty"`
+
+	// Source Account or source ID
+	Source *string `json:"source,omitempty"`
+
+	// Collection Collection name
+	Collection *string `json:"collection,omitempty"`
+
+	// Cursor Next cursor from the previous page with the same filters
+	Cursor *string `json:"cursor,omitempty"`
+
 	// PersonID Only loops with this person
 	PersonID *int64 `json:"person_id,omitempty"`
 
