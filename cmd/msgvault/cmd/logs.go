@@ -3,6 +3,7 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -269,7 +270,7 @@ func renderLogLine(raw []byte, filter logFilter) (string, bool) {
 // or a logfmt line (the slog text handler used for serve.log).
 func parseLogRecord(raw []byte) (map[string]any, bool) {
 	var rec map[string]any
-	if json.Unmarshal(raw, &rec) == nil && rec != nil {
+	if json.Unmarshal(raw, &rec, jsontext.AllowDuplicateNames(true)) == nil && rec != nil {
 		return rec, true
 	}
 	return parseLogfmtRecord(raw)

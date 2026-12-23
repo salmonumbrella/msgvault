@@ -127,7 +127,9 @@ func TestRenderLogLine(t *testing.T) {
 	assert.False(ok, "banner has no run ID")
 	legacy := []byte(`{"level":"INFO","msg":"msgvault startup","run_id":"cafe12","level":"DEBUG"}`)
 	_, ok = renderLogLine(legacy, run)
-	assert.False(ok, "legacy startup line with duplicate keys excluded")
+	assert.False(ok, "legacy startup line excluded for another run")
+	_, ok = renderLogLine(legacy, logFilter{RunID: "cafe12"})
+	assert.True(ok, "legacy startup line included for its own run")
 
 	// Level filter matches structured logfmt records.
 	_, ok = renderLogLine(logfmtLine, logFilter{Level: "warn"})
