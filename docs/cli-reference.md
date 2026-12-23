@@ -5083,12 +5083,14 @@ msgvault query "SELECT id, email_address, display_name FROM participants WHERE e
 ```
 
 `person promote` accepts `--email`, `--phone`, `--org`, `--title` (requires
-`--org`), `--address`, `--note` and `--publish` for new people. If a person
-already exists, these flags cause an error after the command prints the person.
+`--org`), `--address`, `--note` and `--publish` for new people. Promotion fails
+with HTTP 409 if another person holds a supplied email or phone.
+If the participant already belongs to a person, the command prints that person
+and reports an error if you requested edits or publication.
 Use `person contact-point add` or `remove` on a saved person. Both accept
 repeated phones and emails. Append `:type` only when adding or promoting.
-Removal affects all matching saved values and preserves linked participant
-addresses. Use `--json` on either edit to print the updated profile.
+Removal affects all matching saved values and leaves linked participants
+unchanged. Use `--json` on either edit to print the updated profile.
 
 Pass the returned participant `id` to `person promote`. Running
 `person list --json` returns `id`, `participant_ids`, `revision`, `vcard_uid`,

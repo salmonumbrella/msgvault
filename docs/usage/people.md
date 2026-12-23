@@ -309,7 +309,10 @@ msgvault person set-display-name 7 "Alex Example"
 ```
 
 Promotion saves the details together and then publishes the new card if you
-pass `--publish`. If the participant already belongs to a person, promotion
+pass `--publish`. If another person holds a supplied email address or phone
+number, promotion fails with HTTP 409 and saves nothing.
+
+If the participant already belongs to a person, promotion
 prints that person. With detail flags or `--publish`, it also reports an error
 because it skipped those changes.
 
@@ -324,9 +327,11 @@ msgvault person publish 7
 
 Removal matches postal addresses by their exact text after trimming spaces.
 If a value is missing, the command lists current values of that kind and
-leaves everything unchanged. Addresses from linked participants remain on
-the card even if you remove a matching saved contact point. For a published
-card you can also wait for the next CardDAV sync.
+leaves everything unchanged. Before first publication, removing a saved email
+or phone still lets an eligible address from a linked participant appear on
+the new card. On a published card, removing the saved value drops the address
+even if a linked participant has it. Add it again to keep it on the card.
+Run `person publish` or wait for the next CardDAV sync to update a published card.
 
 You can edit or clear this saved name with `set-display-name`, and repeating
 promotion returns the same profile while preserving an edited or cleared name.

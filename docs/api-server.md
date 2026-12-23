@@ -238,6 +238,8 @@ it is separate from the binary release version. The current schema is **5.119.0*
 Schema 5.119.0 lets `POST /api/v1/people` accept `emails`, `phones`, `org`,
 `title`, `address` and `note` with the same limits as `POST /api/v1/people/create`.
 A new person (201) receives these details in the promotion transaction.
+If a supplied email or phone belongs to another person, promotion rolls back
+and returns 409 with `person_contact_exists`.
 An existing person (200) keeps their current details. Invalid details return
 400 with `invalid_person`. Use `GET` and `PATCH /api/v1/people/{id}/profile`
 to edit saved contact points without changing linked participants.

@@ -521,6 +521,8 @@ func (s *Server) writePersonError(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, store.ErrPersonContactExists):
+		writeError(w, http.StatusConflict, "person_contact_exists", err.Error())
 	case errors.Is(err, store.ErrPersonCreateInvalid):
 		writeError(w, http.StatusBadRequest, "invalid_person", err.Error())
 	case errors.Is(err, store.ErrPersonNotFound):

@@ -378,8 +378,8 @@ func (s *Store) createPersonEmploymentTx(
 		if opts.skipAmbiguousOrg {
 			return nil
 		}
-		return fmt.Errorf("%w: org %q matches several organizations; create the person "+
-			"without org, then run msgvault employment add --person <id> --organization <id>",
+		return fmt.Errorf("%w: org %q matches several organizations; retry without "+
+			"org and title, then run msgvault employment add --person <id> --organization <id>",
 			ErrPersonCreateInvalid, org)
 	}
 	input := EmploymentInput{

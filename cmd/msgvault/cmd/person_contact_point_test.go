@@ -38,6 +38,8 @@ func TestPersonContactPointCommands(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(output), &profile))
 	require.Len(t, profile.ContactPoints, 2)
 	require.Len(t, profile.Addresses, 1)
+	_, err = run("remove", "--phone", "+12025550124")
+	require.ErrorContains(t, err, `Current values: ["+12025550123"]`)
 	_, err = run("remove", "--email", "alex@example.org", "--address", "Wrong Street")
 	require.ErrorContains(t, err, "123 Example Street")
 	after, err := st.GetPersonProfileContext(t.Context(), person.ID)

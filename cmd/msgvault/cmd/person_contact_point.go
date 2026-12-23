@@ -176,8 +176,12 @@ func removePersonContact(points *generated.PersonContactPointPatchRequest, conta
 			continue
 		}
 		point := store.PersonContactPoint{AddressKind: kind, OriginalValue: saved.OriginalValue, URI: saved.URI}
-		current = append(current, point.VCardValue())
-		if key, ok := point.NormalizedVCardAddress(); ok && key == want {
+		key, ok := point.NormalizedVCardAddress()
+		if !ok {
+			continue
+		}
+		current = append(current, key)
+		if key == want {
 			found = true
 			if !slices.Contains(points.Supersede, saved.Envelope.ID) {
 				points.Supersede = append(points.Supersede, saved.Envelope.ID)

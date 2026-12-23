@@ -113,3 +113,28 @@ func TestPersonPromotionRollsBackDetails(t *testing.T) {
 		assert.Nil(t, person)
 	}
 }
+
+func TestPersonPromotionContactOwnership(t *testing.T) {
+	f := storetest.New(t)
+	other := f.EnsureParticipant("other@example.org", "Other", "example.org")
+	owner, _, err := f.Store.CreatePersonFromParticipant(other)
+	require.NoError(t, err)
+	id := f.EnsureParticipant("alex@example.org", "Alex", "example.org")
+	input := store.PersonCreateInput{Emails: []store.PersonCreateContact{{Value: "alex@example.org"}, {Value: "other@example.org"}}}
+	_, _, err = f.Store.PromoteParticipantContext(t.Context(), id, nil, input)
+	var conflict *store.PersonContactExistsError
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, owner.ID, conflict.PersonID)
+	person, err := f.Store.PersonForParticipantsContext(t.Context(), []int64{id})
+	require.NoError(t, err)
+	assert.Nil(t, person)
+
+	input.Emails = input.Emails[:1]
+	person, created, err := f.Store.PromoteParticipantContext(t.Context(), id, nil, input)
+	require.NoError(t, err)
+	require.True(t, created)
+	profile, err := f.Store.GetPersonProfileContext(t.Context(), person.ID)
+	require.NoError(t, err)
+	require.Len(t, profile.ContactPoints, 1)
+	assert.Equal(t, "alex@example.org", profile.ContactPoints[0].OriginalValue)
+}

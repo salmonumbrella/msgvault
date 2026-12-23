@@ -521,12 +521,11 @@ func TestPersonMergeCLIValidationHappensBeforeOpeningStore(t *testing.T) {
 	assert.Empty(t, entries, "invalid commands must not initialize the archive")
 }
 
-func TestPersonPromoteWithDetails(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
+func setupPersonPromotion(t *testing.T) (*store.Store, int64, context.Context) {
+	t.Helper()
 	st := testutil.NewTestStore(t)
 	id, err := st.EnsureParticipant("promotion@example.com", "Alex Example", "example.com")
-	require.NoError(err)
+	require.NoError(t, err)
 	srv := api.NewServer(&config.Config{}, &storeAPIAdapter{store: st}, nil, slog.New(slog.DiscardHandler))
 	server := httptest.NewServer(srv.Router())
 	t.Cleanup(server.Close)
@@ -534,6 +533,13 @@ func TestPersonPromoteWithDetails(t *testing.T) {
 	savedJSON := personJSON
 	personJSON = false
 	t.Cleanup(func() { personJSON = savedJSON })
+	return st, id, testCtx
+}
+
+func TestPersonPromoteWithDetails(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	st, id, testCtx := setupPersonPromotion(t)
 	var output bytes.Buffer
 	promote := newPersonPromoteCommand()
 	promote.SetOut(&output)
@@ -557,6 +563,11 @@ func TestPersonPromoteWithDetails(t *testing.T) {
 	require.NoError(err)
 	require.Len(notes, 1)
 	assert.Equal(new("Conference"), notes[0].Value.Text)
+	noPublish := newPersonPromoteCommand()
+	noPublish.SetOut(&output)
+	noPublish.SetArgs([]string{strconv.FormatInt(id, 10), "--publish=false"})
+	require.NoError(noPublish.ExecuteContext(testCtx))
+
 	again := newPersonPromoteCommand()
 	again.SetOut(&output)
 	again.SetArgs([]string{strconv.FormatInt(id, 10), "--phone", "+12025550124", "--publish"})
@@ -569,16 +580,7 @@ func TestPersonPromoteWithDetails(t *testing.T) {
 func TestPersonPromoteSeedsNameThroughDaemonAdapter(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	st := testutil.NewTestStore(t)
-	id, err := st.EnsureParticipant("promotion@example.com", "Alex Example", "example.com")
-	require.NoError(err)
-	srv := api.NewServer(&config.Config{}, &storeAPIAdapter{store: st}, nil, slog.New(slog.DiscardHandler))
-	server := httptest.NewServer(srv.Router())
-	t.Cleanup(server.Close)
-	testCtx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
-	savedJSON := personJSON
-	personJSON = false
-	t.Cleanup(func() { personJSON = savedJSON })
+	st, id, testCtx := setupPersonPromotion(t)
 	var output bytes.Buffer
 	promote := newPersonPromoteCommand()
 	promote.SetOut(&output)
