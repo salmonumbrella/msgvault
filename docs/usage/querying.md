@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-12"
+last_edited: "2026-12-23"
 title: SQL Queries
 description: Run read-only DuckDB queries against the analytics cache.
 ---
@@ -207,8 +207,8 @@ Known values are `email`, `google_chat`, `calendar_event`, `meeting_transcript`,
 `sms`, `mms`, `rcs`, `whatsapp`, `signal`, `imessage`, `teams`, `discord`, `fbmessenger`,
 `instagram`, `facebook_comments`, `instagram_comments`, `instagram_mentions`,
 `facebook_messages`, `instagram_messages`, `synctech_sms_call`,
-`google_voice_text`, `google_voice_call`, `google_voice_voicemail`, `beeper`,
-`chatwoot`, `slack`, `inline`, `matrix`, `telegram`, `line`, `x_dm`, `tiktok_export`,
+`google_voice_text`, `google_voice_call`, `zoom_phone_call`,
+`google_voice_voicemail`, `beeper`, `chatwoot`, `slack`, `inline`, `matrix`, `telegram`, `line`, `x_dm`, `tiktok_export`,
 `linkedin`, `irc`, `feed_item`, `github_thread`, `github_comment`,
 `github_review`, and `github_event`.
 
