@@ -431,6 +431,7 @@ func TestSetupHelpNamesSearchByMeaning(t *testing.T) {
 	}{
 		{command: "status", want: []string{"Report every optional lane: search by meaning,"}},
 		{command: "providers", want: []string{
+			"--provider openai",
 			"VOYAGE_API_KEY search by meaning with Voyage contextual embeddings",
 			"OPENAI_API_KEY search by meaning on the OpenAI-compatible path",
 			"Use the shared local embedding server for search by meaning",
@@ -440,6 +441,9 @@ func TestSetupHelpNamesSearchByMeaning(t *testing.T) {
 			fixture := newSetupProvidersFixture(t, setupProvidersMinimalConfig)
 			output, err := fixture.run(t, test.command, "--help")
 			require.NoError(t, err, output)
+			if test.command == "providers" {
+				assert.Equal(t, peoplesweep.CodexReleaseAvailable(), strings.Contains(output, "enroll-codex"))
+			}
 			for _, want := range test.want {
 				assert.Contains(t, strings.Join(strings.Fields(output), " "), want)
 			}
@@ -822,14 +826,6 @@ func TestSetupProvidersDoesNotInferPeopleProviderFromEmbeddingKey(t *testing.T) 
 }
 
 const codexNext = "msgvault person provider enroll-codex <name> --source conversation_text --source-since <YYYY-MM-DD> --retention-posture <retention-posture> --training-posture <training-posture> --allow-sensitive=<true|false>"
-
-func TestSetupProvidersCodexHelp(t *testing.T) {
-	fixture := newSetupProvidersFixture(t, setupProvidersMinimalConfig)
-	output, err := fixture.run(t, "providers", "--help")
-	require.NoError(t, err)
-	assert.Contains(t, output, "--provider openai")
-	assert.Equal(t, peoplesweep.CodexReleaseAvailable(), strings.Contains(output, "enroll-codex"))
-}
 
 func TestSetupStatusPeopleInferenceHintsIncludeRequiredPresetFlags(t *testing.T) {
 	for _, test := range []struct {

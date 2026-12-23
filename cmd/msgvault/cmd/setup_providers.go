@@ -857,7 +857,6 @@ func planPeopleInference(
 		lane.Action = planActionSkip
 		command := peopleInferencePresetSetupCommand("openai", setupOpenAIKeyEnv)
 		lane.Reason = setupOpenAIKeyEnv + " is available for embeddings; select people inference explicitly with `" + command + "`"
-		lane.next = []string{command}
 	case detection.ollama.Reachable && detection.ollamaLoopback && detection.ollama.hasModel(loaded.Chat.Model):
 		if _, exists := loaded.People.Sweep.Providers[setupOllamaProfile]; exists {
 			lane.Action = planActionSkip
@@ -878,20 +877,20 @@ func planPeopleInference(
 	case detection.ollama.Reachable && !detection.ollamaLoopback:
 		lane.Action = planActionSkip
 		lane.Reason = "Ollama at " + detection.ollamaEndpoint + " is not loopback; add an authenticated profile with `msgvault person provider add`"
+		return lane, nil
 	case detection.ollama.Reachable:
 		lane.Action = planActionSkip
 		lane.Reason = "Ollama has no " + loaded.Chat.Model + "; run `ollama pull " + loaded.Chat.Model +
 			"` or set [chat].model to an available chat model, then re-run setup"
+		return lane, nil
 	default:
 		lane.Action = planActionSkip
 		command := peopleInferencePresetSetupCommand("<openai|openrouter|venice>", "<KEY_ENV>")
 		lane.Reason = "choose a hosted people inference provider with `" + command + "`, or run local Ollama"
-		lane.next = []string{command}
 	}
-	if len(lane.next) > 0 && peoplesweep.CodexReleaseAvailable() {
+	if peoplesweep.CodexReleaseAvailable() {
 		command := peopleInferenceCodexEnrollCommand()
 		lane.Reason += ". You can also enroll Codex with `" + command + "` (requires a terminal)"
-		lane.next = append(lane.next, command)
 	}
 	return lane, nil
 }
