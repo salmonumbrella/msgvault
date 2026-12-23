@@ -4634,8 +4634,7 @@ CREATE TABLE IF NOT EXISTS person_payment_versions (
     sent_at DATETIME NOT NULL,
     valid_from DATETIME NOT NULL,
     retired_at DATETIME,
-    superseded_by INTEGER,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    superseded_by INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_person_payment_versions_person
     ON person_payment_versions(person_uid);
@@ -4645,6 +4644,5 @@ CREATE TABLE IF NOT EXISTS person_payment_reads (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     person_uid TEXT NOT NULL,
     read_at DATETIME NOT NULL,
-    actor TEXT NOT NULL,
     version_count INTEGER NOT NULL
 );

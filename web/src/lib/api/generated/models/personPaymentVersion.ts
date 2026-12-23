@@ -9,7 +9,7 @@ export interface PersonPaymentVersion {
   /** Unset after the cited message is deleted */
   message_id?: number;
   retired_at?: string;
-  /** Sender label as the archive shows it; empty when conversation policy withholds the sender's identity */
+  /** Sender label as the archive showed it when the version was recorded; empty if policy withheld it then. Later policy changes do not alter it. */
   sender: string;
   sent_at: string;
   superseded_by?: number;

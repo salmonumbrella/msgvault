@@ -104,7 +104,7 @@ func TestPersonPaymentLifecycle(t *testing.T) {
 
 	var receipts, versionsRead int
 	require.NoError(st.DB().QueryRowContext(ctx, st.Rebind(`SELECT COUNT(*), SUM(version_count) FROM person_payment_reads
-		WHERE person_uid = ? AND actor = 'owner' AND read_at IS NOT NULL`), person.VCardUID).Scan(&receipts, &versionsRead))
+		WHERE person_uid = ? AND read_at IS NOT NULL`), person.VCardUID).Scan(&receipts, &versionsRead))
 	assert.Equal([]int{2, 3}, []int{receipts, versionsRead}, "one owner receipt per list, with the version counts 1 and 2")
 }
 
@@ -115,18 +115,30 @@ func TestPersonPaymentRefusesInvalidInputWithoutEchoingIt(t *testing.T) {
 	person := seedPaymentRecord(t, st, messageID)
 	_, err := st.DB().ExecContext(ctx, st.Rebind(`UPDATE messages SET deleted_at = ? WHERE id = ?`), time.Now().UTC(), messageID)
 	require.NoError(t, err)
+	// Year 10000 in UTC.
+	lateValidFrom, err := time.Parse(time.RFC3339, "9999-12-31T23:00:00-05:00")
+	require.NoError(t, err)
+	versions := func() (count int) {
+		require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM person_payment_versions`).Scan(&count))
+		return count
+	}
+	before := versions()
 	for name, input := range map[string]store.PersonPaymentInput{
-		"unknown method":     {MessageID: messageID, Instructions: store.PaymentInstructions{Method: "SYNTH-ACCT-A", Handle: "XX00-SYNTH"}},
-		"handle missing":     {MessageID: messageID, Instructions: store.PaymentInstructions{Method: "venmo", Note: "SYNTH-ACCT-A"}},
-		"wire on handle":     {MessageID: messageID, Instructions: store.PaymentInstructions{Method: "zelle", Handle: "XX00-SYNTH", Wire: wirePayment.Wire}},
-		"no message":         {Instructions: wirePayment},
-		"deleted message":    {MessageID: messageID, Instructions: wirePayment},
-		"wire without value": {MessageID: messageID, Instructions: store.PaymentInstructions{Method: "wire", Wire: &store.PaymentWire{Reference: "SYNTH-ACCT-A"}}},
+		"unknown method":       {MessageID: messageID, Instructions: store.PaymentInstructions{Method: "SYNTH-ACCT-A", Handle: "XX00-SYNTH"}},
+		"handle missing":       {MessageID: messageID, Instructions: store.PaymentInstructions{Method: "venmo", Note: "SYNTH-ACCT-A"}},
+		"wire on handle":       {MessageID: messageID, Instructions: store.PaymentInstructions{Method: "zelle", Handle: "XX00-SYNTH", Wire: wirePayment.Wire}},
+		"no message":           {Instructions: wirePayment},
+		"deleted message":      {MessageID: messageID, Instructions: wirePayment},
+		"wire without value":   {MessageID: messageID, Instructions: store.PaymentInstructions{Method: "wire", Wire: &store.PaymentWire{Reference: "SYNTH-ACCT-A"}}},
+		"valid_from past 9999": {MessageID: messageID, Instructions: wirePayment, ValidFrom: &lateValidFrom},
 	} {
 		_, err := st.WritePersonPaymentContext(ctx, person.ID, 0, &input)
 		require.ErrorIs(t, err, store.ErrPaymentInput, name)
 		assertNoPaymentSentinel(t, err.Error(), name)
 	}
+	_, err = st.WritePersonPaymentContext(ctx, person.ID, 0, &store.PersonPaymentInput{MessageID: messageID, Instructions: wirePayment, ValidFrom: &lateValidFrom})
+	require.EqualError(t, err, "invalid payment record: valid_from must fall in the years 1 through 9999")
+	assert.Equal(t, before, versions(), "refused input writes no version")
 }
 
 func TestPersonPaymentsStayOutOfProfilesFollowMergeAndLeaveWithDelete(t *testing.T) {
@@ -255,4 +267,80 @@ func TestPersonPaymentSenderLabelFollowsConversationPolicy(t *testing.T) {
 			assert.NotContains(t, string(raw), "Synthetic "+label+" Sender", name)
 		}
 	}
+}
+
+// An edit made through a merge survivor stays with the person whose version
+// it replaced, so a split takes it back along with the history.
+func TestPersonPaymentEditFollowsSplit(t *testing.T) {
+	assert, require := assert.New(t), require.New(t)
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	messageID := seedPaymentMessage(t, st)
+	newPerson := func(address string) (int64, *store.Person) {
+		participant, err := st.EnsureParticipant(address, "Synthetic "+address, "example.test")
+		require.NoError(err)
+		person, _, err := st.CreatePersonFromParticipant(participant)
+		require.NoError(err)
+		return participant, person
+	}
+	states := func(personID int64) map[int64]string {
+		versions, err := st.ListPersonPaymentsContext(ctx, personID)
+		require.NoError(err)
+		got := map[int64]string{}
+		for _, v := range versions {
+			got[v.ID] = "current"
+			if v.RetiredAt != nil && v.SupersededBy != nil {
+				got[v.ID] = fmt.Sprintf("superseded by %d", *v.SupersededBy)
+			}
+		}
+		return got
+	}
+	receipts := func() []string {
+		rows, err := st.DB().QueryContext(ctx, `SELECT id, person_uid, version_count, read_at FROM person_payment_reads ORDER BY id`)
+		require.NoError(err)
+		defer func() { _ = rows.Close() }()
+		var got []string
+		for rows.Next() {
+			var id, count int64
+			var uid string
+			var readAt time.Time
+			require.NoError(rows.Scan(&id, &uid, &count, &readAt))
+			got = append(got, fmt.Sprint(id, uid, count, readAt.UTC().Format(time.RFC3339Nano)))
+		}
+		require.NoError(rows.Err())
+		return got
+	}
+
+	_, survivor := newPerson("survivor@example.test")
+	absorbedParticipant, absorbed := newPerson("absorbed@example.test")
+	v1, err := st.WritePersonPaymentContext(ctx, absorbed.ID, 0, &store.PersonPaymentInput{MessageID: messageID, Instructions: wirePayment})
+	require.NoError(err)
+	merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
+		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID, ExpectedSurvivorRevision: survivor.Revision,
+		ExpectedAbsorbedRevision: absorbed.Revision, IdempotencyKey: "payment-split-merge", Actor: "test",
+	})
+	require.NoError(err)
+	v2, err := st.WritePersonPaymentContext(ctx, survivor.ID, v1, &store.PersonPaymentInput{
+		MessageID: messageID, Instructions: store.PaymentInstructions{Method: "zelle", Handle: "payee@example.test"},
+	})
+	require.NoError(err)
+	edited := map[int64]string{v1: fmt.Sprintf("superseded by %d", v2), v2: "current"}
+	assert.Equal(edited, states(survivor.ID), "without a split the survivor lists the edit as current")
+
+	before := receipts()
+	source, err := st.GetPersonContext(ctx, survivor.ID)
+	require.NoError(err)
+	split, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
+		SourcePersonID: survivor.ID, MergeID: merged.Merge.ID, ParticipantIDs: []int64{absorbedParticipant},
+		ExpectedSourceRevision: source.Revision, IdempotencyKey: "payment-split", Actor: "test",
+	})
+	require.NoError(err)
+	require.True(split.ExactReversal)
+	assert.Equal(edited, states(split.NewPerson.ID), "the split-out person keeps its edited version and history")
+	assert.Empty(states(survivor.ID), "the survivor keeps none of the split-out person's versions")
+
+	var versions int
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM person_payment_versions`).Scan(&versions))
+	assert.Equal(2, versions, "a split deletes no version")
+	assert.Subset(receipts(), before, "earlier read receipts are unchanged")
 }

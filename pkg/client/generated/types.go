@@ -15204,7 +15204,7 @@ type PersonPaymentVersion struct {
 	MessageID *int64     `json:"message_id,omitempty"`
 	RetiredAt *time.Time `json:"retired_at,omitempty"`
 
-	// Sender Sender label as the archive shows it; empty when conversation policy withholds the sender's identity
+	// Sender Sender label as the archive showed it when the version was recorded; empty if policy withheld it then. Later policy changes do not alter it.
 	Sender       string    `json:"sender" validate:"required"`
 	SentAt       time.Time `json:"sent_at" validate:"required"`
 	SupersededBy *int64    `json:"superseded_by,omitempty"`

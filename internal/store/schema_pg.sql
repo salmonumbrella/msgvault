@@ -4146,8 +4146,7 @@ CREATE TABLE IF NOT EXISTS person_payment_versions (
     sent_at TIMESTAMPTZ NOT NULL,
     valid_from TIMESTAMPTZ NOT NULL,
     retired_at TIMESTAMPTZ,
-    superseded_by BIGINT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    superseded_by BIGINT
 );
 CREATE INDEX IF NOT EXISTS idx_person_payment_versions_person
     ON person_payment_versions(person_uid);
@@ -4157,6 +4156,5 @@ CREATE TABLE IF NOT EXISTS person_payment_reads (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     person_uid TEXT NOT NULL,
     read_at TIMESTAMPTZ NOT NULL,
-    actor TEXT NOT NULL,
     version_count BIGINT NOT NULL
 );

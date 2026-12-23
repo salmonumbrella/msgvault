@@ -21,7 +21,7 @@ type personPaymentStore interface {
 // text and never echo the request body.
 func (s *Server) registerPersonPaymentRoutes(api huma.API) {
 	list := rawAPIV1Operation("listPersonPayments", http.MethodGet, "/people/{id}/payments", "List a person's confirmed payment instructions")
-	list.Description = "Owner only. Returns current versions first, then history. Each read records a receipt (person, time, actor, count) in the same transaction; if the receipt cannot be written, no data is returned."
+	list.Description = "Owner only. Returns current versions first, then history. Each read records a receipt (person, time, count) in the same transaction; if the receipt cannot be written, no data is returned."
 	addPersonIDParameter(&list)
 	list.Responses = jsonResponsesFor[store.PersonPaymentList](api)
 	addErrorResponses(api, list.Responses, http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusServiceUnavailable)

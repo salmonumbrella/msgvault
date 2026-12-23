@@ -14,6 +14,8 @@ import (
 var (
 	ErrPaymentInput    = errors.New("invalid payment record")
 	ErrPaymentConflict = errors.New("payment version is not a current version of this person")
+
+	errStoredPaymentDecode = errors.New("stored payment instructions do not decode")
 )
 
 const maxPaymentFieldBytes = 2048
@@ -57,7 +59,7 @@ type PersonPaymentVersion struct {
 	ID           int64               `json:"id"`
 	Instructions PaymentInstructions `json:"instructions"`
 	MessageID    *int64              `json:"message_id,omitempty" doc:"Unset after the cited message is deleted"`
-	Sender       string              `json:"sender" doc:"Sender label as the archive shows it; empty when conversation policy withholds the sender's identity"`
+	Sender       string              `json:"sender" doc:"Sender label as the archive showed it when the version was recorded; empty if policy withheld it then. Later policy changes do not alter it."`
 	SentAt       time.Time           `json:"sent_at"`
 	ValidFrom    time.Time           `json:"valid_from"`
 	RetiredAt    *time.Time          `json:"retired_at,omitempty"`
@@ -78,6 +80,11 @@ type (
 func validatePaymentInput(input *PersonPaymentInput) error {
 	if input.MessageID <= 0 {
 		return fmt.Errorf("%w: message_id is required", ErrPaymentInput)
+	}
+	if v := input.ValidFrom; v != nil {
+		if year := v.UTC().Year(); year < 1 || year > 9999 {
+			return fmt.Errorf("%w: valid_from must fall in the years 1 through 9999", ErrPaymentInput)
+		}
 	}
 	in := &input.Instructions
 	fields := []*string{&in.Method, &in.Handle, &in.Note}
@@ -135,6 +142,19 @@ func (s *Store) WritePersonPaymentContext(
 			if err != nil {
 				return err
 			}
+			if input != nil && previousID > 0 {
+				// A replacement keeps the replaced version's UID, so a later
+				// split leaves the edit with the person it came from.
+				err = tx.QueryRowContext(ctx, `SELECT person_uid FROM person_payment_versions
+					WHERE id = ? AND retired_at IS NULL AND `+paymentOwnedSQL,
+					previousID, personID, personID).Scan(&uid)
+				if errors.Is(err, sql.ErrNoRows) {
+					return ErrPaymentConflict
+				}
+				if err != nil {
+					return fmt.Errorf("read replaced payment version: %w", err)
+				}
+			}
 			var successor any
 			if input != nil {
 				if id, err = s.insertPersonPaymentTx(ctx, tx, uid, input); err != nil {
@@ -165,10 +185,17 @@ func (s *Store) WritePersonPaymentContext(
 	return *result, nil
 }
 
-// paymentOwnedSQL matches versions stored under a person's UID or a UID
-// merged into it. It takes the person ID twice.
-const paymentOwnedSQL = `person_uid IN (SELECT vcard_uid FROM persons WHERE id = ?
-	UNION SELECT retired_uid FROM person_uid_aliases WHERE surviving_person_id = ?)`
+// paymentOwnedBy matches versions stored under the UID of the person whose ID
+// is personExpr, or under a UID merged into that person.
+func paymentOwnedBy(personExpr string) string {
+	return `person_uid IN (SELECT payment_owner.vcard_uid FROM persons payment_owner
+		WHERE payment_owner.id = ` + personExpr + `
+	UNION SELECT retired_uid FROM person_uid_aliases WHERE surviving_person_id = ` + personExpr + `)`
+}
+
+// paymentOwnedSQL is paymentOwnedBy for a bound person ID; it takes the ID
+// twice.
+var paymentOwnedSQL = paymentOwnedBy("?")
 
 func paymentPersonUIDTx(ctx context.Context, tx *loggedTx, personID int64, lock string) (string, error) {
 	var uid string
@@ -225,8 +252,8 @@ func (s *Store) insertPersonPaymentTx(ctx context.Context, tx *loggedTx, uid str
 
 // ListPersonPaymentsContext returns the versions stored under the person's
 // UID or a merged alias, current first, then newest first. The read receipt
-// (person UID, time, actor, count) commits with the read; without it no data
-// is returned.
+// (person UID, time, count) commits with the read; without it no data is
+// returned.
 func (s *Store) ListPersonPaymentsContext(ctx context.Context, personID int64) ([]PersonPaymentVersion, error) {
 	result, err := retryContendedWrite(ctx, s, "list person payments", func() (*[]PersonPaymentVersion, error) {
 		versions := []PersonPaymentVersion{}
@@ -250,8 +277,9 @@ func (s *Store) ListPersonPaymentsContext(ctx context.Context, personID int64) (
 					&v.SentAt, &v.ValidFrom, &v.RetiredAt, &v.SupersededBy); err != nil {
 					return fmt.Errorf("scan payment version: %w", err)
 				}
-				if json.Unmarshal([]byte(instructions), &v.Instructions) != nil {
-					return fmt.Errorf("decode payment version %d", v.ID)
+				// Stored text fails closed with a fixed error that repeats none of it.
+				if json.Unmarshal([]byte(instructions), &v.Instructions, json.RejectUnknownMembers(true)) != nil {
+					return errStoredPaymentDecode
 				}
 				versions = append(versions, v)
 			}
@@ -259,7 +287,7 @@ func (s *Store) ListPersonPaymentsContext(ctx context.Context, personID int64) (
 				return fmt.Errorf("iterate payment versions: %w", err)
 			}
 			_, err = tx.ExecContext(ctx, `INSERT INTO person_payment_reads
-				(person_uid, read_at, actor, version_count) VALUES (?, ?, 'owner', ?)`,
+				(person_uid, read_at, version_count) VALUES (?, ?, ?)`,
 				uid, time.Now().UTC(), len(versions))
 			return err
 		})

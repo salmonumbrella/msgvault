@@ -519,9 +519,12 @@ to CardDAV, Notes map to the vCard `NOTE` property.
 Record the payment details you confirmed for someone so you can find the
 current ones later. Each version cites the archived message the details came
 from, and msgvault saves that message's time and sender label with it. The
-label is empty when the archive withholds the sender's identity, as for a
-sender seen only in Cold chat rooms. Commands read the details as JSON on
-standard input, so they never appear in arguments or shell history:
+label is a snapshot of what the archive showed when the version was recorded:
+empty if policy withheld the sender then, as for a sender seen only in Cold
+chat rooms, and unchanged by later room-policy changes. The sender is whoever
+sent the cited message, who need not be the person being paid. Commands read
+the details as JSON on standard input, so they never appear in arguments or
+shell history:
 
 ```bash
 msgvault person payment add 7 < payment.json
@@ -537,17 +540,22 @@ msgvault person payment retire 7 4
 `method` is `zelle`, `interac`, `cash_app`, `venmo`, `paypal`, `wise`, `wire`,
 or `other`. `wire` takes a `wire` object with `account` or `iban` plus optional
 bank fields such as `swift_bic` and `routing`; `other` needs a `handle` or a
-`note`; the rest need a `handle`. `edit` and `retire` keep the earlier version,
-marked retired; `list` prints current versions first.
+`note`; the rest need a `handle`. The optional `valid_from`, an RFC 3339
+timestamp such as `"2026-03-01T00:00:00Z"`, sets when the details took effect
+and orders the list; it defaults to the cited message's time. `add` never
+replaces a version: the old one stays current alongside the new one, so use
+`edit` to replace current details. `edit` and `retire` keep the earlier
+version, marked retired; `list` prints current versions first.
 
 Only the owner can read payment records; agent tokens, read-only remote
 clients, and MCP cannot. Profiles, CardDAV cards, semantic search, exports,
-subsets, the analytics cache, and SQL queries never include them. Each `list`
-records a read receipt (person, time, actor, count) and returns nothing if it
-cannot. Backups copy the records like Notes and never print them. The cited
-messages still hold the same details, and direct database access bypasses the
-receipt. Merges move the records to the survivor; deleting a person deletes
-them.
+subsets, the analytics cache, and the SQL that MCP and agents can run never
+include them. Each `list` records a read receipt (person, time, count)
+and returns nothing if it cannot. Backups copy the records like Notes and never
+print them. The cited messages still hold the same details. The owner's own SQL
+is privileged and, like direct database access, outside the read audit. Merges
+move the records to the survivor; deleting a person removes their payment
+history.
 
 ## Record employment and relationships
 

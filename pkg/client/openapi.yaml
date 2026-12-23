@@ -15238,7 +15238,7 @@ components:
           format: date-time
           type: string
         sender:
-          description: Sender label as the archive shows it; empty when conversation policy withholds the sender's identity
+          description: Sender label as the archive showed it when the version was recorded; empty if policy withheld it then. Later policy changes do not alter it.
           type: string
         sent_at:
           format: date-time
@@ -34022,7 +34022,7 @@ paths:
         - API
   /api/v1/people/{id}/payments:
     get:
-      description: Owner only. Returns current versions first, then history. Each read records a receipt (person, time, actor, count) in the same transaction; if the receipt cannot be written, no data is returned.
+      description: Owner only. Returns current versions first, then history. Each read records a receipt (person, time, count) in the same transaction; if the receipt cannot be written, no data is returned.
       operationId: listPersonPayments
       parameters:
         - description: Durable person ID

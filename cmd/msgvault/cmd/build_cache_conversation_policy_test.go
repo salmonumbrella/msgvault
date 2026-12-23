@@ -142,9 +142,10 @@ func TestBuildCacheExportsColdLexicalButNotRelationships(t *testing.T) {
 	requirements.NotNil(result)
 	assertions.EqualValues(1, result.Rows[0][0])
 
-	// Payment records reach no dataset or view, so owner SQL cannot read them.
+	// Payment records reach no dataset or view, so archive SQL (the MCP path)
+	// cannot name them. Owner SQL is privileged and not probed here.
 	_, _, err = runDaemonSQLQueryWithJobs(t.Context(), c, s, e, "SELECT * FROM person_payment_versions", daemonSQLQueryOptions{archiveOnly: true}, jobs)
-	requirements.Error(err)
+	requirements.ErrorContains(err, "Catalog Error: Table with name person_payment_versions does not exist!")
 	requirements.NoError(filepath.WalkDir(c.AnalyticsDir(), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || filepath.Ext(path) != ".parquet" {
 			return err

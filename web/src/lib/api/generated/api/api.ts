@@ -3963,7 +3963,7 @@ export const appendPersonNote = (
   );
 };
 /**
- * Owner only. Returns current versions first, then history. Each read records a receipt (person, time, actor, count) in the same transaction; if the receipt cannot be written, no data is returned.
+ * Owner only. Returns current versions first, then history. Each read records a receipt (person, time, count) in the same transaction; if the receipt cannot be written, no data is returned.
  * @summary List a person's confirmed payment instructions
  */
 export const listPersonPayments = (

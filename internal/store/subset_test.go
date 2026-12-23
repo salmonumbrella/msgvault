@@ -1766,8 +1766,8 @@ func TestCopySubsetExcludesPersonEnrichmentSuppressionAndOperations(t *testing.T
 			(person_uid, instructions, sender, sent_at, valid_from)
 		 VALUES (?, '{"method":"other","note":"synthetic"}', 'sender@example.test', ?, ?)`,
 			[]any{person.VCardUID, now, now}},
-		{`INSERT INTO person_payment_reads (person_uid, read_at, actor, version_count)
-		 VALUES (?, ?, 'owner', 1)`, []any{person.VCardUID, now}},
+		{`INSERT INTO person_payment_reads (person_uid, read_at, version_count)
+		 VALUES (?, ?, 1)`, []any{person.VCardUID, now}},
 	}
 	for _, statement := range statements {
 		_, err = tx.ExecContext(ctx, statement.query, statement.args...)

@@ -34,10 +34,8 @@ func (s *Store) personHasUserOwnedStateScopeTx(
 		ownerRecordsClause = `
 			OR EXISTS (SELECT 1 FROM delivery_policies
 				WHERE person_id = persons.id)
-			OR EXISTS (SELECT 1 FROM person_payment_versions payment
-				WHERE payment.person_uid = persons.vcard_uid
-				   OR payment.person_uid IN (SELECT retired_uid FROM person_uid_aliases
-					WHERE surviving_person_id = persons.id))`
+			OR EXISTS (SELECT 1 FROM person_payment_versions
+				WHERE ` + paymentOwnedBy("persons.id") + `)`
 	}
 	var revision int64
 	err := tx.QueryRowContext(ctx, `SELECT revision FROM persons WHERE id = ?`+

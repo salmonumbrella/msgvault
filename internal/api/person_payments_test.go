@@ -151,15 +151,43 @@ func TestPersonPaymentListHeldWhileGateBusy(t *testing.T) { //nolint:paralleltes
 }
 
 func TestPersonPaymentAPIRefusesAgentTokens(t *testing.T) {
-	srv, reg := newTestServerWithAgentGrants(t)
-	_, secret, _, err := reg.Issue("payment-agent", []agentgrant.Permission{agentgrant.PermissionMessageRead},
-		[]agentgrant.SourceRef{{ID: 1, Type: "imap", Identifier: "owner@example.test"}}, time.Time{})
-	require.NoError(t, err)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/people/1/payments", nil)
-	req.RemoteAddr = "192.0.2.2:4242"
-	req.Header.Set(apiprotocol.AgentTokenHeader, secret)
-	rec := httptest.NewRecorder()
-	srv.Router().ServeHTTP(rec, req)
-	// Owner-only operations refuse every delegated credential before routing.
-	assert.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
+	assert, require := assert.New(t), require.New(t)
+	srv, st, logs, person, messageID := newPaymentTestServer(t)
+	versionID, err := st.WritePersonPaymentContext(t.Context(), person.ID, 0, &store.PersonPaymentInput{MessageID: messageID, Instructions: paymentWire})
+	require.NoError(err)
+	srv.agentGrants = agentgrant.NewRegistry()
+	_, secret, _, err := srv.agentGrants.Issue("payment-agent", []agentgrant.Permission{agentgrant.PermissionMessageRead},
+		[]agentgrant.SourceRef{{ID: 1, Type: "gmail", Identifier: "owner@example.test"}}, time.Time{})
+	require.NoError(err)
+	body, err := json.Marshal(store.PersonPaymentInput{MessageID: messageID, Instructions: paymentWire})
+	require.NoError(err)
+	// rows counts current versions, all versions and read receipts.
+	rows := func() (counts [3]int) {
+		require.NoError(st.DB().QueryRowContext(t.Context(), `SELECT
+			(SELECT COUNT(*) FROM person_payment_versions WHERE retired_at IS NULL AND superseded_by IS NULL),
+			(SELECT COUNT(*) FROM person_payment_versions),
+			(SELECT COUNT(*) FROM person_payment_reads)`).Scan(&counts[0], &counts[1], &counts[2]))
+		return counts
+	}
+	base := fmt.Sprintf("/api/v1/people/%d/payments", person.ID)
+	versionPath := fmt.Sprintf("%s/%d", base, versionID)
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodGet, base, ""},
+		{http.MethodPost, base, string(body)},
+		{http.MethodPut, versionPath, string(body)},
+		{http.MethodDelete, versionPath, ""},
+	} {
+		label := tc.method + " " + tc.path
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, strings.NewReader(tc.body))
+		req.RemoteAddr = "192.0.2.2:4242"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(apiprotocol.AgentTokenHeader, secret)
+		rec := httptest.NewRecorder()
+		srv.Router().ServeHTTP(rec, req)
+		// Owner-only operations refuse every delegated credential before routing.
+		assert.Equal(http.StatusUnauthorized, rec.Code, label+": "+rec.Body.String())
+		assertNoPaymentValues(t, rec.Body.String(), label)
+		assert.Equal([3]int{1, 1, 0}, rows(), label+" changes no payment row")
+	}
+	assertNoPaymentValues(t, logs.String(), "server logs")
 }
