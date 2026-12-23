@@ -7871,8 +7871,8 @@ msgvault agent-token list
 Each row shows the grant ID, label, permissions, sources (`id/type/identifier`),
 frozen sender keys, creation time, optional expiry, and `PERSISTED` (yes or no).
 Expired grants cannot authenticate. They appear as `(expired)` until you revoke
-them or restart the daemon. Restarting skips expired grants but leaves their
-rows in the archive.
+them or restart the daemon. At startup, the daemon removes expired grants
+from the archive.
 
 ### agent-token revoke
 

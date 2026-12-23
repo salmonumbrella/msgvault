@@ -161,6 +161,7 @@ func (r *Registry) Load(ctx context.Context, store Store) error {
 	live := make(map[string]Record, len(rows))
 	for _, row := range rows {
 		if !row.ExpiresAt.IsZero() && !time.Now().Before(row.ExpiresAt) {
+			err = errors.Join(err, store.DeleteAgentGrant(ctx, row.ID))
 			continue
 		}
 		live[row.ID] = row

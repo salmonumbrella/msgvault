@@ -296,15 +296,16 @@ func TestGrantWithNoSenderKeysHasNoSenderAuthority(t *testing.T) {
 }
 
 type grantStore struct {
-	rows    []Record
-	deleted []string
+	rows      []Record
+	deleted   []string
+	deleteErr error
 }
 
 func (s *grantStore) ListAgentGrants(context.Context) ([]Record, error) { return s.rows, nil }
 func (s *grantStore) SaveAgentGrant(context.Context, Record) error      { return errors.New("save failed") }
 func (s *grantStore) DeleteAgentGrant(_ context.Context, id string) error {
 	s.deleted = append(s.deleted, id)
-	return nil
+	return s.deleteErr
 }
 
 func TestPersistentRegistry(t *testing.T) {
@@ -326,5 +327,20 @@ func TestPersistentRegistry(t *testing.T) {
 	id, _, _, err := r.Issue("reader", perms, sources, time.Time{})
 	require.NoError(t, err)
 	require.NoError(t, r.Revoke(ctx, id))
-	assert.Empty(t, st.deleted)
+	assert.Equal(t, []string{"expired"}, st.deleted)
+}
+
+func TestPersistentRegistryDeleteFailure(t *testing.T) {
+	t.Parallel()
+	sources := []SourceRef{{ID: 1, Type: "imap", Identifier: "reader@example.test"}}
+	before := Grant{ID: "before", Sources: sources}
+	after := Grant{ID: "after", Sources: sources}
+	st := &grantStore{deleteErr: errors.New("delete failed"), rows: []Record{
+		{Grant: before},
+		{Grant: Grant{ID: "expired", ExpiresAt: time.Now().Add(-time.Hour)}},
+		{Grant: after},
+	}}
+	r := NewRegistry()
+	require.ErrorIs(t, r.Load(t.Context(), st), st.deleteErr)
+	assert.ElementsMatch(t, []Grant{before, after}, r.List())
 }
