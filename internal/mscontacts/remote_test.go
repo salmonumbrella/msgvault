@@ -1037,6 +1037,14 @@ func TestOutlookEditKeepsSavedLines(t *testing.T) {
 		check func(t *testing.T, c *contact, body string)
 	}{
 		{
+			name:  "title edit keeps encoded international prefix",
+			saved: "FN:Ann\r\nTEL;VALUE=uri;TYPE=cell:tel:%2B447700900123\r\n",
+			edit: func(_ *testing.T, c *contact) {
+				c.JobTitle = "Engineer"
+			},
+			want: "FN:Ann\r\nTEL;VALUE=uri;TYPE=cell:tel:%2B447700900123\r\nTITLE:Engineer\r\n",
+		},
+		{
 			name:  "added international prefix",
 			saved: "FN:Ann\r\nTEL;TYPE=cell:447700900123\r\n",
 			edit: func(_ *testing.T, c *contact) {

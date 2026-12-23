@@ -463,7 +463,8 @@ func hasLeadingPlus(property vcard.Property) bool {
 	if !strings.EqualFold(property.Name, "TEL") {
 		return false
 	}
-	before, _, found := strings.Cut(property.RawValue, "+")
+	number := withoutScheme(strings.TrimSpace(property.RawValue), "tel:")
+	before, _, found := strings.Cut(number, "+")
 	return found && phoneKey(before) == ""
 }
 
