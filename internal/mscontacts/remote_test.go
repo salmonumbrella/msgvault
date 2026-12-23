@@ -1040,10 +1040,10 @@ func TestOutlookEditKeepsSavedLines(t *testing.T) {
 			name:  "added international prefix",
 			saved: "FN:Ann\r\nTEL;TYPE=cell:447700900123\r\n",
 			edit: func(t *testing.T, c *contact) {
-				c.MobilePhone = "+447700900123"
+				c.MobilePhone = "(+44) 7700 900123"
 				c.JobTitle = "Engineer"
 			},
-			want: "FN:Ann\r\nTEL;TYPE=cell:+447700900123\r\nTITLE:Engineer\r\n",
+			want: "FN:Ann\r\nTEL;TYPE=cell:(+44) 7700 900123\r\nTITLE:Engineer\r\n",
 		},
 		{
 			name: "moved and changed values",
