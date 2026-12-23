@@ -794,6 +794,9 @@ func (d *PostgreSQLDialect) EnsureFTSIndex(q querier) error {
 	if _, err := q.Exec("DROP INDEX IF EXISTS idx_messages_search_fts_stale_v2"); err != nil {
 		return fmt.Errorf("drop idx_messages_search_fts_stale_v2: %w", err)
 	}
+	if _, err := q.Exec("DROP INDEX IF EXISTS idx_messages_search_fts_stale_v3"); err != nil {
+		return fmt.Errorf("drop idx_messages_search_fts_stale_v3: %w", err)
+	}
 	return nil
 }
 

@@ -109,10 +109,60 @@ func hasSQLiteExcludeCandidate(s string) bool {
 	return false
 }
 
+func separateFTSRune(r rune) bool {
+	return r >= 0x0e00 && unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer)
+}
+
+// FTSSeparator is a token boundary for SQLite's unicode61 tokenizer.
+const FTSSeparator = "\x1f"
+
+// SegmentFTSText separates characters in scripts commonly written without spaces.
+func SegmentFTSText(s string) string {
+	text, _ := segmentFTSText(s, false)
+	return text
+}
+
+// SegmentFTSTextOffsets also maps byte boundaries to the original text.
+// A nil map means the input was unchanged.
+func SegmentFTSTextOffsets(s string) (string, []int) {
+	return segmentFTSText(s, true)
+}
+
+func segmentFTSText(s string, mapOffsets bool) (string, []int) {
+	var b strings.Builder
+	var offsets []int
+	start := 0
+	prev := false
+	for i, r := range s {
+		split := separateFTSRune(r)
+		if i > 0 && (prev || split) {
+			b.WriteString(s[start:i])
+			b.WriteString(FTSSeparator)
+			if mapOffsets {
+				for j := start; j <= i; j++ {
+					offsets = append(offsets, j)
+				}
+			}
+			start = i
+		}
+		prev = split
+	}
+	if start == 0 {
+		return s, nil
+	}
+	b.WriteString(s[start:])
+	if mapOffsets {
+		for j := start; j <= len(s); j++ {
+			offsets = append(offsets, j)
+		}
+	}
+	return b.String(), offsets
+}
+
 func quoteSQLiteFTSTerm(t string) string {
 	t = strings.ReplaceAll(t, `"`, `""`)
 	t = strings.ReplaceAll(t, "*", "")
-	return `"` + t + `"*`
+	return `"` + SegmentFTSText(t) + `"*`
 }
 
 // SQLiteFTSExpr formats positive user-supplied terms as an FTS5 MATCH argument
@@ -188,7 +238,10 @@ func EscapeTSQueryTerm(s string) []string {
 		}
 	}
 	for _, r := range s {
-		if ftsTokenRune(r) {
+		if ftsTokenRune(r) && separateFTSRune(r) {
+			flush()
+			lexemes = append(lexemes, string(r))
+		} else if ftsTokenRune(r) {
 			cur.WriteRune(r)
 		} else {
 			flush()
@@ -203,7 +256,14 @@ func FoldFTSText(s string) (string, []int) {
 	var b strings.Builder
 	b.Grow(len(s))
 	offsets := make([]int, 1, len(s)+1)
+	prev := false
 	for i, r := range s {
+		split := separateFTSRune(r)
+		if i > 0 && (prev || split) {
+			b.WriteByte(' ')
+			offsets = append(offsets, i)
+		}
+		prev = split
 		end := i + utf8.RuneLen(r)
 		length := end - i
 		if ftsTokenRune(r) {

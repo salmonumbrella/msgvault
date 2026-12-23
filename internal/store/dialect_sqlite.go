@@ -406,11 +406,24 @@ func (d *SQLiteDialect) InsertOrIgnoreSuffix() string { return "" }
 func (d *SQLiteDialect) FTSUpsert(q querier, doc FTSDoc) error {
 	_, err := q.Exec(
 		`INSERT OR REPLACE INTO messages_fts(rowid, message_id, subject, body, from_addr, to_addr, cc_addr)
-		VALUES (?, ?, ?, ?, ?, ?, ? || COALESCE(char(10) || NULLIF(`+voiceSearchSQL(false, "?")+`, ''), ''))`,
+		VALUES (?, ?, msgvault_fts_segment(?), msgvault_fts_segment(?), msgvault_fts_segment(?),
+			msgvault_fts_segment(?), msgvault_fts_segment(? || COALESCE(char(10) || NULLIF(`+voiceSearchSQL(false, "?")+`, ''), '')))`,
 		doc.MessageID, doc.MessageID, doc.Subject, doc.Body,
 		doc.FromAddr, doc.ToAddrs, doc.CcAddrs, doc.MessageID,
 	)
 	return err
+}
+
+func segmentSQLiteDoc(doc FTSDoc, voice string) FTSDoc {
+	if voice != "" {
+		doc.CcAddrs += "\n" + voice
+	}
+	doc.Subject = sqldialect.SegmentFTSText(doc.Subject)
+	doc.Body = sqldialect.SegmentFTSText(doc.Body)
+	doc.FromAddr = sqldialect.SegmentFTSText(doc.FromAddr)
+	doc.ToAddrs = sqldialect.SegmentFTSText(doc.ToAddrs)
+	doc.CcAddrs = sqldialect.SegmentFTSText(doc.CcAddrs)
+	return doc
 }
 
 // FTSMatches compares the stored FTS5 columns with doc.
@@ -426,13 +439,10 @@ func (d *SQLiteDialect) FTSMatches(q querier, doc FTSDoc) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	voice := speech.String
-	if voice != "" {
-		voice = "\n" + voice
-	}
+	doc = segmentSQLiteDoc(doc, speech.String)
 	return subject.String == doc.Subject && body.String == doc.Body &&
 		fromAddr.String == doc.FromAddr && toAddrs.String == doc.ToAddrs &&
-		ccAddrs.String == doc.CcAddrs+voice, nil
+		ccAddrs.String == doc.CcAddrs, nil
 }
 
 // FTSSearchClause returns SQL fragments for FTS5 full-text search.
@@ -501,8 +511,11 @@ func (d *SQLiteDialect) InvalidateFTSForMessage(q querier, messageID int64) erro
 func (d *SQLiteDialect) FTSBackfillBatchSQL() string {
 	envelope := storedFTSEnvelopeSQL("GROUP_CONCAT")
 	return `INSERT OR REPLACE INTO messages_fts (rowid, message_id, subject, body, from_addr, to_addr, cc_addr)
-		SELECT m.id, m.id, ` + envelope.subject + `, COALESCE(mb.body_text, ''), ` +
-		envelope.fromAddr + `, ` + envelope.toAddrs + `, ` + envelope.ccAddrs + ` || COALESCE(char(10) || NULLIF(` + voiceSearchSQL(false, "m.id") + `, ''), '')` + `
+		SELECT m.id, m.id, msgvault_fts_segment(` + envelope.subject + `),
+			msgvault_fts_segment(COALESCE(mb.body_text, '')),
+			msgvault_fts_segment(` + envelope.fromAddr + `),
+			msgvault_fts_segment(` + envelope.toAddrs + `),
+			msgvault_fts_segment(` + envelope.ccAddrs + ` || COALESCE(char(10) || NULLIF(` + voiceSearchSQL(false, "m.id") + `, ''), ''))
 		FROM messages m
 		LEFT JOIN message_bodies mb ON mb.message_id = m.id
 		WHERE m.id >= ? AND m.id < ?`

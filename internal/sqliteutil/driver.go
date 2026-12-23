@@ -5,5 +5,6 @@ package sqliteutil
 
 const (
 	driverName           = "msgvault_sqlite3"
+	FTSSegmentFunction   = "msgvault_fts_segment"
 	UnicodeLowerFunction = "msgvault_unicode_lower"
 )

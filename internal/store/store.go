@@ -3109,6 +3109,21 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 		}
 	}
 
+	if available && !s.IsPostgreSQL() {
+		if err := runOrDefer(func(ctx context.Context) error {
+			return s.runOnceMigration(ctx, "fts_unspaced_scripts", 1, false, func(ctx context.Context) error {
+				minID, maxID, err := s.messageIDRangeContext(ctx)
+				if err != nil || maxID == 0 {
+					return err
+				}
+				_, err = s.backfillFTSRangeContext(ctx, s.dialect.FTSBackfillBatchSQL(), minID, maxID, nil)
+				return err
+			})
+		}); err != nil {
+			return err
+		}
+	}
+
 	if err := runOrDefer(func(ctx context.Context) error {
 		if err := s.ensureMetadataFTS(ctx, available); err != nil {
 			return fmt.Errorf("initialize metadata substring index: %w", err)

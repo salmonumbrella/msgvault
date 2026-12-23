@@ -311,9 +311,7 @@ func (s *Store) diagnoseFTSMessage(ctx context.Context, id int64) (FTSDiagnostic
 		err = q.QueryRow(`SELECT COALESCE(search_fts = (`+vector+`), FALSE), search_fts_fields IS NOT DISTINCT FROM $8::text[] FROM messages WHERE id = $1`, args...).Scan(&content, &auxiliary)
 	} else {
 		// SQLite's writer appends voice transcripts to the Cc field.
-		if doc.voice != "" {
-			doc.CcAddrs += "\n" + doc.voice
-		}
+		doc = segmentSQLiteDoc(doc, doc.voice)
 		err = q.QueryRow(`SELECT COALESCE(subject,'') = ? AND COALESCE(body,'') = ? AND COALESCE(from_addr,'') = ? AND COALESCE(to_addr,'') = ? AND COALESCE(cc_addr,'') = ?, COALESCE(message_id = ?, FALSE) FROM messages_fts WHERE rowid = ?`,
 			doc.Subject, doc.Body, doc.FromAddr, doc.ToAddrs, doc.CcAddrs, id, id).Scan(&content, &auxiliary)
 	}

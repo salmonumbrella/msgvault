@@ -295,3 +295,58 @@ func TestSearchMessagesPipeOR(t *testing.T) {
 		assert.Len(rows, len(ids))
 	})
 }
+
+func TestSearchMessagesQueryUnspacedScripts(t *testing.T) {
+	t.Parallel()
+	f := storetest.New(t)
+	ctx := t.Context()
+	const body = "明日の会議は東京駅で行います 年度预算案"
+	id := f.NewMessage().WithSourceMessageID("scripts").WithSubject("meeting").Create(t, f.Store)
+	require.NoError(t, f.Store.UpsertMessageBody(id, sql.NullString{String: body, Valid: true}, sql.NullString{}))
+	_, err := f.Store.BackfillFTS(nil)
+	require.NoError(t, err)
+	for _, term := range []string{"東京", "预算"} {
+		q := search.Parse(term)
+		rows, total, err := f.Store.SearchMessagesQuery(q, 0, 10)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), total)
+		require.Len(t, rows, 1)
+		assert.Equal(t, id, rows[0].ID)
+		if !f.Store.IsPostgreSQL() {
+			metadata, err := f.Store.GetSearchMetadata(ctx, []int64{id}, q, true)
+			require.NoError(t, err)
+			assert.Contains(t, metadata[id].MatchSnippet, term)
+			assert.NotContains(t, metadata[id].MatchSnippet, "\x1f")
+		}
+	}
+}
+
+func TestSQLiteUnspacedScriptsUpgrade(t *testing.T) {
+	f := storetest.New(t)
+	st := f.Store
+	if st.IsPostgreSQL() {
+		t.Skip("SQLite migration")
+	}
+	ctx := t.Context()
+	const body = "明日の会議は東京駅で行います"
+	id := f.NewMessage().WithSourceMessageID("legacy").Create(t, st)
+	require.NoError(t, st.UpsertMessageBody(id, sql.NullString{String: body, Valid: true}, sql.NullString{}))
+	_, err := st.DB().ExecContext(ctx, "INSERT OR REPLACE INTO messages_fts(rowid,message_id,body) VALUES(?,?,?)", id, id, body)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, "DELETE FROM applied_migrations WHERE name = 'fts_unspaced_scripts'")
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, "UPDATE archive_metadata SET value = '72' WHERE key = 'schema_version'")
+	require.NoError(t, err)
+	finish, err := st.PrepareSchemaForDaemonContext(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, finish)
+	q := search.Parse("東京")
+	rows, _, err := st.SearchMessagesQuery(q, 0, 10)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+	require.NoError(t, finish(ctx))
+	rows, _, err = st.SearchMessagesQuery(q, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, id, rows[0].ID)
+}

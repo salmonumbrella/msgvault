@@ -753,3 +753,30 @@ func TestRelatedMessageIncomingScope(t *testing.T) {
 	requirements.NoError(err)
 	checkRelated(&target)
 }
+
+func TestSearchUnspacedScripts(t *testing.T) {
+	t.Parallel()
+	f := storetest.New(t)
+	const body = "明日の会議は東京駅で行います 年度预算案 新しいiPhone 朝のコーヒー ภาษาไทยวันนี้ ພາສາລາວດີ ភាសាខ្មែរល្អ"
+	id := createSearchScopeMessage(t, f, "scripts", "meeting", "preview", body, 0, 0)
+	other := createSearchScopeMessage(t, f, "other", "meeting", "preview", "東で京", 0, 0)
+	_, err := f.Store.BackfillFTS(nil)
+	require.NoError(t, err)
+	engine := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL())
+	for _, term := range []string{"東京", "预算", "駅", "コーヒー", "ไทย", "ລາວ", "ខ្មែរ", "iphone", "meeting -東京"} {
+		hits, err := engine.Search(t.Context(), search.Parse(term), 50, 0)
+		require.NoError(t, err, term)
+		require.Len(t, hits, 1, term)
+		want := id
+		if term == "meeting -東京" {
+			want = other
+		}
+		assert.Equal(t, want, hits[0].ID, term)
+	}
+	searcher, ok := engine.(query.MessageBodySearcher)
+	require.True(t, ok)
+	result, err := searcher.SearchMessageBodies(t.Context(), search.Parse("東京"), 50, 0)
+	require.NoError(t, err)
+	require.Len(t, result.Messages, 1)
+	assert.Contains(t, strings.Join(result.Messages[0].BodyContextSnippets, " "), "東京駅で")
+}

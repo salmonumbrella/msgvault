@@ -33,6 +33,8 @@ func TestEscapeTSQueryTerm(t *testing.T) {
 		want []string
 	}{
 		{"plain", "invoice", []string{"invoice"}},
+		{"mixed", "新しいiPhone", []string{"新", "し", "い", "iPhone"}},
+		{"thai", "ไทย", []string{"ไ", "ท", "ย"}},
 		{"unicode_kept", "café", []string{"café"}},
 		{"strip_meta_inline", "in&voice|!", []string{"in", "voice"}},
 		{"whitespace_splits", "hello world", []string{"hello", "world"}},
@@ -118,4 +120,14 @@ func TestPostgreSQLSearchExcludeClauses(t *testing.T) {
 	assert.Len(t, bodyClauses, 1)
 	assert.Equal(t, []any{"sam:*"}, bodyArgs)
 	assert.Contains(t, bodyClauses[0], "sam:*D")
+}
+
+func TestSegmentFTSText(t *testing.T) {
+	assert.Equal(t, "café 123", SegmentFTSText("café 123"))
+	text, offsets := SegmentFTSTextOffsets("a東京b")
+	assert.Equal(t, "a\x1f東\x1f京\x1fb", text)
+	assert.Equal(t, []int{0, 1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8}, offsets)
+	folded, mapping := FoldFTSText("A東京B")
+	assert.Equal(t, "a 東 京 b", folded)
+	assert.Equal(t, []int{0, 1, 1, 1, 1, 4, 4, 4, 4, 7, 7, 8}, mapping)
 }

@@ -177,7 +177,7 @@ func sqliteSearchableBodyContextTerms(ctx context.Context, terms []string) ([]st
 		// SQLiteQueryDialect removes embedded '*' before quoting the MATCH
 		// phrase, so probe the same literal text rather than tokenizing '*' as
 		// a separator here.
-		args = append(args, i+1, i, strings.ReplaceAll(term, "*", ""))
+		args = append(args, i+1, i, sqldialect.SegmentFTSText(strings.ReplaceAll(term, "*", "")))
 	}
 	if _, err := scratch.ExecContext(ctx, fmt.Sprintf(`
 		INSERT INTO term_probe(rowid, term_id, body) VALUES %s
@@ -318,6 +318,8 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 		var offsets []int
 		if e.dialect.messageBodyContextBackend() == messageBodyContextPostgreSQL {
 			searchChunk.body, offsets = sqldialect.FoldFTSText(chunk.body)
+		} else {
+			searchChunk.body, offsets = sqldialect.SegmentFTSTextOffsets(chunk.body)
 		}
 		fragmentStart := bodyContextFragmentStart(
 			searchChunk, plain, spans, states[item.messageID],
@@ -325,7 +327,7 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 		if fragmentStart < 0 {
 			return fmt.Errorf("message %d backend-native body context does not align with its source chunk", item.messageID)
 		}
-		if e.dialect.messageBodyContextBackend() == messageBodyContextPostgreSQL {
+		if offsets != nil {
 			start := offsets[fragmentStart]
 			end := offsets[fragmentStart+len(plain)]
 			for i := range spans {
@@ -602,7 +604,7 @@ func (e *SQLiteEngine) canonicalBodyContextMatches(
 		args := make([]any, 0, 3*len(ids))
 		for i, messageID := range ids {
 			values[i] = "(?, ?, ?)"
-			args = append(args, i+1, messageID, bodies[messageID])
+			args = append(args, i+1, messageID, sqldialect.SegmentFTSText(bodies[messageID]))
 		}
 		if _, err := scratch.ExecContext(ctx, fmt.Sprintf(`
 			INSERT INTO canonical_bodies(rowid, message_id, body) VALUES %s
@@ -806,7 +808,7 @@ func (e *SQLiteEngine) sqliteBodyContexts(
 	args := make([]any, 0, 4*len(chunks))
 	for i, chunk := range chunks {
 		values[i] = "(?, ?, ?, ?)"
-		args = append(args, chunk.id, chunk.messageID, chunk.id, chunk.body)
+		args = append(args, chunk.id, chunk.messageID, chunk.id, sqldialect.SegmentFTSText(chunk.body))
 	}
 	if _, err := scratch.ExecContext(ctx, fmt.Sprintf(`
 		INSERT INTO body_chunks(rowid, message_id, chunk_id, body) VALUES %s
