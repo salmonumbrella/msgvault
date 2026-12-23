@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -219,7 +220,31 @@ func (s *Store) persistICalendarWith(ctx context.Context, tx *loggedTx, sourceID
 			return err
 		}
 		apply := !exists || item.current || icsRevisionNewer(item.component, old)
-		if apply && exists && e.Status == SyncStatusCancelled && !item.current {
+		metadataOnly := apply && exists && e.Status == SyncStatusCancelled && !item.current
+		fill := !apply && old.Status == SyncStatusCancelled && e.Status != SyncStatusCancelled
+		if metadataOnly || fill {
+			var stored []byte
+			var compression sql.NullString
+			if err := q.QueryRow("SELECT raw_data, compression FROM message_raw WHERE message_id = ?", id).Scan(&stored, &compression); err != nil {
+				return fmt.Errorf("read stored ICS: %w", err)
+			}
+			raw, _, err := decodeMessageRawBounded(stored, compression, maxMeetingRawBytes, errMeetingRawTooLarge)
+			if err == nil {
+				var combined calevent.ICSComponent
+				combined, err = calevent.MergeICSCancellation(raw, item.component.Raw, fill, maxMeetingRawBytes)
+				if combined.Raw != nil {
+					item.component = combined
+					if fill {
+						item.meta = old
+					}
+					apply, metadataOnly = true, false
+				}
+			}
+			if err != nil {
+				slog.WarnContext(ctx, "Cannot combine ICS cancellation details", "message_id", id, "error", err)
+			}
+		}
+		if metadataOnly {
 			old.Sequence, old.Stamp, old.Status = item.meta.Sequence, item.meta.Stamp, SyncStatusCancelled
 			if err := s.setICSMetadataWith(ctx, tx, id, old); err != nil {
 				return err
@@ -298,6 +323,7 @@ func icsEventSentAt(e calevent.Event) (sql.NullTime, error) {
 func (s *Store) persistICSDetailsWith(ctx context.Context, tx *loggedTx, sourceID int64, sourceMessageID, familyKey string, item PreparedICS) error {
 	c := item.component
 	e := c.Event
+	item.meta.AllDay = e.AllDay
 	item.meta.ICalUID = c.UID
 	item.meta.TimeZone = e.EventTimeZone
 	item.meta.Start, item.meta.End = e.StartDate, e.EndDate

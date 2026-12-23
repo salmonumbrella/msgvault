@@ -476,3 +476,16 @@ func TestParseICSCustomizedZone(t *testing.T) {
 		assert.Equal(t, "valid@example.com", components[0].UID)
 	})
 }
+
+func TestMergeICSCancellation(t *testing.T) {
+	const cancel = "BEGIN:VCALENDAR\r\nX-WR-TIMEZONE:America/Chicago\r\nMETHOD:CANCEL\r\nBEGIN:VEVENT\r\nUID:invite@example.com\r\nORGANIZER:mailto:organizer@example.com\r\nDTSTART:20270315T110000\r\nCOMMENT:One,two\r\nCOMMENT:Bad\\qescape\r\nATTENDEE:mailto:guest@example.org\r\nATTENDEE:mailto:new@example.org\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR"
+	c, err := MergeICSCancellation([]byte(cancel), []byte(icsExample), true, 4096)
+	require.NoError(t, err)
+	assert.Contains(t, c.Description, "One,two\nBad\\qescape")
+	assert.Equal(t, "series", c.Event.Kind)
+	assert.Equal(t, "2027-03-15T16:00:00Z", c.Event.Start.Format(time.RFC3339))
+	assert.Equal(t, time.Hour, c.Event.End.Sub(*c.Event.Start))
+	assert.Len(t, c.Event.Attendees, 4)
+	_, err = ParseICS(c.Raw, "", "")
+	require.ErrorContains(t, err, "trailing content")
+}
