@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -26,13 +27,12 @@ type chatListPage struct {
 }
 
 type chatListRow struct {
-	ConversationID   int64     `json:"conversation_id"`
-	Title            string    `json:"title"`
-	SourceType       string    `json:"source_type"`
-	MessageCount     int64     `json:"message_count"`
-	ParticipantCount int64     `json:"participant_count"`
-	LastMessageAt    time.Time `json:"last_message_at,omitzero"`
-	LastPreview      string    `json:"last_preview"`
+	ConversationID int64     `json:"conversation_id"`
+	Title          string    `json:"title"`
+	SourceType     string    `json:"source_type"`
+	MessageCount   int64     `json:"message_count"`
+	LastMessageAt  time.Time `json:"last_message_at,omitzero"`
+	LastPreview    string    `json:"last_preview"`
 }
 
 // newChatListCommand is the canonical "chat list"; ensureCommandGrammar adds it
@@ -53,8 +53,8 @@ Listing needs the owner's credentials and a SQLite archive.
 
 The default page holds 50 chats; --limit accepts 1–500. When more exist, stderr
 names the next --offset. JSON has data, returned, offset and has_more. Each chat
-has conversation_id, title, source_type, message_count, participant_count,
-last_message_at (omitted when undated) and last_preview.`,
+has conversation_id, title, source_type, message_count, last_message_at (omitted
+when undated) and last_preview.`,
 		Example: `  msgvault chat list
   msgvault chat list --limit 20 --offset 20 --json`,
 		Args: cobra.NoArgs,
@@ -87,7 +87,10 @@ last_message_at (omitted when undated) and last_preview.`,
 			if asJSON {
 				data := make([]chatListRow, len(page.Rows))
 				for i, row := range page.Rows {
-					data[i] = chatListRow(row)
+					data[i] = chatListRow{
+						ConversationID: row.ConversationID, Title: row.Title, SourceType: row.SourceType,
+						MessageCount: row.MessageCount, LastMessageAt: row.LastMessageAt, LastPreview: row.LastPreview,
+					}
 				}
 				return printJSONTo(out, chatListPage{Data: data, Returned: len(data), Offset: offset, HasMore: !page.Complete})
 			}
@@ -108,26 +111,20 @@ func writeChatList(out io.Writer, chats []query.ConversationRow, width int) erro
 		}
 		return nil
 	}
-	orDash := func(value string) string {
-		if value == "" {
-			return "-"
-		}
-		return value
-	}
 	rows := make([][]searchTableCell, len(chats))
 	for i, chat := range chats {
 		date := ""
 		if !chat.LastMessageAt.IsZero() {
 			date = chat.LastMessageAt.Format(threadTimeLayout)
 		}
-		title := searchTableCell{text: orDash(normalizeSearchTableText(chat.Title))}
+		title := searchTableCell{text: cmp.Or(normalizeSearchTableText(chat.Title), "-")}
 		if width > 0 {
 			// Leave the preview room beside a long title.
 			title = searchTableCell{text: title.display(width / 5)}
 		}
 		rows[i] = []searchTableCell{
 			{text: strconv.FormatInt(chat.ConversationID, 10)},
-			{text: orDash(date)},
+			{text: cmp.Or(date, "-")},
 			title,
 			{text: normalizeSearchTableText(chat.LastPreview)},
 			{text: normalizeSearchTableText(chat.SourceType)},

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -17,7 +16,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
@@ -59,18 +57,7 @@ func TestChatListCommandPagesAndOpensChatsThroughProductionAdapter(t *testing.T)
 	email := addConversation("gmail", "email_thread", "Email thread",
 		[]time.Time{day(6)}, []string{"mail body"})
 
-	server := api.NewServerWithOptions(api.ServerOptions{
-		Config:        &config.Config{Server: config.ServerConfig{APIKey: "fixture-key"}},
-		Store:         &storeAPIAdapter{store: st},
-		Engine:        query.NewSQLiteEngine(st.DB()),
-		Logger:        slog.New(slog.DiscardHandler),
-		OperationGate: api.NewSerialOperationGate(),
-	})
-	httpServer := httptest.NewServer(server.Router())
-	t.Cleanup(httpServer.Close)
-	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{
-		URL: httpServer.URL, APIKey: "fixture-key", AllowInsecure: true,
-	}})
+	ctx := serveTestDaemon(t, st, query.NewSQLiteEngine(st.DB()))
 	run := func(command *cobra.Command, args ...string) (string, string, error) {
 		var stdout, stderr bytes.Buffer
 		command.SetOut(&stdout)
@@ -87,6 +74,7 @@ func TestChatListCommandPagesAndOpensChatsThroughProductionAdapter(t *testing.T)
 	var page map[string]any
 	requirements.NoError(json.Unmarshal([]byte(stdout), &page))
 	assertions.NotContains(page, "total")
+	assertions.NotContains(stdout, "participant_count")
 	assertions.InDelta(2, page["returned"], 0)
 	assertions.InDelta(0, page["offset"], 0)
 	assertions.Equal(true, page["has_more"])
@@ -95,7 +83,7 @@ func TestChatListCommandPagesAndOpensChatsThroughProductionAdapter(t *testing.T)
 	requirements.Len(typed.Data, 2)
 	assertions.Equal(chatListRow{
 		ConversationID: newest, Title: "Newest chat", SourceType: "whatsapp",
-		MessageCount: 1, ParticipantCount: 1, LastMessageAt: day(5), LastPreview: "hello from newest",
+		MessageCount: 1, LastMessageAt: day(5), LastPreview: "hello from newest",
 	}, typed.Data[0])
 	assertions.Equal(middle, typed.Data[1].ConversationID)
 

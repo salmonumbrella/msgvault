@@ -45,6 +45,8 @@ Text output shows [attachment] at inline iMessage attachment markers; JSON keeps
 The default page contains at most 100 messages; --limit accepts 1–500.
 Use --offset to read another page. JSON includes conversation_id, total, offset,
 has_more, and messages. An exhausted offset returns an empty page.
+For the last page, pass --offset as total minus --limit (at least 0), using the
+total the first page reports; undated messages sort last.
 Provider IDs that match several accounts require an internal message ID.
 
 Examples:
@@ -115,6 +117,9 @@ Examples:
 			}
 			if err != nil {
 				return fmt.Errorf("get thread: %w", err)
+			}
+			if id == "" && page.ConversationID != conversation {
+				return fmt.Errorf("thread message %d changed conversation during retrieval", request.ID)
 			}
 			messages, err := loadThreadMessages(cmd.Context(), client, page)
 			if err != nil {

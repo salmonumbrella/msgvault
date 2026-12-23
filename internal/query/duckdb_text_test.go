@@ -422,3 +422,43 @@ func TestDuckDBHybridUnnamedLINEParticipants(t *testing.T) {
 	require.Len(detail.To, 1)
 	assert.Equal("line-id", detail.To[0].Name)
 }
+
+// An untitled direct chat takes the incoming sender's name, never the account
+// owner's, even when the owner wrote the latest message.
+func TestDuckDBListConversationsNamesUntitledDirectChats(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	b := NewTestDataBuilder(t)
+	sourceID := b.AddSourceWithType("owner@chat.test", "whatsapp")
+	aliceID := b.AddPhoneParticipant("+15550000011", "Alice")
+	phoneID := b.AddPhoneParticipant("+15550000012", "")
+	emailID := b.AddParticipant("carol@chat.test", "chat.test", "")
+	ownerID := b.AddPhoneParticipant("+15550000015", "Owner")
+	at := func(hour int) time.Time { return time.Date(2026, 8, 20, hour, 0, 0, 0, time.UTC) }
+	add := func(conversationID int64, kind, title string, senderID *int64, fromMe bool, hour int) int64 {
+		return b.AddMessage(MessageOpt{
+			SourceID: sourceID, ConversationID: conversationID, MessageType: "whatsapp",
+			ConversationType: kind, ConversationTitle: title,
+			SenderID: senderID, IsFromMe: fromMe, SentAt: at(hour),
+		})
+	}
+	add(701, "direct_chat", "", &aliceID, false, 10)
+	add(701, "direct_chat", "", &ownerID, true, 11)
+	add(702, "direct_chat", "", &phoneID, false, 10)
+	add(702, "direct_chat", "", &ownerID, true, 11)
+	b.AddFrom(add(703, "direct_chat", "", nil, false, 10), emailID, "")
+	add(704, "direct_chat", "", &ownerID, true, 10)
+	add(705, "direct_chat", "Kept title", &aliceID, false, 10)
+	add(706, "group_chat", "", &aliceID, false, 10)
+
+	rows, err := b.BuildEngine().ListConversations(t.Context(), TextFilter{})
+	require.NoError(err)
+	titles := make(map[int64]string, len(rows))
+	for _, row := range rows {
+		titles[row.ConversationID] = row.Title
+	}
+	assert.Equal(t, map[int64]string{
+		701: "Alice", 702: "+15550000012", 703: "carol@chat.test",
+		704: "", 705: "Kept title", 706: "",
+	}, titles)
+}

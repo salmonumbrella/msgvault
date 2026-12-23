@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -15,9 +16,28 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
+
+// serveTestDaemon serves st, and engine when the routes need one, over the
+// production API and returns a context whose commands connect to it.
+func serveTestDaemon(t *testing.T, st *store.Store, engine query.Engine) context.Context {
+	t.Helper()
+	server := api.NewServerWithOptions(api.ServerOptions{
+		Config:        &config.Config{Server: config.ServerConfig{APIKey: "fixture-key"}},
+		Store:         &storeAPIAdapter{store: st},
+		Engine:        engine,
+		Logger:        slog.New(slog.DiscardHandler),
+		OperationGate: api.NewSerialOperationGate(),
+	})
+	httpServer := httptest.NewServer(server.Router())
+	t.Cleanup(httpServer.Close)
+	return withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{
+		URL: httpServer.URL, APIKey: "fixture-key", AllowInsecure: true,
+	}})
+}
 
 func TestFindChatCommandReadsNamesAcrossNetworksThroughProductionAdapter(t *testing.T) {
 	requirements := require.New(t)
@@ -41,17 +61,7 @@ func TestFindChatCommandReadsNamesAcrossNetworksThroughProductionAdapter(t *test
 		wantIDs = append(wantIDs, conversation)
 		nativeSource = source.ID
 	}
-	server := api.NewServerWithOptions(api.ServerOptions{
-		Config:        &config.Config{Server: config.ServerConfig{APIKey: "fixture-key"}},
-		Store:         &storeAPIAdapter{store: st},
-		Logger:        slog.New(slog.DiscardHandler),
-		OperationGate: api.NewSerialOperationGate(),
-	})
-	httpServer := httptest.NewServer(server.Router())
-	t.Cleanup(httpServer.Close)
-	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{
-		URL: httpServer.URL, APIKey: "fixture-key", AllowInsecure: true,
-	}})
+	ctx := serveTestDaemon(t, st, nil)
 	command := newFindChatCommand()
 	var stdout bytes.Buffer
 	command.SetOut(&stdout)

@@ -521,3 +521,49 @@ func TestSQLiteUnnamedLINEParticipantsAcrossViews(t *testing.T) {
 	require.Len(detail.To, 1)
 	assert.Equal("line-id", detail.To[0].Name)
 }
+
+// An untitled direct chat takes the incoming sender's name, never the account
+// owner's, even when the owner wrote the latest message.
+func TestSQLiteListConversationsNamesUntitledDirectChats(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	dbtest.SkipIfPostgres(t, "SQLite fixtures require SQLite")
+	tdb := dbtest.NewTestDB(t, "../store/schema.sql")
+	_, err := tdb.DB.ExecContext(t.Context(), `
+		INSERT INTO sources (id, source_type, identifier) VALUES (7, 'whatsapp', 'owner@chat.test');
+		INSERT INTO participants (id, phone_number, email_address, display_name) VALUES
+			(11, '+15550000011', NULL, 'Alice'),
+			(12, '+15550000012', NULL, ''),
+			(13, NULL, 'carol@chat.test', ''),
+			(15, '+15550000015', NULL, 'Owner');
+		INSERT INTO conversations (id, source_id, source_conversation_id, conversation_type, title) VALUES
+			(701, 7, 'named', 'direct_chat', ''),
+			(702, 7, 'phone', 'direct_chat', NULL),
+			(703, 7, 'email', 'direct_chat', ''),
+			(704, 7, 'outgoing-only', 'direct_chat', ''),
+			(705, 7, 'titled', 'direct_chat', 'Kept title'),
+			(706, 7, 'group', 'group_chat', '');
+		INSERT INTO messages (id, conversation_id, source_id, source_message_id, message_type, sent_at, sender_id, is_from_me) VALUES
+			(801, 701, 7, '801', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE),
+			(802, 701, 7, '802', 'whatsapp', '2026-08-20 11:00:00', 15, TRUE),
+			(803, 702, 7, '803', 'whatsapp', '2026-08-20 10:00:00', 12, FALSE),
+			(804, 702, 7, '804', 'whatsapp', '2026-08-20 11:00:00', 15, TRUE),
+			(805, 703, 7, '805', 'whatsapp', '2026-08-20 10:00:00', NULL, FALSE),
+			(806, 704, 7, '806', 'whatsapp', '2026-08-20 10:00:00', 15, TRUE),
+			(807, 705, 7, '807', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE),
+			(808, 706, 7, '808', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE);
+		INSERT INTO message_recipients (message_id, participant_id, recipient_type) VALUES (805, 13, 'from');
+	`)
+	require.NoError(err)
+
+	rows, err := NewSQLiteEngine(tdb.DB).ListConversations(t.Context(), TextFilter{})
+	require.NoError(err)
+	titles := make(map[int64]string, len(rows))
+	for _, row := range rows {
+		titles[row.ConversationID] = row.Title
+	}
+	assert.Equal(t, map[int64]string{
+		701: "Alice", 702: "+15550000012", 703: "carol@chat.test",
+		704: "", 705: "Kept title", 706: "",
+	}, titles)
+}

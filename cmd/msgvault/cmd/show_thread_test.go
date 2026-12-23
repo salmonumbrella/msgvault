@@ -492,3 +492,40 @@ func TestLoadThreadMessagesBoundedAndOrdered(t *testing.T) {
 		assert.Equal("Synthetic reply\n> old reply", msg.BodyText)
 	}
 }
+
+// A sync can move the looked-up message to another chat before the thread read.
+func TestShowThreadRejectsMovedConversationAnchor(t *testing.T) {
+	assert, require := assert.New(t), require.New(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/health":
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"status": "ok", "api_schema_version": "3.3.0"}))
+		case "/api/v1/text/conversations/41/messages":
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"messages": []map[string]any{{"id": 10}}}))
+		case "/api/v1/cli/message/thread":
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{
+				"conversation_id": 8, "total": 1, "messages": []map[string]any{{"id": 10}},
+			}))
+		case "/api/v1/cli/message":
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"id": 10, "conversation_id": 8, "body_text": "Another chat"}))
+		case "/api/v1/telemetry/events":
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg := &config.Config{}
+	cfg.Remote.URL = srv.URL
+	cfg.Remote.AllowInsecure = true
+	root := newTestRootCmd()
+	root.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
+	root.AddCommand(newShowThreadCmd())
+	root.SetArgs([]string{"show-thread", "--conversation", "41"})
+	var stdout bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(io.Discard)
+	require.ErrorContains(root.Execute(), "thread message 10 changed conversation during retrieval")
+	assert.NotContains(stdout.String(), "Another chat")
+}

@@ -384,11 +384,24 @@ func (e *SQLiteEngine) sqliteTextSnapshotQuery(scope TextSnapshotScope) (string,
 		orderBy = "last_message_at"
 	}
 	orderBy += " " + sqliteDirection(scope.Filter.SortDirection) + ", c.id DESC"
-	args = append(slices.Clone(args), args...)
+	// The filter appears three times: name, preview and aggregate.
+	args = slices.Concat(args, args, args)
+	// An untitled direct chat takes the name of whoever wrote to the owner.
 	return fmt.Sprintf(`
 		SELECT
 			c.id,
-			COALESCE(c.title, '') AS title,
+			CASE WHEN c.conversation_type = 'direct_chat' AND COALESCE(c.title, '') = '' THEN COALESCE(
+				(SELECT %s FROM messages m
+				 JOIN participants p_peer ON p_peer.id = COALESCE(m.sender_id,
+					(SELECT mr.participant_id FROM message_recipients mr
+					 WHERE mr.message_id = m.id AND mr.recipient_type = 'from'
+					 LIMIT 1))
+				 WHERE m.conversation_id = c.id
+				   AND COALESCE(m.is_from_me, FALSE) = FALSE
+				   AND %s
+				 ORDER BY m.sent_at DESC, m.id DESC LIMIT 1),
+				''
+			) ELSE COALESCE(c.title, '') END AS title,
 			COALESCE(s.source_type, '') AS source_type,
 			COUNT(*) AS message_count,
 			COUNT(DISTINCT COALESCE(m.sender_id, 0)) AS participant_count,
@@ -407,7 +420,7 @@ func (e *SQLiteEngine) sqliteTextSnapshotQuery(scope TextSnapshotScope) (string,
 		WHERE %s
 		GROUP BY c.id, c.title, s.source_type
 		ORDER BY %s
-	`, where, where, orderBy), args
+	`, eligibleParticipantNameExpr("p_peer"), where, where, where, orderBy), args
 }
 
 // sqliteTimestampLayouts lists the datetime string formats emitted by SQLite
