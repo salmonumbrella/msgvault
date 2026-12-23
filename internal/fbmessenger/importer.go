@@ -356,37 +356,34 @@ func sectionLabelName(section string) string {
 	return "Messenger / Other"
 }
 
-// Keep an exact match, or reuse a moved folder's ID only when its name
-// is unique in both the export and the archive. Flat E2EE files keep their IDs.
+// Keep an exact match, or reuse the newest stored ID for a folder whose
+// name is unique in the export. Flat E2EE files keep their IDs.
 func resolveConversationKeys(ctx context.Context, st *store.Store, sourceID int64, threads []ThreadDir) error {
 	ids, err := st.ListSourceConversationIDsContext(ctx, sourceID)
 	if err != nil {
 		return err
 	}
-	stored := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		stored[id] = true
+	// The store returns conversation IDs oldest first.
+	stored := make(map[string]int, len(ids))
+	for i, id := range ids {
+		stored[id] = i + 1
 	}
 	counts := make(map[string]int)
 	for _, td := range threads {
-		if td.FilePath == "" {
-			counts[td.Name]++
-		}
+		counts[td.Name]++
 	}
 	for i := range threads {
 		td := &threads[i]
 		td.ConversationKey = td.Section + "/" + td.Name
-		if td.FilePath != "" || counts[td.Name] != 1 || stored[td.ConversationKey] {
+		if td.FilePath != "" || counts[td.Name] != 1 || stored[td.ConversationKey] != 0 {
 			continue
 		}
-		var matches []string
+		var newest int
 		for _, section := range knownSections {
-			if key := section + "/" + td.Name; stored[key] {
-				matches = append(matches, key)
-			}
+			newest = max(newest, stored[section+"/"+td.Name])
 		}
-		if len(matches) == 1 {
-			td.ConversationKey = matches[0]
+		if newest != 0 {
+			td.ConversationKey = ids[newest-1]
 		}
 	}
 	return nil
@@ -539,7 +536,7 @@ func moveSectionLabels(ctx context.Context, st *store.Store, convID int64, label
 	}
 	for _, id := range ids {
 		// Add first so a retry can still find an interrupted move.
-		if err := st.AddMessageLabels(ctx, id, []int64{labels["Messenger"], current}); err != nil {
+		if err := st.AddMessageLabels(ctx, id, []int64{current}); err != nil {
 			return err
 		}
 		if err := st.RemoveMessageLabels(ctx, id, others); err != nil {

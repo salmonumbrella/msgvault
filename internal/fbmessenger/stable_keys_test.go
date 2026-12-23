@@ -282,11 +282,34 @@ func TestImportDYI_SameNameChatsStaySeparate(t *testing.T) {
 		for _, section := range sections {
 			dir := filepath.Join(root, "messages", section, "x")
 			require.NoError(t, os.MkdirAll(dir, 0755))
-			writeMessengerFile(t, dir, messengerJSON(`{"sender_name":"Alice","timestamp_ms":1600000000000,"content":"hello"}`))
+			body := "newer"
+			if section == "inbox" {
+				body = "older"
+			}
+			writeMessengerFile(t, dir, messengerJSON(fmt.Sprintf(`{"sender_name":"Alice","timestamp_ms":1600000000000,"content":%q}`, body)))
 		}
 		importFixture(t, st, root)
 		counts := snapshotRowCounts(t, st)
-		assert.Equal(t, i+1, counts["conversations"])
-		assert.Equal(t, i+1, counts["messages"])
+		assert.Equal(t, min(i+1, 2), counts["conversations"])
+		assert.Equal(t, min(i+1, 2), counts["messages"])
 	}
+}
+
+func TestImportDYI_FlatFileAndSameNameFolderStaySeparate(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "messages")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	data, err := os.ReadFile("testdata/e2ee_simple/your_activity_across_facebook/messages/alice_1.json")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "alice_1.json"), data, 0600))
+	importFixture(t, st, root)
+
+	folder := filepath.Join(dir, "inbox", "alice_1")
+	require.NoError(t, os.MkdirAll(folder, 0755))
+	writeMessengerFile(t, folder, messengerJSON(`{"sender_name":"Alice","timestamp_ms":1600000000000,"content":"hello"}`))
+	importFixture(t, st, root)
+	counts := snapshotRowCounts(t, st)
+	assert.Equal(t, 2, counts["conversations"])
+	assert.Equal(t, 4, counts["messages"])
 }
