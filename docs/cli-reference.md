@@ -3093,7 +3093,9 @@ are still archived.
 | `--no-default-identity` | `false` | Skip confirming the identifier as the source identity |
 
 Interrupted imports resume by rescanning the tree and skipping stored messages.
-Messages larger than 128 MiB fail with an error and stay unimported.
+msgvault decompresses gzip and zstd messages before checking for duplicates.
+The 128 MiB limit applies to the uncompressed message. Larger messages fail
+with an error and stay unimported.
 
 ---
 
