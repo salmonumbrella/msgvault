@@ -1232,6 +1232,7 @@ func TestAgentChangeFeedRateLimitBeforeSnapshot(t *testing.T) {
 // set, records the source scope the identities read handed to the store.
 type scopedPeopleTestStore struct {
 	*store.Store
+
 	cfg           *config.Config
 	identityScope *[]int64
 }
