@@ -2338,9 +2338,9 @@ func TestImporterPartialRecipients(t *testing.T) {
 		_, err := importer.ImportPath(t.Context(), root)
 		require.NoError(t, err)
 	}
-	replay(alex + robin + meeting)
+	replay(meeting + "Team,2024-06-01 12:04:00,iMessage,Outgoing,,Reminder\n")
 	var id int64
-	require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT id FROM messages WHERE is_from_me").Scan(&id))
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT id FROM messages WHERE is_from_me AND snippet='Meeting moved'").Scan(&id))
 	check := func(want ...string) {
 		t.Helper()
 		rows, err := st.DB().QueryContext(t.Context(), st.Rebind("SELECT email_address FROM message_recipients WHERE message_id=? AND recipient_type='to'"), id)
@@ -2355,6 +2355,10 @@ func TestImporterPartialRecipients(t *testing.T) {
 		require.NoError(t, rows.Err())
 		assert.ElementsMatch(t, want, got)
 	}
+	replay(meeting)
+	check()
+	replay(alex + robin + meeting)
+	check("alex@example.org", "robin@example.org")
 	replay(meeting)
 	check("alex@example.org", "robin@example.org")
 	matches, err := st.MessageContentMatchesContext(t.Context(), id, sql.NullString{String: "Meeting moved", Valid: true}, store.FTSDoc{Body: "Meeting moved", FromAddr: owner, ToAddrs: "alex@example.org robin@example.org"})

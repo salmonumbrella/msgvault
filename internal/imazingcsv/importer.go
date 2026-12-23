@@ -799,15 +799,20 @@ func persistMessages(
 			},
 		}
 		if record, ok := existing[plan.sourceMessageID]; ok && preserveHistoricalConversation {
-			to := recipients[1:]
-			matches, err := st.MessageRecipientsMatchContext(ctx, record.ID, to)
+			matches, err := st.MessageRecipientsMatchContext(ctx, record.ID, recipients[1:])
 			if err != nil {
 				return added, updated, fmt.Errorf("compare archived recipients: %w", err)
 			}
 			if !matches {
-				to[0].KeepExisting = true
-				data.FTS = nil
-				data.IndexStoredFTS = true
+				empty, err := st.MessageRecipientsMatchContext(ctx, record.ID, []store.RecipientSet{{Type: "to"}})
+				if err != nil {
+					return added, updated, fmt.Errorf("check archived recipients: %w", err)
+				}
+				if !empty {
+					data.Recipients = recipients[:1]
+					data.FTS = nil
+					data.IndexStoredFTS = true
+				}
 			}
 		}
 		messageID, err := st.PersistMessageContext(ctx, data)
