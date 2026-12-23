@@ -45,6 +45,7 @@ type suggestMember struct {
 	DurationKnown bool
 }
 
+// meetingOverlap is positive only when the note and event overlap.
 func meetingOverlap(member suggestMember, event CalendarOccurrence) time.Duration {
 	if event.Status == calendarCancelledStatus || event.Start.IsZero() || event.End.IsZero() || member.Start.IsZero() {
 		return 0
@@ -55,9 +56,6 @@ func meetingOverlap(member suggestMember, event CalendarOccurrence) time.Duratio
 	}
 	if event.End.Before(end) {
 		end = event.End
-	}
-	if !end.After(start) {
-		return 0
 	}
 	return end.Sub(start)
 }
@@ -126,7 +124,7 @@ func (s *Store) meetingIntervals(ctx context.Context, ids []int64) ([]suggestMem
 
 func (s *Store) suggestionMembers(ctx context.Context, ids []int64) ([]suggestMember, error) {
 	members, err := s.meetingIntervals(ctx, ids)
-	if err != nil || len(members) == 0 {
+	if err != nil {
 		return nil, err
 	}
 	participants, err := loadMeetingContextParticipantsPage(ctx, s.db, ids)

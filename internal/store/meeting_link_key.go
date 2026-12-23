@@ -24,18 +24,14 @@ func (k meetingLinkKey) text() string {
 	return string(value)
 }
 
-// PostgreSQL B-tree entries on 8 KiB pages allow 2704 bytes including
-// the index tuple (8 bytes) and text header (4 bytes). The JSON key is
-// always larger than the event URL, so check it for both projections.
+// teamsJoinKey returns no key for a URL too long for a PostgreSQL B-tree entry:
+// 2704 bytes, less the index tuple (8) and text header (4).
 func teamsJoinKey(url string) meetingLinkKey {
-	const maxKeyBytes = 2704 - 8 - 4
-	if url != "" && len(url) <= maxKeyBytes {
-		key := canonicalMeetingKey("teams_join_url", "", url, nil)
-		if len(key.text()) <= maxKeyBytes {
-			return key
-		}
+	key := canonicalMeetingKey("teams_join_url", "", url, nil)
+	if url == "" || len(key.text()) > 2704-8-4 {
+		return meetingLinkKey{}
 	}
-	return meetingLinkKey{}
+	return key
 }
 
 func deriveMeetingLinkKey(content meetingcontent.Content) meetingLinkKey {

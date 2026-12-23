@@ -590,7 +590,7 @@ func teamsSeriesWindows(rows []CalendarEventRow, call suggestMember) (meetingSer
 	return windows, inactive
 }
 
-// A shared join URL identifies a room. Only the call interval can narrow it to one occurrence.
+// A join URL identifies a room; the call interval picks the occurrence.
 func (s *Store) teamsOccurrence(ctx context.Context, id int64, url string, budget *int, warnings *[]CalendarUnexpandable) (CalendarOccurrence, error) {
 	var match CalendarOccurrence
 	members, err := s.meetingIntervals(ctx, []int64{id})
@@ -598,7 +598,7 @@ func (s *Store) teamsOccurrence(ctx context.Context, id int64, url string, budge
 		return match, err
 	}
 	call := members[0]
-	if !call.DurationKnown || call.Start.IsZero() || !call.End.After(call.Start) {
+	if call.Start.IsZero() || !call.End.After(call.Start) {
 		return match, nil
 	}
 	rows, err := s.teamsEventRows(ctx, url, call, budget)

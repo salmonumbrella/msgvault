@@ -69,10 +69,10 @@ Automatic matching depends on the source format:
 - A bare Google series ID cannot identify a single week, so those notes stay
   separate. A calendar single event or exception can prove that a bare ID names
   one event, including after a reschedule.
-- A Teams call links to a Microsoft calendar event when both have the same
-  join URL and the call overlaps exactly one non-cancelled occurrence. Copies
-  of that occurrence in different mailboxes count once. If the call overlaps
-  two weeks of a series or no occurrence, you can link it manually.
+- Teams calls match a Microsoft calendar event with the same join URL when the
+  call overlaps exactly one occurrence that isn't cancelled. Copies of that
+  occurrence in other mailboxes count once. Otherwise the call stays separate
+  until you link it.
 - Other note formats stay separate unless the owner links them.
 
 To find calendar events that overlap a meeting note, or notes that overlap a
