@@ -84,7 +84,7 @@ func outputAccountsTable(stats []accountStats) {
 	_, _ = fmt.Fprintln(w, "ID\tACCOUNT\tTYPE\tDISPLAY NAME\tMESSAGES\tLAST SYNC\tALIAS\tSTATE")
 
 	for _, s := range stats {
-		displayName := s.DisplayName
+		displayName := normalizeSearchTableText(s.DisplayName)
 		if displayName == "" {
 			displayName = "-"
 		}
@@ -92,7 +92,9 @@ func outputAccountsTable(stats []accountStats) {
 		if s.LastSync != nil && !s.LastSync.IsZero() {
 			lastSync = s.LastSync.Format("2006-01-02 15:04")
 		}
-		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Email, s.Type, displayName, formatMessagesCell(s), lastSync, s.Alias, accountState(s))
+		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			s.ID, normalizeSearchTableText(s.Email), normalizeSearchTableText(s.Type), displayName,
+			formatMessagesCell(s), lastSync, normalizeSearchTableText(s.Alias), accountState(s))
 	}
 
 	_ = w.Flush()

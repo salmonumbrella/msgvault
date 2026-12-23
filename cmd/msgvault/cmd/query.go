@@ -160,14 +160,16 @@ func writeTable(
 	for i, row := range rows {
 		strRows[i] = make([]string, len(row))
 		for j, v := range row {
-			strRows[i][j] = displayVal(v)
+			strRows[i][j] = normalizeSearchTableText(displayVal(v))
 		}
 	}
 
 	// Calculate column widths (min = header length)
+	headers := make([]string, len(cols))
 	widths := make([]int, len(cols))
 	for i, col := range cols {
-		widths[i] = len(col)
+		headers[i] = normalizeSearchTableText(col)
+		widths[i] = len(headers[i])
 	}
 	for _, row := range strRows {
 		for i, val := range row {
@@ -178,7 +180,7 @@ func writeTable(
 	}
 
 	// Print header
-	for i, col := range cols {
+	for i, col := range headers {
 		if i > 0 {
 			_, _ = fmt.Fprint(w, "  ")
 		}
