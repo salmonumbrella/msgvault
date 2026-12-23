@@ -181,9 +181,11 @@ failures keep their existing structured payload on stderr. Automate on
 
 Local invocation errors and direct API commands return the specific exit codes
 below. Commands whose work runs in a daemon-proxied subprocess still stream
-their error output to stderr, and exit `1` on runtime failure (while local
+their error output to stderr, and normally exit `1` on runtime failure (while local
 flag/argument validation still exits `2` or `3`, paused syncs report `75` or a
-paused outcome, and signals exit `130`).
+paused outcome, and signals exit `130`). For `policy set` and `policy reset`,
+a missing room under the given source exits `4`. Run `msgvault policy list` to
+check the `source_id` and `provider_id` together.
 
 | Exit | Meaning |
 |---|---|

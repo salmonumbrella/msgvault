@@ -149,6 +149,11 @@ func classifyDaemonCLIWaitErr(waitErr error, args []string, emit func(string, st
 			}
 			return errors.New(cliSubprocessExitSentinel)
 		}
+		if exitErr.ExitCode() == 4 && api.IsCLIRunPolicyMutation(args) && emit != nil {
+			if err := emit("outcome", policyRoomNotFound); err != nil {
+				return err
+			}
+		}
 		if exitErr.ExitCode() == ExitCodeSyncPaused {
 			if emit != nil {
 				return emit("outcome", "paused")

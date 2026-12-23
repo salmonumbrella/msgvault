@@ -30,6 +30,18 @@ func ParseTier(value string) (Tier, error) {
 	return "", fmt.Errorf("invalid conversation tier %q (want full, cold, stub, or skip)", value)
 }
 
+// ParseOverrideTier accepts only tiers supported by room overrides.
+func ParseOverrideTier(value string) (Tier, error) {
+	tier, err := ParseTier(value)
+	if err != nil {
+		return "", fmt.Errorf("invalid conversation tier %q (want full or cold)", value)
+	}
+	if tier == Stub || tier == Skip {
+		return "", fmt.Errorf("tier %s requires retention/purge support, which is not enabled", tier)
+	}
+	return tier, nil
+}
+
 // Input contains provider membership and confirmed self activity. A zero
 // LastActivity means no evidence. Future activity cannot establish eligibility.
 // An explicit Override wins even when the automatic participant cap is disabled.

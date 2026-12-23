@@ -56,6 +56,13 @@ func TestPolicyListReportsEnforcedState(t *testing.T) {
 		}
 		return out.String(), err
 	}
+	_, err = run("set", "1", "no-such-room", "cold")
+	requirements.EqualError(err, `source 1 has no room with ID "no-such-room"`)
+	assertions.Equal(4, ExitCode(err))
+	assertions.Contains(classifyCLIError(nil, err).Hint, "msgvault policy list")
+	_, err = run("reset", "2", "room")
+	requirements.EqualError(err, `source 2 has no room with ID "room"`)
+	assertions.Equal(4, ExitCode(err))
 	out, err := run("set", "1", "room", "cold")
 	requirements.NoError(err)
 	assertions.Contains(out, "enforced")
@@ -90,4 +97,41 @@ func TestPolicyCommandRoutesToDaemon(t *testing.T) {
 	cmd.SetArgs([]string{"policy", "set", "1", "room", "cold"})
 	require.NoError(t, cmd.ExecuteContext(ctx))
 	assertions.Equal(1, int(requests.Load()))
+}
+
+func TestPolicyInvalidValuesStayLocal(t *testing.T) {
+	server, requests := newDaemonCLIRunnerTestServer(t, nil, `{"type":"complete"}`)
+	ctx := configureRemoteDaemonForTest(t, server.URL)
+	for _, args := range [][]string{
+		{"set", "1", "room", "COLD"},
+		{"set", "1", "room", "stub"},
+		{"reset", "bad", "room"},
+	} {
+		cmd := newPolicyCmd()
+		cmd.SetArgs(args)
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		err := cmd.ExecuteContext(ctx)
+		assert.Equal(t, 3, ExitCode(err), args)
+		if args[len(args)-1] == "COLD" {
+			require.ErrorContains(t, err, "want full or cold")
+		}
+	}
+	assert.Zero(t, requests.Load())
+}
+
+func TestPolicyMissingRoomThroughDaemon(t *testing.T) {
+	server, _ := newDaemonCLIRunnerTestServer(t, nil,
+		`{"type":"stderr","data":"Error: missing room\n"}`,
+		`{"type":"outcome","data":"policy_room_not_found"}`,
+		`{"type":"error","error":"`+cliSubprocessExitSentinel+`"}`,
+	)
+	cmd := &cobra.Command{Use: "msgvault", SilenceUsage: true}
+	cmd.AddCommand(newPolicyCmd())
+	cmd.SetArgs([]string{"policy", "reset", "1", "missing"})
+	var stderr bytes.Buffer
+	cmd.SetErr(&stderr)
+	err := cmd.ExecuteContext(configureRemoteDaemonForTest(t, server.URL))
+	require.ErrorIs(t, err, errCLISubprocessProxied)
+	assert.Equal(t, 4, ExitCode(err))
+	assert.Equal(t, "Error: missing room\n", stderr.String())
 }

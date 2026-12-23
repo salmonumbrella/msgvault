@@ -3305,7 +3305,7 @@ func (a *storeAPIAdapter) runCLICommandWithRunner(
 	if api.IsCLIRunEmbeddingsOptimize(req.Args) {
 		return a.runCLIEmbeddingsOptimize(ctx, req, emit)
 	}
-	if len(req.Args) >= 2 && req.Args[0] == "policy" && (req.Args[1] == "set" || req.Args[1] == "reset") {
+	if api.IsCLIRunPolicyMutation(req.Args) {
 		defer func() { runErr = errors.Join(runErr, a.queueCacheRefreshAfterManualSync(false, false)) }()
 	}
 	if manualSyncCLICommand(req.Args) || commentWriteCLICommand(req.Args) {

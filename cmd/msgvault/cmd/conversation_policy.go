@@ -11,8 +11,11 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/conversationpolicy"
+	"go.kenn.io/msgvault/internal/opserr"
 	"go.kenn.io/msgvault/internal/store"
 )
+
+const policyRoomNotFound = "policy_room_not_found"
 
 type conversationPolicyDeps struct {
 	openReadOnly func(context.Context) (*store.Store, func(), error)
@@ -109,19 +112,24 @@ func newPolicyLocalCmd(deps conversationPolicyDeps) *cobra.Command {
 			argCount = 3
 			use += " TIER"
 		}
-		cmd.AddCommand(&cobra.Command{Use: use, Short: operation + " an enforced override (full or cold)", Args: cobra.ExactArgs(argCount),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				sourceID, err := strconv.ParseInt(args[0], 10, 64)
+		var sourceID int64
+		var tier conversationpolicy.Tier
+		cmd.AddCommand(&cobra.Command{Use: use, Short: operation + " an enforced override (full or cold)",
+			Args: func(cmd *cobra.Command, args []string) error {
+				if err := cobra.ExactArgs(argCount)(cmd, args); err != nil {
+					return err
+				}
+				var err error
+				sourceID, err = strconv.ParseInt(args[0], 10, 64)
 				if err != nil || sourceID <= 0 {
-					return errors.New("SOURCE_ID must be a positive integer from policy list")
+					return validationErr(cmd, errors.New("SOURCE_ID must be a positive integer from policy list"))
 				}
-				var tier conversationpolicy.Tier
 				if operation == "set" {
-					tier, err = conversationpolicy.ParseTier(args[2])
-					if err != nil {
-						return err
-					}
+					tier, err = conversationpolicy.ParseOverrideTier(args[2])
 				}
+				return validationErr(cmd, err)
+			},
+			RunE: func(cmd *cobra.Command, args []string) error {
 				st, closeStore, err := deps.open(cmd.Context())
 				if err != nil {
 					return err
@@ -132,6 +140,10 @@ func newPolicyLocalCmd(deps conversationPolicyDeps) *cobra.Command {
 					return err
 				}
 				if err := st.SetConversationPolicyOverride(cmd.Context(), sourceID, args[1], tier); err != nil {
+					if errors.Is(err, store.ErrPolicyRoomNotFound) {
+						return withHint(opserr.NotFound(fmt.Errorf("source %d has no room with ID %q", sourceID, args[1])),
+							"check source_id and provider_id with 'msgvault policy list'")
+					}
 					return err
 				}
 				status := "Conversation override enforced; analytics rebuild scheduled when enabled."

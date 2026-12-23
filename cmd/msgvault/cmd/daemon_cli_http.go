@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/msgvault/internal/cligrammar"
 	"go.kenn.io/msgvault/internal/clirun"
 	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/opserr"
 )
 
 const (
@@ -75,7 +76,7 @@ func runDaemonCLICommandHTTPWithEnv(
 		cwd = ""
 	}
 
-	var draftFailureReported, paused bool
+	var draftFailureReported, paused, missingRoom bool
 	isDraft := api.IsCLIRunDraftCreate(args) || api.IsCLIRunDraftLifecycle(args) || api.IsCLIRunDraftSendAs(args) || api.IsCLIRunMessageSend(args)
 	stderr := &childStderr{w: cmd.ErrOrStderr()}
 	runErr := st.RunCLICommand(cmd.Context(), daemonclient.CLIRunRequest{
@@ -84,6 +85,7 @@ func runDaemonCLICommandHTTPWithEnv(
 		switch stream {
 		case "outcome":
 			paused = paused || data == "paused"
+			missingRoom = missingRoom || data == policyRoomNotFound
 		case cliStreamStdout:
 			if _, err := fmt.Fprint(cmd.OutOrStdout(), data); err != nil {
 				return fmt.Errorf("write CLI stdout: %w", err)
@@ -105,7 +107,11 @@ func runDaemonCLICommandHTTPWithEnv(
 		// stderr and exited non-zero. Propagate a non-zero exit without
 		// letting cobra print a second, redundant error line.
 		cmd.SilenceErrors = true
-		return proxiedChildError{stderr: stderr}
+		child := proxiedChildError{stderr: stderr}
+		if missingRoom {
+			return opserr.NotFound(child)
+		}
+		return child
 	}
 	if runErr == nil && !paused && manualSyncCLICommand(args) {
 		reportCLISyncFinished(cmd, st)

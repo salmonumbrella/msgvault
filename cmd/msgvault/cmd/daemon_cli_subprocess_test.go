@@ -39,6 +39,8 @@ func TestHelperProcess(t *testing.T) {
 		os.Exit(ExitCodeSyncPaused)
 	case "interrupted":
 		os.Exit(130)
+	case "exit4":
+		os.Exit(4)
 	case "exit3":
 		os.Exit(3)
 	case "stdout-stderr-ok":
@@ -102,23 +104,26 @@ func TestDaemonImportCancellationRequiresRequest(t *testing.T) {
 func TestClassifyDaemonCLIWaitErrExitStatus(t *testing.T) {
 	emitErr := errors.New("stream closed")
 	for _, tc := range []struct {
-		name, mode, command, wantError string
-		emitErr                        error
-		wantEvents                     []string
+		name, mode, wantError string
+		args                  []string
+		emitErr               error
+		wantEvents            []string
 	}{
-		{name: "other exit", mode: "exit3", command: "sync-omi", wantError: cliSubprocessExitSentinel},
-		{name: "paused", mode: "paused", command: "sync-omi", wantEvents: []string{"outcome=paused"}},
-		{name: "interrupted", mode: "interrupted", command: "sync-full", wantError: cliSubprocessExitSentinel, wantEvents: []string{"outcome=interrupted"}},
-		{name: "interrupted mbox", mode: "interrupted", command: "import-mbox", wantError: cliSubprocessExitSentinel, wantEvents: []string{"outcome=interrupted"}},
-		{name: "interrupted pst", mode: "interrupted", command: "import-pst", wantError: cliSubprocessExitSentinel, wantEvents: []string{"outcome=interrupted"}},
-		{name: "interrupted other command", mode: "interrupted", command: "sync-omi", wantError: cliSubprocessExitSentinel},
-		{name: "interrupted emit failure", mode: "interrupted", command: "sync-full", emitErr: emitErr},
+		{name: "missing policy room", mode: "exit4", args: []string{"policy", "set", "1", "missing", "cold"}, wantError: cliSubprocessExitSentinel, wantEvents: []string{"outcome=policy_room_not_found"}},
+		{name: "missing policy room with persistent flag", mode: "exit4", args: []string{"policy", "--verbose", "reset", "1", "missing"}, wantError: cliSubprocessExitSentinel, wantEvents: []string{"outcome=policy_room_not_found"}},
+		{name: "other exit", mode: "exit3", args: []string{"sync-omi"}, wantError: cliSubprocessExitSentinel},
+		{name: "paused", mode: "paused", args: []string{"sync-omi"}, wantEvents: []string{"outcome=paused"}},
+		{name: "interrupted", mode: "interrupted", args: []string{"sync-full"}, wantError: cliSubprocessExitSentinel, wantEvents: []string{"outcome=interrupted"}},
+		{name: "interrupted mbox", mode: "interrupted", args: []string{"import-mbox"}, wantError: cliSubprocessExitSentinel, wantEvents: []string{"outcome=interrupted"}},
+		{name: "interrupted pst", mode: "interrupted", args: []string{"import-pst"}, wantError: cliSubprocessExitSentinel, wantEvents: []string{"outcome=interrupted"}},
+		{name: "interrupted other command", mode: "interrupted", args: []string{"sync-omi"}, wantError: cliSubprocessExitSentinel},
+		{name: "interrupted emit failure", mode: "interrupted", args: []string{"sync-full"}, emitErr: emitErr},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			waitErr := helperProcessCommand(t.Context(), tc.mode).Run()
 			require.Error(t, waitErr)
 			var events []string
-			got := classifyDaemonCLIWaitErr(waitErr, []string{tc.command}, func(stream, data string) error {
+			got := classifyDaemonCLIWaitErr(waitErr, tc.args, func(stream, data string) error {
 				if tc.emitErr != nil {
 					return tc.emitErr
 				}

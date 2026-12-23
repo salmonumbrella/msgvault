@@ -802,6 +802,15 @@ var cliRunSelfGatedCommands = map[string]bool{
 	"backup create": true,
 }
 
+// IsCLIRunPolicyMutation identifies commands that set or reset a room policy.
+func IsCLIRunPolicyMutation(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	command := cliRunCommandWords(args)
+	return command == "policy set" || command == "policy reset"
+}
+
 // IsCLIRunEmbeddingsOptimize identifies the optimize command path using the
 // same flag handling as gate inspection. The daemon must handle every matched
 // invocation locally, including invalid arguments, rather than launching an
