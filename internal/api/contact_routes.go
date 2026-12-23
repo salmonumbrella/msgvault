@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -69,14 +70,11 @@ func contactQueryInteger(r *http.Request, name string, minimum, maximum int64) (
 }
 
 func contactQueryString(r *http.Request, name string) (string, error) {
-	values, present := r.URL.Query()[name]
-	if !present {
-		return "", nil
-	}
-	if len(values) != 1 {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(query[name]) > 1 {
 		return "", store.ErrInvalidContactLookup
 	}
-	return values[0], nil
+	return query.Get(name), nil
 }
 
 func (s *Server) handleLookupPerson(w http.ResponseWriter, r *http.Request) {

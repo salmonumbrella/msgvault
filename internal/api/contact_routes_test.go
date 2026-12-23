@@ -15,8 +15,7 @@ import (
 )
 
 func TestContactRoutesHTTPReadsAndErrors(t *testing.T) {
-	assertions := assert.New(t)
-	requirements := require.New(t)
+	assertions, requirements := assert.New(t), require.New(t)
 
 	t.Parallel()
 	srv, st := newIdentityLinkTestServer(t)
@@ -34,6 +33,7 @@ func TestContactRoutesHTTPReadsAndErrors(t *testing.T) {
 		{"/api/v1/people/lookup", http.StatusBadRequest},
 		{"/api/v1/people/lookup?address=bad", http.StatusBadRequest},
 		{"/api/v1/people/lookup?address=a@example.test&address=b@example.test", http.StatusBadRequest},
+		{"/api/v1/people/lookup?address=a@example.test&address=%ZZ", http.StatusBadRequest},
 		{"/api/v1/people/contact-candidates?query=%25_", http.StatusOK},
 		{"/api/v1/people/contact-candidates?query=", http.StatusBadRequest},
 		{"/api/v1/people/contact-candidates?query=Avery&query=Other", http.StatusBadRequest},

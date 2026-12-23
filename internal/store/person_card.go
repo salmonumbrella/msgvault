@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"go.kenn.io/msgvault/internal/calrecur"
 )
@@ -86,7 +85,7 @@ func (s *Store) LookupPersonContext(ctx context.Context, address string) (*Perso
 	if strings.Contains(address, "@") {
 		kind = ContactAddressEmail
 	} else if (!strings.HasPrefix(address, "+") && !strings.HasPrefix(address, "00")) ||
-		strings.ContainsAny(address, "#,;") || strings.IndexFunc(address, unicode.IsLetter) >= 0 {
+		strings.Trim(address, "0123456789+ -.()") != "" {
 		return nil, ErrInvalidContactLookup
 	}
 	point, err := newPersonCreateContactPoint(kind, PersonCreateContact{Value: address})
