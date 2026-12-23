@@ -60,8 +60,9 @@ For example, use `api_key_file = "/etc/msgvault-secrets/chatwoot"` in
 `config.toml`. A leading `~/` uses the daemon user's home directory. Use a
 regular file readable only by its owner (`chmod 600` on Unix), up to 64 KiB.
 
-For each key below, msgvault checks the inline value first, then the same
-name with `_file` appended, then `_env`. For example, `token_env = "NOTION_TOKEN"`
+For each key below, msgvault treats a blank or whitespace-only inline value
+as unset. It uses a nonblank inline value first, then `_file`, then `_env`.
+For example, `token_env = "NOTION_TOKEN"`
 reads the named variable from the daemon's environment. A missing, unsafe
 or empty selected source stops that connection. msgvault trims surrounding
 whitespace from the credential and never retries with another source.
@@ -1362,10 +1363,10 @@ api_key_file = "/etc/msgvault-secrets/kata"
 default_project = "msgvault"
 ```
 
-Restart the msgvault daemon after saving. You can also edit these fields in
-**Settings** and restart afterward. If you change the endpoint to a different
-origin in **Settings**, msgvault clears the saved key and any file or environment
-reference. You can supply a replacement key in the same save. For containers on a trusted private network,
+Restart the msgvault daemon after saving. If you change the endpoint to a
+different origin in **Settings**, msgvault clears the saved key and any file
+or environment reference. You can supply a replacement key in the same save.
+For containers on a trusted private network,
 set `endpoint = "http://kata:7777"` and `trust_private_network = true`; keep in
 mind that this sends traffic, including your API key, in plaintext over that
 network. Without `trust_private_network = true`, non-loopback HTTP is rejected.

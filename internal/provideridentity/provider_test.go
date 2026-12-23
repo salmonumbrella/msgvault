@@ -3,12 +3,14 @@ package provideridentity_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/fastmail"
+	"go.kenn.io/msgvault/internal/fileutil"
 	"go.kenn.io/msgvault/internal/provideridentity"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -163,4 +165,14 @@ func TestAutoRefreshRecordsFailureSoNoOpSyncsRetry(t *testing.T) {
 	assertions.True(enabled)
 	assertions.Equal(2, inventory.calls, "a recorded failure owes a retry")
 	requirements.Len(outcomes, 1)
+
+	// A token read failure must invalidate the fresh success above.
+	cfg.Fastmail[0].APIToken = ""
+	cfg.Fastmail[0].APITokenFile = filepath.Join(t.TempDir(), "token")
+	_, _, err = provideridentity.AutoRefresh(t.Context(), cfg, st, source.ID, factory)
+	requirements.Error(err)
+	requirements.NoError(fileutil.SecureWriteFile(cfg.Fastmail[0].APITokenFile, []byte("provider-token"), 0o600))
+	_, _, err = provideridentity.AutoRefreshIfDue(t.Context(), cfg, st, source.ID, factory)
+	requirements.NoError(err)
+	assertions.Equal(3, inventory.calls, "restoring the token allows the next no-op sync to retry")
 }

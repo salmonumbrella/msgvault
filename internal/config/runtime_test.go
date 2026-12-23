@@ -608,3 +608,17 @@ func TestConnectionSecretEnvironmentValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionSecretBlankInline(t *testing.T) {
+	t.Parallel()
+	cfg := &Config{}
+	token, err := cfg.ResolveConnectionSecret("users_token", "  ", "", "")
+	require.NoError(t, err)
+	assert.Empty(t, token)
+
+	task := TaskIntegrationConfig{APIKey: "  ", APIKeyFile: filepath.Join(t.TempDir(), "key")}
+	require.NoError(t, fileutil.SecureWriteFile(task.APIKeyFile, []byte("from-file"), 0o600))
+	key, err := task.ResolveAPIKey()
+	require.NoError(t, err)
+	assert.Equal(t, "from-file", key)
+}

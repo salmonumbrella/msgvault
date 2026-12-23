@@ -122,7 +122,7 @@ func autoRefresh(
 	}
 	token, err := configured.ResolveAPIToken(cfg)
 	if err != nil {
-		return nil, true, err
+		return nil, true, errors.Join(err, recordRefreshOutcome(ctx, st, sourceID, err))
 	}
 	inventory := factory(token)
 	if inventory == nil {

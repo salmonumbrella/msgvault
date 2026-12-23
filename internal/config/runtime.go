@@ -274,7 +274,7 @@ func (c *Config) ResolveCredentialPath(path string) string {
 
 // ResolveConnectionSecret reads only the selected credential at point of use.
 func (c *Config) ResolveConnectionSecret(label, value, file, env string) (string, error) {
-	secret, err := providercredentials.ResolveSecret(value, c.ResolveCredentialPath(file), env)
+	secret, err := providercredentials.ResolveSecret(strings.TrimSpace(value), c.ResolveCredentialPath(file), env)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", label, err)
 	}
@@ -297,7 +297,7 @@ func (t *TaskIntegrationConfig) HasCredentialSource() bool {
 
 // ResolveAPIKey rereads the selected task credential for each connection.
 func (t *TaskIntegrationConfig) ResolveAPIKey() (string, error) {
-	return providercredentials.ResolveSecret(t.APIKey, t.APIKeyFile, t.APIKeyEnv)
+	return providercredentials.ResolveSecret(strings.TrimSpace(t.APIKey), t.APIKeyFile, t.APIKeyEnv)
 }
 
 func (c *Config) resolveCredentialPaths() {
