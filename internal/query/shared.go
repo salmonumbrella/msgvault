@@ -485,7 +485,10 @@ func extractBodyFromRawShared(ctx context.Context, db store.SQLReader, rebind re
 	return body, nil
 }
 
-// getMessageRawShared retrieves the requested original format for a live archive row.
+// getMessageRawShared retrieves and decompresses the original message in the requested format.
+// It returns nil, nil if no original in that format is stored or if the message
+// is an internal deduplication loser (deleted_at). Messages deleted at the
+// source remain readable in the archive.
 func getMessageRawShared(ctx context.Context, db store.SQLReader, rebind rebindFunc, tablePrefix string, messageID int64, format string) ([]byte, error) {
 	var compressed []byte
 	var compression sql.NullString

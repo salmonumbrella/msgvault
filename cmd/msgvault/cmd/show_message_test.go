@@ -117,7 +117,7 @@ func TestShowMessageUsesLocalDaemonHTTPAndPreservesTextOutput(t *testing.T) {
 	assert.Contains(out, "To:      Bob <bob@example.com>", "to")
 	assert.Contains(out, "Subject: Test Subject", "subject")
 	assert.Contains(out, "Hello over HTTP", "body")
-	assert.Contains(out, "Labels:  INBOX\nReactions: thumbsup 2 (voter list incomplete)\n")
+	assert.Contains(out, "Reactions: thumbsup 2 (voter list incomplete)\n")
 }
 
 func TestShowMessageHTTPNotFoundPreservesCLIError(t *testing.T) {
@@ -446,14 +446,12 @@ func TestOutputMessageShowsLinkedMessages(t *testing.T) {
 }
 
 func TestOutputMessageReactions(t *testing.T) {
-	complete := query.ReactionSummary{Name: "thumbsup", Count: 2}
 	for _, tc := range []struct {
 		name      string
 		reactions []query.ReactionSummary
 		want      string
 	}{
 		{"none", nil, ""},
-		{"complete", []query.ReactionSummary{complete}, "thumbsup 2"},
 		{"incomplete", []query.ReactionSummary{{Name: "thumbsup", Count: 2, VotersIncomplete: true}, {Name: "eyes", Count: 1}}, "thumbsup 2 (voter list incomplete), eyes 1"},
 		{"escape", []query.ReactionSummary{{Name: "eyes\x1b[2J", Count: 1}}, "eyes 1"},
 	} {

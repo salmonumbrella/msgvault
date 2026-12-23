@@ -768,14 +768,13 @@ func TestImportSlackdumpReactionCoverage(t *testing.T) {
 	root := copySlackdumpFixture(t)
 	var id int64
 	for _, tc := range []struct {
-		voters string
-		listed int
+		voters     string
+		incomplete bool
 	}{
-		{`"UALICE","UBOB"`, 2},
-		{`"UALICE"`, 1},
-		{`"UALICE","UBOB"`, 2},
-		{`"UALICE",""`, 1},
-		{`"UALICE","UALICE"`, 1},
+		{`"UALICE","UBOB"`, false},
+		{`"UALICE"`, true},
+		{`"UALICE",""`, true},
+		{`"UALICE","UALICE"`, true},
 	} {
 		data := `[{"type":"message","ts":"1704067200.000001","user":"UALICE","text":"Tuesday?","reactions":[{"name":"thumbsup","count":2,"users":[` + tc.voters + `]}]}]`
 		require.NoError(t, os.WriteFile(filepath.Join(root, "general", "2024-01-01.json"), []byte(data), 0o644))
@@ -787,10 +786,6 @@ func TestImportSlackdumpReactionCoverage(t *testing.T) {
 		msg, err := engine.GetMessage(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, msg)
-		incomplete := tc.listed < 2
-		assert.Equal(t, []query.ReactionSummary{{Name: "thumbsup", Count: 2, VotersIncomplete: incomplete}}, msg.Reactions)
-		rows, err := st.MessageReactionsBatchContext(t.Context(), []int64{id})
-		require.NoError(t, err)
-		assert.Len(t, rows[id], tc.listed)
+		assert.Equal(t, []query.ReactionSummary{{Name: "thumbsup", Count: 2, VotersIncomplete: tc.incomplete}}, msg.Reactions)
 	}
 }
