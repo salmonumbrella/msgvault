@@ -154,6 +154,9 @@ type SourceStatus struct {
 	// failing, which takes several failures in a row.
 	ConsecutiveFailures int     `json:"consecutive_failures,omitzero"`
 	FailingSince        *string `json:"failing_since,omitempty"`
+	// NeedsSignIn reports a Gmail source whose latest sync failed because its
+	// Google sign-in expired, was revoked, or is missing.
+	NeedsSignIn bool `json:"needs_sign_in,omitzero"`
 	// Unresolved summarizes the messages a source's syncs or imports
 	// left out until a later run brings them in.
 	Unresolved *UnresolvedSummary `json:"unresolved,omitempty"`
@@ -402,6 +405,7 @@ type MessageSummary struct {
 	Snippet           string   `json:"snippet"`
 	Labels            []string `json:"labels"`
 	HasAttach         bool     `json:"has_attachments"`
+	AttachmentCount   *int     `json:"attachment_count,omitzero" nullable:"false"`
 	HiddenTextPresent bool     `json:"hidden_text_present"`
 	SizeBytes         int64    `json:"size_bytes"`
 }
@@ -538,7 +542,6 @@ type hybridSearchItem struct {
 	MessageSummary
 
 	AttachmentNames []string `json:"attachment_names,omitzero"`
-	AttachmentCount *int     `json:"attachment_count,omitzero" nullable:"false"`
 
 	Score            *scoreBreakdown     `json:"score,omitzero" nullable:"false"`
 	Matches          []hybridSearchMatch `json:"matches,omitempty"`
@@ -2376,6 +2379,7 @@ func (s *Server) sourceStatus(ctx context.Context, statusStore SourceStatusStore
 		return SourceStatus{}, fmt.Errorf("get latest sync: %w", err)
 	}
 	status.LatestSync = syncRunStatus(latest)
+	status.NeedsSignIn = s.gmailNeedsSignIn(source, latest)
 	if err := s.hydrateSyncRunStatus(ctx, statusStore, status.LatestSync); err != nil {
 		return SourceStatus{}, err
 	}
@@ -3720,6 +3724,7 @@ func toMessageSummaryFromQuery(m query.MessageSummary) MessageSummary {
 		Snippet:           m.Snippet,
 		Labels:            labels,
 		HasAttach:         m.HasAttachments,
+		AttachmentCount:   new(m.AttachmentCount),
 		HiddenTextPresent: m.HiddenTextPresent,
 		SizeBytes:         m.SizeEstimate,
 	}

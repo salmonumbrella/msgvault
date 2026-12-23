@@ -83,9 +83,61 @@ func TestListLoopsFilters(t *testing.T) {
 	assert.True(truncated.Truncated)
 }
 
-func TestListLoopsAnswersDuringBackupFreezeWithoutWritingEvidence(t *testing.T) {
+func TestListLoopsAnswersWhileGateBusyWithoutWritingEvidence(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
+	l := newLoopFixture(t)
+	gate := NewSerialOperationGate()
+	srv := NewServerWithOptions(ServerOptions{
+		Config:        &config.Config{Server: config.ServerConfig{APIPort: 8080}},
+		Store:         l.f.Store,
+		Scheduler:     newMockScheduler(),
+		Logger:        testLogger(),
+		OperationGate: gate,
+	})
+	evidence := func() int {
+		var count int
+		require.NoError(l.f.Store.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM loop_message_evidence`).Scan(&count))
+		return count
+	}
+	list := func(method string) *httptest.ResponseRecorder {
+		request := httptest.NewRequestWithContext(t.Context(), method, "/api/v1/loops", nil)
+		request.RemoteAddr = "127.0.0.1:54321"
+		response := httptest.NewRecorder()
+		srv.Router().ServeHTTP(response, request)
+		return response
+	}
+
+	releaseGate, ok := gate.BeginLabeledWorkContext(t.Context(), "msgvault sync")
+	require.True(ok)
+	t.Cleanup(releaseGate)
+	var whileBusy LoopListResponse
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		response := list(method)
+		require.Equal(http.StatusOK, response.Code, response.Body.String())
+		if method == http.MethodGet {
+			require.NoError(json.Unmarshal(response.Body.Bytes(), &whileBusy))
+		}
+		assert.Zero(evidence(), method+" must not write evidence while another operation holds the gate")
+	}
+	require.NotEmpty(whileBusy.Items, "a busy gate still answers from messages")
+
+	releaseGate()
+	response := list(http.MethodGet)
+	require.Equal(http.StatusOK, response.Code, response.Body.String())
+	var afterGate LoopListResponse
+	require.NoError(json.Unmarshal(response.Body.Bytes(), &afterGate))
+	assert.Equal(whileBusy.Items, afterGate.Items, "skipping evidence writes does not change the answer")
+	assert.Positive(evidence(), "the list stores evidence after the gate is released")
+}
+
+func TestListLoopsHeldDuringBackupFreezeWithoutWritingEvidence(t *testing.T) { //nolint:paralleltest // swaps the package-level operationGateWaitLimit
+	assert := assert.New(t)
+	require := require.New(t)
+	oldLimit := operationGateWaitLimit
+	operationGateWaitLimit = 20 * time.Millisecond
+	t.Cleanup(func() { operationGateWaitLimit = oldLimit })
+
 	l := newLoopFixture(t)
 	srv := NewServerWithOptions(ServerOptions{
 		Config:        &config.Config{Server: config.ServerConfig{APIPort: 8080}},
@@ -108,16 +160,19 @@ func TestListLoopsAnswersDuringBackupFreezeWithoutWritingEvidence(t *testing.T) 
 	}
 
 	token := beginBackupFreeze(t, srv)
-	var frozen LoopListResponse
+	t.Cleanup(func() {
+		ended := httptest.NewRecorder()
+		srv.Router().ServeHTTP(ended, endBackupFreeze(t, token))
+	})
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		response := list(method)
-		require.Equal(http.StatusOK, response.Code, response.Body.String())
-		if method == http.MethodGet {
-			require.NoError(json.Unmarshal(response.Body.Bytes(), &frozen))
-		}
-		assert.Zero(evidence(), method+" must not write evidence while the backup freeze holds the gate")
+		require.Equal(http.StatusServiceUnavailable, response.Code, response.Body.String())
+		var errResp ErrorResponse
+		require.NoError(json.Unmarshal(response.Body.Bytes(), &errResp))
+		assert.Equal("operation_in_progress", errResp.Error)
+		assert.Contains(errResp.Message, "backup freeze")
+		assert.Zero(evidence(), method+" must not write evidence while a backup freeze holds API reads")
 	}
-	require.NotEmpty(frozen.Items, "a frozen archive still answers from its messages")
 
 	ended := httptest.NewRecorder()
 	srv.Router().ServeHTTP(ended, endBackupFreeze(t, token))
@@ -126,8 +181,8 @@ func TestListLoopsAnswersDuringBackupFreezeWithoutWritingEvidence(t *testing.T) 
 	require.Equal(http.StatusOK, response.Code, response.Body.String())
 	var thawed LoopListResponse
 	require.NoError(json.Unmarshal(response.Body.Bytes(), &thawed))
-	assert.Equal(frozen.Items, thawed.Items, "skipping evidence writes does not change the answer")
-	assert.Positive(evidence(), "the list stores evidence after the backup freeze ends")
+	require.NotEmpty(thawed.Items)
+	assert.Positive(evidence(), "the list resumes and stores evidence after the backup freeze ends")
 }
 
 func TestListLoopsRejectsBadQuery(t *testing.T) {
@@ -189,13 +244,16 @@ func TestLoopRoutesUnavailableWithoutStoreCapability(t *testing.T) {
 }
 
 func TestLoopActionsRetryAfterIncompleteEvidence(t *testing.T) {
+	// serial: changes the package global listEvidenceBudget.
+	const budget = 5
+	t.Cleanup(loops.OverrideListEvidenceBudgetForTest(budget))
 	for _, action := range []string{"done", "snooze"} {
 		t.Run(action, func(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
 			f := storetest.New(t)
 			now := time.Now().UTC()
-			storetest.PersistLoopOriginalReadFixture(f, loops.MaxListEvidenceComputations+1, now)
+			storetest.PersistLoopOriginalReadFixture(f, budget+1, now)
 			var anchor, conversationID int64
 			require.NoError(f.Store.DB().QueryRowContext(t.Context(), `SELECT id, conversation_id FROM messages WHERE subject = 'Can you send the contract?'`).Scan(&anchor, &conversationID))
 			_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE messages SET conversation_id = ?`), conversationID)

@@ -573,14 +573,24 @@ func (s *Store) MergeDuplicates(
 			}
 		}
 
+		var hidden int64
 		for _, dupID := range duplicateIDs {
 			if _, err := tx.ExecContext(ctx, `UPDATE messages SET reply_to_message_id = ?
 				WHERE reply_to_message_id = ?`, survivorID, dupID); err != nil {
 				return fmt.Errorf("repoint replies from duplicate %d: %w", dupID, err)
 			}
-			if _, err := tx.ExecContext(ctx, softDeleteSQL, batchID, dupID); err != nil {
+			res, err := tx.ExecContext(ctx, softDeleteSQL, batchID, dupID)
+			if err != nil {
 				return fmt.Errorf("soft-delete duplicate %d: %w", dupID, err)
 			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("count hidden duplicates: %w", err)
+			}
+			hidden += n
+		}
+		if err := s.journalDedupChange(ctx, tx, hidden); err != nil {
+			return err
 		}
 		for _, dupID := range duplicateIDs {
 			if err := s.copyLoopDecisionTx(ctx, tx, dupID, survivorID); err != nil {
@@ -752,15 +762,26 @@ func (s *Store) UndoDedup(ctx context.Context, batchID string) (int64, error) {
 	if tapbackBatch.MatchString(batchID) {
 		return 0, fmt.Errorf("restore tapback messages and counts with msgvault import-imessage --clean-tapbacks --undo %s", batchID)
 	}
-	result, err := s.db.ExecContext(ctx, `
-		UPDATE messages
-		SET deleted_at = NULL, delete_batch_id = NULL
-		WHERE delete_batch_id = ?
-	`, batchID)
+	var restored int64
+	err := s.withTxContext(ctx, func(tx *loggedTx) error {
+		result, err := tx.ExecContext(ctx, `
+			UPDATE messages
+			SET deleted_at = NULL, delete_batch_id = NULL
+			WHERE delete_batch_id = ?
+		`, batchID)
+		if err != nil {
+			return err
+		}
+		restored, err = result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		return s.journalDedupChange(ctx, tx, restored)
+	})
 	if err != nil {
 		return 0, fmt.Errorf("undo dedup: %w", err)
 	}
-	return result.RowsAffected()
+	return restored, nil
 }
 
 // Tapback cleanup shares the soft-delete markers, but its messages must
@@ -1341,7 +1362,7 @@ func (s *Store) changeTapbackVisibility(ctx context.Context, sourceID int64, ids
 				return err
 			}
 		}
-		return nil
+		return s.journalDedupChange(ctx, tx, count)
 	})
 	if err != nil {
 		return 0, err

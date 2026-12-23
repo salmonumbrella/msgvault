@@ -2,7 +2,6 @@ package imessage
 
 import (
 	"fmt"
-	"os"
 	"testing"
 
 	"github.com/mattn/go-sqlite3"
@@ -218,7 +217,21 @@ func TestTapbackCleanup(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, plan, result)
 	const batch = "tapbacks-20261219-123456-deadbeef"
-	if !store.IsPostgresURL(os.Getenv("MSGVAULT_TEST_DB")) {
+	cacheCheckpoint := func() func(bool) {
+		t.Helper()
+		if f.st.IsPostgreSQL() {
+			return func(bool) {}
+		}
+		var seq int64
+		require.NoError(t, f.st.DB().QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM cache_related_change_journal`).Scan(&seq))
+		return func(want bool) {
+			t.Helper()
+			invalid, err := f.st.CachedMessageFactsInvalidated(ctx, seq)
+			require.NoError(t, err)
+			assert.Equal(t, want, invalid)
+		}
+	}
+	if !f.st.IsPostgreSQL() {
 		_, err = f.st.DB().ExecContext(ctx, `CREATE TRIGGER fail_stats BEFORE UPDATE ON conversations BEGIN SELECT RAISE(ABORT,'stats failed'); END`)
 		require.NoError(t, err)
 		n, err := f.st.HideTapbacks(ctx, f.srcID, result.MessageIDs, batch)
@@ -228,9 +241,11 @@ func TestTapbackCleanup(t *testing.T) {
 		_, err = f.st.DB().ExecContext(ctx, "DROP TRIGGER fail_stats")
 		require.NoError(t, err)
 	}
+	assertInvalidated := cacheCheckpoint()
 	n, err := f.st.HideTapbacks(ctx, f.srcID, result.MessageIDs, batch)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n)
+	assertInvalidated(true)
 	check(1, "hello")
 	gotBody, gotRaw, err := f.st.GetMessageBodyAndRawContext(ctx, id)
 	require.NoError(t, err)
@@ -253,8 +268,10 @@ func TestTapbackCleanup(t *testing.T) {
 	require.NoError(t, err)
 	current = dest.ID
 	for _, want := range []int64{1, 0} {
+		assertInvalidated := cacheCheckpoint()
 		n, err = f.st.UndoTapbacks(ctx, batch)
 		require.NoError(t, err)
+		assertInvalidated(want > 0)
 		assert.Equal(t, want, n)
 		check(2, "Loved photo")
 	}

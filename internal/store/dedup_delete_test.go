@@ -364,11 +364,11 @@ func TestHideTapbacksRequiresUpgrade(t *testing.T) {
 	s := f.Store
 	version, err := s.SchemaVersionContext(ctx)
 	require.NoError(t, err)
-	require.Greater(t, version, 71, "version 71 writers purge all hidden batches")
-	_, err = s.DB().ExecContext(ctx, "UPDATE archive_metadata SET value = '71' WHERE key = 'schema_version'")
+	require.Greater(t, version, 72, "version 72 writers purge all hidden batches")
+	_, err = s.DB().ExecContext(ctx, "UPDATE archive_metadata SET value = '72' WHERE key = 'schema_version'")
 	require.NoError(t, err)
 	n, err := s.HideTapbacks(ctx, f.Source.ID, []int64{id}, "tapbacks-20261219-123456-deadbeef")
-	require.ErrorContains(t, err, "archive schema version 71")
+	require.ErrorContains(t, err, "archive schema version 72")
 	assert.Zero(t, n)
 	assertDedupDeleted(t, s, id, false)
 }

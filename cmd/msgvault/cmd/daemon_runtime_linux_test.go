@@ -77,6 +77,9 @@ var daemonPIDNamespaceProbe struct {
 	err    error
 }
 
+// runDaemonPIDNamespace runs a helper test under Bubblewrap. Merge-queue runners
+// block pivot_root, so list every test that calls this in PID_NAMESPACE_TESTS in
+// .github/workflows/ci.yml, which runs them in a container there.
 func runDaemonPIDNamespace(t *testing.T, dataDir, mode string) {
 	t.Helper()
 	bwrap, err := exec.LookPath("bwrap")
@@ -92,8 +95,9 @@ func runDaemonPIDNamespace(t *testing.T, dataDir, mode string) {
 	args := []string{
 		"--unshare-user", "--unshare-pid", "--die-with-parent",
 		"--ro-bind", "/", "/", "--bind", dataDir, dataDir, "--proc", "/proc",
-		// TestMain creates its isolated home inside the writable fixture.
-		"--setenv", "TMPDIR", dataDir, "--",
+		// TestMain creates its isolated home inside the writable fixture; the
+		// parent's GOTMPDIR sits on the read-only root and takes precedence.
+		"--setenv", "TMPDIR", dataDir, "--setenv", "GOTMPDIR", dataDir, "--",
 	}
 	daemonPIDNamespaceProbe.Do(func() {
 		probe := exec.CommandContext(ctx, bwrap, append(args, os.Args[0], "-test.run=^$")...) //nolint:gosec // Bubblewrap comes from LookPath; the test binary and flags are controlled here.
