@@ -386,8 +386,11 @@ What happens:
 Provider transcripts stay searchable through normal message text. To search
 generated transcripts as well, set
 `integrations.docbank.voice_transcript_search` and restart the daemon. Turning
-it off removes generated transcripts from the search index. To check progress,
-run:
+it off removes generated transcripts from the search index.
+
+To check transcript progress, query the archive database directly with a SQLite
+or PostgreSQL client. `msgvault query` reads the analytics cache, which
+doesn't include the two tables below.
 
 ```sql
 SELECT retention_state, error_code, COUNT(*)
