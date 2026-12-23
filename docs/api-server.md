@@ -4060,19 +4060,19 @@ your own cursor and the matching filter. Its `incoming_only` defaults to
 | `source_id` | Messages in any conversation of one source, such as a Gmail account | `source_ids` |
 
 - **Selector errors:** none, several, or an ID below 1 returns
-  `400 invalid_arguments`. Subscribing to an ID that does not exist returns `404`
-  with `conversation`, `person`, or `source` as the error, before any callback
-  is sent.
+  `400 invalid_arguments`. A new subscription to an ID that does not exist, or to
+  a merged source, returns `404` with `conversation`, `person`, or `source` as
+  the error, before any callback is sent.
 - **Linked identities:** linking or unlinking one applies from the next scan;
   messages already scanned send no ping.
 - **Merged person:** pings continue for the surviving person, and the original
   `person_id` still refreshes or removes the subscription. `list_changes`
   returns `404` for that ID, so find the survivor with `search_people` and start
   a new cursor.
-- **Deleted person, or removed or merged source:** pings stop, but the
-  subscription stays until it expires or you unsubscribe. It never pings for a
-  later source that reuses the ID. To watch that one, unsubscribe first:
-  subscribing again only refreshes the old subscription.
+- **Deleted person, or removed or merged source:** new messages no longer match,
+  but the subscription still gets the one ping sent after each daemon restart
+  until it expires or you unsubscribe. Unsubscribe when you remove a source: a
+  later source can reuse its ID, and the old subscription would ping for it.
 
 Both routes require owner authentication and are denied to delegated agent
 tokens and remote clients. Outbound pings carry only `subscription_id` and
