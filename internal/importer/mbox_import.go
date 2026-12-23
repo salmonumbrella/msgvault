@@ -80,6 +80,7 @@ type MboxImportSummary struct {
 	MessagesAdded     int64
 	MessagesUpdated   int64
 	MessagesSkipped   int64
+	MessagesDeleted   int64
 	LabelsUpdated     int64
 	Errors            int64
 	HardErrors        bool
@@ -463,7 +464,7 @@ func ImportMbox(
 				}
 				_, exists := existingAny[p.SourceMsg]
 				_, repair := savingHere[p.RawHash]
-				if p.Archived != nil || exists || repair {
+				if p.Archived != nil || exists || repair || mime.DeletedInThunderbird(p.Msg.Raw) {
 					continue
 				}
 				labels, err := resolveLabels(i)
@@ -518,6 +519,41 @@ func ImportMbox(
 			cp.MessagesProcessed++
 			summary.MessagesProcessed++
 			summary.BytesProcessed += int64(len(p.Msg.Raw))
+			exists, lookedUp := false, batchOK
+			if batchOK {
+				_, exists = existingWithRaw[p.SourceMsg]
+			} else {
+				one, err := st.MessageExistsWithRawBatchContext(ctx, src.ID, []string{p.SourceMsg})
+				if err != nil {
+					cp.ErrorsCount++
+					summary.Errors++
+					log.Warn("existence check failed; attempting ingest anyway", "error", err)
+				} else {
+					lookedUp = true
+					_, exists = one[p.SourceMsg]
+					// Merge into existingWithRaw so label update can find the message ID.
+					if existingWithRaw == nil {
+						existingWithRaw = make(map[string]int64)
+					}
+					maps.Copy(existingWithRaw, one)
+				}
+			}
+
+			if lookedUp && !exists && mime.DeletedInThunderbird(p.Msg.Raw) {
+				summary.MessagesDeleted++
+				if marker, ok := savingHere[p.RawHash]; ok {
+					if err := recordItem(marker.id, store.SyncRunItemStatusResolved, "", p.Seq); err != nil {
+						runErr = fmt.Errorf("resolve mbox saving item: %w", err)
+						failSync(runErr.Error())
+						return true
+					}
+					delete(savingHere, p.RawHash)
+				}
+				if !checkpointBlocked {
+					lastCheckpointOffset = p.NextOffset
+				}
+				continue
+			}
 
 			messageLabelIDs, labelErr := resolveLabels(i)
 			if labelErr != nil {
@@ -535,25 +571,6 @@ func ImportMbox(
 				}
 				checkpointBlocked, hardErrors = true, true
 				continue
-			}
-
-			exists := false
-			if batchOK {
-				_, exists = existingWithRaw[p.SourceMsg]
-			} else {
-				one, err := st.MessageExistsWithRawBatchContext(ctx, src.ID, []string{p.SourceMsg})
-				if err != nil {
-					cp.ErrorsCount++
-					summary.Errors++
-					log.Warn("existence check failed; attempting ingest anyway", "error", err)
-				} else {
-					_, exists = one[p.SourceMsg]
-					// Merge into existingWithRaw so label update can find the message ID.
-					if existingWithRaw == nil {
-						existingWithRaw = make(map[string]int64)
-					}
-					maps.Copy(existingWithRaw, one)
-				}
 			}
 
 			marker, needsRepair := savingHere[p.RawHash]
@@ -777,9 +794,11 @@ func ImportMbox(
 		var archived []byte
 		var messageID string
 		storedKey, err := st.MboxKeyByHash(ctx, src.ID, rawHash)
-		if err == nil && storedKey == "" {
+		// Only an exact copy counts as already archived for Thunderbird deletion.
+		if err == nil && storedKey == "" && !mime.DeletedInThunderbird(msg.Raw) {
 			// Match ingestion's decoded Message-ID only when the exact bytes are unknown.
 			parsed, _ := mime.ParseWithRecovery(msg.Raw, "(MIME parse error)")
+			parsed.OmitNULIdentities()
 			messageID = mime.NormalizeMessageID(parsed.MessageID)
 			if messageID != "" && slices.ContainsFunc(pending, func(p pendingMboxMessage) bool {
 				return p.MessageID == messageID
