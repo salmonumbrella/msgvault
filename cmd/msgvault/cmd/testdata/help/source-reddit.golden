@@ -1,0 +1,17 @@
+Follow public subreddits
+
+Usage:
+  msgvault source reddit [command]
+
+Available Commands:
+  add         Follow public subreddits and archive recent posts
+  list        List followed subreddits and their status
+  remove      Stop following subreddits; keep archived posts
+  sync        Archive new posts from followed subreddits
+
+Flags:
+  -h, --help[=true|false]   help for reddit
+
+Global Flags: --agent-allow-insecure, --agent-token-file, --agent-url, --config, --home, --local, --log-file, --log-level, --log-sql, --log-sql-slow-ms, --no-log-file, --remote, -v/--verbose (see 'msgvault --help')
+
+Use "msgvault source reddit [command] --help" for more information about a command.

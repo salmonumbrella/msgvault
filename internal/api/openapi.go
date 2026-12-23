@@ -509,7 +509,8 @@ import (
 // 5.115.0 adds attachment counts to message summaries.
 // 5.117.0 explains why CardDAV address book role changes were refused.
 // 5.118.0 reports Gmail sources that need a sign-in and lets the Web UI reconnect them.
-const APISchemaVersion = "5.118.0"
+// 5.120.0 lets owners follow, list, remove and sync public subreddits through runCLI.
+const APISchemaVersion = "5.120.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
 // used by the daemon. It binds no socket and needs no database.

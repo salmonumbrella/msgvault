@@ -2318,6 +2318,36 @@ schedule = "*/30 * * * *"         # 5-field cron; empty = manual sync only
 | `enabled` | `false` | Whether the daemon schedules feed sync |
 | `schedule` | — | Cron expression used by `msgvault serve` |
 
+### `[reddit]` {#reddit}
+
+Not in the latest release yet. Follow public subreddits through application-only
+OAuth. Reddit requires an approved registered app; arrange API access with
+Reddit before configuring it. The contact identifies the operator in the
+descriptive User-Agent sent on token and listing requests.
+
+```toml
+[reddit]
+client_id = "example-reddit-app"
+client_secret_file = "reddit-secret"
+contact = "example@example.com"
+```
+
+| Key | Meaning |
+| --- | --- |
+| `client_id` | Registered Reddit app client ID |
+| `client_secret_file` | Owner-only secret file; relative to the config file |
+| `client_secret_env` | Named environment variable in the daemon process |
+| `contact` | Operator contact; must not contain control characters |
+
+Set either the secret file or environment key. With neither configured,
+msgvault reads `MSGVAULT_REDDIT_CLIENT_SECRET` from the daemon environment.
+Missing credentials fail before a network request. No schedule is configured
+in this section; use [`source reddit sync`](cli-reference.md#source-reddit-sync).
+
+Visibly removed posts are skipped when imported. Later deletions are not yet
+reconciled, and removing a follow keeps its archived posts. Bounded scans do
+not promise a complete history.
+
 ### `[[chatwoot]]` {#chatwoot}
 
 Configure one account per Chatwoot instance. Each registered inbox becomes its

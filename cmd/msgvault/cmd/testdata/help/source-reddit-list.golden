@@ -1,0 +1,10 @@
+List followed subreddits and their status
+
+Usage:
+  msgvault source reddit list [flags]
+
+Flags:
+      --all[=true|false]    include removed subreddits
+  -h, --help[=true|false]   help for list
+
+Global Flags: --agent-allow-insecure, --agent-token-file, --agent-url, --config, --home, --local, --log-file, --log-level, --log-sql, --log-sql-slow-ms, --no-log-file, --remote, -v/--verbose (see 'msgvault --help')

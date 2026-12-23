@@ -739,6 +739,7 @@ type Config struct {
 	Inline             InlineConfig              `toml:"inline"`
 	Feeds              FeedsConfig               `toml:"feeds"`
 	Parcel             ParcelConfig              `toml:"parcel"`
+	Reddit             RedditConfig              `toml:"reddit"`
 	GitHub             GitHubConfig              `toml:"github"`
 	Omi                []OmiSource               `toml:"omi"`
 	Granola            []GranolaSource           `toml:"granola"`
@@ -1532,6 +1533,9 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 		return nil, err
 	}
 	if err := cfg.Parcel.normalize(); err != nil {
+		return nil, err
+	}
+	if err := cfg.Reddit.validate(); err != nil {
 		return nil, err
 	}
 	if err := cfg.GitHub.validate(); err != nil {

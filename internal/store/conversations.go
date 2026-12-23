@@ -1095,3 +1095,20 @@ func conversationUsername(metadata string) string {
 	}
 	return decoded.Username
 }
+
+// UpdateConversationMetadataKeyContext atomically changes one metadata key.
+// Returning the existing value leaves the row untouched.
+func (s *Store) UpdateConversationMetadataKeyContext(ctx context.Context, conversationID int64, key string, change func(jsontext.Value) (jsontext.Value, error)) error {
+	return s.updateConversationMetadataContext(ctx, conversationID, func(metadata map[string]jsontext.Value) (bool, error) {
+		previous := metadata[key]
+		next, err := change(previous)
+		if err != nil {
+			return false, err
+		}
+		if string(previous) == string(next) {
+			return false, nil
+		}
+		metadata[key] = next
+		return true, nil
+	})
+}

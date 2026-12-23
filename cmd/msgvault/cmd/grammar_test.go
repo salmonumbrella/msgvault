@@ -126,6 +126,7 @@ func TestCLIGrammarDaemonForwardingSendsLegacyWireNames(t *testing.T) {
 		{[]string{"import", "mbox"}, []string{"import-mbox"}},
 		{[]string{"deletion", "execute"}, []string{"delete-staged"}},
 		{[]string{"cache", "build"}, []string{"build-cache"}},
+		{[]string{"source", "reddit", "sync"}, []string{"source", "reddit", "sync"}},
 		{[]string{"source", "feeds", "sync"}, []string{"source", "feeds", "sync"}},
 	}
 	for _, tc := range cases {

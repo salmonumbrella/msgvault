@@ -2356,6 +2356,51 @@ Configure scheduled fetching under [`[feeds]`](configuration.md#feeds).
 
 ---
 
+## source reddit add
+
+Not in the latest release yet. Follow public subreddits through Reddit's OAuth
+API and immediately archive up to 100 recent posts per subreddit. Configure
+the app credentials and contact under [`[reddit]`](configuration.md#reddit).
+
+```bash
+msgvault source reddit add r/examplesub
+```
+
+## source reddit list
+
+Show followed subreddits, last checks and errors. Use `--all` to include removed
+follows.
+
+```bash
+msgvault source reddit list --all
+```
+
+## source reddit remove
+
+Stop checks while keeping archived posts searchable. Adding the subreddit again
+resumes the follow.
+
+```bash
+msgvault source reddit remove r/examplesub
+```
+
+## source reddit sync
+
+Check all followed subreddits, or the names supplied. Each scan reads up to ten
+pages of 100 posts, stopping when it reaches a post from the last completed
+scan. A warning says when the listing window may have missed posts. Failed
+scans retain the previous checkpoint and can be retried. These are manual
+checks; this source has no schedule yet.
+
+```bash
+msgvault source reddit sync
+msgvault source reddit sync r/examplesub
+```
+
+Both `add` and `sync` refresh the search cache and accept the manual cache flags
+shown in their help. Each subreddit is a conversation of the **Subreddits**
+source, separate from the Reddit account-data CSV import.
+
 ## sync-chatwoot
 
 Sync Chatwoot conversations, media, and linked voice-call meetings. Only
