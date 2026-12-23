@@ -221,7 +221,9 @@
 {/if}
 
 <style>
+  /* The order keeps both panel buttons above whichever panel is open. */
   .related-copies {
+    order: 1;
     flex: 1 1 100%;
     min-width: 0;
     max-height: 320px;

@@ -17,6 +17,7 @@
   import { freshSnippet, splitReply } from './mail-thread';
   import MessageRecordings from './MessageRecordings.svelte';
   import RelatedCopies from './RelatedCopies.svelte';
+  import SimilarMessages from './SimilarMessages.svelte';
 
   interface Props {
     message: ArchiveMessageDetail;
@@ -111,8 +112,11 @@
       <a class="related-message" href={`/messages/${linkedID}`}>Linked message {linkedID}</a>
     {/each}
     {#if menuError}<p class="sanitize-notice" role="alert">{menuError}</p>{/if}
-    {#if client && (!message.messageType || message.messageType === 'email')}
-      <div class="card-actions"><RelatedCopies {client} messageID={message.id} {loadedIDs} /></div>
+    {#if client}
+      <div class="card-actions">
+        {#if !message.messageType || message.messageType === 'email'}<RelatedCopies {client} messageID={message.id} {loadedIDs} />{/if}
+        <SimilarMessages {client} messageID={message.id} />
+      </div>
     {/if}
 
     {#if sanitizationFailed}

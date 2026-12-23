@@ -1,6 +1,6 @@
 <script lang="ts">
   import { groupRowName, type SourceInventory } from '../../explore/labels';
-  import { tasksSettingsDestination } from './navigation';
+  import { searchSettingsDestination, tasksSettingsDestination } from './navigation';
   import { Button, MEDIA, overlayScrollbars, PageHeader, SearchByMeaningHint } from '@kenn-io/kit-ui';
   import { onDestroy, tick, untrack, type Snippet } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
@@ -489,7 +489,7 @@
   });
   // Settings runs and follows the setup; the hint only opens it.
   function openSearchSettings(): void {
-    commitNavigation({ workspace: 'settings', settingsCategory: 'overview', settingsAuthority: '', selectedRow: null, conversationAnchor: null });
+    commitNavigation(searchSettingsDestination());
   }
   const searchMessage = $derived(loader.errorCode === 'vector_not_enabled' ? 'Search by meaning is off.' : loader.errorCode === 'index_stale' ? staleSearchMessage(loader.error || loader.pageError) : undefined);
   const searchErrorAction = $derived(searchMessage ? { label: 'Open Settings', onclick: openSearchSettings } : undefined);

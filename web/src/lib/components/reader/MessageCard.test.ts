@@ -321,6 +321,12 @@ describe('MessageCard', () => {
     render(MessageCard, { props: { message: detail(), expanded: true } });
     expect(related(), 'no client, no panel').toBeNull();
   });
+
+  it('offers similar messages on a meeting card', () => {
+    const client = createAPIClient(() => new Promise<Response>(() => undefined));
+    render(MessageCard, { props: { message: detail({ messageType: 'meeting_transcript' }), expanded: true, client } });
+    expect(screen.getByRole('button', { name: 'Similar messages' })).toBeDefined();
+  });
 });
 
 it.each([{ state: 'ready', shown: true }, { state: 'disabled', shown: false }])('offers the Kata task flow when $state', async ({ state, shown }) => {

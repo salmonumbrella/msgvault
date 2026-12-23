@@ -1,6 +1,6 @@
 <script lang="ts">
   import { downloadRawMessage } from '../../api/download';
-  import { relationshipDestination, tasksSettingsDestination } from './navigation';
+  import { relationshipDestination, searchSettingsDestination, tasksSettingsDestination } from './navigation';
   import { preflightExploreSelection as generatedPreflightExploreSelection } from '../../api/generated/exploration/exploration';
   import {
     Button,
@@ -381,6 +381,7 @@
   }
 
   setContext('msgvault:open-carddav-operations', () => openOperations('carddav_sync'));
+  setContext('msgvault:open-search-settings', () => commitNavigation(searchSettingsDestination()));
   setContext('msgvault:hold-settings-leave', (hold: ExploreState['holdLeave'], cancel: ExploreState['cancelHeldLeave']) => {
     exploreState.holdLeave = hold;
     exploreState.cancelHeldLeave = cancel;
