@@ -58,4 +58,29 @@ func TestPersonContactPointCommands(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, after.ContactPoints)
 	assert.Empty(t, after.Addresses)
+
+	t.Run("ambiguous postal address", func(t *testing.T) {
+		const street = "123 Example Street"
+		for _, city := range []string{"Portland", "Salem"} {
+			_, err := st.AddPersonAddressContext(t.Context(), person.ID, store.PersonAddressInput{
+				AddressKind:   store.PersonAddressPostal,
+				StreetAddress: new(street),
+				Locality:      new(city),
+				OriginalValue: street,
+				Envelope:      store.ValueEnvelopeInput{Source: store.ProvenanceVCardImport},
+			})
+			require.NoError(t, err)
+		}
+		before, err := st.GetPersonProfileContext(t.Context(), person.ID)
+		require.NoError(t, err)
+		require.Len(t, before.Addresses, 2)
+
+		_, err = run("remove", "--address", street)
+		assert.ErrorContains(t, err, "Portland")
+		assert.ErrorContains(t, err, "Salem")
+		after, err := st.GetPersonProfileContext(t.Context(), person.ID)
+		require.NoError(t, err)
+		assert.Equal(t, before.Person.Revision, after.Person.Revision)
+		assert.Equal(t, before.Addresses, after.Addresses)
+	})
 }

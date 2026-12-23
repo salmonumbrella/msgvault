@@ -5090,8 +5090,10 @@ and reports an error if you requested edits or publication.
 Use `person contact-point add` or `remove` on a saved person. Both accept
 repeated phones and emails. Append `:type` only when adding or promoting.
 `add` rejects saved values even if the type differs.
-Removal affects all matching saved values and leaves linked participants
-unchanged. Use `--json` on either edit to print the updated profile.
+Removal affects all matching emails or phones and leaves linked participants
+unchanged. If `remove --address` matches more than one postal address, it
+changes nothing and lists each match's ID and address parts. Use `--json` on
+either edit to print the updated profile.
 
 Pass the returned participant `id` to `person promote`. Running
 `person list --json` returns `id`, `participant_ids`, `revision`, `vcard_uid`,

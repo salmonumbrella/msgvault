@@ -139,31 +139,67 @@ func personContactPatch(profile *generated.StructuredPersonProfile, input store.
 		}
 	}
 	if address := input.Address; address != "" {
-		addresses := &generated.PersonAddressPatchRequest{}
+		addresses, err := personAddressPatch(profile.Addresses, address, envelope, remove)
+		if err != nil {
+			return patch, nil, err
+		}
 		patch.Addresses = addresses
-		var current []string
-		for _, saved := range profile.Addresses {
-			if saved.AddressKind != string(store.PersonAddressPostal) {
-				continue
-			}
-			current = append(current, saved.OriginalValue)
-			if strings.TrimSpace(saved.OriginalValue) == address {
-				if !remove {
-					return patch, nil, fmt.Errorf("address %q already saved", address)
-				}
-				addresses.Supersede = append(addresses.Supersede, saved.Envelope.ID)
-			}
-		}
-		if remove {
-			if len(addresses.Supersede) == 0 {
-				return patch, nil, fmt.Errorf("address %q not found. Current values: %q", address, current)
-			}
-		} else {
-			addresses.Add = []generated.PersonAddressInputRequest{{AddressKind: string(store.PersonAddressPostal), OriginalValue: &address, StreetAddress: &address, Envelope: envelope}}
-		}
 		report("address", address)
 	}
 	return patch, lines, nil
+}
+
+// personAddressPatch refuses a removal whose text matches several saved
+// addresses, such as one street line in two cities.
+func personAddressPatch(saved []generated.PersonAddress, address string, envelope generated.ValueEnvelopeInput, remove bool) (*generated.PersonAddressPatchRequest, error) {
+	addresses := &generated.PersonAddressPatchRequest{}
+	var current, matches []string
+	for _, entry := range saved {
+		if entry.AddressKind != string(store.PersonAddressPostal) {
+			continue
+		}
+		current = append(current, entry.OriginalValue)
+		if strings.TrimSpace(entry.OriginalValue) == address {
+			if !remove {
+				return nil, fmt.Errorf("address %q already saved", address)
+			}
+			addresses.Supersede = append(addresses.Supersede, entry.Envelope.ID)
+			matches = append(matches, describePersonAddress(entry))
+		}
+	}
+	if !remove {
+		addresses.Add = []generated.PersonAddressInputRequest{{AddressKind: string(store.PersonAddressPostal), OriginalValue: &address, StreetAddress: &address, Envelope: envelope}}
+		return addresses, nil
+	}
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("address %q not found. Current values: %q", address, current)
+	}
+	if len(matches) > 1 {
+		return nil, fmt.Errorf("address %q matches %d saved addresses, nothing changed: %s", address, len(matches), strings.Join(matches, "; "))
+	}
+	return addresses, nil
+}
+
+func describePersonAddress(address generated.PersonAddress) string {
+	parts := []string{fmt.Sprintf("ID %d", address.Envelope.ID)}
+	for _, part := range []struct {
+		name  string
+		value *string
+	}{
+		{"PO box", address.PostOfficeBox},
+		{"extended", address.ExtendedAddress},
+		{"street", address.StreetAddress},
+		{"city", address.Locality},
+		{"region", address.Region},
+		{"postcode", address.PostalCode},
+		{"country", address.CountryName},
+		{"country code", address.CountryCode},
+	} {
+		if part.value != nil && *part.value != "" {
+			parts = append(parts, fmt.Sprintf("%s %q", part.name, *part.value))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 func checkPersonContact(points *generated.PersonContactPointPatchRequest, contacts []generated.PersonContactPoint, kind store.ContactAddressKind, value string, remove bool) error {

@@ -326,6 +326,8 @@ msgvault person publish 7
 ```
 
 Removal matches postal addresses by their exact text after trimming spaces.
+If more than one saved address matches, such as the same street in two cities,
+the command lists each match's ID and address parts and changes nothing.
 If a value is missing, the command lists current values of that kind and
 leaves everything unchanged. Before first publication, removing a saved email
 or phone still lets an eligible address from a linked participant appear on
