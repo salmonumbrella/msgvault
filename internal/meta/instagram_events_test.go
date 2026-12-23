@@ -34,6 +34,7 @@ func TestApplyInstagramCommentsReadsAndVerifiesNodes(t *testing.T) {
 	})
 	src, err := NewImporter(st, c).RegisterInstagram(t.Context(), "9", "100", "200")
 	require.NoError(err)
+	require.NoError(st.UpdateSourceDisplayNameContext(t.Context(), src.ID, "Custom archive label"))
 
 	owner = "999"
 	err = ApplyInstagramComments(t.Context(), st, c, "9", "100", "200", feedValues(`{"id":"501","media":{"id":"300"}}`))
@@ -47,6 +48,7 @@ func TestApplyInstagramCommentsReadsAndVerifiesNodes(t *testing.T) {
 	// The delivery's text is ignored; the archived text is the node read from Graph.
 	require.NoError(ApplyInstagramComments(t.Context(), st, c, "9", "100", "200", feedValues(`{"id":"501","text":"delivery text","media":{"id":"300"}}`)))
 	media, top, reply := message(t, st, src.ID, "300"), message(t, st, src.ID, "500"), message(t, st, src.ID, "501")
+	assertInstagramAuthor(t, st, media.ID, "example_business")
 	assert.Equal(media.ID, top.ReplyToMessageID.Int64)
 	assert.Equal(top.ID, reply.ReplyToMessageID.Int64)
 	assert.Equal(InstagramSourceType, reply.MessageType)
