@@ -149,7 +149,7 @@ Most email providers let you export your mail as MBOX files:
 - **HEY.com.** Export from Settings to download a `.zip` archive of MBOX files.
 - **Thunderbird.** Use the ImportExportTools NG add-on to export folders as MBOX.
 - **Fastmail, ProtonMail, Yahoo.** Check your provider's export or download settings.
-- **Mailman 2 mailing lists.** Download a month's text file from the list's archive page and import it as is.
+- **Mailman 2 mailing lists.** Download a month's text file from the list's archive page. If it ends in `.txt.gz`, unpack it first, for example with `gunzip 2026-March.txt.gz`, then import the `.txt` file. Senders written as `ann at example.org` are saved as `ann@example.org`. If the list uses another word for `at`, its messages import without a sender.
 
 ### Mail deleted in Thunderbird
 
