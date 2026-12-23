@@ -392,10 +392,7 @@ func (e *SQLiteEngine) sqliteTextSnapshotQuery(scope TextSnapshotScope) (string,
 			c.id,
 			CASE WHEN c.conversation_type = 'direct_chat' AND COALESCE(c.title, '') = '' THEN COALESCE(
 				(SELECT %s FROM messages m
-				 JOIN participants p_peer ON p_peer.id = COALESCE(m.sender_id,
-					(SELECT mr.participant_id FROM message_recipients mr
-					 WHERE mr.message_id = m.id AND mr.recipient_type = 'from'
-					 LIMIT 1))
+				 JOIN participants p_peer ON p_peer.id = %s
 				 WHERE m.conversation_id = c.id
 				   AND COALESCE(m.is_from_me, FALSE) = FALSE
 				   AND %s
@@ -405,12 +402,12 @@ func (e *SQLiteEngine) sqliteTextSnapshotQuery(scope TextSnapshotScope) (string,
 			COALESCE(s.source_type, '') AS source_type,
 			COUNT(*) AS message_count,
 			COUNT(DISTINCT COALESCE(m.sender_id, 0)) AS participant_count,
-			COALESCE(CAST(MAX(m.sent_at) AS TEXT), '') AS last_message_at,
+			COALESCE(strftime('%%Y-%%m-%%d %%H:%%M:%%f', MAX(julianday(m.sent_at))), '') AS last_message_at,
 			COALESCE(
 				(SELECT m.snippet FROM messages m
 				 WHERE m.conversation_id = c.id
 				   AND %s
-				 ORDER BY m.sent_at DESC, m.id DESC LIMIT 1),
+				 ORDER BY julianday(m.sent_at) DESC, m.id DESC LIMIT 1),
 				''
 			) AS last_preview,
 			COALESCE(SUM(m.size_estimate), 0) AS total_size
@@ -420,7 +417,7 @@ func (e *SQLiteEngine) sqliteTextSnapshotQuery(scope TextSnapshotScope) (string,
 		WHERE %s
 		GROUP BY c.id, c.title, s.source_type
 		ORDER BY %s
-	`, eligibleParticipantNameExpr("p_peer"), where, where, where, orderBy), args
+	`, eligibleParticipantNameExpr("p_peer"), sqliteTextSenderExpr, where, where, where, orderBy), args
 }
 
 // sqliteTimestampLayouts lists the datetime string formats emitted by SQLite
@@ -494,6 +491,13 @@ func sqliteTextParticipantCondition(conversation string, participantIDs []int64)
 	return condition, args
 }
 
+// sqliteTextSenderExpr is the sending participant of message m: its sender_id,
+// or else its 'from' recipient.
+const sqliteTextSenderExpr = `COALESCE(m.sender_id,
+	(SELECT mr.participant_id FROM message_recipients mr
+	 WHERE mr.message_id = m.id AND mr.recipient_type = 'from'
+	 LIMIT 1))`
+
 // buildSQLiteTextFilterConditions builds WHERE conditions from a TextFilter.
 // All conditions use the m. prefix for the messages table.
 func buildSQLiteTextFilterConditions(d Dialect, filter TextFilter) (string, []any) {
@@ -525,10 +529,7 @@ func buildSQLiteTextFilterConditions(d Dialect, filter TextFilter) (string, []an
 	if filter.ContactPhone != "" {
 		conditions = append(conditions, `EXISTS (
 			SELECT 1 FROM participants p_cp
-			WHERE p_cp.id = COALESCE(m.sender_id,
-				(SELECT mr_fb.participant_id FROM message_recipients mr_fb
-				 WHERE mr_fb.message_id = m.id AND mr_fb.recipient_type = 'from'
-				 LIMIT 1))
+			WHERE p_cp.id = `+sqliteTextSenderExpr+`
 			  AND `+eligibleTextContactExpr("p_cp")+` = ?
 		)`)
 		args = append(args, filter.ContactPhone)
@@ -536,10 +537,7 @@ func buildSQLiteTextFilterConditions(d Dialect, filter TextFilter) (string, []an
 	if filter.ContactName != "" {
 		conditions = append(conditions, `EXISTS (
 			SELECT 1 FROM participants p_cn
-			WHERE p_cn.id = COALESCE(m.sender_id,
-				(SELECT mr_fb.participant_id FROM message_recipients mr_fb
-				 WHERE mr_fb.message_id = m.id AND mr_fb.recipient_type = 'from'
-				 LIMIT 1))
+			WHERE p_cn.id = `+sqliteTextSenderExpr+`
 			  AND `+eligibleParticipantNameExpr("p_cn")+` = ?
 		)`)
 		args = append(args, filter.ContactName)
@@ -658,10 +656,7 @@ func textAggSQLiteDimension(
 	switch view {
 	case TextViewContacts:
 		keyExpr := eligibleTextContactExpr("p_agg")
-		senderJoin := `JOIN participants p_agg ON p_agg.id = COALESCE(m.sender_id,
-			(SELECT mr_fb.participant_id FROM message_recipients mr_fb
-			 WHERE mr_fb.message_id = m.id AND mr_fb.recipient_type = 'from'
-			 LIMIT 1))`
+		senderJoin := "JOIN participants p_agg ON p_agg.id = " + sqliteTextSenderExpr
 		return aggDimension{
 			keyExpr:   keyExpr,
 			joins:     senderJoin,
@@ -669,10 +664,7 @@ func textAggSQLiteDimension(
 		}, nil
 	case TextViewContactNames:
 		nameExpr := "NULLIF(" + eligibleParticipantNameExpr("p_agg") + ", '')"
-		senderJoin := `JOIN participants p_agg ON p_agg.id = COALESCE(m.sender_id,
-			(SELECT mr_fb.participant_id FROM message_recipients mr_fb
-			 WHERE mr_fb.message_id = m.id AND mr_fb.recipient_type = 'from'
-			 LIMIT 1))`
+		senderJoin := "JOIN participants p_agg ON p_agg.id = " + sqliteTextSenderExpr
 		return aggDimension{
 			keyExpr:   nameExpr,
 			joins:     senderJoin,

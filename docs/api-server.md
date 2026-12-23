@@ -235,7 +235,7 @@ The API publishes its generated OpenAPI contract at `/openapi.json`.
 opening an archive. OpenAPI `info.version` is the **API schema version**;
 it is separate from the binary release version. The current schema is **5.130.0**.
 
-Schema 5.130.0 gives an untitled direct chat in `GET /api/v1/text/conversations` a `title`: the name, phone, email, or X or LINE ID of whoever sent its latest incoming message. A chat with only outgoing messages keeps an empty title.
+Schema 5.130.0 gives an untitled direct chat in `GET /api/v1/text/conversations` a `title`: the name, phone, email, or X or LINE ID of whoever sent its latest incoming message. A chat with only outgoing messages keeps an empty title. It also adds `chat_only=true` to `GET /api/v1/cli/message/thread`, which leaves email that shares the conversation out of the messages, `total` and `has_more`.
 
 Schema 5.118.0 adds `needs_sign_in` to source status and `POST /api/v1/mail-sign-in/reconnect` and `POST /api/v1/mail-sign-in/callback`, which [reconnect a Gmail source](#mail-sign-in).
 

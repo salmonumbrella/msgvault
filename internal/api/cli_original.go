@@ -89,6 +89,11 @@ func (s *Server) handleCLIMessageThread(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	q.ChatOnly, _, err = queryBool(r, "chat_only")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
 	if s.remoteClientRequest(r) {
 		q.MaxMembers = query.ThreadMaxLimit
 	}

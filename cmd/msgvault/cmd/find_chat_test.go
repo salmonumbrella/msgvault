@@ -132,16 +132,22 @@ func TestFindChatCommandReadsNamesAcrossNetworksThroughProductionAdapter(t *test
 	assertions.NotContains(stdout.String(), "\x1b")
 }
 
-func TestFindChatCommandRejectsBadInputBeforeOpeningDaemon(t *testing.T) {
-	var requests atomic.Int32
+// refusingDaemon counts requests from commands that should fail before sending any.
+func refusingDaemon(t *testing.T) (context.Context, *atomic.Int32) {
+	t.Helper()
+	requests := new(atomic.Int32)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	t.Cleanup(server.Close)
-	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{
+	return withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{
 		URL: server.URL, AllowInsecure: true,
-	}})
+	}}), requests
+}
+
+func TestFindChatCommandRejectsBadInputBeforeOpeningDaemon(t *testing.T) {
+	ctx, requests := refusingDaemon(t)
 	for _, args := range [][]string{
 		{}, {" "}, {"--limit", "0", "name"}, {"--source-id", "0", "name"},
 	} {

@@ -23395,6 +23395,11 @@ paths:
           name: account
           schema:
             type: string
+        - description: List and count chat messages only, leaving out email that shares the conversation
+          in: query
+          name: chat_only
+          schema:
+            type: boolean
         - description: Return fixed membership for the entire conversation; cannot be combined with limit or offset
           in: query
           name: all

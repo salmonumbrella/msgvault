@@ -282,6 +282,10 @@ type ThreadQuery struct {
 	Limit    int
 	Offset   int
 
+	// ChatOnly leaves out messages that are not chat messages, such as email
+	// sharing the conversation, from both the page and its totals.
+	ChatOnly bool
+
 	// All returns fixed membership from one query, ignoring Limit and Offset.
 	All bool
 	// MaxMembers, when positive, fails an All query with ErrThreadTooLarge
@@ -353,6 +357,9 @@ func (e *SQLiteEngine) ListThread(ctx context.Context, q ThreadQuery) (*ThreadPa
 	conditions, args := appendSourceFilter([]string{"m.conversation_id = ?", store.LiveMessagesWhere("m", false)}, []any{header.ConversationID}, "m.", nil, q.SourceIDs)
 	conditions, args = appendSourceFilter(conditions, args, "m.", nil, sourcescope.IDs(ctx))
 	conditions, args = e.appendIncomingScope(ctx, conditions, args)
+	if q.ChatOnly {
+		conditions = append(conditions, textMsgTypeFilter())
+	}
 	where := strings.Join(conditions, " AND ")
 	page := &ThreadPage{MessageRecord: *header, Offset: offset, Messages: []ThreadMessage{}}
 	if !q.All {

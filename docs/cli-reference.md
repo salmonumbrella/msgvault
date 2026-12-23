@@ -3922,7 +3922,7 @@ The last command opens a listed chat by the number in its `ID` column. See
 
 A chat here is a conversation from a messaging source, such as iMessage,
 WhatsApp, or Slack: the same list the TUI's Texts mode shows. Email is not
-included. Messages imported through the API with type `chat`, `text`, or no type
+included. Messages imported through the API with type `chat` or `text`
 do not count, even in a chat conversation.
 
 The table shows each chat's ID, last message time, title, latest message preview,

@@ -101,6 +101,7 @@ Examples:
 					return notFoundChatErr(conversation)
 				}
 				request.ID = first[0].ID
+				request.ChatOnly = true
 			} else if numeric, parseErr := strconv.ParseInt(id, 10, 64); parseErr == nil && numeric > 0 {
 				request.ID = numeric
 			} else {
