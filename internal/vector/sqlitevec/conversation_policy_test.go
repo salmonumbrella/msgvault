@@ -461,7 +461,11 @@ func TestSemanticParticipantFilters(t *testing.T) {
 	require.NoError(t, st.ReplaceMessageRecipientsContext(ctx, sms, "to", []int64{phone}, []string{""}))
 	alias := add("alias", "email", 0)
 	from(alias, alex, "Alex R.")
+	ann := participant("ann@example.org", "", "Ann")
+	joann := participant("joann@example.org", "", "Joann")
+	require.NoError(t, st.ReplaceMessageRecipientsContext(ctx, alias, "to", []int64{ann}, []string{""}))
 	relay := add("relay", "email", alex)
+	require.NoError(t, st.ReplaceMessageRecipientsContext(ctx, relay, "to", []int64{joann}, []string{""}))
 	from(relay, alex, "Alex R.")
 	_, err = st.DB().ExecContext(ctx, `UPDATE message_recipients SET is_relayed=TRUE,email_address='alex@example.org' WHERE message_id=? AND recipient_type='from'`, relay)
 	require.NoError(t, err)
@@ -482,6 +486,8 @@ func TestSemanticParticipantFilters(t *testing.T) {
 		{"renewal", "Alex", "alex@example.org", []int64{mail}},
 		{"renewal", "Alex R.", "alex@example.org", []int64{alias, relay}},
 		{"renewal", "Missing", "", nil},
+		{"renewal to:ann@example.org", "", "", []int64{alias}},
+		{"renewal -to:ann@example.org", "", "", []int64{mail, sms, relay}},
 		{"renewal to:+12025550101", "", "", []int64{sms}},
 		{"renewal -to:+12025550101", "", "", []int64{mail, alias, relay}},
 	} {

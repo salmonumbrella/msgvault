@@ -2766,8 +2766,9 @@ Operator-only queries such as `q=from:alice` have nothing to embed and return
 such as `sender_name`. Without those parameters, you can send filter-only requests
 to `mode=fts` or `mode=auto`.
 
-In both modes, `to:`, `cc:`, and `bcc:` in `q`, and their `-` forms, match part of
-an email address or a whole phone number as stored, such as `to:+12025550101`.
+In both modes, `to:`, `cc:`, and `bcc:` in `q`, and their `-` forms, match complete
+email addresses exactly. Other email text matches part of an address. Phone
+numbers must match as stored, such as `to:+12025550101`.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|

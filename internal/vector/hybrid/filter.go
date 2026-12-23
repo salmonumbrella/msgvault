@@ -438,12 +438,9 @@ func resolveLabelGroups(ctx context.Context, db store.SQLReader, rebind func(str
 	return groups, nil
 }
 
-// resolveParticipantIDs matches eligible email substrings or exact phone numbers.
 func resolveParticipantIDs(ctx context.Context, db store.SQLReader, rebind func(string) string, addr string) ([]int64, error) {
-	email := store.FullParticipantValueWhere("p.id", "'email'", "p.email_address")
-	phone := store.FullParticipantValueWhere("p.id", "'phone'", "p.phone_number")
-	where := "(LOWER(p.email_address) LIKE ? ESCAPE '\\' AND " + email + ") OR (p.phone_number = ? AND " + phone + ")"
-	return resolveExactParticipantIDs(ctx, db, rebind, where, "%"+escapeLike(strings.ToLower(addr))+"%", addr)
+	where, args := store.RecipientAddressMatch("p", addr)
+	return resolveExactParticipantIDs(ctx, db, rebind, where, args...)
 }
 
 // resolveLabelIDs returns labels whose name contains any of the

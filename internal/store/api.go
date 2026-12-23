@@ -935,7 +935,7 @@ func (s *Store) buildMessageSearchCriteria(q *search.Query, ftsAvailable, rowIDs
 		addrs []string
 	}{{"to", q.ToAddrs}, {"cc", q.CcAddrs}, {"bcc", q.BccAddrs}} {
 		for _, addr := range group.addrs {
-			match, matchArgs := recipientAddressMatch(addr)
+			match, matchArgs := RecipientAddressMatch("p2", addr)
 			if !rowIDs {
 				operators = append(operators, searchOperator{condition: len(conditions), matching: fmt.Sprintf(`SELECT mr2.message_id FROM message_recipients mr2 INDEXED BY idx_message_recipients_participant
 					WHERE mr2.recipient_type = '%s' AND mr2.participant_id IN
@@ -1084,7 +1084,7 @@ func (s *Store) buildMessageSearchCriteria(q *search.Query, ftsAvailable, rowIDs
 		addrs []string
 	}{{"to", q.Exclude.ToAddrs}, {"cc", q.Exclude.CcAddrs}, {"bcc", q.Exclude.BccAddrs}} {
 		for _, addr := range group.addrs {
-			match, matchArgs := recipientAddressMatch(addr)
+			match, matchArgs := RecipientAddressMatch("p2", addr)
 			conditions = append(conditions, fmt.Sprintf(`NOT EXISTS (
 			SELECT 1 FROM message_recipients mr2
 			JOIN participants p2 ON p2.id = mr2.participant_id
@@ -1347,15 +1347,16 @@ func (s *Store) searchMessagesQueryNoFTS(
 	return s.searchMessagesQueryImpl(ctx, q, offset, limit, false)
 }
 
-// recipientAddressMatch matches complete mailboxes and phone numbers exactly,
+// RecipientAddressMatch matches complete mailboxes and phone numbers exactly,
 // while allowing partial email matches for other tokens.
-func recipientAddressMatch(addr string) (string, []any) {
-	email := FullParticipantValueWhere("p2.id", "'email'", "p2.email_address")
+func RecipientAddressMatch(alias, addr string) (string, []any) {
+	id, email, phone := alias+".id", alias+".email_address", alias+".phone_number"
+	emailEligible := FullParticipantValueWhere(id, "'email'", email)
 	if address, err := search.ParseAccountAddress(addr); err == nil {
-		return "LOWER(p2.email_address) = ? AND " + email, []any{address}
+		return "LOWER(" + email + ") = ? AND " + emailEligible, []any{address}
 	}
-	phone := FullParticipantValueWhere("p2.id", "'phone'", "p2.phone_number")
-	return `((LOWER(p2.email_address) LIKE ? ESCAPE '\' AND ` + email + ") OR (p2.phone_number = ? AND " + phone + "))",
+	phoneEligible := FullParticipantValueWhere(id, "'phone'", phone)
+	return `((LOWER(` + email + `) LIKE ? ESCAPE '\' AND ` + emailEligible + ") OR (" + phone + " = ? AND " + phoneEligible + "))",
 		[]any{"%" + escapeLike(strings.ToLower(addr)) + "%", addr}
 }
 
