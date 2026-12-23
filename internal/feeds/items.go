@@ -35,7 +35,7 @@ func itemKey(feedURL string, item *gofeed.Item, link string) string {
 		key = link
 	}
 	if key == "" {
-		key = "sha256:" + hashParts(item.Title, item.Published, item.Updated, item.Content+item.Custom[customContentText], item.Description)
+		key = "sha256:" + hashParts(item.Title, item.Published, item.Updated, item.Content, item.Description)
 	}
 	key = hashParts(feedURL)[:feedPrefixChars] + ":" + key
 	if utf8.RuneCountInString(key) > maxExternalIDChars {

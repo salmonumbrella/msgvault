@@ -562,8 +562,8 @@ func TestOnlyJSONFeedsSupplyTextBesideHTML(t *testing.T) {
 		"/notices.json": `{"version": "https://jsonfeed.org/version/1.1",
 		"title": "Road notices",
 		"items": [
-			{"content_text": "Eastgate closed", "content_html": "<img alt='Poster'>"},
-			{"content_text": "Eastgate reopened", "content_html": "<img alt='Poster'>"},
+			{"id": "eastgate-closed", "content_text": "Eastgate closed", "content_html": "<img alt='Poster'>"},
+			{"id": "eastgate-reopened", "content_text": "Eastgate reopened", "content_html": "<img alt='Poster'>"},
 			{"id": "teaser", "content_text": "Road news", "content_html": "<p>Bridge reopened</p>"},
 			{"id": "poster", "content_html": "<img alt=\"Road closure poster\">", "content_text": "Oakbridge closed until Friday"},
 			{"id": "blank", "content_html": "  ", "content_text": "Oakbridge closed until Friday", "summary": "Detour"}
