@@ -65,9 +65,6 @@ test('source commands fit their text and match their labels', async ({ page }) =
     { id: 1, source_type: 'gmail', identifier: 'archive@example.com', display_name: 'Archive', can_sync: false, scheduled: false, sync_unavailable_reason: 'scheduler_unavailable' },
     { id: 2, source_type: 'beeper', identifier: 'a', display_name: 'Signal', can_sync: false, scheduled: false, sync_unavailable_reason: 'reanchor_required' }
   ] } }));
-  await page.route('**/api/v1/mail-sign-in', route => route.request().method() === 'GET'
-    ? route.fulfill({ json: { google_client: true, microsoft_client: false, microsoft_redirect_uri: 'http://localhost:8089/callback/microsoft' } })
-    : new Promise(() => {}));
   await page.goto('/?workspace=sources');
 
   await page.getByRole('button', { name: 'Details for Archive', exact: true }).click();
@@ -82,15 +79,6 @@ test('source commands fit their text and match their labels', async ({ page }) =
   const statusSize = await sync.getByText('Re-anchor required').evaluate(element => getComputedStyle(element).fontSize);
   await expect(syncCommand.locator('code')).toHaveCSS('font-size', statusSize);
   await page.getByRole('dialog', { name: 'Signal', exact: true }).getByRole('button', { name: 'Close' }).click();
-
-  await page.getByRole('button', { name: 'Add source…' }).click();
-  await page.getByRole('button', { name: 'Gmail Includes Google Workspace' }).click();
-  await page.getByLabel('Email address').fill('reader@example.com');
-  await page.getByRole('button', { name: 'Sign in with Google' }).click();
-  const signIn = page.getByRole('button', { name: 'Copy command: ssh -L "8089:localhost:8089" user@server', exact: true });
-  await expectFittedCommand(signIn);
-  const leadInSize = await page.getByText('Using msgvault from another computer?', { exact: false }).evaluate(element => getComputedStyle(element).fontSize);
-  await expect(signIn.locator('code')).toHaveCSS('font-size', leadInSize);
 });
 
 function syncRun(status: string, processed: number) {

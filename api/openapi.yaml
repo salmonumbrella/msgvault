@@ -8453,7 +8453,7 @@ components:
       additionalProperties: false
       properties:
         code:
-          description: Google's one-time code; empty when the user declined
+          description: the provider's one-time code; empty when the user declined
           type: string
           writeOnly: true
         state:
@@ -19882,7 +19882,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.118.0
+  version: 5.119.0
 openapi: 3.1.0
 paths:
   /api/ping:
@@ -28079,7 +28079,7 @@ paths:
           description: Error
       security:
         - apiKey: []
-      summary: Return Google's code to a waiting sign-in
+      summary: Return the provider's code to a waiting sign-in
       tags:
         - API
   /api/v1/mail-sign-in/reconnect:

@@ -111,6 +111,7 @@ func (e *TokenMismatchError) Error() string {
 }
 
 type Manager struct {
+	returnedCodes   func(string) (<-chan string, func())
 	authURLHandler  func(context.Context, string) error
 	beforeTokenSave func() error
 	clientID        string
@@ -136,6 +137,13 @@ type Manager struct {
 func (m *Manager) WithAuthURLHandler(handler func(context.Context, string) error) *Manager {
 	selected := *m
 	selected.authURLHandler = handler
+	return &selected
+}
+
+// WithReturnedCodes registers each browser flow for a code pasted into the Web UI.
+func (m *Manager) WithReturnedCodes(add func(state string) (<-chan string, func())) *Manager {
+	selected := *m
+	selected.returnedCodes = add
 	return &selected
 }
 
@@ -609,6 +617,12 @@ func (m *Manager) browserFlow(ctx context.Context, email string, scopes []string
 		oauth2.SetAuthURLParam("nonce", nonce),
 	)
 
+	var returned <-chan string
+	if m.returnedCodes != nil {
+		var remove func()
+		returned, remove = m.returnedCodes(state)
+		defer remove()
+	}
 	if m.authURLHandler != nil {
 		if err := m.authURLHandler(ctx, authURL); err != nil {
 			return nil, "", err
@@ -623,20 +637,25 @@ func (m *Manager) browserFlow(ctx context.Context, email string, scopes []string
 		}
 	}
 
+	var code string
 	select {
-	case code := <-codeChan:
-		token, err := cfg.Exchange(ctx, code,
-			oauth2.SetAuthURLParam("code_verifier", verifier),
-		)
-		if err != nil {
-			return nil, "", fmt.Errorf("exchange authorization code: %w", err)
+	case code = <-codeChan:
+	case code = <-returned:
+		if code == "" {
+			return nil, "", errors.New("Microsoft sign-in was declined") //nolint:staticcheck // Shown to the user as written.
 		}
-		return token, nonce, nil
 	case err := <-errChan:
 		return nil, "", err
 	case <-ctx.Done():
 		return nil, "", ctx.Err()
 	}
+	token, err := cfg.Exchange(ctx, code,
+		oauth2.SetAuthURLParam("code_verifier", verifier),
+	)
+	if err != nil {
+		return nil, "", fmt.Errorf("exchange authorization code: %w", err)
+	}
+	return token, nonce, nil
 }
 
 // generateSelfSignedCert creates a self-signed TLS certificate for the given hosts.

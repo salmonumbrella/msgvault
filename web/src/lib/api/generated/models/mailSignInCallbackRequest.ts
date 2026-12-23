@@ -3,7 +3,7 @@
  */
 
 export interface MailSignInCallbackRequest {
-  /** Google's one-time code; empty when the user declined */
+  /** the provider's one-time code; empty when the user declined */
   code: string;
   state: string;
 }

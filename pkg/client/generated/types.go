@@ -8218,7 +8218,7 @@ func (m MailFilesResponse) Validate() error {
 }
 
 type MailSignInCallbackRequest struct {
-	// Code Google's one-time code; empty when the user declined
+	// Code the provider's one-time code; empty when the user declined
 	Code  *string `json:"code,omitzero"`
 	State string  `json:"state" validate:"required"`
 }

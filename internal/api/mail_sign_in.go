@@ -154,10 +154,7 @@ func (s *Server) handleStartMailSignIn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_client_id", "Paste the Application (client) ID from Overview.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
-	defer cancel()
 	writeEvent := newCLINDJSONEventWriter[mailSignInEvent](w)
-	present := func(ctx context.Context, url string) error { return writeEvent(mailSignInEvent{Type: "url", URL: url}) }
 	saveClient := func() error {
 		s.cfgMu.Lock()
 		defer s.cfgMu.Unlock()
@@ -167,18 +164,25 @@ func (s *Server) handleStartMailSignIn(w http.ResponseWriter, r *http.Request) {
 		if req.ClientJSON != "" {
 			manager = manager.WithBeforeTokenSave(saveClient)
 		}
-		err = manager.WithAuthURLHandler(present).AuthorizePreservingGrantedScopes(ctx, req.Email)
+		if !s.signInGmail(w, r, manager, req.Email, writeEvent) {
+			return
+		}
 	} else {
 		manager := microsoft.NewManager(clientID, app.EffectiveTenantID(), app.EffectiveRedirectURI(), cfg.TokensDir(), s.logger)
 		if req.ClientID != "" {
 			manager = manager.WithBeforeTokenSave(saveClient)
 		}
-		err = manager.WithAuthURLHandler(present).Authorize(ctx, req.Email)
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+		defer cancel()
+		present := func(_ context.Context, url string) error {
+			return writeEvent(mailSignInEvent{Type: "url", URL: url, Loopback: true})
+		}
+		err = manager.WithReturnedCodes(s.mailSignIns.add).WithAuthURLHandler(present).Authorize(ctx, req.Email)
 	}
 	readonly := false
 	if err == nil && req.Provider == sourceTypeGmail {
 		var info oauth.TokenInfo
-		info, err = manager.InspectToken(ctx, req.Email)
+		info, err = manager.InspectToken(r.Context(), req.Email)
 		if err == nil {
 			readonly = oauth.IsNarrowedGmailGrant(info.Scopes)
 		}

@@ -13,11 +13,11 @@ export async function signInStatus(client: APIClient, signal?: AbortSignal): Pro
   return result.data;
 }
 
-/** Streams one browser sign-in: `onURL` gets each consent page, and aborting `signal` cancels it on the daemon. */
-export async function signIn(client: APIClient, body: MailSignInRequest, onURL: (url: string) => void, signal: AbortSignal): Promise<boolean> {
+/** Streams one browser sign-in: `onPage` gets each consent page, and aborting `signal` cancels it on the daemon. */
+export async function signIn(client: APIClient, body: MailSignInRequest, onPage: (page: SignInPage) => void, signal: AbortSignal): Promise<boolean> {
   const { data, error } = await startMailSignIn(body, { ...client, signal });
   if (!data) throw new Error(error?.message || 'Could not start sign-in');
-  return (await readSignInEvents(data, onURL)).readonly === true;
+  return (await followSignIn(client, data, onPage, signal)).readonly === true;
 }
 
 /** Reads a daemon sign-in stream, passing each consent page to `onURL`, and returns its completion event. */
@@ -42,7 +42,7 @@ export async function readSignInEvents(data: ReadableStream<Uint8Array<ArrayBuff
 
 export interface SignInPage {
   url: string;
-  /** Google returns to the server computer's own address, which a browser elsewhere can't load. */
+  /** The provider returns to the server computer's own address, which a browser elsewhere can't load. */
   loopback: boolean;
 }
 
@@ -50,13 +50,19 @@ export interface SignInPage {
 export async function reconnectGmail(client: APIClient, sourceID: number, onPage: (page: SignInPage) => void, signal: AbortSignal): Promise<void> {
   const { data, error } = await reconnectGmailSource({ source_id: sourceID }, { ...client, signal });
   if (!data) throw new Error(error?.message || 'Could not start sign-in');
+  await followSignIn(client, data, onPage, signal);
+}
+
+/** Reads a mail sign-in stream, and sends the answer itself when the provider returns this browser to msgvault. */
+async function followSignIn(client: APIClient, data: ReadableStream<Uint8Array<ArrayBuffer>>, onPage: (page: SignInPage) => void, signal: AbortSignal): Promise<MailSignInEvent> {
   let stop = () => {};
   let fail!: (cause: unknown) => void;
   const lost = new Promise<never>((_, reject) => (fail = reject));
   try {
-    await Promise.race([lost, readSignInEvents(data, (url, loopback) => {
+    return await Promise.race([lost, readSignInEvents(data, (url, loopback) => {
       const state = new URL(url).searchParams.get('state') ?? '';
-      stop = onGoogleReturn(state, code => { returnGoogleAnswer(client, { state, code }, signal).catch(fail); });
+      stop();
+      stop = onGoogleReturn(state, code => { returnSignInAnswer(client, { state, code }, signal).catch(fail); });
       onPage({ url, loopback });
     })]);
   } finally {
@@ -64,15 +70,15 @@ export async function reconnectGmail(client: APIClient, sourceID: number, onPage
   }
 }
 
-/** Google's answer from the address it returned to, or undefined when the address has none. */
-export function googleAnswer(address: string): { state: string; code: string } | undefined {
+/** The provider's answer from the address it returned to, or undefined when the address has none. */
+export function signInAnswer(address: string): { state: string; code: string } | undefined {
   const params = new URLSearchParams(address.trim().replace(/^[^?]*/, '').replace(/#.*$/, ''));
   const state = params.get('state');
   const code = params.get('code') ?? '';
   return state && (code || params.has('error')) ? { state, code } : undefined;
 }
 
-export async function returnGoogleAnswer(client: APIClient, answer: { state: string; code: string }, signal: AbortSignal): Promise<void> {
+export async function returnSignInAnswer(client: APIClient, answer: { state: string; code: string }, signal: AbortSignal): Promise<void> {
   const result = await completeMailSignIn(answer, { ...client, signal });
   if (!result.data) throw new Error(result.error?.message || 'Could not finish sign-in');
 }

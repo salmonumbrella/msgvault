@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { Button, CopyCommand, CopyValue, Disclosure, NumberInput, SegmentedControl, SelectDropdown, Spinner, TextInput } from '@kenn-io/kit-ui';
+  import { Button, CopyValue, Disclosure, NumberInput, SegmentedControl, SelectDropdown, Spinner, TextInput } from '@kenn-io/kit-ui';
   import type { APIClient } from '../../api/client';
   import type { ImportJobResponse } from '../../api/generated/models/importJobResponse';
   import type { MailSignInStatus } from '../../api/generated/models/mailSignInStatus';
-  import { importStatus, registerAccount, scheduleNewAccount, signIn, signInStatus, startImport } from '../../sources/mail-account';
+  import { importStatus, registerAccount, scheduleNewAccount, signIn, signInStatus, startImport, type SignInPage } from '../../sources/mail-account';
   import { IMAP_PRESETS, type CommandSourceKind } from '../../sources/add-source';
   import InlineNotice from '../common/InlineNotice.svelte';
+  import SignInAddress from './SignInAddress.svelte';
 
   let { kind, client, ondone, onregistering = () => {}, onadded = () => {}, onpartial = () => {}, autofocus = true, adding = $bindable(false), primaryLabel = $bindable(''), primaryDisabled = $bindable(true), onprimary = $bindable<() => void>(() => {}) }: {
     kind: CommandSourceKind; client: APIClient; ondone: () => void;
@@ -31,21 +32,17 @@
   let settingsRevision = $state(0);
   let stage = $state<'form' | 'waiting' | 'adding' | 'syncing' | 'done' | 'failed'>('form');
   let scheduleError = $state('');
-  let error = $state(''), urls = $state<string[]>([]), account = $state(''), job = $state<ImportJobResponse>();
+  let error = $state(''), pages = $state<SignInPage[]>([]), account = $state(''), job = $state<ImportJobResponse>();
   // The daemon's source identifier (for IMAP, a URL) starts the sync; `account` keeps what the user entered.
   let sourceID = 0, identifier = '';
   let authorized = $state<{ email: string; readonly: boolean }>();
   // One controller per attempt: Start over, Back, and closing abort the sign-in stream and stop polling.
   let attempt = new AbortController();
   let fileInput = $state<HTMLInputElement>();
+  const page = $derived(pages.at(-1));
+  let address = $state(''), sending = $state(false);
+  let pasted = $state<SignInAddress>();
 
-  // Google's sign-in listener is fixed at 8089; Microsoft's follows its saved redirect URI.
-  const signInForward = $derived.by(() => {
-    if (kind.id === 'gmail' || !status) return '8089:localhost:8089';
-    const url = new URL(status.microsoft_redirect_uri);
-    const port = url.port || (url.protocol === 'https:' ? '443' : '80');
-    return `${url.hostname === 'localhost' ? '' : `${url.hostname}:`}${port}:${url.hostname}:${port}`;
-  });
   const retryRegistration = $derived(kind.id !== 'imap' && authorized?.email === email.trim());
   const savedClient = $derived(kind.id === 'gmail' ? status?.google_client : status?.microsoft_client);
   const valid = $derived(kind.id === 'imap'
@@ -54,10 +51,10 @@
 
   $effect(() => {
     // While adding, the button keeps its last label, disabled, so it changes once: to Done when the sync runs, or back on failure.
-    if (stage !== 'adding') primaryLabel = stage === 'waiting' ? (urls.length ? 'Open sign-in page' : '') : stage === 'form' ? (retryRegistration ? 'Retry' : kind.id === 'imap' || (kind.id === 'gmail' && status?.google_service_account) ? 'Add mailbox' : `Sign in with ${provider}`) : stage === 'failed' ? 'Retry sync' : 'Done';
-    primaryDisabled = stage === 'form' ? !valid : stage === 'adding';
+    if (stage !== 'adding') primaryLabel = stage === 'waiting' ? (page ? (address.trim() ? 'Finish' : 'Open sign-in page') : '') : stage === 'form' ? (retryRegistration ? 'Retry' : kind.id === 'imap' || (kind.id === 'gmail' && status?.google_service_account) ? 'Add mailbox' : `Sign in with ${provider}`) : stage === 'failed' ? 'Retry sync' : 'Done';
+    primaryDisabled = stage === 'form' ? !valid : stage === 'adding' || (stage === 'waiting' && sending);
     adding = stage === 'adding';
-    onprimary = () => { if (stage === 'form') void begin(); else if (stage === 'failed') void sync(attempt.signal); else if (stage === 'waiting') window.open(urls[urls.length - 1], '_blank', 'noreferrer'); else ondone(); };
+    onprimary = () => { if (stage === 'form') void begin(); else if (stage === 'failed') void sync(attempt.signal); else if (stage === 'waiting') { if (address.trim()) void pasted?.finish(); else window.open(page!.url, '_blank', 'noreferrer'); } else ondone(); };
   });
   $effect(() => {
     if (kind.id === 'imap') return;
@@ -71,7 +68,7 @@
   onDestroy(() => attempt.abort());
 
   function message(e: unknown, fallback: string): string { return e instanceof Error && e.message ? e.message : fallback; }
-  function startOver(): void { attempt.abort(); attempt = new AbortController(); urls = []; settingsRevision++; stage = 'form'; }
+  function startOver(): void { attempt.abort(); attempt = new AbortController(); settingsRevision++; stage = 'form'; }
 
   async function begin(): Promise<void> {
     const { signal } = attempt;
@@ -80,14 +77,16 @@
     try {
       let readonly = retryRegistration ? authorized!.readonly : false;
       if (kind.id !== 'imap' && !retryRegistration && !(kind.id === 'gmail' && status?.google_service_account)) {
-        urls = [];
+        pages = [];
+        address = '';
+        sending = false;
         stage = 'waiting';
-        readonly = await signIn(client, { provider: kind.id === 'gmail' ? 'gmail' : 'microsoft', email: email.trim(), ...(!savedClient && kind.id === 'gmail' ? { client_json: clientJSON } : {}), ...(!savedClient && kind.id === 'microsoft' ? { client_id: clientID.trim() } : {}) }, url => urls = [...urls, url], signal);
+        readonly = await signIn(client, { provider: kind.id === 'gmail' ? 'gmail' : 'microsoft', email: email.trim(), ...(!savedClient && kind.id === 'gmail' ? { client_json: clientJSON } : {}), ...(!savedClient && kind.id === 'microsoft' ? { client_id: clientID.trim() } : {}) }, value => { pages = [...pages, value]; }, signal);
         if (signal.aborted) return;
         if (!savedClient && status) status = { ...status, [kind.id === 'gmail' ? 'google_client' : 'microsoft_client']: true };
       }
       if (kind.id !== 'imap') authorized = { email: email.trim(), readonly };
-      if (primaryLabel === 'Open sign-in page') primaryLabel = '';
+      if (stage === 'waiting') primaryLabel = '';
       stage = 'adding';
       registering = true;
       onregistering();
@@ -107,6 +106,9 @@
     } catch (e) {
       if (registering) onpartial();
       if (signal.aborted) return;
+      // An answer the daemon refused leaves its sign-in stream open.
+      attempt.abort();
+      attempt = new AbortController();
       error = message(e, 'Could not add the account');
       if (kind.id !== 'imap' && !retryRegistration) settingsRevision++;
       stage = 'form';
@@ -201,14 +203,13 @@
       <label>Email address<TextInput block bind:value={email} placeholder="you@example.com" {autofocus} /></label>
     {/if}
   {:else if stage === 'waiting'}
-    <p class="waiting"><Spinner size={12} label="Waiting for sign-in" /><span role="status">{urls.length > 1 ? 'Microsoft needs one more approval. Open sign-in page again.' : `Open the sign-in page to finish signing in to ${provider}`}</span></p>
+    <p class="waiting"><Spinner size={12} label="Waiting for sign-in" /><span role="status">{pages.length > 1 ? 'Microsoft needs one more approval. Open sign-in page again.' : `Open the sign-in page to finish signing in to ${provider}`}</span></p>
     {#if kind.id === 'microsoft' && status && new URL(status.microsoft_redirect_uri).protocol === 'https:'}
       <p>Msgvault uses a self-signed certificate for its local return address. If your browser warns about that address, choose Advanced and continue.</p>
     {/if}
-    <div class="forward">
-      <p>Using msgvault from another computer? Forward the sign-in port first, with your SSH login in place of user@server:</p>
-      <CopyCommand command={`ssh -L "${signInForward}" user@server`} />
-    </div>
+    {#if page?.loopback}
+      <SignInAddress bind:this={pasted} bind:address bind:sending {client} {provider} url={page.url} />
+    {/if}
     <div><Button label="Start over" onclick={startOver} /></div>
   {:else if stage === 'adding'}<p role="status">Adding {account}…</p>
   {:else if stage === 'syncing'}
@@ -236,8 +237,6 @@
   ol { display: grid; gap: var(--space-tight); padding-left: 1.5em; color: var(--text-secondary); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   /* The spinner is 4 from the line it marks, centered on it. */
   .waiting { display: flex; align-items: center; gap: var(--space-tight); }
-  /* The command sits 4 under its lead-in, like a field under its label. */
-  .forward { display: grid; gap: var(--space-tight); min-width: 0; font-size: var(--type-meta-size); }
   /* A long redirect URI wraps inside its copy control so all of it stays readable. */
   .wrap-value { min-width: 0; }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-pane); }

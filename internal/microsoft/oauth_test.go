@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -34,6 +37,40 @@ func TestBrowserFlowPresentsURLToHandler(t *testing.T) {
 	_, _, err := m.browserFlow(ctx, "person@example.com", nil)
 	assert.Contains(t, presentedURL, "client_id=client")
 	assert.ErrorIs(t, err, wantErr)
+}
+
+func TestBrowserFlowExchangesReturnedCode(t *testing.T) {
+	codes := make(chan string, 1)
+	var state, challenge string
+	removed := false
+	m := NewManager("client", "", "http://127.0.0.1:0/callback/microsoft", t.TempDir(), nil).WithReturnedCodes(func(s string) (<-chan string, func()) {
+		state = s
+		return codes, func() { removed = true }
+	}).WithAuthURLHandler(func(_ context.Context, raw string) error {
+		page, err := url.Parse(raw)
+		require.NoError(t, err)
+		require.NotEmpty(t, state)
+		assert.Equal(t, state, page.Query().Get("state"))
+		challenge = page.Query().Get("code_challenge")
+		codes <- "returned-code"
+		return nil
+	})
+	authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "returned-code", r.FormValue("code"))
+		verifier := r.FormValue("code_verifier")
+		assert.NotEmpty(t, verifier)
+		assert.Equal(t, challenge, oauth2.S256ChallengeFromVerifier(verifier))
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "test-access"})
+	}))
+	t.Cleanup(authority.Close)
+	m.authorityURL = authority.URL
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	token, _, err := m.browserFlow(ctx, "reader@example.com", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "test-access", token.AccessToken)
+	assert.True(t, removed)
 }
 
 func TestTokenPath(t *testing.T) {

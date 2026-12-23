@@ -35,8 +35,8 @@ describe('mail account setup', () => {
       },
     })));
     const urls: string[] = [];
-    const result = signIn(client, { provider: 'microsoft', email: 'reader@example.com' }, url => {
-      urls.push(url);
+    const result = signIn(client, { provider: 'microsoft', email: 'reader@example.com' }, page => {
+      urls.push(page.url);
       if (urls.length === 2) release();
     }, new AbortController().signal);
     await expect(result).resolves.toBe(false);

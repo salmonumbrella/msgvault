@@ -737,6 +737,16 @@ Fastmail, iCloud, or Yahoo to fill in the server, or **Other** to enter it.
 msgvault tests the connection before it saves the password; a failed test
 saves nothing.
 
+For Gmail or Microsoft, select **Open sign-in page** and approve access; this
+works from any computer. If your browser runs on a different computer from
+msgvault, the provider's last page is a `localhost` address that doesn't load.
+Copy that whole address, paste it into **Localhost page address**, and select
+**Finish**. Microsoft sometimes asks for a second approval; open the sign-in
+page again and paste the new address. A Google sign-in expires after ten
+minutes, and each Microsoft approval after five. To skip the paste step for
+Gmail, see
+[Return to a remote Web UI](guides/oauth-setup.md#return-to-a-remote-web-ui).
+
 Until the archive has a source, Messages shows **Add your first source** in
 place of the table, with Gmail, Microsoft, and IMAP forms, **Other sources**
 links to each importer's guide, and links to each source's setup guide.

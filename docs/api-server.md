@@ -235,6 +235,8 @@ The API publishes its generated OpenAPI contract at `/openapi.json`.
 opening an archive. OpenAPI `info.version` is the **API schema version**;
 it is separate from the binary release version. The current schema is **5.88.0**.
 
+Schema 5.119.0 sends `loopback` from `POST /api/v1/mail-sign-in` and accepts its Gmail and Microsoft sign-ins at `POST /api/v1/mail-sign-in/callback`, so [adding a mailbox](#mail-sign-in) works from a browser on another computer.
+
 Schema 5.118.0 adds `needs_sign_in` to source status and `POST /api/v1/mail-sign-in/reconnect` and `POST /api/v1/mail-sign-in/callback`, which [reconnect a Gmail source](#mail-sign-in).
 
 Schema 5.88.0 adds `person_id`, `cadence`, and `last_contact_channel` to ranked
@@ -904,7 +906,9 @@ See [read-only remote clients](guides/remote-deployment.md#read-only-remote-clie
 
 `GET /api/v1/mail-sign-in` reports whether Google and Microsoft clients are configured and returns the Microsoft redirect URI. `POST /api/v1/mail-sign-in` accepts `provider`, `email`, and, when needed, `client_json` for Gmail or `client_id` for Microsoft. It streams newline-delimited JSON events: `url` supplies a consent URL, `complete` reports success and whether the Gmail grant is read-only, and `error` reports a failure. Closing the request cancels sign-in.
 
-`GET /api/v1/sources/status` sets `needs_sign_in` on a Gmail source whose latest sync failed because its Google sign-in expired, was revoked, or is missing. `POST /api/v1/mail-sign-in/reconnect` accepts that source's `source_id` and streams the same events, keeping the account's OAuth app and granted scopes, or asking for read-only access when no saved token records them. Google returns to the request's `Origin` when the OAuth client accepts it. Otherwise the `url` event has `loopback: true`, and Google returns to `http://localhost:8089/callback` on the server. Pass the `state` and `code` from the address Google returned to `POST /api/v1/mail-sign-in/callback`; an empty `code` reports that the user declined. Each `state` works once.
+Google returns to the request's `Origin` when the OAuth client accepts it. Otherwise the `url` event has `loopback: true`, and Google returns to `http://localhost:8089/callback` on the computer running the browser. Microsoft always returns to its redirect URI, so its `url` events always have `loopback: true`; a second `url` event means Microsoft needs another approval, with a new `state`. msgvault receives a loopback return itself when the browser runs on the same computer. Otherwise, pass the `state` and `code` from the address the provider returned to `POST /api/v1/mail-sign-in/callback` while the sign-in request is still open; an empty `code` reports that the user declined. Each `state` works once.
+
+`GET /api/v1/sources/status` sets `needs_sign_in` on a Gmail source whose latest sync failed because its Google sign-in expired, was revoked, or is missing. `POST /api/v1/mail-sign-in/reconnect` accepts that source's `source_id` and streams the same events, keeping the account's OAuth app and granted scopes, or asking for read-only access when no saved token records them.
 
 ## Historical import jobs {#historical-import-jobs}
 

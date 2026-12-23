@@ -2561,7 +2561,7 @@ export const startMailSignIn = (
   );
 };
 /**
- * @summary Return Google's code to a waiting sign-in
+ * @summary Return the provider's code to a waiting sign-in
  */
 export const completeMailSignIn = (
   mailSignInCallbackRequest: MailSignInCallbackRequest,

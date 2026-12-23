@@ -17185,7 +17185,7 @@ func (c *Client) StartMailSignInWithResponse(ctx context.Context, options *Start
 	}
 }
 
-// CompleteMailSignIn Return Google's code to a waiting sign-in
+// CompleteMailSignIn Return the provider's code to a waiting sign-in
 func (c *Client) CompleteMailSignInWithResponse(ctx context.Context, options *CompleteMailSignInRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CompleteMailSignInResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
