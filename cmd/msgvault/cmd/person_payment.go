@@ -1,16 +1,21 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
+
+// maxPersonPaymentInputBytes bounds the JSON read from standard input.
+const maxPersonPaymentInputBytes = 64 << 10
 
 type personPaymentCall func(ctx context.Context, client *daemonclient.Client, personID, versionID int64, input *generated.PersonPaymentInput) ([]byte, error)
 
@@ -19,7 +24,10 @@ func newPersonPaymentCommand() *cobra.Command {
 		Use:   "payment",
 		Short: "Keep confirmed payment instructions for a person",
 		Long: "Owner-only payment instructions, each citing the archived message it came from.\n" +
-			"add and edit read one JSON object from standard input, never arguments.\n" +
+			"add and edit read one JSON object from standard input, never arguments,\n" +
+			"and wait for it, so run them with < file or a pipe:\n\n" +
+			"  msgvault person payment add 7 < payment.json\n" +
+			"  {\"message_id\": 1234, \"instructions\": {\"method\": \"zelle\", \"handle\": \"payee@example.test\"}}\n\n" +
 			"Each list records a read receipt. Output is JSON.",
 	}
 	subcommand := func(use, short string, versionArg, readsInput bool, call personPaymentCall) *cobra.Command {
@@ -34,14 +42,22 @@ func newPersonPaymentCommand() *cobra.Command {
 			}
 			var versionID int64
 			if versionArg {
-				if versionID, err = positivePersonCLIArg(cmd, args[1], "Payment version"); err != nil {
+				if versionID, err = positivePersonCLIArg(cmd, args[1], "payment version"); err != nil {
 					return err
 				}
 			}
 			var input *generated.PersonPaymentInput
 			if readsInput {
+				data, readErr := io.ReadAll(io.LimitReader(cmd.InOrStdin(), maxPersonPaymentInputBytes+1))
+				if readErr != nil {
+					return fmt.Errorf("read payment input: %w", readErr)
+				}
+				if len(data) > maxPersonPaymentInputBytes {
+					return usageErr(cmd, errors.New("standard input exceeds 64 KiB"))
+				}
+				// The decode error is dropped: it can quote member names from the input.
 				input = &generated.PersonPaymentInput{}
-				decoder := jsontext.NewDecoder(io.LimitReader(cmd.InOrStdin(), 64<<10), json.RejectUnknownMembers(true))
+				decoder := jsontext.NewDecoder(bytes.NewReader(data), json.RejectUnknownMembers(true))
 				if json.UnmarshalDecode(decoder, input) != nil || !errors.Is(json.UnmarshalDecode(decoder, &struct{}{}), io.EOF) {
 					return usageErr(cmd, errors.New("standard input must hold exactly one JSON payment object"))
 				}
@@ -52,9 +68,13 @@ func newPersonPaymentCommand() *cobra.Command {
 			}
 			defer closeClient()
 			response, err := call(cmd.Context(), client, personID, versionID, input)
-			if err == nil {
-				_, err = cmd.OutOrStdout().Write(response)
+			if err != nil {
+				return err
 			}
+			if !bytes.HasSuffix(response, []byte("\n")) {
+				response = append(response, '\n')
+			}
+			_, err = cmd.OutOrStdout().Write(response)
 			return err
 		}}
 	}

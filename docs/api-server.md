@@ -869,6 +869,8 @@ msgvault serve
 Test connectivity:
 
 ```bash
+export MSGVAULT_API_KEY=your-secret-key
+
 # Health check (no auth required)
 curl http://localhost:8080/health
 

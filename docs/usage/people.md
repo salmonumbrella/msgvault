@@ -545,7 +545,8 @@ timestamp such as `"2026-03-01T00:00:00Z"`, sets when the details took effect
 and orders the list; it defaults to the cited message's time. `add` never
 replaces a version: the old one stays current alongside the new one, so use
 `edit` to replace current details. `edit` and `retire` keep the earlier
-version, marked retired; `list` prints current versions first.
+version, marked retired; `list` prints current versions first. Each field
+holds at most 2048 bytes; a refusal names the field, never its value.
 
 Only the owner can read payment records; agent tokens, read-only remote
 clients, and MCP cannot. Profiles, CardDAV cards, semantic search, exports,
@@ -555,8 +556,9 @@ and returns nothing if it cannot. Backups copy the records like Notes and never
 print them. The cited messages still hold the same details. The owner's own SQL
 is privileged and, like direct database access, outside the read audit; the
 owner can read the receipts with it. Merges move the records to the survivor.
-Versions added, rather than edited, while two people were merged stay with the
-survivor after a split. Deleting a person removes their payment history.
+Only a split that fully restores the absorbed person moves that person's
+versions back; a partial split leaves them all with the survivor, and versions
+added while merged always stay there. Deleting a person removes their payment history.
 
 ## Record employment and relationships
 

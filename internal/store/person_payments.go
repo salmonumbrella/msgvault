@@ -87,14 +87,24 @@ func validatePaymentInput(input *PersonPaymentInput) error {
 		}
 	}
 	in := &input.Instructions
-	fields := []*string{&in.Method, &in.Handle, &in.Note}
+	// Each field carries its fixed JSON name so a refusal can name the field,
+	// never its value.
+	type namedField struct {
+		name  string
+		value *string
+	}
+	fields := []namedField{{"method", &in.Method}, {"handle", &in.Handle}, {"note", &in.Note}}
 	if w := in.Wire; w != nil {
-		fields = append(fields, &w.Beneficiary, &w.BankName, &w.BankAddress, &w.Account, &w.IBAN,
-			&w.SwiftBIC, &w.Routing, &w.Transit, &w.Institution, &w.IntermediaryBank, &w.Currency, &w.Reference)
+		fields = append(fields, []namedField{
+			{"wire.beneficiary", &w.Beneficiary}, {"wire.bank_name", &w.BankName}, {"wire.bank_address", &w.BankAddress},
+			{"wire.account", &w.Account}, {"wire.iban", &w.IBAN}, {"wire.swift_bic", &w.SwiftBIC},
+			{"wire.routing", &w.Routing}, {"wire.transit", &w.Transit}, {"wire.institution", &w.Institution},
+			{"wire.intermediary_bank", &w.IntermediaryBank}, {"wire.currency", &w.Currency}, {"wire.reference", &w.Reference},
+		}...)
 	}
 	for _, field := range fields {
-		if *field = strings.TrimSpace(*field); len(*field) > maxPaymentFieldBytes {
-			return fmt.Errorf("%w: a field exceeds %d bytes", ErrPaymentInput, maxPaymentFieldBytes)
+		if *field.value = strings.TrimSpace(*field.value); len(*field.value) > maxPaymentFieldBytes {
+			return fmt.Errorf("%w: %s exceeds %d bytes", ErrPaymentInput, field.name, maxPaymentFieldBytes)
 		}
 	}
 	switch in.Method {
@@ -225,7 +235,11 @@ func (s *Store) insertPersonPaymentTx(ctx context.Context, tx *loggedTx, uid str
 		)
 		LEFT JOIN participants p ON p.id = COALESCE(m.sender_id, mr.participant_id)
 		WHERE m.id = ? AND m.deleted_at IS NULL`, input.MessageID).Scan(&senderID, &sender, &sentAt)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && (!senderID.Valid || !sentAt.Valid)) {
+	// A deleted or deduplicated message is hidden like a missing one.
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("%w: cite an archived message: no message with that ID", ErrPaymentInput)
+	}
+	if err == nil && (!senderID.Valid || !sentAt.Valid) {
 		return 0, fmt.Errorf("%w: cite an archived message with a sender and a time", ErrPaymentInput)
 	}
 	if err != nil {

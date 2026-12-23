@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,6 +139,15 @@ func TestPersonPaymentRefusesInvalidInputWithoutEchoingIt(t *testing.T) {
 	}
 	_, err = st.WritePersonPaymentContext(ctx, person.ID, 0, &store.PersonPaymentInput{MessageID: messageID, Instructions: wirePayment, ValidFrom: &lateValidFrom})
 	require.EqualError(t, err, "invalid payment record: valid_from must fall in the years 1 through 9999")
+	// 2049 bytes of sentinel text: the refusal names the field, not its value.
+	longNote := strings.Repeat("SYNTH-ACCT-A", 171)[:2049]
+	_, err = st.WritePersonPaymentContext(ctx, person.ID, 0, &store.PersonPaymentInput{MessageID: messageID,
+		Instructions: store.PaymentInstructions{Method: "zelle", Handle: "XX00-SYNTH", Note: longNote}})
+	require.EqualError(t, err, "invalid payment record: note exceeds 2048 bytes")
+	_, err = st.WritePersonPaymentContext(ctx, person.ID, 0, &store.PersonPaymentInput{MessageID: 999999, Instructions: wirePayment})
+	require.ErrorIs(t, err, store.ErrPaymentInput)
+	require.ErrorContains(t, err, "cite an archived message: no message with that ID")
+	assertNoPaymentSentinel(t, err.Error(), "unknown message")
 	_, err = st.WritePersonPaymentContext(ctx, person.ID, 0, nil)
 	require.ErrorIs(t, err, store.ErrPaymentInput, "retire without a version")
 	assert.Equal(t, before, versions(), "refused input writes no version")

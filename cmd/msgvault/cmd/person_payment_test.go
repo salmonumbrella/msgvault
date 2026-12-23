@@ -44,7 +44,7 @@ func TestPersonPaymentCommandDecodesStdinStrictly(t *testing.T) {
 
 	out, err := run(wire, "add", "7")
 	require.NoError(err)
-	assert.JSONEq(`{"id":9}`, out)
+	assert.Equal("{\"id\":9}\n", out, "output ends with a newline")
 	for _, step := range []struct{ stdin, verb string }{{"", "list"}, {wire, "edit"}, {"", "retire"}} {
 		args := []string{step.verb, "7"}
 		if step.verb != "list" {
@@ -64,5 +64,8 @@ func TestPersonPaymentCommandDecodesStdinStrictly(t *testing.T) {
 		require.ErrorContains(err, "standard input must hold exactly one JSON payment object", name)
 		assertNoCLIPaymentValues(t, out+err.Error())
 	}
+	_, err = run(wire+strings.Repeat(" ", 64<<10)+wire, "add", "7")
+	require.ErrorContains(err, "standard input exceeds 64 KiB")
+	assertNoCLIPaymentValues(t, err.Error())
 	assert.Len(requests, 4, "refused input never reaches the daemon")
 }
