@@ -91,7 +91,7 @@ func TestPersonContactPointCommands(t *testing.T) {
 				StreetAddress: new(street),
 				Locality:      new(city),
 				OriginalValue: street,
-				Envelope:      store.ValueEnvelopeInput{Source: store.ProvenanceVCardImport},
+				Envelope:      store.ValueEnvelopeInput{Source: store.ProvenanceUser},
 			})
 			require.NoError(t, err)
 		}

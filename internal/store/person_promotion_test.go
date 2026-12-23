@@ -95,31 +95,26 @@ func TestPersonMergePreservesSeededSurvivorName(t *testing.T) {
 }
 
 func TestPersonPromotionRollsBackDetails(t *testing.T) {
-	st := storetest.New(t).Store
+	f := storetest.New(t)
 	for range 2 {
-		_, err := st.CreateOrganizationContext(t.Context(), store.OrganizationInput{Name: "Twin Org", Kind: store.OrganizationKindCompany})
+		_, err := f.Store.CreateOrganizationContext(t.Context(), store.OrganizationInput{Name: "Twin Org", Kind: store.OrganizationKindCompany})
 		require.NoError(t, err)
 	}
-	id, err := st.EnsureParticipant("alex@example.org", "Alex", "example.org")
-	require.NoError(t, err)
+	id := f.EnsureParticipant("alex@example.org", "Alex", "example.org")
 	for _, input := range []store.PersonCreateInput{
 		{Phones: []store.PersonCreateContact{{Value: "invalid"}}},
 		{Org: "Twin Org", Address: "123 Example Street"},
 	} {
-		_, _, err := st.PromoteParticipantContext(t.Context(), id, nil, input)
+		_, _, err := f.Store.PromoteParticipantContext(t.Context(), id, nil, input)
 		require.Error(t, err)
-		person, err := st.PersonForParticipantsContext(t.Context(), []int64{id})
+		person, err := f.Store.PersonForParticipantsContext(t.Context(), []int64{id})
 		require.NoError(t, err)
 		assert.Nil(t, person)
 	}
-}
 
-func TestPersonPromotionContactOwnership(t *testing.T) {
-	f := storetest.New(t)
 	other := f.EnsureParticipant("other@example.org", "Other", "example.org")
 	owner, _, err := f.Store.CreatePersonFromParticipant(other)
 	require.NoError(t, err)
-	id := f.EnsureParticipant("alex@example.org", "Alex", "example.org")
 	input := store.PersonCreateInput{Emails: []store.PersonCreateContact{{Value: "alex@example.org"}, {Value: "other@example.org"}}}
 	_, _, err = f.Store.PromoteParticipantContext(t.Context(), id, nil, input)
 	var conflict *store.PersonContactExistsError

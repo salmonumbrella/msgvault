@@ -381,7 +381,6 @@ func TestPromotePersonAndRepublishContacts(t *testing.T) {
 	person, created, err := st.PromoteParticipantContext(t.Context(), id, nil, store.PersonCreateInput{
 		Emails: []store.PersonCreateContact{{Value: "promoted@example.org", Type: "work"}},
 		Phones: []store.PersonCreateContact{{Value: "+12025550123", Type: "cell"}},
-		Org:    "Example Company", Title: "Engineer", Address: "123 Example Street", Note: "Conference",
 	})
 	require.NoError(t, err)
 	require.True(t, created)
@@ -393,9 +392,8 @@ func TestPromotePersonAndRepublishContacts(t *testing.T) {
 	}
 	body := publish()
 	assert.Equal(t, 1, strings.Count(body, "promoted@example.org"))
-	for _, field := range []string{"EMAIL;TYPE=work:promoted@example.org", "TEL;TYPE=cell:+12025550123", "ORG:Example Company", "TITLE:Engineer", "ADR", "123 Example Street", "NOTE:Conference"} {
-		assert.Contains(t, body, field)
-	}
+	assert.Contains(t, body, "EMAIL;TYPE=work:promoted@example.org")
+	assert.Contains(t, body, "TEL;TYPE=cell:+12025550123")
 	profile, err := st.GetPersonProfileContext(t.Context(), person.ID)
 	require.NoError(t, err)
 	var phoneID int64

@@ -521,21 +521,6 @@ func TestPersonMergeCLIValidationHappensBeforeOpeningStore(t *testing.T) {
 	assert.Empty(t, entries, "invalid commands must not initialize the archive")
 }
 
-func setupPersonPromotion(t *testing.T) (*store.Store, int64, context.Context) {
-	t.Helper()
-	st := testutil.NewTestStore(t)
-	id, err := st.EnsureParticipant("promotion@example.com", "Alex Example", "example.com")
-	require.NoError(t, err)
-	srv := api.NewServer(&config.Config{}, &storeAPIAdapter{store: st}, nil, slog.New(slog.DiscardHandler))
-	server := httptest.NewServer(srv.Router())
-	t.Cleanup(server.Close)
-	testCtx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
-	savedJSON := personJSON
-	personJSON = false
-	t.Cleanup(func() { personJSON = savedJSON })
-	return st, id, testCtx
-}
-
 func TestPersonPromoteRejectsTitleWithoutOrgBeforeDaemonRequest(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -553,7 +538,17 @@ func TestPersonPromoteRejectsTitleWithoutOrgBeforeDaemonRequest(t *testing.T) {
 func TestPersonPromoteWithDetails(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	st, id, testCtx := setupPersonPromotion(t)
+	st := testutil.NewTestStore(t)
+	id, err := st.EnsureParticipant("promotion@example.com", "Alex Example", "example.com")
+	require.NoError(err)
+	srv := api.NewServer(&config.Config{}, &storeAPIAdapter{store: st}, nil, slog.New(slog.DiscardHandler))
+	server := httptest.NewServer(srv.Router())
+	t.Cleanup(server.Close)
+	testCtx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
+	savedJSON := personJSON
+	personJSON = false
+	t.Cleanup(func() { personJSON = savedJSON })
+
 	var output bytes.Buffer
 	promote := newPersonPromoteCommand()
 	promote.SetOut(&output)
@@ -563,6 +558,18 @@ func TestPersonPromoteWithDetails(t *testing.T) {
 	person, err := st.PersonForParticipants([]int64{id})
 	require.NoError(err)
 	require.NotNil(person)
+
+	directory, err := runPersonDirectoryCommand(testCtx, t)
+	require.NoError(err)
+	assert.Contains(directory, "Alex Example")
+	output.Reset()
+	get := &cobra.Command{Use: personGetCmd.Use, Args: personGetCmd.Args, RunE: personGetCmd.RunE}
+	get.Flags().String("vcard-uid", "", "")
+	get.SetOut(&output)
+	get.SetArgs([]string{strconv.FormatInt(person.ID, 10)})
+	require.NoError(get.ExecuteContext(testCtx))
+	assert.Contains(output.String(), "Display name: Alex Example")
+
 	profile, err := st.GetPersonProfileContext(t.Context(), person.ID)
 	require.NoError(err)
 	require.Len(profile.ContactPoints, 1)
@@ -584,36 +591,11 @@ func TestPersonPromoteWithDetails(t *testing.T) {
 
 	again := newPersonPromoteCommand()
 	again.SetOut(&output)
-	again.SetArgs([]string{strconv.FormatInt(id, 10), "--phone", "+12025550124", "--publish"})
+	again.SetArgs([]string{strconv.FormatInt(id, 10), "--phone", "+12025550124"})
 	require.ErrorContains(again.ExecuteContext(testCtx), "person contact-point add")
 	after, err := st.GetPersonProfileContext(t.Context(), person.ID)
 	require.NoError(err)
 	assert.Equal(profile, after)
-}
-
-func TestPersonPromoteSeedsNameThroughDaemonAdapter(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	st, id, testCtx := setupPersonPromotion(t)
-	var output bytes.Buffer
-	promote := newPersonPromoteCommand()
-	promote.SetOut(&output)
-	promote.SetArgs([]string{strconv.FormatInt(id, 10)})
-	require.NoError(promote.ExecuteContext(testCtx))
-	assert.Contains(output.String(), "Display name: Alex Example")
-	person, err := st.PersonForParticipants([]int64{id})
-	require.NoError(err)
-	require.NotNil(person)
-	directory, err := runPersonDirectoryCommand(testCtx, t)
-	require.NoError(err)
-	assert.Contains(directory, "Alex Example")
-	output.Reset()
-	get := &cobra.Command{Use: personGetCmd.Use, Args: personGetCmd.Args, RunE: personGetCmd.RunE}
-	get.Flags().String("vcard-uid", "", "")
-	get.SetOut(&output)
-	get.SetArgs([]string{strconv.FormatInt(person.ID, 10)})
-	require.NoError(get.ExecuteContext(testCtx))
-	assert.Contains(output.String(), "Display name: Alex Example")
 }
 
 func TestPersonPromoteReportsGateHolderWhileWaiting(t *testing.T) {
