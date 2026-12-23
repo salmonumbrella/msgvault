@@ -13220,6 +13220,12 @@ func (p PersonDaysPage) Validate() error {
 	return errors
 }
 
+type PersonEmailMatchCandidate struct {
+	DisplayName   *string `json:"display_name,omitzero"`
+	ParticipantID *int64  `json:"participant_id,omitempty"`
+	PersonID      *int64  `json:"person_id,omitempty"`
+}
+
 type PersonEnrichmentProviderSetting struct {
 	AllowSensitiveTargets bool                                `json:"allow_sensitive_targets"`
 	AllowedIdentifiers    []string                            `json:"allowed_identifiers" validate:"required"`
@@ -14297,6 +14303,28 @@ type PersonInboxRow struct {
 
 func (p PersonInboxRow) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PersonLookupResult struct {
+	Matches []PersonEmailMatchCandidate `json:"matches" validate:"required"`
+}
+
+func (p PersonLookupResult) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Matches, "required"); err != nil {
+		errors = errors.Append("Matches", err)
+	}
+	for i, item := range p.Matches {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Matches[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type PersonMatchBasis struct {

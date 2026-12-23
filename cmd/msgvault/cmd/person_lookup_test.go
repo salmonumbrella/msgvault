@@ -1,0 +1,59 @@
+package cmd
+
+import (
+	"bytes"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPersonLookupCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload, want string
+		promote             bool
+	}{
+		{"saved", `{"matches":[{"person_id":3,"display_name":"Alex"}]}`, "3          -               Alex", false},
+		{"participant", `{"matches":[{"participant_id":7}]}`, "-          7               -", true},
+		{"ambiguous", `{"matches":[{"participant_id":7},{"participant_id":8}]}`, "-          7               -\n-          8               -", false},
+		{"empty", `{"matches":[]}`, "No saved person or participant has this address.", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests, ctx := personDirectoryTestResponse(t, http.StatusOK, tc.payload)
+			for _, asJSON := range []bool{false, true} {
+				cmd := newPersonLookupCommand()
+				var output bytes.Buffer
+				cmd.SetOut(&output)
+				args := []string{"--address", "+12025550123"}
+				if asJSON {
+					args = append(args, "--json")
+				}
+				cmd.SetArgs(args)
+				require.NoError(t, cmd.ExecuteContext(ctx))
+				r := <-requests
+				assert.Equal(t, "/api/v1/people/lookup", r.URL.Path)
+				assert.Equal(t, "+12025550123", r.URL.Query().Get("address"))
+				if asJSON {
+					assert.JSONEq(t, tc.payload, output.String())
+					continue
+				}
+				assert.Contains(t, output.String(), tc.want)
+				if tc.promote {
+					assert.Contains(t, output.String(), "Save with: msgvault person promote 7")
+				} else {
+					assert.NotContains(t, output.String(), "Save with:")
+				}
+			}
+		})
+	}
+}
+
+func TestPersonLookupDaemonError(t *testing.T) {
+	_, ctx := personDirectoryTestResponse(t, http.StatusBadRequest, `{"error":"Invalid contact lookup parameters","code":"invalid_contact_lookup"}`)
+	cmd := newPersonLookupCommand()
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	cmd.SetArgs([]string{"--address", "invalid"})
+	require.Error(t, cmd.ExecuteContext(ctx))
+}

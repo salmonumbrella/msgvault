@@ -29,6 +29,11 @@ func TestContactRoutesHTTPReadsAndErrors(t *testing.T) {
 	}{
 		{"/api/v1/people/contact-candidates?query=Avery", http.StatusOK},
 		{"/api/v1/people/messaging-routes?person_uid=" + p.VCardUID, http.StatusOK},
+		{"/api/v1/people/lookup?address=contact-http@example.test", http.StatusOK},
+		{"/api/v1/people/lookup?address=missing@example.test", http.StatusOK},
+		{"/api/v1/people/lookup", http.StatusBadRequest},
+		{"/api/v1/people/lookup?address=bad", http.StatusBadRequest},
+		{"/api/v1/people/lookup?address=a@example.test&address=b@example.test", http.StatusBadRequest},
 		{"/api/v1/people/contact-candidates?query=%25_", http.StatusOK},
 		{"/api/v1/people/contact-candidates?query=", http.StatusBadRequest},
 		{"/api/v1/people/contact-candidates?query=Avery&query=Other", http.StatusBadRequest},
@@ -44,6 +49,14 @@ func TestContactRoutesHTTPReadsAndErrors(t *testing.T) {
 		w := httptest.NewRecorder()
 		srv.Router().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, tt.path, nil))
 		assertions.Equal(tt.want, w.Code, tt.path+" "+w.Body.String())
+		switch tt.path {
+		case "/api/v1/people/lookup?address=contact-http@example.test":
+			var result store.PersonLookupResult
+			requirements.NoError(json.Unmarshal(w.Body.Bytes(), &result))
+			assertions.Equal([]store.PersonEmailMatchCandidate{{PersonID: p.ID, DisplayName: "Avery Example"}}, result.Matches)
+		case "/api/v1/people/lookup?address=missing@example.test":
+			assertions.JSONEq(`{"matches":[]}`, w.Body.String())
+		}
 		if tt.want == http.StatusOK {
 			assertions.Equal("no-store", w.Header().Get("Cache-Control"))
 		}
@@ -67,7 +80,7 @@ func TestContactRoutesHTTPDatabaseFailureIsNotNoMatches(t *testing.T) {
 
 	srv, st := newIdentityLinkTestServer(t)
 	requirements.NoError(st.Store.Close())
-	for _, path := range []string{"/api/v1/people/contact-candidates?query=Avery", "/api/v1/people/messaging-routes?person_uid=synthetic"} {
+	for _, path := range []string{"/api/v1/people/lookup?address=avery@example.test", "/api/v1/people/contact-candidates?query=Avery", "/api/v1/people/messaging-routes?person_uid=synthetic"} {
 		w := httptest.NewRecorder()
 		srv.Router().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 		assertions.Equal(http.StatusServiceUnavailable, w.Code)
@@ -79,7 +92,7 @@ func TestContactRoutesHTTPRequiresOwnerAndAvailableBackend(t *testing.T) {
 	srv, reg := newTestServerWithAgentGrants(t)
 	_, secret, _, err := reg.Issue("contact-lookup", []agentgrant.Permission{agentgrant.PermissionDraftCreate}, []agentgrant.SourceRef{{ID: 1, Type: "imap", Identifier: "owner@example.test"}}, time.Time{})
 	require.NoError(t, err)
-	for _, path := range []string{"/api/v1/people/contact-candidates?query=Avery", "/api/v1/people/messaging-routes?person_uid=synthetic"} {
+	for _, path := range []string{"/api/v1/people/lookup?address=avery@example.test", "/api/v1/people/contact-candidates?query=Avery", "/api/v1/people/messaging-routes?person_uid=synthetic"} {
 		for _, test := range []struct {
 			name, header, value string
 			status              int

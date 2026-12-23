@@ -11,6 +11,7 @@ import (
 // ContactRoutesBackend is read-only. Production uses the daemon client;
 // discovery has no provider or identity mutation capability.
 type ContactRoutesBackend interface {
+	LookupPersonContext(ctx context.Context, address string) (*store.PersonLookupResult, error)
 	FindContactCandidatesContext(ctx context.Context, query store.ContactCandidateQuery) (*store.ContactCandidatePage, error)
 	GetPersonMessagingRoutesContext(ctx context.Context, query store.PersonMessagingRouteQuery) (*store.PersonMessagingRoutesPage, error)
 }
@@ -143,4 +144,22 @@ func contactLookupToolError(operation string, err error) (*toolResult, error) {
 		return toolErrorResult(code), nil
 	}
 	return nil, newInternalError(operation, err)
+}
+
+func lookupPersonDefinition() toolDefinition {
+	d := readDefinition(ToolLookupPerson, "Find saved people by exact email or phone. If none match, pass a returned participant_id to promote_person to save that participant. "+contactRouteHandling,
+		closedObject(map[string]*jsonschema.Schema{"address": stringSchema("Email address or international phone number")}, "address"), outputSchemaFor[store.PersonLookupResult](), (*handlers).lookupPerson)
+	d.availability = contactRoutesAvailable
+	return d
+}
+
+func (h *handlers) lookupPerson(ctx context.Context, req toolRequest) (*toolResult, error) {
+	if h.contactRoutesBackend == nil {
+		return nil, newInternalError("lookup person", errors.New("contact lookup unavailable"))
+	}
+	result, err := h.contactRoutesBackend.LookupPersonContext(ctx, stringArgument(req.GetArguments(), "address"))
+	if err != nil {
+		return contactLookupToolError("lookup person", err)
+	}
+	return jsonResult(result)
 }

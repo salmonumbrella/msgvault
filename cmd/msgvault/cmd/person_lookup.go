@@ -1,0 +1,72 @@
+package cmd
+
+import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
+	"strconv"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+	"go.kenn.io/msgvault/internal/textutil"
+)
+
+func newPersonLookupCommand() *cobra.Command {
+	var address string
+	var jsonOutput bool
+	command := &cobra.Command{
+		Use:     "lookup",
+		Short:   "Find saved people or unsaved participants by exact email or phone",
+		Example: "  msgvault person lookup --address alex@example.test",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			client, _, err := OpenHTTPStore(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer func() { _ = client.Close() }()
+			result, err := client.LookupPersonContext(cmd.Context(), address)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if jsonOutput {
+				return json.MarshalEncode(jsontext.NewEncoder(out), result, json.Deterministic(true))
+			}
+			if len(result.Matches) == 0 {
+				_, err := fmt.Fprintln(out, "No saved person or participant has this address.")
+				return err
+			}
+			idCell := func(id int64) string {
+				if id == 0 {
+					return "-"
+				}
+				return strconv.FormatInt(id, 10)
+			}
+			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+			if _, err := fmt.Fprintln(w, "PERSON ID\tPARTICIPANT ID\tNAME"); err != nil {
+				return err
+			}
+			for _, match := range result.Matches {
+				name := textutil.SanitizeTerminal(match.DisplayName)
+				if name == "" {
+					name = "-"
+				}
+				if _, err := fmt.Fprintf(w, "%s\t%s\t%s\n", idCell(match.PersonID), idCell(match.ParticipantID), name); err != nil {
+					return err
+				}
+			}
+			if err := w.Flush(); err != nil {
+				return err
+			}
+			if len(result.Matches) == 1 && result.Matches[0].ParticipantID != 0 {
+				_, err = fmt.Fprintf(out, "Save with: msgvault person promote %d\n", result.Matches[0].ParticipantID)
+			}
+			return err
+		},
+	}
+	command.Flags().StringVar(&address, "address", "", "Email address or international phone number")
+	_ = command.MarkFlagRequired("address")
+	command.Flags().BoolVar(&jsonOutput, "json", false, "Print matches as JSON")
+	return command
+}

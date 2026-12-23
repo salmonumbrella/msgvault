@@ -304,6 +304,7 @@ func operationDefinitions(capabilities catalogCapabilities) []toolDefinition {
 		getPersonCardDefinition(),
 		previewPersonTiersDefinition(),
 		explainPersonTierDefinition(),
+		lookupPersonDefinition(),
 		findContactCandidatesDefinition(),
 		getEmailFamilyDefinition(),
 		getPersonMessagingRoutesDefinition(),

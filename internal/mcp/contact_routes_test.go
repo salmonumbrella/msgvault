@@ -54,6 +54,13 @@ func TestContactRouteCatalogAndReads(t *testing.T) {
 	requirements.NoError(err)
 	opts := ServeOptions{Engine: &querytest.MockEngine{}, ContactRoutesBackend: client}
 	listed := toolsByName(t, rawListTools(t, opts, false))
+	requirements.Contains(listed, "lookup_person")
+	assertions.Equal(true, toolReadOnlyHint(t, listed["lookup_person"]))
+	for address, count := range map[string]int{"+12025550123": 1, "unknown@example.test": 0} {
+		lookup := rawModernCall(t, opts, HTTPOptions{}, "tools/call", map[string]any{"name": "lookup_person", "arguments": map[string]any{"address": address}})
+		matches := toolStructuredContent(t, lookup.Result)["matches"]
+		assertions.Len(matches, count)
+	}
 	requirements.Contains(listed, "find_contact_candidates")
 	requirements.Contains(listed, "get_person_messaging_routes")
 	assertions.Equal(true, toolReadOnlyHint(t, listed["find_contact_candidates"]))
@@ -110,6 +117,7 @@ func TestContactRouteCatalogMissingBackendAndDelegated(t *testing.T) {
 		{Engine: &querytest.MockEngine{}, ContactRoutesBackend: testutil.NewSQLiteTestStore(t), DelegatedOnly: true},
 	} {
 		listed := toolsByName(t, rawListTools(t, opts, false))
+		assert.NotContains(t, listed, "lookup_person")
 		assert.NotContains(t, listed, "find_contact_candidates")
 		assert.NotContains(t, listed, "get_person_messaging_routes")
 	}

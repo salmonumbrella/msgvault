@@ -2933,6 +2933,18 @@ type ListDirectoryPeopleErrorResponseJSON = ErrorResponse
 
 type ListDirectoryPeopleErrorResponseJSONDefault = ErrorResponse
 
+type LookupPersonResponse = PersonLookupResult
+
+type LookupPersonErrorResponse = ErrorResponse
+
+type LookupPersonErrorResponseJSON = ErrorResponse
+
+type LookupPersonErrorResponseJSON403 = ErrorResponse
+
+type LookupPersonErrorResponseJSON503 = ErrorResponse
+
+type LookupPersonErrorResponseJSONDefault = ErrorResponse
+
 type GetPersonMessagingRoutesResponse = PersonMessagingRoutesPage
 
 type GetPersonMessagingRoutesErrorResponse = ErrorResponse
@@ -7150,6 +7162,18 @@ type ListDirectoryPeopleResp struct {
 	JSON400      *ListDirectoryPeopleErrorResponse
 	JSON503      *ListDirectoryPeopleErrorResponseJSON
 	JSONDefault  *ListDirectoryPeopleErrorResponseJSONDefault
+}
+
+type LookupPersonResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *LookupPersonResponse
+	JSON400      *LookupPersonErrorResponse
+	JSON401      *LookupPersonErrorResponseJSON
+	JSON403      *LookupPersonErrorResponseJSON403
+	JSON503      *LookupPersonErrorResponseJSON503
+	JSONDefault  *LookupPersonErrorResponseJSONDefault
 }
 
 type GetPersonMessagingRoutesResp struct {

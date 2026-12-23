@@ -63,3 +63,20 @@ func optionalContactCursor(id int64) *int64 {
 	}
 	return &id
 }
+
+func (c *Client) LookupPersonContext(ctx context.Context, address string) (*store.PersonLookupResult, error) {
+	resp, err := APIResponse(c, func(client *apiclient.Client) (*generated.LookupPersonResp, error) {
+		return client.LookupPersonWithResponse(ctx, &generated.LookupPersonRequestOptions{Query: &generated.LookupPersonQuery{Address: address}})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, errors.New("empty person lookup response")
+	}
+	var result store.PersonLookupResult
+	if err := json.Unmarshal(resp.Body, &result); err != nil {
+		return nil, fmt.Errorf("decode person lookup response: %w", err)
+	}
+	return &result, nil
+}

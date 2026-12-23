@@ -35,7 +35,9 @@ or imported CardDAV contacts.
 Find saved people without semantic search (read-only):
   msgvault person directory --query "Alex Example"
   msgvault person directory --address alex@example.test
-Find observed contacts, including those without a saved person (read-only):
+Find a saved person or participant by exact email or phone:
+  msgvault person lookup --address alice@example.test
+For partial addresses, search participants:
   msgvault query "SELECT id, email_address, display_name FROM participants WHERE email_address ILIKE '%alice%'"
 Promote that participant id to a person (writes):
   msgvault person promote <participant-id> --json
@@ -50,7 +52,7 @@ var personPromoteCmd = &cobra.Command{
 	Short: "Promote a participant's identity cluster to a durable person",
 	Long: `Create a durable person from a participant and its identity cluster, or
 return the person it already belongs to. <participant-id> is an id from
-the participants query in 'msgvault person --help'. Prints the person;
+'person lookup --address <email|phone>' or a participants query. Prints the person;
 --json prints it as JSON.`,
 	Example: `  msgvault person promote 1 --json`,
 	Args:    cobra.ExactArgs(1),
@@ -796,7 +798,7 @@ func init() {
 		personMergeCmd, personSplitCmd, personMergeHistoryCmd, personMergeShowCmd,
 		personMergeCandidateCmd, personNotesCmd,
 		newPersonFilesCommand(defaultPersonFilesCommandDeps()), personSearchCmd,
-		newPersonFactsCommand(), newPersonDirectoryCommand(), newPersonIdentitiesCommand())
+		newPersonFactsCommand(), newPersonDirectoryCommand(), newPersonLookupCommand(), newPersonIdentitiesCommand())
 	for _, command := range []*cobra.Command{
 		personPromoteCmd, personGetCmd, personListCmd, personSetDisplayNameCmd,
 		personTrackCmd, personUntrackCmd,

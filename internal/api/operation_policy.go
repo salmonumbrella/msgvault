@@ -24,6 +24,7 @@ var operationPolicies = map[string]OperationPolicy{
 	"backfillDocbankAttachments": {},
 	"enableLocalEmbeddings":      {},
 	"explainPersonTier":          {},
+	"lookupPerson":               {},
 	"findContactCandidates":      {},
 	"getDocbankAttachmentStatus": {},
 	"getEmbeddingStatus":         {},

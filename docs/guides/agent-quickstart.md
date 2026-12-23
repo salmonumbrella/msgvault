@@ -294,6 +294,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `export_eml` | read | — | owner-only |
 | `export_person_messages` | read | — | owner-only |
 | `find_chat` | read | — | owner-only |
+| `lookup_person` | read | — | owner-only |
 | `find_contact_candidates` | read | — | owner-only |
 | `find_kata_issues` | read | — | owner-only |
 | `find_similar_messages` | read | — | owner-only |
