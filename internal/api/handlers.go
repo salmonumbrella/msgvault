@@ -508,13 +508,14 @@ type hybridSearchTimings struct {
 }
 
 type similarSearchResponse struct {
-	SeedMessageID int64                   `json:"seed_message_id"`
-	Returned      int                     `json:"returned"`
-	Accelerator   string                  `json:"accelerator,omitempty"`
-	Generation    hybridGenerationSummary `json:"generation"`
-	TookMS        int64                   `json:"took_ms"`
-	Timings       similarSearchTimings    `json:"timings"`
-	Messages      []MessageSummary        `json:"messages"`
+	RankingLimitReached int                     `json:"ranking_limit_reached,omitzero"`
+	SeedMessageID       int64                   `json:"seed_message_id"`
+	Returned            int                     `json:"returned"`
+	Accelerator         string                  `json:"accelerator,omitempty"`
+	Generation          hybridGenerationSummary `json:"generation"`
+	TookMS              int64                   `json:"took_ms"`
+	Timings             similarSearchTimings    `json:"timings"`
+	Messages            []MessageSummary        `json:"messages"`
 }
 
 type similarSearchTimings struct {
@@ -1911,7 +1912,9 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 	if limit < 1 {
 		limit = 20
 	}
+	rankingLimitReached := 0
 	if maxPage := vectorCfg.Search.MaxPageSizeHybridClamp(); maxPage > 0 && limit > maxPage {
+		rankingLimitReached = maxPage
 		limit = maxPage
 	}
 
@@ -1954,11 +1957,15 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	seed, err := backend.LoadVector(ctx, seedID)
+	// Policy validation rejects missing or ineligible seeds before the vector lookup.
+	if errors.Is(err, store.ErrConversationPolicyStale) {
+		err = vector.ErrMessageNotEmbedded
+	}
 	if err == nil && excludeConversation {
 		var summaries []APIMessage
 		summaries, err = s.getMessagesSummariesByIDs(ctx, []int64{seedID})
 		if err == nil && len(summaries) == 0 {
-			err = errors.New("seed message not found")
+			err = vector.ErrMessageNotEmbedded
 		}
 		if err == nil {
 			filter.Exclude.ConversationIDs = []int64{summaries[0].ConversationID}
@@ -2044,10 +2051,14 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	hydrationDuration := time.Since(hydrationStarted)
 
+	if len(messages) < limit {
+		rankingLimitReached = 0
+	}
 	writeJSON(w, http.StatusOK, similarSearchResponse{
-		SeedMessageID: seedID,
-		Returned:      len(messages),
-		Accelerator:   searchMeta.Accelerator,
+		RankingLimitReached: rankingLimitReached,
+		SeedMessageID:       seedID,
+		Returned:            len(messages),
+		Accelerator:         searchMeta.Accelerator,
 		Generation: hybridGenerationSummary{
 			ID:          int64(active.ID),
 			Model:       active.Model,

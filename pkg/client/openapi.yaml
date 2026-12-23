@@ -17472,6 +17472,9 @@ components:
           items:
             $ref: "#/components/schemas/MessageSummary"
           type: array
+        ranking_limit_reached:
+          format: int64
+          type: integer
         returned:
           format: int64
           type: integer

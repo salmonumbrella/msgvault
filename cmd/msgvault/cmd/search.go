@@ -126,7 +126,22 @@ Examples:
 		}
 
 		similar := cmd.Flags().Changed("similar-to")
-		if !similar && queryStr == "" && searchAccount == "" && searchCollection == "" && len(searchMessageTypes) == 0 {
+		if similar {
+			if searchSimilarTo < 1 {
+				return usageErr(cmd, errors.New("--similar-to requires a positive message ID"))
+			}
+			if len(args) > 0 {
+				return usageErr(cmd, errors.New("--similar-to cannot be combined with query text"))
+			}
+			if len(searchMessageTypes) > 1 {
+				return usageErr(cmd, errors.New("--similar-to accepts only one --message-type"))
+			}
+			for _, name := range []string{"offset", "sort", "collection", "mode", "include-cold", "explain", "deletion-scope"} {
+				if cmd.Flags().Changed(name) {
+					return usageErr(cmd, fmt.Errorf("--similar-to cannot be combined with --%s", name))
+				}
+			}
+		} else if queryStr == "" && searchAccount == "" && searchCollection == "" && len(searchMessageTypes) == 0 {
 			return usageErr(cmd, errors.New("provide a search query or --account/--collection flag"))
 		}
 
@@ -175,7 +190,7 @@ Examples:
 		}
 
 		if similar {
-			return runSimilarSearch(cmd, args)
+			return runSimilarSearch(cmd)
 		}
 
 		// Reject known operators with invalid values (e.g. before:2025-13-45)
@@ -328,33 +343,10 @@ func runHTTPSearch(cmd *cobra.Command, queryStr string) (result error) {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Hint: more messages match; use --offset %d for the next page\n", searchOffset+len(resp.Results))
 		}()
 	}
-	// JSON mode must stay machine-parseable even with zero results:
-	// emit an empty array, never prose.
-	if searchJSON {
-		result = outputSearchResultsJSON(resp.Results)
-	} else if len(resp.Results) == 0 {
-		_, result = fmt.Println("No messages found.")
-	} else {
-		result = outputSearchResultsTable(resp.Results)
-	}
-	return result
+	return outputSearchResults(resp.Results)
 }
 
-func runSimilarSearch(cmd *cobra.Command, args []string) error {
-	if searchSimilarTo < 1 {
-		return usageErr(cmd, errors.New("--similar-to requires a positive message ID"))
-	}
-	if len(args) > 0 {
-		return usageErr(cmd, errors.New("--similar-to cannot be combined with query text"))
-	}
-	if len(searchMessageTypes) > 1 {
-		return usageErr(cmd, errors.New("--similar-to accepts only one --message-type"))
-	}
-	for _, name := range []string{"offset", "sort", "collection", "mode", "include-cold", "explain", "deletion-scope"} {
-		if cmd.Flags().Changed(name) {
-			return usageErr(cmd, fmt.Errorf("--similar-to cannot be combined with --%s", name))
-		}
-	}
+func runSimilarSearch(cmd *cobra.Command) error {
 	state := invocationFromCommand(cmd)
 	if state == nil {
 		return errors.New("invocation state is unavailable")
@@ -377,13 +369,24 @@ func runSimilarSearch(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if searchJSON {
-		return outputSearchResultsJSON(resp.Messages)
+	if resp.RankingLimitReached > 0 && !searchJSON {
+		defer fmt.Fprintln(cmd.ErrOrStderr(), "Hint: "+rankingLimitHint(resp.RankingLimitReached, 0))
 	}
-	return outputSearchResultsTable(resp.Messages)
+	return outputSearchResults(resp.Messages)
+}
+
+func outputSearchResults(results []query.MessageSummary) error {
+	if searchJSON {
+		return outputSearchResultsJSON(results)
+	}
+	return outputSearchResultsTable(results)
 }
 
 func outputSearchResultsTable(results []query.MessageSummary) error {
+	if len(results) == 0 {
+		_, err := fmt.Println("No messages found.")
+		return err
+	}
 	return writeSearchResultsTable(os.Stdout, results)
 }
 

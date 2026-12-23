@@ -17588,13 +17588,14 @@ func (s SettingsResponse) Validate() error {
 }
 
 type SimilarSearchResponse struct {
-	Accelerator   *string                 `json:"accelerator,omitzero"`
-	Generation    HybridGenerationSummary `json:"generation"`
-	Messages      []MessageSummary        `json:"messages" validate:"required"`
-	Returned      int64                   `json:"returned"`
-	SeedMessageID int64                   `json:"seed_message_id"`
-	Timings       SimilarSearchTimings    `json:"timings"`
-	TookMs        int64                   `json:"took_ms"`
+	Accelerator         *string                 `json:"accelerator,omitzero"`
+	Generation          HybridGenerationSummary `json:"generation"`
+	Messages            []MessageSummary        `json:"messages" validate:"required"`
+	RankingLimitReached *int64                  `json:"ranking_limit_reached,omitempty"`
+	Returned            int64                   `json:"returned"`
+	SeedMessageID       int64                   `json:"seed_message_id"`
+	Timings             SimilarSearchTimings    `json:"timings"`
+	TookMs              int64                   `json:"took_ms"`
 }
 
 func (s SimilarSearchResponse) Validate() error {

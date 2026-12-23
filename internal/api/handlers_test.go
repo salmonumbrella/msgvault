@@ -8116,7 +8116,7 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
-	store := &mockStore{
+	archive := &mockStore{
 		messages: []APIMessage{
 			{ID: 1, ConversationID: 42, Subject: "seed", From: "seed@example.com", Snippet: "..."},
 			{ID: 2, Subject: "second", From: "a@example.com", Snippet: "..."},
@@ -8124,6 +8124,7 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 		},
 	}
 	cfg := vector.Config{
+		Search:     vector.SearchConfig{MaxPageSizeHybrid: new(2)},
 		Embeddings: vector.EmbeddingsConfig{Model: "fake", Dimension: 4},
 	}
 	backend := &fakeVectorBackend{
@@ -8140,13 +8141,13 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	}
 	srv := NewServerWithOptions(ServerOptions{
 		Config:    &config.Config{Server: config.ServerConfig{APIPort: 8080}},
-		Store:     store,
+		Store:     archive,
 		VectorCfg: cfg,
 		Backend:   backend,
 		Logger:    testLogger(),
 	})
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=1&limit=2&message_type=sms&has_attachment=true", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=1&limit=200&message_type=sms&has_attachment=true", nil)
 	w := httptest.NewRecorder()
 	srv.Router().ServeHTTP(w, req)
 
@@ -8154,19 +8155,13 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	assert.Equal([]string{"sms"}, backend.searchFilter.MessageTypes, "message types")
 	require.NotNil(backend.searchFilter.HasAttachment, "has attachment filter")
 	assert.True(*backend.searchFilter.HasAttachment, "has attachment filter")
-	assert.Equal(int32(1), store.getSummariesByIDsCalls.Load(), "bulk hydration calls")
-	assert.Equal([]int64{2, 3}, store.getSummariesByIDsLastIDs, "hydrated ids")
+	assert.Equal(int32(1), archive.getSummariesByIDsCalls.Load(), "bulk hydration calls")
+	assert.Equal([]int64{2, 3}, archive.getSummariesByIDsLastIDs, "hydrated ids")
 
-	var resp struct {
-		SeedMessageID int64 `json:"seed_message_id"`
-		Returned      int   `json:"returned"`
-		Generation    struct {
-			ID int64 `json:"id"`
-		} `json:"generation"`
-		Messages []MessageSummary `json:"messages"`
-	}
+	var resp similarSearchResponse
 	require.NoError(json.NewDecoder(w.Body).Decode(&resp), "decode")
 	assert.Equal(int64(1), resp.SeedMessageID, "seed_message_id")
+	assert.Equal(2, resp.RankingLimitReached)
 	assert.Equal(2, resp.Returned, "returned")
 	assert.Equal(int64(7), resp.Generation.ID, "generation id")
 	require.Len(resp.Messages, 2, "messages")
@@ -8178,11 +8173,13 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	srv.Router().ServeHTTP(w, req)
 	require.Equal(http.StatusOK, w.Code, w.Body.String())
 	assert.Equal([]int64{42}, backend.searchFilter.Exclude.ConversationIDs)
-	backend.loadErr = fmt.Errorf("missing: %w", vector.ErrMessageNotEmbedded)
-	w = httptest.NewRecorder()
-	srv.Router().ServeHTTP(w, req)
-	require.Equal(http.StatusNotFound, w.Code)
-	assert.Contains(w.Body.String(), "message_not_embedded")
+	for _, cause := range []error{vector.ErrMessageNotEmbedded, store.ErrConversationPolicyStale} {
+		backend.loadErr = fmt.Errorf("missing: %w", cause)
+		w = httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, req)
+		require.Equal(http.StatusNotFound, w.Code)
+		assert.Contains(w.Body.String(), "message_not_embedded")
+	}
 }
 
 func TestHandleSimilarSearchHasAttachmentFalseDoesNotFilter(t *testing.T) {

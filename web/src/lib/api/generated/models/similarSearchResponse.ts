@@ -9,6 +9,7 @@ export interface SimilarSearchResponse {
   accelerator?: string;
   generation: HybridGenerationSummary;
   messages: MessageSummary[];
+  ranking_limit_reached?: number;
   returned: number;
   seed_message_id: number;
   timings: SimilarSearchTimings;

@@ -280,13 +280,14 @@ type SimilarSearchTimings struct {
 }
 
 type SimilarSearch struct {
-	SeedMessageID int64
-	Returned      int
-	Accelerator   string
-	Generation    CLIHybridGeneration
-	TookMS        int64
-	Timings       SimilarSearchTimings
-	Messages      []query.MessageSummary
+	RankingLimitReached int
+	SeedMessageID       int64
+	Returned            int
+	Accelerator         string
+	Generation          CLIHybridGeneration
+	TookMS              int64
+	Timings             SimilarSearchTimings
+	Messages            []query.MessageSummary
 }
 
 type CLIAccount struct {
@@ -1023,9 +1024,10 @@ func (c *Client) FindSimilarMessages(
 		accelerator = *resp.JSON200.Accelerator
 	}
 	return &SimilarSearch{
-		SeedMessageID: resp.JSON200.SeedMessageID,
-		Returned:      int(resp.JSON200.Returned),
-		Accelerator:   accelerator,
+		RankingLimitReached: intValue(resp.JSON200.RankingLimitReached),
+		SeedMessageID:       resp.JSON200.SeedMessageID,
+		Returned:            int(resp.JSON200.Returned),
+		Accelerator:         accelerator,
 		Generation: CLIHybridGeneration{
 			ID:          resp.JSON200.Generation.ID,
 			Model:       resp.JSON200.Generation.Model,
