@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,6 +177,19 @@ func TestNativeEventsProtocolVersionAndWriteGating(t *testing.T) {
 	assert.Equal(t, "HeaderMismatch", errResp.Error.Message)
 	assert.Equal(t, "Mcp-Name", errResp.Error.Data["header"])
 
+	for kind, args := range map[string]mcpevents.MCPEventsArguments{"person": {PersonID: 7}, "source": {SourceID: 7}} {
+		backend.subErr = &mcpevents.Error{Status: http.StatusNotFound, Reason: kind}
+		body := strings.Replace(subReq, "conversation_id", kind+"_id", 1)
+		rec := postModernMCP(t, writeHandler, "2026-07-28", "events/subscribe", mcpevents.EventName, body)
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &errResp))
+		assert.Equal(t, codeNotFound, errResp.Error.Code)
+		assert.Equal(t, kind, errResp.Error.Data["kind"])
+		assert.Equal(t, args, backend.subCalls[len(backend.subCalls)-1].Arguments)
+		body = strings.Replace(unsubReq, "conversation_id", kind+"_id", 1)
+		rec = postModernMCP(t, writeHandler, "2026-07-28", "events/unsubscribe", mcpevents.EventName, body)
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, args, backend.unsubCalls[len(backend.unsubCalls)-1].Arguments)
+	}
 	// Disabled daemon maps to SEP-3415 -32023 NotFound on subscribe.
 	backend.subErr = &mcpevents.Error{Status: http.StatusServiceUnavailable, Reason: "disabled"}
 	disabledRec := postModernMCP(t, writeHandler, "2026-07-28", "events/subscribe", mcpevents.EventName, subReq)

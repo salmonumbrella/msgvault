@@ -8093,8 +8093,10 @@ func (m MCPCapabilities) Validate() error {
 }
 
 type MCPEventsArguments struct {
-	ConversationID int64 `json:"conversation_id"`
-	IncomingOnly   *bool `json:"incoming_only,omitempty"`
+	ConversationID *int64 `json:"conversation_id,omitempty"`
+	IncomingOnly   *bool  `json:"incoming_only,omitempty"`
+	PersonID       *int64 `json:"person_id,omitempty"`
+	SourceID       *int64 `json:"source_id,omitempty"`
 }
 
 type MCPEventsDelivery struct {

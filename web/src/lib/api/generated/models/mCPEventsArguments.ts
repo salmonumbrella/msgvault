@@ -3,6 +3,8 @@
  */
 
 export interface MCPEventsArguments {
-  conversation_id: number;
+  conversation_id?: number;
   incoming_only?: boolean;
+  person_id?: number;
+  source_id?: number;
 }

@@ -18,11 +18,8 @@ func (c *Client) MCPEventsSubscribe(ctx context.Context, req mcpevents.MCPEvents
 	resp, err := apiResponseWithErrorDecoder(c, func(client *apiclient.Client) (*generated.McpEventsSubscribeResp, error) {
 		return client.McpEventsSubscribeWithResponse(ctx, &generated.McpEventsSubscribeRequestOptions{
 			Body: &generated.McpEventsSubscribeBody{
-				Name: req.Name,
-				Arguments: generated.MCPEventsArguments{
-					ConversationID: req.Arguments.ConversationID,
-					IncomingOnly:   req.Arguments.IncomingOnly,
-				},
+				Name:      req.Name,
+				Arguments: eventArguments(req.Arguments),
 				Delivery: generated.MCPEventsDelivery{
 					Mode:   &mode,
 					URL:    req.Delivery.URL,
@@ -54,11 +51,8 @@ func (c *Client) MCPEventsUnsubscribe(ctx context.Context, req mcpevents.MCPEven
 	_, err := apiResponseWithErrorDecoder(c, func(client *apiclient.Client) (*generated.McpEventsUnsubscribeResp, error) {
 		return client.McpEventsUnsubscribeWithResponse(ctx, &generated.McpEventsUnsubscribeRequestOptions{
 			Body: &generated.McpEventsUnsubscribeBody{
-				Name: req.Name,
-				Arguments: generated.MCPEventsArguments{
-					ConversationID: req.Arguments.ConversationID,
-					IncomingOnly:   req.Arguments.IncomingOnly,
-				},
+				Name:      req.Name,
+				Arguments: eventArguments(req.Arguments),
 				Delivery: generated.MCPEventsDelivery{
 					Mode: mode,
 					URL:  req.Delivery.URL,
@@ -88,4 +82,19 @@ func decodeMCPEventsError(status int, body []byte) error {
 	default:
 		return &mcpevents.Error{Status: http.StatusServiceUnavailable, Reason: "daemon_unavailable"}
 	}
+}
+
+func eventArguments(a mcpevents.MCPEventsArguments) generated.MCPEventsArguments {
+	var args generated.MCPEventsArguments
+	args.IncomingOnly = a.IncomingOnly
+	if a.ConversationID != 0 {
+		args.ConversationID = &a.ConversationID
+	}
+	if a.PersonID != 0 {
+		args.PersonID = &a.PersonID
+	}
+	if a.SourceID != 0 {
+		args.SourceID = &a.SourceID
+	}
+	return args
 }

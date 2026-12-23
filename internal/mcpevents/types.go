@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,10 +41,25 @@ func (e *Error) Error() string { return "MCP Events: " + e.Reason }
 
 func failure(status int, reason string) error { return &Error{Status: status, Reason: reason} }
 
-// MCPEventsArguments selects one archived conversation for change pings.
+// MCPEventsArguments selects one conversation, sender profile or source for change pings.
 type MCPEventsArguments struct {
-	ConversationID int64 `json:"conversation_id"`
+	ConversationID int64 `json:"conversation_id,omitzero"`
+	PersonID       int64 `json:"person_id,omitzero"`
+	SourceID       int64 `json:"source_id,omitzero"`
 	IncomingOnly   *bool `json:"incoming_only,omitempty"`
+}
+
+// Keep the original unprefixed key for existing conversation subscriptions.
+func (a MCPEventsArguments) selectorKey() string {
+	switch {
+	case a.ConversationID > 0 && a.PersonID == 0 && a.SourceID == 0:
+		return strconv.FormatInt(a.ConversationID, 10)
+	case a.PersonID > 0 && a.ConversationID == 0 && a.SourceID == 0:
+		return "person:" + strconv.FormatInt(a.PersonID, 10)
+	case a.SourceID > 0 && a.ConversationID == 0 && a.PersonID == 0:
+		return "source:" + strconv.FormatInt(a.SourceID, 10)
+	}
+	return ""
 }
 
 // Incoming reports whether owner-sent messages are excluded (default true).
@@ -93,18 +109,24 @@ type Definition struct {
 func Definitions() []Definition {
 	return []Definition{{
 		Name:        EventName,
-		Description: "Signed content-free ping when new or updated recent messages appear in a subscribed conversation. Read list_changes with your own cursor after a ping.",
+		Description: "Signed content-free ping when new or updated recent messages appear in a conversation, from a person, or in a source. Read list_changes with your own cursor after a ping.",
 		Delivery:    []string{"webhook"},
 		InputSchema: map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
-			"required":             []string{"conversation_id"},
+			"oneOf": []map[string]any{
+				{"required": []string{"conversation_id"}},
+				{"required": []string{"person_id"}},
+				{"required": []string{"source_id"}},
+			},
 			"properties": map[string]any{
 				"conversation_id": map[string]any{
 					"type":        "integer",
 					"minimum":     1,
 					"description": "Archived conversation ID to watch.",
 				},
+				"person_id": map[string]any{"type": "integer", "minimum": 1, "description": "Person whose linked identities send the messages."},
+				"source_id": map[string]any{"type": "integer", "minimum": 1, "description": "Archived source ID to watch."},
 				"incoming_only": map[string]any{
 					"type":        "boolean",
 					"default":     true,
@@ -181,7 +203,7 @@ func validateTarget(name string, args MCPEventsArguments, delivery MCPEventsDeli
 	if name != EventName {
 		return failure(http.StatusNotFound, "event")
 	}
-	if args.ConversationID <= 0 {
+	if args.selectorKey() == "" {
 		return failure(http.StatusBadRequest, "invalid_arguments")
 	}
 	if delivery.Mode != "" && delivery.Mode != "webhook" {

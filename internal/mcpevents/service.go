@@ -45,6 +45,10 @@ const (
 
 // Store is the read-only archive dependency for MCP Events.
 type Store interface {
+	GetPersonContext(context.Context, int64) (*store.Person, error)
+	GetPersonByUIDContext(context.Context, string) (*store.Person, error)
+	ListPersonUIDsContext(context.Context, int64) ([]string, error)
+	GetSourceByIDContext(context.Context, int64) (*store.Source, error)
 	ListChangedMessages(ctx context.Context, cursor store.ChangedMessagesCursor, limit int) (store.ChangedMessagePage, error)
 	ConversationExistsContext(ctx context.Context, conversationID int64) (bool, error)
 }
@@ -75,7 +79,10 @@ type stateFile struct {
 
 type persistedSubscription struct {
 	ID             string    `json:"id"`
-	ConversationID int64     `json:"conversation_id"`
+	ConversationID int64     `json:"conversation_id,omitzero"`
+	PersonID       int64     `json:"person_id,omitzero"`
+	PersonUID      string    `json:"person_uid,omitzero"`
+	SourceID       int64     `json:"source_id,omitzero"`
 	IncomingOnly   bool      `json:"incoming_only"`
 	URL            string    `json:"url"`
 	Secret         []byte    `json:"secret"`
@@ -92,6 +99,7 @@ type subscription struct {
 	persistedSubscription
 
 	// In-memory delivery, scan-start, and rotation state (never persisted).
+	participants  []int64
 	startAt       time.Time
 	prevSecret    []byte
 	prevUntil     time.Time
@@ -220,10 +228,10 @@ func (s *Service) currentTime() time.Time {
 	return time.Now().UTC()
 }
 
-func subscriptionID(conversationID int64, incomingOnly bool, endpoint string) string {
+func subscriptionID(key string, incomingOnly bool, endpoint string) string {
 	sum := sha256.Sum256([]byte(
 		EventName + "\x00" +
-			strconv.FormatInt(conversationID, 10) + "\x00" +
+			key + "\x00" +
 			strconv.FormatBool(incomingOnly) + "\x00" +
 			endpoint,
 	))
@@ -265,13 +273,14 @@ func (s *Service) loadState() error {
 	}
 	now := s.currentTime()
 	for _, item := range persisted.Subscriptions {
-		if !now.Before(item.ExpiresAt) || item.ConversationID <= 0 || item.URL == "" {
+		key := (MCPEventsArguments{ConversationID: item.ConversationID, PersonID: item.PersonID, SourceID: item.SourceID}).selectorKey()
+		if !now.Before(item.ExpiresAt) || key == "" || item.URL == "" {
 			continue
 		}
 		if ValidateCallbackURL(item.URL) != nil || len(item.Secret) < 24 || len(item.Secret) > 64 {
 			continue
 		}
-		item.ID = subscriptionID(item.ConversationID, item.IncomingOnly, item.URL)
+		item.ID = subscriptionID(key, item.IncomingOnly, item.URL)
 		item.ExpiresAt = item.ExpiresAt.UTC()
 		s.subs[item.ID] = &subscription{persistedSubscription: item}
 	}
@@ -398,7 +407,7 @@ func (s *Service) Subscribe(ctx context.Context, req MCPEventsSubscribeRequest) 
 		return zero, err
 	}
 	incoming := req.Arguments.Incoming()
-	id := subscriptionID(req.Arguments.ConversationID, incoming, req.Delivery.URL)
+	id := subscriptionID(req.Arguments.selectorKey(), incoming, req.Delivery.URL)
 
 	// Fast path: check for existing active subscription (refresh) or cap exhaustion.
 	s.mu.Lock()
@@ -420,13 +429,34 @@ func (s *Service) Subscribe(ctx context.Context, req MCPEventsSubscribeRequest) 
 	}
 	s.mu.Unlock()
 
-	// Validate conversation existence and capture archive head outside the lock.
-	exists, err := s.store.ConversationExistsContext(ctx, req.Arguments.ConversationID)
+	// Resolve new targets before sending a challenge. Refreshes keep the original ID.
+	var uid string
+	var participants []int64
+	args := req.Arguments
+	switch {
+	case args.PersonID != 0:
+		var person *store.Person
+		person, err = s.store.GetPersonContext(ctx, args.PersonID)
+		if errors.Is(err, store.ErrPersonNotFound) {
+			return zero, failure(http.StatusNotFound, "person")
+		}
+		if err == nil {
+			uid, participants = person.VCardUID, person.ParticipantIDs
+		}
+	case args.SourceID != 0:
+		_, err = s.store.GetSourceByIDContext(ctx, args.SourceID)
+		if errors.Is(err, store.ErrSourceNotFound) {
+			return zero, failure(http.StatusNotFound, "source")
+		}
+	default:
+		var exists bool
+		exists, err = s.store.ConversationExistsContext(ctx, args.ConversationID)
+		if err == nil && !exists {
+			return zero, failure(http.StatusNotFound, "conversation")
+		}
+	}
 	if err != nil {
 		return zero, failure(http.StatusServiceUnavailable, "store_unavailable")
-	}
-	if !exists {
-		return zero, failure(http.StatusNotFound, "conversation")
 	}
 	headPage, err := s.store.ListChangedMessages(ctx, store.ChangedMessagesCursor{}, 1)
 	if err != nil || headPage.CompleteThrough.IsZero() {
@@ -456,13 +486,19 @@ func (s *Service) Subscribe(ctx context.Context, req MCPEventsSubscribeRequest) 
 		return zero, failure(http.StatusTooManyRequests, "subscriptions")
 	}
 	sub := &subscription{
-		ID:             id,
-		ConversationID: req.Arguments.ConversationID,
-		IncomingOnly:   incoming,
-		URL:            req.Delivery.URL,
-		Secret:         secret,
-		ExpiresAt:      now.Add(ttl).UTC(),
-		startAt:        headPage.CompleteThrough,
+		persistedSubscription: persistedSubscription{
+			ID:             id,
+			PersonID:       req.Arguments.PersonID,
+			PersonUID:      uid,
+			SourceID:       req.Arguments.SourceID,
+			ConversationID: req.Arguments.ConversationID,
+			IncomingOnly:   incoming,
+			URL:            req.Delivery.URL,
+			Secret:         secret,
+			ExpiresAt:      now.Add(ttl).UTC(),
+		},
+		participants: participants,
+		startAt:      headPage.CompleteThrough,
 	}
 	s.subs[id] = sub
 	err = s.commitLocked(func() { delete(s.subs, id) })
@@ -489,7 +525,7 @@ func (s *Service) Unsubscribe(ctx context.Context, req MCPEventsUnsubscribeReque
 	if err := validateUnsubscribe(req); err != nil {
 		return err
 	}
-	id := subscriptionID(req.Arguments.ConversationID, req.Arguments.Incoming(), req.Delivery.URL)
+	id := subscriptionID(req.Arguments.selectorKey(), req.Arguments.Incoming(), req.Delivery.URL)
 	s.mu.Lock()
 	defer func() {
 		// Use WithoutCancel so a client disconnecting after removal still updates the daemon idle hold.
@@ -612,6 +648,9 @@ func (s *Service) scanArchive(ctx context.Context, initialized bool, cursor stor
 		hasMore := len(page.Messages) > s.scanBatch
 		nextCursor := cursor
 		if examined > 0 {
+			if err := s.refreshPeople(ctx); err != nil {
+				return err
+			}
 			last := page.Messages[examined-1]
 			nextCursor = store.ChangedMessagesAfter(last.ContentChangedAt, last.ID)
 		}
@@ -643,7 +682,7 @@ func (s *Service) scanArchive(ctx context.Context, initialized bool, cursor stor
 				if !sub.startAt.IsZero() && msg.ContentChangedAt.Before(sub.startAt) {
 					continue
 				}
-				if sub.ConversationID != msg.ConversationID || (sub.IncomingOnly && msg.IsFromMe) {
+				if !sub.matches(msg) {
 					continue
 				}
 				if sub.pending == nil {
@@ -661,6 +700,68 @@ func (s *Service) scanArchive(ctx context.Context, initialized bool, cursor stor
 		}
 	}
 	return nil
+}
+
+func (sub *subscription) matches(msg store.ChangedMessage) bool {
+	if sub.IncomingOnly && msg.IsFromMe {
+		return false
+	}
+	switch {
+	case sub.PersonID != 0:
+		return slices.Contains(sub.participants, msg.SenderID)
+	case sub.SourceID != 0:
+		return sub.SourceID == msg.SourceID
+	default:
+		return sub.ConversationID == msg.ConversationID
+	}
+}
+
+// Snapshot immutable targets so store reads never hold the subscription lock.
+func (s *Service) refreshPeople(ctx context.Context) error {
+	s.mu.Lock()
+	type watch struct {
+		sub *subscription
+		id  int64
+		uid string
+	}
+	var people []watch
+	for _, sub := range s.subs {
+		if sub.PersonID != 0 {
+			people = append(people, watch{sub, sub.PersonID, sub.PersonUID})
+		}
+	}
+	s.mu.Unlock()
+	for _, w := range people {
+		ids, err := s.personParticipants(ctx, w.id, w.uid)
+		if errors.Is(err, store.ErrPersonNotFound) || errors.Is(err, store.ErrPersonUIDAmbiguous) {
+			ids = nil
+		} else if err != nil {
+			return err
+		}
+		s.mu.Lock()
+		w.sub.participants = ids
+		s.mu.Unlock()
+	}
+	return nil
+}
+
+func (s *Service) personParticipants(ctx context.Context, id int64, uid string) ([]int64, error) {
+	person, err := s.store.GetPersonContext(ctx, id)
+	if errors.Is(err, store.ErrPersonNotFound) && uid != "" {
+		person, err = s.store.GetPersonByUIDContext(ctx, uid)
+		if err != nil {
+			return nil, err
+		}
+		// CardDAV card UIDs can be reused. Only follow a recorded merge alias.
+		uids, err := s.store.ListPersonUIDsContext(ctx, person.ID)
+		if err != nil || !slices.Contains(uids, uid) {
+			return nil, err
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return person.ParticipantIDs, nil
 }
 
 // isRecentLiveMessage keeps historical imports and deletions silent.
