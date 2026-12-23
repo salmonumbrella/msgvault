@@ -363,11 +363,11 @@ func writeSearchResultsTableWidth(out io.Writer, results []query.MessageSummary,
 		}
 		if hasChat {
 			// An email thread title only repeats the subject.
-			chat := ""
+			chat := "-"
 			if !store.IsEmailMessageType(msg.MessageType) {
-				chat = normalizeSearchTableText(msg.ConversationTitle)
+				chat = cmp.Or(normalizeSearchTableText(msg.ConversationTitle), fmt.Sprintf("#%d", msg.ConversationID))
 			}
-			row = append(row, searchTableCell{text: cmp.Or(chat, "-")})
+			row = append(row, searchTableCell{text: chat})
 		}
 		row = append(row, searchTableCell{text: formatSummarySize(msg.SizeEstimate)})
 		if states != nil {

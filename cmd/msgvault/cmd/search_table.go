@@ -113,10 +113,10 @@ func writeSearchTable(out io.Writer, headers []string, rows [][]searchTableCell,
 		}
 		available := width - fixed
 		if chatIndex >= 0 {
-			// A quarter of the space, or more when FROM and SUBJECT leave it unused.
-			spare := available - widths[2] - widths[3]
-			widths[chatIndex] = max(4, min(widths[chatIndex], 30, max(available/4, spare)))
+			widths[chatIndex] = max(4, min(widths[chatIndex], 30, available/4))
 			available -= widths[chatIndex]
+			// FROM gives way to the text: a quarter, or what SUBJECT leaves unused.
+			widths[2] = min(widths[2], max(available/4, available-widths[3]))
 		}
 		if snippetIndex < 0 {
 			widths[2] = max(4, min(widths[2], 30, available-7))

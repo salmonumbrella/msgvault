@@ -72,36 +72,44 @@ func TestSemanticJSONIncludesSearchContext(t *testing.T) {
 	assert.Equal([]any{"plan.pdf"}, got.Results[0]["attachment_names"])
 }
 
+// runRemoteSearchJSON runs `search <term> --json` against a server that
+// answers with response.
+func runRemoteSearchJSON(t *testing.T, term string, response map[string]any) (stdout, stderr string) {
+	t.Helper()
+	resetSearchFlags()
+	t.Cleanup(resetSearchFlags)
+	cfg := &config.Config{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.NewEncoder(w).Encode(response))
+	}))
+	t.Cleanup(srv.Close)
+	cfg.Remote.URL = srv.URL
+	cfg.Remote.AllowInsecure = true
+	root := newTestRootCmd()
+	root.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
+	root.AddCommand(searchCmd)
+	var errOut bytes.Buffer
+	root.SetErr(&errOut)
+	root.SetArgs([]string{"search", term, "--json"})
+	done := captureStdout(t)
+	err := root.Execute()
+	stdout = done()
+	require.NoError(t, err)
+	return stdout, errOut.String()
+}
+
 func TestSearchHintStaysOnStderr(t *testing.T) {
 	for _, active := range []bool{false, true} {
 		t.Run(strconv.FormatBool(active), func(t *testing.T) {
 			assert := assert.New(t)
 
-			resetSearchFlags()
-			t.Cleanup(resetSearchFlags)
-			cfg := &config.Config{}
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				assert.NoError(json.NewEncoder(w).Encode(map[string]any{"results": []any{}, "hybrid_available": active}))
-			}))
-			t.Cleanup(srv.Close)
-			cfg.Remote.URL = srv.URL
-			cfg.Remote.AllowInsecure = true
-			root := newTestRootCmd()
-			root.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
-			root.AddCommand(searchCmd)
-			var stderr bytes.Buffer
-			root.SetErr(&stderr)
-			root.SetArgs([]string{"search", "intent", "--json"})
-			done := captureStdout(t)
-			err := root.Execute()
-			out := done()
-			require.NoError(t, err)
+			out, stderr := runRemoteSearchJSON(t, "intent", map[string]any{"results": []any{}, "hybrid_available": active})
 			assert.JSONEq("[]", out)
 			if active {
-				assert.Contains(stderr.String(), "--mode hybrid")
+				assert.Contains(stderr, "--mode hybrid")
 			} else {
-				assert.Empty(stderr.String())
+				assert.Empty(stderr)
 			}
 		})
 	}
@@ -111,27 +119,10 @@ func TestSearchJSONSaysWhichChat(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	resetSearchFlags()
-	t.Cleanup(resetSearchFlags)
-	cfg := &config.Config{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		assert.NoError(json.NewEncoder(w).Encode(map[string]any{"results": []query.MessageSummary{
-			{ID: 1, MessageType: "imessage", ConversationTitle: "Hiking group"},
-			{ID: 2},
-		}}))
-	}))
-	t.Cleanup(srv.Close)
-	cfg.Remote.URL = srv.URL
-	cfg.Remote.AllowInsecure = true
-	root := newTestRootCmd()
-	root.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
-	root.AddCommand(searchCmd)
-	root.SetArgs([]string{"search", "hiking", "--json"})
-	done := captureStdout(t)
-	err := root.Execute()
-	out := done()
-	require.NoError(err)
+	out, _ := runRemoteSearchJSON(t, "hiking", map[string]any{"results": []query.MessageSummary{
+		{ID: 1, MessageType: "imessage", ConversationTitle: "Hiking group"},
+		{ID: 2},
+	}})
 
 	var rows []map[string]any
 	require.NoError(json.Unmarshal([]byte(out), &rows))

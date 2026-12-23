@@ -4055,10 +4055,10 @@ message sizes appear as `-`.
 
 In newer `main` builds, full-text tables add a `CHAT` column between `SUBJECT`
 and `SIZE` when any result on the page is not email. It shows the conversation
-title, or `-` for email and for conversations without a title. Terminal tables
-shorten long titles to fit, while redirected or piped output keeps them whole. A
-page with only email has no `CHAT` column, and neither do vector and hybrid
-tables.
+title, `#` and the conversation ID for a chat without a title, or `-` for email.
+Terminal tables shorten long titles to fit, while redirected or piped output
+keeps them whole. A page with only email has no `CHAT` column, and neither do
+vector and hybrid tables.
 
 With `--json`, each result includes `web_url` when the selected daemon can
 provide a browser link for that message.

@@ -317,7 +317,7 @@ See the [API contract](../api-server.md#media-transcript-search) for attachment 
 
 ## Read matches and conversations
 
-In newer `main` builds, full-text search shows which chat a result is in. When any result on the page is not email, the table adds a `CHAT` column with the conversation title. With `--json`, every full-text result includes `conversation_title` and `message_type`. Vector and hybrid search do not have the column or these fields. See the [CLI reference](../cli-reference.md#search) for details.
+In newer `main` builds, full-text search shows which chat a result is in. When any result on the page is not email, the table adds a `CHAT` column with the conversation title, or `#` and the conversation ID for a chat without one. With `--json`, every full-text result includes `conversation_title` and `message_type`. Vector and hybrid search do not have the column or these fields. See the [CLI reference](../cli-reference.md#search) for details.
 
 Pass `--snippet` to add a context column without changing the default table. SQLite uses a full-text index excerpt when one is available, while other backends and semantic searches use the stored message preview. Snippets break on Unicode character boundaries. JSON output keeps `snippet` as the stored preview, adds optional `match_snippet` for SQLite query-specific context, and includes available attachment names, attachment counts, and `conversation_id`.
 
