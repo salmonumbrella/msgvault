@@ -238,7 +238,8 @@ func TestSetupWithGoogleCredentialsPrintsGmailSteps(t *testing.T) {
 
 	home, out := runSetupForTest(t, secretsPath+"\n\nn\n")
 
-	assert.Contains(out, "add-account")
+	assert.Contains(out, "msgvault add-account you@example.com\n\n  2. Sync your emails:\n     msgvault sync-full you@example.com\n")
+	assert.NotContains(out, "export-token")
 	data, err := os.ReadFile(filepath.Join(home, "config.toml"))
 	require.NoError(err, "setup should save config.toml")
 	assert.Contains(string(data), "client_secret.json")
@@ -322,13 +323,13 @@ func TestPrintSetupNextStepsExportNeedsBundledSecrets(t *testing.T) {
 
 	var withSecrets bytes.Buffer
 	printSetupNextSteps(&withSecrets, "msgvault add-account you@example.com", true, true, false, "")
-	assert.Contains(withSecrets.String(), "msgvault export-token")
+	assert.Regexp("(?s)msgvault add-account you@example.com --local\n.*msgvault export-token you@example.com\n.*msgvault sync-full you@example.com", withSecrets.String())
 
 	var namedOnly bytes.Buffer
 	printSetupNextSteps(&namedOnly, named, true, false, false, "work")
-	assert.Contains(namedOnly.String(), "msgvault export-token")
+	assert.Contains(namedOnly.String(), named+" --local\n")
 	assert.Contains(namedOnly.String(), "Configure the same OAuth app")
-	assert.Contains(namedOnly.String(), "On the NAS, after token upload, bind the account to this app with:\n     msgvault add-account you@example.com --oauth-app 'work'")
+	assert.Contains(namedOnly.String(), "msgvault export-token you@example.com\n\n     On the NAS, after token upload, bind the account to this app with:\n     "+named+"\n\n  3. Sync your emails:")
 }
 
 func TestSetupUsesServiceAccountForSelectedCredential(t *testing.T) {
@@ -353,7 +354,8 @@ func TestPrintSetupNextStepsServiceAccountDoesNotExportToken(t *testing.T) {
 	var output bytes.Buffer
 	printSetupNextSteps(&output, "msgvault add-account you@example.com", true, false, true, "")
 
-	assert.Contains(t, output.String(), "service-account key")
+	assert.Regexp(t, "(?s)service-account key.*msgvault add-account you@example.com.*msgvault sync-full you@example.com", output.String())
+	assert.NotContains(t, output.String(), "--local")
 	assert.Contains(t, output.String(), "mint tokens on demand")
 	assert.NotContains(t, output.String(), "msgvault export-token")
 }

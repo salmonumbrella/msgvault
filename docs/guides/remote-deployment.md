@@ -144,10 +144,10 @@ See [Platform Notes](#platform-notes) for paths specific to Synology, QNAP, and 
 
 Repeat these steps for each mailbox:
 
-1. Add the account locally on a machine with a browser:
+1. Sign in on the computer with a browser. If you configured a remote server in `msgvault setup`, `--local` keeps sign-in and the token on this computer so `export-token` can read it:
 
     ```bash
-    msgvault add-account you@gmail.com
+    msgvault add-account you@gmail.com --local
     ```
 
 2. Export the token to the remote endpoint:
@@ -218,7 +218,7 @@ curl -H "X-API-Key: YOUR_API_KEY" http://remote-host:8080/api/v1/scheduler/statu
 ```
 
 !!! tip "Archive Google Calendar too"
-    The same headless-token workflow archives Google Calendar. Authorize with `msgvault add-calendar you@gmail.com` on a machine with a browser, copy the token to the server (it now carries Gmail and Calendar), then add a `[[gcal]]` entry with a cron `schedule` so the daemon syncs it. See [Google Calendar](/docs/usage/calendar/).
+    The same headless-token workflow archives Google Calendar. Authorize with `msgvault add-calendar you@gmail.com --local` on a machine with a browser, copy the token to the server (it now carries Gmail and Calendar), then add a `[[gcal]]` entry with a cron `schedule` so the daemon syncs it. See [Google Calendar](/docs/usage/calendar/).
 
 After setup, your data directory looks like this:
 

@@ -82,7 +82,7 @@ If an operation needs any other environment variable, such as a proxy setting, e
 
 `add-account`, `add-o365`, `add-teams`, and `add-synctech-sms-drive` run their browser authorization in your terminal's process *before* handing off to the daemon, so the consent screen opens in your local browser as before.
 
-When a `[remote]` server is configured, tokens live on the remote host, so authorization happens there, matching pre-daemon remote behavior. For headless remote setups, keep using `add-account --headless` or `msgvault export-token` to push a locally minted token to the server (see [Remote Deployment](/docs/guides/remote-deployment/)).
+When a `[remote]` server is configured, tokens live on the remote host, so authorization happens there, matching pre-daemon remote behavior. For a headless Gmail server, run `msgvault add-account you@gmail.com --local` on the computer with a browser, then run `msgvault export-token you@gmail.com` to upload the token. For manual copy instructions, run `msgvault add-account you@gmail.com --headless` on the server. See [Remote Deployment](/docs/guides/remote-deployment/).
 
 ## Gotcha: `--local` means "local daemon"
 
