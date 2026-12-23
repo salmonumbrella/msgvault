@@ -15,6 +15,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // RebindPostgreSQL converts `?` placeholders in query to PostgreSQL
@@ -167,8 +169,36 @@ func PostgreSQLSearchExcludeClauses(terms []string, bodyOnly bool, bind func(any
 	return clauses
 }
 
+// nextFTSRune returns the search rune and its width in the original text.
+// Like unicode61 remove_diacritics=1, keep precomposed letters with
+// multiple accents and leave non-Latin letters alone. Consume combining
+// accents with their Latin base so excerpt spans include the original marks.
+func nextFTSRune(s string) (rune, int) {
+	r, size := utf8.DecodeRuneInString(s)
+	if r < utf8.RuneSelf && (size == len(s) || s[size] < utf8.RuneSelf) {
+		return r, size
+	}
+	if !unicode.Is(unicode.Latin, r) {
+		return r, size
+	}
+	if r >= utf8.RuneSelf {
+		d := norm.NFD.PropertiesString(s).Decomposition()
+		if utf8.RuneCount(d) == 2 && d[0] < utf8.RuneSelf {
+			r = rune(d[0])
+		}
+	}
+	for size < len(s) {
+		mark, width := utf8.DecodeRuneInString(s[size:])
+		if !unicode.Is(unicode.Mn, mark) || !unicode.Is(unicode.Diacritic, mark) {
+			break
+		}
+		size += width
+	}
+	return r, size
+}
+
 // EscapeTSQueryTerm tokenizes a single user-supplied search term into
-// PostgreSQL `to_tsquery`-safe lexemes. The input is split on every
+// PostgreSQL `to_tsquery`-safe lexemes. After folding Latin accents, split on every
 // rune that isn't a Unicode letter or digit, so inputs that previously
 // produced invalid tsquery fragments — `---` (parse error), `foo-bar`
 // (the `-` is the NOT operator), `user@example.com`, `a.b.c` — now
@@ -187,7 +217,9 @@ func EscapeTSQueryTerm(s string) []string {
 			cur.Reset()
 		}
 	}
-	for _, r := range s {
+	for len(s) > 0 {
+		r, size := nextFTSRune(s)
+		s = s[size:]
 		if ftsTokenRune(r) {
 			cur.WriteRune(r)
 		} else {
@@ -203,9 +235,9 @@ func FoldFTSText(s string) (string, []int) {
 	var b strings.Builder
 	b.Grow(len(s))
 	offsets := make([]int, 1, len(s)+1)
-	for i, r := range s {
-		end := i + utf8.RuneLen(r)
-		length := end - i
+	for i := 0; i < len(s); {
+		r, length := nextFTSRune(s[i:])
+		end := i + length
 		if ftsTokenRune(r) {
 			length, _ = b.WriteRune(unicode.ToLower(r))
 		} else {
@@ -220,6 +252,7 @@ func FoldFTSText(s string) (string, []int) {
 				offsets = append(offsets, i)
 			}
 		}
+		i = end
 	}
 	return b.String(), offsets
 }

@@ -100,8 +100,8 @@ func TestPG_BackfillFTSUpgradesLegacyEntries(t *testing.T) {
 	skipUnlessPostgres(t)
 	f := storetest.New(t)
 	ids := f.CreateMessages(2)
-	for i, version := range []sql.NullInt64{{Int64: 2, Valid: true}, {}} {
-		_, err := f.Store.DB().ExecContext(t.Context(), `UPDATE messages SET subject = 'stored marker', search_fts = setweight(to_tsvector('simple', 'obsolete phantom-marker'), 'B'), indexing_version = $2 WHERE id = $1`, ids[i], version)
+	for i, version := range []sql.NullInt64{{Int64: 3, Valid: true}, {}} {
+		_, err := f.Store.DB().ExecContext(t.Context(), `UPDATE messages SET subject = 'Réunion résumé', search_fts = setweight(to_tsvector('simple', 'obsolete phantom-marker'), 'B'), indexing_version = $2 WHERE id = $1`, ids[i], version)
 		require.NoError(err)
 	}
 	current := f.CreateMessage("current-index")
@@ -109,7 +109,7 @@ func TestPG_BackfillFTSUpgradesLegacyEntries(t *testing.T) {
 	n, err := f.Store.BackfillFTS(nil)
 	require.NoError(err)
 	assert.Equal(int64(2), n)
-	for term, want := range map[string][]int64{"stored marker": ids, "obsolete": nil, "phantom marker": nil, "current marker": {current}} {
+	for term, want := range map[string][]int64{"reunion resume": ids, "résumé": ids, "obsolete": nil, "phantom marker": nil, "current marker": {current}} {
 		got, _, err := f.Store.SearchMessageIDsQueryContext(t.Context(), &search.Query{TextTerms: []string{term}}, 10)
 		require.NoError(err)
 		assert.ElementsMatch(want, got, term)

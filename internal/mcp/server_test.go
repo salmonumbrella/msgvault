@@ -829,17 +829,15 @@ func TestSearchMessageBodies_RealEngineFTSNormalizedContext(t *testing.T) {
 		},
 		{
 			name:        "diacritics fold like unicode61",
-			query:       "cafe",
-			body:        "café notes",
-			wantContext: "café",
-			sqliteOnly:  true,
+			query:       "reunion",
+			body:        "Réunion résumé notes",
+			wantContext: "Réunion",
 		},
 		{
 			name:        "decomposed diacritic continues token",
 			query:       "cafeteria",
 			body:        "cafe\u0301teria notes",
 			wantContext: "cafe\u0301teria",
-			sqliteOnly:  true,
 		},
 		{
 			name:        "full case fold matches Greek final sigma",
