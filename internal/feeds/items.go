@@ -1,6 +1,7 @@
 package feeds
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/url"
@@ -135,19 +136,13 @@ func firstAuthor(authors []*gofeed.Person) *gofeed.Person {
 func itemMetadata(item *gofeed.Item, base, feedType string, authors []*gofeed.Person) map[string]any {
 	metadata := map[string]any{}
 	if feedType == "atom" {
-		var byline []map[string]string
+		var byline []gofeed.Person
 		for _, person := range authors {
-			if person == nil {
-				continue
+			credit := gofeed.Person{
+				Name: strings.TrimSpace(person.Name),
+				URL:  cmp.Or(resolveURL(base, person.URL), strings.TrimSpace(person.URL)),
 			}
-			credit := map[string]string{}
-			if name := strings.TrimSpace(person.Name); name != "" {
-				credit["name"] = name
-			}
-			if href := resolveURL(base, person.URL); href != "" {
-				credit["url"] = href
-			}
-			if len(credit) > 0 {
+			if credit.Name != "" || credit.URL != "" {
 				byline = append(byline, credit)
 			}
 		}

@@ -869,9 +869,10 @@ func TestSyncSkipsJSONLinkOnlyItemWithoutID(t *testing.T) {
 }
 
 func TestFollowArchivesAtomBylines(t *testing.T) {
-	const document = `<feed xmlns="http://www.w3.org/2005/Atom">
+	profile := "https://example.org/" + strings.Repeat("a", maxURLChars)
+	document := `<feed xmlns="http://www.w3.org/2005/Atom">
 	<title>Digest</title>
-	<author><name>Alex</name></author><author><name>Lee</name></author>
+	<author><name>Alex</name></author><author><name>Lee</name><uri>` + profile + `</uri></author>
 	<entry><id>direct</id><title>Report</title>
 		<author><name>Sam</name><uri>/sam</uri></author>
 		<author><name>Jo</name><uri>https://example.org/jo</uri></author>
@@ -893,7 +894,7 @@ func TestFollowArchivesAtomBylines(t *testing.T) {
 	for id, want := range map[string][]map[string]string{
 		"direct": {{"name": "Sam", "url": server.url("/sam")}, {"name": "Jo", "url": "https://example.org/jo"}},
 		"source": {{"name": "Robin", "url": server.url("/robin")}, {"name": "Kim", "url": server.url("/kim")}},
-		"feed":   {{"name": "Alex"}, {"name": "Lee"}},
+		"feed":   {{"name": "Alex"}, {"name": "Lee", "url": profile}},
 	} {
 		item := items[id]
 		assert.Equal(t, want[0]["name"], item.Sender, id)

@@ -29,12 +29,12 @@ func parseFeed(body []byte) (*gofeed.Feed, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse feed: %w", err)
 	}
-	dropNUL(feed)
-	switch original := feed.OriginalFeed().(type) {
-	case *atom.Feed:
+	if original, ok := feed.OriginalFeed().(*atom.Feed); ok {
 		normalizeAtomItems(original, feed)
 		markAtomTextSummaries(body, feed)
-	case *gofeedjson.Feed:
+	}
+	dropNUL(feed)
+	if original, ok := feed.OriginalFeed().(*gofeedjson.Feed); ok {
 		normalizeJSONItems(original, feed)
 	}
 	return feed, nil
@@ -153,15 +153,12 @@ func normalizeAtomItems(source *atom.Feed, feed *gofeed.Feed) {
 	}
 	for i, entry := range source.Entries {
 		item := feed.Items[i]
-		if entry == nil || item == nil {
-			continue
-		}
 		// gofeed leaves source authors on the original Atom entry.
 		if entry.Source != nil && firstAuthor(item.Authors) == nil {
 			for _, person := range entry.Source.Authors {
 				item.Authors = append(item.Authors, &gofeed.Person{
-					Name: strings.ReplaceAll(person.Name, "\x00", ""),
-					URL:  strings.ReplaceAll(person.URI, "\x00", ""),
+					Name: person.Name,
+					URL:  person.URI,
 				})
 			}
 		}
