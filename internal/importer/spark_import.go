@@ -131,7 +131,7 @@ func (b sparkMailbox) read(ctx context.Context, email string, run int64) (summar
 				}
 				if recErr := b.st.RecordSyncRunItemContext(ctx, store.SyncRunItem{
 					SyncRunID: run, SourceMessageID: key, Phase: "ingest",
-					Status: store.SyncRunItemStatusError, ErrorKind: "ingest_error", ErrorMessage: err.Error(),
+					Status: store.SyncRunItemStatusError, ErrorKind: "fetch_error", ErrorMessage: err.Error(),
 				}); recErr != nil {
 					return summary, errors.Join(firstFailure, recErr)
 				}

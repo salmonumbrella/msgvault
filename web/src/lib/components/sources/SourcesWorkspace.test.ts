@@ -207,6 +207,16 @@ describe('SourcesWorkspace', () => {
     await fireEvent.click(await screen.findByRole('button', { name: 'Restart now' }));
     expect(await screen.findByRole('button', { name: 'Sync now Archive' }, { timeout: 5000 })).toBeDefined();
   });
+  it('tells users to run the Spark import again for missing mail', async () => {
+    const fetchFn = api([source({ source_type: 'spark', scheduled: false, can_sync: false, sync_unavailable_reason: 'source_not_schedulable',
+      latest_sync: run('failed', 0, { errors_count: 1, error_message: 'Missing from thread' }),
+      unresolved: { total: 1, from_syncs: true, attachments_dir: '/archive/attachments', groups: [{ cause: 'download', count: 1, examples: [] }] } })]);
+    render(SourcesWorkspace, { client: createAPIClient(fetchFn) });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Details for Archive' }));
+    const summary = await screen.findByRole('region', { name: '1 message not imported' });
+    expect(within(summary).getByText("Couldn't download 1 message. To retry, run the import again.")).toBeDefined();
+    expect(summary.textContent).not.toContain('Import this file again to retry.');
+  });
   it('summarizes mail an import left out', async () => {
     const fetchFn = api([source({ source_type: 'mbox', can_sync: false, sync_unavailable_reason: 'source_not_schedulable', latest_sync: run('completed', 3, { item_errors: [{ source_message_id: 'm', phase: 'ingest', error_kind: 'mbox_read', error_message: 'bad header', created_at: '2026-07-19T10:01:00Z' }] }),
       unresolved: { total: 3, groups: [

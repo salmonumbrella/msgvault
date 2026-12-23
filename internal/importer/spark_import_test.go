@@ -143,7 +143,7 @@ func TestSparkFailedItems(t *testing.T) {
 	}
 	for _, item := range items {
 		assert.Equal(t, "ingest", item.Phase)
-		assert.Equal(t, "ingest_error", item.ErrorKind)
+		assert.Equal(t, "fetch_error", item.ErrorKind)
 		require.Contains(t, want, item.SourceMessageID)
 		assert.Contains(t, item.ErrorMessage, want[item.SourceMessageID])
 		delete(want, item.SourceMessageID)
