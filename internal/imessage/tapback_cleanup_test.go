@@ -326,6 +326,32 @@ func TestTapbackCleanupHistory(t *testing.T) {
 			}
 		})
 	}
+	t.Run("owner configured after import", func(t *testing.T) {
+		ctx := t.Context()
+		f := newTapbackFixture(t)
+		_, err := f.chat.ExecContext(ctx, `INSERT INTO message(guid,date,text,is_from_me) VALUES('heart',700000001,'Loved photo',1)`)
+		require.NoError(t, err)
+		f.importChat(t, f.client(t))
+		_, err = f.chat.ExecContext(ctx, `UPDATE message SET associated_message_guid='target',associated_message_type=2000 WHERE ROWID=2`)
+		require.NoError(t, err)
+		c := f.client(t, WithOwnerHandle("owner@example.test"))
+		f.importChat(t, c)
+		result, err := c.CleanTapbacks(ctx, f.st, f.srcID, false)
+		require.NoError(t, err)
+		assert.Len(t, result.MessageIDs, 1)
+		f.assertTapbacks(t, tapbackResult{"owner@example.test", "love"})
+	})
+	t.Run("missing event GUID without cursor", func(t *testing.T) {
+		ctx := t.Context()
+		f := legacyTapback(t)
+		require.NoError(t, f.st.UpdateSourceSyncState(ctx, f.srcID, ""))
+		f.setRaw(t, `{}`)
+		result, err := f.client(t).CleanTapbacks(ctx, f.st, f.srcID, false)
+		require.NoError(t, err)
+		assert.Equal(t, "missing event GUID", result.Outcomes[2])
+		assert.Empty(t, result.MessageIDs)
+		f.assertTapbacks(t)
+	})
 	t.Run("legacy sticker", func(t *testing.T) {
 		ctx := t.Context()
 		f := newImportFixture(t, attachmentpolicy.Policy{})
@@ -348,6 +374,7 @@ func TestTapbackCleanupHistory(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, result.MessageIDs)
 			assert.Equal(t, "has attachment", result.Outcomes[2])
+			assert.Zero(t, result.UpdatedTargets)
 		}
 	})
 	t.Run("retained alias", func(t *testing.T) {

@@ -88,7 +88,7 @@ func (c *Client) CleanTapbacks(ctx context.Context, s *store.Store, sourceID int
 			plan.Outcomes[msg.ROWID] = "missing, ambiguous or hidden target"
 		}
 	}
-	if !check.cursorMatched && len(plan.archived) == 0 {
+	if !check.cursorMatched && len(plan.Outcomes) == 0 {
 		return TapbackCleanup{Unverified: true}, nil
 	}
 	delete(groups, "")
@@ -182,8 +182,16 @@ func (p *tapbackCleanup) candidates(events []messageRow) ([]messageRow, map[int6
 		if !ok {
 			continue
 		}
-		p.Outcomes[msg.ROWID] = "sender mismatch"
-		if pid == 0 || !item.SenderID.Valid || item.SenderID.Int64 != pid {
+		if item.HasAttachments {
+			p.Outcomes[msg.ROWID] = "has attachment"
+			continue
+		}
+		matches := item.SenderID.Valid && item.SenderID.Int64 == pid
+		if msg.IsFromMe != 0 {
+			matches = item.SourceIsFromMe.Valid && item.SourceIsFromMe.Bool
+		}
+		if pid == 0 || !matches {
+			p.Outcomes[msg.ROWID] = "sender mismatch"
 			invalid[pid] = "sender mismatch"
 			invalid[item.SenderID.Int64] = "sender mismatch"
 			continue

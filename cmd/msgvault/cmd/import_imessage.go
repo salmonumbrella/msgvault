@@ -628,19 +628,16 @@ func init() {
 	rootCmd.AddCommand(importImessageCmd)
 }
 
-func tapbackCleanupSource(ctx context.Context, s *store.Store, id int64) (*store.Source, error) {
-	sources, err := s.ListSourcesContext(ctx, sourceTypeAppleMessages)
-	if err != nil {
-		return nil, err
+func tapbackCleanupSource(sources []*store.Source, id int64) (*store.Source, error) {
+	if id == 0 {
+		return store.SelectImessageSource(sources), nil
 	}
-	if id != 0 {
-		sources = slices.DeleteFunc(sources, func(src *store.Source) bool { return src.ID != id })
+	for _, src := range sources {
+		if src.ID == id && src.MergedIntoSourceID == 0 {
+			return src, nil
+		}
 	}
-	src := store.SelectImessageSource(sources)
-	if id != 0 && src == nil {
-		return nil, fmt.Errorf("source %d is not an active Apple Messages source", id)
-	}
-	return src, nil
+	return nil, fmt.Errorf("source %d is not an active Apple Messages source", id)
 }
 
 func runTapbackCleanup(ctx context.Context, state *invocation) error {
@@ -665,7 +662,11 @@ func runTapbackCleanup(ctx context.Context, state *invocation) error {
 		}
 		fmt.Printf("Restored %d standalone messages. Target reactions are unchanged.\n", changed)
 	} else {
-		src, err := tapbackCleanupSource(ctx, s, tapbackSourceID)
+		sources, err := s.ListSourcesContext(ctx, sourceTypeAppleMessages)
+		if err != nil {
+			return err
+		}
+		src, err := tapbackCleanupSource(sources, tapbackSourceID)
 		if err != nil {
 			return err
 		}
@@ -688,7 +689,12 @@ func runTapbackCleanup(ctx context.Context, state *invocation) error {
 			return tapbackApplyError(result, err)
 		}
 		if result.Unverified {
-			fmt.Println("No verified overlap with chat.db. No messages were classified or changed. Use --source-id to select another source.")
+			fmt.Println("No verified overlap with chat.db. No messages were classified or changed.")
+			for _, other := range sources {
+				if other.ID != src.ID && other.MergedIntoSourceID == 0 {
+					fmt.Printf("To check source %d, use --source-id %d.\n", other.ID, other.ID)
+				}
+			}
 			return nil
 		}
 		fmt.Println("Counts cover visible standalone reactions found in chat.db. Missing source rows are excluded and unchanged.")

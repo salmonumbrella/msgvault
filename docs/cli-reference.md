@@ -3335,11 +3335,14 @@ msgvault import-imessage --clean-tapbacks --undo <batch>
 Preview and apply prefer the newest active non-local source, then the local
 source. To clean another archive, pass the same `--source-id <id>` and original
 `--db-path` and `--me` to both commands. Merged sources are retired. Undo
-uses the batch alone. If neither a saved cursor nor an archived reaction
-matches by ROWID and GUID, cleanup reports unverified overlap and stops.
+uses the batch alone. Cleanup reports unverified overlap and stops if no saved
+cursor matches and no visible standalone reaction shares a ROWID with a
+reaction in `chat.db`. A missing event GUID is reported as a reason to keep
+the message.
 
 Omit filters, limits, contact and
 attachment options. Preview and apply skip missing or unverifiable messages.
+Reactions with attachments, such as stickers with images, stay visible.
 An unmatched removal skips that sender’s entire history on that target,
 even a later add. Other senders remain eligible.
 

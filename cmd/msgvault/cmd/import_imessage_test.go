@@ -422,7 +422,7 @@ func TestTapbackCleanupCLI(t *testing.T) {
 			unverified := run("--db-path", emptyPath)
 			assert.Contains(t, unverified, fmt.Sprintf("iMessage source %d (original)", src.ID))
 			assert.Contains(t, unverified, "No verified overlap")
-			assert.Contains(t, unverified, "--source-id")
+			assert.Contains(t, unverified, fmt.Sprintf("--source-id %d", dest.ID))
 			_, err = chat.ExecContext(ctx, `INSERT INTO message(guid,date,text) VALUES('photo',700000000,'Photo'),('heart',700000001,'Loved photo'),('other',700000002,'Other');
  UPDATE message SET is_from_me=1 WHERE ROWID=3;
  INSERT INTO chat VALUES('chat','','chat');
