@@ -2530,6 +2530,29 @@ func (p ParticipantCompletionHTTPRowKind) Validate() error {
 	}
 }
 
+type PaymentInstructionsMethod string
+
+const (
+	CashApp                        PaymentInstructionsMethod = "cash_app"
+	Interac                        PaymentInstructionsMethod = "interac"
+	PaymentInstructionsMethodOther PaymentInstructionsMethod = "other"
+	Paypal                         PaymentInstructionsMethod = "paypal"
+	Venmo                          PaymentInstructionsMethod = "venmo"
+	Wire                           PaymentInstructionsMethod = "wire"
+	Wise                           PaymentInstructionsMethod = "wise"
+	Zelle                          PaymentInstructionsMethod = "zelle"
+)
+
+// Validate checks if the PaymentInstructionsMethod value is valid
+func (p PaymentInstructionsMethod) Validate() error {
+	switch p {
+	case CashApp, Interac, PaymentInstructionsMethodOther, Paypal, Venmo, Wire, Wise, Zelle:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid PaymentInstructionsMethod value, got: %v", p))
+	}
+}
+
 type PeopleInferencePresetCreateRequestPresetID string
 
 const (

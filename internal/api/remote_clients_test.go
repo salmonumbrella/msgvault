@@ -114,6 +114,7 @@ func TestRemoteClientRoutes(t *testing.T) { //nolint:paralleltest // swaps the p
 		routeCase{reader, remoteClientTestReaderKey, http.MethodGet, "/", "", http.StatusForbidden},
 		routeCase{reader, remoteClientTestReaderKey, http.MethodPost, "/health", "", http.StatusForbidden},
 		routeCase{reader, remoteClientTestReaderKey, http.MethodGet, "/api/v1/settings", "", http.StatusForbidden},
+		routeCase{reader, remoteClientTestReaderKey, http.MethodGet, "/api/v1/people/1/payments", "", http.StatusForbidden},
 		routeCase{reader, remoteClientTestReaderKey, http.MethodGet, "/api/session", "", http.StatusForbidden},
 		// Recorder uploads write the archive and need the owner key.
 		routeCase{writer, remoteClientTestReaderKey, http.MethodPost, "/api/v1/import/muesli", `{"action":"register","source":{"identifier":"recorder","account_email":"owner@example.com"}}`, http.StatusForbidden},

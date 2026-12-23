@@ -23,3 +23,9 @@ func (a *storeAPIAdapter) SetDeliveryPolicyContext(ctx context.Context, w store.
 func (a *storeAPIAdapter) ClearDeliveryPolicyContext(ctx context.Context, w store.DeliveryPolicyWrite) (*store.DeliveryPolicyReceipt, error) {
 	return a.store.ClearDeliveryPolicyContext(ctx, w)
 }
+func (a *storeAPIAdapter) ListPersonPaymentsContext(ctx context.Context, personID int64) ([]store.PersonPaymentVersion, error) {
+	return a.store.ListPersonPaymentsContext(ctx, personID)
+}
+func (a *storeAPIAdapter) WritePersonPaymentContext(ctx context.Context, personID, previousID int64, input *store.PersonPaymentInput) (int64, error) {
+	return a.store.WritePersonPaymentContext(ctx, personID, previousID, input)
+}

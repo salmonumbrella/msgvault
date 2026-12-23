@@ -334,14 +334,23 @@ func TestRunBackupRestorePackedDefaultAndExplicitLooseCleanup(t *testing.T) {
 	packed, err := maintainer.Pack(ctx, packstore.PackOptions{})
 	require.NoError(err)
 	require.Equal(1, packed.BlobsPacked)
+	sender, err := st.EnsureParticipant("sender@example.test", "Synthetic Sender", "example.test")
+	require.NoError(err)
+	_, err = st.DB().ExecContext(ctx, `UPDATE messages SET sender_id = ?, sent_at = CURRENT_TIMESTAMP WHERE id = ?`, sender, messageID)
+	require.NoError(err)
+	seedCLIPayment(t, st, 0, messageID)
 
 	repoPath := filepath.Join(t.TempDir(), "repo")
 	repo, err := backup.Init(repoPath)
 	require.NoError(err)
+	var createOutput bytes.Buffer
+	renderer := newBackupProgressRenderer(&createOutput, progressModePlain)
 	_, err = backup.Create(ctx, repo, backupapp.New("test"), backup.CreateOptions{
 		DBPath: dbPath, ContentDir: attachmentsDir, DataDir: dataDir,
 		ContentSource: backupapp.NewContentSource(attachmentstore.Wrap(maintainer.Store()), attachmentsDir),
+		Progress:      renderer.handle,
 	})
+	renderer.finish()
 	require.NoError(err)
 
 	savedCfg := cfg
@@ -399,6 +408,8 @@ func TestRunBackupRestorePackedDefaultAndExplicitLooseCleanup(t *testing.T) {
 	assert.Contains(looseOutput.String(), "SQLite integrity_check ok")
 	assertRestoredCLIBlob(t, backupRestoreTarget, hash, content, false)
 	assert.NoFileExists(staleVectorPath, "overwrite restore removes the excluded derived vector backend")
+	// Backups copy payment records but never print them.
+	assertNoCLIPaymentValues(t, createOutput.String()+packedOutput.String()+looseOutput.String())
 }
 
 func TestRunBackupRestoreRejectsLiveDestinationFromDifferentHome(t *testing.T) {
@@ -1392,4 +1403,30 @@ func TestRestoreCacheRejectsReplacedTargetPath(t *testing.T) {
 	require.Nil(t, lease)
 	assert.FileExists(t, query.CacheStatePath(analytics))
 	assert.FileExists(t, query.CacheStatePath(filepath.Join(moved, "analytics")))
+}
+
+var cliPaymentSentinels = []string{"SYNTH-ACCT-A", "XX00-SYNTH", "SYNTH-BIC!"}
+
+// seedCLIPayment stores a synthetic wire payment citing messageID for
+// personID, or for a new person when personID is 0.
+func seedCLIPayment(t *testing.T, st *store.Store, personID, messageID int64) {
+	t.Helper()
+	if personID == 0 {
+		person, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Synthetic Payee"})
+		require.NoError(t, err)
+		personID = person.ID
+	}
+	_, err := st.WritePersonPaymentContext(t.Context(), personID, 0, &store.PersonPaymentInput{
+		MessageID: messageID, Instructions: store.PaymentInstructions{Method: "wire", Wire: &store.PaymentWire{
+			Account: cliPaymentSentinels[0], IBAN: cliPaymentSentinels[1], SwiftBIC: cliPaymentSentinels[2],
+		}},
+	})
+	require.NoError(t, err)
+}
+
+func assertNoCLIPaymentValues(t *testing.T, text string) {
+	t.Helper()
+	for _, sentinel := range cliPaymentSentinels {
+		assert.NotContains(t, text, sentinel)
+	}
 }

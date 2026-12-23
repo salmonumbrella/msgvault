@@ -237,6 +237,8 @@ it is separate from the binary release version. The current schema is **5.88.0**
 
 Schema 5.118.0 adds `needs_sign_in` to source status and `POST /api/v1/mail-sign-in/reconnect` and `POST /api/v1/mail-sign-in/callback`, which [reconnect a Gmail source](#mail-sign-in).
 
+Schema 5.122.0 adds owner-only `GET` and `POST /api/v1/people/{id}/payments` and `PUT` and `DELETE /api/v1/people/{id}/payments/{version_id}` for [confirmed payment instructions](usage/people.md#confirm-payment-instructions). Each read records a receipt in the same transaction and returns no data without it.
+
 Schema 5.88.0 adds `person_id`, `cadence`, and `last_contact_channel` to ranked
 relationship rows and adds `cadence` and `due_within_days` filters to
 `POST /api/v1/relationships`.
@@ -871,7 +873,7 @@ Test connectivity:
 curl http://localhost:8080/health
 
 # Archive stats (auth required)
-curl -H "Authorization: Bearer your-secret-key" http://localhost:8080/api/v1/stats
+curl -H "Authorization: Bearer $MSGVAULT_API_KEY" http://localhost:8080/api/v1/stats
 
 # Generated OpenAPI document
 curl http://localhost:8080/openapi.json
@@ -3292,7 +3294,7 @@ returns `201` / `created`, and retries return `200` / `updated`.
 
 ```bash
 curl http://localhost:8080/api/v1/import/meeting \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {
@@ -3350,7 +3352,7 @@ for the same archived message. An unchanged retry writes nothing.
 
 ```bash
 curl http://localhost:8080/api/v1/import/message \
-  -H "Authorization: Bearer your-secret-key" \
+  -H "Authorization: Bearer $MSGVAULT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
     "source": {

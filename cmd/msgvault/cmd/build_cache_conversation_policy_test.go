@@ -3,6 +3,8 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -69,6 +71,7 @@ func TestBuildCacheExportsColdLexicalButNotRelationships(t *testing.T) {
 	assertions := assert.New(t)
 
 	c, s := policyCacheFixture(t)
+	seedCLIPayment(t, s, 0, 1)
 	_, err := buildCache(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
 	requirements.NoError(err)
 	state, err := query.ReadCacheSyncState(c.AnalyticsDir())
@@ -138,6 +141,24 @@ func TestBuildCacheExportsColdLexicalButNotRelationships(t *testing.T) {
 	requirements.NoError(err)
 	requirements.NotNil(result)
 	assertions.EqualValues(1, result.Rows[0][0])
+
+	// Payment records reach no dataset or view, so owner SQL cannot read them.
+	_, _, err = runDaemonSQLQueryWithJobs(t.Context(), c, s, e, "SELECT * FROM person_payment_versions", daemonSQLQueryOptions{archiveOnly: true}, jobs)
+	requirements.Error(err)
+	requirements.NoError(filepath.WalkDir(c.AnalyticsDir(), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || filepath.Ext(path) != ".parquet" {
+			return err
+		}
+		relative, err := filepath.Rel(c.AnalyticsDir(), path)
+		requirements.NoError(err, path)
+		assertions.NotContains(relative, "payment")
+		rows, err := e.QuerySQL(t.Context(), "SELECT * FROM read_parquet('"+strings.ReplaceAll(filepath.ToSlash(path), "'", "''")+"')")
+		requirements.NoError(err, path)
+		for _, sentinel := range cliPaymentSentinels {
+			assertions.NotContains(fmt.Sprint(rows.Rows), sentinel, path)
+		}
+		return nil
+	}))
 }
 
 func TestBuildCacheFullRebuildReconcilesPolicyChange(t *testing.T) {

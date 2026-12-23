@@ -11501,6 +11501,49 @@ func (p PatchSavedViewRequest) Validate() error {
 	return errors
 }
 
+type PaymentInstructions struct {
+	// Handle Address, phone, tag, or username; required for every method except wire and other
+	Handle *string                   `json:"handle,omitzero"`
+	Method PaymentInstructionsMethod `json:"method" validate:"required"`
+	Note   *string                   `json:"note,omitzero"`
+	Wire   *PaymentWire              `json:"wire,omitempty"`
+}
+
+func (p PaymentInstructions) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(p.Method).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Method", err)
+		}
+	}
+	if p.Wire != nil {
+		if v, ok := any(p.Wire).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Wire", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type PaymentWire struct {
+	Account          *string `json:"account,omitzero"`
+	BankAddress      *string `json:"bank_address,omitzero"`
+	BankName         *string `json:"bank_name,omitzero"`
+	Beneficiary      *string `json:"beneficiary,omitzero"`
+	Currency         *string `json:"currency,omitzero"`
+	Iban             *string `json:"iban,omitzero"`
+	Institution      *string `json:"institution,omitzero"`
+	IntermediaryBank *string `json:"intermediary_bank,omitzero"`
+	Reference        *string `json:"reference,omitzero"`
+	Routing          *string `json:"routing,omitzero"`
+	SwiftBic         *string `json:"swift_bic,omitzero"`
+	Transit          *string `json:"transit,omitzero"`
+}
+
 type PeopleCodexLoginRequest struct {
 	Name string `json:"name" validate:"required,min=1"`
 }
@@ -15107,6 +15150,91 @@ func (p PersonNetwork) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type PersonPaymentInput struct {
+	Instructions PaymentInstructions `json:"instructions"`
+	MessageID    int64               `json:"message_id" validate:"gte=1"`
+	ValidFrom    *time.Time          `json:"valid_from,omitempty"`
+}
+
+func (p PersonPaymentInput) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(p.Instructions).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Instructions", err)
+		}
+	}
+	if err := typesValidator.Var(p.MessageID, "gte=1"); err != nil {
+		errors = errors.Append("MessageID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type PersonPaymentList struct {
+	Versions []PersonPaymentVersion `json:"versions" validate:"required"`
+}
+
+func (p PersonPaymentList) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Versions, "required"); err != nil {
+		errors = errors.Append("Versions", err)
+	}
+	for i, item := range p.Versions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Versions[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type PersonPaymentVersion struct {
+	ID           int64               `json:"id"`
+	Instructions PaymentInstructions `json:"instructions"`
+
+	// MessageID Unset after the cited message is deleted
+	MessageID *int64     `json:"message_id,omitempty"`
+	RetiredAt *time.Time `json:"retired_at,omitempty"`
+
+	// Sender Sender label as the archive shows it; empty when conversation policy withholds the sender's identity
+	Sender       string    `json:"sender" validate:"required"`
+	SentAt       time.Time `json:"sent_at" validate:"required"`
+	SupersededBy *int64    `json:"superseded_by,omitempty"`
+	ValidFrom    time.Time `json:"valid_from" validate:"required"`
+}
+
+func (p PersonPaymentVersion) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(p.Instructions).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Instructions", err)
+		}
+	}
+	if err := typesValidator.Var(p.Sender, "required"); err != nil {
+		errors = errors.Append("Sender", err)
+	}
+	if err := typesValidator.Var(p.SentAt, "required"); err != nil {
+		errors = errors.Append("SentAt", err)
+	}
+	if err := typesValidator.Var(p.ValidFrom, "required"); err != nil {
+		errors = errors.Append("ValidFrom", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type PersonPaymentWriteResult struct {
+	ID int64 `json:"id"`
 }
 
 type PersonProfile struct {

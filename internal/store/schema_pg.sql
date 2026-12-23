@@ -4133,3 +4133,30 @@ CREATE TABLE IF NOT EXISTS delivery_policy_audit (
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_policy_audit_latest
     ON delivery_policy_audit(person_uid, scope, revision DESC);
+
+-- Owner-confirmed payment instructions and their read receipts. Rows are keyed
+-- by person UID, so merge aliases carry them and receipts outlive the person.
+-- Neither feeds exports, search or semantic indexes, CardDAV, or subsets.
+CREATE TABLE IF NOT EXISTS person_payment_versions (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    person_uid TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    message_id BIGINT REFERENCES messages(id) ON DELETE SET NULL,
+    sender TEXT NOT NULL,
+    sent_at TIMESTAMPTZ NOT NULL,
+    valid_from TIMESTAMPTZ NOT NULL,
+    retired_at TIMESTAMPTZ,
+    superseded_by BIGINT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_person_payment_versions_person
+    ON person_payment_versions(person_uid);
+CREATE INDEX IF NOT EXISTS idx_person_payment_versions_message
+    ON person_payment_versions(message_id);
+CREATE TABLE IF NOT EXISTS person_payment_reads (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    person_uid TEXT NOT NULL,
+    read_at TIMESTAMPTZ NOT NULL,
+    actor TEXT NOT NULL,
+    version_count BIGINT NOT NULL
+);

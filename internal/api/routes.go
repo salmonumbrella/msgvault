@@ -424,6 +424,7 @@ func (s *Server) registerHumaRoutes(api huma.API, apiV1 huma.API) {
 	s.registerPersonIdentityRoutes(apiV1)
 	s.registerContactRouteRoutes(apiV1)
 	s.registerDeliveryPolicyRoutes(apiV1)
+	s.registerPersonPaymentRoutes(apiV1)
 	s.registerEmailFamilyRoutes(apiV1)
 	s.registerPersonNetworkRoutes(apiV1)
 	s.registerPersonTrackingRoutes(apiV1)

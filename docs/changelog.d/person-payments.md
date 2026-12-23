@@ -1,0 +1,3 @@
+### New features
+
+- **Record confirmed payment instructions for a person.** `msgvault person payment add|edit|retire|list` keeps Zelle, Interac, Cash App, Venmo, PayPal, Wise, wire, or other payment details per person, each citing the archived message it came from with that message's time and, when the archive shows it, sender label. Replaced versions stay on record. Input comes as JSON on standard input. Only the owner can read the records, and each read records a receipt. The records stay out of profiles, CardDAV, semantic search, exports, subsets, the analytics cache, and agent or MCP access.

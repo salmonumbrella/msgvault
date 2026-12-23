@@ -42,6 +42,8 @@ Each snapshot is a complete, self-consistent picture of your archive at one inst
 - **Attachments.** msgvault identifies every attachment by its content SHA-256 and re-hashes it from disk during capture, so a corrupted file fails the backup loudly rather than being stored wrong. Each attachment is stored once regardless of how many messages or snapshots reference it, and unchanged attachments cost nothing in later snapshots.
 - **Extras (optional).** `--include-config` captures `config.toml` verbatim, the `deletions/` audit directory is captured automatically when present, and `--include-tokens` captures OAuth token files. Because config and tokens contain live credentials, capturing either into an unencrypted repository requires the explicit `--allow-plaintext-secrets` flag. Without it, the backup fails rather than quietly leaking secrets.
 
+Snapshots are full owner copies, so they include private records such as Notes and [confirmed payment instructions](people.md#confirm-payment-instructions). Backup progress, summaries, manifests, and logs report counts and sizes only and never print a record's contents.
+
 msgvault compresses attachment and page data with zstd (level 3 by default, configurable with `zstd_level`). When content does not compress, such as most images, video, and other already-compressed media, msgvault detects that and stores it raw instead of wasting CPU.
 
 ## Commands

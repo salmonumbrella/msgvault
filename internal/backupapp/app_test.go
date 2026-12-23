@@ -110,6 +110,8 @@ func TestCheckManifest(t *testing.T) {
 	assert.Contains(problems[0], "manifest stats unreadable")
 }
 
+const syntheticWireJSON = `{"method":"wire","wire":{"account":"SYNTH-ACCT-A","iban":"XX00-SYNTH","swift_bic":"SYNTH-BIC!"}}`
+
 func TestBackupRestorePreservesSavedViews(t *testing.T) {
 	assertions := assert.New(t)
 	requirements := require.New(t)
@@ -133,14 +135,24 @@ func TestBackupRestorePreservesSavedViews(t *testing.T) {
 	})
 	requirements.NoError(err)
 	t.Cleanup(func() { _ = st.Close() })
+	payee, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Synthetic Payee"})
+	requirements.NoError(err)
+	_, err = st.DB().ExecContext(ctx, `INSERT INTO person_payment_versions (person_uid, instructions, sender, sent_at, valid_from)
+		VALUES (?, ?, 'sender@example.test', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, payee.VCardUID, syntheticWireJSON)
+	requirements.NoError(err)
 
 	repository, err := backup.Init(filepath.Join(t.TempDir(), "repository"))
 	requirements.NoError(err)
 	app := backupapp.New("test")
-	_, err = backup.Create(ctx, repository, app, backup.CreateOptions{
+	manifest, err := backup.Create(ctx, repository, app, backup.CreateOptions{
 		DBPath: dbPath, ContentDir: attachmentsDir, DataDir: dataDir,
 	})
 	requirements.NoError(err)
+	rawManifest, err := json.Marshal(manifest)
+	requirements.NoError(err)
+	for _, sentinel := range []string{"SYNTH-ACCT-A", "XX00-SYNTH", "SYNTH-BIC!"} {
+		assertions.NotContains(string(rawManifest), sentinel, "the manifest never holds payment values")
+	}
 
 	restoreResult, err := backup.Restore(ctx, repository, app, backup.RestoreOptions{
 		TargetDir: filepath.Join(t.TempDir(), "restored"),
@@ -160,4 +172,9 @@ func TestBackupRestorePreservesSavedViews(t *testing.T) {
 	assertions.JSONEq(string(created.CanonicalState), string(got.CanonicalState))
 	assertions.Equal(created.SchemaVersion, got.SchemaVersion)
 	assertions.Equal(created.Revision, got.Revision)
+
+	payments, err := restored.ListPersonPaymentsContext(ctx, payee.ID)
+	requirements.NoError(err)
+	requirements.Len(payments, 1, "backups keep payment records like Notes")
+	assertions.Equal("XX00-SYNTH", payments[0].Instructions.Wire.IBAN)
 }

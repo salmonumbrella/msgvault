@@ -5282,6 +5282,16 @@ response limits.
 
 ---
 
+## person payment
+
+Owner-only commands for confirmed payment instructions:
+`list <person-id>`, `add <person-id>`, `edit <person-id> <version-id>`, and
+`retire <person-id> <version-id>`. `add` and `edit` read one JSON object from
+standard input. Each command prints JSON. See
+[Confirm payment instructions](usage/people.md#confirm-payment-instructions).
+
+---
+
 ## kata
 
 Create Kata issues that quote exact message or file text. Configure

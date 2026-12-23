@@ -4,6 +4,7 @@
 import type {
   AccountListResponse,
   AddAccountRequest,
+  AddPersonPaymentPathParameters,
   AgentTokenIssueRequest,
   AgentTokenIssueResponse,
   AgentTokenListResponse,
@@ -136,6 +137,7 @@ import type {
   DocbankAttachmentBackfillResponse,
   DocbankAttachmentStatus,
   DomainSummary,
+  EditPersonPaymentPathParameters,
   EmailFamily,
   EmbeddingStatus,
   Employment,
@@ -298,6 +300,7 @@ import type {
   ListPersonMatchJudgmentsParams,
   ListPersonMergesParams,
   ListPersonMergesPathParameters,
+  ListPersonPaymentsPathParameters,
   ListPersonRelationshipReviewsParams,
   ListPersonRelationshipsParams,
   ListPersonRelationshipsPathParameters,
@@ -417,6 +420,9 @@ import type {
   PersonMergesResponse,
   PersonMessagingRoutesPage,
   PersonNetwork,
+  PersonPaymentInput,
+  PersonPaymentList,
+  PersonPaymentWriteResult,
   PersonProfileHistory,
   PersonProfilePatchRequest,
   PersonRelationship,
@@ -452,6 +458,7 @@ import type {
   ReopenLoopPathParameters,
   RepairAccountAttributionPathParameters,
   ResolveCardDAVConflictPathParameters,
+  RetirePersonPaymentPathParameters,
   ReviewAcceptIdentityMatchCandidatePathParameters,
   ReviewRejectIdentityMatchCandidatePathParameters,
   RevokeAgentTokenPathParameters,
@@ -3951,6 +3958,76 @@ export const appendPersonNote = (
       headers: { "Content-Type": "application/json" },
       data: appendPersonNoteRequest,
       params,
+    },
+    options,
+  );
+};
+/**
+ * Owner only. Returns current versions first, then history. Each read records a receipt (person, time, actor, count) in the same transaction; if the receipt cannot be written, no data is returned.
+ * @summary List a person's confirmed payment instructions
+ */
+export const listPersonPayments = (
+  { id }: ListPersonPaymentsPathParameters,
+  options?: SecondParameter<typeof orvalFetch<PersonPaymentList>>,
+) => {
+  return orvalFetch<PersonPaymentList>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/payments`,
+      method: "GET",
+    },
+    options,
+  );
+};
+/**
+ * Owner only. Cites the archived message the instructions came from; its sender and time are saved with the version.
+ * @summary Add confirmed payment instructions
+ */
+export const addPersonPayment = (
+  { id }: AddPersonPaymentPathParameters,
+  personPaymentInput: PersonPaymentInput,
+  options?: SecondParameter<typeof orvalFetch<PersonPaymentWriteResult>>,
+) => {
+  return orvalFetch<PersonPaymentWriteResult>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/payments`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: personPaymentInput,
+    },
+    options,
+  );
+};
+/**
+ * Owner only. Keeps the version on record with a retired time.
+ * @summary Retire a current payment version
+ */
+export const retirePersonPayment = (
+  { id, versionId }: RetirePersonPaymentPathParameters,
+  options?: SecondParameter<typeof orvalFetch<PersonPaymentWriteResult>>,
+) => {
+  return orvalFetch<PersonPaymentWriteResult>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/payments/${encodeURIComponent(String(versionId))}`,
+      method: "DELETE",
+    },
+    options,
+  );
+};
+/**
+ * Owner only. Adds a new version and marks the replaced one retired and superseded by it.
+ * @summary Replace a current payment version
+ */
+export const editPersonPayment = (
+  { id, versionId }: EditPersonPaymentPathParameters,
+  personPaymentInput: PersonPaymentInput,
+  options?: SecondParameter<typeof orvalFetch<PersonPaymentWriteResult>>,
+) => {
+  return orvalFetch<PersonPaymentWriteResult>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/payments/${encodeURIComponent(String(versionId))}`,
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      data: personPaymentInput,
     },
     options,
   );

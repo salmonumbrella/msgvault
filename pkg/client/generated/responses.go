@@ -3423,6 +3423,66 @@ type AppendPersonNoteErrorResponseJSON503 = ErrorResponse
 
 type AppendPersonNoteErrorResponseJSONDefault = ErrorResponse
 
+type ListPersonPaymentsResponse = PersonPaymentList
+
+type ListPersonPaymentsErrorResponse = ErrorResponse
+
+type ListPersonPaymentsErrorResponseJSON = ErrorResponse
+
+type ListPersonPaymentsErrorResponseJSON403 = ErrorResponse
+
+type ListPersonPaymentsErrorResponseJSON404 = ErrorResponse
+
+type ListPersonPaymentsErrorResponseJSON503 = ErrorResponse
+
+type ListPersonPaymentsErrorResponseJSONDefault = ErrorResponse
+
+type AddPersonPaymentResponse = PersonPaymentWriteResult
+
+type AddPersonPaymentErrorResponse = ErrorResponse
+
+type AddPersonPaymentErrorResponseJSON = ErrorResponse
+
+type AddPersonPaymentErrorResponseJSON403 = ErrorResponse
+
+type AddPersonPaymentErrorResponseJSON404 = ErrorResponse
+
+type AddPersonPaymentErrorResponseJSON503 = ErrorResponse
+
+type AddPersonPaymentErrorResponseJSONDefault = ErrorResponse
+
+type RetirePersonPaymentResponse = PersonPaymentWriteResult
+
+type RetirePersonPaymentErrorResponse = ErrorResponse
+
+type RetirePersonPaymentErrorResponseJSON = ErrorResponse
+
+type RetirePersonPaymentErrorResponseJSON403 = ErrorResponse
+
+type RetirePersonPaymentErrorResponseJSON404 = ErrorResponse
+
+type RetirePersonPaymentErrorResponseJSON409 = ErrorResponse
+
+type RetirePersonPaymentErrorResponseJSON503 = ErrorResponse
+
+type RetirePersonPaymentErrorResponseJSONDefault = ErrorResponse
+
+type EditPersonPaymentResponse = PersonPaymentWriteResult
+
+type EditPersonPaymentErrorResponse = ErrorResponse
+
+type EditPersonPaymentErrorResponseJSON = ErrorResponse
+
+type EditPersonPaymentErrorResponseJSON403 = ErrorResponse
+
+type EditPersonPaymentErrorResponseJSON404 = ErrorResponse
+
+type EditPersonPaymentErrorResponseJSON409 = ErrorResponse
+
+type EditPersonPaymentErrorResponseJSON503 = ErrorResponse
+
+type EditPersonPaymentErrorResponseJSONDefault = ErrorResponse
+
 type GetPersonStructuredProfileResponse = StructuredPersonProfile
 
 type GetPersonStructuredProfileErrorResponse = ErrorResponse
@@ -7620,6 +7680,60 @@ type AppendPersonNoteResp struct {
 	JSON409      *AppendPersonNoteErrorResponseJSON409
 	JSON503      *AppendPersonNoteErrorResponseJSON503
 	JSONDefault  *AppendPersonNoteErrorResponseJSONDefault
+}
+
+type ListPersonPaymentsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListPersonPaymentsResponse
+	JSON400      *ListPersonPaymentsErrorResponse
+	JSON401      *ListPersonPaymentsErrorResponseJSON
+	JSON403      *ListPersonPaymentsErrorResponseJSON403
+	JSON404      *ListPersonPaymentsErrorResponseJSON404
+	JSON503      *ListPersonPaymentsErrorResponseJSON503
+	JSONDefault  *ListPersonPaymentsErrorResponseJSONDefault
+}
+
+type AddPersonPaymentResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON201      *AddPersonPaymentResponse
+	JSON400      *AddPersonPaymentErrorResponse
+	JSON401      *AddPersonPaymentErrorResponseJSON
+	JSON403      *AddPersonPaymentErrorResponseJSON403
+	JSON404      *AddPersonPaymentErrorResponseJSON404
+	JSON503      *AddPersonPaymentErrorResponseJSON503
+	JSONDefault  *AddPersonPaymentErrorResponseJSONDefault
+}
+
+type RetirePersonPaymentResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *RetirePersonPaymentResponse
+	JSON400      *RetirePersonPaymentErrorResponse
+	JSON401      *RetirePersonPaymentErrorResponseJSON
+	JSON403      *RetirePersonPaymentErrorResponseJSON403
+	JSON404      *RetirePersonPaymentErrorResponseJSON404
+	JSON409      *RetirePersonPaymentErrorResponseJSON409
+	JSON503      *RetirePersonPaymentErrorResponseJSON503
+	JSONDefault  *RetirePersonPaymentErrorResponseJSONDefault
+}
+
+type EditPersonPaymentResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *EditPersonPaymentResponse
+	JSON400      *EditPersonPaymentErrorResponse
+	JSON401      *EditPersonPaymentErrorResponseJSON
+	JSON403      *EditPersonPaymentErrorResponseJSON403
+	JSON404      *EditPersonPaymentErrorResponseJSON404
+	JSON409      *EditPersonPaymentErrorResponseJSON409
+	JSON503      *EditPersonPaymentErrorResponseJSON503
+	JSONDefault  *EditPersonPaymentErrorResponseJSONDefault
 }
 
 type GetPersonStructuredProfileResp200Headers struct {

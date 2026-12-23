@@ -512,6 +512,10 @@ func (s *Store) deletePersonOnce(ctx context.Context, input DeletePersonEnrichme
 			if err := s.endDeliveryPoliciesTx(ctx, tx, &Person{ID: id, VCardUID: uid}, expectedRevision+1, input.Actor, "person_deleted", false); err != nil {
 				return err
 			}
+			// Payment records have no person foreign key; their read receipts stay.
+			if _, err := tx.ExecContext(ctx, `DELETE FROM person_payment_versions WHERE `+paymentOwnedSQL, id, id); err != nil {
+				return fmt.Errorf("delete payment versions for person %d: %w", id, err)
+			}
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("read person %d UID before delete: %w", id, err)
 		}

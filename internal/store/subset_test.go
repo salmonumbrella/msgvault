@@ -1762,6 +1762,12 @@ func TestCopySubsetExcludesPersonEnrichmentSuppressionAndOperations(t *testing.T
 		{`INSERT INTO person_enrichment_profile_accounting
 			(profile_fingerprint, starts_disabled, safe_error)
 		 VALUES (?, 1, 'synthetic accounting stop')`, []any{fingerprint}},
+		{`INSERT INTO person_payment_versions
+			(person_uid, instructions, sender, sent_at, valid_from)
+		 VALUES (?, '{"method":"other","note":"synthetic"}', 'sender@example.test', ?, ?)`,
+			[]any{person.VCardUID, now, now}},
+		{`INSERT INTO person_payment_reads (person_uid, read_at, actor, version_count)
+		 VALUES (?, ?, 'owner', 1)`, []any{person.VCardUID, now}},
 	}
 	for _, statement := range statements {
 		_, err = tx.ExecContext(ctx, statement.query, statement.args...)
@@ -1789,6 +1795,8 @@ func TestCopySubsetExcludesPersonEnrichmentSuppressionAndOperations(t *testing.T
 		"person_enrichment_profile_accounting",
 		"delivery_policies",
 		"delivery_policy_audit",
+		"person_payment_versions",
+		"person_payment_reads",
 	}
 	sourceDB, err := sql.Open(sqliteutil.DriverName(), srcDB)
 	require.NoError(err)
