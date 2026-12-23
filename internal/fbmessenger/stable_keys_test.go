@@ -296,20 +296,45 @@ func TestImportDYI_SameNameChatsStaySeparate(t *testing.T) {
 }
 
 func TestImportDYI_FlatFileAndSameNameFolderStaySeparate(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	root := t.TempDir()
-	dir := filepath.Join(root, "messages")
-	require.NoError(t, os.MkdirAll(dir, 0755))
 	data, err := os.ReadFile("testdata/e2ee_simple/your_activity_across_facebook/messages/alice_1.json")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "alice_1.json"), data, 0600))
-	importFixture(t, st, root)
-
-	folder := filepath.Join(dir, "inbox", "alice_1")
-	require.NoError(t, os.MkdirAll(folder, 0755))
-	writeMessengerFile(t, folder, messengerJSON(`{"sender_name":"Alice","timestamp_ms":1600000000000,"content":"hello"}`))
-	importFixture(t, st, root)
-	counts := snapshotRowCounts(t, st)
-	assert.Equal(t, 2, counts["conversations"])
-	assert.Equal(t, 4, counts["messages"])
+	type export struct {
+		file    bool
+		section string
+	}
+	flat := export{file: true}
+	both := export{file: true, section: "inbox"}
+	for _, tc := range []struct {
+		name    string
+		exports [2]export
+	}{
+		{"folder added alongside file", [2]export{flat, both}},
+		{"folder replaces file", [2]export{flat, {section: "inbox"}}},
+		{"folder moves alongside file", [2]export{both, {file: true, section: "archived_threads"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			for _, exp := range tc.exports {
+				root := t.TempDir()
+				dir := filepath.Join(root, "messages")
+				require.NoError(t, os.MkdirAll(dir, 0755))
+				if exp.file {
+					require.NoError(t, os.WriteFile(filepath.Join(dir, "alice_1.json"), data, 0600))
+				}
+				if exp.section != "" {
+					folder := filepath.Join(dir, exp.section, "alice_1")
+					require.NoError(t, os.MkdirAll(folder, 0755))
+					writeMessengerFile(t, folder, messengerJSON(`{"sender_name":"Alice","timestamp_ms":1600000000000,"content":"hello"}`))
+				}
+				importFixture(t, st, root)
+			}
+			counts := snapshotRowCounts(t, st)
+			assert.Equal(t, 2, counts["conversations"])
+			assert.Equal(t, 4, counts["messages"])
+			var n int
+			err := st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM message_labels ml JOIN labels l ON l.id=ml.label_id WHERE l.name='Messenger / E2EE'`).Scan(&n)
+			require.NoError(t, err)
+			assert.Equal(t, 3, n, "Messenger / E2EE")
+		})
+	}
 }

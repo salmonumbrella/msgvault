@@ -357,7 +357,7 @@ func sectionLabelName(section string) string {
 }
 
 // Keep an exact match, or reuse the newest stored ID for a folder whose
-// name is unique in the export. Flat E2EE files keep their IDs.
+// name is unique among the export's folders. Flat E2EE files keep their IDs.
 func resolveConversationKeys(ctx context.Context, st *store.Store, sourceID int64, threads []ThreadDir) error {
 	ids, err := st.ListSourceConversationIDsContext(ctx, sourceID)
 	if err != nil {
@@ -370,7 +370,9 @@ func resolveConversationKeys(ctx context.Context, st *store.Store, sourceID int6
 	}
 	counts := make(map[string]int)
 	for _, td := range threads {
-		counts[td.Name]++
+		if td.FilePath == "" {
+			counts[td.Name]++
+		}
 	}
 	for i := range threads {
 		td := &threads[i]
@@ -378,15 +380,43 @@ func resolveConversationKeys(ctx context.Context, st *store.Store, sourceID int6
 		if td.FilePath != "" || counts[td.Name] != 1 || stored[td.ConversationKey] != 0 {
 			continue
 		}
-		var newest int
-		for _, section := range knownSections {
-			newest = max(newest, stored[section+"/"+td.Name])
-		}
-		if newest != 0 {
-			td.ConversationKey = ids[newest-1]
+		if td.ConversationKey, err = movedConversationKey(ctx, st, sourceID, *td, ids, stored); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// movedConversationKey returns the newest stored ID for a moved folder, or
+// its current key if there is none. A conversation holding messages from a
+// standalone E2EE file belongs to that file, so a folder never takes it.
+func movedConversationKey(ctx context.Context, st *store.Store, sourceID int64, td ThreadDir, ids []string, stored map[string]int) (string, error) {
+	key, newest := td.ConversationKey, 0
+	for _, section := range knownSections {
+		candidate := section + "/" + td.Name
+		if stored[candidate] <= newest {
+			continue
+		}
+		// Flat files are only ever stored under e2ee_cutover.
+		if section == "e2ee_cutover" {
+			var fromFile bool
+			err := st.DB().QueryRowContext(ctx, st.Rebind(`SELECT EXISTS (
+				SELECT 1 FROM conversations c
+				WHERE c.source_id = ? AND c.source_conversation_id = ? AND EXISTS (
+					SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND EXISTS (
+						SELECT 1 FROM message_raw r WHERE r.message_id = m.id
+						AND r.raw_format = 'fbmessenger_e2ee_json')))`), sourceID, candidate).Scan(&fromFile)
+			if err != nil {
+				return "", fmt.Errorf("check for e2ee file messages: %w", err)
+			}
+			if fromFile {
+				continue
+			}
+		}
+		newest = stored[candidate]
+		key = ids[newest-1]
+	}
+	return key, nil
 }
 
 // importThread imports one ThreadDir per effective format.
