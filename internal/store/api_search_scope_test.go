@@ -343,7 +343,7 @@ func TestSQLiteUnspacedScriptsUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.DB().ExecContext(ctx, "DELETE FROM applied_migrations WHERE name = 'fts_unspaced_scripts'")
 	require.NoError(t, err)
-	_, err = st.DB().ExecContext(ctx, "UPDATE archive_metadata SET value = '72' WHERE key = 'schema_version'")
+	_, err = st.DB().ExecContext(ctx, "UPDATE archive_metadata SET value = '73' WHERE key = 'schema_version'")
 	require.NoError(t, err)
 	finish, err := st.PrepareSchemaForDaemonContext(ctx)
 	require.NoError(t, err)
