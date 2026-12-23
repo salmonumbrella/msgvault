@@ -260,30 +260,37 @@ func normalizeRow(values []string, indexes map[string]int, originals []string, f
 	}
 	// Only a valid Edited Date is evidence. Keep unrecognized values and
 	// Deleted Date in Raw without inferring a change in message state.
-	_, edited, _ := parseOptionalTime(value("edited date"), loc)
+	editedTime, edited, _ := parseOptionalTime(value("edited date"), loc)
+	var editedAt *time.Time
+	if edited {
+		editedAt = &editedTime
+	}
+	_, hasAttachmentColumn := indexes["attachment"]
 
 	return Row{
-		ChatSession:    chatSession,
-		MessageDate:    messageDate,
-		DeliveredDate:  value("delivered date"),
-		ReadDate:       value("read date"),
-		Service:        service,
-		SenderID:       value("sender id"),
-		SenderName:     value("sender name"),
-		Status:         value("status"),
-		ReplyingTo:     rawValue("replying to"),
-		Subject:        rawValue("subject"),
-		Text:           rawValue("text"),
-		Edited:         edited,
-		Attachment:     value("attachment"),
-		AttachmentType: value("attachment type"),
-		Direction:      direction,
-		SentAt:         sentAt,
-		DeliveredAt:    deliveredAt,
-		ReadAt:         readAt,
-		Raw:            raw,
-		File:           file,
-		Record:         record,
+		ChatSession:         chatSession,
+		MessageDate:         messageDate,
+		DeliveredDate:       value("delivered date"),
+		ReadDate:            value("read date"),
+		Service:             service,
+		SenderID:            value("sender id"),
+		SenderName:          value("sender name"),
+		Status:              value("status"),
+		ReplyingTo:          rawValue("replying to"),
+		Subject:             rawValue("subject"),
+		Text:                rawValue("text"),
+		Edited:              edited,
+		EditedAt:            editedAt,
+		HasAttachmentColumn: hasAttachmentColumn,
+		Attachment:          value("attachment"),
+		AttachmentType:      value("attachment type"),
+		Direction:           direction,
+		SentAt:              sentAt,
+		DeliveredAt:         deliveredAt,
+		ReadAt:              readAt,
+		Raw:                 raw,
+		File:                file,
+		Record:              record,
 	}, nil
 }
 

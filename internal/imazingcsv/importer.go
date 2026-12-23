@@ -151,7 +151,7 @@ func (importer *Importer) ImportPath(ctx context.Context, path string) (summary 
 	if err != nil {
 		return Summary{}, err
 	}
-	existingMessages, err := assignMessageIDs(ctx, syncStore, source.ID, plans)
+	existingMessages, err := assignMessageIDs(ctx, syncStore, source.ID, plans, importer.opts.Timezone)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -389,7 +389,7 @@ func chatHasDisplayName(chat *chatPlan, name string) bool {
 // an archived occurrence with no surviving row is left untouched instead of
 // being remapped onto a different row.
 func assignMessageIDs(
-	ctx context.Context, st *store.Store, sourceID int64, plans []*plannedMessage,
+	ctx context.Context, st *store.Store, sourceID int64, plans []*plannedMessage, timezone string,
 ) (map[string]store.MessageMetadataRecord, error) {
 	type duplicateGroup struct {
 		base  string
@@ -420,12 +420,42 @@ func assignMessageIDs(
 		return nil, fmt.Errorf("load existing iMazing CSV messages: %w", err)
 	}
 	matched := make(map[int64]*Row)
+	edits := make(map[int64]*Row)
 	for _, base := range groupOrder {
 		group := groups[base]
 		reconcileDuplicateOccurrences(group.base, group.plans, existing)
 		for _, plan := range group.plans {
-			if record, ok := existing[plan.sourceMessageID]; ok && needsArchivedText(plan.row, record.Edited) {
+			record, ok := existing[plan.sourceMessageID]
+			if !ok {
+				continue
+			}
+			if record.Edited && plan.row.EditedAt != nil {
+				edits[record.ID] = &plan.row
+			}
+			if needsArchivedText(plan.row, record.Edited) {
 				matched[record.ID] = &plan.row
+			}
+		}
+	}
+	if len(edits) > 0 {
+		loc, err := time.LoadLocation(timezone)
+		if err != nil {
+			return nil, err
+		}
+		raws, err := st.GetMessageRawsContext(ctx, slices.Collect(maps.Keys(edits)))
+		if err != nil {
+			return nil, fmt.Errorf("load archived iMazing edits: %w", err)
+		}
+		for id, data := range raws {
+			var raw map[string]string
+			if json.Unmarshal(data, &raw) != nil {
+				continue
+			}
+			archived, err := normalizeArchivedReplyRow(raw, loc)
+			row := edits[id]
+			if err == nil && archived.EditedAt != nil && row.EditedAt.Before(*archived.EditedAt) {
+				row.staleEdit = true
+				matched[id] = row
 			}
 		}
 	}
@@ -676,7 +706,7 @@ func needsArchivedText(row Row, alreadyEdited bool) bool {
 func reconcileMessageText(ctx context.Context, st *store.Store, rows map[int64]*Row) error {
 	return st.ScanMessageBodyTextBatch(ctx, slices.Collect(maps.Keys(rows)), func(id int64, previous string) {
 		row := rows[id]
-		if nonBlankText(row.Text) == "" {
+		if nonBlankText(row.Text) == "" || (row.staleEdit && nonBlankText(previous) != "") {
 			row.Text = previous
 		} else if row.Text != previous && nonBlankText(previous) != "" {
 			row.Edited = true
@@ -721,17 +751,21 @@ func persistMessages(
 			strings.EqualFold(plan.row.Status, "delivered") || strings.EqualFold(plan.row.Status, "read") {
 			delivery.IsDelivered = sql.NullBool{Bool: true, Valid: true}
 		}
-		messageID, err := st.PersistMessageContext(ctx, &store.MessagePersistData{
+		if plan.row.staleEdit {
+			raw = nil
+		}
+		data := &store.MessagePersistData{
 			Message: &store.Message{
 				SourceID: sourceID, SourceMessageID: plan.sourceMessageID,
-				MessageType:    plan.row.Service,
-				SentAt:         sql.NullTime{Time: plan.row.SentAt, Valid: true},
-				SenderID:       sql.NullInt64{Int64: senderID, Valid: true},
-				IsFromMe:       plan.row.Direction == DirectionOutgoing,
-				Subject:        sql.NullString{String: plan.row.Subject, Valid: plan.row.Subject != ""},
-				Snippet:        sql.NullString{String: plan.row.Text, Valid: plan.row.Text != ""},
-				SizeEstimate:   int64(len(plan.row.Subject) + len(plan.row.Text)),
-				HasAttachments: plan.row.Attachment != "", AttachmentCount: boolInt(plan.row.Attachment != ""),
+				MessageType:             plan.row.Service,
+				SentAt:                  sql.NullTime{Time: plan.row.SentAt, Valid: true},
+				SenderID:                sql.NullInt64{Int64: senderID, Valid: true},
+				IsFromMe:                plan.row.Direction == DirectionOutgoing,
+				Subject:                 sql.NullString{String: plan.row.Subject, Valid: plan.row.Subject != ""},
+				Snippet:                 sql.NullString{String: plan.row.Text, Valid: plan.row.Text != ""},
+				SizeEstimate:            int64(len(plan.row.Subject) + len(plan.row.Text)),
+				PreserveAttachmentStats: !plan.row.HasAttachmentColumn,
+				HasAttachments:          plan.row.Attachment != "", AttachmentCount: boolInt(plan.row.Attachment != ""),
 			},
 			Conversation: &store.ConversationPersistData{
 				SourceConversationID: plan.chat.key,
@@ -756,7 +790,20 @@ func persistMessages(
 				Subject: plan.row.Subject, Body: plan.row.Text,
 				FromAddr: plan.sender.Value, ToAddrs: strings.Join(toValues, " "),
 			},
-		})
+		}
+		if record, ok := existing[plan.sourceMessageID]; ok && preserveHistoricalConversation {
+			to := recipients[1:]
+			matches, err := st.MessageRecipientsMatchContext(ctx, record.ID, to)
+			if err != nil {
+				return added, updated, fmt.Errorf("compare archived recipients: %w", err)
+			}
+			if !matches {
+				to[0].KeepExisting = true
+				data.FTS = nil
+				data.IndexStoredFTS = true
+			}
+		}
+		messageID, err := st.PersistMessageContext(ctx, data)
 		if err != nil {
 			return added, updated, fmt.Errorf("%s record %d: persist message: %w", plan.row.File, plan.row.Record, err)
 		}
@@ -799,7 +846,9 @@ func messageMetadata(row Row, existing sql.NullString) (string, error) {
 	setEvidenceMetadata(metadata, "replying_to", row.ReplyingTo)
 	setEvidenceMetadata(metadata, "subject", row.Subject)
 	setEvidenceMetadata(metadata, "text", row.Text)
-	setEvidenceMetadata(metadata, "attachment", row.Attachment)
+	if row.HasAttachmentColumn {
+		setEvidenceMetadata(metadata, "attachment", row.Attachment)
+	}
 	encoded, err := json.Marshal(metadata)
 	if err != nil {
 		return "", fmt.Errorf("encode metadata: %w", err)

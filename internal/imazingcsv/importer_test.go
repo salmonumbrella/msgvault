@@ -2321,3 +2321,95 @@ func messageLabelCount(t *testing.T, st *store.Store, messageID, labelID int64) 
 		messageID, labelID).Scan(&count))
 	return count
 }
+
+func TestImporterPartialRecipients(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	const owner = "me@example.org"
+	importer := NewImporter(st, Options{Owner: owner, Timezone: "UTC"})
+	root := newTestExport(t, nil)
+	const header = "Chat Session,Message Date,Service,Type,Sender ID,Text\n"
+	const alex = "Team,2024-06-01 12:00:00,iMessage,Incoming,alex@example.org,Hello\n"
+	const robin = "Team,2024-06-01 12:01:00,iMessage,Incoming,robin@example.org,Hi\n"
+	const meeting = "Team,2024-06-01 12:02:00,iMessage,Outgoing,,Meeting moved\n"
+	const sam = "Team,2024-06-01 12:03:00,iMessage,Incoming,sam@example.org,Thanks\n"
+	replay := func(rows string) {
+		t.Helper()
+		writeTestFile(t, filepath.Join(root, "csv", "messages.csv"), header+rows)
+		_, err := importer.ImportPath(t.Context(), root)
+		require.NoError(t, err)
+	}
+	replay(alex + robin + meeting)
+	var id int64
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT id FROM messages WHERE is_from_me").Scan(&id))
+	check := func(want ...string) {
+		t.Helper()
+		rows, err := st.DB().QueryContext(t.Context(), st.Rebind("SELECT email_address FROM message_recipients WHERE message_id=? AND recipient_type='to'"), id)
+		require.NoError(t, err)
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var email string
+			require.NoError(t, rows.Scan(&email))
+			got = append(got, email)
+		}
+		require.NoError(t, rows.Err())
+		assert.ElementsMatch(t, want, got)
+	}
+	replay(meeting)
+	check("alex@example.org", "robin@example.org")
+	matches, err := st.MessageContentMatchesContext(t.Context(), id, sql.NullString{String: "Meeting moved", Valid: true}, store.FTSDoc{Body: "Meeting moved", FromAddr: owner, ToAddrs: "alex@example.org robin@example.org"})
+	require.NoError(t, err)
+	assert.True(t, matches)
+	replay(robin + meeting + sam)
+	check("alex@example.org", "robin@example.org", "sam@example.org")
+}
+
+func TestImporterMissingAttachmentColumn(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root := newTestExport(t, [][]string{{"Team", "2024-06-01 12:00:00", "", "", "iMessage", "Outgoing", "", "", "", "", "", "Report", "report.pdf", ""}})
+	require.NoError(t, os.Mkdir(filepath.Join(root, "attachments"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "attachments", "report.pdf"), []byte("report"), 0o600))
+	importer := NewImporter(st, Options{Owner: "+15550000001", Timezone: "UTC", AttachmentsDir: t.TempDir()})
+	_, err := importer.ImportPath(t.Context(), root)
+	require.NoError(t, err)
+	before := singleImportedAttachment(t, st)
+	writeTestFile(t, filepath.Join(root, "csv", "messages.csv"), "Chat Session,Message Date,Service,Type,Text\nTeam,2024-06-01 12:00:00,iMessage,Outgoing,Report\n")
+	_, err = importer.ImportPath(t.Context(), root)
+	require.NoError(t, err)
+	assert.Equal(t, before, singleImportedAttachment(t, st))
+	var has bool
+	var count int
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT has_attachments, attachment_count FROM messages WHERE id=?"), before.messageID).Scan(&has, &count))
+	assert.True(t, has)
+	assert.Equal(t, 1, count)
+}
+
+func TestImporterNewestEditWins(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root := newTestExport(t, nil)
+	const owner = "+15550000001"
+	importer := NewImporter(st, Options{Owner: owner, Timezone: "UTC"})
+	const header = "Chat Session,Message Date,Service,Type,Text,Edited Date\n"
+	var id int64
+	for _, step := range []struct{ minute, text, want string }{
+		{"02", "Westgate", "Westgate"}, {"06", "Eastgate", "Eastgate"}, {"02", "Westgate", "Eastgate"}, {"02", "Westgate", "Eastgate"}, {"08", "Northgate", "Northgate"},
+	} {
+		writeTestFile(t, filepath.Join(root, "csv", "messages.csv"), header+"Team,2024-06-01 12:00:00,iMessage,Outgoing,"+step.text+",2024-06-01 12:"+step.minute+":00\n")
+		_, err := importer.ImportPath(t.Context(), root)
+		require.NoError(t, err)
+		if id == 0 {
+			require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT id FROM messages").Scan(&id))
+		}
+		var snippet string
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT snippet FROM messages WHERE id=?"), id).Scan(&snippet))
+		assert.Equal(t, step.want, snippet)
+		matches, err := st.MessageContentMatchesContext(t.Context(), id, sql.NullString{String: step.want, Valid: true}, store.FTSDoc{Body: step.want, FromAddr: owner})
+		require.NoError(t, err)
+		assert.True(t, matches)
+		raw, err := st.GetMessageRaw(id)
+		require.NoError(t, err)
+		var fields map[string]string
+		require.NoError(t, json.Unmarshal(raw, &fields))
+		assert.Equal(t, step.want, fields["Text"])
+	}
+}

@@ -456,6 +456,16 @@ only whitespace, msgvault keeps the archived text. A valid `Edited Date`
 marks a message as edited, as does replacing existing text with different
 nonblank text. The mark stays even if a later export omits the date.
 
+When both exports have a valid `Edited Date`, the later text stays in the
+archive and in search. This applies only when the row matches its archived
+message. If several messages share a chat, sender and timestamp, different
+wording can create a separate message, leaving both versions searchable.
+
+When an export omits messages from a chat, matched messages keep their
+previous recipients and gain any newly inferred recipients. If the export
+omits the `Attachment` column, matched messages keep their files. An empty
+cell in that column clears the file reference.
+
 msgvault keeps `Deleted Date` in the raw row. It never infers that a message
 was unsent or deleted from that date, a blank cell, or a missing row.
 
