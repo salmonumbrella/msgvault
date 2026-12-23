@@ -333,3 +333,27 @@ func TestValidate_FindsSeparator_WithRemoteFromSuffix(t *testing.T) {
 	data := "not mbox\nFrom a@b Sat Jan 1 00:00:00 2024 remote from mail.example.com\nSubject: x\n\nBody\n"
 	require.NoError(t, Validate(strings.NewReader(data), 1024), "Validate()")
 }
+
+func TestReader_LeadingUTF8BOM(t *testing.T) {
+	const separator = "From sender@example.com Mon Jan 1 00:00:00 2024"
+	const raw = "Subject: One\n\n\ufeff" + separator + "\n"
+	const first = "\ufeff" + separator + "\n" + raw
+	const data = first + separator + "\nSubject: Two\n\nBody\n"
+
+	r := NewReader(strings.NewReader(data))
+	msg, err := r.Next()
+	require.NoError(t, err)
+	assert.Equal(t, separator, msg.FromLine)
+	assert.Equal(t, raw, string(msg.Raw))
+	assert.Equal(t, int64(len(first)), r.NextFromOffset())
+
+	msg, err = r.Next()
+	require.NoError(t, err)
+	assert.Equal(t, "Subject: Two\n\nBody\n", string(msg.Raw))
+	assert.Equal(t, int64(len(data)), r.Offset())
+}
+
+func TestValidate_LeadingUTF8BOM(t *testing.T) {
+	const data = "\ufeffFrom sender@example.com Mon Jan 1 00:00:00 2024\n"
+	require.NoError(t, Validate(strings.NewReader(data), int64(len(data))))
+}

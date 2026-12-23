@@ -15,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 const maxLineBytes = 32 << 20 // 32 MiB
@@ -121,6 +123,10 @@ func (r *Reader) Next() (*Message, error) {
 			line, err := r.readLineBytes()
 			if err != nil && !errors.Is(err, io.EOF) {
 				return nil, err
+			}
+			// Trim after reading so checkpoint offsets still count the BOM.
+			if lineStart == 0 {
+				line = bytes.TrimPrefix(line, []byte("\ufeff"))
 			}
 			if isFromSeparatorLine(line) {
 				r.nextFromLine = string(bytes.TrimRight(line, "\r\n"))
@@ -255,7 +261,7 @@ func Validate(r io.Reader, maxBytes int64) error {
 	if maxBytes <= 0 {
 		return errors.New("maxBytes must be > 0")
 	}
-	br := bufio.NewReader(io.LimitReader(r, maxBytes))
+	br := bufio.NewReader(textutil.WithoutUTF8BOM(io.LimitReader(r, maxBytes)))
 	for {
 		line, err := br.ReadString('\n')
 		if isFromSeparatorLine([]byte(line)) {

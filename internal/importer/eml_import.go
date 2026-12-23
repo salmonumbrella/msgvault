@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/msgvault/internal/rederive"
 	"go.kenn.io/msgvault/internal/remoteimage"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 const defaultMaxEMLMessageBytes int64 = 128 << 20
@@ -491,7 +492,7 @@ func readEMLFile(path string, maxBytes int64) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(textutil.WithoutUTF8BOM(file), maxBytes+1))
 	if err != nil {
 		return nil, err
 	}

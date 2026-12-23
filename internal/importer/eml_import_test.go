@@ -732,3 +732,12 @@ func TestImportOtherPathLeavesFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestReadEMLFileLeadingUTF8BOM(t *testing.T) {
+	const raw = "From: Alice <alice@example.com>\r\nSubject: One\r\n\r\n\ufeffBody\r\n"
+	path := filepath.Join(t.TempDir(), "one.eml")
+	require.NoError(t, os.WriteFile(path, []byte("\ufeff"+raw), 0o600))
+	got, err := readEMLFile(path, defaultMaxEMLMessageBytes)
+	require.NoError(t, err)
+	assert.Equal(t, raw, string(got))
+}
