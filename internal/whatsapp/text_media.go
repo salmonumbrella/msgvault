@@ -16,7 +16,7 @@ import (
 
 var textAttached = regexp.MustCompile(`^<\s*attached:\s*(.+?)\s*>$`)
 var localizedAttached = regexp.MustCompile(`^<\s*[\p{L}\p{M}][\p{L}\p{M}\p{Zs}]*[:：][\s\p{Zs}]*(.+?)[\s\p{Zs}]*>$`)
-var localizedSuffix = regexp.MustCompile(`^(.+) \([\p{L}\p{M}][\p{L}\p{M}\p{Zs}'’‑-]*\)$`)
+var localizedSuffix = regexp.MustCompile(`^(.+)\p{Zs}\([\p{L}\p{M}][\p{L}\p{M}\p{Zs}'’‑-]*\)$`)
 var textOmitted = regexp.MustCompile(`\x{200e}[\p{L} ]{2,40} omitted(?: \x{200e}<This message was edited>)?$`)
 
 func localizedMediaRef(marker string) string {
@@ -52,14 +52,17 @@ func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messag
 			ref = name
 		} else {
 			ref = localizedMediaRef(marker)
-			localized = ref != ""
+			// Unsupported English placeholders stay skipped even if the file exists.
+			// With no match, the whole marker is the label.
+			label := marker[:strings.LastIndex(marker, ref)]
+			if strings.HasPrefix(label, "<") && (strings.Contains(label, "attached") || strings.Contains(label, "omitted")) {
+				summary.MediaSkipped++
+				continue
+			}
+			localized = true
 		}
-		// Preserve the skipped count for unrecognized English placeholders
-		// when a possible localized marker doesn't resolve to a file.
-		skipUnmatched := strings.HasPrefix(marker, "<") &&
-			(strings.Contains(marker, "attached") || strings.Contains(marker, "omitted"))
 		if !validMediaRef(ref) {
-			if skipUnmatched || (ref != "" && !localized) {
+			if !localized {
 				summary.MediaSkipped++
 			}
 			continue
@@ -87,13 +90,10 @@ func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messag
 			info, err = root.Stat(ref)
 		}
 		if err != nil || !info.Mode().IsRegular() {
-			switch {
-			case localized && !skipUnmatched:
-				continue
-			case !localized && errors.Is(err, fs.ErrNotExist):
-				summary.MediaMissing++
-			default:
+			if !errors.Is(err, fs.ErrNotExist) {
 				summary.MediaSkipped++
+			} else if !localized {
+				summary.MediaMissing++
 			}
 			continue
 		}
