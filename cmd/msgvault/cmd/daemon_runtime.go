@@ -689,17 +689,17 @@ func reportRetainedDaemonVersion(ctx context.Context, w io.Writer, rt *DaemonRun
 		if rt.Record.Metadata[runtimePersistent] != runtimeBackgroundValue && rt.Record.Metadata[runtimeBackground] == runtimeBackgroundValue {
 			consequence += " and keep it running until stopped"
 		}
-		_, _ = fmt.Fprintf(w, "msgvault: daemon %s is running; this CLI is %s. Run %s to %s.\n", rt.Record.Version, Version, daemonRestartCommand(ctx), consequence)
+		_, _ = fmt.Fprintf(w, "msgvault: daemon %s is running; this CLI is %s. Run %s to %s.\n", rt.Record.Version, Version, daemonLifecycleCommand(ctx, "restart"), consequence)
 		return true
 	}
 	return false
 }
 
-func daemonRestartCommand(ctx context.Context) string {
+func daemonLifecycleCommand(ctx context.Context, verb string) string {
 	options := optionsFromContext(ctx)
 	args := invocationGlobalArgs(invocationOptions{cfgFile: options.cfgFile, homeDir: options.homeDir})
-	restart, _ := formatNativeCommand(append(args, "daemon", "restart"))
-	return restart
+	command, _ := formatNativeCommand(append(args, "daemon", verb))
+	return command
 }
 
 func formatNativeCommand(args []string) (string, error) {

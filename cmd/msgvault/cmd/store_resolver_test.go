@@ -562,7 +562,7 @@ func TestOpenHTTPStoreRunningDaemonLogFlags(t *testing.T) {
 				t.Cleanup(func() { _ = st.Close() })
 				assert.False(t, info.StartedLocalDaemon)
 			})
-			assert.Equal(t, tt.warn, strings.Contains(stderr, "logging settings"), stderr)
+			assert.Equal(t, tt.warn, strings.Contains(stderr, daemonLifecycleCommand(ctx, "stop")), stderr)
 		})
 	}
 }
@@ -602,7 +602,7 @@ func TestOpenHTTPStoreReportsLocalDaemonStartupToStderr(t *testing.T) {
 	require.NoError(err, "OpenHTTPStore")
 	t.Cleanup(func() { _ = st.Close() })
 
-	assert.NotContains(stderr, "logging settings")
+	assert.NotContains(stderr, "log settings")
 	assert.Contains(stderr, "Starting local msgvault daemon")
 	assert.Contains(stderr, "pid 4242")
 	assert.Contains(stderr, "Logs: /tmp/msgvault-serve.log")

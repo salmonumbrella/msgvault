@@ -1333,7 +1333,7 @@ func testRunServeStartReportsRetainedDaemon(t *testing.T, contended bool, daemon
 			" (pid "+strconv.Itoa(os.Getpid())+")\n  Exits after 20m idle (started automatically)\n",
 		stdout.String())
 	assert.Contains(stderr.String(), "to use this version")
-	assert.Equal(1, strings.Count(stdout.String()+stderr.String(), daemonRestartCommand(cmd.Context())))
+	assert.Equal(1, strings.Count(stdout.String()+stderr.String(), daemonLifecycleCommand(cmd.Context(), "restart")))
 }
 
 func TestRunServeStartUpgradesOlderIncompatibleDaemon(t *testing.T) {
