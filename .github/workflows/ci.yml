@@ -586,9 +586,6 @@ jobs:
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
 
-      - name: Vulnerability check
-        run: make vulncheck
-
       - name: Set API contract base
         shell: bash
         run: *set-api-contract-base
@@ -619,6 +616,9 @@ jobs:
 
       - name: Save Go caches
         uses: $/.github/actions/go-cache-save
+
+      - name: Vulnerability check
+        run: DOWNLOAD_RETRY='kit-retry 3 5' make vulncheck
 
   frontend:
     needs: changes
@@ -1048,7 +1048,7 @@ jobs:
       - name: Vulnerability check
         shell: bash
         env: *windows-lint-env
-        run: make vulncheck
+        run: DOWNLOAD_RETRY='kit-retry 3 5' make vulncheck
 
   test-windows-slow-packages:
     needs: [changes, affected]
