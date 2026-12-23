@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -229,32 +230,24 @@ func selectorRange(sel Selector) (int, int, error) {
 
 // quoteRange finds the single place quote appears in text, in runes.
 func quoteRange(text, quote string) (int, int, error) {
-	normalized := strings.ReplaceAll(text, "\r\n", "\n")
 	quote = strings.ReplaceAll(quote, "\r\n", "\n")
-	at := strings.Index(normalized, quote)
-	if at < 0 {
+	pattern := strings.ReplaceAll(regexp.QuoteMeta(quote), "\n", `\r?\n`)
+	re := regexp.MustCompile(pattern)
+	match := re.FindStringIndex(text)
+	if match == nil {
 		return 0, 0, ErrQuoteNotFound
 	}
-	if strings.Contains(normalized[at+1:], quote) {
+	// Allow overlaps, but don't count the LF of a leading CRLF twice.
+	excerpt := text[match[0]:match[1]]
+	_, width := utf8.DecodeRuneInString(excerpt)
+	if strings.HasPrefix(excerpt, "\r\n") {
+		width++
+	}
+	if re.MatchString(text[match[0]+width:]) {
 		return 0, 0, ErrQuoteAmbiguous
 	}
-	// Restore each omitted CR before the match or within it so the
-	// reference and excerpt use the original source's rune offsets.
-	start := utf8.RuneCountInString(normalized[:at])
-	end := start + utf8.RuneCountInString(quote)
-	if len(normalized) != len(text) {
-		removed := 0
-		for i, r := range normalized[:at+len(quote)] {
-			if r == '\n' && text[i+removed] == '\r' {
-				removed++
-				if i < at {
-					start++
-				}
-				end++
-			}
-		}
-	}
-	return start, end, nil
+	start := utf8.RuneCountInString(text[:match[0]])
+	return start, start + utf8.RuneCountInString(excerpt), nil
 }
 
 func setRange(ref Reference, start, end int) Reference {
