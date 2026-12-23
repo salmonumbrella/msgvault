@@ -75,6 +75,7 @@ func agentTokenIssueResponseJSON(secret string, persisted bool) string {
 func agentTokenListResponseJSON() string {
 	resp := agentTokenListFixture{
 		Tokens: []agentTokenFixtureView{{
+			Persisted:   true,
 			ID:          "tok_abc123",
 			Label:       "Test Agent",
 			Permissions: []string{"draft.create"},
@@ -96,6 +97,7 @@ type agentTokenFixtureSource struct {
 }
 
 type agentTokenFixtureView struct {
+	Persisted   bool                      `json:"persisted"`
 	ID          string                    `json:"id"`
 	Label       string                    `json:"label"`
 	Permissions []string                  `json:"permissions"`
@@ -526,7 +528,7 @@ func TestAgentTokenListFormatsTable(t *testing.T) {
 	assert.Contains(output, "tok_abc123")
 	assert.Contains(output, "Test Agent")
 	assert.Contains(output, "PERSISTED")
-	assert.True(strings.HasSuffix(strings.TrimSpace(output), "  no"))
+	assert.True(strings.HasSuffix(strings.TrimSpace(output), "  yes"))
 	assert.Contains(output, "alice@example.com", "source identifier must appear in list output")
 	assert.NotContains(output, "mva1_", "secret must never appear in list output")
 }

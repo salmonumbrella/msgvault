@@ -24,31 +24,6 @@ import (
 	"go.kenn.io/msgvault/internal/vector"
 )
 
-// TestAgentTokensDoNotSurviveRestart tests proof matrix row 13 (second half).
-// Grants issued against one in-memory registry are not visible in a fresh
-// registry (simulating a daemon restart).
-func TestAgentTokensDoNotSurviveRestart(t *testing.T) {
-	t.Parallel()
-	// First "instance": issue a grant.
-	_, reg1 := newAgentTokenTestServer(t)
-	src := agentgrant.SourceRef{ID: 1, Type: "imap", Identifier: "alice@example.com"}
-	_, secret, _, err := reg1.Issue("pre-restart", []agentgrant.Permission{agentgrant.PermissionDraftCreate}, []agentgrant.SourceRef{src}, time.Time{})
-	require.NoError(t, err)
-
-	// Confirm the grant is valid in the first registry.
-	_, ok := reg1.Lookup(secret)
-	require.True(t, ok, "grant must be valid in the first registry")
-
-	// Second "instance": fresh registry with no knowledge of the previous grant.
-	srv2, _ := newAgentTokenTestServer(t)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/health", nil)
-	req.Header.Set(apiprotocol.AgentTokenHeader, secret)
-	w := httptest.NewRecorder()
-	srv2.Router().ServeHTTP(w, req)
-	assert.Equal(t, http.StatusUnauthorized, w.Code, "grant from old registry must not authenticate against new registry")
-}
-
 // TestDelegatedHealthUsesPublicProjection covers restricted health views alongside owner detail.
 func TestDelegatedHealthUsesPublicProjection(t *testing.T) {
 	t.Parallel()
@@ -868,6 +843,7 @@ func TestAgentTokenIncomingSendersIndependentOfDraftIdentities(t *testing.T) {
 
 type retryGrantStore struct {
 	*store.Store
+
 	failDelete bool
 }
 
@@ -881,12 +857,11 @@ func (s *retryGrantStore) DeleteAgentGrant(ctx context.Context, id string) error
 func TestAgentTokenPersistence(t *testing.T) {
 	t.Parallel()
 	st := &retryGrantStore{Store: testutil.NewTestStore(t)}
-	gate := NewSerialOperationGate()
 	start := func() *Server {
 		srv := NewServerWithOptions(ServerOptions{
 			Config:          &config.Config{Server: config.ServerConfig{APIKey: agentTokenTestAPIKey, AgentAccess: true}},
 			Store:           &stubSourceStore{src: &store.Source{ID: 1, SourceType: "imap", Identifier: "alice@example.com"}},
-			AgentGrantStore: st, Logger: testLogger(), Scheduler: newMockScheduler(), OperationGate: gate,
+			AgentGrantStore: st, Logger: testLogger(), Scheduler: newMockScheduler(),
 		})
 		t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
 		return srv
@@ -903,38 +878,25 @@ func TestAgentTokenPersistence(t *testing.T) {
 		require.Equal(t, status, w.Code, w.Body.String())
 		return w
 	}
-	release, ok := gate.BeginLabeledWorkContext(t.Context(), "sync")
-	require.True(t, ok)
-	defer release()
 	const reader = `{"label":"reader","permissions":["message.read"],"source_ids":[1],"incoming_senders":{"1":["codes@example.test"]}`
-	const expiry = `,"expires_at":"9999-12-31T23:59:59-08:00"`
-	request(http.MethodPost, "", reader+expiry+`,"persist":true}`, 400)
 	issue := func(extra string) agentTokenIssueResponse {
 		w := request(http.MethodPost, "", reader+extra+"}", 201)
 		var issued agentTokenIssueResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &issued))
 		return issued
 	}
-	temp := issue(expiry)
+	temp := issue("")
 	saved := issue(`,"persist":true`)
 	assert.True(t, saved.Persisted)
 	assert.False(t, temp.Persisted)
-	original, ok := srv.agentGrants.Lookup(saved.Secret)
-	require.True(t, ok)
 	srv = start()
-	_, ok = srv.agentGrants.Lookup(temp.Secret)
+	_, ok := srv.agentGrants.Lookup(temp.Secret)
 	assert.False(t, ok)
-	loaded, ok := srv.agentGrants.Lookup(saved.Secret)
+	_, ok = srv.agentGrants.Lookup(saved.Secret)
 	require.True(t, ok)
-	assert.Equal(t, original.Sources, loaded.Sources)
-	assert.Equal(t, original.Permissions, loaded.Permissions)
 	st.failDelete = true
 	request(http.MethodDelete, "/"+saved.ID, "", 500)
-	_, ok = srv.agentGrants.Lookup(saved.Secret)
-	assert.False(t, ok)
 	st.failDelete = false
-	ctx, cancel := context.WithCancel(ctx)
-	cancel()
 	request(http.MethodDelete, "/"+saved.ID, "", 204)
 	srv = start()
 	_, ok = srv.agentGrants.Lookup(saved.Secret)

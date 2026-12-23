@@ -303,9 +303,12 @@ type grantStore struct {
 
 func (s *grantStore) ListAgentGrants(context.Context) ([]Record, error) { return s.rows, nil }
 func (s *grantStore) SaveAgentGrant(context.Context, Record) error      { return errors.New("save failed") }
-func (s *grantStore) DeleteAgentGrant(_ context.Context, id string) error {
+func (s *grantStore) DeleteAgentGrant(ctx context.Context, id string) error {
 	s.deleted = append(s.deleted, id)
-	return s.deleteErr
+	if s.deleteErr != nil {
+		return s.deleteErr
+	}
+	return ctx.Err()
 }
 
 func TestPersistentRegistry(t *testing.T) {
@@ -314,33 +317,41 @@ func TestPersistentRegistry(t *testing.T) {
 	r := NewRegistry()
 	perms := []Permission{PermissionSearchRead}
 	sources := []SourceRef{{ID: 1, Type: "imap", Identifier: "reader@example.test"}}
-	st := &grantStore{rows: []Record{{Grant: Grant{ID: "expired", ExpiresAt: time.Now().Add(-time.Hour)}}}}
-	for _, store := range []*grantStore{nil, st} {
-		if store != nil {
-			require.NoError(t, r.Load(ctx, store))
-		}
-		_, secret, _, err := r.IssuePersisted(ctx, "reader", perms, sources, time.Time{})
-		require.ErrorIs(t, err, ErrPersist)
-		assert.Empty(t, secret)
-		assert.Empty(t, r.List())
-	}
-	id, _, _, err := r.Issue("reader", perms, sources, time.Time{})
+	_, secret, _, err := r.IssuePersisted(ctx, "reader", perms, sources, time.Time{})
+	require.ErrorIs(t, err, ErrPersist)
+	assert.Empty(t, secret)
+	assert.Empty(t, r.List())
+
+	before := Grant{ID: "before", Sources: sources, Persisted: true}
+	expired := Grant{ID: "expired", Persisted: true, ExpiresAt: time.Now().Add(-time.Hour)}
+	after := Grant{ID: "after", Sources: sources, Persisted: true}
+	st := &grantStore{deleteErr: errors.New("delete failed"), rows: []Record{
+		{Grant: before},
+		{Grant: expired},
+		{Grant: after},
+	}}
+	require.ErrorIs(t, r.Load(ctx, st), st.deleteErr)
+	assert.ElementsMatch(t, []Grant{before, after}, r.List())
+	_, secret, _, err = r.IssuePersisted(ctx, "reader", perms, sources, time.Time{})
+	require.ErrorIs(t, err, ErrPersist)
+	assert.Empty(t, secret)
+	assert.ElementsMatch(t, []Grant{before, after}, r.List())
+
+	expiry := time.Date(9999, 12, 31, 23, 59, 59, 0, time.FixedZone("UTC-8", -8*60*60))
+	_, secret, _, err = r.IssuePersisted(ctx, "reader", perms, sources, expiry)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrPersist)
+	assert.Empty(t, secret)
+	id, _, _, err := r.Issue("reader", perms, sources, expiry)
 	require.NoError(t, err)
 	require.NoError(t, r.Revoke(ctx, id))
 	assert.Equal(t, []string{"expired"}, st.deleted)
-}
 
-func TestPersistentRegistryDeleteFailure(t *testing.T) {
-	t.Parallel()
-	sources := []SourceRef{{ID: 1, Type: "imap", Identifier: "reader@example.test"}}
-	before := Grant{ID: "before", Sources: sources}
-	after := Grant{ID: "after", Sources: sources}
-	st := &grantStore{deleteErr: errors.New("delete failed"), rows: []Record{
-		{Grant: before},
-		{Grant: Grant{ID: "expired", ExpiresAt: time.Now().Add(-time.Hour)}},
-		{Grant: after},
-	}}
-	r := NewRegistry()
-	require.ErrorIs(t, r.Load(t.Context(), st), st.deleteErr)
-	assert.ElementsMatch(t, []Grant{before, after}, r.List())
+	require.ErrorIs(t, r.Revoke(ctx, before.ID), st.deleteErr)
+	assert.Equal(t, []Grant{after}, r.List())
+	st.deleteErr = nil
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.NoError(t, r.Revoke(cancelled, before.ID))
+	assert.Equal(t, []string{"expired", before.ID, before.ID}, st.deleted)
 }
