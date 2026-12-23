@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"log/slog"
 
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -97,7 +98,7 @@ func (r *importRun) instagramAncestors(reader InstagramReader) ancestorReader {
 			if media.Owner.Username == "" {
 				linked, err := reader.LinkedInstagramAccount(ctx, r.page, r.imp.instagram)
 				if err != nil {
-					return Object{}, err
+					slog.WarnContext(ctx, "could not read linked Instagram username", "media_id", id, "error", err)
 				}
 				r.instagramUsername = linked.Username
 			}
