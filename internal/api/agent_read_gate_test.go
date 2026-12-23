@@ -1529,15 +1529,14 @@ func TestAgentPersonReadSourceMergeMessageParity(t *testing.T) {
 		require.Equal(t, status, w.Code, "%s: %s", path, w.Body.String())
 		return w
 	}
-	// Each person beside the message that names them. A message.read detail
-	// read also returns deletion-marked rows (the merge-hidden duplicate and the
-	// source-deleted message), while person.read needs a live message, so
-	// person.read is narrower there and never wider. The retired Gmail thread
-	// is moved into the destination source with its roster, not folded into the
-	// live thread (only stable Beeper rooms consolidate), and its only message is
-	// the hidden duplicate, so the roster member has no live message to show.
+	// Each person beside the message that names them. A source merge copies a
+	// hidden duplicate's recipients onto the surviving live message, so both
+	// permissions show them. The deleted recipient and the roster member (Gmail
+	// threads move with their roster; only stable Beeper rooms fold) have no live
+	// message, so person.read stays 404 for them while message.read detail reads
+	// return the deletion-marked rows: person.read is narrower and never wider.
 	evidence := []struct{ person, message int64 }{
-		{visiblePerson.ID, live}, {hiddenPerson.ID, hidden}, {deletedPerson.ID, deleted}, {rosterPerson.ID, hidden},
+		{visiblePerson.ID, live}, {hiddenPerson.ID, live}, {deletedPerson.ID, deleted}, {rosterPerson.ID, hidden},
 	}
 	for _, tc := range []struct {
 		name          string
@@ -1548,7 +1547,7 @@ func TestAgentPersonReadSourceMergeMessageParity(t *testing.T) {
 		{
 			name: "destination", source: into,
 			messageStatus: map[int64]int{live: 200, hidden: 200, deleted: 200},
-			personStatus:  map[int64]int{visiblePerson.ID: 200, hiddenPerson.ID: 404, deletedPerson.ID: 404, rosterPerson.ID: 404},
+			personStatus:  map[int64]int{visiblePerson.ID: 200, hiddenPerson.ID: 200, deletedPerson.ID: 404, rosterPerson.ID: 404},
 		},
 		{
 			name: "retired", source: from,
@@ -1569,6 +1568,9 @@ func TestAgentPersonReadSourceMergeMessageParity(t *testing.T) {
 					assert.Equal(t, http.StatusOK, message, "person %d is readable without its message %d", pair.person, pair.message)
 					visible = append(visible, pair.person)
 				}
+			}
+			if tc.name == "destination" {
+				assert.Contains(t, get(token, fmt.Sprintf("/messages/%d", live), 200).Body.String(), "hidden@example.test")
 			}
 			var page DirectoryPeopleResponse
 			require.NoError(t, json.Unmarshal(get(token, "/people/directory", 200).Body.Bytes(), &page))
