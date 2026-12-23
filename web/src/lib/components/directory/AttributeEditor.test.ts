@@ -161,7 +161,7 @@ function contactFrequencyFetch(definitionValue: AttributeDefinition, directory =
       reads.push(url);
       return directory();
     }
-    writes.push(request);
+    if (request.method === 'PUT') writes.push(request);
     const body = (await request.clone().json()) as GeneratedSetPersonAttributeRequest;
     return Response.json(attributeWrite(body, definitionValue));
   });
@@ -218,7 +218,7 @@ describe('AttributeEditor', () => {
     });
   });
 
-  it('adds a contact frequency from a list without inventing a current value ID', async () => {
+  it('adds a contact frequency from a list only when there is no current value', async () => {
     const frequency = contactFrequency();
     const { fetchFn, writes } = contactFrequencyFetch(frequency);
     const controller = controllerFor(fetchFn, frequency);
@@ -232,8 +232,62 @@ describe('AttributeEditor', () => {
     await waitFor(() => expect(writes).toHaveLength(1));
     await expect(writes[0]!.clone().json()).resolves.toEqual({
       value: { type: 'integer', integer: 365 },
+      expected_value_id: 0,
       source: 'user',
     });
+  });
+
+  it('does not replace a contact frequency that someone else set while the add form was open', async () => {
+    const frequency = contactFrequency();
+    const server = personValue(frequency, 21, { type: 'integer', integer: 21 });
+    const writes: Request[] = [];
+    const fetchFn = vi.fn<typeof fetch>(async (input) => {
+      const request = input instanceof Request ? input : new Request(input);
+      const url = new URL(request.url);
+      if (url.pathname === '/api/v1/people/directory') return contactListsResponse();
+      if (request.method === 'PUT') {
+        writes.push(request);
+        const body = (await request.clone().json()) as GeneratedSetPersonAttributeRequest;
+        // As in the store, a write that names no expected value replaces whatever is current.
+        if (body.expected_value_id !== undefined && body.expected_value_id !== server.id)
+          return Response.json(
+            {
+              error: 'attribute_value_conflict',
+              message: 'changed elsewhere',
+              current_value_id: server.id,
+              current_value: server,
+            },
+            { status: 409 },
+          );
+        return Response.json(attributeWrite(body, frequency, 22));
+      }
+      if (url.pathname.endsWith('/attributes'))
+        return Response.json({
+          person_id: 7,
+          attributes: [{ definition: frequency, current: [server], history: [server] }],
+        });
+      if (url.pathname === '/api/v1/attribute-definitions') return Response.json({ definitions: [frequency] });
+      if (url.pathname.endsWith('/profile'))
+        return Response.json({ person: { id: 7 } }, { headers: { ETag: '"person-7-r4"' } });
+      return Response.json({ id: 7 }, { headers: { ETag: '"person-7-r4"' } });
+    });
+    const controller = controllerFor(fetchFn, frequency);
+
+    render(AttributeEditor, { controller, definition: frequency });
+    const list = await screen.findByRole('combobox', { name: 'Contact list' });
+    await fireEvent.change(list, { target: { value: 'D' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('This person changed since you opened it.');
+    await fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false));
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(writes).toHaveLength(2));
+    await expect(Promise.all(writes.map((write) => write.clone().json()))).resolves.toEqual([
+      { value: { type: 'integer', integer: 365 }, expected_value_id: 0, source: 'user' },
+      { value: { type: 'integer', integer: 365 }, expected_value_id: 21, source: 'user' },
+    ]);
   });
 
   it('still saves typed contact frequency days when the lists cannot be loaded', async () => {
@@ -251,6 +305,7 @@ describe('AttributeEditor', () => {
     await waitFor(() => expect(writes).toHaveLength(1));
     await expect(writes[0]!.clone().json()).resolves.toEqual({
       value: { type: 'integer', integer: 45 },
+      expected_value_id: 0,
       source: 'user',
     });
     expect(screen.queryByRole('combobox')).toBeNull();
@@ -364,7 +419,7 @@ describe('AttributeEditor', () => {
       want: { type: 'text', text: 'Synthetic nickname' },
     },
   ])(
-    'builds the generated $name value union without CAS for a new value',
+    'builds the generated $name value union for a new value that must not replace one',
     async ({ definition: definitionValue, input, want }) => {
       const requests: Request[] = [];
       const fetchFn = vi.fn<typeof fetch>(async (requestInput) => {
@@ -380,7 +435,7 @@ describe('AttributeEditor', () => {
       await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
       await waitFor(() => expect(requests).toHaveLength(1));
-      await expect(requests[0]!.clone().json()).resolves.toEqual({ value: want, source: 'user' });
+      await expect(requests[0]!.clone().json()).resolves.toEqual({ value: want, expected_value_id: 0, source: 'user' });
     },
   );
 
@@ -461,7 +516,7 @@ describe('AttributeEditor', () => {
       await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
       await waitFor(() => expect(requests).toHaveLength(1));
-      await expect(requests[0]!.clone().json()).resolves.toEqual({ value: want, source: 'user' });
+      await expect(requests[0]!.clone().json()).resolves.toEqual({ value: want, expected_value_id: 0, source: 'user' });
     },
   );
 
@@ -595,6 +650,7 @@ describe('AttributeEditor', () => {
     await waitFor(() => expect(requests).toHaveLength(1));
     await expect(requests[0]!.clone().json()).resolves.toEqual({
       value: { type: 'text', text: '12345' },
+      expected_value_id: 0,
       source: 'user',
     });
   });
@@ -632,6 +688,7 @@ describe('AttributeEditor', () => {
     await waitFor(() => expect(requests).toHaveLength(1));
     await expect(requests[0]!.clone().json()).resolves.toEqual({
       value: { type: 'text', text: '😀😀😀😀😀' },
+      expected_value_id: 0,
       source: 'user',
     });
   });
@@ -662,6 +719,7 @@ describe('AttributeEditor', () => {
     await waitFor(() => expect(requests).toHaveLength(1));
     await expect(requests[0]!.clone().json()).resolves.toEqual({
       value: { type: 'text', text: 'a' },
+      expected_value_id: 0,
       source: 'user',
     });
   });
@@ -698,6 +756,7 @@ describe('AttributeEditor', () => {
     await waitFor(() => expect(requests).toHaveLength(1));
     await expect(requests[0]!.clone().json()).resolves.toEqual({
       value: { type: 'text', text: '\uFEFFa' },
+      expected_value_id: 0,
       source: 'user',
     });
   });
@@ -900,6 +959,7 @@ describe('AttributeEditor', () => {
     const setRequests = requests.filter((request) => request.method === 'PUT');
     await expect(setRequests[1]!.clone().json()).resolves.toEqual({
       value: { type: 'text', text: 'Local draft' },
+      expected_value_id: 0,
       source: 'user',
     });
   });

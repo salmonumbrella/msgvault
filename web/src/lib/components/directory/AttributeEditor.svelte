@@ -254,7 +254,8 @@
   function request(value: AttributeValue): SetPersonAttributeRequest {
     return {
       value,
-      ...(!convertToNew && expectedValueID !== undefined ? { expected_value_id: expectedValueID } : {}),
+      // Zero requires that no current value exists, so a first write cannot replace one saved meanwhile.
+      expected_value_id: convertToNew ? 0 : (expectedValueID ?? 0),
       ...(!convertToNew && editing && initialDefinition.cardinality === 'multi' ? { ordinal: targetOrdinal } : {}),
     };
   }
