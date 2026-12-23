@@ -356,8 +356,7 @@ func (s *Store) readScopedIdentifiers(ctx context.Context, reader SQLReader, des
 	scope := placeholders(len(sources))
 	stmt := `WITH scoped_sources AS (SELECT id FROM sources WHERE id IN (` + scope + `))
     SELECT o.participant_id,o.address_kind,o.original_value FROM participant_contact_observations o
-    WHERE o.source_id IN (SELECT id FROM scoped_sources) AND o.participant_id IN (` + in + `)
-        AND o.source NOT IN ('user','carddav_import','vcard_import')
+    WHERE o.participant_id IN (` + in + `) AND ` + scopedObservationWhere("o") + `
         AND o.address_kind IN ('email','phone') AND o.active_until IS NULL AND o.superseded_at IS NULL AND ` + FullObservationWhere("o") + `
     UNION
     SELECT r.participant_id,'email',r.email_address FROM message_recipients r JOIN messages m ON m.id=r.message_id
@@ -368,7 +367,7 @@ func (s *Store) readScopedIdentifiers(ctx context.Context, reader SQLReader, des
     WHERE pi.participant_id IN (` + in + `) AND pi.identifier_type NOT IN ('email','phone') AND EXISTS (
         SELECT 1 FROM participant_contact_observations identifier_observation
         JOIN sources identifier_source ON identifier_source.id=identifier_observation.source_id
-        WHERE identifier_source.id IN (SELECT id FROM scoped_sources) AND identifier_observation.source NOT IN ('user','carddav_import','vcard_import') AND ` + fullIdentifierObservationWhere("pi", "identifier_observation", s.IsPostgreSQL()) + `
+        WHERE ` + scopedObservationWhere("identifier_observation") + ` AND ` + fullIdentifierObservationWhere("pi", "identifier_observation", s.IsPostgreSQL()) + `
         AND ` + providerIdentifierEvidenceWhere("pi", s.IsPostgreSQL()) + `)
     ORDER BY 1,2,3`
 	var queryArgs []any
@@ -412,4 +411,16 @@ func (s *Store) readScopedIdentifiers(ctx context.Context, reader SQLReader, des
 		*dest = append(*dest, entry)
 	}
 	return rows.Err()
+}
+
+// scopedObservationWhere admits archive evidence from a scoped_sources row. A
+// room-linked observation counts only while one of its source's rooms keeps a
+// message delegated message reads show; one with no room link is source-level.
+func scopedObservationWhere(alias string) string {
+	return alias + `.source_id IN (SELECT id FROM scoped_sources) AND ` + alias + `.source='` + string(ProvenanceArchiveObservation) + `' AND (NOT EXISTS (
+        SELECT 1 FROM participant_contact_observation_conversations scoped_link WHERE scoped_link.observation_id=` + alias + `.id) OR EXISTS (
+        SELECT 1 FROM participant_contact_observation_conversations scoped_room JOIN conversations scoped_room_conversation ON scoped_room_conversation.id=scoped_room.conversation_id
+        WHERE scoped_room.observation_id=` + alias + `.id AND scoped_room_conversation.source_id=` + alias + `.source_id AND EXISTS (
+            SELECT 1 FROM messages scoped_message WHERE scoped_message.conversation_id=scoped_room_conversation.id AND scoped_message.source_id=scoped_room_conversation.source_id
+            AND ` + LiveMessagesWhere("scoped_message", true) + ` AND ` + FullMessageWhere("scoped_message") + `)))`
 }

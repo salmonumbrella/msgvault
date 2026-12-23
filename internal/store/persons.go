@@ -571,6 +571,10 @@ func (s *Store) GetPerson(id int64) (*Person, error) {
 	return s.GetPersonContext(context.Background(), id)
 }
 
+// GetPersonContext returns the full person. Under a restricted source scope it
+// returns only the ID and the participant bindings with live evidence in the
+// granted sources, withholding revision, timestamps and UID, and returns
+// ErrPersonNotFound when no binding qualifies.
 func (s *Store) GetPersonContext(ctx context.Context, id int64) (*Person, error) {
 	if sourcescope.Restricted(ctx) {
 		where, args := liveParticipantInSourcesWhere("pp.participant_id", sourcescope.IDs(ctx))

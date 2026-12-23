@@ -398,7 +398,13 @@ incoming senders can't include `person.read`.
   IDs at `GET /api/v1/people/{id}`. Fetch archived identities separately at
   `GET /api/v1/people/{id}/identities`. Each email or phone shown needs a live
   observation or recipient address in a granted source. Contact details the
-  owner entered are never shown.
+  owner entered are never shown. An address the import recorded without tying
+  it to a conversation is evidence for the whole source, not for one message,
+  so it can still show for a person visible in a granted source after its
+  message was deleted at the source or hidden as a duplicate. Phone numbers
+  show only where the import records them, which today is Google Voice. Google
+  Voice takeouts imported with this version include them; re-importing an older
+  takeout adds them and is safe to repeat.
 
 Both HTTP detail routes return the same 404 for hidden and missing people.
 Saved names, search filters, UID lookups, activity, cadence, tracking and briefs remain
