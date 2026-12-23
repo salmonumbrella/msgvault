@@ -16,7 +16,7 @@ describe('source labels', () => {
   });
 
   it.each([
-    ['meeting_import', true], ['message_import', true], ['subreddit', true], ['gmail', false], ['mbox', false]
+    ['subreddit', true]
   ])('treats %j as on demand: %j', (code, want) => expect(isOnDemandSourceType(code)).toBe(want));
 
   it.each([

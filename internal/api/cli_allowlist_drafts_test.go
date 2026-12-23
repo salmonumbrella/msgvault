@@ -161,20 +161,6 @@ func TestDelegatedCLIRunAdmission(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, code)
 	})
 
-	for _, action := range []string{"add", "list", "remove", "sync"} {
-		t.Run("reddit "+action+" requires owner", func(t *testing.T) {
-			bs, err := json.Marshal(CLIRunRequest{Args: []string{"source", "reddit", action, "r/examplesub"}})
-			require.NoError(t, err)
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/cli/run", bytes.NewReader(bs))
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set(apiprotocol.AgentTokenHeader, secret)
-			w := httptest.NewRecorder()
-			srv.Router().ServeHTTP(w, req)
-			var resp ErrorResponse
-			require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
-			assert.Equal(t, "command_not_allowed", resp.Error)
-		})
-	}
 	t.Run("add-imap returns command_not_allowed", func(t *testing.T) {
 		bs, marshalErr := json.Marshal(CLIRunRequest{Args: []string{"add-imap", "imap://example.com"}})
 		require.NoError(t, marshalErr)

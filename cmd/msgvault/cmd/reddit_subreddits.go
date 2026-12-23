@@ -134,7 +134,7 @@ func newSubredditCmd(action string) *cobra.Command {
 		if len(summary.Subreddits) > 1 {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%d subreddits, %d new posts\n", len(summary.Subreddits), summary.Added())
 		}
-		if summary.Failed() > 0 {
+		if summary.Failed() > 0 && !errors.Is(err, reddit.ErrEverySubredditFailed) {
 			err = errors.Join(err, fmt.Errorf("%d subreddits failed", summary.Failed()))
 		}
 		return errors.Join(err, rebuildCacheAfterManualSync(state.cfg.DatabaseDSN(), state))

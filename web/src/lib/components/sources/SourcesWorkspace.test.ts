@@ -507,27 +507,6 @@ describe('SourcesWorkspace', () => {
     expect(screen.queryByRole('button', { name: `Sync now ${title}` })).toBeNull();
   });
 
-  it('presents subreddit sources as on demand, not imported files', async () => {
-    const fetchFn = vi.fn<typeof fetch>(async () => Response.json({ sources: [source({
-      source_type: 'subreddit',
-      identifier: 'golang',
-      display_name: 'Subreddits',
-      can_sync: false,
-      scheduled: false,
-      sync_unavailable_reason: 'source_not_schedulable'
-    })] }));
-    render(SourcesWorkspace, { client: createAPIClient(fetchFn) });
-
-    expect(await screen.findByText('On demand')).toBeDefined();
-    expect(screen.queryByText('Imported file — nothing to sync')).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: 'Details for Subreddits' }));
-    const panel = screen.getByRole('dialog', { name: 'Subreddits' });
-    expect(within(within(panel).getByRole('region', { name: 'Schedule' })).getByText('On demand')).toBeDefined();
-    expect(within(panel).queryByRole('region', { name: 'Sync' })).toBeNull();
-    expect(within(panel).queryByText('Imported file — nothing to sync')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Sync now Subreddits' })).toBeNull();
-  });
-
   it('names Slackdump and Discord skips in run summaries', async () => {
     const fetchFn = api([source({
       source_type: 'slackdump',

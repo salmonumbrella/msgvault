@@ -90,7 +90,7 @@ func (c *Client) page(ctx context.Context, name, after string) (listing, error) 
 		if err == nil {
 			remaining, e1 := strconv.ParseFloat(res.Header.Get("X-Ratelimit-Remaining"), 64)
 			reset, e2 := strconv.ParseFloat(res.Header.Get("X-Ratelimit-Reset"), 64)
-			if e2 == nil && !math.IsNaN(reset) && reset > 0 {
+			if e2 == nil && reset > 0 {
 				delay := time.Duration(math.Min(reset, httpretry.DefaultMaxRetryAfter.Seconds()) * float64(time.Second))
 				if e1 == nil && remaining < 1 {
 					c.resume = time.Now().Add(delay)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go.kenn.io/msgvault/internal/jobctx"
 	"go.kenn.io/msgvault/internal/messageimport"
 	"go.kenn.io/msgvault/internal/store"
 	"slices"
@@ -41,7 +40,7 @@ func (s Summary) Failed() int {
 }
 func (s Summary) SourceErr() error {
 	if len(s.Subreddits) > 0 && s.Failed() == len(s.Subreddits) {
-		return errors.New("every subreddit failed")
+		return ErrEverySubredditFailed
 	}
 	return nil
 }
@@ -102,7 +101,7 @@ func (s *SubredditSyncer) scan(ctx context.Context, names []string, follow bool)
 	}
 	return s.run(ctx, registry, !follow, func(ctx context.Context, r *subredditRun) {
 		for _, state := range selected {
-			if ctx.Err() != nil || jobctx.PreemptionRequested(ctx) {
+			if ctx.Err() != nil {
 				return
 			}
 			result := r.subreddit(ctx, registry, state, follow)
@@ -238,8 +237,9 @@ func (r *subredditRun) subreddit(ctx context.Context, registry *SubredditRegistr
 				r.checkpoint.MessagesAdded++
 			}
 		}
-		// With no earlier posts to meet, the newest page is the whole scan.
+		// With no earlier posts to meet, the newest page is the whole scan; after a check it may miss posts.
 		if len(state.Recent) == 0 || overlap {
+			result.Truncated = len(state.Recent) == 0 && state.CheckedAt != nil && page.Data.After != ""
 			return result
 		}
 		if page.Data.After == "" {

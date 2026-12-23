@@ -28,11 +28,11 @@ var subredditName = regexp.MustCompile(`^[a-z0-9_]{2,21}$`)
 func NormalizeSubreddit(raw string) (string, error) {
 	name := strings.TrimPrefix(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(raw)), "/"), "r/")
 	if !subredditName.MatchString(name) || strings.HasPrefix(name, "u_") {
-		return "", errors.New("invalid subreddit name")
+		return "", fmt.Errorf("%q: not a subreddit name; expected r/<name> of 2-21 letters, digits or underscores", raw)
 	}
 	switch name {
 	case "all", "popular", "friends", "mod", "random", "randnsfw":
-		return "", errors.New("expected a public subreddit, not a special listing")
+		return "", fmt.Errorf("%q: expected a public subreddit, not a special listing", raw)
 	}
 	return "r/" + name, nil
 }
