@@ -20,7 +20,8 @@ func (c OAuthTokenCommands) Enabled() bool {
 	return c.ReadCommand != nil || c.WriteCommand != nil || c.DeleteCommand != nil || c.ListCommand != nil
 }
 
-func validateSecretCommand(argv []string) error {
+// ValidateSecretCommand checks a literal command without executing it.
+func ValidateSecretCommand(argv []string) error {
 	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
 		return errors.New("command must have a nonblank executable")
 	}
@@ -49,7 +50,7 @@ func (c OAuthTokenCommands) Validate() error {
 		if len(field.argv) == 0 {
 			return fmt.Errorf("tokens.%s: command is required when any token command is configured", field.name)
 		}
-		if err := validateSecretCommand(field.argv); err != nil {
+		if err := ValidateSecretCommand(field.argv); err != nil {
 			return fmt.Errorf("tokens.%s: %w", field.name, err)
 		}
 	}
@@ -63,7 +64,7 @@ func validateOAuthApp(app OAuthApp) error {
 	if app.ClientSecrets != "" {
 		return errors.New("client_secrets and client_secrets_command are mutually exclusive")
 	}
-	if err := validateSecretCommand(app.ClientSecretsCommand); err != nil {
+	if err := ValidateSecretCommand(app.ClientSecretsCommand); err != nil {
 		return fmt.Errorf("client_secrets_command: %w", err)
 	}
 	return nil
