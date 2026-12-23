@@ -1645,13 +1645,26 @@ func (s *Store) fetchRecipientsInto(
 	}
 	args = append(args, recipientType)
 
+	// Materialize each distinct label before joining it back so eligibility
+	// checks scan a frequent recipient's history only once per envelope.
 	query := fmt.Sprintf(`
-		SELECT mr.message_id, p.id, %s, COALESCE(p.domain, ''),
-		       EXISTS (SELECT 1 FROM participant_links l WHERE l.participant_a = p.id OR l.participant_b = p.id)
-		FROM message_recipients mr
-		JOIN participants p ON p.id = mr.participant_id
-		WHERE mr.message_id IN (%s) AND mr.recipient_type = ?
-	`, participantDisplaySQL, strings.Join(placeholders, ","))
+		WITH page AS MATERIALIZED (
+			SELECT id, message_id, participant_id, display_name, is_relayed, email_address
+			FROM message_recipients
+			WHERE message_id IN (%s) AND recipient_type = ?
+		), labels AS MATERIALIZED (
+			SELECT mr.*, %s AS label, COALESCE(p.domain, '') AS domain,
+			       EXISTS (SELECT 1 FROM participant_links l WHERE l.participant_a = p.id OR l.participant_b = p.id) AS linked
+			FROM (SELECT DISTINCT participant_id, display_name, is_relayed, email_address FROM page) mr
+			JOIN participants p ON p.id = mr.participant_id
+		)
+		SELECT page.message_id, page.participant_id, labels.label, labels.domain, labels.linked
+		FROM page JOIN labels ON labels.participant_id = page.participant_id
+			AND labels.display_name IS NOT DISTINCT FROM page.display_name
+			AND labels.is_relayed = page.is_relayed
+			AND labels.email_address IS NOT DISTINCT FROM page.email_address
+		ORDER BY page.id
+	`, strings.Join(placeholders, ","), participantDisplaySQL)
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
