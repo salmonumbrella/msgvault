@@ -36,7 +36,6 @@ func TestEmailPushConfigDecoderRejectsInvalidSourceIDs(t *testing.T) {
 	for _, tc := range []struct{ key, values string }{
 		{"imap_source_ids", "[0]"}, {"imap_source_ids", "[-1]"}, {"imap_source_ids", "[1,1]"}, {"imap_source_ids", nine},
 		{"msmail_source_ids", "[0]"}, {"msmail_source_ids", "[-1]"}, {"msmail_source_ids", "[1,1]"}, {"msmail_source_ids", nine},
-		{"msmail_source_id", "[23]"},
 	} {
 		t.Run(tc.key+tc.values, func(t *testing.T) {
 			require := require.New(t)
@@ -52,10 +51,6 @@ func TestEmailPushConfigDecoderRejectsInvalidSourceIDs(t *testing.T) {
 				return
 			}
 			require.ErrorContains(err, "email_push."+tc.key)
-			if tc.key == "msmail_source_id" {
-				require.ErrorContains(err, `"email_push.msmail_source_id"`)
-				require.ErrorContains(err, "email_push.msmail_source_ids")
-			}
 		})
 	}
 }

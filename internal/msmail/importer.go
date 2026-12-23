@@ -55,17 +55,11 @@ var systemFolders = map[string]string{
 
 // Options configures one sync of one mailbox.
 type Options struct {
-	Bound          *BoundImport
+	Source         *store.Source // Existing mailbox for a wake. Never create it if removed.
 	Email          string
 	AttachmentsDir string
 	RelayedSenders []mime.RelayedSenderRule
 	Progress       func(string)
-}
-
-// BoundImport ties a wake to the original account under caller-held ownership.
-type BoundImport struct {
-	Execution *store.SyncExecution
-	Current   func(context.Context, *store.Store) (*store.Source, error)
 }
 
 // Summary reports what one sync did.
@@ -85,14 +79,12 @@ type Summary struct {
 // the last sync. Known messages are refreshed when delta reports an update.
 func Import(ctx context.Context, st *store.Store, c *Client, opts Options, log *slog.Logger) (sum *Summary, err error) {
 	start := time.Now()
-	var src *store.Source
-	if opts.Bound != nil {
-		src, err = opts.Bound.Current(ctx, st)
-	} else {
+	src := opts.Source
+	if src == nil {
 		src, err = st.GetOrCreateSource(SourceType, opts.Email)
-	}
-	if err != nil {
-		return nil, err
+		if err != nil {
+			return nil, err
+		}
 	}
 	sum = &Summary{SourceID: src.ID}
 
@@ -106,21 +98,12 @@ func Import(ctx context.Context, st *store.Store, c *Client, opts Options, log *
 		mergeCursors(cursors, cp.CursorBefore.String)
 	}
 
-	var syncID int64
-	if opts.Bound != nil {
-		syncID, err = opts.Bound.Execution.StartSyncContext(ctx, SourceType, "")
-	} else {
-		rederive.Heal(ctx, log, st, src)
-		syncID, err = st.StartSync(src.ID, SourceType)
-	}
+	rederive.Heal(ctx, log, st, src)
+	syncID, err := st.StartSync(src.ID, SourceType)
 	if err != nil {
 		return nil, err
 	}
 	st = st.ScopedToSync(src.ID, syncID)
-	if opts.Bound != nil {
-		// Only the run transaction can rule out source replacement after Current.
-		rederive.Heal(ctx, log, st, src)
-	}
 	checkpoint := func() *store.Checkpoint {
 		blob, _ := json.Marshal(cursors, json.Deterministic(true))
 		return &store.Checkpoint{

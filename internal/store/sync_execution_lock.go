@@ -45,10 +45,9 @@ func newSyncExecutionLockState() *syncExecutionLockState {
 // caller can create more than one durable sync run while retaining the same
 // ownership, as Gmail history recovery does for its full and catch-up phases.
 type SyncExecution struct {
-	store          *Store
-	sourceID       int64
-	lock           syncExecutionLock
-	emailPushToken string
+	store    *Store
+	sourceID int64
+	lock     syncExecutionLock
 
 	mu       sync.Mutex
 	released bool
@@ -59,27 +58,14 @@ type SyncExecution struct {
 func (s *Store) AcquireSyncExecutionContext(
 	ctx context.Context, sourceID int64,
 ) (*SyncExecution, error) {
-	return s.acquireSyncExecution(ctx, sourceID, "")
-}
-
-// AcquireEmailPushExecution checks the source incarnation under the row lock
-// both during recovery and whenever the caller starts a durable run.
-func (s *Store) AcquireEmailPushExecution(ctx context.Context, sourceID int64, token string) (*SyncExecution, error) {
-	if token == "" {
-		return nil, errors.New("email push source binding is missing")
-	}
-	return s.acquireSyncExecution(ctx, sourceID, token)
-}
-
-func (s *Store) acquireSyncExecution(ctx context.Context, sourceID int64, token string) (*SyncExecution, error) {
 	lock, err := s.acquireSyncExecutionLock(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.recoverAbandonedSyncSource(ctx, sourceID, token); err != nil {
+	if err := s.recoverAbandonedSyncSource(ctx, sourceID); err != nil {
 		return nil, errors.Join(err, s.abandonSyncExecutionLock(sourceID, lock))
 	}
-	return &SyncExecution{store: s.withoutSyncScope(), sourceID: sourceID, lock: lock, emailPushToken: token}, nil
+	return &SyncExecution{store: s.withoutSyncScope(), sourceID: sourceID, lock: lock}, nil
 }
 
 // RejectConflictingOperation checks for a reserved operation while ownership is held.
@@ -111,7 +97,7 @@ func (e *SyncExecution) StartSyncWithRequestContext(
 		return 0, errors.New("sync execution already released")
 	}
 	return e.store.startSyncContextWithLock(
-		ctx, e.sourceID, syncType, operationID, requestFingerprint, e,
+		ctx, e.sourceID, syncType, operationID, requestFingerprint, e.lock,
 	)
 }
 

@@ -121,7 +121,7 @@ func TestChannelPurgeLetsOtherSourceSyncFinish(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			var heldExecution *SyncExecution
+			var heldLock syncExecutionLock
 			switch operation {
 			case "recovery":
 				// Leave a running row behind as a departed worker would.
@@ -132,7 +132,7 @@ func TestChannelPurgeLetsOtherSourceSyncFinish(t *testing.T) {
 					execution, err := st.AcquireSyncExecutionContext(ctx, retained.ID)
 					require.NoError(err)
 					defer func() { assert.NoError(execution.Release()) }()
-					heldExecution = execution
+					heldLock = execution.lock
 				}
 			}
 
@@ -165,7 +165,7 @@ func TestChannelPurgeLetsOtherSourceSyncFinish(t *testing.T) {
 					}
 				case "start", "start with ownership":
 					// Exercise one attempt so retries cannot conceal a deadlock.
-					_, err = st.startSyncOnce(ctx, retained.ID, "full", "", "", heldExecution)
+					_, err = st.startSyncOnce(ctx, retained.ID, "full", "", "", heldLock)
 				case "complete with cursor":
 					err = st.CompleteSyncAndUpdateSourceCursorContext(ctx, runID, retained.ID, "new-cursor")
 				case "fail and clear cursor":

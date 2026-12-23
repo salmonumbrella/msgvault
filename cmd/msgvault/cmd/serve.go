@@ -1194,11 +1194,6 @@ func runServe(cmd *cobra.Command, args []string) error {
 		defer upgradeRelease()
 	}
 
-	bindings, err := prepareEmailPush(ctx, cfg, s, sched, state)
-	if err != nil {
-		<-serveSchedulers{sched, mediaSched}.Stop().Done()
-		return fmt.Errorf("configure email push: %w", err)
-	}
 	// Start the schedulers
 	sched.Start()
 	beeperEvents := startBeeperEvents(ctx, cfg, sched, beeperJobRegistered, logger)
@@ -1208,7 +1203,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	// Email listeners own separate read-only sessions; provider hints only
 	// enter the existing scheduled ingestion gate.
-	emailPush := startEmailPush(ctx, bindings, cfg, s, sched, state, attachmentMaint, getOAuthMgr)
+	emailPush, err := startEmailPush(ctx, cfg, s, sched, state, attachmentMaint, getOAuthMgr)
+	if err != nil {
+		<-serveSchedulers{sched, mediaSched}.Stop().Done()
+		return fmt.Errorf("configure email push: %w", err)
+	}
 	defer emailPush.Stop()
 
 	// Create adapters for the API interfaces

@@ -566,12 +566,12 @@ func (s *Store) startSyncContextWithLock(
 	ctx context.Context,
 	sourceID int64,
 	syncType, operationID, requestFingerprint string,
-	execution *SyncExecution,
+	heldLock syncExecutionLock,
 ) (int64, error) {
 	const maxAttempts = 5
 	for range maxAttempts {
 		id, err := s.startSyncOnce(
-			ctx, sourceID, syncType, operationID, requestFingerprint, execution,
+			ctx, sourceID, syncType, operationID, requestFingerprint, heldLock,
 		)
 		if err == nil {
 			return id, nil
@@ -587,12 +587,9 @@ func (s *Store) startSyncOnce(
 	ctx context.Context,
 	sourceID int64,
 	syncType, operationID, requestFingerprint string,
-	execution *SyncExecution,
+	heldLock syncExecutionLock,
 ) (retID int64, retErr error) {
-	var executionLock syncExecutionLock
-	if execution != nil {
-		executionLock = execution.lock
-	}
+	executionLock := heldLock
 	releaseWhenDone := executionLock == nil
 	if releaseWhenDone {
 		var err error
@@ -636,11 +633,20 @@ func (s *Store) startSyncOnce(
 	// for the check below cannot miss a concurrently committed
 	// running run.
 	if releaseWhenDone {
-		if err := s.recoverAbandonedSyncSourceQueries(ctx, conn, sourceID, now, ""); err != nil {
+		if err := s.recoverAbandonedSyncSourceQueries(ctx, conn, sourceID, now); err != nil {
 			return 0, err
 		}
-	} else if err := s.lockSyncAdmission(ctx, conn, sourceID, execution.emailPushToken); err != nil {
-		return 0, err
+	} else {
+		if err := s.lockSyncMaintenanceGate(ctx, conn); err != nil {
+			return 0, err
+		}
+		var lockedID int64
+		if err := conn.QueryRowContext(ctx,
+			rebind(`SELECT id FROM sources WHERE id = ?`+s.dialect.SelectForUpdate()),
+			sourceID,
+		).Scan(&lockedID); err != nil {
+			return 0, fmt.Errorf("lock source row: %w", err)
+		}
 	}
 	if err := s.rejectConflictingSyncOperation(ctx, conn, sourceID, operationID); err != nil {
 		return 0, err
@@ -698,7 +704,7 @@ func (s *Store) startSyncOnce(
 	return syncRunID, nil
 }
 
-func (s *Store) recoverAbandonedSyncSource(ctx context.Context, sourceID int64, token string) error {
+func (s *Store) recoverAbandonedSyncSource(ctx context.Context, sourceID int64) error {
 	return s.withoutSyncScope().withTxContext(ctx, func(tx *loggedTx) error {
 		// Reserve SQLite's writer lock before recoverAbandonedSyncSourceQueries
 		// reads sources; otherwise a concurrent writer turns its later UPDATEs
@@ -708,11 +714,13 @@ func (s *Store) recoverAbandonedSyncSource(ctx context.Context, sourceID int64, 
 				return fmt.Errorf("lock source row: %w", err)
 			}
 		}
-		return s.recoverAbandonedSyncSourceQueries(ctx, tx, sourceID, s.dialect.Now(), token)
+		return s.recoverAbandonedSyncSourceQueries(ctx, tx, sourceID, s.dialect.Now())
 	})
 }
 
-func (s *Store) lockSyncAdmission(ctx context.Context, q contextStatementQuerier, sourceID int64, token string) error {
+func (s *Store) recoverAbandonedSyncSourceQueries(
+	ctx context.Context, q contextStatementQuerier, sourceID int64, now string,
+) error {
 	if err := s.lockSyncMaintenanceGate(ctx, q); err != nil {
 		return err
 	}
@@ -725,23 +733,6 @@ func (s *Store) lockSyncAdmission(ctx context.Context, q contextStatementQuerier
 			return ErrSourceNotFound
 		}
 		return fmt.Errorf("lock source row: %w", err)
-	}
-	if token != "" {
-		var present int
-		err := q.QueryRowContext(ctx, s.Rebind(`SELECT 1 FROM archive_metadata WHERE key = ? AND value = ?`), emailPushBindingKey(sourceID), token).Scan(&present)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrSourceNotFound
-		}
-		return err
-	}
-	return nil
-}
-
-func (s *Store) recoverAbandonedSyncSourceQueries(
-	ctx context.Context, q contextStatementQuerier, sourceID int64, now, token string,
-) error {
-	if err := s.lockSyncAdmission(ctx, q, sourceID, token); err != nil {
-		return err
 	}
 	if _, err := q.ExecContext(ctx, s.Rebind(fmt.Sprintf(`
 		UPDATE sync_operations

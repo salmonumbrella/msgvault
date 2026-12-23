@@ -1696,9 +1696,9 @@ Each check reads the saved deltas for previously synced folders. A change in
 any folder prompts a normal mailbox sync. Only the sync advances the cursors.
 An idle mailbox with 20 folders typically costs 20 requests per check. The
 daemon waits a minute between checks, longer if Graph requests a delay.
-Checks and syncs take turns on the same mailbox to stay within Graph's
-request limits. Cron covers the first sync, new folders, expired links and
-scans that exceed the one-minute time limit.
+Checks pause while the latest sync is running or did not complete. The next
+completed scheduled or manual sync resumes them. Cron covers the first sync,
+new folders, expired links and scans that exceed the one-minute time limit.
 
 #### Gmail notifications
 

@@ -3,6 +3,7 @@ package msmail
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/msgraph"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -83,4 +86,55 @@ func TestMSMailWakePages(t *testing.T) {
 	got, err = c.Changed(t.Context(), st, src.ID)
 	require.NoError(err)
 	require.True(got)
+}
+
+func TestMSMailWakeRequiresCompletedLatestSync(t *testing.T) {
+	require := require.New(t)
+	st := testutil.NewTestStore(t)
+	f := newFakeGraph(t)
+	c := NewClient(f.srv.URL, func(context.Context) (string, error) { return "tok", nil }, 1000)
+	initial, err := f.sync(t, st)
+	require.NoError(err)
+	check := func(want bool) {
+		t.Helper()
+		got, err := c.Changed(t.Context(), st, initial.SourceID)
+		require.NoError(err)
+		require.Equal(want, got)
+	}
+
+	f.put("receipt", "inbox")
+	check(true)
+	// Inbox advances before the later Archive folder fails even on a fresh walk.
+	f.gone["archive"] = true
+	_, err = f.sync(t, st)
+	require.ErrorIs(err, msgraph.ErrGone)
+	require.Contains(state(t, st), "receipt")
+	latest, err := st.GetLatestSync(initial.SourceID)
+	require.NoError(err)
+	require.Equal(store.SyncStatusFailed, latest.Status)
+	check(false)
+
+	delete(f.gone, "archive")
+	_, err = f.sync(t, st)
+	require.NoError(err)
+	check(false)
+	f.put("next", "inbox")
+	check(true)
+	_, err = st.StartSync(initial.SourceID, SourceType)
+	require.NoError(err)
+	check(false)
+}
+
+func TestImportRemovedSource(t *testing.T) {
+	require := require.New(t)
+	st := testutil.NewTestStore(t)
+	src, err := st.GetOrCreateSource(SourceType, "owner@example.test")
+	require.NoError(err)
+	require.NoError(st.RemoveSource(src.ID))
+	f := newFakeGraph(t)
+	c := NewClient(f.srv.URL, func(context.Context) (string, error) { return "tok", nil }, 1000)
+	_, err = Import(t.Context(), st, c, Options{Source: src, Email: src.Identifier, AttachmentsDir: t.TempDir()}, slog.Default())
+	require.Error(err)
+	_, err = st.GetSourceByTypeAndIdentifier(t.Context(), SourceType, src.Identifier)
+	require.ErrorIs(err, store.ErrSourceNotFound)
 }
