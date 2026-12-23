@@ -88,7 +88,7 @@
         {#if openSearchSettings}<Button size="sm" surface="soft" label="Open Settings" onclick={openSearchSettings} />{/if}
       </div>
     {:else if failure?.code === 'message_not_embedded'}
-      <p class="state" role="status">This message isn't in the semantic index yet.</p>
+      <p class="state" role="status">This message isn't in the semantic index.</p>
     {:else if failure}
       <div class="state" role="alert">
         <span>{failure.message || "Couldn't load similar messages."}</span>

@@ -37,7 +37,7 @@ Search and read:
   media       Search transcripts and mirrored document text
   meetings    Read archived meeting context, actions, and metrics
   query       Run a SQL query against the analytics cache
-  search      Search messages using Gmail-like query syntax
+  search      Search messages by query or find similar ones
   sender      List message senders
   show        Show full message details
   stats       Show archive message, thread, attachment and account totals

@@ -3961,6 +3961,7 @@ and hybrid modes.
 
 ```bash
 msgvault search <query> [flags]
+msgvault search --similar-to <id> [flags]
 ```
 
 | Flag | Description |
@@ -3976,6 +3977,7 @@ msgvault search <query> [flags]
 | `--mode` | Search mode: `fts` (default), `vector`, or `hybrid`. `vector` and `hybrid` require vector search to be configured. |
 | `--explain` | Include per-signal scores (RRF, BM25, vector) in the output. Only applies to `--mode vector` and `--mode hybrid`. |
 | `--snippet` | Add a bounded match-context column. |
+| `--similar-to ID` | List messages from other conversations that are closest in meaning to this message. Replaces the query and requires vector search to be configured. |
 | `--sort date` | Display the retrieved vector/hybrid page newest first; requires `--mode vector` or `--mode hybrid`. |
 
 Both `search` and `stats` reject an explicitly empty collection with
@@ -4024,6 +4026,17 @@ Use `--mode hybrid` for natural-language intent paired with lexical clues, and
 ```bash
 msgvault search 'how did we approve the budget from:sender@example.com after:2026-01-01' --mode hybrid --explain
 msgvault search 'release planning newer_than:90d' --mode vector --sort date --snippet
+```
+
+`--similar-to` takes the number in the `ID` column and lists the best match
+first. You can combine it with `--limit`, `--account`, one `--message-type`,
+`--snippet`, and `--json`, which prints a bare array. Query text and the other
+search flags are usage errors. It is not available through a remote configured
+with `credential_provider`. See
+[Find similar messages](/docs/usage/vector-search/#find-similar-messages).
+
+```bash
+msgvault search --similar-to 12345 --limit 10
 ```
 
 When a first-page FTS search with free text returns zero results and a usable

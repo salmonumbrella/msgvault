@@ -37,7 +37,7 @@ var (
 
 var searchCmd = &cobra.Command{
 	Use:   "search [query | --similar-to <id>]",
-	Short: "Search messages using Gmail-like query syntax",
+	Short: "Search messages by query or find similar ones",
 	Long: `Search your archive using Gmail-like query syntax. Email, chat, and
 meeting records are all searchable; use message_type: to narrow to one of them.
 
@@ -50,6 +50,12 @@ Choose a search mode with --mode fts|vector|hybrid:
   vector: search by meaning with a natural-language description.
   hybrid: combine keyword and meaning search when wording is uncertain.
 Vector and hybrid require a usable embedding generation and free text.
+
+Use --similar-to <id> instead of a query to list the messages closest in
+meaning to one message, best match first. The ID is the number in the ID
+column of search results. Messages from its own conversation are left out.
+It needs a usable embedding generation that includes the message, and works
+with --limit, --account, one --message-type, --snippet, and --json.
 
 Search covers full conversations by default. include:cold is equivalent to
 --include-cold.
@@ -109,7 +115,8 @@ Examples:
   msgvault search --json -- -from:alerts@example.com
   msgvault search 'planning the next release after:2026-01-01 from:sender@example.com' --mode hybrid --explain
   msgvault search 'a discussion about release planning newer_than:30d' --mode vector --sort date --snippet
-  msgvault search 'filename:"project plan.pdf"' --json`,
+  msgvault search 'filename:"project plan.pdf"' --json
+  msgvault search --similar-to 12345 --limit 10`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Join all args to form the query (allows unquoted multi-term searches)
@@ -503,7 +510,7 @@ func searchRequestDeletionScope(cmd *cobra.Command, cfg *config.Config) string {
 
 func init() {
 	rootCmd.AddCommand(searchCmd)
-	searchCmd.Flags().Int64Var(&searchSimilarTo, "similar-to", 0, "Find similar messages in other conversations by message ID")
+	searchCmd.Flags().Int64Var(&searchSimilarTo, "similar-to", 0, "Find messages in other conversations closest in meaning to this message ID (replaces the query)")
 	searchCmd.Flags().IntVarP(&searchLimit, "limit", "n", 50, "Maximum number of results")
 	searchCmd.Flags().IntVar(&searchOffset, "offset", 0, "Skip first N results")
 	searchCmd.Flags().BoolVar(&searchJSON, flagJSON, false, "Output as JSON")

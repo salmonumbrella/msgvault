@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-14"
+last_edited: "2026-12-22"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -234,6 +234,8 @@ The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
 it is separate from the binary release version. The current schema is **5.88.0**.
+
+Schema 5.119.0 adds `exclude_conversation` to `GET /api/v1/search/similar`, which now returns `404 message_not_embedded` when the [seed message has no embedding](#similar-message-search).
 
 Schema 5.118.0 adds `needs_sign_in` to source status and `POST /api/v1/mail-sign-in/reconnect` and `POST /api/v1/mail-sign-in/callback`, which [reconnect a Gmail source](#mail-sign-in).
 
@@ -2928,9 +2930,15 @@ Finds nearest-neighbor messages to a seed `message_id` (required integer) using
 the active vector index, excluding the seed itself. Optional query parameters:
 `limit` (default `20`, capped at `[vector.search].max_page_size_hybrid`),
 `account`, `account_scopes`, `message_type`, `after`, `before` (RFC3339 or
-`YYYY-MM-DD`), and `has_attachment` (boolean). Success responses include
+`YYYY-MM-DD`), `has_attachment` (boolean), and `exclude_conversation` (boolean,
+default `false`). Set `exclude_conversation=true` to leave out every message in
+the seed's conversation, so only other conversations count toward `limit`.
+Success responses include
 `accelerator`, `took_ms`, and `timings` (`seed_lookup_ms`, `retrieval_ms`,
 `hydration_ms`).
+
+If the active vector index has no embedding for the seed, the endpoint returns
+`404` with the code `message_not_embedded`.
 
 Semantic (`GET /api/v1/search` in `vector`/`hybrid` mode) and similar-message
 searches return HTTP `503` with typed error codes `embedding_timeout`,

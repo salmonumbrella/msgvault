@@ -863,10 +863,32 @@ and MCP return `missing_free_text`. For filter-only CLI or HTTP queries, use
   message and does not expose a vector mode through `msgvault mcp`.
 - `find_similar_messages` takes a seed `message_id` and returns nearest
   neighbors, excluding the seed itself. It accepts optional `account`,
-  `message_type`, `after`, `before`, and `has_attachment` filters.
+  `message_type`, `after`, `before`, and `has_attachment` filters. Set
+  `exclude_conversation` to leave out the seed's own conversation.
 - `search_messages` is a deprecated compatibility wrapper that routes to
   `search_metadata` when `mode` is omitted and to `semantic_search_messages`
   for vector and hybrid modes.
+
+## Find similar messages
+
+Start from one message to find related discussions in other conversations, even
+when their subjects differ. You need an active vector index that includes the
+message; [turn on search by meaning](#turn-on-search-by-meaning) first.
+
+- **CLI:** run `msgvault search --similar-to 12345` with the number from the
+  `ID` column of search results.
+- **Web:** open an email or meeting and select
+  [**Similar messages**](../web-ui.md#similar-messages).
+- **MCP:** call `find_similar_messages` with `message_id` and
+  `exclude_conversation: true`.
+- **HTTP:** call
+  `GET /api/v1/search/similar?message_id=12345&exclude_conversation=true`.
+
+Results list the closest match first. The CLI and web always leave out the
+message's own conversation; MCP and HTTP include it unless you set
+`exclude_conversation`. Several messages from one other conversation can each
+appear, and a copy of the same thread in another account counts as another
+conversation.
 
 ## Model Rotation
 
@@ -907,6 +929,7 @@ body keywords.
 | `index_building` | No active generation yet; one is being built. | Finish running `msgvault embeddings build`, wait for the scheduler, or use the appropriate non-vector fallback. |
 | `missing_free_text` | `mode=vector` or `mode=hybrid` used with a filter-only query (no free text to embed). | Add free-text terms to `q`, or use the appropriate non-vector fallback. |
 | `index_scope_mismatch` | The active vector generation was built for selected message types and the query is unscoped or asks for a type outside that scope. | Add a compatible `message_type` filter, use the appropriate non-vector fallback, or rebuild an unscoped generation. |
+| `message_not_embedded` | HTTP 404: the active index has no embedding for the message given to similar-message search. | Run `msgvault embeddings build` if the message is waiting to be embedded. Messages the index skips, such as those in `cold` conversations, cannot be used. |
 | `pagination_unsupported` | HTTP request asked for `page>1` with `mode=vector|hybrid`. | Use `page=1` with a larger `page_size` instead. |
 | `pagination_limit` | MCP `semantic_search_messages` asked for an `offset` at or beyond a positive `[vector.search].max_page_size_hybrid` cap. | Use `search_metadata` for metadata search, use `search_message_bodies` for body keywords, request an earlier vector page, or raise/disable the hybrid page-size cap. |
 | `invalid_mode` | The requested mode is not supported by that surface. | Use `fts`, `vector`, or `hybrid` on the CLI (plus `auto` on HTTP `GET /api/v1/search`); use `vector`, `hybrid`, or omitted `mode` in MCP. |

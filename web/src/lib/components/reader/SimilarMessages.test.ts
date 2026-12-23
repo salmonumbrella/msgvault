@@ -91,7 +91,7 @@ describe('SimilarMessages', () => {
     render(SimilarMessages, { props: { client, messageID: 1 } });
     await toggle();
 
-    await screen.findByText("This message isn't in the semantic index yet.");
+    await screen.findByText("This message isn't in the semantic index.");
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 

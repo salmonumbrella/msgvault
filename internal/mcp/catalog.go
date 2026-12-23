@@ -1000,9 +1000,9 @@ func stageDeletionDefinition(selection bool) toolDefinition {
 func findSimilarMessagesDefinition(_ *handlers) toolDefinition {
 	definition := readDefinition(
 		ToolFindSimilarMessages,
-		"Find messages whose embeddings are closest to the given message. Requires vector search to be configured and an active index generation.",
+		"Find messages closest in meaning to a given message, best match first. Replies from the same conversation can fill the results; set exclude_conversation to true to find related discussions elsewhere. Requires vector search to be configured and an active index generation that includes the message.",
 		closedObject(map[string]*jsonschema.Schema{
-			"exclude_conversation": booleanSchema("Exclude messages in the seed conversation"),
+			"exclude_conversation": booleanSchema("Set to true to return only messages from other conversations; default false also returns messages from the seed message's own conversation"),
 			toolArgMessageID:       safeIDSchema("Seed message ID; its embedding is used as the query vector"),
 			toolArgLimit:           nonNegativeIntegerSchema("Maximum results to return (default 20)", 20),
 			toolArgAccount:         accountProperty(),
