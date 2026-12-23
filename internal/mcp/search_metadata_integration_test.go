@@ -83,32 +83,6 @@ func metadataDaemonWithPeer(
 	return adapter
 }
 
-func TestSearchMessageBodiesExcludesSourceDeletedBeforeLimit(t *testing.T) {
-	require := require.New(t)
-	f := storetest.New(t)
-	st := f.Store
-	addMessage := func(name string, sentAt time.Time) int64 {
-		t.Helper()
-		id := f.NewMessage().WithSourceMessageID(name).WithSentAt(sentAt).Create(t, st)
-		require.NoError(st.UpsertMessageBody(id, sql.NullString{String: name + " shuttle instructions", Valid: true}, sql.NullString{}))
-		return id
-	}
-	sentAt := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
-	woodbridge := addMessage("Woodbridge", sentAt)
-	addMessage("Eastbridge", sentAt.Add(time.Hour))
-	_, err := st.BackfillFTS(nil)
-	require.NoError(err)
-	require.NoError(st.MarkMessageDeletedContext(t.Context(), f.Source.ID, "Eastbridge"))
-
-	engine := metadataDaemonWithPeer(t, query.NewEngine(st.DB(), st.IsPostgreSQL()), nil, nil, "", st)
-	h := newTestHandlers(engine)
-	resp := runTool[paginatedSearchMessages](t, "search_message_bodies", h.searchMessageBodies,
-		map[string]any{"query": "shuttle", "limit": float64(1)})
-	require.Len(resp.Data, 1)
-	assert.Equal(t, woodbridge, resp.Data[0].ID)
-	assert.False(t, resp.HasMore)
-}
-
 func TestSearchMetadataSingleRequestSQLiteStatements(t *testing.T) {
 	for _, tc := range []struct {
 		name, query string
@@ -292,14 +266,19 @@ func TestSearchMetadataSenderSearchRoundTrip(t *testing.T) {
 
 func TestKeywordSearchAttachmentCountsThroughDaemon(t *testing.T) {
 	f := storetest.New(t)
+	sentAt := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
+	body := sql.NullString{String: "Seaglass sample.", Valid: true}
 	want := make(map[int64]int)
 	for _, count := range []int{2, 0} {
-		id := f.NewMessage().WithSubject("Seaglass").WithAttachmentCount(count).Create(t, f.Store)
+		id := f.NewMessage().WithSentAt(sentAt).WithSubject("Seaglass").WithAttachmentCount(count).Create(t, f.Store)
 		want[id] = count
-		require.NoError(t, f.Store.UpsertMessageBody(id, sql.NullString{String: "Seaglass sample.", Valid: true}, sql.NullString{}))
+		require.NoError(t, f.Store.UpsertMessageBody(id, body, sql.NullString{}))
 	}
+	deleted := f.NewMessage().WithSourceMessageID("deleted").WithSubject("Sample").WithSentAt(sentAt.Add(time.Hour)).Create(t, f.Store)
+	require.NoError(t, f.Store.UpsertMessageBody(deleted, body, sql.NullString{}))
 	_, err := f.Store.BackfillFTS(nil)
 	require.NoError(t, err)
+	require.NoError(t, f.Store.MarkMessageDeletedContext(t.Context(), f.Source.ID, "deleted"))
 	engine := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL())
 	h := newTestHandlers(metadataDaemonWithPeer(t, engine, nil, nil, "", f.Store))
 	for _, tc := range []struct {
@@ -310,7 +289,10 @@ func TestKeywordSearchAttachmentCountsThroughDaemon(t *testing.T) {
 		{ToolSearchMessageBodies, h.searchMessageBodies},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result := runTool[paginatedSearchMessages](t, tc.name, tc.handler, map[string]any{"query": "seaglass"})
+			result := runTool[paginatedSearchMessages](t, tc.name, tc.handler, map[string]any{"query": "seaglass", "limit": float64(len(want))})
+			if tc.name == ToolSearchMessageBodies {
+				assert.False(t, result.HasMore)
+			}
 			require.Len(t, result.Data, len(want))
 			counts := make(map[int64]int)
 			for _, hit := range result.Data {
