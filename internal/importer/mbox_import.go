@@ -1,7 +1,6 @@
 package importer
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -19,8 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/emersion/go-message/textproto"
 
 	"go.kenn.io/msgvault/internal/mbox"
 	"go.kenn.io/msgvault/internal/mime"
@@ -917,46 +914,21 @@ func mboxMessageIngester(images *remoteimage.Fetcher, groupFallback string, rule
 	}
 }
 
-func withoutGmailLabels(raw []byte) []byte {
-	r := bufio.NewReader(bytes.NewReader(raw))
-	h, err := textproto.ReadHeader(r)
-	if err != nil {
-		return nil
-	}
-	h.Del("X-Gmail-Labels")
-	var out bytes.Buffer
-	if textproto.WriteHeader(&out, h) != nil {
-		return nil
-	}
-	_, _ = out.ReadFrom(r)
-	return out.Bytes()
-}
-
 func takeoutCopyKey(ctx context.Context, st *store.Store, sourceID int64, messageID string, raw []byte) (string, []byte, error) {
 	if messageID == "" || strings.ContainsRune(messageID, 0) {
 		return "", nil, nil
 	}
-	// Filter by source here so SQLite uses the Message-ID index.
-	groups, err := st.GetDuplicateGroupMessagesBatchContext(ctx, []string{messageID})
-	if err != nil {
+	copies, err := st.MboxCopiesByMessageID(ctx, sourceID, messageID)
+	if err != nil || len(copies) == 0 {
 		return "", nil, err
 	}
-	var incoming []byte
-	for _, row := range groups[messageID] {
-		if row.SourceID != sourceID || !row.HasRawMIME || !strings.HasPrefix(row.SourceMessageID, "mbox-") {
-			continue
-		}
-		if incoming == nil {
-			incoming = withoutGmailLabels(raw)
-			if incoming == nil {
-				break
-			}
-		}
-		archived, err := st.GetMessageRawContext(ctx, row.ID)
+	incoming := mime.WithoutGmailLabels(raw)
+	for _, row := range copies {
+		raws, err := st.GetMessageRawsContext(ctx, []int64{row.ID})
 		if err != nil {
 			return "", nil, err
 		}
-		if bytes.Equal(incoming, withoutGmailLabels(archived)) {
+		if archived, ok := raws[row.ID]; ok && bytes.Equal(incoming, mime.WithoutGmailLabels(archived)) {
 			return row.SourceMessageID, archived, nil
 		}
 	}

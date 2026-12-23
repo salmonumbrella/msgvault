@@ -76,3 +76,19 @@ func TestMboxKeyByHash(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "mbox-"+a+"-12", got)
 }
+
+func TestMboxCopiesByMessageID(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	src, err := st.GetOrCreateSource("mbox", "a@example.org")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversation(t.Context(), src.ID, "receipt", "receipt")
+	require.NoError(t, err)
+	id, err := st.UpsertMessage(&store.Message{ConversationID: conv, SourceID: src.ID, SourceMessageID: "mbox-first", MessageType: "email"})
+	require.NoError(t, err)
+	require.NoError(t, st.UpsertMessageRaw(id, []byte("receipt")))
+	_, err = st.DB().ExecContext(t.Context(), "UPDATE messages SET rfc822_message_id = '<receipt@example.org>', deleted_at = CURRENT_TIMESTAMP")
+	require.NoError(t, err)
+	got, err := st.MboxCopiesByMessageID(t.Context(), src.ID, "receipt@example.org")
+	require.NoError(t, err)
+	assert.Equal(t, []store.MboxCopy{{ID: id, SourceMessageID: "mbox-first"}}, got)
+}

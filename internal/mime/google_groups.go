@@ -1,6 +1,7 @@
 package mime
 
 import (
+	"bytes"
 	"encoding/csv"
 	"regexp"
 	"strconv"
@@ -56,6 +57,27 @@ func ParseGoogleGroupsHeaders(raw []byte, fallbackGroup string) GoogleGroupsHead
 // X-Gmail-Labels, reading only the bounded header block.
 func ParseGmailLabels(raw []byte) []string {
 	return gmailLabels(tokenizeHeaders(raw))
+}
+
+// WithoutGmailLabels removes only Takeout label fields, preserving even
+// malformed header lines and the original line endings for byte comparison.
+func WithoutGmailLabels(raw []byte) []byte {
+	var out []byte
+	dropping := false
+	for line := range bytes.Lines(raw) {
+		if bytes.Equal(line, []byte("\n")) || bytes.Equal(line, []byte("\r\n")) {
+			return append(out, raw...)
+		}
+		if line[0] != ' ' && line[0] != '\t' {
+			name, _, ok := bytes.Cut(line, []byte(":"))
+			dropping = ok && bytes.EqualFold(name, []byte("X-Gmail-Labels"))
+		}
+		if !dropping {
+			out = append(out, line...)
+		}
+		raw = raw[len(line):]
+	}
+	return out
 }
 
 var encodedWord = regexp.MustCompile(`=\?[^?\s]+\?[bBqQ]\?[^?]*\?=`)

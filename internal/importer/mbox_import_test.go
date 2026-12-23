@@ -1159,6 +1159,23 @@ func TestImportMbox_GoogleGroupsLabelFailureSettlesOnRetry(t *testing.T) {
 	require.Zero(t, unresolved.Messages)
 }
 
+func importBlockedAttachment(t *testing.T, data string) (*store.Store, string, string, MboxImportOptions, int64) {
+	t.Helper()
+	st, dir := openTestStore(t)
+	blocked := filepath.Join(dir, "blocked")
+	require.NoError(t, os.WriteFile(blocked, []byte("x"), 0o600))
+	path := filepath.Join(dir, "export.mbox")
+	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+	opts := MboxImportOptions{Identifier: "me@example.com", NoResume: true, AttachmentsDir: blocked}
+	summary, err := ImportMbox(t.Context(), st, path, opts)
+	require.NoError(t, err)
+	failures, err := st.SummarizeUnresolved(t.Context(), summary.SourceID)
+	require.NoError(t, err)
+	require.Len(t, failures.Groups, 1)
+	require.Equal(t, store.UnresolvedCauseAttachments, failures.Groups[0].Cause)
+	return st, dir, path, opts, summary.SourceID
+}
+
 func TestImportMbox_AttachmentRetry(t *testing.T) {
 	entry := func(subject string, attachment bool) string {
 		msg := email.NewMessage().From("a@example.com").To("b@example.com").Subject(subject).Body("body")
@@ -1169,14 +1186,7 @@ func TestImportMbox_AttachmentRetry(t *testing.T) {
 	}
 	setup := func(t *testing.T) (*store.Store, string, string, MboxImportOptions) {
 		t.Helper()
-		st, dir := openTestStore(t)
-		blocked := filepath.Join(dir, "blocked")
-		require.NoError(t, os.WriteFile(blocked, []byte("x"), 0o600))
-		path := filepath.Join(dir, "export.mbox")
-		require.NoError(t, os.WriteFile(path, []byte(entry("A", true)+entry("B", false)), 0o600))
-		opts := MboxImportOptions{Identifier: "me@example.com", NoResume: true, AttachmentsDir: blocked}
-		_, err := ImportMbox(t.Context(), st, path, opts)
-		require.NoError(t, err)
+		st, dir, path, opts, _ := importBlockedAttachment(t, entry("A", true)+entry("B", false))
 		return st, dir, path, opts
 	}
 	t.Run("reordered file keeps the failure", func(t *testing.T) {
@@ -1534,27 +1544,37 @@ func TestImportMbox_TakeoutLabels(t *testing.T) {
 		hit(t, st, "Westbridge label:Inbox")
 		hit(t, st, "Westbridge label:Expenses")
 	})
-	for _, name := range []string{"mail.mbox", "another.mbox"} {
-		t.Run("attachment retry "+name, func(t *testing.T) {
+	for _, column := range []string{"deleted_at", "deleted_from_source_at"} {
+		t.Run(column, func(t *testing.T) {
 			st, dir := openTestStore(t)
-			retry := opts
-			retry.AttachmentsDir = filepath.Join(dir, "blocked")
-			require.NoError(t, os.WriteFile(retry.AttachmentsDir, []byte("x"), 0600))
+			path := filepath.Join(dir, "mail.mbox")
+			run(t, st, path, receipt, opts)
+			_, err := st.DB().ExecContext(t.Context(), "UPDATE messages SET "+column+" = CURRENT_TIMESTAMP")
+			require.NoError(t, err)
+			run(t, st, path, folded, opts)
+			count(t, st, 1)
+		})
+	}
+	t.Run("corrupt archived MIME", func(t *testing.T) {
+		st, dir := openTestStore(t)
+		path := filepath.Join(dir, "mail.mbox")
+		run(t, st, path, receipt, opts)
+		_, err := st.DB().ExecContext(t.Context(), st.Rebind("UPDATE message_raw SET raw_data = ?, compression = 'zlib'"), []byte("invalid"))
+		require.NoError(t, err)
+		run(t, st, path, folded, opts)
+		count(t, st, 2)
+		hit(t, st, "Westbridge label:Expenses")
+	})
+	for _, name := range []string{"export.mbox", "another.mbox"} {
+		t.Run("attachment retry "+name, func(t *testing.T) {
 			msg := email.NewMessage().From("a@example.com").To("b@example.com").Subject("Westbridge").Body("body").WithAttachment("a.txt", "text/plain", []byte("attachment"))
 			data := prefix + "Inbox\n" + string(msg.Bytes()) + "\n"
-			path := filepath.Join(dir, "mail.mbox")
-			require.NoError(t, os.WriteFile(path, []byte(data), 0600))
-			summary, err := ImportMbox(t.Context(), st, path, retry)
-			require.NoError(t, err)
+			st, dir, _, retry, sourceID := importBlockedAttachment(t, data)
 			raw := original(t, st)
-			failures, err := st.SummarizeUnresolved(t.Context(), summary.SourceID)
-			require.NoError(t, err)
-			require.Len(t, failures.Groups, 1)
-			require.Equal(t, store.UnresolvedCauseAttachments, failures.Groups[0].Cause)
 			retry.AttachmentsDir = filepath.Join(dir, "attachments")
 			run(t, st, filepath.Join(dir, name), strings.Replace(data, "Inbox", "Expenses", 1), retry)
 			assert.Equal(t, raw, original(t, st))
-			failures, err = st.SummarizeUnresolved(t.Context(), summary.SourceID)
+			failures, err := st.SummarizeUnresolved(t.Context(), sourceID)
 			require.NoError(t, err)
 			assert.Empty(t, failures.Groups)
 			var n int

@@ -516,6 +516,41 @@ type UnresolvedMessageReply struct {
 	Metadata        string
 }
 
+// MboxCopy identifies an archived MBOX message with stored MIME.
+type MboxCopy struct {
+	ID              int64
+	SourceMessageID string
+}
+
+// MboxCopiesByMessageID includes hidden and deleted copies just like MboxKeyByHash.
+func (s *Store) MboxCopiesByMessageID(ctx context.Context, sourceID int64, messageID string) ([]MboxCopy, error) {
+	forms := rfc822MessageIDStorageForms(messageID)
+	if len(forms) == 0 {
+		return nil, nil
+	}
+	clause, args := messageExportInClause("m.rfc822_message_id", forms)
+	// Filter the source in Go so SQLite uses the Message-ID index.
+	rows, err := s.db.QueryContext(ctx, s.Rebind(`SELECT m.id, m.source_id, m.source_message_id
+		FROM messages m JOIN message_raw r ON r.message_id = m.id
+		WHERE `+clause+` ORDER BY m.id`), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var copies []MboxCopy
+	for rows.Next() {
+		var src int64
+		var row MboxCopy
+		if err := rows.Scan(&row.ID, &src, &row.SourceMessageID); err != nil {
+			return nil, err
+		}
+		if src == sourceID && strings.HasPrefix(row.SourceMessageID, "mbox-") {
+			copies = append(copies, row)
+		}
+	}
+	return copies, rows.Err()
+}
+
 // MboxKeyByHash finds the earliest key for a message's raw MIME hash.
 func (s *Store) MboxKeyByHash(ctx context.Context, sourceID int64, hash string) (string, error) {
 	if len(hash) != 64 || strings.Trim(hash, "0123456789abcdef") != "" {
