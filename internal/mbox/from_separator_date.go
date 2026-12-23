@@ -213,11 +213,18 @@ func parseFromSeparatorDateFields(fields []string, strict bool) (time.Time, bool
 }
 
 // fromSeparatorFields splits a "From " line into whitespace-separated fields,
-// keeping an envelope sender with a quoted local-part such as
-// "rail desk"@example.org together as one field.
+// keeping quoted and Mailman envelope senders together as one field.
 func fromSeparatorFields(line string) []string {
 	rest, ok := strings.CutPrefix(line, "From ")
 	rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
+	// Mailman 2 replaces @ with " at " and puts two spaces before the
+	// date. Require that gap because body lines starting with From are unescaped.
+	if ok && strings.Contains(rest, " at ") {
+		sender, date, found := strings.Cut(rest, "  ")
+		if parts := strings.Fields(sender); found && len(parts) == 3 && parts[1] == "at" {
+			return append([]string{"From", sender}, strings.Fields(date)...)
+		}
+	}
 	if !ok || !strings.HasPrefix(rest, `"`) {
 		return strings.Fields(line)
 	}

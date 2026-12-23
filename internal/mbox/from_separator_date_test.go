@@ -69,3 +69,9 @@ func TestParseFromSeparatorDate_RejectsQuotedProse(t *testing.T) {
 		assert.False(t, ok, line)
 	}
 }
+
+func TestParseFromSeparatorDateStrict_MailmanSender(t *testing.T) {
+	ts, ok := ParseFromSeparatorDateStrict("From ann at example.org  Mon Mar  2 10:00:00 2026")
+	require.True(t, ok)
+	assert.Equal(t, "2026-03-02T10:00:00Z", ts.UTC().Format(time.RFC3339))
+}
