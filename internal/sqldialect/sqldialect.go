@@ -118,11 +118,31 @@ func separateFTSRune(r rune) bool {
 }
 
 // FTSSeparator is a token boundary for SQLite's unicode61 tokenizer.
-const FTSSeparator = "\x1f"
+const FTSSeparator = "\ufffe"
+
+// unicode61 indexes private-use characters but discards combining marks.
+const ftsMarkShift = 0x100000
+
+func ftsMark(r rune) bool {
+	return r >= 0x0e00 && unicode.IsMark(r) && unicode.In(r, unicode.Thai, unicode.Lao, unicode.Khmer)
+}
+
+// UnsegmentFTSText restores SQLite excerpts and lets migration batches run twice.
+func UnsegmentFTSText(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\ufffe':
+			return -1
+		case ftsMark(r - ftsMarkShift):
+			return r - ftsMarkShift
+		}
+		return r
+	}, s)
+}
 
 // SegmentFTSText separates characters in scripts commonly written without spaces.
 func SegmentFTSText(s string) string {
-	text, _ := segmentFTSText(s, false)
+	text, _ := segmentFTSText(UnsegmentFTSText(s), false)
 	return text
 }
 
@@ -136,20 +156,35 @@ func segmentFTSText(s string, mapOffsets bool) (string, []int) {
 	var b strings.Builder
 	var offsets []int
 	start := 0
-	prev := false
+	prev, letter := false, false
 	for i, r := range s {
+		mark := ftsMark(r)
 		split := separateFTSRune(r)
-		if i > 0 && (prev || split) {
+		if mark || ((prev || split) && (i > start || b.Len() > 0)) {
 			b.WriteString(s[start:i])
-			b.WriteString(FTSSeparator)
 			if mapOffsets {
-				for j := start; j <= i; j++ {
+				for j := start; j < i; j++ {
 					offsets = append(offsets, j)
 				}
 			}
 			start = i
+			if mark {
+				if letter {
+					b.WriteRune(r + ftsMarkShift)
+				}
+				start += utf8.RuneLen(r)
+			} else {
+				b.WriteString(FTSSeparator)
+			}
+			if mapOffsets {
+				for len(offsets) < b.Len() {
+					offsets = append(offsets, i)
+				}
+			}
 		}
-		prev = split
+		if !mark {
+			prev, letter = split, split && unicode.IsLetter(r)
+		}
 	}
 	if start == 0 {
 		return s, nil
@@ -223,8 +258,8 @@ func PostgreSQLSearchExcludeClauses(terms []string, bodyOnly bool, bind func(any
 }
 
 // EscapeTSQueryTerm tokenizes a single user-supplied search term into
-// PostgreSQL `to_tsquery`-safe lexemes. The input is split on every
-// rune that isn't a Unicode letter or digit, so inputs that previously
+// PostgreSQL `to_tsquery`-safe lexemes. Thai, Lao and Khmer marks stay
+// with their letters. Other punctuation splits tokens, so inputs that previously
 // produced invalid tsquery fragments — `---` (parse error), `foo-bar`
 // (the `-` is the NOT operator), `user@example.com`, `a.b.c` — now
 // decompose into their component lexemes that to_tsquery accepts.
@@ -242,15 +277,22 @@ func EscapeTSQueryTerm(s string) []string {
 			cur.Reset()
 		}
 	}
+	prev := false
 	for _, r := range s {
-		if ftsTokenRune(r) && separateFTSRune(r) {
-			flush()
-			lexemes = append(lexemes, string(r))
-		} else if ftsTokenRune(r) {
-			cur.WriteRune(r)
-		} else {
+		if ftsMark(r) {
+			if prev {
+				cur.WriteRune(r)
+			}
+			continue
+		}
+		split := separateFTSRune(r)
+		if prev || split || !ftsTokenRune(r) {
 			flush()
 		}
+		if ftsTokenRune(r) {
+			cur.WriteRune(r)
+		}
+		prev = split && unicode.IsLetter(r)
 	}
 	flush()
 	return lexemes
@@ -261,17 +303,24 @@ func FoldFTSText(s string) (string, []int) {
 	var b strings.Builder
 	b.Grow(len(s))
 	offsets := make([]int, 1, len(s)+1)
-	prev := false
+	prev, letter := false, false
 	for i, r := range s {
+		mark := ftsMark(r)
+		if mark && !letter {
+			offsets[len(offsets)-1] = i + utf8.RuneLen(r)
+			continue
+		}
 		split := separateFTSRune(r)
-		if i > 0 && (prev || split) {
+		if !mark && b.Len() > 0 && (prev || split) {
 			b.WriteByte(' ')
 			offsets = append(offsets, i)
 		}
-		prev = split
+		if !mark {
+			prev, letter = split, split && unicode.IsLetter(r)
+		}
 		end := i + utf8.RuneLen(r)
 		length := end - i
-		if ftsTokenRune(r) {
+		if mark || ftsTokenRune(r) {
 			length, _ = b.WriteRune(unicode.ToLower(r))
 		} else {
 			for range length {

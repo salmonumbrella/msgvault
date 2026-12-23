@@ -3121,7 +3121,15 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 				if err != nil || maxID == 0 {
 					return err
 				}
-				_, err = s.backfillFTSRangeContext(ctx, s.dialect.FTSBackfillBatchSQL(), minID, maxID, nil)
+				// Importers can supply sender names that stored envelopes cannot reconstruct.
+				const resegment = `UPDATE messages_fts SET
+					subject = msgvault_fts_segment(coalesce(subject, '')),
+					body = msgvault_fts_segment(coalesce(body, '')),
+					from_addr = msgvault_fts_segment(coalesce(from_addr, '')),
+					to_addr = msgvault_fts_segment(coalesce(to_addr, '')),
+					cc_addr = msgvault_fts_segment(coalesce(cc_addr, ''))
+					WHERE rowid >= ? AND rowid < ?`
+				_, err = s.backfillFTSRangeContext(ctx, resegment, minID, maxID, nil)
 				return err
 			})
 		}); err != nil {

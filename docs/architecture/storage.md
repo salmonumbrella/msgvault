@@ -377,8 +377,10 @@ space-separated tokens, and caps bytes again. The combined vector can still
 exceed PostgreSQL's 1,048,575-byte limit.
 
 Both backends index each Han, Hiragana, Katakana, Thai, Lao and Khmer letter as
-its own token. SQLite separates it from its neighbors with U+001F in
-`messages_fts`; PostgreSQL uses a space. Queries are split the same way and match as phrases.
+its own token, keeping Thai, Lao and Khmer marks with their letters. SQLite
+uses U+FFFE between tokens in `messages_fts` and shifts those marks into the
+private-use range by adding U+100000. PostgreSQL uses a space and retains the
+original marks. Queries are split the same way and match as phrases.
 
 `pgFTSVectorFields` builds weighted `simple` vectors with separator lexemes
 between fields. `search_fts_fields` stores the prepared subject, sender, To, Cc,

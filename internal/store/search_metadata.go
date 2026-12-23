@@ -80,7 +80,7 @@ func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Qu
 			return err
 		}
 		if item, ok := result[id]; ok {
-			item.MatchSnippet = boundedMatchSnippet(strings.ReplaceAll(excerpt, sqldialect.FTSSeparator, ""))
+			item.MatchSnippet = boundedMatchSnippet(sqldialect.UnsegmentFTSText(excerpt))
 			result[id] = item
 		}
 		return nil
