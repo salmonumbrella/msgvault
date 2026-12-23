@@ -75,8 +75,14 @@ func runBackupTokenRestore(t *testing.T, cfg *config.Config, repo *backup.Repo, 
 
 func TestBackupSkipsTelegramSessions(t *testing.T) {
 	cfg, dbPath, attachments := backupTokenFixture(t)
-	keep := []string{"tokens/matrix_123.json", "tokens/telegram_123.lock", "tokens/carddav-connections/work/carddav.json", "client_secret.json"}
-	skip := []string{"tokens/telegram_123.json", "tokens/pending_telegram_123.json"}
+	keep := []string{
+		"tokens/matrix_123.json", "tokens/telegram_123.lock", "tokens/.matrix_123.json.tmp-12345",
+		"tokens/carddav-connections/work/carddav.json", "client_secret.json",
+	}
+	skip := []string{
+		"tokens/telegram_123.json", "tokens/pending_telegram_123.json",
+		"tokens/.telegram_123.json.tmp-12345", "tokens/.pending_telegram_123.json.tmp-67890",
+	}
 	for _, rel := range append(keep, skip...) {
 		path := filepath.Join(cfg.Data.DataDir, rel)
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))

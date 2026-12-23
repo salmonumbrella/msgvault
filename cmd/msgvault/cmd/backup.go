@@ -1109,12 +1109,25 @@ func addBackupTokens(spec *backup.ExtrasSpec, dir string) error {
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		if strings.HasPrefix(strings.TrimPrefix(name, "pending_"), "telegram_") && strings.HasSuffix(name, ".json") {
+		if isTelegramSessionFile(name) {
 			return nil
 		}
 		spec.Files = append(spec.Files, backup.ExtrasFileSpec{Path: path, RecordAs: rel, Sensitive: true})
 		return nil
 	})
+}
+
+func isTelegramSessionFile(name string) bool {
+	// atomicfile stages .<target>.tmp-<digits> beside the session. A crash
+	// before rename can leave the staged session in the tokens directory.
+	if target, hidden := strings.CutPrefix(name, "."); hidden {
+		base, suffix, _ := strings.Cut(target, ".tmp-")
+		if suffix == "" || strings.Trim(suffix, "0123456789") != "" {
+			return false
+		}
+		name = base
+	}
+	return strings.HasPrefix(strings.TrimPrefix(name, "pending_"), "telegram_") && strings.HasSuffix(name, ".json")
 }
 
 func runBackupCreateLocal(cmd *cobra.Command) error {
