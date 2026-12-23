@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -4031,8 +4031,10 @@ msgvault search 'release planning newer_than:90d' --mode vector --sort date --sn
 `--similar-to` takes the number in the `ID` column and lists the best match
 first. You can combine it with `--limit`, `--account`, one `--message-type`,
 `--snippet`, and `--json`, which prints a bare array. Query text and the other
-search flags are usage errors. It is not available through a remote configured
-with `credential_provider`. See
+search flags are usage errors. The server caps `--limit` at
+`vector.search.max_page_size_hybrid` (default 50); if more messages may match,
+text output prints a hint to raise that setting. `--similar-to` is not
+available through a remote configured with `credential_provider`. See
 [Find similar messages](/docs/usage/vector-search/#find-similar-messages).
 
 ```bash
