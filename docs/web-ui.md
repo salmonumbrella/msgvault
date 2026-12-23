@@ -460,12 +460,11 @@ archived messages. To link observed identities, check multiple observed people
 and select **Merge**. To delete saved profiles in bulk, select them from the
 list.
 
-To see who to contact next, sort **People** by **Due date**. A person's due date
-is their last contact plus the interval set by their
-[contact list](usage/people.md#keep-in-touch-with-contact-lists). The list shows
-saved people with the earliest due date first and people without one last. Each
-row shows the person's list or custom interval and when they are due. Saved
-people show the same details when you sort by **Closest**.
+To see who to contact next, sort **People** by **Due date**. The list shows
+saved people with the earliest
+[due date](usage/people.md#keep-in-touch-with-contact-lists) first. Each row
+shows the person's list or custom interval and when they are due. Saved people
+show the same details when you sort by **Closest**.
 
 **Filter → Keep in touch** narrows People to those who are overdue, due within
 0–3660 UTC days (including overdue), on no list, or missing a known due date. It
@@ -475,10 +474,8 @@ Otherwise it lists saved profiles. The filter does not apply to **Domains**.
 
 When saved profiles are sorted by **Due date** or filtered by **Keep in touch**,
 a line above the list counts the saved people with a due date, with an unknown
-due date, and with no list. Search and profile filters narrow these counts, but
-**Keep in touch** does not. **Due date updating** on a row means msgvault is
-still recalculating that person's last contact. The counts treat that due date as
-unknown.
+due date, and with no list. **Due date updating** on a row means msgvault is
+still recalculating that person's last contact.
 
 Selecting a person or domain opens three tabs: **Messages**, **Files**, and
 **Details**. **Messages** uses the same table and reader as the Messages
