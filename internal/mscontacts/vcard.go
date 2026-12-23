@@ -416,9 +416,9 @@ func keptProperty(property vcard.Property) bool {
 }
 
 // lineKey returns the property name and the part of its value that Graph
-// holds: the address of an EMAIL, the digits and letters of a TEL, the street to country
-// of an ADR, the components of N and ORG, the date of a BDAY, and the text of
-// other properties.
+// holds: the address of an EMAIL, the leading plus, digits and letters of a TEL,
+// the street to country of an ADR, the components of N and ORG, the date of
+// a BDAY, and the text of other properties.
 func lineKey(property vcard.Property) string {
 	name := strings.ToUpper(property.Name)
 	raw := property.RawValue
@@ -441,7 +441,11 @@ func lineKey(property vcard.Property) string {
 	case "EMAIL":
 		value = strings.ToLower(withoutScheme(value, "mailto:"))
 	case "TEL":
-		value = phoneKey(value)
+		key := phoneKey(value)
+		if strings.HasPrefix(withoutScheme(value, "tel:"), "+") {
+			key = "+" + key
+		}
+		value = key
 	case "ADR":
 		value = components(2, 7)
 	case "N":

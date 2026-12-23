@@ -1037,6 +1037,15 @@ func TestOutlookEditKeepsSavedLines(t *testing.T) {
 		check func(t *testing.T, c *contact, body string)
 	}{
 		{
+			name:  "added international prefix",
+			saved: "FN:Ann\r\nTEL;TYPE=cell:447700900123\r\n",
+			edit: func(t *testing.T, c *contact) {
+				c.MobilePhone = "+447700900123"
+				c.JobTitle = "Engineer"
+			},
+			want: "FN:Ann\r\nTEL;TYPE=cell:+447700900123\r\nTITLE:Engineer\r\n",
+		},
+		{
 			name: "moved and changed values",
 			saved: "FN:Alice\r\nEMAIL;TYPE=work;PREF=1:alice@work.test\r\nEMAIL;TYPE=home:alice@old.test\r\n" +
 				"EMAIL:alice@third.test\r\nEMAIL:alice@fourth.test\r\n" +
