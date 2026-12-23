@@ -501,6 +501,9 @@ func (s *Store) mergePersonsOnce(
 		); err != nil {
 			return err
 		}
+		if err := clearCardDAVPublishOptOutTx(ctx, tx, survivor.ID); err != nil {
+			return err
+		}
 		if err := s.invalidateInferenceExportChangesTx(ctx, tx, inferenceBefore); err != nil {
 			return err
 		}

@@ -299,6 +299,7 @@ CREATE TABLE IF NOT EXISTS carddav_address_books (
     can_delete               BOOLEAN,
     is_write_target          BOOLEAN NOT NULL DEFAULT FALSE,
     is_subscribed            BOOLEAN NOT NULL DEFAULT FALSE,
+    publish_all              BOOLEAN NOT NULL DEFAULT FALSE,
     is_lookup_source         BOOLEAN NOT NULL DEFAULT TRUE,
     sync_token               TEXT NOT NULL DEFAULT '',
     sync_revision            INTEGER NOT NULL DEFAULT 1 CHECK (sync_revision > 0),
@@ -384,6 +385,7 @@ CREATE TABLE IF NOT EXISTS persons (
 -- Inferred export inputs must be explicitly reviewed before publication. A
 -- missing row is the all-zero state so ordinary contacts cost no durable row.
 CREATE TABLE IF NOT EXISTS person_carddav_inference_state (
+    publish_opt_out BOOLEAN NOT NULL DEFAULT FALSE,
     person_id INTEGER PRIMARY KEY REFERENCES persons(id) ON DELETE CASCADE,
     inference_revision INTEGER NOT NULL DEFAULT 0 CHECK (inference_revision >= 0),
     approved_revision INTEGER NOT NULL DEFAULT 0

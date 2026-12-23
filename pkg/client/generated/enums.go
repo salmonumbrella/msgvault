@@ -193,6 +193,40 @@ func (c CardDAVAccountRequestProvider) Validate() error {
 	}
 }
 
+type CardDAVBookResponsePublishPolicy string
+
+const (
+	All    CardDAVBookResponsePublishPolicy = "all"
+	Manual CardDAVBookResponsePublishPolicy = "manual"
+)
+
+// Validate checks if the CardDAVBookResponsePublishPolicy value is valid
+func (c CardDAVBookResponsePublishPolicy) Validate() error {
+	switch c {
+	case All, Manual:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CardDAVBookResponsePublishPolicy value, got: %v", c))
+	}
+}
+
+type CardDAVBookRolesRequestPublishPolicy string
+
+const (
+	CardDAVBookRolesRequestPublishPolicyAll    CardDAVBookRolesRequestPublishPolicy = "all"
+	CardDAVBookRolesRequestPublishPolicyManual CardDAVBookRolesRequestPublishPolicy = "manual"
+)
+
+// Validate checks if the CardDAVBookRolesRequestPublishPolicy value is valid
+func (c CardDAVBookRolesRequestPublishPolicy) Validate() error {
+	switch c {
+	case CardDAVBookRolesRequestPublishPolicyAll, CardDAVBookRolesRequestPublishPolicyManual:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CardDAVBookRolesRequestPublishPolicy value, got: %v", c))
+	}
+}
+
 type CardDAVConflictDetailResponseResolution string
 
 const (
@@ -521,14 +555,14 @@ func (c CardDAVRunResponseState) Validate() error {
 type CardDAVRunResponseTrigger string
 
 const (
-	Manual    CardDAVRunResponseTrigger = "manual"
-	Scheduled CardDAVRunResponseTrigger = "scheduled"
+	CardDAVRunResponseTriggerManual CardDAVRunResponseTrigger = "manual"
+	Scheduled                       CardDAVRunResponseTrigger = "scheduled"
 )
 
 // Validate checks if the CardDAVRunResponseTrigger value is valid
 func (c CardDAVRunResponseTrigger) Validate() error {
 	switch c {
-	case Manual, Scheduled:
+	case CardDAVRunResponseTriggerManual, Scheduled:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CardDAVRunResponseTrigger value, got: %v", c))

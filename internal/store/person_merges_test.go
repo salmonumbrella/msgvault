@@ -175,6 +175,8 @@ func TestMergePersons_CardDAVState(t *testing.T) {
 			"remote-hash", "local-hash", absorbed.ID, absorbed.Revision,
 		).Scan(&resourceID))
 
+		require.NoError(st.SetCardDAVPublishOptOutContext(ctx, survivor.ID))
+		require.NoError(st.SetCardDAVPublishOptOutContext(ctx, absorbed.ID))
 		merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
 			SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
 			ExpectedSurvivorRevision: survivor.Revision,
@@ -182,6 +184,9 @@ func TestMergePersons_CardDAVState(t *testing.T) {
 			IdempotencyKey:           "carddav-resource-merge", Actor: "test",
 		})
 		require.NoError(err)
+		var optedOut bool
+		require.NoError(st.DB().QueryRowContext(ctx, st.Rebind(`SELECT publish_opt_out FROM person_carddav_inference_state WHERE person_id = ?`), survivor.ID).Scan(&optedOut))
+		assert.False(optedOut)
 		var ownerID int64
 		var ownsDisplayName bool
 		require.NoError(st.DB().QueryRowContext(ctx, st.Rebind(

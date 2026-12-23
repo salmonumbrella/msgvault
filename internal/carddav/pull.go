@@ -148,6 +148,7 @@ func (s *Service) sync(ctx context.Context, options SyncOptions) (SyncResult, er
 	if err != nil {
 		return total, err
 	}
+	var publishBookID int64
 	for _, initial := range books {
 		if !initial.IsSubscribed && !initial.IsLookupSource {
 			continue
@@ -164,6 +165,9 @@ func (s *Service) sync(ctx context.Context, options SyncOptions) (SyncResult, er
 		if applied == nil {
 			continue
 		}
+		if initial.IsWriteTarget && initial.PublishAll {
+			publishBookID = initial.ID
+		}
 		total.Books++
 		total.Created += applied.Created
 		total.Updated += applied.Updated
@@ -177,6 +181,13 @@ func (s *Service) sync(ctx context.Context, options SyncOptions) (SyncResult, er
 	}
 	if _, err := s.store.SweepResolvedCardDAVConflictsContext(operationCtx, time.Now()); err != nil {
 		failures = append(failures, err)
+	}
+	// A first publication pass can outlast the pull budget. Only select
+	// people after seeing the target's cards, to avoid duplicate creates.
+	if publishBookID != 0 {
+		if err := s.publishEveryone(ctx, publishBookID); err != nil {
+			failures = append(failures, err)
+		}
 	}
 	return total, errors.Join(failures...)
 }

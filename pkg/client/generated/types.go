@@ -1672,19 +1672,35 @@ func (c CardDAVBinding) Validate() error {
 }
 
 type CardDAVBookResponse struct {
-	AccountID          *int64  `json:"account_id,omitempty"`
-	Connection         *string `json:"connection,omitzero"`
-	ID                 int64   `json:"id"`
-	LookupSource       bool    `json:"lookup_source"`
-	Name               string  `json:"name" validate:"required"`
-	NeedsFullReconcile bool    `json:"needs_full_reconcile"`
-	Subscribed         bool    `json:"subscribed"`
-	URL                string  `json:"url" validate:"required"`
-	WriteTarget        bool    `json:"write_target"`
+	AccountID          *int64                           `json:"account_id,omitempty"`
+	Connection         *string                          `json:"connection,omitzero"`
+	ID                 int64                            `json:"id"`
+	LookupSource       bool                             `json:"lookup_source"`
+	Name               string                           `json:"name" validate:"required"`
+	NeedsFullReconcile bool                             `json:"needs_full_reconcile"`
+	PublishPolicy      CardDAVBookResponsePublishPolicy `json:"publish_policy" validate:"required"`
+	Subscribed         bool                             `json:"subscribed"`
+	URL                string                           `json:"url" validate:"required"`
+	WriteTarget        bool                             `json:"write_target"`
 }
 
 func (c CardDAVBookResponse) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(c.Name, "required"); err != nil {
+		errors = errors.Append("Name", err)
+	}
+	if v, ok := any(c.PublishPolicy).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("PublishPolicy", err)
+		}
+	}
+	if err := typesValidator.Var(c.URL, "required"); err != nil {
+		errors = errors.Append("URL", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type CardDAVBookRolesExpectation struct {
@@ -1700,10 +1716,11 @@ func (c CardDAVBookRolesExpectation) Validate() error {
 }
 
 type CardDAVBookRolesRequest struct {
-	Expected     *CardDAVBookRolesExpectation `json:"expected,omitempty"`
-	LookupSource bool                         `json:"lookup_source"`
-	Subscribed   bool                         `json:"subscribed"`
-	WriteTarget  bool                         `json:"write_target"`
+	Expected      *CardDAVBookRolesExpectation          `json:"expected,omitempty"`
+	LookupSource  bool                                  `json:"lookup_source"`
+	PublishPolicy *CardDAVBookRolesRequestPublishPolicy `json:"publish_policy,omitempty"`
+	Subscribed    bool                                  `json:"subscribed"`
+	WriteTarget   bool                                  `json:"write_target"`
 }
 
 func (c CardDAVBookRolesRequest) Validate() error {
@@ -1712,6 +1729,13 @@ func (c CardDAVBookRolesRequest) Validate() error {
 		if v, ok := any(c.Expected).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Expected", err)
+			}
+		}
+	}
+	if c.PublishPolicy != nil {
+		if v, ok := any(c.PublishPolicy).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PublishPolicy", err)
 			}
 		}
 	}

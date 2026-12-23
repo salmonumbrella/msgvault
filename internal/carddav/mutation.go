@@ -106,6 +106,55 @@ func (s *Service) reconcilePublications(ctx context.Context, skip map[int64]bool
 	return errors.Join(failures...)
 }
 
+func (s *Service) publishEveryone(ctx context.Context, bookID int64) error {
+	var failures []error
+	var after int64
+	for {
+		id, err := s.store.NextCardDAVUnpublishedPersonContext(ctx, bookID, after)
+		if err != nil || id == 0 {
+			return errors.Join(append(failures, err)...)
+		}
+		after = id
+		err = s.publishCandidate(ctx, bookID, id)
+		switch {
+		case isGlobalSyncFailure(ctx, err) || retryStatus(err) != nil:
+			return errors.Join(append(failures, err)...)
+		case errors.Is(err, ErrCardDAVConflictPending), errors.Is(err, store.ErrCardDAVInferenceReviewRequired),
+			errors.Is(err, ErrGroupCard), errors.Is(err, store.ErrCardDAVResourceAmbiguous),
+			errors.Is(err, store.ErrPersonNotFound), errors.Is(err, store.ErrCardDAVNoWriteTarget):
+			continue
+		case err != nil:
+			failures = append(failures, fmt.Errorf("publish CardDAV person %d: %w", id, err))
+		}
+	}
+}
+
+func (s *Service) publishCandidate(ctx context.Context, bookID, personID int64) error {
+	release, err := s.store.AcquireCardDAVPersonOperation(ctx, personID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(ctx, s.operationTimeout())
+	defer cancel()
+	// An unpublish or a role change can win while we wait for the person.
+	id, err := s.store.NextCardDAVUnpublishedPersonContext(ctx, bookID, personID-1)
+	if err != nil || id != personID {
+		return err
+	}
+	source, err := s.store.LoadCardDAVPublicationReviewSourceContext(ctx, personID)
+	if err != nil || source.Book.ID != bookID {
+		return err
+	}
+	// Legacy mappings may predate group filtering on pull.
+	if r := source.Resource; r != nil {
+		if _, err := parseRemoteResource(r.Href, r.RemoteETag, r.RemoteBody); errors.Is(err, ErrGroupCard) {
+			return err
+		}
+	}
+	return s.publishCurrentFromSourceUnlocked(ctx, personID, "", source)
+}
+
 func (s *Service) reconcilePersonPublication(ctx context.Context, personID int64, pendingOnly bool) (bool, error) {
 	release, err := s.store.AcquireCardDAVPersonOperation(ctx, personID)
 	if err != nil {
@@ -178,8 +227,7 @@ func (s *Service) mutateUnlocked(ctx context.Context, mutation Mutation) error {
 		return publicationErr
 	}
 	if !mutation.Desired && errors.Is(publicationErr, store.ErrCardDAVPublicationNotFound) {
-		_, err := s.store.GetPersonContext(operationCtx, mutation.PersonID)
-		return err
+		return s.store.SetCardDAVPublishOptOutContext(operationCtx, mutation.PersonID)
 	}
 
 	if mutation.Desired {

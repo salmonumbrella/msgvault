@@ -8,6 +8,7 @@ import (
 )
 
 type BookRoles struct {
+	PublishAll   *bool
 	WriteTarget  bool
 	Subscribed   bool
 	LookupSource bool
@@ -49,7 +50,7 @@ func (s *Service) SetBookRoles(ctx context.Context, bookID int64, roles BookRole
 		return err
 	}
 	return s.store.SetCardDAVBookRolesContext(ctx, bookID, store.CardDAVBookRoles{
-		IsWriteTarget:  roles.WriteTarget,
+		PublishAll: roles.PublishAll, IsWriteTarget: roles.WriteTarget,
 		IsSubscribed:   roles.Subscribed,
 		IsLookupSource: roles.LookupSource,
 	}, roles.Expected)

@@ -63,6 +63,7 @@ type CardDAVAccount struct {
 }
 
 type CardDAVAddressBook struct {
+	PublishAll             bool
 	ID                     int64
 	AccountID              int64
 	CanonicalURL           string
@@ -85,6 +86,7 @@ type CardDAVAddressBook struct {
 }
 
 type CardDAVBookRoles struct {
+	PublishAll     *bool
 	IsWriteTarget  bool
 	IsSubscribed   bool
 	IsLookupSource bool
@@ -646,12 +648,13 @@ func (s *Store) SetCardDAVBookRolesContext(
 		}
 
 		var current CardDAVBookRoles
+		var publishAll bool
 		var canCreate, canUpdate, canDelete sql.NullBool
 		if err := tx.QueryRowContext(ctx, `SELECT can_create, can_update, can_delete, is_write_target,
-			is_subscribed, is_lookup_source FROM carddav_address_books
+			is_subscribed, is_lookup_source, publish_all FROM carddav_address_books
 			WHERE id = ?`+s.dialect.SelectForUpdate(), bookID).Scan(
 			&canCreate, &canUpdate, &canDelete,
-			&current.IsWriteTarget, &current.IsSubscribed, &current.IsLookupSource,
+			&current.IsWriteTarget, &current.IsSubscribed, &current.IsLookupSource, &publishAll,
 		); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrCardDAVAddressBookNotFound
@@ -668,7 +671,13 @@ func (s *Store) SetCardDAVBookRolesContext(
 				return err
 			}
 		}
-		if current == roles {
+		nextPublishAll := publishAll
+		if roles.PublishAll != nil {
+			nextPublishAll = *roles.PublishAll
+		}
+		nextPublishAll = roles.IsWriteTarget && nextPublishAll
+		if current.IsWriteTarget == roles.IsWriteTarget && current.IsSubscribed == roles.IsSubscribed &&
+			current.IsLookupSource == roles.IsLookupSource && publishAll == nextPublishAll {
 			return nil
 		}
 		changesWriteTarget := current.IsWriteTarget != roles.IsWriteTarget
@@ -685,7 +694,7 @@ func (s *Store) SetCardDAVBookRolesContext(
 		}
 		if roles.IsWriteTarget && !current.IsWriteTarget {
 			if _, err := tx.ExecContext(ctx, `UPDATE carddav_address_books SET
-				is_write_target = FALSE, sync_revision = sync_revision + 1,
+				is_write_target = FALSE, publish_all = FALSE, sync_revision = sync_revision + 1,
 				updated_at = `+s.dialect.Now()+`
 				WHERE is_write_target = TRUE AND id <> ?`, bookID); err != nil {
 				return fmt.Errorf("release previous CardDAV write target: %w", err)
@@ -707,14 +716,14 @@ func (s *Store) SetCardDAVBookRolesContext(
 		}
 
 		result, err := tx.ExecContext(ctx, `UPDATE carddav_address_books SET
-			is_write_target = ?, is_subscribed = ?, is_lookup_source = ?,
+			is_write_target = ?, is_subscribed = ?, is_lookup_source = ?, publish_all = ?,
 			needs_full_reconcile = CASE
 				WHEN ? THEN FALSE
 				WHEN ? THEN TRUE
 				ELSE needs_full_reconcile
 			END, sync_revision = sync_revision + 1,
 			updated_at = `+s.dialect.Now()+` WHERE id = ?`,
-			roles.IsWriteTarget, roles.IsSubscribed, roles.IsLookupSource,
+			roles.IsWriteTarget, roles.IsSubscribed, roles.IsLookupSource, nextPublishAll,
 			!roles.IsSubscribed && !roles.IsLookupSource, widened, bookID)
 		if err != nil {
 			return fmt.Errorf("set CardDAV address book roles: %w", err)
@@ -795,7 +804,7 @@ func listCardDAVBooksFrom(
 		SELECT id, account_id, canonical_url, discovery_alias_url, display_name,
 		       discovery_index, supports_sync_collection, supports_multiget,
 		       supported_vcard_versions, can_create, can_update, can_delete,
-		       is_write_target, is_subscribed, is_lookup_source,
+		       is_write_target, is_subscribed, is_lookup_source, publish_all,
 		       sync_token, sync_revision, needs_full_reconcile, last_seen_revision
 		FROM carddav_address_books`+predicate+`
 		ORDER BY discovery_index, id`), args...)
@@ -812,7 +821,7 @@ func listCardDAVBooksFrom(
 			&book.ID, &book.AccountID, &book.CanonicalURL, &alias, &book.DisplayName,
 			&book.DiscoveryIndex, &book.SupportsSyncCollection, &book.SupportsMultiget,
 			&versions, &book.CanCreate, &book.CanUpdate, &book.CanDelete,
-			&book.IsWriteTarget, &book.IsSubscribed, &book.IsLookupSource,
+			&book.IsWriteTarget, &book.IsSubscribed, &book.IsLookupSource, &book.PublishAll,
 			&book.SyncToken, &book.SyncRevision, &book.NeedsFullReconcile, &book.LastSeenRevision,
 		); err != nil {
 			return nil, fmt.Errorf("scan CardDAV address book: %w", err)

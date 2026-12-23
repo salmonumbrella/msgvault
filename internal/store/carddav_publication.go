@@ -187,6 +187,11 @@ func (s *Store) prepareCardDAVPublicationTx(ctx context.Context, tx *loggedTx, p
 		if err := s.lockPersonVCardProjectionTx(ctx, tx, plan.PersonID, plan.LocalHash); err != nil {
 			return err
 		}
+		if plan.Desired {
+			if err := clearCardDAVPublishOptOutTx(ctx, tx, plan.PersonID); err != nil {
+				return err
+			}
+		}
 		inference, err := s.getCardDAVInferenceExportStateTx(ctx, tx, plan.PersonID)
 		if err != nil {
 			return err
@@ -1070,4 +1075,37 @@ func findCardDAVResourceForPersonTx(
 		return nil, fmt.Errorf("find CardDAV resource for person: %w", err)
 	}
 	return resource, nil
+}
+
+func (s *Store) SetCardDAVPublishOptOutContext(ctx context.Context, personID int64) error {
+	return s.withTxContext(ctx, func(tx *loggedTx) error { return s.clearPersonCardDAVInferenceApprovalTx(ctx, tx, personID) })
+}
+
+func clearCardDAVPublishOptOutTx(ctx context.Context, tx *loggedTx, personID int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE person_carddav_inference_state SET publish_opt_out = FALSE WHERE person_id = ? AND publish_opt_out`, personID)
+	return err
+}
+
+// NextCardDAVUnpublishedPersonContext returns zero when the target or eligible people run out.
+func (s *Store) NextCardDAVUnpublishedPersonContext(ctx context.Context, bookID, afterID int64) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT p.id FROM persons p
+		WHERE p.id > ? AND EXISTS (SELECT 1 FROM carddav_address_books
+			WHERE id = ? AND is_write_target AND is_subscribed AND publish_all)
+		AND NOT EXISTS (SELECT 1 FROM carddav_publications WHERE person_id = p.id)
+		AND NOT EXISTS (SELECT 1 FROM person_carddav_inference_state
+			WHERE person_id = p.id AND publish_opt_out)
+		AND NOT EXISTS (
+			SELECT 1 FROM identity_match_candidates c JOIN carddav_resources r ON r.id = c.left_id
+			WHERE c.left_kind = 'carddav_resource' AND c.right_kind = 'person' AND c.right_id = p.id
+				AND c.state IN ('candidate', 'conflict') AND c.decided_at IS NULL AND r.address_book_id = ?)
+		AND NOT EXISTS (
+			SELECT 1 FROM carddav_resources r JOIN carddav_conflicts c
+				ON c.address_book_id = r.address_book_id AND c.href = r.href
+			WHERE r.person_id = p.id AND c.status = 'unresolved')
+		ORDER BY p.id LIMIT 1`, afterID, bookID, bookID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
 }

@@ -330,3 +330,40 @@ func recreateLegacyCardDAVAccount(t *testing.T, st *store.Store) {
 	}
 	require.NoError(t, tx.Commit())
 }
+
+func TestCardDAVPublishPolicyUpgrade(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			st := cardDAVMultiBackendStore(t, backend)
+			_, before, err := st.ReplaceCardDAVDiscoveryContext(ctx, cardDAVRoleDiscovery())
+			require.NoError(t, err)
+			person := mustPromotedPerson(ctx, t, st, "alice@example.test", "Alice")
+			for _, stmt := range []string{
+				`ALTER TABLE person_carddav_inference_state DROP COLUMN publish_opt_out`,
+				`ALTER TABLE carddav_address_books DROP COLUMN publish_all`,
+				`UPDATE archive_metadata SET value = '73' WHERE key = 'schema_version'`,
+			} {
+				_, err := st.DB().ExecContext(ctx, stmt)
+				require.NoError(t, err)
+			}
+			require.NoError(t, st.InitSchemaContext(ctx))
+			books, err := st.ListCardDAVAddressBooksContext(ctx, store.AllCardDAVAccounts)
+			require.NoError(t, err)
+			require.Equal(t, before, books)
+			roles := store.CardDAVBookRoles{IsWriteTarget: true, IsSubscribed: true, PublishAll: new(true)}
+			require.NoError(t, st.SetCardDAVBookRolesContext(ctx, books[0].ID, roles, nil))
+			roles.PublishAll = nil
+			roles.IsLookupSource = true
+			require.NoError(t, st.SetCardDAVBookRolesContext(ctx, books[0].ID, roles, nil))
+			id, err := st.NextCardDAVUnpublishedPersonContext(ctx, books[0].ID, 0)
+			require.NoError(t, err)
+			assert.Equal(t, person.ID, id)
+			require.NoError(t, st.SetCardDAVBookRolesContext(ctx, books[1].ID, roles, nil))
+			books, err = st.ListCardDAVAddressBooksContext(ctx, store.AllCardDAVAccounts)
+			require.NoError(t, err)
+			assert.False(t, books[0].PublishAll)
+			assert.False(t, books[1].PublishAll)
+		})
+	}
+}

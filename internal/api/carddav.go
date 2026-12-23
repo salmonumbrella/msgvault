@@ -749,6 +749,7 @@ type CardDAVAccountResponse struct {
 	Books    int    `json:"books"`
 }
 type CardDAVBookResponse struct {
+	PublishPolicy      string `json:"publish_policy" enum:"manual,all"`
 	AccountID          int64  `json:"account_id,omitzero"`
 	Connection         string `json:"connection,omitempty"`
 	ID                 int64  `json:"id"`
@@ -763,9 +764,10 @@ type CardDAVBooksResponse struct {
 	Books []CardDAVBookResponse `json:"books"`
 }
 type CardDAVBookRolesRequest struct {
-	WriteTarget  *bool `json:"write_target" nullable:"false"`
-	Subscribed   *bool `json:"subscribed" nullable:"false"`
-	LookupSource *bool `json:"lookup_source" nullable:"false"`
+	PublishPolicy *string `json:"publish_policy,omitempty" nullable:"false" enum:"manual,all"`
+	WriteTarget   *bool   `json:"write_target" nullable:"false"`
+	Subscribed    *bool   `json:"subscribed" nullable:"false"`
+	LookupSource  *bool   `json:"lookup_source" nullable:"false"`
 	// Expected refuses the change with carddav_roles_changed unless the
 	// book's roles and the write target still match what the caller read.
 	Expected *CardDAVBookRolesExpectation `json:"expected,omitempty" nullable:"false"`
@@ -1479,7 +1481,11 @@ func setCardDAVRetryAfterHeader(w http.ResponseWriter, delay time.Duration) {
 }
 
 func bookResponse(b store.CardDAVAddressBook) CardDAVBookResponse {
-	return CardDAVBookResponse{ID: b.ID, AccountID: b.AccountID, Name: b.DisplayName, URL: b.CanonicalURL, WriteTarget: b.IsWriteTarget, Subscribed: b.IsSubscribed, LookupSource: b.IsLookupSource, NeedsFullReconcile: b.NeedsFullReconcile}
+	policy := "manual"
+	if b.PublishAll {
+		policy = "all"
+	}
+	return CardDAVBookResponse{PublishPolicy: policy, ID: b.ID, AccountID: b.AccountID, Name: b.DisplayName, URL: b.CanonicalURL, WriteTarget: b.IsWriteTarget, Subscribed: b.IsSubscribed, LookupSource: b.IsLookupSource, NeedsFullReconcile: b.NeedsFullReconcile}
 }
 func (s *Server) handleCardDAVBooks(w http.ResponseWriter, r *http.Request) {
 	if s.cardDAV == nil {
@@ -1627,6 +1633,14 @@ func (s *Server) handleCardDAVBookRoles(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	roles := carddav.BookRoles{WriteTarget: *req.WriteTarget, Subscribed: *req.Subscribed, LookupSource: *req.LookupSource}
+	if req.PublishPolicy != nil {
+		all := *req.PublishPolicy == "all"
+		if (!all && *req.PublishPolicy != "manual") || (all && !roles.WriteTarget) {
+			writeError(w, http.StatusBadRequest, "bad_request", "Invalid publish policy")
+			return
+		}
+		roles.PublishAll = &all
+	}
 	if e := req.Expected; e != nil {
 		if e.Subscribed == nil || e.LookupSource == nil || e.WriteTargetBookID == nil || *e.WriteTargetBookID < 0 {
 			writeError(w, http.StatusBadRequest, "bad_request", "expected needs subscribed, lookup_source, and a write_target_book_id of 0 or more")

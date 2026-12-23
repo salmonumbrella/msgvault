@@ -284,6 +284,7 @@ CREATE TABLE IF NOT EXISTS carddav_address_books (
     can_delete               BOOLEAN,
     is_write_target          BOOLEAN NOT NULL DEFAULT FALSE,
     is_subscribed            BOOLEAN NOT NULL DEFAULT FALSE,
+    publish_all              BOOLEAN NOT NULL DEFAULT FALSE,
     is_lookup_source         BOOLEAN NOT NULL DEFAULT TRUE,
     sync_token               TEXT NOT NULL DEFAULT '',
     sync_revision            BIGINT NOT NULL DEFAULT 1 CHECK (sync_revision > 0),
@@ -363,6 +364,7 @@ CREATE TABLE IF NOT EXISTS persons (
 );
 
 CREATE TABLE IF NOT EXISTS person_carddav_inference_state (
+    publish_opt_out BOOLEAN NOT NULL DEFAULT FALSE,
     person_id BIGINT PRIMARY KEY REFERENCES persons(id) ON DELETE CASCADE,
     inference_revision BIGINT NOT NULL DEFAULT 0 CHECK (inference_revision >= 0),
     approved_revision BIGINT NOT NULL DEFAULT 0

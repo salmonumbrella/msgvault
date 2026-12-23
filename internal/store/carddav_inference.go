@@ -1318,8 +1318,17 @@ func (s *Store) approveCardDAVInferenceTx(ctx context.Context, tx *loggedTx, sta
 }
 
 func (s *Store) clearPersonCardDAVInferenceApprovalTx(ctx context.Context, tx *loggedTx, personID int64) error {
-	_, err := tx.ExecContext(ctx, `UPDATE person_carddav_inference_state SET approved_revision = 0,
-  approved_connection_generation = NULL, approved_address_book_id = NULL WHERE person_id = ?`, personID)
+	result, err := tx.ExecContext(ctx, `INSERT INTO person_carddav_inference_state (person_id, publish_opt_out)
+		SELECT id, TRUE FROM persons WHERE id = ?
+		ON CONFLICT(person_id) DO UPDATE SET publish_opt_out = TRUE, approved_revision = 0,
+			approved_connection_generation = NULL, approved_address_book_id = NULL`, personID)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrPersonNotFound
+	}
 	return err
 }
 

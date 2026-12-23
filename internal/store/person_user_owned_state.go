@@ -17,8 +17,8 @@ func (s *Store) personHasUserOwnedStateTx(
 	return s.personHasUserOwnedStateScopeTx(ctx, tx, personID, baselineRevision, true)
 }
 
-// personHasUserEditedStateTx is personHasUserOwnedStateTx without delivery
-// policies, which gate sending without freezing source-owned contact fields.
+// Delivery policies and settled publications under "all" protect against
+// deletion without freezing source-owned contact fields.
 func (s *Store) personHasUserEditedStateTx(
 	ctx context.Context, tx *loggedTx, personID, baselineRevision int64,
 ) (bool, error) {
@@ -26,10 +26,10 @@ func (s *Store) personHasUserEditedStateTx(
 }
 
 func (s *Store) personHasUserOwnedStateScopeTx(
-	ctx context.Context, tx *loggedTx, personID, baselineRevision int64, countDeliveryPolicy bool,
+	ctx context.Context, tx *loggedTx, personID, baselineRevision int64, protectFromDeletion bool,
 ) (bool, error) {
 	deliveryPolicyClause := ""
-	if countDeliveryPolicy {
+	if protectFromDeletion {
 		deliveryPolicyClause = `
 			OR EXISTS (SELECT 1 FROM delivery_policies
 				WHERE person_id = persons.id)`
@@ -52,8 +52,10 @@ func (s *Store) personHasUserOwnedStateScopeTx(
 		WHERE id = ? AND (
 			EXISTS (SELECT 1 FROM person_tracking
 				WHERE person_id = persons.id)
-			OR EXISTS (SELECT 1 FROM carddav_publications
-				WHERE person_id = persons.id)
+			OR EXISTS (SELECT 1 FROM carddav_publications pub
+				WHERE pub.person_id = persons.id AND (? OR pub.pending_operation IS NOT NULL
+					OR NOT EXISTS (SELECT 1 FROM carddav_address_books b
+						WHERE b.id = pub.address_book_id AND b.publish_all)))
 			OR EXISTS (SELECT 1 FROM person_participants
 				WHERE person_id = persons.id AND carddav_owned = FALSE)
 			OR EXISTS (SELECT 1 FROM person_names
@@ -104,7 +106,7 @@ func (s *Store) personHasUserOwnedStateScopeTx(
 				)
 			)
 		)
-	)`, personID).Scan(&hasUserOwnedState)
+	)`, personID, protectFromDeletion).Scan(&hasUserOwnedState)
 	if err != nil {
 		return false, fmt.Errorf("check person %d user-owned state: %w", personID, err)
 	}
