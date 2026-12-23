@@ -327,11 +327,14 @@ func TestSubredditNewestPageScan(t *testing.T) {
 			var requests atomic.Int32
 			client := testSubredditClient(t, func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)
-				if posted.Load() {
-					servePosts(w, "t3_next", examplePost("new"))
-					return
+				switch {
+				case !posted.Load():
+					servePosts(w, "")
+				case r.URL.Query().Get("after") == "t3_new":
+					servePosts(w, "", examplePost("older"))
+				default:
+					servePosts(w, "t3_new", examplePost("new"))
 				}
-				servePosts(w, "")
 			})
 			syncer := NewSubredditSyncer(st, client)
 			summary, err := syncer.Follow(t.Context(), []string{"examplesub"})
@@ -349,13 +352,16 @@ func TestSubredditNewestPageScan(t *testing.T) {
 				summary, err = syncer.Sync(t.Context(), nil)
 				require.NoError(t, err)
 			}
-			// With no earlier posts to meet, only the newest page is scanned. A first
-			// follow starts there; after a check, posts past its next-page marker may
-			// be missed.
+			// A first follow scans only the newest page. A later check with no posts
+			// to meet pages to the end of the listing, which is a complete scan.
+			want := 1
+			if checked {
+				want = 2
+			}
 			require.NoError(t, summary.Subreddits[0].Err)
-			assert.Equal(t, int32(1), requests.Load())
-			assert.Equal(t, 1, summary.Added())
-			assert.Equal(t, checked, summary.Subreddits[0].Truncated)
+			assert.Equal(t, int32(want), requests.Load())
+			assert.Equal(t, want, summary.Added())
+			assert.False(t, summary.Subreddits[0].Truncated)
 		})
 	}
 }

@@ -237,9 +237,8 @@ func (r *subredditRun) subreddit(ctx context.Context, registry *SubredditRegistr
 				r.checkpoint.MessagesAdded++
 			}
 		}
-		// With no earlier posts to meet, the newest page is the whole scan; after a check it may miss posts.
-		if len(state.Recent) == 0 || overlap {
-			result.Truncated = len(state.Recent) == 0 && state.CheckedAt != nil && page.Data.After != ""
+		// A first add scans only the newest page; later scans page until they meet the last posts or the listing ends.
+		if state.CheckedAt == nil || overlap || (page.Data.After == "" && len(state.Recent) == 0) {
 			return result
 		}
 		if page.Data.After == "" {
