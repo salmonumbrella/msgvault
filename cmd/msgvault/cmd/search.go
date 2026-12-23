@@ -20,7 +20,7 @@ import (
 const searchModeFTS = "fts"
 
 var (
-	searchSimilarTo     int64
+	searchSimilarTo     string
 	searchLimit         int
 	searchOffset        int
 	searchJSON          bool
@@ -55,7 +55,7 @@ Use --similar-to <id> instead of a query to list the messages closest in
 meaning to one message, best match first. The ID is the number in the ID
 column of search results. Messages from its own conversation are left out.
 It needs a usable embedding generation that includes the message, and works
-with --limit, --account, one --message-type, --snippet, and --json.
+with --limit, --snippet, and --json.
 
 Search covers full conversations by default. include:cold is equivalent to
 --include-cold.
@@ -125,18 +125,18 @@ Examples:
 			queryStr = strings.TrimSpace(queryStr + " include:cold")
 		}
 
+		var similarID int64
 		similar := cmd.Flags().Changed("similar-to")
 		if similar {
-			if searchSimilarTo < 1 {
+			var err error
+			similarID, err = strconv.ParseInt(searchSimilarTo, 10, 64)
+			if err != nil || similarID < 1 {
 				return usageErr(cmd, errors.New("--similar-to requires a positive message ID"))
 			}
 			if len(args) > 0 {
 				return usageErr(cmd, errors.New("--similar-to cannot be combined with query text"))
 			}
-			if len(searchMessageTypes) > 1 {
-				return usageErr(cmd, errors.New("--similar-to accepts only one --message-type"))
-			}
-			for _, name := range []string{"offset", "sort", "collection", "mode", "include-cold", "explain", "deletion-scope"} {
+			for _, name := range []string{"account", "message-type", "offset", "sort", "collection", "mode", "include-cold", "explain", "deletion-scope"} {
 				if cmd.Flags().Changed(name) {
 					return usageErr(cmd, fmt.Errorf("--similar-to cannot be combined with --%s", name))
 				}
@@ -190,7 +190,7 @@ Examples:
 		}
 
 		if similar {
-			return runSimilarSearch(cmd)
+			return runSimilarSearch(cmd, similarID)
 		}
 
 		// Reject known operators with invalid values (e.g. before:2025-13-45)
@@ -346,7 +346,7 @@ func runHTTPSearch(cmd *cobra.Command, queryStr string) (result error) {
 	return outputSearchResults(resp.Results)
 }
 
-func runSimilarSearch(cmd *cobra.Command) error {
+func runSimilarSearch(cmd *cobra.Command, messageID int64) error {
 	state := invocationFromCommand(cmd)
 	if state == nil {
 		return errors.New("invocation state is unavailable")
@@ -360,11 +360,9 @@ func runSimilarSearch(cmd *cobra.Command) error {
 	}
 	defer func() { _ = client.Close() }()
 	resp, err := client.FindSimilarMessages(cmd.Context(), daemonclient.SimilarSearchRequest{
-		MessageID:           searchSimilarTo,
+		MessageID:           messageID,
 		ExcludeConversation: true,
 		Limit:               searchLimit,
-		Account:             searchAccount,
-		MessageType:         strings.Join(searchMessageTypes, ""),
 	})
 	if err != nil {
 		return err
@@ -510,7 +508,7 @@ func searchRequestDeletionScope(cmd *cobra.Command, cfg *config.Config) string {
 
 func init() {
 	rootCmd.AddCommand(searchCmd)
-	searchCmd.Flags().Int64Var(&searchSimilarTo, "similar-to", 0, "Find messages in other conversations closest in meaning to this message ID (replaces the query)")
+	searchCmd.Flags().StringVar(&searchSimilarTo, "similar-to", "", "Find messages in other conversations closest in meaning to this message ID (replaces the query)")
 	searchCmd.Flags().IntVarP(&searchLimit, "limit", "n", 50, "Maximum number of results")
 	searchCmd.Flags().IntVar(&searchOffset, "offset", 0, "Skip first N results")
 	searchCmd.Flags().BoolVar(&searchJSON, flagJSON, false, "Output as JSON")

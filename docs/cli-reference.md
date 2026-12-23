@@ -4029,8 +4029,8 @@ msgvault search 'release planning newer_than:90d' --mode vector --sort date --sn
 ```
 
 `--similar-to` takes the number in the `ID` column and lists the best match
-first. You can combine it with `--limit`, `--account`, one `--message-type`,
-`--snippet`, and `--json`, which prints a bare array. Query text and the other
+first. You can combine it with `--limit`, `--snippet`, and `--json`, which
+prints a bare array. Query text and the other
 search flags are usage errors. The server caps `--limit` at
 `vector.search.max_page_size_hybrid` (default 50).
 `--similar-to` is not
