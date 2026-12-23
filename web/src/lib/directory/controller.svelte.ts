@@ -176,6 +176,7 @@ export class DirectoryController {
         this.seenCursors.add(cursor);
         this.rows = mergeRows(this.rows, response.data.people ?? []);
         this.cursor = response.data.next_cursor ?? null;
+        this.cadenceCoverage = response.data.cadence_coverage ?? null;
         return;
       }
       if (isRetryableStatus(response.response.status)) {

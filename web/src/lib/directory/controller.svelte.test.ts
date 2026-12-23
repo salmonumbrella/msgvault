@@ -1213,6 +1213,7 @@ describe('DirectoryController', () => {
   it('repeats the Keep in touch filter on every page, day 0 included, and holds counts only while sent', async () => {
     const reads: URLSearchParams[] = [];
     const coverage = { total: 2, scheduled: 2, unknown: 0, no_list: 0 };
+    const grown = { total: 3, scheduled: 3, unknown: 0, no_list: 0 };
     let fail = false;
     const controller = new DirectoryController(createAPIClient(async input => {
       const request = input instanceof Request ? input : new Request(input);
@@ -1222,7 +1223,7 @@ describe('DirectoryController', () => {
       return Response.json({
         people: [directoryPerson(parameters.has('cursor') ? 2 : 1)],
         ...(parameters.has('cursor') ? {} : { next_cursor: 'page-2' }),
-        ...(parameters.has('cadence') ? { cadence_coverage: coverage } : {}),
+        ...(parameters.has('cadence') ? { cadence_coverage: parameters.has('cursor') ? grown : coverage } : {}),
       });
     }));
     controller.cadence = 'due';
@@ -1231,7 +1232,7 @@ describe('DirectoryController', () => {
     await controller.loadFirstPage();
     await controller.loadNextPage();
     expect(reads.map(read => [read.get('cadence'), read.get('due_within_days'), read.get('sort')])).toEqual([['due', '0', 'next_due'], ['due', '0', 'next_due']]);
-    expect(controller.cadenceCoverage).toEqual(coverage);
+    expect(controller.cadenceCoverage).toEqual(grown);
 
     controller.setFilters({ relationshipCadence: 'overdue' });
     await vi.waitFor(() => expect(controller.loading).toBe(false));

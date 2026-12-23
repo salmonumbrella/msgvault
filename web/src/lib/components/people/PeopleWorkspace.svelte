@@ -107,13 +107,16 @@
     if (root) observer.observe(root);
     return () => { observer.disconnect(); controller.suspendList(); directory.resetForPromotion(); };
   });
+  function cadenceCells(value: RelationshipRow['cadence']): Pick<PeopleRow, 'cadence' | 'cadenceOverdue'> {
+    return { cadence: value ? cadenceLabel(value) : undefined, cadenceOverdue: Boolean(value && !value.stale && value.status === 'overdue') };
+  }
   const rows = $derived.by((): PeopleRow[] => cadenceBlocked || invalidDue ? [] : directoryMode ? directory.rows.map((person) => ({
     key: `person:${person.id}`, label: person.display_name || `Person ${person.id}`, detail: person.organizations.join(', '), lastAt: person.last_contact_at ?? '', saved: true, domain: false,
-    cadence: showCadence && person.cadence ? cadenceLabel(person.cadence) : undefined, cadenceOverdue: Boolean(showCadence && person.cadence && !person.cadence.stale && person.cadence.status === 'overdue'),
+    ...cadenceCells(showCadence ? person.cadence : undefined),
   })) : (controller.listRows as Array<RelationshipRow | PersonSummary | DomainSummary>).map((row) => {
     if ('canonical_id' in row) {
       const person = row as RelationshipRow;
-      return { key: `cluster:${person.canonical_id}`, label: person.display_label, detail: `${person.signals.sent_count.toLocaleString()} from you`, lastAt: person.signals.last_interaction_at, saved: Boolean(person.person_id), domain: false, cadence: person.person_id && person.cadence ? cadenceLabel(person.cadence) : undefined, cadenceOverdue: Boolean(person.person_id && person.cadence && !person.cadence.stale && person.cadence.status === 'overdue') };
+      return { key: `cluster:${person.canonical_id}`, label: person.display_label, detail: `${person.signals.sent_count.toLocaleString()} from you`, lastAt: person.signals.last_interaction_at, saved: Boolean(person.person_id), domain: false, ...cadenceCells(person.person_id ? person.cadence : undefined) };
     }
     if ('domain' in row) {
       const domain = row as DomainSummary;
