@@ -138,7 +138,11 @@ func (f *Fetcher) Fetch(ctx context.Context, feedURL string, validators Validato
 	if err != nil {
 		return Fetched{}, fmt.Errorf("%w: %w", ErrNotAFeed, err)
 	}
-	return Fetched{Feed: feed, URL: resp.Request.URL.String(), Validators: responseValidators(resp, Validators{})}, nil
+	documentURL := resp.Request.URL.String()
+	if err := checkBylineExpansion(feed, documentURL); err != nil {
+		return Fetched{}, err
+	}
+	return Fetched{Feed: feed, URL: documentURL, Validators: responseValidators(resp, Validators{})}, nil
 }
 
 // client returns an HTTP client whose every connection, redirects included,

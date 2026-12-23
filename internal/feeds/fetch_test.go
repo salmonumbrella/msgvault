@@ -174,3 +174,20 @@ func TestFollowRejectsAnUnsolicitedNotModified(t *testing.T) {
 	require.NoError(err)
 	assert.Empty(list, "a feed that answered nothing is not followed")
 }
+
+func TestFetchBoundsInheritedAtomBylines(t *testing.T) {
+	header := `<feed xmlns="http://www.w3.org/2005/Atom"><title>Digest</title><author><name>` +
+		strings.Repeat("a", 64<<10) + `</name></author>`
+	document := func(author string) string {
+		return header + strings.Repeat("<entry><title>Report</title>"+author+"</entry>", 300) + "</feed>"
+	}
+	server := newFeedServer(t, map[string]string{
+		"/inherited.atom": document(""),
+		"/source.atom":    document("<source><author><name>Robin</name></author></source>"),
+	})
+	fetcher := NewFetcher("msgvault-test")
+	_, err := fetcher.Fetch(t.Context(), server.url("/inherited.atom"), Validators{})
+	require.ErrorIs(t, err, ErrFeedTooLarge)
+	_, err = fetcher.Fetch(t.Context(), server.url("/source.atom"), Validators{})
+	require.NoError(t, err)
+}
