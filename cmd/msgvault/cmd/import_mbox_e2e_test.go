@@ -464,6 +464,45 @@ func TestImportMboxCmd_TildeZip(t *testing.T) {
 	assert.Contains(t, out.String(), "added=1")
 }
 
+func TestImportMboxCmd_ZipMailboxes(t *testing.T) {
+	const inbox = "From a@example.com Mon Jan 1 00:00:00 2024\nSubject: One\nMessage-ID: <one@example.com>\n\nBody\n"
+	for _, tc := range []struct {
+		name    string
+		files   map[string]string
+		want    string
+		wantErr string
+	}{
+		{"Mac metadata", map[string]string{
+			"Mail/Inbox.mbox":            inbox,
+			"Mail/Sent.mbx":              "From b@example.com Mon Jan 1 00:00:00 2024\nSubject: Two\nMessage-ID: <two@example.com>\n\nBody\n",
+			"__MACOSX/Mail/._Inbox.mbox": "metadata",
+			"Mail/._Sent.mbx":            "metadata",
+		}, "Result: added=2 with_errors=false file=export.zip\n", ""},
+		{"empty before and after", map[string]string{"Drafts.mbox": "", "Inbox.mbox": inbox, "Trash.mbox": ""}, "Result: added=1 with_errors=false file=export.zip\n", ""},
+		{"invalid member with control characters", map[string]string{"Mail/Bad\r\nName.mbox": "invalid"}, "", `"export.zip › Mail/Bad\r\nName.mbox"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			markDaemonCLISubprocessForTest(t)
+			tmp := t.TempDir()
+			zipPath := filepath.Join(tmp, "export.zip")
+			writeZipFile(t, zipPath, tc.files)
+			var out bytes.Buffer
+			cmd := &cobra.Command{Use: "import-mbox"}
+			cmd.SetContext(withStoreResolverConfig(t, lifecycleTestConfig(tmp)))
+			cmd.SetOut(&out)
+			cmd.SetErr(io.Discard)
+			err := importMboxCmd.RunE(cmd, []string{"archive@example.com", zipPath})
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				assert.ErrorContains(t, err, `no "From " separators found`)
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, out.String(), tc.want)
+		})
+	}
+}
+
 func TestImportMboxCmd_DeletedInThunderbird(t *testing.T) {
 	markDaemonCLISubprocessForTest(t)
 	t.Cleanup(saveImportMboxState(t))

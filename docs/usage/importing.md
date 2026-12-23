@@ -215,6 +215,8 @@ The importer accepts:
 
 msgvault extracts ZIP archives to a cache directory and reuses them on later
 runs, so re-importing the same ZIP does not extract it again.
+It skips macOS metadata (`__MACOSX` folders and `._*` files) in a ZIP. An empty
+MBOX file counts as a mailbox with no messages.
 A ZIP with two MBOX entries at the same path is rejected. To bring it in,
 extract it and import each file separately.
 

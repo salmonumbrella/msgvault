@@ -130,7 +130,10 @@ func TestMboxMembersNameExtractedFiles(t *testing.T) {
 	f, err := os.Create(zipPath)
 	require.NoError(t, err)
 	zw := zip.NewWriter(f)
-	for _, name := range []string{"Inbox/mail.mbox", "Sent/mail.mbox"} {
+	for _, name := range []string{
+		"__MACOSX/mail.mbox", "Mail/._mail.mbox", `Mail\__MACOSX\Other.mbx`,
+		"Inbox/mail.mbox", "Sent/mail.mbox",
+	} {
 		w, err := zw.Create(name)
 		require.NoError(t, err)
 		_, err = w.Write([]byte(validMbox))
@@ -143,6 +146,7 @@ func TestMboxMembersNameExtractedFiles(t *testing.T) {
 	require.NoError(t, err)
 	members, err := MboxMembers(zipPath)
 	require.NoError(t, err)
+	require.Len(t, members, 2)
 	var got []string
 	for _, file := range files {
 		got = append(got, members[filepath.Base(file)])

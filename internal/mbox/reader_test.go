@@ -324,6 +324,11 @@ func TestReader_Offset_RespectsSeekPosition(t *testing.T) {
 	require.True(strings.HasPrefix(msg.FromLine, "From b@example.com"), "unexpected FromLine: %q", msg.FromLine)
 }
 
+func TestValidate_EmptyMailbox(t *testing.T) {
+	require.NoError(t, Validate(strings.NewReader(""), 1024))
+	require.ErrorContains(t, Validate(strings.NewReader("\n"), 1024), `no "From " separators`)
+}
+
 func TestValidate_FindsSeparator(t *testing.T) {
 	data := "not mbox\nFrom a@b Sat Jan 1 00:00:00 2024\nSubject: x\n\nBody\n"
 	require.NoError(t, Validate(strings.NewReader(data), 1024), "Validate()")

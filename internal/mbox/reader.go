@@ -256,13 +256,17 @@ func Validate(r io.Reader, maxBytes int64) error {
 		return errors.New("maxBytes must be > 0")
 	}
 	br := bufio.NewReader(io.LimitReader(r, maxBytes))
-	for {
+	for first := true; ; first = false {
 		line, err := br.ReadString('\n')
 		if isFromSeparatorLine([]byte(line)) {
 			return nil
 		}
 		if err != nil {
 			if err == io.EOF {
+				// A zero-byte mailbox has no messages or separators.
+				if first && line == "" {
+					return nil
+				}
 				return errors.New("no \"From \" separators found (not an mbox file?)")
 			}
 			return fmt.Errorf("read mbox line: %w", err)
