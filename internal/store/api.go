@@ -66,10 +66,15 @@ var participantDisplaySQL = func() string {
 }()
 
 var (
-	participantSenderEmailSQL   = `COALESCE(` + participantSenderAddressSQL + `, '')`
-	participantSenderNameSQL    = `COALESCE(NULLIF(TRIM(COALESCE(` + participantNameValueSQL("mr.display_name") + `,` + participantNameValueSQL("p.display_name") + `)), ''), ` + participantIdentifierSQL + `, '')`
-	participantSenderPhoneSQL   = `COALESCE(` + participantContactValueSQL(ContactAddressPhone, "p.phone_number") + `, '')`
-	messageRowSenderSQL         = `COALESCE(p.id, 0), ` + participantSummarySenderSQL
+	participantSenderEmailSQL = `COALESCE(` + participantSenderAddressSQL + `, '')`
+	participantSenderNameSQL  = `COALESCE(NULLIF(TRIM(COALESCE(` + participantNameValueSQL("mr.display_name") + `,` + participantNameValueSQL("p.display_name") + `)), ''), ` + participantIdentifierSQL + `, '')`
+	participantSenderPhoneSQL = `COALESCE(` + participantContactValueSQL(ContactAddressPhone, "p.phone_number") + `, '')`
+	messageRowSenderSQL       = participantPublicIDSQL + `, ` + participantSummarySenderSQL
+	// participantPublicIDSQL is 0 without a participant, and for a calendar room
+	// with no identity link, as in the conversation window and recipient lists.
+	participantPublicIDSQL = `CASE WHEN ` + identityindex.RoomDomainSQL("lower(COALESCE(p.domain, ''))") + `
+		AND NOT EXISTS (SELECT 1 FROM participant_links l WHERE l.participant_a = p.id OR l.participant_b = p.id)
+		THEN 0 ELSE COALESCE(p.id, 0) END`
 	participantSummarySenderSQL = participantDisplaySQL + ` as from_display,
 			` + participantSenderEmailSQL + ` as from_email,
 			` + participantSenderNameSQL + ` as from_name,

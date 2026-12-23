@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/verification"
@@ -60,6 +61,19 @@ func TestConversationWindowRoomLinksRequirePerson(t *testing.T) {
 				{ParticipantID: phase.wantOtherRoom, Display: "Room 2 <room2@resource.calendar.google.com>"},
 				{ParticipantID: alice, Display: "Alice <alice@example.com>"},
 			}, row.ToParticipants)
+
+			t.Run("search_sender", func(t *testing.T) {
+				ids := []int64{message}
+				metadata, err := st.GetSearchMetadata(t.Context(), ids, search.Parse("has:attachment"), true)
+				require.NoError(t, err)
+				require.Contains(t, metadata, message)
+				assert.Equal(t, phase.wantOtherRoom, metadata[message].FromParticipantID, "GetSearchMetadata")
+
+				summaries, err := st.GetMessagesSummariesByIDsContext(t.Context(), ids)
+				require.NoError(t, err)
+				require.Len(t, summaries, 1)
+				assert.Equal(t, phase.wantOtherRoom, summaries[0].FromParticipantID, "GetMessagesSummariesByIDsContext")
+			})
 		})
 	}
 }

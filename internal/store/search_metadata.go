@@ -27,6 +27,11 @@ type SearchMetadata struct {
 const searchMetadataSnippetSQL = `SELECT rowid, snippet(messages_fts, -1, char(1), char(2), '…', 64)
 		FROM messages_fts WHERE messages_fts MATCH ? AND rowid BETWEEN ? AND ? AND +rowid IN (%s)`
 
+// searchSenderIDSQL picks the first From row, as query.sqliteSenderJoin does.
+var searchSenderIDSQL = `COALESCE((SELECT ` + participantPublicIDSQL + ` FROM participants p WHERE p.id = COALESCE(
+	(SELECT mr.participant_id FROM message_recipients mr
+	WHERE mr.message_id = m.id AND mr.recipient_type = 'from' ORDER BY mr.id LIMIT 1), m.sender_id)), 0)`
+
 func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Query, includeSnippet bool) (map[int64]SearchMetadata, error) {
 	result := make(map[int64]SearchMetadata, len(ids))
 	// The caller's search already chose these IDs, so hydrate them exactly.
@@ -35,9 +40,7 @@ func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Qu
 	// Attachment rows can lag the authoritative stored count while sync is writing them.
 	sender := "0"
 	if includeSnippet {
-		// Match the first From row used by query.sqliteSenderJoin.
-		sender = `COALESCE((SELECT mr.participant_id FROM message_recipients mr
-			WHERE mr.message_id = m.id AND mr.recipient_type = 'from' ORDER BY mr.id LIMIT 1), m.sender_id, 0)`
+		sender = searchSenderIDSQL
 	}
 	err := queryInChunksContext(ctx, s.db, ids, nil, `SELECT m.id, `+sender+`, COALESCE(m.attachment_count, 0), a.id IS NOT NULL, COALESCE(a.filename, '')
 		FROM messages m LEFT JOIN attachments a ON a.message_id = m.id
