@@ -3,6 +3,7 @@ package importer
 import (
 	"database/sql"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -169,4 +170,38 @@ func TestSparkReusedID(t *testing.T) {
 	t.Setenv("FIRST", `{"emails":[{"id":1,"date":"2026-01-01T00:00:00Z"}]}`)
 	_, err := ImportSpark(t.Context(), st, "me@example.test", dir)
 	require.ErrorContains(t, err, "missing from thread")
+}
+
+func TestSparkUnknownType(t *testing.T) {
+	st, dir, _ := sparkFixture(t)
+	t.Setenv("THREAD", strings.Replace(sparkThread, "shared_email", "futureEmail", 1))
+	summary, err := ImportSpark(t.Context(), st, "me@example.test", dir)
+	require.ErrorContains(t, err, "futureEmail")
+	assert.Equal(t, SparkSummary{Saved: 2, Failed: 1}, summary)
+}
+
+func TestSparkFailedItems(t *testing.T) {
+	st, dir, _ := sparkFixture(t)
+	t.Setenv("MODE", "partial")
+	t.Setenv("SECOND", `{"emails":[{"id":8,"date":"2025-01-08T00:00:00Z"}]}`)
+	summary, err := ImportSpark(t.Context(), st, "me@example.test", dir)
+	require.ErrorContains(t, err, "attachment 44")
+	require.Equal(t, 2, summary.Failed)
+	sources, err := st.ListSources("spark")
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	items, err := st.ListUnresolvedSyncItemErrors(t.Context(), sources[0].ID)
+	require.NoError(t, err)
+	require.Len(t, items, 2)
+	want := map[string]string{
+		"1@2025-01-01T00:00:00Z": "attachment 44",
+		"8@2025-01-08T00:00:00Z": "missing from thread",
+	}
+	for _, item := range items {
+		assert.Equal(t, "ingest", item.Phase)
+		assert.Equal(t, "ingest_error", item.ErrorKind)
+		require.Contains(t, want, item.SourceMessageID)
+		assert.Contains(t, item.ErrorMessage, want[item.SourceMessageID])
+		delete(want, item.SourceMessageID)
+	}
 }

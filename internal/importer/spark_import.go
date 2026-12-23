@@ -124,13 +124,19 @@ func (b sparkMailbox) read(ctx context.Context, email string, run int64) (summar
 				continue
 			}
 			added, err := b.importRow(ctx, row)
-			if ctx.Err() != nil && err != nil {
-				return summary, ctx.Err()
-			}
 			if err != nil {
+				if ctx.Err() != nil {
+					return summary, ctx.Err()
+				}
 				summary.Failed++
 				if firstFailure == nil {
 					firstFailure = fmt.Errorf("Spark message %s: %w", key, err)
+				}
+				if recErr := b.st.RecordSyncRunItemContext(ctx, store.SyncRunItem{
+					SyncRunID: run, SourceMessageID: key, Phase: "ingest",
+					Status: store.SyncRunItemStatusError, ErrorKind: "ingest_error", ErrorMessage: err.Error(),
+				}); recErr != nil {
+					return summary, errors.Join(firstFailure, recErr)
 				}
 			} else if added {
 				saved[key] = 0
@@ -183,8 +189,10 @@ func (b sparkMailbox) importRow(ctx context.Context, row sparkRow) (bool, error)
 	}
 	switch msg.Type {
 	case "email", "sharedEmail", "shared_email":
-	default:
+	case "draft", "sharedDraft", "shared_draft", "chat":
 		return false, nil
+	default:
+		return false, fmt.Errorf("unknown Spark message type %q", msg.Type)
 	}
 	if err := raw.Compact(); err != nil {
 		return false, err
