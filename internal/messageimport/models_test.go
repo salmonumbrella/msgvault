@@ -136,6 +136,9 @@ func TestRequestNormalizeValidates(t *testing.T) {
 		{"conversation", func(r *Request) { r.Message.Conversation.ExternalID = "" }, "message.conversation.external_id is required"},
 		{"empty sender", func(r *Request) { r.Message.Sender = MessageImportSender{Name: " "} }, "message.sender requires a name, url, email, phone or id"},
 		{"sender email", func(r *Request) { r.Message.Sender.Email = "not-an-address" }, "message.sender.email must be one email address"},
+		{"recipient email", func(r *Request) {
+			r.Message.Recipients = []MessageImportSender{{Name: "First"}, {Email: "bad"}}
+		}, "message.recipients[1].email must be one email address"},
 		{"national phone", func(r *Request) { r.Message.Sender.Phone = "555 010 0123" }, "message.sender.phone must be an international number"},
 		{"sender id control", func(r *Request) { r.Message.Sender.ID = "a\nb" }, "message.sender.id must not contain control characters"},
 		{"relative sender url", func(r *Request) { r.Message.Sender.URL = "/blog" }, "message.sender.url must be an absolute URL"},

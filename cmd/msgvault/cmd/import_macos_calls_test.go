@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -87,6 +88,10 @@ WHERE r.recipient_type='to' AND m.source_message_id=?`), key).Scan(&id, &sender,
 	var sent int
 	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sent++
+		if sent > 2 {
+			_, _ = io.WriteString(w, "{}")
+			return
+		}
 		if sent == 2 {
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -97,11 +102,17 @@ WHERE r.recipient_type='to' AND m.source_message_id=?`), key).Scan(&id, &sender,
 	client, err = daemonclient.New(daemonclient.Config{URL: failing.URL, APIKey: key, AllowInsecure: true})
 	require.NoError(err)
 	out.Reset()
+	var stderr bytes.Buffer
+	require.Error(importMacOSCalls(t.Context(), client, path, "user@example.com", &out, &stderr))
+	assert.Contains(stderr.String(), "Importing 3 calls...\n")
+	assert.Equal("0 created, 1 already archived\n", out.String())
+
+	out.Reset()
 	require.Error(importMacOSCalls(t.Context(), client, path, "user@example.com", &out, io.Discard))
-	assert.Equal("Importing 3 calls...\n0 created, 1 already archived\n", out.String())
+	assert.Equal("0 created, 0 already archived\n", out.String())
 }
 
-func TestMacOSCallsMissingDatabase(t *testing.T) {
+func TestMacOSCallsInputErrors(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.db")
 	err := importMacOSCalls(t.Context(), nil, path, "user@example.com", io.Discard, io.Discard)
 	require.Error(t, err)
@@ -112,4 +123,28 @@ func TestMacOSCallsMissingDatabase(t *testing.T) {
 	got := classifyCLIError(cmd, err)
 	assert.Equal(t, "file_not_found", got.Code)
 	assert.Empty(t, got.Hint)
+
+	for _, tc := range []struct{ email, path, want string }{
+		{"user@example.com", "", "--db-path"},
+		{"bad", path, "account-email"},
+	} {
+		cmd := newImportMacOSCallsCmd()
+		require.NoError(t, cmd.ParseFlags([]string{"--account-email", tc.email, "--db-path", tc.path}))
+		err := cmd.RunE(cmd, nil)
+		require.ErrorContains(t, err, tc.want)
+		assert.Equal(t, 3, ExitCode(err))
+	}
+
+	t.Run("permission denied", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.Chmod(dir, 0))
+		t.Cleanup(func() { assert.NoError(t, os.Chmod(dir, 0700)) })
+		path := filepath.Join(dir, "calls.db")
+		if _, err := os.Stat(path); !os.IsPermission(err) {
+			t.Skip("directory permissions not enforced")
+		}
+		err := importMacOSCalls(t.Context(), nil, path, "user@example.com", io.Discard, io.Discard)
+		require.ErrorContains(t, err, "Full Disk Access")
+		assert.Equal(t, 7, ExitCode(err))
+	})
 }

@@ -3,6 +3,7 @@
 package messageimport
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -188,8 +189,8 @@ func normalizeMessageWithOptions(message ImportedMessage, allowMissingSentAt boo
 		return out, err
 	}
 
-	for _, recipient := range message.Recipients {
-		r, err := normalizeSender("message.recipients", recipient)
+	for i, recipient := range message.Recipients {
+		r, err := normalizeSender(fmt.Sprintf("message.recipients[%d]", i), recipient)
 		if err != nil {
 			return out, err
 		}

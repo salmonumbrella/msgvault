@@ -31,10 +31,13 @@ func newImportMacOSCallsCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			account, err := apiimport.NormalizeEmail("account-email", email)
 			if err != nil {
-				return err
+				return validationErr(cmd, err)
 			}
 			dbPath := path
 			if dbPath == "" {
+				if cmd.Flags().Changed("db-path") {
+					return validationErr(cmd, errors.New("--db-path must not be empty"))
+				}
 				home, err := os.UserHomeDir()
 				if err != nil {
 					return err
@@ -58,15 +61,21 @@ func newImportMacOSCallsCmd() *cobra.Command {
 	return cmd
 }
 
-func importMacOSCalls(ctx context.Context, client *daemonclient.Client, path, email string, out, warnings io.Writer) error {
+func importMacOSCalls(ctx context.Context, client *daemonclient.Client, path, email string, out, stderr io.Writer) error {
 	skipped := 0
 	requests, err := macoscalls.Read(ctx, path, email, func(n int, field string) {
 		skipped++
-		fmt.Fprintf(warnings, "Skipping row %d: invalid %s\n", n, field)
+		fmt.Fprintf(stderr, "Skipping row %d: invalid %s\n", n, field)
 	})
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) || sqliteutil.IsSQLitePermissionError(err) {
-			return fmt.Errorf("grant your terminal Full Disk Access in macOS System Settings and restart it: %w", err)
+			return &cliError{
+				Kind:     cliUnavailableKind,
+				Code:     "permission_denied",
+				ExitCode: apiExitCodes["permission_denied"],
+				Message:  fmt.Sprintf("grant your terminal Full Disk Access in macOS System Settings and restart it: %v", err),
+				Err:      err,
+			}
 		}
 		return inputNotFoundErr(path, err)
 	}
@@ -74,7 +83,7 @@ func importMacOSCalls(ctx context.Context, client *daemonclient.Client, path, em
 	defer func() {
 		fmt.Fprintf(out, "%d created, %d already archived\n", created, existing)
 	}()
-	fmt.Fprintf(out, "Importing %d calls...\n", len(requests))
+	fmt.Fprintf(stderr, "Importing %d calls...\n", len(requests))
 	for _, req := range requests {
 		result, err := client.ImportMessage(ctx, req)
 		if err != nil {
