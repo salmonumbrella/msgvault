@@ -13,6 +13,10 @@ import (
 	"golang.org/x/net/html/charset"
 )
 
+// customExternalURL holds a JSON Feed item's external_url in the Custom map.
+// The space prevents an RSS element name from setting this key.
+const customExternalURL = "msgvault external_url"
+
 // gofeed's common item keeps an item's content and summary but drops whether
 // each is HTML or plain text. parseFeed records plain text in the item's
 // Custom map under these keys, so plain text isn't stripped as HTML.
@@ -183,14 +187,20 @@ func normalizeJSONItems(source *gofeedjson.Feed, feed *gofeed.Feed) {
 		}
 		markText(feed.Items[i], customDescriptionIsText)
 		parsed := feed.Items[i]
+		externalURL := strings.ReplaceAll(item.ExternalURL, "\x00", "")
 		if strings.TrimSpace(parsed.Title) == "" {
 			if body, _ := itemBody(parsed); body == "" {
 				if strings.TrimSpace(parsed.GUID) == "" {
 					parsed.Link = ""
-				} else if parsed.Link == "" {
-					parsed.Link = strings.ReplaceAll(item.ExternalURL, "\x00", "")
+					continue
+				}
+				if parsed.Link == "" {
+					parsed.Link = externalURL
 				}
 			}
+		}
+		if externalURL != "" {
+			parsed.Custom[customExternalURL] = externalURL
 		}
 	}
 }

@@ -56,6 +56,7 @@ func itemMessage(
 		documentURL = feedURL
 	}
 	link := resolveURL(documentURL, item.Link)
+	externalURL := resolveURL(documentURL, item.Custom[customExternalURL])
 	sentAt := firstSeen
 	switch {
 	case item.PublishedParsed != nil:
@@ -74,11 +75,14 @@ func itemMessage(
 		Title:    truncate(strings.TrimSpace(item.Title), maxTitleChars),
 		URL:      link,
 		SentAt:   sentAt.UTC().Format(time.RFC3339Nano),
-		Metadata: itemMetadata(item, documentURL),
+		Metadata: itemMetadata(item, documentURL, externalURL),
 	}
 	body, plain := itemBody(item)
 	if message.Title == "" && body == "" {
 		message.Title = link
+	}
+	if externalURL != link {
+		body = messageimport.AppendURL(body, externalURL, !plain)
 	}
 	if plain {
 		message.BodyText = body
@@ -132,8 +136,11 @@ func firstAuthor(authors []*gofeed.Person) *gofeed.Person {
 	return nil
 }
 
-func itemMetadata(item *gofeed.Item, base string) map[string]any {
+func itemMetadata(item *gofeed.Item, base, externalURL string) map[string]any {
 	metadata := map[string]any{}
+	if externalURL != "" {
+		metadata["external_url"] = externalURL
+	}
 	if len(item.Categories) > 0 {
 		metadata["categories"] = item.Categories
 	}
