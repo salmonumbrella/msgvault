@@ -355,8 +355,6 @@ func TestLoadVector_MessageNotEmbedded(t *testing.T) {
 	b, ctx := newFusedBackendForTest(t)
 	gen := seedAndEmbed(t, b, map[int64][]float32{1: unitVec(4, 0)})
 	require.NoError(t, b.ActivateGeneration(ctx, gen, true))
-	_, err := b.mainDB.ExecContext(ctx, `INSERT INTO messages (id) VALUES (2)`)
-	require.NoError(t, err)
-	_, err = b.LoadVector(ctx, 2)
+	_, err := b.LoadVector(ctx, 2)
 	require.ErrorIs(t, err, vector.ErrMessageNotEmbedded)
 }

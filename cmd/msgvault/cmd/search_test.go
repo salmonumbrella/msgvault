@@ -1319,7 +1319,7 @@ func TestSearchCmd_SimilarTo(t *testing.T) {
 	var rows []map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &rows))
 	require.Len(t, rows, 1)
-	assert.Equal(t, float64(456), rows[0]["id"])
+	assert.InDelta(t, 456, rows[0]["id"], 0)
 
 	assert.Equal(t, "No messages found.\n", run("--limit", "1"))
 }

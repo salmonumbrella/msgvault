@@ -136,7 +136,7 @@ Examples:
 			if len(args) > 0 {
 				return usageErr(cmd, errors.New("--similar-to cannot be combined with query text"))
 			}
-			for _, name := range []string{"account", "message-type", "offset", "sort", "collection", "mode", "include-cold", "explain", "deletion-scope"} {
+			for _, name := range []string{cmdUseAccount, "message-type", "offset", "sort", "collection", "mode", "include-cold", "explain", "deletion-scope"} {
 				if cmd.Flags().Changed(name) {
 					return usageErr(cmd, fmt.Errorf("--similar-to cannot be combined with --%s", name))
 				}
@@ -376,8 +376,10 @@ func outputSearchResults(results []query.MessageSummary) error {
 
 func outputSearchResultsTable(results []query.MessageSummary) error {
 	if len(results) == 0 {
-		_, err := fmt.Println("No messages found.")
-		return err
+		if _, err := fmt.Println("No messages found."); err != nil {
+			return fmt.Errorf("write search result count: %w", err)
+		}
+		return nil
 	}
 	return writeSearchResultsTable(os.Stdout, results)
 }
