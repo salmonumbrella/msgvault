@@ -513,6 +513,27 @@ func TestImportExpiredTokenWalksAgain(t *testing.T) {
 	assert.Equal(map[string]string{"m1": "Inbox", "m2": "Inbox", "m3": "Inbox"}, state(t, st))
 }
 
+func TestImportPersonalCursorToSharedMailbox(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	f := newFakeGraph(t)
+	f.put("m1", "inbox")
+	c := NewClient(f.srv.URL, func(context.Context) (string, error) { return "tok", nil }, 1000)
+	opts := Options{Email: "team@example.test", AttachmentsDir: t.TempDir()}
+	_, err := Import(t.Context(), st, c, opts, slog.Default())
+	require.NoError(t, err)
+
+	f.mu.Lock()
+	f.root = "/users/" + opts.Email
+	f.mu.Unlock()
+	f.mimeCalls.Store(0)
+	f.walkStarts.Store(0)
+	_, err = Import(t.Context(), st, c.ForMailbox(opts.Email), opts, slog.Default())
+	require.NoError(t, err)
+	assert.EqualValues(t, len(f.folders), f.walkStarts.Load())
+	assert.Zero(t, f.mimeCalls.Load())
+	assert.Equal(t, map[string]string{"m1": "Inbox"}, state(t, st))
+}
+
 // snippets returns message ID -> snippet, the stored body start.
 func snippets(t *testing.T, st *store.Store) map[string]string {
 	t.Helper()
