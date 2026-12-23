@@ -88,7 +88,7 @@ func (m *Manager) RedirectFor(page string) (redirectURI string, direct bool, err
 		if !ok {
 			page = callback
 		}
-		return "", false, fmt.Errorf("this Google client doesn't accept msgvault's address. In Google Cloud, add %s to the client's authorized redirect URIs, then replace its saved client file", page)
+		return "", false, fmt.Errorf("this Google client doesn't accept msgvault's address. In Google Cloud, add %s to the client's authorized redirect URIs, then download and use the new client file", page)
 	}
 	return callback, false, nil
 }

@@ -55,18 +55,19 @@ export async function reconnectGmail(client: APIClient, sourceID: number, onPage
 
 /** Reads a mail sign-in stream, and sends the answer itself when the provider returns this browser to msgvault. */
 async function followSignIn(client: APIClient, data: ReadableStream<Uint8Array<ArrayBuffer>>, onPage: (page: SignInPage) => void, signal: AbortSignal): Promise<MailSignInEvent> {
-  let stop = () => {};
+  let stop: (() => void) | undefined;
   let fail!: (cause: unknown) => void;
   const lost = new Promise<never>((_, reject) => (fail = reject));
   try {
     return await Promise.race([lost, readSignInEvents(data, (url, loopback) => {
-      const state = new URL(url).searchParams.get('state') ?? '';
-      stop();
-      stop = onGoogleReturn(state, code => { returnSignInAnswer(client, { state, code }, signal).catch(fail); });
+      if (!loopback) {
+        const state = new URL(url).searchParams.get('state') ?? '';
+        stop = onGoogleReturn(state, code => { returnSignInAnswer(client, { state, code }, signal).catch(fail); });
+      }
       onPage({ url, loopback });
     })]);
   } finally {
-    stop();
+    stop?.();
   }
 }
 
