@@ -237,8 +237,6 @@ it is separate from the binary release version. The current schema is **5.120.0*
 
 Schema 5.120.0 adds filters, `cursor`, `next_cursor`, and `waiting_days` to the [open-loop](#open-loops) list.
 
-Schema 5.119.0 refuses calendar conflict checks that name fewer than two calendars.
-
 Schema 5.118.0 adds `needs_sign_in` to source status and `POST /api/v1/mail-sign-in/reconnect` and `POST /api/v1/mail-sign-in/callback`, which [reconnect a Gmail source](#mail-sign-in).
 
 Schema 5.88.0 adds `person_id`, `cadence`, and `last_contact_channel` to ranked
