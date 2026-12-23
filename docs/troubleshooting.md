@@ -231,6 +231,37 @@ This uploads the token and registers the account. If the token file already exis
 docker exec msgvault msgvault add-account you@gmail.com
 ```
 
+## Outlook messages missing after an IMAP sync {#undelivered-outlook-messages}
+
+For some messages, Microsoft's mail server sends an error notice over IMAP
+instead of the message. The notice's subject is "Retrieval using the IMAP4
+protocol failed for the following message:" and a number.
+
+msgvault doesn't archive these notices. `msgvault sync` and `msgvault sync-full`
+print how many messages the server couldn't deliver, a scheduled sync logs a
+warning with the count, and Sources counts them as not imported. Each later sync
+asks for them again and archives any the server now delivers.
+
+Earlier versions archived the notice as if it were the message. The next sync of
+the account deletes those saved notices and asks the server for the original
+messages.
+
+To read an undelivered message now, open it in Outlook or Outlook on the web.
+To try to archive it without IMAP, use either of these:
+
+- **Microsoft Graph.** Follow
+  [Microsoft Graph Mail Sync](/docs/guides/oauth-setup/#microsoft-graph-mail-sync)
+  to add the mailbox with `msgvault add-o365 you@outlook.com --graph`, then run
+  `msgvault sync you@outlook.com`. This adds a second account, so the archive
+  holds two copies of mail that IMAP already delivered. That guide explains how
+  to hide the extra copies.
+- **PST file.** Export the mail from Outlook to a `.pst` file and
+  [import it](/docs/usage/importing/#import-pst).
+
+We haven't tested whether Graph or a PST export returns the messages that IMAP
+can't. Archiving a copy either way doesn't clear the IMAP account's count. A
+message leaves that count when IMAP delivers it or you delete it from the mailbox.
+
 ## Rate limiting
 
 If you hit Gmail API rate limits during large syncs, the sync error names

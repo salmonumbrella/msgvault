@@ -801,7 +801,7 @@ func runFullSync(ctx context.Context, s *store.Store, getOAuthMgr func(ctx conte
 		if n == 1 {
 			noun = "message"
 		}
-		fmt.Printf("  The mail server couldn't deliver %d %s. Open Outlook or Outlook on the web to read your mail. See https://msgvault.io/docs/troubleshooting/\n", n, noun)
+		fmt.Printf("  Not archived:  %d %s the mail server couldn't deliver. The next sync tries again. To read undelivered mail now, open Outlook or Outlook on the web. See https://msgvault.io/docs/troubleshooting/#undelivered-outlook-messages\n", n, noun)
 	}
 	if summary.Errors > 0 {
 		fmt.Printf("  Errors:        %d\n", summary.Errors)
