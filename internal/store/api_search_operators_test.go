@@ -42,6 +42,7 @@ func TestSearchOperatorsPreserveResults(t *testing.T) {
 	joann := f.EnsureParticipant("joann@example.org", "Joann", "example.org")
 	requirements.NoError(f.Store.ReplaceMessageRecipients(ids[20], "to", []int64{ann}, nil))
 	requirements.NoError(f.Store.ReplaceMessageRecipients(ids[21], "to", []int64{joann}, nil))
+	requirements.NoError(f.Store.ReplaceMessageRecipients(ids[22], "to", []int64{chat}, nil))
 	except := func(skip ...int64) []int64 {
 		return slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return slices.Contains(skip, id) })
 	}
@@ -66,6 +67,8 @@ func TestSearchOperatorsPreserveResults(t *testing.T) {
 		{"label:work_", []int64{ids[0]}},
 		{"label:100%", []int64{ids[0]}},
 		{"to:absent", []int64{}},
+		{"to:+12025550999", []int64{ids[22]}},
+		{"-to:+12025550999", except(ids[22])},
 		{"to:ann@example.org", []int64{ids[20]}},
 		{"to:Ann@Example.org", []int64{ids[20]}},
 		{"to:ann", []int64{ids[20], ids[21]}},

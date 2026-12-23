@@ -7584,7 +7584,7 @@ func TestHandleSearch_HybridFilterOnlyReturnsBadRequest(t *testing.T) {
 	})
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"/api/v1/search?q=from:alice@example.com&mode=vector&sender_name=Alice", nil)
+		"/api/v1/search?q=from:alice@example.com&mode=vector", nil)
 	w := httptest.NewRecorder()
 	srv.Router().ServeHTTP(w, req)
 

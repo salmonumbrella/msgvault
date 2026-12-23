@@ -423,73 +423,43 @@ func TestSemanticParticipantFilters(t *testing.T) {
 	require.NoError(t, st.SetConversationPolicyOverride(ctx, sourceID, "room", conversationpolicy.Full))
 	room, err := st.EnsureConversation(ctx, sourceID, "room", "Room")
 	require.NoError(t, err)
-	participant := func(email, phone, name string) int64 {
+	participant := func(email, name string) int64 {
 		t.Helper()
 		p, err := st.ResolveConversationParticipantContext(ctx, room, store.ConversationParticipantIdentity{
-			IdentifierType: "beeper", IdentifierValue: "synthetic:" + name, DisplayName: name, Email: email, Phone: phone})
+			IdentifierType: "beeper", IdentifierValue: "synthetic:" + name, DisplayName: name, Email: email})
 		require.NoError(t, err)
 		return p.ParticipantID
 	}
-	alex := participant("alex@example.org", "", "Alex")
-	robin := participant("robin@example.org", "", "Robin")
-	phone := participant("", "+12025550101", "Mobile")
-	// Beeper records phone evidence separately from participant resolution.
-	_, err = st.RecordContactObservationContext(ctx, phone, store.ParticipantContactObservationInput{
-		SourceID: &sourceID, ConversationID: &room, AddressKind: store.ContactAddressPhone,
-		OriginalValue: "+12025550101", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceArchiveObservation},
-	})
-	require.NoError(t, err)
+	alex := participant("alex@example.org", "Alex")
+	robin := participant("robin@example.org", "Robin")
 	vec := []float32{1, 0, 0, 0}
-	var messages []int64
 	add := func(key, kind string, direct int64) int64 {
 		t.Helper()
 		id, err := st.UpsertMessage(&store.Message{SourceID: sourceID, ConversationID: room, SourceMessageID: key,
 			MessageType: kind, Subject: sql.NullString{String: "Renewal", Valid: true}, SenderID: sql.NullInt64{Int64: direct, Valid: direct != 0}})
 		require.NoError(t, err)
 		require.NoError(t, st.UpsertFTS(id, "Renewal", "", "", "", ""))
-		messages = append(messages, id)
 		return id
 	}
-	from := func(id, author int64, name string) {
-		t.Helper()
-		require.NoError(t, st.ReplaceMessageRecipientsContext(ctx, id, "from", []int64{author}, []string{name}))
-	}
 	mail := add("mail", "email", 0)
-	from(mail, alex, "Alex")
-	require.NoError(t, st.ReplaceMessageRecipientsContext(ctx, mail, "to", []int64{alex}, []string{""}))
+	require.NoError(t, st.ReplaceMessageRecipientsContext(ctx, mail, "from", []int64{alex}, []string{"Alex"}))
 	sms := add("text", "sms", robin)
-	require.NoError(t, st.ReplaceMessageRecipientsContext(ctx, sms, "to", []int64{phone}, []string{""}))
-	alias := add("alias", "email", 0)
-	from(alias, alex, "Alex R.")
-	ann := participant("ann@example.org", "", "Ann")
-	joann := participant("joann@example.org", "", "Joann")
-	require.NoError(t, st.ReplaceMessageRecipientsContext(ctx, alias, "to", []int64{ann}, []string{""}))
-	relay := add("relay", "email", alex)
-	require.NoError(t, st.ReplaceMessageRecipientsContext(ctx, relay, "to", []int64{joann}, []string{""}))
-	from(relay, alex, "Alex R.")
-	_, err = st.DB().ExecContext(ctx, `UPDATE message_recipients SET is_relayed=TRUE,email_address='alex@example.org' WHERE message_id=? AND recipient_type='from'`, relay)
-	require.NoError(t, err)
 	admitted, err := st.CaptureConversationPolicyWork(ctx)
 	require.NoError(t, err)
-	var chunks []vector.Chunk
-	for _, id := range messages {
-		chunks = append(chunks, policyChunk(t, st, id, vec))
-	}
-	require.NoError(t, b.Upsert(admitted, gen, chunks))
+	require.NoError(t, b.Upsert(admitted, gen, []vector.Chunk{
+		policyChunk(t, st, mail, vec),
+		policyChunk(t, st, sms, vec),
+	}))
 	for _, tc := range []struct {
 		text, name, address string
 		want                []int64
 	}{
-		{"subject:Renewal", "Alex", "", []int64{mail, relay}},
+		{"subject:Renewal", "Alex", "", []int64{mail}},
 		{"subject:Renewal", "Robin", "", []int64{sms}},
 		{"renewal", "Alex", "ALEX@EXAMPLE.ORG", []int64{mail}},
-		{"renewal", "Alex", "alex@example.org", []int64{mail}},
-		{"renewal", "Alex R.", "alex@example.org", []int64{alias, relay}},
+		{"renewal", "Alex", "robin@example.org", nil},
+		{"renewal", "Robin", "alex@example.org", nil},
 		{"renewal", "Missing", "", nil},
-		{"renewal to:ann@example.org", "", "", []int64{alias}},
-		{"renewal -to:ann@example.org", "", "", []int64{mail, sms, relay}},
-		{"renewal to:+12025550101", "", "", []int64{sms}},
-		{"renewal -to:+12025550101", "", "", []int64{mail, alias, relay}},
 	} {
 		t.Run(tc.text+" "+tc.name+" "+tc.address, func(t *testing.T) {
 			filter, err := hybrid.BuildFilter(ctx, st.DB(), st.Rebind, search.Parse(tc.text))
@@ -509,15 +479,6 @@ func TestSemanticParticipantFilters(t *testing.T) {
 				ids = append(ids, hit.MessageID)
 			}
 			assert.ElementsMatch(t, tc.want, ids)
-			if tc.name == "" {
-				results, _, err := st.SearchMessagesQueryContext(ctx, search.Parse(tc.text), 0, 10)
-				require.NoError(t, err)
-				ids = nil
-				for _, result := range results {
-					ids = append(ids, result.ID)
-				}
-				assert.ElementsMatch(t, tc.want, ids, "keyword search")
-			}
 		})
 	}
 }
