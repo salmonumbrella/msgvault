@@ -15969,6 +15969,51 @@ func (q QueryResult) Validate() error {
 	return errors
 }
 
+type ReadChange struct {
+	All    *bool `json:"all,omitempty"`
+	DryRun *bool `json:"dry_run,omitempty"`
+	Read   bool  `json:"read"`
+}
+
+type ReadResult struct {
+	After     *ReadState `json:"after,omitempty"`
+	Before    ReadState  `json:"before"`
+	Changed   bool       `json:"changed"`
+	ChatID    string     `json:"chat_id" validate:"required"`
+	DryRun    bool       `json:"dry_run"`
+	MessageID int64      `json:"message_id"`
+	SourceID  int64      `json:"source_id"`
+	Verified  bool       `json:"verified"`
+}
+
+func (r ReadResult) Validate() error {
+	var errors runtime.ValidationErrors
+	if r.After != nil {
+		if v, ok := any(r.After).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("After", err)
+			}
+		}
+	}
+	if v, ok := any(r.Before).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Before", err)
+		}
+	}
+	if err := typesValidator.Var(r.ChatID, "required"); err != nil {
+		errors = errors.Append("ChatID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ReadState struct {
+	Read        bool  `json:"read"`
+	UnreadCount int64 `json:"unread_count"`
+}
+
 type Reference struct {
 	ArchiveUID       string             `json:"archive_uid" validate:"required"`
 	AttachmentID     *int64             `json:"attachment_id,omitempty"`

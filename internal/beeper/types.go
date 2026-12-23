@@ -101,6 +101,12 @@ type ChatMerge struct {
 
 // Chat is a conversation on one account.
 type Chat struct {
+	UnreadCount            *int   `json:"unreadCount,omitempty"`
+	IsMarkedUnread         *bool  `json:"isMarkedUnread,omitempty"`
+	LastReadMessageSortKey string `json:"lastReadMessageSortKey,omitempty"`
+	Capabilities           *struct {
+		MarkAsUnread *bool `json:"markAsUnread,omitempty"`
+	} `json:"capabilities,omitempty"`
 	IsArchived       *bool            `json:"isArchived"`
 	Merge            *ChatMerge       `json:"merge"`
 	MergedIntoChatID string           `json:"mergedIntoChatID"`

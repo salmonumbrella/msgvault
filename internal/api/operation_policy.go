@@ -51,6 +51,7 @@ var operationPolicies = map[string]OperationPolicy{
 	"listTelegramChats":          {},
 	"refreshTelegramChats":       {},
 	"updateMessageTags":          {},
+	"markMessageRead":            {Delegated: true},
 	"archiveMessage":             {Delegated: true},
 
 	"createDayEntry":         {},

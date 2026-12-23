@@ -1368,6 +1368,9 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 		if strings.HasPrefix(key.String(), "gmail.drafts.") {
 			cfg.deferDaemonError(fmt.Errorf("unknown Gmail draft config key %q", key.String()))
 		}
+		if strings.HasPrefix(key.String(), "beeper.state_writes.") {
+			cfg.deferDaemonError(fmt.Errorf("unknown Beeper state write config key %q", key.String()))
+		}
 		if strings.HasPrefix(key.String(), "beeper.drafts.") {
 			cfg.deferDaemonError(fmt.Errorf("unknown Beeper draft config key %q", key.String()))
 		}
@@ -1554,6 +1557,12 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	return cfg, nil
 }
 
+type BeeperStateWrite struct {
+	SourceID int64    `toml:"source_id"`
+	Enabled  bool     `toml:"enabled"`
+	Allow    []string `toml:"allow"`
+}
+
 type draftSelector struct {
 	SourceID *int64 `toml:"source_id"`
 }
@@ -1570,7 +1579,8 @@ func (c *Config) validateDraftSources(content []byte) error {
 			Drafts []draftSelector `toml:"drafts"`
 		} `toml:"gmail"`
 		Beeper struct {
-			Drafts []draftSelector `toml:"drafts"`
+			StateWrites []draftSelector `toml:"state_writes"`
+			Drafts      []draftSelector `toml:"drafts"`
 		} `toml:"beeper"`
 	}
 	_, _ = toml.Decode(string(content), &raw)
@@ -1584,6 +1594,16 @@ func (c *Config) validateDraftSources(content []byte) error {
 	}
 	if err := validateDraftSelectors("beeper.drafts", c.Beeper.Drafts, raw.Beeper.Drafts,
 		func(d GmailDraftSource) int64 { return d.SourceID }, nil); err != nil {
+		return err
+	}
+	if err := validateDraftSelectors("beeper.state_writes", c.Beeper.StateWrites, raw.Beeper.StateWrites, func(d BeeperStateWrite) int64 { return d.SourceID }, func(d BeeperStateWrite) error {
+		for _, action := range d.Allow {
+			if action != "read" && action != "unread" {
+				return fmt.Errorf("unknown state write %q", action)
+			}
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	return validateDraftSelectors("sender_auth.sources", c.SenderAuth.Sources, raw.SenderAuth.Sources,
@@ -1985,7 +2005,8 @@ func (c *Config) GetAccountSchedule(email string) *AccountSchedule {
 // there is exactly one instance per machine and the daemon must be co-located
 // with it.
 type BeeperConfig struct {
-	MaxParticipants int `toml:"max_participants"`
+	StateWrites     []BeeperStateWrite `toml:"state_writes"`
+	MaxParticipants int                `toml:"max_participants"`
 	// URL is the Beeper Desktop API base URL. Empty means the default
 	// loopback address (http://localhost:23373).
 	URL string `toml:"url"`

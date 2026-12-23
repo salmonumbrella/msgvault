@@ -427,6 +427,11 @@ type GetMessageInlinePartPath struct {
 	ID int64 `json:"id"`
 }
 
+type MarkMessageReadPath struct {
+	// ID Archived message ID
+	ID int `json:"id"`
+}
+
 type ListMessageRecordingsPath struct {
 	// ID Message ID
 	ID int64 `json:"id"`

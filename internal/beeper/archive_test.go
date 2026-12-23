@@ -43,3 +43,30 @@ func TestArchiveChatPath(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkChatReadPaths(t *testing.T) {
+	for _, tc := range []struct{ action, id, body string }{
+		{"read", "m", `{"messageID":"m"}`}, {"read", "", "{}"}, {"unread", "", "{}"},
+	} {
+		t.Run(tc.action+tc.id, func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Equal(t, "/v1/chats/a%2Fb/"+tc.action, r.URL.EscapedPath())
+				var body json.RawMessage
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				assert.JSONEq(t, tc.body, string(body))
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			t.Cleanup(server.Close)
+			client := NewClient(server.URL, testToken, 1000)
+			if tc.action == "read" {
+				require.NoError(t, client.MarkChatRead(t.Context(), "a/b", tc.id))
+			} else {
+				require.NoError(t, client.MarkChatUnread(t.Context(), "a/b"))
+			}
+			assert.Equal(t, 1, calls)
+		})
+	}
+}

@@ -325,7 +325,7 @@ func agentDelegatedCapable(cmd *cobra.Command) bool {
 var agentDelegatedCommands = []string{
 	"search", "show-message", "show-thread", "stats", "timeline",
 	"draft-reply", "draft-compose", "draft-get", "draft-edit", "draft-delete", "draft-recover",
-	"archive", "unarchive", "mcp",
+	"archive", "unarchive", "mark-read", "mark-unread", "mcp",
 }
 
 func agentDelegatedCommand(name string) bool {

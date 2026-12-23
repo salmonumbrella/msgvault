@@ -10,6 +10,7 @@ import (
 const ToolArchiveMessage = "archive_message"
 
 type MessageArchiveBackend interface {
+	MarkMessageRead(ctx context.Context, id int64, change emailtags.ReadChange) (*emailtags.ReadResult, error)
 	ArchiveMessage(ctx context.Context, id int64, change emailtags.ArchiveChange) (*emailtags.ArchiveResult, error)
 }
 

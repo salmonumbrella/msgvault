@@ -614,6 +614,24 @@ UID, a retired UID that still aliases a person, or the UID of a CardDAV card
 mapped to that person. If the same CardDAV UID maps to different people, the
 API returns `409 person_uid_ambiguous`.
 
+### Beeper chat read state
+
+Starting with API schema 5.119.0, `POST /api/v1/messages/{id}/read` accepts
+`{"read":true}` to mark a plain Beeper chat read through that archived message.
+Add `"all":true` to include newer messages. Send `{"read":false}` to mark the
+chat unread. Only reads accept `all: true`. Reading may send an irreversible
+receipt. Use owner access or a source-wide `message.mark_read` grant.
+
+The response includes `message_id`, `source_id`, `chat_id`, `changed`, `dry_run`,
+`verified`, and the `before` and `after` states. Each state reports `read` and
+`unread_count`. A verified partial read can leave newer messages unread.
+A preview (`dry_run: true`) omits `after` and requires the same opt-in.
+
+Disabled directions return 403 `state_write_disabled`. Missing unread counts
+or unsupported unread writes return 501 `state_unsupported`. Merged chats
+return 409 `stale_identity`. A definite rejection returns `provider_write_failed`.
+If Beeper cannot confirm the change, `remote_unknown` means it may have taken effect.
+
 ### Message archiving
 
 `POST /api/v1/messages/{id}/archive` sets a Gmail message's archive state or the

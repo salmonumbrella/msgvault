@@ -3,6 +3,7 @@ package beeper
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -50,4 +51,21 @@ func (c *Client) ArchiveChat(ctx context.Context, chatID string, archived bool) 
 		return &ArchiveWriteError{Status: resp.StatusCode}
 	}
 	return nil
+}
+
+// MarkChatRead marks through messageID, or the entire chat for an empty ID.
+func (c *Client) MarkChatRead(ctx context.Context, chatID, messageID string) error {
+	body, err := json.Marshal(struct {
+		MessageID string `json:"messageID,omitempty"`
+	}{messageID})
+	if err != nil {
+		return err
+	}
+	_, err = c.writeOnce(ctx, http.MethodPost, "/v1/chats/"+url.PathEscape(chatID)+"/read", "application/json", bytes.NewReader(body), c.http.Timeout)
+	return err
+}
+
+func (c *Client) MarkChatUnread(ctx context.Context, chatID string) error {
+	_, err := c.writeOnce(ctx, http.MethodPost, "/v1/chats/"+url.PathEscape(chatID)+"/unread", "application/json", bytes.NewReader([]byte("{}")), c.http.Timeout)
+	return err
 }

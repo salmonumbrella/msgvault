@@ -176,6 +176,8 @@ type GetMeetingMetricsBody = MeetingMetricsRequest
 
 type ArchiveMessageBody = ArchiveChange
 
+type MarkMessageReadBody = ReadChange
+
 type UpdateMessageTagsBody = MessageTagChange
 
 type CreateOrLinkMessageTaskBody = TaskLinkMutationRequest

@@ -137,16 +137,16 @@ func decodeUploadResponse(data []byte) (string, error) {
 // timestamp differs from the archived copy.
 var ErrArchivedMessageMismatch = errors.New("archived message identity or timestamp mismatch")
 
-// VerifyArchivedMessage checks that an archived reply target still names the
+// VerifyArchivedMessage checks that an archived message still names the
 // same live message.
-func (c *Client) VerifyArchivedMessage(ctx context.Context, chatID, messageID string, sentAt time.Time) error {
+func (c *Client) VerifyArchivedMessage(ctx context.Context, chatID, messageID string, sentAt time.Time) (*Message, error) {
 	message, err := c.GetMessage(ctx, chatID, messageID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	delta := message.Timestamp.Sub(sentAt)
 	if message.ID != messageID || message.ChatID != chatID || delta < -archivedSampleTolerance || delta > archivedSampleTolerance {
-		return fmt.Errorf("archived reply target no longer matches Beeper: %w", ErrArchivedMessageMismatch)
+		return nil, fmt.Errorf("archived message no longer matches Beeper: %w", ErrArchivedMessageMismatch)
 	}
-	return nil
+	return message, nil
 }
