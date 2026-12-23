@@ -920,7 +920,9 @@ selects the archive source. Compressed files must be extracted first. Run this
 command on the daemon host; a remote client cannot upload local exports.
 
 The importer keeps provider message IDs, folder conversation IDs, topic IDs,
-original date strings and full message records, including unknown fields. English
+original date strings and full message records, including unknown fields. It adds
+the title and link of each shared Drive file to the message text, unless the text
+already has a link containing that file's ID. English
 UTC dates become timestamps; other dates remain unknown and are counted. Unknown-date
 messages remain archived and searchable, but timestamp-based analytical-cache lists
 and analytics exclude them. It does not infer reply links from topic IDs or identify people by display name. Roster
