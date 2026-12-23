@@ -409,7 +409,7 @@ func TestCatalogSchemas(t *testing.T) {
 				checks.Equal(searchInMessageProperties, toolPropertyNames(t, byName[ToolSearchInMessage]))
 				if shape.similar {
 					checks.Equal(
-						[]string{"account", "after", "before", "has_attachment", "limit", "message_id", "message_type"},
+						[]string{"account", "after", "before", "exclude_conversation", "has_attachment", "limit", "message_id", "message_type"},
 						toolPropertyNames(t, byName[ToolFindSimilarMessages]),
 					)
 				}
