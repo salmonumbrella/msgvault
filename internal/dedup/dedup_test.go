@@ -610,7 +610,10 @@ func TestEngine_ContentHashSkipsSharedGoogleVoiceHTML(t *testing.T) {
 		require.NoError(st.UpsertMessageRawWithFormatContext(t.Context(), id, raw, "gvoice_html"))
 	}
 
-	eng := dedup.NewEngine(st, dedup.Config{ContentHashFallback: true}, nil)
+	eng := dedup.NewEngine(st, dedup.Config{
+		AccountSourceIDs:    []int64{voice.ID},
+		ContentHashFallback: true,
+	}, nil)
 	report, err := eng.Scan(t.Context())
 	require.NoError(err)
 	require.Zero(report.DuplicateGroups)
