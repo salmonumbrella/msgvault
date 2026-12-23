@@ -244,3 +244,34 @@ func TestMarkMessageReadDaemonAgentCLI(t *testing.T) {
 	}
 	assert.Nil(t, newMessageReadCommand(false).Flags().Lookup("all"))
 }
+
+func TestMessageReadDecimalID(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/session" {
+			_, _ = w.Write([]byte(`{"authenticated":true,"auth_mode":"delegated"}`))
+			return
+		}
+		assert.Equal(t, "/api/v1/messages/10/read", r.URL.Path)
+		_, _ = w.Write([]byte(`{"message_id":10,"dry_run":true}`))
+	}))
+	t.Cleanup(server.Close)
+	file := filepath.Join(t.TempDir(), "agent.token")
+	require.NoError(t, os.WriteFile(file, []byte("fixture"), 0600))
+	for _, name := range []string{"mark-read", "mark-unread"} {
+		for _, id := range []string{"010", "0x10"} {
+			root := newRootCommand()
+			root.AddCommand(newMessageReadCommand(true), newMessageReadCommand(false))
+			root.SetArgs([]string{"--agent-url", server.URL, "--agent-token-file", file, "--agent-allow-insecure", name, "--message", id, "--dry-run", "--json"})
+			var output bytes.Buffer
+			root.SetOut(&output)
+			root.SetErr(&bytes.Buffer{})
+			err := executeRootContext(t.Context(), root)
+			if id == "0x10" {
+				assert.ErrorContains(t, err, "--message must be a positive archived message ID")
+				continue
+			}
+			require.NoError(t, err)
+			assert.Contains(t, output.String(), `"message_id":10`)
+		}
+	}
+}

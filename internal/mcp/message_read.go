@@ -18,7 +18,6 @@ func messageReadDefinition() toolDefinition {
 	definition.availability = func(c catalogCapabilities) bool { return c.messageArchive }
 	yes := true
 	definition.annotations.OpenWorldHint = &yes
-	definition.annotations.IdempotentHint = true
 	return definition
 }
 

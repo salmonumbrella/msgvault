@@ -11,8 +11,8 @@ import (
 
 // MarkMessageRead sets the desired state without retrying an uncertain write.
 func (c *Client) MarkMessageRead(ctx context.Context, id int64, change emailtags.ReadChange) (*emailtags.ReadResult, error) {
-	if change.Read == nil || change.All && !*change.Read {
-		return nil, emailtags.Failure("invalid_request", "read is required and all requires read=true", nil, nil)
+	if change.Read == nil {
+		return nil, emailtags.Failure("invalid_request", "read is required", nil, nil)
 	}
 	options := &generated.MarkMessageReadRequestOptions{Body: &generated.MarkMessageReadBody{Read: *change.Read, DryRun: &change.DryRun, All: &change.All}}
 	resp, err := c.doGeneratedRequestWithHTTPClient(ctx, http.MethodPost, fmt.Sprintf("/api/v1/messages/%d/read", id), options, c.httpClient, maxMessageTagErrorBodyBytes)
@@ -24,5 +24,5 @@ func (c *Client) MarkMessageRead(ctx context.Context, id int64, change emailtags
 }
 
 func readResponseError(change emailtags.ReadChange, cause error) error {
-	return messageWriteResponseError(!change.DryRun, "read state update outcome is unknown; retry the desired state", cause)
+	return messageWriteResponseError(!change.DryRun, "read state update outcome is unknown", cause)
 }

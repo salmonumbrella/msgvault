@@ -172,7 +172,7 @@ multiple JSON objects, and caps the request body at 1 MiB.
 | `scope`, `original_start` | Recurring scope `single` (default), `all`, or `future` for update/delete; original occurrence start is RFC3339 or an all-day date |
 | `destination` | Required calendar ID or alias for move |
 | `response` | Required self RSVP: `accepted`, `declined`, or `tentative` |
-| `time_min`, `time_max`, `calendar_ids`, `time_zone` | Availability range, selected calendars (at most 50), and IANA time zone; explicit `calendar_ids` are the only calendars validated and authorized |
+| `time_min`, `time_max`, `calendar_ids`, `time_zone` | Availability range, selected calendars (at most 50), and IANA time zone; explicit `calendar_ids` are the only calendars validated and authorized; `conflicts` needs at least two different calendars |
 | `dry_run`, `read_only` | Verify and plan without writes; reject all event mutations |
 | `expected_plan_fingerprint` | Optional precondition from a prior dry run; return 409 `calendar_plan_changed` before writing if the current write plan, normalized OAuth account, or normalized notification mode differs |
 
@@ -616,7 +616,7 @@ API returns `409 person_uid_ambiguous`.
 
 ### Beeper chat read state
 
-Starting with API schema 5.119.0, `POST /api/v1/messages/{id}/read` accepts
+Starting with API schema 5.120.0, `POST /api/v1/messages/{id}/read` accepts
 `{"read":true}` to mark a plain Beeper chat read through that archived message.
 Add `"all":true` to include newer messages. Send `{"read":false}` to mark the
 chat unread. Only reads accept `all: true`. Reading may send an irreversible

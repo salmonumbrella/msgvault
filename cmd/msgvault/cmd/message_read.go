@@ -3,13 +3,14 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/emailtags"
 )
 
 func newMessageReadCommand(read bool) *cobra.Command {
-	var id int64
+	var message string
 	var dryRun, asJSON, all bool
 	name, short := "mark-read", "Mark a Beeper chat read through this message (may send a read receipt)"
 	if !read {
@@ -18,7 +19,8 @@ func newMessageReadCommand(read bool) *cobra.Command {
 	cmd := &cobra.Command{
 		Use: name + " --message <id>", Short: short, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if id <= 0 {
+			id, err := strconv.ParseInt(message, 10, 64)
+			if err != nil || id <= 0 {
 				return errors.New("--message must be a positive archived message ID")
 			}
 			client, _, err := OpenHTTPStore(cmd.Context())
@@ -47,7 +49,7 @@ func newMessageReadCommand(read bool) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().Int64Var(&id, "message", 0, "Archived message ID")
+	cmd.Flags().StringVar(&message, "message", "", "Archived message ID")
 	if read {
 		cmd.Flags().BoolVar(&all, "all", false, "Mark the entire chat read, including newer messages")
 	}
