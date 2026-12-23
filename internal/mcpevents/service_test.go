@@ -87,12 +87,12 @@ func (d *deterministicSQLiteStore) ListChangedMessages(ctx context.Context, curs
 	return page, nil
 }
 
-func (d *deterministicSQLiteStore) insertMessage(t *testing.T, sourceID, convID int64, sourceMsgID string, sentAt time.Time, isFromMe bool) int64 {
+func (d *deterministicSQLiteStore) insertMessage(t *testing.T, sourceID, convID int64, sourceMsgID string, sentAt time.Time, isFromMe bool) {
 	t.Helper()
-	return d.insertFrom(t, sourceID, convID, sourceMsgID, sentAt, isFromMe, 0)
+	d.insertFrom(t, sourceID, convID, sourceMsgID, sentAt, isFromMe, 0)
 }
 
-func (d *deterministicSQLiteStore) insertFrom(t *testing.T, sourceID, convID int64, sourceMsgID string, sentAt time.Time, isFromMe bool, sender int64) int64 {
+func (d *deterministicSQLiteStore) insertFrom(t *testing.T, sourceID, convID int64, sourceMsgID string, sentAt time.Time, isFromMe bool, sender int64) {
 	t.Helper()
 	msgID, err := d.UpsertMessage(&store.Message{
 		SenderID:        sql.NullInt64{Int64: sender, Valid: sender != 0},
@@ -115,7 +115,6 @@ func (d *deterministicSQLiteStore) insertFrom(t *testing.T, sourceID, convID int
 	)
 	require.NoError(t, err)
 	d.watermark = d.watermark.Add(time.Second)
-	return msgID
 }
 
 type recordedWebhook struct {
@@ -636,6 +635,7 @@ func TestRunLoopStopsCleanlyOnCancel(t *testing.T) {
 
 type fakeChangeStore struct {
 	Store
+
 	mu              sync.Mutex
 	completeThrough time.Time
 	serverTime      time.Time

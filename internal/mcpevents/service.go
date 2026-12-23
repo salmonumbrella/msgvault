@@ -45,9 +45,9 @@ const (
 
 // Store is the read-only archive dependency for MCP Events.
 type Store interface {
-	GetPersonContext(context.Context, int64) (*store.Person, error)
-	ResolveRetiredPersonUIDContext(context.Context, string) (*store.PersonUIDAlias, error)
-	GetSourceByIDContext(context.Context, int64) (*store.Source, error)
+	GetPersonContext(ctx context.Context, personID int64) (*store.Person, error)
+	ResolveRetiredPersonUIDContext(ctx context.Context, uid string) (*store.PersonUIDAlias, error)
+	GetSourceByIDContext(ctx context.Context, sourceID int64) (*store.Source, error)
 	ListChangedMessages(ctx context.Context, cursor store.ChangedMessagesCursor, limit int) (store.ChangedMessagePage, error)
 	ConversationExistsContext(ctx context.Context, conversationID int64) (bool, error)
 }
@@ -77,8 +77,9 @@ type stateFile struct {
 }
 
 type persistedSubscription struct {
-	ID string `json:"id"`
 	MCPEventsArguments
+
+	ID        string    `json:"id"`
 	PersonUID string    `json:"person_uid,omitzero"`
 	URL       string    `json:"url"`
 	Secret    []byte    `json:"secret"`
@@ -484,16 +485,14 @@ func (s *Service) Subscribe(ctx context.Context, req MCPEventsSubscribeRequest) 
 	}
 	args.IncomingOnly = &incoming
 	sub := &subscription{
-		persistedSubscription: persistedSubscription{
-			ID:                 id,
-			MCPEventsArguments: args,
-			PersonUID:          uid,
-			URL:                req.Delivery.URL,
-			Secret:             secret,
-			ExpiresAt:          now.Add(ttl).UTC(),
-		},
-		participants: participants,
-		startAt:      headPage.CompleteThrough,
+		ID:                 id,
+		MCPEventsArguments: args,
+		PersonUID:          uid,
+		URL:                req.Delivery.URL,
+		Secret:             secret,
+		ExpiresAt:          now.Add(ttl).UTC(),
+		participants:       participants,
+		startAt:            headPage.CompleteThrough,
 	}
 	s.subs[id] = sub
 	err = s.commitLocked(func() { delete(s.subs, id) })
