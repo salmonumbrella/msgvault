@@ -708,18 +708,21 @@ func ImportMbox(
 		rawHash := hex.EncodeToString(sum[:])
 		nextOffset := r.NextFromOffset()
 		sourceMsgID := store.MboxMessageKey(rawHash, msgSeq)
-		messageID, _ := mime.ParseMessageIDs(msg.Raw)
-		for _, p := range pending {
-			if p.RawHash == rawHash || (messageID != "" && p.MessageID == messageID) {
-				if flushPending() {
-					return summary, runErr
-				}
-				break
-			}
+		if slices.ContainsFunc(pending, func(p pendingMboxMessage) bool { return p.RawHash == rawHash }) && flushPending() {
+			return summary, runErr
 		}
 		var archived []byte
+		var messageID string
 		storedKey, err := st.MboxKeyByHash(ctx, src.ID, rawHash)
 		if err == nil && storedKey == "" {
+			// Match ingestion's decoded Message-ID only when the exact bytes are unknown.
+			parsed, _ := mime.ParseWithRecovery(msg.Raw, "(MIME parse error)")
+			messageID = mime.NormalizeMessageID(parsed.MessageID)
+			if messageID != "" && slices.ContainsFunc(pending, func(p pendingMboxMessage) bool {
+				return p.MessageID == messageID
+			}) && flushPending() {
+				return summary, runErr
+			}
 			storedKey, archived, err = takeoutCopyKey(ctx, st, src.ID, messageID, msg.Raw)
 			if storedKey != "" {
 				sum = sha256.Sum256(archived)

@@ -1523,6 +1523,22 @@ func TestImportMbox_TakeoutLabels(t *testing.T) {
 		hit(t, st, "Westbridge")
 		hit(t, st, "Westbridge label:Expenses")
 	})
+	padding := strings.Repeat("X-Padding: "+strings.Repeat("x", 512)+"\n", 512)
+	for name, header := range map[string]string{
+		"late Message-ID":    padding + "Message-ID: <inv42@example.org>",
+		"encoded Message-ID": "Message-ID: =?utf-8?q?<inv42=40example.org>?=",
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, dir := openTestStore(t)
+			path := filepath.Join(dir, "mail.mbox")
+			data := strings.Replace(receipt, "Message-ID: <inv42@example.org>\nX-Gmail-Labels: Inbox", "X-Gmail-Labels: Inbox\n"+header, 1)
+			run(t, st, path, data, opts)
+			raw := original(t, st)
+			run(t, st, path, strings.Replace(data, "Inbox", "Inbox,Expenses", 1), opts)
+			assert.Equal(t, raw, original(t, st))
+			hit(t, st, "Westbridge label:Expenses")
+		})
+	}
 	t.Run("same ID with other content or source", func(t *testing.T) {
 		st, dir := openTestStore(t)
 		path := filepath.Join(dir, "mail.mbox")
