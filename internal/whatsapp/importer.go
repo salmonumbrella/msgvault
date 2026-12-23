@@ -502,7 +502,7 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 							reactorID = pid
 						}
 
-						createdAt := time.Unix(r.Timestamp/1000, 0).UTC()
+						createdAt := time.UnixMilli(r.Timestamp).UTC()
 						if err := imp.store.UpsertReaction(ctx, messageID, reactorID, reactionTypeEmoji, reactionValue, createdAt); err != nil {
 							summary.Errors++
 							imp.progress.OnError(fmt.Errorf("upsert reaction: %w", err))
