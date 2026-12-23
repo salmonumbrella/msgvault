@@ -226,6 +226,19 @@ func TestImportAppleRerunReattributesLIDSenders(t *testing.T) {
 	assert.Zero(second.MessagesAdded)
 	assert.Equal([]string{"group-in", "lid-in"}, rewrittenAppleMessages(t, st))
 
+	assertStoreCount(t, st.DB(), "participants", 4)
+	for jid, phone := range map[string]string{
+		"999999999999999@lid": "+15555550102",
+		"888888888888888@lid": "+15555550103",
+	} {
+		id, hasPhone, err := st.ParticipantByIdentifierContext(t.Context(), "whatsapp", jid)
+		require.NoError(err)
+		assert.True(hasPhone)
+		phoneID, err := st.ParticipantByPhoneContext(t.Context(), phone)
+		require.NoError(err)
+		assert.Equal(phoneID, id)
+	}
+
 	attribution := func(sourceMessageID string) (string, string) {
 		var conversation string
 		var phone sql.NullString

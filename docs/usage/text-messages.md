@@ -112,6 +112,11 @@ msgvault import-whatsapp --phone +447700900000 \
   "$HOME/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite"
 ```
 
+If you copy `ChatStorage.sqlite`, copy `LID.sqlite` into the same directory
+to include phone numbers for contacts WhatsApp identifies by a private
+`@lid` ID. Without a matching phone number, msgvault keeps the sender's
+`@lid` ID and any name WhatsApp provides.
+
 Reading the native store may require Full Disk Access for your terminal in
 **System Settings → Privacy & Security**.
 
