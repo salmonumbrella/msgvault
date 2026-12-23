@@ -4066,9 +4066,10 @@ can produce a query-specific excerpt, and `from_phone` when the sender has a
 phone number. Every mode adds participant IDs you can pass to `person promote`:
 `from_participant_id` for the sender, and `participant_id` with a `display` label
 for each recorded recipient in `to_participants`, `cc_participants`, and
-`bcc_participants`. These fields are omitted when there is nothing to list, and a
-`participant_id` of `0` marks a calendar room that is not linked to an identity
-and has no ID to promote. FTS keeps its bare array JSON output,
+`bcc_participants`. These fields are omitted when there is nothing to list. A
+calendar room not linked to an identity has no ID to promote: as a recipient it
+stays listed with `participant_id` `0`, and as a sender its `from_participant_id`
+is omitted. FTS keeps its bare array JSON output,
 while vector and hybrid keep an object containing `results`. Every JSON result
 also includes the best-effort `hidden_text_present` flag, where `true` means the
 stored HTML likely hides readable text and `false` does not guarantee all text
