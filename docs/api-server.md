@@ -235,7 +235,7 @@ The API publishes its generated OpenAPI contract at `/openapi.json`.
 opening an archive. OpenAPI `info.version` is the **API schema version**;
 it is separate from the binary release version. The current schema is **5.120.0**.
 
-Schema 5.120.0 adds an `outcome` event with `data` set to `policy_room_not_found` before the terminal error from `POST /api/v1/cli/run` when `policy set` or `policy reset` cannot find the room. The CLI uses this event to exit with code 4. With an older daemon it exits with code 1.
+Schema 5.120.0 adds an `outcome` event with `data` set to `policy_room_not_found` before the terminal error from `POST /api/v1/cli/run` when `policy set` or `policy reset` cannot find the room. The CLI uses this event to exit with code 4.
 
 Schema 5.118.0 adds `needs_sign_in` to source status and `POST /api/v1/mail-sign-in/reconnect` and `POST /api/v1/mail-sign-in/callback`, which [reconnect a Gmail source](#mail-sign-in).
 
