@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/msgraph"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
@@ -84,18 +84,19 @@ func TestEmailPushMSMailArchivesWake(t *testing.T) {
 }
 
 func TestEmailPushMSMailListener(t *testing.T) {
+	st, state, _, b := graphWakeFixture(t)
+	state.cfg.Microsoft.ClientID = "synthetic-client"
+	_, setupErr := checkMSMail(t.Context(), b, st, state)
+	require.Error(t, setupErr)
+
 	synctest.Test(t, func(t *testing.T) {
 		require := require.New(t)
-		cfg := config.NewDefaultConfig()
-		cfg.HomeDir = t.TempDir()
-		cfg.Accounts = []config.AccountSchedule{{Email: "graph@example.test", Schedule: "0 0 * * *", Enabled: true}}
-		b := emailPushBinding{identifier: cfg.Accounts[0].Email, sourceType: sourceTypeMSMail, sourceID: 23}
-		state := testInvocationWithConfig(cfg)
-		state.logger = slog.New(slog.DiscardHandler)
+		var logs bytes.Buffer
+		state.logger = slog.New(slog.NewTextHandler(&logs, nil))
 		var wakes []string
 		s := scheduler.New(func(context.Context, string) error { assert.Fail(t, "unexpected cron pass"); return nil })
 		s.WithAccountWakeSyncFunc(func(_ context.Context, id string) error { wakes = append(wakes, id); return nil })
-		_, errs := s.AddAccountsFromConfig(cfg)
+		_, errs := s.AddAccountsFromConfig(state.cfg)
 		require.Empty(errs)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer func() { <-s.Stop().Done() }()
@@ -108,7 +109,7 @@ func TestEmailPushMSMailListener(t *testing.T) {
 				attempts++
 				switch attempts {
 				case 1:
-					return false, nil
+					return false, setupErr
 				case 2:
 					return false, &msgraph.ThrottledError{RetryAfter: 3 * time.Minute}
 				default:
@@ -121,6 +122,8 @@ func TestEmailPushMSMailListener(t *testing.T) {
 		synctest.Sleep(5*time.Minute - time.Nanosecond)
 		synctest.Wait()
 		require.Equal(2, attempts)
+		require.Contains(logs.String(), `reason="authentication or configuration failure"`)
+		require.NotContains(logs.String(), setupErr.Error())
 		require.Empty(wakes)
 		synctest.Sleep(time.Nanosecond)
 		synctest.Wait()

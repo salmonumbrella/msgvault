@@ -30,7 +30,7 @@ func runMSMailPushListener(ctx context.Context, b emailPushBinding, sched *sched
 				reason = "Graph throttled the request"
 				delay = max(delay, throttle.RetryAfter)
 			} else if errors.Is(err, msgraph.ErrUnauthorized) || errors.Is(err, msgraph.ErrForbidden) {
-				reason = "Graph access denied"
+				reason = "authentication or configuration failure"
 			}
 			state.logger.Warn("Graph mail delta check failed; polling fallback retained", "source_id", b.sourceID, "reason", reason)
 			continue
@@ -50,7 +50,7 @@ func checkMSMail(ctx context.Context, b emailPushBinding, st *store.Store, state
 	}
 	client, err := graphMailClient(ctx, state, src)
 	if err != nil {
-		return false, err
+		return false, msgraph.ErrUnauthorized
 	}
 	return client.Changed(ctx, st, b.sourceID)
 }
