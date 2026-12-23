@@ -122,7 +122,7 @@ func TestPersonContactPointCommands(t *testing.T) {
 		require.NoError(t, err)
 
 		_, err = run("remove", "--address", "Missing", "--address", "One")
-		assert.ErrorContains(t, err, "--address")
+		require.ErrorContains(t, err, "--address")
 		after, err := st.GetPersonProfileContext(t.Context(), person.ID)
 		require.NoError(t, err)
 		assert.Equal(t, before.Person.Revision, after.Person.Revision)
