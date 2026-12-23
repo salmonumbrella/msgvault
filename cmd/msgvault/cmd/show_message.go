@@ -115,12 +115,9 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 		}
 		return nil
 	}
-	cleanField := func(s string) string {
-		return strings.ReplaceAll(textutil.SanitizeTerminal(s), "\t", "")
-	}
 	// Header section
 	_, _ = fmt.Fprintln(output, "═══════════════════════════════════════════════════════════════════════════════")
-	_, _ = fmt.Fprintf(output, "Message ID: %d (Gmail: %s)\n", msg.ID, cleanField(msg.SourceMessageID))
+	_, _ = fmt.Fprintf(output, "Message ID: %d (Gmail: %s)\n", msg.ID, textutil.SanitizeTerminal(msg.SourceMessageID))
 	if msg.RelatedMessageID != nil {
 		_, _ = fmt.Fprintf(output, "Related message: %d (show-message %d)\n", *msg.RelatedMessageID, *msg.RelatedMessageID)
 	}
@@ -131,26 +128,26 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 
 	// From
 	if len(msg.From) > 0 {
-		_, _ = fmt.Fprintf(output, "From:    %s\n", cleanField(formatAddresses(msg.From)))
+		_, _ = fmt.Fprintf(output, "From:    %s\n", textutil.SanitizeTerminal(formatAddresses(msg.From)))
 	}
 
 	// To
 	if len(msg.To) > 0 {
-		_, _ = fmt.Fprintf(output, "To:      %s\n", cleanField(formatAddresses(msg.To)))
+		_, _ = fmt.Fprintf(output, "To:      %s\n", textutil.SanitizeTerminal(formatAddresses(msg.To)))
 	}
 
 	// CC
 	if len(msg.Cc) > 0 {
-		_, _ = fmt.Fprintf(output, "Cc:      %s\n", cleanField(formatAddresses(msg.Cc)))
+		_, _ = fmt.Fprintf(output, "Cc:      %s\n", textutil.SanitizeTerminal(formatAddresses(msg.Cc)))
 	}
 
 	// BCC
 	if len(msg.Bcc) > 0 {
-		_, _ = fmt.Fprintf(output, "Bcc:     %s\n", cleanField(formatAddresses(msg.Bcc)))
+		_, _ = fmt.Fprintf(output, "Bcc:     %s\n", textutil.SanitizeTerminal(formatAddresses(msg.Bcc)))
 	}
 
 	// Subject
-	_, _ = fmt.Fprintf(output, "Subject: %s\n", cleanField(msg.Subject))
+	_, _ = fmt.Fprintf(output, "Subject: %s\n", textutil.SanitizeTerminal(msg.Subject))
 
 	// Date
 	_, _ = fmt.Fprintf(output, "Date:    %s\n", msg.SentAt.Format(time.RFC1123))
@@ -160,7 +157,7 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 
 	// Labels
 	if len(msg.Labels) > 0 {
-		_, _ = fmt.Fprintf(output, "Labels:  %s\n", cleanField(strings.Join(msg.Labels, ", ")))
+		_, _ = fmt.Fprintf(output, "Labels:  %s\n", textutil.SanitizeTerminal(strings.Join(msg.Labels, ", ")))
 	}
 	if msg.DeletedAt != nil {
 		_, _ = fmt.Fprintf(output, "Deleted from source: %s\n", msg.DeletedAt.UTC().Format(time.RFC3339))
@@ -170,15 +167,15 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 	if len(msg.Attachments) > 0 {
 		_, _ = fmt.Fprintln(output, "\nAttachments:")
 		for _, att := range msg.Attachments {
-			filename := cleanField(att.Filename)
-			mimeType := cleanField(att.MimeType)
+			filename := textutil.SanitizeTerminal(att.Filename)
+			mimeType := textutil.SanitizeTerminal(att.MimeType)
 			if att.URL != "" {
-				_, _ = fmt.Fprintf(output, "  • %s (%s, link) %s\n", filename, mimeType, cleanField(att.URL))
+				_, _ = fmt.Fprintf(output, "  • %s (%s, link) %s\n", filename, mimeType, textutil.SanitizeTerminal(att.URL))
 			} else {
 				_, _ = fmt.Fprintf(output, "  • %s (%s, %s)\n", filename, mimeType, formatSize(att.Size))
 			}
 			for _, ref := range att.Docbank {
-				_, _ = fmt.Fprintf(output, "    Docbank node %d (%s)\n", ref.NodeID, cleanField(ref.Endpoint+ref.Folder))
+				_, _ = fmt.Fprintf(output, "    Docbank node %d (%s)\n", ref.NodeID, textutil.SanitizeTerminal(ref.Endpoint+ref.Folder))
 			}
 		}
 	}
@@ -188,7 +185,7 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 	if hasBody {
 		_, _ = fmt.Fprintln(output, textutil.SanitizeTerminalMultiline(body))
 	} else if msg.Snippet != "" {
-		_, _ = fmt.Fprintf(output, "[No body text available. Snippet: %s]\n", cleanField(body))
+		_, _ = fmt.Fprintf(output, "[No body text available. Snippet: %s]\n", textutil.SanitizeTerminal(body))
 	} else {
 		_, _ = fmt.Fprintln(output, "[No body content available]")
 	}

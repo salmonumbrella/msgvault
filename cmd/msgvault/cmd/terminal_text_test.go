@@ -17,7 +17,7 @@ func TestSourceTextEscapesTerminalControls(t *testing.T) {
 	const controls = "\x1b]52;c;payload\x07\x1b[2J\u009b\t"
 	checkText := func(t *testing.T, out string, fields ...string) {
 		t.Helper()
-		assert.False(t, strings.ContainsAny(out, "\x1b\x07\u009b\t") || strings.Contains(out, "payload"), "terminal controls leaked")
+		assert.False(t, strings.ContainsAny(out, "\x1b\x07\u009b") || strings.Contains(out, "payload"), "terminal controls leaked")
 		for _, field := range fields {
 			assert.Contains(t, out, field)
 		}
@@ -34,7 +34,7 @@ func TestSourceTextEscapesTerminalControls(t *testing.T) {
 		}
 		msg := &query.MessageDetail{
 			SourceMessageID: "source-id" + controls,
-			Subject:         "topic" + controls,
+			Subject:         "Invoice" + controls + "March",
 			From:            addr("sender"),
 			To:              addr("recipient"),
 			Cc:              addr("copy"),
@@ -50,18 +50,16 @@ func TestSourceTextEscapesTerminalControls(t *testing.T) {
 		}
 		var buf bytes.Buffer
 		require.NoError(t, outputMessageText(&buf, msg))
-		// Multiline body text preserves tabs for indentation.
-		require.Contains(t, buf.String(), "content\t\n")
-		checkText(t, strings.Replace(buf.String(), "content\t", "content", 1), "source-id", "topic", "sender <sender@example.org>",
-			"recipient <recipient@example.org>", "copy <copy@example.org>", "blind <blind@example.org>",
-			"label", "content", "file (local-type", "host/folder", "link-name (link-type, link) https://example.org")
+		checkText(t, buf.String(), "source-id\t", "Invoice\tMarch", "sender\t <sender@example.org\t>",
+			"recipient\t <recipient@example.org\t>", "copy\t <copy@example.org\t>", "blind\t <blind@example.org\t>",
+			"label\t", "content\t\n", "file\t (local-type\t", "host\t/folder\t", "link-name\t (link-type\t, link) https://example.org\t")
 		buf.Reset()
 		require.NoError(t, outputMessageJSON(&buf, msg))
 		checkJSON(t, buf.Bytes(), 20)
 		msg.BodyText = ""
 		buf.Reset()
 		require.NoError(t, outputMessageText(&buf, msg))
-		checkText(t, buf.String(), "preview")
+		checkText(t, buf.String(), "preview\t")
 	})
 	t.Run("query", func(t *testing.T) {
 		result := &query.QueryResult{Columns: []string{"head" + controls}, Rows: [][]any{{"cell" + controls}}}
@@ -83,7 +81,9 @@ func TestSourceTextEscapesTerminalControls(t *testing.T) {
 			Alias:       "nickname" + controls}}
 		done := captureStdout(t)
 		outputAccountsTable(stats)
-		checkText(t, done(), "a@example.org", "provider", "display", "nickname")
+		out := done()
+		assert.NotContains(t, out, "\t")
+		checkText(t, out, "a@example.org", "provider", "display", "nickname")
 		done = captureStdout(t)
 		require.NoError(t, outputAccountsJSON(stats))
 		checkJSON(t, []byte(done()), 4)
