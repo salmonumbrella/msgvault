@@ -64,8 +64,8 @@ import (
 // Version 44 exports participant values only with per-value room support, so
 // older publications must be rebuilt to drop values only a Cold room supported.
 // Version 46 adds cached domain membership.
-// Version 47 rebuilds meeting groups for Teams calls linked by join URL.
-const CacheSchemaVersion = 47
+// Version 48 rebuilds meeting groups for Teams calls linked by join URL.
+const CacheSchemaVersion = 48
 
 // CacheSyncState is the commit marker written after a complete analytics
 // cache publication. SQLite remains authoritative; these watermarks only

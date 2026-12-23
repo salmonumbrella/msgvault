@@ -342,7 +342,7 @@ func TestTeamsProjectionUpgrade(t *testing.T) {
 		`UPDATE meeting_details SET projection_version=2, link_key=NULL`,
 		`UPDATE applied_migrations SET version=4 WHERE name='calendar_event_projection_v1'`,
 		`UPDATE applied_migrations SET version=2 WHERE name='meeting_projection_v1'`,
-		`UPDATE archive_metadata SET value='72' WHERE key='schema_version'`,
+		`UPDATE archive_metadata SET value='73' WHERE key='schema_version'`,
 	} {
 		_, err := st.db.Exec(query)
 		require.NoError(t, err)
@@ -351,7 +351,9 @@ func TestTeamsProjectionUpgrade(t *testing.T) {
 	reopened, err := OpenForTest(t.Context(), st.dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
-	require.NoError(t, reopened.InitSchemaContext(t.Context()))
+	require.NoError(t, reopened.InitSchemaUnlessCurrentContext(t.Context()))
+	_, err = reopened.db.Exec("DROP INDEX idx_calendar_events_join_url")
+	require.NoError(t, err)
 	record, err := reopened.MeetingRecordContext(t.Context(), MeetingLinkRef{Kind: "msg", MessageID: call})
 	require.NoError(t, err)
 	require.Len(t, record.Links, 1)
