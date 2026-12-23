@@ -1190,43 +1190,39 @@ func TestLegacyConversationState(t *testing.T) {
 	assert.True(t, verifySignature(t, got[0], testSecret(0)))
 }
 
-func TestSourceWatchSurvivesRenameButNotReplacement(t *testing.T) {
+func TestSourceWatchSurvivesRename(t *testing.T) {
 	ctx := t.Context()
 	raw, id, conv := openTestArchive(t)
 	st := newDeterministicSQLiteStore(raw)
 	h := newWebhookHarness(t)
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	// Backdate the original source so SQLite's second-resolution timestamps differ.
-	_, err := st.DB().ExecContext(ctx, "UPDATE sources SET created_at = ? WHERE id = ?", now.Add(-24*time.Hour), id)
-	require.NoError(t, err)
 	opts := h.serviceOptions(t, st, filepath.Join(t.TempDir(), "events.json"), func() time.Time { return now })
 	svc, err := NewService(opts)
 	require.NoError(t, err)
 	req := subscribeReq(0, testSecret(1))
-	req.Arguments = MCPEventsArguments{SourceID: &id}
-	watch, err := svc.Subscribe(ctx, req)
+	req.Arguments = MCPEventsArguments{SourceID: &id, IncomingOnly: new(false)}
+	_, err = svc.Subscribe(ctx, req)
 	require.NoError(t, err)
 	require.NoError(t, st.UpdateSourceIdentifier(ctx, id, "renamed@example.com"))
-	st.insertMessage(t, id, conv, "original", now, false)
+	st.insertMessage(t, id, conv, "original", now, true)
 	require.NoError(t, svc.RunPass(ctx))
 	require.Len(t, h.received(), 2)
-	require.NoError(t, st.RemoveSource(id))
-	replacement, err := st.GetOrCreateSource("gmail", "replacement@example.com")
+}
+
+func TestSubscribeRejectsMergedSource(t *testing.T) {
+	ctx := t.Context()
+	raw, id, _ := openTestArchive(t)
+	dest, err := raw.GetOrCreateSource("gmail", "destination@example.com")
 	require.NoError(t, err)
-	require.Equal(t, id, replacement.ID)
-	conv, err = st.EnsureConversation(ctx, id, "replacement", "Replacement")
+	_, err = raw.MergeSourcesContext(ctx, store.MergeSourcesRequest{FromSourceID: id, IntoSourceID: dest.ID})
 	require.NoError(t, err)
-	st.insertMessage(t, id, conv, "new", now, false)
-	require.NoError(t, svc.RunPass(ctx))
-	require.Len(t, h.received(), 2)
-	svc, err = NewService(opts)
+
+	h := newWebhookHarness(t)
+	svc, err := NewService(h.serviceOptions(t, newDeterministicSQLiteStore(raw), filepath.Join(t.TempDir(), "events.json"), time.Now))
 	require.NoError(t, err)
-	require.Contains(t, svc.subs, watch.ID)
-	refreshed, err := svc.Subscribe(ctx, req)
-	require.NoError(t, err)
-	require.Equal(t, watch.ID, refreshed.ID)
-	require.NoError(t, svc.RunPass(ctx))
-	st.insertMessage(t, id, conv, "later", now, false)
-	require.NoError(t, svc.RunPass(ctx))
-	require.Len(t, h.received(), 2)
+	req := subscribeReq(0, testSecret(1))
+	req.Arguments = MCPEventsArguments{SourceID: &id}
+	_, err = svc.Subscribe(ctx, req)
+	requireEventError(t, err, http.StatusNotFound, "source")
+	assert.Empty(t, h.received())
 }
