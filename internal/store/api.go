@@ -632,16 +632,17 @@ const MaxExploreCandidateMessageIDs = 10_000
 const messageSearchDateOrder = "COALESCE(m.sent_at, m.received_at, m.internal_date) DESC, m.id DESC"
 
 type messageSearchSQL struct {
-	operators  []searchOperator
-	conditions []string
-	join       string
-	where      string
-	orderBy    string
-	rank       string
-	args       []any
-	orderArgs  []any
-	fts        bool
-	indexHint  string
+	includeCold bool
+	operators   []searchOperator
+	conditions  []string
+	join        string
+	where       string
+	orderBy     string
+	rank        string
+	args        []any
+	orderArgs   []any
+	fts         bool
+	indexHint   string
 }
 
 // buildMessageSearchSQL keeps candidate-only and full-message searches on the
@@ -681,6 +682,7 @@ func (s *Store) buildMessageSearchSQLMode(ctx context.Context, q *search.Query, 
 
 func (s *Store) buildMessageSearchSQLWithVisibilityMode(ctx context.Context, q *search.Query, ftsAvailable bool, visibility string, rowIDs bool) messageSearchSQL {
 	plan := s.buildMessageSearchCriteria(q, ftsAvailable, rowIDs)
+	plan.includeCold = q.IncludeCold
 	s.preferOperatorLookups(ctx, &plan)
 	// The policy condition binds no arguments; keep it after the operator
 	// conditions so each condition stays aligned with its arguments.
@@ -922,11 +924,17 @@ func (s *Store) buildMessageSearchCriteria(q *search.Query, ftsAvailable, rowIDs
 	// already narrowed by another filter.
 	var operators []searchOperator
 	senderLookup := func(address string) (string, string, []any) {
-		if q.IncludeCold {
+		// With no earlier filter, drive the search from matching sender IDs.
+		// Otherwise check only the messages selected by that filter.
+		if q.IncludeCold && len(conditions) == 0 {
 			matching, args := LexicalSenderMatching(address, s.dialect.UnicodeLowerExpression, nil, true)
 			return "m.id IN (" + matching + ")", matching, args
 		}
-		return search.SenderLookup(address, s.dialect.UnicodeLowerExpression, "messages", "message_recipients", "participants", "m", SenderEligibility)
+		eligible := SenderEligibility
+		if q.IncludeCold {
+			eligible = lexicalSenderEligibility
+		}
+		return search.SenderLookup(address, s.dialect.UnicodeLowerExpression, "messages", "message_recipients", "participants", "m", eligible)
 	}
 	for _, address := range q.FromAddrs {
 		condition, matching, senderArgs := senderLookup(address)
@@ -1192,6 +1200,10 @@ func (s *Store) preferOperatorLookups(ctx context.Context, plan *messageSearchSQ
 }
 
 func messageSearchPageSQL(plan messageSearchSQL, offset, limit int) (string, []any) {
+	senderSQL := participantSummarySenderSQL
+	if plan.includeCold {
+		senderSQL = lexicalSummarySenderSQL
+	}
 	rankColumn := ""
 	innerOrder := plan.orderBy
 	outerOrder := messageSearchDateOrder
@@ -1231,7 +1243,7 @@ func messageSearchPageSQL(plan messageSearchSQL, offset, limit int) (string, []a
 		LEFT JOIN participants p ON p.id = COALESCE(m.sender_id, mr.participant_id)
 		LEFT JOIN conversations c ON c.id = m.conversation_id
 		ORDER BY %s
-	`, lexicalSummarySenderSQL, rankColumn, plan.indexHint, plan.join, plan.where, innerOrder, outerOrder)
+	`, senderSQL, rankColumn, plan.indexHint, plan.join, plan.where, innerOrder, outerOrder)
 
 	// Bind rank in the SELECT list before WHERE; ORDER BY reuses its alias.
 	args := make([]any, 0, len(plan.args)+len(plan.orderArgs)+2)
