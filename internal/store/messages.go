@@ -4579,6 +4579,14 @@ func setMessageEditedStateWith(q querier, messageID int64, edited bool) error {
 	return err
 }
 
+// SetMessageSentStateContext refreshes delivery evidence without replacing the archived message.
+func (s *Store) SetMessageSentStateContext(ctx context.Context, messageID int64, sent bool) error {
+	return s.withSyncMessageWriteContext(ctx, messageID, func(q querier) error {
+		_, err := q.Exec(`UPDATE messages SET is_sent = ? WHERE id = ? AND is_sent IS DISTINCT FROM ?`, sent, messageID, sent)
+		return err
+	})
+}
+
 // SetMessageReplyContext links a message to the message it replies to while
 // preserving the scoped sync-generation fence of the writer.
 func (s *Store) SetMessageReplyContext(ctx context.Context, messageID, replyToMessageID int64) error {

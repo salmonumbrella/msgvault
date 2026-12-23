@@ -160,6 +160,48 @@ func TestImportKeyVersionDecoupledAndFormatCheck(t *testing.T) {
 	require.ErrorIs(err, ErrNewerFormat)
 }
 
+func TestImportSendStatusAndReplay(t *testing.T) {
+	assert, require := assert.New(t), require.New(t)
+	st := testutil.NewTestStore(t)
+	root := t.TempDir()
+	opts := options(t, root)
+	check := func(outgoing string, want bool) {
+		t.Helper()
+		item := `{"chatItem":{"chatId":"7","authorId":"1","dateSent":"1700000000000","outgoing":` + outgoing + `,"standardMessage":{"text":{"body":"Sending it now"}}}}`
+		writeLines(t, root, []string{header, account, self, alice, direct, item})
+		_, err := Import(t.Context(), st, opts)
+		require.NoError(err)
+		require.Equal(1, messageCount(t, st))
+		var sent bool
+		require.NoError(st.DB().QueryRowContext(t.Context(), "SELECT is_sent FROM messages").Scan(&sent))
+		assert.Equal(want, sent, outgoing)
+	}
+	const failed = `{"sendStatus":[{"recipientId":"2","failed":{"reason":"NETWORK"}}]}`
+	check(failed, false)
+	check(`{}`, false)
+	check(`{"sendStatus":[{"delivered":{}}]}`, true)
+	check(failed, false)
+	check(`{"sendStatus":[{"sent":{}}]}`, true)
+	check(`{"sendStatus":[{"pending":{}},{"skipped":{}},{}]}`, false)
+	check(`{"sendStatus":[{"failed":{}},{"read":{}}]}`, true)
+	check(`{"sendStatus":[{}]}`, false)
+	check(`{"sendStatus":[{"viewed":{}}]}`, true)
+}
+
+func TestImportFailedEditKeepsEarlierSend(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root := t.TempDir()
+	writeLines(t, root, []string{
+		header, account, self, alice, direct,
+		`{"chatItem":{"chatId":"7","authorId":"1","dateSent":"1700000001000","outgoing":{"sendStatus":[{"failed":{}}]},"revisions":[{"chatId":"7","authorId":"1","dateSent":"1700000000000","outgoing":{"sendStatus":[{"sent":{}}]},"standardMessage":{"text":{"body":"Original"}}}],"standardMessage":{"text":{"body":"Edited"}}}}`,
+	})
+	_, err := Import(t.Context(), st, options(t, root))
+	require.NoError(t, err)
+	var sent bool
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT is_sent FROM messages").Scan(&sent))
+	assert.True(t, sent)
+}
+
 func TestImportEditsOmissionsAndSkips(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
 	st := testutil.NewTestStore(t)
