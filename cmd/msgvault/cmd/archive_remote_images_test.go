@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/cachebuild"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/mime"
@@ -153,7 +154,7 @@ func TestArchiveRemoteImagesRefreshesExistingCacheOnReuse(t *testing.T) {
 	})
 	require.NoError(err)
 	require.NoError(st.Close())
-	_, err = buildCache(t.Context(), configuration.DatabaseDSN(), configuration.AnalyticsDir(), true)
+	_, err = cachebuild.Build(t.Context(), configuration.DatabaseDSN(), configuration.AnalyticsDir(), true)
 	require.NoError(err)
 
 	// Model an interrupted backfill: bytes and rows exist, but the cache
