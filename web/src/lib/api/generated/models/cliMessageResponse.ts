@@ -8,6 +8,7 @@ import type { CliMessageResponseSenderClass } from "./cliMessageResponseSenderCl
 import type { CliMessageResponseSenderClassBasis } from "./cliMessageResponseSenderClassBasis";
 import type { CliMessageResponseSenderRelationship } from "./cliMessageResponseSenderRelationship";
 import type { ImportedRecord } from "./importedRecord";
+import type { ReactionSummary } from "./reactionSummary";
 import type { SenderAuthVerdict } from "./senderAuthVerdict";
 
 export interface CliMessageResponse {
@@ -28,6 +29,7 @@ export interface CliMessageResponse {
   labels: string[];
   linked_message_ids?: number[];
   message_type?: string;
+  reactions?: ReactionSummary[];
   /** @nullable */
   received_at: string | null;
   related_message_id?: number;

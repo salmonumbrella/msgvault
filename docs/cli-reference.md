@@ -6744,6 +6744,11 @@ for processing behavior.
 
 Show full details for a single message (`show` is an alias).
 
+For Slack and Slackdump messages, `Reactions` shows the total Slack reported for
+each emoji. If Slack listed fewer voters than the total, the command adds
+`(voter list incomplete)`. In `--json`, each entry in `reactions` has a `name`,
+`count`, and `voters_incomplete` flag.
+
 ```bash
 msgvault show-message <id> [flags]
 msgvault show <id> --body-only --strip-quoted

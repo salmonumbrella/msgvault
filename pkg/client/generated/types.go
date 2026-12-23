@@ -2963,6 +2963,7 @@ type CliMessageResponse struct {
 	Labels            []string               `json:"labels" validate:"required"`
 	LinkedMessageIds  []int64                `json:"linked_message_ids,omitempty"`
 	MessageType       *string                `json:"message_type,omitzero"`
+	Reactions         []ReactionSummary      `json:"reactions,omitempty"`
 	ReceivedAt        *time.Time             `json:"received_at" validate:"required"`
 	RelatedMessageID  *int64                 `json:"related_message_id,omitempty"`
 	Rfc822MessageID   *string                `json:"rfc822_message_id,omitzero"`
@@ -3054,6 +3055,13 @@ func (c CliMessageResponse) Validate() error {
 	}
 	if err := typesValidator.Var(c.Labels, "required"); err != nil {
 		errors = errors.Append("Labels", err)
+	}
+	for i, item := range c.Reactions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Reactions[%d]", i), err)
+			}
+		}
 	}
 	if c.ReceivedAt != nil {
 		if err := typesValidator.Var(c.ReceivedAt, "required"); err != nil {
@@ -15967,6 +15975,16 @@ func (q QueryResult) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type ReactionSummary struct {
+	Count            int64  `json:"count"`
+	Name             string `json:"name" validate:"required"`
+	VotersIncomplete bool   `json:"voters_incomplete"`
+}
+
+func (r ReactionSummary) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
 type Reference struct {

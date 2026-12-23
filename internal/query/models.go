@@ -75,6 +75,7 @@ type MessageDetail struct {
 	senderclass.Readout
 
 	ImportedRecords  []mailrecords.ImportedRecord `json:"imported_records,omitempty"`
+	Reactions        []ReactionSummary            `json:"reactions,omitempty"`
 	LinkedMessageIDs []int64                      `json:"linked_message_ids,omitempty"`
 
 	SenderAuth        *senderauth.Verdict       `json:"sender_auth,omitempty"`
@@ -420,4 +421,11 @@ type StatsOptions struct {
 	SearchQuery           string         // when set, stats reflect only messages matching this search
 	SearchScope           bool           // include all message types when SearchQuery has no explicit message_type
 	GroupBy               ViewType       // when set, search filters on this view's key columns instead of subject+sender
+}
+
+// ReactionSummary describes the reported total and coverage of the voter list.
+type ReactionSummary struct {
+	Name             string `json:"name"`
+	Count            int    `json:"count"`
+	VotersIncomplete bool   `json:"voters_incomplete"`
 }

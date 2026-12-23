@@ -60,7 +60,7 @@ func TestBoundedDuckDBMessageDetails(t *testing.T) {
 	requirements.NoError(err)
 	t.Run("raw", func(t *testing.T) {
 		for _, limit := range []int64{16, 64} {
-			got, err := getMessageRawShared(WithMessageByteLimit(t.Context(), limit), db, noopRebind, "sqlite_db.", 1)
+			got, err := getMessageRawShared(WithMessageByteLimit(t.Context(), limit), db, noopRebind, "sqlite_db.", 1, "mime")
 			if limit == 16 {
 				require.ErrorIs(t, err, ErrOriginalMessageTooLarge)
 				continue

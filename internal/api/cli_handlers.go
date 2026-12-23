@@ -885,6 +885,7 @@ type cliMessageResponse struct {
 	senderclass.Readout
 
 	ImportedRecords  []mailrecords.ImportedRecord `json:"imported_records,omitempty"`
+	Reactions        []query.ReactionSummary      `json:"reactions,omitempty"`
 	LinkedMessageIDs []int64                      `json:"linked_message_ids,omitempty"`
 
 	SenderAuth           *senderauth.Verdict       `json:"sender_auth,omitempty"`
@@ -3827,6 +3828,7 @@ func cliMessageResponseFromQuery(msg *query.MessageDetail) cliMessageResponse {
 		Subject:              msg.Subject,
 		MessageType:          msg.MessageType,
 		ImportedRecords:      msg.ImportedRecords,
+		Reactions:            msg.Reactions,
 		LinkedMessageIDs:     msg.LinkedMessageIDs,
 		RelatedMessageID:     msg.RelatedMessageID,
 		Snippet:              msg.Snippet,
