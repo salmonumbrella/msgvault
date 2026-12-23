@@ -234,7 +234,7 @@ msgvault search --collection Work
 
 You cannot pass both flags together. Collection filters work in full-text, vector, and hybrid local search modes.
 
-PostgreSQL full-text search splits punctuation into ordered word pieces within a single field. For example, `both@exam` finds `both@example.com` in a subject, sender, recipient, or body, including late matches in long fields, and the final piece can match a prefix. After an upgrade, the daemon starts a resumable rebuild of older PostgreSQL search entries; searches for email addresses, hosts, versions, and phone numbers can miss results until that finishes. The rebuild keeps importer-provided search terms stored in the archive.
+PostgreSQL full-text search splits punctuation into ordered word pieces within a single field. For example, `both@exam` finds `both@example.com` in a subject, sender, recipient, or body, including late matches in long fields, and the final piece can match a prefix. It also ignores accents on Latin letters, so `resume` finds `résumé`, but a letter with several accents, such as `ộ`, must be typed with them. After an upgrade, the daemon starts a resumable rebuild of older PostgreSQL search entries; searches for accented words, email addresses, hosts, versions, and phone numbers can miss results until that finishes. The rebuild keeps importer-provided search terms stored in the archive.
 
 Body search keeps punctuation pieces in order within its bounded scan.
 
