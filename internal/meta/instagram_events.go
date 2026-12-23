@@ -70,7 +70,7 @@ func ApplyInstagramComments(ctx context.Context, st *store.Store, reader Instagr
 		},
 	}
 	return applyWebhook(ctx, st, InstagramSourceType, InstagramSourceIdentifier(app, page, account), func(st *store.Store, source *store.Source, sum *ImportSummary) error {
-		run := &importRun{imp: &Importer{store: st, instagram: account}, app: app, page: page, source: source, sum: sum, instagramUsername: source.DisplayName.String}
+		run := &importRun{imp: &Importer{store: st, instagram: account}, app: app, page: page, source: source, sum: sum}
 		for _, t := range targets {
 			node, err := reader.InstagramComment(ctx, t.comment)
 			if err != nil {

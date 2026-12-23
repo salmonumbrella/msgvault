@@ -5,12 +5,14 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -286,11 +288,9 @@ func TestInstagramMediaAuthor(t *testing.T) {
 
 func assertInstagramAuthor(t *testing.T, st *store.Store, id int64, want string) {
 	t.Helper()
-	rows, err := st.GetArchivedMessagesSummariesByIDsContext(t.Context(), []int64{id})
+	rows, _, err := st.SearchMessagesQueryContext(t.Context(), search.Parse("from:"+want), 0, 10)
 	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	assert.Equal(t, want, rows[0].FromName)
-	var indexedName string
-	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT from_addr FROM messages_fts WHERE message_id = ?`, id).Scan(&indexedName))
-	assert.Equal(t, want, indexedName)
+	i := slices.IndexFunc(rows, func(row store.APIMessage) bool { return row.ID == id })
+	require.NotEqual(t, -1, i, "from:%s should find post %d", want, id)
+	assert.Equal(t, want, rows[i].FromName)
 }
