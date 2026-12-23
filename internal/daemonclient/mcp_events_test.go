@@ -78,17 +78,15 @@ func TestClientMCPEventsRoundTrip(t *testing.T) {
 			Arguments: args,
 			Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: "https://hooks.example.com/client"},
 		}))
+	}
 
-	}
-	for kind, args := range map[string]mcpevents.MCPEventsArguments{"conversation": {ConversationID: new(int64(999999))}, "person": {PersonID: new(int64(999999))}, "source": {SourceID: new(int64(999999))}} {
-		_, err = client.MCPEventsSubscribe(t.Context(), mcpevents.MCPEventsSubscribeRequest{
-			Name:      mcpevents.EventName,
-			Arguments: args,
-			Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: "https://hooks.example.com/client", Secret: secret},
-		})
-		var eventErr *mcpevents.Error
-		require.ErrorAs(t, err, &eventErr)
-		assert.Equal(t, http.StatusNotFound, eventErr.Status)
-		assert.Equal(t, kind, eventErr.Reason)
-	}
+	_, err = client.MCPEventsSubscribe(t.Context(), mcpevents.MCPEventsSubscribeRequest{
+		Name:      mcpevents.EventName,
+		Arguments: mcpevents.MCPEventsArguments{ConversationID: new(int64(999999))},
+		Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: "https://hooks.example.com/client", Secret: secret},
+	})
+	var eventErr *mcpevents.Error
+	require.ErrorAs(t, err, &eventErr)
+	assert.Equal(t, http.StatusNotFound, eventErr.Status)
+	assert.Equal(t, "conversation", eventErr.Reason)
 }

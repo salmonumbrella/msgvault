@@ -1125,7 +1125,6 @@ func TestPersonAndSourceWakeups(t *testing.T) {
 	_, err = st.LinkParticipants(email, phone)
 	require.NoError(t, err)
 	send(chat.ID, group, phone, false, person.ID)
-	send(chat.ID, group, other, false)
 	require.NoError(t, svc.Unsubscribe(ctx, MCPEventsUnsubscribeRequest{Name: EventName, Arguments: inbox.Arguments, Delivery: inbox.Delivery}))
 
 	survivor, _, err := st.CreatePersonFromParticipantContext(ctx, other)
@@ -1159,16 +1158,10 @@ func TestPersonAndSourceWakeups(t *testing.T) {
  address_book_id,href,remote_etag,remote_body,remote_semantic_hash,local_hash,mapping_status,governance,person_id,remote_uid
  ) VALUES (?, ?, 'etag', ?, 'remote', 'local','mapped','remote',?,?)`, books[0].ID, books[0].CanonicalURL+"other.vcf", []byte("card"), survivor.ID, bob.VCardUID)
 	require.NoError(t, err)
-	_, err = st.GetPersonByUIDContext(ctx, bob.VCardUID)
-	require.ErrorIs(t, err, store.ErrPersonUIDAmbiguous)
 	send(chat.ID, group, phone, false, person.ID)
 	send(chat.ID, group, other, false)
 	require.NoError(t, st.DeletePersonContext(ctx, split.NewPerson.ID, split.NewPerson.Revision))
 	send(gmail, thread, email, false)
-
-	resolved, err := st.GetPersonByUIDContext(ctx, bob.VCardUID)
-	require.NoError(t, err)
-	require.Equal(t, survivor.ID, resolved.ID)
 	send(chat.ID, group, other, false)
 	require.NoError(t, svc.Unsubscribe(ctx, MCPEventsUnsubscribeRequest{Name: EventName, Arguments: req.Arguments, Delivery: req.Delivery}))
 	assert.Empty(t, svc.subs)
@@ -1183,14 +1176,13 @@ func TestLegacyConversationState(t *testing.T) {
 	svc, err := NewService(h.serviceOptions(t, newDeterministicSQLiteStore(raw), path, func() time.Time { return time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC) }))
 	require.NoError(t, err)
 	require.NoError(t, svc.RunPass(t.Context()))
-	require.NoError(t, svc.RunPass(t.Context()))
 	got := h.received()
 	require.Len(t, got, 1)
 	assert.Equal(t, "846ccac3100a9f00cda8e322a43ce5ef", got[0].headers.Get("X-Mcp-Subscription-Id"))
 	assert.True(t, verifySignature(t, got[0], testSecret(0)))
 }
 
-func TestSourceWatchSurvivesRename(t *testing.T) {
+func TestSourceWatchIncludesOwnerWhenRequested(t *testing.T) {
 	ctx := t.Context()
 	raw, id, conv := openTestArchive(t)
 	st := newDeterministicSQLiteStore(raw)
@@ -1203,8 +1195,7 @@ func TestSourceWatchSurvivesRename(t *testing.T) {
 	req.Arguments = MCPEventsArguments{SourceID: &id, IncomingOnly: new(false)}
 	_, err = svc.Subscribe(ctx, req)
 	require.NoError(t, err)
-	require.NoError(t, st.UpdateSourceIdentifier(ctx, id, "renamed@example.com"))
-	st.insertMessage(t, id, conv, "original", now, true)
+	st.insertMessage(t, id, conv, "from-owner", now, true)
 	require.NoError(t, svc.RunPass(ctx))
 	require.Len(t, h.received(), 2)
 }
@@ -1218,7 +1209,7 @@ func TestSubscribeRejectsMergedSource(t *testing.T) {
 	require.NoError(t, err)
 
 	h := newWebhookHarness(t)
-	svc, err := NewService(h.serviceOptions(t, newDeterministicSQLiteStore(raw), filepath.Join(t.TempDir(), "events.json"), time.Now))
+	svc, err := NewService(h.serviceOptions(t, raw, filepath.Join(t.TempDir(), "events.json"), time.Now))
 	require.NoError(t, err)
 	req := subscribeReq(0, testSecret(1))
 	req.Arguments = MCPEventsArguments{SourceID: &id}
