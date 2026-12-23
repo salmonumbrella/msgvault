@@ -5491,7 +5491,7 @@ func runScheduledIMAPSync(ctx context.Context, src *store.Source, s *store.Store
 		return nil, fmt.Errorf("IMAP sync failed: %w", err)
 	}
 	if n := summary.MessagesUndeliverable; n > 0 {
-		logger.Warn("The mail server couldn't deliver some messages, so they aren't archived. The next sync tries again. To read them now, open Outlook or Outlook on the web.", "source", src.Identifier, "undeliverable", n)
+		logger.Warn("Some messages not archived: the mail server couldn't deliver them. The next sync tries again. See https://msgvault.io/docs/troubleshooting/#undelivered-outlook-messages", "source", src.Identifier, "undeliverable", n)
 	}
 	return summary, nil
 }

@@ -234,33 +234,22 @@ docker exec msgvault msgvault add-account you@gmail.com
 ## Outlook messages missing after an IMAP sync {#undelivered-outlook-messages}
 
 For some messages, Microsoft's mail server sends an error notice over IMAP
-instead of the message. The notice's subject is "Retrieval using the IMAP4
-protocol failed for the following message:" and a number.
+instead of the message. msgvault doesn't archive these notices. Each sync
+reports how many messages are missing and asks the server for them again. The
+next sync also deletes notices that earlier versions archived as mail.
 
-msgvault doesn't archive these notices. `msgvault sync` and `msgvault sync-full`
-print how many messages the server couldn't deliver, a scheduled sync logs a
-warning with the count, and Sources counts them as not imported. Each later sync
-asks for them again and archives any the server now delivers.
+To get a message before the server delivers it:
 
-Earlier versions archived the notice as if it were the message. The next sync of
-the account deletes those saved notices and asks the server for the original
-messages.
+- **Read it.** Open it in Outlook or Outlook on the web.
+- **Archive it through Microsoft Graph.** Add the mailbox again with
+  [`add-o365 --graph`](/docs/guides/oauth-setup/#microsoft-graph-mail-sync).
+  This creates a second account, with second copies of mail you already have.
+- **Archive it from a PST file.** Export the mail from Outlook, then
+  [import the file](/docs/usage/importing/#import-pst).
 
-To read an undelivered message now, open it in Outlook or Outlook on the web.
-To try to archive it without IMAP, use either of these:
-
-- **Microsoft Graph.** Follow
-  [Microsoft Graph Mail Sync](/docs/guides/oauth-setup/#microsoft-graph-mail-sync)
-  to add the mailbox with `msgvault add-o365 you@outlook.com --graph`, then run
-  `msgvault sync you@outlook.com`. This adds a second account, so the archive
-  holds two copies of mail that IMAP already delivered. That guide explains how
-  to hide the extra copies.
-- **PST file.** Export the mail from Outlook to a `.pst` file and
-  [import it](/docs/usage/importing/#import-pst).
-
-We haven't tested whether Graph or a PST export returns the messages that IMAP
-can't. Archiving a copy either way doesn't clear the IMAP account's count. A
-message leaves that count when IMAP delivers it or you delete it from the mailbox.
+We haven't tested whether Graph or a PST export returns these messages. The
+IMAP account keeps counting a message as missing until IMAP delivers it or you
+delete it from the mailbox.
 
 ## Rate limiting
 
