@@ -1210,7 +1210,7 @@ func TestOutputSearchResultsJSONHiddenTextPresent(t *testing.T) {
 	assert.Equal(false, rows[1]["hidden_text_present"])
 }
 
-func TestOutputSearchResultsJSONIncludesPhoneSender(t *testing.T) {
+func TestOutputSearchResultsJSONIncludesPhoneSenderAndChatFields(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
 	done := captureStdout(t)
 	require.NoError(outputSearchResultsJSON([]query.MessageSummary{

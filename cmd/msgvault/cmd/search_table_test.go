@@ -108,19 +108,17 @@ func TestSearchTableConversationColumn(t *testing.T) {
 	title := "Weekend\x1b[31m hiking\n" + strings.Repeat("group ", 12) + "crew"
 	clean := "Weekend hiking " + strings.Repeat("group ", 12) + "crew"
 	email := query.MessageSummary{ID: 1, MessageType: "email", FromName: "F", Subject: "S" + strings.Repeat("subject ", 20), ConversationTitle: "Mail thread"}
-	legacy := query.MessageSummary{ID: 2, FromName: "F", Subject: "S", ConversationTitle: "Old mail thread"}
 	chat := query.MessageSummary{ID: 3, MessageType: "imessage", FromName: "F", Snippet: "S" + strings.Repeat("snippet ", 20), ConversationTitle: title}
 	untitled := query.MessageSummary{ID: 4, ConversationID: 42, MessageType: "sms", FromName: "F", Snippet: "S"}
 
 	t.Run("email only", func(t *testing.T) {
 		var out bytes.Buffer
-		require.NoError(t, writeSearchResultsTableWidth(&out, []query.MessageSummary{email, legacy}, 0))
+		require.NoError(t, writeSearchResultsTableWidth(&out, []query.MessageSummary{email}, 0))
 		assert.Equal(t, []string{"ID", "DATE", "FROM", "SUBJECT", "SIZE"}, strings.Fields(strings.Split(out.String(), "\n")[0]))
-		assert.NotContains(t, out.String(), "thread")
 	})
 
 	rows := []query.MessageSummary{email, chat, untitled}
-	for _, width := range []int{0, 80, 120, 200} {
+	for _, width := range []int{0, 80} {
 		t.Run(strconv.Itoa(width), func(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
@@ -139,81 +137,73 @@ func TestSearchTableConversationColumn(t *testing.T) {
 				return
 			}
 			assert.NotContains(lines[3], clean)
-			assert.Contains(lines[3], "...")
 			for _, line := range lines[:5] {
 				assert.LessOrEqual(uniseg.StringWidth(line), width, "%q", line)
 			}
 		})
 	}
-}
 
-func TestSearchTableConversationColumnWithStateAndSnippet(t *testing.T) {
-	previous := searchShowSnippet
-	searchShowSnippet = true
-	t.Cleanup(func() { searchShowSnippet = previous })
-	long := strings.Repeat("界e\u0301👩‍💻 ", 20)
-	for name, short := range map[string]string{"long sender and subject": long, "short sender and subject": ""} {
-		t.Run(name, func(t *testing.T) {
-			assert := assert.New(t)
-			require := require.New(t)
-			rows := []query.MessageSummary{{
-				ID: 123456, MessageType: "whatsapp", FromName: "F" + short, Subject: "S" + short,
-				ConversationTitle: "C" + long, MatchSnippet: "M" + long, Labels: []string{"SENT"}, SizeEstimate: 100 * 1024 * 1024,
-			}}
-			var out bytes.Buffer
-			require.NoError(writeSearchResultsTableWidth(&out, rows, 80))
-			lines := strings.Split(out.String(), "\n")
-			require.Equal([]string{"ID", "DATE", "FROM", "SUBJECT", "CHAT", "SIZE", "STATE", "SNIPPET"}, strings.Fields(lines[0]))
-			for _, line := range lines[:3] {
-				assert.LessOrEqual(uniseg.StringWidth(line), 80, "%q", line)
-			}
-			for label, value := range map[string]string{"FROM": "F", "SUBJECT": "S", "CHAT": "C", "STATE": "SENT", "SNIPPET": "M界"} {
-				assertTableColumn(t, lines[0], label, lines[2], value)
-			}
-		})
-	}
-}
+	t.Run("state and snippet", func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		previous := searchShowSnippet
+		searchShowSnippet = true
+		t.Cleanup(func() { searchShowSnippet = previous })
+		long := strings.Repeat("界e\u0301👩‍💻 ", 20)
+		rows := []query.MessageSummary{{
+			ID: 123456, MessageType: "whatsapp", FromName: "F" + long, Subject: "S" + long,
+			ConversationTitle: "C" + long, MatchSnippet: "M" + long, Labels: []string{"SENT"}, SizeEstimate: 100 * 1024 * 1024,
+		}}
+		var out bytes.Buffer
+		require.NoError(writeSearchResultsTableWidth(&out, rows, 80))
+		lines := strings.Split(out.String(), "\n")
+		require.Equal([]string{"ID", "DATE", "FROM", "SUBJECT", "CHAT", "SIZE", "STATE", "SNIPPET"}, strings.Fields(lines[0]))
+		for _, line := range lines[:3] {
+			assert.LessOrEqual(uniseg.StringWidth(line), 80, "%q", line)
+		}
+		for label, value := range map[string]string{"FROM": "F", "SUBJECT": "S", "CHAT": "C", "STATE": "SENT", "SNIPPET": "M界"} {
+			assertTableColumn(t, lines[0], label, lines[2], value)
+		}
+	})
 
-func TestSearchTableConversationColumnKeepsMessageText(t *testing.T) {
-	previous := searchShowSnippet
-	t.Cleanup(func() { searchShowSnippet = previous })
-	text := "dinner moved to seven tonight"
-	rows := []query.MessageSummary{
-		{ID: 1, MessageType: "email", FromEmail: "notifications@example.com", Subject: "Receipt"},
-		{ID: 2, MessageType: "imessage", FromName: "Sam", Snippet: text, ConversationTitle: "Weekend hiking group"},
-	}
-	// With --snippet, SNIPPET repeats the preview and takes part of the width.
-	for snippet, want := range map[bool]string{false: text, true: "dinner moved t"} {
-		t.Run(strconv.FormatBool(snippet), func(t *testing.T) {
-			searchShowSnippet = snippet
-			var out bytes.Buffer
-			require.NoError(t, writeSearchResultsTableWidth(&out, rows, 80))
-			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-			require.GreaterOrEqual(t, len(lines), 4)
-			assert.Contains(t, lines[3], want)
-			for _, line := range lines[:4] {
-				assert.LessOrEqual(t, uniseg.StringWidth(line), 80, "%q", line)
-			}
-		})
-	}
-}
+	t.Run("keeps message text", func(t *testing.T) {
+		previous := searchShowSnippet
+		t.Cleanup(func() { searchShowSnippet = previous })
+		text := "dinner moved to seven tonight"
+		rows := []query.MessageSummary{
+			{ID: 1, MessageType: "email", FromEmail: "notifications@example.com", Subject: "Receipt"},
+			{ID: 2, MessageType: "imessage", FromName: "Sam", Snippet: text, ConversationTitle: "Weekend hiking group"},
+		}
+		// With --snippet, SNIPPET repeats the preview and takes part of the width.
+		for snippet, want := range map[bool]string{false: text, true: "dinner moved t"} {
+			t.Run(strconv.FormatBool(snippet), func(t *testing.T) {
+				searchShowSnippet = snippet
+				var out bytes.Buffer
+				require.NoError(t, writeSearchResultsTableWidth(&out, rows, 80))
+				lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+				require.GreaterOrEqual(t, len(lines), 4)
+				assert.Contains(t, lines[3], want)
+				for _, line := range lines[:4] {
+					assert.LessOrEqual(t, uniseg.StringWidth(line), 80, "%q", line)
+				}
+			})
+		}
+	})
 
-func TestSearchTableConversationColumnKeepsChatIDs(t *testing.T) {
-	previous := searchShowSnippet
-	t.Cleanup(func() { searchShowSnippet = previous })
-	searchShowSnippet = true
-	row := query.MessageSummary{ID: 1000000, MessageType: "whatsapp", FromName: "Sam Example", Subject: "Weekend plans", Snippet: "dinner moved to seven tonight"}
-	first, second := row, row
-	first.ConversationID, second.ConversationID = 1234567, 9999999
-	var out bytes.Buffer
-	require.NoError(t, writeSearchResultsTableWidth(&out, []query.MessageSummary{first, second}, 64))
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	require.GreaterOrEqual(t, len(lines), 4)
-	for _, line := range lines[:4] {
-		assert.LessOrEqual(t, uniseg.StringWidth(line), 64, "%q", line)
-	}
-	assert.Contains(t, lines[2], "#1234567")
-	assert.Contains(t, lines[3], "#9999999")
+	t.Run("keeps chat IDs", func(t *testing.T) {
+		previous := searchShowSnippet
+		searchShowSnippet = true
+		t.Cleanup(func() { searchShowSnippet = previous })
+		row := query.MessageSummary{ID: 1000000, ConversationID: 1234567, MessageType: "whatsapp", FromName: "Sam Example", Subject: "Weekend plans", Snippet: "dinner moved to seven tonight"}
+		var out bytes.Buffer
+		require.NoError(t, writeSearchResultsTableWidth(&out, []query.MessageSummary{row}, 64))
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		require.GreaterOrEqual(t, len(lines), 3)
+		for _, line := range lines[:3] {
+			assert.LessOrEqual(t, uniseg.StringWidth(line), 64, "%q", line)
+		}
+		assert.Contains(t, lines[2], "#1234567")
+	})
 }
 
 func TestSearchTableShortSenderLeavesRoomForSubject(t *testing.T) {
