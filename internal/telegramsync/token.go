@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -57,6 +58,24 @@ func tokenPath(tokensDir string, userID int64) string {
 
 func pendingTokenPath(tokensDir string, userID int64) string {
 	return filepath.Join(tokensDir, "pending_telegram_"+accountKey(userID)+".json")
+}
+
+// IsSessionFile reports whether a token filename names an active, pending or staged session.
+func IsSessionFile(name string) bool {
+	// atomicfile stages .<target>.tmp-<digits> beside the session. A crash
+	// before rename can leave the staged session in the tokens directory.
+	name, hidden := strings.CutPrefix(strings.ToLower(name), ".")
+	if hidden {
+		base, suffix, _ := strings.Cut(name, ".tmp-")
+		if suffix == "" || strings.Trim(suffix, "0123456789") != "" {
+			return false
+		}
+		name = base
+	}
+	// Match the account key without excluding email-named OAuth tokens.
+	stem, hasPrefix := strings.CutPrefix(strings.TrimPrefix(name, "pending_"), "telegram_")
+	key, hasSuffix := strings.CutSuffix(stem, ".json")
+	return hasPrefix && hasSuffix && len(key) == 24 && strings.Trim(key, "0123456789abcdef") == ""
 }
 
 func lockPath(tokensDir string, userID int64) string {

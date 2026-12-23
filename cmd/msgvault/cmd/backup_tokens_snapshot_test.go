@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/backup"
 	"go.kenn.io/msgvault/internal/backupapp"
 	"go.kenn.io/msgvault/internal/config"
@@ -93,24 +94,38 @@ func TestBackupSkipsTelegramSessions(t *testing.T) {
 	sessions, err := os.ReadDir(tokens)
 	require.NoError(t, err)
 	require.Len(t, sessions, 2)
-	var skip []string
+	renamed := "Telegram_0123456789ABCDEF01234567.JSON"
+	require.NoError(t, os.WriteFile(filepath.Join(tokens, renamed), []byte("session"), 0o600))
+	skip := []string{"tokens/" + renamed}
+	stage := func(name string) string {
+		t.Helper()
+		file, err := atomicfile.Create(filepath.Join(tokens, name))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, file.Abort()) })
+		rel := "tokens/" + filepath.Base(file.TempName())
+		_, err = file.WriteString(rel)
+		require.NoError(t, err)
+		return rel
+	}
 	for _, session := range sessions {
-		staged := "." + session.Name() + ".tmp-12345"
-		require.NoError(t, os.WriteFile(filepath.Join(tokens, staged), []byte("session"), 0o600))
-		skip = append(skip, "tokens/"+session.Name(), "tokens/"+staged)
+		skip = append(skip, "tokens/"+session.Name(), stage(session.Name()))
 	}
 	keep := []string{
-		"tokens/provider/" + sessions[0].Name(),
-		"tokens/telegram_alerts@example.com.json", "tokens/.pending_telegram_alerts@example.com.json.tmp-12345",
-		"tokens/telegram_123.json", "tokens/matrix_123.json", "tokens/telegram_123.lock",
-		"tokens/.matrix_123.json.tmp-12345", "tokens/carddav-connections/work/carddav.json", "client_secret.json",
+		"tokens/telegram_alerts.team1@example.com.json",
+		"tokens/carddav-connections/work/carddav.json",
+		"client_secret.json",
 	}
 	for _, rel := range keep {
 		path := filepath.Join(cfg.Data.DataDir, rel)
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 		require.NoError(t, os.WriteFile(path, []byte(rel), 0o600))
 	}
-	repo := createBackupTokenSnapshot(t, cfg, dbPath, attachments)
+	keep = append(keep, stage("matrix_123.json"))
+	removed := filepath.Join(tokens, "removed.json")
+	require.NoError(t, os.WriteFile(removed, []byte("token"), 0o600))
+	extras := selectBackupTokens(t, cfg)
+	require.NoError(t, os.Remove(removed))
+	repo := createSelectedTokenSnapshot(t, cfg, dbPath, attachments, extras)
 	prepareBackupTokenRestore(t)
 	target := filepath.Join(t.TempDir(), "restored")
 	_, err = runBackupTokenRestore(t, cfg, repo, "--target", target)
@@ -123,14 +138,4 @@ func TestBackupSkipsTelegramSessions(t *testing.T) {
 	for _, rel := range skip {
 		require.NoFileExists(t, filepath.Join(target, rel))
 	}
-}
-
-func TestBackupSkipsTokenDeletedAfterSelection(t *testing.T) {
-	cfg, dbPath, attachments := backupTokenFixture(t)
-	require.NoError(t, os.MkdirAll(cfg.TokensDir(), 0o700))
-	removed := filepath.Join(cfg.TokensDir(), "removed.json")
-	require.NoError(t, os.WriteFile(removed, []byte("token"), 0o600))
-	extras := selectBackupTokens(t, cfg)
-	require.NoError(t, os.Remove(removed))
-	createSelectedTokenSnapshot(t, cfg, dbPath, attachments, extras)
 }

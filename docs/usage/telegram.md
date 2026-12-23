@@ -47,8 +47,7 @@ used once and is never stored.
 
 Backups omit Telegram sessions even with `--include-tokens`. After restoring a
 snapshot, repeat the steps above for each account. You need your `api_id` and
-`api_hash` again, because they were in the omitted files. Using the same
-session on two machines can cause Telegram to revoke it on both.
+`api_hash` again, because they were in the omitted files.
 
 Each Telegram account becomes its own source, so you can add several. Signing
 in again with the same account replaces its session and logs out the old one.

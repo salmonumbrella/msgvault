@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/telegramsync"
 )
 
 var (
@@ -1081,17 +1082,8 @@ func backupExtrasSpec(cfg *config.Config) (backup.ExtrasSpec, error) {
 	return spec, nil
 }
 
+// Token files and subdirectories created after selection may wait until the next backup.
 func addBackupTokens(spec *backup.ExtrasSpec, dir string) error {
-	info, err := os.Lstat(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("extras: %s is not a directory", dir)
-	}
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -1101,10 +1093,7 @@ func addBackupTokens(spec *backup.ExtrasSpec, dir string) error {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.Type()&fs.ModeSymlink != 0 {
-			return fmt.Errorf("extras: tokens/%s is not a regular file", name)
-		}
-		if !entry.IsDir() && isTelegramSessionFile(name) {
+		if !entry.IsDir() && telegramsync.IsSessionFile(name) {
 			continue
 		}
 		// Kit walks a file root once and skips missing roots, so a token
@@ -1112,25 +1101,6 @@ func addBackupTokens(spec *backup.ExtrasSpec, dir string) error {
 		spec.Dirs = append(spec.Dirs, backup.ExtrasDirSpec{Name: "tokens/" + name, Sensitive: true})
 	}
 	return nil
-}
-
-func isTelegramSessionFile(name string) bool {
-	// atomicfile stages .<target>.tmp-<digits> beside the session. A crash
-	// before rename can leave the staged session in the tokens directory.
-	if target, hidden := strings.CutPrefix(name, "."); hidden {
-		base, suffix, _ := strings.Cut(target, ".tmp-")
-		if suffix == "" || strings.Trim(suffix, "0123456789") != "" {
-			return false
-		}
-		name = base
-	}
-	// Match telegramsync's account key without excluding email-named OAuth tokens.
-	stem, ok := strings.CutPrefix(strings.TrimPrefix(name, "pending_"), "telegram_")
-	if !ok {
-		return false
-	}
-	key, ok := strings.CutSuffix(stem, ".json")
-	return ok && len(key) == 24 && strings.Trim(key, "0123456789abcdef") == ""
 }
 
 func runBackupCreateLocal(cmd *cobra.Command) error {
