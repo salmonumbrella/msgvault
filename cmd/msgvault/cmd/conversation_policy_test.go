@@ -113,7 +113,7 @@ func TestPolicyInvalidValuesStayLocal(t *testing.T) {
 		err := cmd.ExecuteContext(ctx)
 		assert.Equal(t, 3, ExitCode(err), args)
 		if args[len(args)-1] == "COLD" {
-			assert.ErrorContains(t, err, "want full or cold")
+			require.ErrorContains(t, err, "want full or cold")
 		}
 	}
 	assert.Zero(t, requests.Load())
