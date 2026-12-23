@@ -10,7 +10,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/daemonclient"
-	"go.kenn.io/msgvault/internal/textutil"
 )
 
 // onceStringFlag is a string flag that refuses a repeat instead of keeping the
@@ -73,11 +72,7 @@ func newPersonLookupCommand() *cobra.Command {
 				return err
 			}
 			for _, match := range result.Matches {
-				name := textutil.SanitizeTerminal(match.DisplayName)
-				if name == "" {
-					name = "-"
-				}
-				if _, err := fmt.Fprintf(w, "%s\t%s\t%s\n", idCell(match.PersonID), idCell(match.ParticipantID), name); err != nil {
+				if _, err := fmt.Fprintf(w, "%s\t%s\t%s\n", idCell(match.PersonID), idCell(match.ParticipantID), personDisplayName(&match.DisplayName)); err != nil {
 					return err
 				}
 			}
