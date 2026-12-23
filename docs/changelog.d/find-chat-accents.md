@@ -1,3 +1,3 @@
 ### Bug fixes
 
-- `find-chat` now finds names with or without accents and ranks exact spellings first.
+- `find-chat` now ignores accents on Latin letters, so `jose garcia` finds `José García`. Exact spellings rank first.
