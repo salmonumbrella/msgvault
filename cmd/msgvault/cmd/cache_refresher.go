@@ -8,6 +8,9 @@ import (
 	"go.kenn.io/msgvault/internal/scheduler"
 )
 
+// Group bursts of individual message imports and webhook writes into one cache check.
+const cacheWriteRefreshDelay = 30 * time.Second
+
 // daemonCacheRefresher runs due analytics cache rebuilds for the daemon. It is
 // nil outside the daemon, where post-sync rebuilds run synchronously.
 var daemonCacheRefresher *backgroundCacheRefresher
