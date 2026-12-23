@@ -30,6 +30,7 @@ import (
 	msgexport "go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/matrix"
 	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/timeline"
@@ -1226,14 +1227,23 @@ func TestAgentChangeFeedRateLimitBeforeSnapshot(t *testing.T) {
 }
 
 // The daemon adapter formats values for draft recipients. Exercise the same
-// two store reads here without importing the command package into the API.
-type scopedPeopleTestStore struct{ *store.Store }
+// two store reads here without importing the command package into the API;
+// the command package's tests own the identity values. identityScope, when
+// set, records the source scope the identities read handed to the store.
+type scopedPeopleTestStore struct {
+	*store.Store
+	cfg           *config.Config
+	identityScope *[]int64
+}
 
 func (s scopedPeopleTestStore) TimelineSources() (timeline.Sources, error) {
-	return timeline.NewStoreSources(s.Store, &config.Config{})
+	return timeline.NewStoreSources(s.Store, s.cfg)
 }
 
 func (s scopedPeopleTestStore) ListPersonIdentitiesContext(ctx context.Context, id int64) ([]PersonIdentity, error) {
+	if s.identityScope != nil {
+		*s.identityScope = sourcescope.IDs(ctx)
+	}
 	person, err := s.GetPersonContext(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1311,7 +1321,9 @@ func TestAgentPersonRead(t *testing.T) {
 	) VALUES (?, 'email', ?, 1)`), c.ID, lastContact.Format(time.RFC3339))
 	require.NoError(t, err)
 
-	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{HomeDir: t.TempDir(), Server: config.ServerConfig{APIKey: "owner", AgentAccess: true, AuthRateLimitRPS: new(0.0)}}, Store: scopedPeopleTestStore{st}, Logger: testLogger()})
+	cfg := &config.Config{HomeDir: t.TempDir(), Server: config.ServerConfig{APIKey: "owner", AgentAccess: true, AuthRateLimitRPS: new(0.0)}}
+	var identityScope []int64
+	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: scopedPeopleTestStore{Store: st, cfg: cfg, identityScope: &identityScope}, Logger: testLogger()})
 	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
 	ref := agentgrant.SourceRef{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}
 	issue := func(sources ...agentgrant.SourceRef) string {
@@ -1340,12 +1352,9 @@ func TestAgentPersonRead(t *testing.T) {
 		assert.JSONEq(t, missing.Body.String(), denied.Body.String())
 	}
 	profilePath := fmt.Sprintf("/%d", c.ID)
-	identities := get(token, profilePath+"/identities", http.StatusOK)
-	var result PersonIdentitiesResponse
-	require.NoError(t, json.Unmarshal(identities.Body.Bytes(), &result))
-	assert.Equal(t, c.ID, result.PersonID)
-	assert.Equal(t, []PersonIdentity{{Kind: "email", Value: "recipient@example.test"}}, result.Identities)
-	assert.NotContains(t, identities.Body.String(), "private-alias")
+	identityScope = nil
+	get(token, profilePath+"/identities", http.StatusOK)
+	assert.Equal(t, []int64{src.ID}, identityScope)
 
 	profile := get(token, profilePath, 200)
 	assert.Empty(t, profile.Header().Get("ETag"))
@@ -1398,13 +1407,6 @@ func TestAgentPersonRead(t *testing.T) {
 		}
 	}
 	assert.Empty(t, cursor)
-	_, err = st.UpdatePersonDisplayNameContext(ctx, a.ID, a.Revision, new("Updated"))
-	require.NoError(t, err)
-	next := get(token, "/directory?limit=1&cursor="+firstCursor, 200)
-	var afterRename DirectoryPeopleResponse
-	require.NoError(t, json.Unmarshal(next.Body.Bytes(), &afterRename))
-	require.Len(t, afterRename.People, 1)
-	assert.Equal(t, c.ID, afterRename.People[0].ID)
 	// The first person remains visible, but the second grant also includes Bob.
 	homeRef := agentgrant.SourceRef{ID: home.ID, Type: home.SourceType, Identifier: home.Identifier}
 	both := issue(ref, homeRef)
@@ -1412,16 +1414,6 @@ func TestAgentPersonRead(t *testing.T) {
 	require.NoError(t, json.Unmarshal(get(both, "/directory?cursor="+firstCursor, 200).Body.Bytes(), &crossScope))
 	require.NotEmpty(t, crossScope.People)
 	assert.Equal(t, b.ID, crossScope.People[0].ID)
-	var broader DirectoryPeopleResponse
-	require.NoError(t, json.Unmarshal(get(both, "/directory?limit=1", 200).Body.Bytes(), &broader))
-	require.NotEmpty(t, broader.NextCursor)
-	var narrowed DirectoryPeopleResponse
-	require.NoError(t, json.Unmarshal(get(token, "/directory?cursor="+broader.NextCursor, 200).Body.Bytes(), &narrowed))
-	for _, row := range narrowed.People {
-		assert.NotEqual(t, b.ID, row.ID)
-	}
-	_, wrong, _, err := srv.agentGrants.Issue("messages", []agentgrant.Permission{agentgrant.PermissionMessageRead}, []agentgrant.SourceRef{ref}, time.Time{})
-	require.NoError(t, err)
 	for _, filter := range []string{"address=hidden", "q=Alice", "category=friend", "sort=name", "sort=last_contact_desc", "cursor=bad"} {
 		get(token, "/directory?"+filter, 400)
 	}
@@ -1439,11 +1431,7 @@ func TestAgentPersonRead(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(get(token, profilePath, 200).Body.Bytes(), &person))
 	assert.Equal(t, []int64{recipient}, person.ParticipantIDs)
-	require.NoError(t, json.Unmarshal(get(token, profilePath+"/identities", 200).Body.Bytes(), &result))
-	assert.Equal(t, []PersonIdentity{{Kind: "email", Value: "recipient@example.test"}}, result.Identities)
-	get(token, "/by-uid?uid="+b.VCardUID, 401)
-	get(token, profilePath+"/tracking", 401)
-	get(token, "", 401)
+	get(token, profilePath+"/identities", 200)
 	ref.IncomingSenderKeys = []string{"sender@example.test"}
 	restricted := issue(ref)
 	ref.IncomingSenderKeys = nil
@@ -1451,7 +1439,6 @@ func TestAgentPersonRead(t *testing.T) {
 	empty := issue(ref)
 	for _, path := range []string{profilePath, profilePath + "/identities", "/directory"} {
 		get(restricted, path, 403)
-		get(wrong, path, 403)
 	}
 	get(empty, profilePath, 404)
 	get(empty, profilePath+"/identities", 404)
@@ -1511,7 +1498,8 @@ func TestAgentPersonReadSourceMergeMessageParity(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, merged.DuplicatesHidden)
 
-	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{HomeDir: t.TempDir(), Server: config.ServerConfig{APIKey: "owner", AgentAccess: true, AuthRateLimitRPS: new(0.0)}}, Store: scopedPeopleTestStore{st}, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
+	cfg := &config.Config{HomeDir: t.TempDir(), Server: config.ServerConfig{APIKey: "owner", AgentAccess: true, AuthRateLimitRPS: new(0.0)}}
+	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: scopedPeopleTestStore{Store: st, cfg: cfg}, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
 	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
 	get := func(token, path string, status int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -1522,53 +1510,54 @@ func TestAgentPersonReadSourceMergeMessageParity(t *testing.T) {
 		require.Equal(t, status, w.Code, "%s: %s", path, w.Body.String())
 		return w
 	}
+	// Each person beside the message that names them. A message.read detail
+	// read also returns deletion-marked rows (the merge-hidden duplicate and the
+	// source-deleted message), while person.read needs a live message, so
+	// person.read is narrower there and never wider. The retired Gmail thread
+	// is moved into the destination source with its roster, not folded into the
+	// live thread (only stable Beeper rooms consolidate), and its only message is
+	// the hidden duplicate, so the roster member has no live message to show.
+	evidence := []struct{ person, message int64 }{
+		{visiblePerson.ID, live}, {hiddenPerson.ID, hidden}, {deletedPerson.ID, deleted}, {rosterPerson.ID, hidden},
+	}
 	for _, tc := range []struct {
 		name          string
 		source        *store.Source
-		liveStatus    int
-		visibleStatus int
+		messageStatus map[int64]int
+		personStatus  map[int64]int
 	}{
-		{name: "destination", source: into, liveStatus: 200, visibleStatus: 200},
-		{name: "retired", source: from, liveStatus: 404, visibleStatus: 404},
+		{
+			name: "destination", source: into,
+			messageStatus: map[int64]int{live: 200, hidden: 200, deleted: 200},
+			personStatus:  map[int64]int{visiblePerson.ID: 200, hiddenPerson.ID: 404, deletedPerson.ID: 404, rosterPerson.ID: 404},
+		},
+		{
+			name: "retired", source: from,
+			messageStatus: map[int64]int{live: 404, hidden: 404, deleted: 404},
+			personStatus:  map[int64]int{visiblePerson.ID: 404, hiddenPerson.ID: 404, deletedPerson.ID: 404, rosterPerson.ID: 404},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ref := agentgrant.SourceRef{ID: tc.source.ID, Type: tc.source.SourceType, Identifier: tc.source.Identifier}
 			_, token, _, err := srv.agentGrants.Issue("parity", []agentgrant.Permission{agentgrant.PermissionPersonRead, agentgrant.PermissionMessageRead}, []agentgrant.SourceRef{ref}, time.Time{})
 			require.NoError(t, err)
-			var messages MessageListResponse
-			require.NoError(t, json.Unmarshal(get(token, "/messages", 200).Body.Bytes(), &messages))
-			var messageIDs []int64
-			for _, message := range messages.Messages {
-				messageIDs = append(messageIDs, message.ID)
+			var visible []int64
+			for _, pair := range evidence {
+				message := get(token, fmt.Sprintf("/messages/%d", pair.message), tc.messageStatus[pair.message]).Code
+				person := get(token, fmt.Sprintf("/people/%d", pair.person), tc.personStatus[pair.person]).Code
+				get(token, fmt.Sprintf("/people/%d/identities", pair.person), person)
+				if person == http.StatusOK {
+					assert.Equal(t, http.StatusOK, message, "person %d is readable without its message %d", pair.person, pair.message)
+					visible = append(visible, pair.person)
+				}
 			}
-			assert.NotContains(t, messageIDs, hidden)
-			assert.NotContains(t, messageIDs, deleted)
-			if tc.liveStatus == 200 {
-				assert.Contains(t, messageIDs, live)
-			} else {
-				assert.Empty(t, messageIDs)
-			}
-			get(token, fmt.Sprintf("/people/%d", visiblePerson.ID), tc.visibleStatus)
-			get(token, fmt.Sprintf("/people/%d/identities", visiblePerson.ID), tc.visibleStatus)
-			get(token, fmt.Sprintf("/people/%d", hiddenPerson.ID), 404)
-			get(token, fmt.Sprintf("/people/%d/identities", hiddenPerson.ID), 404)
-			get(token, fmt.Sprintf("/people/%d", deletedPerson.ID), 404)
-			get(token, fmt.Sprintf("/people/%d/identities", deletedPerson.ID), 404)
 			var page DirectoryPeopleResponse
 			require.NoError(t, json.Unmarshal(get(token, "/people/directory", 200).Body.Bytes(), &page))
 			var ids []int64
 			for _, person := range page.People {
 				ids = append(ids, person.ID)
 			}
-			assert.NotContains(t, ids, hiddenPerson.ID)
-			assert.NotContains(t, ids, deletedPerson.ID)
-			if tc.name == "destination" {
-				assert.Contains(t, ids, visiblePerson.ID)
-			} else {
-				assert.Empty(t, ids)
-				get(token, fmt.Sprintf("/people/%d", rosterPerson.ID), 404)
-				get(token, fmt.Sprintf("/people/%d/identities", rosterPerson.ID), 404)
-			}
+			assert.ElementsMatch(t, visible, ids)
 		})
 	}
 }

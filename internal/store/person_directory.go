@@ -107,9 +107,9 @@ type normalizedDirectoryPeopleQuery struct {
 type directoryPeopleCursor struct {
 	EvaluatedAt string `json:"evaluated_at,omitempty"`
 	Version     int    `json:"version"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	Quality     int    `json:"quality,omitempty"`
-	AnchorHash  string `json:"anchor_hash,omitempty"`
+	Fingerprint string `json:"fingerprint"`
+	Quality     int    `json:"quality"`
+	AnchorHash  string `json:"anchor_hash"`
 	OrderKey    string `json:"-"`
 	SortKey     string `json:"-"`
 	PersonID    int64  `json:"person_id"`
@@ -780,8 +780,8 @@ func decodeDirectoryPeopleCursor(value string) (directoryPeopleCursor, error) {
 
 	if err := json.UnmarshalDecode(decoder, &cursor); err != nil ||
 		cursor.Version != directoryCursorVersion ||
-		(cursor.Fingerprint != "" && !validLowerSHA256(cursor.Fingerprint)) ||
-		(cursor.AnchorHash != "" && !validLowerSHA256(cursor.AnchorHash)) ||
+		!validLowerSHA256(cursor.Fingerprint) ||
+		!validLowerSHA256(cursor.AnchorHash) ||
 		cursor.Quality < 0 || cursor.Quality > 2 ||
 		cursor.PersonID <= 0 {
 		return directoryPeopleCursor{}, ErrInvalidDirectoryCursor
@@ -833,12 +833,12 @@ func (s *Store) scopedDirectoryPeople(ctx context.Context, q normalizedDirectory
 	membership, args := liveParticipantInSourcesWhere("pp.participant_id", sources)
 	from := ` FROM persons p WHERE EXISTS (SELECT 1 FROM person_participants pp WHERE pp.person_id=p.id AND ` + membership + `)`
 	if q.cursor != "" {
-		cursor, err := decodeDirectoryPeopleCursor(q.cursor)
-		if err != nil || cursor.Fingerprint != "" || cursor.Quality != 0 || cursor.EvaluatedAt != "" || cursor.AnchorHash != "" {
+		after, err := strconv.ParseInt(q.cursor, 10, 64)
+		if err != nil || after <= 0 {
 			return nil, ErrInvalidDirectoryCursor
 		}
 		from += " AND p.id > ?"
-		args = append(args, cursor.PersonID)
+		args = append(args, after)
 	}
 	rows, err := reader.QueryContext(ctx, s.Rebind("SELECT p.id"+from+" ORDER BY p.id LIMIT ?"), append(args, q.limit+1)...)
 	if err != nil {
@@ -848,13 +848,7 @@ func (s *Store) scopedDirectoryPeople(ctx context.Context, q normalizedDirectory
 	page := &DirectoryPeoplePage{People: []DirectoryPersonSummary{}}
 	for rows.Next() {
 		if len(page.People) == q.limit {
-			id := page.People[q.limit-1].ID
-			page.NextCursor, err = encodeDirectoryPeopleCursor(directoryPeopleCursor{
-				Version: directoryCursorVersion, PersonID: id,
-			})
-			if err != nil {
-				return nil, err
-			}
+			page.NextCursor = strconv.FormatInt(page.People[q.limit-1].ID, 10)
 			break
 		}
 		var person DirectoryPersonSummary

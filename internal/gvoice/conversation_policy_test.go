@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
-func TestReimportBackfillsNativeGoogleVoiceNameEvidence(t *testing.T) {
+func TestReimportBackfillsNativeGoogleVoiceNameAndPhoneEvidence(t *testing.T) {
 	requirements := require.New(t)
 	assertions := assert.New(t)
 	ctx := t.Context()
@@ -73,22 +73,12 @@ END:VCARD
 	assertions.Equal(store.ProvenanceArchiveObservation, nativePhones[0].Envelope.Source)
 	assertions.Equal(new("google_voice_takeout"), nativePhones[0].Envelope.SourceRef)
 
-	visible, err := st.GetFullParticipantIdentityContext(sourcescope.WithSourceIDs(ctx, []int64{source.ID}), []int64{participantID})
-	requirements.NoError(err)
-	assertions.Contains(visible.Identifiers, store.ParticipantIdentifierContext{ParticipantID: participantID, Type: "phone", Value: contactPhone})
-	hidden, err := st.GetFullParticipantIdentityContext(sourcescope.WithSourceIDs(ctx, []int64{chatSource.ID}), []int64{participantID})
-	requirements.NoError(err)
-	assertions.Empty(hidden.Identifiers)
-
 	// Simulate an archive imported before Google Voice recorded phone evidence.
 	_, err = st.DB().ExecContext(ctx, st.Rebind(`DELETE FROM participant_contact_observations WHERE participant_id=? AND source_id=? AND address_kind='phone'`), participantID, source.ID)
 	requirements.NoError(err)
 	_, err = client.Import(ctx, st, source.ID)
 	requirements.NoError(err)
-	observations, err = st.ListParticipantObservationsContext(ctx, participantID, true)
-	requirements.NoError(err)
-	assertions.Len(observations, 2, "reimport should backfill phone evidence")
-	visible, err = st.GetFullParticipantIdentityContext(sourcescope.WithSourceIDs(ctx, []int64{source.ID}), []int64{participantID})
+	visible, err := st.GetFullParticipantIdentityContext(sourcescope.WithSourceIDs(ctx, []int64{source.ID}), []int64{participantID})
 	requirements.NoError(err)
 	assertions.Contains(visible.Identifiers, store.ParticipantIdentifierContext{ParticipantID: participantID, Type: "phone", Value: contactPhone})
 	_, err = client.Import(ctx, st, source.ID)

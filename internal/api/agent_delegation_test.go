@@ -318,7 +318,7 @@ func TestDelegatedOperationAllowlistIsClosed(t *testing.T) {
 	requirements.NoError(st.UpsertAttachment(t.Context(), id, "permitted.bin", "application/octet-stream", filepath.ToSlash(path), hash, 15))
 	var attachmentID int64
 	requirements.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT id FROM attachments WHERE message_id=?"), id).Scan(&attachmentID))
-	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: scopedPeopleTestStore{st}, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
+	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: scopedPeopleTestStore{Store: st, cfg: cfg}, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
 	// Cleanup runs after t.Context() is canceled.
 	t.Cleanup(func() { requirements.NoError(srv.Shutdown(context.WithoutCancel(t.Context()))) })
 	t.Cleanup(srv.agentGrants.Close)
