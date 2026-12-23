@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
 	"go.kenn.io/msgvault/internal/meetingarchive"
 	"go.kenn.io/msgvault/internal/meetingcontent"
@@ -763,4 +764,92 @@ func TestImportContractRelatedMessageSubset(t *testing.T) {
 	queried, err := engine.GetMessage(t.Context(), id)
 	must.NoError(err)
 	checks.Nil(queried.RelatedMessageID)
+}
+
+func TestImportContractInboxContactActivity(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	require := require.New(t)
+	assert := assert.New(t)
+	customer := map[string]any{"id": int64(7), "type": "contact", "name": "Example Contact"}
+	reply := chatwootapi.Message(102, 1767225602, map[string]any{"id": int64(8), "type": "user"})
+	reply["message_type"] = 1
+	api := newContractAPI(t, 3, []map[string]any{
+		chatwootapi.Message(101, 1767225601, customer),
+		reply,
+		chatwootapi.Message(103, 1767225603, customer),
+	})
+	api.Contact = customer
+	st := testutil.NewTestStore(t)
+	importer, source := contractRegister(t, st, api)
+	opts := ImportOptions{InboxID: 7, IncludePrivate: true, SelfAgentIDs: []int64{8}}
+	_, err := importer.Import(ctx, opts)
+	require.NoError(err)
+	latest := contractArchivedMessageID(t, st, "103")
+	person, _, err := st.CreatePersonFromParticipantContext(ctx, contractSender(t, st, latest).Int64)
+	require.NoError(err)
+	projector, err := activity.NewProjector(st, activity.Options{})
+	require.NoError(err)
+	contactState := func() store.ContactState {
+		t.Helper()
+		state, err := st.ContactStateContext(ctx, person.ID, time.Unix(1767225700, 0))
+		require.NoError(err)
+		return state
+	}
+	build := func() store.ContactState {
+		t.Helper()
+		_, err := projector.RunOnce(ctx)
+		require.NoError(err)
+		return contactState()
+	}
+	state := build()
+	ref := func(id int64) string { return "message:" + strconv.FormatInt(id, 10) }
+	assert.Equal(ref(latest), state.LastInboundRef)
+	assert.Equal(ref(latest), state.LastContactRef)
+	assert.Equal(ref(contractArchivedMessageID(t, st, "102")), state.LastOutboundRef)
+
+	// Restore the two customer events as they were projected before inbox ownership counted.
+	first := contractArchivedMessageID(t, st, "101")
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`
+		UPDATE activity_events SET direction = 'observed', owner_source_id = NULL, owner_address = ''
+		WHERE message_id IN (?, ?)`), first, latest)
+	require.NoError(err)
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`
+		UPDATE activity_event_persons SET evidence = 'co_presence'
+		WHERE message_id IN (?, ?)`), first, latest)
+	require.NoError(err)
+	require.NoError(st.MarkContactStateDirtyContext(ctx, person.ID))
+	assert.Empty(build().LastInboundRef)
+	_, err = projector.RunBackstop(ctx)
+	require.NoError(err)
+	assert.Equal(ref(latest), contactState().LastInboundRef)
+
+	addMessages := func(messages ...map[string]any) {
+		t.Helper()
+		api.Mu.Lock()
+		api.Conversations[42] = append(api.Conversations[42], messages...)
+		api.Mu.Unlock()
+		_, err := importer.Import(ctx, opts)
+		require.NoError(err)
+	}
+	note := chatwootapi.Message(104, 1767225604, map[string]any{"id": int64(9), "type": "user"})
+	note["message_type"], note["private"] = 1, true
+	system := chatwootapi.Message(105, 1767225605, nil)
+	system["message_type"] = 2
+	addMessages(note, system)
+	assert.Equal(ref(latest), build().LastInboundRef)
+
+	call := chatwootapi.Message(106, 1767225606, customer)
+	call["content_type"] = "voice_call"
+	call["call"] = map[string]any{"id": 601, "direction": "incoming", "status": "no-answer"}
+	addMessages(call)
+	assert.Equal(ref(contractArchivedMessageID(t, st, "106")), build().LastInboundRef)
+
+	identities, err := st.ListAccountIdentities(source.ID)
+	require.NoError(err)
+	require.Len(identities, 1)
+	_, err = st.RemoveAccountIdentity(source.ID, identities[0].Address)
+	require.NoError(err)
+	require.NoError(st.AddAccountIdentity(source.ID, "unrelated@example.com", "manual"))
+	assert.Empty(build().LastInboundRef)
 }

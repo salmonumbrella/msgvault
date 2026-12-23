@@ -94,8 +94,9 @@ func (s *Store) SyncChatwootSelfAgents(ctx context.Context, sourceID int64, want
 	return nil
 }
 
+const chatwootSelfAgentSignal = "chatwoot_self_agent"
+
 func (s *Store) syncChatwootSelfAgentsTx(ctx context.Context, tx *loggedTx, sourceID int64, wanted []string) error {
-	const signal = "chatwoot_self_agent"
 	var raw sql.NullString
 	var imported bool
 	if err := tx.QueryRowContext(ctx, `SELECT sync_config,
@@ -119,7 +120,7 @@ func (s *Store) syncChatwootSelfAgentsTx(ctx context.Context, tx *loggedTx, sour
 		if slices.Contains(prior, address) {
 			continue
 		}
-		added, _, err := s.mergeAccountIdentitySignalsTxWith(ctx, tx, sourceID, address, []string{signal}, newIdentifierMatch(address), applied || (!imported && !optedOut))
+		added, _, err := s.mergeAccountIdentitySignalsTxWith(ctx, tx, sourceID, address, []string{chatwootSelfAgentSignal}, newIdentifierMatch(address), applied || (!imported && !optedOut))
 		if err != nil {
 			return fmt.Errorf("add self agent identity: %w", err)
 		}
@@ -148,10 +149,10 @@ func (s *Store) syncChatwootSelfAgentsTx(ctx context.Context, tx *loggedTx, sour
 			continue
 		}
 		signals := strings.Split(identity.SourceSignal, ",")
-		if !slices.Contains(signals, signal) {
+		if !slices.Contains(signals, chatwootSelfAgentSignal) {
 			continue
 		}
-		signals = slices.DeleteFunc(signals, func(value string) bool { return value == signal })
+		signals = slices.DeleteFunc(signals, func(value string) bool { return value == chatwootSelfAgentSignal })
 		if len(signals) == 0 {
 			if _, err = tx.ExecContext(ctx, `DELETE FROM account_identities WHERE source_id = ? AND address = ?`, sourceID, identity.Address); err != nil {
 				return fmt.Errorf("remove self agent identity: %w", err)

@@ -39,6 +39,10 @@ func ClassifyActivityCandidate(
 	}
 
 	result.Direction, result.OwnerAddress = activityDirection(candidate.SourceIsFromMe, counterparts)
+	// Chatwoot addresses incoming messages to the shared inbox, not an agent.
+	if result.Direction == DirectionObserved && candidate.InboxCustomerMessage {
+		result.Direction = DirectionInbound
+	}
 	if result.Direction != DirectionObserved && candidate.SourceID > 0 {
 		sourceID := candidate.SourceID
 		result.OwnerSourceID = &sourceID
