@@ -131,7 +131,7 @@ func TestMboxMembersNameExtractedFiles(t *testing.T) {
 	require.NoError(t, err)
 	zw := zip.NewWriter(f)
 	for _, name := range []string{
-		"__MACOSX/mail.mbox", "._mail.mbox", `Mail\__MACOSX\Other.mbx`,
+		"__MACOSX/mail.mbox", "Mail/._mail.mbox", `Mail\__MACOSX\Other.mbx`,
 		"Inbox/mail.mbox", "Sent/mail.mbox",
 	} {
 		w, err := zw.Create(name)

@@ -475,12 +475,10 @@ func TestImportMboxCmd_ZipMailboxes(t *testing.T) {
 			"Mail/Inbox.mbox":            inbox,
 			"Mail/Sent.mbx":              "From b@example.com Mon Jan 1 00:00:00 2024\nSubject: Two\nMessage-ID: <two@example.com>\n\nBody\n",
 			"__MACOSX/Mail/._Inbox.mbox": "metadata",
-			"__MACOSX/Mail/Other.mbox":   "metadata",
 			"Mail/._Sent.mbx":            "metadata",
-		}, "added=2", ""},
-		{"empty before and after", map[string]string{"Drafts.mbox": "", "Inbox.mbox": inbox, "Trash.mbox": ""}, "added=1", ""},
-		{"invalid member", map[string]string{"Mail/Broken.mbox": "invalid"}, "", `"export.zip › Mail/Broken.mbox"`},
-		{"control characters", map[string]string{"Mail/Bad\r\nName.mbox": "invalid"}, "", `"export.zip › Mail/Bad\r\nName.mbox"`},
+		}, "Result: added=2 with_errors=false file=export.zip\n", ""},
+		{"empty before and after", map[string]string{"Drafts.mbox": "", "Inbox.mbox": inbox, "Trash.mbox": ""}, "Result: added=1 with_errors=false file=export.zip\n", ""},
+		{"invalid member with control characters", map[string]string{"Mail/Bad\r\nName.mbox": "invalid"}, "", `"export.zip › Mail/Bad\r\nName.mbox"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			markDaemonCLISubprocessForTest(t)
