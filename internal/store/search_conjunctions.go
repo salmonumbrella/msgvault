@@ -14,6 +14,7 @@ func CombineOR(q *search.Query, build func(*search.Query) ([]string, []any)) ([]
 	var alternatives []string
 	for _, alternative := range q.Alternatives {
 		branch := *alternative
+		branch.IncludeCold = q.IncludeCold
 		parts, branchArgs := build(&branch)
 		alternatives = append(alternatives, "("+strings.Join(parts, " AND ")+")")
 		args = append(args, branchArgs...)

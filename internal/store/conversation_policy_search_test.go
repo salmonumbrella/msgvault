@@ -88,9 +88,11 @@ func TestConversationPolicySearchDefaultAndIncludeCold(t *testing.T) {
 	source, err := s.GetOrCreateSource("slack", "synthetic:search")
 	requirements.NoError(err)
 	ids := map[string]int64{}
+	rooms := map[string]int64{}
 	for _, tier := range []string{"full", "cold", "stub", "skip", "missing"} {
 		room, err := s.EnsureConversation(t.Context(), source.ID, tier, tier)
 		requirements.NoError(err)
+		rooms[tier] = room
 		switch tier {
 		case "full", "cold":
 			requirements.NoError(s.SetConversationPolicyOverride(t.Context(), source.ID, tier, conversationpolicy.Tier(tier)))
@@ -105,6 +107,12 @@ func TestConversationPolicySearchDefaultAndIncludeCold(t *testing.T) {
 		requirements.NoError(err)
 		requirements.NoError(s.UpsertMessageBody(ids[tier], sql.NullString{String: "bodyneedle", Valid: true}, sql.NullString{}))
 		requirements.NoError(s.UpsertFTS(ids[tier], "needle", "bodyneedle", "", "", ""))
+	}
+	sender, err := s.EnsureParticipant("bob@example.test", "Robert", "example.test")
+	requirements.NoError(err)
+	requirements.NoError(s.EnsureConversationParticipant(rooms["cold"], sender, "member"))
+	for _, tier := range []string{"full", "cold"} {
+		requirements.NoError(s.ReplaceMessageRecipientsContext(t.Context(), ids[tier], "from", []int64{sender}, []string{""}))
 	}
 	emailSource, err := s.GetOrCreateSource("gmail", "synthetic:email")
 	requirements.NoError(err)
@@ -144,6 +152,11 @@ func TestConversationPolicySearchDefaultAndIncludeCold(t *testing.T) {
 		query string
 		want  []int64
 	}{
+		{"from:bob@example.test", nil},
+		{"from:bob@example.test include:cold", []int64{ids["cold"]}},
+		{"bodyneedle from:Robert include:cold", []int64{ids["cold"]}},
+		{"from:@example.test | from:nobody include:cold", []int64{ids["cold"]}},
+		{"bodyneedle -from:bob@example.test include:cold", []int64{ids["full"], ids["email"]}},
 		{"subject:needle", []int64{ids["full"], ids["email"]}},
 		{"bodyneedle", []int64{ids["full"], ids["email"]}},
 		{"bodyneedle include:cold", []int64{ids["full"], ids["cold"], ids["email"]}},
@@ -163,6 +176,15 @@ func TestConversationPolicySearchDefaultAndIncludeCold(t *testing.T) {
 			requirements.NoError(err)
 			assertions.Len(messages, len(tc.want))
 			assertions.Equal(count, total)
+			for _, message := range messages {
+				if message.ID == ids["cold"] {
+					assertions.Equal("Robert <bob@example.test>", message.From)
+					assertions.Equal("Robert", message.FromName)
+					assertions.Equal("bob@example.test", message.FromEmail)
+				} else {
+					assertions.Empty(message.FromEmail)
+				}
+			}
 		})
 	}
 }

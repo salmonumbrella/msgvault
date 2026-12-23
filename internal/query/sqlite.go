@@ -2164,7 +2164,7 @@ func (e *SQLiteEngine) buildSearchCriteria(ctx context.Context, q *search.Query,
 		return conditions, args, ""
 	}
 
-	conditions, args = e.appendSQLiteAddressCondition(ctx, conditions, args, q.FromAddrs, "from")
+	conditions, args = e.appendSQLiteSenderConditions(ctx, conditions, args, q.FromAddrs, q.IncludeCold, false)
 	conditions, args = e.appendSQLiteAddressCondition(ctx, conditions, args, q.ToAddrs, "to")
 	conditions, args = e.appendSQLiteAddressCondition(ctx, conditions, args, q.CcAddrs, "cc")
 	conditions, args = e.appendSQLiteAddressCondition(ctx, conditions, args, q.BccAddrs, "bcc")
@@ -2307,7 +2307,7 @@ func (e *SQLiteEngine) appendSQLiteExclusionConditions(
 		return conditions, args
 	}
 
-	conditions, args = e.appendSQLiteExcludeAddressCondition(ctx, conditions, args, excl.FromAddrs, "from")
+	conditions, args = e.appendSQLiteSenderConditions(ctx, conditions, args, excl.FromAddrs, q.IncludeCold, true)
 	conditions, args = e.appendSQLiteExcludeAddressCondition(ctx, conditions, args, excl.ToAddrs, "to")
 	conditions, args = e.appendSQLiteExcludeAddressCondition(ctx, conditions, args, excl.CcAddrs, "cc")
 	conditions, args = e.appendSQLiteExcludeAddressCondition(ctx, conditions, args, excl.BccAddrs, "bcc")
@@ -2396,6 +2396,21 @@ func (e *SQLiteEngine) appendSQLiteExclusionConditions(
 	return conditions, args
 }
 
+func (e *SQLiteEngine) appendSQLiteSenderConditions(
+	ctx context.Context, conditions []string, args []any, addresses []string, includeCold, exclude bool,
+) ([]string, []any) {
+	for _, address := range addresses {
+		matching, senderArgs := store.LexicalSenderMatching(address, e.dialect.UnicodeLowerExpression, e.senderIndex(ctx), includeCold)
+		condition := "m.id IN (" + matching + ")"
+		if exclude {
+			condition = "m.id NOT IN (" + matching + ")"
+		}
+		conditions = append(conditions, condition)
+		args = append(args, senderArgs...)
+	}
+	return conditions, args
+}
+
 func (e *SQLiteEngine) appendSQLiteExcludeAddressCondition(
 	ctx context.Context,
 	conditions []string,
@@ -2404,14 +2419,6 @@ func (e *SQLiteEngine) appendSQLiteExcludeAddressCondition(
 	recipientType string,
 ) ([]string, []any) {
 	if len(addresses) == 0 {
-		return conditions, args
-	}
-	if recipientType == "from" {
-		for _, address := range addresses {
-			matching, senderArgs := search.SenderMatching(address, e.dialect.UnicodeLowerExpression, "messages", "message_recipients", "participants", e.senderIndex(ctx), store.SenderEligibility)
-			conditions = append(conditions, "m.id NOT IN ("+matching+")")
-			args = append(args, senderArgs...)
-		}
 		return conditions, args
 	}
 	parts := make([]string, 0, len(addresses))
@@ -2451,14 +2458,6 @@ func (e *SQLiteEngine) appendSQLiteAddressCondition(
 	recipientType string,
 ) ([]string, []any) {
 	if len(addresses) == 0 {
-		return conditions, args
-	}
-	if recipientType == "from" {
-		for _, address := range addresses {
-			matching, senderArgs := search.SenderMatching(address, e.dialect.UnicodeLowerExpression, "messages", "message_recipients", "participants", e.senderIndex(ctx), store.SenderEligibility)
-			conditions = append(conditions, "m.id IN ("+matching+")")
-			args = append(args, senderArgs...)
-		}
 		return conditions, args
 	}
 	parts := make([]string, 0, len(addresses))
@@ -2872,6 +2871,9 @@ func (e *SQLiteEngine) executeSearchQuery(ctx context.Context, conditions []stri
 // searchResultsSQL selects the result page before loading sender and
 // conversation details. Tests EXPLAIN it to pin the plan.
 func searchResultsSQL(pageSource, whereClause string) string {
+	sender := func(cold, full string) string {
+		return "CASE WHEN " + store.ColdMessageWhere("m") + " THEN " + cold + " ELSE " + full + " END"
+	}
 	return fmt.Sprintf(`
 		SELECT
 			m.id,
@@ -2903,7 +2905,9 @@ func searchResultsSQL(pageSource, whereClause string) string {
 		%s
 		LEFT JOIN conversations conv ON conv.id = m.conversation_id
 		ORDER BY m.sent_at DESC, m.id DESC
-	`, eligibleSenderEmailExpr("p_sender"), eligibleRecipientNameExpr("mr_from", "p_sender"), eligibleParticipantPhoneExpr("p_sender"), pageSource, whereClause, sqliteSenderJoin)
+	`, sender("COALESCE("+identityindex.SenderAddressExpr("mr_from", "p_sender")+", '')", eligibleSenderEmailExpr("p_sender")),
+		sender(recipientNameExpr("mr_from", "p_sender"), eligibleRecipientNameExpr("mr_from", "p_sender")),
+		sender("COALESCE(p_sender.phone_number, '')", eligibleParticipantPhoneExpr("p_sender")), pageSource, whereClause, sqliteSenderJoin)
 }
 
 // MergeFilterIntoQuery combines a MessageFilter context with a search.Query.

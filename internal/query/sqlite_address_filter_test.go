@@ -175,6 +175,7 @@ func TestSearchAddressFiltersDriveFromParticipants(t *testing.T) {
 	for _, q := range []*search.Query{
 		{FromAddrs: []string{"@example.com"}},
 		{FromAddrs: []string{"alice@example.com"}},
+		{FromAddrs: []string{"alice@example.com"}, IncludeCold: true},
 		{ToAddrs: []string{"@company.org"}},
 		{CcAddrs: []string{"dan@other.net"}},
 		{BccAddrs: []string{"@example.com"}},
