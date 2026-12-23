@@ -9377,7 +9377,7 @@ func (m MessageImportSender) Validate() error {
 type MessageImportSource struct {
 	AccountEmail string  `json:"account_email" validate:"required"`
 	DisplayName  *string `json:"display_name,omitzero" validate:"omitempty,max=256"`
-	Identifier   string  `json:"identifier" validate:"required,max=128"`
+	Identifier   string  `json:"identifier" validate:"required,max=266"`
 }
 
 func (m MessageImportSource) Validate() error {

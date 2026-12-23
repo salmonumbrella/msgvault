@@ -60,9 +60,12 @@ func importMacOSCalls(ctx context.Context, client *daemonclient.Client, path, em
 		if errors.Is(err, os.ErrPermission) || sqliteutil.IsSQLitePermissionError(err) {
 			return fmt.Errorf("grant your terminal Full Disk Access in macOS System Settings and restart it: %w", err)
 		}
-		return err
+		return inputNotFoundErr(path, err)
 	}
 	created, existing := 0, 0
+	defer func() {
+		fmt.Fprintf(out, "%d created, %d already archived\n", created, existing)
+	}()
 	for _, req := range requests {
 		result, err := client.ImportMessage(ctx, req)
 		if err != nil {
@@ -74,7 +77,6 @@ func importMacOSCalls(ctx context.Context, client *daemonclient.Client, path, em
 			existing++
 		}
 	}
-	fmt.Fprintf(out, "%d created, %d already archived\n", created, existing)
 	if skipped > 0 {
 		return fmt.Errorf("skipped %d invalid call records", skipped)
 	}

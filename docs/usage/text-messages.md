@@ -496,15 +496,20 @@ Use your own address. It identifies your side of each call and scopes the
 import. Reuse it on later runs to pick up new and edited calls without
 duplicating earlier ones. The “already archived” count includes edits.
 
+The command sends calls to the daemon one at a time. A large history can
+take many minutes with no progress output, even on a rerun. If the import
+stops partway through, you can safely run it again.
+
 The command reads `~/Library/Application Support/CallHistoryDB/CallHistory.storedata`
 and committed changes in its SQLite write-ahead log. Use `--db-path` to read
 another copy. If macOS denies access, grant your terminal Full Disk Access
 in System Settings under Privacy & Security and restart the terminal.
 
-Search for `message_type:macos_call`. A duration alone does not prove that
-someone answered. Only calls with a known direction and an answered flag
-can count toward [contact tiers](people-automation.md). A group identifier
-stays in the call metadata and supplies no participant identities.
+Search for `message_type:macos_call`. For [contact tiers](people-automation.md),
+msgvault uses the duration of outgoing calls and incoming calls that macOS
+marks as answered. A long outgoing call can count even if it reached only
+voicemail. Calls with unknown direction never count. The call metadata
+preserves group identifiers without assigning them to anyone.
 
 ## import-gvoice
 

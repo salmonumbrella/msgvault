@@ -9663,7 +9663,7 @@ components:
           maxLength: 256
           type: string
         identifier:
-          maxLength: 128
+          maxLength: 266
           type: string
       required:
         - identifier

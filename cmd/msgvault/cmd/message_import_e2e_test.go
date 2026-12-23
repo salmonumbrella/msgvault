@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/messageimport"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -38,9 +39,7 @@ const messageImportE2EBody = `{
   }
 }`
 
-func newMessageImportE2EServer(t *testing.T) *api.Server {
-	t.Helper()
-	st := testutil.NewTestStore(t)
+func newMessageImportE2EServer(st *store.Store, apiKey string) *api.Server {
 	adapter := &storeAPIAdapter{
 		store: st,
 		messageImporter: messageimport.NewImporter(st, messageimport.Hooks{
@@ -48,7 +47,7 @@ func newMessageImportE2EServer(t *testing.T) *api.Server {
 			RefreshCache:     func(context.Context, string) error { return nil },
 		}),
 	}
-	return api.NewServer(&config.Config{Server: config.ServerConfig{}}, adapter, nil, slog.New(slog.DiscardHandler))
+	return api.NewServer(&config.Config{Server: config.ServerConfig{APIKey: apiKey}}, adapter, nil, slog.New(slog.DiscardHandler))
 }
 
 func postMessageImport(t *testing.T, srv *api.Server, body string, wantCode int) api.MessageImportResponse {
@@ -74,7 +73,7 @@ func getJSON(t *testing.T, srv *api.Server, path string, into any) {
 
 func TestMessageImportAPIToStoreArchivesAndUpdatesOneMessage(t *testing.T) {
 	assert := assert.New(t)
-	srv := newMessageImportE2EServer(t)
+	srv := newMessageImportE2EServer(testutil.NewTestStore(t), "")
 
 	created := postMessageImport(t, srv, messageImportE2EBody, http.StatusCreated)
 	assert.Equal(messageimport.StatusCreated, created.Status)

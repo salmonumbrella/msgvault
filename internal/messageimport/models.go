@@ -23,7 +23,7 @@ const (
 	// that has no email or phone. See senderIdentifier for its values.
 	SenderIdentifierType = "message_import"
 
-	maxSourceIdentifierChars  = 128
+	maxSourceIdentifierChars  = 266
 	maxSourceDisplayNameChars = 256
 	maxExternalIDChars        = 256
 	maxMessageTypeChars       = 64
@@ -49,7 +49,7 @@ type MessageImportRequest struct {
 type Request = MessageImportRequest
 
 type MessageImportSource struct {
-	Identifier   string `json:"identifier" maxLength:"128"`
+	Identifier   string `json:"identifier" maxLength:"266"`
 	DisplayName  string `json:"display_name,omitempty" maxLength:"256"`
 	AccountEmail string `json:"account_email" format:"email"`
 }

@@ -213,10 +213,10 @@ and identity rules as `message.sender`. Replacing a message replaces its
 To list. Omitting the array clears the list. Earlier participants remain
 members of the conversation.
 
-For an answered call, supply `message.call_connected_seconds` as a positive
+Supply `message.call_connected_seconds` as a positive
 whole number of seconds. Omit it when talk time is unknown. The
 [macOS call importer](text-messages.md#import-macos-calls) uses this field
-for calls with a known direction.
+for outgoing calls and for incoming calls marked as answered.
 
 ## How senders become people
 

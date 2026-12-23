@@ -3,6 +3,7 @@ package macoscalls
 import (
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,7 +21,7 @@ INSERT INTO ZCALLRECORD VALUES
 ('bad','private',0,0,0,NULL,NULL,NULL),
 ('b',1,132.9,0,1,'Peer@example.com',16,NULL),
 ('c',1,NULL,0,0,'2025550123',1,NULL),
-('d',1,122,NULL,1,NULL,NULL,NULL),
+('d',1,122,NULL,1,'+1 (202) 555-0123',NULL,NULL),
 ('e',1,0,0,NULL,NULL,99,NULL)`)
 	require.NoError(t, err)
 	var skipped []int
@@ -35,7 +36,7 @@ INSERT INTO ZCALLRECORD VALUES
 		title   string
 		seconds int32
 	}{
-		{"Outgoing FaceTime video call", 0}, {"Incoming FaceTime audio call", 132}, {"Incoming phone call (Not answered)", 0}, {"call (direction unknown)", 0}, {"Incoming call", 0},
+		{"Outgoing FaceTime video call", 82}, {"Incoming FaceTime audio call", 132}, {"Incoming phone call (Not answered)", 0}, {"call (direction unknown)", 0}, {"Incoming call", 0},
 	} {
 		m := requests[i].Message
 		assert.Equal(t, want.title, m.Title)
@@ -59,5 +60,30 @@ INSERT INTO ZCALLRECORD VALUES
 	unknown := requests[3].Message
 	assert.Empty(t, unknown.Recipients)
 	assert.Equal(t, "unknown", unknown.Sender.ID)
-	assert.Equal(t, "calls:unknown", unknown.Conversation.ExternalID)
+	assert.Equal(t, a.Conversation.ExternalID, unknown.Conversation.ExternalID)
+	assert.Equal(t, "+1 (202) 555-0123", unknown.Metadata["ZADDRESS"])
+	assert.Equal(t, "calls:peer@example.com", requests[1].Message.Conversation.ExternalID)
+	assert.Equal(t, "unknown:e", requests[4].Message.Sender.ID)
+	assert.Equal(t, "Unknown caller", requests[4].Message.Sender.Name)
+}
+
+func TestMacOSCallIdentity(t *testing.T) {
+	email := strings.Repeat("a", 64) + "@" + strings.Repeat("b", 63) + ".example.com"
+	row := map[string]any{"ZDATE": int64(1), "ZORIGINATED": int64(0), "ZUNIQUE_ID": "first", "ZNAME": "Caller"}
+	first, bad := message(row, email)
+	require.Empty(t, bad)
+	assert.Equal(t, "Caller", first.Message.Sender.Name)
+	row["ZUNIQUE_ID"] = "second"
+	second, bad := message(row, email)
+	require.Empty(t, bad)
+	assert.NotEqual(t, first.Message.Sender.ID, second.Message.Sender.ID)
+	assert.NotEqual(t, first.Message.Conversation.ExternalID, second.Message.Conversation.ExternalID)
+
+	for field, want := range map[string]string{"ZUNIQUE_ID": "message.external_id", "ZNAME": "message.sender.name", "ZADDRESS": "message.conversation.external_id"} {
+		old := row[field]
+		row[field] = strings.Repeat("private", 50)
+		_, bad := message(row, email)
+		assert.Equal(t, want, bad)
+		row[field] = old
+	}
 }

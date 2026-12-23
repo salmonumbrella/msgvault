@@ -50,7 +50,8 @@ By default, preview lists two tiers:
 - **Tier 2.** Messages both ways and three days of contact in the last year, or
   repeated meetings.
 
-An answered Synctech, Google Voice, or macOS call of at least two minutes counts as one
+A Synctech, Google Voice, or [macOS call](text-messages.md#import-macos-calls)
+with at least two minutes of connected time counts as one
 message each way, so someone you mostly phone appears here too; `explain` shows
 those calls on their own line. Each preview row shows the rule that matched the
 person, whether they are already tracked, and the latest day that counted

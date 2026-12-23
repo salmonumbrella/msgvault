@@ -5,7 +5,6 @@ import (
 	"math"
 	"strings"
 	"time"
-	"unicode"
 
 	"go.kenn.io/msgvault/internal/apiimport"
 	"go.kenn.io/msgvault/internal/messageimport"
@@ -24,9 +23,6 @@ func number(v any) (float64, bool) {
 func message(row map[string]any, email string) (messageimport.Request, string) {
 	var req messageimport.Request
 	id, _ := row["ZUNIQUE_ID"].(string)
-	if apiimport.ValidateBoundedRequired("id", strings.TrimSpace(id), 256) != nil {
-		return req, "ZUNIQUE_ID"
-	}
 	date, ok := number(row["ZDATE"])
 	// Keep the timestamp in the four-digit year range accepted by the API.
 	if !ok || date < -63113904000 || date >= 252423993600 {
@@ -39,22 +35,20 @@ func message(row map[string]any, email string) (messageimport.Request, string) {
 	address, _ := row["ZADDRESS"].(string)
 	address = strings.TrimSpace(address)
 	name, _ := row["ZNAME"].(string)
-	if apiimport.ValidateBoundedOptional("name", strings.TrimSpace(name), 256) != nil {
-		return req, "ZNAME"
-	}
 	peer := messageimport.MessageImportSender{Name: name}
+	missingAddress := address == ""
 	if phone, err := apiimport.NormalizePhone("address", address); err == nil {
-		peer.Phone = phone
+		address, peer.Phone = phone, phone
 	} else if mail, err := apiimport.NormalizeEmail("address", address); err == nil {
-		peer.Email = mail
+		address, peer.Email = mail, mail
 	} else if address != "" {
 		peer.ID = address
 	} else {
-		address = "unknown"
-		peer.ID, peer.Name = address, "Unknown caller"
-	}
-	if apiimport.ValidateBoundedRequired("conversation", "calls:"+address, 256) != nil || apiimport.ValidateBoundedOptional("id", peer.ID, 200) != nil || strings.IndexFunc(peer.ID, unicode.IsControl) >= 0 {
-		return req, "ZADDRESS"
+		address = "unknown:" + strings.TrimSpace(id)
+		peer.ID = address
+		if strings.TrimSpace(name) == "" {
+			peer.Name = "Unknown caller"
+		}
 	}
 	account := messageimport.MessageImportSender{Email: email}
 	req.Source = messageimport.MessageImportSource{Identifier: "macos-calls:" + email, AccountEmail: email}
@@ -74,7 +68,6 @@ func message(row map[string]any, email string) (messageimport.Request, string) {
 	case 16:
 		kind = "FaceTime audio call"
 	}
-	m.Sender = peer
 	originated, directed := number(row["ZORIGINATED"])
 	answered, hasAnswer := number(row["ZANSWERED"])
 	switch {
@@ -83,20 +76,34 @@ func message(row map[string]any, email string) (messageimport.Request, string) {
 		m.Sender = account
 		m.Recipients = []messageimport.MessageImportSender{peer}
 	case directed && originated == 0:
+		m.Sender = peer
 		m.Title = "Incoming " + kind
 		m.Recipients = []messageimport.MessageImportSender{account}
 		if hasAnswer && answered == 0 && duration == 0 {
 			m.Title += " (Not answered)"
 		}
 	default:
+		m.Sender = messageimport.MessageImportSender{ID: "unknown", Name: "Unknown caller"}
+		if missingAddress {
+			m.Sender.ID = peer.ID
+		}
 		m.Title = kind + " (direction unknown)"
 	}
 	if known {
 		m.BodyText = fmt.Sprintf("Duration: %g seconds", duration)
 	}
-	if len(m.Recipients) > 0 && answered == 1 && duration >= 1 {
+	if duration >= 1 && directed && (originated == 1 || (originated == 0 && answered == 1)) {
 		m.CallConnectedSeconds = new(int32(duration))
 	}
 
-	return req, ""
+	normalized, err := req.Normalize()
+	if err != nil {
+		detail, ok := apiimport.ValidationDetail(err)
+		if !ok {
+			return req, "message"
+		}
+		field, _, _ := strings.Cut(detail, " ")
+		return req, field
+	}
+	return messageimport.Request{Source: normalized.Source, Message: normalized.Message}, ""
 }

@@ -3,7 +3,8 @@ package cmd
 import (
 	"bytes"
 	"database/sql"
-	"log/slog"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
@@ -11,10 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/api"
-	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
-	"go.kenn.io/msgvault/internal/messageimport"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -24,15 +22,10 @@ func TestMacOSCallsToRemoteArchive(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	st := testutil.NewTestStore(t)
-	cfg := config.NewDefaultConfig()
-	cfg.HomeDir = t.TempDir()
-	cfg.Data.DataDir = cfg.HomeDir
-	cfg.Analytics.AutoBuildCache = false
-	cfg.Server.APIKey = "synthetic-owner-key"
-	adapter := &storeAPIAdapter{messageImporter: messageimport.NewImporter(st, messageimport.Hooks{}), store: st, config: cfg, logger: slog.New(slog.DiscardHandler)}
-	server := httptest.NewServer(api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: adapter, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: adapter.logger, OperationGate: api.NewSerialOperationGate()}).Router())
+	const key = "synthetic-owner-key"
+	server := httptest.NewServer(newMessageImportE2EServer(st, key).Router())
 	defer server.Close()
-	client, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: cfg.Server.APIKey, AllowInsecure: true})
+	client, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: key, AllowInsecure: true})
 	require.NoError(err)
 	path := filepath.Join(t.TempDir(), "calls.db")
 	db, err := sql.Open("sqlite3", path)
@@ -40,7 +33,7 @@ func TestMacOSCallsToRemoteArchive(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	_, err = db.ExecContext(t.Context(), `PRAGMA journal_mode=WAL;
 CREATE TABLE ZCALLRECORD(ZUNIQUE_ID,ZDATE TIMESTAMP,ZADDRESS,ZORIGINATED,ZDURATION,ZANSWERED);
-INSERT INTO ZCALLRECORD VALUES ('a',700000000,'peer@example.com',1,75,1),('b',700000001,'peer@example.com',0,0,0)`)
+INSERT INTO ZCALLRECORD VALUES ('a',700000000,'peer@example.com',1,75,0),('b',700000001,'peer@example.com',0,0,0)`)
 	require.NoError(err)
 	require.FileExists(path + "-wal")
 	run := func(want string) {
@@ -90,4 +83,29 @@ WHERE r.recipient_type='to' AND m.source_message_id=?`), key).Scan(&id, &sender,
 	assert.Contains(out.String(), "row 3: invalid ZDATE")
 	assert.NotContains(out.String(), "private")
 	assert.Contains(out.String(), "1 created")
+
+	var sent int
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent++
+		if sent == 2 {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		server.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer failing.Close()
+	client, err = daemonclient.New(daemonclient.Config{URL: failing.URL, APIKey: key, AllowInsecure: true})
+	require.NoError(err)
+	out.Reset()
+	require.Error(importMacOSCalls(t.Context(), client, path, "user@example.com", &out, io.Discard))
+	assert.Equal("0 created, 1 already archived\n", out.String())
+}
+
+func TestMacOSCallsMissingDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.db")
+	err := importMacOSCalls(t.Context(), nil, path, "user@example.com", io.Discard, io.Discard)
+	require.Error(t, err)
+	got := classifyCLIError(newImportMacOSCallsCmd(), err)
+	assert.Equal(t, "file_not_found", got.Code)
+	assert.Empty(t, got.Hint)
 }
