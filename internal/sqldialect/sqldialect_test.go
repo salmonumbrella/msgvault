@@ -34,7 +34,8 @@ func TestEscapeTSQueryTerm(t *testing.T) {
 	}{
 		{"plain", "invoice", []string{"invoice"}},
 		{"mixed", "新しいiPhone", []string{"新", "し", "い", "iPhone"}},
-		{"thai", "ไทย", []string{"ไ", "ท", "ย"}},
+		{"marks", "่ที่ກິកា", []string{"ที่", "ກິ", "កា"}},
+		{"prolonged_sound", "スーパーSALE", []string{"ス", "ー", "パ", "ー", "SALE"}},
 		{"unicode_kept", "café", []string{"café"}},
 		{"strip_meta_inline", "in&voice|!", []string{"in", "voice"}},
 		{"whitespace_splits", "hello world", []string{"hello", "world"}},
@@ -132,7 +133,6 @@ func TestSegmentFTSText(t *testing.T) {
 	assert.Equal(t, []int{0, 1, 2, 3, 3, 3, 3, 6, 6, 6, 6, 9}, offsets)
 	assert.Equal(t, text, SegmentFTSText(text))
 	assert.Equal(t, text, SegmentFTSText("่ที่"))
-	assert.Equal(t, []string{"ที่", "ກິ", "កា"}, EscapeTSQueryTerm("่ที่ກິកា"))
 	marked, _ := FoldFTSText("ที่ກິកា")
 	assert.Equal(t, "ที่ ກິ កា", marked)
 	folded, mapping := FoldFTSText("A東京B")
