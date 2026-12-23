@@ -156,18 +156,19 @@ func TestLoopWalkExcludesUnsentReplies(t *testing.T) {
 	require.NoError(f.Store.EnsureConversationParticipant(conversation, friend, "member"))
 	var question int64
 	for i, message := range []struct {
-		kind, body string
-		sender     int64
-		fromMe     bool
+		kind, body   string
+		sender       int64
+		fromMe, sent bool
 	}{
-		{"sms", "Can you send the contract?", friend, false},
-		{"sms", "Draft reply", owner, true},
+		{"sms", "Can you send the contract?", friend, false, true},
+		{"sms", "Draft reply", owner, true, false},
+		{"discord_call", "Started a call.", owner, true, true},
 	} {
 		id, err := f.Store.PersistMessageContext(t.Context(), &store.MessagePersistData{
 			Message: &store.Message{SourceID: source.ID, ConversationID: conversation, MessageType: message.kind,
 				SourceMessageID: strconv.Itoa(i), SenderID: sql.NullInt64{Int64: message.sender, Valid: true}, IsFromMe: message.fromMe,
 				SentAt: sql.NullTime{Time: loopAgo(time.Duration(5-i) * loopDay), Valid: true},
-				IsSent: sql.NullBool{Bool: i == 0, Valid: true}},
+				IsSent: sql.NullBool{Bool: message.sent, Valid: true}},
 			BodyText: sql.NullString{String: message.body, Valid: true},
 		})
 		require.NoError(err)
@@ -183,7 +184,7 @@ func TestLoopWalkExcludesUnsentReplies(t *testing.T) {
 			ids = append(ids, message.ID)
 		}
 	}
-	assert.Equal([]int64{question}, ids, "the store walk excludes unsent drafts")
+	assert.Equal([]int64{question}, ids, "the store walk excludes unsent drafts and calls")
 }
 
 func TestLoopWalkKeepsSentCopiesThatRetainDraftEvidence(t *testing.T) {
