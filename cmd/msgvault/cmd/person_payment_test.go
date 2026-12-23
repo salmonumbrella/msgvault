@@ -45,15 +45,24 @@ func TestPersonPaymentCommandDecodesStdinStrictly(t *testing.T) {
 	out, err := run(wire, "add", "7")
 	require.NoError(err)
 	assert.JSONEq(`{"id":9}`, out)
-	_, err = run("", "list", "7")
-	require.NoError(err)
-	require.Equal([]string{"POST /api/v1/people/7/payments", "GET /api/v1/people/7/payments"}, requests)
+	for _, step := range []struct{ stdin, verb string }{{"", "list"}, {wire, "edit"}, {"", "retire"}} {
+		args := []string{step.verb, "7"}
+		if step.verb != "list" {
+			args = append(args, "3")
+		}
+		_, err = run(step.stdin, args...)
+		require.NoError(err, step.verb)
+	}
+	require.Equal([]string{"POST /api/v1/people/7/payments", "GET /api/v1/people/7/payments",
+		"PUT /api/v1/people/7/payments/3", "DELETE /api/v1/people/7/payments/3"}, requests)
 	assert.JSONEq(wire, bodies[0])
+	assert.JSONEq(wire, bodies[2])
+	assert.Equal([]string{"", ""}, []string{bodies[1], bodies[3]}, "list and retire send no body")
 
 	for name, stdin := range map[string]string{"unknown member": `{"` + cliPaymentSentinels[1] + `":1}`, "trailing value": wire + wire} {
 		out, err := run(stdin, "add", "7")
 		require.ErrorContains(err, "standard input must hold exactly one JSON payment object", name)
 		assertNoCLIPaymentValues(t, out+err.Error())
 	}
-	assert.Len(requests, 2, "refused input never reaches the daemon")
+	assert.Len(requests, 4, "refused input never reaches the daemon")
 }

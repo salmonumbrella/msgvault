@@ -235,7 +235,7 @@ func (s *Store) insertPersonPaymentTx(ctx context.Context, tx *loggedTx, uid str
 	if input.ValidFrom != nil {
 		validFrom = *input.ValidFrom
 	}
-	instructions, err := json.Marshal(input.Instructions, json.Deterministic(true))
+	instructions, err := json.Marshal(input.Instructions)
 	if err != nil {
 		return 0, fmt.Errorf("encode payment instructions: %w", err)
 	}

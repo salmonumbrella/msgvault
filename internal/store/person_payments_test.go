@@ -138,6 +138,8 @@ func TestPersonPaymentRefusesInvalidInputWithoutEchoingIt(t *testing.T) {
 	}
 	_, err = st.WritePersonPaymentContext(ctx, person.ID, 0, &store.PersonPaymentInput{MessageID: messageID, Instructions: wirePayment, ValidFrom: &lateValidFrom})
 	require.EqualError(t, err, "invalid payment record: valid_from must fall in the years 1 through 9999")
+	_, err = st.WritePersonPaymentContext(ctx, person.ID, 0, nil)
+	require.ErrorIs(t, err, store.ErrPaymentInput, "retire without a version")
 	assert.Equal(t, before, versions(), "refused input writes no version")
 }
 
@@ -193,7 +195,7 @@ func TestPersonPaymentListWithheldWhenReceiptFails(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'receipt blocked'); END`)
 	require.NoError(t, err)
 	versions, err := st.ListPersonPaymentsContext(ctx, person.ID)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "receipt blocked")
 	assert.Nil(t, versions)
 }
 

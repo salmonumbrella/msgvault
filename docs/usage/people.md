@@ -553,9 +553,10 @@ subsets, the analytics cache, and the SQL that MCP and agents can run never
 include them. Each `list` records a read receipt (person, time, count)
 and returns nothing if it cannot. Backups copy the records like Notes and never
 print them. The cited messages still hold the same details. The owner's own SQL
-is privileged and, like direct database access, outside the read audit. Merges
-move the records to the survivor; deleting a person removes their payment
-history.
+is privileged and, like direct database access, outside the read audit; the
+owner can read the receipts with it. Merges move the records to the survivor.
+Versions added, rather than edited, while two people were merged stay with the
+survivor after a split. Deleting a person removes their payment history.
 
 ## Record employment and relationships
 

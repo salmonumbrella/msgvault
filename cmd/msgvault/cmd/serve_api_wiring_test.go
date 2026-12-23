@@ -334,6 +334,25 @@ func TestStoreAPIAdapterServesPersonTracking(t *testing.T) {
 	assert.Contains(t, response.Body.String(), `"tracked":true`)
 }
 
+func TestStoreAPIAdapterServesPersonPayments(t *testing.T) {
+	require := require.New(t)
+	st := testutil.NewTestStore(t)
+	person, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Synthetic Payee"})
+	require.NoError(err)
+
+	srv := api.NewServerWithOptions(api.ServerOptions{
+		Config: &config.Config{}, Store: &storeAPIAdapter{store: st},
+		Logger: slog.New(slog.DiscardHandler),
+	})
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		fmt.Sprintf("/api/v1/people/%d/payments", person.ID), nil)
+	response := httptest.NewRecorder()
+	srv.Router().ServeHTTP(response, request)
+
+	require.Equal(http.StatusOK, response.Code, response.Body.String())
+	assert.JSONEq(t, `{"versions":[]}`, response.Body.String())
+}
+
 func TestStoreAPIAdapterServesPersonRelationshipRoutes(t *testing.T) {
 	requirements := require.New(t)
 	st := testutil.NewTestStore(t)
