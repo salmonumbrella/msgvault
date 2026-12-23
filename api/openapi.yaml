@@ -19882,7 +19882,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.118.0
+  version: 5.119.0
 openapi: 3.1.0
 paths:
   /api/ping:
@@ -36869,6 +36869,11 @@ paths:
           schema:
             format: int64
             type: integer
+        - description: Exclude messages in the seed conversation
+          in: query
+          name: exclude_conversation
+          schema:
+            type: boolean
         - description: Maximum number of rows to return
           in: query
           name: limit

@@ -1646,6 +1646,9 @@ type FindSimilarMessagesQuery struct {
 	// MessageID Seed message ID
 	MessageID int64 `json:"message_id"`
 
+	// ExcludeConversation Exclude messages in the seed conversation
+	ExcludeConversation *bool `json:"exclude_conversation,omitempty"`
+
 	// Limit Maximum number of rows to return
 	Limit *int64 `json:"limit,omitempty"`
 

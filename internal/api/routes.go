@@ -1168,6 +1168,7 @@ func rawRouteParameters(operationID string) []*huma.Param {
 	case "findSimilarMessages":
 		return []*huma.Param{
 			queryRequiredIntegerParam("message_id", "Seed message ID"),
+			queryBooleanParam("exclude_conversation", "Exclude messages in the seed conversation"),
 			queryIntegerParam(limitParam, "Maximum number of rows to return"),
 			queryStringParam("account", "Account email or configured source identifier", false),
 			queryStringParam("account_scopes", "JSON list of account scopes that intersect, for structured clients", false),

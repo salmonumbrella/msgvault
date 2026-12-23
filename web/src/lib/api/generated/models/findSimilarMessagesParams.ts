@@ -8,6 +8,10 @@ export type FindSimilarMessagesParams = {
    */
   message_id: number;
   /**
+   * Exclude messages in the seed conversation
+   */
+  exclude_conversation?: boolean;
+  /**
    * Maximum number of rows to return
    */
   limit?: number;
