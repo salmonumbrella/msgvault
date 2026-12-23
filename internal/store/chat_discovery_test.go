@@ -188,6 +188,7 @@ func TestChatDiscoveryRejectsInvalidQueryAndCancellation(t *testing.T) {
 	for _, q := range []store.ChatDiscoveryQuery{
 		{Query: " "}, {Query: "%_"}, {Query: strings.Repeat("a", 257)},
 		{Query: "a b c d e f g h i j k l m n o p q"}, {Query: "name", Limit: -1},
+		{Query: "a b c d e f g h i j k l m n o p İa"},
 		{Query: "name", Limit: 101}, {Query: "name", SourceID: -1},
 	} {
 		_, err := st.SearchChatsContext(t.Context(), q)

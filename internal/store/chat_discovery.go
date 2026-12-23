@@ -64,7 +64,7 @@ func ValidateChatDiscoveryQuery(q ChatDiscoveryQuery) error {
 	if !utf8.ValidString(q.Query) || len(q.Query) > 256 {
 		return fmt.Errorf("query must be valid UTF-8 and at most 256 bytes: %w", ErrInvalidChatDiscoveryQuery)
 	}
-	tokens := uniqueChatTokens(q.Query)
+	tokens := uniqueChatTokens(stripChatAccents(q.Query))
 	if len(tokens) == 0 || len(tokens) > 16 {
 		return fmt.Errorf("query must contain between 1 and 16 unique name tokens: %w", ErrInvalidChatDiscoveryQuery)
 	}
@@ -113,7 +113,6 @@ func stripChatAccents(value string) string {
 }
 
 func (c *rankedChat) match(value string, query, exactQuery []string) {
-	exact := slices.Equal(directoryTokens(value), exactQuery)
 	tokens := directoryTokens(stripChatAccents(value))
 	matched := 0
 	for index, token := range query {
@@ -125,6 +124,7 @@ func (c *rankedChat) match(value string, query, exactQuery []string) {
 	if matched == 0 {
 		return
 	}
+	exact := slices.Equal(directoryTokens(value), exactQuery)
 	c.names[value] = struct{}{}
 	if c.bestName == "" || (exact && c.result.MatchKind != "exact") ||
 		(exact == (c.result.MatchKind == "exact") && (matched > c.best || (matched == c.best && value < c.bestName))) {
