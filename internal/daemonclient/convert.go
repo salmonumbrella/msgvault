@@ -298,6 +298,22 @@ func cliHybridSearchFromGenerated(resp generated.HybridSearchResponse) (*CLIHybr
 	}, nil
 }
 
+func messageParticipantsFromGenerated(from *int64, to, cc, bcc []generated.ParticipantDisplay) store.MessageParticipants {
+	convert := func(values []generated.ParticipantDisplay) []store.ParticipantDisplay {
+		var out []store.ParticipantDisplay
+		for _, v := range values {
+			out = append(out, store.ParticipantDisplay{ParticipantID: v.ParticipantID, Display: v.Display})
+		}
+		return out
+	}
+	return store.MessageParticipants{
+		FromParticipantID: int64Value(from),
+		ToParticipants:    convert(to),
+		CcParticipants:    convert(cc),
+		BccParticipants:   convert(bcc),
+	}
+}
+
 func cliHybridSearchResultFromGenerated(item generated.HybridSearchItem) (CLIHybridSearchResult, error) {
 	var sentAt time.Time
 	if item.SentAt != "" {
@@ -316,6 +332,7 @@ func cliHybridSearchResultFromGenerated(item generated.HybridSearchItem) (CLIHyb
 		deletedAt = &parsed
 	}
 	out := CLIHybridSearchResult{
+		MessageParticipants: messageParticipantsFromGenerated(item.FromParticipantID, item.ToParticipants, item.CcParticipants, item.BccParticipants),
 		Message: query.MessageSummary{
 			ID:                item.ID,
 			SourceID:          int64Value(item.SourceID),
@@ -385,6 +402,7 @@ func queryAddressesFromStrings(addresses []string) []query.Address {
 
 func queryMessageSummaryFromGenerated(msg generated.CLIQueryMessageSummary) query.MessageSummary {
 	return query.MessageSummary{
+		MessageParticipants:  messageParticipantsFromGenerated(msg.FromParticipantID, msg.ToParticipants, msg.CcParticipants, msg.BccParticipants),
 		ID:                   msg.ID,
 		SourceID:             int64Value(msg.SourceID),
 		SourceMessageID:      msg.SourceMessageID,

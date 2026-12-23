@@ -146,6 +146,7 @@ func TestSearchDiscoverabilityBuiltCLI(t *testing.T) {
 		assert.NotEqual(json.Number(strconv.FormatInt(ids[2], 10)), result["id"], "exclude the message whose attachment does not match")
 	}
 	assert.Equal([]any{"plan.pdf"}, fts[0]["attachment_names"])
+	assert.Equal(json.Number(strconv.FormatInt(alex, 10)), fts[0]["from_participant_id"])
 	// Isolated command roots don't prove the packaged alias and thread command can read through the daemon.
 	out = run("show", strconv.FormatInt(ids[0], 10), "--body-only")
 	assert.Contains(out, "Reply 0")
@@ -171,6 +172,7 @@ func TestSearchDiscoverabilityBuiltCLI(t *testing.T) {
 		}
 		assert.Equal(json.Number(strconv.FormatInt(conv, 10)), semantic.Results[0]["conversation_id"])
 		assert.Equal([]any{"plan.pdf"}, semantic.Results[0]["attachment_names"])
+		assert.Equal(json.Number(strconv.FormatInt(alex, 10)), semantic.Results[0]["from_participant_id"])
 		// This boundary check proves after: reaches retrieval before ranking.
 		out = run("search", "project plan after:2026-01-01", "--mode", mode, "--json")
 		decode(out, &semantic)

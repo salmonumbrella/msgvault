@@ -2546,6 +2546,7 @@ func (s *Server) handleCLISearch(w http.ResponseWriter, r *http.Request) {
 		}
 		for i := range results {
 			if item, ok := metadata[results[i].ID]; ok {
+				results[i].MessageParticipants = item.MessageParticipants
 				results[i].AttachmentNames = item.AttachmentNames
 				results[i].MatchSnippet = item.MatchSnippet
 			}

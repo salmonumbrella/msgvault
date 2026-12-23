@@ -103,3 +103,23 @@ func TestSearchMetadataORExcerpts(t *testing.T) {
 	assert.Empty(metadata[ids[2]].MatchSnippet, "matching one term of a conjunction is not a text match")
 	assert.Contains(metadata[ids[3]].MatchSnippet, "projection meeting")
 }
+
+func TestSearchParticipantSenderPrecedence(t *testing.T) {
+	ctx := t.Context()
+	f := storetest.New(t)
+	id := f.NewMessage().Create(t, f.Store)
+	from := f.EnsureParticipant("from@example.org", "From", "example.org")
+	sender := f.EnsureParticipant("sender@example.org", "Sender", "example.org")
+	require.NoError(t, f.Store.ReplaceMessageRecipientsContext(ctx, id, "from", []int64{from}, nil))
+	_, err := f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET sender_id = ? WHERE id = ?"), sender, id)
+	require.NoError(t, err)
+	ids := []int64{id}
+	metadata, err := f.Store.GetSearchMetadata(ctx, ids, search.Parse("has:attachment"), true)
+	require.NoError(t, err)
+	assert.Equal(t, from, metadata[id].FromParticipantID)
+	summaries, err := f.Store.GetMessagesSummariesByIDsContext(ctx, ids)
+	require.NoError(t, err)
+	require.Len(t, summaries, 1)
+	assert.Equal(t, sender, summaries[0].FromParticipantID)
+	assert.Equal(t, "sender@example.org", summaries[0].FromEmail)
+}

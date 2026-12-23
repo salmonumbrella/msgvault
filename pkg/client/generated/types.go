@@ -953,32 +953,36 @@ type CLIEmbeddingsPlanResponse struct {
 }
 
 type CLIQueryMessageSummary struct {
-	AttachmentCount      int64      `json:"attachment_count"`
-	AttachmentNames      []string   `json:"attachment_names,omitempty"`
-	Bcc                  []Address  `json:"bcc,omitempty"`
-	BodyText             *string    `json:"body_text,omitzero"`
-	Cc                   []Address  `json:"cc,omitempty"`
-	ConversationID       int64      `json:"conversation_id"`
-	ConversationTitle    *string    `json:"conversation_title,omitzero"`
-	DeletedAt            *time.Time `json:"deleted_at,omitempty"`
-	FromEmail            string     `json:"from_email" validate:"required"`
-	FromName             string     `json:"from_name" validate:"required"`
-	FromPhone            *string    `json:"from_phone,omitzero"`
-	HasAttachments       bool       `json:"has_attachments"`
-	HiddenTextPresent    bool       `json:"hidden_text_present"`
-	ID                   int64      `json:"id"`
-	Labels               []string   `json:"labels" validate:"required"`
-	MatchSnippet         *string    `json:"match_snippet,omitzero"`
-	MessageType          *string    `json:"message_type,omitzero"`
-	SentAt               time.Time  `json:"sent_at" validate:"required"`
-	SizeEstimate         int64      `json:"size_estimate"`
-	Snippet              string     `json:"snippet" validate:"required"`
-	SourceConversationID string     `json:"source_conversation_id" validate:"required"`
-	SourceID             *int64     `json:"source_id,omitempty"`
-	SourceMessageID      string     `json:"source_message_id" validate:"required"`
-	Subject              string     `json:"subject" validate:"required"`
-	To                   []Address  `json:"to,omitempty"`
-	WebURL               *string    `json:"web_url,omitzero"`
+	AttachmentCount      int64                `json:"attachment_count"`
+	AttachmentNames      []string             `json:"attachment_names,omitempty"`
+	Bcc                  []Address            `json:"bcc,omitempty"`
+	BccParticipants      []ParticipantDisplay `json:"bcc_participants,omitempty"`
+	BodyText             *string              `json:"body_text,omitzero"`
+	Cc                   []Address            `json:"cc,omitempty"`
+	CcParticipants       []ParticipantDisplay `json:"cc_participants,omitempty"`
+	ConversationID       int64                `json:"conversation_id"`
+	ConversationTitle    *string              `json:"conversation_title,omitzero"`
+	DeletedAt            *time.Time           `json:"deleted_at,omitempty"`
+	FromEmail            string               `json:"from_email" validate:"required"`
+	FromName             string               `json:"from_name" validate:"required"`
+	FromParticipantID    *int64               `json:"from_participant_id,omitempty"`
+	FromPhone            *string              `json:"from_phone,omitzero"`
+	HasAttachments       bool                 `json:"has_attachments"`
+	HiddenTextPresent    bool                 `json:"hidden_text_present"`
+	ID                   int64                `json:"id"`
+	Labels               []string             `json:"labels" validate:"required"`
+	MatchSnippet         *string              `json:"match_snippet,omitzero"`
+	MessageType          *string              `json:"message_type,omitzero"`
+	SentAt               time.Time            `json:"sent_at" validate:"required"`
+	SizeEstimate         int64                `json:"size_estimate"`
+	Snippet              string               `json:"snippet" validate:"required"`
+	SourceConversationID string               `json:"source_conversation_id" validate:"required"`
+	SourceID             *int64               `json:"source_id,omitempty"`
+	SourceMessageID      string               `json:"source_message_id" validate:"required"`
+	Subject              string               `json:"subject" validate:"required"`
+	To                   []Address            `json:"to,omitempty"`
+	ToParticipants       []ParticipantDisplay `json:"to_participants,omitempty"`
+	WebURL               *string              `json:"web_url,omitzero"`
 }
 
 func (c CLIQueryMessageSummary) Validate() error {
@@ -990,10 +994,24 @@ func (c CLIQueryMessageSummary) Validate() error {
 			}
 		}
 	}
+	for i, item := range c.BccParticipants {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("BccParticipants[%d]", i), err)
+			}
+		}
+	}
 	for i, item := range c.Cc {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Cc[%d]", i), err)
+			}
+		}
+	}
+	for i, item := range c.CcParticipants {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("CcParticipants[%d]", i), err)
 			}
 		}
 	}
@@ -1025,6 +1043,13 @@ func (c CLIQueryMessageSummary) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("To[%d]", i), err)
+			}
+		}
+	}
+	for i, item := range c.ToParticipants {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("ToParticipants[%d]", i), err)
 			}
 		}
 	}
@@ -6904,36 +6929,54 @@ func (h HybridGenerationSummary) Validate() error {
 }
 
 type HybridSearchItem struct {
-	AttachmentCount   *int64              `json:"attachment_count,omitempty"`
-	AttachmentNames   []string            `json:"attachment_names,omitempty"`
-	Bcc               []string            `json:"bcc,omitempty"`
-	Cc                []string            `json:"cc,omitempty"`
-	ConversationID    *int64              `json:"conversation_id,omitempty"`
-	DeletedAt         *string             `json:"deleted_at,omitzero"`
-	From              string              `json:"from" validate:"required"`
-	FromEmail         *string             `json:"from_email,omitzero"`
-	FromName          *string             `json:"from_name,omitzero"`
-	FromPhone         *string             `json:"from_phone,omitzero"`
-	HasAttachments    bool                `json:"has_attachments"`
-	HiddenTextPresent bool                `json:"hidden_text_present"`
-	ID                int64               `json:"id"`
-	Labels            []string            `json:"labels" validate:"required"`
-	Matches           []HybridSearchMatch `json:"matches,omitempty"`
-	MatchesTruncated  *bool               `json:"matches_truncated,omitempty"`
-	MessageType       *string             `json:"message_type,omitzero"`
-	Recipients        *MessageRecipients  `json:"recipients,omitempty"`
-	Score             *ScoreBreakdown     `json:"score,omitempty"`
-	SentAt            string              `json:"sent_at" validate:"required"`
-	SizeBytes         int64               `json:"size_bytes"`
-	Snippet           string              `json:"snippet" validate:"required"`
-	SourceID          *int64              `json:"source_id,omitempty"`
-	SourceMessageID   *string             `json:"source_message_id,omitzero"`
-	Subject           string              `json:"subject" validate:"required"`
-	To                []string            `json:"to" validate:"required"`
+	AttachmentCount   *int64               `json:"attachment_count,omitempty"`
+	AttachmentNames   []string             `json:"attachment_names,omitempty"`
+	Bcc               []string             `json:"bcc,omitempty"`
+	BccParticipants   []ParticipantDisplay `json:"bcc_participants,omitempty"`
+	Cc                []string             `json:"cc,omitempty"`
+	CcParticipants    []ParticipantDisplay `json:"cc_participants,omitempty"`
+	ConversationID    *int64               `json:"conversation_id,omitempty"`
+	DeletedAt         *string              `json:"deleted_at,omitzero"`
+	From              string               `json:"from" validate:"required"`
+	FromEmail         *string              `json:"from_email,omitzero"`
+	FromName          *string              `json:"from_name,omitzero"`
+	FromParticipantID *int64               `json:"from_participant_id,omitempty"`
+	FromPhone         *string              `json:"from_phone,omitzero"`
+	HasAttachments    bool                 `json:"has_attachments"`
+	HiddenTextPresent bool                 `json:"hidden_text_present"`
+	ID                int64                `json:"id"`
+	Labels            []string             `json:"labels" validate:"required"`
+	Matches           []HybridSearchMatch  `json:"matches,omitempty"`
+	MatchesTruncated  *bool                `json:"matches_truncated,omitempty"`
+	MessageType       *string              `json:"message_type,omitzero"`
+	Recipients        *MessageRecipients   `json:"recipients,omitempty"`
+	Score             *ScoreBreakdown      `json:"score,omitempty"`
+	SentAt            string               `json:"sent_at" validate:"required"`
+	SizeBytes         int64                `json:"size_bytes"`
+	Snippet           string               `json:"snippet" validate:"required"`
+	SourceID          *int64               `json:"source_id,omitempty"`
+	SourceMessageID   *string              `json:"source_message_id,omitzero"`
+	Subject           string               `json:"subject" validate:"required"`
+	To                []string             `json:"to" validate:"required"`
+	ToParticipants    []ParticipantDisplay `json:"to_participants,omitempty"`
 }
 
 func (h HybridSearchItem) Validate() error {
 	var errors runtime.ValidationErrors
+	for i, item := range h.BccParticipants {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("BccParticipants[%d]", i), err)
+			}
+		}
+	}
+	for i, item := range h.CcParticipants {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("CcParticipants[%d]", i), err)
+			}
+		}
+	}
 	if err := typesValidator.Var(h.Labels, "required"); err != nil {
 		errors = errors.Append("Labels", err)
 	}
@@ -6963,6 +7006,13 @@ func (h HybridSearchItem) Validate() error {
 	}
 	if err := typesValidator.Var(h.To, "required"); err != nil {
 		errors = errors.Append("To", err)
+	}
+	for i, item := range h.ToParticipants {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("ToParticipants[%d]", i), err)
+			}
+		}
 	}
 	if len(errors) == 0 {
 		return nil
@@ -11489,6 +11539,15 @@ func (p ParticipantContextSummaryHTTPResponse) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type ParticipantDisplay struct {
+	Display       string `json:"display" validate:"required"`
+	ParticipantID int64  `json:"participant_id"`
+}
+
+func (p ParticipantDisplay) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
 type ParticipantSearchHTTPResponse struct {

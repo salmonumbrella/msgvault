@@ -3,18 +3,22 @@
  */
 import type { HybridSearchMatch } from "./hybridSearchMatch";
 import type { MessageRecipients } from "./messageRecipients";
+import type { ParticipantDisplay } from "./participantDisplay";
 import type { ScoreBreakdown } from "./scoreBreakdown";
 
 export interface HybridSearchItem {
   attachment_count?: number;
   attachment_names?: string[];
   bcc?: string[];
+  bcc_participants?: ParticipantDisplay[];
   cc?: string[];
+  cc_participants?: ParticipantDisplay[];
   conversation_id?: number;
   deleted_at?: string;
   from: string;
   from_email?: string;
   from_name?: string;
+  from_participant_id?: number;
   from_phone?: string;
   has_attachments: boolean;
   hidden_text_present: boolean;
@@ -33,5 +37,6 @@ export interface HybridSearchItem {
   source_message_id?: string;
   subject: string;
   to: string[];
+  to_participants?: ParticipantDisplay[];
   [key: string]: unknown;
 }

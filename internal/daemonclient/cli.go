@@ -241,6 +241,7 @@ type CLIHybridGeneration struct {
 }
 
 type CLIHybridSearchResult struct {
+	store.MessageParticipants
 	Message          query.MessageSummary
 	AttachmentCount  *int64
 	ID               int64

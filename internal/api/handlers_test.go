@@ -9618,6 +9618,38 @@ func TestHandleSourceStatusPaused(t *testing.T) {
 	assert.Equal("paused", string(runs.Runs[0].State))
 }
 
+func TestCLISearchChatParticipants(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	_, id, err := testutil.CreateIndexedSourceMessage(ctx, st, "archive@example.org", "chat-1", "needle", "needle context")
+	require.NoError(t, err)
+	sender, err := st.EnsureParticipantByIdentifierContext(ctx, "discord", "sender", "Alex")
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, st.Rebind("UPDATE messages SET message_type = 'chat', sender_id = ? WHERE id = ?"), sender, id)
+	require.NoError(t, err)
+	want := map[string]int64{}
+	for _, role := range []string{"to", "cc", "bcc"} {
+		pid, err := st.EnsureParticipantByIdentifierContext(ctx, "discord", role, role)
+		require.NoError(t, err)
+		require.NoError(t, st.ReplaceMessageRecipientsContext(ctx, id, role, []int64{pid}, []string{role}))
+		want[role+"_participants"] = pid
+	}
+	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{}, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
+	// Cleanup runs after the test context is canceled.
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
+	w := doGet(ctx, srv, "/api/v1/cli/search?q=needle&include_snippet=true")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var response struct{ Results []map[string]any }
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	require.Len(t, response.Results, 1)
+	hit := response.Results[0]
+	assert.Equal(t, "Alex", hit["from_name"])
+	assert.Equal(t, float64(sender), hit["from_participant_id"])
+	for key, pid := range want {
+		assert.Equal(t, []any{map[string]any{"participant_id": float64(pid), "display": strings.TrimSuffix(key, "_participants")}}, hit[key], key)
+	}
+}
+
 func TestCLISearchIncludeSnippetBoolean(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	_, id, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "archive@example.org", "message-1", "Plan", "needle context")

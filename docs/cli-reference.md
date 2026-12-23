@@ -4063,7 +4063,12 @@ indicate unavailable metadata, while `[]` and `0` mean known empty values.
 `attachment_names` lists rows currently available, and `attachment_count` can be
 higher while sync is still writing them. FTS adds `match_snippet` when SQLite
 can produce a query-specific excerpt, and `from_phone` when the sender has a
-phone number. FTS keeps its bare array JSON output,
+phone number. Every mode adds participant IDs you can pass to `person promote`:
+`from_participant_id` for the sender, and `participant_id` with a `display` label
+for each recorded recipient in `to_participants`, `cc_participants`, and
+`bcc_participants`. These fields are omitted when there is nothing to list, and a
+`participant_id` of `0` marks a calendar room that is not linked to an identity
+and has no ID to promote. FTS keeps its bare array JSON output,
 while vector and hybrid keep an object containing `results`. Every JSON result
 also includes the best-effort `hidden_text_present` flag, where `true` means the
 stored HTML likely hides readable text and `false` does not guarantee all text
