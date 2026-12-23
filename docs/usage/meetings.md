@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-11-30"
+last_edited: "2026-12-23"
 title: Meeting Transcripts
 description: Archive call recordings, AI meeting notes, and transcripts from Chatwoot, Omi, Twilio, Bland, Granola, Plaud, Pocket, Circleback, Notion, Hex, Muesli, and Twenty into your searchable local archive.
 ---
@@ -1263,9 +1263,10 @@ setting. A sleeping recorder cannot sync; allow for that when choosing retention
 Archived copies survive Hex's expiry and source deletion. Shutdown or offline
 time beyond retention can lose calls that have never synced.
 
-You can register before the first recording. A missing meetings folder is an
-empty scan; msgvault does not create it or write to Hex storage. Dot-prefixed
-folders are ignored.
+You can register before the first recording: a missing default folder is an
+empty scan. If you set `meetings_dir`, that folder must exist; otherwise
+`add-hex` and sync fail and name the full path. msgvault does not create the
+folder or write to Hex storage. Dot-prefixed folders are ignored.
 
 Scans revisit stopped meetings so edits update the archive:
 
