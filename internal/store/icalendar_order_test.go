@@ -168,17 +168,26 @@ func TestICalendarCancellationDetails(t *testing.T) {
 	const visit = "SEQUENCE:1\r\nDTSTART:20270110T120000Z\r\nSUMMARY:Westbridge inspection\r\nCOMMENT:Parking\r\nDESCRIPTION:Pay at reception\r\n" + organizer
 	invite := calendarDocument("REQUEST", "DTSTAMP:20270101T120000Z\r\n"+visit)
 	cancel := calendarDocument("CANCEL", "SEQUENCE:2\r\nCOMMENT:Parking\r\nCOMMENT:Refundable\r\nDESCRIPTION:Request reimbursement by Friday\r\n"+organizer)
-	t.Run("MIME-only cancellation without title", func(t *testing.T) {
+	t.Run("matching invitation comment", func(t *testing.T) {
 		st := newRFC822IDBackfillBackendStore(t)
-		doc := calendarDocument("CANCEL", "SEQUENCE:2\r\nDTSTART:20270110T120000Z\r\n"+organizer)
-		email := strings.Replace(string(inviteEmail(doc)), "METHOD:CANCEL\r\n", "", 1)
-		_, source := persistInviteEmail(t, st, "cancel", []byte(strings.Replace(email, "text/calendar", "text/calendar; method=CANCEL", 1)))
-		persistInviteEmail(t, st, "invite", inviteEmail(invite))
-		ids := emailEvents(t, st, source)
-		require.Len(t, ids, 1)
-		row := calendarRows(t, st, ids[0])[0]
-		assert.Equal(t, "cancelled", row.Event.Status)
-		assert.Equal(t, "Westbridge inspection", row.Subject)
+		source := icsSource(t, st)
+		for _, doc := range [][]byte{
+			calendarDocument("REQUEST", "SEQUENCE:1\r\nDTSTART:20270110T120000Z\r\nCOMMENT:Reimbursement"),
+			calendarDocument("CANCEL", "SEQUENCE:2\r\nCOMMENT:Reimbursement"),
+		} {
+			_, err := importICalendarForTest(t, st, source, doc)
+			require.NoError(t, err)
+		}
+		_, total, err := st.SearchMessagesQueryContext(t.Context(), search.Parse("reimbursement"), 0, 10)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, total)
+	})
+	t.Run("repeated description", func(t *testing.T) {
+		c, err := calevent.MergeICSCancellation(
+			calendarDocument("REQUEST", "SEQUENCE:1\r\nDTSTART:20270110T120000Z\r\nDESCRIPTION:Pay"),
+			calendarDocument("CANCEL", "SEQUENCE:2\r\nDESCRIPTION:Pay\r\nCOMMENT:Refund"), false, 4096)
+		require.NoError(t, err)
+		assert.Equal(t, "Pay\nRefund", c.Description)
 	})
 	for _, tc := range []struct {
 		name                                 string
@@ -265,27 +274,39 @@ func TestICalendarCancellationDetails(t *testing.T) {
 }
 
 func TestICalendarCancellationFirstFill(t *testing.T) {
-	st := newRFC822IDBackfillBackendStore(t)
-	source := icsSource(t, st)
-	for i, doc := range [][]byte{
-		calendarDocument("CANCEL", "SEQUENCE:3"),
-		calendarDocument("REQUEST", "SEQUENCE:2\r\nDTSTART;VALUE=DATE:20270110"),
-		calendarDocument("REQUEST", "SEQUENCE:1\r\nDTSTART;VALUE=DATE:20270110\r\nSUMMARY:Obsolete\r\nATTENDEE:mailto:obsolete@example.com"),
+	invite := calendarDocument("REQUEST", "SEQUENCE:2\r\nDTSTART;VALUE=DATE:20270110")
+	cancel := calendarDocument("CANCEL", "SEQUENCE:3")
+	for _, tc := range []struct {
+		name          string
+		first, second []byte
+	}{
+		{"missing start", cancel, invite},
+		{"same start", calendarDocument("CANCEL", "SEQUENCE:3\r\nDTSTART;VALUE=DATE:20270110"), invite},
+		{"untitled invitation first", invite, cancel},
 	} {
-		result, err := importICalendarForTest(t, st, source, doc)
-		require.NoError(t, err)
-		if i == 2 {
-			require.Equal(t, 1, result.Unchanged)
-		} else {
-			require.Equal(t, 1, result.Changed)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			st := newRFC822IDBackfillBackendStore(t)
+			source := icsSource(t, st)
+			for i, doc := range [][]byte{
+				tc.first, tc.second,
+				calendarDocument("REQUEST", "SEQUENCE:1\r\nDTSTART;VALUE=DATE:20270110\r\nSUMMARY:Obsolete\r\nATTENDEE:mailto:obsolete@example.com"),
+			} {
+				result, err := importICalendarForTest(t, st, source, doc)
+				require.NoError(t, err)
+				if i == 2 {
+					require.Equal(t, 1, result.Unchanged)
+				} else {
+					require.Equal(t, 1, result.Changed)
+				}
+			}
+			ids := emailEvents(t, st, source)
+			require.Len(t, ids, 1)
+			row := calendarRows(t, st, ids[0])[0]
+			assert.Empty(t, row.Subject)
+			assert.Empty(t, row.Event.Attendees)
+			assert.Equal(t, "2027-01-10", row.Event.StartDate)
+		})
 	}
-	ids := emailEvents(t, st, source)
-	require.Len(t, ids, 1)
-	row := calendarRows(t, st, ids[0])[0]
-	assert.Empty(t, row.Subject)
-	assert.Empty(t, row.Event.Attendees)
-	assert.Equal(t, "2027-01-10", row.Event.StartDate)
 }
 
 func TestICalendarCancellationMIMEOnly(t *testing.T) {

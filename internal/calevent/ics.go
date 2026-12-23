@@ -102,14 +102,14 @@ func MergeICSCancellation(stored, incoming []byte, fill bool, limit int) (ICSCom
 	}
 	if fill {
 		stored, incoming = incoming, stored
+	} else if shown, _, err := readStoredICS(stored, "", false); err == nil {
+		// An active invitation's COMMENT was never indexed. Merged calendars fail this read.
+		old.Description = shown.Description
 	}
 	raw := bytes.Join([][]byte{stored, incoming}, []byte("\r\n"))
 	c, _, err := readStoredICS(raw, "", true)
-	if err != nil {
+	if err != nil || (!fill && old.Summary == c.Summary && old.Description == c.Description && old.Location == c.Location && reflect.DeepEqual(old.Event, c.Event)) {
 		return ICSComponent{}, err
-	}
-	if old.Summary == c.Summary && old.Description == c.Description && old.Location == c.Location && reflect.DeepEqual(old.Event, c.Event) {
-		return ICSComponent{}, nil
 	}
 	c.Raw = raw
 	return c, nil
@@ -141,7 +141,7 @@ func readStoredICS(raw []byte, zone string, cancelled bool) (ICSComponent, bool,
 		}
 		if c.Raw == nil {
 			c = components[0]
-			waiting = c.Event.Status == "cancelled" || c.Event.Start == nil || (len(raw) == 0 && strings.TrimSpace(c.Summary) == "")
+			waiting = c.Event.Status == "cancelled" || c.Event.Start == nil
 		} else if err := c.overlay(components[0]); err != nil {
 			return ICSComponent{}, false, err
 		}
@@ -167,8 +167,10 @@ func (c *ICSComponent) overlay(next ICSComponent) error {
 	if strings.TrimSpace(next.Location) != "" {
 		c.Location = next.Location
 	}
-	if strings.TrimSpace(next.Description) != "" && next.Description != c.Description {
-		c.Description = strings.TrimSpace(c.Description + "\n" + next.Description)
+	if d, had := strings.TrimSpace(next.Description), strings.TrimSpace(c.Description); d != had && strings.Contains(d, had) {
+		c.Description = d
+	} else if !strings.Contains(had, d) {
+		c.Description = strings.TrimSpace(c.Description + "\n" + d)
 	}
 	e, n := &c.Event, next.Event
 	if n.Start != nil {
@@ -195,15 +197,12 @@ func (c *ICSComponent) overlay(next ICSComponent) error {
 	if len(n.Recurrence) > 0 {
 		e.Recurrence, e.Kind, e.SeriesProviderID = n.Recurrence, n.Kind, n.SeriesProviderID
 	}
-	seen := make(map[string]bool)
-	for _, a := range e.Attendees {
-		seen[a.Email] = true
-	}
-	for _, a := range n.Attendees {
-		if !seen[a.Email] {
+	existing, seen := len(e.Attendees), make(map[string]bool)
+	for i, a := range slices.Concat(e.Attendees, n.Attendees) {
+		if i >= existing && !seen[a.Email] {
 			e.Attendees = append(e.Attendees, a)
-			seen[a.Email] = true
 		}
+		seen[a.Email] = true
 	}
 	return nil
 }
