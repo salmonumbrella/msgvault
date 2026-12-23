@@ -126,7 +126,7 @@ func TestImportFileSkipsBadLinesAndImportsTheRest(t *testing.T) {
 	require.ErrorIs(skipped[1].err, ErrMalformedRequest)
 	require.ErrorIs(skipped[2].err, ErrValidation)
 	require.ErrorIs(skipped[3].err, ErrValidation)
-	assert.ErrorContains(skipped[4].err, "mutually exclusive")
+	require.ErrorContains(skipped[4].err, "mutually exclusive")
 	assert.Equal(2, countRows(t, st, `SELECT COUNT(*) FROM messages`))
 	assert.Equal(1, countRows(t, st, `SELECT COUNT(*) FROM sync_runs WHERE status = ?`, store.SyncStatusCompleted))
 	assert.Equal(2, countRows(t, st, `SELECT errors_count FROM sync_runs`),
