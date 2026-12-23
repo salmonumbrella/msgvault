@@ -139,14 +139,26 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 	})
 
 	t.Run("malformed additional link", func(t *testing.T) {
-		task, err := client.CreateTask(t.Context(), "msgvault", "bad-extra", taskclient.KataCreate{Title: "Extra link", Metadata: map[string]any{PersonMetadataKey: "person-a", "msgvault.person.person-b": 7}})
-		require.NoError(t, err)
-		listed, err := agenda.List(t.Context(), 1)
-		require.NoError(t, err)
-		require.Len(t, listed.Items, 1)
-		assert.Empty(t, listed.Items[0].OtherPeople)
-		_, err = agenda.Link(t.Context(), 2, task.UID, "")
-		require.ErrorIs(t, err, ErrUnsafePersonMetadata)
+		for i, value := range []any{7, "bounded"} {
+			task, err := client.CreateTask(t.Context(), "msgvault", fmt.Sprintf("bad-extra-%d", i), taskclient.KataCreate{Title: fmt.Sprintf("Extra link %d", i), Metadata: map[string]any{PersonMetadataKey: "person-a", AdditionalPersonKey("person-b"): value}})
+			require.NoError(t, err)
+			listed, err := agenda.List(t.Context(), 1)
+			require.NoError(t, err)
+			require.Len(t, listed.Items, i+1)
+			for _, item := range listed.Items {
+				assert.Empty(t, item.OtherPeople)
+			}
+			_, err = agenda.Link(t.Context(), 2, task.UID, "work")
+			assert.ErrorIs(t, err, ErrUnsafePersonMetadata)
+			_, err = agenda.Update(t.Context(), 1, task.UID, UpdateInput{List: new("work")})
+			assert.ErrorIs(t, err, ErrUnsafePersonMetadata)
+			_, err = agenda.Unlink(t.Context(), 1, task.UID)
+			assert.ErrorIs(t, err, ErrUnsafePersonMetadata)
+			after, err := client.GetTask(t.Context(), "msgvault", task.UID)
+			require.NoError(t, err)
+			assert.Equal(t, task.Revision, after.Revision)
+			assert.Equal(t, task.Metadata, after.Metadata)
+		}
 	})
 
 	t.Run("malformed owned metadata is not overwritten", func(t *testing.T) {

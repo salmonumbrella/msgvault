@@ -288,14 +288,19 @@ func isPersonKey(key string) bool {
 	return key == PersonMetadataKey || strings.HasPrefix(key, PersonMetadataKey+".")
 }
 
+func personLinkUID(key string, value any) (string, bool) {
+	uid, ok := value.(string)
+	return uid, ok && strings.TrimSpace(uid) != "" && (key == PersonMetadataKey || key == AdditionalPersonKey(uid))
+}
+
 func personLinks(metadata map[string]any, uids []string) ([]string, error) {
 	var links []string
 	for key, value := range metadata {
 		if !isPersonKey(key) {
 			continue
 		}
-		uid, ok := value.(string)
-		if !ok || strings.TrimSpace(uid) == "" {
+		uid, ok := personLinkUID(key, value)
+		if !ok {
 			return nil, ErrUnsafePersonMetadata
 		}
 		if slices.Contains(uids, uid) {
@@ -309,8 +314,8 @@ func (s Service) otherPeople(ctx context.Context, metadata map[string]any, uids 
 	var names []string
 	seen := make(map[int64]bool)
 	for key, value := range metadata {
-		uid, ok := value.(string)
-		if !isPersonKey(key) || !ok || strings.TrimSpace(uid) == "" || slices.Contains(uids, uid) {
+		uid, ok := personLinkUID(key, value)
+		if !ok || slices.Contains(uids, uid) {
 			continue
 		}
 		person, err := s.People.GetPersonByUIDContext(ctx, uid)
