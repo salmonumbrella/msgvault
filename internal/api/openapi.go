@@ -509,8 +509,8 @@ import (
 // 5.117.0 explains why CardDAV address book role changes were refused.
 // 5.118.0 reports Gmail sources that need a sign-in and lets the Web UI reconnect them.
 // 5.119.0 refuses calendar conflict checks that name fewer than two calendars.
-// 5.120.0 lets similar searches exclude the seed conversation.
-const APISchemaVersion = "5.120.0"
+// 5.122.0 lets similar searches exclude the seed conversation.
+const APISchemaVersion = "5.122.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
 // used by the daemon. It binds no socket and needs no database.

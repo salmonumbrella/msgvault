@@ -235,7 +235,7 @@ The API publishes its generated OpenAPI contract at `/openapi.json`.
 opening an archive. OpenAPI `info.version` is the **API schema version**;
 it is separate from the binary release version. The current schema is **5.88.0**.
 
-Schema 5.120.0 adds `exclude_conversation` to [`GET /api/v1/search/similar`](#similar-message-search), which now returns `404 message_not_embedded` when the seed message is not in the index and returns `400 index_scope_mismatch` only when `message_type` names a type outside the index.
+Schema 5.122.0 adds `exclude_conversation` to [`GET /api/v1/search/similar`](#similar-message-search), which now returns `404 message_not_embedded` when the seed message is not in the index and returns `400 index_scope_mismatch` only when `message_type` names a type outside the index.
 
 Schema 5.118.0 adds `needs_sign_in` to source status and `POST /api/v1/mail-sign-in/reconnect` and `POST /api/v1/mail-sign-in/callback`, which [reconnect a Gmail source](#mail-sign-in).
 
