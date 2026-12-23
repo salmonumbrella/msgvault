@@ -1,6 +1,8 @@
 package importer
 
 import (
+	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -17,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/emersion/go-message/textproto"
 
 	"go.kenn.io/msgvault/internal/mbox"
 	"go.kenn.io/msgvault/internal/mime"
@@ -327,11 +331,14 @@ func ImportMbox(
 	hardErrors := false
 
 	type pendingMboxMessage struct {
-		Msg        *mbox.Message
-		RawHash    string
-		SourceMsg  string
-		NextOffset int64
-		Seq        int64
+		Msg          *mbox.Message
+		RawHash      string
+		MessageID    string
+		HeaderLabels []string
+		InputBytes   int64
+		SourceMsg    string
+		NextOffset   int64
+		Seq          int64
 	}
 
 	const (
@@ -406,16 +413,9 @@ func ImportMbox(
 			return true
 		}
 
-		batchHeaderLabels := make([][]string, len(pending))
-		hasLabels := len(labelIDs) > 0
-		for i, p := range pending {
-			if groupFallback != "" {
-				batchHeaderLabels[i] = mime.ParseGoogleGroupsHeaders(p.Msg.Raw, groupFallback).Labels
-			} else {
-				batchHeaderLabels[i] = mime.ParseGmailLabels(p.Msg.Raw)
-			}
-			hasLabels = hasLabels || len(batchHeaderLabels[i]) > 0
-		}
+		hasLabels := len(labelIDs) > 0 || slices.ContainsFunc(pending, func(p pendingMboxMessage) bool {
+			return len(p.HeaderLabels) > 0
+		})
 
 		var existingLabels map[int64][]int64
 		if hasLabels {
@@ -429,7 +429,7 @@ func ImportMbox(
 			}
 		}
 
-		for i, p := range pending {
+		for _, p := range pending {
 			if ctx.Err() != nil {
 				stopCancelled()
 				return true
@@ -437,11 +437,11 @@ func ImportMbox(
 
 			cp.MessagesProcessed++
 			summary.MessagesProcessed++
-			summary.BytesProcessed += int64(len(p.Msg.Raw))
+			summary.BytesProcessed += p.InputBytes
 
 			messageLabelIDs := append([]int64(nil), labelIDs...)
 			var labelErr error
-			for _, name := range batchHeaderLabels[i] {
+			for _, name := range p.HeaderLabels {
 				id, ok := headerLabelIDs[name]
 				if !ok {
 					id, labelErr = st.EnsureLabel(ctx, src.ID, name, name, "user")
@@ -700,8 +700,16 @@ func ImportMbox(
 		rawHash := hex.EncodeToString(sum[:])
 		nextOffset := r.NextFromOffset()
 		sourceMsgID := store.MboxMessageKey(rawHash, msgSeq)
+		messageID, _ := mime.ParseMessageIDs(msg.Raw)
+		inputBytes := int64(len(msg.Raw))
+		var headerLabels []string
+		if groupFallback != "" {
+			headerLabels = mime.ParseGoogleGroupsHeaders(msg.Raw, groupFallback).Labels
+		} else {
+			headerLabels = mime.ParseGmailLabels(msg.Raw)
+		}
 		for _, p := range pending {
-			if p.RawHash == rawHash {
+			if p.RawHash == rawHash || (messageID != "" && p.MessageID == messageID) {
 				if flushPending() {
 					return summary, runErr
 				}
@@ -709,6 +717,16 @@ func ImportMbox(
 			}
 		}
 		storedKey, err := st.MboxKeyByHash(ctx, src.ID, rawHash)
+		if err == nil && storedKey == "" {
+			var archived []byte
+			storedKey, archived, err = takeoutCopyKey(ctx, st, src.ID, messageID, msg.Raw)
+			if storedKey != "" {
+				// Retry failed imports with the original evidence and the incoming labels.
+				msg.Raw = archived
+				sum = sha256.Sum256(archived)
+				rawHash = hex.EncodeToString(sum[:])
+			}
+		}
 		if err != nil {
 			if errors.Is(err, context.Canceled) && ctx.Err() != nil {
 				stopCancelled()
@@ -724,11 +742,14 @@ func ImportMbox(
 			sourceMsgID = storedKey
 		}
 		pending = append(pending, pendingMboxMessage{
-			Msg:        msg,
-			RawHash:    rawHash,
-			SourceMsg:  sourceMsgID,
-			NextOffset: nextOffset,
-			Seq:        readSeq,
+			Msg:          msg,
+			RawHash:      rawHash,
+			MessageID:    messageID,
+			HeaderLabels: headerLabels,
+			InputBytes:   inputBytes,
+			SourceMsg:    sourceMsgID,
+			NextOffset:   nextOffset,
+			Seq:          readSeq,
 		})
 		pendingBytes += int64(len(msg.Raw))
 
@@ -894,4 +915,50 @@ func mboxMessageIngester(images *remoteimage.Fetcher, groupFallback string, rule
 			msg.Raw, fallbackDate, log, images, threadID, true, true, rules,
 		)
 	}
+}
+
+func withoutGmailLabels(raw []byte) []byte {
+	r := bufio.NewReader(bytes.NewReader(raw))
+	h, err := textproto.ReadHeader(r)
+	if err != nil {
+		return nil
+	}
+	h.Del("X-Gmail-Labels")
+	var out bytes.Buffer
+	if textproto.WriteHeader(&out, h) != nil {
+		return nil
+	}
+	_, _ = out.ReadFrom(r)
+	return out.Bytes()
+}
+
+func takeoutCopyKey(ctx context.Context, st *store.Store, sourceID int64, messageID string, raw []byte) (string, []byte, error) {
+	if messageID == "" || strings.ContainsRune(messageID, 0) {
+		return "", nil, nil
+	}
+	// Filter by source here so SQLite uses the Message-ID index.
+	groups, err := st.GetDuplicateGroupMessagesBatchContext(ctx, []string{messageID})
+	if err != nil {
+		return "", nil, err
+	}
+	var incoming []byte
+	for _, row := range groups[messageID] {
+		if row.SourceID != sourceID || !row.HasRawMIME || !strings.HasPrefix(row.SourceMessageID, "mbox-") {
+			continue
+		}
+		if incoming == nil {
+			incoming = withoutGmailLabels(raw)
+			if incoming == nil {
+				break
+			}
+		}
+		archived, err := st.GetMessageRawContext(ctx, row.ID)
+		if err != nil {
+			return "", nil, err
+		}
+		if bytes.Equal(incoming, withoutGmailLabels(archived)) {
+			return row.SourceMessageID, archived, nil
+		}
+	}
+	return "", nil, nil
 }
