@@ -42,6 +42,7 @@ Available Commands:
   parcel             Archive Parcel deliveries
   plaud              Add and sync plaud sources
   pocket             Add and sync pocket sources
+  reddit             Follow public subreddits
   slack              Add and sync slack sources
   synctech-sms       Add and sync synctech-sms sources
   teams              Add and sync teams sources

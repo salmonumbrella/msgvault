@@ -37,7 +37,10 @@ func (p post) message(name string) (messageimport.ImportedMessage, error) {
 		URL:          "https://www.reddit.com" + p.Permalink,
 	}
 	if u, err := url.Parse(p.URL); err == nil && !p.IsSelfPost && u.Hostname() != "" && u.User == nil && (u.Scheme == "https" || u.Scheme == "http") {
-		m.Metadata = map[string]any{"outbound_url": u.String()}
+		if m.BodyMarkdown != "" {
+			m.BodyMarkdown += "\n\n"
+		}
+		m.BodyMarkdown += u.String()
 	}
 	return m, nil
 }

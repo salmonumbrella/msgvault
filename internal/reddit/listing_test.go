@@ -66,29 +66,24 @@ func TestRedditAppGrantAndRenewal(t *testing.T) {
 		}
 		assert.Equal(t, "oauth.reddit.com", r.Host)
 		assert.Equal(t, fmt.Sprintf("Bearer token%d", grants.Load()), r.Header.Get("Authorization"))
-		switch reads.Add(1) {
-		case 1:
+		if reads.Add(1) == 1 {
 			w.Header().Set("Retry-After", "0")
 			http.Error(w, "provider secret", http.StatusTooManyRequests)
-		case 2:
-			assert.Equal(t, "/r/golang/about", r.URL.Path)
-			_, _ = fmt.Fprint(w, publicAbout)
-		default:
+		} else {
 			assert.Equal(t, "/r/golang/new", r.URL.Path)
 			assert.Equal(t, "100", r.URL.Query().Get("limit"))
 			assert.Equal(t, "1", r.URL.Query().Get("raw_json"))
-			_, _ = fmt.Fprint(w, emptyListing)
+			_, _ = fmt.Fprint(w, strings.Replace(pageJSON("", "a"), `"subreddit":"Golang"`, `"subreddit":"Golang","subreddit_type":"restricted"`, 1))
 		}
 	})
 	results, err := s.Follow(t.Context(), "r/GoLang")
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.Equal(t, int32(2), grants.Load())
-	assert.Equal(t, int32(3), reads.Load())
-	assert.Zero(t, results[0].Added)
+	assert.Equal(t, int32(2), reads.Load())
+	assert.Equal(t, 1, results[0].Added)
 }
 
-const publicAbout = `{"kind":"t5","data":{"display_name":"Golang","subreddit_type":"public"}}`
 const emptyListing = `{"kind":"Listing","data":{"children":[],"after":null}}`
 
 func TestRedditPreflight(t *testing.T) {
@@ -116,16 +111,14 @@ func TestRedditGrantCancellation(t *testing.T) {
 
 func TestRedditPublicListingOnly(t *testing.T) {
 	for _, tc := range []struct {
-		name, about, page string
-		status            int
+		name, page string
+		status     int
 	}{
-		{"private", `{"kind":"t5","data":{"display_name":"golang","subreddit_type":"private"}}`, emptyListing, 200},
-		{"mismatch", `{"kind":"t5","data":{"display_name":"other","subreddit_type":"public"}}`, emptyListing, 200},
-		{"mixed", publicAbout, strings.Replace(pageJSON("", "a"), `"subreddit":"Golang"`, `"subreddit":"other"`, 1), 200},
-		{"bad fullname", publicAbout, strings.Replace(pageJSON("", "a"), "t3_a", "t3_a?", 1), 200},
-		{"missing children", publicAbout, `{"kind":"Listing","data":{}}`, 200},
-		{"denied", publicAbout, "fixture-secret", 403},
-		{"redirect", publicAbout, "fixture-secret", 302},
+		{"mixed", strings.Replace(pageJSON("", "a"), `"subreddit":"Golang"`, `"subreddit":"other"`, 1), 200},
+		{"bad fullname", strings.Replace(pageJSON("", "a"), "t3_a", "t3_a?", 1), 200},
+		{"missing children", `{"kind":"Listing","data":{}}`, 200},
+		{"denied", "fixture-secret", 403},
+		{"redirect", "fixture-secret", 302},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := fixture(t, func(w http.ResponseWriter, r *http.Request) {
@@ -133,10 +126,7 @@ func TestRedditPublicListingOnly(t *testing.T) {
 				switch r.URL.Path {
 				case "/api/v1/access_token":
 					_, _ = fmt.Fprint(w, `{"access_token":"fixture-secret"}`)
-				case "/r/golang/about":
-					_, _ = fmt.Fprint(w, tc.about)
 				case "/r/golang/new":
-					assert.JSONEq(t, publicAbout, tc.about, "listing fetched before public subreddit verification")
 					w.Header().Set("Location", "/unexpected")
 					w.WriteHeader(tc.status)
 					_, _ = fmt.Fprint(w, tc.page)
@@ -168,7 +158,7 @@ func (q quotaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	} else {
 		w.Header().Set("X-Ratelimit-Remaining", "0.0")
 		w.Header().Set("X-Ratelimit-Reset", "60")
-		_, _ = fmt.Fprint(w, publicAbout)
+		_, _ = fmt.Fprint(w, emptyListing)
 	}
 	resp := w.Result()
 	resp.Request = req
@@ -181,7 +171,8 @@ func TestRedditQuotaReset(t *testing.T) {
 		cfg := config.RedditConfig{ClientID: "app", ClientSecretEnv: "TEST_REDDIT_SECRET", Contact: "operator@example.com"}
 		c, err := newClient(t.Context(), cfg, "test", quotaTransport{})
 		require.NoError(t, err)
-		require.NoError(t, c.public(t.Context(), "r/golang"))
+		_, err = c.page(t.Context(), "r/golang", "")
+		require.NoError(t, err)
 		start := time.Now()
 		assert.Equal(t, time.Minute, c.next.Sub(start))
 		ctx, cancel := context.WithCancel(t.Context())
@@ -190,7 +181,8 @@ func TestRedditQuotaReset(t *testing.T) {
 		_, err = c.page(ctx, "r/golang", "")
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Equal(t, 59*time.Second, time.Since(start))
-		require.NoError(t, c.public(t.Context(), "r/golang"))
+		_, err = c.page(t.Context(), "r/golang", "")
+		require.NoError(t, err)
 		assert.Equal(t, time.Minute, time.Since(start))
 	})
 }
@@ -201,10 +193,6 @@ func TestRedditQuotaOnSuccessfulRetry(t *testing.T) {
 		start := time.Now()
 		reads := 0
 		transport := quotaTransport{handle: func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/r/golang/about" {
-				_, _ = fmt.Fprint(w, publicAbout)
-				return
-			}
 			reads++
 			switch reads {
 			case 1:

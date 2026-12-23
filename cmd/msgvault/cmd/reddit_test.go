@@ -32,11 +32,7 @@ func redditFixture(t *testing.T) map[string]bool {
 			if failures[name] {
 				status = 403
 			}
-			if strings.HasSuffix(req.URL.Path, "/about") {
-				body = fmt.Sprintf(`{"kind":"t5","data":{"display_name":%q,"subreddit_type":"public"}}`, name)
-			} else {
-				body = fmt.Sprintf(`{"kind":"Listing","data":{"children":[{"kind":"t3","data":{"id":"%[1]s","name":"t3_%[1]s","subreddit":"%[1]s","title":"Example","permalink":"/r/%[1]s/comments/%[1]s/example/","created_utc":1712345678}}]}}`, name)
-			}
+			body = fmt.Sprintf(`{"kind":"Listing","data":{"children":[{"kind":"t3","data":{"id":"%[1]s","name":"t3_%[1]s","subreddit":"%[1]s","title":"Example","permalink":"/r/%[1]s/comments/%[1]s/example/","created_utc":1712345678}}]}}`, name)
 		}
 		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 	})

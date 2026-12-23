@@ -141,13 +141,6 @@ func save(ctx context.Context, st *store.Store, sourceID int64, name string, sub
 	if err != nil {
 		return err
 	}
-	// A writer may have committed a post before its stats refresh failed.
-	// A retry skips existing posts, so repair stats before saving progress.
-	if sub != nil && sub.LastError == "" && (obj.Reddit == nil || obj.Reddit.LastError != "") {
-		if err := st.RecomputeConversationStatsForConversationContext(ctx, id); err != nil {
-			return err
-		}
-	}
 	if sub == nil {
 		delete(obj.fields, "reddit")
 	} else {

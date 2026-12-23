@@ -90,7 +90,7 @@ func runReddit(cmd *cobra.Command, args []string) error {
 		}
 		_, _ = fmt.Fprintf(out, "%s: %d new %s\n", r.Name, r.Added, plural(int64(r.Added), "post", "posts"))
 		if r.Gap {
-			_, _ = fmt.Fprintln(out, "Warning: possible gap in archived posts. The scan did not reach a known post.")
+			_, _ = fmt.Fprintln(out, "Warning: possible gap in archived posts.")
 		}
 	}
 	if failed > 0 && err == nil {

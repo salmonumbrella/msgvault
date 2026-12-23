@@ -6,17 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/msgvault/internal/config"
-	"go.kenn.io/msgvault/internal/jobctx"
 	"go.kenn.io/msgvault/internal/messageimport"
 	"go.kenn.io/msgvault/internal/store"
 )
 
 const maxListingPages = 10
-
-var errPreempted = errors.New("subreddit scan preempted")
 
 var ErrAllFailed = errors.New("every subreddit failed")
 
@@ -99,6 +97,12 @@ func (s Syncer) run(ctx context.Context, name string, follow bool) (results []Re
 	if err != nil {
 		return nil, err
 	}
+	if !source.DisplayName.Valid || strings.TrimSpace(source.DisplayName.String) == "" {
+		if err := s.Store.UpdateSourceDisplayNameContext(ctx, source.ID, "Reddit subreddits"); err != nil &&
+			!errors.Is(err, store.ErrSourceSettingsInvalid) {
+			return nil, fmt.Errorf("name Reddit source: %w", err)
+		}
+	}
 	id, err := s.Store.StartSyncContext(ctx, source.ID, PublicSourceType)
 	if err != nil {
 		return nil, err
@@ -123,16 +127,10 @@ func (s Syncer) run(ctx context.Context, name string, follow bool) (results []Re
 		retErr = st.CompleteSyncAndPreserveSourceCursorContext(cleanup, id, source.ID, "")
 	}()
 	for _, sub := range subs {
-		if jobctx.StopRequested(ctx) {
-			break
-		}
 		before := cp.MessagesAdded
 		next, err := r.scan(ctx, sub)
 		if ctx.Err() != nil {
 			return results, ctx.Err()
-		}
-		if errors.Is(err, errPreempted) {
-			break
 		}
 		if err == nil {
 			sub = next
@@ -163,16 +161,10 @@ func (s Syncer) run(ctx context.Context, name string, follow bool) (results []Re
 // A page of known IDs tolerates deletions at the top of /new. Never publish
 // the next page of IDs until the whole scan has been written successfully.
 func (r *run) scan(ctx context.Context, sub Subscription) (Subscription, error) {
-	if err := r.client.public(ctx, sub.Name); err != nil {
-		return sub, err
-	}
 	var after string
 	seen := map[string]bool{}
 	var newest []string
 	for number := 1; ; number++ {
-		if jobctx.StopRequested(ctx) {
-			return sub, errPreempted
-		}
 		page, err := r.client.page(ctx, sub.Name, after)
 		if err != nil {
 			return sub, err
@@ -195,7 +187,7 @@ func (r *run) scan(ctx context.Context, sub Subscription) (Subscription, error) 
 		}
 		if !more || number == maxListingPages {
 			if len(newest) > 0 {
-				sub.Gap = more || (len(sub.Recent) > 0 && !overlap)
+				sub.Gap = sub.Gap || more || (len(sub.Recent) > 0 && !overlap)
 				sub.Recent = newest
 			}
 			return sub, nil

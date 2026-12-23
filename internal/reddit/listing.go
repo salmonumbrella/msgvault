@@ -135,20 +135,6 @@ func (c *client) get(ctx context.Context, path string, out any) error {
 	}
 }
 
-func (c *client) public(ctx context.Context, name string) error {
-	var about struct {
-		Kind string
-		Data api.Subreddit
-	}
-	if err := c.get(ctx, name+"/about", &about); err != nil {
-		return err
-	}
-	if about.Kind != "t5" || about.Data.Type != "public" || !strings.EqualFold("r/"+about.Data.Name, name) {
-		return errors.New("expected a matching public subreddit")
-	}
-	return nil
-}
-
 type listing struct {
 	After    string
 	Children []struct {

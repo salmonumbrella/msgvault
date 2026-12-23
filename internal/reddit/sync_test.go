@@ -11,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/jobctx"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -41,8 +40,6 @@ func listingFixture(t *testing.T, st *store.Store, first, second *atomic.Value, 
 		switch r.URL.Path {
 		case "/api/v1/access_token":
 			_, _ = fmt.Fprint(w, `{"access_token":"token","expires_in":3600}`)
-		case "/r/golang/about":
-			_, _ = fmt.Fprint(w, publicAbout)
 		case "/r/golang/new":
 			if after := r.URL.Query().Get("after"); after != "" {
 				assert.Equal(t, cursor, after)
@@ -105,7 +102,7 @@ func TestRedditNamedOperationsIsolateNewerState(t *testing.T) {
 	assert.Equal(t, raw, got)
 }
 
-func TestRedditReplayRepairsStats(t *testing.T) {
+func TestRedditReplayAfterStatsFailure(t *testing.T) {
 	var first, second atomic.Value
 	first.Store(emptyListing)
 	s := listingFixture(t, testutil.NewSQLiteTestStore(t), &first, &second, "")
@@ -132,9 +129,6 @@ func TestRedditReplayRepairsStats(t *testing.T) {
 	result, err = s.Sync(ctx, "")
 	require.NoError(t, err)
 	assert.Zero(t, result[0].Added)
-	var count int
-	require.NoError(t, db.QueryRowContext(ctx, "SELECT message_count FROM conversations WHERE source_conversation_id = 'r/golang'").Scan(&count))
-	assert.Equal(t, 1, count)
 }
 
 func TestRedditSubscriptionReplay(t *testing.T) {
@@ -155,6 +149,7 @@ func TestRedditSubscriptionReplay(t *testing.T) {
 	source, err := s.Store.GetSourceByTypeAndIdentifier(ctx, PublicSourceType, PublicIdentifier)
 	require.NoError(t, err)
 	assert.NotEqual(t, account.ID, source.ID)
+	assert.Equal(t, "Reddit subreddits", source.DisplayName.String)
 	ids, err := s.Store.MessageExistsBatchContext(ctx, source.ID, []string{"t3_a", "t3_b", "t3_x", "t3_y"})
 	require.NoError(t, err)
 	require.Len(t, ids, 2)
@@ -168,8 +163,13 @@ func TestRedditSubscriptionReplay(t *testing.T) {
 	assert.Equal(t, "r/golang", post.SourceConversationID)
 	meta, err := s.Store.GetMessageMetadataContext(ctx, post.ID)
 	require.NoError(t, err)
-	assert.Contains(t, meta.String, "https://example.com/story")
 	assert.NotContains(t, meta.String, "private_author")
+	body, err := s.Store.GetMessageBodyText(ctx, post.ID)
+	require.NoError(t, err)
+	assert.Contains(t, body, "https://example.com/story")
+	matched, _, err = s.Store.SearchMessageIDsQueryContext(ctx, &search.Query{TextTerms: []string{"story"}}, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{post.ID}, matched)
 	obj, err := s.Store.GetConversationMetadataContext(ctx, post.ConversationID)
 	require.NoError(t, err)
 	obj.String = `{"other":true,` + strings.TrimPrefix(obj.String, "{")
@@ -205,7 +205,7 @@ func TestRedditSubscriptionReplay(t *testing.T) {
 	assert.True(t, result[0].Gap)
 	result, err = s.Sync(ctx, "")
 	require.NoError(t, err)
-	assert.False(t, result[0].Gap)
+	assert.True(t, result[0].Gap)
 	require.NoError(t, Remove(ctx, s.Store, "r/GoLang"))
 	require.ErrorContains(t, Remove(ctx, s.Store, "r/golang"), "r/golang is not followed")
 	s.Config.ClientSecretEnv = ""
@@ -219,9 +219,8 @@ func TestRedditSubscriptionReplay(t *testing.T) {
 	assert.Equal(t, sql.NullString{String: `{"other":true}`, Valid: true}, obj)
 }
 
-func TestRedditPageBudgetAndPreemption(t *testing.T) {
+func TestRedditPageBudget(t *testing.T) {
 	ctx := t.Context()
-	yieldCtx, requestStop := jobctx.WithPreemption(ctx)
 	var reads atomic.Int32
 	var populated atomic.Bool
 	s := fixture(t, func(w http.ResponseWriter, r *http.Request) {
@@ -229,10 +228,6 @@ func TestRedditPageBudgetAndPreemption(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/access_token":
 			_, _ = fmt.Fprint(w, `{"access_token":"token","expires_in":3600}`)
-		case "/r/golang/about":
-			_, _ = fmt.Fprint(w, publicAbout)
-		case "/r/example/about":
-			_, _ = fmt.Fprint(w, strings.ReplaceAll(publicAbout, "Golang", "example"))
 		case "/r/example/new":
 			_, _ = fmt.Fprint(w, emptyListing)
 		case "/r/golang/new":
@@ -241,17 +236,11 @@ func TestRedditPageBudgetAndPreemption(t *testing.T) {
 				return
 			}
 			n := reads.Add(1)
-			if n == 1 {
-				requestStop()
-			}
-			if n > maxListingPages+1 {
+			if n > maxListingPages {
 				http.Error(w, "over budget", http.StatusBadRequest)
 				return
 			}
 			id := strconv.Itoa(int(n))
-			if n == 2 {
-				id = "1" // Replay the partially archived first page.
-			}
 			_, _ = fmt.Fprint(w, pageJSON("t3_"+id, id))
 		default:
 			http.NotFound(w, r)
@@ -261,23 +250,14 @@ func TestRedditPageBudgetAndPreemption(t *testing.T) {
 		_, err := s.Follow(ctx, name)
 		require.NoError(t, err)
 	}
-	before, err := List(ctx, s.Store)
-	require.NoError(t, err)
 	populated.Store(true)
-	_, err = s.Sync(yieldCtx, "")
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, reads.Load())
-	after, err := List(ctx, s.Store)
-	require.NoError(t, err)
-	assert.Equal(t, before, after)
-
 	results, err := s.Sync(ctx, "")
 	require.NoError(t, err)
 	require.Len(t, results, 2)
-	assert.EqualValues(t, maxListingPages+1, reads.Load())
-	assert.Equal(t, Result{Name: "r/golang", Added: maxListingPages - 1, Gap: true}, results[0])
+	assert.EqualValues(t, maxListingPages, reads.Load())
+	assert.Equal(t, Result{Name: "r/golang", Added: maxListingPages, Gap: true}, results[0])
 	assert.Equal(t, Result{Name: "r/example"}, results[1])
-	after, err = List(ctx, s.Store)
+	after, err := List(ctx, s.Store)
 	require.NoError(t, err)
 	assert.True(t, after[0].Gap)
 	assert.Equal(t, []string{"t3_1"}, after[0].Recent)
