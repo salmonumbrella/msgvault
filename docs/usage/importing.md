@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-21"
+last_edited: "2026-12-23"
 title: Importing Local Email
 description: Bring local email archives into msgvault, or backfill older Gmail and IMAP messages.
 ---
@@ -149,6 +149,7 @@ Most email providers let you export your mail as MBOX files:
 - **HEY.com.** Export from Settings to download a `.zip` archive of MBOX files.
 - **Thunderbird.** Use the ImportExportTools NG add-on to export folders as MBOX.
 - **Fastmail, ProtonMail, Yahoo.** Check your provider's export or download settings.
+- **Mailman 2 mailing lists.** Download a month's text file from the list's archive page and import it as is.
 
 ### Google Groups
 
