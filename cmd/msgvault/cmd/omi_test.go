@@ -144,7 +144,7 @@ func TestScheduledOmiContinuesFullScanForOlderEdits(t *testing.T) {
 				assert.False(cacheNeedsBuild(cfg.DatabaseDSN(), analyticsDir).NeedsBuild)
 				return
 			case "scheduled":
-				require.NoError(runConfiguredOmiSync(t.Context(), st, t.TempDir(), source))
+				require.NoError(runConfiguredOmiSync(t.Context(), st, cfg, source))
 			default:
 				cfg.Omi = []config.OmiSource{source}
 				previousLimit, previousAfter, previousFull := syncOmiLimit, syncOmiAfter, syncOmiFull
@@ -203,6 +203,7 @@ func TestConfiguredOmiSyncAndCacheRefresh(t *testing.T) {
 			_, err := st.GetOrCreateSource(omi.SourceType, "work")
 			require.NoError(err)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal("Bearer omi_dev_synthetic", r.Header.Get("Authorization"))
 				w.Header().Set("Content-Type", "application/json")
 				offset := r.URL.Query().Get("offset")
 				if offset == "400" {
@@ -226,7 +227,8 @@ func TestConfiguredOmiSyncAndCacheRefresh(t *testing.T) {
 			}
 			defer func() { rebuildOmiCacheAfterScheduledSync = original }()
 
-			err = runConfiguredOmiSync(t.Context(), st, t.TempDir(), config.OmiSource{Identifier: "work", AccountEmail: "owner@example.com", APIKey: "omi_dev_synthetic", BaseURL: server.URL})
+			t.Setenv("EXAMPLE_OMI_KEY", "omi_dev_synthetic")
+			err = runConfiguredOmiSync(t.Context(), st, lifecycleTestConfig(t.TempDir()), config.OmiSource{Identifier: "work", AccountEmail: "owner@example.com", APIKeyEnv: "EXAMPLE_OMI_KEY", BaseURL: server.URL})
 			if failing {
 				require.Error(err)
 			} else {
@@ -238,7 +240,7 @@ func TestConfiguredOmiSyncAndCacheRefresh(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	st := testutil.NewTestStore(t)
-	err := runConfiguredOmiSync(t.Context(), st, t.TempDir(), config.OmiSource{Identifier: "missing", AccountEmail: "owner@example.com", APIKey: "test"})
+	err := runConfiguredOmiSync(t.Context(), st, lifecycleTestConfig(t.TempDir()), config.OmiSource{Identifier: "missing", AccountEmail: "owner@example.com", APIKey: "test"})
 	require.ErrorContains(err, "add-omi missing")
 	sources, err := st.ListSources(omi.SourceType)
 	require.NoError(err)

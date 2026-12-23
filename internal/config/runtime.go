@@ -104,6 +104,8 @@ type runtimeConfigState struct {
 	serverKeyFile       runtimeSaveValue[string]
 	remoteKeyFile       runtimeSaveValue[string]
 	docbankKeyFile      runtimeSaveValue[string]
+	tasksKeyFile        runtimeSaveValue[string]
+	kataKeyFile         runtimeSaveValue[string]
 	allowInsecure       runtimeSaveValue[bool]
 	corsCredentials     runtimeSaveValue[bool]
 	remoteAllowInsecure runtimeSaveValue[bool]
@@ -122,6 +124,8 @@ func (s runtimeConfigState) restore(c *Config) {
 	s.serverKeyFile.restore(&c.Server.APIKeyFile)
 	s.remoteKeyFile.restore(&c.Remote.APIKeyFile)
 	s.docbankKeyFile.restore(&c.Integrations.Docbank.APIKeyFile)
+	s.tasksKeyFile.restore(&c.Integrations.Tasks.APIKeyFile)
+	s.kataKeyFile.restore(&c.Integrations.Kata.APIKeyFile)
 	s.allowInsecure.restore(&c.Server.AllowInsecure)
 	s.corsCredentials.restore(&c.Server.CORSCredentials)
 	s.remoteAllowInsecure.restore(&c.Remote.AllowInsecure)
@@ -268,6 +272,34 @@ func (c *Config) ResolveCredentialPath(path string) string {
 	return c.credentialPath(path)
 }
 
+// ResolveConnectionSecret reads only the selected credential at point of use.
+func (c *Config) ResolveConnectionSecret(label, value, file, env string) (string, error) {
+	secret, err := providercredentials.ResolveSecret(strings.TrimSpace(value), c.ResolveCredentialPath(file), env)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", label, err)
+	}
+	return secret, nil
+}
+
+// ResolveAPIToken identifies the configured Fastmail selector in credential errors.
+func (s FastmailSource) ResolveAPIToken(c *Config) (string, error) {
+	label := fmt.Sprintf("[[fastmail]] account %q api_token", s.Account)
+	if s.SourceID > 0 {
+		label = fmt.Sprintf("[[fastmail]] source_id %d api_token", s.SourceID)
+	}
+	return c.ResolveConnectionSecret(label, s.APIToken, s.APITokenFile, s.APITokenEnv)
+}
+
+// HasCredentialSource reports configuration without opening any files.
+func (t *TaskIntegrationConfig) HasCredentialSource() bool {
+	return t.APIKey != "" || t.APIKeyFile != "" || t.APIKeyEnv != ""
+}
+
+// ResolveAPIKey rereads the selected task credential for each connection.
+func (t *TaskIntegrationConfig) ResolveAPIKey() (string, error) {
+	return providercredentials.ResolveSecret(strings.TrimSpace(t.APIKey), t.APIKeyFile, t.APIKeyEnv)
+}
+
 func (c *Config) resolveCredentialPaths() {
 	for _, entry := range []struct {
 		path   *string
@@ -276,6 +308,8 @@ func (c *Config) resolveCredentialPaths() {
 		{&c.Server.APIKeyFile, &c.runtimeConfigState.serverKeyFile},
 		{&c.Remote.APIKeyFile, &c.runtimeConfigState.remoteKeyFile},
 		{&c.Integrations.Docbank.APIKeyFile, &c.runtimeConfigState.docbankKeyFile},
+		{&c.Integrations.Tasks.APIKeyFile, &c.runtimeConfigState.tasksKeyFile},
+		{&c.Integrations.Kata.APIKeyFile, &c.runtimeConfigState.kataKeyFile},
 	} {
 		if resolved := c.credentialPath(*entry.path); resolved != *entry.path {
 			entry.record.capture(*entry.path, resolved)

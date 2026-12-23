@@ -18,11 +18,14 @@ Any non-loopback Chatwoot instance must use HTTPS.
 1. Create a user API access token in your Chatwoot profile. The account API
    follows that user's permissions. Pick a user with access to every inbox you
    want to archive; an agent-bot token cannot enumerate message history.
-2. Find the numeric account ID in your Chatwoot account URL, then set the token
-   in the environment of the machine running the msgvault daemon. For example,
-   set `MSGVAULT_CHATWOOT_TOKEN` in the daemon service's environment and
-   restart the service. The CLI does not transfer a caller's token to a remote
-   daemon.
+2. Find the numeric account ID in your Chatwoot account URL. Save the token
+   alone in a daemon-local file outside synced or backed-up config directories.
+   For example, make the daemon user the owner of `/etc/msgvault-secrets/chatwoot`
+   and run `chmod 600 /etc/msgvault-secrets/chatwoot`. Alternatively, omit
+   `api_key_file` and set `MSGVAULT_CHATWOOT_TOKEN` in the daemon environment.
+   Restart the daemon for the new environment variable to take effect.
+   See [connection credentials](../configuration.md#connection-credentials)
+   for precedence and custom environment variable names.
 3. Add a profile to `config.toml`:
 
     ```toml
@@ -30,7 +33,7 @@ Any non-loopback Chatwoot instance must use HTTPS.
     identifier = "support"
     url = "https://chatwoot.example.com"
     account_id = 9
-    api_key_env = "MSGVAULT_CHATWOOT_TOKEN"
+    api_key_file = "/etc/msgvault-secrets/chatwoot"
     enabled = true
     schedule = "*/30 * * * *"
     # inboxes = [7, 8]           # empty includes all accessible inboxes

@@ -37,7 +37,7 @@ func TestConfiguredScheduledSyncSkipsMergedSources(t *testing.T) {
 		st := testutil.NewTestStore(t)
 		retireScheduledSyncSourceForTest(t, st, granola.SourceType)
 
-		err := runConfiguredGranolaSync(t.Context(), st, config.GranolaSource{
+		err := runConfiguredGranolaSync(t.Context(), st, lifecycleTestConfig(t.TempDir()), config.GranolaSource{
 			Identifier: "history",
 		})
 
@@ -67,7 +67,7 @@ func TestConfiguredScheduledSyncSkipsMergedSources(t *testing.T) {
 		st := testutil.NewTestStore(t)
 		retireScheduledSyncSourceForTest(t, st, notionmeetings.SourceType)
 
-		err := runConfiguredNotionMeetingsSync(t.Context(), st, config.NotionMeetingsSource{
+		err := runConfiguredNotionMeetingsSync(t.Context(), st, lifecycleTestConfig(t.TempDir()), config.NotionMeetingsSource{
 			Identifier: "history",
 		})
 
@@ -78,7 +78,7 @@ func TestConfiguredScheduledSyncSkipsMergedSources(t *testing.T) {
 		st := testutil.NewTestStore(t)
 		retireScheduledSyncSourceForTest(t, st, twenty.SourceType)
 
-		err := runConfiguredTwentySync(t.Context(), st, config.TwentySource{
+		err := runConfiguredTwentySync(t.Context(), st, lifecycleTestConfig(t.TempDir()), config.TwentySource{
 			Identifier: "history",
 		})
 

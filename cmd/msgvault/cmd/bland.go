@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -83,18 +82,20 @@ func probeNote(out io.Writer, what string, err error) bool {
 	return true
 }
 
-func configuredBlandClient(source config.BlandSource) *bland.Client {
-	client := newBlandClient(bland.DefaultBaseURL, source.APIKey)
-	client.EncryptedKey = source.EncryptedKey
-	return client
-}
-
 // newBlandSourceClient checks one source's API key and builds its client.
-func newBlandSourceClient(source config.BlandSource) (*bland.Client, error) {
-	if strings.TrimSpace(source.APIKey) == "" {
-		return nil, fmt.Errorf("[[bland]] entry %q has no API key\n\n%s", source.Identifier, blandConfigHint)
+func newBlandSourceClient(cfg *config.Config, source config.BlandSource) (*bland.Client, error) {
+	key, err := requiredMeetingKey(cfg, fmt.Sprintf("[[bland]] %q api_key", source.Identifier), source.APIKey, source.APIKeyFile, source.APIKeyEnv,
+		fmt.Errorf("[[bland]] entry %q has no API key\n\n%s", source.Identifier, blandConfigHint))
+	if err != nil {
+		return nil, err
 	}
-	return configuredBlandClient(source), nil
+	encrypted, err := cfg.ResolveConnectionSecret(fmt.Sprintf("[[bland]] %q encrypted_key", source.Identifier), source.EncryptedKey, source.EncryptedKeyFile, source.EncryptedKeyEnv)
+	if err != nil {
+		return nil, err
+	}
+	client := newBlandClient(bland.DefaultBaseURL, key)
+	client.EncryptedKey = encrypted
+	return client, nil
 }
 
 var addBlandCmd = &cobra.Command{
@@ -114,7 +115,7 @@ var addBlandCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		client, err := newBlandSourceClient(*source)
+		client, err := newBlandSourceClient(cfg, *source)
 		if err != nil {
 			return err
 		}
@@ -185,7 +186,7 @@ raise the cap and run --full to retry them.`,
 			after = parsed.UTC()
 		}
 		if syncBlandProbe {
-			client, err := newBlandSourceClient(sources[0])
+			client, err := newBlandSourceClient(cfg, sources[0])
 			if err != nil {
 				return err
 			}
@@ -211,7 +212,7 @@ raise the cap and run --full to retry them.`,
 			}
 			var client *bland.Client
 			if err == nil {
-				client, err = newBlandSourceClient(source)
+				client, err = newBlandSourceClient(cfg, source)
 			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("bland sync %s failed: %w", source.Identifier, err))
@@ -260,7 +261,7 @@ func runConfiguredBlandSync(ctx context.Context, st *store.Store, source config.
 	if state == nil || state.cfg == nil {
 		return recordSyncAttempt(ctx, bland.SourceType, source.Identifier, errors.New("configuration is unavailable"))
 	}
-	client, err := newBlandSourceClient(source)
+	client, err := newBlandSourceClient(state.cfg, source)
 	if err != nil {
 		return recordSyncAttempt(ctx, bland.SourceType, source.Identifier, err)
 	}

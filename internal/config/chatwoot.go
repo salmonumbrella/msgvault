@@ -19,6 +19,8 @@ type ChatwootSource struct {
 	Identifier             string  `toml:"identifier"`
 	URL                    string  `toml:"url"`
 	AccountID              int64   `toml:"account_id"`
+	APIKey                 string  `toml:"api_key"`
+	APIKeyFile             string  `toml:"api_key_file"`
 	APIKeyEnv              string  `toml:"api_key_env"`
 	Enabled                bool    `toml:"enabled"`
 	Schedule               string  `toml:"schedule"`
@@ -126,7 +128,7 @@ func (c *Config) validateChatwootSources() error {
 		if src.APIKeyEnv == "" {
 			src.APIKeyEnv = "MSGVAULT_CHATWOOT_TOKEN"
 		}
-		if !envutil.ValidName(src.APIKeyEnv) {
+		if src.APIKey == "" && src.APIKeyFile == "" && !envutil.ValidName(src.APIKeyEnv) {
 			return fmt.Errorf("chatwoot[%d].api_key_env must name an environment variable", i)
 		}
 		if src.RecordingMaxBytes < 0 || src.RecordingMaxBytes == math.MaxInt64 {

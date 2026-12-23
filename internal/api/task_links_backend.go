@@ -35,13 +35,12 @@ func newTaskLinkBackend(cfg *config.Config) *taskLinkBackend {
 	return backend
 }
 
-func (b *taskLinkBackend) integrationConfig() taskclient.IntegrationConfig {
-	return taskclient.IntegrationConfig{Enabled: b.config.Enabled, Endpoint: b.config.Endpoint,
-		APIKey: b.config.APIKey, DefaultProject: b.config.DefaultProject}
-}
-
 func (b *taskLinkBackend) connect(ctx context.Context) (*taskclient.Client, taskclient.Project, error) {
-	return taskclient.Connect(ctx, b.integrationConfig())
+	opts, err := taskClientConfig("tasks", b.config)
+	if err != nil {
+		return nil, taskclient.Project{}, err
+	}
+	return taskclient.Connect(ctx, opts)
 }
 
 func (b *taskLinkBackend) projectPath() string { return strings.TrimSpace(b.config.DefaultProject) }

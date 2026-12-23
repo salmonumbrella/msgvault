@@ -42,7 +42,7 @@ func TestOmiOutageOutlastingBudget(t *testing.T) {
 		}}
 		ctx, cancel := context.WithTimeoutCause(ctx, 5*time.Minute, jobctx.ErrRunBudgetExceeded)
 		defer cancel()
-		err := runConfiguredOmiSync(ctx, st.Store, t.TempDir(), config.OmiSource{Identifier: "work", AccountEmail: "owner@example.com", APIKey: "synthetic", BaseURL: server.URL})
+		err := runConfiguredOmiSync(ctx, st.Store, invocationFromContext(ctx).cfg, config.OmiSource{Identifier: "work", AccountEmail: "owner@example.com", APIKey: "synthetic", BaseURL: server.URL})
 		require.ErrorContains(err, "503")
 		require.ErrorIs(context.Cause(ctx), jobctx.ErrRunBudgetExceeded)
 		require.Len(events, 1)
@@ -59,16 +59,16 @@ func TestSourceSetupFailuresAreRecorded(t *testing.T) {
 		run        func(context.Context, *store.Store) error
 	}{
 		{"granola", "work", "has no api_key", func(ctx context.Context, st *store.Store) error {
-			return runConfiguredGranolaSync(ctx, st, config.GranolaSource{Identifier: "work"})
+			return runConfiguredGranolaSync(ctx, st, invocationFromContext(ctx).cfg, config.GranolaSource{Identifier: "work"})
 		}},
 		{"notion_meetings", "work", "has no token", func(ctx context.Context, st *store.Store) error {
-			return runConfiguredNotionMeetingsSync(ctx, st, config.NotionMeetingsSource{Identifier: "work"})
+			return runConfiguredNotionMeetingsSync(ctx, st, invocationFromContext(ctx).cfg, config.NotionMeetingsSource{Identifier: "work"})
 		}},
 		{"omi", "work", "has no api_key", func(ctx context.Context, st *store.Store) error {
-			return runConfiguredOmiSync(ctx, st, t.TempDir(), config.OmiSource{Identifier: "work"})
+			return runConfiguredOmiSync(ctx, st, invocationFromContext(ctx).cfg, config.OmiSource{Identifier: "work"})
 		}},
 		{"twenty", "work", "api_key", func(ctx context.Context, st *store.Store) error {
-			return runConfiguredTwentySync(ctx, st, config.TwentySource{Identifier: "work", AccountEmail: "owner@example.com", BaseURL: "https://api.example.com"})
+			return runConfiguredTwentySync(ctx, st, invocationFromContext(ctx).cfg, config.TwentySource{Identifier: "work", AccountEmail: "owner@example.com", BaseURL: "https://api.example.com"})
 		}},
 		{"twilio", "work", "account_sid", func(ctx context.Context, st *store.Store) error {
 			return runConfiguredTwilioSync(ctx, st, config.TwilioSource{Identifier: "work"})

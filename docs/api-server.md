@@ -233,7 +233,10 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.88.0**.
+it is separate from the binary release version. The current schema is **5.119.0**.
+
+Schema 5.119.0 counts file and environment references as configured keys in
+Tasks and Kata settings. Settings rejects whitespace-only replacement keys.
 
 Schema 5.118.0 adds `needs_sign_in` to source status and `POST /api/v1/mail-sign-in/reconnect` and `POST /api/v1/mail-sign-in/callback`, which [reconnect a Gmail source](#mail-sign-in).
 

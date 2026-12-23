@@ -38,6 +38,7 @@ const notionMeetingsConfigHint = `Add to your config.toml:
   identifier = "notion-personal"      # stable label for this identity
   account_email = "you@example.com"   # primary identity for relationships
   token = "ntn_..."                   # read-only Notion integration token
+  # Instead of token, set token_file = "/path/to/token" or token_env = "NOTION_TOKEN".
   enabled = true
   # schedule = "15 */6 * * *"         # optional daemon schedule`
 
@@ -162,12 +163,21 @@ func runNotionMeetingsProbe(ctx context.Context, out io.Writer, client notionMee
 	return nil
 }
 
-func configuredNotionClients(source config.NotionMeetingsSource) (notionmeetings.Source, notionmeetings.UserSource) {
-	var users notionmeetings.UserSource
-	if token := strings.TrimSpace(source.UsersToken); token != "" {
-		users = newNotionUsersClient(notionmeetings.DefaultBaseURL, token)
+func configuredNotionClients(cfg *config.Config, source config.NotionMeetingsSource) (notionmeetings.Source, notionmeetings.UserSource, error) {
+	token, err := requiredMeetingKey(cfg, fmt.Sprintf("[[notion_meetings]] %q token", source.Identifier), source.Token, source.TokenFile, source.TokenEnv,
+		fmt.Errorf("[[notion_meetings]] entry %q has no token\n\n%s", source.Identifier, notionMeetingsConfigHint))
+	if err != nil {
+		return nil, nil, err
 	}
-	return newNotionMeetingsClient(notionmeetings.DefaultBaseURL, source.Token), users
+	userKey, err := cfg.ResolveConnectionSecret(fmt.Sprintf("[[notion_meetings]] %q users_token", source.Identifier), source.UsersToken, source.UsersTokenFile, source.UsersTokenEnv)
+	if err != nil {
+		return nil, nil, err
+	}
+	var users notionmeetings.UserSource
+	if userKey != "" {
+		users = newNotionUsersClient(notionmeetings.DefaultBaseURL, userKey)
+	}
+	return newNotionMeetingsClient(notionmeetings.DefaultBaseURL, token), users, nil
 }
 
 var addNotionMeetingsCmd = &cobra.Command{
@@ -191,10 +201,10 @@ var addNotionMeetingsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if strings.TrimSpace(source.Token) == "" {
-			return fmt.Errorf("[[notion_meetings]] entry %q has no token\n\n%s", source.Identifier, notionMeetingsConfigHint)
+		client, users, err := configuredNotionClients(cfg, *source)
+		if err != nil {
+			return err
 		}
-		client, users := configuredNotionClients(*source)
 		if err := runNotionMeetingsProbe(cmd.Context(), cmd.OutOrStdout(), client, users); err != nil {
 			return err
 		}
@@ -248,17 +258,26 @@ maintenance. --probe validates access without printing meeting content.`,
 			}
 			after = parsed.UTC()
 		}
+		// Resolve every selected credential before the first archive write.
+		type preparedSource struct {
+			identifier, email string
+			client            notionmeetings.Source
+			users             notionmeetings.UserSource
+		}
+		prepared := make([]preparedSource, 0, len(sources))
 		for _, source := range sources {
-			if strings.TrimSpace(source.Token) == "" {
-				return fmt.Errorf("[[notion_meetings]] entry %q has no token", source.Identifier)
-			}
-			if _, err := source.EffectiveAccountEmail(); err != nil {
+			email, err := source.EffectiveAccountEmail()
+			if err != nil {
 				return err
 			}
+			client, users, err := configuredNotionClients(cfg, source)
+			if err != nil {
+				return err
+			}
+			prepared = append(prepared, preparedSource{source.Identifier, email, client, users})
 		}
 		if syncNotionMeetingsProbe {
-			client, users := configuredNotionClients(sources[0])
-			return runNotionMeetingsProbe(cmd.Context(), cmd.OutOrStdout(), client, users)
+			return runNotionMeetingsProbe(cmd.Context(), cmd.OutOrStdout(), prepared[0].client, prepared[0].users)
 		}
 
 		st, cleanup, err := openWritableStoreAndInitForIngestInvocation(cmd.Context(), state)
@@ -268,13 +287,11 @@ maintenance. --probe validates access without printing meeting content.`,
 		defer cleanup()
 		dbPath := cfg.DatabaseDSN()
 		var pendingWrites int64
-		for _, source := range sources {
-			accountEmail, _ := source.EffectiveAccountEmail()
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Syncing Notion meetings for %s\n\n", source.Identifier)
-			client, users := configuredNotionClients(source)
-			importer := notionmeetings.NewImporter(st, client).WithUserSource(users)
+		for _, source := range prepared {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Syncing Notion meetings for %s\n\n", source.identifier)
+			importer := notionmeetings.NewImporter(st, source.client).WithUserSource(source.users)
 			summary, importErr := importer.Import(cmd.Context(), notionmeetings.ImportOptions{
-				Identifier: source.Identifier, AccountEmail: accountEmail,
+				Identifier: source.identifier, AccountEmail: source.email,
 				Full: syncNotionMeetingsFull || !after.IsZero(), Limit: syncNotionMeetingsLimit,
 				CreatedAfter: after,
 				Progress:     func(line string) { _, _ = fmt.Fprintln(cmd.OutOrStdout(), "  "+line) },
@@ -283,7 +300,7 @@ maintenance. --probe validates access without printing meeting content.`,
 				pendingWrites += summary.MeetingsAdded + summary.MeetingsUpdated
 			}
 			run := meetingSyncRun{
-				provider: "notion meetings", identifier: source.Identifier,
+				provider: "notion meetings", identifier: source.identifier,
 				writes: pendingWrites, err: importErr,
 			}
 			if err := run.finish(func() error {
@@ -310,7 +327,7 @@ func writeNotionMeetingsSummary(out io.Writer, summary *notionmeetings.ImportSum
 	}
 }
 
-func runConfiguredNotionMeetingsSync(ctx context.Context, st *store.Store, source config.NotionMeetingsSource) error {
+func runConfiguredNotionMeetingsSync(ctx context.Context, st *store.Store, cfg *config.Config, source config.NotionMeetingsSource) error {
 	notRegistered := fmt.Errorf(
 		"notion meeting source %q is not registered; run msgvault add-notion-meetings %s first",
 		source.Identifier, source.Identifier)
@@ -324,14 +341,14 @@ func runConfiguredNotionMeetingsSync(ctx context.Context, st *store.Store, sourc
 	if registered.MergedIntoSourceID != 0 {
 		return nil
 	}
-	if strings.TrimSpace(source.Token) == "" {
-		return recordSyncAttempt(ctx, notionmeetings.SourceType, source.Identifier, fmt.Errorf("notion meeting source %q has no token", source.Identifier))
+	client, users, err := configuredNotionClients(cfg, source)
+	if err != nil {
+		return recordSyncAttempt(ctx, notionmeetings.SourceType, source.Identifier, err)
 	}
 	accountEmail, err := source.EffectiveAccountEmail()
 	if err != nil {
 		return recordSyncAttempt(ctx, notionmeetings.SourceType, source.Identifier, err)
 	}
-	client, users := configuredNotionClients(source)
 	importer := notionmeetings.NewImporter(st, client).WithUserSource(users)
 	summary, importErr := importer.Import(ctx, notionmeetings.ImportOptions{
 		Identifier: source.Identifier, AccountEmail: accountEmail,

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"go.kenn.io/msgvault/internal/accountops"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/fastmail"
+	"go.kenn.io/msgvault/internal/fileutil"
 	"go.kenn.io/msgvault/internal/gmail"
 	"go.kenn.io/msgvault/internal/identityops"
 	"go.kenn.io/msgvault/internal/opserr"
@@ -277,7 +279,9 @@ func TestCLIIdentityDiscoverProviderPreviewAndApplyUseOneResolvedSource(t *testi
 	requirements := require.New(t)
 	srv, wrapped, source := newCLIIdentityDiscoveryTestServer(t)
 	const token = "do-not-log-provider-token"
-	srv.cfg.Fastmail = []config.FastmailSource{{SourceID: source.ID, APIToken: token}}
+	path := filepath.Join(t.TempDir(), "token")
+	requirements.NoError(fileutil.SecureWriteFile(path, []byte(token+"\n"), 0600))
+	srv.cfg.Fastmail = []config.FastmailSource{{SourceID: source.ID, APITokenFile: path}}
 	inventory := &cliIdentityProviderInventory{records: []fastmail.Record{
 		{Identifier: "active@example.test", State: "enabled", Kind: "masked-email"},
 		{Identifier: "ACTIVE@example.test", State: "pending", Kind: "identity"},

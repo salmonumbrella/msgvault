@@ -56,6 +56,14 @@ func resolveTwentySources(args []string, single bool, cfg *config.Config) ([]con
 	return []config.TwentySource{*source}, nil
 }
 
+func configuredTwentyClient(cfg *config.Config, source config.TwentySource) (twenty.Source, error) {
+	key, err := cfg.ResolveConnectionSecret(fmt.Sprintf("[[twenty]] %q api_key", source.Identifier), source.APIKey, source.APIKeyFile, source.APIKeyEnv)
+	if err != nil {
+		return nil, err
+	}
+	return newTwentyClient(source.BaseURL, key)
+}
+
 func runTwentyProbe(ctx context.Context, out io.Writer, client twenty.Source) error {
 	if err := client.Probe(ctx); err != nil {
 		return fmt.Errorf("probe Twenty access: %w", err)
@@ -82,7 +90,7 @@ var addTwentyCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		client, err := newTwentyClient(source.BaseURL, source.APIKey)
+		client, err := configuredTwentyClient(state.cfg, *source)
 		if err != nil {
 			return err
 		}
@@ -147,7 +155,7 @@ incomplete scans. --probe validates access without archive writes.`,
 				continue
 			}
 			emails[i] = email
-			client, err := newTwentyClient(source.BaseURL, source.APIKey)
+			client, err := configuredTwentyClient(state.cfg, source)
 			if err != nil {
 				clientErrors[i] = fmt.Errorf("twenty source %q: %w", source.Identifier, err)
 				continue
@@ -233,7 +241,7 @@ func writeTwentySummary(out io.Writer, summary *twenty.ImportSummary) {
 		_, _ = fmt.Fprintln(out, "  Coverage: partial (limit stopped catalog scan)")
 	}
 }
-func runConfiguredTwentySync(ctx context.Context, st *store.Store, source config.TwentySource) error {
+func runConfiguredTwentySync(ctx context.Context, st *store.Store, cfg *config.Config, source config.TwentySource) error {
 	notRegistered := fmt.Errorf("twenty source %q is not registered; run msgvault add-twenty %s first", source.Identifier, source.Identifier)
 	registered, err := requireRegisteredMeetingSource(ctx, st, twenty.SourceType, source.Identifier, notRegistered)
 	if err != nil {
@@ -246,7 +254,7 @@ func runConfiguredTwentySync(ctx context.Context, st *store.Store, source config
 	if err != nil {
 		return recordSyncAttempt(ctx, twenty.SourceType, source.Identifier, err)
 	}
-	client, err := newTwentyClient(source.BaseURL, source.APIKey)
+	client, err := configuredTwentyClient(cfg, source)
 	if err != nil {
 		return recordSyncAttempt(ctx, twenty.SourceType, source.Identifier, err)
 	}

@@ -257,13 +257,13 @@ func TestMeetingProviderErrorsMatchBase(t *testing.T) {
 		st := testutil.NewTestStore(t)
 		ctx := testInvocationContext(t.Context(), config.NewDefaultConfig(), invocationOptions{})
 
-		require.EqualError(runConfiguredGranolaSync(ctx, st, config.GranolaSource{Identifier: "work", APIKey: "grn_test"}),
+		require.EqualError(runConfiguredGranolaSync(ctx, st, invocationFromContext(ctx).cfg, config.GranolaSource{Identifier: "work", APIKey: "grn_test"}),
 			`granola source "work" is not registered; run msgvault add-granola work`)
 		require.EqualError(runConfiguredCirclebackSync(ctx, st, config.CirclebackSource{Identifier: "work"}),
 			`circleback source "work" is not registered; run msgvault add-circleback work first`)
 		require.EqualError(runConfiguredMuesliSync(ctx, st, config.MuesliSource{Identifier: "work"}, t.TempDir()),
 			`muesli source "work" is not registered; run msgvault add-muesli work first`)
-		require.EqualError(runConfiguredNotionMeetingsSync(ctx, st, config.NotionMeetingsSource{Identifier: "work", Token: "ntn_test"}),
+		require.EqualError(runConfiguredNotionMeetingsSync(ctx, st, invocationFromContext(ctx).cfg, config.NotionMeetingsSource{Identifier: "work", Token: "ntn_test"}),
 			`notion meeting source "work" is not registered; run msgvault add-notion-meetings work first`)
 	})
 }

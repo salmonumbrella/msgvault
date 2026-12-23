@@ -2,11 +2,12 @@ package config
 
 import "strings"
 
-// PocketSource selects a personal Pocket account. The daemon reads the key
-// from APIKeyEnv; credentials are never written to the archive.
+// PocketSource selects a personal Pocket account. Credentials stay out of the archive.
 type PocketSource struct {
 	Identifier   string `toml:"identifier"`
 	AccountEmail string `toml:"account_email"`
+	APIKey       string `toml:"api_key"`
+	APIKeyFile   string `toml:"api_key_file"`
 	APIKeyEnv    string `toml:"api_key_env"`
 	Schedule     string `toml:"schedule"`
 	Enabled      bool   `toml:"enabled"`

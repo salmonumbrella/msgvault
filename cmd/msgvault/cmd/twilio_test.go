@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -434,4 +435,22 @@ func TestTwilioRemovalDoesNotRecreateScheduledSource(t *testing.T) {
 	require.ErrorContains(err, "add-twilio work")
 	_, err = check.GetSourceByTypeAndIdentifier(t.Context(), "twilio", "work")
 	require.ErrorIs(err, store.ErrSourceNotFound)
+}
+
+func TestTwilioConnectionSecret(t *testing.T) {
+	t.Setenv("EXAMPLE_TWILIO_KEY", "fixture-key")
+	cfg := &config.Config{}
+	source := config.TwilioSource{AccountSID: "AC00000000000000000000000000000001", AuthTokenEnv: "EXAMPLE_TWILIO_KEY"}
+	_, _, err := newTwilioSourceClient(cfg, source)
+	require.NoError(t, err)
+	source.APIKeySID = "SK00000000000000000000000000000001"
+	source.APIKeySecretEnv = "EXAMPLE_TWILIO_KEY"
+	_, _, err = newTwilioSourceClient(cfg, source)
+	require.Error(t, err)
+	source.AuthTokenEnv = ""
+	_, _, err = newTwilioSourceClient(cfg, source)
+	require.NoError(t, err)
+	source.AuthTokenFile = filepath.Join(t.TempDir(), "missing")
+	_, _, err = newTwilioSourceClient(cfg, source)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }

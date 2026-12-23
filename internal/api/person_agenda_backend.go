@@ -27,7 +27,11 @@ func connectKata(ctx context.Context, cfg config.TaskIntegrationConfig) (*taskcl
 	if !cfg.Enabled {
 		return nil, taskclient.ErrUnreachable
 	}
-	return taskclient.ConnectKata(ctx, taskclient.IntegrationConfig{Enabled: true, Endpoint: cfg.Endpoint, APIKey: cfg.APIKey, DefaultProject: cfg.DefaultProject, TrustPrivateNetwork: cfg.TrustPrivateNetwork})
+	opts, err := taskClientConfig("kata", cfg)
+	if err != nil {
+		return nil, err
+	}
+	return taskclient.ConnectKata(ctx, opts)
 }
 
 func (b *personAgendaBackend) service(ctx context.Context) (personagenda.Service, error) {

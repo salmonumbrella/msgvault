@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/msgvault/internal/conversationpolicy"
 	"go.kenn.io/msgvault/internal/cronexpr"
 	"go.kenn.io/msgvault/internal/duckdbutil"
+	"go.kenn.io/msgvault/internal/envutil"
 	"go.kenn.io/msgvault/internal/fileutil"
 	"go.kenn.io/msgvault/internal/identityops"
 	"go.kenn.io/msgvault/internal/meetingimport"
@@ -205,6 +206,8 @@ type TaskIntegrationConfig struct {
 	Enabled             bool   `toml:"enabled"`
 	Endpoint            string `toml:"endpoint"`
 	APIKey              string `toml:"api_key"`
+	APIKeyFile          string `toml:"api_key_file"`
+	APIKeyEnv           string `toml:"api_key_env"`
 	DefaultProject      string `toml:"default_project"`
 }
 
@@ -574,6 +577,8 @@ type FastmailSource struct {
 	Account               string `toml:"account"`
 	SourceID              int64  `toml:"source_id,omitzero"`
 	APIToken              string `toml:"api_token"`
+	APITokenFile          string `toml:"api_token_file"`
+	APITokenEnv           string `toml:"api_token_env"`
 	AutoConfirmIdentities bool   `toml:"auto_confirm_identities"`
 
 	sourceIDConfigured bool
@@ -1668,7 +1673,7 @@ func (c *Config) validateFastmailSources() error {
 		if _, err := source.Selector(); err != nil {
 			return fmt.Errorf("[[fastmail]] entry %d: %w", i+1, err)
 		}
-		if source.APIToken == "" {
+		if source.APIToken == "" && source.APITokenFile == "" && source.APITokenEnv == "" {
 			return fmt.Errorf("[[fastmail]] entry %d: api_token is required", i+1)
 		}
 		if source.SourceID > 0 {
@@ -2409,6 +2414,8 @@ type OmiSource struct {
 	Identifier   string `toml:"identifier"`
 	AccountEmail string `toml:"account_email"`
 	APIKey       string `toml:"api_key"`
+	APIKeyFile   string `toml:"api_key_file"`
+	APIKeyEnv    string `toml:"api_key_env"`
 	BaseURL      string `toml:"base_url"`
 	Schedule     string `toml:"schedule"`
 	Enabled      bool   `toml:"enabled"`
@@ -2444,7 +2451,9 @@ type GranolaSource struct {
 	Identifier   string `toml:"identifier"`    // stable source label for add-/sync-granola; defaults to "default" for a single entry
 	AccountEmail string `toml:"account_email"` // primary account identity
 	APIKey       string `toml:"api_key"`       // grn_… key from the desktop app's settings (Business plan)
-	Schedule     string `toml:"schedule"`      // 5-field cron; empty = not daemon-scheduled
+	APIKeyFile   string `toml:"api_key_file"`
+	APIKeyEnv    string `toml:"api_key_env"`
+	Schedule     string `toml:"schedule"` // 5-field cron; empty = not daemon-scheduled
 	Enabled      bool   `toml:"enabled"`
 }
 
@@ -2482,12 +2491,16 @@ func (s PlaudSource) EffectiveAccountEmail() (string, error) {
 // NotionMeetingsSource is one configured Notion AI Meeting Notes identity.
 // Meeting access and optional workspace user access use separate credentials.
 type NotionMeetingsSource struct {
-	Identifier   string `toml:"identifier"`
-	AccountEmail string `toml:"account_email"`
-	Token        string `toml:"token"`
-	UsersToken   string `toml:"users_token"`
-	Schedule     string `toml:"schedule"`
-	Enabled      bool   `toml:"enabled"`
+	Identifier     string `toml:"identifier"`
+	AccountEmail   string `toml:"account_email"`
+	Token          string `toml:"token"`
+	TokenFile      string `toml:"token_file"`
+	TokenEnv       string `toml:"token_env"`
+	UsersToken     string `toml:"users_token"`
+	UsersTokenFile string `toml:"users_token_file"`
+	UsersTokenEnv  string `toml:"users_token_env"`
+	Schedule       string `toml:"schedule"`
+	Enabled        bool   `toml:"enabled"`
 }
 
 // TwentySource reads Call Recorder evidence through a role-scoped API key.
@@ -2496,6 +2509,8 @@ type TwentySource struct {
 	AccountEmail string `toml:"account_email"`
 	BaseURL      string `toml:"base_url"`
 	APIKey       string `toml:"api_key"`
+	APIKeyFile   string `toml:"api_key_file"`
+	APIKeyEnv    string `toml:"api_key_env"`
 	Schedule     string `toml:"schedule"`
 	Enabled      bool   `toml:"enabled"`
 }
@@ -2704,11 +2719,8 @@ func (c *Config) validateMeetingSources() error {
 			return err
 		}
 		src.AccountEmail = email
-		for j, char := range src.APIKeyEnv {
-			valid := char == '_' || char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || j > 0 && char >= '0' && char <= '9'
-			if !valid {
-				return fmt.Errorf("[[pocket]] identifier %q has invalid api_key_env", src.Identifier)
-			}
+		if src.APIKey == "" && src.APIKeyFile == "" && !envutil.ValidName(src.APIKeyEnv) {
+			return fmt.Errorf("[[pocket]] identifier %q has invalid api_key_env", src.Identifier)
 		}
 	}
 	twentyIDs := make([]string, len(c.Twenty))

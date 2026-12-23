@@ -36,10 +36,10 @@ func TestPocketKeyEnvironmentAndFlags(t *testing.T) {
 	assertions := assert.New(t)
 	requirements := require.New(t)
 	t.Setenv("POCKET_TEST_KEY", "synthetic-api-key")
-	_, err := pocketClient(config.PocketSource{APIKeyEnv: "POCKET_TEST_KEY"})
+	_, err := pocketClient(&config.Config{}, config.PocketSource{APIKeyEnv: "POCKET_TEST_KEY"})
 	requirements.NoError(err)
 	t.Setenv("POCKET_TEST_KEY", "")
-	_, err = pocketClient(config.PocketSource{APIKeyEnv: "POCKET_TEST_KEY"})
+	_, err = pocketClient(&config.Config{}, config.PocketSource{APIKeyEnv: "POCKET_TEST_KEY"})
 	requirements.Error(err)
 	cmd := newSyncPocketCmd()
 	requirements.NoError(cmd.Flags().Parse([]string{"--limit=-1"}))
@@ -142,6 +142,6 @@ func TestScheduledPocketSyncRecordsFailure(t *testing.T) {
 		return nil
 	}}
 	src := config.PocketSource{Identifier: "personal", AccountEmail: "owner@example.com", APIKeyEnv: "POCKET_TEST_KEY"}
-	requirements.Error(runConfiguredPocketSync(withInvocation(t.Context(), state), st, src))
+	requirements.Error(runConfiguredPocketSync(withInvocation(t.Context(), state), st, state.cfg, src))
 	assertions.Equal([]any{pocket.SourceType}, sources)
 }

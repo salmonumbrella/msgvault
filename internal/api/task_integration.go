@@ -2,9 +2,12 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/taskclient"
 )
 
@@ -43,14 +46,41 @@ func registerTaskIntegrationRoutes(api huma.API) {
 	)
 }
 
+func taskClientConfig(section string, cfg config.TaskIntegrationConfig) (taskclient.IntegrationConfig, error) {
+	out := taskclient.IntegrationConfig{Enabled: cfg.Enabled, Endpoint: cfg.Endpoint, DefaultProject: cfg.DefaultProject, TrustPrivateNetwork: cfg.TrustPrivateNetwork}
+	if cfg.Enabled {
+		key, err := cfg.ResolveAPIKey()
+		if err != nil {
+			field := "integrations." + section + ".api_key"
+			switch {
+			case cfg.APIKey == "" && cfg.APIKeyFile != "":
+				field += "_file"
+			case cfg.APIKey == "" && cfg.APIKeyEnv != "":
+				field += "_env"
+			}
+			slog.Warn("Cannot read task integration API key", "field", field, "error", err)
+			return taskclient.IntegrationConfig{}, taskclient.ErrAuthenticationRequired
+		}
+		out.APIKey = key
+	}
+	return out, nil
+}
+
+func probeTaskIntegration(ctx context.Context, section string, cfg config.TaskIntegrationConfig, probe TaskIntegrationProbe) taskclient.Status {
+	opts, err := taskClientConfig(section, cfg)
+	if err != nil {
+		return taskclient.Status{
+			State:   taskclient.StateAuthenticationRequired,
+			Project: strings.TrimSpace(cfg.DefaultProject),
+			Message: "Cannot read the configured API key.",
+		}
+	}
+	return probe(ctx, opts)
+}
+
 func (s *Server) handleTaskIntegrationStatus(w http.ResponseWriter, r *http.Request) {
 	cfg := s.cfg.Integrations.Tasks
-	status := s.taskIntegrationProbe(r.Context(), taskclient.IntegrationConfig{
-		Enabled:        cfg.Enabled,
-		Endpoint:       cfg.Endpoint,
-		APIKey:         cfg.APIKey,
-		DefaultProject: cfg.DefaultProject,
-	})
+	status := probeTaskIntegration(r.Context(), "tasks", cfg, s.taskIntegrationProbe)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, TaskIntegrationStatusResponse{
 		State:        status.State,

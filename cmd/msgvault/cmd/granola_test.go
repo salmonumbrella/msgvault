@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/fileutil"
 	"go.kenn.io/msgvault/internal/granola"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/telemetry"
@@ -102,7 +104,7 @@ func TestConfiguredGranolaMissingRegisteredSourceStopsBeforeClient(t *testing.T)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	err := runConfiguredGranolaSync(ctx, st, config.GranolaSource{
+	err := runConfiguredGranolaSync(ctx, st, lifecycleTestConfig(t.TempDir()), config.GranolaSource{
 		Identifier:   "work",
 		AccountEmail: "user-a@example.com",
 		APIKey:       "grn_test",
@@ -215,7 +217,7 @@ func TestConfiguredGranolaPartialImportRefreshesCacheBeforeReturningError(t *tes
 	}
 	t.Cleanup(func() { rebuildGranolaCacheAfterScheduledSync = savedRefresh })
 
-	err = runConfiguredGranolaSync(ctx, st, config.GranolaSource{
+	err = runConfiguredGranolaSync(ctx, st, lifecycleTestConfig(t.TempDir()), config.GranolaSource{
 		Identifier:   "work",
 		AccountEmail: "user-a@example.com",
 		APIKey:       "grn_test",
@@ -246,7 +248,7 @@ func TestConfiguredGranolaPartialImportWithoutWritesSkipsCacheRefresh(t *testing
 	}
 	t.Cleanup(func() { rebuildGranolaCacheAfterScheduledSync = savedRefresh })
 
-	err = runConfiguredGranolaSync(t.Context(), st, config.GranolaSource{
+	err = runConfiguredGranolaSync(t.Context(), st, lifecycleTestConfig(t.TempDir()), config.GranolaSource{
 		Identifier:   "work",
 		AccountEmail: "user-a@example.com",
 		APIKey:       "grn_test",
@@ -258,6 +260,7 @@ func TestConfiguredGranolaPartialImportWithoutWritesSkipsCacheRefresh(t *testing
 }
 
 func TestManualGranolaLaterFailureRefreshesEarlierSourceWrites(t *testing.T) {
+	t.Setenv("EXAMPLE_GRANOLA_KEY", "grn_clean")
 	require := require.New(t)
 	assert := assert.New(t)
 	dataDir := t.TempDir()
@@ -274,7 +277,7 @@ func TestManualGranolaLaterFailureRefreshesEarlierSourceWrites(t *testing.T) {
 	markDaemonCLISubprocessForTest(t)
 	testCfg := lifecycleTestConfig(dataDir)
 	testCfg.Granola = []config.GranolaSource{
-		{Identifier: "first", AccountEmail: "user-a@example.com", APIKey: "grn_clean"},
+		{Identifier: "first", AccountEmail: "user-a@example.com", APIKeyEnv: "EXAMPLE_GRANOLA_KEY"},
 		{Identifier: "second", AccountEmail: "user-b@example.com", APIKey: "grn_partial"},
 	}
 	testCtx := withStoreResolverConfig(t, testCfg)
@@ -367,13 +370,41 @@ func TestGranolaPartialSyncRecordsOutage(t *testing.T) {
 	}}
 	ctx := withInvocation(t.Context(), state)
 	src := config.GranolaSource{Identifier: "work", AccountEmail: "owner@example.com", APIKey: "synthetic"}
-	require.ErrorContains(runConfiguredGranolaSync(ctx, st, src), "partial Granola sync")
+	require.ErrorContains(runConfiguredGranolaSync(ctx, st, cfg, src), "partial Granola sync")
 	assert.Equal(1, events)
 	clean := newGranolaSyncTestServer(t, true, false)
 	installGranolaClientFactory(t, clean.URL)
-	require.NoError(runConfiguredGranolaSync(ctx, st, src))
+	require.NoError(runConfiguredGranolaSync(ctx, st, cfg, src))
 	assert.Equal(1, events)
 	installGranolaClientFactory(t, server.URL)
-	require.ErrorContains(runConfiguredGranolaSync(ctx, st, src), "partial Granola sync")
+	require.ErrorContains(runConfiguredGranolaSync(ctx, st, cfg, src), "partial Granola sync")
 	assert.Equal(2, events)
+}
+
+func TestScheduledGranolaConnectionSecretRelativePath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(t.TempDir())
+	path := filepath.Join(dir, "config.toml")
+	require.NoError(t, fileutil.SecureWriteFile(path, []byte(`[[granola]]
+identifier="work"
+account_email="user-a@example.com"
+api_key_file="granola.key"
+`), 0o600))
+	require.NoError(t, fileutil.SecureWriteFile(filepath.Join(dir, "granola.key"), []byte("fixture-value\n"), 0o600))
+	cfg, err := config.Load(path, dir)
+	require.NoError(t, err)
+	st := testutil.NewTestStore(t)
+	_, err = st.GetOrCreateSource(granola.SourceType, "work")
+	require.NoError(t, err)
+	server := newGranolaSyncTestServer(t, true, false)
+	factory, refresh := newGranolaClient, rebuildGranolaCacheAfterScheduledSync
+	t.Cleanup(func() { newGranolaClient, rebuildGranolaCacheAfterScheduledSync = factory, refresh })
+	var received string
+	newGranolaClient = func(_, key string) *granola.Client {
+		received = key
+		return granola.NewClient(server.URL, key)
+	}
+	rebuildGranolaCacheAfterScheduledSync = func(context.Context, string) error { return nil }
+	require.NoError(t, runConfiguredGranolaSync(t.Context(), st, cfg, cfg.Granola[0]))
+	assert.Equal(t, "fixture-value", received)
 }

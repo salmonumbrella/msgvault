@@ -26,6 +26,7 @@ func TestResolveSecretPrecedenceAndFailures(t *testing.T) { //nolint:paralleltes
 		{"file", "", file, "MSGVAULT_TEST_SECRET", "file-secret", false},
 		{"env", "", "", "MSGVAULT_TEST_SECRET", "environment-secret", false},
 		{"none", "", "", "", "", false},
+		{"blank inline", "  ", file, "MSGVAULT_TEST_SECRET", "", true},
 		{"missing file", "", missing, "MSGVAULT_TEST_SECRET", "", true},
 		{"missing env", "", "", "MISSING_SECRET_ENV", "", true},
 	} {

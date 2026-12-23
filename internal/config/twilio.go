@@ -14,7 +14,11 @@ type TwilioSource struct {
 	AccountSID             string `toml:"account_sid"`
 	APIKeySID              string `toml:"api_key_sid"`
 	APIKeySecret           string `toml:"api_key_secret"`
+	APIKeySecretFile       string `toml:"api_key_secret_file"`
+	APIKeySecretEnv        string `toml:"api_key_secret_env"`
 	AuthToken              string `toml:"auth_token"`
+	AuthTokenFile          string `toml:"auth_token_file"`
+	AuthTokenEnv           string `toml:"auth_token_env"`
 	Region                 string `toml:"region"`
 	IntelligenceServiceSID string `toml:"intelligence_service_sid"`
 	Schedule               string `toml:"schedule"`

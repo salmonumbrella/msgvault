@@ -51,6 +51,34 @@ These cases stay strict:
   `msgvault add-synctech-sms-drive` fails at startup.
 - `msgvault update` also stays strict.
 
+## Connection credentials
+
+To keep an API key out of `config.toml`, put only the key in a private file
+on the daemon host, outside synced or backed-up config directories.
+For example, use `api_key_file = "/etc/msgvault-secrets/chatwoot"` in
+`[[chatwoot]]`. Relative paths start at the directory containing
+`config.toml`. A leading `~/` uses the daemon user's home directory. Use a
+regular file readable only by its owner (`chmod 600` on Unix), up to 64 KiB.
+
+For each key below, msgvault treats a blank or whitespace-only inline value
+as unset. It uses a nonblank inline value first, then `_file`, then `_env`.
+For example, `token_env = "NOTION_TOKEN"`
+reads the named variable from the daemon's environment. A missing, unsafe
+or empty selected source stops that connection. msgvault trims surrounding
+whitespace from the credential and never retries with another source.
+
+| Connection | Credential names |
+|---|---|
+| Tasks, Kata, Omi, Granola, Twenty, Chatwoot, Pocket | `api_key` |
+| Fastmail | `api_token` |
+| Notion meetings | `token`, optional `users_token` |
+| Twilio | `api_key_secret` or `auth_token` |
+| Bland | `api_key`, optional `encrypted_key` |
+
+For Tasks and Kata, configure files and environment variables on the host.
+Settings shows whether a key is configured without reading those sources.
+Clearing or replacing the key in Settings also removes both references.
+
 ## Remote deletion consent
 
 Starting in v0.20.0, remote deletion is permanently opt-in. You can enable it
@@ -768,7 +796,7 @@ addresses belonging to that source.
 |---|---|---|
 | `source_id` | — | Positive numeric archive source ID; mutually exclusive with `account` |
 | `account` | — | Unambiguous source identifier or display name; mutually exclusive with `source_id` |
-| `api_token` | (required) | Fastmail API token used for the JMAP identity inventory |
+| `api_token` | [Credential required](#connection-credentials) | Fastmail API token used for the JMAP identity inventory |
 | `auto_confirm_identities` | `false` | Refresh and apply strong provider identity evidence after successful mailbox syncs |
 
 You must set exactly one of `source_id` or `account`. Use `source_id` when two
@@ -1331,14 +1359,14 @@ project in Kata first, then configure the connection on the daemon:
 [integrations.kata]
 enabled = true
 endpoint = "https://kata.example.com"
-api_key = "replace-with-your-kata-api-key"
+api_key_file = "/etc/msgvault-secrets/kata"
 default_project = "msgvault"
 ```
 
-Restart the msgvault daemon after saving. You can also edit these fields in
-**Settings** and restart afterward. If you change the endpoint to a different
-origin in **Settings**, msgvault clears the saved key unless you supply a
-replacement key in the same save. For containers on a trusted private network,
+Restart the msgvault daemon after saving. If you change the endpoint to a
+different origin in **Settings**, msgvault clears the saved key and any file
+or environment reference. You can supply a replacement key in the same save.
+For containers on a trusted private network,
 set `endpoint = "http://kata:7777"` and `trust_private_network = true`; keep in
 mind that this sends traffic, including your API key, in plaintext over that
 network. Without `trust_private_network = true`, non-loopback HTTP is rejected.
@@ -2329,7 +2357,7 @@ own archive source. For token and inbox registration, see
 identifier = "support"
 url = "https://chatwoot.example.com"
 account_id = 9
-api_key_env = "MSGVAULT_CHATWOOT_TOKEN"
+api_key_file = "/etc/msgvault-secrets/chatwoot"
 enabled = true
 schedule = "*/30 * * * *"
 inboxes = []
@@ -2347,6 +2375,8 @@ reconcile_interval_hours = 24
 | `identifier` | required | Unique local profile label for commands; does not determine archive identity |
 | `url` | required | Absolute instance URL, including a deployment subpath if needed; HTTPS is required off loopback, while HTTP is allowed for localhost and loopback IPs; credentials, query, and fragment are rejected |
 | `account_id` | required | Positive numeric Chatwoot account ID |
+| `api_key_file` | — | [Private key file](#connection-credentials) on the daemon host |
+| `api_key` | — | Inline key, takes precedence over the file and environment |
 | `api_key_env` | `MSGVAULT_CHATWOOT_TOKEN` | Environment variable containing the user token on the daemon host |
 | `enabled` | `false` | Enable scheduled sync; manual commands remain available |
 | `schedule` | — | Five-field cron expression; empty means manual sync only |
@@ -2514,7 +2544,7 @@ enabled = true
 |---|---|---|
 | `identifier` | `default` for a single entry | Stable source label; required and unique when multiple entries exist |
 | `account_email` | required | Primary account identity; independent of the source label |
-| `api_key` | required for add/sync | Developer API key with `conversations:read` on this backend |
+| `api_key` | [Credential required](#connection-credentials) at registration and sync | Developer API key with `conversations:read` on this backend |
 | `base_url` | `https://api.omi.me` | HTTPS backend root, or HTTP loopback root, with optional proxy prefix; omit `/v1/dev`; credentials, query, and fragment are rejected |
 | `schedule` | empty | Five-field cron expression; empty disables daemon scheduling |
 | `enabled` | `false` | Enables scheduled sync when a schedule is present |
@@ -2550,7 +2580,7 @@ enabled = true
 |---|---|---|
 | `identifier` | `default` (single entry) | Source name used by `sync-granola <identifier>` and scheduler logs |
 | `account_email` | (required) | Normalized primary account identity used for `is_from_me` |
-| `api_key` | (required) | Granola API key (`grn_…`) |
+| `api_key` | [Credential required](#connection-credentials) | Granola API key (`grn_…`) |
 | `schedule` | — | Cron expression used by `msgvault serve` |
 | `enabled` | `false` | Whether the source is daemon-scheduled |
 
@@ -2648,7 +2678,7 @@ enabled = true
 | `identifier` | `default` (single entry) | Stable label for commands and the `twenty:<identifier>` scheduler job |
 | `account_email` | (required) | Actual primary email for account identity and organizer attribution |
 | `base_url` | (required) | API root: `https://api.twenty.com` for Cloud, or the self-hosted instance origin |
-| `api_key` | (required at registration/sync) | API key with read access to recordings, calendar events, and participants |
+| `api_key` | [Credential required](#connection-credentials) at registration and sync | API key with read access to recordings, calendar events, and participants |
 | `schedule` | — | Five-field cron expression used by `msgvault serve` |
 | `enabled` | `false` | Opt into daemon scheduling; manual sync remains available |
 
@@ -2675,14 +2705,15 @@ schedule = "15 */6 * * *"
 |---|---|---|
 | `identifier` | `default` for one unnamed entry | Stable source label; multiple entries require unique labels |
 | `account_email` | Required | Explicit primary email; must match the live Pocket account |
+| `api_key_file` | — | [Private key file](#connection-credentials) on the daemon host |
+| `api_key` | — | Inline key, takes precedence over the file and environment |
 | `api_key_env` | `POCKET_API_KEY` | Environment variable holding a personal API key on the daemon host |
 | `enabled` | `false` | Enable scheduled sync |
 | `schedule` | Unset | Cron expression; an enabled source without a schedule is not synced automatically |
 
-Set the API key in the daemon's environment and restart the daemon after
-changing it; a variable set only in a remote CLI shell never reaches the
-daemon. msgvault sends the key only to Pocket's fixed REST and MCP endpoints
-and never stores it in source configuration or raw meeting evidence.
+If you use an environment variable, restart the daemon after changing it.
+A variable set only in a remote CLI shell never reaches the daemon. msgvault sends the key only to Pocket's fixed REST and MCP endpoints
+and keeps it out of archived source metadata and raw meeting evidence.
 
 Run `msgvault add-pocket personal` to verify access and bind the source to the
 authenticated email and stable Pocket user ID. Replacing the key for the same
@@ -2741,7 +2772,7 @@ enabled = true
 |---|---|---|
 | `identifier` | `default` (single entry) | Source name used by commands and scheduler logs |
 | `account_email` | (required) | Normalized primary identity for relationships; it is not assumed to be the meeting organizer |
-| `token` | (required) | Meeting token; PAT or integration with Meeting Notes and Read Content access |
+| `token` | [Credential required](#connection-credentials) | Meeting token; PAT or integration with Meeting Notes and Read Content access |
 | `users_token` | — | Optional workspace integration token with Read user information including email addresses |
 | `schedule` | — | Cron expression used by `msgvault serve` |
 | `enabled` | `false` | Whether the source is daemon-scheduled |
@@ -2856,7 +2887,7 @@ schedule = "15 */6 * * *"
 |---|---|---|
 | `identifier` | `default` (single entry) | Stable source label; required with several entries |
 | `account_email` | Required | Your primary identity; not treated as a caller |
-| `api_key` | Required | Org API key |
+| `api_key` | [Credential required](#connection-credentials) | Org API key |
 | `encrypted_key` | — | Key for your own Twilio account connected to Bland. With it, Bland returns only inbound numbers associated with that account SID |
 | `enabled` | `false` | Allow daemon scheduling |
 | `schedule` | — | Five-field cron expression |

@@ -11,14 +11,18 @@ import (
 // account; with it, Bland returns only inbound numbers associated with that
 // account SID.
 type BlandSource struct {
-	Identifier   string `toml:"identifier"`
-	AccountEmail string `toml:"account_email"`
-	APIKey       string `toml:"api_key"`
-	EncryptedKey string `toml:"encrypted_key"`
-	Schedule     string `toml:"schedule"`
-	Enabled      bool   `toml:"enabled"`
-	Media        *bool  `toml:"media"`
-	MaxMediaMB   int    `toml:"max_media_mb"`
+	Identifier       string `toml:"identifier"`
+	AccountEmail     string `toml:"account_email"`
+	APIKey           string `toml:"api_key"`
+	APIKeyFile       string `toml:"api_key_file"`
+	APIKeyEnv        string `toml:"api_key_env"`
+	EncryptedKey     string `toml:"encrypted_key"`
+	EncryptedKeyFile string `toml:"encrypted_key_file"`
+	EncryptedKeyEnv  string `toml:"encrypted_key_env"`
+	Schedule         string `toml:"schedule"`
+	Enabled          bool   `toml:"enabled"`
+	Media            *bool  `toml:"media"`
+	MaxMediaMB       int    `toml:"max_media_mb"`
 }
 
 func (s BlandSource) EffectiveAccountEmail() (string, error) {

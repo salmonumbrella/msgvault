@@ -543,3 +543,82 @@ func TestRuntimeListsIgnoreEmptyEntries(t *testing.T) { //nolint:paralleltest //
 	assert.Equal(t, []string{"https://ui.example.test"}, cfg.Server.CORSOrigins)
 	assert.Equal(t, []string{"127.0.0.1", "::1"}, cfg.Server.TrustedProxies)
 }
+
+func TestConnectionSecretPaths(t *testing.T) { //nolint:paralleltest // process environment
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	t.Setenv("EXAMPLE_ALTERNATE", "fallback")
+	require.NoError(t, fileutil.SecureWriteFile(path, []byte(`[integrations.tasks]
+api_key_file="tasks.key"
+[integrations.kata]
+enabled=true
+api_key_file="key"
+api_key_env="EXAMPLE_ALTERNATE"
+[[fastmail]]
+account="owner@example.com"
+api_token_file="missing"
+[[pocket]]
+identifier="work"
+account_email="owner@example.com"
+api_key_file="key"
+`), 0600))
+	cfg, err := Load(path, dir)
+	require.NoError(t, err)
+	assert.Equal(t, "POCKET_API_KEY", cfg.Pocket[0].APIKeyEnv)
+	copied := cfg.Integrations.Kata
+	_, err = copied.ResolveAPIKey()
+	require.Error(t, err)
+	require.NoError(t, fileutil.SecureWriteFile(filepath.Join(dir, "key"), []byte("local-value\n"), 0600))
+	value, err := copied.ResolveAPIKey()
+	require.NoError(t, err)
+	assert.Equal(t, "local-value", value)
+	assert.Empty(t, cfg.Integrations.Kata.APIKey)
+	require.NoError(t, cfg.Save())
+	var saved Config
+	_, err = toml.DecodeFile(path, &saved)
+	require.NoError(t, err)
+	assert.Equal(t, "key", saved.Integrations.Kata.APIKeyFile)
+	assert.Equal(t, "tasks.key", saved.Integrations.Tasks.APIKeyFile)
+	assert.Empty(t, saved.Integrations.Kata.APIKey)
+	require.NoError(t, fileutil.SecureWriteFile(filepath.Join(dir, "tasks.key"), []byte("tasks-value"), 0o600))
+	reloaded, err := Load(path, dir)
+	require.NoError(t, err)
+	for want, integration := range map[string]TaskIntegrationConfig{
+		"local-value": reloaded.Integrations.Kata,
+		"tasks-value": reloaded.Integrations.Tasks,
+	} {
+		got, err := integration.ResolveAPIKey()
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
+}
+
+func TestConnectionSecretEnvironmentValidation(t *testing.T) {
+	t.Parallel()
+	for _, profile := range []string{
+		"[[chatwoot]]\nidentifier='support'\nurl='https://chatwoot.example.com'\naccount_id=9\n",
+		"[[pocket]]\nidentifier='personal'\naccount_email='owner@example.com'\n",
+	} {
+		for _, override := range []string{"api_key='example'", "api_key_file='local-key'"} {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.toml")
+			require.NoError(t, fileutil.SecureWriteFile(path, []byte(profile+"api_key_env='invalid-name'\n"+override), 0600))
+			_, err := Load(path, dir)
+			require.NoError(t, err)
+		}
+	}
+}
+
+func TestConnectionSecretBlankInline(t *testing.T) {
+	t.Parallel()
+	cfg := &Config{}
+	token, err := cfg.ResolveConnectionSecret("users_token", "  ", "", "")
+	require.NoError(t, err)
+	assert.Empty(t, token)
+
+	task := TaskIntegrationConfig{APIKey: "  ", APIKeyFile: filepath.Join(t.TempDir(), "key")}
+	require.NoError(t, fileutil.SecureWriteFile(task.APIKeyFile, []byte("from-file"), 0o600))
+	key, err := task.ResolveAPIKey()
+	require.NoError(t, err)
+	assert.Equal(t, "from-file", key)
+}

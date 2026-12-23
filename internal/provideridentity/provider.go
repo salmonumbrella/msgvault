@@ -120,7 +120,11 @@ func autoRefresh(
 	if factory == nil {
 		factory = NewFastmailInventory
 	}
-	inventory := factory(configured.APIToken)
+	token, err := configured.ResolveAPIToken(cfg)
+	if err != nil {
+		return nil, true, errors.Join(err, recordRefreshOutcome(ctx, st, sourceID, err))
+	}
+	inventory := factory(token)
 	if inventory == nil {
 		return nil, true, errors.New("fastmail identity inventory unavailable")
 	}

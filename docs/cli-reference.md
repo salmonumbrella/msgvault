@@ -1504,7 +1504,8 @@ msgvault add-pocket [identifier]
 ```
 
 If you have only one `[[pocket]]` entry configured, you can omit the identifier.
-The daemon reads the key from `api_key_env` (default `POCKET_API_KEY`). Your
+The daemon checks `api_key`, `api_key_file`, then `api_key_env` (default
+`POCKET_API_KEY`). Your
 live account email must match `account_email`. Registration binds the source to
 both that email and Pocket's stable user ID, and a different account needs a new
 label.

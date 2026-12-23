@@ -29,7 +29,7 @@ const granolaConfigHint = `Add to your config.toml:
   [[granola]]
   identifier = "you@example.com"   # label for this account
   account_email = "you@example.com" # primary identity for organizer attribution
-  api_key = "grn_..."              # from the desktop app's settings (Business plan)
+  api_key_file = "/etc/msgvault-secrets/granola" # from the desktop app's settings (Business plan)
   enabled = true
   # schedule = "0 */6 * * *"       # optional daemon schedule`
 
@@ -75,12 +75,14 @@ Examples:
 		if err != nil {
 			return err
 		}
-		if src.APIKey == "" {
-			return fmt.Errorf("[[granola]] entry %q has no api_key\n\n%s", src.Identifier, granolaConfigHint)
+		key, err := requiredMeetingKey(cfg, fmt.Sprintf("[[granola]] %q api_key", src.Identifier), src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+			fmt.Errorf("[[granola]] entry %q has no api_key\n\n%s", src.Identifier, granolaConfigHint))
+		if err != nil {
+			return err
 		}
 
 		// Live probe: one note is enough to prove the key works.
-		client := granola.NewClient(granola.DefaultBaseURL, src.APIKey)
+		client := newGranolaClient(granola.DefaultBaseURL, key)
 		if _, err := client.ListNotes(cmd.Context(), granola.ListNotesParams{PageSize: 1}); err != nil {
 			return fmt.Errorf("validate Granola API key: %w", err)
 		}
@@ -151,6 +153,7 @@ Examples:
 		type validatedGranolaSource struct {
 			source       config.GranolaSource
 			accountEmail string
+			key          string
 		}
 		validatedSources := make([]validatedGranolaSource, 0, len(sources))
 		for _, src := range sources {
@@ -158,11 +161,13 @@ Examples:
 			if err != nil {
 				return err
 			}
-			if src.APIKey == "" {
-				return fmt.Errorf("[[granola]] entry %q has no api_key", src.Identifier)
+			key, err := requiredMeetingKey(cfg, fmt.Sprintf("[[granola]] %q api_key", src.Identifier), src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+				fmt.Errorf("[[granola]] entry %q has no api_key", src.Identifier))
+			if err != nil {
+				return err
 			}
 			validatedSources = append(validatedSources, validatedGranolaSource{
-				source: src, accountEmail: accountEmail,
+				source: src, accountEmail: accountEmail, key: key,
 			})
 		}
 
@@ -187,7 +192,7 @@ Examples:
 			src := validated.source
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Syncing Granola for %s\n\n", src.Identifier)
 
-			imp := granola.NewImporter(s, newGranolaClient(granola.DefaultBaseURL, src.APIKey))
+			imp := granola.NewImporter(s, newGranolaClient(granola.DefaultBaseURL, validated.key))
 			sum, err := imp.Import(ctx, granola.ImportOptions{
 				Identifier:   src.Identifier,
 				AccountEmail: validated.accountEmail,
@@ -223,7 +228,7 @@ Examples:
 
 // runConfiguredGranolaSync is the daemon-scheduler entry point for one
 // [[granola]] source.
-func runConfiguredGranolaSync(ctx context.Context, st *store.Store, src config.GranolaSource) error {
+func runConfiguredGranolaSync(ctx context.Context, st *store.Store, cfg *config.Config, src config.GranolaSource) error {
 	// Generic scheduler jobs and mutating daemon requests share the operation
 	// gate, so a registered source cannot be removed between this precheck and
 	// the importer's existing-source GetOrCreateSource call.
@@ -236,14 +241,16 @@ func runConfiguredGranolaSync(ctx context.Context, st *store.Store, src config.G
 	if registered.MergedIntoSourceID != 0 {
 		return nil
 	}
-	if src.APIKey == "" {
-		return recordSyncAttempt(ctx, granola.SourceType, src.Identifier, fmt.Errorf("granola source %q has no api_key", src.Identifier))
+	key, err := requiredMeetingKey(cfg, fmt.Sprintf("[[granola]] %q api_key", src.Identifier), src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+		fmt.Errorf("granola source %q has no api_key", src.Identifier))
+	if err != nil {
+		return recordSyncAttempt(ctx, granola.SourceType, src.Identifier, err)
 	}
 	accountEmail, err := src.EffectiveAccountEmail()
 	if err != nil {
 		return recordSyncAttempt(ctx, granola.SourceType, src.Identifier, err)
 	}
-	imp := granola.NewImporter(st, newGranolaClient(granola.DefaultBaseURL, src.APIKey))
+	imp := granola.NewImporter(st, newGranolaClient(granola.DefaultBaseURL, key))
 	sum, err := imp.Import(ctx, granola.ImportOptions{
 		Identifier:   src.Identifier,
 		AccountEmail: accountEmail,

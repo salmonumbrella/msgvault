@@ -5,12 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/notionmeetings"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -175,7 +179,7 @@ func TestRunNotionMeetingsProbeSurfacesSystemicUserListingFailures(t *testing.T)
 
 func TestRunConfiguredNotionMeetingsSyncRefusesRemovedSource(t *testing.T) {
 	st := testutil.NewTestStore(t)
-	err := runConfiguredNotionMeetingsSync(t.Context(), st, config.NotionMeetingsSource{
+	err := runConfiguredNotionMeetingsSync(t.Context(), st, lifecycleTestConfig(t.TempDir()), config.NotionMeetingsSource{
 		Identifier: "removed", Token: "secret-token",
 	})
 	require.Error(t, err)
@@ -255,10 +259,13 @@ func TestScheduledNotionSyncUsesUsersToken(t *testing.T) {
 		return users
 	}
 	rebuildNotionMeetingsCacheAfterScheduledSync = func(context.Context, string) error { return nil }
-	err = runConfiguredNotionMeetingsSync(t.Context(), st, config.NotionMeetingsSource{Identifier: "work", AccountEmail: "owner@example.com", Token: "pat-example", UsersToken: "ntn-example"})
+	t.Setenv("EXAMPLE_MEETINGS", "pat-example")
+	t.Setenv("EXAMPLE_USERS", "ntn-example")
+	err = runConfiguredNotionMeetingsSync(t.Context(), st, lifecycleTestConfig(t.TempDir()), config.NotionMeetingsSource{Identifier: "work", AccountEmail: "owner@example.com", TokenEnv: "EXAMPLE_MEETINGS", UsersTokenEnv: "EXAMPLE_USERS"})
 	require.NoError(err)
 	assert.Equal(1, users.retrieved)
-	_, absent := configuredNotionClients(config.NotionMeetingsSource{Token: "pat-example"})
+	_, absent, err := configuredNotionClients(&config.Config{}, config.NotionMeetingsSource{Token: "pat-example"})
+	require.NoError(err)
 	assert.Nil(absent)
 }
 
@@ -266,4 +273,52 @@ func TestNotionSyncSummaryReportsPartialCoverage(t *testing.T) {
 	var out bytes.Buffer
 	writeNotionMeetingsSummary(&out, &notionmeetings.ImportSummary{PartialCoverage: true})
 	assert.Contains(t, out.String(), "  Coverage: partial\n")
+}
+
+func TestNotionConnectionSecret(t *testing.T) {
+	original := newNotionMeetingsClient
+	t.Cleanup(func() { newNotionMeetingsClient = original })
+	newNotionMeetingsClient = func(_, _ string) notionmeetings.Source {
+		assert.Fail(t, "unexpected client construction")
+		return nil
+	}
+	_, _, err := configuredNotionClients(&config.Config{}, config.NotionMeetingsSource{Token: "fixture-key", UsersTokenFile: t.TempDir()})
+	require.Error(t, err)
+
+	_, _, err = configuredNotionClients(&config.Config{}, config.NotionMeetingsSource{Identifier: "work"})
+	require.ErrorContains(t, err, "config.toml")
+	require.ErrorContains(t, err, "token_file")
+	require.ErrorContains(t, err, "token_env")
+}
+
+func TestNotionConnectionSecretPreflight(t *testing.T) {
+	markDaemonCLISubprocessForTest(t)
+	cfg := lifecycleTestConfig(t.TempDir())
+	cfg.NotionMeetings = []config.NotionMeetingsSource{
+		{Identifier: "first", AccountEmail: "first@example.com", Token: "example"},
+		{Identifier: "second", AccountEmail: "second@example.com", Token: "example", UsersTokenFile: filepath.Join(t.TempDir(), "missing")},
+	}
+	cmd := &cobra.Command{Use: "sync-notion-meetings"}
+	cmd.SetContext(withStoreResolverConfig(t, cfg))
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	original, refresh := newNotionMeetingsClient, rebuildNotionMeetingsCacheAfterWrite
+	t.Cleanup(func() { newNotionMeetingsClient, rebuildNotionMeetingsCacheAfterWrite = original, refresh })
+	newNotionMeetingsClient = func(_, _ string) notionmeetings.Source { return fakeNotionProbe{result: &notionmeetings.QueryResult{}} }
+	rebuildNotionMeetingsCacheAfterWrite = func(string, *invocation) error { return nil }
+
+	err := syncNotionMeetingsCmd.RunE(cmd, nil)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorContains(t, err, "second")
+	_, err = os.Stat(cfg.DatabaseDSN())
+	require.ErrorIs(t, err, os.ErrNotExist, "all selected accounts must validate before opening the archive")
+
+	st, err := store.Open(cfg.DatabaseDSN())
+	require.NoError(t, err)
+	require.NoError(t, st.InitSchemaContext(t.Context()))
+	_, err = st.GetOrCreateSource(notionmeetings.SourceType, "first")
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
+	require.NoError(t, syncNotionMeetingsCmd.RunE(cmd, []string{"first"}))
+	assert.Contains(t, out.String(), "Notion meetings sync complete")
 }

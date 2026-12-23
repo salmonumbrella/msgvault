@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/api"
@@ -19,8 +17,8 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 )
 
-const chatwootConfigHint = `Add a [[chatwoot]] profile with identifier, url, account_id and api_key_env to config.toml.
-Set the named token environment variable on the daemon host`
+const chatwootConfigHint = `Add a [[chatwoot]] profile with identifier, url, account_id and api_key_file to config.toml.
+Use a private token file or set MSGVAULT_CHATWOOT_TOKEN on the daemon host`
 
 var (
 	rebuildChatwootCacheAfterWrite         = rebuildCacheAfterManualSync
@@ -54,10 +52,10 @@ func resolveChatwootProfiles(args []string, cfg *config.Config, inboxScoped bool
 // newChatwootAPIClient is a variable so tests can skip the request pacing.
 var newChatwootAPIClient = chatwoot.NewClient
 
-func configuredChatwootClient(src config.ChatwootSource) (*chatwoot.Client, error) {
-	token := os.Getenv(src.APIKeyEnv)
-	if strings.TrimSpace(token) == "" {
-		return nil, fmt.Errorf("chatwoot profile %q needs %s in the daemon environment", src.Identifier, src.APIKeyEnv)
+func configuredChatwootClient(cfg *config.Config, src config.ChatwootSource) (*chatwoot.Client, error) {
+	token, err := cfg.ResolveConnectionSecret(fmt.Sprintf("[[chatwoot]] %q api_key", src.Identifier), src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+	if err != nil {
+		return nil, err
 	}
 	return newChatwootAPIClient(src.URL, src.AccountID, token)
 }
@@ -70,8 +68,8 @@ func warnUnavailableChatwootInboxes(src config.ChatwootSource, ids []int64, inbo
 	}
 }
 
-func registerChatwootProfile(ctx context.Context, st *store.Store, src config.ChatwootSource) ([]*store.Source, error) {
-	client, err := configuredChatwootClient(src)
+func registerChatwootProfile(ctx context.Context, cfg *config.Config, st *store.Store, src config.ChatwootSource) ([]*store.Source, error) {
+	client, err := configuredChatwootClient(cfg, src)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +162,7 @@ func importChatwootProfile(ctx context.Context, st *store.Store, src config.Chat
 	if err != nil || len(ids) == 0 {
 		return nil, err
 	}
-	client, err := configuredChatwootClient(src)
+	client, err := configuredChatwootClient(cfg, src)
 	if err != nil {
 		for _, id := range ids {
 			_ = recordSyncAttempt(ctx, chatwoot.SourceType, chatwoot.SourceIdentifier(src.URL, src.AccountID, id), err)
@@ -245,7 +243,7 @@ func registerScheduledChatwootJob(sched *scheduler.Scheduler, src config.Chatwoo
 func newAddChatwootCmd() *cobra.Command {
 	return &cobra.Command{
 		Use: "add-chatwoot [identifier]", Short: "Register Chatwoot inboxes",
-		Long: "Register inboxes selected by configured [[chatwoot]] profiles. With no identifier, process all profiles. Tokens are read from the daemon environment.",
+		Long: "Register inboxes selected by configured [[chatwoot]] profiles. With no identifier, process all profiles.",
 		Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			state := invocationFromCommand(cmd)
 			if state == nil || state.cfg == nil {
@@ -270,7 +268,7 @@ func newAddChatwootCmd() *cobra.Command {
 					errs = append(errs, cmd.Context().Err())
 					break
 				}
-				sources, err := registerChatwootProfile(cmd.Context(), st, src)
+				sources, err := registerChatwootProfile(cmd.Context(), cfg, st, src)
 				if err != nil {
 					errs = append(errs, fmt.Errorf("chatwoot profile %s: %w", src.Identifier, err))
 					continue

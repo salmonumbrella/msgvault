@@ -131,3 +131,25 @@ func TestBlandSyncContinuesPastBrokenSources(t *testing.T) {
 	assertions.Contains(out.String(), "Syncing Bland calls for work")
 	assertions.Contains(out.String(), "Run: msgvault sync-bland work --limit 1")
 }
+
+func TestBlandConnectionSecret(t *testing.T) {
+	t.Setenv("EXAMPLE_BLAND_KEY", "fixture-key")
+	t.Setenv("EXAMPLE_BLAND_ENCRYPTED", "fixture-encrypted")
+	original := newBlandClient
+	t.Cleanup(func() { newBlandClient = original })
+	calls := 0
+	newBlandClient = func(url, key string) *bland.Client {
+		calls++
+		assert.Equal(t, "fixture-key", key)
+		return bland.NewClient(url, key)
+	}
+	cfg := &config.Config{}
+	source := config.BlandSource{Identifier: "work", APIKeyEnv: "EXAMPLE_BLAND_KEY", EncryptedKeyEnv: "EXAMPLE_BLAND_ENCRYPTED"}
+	client, err := newBlandSourceClient(cfg, source)
+	require.NoError(t, err)
+	assert.Equal(t, "fixture-encrypted", client.EncryptedKey)
+	source.EncryptedKeyFile = t.TempDir()
+	_, err = newBlandSourceClient(cfg, source)
+	require.ErrorContains(t, err, `[[bland]] "work" encrypted_key:`)
+	assert.Equal(t, 1, calls)
+}
