@@ -99,8 +99,5 @@ func (f changesFilter) digest() string {
 }
 
 func (f changesFilter) matches(m store.ChangedMessage) bool {
-	return (f.PersonID == 0 || slices.Contains(f.participants, m.SenderID)) &&
-		(len(f.SourceIDs) == 0 || slices.Contains(f.SourceIDs, m.SourceID)) &&
-		(len(f.ConversationIDs) == 0 || slices.Contains(f.ConversationIDs, m.ConversationID)) &&
-		(!f.IncomingOnly || !m.IsFromMe)
+	return m.Matches(f.PersonID != 0, f.participants, f.SourceIDs, f.ConversationIDs, f.IncomingOnly)
 }

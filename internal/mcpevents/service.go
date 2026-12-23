@@ -46,8 +46,7 @@ const (
 // Store is the read-only archive dependency for MCP Events.
 type Store interface {
 	GetPersonContext(context.Context, int64) (*store.Person, error)
-	GetPersonByUIDContext(context.Context, string) (*store.Person, error)
-	ListPersonUIDsContext(context.Context, int64) ([]string, error)
+	ResolveRetiredPersonUIDContext(context.Context, string) (*store.PersonUIDAlias, error)
 	GetSourceByIDContext(context.Context, int64) (*store.Source, error)
 	ListChangedMessages(ctx context.Context, cursor store.ChangedMessagesCursor, limit int) (store.ChangedMessagePage, error)
 	ConversationExistsContext(ctx context.Context, conversationID int64) (bool, error)
@@ -78,15 +77,16 @@ type stateFile struct {
 }
 
 type persistedSubscription struct {
-	ID             string    `json:"id"`
-	ConversationID int64     `json:"conversation_id,omitzero"`
-	PersonID       int64     `json:"person_id,omitzero"`
-	PersonUID      string    `json:"person_uid,omitzero"`
-	SourceID       int64     `json:"source_id,omitzero"`
-	IncomingOnly   bool      `json:"incoming_only"`
-	URL            string    `json:"url"`
-	Secret         []byte    `json:"secret"`
-	ExpiresAt      time.Time `json:"expires_at"`
+	ID              string    `json:"id"`
+	ConversationID  int64     `json:"conversation_id,omitzero"`
+	PersonID        int64     `json:"person_id,omitzero"`
+	PersonUID       string    `json:"person_uid,omitzero"`
+	SourceCreatedAt time.Time `json:"source_created_at,omitzero"`
+	SourceID        int64     `json:"source_id,omitzero"`
+	IncomingOnly    bool      `json:"incoming_only"`
+	URL             string    `json:"url"`
+	Secret          []byte    `json:"secret"`
+	ExpiresAt       time.Time `json:"expires_at"`
 }
 
 type pendingPing struct {
@@ -273,7 +273,7 @@ func (s *Service) loadState() error {
 	}
 	now := s.currentTime()
 	for _, item := range persisted.Subscriptions {
-		key := (MCPEventsArguments{ConversationID: item.ConversationID, PersonID: item.PersonID, SourceID: item.SourceID}).selectorKey()
+		key := (MCPEventsArguments{ConversationID: storedSelector(item.ConversationID), PersonID: storedSelector(item.PersonID), SourceID: storedSelector(item.SourceID)}).selectorKey()
 		if !now.Before(item.ExpiresAt) || key == "" || item.URL == "" {
 			continue
 		}
@@ -430,27 +430,32 @@ func (s *Service) Subscribe(ctx context.Context, req MCPEventsSubscribeRequest) 
 	s.mu.Unlock()
 
 	// Resolve new targets before sending a challenge. Refreshes keep the original ID.
+	var sourceCreatedAt time.Time
 	var uid string
 	var participants []int64
 	args := req.Arguments
 	switch {
-	case args.PersonID != 0:
+	case args.PersonID != nil:
 		var person *store.Person
-		person, err = s.store.GetPersonContext(ctx, args.PersonID)
+		person, err = s.store.GetPersonContext(ctx, *args.PersonID)
 		if errors.Is(err, store.ErrPersonNotFound) {
 			return zero, failure(http.StatusNotFound, "person")
 		}
 		if err == nil {
 			uid, participants = person.VCardUID, person.ParticipantIDs
 		}
-	case args.SourceID != 0:
-		_, err = s.store.GetSourceByIDContext(ctx, args.SourceID)
+	case args.SourceID != nil:
+		var src *store.Source
+		src, err = s.store.GetSourceByIDContext(ctx, *args.SourceID)
+		if err == nil {
+			sourceCreatedAt = src.CreatedAt
+		}
 		if errors.Is(err, store.ErrSourceNotFound) {
 			return zero, failure(http.StatusNotFound, "source")
 		}
 	default:
 		var exists bool
-		exists, err = s.store.ConversationExistsContext(ctx, args.ConversationID)
+		exists, err = s.store.ConversationExistsContext(ctx, *args.ConversationID)
 		if err == nil && !exists {
 			return zero, failure(http.StatusNotFound, "conversation")
 		}
@@ -487,15 +492,16 @@ func (s *Service) Subscribe(ctx context.Context, req MCPEventsSubscribeRequest) 
 	}
 	sub := &subscription{
 		persistedSubscription: persistedSubscription{
-			ID:             id,
-			PersonID:       req.Arguments.PersonID,
-			PersonUID:      uid,
-			SourceID:       req.Arguments.SourceID,
-			ConversationID: req.Arguments.ConversationID,
-			IncomingOnly:   incoming,
-			URL:            req.Delivery.URL,
-			Secret:         secret,
-			ExpiresAt:      now.Add(ttl).UTC(),
+			ID:              id,
+			PersonID:        selectorValue(req.Arguments.PersonID),
+			PersonUID:       uid,
+			SourceCreatedAt: sourceCreatedAt,
+			SourceID:        selectorValue(req.Arguments.SourceID),
+			ConversationID:  selectorValue(req.Arguments.ConversationID),
+			IncomingOnly:    incoming,
+			URL:             req.Delivery.URL,
+			Secret:          secret,
+			ExpiresAt:       now.Add(ttl).UTC(),
 		},
 		participants: participants,
 		startAt:      headPage.CompleteThrough,
@@ -703,17 +709,28 @@ func (s *Service) scanArchive(ctx context.Context, initialized bool, cursor stor
 }
 
 func (sub *subscription) matches(msg store.ChangedMessage) bool {
-	if sub.IncomingOnly && msg.IsFromMe {
-		return false
+	return msg.Matches(sub.PersonID != 0, sub.participants, selectorIDs(sub.SourceID), selectorIDs(sub.ConversationID), sub.IncomingOnly)
+}
+
+func selectorIDs(id int64) []int64 {
+	if id == 0 {
+		return nil
 	}
-	switch {
-	case sub.PersonID != 0:
-		return slices.Contains(sub.participants, msg.SenderID)
-	case sub.SourceID != 0:
-		return sub.SourceID == msg.SourceID
-	default:
-		return sub.ConversationID == msg.ConversationID
+	return []int64{id}
+}
+
+func storedSelector(id int64) *int64 {
+	if id == 0 {
+		return nil
 	}
+	return &id
+}
+
+func selectorValue(id *int64) int64 {
+	if id == nil {
+		return 0
+	}
+	return *id
 }
 
 // Snapshot immutable targets so store reads never hold the subscription lock.
@@ -733,7 +750,7 @@ func (s *Service) refreshPeople(ctx context.Context) error {
 	s.mu.Unlock()
 	for _, w := range people {
 		ids, err := s.personParticipants(ctx, w.id, w.uid)
-		if errors.Is(err, store.ErrPersonNotFound) || errors.Is(err, store.ErrPersonUIDAmbiguous) {
+		if errors.Is(err, store.ErrPersonNotFound) {
 			ids = nil
 		} else if err != nil {
 			return err
@@ -748,15 +765,17 @@ func (s *Service) refreshPeople(ctx context.Context) error {
 func (s *Service) personParticipants(ctx context.Context, id int64, uid string) ([]int64, error) {
 	person, err := s.store.GetPersonContext(ctx, id)
 	if errors.Is(err, store.ErrPersonNotFound) && uid != "" {
-		person, err = s.store.GetPersonByUIDContext(ctx, uid)
-		if err != nil {
-			return nil, err
+		alias, aliasErr := s.store.ResolveRetiredPersonUIDContext(ctx, uid)
+		if errors.Is(aliasErr, store.ErrPersonUIDAliasNotFound) {
+			return nil, store.ErrPersonNotFound
 		}
-		// CardDAV card UIDs can be reused. Only follow a recorded merge alias.
-		uids, err := s.store.ListPersonUIDsContext(ctx, person.ID)
-		if err != nil || !slices.Contains(uids, uid) {
-			return nil, err
+		if aliasErr != nil {
+			return nil, aliasErr
 		}
+		if alias.SurvivingPersonID == nil {
+			return nil, store.ErrPersonNotFound
+		}
+		person, err = s.store.GetPersonContext(ctx, *alias.SurvivingPersonID)
 	}
 	if err != nil {
 		return nil, err
@@ -817,6 +836,7 @@ func (s *Service) deliverOne(ctx context.Context, task deliveryTask) {
 		s.mu.Unlock()
 		return
 	}
+	sourceID, createdAt := task.sub.SourceID, task.sub.SourceCreatedAt
 	endpoint := task.sub.URL
 	secret := task.sub.Secret
 	var prevSecret []byte
@@ -824,6 +844,21 @@ func (s *Service) deliverOne(ctx context.Context, task deliveryTask) {
 		prevSecret = task.sub.prevSecret
 	}
 	s.mu.Unlock()
+
+	// Check at delivery so restored startup pings and retries are covered too.
+	if sourceID != 0 {
+		src, err := s.store.GetSourceByIDContext(ctx, sourceID)
+		if errors.Is(err, store.ErrSourceNotFound) || (err == nil && !src.CreatedAt.Equal(createdAt)) {
+			s.mu.Lock()
+			task.sub.pending = nil
+			task.sub.dirty = false
+			s.mu.Unlock()
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
 
 	body, err := json.Marshal(struct {
 		EventID   string            `json:"eventId"`

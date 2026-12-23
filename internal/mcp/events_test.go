@@ -134,7 +134,7 @@ func TestNativeEventsProtocolVersionAndWriteGating(t *testing.T) {
 	subRec := postModernMCP(t, writeHandler, "2026-07-28", "events/subscribe", mcpevents.EventName, subWithTTLNull)
 	require.Equal(t, http.StatusOK, subRec.Code, subRec.Body.String())
 	require.Len(t, backend.subCalls, 1)
-	assert.Equal(t, int64(7), backend.subCalls[0].Arguments.ConversationID)
+	assert.Equal(t, new(int64(7)), backend.subCalls[0].Arguments.ConversationID)
 	require.NotNil(t, backend.subCalls[0].TTLMs)
 	assert.Equal(t, mcpevents.MaxTTLMs, *backend.subCalls[0].TTLMs)
 	var subResp struct {
@@ -177,7 +177,7 @@ func TestNativeEventsProtocolVersionAndWriteGating(t *testing.T) {
 	assert.Equal(t, "HeaderMismatch", errResp.Error.Message)
 	assert.Equal(t, "Mcp-Name", errResp.Error.Data["header"])
 
-	for kind, args := range map[string]mcpevents.MCPEventsArguments{"person": {PersonID: 7}, "source": {SourceID: 7}} {
+	for kind, args := range map[string]mcpevents.MCPEventsArguments{"person": {PersonID: new(int64(7))}, "source": {SourceID: new(int64(7))}} {
 		backend.subErr = &mcpevents.Error{Status: http.StatusNotFound, Reason: kind}
 		body := strings.Replace(subReq, "conversation_id", kind+"_id", 1)
 		rec := postModernMCP(t, writeHandler, "2026-07-28", "events/subscribe", mcpevents.EventName, body)

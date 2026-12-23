@@ -218,7 +218,7 @@ func (h *webhookHarness) serviceOptions(t *testing.T, st Store, statePath string
 func subscribeReq(convID int64, secret string, ttlMs ...int64) MCPEventsSubscribeRequest {
 	req := MCPEventsSubscribeRequest{
 		Name:      EventName,
-		Arguments: MCPEventsArguments{ConversationID: convID},
+		Arguments: MCPEventsArguments{ConversationID: &convID},
 		Delivery:  MCPEventsDelivery{Mode: "webhook", URL: testCallbackURL, Secret: secret},
 	}
 	if len(ttlMs) > 0 {
@@ -323,6 +323,7 @@ func TestValidationRejectsUnsafeCallbacksAndMalformedRequests(t *testing.T) {
 			{"unknown field", `{"name":"msgvault.messages.changed","arguments":{"conversation_id":1},"delivery":{"mode":"webhook","url":"https://hooks.example.com/e","secret":"` + validSecret + `"},"extra":true}`, http.StatusBadRequest, "invalid_params"},
 			{"wrong event name", `{"name":"other.event","arguments":{"conversation_id":1},"delivery":{"mode":"webhook","url":"https://hooks.example.com/e","secret":"` + validSecret + `"}}`, http.StatusNotFound, "event"},
 			{"two selectors", `{"name":"msgvault.messages.changed","arguments":{"person_id":1,"source_id":1}}`, http.StatusBadRequest, "invalid_arguments"},
+			{"extra zero selector", `{"name":"msgvault.messages.changed","arguments":{"person_id":1,"source_id":0}}`, http.StatusBadRequest, "invalid_arguments"},
 			{"negative selector", `{"name":"msgvault.messages.changed","arguments":{"person_id":-1}}`, http.StatusBadRequest, "invalid_arguments"},
 			{"missing selector", `{"name":"msgvault.messages.changed","arguments":{},"delivery":{"mode":"webhook","url":"https://hooks.example.com/e","secret":"` + validSecret + `"}}`, http.StatusBadRequest, "invalid_arguments"},
 			{"missing mode", `{"name":"msgvault.messages.changed","arguments":{"conversation_id":1},"delivery":{"url":"https://hooks.example.com/e","secret":"` + validSecret + `"}}`, http.StatusBadRequest, "invalid_delivery"},
@@ -423,7 +424,7 @@ func TestSubscribeDeliveryFilteringRotationRetryAndRestart(t *testing.T) {
 
 	secret1 := testSecret(10)
 
-	for kind, args := range map[string]MCPEventsArguments{"person": {PersonID: 999999}, "source": {SourceID: 999999}} {
+	for kind, args := range map[string]MCPEventsArguments{"person": {PersonID: new(int64(999999))}, "source": {SourceID: new(int64(999999))}} {
 		req := subscribeReq(0, secret1)
 		req.Arguments = args
 		_, err = svc.Subscribe(t.Context(), req)
@@ -572,7 +573,7 @@ func TestSubscribeDeliveryFilteringRotationRetryAndRestart(t *testing.T) {
 	// Unsubscribe is idempotent and removes subscription.
 	unsubReq := MCPEventsUnsubscribeRequest{
 		Name:      EventName,
-		Arguments: MCPEventsArguments{ConversationID: convID},
+		Arguments: MCPEventsArguments{ConversationID: &convID},
 		Delivery:  MCPEventsDelivery{Mode: "webhook", URL: testCallbackURL},
 	}
 	require.NoError(t, restarted.Unsubscribe(t.Context(), unsubReq))
@@ -1023,7 +1024,7 @@ func TestIdleHoldFollowsActiveSubscriptions(t *testing.T) {
 	// Removing one of two subscriptions keeps the hold; removing the last releases it.
 	require.NoError(t, svc.Unsubscribe(t.Context(), MCPEventsUnsubscribeRequest{
 		Name:      EventName,
-		Arguments: MCPEventsArguments{ConversationID: 1},
+		Arguments: MCPEventsArguments{ConversationID: new(int64(1))},
 		Delivery:  MCPEventsDelivery{Mode: "webhook", URL: testCallbackURL},
 	}))
 	active, _, releases = idle.counts()
@@ -1032,7 +1033,7 @@ func TestIdleHoldFollowsActiveSubscriptions(t *testing.T) {
 
 	require.NoError(t, svc.Unsubscribe(t.Context(), MCPEventsUnsubscribeRequest{
 		Name:      EventName,
-		Arguments: MCPEventsArguments{ConversationID: 2},
+		Arguments: MCPEventsArguments{ConversationID: new(int64(2))},
 		Delivery:  MCPEventsDelivery{Mode: "webhook", URL: testCallbackURL},
 	}))
 	active, _, releases = idle.counts()
@@ -1094,11 +1095,11 @@ func TestPersonAndSourceWakeups(t *testing.T) {
 	svc, err := NewService(opts)
 	require.NoError(t, err)
 	req := subscribeReq(0, testSecret(1))
-	req.Arguments.PersonID = bob.ID
+	req.Arguments = MCPEventsArguments{PersonID: new(bob.ID)}
 	person, err := svc.Subscribe(ctx, req)
 	require.NoError(t, err)
 	inbox := subscribeReq(0, testSecret(2))
-	inbox.Arguments.SourceID = gmail
+	inbox.Arguments = MCPEventsArguments{SourceID: &gmail}
 	source, err := svc.Subscribe(ctx, inbox)
 	require.NoError(t, err)
 	require.NotEqual(t, person.ID, source.ID)
@@ -1149,10 +1150,7 @@ func TestPersonAndSourceWakeups(t *testing.T) {
 	require.NoError(t, err)
 	send(chat.ID, group, other, false)
 	send(chat.ID, group, phone, false, person.ID)
-	require.NoError(t, st.DeletePersonContext(ctx, split.NewPerson.ID, split.NewPerson.Revision))
-	send(gmail, thread, email, false)
-
-	// A remote card reusing the deleted UID must not redirect the watch.
+	// A remote card reusing the retired UID must not silence the watch.
 	_, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, store.CardDAVDiscoveryInput{
 		BaseURL: "https://contacts.example.test/dav", Username: "synthetic", PrincipalURL: "https://contacts.example.test/principal/",
 		HomeURL: "https://contacts.example.test/books/", Books: []store.CardDAVDiscoveredBook{{CanonicalURL: "https://contacts.example.test/books/personal/", DisplayName: "Personal"}}})
@@ -1161,6 +1159,13 @@ func TestPersonAndSourceWakeups(t *testing.T) {
  address_book_id,href,remote_etag,remote_body,remote_semantic_hash,local_hash,mapping_status,governance,person_id,remote_uid
  ) VALUES (?, ?, 'etag', ?, 'remote', 'local','mapped','remote',?,?)`, books[0].ID, books[0].CanonicalURL+"other.vcf", []byte("card"), survivor.ID, bob.VCardUID)
 	require.NoError(t, err)
+	_, err = st.GetPersonByUIDContext(ctx, bob.VCardUID)
+	require.ErrorIs(t, err, store.ErrPersonUIDAmbiguous)
+	send(chat.ID, group, phone, false, person.ID)
+	send(chat.ID, group, other, false)
+	require.NoError(t, st.DeletePersonContext(ctx, split.NewPerson.ID, split.NewPerson.Revision))
+	send(gmail, thread, email, false)
+
 	resolved, err := st.GetPersonByUIDContext(ctx, bob.VCardUID)
 	require.NoError(t, err)
 	require.Equal(t, survivor.ID, resolved.ID)
@@ -1183,4 +1188,42 @@ func TestLegacyConversationState(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "846ccac3100a9f00cda8e322a43ce5ef", got[0].headers.Get("X-Mcp-Subscription-Id"))
 	assert.True(t, verifySignature(t, got[0], testSecret(0)))
+}
+
+func TestSourceWatchSurvivesRenameButNotReplacement(t *testing.T) {
+	ctx := t.Context()
+	raw, id, conv := openTestArchive(t)
+	st := newDeterministicSQLiteStore(raw)
+	h := newWebhookHarness(t)
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	opts := h.serviceOptions(t, st, filepath.Join(t.TempDir(), "events.json"), func() time.Time { return now })
+	svc, err := NewService(opts)
+	require.NoError(t, err)
+	req := subscribeReq(0, testSecret(1))
+	req.Arguments = MCPEventsArguments{SourceID: &id}
+	watch, err := svc.Subscribe(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, st.UpdateSourceIdentifier(ctx, id, "renamed@example.com"))
+	st.insertMessage(t, id, conv, "original", now, false)
+	require.NoError(t, svc.RunPass(ctx))
+	require.Len(t, h.received(), 2)
+	require.NoError(t, st.RemoveSource(id))
+	replacement, err := st.GetOrCreateSource("gmail", "replacement@example.com")
+	require.NoError(t, err)
+	require.Equal(t, id, replacement.ID)
+	conv, err = st.EnsureConversation(ctx, id, "replacement", "Replacement")
+	require.NoError(t, err)
+	st.insertMessage(t, id, conv, "new", now, false)
+	require.NoError(t, svc.RunPass(ctx))
+	require.Len(t, h.received(), 2)
+	svc, err = NewService(opts)
+	require.NoError(t, err)
+	require.Contains(t, svc.subs, watch.ID)
+	refreshed, err := svc.Subscribe(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, watch.ID, refreshed.ID)
+	require.NoError(t, svc.RunPass(ctx))
+	st.insertMessage(t, id, conv, "later", now, false)
+	require.NoError(t, svc.RunPass(ctx))
+	require.Len(t, h.received(), 2)
 }

@@ -180,7 +180,7 @@ func TestServeMCPEventsHoldsIdleTrackerUntilExpiry(t *testing.T) {
 	secret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
 	_, err = seedSvc.Subscribe(t.Context(), mcpevents.MCPEventsSubscribeRequest{
 		Name:      mcpevents.EventName,
-		Arguments: mcpevents.MCPEventsArguments{ConversationID: convID},
+		Arguments: mcpevents.MCPEventsArguments{ConversationID: &convID},
 		Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: "https://hooks.example.com/idle", Secret: secret},
 		TTLMs:     new((30 * time.Minute).Milliseconds()),
 	})

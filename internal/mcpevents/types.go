@@ -43,21 +43,21 @@ func failure(status int, reason string) error { return &Error{Status: status, Re
 
 // MCPEventsArguments selects one conversation, sender profile or source for change pings.
 type MCPEventsArguments struct {
-	ConversationID int64 `json:"conversation_id,omitzero"`
-	PersonID       int64 `json:"person_id,omitzero"`
-	SourceID       int64 `json:"source_id,omitzero"`
-	IncomingOnly   *bool `json:"incoming_only,omitempty"`
+	ConversationID *int64 `json:"conversation_id,omitempty"`
+	PersonID       *int64 `json:"person_id,omitempty"`
+	SourceID       *int64 `json:"source_id,omitempty"`
+	IncomingOnly   *bool  `json:"incoming_only,omitempty"`
 }
 
 // Keep the original unprefixed key for existing conversation subscriptions.
 func (a MCPEventsArguments) selectorKey() string {
 	switch {
-	case a.ConversationID > 0 && a.PersonID == 0 && a.SourceID == 0:
-		return strconv.FormatInt(a.ConversationID, 10)
-	case a.PersonID > 0 && a.ConversationID == 0 && a.SourceID == 0:
-		return "person:" + strconv.FormatInt(a.PersonID, 10)
-	case a.SourceID > 0 && a.ConversationID == 0 && a.PersonID == 0:
-		return "source:" + strconv.FormatInt(a.SourceID, 10)
+	case a.ConversationID != nil && *a.ConversationID > 0 && a.PersonID == nil && a.SourceID == nil:
+		return strconv.FormatInt(*a.ConversationID, 10)
+	case a.PersonID != nil && *a.PersonID > 0 && a.ConversationID == nil && a.SourceID == nil:
+		return "person:" + strconv.FormatInt(*a.PersonID, 10)
+	case a.SourceID != nil && *a.SourceID > 0 && a.ConversationID == nil && a.PersonID == nil:
+		return "source:" + strconv.FormatInt(*a.SourceID, 10)
 	}
 	return ""
 }

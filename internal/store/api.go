@@ -1821,6 +1821,14 @@ type ChangedMessage struct {
 	ContentChangedAt    time.Time
 }
 
+// Matches applies change feed selectors. A selected person with no senders matches nothing.
+func (m ChangedMessage) Matches(personSelected bool, participants, sources, conversations []int64, incomingOnly bool) bool {
+	return (!personSelected || slices.Contains(participants, m.SenderID)) &&
+		(len(sources) == 0 || slices.Contains(sources, m.SourceID)) &&
+		(len(conversations) == 0 || slices.Contains(conversations, m.ConversationID)) &&
+		(!incomingOnly || !m.IsFromMe)
+}
+
 // ChangedMessagePage is what the feed returns. ServerTime is the DATABASE's
 // clock at query time, for the caller's overlap arithmetic — read from the
 // database, not from the Go process: on PostgreSQL the watermarks come from the

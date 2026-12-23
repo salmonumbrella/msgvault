@@ -62,7 +62,7 @@ func TestClientMCPEventsRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	person, _, err := st.CreatePersonFromParticipant(participant)
 	require.NoError(t, err)
-	for _, args := range []mcpevents.MCPEventsArguments{{ConversationID: convID}, {PersonID: person.ID}, {SourceID: src.ID}} {
+	for _, args := range []mcpevents.MCPEventsArguments{{ConversationID: &convID}, {PersonID: &person.ID}, {SourceID: &src.ID}} {
 		sub, err := client.MCPEventsSubscribe(t.Context(), mcpevents.MCPEventsSubscribeRequest{
 			Name:      mcpevents.EventName,
 			Arguments: args,
@@ -80,7 +80,7 @@ func TestClientMCPEventsRoundTrip(t *testing.T) {
 		}))
 
 	}
-	for kind, args := range map[string]mcpevents.MCPEventsArguments{"conversation": {ConversationID: 999999}, "person": {PersonID: 999999}, "source": {SourceID: 999999}} {
+	for kind, args := range map[string]mcpevents.MCPEventsArguments{"conversation": {ConversationID: new(int64(999999))}, "person": {PersonID: new(int64(999999))}, "source": {SourceID: new(int64(999999))}} {
 		_, err = client.MCPEventsSubscribe(t.Context(), mcpevents.MCPEventsSubscribeRequest{
 			Name:      mcpevents.EventName,
 			Arguments: args,

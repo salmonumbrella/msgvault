@@ -85,16 +85,5 @@ func decodeMCPEventsError(status int, body []byte) error {
 }
 
 func eventArguments(a mcpevents.MCPEventsArguments) generated.MCPEventsArguments {
-	var args generated.MCPEventsArguments
-	args.IncomingOnly = a.IncomingOnly
-	if a.ConversationID != 0 {
-		args.ConversationID = &a.ConversationID
-	}
-	if a.PersonID != 0 {
-		args.PersonID = &a.PersonID
-	}
-	if a.SourceID != 0 {
-		args.SourceID = &a.SourceID
-	}
-	return args
+	return generated.MCPEventsArguments{ConversationID: a.ConversationID, PersonID: a.PersonID, SourceID: a.SourceID, IncomingOnly: a.IncomingOnly}
 }

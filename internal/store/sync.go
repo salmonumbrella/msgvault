@@ -2172,10 +2172,18 @@ func (s *Store) getOrCreateSourceTx(ctx context.Context, tx *loggedTx, sourceTyp
 	if shadowed {
 		return nil, fmt.Errorf("%w: provider identifier conflicts with an archive alias", ErrSourceSettingsInvalid)
 	}
+	// SQLite can recycle a deleted source ID within the same second.
+	// Preserve subsecond creation times so watches can distinguish the rows.
 	now := s.dialect.Now()
+	args := []any{sourceType, identifier}
+	if _, sqlite := s.dialect.(*SQLiteDialect); sqlite {
+		now = "?"
+		stamp := time.Now().UTC()
+		args = append(args, stamp, stamp)
+	}
 	row := tx.QueryRowContext(ctx, fmt.Sprintf(`INSERT INTO sources (source_type, identifier, created_at, updated_at)
    VALUES (?, ?, %s, %s) ON CONFLICT (source_type, identifier) DO UPDATE SET identifier = sources.identifier
-   RETURNING `+sourceCatalogColumns, now, now), sourceType, identifier)
+   RETURNING `+sourceCatalogColumns, now, now), args...)
 	source, err := scanSource(row)
 	if err != nil {
 		return nil, fmt.Errorf("upsert source: %w", err)
