@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -833,16 +834,39 @@ func TestExportMessagesAuthorKeys(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, st.SetParticipantIdentifier(addressed, "slack", "U123"))
 
+	phone, err := st.EnsureParticipantByPhone(t.Context(), "+12025550123", "", "sms")
+	require.NoError(t, err)
+	var unnamed int64
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), "INSERT INTO participants DEFAULT VALUES RETURNING id").Scan(&unnamed))
+	beeper, err := st.EnsureParticipantByIdentifier("beeper", "@user:example.test", "")
+	require.NoError(t, err)
+
 	start := time.Date(2026, 7, 20, 0, 0, 0, 0, time.UTC)
-	for i, sender := range []int64{first, second, addressed} {
+	for i, sender := range []int64{first, second, addressed, phone, unnamed, beeper} {
 		insertMessageExportMessage(t, st, source.ID, conversation, strconv.Itoa(i), "text", start, "body", "", sender, false, false)
 	}
-	sink := &collectingMessageExportSink{}
-	_, err = st.ExportMessages(t.Context(), store.MessageExportFilter{Start: start, End: start.Add(time.Hour)}, sink)
-	require.NoError(t, err)
-	require.Len(t, sink.messages, 3)
-	for i, want := range []string{"a:b:c", "a%3Ab:c", ""} {
-		require.NotNil(t, sink.messages[i].Author)
-		assert.Equal(t, want, sink.messages[i].Author.Key)
+	exportKeys := func() []string {
+		t.Helper()
+		sink := &collectingMessageExportSink{}
+		_, err := st.ExportMessages(t.Context(), store.MessageExportFilter{Start: start, End: start.Add(time.Hour)}, sink)
+		require.NoError(t, err)
+		require.Len(t, sink.messages, 6)
+		var keys []string
+		for _, message := range sink.messages {
+			require.NotNil(t, message.Author)
+			keys = append(keys, message.Author.Key)
+		}
+		return keys
 	}
+	keys := exportKeys()
+	assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte("a:b:c"))), keys[0])
+	assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte("a%3Ab:c"))), keys[1])
+	assert.Empty(t, keys[2])
+	assert.Empty(t, keys[3])
+	assert.Empty(t, keys[4])
+	require.NotEmpty(t, keys[5])
+	adopted, err := st.AdoptLegacyParticipantIdentifier(t.Context(), "beeper", "@user:example.test", "beeper:account:@user:example.test", "beeper:")
+	require.NoError(t, err)
+	require.Equal(t, beeper, adopted)
+	assert.Equal(t, keys[5], exportKeys()[5])
 }
