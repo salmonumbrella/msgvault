@@ -26,11 +26,11 @@ import (
 
 func TestBeeperMarkRead(t *testing.T) {
 	for _, tc := range []struct {
-		name, code                                                                                                          string
-		writes                                                                                                              int32
-		unread, all, dry, done, disabled, restricted, wrongSource, gmail, onlyRead, unknown, mismatch, ignore, failReadback bool
-		status                                                                                                              int
-		fields                                                                                                              map[string]any
+		name, code                                                                                                                    string
+		writes                                                                                                                        int32
+		unread, all, dry, done, disabled, restricted, wrongSource, gmail, onlyRead, unknown, mismatch, ignore, noMarker, failReadback bool
+		status                                                                                                                        int
+		fields                                                                                                                        map[string]any
 	}{
 		{name: "through N", writes: 1},
 		{name: "all", all: true, writes: 1},
@@ -51,7 +51,8 @@ func TestBeeperMarkRead(t *testing.T) {
 		{name: "reused message", mismatch: true, code: "stale_identity"},
 		{name: "rejected", status: 400, writes: 1, code: "provider_write_failed"},
 		{name: "server error", status: 500, writes: 1, code: "remote_unknown"},
-		{name: "ignored", ignore: true, writes: 1, code: "remote_unknown"},
+		{name: "ignored", ignore: true, writes: 1},
+		{name: "no marker", noMarker: true, writes: 1},
 		{name: "readback failed", failReadback: true, writes: 1, code: "remote_unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,6 +112,9 @@ func TestBeeperMarkRead(t *testing.T) {
 						state["isMarkedUnread"] = tc.unread
 					}
 				}
+				if tc.noMarker {
+					delete(state, "lastReadMessageSortKey")
+				}
 				if r.URL.Path != "/v1/chats/chat" {
 					assert.False(t, tc.all || tc.unread)
 					assert.Equal(t, "/v1/chats/chat/messages/"+messageID, r.URL.Path)
@@ -162,8 +166,8 @@ func TestBeeperMarkRead(t *testing.T) {
 				return
 			}
 			require.NotNil(t, got.After)
-			assert.True(t, got.Verified)
-			if tc.done {
+			assert.Equal(t, !tc.ignore && !tc.noMarker, got.Verified)
+			if tc.done || tc.ignore {
 				assert.Equal(t, got.Before, *got.After)
 				return
 			}
@@ -184,11 +188,16 @@ func TestMarkMessageReadDaemonAgentCLI(t *testing.T) {
 	require.NoError(t, err)
 	conv, err := st.EnsureConversation(t.Context(), source.ID, "chat", "Fixture")
 	require.NoError(t, err)
-	id, err := st.UpsertMessage(&store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "message", MessageType: "beeper"})
+	id, err := st.UpsertMessage(&store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "message", MessageType: "beeper", SentAt: sql.NullTime{Time: time.Unix(1700000000, 0).UTC(), Valid: true}})
 	require.NoError(t, err)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)
-		_, _ = w.Write([]byte(`{"id":"chat","accountID":"account","unreadCount":3}`))
+		if r.URL.Path == "/v1/chats/chat/messages/message" {
+			_, _ = w.Write([]byte(`{"id":"message","chatID":"chat","timestamp":"2023-11-14T22:13:20Z","sortKey":"10"}`))
+			return
+		}
+		assert.Equal(t, "/v1/chats/chat", r.URL.Path)
+		_, _ = w.Write([]byte(`{"id":"chat","accountID":"account","unreadCount":3,"lastReadMessageSortKey":"10"}`))
 	}))
 	t.Cleanup(provider.Close)
 	adapter.config.Beeper.URL = provider.URL
@@ -198,11 +207,18 @@ func TestMarkMessageReadDaemonAgentCLI(t *testing.T) {
 	require.NoError(t, err)
 	file := filepath.Join(t.TempDir(), "agent.token")
 	require.NoError(t, os.WriteFile(file, []byte(token.Secret), 0600))
-	for _, name := range []string{"mark-read", "mark-unread"} {
+	for _, tc := range []struct {
+		name string
+		all  bool
+	}{
+		{name: "mark-read"},
+		{name: "mark-read", all: true},
+		{name: "mark-unread"},
+	} {
 		root := newRootCommand()
 		root.AddCommand(newMessageReadCommand(true), newMessageReadCommand(false))
-		args := []string{"--agent-url", serverURL, "--agent-token-file", file, "--agent-allow-insecure", name, "--message", strconv.FormatInt(id, 10), "--dry-run", "--json"}
-		if name == "mark-read" {
+		args := []string{"--agent-url", serverURL, "--agent-token-file", file, "--agent-allow-insecure", tc.name, "--message", strconv.FormatInt(id, 10), "--dry-run", "--json"}
+		if tc.all {
 			args = append(args, "--all")
 		}
 		root.SetArgs(args)
@@ -213,7 +229,7 @@ func TestMarkMessageReadDaemonAgentCLI(t *testing.T) {
 		var result emailtags.ReadResult
 		require.NoError(t, json.Unmarshal(output.Bytes(), &result))
 		assert.True(t, result.DryRun)
-		assert.Equal(t, name == "mark-read", result.Changed)
+		assert.Equal(t, tc.all, result.Changed)
 		assert.Equal(t, 3, result.Before.UnreadCount)
 	}
 	assert.Nil(t, newMessageReadCommand(false).Flags().Lookup("all"))

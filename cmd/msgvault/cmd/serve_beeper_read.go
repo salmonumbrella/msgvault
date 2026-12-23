@@ -50,9 +50,6 @@ func (a *storeAPIAdapter) MarkMessageRead(ctx context.Context, id int64, change 
 	if source.SourceType != sourceTypeBeeper {
 		return nil, emailtags.Failure("unsupported_provider", "Only Beeper supports chat read state", nil, nil)
 	}
-	if change.Read == nil || change.All && !*change.Read {
-		return nil, emailtags.Failure("invalid_request", "read is required and all requires read=true", nil, nil)
-	}
 	read := *change.Read
 	action := "read"
 	if !read {
@@ -89,13 +86,7 @@ func (a *storeAPIAdapter) MarkMessageRead(ctx context.Context, id int64, change 
 		if err != nil {
 			return nil, err
 		}
-		if msg.SourceID != source.ID || msg.SourceConversationID != chatID {
-			return nil, emailtags.Failure("stale_identity", "Message changed chats", nil, nil)
-		}
 		messageID = msg.SourceMessageID
-		if messageID == "" {
-			return nil, emailtags.Failure("invalid_request", "Missing Beeper message ID", nil, nil)
-		}
 		live, err := client.VerifyArchivedMessage(ctx, chatID, messageID, msg.SentAt)
 		switch {
 		case errors.Is(err, beeper.ErrNotFound):
@@ -128,12 +119,12 @@ func (a *storeAPIAdapter) MarkMessageRead(ctx context.Context, id int64, change 
 			return nil, emailtags.Failure("remote_unknown", "Beeper read state outcome is unknown", nil, err)
 		}
 		chat, err = fetch()
-		if err != nil || !beeperReadDone(chat, read, bound) {
+		if err != nil {
 			return nil, emailtags.Failure("remote_unknown", "Cannot verify Beeper read state", nil, err)
 		}
 	}
 	after := beeperReadState(chat)
 	result.After = &after
-	result.Verified = true
+	result.Verified = beeperReadDone(chat, read, bound)
 	return result, nil
 }

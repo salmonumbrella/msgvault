@@ -630,7 +630,9 @@ A preview (`dry_run: true`) omits `after` and requires the same opt-in.
 Disabled directions return 403 `state_write_disabled`. Missing unread counts
 or unsupported unread writes return 501 `state_unsupported`. Merged chats
 return 409 `stale_identity`. A definite rejection returns `provider_write_failed`.
-If Beeper cannot confirm the change, `remote_unknown` means it may have taken effect.
+An uncertain write or failed readback returns `remote_unknown`. If the readback
+succeeds but does not confirm the requested change, the response returns
+HTTP 200 with the observed `after` state and `verified: false`.
 
 ### Message archiving
 

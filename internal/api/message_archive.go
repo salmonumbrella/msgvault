@@ -29,13 +29,13 @@ func registerMessageArchiveRoute(api huma.API) {
 	registerRawHumaRoute(api, op, withServer((*Server).handleMessageArchive))
 }
 
-func decodeArchiveChange(w http.ResponseWriter, r *http.Request, change *emailtags.ArchiveChange) bool {
-	fields, ok := decodeEntityRequestFields(w, r, change, "message archive")
+func decodeChatChange(w http.ResponseWriter, r *http.Request, change any, entity, flag string) bool {
+	fields, ok := decodeEntityRequestFields(w, r, change, entity)
 	if !ok {
 		return false
 	}
-	if string(fields["dry_run"]) == "null" || string(fields["whole_chat"]) == "null" {
-		writeError(w, http.StatusBadRequest, "invalid_request", "dry_run and whole_chat must be true or false")
+	if string(fields["dry_run"]) == "null" || string(fields[flag]) == "null" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "dry_run and "+flag+" must be true or false")
 		return false
 	}
 	return true
@@ -57,7 +57,7 @@ func (s *Server) handleMessageArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var change emailtags.ArchiveChange
-	if !decodeArchiveChange(w, r, &change) {
+	if !decodeChatChange(w, r, &change, "message archive", "whole_chat") {
 		return
 	}
 	if change.Archived == nil {

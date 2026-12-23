@@ -1869,20 +1869,6 @@ Telegram** in the Web UI edits the same keys and lists the chats to choose.
 
 ### `[beeper]`
 
-Chat read and unread writes are off by default. To opt in, use the numeric
-source ID from `msgvault list-accounts` and restart the daemon. List only the
-directions you want to allow. This policy also applies to previews and owners.
-
-```toml
-[[beeper.state_writes]]
-source_id = 7
-enabled = true
-allow = ["read", "unread"]
-```
-
-Marking a chat read may send a receipt that you cannot retract. Marking it
-unread restores the badge. Sync never marks a chat read.
-
 Archive chats from a locally running [Beeper Desktop](/docs/usage/beeper/).
 Because the Beeper Desktop API is loopback-only, there is one instance per
 machine and the daemon must run beside it, so `[beeper]` is a single block
@@ -2142,6 +2128,22 @@ capture limit is higher; larger files remain in your msgvault archive.
 
 Agents can quote transcripts of delivered files in
 [Kata issues](usage/kata-issues.md#cite-a-docbank-transcript).
+
+#### Mark chats read or unread
+
+Chat read and unread writes are off by default. To opt in, use the numeric
+source ID from `msgvault list-accounts` and restart the daemon. List only the
+directions you want to allow. This policy also applies to previews and owners.
+
+```toml
+[[beeper.state_writes]]
+source_id = 7
+enabled = true
+allow = ["read", "unread"]
+```
+
+Marking a chat read may send a receipt that you cannot retract. Marking it
+unread restores the badge. Sync never marks a chat read.
 
 ### `[inline]`
 

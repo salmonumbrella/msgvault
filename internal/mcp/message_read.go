@@ -34,9 +34,6 @@ func (h *handlers) markMessageRead(ctx context.Context, req toolRequest) (*toolR
 	}
 	dryRun, _ := args["dry_run"].(bool)
 	all, _ := args["all"].(bool)
-	if all && !read {
-		return toolErrorResult("all requires read=true"), nil
-	}
 	value, err := h.messageArchive.MarkMessageRead(ctx, id, emailtags.ReadChange{Read: &read, DryRun: dryRun, All: all})
 	if err != nil {
 		return messageTagErrorResult(err)

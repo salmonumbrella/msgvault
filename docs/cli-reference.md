@@ -507,7 +507,8 @@ Enable [Beeper state writes](configuration.md#beeper) for the source.
 Both commands require a plain chat and owner access or a source-wide
 `message.mark_read` grant. Both accept `--json` and `--dry-run`. A preview
 shows the current state and whether a write is needed. A completed command
-includes the verified state and unread count.
+reports the state and unread count Beeper returned. Check `verified` even
+when the command succeeds. It is false if the readback cannot confirm the change.
 
 By default, `mark-read` reads through the specified msgvault message ID.
 Use `--all` to include newer messages. Reading cannot be undone and may send
@@ -7791,7 +7792,8 @@ permission, while messages, threads, or attachments outside the grant return the
 same `404` as missing items.
 
 `--agent-url` and `--agent-token-file` also work with `show-thread`, `stats`,
-`archive`, `unarchive`, and an `mcp` stdio server without local owner configuration. Supported MCP tools cover keyword
+`archive`, `unarchive`, `mark-read`, `mark-unread`, and an `mcp` stdio server without
+local owner configuration. Supported MCP tools cover keyword
 search, message and thread reads, attachment reads, lists, aggregate, and stats.
 Multi-source metadata lists, fast search, aggregates, and stats keep exact
 per-call scopes, whereas deep body search requires a single source (pass

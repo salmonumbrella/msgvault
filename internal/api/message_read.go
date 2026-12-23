@@ -28,18 +28,6 @@ func registerMessageReadRoute(api huma.API) {
 	registerRawHumaRoute(api, op, withServer((*Server).handleMessageRead))
 }
 
-func decodeReadChange(w http.ResponseWriter, r *http.Request, change *emailtags.ReadChange) bool {
-	fields, ok := decodeEntityRequestFields(w, r, change, "message read")
-	if !ok {
-		return false
-	}
-	if string(fields["dry_run"]) == "null" || string(fields["all"]) == "null" {
-		writeError(w, http.StatusBadRequest, "invalid_request", "dry_run and all must be true or false")
-		return false
-	}
-	return true
-}
-
 func (s *Server) handleMessageRead(w http.ResponseWriter, r *http.Request) {
 	auth := s.requestAuthentication(r)
 	if !s.apiRequestAuthorized(r) && auth.Grant == nil {
@@ -56,7 +44,7 @@ func (s *Server) handleMessageRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var change emailtags.ReadChange
-	if !decodeReadChange(w, r, &change) {
+	if !decodeChatChange(w, r, &change, "message read", "all") {
 		return
 	}
 	if change.Read == nil || (change.All && !*change.Read) {
