@@ -631,7 +631,7 @@ func (c *Client) importMessage(
 		InternalDate:    sentAt,
 		SenderID:        senderID,
 		IsFromMe:        msg.IsFromMe != 0,
-		IsSent:          sql.NullBool{Bool: !msg.failedSend(), Valid: true},
+		IsSent:          msg.sendState(),
 		Snippet: sql.NullString{
 			String: snippet(bodyText, 100),
 			Valid:  bodyText != "",
@@ -653,7 +653,8 @@ func (c *Client) importMessage(
 		labelID = smsLabelID
 	}
 	labels := storedLabels[existing.ID]
-	if exists && existing.Matches(message, raw) && slices.Contains(labels, labelID) {
+	sendStateMatches := !message.IsSent.Valid || existing.IsSent == message.IsSent
+	if exists && sendStateMatches && existing.Matches(message, raw) && slices.Contains(labels, labelID) {
 		storedBody, err := s.GetMessageBodyText(ctx, existing.ID)
 		if err != nil {
 			return fmt.Errorf("compare message body: %w", err)
@@ -842,8 +843,12 @@ func archivedMessageBody(raw []byte, storedText string) string {
 	return storedText
 }
 
-func (msg *messageRow) failedSend() bool {
-	return msg.IsFromMe != 0 && msg.IsSent == 0 && msg.SendError != 0
+func (msg *messageRow) sendState() sql.NullBool {
+	if msg.IsFromMe == 0 || msg.IsSent != 0 {
+		return sql.NullBool{Bool: true, Valid: true}
+	}
+	// A pending retry keeps the stored failure until the message goes out.
+	return sql.NullBool{Valid: msg.SendError != 0}
 }
 
 // marshalMessageRaw serializes the source message for comparison and storage.
@@ -855,11 +860,6 @@ func marshalMessageRaw(msg *messageRow, body string) ([]byte, error) {
 		"is_from_me":      msg.IsFromMe,
 		"body":            body,
 		"attributed_body": msg.AttributedBody, // base64-encoded by json.Marshal
-	}
-	// Only failures need to differ from legacy raw records. A retry removes both fields.
-	if msg.failedSend() {
-		raw["is_sent"] = msg.IsSent
-		raw["error"] = msg.SendError
 	}
 	if msg.DateEdited != 0 {
 		raw["date_edited"] = msg.DateEdited

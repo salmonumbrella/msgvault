@@ -1393,7 +1393,12 @@ func TestImportFailedSendAndRetry(t *testing.T) {
 	assert.False(t, replySent())
 	assert.Zero(t, run().MessagesUpdated)
 
-	_, err = f.chat.ExecContext(ctx, `UPDATE message SET is_sent = 1, error = 0 WHERE guid = 'reply'`)
+	_, err = f.chat.ExecContext(ctx, `UPDATE message SET error = 0 WHERE guid = 'reply'`)
+	require.NoError(t, err)
+	assert.Zero(t, run().MessagesUpdated)
+	assert.False(t, replySent())
+
+	_, err = f.chat.ExecContext(ctx, `UPDATE message SET is_sent = 1 WHERE guid = 'reply'`)
 	require.NoError(t, err)
 	assert.Equal(t, 1, run().MessagesUpdated)
 	assert.True(t, replySent())
