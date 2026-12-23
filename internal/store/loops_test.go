@@ -872,3 +872,58 @@ func TestLoopConversationPagingReadsHeadsOnce(t *testing.T) {
 	}
 	assert.Equal(1, aggregates, "the grouped conversation-head aggregate runs once for both pages")
 }
+
+func TestLoopsSkipJunkLabels(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		role   string
+		inbox  bool
+		listed bool
+	}{
+		{"SPAM", "", false, false},
+		{"Junk E-mail", "", false, false},
+		{"INBOX.spam", store.LabelSystemRoleJunk, false, false},
+		{"Spam", "", true, false},
+		{"Junk Receipts", "", false, true},
+		{"Trash", "", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := storetest.New(t)
+			id := f.PersistEmail(storetest.EmailSpec{
+				From: loopAlex, To: []string{loopOwner}, Body: "Can you send the contract?", SentAt: loopAgo(3 * loopDay),
+			})
+			labels, err := f.Store.EnsureLabelsBatch(t.Context(), f.Source.ID, map[string]store.LabelInfo{
+				tc.name: {Name: tc.name, Type: "system", SystemRole: tc.role},
+			})
+			require.NoError(t, err)
+			require.NoError(t, f.Store.LinkMessageLabel(t.Context(), id, labels[tc.name]))
+			if tc.inbox {
+				inbox := f.EnsureLabels(map[string]string{"INBOX": "Inbox"}, "system")
+				require.NoError(t, f.Store.LinkMessageLabel(t.Context(), id, inbox["INBOX"]))
+			}
+			got := listLoops(t, f, loopNow)
+			if tc.listed {
+				require.Len(t, got, 1)
+				assert.Equal(t, id, got[0].Anchor.ID)
+			} else {
+				assert.Empty(t, got)
+			}
+		})
+	}
+}
+
+func TestLoopsSpamReplyLeavesQuestionOpen(t *testing.T) {
+	f := storetest.New(t)
+	question := f.PersistEmail(storetest.EmailSpec{
+		Thread: "contract", From: loopOwner, To: []string{loopAlex}, Body: "Can you send the contract?", SentAt: loopAgo(5 * loopDay),
+	})
+	reply := f.PersistEmail(storetest.EmailSpec{
+		Thread: "contract", From: loopAlex, To: []string{loopOwner}, Body: "Here it is.", SentAt: loopAgo(3 * loopDay),
+	})
+	labels := f.EnsureLabels(map[string]string{"SPAM": "Spam"}, "system")
+	require.NoError(t, f.Store.LinkMessageLabel(t.Context(), reply, labels["SPAM"]))
+	got := listLoops(t, f, loopNow)
+	require.Len(t, got, 1)
+	assert.Equal(t, question, got[0].Anchor.ID)
+	assert.Equal(t, loops.AwaitingReply, got[0].Kind)
+}

@@ -52,6 +52,8 @@ func systemRoleForMailbox(attrs []imap.MailboxAttr) string {
 		return store.LabelSystemRoleDrafts
 	case slices.Contains(attrs, imap.MailboxAttrSent):
 		return store.LabelSystemRoleSent
+	case slices.Contains(attrs, imap.MailboxAttrJunk):
+		return store.LabelSystemRoleJunk
 	}
 	return ""
 }

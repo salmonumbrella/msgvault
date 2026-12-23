@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/mbox"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -1462,4 +1463,34 @@ func TestImportMbox_InterruptedImagesStayPending(t *testing.T) {
 			assert.Equal(t, 1, count)
 		})
 	}
+}
+
+func TestImportMboxLoopsSkipSpam(t *testing.T) {
+	testutil.SkipIfPostgres(t, "SQLite fixtures require SQLite")
+	tmp := t.TempDir()
+	st := testutil.NewSQLiteTestStoreAt(t, filepath.Join(tmp, "msgvault.db"))
+	const owner = "owner@example.com"
+	var data strings.Builder
+	for _, label := range []string{"Spam", "Inbox"} {
+		data.WriteString("From sender@example.com Mon Jan 1 12:00:00 2024\n")
+		data.Write(email.NewMessage().From("sender@example.com").To(owner).
+			Date("Mon, 01 Jan 2024 12:00:00 +0000").Subject(label).
+			Header("Message-ID", "<"+label+"@example.com>").
+			Header("X-Gmail-Labels", label).
+			Body("Can you confirm your bank details today?\n").Bytes())
+		data.WriteString("\n")
+	}
+	path := filepath.Join(tmp, "questions.mbox")
+	require.NoError(t, os.WriteFile(path, []byte(data.String()), 0600))
+	summary, err := ImportMbox(t.Context(), st, path, MboxImportOptions{
+		SourceType: "mbox", Identifier: owner, NoResume: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), summary.MessagesAdded)
+	require.NoError(t, st.AddAccountIdentity(summary.SourceID, owner, "manual"))
+
+	result, err := loops.List(t.Context(), st, loops.Options{}, time.Date(2024, 1, 5, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Len(t, result.Loops, 1)
+	assert.Equal(t, "Inbox", result.Loops[0].Anchor.Subject)
 }

@@ -43,13 +43,13 @@ const retryPrefix = "retry:"
 const fetchWorkers = 4
 
 // systemFolders maps Graph well-known folder names to the label system role
-// they carry. Each one is labelled "system"; only Sent Items and Drafts have a role.
+// they carry. Each one is labelled "system".
 var systemFolders = map[string]string{
 	"inbox":        "",
 	"sentitems":    store.LabelSystemRoleSent,
 	"drafts":       store.LabelSystemRoleDrafts,
 	"deleteditems": "",
-	"junkemail":    "",
+	"junkemail":    store.LabelSystemRoleJunk,
 	"archive":      "",
 }
 

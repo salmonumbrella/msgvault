@@ -1588,3 +1588,17 @@ func TestImportMoveOnFirstDelta(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncLocalizedJunkFolder(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	f := newFakeGraph(t)
+	f.folders = []string{"junkemail"}
+	f.names = map[string]string{"junkemail": "Junk-E-Mail"}
+	_, err := f.sync(t, st)
+	require.NoError(t, err)
+
+	var role string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(),
+		`SELECT system_role FROM labels WHERE name = 'Junk-E-Mail'`).Scan(&role))
+	assert.Equal(t, store.LabelSystemRoleJunk, role)
+}

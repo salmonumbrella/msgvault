@@ -118,13 +118,17 @@ type LoopMark struct {
 	SnoozedUntil *time.Time
 }
 
-// loopMessageFilterSQL keeps what the archive still holds. A message deleted
-// at the source stays readable here, so it still anchors and settles loops.
+// loopMessageFilterSQL excludes junk even when the message also has a Sent label.
+// Messages deleted only at the source can still anchor and settle loops.
 // Draft markers exclude a message unless Sent evidence confirms it went out.
-const loopMessageFilterSQL = `%[1]s.sent_at IS NOT NULL AND %[1]s.deleted_at IS NULL
+var loopMessageFilterSQL = `%[1]s.sent_at IS NOT NULL AND %[1]s.deleted_at IS NULL
 	AND COALESCE(%[1]s.message_type, '') NOT IN ('calendar_event', 'meeting_transcript', 'synctech_sms_call')
 	AND COALESCE(%[1]s.is_sent, TRUE)
-	AND NOT ((%[1]s.draft_authored OR %[2]s) AND NOT %[3]s)`
+	AND NOT ((%[1]s.draft_authored OR %[2]s) AND NOT %[3]s)
+	AND NOT EXISTS (SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
+		WHERE ml.message_id = %[1]s.id AND l.source_id = %[1]s.source_id
+		AND (l.system_role = '` + LabelSystemRoleJunk + `' OR LOWER(l.name) IN ('` +
+	strings.ToLower(strings.Join(JunkMailboxNames, "', '")) + `')))`
 
 func (s *Store) loopLiveMessageSQL(m, src string) string {
 	return fmt.Sprintf(loopMessageFilterSQL, m, draftEvidenceSQL(m, src), sentConfirmedSQL(s.dialect, "", m, src))

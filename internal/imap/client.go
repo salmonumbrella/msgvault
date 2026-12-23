@@ -19,6 +19,7 @@ import (
 	imap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 	gmailapi "go.kenn.io/msgvault/internal/gmail"
+	"go.kenn.io/msgvault/internal/store"
 	"golang.org/x/time/rate"
 )
 
@@ -700,10 +701,7 @@ func (c *Client) listOptionsLocked() *imap.ListOptions {
 	return &imap.ListOptions{ReturnSpecialUse: true}
 }
 
-var (
-	commonJunkMailboxes  = []string{"Spam", "[Gmail]/Spam", "Junk", "Junk Email", "Junk E-mail"}
-	commonTrashMailboxes = []string{Trash, "[Gmail]/Trash", "Deleted Items", "Deleted Messages"}
-)
+var commonTrashMailboxes = []string{Trash, "[Gmail]/Trash", "Deleted Items", "Deleted Messages"}
 
 // listMailboxesLocked returns all selectable mailboxes, caching the result.
 // Also detects special-use attributes (\Trash, \All) for later use.
@@ -796,7 +794,7 @@ func (c *Client) listMailboxesLocked(ctx context.Context) ([]string, error) {
 	// Fallback: look for common junk/spam folder names when no mailbox
 	// advertises \Junk, skipping folders with non-discard special-use roles.
 	if len(c.junkMailboxes) == 0 {
-		for _, candidate := range commonJunkMailboxes {
+		for _, candidate := range store.JunkMailboxNames {
 			for _, mb := range names {
 				if strings.EqualFold(mb, candidate) && !hasNonDiscardRole(c.mailboxAttrs[mb]) {
 					if c.junkMailboxes == nil {
