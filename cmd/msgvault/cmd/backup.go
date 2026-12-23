@@ -1073,10 +1073,48 @@ func backupExtrasSpec(cfg *config.Config) (backup.ExtrasSpec, error) {
 		}
 	}
 	if backupCreateIncludeTokens {
-		spec.Dirs = append(spec.Dirs, backup.ExtrasDirSpec{Name: "tokens", Sensitive: true})
+		if err := addBackupTokens(&spec, cfg.TokensDir()); err != nil {
+			return backup.ExtrasSpec{}, err
+		}
 		spec.Globs = append(spec.Globs, backup.ExtrasGlobSpec{Pattern: "client_secret*.json", Sensitive: true})
 	}
 	return spec, nil
+}
+
+// Select top-level token files individually so Telegram sessions never enter
+// the pack. Leave recursive capture of provider directories to the engine.
+func addBackupTokens(spec *backup.ExtrasSpec, dir string) error {
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if path == dir && errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("extras: %s is not a regular file", path)
+		}
+		if path == dir {
+			if !d.IsDir() {
+				return fmt.Errorf("extras: %s is not a directory", path)
+			}
+			return nil
+		}
+		name := d.Name()
+		rel := "tokens/" + name
+		if d.IsDir() {
+			spec.Dirs = append(spec.Dirs, backup.ExtrasDirSpec{Name: rel, Sensitive: true})
+			return filepath.SkipDir
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if strings.HasPrefix(strings.TrimPrefix(name, "pending_"), "telegram_") && strings.HasSuffix(name, ".json") {
+			return nil
+		}
+		spec.Files = append(spec.Files, backup.ExtrasFileSpec{Path: path, RecordAs: rel, Sensitive: true})
+		return nil
+	})
 }
 
 func runBackupCreateLocal(cmd *cobra.Command) error {
@@ -1228,7 +1266,7 @@ func init() {
 
 	backupCreateCmd.Flags().StringVar(&backupCreateRepo, "repo", "", "Backup repository directory")
 	backupCreateCmd.Flags().BoolVar(&backupCreateIncludeConfig, "include-config", false, "Include config.toml verbatim (may contain API keys) in the snapshot")
-	backupCreateCmd.Flags().BoolVar(&backupCreateIncludeTokens, "include-tokens", false, "Include the tokens directory in the snapshot")
+	backupCreateCmd.Flags().BoolVar(&backupCreateIncludeTokens, "include-tokens", false, "Include token files except Telegram sessions")
 	backupCreateCmd.Flags().BoolVar(&backupCreateAllowPlaintextSecrets, "allow-plaintext-secrets", false, "Allow capturing secrets in plaintext (required with --include-config/--include-tokens on an unencrypted repository)")
 	backupCreateCmd.Flags().StringVar(&backupCreateTag, "tag", "", "Optional label recorded on the snapshot manifest")
 	backupCreateCmd.Flags().BoolVar(&backupCreateForceUnlock, "force-unlock", false, "Break a stale exclusive repository lock before creating")

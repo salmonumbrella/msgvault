@@ -1,5 +1,3 @@
-//go:build windows
-
 package cmd
 
 import (
@@ -73,4 +71,28 @@ func runBackupTokenRestore(t *testing.T, cfg *config.Config, repo *backup.Repo, 
 	rootCmd.SetArgs(append([]string{"--home", cfg.HomeDir, "--no-log-file", "backup", "restore", "--repo", repo.Root()}, args...))
 	err := executeRootContext(t.Context(), rootCmd)
 	return output.String(), err
+}
+
+func TestBackupSkipsTelegramSessions(t *testing.T) {
+	cfg, dbPath, attachments := backupTokenFixture(t)
+	keep := []string{"tokens/matrix_123.json", "tokens/telegram_123.lock", "tokens/carddav-connections/work/carddav.json", "client_secret.json"}
+	skip := []string{"tokens/telegram_123.json", "tokens/pending_telegram_123.json"}
+	for _, rel := range append(keep, skip...) {
+		path := filepath.Join(cfg.Data.DataDir, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte(rel), 0o600))
+	}
+	repo := createBackupTokenSnapshot(t, cfg, dbPath, attachments)
+	prepareBackupTokenRestore(t)
+	target := filepath.Join(t.TempDir(), "restored")
+	_, err := runBackupTokenRestore(t, cfg, repo, "--target", target)
+	require.NoError(t, err)
+	for _, rel := range keep {
+		got, err := os.ReadFile(filepath.Join(target, rel))
+		require.NoError(t, err)
+		require.Equal(t, rel, string(got))
+	}
+	for _, rel := range skip {
+		require.NoFileExists(t, filepath.Join(target, rel))
+	}
 }
