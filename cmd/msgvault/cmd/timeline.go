@@ -49,7 +49,7 @@ func newTimelineCommand() *cobra.Command {
 	flags.IntVar(&req.Before, "before", timeline.DefaultNeighbors, "Anchor neighbors before the target (0-50)")
 	flags.IntVar(&req.After, "after", timeline.DefaultNeighbors, "Anchor neighbors after the target (0-50)")
 	flags.BoolVar(&jsonOutput, flagJSON, false, "Output compact JSON instead of Markdown")
-	flags.BoolVar(&brief, "brief", false, "Print a session briefing of at most 6,144 bytes")
+	flags.BoolVar(&brief, "brief", false, "Print the default view in at most 6,144 bytes, for the start of an agent session")
 	for _, flag := range []string{"date", "from", "to", "days", "with", "around", "before", "after", flagJSON} {
 		command.MarkFlagsMutuallyExclusive("brief", flag)
 	}

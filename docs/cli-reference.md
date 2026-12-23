@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -52,7 +52,7 @@ msgvault timeline --around msg:42 --before 5 --after 5
 
 | Flag | What it does |
 |---|---|
-| `--brief` | Print the default view in at most 6,144 bytes. Use alone. |
+| `--brief` | Print the default view in at most 6,144 bytes, for the [start of an agent session](guides/agent-skills.md#start-sessions-with-a-brief). Cannot be combined with the other flags in this table. |
 | `--date YYYY-MM-DD` | One local date. |
 | `--from`, `--to YYYY-MM-DD` | Inclusive local date range (at most 31 days); pass both together. |
 | `--days N` | Days ending today (1–31; default 2 when no other date bound is set). |
@@ -6414,25 +6414,22 @@ msgvault skills uninstall
 
 `skills install` detects Claude Code and Codex from their agent directories and
 writes five bundled skills (`msgvault-analytics`, `msgvault-attachments`,
-`msgvault-feedback`, `msgvault-search`, and `msgvault-timeline`) to their user-level skill
-directories. Existing generated copies update in place, while files without
-msgvault's generation marker stay untouched unless you pass `--force`. Set
+`msgvault-feedback`, `msgvault-search`, and `msgvault-timeline`) to their
+user-level skill directories. Existing generated copies update in place, while
+files without msgvault's generation marker stay untouched unless you pass
+`--force`. Set
 `CLAUDE_CONFIG_DIR` or `CODEX_HOME` to override the default agent directories.
-
-Use `msgvault skills install --briefing` to include recent activity in the
-session transcript sent to the model provider. In Codex, trust the hook with
-`/hooks`. Run `msgvault skills uninstall` without `--dir` to remove the hook
-and generated skills.
 
 | Install flag | Description |
 |---|---|
 | `--agent claude` / `--agent codex` | Restrict installation to one or more detected agents; repeat or comma-separate values |
-| `--briefing` | Install the session-start hook for selected agents. Incompatible with `--dir`. |
+| `--briefing` | Also add a session-start hook that runs `msgvault timeline --brief`, which [shares recent activity with your model provider](guides/agent-skills.md#start-sessions-with-a-brief). Cannot be combined with `--dir`. |
 | `--dir <path>` | Install into an explicit skill directory instead of detected agents |
 | `--force` | Overwrite skill files that no longer carry the msgvault generation marker |
 
 `skills uninstall` accepts `--agent` and `--dir` with the same targeting rules
-and deletes only generated copies that still carry the marker. See
+and deletes only generated copies that still carry the marker. Without `--dir`,
+it also removes the `--briefing` hook. See
 [Agent Skills](/docs/guides/agent-skills/) for the workflow and safety model.
 
 ---

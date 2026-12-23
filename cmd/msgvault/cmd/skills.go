@@ -20,7 +20,8 @@ var skillsCmd = &cobra.Command{
 	Short: "Manage agent skills for coding assistants",
 	Long: `Manage msgvault agent skills (SKILL.md files, per the open
 agent-skills standard) that teach coding agents such as Claude Code
-and Codex the msgvault search, attachment, and analytics workflows.`,
+and Codex the msgvault timeline, search, attachment, analytics, and
+feedback workflows.`,
 }
 
 var skillsInstallCmd = &cobra.Command{
@@ -32,7 +33,12 @@ and CODEX_HOME override those agent directories. Use --dir for an explicit direc
 
 Previously installed skills are updated in place. Files without the
 msgvault generation marker (e.g. hand-edited copies) are skipped
-unless --force is given.`,
+unless --force is given.
+
+Use --briefing to also add a session-start hook that runs
+'msgvault timeline --brief' when a session starts, is cleared, or is
+compacted. Its output joins the session transcript, which goes to your
+model provider. Run the command yourself first to see what it shares.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		agents, err := cmd.Flags().GetStringSlice("agent")
@@ -60,7 +66,10 @@ var skillsUninstallCmd = &cobra.Command{
 	Short: "Remove installed msgvault agent skills",
 	Long: `Remove msgvault-* skill directories previously written by
 'msgvault skills install'. Skill files without the msgvault generation
-marker are left untouched.`,
+marker are left untouched.
+
+This also removes the session-start hook added by --briefing. Hooks you
+wrote yourself stay. With --dir, only skill files are removed.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		agents, err := cmd.Flags().GetStringSlice("agent")
@@ -181,7 +190,7 @@ func init() {
 		"dir", "", "install into this skills directory instead of detected agents")
 	skillsInstallCmd.Flags().Bool(
 		"force", false, "overwrite skill files that lack the msgvault marker")
-	skillsInstallCmd.Flags().Bool("briefing", false, "Add recent activity to the session transcript sent to the model provider")
+	skillsInstallCmd.Flags().Bool("briefing", false, "add a session-start hook that shares recent activity with your model provider")
 	skillsInstallCmd.MarkFlagsMutuallyExclusive("briefing", "dir")
 	skillsInstallCmd.MarkFlagsMutuallyExclusive("agent", "dir")
 
