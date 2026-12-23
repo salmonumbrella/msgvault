@@ -821,8 +821,17 @@ func TestSetupProvidersDoesNotInferPeopleProviderFromEmbeddingKey(t *testing.T) 
 	assert.Contains(findLane(t, report, lanePeopleInference).Reason, "--provider")
 }
 
+const codexNext = "msgvault person provider enroll-codex <name> --source conversation_text --source-since <YYYY-MM-DD> --retention-posture <retention-posture> --training-posture <training-posture> --allow-sensitive=<true|false>"
+
+func TestSetupProvidersCodexHelp(t *testing.T) {
+	fixture := newSetupProvidersFixture(t, setupProvidersMinimalConfig)
+	output, err := fixture.run(t, "providers", "--help")
+	require.NoError(t, err)
+	assert.Contains(t, output, "--provider openai")
+	assert.Equal(t, peoplesweep.CodexReleaseAvailable(), strings.Contains(output, "enroll-codex"))
+}
+
 func TestSetupStatusPeopleInferenceHintsIncludeRequiredPresetFlags(t *testing.T) {
-	const codexNext = "msgvault person provider enroll-codex <name> --source conversation_text --source-since <YYYY-MM-DD> --retention-posture <retention-posture> --training-posture <training-posture> --allow-sensitive=<true|false>"
 	for _, test := range []struct {
 		name      string
 		openAIKey bool
@@ -843,16 +852,21 @@ func TestSetupStatusPeopleInferenceHintsIncludeRequiredPresetFlags(t *testing.T)
 			var report laneReport
 			require.NoError(json.Unmarshal([]byte(output), &report))
 			lane := findLane(t, report, lanePeopleInference)
-			assert.Equal([]string{test.wantNext, codexNext}, lane.Next)
+			want := []string{test.wantNext}
+			if peoplesweep.CodexReleaseAvailable() {
+				want = append(want, codexNext)
+			}
+			assert.Equal(want, lane.Next)
+			assert.Equal(peoplesweep.CodexReleaseAvailable(), strings.Contains(lane.Reason, "Codex"))
 			human, err := fixture.run(t, "status")
 			require.NoError(err, human)
-			assert.Contains(human, "next: "+codexNext)
+			assert.Contains(human, "next: "+test.wantNext)
+			assert.Equal(peoplesweep.CodexReleaseAvailable(), strings.Contains(human, "next: "+codexNext))
 		})
 	}
 }
 
 func TestSetupProvidersNoSelectionPlanShowsCompletePresetCommand(t *testing.T) {
-	const codexNext = "msgvault person provider enroll-codex <name> --source conversation_text --source-since <YYYY-MM-DD> --retention-posture <retention-posture> --training-posture <training-posture> --allow-sensitive=<true|false>"
 	for _, test := range []struct {
 		name      string
 		openAIKey bool
@@ -881,11 +895,12 @@ func TestSetupProvidersNoSelectionPlanShowsCompletePresetCommand(t *testing.T) {
 			}
 			require.Equal(lanePeopleInference, inference.Lane)
 			assert.Contains(inference.Reason, test.wantNext)
-			assert.Contains(inference.Reason, codexNext)
+			assert.Equal(peoplesweep.CodexReleaseAvailable(), strings.Contains(inference.Reason, "Codex"))
 			assert.False(result.Applied)
 			human, err := fixture.run(t, "providers", "--dry-run")
 			require.NoError(err, human)
-			assert.Contains(human, codexNext)
+			assert.Contains(human, test.wantNext)
+			assert.Equal(peoplesweep.CodexReleaseAvailable(), strings.Contains(human, codexNext))
 		})
 	}
 }
