@@ -173,6 +173,7 @@ func TestSearchCmd_VectorModeUsesLocalDaemonHTTPAndPreservesJSONOutput(t *testin
 	assert.Contains(out, `"from_email": "alice@example.com"`, "from_email")
 	assert.Contains(out, `"boosted": true`, "boosted")
 	assert.Contains(out, `"from_participant_id": 11`)
+	assert.Contains(out, `"to_participants"`)
 	assert.Contains(out, `"participant_id": 12`)
 	assert.Contains(out, srv.URL+"/messages/42", "browser URL")
 	assert.Contains(out, `"rrf_score": 0.5`, "rrf_score")
@@ -445,7 +446,7 @@ func writeVectorSearchResponse(
 			"subject":             "Lunch",
 			"from":                from,
 			"from_participant_id": 11,
-			"cc_participants":     []map[string]any{{"participant_id": 12, "display": "Sam"}},
+			"to_participants":     []map[string]any{{"participant_id": 12, "display": "Sam"}},
 			"sent_at":             "2024-01-02T03:04:05Z",
 			"score": map[string]any{
 				"rrf":             0.5,

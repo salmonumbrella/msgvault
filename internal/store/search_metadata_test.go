@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/search"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -111,13 +112,30 @@ func TestSearchParticipantSenderPrecedence(t *testing.T) {
 	from := f.EnsureParticipant("from@example.org", "From", "example.org")
 	sender := f.EnsureParticipant("sender@example.org", "Sender", "example.org")
 	require.NoError(t, f.Store.ReplaceMessageRecipientsContext(ctx, id, "from", []int64{from}, nil))
-	_, err := f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET sender_id = ? WHERE id = ?"), sender, id)
+	fallback := f.NewMessage().Create(t, f.Store)
+	noSender := f.NewMessage().Create(t, f.Store)
+	to := f.EnsureParticipant("to@example.org", "", "example.org")
+	cc := f.EnsureParticipant("cc@example.org", "", "example.org")
+	bcc := f.EnsureParticipant("bcc@example.org", "", "example.org")
+	peer, err := f.Store.EnsureParticipantByIdentifierContext(ctx, "discord", "peer", "")
 	require.NoError(t, err)
-	ids := []int64{id}
+	require.NoError(t, f.Store.ReplaceMessageRecipientsContext(ctx, id, "to", []int64{to}, nil))
+	require.NoError(t, f.Store.ReplaceMessageRecipientsContext(ctx, id, "cc", []int64{cc}, nil))
+	require.NoError(t, f.Store.ReplaceMessageRecipientsContext(ctx, id, "bcc", []int64{bcc}, nil))
+	require.NoError(t, f.Store.ReplaceMessageRecipientsContext(ctx, noSender, "to", []int64{peer}, nil))
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET sender_id = ? WHERE id IN (?, ?)"), sender, id, fallback)
+	require.NoError(t, err)
+	ids := []int64{id, fallback, noSender}
 	metadata, err := f.Store.GetSearchMetadata(ctx, ids, search.Parse("has:attachment"), true)
 	require.NoError(t, err)
 	assert.Equal(t, from, metadata[id].FromParticipantID)
-	summaries, err := f.Store.GetMessagesSummariesByIDsContext(ctx, ids)
+	assert.Equal(t, sender, metadata[fallback].FromParticipantID)
+	assert.Zero(t, metadata[noSender].FromParticipantID)
+	assert.Equal(t, []store.ParticipantDisplay{{ParticipantID: to, Display: "to@example.org"}}, metadata[id].ToParticipants)
+	assert.Equal(t, []store.ParticipantDisplay{{ParticipantID: cc, Display: "cc@example.org"}}, metadata[id].CcParticipants)
+	assert.Equal(t, []store.ParticipantDisplay{{ParticipantID: bcc, Display: "bcc@example.org"}}, metadata[id].BccParticipants)
+	assert.Equal(t, []store.ParticipantDisplay{{ParticipantID: peer}}, metadata[noSender].ToParticipants)
+	summaries, err := f.Store.GetMessagesSummariesByIDsContext(ctx, []int64{id})
 	require.NoError(t, err)
 	require.Len(t, summaries, 1)
 	assert.Equal(t, sender, summaries[0].FromParticipantID)
