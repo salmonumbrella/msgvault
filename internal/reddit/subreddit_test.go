@@ -117,7 +117,7 @@ func TestSubredditFollowAndResume(t *testing.T) {
 	assert.Equal(t, "Fictional **post**\n\nhttps://example.com/post", message.BodyMarkdown)
 	assert.Equal(t, "Example post", message.Title)
 	assert.Equal(t, "https://www.reddit.com/r/examplesub/comments/first", message.URL)
-	assert.Empty(t, message.Metadata)
+	assert.Equal(t, map[string]any{"outbound_url": "https://example.com/post"}, message.Metadata)
 	assert.Equal(t, "r/examplesub", message.Sender.ID)
 	assert.Empty(t, message.Sender.Email)
 }
@@ -164,6 +164,38 @@ func TestSubredditPagingFailureAndOverlap(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, states[0].LastError)
 	assert.Equal(t, []string{"t3_new"}, states[0].Recent)
+}
+func TestSubredditEmptyListingKeepsOverlap(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	var mode atomic.Value
+	mode.Store("first")
+	client := testSubredditClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case mode.Load() == "first":
+			servePosts(w, "", examplePost("old"))
+		case mode.Load() == "empty":
+			servePosts(w, "")
+		case r.URL.Query().Get("after") == "":
+			servePosts(w, "t3_next", examplePost("new"))
+		default:
+			servePosts(w, "", examplePost("middle"), examplePost("old"))
+		}
+	})
+	syncer := NewSubredditSyncer(st, client)
+	registry := NewSubredditRegistry(st)
+	_, err := syncer.Follow(t.Context(), []string{"examplesub"})
+	require.NoError(t, err)
+	mode.Store("empty")
+	_, err = syncer.Sync(t.Context(), nil)
+	require.NoError(t, err)
+	states, err := registry.List(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"t3_old"}, states[0].Recent)
+	mode.Store("posted")
+	summary, err := syncer.Sync(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, 2, summary.Added())
+	assert.False(t, summary.Subreddits[0].Truncated)
 }
 func TestSubredditBudget(t *testing.T) {
 	st := testutil.NewTestStore(t)
@@ -250,6 +282,17 @@ func TestSubredditCancellationAndTokenError(t *testing.T) {
 	after, err := NewSubredditRegistry(st).List(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
+}
+func TestSubredditTokenOutage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	client := NewClient("example-reddit-app", "example-reddit-secret", "example")
+	client.TokenURL = server.URL
+	_, err := client.page(t.Context(), "r/examplesub", "")
+	require.ErrorContains(t, err, "503")
+	assert.NotContains(t, err.Error(), "credentials refused")
 }
 func TestSubredditRemovedDuringFetch(t *testing.T) {
 	st := testutil.NewTestStore(t)

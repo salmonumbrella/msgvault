@@ -11,7 +11,7 @@ import { sentenceCase } from '../explore/labels';
 // the identifier stands alone.
 const SOURCE_TYPES: Readonly<Record<string, string>> = {
   '': '', gmail: 'Gmail', imap: 'IMAP', msmail: 'Microsoft mail', teams: 'Teams',
-  discord: 'Discord', github: 'GitHub', parcel: 'Parcel', feed: 'Feeds', chatwoot: 'Chatwoot', meeting_import: 'Meeting import', message_import: 'Message import', synctech_sms: 'SMS backup',
+  discord: 'Discord', github: 'GitHub', parcel: 'Parcel', feed: 'Feeds', chatwoot: 'Chatwoot', meeting_import: 'Meeting import', message_import: 'Message import', subreddit: 'Subreddits', synctech_sms: 'SMS backup',
   imazing_csv: 'iMazing CSV', circleback: 'Circleback', plaud: 'Plaud', pocket: 'Pocket', gcal: 'Google Calendar', mscalendar: 'Microsoft calendar', caldav: 'CalDAV calendar', ics: 'ICS import', hex: 'Hex', muesli: 'Muesli',
   granola: 'Granola', notion_meetings: 'Notion meetings', twilio: 'Twilio', bland: 'Bland', pst: 'PST import',
   'apple-mail': 'Apple Mail', mbox: 'Mbox import', beeper: 'Beeper', slack: 'Slack', inline: 'Inline', matrix: 'Matrix',
@@ -28,9 +28,9 @@ export function sourceTypeLabel(code: string): string {
   return Object.hasOwn(SOURCE_TYPES, code) ? SOURCE_TYPES[code]! : sentenceCase(code);
 }
 
-// API import sources receive data when a client posts it; they have nothing
-// to sync or schedule.
-const ON_DEMAND_SOURCE_TYPES: ReadonlySet<string> = new Set(['meeting_import', 'message_import']);
+// On-demand sources have no scheduled sync: API imports receive data when a
+// client posts it, and subreddits sync when the owner runs the CLI.
+const ON_DEMAND_SOURCE_TYPES: ReadonlySet<string> = new Set(['meeting_import', 'message_import', 'subreddit']);
 /**
  * The parts that tell a source apart from its displayed name, in order: a
  * part that repeats the name, or an earlier part, exactly says nothing new.

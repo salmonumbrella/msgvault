@@ -61,7 +61,12 @@ func (c *Client) page(ctx context.Context, name, after string) (listing, error) 
 		}
 		var refused *oauth2.RetrieveError
 		if errors.As(err, &refused) && refused.Response != nil {
-			return page, fmt.Errorf("app credentials refused by Reddit (HTTP %d)", refused.Response.StatusCode)
+			switch status := refused.Response.StatusCode; status {
+			case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden:
+				return page, fmt.Errorf("app credentials refused by Reddit (HTTP %d)", status)
+			default:
+				return page, fmt.Errorf("app token request to Reddit failed (HTTP %d)", status)
+			}
 		}
 		return page, errors.New("app token request to Reddit failed")
 	}

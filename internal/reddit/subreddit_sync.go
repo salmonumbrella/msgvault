@@ -183,7 +183,8 @@ func (r *subredditRun) subreddit(ctx context.Context, registry *SubredditRegistr
 			current.LastError = ""
 			if result.Err != nil {
 				current.LastError = result.Err.Error()
-			} else {
+			} else if len(recent) > 0 {
+				// An empty listing keeps the last posts to meet on the next scan.
 				current.Recent = recent
 			}
 		})

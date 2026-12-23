@@ -1,6 +1,6 @@
 import { sourceDisplayName } from './labels';
 import { describe, expect, it } from 'vitest';
-import { historyOnlyCommand, syncCommand, sourceDetails, sourceFailure, sourceRunState, sourceTypeLabel, syncUnavailableLabel } from './labels';
+import { historyOnlyCommand, isOnDemandSourceType, syncCommand, sourceDetails, sourceFailure, sourceRunState, sourceTypeLabel, syncUnavailableLabel } from './labels';
 
 const run = (status: string, errors = 0) => ({
   id: 1, source_id: 1, started_at: '2026-07-19T10:00:00Z', completed_at: null, status,
@@ -10,10 +10,14 @@ const run = (status: string, errors = 0) => ({
 describe('source labels', () => {
   it.each([
     ['gmail', 'Gmail'], ['imazing_csv', 'iMazing CSV'], ['google_chat', 'Google Chat'],
-    ['', ''], ['future_source', 'Future source'], ['constructor', 'Constructor']
+    ['subreddit', 'Subreddits'], ['', ''], ['future_source', 'Future source'], ['constructor', 'Constructor']
   ])('names source type %j', (code, want) => {
     expect(sourceTypeLabel(code)).toBe(want);
   });
+
+  it.each([
+    ['meeting_import', true], ['message_import', true], ['subreddit', true], ['gmail', false], ['mbox', false]
+  ])('treats %j as on demand: %j', (code, want) => expect(isOnDemandSourceType(code)).toBe(want));
 
   it.each([
     ['source_not_schedulable', 'Imported file — nothing to sync'],
