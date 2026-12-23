@@ -8124,7 +8124,6 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 		},
 	}
 	cfg := vector.Config{
-		Search:     vector.SearchConfig{MaxPageSizeHybrid: new(2)},
 		Embeddings: vector.EmbeddingsConfig{Model: "fake", Dimension: 4},
 	}
 	cfg.Embed.Scope.MessageTypes = []string{"sms"}
@@ -8148,7 +8147,7 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 		Logger:    testLogger(),
 	})
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=1&limit=200&message_type=sms&has_attachment=true", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=1&limit=2&message_type=sms&has_attachment=true", nil)
 	w := httptest.NewRecorder()
 	srv.Router().ServeHTTP(w, req)
 
@@ -8162,7 +8161,6 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	var resp similarSearchResponse
 	require.NoError(json.NewDecoder(w.Body).Decode(&resp), "decode")
 	assert.Equal(int64(1), resp.SeedMessageID, "seed_message_id")
-	assert.Equal(2, resp.RankingLimitReached)
 	assert.Equal(2, resp.Returned, "returned")
 	assert.Equal(int64(7), resp.Generation.ID, "generation id")
 	require.Len(resp.Messages, 2, "messages")

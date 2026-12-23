@@ -4032,8 +4032,8 @@ msgvault search 'release planning newer_than:90d' --mode vector --sort date --sn
 first. You can combine it with `--limit`, `--account`, one `--message-type`,
 `--snippet`, and `--json`, which prints a bare array. Query text and the other
 search flags are usage errors. The server caps `--limit` at
-`vector.search.max_page_size_hybrid` (default 50); if more messages may match,
-text output prints a hint to raise that setting. `--similar-to` is not
+`vector.search.max_page_size_hybrid` (default 50).
+`--similar-to` is not
 available through a remote configured with `credential_provider`. See
 [Find similar messages](/docs/usage/vector-search/#find-similar-messages).
 

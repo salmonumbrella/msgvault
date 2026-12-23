@@ -508,14 +508,13 @@ type hybridSearchTimings struct {
 }
 
 type similarSearchResponse struct {
-	RankingLimitReached int                     `json:"ranking_limit_reached,omitzero"`
-	SeedMessageID       int64                   `json:"seed_message_id"`
-	Returned            int                     `json:"returned"`
-	Accelerator         string                  `json:"accelerator,omitempty"`
-	Generation          hybridGenerationSummary `json:"generation"`
-	TookMS              int64                   `json:"took_ms"`
-	Timings             similarSearchTimings    `json:"timings"`
-	Messages            []MessageSummary        `json:"messages"`
+	SeedMessageID int64                   `json:"seed_message_id"`
+	Returned      int                     `json:"returned"`
+	Accelerator   string                  `json:"accelerator,omitempty"`
+	Generation    hybridGenerationSummary `json:"generation"`
+	TookMS        int64                   `json:"took_ms"`
+	Timings       similarSearchTimings    `json:"timings"`
+	Messages      []MessageSummary        `json:"messages"`
 }
 
 type similarSearchTimings struct {
@@ -1912,9 +1911,7 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 	if limit < 1 {
 		limit = 20
 	}
-	rankingLimitReached := 0
 	if maxPage := vectorCfg.Search.MaxPageSizeHybridClamp(); maxPage > 0 && limit > maxPage {
-		rankingLimitReached = maxPage
 		limit = maxPage
 	}
 
@@ -2047,14 +2044,10 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	hydrationDuration := time.Since(hydrationStarted)
 
-	if len(messages) < limit {
-		rankingLimitReached = 0
-	}
 	writeJSON(w, http.StatusOK, similarSearchResponse{
-		RankingLimitReached: rankingLimitReached,
-		SeedMessageID:       seedID,
-		Returned:            len(messages),
-		Accelerator:         searchMeta.Accelerator,
+		SeedMessageID: seedID,
+		Returned:      len(messages),
+		Accelerator:   searchMeta.Accelerator,
 		Generation: hybridGenerationSummary{
 			ID:          int64(active.ID),
 			Model:       active.Model,

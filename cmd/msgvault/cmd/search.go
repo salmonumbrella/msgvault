@@ -369,9 +369,6 @@ func runSimilarSearch(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	if resp.RankingLimitReached > 0 && !searchJSON {
-		defer fmt.Fprintln(cmd.ErrOrStderr(), "Hint: "+rankingLimitHint(resp.RankingLimitReached, 0))
-	}
 	return outputSearchResults(resp.Messages)
 }
 

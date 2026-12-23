@@ -1,1 +1,0 @@
-Allow similar searches to exclude the seed conversation, report missing embeddings with HTTP 404 and disclose ranking limits.

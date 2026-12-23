@@ -1,0 +1,1 @@
+Allow similar searches to exclude the seed conversation and report missing embeddings with HTTP 404.

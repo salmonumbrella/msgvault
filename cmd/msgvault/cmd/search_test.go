@@ -1293,12 +1293,8 @@ func TestSearchCmd_SimilarTo(t *testing.T) {
 		assert.Equal(t, "sms", q.Get("message_type"))
 		assert.Equal(t, "alice@example.com", q.Get("account"))
 		w.Header().Set("Content-Type", "application/json")
-		switch q.Get("limit") {
-		case "1":
+		if q.Get("limit") == "1" {
 			_, _ = io.WriteString(w, `{"seed_message_id":123,"messages":[]}`)
-			return
-		case "200":
-			_, _ = io.WriteString(w, `{"seed_message_id":123,"messages":[{"id":456}],"ranking_limit_reached":1}`)
 			return
 		}
 		assert.Equal(t, "3", q.Get("limit"))
@@ -1311,12 +1307,9 @@ func TestSearchCmd_SimilarTo(t *testing.T) {
 	root := newTestRootCmd()
 	root.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
 	root.AddCommand(searchCmd)
-	var stderr bytes.Buffer
-	root.SetErr(&stderr)
 	run := func(flags ...string) string {
 		t.Helper()
 		resetSearchFlags()
-		stderr.Reset()
 		root.SetArgs(append([]string{"search", "--similar-to", "123", "--account", "alice@example.com", "--message-type", "sms"}, flags...))
 		done := captureStdout(t)
 		err := root.Execute()
@@ -1332,8 +1325,6 @@ func TestSearchCmd_SimilarTo(t *testing.T) {
 	assert.Contains(t, rows[0], "from_email")
 
 	assert.Equal(t, "No messages found.\n", run("--limit", "1"))
-	run("--limit", "200")
-	assert.Contains(t, stderr.String(), "vector.search.max_page_size_hybrid above 1")
 }
 
 func TestSearchCmd_SimilarToUsage(t *testing.T) {
