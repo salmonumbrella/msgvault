@@ -228,6 +228,33 @@ func TestTextImportMediaCompletion(t *testing.T) {
 	assert.Equal(1, s.MediaStored)
 }
 
+func TestTextImportMediaLocalized(t *testing.T) {
+	assert, require := assert.New(t), require.New(t)
+	st := testutil.NewTestStore(t)
+	imp := NewImporter(st, nil)
+	opts := textOptions()
+	opts.AttachmentsDir = t.TempDir()
+	p := textFile(t, "13/6/26, 10:00 - Mira: IMG-1.jpg (Datei angehängt)\n"+
+		"13/6/26, 10:01 - Mira: \u200e<Anhang: Summer trip.jpg>\n"+
+		"13/6/26, 10:02 - Mira: <写真: 花.jpg>\n"+
+		"13/6/26, 10:03 - Mira: Dinner (tomorrow)\n<Note: absent.txt>\n")
+	s, err := importTextForTest(t.Context(), imp, p, opts)
+	require.NoError(err)
+	assert.Zero(s.MediaMissing)
+	assert.Zero(s.MediaStored)
+
+	opts.MediaDir = t.TempDir()
+	for _, name := range []string{"IMG-1.jpg", "Summer trip.jpg", "花.jpg"} {
+		require.NoError(os.WriteFile(filepath.Join(opts.MediaDir, name), []byte(name), 0600))
+	}
+	s, err = importTextForTest(t.Context(), imp, p, opts)
+	require.NoError(err)
+	assert.Equal(3, s.MediaStored)
+	assert.Zero(s.MediaMissing)
+	assert.Zero(s.MediaSkipped)
+	assert.Equal(3, textCount(t, st, "attachments"))
+}
+
 func TestTextImportMediaContainment(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
 	st := testutil.NewTestStore(t)

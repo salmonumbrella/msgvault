@@ -15,7 +15,32 @@ import (
 )
 
 var textAttached = regexp.MustCompile(`^<\s*attached:\s*(.+?)\s*>$`)
+var localizedAttached = regexp.MustCompile(`^<\s*[\p{L}\p{M}]+:\s*(.+?)\s*>$`)
+var localizedSuffix = regexp.MustCompile(`^(.+) \([\p{L}\p{M}][\p{L}\p{M} '’‑-]*\)$`)
 var textOmitted = regexp.MustCompile(`\x{200e}[\p{L} ]{2,40} omitted(?: \x{200e}<This message was edited>)?$`)
+
+// Localized labels can look like ordinary prose. Only infer an attachment
+// when the named file exists in the supplied export.
+func localizedMediaRef(root *os.Root, marker string) string {
+	match := localizedAttached.FindStringSubmatch(marker)
+	if match == nil {
+		match = localizedSuffix.FindStringSubmatch(marker)
+	}
+	if match == nil || !validMediaRef(match[1]) {
+		return ""
+	}
+	info, err := root.Stat(match[1])
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return match[1]
+}
+
+// Export paths are portable relative names. Reject Windows drives and
+// backslashes as well as POSIX traversal before accessing the root.
+func validMediaRef(ref string) bool {
+	return fs.ValidPath(ref) && !strings.ContainsAny(ref, "\\:\x00")
+}
 
 func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messageID int64, body string, opts TextOptions, summary *TextSummary) error {
 	var existing map[string]bool
@@ -30,6 +55,8 @@ func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messag
 			ref = strings.TrimSpace(match[1])
 		} else if name, ok := strings.CutSuffix(marker, " (file attached)"); ok {
 			ref = name
+		} else if root != nil {
+			ref = localizedMediaRef(root, marker)
 		}
 		if ref == "" {
 			if strings.HasPrefix(marker, "<") && (strings.Contains(marker, "attached") || strings.Contains(marker, "omitted")) {
@@ -37,9 +64,7 @@ func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messag
 			}
 			continue
 		}
-		// Export paths are portable relative names; deny Windows drives/backslashes
-		// as well as POSIX traversal, before opening anything under the supplied root.
-		if !fs.ValidPath(ref) || strings.ContainsAny(ref, "\\:\x00") {
+		if !validMediaRef(ref) {
 			summary.MediaSkipped++
 			continue
 		}
