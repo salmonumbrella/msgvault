@@ -112,7 +112,7 @@ func TestCheckManifest(t *testing.T) {
 
 const syntheticWireJSON = `{"method":"wire","wire":{"account":"SYNTH-ACCT-A","iban":"XX00-SYNTH","swift_bic":"SYNTH-BIC!"}}`
 
-func TestBackupRestorePreservesSavedViews(t *testing.T) {
+func TestBackupRestorePreservesSavedViewsAndPaymentRecords(t *testing.T) {
 	assertions := assert.New(t)
 	requirements := require.New(t)
 	ctx := t.Context()

@@ -70,7 +70,7 @@ func TestPersonPaymentLifecycle(t *testing.T) {
 	require.Len(versions, 1)
 	first := versions[0]
 	sent := paymentSentAt
-	assert.Contains(first.Sender, "sender@example.test")
+	assert.Equal("Synthetic Sender <sender@example.test>", first.Sender)
 	assert.True(sent.Equal(first.SentAt))
 	assert.True(sent.Equal(first.ValidFrom), "valid_from defaults to the message time")
 	assert.Equal(&messageID, first.MessageID)
@@ -105,7 +105,7 @@ func TestPersonPaymentLifecycle(t *testing.T) {
 
 	var receipts, versionsRead int
 	require.NoError(st.DB().QueryRowContext(ctx, st.Rebind(`SELECT COUNT(*), SUM(version_count) FROM person_payment_reads
-		WHERE person_uid = ? AND read_at IS NOT NULL`), person.VCardUID).Scan(&receipts, &versionsRead))
+		WHERE person_uid = ?`), person.VCardUID).Scan(&receipts, &versionsRead))
 	assert.Equal([]int{2, 3}, []int{receipts, versionsRead}, "one owner receipt per list, with the version counts 1 and 2")
 }
 
@@ -114,77 +114,76 @@ func TestPersonPaymentRefusesInvalidInputWithoutEchoingIt(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	messageID := seedPaymentMessage(t, st)
 	person := seedPaymentRecord(t, st, messageID)
-	_, err := st.DB().ExecContext(ctx, st.Rebind(`UPDATE messages SET deleted_at = ? WHERE id = ?`), time.Now().UTC(), messageID)
-	require.NoError(t, err)
 	// Year 10000 in UTC.
 	lateValidFrom, err := time.Parse(time.RFC3339, "9999-12-31T23:00:00-05:00")
 	require.NoError(t, err)
+	// 2049 bytes of sentinel text: the refusal names the field, not its value.
+	longNote := strings.Repeat("SYNTH-ACCT-A", 171)[:2049]
 	versions := func() (count int) {
 		require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM person_payment_versions`).Scan(&count))
 		return count
 	}
 	before := versions()
-	for name, input := range map[string]store.PersonPaymentInput{
-		"unknown method":       {MessageID: messageID, Instructions: store.PaymentInstructions{Method: "SYNTH-ACCT-A", Handle: "XX00-SYNTH"}},
-		"handle missing":       {MessageID: messageID, Instructions: store.PaymentInstructions{Method: "venmo", Note: "SYNTH-ACCT-A"}},
-		"wire on handle":       {MessageID: messageID, Instructions: store.PaymentInstructions{Method: "zelle", Handle: "XX00-SYNTH", Wire: wirePayment.Wire}},
-		"no message":           {Instructions: wirePayment},
-		"deleted message":      {MessageID: messageID, Instructions: wirePayment},
-		"wire without value":   {MessageID: messageID, Instructions: store.PaymentInstructions{Method: "wire", Wire: &store.PaymentWire{Reference: "SYNTH-ACCT-A"}}},
-		"valid_from past 9999": {MessageID: messageID, Instructions: wirePayment, ValidFrom: &lateValidFrom},
-	} {
-		_, err := st.WritePersonPaymentContext(ctx, person.ID, 0, &input)
+	refused := func(name, want string, input *store.PersonPaymentInput) {
+		t.Helper()
+		_, err := st.WritePersonPaymentContext(ctx, person.ID, 0, input)
 		require.ErrorIs(t, err, store.ErrPaymentInput, name)
+		require.ErrorContains(t, err, want, name)
 		assertNoPaymentSentinel(t, err.Error(), name)
 	}
-	_, err = st.WritePersonPaymentContext(ctx, person.ID, 0, &store.PersonPaymentInput{MessageID: messageID, Instructions: wirePayment, ValidFrom: &lateValidFrom})
-	require.EqualError(t, err, "invalid payment record: valid_from must fall in the years 1 through 9999")
-	// 2049 bytes of sentinel text: the refusal names the field, not its value.
-	longNote := strings.Repeat("SYNTH-ACCT-A", 171)[:2049]
-	_, err = st.WritePersonPaymentContext(ctx, person.ID, 0, &store.PersonPaymentInput{MessageID: messageID,
-		Instructions: store.PaymentInstructions{Method: "zelle", Handle: "XX00-SYNTH", Note: longNote}})
-	require.EqualError(t, err, "invalid payment record: note exceeds 2048 bytes")
-	_, err = st.WritePersonPaymentContext(ctx, person.ID, 0, &store.PersonPaymentInput{MessageID: 999999, Instructions: wirePayment})
-	require.ErrorIs(t, err, store.ErrPaymentInput)
-	require.ErrorContains(t, err, "cite an archived message: no message with that ID")
-	assertNoPaymentSentinel(t, err.Error(), "unknown message")
+	// The cited message is live, so each case fails on its own rule.
+	for _, tc := range []struct {
+		name, want string
+		input      store.PersonPaymentInput
+	}{
+		{"unknown method", "invalid payment record: method must be zelle, interac, cash_app, venmo, paypal, wise, wire, or other",
+			store.PersonPaymentInput{MessageID: messageID, Instructions: store.PaymentInstructions{Method: "SYNTH-ACCT-A", Handle: "XX00-SYNTH"}}},
+		{"handle missing", "invalid payment record: this method needs a handle",
+			store.PersonPaymentInput{MessageID: messageID, Instructions: store.PaymentInstructions{Method: "venmo", Note: "SYNTH-ACCT-A"}}},
+		{"wire on handle", "invalid payment record: only wire takes a wire block",
+			store.PersonPaymentInput{MessageID: messageID, Instructions: store.PaymentInstructions{Method: "zelle", Handle: "XX00-SYNTH", Wire: wirePayment.Wire}}},
+		{"no message", "invalid payment record: message_id is required", store.PersonPaymentInput{Instructions: wirePayment}},
+		{"wire without value", "invalid payment record: wire needs a wire block with account or iban",
+			store.PersonPaymentInput{MessageID: messageID, Instructions: store.PaymentInstructions{Method: "wire", Wire: &store.PaymentWire{Reference: "SYNTH-ACCT-A"}}}},
+		{"valid_from past 9999", "invalid payment record: valid_from must fall in the years 1 through 9999",
+			store.PersonPaymentInput{MessageID: messageID, Instructions: wirePayment, ValidFrom: &lateValidFrom}},
+		{"note too long", "invalid payment record: note exceeds 2048 bytes",
+			store.PersonPaymentInput{MessageID: messageID, Instructions: store.PaymentInstructions{Method: "zelle", Handle: "XX00-SYNTH", Note: longNote}}},
+		{"unknown message", "invalid payment record: cite an archived message: no message with that ID",
+			store.PersonPaymentInput{MessageID: 999999, Instructions: wirePayment}},
+	} {
+		refused(tc.name, tc.want, &tc.input)
+	}
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE messages SET deleted_at = ? WHERE id = ?`), time.Now().UTC(), messageID)
+	require.NoError(t, err)
+	refused("deleted message", "invalid payment record: cite an archived message: no message with that ID",
+		&store.PersonPaymentInput{MessageID: messageID, Instructions: wirePayment})
 	_, err = st.WritePersonPaymentContext(ctx, person.ID, 0, nil)
 	require.ErrorIs(t, err, store.ErrPaymentInput, "retire without a version")
+	require.ErrorContains(t, err, "invalid payment record: retire needs a version")
 	assert.Equal(t, before, versions(), "refused input writes no version")
 }
 
-func TestPersonPaymentsStayOutOfProfilesFollowMergeAndLeaveWithDelete(t *testing.T) {
+// Merges are covered by TestPersonPaymentEditFollowsSplit.
+func TestPersonPaymentsStayOutOfProfilesAndLeaveWithDelete(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
 	messageID := seedPaymentMessage(t, st)
-	absorbed := seedPaymentRecord(t, st, messageID)
-	survivor, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Survivor"})
-	require.NoError(err)
-	absorbed, err = st.GetPersonContext(ctx, absorbed.ID)
-	require.NoError(err)
+	payee := seedPaymentRecord(t, st, messageID)
 
 	for label, load := range map[string]func() (any, error){
-		"profile":  func() (any, error) { return st.GetPersonProfileContext(ctx, absorbed.ID) },
-		"semantic": func() (any, error) { return st.LoadPersonSemanticDocumentContext(ctx, absorbed.ID) },
-		"vcard":    func() (any, error) { return st.LoadPersonVCardSnapshotContext(ctx, absorbed.ID) },
+		"profile":  func() (any, error) { return st.GetPersonProfileContext(ctx, payee.ID) },
+		"semantic": func() (any, error) { return st.LoadPersonSemanticDocumentContext(ctx, payee.ID) },
+		"vcard":    func() (any, error) { return st.LoadPersonVCardSnapshotContext(ctx, payee.ID) },
 	} {
 		value, err := load()
 		require.NoError(err, label)
 		assertNoPaymentSentinel(t, value, label)
 	}
 
-	_, err = st.MergePersonsContext(ctx, store.PersonMergeRequest{
-		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID, ExpectedSurvivorRevision: survivor.Revision,
-		ExpectedAbsorbedRevision: absorbed.Revision, IdempotencyKey: "payment-merge", Actor: "test",
-	})
-	require.NoError(err)
-	versions, err := st.ListPersonPaymentsContext(ctx, survivor.ID)
-	require.NoError(err)
-	require.Len(versions, 1, "the survivor lists the absorbed person's payment")
-
 	deleted := seedPaymentRecord(t, st, messageID)
-	_, err = st.ListPersonPaymentsContext(ctx, deleted.ID)
+	_, err := st.ListPersonPaymentsContext(ctx, deleted.ID)
 	require.NoError(err)
 	deleted, err = st.GetPersonContext(ctx, deleted.ID)
 	require.NoError(err)

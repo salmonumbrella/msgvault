@@ -232,7 +232,7 @@ func decodeBoundedRequest(w http.ResponseWriter, r *http.Request, target any, me
 		return false
 	}
 	if err := json.UnmarshalDecode(decoder, &struct{}{}); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "invalid_request", "Request must contain exactly one JSON value")
+		writeError(w, http.StatusBadRequest, "invalid_request", "Agenda request must contain exactly one JSON value")
 		return false
 	}
 	return true
