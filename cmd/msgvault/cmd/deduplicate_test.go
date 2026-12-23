@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/dedup"
+	"go.kenn.io/msgvault/internal/deletion"
 	"go.kenn.io/msgvault/internal/mscalendar"
 	"go.kenn.io/msgvault/internal/opserr"
 	"go.kenn.io/msgvault/internal/store"
@@ -931,4 +933,32 @@ func TestPrintAccumulatedUndoHint(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDeduplicateUndoUnknownBatchContinuesToPendingBatch(t *testing.T) {
+	resetDeduplicateRoutingGlobals(t)
+	markDaemonCLISubprocessForTest(t)
+	cfg := config.NewDefaultConfig()
+	dir := t.TempDir()
+	cfg.HomeDir, cfg.Data.DataDir, cfg.Data.DatabaseURL = dir, dir, ""
+	mgr, err := deletion.NewManager(filepath.Join(dir, "deletions"))
+	require.NoError(t, err)
+	m := deletion.NewManifest("Dedup pruned duplicates (batch-abc)", []string{"g-1"})
+	m.ID = "batch-abc-synthetic"
+	require.NoError(t, mgr.SaveManifest(m))
+
+	cmd := newDeduplicateRoutingTestCommand()
+	cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
+	cmd.SetArgs([]string{"--undo", "batch-ab", "--undo", "batch-abc"})
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	stdout, stderr := captureStdout(t), captureStderr(t)
+	err = cmd.Execute()
+	out, warnings := stdout(), stderr()
+	require.EqualError(t, err, `undo dedup "batch-ab": batch not found`)
+	assert.NotContains(t, out, `"batch-ab"`)
+	assert.Contains(t, out, `Restored 0 messages from batch "batch-abc".`)
+	assert.NotContains(t, warnings, "Error cancelling")
+	pending, err := mgr.ListPending()
+	require.NoError(t, err)
+	assert.Empty(t, pending)
 }

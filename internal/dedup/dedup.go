@@ -1505,6 +1505,8 @@ func dedupStrings(in []string) []string {
 	return out
 }
 
+var errBatchNotFound = errors.New("batch not found")
+
 // Undo restores every message with the given batch ID and cancels any
 // pending deletion manifests that dedup created for that batch.
 //
@@ -1527,6 +1529,9 @@ func (e *Engine) Undo(ctx context.Context, batchID string) (int64, []string, err
 	}
 
 	if e.config.DeletionsDir == "" {
+		if restored == 0 {
+			return 0, nil, errBatchNotFound
+		}
 		e.logger.Info("dedup undo done",
 			"batch", batchID,
 			"restored", restored,
@@ -1582,6 +1587,9 @@ func (e *Engine) Undo(ctx context.Context, batchID string) (int64, []string, err
 	)
 	if len(cancelErrs) > 0 {
 		return restored, stillExecuting, errors.Join(cancelErrs...)
+	}
+	if restored == 0 && cancelled == 0 && len(stillExecuting) == 0 {
+		return 0, nil, errBatchNotFound
 	}
 	return restored, stillExecuting, nil
 }
