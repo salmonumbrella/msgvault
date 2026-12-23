@@ -13,8 +13,27 @@ import (
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
+// onceStringFlag is a string flag that refuses a repeat instead of keeping the
+// last value.
+type onceStringFlag struct {
+	value string
+	set   bool
+}
+
+func (f *onceStringFlag) Set(value string) error {
+	if f.set {
+		return errors.New("flag is given more than once")
+	}
+	f.value, f.set = value, true
+	return nil
+}
+
+func (f *onceStringFlag) String() string { return f.value }
+
+func (f *onceStringFlag) Type() string { return "string" }
+
 func newPersonLookupCommand() *cobra.Command {
-	var address string
+	var address onceStringFlag
 	var jsonOutput bool
 	command := &cobra.Command{
 		Use:     "lookup",
@@ -27,7 +46,7 @@ func newPersonLookupCommand() *cobra.Command {
 				return err
 			}
 			defer func() { _ = client.Close() }()
-			result, err := client.LookupPersonContext(cmd.Context(), address)
+			result, err := client.LookupPersonContext(cmd.Context(), address.value)
 			if err != nil {
 				var apiErr *daemonclient.APIError
 				if errors.As(err, &apiErr) && apiErr.APIErrorCode() == "invalid_contact_lookup" {
@@ -71,7 +90,7 @@ func newPersonLookupCommand() *cobra.Command {
 			return err
 		},
 	}
-	command.Flags().StringVar(&address, "address", "", "Email address or phone number starting with + or 00 followed by the country code")
+	command.Flags().Var(&address, "address", "Email address or phone number starting with + or 00 followed by the country code")
 	_ = command.MarkFlagRequired("address")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Print matches as JSON")
 	return command

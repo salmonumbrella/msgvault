@@ -10,6 +10,20 @@ import (
 )
 
 func TestPersonLookupCommand(t *testing.T) {
+	t.Run("repeated address", func(t *testing.T) {
+		requests, ctx := personDirectoryTestResponse(t, http.StatusOK, `{"matches":[]}`)
+		cmd := newPersonLookupCommand()
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		cmd.SetArgs([]string{"--address", "alex@example.test", "--address", "blair@example.test"})
+		assert.ErrorContains(t, cmd.ExecuteContext(ctx), "--address")
+		select {
+		case r := <-requests:
+			assert.Failf(t, "unexpected daemon request", "%s", r.URL)
+		default:
+		}
+	})
+
 	for _, tc := range []struct {
 		name, payload, want string
 		promote             bool
