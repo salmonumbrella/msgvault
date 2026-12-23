@@ -4,11 +4,23 @@
 
 export interface TextConversationRow {
   conversation_id: number;
+  inbox_state: string;
+  /** @nullable */
+  is_low_priority: boolean | null;
+  /** @nullable */
+  is_muted: boolean | null;
+  /** @nullable */
+  is_pinned: boolean | null;
   last_message_at?: string;
   last_preview: string;
   message_count: number;
   participant_count: number;
+  read_state: string;
   source_type: string;
   title: string;
+  /** @nullable */
+  unread_count: number | null;
+  /** @nullable */
+  unread_mentions_count: number | null;
   [key: string]: unknown;
 }

@@ -18788,6 +18788,20 @@ components:
         conversation_id:
           format: int64
           type: integer
+        inbox_state:
+          type: string
+        is_low_priority:
+          type:
+            - boolean
+            - "null"
+        is_muted:
+          type:
+            - boolean
+            - "null"
+        is_pinned:
+          type:
+            - boolean
+            - "null"
         last_message_at:
           type: string
         last_preview:
@@ -18798,11 +18812,30 @@ components:
         participant_count:
           format: int64
           type: integer
+        read_state:
+          type: string
         source_type:
           type: string
         title:
           type: string
+        unread_count:
+          format: int64
+          type:
+            - integer
+            - "null"
+        unread_mentions_count:
+          format: int64
+          type:
+            - integer
+            - "null"
       required:
+        - inbox_state
+        - read_state
+        - unread_count
+        - unread_mentions_count
+        - is_muted
+        - is_low_priority
+        - is_pinned
         - conversation_id
         - title
         - source_type
@@ -19882,7 +19915,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.118.0
+  version: 5.119.0
 openapi: 3.1.0
 paths:
   /api/ping:
@@ -38962,6 +38995,16 @@ paths:
         - description: "Sort direction: asc or desc"
           in: query
           name: direction
+          schema:
+            type: string
+        - description: Provider inbox state (inbox, outside, unknown)
+          in: query
+          name: inbox_state
+          schema:
+            type: string
+        - description: Provider read state (read, unread, unknown)
+          in: query
+          name: read_state
           schema:
             type: string
       responses:

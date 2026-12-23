@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/syncalert"
 	"go.kenn.io/msgvault/internal/textutil"
+	"golang.org/x/time/rate"
 )
 
 var (
@@ -80,9 +81,18 @@ Examples:
 					return imp.Import(ctx, opts)
 				})
 
+			var stateErr error
+			if !jobctx.StopRequested(ctx) {
+				eligible, filterErr := filterBeeperStateAccounts(ctx, s, accountIDs)
+				stateErr = errors.Join(filterErr, imp.RefreshConversationState(ctx, eligible, len(syncBeeperAccounts) > 0, beeper.ImportOptions{}))
+				if stateErr != nil {
+					stateErr = fmt.Errorf("beeper conversation state: %w", stateErr)
+				}
+			}
+
 			// Successful accounts' messages must reach the analytics cache
 			// regardless of interruptions or per-account failures.
-			cacheErr := rebuildCacheAfterManualSync(dbPath, state)
+			cacheErr := errors.Join(stateErr, rebuildCacheAfterManualSync(dbPath, state))
 			if ctx.Err() != nil {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "\nInterrupted — re-run sync-beeper to resume.")
 				return cacheErr
@@ -394,7 +404,27 @@ func filterBeeperReanchorMarkedAccounts(
 	s *store.Store,
 	accountIDs []string,
 ) ([]string, error) {
-	eligible := make([]string, 0, len(accountIDs))
+	sources, err := filterBeeperAccounts(ctx, s, accountIDs, true)
+	eligible := make([]string, 0, len(sources))
+	for _, source := range sources {
+		eligible = append(eligible, source.Identifier)
+	}
+	return eligible, err
+}
+
+func filterBeeperStateAccounts(ctx context.Context, s *store.Store, accountIDs []string) ([]*store.Source, error) {
+	var eligible []*store.Source
+	var errs []error
+	for _, account := range accountIDs {
+		accounts, err := filterBeeperAccounts(ctx, s, []string{account}, false)
+		eligible = append(eligible, accounts...)
+		errs = append(errs, err)
+	}
+	return eligible, errors.Join(errs...)
+}
+
+func filterBeeperAccounts(ctx context.Context, s *store.Store, accountIDs []string, scheduled bool) ([]*store.Source, error) {
+	eligible := make([]*store.Source, 0, len(accountIDs))
 	for _, accountID := range accountIDs {
 		source, err := s.GetSourceByTypeAndIdentifier(ctx, sourceTypeBeeper, accountID)
 		if err != nil {
@@ -408,14 +438,18 @@ func filterBeeperReanchorMarkedAccounts(
 			return nil, err
 		}
 		if marked {
-			slog.Warn("skipping scheduled Beeper sync until manual anchor verification",
+			message := "skipping Beeper conversation state refresh until manual anchor verification"
+			if scheduled {
+				message = "skipping scheduled Beeper sync until manual anchor verification"
+			}
+			slog.Warn(message,
 				"source_id", source.ID,
 				"account", accountID,
 				"hint", syncalert.ReanchorHint(source.ID, accountID),
 				"reason", reason)
 			continue
 		}
-		eligible = append(eligible, accountID)
+		eligible = append(eligible, source)
 	}
 	return eligible, nil
 }
@@ -522,6 +556,17 @@ func runConfiguredBeeperSync(ctx context.Context, s *store.Store) error {
 	shouldStop := func() bool {
 		return time.Now().After(deadline) || jobctx.PreemptionRequested(ctx)
 	}
+	if !shouldStop() && scheduledBeeperState.Allow() {
+		stopAt := time.Now().Add(45 * time.Second)
+		if deadline.Before(stopAt) {
+			stopAt = deadline
+		}
+		eligible, filterErr := filterBeeperStateAccounts(ctx, s, accountIDs)
+		opts := beeper.ImportOptions{StopAt: stopAt, ShouldStop: shouldStop}
+		if err := errors.Join(filterErr, imp.RefreshConversationState(ctx, eligible, false, opts)); err != nil {
+			slog.Warn("Could not fully refresh Beeper chat state", "error", err)
+		}
+	}
 	return runScheduledAccountAttempts(ctx, sourceTypeBeeper, cooperativeAccountPreemption, accountIDs, scheduledBeeperRotation, shouldStop,
 		func(accountID string) (bool, error) {
 			opts := beeperImportOptions(accountID, cfg)
@@ -540,6 +585,8 @@ func runConfiguredBeeperSync(ctx context.Context, s *store.Store) error {
 // and resume from their cursors on the next run. Fifteen seconds are reserved
 // for bounded checkpoint and terminal sync writes after imports stop.
 const scheduledBeeperBudget = 3 * time.Minute
+
+var scheduledBeeperState = rate.NewLimiter(rate.Every(5*time.Minute), 1)
 
 // scheduledBeeperRotation remembers where the last scheduled run stopped and
 // which accounts a yielding pass has already visited, so accounts late in store

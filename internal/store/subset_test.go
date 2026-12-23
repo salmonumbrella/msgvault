@@ -5436,7 +5436,7 @@ func TestCopySubsetKeepsAccountAttributionConsistent(t *testing.T) {
 	}, copiedIdentities(true), "--include-identity copies every confirmed address of an included source")
 }
 
-func TestCopySubsetPreservesProviderMailboxObservations(t *testing.T) {
+func TestCopySubsetPreservesProviderObservations(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	sourcePath := createTestSourceDB(t, t.TempDir(), 3)
@@ -5448,6 +5448,11 @@ func TestCopySubsetPreservesProviderMailboxObservations(t *testing.T) {
 		`INSERT INTO conversations (id, source_id, conversation_type, title, message_count, participant_count)
 			VALUES (3, 3, 'email_thread', 'Thread 3', 1, 2)`,
 		`UPDATE messages SET source_id = 3, conversation_id = 3 WHERE id = 3`,
+		`INSERT INTO sources (id, source_type, identifier) VALUES (4, 'beeper', 'subset-chat')`,
+		`INSERT INTO conversations (id, source_id, source_conversation_id, conversation_type, title, message_count, participant_count)
+			VALUES (4, 4, 'chat', 'direct_chat', 'Chat', 1, 2)`,
+		`UPDATE messages SET source_id = 4, conversation_id = 4, message_type = 'beeper' WHERE id = 2`,
+		`INSERT INTO provider_conversation_observations (conversation_id,unread_count,changed_at) VALUES (4,7,CURRENT_TIMESTAMP)`,
 		`INSERT INTO provider_mailbox_observations (message_id, is_inbox, provider_read) VALUES (3, FALSE, TRUE)`,
 	} {
 		_, err = source.DB().ExecContext(t.Context(), statement)
@@ -5474,6 +5479,9 @@ func TestCopySubsetPreservesProviderMailboxObservations(t *testing.T) {
 	}
 	require.NoError(rows.Err())
 	assert.Equal([]string{"3:outside:read"}, got)
+	var unread int
+	require.NoError(destination.DB().QueryRowContext(t.Context(), "SELECT unread_count FROM provider_conversation_observations WHERE conversation_id=4").Scan(&unread))
+	assert.Equal(7, unread)
 
 	legacyPath := createTestSourceDB(t, t.TempDir(), 1)
 	legacy, err := sql.Open(sqliteutil.DriverName(), legacyPath+"?_foreign_keys=OFF")

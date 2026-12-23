@@ -361,6 +361,8 @@ func filterMessagesQuery(filter query.MessageFilter) *generated.FilterMessagesQu
 
 func textConversationsQuery(filter query.TextFilter) *generated.ListTextConversationsQuery {
 	return &generated.ListTextConversationsQuery{
+		InboxState:      optionalString(filter.InboxState),
+		ReadState:       optionalString(filter.ReadState),
 		SourceID:        copyInt64(filter.SourceID),
 		ParticipantID:   append([]int64(nil), filter.ParticipantIDs...),
 		ContactPhone:    optionalString(filter.ContactPhone),
@@ -636,6 +638,14 @@ func textConversationRowsFromGenerated(rows []generated.TextConversationRow) []q
 			lastMessageAt = parseTime(*row.LastMessageAt)
 		}
 		out[i] = query.ConversationRow{
+			InboxState:          row.InboxState,
+			ReadState:           row.ReadState,
+			UnreadCount:         row.UnreadCount,
+			UnreadMentionsCount: row.UnreadMentionsCount,
+			IsMuted:             row.IsMuted,
+			IsLowPriority:       row.IsLowPriority,
+			IsPinned:            row.IsPinned,
+
 			ConversationID:   row.ConversationID,
 			Title:            row.Title,
 			SourceType:       row.SourceType,

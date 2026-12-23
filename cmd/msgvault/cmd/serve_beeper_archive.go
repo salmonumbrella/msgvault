@@ -3,15 +3,18 @@ package cmd
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/beeper"
 	"go.kenn.io/msgvault/internal/emailtags"
+	"go.kenn.io/msgvault/internal/store"
 )
 
-func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, change emailtags.ArchiveChange, grant *agentgrant.Grant, _ func(context.Context) (func(), error)) (*emailtags.ArchiveResult, error) {
+func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, change emailtags.ArchiveChange, grant *agentgrant.Grant, acquireWrite func(context.Context) (func(), error)) (*emailtags.ArchiveResult, error) {
 	sourceID, chatID, err := a.store.MessageArchiveChatContext(ctx, id)
 	if err != nil {
 		return nil, err
@@ -51,6 +54,7 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 		}
 		return chat, nil
 	}
+	at := time.Now()
 	before, err := read()
 	if err != nil {
 		return nil, err
@@ -59,6 +63,7 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 	if change.DryRun {
 		return result, nil
 	}
+	verified := before
 	if result.Changed {
 		if err := client.ArchiveChat(ctx, chatID, *change.Archived); err != nil {
 			if writeErr, ok := errors.AsType[*beeper.ArchiveWriteError](err); ok &&
@@ -68,6 +73,7 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 			}
 			return nil, emailtags.Failure("remote_unknown", "Beeper archive outcome is unknown; retry the desired state", nil, err)
 		}
+		at = time.Now()
 		after, err := read()
 		if err != nil {
 			return nil, emailtags.Failure("remote_unknown", "Cannot verify Beeper archive state; retry the desired state", nil, err)
@@ -75,7 +81,34 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 		if *after.IsArchived != *change.Archived {
 			return nil, emailtags.Failure("remote_unknown", "Beeper archive state did not match; retry the desired state", nil, nil)
 		}
+		verified = after
 	}
 	result.Verified = true
+	if !a.config.Beeper.AccountIncluded(source.Identifier) || source.HistoryOnly || source.MergedIntoSourceID != 0 {
+		return result, nil
+	}
+	if acquireWrite != nil {
+		release, err := acquireWrite(ctx)
+		if err != nil {
+			slog.Warn("Beeper archive verified but write gate unavailable", "error", err)
+			return result, nil
+		}
+		defer release()
+	}
+	// Keep verified evidence even if the caller disconnects after the write.
+	evidenceCtx, cancel := localDraftEvidenceContext(ctx)
+	defer cancel()
+	_, marked, err := a.store.GetArchiveMarker(evidenceCtx, store.BeeperReanchorMarkerKey(sourceID))
+	if err == nil && marked {
+		return result, nil
+	}
+	if err == nil {
+		err = a.store.ObserveProviderConversationsContext(evidenceCtx, sourceID, at, []store.ProviderConversationObservation{verified.Observation()}, nil)
+	}
+	if err != nil {
+		slog.Warn("Could not save verified Beeper archive state", "error", err)
+		return result, nil
+	}
+	a.refreshDraftCache(evidenceCtx, source)
 	return result, nil
 }

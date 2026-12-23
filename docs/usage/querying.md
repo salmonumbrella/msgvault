@@ -67,7 +67,7 @@ These views map directly to the Parquet files in `~/.msgvault/analytics/`.
 | `labels` | id, name |
 | `message_labels` | message_id, label_id |
 | `attachments` | message_id, filename, size |
-| `conversations` | id, source_conversation_id, title, conversation_type |
+| `conversations` | id, source_conversation_id, title, conversation_type, inbox_state, read_state, unread_count, unread_mentions_count, is_muted, is_low_priority, is_pinned |
 | `sources` | id, source_type |
 | `message_records` | message_id, kind, basis, merchant, order_number, amount, currency, tracking_number, carrier, status, starts_at, ends_at, origin, destination, confirmation_code, dropped, extractor_version, extra |
 

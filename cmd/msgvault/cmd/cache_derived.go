@@ -185,6 +185,9 @@ func refreshDerivedDatasetsOnly(
 		"participant_contact_observation_conversations", "communication_services",
 		cacheExportParticipants, cacheExportParticipantIdentifiers,
 	}
+	if err := inspectRelatedSnapshotColumns(ctx, sourceSnapshot); err != nil {
+		return nil, err
+	}
 	var relatedChangeSeq int64
 	var relatedKinds relatedChangeKinds
 	if repairRelated {
@@ -202,9 +205,6 @@ func refreshDerivedDatasetsOnly(
 		if err := sourceSnapshot.QueryRowContext(ctx, `SELECT COALESCE((SELECT seq FROM sqlite_sequence
 			WHERE name = 'cache_related_change_journal'), 0)`).Scan(&relatedChangeSeq); err != nil {
 			return nil, fmt.Errorf("read related-change boundary: %w", err)
-		}
-		if err := inspectRelatedSnapshotColumns(ctx, sourceSnapshot); err != nil {
-			return nil, err
 		}
 		// The CSV fallback closes its SQLite transaction during preparation.
 		// Read journal metadata while that snapshot is still available.
@@ -398,6 +398,7 @@ func refreshDerivedDatasetsOnly(
 	}
 	typesChanged := typesFingerprint != state.ConversationTypesFingerprint
 	if typesChanged {
+		delete(relatedExports, tableConversations)
 		// The index rebuild reads conversation_type from the conversations
 		// base dataset, and the analytical view joins it live — both must
 		// see the current types, so the dataset is re-staged and republished

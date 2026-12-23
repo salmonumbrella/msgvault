@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"testing"
@@ -81,7 +82,7 @@ func TestBuildCacheProviderMailboxRepair(t *testing.T) {
 			assertions.True(result.IdentityOnly, "state-only changes repair child datasets")
 			check(2)
 			if csv == "" {
-				assertProviderMailboxSavedViewMCP(t, st, path, analytics)
+				assertProviderMailboxSavedViewMCP(t, st, path, analytics, false)
 			}
 			var imapSource int64
 			requirements.NoError(st.DB().QueryRowContext(t.Context(), "SELECT id FROM sources WHERE source_type='imap'").Scan(&imapSource))
@@ -240,6 +241,154 @@ func TestBuildCacheReplacesMailboxStateWithNewMessages(t *testing.T) {
 			_, err = buildCache(t.Context(), path, analytics, false)
 			requirements.NoError(err)
 			assertions.ElementsMatch([]int64{second, third}, inboxUnread(), "a journaled change replaces older state")
+		})
+	}
+}
+
+func TestBuildCacheConversationState(t *testing.T) {
+	for _, csv := range []string{"", "1"} {
+		t.Run(map[string]string{"": "scanner", "1": "csv"}[csv], func(t *testing.T) {
+			t.Setenv("MSGVAULT_FORCE_CSV_SNAPSHOT", csv)
+			ctx := t.Context()
+			root := t.TempDir()
+			path, analytics := filepath.Join(root, "archive.db"), filepath.Join(root, "analytics")
+			st, err := store.Open(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = st.Close() })
+			require.NoError(t, st.InitSchemaContext(ctx))
+			src, err := st.GetOrCreateSource("beeper", "synthetic")
+			require.NoError(t, err)
+			alice, err := st.EnsureParticipant("alice@example.test", "Alice", "example.test")
+			require.NoError(t, err)
+			at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+			var target, anchor int64
+			bob, err := st.EnsureParticipant("bob@example.test", "Bob", "example.test")
+			require.NoError(t, err)
+			for n, name := range []string{"quiet", "newer"} {
+				sender, display := alice, "Alice"
+				if name == "newer" {
+					sender, display = bob, "Bob"
+				}
+				conv, err := st.EnsureConversationWithType(src.ID, name, "direct_chat", name)
+				require.NoError(t, err)
+				for j, suffix := range []string{"a", "b"} {
+					id, err := st.UpsertMessage(&store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: name + suffix, MessageType: "beeper", SenderID: sql.NullInt64{Int64: sender, Valid: true}, SentAt: sql.NullTime{Time: at.Add(time.Duration(n*2+j) * time.Hour), Valid: true}})
+					require.NoError(t, err)
+					require.NoError(t, st.ReplaceMessageRecipients(id, "from", []int64{sender}, []string{display}))
+					if n == 0 {
+						target, anchor = conv, id
+					}
+				}
+			}
+			_, err = buildCache(ctx, path, analytics, true)
+			require.NoError(t, err)
+			live := query.NewLiveExploreEngine(st.DB(), path)
+			t.Cleanup(func() { _ = live.Close() })
+			first, revision, err := live.ListConversationsSnapshot(ctx, query.TextFilter{})
+			require.NoError(t, err)
+			require.Len(t, first, 2)
+			assert.Equal(t, "unknown", first[0].ReadState)
+			assert.Nil(t, first[0].UnreadCount)
+			checkDataset := func(inbox, read string, observed bool) {
+				t.Helper()
+				db, err := sql.Open("duckdb", "")
+				require.NoError(t, err)
+				defer func() { _ = db.Close() }()
+				var gotInbox, gotRead string
+				var unread, mentions sql.NullInt64
+				var muted, lowPriority, pinned sql.NullBool
+				err = db.QueryRowContext(ctx, `SELECT inbox_state, read_state, unread_count, unread_mentions_count, is_muted, is_low_priority, is_pinned FROM read_parquet(?) WHERE id = ?`, filepath.Join(analytics, "conversations", "*.parquet"), target).Scan(&gotInbox, &gotRead, &unread, &mentions, &muted, &lowPriority, &pinned)
+				require.NoError(t, err)
+				assert.Equal(t, inbox, gotInbox)
+				assert.Equal(t, read, gotRead)
+				assert.Equal(t, sql.NullInt64{Int64: 0, Valid: observed}, unread)
+				wantMentions := sql.NullInt64{}
+				if observed {
+					wantMentions = sql.NullInt64{Int64: 2, Valid: true}
+				}
+				assert.Equal(t, wantMentions, mentions)
+				assert.Equal(t, sql.NullBool{Bool: false, Valid: observed}, muted)
+				assert.Equal(t, sql.NullBool{Bool: observed, Valid: observed}, lowPriority)
+				assert.Equal(t, sql.NullBool{}, pinned)
+			}
+			checkDataset("unknown", "unknown", false)
+			observe := func(archived bool, when time.Time) {
+				t.Helper()
+				err := st.ObserveProviderConversationsContext(ctx, src.ID, when, []store.ProviderConversationObservation{{SourceConversationID: "quiet", IsArchived: &archived, UnreadCount: new(int64(0)), MarkedUnread: new(true), IsLowPriority: new(true), IsMuted: new(false), UnreadMentionsCount: new(int64(2))}}, nil)
+				require.NoError(t, err)
+				result, err := buildCache(ctx, path, analytics, false)
+				require.NoError(t, err)
+				assert.True(t, result.IdentityOnly)
+			}
+			check := func(inbox string) {
+				t.Helper()
+				engine, err := query.NewDuckDBEngine(ctx, analytics, path, st.DB())
+				require.NoError(t, err)
+				defer func() { _ = engine.Close() }()
+				req := query.ExploreRequest{Context: query.Context{InboxStates: []string{inbox}, ReadStates: []string{"unread"}}}
+				for _, explore := range []func(context.Context, query.ExploreRequest) (*query.ExploreResponse, error){engine.Explore, live.Explore} {
+					page, err := explore(ctx, req)
+					require.NoError(t, err)
+					require.Len(t, page.Rows, 1)
+					row := page.Rows[0]
+					assert.Equal(t, &target, row.ConversationID)
+					assert.Equal(t, &anchor, row.AnchorMessageID)
+					assert.Equal(t, int64(2), row.MessageCount)
+					assert.Equal(t, inbox, row.InboxState)
+					assert.Equal(t, "unread", row.ReadState)
+				}
+				people, err := engine.SearchPeople(ctx, query.PersonSearchRequest{Explore: req})
+				require.NoError(t, err)
+				require.Len(t, people.Rows, 1)
+				assert.Equal(t, alice, people.Rows[0].ID)
+				// Person activity counts the chat as one logical entry, while
+				// Explore reports both messages in that conversation.
+				assert.Equal(t, int64(1), people.Rows[0].ActivityCount)
+				unfiltered, err := engine.SearchPeople(ctx, query.PersonSearchRequest{Explore: query.ExploreRequest{Context: query.Context{ParticipantIDs: []int64{alice}}}})
+				require.NoError(t, err)
+				require.Len(t, unfiltered.Rows, 1)
+				assert.Equal(t, people.Rows[0].ActivityCount, unfiltered.Rows[0].ActivityCount)
+				wrong := "outside"
+				if inbox == "outside" {
+					wrong = "inbox"
+				}
+				people, err = engine.SearchPeople(ctx, query.PersonSearchRequest{Explore: query.ExploreRequest{Context: query.Context{ParticipantIDs: []int64{alice}, InboxStates: []string{wrong}, ReadStates: []string{"unread"}}}})
+				require.NoError(t, err)
+				assert.Empty(t, people.Rows)
+				filter := query.TextFilter{InboxState: inbox, ReadState: "unread", SourceType: "beeper", Pagination: query.Pagination{Limit: 1}}
+				for _, list := range []func(context.Context, query.TextFilter) ([]query.ConversationRow, error){engine.ListConversations, live.ListConversations} {
+					rows, err := list(ctx, filter)
+					require.NoError(t, err)
+					require.Len(t, rows, 1)
+					row := rows[0]
+					assert.Equal(t, target, row.ConversationID)
+					assert.Equal(t, inbox, row.InboxState)
+					assert.Equal(t, "unread", row.ReadState)
+					assert.Equal(t, new(int64(0)), row.UnreadCount)
+					assert.Equal(t, new(int64(2)), row.UnreadMentionsCount)
+					assert.Equal(t, new(false), row.IsMuted)
+					assert.Equal(t, new(true), row.IsLowPriority)
+					assert.Nil(t, row.IsPinned)
+				}
+				_, next, err := live.ListConversationsSnapshot(ctx, query.TextFilter{})
+				require.NoError(t, err)
+				assert.NotEqual(t, revision, next)
+				revision = next
+				checkDataset(inbox, "unread", true)
+			}
+			observe(false, at)
+			check("inbox")
+			if csv == "" {
+				assertProviderMailboxSavedViewMCP(t, st, path, analytics, true)
+			}
+			_, err = st.DB().ExecContext(ctx, "UPDATE conversations SET conversation_type='group_chat' WHERE id=?", target)
+			require.NoError(t, err)
+			result, err := buildCacheDerivedOnly(ctx, path, analytics)
+			require.NoError(t, err)
+			assert.True(t, result.IdentityOnly)
+			checkDataset("inbox", "unread", true)
+			observe(true, at.Add(time.Hour))
+			check("outside")
 		})
 	}
 }

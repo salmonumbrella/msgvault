@@ -1817,6 +1817,12 @@ type ListTextConversationsQuery struct {
 
 	// Direction Sort direction: asc or desc
 	Direction *string `json:"direction,omitempty"`
+
+	// InboxState Provider inbox state (inbox, outside, unknown)
+	InboxState *string `json:"inbox_state,omitempty"`
+
+	// ReadState Provider read state (read, unread, unknown)
+	ReadState *string `json:"read_state,omitempty"`
 }
 
 type ListTextConversationMessagesQuery struct {

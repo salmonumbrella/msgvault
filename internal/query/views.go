@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/identityindex"
+	"go.kenn.io/msgvault/internal/store"
 )
 
 // QueryResult holds raw SQL query results in a columnar format.
@@ -93,6 +94,14 @@ type optionalCol struct {
 	replaceExpr string
 	defaultExpr string
 }
+
+var conversationStateColumns = func() []optionalCol {
+	cols := make([]optionalCol, 0, len(store.ConversationStateColumns))
+	for _, c := range store.ConversationStateColumns {
+		cols = append(cols, optionalCol{c.Name, "CAST(" + c.Name + " AS " + c.Type + ") AS " + c.Name, "CAST(" + c.Default + " AS " + c.Type + ") AS " + c.Name})
+	}
+	return cols
+}()
 
 // buildViewSQL generates the CREATE OR REPLACE VIEW statement for
 // a single view definition, using the probed column set to decide
@@ -375,7 +384,7 @@ func createBaseViews(ctx context.Context, db *sql.DB, analyticsDir string, optCo
 					"CAST(id AS BIGINT) AS id",
 					"CAST(source_conversation_id AS VARCHAR) AS source_conversation_id",
 				},
-				optionalCols: []optionalCol{
+				optionalCols: append([]optionalCol{
 					{
 						name:        "title",
 						replaceExpr: "COALESCE(CAST(title AS VARCHAR), '') AS title",
@@ -386,7 +395,7 @@ func createBaseViews(ctx context.Context, db *sql.DB, analyticsDir string, optCo
 						replaceExpr: "COALESCE(CAST(conversation_type AS VARCHAR), 'email') AS conversation_type",
 						defaultExpr: "'email' AS conversation_type",
 					},
-				},
+				}, conversationStateColumns...),
 			},
 			probe: colsFor(datasetConversations),
 		},
@@ -586,12 +595,12 @@ func buildNarrowFileEntriesCTE(name string) string {
 }
 
 func buildScalarAnalyticalEntriesCTE(name string, includeAttachmentSummary, includeSenderFacts bool) string {
-	return buildScalarAnalyticalEntriesCTEWithSource(name, includeAttachmentSummary, includeSenderFacts, "s.account_email", "m.archive_only", "")
+	return buildScalarAnalyticalEntriesCTEWithSource(name, includeAttachmentSummary, includeSenderFacts, "s.account_email", "m.archive_only", "", conversationProjection{inbox: "c.inbox_state", read: "c.read_state"})
 }
 
 // A non-empty where filters the message rows. Cache datasets already exclude
 // Cold rooms, so only live SQLite reads pass the policy predicate.
-func buildScalarAnalyticalEntriesCTEWithSource(name string, includeAttachmentSummary, includeSenderFacts bool, sourceIdentifier, archiveOnly, where string) string {
+func buildScalarAnalyticalEntriesCTEWithSource(name string, includeAttachmentSummary, includeSenderFacts bool, sourceIdentifier, archiveOnly, where string, state conversationProjection) string {
 	if where != "" {
 		where = `
 	WHERE ` + where
@@ -622,8 +631,8 @@ func buildScalarAnalyticalEntriesCTEWithSource(name string, includeAttachmentSum
 		m.source_id,
 		COALESCE(s.source_type, '') AS source_type,
 		COALESCE(` + sourceIdentifier + `, '') AS source_identifier,
-		COALESCE(mailbox.inbox_state, 'unknown') AS inbox_state,
-		COALESCE(mailbox.read_state, 'unknown') AS read_state,
+		COALESCE(mailbox.inbox_state, ` + state.inbox + `, 'unknown') AS inbox_state,
+		COALESCE(mailbox.read_state, ` + state.read + `, 'unknown') AS read_state,
 		m.source_message_id,
 		m.conversation_id,
 		COALESCE(c.source_conversation_id, '') AS source_conversation_id,
@@ -645,7 +654,7 @@ func buildScalarAnalyticalEntriesCTEWithSource(name string, includeAttachmentSum
 	FROM messages m
 	JOIN sources s ON s.id = m.source_id
 	LEFT JOIN mailbox_state mailbox ON mailbox.message_id = m.id
-	LEFT JOIN conversations c ON c.id = m.conversation_id
+	LEFT JOIN conversations c ON c.id = m.conversation_id` + state.join + `
 	LEFT JOIN participants sender ON sender.id = m.sender_id` + attachmentJoin + where + `
 )`
 }
@@ -686,8 +695,8 @@ SELECT
     m.source_id,
     COALESCE(s.source_type, '') AS source_type,
     COALESCE(s.account_email, '') AS source_identifier,
-    COALESCE(mailbox.inbox_state, 'unknown') AS inbox_state,
-    COALESCE(mailbox.read_state, 'unknown') AS read_state,
+    COALESCE(mailbox.inbox_state, c.inbox_state, 'unknown') AS inbox_state,
+    COALESCE(mailbox.read_state, c.read_state, 'unknown') AS read_state,
     m.source_message_id,
     m.conversation_id,
     COALESCE(c.source_conversation_id, '') AS source_conversation_id,

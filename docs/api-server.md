@@ -990,6 +990,20 @@ progress. There is no dedicated cancellation endpoint for these jobs.
 
 ## API endpoints
 
+### Filter text conversations
+
+On `main` (API 5.119.0), `GET /api/v1/text/conversations` accepts one
+`inbox_state` (`inbox`, `outside`, `unknown`) and one `read_state` (`read`,
+`unread`, `unknown`). Both filters apply before pagination. For example,
+`?source_type=beeper&inbox_state=inbox&read_state=unread` selects unarchived
+chats with unread messages or a manual unread mark.
+
+Rows include both states and nullable `unread_count`, `unread_mentions_count`,
+`is_muted`, `is_low_priority` and `is_pinned`. Counts come from the provider.
+A missing value is null. A zero count means read unless marked unread.
+[Observed chat state](usage/beeper.md#find-unread-and-archived-chats) can
+change the list revision even when no new messages arrive.
+
 ### Query the analytics cache {#post-apiv1query}
 
 **Endpoint:** `POST /api/v1/query`

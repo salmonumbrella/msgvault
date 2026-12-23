@@ -2289,7 +2289,7 @@ func (d *PostgreSQLDialect) IsFTSValueTooLargeError(err error) bool {
 //     cascade-reachable from sources.
 //   - imap_folder_state and imap_message_memberships: written after IMAP syncs
 //     and cascade-reachable from sources.
-//   - provider_mailbox_observations: written by provider syncs and
+//   - provider_mailbox_observations and provider_conversation_observations: written by provider syncs and
 //     cascade-reachable from sources.
 //
 // collections is included (despite not being a direct sources cascade target)
@@ -2299,7 +2299,7 @@ var exclusiveLockTables = []string{
 	// lockSyncMaintenanceGate before their source lock, so maintenance waits
 	// here without holding tables those transactions still need.
 	"sync_runs", "sources", "source_messaging_route_failures", "conversations", "conversation_policy", "participant_contact_observation_conversations", "conversation_policy_people_refresh", "conversation_participants",
-	"messages", "provider_mailbox_observations", "message_recipients", "message_labels", "message_bodies", "message_raw", "voice_transcripts", "email_calendar_pending",
+	"messages", "provider_conversation_observations", "provider_mailbox_observations", "message_recipients", "message_labels", "message_bodies", "message_raw", "voice_transcripts", "email_calendar_pending",
 	// Recording reconciliation and visual publication transactions take the
 	// sync_runs gate before child writes (including FK checks on messages).
 	// Publication commit writes publications then claims; generation cleanup

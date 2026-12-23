@@ -59,4 +59,12 @@ export type ListTextConversationsParams = {
    * Sort direction: asc or desc
    */
   direction?: string;
+  /**
+   * Provider inbox state (inbox, outside, unknown)
+   */
+  inbox_state?: string;
+  /**
+   * Provider read state (read, unread, unknown)
+   */
+  read_state?: string;
 };
