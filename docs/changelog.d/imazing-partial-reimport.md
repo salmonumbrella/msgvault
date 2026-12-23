@@ -1,3 +1,3 @@
 ### Bug fixes
 
-- Partial iMazing CSV re-imports keep matched messages’ recipients and preserve files when the attachment column is missing. When both exports include valid edit dates, the newer text stays in the archive and in search.
+- Re-importing a partial or older iMazing CSV no longer drops recipients, removes files when the `Attachment` column is missing, or replaces a newer edit when both versions have valid edit dates.
