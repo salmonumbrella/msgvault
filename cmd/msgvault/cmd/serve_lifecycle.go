@@ -1127,6 +1127,10 @@ func invocationGlobalArgs(o invocationOptions) []string {
 	if o.homeDir != "" {
 		args = append(args, "--home", o.homeDir)
 	}
+	return appendLoggingArgs(args, o)
+}
+
+func appendLoggingArgs(args []string, o invocationOptions) []string {
 	if o.verbose {
 		args = append(args, "--verbose")
 	}

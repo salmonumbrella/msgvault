@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -540,11 +541,37 @@ func TestWaitForStartupCacheBuildOutcomeConsumesFatalResultAfterDaemonExit(t *te
 	assert.ErrorIs(statErr, os.ErrNotExist, "the parent must consume the one-shot result")
 }
 
+func TestOpenHTTPStoreRunningDaemonLogFlags(t *testing.T) {
+	dataDir := t.TempDir()
+	server, _ := statsHTTPDaemon(t)
+	writeStatsHTTPDaemonRuntime(t, dataDir, server)
+	for _, tt := range []struct {
+		name    string
+		options invocationOptions
+		warn    bool
+	}{
+		{"debug file", invocationOptions{logFile: "debug.log", logLevel: "debug"}, true},
+		{"SQL", invocationOptions{logSQL: true}, true},
+		{"defaults", invocationOptions{}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := testInvocationContext(t.Context(), lifecycleTestConfig(dataDir), tt.options)
+			stderr := captureStderrDuring(t, func() {
+				st, info, err := OpenHTTPStore(ctx)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = st.Close() })
+				assert.False(t, info.StartedLocalDaemon)
+			})
+			assert.Equal(t, tt.warn, strings.Contains(stderr, "logging settings"), stderr)
+		})
+	}
+}
+
 func TestOpenHTTPStoreReportsLocalDaemonStartupToStderr(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	dataDir := t.TempDir()
-	testCtx := withStoreResolverConfig(t, lifecycleTestConfig(dataDir))
+	testCtx := testInvocationContext(t.Context(), lifecycleTestConfig(dataDir), invocationOptions{logLevel: "debug"})
 	waitCh := make(chan error)
 	stubStartServeBackgroundProcess(t, func(*config.Config, backgroundServeStartOptions) (*backgroundServeProcess, error) {
 		return &backgroundServeProcess{
@@ -575,6 +602,7 @@ func TestOpenHTTPStoreReportsLocalDaemonStartupToStderr(t *testing.T) {
 	require.NoError(err, "OpenHTTPStore")
 	t.Cleanup(func() { _ = st.Close() })
 
+	assert.NotContains(stderr, "logging settings")
 	assert.Contains(stderr, "Starting local msgvault daemon")
 	assert.Contains(stderr, "pid 4242")
 	assert.Contains(stderr, "Logs: /tmp/msgvault-serve.log")
