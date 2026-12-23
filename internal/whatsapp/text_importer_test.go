@@ -240,11 +240,13 @@ func TestTextImportMediaLocalized(t *testing.T) {
 		"13/6/26, 10:03 - Mira: <pièce jointe\u00a0: plage.jpg>\n"+
 		"13/6/26, 10:04 - Mira: <अटैच किया गया: photo.jpg>\n"+
 		"13/6/26, 10:05 - Mira: <附件：lake.jpg>\n"+
-		"13/6/26, 10:06 - Mira: Dinner (tomorrow)\n<Note: absent.txt>\n<Anhang: LAKE.jpg>\n<Anhang: ../lake.jpg>\n")
+		"13/6/26, 10:06 - Mira: Dinner (tomorrow)\n<Note: absent.txt>\n<Anhang: ../lake.jpg>\n"+
+		"<File attached: gone.jpg>\n<Video omitted: clip>\n")
 	s, err := importTextForTest(t.Context(), imp, p, opts)
 	require.NoError(err)
 	assert.Zero(s.MediaMissing)
 	assert.Zero(s.MediaStored)
+	assert.Equal(2, s.MediaSkipped)
 
 	opts.MediaDir = t.TempDir()
 	for _, name := range []string{"IMG-1.jpg", "Summer trip.jpg", "花.jpg", "plage.jpg", "photo.jpg", "lake.jpg"} {
@@ -254,7 +256,7 @@ func TestTextImportMediaLocalized(t *testing.T) {
 	require.NoError(err)
 	assert.Equal(6, s.MediaStored)
 	assert.Zero(s.MediaMissing)
-	assert.Zero(s.MediaSkipped)
+	assert.Equal(2, s.MediaSkipped)
 	assert.Equal(6, textCount(t, st, "attachments"))
 
 	for _, dir := range []string{t.TempDir(), ""} {
@@ -263,7 +265,27 @@ func TestTextImportMediaLocalized(t *testing.T) {
 		require.NoError(err)
 		assert.Equal(6, s.MediaStored)
 		assert.Zero(s.MediaMissing)
-		assert.Zero(s.MediaSkipped)
+		assert.Equal(2, s.MediaSkipped)
+	}
+}
+
+func TestTextImportMediaLocalizedFilename(t *testing.T) {
+	assert, require := assert.New(t), require.New(t)
+	imp := NewImporter(testutil.NewTestStore(t), nil)
+	opts := textOptions()
+	opts.AttachmentsDir = t.TempDir()
+	opts.MediaDir = t.TempDir()
+	require.NoError(os.WriteFile(filepath.Join(opts.MediaDir, "U\u0308bersicht.pdf"), []byte("fictional"), 0600))
+	p := textFile(t, "13/6/26, 10:00 - Mira: <Anhang: Übersicht.pdf>\n")
+	s, err := importTextForTest(t.Context(), imp, p, opts)
+	require.NoError(err)
+	// Filesystems differ in whether they normalize Unicode names.
+	_, err = os.Stat(filepath.Join(opts.MediaDir, "Übersicht.pdf"))
+	if os.IsNotExist(err) {
+		assert.Zero(s.MediaStored)
+	} else {
+		require.NoError(err)
+		assert.Equal(1, s.MediaStored)
 	}
 }
 

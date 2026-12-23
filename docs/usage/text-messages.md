@@ -104,7 +104,7 @@ date order or timezone.
   count omitted media.
 
   Localized markers such as `<Anhang: NAME>` and `NAME (Datei angehängt)`
-  require an exact filename match, including case, directly in `--media-dir`.
+  use the same filesystem lookup under `--media-dir` as English markers.
   Files already archived for that message still count as stored without the
   folder. Unmatched localized markers remain message text and don’t count as
   missing. Check the stored count before deleting your export.
