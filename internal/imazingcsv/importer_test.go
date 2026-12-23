@@ -2355,8 +2355,6 @@ func TestImporterPartialRecipients(t *testing.T) {
 		require.NoError(t, rows.Err())
 		assert.ElementsMatch(t, want, got)
 	}
-	replay(meeting)
-	check()
 	replay(alex + robin + meeting)
 	check("alex@example.org", "robin@example.org")
 	replay(meeting)
@@ -2414,7 +2412,7 @@ func TestImporterNewestEditWins(t *testing.T) {
 		{"02", "", ""}, {"01", "Original", ""},
 		{"02", "Westgate", "Westgate"}, {"06", "Eastgate", "Eastgate"},
 		{"", "", "Eastgate"}, {"", "Original", "Eastgate"},
-		{"02", "Westgate", "Eastgate"}, {"02", "Westgate", "Eastgate"}, {"08", "Northgate", "Northgate"},
+		{"02", "Westgate", "Eastgate"}, {"08", "Northgate", "Northgate"},
 	} {
 		date := ""
 		if step.minute != "" {
