@@ -3895,8 +3895,9 @@ candidates.
 
 Discovery matches any whole query token in chat titles, participant names,
 addresses, identifiers, current contact observations, curated person names, and
-archived recipient names. Matching ignores case and accents, so `jose garcia`
-finds `José García`. Punctuation splits tokens, and quotes group shell arguments
+archived recipient names. Matching ignores case and accents on Latin letters,
+so `jose garcia` finds `José García`. Punctuation splits tokens, and quotes
+group shell arguments
 rather than acting as a phrase operator. Discovery does not do substring, typo,
 or message-body matching. Your query must have 1 to 16 unique tokens and fit
 within 256 UTF-8 bytes.

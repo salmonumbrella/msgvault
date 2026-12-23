@@ -529,8 +529,22 @@ func TestChatDiscoveryAccents(t *testing.T) {
 		assert.Equal(t, "exact", page.Results[0].MatchKind)
 		assert.Equal(t, tc.second, page.Results[1].ConversationID)
 		assert.Equal(t, "partial", page.Results[1].MatchKind)
-		assert.Equal(t, strings.Fields(tc.query), page.Results[1].MatchedTokens)
+		assert.Equal(t, []string{"jose", "garcia"}, page.Results[1].MatchedTokens)
 	}
+
+	id, _ := seedDiscoveryChat(t, st, source.ID, "İsmail Ọ̀ṣun", "direct_chat", time.Unix(300, 0))
+	for _, query := range []string{"ismail osun", "İsmail Ọ̀ṣun"} {
+		page, err := st.SearchChatsContext(t.Context(), store.ChatDiscoveryQuery{Query: query})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, id, page.Results[0].ConversationID)
+		assert.Equal(t, []string{"ismail", "osun"}, page.Results[0].MatchedTokens)
+	}
+
+	seedDiscoveryChat(t, st, source.ID, "パパ", "direct_chat", time.Unix(400, 0))
+	page, err := st.SearchChatsContext(t.Context(), store.ChatDiscoveryQuery{Query: "ハハ"})
+	require.NoError(t, err)
+	assert.Empty(t, page.Results)
 }
 
 func TestChatDiscoveryExactMatchPreservesTokenOrder(t *testing.T) {
