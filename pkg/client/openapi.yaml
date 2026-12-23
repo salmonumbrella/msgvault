@@ -8084,6 +8084,7 @@ components:
         person_ids:
           items:
             format: int64
+            minimum: 1
             type: integer
           type: array
         title:

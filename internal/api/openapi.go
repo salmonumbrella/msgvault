@@ -771,7 +771,11 @@ func hardenActivitySchemas(doc *huma.OpenAPI) {
 			}
 		}
 	}
-	if request := doc.Components.Schemas.Map()["CreateDailyNoteEntryRequest"]; request != nil {
+	for _, name := range []string{"CreateDailyNoteEntryRequest", "KataIssueCreateRequest"} {
+		request := doc.Components.Schemas.Map()[name]
+		if request == nil {
+			continue
+		}
 		if personIDs := request.Properties["person_ids"]; personIDs != nil &&
 			personIDs.Items != nil {
 			minimum := float64(1)

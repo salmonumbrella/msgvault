@@ -15,6 +15,7 @@ export interface KataIssueCreateRequest {
   list?: string;
   /** @minimum 1 */
   person_id?: number;
+  /** @items.minimum 1 */
   person_ids?: number[];
   /**
    * @minLength 1

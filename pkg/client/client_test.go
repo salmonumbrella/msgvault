@@ -427,6 +427,22 @@ func TestGeneratedPersonMergeSnapshotPreservesArbitraryJSON(t *testing.T) {
 	assert.JSONEq(t, want, string(encoded))
 }
 
+func TestGeneratedKataIssuePersonIDsRequirePositiveValues(t *testing.T) {
+	request := generated.KataIssueCreateRequest{
+		Title: "Discuss proposal",
+		Evidence: []generated.Reference{{
+			Kind: generated.Message, ArchiveUID: "archive", MessageID: 1,
+			SourceType: "gmail", SourceIdentifier: "user@example.com", SourceMessageID: "message-1",
+		}},
+		PersonIds: []int64{42, 57},
+	}
+	require.NoError(t, request.Validate())
+	for _, id := range []int64{0, -1} {
+		request.PersonIds[1] = id
+		require.ErrorContains(t, request.Validate(), "PersonIds[1]")
+	}
+}
+
 func TestGeneratedDailyNotePersonIDsRequirePositiveValues(t *testing.T) {
 	require.NoError(t, (generated.CreateDailyNoteEntryRequest{
 		Body:      "note",

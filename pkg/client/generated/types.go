@@ -7834,6 +7834,11 @@ func (k KataIssueCreateRequest) Validate() error {
 			errors = errors.Append("PersonID", err)
 		}
 	}
+	for i, item := range k.PersonIds {
+		if err := typesValidator.Var(item, "gte=1"); err != nil {
+			errors = errors.Append(fmt.Sprintf("PersonIds[%d]", i), err)
+		}
+	}
 	if err := typesValidator.Var(k.Title, "required,max=512,min=1"); err != nil {
 		errors = errors.Append("Title", err)
 	}
