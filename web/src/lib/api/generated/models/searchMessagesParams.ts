@@ -56,6 +56,10 @@ export type SearchMessagesParams = {
    */
   sender?: string;
   /**
+   * Exact sender display name (vector or hybrid mode only)
+   */
+  sender_name?: string;
+  /**
    * Exact recipient email filter across to, cc, and bcc (vector or hybrid mode only)
    */
   recipient?: string;

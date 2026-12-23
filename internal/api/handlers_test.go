@@ -7713,6 +7713,7 @@ func TestHandleSearch_FTSRejectsStructuredSemanticFilters(t *testing.T) {
 	srv, _ := newTestServerWithMockStore(t)
 	filters := []string{
 		"sender=alice%40example.test",
+		"sender_name=Alex",
 		"recipient=bob%40example.test",
 		"domain=example.test",
 		"label=work",

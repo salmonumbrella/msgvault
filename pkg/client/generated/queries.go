@@ -1415,6 +1415,9 @@ type SearchMessagesQuery struct {
 	// Sender Exact sender email/address filter (vector or hybrid mode only)
 	Sender *string `json:"sender,omitempty"`
 
+	// SenderName Exact sender display name (vector or hybrid mode only)
+	SenderName *string `json:"sender_name,omitempty"`
+
 	// Recipient Exact recipient email filter across to, cc, and bcc (vector or hybrid mode only)
 	Recipient *string `json:"recipient,omitempty"`
 

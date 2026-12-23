@@ -1443,6 +1443,7 @@ func parseSearchQueryWithOR(r *http.Request, queryText string, allowOR bool) *se
 var semanticSearchStructuredFilterParamNames = []string{
 	"account_scopes",
 	"sender",
+	"sender_name",
 	recipientParam,
 	"domain",
 	"label",
