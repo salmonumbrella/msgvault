@@ -4,8 +4,6 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -135,49 +133,19 @@ func firstAuthor(authors []*gofeed.Person) *gofeed.Person {
 	return nil
 }
 
-// checkBylineExpansion limits inherited Atom credits to one feed document
-// across all entries. Measure the archived form once, after resolving URLs.
-func checkBylineExpansion(feed *gofeed.Feed, base string) error {
-	if feed.FeedType != "atom" || len(feed.Authors) == 0 {
-		return nil
-	}
-	var copies int64
-	for _, item := range feed.Items {
-		if firstAuthor(item.Authors) == nil {
-			copies++
-		}
-	}
-	if copies == 0 {
-		return nil
-	}
-	encoded, err := json.Marshal(atomByline(base, feed.Authors))
-	if err != nil {
-		return fmt.Errorf("encode Atom byline: %w", err)
-	}
-	if int64(len(encoded))*copies > DefaultMaxFeedBytes {
-		return fmt.Errorf("%w: inherited Atom bylines exceed %d bytes", ErrFeedTooLarge, DefaultMaxFeedBytes)
-	}
-	return nil
-}
-
-func atomByline(base string, authors []*gofeed.Person) []gofeed.Person {
-	var byline []gofeed.Person
-	for _, person := range authors {
-		credit := gofeed.Person{
-			Name: strings.TrimSpace(person.Name),
-			URL:  cmp.Or(resolveURL(base, person.URL), strings.TrimSpace(person.URL)),
-		}
-		if credit.Name != "" || credit.URL != "" {
-			byline = append(byline, credit)
-		}
-	}
-	return byline
-}
-
 func itemMetadata(item *gofeed.Item, base, feedType string, authors []*gofeed.Person) map[string]any {
 	metadata := map[string]any{}
 	if feedType == "atom" {
-		byline := atomByline(base, authors)
+		var byline []gofeed.Person
+		for _, person := range authors {
+			credit := gofeed.Person{
+				Name: strings.TrimSpace(person.Name),
+				URL:  cmp.Or(resolveURL(base, person.URL), strings.TrimSpace(person.URL)),
+			}
+			if credit.Name != "" || credit.URL != "" {
+				byline = append(byline, credit)
+			}
+		}
 		if len(byline) > 0 {
 			metadata["authors"] = byline
 		}
