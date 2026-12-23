@@ -1293,6 +1293,38 @@ describe('DirectoryController', () => {
     } finally { controller.destroy(); }
   });
 
+  it.each(['a rename', 'a frequency edit under the due sort'])('keeps paging after %s while page one is in flight', async write => {
+    const pageOne = deferredResponse();
+    let directoryReads = 0;
+    const controller = new DirectoryController(createAPIClient(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      const path = pathOf(request);
+      if (path === '/api/v1/people/directory') {
+        directoryReads += 1;
+        if (directoryReads === 1) return pageOne.promise;
+        return new URL(request.url).searchParams.has('cursor')
+          ? Response.json({ people: [directoryPerson(9)] })
+          : Response.json({ people: [directoryPerson(7), directoryPerson(8)], next_cursor: 'page-2' });
+      }
+      if (path === '/api/v1/people/7' && request.method === 'PATCH') return Response.json({ id: 7, revision: 4, display_name: 'Person 7' });
+      if (path === '/api/v1/people/7/attributes/contact_frequency') return Response.json({ dry_run: false });
+      return editableDetailResponse(path, 7);
+    }));
+    try {
+      controller.sort = 'next_due';
+      const first = controller.loadFirstPage();
+      await controller.loadSelection(7);
+      if (write === 'a rename') await controller.profile!.rename('Person 7');
+      else await controller.profile!.setAttribute('contact_frequency', { value: { type: 'integer', integer: 30 } });
+      pageOne.resolve(Response.json({ people: [directoryPerson(1)] }));
+      await first;
+
+      expect(controller.loading).toBe(false);
+      await controller.loadNextPage();
+      expect(controller.rows.map(row => row.id)).toEqual([7, 8, 9]);
+    } finally { controller.destroy(); }
+  });
+
   it.each([false, true])('removes a deleted person and preserves a later selection (reselect=%s)', async reselect => {
     const pending = deferredResponse();
     const commit = vi.fn();

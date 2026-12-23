@@ -448,6 +448,9 @@ export class DirectoryController {
    * collapsing pagination to page one.
    */
   private async refreshLoadedPagesAfterSummaryWrite(personID: number, overlay: DirectorySummaryOverlay): Promise<void> {
+    // A page one still in flight predates the write and leaves no loaded depth to keep. Restart it, so
+    // the request that ends `loading` is the one that owns the sequence.
+    if (this.loading) return this.loadFirstPage();
     const pageCount = Math.max(1, this.seenCursors.size + 1);
     const filters = this.urlState();
     const { controller, generation } = this.beginPageSequence();
