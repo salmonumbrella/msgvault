@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -2352,7 +2352,7 @@ reconcile_interval_hours = 24
 | `schedule` | — | Five-field cron expression; empty means manual sync only |
 | `inboxes` | all accessible | Positive inbox IDs to register and sync |
 | `exclude_inboxes` | — | Positive inbox IDs to exclude; wins over `inboxes` |
-| `self_agent_ids` | — | Positive user IDs representing the archive owner; outgoing replies alone do not establish ownership |
+| `self_agent_ids` | — | Positive user IDs representing the archive owner; outgoing replies alone do not establish ownership. Customers' public messages in an inbox where one of these agents is a confirmed identity count as incoming contact with you |
 | `include_private` | `false` | Include private notes; turning it on later and running `sync-chatwoot --full` backfills the notes already skipped. Sync refuses to run with it off once private notes are archived |
 | `media` | `true` | Download attachment and call-recording bytes; retain metadata and source transcripts when disabled |
 | `max_media_mb` | `250` | Cap in MiB for media other than call recordings; zero selects the default; negative/overflowing values are rejected |

@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-10-14"
+last_edited: "2026-12-23"
 title: Chatwoot
 description: Archive shared Chatwoot inboxes, employee and contact messages, media, and calls.
 ---
@@ -82,6 +82,14 @@ calls and keeps it removed during later syncs. Removing an agent from
 configuration drops importer-owned identity evidence, while removing and then
 reintroducing its configured ID grants ownership again. Manually confirmed
 identities remain.
+
+While an agent in `self_agent_ids` is a confirmed identity of an inbox, every
+public message a named customer sends there counts as incoming contact with
+you, whoever the conversation is assigned to. It updates that person's last
+inbound and last contact dates even before you reply. Incoming calls count too,
+including missed calls and calls a teammate answers. Private notes and system
+activity do not count as customer contact. To correct dates for messages
+archived before you upgraded, run `msgvault activity build --backstop` once.
 
 Media downloads are enabled by default, with a separate 4 GiB per-file cap for
 call recordings set by `recording_max_bytes`, and a 250 MiB cap for other media
