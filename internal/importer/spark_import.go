@@ -66,23 +66,17 @@ func ImportSpark(ctx context.Context, st *store.Store, email, dir string) (summa
 	defer func() {
 		// Refresh committed messages and finish the run even after interruption.
 		cleanup := context.WithoutCancel(ctx)
-		cp := summary.checkpoint()
 		err = errors.Join(err, box.st.RecomputeConversationStatsContext(cleanup, src.ID))
-		if err == nil {
-			err = box.st.UpdateSyncCheckpointContext(cleanup, run, cp)
-		}
 		if err == nil {
 			err = st.CompleteSyncContext(cleanup, run, "")
 		}
 		if err != nil {
-			err = errors.Join(err, st.FailSyncWithCheckpointContext(cleanup, run, err.Error(), cp))
+			err = errors.Join(err, st.FailSyncWithCheckpointContext(cleanup, run, err.Error(), summary.checkpoint()))
 		}
 	}()
 	for _, addr := range append(account.Aliases, mime.Address{Email: account.Email}) {
-		if addr.Email != "" {
-			if err := st.AddAccountIdentityContext(ctx, src.ID, addr.Email, "spark"); err != nil {
-				return summary, err
-			}
+		if err := st.AddAccountIdentityContext(ctx, src.ID, addr.Email, "spark"); err != nil {
+			return summary, err
 		}
 	}
 	return box.read(ctx, account.Email, run)

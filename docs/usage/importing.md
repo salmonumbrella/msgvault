@@ -448,52 +448,42 @@ msgvault daemon restart
 msgvault import spark you@work.example
 ```
 
-The daemon runs `spark`, so it must be in the same desktop session as Spark. A
-daemon started over SSH, as a system service, or in a container cannot reach it.
-If your CLI uses a remote daemon, run the command on that daemon's computer
-with `--local`.
+A daemon started over SSH, as a system service, or in a container cannot reach
+Spark. If your CLI uses a remote daemon, run the command on that daemon's
+computer with `--local`.
 
 msgvault saves each message's plain text, sender, recipients, date, and
 attachments. Mail from the account's address and its Spark aliases counts as
 sent by you.
 
-### Import new Spark mail
+Spark imports are not scheduled. Run the same command again to add new mail,
+continue an interrupted import, or retry failed messages. The text and files of
+saved messages are never rewritten.
 
-Spark imports are not scheduled. Run the same command again to add new mail or
-continue an interrupted import. Messages already saved are skipped and their
-text and files are never rewritten.
-
-If an attachment cannot be read, msgvault leaves out the whole message, counts
-it as failed, and continues with the rest. The command then exits with an
-error; run it again to retry.
+A message counts as failed, and is left out, if Spark cannot return it or one of
+its attachments, or if msgvault does not recognize its type. The import
+continues with the rest, then exits with an error.
 
 ### What Spark leaves out
 
 - **Original email:** Spark provides no raw MIME, HTML body, or Message-ID. You
-  cannot export these messages as `.eml` or use them to start reply or forward
-  drafts.
-- **Trash, Spam, and Blocked:** Spark does not list mail in these folders.
-- **Shared inboxes, drafts, comments, and chats:** these are not imported.
-- **Labels, edits, and deletions:** msgvault does not save Spark's folders or
-  labels, and later changes in Spark do not reach the archive.
-- **Permanent IDs:** Spark numbers messages in its own local database. If you
-  reinstall Spark or remove and re-add the account, the next import can save
-  the same mail again.
+  cannot export these messages as `.eml`, reply to them, or forward them.
+- **Other Spark content:** mail in Trash, Spam, and Blocked, shared inboxes,
+  drafts, comments, chats, and labels are not imported.
+- **Edits and deletions:** later changes in Spark do not reach the archive.
+- **Permanent IDs:** if you reinstall Spark or remove and re-add the account,
+  the next import can save the same mail again.
 
 ### The same mailbox from Gmail or IMAP
 
-If you also sync this mailbox through Gmail or IMAP, each message appears twice,
-once per source. Default [deduplication](deduplication.md) cannot match the
-copies because Spark supplies no Message-ID.
-
-The address then names two sources, so `--account` is ambiguous. Find the Gmail
-or IMAP source's ID and pass `--source-id` instead:
+If you also sync this mailbox through Gmail or IMAP, mail in both sources
+appears twice. Default [deduplication](deduplication.md) cannot match the copies
+without a Message-ID. The address also names two sources, so `--account` is
+ambiguous. Find the Gmail or IMAP source's ID and pass `--source-id` instead:
 
 ```bash
 msgvault list-accounts --json
 msgvault delete-staged --source-id 3 --dry-run
-msgvault draft-compose --source-id 3 --to alice@example.com \
-  --subject 'Budget' --body 'Draft text'
 ```
 
 ## Deduplication

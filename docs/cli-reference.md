@@ -3219,16 +3219,11 @@ msgvault import spark <email>
 ```
 
 `<email>` must be an account in Spark, not a shared inbox, with read access
-allowed under **Settings → AI Agents**. The daemon runs the `spark` command, so
-it must be in Spark's desktop session with `spark` on its `PATH`. The command
-refuses a configured remote daemon; run it on the daemon host with `--local`.
+allowed. The command refuses a configured remote daemon. It prints the number of
+messages saved and failed, and exits with an error if any failed.
 
-It has no flags of its own. It prints the number of messages saved and failed,
-and exits with an error if any failed. Rerunning skips saved messages and
-retries failed ones. A message is saved only with all of its attachments.
-
-See [Importing Local Email](/docs/usage/importing/#import-spark) for setup and
-what Spark does not provide.
+See [Importing Local Email](/docs/usage/importing/#import-spark) for setup,
+reruns, and what Spark does not provide.
 
 ---
 

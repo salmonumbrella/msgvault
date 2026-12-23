@@ -19,9 +19,7 @@ case "$*" in
  "search --in me@example.test --page-size 1 --json")
  if [ "$MODE" = refused ]; then echo '{"error":{"message":"access refused"}}'; exit 1; fi
  echo '{}' ;;
- "search --in me@example.test --order ascending --page 1 --page-size 100 --json")
- if [ "$MODE" = refused ]; then echo '{"error":{"message":"access refused"}}'; exit 1; fi
- echo "$FIRST" ;;
+ "search --in me@example.test --order ascending --page 1 --page-size 100 --json") echo "$FIRST" ;;
  "search --in me@example.test --order ascending --page 2 --page-size 100 --json")
  if [ "$MODE" = stopped ]; then echo '{"error":{"message":"page unavailable"}}'; exit 1; fi
  echo "$SECOND" ;;
@@ -45,6 +43,5 @@ func FakeSpark(t *testing.T) string {
 	t.Setenv("PATH", bin)
 	t.Setenv("CALLS", calls)
 	t.Setenv("MODE", "")
-	t.Setenv("SECOND", "{}")
 	return calls
 }
