@@ -1,4 +1,4 @@
-import { sourceDisplayName } from './labels';
+import { isOnDemandSourceType, sourceIcon, sourceDisplayName } from './labels';
 import { describe, expect, it } from 'vitest';
 import { historyOnlyCommand, syncCommand, sourceDetails, sourceFailure, sourceRunState, sourceTypeLabel, syncUnavailableLabel } from './labels';
 
@@ -8,6 +8,13 @@ const run = (status: string, errors = 0) => ({
 });
 
 describe('source labels', () => {
+  it('shows Spark as an on-demand mailbox', () => {
+    expect(sourceTypeLabel('spark')).toBe('Spark');
+    expect(sourceDisplayName('spark', 'me@example.test')).toBe('me@example.test');
+    expect(sourceIcon('spark')).toBe(sourceIcon('gmail'));
+    expect(isOnDemandSourceType('spark')).toBe(true);
+  });
+
   it.each([
     ['gmail', 'Gmail'], ['imazing_csv', 'iMazing CSV'], ['google_chat', 'Google Chat'],
     ['', ''], ['future_source', 'Future source'], ['constructor', 'Constructor']

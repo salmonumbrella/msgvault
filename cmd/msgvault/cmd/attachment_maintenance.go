@@ -471,6 +471,7 @@ func attachmentProducingCommand(args []string) bool {
 		"import-emlx",
 		"import-gvoice",
 		"import-imazing-csv",
+		"import-spark",
 		"import-imessage",
 		importMboxCommand,
 		"import-messages",

@@ -373,6 +373,9 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 				return draftReplyTarget{}, "", nil, draftReplyNotPermitted(errors.New("parent source is not available"))
 			}
 		}
+		if parentSource.SourceType == "spark" {
+			return draftReplyTarget{}, "", nil, draftReplyError("invalid_parent", errors.New("Spark messages lack original MIME for replies and forwards"))
+		}
 	}
 
 	var source *store.Source

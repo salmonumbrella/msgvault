@@ -28,9 +28,8 @@ export function sourceTypeLabel(code: string): string {
   return Object.hasOwn(SOURCE_TYPES, code) ? SOURCE_TYPES[code]! : sentenceCase(code);
 }
 
-// API import sources receive data when a client posts it; they have nothing
-// to sync or schedule.
-const ON_DEMAND_SOURCE_TYPES: ReadonlySet<string> = new Set(['meeting_import', 'message_import']);
+// These sources ingest only on an explicit import request.
+const ON_DEMAND_SOURCE_TYPES: ReadonlySet<string> = new Set(['meeting_import', 'message_import', 'spark']);
 /**
  * The parts that tell a source apart from its displayed name, in order: a
  * part that repeats the name, or an earlier part, exactly says nothing new.
@@ -153,7 +152,7 @@ export function sourceDisplayName(type: string | undefined, identifier: string):
 }
 
 export function sourceIcon(type: string) {
-  if (['gmail', 'imap', 'msmail', 'pst', 'apple-mail', 'mbox', 'eml', 'maildir', 'google-groups'].includes(type)) return Mail;
+  if (['gmail', 'imap', 'msmail', 'pst', 'apple-mail', 'mbox', 'spark', 'eml', 'maildir', 'google-groups'].includes(type)) return Mail;
   if (['teams', 'discord', 'synctech_sms', 'imazing_csv', 'twilio', 'bland', 'beeper', 'slack', 'inline', 'matrix', 'whatsapp', 'signal', 'apple_messages', 'facebook_messenger', 'google_chat', 'instagram_export', 'chatwoot'].includes(type)) return MessageCircle;
   if (['meeting_import', 'circleback', 'plaud', 'pocket', 'hex', 'muesli', 'granola', 'notion_meetings'].includes(type)) return Mic;
   return type === 'gcal' ? Calendar : Archive;

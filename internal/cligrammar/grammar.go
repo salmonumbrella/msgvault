@@ -72,6 +72,7 @@ var moves = []Move{
 	{"import-gvoice", "import gvoice"},
 	{"import-ics", "import ics"},
 	{"import-imazing-csv", "import imazing-csv"},
+	{"import-spark", "import spark"},
 	{"import-imessage", "import imessage"},
 	{"import-line", "import line"},
 	{"import-linkedin", "import linkedin"},
