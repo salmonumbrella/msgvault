@@ -569,6 +569,9 @@ func TestJSONItemsKeepSuppliedTextBesideHTML(t *testing.T) {
 	server := newFeedServer(t, map[string]string{"/notices.json": `{"version": "https://jsonfeed.org/version/1.1",
 		"title": "Road notices",
 		"items": [
+			{"id": "marks", "content_text": "दिन", "content_html": "<p>दान</p>"},
+			{"content_text": "Eastgate closed", "content_html": "<img alt='Poster'>"},
+			{"content_text": "Eastgate reopened", "content_html": "<img alt='Poster'>"},
 			{"id": "teaser", "content_text": "Road news", "content_html": "<p>Bridge reopened</p>"},
 			{"id": "same", "content_text": "Bridge reopened!", "content_html": "<p>bridge <b>reopened</b></p>"},
 			{"id": "plain", "content_text": "Oakbridge closed until Friday"},
@@ -585,7 +588,11 @@ func TestJSONItemsKeepSuppliedTextBesideHTML(t *testing.T) {
 	assert.Contains(items["poster"].BodyHTML.String, `alt="Road closure poster"`)
 	assert.Equal("Road news\n\nBridge reopened", items["teaser"].Body)
 	assert.Equal("Bridge reopened!", items["same"].Body)
-	matches, _, err := st.SearchMessageIDsFTSContext(t.Context(), &search.Query{TextTerms: []string{"Oakbridge"}}, 10)
+	assert.Equal("दिन\n\nदान", items["marks"].Body)
+	matches, _, err := st.SearchMessageIDsFTSContext(t.Context(), &search.Query{TextTerms: []string{"Eastgate"}}, 10)
+	require.NoError(err)
+	assert.Len(matches, 2)
+	matches, _, err = st.SearchMessageIDsFTSContext(t.Context(), &search.Query{TextTerms: []string{"Oakbridge"}}, 10)
 	require.NoError(err)
 	assert.Len(matches, 3)
 }

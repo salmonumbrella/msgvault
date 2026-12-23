@@ -103,7 +103,7 @@ func buildMessageSnapshot(platform, sourceIdentifier string, req NormalizedReque
 // addsWords reports whether text has a word that supplied lacks, so that an
 // article published as both HTML and plain text is stored once.
 func addsWords(text, supplied string) bool {
-	notWord := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }
+	notWord := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r) }
 	have := map[string]bool{}
 	for _, word := range strings.FieldsFunc(strings.ToLower(supplied), notWord) {
 		have[word] = true
