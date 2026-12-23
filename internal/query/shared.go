@@ -768,6 +768,7 @@ func slackReactionSummaries(raw []byte) []ReactionSummary {
 	}
 	var summaries []ReactionSummary
 	for _, r := range message.Reactions {
+		r.Users = slices.DeleteFunc(r.Users, func(id string) bool { return id == "" })
 		summaries = append(summaries, ReactionSummary{Name: r.Name, Count: r.Count, VotersIncomplete: len(r.Users) < r.Count})
 	}
 	return summaries
