@@ -204,6 +204,7 @@ func TestInstagramImportMediaRepliesAndLateComments(t *testing.T) {
 			require.True(child.SenderID.Valid)
 			assert.Equal(child.SenderID, reply.SenderID)
 			if owner == "owned" {
+				assertInstagramAuthor(t, st, root.ID, "example_business")
 				assert.NotEqual(root.SenderID.Int64, child.SenderID.Int64, "IGUser and IGCommentFromUser remain distinct families")
 			} else {
 				assert.False(root.SenderID.Valid)
@@ -242,9 +243,15 @@ func TestInstagramImportMediaRepliesAndLateComments(t *testing.T) {
 			assert.Equal(1, hits)
 			knownUsername := f.comments[0].From.Username
 			f.comments[0].From.Username = ""
+			if owner == "owned" {
+				f.media[0].Owner.Username = "example_owner"
+			}
 			updated, err := imp.ImportInstagram(t.Context(), "9", "100", "200", ImportOptions{})
 			require.NoError(err)
 			assert.Zero(updated.MessagesAdded)
+			if owner == "owned" {
+				assertInstagramAuthor(t, st, root.ID, "example_owner")
+			}
 			var retainedName string
 			require.NoError(st.DB().QueryRowContext(t.Context(), `SELECT display_name FROM message_recipients WHERE message_id = ? AND recipient_type = 'from'`, child.ID).Scan(&retainedName))
 			assert.Equal(knownUsername, retainedName, "same Instagram author ID without a username must retain its known snapshot")
@@ -267,23 +274,6 @@ func TestInstagramImportMediaRepliesAndLateComments(t *testing.T) {
 			assert.Equal(knownUsername, retainedName, "missing author projection must preserve its identifier-only snapshot")
 		})
 	}
-}
-
-func TestInstagramMediaAuthor(t *testing.T) {
-	st := testutil.NewSQLiteTestStore(t)
-	f, c := newInstagramImportFixture(t)
-	imp := NewImporter(st, c)
-	src, err := imp.RegisterInstagram(t.Context(), "9", "100", "200")
-	require.NoError(t, err)
-	_, err = imp.ImportInstagram(t.Context(), "9", "100", "200", ImportOptions{})
-	require.NoError(t, err)
-	id := message(t, st, src.ID, "300").ID
-	assertInstagramAuthor(t, st, id, "example_business")
-
-	f.media[0].Owner.Username = "example_owner"
-	_, err = imp.ImportInstagram(t.Context(), "9", "100", "200", ImportOptions{})
-	require.NoError(t, err)
-	assertInstagramAuthor(t, st, id, "example_owner")
 }
 
 func assertInstagramAuthor(t *testing.T, st *store.Store, id int64, want string) {
