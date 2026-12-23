@@ -369,3 +369,117 @@ func TestParseFileWithOptions(t *testing.T) {
 		},
 	}}, customContacts)
 }
+
+func TestParseFile_FormattedNamePreference(t *testing.T) {
+	tests := []struct {
+		name string
+		fn   string
+		want string
+	}{
+		{
+			name: "preferred first",
+			fn:   "FN;PREF=1:Alex Example\r\nFN;PREF=2:A. Example\r\n",
+			want: "Alex Example",
+		},
+		{
+			name: "preferred last",
+			fn:   "FN;PREF=2:A. Example\r\nFN;PREF=1:Alex Example\r\n",
+			want: "Alex Example",
+		},
+		{
+			name: "ranked beats later unranked",
+			fn:   "FN;PREF=5:Alex Example\r\nFN:A. Example\r\n",
+			want: "Alex Example",
+		},
+		{
+			name: "ranked beats earlier unranked",
+			fn:   "FN:A. Example\r\nFN;PREF=5:Alex Example\r\n",
+			want: "Alex Example",
+		},
+		{
+			name: "unranked keeps last name",
+			fn:   "FN:A. Example\r\nFN:Alex Example\r\n",
+			want: "Alex Example",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vcf := "BEGIN:VCARD\r\nVERSION:4.0\r\n" + tt.fn + "EMAIL:alex@example.com\r\nEND:VCARD\r\n"
+			path := filepath.Join(t.TempDir(), "pref.vcf")
+			require.NoError(t, os.WriteFile(path, []byte(vcf), 0o644))
+
+			contacts, err := ParseFile(path)
+			require.NoError(t, err)
+			require.Len(t, contacts, 1)
+			assert.Equal(t, tt.want, contacts[0].FullName)
+			assert.Equal(t, []string{"alex@example.com"}, contacts[0].Emails)
+		})
+	}
+}
+
+func TestParseFile_StructuredNameFallback(t *testing.T) {
+	tests := []struct {
+		name  string
+		props string
+		want  string
+	}{
+		{
+			name:  "given and family only",
+			props: "N:Example;Robin;;;\r\n",
+			want:  "Robin Example",
+		},
+		{
+			name:  "all components",
+			props: "N:Example;Robin;Lee;Dr.;Jr.\r\n",
+			want:  "Dr. Robin Lee Example Jr.",
+		},
+		{
+			name:  "quoted-printable",
+			props: "N;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:M=C3=BCller;J=C3=BCrgen;;;\r\n",
+			want:  "Jürgen Müller",
+		},
+		{
+			name:  "formatted name wins",
+			props: "N:Example;Robin;;;\r\nFN:Robin E.\r\n",
+			want:  "Robin E.",
+		},
+		{
+			name:  "formatted name skips undecodable structured name",
+			props: "N;CHARSET=X-UNKNOWN:Example;Robin;;;\r\nFN:Robin E.\r\n",
+			want:  "Robin E.",
+		},
+		{
+			name:  "undecodable structured name without formatted name",
+			props: "N;CHARSET=X-UNKNOWN:Example;Robin;;;\r\n",
+			want:  "",
+		},
+		{
+			name:  "later structured name follows undecodable one",
+			props: "N;CHARSET=X-UNKNOWN:Example;Robin;;;\r\nN:Example;Avery;;;\r\n",
+			want:  "Avery Example",
+		},
+		{
+			name:  "later structured name fills empty one",
+			props: "N:;;;;\r\nN:Example;Robin;;;\r\n",
+			want:  "Robin Example",
+		},
+		{
+			name:  "empty components",
+			props: "N:;;;;\r\n",
+			want:  "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vcf := "BEGIN:VCARD\r\nVERSION:2.1\r\n" + tt.props + "TEL;CELL:+12025550142\r\nEND:VCARD\r\n"
+			path := filepath.Join(t.TempDir(), "n.vcf")
+			require.NoError(t, os.WriteFile(path, []byte(vcf), 0o644))
+
+			contacts, err := ParseFile(path)
+			require.NoError(t, err)
+			require.Len(t, contacts, 1)
+			assert.Equal(t, tt.want, contacts[0].FullName)
+			assert.Equal(t, []string{"+12025550142"}, contacts[0].Phones)
+		})
+	}
+}

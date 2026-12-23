@@ -131,11 +131,12 @@ type Importer struct {
 	// ownerID is the source owner's Slack user ID, which may differ from
 	// opts.UserID after a credential replacement.
 	ownerID string
+	rosters map[int64][]string
 }
 
 // NewImporter creates an Importer backed by the given store and Slack client.
 func NewImporter(s *store.Store, c *Client, teamID string) *Importer {
-	return &Importer{store: s, client: c, res: newParticipantResolver(s, teamID), now: time.Now, checkpointMinInterval: defaultCheckpointMinInterval}
+	return &Importer{store: s, client: c, res: newParticipantResolver(s, teamID), now: time.Now, checkpointMinInterval: defaultCheckpointMinInterval, rosters: make(map[int64][]string)}
 }
 
 func (imp *Importer) scopedToSync(sourceID, syncID int64) *Importer {
@@ -146,6 +147,7 @@ func (imp *Importer) scopedToSync(sourceID, syncID int64) *Importer {
 		teamID = imp.res.teamID
 	}
 	scoped.res = newParticipantResolver(scoped.store, teamID)
+	scoped.rosters = make(map[int64][]string)
 	return &scoped
 }
 
@@ -521,6 +523,9 @@ func (imp *Importer) syncConversation(ctx context.Context, syncID, sourceID int6
 	defer func() {
 		_, refreshErr := imp.store.RefreshConversationPolicyIfNeeded(ctx, []int64{convID}, imp.now())
 		retErr = errors.Join(retErr, refreshErr)
+		if refreshErr == nil {
+			retErr = errors.Join(retErr, imp.replayRoster(ctx, convID))
+		}
 	}()
 	toRecipients, participantCount, err := imp.ensureMembership(ctx, syncID, convID, c, opts, sum)
 	if err != nil {
@@ -671,6 +676,13 @@ func (imp *Importer) ensureMembership(ctx context.Context, syncID, convID int64,
 	if _, err := imp.store.RefreshConversationPolicyIfNeeded(ctx, []int64{convID}, imp.now()); err != nil {
 		return nil, 0, err
 	}
+	full, err := imp.store.ConversationFullEligibleContext(ctx, convID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !full {
+		imp.rosters[convID] = userIDs
+	}
 	var members []store.ConversationParticipantRef
 	directRecipients := make([]messageRecipient, 0)
 	for _, userID := range userIDs {
@@ -696,6 +708,24 @@ func (imp *Importer) ensureMembership(ctx context.Context, syncID, convID int64,
 		return nil, 0, err
 	}
 	return directRecipients, memberCount, nil
+}
+
+func (imp *Importer) replayRoster(ctx context.Context, convID int64) error {
+	roster, ok := imp.rosters[convID]
+	if !ok {
+		return nil
+	}
+	full, err := imp.store.ConversationFullEligibleContext(ctx, convID)
+	if err != nil || !full {
+		return err
+	}
+	for _, id := range roster {
+		if _, err := imp.res.resolveID(ctx, id, convID); err != nil {
+			return err
+		}
+	}
+	delete(imp.rosters, convID)
+	return nil
 }
 
 // walkWindow walks one pinned window of the conversation's top-level
@@ -1384,13 +1414,13 @@ func (imp *Importer) processMessageWithExisting(ctx context.Context, cc *convSco
 	// Keep the shared source-deletion lifecycle in sync without sacrificing
 	// archived Slack content. Tombstones preserve the prior snapshot above,
 	// but still mark it inactive; a live message reappearing later clears a
-	// stale marker, matching the Teams and Discord importers. Newly inserted
-	// live messages start with deleted_from_source_at NULL and need no clear.
+	// stale marker. An offline Slackdump export cannot establish that a
+	// deleted message is live again.
 	if m.Subtype == "tombstone" {
 		if err := imp.store.MarkMessageDeletedContext(ctx, cc.sourceID, p.data.Message.SourceMessageID); err != nil {
 			return fmt.Errorf("mark Slack message deleted: %w", err)
 		}
-	} else if p.wasExisting {
+	} else if p.wasExisting && !cc.filesHandledExternally {
 		if err := imp.store.ClearMessageDeletedFromSourceContext(ctx, cc.sourceID, p.data.Message.SourceMessageID); err != nil {
 			return fmt.Errorf("clear Slack message tombstone: %w", err)
 		}

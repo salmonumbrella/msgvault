@@ -9,7 +9,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kit/humaschema"
-	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/explorecatalog"
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -505,8 +504,12 @@ import (
 // 5.111.0 adds run IDs and cancellation for CLI runs and reports interrupted mail imports.
 // 5.112.0 adds the built-in visual search provider to settings.
 // 5.113.0 lets entry exploration and Saved Views sort oldest first (occurred_at asc).
-// 5.114.0 lets owners manage public subreddit subscriptions through runCLI.
-const APISchemaVersion = "5.114.0"
+// 5.114.0 adds explicit Gmail History recovery to CLI sync.
+// 5.115.0 adds attachment counts to message summaries.
+// 5.117.0 explains why CardDAV address book role changes were refused.
+// 5.118.0 reports Gmail sources that need a sign-in and lets the Web UI reconnect them.
+// 5.119.0 lets owners manage public subreddit subscriptions through runCLI.
+const APISchemaVersion = "5.119.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
 // used by the daemon. It binds no socket and needs no database.
@@ -554,8 +557,7 @@ func hardenOperationSchemas(doc *huma.OpenAPI) {
 
 func baseOpenAPIDocument(includeHidden bool) *huma.OpenAPI {
 	mux := http.NewServeMux()
-	s := &Server{cfg: config.NewDefaultConfig()}
-	api := s.setupHumaAPI(mux)
+	api := setupHumaAPI(mux, "")
 	if includeHidden {
 		group := huma.NewGroup(api)
 		group.UseSimpleModifier(func(operation *huma.Operation) {
@@ -563,8 +565,8 @@ func baseOpenAPIDocument(includeHidden bool) *huma.OpenAPI {
 		})
 		api = group
 	}
-	apiV1 := s.setupAPIV1Group(api)
-	s.registerHumaRoutes(api, apiV1)
+	apiV1 := setupAPIV1Group(api)
+	registerHumaRoutes(api, apiV1)
 	doc := api.OpenAPI()
 	hardenSettingsSchemas(doc)
 	hardenSavedViewSchemas(doc)

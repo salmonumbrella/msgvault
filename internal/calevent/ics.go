@@ -11,6 +11,8 @@ import (
 	"io"
 	"maps"
 	"math"
+	"net/mail"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,6 +23,7 @@ import (
 	ical "github.com/emersion/go-ical"
 	"go.kenn.io/msgvault/internal/calrecur"
 	"go.kenn.io/msgvault/internal/textutil"
+	"go.kenn.io/msgvault/internal/vcard"
 )
 
 // EmailInviteSQL identifies email-derived events; source merges preserve source types.
@@ -478,9 +481,14 @@ func parseICSEvent(comp *ical.Component, method string, loc *time.Location, reta
 		e.Kind = "series"
 		e.SeriesProviderID = e.ProviderEventID
 	}
+	organizer := p.Get("ORGANIZER")
+	organizerAttendeeEmail := ""
+	if organizer != nil {
+		organizerAttendeeEmail = icsAttendeeEmail(organizer)
+	}
 	organizerSeen := false
 	for _, a := range p.Values("ATTENDEE") {
-		email := icsEmail(&a)
+		email := icsAttendeeEmail(&a)
 		role := "required"
 		switch {
 		case IsRoomAttendee(email, strings.EqualFold(a.Params.Get("CUTYPE"), "RESOURCE") || strings.EqualFold(a.Params.Get("CUTYPE"), "ROOM")):
@@ -488,7 +496,7 @@ func parseICSEvent(comp *ical.Component, method string, loc *time.Location, reta
 		case strings.EqualFold(a.Params.Get("ROLE"), "OPT-PARTICIPANT"):
 			role = "optional"
 		}
-		if c.OrganizerEmail != "" && email == c.OrganizerEmail {
+		if (email != "" && email == organizerAttendeeEmail) || (organizer != nil && strings.TrimSpace(organizer.Value) != "" && strings.TrimSpace(a.Value) == strings.TrimSpace(organizer.Value)) {
 			organizerSeen = true
 			role = "organizer"
 		}
@@ -536,5 +544,31 @@ func icsEmail(p *ical.Prop) string {
 	if p == nil || !strings.HasPrefix(strings.ToLower(p.Value), "mailto:") {
 		return ""
 	}
-	return textutil.ReplaceNUL(strings.ToLower(strings.TrimSpace(p.Value[len("mailto:"):])))
+	addr := strings.TrimSpace(p.Value[len("mailto:"):])
+	// RFC 6068 percent-encodes mailbox characters such as "+" as %2B, so decode
+	// them to keep one mailbox under one spelling. A malformed escape or one
+	// that decodes to invalid UTF-8 keeps the address as written.
+	if decoded, err := url.PathUnescape(addr); err == nil && utf8.ValidString(decoded) {
+		addr = decoded
+	}
+	return textutil.ReplaceNUL(strings.ToLower(addr))
+}
+
+func icsAttendeeEmail(p *ical.Prop) string {
+	if strings.HasPrefix(strings.ToLower(p.Value), "mailto:") {
+		return icsEmail(p)
+	}
+	values := p.Params.Values("EMAIL")
+	if len(values) != 1 {
+		return ""
+	}
+	decoded, err := vcard.DecodeParameterValue(values[0])
+	if err != nil || strings.Contains(decoded, "\n") {
+		return ""
+	}
+	parsed, err := mail.ParseAddress(strings.TrimSpace(decoded))
+	if err != nil || parsed.Name != "" {
+		return ""
+	}
+	return textutil.ReplaceNUL(strings.ToLower(parsed.Address))
 }
