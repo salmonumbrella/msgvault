@@ -119,7 +119,7 @@ func MergeICSCancellation(stored, incoming []byte, fill bool, limit int) (ICSCom
 func readStoredICS(raw []byte, zone string, cancelled bool) (ICSComponent, bool, error) {
 	var c ICSComponent
 	var waiting bool
-	for len(raw) > 0 {
+	for c.Raw == nil || len(raw) > 0 {
 		part := raw
 		if cancelled {
 			offset := 0
@@ -146,16 +146,10 @@ func readStoredICS(raw []byte, zone string, cancelled bool) (ICSComponent, bool,
 			return ICSComponent{}, false, err
 		}
 	}
-	if c.Raw == nil {
-		return ICSComponent{}, false, ErrNoEvent
-	}
-	if cancelled {
-		c.Event.Status = "cancelled"
-		if c.Event.Kind == kindException {
-			c.Event.Start, c.Event.End = nil, nil
-			c.Event.StartDate, c.Event.EndDate = "", ""
-			c.Event.AllDay = c.Event.Original.AllDay
-		}
+	if cancelled && c.Event.Kind == kindException {
+		c.Event.Start, c.Event.End = nil, nil
+		c.Event.StartDate, c.Event.EndDate = "", ""
+		c.Event.AllDay = c.Event.Original.AllDay
 	}
 	return c, waiting, nil
 }
