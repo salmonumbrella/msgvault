@@ -21,7 +21,7 @@ func TestHexSetupBeforeFirstMeeting(t *testing.T) {
 	source.MeetingsDir = path
 	err := probeHexMeetings(t.Context(), source)
 	require.ErrorIs(t, err, os.ErrNotExist)
-	assert.ErrorContains(t, err, path)
+	require.ErrorContains(t, err, path)
 	_, err = hex.ScanRemote(t.Context(), hexImportOptions(source), nil)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.Contains(t, recorderWatchFailureReason("hex", err, hexRecordErrors, hex.ErrRemoteTooLarge), path)

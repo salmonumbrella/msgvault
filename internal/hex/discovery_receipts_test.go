@@ -31,10 +31,10 @@ func TestMissingRootAndHiddenFolders(t *testing.T) {
 	opts.RequireMeetingsDir = true
 	_, err = imp.Import(t.Context(), opts)
 	must.ErrorIs(err, os.ErrNotExist)
-	check.ErrorContains(err, opts.MeetingsDir)
+	must.ErrorContains(err, opts.MeetingsDir)
 	_, err = ScanRemote(t.Context(), opts, nil)
 	must.ErrorIs(err, os.ErrNotExist)
-	check.ErrorContains(err, opts.MeetingsDir)
+	must.ErrorContains(err, opts.MeetingsDir)
 	_, err = os.Stat(opts.MeetingsDir)
 	must.ErrorIs(err, os.ErrNotExist, "setup and scans never create Hex storage")
 	must.NoError(os.MkdirAll(filepath.Join(opts.MeetingsDir, ".hidden"), 0700))

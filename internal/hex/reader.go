@@ -27,7 +27,7 @@ type Reader struct{ root *os.Root }
 type MissingMeetingsDirError struct{ path string }
 
 func (e *MissingMeetingsDirError) Error() string {
-	return fmt.Sprintf("Hex meetings_dir does not exist: %s", e.path)
+	return "Hex meetings_dir does not exist: " + e.path
 }
 
 func (e *MissingMeetingsDirError) Unwrap() error { return os.ErrNotExist }
