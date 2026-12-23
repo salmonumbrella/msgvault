@@ -818,3 +818,31 @@ func TestExportMessagesPersonAuthorAndScope(t *testing.T) {
 		assertions.Equal(store.MessageExportCounts{Sources: len(ids), Conversations: len(ids), Messages: len(ids)}, counts)
 	}
 }
+
+func TestExportMessagesAuthorKeys(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	source, err := st.GetOrCreateSource("text", "fixture")
+	require.NoError(t, err)
+	conversation := insertMessageExportConversation(t, st, source.ID, "conversation", "", "direct_chat", `{}`)
+	first, err := st.EnsureParticipantByIdentifier("a", "b:c", "")
+	require.NoError(t, err)
+	require.NoError(t, st.SetParticipantIdentifier(first, "a", "aaa"))
+	second, err := st.EnsureParticipantByIdentifier("a:b", "c", "")
+	require.NoError(t, err)
+	addressed, err := st.EnsureParticipant("alice@example.test", "Alice", "example.test")
+	require.NoError(t, err)
+	require.NoError(t, st.SetParticipantIdentifier(addressed, "slack", "U123"))
+
+	start := time.Date(2026, 7, 20, 0, 0, 0, 0, time.UTC)
+	for i, sender := range []int64{first, second, addressed} {
+		insertMessageExportMessage(t, st, source.ID, conversation, strconv.Itoa(i), "text", start, "body", "", sender, false, false)
+	}
+	sink := &collectingMessageExportSink{}
+	_, err = st.ExportMessages(t.Context(), store.MessageExportFilter{Start: start, End: start.Add(time.Hour)}, sink)
+	require.NoError(t, err)
+	require.Len(t, sink.messages, 3)
+	for i, want := range []string{"a:b:c", "a%3Ab:c", ""} {
+		require.NotNil(t, sink.messages[i].Author)
+		assert.Equal(t, want, sink.messages[i].Author.Key)
+	}
+}
