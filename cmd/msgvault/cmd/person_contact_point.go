@@ -125,11 +125,10 @@ func personContactPatch(profile *generated.StructuredPersonProfile, input store.
 			}
 			points := patch.ContactPoints
 			value := strings.TrimSpace(v.Value)
-			if remove {
-				if err := removePersonContact(points, profile.ContactPoints, group.kind, value); err != nil {
-					return patch, nil, err
-				}
-			} else {
+			if err := checkPersonContact(points, profile.ContactPoints, group.kind, value, remove); err != nil {
+				return patch, nil, err
+			}
+			if !remove {
 				point := generated.PersonContactPointInputRequest{AddressKind: string(group.kind), OriginalValue: value, Envelope: envelope}
 				if v.Type = strings.TrimSpace(v.Type); v.Type != "" {
 					point.Envelope.TypeTokens = []string{v.Type}
@@ -142,17 +141,20 @@ func personContactPatch(profile *generated.StructuredPersonProfile, input store.
 	if address := input.Address; address != "" {
 		addresses := &generated.PersonAddressPatchRequest{}
 		patch.Addresses = addresses
-		if remove {
-			var current []string
-			for _, saved := range profile.Addresses {
-				if saved.AddressKind != string(store.PersonAddressPostal) {
-					continue
-				}
-				current = append(current, saved.OriginalValue)
-				if strings.TrimSpace(saved.OriginalValue) == address {
-					addresses.Supersede = append(addresses.Supersede, saved.Envelope.ID)
-				}
+		var current []string
+		for _, saved := range profile.Addresses {
+			if saved.AddressKind != string(store.PersonAddressPostal) {
+				continue
 			}
+			current = append(current, saved.OriginalValue)
+			if strings.TrimSpace(saved.OriginalValue) == address {
+				if !remove {
+					return patch, nil, fmt.Errorf("address %q already saved", address)
+				}
+				addresses.Supersede = append(addresses.Supersede, saved.Envelope.ID)
+			}
+		}
+		if remove {
 			if len(addresses.Supersede) == 0 {
 				return patch, nil, fmt.Errorf("address %q not found. Current values: %q", address, current)
 			}
@@ -164,7 +166,7 @@ func personContactPatch(profile *generated.StructuredPersonProfile, input store.
 	return patch, lines, nil
 }
 
-func removePersonContact(points *generated.PersonContactPointPatchRequest, contacts []generated.PersonContactPoint, kind store.ContactAddressKind, value string) error {
+func checkPersonContact(points *generated.PersonContactPointPatchRequest, contacts []generated.PersonContactPoint, kind store.ContactAddressKind, value string, remove bool) error {
 	want, err := store.NormalizeServiceValue(nil, kind, value)
 	if err != nil {
 		return err
@@ -182,13 +184,16 @@ func removePersonContact(points *generated.PersonContactPointPatchRequest, conta
 		}
 		current = append(current, key)
 		if key == want {
+			if !remove {
+				return fmt.Errorf("%s %q already saved", kind, value)
+			}
 			found = true
 			if !slices.Contains(points.Supersede, saved.Envelope.ID) {
 				points.Supersede = append(points.Supersede, saved.Envelope.ID)
 			}
 		}
 	}
-	if !found {
+	if remove && !found {
 		return fmt.Errorf("%s %q not found. Current values: %q", kind, value, current)
 	}
 	return nil

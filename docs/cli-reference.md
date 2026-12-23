@@ -5089,6 +5089,7 @@ If the participant already belongs to a person, the command prints that person
 and reports an error if you requested edits or publication.
 Use `person contact-point add` or `remove` on a saved person. Both accept
 repeated phones and emails. Append `:type` only when adding or promoting.
+`add` rejects saved values even if the type differs.
 Removal affects all matching saved values and leaves linked participants
 unchanged. Use `--json` on either edit to print the updated profile.
 
