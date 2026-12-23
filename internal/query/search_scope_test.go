@@ -757,18 +757,18 @@ func TestRelatedMessageIncomingScope(t *testing.T) {
 func TestSearchUnspacedScripts(t *testing.T) {
 	t.Parallel()
 	f := storetest.New(t)
-	const body = "明日の会議は東京駅で行います 年度预算案 新しいiPhone 朝のコーヒー ภาษาไทยวันนี้ ພາສາລາວດີ ភាសាខ្មែរល្អ"
+	const body = "明日の会議は東京駅で行います 年度预算案 朝のコーヒー ภาษาไทยวันนี้ ພາສາລາວດີ ភាសាខ្មែរល្អ"
 	id := createSearchScopeMessage(t, f, "scripts", "meeting", "preview", body, 0, 0)
-	other := createSearchScopeMessage(t, f, "other", "meeting", "preview", "東で京", 0, 0)
+	other := createSearchScopeMessage(t, f, "other", "meeting", "preview", "東で京 新しいiPhone スーパーSALE", 0, 0)
 	_, err := f.Store.BackfillFTS(nil)
 	require.NoError(t, err)
 	engine := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL())
-	for _, term := range []string{"東京", "预算", "駅", "コーヒー", "ไทย", "ລາວ", "ខ្មែរ", "iphone", "meeting -東京"} {
+	for _, term := range []string{"東京", "预算", "駅", "コーヒー", "ไทย", "ລາວ", "ខ្មែរ", "iphone", "meeting -東京", "sale"} {
 		hits, err := engine.Search(t.Context(), search.Parse(term), 50, 0)
 		require.NoError(t, err, term)
 		require.Len(t, hits, 1, term)
 		want := id
-		if term == "meeting -東京" {
+		if term == "meeting -東京" || term == "iphone" || term == "sale" {
 			want = other
 		}
 		assert.Equal(t, want, hits[0].ID, term)

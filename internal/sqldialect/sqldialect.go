@@ -110,6 +110,10 @@ func hasSQLiteExcludeCandidate(s string) bool {
 }
 
 func separateFTSRune(r rune) bool {
+	// Prolonged sound marks and halfwidth voicing marks have script Common.
+	if r == 'ー' || r == 'ｰ' || r == 'ﾞ' || r == 'ﾟ' {
+		return true
+	}
 	return r >= 0x0e00 && unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer)
 }
 
@@ -159,7 +163,8 @@ func segmentFTSText(s string, mapOffsets bool) (string, []int) {
 	return b.String(), offsets
 }
 
-func quoteSQLiteFTSTerm(t string) string {
+// QuoteSQLiteFTSTerm quotes a literal FTS5 prefix term.
+func QuoteSQLiteFTSTerm(t string) string {
 	t = strings.ReplaceAll(t, `"`, `""`)
 	t = strings.ReplaceAll(t, "*", "")
 	return `"` + SegmentFTSText(t) + `"*`
@@ -174,7 +179,7 @@ func SQLiteFTSExpr(terms []string, separator string) string {
 		if !HasFTSToken(t) {
 			continue
 		}
-		quoted = append(quoted, quoteSQLiteFTSTerm(t))
+		quoted = append(quoted, QuoteSQLiteFTSTerm(t))
 	}
 	return strings.Join(quoted, separator)
 }
@@ -190,7 +195,7 @@ func SQLiteFTSExcludeExpr(terms []string) string {
 		if !hasSQLiteExcludeCandidate(t) {
 			continue
 		}
-		quoted = append(quoted, quoteSQLiteFTSTerm(t))
+		quoted = append(quoted, QuoteSQLiteFTSTerm(t))
 	}
 	return strings.Join(quoted, " OR ")
 }

@@ -3071,6 +3071,7 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 		return fmt.Errorf("probe FTS availability: %w", err)
 	}
 	s.setFTS5Available(available)
+	const migrationFTSUnspacedScripts = "fts_unspaced_scripts"
 	if !s.IsPostgreSQL() {
 		rebuildRequired, err := s.ftsRebuildRequiredContext(ctx)
 		if err != nil {
@@ -3098,6 +3099,10 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 				if _, err := s.RebuildFTSContext(ctx, nil); err != nil {
 					return fmt.Errorf("rebuild full-text search index: %w", err)
 				}
+				// A full rebuild already segmented every indexed message.
+				if err := s.markMigrationAppliedContext(ctx, s.db, migrationFTSUnspacedScripts, 1); err != nil {
+					return err
+				}
 				if err := s.setFTSRebuildRequiredContext(ctx, false); err != nil {
 					return fmt.Errorf("clear FTS rebuild marker: %w", err)
 				}
@@ -3111,7 +3116,7 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 
 	if available && !s.IsPostgreSQL() {
 		if err := runOrDefer(func(ctx context.Context) error {
-			return s.runOnceMigration(ctx, "fts_unspaced_scripts", 1, false, func(ctx context.Context) error {
+			return s.runOnceMigration(ctx, migrationFTSUnspacedScripts, 1, false, func(ctx context.Context) error {
 				minID, maxID, err := s.messageIDRangeContext(ctx)
 				if err != nil || maxID == 0 {
 					return err

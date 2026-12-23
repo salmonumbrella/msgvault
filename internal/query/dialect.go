@@ -183,9 +183,7 @@ func (SQLiteQueryDialect) FTSJoin() string {
 func (SQLiteQueryDialect) BuildFTSTerm(terms []string) (expr string, arg string) {
 	ftsTerms := make([]string, len(terms))
 	for i, term := range terms {
-		term = strings.ReplaceAll(term, "\"", "\"\"")
-		term = sqldialect.SegmentFTSText(strings.ReplaceAll(term, "*", ""))
-		ftsTerms[i] = fmt.Sprintf("\"%s\"*", term)
+		ftsTerms[i] = sqldialect.QuoteSQLiteFTSTerm(term)
 	}
 	return "messages_fts MATCH ?", strings.Join(ftsTerms, " ")
 }

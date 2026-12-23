@@ -9,12 +9,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/msgvault/internal/sqliteutil"
 )
 
 func newFTSProbeDB(tb testing.TB, columnsizeZero bool) *sql.DB {
 	tb.Helper()
 	req := require.New(tb)
-	db, err := sql.Open("sqlite3", filepath.Join(tb.TempDir(), "probe.db"))
+	db, err := sql.Open(sqliteutil.DriverName(), filepath.Join(tb.TempDir(), "probe.db"))
 	req.NoError(err)
 	tb.Cleanup(func() { req.NoError(db.Close()) })
 	_, err = db.ExecContext(tb.Context(), "CREATE TABLE messages (id INTEGER PRIMARY KEY)")

@@ -876,7 +876,7 @@ func (e *SQLiteEngine) postgresBodyContexts(
 		return nil, errors.New("message body context query has no searchable terms")
 	}
 	options := fmt.Sprintf(
-		"StartSel=%s, StopSel=%s, MaxWords=64, MinWords=1, MaxFragments=1, FragmentDelimiter=%s",
+		"StartSel=%s, StopSel=%s, MaxWords=64, MinWords=1, ShortWord=0, MaxFragments=1, FragmentDelimiter=%s",
 		markers.start, markers.end, markers.ellipsis,
 	)
 	args = append(args, options)
