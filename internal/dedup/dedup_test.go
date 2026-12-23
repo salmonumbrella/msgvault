@@ -598,6 +598,24 @@ func TestEngine_ScopedToSingleSource_IgnoresCrossAccount(t *testing.T) {
 	assert.Equal(t, 0, report.DuplicateGroups, "cross-account dedup happened")
 }
 
+func TestEngine_ContentHashSkipsSharedGoogleVoiceHTML(t *testing.T) {
+	require := require.New(t)
+	st := storetest.New(t).Store
+	voice, err := st.GetOrCreateSource("google_voice", "+12025550123")
+	require.NoError(err)
+
+	raw := []byte("<html><body>Lunch tomorrow? Sure, where?</body></html>")
+	for _, key := range []string{"text-1", "text-2"} {
+		id := addMessage(t, st, voice, key, "", false)
+		require.NoError(st.UpsertMessageRawWithFormatContext(t.Context(), id, raw, "gvoice_html"))
+	}
+
+	eng := dedup.NewEngine(st, dedup.Config{ContentHashFallback: true}, nil)
+	report, err := eng.Scan(t.Context())
+	require.NoError(err)
+	require.Zero(report.DuplicateGroups)
+}
+
 func TestEngine_ContentHashFallbackFindsNormalizedDuplicates(t *testing.T) {
 	require := require.New(t)
 	f := storetest.New(t)
