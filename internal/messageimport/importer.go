@@ -2,6 +2,7 @@ package messageimport
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -108,11 +109,11 @@ func persist(ctx context.Context, st *store.Store, sourceID int64, snapshot Snap
 		priorConversationID = ref.ConversationID
 	}
 
-	senderID, err := resolveSender(ctx, st, sourceID, snapshot)
+	dataForMessage, err := persistData(ctx, st, sourceID, snapshot)
 	if err != nil {
 		return apiimport.Write{}, err
 	}
-	messageID, err := st.PersistMessageContext(ctx, persistData(sourceID, snapshot, senderID))
+	messageID, err := st.PersistMessageContext(ctx, dataForMessage)
 	if err != nil {
 		return apiimport.Write{}, fmt.Errorf("persist message: %w", err)
 	}
@@ -123,12 +124,26 @@ func persist(ctx context.Context, st *store.Store, sourceID int64, snapshot Snap
 }
 
 // persistData is the stored form of one imported message.
-func persistData(sourceID int64, snapshot Snapshot, senderID int64) *store.MessagePersistData {
-	sender := snapshot.Sender
-	senderAddress := sender.Email
-	if senderAddress == "" {
-		senderAddress = sender.Phone
+func persistData(ctx context.Context, st *store.Store, sourceID int64, snapshot Snapshot) (*store.MessagePersistData, error) {
+	senderID, err := resolveSender(ctx, st, sourceID, snapshot.SourceIdentifier, snapshot.SenderIdentifierType, snapshot.Sender)
+	if err != nil {
+		return nil, err
 	}
+	to := store.RecipientSet{Type: "to"}
+	members := []store.ConversationParticipantRef{{ParticipantID: senderID, Role: "member"}}
+	var addresses []string
+	for _, r := range snapshot.Recipients {
+		id, err := resolveSender(ctx, st, sourceID, snapshot.SourceIdentifier, "", r)
+		if err != nil {
+			return nil, err
+		}
+		to.ParticipantIDs = append(to.ParticipantIDs, id)
+		to.DisplayNames = append(to.DisplayNames, r.Name)
+		to.EmailAddresses = append(to.EmailAddresses, r.Email)
+		members = append(members, store.ConversationParticipantRef{ParticipantID: id, Role: "member"})
+		addresses = append(addresses, cmp.Or(r.Email, r.Phone))
+	}
+	sender := snapshot.Sender
 	metadata := sql.NullString{String: string(snapshot.Metadata), Valid: true}
 	return &store.MessagePersistData{
 		Message: &store.Message{
@@ -143,12 +158,10 @@ func persistData(sourceID int64, snapshot Snapshot, senderID int64) *store.Messa
 			SizeEstimate:            int64(len(snapshot.BodyText) + len(snapshot.BodyHTML)),
 		},
 		Conversation: &store.ConversationPersistData{
-			SourceConversationID: snapshot.SourceConversationID,
-			ConversationType:     ConversationType,
-			Title:                snapshot.ConversationTitle,
-			Participants: []store.ConversationParticipantRef{
-				{ParticipantID: senderID, Role: "member"},
-			},
+			SourceConversationID:         snapshot.SourceConversationID,
+			ConversationType:             ConversationType,
+			Title:                        snapshot.ConversationTitle,
+			Participants:                 members,
 			PreserveExistingParticipants: true,
 		},
 		Metadata:   &metadata,
@@ -162,14 +175,15 @@ func persistData(sourceID int64, snapshot Snapshot, senderID int64) *store.Messa
 			ParticipantIDs: []int64{senderID},
 			DisplayNames:   []string{sender.Name},
 			EmailAddresses: []string{sender.Email},
-		}},
+		}, to},
 		PreserveLabels: true,
 		FTS: &store.FTSDoc{
 			Subject:  snapshot.Title,
 			Body:     snapshot.BodyText,
-			FromAddr: senderAddress,
+			FromAddr: cmp.Or(sender.Email, sender.Phone),
+			ToAddrs:  strings.Join(addresses, " "),
 		},
-	}
+	}, nil
 }
 
 // recomputeStats refreshes the conversation that holds messageID and, when
@@ -205,15 +219,14 @@ func storedMatches(ctx context.Context, st *store.Store, prior store.MessageMeta
 // resolveSender returns the sender's participant. An email or phone is a
 // global identity shared with every other source; anything else becomes an
 // imported identifier, see senderIdentifier.
-func resolveSender(ctx context.Context, st *store.Store, sourceID int64, snapshot Snapshot) (int64, error) {
-	sender := snapshot.Sender
+func resolveSender(ctx context.Context, st *store.Store, sourceID int64, sourceIdentifier, identifierType string, sender MessageImportSender) (int64, error) {
 	var (
 		id  int64
 		err error
 	)
 	switch {
-	case snapshot.SenderIdentifierType != "" && sender.ID != "":
-		id, err = st.EnsureParticipantByIdentifierContext(ctx, snapshot.SenderIdentifierType, sender.ID, sender.Name)
+	case identifierType != "" && sender.ID != "":
+		id, err = st.EnsureParticipantByIdentifierContext(ctx, identifierType, sender.ID, sender.Name)
 	case sender.Email != "":
 		_, domain, _ := strings.Cut(sender.Email, "@")
 		id, err = st.EnsureParticipantContext(ctx, sender.Email, sender.Name, domain)
@@ -229,7 +242,7 @@ func resolveSender(ctx context.Context, st *store.Store, sourceID int64, snapsho
 		id, err = st.EnsurePhoneParticipantFromSourceContext(ctx, sourceID, sender.Phone, sender.Name)
 	default:
 		id, err = st.EnsureParticipantByIdentifierContext(ctx,
-			SenderIdentifierType, senderIdentifier(snapshot.SourceIdentifier, sender), sender.Name)
+			SenderIdentifierType, senderIdentifier(sourceIdentifier, sender), sender.Name)
 	}
 	if err != nil {
 		return 0, fmt.Errorf("resolve message sender: %w", err)

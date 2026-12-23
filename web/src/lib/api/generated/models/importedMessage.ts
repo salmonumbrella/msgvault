@@ -29,6 +29,8 @@ export type ImportedMessage = (
     body_html?: string;
     body_markdown?: string;
     body_text?: string;
+    /** @minimum 1 */
+    call_connected_seconds?: number;
     conversation: MessageImportConversation;
     /**
      * Stable ID of the message in its source; with source.identifier it is the idempotency key
@@ -42,6 +44,7 @@ export type ImportedMessage = (
      */
     message_type: string;
     metadata?: ImportedMessageMetadata;
+    recipients?: MessageImportSender[];
     /**
      * Transactional claims supplied by the importer
      * @maxItems 20

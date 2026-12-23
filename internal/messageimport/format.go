@@ -34,9 +34,11 @@ type Snapshot struct {
 	Raw                  []byte
 	Related              []MessageReference
 	Sender               MessageImportSender
+	Recipients           []MessageImportSender
 }
 
 type messageMetadata struct {
+	CallConnectedSeconds   *int32                       `json:"call_connected_seconds,omitempty"`
 	Platform               string                       `json:"platform"`
 	SourceIdentifier       string                       `json:"source_identifier"`
 	ExternalMessageID      string                       `json:"external_message_id"`
@@ -67,6 +69,7 @@ func buildMessageSnapshot(platform, sourceIdentifier string, req NormalizedReque
 		return Snapshot{}, fmt.Errorf("marshal canonical message: %w", err)
 	}
 	metadata, err := json.Marshal(messageMetadata{
+		CallConnectedSeconds:   message.CallConnectedSeconds,
 		Platform:               platform,
 		SourceIdentifier:       sourceIdentifier,
 		ExternalMessageID:      message.ExternalID,
@@ -95,6 +98,7 @@ func buildMessageSnapshot(platform, sourceIdentifier string, req NormalizedReque
 		Raw:                  raw,
 		Related:              message.Related,
 		Sender:               message.Sender,
+		Recipients:           message.Recipients,
 	}, nil
 }
 

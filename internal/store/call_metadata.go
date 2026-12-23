@@ -8,6 +8,7 @@ import (
 // Call records whose importers store how long an answered call stayed
 // connected, so person tiers can count calls as contact.
 const (
+	MessageTypeMacOSCall       = "macos_call"
 	MessageTypeSynctechCall    = "synctech_sms_call"
 	MessageTypeGoogleVoiceCall = "google_voice_call"
 	// CallConnectedSecondsKey is the messages.metadata key for how long an

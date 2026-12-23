@@ -319,11 +319,11 @@ func writeSnapshots(ctx context.Context, st *store.Store, sourceID int64, snapsh
 			writes[i] = apiimport.Write{MessageID: prior.ID}
 			continue
 		}
-		senderID, err := resolveSender(ctx, st, sourceID, snapshot)
+		dataForMessage, err := persistData(ctx, st, sourceID, snapshot)
 		if err != nil {
 			return writes, fmt.Errorf("message %q: %w", snapshot.SourceMessageID, err)
 		}
-		data, slots = append(data, persistData(sourceID, snapshot, senderID)), append(slots, i)
+		data, slots = append(data, dataForMessage), append(slots, i)
 		created = append(created, !existed)
 	}
 	if len(data) == 0 {

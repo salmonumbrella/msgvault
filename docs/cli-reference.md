@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -3353,6 +3353,17 @@ See [Text Messages](/docs/usage/text-messages/#import-imazing-csv) for the full
 format and rerun behavior.
 
 ---
+
+## import macos-calls
+
+```bash
+msgvault import macos-calls --account-email you@example.com [--db-path PATH]
+```
+
+Send [Phone and FaceTime history](usage/text-messages.md#import-macos-calls)
+from the Mac running the command to your daemon. Use `--db-path` to override
+the local CallHistory.storedata path. Invalid rows are skipped and the command
+exits with an error after importing the remaining calls.
 
 ## import-gvoice
 

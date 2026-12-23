@@ -651,3 +651,49 @@ func TestWriterSenderIdentifierType(t *testing.T) {
 	assert.Equal(t, participant, sender)
 	assert.True(t, fromMe)
 }
+
+func TestImporterRecipientsAndConnectedSeconds(t *testing.T) {
+	require := require.New(t)
+	st := testutil.NewTestStore(t)
+	importer := NewImporter(st, Hooks{})
+	req := validRequest(t)
+	req.Message.Recipients = []MessageImportSender{{Email: " First@example.com "}, {Phone: "+12025550123"}}
+	req.Message.CallConnectedSeconds = new(int32(123))
+	first, err := importer.Import(t.Context(), req)
+	require.NoError(err)
+	check := func(count int, email string) {
+		t.Helper()
+		var got int
+		var address string
+		require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT COUNT(*),COALESCE(MAX(email_address),'') FROM message_recipients WHERE message_id=? AND recipient_type='to'`), first.MessageID).Scan(&got, &address))
+		assert.Equal(t, count, got)
+		assert.Equal(t, email, address)
+	}
+	check(2, "first@example.com")
+	req.Message.Recipients = []MessageImportSender{{Email: "next@example.com"}}
+	_, err = importer.Import(t.Context(), req)
+	require.NoError(err)
+	check(1, "next@example.com")
+	req.Message.Recipients = nil
+	_, err = importer.Import(t.Context(), req)
+	require.NoError(err)
+	check(0, "")
+	req.Message.CallConnectedSeconds = new(int32(0))
+	_, err = req.Normalize()
+	require.ErrorContains(err, "call_connected_seconds")
+	req.Message.CallConnectedSeconds = nil
+	req.Message.Recipients = []MessageImportSender{{}}
+	_, err = req.Normalize()
+	require.ErrorContains(err, "recipients")
+}
+
+func TestImportWithoutCallFieldsKeepsEvidence(t *testing.T) {
+	req := validRequest(t)
+	req.Message = ImportedMessage{ExternalID: "1", MessageType: "note", Conversation: MessageImportConversation{ExternalID: "c"}, Sender: MessageImportSender{Name: "Writer"}, Title: "Note", SentAt: "2026-01-01T00:00:00Z"}
+	normalized, err := req.Normalize()
+	require.NoError(t, err)
+	snapshot, err := BuildSnapshot(normalized)
+	require.NoError(t, err)
+	assert.Equal(t, `{"external_id":"1","message_type":"note","conversation":{"external_id":"c"},"sender":{"name":"Writer"},"title":"Note","sent_at":"2026-01-01T00:00:00Z"}`, string(snapshot.Raw))
+	assert.Equal(t, `{"platform":"message_import","source_identifier":"feeds","external_message_id":"1","external_conversation_id":"c"}`, string(snapshot.Metadata))
+}

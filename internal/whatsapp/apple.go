@@ -14,10 +14,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.kenn.io/msgvault/internal/sqliteutil"
 	"go.kenn.io/msgvault/internal/store"
 )
-
-const appleEpochOffset = int64(978307200)
 
 const appleRawFormat = "whatsapp_apple_json"
 
@@ -913,10 +912,8 @@ func appleMessageTimestamp(value appleTimestampValue) sql.NullTime {
 		math.IsNaN(value.Seconds) || math.IsInf(value.Seconds, 0) {
 		return sql.NullTime{}
 	}
-	seconds := math.Floor(value.Seconds)
-	nanoseconds := int64((value.Seconds - seconds) * float64(time.Second))
 	return sql.NullTime{
-		Time:  time.Unix(int64(seconds)+appleEpochOffset, nanoseconds).UTC(),
+		Time:  sqliteutil.AppleTime(value.Seconds),
 		Valid: true,
 	}
 }
