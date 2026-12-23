@@ -431,6 +431,9 @@ func (p *setupProvidersPlan) declineGate(gate string) {
 // proposed again, and subsequent disclosures must describe the reduced plan.
 func (p *setupProvidersPlan) refreshDependencies(loaded *config.Config, detection setupDetection, options setupProvidersOptions, now time.Time) {
 	for i, lane := range p.Lanes {
+		if lane.Lane == laneVisualSearch && lane.Provider == "builtin" && loaded.Vector.Multimodal.Provider != "builtin" {
+			p.Lanes[i] = planVisualSearch(loaded, detection, p.laneOn(laneTextSearch))
+		}
 		if lane.Action != planActionEnable && lane.Action != planActionOnboard {
 			continue
 		}
@@ -449,7 +452,8 @@ func (p *setupProvidersPlan) mergedEdits() []config.TableEdit {
 	var merged []config.TableEdit
 	index := map[string]int{}
 	for _, lane := range p.Lanes {
-		if lane.Action != planActionEnable && lane.Action != planActionPending {
+		// Keeping the photo provider can still complete its schedule.
+		if lane.Action != planActionEnable && lane.Action != planActionPending && lane.Action != planActionKeep {
 			continue
 		}
 		for _, edit := range lane.edits {
@@ -525,7 +529,7 @@ func planSetupProviders(loaded *config.Config, detection setupDetection, options
 	}
 	plan := setupProvidersPlan{Lanes: []setupLanePlan{text}, server: options.embeddingServer}
 	person := planPersonSearch(loaded, &plan, options)
-	visual := planVisualSearch(loaded, detection)
+	visual := planVisualSearch(loaded, detection, plan.laneOn(laneTextSearch))
 	if options.embeddingServer != "" {
 		visual = planServerVisual(loaded, options)
 	}
@@ -728,7 +732,7 @@ func planPersonSearch(loaded *config.Config, plan *setupProvidersPlan, options s
 	case textLaneGate(plan) == gateServer:
 		lane.Action = planActionSkip
 		lane.Reason = "people search is disabled; configure [vector.people] and its postures, then run `msgvault person provider consent --semantic-embeddings --yes`"
-	case textLaneProvider(plan) == "custom":
+	case plan.laneProvider(laneTextSearch) == "custom":
 		lane.Action = planActionSkip
 		lane.Reason = "custom hosted provider: configure [vector.people] and its postures explicitly, then run `msgvault person provider consent --semantic-embeddings --yes`"
 	default:
@@ -746,11 +750,11 @@ func planPersonSearch(loaded *config.Config, plan *setupProvidersPlan, options s
 	return lane
 }
 
-func planVisualSearch(loaded *config.Config, detection setupDetection) setupLanePlan {
+func planVisualSearch(loaded *config.Config, detection setupDetection, textOn bool) setupLanePlan {
 	lane := setupLanePlan{Lane: laneVisualSearch, Label: "Visual attachment search", Provider: loaded.Vector.Multimodal.Provider, Model: loaded.Vector.Multimodal.Model}
 	switch {
 	case loaded.Vector.Multimodal.Provider == "builtin":
-		lane.Action, lane.Reason = planActionKeep, `runs on this computer; set vector.multimodal.provider = "voyage" to use Voyage`
+		return builtinVisualPlan(lane)
 	case loaded.Vector.Multimodal.UsesKit():
 		switch {
 		case detection.visualUnavailable != "":
@@ -802,6 +806,20 @@ func planVisualSearch(loaded *config.Config, detection setupDetection) setupLane
 		lane.edits = setupScheduleEdits(detection.configKeys, "multimodal")
 		lane.next = []string{visualProbeCommand(loaded), "msgvault setup providers"}
 	}
+	// A validated manifest writes capabilities_file, so resolve the default
+	// only after deciding whether setup will configure Voyage.
+	projected := loaded.Vector
+	projected.Enabled = projected.Enabled || textOn
+	if lane.Action != planActionEnable && config.DefaultsToBuiltinVisual(projected, detection.configKeys) {
+		return builtinVisualPlan(lane)
+	}
+	return lane
+}
+
+func builtinVisualPlan(lane setupLanePlan) setupLanePlan {
+	lane.Action, lane.Provider, lane.Model = planActionKeep, "builtin", vector.BuiltinVisualModel
+	lane.Reason = `runs on this computer; set vector.multimodal.provider = "voyage" to use Voyage`
+	lane.next = nil
 	return lane
 }
 
@@ -915,21 +933,21 @@ func gateDisclosure(gate string, plan *setupProvidersPlan) string {
 		}
 	case gateVoyage:
 		lines = append(lines, "Voyage AI ("+setupVoyageEndpoint+") receives:")
-		if plan.laneOn(laneTextSearch) && textLaneProvider(plan) == "voyage" {
+		if plan.laneOn(laneTextSearch) && plan.laneProvider(laneTextSearch) == "voyage" {
 			lines = append(lines, "  - message, chat, and meeting text for embeddings ("+setupVoyageTextModel+")")
 		}
-		if plan.laneOn(lanePersonSearch) && textLaneProvider(plan) == "voyage" {
+		if plan.laneOn(lanePersonSearch) && plan.laneProvider(laneTextSearch) == "voyage" {
 			lines = append(lines, "  - one curated, non-sensitive attribute document per person")
 		}
-		if plan.laneOn(laneVisualSearch) {
+		if plan.laneOn(laneVisualSearch) && plan.laneProvider(laneVisualSearch) == gateVoyage {
 			lines = append(lines, "  - eligible image and video attachment bytes with bounded message context, after `msgvault multimodal build --yes`")
 		}
 	case gateOpenAI:
 		lines = append(lines, "OpenAI ("+setupOpenAIEndpoint+") receives:")
-		if plan.laneOn(laneTextSearch) && textLaneProvider(plan) == "openai" {
+		if plan.laneOn(laneTextSearch) && plan.laneProvider(laneTextSearch) == "openai" {
 			lines = append(lines, "  - message, chat, and meeting text for embeddings ("+setupOpenAITextModel+")")
 		}
-		if plan.laneOn(lanePersonSearch) && textLaneProvider(plan) == "openai" {
+		if plan.laneOn(lanePersonSearch) && plan.laneProvider(laneTextSearch) == "openai" {
 			lines = append(lines, "  - one curated, non-sensitive attribute document per person")
 		}
 		if plan.inference != nil && plan.inference.gate == gateOpenAI {
@@ -969,9 +987,9 @@ func localSwitchDisclosure(gate string) []string {
 	return []string{"Semantic search stays unavailable until `msgvault embeddings build --full-rebuild --yes` finishes."}
 }
 
-func textLaneProvider(plan *setupProvidersPlan) string {
-	for _, item := range plan.Lanes {
-		if item.Lane == laneTextSearch {
+func (p *setupProvidersPlan) laneProvider(lane string) string {
+	for _, item := range p.Lanes {
+		if item.Lane == lane {
 			return item.Provider
 		}
 	}

@@ -1267,6 +1267,18 @@ func loadConfigFileLenient(snapshot ConfigFile, homeDir string, overrides *Runti
 	return decodeConfig(cfg, decodePath, true, homeDir != "", snapshot.Content, overrides)
 }
 
+// DefaultsToBuiltinVisual reports whether loading these vector settings selects
+// local photo search. Explicit provider settings take precedence over defaults.
+func DefaultsToBuiltinVisual(v vector.Config, metadata toml.MetaData) bool {
+	return v.Enabled && !metadata.IsDefined("vector", "multimodal", "provider") &&
+		!metadata.IsDefined("vector", "multimodal", "capabilities_file") &&
+		!metadata.IsDefined("vector", "multimodal", "endpoint") &&
+		!metadata.IsDefined("vector", "multimodal", "api_key_env") &&
+		!metadata.IsDefined("vector", "multimodal", "model") &&
+		v.Multimodal.ConfiguredImages() && !v.Multimodal.ConfiguredAnimatedGIFs() &&
+		(v.Multimodal.IncludeVideo == nil || !*v.Multimodal.IncludeVideo)
+}
+
 func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content []byte, overrides *RuntimeOverrides) (*Config, error) {
 	cfg.configPath = path
 
@@ -1300,13 +1312,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 		return nil, fmt.Errorf("decode config: %w", err)
 	}
 	cfg.MultimodalConfigured = metadata.IsDefined("vector", "multimodal")
-	if cfg.Vector.Enabled && !metadata.IsDefined("vector", "multimodal", "provider") &&
-		!metadata.IsDefined("vector", "multimodal", "capabilities_file") &&
-		!metadata.IsDefined("vector", "multimodal", "endpoint") &&
-		!metadata.IsDefined("vector", "multimodal", "api_key_env") &&
-		!metadata.IsDefined("vector", "multimodal", "model") &&
-		cfg.Vector.Multimodal.ConfiguredImages() && !cfg.Vector.Multimodal.ConfiguredAnimatedGIFs() &&
-		(cfg.Vector.Multimodal.IncludeVideo == nil || !*cfg.Vector.Multimodal.IncludeVideo) {
+	if DefaultsToBuiltinVisual(cfg.Vector, metadata) {
 		cfg.Vector.Multimodal.Provider = "builtin"
 		if !metadata.IsDefined("vector", "multimodal", "enabled") {
 			cfg.Vector.Multimodal.Enabled = true

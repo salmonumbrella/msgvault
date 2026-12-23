@@ -21,3 +21,10 @@ func TestMultimodalProbeOutputFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestMultimodalProbeNamesRequiredProviderSetting(t *testing.T) {
+	cfg := lifecycleTestConfig(t.TempDir())
+	cfg.Vector.Multimodal.Provider = "builtin"
+	cmd := commandWithInvocation(t, cloneCommandDefinition(multimodalProbeCmd, "probe"), cfg, invocationOptions{})
+	require.ErrorContains(t, cmd.RunE(cmd, nil), `vector.multimodal.provider = "voyage"`)
+}

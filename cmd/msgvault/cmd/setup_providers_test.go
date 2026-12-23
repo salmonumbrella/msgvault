@@ -695,6 +695,57 @@ func TestSetupProvidersCreatesMissingConfigFile(t *testing.T) {
 	loaded := fixture.load(t)
 	require.True(loaded.Vector.Enabled)
 	require.Equal(setupVoyageTextModel, loaded.Vector.Embeddings.Model)
+	require.Equal("builtin", loaded.Vector.Multimodal.Provider)
+	require.Contains(output, `runs on this computer; set vector.multimodal.provider = "voyage" to use Voyage`)
+	require.NotContains(output, "msgvault multimodal probe")
+}
+
+func TestSetupProvidersKeepsVoyageProbeForExplicitSettings(t *testing.T) {
+	for _, setting := range []string{
+		`provider = "voyage"`,
+		`endpoint = "https://api.voyageai.com/v1"`,
+		`model = "voyage-multimodal-3.5"`,
+		`api_key_env = "VOYAGE_API_KEY"`,
+		`capabilities_file = "missing.json"`,
+	} {
+		t.Run(strings.Fields(setting)[0], func(t *testing.T) {
+			f := newSetupProvidersFixture(t, setupProvidersMinimalConfig+"\n[vector.multimodal]\n"+setting+"\n")
+			f.env[setupVoyageKeyEnv] = setupProvidersTestKey
+
+			output, err := f.run(t, "providers", "--yes")
+			require.NoError(t, err, output)
+			assert.Equal(t, "voyage", f.load(t).Vector.Multimodal.Provider)
+			_, steps, ok := strings.Cut(output, "Next steps:")
+			require.True(t, ok, output)
+			assert.Contains(t, steps, "msgvault multimodal probe")
+		})
+	}
+}
+
+func TestSetupProvidersKeepsProbeWhenTextStaysOff(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"declined", nil},
+		{"download declined", []string{"--local-embeddings"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSetupProvidersFixture(t, setupProvidersMinimalConfig)
+			f.env[setupVoyageKeyEnv] = setupProvidersTestKey
+			f.tty, f.confirm = true, true
+			f.input = strings.NewReader("no\n")
+
+			output, err := f.run(t, append([]string{"providers"}, tc.args...)...)
+			require.NoError(t, err, output)
+			loaded := f.load(t)
+			assert.False(t, loaded.Vector.Enabled)
+			assert.Equal(t, "voyage", loaded.Vector.Multimodal.Provider)
+			_, steps, ok := strings.Cut(output, "Next steps:")
+			require.True(t, ok, output)
+			assert.Contains(t, steps, "msgvault multimodal probe")
+		})
+	}
 }
 
 func TestSetupProvidersEnablesVisualLaneWhenManifestExists(t *testing.T) {
@@ -1155,6 +1206,10 @@ func TestSetupProvidersDryRunWritesNothing(t *testing.T) {
 	require.NoError(err, output)
 	assert.Equal(before, fixture.readConfig(t))
 	assert.Contains(output, "Dry run: nothing written.")
+	_, steps, ok := strings.Cut(output, "Next steps after applying:")
+	require.True(ok, output)
+	assert.NotContains(steps, "msgvault multimodal probe")
+	assert.NotContains(output, "eligible image and video attachment bytes")
 	assert.Contains(output, "Voyage AI ("+setupVoyageEndpoint+") receives:")
 	assert.Contains(output, "message, chat, and meeting text")
 }
