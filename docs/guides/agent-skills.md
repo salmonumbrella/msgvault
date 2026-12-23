@@ -13,12 +13,13 @@ without relearning the CLI in every session.
 
 | Skill | Teaches |
 |---|---|
+| `msgvault-timeline` | Recent conversations, open loops and upcoming meetings |
 | `msgvault-search` | Query syntax, search modes (fts/vector/hybrid), reading messages, exporting raw email |
 | `msgvault-attachments` | Finding attachments, filtering by type/size, exporting by content hash or message |
 | `msgvault-analytics` | Built-in aggregates, raw SQL over the analytics views, time-series queries |
 | `msgvault-feedback` | Record heard, accepted or declined feedback, link accepted actions, and keep change evidence and report-back reminders in Kata |
 
-Search, attachments, and analytics cover read-only workflows. Feedback also
+Timeline, search, attachments, and analytics cover read-only workflows. Feedback also
 guides task writes within your explicit request. Every skill requires your
 direction before archive mutations such as sync, import, dedup, or deletion.
 
@@ -102,3 +103,17 @@ suitable private destination, quote the minimum needed, or keep a neutral source
 pointer when quoting is inappropriate. Missing or inaccessible archive evidence
 remains a stated gap, and sending or sharing a response needs its own
 authorization.
+
+## Optional session briefing
+
+Preview the brief with `msgvault timeline --brief`. It includes up to 6,144
+bytes of recent activity. Unsaved phone numbers show the last four digits
+and bare email addresses show the domain. Message text can still identify people.
+
+Run `msgvault skills install --briefing` only if you want this text in the
+session transcript sent to your model provider. In Codex, trust the hook
+with `/hooks`. The hook runs when you start, clear or compact a session.
+It skips resumed sessions and times out after 30 seconds.
+
+Run `msgvault skills uninstall` to remove the hook and generated skills.
+An explicit `--dir` only manages skill files.

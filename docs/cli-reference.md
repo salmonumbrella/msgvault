@@ -52,6 +52,7 @@ msgvault timeline --around msg:42 --before 5 --after 5
 
 | Flag | What it does |
 |---|---|
+| `--brief` | Print the default view in at most 6,144 bytes. Use alone. |
 | `--date YYYY-MM-DD` | One local date. |
 | `--from`, `--to YYYY-MM-DD` | Inclusive local date range (at most 31 days); pass both together. |
 | `--days N` | Days ending today (1–31; default 2 when no other date bound is set). |
@@ -6412,15 +6413,21 @@ msgvault skills uninstall
 ```
 
 `skills install` detects Claude Code and Codex from their agent directories and
-writes four bundled skills (`msgvault-analytics`, `msgvault-attachments`,
-`msgvault-feedback`, and `msgvault-search`) to their user-level skill
+writes five bundled skills (`msgvault-analytics`, `msgvault-attachments`,
+`msgvault-feedback`, `msgvault-search`, and `msgvault-timeline`) to their user-level skill
 directories. Existing generated copies update in place, while files without
 msgvault's generation marker stay untouched unless you pass `--force`. Set
 `CLAUDE_CONFIG_DIR` or `CODEX_HOME` to override the default agent directories.
 
+Use `msgvault skills install --briefing` to include recent activity in the
+session transcript sent to the model provider. In Codex, trust the hook with
+`/hooks`. Run `msgvault skills uninstall` without `--dir` to remove the hook
+and generated skills.
+
 | Install flag | Description |
 |---|---|
 | `--agent claude` / `--agent codex` | Restrict installation to one or more detected agents; repeat or comma-separate values |
+| `--briefing` | Install the session-start hook for selected agents. Incompatible with `--dir`. |
 | `--dir <path>` | Install into an explicit skill directory instead of detected agents |
 | `--force` | Overwrite skill files that no longer carry the msgvault generation marker |
 

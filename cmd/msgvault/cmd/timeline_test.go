@@ -103,3 +103,24 @@ func TestTimelineCommand(t *testing.T) {
 		assert.True(t, agentDelegatedCapable(cmd))
 	})
 }
+
+func TestTimelineBrief(t *testing.T) {
+	orig := timelineOpen
+	t.Cleanup(func() { timelineOpen = orig })
+	stub := &stubTimelineClient{result: &timeline.Timeline{Timezone: "UTC"}}
+	timelineOpen = func(context.Context) (timelineClient, func(), error) { return stub, func() {}, nil }
+	cmd := newTimelineCommand()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--brief"})
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	assert.Equal(t, "json", stub.gotReq.Format)
+	assert.Equal(t, timeline.Brief(stub.result), out.String())
+	for _, flag := range []string{"--json", "--with=Alice"} {
+		cmd := newTimelineCommand()
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		cmd.SetArgs([]string{"--brief", flag})
+		require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "none of the others")
+	}
+}

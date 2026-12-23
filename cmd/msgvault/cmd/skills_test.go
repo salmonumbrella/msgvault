@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -34,7 +35,7 @@ func TestRunSkillsInstall_DetectsAgents(t *testing.T) {
 	require.NoError(os.Mkdir(filepath.Join(home, ".codex"), 0o755))
 
 	var out bytes.Buffer
-	require.NoError(runSkillsInstall(&out, nil, "", false))
+	require.NoError(runSkillsInstall(&out, nil, "", false, false))
 
 	for _, agent := range []string{".claude", ".codex"} {
 		path := filepath.Join(
@@ -49,7 +50,7 @@ func TestRunSkillsInstall_DetectsAgents(t *testing.T) {
 func TestRunSkillsInstall_NoAgentsDetected(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	var out bytes.Buffer
-	err := runSkillsInstall(&out, nil, "", false)
+	err := runSkillsInstall(&out, nil, "", false, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--dir")
 }
@@ -58,7 +59,7 @@ func TestRunSkillsInstall_ExplicitDir(t *testing.T) {
 	setTestHome(t, t.TempDir()) // no agent dirs; --dir must not need them
 	dir := filepath.Join(t.TempDir(), "custom-skills")
 	var out bytes.Buffer
-	require.NoError(t, runSkillsInstall(&out, nil, dir, false))
+	require.NoError(t, runSkillsInstall(&out, nil, dir, false, false))
 	assert.FileExists(t,
 		filepath.Join(dir, "msgvault-analytics", "SKILL.md"))
 }
@@ -71,13 +72,13 @@ func TestRunSkillsInstall_ReportsSkipped(t *testing.T) {
 	require.NoError(os.Mkdir(filepath.Join(home, ".claude"), 0o755))
 
 	var out bytes.Buffer
-	require.NoError(runSkillsInstall(&out, nil, "", false))
+	require.NoError(runSkillsInstall(&out, nil, "", false, false))
 	edited := filepath.Join(
 		home, ".claude", "skills", "msgvault-search", "SKILL.md")
 	require.NoError(os.WriteFile(edited, []byte("mine\n"), 0o644))
 
 	out.Reset()
-	require.NoError(runSkillsInstall(&out, nil, "", false))
+	require.NoError(runSkillsInstall(&out, nil, "", false, false))
 	assert.Contains(out.String(), "skipped")
 	assert.Contains(out.String(), "--force")
 }
@@ -90,7 +91,7 @@ func TestRunSkillsUninstall(t *testing.T) {
 	require.NoError(os.Mkdir(filepath.Join(home, ".codex"), 0o755))
 
 	var out bytes.Buffer
-	require.NoError(runSkillsInstall(&out, nil, "", false))
+	require.NoError(runSkillsInstall(&out, nil, "", false, false))
 	require.NoError(runSkillsUninstall(&out, nil, ""))
 	assert.NoDirExists(
 		filepath.Join(home, ".codex", "skills", "msgvault-search"))
@@ -116,4 +117,45 @@ func TestSkillsCommandSkipsConfigLoad(t *testing.T) {
 	searchCmd, _, err := rootCmd.Find([]string{"search"})
 	require.NoError(err)
 	assert.False(skipsConfigLoad(searchCmd))
+}
+
+func TestSkillsBriefing(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	var out bytes.Buffer
+	for _, file := range []string{".claude/settings.json", ".codex/hooks.json"} {
+		path := filepath.Join(home, file)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+		original := `{"other":true,"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo hello"}]}]}}`
+		require.NoError(t, os.WriteFile(path, []byte(original), 0600))
+		read := func() string { data, err := os.ReadFile(path); require.NoError(t, err); return string(data) }
+		agent := strings.TrimPrefix(filepath.Dir(file), ".")
+		agents := []string{agent}
+		require.NoError(t, runSkillsInstall(&out, agents, "", false, false))
+		assert.JSONEq(t, original, read())
+		for range 2 {
+			require.NoError(t, runSkillsInstall(&out, agents, "", false, true))
+		}
+		got := read()
+		assert.Equal(t, 1, strings.Count(got, briefingCommand))
+		assert.Contains(t, got, "startup|clear|compact")
+		assert.Regexp(t, `"timeout":\s*30\b`, got)
+		require.NoError(t, runSkillsUninstall(&out, agents, ""))
+		assert.JSONEq(t, original, read())
+		require.NoError(t, os.WriteFile(path, []byte(got), 0600))
+		require.NoError(t, runSkillsUninstall(&out, agents, ""))
+		assert.JSONEq(t, got, read())
+	}
+	assert.Contains(t, out.String(), "/hooks")
+	assert.Contains(t, out.String(), "did not write")
+}
+
+func TestSkillsBriefingRejectsDir(t *testing.T) {
+	flags := skillsInstallCmd.Flags()
+	for _, name := range []string{"briefing", "dir"} {
+		flag := flags.Lookup(name)
+		t.Cleanup(func() { flag.Changed = false; require.NoError(t, flag.Value.Set(flag.DefValue)) })
+	}
+	require.NoError(t, flags.Parse([]string{"--briefing", "--dir", t.TempDir()}))
+	require.Error(t, skillsInstallCmd.ValidateFlagGroups())
 }

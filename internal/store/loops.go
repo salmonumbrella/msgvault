@@ -550,7 +550,7 @@ func (s *Store) loopMessageDetails(ctx context.Context, messageIDs []int64) (map
 	// Match the archived From address to the resolved sender first. If that
 	// identity is missing, use an address only when the envelope is unambiguous.
 	err := queryInChunksContext(ctx, s.db, messageIDs, nil,
-		`SELECT m.id, COALESCE(m.sender_id, 0), COALESCE(m.subject, ''), COALESCE(m.snippet, ''), COALESCE(m.list_id, ''),
+		`SELECT m.id, COALESCE(m.sender_id, 0), COALESCE(m.subject, ''), CASE WHEN m.hidden_text_present THEN '' ELSE COALESCE(m.snippet, '') END, COALESCE(m.list_id, ''),
 			COALESCE(
 				(SELECT NULLIF(TRIM(mr.email_address), '')
 				 FROM message_recipients mr

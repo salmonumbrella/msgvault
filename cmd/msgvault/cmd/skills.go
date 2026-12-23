@@ -5,11 +5,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/agenthook"
 
 	"go.kenn.io/msgvault/internal/skills"
 )
+
+const briefingCommand = "msgvault timeline --brief"
 
 var skillsCmd = &cobra.Command{
 	Use:   "skills",
@@ -43,7 +47,11 @@ unless --force is given.`,
 		if err != nil {
 			return fmt.Errorf("read --force flag: %w", err)
 		}
-		return runSkillsInstall(cmd.OutOrStdout(), agents, dir, force)
+		briefing, err := cmd.Flags().GetBool("briefing")
+		if err != nil {
+			return err
+		}
+		return runSkillsInstall(cmd.OutOrStdout(), agents, dir, force, briefing)
 	},
 }
 
@@ -89,7 +97,7 @@ func resolveSkillsRoots(agents []string, dir string) ([]skills.AgentDir, error) 
 	return roots, nil
 }
 
-func runSkillsInstall(out io.Writer, agents []string, dir string, force bool) error {
+func runSkillsInstall(out io.Writer, agents []string, dir string, force, briefing bool) error {
 	roots, err := resolveSkillsRoots(agents, dir)
 	if err != nil {
 		return err
@@ -102,6 +110,24 @@ func runSkillsInstall(out io.Writer, agents []string, dir string, force bool) er
 		results, err := skills.Install(root.Dir, rendered, force)
 		if err != nil {
 			return fmt.Errorf("install skills for %s: %w", root.Agent, err)
+		}
+		if briefing {
+			result, err := agenthook.Install(agenthook.Agent(root.Agent), agenthook.InstallOptions{
+				Command: briefingCommand,
+				Marker:  briefingCommand,
+				Hooks: []agenthook.Hook{{
+					Event:   agenthook.EventSessionStart,
+					Matcher: "startup|clear|compact",
+					Timeout: 30 * time.Second,
+				}},
+			})
+			if err != nil {
+				return fmt.Errorf("install briefing for %s: %w", root.Agent, err)
+			}
+			_, _ = fmt.Fprintf(out, "%s: briefing hook in %s\n", root.Agent, result.ConfigPath)
+			if result.Agent == agenthook.AgentCodex {
+				_, _ = fmt.Fprintln(out, "Codex: trust it with /hooks before it runs")
+			}
 		}
 		for _, r := range results {
 			if r.Status == skills.StatusSkipped {
@@ -126,6 +152,17 @@ func runSkillsUninstall(out io.Writer, agents []string, dir string) error {
 		if err != nil {
 			return fmt.Errorf("uninstall skills for %s: %w", root.Agent, err)
 		}
+		if dir == "" {
+			result, err := agenthook.Uninstall(agenthook.Agent(root.Agent), agenthook.InstallOptions{Marker: briefingCommand})
+			if errors.Is(err, agenthook.ErrForeignHook) {
+				_, _ = fmt.Fprintf(out, "%s: kept a briefing hook msgvault did not write in %s\n", root.Agent, result.ConfigPath)
+			} else if err != nil {
+				return fmt.Errorf("remove briefing for %s: %w", root.Agent, err)
+			}
+			if result.Changed {
+				_, _ = fmt.Fprintf(out, "%s: removed briefing hook from %s\n", root.Agent, result.ConfigPath)
+			}
+		}
 		if len(removed) == 0 {
 			_, _ = fmt.Fprintf(out, "%s: no msgvault skills found\n", root.Agent)
 			continue
@@ -144,6 +181,8 @@ func init() {
 		"dir", "", "install into this skills directory instead of detected agents")
 	skillsInstallCmd.Flags().Bool(
 		"force", false, "overwrite skill files that lack the msgvault marker")
+	skillsInstallCmd.Flags().Bool("briefing", false, "Add recent activity to the session transcript sent to the model provider")
+	skillsInstallCmd.MarkFlagsMutuallyExclusive("briefing", "dir")
 	skillsInstallCmd.MarkFlagsMutuallyExclusive("agent", "dir")
 
 	skillsUninstallCmd.Flags().StringSlice(
