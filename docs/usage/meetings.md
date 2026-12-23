@@ -1263,9 +1263,10 @@ setting. A sleeping recorder cannot sync; allow for that when choosing retention
 Archived copies survive Hex's expiry and source deletion. Shutdown or offline
 time beyond retention can lose calls that have never synced.
 
-You can register before the first recording: a missing default folder is an
-empty scan. If you set `meetings_dir`, that folder must exist; otherwise
-`add-hex` and sync fail and name the full path. msgvault does not create the
+You can register before the first recording. If you leave `meetings_dir` unset
+and the default folder does not exist yet, `add-hex` and sync treat it as empty.
+If you set `meetings_dir`, that folder must exist. When it is missing,
+`add-hex` and sync fail and report the full path. msgvault does not create the
 folder or write to Hex storage. Dot-prefixed folders are ignored.
 
 Scans revisit stopped meetings so edits update the archive:
