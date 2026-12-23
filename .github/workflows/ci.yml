@@ -586,6 +586,9 @@ jobs:
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
 
+      - name: Vulnerability check
+        run: make vulncheck
+
       - name: Set API contract base
         shell: bash
         run: *set-api-contract-base
@@ -1041,6 +1044,11 @@ jobs:
         # -v logs peak memory and lint time, which shows how close a normal
         # run comes to the runner's 16 GB.
         run: '& "$env:RUNNER_TEMP/custom-gcl.exe" run -v ./...'
+
+      - name: Vulnerability check
+        shell: bash
+        env: *windows-lint-env
+        run: make vulncheck
 
   test-windows-slow-packages:
     needs: [changes, affected]

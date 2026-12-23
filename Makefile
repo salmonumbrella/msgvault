@@ -79,7 +79,7 @@ GOLANGCI_LINT_BIN := $(GO_INSTALL_BIN)/golangci-lint
 CI_TOOLS_BIN := $(shell git rev-parse --path-format=absolute --git-path ci-tools/bin)
 GOEXE := $(shell go env GOEXE)
 CUSTOM_GCL_BIN := $(CI_TOOLS_BIN)/custom-gcl$(GOEXE)
-GOVULNCHECK_BIN := $(CI_TOOLS_BIN)/govulncheck
+GOVULNCHECK_BIN := $(CI_TOOLS_BIN)/govulncheck$(GOEXE)
 
 # Compile without absolute source paths so every checkout and worktree shares
 # one Go build cache instead of each compiling its own copy of every package.
