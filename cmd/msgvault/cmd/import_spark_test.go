@@ -45,7 +45,7 @@ func TestSparkDraftParent(t *testing.T) {
 		var coded *api.CLIRunCodedError
 		require.ErrorAs(t, err, &coded)
 		assert.Equal(t, "invalid_parent", coded.Code)
-		assert.ErrorContains(t, coded.Err, "Spark messages lack original MIME")
+		assert.ErrorContains(t, coded.Err, "parent message has no original MIME to reply to or forward")
 	}
 }
 

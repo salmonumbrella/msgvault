@@ -405,15 +405,6 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 	}
 	var parentRecipients []store.MessageRecipient
 	var raw []byte
-	if parentID != nil {
-		raw, err = a.store.GetMessageRawContext(ctx, *parentID)
-		if err != nil {
-			return draftReplyTarget{}, "", nil, draftReplyError("invalid_parent", fmt.Errorf("load raw MIME for message %d: %w", *parentID, err))
-		}
-		if jsontext.Value(raw).IsValid() {
-			return draftReplyTarget{}, "", nil, draftReplyError("invalid_parent", errors.New("Spark messages lack original MIME for replies and forwards"))
-		}
-	}
 	if isReply && parentID != nil && requestedFrom == "" {
 		for _, role := range []string{"to", "cc", "bcc"} {
 			recipients, err := a.store.GetMessageRecipientsContext(ctx, *parentID, role)
@@ -421,6 +412,10 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 				return draftReplyTarget{}, "", nil, draftReplyError("invalid_parent", fmt.Errorf("load parent %s recipients: %w", role, err))
 			}
 			parentRecipients = append(parentRecipients, recipients...)
+		}
+		raw, err = a.store.GetMessageRawContext(ctx, *parentID)
+		if err != nil {
+			return draftReplyTarget{}, "", nil, draftReplyError("invalid_parent", fmt.Errorf("load raw MIME for message %d: %w", *parentID, err))
 		}
 		message, err := mail.ReadMessage(bytes.NewReader(raw))
 		if err != nil {
@@ -483,6 +478,15 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 		}
 		if !store.IsEmailMessageType(parent.MessageType) {
 			return draftReplyTarget{}, "", nil, draftReplyError("invalid_parent", errors.New("parent message is not an email"))
+		}
+		if raw == nil {
+			raw, err = a.store.GetMessageRawContext(ctx, parent.ID)
+			if err != nil {
+				return draftReplyTarget{}, "", nil, draftReplyError("invalid_parent", fmt.Errorf("load raw MIME for message %d: %w", parent.ID, err))
+			}
+		}
+		if jsontext.Value(raw).IsValid() {
+			return draftReplyTarget{}, "", nil, draftReplyError("invalid_parent", errors.New("parent message has no original MIME to reply to or forward"))
 		}
 		target.parent, target.raw = parent, raw
 	}
