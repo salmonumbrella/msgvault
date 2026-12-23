@@ -17,10 +17,6 @@ import (
 
 const policyRoomNotFound = "policy_room_not_found"
 
-func policyMutationCLICommand(args []string) bool {
-	return len(args) >= 2 && args[0] == "policy" && (args[1] == "set" || args[1] == "reset")
-}
-
 type conversationPolicyDeps struct {
 	openReadOnly func(context.Context) (*store.Store, func(), error)
 	open         func(context.Context) (*store.Store, func(), error)

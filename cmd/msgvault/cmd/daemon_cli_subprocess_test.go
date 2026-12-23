@@ -110,6 +110,7 @@ func TestClassifyDaemonCLIWaitErrExitStatus(t *testing.T) {
 		wantEvents            []string
 	}{
 		{name: "missing policy room", mode: "exit4", args: []string{"policy", "set", "1", "missing", "cold"}, wantError: cliSubprocessExitSentinel, wantEvents: []string{"outcome=policy_room_not_found"}},
+		{name: "missing policy room with persistent flag", mode: "exit4", args: []string{"policy", "--verbose", "reset", "1", "missing"}, wantError: cliSubprocessExitSentinel, wantEvents: []string{"outcome=policy_room_not_found"}},
 		{name: "other exit", mode: "exit3", args: []string{"sync-omi"}, wantError: cliSubprocessExitSentinel},
 		{name: "paused", mode: "paused", args: []string{"sync-omi"}, wantEvents: []string{"outcome=paused"}},
 		{name: "interrupted", mode: "interrupted", args: []string{"sync-full"}, wantError: cliSubprocessExitSentinel, wantEvents: []string{"outcome=interrupted"}},
