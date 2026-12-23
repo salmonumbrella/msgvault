@@ -24,6 +24,21 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
+func newBeeperMessageFixture(t *testing.T, kind, account, chatID string, msg store.Message) (*storeAPIAdapter, *store.Source, int64) {
+	t.Helper()
+	st := testutil.NewTestStore(t)
+	source, err := st.GetOrCreateSource(kind, account)
+	require.NoError(t, err)
+	msg.SourceID = source.ID
+	msg.ConversationID, err = st.EnsureConversation(t.Context(), source.ID, chatID, "Fixture")
+	require.NoError(t, err)
+	id, err := st.UpsertMessage(&msg)
+	require.NoError(t, err)
+	cfg := &config.Config{Data: config.DataConfig{DataDir: t.TempDir()}}
+	require.NoError(t, beeper.SaveToken(cfg.TokensDir(), "fixture"))
+	return &storeAPIAdapter{store: st, config: cfg}, source, id
+}
+
 func TestBeeperMarkRead(t *testing.T) {
 	for _, tc := range []struct {
 		name, code                                                                                                                    string
@@ -56,22 +71,18 @@ func TestBeeperMarkRead(t *testing.T) {
 		{name: "readback failed", failReadback: true, writes: 1, code: "remote_unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st := testutil.NewTestStore(t)
 			kind := "beeper"
 			if tc.gmail {
 				kind = "gmail"
 			}
-			source, err := st.GetOrCreateSource(kind, "account")
-			require.NoError(t, err)
-			conv, err := st.EnsureConversation(t.Context(), source.ID, "chat", "Fixture")
-			require.NoError(t, err)
 			sent := time.Unix(1700000000, 0).UTC()
 			messageID := "message"
 			if tc.unknown {
 				messageID = "msgvault-invalidated:1"
 			}
-			id, err := st.UpsertMessage(&store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: messageID, MessageType: kind, SentAt: sql.NullTime{Time: sent, Valid: true}})
-			require.NoError(t, err)
+			a, source, id := newBeeperMessageFixture(t, kind, "account", "chat", store.Message{
+				SourceMessageID: messageID, MessageType: kind, SentAt: sql.NullTime{Time: sent, Valid: true},
+			})
 			var writes atomic.Int32
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPost {
@@ -131,9 +142,8 @@ func TestBeeperMarkRead(t *testing.T) {
 				assert.NoError(t, json.NewEncoder(w).Encode(state))
 			}))
 			t.Cleanup(provider.Close)
-			cfg := &config.Config{Data: config.DataConfig{DataDir: t.TempDir()}}
+			cfg := a.config
 			cfg.Beeper.URL = provider.URL
-			require.NoError(t, beeper.SaveToken(cfg.TokensDir(), "fixture"))
 			cfg.Beeper.StateWrites = []config.BeeperStateWrite{{SourceID: source.ID, Enabled: true, Allow: []string{"read", "unread"}}}
 			if tc.disabled {
 				cfg.Beeper.StateWrites = nil
@@ -141,7 +151,7 @@ func TestBeeperMarkRead(t *testing.T) {
 			if tc.onlyRead {
 				cfg.Beeper.StateWrites[0].Allow = []string{"read"}
 			}
-			a := &storeAPIAdapter{store: st, config: cfg, beeperStateWrites: snapshotBeeperStateWrites(cfg)}
+			a.beeperStateWrites = snapshotBeeperStateWrites(cfg)
 			grant := &agentgrant.Grant{Sources: []agentgrant.SourceRef{{Type: kind, Identifier: "account"}}}
 			if tc.wrongSource {
 				grant.Sources[0].Identifier = "other"
