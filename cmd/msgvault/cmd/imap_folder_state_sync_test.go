@@ -114,7 +114,7 @@ func TestSaveIMAPFolderStates_ExclusionPreservesPriorState(t *testing.T) {
 	seedObservedIMAPMessages(t, st, src, first)
 	require.NoError(saveIMAPFolderStates(t.Context(), st, src, first, completedIMAPSyncSummary(t, st, src), 0))
 	require.NoError(first.Close())
-	before, err := loadIMAPFolderStates(st, src.ID)
+	before, err := loadIMAPFolderStates(t.Context(), st, src.ID)
 	require.NoError(err)
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET deleted_from_source_at = CURRENT_TIMESTAMP WHERE source_id = ? AND source_message_id = 'Trash|1'`), src.ID)
 	require.NoError(err)
@@ -126,7 +126,7 @@ func TestSaveIMAPFolderStates_ExclusionPreservesPriorState(t *testing.T) {
 	require.Len(labels, 1, "the changed selected mailbox was listed again")
 	seedObservedIMAPMessages(t, st, src, second)
 	require.NoError(saveIMAPFolderStates(t.Context(), st, src, second, completedIMAPSyncSummary(t, st, src), 0))
-	after, err := loadIMAPFolderStates(st, src.ID)
+	after, err := loadIMAPFolderStates(t.Context(), st, src.ID)
 	require.NoError(err)
 	assert.Equal(before, after, "filtered runs retain prior cursors and known UIDs")
 	assert.Equal(2, imapMembershipRowCount(t, st, src.ID))
@@ -240,7 +240,7 @@ func TestSaveIMAPFolderStates_CleanRunPersists(t *testing.T) {
 	require.NoError(saveIMAPFolderStates(
 		t.Context(), st, src, client, completedIMAPSyncSummary(t, st, src), 0))
 
-	loaded, err := loadIMAPFolderStates(st, src.ID)
+	loaded, err := loadIMAPFolderStates(t.Context(), st, src.ID)
 	require.NoError(err)
 	assert.Equal(t, map[string]imaplib.FolderState{
 		"INBOX": {
@@ -277,7 +277,7 @@ func TestSaveIMAPFolderStates_SupersededGenerationCannotOverwriteNewerRun(t *tes
 		t.Context(), st, src, client, &gmail.SyncSummary{SyncRunID: oldRunID}, 0)
 	require.ErrorIs(err, store.ErrSyncRunSuperseded)
 
-	loaded, err := loadIMAPFolderStates(st, src.ID)
+	loaded, err := loadIMAPFolderStates(t.Context(), st, src.ID)
 	require.NoError(err)
 	assert.Equal(map[string]imaplib.FolderState{
 		"Prior": {
@@ -303,7 +303,7 @@ func TestSaveIMAPFolderStates_ErrorsBlockPersistence(t *testing.T) {
 	require.NoError(saveIMAPFolderStates(
 		t.Context(), st, src, client, &gmail.SyncSummary{Errors: 1}, 0))
 
-	loaded, err := loadIMAPFolderStates(st, src.ID)
+	loaded, err := loadIMAPFolderStates(t.Context(), st, src.ID)
 	require.NoError(err)
 	assert.Equal(t, map[string]imaplib.FolderState{
 		"prior": {UIDValidity: 7, UIDNext: 9, HighestModSeq: 11, KnownUIDs: []uint32{}},
@@ -323,7 +323,7 @@ func TestSaveIMAPFolderStates_InterruptionBlocksPersistence(t *testing.T) {
 	cancel()
 	require.NoError(saveIMAPFolderStates(ctx, st, src, client, &gmail.SyncSummary{}, 0))
 
-	loaded, err := loadIMAPFolderStates(st, src.ID)
+	loaded, err := loadIMAPFolderStates(t.Context(), st, src.ID)
 	require.NoError(err)
 	assert.Empty(t, loaded, "an interrupted run must leave durable incremental state untouched")
 }
@@ -340,7 +340,7 @@ func TestSaveIMAPFolderStates_ResumedRunBlocksPersistence(t *testing.T) {
 	require.NoError(saveIMAPFolderStates(
 		t.Context(), st, src, client, &gmail.SyncSummary{WasResumed: true}, 0))
 
-	loaded, err := loadIMAPFolderStates(st, src.ID)
+	loaded, err := loadIMAPFolderStates(t.Context(), st, src.ID)
 	require.NoError(err)
 	assert.Empty(t, loaded, "a resumed run must not publish a partial membership snapshot")
 }
@@ -356,7 +356,7 @@ func TestSaveIMAPFolderStates_LimitTruncationBlocksPersistence(t *testing.T) {
 	require.NoError(saveIMAPFolderStates(
 		t.Context(), st, src, client, &gmail.SyncSummary{MessagesFound: 3}, 3))
 
-	loaded, err := loadIMAPFolderStates(st, src.ID)
+	loaded, err := loadIMAPFolderStates(t.Context(), st, src.ID)
 	require.NoError(err)
 	assert.Empty(t, loaded, "a --limit-truncated run must not advance folder high water marks")
 }
@@ -373,7 +373,7 @@ func TestSaveIMAPFolderStates_BelowLimitStillBlocksPersistence(t *testing.T) {
 	require.NoError(saveIMAPFolderStates(
 		t.Context(), st, src, client, &gmail.SyncSummary{MessagesFound: 1}, 3))
 
-	loaded, err := loadIMAPFolderStates(st, src.ID)
+	loaded, err := loadIMAPFolderStates(t.Context(), st, src.ID)
 	require.NoError(err)
 	assert.Empty(t, loaded,
 		"any nonzero --limit must leave durable incremental state untouched")
@@ -389,7 +389,7 @@ func TestSaveIMAPFolderStates_NonIMAPClientIsNoOp(t *testing.T) {
 	require.NoError(saveIMAPFolderStates(
 		t.Context(), st, src, notIMAP, &gmail.SyncSummary{}, 0))
 
-	loaded, err := loadIMAPFolderStates(st, src.ID)
+	loaded, err := loadIMAPFolderStates(t.Context(), st, src.ID)
 	require.NoError(err)
 	assert.Empty(t, loaded)
 }
@@ -555,7 +555,7 @@ func TestSaveIMAPFolderStates_UnmappableObservationRollsBackCursor(t *testing.T)
 		t.Context(), st, src, client, completedIMAPSyncSummary(t, st, src), 0)
 	require.Error(err)
 	assert.Contains(t, err.Error(), "resolve IMAP membership")
-	loaded, loadErr := loadIMAPFolderStates(st, src.ID)
+	loaded, loadErr := loadIMAPFolderStates(t.Context(), st, src.ID)
 	require.NoError(loadErr)
 	assert.Empty(t, loaded)
 }
@@ -614,7 +614,7 @@ func TestSaveIMAPFolderStates_StoreRoundTripValues(t *testing.T) {
 			Mailbox: "INBOX", UIDValidity: 42, UID: 7, SourceMessageID: "INBOX|7",
 		}},
 	}}))
-	loaded, err := loadIMAPFolderStates(st, src.ID)
+	loaded, err := loadIMAPFolderStates(t.Context(), st, src.ID)
 	require.NoError(err)
 	assert.Equal(t, map[string]imaplib.FolderState{
 		"INBOX": {
@@ -698,7 +698,7 @@ func TestSaveIMAPFolderStates_MessageGoneMidRunStillPersists(t *testing.T) {
 	require.NoError(saveIMAPFolderStates(
 		t.Context(), st, src, client, completedIMAPSyncSummary(t, st, src), 0))
 
-	loaded, err := loadIMAPFolderStates(st, src.ID)
+	loaded, err := loadIMAPFolderStates(t.Context(), st, src.ID)
 	require.NoError(err)
 	require.Contains(loaded, "INBOX")
 	assert.Equal(t, []uint32{1}, loaded["INBOX"].KnownUIDs)
@@ -1027,4 +1027,124 @@ func TestApplyIMAPMailboxDeltas_SettlesFailuresInDeletedMailbox(t *testing.T) {
 	items, err := st.ListUnresolvedSyncItemErrors(t.Context(), src.ID)
 	require.NoError(err)
 	assert.Empty(t, items)
+}
+
+const outlookNotice = "From: \"Microsoft Exchange Server\"\r\nSubject: Retrieval using the IMAP4 protocol failed for the following message:\r\n 1657\r\n\r\nThe server couldn't retrieve the following message:\r\n"
+
+func TestScheduledIMAPRetrievalNotice(t *testing.T) {
+	addr, user := testutil.StartIMAPMemServer(t, map[string]int{"INBOX": 1})
+	testutil.AppendIMAPRawMessage(t, user, "INBOX", []byte(outlookNotice))
+	st, src, _, ctx := scheduledIMAPSyncFixture(t, addr)
+	invocationFromContext(ctx).logger = testDiscardLogger()
+	var firstRun int64
+	for run := range 2 {
+		sum, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
+		require.NoError(t, err)
+		if run == 0 {
+			firstRun = sum.SyncRunID
+		}
+		assert.EqualValues(t, 2-run, sum.MessagesFound)
+		assert.EqualValues(t, 1-run, sum.MessagesAdded)
+		assert.Zero(t, sum.Errors)
+		assert.EqualValues(t, 1, sum.MessagesUndeliverable)
+		items, err := st.ListUnresolvedSyncItemErrors(ctx, src.ID)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.Equal(t, "INBOX|2", items[0].SourceMessageID)
+		assert.Equal(t, firstRun, items[0].SyncRunID)
+		unresolved, err := st.SummarizeUnresolved(ctx, src.ID)
+		require.NoError(t, err)
+		require.Len(t, unresolved.Groups, 1)
+		assert.Equal(t, store.UnresolvedCauseDownload, unresolved.Groups[0].Cause)
+		assert.Equal(t, 1, imapMembershipRowCount(t, st, src.ID))
+	}
+}
+
+func TestScheduledIMAPNoticeRecovery(t *testing.T) {
+	addr, restore := testutil.StartIMAPMemServerWithSubstitute(t, []byte(outlookNotice))
+	st, src, _, ctx := scheduledIMAPSyncFixture(t, addr)
+	invocationFromContext(ctx).logger = testDiscardLogger()
+	first, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, first.MessagesUndeliverable)
+	restore()
+	next, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, next.MessagesAdded)
+	assert.Zero(t, next.MessagesUndeliverable)
+	unresolved, err := st.SummarizeUnresolved(ctx, src.ID)
+	require.NoError(t, err)
+	assert.Zero(t, unresolved.Messages)
+	states, err := loadIMAPFolderStates(ctx, st, src.ID)
+	require.NoError(t, err)
+	assert.False(t, states["INBOX"].Relist)
+	assert.Equal(t, []uint32{1}, states["INBOX"].KnownUIDs)
+}
+
+func TestScheduledIMAPNoticeExpunge(t *testing.T) {
+	addr, user := testutil.StartIMAPMemServer(t, map[string]int{"INBOX": 1})
+	testutil.AppendIMAPRawMessage(t, user, "INBOX", []byte(outlookNotice))
+	st, src, _, ctx := scheduledIMAPSyncFixture(t, addr)
+	invocationFromContext(ctx).logger = testDiscardLogger()
+	run := func() *gmail.SyncSummary {
+		sum, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
+		require.NoError(t, err)
+		require.Zero(t, sum.Errors)
+		return sum
+	}
+	require.EqualValues(t, 1, run().MessagesAdded)
+	testutil.ExpungeIMAPMessage(t, addr, "INBOX", 1)
+	assert.EqualValues(t, 1, run().MessagesUndeliverable)
+	assert.Equal(t, 1, imapTombstonedMessageCount(t, st, src.ID))
+	testutil.ExpungeIMAPMessage(t, addr, "INBOX", 2)
+	assert.Zero(t, run().MessagesUndeliverable)
+	items, err := st.ListUnresolvedSyncItemErrors(ctx, src.ID)
+	require.NoError(t, err)
+	assert.Empty(t, items)
+}
+
+func TestScheduledIMAPArchivedNotice(t *testing.T) {
+	for _, expunge := range []bool{false, true} {
+		t.Run("expunge="+strconv.FormatBool(expunge), func(t *testing.T) {
+			addr, user := testutil.StartIMAPMemServer(t, map[string]int{"INBOX": 2})
+			testutil.AppendIMAPRawMessage(t, user, "INBOX", []byte(outlookNotice))
+			st, src, _, ctx := scheduledIMAPSyncFixture(t, addr)
+			invocationFromContext(ctx).logger = testDiscardLogger()
+			client := listedIMAPClient(t, addr)
+			seedObservedIMAPMessages(t, st, src, client)
+			require.NoError(t, saveIMAPFolderStates(ctx, st, src, client, completedIMAPSyncSummary(t, st, src), 0))
+			ids, err := st.MessageExistsBatchContext(ctx, src.ID, []string{"INBOX|2", "INBOX|3"})
+			require.NoError(t, err)
+			require.Len(t, ids, 2)
+			const subject = "Retrieval using the IMAP4 protocol failed for the following message: 1657"
+			for key, id := range ids {
+				_, err := st.DB().ExecContext(ctx, st.Rebind("UPDATE messages SET subject = ? WHERE id = ?"), subject, id)
+				require.NoError(t, err)
+				raw := outlookNotice
+				if key == "INBOX|2" {
+					raw = strings.Replace(raw, "Microsoft Exchange Server", "alice@example.com", 1)
+				}
+				require.NoError(t, st.UpsertMessageRaw(id, []byte(raw)))
+			}
+			before, err := st.GetMessage(ids["INBOX|2"])
+			require.NoError(t, err)
+			wantDeleted := 0
+			if expunge {
+				testutil.ExpungeIMAPMessage(t, addr, "INBOX", 1)
+				wantDeleted = 1
+			}
+			sum, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
+			require.NoError(t, err)
+			assert.Zero(t, sum.Errors)
+			assert.EqualValues(t, 1, sum.MessagesUndeliverable)
+			assert.Equal(t, wantDeleted, imapTombstonedMessageCount(t, st, src.ID))
+			after, err := st.GetMessage(ids["INBOX|2"])
+			require.NoError(t, err)
+			assert.Equal(t, before.Subject, after.Subject)
+			assert.Equal(t, before.Labels, after.Labels)
+			remaining, err := st.MessageExistsBatchContext(ctx, src.ID, []string{"INBOX|3"})
+			require.NoError(t, err)
+			assert.Empty(t, remaining)
+		})
+	}
 }

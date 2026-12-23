@@ -5490,6 +5490,9 @@ func runScheduledIMAPSync(ctx context.Context, src *store.Source, s *store.Store
 	if err != nil {
 		return nil, fmt.Errorf("IMAP sync failed: %w", err)
 	}
+	if n := summary.MessagesUndeliverable; n > 0 {
+		logger.Warn("The mail server couldn't deliver some messages. Open them in Outlook or Outlook on the web.", "undeliverable", n)
+	}
 	return summary, nil
 }
 

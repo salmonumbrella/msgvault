@@ -471,8 +471,9 @@ type Checkpoint struct {
 }
 
 // SyncRunItem records an individual item outcome within a sync run.
-// Error items are actionable and count toward SyncRun.ErrorsCount; skipped
-// items record expected churn or work deferred pending new input.
+// Error items are actionable. Undeliverable messages are counted separately
+// from SyncRun.ErrorsCount. Skipped items record expected churn or work
+// deferred pending new input.
 // Resolved items settle earlier acquisition failures once a message is archived.
 type SyncRunItem struct {
 	ID              int64

@@ -184,6 +184,9 @@ type RawMessageBatchResult struct {
 	Err     error
 }
 
+// ErrMessageUndeliverable means the server supplied a notice in place of a live message.
+var ErrMessageUndeliverable = errors.New("mail server could not deliver the message")
+
 // ErrMessageGone reports that a message listed earlier in the run was gone from
 // the mailbox when the run tried to fetch it. It is an ordinary race with the
 // mail server, not a failure: the message was moved or deleted, and deletion

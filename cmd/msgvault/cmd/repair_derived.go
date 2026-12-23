@@ -130,7 +130,14 @@ Examples:
 
 // repairDerivedSource runs a source's re-derivation passes, then
 // derives its pending account attribution, printing a summary of each.
-func repairDerivedSource(ctx context.Context, out io.Writer, s *store.Store, src *store.Source) error {
+func repairDerivedSource(ctx context.Context, out io.Writer, s *store.Store, src *store.Source) (retErr error) {
+	if src.SourceType == sourceTypeIMAP {
+		execution, err := s.AcquireSyncExecutionContext(ctx, src.ID)
+		if err != nil {
+			return err
+		}
+		defer func() { retErr = errors.Join(retErr, execution.Release()) }()
+	}
 	label := src.SourceType + "/" + src.Identifier
 	progress := func(msg string) { _, _ = fmt.Fprintf(out, "  %s: %s\n", label, msg) }
 	textSum, err := rederive.Run(ctx, s, src.SourceType, src.Identifier, src.ID, progress)

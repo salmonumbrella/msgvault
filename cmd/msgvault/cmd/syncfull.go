@@ -407,7 +407,7 @@ func configuredTrustedSentMailboxes(identifier string, cfg *config.Config) []str
 
 // loadIMAPFolderStates returns the saved per-mailbox states in the map
 // form the IMAP client consumes.
-func loadIMAPFolderStates(s *store.Store, sourceID int64) (map[string]imaplib.FolderState, error) {
+func loadIMAPFolderStates(ctx context.Context, s *store.Store, sourceID int64) (map[string]imaplib.FolderState, error) {
 	saved, err := s.GetIMAPFolderStates(sourceID)
 	if err != nil {
 		return nil, err
@@ -416,9 +416,14 @@ func loadIMAPFolderStates(s *store.Store, sourceID int64) (map[string]imaplib.Fo
 	if err != nil {
 		return nil, err
 	}
+	relist, err := s.IMAPFoldersToRelist(ctx, sourceID, knownUIDs)
+	if err != nil {
+		return nil, err
+	}
 	states := make(map[string]imaplib.FolderState, len(saved))
 	for _, st := range saved {
 		states[st.Mailbox] = imaplib.FolderState{
+			Relist:        st.UIDNext == 0 || relist[st.Mailbox],
 			UIDValidity:   st.UIDValidity,
 			UIDNext:       st.UIDNext,
 			HighestModSeq: st.HighestModSeq,
@@ -442,12 +447,13 @@ func imapFolderStateOptions(
 	}
 
 	var opts []imaplib.Option
-	states, err := loadIMAPFolderStates(s, src.ID)
-	if err != nil {
-		repairLogger(logger).Warn("failed to load IMAP folder states", "source", src.Identifier, "error", err)
-	} else if len(states) > 0 {
-		opts = append(opts, imaplib.WithFolderStates(states))
-	}
+	opts = append(opts, imaplib.WithFolderStateLoader(func(ctx context.Context) map[string]imaplib.FolderState {
+		states, err := loadIMAPFolderStates(ctx, s, src.ID)
+		if err != nil {
+			repairLogger(logger).Warn("failed to load IMAP folder states", "source", src.Identifier, "error", err)
+		}
+		return states
+	}))
 	opts = append(opts, imaplib.WithSourceMessageAliasLoader(
 		func(mailbox string, uids []uint32) (map[string]string, error) {
 			return s.GetIMAPSourceMessageAliases(src.ID, mailbox, uids)
@@ -790,6 +796,13 @@ func runFullSync(ctx context.Context, s *store.Store, getOAuthMgr func(ctx conte
 			summary.MessagesFound, summary.MessagesAdded, summary.MessagesSkipped)
 	}
 	fmt.Printf("  Downloaded:    %.2f MB\n", float64(summary.BytesDownloaded)/(1024*1024))
+	if n := summary.MessagesUndeliverable; n > 0 {
+		noun := "messages"
+		if n == 1 {
+			noun = "message"
+		}
+		fmt.Printf("  The mail server couldn't deliver %d %s. Open Outlook or Outlook on the web to read your mail. See https://msgvault.io/docs/troubleshooting/\n", n, noun)
+	}
 	if summary.Errors > 0 {
 		fmt.Printf("  Errors:        %d\n", summary.Errors)
 	}

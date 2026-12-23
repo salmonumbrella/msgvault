@@ -306,9 +306,8 @@ func (s *Store) ExecutePurgeContext(
 }
 
 // purgeMessagesTx permanently deletes every message matching rawTargetSQL that
-// is not retained by a managed draft. Callers must already hold a SQLite
-// maintenance transaction (runMaintenance) and have verified expectedCount
-// against the same predicate inside tx.
+// is not retained by a managed draft. Callers must hold the maintenance gate or the
+// source lock and deletion fence, and supply the expected row count.
 func (s *Store) purgeMessagesTx(
 	ctx context.Context,
 	tx *loggedTx,
@@ -338,7 +337,7 @@ func (s *Store) purgeMessagesTx(
 		return 0, fmt.Errorf("scan conversations affected by message purge: %w", err)
 	}
 
-	if s.FTS5Available() {
+	if !s.IsPostgreSQL() && s.FTS5Available() {
 		if _, err := q.Exec(`
 			DELETE FROM messages_fts
 			WHERE rowid IN (
@@ -438,4 +437,52 @@ func (s *Store) purgeMessagesTx(
 		}
 	}
 	return deleted, nil
+}
+
+// MessageIDsBySubjectPrefix finds candidates for verification against the original MIME.
+func (s *Store) MessageIDsBySubjectPrefix(ctx context.Context, sourceID int64, prefix string) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM messages WHERE source_id = ? AND subject LIKE ? ORDER BY id`, sourceID, prefix+"%")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	return scanInt64Rows(rows)
+}
+
+// PurgeIMAPNotices removes verified notices under the source sync lock.
+// Force a UID listing even if another message disappeared before the upgrade.
+func (s *Store) PurgeIMAPNotices(ctx context.Context, sourceID int64, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	var evidence []int64
+	err := s.withTxContext(ctx, func(tx *loggedTx) error {
+		if err := s.fenceMessageDeleteTx(ctx, tx); err != nil {
+			return err
+		}
+		folders := make(map[string]bool)
+		for _, id := range ids {
+			mailboxes, err := s.imapMembershipMailboxes(ctx, tx, sourceID, id)
+			if err != nil {
+				return err
+			}
+			for _, mailbox := range mailboxes {
+				folders[mailbox] = true
+			}
+		}
+		for mailbox := range folders {
+			if _, err := tx.ExecContext(ctx, `UPDATE imap_folder_state SET uidnext = 0 WHERE source_id = ? AND mailbox = ?`, sourceID, mailbox); err != nil {
+				return err
+			}
+		}
+		predicate := "messages.source_id = ? AND messages.id IN (" + sqlPlaceholders(len(ids)) + ")"
+		_, err := s.purgeMessagesTx(ctx, tx, predicate, appendInt64Args([]any{sourceID}, ids), int64(len(ids)), &evidence)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	// Refresh derived evidence even if cancellation followed the commit.
+	s.refreshRemovedSourceEvidence(context.WithoutCancel(ctx), evidence)
+	return nil
 }

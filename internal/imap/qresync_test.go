@@ -426,10 +426,12 @@ func TestListMessagesQresyncUIDValidityMismatchResetsWithFullEnumeration(t *test
 func TestListMessagesQresyncFallsBackWithoutCompleteEligibility(t *testing.T) {
 	tests := []struct {
 		name          string
+		relist        bool
 		capabilities  string
 		priorModSeq   uint64
 		currentModSeq uint64
 	}{
+		{name: "unsaved UID", relist: true, capabilities: "IMAP4rev1 ENABLE QRESYNC CONDSTORE", priorModSeq: 10, currentModSeq: 20},
 		{name: "missing QRESYNC", capabilities: "IMAP4rev1 ENABLE CONDSTORE", priorModSeq: 10, currentModSeq: 20},
 		{name: "missing ENABLE", capabilities: "IMAP4rev1 QRESYNC CONDSTORE", priorModSeq: 10, currentModSeq: 20},
 		{name: "zero saved modseq", capabilities: "IMAP4rev1 ENABLE QRESYNC CONDSTORE", currentModSeq: 20},
@@ -446,7 +448,7 @@ func TestListMessagesQresyncFallsBackWithoutCompleteEligibility(t *testing.T) {
 				searchUIDs:    []imapv2.UID{1, 2, 3},
 			})
 			client := newQresyncTestClient(t, addr, map[string]FolderState{
-				"INBOX": {UIDValidity: 77, UIDNext: 4, HighestModSeq: tt.priorModSeq, KnownUIDs: []uint32{1, 2, 3}},
+				"INBOX": {Relist: tt.relist, UIDValidity: 77, UIDNext: 4, HighestModSeq: tt.priorModSeq, KnownUIDs: []uint32{1, 2, 3}},
 			})
 
 			assert.Equal([]string{"INBOX|1", "INBOX|2", "INBOX|3"}, listQresyncMessages(t, client))

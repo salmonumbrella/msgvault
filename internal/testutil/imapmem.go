@@ -167,8 +167,9 @@ type missingUIDSession struct {
 // missingUIDConfig is shared by every session the server opens, so the UID can
 // be hidden after one run has already fetched it.
 type missingUIDConfig struct {
-	mailbox string
-	uid     imap.UID
+	substitute atomic.Pointer[[]byte]
+	mailbox    string
+	uid        imap.UID
 	// hideRemaining is negative to hide the UID from every FETCH, zero to hide
 	// it from none, and positive to hide it from that many more responses.
 	hideRemaining atomic.Int64
@@ -227,6 +228,22 @@ func (s *missingUIDSession) Fetch(
 	uids, static := uidSet.Nums()
 	if !static {
 		return fetch(numSet)
+	}
+	// The substitution fixture has just one message, whose sequence number is 1.
+	if raw := s.config.substitute.Load(); raw != nil && len(options.BodySection) == 1 && options.BodySection[0].Specifier == "" {
+		msg := w.CreateMessage(1)
+		msg.WriteUID(s.config.uid)
+		msg.WriteFlags(nil)
+		msg.WriteInternalDate(time.Now())
+		msg.WriteRFC822Size(int64(len(*raw)))
+		body := msg.WriteBodySection(options.BodySection[0], int64(len(*raw)))
+		if _, err := body.Write(*raw); err != nil {
+			return err
+		}
+		if err := body.Close(); err != nil {
+			return err
+		}
+		return msg.Close()
 	}
 	// Spend the budget only once the response is known to be one that would
 	// have carried the UID, so a one-shot omission is not used up elsewhere.
@@ -291,6 +308,16 @@ func (s *missingUIDSession) Search(
 	}
 	filtered.All = kept
 	return &filtered, nil
+}
+
+// StartIMAPMemServerWithSubstitute serves a replacement body for INBOX|1
+// until the returned function restores the original message at the same UID.
+func StartIMAPMemServerWithSubstitute(t *testing.T, raw []byte) (string, func()) {
+	t.Helper()
+	config := &missingUIDConfig{mailbox: "INBOX", uid: 1}
+	config.substitute.Store(&raw)
+	addr, _ := startIMAPMemServer(t, map[string]int{"INBOX": 1}, nil, "", 0, "", config)
+	return addr, func() { config.substitute.Store(nil) }
 }
 
 // StartIMAPMemServerWithMissingUID runs an in-memory IMAP server that can

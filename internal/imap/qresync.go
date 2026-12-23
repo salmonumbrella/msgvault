@@ -65,7 +65,7 @@ func (c *Client) qresyncBaselinePresent(mailboxes []string) bool {
 }
 
 func (c *Client) qresyncEligible(prior, current FolderState) bool {
-	return prior.UIDValidity != 0 &&
+	return !prior.Relist && prior.UIDValidity != 0 &&
 		prior.UIDNext != 0 &&
 		current.UIDValidity != 0 &&
 		current.UIDNext != 0 &&

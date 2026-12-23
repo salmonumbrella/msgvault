@@ -70,7 +70,7 @@ func TestIMAPLegacyMessageIDFullSyncPersistsMemberships(t *testing.T) {
 				storedRaw, err := st.GetMessageRaw(allMailID)
 				require.NoError(err)
 				assert.Equal(raw, storedRaw)
-				states, err := loadIMAPFolderStates(st, source.ID)
+				states, err := loadIMAPFolderStates(t.Context(), st, source.ID)
 				require.NoError(err)
 				assert.Len(states, 2)
 				require.NoError(client.Close())
