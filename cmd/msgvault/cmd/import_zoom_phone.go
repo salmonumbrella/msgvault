@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -55,8 +54,7 @@ func runImportZoomPhone(cmd *cobra.Command, owner string) error {
 	_, _ = fmt.Fprintf(out, "Zoom Phone calls: %d new, %d already archived, %d skipped\n", summary.New, summary.Existing, summary.Skipped)
 	if summary.SourceID != 0 {
 		// Refresh identities and cache for calls committed before a failure or cancellation.
-		cleanupCtx := context.WithoutCancel(ctx)
-		err = errors.Join(err, runExportPostImportMigrations(cleanupCtx, out, st, summary.SourceID, false, state), rebuildCacheAfterWrite(cleanupCtx, state.cfg.DatabaseDSN(), state))
+		err = errors.Join(err, runExportPostImportMigrations(ctx, out, st, summary.SourceID, false, state), rebuildCacheAfterWrite(ctx, state.cfg.DatabaseDSN(), state))
 	}
 	return err
 }

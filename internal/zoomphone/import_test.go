@@ -112,6 +112,7 @@ func TestZoomPhoneTalkTime(t *testing.T) {
 		{"picked_up", "", "", 125}, {"connected", "", "outgoing", 125},
 		{"missed", "", "", 0}, {"voicemail", "", "", 0}, {"answered_by_other", "", "", 0},
 		{"answered", "answered_by_other", "", 0}, {"answered", "", "monitor", 0},
+		{"answered", "", "barge", 0}, {"answered", "", "conference_barge", 0}, {"answered", "", "takeover", 0},
 		{"answered", "", "listen", 0}, {"answered", "", "whisper", 0},
 	} {
 		e := element{Result: tc.result, Reason: tc.reason, Event: tc.event, Talk: 125}
@@ -124,6 +125,10 @@ func TestZoomPhonePeopleAndTiers(t *testing.T) {
 	src, err := st.GetOrCreateSource("zoom_phone", owner)
 	require.NoError(t, err)
 	require.NoError(t, st.AddAccountIdentity(src.ID, owner, "manual"))
+	participant, err := st.EnsureParticipantByPhone(t.Context(), "+12025550101", "Ana", store.PhoneIdentifierType)
+	require.NoError(t, err)
+	person, _, err := st.CreatePersonFromParticipant(participant)
+	require.NoError(t, err)
 	now := time.Now().UTC()
 	var calls []string
 	for i, peer := range []string{
@@ -133,6 +138,9 @@ func TestZoomPhonePeopleAndTiers(t *testing.T) {
 		`"caller_did_number":"+12025550102"`,
 		`"caller_did_number":"+12025550101","caller_email":"ANA@example.com"`,
 		`"caller_did_number":"5550101"`,
+		`"caller_did_number":"+12025550103","caller_email":"ANA@example.com"`,
+		`"caller_did_number":"+12025550101","caller_email":"ANA@example.com"`,
+		`"caller_did_number":"+12025550104","caller_email":"ANA@example.com"`,
 	} {
 		direction := "inbound"
 		if i == 1 {
@@ -153,7 +161,7 @@ func TestZoomPhonePeopleAndTiers(t *testing.T) {
 	})
 	summary, err := client.Import(t.Context(), st, owner, now)
 	require.NoError(t, err)
-	require.Equal(t, 6, summary.New)
+	require.Equal(t, 9, summary.New)
 	rows, err := st.SourceMessageMetadata(t.Context(), src.ID)
 	require.NoError(t, err)
 	get := func(key string) *store.APIMessage {
@@ -164,26 +172,72 @@ func TestZoomPhonePeopleAndTiers(t *testing.T) {
 	ana := get("0")
 	require.Equal(t, "+12025550101", ana.FromPhone)
 	assert.Equal(t, "+12025550102", get("3").FromPhone)
-	assert.Equal(t, "ana@example.com", get("4").FromEmail)
+	assert.Equal(t, ana.FromPhone, get("4").FromPhone)
+	for _, id := range []string{"6", "7", "8"} {
+		assert.Equal(t, "ana@example.com", get(id).FromEmail)
+	}
 	assert.Empty(t, get("5").FromPhone)
 	assert.Equal(t, owner, get("1").FromEmail)
-	participant, err := st.EnsureParticipantByPhone(t.Context(), ana.FromPhone, "Ana", store.PhoneIdentifierType)
-	require.NoError(t, err)
-	person, _, err := st.CreatePersonFromParticipant(participant)
-	require.NoError(t, err)
 	projector, err := activity.NewProjector(st, activity.Options{Timezone: "UTC", BatchSize: 500, MaxDirectCounterparts: 25})
 	require.NoError(t, err)
 	_, err = projector.RunOnce(t.Context())
 	require.NoError(t, err)
 	explanation, err := st.ExplainPersonTierContext(t.Context(), person.ID, store.PersonTierOptions{Config: persontiers.DefaultConfig()})
 	require.NoError(t, err)
-	assert.Equal(t, 2, explanation.Signals.CallsLong)
+	assert.Equal(t, 3, explanation.Signals.CallsLong)
 }
 
-func TestZoomPhoneMissingElements(t *testing.T) {
-	client := fakeClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprint(w, `{"total_records":1,"call_logs":[{}]}`)
+func TestZoomPhoneFailedFirstPage(t *testing.T) {
+	st := storetest.New(t).Store
+	for _, body := range []string{`{}`, `{"total_records":1,"call_logs":[{}]}`, `{"call_elements":[42]}`, `{"call_elements":[],"total_records":1}`} {
+		client := fakeClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprint(w, body)
+		})
+		summary, err := client.Import(t.Context(), st, owner, time.Now())
+		require.Error(t, err, body)
+		assert.Zero(t, summary.SourceID)
+	}
+	sources, err := st.ListSourcesContext(t.Context(), "zoom_phone")
+	require.NoError(t, err)
+	assert.Empty(t, sources)
+}
+
+func TestZoomPhoneEmptyFinalPage(t *testing.T) {
+	for _, first := range []string{`[]`, `[{}]`} {
+		st := storetest.New(t).Store
+		client := fakeClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("next_page_token") == "" {
+				_, _ = fmt.Fprintf(w, `{"total_records":1,"call_elements":%s,"next_page_token":"last"}`, first)
+			} else {
+				_, _ = fmt.Fprint(w, `{"call_elements":[]}`)
+			}
+		})
+		_, err := client.Import(t.Context(), st, owner, time.Now())
+		if first == "[]" {
+			require.ErrorContains(t, err, "no call elements")
+		} else {
+			require.NoError(t, err)
+		}
+	}
+}
+
+func TestZoomPhoneRateLimitAndStart(t *testing.T) {
+	st := storetest.New(t).Store
+	now := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	attempts := 0
+	client := fakeClient(t, func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		if attempts <= 2 {
+			assert.Equal(t, "2026-02-10T12:05:00Z", r.URL.Query().Get("from"))
+		}
+		if attempts == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"total_records":0}`)
 	})
-	_, err := client.fetch(t.Context(), nil)
-	require.ErrorContains(t, err, "HTTP 200")
+	_, err := client.Import(t.Context(), st, owner, now)
+	require.NoError(t, err)
+	assert.Equal(t, 8, attempts)
 }

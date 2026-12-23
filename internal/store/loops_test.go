@@ -140,7 +140,7 @@ func TestLoopConversationWalksNewestFirstAcrossPages(t *testing.T) {
 	assertions.Equal("list.example.test", got[2].ListID)
 }
 
-func TestLoopWalkExcludesUnsentReplies(t *testing.T) {
+func TestLoopWalkExcludesUnsentRepliesAndCalls(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	f := storetest.New(t)
@@ -162,12 +162,13 @@ func TestLoopWalkExcludesUnsentReplies(t *testing.T) {
 	}{
 		{"sms", "Can you send the contract?", friend, false},
 		{"sms", "Draft reply", owner, true},
+		{store.MessageTypeZoomPhoneCall, "Outbound call", owner, true},
 	} {
 		id, err := f.Store.PersistMessageContext(t.Context(), &store.MessagePersistData{
 			Message: &store.Message{SourceID: source.ID, ConversationID: conversation, MessageType: message.kind,
 				SourceMessageID: strconv.Itoa(i), SenderID: sql.NullInt64{Int64: message.sender, Valid: true}, IsFromMe: message.fromMe,
 				SentAt: sql.NullTime{Time: loopAgo(time.Duration(5-i) * loopDay), Valid: true},
-				IsSent: sql.NullBool{Bool: i == 0, Valid: true}},
+				IsSent: sql.NullBool{Bool: i != 1, Valid: true}},
 			BodyText: sql.NullString{String: message.body, Valid: true},
 		})
 		require.NoError(err)
@@ -183,7 +184,7 @@ func TestLoopWalkExcludesUnsentReplies(t *testing.T) {
 			ids = append(ids, message.ID)
 		}
 	}
-	assert.Equal([]int64{question}, ids, "the store walk excludes unsent drafts")
+	assert.Equal([]int64{question}, ids, "the store walk excludes unsent drafts and calls")
 }
 
 func TestLoopWalkKeepsSentCopiesThatRetainDraftEvidence(t *testing.T) {

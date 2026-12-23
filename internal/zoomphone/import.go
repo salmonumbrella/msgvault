@@ -37,7 +37,11 @@ type element struct {
 }
 
 func (e element) seconds() int {
-	if e.Reason != "" || e.Event == "monitor" || e.Event == "listen" || e.Event == "whisper" {
+	if e.Reason != "" {
+		return 0
+	}
+	switch e.Event {
+	case "monitor", "listen", "whisper", "barge", "conference_barge", "takeover":
 		return 0
 	}
 	switch e.Result {
@@ -47,31 +51,44 @@ func (e element) seconds() int {
 	return 0
 }
 
-func (e element) peer() (store.ParticipantPersistData, string) {
+func (e element) peer(ctx context.Context, st *store.Store) (store.ParticipantPersistData, string, error) {
 	name, email, number := e.CallerName, e.CallerEmail, e.CallerNumber
 	if e.Direction == "outbound" {
 		name, email, number = e.CalleeName, e.CalleeEmail, e.CalleeNumber
 	}
 	p := store.ParticipantPersistData{DisplayName: name}
-	if addr, err := apiimport.NormalizeEmail("email", email); err == nil {
+	addr, _ := apiimport.NormalizeEmail("email", email)
+	phone, _ := apiimport.NormalizePhone("phone", number)
+	if addr != "" && phone != "" {
+		phoneID, err := st.PhoneParticipantContext(ctx, phone)
+		if err != nil {
+			return p, "", err
+		}
+		if phoneID != 0 {
+			emailID, err := st.EmailParticipantContext(ctx, addr)
+			if err != nil {
+				return p, "", err
+			}
+			if emailID == 0 {
+				addr = ""
+			}
+		}
+	}
+	if addr != "" {
 		p.EmailAddress = addr
 		p.Domain = mime.ExtractDomain(addr)
-		return p, addr
+		return p, addr, nil
 	}
-	if phone, err := apiimport.NormalizePhone("phone", number); err == nil {
+	if phone != "" {
 		p.PhoneNumber = phone
-		return p, phone
+		return p, phone, nil
 	}
-	return p, ""
+	return p, "", nil
 }
 
 func (c *Client) Import(ctx context.Context, st *store.Store, owner string, now time.Time) (Summary, error) {
-	src, err := st.GetOrCreateSourceContext(ctx, "zoom_phone", owner)
-	if err != nil {
-		return Summary{}, err
-	}
-	summary := Summary{SourceID: src.ID}
-	err = c.history(ctx, now, func(raw []jsontext.Value) error {
+	var summary Summary
+	err := c.history(ctx, now, func(raw []jsontext.Value) error {
 		calls := make([]element, len(raw))
 		ids := make([]string, len(raw))
 		for i := range raw {
@@ -80,7 +97,14 @@ func (c *Client) Import(ctx context.Context, st *store.Store, owner string, now 
 			}
 			ids[i] = calls[i].ID
 		}
-		existing, err := st.MessageExistsBatchContext(ctx, src.ID, ids)
+		if summary.SourceID == 0 {
+			src, err := st.GetOrCreateSourceContext(ctx, "zoom_phone", owner)
+			if err != nil {
+				return err
+			}
+			summary.SourceID = src.ID
+		}
+		existing, err := st.MessageExistsBatchContext(ctx, summary.SourceID, ids)
 		if err != nil {
 			return err
 		}
@@ -90,7 +114,7 @@ func (c *Client) Import(ctx context.Context, st *store.Store, owner string, now 
 				summary.Skipped++
 				continue
 			}
-			id, err := e.persist(ctx, st, src.ID, owner, start, raw[i])
+			id, err := e.persist(ctx, st, summary.SourceID, owner, start, raw[i])
 			if err != nil {
 				return err
 			}
@@ -103,12 +127,18 @@ func (c *Client) Import(ctx context.Context, st *store.Store, owner string, now 
 		}
 		return nil
 	})
+	if summary.SourceID == 0 {
+		return summary, err
+	}
 	// Refresh committed calls even after a page failure or cancellation.
-	return summary, errors.Join(err, st.RecomputeConversationStatsContext(context.WithoutCancel(ctx), src.ID))
+	return summary, errors.Join(err, st.RecomputeConversationStatsContext(context.WithoutCancel(ctx), summary.SourceID))
 }
 
 func (e element) persist(ctx context.Context, st *store.Store, sourceID int64, owner string, start time.Time, raw []byte) (int64, error) {
-	peer, key := e.peer()
+	peer, key, err := e.peer(ctx, st)
+	if err != nil {
+		return 0, err
+	}
 	participants := []store.ParticipantPersistData{{EmailAddress: owner, Domain: mime.ExtractDomain(owner)}}
 	title := key
 	conversation := "peer:" + key

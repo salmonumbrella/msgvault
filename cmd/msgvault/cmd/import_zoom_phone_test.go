@@ -47,7 +47,7 @@ func TestImportZoomPhone(t *testing.T) {
 		logs := captureStderrDuring(t, func() { err = command.Execute() })
 		return output.String() + logs, err
 	}
-	_, err := run()
+	_, err := run([]string{}...)
 	require.ErrorContains(t, err, "--account-email")
 	args := []string{"--account-email", "owner@example.com"}
 	_, err = run(args...)
