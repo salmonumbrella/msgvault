@@ -245,11 +245,17 @@ func TestScopedPersonIdentitiesRequireExactSourceEvidence(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.NoError(t, st.ReplaceMessageRecipientSetContext(ctx, msg, store.RecipientSet{Type: "to", ParticipantIDs: []int64{pid}, EmailAddresses: []string{"PÚBLIC@example.test"}}))
-	extraMsg, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: granted.ID, SourceMessageID: "extra-evidence", MessageType: "email"})
+	conversation, err := st.EnsureConversation(ctx, granted.ID, "extra-thread", "Synthetic")
+	require.NoError(t, err)
+	extraMsg, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: granted.ID, ConversationID: conversation, SourceMessageID: "extra-evidence", MessageType: "email"})
 	require.NoError(t, err)
 	require.NoError(t, st.ReplaceMessageRecipientSetContext(ctx, extraMsg, store.RecipientSet{Type: "to", ParticipantIDs: []int64{pid}, EmailAddresses: []string{"recipient-only@example.test"}}))
 	_, err = st.RecordContactObservationContext(ctx, pid, store.ParticipantContactObservationInput{SourceID: &granted.ID, AddressKind: store.ContactAddressEmail, OriginalValue: "observation-only@example.test", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceArchiveObservation}})
 	require.NoError(t, err)
+	for _, provenance := range []store.Provenance{store.ProvenanceUser, store.ProvenanceCardDAVImport, store.ProvenanceVCardImport} {
+		_, err = st.RecordContactObservationContext(ctx, pid, store.ParticipantContactObservationInput{SourceID: &granted.ID, AddressKind: store.ContactAddressEmail, OriginalValue: string(provenance) + "@example.test", Envelope: store.ValueEnvelopeInput{Source: provenance}})
+		require.NoError(t, err)
+	}
 	for sourceID, value := range map[int64]string{granted.ID: "OBSERVÉD@example.test", other.ID: "hidden@example.test"} {
 		_, err = st.RecordContactObservationContext(ctx, pid, store.ParticipantContactObservationInput{
 			SourceID: &sourceID, AddressKind: store.ContactAddressEmail, OriginalValue: value, Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceArchiveObservation},
@@ -279,6 +285,14 @@ func TestScopedPersonIdentitiesRequireExactSourceEvidence(t *testing.T) {
 	person, _, err := st.CreatePersonFromParticipantContext(ctx, pid)
 	require.NoError(t, err)
 	adapter := &storeAPIAdapter{store: st}
+	curatedParticipant, err := st.EnsureParticipant("curated-person@example.test", "Curated", "example.test")
+	require.NoError(t, err)
+	curatedPerson, _, err := st.CreatePersonFromParticipantContext(ctx, curatedParticipant)
+	require.NoError(t, err)
+	_, err = st.RecordContactObservationContext(ctx, curatedParticipant, store.ParticipantContactObservationInput{SourceID: &granted.ID, AddressKind: store.ContactAddressEmail, OriginalValue: "curated-person@example.test", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
+	require.NoError(t, err)
+	_, err = st.GetPersonContext(sourcescope.WithSourceIDs(ctx, []int64{granted.ID}), curatedPerson.ID)
+	require.Error(t, err)
 	rows, err := adapter.ListPersonIdentitiesContext(sourcescope.WithSourceIDs(ctx, []int64{granted.ID}), person.ID)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []api.PersonIdentity{

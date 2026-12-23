@@ -1450,3 +1450,118 @@ func TestAgentPersonRead(t *testing.T) {
 	get(empty, profilePath+"/identities", 404)
 	assert.JSONEq(t, `{"people":[]}`, get(empty, "/directory", 200).Body.String())
 }
+
+func TestAgentPersonReadSourceMergeMessageParity(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	into, err := st.GetOrCreateSource("gmail", "destination@example.test")
+	require.NoError(t, err)
+	from, err := st.GetOrCreateSource("gmail", "retired@example.test")
+	require.NoError(t, err)
+	sender, err := st.EnsureParticipant("sender@example.test", "Sender", "example.test")
+	require.NoError(t, err)
+	visibleRecipient, err := st.EnsureParticipant("visible@example.test", "Visible", "example.test")
+	require.NoError(t, err)
+	hiddenRecipient, err := st.EnsureParticipant("hidden@example.test", "Hidden", "example.test")
+	require.NoError(t, err)
+	roster, err := st.EnsureParticipant("roster@example.test", "Roster", "example.test")
+	require.NoError(t, err)
+	deletedRecipient, err := st.EnsureParticipant("deleted@example.test", "Deleted", "example.test")
+	require.NoError(t, err)
+	deletedPerson, _, err := st.CreatePersonFromParticipantContext(ctx, deletedRecipient)
+	require.NoError(t, err)
+	visiblePerson, _, err := st.CreatePersonFromParticipantContext(ctx, sender)
+	require.NoError(t, err)
+	hiddenPerson, _, err := st.CreatePersonFromParticipantContext(ctx, hiddenRecipient)
+	require.NoError(t, err)
+	rosterPerson, _, err := st.CreatePersonFromParticipantContext(ctx, roster)
+	require.NoError(t, err)
+	add := func(sourceID, recipient int64, providerID string) (int64, int64) {
+		t.Helper()
+		conversation, err := st.EnsureConversationWithType(sourceID, "thread-example", "email_thread", "Example")
+		require.NoError(t, err)
+		id, err := st.UpsertMessage(&store.Message{SourceID: sourceID, ConversationID: conversation, SourceMessageID: providerID,
+			RFC822MessageID: sql.NullString{String: "<shared@example.test>", Valid: true}, MessageType: "email",
+			SenderID: sql.NullInt64{Int64: sender, Valid: true}, SentAt: sql.NullTime{Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true},
+			Subject: sql.NullString{String: "Example", Valid: true}})
+		require.NoError(t, err)
+		require.NoError(t, st.UpsertMessageBody(id, sql.NullString{String: "same body", Valid: true}, sql.NullString{}))
+		require.NoError(t, st.ReplaceMessageRecipientSetContext(ctx, id, store.RecipientSet{Type: "to", ParticipantIDs: []int64{recipient}, EmailAddresses: []string{"recipient@example.test"}}))
+		return id, conversation
+	}
+	live, _ := add(into.ID, visibleRecipient, "live")
+	deletedConversation, err := st.EnsureConversationWithType(into.ID, "deleted-thread", "email_thread", "Deleted")
+	require.NoError(t, err)
+	deleted, err := st.UpsertMessage(&store.Message{SourceID: into.ID, ConversationID: deletedConversation, SourceMessageID: "deleted", MessageType: "email"})
+	require.NoError(t, err)
+	require.NoError(t, st.ReplaceMessageRecipientSetContext(ctx, deleted, store.RecipientSet{Type: "to", ParticipantIDs: []int64{deletedRecipient}, EmailAddresses: []string{"deleted@example.test"}}))
+	require.NoError(t, st.EnsureConversationParticipant(deletedConversation, deletedRecipient, "member"))
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE messages SET deleted_from_source_at=CURRENT_TIMESTAMP WHERE id=?`), deleted)
+	require.NoError(t, err)
+	hidden, oldConversation := add(from.ID, hiddenRecipient, "history")
+	require.NoError(t, st.EnsureConversationParticipant(oldConversation, roster, "member"))
+	merged, err := st.MergeSourcesContext(ctx, store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, merged.DuplicatesHidden)
+
+	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{HomeDir: t.TempDir(), Server: config.ServerConfig{APIKey: "owner", AgentAccess: true, AuthRateLimitRPS: new(0.0)}}, Store: scopedPeopleTestStore{st}, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
+	get := func(token, path string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1"+path, nil)
+		r.Header.Set(apiprotocol.AgentTokenHeader, token)
+		w := httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, r)
+		require.Equal(t, status, w.Code, "%s: %s", path, w.Body.String())
+		return w
+	}
+	for _, tc := range []struct {
+		name          string
+		source        *store.Source
+		liveStatus    int
+		visibleStatus int
+	}{
+		{name: "destination", source: into, liveStatus: 200, visibleStatus: 200},
+		{name: "retired", source: from, liveStatus: 404, visibleStatus: 404},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ref := agentgrant.SourceRef{ID: tc.source.ID, Type: tc.source.SourceType, Identifier: tc.source.Identifier}
+			_, token, _, err := srv.agentGrants.Issue("parity", []agentgrant.Permission{agentgrant.PermissionPersonRead, agentgrant.PermissionMessageRead}, []agentgrant.SourceRef{ref}, time.Time{})
+			require.NoError(t, err)
+			var messages MessageListResponse
+			require.NoError(t, json.Unmarshal(get(token, "/messages", 200).Body.Bytes(), &messages))
+			var messageIDs []int64
+			for _, message := range messages.Messages {
+				messageIDs = append(messageIDs, message.ID)
+			}
+			assert.NotContains(t, messageIDs, hidden)
+			assert.NotContains(t, messageIDs, deleted)
+			if tc.liveStatus == 200 {
+				assert.Contains(t, messageIDs, live)
+			} else {
+				assert.Empty(t, messageIDs)
+			}
+			get(token, fmt.Sprintf("/people/%d", visiblePerson.ID), tc.visibleStatus)
+			get(token, fmt.Sprintf("/people/%d/identities", visiblePerson.ID), tc.visibleStatus)
+			get(token, fmt.Sprintf("/people/%d", hiddenPerson.ID), 404)
+			get(token, fmt.Sprintf("/people/%d/identities", hiddenPerson.ID), 404)
+			get(token, fmt.Sprintf("/people/%d", deletedPerson.ID), 404)
+			get(token, fmt.Sprintf("/people/%d/identities", deletedPerson.ID), 404)
+			var page DirectoryPeopleResponse
+			require.NoError(t, json.Unmarshal(get(token, "/people/directory", 200).Body.Bytes(), &page))
+			var ids []int64
+			for _, person := range page.People {
+				ids = append(ids, person.ID)
+			}
+			assert.NotContains(t, ids, hiddenPerson.ID)
+			assert.NotContains(t, ids, deletedPerson.ID)
+			if tc.name == "destination" {
+				assert.Contains(t, ids, visiblePerson.ID)
+			} else {
+				assert.Empty(t, ids)
+				get(token, fmt.Sprintf("/people/%d", rosterPerson.ID), 404)
+				get(token, fmt.Sprintf("/people/%d/identities", rosterPerson.ID), 404)
+			}
+		})
+	}
+}
