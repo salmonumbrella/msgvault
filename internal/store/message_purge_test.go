@@ -301,13 +301,15 @@ func TestPurgeIMAPNotices(t *testing.T) {
 			{Mailbox: "INBOX", UIDValidity: 17, UID: 1, SourceMessageID: "INBOX|1"},
 			{Mailbox: "INBOX", UIDValidity: 17, UID: 2, SourceMessageID: "INBOX|2"},
 		},
-	}}))
+	}, {Mailbox: "Archive", State: store.IMAPFolderState{Mailbox: "Archive", UIDValidity: 17, UIDNext: 9}}}))
 	require.NoError(t, st.PurgeIMAPNotices(ctx, src.ID, []int64{notice}))
 	states, err := st.GetIMAPFolderStates(src.ID)
 	require.NoError(t, err)
-	require.Len(t, states, 1)
-	assert.Zero(t, states[0].UIDNext)
-	assert.EqualValues(t, 17, states[0].UIDValidity)
+	require.Len(t, states, 2)
+	for _, state := range states {
+		assert.Zero(t, state.UIDNext)
+		assert.EqualValues(t, 17, state.UIDValidity)
+	}
 	known, err := st.GetIMAPKnownUIDs(src.ID)
 	require.NoError(t, err)
 	assert.Equal(t, []uint32{2}, known["INBOX"])

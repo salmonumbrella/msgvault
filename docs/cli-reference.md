@@ -7017,6 +7017,11 @@ The account argument accepts an identifier or a unique display name.
 live destination, before asking for confirmation. The source records preserve
 merge provenance and prevent later imports from recreating a retired account.
 
+It also refuses if `deduplicate` hid a copy of this account's mail in another
+account, even if that account still shows a copy. The error gives one
+`msgvault deduplicate --undo` command covering every dedup run involved. Run it,
+then remove the account again.
+
 Attachment files are removed only when no other account references the same
 content hash. A Discord bot token stays stored while another registered guild
 uses it and is deleted once its last source is removed. The daemon rebuilds the
@@ -7259,12 +7264,8 @@ repair's error output for diagnosis.
 
 Recompute derived text and metadata from stored provider payloads without
 contacting the provider. This command writes immediately, refreshes analytics,
-extracts calendar invites from archived email MIME, and normally leaves raw
-payloads, downloaded media, and sync cursors untouched.
-
-For IMAP accounts, there is one exception. The command permanently deletes
-saved Outlook retrieval-failure notices, including their raw payloads. The
-next sync asks the server for the original messages.
+extracts calendar invites from archived email MIME, and leaves raw payloads,
+downloaded media, and sync cursors untouched.
 
 ```bash
 msgvault repair-derived

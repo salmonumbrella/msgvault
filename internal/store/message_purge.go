@@ -460,20 +460,8 @@ func (s *Store) PurgeIMAPNotices(ctx context.Context, sourceID int64, ids []int6
 		if err := s.fenceMessageDeleteTx(ctx, tx); err != nil {
 			return err
 		}
-		folders := make(map[string]bool)
-		for _, id := range ids {
-			mailboxes, err := s.imapMembershipMailboxes(ctx, tx, sourceID, id)
-			if err != nil {
-				return err
-			}
-			for _, mailbox := range mailboxes {
-				folders[mailbox] = true
-			}
-		}
-		for mailbox := range folders {
-			if _, err := tx.ExecContext(ctx, `UPDATE imap_folder_state SET uidnext = 0 WHERE source_id = ? AND mailbox = ?`, sourceID, mailbox); err != nil {
-				return err
-			}
+		if _, err := tx.ExecContext(ctx, `UPDATE imap_folder_state SET uidnext = 0 WHERE source_id = ?`, sourceID); err != nil {
+			return err
 		}
 		predicate := "messages.source_id = ? AND messages.id IN (" + sqlPlaceholders(len(ids)) + ")"
 		_, err := s.purgeMessagesTx(ctx, tx, predicate, appendInt64Args([]any{sourceID}, ids), int64(len(ids)), &evidence)

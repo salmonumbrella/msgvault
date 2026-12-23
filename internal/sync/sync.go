@@ -1434,6 +1434,11 @@ func (s *Syncer) runWithSyncExecution(
 	}
 	if src != nil {
 		rederive.Heal(ctx, s.logger, s.store, src)
+		if src.SourceType == sourceTypeIMAP {
+			if err := s.removeIMAPNotices(ctx, src); err != nil {
+				s.logger.WarnContext(ctx, "Failed to remove archived Outlook retrieval-failure notices", "source_id", sourceID, "error", err)
+			}
+		}
 	}
 	return run(execution)
 }

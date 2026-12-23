@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/gmail"
 	imaplib "go.kenn.io/msgvault/internal/imap"
+	"go.kenn.io/msgvault/internal/rederive"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	testemail "go.kenn.io/msgvault/internal/testutil/email"
@@ -1032,8 +1033,7 @@ func TestApplyIMAPMailboxDeltas_SettlesFailuresInDeletedMailbox(t *testing.T) {
 const outlookNotice = "From: \"Microsoft Exchange Server\"\r\nSubject: Retrieval using the IMAP4 protocol failed for the following message:\r\n 1657\r\n\r\nThe server couldn't retrieve the following message:\r\n"
 
 func TestScheduledIMAPRetrievalNotice(t *testing.T) {
-	addr, user := testutil.StartIMAPMemServer(t, map[string]int{"INBOX": 1})
-	testutil.AppendIMAPRawMessage(t, user, "INBOX", []byte(outlookNotice))
+	addr, restore := testutil.StartIMAPMemServerWithSubstitute(t, []byte(outlookNotice))
 	st, src, _, ctx := scheduledIMAPSyncFixture(t, addr)
 	invocationFromContext(ctx).logger = testDiscardLogger()
 	var firstRun int64
@@ -1050,7 +1050,7 @@ func TestScheduledIMAPRetrievalNotice(t *testing.T) {
 		items, err := st.ListUnresolvedSyncItemErrors(ctx, src.ID)
 		require.NoError(t, err)
 		require.Len(t, items, 1)
-		assert.Equal(t, "INBOX|2", items[0].SourceMessageID)
+		assert.Equal(t, "INBOX|1", items[0].SourceMessageID)
 		assert.Equal(t, firstRun, items[0].SyncRunID)
 		unresolved, err := st.SummarizeUnresolved(ctx, src.ID)
 		require.NoError(t, err)
@@ -1058,15 +1058,6 @@ func TestScheduledIMAPRetrievalNotice(t *testing.T) {
 		assert.Equal(t, store.UnresolvedCauseDownload, unresolved.Groups[0].Cause)
 		assert.Equal(t, 1, imapMembershipRowCount(t, st, src.ID))
 	}
-}
-
-func TestScheduledIMAPNoticeRecovery(t *testing.T) {
-	addr, restore := testutil.StartIMAPMemServerWithSubstitute(t, []byte(outlookNotice))
-	st, src, _, ctx := scheduledIMAPSyncFixture(t, addr)
-	invocationFromContext(ctx).logger = testDiscardLogger()
-	first, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
-	require.NoError(t, err)
-	require.EqualValues(t, 1, first.MessagesUndeliverable)
 	states, err := loadIMAPFolderStates(st, src.ID)
 	require.NoError(t, err)
 	require.Contains(t, states, "INBOX")
@@ -1075,6 +1066,7 @@ func TestScheduledIMAPNoticeRecovery(t *testing.T) {
 	next, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, next.MessagesAdded)
+	assert.Zero(t, next.Errors)
 	assert.Zero(t, next.MessagesUndeliverable)
 	unresolved, err := st.SummarizeUnresolved(ctx, src.ID)
 	require.NoError(t, err)
@@ -1082,7 +1074,7 @@ func TestScheduledIMAPNoticeRecovery(t *testing.T) {
 	states, err = loadIMAPFolderStates(st, src.ID)
 	require.NoError(t, err)
 	assert.NotZero(t, states["INBOX"].UIDNext)
-	assert.Equal(t, []uint32{1}, states["INBOX"].KnownUIDs)
+	assert.ElementsMatch(t, []uint32{1, 2}, states["INBOX"].KnownUIDs)
 }
 
 func TestScheduledIMAPNoticeExpunge(t *testing.T) {
@@ -1121,20 +1113,23 @@ func TestScheduledIMAPArchivedNotice(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, ids, 2)
 			const subject = "Retrieval using the IMAP4 protocol failed for the following message: 1657"
+			quote := "From: Support:;\r\nSubject: " + subject + "\r\n\r\n> The server couldn't retrieve the following message:"
 			for key, id := range ids {
 				_, err := st.DB().ExecContext(ctx, st.Rebind("UPDATE messages SET subject = ? WHERE id = ?"), subject, id)
 				require.NoError(t, err)
 				raw := outlookNotice
 				if key == "INBOX|2" {
-					raw = strings.Replace(raw, "Microsoft Exchange Server", "alice@example.com", 1)
+					raw = quote
 				}
 				require.NoError(t, st.UpsertMessageRaw(id, []byte(raw)))
 			}
-			before, err := st.GetMessage(ids["INBOX|2"])
+			require.NoError(t, repairDerivedSource(ctx, &bytes.Buffer{}, st, src))
+			saved, err := st.GetMessageRawContext(ctx, ids["INBOX|3"])
 			require.NoError(t, err)
+			require.Equal(t, []byte(outlookNotice), saved)
 			wantDeleted := 0
 			if expunge {
-				testutil.ExpungeIMAPMessage(t, addr, "INBOX", 1)
+				testutil.ExpungeIMAPMessage(t, addr, "INBOX", 2)
 				wantDeleted = 1
 			}
 			sum, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
@@ -1142,13 +1137,15 @@ func TestScheduledIMAPArchivedNotice(t *testing.T) {
 			assert.Zero(t, sum.Errors)
 			assert.EqualValues(t, 1, sum.MessagesUndeliverable)
 			assert.Equal(t, wantDeleted, imapTombstonedMessageCount(t, st, src.ID))
-			after, err := st.GetMessage(ids["INBOX|2"])
+			after, err := st.GetMessageRawContext(ctx, ids["INBOX|2"])
 			require.NoError(t, err)
-			assert.Equal(t, before.Subject, after.Subject)
-			assert.Equal(t, before.Labels, after.Labels)
+			assert.Equal(t, []byte(quote), after)
 			remaining, err := st.MessageExistsBatchContext(ctx, src.ID, []string{"INBOX|3"})
 			require.NoError(t, err)
 			assert.Empty(t, remaining)
+			applied, err := st.IsMigrationAppliedContext(ctx, rederive.LedgerKey(src.SourceType, src.Identifier, "imap-notices-v1"), 1)
+			require.NoError(t, err)
+			assert.True(t, applied)
 		})
 	}
 }

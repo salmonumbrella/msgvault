@@ -984,7 +984,7 @@ func (c *Client) planMailboxScan(
 		return full()
 	}
 
-	if prior.UIDNext != 0 && folderStateUnchanged(prior, status) &&
+	if folderStateUnchanged(prior, status) &&
 		statusMessageCount(status, len(prior.KnownUIDs)) {
 		return mailboxScan{skip: true, known: cloneKnownUIDs(prior.KnownUIDs)}
 	}

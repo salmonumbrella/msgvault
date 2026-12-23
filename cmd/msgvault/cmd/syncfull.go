@@ -448,8 +448,7 @@ func imapFolderStateOptions(
 			repairLogger(logger).Warn("failed to load IMAP folder states", "source", src.Identifier, "error", err)
 		}
 		return states
-	}))
-	opts = append(opts, imaplib.WithSourceMessageAliasLoader(
+	}), imaplib.WithSourceMessageAliasLoader(
 		func(mailbox string, uids []uint32) (map[string]string, error) {
 			return s.GetIMAPSourceMessageAliases(src.ID, mailbox, uids)
 		}), imaplib.WithStoredMembershipLoader(
@@ -792,10 +791,7 @@ func runFullSync(ctx context.Context, s *store.Store, getOAuthMgr func(ctx conte
 	}
 	fmt.Printf("  Downloaded:    %.2f MB\n", float64(summary.BytesDownloaded)/(1024*1024))
 	if n := summary.MessagesUndeliverable; n > 0 {
-		noun := "messages"
-		if n == 1 {
-			noun = "message"
-		}
+		noun := plural(n, "message", "messages")
 		fmt.Printf("  Not archived:  %d %s the mail server couldn't deliver. The next sync tries again. To read undelivered mail now, open Outlook or Outlook on the web. See https://msgvault.io/docs/troubleshooting/#undelivered-outlook-messages\n", n, noun)
 	}
 	if summary.Errors > 0 {

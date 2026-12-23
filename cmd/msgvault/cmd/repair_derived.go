@@ -43,12 +43,9 @@ next sync, and every sync or import derives pending account attribution — so
 this is for repairing on demand instead of waiting, for file imports that will
 not run again, or for re-running after an interrupted pass. It works entirely
 against the local archive: no provider connection is needed, and messages the
-provider no longer holds are repaired too. Normally, only derived columns are
-rewritten. Raw payloads, downloaded media, and sync cursors stay untouched.
-
-For IMAP accounts, there is one exception. The command permanently deletes
-saved Outlook retrieval-failure notices, including their raw payloads. The
-next sync asks the server for the original messages.
+provider no longer holds are repaired too. Only derived columns are rewritten;
+raw payloads, downloaded media, and sync cursors are untouched, so it is
+idempotent.
 
 Empty attachments are omitted. Valid files and existing metadata are preserved.
 Corrupt files, conflicting metadata or unusable archived originals cause an error
@@ -104,8 +101,22 @@ Examples:
 				return nil
 			}
 
-			err = repairDerivedSources(ctx, cmd.OutOrStdout(), s, sources)
-			return errors.Join(err, rebuildCacheAfterWrite(ctx, cfg.DatabaseDSN(), state))
+			for _, src := range sources {
+				label := src.SourceType + "/" + src.Identifier
+				rerr := repairDerivedSource(ctx, cmd.OutOrStdout(), s, src)
+				if ctx.Err() != nil {
+					_, _ = fmt.Fprintln(cmd.OutOrStdout(), "\nInterrupted — re-run repair-derived to finish (idempotent).")
+					return rebuildCacheAfterWrite(ctx, cfg.DatabaseDSN(), state)
+				}
+				if rerr != nil {
+					return errors.Join(
+						fmt.Errorf("repair failed for %s: %w", label, rerr),
+						rebuildCacheAfterWrite(ctx, cfg.DatabaseDSN(), state),
+					)
+				}
+			}
+
+			return rebuildCacheAfterWrite(ctx, cfg.DatabaseDSN(), state)
 		},
 	}
 	cmd.Flags().StringArrayVar(&repairDerivedSourceTypes, "source-type", nil,
@@ -117,34 +128,9 @@ Examples:
 	return cmd
 }
 
-func repairDerivedSources(ctx context.Context, out io.Writer, s *store.Store, sources []*store.Source) error {
-	var failures []error
-	for _, src := range sources {
-		err := repairDerivedSource(ctx, out, s, src)
-		if ctx.Err() != nil {
-			_, _ = fmt.Fprintln(out, "\nInterrupted — re-run repair-derived to finish (idempotent).")
-			break
-		}
-		if err != nil {
-			failures = append(failures, fmt.Errorf("repair failed for %s/%s: %w", src.SourceType, src.Identifier, err))
-			if !errors.Is(err, store.ErrSyncAlreadyActive) {
-				break
-			}
-		}
-	}
-	return errors.Join(failures...)
-}
-
 // repairDerivedSource runs a source's re-derivation passes, then
 // derives its pending account attribution, printing a summary of each.
-func repairDerivedSource(ctx context.Context, out io.Writer, s *store.Store, src *store.Source) (retErr error) {
-	if src.SourceType == sourceTypeIMAP {
-		execution, err := s.AcquireSyncExecutionContext(ctx, src.ID)
-		if err != nil {
-			return err
-		}
-		defer func() { retErr = errors.Join(retErr, execution.Release()) }()
-	}
+func repairDerivedSource(ctx context.Context, out io.Writer, s *store.Store, src *store.Source) error {
 	label := src.SourceType + "/" + src.Identifier
 	progress := func(msg string) { _, _ = fmt.Fprintf(out, "  %s: %s\n", label, msg) }
 	textSum, err := rederive.Run(ctx, s, src.SourceType, src.Identifier, src.ID, progress)

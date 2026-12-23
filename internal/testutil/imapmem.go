@@ -229,7 +229,7 @@ func (s *missingUIDSession) Fetch(
 	if !static {
 		return fetch(numSet)
 	}
-	// The substitution fixture has just one message, whose sequence number is 1.
+	// The substitute replaces the first message in the fixture.
 	if raw := s.config.substitute.Load(); raw != nil && len(options.BodySection) == 1 && options.BodySection[0].Specifier == "" {
 		msg := w.CreateMessage(1)
 		msg.WriteUID(s.config.uid)
@@ -243,11 +243,10 @@ func (s *missingUIDSession) Fetch(
 		if err := body.Close(); err != nil {
 			return err
 		}
-		return msg.Close()
-	}
-	// Spend the budget only once the response is known to be one that would
-	// have carried the UID, so a one-shot omission is not used up elsewhere.
-	if !s.config.takeHide() {
+		if err := msg.Close(); err != nil {
+			return fmt.Errorf("close substitute FETCH response: %w", err)
+		}
+	} else if !s.config.takeHide() {
 		return fetch(numSet)
 	}
 	if s.config.expunged.Load() {
@@ -316,7 +315,7 @@ func StartIMAPMemServerWithSubstitute(t *testing.T, raw []byte) (string, func())
 	t.Helper()
 	config := &missingUIDConfig{mailbox: "INBOX", uid: 1}
 	config.substitute.Store(&raw)
-	addr, _ := startIMAPMemServer(t, map[string]int{"INBOX": 1}, nil, "", 0, "", config)
+	addr, _ := startIMAPMemServer(t, map[string]int{"INBOX": 2}, nil, "", 0, "", config)
 	return addr, func() { config.substitute.Store(nil) }
 }
 

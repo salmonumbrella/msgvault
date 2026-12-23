@@ -2,6 +2,7 @@ package mime
 
 import (
 	"bytes"
+	"io"
 	"strconv"
 	"strings"
 
@@ -11,8 +12,8 @@ import (
 
 const RetrievalNoticePrefix = "Retrieval using the IMAP4 protocol failed for the following message: "
 
-// IsRetrievalNotice checks only the outer headers. Outlook's substitute
-// message has a server display name but no sender address or Message-ID.
+// IsRetrievalNotice recognizes Outlook's substitute message without
+// matching mail that merely quotes the notice.
 func IsRetrievalNotice(raw []byte) bool {
 	entity, _ := message.Read(bytes.NewReader(raw))
 	if entity == nil {
@@ -21,10 +22,13 @@ func IsRetrievalNotice(raw []byte) bool {
 	h := mail.Header{Header: entity.Header}
 	subject, err := h.Subject()
 	number, ok := strings.CutPrefix(subject, RetrievalNoticePrefix)
-	from := strings.TrimSpace(h.Get("From"))
-	if err != nil || !ok || from == "" || h.Has("Message-ID") || strings.Contains(from, "@") {
+	if err != nil || !ok || h.Has("Message-ID") || strings.Contains(h.Get("From"), "@") {
 		return false
 	}
-	_, err = strconv.ParseUint(number, 10, 64)
-	return err == nil
+	if _, err := strconv.ParseUint(number, 10, 64); err != nil {
+		return false
+	}
+	const opening = "The server couldn't retrieve the following message:"
+	body, err := io.ReadAll(io.LimitReader(entity.Body, 1024))
+	return err == nil && bytes.HasPrefix(bytes.TrimSpace(body), []byte(opening))
 }
