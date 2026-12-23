@@ -3719,14 +3719,16 @@ func TestFindSimilarMessages_UsesDaemonSearcher(t *testing.T) {
 	}
 
 	resp := runTool[similarResponse](t, "find_similar_messages", h.findSimilarMessages, map[string]any{
-		"message_id":     float64(101),
-		"limit":          float64(3),
-		"account":        "alice@example.com",
-		"message_type":   "sms",
-		"after":          "2024-01-01",
-		"has_attachment": true,
+		"exclude_conversation": true,
+		"message_id":           float64(101),
+		"limit":                float64(3),
+		"account":              "alice@example.com",
+		"message_type":         "sms",
+		"after":                "2024-01-01",
+		"has_attachment":       true,
 	})
 
+	assert.True(gotReq.ExcludeConversation)
 	assert.Equal(int64(101), gotReq.MessageID, "message_id")
 	assert.Equal(3, gotReq.Limit, "limit")
 	assert.Equal("alice@example.com", gotReq.Account, "account")
@@ -3846,6 +3848,7 @@ func TestFindSimilarMessages_HappyPath(t *testing.T) {
 
 	eng := &querytest.MockEngine{
 		Messages: map[int64]*query.MessageDetail{
+			100: testutil.NewMessageDetail(100).WithConversationID(42).BuildPtr(),
 			200: testutil.NewMessageDetail(200).WithSubject("related one").BuildPtr(),
 			300: testutil.NewMessageDetail(300).WithSubject("related two").BuildPtr(),
 		},
@@ -3854,10 +3857,12 @@ func TestFindSimilarMessages_HappyPath(t *testing.T) {
 	h := &handlers{engine: eng, backend: fb, vectorCfg: cfg}
 
 	resp := runTool[similarResponse](t, "find_similar_messages", h.findSimilarMessages, map[string]any{
-		"message_id": float64(100),
-		"limit":      float64(20),
+		"exclude_conversation": true,
+		"message_id":           float64(100),
+		"limit":                float64(20),
 	})
 
+	assert.Equal([]int64{42}, fb.searchFilter.Exclude.ConversationIDs)
 	assert.Equal(int64(100), resp.SeedMessageID, "seed_message_id")
 	assert.Equal(2, resp.Returned, "returned")
 	assert.Equal(int64(7), resp.Generation.ID, "generation.id")

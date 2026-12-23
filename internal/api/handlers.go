@@ -1927,7 +1927,12 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 		writeAPIHTTPError(w, apiErr)
 		return
 	}
-	scoped := !filter.IsEmpty()
+	excludeConversation, _, err := queryBool(r, "exclude_conversation")
+	if err != nil {
+		s.rejectBadParam(w, err)
+		return
+	}
+	scoped := excludeConversation || !filter.IsEmpty()
 
 	seedLookupStarted := time.Now()
 	active, err := vector.ResolveActiveForFingerprint(ctx, backend, vectorCfg.GenerationFingerprint())
@@ -1949,6 +1954,16 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	seed, err := backend.LoadVector(ctx, seedID)
+	if err == nil && excludeConversation {
+		var summaries []APIMessage
+		summaries, err = s.getMessagesSummariesByIDs(ctx, []int64{seedID})
+		if err == nil && len(summaries) == 0 {
+			err = errors.New("seed message not found")
+		}
+		if err == nil {
+			filter.Exclude.ConversationIDs = []int64{summaries[0].ConversationID}
+		}
+	}
 	seedLookupDuration := time.Since(seedLookupStarted)
 	if err != nil {
 		diag := SearchPhaseDiagnostics{
@@ -2114,6 +2129,8 @@ func parseAPITime(value string) (time.Time, error) {
 
 func (s *Server) writeVectorSearchError(ctx context.Context, w http.ResponseWriter, err error, operation string) {
 	switch {
+	case errors.Is(err, vector.ErrMessageNotEmbedded):
+		writeError(w, http.StatusNotFound, "message_not_embedded", "this message is not in the semantic index")
 	case errors.Is(err, vector.ErrNotEnabled):
 		writeError(w, http.StatusServiceUnavailable, "vector_not_enabled",
 			"vector search is not configured")

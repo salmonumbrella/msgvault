@@ -262,14 +262,15 @@ type CLIHybridSearchMatch struct {
 }
 
 type SimilarSearchRequest struct {
-	AccountScopes []search.AccountScope
-	MessageID     int64
-	Limit         int
-	Account       string
-	MessageType   string
-	After         *time.Time
-	Before        *time.Time
-	HasAttachment *bool
+	ExcludeConversation bool
+	AccountScopes       []search.AccountScope
+	MessageID           int64
+	Limit               int
+	Account             string
+	MessageType         string
+	After               *time.Time
+	Before              *time.Time
+	HasAttachment       *bool
 }
 
 type SimilarSearchTimings struct {
@@ -999,14 +1000,15 @@ func (c *Client) FindSimilarMessages(
 	resp, err := APIResponse(c, func(client *apiclient.Client) (*generated.FindSimilarMessagesResp, error) {
 		return client.FindSimilarMessagesWithResponse(ctx, &generated.FindSimilarMessagesRequestOptions{
 			Query: &generated.FindSimilarMessagesQuery{
-				MessageID:     req.MessageID,
-				AccountScopes: encodedAccountScopes(req.AccountScopes),
-				Limit:         optionalPositiveInt64(req.Limit),
-				Account:       optionalString(req.Account),
-				MessageType:   optionalString(req.MessageType),
-				After:         optionalTimeRFC3339(req.After),
-				Before:        optionalTimeRFC3339(req.Before),
-				HasAttachment: req.HasAttachment,
+				ExcludeConversation: optionalBool(req.ExcludeConversation),
+				MessageID:           req.MessageID,
+				AccountScopes:       encodedAccountScopes(req.AccountScopes),
+				Limit:               optionalPositiveInt64(req.Limit),
+				Account:             optionalString(req.Account),
+				MessageType:         optionalString(req.MessageType),
+				After:               optionalTimeRFC3339(req.After),
+				Before:              optionalTimeRFC3339(req.Before),
+				HasAttachment:       req.HasAttachment,
 			},
 		})
 	})

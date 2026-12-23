@@ -1046,7 +1046,7 @@ func (b *Backend) LoadVector(ctx context.Context, messageID int64) ([]float32, e
 		  WHERE generation_id = $1 AND message_id = $2 AND chunk_index = 0`+policyClause,
 		int64(active.ID), messageID).Scan(&lit)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("no embedding for message %d in generation %d", messageID, active.ID)
+		return nil, fmt.Errorf("no embedding for message %d in generation %d: %w", messageID, active.ID, vector.ErrMessageNotEmbedded)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load vector for message %d: %w", messageID, err)

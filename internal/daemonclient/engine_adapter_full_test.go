@@ -1141,6 +1141,7 @@ func TestFindSimilarMessagesUsesGeneratedClientAdapter(t *testing.T) {
 
 	store := newGeneratedClientAdapterStore(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal("/api/v1/search/similar", r.URL.Path, "path")
+		assert.Equal("true", r.URL.Query().Get("exclude_conversation"))
 		assert.Equal("42", r.URL.Query().Get("message_id"), "message_id")
 		assert.Equal("25", r.URL.Query().Get("limit"), "limit")
 		assert.Equal("alice@example.com", r.URL.Query().Get("account"), "account")
@@ -1175,13 +1176,14 @@ func TestFindSimilarMessagesUsesGeneratedClientAdapter(t *testing.T) {
 	})
 
 	resp, err := store.FindSimilarMessages(t.Context(), SimilarSearchRequest{
-		MessageID:     42,
-		Limit:         25,
-		Account:       "alice@example.com",
-		MessageType:   "sms",
-		After:         &after,
-		Before:        &before,
-		HasAttachment: &hasAttachment,
+		ExcludeConversation: true,
+		MessageID:           42,
+		Limit:               25,
+		Account:             "alice@example.com",
+		MessageType:         "sms",
+		After:               &after,
+		Before:              &before,
+		HasAttachment:       &hasAttachment,
 	})
 	require.NoError(err, "FindSimilarMessages")
 	require.NotNil(resp, "response")

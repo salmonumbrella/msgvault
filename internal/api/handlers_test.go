@@ -8118,7 +8118,7 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	assert := assert.New(t)
 	store := &mockStore{
 		messages: []APIMessage{
-			{ID: 1, Subject: "seed", From: "seed@example.com", Snippet: "..."},
+			{ID: 1, ConversationID: 42, Subject: "seed", From: "seed@example.com", Snippet: "..."},
 			{ID: 2, Subject: "second", From: "a@example.com", Snippet: "..."},
 			{ID: 3, Subject: "third", From: "b@example.com", Snippet: "..."},
 		},
@@ -8172,6 +8172,17 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	require.Len(resp.Messages, 2, "messages")
 	assert.Equal(int64(2), resp.Messages[0].ID, "first result")
 	assert.Equal(int64(3), resp.Messages[1].ID, "second result")
+	assert.Empty(backend.searchFilter.Exclude.ConversationIDs)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=1&exclude_conversation=true", nil)
+	w = httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, req)
+	require.Equal(http.StatusOK, w.Code, w.Body.String())
+	assert.Equal([]int64{42}, backend.searchFilter.Exclude.ConversationIDs)
+	backend.loadErr = fmt.Errorf("missing: %w", vector.ErrMessageNotEmbedded)
+	w = httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, req)
+	require.Equal(http.StatusNotFound, w.Code)
+	assert.Contains(w.Body.String(), "message_not_embedded")
 }
 
 func TestHandleSimilarSearchHasAttachmentFalseDoesNotFilter(t *testing.T) {

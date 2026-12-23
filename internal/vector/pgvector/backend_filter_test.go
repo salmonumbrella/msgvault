@@ -432,3 +432,26 @@ func TestExactSenderExcludesRelayedEmail(t *testing.T) {
 		assert.Equal(t, int64(1), hits[0].MessageID)
 	}
 }
+
+func TestVectorExcludeConversationBeforeRanking(t *testing.T) {
+	vecs := map[int64][]float32{1: unitVec(4, 0), 2: unitVec(4, 0), 3: unitVec(4, 1), 4: unitVec(4, 2)}
+	f := newFusedFixture(t)
+	b, ctx, db := f.b, f.ctx, f.db
+	_, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN conversation_id BIGINT`)
+	require.NoError(t, err)
+	for id := int64(1); id <= 5; id++ {
+		f.seedMsg(t, id, "topic", "body", 10, time.Now(), false)
+	}
+	f.embedAll(t, vecs)
+	gen := f.gen
+	_, err = db.ExecContext(ctx, `UPDATE messages SET conversation_id = CASE WHEN id <= 2 THEN 11 ELSE 22 END`)
+	require.NoError(t, err)
+	_, err = b.LoadVector(ctx, 5)
+	require.ErrorIs(t, err, vector.ErrMessageNotEmbedded)
+	seed, err := b.LoadVector(ctx, 1)
+	require.NoError(t, err)
+	hits, err := b.Search(ctx, gen, seed, 2, vector.Filter{Exclude: vector.FilterExclusions{ConversationIDs: []int64{11}}})
+	require.NoError(t, err)
+	require.Len(t, hits, 2)
+	assert.ElementsMatch(t, []int64{3, 4}, []int64{hits[0].MessageID, hits[1].MessageID})
+}

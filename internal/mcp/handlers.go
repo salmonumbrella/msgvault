@@ -517,14 +517,15 @@ type SimilarSearcher interface {
 }
 
 type SimilarSearchRequest struct {
-	AccountScopes []search.AccountScope
-	MessageID     int64
-	Limit         int
-	Account       string
-	MessageType   string
-	After         *time.Time
-	Before        *time.Time
-	HasAttachment *bool
+	ExcludeConversation bool
+	AccountScopes       []search.AccountScope
+	MessageID           int64
+	Limit               int
+	Account             string
+	MessageType         string
+	After               *time.Time
+	Before              *time.Time
+	HasAttachment       *bool
 }
 
 type SimilarSearchResult struct {
@@ -1413,7 +1414,8 @@ func (h *handlers) findSimilarMessages(ctx context.Context, req toolRequest) (*t
 		}
 		return dependencyError("build similar-message filter", err)
 	}
-	scoped := !filter.IsEmpty()
+	excludeConversation, _ := args["exclude_conversation"].(bool)
+	scoped := excludeConversation || !filter.IsEmpty()
 
 	seedLookupStarted := time.Now()
 	active, err := vector.ResolveActiveForFingerprint(ctx, h.backend, h.vectorCfg.GenerationFingerprint())
@@ -1432,6 +1434,16 @@ func (h *handlers) findSimilarMessages(ctx context.Context, req toolRequest) (*t
 	}
 
 	seed, err := h.backend.LoadVector(ctx, seedID)
+	if err == nil && excludeConversation {
+		var summaries []query.MessageSummary
+		summaries, err = h.engine.GetMessageSummariesByIDs(ctx, []int64{seedID})
+		if err == nil && len(summaries) == 0 {
+			err = errors.New("seed message not found")
+		}
+		if err == nil {
+			filter.Exclude.ConversationIDs = []int64{summaries[0].ConversationID}
+		}
+	}
 	seedLookupDuration := time.Since(seedLookupStarted)
 	if err != nil {
 		if result, ok := searchDeadlineToolError(ctx, err, ToolFindSimilarMessages, "similar", scoped, limit, false, searchPhaseDiagnostics{
@@ -1565,18 +1577,20 @@ func (h *handlers) findSimilarMessagesViaSearcher(ctx context.Context, req toolR
 	if v, ok := args["has_attachment"].(bool); ok {
 		hasAttachment = &v
 	}
-	scoped := account != "" || len(accountScopes) > 0 || messageType != "" || after != nil || before != nil || hasAttachment != nil
+	excludeConversation, _ := args["exclude_conversation"].(bool)
+	scoped := excludeConversation || account != "" || len(accountScopes) > 0 || messageType != "" || after != nil || before != nil || hasAttachment != nil
 
 	forwardStarted := time.Now()
 	result, err := h.similarSearcher.FindSimilar(ctx, SimilarSearchRequest{
-		AccountScopes: accountScopes,
-		MessageID:     seedID,
-		Limit:         limit,
-		Account:       account,
-		MessageType:   messageType,
-		After:         after,
-		Before:        before,
-		HasAttachment: hasAttachment,
+		ExcludeConversation: excludeConversation,
+		AccountScopes:       accountScopes,
+		MessageID:           seedID,
+		Limit:               limit,
+		Account:             account,
+		MessageType:         messageType,
+		After:               after,
+		Before:              before,
+		HasAttachment:       hasAttachment,
 	})
 	forwardDuration := time.Since(forwardStarted)
 	if err != nil {
