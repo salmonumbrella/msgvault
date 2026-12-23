@@ -91,9 +91,9 @@ func TestProviderConversationStateAtomicAndScoped(t *testing.T) {
 	seen := []store.ProviderConversationObservation{{SourceConversationID: "first", UnreadCount: new(int64(1))}, {SourceConversationID: "second", UnreadCount: new(int64(2))}}
 	err = st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), seen, nil)
 	require.ErrorContains(t, err, "fixture")
-	ids, err := st.ProviderObservedConversationIDsContext(ctx, src.ID)
+	ids, err := st.SourceConversationObservationsContext(ctx, src.ID)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{}, ids)
+	assert.Equal(t, map[string]bool{"first": false, "second": false}, ids)
 	run, err := st.StartSyncContext(ctx, src.ID, "incremental")
 	require.NoError(t, err)
 	scoped := st.ScopedToSync(src.ID, run)
@@ -103,16 +103,16 @@ func TestProviderConversationStateAtomicAndScoped(t *testing.T) {
 	require.NoError(t, err)
 	err = scoped.ObserveProviderConversationsContext(ctx, other.ID, time.Now(), seen[:1], nil)
 	require.ErrorContains(t, err, "scoped to source")
-	ids, err = st.ProviderObservedConversationIDsContext(ctx, other.ID)
+	ids, err = st.SourceConversationObservationsContext(ctx, other.ID)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{}, ids)
+	assert.Equal(t, map[string]bool{"first": false}, ids)
 	err = st.ScopedToSync(src.ID, run+1).ObserveProviderConversationsContext(ctx, src.ID, time.Now(), seen[:1], nil)
 	require.Error(t, err)
 	err = scoped.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), seen[:1], nil)
 	require.NoError(t, err)
-	ids, err = st.ProviderObservedConversationIDsContext(ctx, other.ID)
+	ids, err = st.SourceConversationObservationsContext(ctx, other.ID)
 	require.NoError(t, err)
-	assert.Empty(t, ids)
+	assert.Equal(t, map[string]bool{"first": false}, ids)
 }
 
 func TestProviderConversationStateSameChatInTwoSources(t *testing.T) {
@@ -128,15 +128,15 @@ func TestProviderConversationStateSameChatInTwoSources(t *testing.T) {
 	}
 	err := st.ObserveProviderConversationsContext(ctx, sources[0], time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "shared-chat", MarkedUnread: new(true)}}, nil)
 	require.NoError(t, err)
-	ids, err := st.ProviderObservedConversationIDsContext(ctx, sources[1])
+	ids, err := st.SourceConversationObservationsContext(ctx, sources[1])
 	require.NoError(t, err)
-	assert.Empty(t, ids)
+	assert.Equal(t, map[string]bool{"shared-chat": false}, ids)
 	for _, source := range sources[1:] {
 		err := st.ObserveProviderConversationsContext(ctx, source, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "shared-chat", MarkedUnread: new(true)}}, nil)
 		require.NoError(t, err)
 	}
 	for _, source := range sources {
-		ids, err := st.ProviderObservedConversationIDsContext(ctx, source)
+		ids, err := st.SourceConversationObservationsContext(ctx, source)
 		require.NoError(t, err)
 		assert.Equal(t, map[string]bool{"shared-chat": true}, ids)
 	}

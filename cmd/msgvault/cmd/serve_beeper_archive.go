@@ -54,7 +54,6 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 		}
 		return chat, nil
 	}
-	at := time.Now()
 	before, err := read()
 	if err != nil {
 		return nil, err
@@ -63,7 +62,6 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 	if change.DryRun {
 		return result, nil
 	}
-	verified := before
 	if result.Changed {
 		if err := client.ArchiveChat(ctx, chatID, *change.Archived); err != nil {
 			if writeErr, ok := errors.AsType[*beeper.ArchiveWriteError](err); ok &&
@@ -73,27 +71,29 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 			}
 			return nil, emailtags.Failure("remote_unknown", "Beeper archive outcome is unknown; retry the desired state", nil, err)
 		}
-		at = time.Now()
-		after, err := read()
-		if err != nil {
-			return nil, emailtags.Failure("remote_unknown", "Cannot verify Beeper archive state; retry the desired state", nil, err)
-		}
-		if *after.IsArchived != *change.Archived {
-			return nil, emailtags.Failure("remote_unknown", "Beeper archive state did not match; retry the desired state", nil, nil)
-		}
-		verified = after
 	}
-	result.Verified = true
-	if !a.config.Beeper.AccountIncluded(source.Identifier) || source.HistoryOnly || source.MergedIntoSourceID != 0 {
-		return result, nil
-	}
-	if acquireWrite != nil {
+	// Serialize the observation with its save, even when no write was needed.
+	save := a.config.Beeper.AccountIncluded(source.Identifier) && !source.HistoryOnly && source.MergedIntoSourceID == 0
+	if save && acquireWrite != nil {
 		release, err := acquireWrite(ctx)
 		if err != nil {
-			slog.Warn("Beeper archive verified but write gate unavailable", "error", err)
-			return result, nil
+			slog.Warn("Beeper archive write gate unavailable", "error", err)
+			save = false
+		} else {
+			defer release()
 		}
-		defer release()
+	}
+	at := time.Now()
+	verified, err := read()
+	if err != nil {
+		return nil, emailtags.Failure("remote_unknown", "Cannot verify Beeper archive state; retry the desired state", nil, err)
+	}
+	if *verified.IsArchived != *change.Archived {
+		return nil, emailtags.Failure("remote_unknown", "Beeper archive state did not match; retry the desired state", nil, nil)
+	}
+	result.Verified = true
+	if !save {
+		return result, nil
 	}
 	// Keep verified evidence even if the caller disconnects after the write.
 	evidenceCtx, cancel := localDraftEvidenceContext(ctx)

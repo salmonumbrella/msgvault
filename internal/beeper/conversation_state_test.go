@@ -55,7 +55,7 @@ func TestRefreshConversationState(t *testing.T) {
 		assert.Equal(t, read, gotRead)
 	}
 	accounts := []*store.Source{resolved["one"], resolved["two"]}
-	err := imp.RefreshConversationState(ctx, accounts, false, ImportOptions{})
+	_, err := imp.RefreshConversationState(ctx, accounts, "", ImportOptions{})
 	require.NoError(t, err)
 	for _, source := range accounts {
 		account := source.Identifier
@@ -79,13 +79,13 @@ func TestRefreshConversationState(t *testing.T) {
 	container.State = map[string]any{"isArchived": true, "unreadCount": 0}
 	f.mu.Unlock()
 	f.resetRequests()
-	err = imp.RefreshConversationState(ctx, []*store.Source{resolved["one"]}, true, ImportOptions{})
+	_, err = imp.RefreshConversationState(ctx, []*store.Source{resolved["one"]}, "one", ImportOptions{})
 	require.NoError(t, err)
 	assert.Contains(t, f.requests()[0], "accountIDs=one")
 	check("one", "container", "outside", "read")
 	check("two", "container", "inbox", "unread")
 	f.resetRequests()
-	err = imp.RefreshConversationState(ctx, accounts, true, ImportOptions{})
+	_, err = imp.RefreshConversationState(ctx, accounts[1:], "two", ImportOptions{})
 	require.NoError(t, err)
 	assert.Contains(t, strings.Join(f.requests(), " "), "accountIDs=two")
 	check("two", "container", "outside", "read")
@@ -108,11 +108,11 @@ func TestRefreshConversationStateMissing(t *testing.T) {
 	require.NoError(t, err)
 	f.addChat(&fakeChat{ID: "moved", DetailOnly: true, State: map[string]any{"isArchived": false}})
 	f.setChatGetFailure("failure", true)
-	err = imp.RefreshConversationState(ctx, []*store.Source{src}, false, ImportOptions{})
+	_, err = imp.RefreshConversationState(ctx, []*store.Source{src}, "", ImportOptions{})
 	require.Error(t, err)
-	ids, err := st.ProviderObservedConversationIDsContext(ctx, src.ID)
+	ids, err := st.SourceConversationObservationsContext(ctx, src.ID)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"moved": true, "failure": true}, ids)
+	assert.Equal(t, map[string]bool{"gone": false, "moved": true, "failure": true}, ids)
 	var archived bool
 	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT is_archived FROM provider_conversation_observations obs JOIN conversations c ON c.id=obs.conversation_id WHERE c.source_conversation_id='moved'").Scan(&archived))
 	assert.False(t, archived)
@@ -156,12 +156,12 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 				checks := 0
 				opts.ShouldStop = func() bool { checks++; return checks > 1 }
 			}
-			err = imp.RefreshConversationState(ctx, []*store.Source{src}, false, opts)
+			_, err = imp.RefreshConversationState(ctx, []*store.Source{src}, "", opts)
 			require.Error(t, err)
 			if reason == "yielded" {
 				require.ErrorIs(t, err, errBeeperEnumerationStopped)
 			}
-			ids, err := st.ProviderObservedConversationIDsContext(ctx, src.ID)
+			ids, err := st.SourceConversationObservationsContext(ctx, src.ID)
 			require.NoError(t, err)
 			assert.Equal(t, map[string]bool{"absent": true, "quiet": true}, ids)
 		})
@@ -186,9 +186,9 @@ func TestRefreshConversationStateShortListingRequiresNotFound(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	imp := NewImporter(st, NewClient(srv.URL, testToken, 10000))
-	err = imp.RefreshConversationState(ctx, []*store.Source{src}, false, ImportOptions{})
+	_, err = imp.RefreshConversationState(ctx, []*store.Source{src}, "", ImportOptions{})
 	require.NoError(t, err)
-	ids, err := st.ProviderObservedConversationIDsContext(ctx, src.ID)
+	ids, err := st.SourceConversationObservationsContext(ctx, src.ID)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]bool{"retained": true}, ids)
 }

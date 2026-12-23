@@ -16,70 +16,47 @@ func (c Chat) Observation() store.ProviderConversationObservation {
 }
 
 type stateSource struct {
-	id      int64
-	account string
-	stored  map[string]bool
+	id     int64
+	stored map[string]bool
 }
 
-// RefreshConversationState uses an unfiltered listing even on incremental imports.
-func (i *Importer) RefreshConversationState(ctx context.Context, accounts []*store.Source, explicit bool, opts ImportOptions) error {
+// RefreshConversationState reports whether a listing started, including failed attempts.
+func (i *Importer) RefreshConversationState(ctx context.Context, accounts []*store.Source, account string, opts ImportOptions) (bool, error) {
 	var errs []error
 	var sources []stateSource
 	for _, src := range accounts {
-		held, err := i.store.ListSourceConversationIDsContext(ctx, src.ID)
+		ids, err := i.store.SourceConversationObservationsContext(ctx, src.ID)
 		if err != nil {
 			errs = append(errs, err)
 			continue
-		}
-		ids, err := i.store.ProviderObservedConversationIDsContext(ctx, src.ID)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		for _, id := range held {
-			if _, ok := ids[id]; !ok {
-				ids[id] = false
-			}
 		}
 		if len(ids) > 0 {
-			sources = append(sources, stateSource{src.ID, src.Identifier, ids})
+			sources = append(sources, stateSource{src.ID, ids})
 		}
 	}
 	if len(sources) == 0 {
-		return errors.Join(errs...)
+		return false, errors.Join(errs...)
+	}
+	if opts.stopRequested() || ctx.Err() != nil {
+		return false, errors.Join(append(errs, errBeeperEnumerationStopped)...)
 	}
 	at := time.Now()
 	seen := map[string]store.ProviderConversationObservation{}
 	members := map[string]bool{}
-	list := func(account string) error {
+	requestCtx, cancel := opts.requestContext(ctx)
+	scanErr := i.client.AllChats(requestCtx, SearchChatsParams{AccountID: account}, func(chat Chat) error {
+		seen[chat.ID] = chat.Observation()
+		if chat.Merge != nil {
+			for _, id := range chat.Merge.ChatIDs {
+				members[id] = true
+			}
+		}
 		if opts.stopRequested() {
 			return errBeeperEnumerationStopped
 		}
-		requestCtx, cancel := opts.requestContext(ctx)
-		defer cancel()
-		return i.client.AllChats(requestCtx, SearchChatsParams{AccountID: account}, func(chat Chat) error {
-			seen[chat.ID] = chat.Observation()
-			if chat.Merge != nil {
-				for _, id := range chat.Merge.ChatIDs {
-					members[id] = true
-				}
-			}
-			if opts.stopRequested() {
-				return errBeeperEnumerationStopped
-			}
-			return nil
-		})
-	}
-	var scanErr error
-	if explicit {
-		for _, src := range sources {
-			if scanErr = list(src.account); scanErr != nil {
-				break
-			}
-		}
-	} else {
-		scanErr = list("")
-	}
+		return nil
+	})
+	cancel()
 	gone := map[string]bool{}
 	if scanErr == nil {
 		missing := map[string]bool{}
@@ -130,5 +107,5 @@ func (i *Importer) RefreshConversationState(ctx context.Context, accounts []*sto
 			errs = append(errs, fmt.Errorf("save Beeper source %d state: %w", src.id, err))
 		}
 	}
-	return errors.Join(errs...)
+	return true, errors.Join(errs...)
 }

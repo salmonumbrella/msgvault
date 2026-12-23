@@ -47,14 +47,14 @@ type ProviderConversationObservation struct {
 	UnreadCount, UnreadMentionsCount                           *int64
 }
 
-// ProviderObservedConversationIDsContext returns provider IDs with observations.
-func (s *Store) ProviderObservedConversationIDsContext(ctx context.Context, sourceID int64) (map[string]bool, error) {
+// SourceConversationObservationsContext maps each provider conversation ID to whether it has an observation.
+func (s *Store) SourceConversationObservationsContext(ctx context.Context, sourceID int64) (map[string]bool, error) {
 	if err := s.requireSyncSource(sourceID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, s.dialect.Rebind(`SELECT c.source_conversation_id
- FROM conversations c JOIN provider_conversation_observations o ON o.conversation_id=c.id
- WHERE c.source_id=?`), sourceID)
+	rows, err := s.db.QueryContext(ctx, s.dialect.Rebind(`SELECT c.source_conversation_id, o.conversation_id IS NOT NULL
+ FROM conversations c LEFT JOIN provider_conversation_observations o ON o.conversation_id=c.id
+ WHERE c.source_id=? AND c.source_conversation_id <> ''`), sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -62,10 +62,11 @@ func (s *Store) ProviderObservedConversationIDsContext(ctx context.Context, sour
 	ids := map[string]bool{}
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
+		var observed bool
+		if err := rows.Scan(&id, &observed); err != nil {
 			return nil, err
 		}
-		ids[id] = true
+		ids[id] = observed
 	}
 	return ids, rows.Err()
 }

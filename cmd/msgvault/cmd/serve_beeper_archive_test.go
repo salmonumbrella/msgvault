@@ -159,13 +159,16 @@ func TestBeeperArchive(t *testing.T) {
 			}
 			busy := errors.New("write gate is busy")
 			result, err := adapter.ArchiveMessage(t.Context(), id, emailtags.ArchiveChange{Archived: &tc.desired, DryRun: tc.dry, WholeChat: tc.whole}, grant, func(context.Context) (func(), error) {
+				mu.Lock()
+				assertions.Equal(1, reads, "verify only after acquiring the gate")
+				mu.Unlock()
 				gates++
 				if tc.busy {
 					return nil, busy
 				}
 				return func() { releases++ }, nil
 			})
-			if tc.dry || tc.wantCode != "" || tc.excluded || tc.historyOnly {
+			if tc.dry || (tc.wantCode != "" && tc.wantCode != "remote_unknown") || tc.excluded || tc.historyOnly {
 				assertions.Zero(gates)
 			} else {
 				assertions.Equal(1, gates)
@@ -200,6 +203,9 @@ func TestBeeperArchive(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			assertions.Equal(tc.writes, writes)
+			if gates > 0 {
+				assertions.Equal(2, reads)
+			}
 			if tc.restricted || tc.wrongSource || tc.mergedSource || !tc.whole {
 				assertions.Zero(reads)
 			}

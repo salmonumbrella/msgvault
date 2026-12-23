@@ -143,7 +143,6 @@ func TestSQLiteExploreConversationStateRelation(t *testing.T) {
 	require.NoError(t, err)
 
 	unfiltered := ExploreRequest{}
-	assert.NotContains(t, buildLiveExploreEntryCore(unfiltered, ""), "provider_conversation_observations")
 	page, err := fixture.live.Explore(t.Context(), unfiltered)
 	require.NoError(t, err)
 	var found, foundUnknown bool

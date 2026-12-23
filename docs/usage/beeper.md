@@ -512,11 +512,12 @@ A merged chat appears once per source that holds it.
 
 State reflects the last successful observation, not a live query of Beeper.
 Chats without observed state, and fields Beeper does not report, are unknown.
-Scheduled syncs check state before importing messages, at most once every
-five minutes. Newly imported chats can stay unknown until the next check.
-Each check allows 45 seconds for Beeper requests. If the listing stops early,
-completed pages are saved and the next check starts at page one. Chats near
-the end of a long listing can stay stale. Manual sync checks after import.
+Manual and scheduled syncs check state after importing messages and before
+rebuilding the cache, so the check includes newly imported chats. Scheduled
+syncs check at most once every five minutes. When a check is due, the daemon
+reserves 45 seconds of the three-minute run for Beeper requests. If the
+listing stops early, completed pages are saved and the next check starts
+at page one. Chats near the end of a long listing can stay stale.
 
 After a whole-chat archive or unarchive, msgvault saves the verified state
 unless the account is excluded or paused, the archive is busy, or saving
