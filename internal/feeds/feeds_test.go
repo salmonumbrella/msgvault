@@ -57,6 +57,7 @@ const rssFeed = `<?xml version="1.0"?>
     </item>
     <item>
       <title>Dated note</title>
+      <msgvault.external_url>https://example.org/rss-only</msgvault.external_url>
       <guid isPermaLink="false">note-2</guid>
       <pubDate>Fri, 06 Nov 2026 09:30:00 -0500</pubDate>
       <description>&lt;p&gt;Second note about quokkas.&lt;/p&gt;</description>
@@ -309,6 +310,8 @@ func TestSyncArchivesRSSAndJSONFeeds(t *testing.T) {
 	dated := items["note-2"]
 	assert.True(dated.SentAt.Equal(time.Date(2026, time.November, 6, 14, 30, 0, 0, time.UTC)))
 	assert.Contains(dated.Body, "Second note about quokkas.")
+	assert.NotContains(dated.Body, "https://example.org/rss-only")
+	assert.NotContains(dated.Metadata, "external_url")
 	var metadata struct {
 		ProviderMetadata struct {
 			Categories []string            `json:"categories"`
@@ -808,7 +811,8 @@ func TestSyncArchivesJSONExternalURL(t *testing.T) {
 	feed := `{"version":"https://jsonfeed.org/version/1.1","title":"Reviews","items":[
 		{"id":"17","url":"https://example.org/reviews/17","external_url":"https://publisher.example.org/rail-plan","content_text":"Read the proposal."},
 		{"id":"18","url":"https://example.org/reviews/18","external_url":"https://example.org/reviews/18","content_text":"Same link."},
-		{"id":"19","url":"https://example.org/reviews/19","external_url":"/article?a=1&b=2","content_html":"<p>Review</p>"}
+		{"id":"19","url":"https://example.org/reviews/19","external_url":"/article?a=1&b=2","content_html":"<p>Review</p>"},
+		{"id":"20","url":"https://example.org/reviews/20","external_url":"https://publisher.example.org/rail-plan"}
 	]}`
 	st := testutil.NewTestStore(t)
 	server := newFeedServer(t, map[string]string{"/feed.json": feed})
@@ -817,9 +821,15 @@ func TestSyncArchivesJSONExternalURL(t *testing.T) {
 	_, err = newTestSyncer(st, time.Now()).Sync(t.Context(), SyncOptions{})
 	require.NoError(t, err)
 	items := archivedItems(t, st)
-	require.Len(t, items, 3)
+	require.Len(t, items, 4)
 	const article = "https://publisher.example.org/rail-plan"
 	assert.Equal(t, "Read the proposal.\n\n"+article+"\n\nhttps://example.org/reviews/17", items["17"].Body)
+	raw, err := st.GetMessageRawContext(t.Context(), items["17"].ID)
+	require.NoError(t, err)
+	var review messageimport.ImportedMessage
+	require.NoError(t, json.Unmarshal(raw, &review))
+	assert.Equal(t, "https://example.org/reviews/17", review.URL)
+	assert.Equal(t, article, review.Metadata["external_url"])
 	var metadata struct {
 		ProviderMetadata struct {
 			ExternalURL string `json:"external_url"`
@@ -830,6 +840,7 @@ func TestSyncArchivesJSONExternalURL(t *testing.T) {
 	assert.Equal(t, "Same link.\n\nhttps://example.org/reviews/18", items["18"].Body)
 	assert.Contains(t, items["19"].BodyHTML.String, server.url("/article?a=1&amp;b=2"))
 	assert.Contains(t, items["19"].Body, server.url("/article?a=1&b=2"))
+	assert.Equal(t, article+"\n\nhttps://example.org/reviews/20", items["20"].Body)
 }
 
 func TestSyncKeepsExternalURLItemIdentity(t *testing.T) {

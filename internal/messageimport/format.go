@@ -106,19 +106,26 @@ func renderBodies(body string, format BodyFormat, messageURL string) (string, st
 	if format == BodyFormatHTML {
 		text, htmlBody = mime.StripHTML(body), body
 	}
-	if messageURL == "" {
-		return text, htmlBody
-	}
-	if text == "" {
-		text = messageURL
-	} else {
-		text += "\n\n" + messageURL
-	}
+	text = AppendURL(text, messageURL, false)
 	if htmlBody != "" {
-		escaped := html.EscapeString(messageURL)
-		htmlBody += "\n<p><a href=\"" + escaped + "\">" + escaped + "</a></p>"
+		htmlBody = AppendURL(htmlBody, messageURL, true)
 	}
 	return text, htmlBody
+}
+
+// AppendURL adds a link to a plain-text or HTML body.
+func AppendURL(body, messageURL string, isHTML bool) string {
+	if messageURL == "" {
+		return body
+	}
+	if isHTML {
+		escaped := html.EscapeString(messageURL)
+		return body + "\n<p><a href=\"" + escaped + "\">" + escaped + "</a></p>"
+	}
+	if body == "" {
+		return messageURL
+	}
+	return body + "\n\n" + messageURL
 }
 
 // senderIdentifier is the participant identifier value of a sender without

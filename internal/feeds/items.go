@@ -3,7 +3,6 @@ package feeds
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"html"
 	"net/url"
 	"strings"
 	"time"
@@ -82,16 +81,8 @@ func itemMessage(
 	if message.Title == "" && body == "" {
 		message.Title = link
 	}
-	if externalURL != "" && externalURL != link {
-		switch {
-		case body == "":
-			body, plain = externalURL, true
-		case plain:
-			body += "\n\n" + externalURL
-		default:
-			escaped := html.EscapeString(externalURL)
-			body += "\n<p><a href=\"" + escaped + "\">" + escaped + "</a></p>"
-		}
+	if externalURL != link {
+		body = messageimport.AppendURL(body, externalURL, !plain)
 	}
 	if plain {
 		message.BodyText = body
