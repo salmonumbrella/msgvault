@@ -328,6 +328,13 @@ func (s Service) otherPeople(ctx context.Context, metadata map[string]any, uids 
 		if seen[person.ID] {
 			continue
 		}
+		linkedUIDs, err := PersonUIDs(ctx, s.People, person.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(linkedUIDs, uid) {
+			continue
+		}
 		seen[person.ID] = true
 		name := fmt.Sprintf("Person %d", person.ID)
 		if person.DisplayName != nil && strings.TrimSpace(*person.DisplayName) != "" {

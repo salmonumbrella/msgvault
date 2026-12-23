@@ -17,7 +17,13 @@ type fakeIdentityStore struct {
 	err  error
 }
 
-func (f fakeIdentityStore) ListPersonUIDsContext(context.Context, int64) ([]string, error) {
+func (f fakeIdentityStore) ListPersonUIDsContext(_ context.Context, id int64) ([]string, error) {
+	switch id {
+	case 2:
+		return []string{"current", "retired"}, nil
+	case 9:
+		return []string{"unnamed"}, nil
+	}
 	return append([]string(nil), f.uids...), f.err
 }
 

@@ -234,9 +234,25 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		assert.Empty(empty.Items)
 		assert.False(empty.Truncated)
 	})
+
+	t.Run("CardDAV-only UID does not name another person", func(t *testing.T) {
+		task, err := client.CreateTask(t.Context(), "msgvault", "remote-only", taskclient.KataCreate{
+			Title: "Discuss proposal", Metadata: map[string]any{PersonMetadataKey: "remote-b"},
+		})
+		require.NoError(t, err)
+		_, err = agenda.Link(t.Context(), 4, task.UID, "")
+		require.NoError(t, err)
+		listed, err := agenda.List(t.Context(), 4)
+		require.NoError(t, err)
+		require.Len(t, listed.Items, 1)
+		assert.Empty(t, listed.Items[0].OtherPeople)
+	})
 }
 
 func (p integrationPeople) GetPersonByUIDContext(_ context.Context, uid string) (*store.Person, error) {
+	if uid == "remote-b" {
+		uid = "person-b"
+	}
 	for id, uids := range p {
 		if slices.Contains(uids, uid) {
 			return &store.Person{ID: id, DisplayName: &uids[0]}, nil

@@ -5289,9 +5289,10 @@ msgvault person agenda create 42 --title "Discuss the proposal" --idempotency-ke
 
 `list` returns up to 100 open tasks and matches the person's current vCard UID
 and aliases. The `WITH` column names the other people on each task; JSON has
-them in `other_people`. A linked UID that doesn't match exactly one saved person
-is left out. JSON sets `truncated` when more items remain; open Kata to view the
-rest. Oversized Kata responses return an explicit error. See
+them in `other_people`. A linked UID is left out unless it resolves to exactly
+one saved person and is that person's current or retired vCard UID.
+JSON sets `truncated` when more items remain; open Kata to view the rest.
+Oversized Kata responses return an explicit error. See
 [Kata configuration](configuration.md#integrationskata) for metadata and
 response limits.
 
