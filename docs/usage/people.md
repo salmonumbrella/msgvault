@@ -685,11 +685,13 @@ first.
 
 Profiles with an active CardDAV publication cannot be merged. This keeps a local
 merge from silently reassigning a UID that an external address book is already
-syncing. Person merges, splits, display-name updates, identity links, and
-identity match reviews return their committed result without blocking other
-writes while the identity cache refreshes; if a refresh takes longer than two
-seconds, API responses include `cache_state: "stale"` and finish refreshing in
-the background.
+syncing. A merge also clears both people's choice to
+[stay off automatic publishing](people-carddav.md#publish-everyone-automatically),
+and a reversal does not restore the survivor's. Person merges, splits,
+display-name updates, identity links, and identity match reviews return their
+committed result without blocking other writes while the identity cache
+refreshes; if a refresh takes longer than two seconds, API responses include
+`cache_state: "stale"` and finish refreshing in the background.
 
 Merge snapshots are durable audit data that retain both profiles' merge-time
 values after later live-profile edits or redaction. A subset copies a complete

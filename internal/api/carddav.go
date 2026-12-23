@@ -1636,7 +1636,7 @@ func (s *Server) handleCardDAVBookRoles(w http.ResponseWriter, r *http.Request) 
 	if req.PublishPolicy != nil {
 		all := *req.PublishPolicy == "all"
 		if (!all && *req.PublishPolicy != "manual") || (all && !roles.WriteTarget) {
-			writeError(w, http.StatusBadRequest, "bad_request", "publish_policy must be manual or all, and all requires write_target")
+			writeError(w, http.StatusBadRequest, "bad_request", "publish policy must be manual or all; all also requires the write target role in the same request")
 			return
 		}
 		roles.PublishAll = &all

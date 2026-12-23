@@ -4977,7 +4977,7 @@ book; see the [CardDAV guide](/docs/usage/people-carddav/).
 | `person publish <person-id> --preview` | Print the exact vCard and approval token as JSON without publishing |
 | `person publish <person-id> --approve <token>` | Approve reviewed changes; conflict previews also need explicit `keep_local` resolution |
 | `carddav books [--connection <name>]` | List discovered books, owning connection names, roles, and publish policy |
-| `carddav books set-role <book-id> [--write-target] [--subscribed] [--lookup-source] [--publish-policy <manual\|all>]` | Replace all three roles; omitted role flags become false. `all`, which needs `--write-target`, makes sync [publish every saved person](usage/people-carddav.md#publish-everyone-automatically); omitting the policy keeps it |
+| `carddav books set-role <book-id> [--write-target] [--subscribed] [--lookup-source] [--publish-policy <manual\|all>]` | Replace all three roles; omitted role flags become false. `all`, which needs `--write-target`, makes sync [publish every saved person](usage/people-carddav.md#publish-everyone-automatically); omitting the policy keeps it while the book stays the write target |
 | `carddav bind-participants [--dry-run] [--undo] [--json]` | Reconcile exact archived email/phone matches from retained subscribed cards; preview counts without writes, or undo only automatic memberships |
 | `carddav conflicts list` | List unresolved conflicts |
 | `carddav conflicts show <conflict-id>` | Compare bounded base, local, and remote summaries |

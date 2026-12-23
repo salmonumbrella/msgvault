@@ -301,7 +301,7 @@ msgvault carddav books set-role 4 --lookup-source
 ```
 
 `set-role` replaces **all three roles** for the book, setting omitted flags to
-false. Omitting `--publish-policy` keeps the book's
+false. Omitting `--publish-policy` keeps the write target's
 [publish policy](#publish-everyone-automatically).
 Only one book across all connections can be the write target. If
 publications, pending writes, or conflicts still depend on a book, msgvault
@@ -552,7 +552,10 @@ under `PUBLISH`.
 
 - **Keep someone off:** run `msgvault person unpublish <id>`, even if they were
   never published. They stay off until you publish them yourself or merge them
-  with someone. Unpublishing from before you upgraded to a version with this
+  with someone. To keep a merged person off, unpublish them right after the
+  merge; a sync in between can publish them. Splitting the second person back
+  out, with all their identities at once, restores their choice but not the
+  first person's. Unpublishing from before you upgraded to a version with this
   setting is not remembered, so repeat it before you turn on `all`.
 - **People who wait:** sync skips anyone with
   [inferred facts to review](#review-inferred-changes-before-they-are-exported),
@@ -560,9 +563,10 @@ under `PUBLISH`.
 - **Duplicates:** the same contact imported from two books can be two people,
   and each gets a card. [Merge them](people.md#merge-duplicate-profiles-and-reverse-a-merge)
   before you turn on `all`.
-- **Cards deleted on your phone:** the next sync unpublishes the person
-  or records a [conflict](#resolve-competing-edits) if you also edited the
-  person in msgvault.
+- **Cards deleted on your phone:** the next sync unpublishes the person, and
+  they stay off until you publish them again. If you also edited the person in
+  msgvault, or the card has an unresolved conflict, sync records a
+  [conflict](#resolve-competing-edits) for you to review instead.
 
 To stop publishing new people, run the same command with
 `--publish-policy manual`, keeping the role flags. People already published
