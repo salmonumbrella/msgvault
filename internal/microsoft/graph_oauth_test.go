@@ -537,7 +537,7 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 		}))
 		t.Cleanup(failed.Close)
 		mgr.graphURL = failed.URL
-		assert.ErrorContains(t, mgr.AuthorizeMail(ctx, mailbox, signer, nil), "could not confirm the signed-in mailbox")
+		require.ErrorContains(t, mgr.AuthorizeMail(ctx, mailbox, signer, nil), "could not confirm the signed-in mailbox")
 		assert.NoFileExists(t, mgr.TokenPath(mailbox))
 	})
 	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

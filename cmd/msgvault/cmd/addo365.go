@@ -516,7 +516,7 @@ func runAddO365GraphLocal(cmd *cobra.Command, email string, mailWrite bool, s *s
 		}
 		if mailbox != "" {
 			if err := cmd.Flags().Set("no-default-identity", "true"); err != nil {
-				return err
+				return fmt.Errorf("set shared mailbox identity default: %w", err)
 			}
 		}
 	}
