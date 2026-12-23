@@ -169,43 +169,27 @@ function contactFrequencyFetch(definitionValue: AttributeDefinition, directory =
 }
 
 describe('AttributeEditor', () => {
-  it('saves the days of a picked contact list over the current contact frequency', async () => {
+  it('names the list matching the stored days and calls any other number custom', async () => {
     const frequency = contactFrequency();
-    const current = personValue(frequency, 19, { type: 'integer', integer: 21 });
+    const current = personValue(frequency, 19, { type: 'integer', integer: 60 });
     const { fetchFn, reads, writes } = contactFrequencyFetch(frequency);
     const controller = controllerFor(fetchFn, frequency, [current]);
 
     render(AttributeEditor, { controller, definition: frequency, current });
-    const list = await screen.findByRole('combobox', { name: 'Contact list' });
+    const list = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Contact list' });
+    expect(reads.map((url) => url.search)).toEqual(['?limit=1']);
     expect([...list.querySelectorAll('option:enabled')].map((option) => option.textContent)).toEqual([
       'List A (21 days)',
       'List B (60 days)',
       'List C (180 days)',
       'List D (365 days)',
     ]);
-    await fireEvent.change(list, { target: { value: 'B' } });
-    expect(screen.getByRole('spinbutton', { name: 'Contact frequency' })).toHaveProperty('value', '60');
+    expect(list.selectedOptions[0]?.textContent).toBe('List B (60 days)');
+    await fireEvent.change(list, { target: { value: 'C' } });
+    expect(screen.getByRole('spinbutton', { name: 'Contact frequency' })).toHaveProperty('value', '180');
     expect(writes).toHaveLength(0);
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    await waitFor(() => expect(writes).toHaveLength(1));
-    await expect(writes[0]!.clone().json()).resolves.toEqual({
-      value: { type: 'integer', integer: 60 },
-      expected_value_id: 19,
-      source: 'user',
-    });
-    expect(reads.map((url) => url.search)).toEqual(['?limit=1']);
-  });
-
-  it('names the list matching the stored days and calls any other number custom', async () => {
-    const frequency = contactFrequency();
-    const current = personValue(frequency, 19, { type: 'integer', integer: 60 });
-    const { fetchFn, writes } = contactFrequencyFetch(frequency);
-    const controller = controllerFor(fetchFn, frequency, [current]);
-
-    render(AttributeEditor, { controller, definition: frequency, current });
-    const list = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Contact list' });
-    expect(list.selectedOptions[0]?.textContent).toBe('List B (60 days)');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false));
     for (const days of ['0', '-1']) {
       await fireEvent.input(screen.getByRole('spinbutton', { name: 'Contact frequency' }), { target: { value: days } });
       await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -215,39 +199,16 @@ describe('AttributeEditor', () => {
     expect(list.selectedOptions[0]?.textContent).toBe('Custom');
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    await waitFor(() => expect(writes).toHaveLength(1));
-    await expect(writes[0]!.clone().json()).resolves.toEqual({
-      value: { type: 'integer', integer: 45 },
-      expected_value_id: 19,
-      source: 'user',
-    });
-  });
-
-  it('adds a contact frequency from a list only when there is no current value', async () => {
-    // The seeded field takes another slug when a user-defined field already owns its own.
-    const frequency = { ...contactFrequency(), slug: 'contact_frequency_34b52841' };
-    const { fetchFn, writes } = contactFrequencyFetch(frequency);
-    const controller = controllerFor(fetchFn, frequency);
-
-    render(AttributeEditor, { controller, definition: frequency });
-    const list = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Contact list' });
-    expect(list.selectedOptions[0]?.textContent).toBe('Choose a list');
-    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByRole('alert').textContent).toBe('Enter a number.');
-    await fireEvent.change(list, { target: { value: 'D' } });
-    expect(screen.queryByRole('alert')).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    await waitFor(() => expect(writes).toHaveLength(1));
-    await expect(writes[0]!.clone().json()).resolves.toEqual({
-      value: { type: 'integer', integer: 365 },
-      expected_value_id: 0,
-      source: 'user',
-    });
+    await waitFor(() => expect(writes).toHaveLength(2));
+    await expect(Promise.all(writes.map((write) => write.clone().json()))).resolves.toEqual([
+      { value: { type: 'integer', integer: 180 }, expected_value_id: 19, source: 'user' },
+      { value: { type: 'integer', integer: 45 }, expected_value_id: 19, source: 'user' },
+    ]);
   });
 
   it('does not replace a contact frequency that someone else set while the add form was open', async () => {
-    const frequency = contactFrequency();
+    // The seeded field takes another slug when a user-defined field already owns its own.
+    const frequency = { ...contactFrequency(), slug: 'contact_frequency_34b52841' };
     const server = personValue(frequency, 21, { type: 'integer', integer: 21 });
     const writes: Request[] = [];
     const fetchFn = vi.fn<typeof fetch>(async (input) => {
@@ -283,8 +244,12 @@ describe('AttributeEditor', () => {
     const controller = controllerFor(fetchFn, frequency);
 
     render(AttributeEditor, { controller, definition: frequency });
-    const list = await screen.findByRole('combobox', { name: 'Contact list' });
+    const list = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Contact list' });
+    expect(list.selectedOptions[0]?.textContent).toBe('Choose a list');
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('alert').textContent).toBe('Enter a number.');
     await fireEvent.change(list, { target: { value: 'D' } });
+    expect(screen.queryByRole('alert')).toBeNull();
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     expect((await screen.findByRole('alert')).textContent).toContain('This person changed since you opened it.');
