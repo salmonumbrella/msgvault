@@ -80,7 +80,8 @@ func TestResolveCollection(t *testing.T) {
 		require.Error(err, "ResolveCollection")
 		assert.Equal(opserr.KindInvalid, opserr.KindOf(err), "error kind")
 		require.ErrorContains(err, "is an account, not a collection")
-		require.ErrorContains(err, "--account")
+		require.ErrorContains(err, "select it as an account instead")
+		assert.NotContains(err.Error(), "--")
 	})
 
 	t.Run("missing collection is not found", func(t *testing.T) {

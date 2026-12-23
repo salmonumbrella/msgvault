@@ -160,7 +160,7 @@ func TestResolveCollectionFlag_RejectsAccountIdentifier(t *testing.T) {
 	_, err := ResolveCollectionFlag(f.Store, accountID)
 	require.Error(t, err, "expected error for account identifier passed as --collection")
 	require.ErrorContains(t, err, "is an account")
-	assert.ErrorContains(t, err, "--account")
+	assert.NotContains(t, err.Error(), "--")
 }
 
 // TestResolveAccountFlag_BothExist verifies the tie-break rule: when a name

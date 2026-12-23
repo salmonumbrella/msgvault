@@ -280,7 +280,7 @@ func ResolveCollection(st AccountResolverStore, input string) (CollectionScope, 
 	}
 	if len(sources) >= 1 {
 		return scope, opserr.Invalid(fmt.Errorf(
-			"%q is an account, not a collection; use --account %s", input, input),
+			"%q is an account, not a collection; select it as an account instead", input),
 		)
 	}
 

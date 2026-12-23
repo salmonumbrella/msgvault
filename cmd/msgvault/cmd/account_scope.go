@@ -156,7 +156,7 @@ func emailAccountSource(src *store.Source) bool {
 }
 
 // ResolveCollectionFlag resolves the value of a --collection flag.
-// It rejects account identifiers with a hint to use --account.
+// It rejects account identifiers.
 func ResolveCollectionFlag(st *store.Store, input string) (Scope, error) {
 	scope, err := collectionops.ResolveCollection(st, input)
 	return scopeFromResolvedCollection(scope), err
