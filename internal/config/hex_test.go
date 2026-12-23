@@ -20,18 +20,20 @@ meetings_dir = "fixtures/meetings"
 schedule = "*/30 * * * *"
 enabled = true
 `)
-	cfg, err := Load(path, "")
-	must.NoError(err)
-	must.Len(cfg.Hex, 1)
-	source := cfg.Hex[0]
-	check.Equal("default", source.Identifier)
-	check.Equal("you@example.com", source.AccountEmail)
-	check.Equal(filepath.Join(filepath.Dir(path), "fixtures", "meetings"), source.EffectiveMeetingsDir())
-	check.Nil(source.Recordings)
-	check.Equal(int64(4)<<30, source.EffectiveRecordingMaxBytes())
-	check.Len(cfg.ScheduledHexSources(), 1)
-	must.NotNil(cfg.GetHexSource("DEFAULT"))
-	check.Nil(cfg.GetHexSource("absent"))
+	for _, configPath := range []string{path, ""} {
+		cfg, err := Load(configPath, "")
+		must.NoError(err)
+		must.Len(cfg.Hex, 1)
+		source := cfg.Hex[0]
+		check.Equal("default", source.Identifier)
+		check.Equal("you@example.com", source.AccountEmail)
+		check.Equal(filepath.Join(filepath.Dir(path), "fixtures", "meetings"), source.EffectiveMeetingsDir())
+		check.Nil(source.Recordings)
+		check.Equal(int64(4)<<30, source.EffectiveRecordingMaxBytes())
+		check.Len(cfg.ScheduledHexSources(), 1)
+		must.NotNil(cfg.GetHexSource("DEFAULT"))
+		check.Nil(cfg.GetHexSource("absent"))
+	}
 	support := t.TempDir()
 	t.Setenv("HEX_APPLICATION_SUPPORT_DIR", support)
 	check.Equal(filepath.Join(support, "meetings"), HexSource{}.EffectiveMeetingsDir())
@@ -151,13 +153,25 @@ func TestWindowsHexDataDirectoryFallback(t *testing.T) {
 	assert.Equal(t, filepath.Join(appData, "hex", "meetings"), windowsHexMeetingsDir(home, appData))
 }
 
-func TestHexDefaultConfigRelativeMeetingsDir(t *testing.T) {
+func TestHexRelativeMeetingsDirThroughSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows resolves parent components before symlinks")
+	}
 	path := writeMeetingConfig(t, `[[hex]]
 account_email = "you@example.com"
-meetings_dir = "meet"
+meetings_dir = "link/../meet"
 `)
-	cfg, err := Load("", "")
-	require.NoError(t, err)
-	require.Len(t, cfg.Hex, 1)
-	assert.Equal(t, filepath.Join(filepath.Dir(path), "meet"), cfg.Hex[0].EffectiveMeetingsDir())
+	base := filepath.Dir(path)
+	require.NoError(t, os.MkdirAll(filepath.Join(base, "other", "child"), 0700))
+	require.NoError(t, os.Mkdir(filepath.Join(base, "meet"), 0700))
+	if err := os.Symlink("other/child", filepath.Join(base, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	for _, configPath := range []string{path, ""} {
+		cfg, err := Load(configPath, "")
+		require.NoError(t, err)
+		require.Len(t, cfg.Hex, 1)
+		_, err = os.Stat(cfg.Hex[0].EffectiveMeetingsDir())
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	}
 }

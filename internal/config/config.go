@@ -1399,10 +1399,12 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	for i := range cfg.Hex {
 		dir := expandPath(cfg.Hex[i].MeetingsDir)
 		if dir != "" && !filepath.IsAbs(dir) {
-			dir, err = filepath.Abs(resolveRelative(dir, filepath.Dir(path)))
+			base, err := filepath.Abs(filepath.Dir(path))
 			if err != nil {
 				return nil, fmt.Errorf("resolve Hex meetings_dir: %w", err)
 			}
+			// Preserve .. after a symlink so the filesystem resolves it in order.
+			dir = base + string(os.PathSeparator) + filepath.FromSlash(dir)
 		}
 		cfg.Hex[i].MeetingsDir = dir
 	}

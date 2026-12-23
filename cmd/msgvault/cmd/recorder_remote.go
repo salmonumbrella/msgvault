@@ -89,6 +89,9 @@ func runRecorderClientSync[S recorderCommandSource](cmd *cobra.Command, sources 
 		}
 		if err != nil {
 			failures = append(failures, err)
+			if _, missing := errors.AsType[*hex.MissingMeetingsDirError](err); missing {
+				continue
+			}
 			if !meetingimport.OnlyRecordErrors(err, run.recordErrors...) {
 				fatal = true
 				break

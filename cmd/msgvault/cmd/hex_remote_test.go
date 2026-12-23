@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
@@ -97,4 +99,37 @@ func TestHexRecorderToHTTPArchiveAndMeetingContext(t *testing.T) {
 	after, err := st.GetMessageRaw(id)
 	must.NoError(err)
 	check.Equal(string(raw), string(after), "invalid transfers must preserve archived evidence")
+}
+
+func TestSyncHexContinuesAfterMissingFolder(t *testing.T) {
+	for _, mode := range []string{"local", "remote"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := lifecycleTestConfig(t.TempDir())
+			t.Setenv("HEX_APPLICATION_SUPPORT_DIR", t.TempDir())
+			cfg.Hex = []config.HexSource{
+				{Identifier: "missing", AccountEmail: "you@example.com", MeetingsDir: filepath.Join(cfg.HomeDir, "missing")},
+				{Identifier: "healthy", AccountEmail: "you@example.com", MeetingsDir: t.TempDir()},
+			}
+			cmd := commandWithInvocation(t, &cobra.Command{}, cfg, invocationOptions{})
+			if mode == "remote" {
+				t.Setenv(daemonCLISubprocessEnv, "")
+				server, _ := newDaemonCLIRunnerTestServer(t, nil)
+				cmd.SetContext(configureRemoteDaemonForTest(t, server.URL, cfg))
+			} else {
+				t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
+				st, cleanup, err := openWritableStoreAndInitForIngestInvocation(cmd.Context(), invocationFromCommand(cmd))
+				require.NoError(t, err)
+				for _, source := range cfg.Hex {
+					_, err = st.GetOrCreateSource(hex.SourceType, source.Identifier)
+					require.NoError(t, err)
+				}
+				cleanup()
+			}
+			var out strings.Builder
+			cmd.SetOut(&out)
+			err := syncHexCmd.RunE(cmd, nil)
+			require.ErrorContains(t, err, cfg.Hex[0].MeetingsDir)
+			assert.Equal(t, 1, strings.Count(out.String(), "Hex sync complete!"))
+		})
+	}
 }
