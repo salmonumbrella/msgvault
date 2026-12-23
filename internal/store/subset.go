@@ -1050,10 +1050,6 @@ func copyData(ctx context.Context, db *sql.DB, tx *sql.Tx, rowCount int, options
 			return nil, fmt.Errorf("copy source preserved-attachment markers: %w", err)
 		}
 	}
-	if err := copySourceMergeLifecycle(ctx, tx); err != nil {
-		return nil, err
-	}
-
 	res, err = copyByName(ctx, tx, "labels", `source_id IN (SELECT source_id FROM selected_message_sources)
 		   OR id IN (
 			SELECT label_id FROM src.message_labels
@@ -1064,6 +1060,22 @@ func copyData(ctx context.Context, db *sql.DB, tx *sql.Tx, rowCount int, options
 	}
 	if result.Labels, err = res.RowsAffected(); err != nil {
 		return nil, fmt.Errorf("labels rows affected: %w", err)
+	}
+
+	// Deduplication can leave a message with labels from another source.
+	// Copy their owners before source settings, without widening message scope.
+	res, err = copyByName(ctx, tx, "sources", `id IN (SELECT source_id FROM labels)
+		AND id NOT IN (SELECT id FROM sources)`)
+	if err != nil {
+		return nil, fmt.Errorf("copy label sources: %w", err)
+	}
+	labelSources, err := res.RowsAffected()
+	if err != nil {
+		return nil, fmt.Errorf("label sources rows affected: %w", err)
+	}
+	result.Sources += labelSources
+	if err := copySourceMergeLifecycle(ctx, tx); err != nil {
+		return nil, err
 	}
 	if present, err := sourceTableExists(ctx, tx, "source_merge_preserved_labels"); err != nil {
 		return nil, fmt.Errorf("inspect archived label markers: %w", err)

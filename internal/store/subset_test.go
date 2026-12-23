@@ -3570,6 +3570,46 @@ func TestCopySubset_MissingSourceDB(t *testing.T) {
 	assert.True(os.IsNotExist(statErr), "destination directory was not cleaned up")
 }
 
+func TestCopySubset_MergedLabelSource(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "msgvault.db")
+	st := sqliteTestStoreAt(t, dbPath)
+	_, err := st.DB().ExecContext(ctx, `
+		INSERT INTO sources (id, source_type, identifier) VALUES
+			(1, 'gmail', 'alice@example.com'), (2, 'gmail', 'bob@example.com');
+		INSERT INTO conversations (id, source_id, conversation_type) VALUES
+			(1, 1, 'email_thread'), (2, 2, 'email_thread');
+		INSERT INTO messages (id, conversation_id, source_id, source_message_id, message_type, sent_at) VALUES
+			(1, 1, 1, 'keep', 'email', '2025-01-02'),
+			(2, 2, 2, 'drop', 'email', '2025-01-01');
+		INSERT INTO labels (id, source_id, name, label_type) VALUES
+			(1, 2, 'Work', 'user'), (2, 2, 'Unused', 'user');
+		INSERT INTO message_labels (message_id, label_id) VALUES (2, 1)`)
+	require.NoError(err)
+	_, err = st.MergeDuplicates(ctx, 1, []int64{2}, "batch-labels")
+	require.NoError(err)
+	require.NoError(st.Close())
+
+	dstDir := filepath.Join(t.TempDir(), "dst")
+	result, err := CopySubset(ctx, dbPath, dstDir, 1, false)
+	require.NoError(err)
+	assert.Equal(t, int64(2), result.Sources)
+	assert.Equal(t, int64(1), result.Messages)
+	assert.Equal(t, int64(1), result.Labels, "unused label should stay out")
+
+	dst, err := sql.Open(sqliteutil.DriverName(), filepath.Join(dstDir, "msgvault.db"))
+	require.NoError(err)
+	t.Cleanup(func() { _ = dst.Close() })
+	var identifier string
+	require.NoError(dst.QueryRowContext(ctx, `
+		SELECT s.identifier FROM message_labels ml
+		JOIN labels l ON l.id = ml.label_id
+		JOIN sources s ON s.id = l.source_id
+		WHERE ml.message_id = 1 AND l.name = 'Work'`).Scan(&identifier))
+	assert.Equal(t, "bob@example.com", identifier)
+}
+
 func TestCopySubset_MultiSourceScoping(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
