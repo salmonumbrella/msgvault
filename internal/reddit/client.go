@@ -27,8 +27,11 @@ type Client struct {
 	resume                time.Time
 }
 
+// redditOAuthEndpoint is the Reddit OAuth2 client-credentials endpoint.
+const redditOAuthEndpoint = "https://www.reddit.com/api/v1/access_token"
+
 func NewClient(id, secret, userAgent string) *Client {
-	return &Client{TokenURL: "https://www.reddit.com/api/v1/access_token", APIBase: "https://oauth.reddit.com", HTTP: &http.Client{Timeout: 30 * time.Second}, id: id, secret: secret, userAgent: userAgent}
+	return &Client{TokenURL: redditOAuthEndpoint, APIBase: "https://oauth.reddit.com", HTTP: &http.Client{Timeout: 30 * time.Second}, id: id, secret: secret, userAgent: userAgent}
 }
 
 type agentTransport struct {

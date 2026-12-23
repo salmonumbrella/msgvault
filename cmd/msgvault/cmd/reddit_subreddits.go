@@ -9,24 +9,27 @@ import (
 	"text/tabwriter"
 )
 
+// redditSyncAction names the subreddit sync subcommand.
+const redditSyncAction = "sync"
+
 func newSubredditCmd(action string) *cobra.Command {
 	use := action
 	switch action {
 	case "add", "remove":
 		use += " <r/name>..."
-	case "sync":
+	case redditSyncAction:
 		use += " [r/name]..."
 	}
 	command := &cobra.Command{Use: use, Short: map[string]string{
-		"add":    "Follow public subreddits and archive recent posts",
-		"list":   "List followed subreddits and their status",
-		"remove": "Stop following subreddits; keep archived posts",
-		"sync":   "Archive new posts from followed subreddits",
+		"add":            "Follow public subreddits and archive recent posts",
+		cmdUseList:       "List followed subreddits and their status",
+		"remove":         "Stop following subreddits; keep archived posts",
+		redditSyncAction: "Archive new posts from followed subreddits",
 	}[action]}
 	if action == "add" || action == "remove" {
 		command.Args = cobra.MinimumNArgs(1)
 	}
-	if action == "list" {
+	if action == cmdUseList {
 		command.Args = cobra.NoArgs
 		command.Flags().Bool("all", false, "include removed subreddits")
 	}
@@ -39,7 +42,7 @@ func newSubredditCmd(action string) *cobra.Command {
 			return errors.New("configuration is unavailable")
 		}
 		var client *reddit.Client
-		if action == "add" || action == "sync" {
+		if action == "add" || action == redditSyncAction {
 			credentials := state.cfg.Reddit
 			if strings.TrimSpace(credentials.ClientID) == "" || strings.TrimSpace(credentials.Contact) == "" {
 				return errors.New("set [reddit] client_id, contact and client_secret_file or client_secret_env")
@@ -56,7 +59,7 @@ func newSubredditCmd(action string) *cobra.Command {
 		}
 		defer cleanup()
 		registry := reddit.NewSubredditRegistry(s)
-		if action == "list" {
+		if action == cmdUseList {
 			list, err := registry.List(cmd.Context())
 			if err != nil {
 				return err
@@ -139,11 +142,11 @@ func newSubredditCmd(action string) *cobra.Command {
 		}
 		return errors.Join(err, rebuildCacheAfterManualSync(state.cfg.DatabaseDSN(), state))
 	}
-	if action == "add" || action == "sync" {
+	if action == "add" || action == redditSyncAction {
 		return addManualSyncCacheFlags(command)
 	}
 	return command
 }
 func init() {
-	registerMetaSourceProvider("reddit", "Follow public subreddits", newSubredditCmd("add"), newSubredditCmd("list"), newSubredditCmd("remove"), newSubredditCmd("sync"))
+	registerMetaSourceProvider("reddit", "Follow public subreddits", newSubredditCmd("add"), newSubredditCmd(cmdUseList), newSubredditCmd("remove"), newSubredditCmd(redditSyncAction))
 }
