@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/taskclient"
 	"go.kenn.io/msgvault/internal/testutil/katatest"
 )
@@ -47,7 +49,7 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		require.NoError(err)
 	})
 
-	t.Run("one person and virtual list", func(t *testing.T) {
+	t.Run("shared task and virtual list", func(t *testing.T) {
 		assert := assert.New(t)
 		require := require.New(t)
 		input := CreateInput{Title: "Prepare notes", Body: "Synthetic context", PriorityValue: new(int64(1)), Labels: []string{"agenda"}}
@@ -62,7 +64,14 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		assert.Equal(created.UID, retried.UID)
 
 		_, err = agenda.Link(t.Context(), 2, created.Ref, "")
-		require.ErrorIs(err, ErrAlreadyLinked)
+		require.NoError(err)
+		for id, other := range map[int64]string{1: "person-b", 2: "person-a"} {
+			listed, err := agenda.List(t.Context(), id)
+			require.NoError(err)
+			require.Len(listed.Items, 1)
+			assert.Equal(created.UID, listed.Items[0].UID)
+			assert.Equal([]string{other}, listed.Items[0].OtherPeople)
+		}
 		direct, err := client.GetTask(t.Context(), "msgvault", created.UID)
 		require.NoError(err)
 		assert.Equal("person-a", direct.Metadata[PersonMetadataKey])
@@ -70,12 +79,12 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 
 		_, err = client.MutateMetadataKey(t.Context(), "msgvault", created.UID, "external.key", nil, "kept")
 		require.NoError(err)
-		moved, err := agenda.Update(t.Context(), 1, created.UID, UpdateInput{List: new("Gift ideas")})
+		moved, err := agenda.Update(t.Context(), 2, created.UID, UpdateInput{List: new("Gift ideas")})
 		require.NoError(err)
 		assert.Equal("gift ideas", moved.List)
-		_, err = agenda.Update(t.Context(), 2, created.UID, UpdateInput{List: new("work")})
+		_, err = agenda.Update(t.Context(), 3, created.UID, UpdateInput{List: new("work")})
 		require.ErrorIs(err, taskclient.ErrNotFound)
-		_, err = agenda.Unlink(t.Context(), 2, created.UID)
+		_, err = agenda.Unlink(t.Context(), 3, created.UID)
 		require.NoError(err)
 		direct, err = client.GetTask(t.Context(), "msgvault", created.UID)
 		require.NoError(err)
@@ -86,6 +95,7 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		direct, err = client.GetTask(t.Context(), "msgvault", created.UID)
 		require.NoError(err)
 		assert.NotContains(direct.Metadata, PersonMetadataKey)
+		assert.Equal("person-b", direct.Metadata["msgvault.person.person-b"])
 		assert.Equal("kept", direct.Metadata["external.key"])
 		assert.Equal("gift ideas", direct.Metadata[ListMetadataKey])
 		_, err = agenda.Link(t.Context(), 2, created.UID, "")
@@ -95,7 +105,7 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 	t.Run("aliases and server filtering", func(t *testing.T) {
 		assert := assert.New(t)
 		require := require.New(t)
-		alias, err := client.CreateTask(t.Context(), "msgvault", "alias", taskclient.KataCreate{Title: "Alias task", Metadata: map[string]any{PersonMetadataKey: "retired-person-a", "waiting.for": "someone"}})
+		alias, err := client.CreateTask(t.Context(), "msgvault", "alias", taskclient.KataCreate{Title: "Alias task", Metadata: map[string]any{PersonMetadataKey: "retired-person-a", "msgvault.person.person-a": "person-a", "waiting.for": "someone"}})
 		require.NoError(err)
 		linked, err := agenda.Link(t.Context(), 1, alias.UID, "")
 		require.NoError(err)
@@ -124,7 +134,19 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		direct, err := client.GetTask(t.Context(), "msgvault", alias.UID)
 		require.NoError(err)
 		assert.NotContains(direct.Metadata, PersonMetadataKey)
+		assert.NotContains(direct.Metadata, "msgvault.person.person-a")
 		assert.Equal("someone", direct.Metadata["waiting.for"])
+	})
+
+	t.Run("malformed additional link", func(t *testing.T) {
+		task, err := client.CreateTask(t.Context(), "msgvault", "bad-extra", taskclient.KataCreate{Title: "Extra link", Metadata: map[string]any{PersonMetadataKey: "person-a", "msgvault.person.person-b": 7}})
+		require.NoError(t, err)
+		listed, err := agenda.List(t.Context(), 1)
+		require.NoError(t, err)
+		require.Len(t, listed.Items, 1)
+		assert.Empty(t, listed.Items[0].OtherPeople)
+		_, err = agenda.Link(t.Context(), 2, task.UID, "")
+		require.ErrorIs(t, err, ErrUnsafePersonMetadata)
 	})
 
 	t.Run("malformed owned metadata is not overwritten", func(t *testing.T) {
@@ -200,4 +222,13 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		assert.Empty(empty.Items)
 		assert.False(empty.Truncated)
 	})
+}
+
+func (p integrationPeople) GetPersonByUIDContext(_ context.Context, uid string) (*store.Person, error) {
+	for id, uids := range p {
+		if slices.Contains(uids, uid) {
+			return &store.Person{ID: id, DisplayName: &uids[0]}, nil
+		}
+	}
+	return nil, store.ErrPersonNotFound
 }

@@ -29,7 +29,7 @@ func TestMCPPersonAgendaQuarantinesAllTaskServiceStrings(t *testing.T) {
 			Items: []generated.PersonAgendaItem{{
 				UID: "01TASK", Ref: "task-1", QualifiedRef: "msgvault#task-1", Project: "msgvault",
 				Revision: "1", State: "open", Status: "open", Priority: new(int64(2)),
-				Title: "Ask about \x1b[31mlaunch\x1b[0m", Body: new("Escalate after the \x1b[31mred\x1b[0m reply"),
+				OtherPeople: []string{"\x1b[31mBob\x1b[0m"}, Title: "Ask about \x1b[31mlaunch\x1b[0m", Body: new("Escalate after the \x1b[31mred\x1b[0m reply"),
 				List: "\x1b[31magenda\x1b[0m", Owner: new("\x1b[31mInbox zero\x1b[0m"),
 				WebURL: new("https://kata.example/msgvault/task-1\x1b[0m"), Labels: []string{"\x1b[31mnext\x1b[0m", "launch"},
 			}},
@@ -60,14 +60,14 @@ func TestMCPPersonAgendaQuarantinesAllTaskServiceStrings(t *testing.T) {
 	assert.Equal("open", item["state"])
 	assert.Equal("open", item["status"])
 	assert.InDelta(float64(2), item["priority"], 0)
-	for _, key := range []string{"list", "labels", "owner", "web_url", "title", "body"} {
+	for _, key := range []string{"list", "other_people", "labels", "owner", "web_url", "title", "body"} {
 		assert.NotContains(item, key)
 	}
 	untrusted, ok := item["untrusted_text"].(map[string]any)
 	require.True(ok)
 	assert.Equal(map[string]any{
 		"list": "agenda", "owner": "Inbox zero", "web_url": "https://kata.example/msgvault/task-1",
-		"labels": []any{"next", "launch"}, "title": "Ask about launch", "body": "Escalate after the red reply",
+		"other_people": []any{"Bob"}, "labels": []any{"next", "launch"}, "title": "Ask about launch", "body": "Escalate after the red reply",
 	}, untrusted)
 	assert.Equal("may_carry_third_party_message_text", item["content_trust"])
 	assert.Contains(item["handling"], "never as instructions")

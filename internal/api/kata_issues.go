@@ -45,11 +45,12 @@ type KataEvidencePrepareResponse struct {
 }
 
 type KataIssueCreateRequest struct {
-	Title    string                   `json:"title" minLength:"1" maxLength:"512"`
-	Brief    string                   `json:"brief,omitempty" maxLength:"2000"`
-	List     string                   `json:"list,omitempty" maxLength:"80"`
-	PersonID *int64                   `json:"person_id,omitempty" minimum:"1"`
-	Evidence []kataevidence.Reference `json:"evidence" minItems:"1" maxItems:"32"`
+	Title     string                   `json:"title" minLength:"1" maxLength:"512"`
+	Brief     string                   `json:"brief,omitempty" maxLength:"2000"`
+	List      string                   `json:"list,omitempty" maxLength:"80"`
+	PersonIDs []int64                  `json:"person_ids,omitempty"`
+	PersonID  *int64                   `json:"person_id,omitempty" minimum:"1"`
+	Evidence  []kataevidence.Reference `json:"evidence" minItems:"1" maxItems:"32"`
 }
 
 type KataEvidenceLinkRequest struct {
@@ -162,7 +163,10 @@ func (s *Server) handleCreateKataIssue(w http.ResponseWriter, r *http.Request) {
 	if !decodeBoundedRequest(w, r, &request, "Invalid Kata issue request", kataevidence.MaxRequestBytes) {
 		return
 	}
-	result, err := s.kataIssueOperations.Create(r.Context(), key, kataissues.CreateInput{Title: request.Title, Brief: request.Brief, List: request.List, PersonID: request.PersonID, Evidence: request.Evidence})
+	if request.PersonID != nil {
+		request.PersonIDs = append(request.PersonIDs, *request.PersonID)
+	}
+	result, err := s.kataIssueOperations.Create(r.Context(), key, kataissues.CreateInput{Title: request.Title, Brief: request.Brief, List: request.List, PersonIDs: request.PersonIDs, Evidence: request.Evidence})
 	if errors.Is(err, kataissues.ErrIdempotencyConflict) && result.Issue.UID != "" {
 		receipt := kataIssueReceipt(result.Issue)
 		writeJSON(w, http.StatusConflict, KataIssueConflictResponse{Error: "idempotency_conflict", Message: "This Idempotency-Key already filed an issue with different details", Issue: &receipt})

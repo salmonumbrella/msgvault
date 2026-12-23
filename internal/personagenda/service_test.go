@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/taskclient"
 )
 
@@ -67,4 +68,35 @@ func TestItemKeepsOnlyHTTPWebURLs(t *testing.T) {
 			assert.Equal(t, StateCompleted, item.State)
 		})
 	}
+}
+
+func (f fakeIdentityStore) GetPersonByUIDContext(_ context.Context, uid string) (*store.Person, error) {
+	switch uid {
+	case "missing":
+		return nil, store.ErrPersonNotFound
+	case "ambiguous":
+		return nil, store.ErrPersonUIDAmbiguous
+	case "unnamed":
+		return &store.Person{ID: 9}, nil
+	case "current", "retired":
+		return &store.Person{ID: 2, DisplayName: new("Zoe")}, nil
+	default:
+		return nil, f.err
+	}
+}
+
+func TestOtherPeople(t *testing.T) {
+	lookupFailure := errors.New("identity store unavailable")
+	s := Service{People: fakeIdentityStore{err: lookupFailure}}
+	metadata := map[string]any{PersonMetadataKey: "self"}
+	for _, uid := range []string{"current", "retired", "unnamed", "missing", "ambiguous"} {
+		metadata[AdditionalPersonKey(uid)] = uid
+	}
+	names, err := s.otherPeople(t.Context(), metadata, []string{"self"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Person 9", "Zoe"}, names)
+	metadata[AdditionalPersonKey("failed")] = "failed"
+	_, err = s.otherPeople(t.Context(), metadata, []string{"self"})
+	require.ErrorIs(t, err, ErrIdentityLookup)
+	assert.ErrorIs(t, err, lookupFailure)
 }

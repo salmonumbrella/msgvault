@@ -30,6 +30,7 @@ type PersonAgendaItem struct {
 	Priority     *int64             `json:"priority,omitempty"`
 	Labels       []string           `json:"labels,omitempty"`
 	Owner        string             `json:"owner,omitempty"`
+	OtherPeople  []string           `json:"other_people,omitempty"`
 	WebURL       string             `json:"web_url,omitempty"`
 }
 
@@ -243,7 +244,7 @@ func personAgendaItem(item personagenda.Item) PersonAgendaItem {
 		UID: item.UID, Ref: item.Ref, QualifiedRef: item.QualifiedRef, Project: item.Project,
 		Title: item.Title, Body: item.Body, Revision: item.Revision, List: item.List,
 		Status: item.Status, State: item.State, Priority: item.PriorityValue,
-		Labels: append([]string(nil), item.Labels...), Owner: item.Owner, WebURL: item.WebURL,
+		Labels: append([]string(nil), item.Labels...), Owner: item.Owner, WebURL: item.WebURL, OtherPeople: item.OtherPeople,
 	}
 }
 
@@ -255,8 +256,6 @@ func writePersonAgendaError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "person_identity_required", "Person has no stable vCard UID for agenda linking")
 	case errors.Is(err, personagenda.ErrIdentityLookup):
 		writeError(w, http.StatusServiceUnavailable, "person_identity_unavailable", "Person identity lookup failed")
-	case errors.Is(err, personagenda.ErrAlreadyLinked):
-		writeError(w, http.StatusConflict, "task_already_linked", "This task is linked to another person; unlink it before linking it here")
 	case errors.Is(err, taskclient.ErrNotFound):
 		writeError(w, http.StatusNotFound, "agenda_item_not_found", "Agenda item not found for this person")
 	case errors.Is(err, personagenda.ErrUnsafePersonMetadata), errors.Is(err, personagenda.ErrUnsafeListMetadata):

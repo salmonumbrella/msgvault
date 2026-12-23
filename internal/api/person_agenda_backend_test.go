@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/personagenda"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/taskclient"
 )
 
@@ -101,7 +102,7 @@ func TestPersonAgendaBackendAcceptsNativeKataService(t *testing.T) {
 				"created_at": "2026-09-22T00:00:00Z", "metadata": map[string]any{},
 			}}}))
 		case "/api/v1/projects/1/issues":
-			assert.Equal("msgvault.person=person-a", r.URL.Query().Get("meta"))
+			assert.Contains([]string{"msgvault.person=person-a", "msgvault.person.person-a=person-a"}, r.URL.Query().Get("meta"))
 			assert.Equal("open", r.URL.Query().Get("status"))
 			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"issues": []any{}}))
 		default:
@@ -120,4 +121,8 @@ func TestPersonAgendaBackendAcceptsNativeKataService(t *testing.T) {
 	require.NoError(err)
 	assert.Equal("msgvault", result.Project)
 	assert.Empty(result.Items)
+}
+
+func (fakeAgendaIdentityStore) GetPersonByUIDContext(context.Context, string) (*store.Person, error) {
+	return nil, store.ErrPersonNotFound
 }

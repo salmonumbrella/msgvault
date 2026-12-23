@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/msgvault/internal/kataevidence"
 	"go.kenn.io/msgvault/internal/kataissues"
 	"go.kenn.io/msgvault/internal/personagenda"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/taskclient"
 	"go.kenn.io/msgvault/internal/testutil/katatest"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
@@ -172,11 +173,12 @@ func TestCreateSavesPreparedQuotation(t *testing.T) {
 	f := newFixture(t)
 	prepared := f.evidence(t, 2000)
 
-	created, err := f.service.Create(t.Context(), "key-a", kataissues.CreateInput{Title: "Send the revised budget", Brief: "Follow up with finance.", PersonID: new(int64(7)), Evidence: []kataevidence.Reference{prepared.Reference}})
+	created, err := f.service.Create(t.Context(), "key-a", kataissues.CreateInput{Title: "Send the revised budget", Brief: "Follow up with finance.", PersonIDs: []int64{7}, Evidence: []kataevidence.Reference{prepared.Reference}})
 	require.NoError(err)
 	assert.False(created.Replayed)
 	assert.Contains(created.Issue.Body, "> "+prepared.Excerpt)
 	assert.Equal("person-uid-7", created.Issue.Metadata[personagenda.PersonMetadataKey])
+	assert.Equal(kataevidence.Digest("msgvault.kata.create-request.v1", "Send the revised budget", "Follow up with finance.", "agenda", "7", kataevidence.PassageLocation(prepared.Reference)), created.Issue.Metadata[kataissues.RequestMetadataKey])
 	assert.Equal("agenda", created.Issue.Metadata[personagenda.ListMetadataKey])
 	entries := envelopeOf(t, created.Issue).Entries
 	require.Len(entries, 1)
@@ -248,7 +250,7 @@ func TestCreateRetryUnderTheSameKey(t *testing.T) {
 	t.Run("same request replays, a changed one conflicts", func(t *testing.T) {
 		assert := assert.New(t)
 		require := require.New(t)
-		input := kataissues.CreateInput{Title: "Send the revised budget", Brief: "Follow up with finance.", PersonID: new(int64(7)), Evidence: []kataevidence.Reference{f.evidence(t, 2000).Reference}}
+		input := kataissues.CreateInput{Title: "Send the revised budget", Brief: "Follow up with finance.", PersonIDs: []int64{7}, Evidence: []kataevidence.Reference{f.evidence(t, 2000).Reference}}
 		created, err := f.service.Create(t.Context(), "key-a", input)
 		require.NoError(err)
 		sent := f.kata.creates.Load()
@@ -620,7 +622,7 @@ func TestAgendaListsMaximumSizeIssues(t *testing.T) {
 	}
 	const issues = 6
 	for i := range issues {
-		_, err := f.service.Create(t.Context(), fmt.Sprintf("key-large-%d", i), kataissues.CreateInput{Title: "Send the revised budget", PersonID: new(int64(7)), Evidence: evidence})
+		_, err := f.service.Create(t.Context(), fmt.Sprintf("key-large-%d", i), kataissues.CreateInput{Title: "Send the revised budget", PersonIDs: []int64{7}, Evidence: evidence})
 		require.NoError(err)
 	}
 	client, err := taskclient.ConnectKata(t.Context(), taskclient.IntegrationConfig{Enabled: true, Endpoint: f.kata.URL, APIKey: katatest.Token, HTTPClient: f.kata.Client(), DefaultProject: "example"})
@@ -878,4 +880,40 @@ func TestCitingFindsEveryCitedSource(t *testing.T) {
 	f.kata.Close()
 	_, _, err = service.Citing(t.Context(), kataevidence.SourceKeys(message), 10)
 	require.ErrorIs(err, taskclient.ErrUnreachable)
+}
+
+func (p people) GetPersonByUIDContext(_ context.Context, uid string) (*store.Person, error) {
+	for id, uids := range p {
+		if slices.Contains(uids, uid) {
+			return &store.Person{ID: id, DisplayName: &uids[0]}, nil
+		}
+	}
+	return nil, store.ErrPersonNotFound
+}
+
+func TestCreateSharedAgendaTask(t *testing.T) {
+	f := newFixture(t)
+	f.service.People = people{7: {"alice"}, 8: {"bob"}}
+	input := kataissues.CreateInput{Title: "Ask about the budget", PersonIDs: []int64{8, 7, 8}, Evidence: []kataevidence.Reference{f.evidence(t, 2000).Reference}}
+	created, err := f.service.Create(t.Context(), "shared", input)
+	require.NoError(t, err)
+	assert.Equal(t, "alice", created.Issue.Metadata[personagenda.PersonMetadataKey])
+	input.PersonIDs = []int64{7, 8}
+	again, err := f.service.Create(t.Context(), "shared", input)
+	require.NoError(t, err)
+	assert.True(t, again.Replayed)
+	assert.Equal(t, created.Issue.UID, again.Issue.UID)
+	client, ok := f.service.Kata.(personagenda.TaskClient)
+	require.True(t, ok)
+	agenda := personagenda.Service{Tasks: client, People: f.service.People, Project: f.service.Project}
+	for id, other := range map[int64]string{7: "bob", 8: "alice"} {
+		listed, err := agenda.List(t.Context(), id)
+		require.NoError(t, err)
+		require.Len(t, listed.Items, 1)
+		assert.Equal(t, created.Issue.UID, listed.Items[0].UID)
+		assert.Equal(t, []string{other}, listed.Items[0].OtherPeople)
+	}
+	input.PersonIDs = []int64{7, 0}
+	_, err = f.service.Create(t.Context(), "invalid", input)
+	require.ErrorIs(t, err, kataissues.ErrInvalidRequest)
 }

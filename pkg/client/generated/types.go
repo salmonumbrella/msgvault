@@ -7793,11 +7793,12 @@ func (k KataIssueContextResponse) Validate() error {
 }
 
 type KataIssueCreateRequest struct {
-	Brief    *string     `json:"brief,omitzero" validate:"omitempty,max=2000"`
-	Evidence []Reference `json:"evidence" validate:"required"`
-	List     *string     `json:"list,omitzero" validate:"omitempty,max=80"`
-	PersonID *int64      `json:"person_id,omitempty" validate:"omitempty,gte=1"`
-	Title    string      `json:"title" validate:"required,max=512,min=1"`
+	Brief     *string     `json:"brief,omitzero" validate:"omitempty,max=2000"`
+	Evidence  []Reference `json:"evidence" validate:"required"`
+	List      *string     `json:"list,omitzero" validate:"omitempty,max=80"`
+	PersonID  *int64      `json:"person_id,omitempty" validate:"omitempty,gte=1"`
+	PersonIds []int64     `json:"person_ids,omitempty"`
+	Title     string      `json:"title" validate:"required,max=512,min=1"`
 }
 
 func (k KataIssueCreateRequest) Validate() error {
@@ -11935,6 +11936,7 @@ type PersonAgendaItem struct {
 	Body         *string  `json:"body,omitzero"`
 	Labels       []string `json:"labels,omitempty"`
 	List         string   `json:"list" validate:"required"`
+	OtherPeople  []string `json:"other_people,omitempty"`
 	Owner        *string  `json:"owner,omitzero"`
 	Priority     *int64   `json:"priority,omitempty"`
 	Project      string   `json:"project" validate:"required"`

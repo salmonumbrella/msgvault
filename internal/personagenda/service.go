@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/taskclient"
 )
 
@@ -22,7 +23,6 @@ const (
 )
 
 var (
-	ErrAlreadyLinked        = errors.New("task is already linked to another person")
 	ErrUnsafePersonMetadata = errors.New("person metadata cannot be preserved safely")
 	ErrUnsafeListMetadata   = errors.New("list metadata cannot be read safely")
 	ErrPersonIdentity       = errors.New("person has no stable vCard UID for task linking")
@@ -30,11 +30,12 @@ var (
 )
 
 type IdentityStore interface {
+	GetPersonByUIDContext(ctx context.Context, uid string) (*store.Person, error)
 	ListPersonUIDsContext(ctx context.Context, personID int64) ([]string, error)
 }
 
 type TaskClient interface {
-	ListPersonTasks(ctx context.Context, project, personUID string, limit int) ([]taskclient.KataTask, error)
+	ListPersonTasks(ctx context.Context, project, key, personUID string, limit int) ([]taskclient.KataTask, error)
 	CreateTask(ctx context.Context, project, idempotencyKey string, create taskclient.KataCreate) (taskclient.KataTask, error)
 	GetTask(ctx context.Context, project, taskID string) (taskclient.KataTask, error)
 	MutateMetadata(ctx context.Context, project, taskID, revision string, metadata map[string]any) (taskclient.KataTask, error)
@@ -62,6 +63,7 @@ type Item struct {
 	PriorityValue *int64   `json:"priority_value,omitempty"`
 	Labels        []string `json:"labels"`
 	Owner         string   `json:"owner,omitempty"`
+	OtherPeople   []string `json:"other_people,omitempty"`
 	WebURL        string   `json:"web_url,omitempty"`
 }
 
@@ -94,32 +96,32 @@ func (s Service) List(ctx context.Context, personID int64) (Result, error) {
 	}
 	result := Result{Project: s.Project, PersonUID: uids[0], PersonUIDs: uids, Items: []Item{}}
 	seen := make(map[string]bool)
+queries:
 	for _, uid := range uids {
-		tasks, err := s.Tasks.ListPersonTasks(ctx, s.Project, uid, MaxTasks-len(result.Items)+1)
-		if err != nil {
-			return Result{}, err
-		}
-		for _, task := range tasks {
-			linked, err := personUID(task.Metadata)
+		for _, key := range []string{PersonMetadataKey, AdditionalPersonKey(uid)} {
+			tasks, err := s.Tasks.ListPersonTasks(ctx, s.Project, key, uid, MaxTasks+1)
 			if err != nil {
 				return Result{}, err
 			}
-			if linked != uid || task.Status != "open" || seen[task.UID] {
-				continue
+			for _, task := range tasks {
+				if task.Metadata[key] != uid || task.Status != "open" || seen[task.UID] {
+					continue
+				}
+				if len(result.Items) == MaxTasks {
+					result.Truncated = true
+					break queries
+				}
+				item, err := itemFromTask(task)
+				if err != nil {
+					return Result{}, err
+				}
+				item.OtherPeople, err = s.otherPeople(ctx, task.Metadata, uids)
+				if err != nil {
+					return Result{}, err
+				}
+				seen[task.UID] = true
+				result.Items = append(result.Items, item)
 			}
-			if len(result.Items) == MaxTasks {
-				result.Truncated = true
-				break
-			}
-			item, err := itemFromTask(task)
-			if err != nil {
-				return Result{}, err
-			}
-			seen[task.UID] = true
-			result.Items = append(result.Items, item)
-		}
-		if result.Truncated {
-			break
 		}
 	}
 	slices.SortStableFunc(result.Items, func(a, b Item) int {
@@ -163,27 +165,28 @@ func (s Service) Link(ctx context.Context, personID int64, taskID, listName stri
 	if err != nil {
 		return Item{}, err
 	}
-	linked, err := personUID(task.Metadata)
+	links, err := personLinks(task.Metadata, uids)
 	if err != nil {
 		return Item{}, err
 	}
-	if linked != "" && !slices.Contains(uids, linked) {
-		return Item{}, ErrAlreadyLinked
+	key := PersonMetadataKey
+	if _, ok := task.Metadata[key]; ok {
+		key = AdditionalPersonKey(uids[0])
 	}
 	item, err := itemFromTask(task)
 	if err != nil {
 		return Item{}, err
 	}
 	listSpecified := strings.TrimSpace(listName) != ""
-	if linked != "" && (!listSpecified || item.List == list) {
+	if len(links) > 0 && (!listSpecified || item.List == list) {
 		return item, nil
 	}
 	if !listSpecified {
-		task, err = s.Tasks.MutateMetadataKey(ctx, s.Project, task.UID, PersonMetadataKey, nil, uids[0])
+		task, err = s.Tasks.MutateMetadataKey(ctx, s.Project, task.UID, key, nil, uids[0])
 	} else {
 		patch := map[string]any{ListMetadataKey: list}
-		if linked == "" {
-			patch[PersonMetadataKey] = uids[0]
+		if len(links) == 0 {
+			patch[key] = uids[0]
 		}
 		task, err = s.Tasks.MutateMetadata(ctx, s.Project, task.UID, task.Revision, patch)
 	}
@@ -209,11 +212,11 @@ func (s Service) Update(ctx context.Context, personID int64, taskID string, inpu
 	if err != nil {
 		return Item{}, err
 	}
-	linked, err := personUID(task.Metadata)
+	links, err := personLinks(task.Metadata, uids)
 	if err != nil {
 		return Item{}, err
 	}
-	if !slices.Contains(uids, linked) {
+	if len(links) == 0 {
 		return Item{}, taskclient.ErrNotFound
 	}
 	if _, err := itemFromTask(task); err != nil {
@@ -236,7 +239,7 @@ func (s Service) Unlink(ctx context.Context, personID int64, taskID string) (Ite
 	if err != nil {
 		return Item{}, err
 	}
-	linked, err := personUID(task.Metadata)
+	links, err := personLinks(task.Metadata, uids)
 	if err != nil {
 		return Item{}, err
 	}
@@ -244,10 +247,14 @@ func (s Service) Unlink(ctx context.Context, personID int64, taskID string) (Ite
 	if err != nil {
 		return Item{}, err
 	}
-	if !slices.Contains(uids, linked) {
+	if len(links) == 0 {
 		return item, nil
 	}
-	task, err = s.Tasks.MutateMetadataKey(ctx, s.Project, task.UID, PersonMetadataKey, linked, nil)
+	patch := make(map[string]any, len(links))
+	for _, key := range links {
+		patch[key] = nil
+	}
+	task, err = s.Tasks.MutateMetadata(ctx, s.Project, task.UID, task.Revision, patch)
 	if err != nil {
 		return Item{}, err
 	}
@@ -274,16 +281,57 @@ func PersonUIDs(ctx context.Context, people IdentityStore, personID int64) ([]st
 	return uids, nil
 }
 
-func personUID(metadata map[string]any) (string, error) {
-	value, exists := metadata[PersonMetadataKey]
-	if !exists {
-		return "", nil
+// AdditionalPersonKey lets Kata filter a shared task by each additional UID.
+func AdditionalPersonKey(uid string) string { return PersonMetadataKey + "." + uid }
+
+func isPersonKey(key string) bool {
+	return key == PersonMetadataKey || strings.HasPrefix(key, PersonMetadataKey+".")
+}
+
+func personLinks(metadata map[string]any, uids []string) ([]string, error) {
+	var links []string
+	for key, value := range metadata {
+		if !isPersonKey(key) {
+			continue
+		}
+		uid, ok := value.(string)
+		if !ok || strings.TrimSpace(uid) == "" {
+			return nil, ErrUnsafePersonMetadata
+		}
+		if slices.Contains(uids, uid) {
+			links = append(links, key)
+		}
 	}
-	uid, ok := value.(string)
-	if !ok || strings.TrimSpace(uid) == "" {
-		return "", ErrUnsafePersonMetadata
+	return links, nil
+}
+
+func (s Service) otherPeople(ctx context.Context, metadata map[string]any, uids []string) ([]string, error) {
+	var names []string
+	seen := make(map[int64]bool)
+	for key, value := range metadata {
+		uid, ok := value.(string)
+		if !isPersonKey(key) || !ok || strings.TrimSpace(uid) == "" || slices.Contains(uids, uid) {
+			continue
+		}
+		person, err := s.People.GetPersonByUIDContext(ctx, uid)
+		if errors.Is(err, store.ErrPersonNotFound) || errors.Is(err, store.ErrPersonUIDAmbiguous) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrIdentityLookup, err)
+		}
+		if seen[person.ID] {
+			continue
+		}
+		seen[person.ID] = true
+		name := fmt.Sprintf("Person %d", person.ID)
+		if person.DisplayName != nil && strings.TrimSpace(*person.DisplayName) != "" {
+			name = *person.DisplayName
+		}
+		names = append(names, name)
 	}
-	return uid, nil
+	slices.Sort(names)
+	return names, nil
 }
 
 // NormalizeList folds whitespace and case; an empty name is the default list.
