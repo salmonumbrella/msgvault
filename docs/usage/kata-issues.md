@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-11-02"
+last_edited: "2026-12-23"
 title: Kata issues from archive evidence
 description: Create Kata issues that quote exact text from messages, meeting transcripts, and files.
 ---
@@ -128,12 +128,15 @@ message and cites exactly that text. The quote must appear once and be at most
 `quote_ambiguous` when the text appears more than once. For `quote_ambiguous`,
 quote more of the sentence.
 
-`create` accepts an optional `person_id`, which adds the issue to that person's
-[agenda](people.md), and an optional `list` within that agenda (`list` requires
-`person_id`). `link` takes `{"evidence":[...]}` and adds each new passage to
-an existing issue in the configured project as a comment quoting it, leaving
-the description untouched. If the issue moved to another project, `link`
-returns `kata_issue_outside_project`.
+To put the new issue on people's [agendas](people.md), pass `person_id` for one
+person or `person_ids` for several, such as `"person_ids":[42,57]`. If you pass
+both, the issue goes on the agendas of everyone named. The optional `list`
+needs at least one person and applies to all of them.
+
+`link` takes `{"evidence":[...]}` and adds each new passage to an existing issue
+in the configured project as a comment quoting it, leaving the description
+untouched. If the issue moved to another project, `link` returns
+`kata_issue_outside_project`.
 
 Repeating `link` changes nothing, even after the source syncs again, as long as
 the passage's words and the text before it stay the same. `link` records each
@@ -308,9 +311,9 @@ msgvault marks the issue with a value derived from the key, so a retry finds
 the original issue and sends nothing new, even if the issue has been closed or
 Kata no longer remembers the key. Keep these edge cases in mind:
 
-- **Changed input.** Reusing a key with a different title, brief, list, person,
-  or passage location returns `idempotency_conflict` along with the issue the
-  key already filed.
+- **Changed input.** Reusing a key with a different title, brief, list, set of
+  people, or passage location returns `idempotency_conflict` along with the
+  issue the key already filed.
 - **Deleted issue.** If the issue the key filed was deleted in Kata, `create`
   returns `kata_issue_deleted`. Use a new idempotency key or restore the issue
   in Kata.

@@ -94,12 +94,15 @@ evidence array. Link its returned ref when authorized:
 msgvault person agenda link 7 example#abcd --json
 ```
 
-Without `--list`, linking preserves an already linked task's list. Preserve
-another person's task association: use a separate related record for the
-giver instead of relinking their action. If archived evidence is missing,
-changed or inaccessible, say so; do not recast it as owner-confirmed fact or
-read around an access restriction. Consult `msgvault kata context` for cited
-passage state. Stop dependent writes when evidence cannot be verified.
+A task can be on several people's agendas. When the giver's feedback belongs
+to an action already linked to someone else, link the giver to that action;
+the other person's link stays. Omit `--list` for an already linked task:
+its list is shared, so changing it moves the task for everyone on it.
+
+If archived evidence is missing, changed or inaccessible, say so; do not
+recast it as owner-confirmed fact or read around an access restriction.
+Consult `msgvault kata context` for cited passage state. Stop dependent
+writes when evidence cannot be verified.
 
 ## Accepted action and a reminder to report back
 
