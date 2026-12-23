@@ -3,6 +3,7 @@ package importer
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -15,7 +16,7 @@ import (
 )
 
 func sparkCommand(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "spark", args...)
+	cmd := exec.CommandContext(ctx, "spark", args...) //nolint:gosec // The importer fixes the Spark executable and passes arguments without a shell.
 	consolewindow.Hide(cmd)
 	return cmd
 }
@@ -50,7 +51,7 @@ type sparkAttachment struct {
 
 func (a sparkAttachment) store(ctx context.Context, dir string) (store.AttachmentWrite, error) {
 	if a.ID == 0 {
-		return store.AttachmentWrite{}, fmt.Errorf("missing attachment ID")
+		return store.AttachmentWrite{}, errors.New("missing attachment ID")
 	}
 	id := strconv.FormatInt(a.ID, 10)
 	ctx, cancel := context.WithCancel(ctx)

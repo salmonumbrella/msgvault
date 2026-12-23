@@ -43,7 +43,7 @@ func FakeSpark(t *testing.T) string {
 	}
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "spark"), []byte(sparkScript), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "spark"), []byte(sparkScript), 0700)) //nolint:gosec // The fake Spark CLI must be executable in the test directory.
 	t.Setenv("PATH", bin)
 	t.Setenv("CALLS", calls)
 	t.Setenv("MODE", "")

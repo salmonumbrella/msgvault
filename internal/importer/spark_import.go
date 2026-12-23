@@ -48,7 +48,7 @@ func ImportSpark(ctx context.Context, st *store.Store, email, dir string) (summa
 	}
 	index := slices.IndexFunc(list.Accounts, func(a sparkAccount) bool { return a.Email != "" && strings.EqualFold(a.Email, email) })
 	if index < 0 {
-		return summary, fmt.Errorf("Spark account %q not found", email)
+		return summary, fmt.Errorf("no Spark account %q", email)
 	}
 	account := list.Accounts[index]
 	if err := sparkJSON(ctx, &struct{}{}, "search", "--in", account.Email, "--page-size", "1"); err != nil {
@@ -103,7 +103,7 @@ func (b sparkMailbox) read(ctx context.Context, email string, run int64) (summar
 			return summary, errors.Join(firstFailure, err)
 		}
 		if result.Page.HasMore == nil {
-			return summary, errors.Join(firstFailure, errors.New("Spark search response missing page.has_more"))
+			return summary, errors.Join(firstFailure, errors.New("page.has_more missing from Spark search"))
 		}
 		keys := make([]string, 0, len(result.Emails))
 		for _, row := range result.Emails {
@@ -127,7 +127,7 @@ func (b sparkMailbox) read(ctx context.Context, email string, run int64) (summar
 				}
 				summary.Failed++
 				if firstFailure == nil {
-					firstFailure = fmt.Errorf("Spark message %s: %w", key, err)
+					firstFailure = fmt.Errorf("read Spark message %s: %w", key, err)
 				}
 				if recErr := b.st.RecordSyncRunItemContext(ctx, store.SyncRunItem{
 					SyncRunID: run, SourceMessageID: key, Phase: "ingest",
