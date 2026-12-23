@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/hex"
 	"go.kenn.io/msgvault/internal/meetingarchive"
 	"go.kenn.io/msgvault/internal/meetingimport"
 )
@@ -210,6 +211,9 @@ func recorderWatchFailureReason(kind string, err error, recordErrors []error, to
 		default:
 			return fmt.Sprintf("daemon request failed (HTTP %d)", apiErr.Status)
 		}
+	}
+	if missing, ok := errors.AsType[*hex.MissingMeetingsDirError](err); ok {
+		return missing.Error()
 	}
 	if meetingimport.OnlyRecordErrors(err, recordErrors...) {
 		if errors.Is(err, meetingarchive.ErrRecordingTooLarge) {

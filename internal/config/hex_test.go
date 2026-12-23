@@ -150,3 +150,14 @@ func TestWindowsHexDataDirectoryFallback(t *testing.T) {
 	appData := t.TempDir()
 	assert.Equal(t, filepath.Join(appData, "hex", "meetings"), windowsHexMeetingsDir(home, appData))
 }
+
+func TestHexDefaultConfigRelativeMeetingsDir(t *testing.T) {
+	path := writeMeetingConfig(t, `[[hex]]
+account_email = "you@example.com"
+meetings_dir = "meet"
+`)
+	cfg, err := Load("", "")
+	require.NoError(t, err)
+	require.Len(t, cfg.Hex, 1)
+	assert.Equal(t, filepath.Join(filepath.Dir(path), "meet"), cfg.Hex[0].EffectiveMeetingsDir())
+}
