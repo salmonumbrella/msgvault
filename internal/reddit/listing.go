@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	api "github.com/vartanbeno/go-reddit/v2/reddit"
 	"go.kenn.io/msgvault/internal/config"
@@ -51,7 +52,7 @@ type client struct {
 
 func newClient(ctx context.Context, cfg config.RedditConfig, version string, base http.RoundTripper) (*client, error) {
 	id, contact := strings.TrimSpace(cfg.ClientID), strings.TrimSpace(cfg.Contact)
-	if id == "" || contact == "" || strings.ContainsAny(contact, "\r\n") {
+	if id == "" || contact == "" || strings.IndexFunc(cfg.Contact, unicode.IsControl) >= 0 {
 		return nil, errors.New("set [reddit] client_id and contact")
 	}
 	secret, err := providercredentials.ResolveSecret("", cfg.ClientSecretFile, cfg.ClientSecretEnv)

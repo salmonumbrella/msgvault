@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/reddit"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -55,7 +56,22 @@ contact = "operator@example.com"
 		require.NoError(t, err)
 		return out
 	}
-	assert.Contains(t, run("list"), "No subreddits")
+	t.Run("list leaves an empty archive unchanged", func(t *testing.T) {
+		st, err := store.OpenForTest(t.Context(), filepath.Join(home, "msgvault.db"))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, st.Close()) })
+		require.NoError(t, st.InitSchemaContext(t.Context()))
+		conn, err := st.DB().Conn(t.Context())
+		require.NoError(t, err)
+		defer conn.Close()
+		var before, after int
+		require.NoError(t, conn.QueryRowContext(t.Context(), "PRAGMA data_version").Scan(&before))
+		out, err := runRootForTest(t, home, "source", "reddit", "list")
+		require.NoError(t, err)
+		assert.Contains(t, out, "No subreddits followed.")
+		require.NoError(t, conn.QueryRowContext(t.Context(), "PRAGMA data_version").Scan(&after))
+		assert.Equal(t, before, after)
+	})
 	assert.Contains(t, run("add", "r/GoLang"), "1 new post")
 	assert.Contains(t, run("list"), "r/golang")
 	run("add", "r/example")

@@ -37,12 +37,24 @@ func runReddit(cmd *cobra.Command, args []string) error {
 	if state == nil || state.cfg == nil {
 		return errors.New("configuration is unavailable")
 	}
+	out := cmd.OutOrStdout()
+	if cmd.Name() == "list" {
+		st, cleanup, err := openReadOnlyStoreForInvocation(cmd.Context(), state)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		subs, err := reddit.List(cmd.Context(), st)
+		if err != nil {
+			return err
+		}
+		return printSubreddits(out, subs)
+	}
 	st, cleanup, err := openWritableStoreAndInitForIngestInvocation(cmd.Context(), state)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	out := cmd.OutOrStdout()
 	var name string
 	if len(args) > 0 {
 		name = args[0]
@@ -50,14 +62,7 @@ func runReddit(cmd *cobra.Command, args []string) error {
 			return errors.New("expected r/name")
 		}
 	}
-	switch cmd.Name() {
-	case "list":
-		subs, err := reddit.List(cmd.Context(), st)
-		if err != nil {
-			return err
-		}
-		return printSubreddits(out, subs)
-	case "remove":
+	if cmd.Name() == "remove" {
 		if err := reddit.Remove(cmd.Context(), st, name); err != nil {
 			return err
 		}

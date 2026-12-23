@@ -96,6 +96,11 @@ func TestRedditPreflight(t *testing.T) {
 	s.Config.ClientSecretEnv = ""
 	_, err := s.Follow(t.Context(), "r/golang")
 	require.ErrorContains(t, err, "client_secret_file")
+	for _, contact := range []string{"op\nerator", "op\x00erator", "operator\t"} {
+		s.Config.Contact = contact
+		_, err := s.Follow(t.Context(), "r/golang")
+		require.ErrorContains(t, err, "set [reddit] client_id and contact")
+	}
 	assert.Zero(t, requests.Load())
 }
 
