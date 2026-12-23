@@ -206,6 +206,11 @@ describe('AttributeEditor', () => {
     render(AttributeEditor, { controller, definition: frequency, current });
     const list = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Contact list' });
     expect(list.selectedOptions[0]?.textContent).toBe('List B (60 days)');
+    for (const days of ['0', '-1']) {
+      await fireEvent.input(screen.getByRole('spinbutton', { name: 'Contact frequency' }), { target: { value: days } });
+      await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(screen.getByRole('alert').textContent).toBe('Enter a positive number of days.');
+    }
     await fireEvent.input(screen.getByRole('spinbutton', { name: 'Contact frequency' }), { target: { value: '45' } });
     expect(list.selectedOptions[0]?.textContent).toBe('Custom');
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -219,14 +224,18 @@ describe('AttributeEditor', () => {
   });
 
   it('adds a contact frequency from a list only when there is no current value', async () => {
-    const frequency = contactFrequency();
+    // The seeded field takes another slug when a user-defined field already owns its own.
+    const frequency = { ...contactFrequency(), slug: 'contact_frequency_34b52841' };
     const { fetchFn, writes } = contactFrequencyFetch(frequency);
     const controller = controllerFor(fetchFn, frequency);
 
     render(AttributeEditor, { controller, definition: frequency });
     const list = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Contact list' });
     expect(list.selectedOptions[0]?.textContent).toBe('Choose a list');
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('alert').textContent).toBe('Enter a number.');
     await fireEvent.change(list, { target: { value: 'D' } });
+    expect(screen.queryByRole('alert')).toBeNull();
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(writes).toHaveLength(1));
@@ -354,14 +363,14 @@ describe('AttributeEditor', () => {
     {
       name: 'integer',
       definition: definition({
-        slug: 'follow_up_days',
+        slug: 'contact_frequency',
         universal_id: 'integer-id',
-        label: 'Follow-up days',
+        label: 'Contact frequency',
         value_type: 'integer',
         field_type: 'duration',
         options: { unit: 'days' },
       }),
-      input: async () => fireEvent.input(screen.getByLabelText('Follow-up days'), { target: { value: '14' } }),
+      input: async () => fireEvent.input(screen.getByLabelText('Contact frequency'), { target: { value: '14' } }),
       want: { type: 'integer', integer: 14 },
     },
     {

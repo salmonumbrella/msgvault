@@ -46,6 +46,8 @@
   const constraintID = `${inputID}-constraint`;
   const editing = initialCurrent !== undefined;
   const targetOrdinal = initialCurrent?.ordinal ?? 0;
+  // The seeded field's universal ID, because a user-defined field can own the contact_frequency slug.
+  const isContactFrequency = initialDefinition.universal_id === '34b52841-dcf5-40c6-a24e-628b049e85b2';
 
   const initialDraft =
     mayReadInitialValue && initialCurrent ? canonicalValue(initialCurrent.value) : defaultDraft(initialDefinition);
@@ -61,7 +63,7 @@
   let calendarMonth = $state(/^\d{4}-\d{2}-\d{2}$/.test(initialDraft) ? initialDraft : todayStr());
 
   onMount(() => {
-    if (initialDefinition.slug === 'contact_frequency') {
+    if (isContactFrequency) {
       void controller.contactLists().then((lists) => (contactLists = lists));
     }
     void tick().then(() =>
@@ -143,6 +145,7 @@
         if (!Number.isFinite(parsed)) return invalid('Enter a number.');
         if (initialDefinition.value_type === 'integer') {
           if (!Number.isSafeInteger(parsed)) return invalid('Enter a whole number.');
+          if (isContactFrequency && parsed < 1) return invalid('Enter a positive number of days.');
           return { type: 'integer', integer: parsed };
         }
         return { type: 'real', real: parsed };
@@ -380,7 +383,9 @@
             value={contactLists.find((preset) => preset.days === numericDraft(draft))?.list ?? ''}
             onchange={(event) => {
               const picked = contactLists.find((preset) => preset.list === event.currentTarget.value);
-              if (picked) draft = String(picked.days);
+              if (!picked) return;
+              draft = String(picked.days);
+              validationError = null;
             }}
             disabled={!definitionAllowsSet}
           >
