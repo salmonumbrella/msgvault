@@ -230,13 +230,10 @@ The feature owner made these decisions.
 #### 11. Session in backups
 
 **Options:** [A] exclude `tokens/telegram_*.json` in the backup code; [B] keep the session outside `tokens/`; [C] include it, as other tokens, and document the risk.
-**Decision:** A, in a separate pull request after the schedule.
-**Reason:** the session has full access and no expiry, and backups stay for years. A restored session next to the original makes Telegram revoke the key (`AUTH_KEY_DUPLICATED`) and can flag the account. A new login is one QR scan. `go.kenn.io/kit/backup` copies the whole `tokens/` directory and has no exclude option, so the change is larger than the schedule.
+**Decision:** A. `backup create --include-tokens` skips active and pending Telegram sessions and their temporary files. After a restore, [sign in again](../usage/telegram.md#add-a-telegram-account) with `msgvault add-telegram`, which needs the API ID and API hash because the omitted file held them.
+**Reason:** the session has full access and no expiry, and backups stay for years. A restored session next to the original makes Telegram revoke the key (`AUTH_KEY_DUPLICATED`) and can flag the account. A new login is one QR scan.
 
 ## Known issues
-
-- **`backup --include-tokens` copies the session.** Until decision 11 is
-  done, a backup holds the Telegram session.
 
 - **`--after` is not kept after an interrupted first sync.** A rerun without
   `--after` downloads the whole history of chats that the first run did not

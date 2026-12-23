@@ -45,6 +45,12 @@ The new session shows in **Settings > Devices** as **msgvault**.
 msgvault keeps it in an owner-only file under `tokens/`. The cloud password is
 used once and is never stored.
 
+New backups omit Telegram sessions even with `--include-tokens`. If you restore
+an older snapshot, [delete its session files](backup.md#what-a-snapshot-contains)
+before running msgvault, or the original machine can be logged out. After any
+restore, repeat the steps above for each account. You need your `api_id` and
+`api_hash` again, because they were in the session files.
+
 Each Telegram account becomes its own source, so you can add several. Signing
 in again with the same account replaces its session and logs out the old one.
 

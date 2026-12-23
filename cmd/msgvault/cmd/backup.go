@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/telegramsync"
 )
 
 var (
@@ -1073,10 +1074,33 @@ func backupExtrasSpec(cfg *config.Config) (backup.ExtrasSpec, error) {
 		}
 	}
 	if backupCreateIncludeTokens {
-		spec.Dirs = append(spec.Dirs, backup.ExtrasDirSpec{Name: "tokens", Sensitive: true})
+		if err := addBackupTokens(&spec, cfg.TokensDir()); err != nil {
+			return backup.ExtrasSpec{}, err
+		}
 		spec.Globs = append(spec.Globs, backup.ExtrasGlobSpec{Pattern: "client_secret*.json", Sensitive: true})
 	}
 	return spec, nil
+}
+
+// Token files and subdirectories created after selection may wait until the next backup.
+func addBackupTokens(spec *backup.ExtrasSpec, dir string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && telegramsync.IsSessionFile(name) {
+			continue
+		}
+		// Kit walks a file root once and skips missing roots, so a token
+		// removed after selection doesn't abort the snapshot.
+		spec.Dirs = append(spec.Dirs, backup.ExtrasDirSpec{Name: "tokens/" + name, Sensitive: true})
+	}
+	return nil
 }
 
 func runBackupCreateLocal(cmd *cobra.Command) error {
@@ -1228,7 +1252,7 @@ func init() {
 
 	backupCreateCmd.Flags().StringVar(&backupCreateRepo, "repo", "", "Backup repository directory")
 	backupCreateCmd.Flags().BoolVar(&backupCreateIncludeConfig, "include-config", false, "Include config.toml verbatim (may contain API keys) in the snapshot")
-	backupCreateCmd.Flags().BoolVar(&backupCreateIncludeTokens, "include-tokens", false, "Include the tokens directory in the snapshot")
+	backupCreateCmd.Flags().BoolVar(&backupCreateIncludeTokens, "include-tokens", false, "Include token files except Telegram sessions")
 	backupCreateCmd.Flags().BoolVar(&backupCreateAllowPlaintextSecrets, "allow-plaintext-secrets", false, "Allow capturing secrets in plaintext (required with --include-config/--include-tokens on an unencrypted repository)")
 	backupCreateCmd.Flags().StringVar(&backupCreateTag, "tag", "", "Optional label recorded on the snapshot manifest")
 	backupCreateCmd.Flags().BoolVar(&backupCreateForceUnlock, "force-unlock", false, "Break a stale exclusive repository lock before creating")

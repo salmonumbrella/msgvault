@@ -40,7 +40,9 @@ Each snapshot is a complete, self-consistent picture of your archive at one inst
 
 - **Database.** msgvault captures the SQLite file at 4 KB page granularity. The first snapshot stores every page, while later snapshots store only pages whose content hash changed, typically a small fraction of the file. msgvault briefly freezes the database (see below) so the captured pages form a transactionally consistent image, and verified snapshots materialize to a byte-identical copy of the original file.
 - **Attachments.** msgvault identifies every attachment by its content SHA-256 and re-hashes it from disk during capture, so a corrupted file fails the backup loudly rather than being stored wrong. Each attachment is stored once regardless of how many messages or snapshots reference it, and unchanged attachments cost nothing in later snapshots.
-- **Extras (optional).** `--include-config` captures `config.toml` verbatim, the `deletions/` audit directory is captured automatically when present, and `--include-tokens` captures OAuth token files. Because config and tokens contain live credentials, capturing either into an unencrypted repository requires the explicit `--allow-plaintext-secrets` flag. Without it, the backup fails rather than quietly leaking secrets.
+- **Extras (optional).** `--include-config` captures `config.toml` verbatim, the `deletions/` audit directory is captured automatically when present, and `--include-tokens` captures token files except Telegram sessions. Because config and tokens contain live credentials, capturing either into an unencrypted repository requires the explicit `--allow-plaintext-secrets` flag. Without it, the backup fails rather than quietly leaking secrets.
+
+Even with `--include-tokens`, new snapshots omit active and pending Telegram sessions. After restoring an older snapshot, delete `telegram_<24 hex digits>.json`, `pending_telegram_<24 hex digits>.json`, and any temporary copies (`.telegram_<24 hex digits>.json.tmp-<digits>` and `.pending_telegram_<24 hex digits>.json.tmp-<digits>`) from the restored `tokens/` directory before running msgvault on that archive. Otherwise, a scheduled sync could use the old session and log out the original machine. After restoring, [sign in again](telegram.md#add-a-telegram-account) to each Telegram account with `msgvault add-telegram`. You need your API ID and API hash, because they were in the omitted files. A token file first created while a backup is running may not be in that snapshot, but the next backup includes it.
 
 msgvault compresses attachment and page data with zstd (level 3 by default, configurable with `zstd_level`). When content does not compress, such as most images, video, and other already-compressed media, msgvault detects that and stores it raw instead of wasting CPU.
 
@@ -58,7 +60,7 @@ Takes a snapshot. Flags:
 |------|--------|
 | `--repo DIR` | Repository path (overrides `[backup] repo`) |
 | `--include-config` | Capture `config.toml` verbatim (may contain API keys) |
-| `--include-tokens` | Capture OAuth token files |
+| `--include-tokens` | Capture token files except Telegram sessions |
 | `--allow-plaintext-secrets` | Permit config/tokens in an unencrypted repository |
 | `--tag STR` | Free-form label shown by `backup list` |
 | `--force-unlock` | Override a fresh repository lock (see Locking) |
