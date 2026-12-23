@@ -11,7 +11,7 @@ import (
 func TestProviderActionsLifecycle(t *testing.T) {
 	st, source, id := tagFixture(t, "gmail", "receipt-message")
 	ctx := t.Context()
-	request := store.ProviderAction{Receipt: emailtags.Receipt{ActionKey: "key", Kind: emailtags.KindEmailTags}, SourceID: source.ID, Owner: "owner", MessageID: id, RequestJSON: `{"add":["Next"]}`}
+	request := store.ProviderAction{ActionKey: "key", Kind: emailtags.KindEmailTags, SourceID: source.ID, Owner: "owner", MessageID: id, RequestJSON: `{"add":["Next"]}`}
 	// Interrupt after the first commit. The next begin claims attempt one.
 	require.NoError(t, store.EnqueueProviderActionForTest(st, ctx, request))
 	var pending string
@@ -75,7 +75,7 @@ func TestProviderActionsUpgrade(t *testing.T) {
 	_, err = st.DB().ExecContext(t.Context(), `UPDATE archive_metadata SET value='72' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, st.InitSchemaContext(t.Context()))
-	row, run, err := st.BeginProviderActionContext(t.Context(), store.ProviderAction{Receipt: emailtags.Receipt{ActionKey: "upgrade", Kind: emailtags.KindEmailTags}, SourceID: source.ID, Owner: "owner", MessageID: id, RequestJSON: "{}"})
+	row, run, err := st.BeginProviderActionContext(t.Context(), store.ProviderAction{ActionKey: "upgrade", Kind: emailtags.KindEmailTags, SourceID: source.ID, Owner: "owner", MessageID: id, RequestJSON: "{}"})
 	require.NoError(t, err)
 	assert.True(t, run)
 	assert.Equal(t, "unknown", row.Status)

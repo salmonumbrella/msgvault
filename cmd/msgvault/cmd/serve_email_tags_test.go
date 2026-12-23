@@ -453,8 +453,7 @@ func TestTagProviderActionReadOnlyRecovery(t *testing.T) {
 }
 
 func TestProviderActionRequestBytes(t *testing.T) {
-	target := store.EmailTagTarget{Provider: "msmail"}
-	target.MessageIdentityGuard = store.MessageIdentityGuard{ID: 7, SourceID: 42, SourceMessageID: "immutable-1"}
+	target := store.EmailTagTarget{Provider: "msmail", ID: 7, SourceID: 42, SourceMessageID: "immutable-1"}
 	change := &emailtags.MessageTagChange{Add: []string{"ς", "next"}, Remove: []string{"old"}}
 	got, err := providerActionRequest(emailtags.KindEmailTags, target, change, nil)
 	require.NoError(t, err)
