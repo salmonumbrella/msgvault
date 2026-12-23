@@ -1196,6 +1196,9 @@ func TestSourceWatchSurvivesRenameButNotReplacement(t *testing.T) {
 	st := newDeterministicSQLiteStore(raw)
 	h := newWebhookHarness(t)
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	// Backdate the original source so SQLite's second-resolution timestamps differ.
+	_, err := st.DB().ExecContext(ctx, "UPDATE sources SET created_at = ? WHERE id = ?", now.Add(-24*time.Hour), id)
+	require.NoError(t, err)
 	opts := h.serviceOptions(t, st, filepath.Join(t.TempDir(), "events.json"), func() time.Time { return now })
 	svc, err := NewService(opts)
 	require.NoError(t, err)
