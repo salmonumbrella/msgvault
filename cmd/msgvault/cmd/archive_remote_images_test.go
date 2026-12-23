@@ -65,12 +65,12 @@ func TestArchiveRemoteImagesSourceID(t *testing.T) {
 		{chat.ID, "", fmt.Sprintf("Source %d has no email messages to scan.", chat.ID)},
 		{mail.ID, "", "Messages: 1\n"},
 	} {
-		t.Run(fmt.Sprint(tc.id), func(t *testing.T) {
+		t.Run(strconv.FormatInt(tc.id, 10), func(t *testing.T) {
 			var out bytes.Buffer
 			command := newArchiveRemoteImagesCmd()
 			command.SetOut(&out)
 			command.SetErr(io.Discard)
-			command.SetArgs([]string{"--allow-tracking", "--source-id", fmt.Sprint(tc.id)})
+			command.SetArgs([]string{"--allow-tracking", "--source-id", strconv.FormatInt(tc.id, 10)})
 			err := command.ExecuteContext(ctx)
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
