@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 var queryFormat string
@@ -160,7 +161,7 @@ func writeTable(
 	for i, row := range rows {
 		strRows[i] = make([]string, len(row))
 		for j, v := range row {
-			strRows[i][j] = normalizeSearchTableText(displayVal(v))
+			strRows[i][j] = textutil.SanitizeTerminal(displayVal(v))
 		}
 	}
 
@@ -168,7 +169,7 @@ func writeTable(
 	headers := make([]string, len(cols))
 	widths := make([]int, len(cols))
 	for i, col := range cols {
-		headers[i] = normalizeSearchTableText(col)
+		headers[i] = textutil.SanitizeTerminal(col)
 		widths[i] = len(headers[i])
 	}
 	for _, row := range strRows {

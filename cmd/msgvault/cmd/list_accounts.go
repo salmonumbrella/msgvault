@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 var listAccountsJSON bool
@@ -84,7 +85,7 @@ func outputAccountsTable(stats []accountStats) {
 	_, _ = fmt.Fprintln(w, "ID\tACCOUNT\tTYPE\tDISPLAY NAME\tMESSAGES\tLAST SYNC\tALIAS\tSTATE")
 
 	for _, s := range stats {
-		displayName := normalizeSearchTableText(s.DisplayName)
+		displayName := textutil.SanitizeTerminal(s.DisplayName)
 		if displayName == "" {
 			displayName = "-"
 		}
@@ -93,8 +94,8 @@ func outputAccountsTable(stats []accountStats) {
 			lastSync = s.LastSync.Format("2006-01-02 15:04")
 		}
 		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			s.ID, normalizeSearchTableText(s.Email), normalizeSearchTableText(s.Type), displayName,
-			formatMessagesCell(s), lastSync, normalizeSearchTableText(s.Alias), accountState(s))
+			s.ID, textutil.SanitizeTerminal(s.Email), textutil.SanitizeTerminal(s.Type), displayName,
+			formatMessagesCell(s), lastSync, textutil.SanitizeTerminal(s.Alias), accountState(s))
 	}
 
 	_ = w.Flush()

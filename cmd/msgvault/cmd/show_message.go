@@ -128,22 +128,22 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 
 	// From
 	if len(msg.From) > 0 {
-		_, _ = fmt.Fprintf(output, "From:    %s\n", textutil.SanitizeTerminal(formatAddresses(msg.From)))
+		_, _ = fmt.Fprintf(output, "From:    %s\n", formatAddresses(msg.From))
 	}
 
 	// To
 	if len(msg.To) > 0 {
-		_, _ = fmt.Fprintf(output, "To:      %s\n", textutil.SanitizeTerminal(formatAddresses(msg.To)))
+		_, _ = fmt.Fprintf(output, "To:      %s\n", formatAddresses(msg.To))
 	}
 
 	// CC
 	if len(msg.Cc) > 0 {
-		_, _ = fmt.Fprintf(output, "Cc:      %s\n", textutil.SanitizeTerminal(formatAddresses(msg.Cc)))
+		_, _ = fmt.Fprintf(output, "Cc:      %s\n", formatAddresses(msg.Cc))
 	}
 
 	// BCC
 	if len(msg.Bcc) > 0 {
-		_, _ = fmt.Fprintf(output, "Bcc:     %s\n", textutil.SanitizeTerminal(formatAddresses(msg.Bcc)))
+		_, _ = fmt.Fprintf(output, "Bcc:     %s\n", formatAddresses(msg.Bcc))
 	}
 
 	// Subject
@@ -157,7 +157,11 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 
 	// Labels
 	if len(msg.Labels) > 0 {
-		_, _ = fmt.Fprintf(output, "Labels:  %s\n", textutil.SanitizeTerminal(strings.Join(msg.Labels, ", ")))
+		labels := make([]string, len(msg.Labels))
+		for i, label := range msg.Labels {
+			labels[i] = textutil.SanitizeTerminal(label)
+		}
+		_, _ = fmt.Fprintf(output, "Labels:  %s\n", strings.Join(labels, ", "))
 	}
 	if msg.DeletedAt != nil {
 		_, _ = fmt.Fprintf(output, "Deleted from source: %s\n", msg.DeletedAt.UTC().Format(time.RFC3339))
@@ -299,6 +303,8 @@ func outputMessageJSON(w io.Writer, msg *query.MessageDetail) error {
 func formatAddresses(addrs []query.Address) string {
 	parts := make([]string, len(addrs))
 	for i, addr := range addrs {
+		addr.Name = textutil.SanitizeTerminal(addr.Name)
+		addr.Email = textutil.SanitizeTerminal(addr.Email)
 		if addr.Name != "" {
 			parts[i] = fmt.Sprintf("%s <%s>", addr.Name, addr.Email)
 		} else {

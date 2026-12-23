@@ -22,12 +22,6 @@ func TestSourceTextEscapesTerminalControls(t *testing.T) {
 			assert.Contains(t, out, field)
 		}
 	}
-	checkJSON := func(t *testing.T, out []byte, count int) {
-		t.Helper()
-		encoded, err := json.Marshal(controls)
-		require.NoError(t, err)
-		assert.Equal(t, count, bytes.Count(out, encoded[1:len(encoded)-1]))
-	}
 	t.Run("show-message", func(t *testing.T) {
 		addr := func(role string) []query.Address {
 			return []query.Address{{Name: role + controls, Email: role + "@example.org" + controls}}
@@ -36,10 +30,10 @@ func TestSourceTextEscapesTerminalControls(t *testing.T) {
 			SourceMessageID: "source-id" + controls,
 			Subject:         "Invoice" + controls + "March",
 			From:            addr("sender"),
-			To:              addr("recipient"),
+			To:              append([]query.Address{{Name: "first\x1b]payload", Email: "first@example.org"}}, addr("recipient")...),
 			Cc:              addr("copy"),
 			Bcc:             addr("blind"),
-			Labels:          []string{"label" + controls},
+			Labels:          []string{"first\x1b]payload", "label" + controls},
 			BodyText:        "content" + controls,
 			Snippet:         "preview" + controls,
 			Attachments: []query.AttachmentInfo{
@@ -51,41 +45,52 @@ func TestSourceTextEscapesTerminalControls(t *testing.T) {
 		var buf bytes.Buffer
 		require.NoError(t, outputMessageText(&buf, msg))
 		checkText(t, buf.String(), "source-id\t", "Invoice\tMarch", "sender\t <sender@example.org\t>",
-			"recipient\t <recipient@example.org\t>", "copy\t <copy@example.org\t>", "blind\t <blind@example.org\t>",
-			"label\t", "content\t\n", "file\t (local-type\t", "host\t/folder\t", "link-name\t (link-type\t, link) https://example.org\t")
+			"first <first@example.org>, recipient\t <recipient@example.org\t>", "copy\t <copy@example.org\t>", "blind\t <blind@example.org\t>",
+			"first, label\t", "content\t\n", "file\t (local-type\t", "host\t/folder\t", "link-name\t (link-type\t, link) https://example.org\t")
 		buf.Reset()
 		require.NoError(t, outputMessageJSON(&buf, msg))
-		checkJSON(t, buf.Bytes(), 20)
+		var got query.MessageDetail
+		require.NoError(t, json.Unmarshal(buf.Bytes(), &got, json.MatchCaseInsensitiveNames(true)))
+		assert.Equal(t, *msg, got)
 		msg.BodyText = ""
 		buf.Reset()
 		require.NoError(t, outputMessageText(&buf, msg))
 		checkText(t, buf.String(), "preview\t")
 	})
 	t.Run("query", func(t *testing.T) {
-		result := &query.QueryResult{Columns: []string{"head" + controls}, Rows: [][]any{{"cell" + controls}}}
+		result := &query.QueryResult{Columns: []string{"head  x" + controls}, Rows: [][]any{{"cell  y" + controls}}}
 		var buf bytes.Buffer
 		require.NoError(t, writeQueryResult(&buf, result, "table"))
-		assert.Equal(t, "head\n----\ncell\n(1 rows)\n", buf.String())
+		assert.Equal(t, "head  x\t\n--------\ncell  y\t\n(1 rows)\n", buf.String())
 		buf.Reset()
 		require.NoError(t, writeQueryResult(&buf, result, "json"))
-		checkJSON(t, buf.Bytes(), 2)
+		var got query.QueryResult
+		require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+		assert.Equal(t, result.Columns, got.Columns)
+		assert.Equal(t, result.Rows, got.Rows)
 		buf.Reset()
 		require.NoError(t, writeQueryResult(&buf, result, "csv"))
 		records, err := csv.NewReader(&buf).ReadAll()
 		require.NoError(t, err)
-		assert.Equal(t, [][]string{{"head" + controls}, {"cell" + controls}}, records)
+		assert.Equal(t, [][]string{{"head  x" + controls}, {"cell  y" + controls}}, records)
 	})
 	t.Run("list-accounts", func(t *testing.T) {
-		stats := []accountStats{{Email: "a@example.org" + controls, Type: "provider" + controls,
-			DisplayName: "display" + controls,
-			Alias:       "nickname" + controls}}
+		stats := []accountStats{{Email: "a@example.org  x" + controls, Type: "provider  x" + controls,
+			DisplayName: "display  x" + controls,
+			Alias:       "nickname  x" + controls}}
 		done := captureStdout(t)
 		outputAccountsTable(stats)
 		out := done()
 		assert.NotContains(t, out, "\t")
-		checkText(t, out, "a@example.org", "provider", "display", "nickname")
+		checkText(t, out, "a@example.org  x", "provider  x", "display  x", "nickname  x")
 		done = captureStdout(t)
 		require.NoError(t, outputAccountsJSON(stats))
-		checkJSON(t, []byte(done()), 4)
+		var got []accountStats
+		require.NoError(t, json.Unmarshal([]byte(done()), &got, json.MatchCaseInsensitiveNames(true)))
+		require.Len(t, got, 1)
+		assert.Equal(t, stats[0].Email, got[0].Email)
+		assert.Equal(t, stats[0].Type, got[0].Type)
+		assert.Equal(t, stats[0].DisplayName, got[0].DisplayName)
+		assert.Equal(t, stats[0].Alias, got[0].Alias)
 	})
 }
