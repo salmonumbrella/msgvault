@@ -535,7 +535,7 @@ func init() {
 		"Maximum EMLX file and merged MIME bytes, including encoding (1..9223372036854775806; default 128 MiB)")
 	importEmlxCmd.Flags().BoolVar(
 		&importEmlxNoAttachments, "no-attachments", false,
-		"Do not store attachments (disk or database). Messages will still be marked as having attachments. Note: rerunning later without --no-attachments will add attachments to already-imported messages.",
+		"Do not save attachments as separate files or list them in the archive. The original email, attachments included, is kept, and export-eml returns it. Messages are still marked as having attachments. Importing again without this flag adds attachments to messages already imported.",
 	)
 	importEmlxCmd.Flags().StringVar(
 		&importEmlxAccountsDB, "accounts-db", applemail.DefaultAccountsDBPath(),

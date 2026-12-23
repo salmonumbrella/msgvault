@@ -295,7 +295,7 @@ func init() {
 	importMboxCmd.Flags().StringSliceVar(&importMboxLabels, "label", nil, "Label(s) to apply to imported messages (repeatable, or comma-separated)")
 	importMboxCmd.Flags().BoolVar(&importMboxNoResume, "no-resume", false, "Do not resume from an interrupted import")
 	importMboxCmd.Flags().IntVar(&importMboxCheckpointInterval, "checkpoint-interval", 200, "Save progress every N messages")
-	importMboxCmd.Flags().BoolVar(&importMboxNoAttachments, "no-attachments", false, "Do not store attachments (disk or database). Messages will still be marked as having attachments. Note: rerunning later without --no-attachments will not backfill attachments for already-imported messages.")
+	importMboxCmd.Flags().BoolVar(&importMboxNoAttachments, "no-attachments", false, "Do not save attachments as separate files or list them in the archive. The original email, attachments included, is kept, and export-eml returns it. Messages are still marked as having attachments. Importing again without this flag does not add attachments to messages already imported.")
 	importMboxCmd.Flags().BoolVar(&noDefaultIdentityImportMbox, "no-default-identity", false, noDefaultIdentityHelp)
 }
 
