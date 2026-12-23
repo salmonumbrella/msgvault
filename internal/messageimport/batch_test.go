@@ -113,20 +113,24 @@ func TestImportFileSkipsBadLinesAndImportsTheRest(t *testing.T) {
 		batchLine("chat-a", "a-2", "unknown member", `, "extra": 1`),
 		batchLine("", "a-3", "no source identifier", ""),
 		strings.Replace(batchLine("chat-a", "a-4", "bad type", ""), "chat_line", "Chat-Line", 1),
-		batchLine("chat-a", "a-5", "also good", ""),
+		strings.Replace(batchLine("chat-a", "a-5", "plain", ""), `"body_text"`, `"body_html": "<p>HTML</p>", "body_text"`, 1),
+		batchLine("chat-a", "a-6", "also good", ""),
 	)
 	require.NoError(err)
-	assert.Equal(BatchResult{Created: 2, Invalid: 4}, result)
-	require.Len(skipped, 4)
-	assert.Equal([]int{2, 3, 4, 5}, []int{skipped[0].line, skipped[1].line, skipped[2].line, skipped[3].line})
+	assert.Equal(BatchResult{Created: 2, Invalid: 5}, result)
+	require.Len(skipped, 5)
+	for i, skip := range skipped {
+		assert.Equal(i+2, skip.line)
+	}
 	require.ErrorIs(skipped[0].err, ErrMalformedRequest)
 	require.ErrorIs(skipped[1].err, ErrMalformedRequest)
 	require.ErrorIs(skipped[2].err, ErrValidation)
 	require.ErrorIs(skipped[3].err, ErrValidation)
+	assert.ErrorContains(skipped[4].err, "mutually exclusive")
 	assert.Equal(2, countRows(t, st, `SELECT COUNT(*) FROM messages`))
 	assert.Equal(1, countRows(t, st, `SELECT COUNT(*) FROM sync_runs WHERE status = ?`, store.SyncStatusCompleted))
-	assert.Equal(1, countRows(t, st, `SELECT errors_count FROM sync_runs`),
-		"the invalid line naming chat-a is an error of its sync run")
+	assert.Equal(2, countRows(t, st, `SELECT errors_count FROM sync_runs`),
+		"both invalid lines naming chat-a count toward its sync run")
 }
 
 func TestImportFileWritesManyMessagesPerTransaction(t *testing.T) {
@@ -247,13 +251,4 @@ func TestImportFileSenderPhoneSupportGoesWithItsSource(t *testing.T) {
 	require.Empty(skipped)
 	require.Equal(BatchResult{Created: 1}, result)
 	assert.True(t, phoneSupported(), "the file's source supports the number it supplied")
-}
-
-func TestImportFileRejectsHTMLWithText(t *testing.T) {
-	line := strings.Replace(batchLine("chat-a", "a-1", "plain", ""), `"body_text"`, `"body_html": "<p>HTML</p>", "body_text"`, 1)
-	result, skipped, err := importLines(t, testutil.NewTestStore(t), line)
-	require.NoError(t, err)
-	assert.Equal(t, BatchResult{Invalid: 1}, result)
-	require.Len(t, skipped, 1)
-	assert.ErrorContains(t, skipped[0].err, "mutually exclusive")
 }

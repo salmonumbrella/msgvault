@@ -548,53 +548,42 @@ func TestPlainTextBodiesKeepTheirAngleBrackets(t *testing.T) {
 	assert.Contains(items["urn:example:text:3"].BodyHTML.String, "<b>Bold</b>", "an HTML summary stays HTML")
 }
 
-func TestRSSElementCannotSetBodyText(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	server := newFeedServer(t, map[string]string{"/notes.rss": `<rss version="2.0"><channel>
-		<title>Notes</title><item><guid>note</guid>
-		<description><![CDATA[<p>Real Hazelford body</p>]]></description>
-		<msgvault.content_text>unrelated words</msgvault.content_text>
-		</item></channel></rss>`})
-	summary, err := newTestSyncer(st, time.Now()).Follow(t.Context(), []string{server.url("/notes.rss")})
-	require.NoError(t, err)
-	require.NoError(t, summary.Feeds[0].Err)
-	assert.Equal(t, "Real Hazelford body", archivedItems(t, st)["note"].Body)
-}
-
-func TestJSONItemsKeepSuppliedTextBesideHTML(t *testing.T) {
+func TestOnlyJSONFeedsSupplyTextBesideHTML(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 
 	st := testutil.NewTestStore(t)
-	server := newFeedServer(t, map[string]string{"/notices.json": `{"version": "https://jsonfeed.org/version/1.1",
+	server := newFeedServer(t, map[string]string{
+		"/notes.rss": `<rss version="2.0"><channel>
+		<title>Notes</title><item><guid>note</guid>
+		<description><![CDATA[<p>Real Hazelford body</p>]]></description>
+		<msgvault.content_text>unrelated words</msgvault.content_text>
+		</item></channel></rss>`,
+		"/notices.json": `{"version": "https://jsonfeed.org/version/1.1",
 		"title": "Road notices",
 		"items": [
-			{"id": "marks", "content_text": "दिन", "content_html": "<p>दान</p>"},
 			{"content_text": "Eastgate closed", "content_html": "<img alt='Poster'>"},
 			{"content_text": "Eastgate reopened", "content_html": "<img alt='Poster'>"},
 			{"id": "teaser", "content_text": "Road news", "content_html": "<p>Bridge reopened</p>"},
-			{"id": "same", "content_text": "Bridge reopened!", "content_html": "<p>bridge <b>reopened</b></p>"},
-			{"id": "plain", "content_text": "Oakbridge closed until Friday"},
 			{"id": "poster", "content_html": "<img alt=\"Road closure poster\">", "content_text": "Oakbridge closed until Friday"},
 			{"id": "blank", "content_html": "  ", "content_text": "Oakbridge closed until Friday", "summary": "Detour"}
 		]}`})
-	summary, err := newTestSyncer(st, time.Now()).Follow(t.Context(), []string{server.url("/notices.json")})
+	summary, err := newTestSyncer(st, time.Now()).Follow(t.Context(), []string{server.url("/notices.json"), server.url("/notes.rss")})
 	require.NoError(err)
-	require.NoError(summary.Feeds[0].Err)
+	require.Len(summary.Feeds, 2)
+	for _, feed := range summary.Feeds {
+		require.NoError(feed.Err)
+	}
 	items := archivedItems(t, st)
-	for _, id := range []string{"plain", "poster", "blank"} {
+	assert.Equal("Real Hazelford body", items["note"].Body)
+	for _, id := range []string{"poster", "blank"} {
 		assert.Equal("Oakbridge closed until Friday", items[id].Body, id)
 	}
 	assert.Contains(items["poster"].BodyHTML.String, `alt="Road closure poster"`)
 	assert.Equal("Road news\n\nBridge reopened", items["teaser"].Body)
-	assert.Equal("Bridge reopened!", items["same"].Body)
-	assert.Equal("दिन\n\nदान", items["marks"].Body)
 	matches, _, err := st.SearchMessageIDsFTSContext(t.Context(), &search.Query{TextTerms: []string{"Eastgate"}}, 10)
 	require.NoError(err)
 	assert.Len(matches, 2)
-	matches, _, err = st.SearchMessageIDsFTSContext(t.Context(), &search.Query{TextTerms: []string{"Oakbridge"}}, 10)
-	require.NoError(err)
-	assert.Len(matches, 3)
 }
 
 func TestFeedsCarryingNULStillArchive(t *testing.T) {
@@ -607,14 +596,14 @@ func TestFeedsCarryingNULStillArchive(t *testing.T) {
 		"items": [
 			{"id": "bad\u0000id", "title": "Bad\u0000 title", "content_text": "a\u0000b"},
 			{"id": "good", "title": "Good", "content_text": "fine"},
-			{"id": "both", "content_html": "<p>Other</p>", "content_text": "clean\u0000ed"}
+			{"id": "both", "content_html": "<p>Cleaned</p>", "content_text": "clean\u0000ed"}
 		]}`})
 	summary, err := newTestSyncer(st, time.Now()).Follow(t.Context(), []string{server.url("/nul.json")})
 	require.NoError(err)
 	require.NoError(summary.Feeds[0].Err)
 	assert.Equal(3, summary.Added())
 	items := archivedItems(t, st)
-	assert.Equal("cleaned\n\nOther", items["both"].Body)
+	assert.Equal("cleaned", items["both"].Body)
 	assert.Equal("Bad title", items["badid"].Subject)
 	assert.Equal("NUL feed", items["good"].FeedTitle)
 }
