@@ -20,28 +20,29 @@ type Layout struct {
 
 // Row is one normalized physical CSV record. Raw preserves every named value.
 type Row struct {
-	ChatSession         string
-	MessageDate         string
-	DeliveredDate       string
-	ReadDate            string
-	Service             string
-	SenderID            string
-	SenderName          string
-	Status              string
-	ReplyingTo          string
-	Subject             string
-	Text                string
-	Edited              bool
+	ChatSession    string
+	MessageDate    string
+	DeliveredDate  string
+	ReadDate       string
+	Service        string
+	SenderID       string
+	SenderName     string
+	Status         string
+	ReplyingTo     string
+	Subject        string
+	Text           string
+	Edited         bool
+	Attachment     string
+	AttachmentType string
+	Direction      Direction
+	SentAt         time.Time
+	DeliveredAt    *time.Time
+	ReadAt         *time.Time
+	Raw            map[string]string
+	File           string
+	Record         int
+
 	EditedAt            *time.Time
-	staleEdit           bool
 	HasAttachmentColumn bool
-	Attachment          string
-	AttachmentType      string
-	Direction           Direction
-	SentAt              time.Time
-	DeliveredAt         *time.Time
-	ReadAt              *time.Time
-	Raw                 map[string]string
-	File                string
-	Record              int
+	staleEdit           bool
 }

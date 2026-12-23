@@ -764,15 +764,14 @@ func persistMessages(
 		data := &store.MessagePersistData{
 			Message: &store.Message{
 				SourceID: sourceID, SourceMessageID: plan.sourceMessageID,
-				MessageType:             plan.row.Service,
-				SentAt:                  sql.NullTime{Time: plan.row.SentAt, Valid: true},
-				SenderID:                sql.NullInt64{Int64: senderID, Valid: true},
-				IsFromMe:                plan.row.Direction == DirectionOutgoing,
-				Subject:                 sql.NullString{String: plan.row.Subject, Valid: plan.row.Subject != ""},
-				Snippet:                 sql.NullString{String: plan.row.Text, Valid: plan.row.Text != ""},
-				SizeEstimate:            int64(len(plan.row.Subject) + len(plan.row.Text)),
-				PreserveAttachmentStats: !plan.row.HasAttachmentColumn,
-				HasAttachments:          plan.row.Attachment != "", AttachmentCount: boolInt(plan.row.Attachment != ""),
+				MessageType:    plan.row.Service,
+				SentAt:         sql.NullTime{Time: plan.row.SentAt, Valid: true},
+				SenderID:       sql.NullInt64{Int64: senderID, Valid: true},
+				IsFromMe:       plan.row.Direction == DirectionOutgoing,
+				Subject:        sql.NullString{String: plan.row.Subject, Valid: plan.row.Subject != ""},
+				Snippet:        sql.NullString{String: plan.row.Text, Valid: plan.row.Text != ""},
+				SizeEstimate:   int64(len(plan.row.Subject) + len(plan.row.Text)),
+				HasAttachments: plan.row.Attachment != "", AttachmentCount: boolInt(plan.row.Attachment != ""), PreserveAttachmentStats: !plan.row.HasAttachmentColumn,
 			},
 			Conversation: &store.ConversationPersistData{
 				SourceConversationID: plan.chat.key,
