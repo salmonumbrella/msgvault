@@ -637,7 +637,7 @@ both accept a date or RFC3339 timestamp.
 [Person briefs](/docs/usage/people-briefs/) summarize recent chat and text
 messages with citations. The guide covers enrollment, generation, reading in
 **People** **Details** or the TUI, refresh timing, and saved versions.
-Email-only contacts cannot receive a brief yet.
+For email-only contacts, [enable verified email](../configuration.md#peoplesweepbrief).
 
 ## Keep a person’s follow-ups in view
 
