@@ -6648,6 +6648,14 @@ func (g GmailIDsResponse) Validate() error {
 	return errors
 }
 
+type GmailReconnectRequest struct {
+	SourceID int64 `json:"source_id" validate:"gte=1"`
+}
+
+func (g GmailReconnectRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
 type HealthResponse struct {
 	AnalyticsEngine  *string                 `json:"analytics_engine,omitzero"`
 	APISchemaVersion *string                 `json:"api_schema_version,omitzero"`
@@ -8209,8 +8217,19 @@ func (m MailFilesResponse) Validate() error {
 	return errors
 }
 
+type MailSignInCallbackRequest struct {
+	// Code Google's one-time code; empty when the user declined
+	Code  *string `json:"code,omitzero"`
+	State string  `json:"state" validate:"required"`
+}
+
+func (m MailSignInCallbackRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(m))
+}
+
 type MailSignInEvent struct {
 	ErrorData *string `json:"error,omitzero"`
+	Loopback  *bool   `json:"loopback,omitempty"`
 	Readonly  *bool   `json:"readonly,omitempty"`
 	Type      string  `json:"type" validate:"required"`
 	URL       *string `json:"url,omitzero"`
@@ -9079,11 +9098,12 @@ type MergeRequest struct {
 }
 
 type MessageDetail struct {
-	Attachments []AttachmentInfo `json:"attachments" validate:"required"`
-	Bcc         []string         `json:"bcc,omitempty"`
-	Body        string           `json:"body" validate:"required"`
-	BodyHTML    *string          `json:"body_html,omitzero"`
-	BodyOmitted *bool            `json:"body_omitted,omitempty"`
+	AttachmentCount *int64           `json:"attachment_count,omitempty"`
+	Attachments     []AttachmentInfo `json:"attachments" validate:"required"`
+	Bcc             []string         `json:"bcc,omitempty"`
+	Body            string           `json:"body" validate:"required"`
+	BodyHTML        *string          `json:"body_html,omitzero"`
+	BodyOmitted     *bool            `json:"body_omitted,omitempty"`
 
 	// BodyText Stored plain-text body of a single message, which can be generated from HTML and is empty when no plain text is stored; conversation windows leave it unset. Older servers omit this field; body keeps its HTML fallback.
 	BodyText       *string             `json:"body_text,omitzero"`
@@ -9455,6 +9475,7 @@ func (m MessageReference) Validate() error {
 }
 
 type MessageSummary struct {
+	AttachmentCount   *int64   `json:"attachment_count,omitempty"`
 	Bcc               []string `json:"bcc,omitempty"`
 	Cc                []string `json:"cc,omitempty"`
 	ConversationID    *int64   `json:"conversation_id,omitempty"`
@@ -17709,6 +17730,7 @@ type SourceStatus struct {
 	LastSuccessfulSync    *SyncRunStatus     `json:"last_successful_sync,omitempty"`
 	LastSyncAt            *string            `json:"last_sync_at" validate:"required"`
 	LatestSync            *SyncRunStatus     `json:"latest_sync,omitempty"`
+	NeedsSignIn           *bool              `json:"needs_sign_in,omitempty"`
 	NextSyncAt            *string            `json:"next_sync_at" validate:"required"`
 	Schedule              *string            `json:"schedule,omitzero"`
 	Scheduled             bool               `json:"scheduled"`

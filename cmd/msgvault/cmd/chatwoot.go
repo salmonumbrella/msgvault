@@ -49,12 +49,15 @@ func resolveChatwootProfiles(args []string, cfg *config.Config, inboxScoped bool
 	return cfg.Chatwoot, nil
 }
 
+// newChatwootAPIClient is a variable so tests can skip the request pacing.
+var newChatwootAPIClient = chatwoot.NewClient
+
 func configuredChatwootClient(cfg *config.Config, src config.ChatwootSource) (*chatwoot.Client, error) {
 	token, err := cfg.ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
 	if err != nil {
 		return nil, fmt.Errorf("chatwoot profile %q: %w", src.Identifier, err)
 	}
-	return chatwoot.NewClient(src.URL, src.AccountID, token)
+	return newChatwootAPIClient(src.URL, src.AccountID, token)
 }
 
 func warnUnavailableChatwootInboxes(src config.ChatwootSource, ids []int64, inboxes []chatwoot.Inbox) {
