@@ -2292,9 +2292,15 @@ Accepts `--build-cache` and `--no-build-cache`. Schedule it with the entry's
 
 ## source reddit add
 
-Follow a public subreddit after configuring [Reddit](configuration.md#reddit).
-The first check archives up to 100 recent posts in one conversation. Search
-by title or post text. Comments and media files are excluded.
+Follow a public or restricted subreddit after configuring
+[Reddit](configuration.md#reddit). The first check archives up to 100 recent
+posts in one conversation. Search by title, post text or link address. Comments
+and media files are excluded. Post authors aren't stored: each post shows the
+subreddit as its sender, so you can't filter by author.
+
+If you followed the subreddit's RSS feed, remove it with
+[`msgvault source feeds remove`](#source-feeds-remove), or Feeds keeps showing
+Partial.
 
 ```bash
 msgvault source reddit add r/golang
@@ -2312,12 +2318,13 @@ msgvault source reddit list
 
 Check one subreddit or all subscriptions. Each check reads up to 10 pages
 of 100 posts per subreddit, newest first. It stops sooner if it reaches a
-previously seen post or Reddit runs out of pages.
+post from the previous checkpoint or Reddit runs out of pages.
 
 If more pages remain at the limit, or a nonempty listing no longer contains
 any of the previous checkpoint’s posts, the command warns of a possible gap.
-The next check uses the newest page as its checkpoint. Sync continues after
-individual failures and exits nonzero if any check failed.
+The warning stays until you remove the subreddit and add it again. The next
+check uses the newest page as its checkpoint. Sync continues after individual
+failures and exits nonzero if any check failed.
 
 ```bash
 msgvault source reddit sync
