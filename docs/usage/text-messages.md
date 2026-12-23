@@ -20,7 +20,7 @@ In the [Web UI](/docs/web-ui/), chats appear grouped into conversations under
 | [Signal readable export](#import-signal-export) | Native version-1 directory (`metadata.json`, `main.jsonl`, optional `files/`) |
 | [iMessage](#import-imessage) | macOS `chat.db` |
 | [iMazing Messages](#import-imazing-csv) | CSV export root or `csv/` directory |
-| [macOS calls](#import-macos-calls) | Phone and FaceTime history on your Mac |
+| [macOS calls](#calls-import-macos) | Phone and FaceTime history on your Mac |
 | [Google Voice](#import-gvoice) | Google Takeout Voice directory |
 | [Google Chat Takeout](#import-google-chat) | Extracted Takeout parts; explicit owner email |
 | [Reddit](#import-reddit) | Extracted account-data CSV export |
@@ -483,13 +483,13 @@ earlier message in the same conversation. Ambiguous replies stay unlinked.
 
     `Chat Session` titles identify conversations within one imported source. Identical titles share a conversation. Renaming a title on a later export creates another conversation and can duplicate its messages.
 
-## import macos-calls
+## calls import-macos
 
 Run this on the Mac that holds your Phone and FaceTime history, even if your
 daemon runs on another computer.
 
 ```bash
-msgvault import macos-calls --account-email you@example.com
+msgvault calls import-macos --account-email you@example.com
 ```
 
 Use your own address. It identifies your side of each call and scopes the

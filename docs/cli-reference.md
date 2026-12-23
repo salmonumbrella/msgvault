@@ -3354,13 +3354,13 @@ format and rerun behavior.
 
 ---
 
-## import macos-calls
+## calls import-macos
 
 ```bash
-msgvault import macos-calls --account-email you@example.com [--db-path PATH]
+msgvault calls import-macos --account-email you@example.com [--db-path PATH]
 ```
 
-Send [Phone and FaceTime history](usage/text-messages.md#import-macos-calls)
+Send [Phone and FaceTime history](usage/text-messages.md#calls-import-macos)
 from the Mac running the command to your daemon. Use `--db-path` to override
 the local CallHistory.storedata path. Invalid rows are skipped and the command
 exits with an error after importing the remaining calls.

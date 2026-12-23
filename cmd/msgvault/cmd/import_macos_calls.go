@@ -16,12 +16,16 @@ import (
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
-func init() { importCmd.AddCommand(newImportMacOSCallsCmd()) }
+func init() {
+	calls := &cobra.Command{Use: "calls", Short: "Import call history"}
+	calls.AddCommand(newImportMacOSCallsCmd())
+	rootCmd.AddCommand(calls)
+}
 
 func newImportMacOSCallsCmd() *cobra.Command {
 	var path, email string
 	cmd := &cobra.Command{
-		Use:   "macos-calls",
+		Use:   "import-macos",
 		Short: "Import local macOS Phone and FaceTime history",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

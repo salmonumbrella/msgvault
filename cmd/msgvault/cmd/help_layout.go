@@ -109,6 +109,7 @@ var topLevelCommandGroups = map[string]string{
 	"find-chat":                helpGroupRead,
 	"gc":                       helpGroupDelete,
 	"identity":                 helpGroupPeople,
+	"calls":                    helpGroupImport,
 	"import-ics":               helpGroupImport,
 	"import-eml":               helpGroupImport,
 	"import-emlx":              helpGroupImport,

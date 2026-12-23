@@ -105,7 +105,11 @@ func TestMacOSCallsMissingDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.db")
 	err := importMacOSCalls(t.Context(), nil, path, "user@example.com", io.Discard, io.Discard)
 	require.Error(t, err)
-	got := classifyCLIError(newImportMacOSCallsCmd(), err)
+	cmd, args, findErr := rootCmd.Find([]string{"calls", "import-macos"})
+	require.NoError(t, findErr)
+	require.Empty(t, args)
+	require.Equal(t, "msgvault calls import-macos", cmd.CommandPath())
+	got := classifyCLIError(cmd, err)
 	assert.Equal(t, "file_not_found", got.Code)
 	assert.Empty(t, got.Hint)
 }

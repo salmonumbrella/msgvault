@@ -137,7 +137,7 @@ Synctech, Google Voice, and macOS calls that stayed connected for at least
 `min_call_seconds`. Each counted call adds one message in each direction,
 regardless of who dialed. Drafts, texts that never left your phone, missed
 calls, voicemail messages, and shorter calls do not count. An outgoing
-[macOS call](usage/text-messages.md#import-macos-calls) that reaches only
+[macOS call](usage/text-messages.md#calls-import-macos) that reaches only
 voicemail can still count if it lasts long enough.
 
 If your archive was imported before call and unsent-text filtering shipped, it

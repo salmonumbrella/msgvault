@@ -215,7 +215,7 @@ members of the conversation.
 
 Supply `message.call_connected_seconds` as a positive
 whole number of seconds. Omit it when talk time is unknown. The
-[macOS call importer](text-messages.md#import-macos-calls) uses this field
+[macOS call importer](text-messages.md#calls-import-macos) uses this field
 for outgoing calls and for incoming calls marked as answered.
 
 ## How senders become people
