@@ -19,7 +19,20 @@ import (
 	"go.kenn.io/msgvault/internal/sqliteutil"
 )
 
-func participantSenderColumns(eligible search.SenderEligibility) (display, senderName, summary string) {
+const participantSenderJoinsSQL = `LEFT JOIN message_recipients mr ON mr.id = (
+			SELECT mr2.id FROM message_recipients mr2
+			WHERE mr2.message_id = m.id AND mr2.recipient_type = 'from'
+			ORDER BY mr2.id LIMIT 1
+		)
+		LEFT JOIN participants p ON p.id = COALESCE(m.sender_id, mr.participant_id)`
+
+// participantSenderAddressSQL keeps a relayed author's envelope address and
+// otherwise uses the participant's eligible email.
+func participantSenderAddressSQL(email string) string {
+	return `COALESCE(CASE WHEN mr.is_relayed THEN NULLIF(mr.email_address, '') END, ` + email + `)`
+}
+
+func participantSenderColumns(eligible search.SenderEligibility) (display, senderEmail, senderName, summary string) {
 	value := func(column, kind string) string {
 		expr := column
 		if kind == "name" {
@@ -29,7 +42,7 @@ func participantSenderColumns(eligible search.SenderEligibility) (display, sende
 	}
 	identifier := identityindex.ParticipantIdentifierExpr("p", "")
 	name := "COALESCE(" + value("mr.display_name", "name") + "," + value("p.display_name", "name") + ")"
-	email := "COALESCE(CASE WHEN mr.is_relayed THEN NULLIF(mr.email_address, '') END, " + value("p.email_address", "email") + ")"
+	email := participantSenderAddressSQL(value("p.email_address", "email"))
 	phone := value("p.phone_number", "phone")
 	address := "COALESCE(" + email + "," + phone + ")"
 	// Evaluate the eligibility checks once; repeating them makes PostgreSQL compile thousands of query functions.
@@ -39,16 +52,17 @@ func participantSenderColumns(eligible search.SenderEligibility) (display, sende
 			THEN name || ' <' || address || '>'
 			ELSE COALESCE(NULLIF(address, ''), NULLIF(TRIM(name), ''), ` + identifier + `, '')
 		END, '') FROM display_values)`
+	senderEmail = "COALESCE(" + email + ", '')"
 	senderName = "COALESCE(" + name + ", " + identifier + ", '')"
 	summary = display + ` as from_display,
-			COALESCE(` + email + `, '') as from_email,
+			` + senderEmail + ` as from_email,
 			` + senderName + ` as from_name,
 			COALESCE(` + phone + `, '') as from_phone`
-	return display, senderName, summary
+	return display, senderEmail, senderName, summary
 }
 
-var participantDisplaySQL, participantSenderNameSQL, participantSummarySenderSQL = participantSenderColumns(SenderEligibility)
-var _, _, lexicalSummarySenderSQL = participantSenderColumns(lexicalSenderEligibility)
+var participantDisplaySQL, participantSenderEmailSQL, participantSenderNameSQL, participantSummarySenderSQL = participantSenderColumns(SenderEligibility)
+var _, _, _, lexicalSummarySenderSQL = participantSenderColumns(lexicalSenderEligibility)
 
 // lexicalSenderEligibility permits cold-only values on the cold message itself.
 // A full message can share the same participant without supporting those values.
@@ -230,7 +244,7 @@ func (s *Store) ListMessagesContext(ctx context.Context, offset, limit int, sour
 		LEFT JOIN participants p ON p.id = COALESCE(m.sender_id, mr.participant_id)
 		LEFT JOIN conversations c ON c.id = m.conversation_id
 		WHERE %s
-		ORDER BY COALESCE(m.sent_at, m.received_at, m.internal_date) DESC, m.id DESC
+		ORDER BY COALESCE(m.sent_at, m.received_at, m.internal_date) DESC NULLS LAST, m.id DESC
 		LIMIT ? OFFSET ?
 	`, participantSummarySenderSQL, LiveMessagesWhere("m", true)+scope)
 
@@ -326,14 +340,9 @@ func (s *Store) GetMessageContext(ctx context.Context, id int64) (*APIMessage, e
 			m.size_estimate,
 			m.is_from_me,
 			m.deleted_from_source_at,
-			m.metadata
+			m.metadata, (SELECT original_start_date FROM calendar_events WHERE message_id = m.id)
 		FROM messages m
-		LEFT JOIN message_recipients mr ON mr.id = (
-			SELECT mr2.id FROM message_recipients mr2
-			WHERE mr2.message_id = m.id AND mr2.recipient_type = 'from'
-			ORDER BY mr2.id LIMIT 1
-		)
-		LEFT JOIN participants p ON p.id = COALESCE(m.sender_id, mr.participant_id)
+		`+participantSenderJoinsSQL+`
 		LEFT JOIN conversations c ON c.id = m.conversation_id
 		WHERE m.id = ?%s
 	`, participantSummarySenderSQL, scope)
@@ -345,7 +354,7 @@ func (s *Store) GetMessageContext(ctx context.Context, id int64) (*APIMessage, e
 	// keeps the API consistent and tolerant of either driver.
 	var sentAt, deletedAt nullableTimestamp
 	var isFromMe sql.NullBool
-	var metadata sql.NullString
+	var metadata, originalDate sql.NullString
 	err := s.db.QueryRowContext(ctx, query, append([]any{id}, scopeArgs...)...).Scan(
 		&m.ID,
 		&m.SourceID,
@@ -367,7 +376,7 @@ func (s *Store) GetMessageContext(ctx context.Context, id int64) (*APIMessage, e
 		&m.SizeEstimate,
 		&isFromMe,
 		&deletedAt,
-		&metadata,
+		&metadata, &originalDate,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("message %d: %w", id, ErrMessageNotFound)
@@ -378,7 +387,7 @@ func (s *Store) GetMessageContext(ctx context.Context, id int64) (*APIMessage, e
 	m.ImportedRecords = mailrecords.ImportedFromMetadata(metadata.String)
 	m.RelatedMessageID = RelatedMessageCandidate(m.ID, m.MessageType, metadata.String)
 	if m.MessageType == messageTypeCalendarEvent {
-		m.Calendar = ParseCalendarProjection(metadata.String)
+		m.Calendar = ParseCalendarProjection(metadata.String, originalDate.String)
 	}
 	messages := []APIMessage{m}
 	if err := s.populateRelatedMessages(ctx, messages); err != nil {
@@ -629,7 +638,7 @@ type searchOperator struct {
 
 const MaxExploreCandidateMessageIDs = 10_000
 
-const messageSearchDateOrder = "COALESCE(m.sent_at, m.received_at, m.internal_date) DESC, m.id DESC"
+const messageSearchDateOrder = "COALESCE(m.sent_at, m.received_at, m.internal_date) DESC NULLS LAST, m.id DESC"
 
 type messageSearchSQL struct {
 	includeCold bool
