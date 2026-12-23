@@ -165,7 +165,8 @@ func classifyDaemonCLIWaitErr(waitErr error, args []string, emit func(string, st
 }
 
 func isMailImportCommand(args []string) bool {
-	return len(args) > 0 && (args[0] == "import-mbox" || args[0] == "import-pst")
+	return len(args) > 0 && (args[0] == "import-mbox" || args[0] == "import-pst") ||
+		len(args) > 1 && args[0] == "import" && args[1] == "spark"
 }
 
 func newDaemonCLISubprocessCommand(ctx context.Context, commandArgs []string, env map[string]string, cwd string) (*exec.Cmd, error) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -483,6 +484,9 @@ func (a *storeAPIAdapter) resolveDraftTarget(
 			if err != nil {
 				return draftReplyTarget{}, "", nil, draftReplyError("invalid_parent", fmt.Errorf("load raw MIME for message %d: %w", parent.ID, err))
 			}
+		}
+		if jsontext.Value(raw).IsValid() {
+			return draftReplyTarget{}, "", nil, draftReplyError("invalid_parent", errors.New("parent message has no original MIME to reply to or forward"))
 		}
 		target.parent, target.raw = parent, raw
 	}

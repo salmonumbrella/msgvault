@@ -3928,6 +3928,7 @@ func TestHandleSourceStatusSummarizesUnresolvedMail(t *testing.T) {
 		{"yahoo", "import-mbox", true},
 		{"pst", "import-pst", true},
 		{"gmail", "full", true},
+		{"spark", "full", true},
 		{"", "full", true},
 		{"discord", "full", false},
 	} {
@@ -3938,19 +3939,40 @@ func TestHandleSourceStatusSummarizesUnresolvedMail(t *testing.T) {
 			require.NoError(t, err)
 			run, err := st.StartSync(source.ID, tc.syncType)
 			require.NoError(t, err)
-			require.NoError(t, st.RecordSyncRunItemContext(t.Context(), store.SyncRunItem{SyncRunID: run, SourceMessageID: "m1", Phase: "fetch", Status: store.SyncRunItemStatusError, ErrorKind: "fetch_error"}))
+			for _, id := range []string{"m1", "m2"} {
+				require.NoError(t, st.RecordSyncRunItemContext(t.Context(), store.SyncRunItem{
+					SyncRunID: run, SourceMessageID: id, Phase: "ingest", Status: store.SyncRunItemStatusError, ErrorKind: "fetch_error",
+				}))
+			}
 			require.NoError(t, st.CompleteSync(run, ""))
-			w := httptest.NewRecorder()
-			srv.Router().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/sources/status", nil))
-			require.Equal(t, http.StatusOK, w.Code)
-			var resp SourceStatusResponse
-			require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
-			require.Len(t, resp.Sources, 1)
+			status := func() SourceStatus {
+				t.Helper()
+				w := httptest.NewRecorder()
+				srv.Router().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/sources/status", nil))
+				require.Equal(t, http.StatusOK, w.Code)
+				var resp SourceStatusResponse
+				require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+				require.Len(t, resp.Sources, 1)
+				return resp.Sources[0]
+			}
+			got := status()
 			if !tc.want {
-				assert.Nil(t, resp.Sources[0].Unresolved)
+				assert.Nil(t, got.Unresolved)
 				return
 			}
-			assert.Equal(t, &UnresolvedSummary{Total: 1, Groups: []UnresolvedGroup{{Cause: "download", Count: 1, Examples: []string{}}}, AttachmentsDir: srv.cfg.AttachmentsDir(), FromSyncs: true}, resp.Sources[0].Unresolved)
+			if tc.sourceType == "spark" {
+				assert.False(t, got.CanSync)
+				assert.Equal(t, "source_not_schedulable", got.SyncUnavailableReason)
+			}
+			want := &UnresolvedSummary{Total: 2, Groups: []UnresolvedGroup{{Cause: "download", Count: 2, Examples: []string{}}}, AttachmentsDir: srv.cfg.AttachmentsDir(), FromSyncs: true}
+			assert.Equal(t, want, got.Unresolved)
+
+			convID, err := st.EnsureConversation(t.Context(), source.ID, "thread-1", "")
+			require.NoError(t, err)
+			id := storetest.NewMessage(source.ID, convID).WithSourceMessageID("m1").Create(t, st)
+			require.NoError(t, st.UpsertMessageRaw(id, []byte("raw")))
+			want.Total, want.Groups[0].Count = 1, 1
+			assert.Equal(t, want, status().Unresolved)
 		})
 	}
 }

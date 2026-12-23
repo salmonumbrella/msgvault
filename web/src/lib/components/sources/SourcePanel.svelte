@@ -107,8 +107,9 @@
   }
   const messages = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'message' : 'messages'}`;
   const storage = () => `Check disk space and permissions${unresolved?.attachments_dir ? ` for ${unresolved.attachments_dir}` : ''}`;
-  // Without Sync now, a retry runs the command shown under Sync.
-  const again = $derived(source.can_sync || !syncCommand(source) ? 'sync again' : 'run the sync command below');
+  const onDemand = $derived(isOnDemandSourceType(source.source_type));
+  const again = $derived(onDemand ? 'run the import again'
+    : source.can_sync || !syncCommand(source) ? 'sync again' : 'run the sync command below');
   // Each kind of omission gets its own retry advice, shown when it applies:
   // only a re-import retries another file import's failures, and a sync
   // leaves them. A PST import settles its own only when it starts over and
@@ -154,7 +155,7 @@
         <h3 id="unresolved-heading">{unresolved.total ? `${messages(unresolved.total)} not ${unresolved.groups.some(group => PARTIAL.includes(group.cause)) ? 'fully ' : ''}imported` : 'Not imported'}</h3>
         <ul class="causes">
           {#each unresolved.groups as group, index (group.cause)}
-            <li>{#if group.cause === 'discord_skipped_rows'}<span class="muted">Import this file again to retry.</span>{:else}{CAUSES[group.cause]?.(group.count) ?? `Couldn't import ${messages(group.count)}.`}{index === 0 && source.sync_unavailable_reason === 'source_not_schedulable' && (files || !pst) ? ' Import this file again to retry.' : ''}{/if}
+            <li>{#if group.cause === 'discord_skipped_rows'}<span class="muted">Import this file again to retry.</span>{:else}{CAUSES[group.cause]?.(group.count) ?? `Couldn't import ${messages(group.count)}.`}{index === 0 && !onDemand && source.sync_unavailable_reason === 'source_not_schedulable' && (files || !pst) ? ' Import this file again to retry.' : ''}{/if}
               {#if group.examples.length > 0}
                 {#if group.cause === 'discord_skipped_rows'}
                   <ul class="examples discord-examples">{#each discordExamples(group.examples) as file, index (index)}<li>{#if file.path}<div>{file.path}</div>{/if}<ul>{#each file.records as record, index (index)}<li>{record}</li>{/each}</ul></li>{/each}</ul>

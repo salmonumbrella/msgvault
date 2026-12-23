@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,12 +21,12 @@ func (r *canceledMailRunner) RunCLICommand(ctx context.Context, _ CLIRunRequest,
 }
 
 func TestCLIRunCanceledBeforeMailImportStarts(t *testing.T) {
-	for _, command := range []string{"import-mbox", "import-pst", "import-eml"} {
+	for _, command := range []string{"import-mbox", "import-pst", "import-eml", "import spark"} {
 		t.Run(command, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			srv := NewServerWithOptions(ServerOptions{Config: &config.Config{}, Store: &canceledMailRunner{&mockStore{}}, Logger: slog.New(slog.DiscardHandler)})
-			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/cli/run", bytes.NewBufferString(`{"args":["`+command+`"]}`))
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/cli/run", bytes.NewBufferString(`{"args":["`+strings.ReplaceAll(command, " ", `","`)+`"]}`))
 			rec := httptest.NewRecorder()
 			srv.handleCLIRun(rec, req)
 			require.Equal(t, http.StatusOK, rec.Code)

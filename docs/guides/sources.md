@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-16"
+last_edited: "2026-12-22"
 title: Choose a source
 description: Find the right sync or import path for mail, chat, meetings, calendars, and contacts.
 ---
@@ -23,6 +23,7 @@ non-Google providers.
 | Maildir or Maildir++ archive | [Maildir import](../usage/importing.md#import-maildir) | A stable snapshot with `cur`, `new`, and `tmp` directories |
 | MailMate-style `.mailbox` directories | [EML import](../usage/importing.md) | A `.mailbox` tree containing `.eml` files and an archive identifier |
 | MBOX, Apple Mail, or Outlook PST | [Local email import](../usage/importing.md) | An exported mailbox or readable local mail directory |
+| Mailbox you can read in Spark Desktop but cannot connect directly | [Spark import](../usage/importing.md#import-spark) | Spark running on the daemon's macOS or Windows desktop, with read access allowed; plain text and attachments, no original email |
 
 Syncing only saves mail to your archive and never sends or replies to messages.
 [Removing mail from a provider](../usage/deletion.md) is a separate step that

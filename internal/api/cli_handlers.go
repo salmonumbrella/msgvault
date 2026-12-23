@@ -1483,7 +1483,9 @@ func (s *Server) handleCLIRun(w http.ResponseWriter, r *http.Request) {
 	}
 	writeEvent := newCLINDJSONEventWriter[CLIRunEvent](w)
 	if err := runner.RunCLICommand(s.WithPublishedVectorConfig(ctx), req, writeEvent); err != nil {
-		if errors.Is(err, context.Canceled) && ctx.Err() != nil && (req.Args[0] == "import-mbox" || req.Args[0] == "import-pst") {
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil &&
+			(req.Args[0] == "import-mbox" || req.Args[0] == "import-pst" ||
+				len(req.Args) > 1 && req.Args[0] == "import" && req.Args[1] == "spark") {
 			if writeErr := writeEvent(CLIRunEvent{Type: "outcome", Data: "interrupted"}); writeErr != nil {
 				s.logger.Error("failed to stream CLI run outcome event", "error", writeErr)
 			}
