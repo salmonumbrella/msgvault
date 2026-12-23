@@ -4917,7 +4917,7 @@ You can use `org` as a short alias for `organization`.
 | `organization show <id> [--history]` | Read an organization and its profile data |
 | `organization set <id> --name <name> [flags]` | Replace mutable organization fields |
 | `organization retire <id>` / `organization unretire <id>` | Change active status while keeping the record |
-| `organization merge <survivor-id> <losing-id>` | Consolidate duplicate organizations |
+| `organization merge <survivor-id> <losing-id>` | Move jobs to the survivor and keep the old name as a former name. Other profile details and attributes stay on the losing organization. The CLI lists them on stderr, including with `--json`. |
 | `organization delete <id>` | Permanently delete an organization |
 | `organization attribute list <id>` | Read attributes; `--include-superseded` adds history |
 | `organization attribute set <id> --definition <slug> --text <value>` | Set a text attribute |

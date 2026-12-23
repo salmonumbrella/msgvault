@@ -5,9 +5,11 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/daemonclient"
@@ -277,6 +279,10 @@ var organizationMergeCmd = &cobra.Command{Use: "merge <survivor-id> <losing-id>"
 	if current.JSON200 == nil || loser.JSON200 == nil {
 		return errors.New("organization response was empty")
 	}
+	attributes, err := listCLIOrganizationAttributes(cmd, client, losing, &generated.ListOrganizationAttributesQuery{})
+	if err != nil {
+		return err
+	}
 	body := generated.MergeOrganizationBody{LosingOrganizationID: losing, LosingRevision: loser.JSON200.Organization.Revision}
 	resp, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.MergeOrganizationResp, error) {
 		return api.MergeOrganizationWithResponse(cmd.Context(), &generated.MergeOrganizationRequestOptions{PathParams: &generated.MergeOrganizationPath{ID: survivor}, Header: &generated.MergeOrganizationHeaders{IfMatch: organizationETag(survivor, current.JSON200.Organization.Revision)}, Body: &body})
@@ -284,8 +290,39 @@ var organizationMergeCmd = &cobra.Command{Use: "merge <survivor-id> <losing-id>"
 	if err != nil {
 		return err
 	}
-	return writeCLIOrganization(cmd, resp.JSON200)
+	if err := writeCLIOrganization(cmd, resp.JSON200); err != nil {
+		return err
+	}
+	org := loser.JSON200.Organization
+	var details strings.Builder
+	if org.PrimaryDomain != nil && *org.PrimaryDomain != "" {
+		fmt.Fprintf(&details, "Primary domain: %s\n", *org.PrimaryDomain)
+	}
+	if org.Description != nil && *org.Description != "" {
+		fmt.Fprintf(&details, "Description: %s\n", *org.Description)
+	}
+	writeCLIOrganizationRows(&details, loser.JSON200, false)
+	for _, value := range attributes.Values {
+		fmt.Fprintf(&details, "Attribute: %s = %s\n", value.DefinitionSlug, formatCLIAttributeValue(value.Value))
+	}
+	if details.Len() > 0 {
+		_, err = fmt.Fprintf(cmd.ErrOrStderr(), "Left on organization %d (%s), not copied to organization %d:\n%s", losing, org.Name, survivor, details.String())
+	}
+	return err
 }}
+
+func listCLIOrganizationAttributes(cmd *cobra.Command, client *daemonclient.Client, id int64, query *generated.ListOrganizationAttributesQuery) (*generated.OrganizationAttributesResponse, error) {
+	resp, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.ListOrganizationAttributesResp, error) {
+		return api.ListOrganizationAttributesWithResponse(cmd.Context(), &generated.ListOrganizationAttributesRequestOptions{PathParams: &generated.ListOrganizationAttributesPath{ID: id}, Query: query})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, errors.New("organization attributes response was empty")
+	}
+	return resp.JSON200, nil
+}
 
 var organizationAttributeCmd = &cobra.Command{Use: "attribute", Short: "Inspect and set organization attributes"}
 var organizationAttributeListCmd = &cobra.Command{Use: "list <id>", Short: "List organization attribute values", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
@@ -305,21 +342,16 @@ var organizationAttributeListCmd = &cobra.Command{Use: "list <id>", Short: "List
 	if cmd.Flags().Changed("definition") {
 		query.DefinitionSlug = &organizationDefinitionSlugValue
 	}
-	resp, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.ListOrganizationAttributesResp, error) {
-		return api.ListOrganizationAttributesWithResponse(cmd.Context(), &generated.ListOrganizationAttributesRequestOptions{PathParams: &generated.ListOrganizationAttributesPath{ID: id}, Query: query})
-	})
+	attributes, err := listCLIOrganizationAttributes(cmd, client, id, query)
 	if err != nil {
 		return err
 	}
-	if resp.JSON200 == nil {
-		return errors.New("organization attributes response was empty")
-	}
 	if organizationJSON {
-		return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), resp.JSON200, json.Deterministic(true))
+		return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), attributes, json.Deterministic(true))
 	}
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "SLUG\tORDINAL\tVALUE\tSOURCE\tACTIVE FROM\tACTIVE UNTIL")
-	for _, value := range resp.JSON200.Values {
+	for _, value := range attributes.Values {
 		_, _ = fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t%s\n", value.DefinitionSlug, value.Ordinal, formatCLIAttributeValue(value.Value), value.Source, value.ActiveFrom.Format("2006-01-02T15:04:05Z07:00"), formatCLIOptionalTime(value.ActiveUntil))
 	}
 	return w.Flush()
@@ -466,38 +498,41 @@ func writeCLIOrganizationHistory(cmd *cobra.Command, profile *generated.Organiza
 	if err := writeCLIOrganizationProfile(cmd, profile); err != nil || organizationJSON {
 		return err
 	}
-	for _, name := range profile.Names {
-		if name.Envelope.ActiveUntil != nil {
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Name: %s (active until %s)\n", name.Name, formatCLIOptionalTime(name.Envelope.ActiveUntil))
-		}
-	}
-	for _, identifier := range profile.Identifiers {
-		if identifier.Envelope.ActiveUntil != nil {
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Identifier: %s (active until %s)\n", identifier.IdentifierValue, formatCLIOptionalTime(identifier.Envelope.ActiveUntil))
-		}
-	}
-	for _, address := range profile.Addresses {
-		if address.Envelope.ActiveUntil != nil {
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Address: %s (active until %s)\n", address.OriginalValue, formatCLIOptionalTime(address.Envelope.ActiveUntil))
-		}
-	}
-	for _, point := range profile.ContactPoints {
-		if point.Envelope.ActiveUntil != nil {
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Contact point: %s (active until %s)\n", point.OriginalValue, formatCLIOptionalTime(point.Envelope.ActiveUntil))
-		}
-	}
-	for _, medium := range profile.Media {
-		if medium.Envelope.ActiveUntil != nil {
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Media: %s (active until %s)\n", medium.OriginalValue, formatCLIOptionalTime(medium.Envelope.ActiveUntil))
-		}
-	}
-	for _, category := range profile.Categories {
-		if category.Envelope.ActiveUntil != nil {
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Category: %s (active until %s)\n", category.Category, formatCLIOptionalTime(category.Envelope.ActiveUntil))
-		}
-	}
+	writeCLIOrganizationRows(cmd.OutOrStdout(), profile, true)
 	return nil
 }
+
+func writeCLIOrganizationRows(w io.Writer, profile *generated.OrganizationProfile, superseded bool) {
+	writeRow := func(label, value string, until *time.Time) {
+		if superseded != (until != nil) {
+			return
+		}
+		suffix := ""
+		if until != nil {
+			suffix = " (active until " + formatCLIOptionalTime(until) + ")"
+		}
+		_, _ = fmt.Fprintf(w, "%s: %s%s\n", label, value, suffix)
+	}
+	for _, name := range profile.Names {
+		writeRow("Name", name.Name, name.Envelope.ActiveUntil)
+	}
+	for _, identifier := range profile.Identifiers {
+		writeRow("Identifier", identifier.IdentifierValue, identifier.Envelope.ActiveUntil)
+	}
+	for _, address := range profile.Addresses {
+		writeRow("Address", address.OriginalValue, address.Envelope.ActiveUntil)
+	}
+	for _, point := range profile.ContactPoints {
+		writeRow("Contact point", point.OriginalValue, point.Envelope.ActiveUntil)
+	}
+	for _, medium := range profile.Media {
+		writeRow("Media", medium.OriginalValue, medium.Envelope.ActiveUntil)
+	}
+	for _, category := range profile.Categories {
+		writeRow("Category", category.Category, category.Envelope.ActiveUntil)
+	}
+}
+
 func writeCLIOrganizationAttribute(cmd *cobra.Command, write *generated.OrganizationAttributeWrite) error {
 	if write == nil {
 		return errors.New("organization attribute response was empty")
