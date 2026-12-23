@@ -154,7 +154,7 @@
   }
   function identifiersSummary(row: PersonSummary): string {
     const labels = (row.identifiers ?? []).map((identifier) => identifier.display_value?.trim() || identifier.value);
-    return labels.length > 0 ? labels.join(', ') : 'No stored identifiers';
+    return labels.length > 0 ? [...new Set(labels)].join(', ') : 'No stored identifiers';
   }
   function messageFor(value: unknown, status: number): string {
     if (typeof value === 'object' && value !== null && 'message' in value) {

@@ -88,6 +88,23 @@ describe('LinkIdentityDialog', () => {
     }
   });
 
+  it('shows a shared phone and WhatsApp label once', async () => {
+    const bob = person(2, 'Bob');
+    const number = '+12025550101';
+    bob.identifiers = [
+      { type: 'phone', value: number, participant_id: 2, is_primary: true, provenance: 'participants' },
+      { type: 'whatsapp', value: number, participant_id: 2, is_primary: true, provenance: 'participant_identifiers' }
+    ];
+    renderDialog({}, {
+      '/api/v1/participants/search': async () => Response.json({
+        rows: [bob], total_count: 1, cache_revision: 'cache-rel', search_provenance: {}
+      })
+    });
+    await fireEvent.input(await openTypeahead('Search people'), { target: { value: 'Bob' } });
+
+    expect(await screen.findByText(number)).toBeDefined();
+  });
+
   it('excludes the currently open cluster member from search results', async () => {
     const { fetchFn } = fetchHandler({
       '/api/v1/participants/search': async () => Response.json({
