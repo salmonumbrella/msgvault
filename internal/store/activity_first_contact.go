@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	"go.kenn.io/msgvault/internal/calevent"
 )
 
 const maxIntroCounterparts = 4
@@ -79,52 +77,21 @@ func earliestFirstContactTx(ctx context.Context, tx *loggedTx, personID int64) (
 	return event, refKind, err
 }
 
-// Keep the predicate identical to idx_messages_undated on both backends.
-const undatedMessageSQL = `COALESCE(NULLIF(sent_at, '0001-01-01 00:00:00+00:00'), NULLIF(received_at, '0001-01-01 00:00:00+00:00'), NULLIF(internal_date, '0001-01-01 00:00:00+00:00')) IS NULL`
-
-func (s *Store) firstSeenGapsTx(ctx context.Context, tx *loggedTx, state *ContactState) error {
-	status := "m.metadata ->> 'status'"
-	if s.dialect.DriverName() != postgresDriverName {
-		status = "CASE WHEN json_valid(m.metadata) THEN " + status + " END"
-	}
-	rows, err := tx.QueryContext(ctx, `WITH linked AS (SELECT participant_id FROM person_participants WHERE person_id = ?),
- gaps AS MATERIALIZED (
- SELECT id AS message_id FROM messages
- WHERE `+undatedMessageSQL+`
- AND (sender_id IN (SELECT participant_id FROM linked) OR EXISTS (
-   SELECT 1 FROM message_recipients mr WHERE mr.message_id=messages.id AND mr.participant_id IN (SELECT participant_id FROM linked)))
- UNION ALL
- SELECT r.message_id FROM reactions r JOIN messages m ON m.id=r.message_id
- WHERE r.removed_at IS NULL AND r.participant_id IN (SELECT participant_id FROM linked)
- AND (r.created_at IS NULL OR r.created_at <= COALESCE(m.sent_at,m.received_at,m.internal_date) OR `+undatedMessageSQL+`)
- )
- SELECT source_type, 'dated_reactions_unavailable' AS kind FROM sources
- WHERE source_type NOT IN ('apple_messages','inline','matrix','signal','teams','whatsapp')
- UNION
- SELECT src.source_type, 'undated_events'
- FROM gaps g JOIN messages m ON m.id=g.message_id JOIN sources src ON src.id=m.source_id
- WHERE `+LiveMessagesWhere("m", true)+` AND `+FullMessageWhere("m")+` AND NOT `+s.activityUnsentSQL()+`
- AND NOT `+calevent.EmailInviteSQL("m.message_type", "src.source_type", "EXISTS (SELECT 1 FROM source_merge_archive_only_messages a WHERE a.message_id = m.id)")+`
- AND NOT (COALESCE(m.message_type,'')='calendar_event' AND LOWER(TRIM(COALESCE(`+status+`,'')))='cancelled')
- ORDER BY 1, 2`, state.PersonID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var gap FirstSeenGap
-		if err := rows.Scan(&gap.SourceType, &gap.Kind); err != nil {
-			return err
-		}
-		state.FirstSeenGaps = append(state.FirstSeenGaps, gap)
-	}
-	return rows.Err()
+// CROSS JOIN keeps SQLite from walking a source's messages after ANALYZE.
+// Look up the linked accounts' reactions before fetching messages by ID.
+func (s *Store) firstSeenReactionQuery() string {
+	return `SELECT r.message_id,r.participant_id,r.created_at FROM person_participants pp
+ CROSS JOIN reactions r CROSS JOIN messages m
+ JOIN sources src ON src.id=m.source_id
+ WHERE pp.person_id=? AND r.participant_id=pp.participant_id AND m.id=r.message_id
+ AND r.removed_at IS NULL AND r.created_at > COALESCE(m.sent_at,m.received_at,m.internal_date)
+ AND ` + LiveMessagesWhere("m", true) + ` AND ` + FullMessageWhere("m") + `
+ AND NOT ` + s.activityUnsentSQL() + `
+ AND NOT EXISTS (SELECT 1 FROM person_participants own WHERE own.person_id=? AND own.participant_id IN (` + OwnerParticipantIDsSQL() + `))
+ ORDER BY r.created_at,r.id LIMIT 1`
 }
 
 func (s *Store) populateFirstContactTx(ctx context.Context, tx *loggedTx, state *ContactState) error {
-	if err := s.firstSeenGapsTx(ctx, tx, state); err != nil {
-		return fmt.Errorf("read first appearance gaps: %w", err)
-	}
 	event, refKind, err := earliestFirstContactTx(ctx, tx, state.PersonID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("read first contact: %w", err)
@@ -134,14 +101,7 @@ func (s *Store) populateFirstContactTx(ctx context.Context, tx *loggedTx, state 
 	// independently dated reactions can move first appearance earlier.
 	var reactionID, actor int64
 	var reactedAt time.Time
-	err = tx.QueryRowContext(ctx, `SELECT r.message_id,r.participant_id,r.created_at FROM person_participants pp
- JOIN reactions r ON r.participant_id=pp.participant_id JOIN messages m ON m.id=r.message_id
- JOIN sources src ON src.id=m.source_id
- WHERE pp.person_id=? AND r.removed_at IS NULL AND r.created_at > COALESCE(m.sent_at,m.received_at,m.internal_date)
- AND `+LiveMessagesWhere("m", true)+` AND `+FullMessageWhere("m")+`
- AND NOT `+s.activityUnsentSQL()+`
- AND NOT EXISTS (SELECT 1 FROM person_participants own WHERE own.person_id=? AND own.participant_id IN (`+OwnerParticipantIDsSQL()+`))
- ORDER BY r.created_at,r.id LIMIT 1`, state.PersonID, state.PersonID).Scan(&reactionID, &actor, &reactedAt)
+	err = tx.QueryRowContext(ctx, s.firstSeenReactionQuery(), state.PersonID, state.PersonID).Scan(&reactionID, &actor, &reactedAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("read first reaction: %w", err)
 	}

@@ -3,7 +3,6 @@
  */
 import type { FirstContactIntroducer } from "./firstContactIntroducer";
 import type { FirstSeenEvidence } from "./firstSeenEvidence";
-import type { FirstSeenGap } from "./firstSeenGap";
 
 export interface ContactState {
   cadence_due_at?: string;
@@ -14,7 +13,6 @@ export interface ContactState {
   first_contact_ref?: string;
   first_seen_at?: string;
   first_seen_evidence?: FirstSeenEvidence;
-  first_seen_gaps?: FirstSeenGap[];
   first_seen_ref?: string;
   inferred_channel?: string;
   interaction_count: number;

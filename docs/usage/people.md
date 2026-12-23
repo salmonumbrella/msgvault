@@ -211,11 +211,7 @@ For reactions, `first_seen_ref` points to the message. Reactions to your
 messages are inbound. Other reactions are observed.
 
 This date describes your archive and cannot establish when you first met.
-`first_seen_gaps` lists source types where this person has events without
-a usable time (`undated_events`). It also lists every source type in your
-archive that lacks independently dated reactions (`dated_reactions_unavailable`),
-even if the person has no messages there. Apple WhatsApp imports have no
-reactions but share the Android source type, so this gap goes unreported.
+Sources without dated reactions or usable event times are not flagged.
 Linking an account cannot recover missing public likes.
 
 After an import, first appearance reflects new messages once the activity

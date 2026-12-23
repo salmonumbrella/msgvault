@@ -1371,10 +1371,10 @@ type CalendarRequest struct {
 	Action       CalendarRequestAction `json:"action" validate:"required"`
 	AddAttendees []string              `json:"add_attendees,omitempty"`
 
-	// CalendarID Required for event mutations. For freebusy or conflicts, use this as the target or omit it and provide calendar_ids.
+	// CalendarID Required for event mutations. For freebusy, use this as the target or omit it and provide calendar_ids. conflicts needs calendar_ids.
 	CalendarID *string `json:"calendar_id,omitzero"`
 
-	// CalendarIds Availability target IDs. When nonempty, only these calendars are checked; calendar_id may be omitted.
+	// CalendarIds Availability target IDs. When nonempty, only these calendars are checked; calendar_id may be omitted. conflicts needs at least two different calendars.
 	CalendarIds []string        `json:"calendar_ids,omitempty"`
 	Destination *string         `json:"destination,omitzero"`
 	DryRun      *bool           `json:"dry_run,omitempty"`
@@ -3398,7 +3398,6 @@ type ContactState struct {
 	FirstContactRef     *string                 `json:"first_contact_ref,omitzero"`
 	FirstSeenAt         *time.Time              `json:"first_seen_at,omitempty"`
 	FirstSeenEvidence   *FirstSeenEvidence      `json:"first_seen_evidence,omitempty"`
-	FirstSeenGaps       []FirstSeenGap          `json:"first_seen_gaps,omitempty"`
 	FirstSeenRef        *string                 `json:"first_seen_ref,omitzero"`
 	InferredChannel     *string                 `json:"inferred_channel,omitzero"`
 	InteractionCount    int64                   `json:"interaction_count"`
@@ -3428,13 +3427,6 @@ func (c ContactState) Validate() error {
 		if v, ok := any(c.FirstSeenEvidence).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("FirstSeenEvidence", err)
-			}
-		}
-	}
-	for i, item := range c.FirstSeenGaps {
-		if v, ok := any(item).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append(fmt.Sprintf("FirstSeenGaps[%d]", i), err)
 			}
 		}
 	}
@@ -6345,15 +6337,6 @@ type FirstSeenEvidence struct {
 }
 
 func (f FirstSeenEvidence) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(f))
-}
-
-type FirstSeenGap struct {
-	Kind       string `json:"kind" validate:"required"`
-	SourceType string `json:"source_type" validate:"required"`
-}
-
-func (f FirstSeenGap) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(f))
 }
 

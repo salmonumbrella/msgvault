@@ -3636,8 +3636,6 @@ CREATE INDEX IF NOT EXISTS idx_messages_source ON messages(source_id);
 -- and CONCURRENTLY cannot run inside a transaction (or the pool-wide
 -- statement_timeout escape hatch, which only disables the timeout for one
 -- transaction).
-CREATE INDEX IF NOT EXISTS idx_messages_undated ON messages(id)
-    WHERE COALESCE(NULLIF(sent_at, '0001-01-01 00:00:00+00:00'), NULLIF(received_at, '0001-01-01 00:00:00+00:00'), NULLIF(internal_date, '0001-01-01 00:00:00+00:00')) IS NULL;
 CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender_id);
 CREATE INDEX IF NOT EXISTS idx_messages_sent_at ON messages(sent_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_type ON messages(message_type);
@@ -3654,7 +3652,6 @@ CREATE INDEX IF NOT EXISTS idx_message_recipients_message ON message_recipients(
 CREATE INDEX IF NOT EXISTS idx_message_recipients_participant ON message_recipients(participant_id, recipient_type);
 
 CREATE INDEX IF NOT EXISTS idx_reactions_message ON reactions(message_id);
-CREATE INDEX IF NOT EXISTS idx_reactions_participant ON reactions(participant_id, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
 CREATE INDEX IF NOT EXISTS idx_attachments_hash ON attachments(content_hash);
