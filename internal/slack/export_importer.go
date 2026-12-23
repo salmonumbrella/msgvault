@@ -2,8 +2,10 @@ package slack
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -169,6 +171,10 @@ func ImportSlackdump(
 		if _, err = scopedStore.RefreshConversationPolicyIfNeeded(ctx, []int64{conversationID}, time.Now()); err != nil {
 			return summary, err
 		}
+		wasFull, err := scopedStore.ConversationFullEligibleContext(ctx, conversationID)
+		if err != nil {
+			return summary, err
+		}
 		var replyLinks [][2]string
 		before := summary.MessagesProcessed
 		cc := &convScope{
@@ -186,45 +192,20 @@ func ImportSlackdump(
 		}
 		var folderExists bool
 		folderExists, err = export.walkMessages(*conversation, func(message *Message) error {
-			if message.ThreadTS != "" && message.ThreadTS != message.TS {
-				replyLinks = append(replyLinks, [2]string{message.TS, message.ThreadTS})
-			}
-			if err = ctx.Err(); err != nil {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
-			// Resolve every user the message names before writing it, as a
-			// live page does, so a later resolution that merges an earlier
-			// one cannot leave the earlier user's retired ID in the message.
-			if err = importer.res.resolvePage(ctx, conversationID, []Message{*message}); err != nil {
-				return fmt.Errorf("import Slackdump conversation %s: %w", conversation.ID, err)
-			}
-			err = importer.processMessage(ctx, cc, message, &summary.ImportSummary)
-			importer.res.page = nil
+			messageID, err := importer.processSlackdumpMessage(ctx, cc, message, &summary.ImportSummary)
 			if err != nil {
 				return fmt.Errorf("import Slackdump conversation %s: %w", conversation.ID, err)
 			}
-			if message.Type == "message" && message.TS != "" {
-				var messageIDs map[string]int64
-				messageIDs, err = scopedStore.MessageExistsBatchContext(ctx, source.ID, []string{
-					sourceMessageID(conversation.ID, message.TS),
-				})
-				if err != nil {
-					return fmt.Errorf("find imported Slackdump message: %w", err)
+			if messageID != 0 {
+				if message.IsThreadReply() {
+					replyLinks = append(replyLinks, [2]string{message.TS, message.ThreadTS})
 				}
-				messageID := messageIDs[sourceMessageID(conversation.ID, message.TS)]
-				if messageID == 0 {
-					return fmt.Errorf("imported Slackdump message %s was not persisted", sourceMessageID(conversation.ID, message.TS))
-				}
-				if err = persistSlackdumpAttachments(
-					ctx,
-					scopedStore,
-					export,
-					*conversation,
-					messageID,
-					message,
-					cc.opts.MediaConversation,
-					opts,
-					summary,
+				if err := persistSlackdumpAttachments(
+					ctx, scopedStore, export, *conversation, messageID, message,
+					cc.opts.MediaConversation, opts, summary,
 				); err != nil {
 					return fmt.Errorf("persist Slackdump attachments for %s: %w", sourceMessageID(conversation.ID, message.TS), err)
 				}
@@ -259,6 +240,26 @@ func ImportSlackdump(
 		if _, err = scopedStore.RefreshConversationPolicyIfNeeded(ctx, []int64{conversationID}, time.Now()); err != nil {
 			return summary, err
 		}
+		isFull, err := scopedStore.ConversationFullEligibleContext(ctx, conversationID)
+		if err != nil {
+			return summary, err
+		}
+		if !wasFull && isFull {
+			userIDs := conversation.Members
+			if conversation.IsIM {
+				userIDs = []string{conversation.User, me.ID}
+			}
+			seen := make(map[string]bool, len(userIDs))
+			for _, id := range userIDs {
+				if id == "" || seen[id] {
+					continue
+				}
+				seen[id] = true
+				if _, err = importer.res.resolveID(ctx, id, conversationID); err != nil {
+					return summary, err
+				}
+			}
+		}
 		summary.ConversationsProcessed++
 		if opts.Progress != nil {
 			opts.Progress(fmt.Sprintf(
@@ -285,6 +286,60 @@ func ImportSlackdump(
 		return summary, err
 	}
 	return summary, nil
+}
+
+// processSlackdumpMessage returns zero when the export must not supply
+// attachments or a thread link for this message.
+func (imp *Importer) processSlackdumpMessage(
+	ctx context.Context, cc *convScope, m *Message, sum *ImportSummary,
+) (int64, error) {
+	if m.Type != "message" || m.TS == "" {
+		return 0, nil
+	}
+	smid := sourceMessageID(cc.channelID, m.TS)
+	stored, err := imp.store.StoredMessagesContext(ctx, cc.sourceID, "slack_json", []string{smid})
+	if err != nil {
+		return 0, fmt.Errorf("read archived Slack message: %w", err)
+	}
+	existing := make(map[string]int64, 1)
+	if prior, ok := stored[smid]; ok {
+		if m.Subtype != "tombstone" && slackdumpHasNewerEdit(prior.Raw, m.Edited) {
+			imp.recordProcessedMessage(cc, smid, true, sum)
+			return 0, nil
+		}
+		existing[smid] = prior.ID
+	}
+
+	// Resolve all users together so a merge cannot leave a retired ID in the message.
+	defer func() { imp.res.page = nil }()
+	if err := imp.res.resolvePage(ctx, cc.convID, []Message{*m}); err != nil {
+		return 0, err
+	}
+	if err := imp.processMessageWithExisting(ctx, cc, m, existing, sum); err != nil {
+		return 0, err
+	}
+	return existing[smid], nil
+}
+
+func slackdumpHasNewerEdit(raw []byte, incoming *Edited) bool {
+	// Missing raw can indicate an interrupted import. Allow a retry to complete it.
+	var stored struct {
+		Edited *Edited `json:"edited"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &stored) != nil {
+		return false
+	}
+	return slackdumpEditTime(stored.Edited).After(slackdumpEditTime(incoming))
+}
+
+var slackdumpEditTS = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
+
+func slackdumpEditTime(edit *Edited) time.Time {
+	// tsTime tolerates invalid fractions, which cannot establish edit order.
+	if edit == nil || !slackdumpEditTS.MatchString(edit.TS) {
+		return time.Time{}
+	}
+	return tsTime(edit.TS)
 }
 
 func resolveSlackdumpIdentity(users []User, identity string) (User, error) {

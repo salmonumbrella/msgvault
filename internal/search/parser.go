@@ -54,6 +54,12 @@ type Query struct {
 	// each group are OR'd; groups are AND'd. The parser never populates it.
 	ListIDExactGroups [][]string
 
+	// ExactLabels carries structured label selections that each require a
+	// case-insensitive exact label name. Only MergeFilterIntoQuery sets it;
+	// the parser never populates it and typed label: operators stay
+	// substring filters in Labels.
+	ExactLabels []string
+
 	// DeletionScope selects which messages the Store and query-engine
 	// lexical search paths cover relative to source deletion
 	// (messages.deleted_from_source_at). It is caller-set context — the
@@ -244,6 +250,7 @@ func (q *Query) IsEmpty() bool {
 		len(q.AccountAddrs) == 0 &&
 		len(q.ReceivedAddrs) == 0 &&
 		len(q.ListIDExactGroups) == 0 &&
+		len(q.ExactLabels) == 0 &&
 		q.HasAttachment == nil &&
 		q.BeforeDate == nil &&
 		q.AfterDate == nil &&
@@ -981,14 +988,31 @@ func parseRelativeDate(value string, now time.Time) *time.Time {
 	case "w":
 		result = now.AddDate(0, 0, -amount*7)
 	case "m":
-		result = now.AddDate(0, -amount, 0)
+		result = subtractMonths(now, amount)
 	case "y":
-		result = now.AddDate(-amount, 0, 0)
+		result = subtractMonths(now, amount*12)
 	default:
 		return nil
 	}
 
 	return &result
+}
+
+// subtractMonths moves now back by months. When the target month lacks now's
+// day, the result is the end of the target month, expressed as midnight on the
+// first of the following month: time.AddDate would normalize March 31 minus one
+// month to March 3, and keeping now's clock on a clamped day would move the
+// cutoff backwards across midnight (March 30 23:00 to March 31 01:00). Midnight
+// is exact in Go, SQLite, PostgreSQL, and DuckDB comparisons, unlike a
+// nanosecond before it.
+func subtractMonths(now time.Time, months int) time.Time {
+	target := time.Date(now.Year(), now.Month()-time.Month(months), 1, 0, 0, 0, 0, now.Location())
+	next := target.AddDate(0, 1, 0)
+	if now.Day() > next.AddDate(0, 0, -1).Day() {
+		return next
+	}
+	return time.Date(target.Year(), target.Month(), now.Day(),
+		now.Hour(), now.Minute(), now.Second(), now.Nanosecond(), now.Location())
 }
 
 // HasOperators returns true if the query contains any structured
@@ -1000,6 +1024,7 @@ func (q *Query) HasOperators() bool {
 		len(q.BccAddrs) > 0 ||
 		len(q.SubjectTerms) > 0 ||
 		len(q.Labels) > 0 ||
+		len(q.ExactLabels) > 0 ||
 		len(q.Filenames) > 0 ||
 		len(q.ListIDs) > 0 ||
 		len(q.AccountAddrs) > 0 ||

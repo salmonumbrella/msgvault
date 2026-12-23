@@ -2,9 +2,11 @@ package tui
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"charm.land/lipgloss/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/query"
@@ -196,4 +198,184 @@ func TestGlobalTextSearchRefinementStaysGlobal(t *testing.T) {
 	assert.Equal(int64(77), model.textState.messages[0].ID)
 	assert.True(model.textState.globalSearchTimeline)
 	assert.Len(model.textState.breadcrumbs, 1, "refinement must preserve the original search breadcrumb")
+}
+
+// reverseTimelineTextEngine holds two hits in separate conversations and, like
+// the real engines, returns nothing for a conversation that does not exist.
+type reverseTimelineTextEngine struct {
+	meetingModeTextEngine
+}
+
+func (reverseTimelineTextEngine) TextSearch(
+	context.Context, string, *int64, int, int,
+) ([]query.MessageSummary, error) {
+	return []query.MessageSummary{
+		{ID: 2, ConversationID: 702, FromName: "Ben", Snippet: "Itinerary newer"},
+		{ID: 1, ConversationID: 701, FromName: "Ana", Snippet: "Itinerary older"},
+	}, nil
+}
+
+func (reverseTimelineTextEngine) ListConversationMessages(
+	_ context.Context, conversationID int64, filter query.TextFilter,
+) ([]query.MessageSummary, error) {
+	if conversationID != 701 {
+		return nil, nil
+	}
+	if filter.SortDirection == query.SortAsc {
+		return []query.MessageSummary{{ID: 1}, {ID: 3}}, nil
+	}
+	return []query.MessageSummary{{ID: 3}, {ID: 1}}, nil
+}
+
+func textMessageIDs(model Model) []int64 {
+	ids := make([]int64, 0, len(model.textState.messages))
+	for _, message := range model.textState.messages {
+		ids = append(ids, message.ID)
+	}
+	return ids
+}
+
+// runTextSearch submits an inline search and applies its result.
+func runTextSearch(t *testing.T, model Model, text string) Model {
+	t.Helper()
+	model, _ = sendKey(t, model, key('/'))
+	model.searchInput.SetValue(text)
+	model, cmd := sendKey(t, model, keyEnter())
+	require.NotNil(t, cmd)
+	return sendMsg(t, model, cmd())
+}
+
+func TestGlobalTextSearchReverseKeepsHits(t *testing.T) {
+	assert := assert.New(t)
+	model, _ := newTextTimelineDetailModel(t)
+	model.textEngine = reverseTimelineTextEngine{}
+	model.textState = textState{level: textLevelConversations}
+
+	model = runTextSearch(t, model, "Itinerary")
+	assert.Equal([]int64{2, 1}, textMessageIDs(model))
+	model.textState.cursor = 1
+
+	model, cmd := sendKey(t, model, key('r'))
+	require.Nil(t, cmd, "reversing global hits must not start a reload")
+	assert.Equal([]int64{1, 2}, textMessageIDs(model))
+	assert.True(model.textState.globalSearchTimeline)
+	assert.False(model.loading)
+	assert.Zero(model.textState.cursor)
+	view := stripANSI(model.renderTextView())
+	assert.Contains(view, "Itinerary older")
+	assert.Contains(view, "Itinerary newer")
+	assert.Contains(model.textBreadcrumb(), "oldest first")
+
+	model = runTextSearch(t, model, "Itinerary")
+	assert.Equal([]int64{1, 2}, textMessageIDs(model), "a new search keeps the chosen order")
+
+	model, cmd = sendKey(t, model, key('r'))
+	require.Nil(t, cmd, "reversing global hits must not start a reload")
+	assert.Equal([]int64{2, 1}, textMessageIDs(model))
+	assert.True(model.textState.globalSearchTimeline)
+}
+
+func TestConversationTimelineReverseReloadsConversation(t *testing.T) {
+	assert := assert.New(t)
+	model, _ := newTextTimelineDetailModel(t)
+	model.textEngine = reverseTimelineTextEngine{}
+
+	model, cmd := sendKey(t, model, key('r'))
+	require.NotNil(t, cmd)
+	model = sendMsg(t, model, cmd())
+	assert.Equal([]int64{1, 3}, textMessageIDs(model))
+	assert.False(model.textState.globalSearchTimeline)
+
+	model, cmd = sendKey(t, model, key('r'))
+	require.NotNil(t, cmd)
+	model = sendMsg(t, model, cmd())
+	assert.Equal([]int64{3, 1}, textMessageIDs(model))
+}
+
+type globalSearchTitleTextEngine struct {
+	meetingModeTextEngine
+}
+
+func (globalSearchTitleTextEngine) TextSearch(
+	context.Context, string, *int64, int, int,
+) ([]query.MessageSummary, error) {
+	sentAt := time.Date(2026, 8, 20, 12, 30, 0, 0, time.UTC)
+	return []query.MessageSummary{
+		{ID: 1, FromName: "Ana", ConversationTitle: "Garden club", Snippet: "Budget vote 0", SentAt: sentAt},
+		{ID: 2, FromName: "Ben", ConversationTitle: "School council", Snippet: "Budget vote 1", SentAt: sentAt},
+		{ID: 3, FromName: "Cy", Snippet: "Budget vote 2", SentAt: sentAt},
+		{ID: 4, FromName: "Dee", ConversationTitle: strings.Repeat("Long title ", 20), Snippet: "Budget vote 3", SentAt: sentAt},
+		{ID: 5, FromName: strings.Repeat("Eve ", 20), ConversationTitle: "Garden club", Snippet: "Budget vote 4", SentAt: sentAt},
+	}, nil
+}
+
+func lineContaining(t *testing.T, view, needle string) string {
+	t.Helper()
+	for line := range strings.SplitSeq(view, "\n") {
+		if strings.Contains(line, needle) {
+			return line
+		}
+	}
+	require.Failf(t, "line not found", "no line contains %q", needle)
+	return ""
+}
+
+func TestGlobalTextSearchShowsConversationTitles(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	model, _ := newTextTimelineDetailModel(t)
+	model.textEngine = globalSearchTitleTextEngine{}
+	model.textState.level = textLevelConversations
+	model.textState.messages = nil
+	model.textState.cursor = 0
+	model.textState.scrollOffset = 0
+	model.pageSize = 20
+
+	model, _ = sendKey(t, model, key('/'))
+	model.searchInput.SetValue("Budget")
+	model, cmd := sendKey(t, model, keyEnter())
+	require.NotNil(cmd)
+	model = sendMsg(t, model, cmd())
+	require.True(model.textState.globalSearchTimeline)
+	require.Len(model.textState.messages, 5)
+
+	view := stripANSI(model.renderTextView())
+	assert.Contains(lineContaining(t, view, "Ana"), "Ana · Garden club")
+	assert.Contains(lineContaining(t, view, "Ben"), "Ben · School council")
+	assert.Contains(view, "Budget vote 0")
+	assert.Contains(view, "Budget vote 1")
+
+	untitled := lineContaining(t, view, "Cy")
+	assert.NotContains(untitled, "·")
+	assert.Contains(untitled, "Cy  ")
+	assert.Contains(untitled, "2026-08-20 12:30")
+
+	long := lineContaining(t, view, "Dee")
+	assert.Contains(long, "Dee · Long title")
+	assert.Contains(long, "...")
+	assert.Contains(long, "2026-08-20 12:30", "long titles must not hide the timestamp")
+	assert.LessOrEqual(lipgloss.Width(long), model.width)
+
+	longSender := lineContaining(t, view, "Eve Eve")
+	assert.Contains(longSender, "... · Garden club", "a long sender must not hide the conversation title")
+	assert.Contains(longSender, "2026-08-20 12:30")
+	assert.LessOrEqual(lipgloss.Width(longSender), model.width)
+}
+
+func TestConversationTimelineSenderLineOmitsConversationTitle(t *testing.T) {
+	assert := assert.New(t)
+	model, _ := newTextTimelineDetailModel(t)
+	model.textState.conversations = []query.ConversationRow{{ConversationID: 701, Title: "Garden club"}}
+	model.textState.messages = []query.MessageSummary{{
+		ID: 42, ConversationID: 701, FromName: "Ana", ConversationTitle: "Garden club",
+		Snippet: "Budget vote 0", SentAt: time.Date(2026, 8, 20, 12, 30, 0, 0, time.UTC),
+	}}
+	model.textState.cursor = 0
+	model.textState.scrollOffset = 0
+
+	view := stripANSI(model.renderTextView())
+	sender := lineContaining(t, view, "Ana")
+	assert.NotContains(sender, "Garden club")
+	assert.Contains(sender, "2026-08-20 12:30")
+	assert.Equal(1, strings.Count(view, "Garden club"), "only the conversation heading names the group")
 }
