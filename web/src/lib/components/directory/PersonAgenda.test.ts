@@ -437,6 +437,25 @@ describe('PersonAgenda', () => {
     expect(new URL(request!.url).pathname).toBe('/api/v1/people/7/agenda/one');
   });
 
+  it('names the other people on a shared task under its title', async () => {
+    const client = createAPIClient(vi.fn<typeof fetch>(async (input) => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (isStatus(request)) return readyStatus();
+      return Response.json({ project: 'msgvault', items: [
+        item('alone', 'Send the budget'),
+        { ...item('pair', 'Ask about the room'), other_people: ['Bob Example'] },
+        { ...item('trio', 'Plan the visit'), other_people: ['Bob Example', 'Carol Example'] },
+        { ...item('four', 'Book the table'), other_people: ['Bob Example', 'Carol Example', 'Person 12'] }
+      ] });
+    }));
+    render(PersonAgenda, { client, personID: 7 });
+
+    expect(await screen.findByText('With Bob Example')).toBeDefined();
+    expect(screen.getByText('With Bob Example and Carol Example')).toBeDefined();
+    expect(screen.getByText('With Bob Example, Carol Example, and Person 12')).toBeDefined();
+    expect(screen.getAllByText(/^With /)).toHaveLength(3);
+  });
+
   it('reports that a bounded agenda has more open tasks', async () => {
     const client = createAPIClient(vi.fn<typeof fetch>(async (input) => {
       const request = input instanceof Request ? input : new Request(input);
