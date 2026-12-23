@@ -7584,7 +7584,7 @@ func TestHandleSearch_HybridFilterOnlyReturnsBadRequest(t *testing.T) {
 	})
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"/api/v1/search?q=from:alice@example.com&mode=vector", nil)
+		"/api/v1/search?q=from:alice@example.com&mode=vector&sender_name=Alice", nil)
 	w := httptest.NewRecorder()
 	srv.Router().ServeHTTP(w, req)
 
@@ -7592,6 +7592,8 @@ func TestHandleSearch_HybridFilterOnlyReturnsBadRequest(t *testing.T) {
 	var errResp ErrorResponse
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&errResp), "decode")
 	assert.Equal(t, "missing_free_text", errResp.Error, "error")
+	assert.Contains(t, errResp.Message, "add free text to q")
+	assert.Contains(t, errResp.Message, "mode=fts does not accept semantic-only parameters such as sender_name")
 }
 
 func TestEmbeddingBodyText_HTMLOnlyUsesEmbeddingCorpus(t *testing.T) {

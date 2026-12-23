@@ -478,6 +478,7 @@ func TestSemanticParticipantFilters(t *testing.T) {
 	}{
 		{"subject:Renewal", "Alex", "", []int64{mail, relay}},
 		{"subject:Renewal", "Robin", "", []int64{sms}},
+		{"renewal", "Alex", "ALEX@EXAMPLE.ORG", []int64{mail}},
 		{"renewal", "Alex", "alex@example.org", []int64{mail}},
 		{"renewal", "Alex R.", "alex@example.org", []int64{alias, relay}},
 		{"renewal", "Missing", "", nil},
@@ -502,6 +503,15 @@ func TestSemanticParticipantFilters(t *testing.T) {
 				ids = append(ids, hit.MessageID)
 			}
 			assert.ElementsMatch(t, tc.want, ids)
+			if tc.name == "" {
+				results, _, err := st.SearchMessagesQueryContext(ctx, search.Parse(tc.text), 0, 10)
+				require.NoError(t, err)
+				ids = nil
+				for _, result := range results {
+					ids = append(ids, result.ID)
+				}
+				assert.ElementsMatch(t, tc.want, ids, "keyword search")
+			}
 		})
 	}
 }

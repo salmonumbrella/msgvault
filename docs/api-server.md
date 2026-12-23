@@ -2762,7 +2762,9 @@ search in the same HTTP `200` response otherwise.
 Both `mode=vector` and `mode=hybrid` require at least one free-text term in
 `q`, because the free text is what gets embedded as the query vector.
 Operator-only queries such as `q=from:alice` have nothing to embed and return
-`400 missing_free_text`; send filter-only requests to `mode=fts` or `mode=auto`.
+`400 missing_free_text`. Add free text to `q` when using semantic-only parameters
+such as `sender_name`. Without those parameters, you can send filter-only requests
+to `mode=fts` or `mode=auto`.
 
 In both modes, `to:`, `cc:`, and `bcc:` in `q`, and their `-` forms, match part of
 an email address or a whole phone number as stored, such as `to:+12025550101`.

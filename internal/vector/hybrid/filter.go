@@ -166,7 +166,7 @@ func buildFilterExclusions(
 		{excl.BccAddrs, &dst.BccGroups},
 	} {
 		for _, a := range gf.addrs {
-			ids, err := resolveParticipantIDs(ctx, db, rebind, []string{a})
+			ids, err := resolveParticipantIDs(ctx, db, rebind, a)
 			if err != nil {
 				return err
 			}
@@ -240,6 +240,9 @@ func ApplyMessageFilter(
 	if structured.SenderName != "" {
 		f.SenderName = structured.SenderName
 		f.SenderNameAddress = structured.Sender
+		if address, err := search.ParseAccountAddress(structured.Sender); err == nil {
+			f.SenderNameAddress = address
+		}
 	} else if structured.Sender != "" {
 		if address, err := search.ParseAccountAddress(structured.Sender); err == nil {
 			f.SenderTerms = append(f.SenderTerms, address)
@@ -406,7 +409,7 @@ func noMatchGroup(ids []int64) []int64 {
 func resolveAddressGroups(ctx context.Context, db store.SQLReader, rebind func(string) string, addrs []string) ([][]int64, error) {
 	groups := make([][]int64, 0, len(addrs))
 	for _, a := range addrs {
-		ids, err := resolveParticipantIDs(ctx, db, rebind, []string{a})
+		ids, err := resolveParticipantIDs(ctx, db, rebind, a)
 		if err != nil {
 			return nil, err
 		}
@@ -436,36 +439,11 @@ func resolveLabelGroups(ctx context.Context, db store.SQLReader, rebind func(str
 }
 
 // resolveParticipantIDs matches eligible email substrings or exact phone numbers.
-func resolveParticipantIDs(ctx context.Context, db store.SQLReader, rebind func(string) string, addrs []string) ([]int64, error) {
-	if len(addrs) == 0 {
-		return nil, nil
-	}
-	parts := make([]string, 0, len(addrs))
-	args := make([]any, 0, 2*len(addrs))
+func resolveParticipantIDs(ctx context.Context, db store.SQLReader, rebind func(string) string, addr string) ([]int64, error) {
 	email := store.FullParticipantValueWhere("p.id", "'email'", "p.email_address")
 	phone := store.FullParticipantValueWhere("p.id", "'phone'", "p.phone_number")
-	for _, a := range addrs {
-		parts = append(parts, "(LOWER(p.email_address) LIKE ? ESCAPE '\\' AND "+email+") OR (p.phone_number = ? AND "+phone+")")
-		args = append(args, "%"+escapeLike(strings.ToLower(a))+"%", a)
-	}
-	q := rebind("SELECT p.id FROM participants p WHERE " + strings.Join(parts, " OR "))
-	rows, err := db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, fmt.Errorf("query participants: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan participant id: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate participants: %w", err)
-	}
-	return ids, nil
+	where := "(LOWER(p.email_address) LIKE ? ESCAPE '\\' AND " + email + ") OR (p.phone_number = ? AND " + phone + ")"
+	return resolveExactParticipantIDs(ctx, db, rebind, where, "%"+escapeLike(strings.ToLower(addr))+"%", addr)
 }
 
 // resolveLabelIDs returns labels whose name contains any of the
