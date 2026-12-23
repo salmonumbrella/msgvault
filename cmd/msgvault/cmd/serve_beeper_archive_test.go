@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/beeper"
+	"go.kenn.io/msgvault/internal/cachebuild"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/emailtags"
 	"go.kenn.io/msgvault/internal/query"
@@ -237,7 +238,7 @@ func TestBeeperArchivePublishesVerifiedState(t *testing.T) {
 	err = st.ObserveProviderConversationsContext(ctx, source.ID, at,
 		[]store.ProviderConversationObservation{{SourceConversationID: "quiet", IsArchived: new(false)}}, nil)
 	require.NoError(t, err)
-	_, err = buildCache(ctx, path, analytics, true)
+	_, err = cachebuild.Build(ctx, path, analytics, true)
 	require.NoError(t, err)
 	check := func(inbox string) {
 		t.Helper()
@@ -269,7 +270,7 @@ func TestBeeperArchivePublishesVerifiedState(t *testing.T) {
 	refreshes := 0
 	adapter := &storeAPIAdapter{store: st, config: cfg, draftCacheRefresh: func(context.Context, string) error {
 		refreshes++
-		_, err := buildCache(ctx, path, analytics, false)
+		_, err := cachebuild.Build(ctx, path, analytics, false)
 		require.NoError(t, err)
 		return nil
 	}}

@@ -480,7 +480,7 @@ func buildSQLiteExplorePageSQL(pageMailboxState string, values []string) string 
  COALESCE(m.snippet, ''),
  '[]', '[]', NULL, 0, 0, 0, 0,
  COALESCE(mailbox.inbox_state, ` + liveConversationState.inbox + `, 'unknown'), COALESCE(mailbox.read_state, ` + liveConversationState.read + `, 'unknown'),
- 0, ?, NULL, COALESCE(senders.sender_label, ''), ''
+ 0, ?, NULL, COALESCE(senders.sender_label, ''), senders.sender_participant_id, ''
  FROM page p JOIN messages m ON m.id = p.anchor_id
  JOIN sources s ON s.id = m.source_id LEFT JOIN conversations c ON c.id = m.conversation_id` + liveConversationState.join + `
  LEFT JOIN page_senders senders ON senders.sender_message_id = p.anchor_id
