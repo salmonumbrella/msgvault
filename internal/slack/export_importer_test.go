@@ -775,6 +775,7 @@ func TestImportSlackdumpReactionCoverage(t *testing.T) {
 		{`"UALICE"`, 1},
 		{`"UALICE","UBOB"`, 2},
 		{`"UALICE",""`, 1},
+		{`"UALICE","UALICE"`, 1},
 	} {
 		data := `[{"type":"message","ts":"1704067200.000001","user":"UALICE","text":"Tuesday?","reactions":[{"name":"thumbsup","count":2,"users":[` + tc.voters + `]}]}]`
 		require.NoError(t, os.WriteFile(filepath.Join(root, "general", "2024-01-01.json"), []byte(data), 0o644))

@@ -582,7 +582,7 @@ func getMessageByQueryShared(ctx context.Context, db store.SQLReader, rebind reb
 
 	if msg.MessageType == messageTypeSlack {
 		// Reaction details are optional even when the stored original exceeds the client limit.
-		if raw, err := getMessageRawShared(ctx, db, rebind, tablePrefix, msg.ID, "slack_json"); err == nil && len(raw) > 0 {
+		if raw, err := getMessageRawShared(ctx, db, rebind, tablePrefix, msg.ID, "slack_json"); err == nil {
 			msg.Reactions = slackReactionSummaries(raw)
 		}
 	}
@@ -769,7 +769,8 @@ func slackReactionSummaries(raw []byte) []ReactionSummary {
 	var summaries []ReactionSummary
 	for _, r := range message.Reactions {
 		r.Users = slices.DeleteFunc(r.Users, func(id string) bool { return id == "" })
-		summaries = append(summaries, ReactionSummary{Name: r.Name, Count: r.Count, VotersIncomplete: len(r.Users) < r.Count})
+		slices.Sort(r.Users)
+		summaries = append(summaries, ReactionSummary{Name: r.Name, Count: r.Count, VotersIncomplete: len(slices.Compact(r.Users)) < r.Count})
 	}
 	return summaries
 }
