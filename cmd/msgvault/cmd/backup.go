@@ -1127,7 +1127,13 @@ func isTelegramSessionFile(name string) bool {
 		}
 		name = base
 	}
-	return strings.HasPrefix(strings.TrimPrefix(name, "pending_"), "telegram_") && strings.HasSuffix(name, ".json")
+	// Match telegramsync's account key without excluding email-named OAuth tokens.
+	stem, ok := strings.CutPrefix(strings.TrimPrefix(name, "pending_"), "telegram_")
+	if !ok {
+		return false
+	}
+	key, ok := strings.CutSuffix(stem, ".json")
+	return ok && len(key) == 24 && strings.Trim(key, "0123456789abcdef") == ""
 }
 
 func runBackupCreateLocal(cmd *cobra.Command) error {
