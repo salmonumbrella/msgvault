@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -927,4 +928,127 @@ func TestMeetingRecordAllDayMasterWithoutZone(t *testing.T) {
 	record, err = st.MeetingRecordContext(t.Context(), MeetingLinkRef{Kind: "msg", MessageID: note})
 	require.NoError(t, err)
 	assert.Empty(t, record.Links)
+}
+
+const graphWeekly = `{"id":"weekly","type":"seriesMaster","iCalUId":"weekly@example.org","onlineMeeting":{"joinUrl":"https://example.org/join"},
+"start":{"dateTime":"2027-03-14T10:00:00","timeZone":"UTC"},"end":{"dateTime":"2027-03-14T11:00:00","timeZone":"UTC"},
+"recurrence":{"pattern":{"type":"weekly","interval":1,"daysOfWeek":["sunday"]},"range":{"type":"numbered","startDate":"2027-03-14","numberOfOccurrences":2}}}`
+
+func graphMeetingFixture(t *testing.T, st *Store, key, raw, owner string) int64 {
+	t.Helper()
+	data, _ := calendarFixture(t, st, key, raw, owner)
+	data.RawFormat = "msgraph_event_json"
+	id, err := st.PersistMessage(data)
+	require.NoError(t, err)
+	return id
+}
+
+func teamsCallFixture(t *testing.T, st *Store, key, raw string, at time.Time) int64 {
+	t.Helper()
+	data, id := projectionFixture(t, st, key, "meeting_json", raw)
+	data.Message.SentAt = sql.NullTime{Time: at, Valid: true}
+	_, err := st.UpsertMessage(data.Message)
+	require.NoError(t, err)
+	return id
+}
+
+const teamsRaw = `{"teams":{},"join_url":"https://example.org/join","duration_seconds":900}`
+
+func TestTeamsWeeklyMeeting(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	event := graphMeetingFixture(t, st, "weekly", graphWeekly, "me@example.org")
+	call := teamsCallFixture(t, st, "call", teamsRaw, time.Date(2027, 3, 21, 10, 15, 0, 0, time.UTC))
+	for _, ref := range []MeetingLinkRef{{Kind: "msg", MessageID: call}, {Kind: "evt", MessageID: event, Identity: occurrenceIdentity(t, "20270321T100000Z")}} {
+		record, err := st.MeetingRecordContext(t.Context(), ref)
+		require.NoError(t, err)
+		assert.Equal(t, []int64{call}, record.MessageIDs)
+		if assert.Len(t, record.Links, 1) {
+			assert.Equal(t, fmt.Sprintf("evt:%d@20270321T100000Z", event), record.Links[0].Ref)
+		}
+	}
+}
+
+func TestTeamsOccurrenceCases(t *testing.T) {
+	at := time.Date(2027, 3, 21, 10, 15, 0, 0, time.UTC)
+	const moved = `{"id":"edit","type":"exception","seriesMasterId":"weekly","originalStart":"2027-03-21T10:00:00Z","onlineMeeting":{"joinUrl":"https://example.org/edited"},"start":{"dateTime":"2027-03-21T12:00:00","timeZone":"UTC"},"end":{"dateTime":"2027-03-21T13:00:00","timeZone":"UTC"}}`
+	noUID := strings.Replace(graphWeekly, `"weekly@example.org"`, `""`, 1)
+	other := strings.ReplaceAll(graphWeekly, "weekly", "other")
+	other = strings.Replace(other, `"type":"other"`, `"type":"weekly"`, 1)
+	for _, tc := range []struct {
+		name, master, extra, raw string
+		start                    time.Time
+		links                    int
+	}{
+		{"no overlap", graphWeekly, "", teamsRaw, at.Add(time.Hour), 0},
+		{"cancelled", strings.Replace(graphWeekly, `"id"`, `"isCancelled":true,"id"`, 1), "", teamsRaw, at, 0},
+		{"two weeks", graphWeekly, "", strings.Replace(teamsRaw, "900", "700000", 1), at.AddDate(0, 0, -7), 0},
+		{"two UIDs", graphWeekly, other, teamsRaw, at, 0},
+		{"no UIDs", noUID, strings.Replace(noUID, `"weekly"`, `"other"`, 1), teamsRaw, at, 0},
+		{"two copies", graphWeekly, graphWeekly, teamsRaw, at, 2},
+		{"other provider", graphWeekly, "", strings.Replace(teamsRaw, "teams", "other", 1), at, 0},
+		{"moved", graphWeekly, moved, strings.Replace(teamsRaw, "join\"", "edited\"", 1), at.Add(2 * time.Hour), 1},
+		{"old room", graphWeekly, moved, teamsRaw, at.Add(2 * time.Hour), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newRFC822IDBackfillBackendStore(t)
+			event := graphMeetingFixture(t, st, "weekly", tc.master, "me@example.org")
+			if tc.extra != "" {
+				owner := "other@example.org"
+				if tc.extra == moved {
+					owner = "me@example.org"
+				}
+				graphMeetingFixture(t, st, "extra", tc.extra, owner)
+			}
+			call := teamsCallFixture(t, st, "call", tc.raw, tc.start)
+			msg := MeetingLinkRef{Kind: "msg", MessageID: call}
+			record, err := st.MeetingRecordContext(t.Context(), msg)
+			require.NoError(t, err)
+			assert.Len(t, record.Links, tc.links)
+			if tc.name == "two UIDs" {
+				evt := MeetingLinkRef{Kind: "evt", MessageID: event, Identity: occurrenceIdentity(t, "20270321T100000Z")}
+				record, err = st.MeetingRecordContext(t.Context(), evt)
+				require.NoError(t, err)
+				assert.Empty(t, record.MessageIDs)
+				_, err = st.DecideMeetingLinkContext(t.Context(), msg, evt, "link")
+				require.NoError(t, err)
+				record, err = st.MeetingRecordContext(t.Context(), evt)
+				require.NoError(t, err)
+				assert.Equal(t, []int64{call}, record.MessageIDs)
+			}
+		})
+	}
+}
+
+func TestTeamsMeetingDecisionsAndGroups(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	event := graphMeetingFixture(t, st, "weekly", graphWeekly, "me@example.org")
+	at := time.Date(2027, 3, 21, 10, 15, 0, 0, time.UTC)
+	call := teamsCallFixture(t, st, "call", teamsRaw, at)
+	msg := MeetingLinkRef{Kind: "msg", MessageID: call}
+	evt := MeetingLinkRef{Kind: "evt", MessageID: event, Identity: occurrenceIdentity(t, "20270321T100000Z")}
+	first := evt
+	first.Identity = occurrenceIdentity(t, "20270314T100000Z")
+	record, err := st.MeetingRecordContext(t.Context(), first)
+	require.NoError(t, err)
+	assert.Empty(t, record.MessageIDs)
+	for _, decision := range []string{"unlink", "clear"} {
+		_, err = st.DecideMeetingLinkContext(t.Context(), msg, evt, decision)
+		require.NoError(t, err)
+		for _, ref := range []MeetingLinkRef{msg, evt} {
+			record, err = st.MeetingRecordContext(t.Context(), ref)
+			require.NoError(t, err)
+			assert.Equal(t, decision == "clear" || ref.Kind == "msg", len(record.MessageIDs) == 1)
+			assert.Equal(t, decision == "clear" || ref.Kind == "evt", len(record.Links) == 1)
+		}
+	}
+	second := teamsCallFixture(t, st, "second", teamsRaw, at)
+	earlier := teamsCallFixture(t, st, "earlier", teamsRaw, at.AddDate(0, 0, -7))
+	note := teamsCallFixture(t, st, "note", "{}", at)
+	_, err = st.DecideMeetingLinkContext(t.Context(), evt, MeetingLinkRef{Kind: "msg", MessageID: note}, "link")
+	require.NoError(t, err)
+	groups, err := st.MeetingTranscriptGroupsContext(t.Context(), note)
+	require.NoError(t, err)
+	assert.Equal(t, call, groups[second])
+	assert.Equal(t, call, groups[note])
+	assert.Equal(t, earlier, groups[earlier])
 }

@@ -1382,6 +1382,7 @@ func (s *Store) buildLargeIndexesConcurrently(ctx context.Context) {
 		{"idx_message_recipients_normalized_email", messageRecipientsNormalizedEmailIndexDefinition},
 		{"idx_source_merge_archive_only_original", "ON source_merge_archive_only_messages(original_source_message_id)"},
 		{"idx_calendar_events_series_id", "ON calendar_events(series_provider_id, message_id)"},
+		{"idx_calendar_events_join_url", "ON calendar_events(join_url)"},
 		{"idx_calendar_events_ical_uid", "ON calendar_events(ical_uid)"},
 		{"idx_meeting_details_link_key", "ON meeting_details(link_key) WHERE link_key IS NOT NULL"},
 	}
@@ -2578,6 +2579,9 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 		indexes := func(ctx context.Context) error {
 			if err := s.runMaintenance(ctx, func(ctx context.Context, tx *loggedTx) error {
 				if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_messages_source_sent_at ON messages(coalesce(source_id, source_id), sent_at)`); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_calendar_events_join_url ON calendar_events(join_url)`); err != nil {
 					return err
 				}
 				if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_calendar_events_ical_uid ON calendar_events(ical_uid)`); err != nil {

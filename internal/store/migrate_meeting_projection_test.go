@@ -38,12 +38,12 @@ func TestMeetingLinkProjectionBackfill(t *testing.T) {
 	var key string
 	require.NoError(reopened.db.QueryRowContext(t.Context(), `SELECT link_key FROM meeting_details WHERE message_id = ?`, note).Scan(&key))
 	assert.Equal(`["ical_uid","","weekly@example.org","2027-03-14T10:00:00.1230001Z"]`, key)
-	applied, err := reopened.IsMigrationAppliedContext(t.Context(), projectionMigrationName, 2)
+	applied, err := reopened.IsMigrationAppliedContext(t.Context(), projectionMigrationName, 3)
 	require.NoError(err)
 	assert.True(applied)
 	var version int
 	require.NoError(reopened.db.QueryRowContext(t.Context(), `SELECT projection_version FROM meeting_details WHERE message_id = ?`, note).Scan(&version))
-	assert.Equal(2, version)
+	assert.Equal(3, version)
 	require.NoError(reopened.InitSchemaContext(t.Context()))
 }
 

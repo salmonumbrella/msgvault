@@ -132,8 +132,13 @@ length, the person who started it, and the participants. The title is the
 meeting chat's topic. A call with no length never connected, so msgvault skips
 it. Teams provides no transcript or summary through this path.
 
-The note can then get calendar suggestions, and its participants count as
-meeting attendees. See [Link calendar events and notes](/docs/usage/meetings/#link-calendar-events-and-notes).
+If the call and a Microsoft calendar event share a join URL, msgvault links
+the call to the one non-cancelled occurrence it overlaps. With no match or
+multiple matches, the call stays separate. Archived notes and events with the
+URL link after upgrade without another sync. To separate a wrong match, run
+`msgvault meetings unlink <note-id> <event-ref>`.
+
+Participants count as meeting attendees. See [Link calendar events and notes](/docs/usage/meetings/#link-calendar-events-and-notes).
 When the call event is deleted in Teams, msgvault marks the note as deleted too.
 
 Calls from before this feature get notes after one full sync:

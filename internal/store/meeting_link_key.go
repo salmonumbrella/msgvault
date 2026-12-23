@@ -32,5 +32,8 @@ func deriveMeetingLinkKey(content meetingcontent.Content) meetingLinkKey {
 	if evidence.ICalUID != "" && evidence.ScheduledAt != nil {
 		return canonicalMeetingKey("ical_uid", "", evidence.ICalUID, evidence.ScheduledAt)
 	}
+	if evidence.TeamsJoinURL != "" {
+		return canonicalMeetingKey("teams_join_url", "", evidence.TeamsJoinURL, nil)
+	}
 	return meetingLinkKey{}
 }

@@ -34,6 +34,7 @@ type Attendee struct {
 const kindException = "exception"
 
 type Event struct {
+	JoinURL                                 string `json:",omitempty"`
 	ProviderEventID, SeriesProviderID, Kind string
 	ICalUID                                 string
 	Original                                *calrecur.Identity

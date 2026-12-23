@@ -209,3 +209,55 @@ func TestMeetingRecordMessageOnlyAgentSeesOwnerChoices(t *testing.T) {
 	assert.Equal(t, []int64{first, second}, record.MessageIDs)
 	assert.Empty(t, record.Links)
 }
+
+func TestMeetingRecordTeamsScope(t *testing.T) {
+	requirements := require.New(t)
+	st := testutil.NewTestStore(t)
+	calendar, err := st.GetOrCreateSource("gcal", "calendar@example.com")
+	requirements.NoError(err)
+	requirements.NoError(st.UpdateSourceSyncConfig(t.Context(), calendar.ID, `{"calendar_id":"calendar@example.com","time_zone":"UTC"}`))
+	notes, err := st.GetOrCreateSource("meeting_import", "notes@example.com")
+	requirements.NoError(err)
+	persist := func(source int64, key, kind, conversationType, format, raw string) int64 {
+		id, err := st.PersistMessage(&store.MessagePersistData{Message: &store.Message{SourceID: source, SourceMessageID: key, MessageType: kind, SentAt: sql.NullTime{Time: time.Date(2027, 3, 14, 10, 15, 0, 0, time.UTC), Valid: true}}, Conversation: &store.ConversationPersistData{SourceConversationID: key, ConversationType: conversationType}, RawMIME: []byte(raw), RawFormat: format})
+		requirements.NoError(err)
+		return id
+	}
+	event := persist(calendar.ID, "graph", "calendar_event", "calendar", "msgraph_event_json", `{"id":"e","onlineMeeting":{"joinUrl":"https://example.org/join"},"start":{"dateTime":"2027-03-14T10:00:00","timeZone":"UTC"},"end":{"dateTime":"2027-03-14T11:00:00","timeZone":"UTC"}}`)
+	call := func(key string) int64 {
+		return persist(notes.ID, key, "meeting_transcript", "meeting", "meeting_json", `{"teams":{},"join_url":"https://example.org/join","duration_seconds":900}`)
+	}
+	first, second := call("first"), call("second")
+	cfg := &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}
+	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
+	t.Cleanup(srv.agentGrants.Close)
+	sources := []agentgrant.SourceRef{{ID: calendar.ID, Type: calendar.SourceType, Identifier: calendar.Identifier}, {ID: notes.ID, Type: notes.SourceType, Identifier: notes.Identifier}}
+
+	msg, evt := fmt.Sprintf("msg:%d", first), fmt.Sprintf("evt:%d", event)
+	for _, tc := range []struct {
+		name, ref string
+		calendar  bool
+	}{{"call", msg, true}, {"event", evt, true}, {"messages", msg, false}} {
+		permissions := []agentgrant.Permission{agentgrant.PermissionMessageRead}
+		if tc.calendar {
+			permissions = append(permissions, agentgrant.PermissionCalendarEventRead)
+		}
+		_, token, _, err := srv.agentGrants.Issue(tc.name, permissions, sources, time.Time{})
+		requirements.NoError(err)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/meetings/record?ref="+tc.ref, nil)
+		req.Header.Set(apiprotocol.AgentTokenHeader, token)
+		w := httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, req)
+		requirements.Equal(http.StatusOK, w.Code, w.Body.String())
+		var record store.MeetingRecord
+		requirements.NoError(json.Unmarshal(w.Body.Bytes(), &record))
+		if tc.calendar {
+			requirements.ElementsMatch([]int64{first, second}, record.MessageIDs)
+			requirements.Len(record.Links, 1)
+			requirements.Equal(evt, record.Links[0].Ref)
+		} else {
+			requirements.Empty(record.Links)
+			requirements.Equal([]int64{first}, record.MessageIDs)
+		}
+	}
+}
