@@ -37,22 +37,14 @@ func newPersonContactPointCommand() *cobra.Command {
 				return err
 			}
 			address = strings.TrimSpace(address)
-			if len(emails)+len(phones) == 0 && address == "" {
+			if address == "" && (flags.Changed("address") || len(emails)+len(phones) == 0) {
 				return usageErr(cmd, fmt.Errorf("provide --email, --phone or --address"))
 			}
-			input := store.PersonCreateInput{Address: address}
+			// Removal parses the same way so a :type never joins the number.
+			input := store.PersonCreateInput{Address: address, Emails: parsePersonCreateContacts(emails), Phones: parsePersonCreateContacts(phones)}
 			if action == "add" {
-				input.Emails = parsePersonCreateContacts(emails)
-				input.Phones = parsePersonCreateContacts(phones)
 				if err := store.ValidatePersonDetails(input); err != nil {
 					return usageErr(cmd, err)
-				}
-			} else {
-				for _, v := range emails {
-					input.Emails = append(input.Emails, store.PersonCreateContact{Value: v})
-				}
-				for _, v := range phones {
-					input.Phones = append(input.Phones, store.PersonCreateContact{Value: v})
 				}
 			}
 			client, _, err := OpenHTTPStore(cmd.Context())

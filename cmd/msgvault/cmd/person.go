@@ -56,7 +56,7 @@ the participants query in 'msgvault person --help'. Prints the person;
 --json prints it as JSON. Details and --publish apply only to a new person.
 Use person contact-point add or remove to edit a saved person's contacts.`,
 		Example: `  msgvault person promote 1 --json`,
-		Args:    cobra.ExactArgs(1),
+		Args:    cobra.MatchAll(cobra.ExactArgs(1), details.validate),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			participantID, err := positivePersonCLIArg(cmd, args[0], "participant")
 			if err != nil {

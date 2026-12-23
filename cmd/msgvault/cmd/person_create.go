@@ -44,6 +44,11 @@ func (f *personDetailFlags) details() store.PersonCreateInput {
 	return input
 }
 
+// validate rejects bad details before the command opens the daemon.
+func (f *personDetailFlags) validate(cmd *cobra.Command, _ []string) error {
+	return usageErr(cmd, store.ValidatePersonDetails(f.details()))
+}
+
 func newPersonCreateCommand() *cobra.Command {
 	var details personDetailFlags
 	var jsonOutput bool

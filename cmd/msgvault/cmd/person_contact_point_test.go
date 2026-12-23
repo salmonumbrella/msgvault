@@ -59,6 +59,30 @@ func TestPersonContactPointCommands(t *testing.T) {
 	assert.Empty(t, after.ContactPoints)
 	assert.Empty(t, after.Addresses)
 
+	t.Run("ignore digits in phone type", func(t *testing.T) {
+		_, err := run("add", "--phone", "+12025550123", "--phone", "+120255501232")
+		require.NoError(t, err)
+		_, err = run("remove", "--phone", "+12025550123:work2")
+		require.NoError(t, err)
+		after, err := st.GetPersonProfileContext(t.Context(), person.ID)
+		require.NoError(t, err)
+		require.Len(t, after.ContactPoints, 1)
+		assert.Equal(t, "+120255501232", after.ContactPoints[0].OriginalValue)
+	})
+
+	t.Run("blank address prevents email removal", func(t *testing.T) {
+		_, err := run("add", "--email", "alex@example.org")
+		require.NoError(t, err)
+		before, err := st.GetPersonProfileContext(t.Context(), person.ID)
+		require.NoError(t, err)
+		_, err = run("remove", "--email", "alex@example.org", "--address", " ")
+		assert.Error(t, err)
+		after, err := st.GetPersonProfileContext(t.Context(), person.ID)
+		require.NoError(t, err)
+		assert.Equal(t, before.Person.Revision, after.Person.Revision)
+		assert.Equal(t, before.ContactPoints, after.ContactPoints)
+	})
+
 	t.Run("ambiguous postal address", func(t *testing.T) {
 		const street = "123 Example Street"
 		for _, city := range []string{"Portland", "Salem"} {

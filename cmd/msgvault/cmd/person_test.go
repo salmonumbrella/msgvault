@@ -536,6 +536,20 @@ func setupPersonPromotion(t *testing.T) (*store.Store, int64, context.Context) {
 	return st, id, testCtx
 }
 
+func TestPersonPromoteRejectsTitleWithoutOrgBeforeDaemonRequest(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		http.Error(w, "daemon unavailable", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
+	command := newPersonPromoteCommand()
+	command.SetArgs([]string{"42", "--title", "Engineer"})
+	assert.ErrorContains(t, command.ExecuteContext(ctx), "title requires org")
+	assert.Zero(t, requests.Load())
+}
+
 func TestPersonPromoteWithDetails(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
