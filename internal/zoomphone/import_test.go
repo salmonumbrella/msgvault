@@ -127,6 +127,8 @@ func TestZoomPhonePeopleAndTiers(t *testing.T) {
 	require.NoError(t, st.AddAccountIdentity(src.ID, owner, "manual"))
 	participant, err := st.EnsureParticipantByPhone(t.Context(), "+12025550101", "Ana", store.PhoneIdentifierType)
 	require.NoError(t, err)
+	_, err = st.EnsureParticipant("ana@example.com", "Ana", "example.com")
+	require.NoError(t, err)
 	person, _, err := st.CreatePersonFromParticipant(participant)
 	require.NoError(t, err)
 	now := time.Now().UTC()
@@ -159,9 +161,22 @@ func TestZoomPhonePeopleAndTiers(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"total_records":0}`)
 		}
 	})
-	summary, err := client.Import(t.Context(), st, owner, now)
+	projector, err := activity.NewProjector(st, activity.Options{Timezone: "UTC", BatchSize: 500, MaxDirectCounterparts: 25})
 	require.NoError(t, err)
-	require.Equal(t, 9, summary.New)
+	for run := range 2 {
+		summary, err := client.Import(t.Context(), st, owner, now)
+		require.NoError(t, err)
+		if run == 0 {
+			require.Equal(t, 9, summary.New)
+		} else {
+			require.Equal(t, 9, summary.Existing)
+		}
+		_, err = projector.RunOnce(t.Context())
+		require.NoError(t, err)
+		explanation, err := st.ExplainPersonTierContext(t.Context(), person.ID, store.PersonTierOptions{Config: persontiers.DefaultConfig()})
+		require.NoError(t, err)
+		assert.Equal(t, 4, explanation.Signals.CallsLong)
+	}
 	rows, err := st.SourceMessageMetadata(t.Context(), src.ID)
 	require.NoError(t, err)
 	get := func(key string) *store.APIMessage {
@@ -173,18 +188,12 @@ func TestZoomPhonePeopleAndTiers(t *testing.T) {
 	require.Equal(t, "+12025550101", ana.FromPhone)
 	assert.Equal(t, "+12025550102", get("3").FromPhone)
 	assert.Equal(t, ana.FromPhone, get("4").FromPhone)
-	for _, id := range []string{"6", "7", "8"} {
+	assert.Equal(t, ana.FromPhone, get("7").FromPhone)
+	for _, id := range []string{"6", "8"} {
 		assert.Equal(t, "ana@example.com", get(id).FromEmail)
 	}
 	assert.Empty(t, get("5").FromPhone)
 	assert.Equal(t, owner, get("1").FromEmail)
-	projector, err := activity.NewProjector(st, activity.Options{Timezone: "UTC", BatchSize: 500, MaxDirectCounterparts: 25})
-	require.NoError(t, err)
-	_, err = projector.RunOnce(t.Context())
-	require.NoError(t, err)
-	explanation, err := st.ExplainPersonTierContext(t.Context(), person.ID, store.PersonTierOptions{Config: persontiers.DefaultConfig()})
-	require.NoError(t, err)
-	assert.Equal(t, 3, explanation.Signals.CallsLong)
 }
 
 func TestZoomPhoneFailedFirstPage(t *testing.T) {
@@ -228,7 +237,7 @@ func TestZoomPhoneRateLimitAndStart(t *testing.T) {
 	client := fakeClient(t, func(w http.ResponseWriter, r *http.Request) {
 		attempts++
 		if attempts <= 2 {
-			assert.Equal(t, "2026-02-10T12:05:00Z", r.URL.Query().Get("from"))
+			assert.Equal(t, "2026-02-10T12:00:00Z", r.URL.Query().Get("from"))
 		}
 		if attempts == 1 {
 			w.Header().Set("Retry-After", "0")
@@ -240,4 +249,43 @@ func TestZoomPhoneRateLimitAndStart(t *testing.T) {
 	_, err := client.Import(t.Context(), st, owner, now)
 	require.NoError(t, err)
 	assert.Equal(t, 8, attempts)
+}
+
+func TestZoomPhonePeerAliases(t *testing.T) {
+	st := storetest.New(t).Store
+	emailID, err := st.EnsureParticipant("bo@example.com", "Bo", "example.com")
+	require.NoError(t, err)
+	_, _, err = st.CreatePersonFromParticipant(emailID)
+	require.NoError(t, err)
+	phoneID, err := st.EnsureParticipantByPhone(t.Context(), "+12025550101", "", store.PhoneIdentifierType)
+	require.NoError(t, err)
+	require.NoError(t, st.SetParticipantIdentifier(emailID, "email", "alias@example.com"))
+	require.NoError(t, st.SetParticipantIdentifier(phoneID, store.PhoneIdentifierType, "+12025550102"))
+	now := time.Now().UTC().Truncate(time.Second)
+	client := fakeClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("to") != now.Format(time.RFC3339) {
+			_, _ = fmt.Fprint(w, `{"total_records":0}`)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"call_elements":[
+			{"call_element_id":"both","direction":"inbound","start_time":%[1]q,"caller_did_number":"+12025550101","caller_email":"bo@example.com"},
+			{"call_element_id":"email","direction":"inbound","start_time":%[1]q,"caller_email":"alias@example.com"},
+			{"call_element_id":"phone","direction":"inbound","start_time":%[1]q,"caller_did_number":"+12025550102"}
+		]}`, now.Format(time.RFC3339))
+	})
+	summary, err := client.Import(t.Context(), st, owner, now)
+	require.NoError(t, err)
+	rows, err := st.SourceMessageMetadata(t.Context(), summary.SourceID)
+	require.NoError(t, err)
+	get := func(key string) *store.APIMessage {
+		t.Helper()
+		msg, err := st.GetMessageContext(t.Context(), rows[key].ID)
+		require.NoError(t, err)
+		return msg
+	}
+	both := get("both")
+	assert.Equal(t, "bo@example.com", both.FromEmail)
+	assert.Contains(t, both.Subject, "+12025550101")
+	assert.Equal(t, "bo@example.com", get("email").FromEmail)
+	assert.Equal(t, "+12025550101", get("phone").FromPhone)
 }

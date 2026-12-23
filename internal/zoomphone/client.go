@@ -2,6 +2,7 @@
 package zoomphone
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -59,10 +60,7 @@ func (c *Client) fetch(ctx context.Context, params url.Values) (page, error) {
 		return c.http.Do(req)
 	}, func(resp *http.Response) bool { return resp.StatusCode == http.StatusTooManyRequests })
 	if err != nil {
-		if ctx.Err() != nil {
-			return page{}, ctx.Err()
-		}
-		return page{}, errors.New("Zoom Phone request failed")
+		return page{}, cmp.Or(ctx.Err(), errors.New("Zoom Phone request failed"))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -77,8 +75,7 @@ func (c *Client) fetch(ctx context.Context, params url.Values) (page, error) {
 
 func (c *Client) history(ctx context.Context, now time.Time, save func([]jsontext.Value) error) error {
 	now = now.UTC().Truncate(time.Second)
-	// Allow for transit and rate-limit retries at Zoom's rolling six-month boundary.
-	for from := search.SubtractMonths(now.Add(5*time.Minute), 6); !from.After(now); {
+	for from := search.SubtractMonths(now, 6); !from.After(now); {
 		next := time.Date(from.Year(), from.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		to := next.Add(-time.Second)
 		if to.After(now) {

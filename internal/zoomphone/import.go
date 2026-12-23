@@ -1,6 +1,7 @@
 package zoomphone
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
@@ -51,39 +52,52 @@ func (e element) seconds() int {
 	return 0
 }
 
-func (e element) peer(ctx context.Context, st *store.Store) (store.ParticipantPersistData, string, error) {
+type peer struct {
+	id   int64
+	key  string
+	data store.ParticipantPersistData
+}
+
+func (e element) peer(ctx context.Context, st *store.Store) (peer, error) {
 	name, email, number := e.CallerName, e.CallerEmail, e.CallerNumber
 	if e.Direction == "outbound" {
 		name, email, number = e.CalleeName, e.CalleeEmail, e.CalleeNumber
 	}
-	p := store.ParticipantPersistData{DisplayName: name}
 	addr, _ := apiimport.NormalizeEmail("email", email)
 	phone, _ := apiimport.NormalizePhone("phone", number)
-	if addr != "" && phone != "" {
-		phoneID, err := st.PhoneParticipantContext(ctx, phone)
-		if err != nil {
-			return p, "", err
-		}
-		if phoneID != 0 {
-			emailID, err := st.EmailParticipantContext(ctx, addr)
-			if err != nil {
-				return p, "", err
-			}
-			if emailID == 0 {
-				addr = ""
-			}
-		}
-	}
-	if addr != "" {
-		p.EmailAddress = addr
-		p.Domain = mime.ExtractDomain(addr)
-		return p, addr, nil
-	}
+	p := peer{key: cmp.Or(phone, addr), data: store.ParticipantPersistData{DisplayName: name}}
 	if phone != "" {
-		p.PhoneNumber = phone
-		return p, phone, nil
+		id, err := st.PhoneParticipantContext(ctx, phone)
+		if err != nil {
+			return peer{}, err
+		}
+		p.id = id
+		p.data.PhoneNumber = phone
 	}
-	return p, "", nil
+	if addr == "" {
+		return p, nil
+	}
+	emailID, err := st.EmailParticipantContext(ctx, addr)
+	if err != nil {
+		return peer{}, err
+	}
+	if phone == "" {
+		p.data.EmailAddress = addr
+		p.data.Domain = mime.ExtractDomain(addr)
+	}
+	// A mail sync can create an unlinked email entry. Only a saved
+	// person should take precedence over a matching number.
+	if p.id != 0 && emailID != 0 && p.id != emailID {
+		person, err := st.PersonForParticipantsContext(ctx, []int64{emailID})
+		if err != nil {
+			return peer{}, err
+		}
+		if person != nil {
+			p.id = emailID
+		}
+	}
+	p.id = cmp.Or(p.id, emailID)
+	return p, nil
 }
 
 func (c *Client) Import(ctx context.Context, st *store.Store, owner string, now time.Time) (Summary, error) {
@@ -135,21 +149,21 @@ func (c *Client) Import(ctx context.Context, st *store.Store, owner string, now 
 }
 
 func (e element) persist(ctx context.Context, st *store.Store, sourceID int64, owner string, start time.Time, raw []byte) (int64, error) {
-	peer, key, err := e.peer(ctx, st)
+	peer, err := e.peer(ctx, st)
 	if err != nil {
 		return 0, err
 	}
 	participants := []store.ParticipantPersistData{{EmailAddress: owner, Domain: mime.ExtractDomain(owner)}}
-	title := key
-	conversation := "peer:" + key
-	if key != "" {
-		participants = append(participants, peer)
-	} else {
+	title := peer.key
+	conversation := "peer:" + peer.key
+	if peer.key == "" {
 		conversation = "call:" + e.ID
 		title = "unknown"
+	} else if peer.id == 0 {
+		participants = append(participants, peer.data)
 	}
-	if peer.DisplayName != "" {
-		title = peer.DisplayName + " (" + title + ")"
+	if peer.data.DisplayName != "" {
+		title = peer.data.DisplayName + " (" + title + ")"
 	}
 	seconds := e.seconds()
 	talk := "no talk time"
@@ -166,6 +180,9 @@ func (e element) persist(ctx context.Context, st *store.Store, sourceID int64, o
 	outbound := e.Direction == "outbound"
 	return st.PersistMessageWithParticipantsContext(ctx, participants, func(ids []int64) *store.MessagePersistData {
 		from, to := ids[1:], ids[:1]
+		if peer.id != 0 {
+			from = []int64{peer.id}
+		}
 		if outbound {
 			from, to = to, from
 		}

@@ -54,7 +54,7 @@ func TestImportZoomPhone(t *testing.T) {
 	require.ErrorContains(t, err, "zoom_phone.token_command")
 	cfg.ZoomPhone.TokenCommand = testutil.SecretCommand(t, "fail")
 	output, err := run(args...)
-	require.ErrorContains(t, err, "7")
+	require.ErrorContains(t, err, "exited with status 7")
 	assert.NotContains(t, output+err.Error(), "example-private")
 	cfg.ZoomPhone.TokenCommand = append(testutil.SecretCommand(t, "echo"), token+"\n")
 	output, err = run(args...)
