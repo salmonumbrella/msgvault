@@ -1,0 +1,191 @@
+package cmd
+
+import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/textutil"
+	apiclient "go.kenn.io/msgvault/pkg/client"
+	"go.kenn.io/msgvault/pkg/client/generated"
+)
+
+func newPersonContactPointCommand() *cobra.Command {
+	root := &cobra.Command{Use: "contact-point", Short: "Edit a saved person's emails, phones and postal addresses"}
+	for _, action := range []string{"add", "remove"} {
+		var emails, phones []string
+		var address string
+		var asJSON bool
+		command := &cobra.Command{Use: action + " <person-id>", Args: cobra.ExactArgs(1), Short: "Edit saved contacts without changing linked participants"}
+		suffix := ""
+		if action == "add" {
+			suffix = " with optional :type"
+		}
+		flags := command.Flags()
+		flags.StringArrayVar(&emails, "email", nil, "Email address"+suffix+" (repeatable)")
+		flags.StringArrayVar(&phones, "phone", nil, "Phone number"+suffix+" (repeatable)")
+		flags.StringVar(&address, "address", "", "Postal address (exact text for removal)")
+		flags.BoolVar(&asJSON, flagJSON, false, "Output the updated profile as JSON")
+		command.RunE = func(cmd *cobra.Command, args []string) error {
+			id, err := positivePersonCLIArg(cmd, args[0], "person")
+			if err != nil {
+				return err
+			}
+			address = strings.TrimSpace(address)
+			if len(emails)+len(phones) == 0 && address == "" {
+				return usageErr(cmd, fmt.Errorf("provide --email, --phone or --address"))
+			}
+			input := store.PersonCreateInput{Address: address}
+			if action == "add" {
+				input.Emails = parsePersonCreateContacts(emails)
+				input.Phones = parsePersonCreateContacts(phones)
+				if err := store.ValidatePersonDetails(input); err != nil {
+					return usageErr(cmd, err)
+				}
+			} else {
+				for _, v := range emails {
+					input.Emails = append(input.Emails, store.PersonCreateContact{Value: v})
+				}
+				for _, v := range phones {
+					input.Phones = append(input.Phones, store.PersonCreateContact{Value: v})
+				}
+			}
+			client, _, err := OpenHTTPStore(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer func() { _ = client.Close() }()
+			read, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.GetPersonStructuredProfileResp, error) {
+				return api.GetPersonStructuredProfileWithResponse(cmd.Context(), &generated.GetPersonStructuredProfileRequestOptions{
+					PathParams: &generated.GetPersonStructuredProfilePath{ID: id},
+				})
+			})
+			if err != nil {
+				return err
+			}
+			profile := read.JSON200
+			if profile == nil {
+				return fmt.Errorf("person profile response was empty")
+			}
+			patch, lines, err := personContactPatch(profile, input, action == "remove")
+			if err != nil {
+				return err
+			}
+			result, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.PatchPersonStructuredProfileResp, error) {
+				return api.PatchPersonStructuredProfileWithResponse(cmd.Context(), &generated.PatchPersonStructuredProfileRequestOptions{
+					PathParams: &generated.PatchPersonStructuredProfilePath{ID: id},
+					Header:     &generated.PatchPersonStructuredProfileHeaders{IfMatch: personCLIETag(id, profile.Person.Revision)},
+					Body:       &patch,
+				})
+			})
+			if err != nil {
+				return err
+			}
+			if result.JSON200 == nil {
+				return fmt.Errorf("updated person profile response was empty")
+			}
+			if asJSON {
+				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), result.JSON200)
+			}
+			for _, line := range lines {
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), line); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		root.AddCommand(command)
+	}
+	return root
+}
+
+func personContactPatch(profile *generated.StructuredPersonProfile, input store.PersonCreateInput, remove bool) (generated.PersonProfilePatchRequest, []string, error) {
+	var patch generated.PersonProfilePatchRequest
+	var lines []string
+	report := func(kind, value string) {
+		verb, prep := "Added", "to"
+		if remove {
+			verb, prep = "Removed", "from"
+		}
+		lines = append(lines, fmt.Sprintf("%s %s %s %s person %d", verb, kind, textutil.SanitizeTerminal(value), prep, profile.Person.ID))
+	}
+	envelope := generated.ValueEnvelopeInput{Source: string(store.ProvenanceUser)}
+	for _, group := range []struct {
+		kind   store.ContactAddressKind
+		values []store.PersonCreateContact
+	}{{store.ContactAddressEmail, input.Emails}, {store.ContactAddressPhone, input.Phones}} {
+		for _, v := range group.values {
+			if patch.ContactPoints == nil {
+				patch.ContactPoints = &generated.PersonContactPointPatchRequest{}
+			}
+			points := patch.ContactPoints
+			value := strings.TrimSpace(v.Value)
+			if remove {
+				if err := removePersonContact(points, profile.ContactPoints, group.kind, value); err != nil {
+					return patch, nil, err
+				}
+			} else {
+				point := generated.PersonContactPointInputRequest{AddressKind: string(group.kind), OriginalValue: value, Envelope: envelope}
+				if v.Type = strings.TrimSpace(v.Type); v.Type != "" {
+					point.Envelope.TypeTokens = []string{v.Type}
+				}
+				points.Add = append(points.Add, point)
+			}
+			report(string(group.kind), value)
+		}
+	}
+	if address := input.Address; address != "" {
+		addresses := &generated.PersonAddressPatchRequest{}
+		patch.Addresses = addresses
+		if remove {
+			var current []string
+			for _, saved := range profile.Addresses {
+				if saved.AddressKind != string(store.PersonAddressPostal) {
+					continue
+				}
+				current = append(current, saved.OriginalValue)
+				if strings.TrimSpace(saved.OriginalValue) == address {
+					addresses.Supersede = append(addresses.Supersede, saved.Envelope.ID)
+				}
+			}
+			if len(addresses.Supersede) == 0 {
+				return patch, nil, fmt.Errorf("address %q not found. Current values: %q", address, current)
+			}
+		} else {
+			addresses.Add = []generated.PersonAddressInputRequest{{AddressKind: string(store.PersonAddressPostal), OriginalValue: &address, StreetAddress: &address, Envelope: envelope}}
+		}
+		report("address", address)
+	}
+	return patch, lines, nil
+}
+
+func removePersonContact(points *generated.PersonContactPointPatchRequest, contacts []generated.PersonContactPoint, kind store.ContactAddressKind, value string) error {
+	want, err := store.NormalizeServiceValue(nil, kind, value)
+	if err != nil {
+		return err
+	}
+	var current []string
+	found := false
+	for _, saved := range contacts {
+		if saved.AddressKind != string(kind) {
+			continue
+		}
+		point := store.PersonContactPoint{AddressKind: kind, OriginalValue: saved.OriginalValue, URI: saved.URI}
+		current = append(current, point.VCardValue())
+		if key, ok := point.NormalizedVCardAddress(); ok && key == want {
+			found = true
+			if !slices.Contains(points.Supersede, saved.Envelope.ID) {
+				points.Supersede = append(points.Supersede, saved.Envelope.ID)
+			}
+		}
+	}
+	if !found {
+		return fmt.Errorf("%s %q not found. Current values: %q", kind, value, current)
+	}
+	return nil
+}

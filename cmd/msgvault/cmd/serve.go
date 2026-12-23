@@ -3938,10 +3938,10 @@ func (a *storeAPIAdapter) GetIdentityMatchCandidateContext(
 	return a.store.GetIdentityMatchCandidateContext(ctx, candidateID)
 }
 
-func (a *storeAPIAdapter) CreatePersonFromParticipantWithDisplayNameContext(
-	ctx context.Context, participantID int64, displayName *string,
+func (a *storeAPIAdapter) PromoteParticipantContext(
+	ctx context.Context, participantID int64, displayName *string, details store.PersonCreateInput,
 ) (*store.Person, bool, error) {
-	return a.store.CreatePersonFromParticipantWithDisplayNameContext(ctx, participantID, displayName)
+	return a.store.PromoteParticipantContext(ctx, participantID, displayName, details)
 }
 
 func (a *storeAPIAdapter) GetPersonContext(ctx context.Context, id int64) (*store.Person, error) {

@@ -107,6 +107,16 @@ func validatePersonCreateInput(input PersonCreateInput) ([]personCreateContactPo
 	if err := validatePersonNameText("formatted", input.Name); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPersonCreateInvalid, err)
 	}
+	return validatePersonDetails(input)
+}
+
+// ValidatePersonDetails checks curated details without requiring a new name.
+func ValidatePersonDetails(input PersonCreateInput) error {
+	_, err := validatePersonDetails(input)
+	return err
+}
+
+func validatePersonDetails(input PersonCreateInput) ([]personCreateContactPoint, error) {
 	for _, field := range []struct {
 		name, value string
 		limit       int

@@ -30,8 +30,8 @@ const (
 // PersonProfileStore is the feature-local capability for durable curated
 // people. The daemon adapter passes these calls directly to *store.Store.
 type PersonProfileStore interface {
-	CreatePersonFromParticipantWithDisplayNameContext(
-		ctx context.Context, participantID int64, displayName *string,
+	PromoteParticipantContext(
+		ctx context.Context, participantID int64, displayName *string, details store.PersonCreateInput,
 	) (*store.Person, bool, error)
 	GetPersonContext(ctx context.Context, id int64) (*store.Person, error)
 	GetPersonByUIDContext(ctx context.Context, uid string) (*store.Person, error)
@@ -55,6 +55,13 @@ type PersonProfileStore interface {
 }
 
 type CreatePersonRequest struct {
+	Emails  []store.PersonCreateContact `json:"emails,omitempty" maxItems:"200"`
+	Phones  []store.PersonCreateContact `json:"phones,omitempty" maxItems:"200"`
+	Org     string                      `json:"org,omitzero" maxLength:"256"`
+	Title   string                      `json:"title,omitzero" maxLength:"280" doc:"Job title at org; requires org"`
+	Address string                      `json:"address,omitzero" maxLength:"1000"`
+	Note    string                      `json:"note,omitzero" maxLength:"10000"`
+
 	ParticipantID int64   `json:"participant_id"`
 	DisplayName   *string `json:"display_name,omitzero" nullable:"true"`
 }
@@ -128,7 +135,7 @@ func (s *Server) registerPersonProfileRoutes(api huma.API) {
 		"represented by a person (idempotent re-promotion, which also binds any unbound cluster members). " +
 		"New profiles default to the first nonblank observed cluster name by participant ID. " +
 		"An explicit display_name takes precedence; an empty or whitespace-only string leaves the name unset. " +
-		"Omitted or null uses the default. Re-promotion preserves the existing name, including a cleared name."
+		"Omitted or null uses the default. Re-promotion preserves the existing name, including a cleared name, and ignores supplied contact details, employment and notes."
 	create.RequestBody = jsonRequestBodyFor[CreatePersonRequest](api)
 	create.Responses = jsonResponsesFor[store.Person](api, http.StatusOK, http.StatusCreated)
 	addPersonETagHeader(create.Responses[httpStatusKey(http.StatusOK)])
@@ -281,8 +288,10 @@ func (s *Server) handleCreatePerson(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_participant_id", "participant_id must be a positive integer")
 		return
 	}
-	person, created, err := profiles.CreatePersonFromParticipantWithDisplayNameContext(
-		r.Context(), request.ParticipantID, request.DisplayName,
+	person, created, err := profiles.PromoteParticipantContext(
+		r.Context(), request.ParticipantID, request.DisplayName, store.PersonCreateInput{
+			Emails: request.Emails, Phones: request.Phones, Org: request.Org, Title: request.Title, Address: request.Address, Note: request.Note,
+		},
 	)
 	if err != nil {
 		s.writePersonError(w, err)
@@ -512,6 +521,8 @@ func (s *Server) writePersonError(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, store.ErrPersonCreateInvalid):
+		writeError(w, http.StatusBadRequest, "invalid_person", err.Error())
 	case errors.Is(err, store.ErrPersonNotFound):
 		writeError(w, http.StatusNotFound, "person_profile_not_found", "Person profile not found")
 	case errors.Is(err, store.ErrPersonUIDAmbiguous):

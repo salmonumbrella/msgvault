@@ -3628,8 +3628,64 @@ func (c CreatePersonRelationshipRequest) Validate() error {
 }
 
 type CreatePersonRequest struct {
-	DisplayName   *string `json:"display_name,omitzero"`
-	ParticipantID int64   `json:"participant_id"`
+	Address       *string               `json:"address,omitzero" validate:"omitempty,max=1000"`
+	DisplayName   *string               `json:"display_name,omitzero"`
+	Emails        []PersonCreateContact `json:"emails,omitempty"`
+	Note          *string               `json:"note,omitzero" validate:"omitempty,max=10000"`
+	Org           *string               `json:"org,omitzero" validate:"omitempty,max=256"`
+	ParticipantID int64                 `json:"participant_id"`
+	Phones        []PersonCreateContact `json:"phones,omitempty"`
+
+	// Title Job title at org; requires org
+	Title *string `json:"title,omitzero" validate:"omitempty,max=280"`
+}
+
+func (c CreatePersonRequest) Validate() error {
+	var errors runtime.ValidationErrors
+	if c.Address != nil {
+		if err := typesValidator.Var(c.Address, "omitempty,max=1000"); err != nil {
+			errors = errors.Append("Address", err)
+		}
+	}
+	if len(c.Emails) > 200 {
+		errors = errors.Add("Emails", fmt.Sprintf("must have at most 200 items, got %d", len(c.Emails)))
+	}
+	for i, item := range c.Emails {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Emails[%d]", i), err)
+			}
+		}
+	}
+	if c.Note != nil {
+		if err := typesValidator.Var(c.Note, "omitempty,max=10000"); err != nil {
+			errors = errors.Append("Note", err)
+		}
+	}
+	if c.Org != nil {
+		if err := typesValidator.Var(c.Org, "omitempty,max=256"); err != nil {
+			errors = errors.Append("Org", err)
+		}
+	}
+	if len(c.Phones) > 200 {
+		errors = errors.Add("Phones", fmt.Sprintf("must have at most 200 items, got %d", len(c.Phones)))
+	}
+	for i, item := range c.Phones {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Phones[%d]", i), err)
+			}
+		}
+	}
+	if c.Title != nil {
+		if err := typesValidator.Var(c.Title, "omitempty,max=280"); err != nil {
+			errors = errors.Append("Title", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type CreateRelationshipTypeRequest struct {

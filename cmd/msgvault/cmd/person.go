@@ -45,42 +45,69 @@ person search needs semantic search; see 'msgvault setup status'.`,
   msgvault person identities 1 --json`,
 }
 
-var personPromoteCmd = &cobra.Command{
-	Use:   "promote <participant-id>",
-	Short: "Promote a participant's identity cluster to a durable person",
-	Long: `Create a durable person from a participant and its identity cluster, or
+func newPersonPromoteCommand() *cobra.Command {
+	var details personDetailFlags
+	command := &cobra.Command{
+		Use:   "promote <participant-id>",
+		Short: "Promote a participant's identity cluster to a durable person",
+		Long: `Create a durable person from a participant and its identity cluster, or
 return the person it already belongs to. <participant-id> is an id from
 the participants query in 'msgvault person --help'. Prints the person;
---json prints it as JSON.`,
-	Example: `  msgvault person promote 1 --json`,
-	Args:    cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		participantID, err := positivePersonCLIArg(cmd, args[0], "participant")
-		if err != nil {
-			return err
-		}
-		client, _, err := OpenHTTPStore(cmd.Context())
-		if err != nil {
-			return err
-		}
-		defer func() { _ = client.Close() }()
-		body := generated.CreatePersonBody{ParticipantID: participantID}
-		resp, err := daemonclient.APIResponseWithStatuses(client,
-			[]int{http.StatusOK, http.StatusCreated},
-			func(api *apiclient.Client) (*generated.CreatePersonResp, error) {
-				return api.CreatePersonWithResponse(cmd.Context(),
-					&generated.CreatePersonRequestOptions{Body: &body})
-			})
-		if err != nil {
-			return err
-		}
-		// 201 carries a newly created person; 200 an idempotent re-promotion.
-		person := resp.JSON201
-		if person == nil {
-			person = resp.JSON200
-		}
-		return writeCLIPerson(cmd, person)
-	},
+--json prints it as JSON. Details and --publish apply only to a new person.
+Use person contact-point add or remove to edit a saved person's contacts.`,
+		Example: `  msgvault person promote 1 --json`,
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			participantID, err := positivePersonCLIArg(cmd, args[0], "participant")
+			if err != nil {
+				return err
+			}
+			client, _, err := OpenHTTPStore(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer func() { _ = client.Close() }()
+			var body generated.CreatePersonBody
+			data, err := json.Marshal(details.details())
+			if err != nil {
+				return err
+			}
+			if err = json.Unmarshal(data, &body); err != nil {
+				return err
+			}
+			body.ParticipantID = participantID
+			resp, err := daemonclient.APIResponseWithStatuses(client,
+				[]int{http.StatusOK, http.StatusCreated},
+				func(api *apiclient.Client) (*generated.CreatePersonResp, error) {
+					return api.CreatePersonWithResponse(cmd.Context(),
+						&generated.CreatePersonRequestOptions{Body: &body})
+				})
+			if err != nil {
+				return err
+			}
+			// 201 carries a newly created person; 200 an idempotent re-promotion.
+			person := resp.JSON201
+			if person == nil {
+				person = resp.JSON200
+			}
+			if err := writeCLIPerson(cmd, person); err != nil {
+				return err
+			}
+			if resp.JSON200 != nil {
+				for _, name := range []string{"email", "phone", "org", "title", "address", "note", "publish"} {
+					if cmd.Flags().Changed(name) {
+						return fmt.Errorf("person %d already exists. No details were saved or published. Use person contact-point add, person notes append, employment add or person publish", person.ID)
+					}
+				}
+			} else if details.publish {
+				return publishCreatedPerson(cmd, client, person.ID, personJSON)
+			}
+			return nil
+		},
+	}
+	details.bind(command)
+	command.Flags().BoolVar(&personJSON, flagJSON, false, "Output as JSON")
+	return command
 }
 
 var personGetCmd = &cobra.Command{
@@ -791,14 +818,14 @@ func init() {
 	personCmd.AddCommand(newPersonBriefCommand())
 	personCmd.AddCommand(newPersonAgendaCommand())
 	personCmd.AddCommand(newPersonScoringCommand())
-	personCmd.AddCommand(personPromoteCmd, personGetCmd, personListCmd,
+	personCmd.AddCommand(newPersonPromoteCommand(), newPersonContactPointCommand(), personGetCmd, personListCmd,
 		personSetDisplayNameCmd, personDeleteCmd, personTrackCmd, personUntrackCmd,
 		personMergeCmd, personSplitCmd, personMergeHistoryCmd, personMergeShowCmd,
 		personMergeCandidateCmd, personNotesCmd,
 		newPersonFilesCommand(defaultPersonFilesCommandDeps()), personSearchCmd,
 		newPersonFactsCommand(), newPersonDirectoryCommand(), newPersonIdentitiesCommand())
 	for _, command := range []*cobra.Command{
-		personPromoteCmd, personGetCmd, personListCmd, personSetDisplayNameCmd,
+		personGetCmd, personListCmd, personSetDisplayNameCmd,
 		personTrackCmd, personUntrackCmd,
 	} {
 		command.Flags().BoolVar(&personJSON, flagJSON, false, "Output as JSON")

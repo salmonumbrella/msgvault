@@ -17,36 +17,54 @@ import (
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
+type personDetailFlags struct {
+	input          store.PersonCreateInput
+	emails, phones []string
+	publish        bool
+}
+
+func (f *personDetailFlags) bind(command *cobra.Command) {
+	flags := command.Flags()
+	flags.StringArrayVar(&f.emails, "email", nil,
+		"Email address with optional :type; repeat for multiple addresses")
+	flags.StringArrayVar(&f.phones, "phone", nil,
+		"Phone number with optional :type; repeat for multiple numbers")
+	flags.StringVar(&f.input.Org, "org", "", "Current organization")
+	flags.StringVar(&f.input.Title, "title", "", "Job title at --org (requires --org)")
+	flags.StringVar(&f.input.Address, "address", "", "Postal address")
+	flags.StringVar(&f.input.Note, "note", "", "Private profile note")
+	flags.BoolVar(&f.publish, "publish", false,
+		"Publish the new person to CardDAV")
+}
+
+func (f *personDetailFlags) details() store.PersonCreateInput {
+	input := f.input
+	input.Emails = parsePersonCreateContacts(f.emails)
+	input.Phones = parsePersonCreateContacts(f.phones)
+	return input
+}
+
 func newPersonCreateCommand() *cobra.Command {
-	var input store.PersonCreateInput
-	var emails, phones []string
-	var jsonOutput, publish bool
+	var details personDetailFlags
+	var jsonOutput bool
 	var ifExists, githubLogin string
 	command := &cobra.Command{
 		Use: "create", Short: "Create a person without message participants", Args: cobra.NoArgs,
 	}
 	flags := command.Flags()
 	flags.StringVar(&ifExists, "if-exists", "error", "Existing contacts: error or return the matching person")
-	flags.StringVar(&input.Name, "name", "", "Person's display name (required)")
-	flags.StringArrayVar(&emails, "email", nil,
-		"Email address with optional :type; repeat for multiple addresses")
-	flags.StringArrayVar(&phones, "phone", nil,
-		"Phone number with optional :type; repeat for multiple numbers")
-	flags.StringVar(&input.Org, "org", "", "Current organization")
-	flags.StringVar(&input.Title, "title", "", "Job title at --org (requires --org)")
-	flags.StringVar(&input.Address, "address", "", "Postal address")
-	flags.StringVar(&input.Note, "note", "", "Private profile note")
+	flags.StringVar(&details.input.Name, "name", "", "Person's display name (required)")
+	details.bind(command)
 	flags.StringVar(&githubLogin, "github", "",
 		"Seed the person from a public GitHub profile (uses the daemon's GitHub token; does not enable GitHub sync)")
 	flags.BoolVar(&jsonOutput, flagJSON, false, "Output the created person as JSON")
-	flags.BoolVar(&publish, "publish", false,
-		"Publish the new person to CardDAV")
 	// The profile supplies the card, and a GitHub-sourced card needs export
 	// approval, so it is published later with person publish.
 	for _, name := range []string{"name", "email", "phone", "org", "title", "address", "note", "publish"} {
 		command.MarkFlagsMutuallyExclusive("github", name)
 	}
 	command.RunE = func(cmd *cobra.Command, args []string) error {
+		input := details.details()
 		input.IfExists = store.PersonIfExists(ifExists)
 		// Omit the default so creation still works against older daemons.
 		if input.IfExists == store.PersonIfExistsError {
@@ -55,8 +73,7 @@ func newPersonCreateCommand() *cobra.Command {
 		if flags.Changed("github") {
 			return runPersonCreateGitHub(cmd, args, githubLogin, input.IfExists, jsonOutput)
 		}
-		input.Emails = parsePersonCreateContacts(emails)
-		input.Phones = parsePersonCreateContacts(phones)
+
 		if err := store.ValidatePersonCreateInput(input); err != nil {
 			return usageErr(cmd, err)
 		}
@@ -94,30 +111,33 @@ func newPersonCreateCommand() *cobra.Command {
 		if err := writePersonCreateResult(cmd, person, person.ID, person.DisplayName, strings.TrimSpace(input.Name), matched, basis, nil, jsonOutput); err != nil {
 			return err
 		}
-		out := cmd.OutOrStdout()
-		if !publish || (input.IfExists == store.PersonIfExistsReturn && (person.Ensure == nil || store.PersonEnsureStatus(person.Ensure.Status) != store.PersonEnsureCreated)) {
+		if !details.publish || (input.IfExists == store.PersonIfExistsReturn && (person.Ensure == nil || store.PersonEnsureStatus(person.Ensure.Status) != store.PersonEnsureCreated)) {
 			return nil
 		}
-		_, err = daemonclient.APIResponse(client,
-			func(api *apiclient.Client) (*generated.PublishCardDAVPersonResp, error) {
-				return api.PublishCardDAVPersonWithResponse(cmd.Context(),
-					&generated.PublishCardDAVPersonRequestOptions{
-						PathParams: &generated.PublishCardDAVPersonPath{PersonID: person.ID},
-					})
-			})
-		if err != nil {
-			if jsonOutput {
-				err = fmt.Errorf("person %d was created; %w", person.ID, err)
-			}
-			return fmt.Errorf("CardDAV publication failed: %w; retry with msgvault person publish %d "+
-				"(use --preview and --approve if review is required)", err, person.ID)
-		}
-		if !jsonOutput {
-			_, _ = fmt.Fprintf(out, "Person %d CardDAV publication updated\n", person.ID)
-		}
-		return nil
+		return publishCreatedPerson(cmd, client, person.ID, jsonOutput)
 	}
 	return command
+}
+
+func publishCreatedPerson(cmd *cobra.Command, client *daemonclient.Client, id int64, jsonOutput bool) error {
+	_, err := daemonclient.APIResponse(client,
+		func(api *apiclient.Client) (*generated.PublishCardDAVPersonResp, error) {
+			return api.PublishCardDAVPersonWithResponse(cmd.Context(),
+				&generated.PublishCardDAVPersonRequestOptions{
+					PathParams: &generated.PublishCardDAVPersonPath{PersonID: id},
+				})
+		})
+	if err != nil {
+		if jsonOutput {
+			err = fmt.Errorf("person %d was created; %w", id, err)
+		}
+		return fmt.Errorf("CardDAV publication failed: %w; retry with msgvault person publish %d "+
+			"(use --preview and --approve if review is required)", err, id)
+	}
+	if !jsonOutput {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Person %d CardDAV publication updated\n", id)
+	}
+	return nil
 }
 
 // runPersonCreateGitHub seeds a person from a public GitHub profile. The

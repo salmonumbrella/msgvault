@@ -93,3 +93,23 @@ func TestPersonMergePreservesSeededSurvivorName(t *testing.T) {
 	require.NoError(err)
 	assert.Equal(new("Survivor Example"), result.Person.DisplayName)
 }
+
+func TestPersonPromotionRollsBackDetails(t *testing.T) {
+	st := storetest.New(t).Store
+	for range 2 {
+		_, err := st.CreateOrganizationContext(t.Context(), store.OrganizationInput{Name: "Twin Org", Kind: store.OrganizationKindCompany})
+		require.NoError(t, err)
+	}
+	id, err := st.EnsureParticipant("alex@example.org", "Alex", "example.org")
+	require.NoError(t, err)
+	for _, input := range []store.PersonCreateInput{
+		{Phones: []store.PersonCreateContact{{Value: "invalid"}}},
+		{Org: "Twin Org", Address: "123 Example Street"},
+	} {
+		_, _, err := st.PromoteParticipantContext(t.Context(), id, nil, input)
+		require.Error(t, err)
+		person, err := st.PersonForParticipantsContext(t.Context(), []int64{id})
+		require.NoError(t, err)
+		assert.Nil(t, person)
+	}
+}

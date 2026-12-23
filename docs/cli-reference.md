@@ -5082,6 +5082,14 @@ To find an observed contact by address without creating a person, run:
 msgvault query "SELECT id, email_address, display_name FROM participants WHERE email_address ILIKE '%alice%'"
 ```
 
+`person promote` accepts `--email`, `--phone`, `--org`, `--title` (requires
+`--org`), `--address`, `--note` and `--publish` for new people. If a person
+already exists, these flags cause an error after the command prints the person.
+Use `person contact-point add` or `remove` on a saved person. Both accept
+repeated phones and emails. Append `:type` only when adding or promoting.
+Removal affects all matching saved values and preserves linked participant
+addresses. Use `--json` on either edit to print the updated profile.
+
 Pass the returned participant `id` to `person promote`. Running
 `person list --json` returns `id`, `participant_ids`, `revision`, `vcard_uid`,
 `created_at`, `updated_at`, and `display_name` when known. Promotion takes the
@@ -5095,7 +5103,8 @@ enable that lane.
 ```bash
 msgvault person create --name <name> [flags]
 msgvault person create --github <login> [--json] [--if-exists error|return]
-msgvault person promote <participant-id>
+msgvault person promote <participant-id> [flags]
+msgvault person contact-point add|remove <person-id> [--phone <number>] [--email <email>] [--address <text>] [--json]
 msgvault person list [--json]
 msgvault person directory [flags]
 msgvault person get <person-id> [--json]

@@ -372,3 +372,43 @@ func TestNonRenderingInferredContactPreservesPublicationApproval(t *testing.T) {
 	assert.Equal(1, fixture.puts)
 	fixture.mu.Unlock()
 }
+
+func TestPromotePersonAndRepublishContacts(t *testing.T) {
+	fixture := &mutationFixture{}
+	service, st, _, _ := seededMutationService(t, fixture)
+	id, err := st.EnsureParticipant("promoted@example.org", "Alex Example", "example.org")
+	require.NoError(t, err)
+	person, created, err := st.PromoteParticipantContext(t.Context(), id, nil, store.PersonCreateInput{
+		Emails: []store.PersonCreateContact{{Value: "promoted@example.org", Type: "work"}},
+		Phones: []store.PersonCreateContact{{Value: "+12025550123", Type: "cell"}},
+		Org:    "Example Company", Title: "Engineer", Address: "123 Example Street", Note: "Conference",
+	})
+	require.NoError(t, err)
+	require.True(t, created)
+	publish := func() string {
+		require.NoError(t, service.PublishPerson(t.Context(), person.ID))
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		return string(fixture.body)
+	}
+	body := publish()
+	assert.Equal(t, 1, strings.Count(body, "promoted@example.org"))
+	for _, field := range []string{"EMAIL;TYPE=work:promoted@example.org", "TEL;TYPE=cell:+12025550123", "ORG:Example Company", "TITLE:Engineer", "ADR", "123 Example Street", "NOTE:Conference"} {
+		assert.Contains(t, body, field)
+	}
+	profile, err := st.GetPersonProfileContext(t.Context(), person.ID)
+	require.NoError(t, err)
+	var phoneID int64
+	for _, point := range profile.ContactPoints {
+		if point.AddressKind == store.ContactAddressPhone {
+			phoneID = point.Envelope.ID
+		}
+	}
+	_, err = st.ApplyPersonProfilePatchContext(t.Context(), person.ID, profile.Person.Revision, store.PersonProfilePatch{
+		ContactPoints: &store.PersonContactPointPatch{Supersede: []int64{phoneID}, Add: []store.PersonContactPointInput{{AddressKind: store.ContactAddressPhone, OriginalValue: "+12025550124", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}}}},
+	})
+	require.NoError(t, err)
+	body = publish()
+	assert.NotContains(t, body, "+12025550123")
+	assert.Contains(t, body, "+12025550124")
+}

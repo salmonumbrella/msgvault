@@ -82,6 +82,15 @@ func (s *Store) CreatePersonFromParticipantContext(
 func (s *Store) CreatePersonFromParticipantWithDisplayNameContext(
 	ctx context.Context, participantID int64, displayName *string,
 ) (*Person, bool, error) {
+	return s.PromoteParticipantContext(ctx, participantID, displayName, PersonCreateInput{})
+}
+
+// PromoteParticipantContext saves details only when promotion creates a person.
+func (s *Store) PromoteParticipantContext(ctx context.Context, participantID int64, displayName *string, details PersonCreateInput) (*Person, bool, error) {
+	points, err := validatePersonDetails(details)
+	if err != nil {
+		return nil, false, err
+	}
 	if participantID <= 0 {
 		return nil, false, fmt.Errorf("promote participant %d: %w", participantID, ErrInvalidParticipantID)
 	}
@@ -93,7 +102,7 @@ func (s *Store) CreatePersonFromParticipantWithDisplayNameContext(
 
 	var person *Person
 	var created bool
-	err := s.withTxContext(ctx, func(tx *loggedTx) error {
+	err = s.withTxContext(ctx, func(tx *loggedTx) error {
 		if err := s.lockIdentityMutationTxContext(ctx, tx); err != nil {
 			return err
 		}
@@ -117,6 +126,13 @@ func (s *Store) CreatePersonFromParticipantWithDisplayNameContext(
 			return err
 		}
 		person, created, err = s.createPersonFromComponentTx(ctx, tx, members, personIDs, displayName)
+		if err != nil || !created {
+			return err
+		}
+		if err = s.addStandalonePersonDetailsTx(ctx, tx, person.ID, details, ProvenanceUser, points, standaloneValueOptions{}); err != nil {
+			return err
+		}
+		person, err = s.getPersonTx(ctx, tx, person.ID)
 		return err
 	})
 	if err != nil {

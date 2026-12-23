@@ -1,0 +1,53 @@
+package cmd
+
+import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
+)
+
+func TestPersonContactPointCommands(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	person, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Alex Example"})
+	require.NoError(t, err)
+	srv := api.NewServer(&config.Config{}, &storeAPIAdapter{store: st}, nil, slog.New(slog.DiscardHandler))
+	server := httptest.NewServer(srv.Router())
+	t.Cleanup(server.Close)
+	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
+	run := func(action string, args ...string) (string, error) {
+		command := newPersonContactPointCommand()
+		var out bytes.Buffer
+		command.SetOut(&out)
+		command.SetArgs(append([]string{action, strconv.FormatInt(person.ID, 10)}, args...))
+		err := command.ExecuteContext(ctx)
+		return out.String(), err
+	}
+	output, err := run("add", "--phone", "+12025550123:cell", "--email", "alex@example.org:work", "--address", "123 Example Street", "--json")
+	require.NoError(t, err)
+	var profile store.PersonProfile
+	require.NoError(t, json.Unmarshal([]byte(output), &profile))
+	require.Len(t, profile.ContactPoints, 2)
+	require.Len(t, profile.Addresses, 1)
+	_, err = run("remove", "--email", "alex@example.org", "--address", "Wrong Street")
+	require.ErrorContains(t, err, "123 Example Street")
+	after, err := st.GetPersonProfileContext(t.Context(), person.ID)
+	require.NoError(t, err)
+	assert.Equal(t, profile.Person.Revision, after.Person.Revision)
+	output, err = run("remove", "--phone", "+1 (202) 555-0123", "--email", "alex@example.org", "--address", "123 Example Street")
+	require.NoError(t, err)
+	assert.Contains(t, output, "Removed phone +1 (202) 555-0123 from person")
+	after, err = st.GetPersonProfileContext(t.Context(), person.ID)
+	require.NoError(t, err)
+	assert.Empty(t, after.ContactPoints)
+	assert.Empty(t, after.Addresses)
+}
