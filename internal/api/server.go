@@ -191,6 +191,16 @@ type ArchiveIdentifier interface {
 	ArchiveUIDContext(ctx context.Context) (string, error)
 }
 
+// archiveUID returns an empty ID when the archive identity is unavailable.
+func (s *Server) archiveUID(ctx context.Context) string {
+	if archive, ok := s.store.(ArchiveIdentifier); ok {
+		if uid, err := archive.ArchiveUIDContext(ctx); err == nil {
+			return uid
+		}
+	}
+	return ""
+}
+
 // The store implementation must satisfy the optional interface. As with
 // ChangedMessageLister, the assertion that protects the production route is the
 // one beside cmd.storeAPIAdapter in cmd/msgvault/cmd/serve.go.
@@ -346,7 +356,7 @@ type Server struct {
 	importMu                  sync.Mutex
 	importsClosed             bool
 	loopEvidenceRunning       bool
-	loopEvidencePending       []int64
+	loopEvidencePending       []store.LoopQuery
 	importWG                  sync.WaitGroup
 	localEmbeddings           LocalEmbeddingsController
 	localSetup                LocalEmbeddingsStatus

@@ -167,10 +167,15 @@ func find(ctx context.Context, st Store, q store.LoopQuery, now time.Time, marks
 	return unparsed, nil
 }
 
-// Warm prepares evidence for a person, or all conversations when personID is zero.
-func Warm(ctx context.Context, st Store, personID int64) error {
+// ConversationQuery selects the same conversations for listing and background evidence work.
+func (opts Options) ConversationQuery() store.LoopQuery {
+	return store.LoopQuery{PersonID: opts.PersonID, Channel: opts.Channel, SourceIDs: opts.SourceIDs}
+}
+
+// Warm prepares evidence for the selected conversations.
+func Warm(ctx context.Context, st Store, query store.LoopQuery) error {
 	reader := &storeReader{ctx: ctx, st: st, left: math.MaxInt}
-	for conv, err := range st.LoopConversationsContext(ctx, store.LoopQuery{PersonID: personID}) {
+	for conv, err := range st.LoopConversationsContext(ctx, query) {
 		if err != nil {
 			return err
 		}
@@ -201,7 +206,7 @@ func List(ctx context.Context, st Store, opts Options, now time.Time) (Result, e
 		return Result{}, err
 	}
 	var kept []Loop
-	unparsed, err := find(ctx, st, store.LoopQuery{PersonID: opts.PersonID, Channel: opts.Channel, SourceIDs: opts.SourceIDs}, now, marks,
+	unparsed, err := find(ctx, st, opts.ConversationQuery(), now, marks,
 		func(l Loop) error {
 			if opts.PersonID != 0 && l.Counterparty.PersonID != opts.PersonID {
 				return nil

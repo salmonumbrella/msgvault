@@ -739,13 +739,8 @@ func (s *Server) projectOperationLaneHistory(ctx context.Context, lane *Operatio
 	if status.Active == nil && status.Latest == nil && status.LatestSuccessful == nil {
 		return
 	}
-	identifier, ok := s.store.(ArchiveIdentifier)
-	if !ok {
-		degradeOperationLaneHistory(lane)
-		return
-	}
-	archiveUID, err := identifier.ArchiveUIDContext(ctx)
-	if err != nil || validateOperationArchiveUID(archiveUID) != nil {
+	archiveUID := s.archiveUID(ctx)
+	if validateOperationArchiveUID(archiveUID) != nil {
 		degradeOperationLaneHistory(lane)
 		return
 	}
@@ -995,13 +990,8 @@ func (s *Server) operationHistoryTokenCodec(w http.ResponseWriter) (operationTok
 }
 
 func (s *Server) operationHistoryArchiveUID(w http.ResponseWriter, r *http.Request) (string, bool) {
-	identifier, ok := s.store.(ArchiveIdentifier)
-	if !ok {
-		writeOperationHistoryUnavailable(w)
-		return "", false
-	}
-	archiveUID, err := identifier.ArchiveUIDContext(r.Context())
-	if err != nil || validateOperationArchiveUID(archiveUID) != nil {
+	archiveUID := s.archiveUID(r.Context())
+	if validateOperationArchiveUID(archiveUID) != nil {
 		writeOperationHistoryUnavailable(w)
 		return "", false
 	}

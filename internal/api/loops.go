@@ -130,10 +130,8 @@ func (s *Server) loopStore(w http.ResponseWriter) (loops.Store, bool) {
 }
 
 func (s *Server) loopArchiveUID(w http.ResponseWriter, r *http.Request) (string, bool) {
-	if archive, ok := s.store.(ArchiveIdentifier); ok {
-		if uid, err := archive.ArchiveUIDContext(r.Context()); err == nil && uid != "" {
-			return uid, true
-		}
+	if uid := s.archiveUID(r.Context()); uid != "" {
+		return uid, true
 	}
 	writeError(w, http.StatusServiceUnavailable, "loops_unavailable", "Archive identity unavailable")
 	return "", false
@@ -187,6 +185,7 @@ func (s *Server) loopOptions(r *http.Request, now time.Time) (loops.Options, str
 		if e != nil {
 			return opts, "", e
 		}
+		st = bindCLIStoreContext(r.Context(), st)
 		if source != "" {
 			opts.SourceIDs, err = collectionops.ResolveAccountList(r.Context(), st, []string{source})
 		} else {
@@ -267,20 +266,22 @@ func (s *Server) handleListLoops(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, response)
 	if result.CoverageIncomplete {
-		s.startLoopEvidence(loopStore, opts.PersonID)
+		s.startLoopEvidence(loopStore, opts.ConversationQuery())
 	}
 }
 
 // startLoopEvidence continues an incomplete request under the server lifetime.
-func (s *Server) startLoopEvidence(st loops.Store, personID int64) {
+func (s *Server) startLoopEvidence(st loops.Store, query store.LoopQuery) {
 	s.importMu.Lock()
 	if s.importsClosed {
 		s.importMu.Unlock()
 		return
 	}
 	if s.loopEvidenceRunning {
-		if !slices.Contains(s.loopEvidencePending, personID) {
-			s.loopEvidencePending = append(s.loopEvidencePending, personID)
+		if !slices.ContainsFunc(s.loopEvidencePending, func(p store.LoopQuery) bool {
+			return p.PersonID == query.PersonID && p.Channel == query.Channel && slices.Equal(p.SourceIDs, query.SourceIDs)
+		}) {
+			s.loopEvidencePending = append(s.loopEvidencePending, query)
 		}
 		s.importMu.Unlock()
 		return
@@ -296,14 +297,14 @@ func (s *Server) startLoopEvidence(st loops.Store, personID int64) {
 	go func() {
 		defer s.importWG.Done()
 		defer finishIdle()
-		s.fillLoopEvidence(st, personID)
+		s.fillLoopEvidence(st, query)
 	}()
 }
 
-func (s *Server) fillLoopEvidence(st loops.Store, personID int64) {
+func (s *Server) fillLoopEvidence(st loops.Store, query store.LoopQuery) {
 	for {
 		ctx, cancel := context.WithTimeout(s.importContext, 2*time.Minute)
-		err := loops.Warm(ctx, &gatedLoopEvidence{Store: st, gate: s.operationGate, background: true}, personID)
+		err := loops.Warm(ctx, &gatedLoopEvidence{Store: st, gate: s.operationGate, background: true}, query)
 		if err != nil && ctx.Err() == nil && !errors.Is(err, errMutationGateBusy) {
 			s.logger.Error("fill loop evidence", "error", err)
 		}
@@ -315,7 +316,7 @@ func (s *Server) fillLoopEvidence(st loops.Store, personID int64) {
 			s.importMu.Unlock()
 			return
 		}
-		personID = s.loopEvidencePending[0]
+		query = s.loopEvidencePending[0]
 		s.loopEvidencePending = s.loopEvidencePending[1:]
 		s.importMu.Unlock()
 	}

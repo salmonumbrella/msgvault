@@ -76,7 +76,7 @@ func newLoopsListCommand() *cobra.Command {
 			if jsonOutput {
 				return writeJSONOutput(cmd, result)
 			}
-			return writeLoops(cmd.OutOrStdout(), result, time.Now())
+			return writeLoops(cmd.OutOrStdout(), result)
 		})
 	}
 	return command
@@ -218,7 +218,7 @@ func withLoopsClient(cmd *cobra.Command, run func(*daemonclient.Client) error) e
 
 type loopRow struct{ age, with, subject, id string }
 
-func writeLoops(w io.Writer, result generated.LoopListResponse, now time.Time) error {
+func writeLoops(w io.Writer, result generated.LoopListResponse) error {
 	sections := []struct {
 		title, kind string
 		rows        []loopRow
@@ -235,7 +235,7 @@ func writeLoops(w io.Writer, result generated.LoopListResponse, now time.Time) e
 	var ageWidth, withWidth, subjectWidth int
 	for _, item := range result.Items {
 		row := loopRow{
-			age:     loopAge(now.Sub(item.OwedSinceAt)),
+			age:     fmt.Sprintf("%dd", item.WaitingDays),
 			with:    loopWith(item.Counterparty),
 			subject: loopSubject(item),
 			id:      strconv.FormatInt(item.AnchorMessageID, 10),
@@ -286,13 +286,6 @@ func writeLoopWarnings(sb *strings.Builder, skipped int64, incomplete bool) {
 	if incomplete {
 		fmt.Fprint(sb, "More history remains. Run the list again to continue checking.\n")
 	}
-}
-
-func loopAge(d time.Duration) string {
-	if d < 24*time.Hour {
-		return fmt.Sprintf("%dh", max(int64(d/time.Hour), 0))
-	}
-	return fmt.Sprintf("%dd", int64(d/(24*time.Hour)))
 }
 
 func loopWith(c generated.LoopCounterparty) string {

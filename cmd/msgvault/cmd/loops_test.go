@@ -152,19 +152,18 @@ func TestLoopsDoneAndSnooze(t *testing.T) {
 func TestWriteLoopsLayout(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
-	item := func(kind, channel, summary string, ago time.Duration, name, address string, id int64) generated.LoopItem {
+	item := func(kind, channel, summary string, days int64, name, address string, id int64) generated.LoopItem {
 		return generated.LoopItem{
 			Kind: generated.LoopItemKind(kind), Channel: generated.LoopItemChannel(channel), Summary: summary,
-			OwedSinceAt: now.Add(-ago), AnchorMessageID: id,
+			WaitingDays: days, OwedSinceAt: time.Now().Add(-48 * time.Hour), AnchorMessageID: id,
 			Counterparty: generated.LoopCounterparty{DisplayName: name, Address: address},
 		}
 	}
 	var out strings.Builder
 	require.NoError(writeLoops(&out, generated.LoopListResponse{Truncated: true, NextCursor: new("token"), Items: []generated.LoopItem{
-		item("awaiting_reply", "email", "Lunch Friday?", 120*time.Hour, "Sam Rivera", "", 4380),
-		item("reply_owed", "email", "Contract draft", 72*time.Hour, "Alex Example", "alex@example.test", 4521),
-	}}, now))
+		item("awaiting_reply", "email", "Lunch Friday?", 5, "Sam Rivera", "", 4380),
+		item("reply_owed", "email", "Contract draft", 3, "Alex Example", "alex@example.test", 4521),
+	}}))
 	assert.Equal(`Waiting on you
   3d   Alex Example <alex@example.test>   Contract draft   4521
 Waiting on them
@@ -175,14 +174,14 @@ More loops remain. Next cursor: token
 
 	out.Reset()
 	require.NoError(writeLoops(&out, generated.LoopListResponse{Truncated: true, NextCursor: new("token"), Items: []generated.LoopItem{
-		item("awaiting_reply", "email", "Lunch Friday?", 120*time.Hour, "Sam Rivera", "", 4380),
-	}}, now))
+		item("awaiting_reply", "email", "Lunch Friday?", 5, "Sam Rivera", "", 4380),
+	}}))
 	assert.Contains(out.String(), "More loops remain. Next cursor: token\n")
 
 	out.Reset()
 	require.NoError(writeLoops(&out, generated.LoopListResponse{SkippedUnparseable: 2, Items: []generated.LoopItem{
-		item("reply_owed", "email", "Contract draft", 72*time.Hour, "Alex Example", "alex@example.test", 4521),
-	}}, now))
+		item("reply_owed", "email", "Contract draft", 3, "Alex Example", "alex@example.test", 4521),
+	}}))
 	assert.Equal(`Waiting on you
   3d   Alex Example <alex@example.test>   Contract draft   4521
 
@@ -191,26 +190,26 @@ More loops remain. Next cursor: token
 
 	out.Reset()
 	require.NoError(writeLoops(&out, generated.LoopListResponse{Items: []generated.LoopItem{
-		item("reply_owed", "chat", strings.Repeat("x", 80), 5*time.Hour, "", "+15550100", 4600),
-	}}, now))
-	assert.Contains(out.String(), "  5h   +15550100   "+strings.Repeat("x", 57)+"...   4600\n", "a chat snippet is cut to 60 runes")
+		item("reply_owed", "chat", strings.Repeat("x", 80), 1, "", "+15550100", 4600),
+	}}))
+	assert.Contains(out.String(), "  1d   +15550100   "+strings.Repeat("x", 57)+"...   4600\n", "a chat snippet is cut to 60 runes")
 
 	out.Reset()
-	require.NoError(writeLoops(&out, generated.LoopListResponse{}, now))
+	require.NoError(writeLoops(&out, generated.LoopListResponse{}))
 	assert.Equal("No open loops.\n", out.String(), "no line about unreadable messages when there are none")
 
 	out.Reset()
-	require.NoError(writeLoops(&out, generated.LoopListResponse{SkippedUnparseable: 1}, now))
+	require.NoError(writeLoops(&out, generated.LoopListResponse{SkippedUnparseable: 1}))
 	assert.Equal("No open loops.\n1 stored message could not be read, so a reply in it may have settled a loop.\n", out.String())
 
 	out.Reset()
-	require.NoError(writeLoops(&out, generated.LoopListResponse{CoverageIncomplete: true}, now))
+	require.NoError(writeLoops(&out, generated.LoopListResponse{CoverageIncomplete: true}))
 	assert.Equal("No open loops.\nMore history remains. Run the list again to continue checking.\n", out.String())
 
 	out.Reset()
 	require.NoError(writeLoops(&out, generated.LoopListResponse{Items: []generated.LoopItem{
-		item("awaiting_reply", "email", "", 80*time.Hour, "", "", 1),
-	}}, now))
+		item("awaiting_reply", "email", "", 3, "", "", 1),
+	}}))
 	assert.Contains(out.String(), "(unknown)   (no subject)")
 	assert.NotContains(out.String(), "Waiting on you")
 }
