@@ -85,6 +85,9 @@ func TestPrepareMessageSelectors(t *testing.T) {
 		err                                error
 	}{
 		{name: "quote", body: text, quote: "Send the budget by Friday.", excerpt: "Send the budget by Friday.", start: 13},
+		{name: "LF quote in CRLF body", body: "Café 🙂\r\nteam before\r\nFriday afternoon. More", quote: "team before\nFriday afternoon.", excerpt: "team before\r\nFriday afternoon.", start: 8},
+		{name: "CRLF quote in LF body", body: "Send\nit.", quote: "Send\r\nit", excerpt: "Send\nit"},
+		{name: "overlapping mixed endings", body: "a\r\na\na", quote: "a\na", err: kataevidence.ErrQuoteAmbiguous},
 		{name: "missing quote", body: text, quote: "Send the budget on Monday.", err: kataevidence.ErrQuoteNotFound},
 		{name: "repeated quote", body: text, quote: "Send", err: kataevidence.ErrQuoteAmbiguous},
 		{name: "HTML-only body", column: "body_html", body: "<p>Send the <b>budget</b> &amp; notes</p>", excerpt: "Send the budget & notes"},

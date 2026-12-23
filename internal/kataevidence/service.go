@@ -229,15 +229,32 @@ func selectorRange(sel Selector) (int, int, error) {
 
 // quoteRange finds the single place quote appears in text, in runes.
 func quoteRange(text, quote string) (int, int, error) {
-	at := strings.Index(text, quote)
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	quote = strings.ReplaceAll(quote, "\r\n", "\n")
+	at := strings.Index(normalized, quote)
 	if at < 0 {
 		return 0, 0, ErrQuoteNotFound
 	}
-	if strings.Contains(text[at+1:], quote) {
+	if strings.Contains(normalized[at+1:], quote) {
 		return 0, 0, ErrQuoteAmbiguous
 	}
-	start := utf8.RuneCountInString(text[:at])
-	return start, start + utf8.RuneCountInString(quote), nil
+	// Restore each omitted CR before the match or within it so the
+	// reference and excerpt use the original source's rune offsets.
+	start := utf8.RuneCountInString(normalized[:at])
+	end := start + utf8.RuneCountInString(quote)
+	if len(normalized) != len(text) {
+		removed := 0
+		for i, r := range normalized[:at+len(quote)] {
+			if r == '\n' && text[i+removed] == '\r' {
+				removed++
+				if i < at {
+					start++
+				}
+				end++
+			}
+		}
+	}
+	return start, end, nil
 }
 
 func setRange(ref Reference, start, end int) Reference {
