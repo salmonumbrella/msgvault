@@ -363,6 +363,9 @@ file on the CLI machine.
 2. **List accounts**: `msgvault account list --json` — find identifiers and numeric source IDs.
 3. **Search**: `msgvault search <query> --json` — find relevant messages.
 4. **Read details**: `msgvault show <id> --json` and `msgvault thread show <id> --json`.
+   For a chat, take `conversation_id` from `msgvault chat list --json` and run
+   `msgvault thread show --conversation <conversation_id> --json`. Messages run oldest
+   first; for the latest page, add `--offset` with `total` minus 100 (at least 0).
 5. **Analyze**: `sender list`, `domain list`, `label list` with `--json` for patterns.
 6. **Sync new mail**: `msgvault sync user@gmail.com` if archive is stale.
 

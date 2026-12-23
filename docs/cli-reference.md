@@ -3901,14 +3901,14 @@ do not count, even in a chat conversation.
 
 The table shows each chat's ID, last message time, title, latest message preview,
 source, and message count. Titles and previews shorten to fit a terminal and
-stay whole when piped. A missing title or date shows as `-`. When more chats
-exist, stderr prints `More chats: use --offset N`. An empty page prints
-`No chats found.`
+stay whole when piped. An untitled direct chat shows the other person's name,
+phone, email, or X or LINE ID, taken from the latest message they sent. A title
+or date that is still missing shows as `-`. When more chats exist, stderr prints
+`More chats: use --offset N`. An empty page prints `No chats found.`
 
 JSON output has `data`, `returned`, `offset`, and `has_more`, with no total.
 Each chat in `data` has `conversation_id`, `title`, `source_type`,
-`message_count`, `participant_count`, `last_message_at` (omitted when undated),
-and `last_preview`.
+`message_count`, `last_message_at` (omitted when undated), and `last_preview`.
 
 Limits:
 
