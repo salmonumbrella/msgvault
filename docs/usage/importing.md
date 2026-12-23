@@ -138,7 +138,7 @@ msgvault import-mbox you@hey.com hey-export.zip --source-type hey --label hey
 | `--label` | — | Label(s) to apply to imported messages (repeatable, or comma-separated) |
 | `--no-resume` | `false` | Start fresh instead of resuming an interrupted import |
 | `--checkpoint-interval` | `200` | Save progress every N messages |
-| `--no-attachments` | `false` | Skip writing attachments to disk (messages still record attachment metadata) |
+| `--no-attachments` | `false` | Do not store attachments, not even their names or sizes. Messages are still marked as having attachments. Importing again without this flag does not add attachments to messages already imported. |
 | `--no-default-identity` | `false` | Do not auto-confirm the identifier as this source's "me" identity |
 
 ### Where to get MBOX files
@@ -310,7 +310,7 @@ msgvault import-emlx me@gmail.com ~/Mail/INBOX.mbox/
 | `--full-reconcile` | `false` | Reconcile every file after invalidating the selected root's receipts |
 | `--max-message-bytes` | 128 MiB | Maximum EMLX file and merged MIME bytes, including encoding |
 | `--checkpoint-interval` | `200` | Save progress every N messages |
-| `--no-attachments` | `false` | Skip writing attachments to disk (messages still record attachment metadata) |
+| `--no-attachments` | `false` | Do not store attachments, not even their names or sizes. Messages are still marked as having attachments. Importing the same files again without this flag adds the attachments. |
 | `--no-default-identity` | `false` | Do not auto-confirm the identifier as this source's "me" identity |
 
 If restoring attachments pushes a message over the byte limit, msgvault leaves
