@@ -45,15 +45,25 @@ func backupTokenFixture(t *testing.T) (*config.Config, string, string) {
 
 func createBackupTokenSnapshot(t *testing.T, cfg *config.Config, dbPath, attachments string) *backup.Repo {
 	t.Helper()
-	require := require.New(t)
+	return createSelectedTokenSnapshot(t, cfg, dbPath, attachments, selectBackupTokens(t, cfg))
+}
+
+func selectBackupTokens(t *testing.T, cfg *config.Config) backup.ExtrasSpec {
+	t.Helper()
 	oldInclude, oldConfig, oldPlain := backupCreateIncludeTokens, backupCreateIncludeConfig, backupCreateAllowPlaintextSecrets
 	backupCreateIncludeTokens, backupCreateIncludeConfig, backupCreateAllowPlaintextSecrets = true, false, true
 	t.Cleanup(func() {
 		backupCreateIncludeTokens, backupCreateIncludeConfig, backupCreateAllowPlaintextSecrets = oldInclude, oldConfig, oldPlain
 	})
-	repo, err := backup.Init(filepath.Join(t.TempDir(), "repo"))
-	require.NoError(err)
 	extras, err := backupExtrasSpec(cfg)
+	require.NoError(t, err)
+	return extras
+}
+
+func createSelectedTokenSnapshot(t *testing.T, cfg *config.Config, dbPath, attachments string, extras backup.ExtrasSpec) *backup.Repo {
+	t.Helper()
+	require := require.New(t)
+	repo, err := backup.Init(filepath.Join(t.TempDir(), "repo"))
 	require.NoError(err)
 	_, err = backup.Create(t.Context(), repo, backupapp.New("test"), backup.CreateOptions{
 		DBPath: dbPath, ContentDir: attachments, DataDir: cfg.Data.DataDir,
@@ -90,6 +100,7 @@ func TestBackupSkipsTelegramSessions(t *testing.T) {
 		skip = append(skip, "tokens/"+session.Name(), "tokens/"+staged)
 	}
 	keep := []string{
+		"tokens/provider/" + sessions[0].Name(),
 		"tokens/telegram_alerts@example.com.json", "tokens/.pending_telegram_alerts@example.com.json.tmp-12345",
 		"tokens/telegram_123.json", "tokens/matrix_123.json", "tokens/telegram_123.lock",
 		"tokens/.matrix_123.json.tmp-12345", "tokens/carddav-connections/work/carddav.json", "client_secret.json",
@@ -112,4 +123,14 @@ func TestBackupSkipsTelegramSessions(t *testing.T) {
 	for _, rel := range skip {
 		require.NoFileExists(t, filepath.Join(target, rel))
 	}
+}
+
+func TestBackupSkipsTokenDeletedAfterSelection(t *testing.T) {
+	cfg, dbPath, attachments := backupTokenFixture(t)
+	require.NoError(t, os.MkdirAll(cfg.TokensDir(), 0o700))
+	removed := filepath.Join(cfg.TokensDir(), "removed.json")
+	require.NoError(t, os.WriteFile(removed, []byte("token"), 0o600))
+	extras := selectBackupTokens(t, cfg)
+	require.NoError(t, os.Remove(removed))
+	createSelectedTokenSnapshot(t, cfg, dbPath, attachments, extras)
 }

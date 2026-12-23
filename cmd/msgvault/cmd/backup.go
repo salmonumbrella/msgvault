@@ -1081,40 +1081,37 @@ func backupExtrasSpec(cfg *config.Config) (backup.ExtrasSpec, error) {
 	return spec, nil
 }
 
-// Select top-level token files individually so Telegram sessions never enter
-// the pack. Leave recursive capture of provider directories to the engine.
 func addBackupTokens(spec *backup.ExtrasSpec, dir string) error {
-	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if path == dir && errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			return fmt.Errorf("extras: %s is not a regular file", path)
-		}
-		if path == dir {
-			if !d.IsDir() {
-				return fmt.Errorf("extras: %s is not a directory", path)
-			}
-			return nil
-		}
-		name := d.Name()
-		rel := "tokens/" + name
-		if d.IsDir() {
-			spec.Dirs = append(spec.Dirs, backup.ExtrasDirSpec{Name: rel, Sensitive: true})
-			return filepath.SkipDir
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		if isTelegramSessionFile(name) {
-			return nil
-		}
-		spec.Files = append(spec.Files, backup.ExtrasFileSpec{Path: path, RecordAs: rel, Sensitive: true})
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
-	})
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("extras: %s is not a directory", dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("extras: tokens/%s is not a regular file", name)
+		}
+		if !entry.IsDir() && isTelegramSessionFile(name) {
+			continue
+		}
+		// Kit walks a file root once and skips missing roots, so a token
+		// removed after selection doesn't abort the snapshot.
+		spec.Dirs = append(spec.Dirs, backup.ExtrasDirSpec{Name: "tokens/" + name, Sensitive: true})
+	}
+	return nil
 }
 
 func isTelegramSessionFile(name string) bool {
