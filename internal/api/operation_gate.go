@@ -471,7 +471,7 @@ func writeOperationGateBusyWithUpgradeFailed(w http.ResponseWriter, r *http.Requ
 }
 
 // operationGateExemptPaths bypass the generic mutation gate. Most only read;
-// Session and agent-token endpoints mutate process-local authentication state.
+// Sessions are process-local. Agent tokens must remain revocable during sync.
 // Google OAuth endpoints manage pending authorization under their own mutex and
 // write token files without changing the archive. They remain available during
 // archive work. Verify is NOT exempt: its subprocess opens the store read-write

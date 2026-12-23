@@ -1,6 +1,8 @@
 package agentgrant
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -25,7 +27,7 @@ func TestExpiredGrantsRemainManageable(t *testing.T) {
 		requirements.Len(listed, 1, "expired grants must remain visible to the owner")
 		assertions.Equal(id, listed[0].ID)
 		assertions.True(listed[0].ExpiresAt.Before(time.Now()))
-		requirements.True(registry.Revoke(id))
+		requirements.NoError(registry.Revoke(t.Context(), id))
 		assertions.Empty(registry.List())
 	})
 }
@@ -167,17 +169,15 @@ func TestRegistryLifecycle(t *testing.T) {
 		_, ok := r.Lookup(secret)
 		assert.True(ok)
 
-		revoked := r.Revoke(id)
-		assert.True(revoked)
+		require.NoError(t, r.Revoke(t.Context(), id))
 
 		_, ok = r.Lookup(secret)
 		assert.False(ok)
 	})
 
-	t.Run("Revoke nonexistent ID returns false", func(t *testing.T) {
+	t.Run("Revoke nonexistent ID succeeds", func(t *testing.T) {
 		r := NewRegistry()
-		revoked := r.Revoke("nonexistent-id")
-		assert.False(t, revoked)
+		assert.NoError(t, r.Revoke(t.Context(), "nonexistent-id"))
 	})
 
 	t.Run("Lookup with wrong secret returns false", func(t *testing.T) {
@@ -293,4 +293,38 @@ func TestGrantWithNoSenderKeysHasNoSenderAuthority(t *testing.T) {
 		Sources:     []SourceRef{{Type: "imap", Identifier: "imap://alice@example.com"}},
 	}
 	assert.False(t, g.AllowsSender(PermissionDraftCreate, SourceRef{Type: "imap", Identifier: "imap://alice@example.com"}, "alice@example.com"))
+}
+
+type grantStore struct {
+	rows    []Record
+	deleted []string
+}
+
+func (s *grantStore) ListAgentGrants(context.Context) ([]Record, error) { return s.rows, nil }
+func (s *grantStore) SaveAgentGrant(context.Context, Record) error      { return errors.New("save failed") }
+func (s *grantStore) DeleteAgentGrant(_ context.Context, id string) error {
+	s.deleted = append(s.deleted, id)
+	return nil
+}
+
+func TestPersistentRegistry(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := NewRegistry()
+	perms := []Permission{PermissionSearchRead}
+	sources := []SourceRef{{ID: 1, Type: "imap", Identifier: "reader@example.test"}}
+	st := &grantStore{rows: []Record{{Grant: Grant{ID: "expired", ExpiresAt: time.Now().Add(-time.Hour)}}}}
+	for _, store := range []*grantStore{nil, st} {
+		if store != nil {
+			require.NoError(t, r.Load(ctx, store))
+		}
+		_, secret, _, err := r.IssuePersisted(ctx, "reader", perms, sources, time.Time{})
+		require.ErrorIs(t, err, ErrPersist)
+		assert.Empty(t, secret)
+		assert.Empty(t, r.List())
+	}
+	id, _, _, err := r.Issue("reader", perms, sources, time.Time{})
+	require.NoError(t, err)
+	require.NoError(t, r.Revoke(ctx, id))
+	assert.Equal(t, []string{"expired"}, st.deleted)
 }

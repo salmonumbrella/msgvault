@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/syncalert"
+	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/vector"
 )
 
@@ -863,4 +864,73 @@ func TestAgentTokenIncomingSendersIndependentOfDraftIdentities(t *testing.T) {
 			}
 		})
 	}
+}
+
+type retryGrantStore struct {
+	*store.Store
+	failDelete bool
+}
+
+func (s *retryGrantStore) DeleteAgentGrant(ctx context.Context, id string) error {
+	if s.failDelete {
+		return errors.New("delete failed")
+	}
+	return s.Store.DeleteAgentGrant(ctx, id)
+}
+
+func TestAgentTokenPersistence(t *testing.T) {
+	t.Parallel()
+	st := &retryGrantStore{Store: testutil.NewTestStore(t)}
+	gate := NewSerialOperationGate()
+	start := func() *Server {
+		srv := NewServerWithOptions(ServerOptions{
+			Config:          &config.Config{Server: config.ServerConfig{APIKey: agentTokenTestAPIKey, AgentAccess: true}},
+			Store:           &stubSourceStore{src: &store.Source{ID: 1, SourceType: "imap", Identifier: "alice@example.com"}},
+			AgentGrantStore: st, Logger: testLogger(), Scheduler: newMockScheduler(), OperationGate: gate,
+		})
+		t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+		return srv
+	}
+	srv := start()
+	request := func(method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, agentTokensPath+path, strings.NewReader(body))
+		req.Header.Set("X-Api-Key", agentTokenTestAPIKey)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, req)
+		require.Equal(t, status, w.Code, w.Body.String())
+		return w
+	}
+	release, ok := gate.BeginLabeledWorkContext(t.Context(), "sync")
+	require.True(t, ok)
+	defer release()
+	issue := func(extra string) agentTokenIssueResponse {
+		w := request(http.MethodPost, "", `{"label":"reader","permissions":["message.read"],"source_ids":[1],"incoming_senders":{"1":["codes@example.test"]}`+extra+"}", 201)
+		var issued agentTokenIssueResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &issued))
+		return issued
+	}
+	temp := issue("")
+	saved := issue(`,"persist":true`)
+	assert.True(t, saved.Persisted)
+	assert.False(t, temp.Persisted)
+	original, ok := srv.agentGrants.Lookup(saved.Secret)
+	require.True(t, ok)
+	srv = start()
+	_, ok = srv.agentGrants.Lookup(temp.Secret)
+	assert.False(t, ok)
+	loaded, ok := srv.agentGrants.Lookup(saved.Secret)
+	require.True(t, ok)
+	assert.Equal(t, original.Sources, loaded.Sources)
+	assert.Equal(t, original.Permissions, loaded.Permissions)
+	st.failDelete = true
+	request(http.MethodDelete, "/"+saved.ID, "", 500)
+	_, ok = srv.agentGrants.Lookup(saved.Secret)
+	assert.False(t, ok)
+	st.failDelete = false
+	request(http.MethodDelete, "/"+saved.ID, "", 204)
+	srv = start()
+	_, ok = srv.agentGrants.Lookup(saved.Secret)
+	assert.False(t, ok)
 }

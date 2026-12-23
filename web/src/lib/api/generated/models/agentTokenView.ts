@@ -9,6 +9,7 @@ export interface AgentTokenView {
   id: string;
   label: string;
   permissions: string[];
+  persisted: boolean;
   sources: AgentTokenSourceView[];
   [key: string]: unknown;
 }

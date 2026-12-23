@@ -233,7 +233,9 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.88.0**.
+it is separate from the binary release version. The current schema is **5.121.0**.
+
+Schema 5.121.0 adds `persist` to agent token issuance and `persisted` to grant responses.
 
 Schema 5.118.0 adds `needs_sign_in` to source status and `POST /api/v1/mail-sign-in/reconnect` and `POST /api/v1/mail-sign-in/callback`, which [reconnect a Gmail source](#mail-sign-in).
 
@@ -4344,10 +4346,14 @@ filenames in metadata and download headers. Parent bodies and attachment
 metadata load in batches, so a shared hash can be checked across more than
 32,766 messages.
 
-Because agent grants live in daemon memory, tokens issued before an upgrade
-stop working when the daemon restarts. Replacement tokens with the same
-permissions see masked verification messages and the attachment refusals above
-unless you include `verification.read` in the grant.
+By default, restarting the daemon invalidates agent tokens. Send `"persist": true`
+to `POST /api/v1/agent-tokens` to save the grant and its secret’s SHA-256 digest
+in the archive. Switching archives leaves saved grants behind. Restoring an
+older backup can restore revoked grants. Rotating `api_key` does not revoke saved grants.
+Disabling agent access keeps them for when you enable it again.
+
+Both temporary and saved grants see masked verification messages and the
+attachment refusals above unless you include `verification.read`.
 
 A cue can precede its value by up to 60 runes, including blank lines, and a
 period can end the cue line or separate the cue from a code ending the same

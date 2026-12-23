@@ -9,6 +9,7 @@ export interface AgentTokenIssueRequest {
   incoming_senders?: AgentTokenIssueRequestIncomingSenders;
   label: string;
   permissions: string[];
+  persist?: boolean;
   sender_selections?: AgentTokenIssueRequestSenderSelections;
   source_ids: number[];
 }

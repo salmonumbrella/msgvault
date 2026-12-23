@@ -16,6 +16,7 @@ import (
 
 var (
 	agentTokenExpires         string
+	agentTokenPersist         bool
 	agentTokenLabel           string
 	agentTokenPermissions     []string
 	agentTokenSourceIDs       string // comma-separated source IDs
@@ -31,8 +32,8 @@ var agentTokenCmd = &cobra.Command{
 		"Agent tokens allow delegated callers (e.g. AI agents) to perform a\n" +
 		"limited set of operations on behalf of the archive owner without\n" +
 		"exposing the full owner API key. Each token declares the permissions\n" +
-		"and source IDs it may access. A grant is valid until revoked or until\n" +
-		"its optional expiry, or until the daemon restarts.\n\n" +
+		"and source IDs it may access. Grants end on revocation or expiry.\n" +
+		"Only grants issued with --persist survive a daemon restart.\n\n" +
 		"Requires agent_access = true and api_key to be set in config.toml.",
 }
 
@@ -64,7 +65,7 @@ var agentTokenIssueCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		result, err := client.IssueAgentToken(cmd.Context(), agentTokenLabel, agentTokenPermissions, sourceIDs, senderSelections, incomingSenders, expires)
+		result, err := client.IssueAgentToken(cmd.Context(), agentTokenLabel, agentTokenPermissions, sourceIDs, senderSelections, incomingSenders, expires, agentTokenPersist)
 		if err != nil {
 			return err
 		}
@@ -170,7 +171,11 @@ func printAgentTokenIssueResult(cmd *cobra.Command, r *generated.AgentTokenIssue
 		_, _ = fmt.Fprintf(w, "Sources:     %s\n", strings.Join(parts, ", "))
 	}
 	_, _ = fmt.Fprintf(w, "Created:     %s\n", r.CreatedAt.Format(time.RFC3339))
-	if r.ExpiresAt != nil {
+	if r.Persisted && r.ExpiresAt != nil {
+		_, _ = fmt.Fprintf(w, "Valid until: %s or revocation\n", r.ExpiresAt.Format(time.RFC3339))
+	} else if r.Persisted {
+		_, _ = fmt.Fprintln(w, "Valid until: revoked")
+	} else if r.ExpiresAt != nil {
 		_, _ = fmt.Fprintf(w, "Valid until: %s, revocation, or daemon restart\n", r.ExpiresAt.Format(time.RFC3339))
 	} else {
 		_, _ = fmt.Fprintf(w, "Valid until: revoked or daemon restart\n")
@@ -187,7 +192,7 @@ func printAgentTokenList(cmd *cobra.Command, tokens []generated.AgentTokenView) 
 		return
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ID\tLABEL\tPERMISSIONS\tSOURCES\tCREATED\tEXPIRES")
+	_, _ = fmt.Fprintln(tw, "ID\tLABEL\tPERMISSIONS\tSOURCES\tCREATED\tEXPIRES\tPERSISTED")
 	for _, t := range tokens {
 		sourceParts := make([]string, len(t.Sources))
 		for i, s := range t.Sources {
@@ -196,13 +201,18 @@ func printAgentTokenList(cmd *cobra.Command, tokens []generated.AgentTokenView) 
 				sourceParts[i] += "[incoming senders: " + strings.Join(s.IncomingSenders, ",") + "]"
 			}
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+		persisted := "no"
+		if t.Persisted {
+			persisted = "yes"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			t.ID,
 			t.Label,
 			strings.Join(t.Permissions, ","),
 			strings.Join(sourceParts, ";"),
 			t.CreatedAt.Format(time.RFC3339),
 			agentExpiryLabel(t.ExpiresAt),
+			persisted,
 		)
 	}
 	_ = tw.Flush()
@@ -212,6 +222,7 @@ func init() {
 	rootCmd.AddCommand(agentTokenCmd)
 	agentTokenCmd.AddCommand(agentTokenIssueCmd, agentTokenListCmd, agentTokenRevokeCmd)
 
+	agentTokenIssueCmd.Flags().BoolVar(&agentTokenPersist, "persist", false, "Keep this grant in the archive across daemon restarts")
 	agentTokenIssueCmd.Flags().StringVar(&agentTokenExpires, "expires", "", "Expiry as RFC3339 timestamp or positive duration (e.g. 24h)")
 	agentTokenIssueCmd.Flags().StringVar(&agentTokenLabel, "label", "",
 		"Human-readable label for the token (required)")

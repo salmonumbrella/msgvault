@@ -584,6 +584,7 @@ type ServerOptions struct {
 	// from the minimal MessageStore so API consumers do not need to implement
 	// unrelated persistence methods.
 	SavedViewStore         SavedViewStore
+	AgentGrantStore        agentgrant.Store
 	Engine                 query.Engine // Optional: query engine for aggregates and TUI support
 	SQLQueryRunner         SQLQueryRunner
 	ArchiveSQLQueryRunner  SQLQueryRunner
@@ -762,7 +763,13 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		sessions:                 newSessionStore(defaultSessionTTL),
 		agentGrants: func() *agentgrant.Registry {
 			if opts.Config != nil && opts.Config.Server.AgentAccess {
-				return agentgrant.NewRegistry()
+				reg := agentgrant.NewRegistry()
+				if opts.AgentGrantStore != nil {
+					if err := reg.Load(importContext, opts.AgentGrantStore); err != nil {
+						opts.Logger.Warn("starting without saved agent grants", "error", err)
+					}
+				}
+				return reg
 			}
 			return nil
 		}(),
