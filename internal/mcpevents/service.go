@@ -739,7 +739,7 @@ func (s *Service) refreshPeople(ctx context.Context) error {
 
 func (s *Service) personParticipants(ctx context.Context, id int64, uid string) ([]int64, error) {
 	person, err := s.store.GetPersonContext(ctx, id)
-	if errors.Is(err, store.ErrPersonNotFound) && uid != "" {
+	if errors.Is(err, store.ErrPersonNotFound) {
 		alias, aliasErr := s.store.ResolveRetiredPersonUIDContext(ctx, uid)
 		if errors.Is(aliasErr, store.ErrPersonUIDAliasNotFound) {
 			return nil, store.ErrPersonNotFound
