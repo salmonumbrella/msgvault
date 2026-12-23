@@ -616,7 +616,7 @@ API returns `409 person_uid_ambiguous`.
 
 ### Beeper chat read state
 
-Starting with API schema 5.121.0, `POST /api/v1/messages/{id}/read` accepts
+Starting with API schema 5.123.0, `POST /api/v1/messages/{id}/read` accepts
 `{"read":true}` to mark a plain Beeper chat read through that archived message.
 Add `"all":true` to include newer messages. Send `{"read":false}` to mark the
 chat unread. Only reads accept `all: true`. Reading may send an irreversible
