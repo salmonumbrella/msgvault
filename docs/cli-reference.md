@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -6608,9 +6608,9 @@ running, the daemon never falls back to another provider after a failure.
 Setup prints a plan, prompts once per hosted provider, writes `config.toml`, and
 prints the remaining commands to run. It onboards a new people-sweep provider
 through the same check and consent gates as `person provider`, while other
-feature-specific consents stay separate. Visual search requires a valid probe
-manifest before setup enables it, and Docbank processes mirrored documents. See
-[Recommended Configuration](usage/recommended-configuration.md).
+feature-specific consents stay separate. Voyage visual search requires a valid
+probe manifest before setup enables it, and Docbank processes mirrored documents.
+See [Recommended Configuration](usage/recommended-configuration.md).
 
 Local people-sweep setup stays pending until you pass `--allow-sensitive`. An
 explicit `--provider` requires `--allow-sensitive=true|false` along with
