@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"go.kenn.io/msgvault/internal/msgraph"
 	"go.kenn.io/msgvault/internal/store"
@@ -12,18 +13,10 @@ import (
 // Changed checks completed folder deltas without consuming any cursor. Cron
 // handles initial walks, new folders and expired links.
 func (c *Client) Changed(ctx context.Context, st *store.Store, sourceID int64) (bool, error) {
-	run, err := st.GetLatestSyncContext(ctx, sourceID, 0)
-	if errors.Is(err, store.ErrSyncRunNotFound) {
-		return false, nil
-	}
+	cursors, err := wakeCursors(ctx, st, sourceID)
 	if err != nil {
 		return false, err
 	}
-	if run.Status != store.SyncStatusCompleted || !run.CursorAfter.Valid {
-		return false, nil
-	}
-	cursors := map[string]string{}
-	mergeCursors(cursors, run.CursorAfter.String)
 	for folder, cursor := range cursors {
 		link, ok := strings.CutPrefix(cursor, categoryDeltaPrefix)
 		if !ok || link == "" || strings.HasPrefix(folder, retryPrefix) {
@@ -41,4 +34,33 @@ func (c *Client) Changed(ctx context.Context, st *store.Store, sourceID int64) (
 		}
 	}
 	return false, nil
+}
+
+// wakeCursors returns the last successful sync's cursors, or none while checks
+// are paused.
+func wakeCursors(ctx context.Context, st *store.Store, sourceID int64) (map[string]string, error) {
+	cursors := map[string]string{}
+	run, err := st.GetLatestSyncContext(ctx, sourceID, 0)
+	if errors.Is(err, store.ErrSyncRunNotFound) {
+		return cursors, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The wait bounds full syncs while a failure persists.
+	if run.Status == store.SyncStatusRunning || run.Status != store.SyncStatusCompleted &&
+		(!run.CompletedAt.Valid || time.Since(run.CompletedAt.Time) < 15*time.Minute) {
+		return cursors, nil
+	}
+	run, err = st.GetLastSuccessfulSyncContext(ctx, sourceID)
+	if errors.Is(err, store.ErrSyncRunNotFound) {
+		return cursors, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if run.CursorAfter.Valid {
+		mergeCursors(cursors, run.CursorAfter.String)
+	}
+	return cursors, nil
 }
