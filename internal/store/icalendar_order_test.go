@@ -148,6 +148,38 @@ func testICalendarCancelledDetailsStamp(t *testing.T) {
 
 func TestICalendarCancellationDetails(t *testing.T) {
 	const organizer = "ORGANIZER:mailto:organizer@example.com"
+	const original = "RECURRENCE-ID:20270110T120000Z"
+	const rule = "RRULE:FREQ=DAILY;COUNT=3"
+	for _, tc := range []struct {
+		name, invitation, cancellation string
+	}{
+		{"moved occurrence", original, original},
+		{"series with exclusion", rule, "EXDATE:20270121T150000Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newRFC822IDBackfillBackendStore(t)
+			source := icsSource(t, st)
+			for _, doc := range [][]byte{
+				calendarDocument("REQUEST", "SEQUENCE:1\r\nDTSTART:20270120T150000Z\r\nDTEND:20270120T160000Z\r\n"+tc.invitation+"\r\n"+organizer),
+				calendarDocument("CANCEL", "SEQUENCE:2\r\nCOMMENT:Refund\r\n"+tc.cancellation+"\r\n"+organizer),
+			} {
+				_, err := importICalendarForTest(t, st, source, doc)
+				require.NoError(t, err)
+			}
+			ids := emailEvents(t, st, source)
+			require.Len(t, ids, 1)
+			metadata, err := st.GetMessageMetadata(ids[0])
+			require.NoError(t, err)
+			var revision calevent.ICSMetadata
+			require.NoError(t, json.Unmarshal([]byte(metadata.String), &revision))
+			assert.Equal(t, "cancelled", revision.Status)
+			assert.Equal(t, "2027-01-20T15:00:00Z", revision.Start)
+			assert.Equal(t, "2027-01-20T16:00:00Z", revision.End)
+			if tc.invitation == rule {
+				assert.Equal(t, []string{rule}, calendarRows(t, st, ids[0])[0].Event.Recurrence)
+			}
+		})
+	}
 	const visit = "SEQUENCE:1\r\nDTSTART:20270110T120000Z\r\nSUMMARY:Westbridge inspection\r\nCOMMENT:Parking\r\nDESCRIPTION:Pay at reception\r\n" + organizer
 	invite := calendarDocument("REQUEST", "DTSTAMP:20270101T120000Z\r\n"+visit)
 	cancel := calendarDocument("CANCEL", "SEQUENCE:2\r\nCOMMENT:Parking\r\nCOMMENT:Refundable\r\nDESCRIPTION:Request reimbursement by Friday\r\n"+organizer)

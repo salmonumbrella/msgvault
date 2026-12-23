@@ -493,6 +493,7 @@ func TestMergeICSCancellation(t *testing.T) {
 		name, invitation, cancellation, want string
 	}{
 		{"matching invitation comment", "COMMENT:Reimbursement", "COMMENT:Reimbursement", "Reimbursement"},
+		{"opposite instructions", "DESCRIPTION:Do not request reimbursement", "DESCRIPTION:request reimbursement", "Do not request reimbursement\nrequest reimbursement"},
 		{"repeated description", "DESCRIPTION:Pay", "DESCRIPTION:Pay\r\nCOMMENT:Refund", "Pay\nRefund"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

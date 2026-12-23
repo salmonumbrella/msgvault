@@ -86,6 +86,11 @@ func DecodeICS(raw, metadata []byte, calendarZone string) (Event, bool, error) {
 	e.ICalUID = c.UID
 	if meta.Status != "" {
 		e.Status = meta.Status
+		if e.Status == "cancelled" && e.Kind == kindException {
+			e.Start, e.End = nil, nil
+			e.StartDate, e.EndDate = "", ""
+			e.AllDay = e.Original.AllDay
+		}
 	}
 	return e, true, nil
 }
@@ -146,11 +151,6 @@ func readStoredICS(raw []byte, zone string, cancelled bool) (ICSComponent, bool,
 			return ICSComponent{}, false, err
 		}
 	}
-	if cancelled && c.Event.Kind == kindException {
-		c.Event.Start, c.Event.End = nil, nil
-		c.Event.StartDate, c.Event.EndDate = "", ""
-		c.Event.AllDay = c.Event.Original.AllDay
-	}
 	return c, waiting, nil
 }
 
@@ -161,9 +161,9 @@ func (c *ICSComponent) overlay(next ICSComponent) error {
 	if strings.TrimSpace(next.Location) != "" {
 		c.Location = next.Location
 	}
-	if d, had := strings.TrimSpace(next.Description), strings.TrimSpace(c.Description); d != had && strings.Contains(d, had) {
+	if d, had := strings.TrimSpace(next.Description), strings.TrimSpace(c.Description); d != had && strings.Contains("\n"+d+"\n", "\n"+had+"\n") {
 		c.Description = d
-	} else if !strings.Contains(had, d) {
+	} else if !strings.Contains("\n"+had+"\n", "\n"+d+"\n") {
 		c.Description = strings.TrimSpace(c.Description + "\n" + d)
 	}
 	e, n := &c.Event, next.Event
@@ -188,7 +188,7 @@ func (c *ICSComponent) overlay(next ICSComponent) error {
 		e.StartDate, e.EndDate = n.StartDate, n.EndDate
 		e.EventTimeZone, e.CalendarTimeZone = n.EventTimeZone, n.CalendarTimeZone
 	}
-	if len(n.Recurrence) > 0 {
+	if len(e.Recurrence) == 0 {
 		e.Recurrence, e.Kind, e.SeriesProviderID = n.Recurrence, n.Kind, n.SeriesProviderID
 	}
 	existing, seen := len(e.Attendees), make(map[string]bool)
