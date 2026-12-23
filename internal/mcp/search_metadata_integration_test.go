@@ -274,7 +274,7 @@ func TestKeywordSearchAttachmentCountsThroughDaemon(t *testing.T) {
 		want[id] = count
 		require.NoError(t, f.Store.UpsertMessageBody(id, body, sql.NullString{}))
 	}
-	deleted := f.NewMessage().WithSourceMessageID("deleted").WithSubject("Sample").WithSentAt(sentAt.Add(time.Hour)).Create(t, f.Store)
+	deleted := f.NewMessage().WithSourceMessageID("deleted").WithSubject("Seaglass").WithSentAt(sentAt.Add(time.Hour)).Create(t, f.Store)
 	require.NoError(t, f.Store.UpsertMessageBody(deleted, body, sql.NullString{}))
 	_, err := f.Store.BackfillFTS(nil)
 	require.NoError(t, err)
@@ -290,9 +290,7 @@ func TestKeywordSearchAttachmentCountsThroughDaemon(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := runTool[paginatedSearchMessages](t, tc.name, tc.handler, map[string]any{"query": "seaglass", "limit": float64(len(want))})
-			if tc.name == ToolSearchMessageBodies {
-				assert.False(t, result.HasMore)
-			}
+			assert.False(t, result.HasMore)
 			require.Len(t, result.Data, len(want))
 			counts := make(map[int64]int)
 			for _, hit := range result.Data {

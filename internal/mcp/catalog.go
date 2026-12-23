@@ -606,7 +606,7 @@ const (
 		"Full-text message search accepts a standalone unquoted | between complete alternatives for OR; other modes read pipes as text."
 	searchMetadataFreeTextDoc = "Free text matches subject, snippet, and sender/recipient metadata only (not bodies). " +
 		"Use search_message_bodies for body keywords or semantic_search_messages for vector/hybrid search."
-	searchMetadataPaginationDoc = "Results are ordered newest-first (by sent date); there is no sort parameter — " +
+	searchMetadataPaginationDoc = "Results are newest-first and exclude messages deleted from their source; " +
 		"use before:/after: to scope a date range. " +
 		"Paginate with offset/limit (default limit 20, max 50). " +
 		"Response: data, total, returned, offset, has_more."
@@ -682,7 +682,6 @@ func searchMessageBodiesDefinition(_ *handlers) toolDefinition {
 	return readDefinition(
 		ToolSearchMessageBodies,
 		searchIntro+
-			"Results are ordered newest-first (by sent date). "+
 			"Messages deleted from their source are excluded. "+
 			"Paginate with offset/limit (default limit 20, max 50). Response: data, returned, offset, has_more. "+
 			"Body search does not return a total; use has_more to detect more pages. "+
