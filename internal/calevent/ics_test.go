@@ -488,4 +488,22 @@ func TestMergeICSCancellation(t *testing.T) {
 	assert.Len(t, c.Event.Attendees, 4)
 	_, err = ParseICS(c.Raw, "", "")
 	require.ErrorContains(t, err, "trailing content")
+
+	for _, tc := range []struct {
+		name, invitation, cancellation, want string
+	}{
+		{"matching invitation comment", "COMMENT:Reimbursement", "COMMENT:Reimbursement", "Reimbursement"},
+		{"repeated description", "DESCRIPTION:Pay", "DESCRIPTION:Pay\r\nCOMMENT:Refund", "Pay\nRefund"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const event = "\r\nBEGIN:VEVENT\r\nUID:invite@example.com\r\n"
+			const end = "\r\nEND:VEVENT\r\nEND:VCALENDAR"
+			invite := []byte("BEGIN:VCALENDAR\r\nMETHOD:REQUEST" + event + "DTSTART:20270110T120000Z\r\n" + tc.invitation + end)
+			cancel := []byte("BEGIN:VCALENDAR\r\nMETHOD:CANCEL" + event + tc.cancellation + end)
+			merged, err := MergeICSCancellation(invite, cancel, false, 4096)
+			require.NoError(t, err)
+			require.NotNil(t, merged.Raw)
+			assert.Equal(t, tc.want, merged.Description)
+		})
+	}
 }

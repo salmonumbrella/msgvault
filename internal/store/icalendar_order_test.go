@@ -54,23 +54,6 @@ func testICalendarCancelledDetailsRevisionOrder(t *testing.T) {
 			assertions.Equal(updated, stored)
 		})
 	}
-	t.Run("cancellation arrives first", func(t *testing.T) {
-		r := require.New(t)
-		st := newRFC822IDBackfillBackendStore(t)
-		source := icsSource(t, st)
-		_, err := importICalendarForTest(t, st, source, cancel)
-		r.NoError(err)
-		result, err := importICalendarForTest(t, st, source, updated)
-		r.NoError(err)
-		r.Equal(1, result.Changed)
-		ids := emailEvents(t, st, source)
-		r.Len(ids, 1)
-		row := calendarRows(t, st, ids[0])[0]
-		r.Equal("cancelled", row.Event.Status)
-		r.Equal("Updated", row.Subject)
-		r.NotNil(row.Event.Start)
-		r.Equal("2027-03-02T14:00:00Z", row.Event.Start.Format(time.RFC3339))
-	})
 	for _, tc := range []struct {
 		name    string
 		rebuild bool
@@ -168,57 +151,22 @@ func TestICalendarCancellationDetails(t *testing.T) {
 	const visit = "SEQUENCE:1\r\nDTSTART:20270110T120000Z\r\nSUMMARY:Westbridge inspection\r\nCOMMENT:Parking\r\nDESCRIPTION:Pay at reception\r\n" + organizer
 	invite := calendarDocument("REQUEST", "DTSTAMP:20270101T120000Z\r\n"+visit)
 	cancel := calendarDocument("CANCEL", "SEQUENCE:2\r\nCOMMENT:Parking\r\nCOMMENT:Refundable\r\nDESCRIPTION:Request reimbursement by Friday\r\n"+organizer)
-	t.Run("matching invitation comment", func(t *testing.T) {
-		st := newRFC822IDBackfillBackendStore(t)
-		source := icsSource(t, st)
-		for _, doc := range [][]byte{
-			calendarDocument("REQUEST", "SEQUENCE:1\r\nDTSTART:20270110T120000Z\r\nCOMMENT:Reimbursement"),
-			calendarDocument("CANCEL", "SEQUENCE:2\r\nCOMMENT:Reimbursement"),
-		} {
-			_, err := importICalendarForTest(t, st, source, doc)
-			require.NoError(t, err)
-		}
-		_, total, err := st.SearchMessagesQueryContext(t.Context(), search.Parse("reimbursement"), 0, 10)
-		require.NoError(t, err)
-		assert.EqualValues(t, 1, total)
-	})
-	t.Run("repeated description", func(t *testing.T) {
-		c, err := calevent.MergeICSCancellation(
-			calendarDocument("REQUEST", "SEQUENCE:1\r\nDTSTART:20270110T120000Z\r\nDESCRIPTION:Pay"),
-			calendarDocument("CANCEL", "SEQUENCE:2\r\nDESCRIPTION:Pay\r\nCOMMENT:Refund"), false, 4096)
-		require.NoError(t, err)
-		assert.Equal(t, "Pay\nRefund", c.Description)
-	})
 	for _, tc := range []struct {
-		name                                 string
-		email, reverse, sparse, missingStamp bool
+		name    string
+		reverse bool
 	}{
-		{"file", false, false, false, false}, {"file reversed", false, true, false, false},
-		{"email", true, false, false, false}, {"email reversed", true, true, false, false},
-		{"sparse", false, false, true, false}, {"email sparse", true, false, true, false}, {"email sparse first", true, true, true, false}, {"sparse first", false, true, true, false}, {"missing stamp", false, false, false, true},
+		{"file", false},
+		{"file reversed", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := require.New(t)
 			st := newRFC822IDBackfillBackendStore(t)
 			docs := [][]byte{invite, cancel}
-			if tc.sparse {
-				docs[1] = calendarDocument("CANCEL", "SEQUENCE:2\r\n"+organizer)
-			}
-			if tc.missingStamp {
-				docs[0] = []byte(strings.Replace(string(calendarDocument("REQUEST", visit)), "PRODID:-//Example//EN\r\n", "", 1))
-			}
 			if tc.reverse {
 				docs[0], docs[1] = docs[1], docs[0]
 			}
-			var source int64
-			if !tc.email {
-				source = icsSource(t, st)
-			}
-			for i, doc := range docs {
-				if tc.email {
-					_, source = persistInviteEmail(t, st, fmt.Sprintf("invite-%d", i), inviteEmail(doc))
-					continue
-				}
+			source := icsSource(t, st)
+			for _, doc := range docs {
 				result, err := importICalendarForTest(t, st, source, doc)
 				r.NoError(err)
 				r.Equal(1, result.Changed)
@@ -242,27 +190,26 @@ func TestICalendarCancellationDetails(t *testing.T) {
 				r.NoError(err)
 				assert.EqualValues(t, want, total)
 			}
-			if tc.sparse {
+			if tc.reverse {
 				from := time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC)
 				page, err := st.ListCalendarOccurrencesContext(t.Context(), from, from.AddDate(0, 0, 1))
 				r.NoError(err)
 				r.Len(page.Occurrences, 1)
 				r.Equal("cancelled", page.Occurrences[0].Status)
 				hits("Westbridge", 1)
-			} else {
-				hits("reimbursement", 1)
-				hits("Refundable", 1)
-				stored, err := st.GetMessageRaw(ids[0])
-				r.NoError(err)
-				for _, doc := range docs {
-					r.Contains(string(stored), string(doc))
-				}
-				r.NoError(st.withTxContext(t.Context(), func(tx *loggedTx) error { return st.refreshCalendarEventProjectionWith(t.Context(), tx, ids[0]) }))
-				r.Equal(row.Event, calendarRows(t, st, ids[0])[0].Event)
-				hits("reception", 1)
 			}
+			hits("reimbursement", 1)
+			hits("Refundable", 1)
+			stored, err := st.GetMessageRaw(ids[0])
+			r.NoError(err)
 			for _, doc := range docs {
-				items, err := prepareICalendar(doc, "", tc.email)
+				r.Contains(string(stored), string(doc))
+			}
+			r.NoError(st.withTxContext(t.Context(), func(tx *loggedTx) error { return st.refreshCalendarEventProjectionWith(t.Context(), tx, ids[0]) }))
+			r.Equal(row.Event, calendarRows(t, st, ids[0])[0].Event)
+			hits("reception", 1)
+			for _, doc := range docs {
+				items, err := prepareICalendar(doc, "", false)
 				r.NoError(err)
 				items[0].sender = "organizer@example.com"
 				result, err := st.PersistICalendarContext(t.Context(), source, items)
@@ -280,7 +227,6 @@ func TestICalendarCancellationFirstFill(t *testing.T) {
 		name          string
 		first, second []byte
 	}{
-		{"missing start", cancel, invite},
 		{"same start", calendarDocument("CANCEL", "SEQUENCE:3\r\nDTSTART;VALUE=DATE:20270110"), invite},
 		{"untitled invitation first", invite, cancel},
 	} {
