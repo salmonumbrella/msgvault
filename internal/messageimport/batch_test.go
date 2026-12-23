@@ -248,3 +248,12 @@ func TestImportFileSenderPhoneSupportGoesWithItsSource(t *testing.T) {
 	require.Equal(BatchResult{Created: 1}, result)
 	assert.True(t, phoneSupported(), "the file's source supports the number it supplied")
 }
+
+func TestImportFileRejectsHTMLWithText(t *testing.T) {
+	line := strings.Replace(batchLine("chat-a", "a-1", "plain", ""), `"body_text"`, `"body_html": "<p>HTML</p>", "body_text"`, 1)
+	result, skipped, err := importLines(t, testutil.NewTestStore(t), line)
+	require.NoError(t, err)
+	assert.Equal(t, BatchResult{Invalid: 1}, result)
+	require.Len(t, skipped, 1)
+	assert.ErrorContains(t, skipped[0].err, "mutually exclusive")
+}

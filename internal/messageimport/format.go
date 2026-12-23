@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"html"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.kenn.io/msgvault/internal/mailrecords"
 	"go.kenn.io/msgvault/internal/mime"
@@ -98,6 +100,18 @@ func buildMessageSnapshot(platform, sourceIdentifier string, req NormalizedReque
 	}, nil
 }
 
+// addsWords reports whether text has a word that supplied lacks, so that an
+// article published as both HTML and plain text is stored once.
+func addsWords(text, supplied string) bool {
+	notWord := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }
+	have := map[string]bool{}
+	for _, word := range strings.FieldsFunc(strings.ToLower(supplied), notWord) {
+		have[word] = true
+	}
+	return slices.ContainsFunc(strings.FieldsFunc(strings.ToLower(text), notWord),
+		func(word string) bool { return !have[word] })
+}
+
 // renderBodies returns the stored plain-text body and, for HTML messages,
 // the HTML body. Markdown is stored as text. The message URL ends both, so
 // readers can open the original and search can find it.
@@ -105,8 +119,12 @@ func renderBodies(body string, format BodyFormat, suppliedText, messageURL strin
 	text, htmlBody := body, ""
 	if format == BodyFormatHTML {
 		text, htmlBody = suppliedText, body
-		if text == "" {
-			text = mime.StripHTML(body)
+		stripped := mime.StripHTML(body)
+		switch {
+		case text == "":
+			text = stripped
+		case addsWords(stripped, text):
+			text += "\n\n" + stripped
 		}
 	}
 	if messageURL == "" {
