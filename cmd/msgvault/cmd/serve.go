@@ -3948,6 +3948,10 @@ func (a *storeAPIAdapter) GetPersonContext(ctx context.Context, id int64) (*stor
 	return a.store.GetPersonContext(ctx, id)
 }
 
+func (a *storeAPIAdapter) ScopedPersonContext(ctx context.Context, id int64) (*store.Person, error) {
+	return a.store.ScopedPersonContext(ctx, id)
+}
+
 func (a *storeAPIAdapter) GetPersonByUIDContext(ctx context.Context, uid string) (*store.Person, error) {
 	return a.store.GetPersonByUIDContext(ctx, uid)
 }

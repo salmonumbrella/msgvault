@@ -571,35 +571,7 @@ func (s *Store) GetPerson(id int64) (*Person, error) {
 	return s.GetPersonContext(context.Background(), id)
 }
 
-// GetPersonContext returns the full person. Under a restricted source scope it
-// returns only the ID and the participant bindings with live evidence in the
-// granted sources, withholding revision, timestamps and UID, and returns
-// ErrPersonNotFound when no binding qualifies.
 func (s *Store) GetPersonContext(ctx context.Context, id int64) (*Person, error) {
-	if sourcescope.Restricted(ctx) {
-		where, args := liveParticipantInSourcesWhere("pp.participant_id", sourcescope.IDs(ctx))
-		rows, err := ReadDBContext(ctx, s.db.DB).QueryContext(ctx, s.Rebind(`SELECT pp.participant_id
-            FROM person_participants pp WHERE pp.person_id=? AND `+where+` ORDER BY pp.participant_id`), append([]any{id}, args...)...)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = rows.Close() }()
-		person := &Person{ID: id}
-		for rows.Next() {
-			var pid int64
-			if err := rows.Scan(&pid); err != nil {
-				return nil, err
-			}
-			person.ParticipantIDs = append(person.ParticipantIDs, pid)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-		if len(person.ParticipantIDs) == 0 {
-			return nil, ErrPersonNotFound
-		}
-		return person, nil
-	}
 	var person *Person
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		var err error
@@ -608,6 +580,35 @@ func (s *Store) GetPersonContext(ctx context.Context, id int64) (*Person, error)
 	})
 	if err != nil {
 		return nil, err
+	}
+	return person, nil
+}
+
+// ScopedPersonContext is the person.read view of a person: its ID and the
+// participant bindings with live evidence in the context's granted sources,
+// withholding revision, timestamps and UID. It returns ErrPersonNotFound when
+// no binding qualifies, including when the context carries no source scope.
+func (s *Store) ScopedPersonContext(ctx context.Context, id int64) (*Person, error) {
+	where, args := liveParticipantInSourcesWhere("pp.participant_id", sourcescope.IDs(ctx))
+	rows, err := ReadDBContext(ctx, s.db.DB).QueryContext(ctx, s.Rebind(`SELECT pp.participant_id
+            FROM person_participants pp WHERE pp.person_id=? AND `+where+` ORDER BY pp.participant_id`), append([]any{id}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	person := &Person{ID: id}
+	for rows.Next() {
+		var pid int64
+		if err := rows.Scan(&pid); err != nil {
+			return nil, err
+		}
+		person.ParticipantIDs = append(person.ParticipantIDs, pid)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(person.ParticipantIDs) == 0 {
+		return nil, ErrPersonNotFound
 	}
 	return person, nil
 }

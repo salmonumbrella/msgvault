@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/sourcescope"
+	"go.kenn.io/msgvault/internal/store"
 )
 
 var _ api.PersonIdentityStore = (*storeAPIAdapter)(nil)
@@ -16,13 +18,9 @@ var _ api.PersonIdentityStore = (*storeAPIAdapter)(nil)
 func (a *storeAPIAdapter) ListPersonIdentitiesContext(
 	ctx context.Context, personID int64,
 ) ([]api.PersonIdentity, error) {
-	person, err := a.store.GetPersonContext(ctx, personID)
+	identity, err := a.personIdentityContext(ctx, personID)
 	if err != nil {
-		return nil, fmt.Errorf("load person %d: %w", personID, err)
-	}
-	identity, err := a.store.GetParticipantIdentityContext(ctx, person.ParticipantIDs)
-	if err != nil {
-		return nil, fmt.Errorf("load identities for person %d: %w", personID, err)
+		return nil, err
 	}
 	rows := make([]api.PersonIdentity, 0)
 	supported := make(map[string]bool)
@@ -60,4 +58,23 @@ func (a *storeAPIAdapter) ListPersonIdentitiesContext(
 		add(identifier.Type, identifier.Value)
 	}
 	return rows, nil
+}
+
+// personIdentityContext reads the person.read view under a request source
+// scope (person.read is the only delegated grant for this route) and the
+// owner's full identity context otherwise.
+func (a *storeAPIAdapter) personIdentityContext(ctx context.Context, personID int64) (*store.ParticipantIdentityContext, error) {
+	getPerson, getIdentity := a.store.GetPersonContext, a.store.GetParticipantIdentityContext
+	if sourcescope.Restricted(ctx) {
+		getPerson, getIdentity = a.store.ScopedPersonContext, a.store.ScopedParticipantIdentityContext
+	}
+	person, err := getPerson(ctx, personID)
+	if err != nil {
+		return nil, fmt.Errorf("load person %d: %w", personID, err)
+	}
+	identity, err := getIdentity(ctx, person.ParticipantIDs)
+	if err != nil {
+		return nil, fmt.Errorf("load identities for person %d: %w", personID, err)
+	}
+	return identity, nil
 }

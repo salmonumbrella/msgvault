@@ -35,6 +35,8 @@ type PersonProfileStore interface {
 		ctx context.Context, participantID int64, displayName *string,
 	) (*store.Person, bool, error)
 	GetPersonContext(ctx context.Context, id int64) (*store.Person, error)
+	// ScopedPersonContext is the person.read view under the request's source scope.
+	ScopedPersonContext(ctx context.Context, id int64) (*store.Person, error)
 	GetPersonByUIDContext(ctx context.Context, uid string) (*store.Person, error)
 	ListPersonsContext(ctx context.Context) ([]store.Person, error)
 	DirectoryPeoplePageContext(ctx context.Context, query store.DirectoryPeopleQuery) (*store.DirectoryPeoplePage, error)
@@ -325,18 +327,29 @@ func (s *Server) handleGetPersonProfile(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if sourcescope.Restricted(r.Context()) {
+		s.writeScopedPerson(w, r, profiles, id)
+		return
+	}
 	person, err := profiles.GetPersonContext(r.Context(), id)
 	if err != nil {
 		s.writePersonError(w, err)
 		return
 	}
-	if sourcescope.Restricted(r.Context()) {
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, person)
-		return
-	}
 	s.fillPersonSenderCeiling(r.Context(), person)
 	writePerson(w, http.StatusOK, person)
+}
+
+// writeScopedPerson answers a person.read profile read with only the bindings
+// the request's granted sources show, uncached and without an ETag.
+func (s *Server) writeScopedPerson(w http.ResponseWriter, r *http.Request, profiles PersonProfileStore, id int64) {
+	person, err := profiles.ScopedPersonContext(r.Context(), id)
+	if err != nil {
+		s.writePersonError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, person)
 }
 
 func (s *Server) handleGetPersonByUID(w http.ResponseWriter, r *http.Request) {

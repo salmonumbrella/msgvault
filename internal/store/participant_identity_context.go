@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.kenn.io/msgvault/internal/beeperidentity"
@@ -67,6 +68,26 @@ func (s *Store) GetFullParticipantIdentityContext(
 	return s.getParticipantIdentityContext(ctx, ReadDBContext(ctx, s.db.DB), participantIDs, true, true)
 }
 
+// ScopedParticipantIdentityContext is the person.read view of identities: only
+// the email, phone and identifier values the context's granted sources
+// observed, with no members or links. Without a source scope it returns none.
+func (s *Store) ScopedParticipantIdentityContext(
+	ctx context.Context, participantIDs []int64,
+) (*ParticipantIdentityContext, error) {
+	result := &ParticipantIdentityContext{}
+	reader := ReadDBContext(ctx, s.db.DB)
+	for chunk := range slices.Chunk(participantIDs, 300) { // below SQLite's older 999-placeholder limit
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		if err := s.readScopedIdentifiers(ctx, reader, &result.Identifiers, placeholders(len(chunk)), args); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
 // presentParticipantIdentifiers hides opaque Beeper display text in a read copy.
 // Raw type and value keep the stored identity.
 func presentParticipantIdentifiers(identifiers []ParticipantIdentifierContext) {
@@ -104,12 +125,6 @@ func (s *Store) getParticipantIdentityContext(ctx context.Context, reader SQLRea
 			args[i] = id
 		}
 		in := placeholders(len(chunk))
-		if sourcescope.Restricted(ctx) {
-			if err := s.readScopedIdentifiers(ctx, reader, &result.Identifiers, in, args); err != nil {
-				return nil, err
-			}
-			continue
-		}
 		if err := s.readParticipantIdentityMembers(ctx, reader, &result.Members, in, args, policyFilter); err != nil {
 			return nil, err
 		}

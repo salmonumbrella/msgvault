@@ -78,7 +78,7 @@ END:VCARD
 	requirements.NoError(err)
 	_, err = client.Import(ctx, st, source.ID)
 	requirements.NoError(err)
-	visible, err := st.GetFullParticipantIdentityContext(sourcescope.WithSourceIDs(ctx, []int64{source.ID}), []int64{participantID})
+	visible, err := st.ScopedParticipantIdentityContext(sourcescope.WithSourceIDs(ctx, []int64{source.ID}), []int64{participantID})
 	requirements.NoError(err)
 	assertions.Contains(visible.Identifiers, store.ParticipantIdentifierContext{ParticipantID: participantID, Type: "phone", Value: contactPhone})
 	_, err = client.Import(ctx, st, source.ID)

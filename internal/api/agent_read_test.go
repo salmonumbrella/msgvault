@@ -1297,6 +1297,38 @@ func TestAgentChangeFeedScopeAndCursor(t *testing.T) {
 	}
 }
 
+// A search.read person filter resolves the whole person, as for the owner, so a
+// person whose only message in the granted source was deleted there still sees
+// that deletion; person.read's live-message rule does not apply to the feed.
+func TestAgentChangeFeedPersonKeepsSourceDeletions(t *testing.T) {
+	requirements := require.New(t)
+	st := testutil.NewTestStore(t)
+	src, id, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "feed@example.test", "removed", "removed feed", "")
+	requirements.NoError(err)
+	sender, err := st.EnsureParticipant("removed-person@example.test", "Removed", "example.test")
+	requirements.NoError(err)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET sender_id=?, deleted_from_source_at=CURRENT_TIMESTAMP WHERE id=?`), sender, id)
+	requirements.NoError(err)
+	setChangesWatermark(t, st, "2020-01-01 00:00:00.000", id)
+	person, _, err := st.CreatePersonFromParticipant(sender)
+	requirements.NoError(err)
+	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner-key", AgentAccess: true}}, Store: st, Logger: testLogger()})
+	t.Cleanup(srv.agentGrants.Close)
+	relaxChangeFeedRateLimit(t, srv)
+	_, token, _, err := srv.agentGrants.Issue("feed", []agentgrant.Permission{agentgrant.PermissionSearchRead}, []agentgrant.SourceRef{{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}}, time.Time{})
+	requirements.NoError(err)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/messages/changes?person_id=%d", person.ID), nil)
+	req.Header.Set(apiprotocol.AgentTokenHeader, token)
+	w := httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, req)
+	requirements.Equal(http.StatusOK, w.Code, w.Body.String())
+	var page ChangesResponse
+	requirements.NoError(json.Unmarshal(w.Body.Bytes(), &page))
+	requirements.Len(page.Messages, 1)
+	assert.Equal(t, id, page.Messages[0].ID)
+	assert.NotNil(t, page.Messages[0].DeletedFromSourceAt)
+}
+
 func TestChangeFeedGrantDigestUsesStableSourceReferences(t *testing.T) {
 	assertions := assert.New(t)
 	a := agentgrant.SourceRef{ID: 1, Type: "gmail", Identifier: "a@example.com", SenderKeys: []string{"old"}}

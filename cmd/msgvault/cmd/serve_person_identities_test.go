@@ -304,7 +304,7 @@ func TestScopedPersonIdentitiesRequireExactSourceEvidence(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.RecordContactObservationContext(ctx, curatedParticipant, store.ParticipantContactObservationInput{SourceID: &granted.ID, AddressKind: store.ContactAddressEmail, OriginalValue: "curated-person@example.test", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
 	require.NoError(t, err)
-	_, err = st.GetPersonContext(sourcescope.WithSourceIDs(ctx, []int64{granted.ID}), curatedPerson.ID)
+	_, err = st.ScopedPersonContext(sourcescope.WithSourceIDs(ctx, []int64{granted.ID}), curatedPerson.ID)
 	require.Error(t, err)
 	rows, err := adapter.ListPersonIdentitiesContext(sourcescope.WithSourceIDs(ctx, []int64{granted.ID}), person.ID)
 	require.NoError(t, err)

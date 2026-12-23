@@ -1244,11 +1244,11 @@ func (s scopedPeopleTestStore) ListPersonIdentitiesContext(ctx context.Context, 
 	if s.identityScope != nil {
 		*s.identityScope = sourcescope.IDs(ctx)
 	}
-	person, err := s.GetPersonContext(ctx, id)
+	person, err := s.ScopedPersonContext(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	values, err := s.GetParticipantIdentityContext(ctx, person.ParticipantIDs)
+	values, err := s.ScopedParticipantIdentityContext(ctx, person.ParticipantIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -1257,6 +1257,24 @@ func (s scopedPeopleTestStore) ListPersonIdentitiesContext(ctx context.Context, 
 		rows = append(rows, PersonIdentity{Kind: v.Type, Value: v.Value})
 	}
 	return rows, nil
+}
+
+// assertScopedDirectoryRowsSchemaValid checks that scoped rows send the
+// schema's required lists as empty arrays, never null, and a plain-string
+// contact_state that carries no owner state.
+func assertScopedDirectoryRowsSchemaValid(t *testing.T, body []byte) {
+	t.Helper()
+	var raw struct {
+		People []map[string]json.RawMessage `json:"people"`
+	}
+	require.NoError(t, json.Unmarshal(body, &raw))
+	require.NotEmpty(t, raw.People)
+	for _, row := range raw.People {
+		for _, field := range []string{"categories", "organizations", "carddav_bindings"} {
+			assert.JSONEq(t, `[]`, string(row[field]), field)
+		}
+		assert.JSONEq(t, `""`, string(row["contact_state"]))
+	}
 }
 
 func TestAgentPersonRead(t *testing.T) {
@@ -1390,6 +1408,7 @@ func TestAgentPersonRead(t *testing.T) {
 		var page DirectoryPeopleResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
 		require.Len(t, page.People, 1)
+		assertScopedDirectoryRowsSchemaValid(t, w.Body.Bytes())
 		row := page.People[0]
 		assert.Equal(t, expected.ID, row.ID)
 		assert.NotContains(t, w.Body.String(), "display_name")

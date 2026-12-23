@@ -402,9 +402,9 @@ incoming senders can't include `person.read`.
   it to a conversation is evidence for the whole source, not for one message,
   so it can still show for a person visible in a granted source after its
   message was deleted at the source or hidden as a duplicate. Phone numbers
-  show only where the import records them, which today is Google Voice. Google
-  Voice takeouts imported with this version include them; re-importing an older
-  takeout adds them and is safe to repeat.
+  show only where the import records them: Google Voice, Beeper, Chatwoot and
+  meeting archives. Google Voice takeouts imported with this version include
+  them; re-importing an older takeout adds them and is safe to repeat.
 
 Both HTTP detail routes return the same 404 for hidden and missing people.
 Saved names, search filters, UID lookups, activity, cadence, tracking and briefs remain
