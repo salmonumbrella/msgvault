@@ -10,7 +10,6 @@ import (
 	"strings"
 	"unicode"
 
-	"go.kenn.io/kit/secretref"
 	"go.kenn.io/msgvault/internal/providercredentials"
 )
 
@@ -43,9 +42,8 @@ func LoadClientWithOverrides(path, home string, overrides RuntimeOverrides) (*Co
 }
 
 type secretSources struct {
-	selectionErr              error
-	inline, file, environment string
-	inlineSet                 bool
+	inline, file, environment  string
+	inlineSet, fileSet, envSet bool
 }
 
 type runtimeCredential struct {
@@ -136,35 +134,27 @@ func (s runtimeConfigState) restore(c *Config) {
 }
 
 func environmentSecret(prefix string) *secretSources {
-	// Kit rejects both names together. Keep the documented inline priority.
-	if value, inline := os.LookupEnv(prefix); inline {
-		return &secretSources{inline: value, inlineSet: true}
-	}
-	ref, err := secretref.FromEnv(prefix)
-	if err != nil {
-		return &secretSources{selectionErr: err}
-	}
-	if ref.File != "" {
-		return &secretSources{file: ref.File}
-	}
-	name, ok := os.LookupEnv(prefix + "_ENV")
-	if !ok {
+	var s secretSources
+	s.inline, s.inlineSet = os.LookupEnv(prefix)
+	s.file, s.fileSet = os.LookupEnv(prefix + "_FILE")
+	s.environment, s.envSet = os.LookupEnv(prefix + "_ENV")
+	if !s.inlineSet && !s.fileSet && !s.envSet {
 		return nil
 	}
-	return &secretSources{environment: name}
+	return &s
 }
 
 func (s *secretSources) resolve() (string, error) {
-	if s.selectionErr != nil {
-		return "", s.selectionErr
-	}
 	if s.inlineSet {
 		if strings.TrimSpace(s.inline) == "" {
 			return "", errors.New("inline credential environment is empty")
 		}
 		return providercredentials.ResolveSecret(s.inline, "", "")
 	}
-	if s.file != "" {
+	if s.fileSet {
+		if s.file == "" {
+			return "", errors.New("credential file environment is empty")
+		}
 		return providercredentials.ReadSecretFile(s.file)
 	}
 	if s.environment == "" {
@@ -283,8 +273,21 @@ func (c *Config) ResolveCredentialPath(path string) string {
 }
 
 // ResolveConnectionSecret reads only the selected credential at point of use.
-func (c *Config) ResolveConnectionSecret(value, file, env string) (string, error) {
-	return providercredentials.ResolveSecret(value, c.ResolveCredentialPath(file), env)
+func (c *Config) ResolveConnectionSecret(label, value, file, env string) (string, error) {
+	secret, err := providercredentials.ResolveSecret(value, c.ResolveCredentialPath(file), env)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", label, err)
+	}
+	return secret, nil
+}
+
+// ResolveAPIToken identifies the configured Fastmail selector in credential errors.
+func (s FastmailSource) ResolveAPIToken(c *Config) (string, error) {
+	label := fmt.Sprintf("[[fastmail]] account %q api_token", s.Account)
+	if s.SourceID > 0 {
+		label = fmt.Sprintf("[[fastmail]] source_id %d api_token", s.SourceID)
+	}
+	return c.ResolveConnectionSecret(label, s.APIToken, s.APITokenFile, s.APITokenEnv)
 }
 
 // HasCredentialSource reports configuration without opening any files.

@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"go.kenn.io/kit/atomicfile"
-	"go.kenn.io/kit/secretref"
 )
 
 const ServerKeyFilename = "server-api-key" // #nosec G101 -- filename, not a credential.
@@ -19,35 +18,21 @@ const maximumSecretBytes = 64 << 10
 
 // ResolveSecret selects an inline value, a mounted file, or a named environment.
 func ResolveSecret(inline, file, environment string) (string, error) {
-	// Select before validation so lower-priority defaults never conflict.
-	var fields secretref.Fields
-	switch {
-	case inline != "":
-		fields.Value = inline
-	case file != "":
-		fields.File = file
-	default:
-		fields.Env = environment
-	}
-	ref, err := secretref.FromFields("credential", fields)
-	if err != nil {
-		return "", fmt.Errorf("select credential source: %w", err)
-	}
-	if ref.Value != "" {
-		value := strings.TrimSpace(ref.Value)
+	if inline != "" {
+		value := strings.TrimSpace(inline)
 		if value == "" {
 			return "", errors.New("inline credential is empty")
 		}
 		return value, nil
 	}
-	if ref.File != "" {
-		return ReadSecretFile(ref.File)
+	if file != "" {
+		return ReadSecretFile(file)
 	}
-	if ref.Env != "" {
-		value, ok := os.LookupEnv(ref.Env)
+	if environment != "" {
+		value, ok := os.LookupEnv(environment)
 		value = strings.TrimSpace(value)
 		if !ok || value == "" {
-			return "", fmt.Errorf("credential environment %q is missing or empty", ref.Env)
+			return "", fmt.Errorf("credential environment %q is missing or empty", environment)
 		}
 		return value, nil
 	}

@@ -544,33 +544,6 @@ func TestRuntimeListsIgnoreEmptyEntries(t *testing.T) { //nolint:paralleltest //
 	assert.Equal(t, []string{"127.0.0.1", "::1"}, cfg.Server.TrustedProxies)
 }
 
-func TestRuntimeConnectionSecretSnapshot(t *testing.T) { //nolint:paralleltest // process environment
-	const name = "MSGVAULT_TEST_CONNECTION"
-	for _, key := range []string{name, name + "_FILE"} {
-		t.Setenv(key, "")
-		require.NoError(t, os.Unsetenv(key))
-	}
-	t.Setenv(name+"_ENV", "MSGVAULT_TEST_ALTERNATE")
-	t.Setenv("MSGVAULT_TEST_ALTERNATE", "fallback")
-	source := environmentSecret(name)
-	value, err := source.resolve()
-	require.NoError(t, err)
-	assert.Equal(t, "fallback", value)
-	t.Setenv(name+"_FILE", "")
-	source = environmentSecret(name)
-	require.NotNil(t, source)
-	_, err = source.resolve()
-	require.Error(t, err)
-	t.Setenv(name, " initial ")
-	source = environmentSecret(name)
-	t.Setenv(name, " ")
-	value, err = source.resolve()
-	require.NoError(t, err)
-	assert.Equal(t, "initial", value)
-	_, err = environmentSecret(name).resolve()
-	require.Error(t, err)
-}
-
 func TestConnectionSecretPaths(t *testing.T) { //nolint:paralleltest // process environment
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")

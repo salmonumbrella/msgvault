@@ -1358,14 +1358,14 @@ project in Kata first, then configure the connection on the daemon:
 [integrations.kata]
 enabled = true
 endpoint = "https://kata.example.com"
-api_key = "replace-with-your-kata-api-key"
+api_key_file = "/etc/msgvault-secrets/kata"
 default_project = "msgvault"
 ```
 
 Restart the msgvault daemon after saving. You can also edit these fields in
 **Settings** and restart afterward. If you change the endpoint to a different
-origin in **Settings**, msgvault clears the saved key unless you supply a
-replacement key in the same save. For containers on a trusted private network,
+origin in **Settings**, msgvault clears the saved key and any file or environment
+reference. You can supply a replacement key in the same save. For containers on a trusted private network,
 set `endpoint = "http://kata:7777"` and `trust_private_network = true`; keep in
 mind that this sends traffic, including your API key, in plaintext over that
 network. Without `trust_private_network = true`, non-loopback HTTP is rejected.

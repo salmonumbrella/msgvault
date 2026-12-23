@@ -163,12 +163,12 @@ func runNotionMeetingsProbe(ctx context.Context, out io.Writer, client notionMee
 }
 
 func configuredNotionClients(cfg *config.Config, source config.NotionMeetingsSource) (notionmeetings.Source, notionmeetings.UserSource, error) {
-	token, err := requiredMeetingKey(cfg, source.Token, source.TokenFile, source.TokenEnv,
+	token, err := requiredMeetingKey(cfg, fmt.Sprintf("[[notion_meetings]] %q token", source.Identifier), source.Token, source.TokenFile, source.TokenEnv,
 		fmt.Errorf("[[notion_meetings]] entry %q has no token", source.Identifier))
 	if err != nil {
 		return nil, nil, err
 	}
-	userKey, err := cfg.ResolveConnectionSecret(source.UsersToken, source.UsersTokenFile, source.UsersTokenEnv)
+	userKey, err := cfg.ResolveConnectionSecret(fmt.Sprintf("[[notion_meetings]] %q users_token", source.Identifier), source.UsersToken, source.UsersTokenFile, source.UsersTokenEnv)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -271,7 +271,7 @@ maintenance. --probe validates access without printing meeting content.`,
 			}
 			client, users, err := configuredNotionClients(cfg, source)
 			if err != nil {
-				return fmt.Errorf("notion meetings %q: %w", source.Identifier, err)
+				return err
 			}
 			prepared = append(prepared, preparedSource{source.Identifier, email, client, users})
 		}

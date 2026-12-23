@@ -1,0 +1,1 @@
+Settings recognizes task and Kata credential references and rejects whitespace-only replacement keys.

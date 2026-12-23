@@ -29,7 +29,7 @@ const granolaConfigHint = `Add to your config.toml:
   [[granola]]
   identifier = "you@example.com"   # label for this account
   account_email = "you@example.com" # primary identity for organizer attribution
-  api_key = "grn_..."              # from the desktop app's settings (Business plan)
+  api_key_file = "/etc/msgvault-secrets/granola" # from the desktop app's settings (Business plan)
   enabled = true
   # schedule = "0 */6 * * *"       # optional daemon schedule`
 
@@ -75,7 +75,7 @@ Examples:
 		if err != nil {
 			return err
 		}
-		key, err := requiredMeetingKey(cfg, src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+		key, err := requiredMeetingKey(cfg, fmt.Sprintf("[[granola]] %q api_key", src.Identifier), src.APIKey, src.APIKeyFile, src.APIKeyEnv,
 			fmt.Errorf("[[granola]] entry %q has no api_key\n\n%s", src.Identifier, granolaConfigHint))
 		if err != nil {
 			return err
@@ -161,7 +161,7 @@ Examples:
 			if err != nil {
 				return err
 			}
-			key, err := requiredMeetingKey(cfg, src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+			key, err := requiredMeetingKey(cfg, fmt.Sprintf("[[granola]] %q api_key", src.Identifier), src.APIKey, src.APIKeyFile, src.APIKeyEnv,
 				fmt.Errorf("[[granola]] entry %q has no api_key", src.Identifier))
 			if err != nil {
 				return err
@@ -241,7 +241,7 @@ func runConfiguredGranolaSync(ctx context.Context, st *store.Store, cfg *config.
 	if registered.MergedIntoSourceID != 0 {
 		return nil
 	}
-	key, err := requiredMeetingKey(cfg, src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+	key, err := requiredMeetingKey(cfg, fmt.Sprintf("[[granola]] %q api_key", src.Identifier), src.APIKey, src.APIKeyFile, src.APIKeyEnv,
 		fmt.Errorf("granola source %q has no api_key", src.Identifier))
 	if err != nil {
 		return recordSyncAttempt(ctx, granola.SourceType, src.Identifier, err)

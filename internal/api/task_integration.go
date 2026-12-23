@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -50,6 +51,7 @@ func taskClientConfig(cfg config.TaskIntegrationConfig) (taskclient.IntegrationC
 	if cfg.Enabled {
 		key, err := cfg.ResolveAPIKey()
 		if err != nil {
+			slog.Warn("Cannot read task integration API key", "error", err)
 			return taskclient.IntegrationConfig{}, taskclient.ErrAuthenticationRequired
 		}
 		out.APIKey = key

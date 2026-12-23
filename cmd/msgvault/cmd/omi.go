@@ -41,7 +41,7 @@ const omiConfigHint = `Add to your config.toml:
   [[omi]]
   identifier = "you@example.com"   # label for this account
   account_email = "you@example.com" # primary archive identity
-  api_key = "omi_dev_..."              # Developer API key with conversations:read
+  api_key_file = "/etc/msgvault-secrets/omi" # Developer API key with conversations:read
   # base_url = "http://localhost:8000" # self-hosted backend root
   enabled = true
   # schedule = "0 */6 * * *"       # optional daemon schedule`
@@ -92,7 +92,7 @@ Examples:
 		if err != nil {
 			return err
 		}
-		key, err := requiredMeetingKey(cfg, src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+		key, err := requiredMeetingKey(cfg, fmt.Sprintf("[[omi]] %q api_key", src.Identifier), src.APIKey, src.APIKeyFile, src.APIKeyEnv,
 			fmt.Errorf("[[omi]] entry %q has no api_key\n\n%s", src.Identifier, omiConfigHint))
 		if err != nil {
 			return err
@@ -188,7 +188,7 @@ Examples:
 			if err != nil {
 				return err
 			}
-			key, err := requiredMeetingKey(cfg, src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+			key, err := requiredMeetingKey(cfg, fmt.Sprintf("[[omi]] %q api_key", src.Identifier), src.APIKey, src.APIKeyFile, src.APIKeyEnv,
 				fmt.Errorf("[[omi]] entry %q has no api_key", src.Identifier))
 			if err != nil {
 				return err
@@ -289,7 +289,7 @@ func runConfiguredOmiSync(ctx context.Context, st *store.Store, cfg *config.Conf
 	if source != nil && source.MergedIntoSourceID != 0 {
 		return nil
 	}
-	key, err := requiredMeetingKey(cfg, src.APIKey, src.APIKeyFile, src.APIKeyEnv,
+	key, err := requiredMeetingKey(cfg, fmt.Sprintf("[[omi]] %q api_key", src.Identifier), src.APIKey, src.APIKeyFile, src.APIKeyEnv,
 		fmt.Errorf("omi source %q has no api_key", src.Identifier))
 	if err != nil {
 		return recordSyncAttempt(ctx, omi.SourceType, src.Identifier, err)

@@ -39,11 +39,11 @@ func twilioClientOptions(source config.TwilioSource) twilio.Options {
 func newTwilioSourceClient(cfg *config.Config, source config.TwilioSource) (*twilio.Client, string, error) {
 	opts := twilioClientOptions(source)
 	var err error
-	opts.APIKeySecret, err = cfg.ResolveConnectionSecret(source.APIKeySecret, source.APIKeySecretFile, source.APIKeySecretEnv)
+	opts.APIKeySecret, err = cfg.ResolveConnectionSecret(fmt.Sprintf("[[twilio]] %q api_key_secret", source.Identifier), source.APIKeySecret, source.APIKeySecretFile, source.APIKeySecretEnv)
 	if err != nil {
 		return nil, "", err
 	}
-	opts.AuthToken, err = cfg.ResolveConnectionSecret(source.AuthToken, source.AuthTokenFile, source.AuthTokenEnv)
+	opts.AuthToken, err = cfg.ResolveConnectionSecret(fmt.Sprintf("[[twilio]] %q auth_token", source.Identifier), source.AuthToken, source.AuthTokenFile, source.AuthTokenEnv)
 	if err != nil {
 		return nil, "", err
 	}

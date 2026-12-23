@@ -3458,7 +3458,7 @@ func (s *Server) discoverProviderIdentityEvidence(
 			"source %d (%s) has no matching [[fastmail]] configuration", source.ID, account,
 		))
 	}
-	token, err := s.cfg.ResolveConnectionSecret(configured.APIToken, configured.APITokenFile, configured.APITokenEnv)
+	token, err := configured.ResolveAPIToken(s.cfg)
 	if err != nil {
 		return nil, opserr.Invalid(err)
 	}

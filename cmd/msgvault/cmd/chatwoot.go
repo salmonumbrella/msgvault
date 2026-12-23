@@ -53,9 +53,9 @@ func resolveChatwootProfiles(args []string, cfg *config.Config, inboxScoped bool
 var newChatwootAPIClient = chatwoot.NewClient
 
 func configuredChatwootClient(cfg *config.Config, src config.ChatwootSource) (*chatwoot.Client, error) {
-	token, err := cfg.ResolveConnectionSecret(src.APIKey, src.APIKeyFile, src.APIKeyEnv)
+	token, err := cfg.ResolveConnectionSecret(fmt.Sprintf("[[chatwoot]] %q api_key", src.Identifier), src.APIKey, src.APIKeyFile, src.APIKeyEnv)
 	if err != nil {
-		return nil, fmt.Errorf("chatwoot profile %q: %w", src.Identifier, err)
+		return nil, err
 	}
 	return newChatwootAPIClient(src.URL, src.AccountID, token)
 }

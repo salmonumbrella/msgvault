@@ -120,7 +120,7 @@ func autoRefresh(
 	if factory == nil {
 		factory = NewFastmailInventory
 	}
-	token, err := cfg.ResolveConnectionSecret(configured.APIToken, configured.APITokenFile, configured.APITokenEnv)
+	token, err := configured.ResolveAPIToken(cfg)
 	if err != nil {
 		return nil, true, err
 	}

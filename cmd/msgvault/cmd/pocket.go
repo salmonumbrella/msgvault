@@ -36,9 +36,9 @@ func pocketClient(cfg *config.Config, src config.PocketSource) (*pocket.Client, 
 	if keyEnv == "" {
 		keyEnv = "POCKET_API_KEY"
 	}
-	key, err := cfg.ResolveConnectionSecret(src.APIKey, src.APIKeyFile, keyEnv)
+	key, err := cfg.ResolveConnectionSecret(fmt.Sprintf("[[pocket]] %q api_key", src.Identifier), src.APIKey, src.APIKeyFile, keyEnv)
 	if err != nil {
-		return nil, fmt.Errorf("pocket profile %q: %w", src.Identifier, err)
+		return nil, err
 	}
 	return pocket.NewClient(pocket.DefaultBaseURL, pocket.DefaultMCPEndpoint, key), nil
 }

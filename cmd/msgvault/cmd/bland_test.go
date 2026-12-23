@@ -144,12 +144,12 @@ func TestBlandConnectionSecret(t *testing.T) {
 		return bland.NewClient(url, key)
 	}
 	cfg := &config.Config{}
-	source := config.BlandSource{APIKeyEnv: "EXAMPLE_BLAND_KEY", EncryptedKeyEnv: "EXAMPLE_BLAND_ENCRYPTED"}
+	source := config.BlandSource{Identifier: "work", APIKeyEnv: "EXAMPLE_BLAND_KEY", EncryptedKeyEnv: "EXAMPLE_BLAND_ENCRYPTED"}
 	client, err := newBlandSourceClient(cfg, source)
 	require.NoError(t, err)
 	assert.Equal(t, "fixture-encrypted", client.EncryptedKey)
 	source.EncryptedKeyFile = t.TempDir()
 	_, err = newBlandSourceClient(cfg, source)
-	require.Error(t, err)
+	require.ErrorContains(t, err, `[[bland]] "work" encrypted_key:`)
 	assert.Equal(t, 1, calls)
 }

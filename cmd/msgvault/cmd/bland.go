@@ -84,12 +84,12 @@ func probeNote(out io.Writer, what string, err error) bool {
 
 // newBlandSourceClient checks one source's API key and builds its client.
 func newBlandSourceClient(cfg *config.Config, source config.BlandSource) (*bland.Client, error) {
-	key, err := requiredMeetingKey(cfg, source.APIKey, source.APIKeyFile, source.APIKeyEnv,
+	key, err := requiredMeetingKey(cfg, fmt.Sprintf("[[bland]] %q api_key", source.Identifier), source.APIKey, source.APIKeyFile, source.APIKeyEnv,
 		fmt.Errorf("[[bland]] entry %q has no API key\n\n%s", source.Identifier, blandConfigHint))
 	if err != nil {
 		return nil, err
 	}
-	encrypted, err := cfg.ResolveConnectionSecret(source.EncryptedKey, source.EncryptedKeyFile, source.EncryptedKeyEnv)
+	encrypted, err := cfg.ResolveConnectionSecret(fmt.Sprintf("[[bland]] %q encrypted_key", source.Identifier), source.EncryptedKey, source.EncryptedKeyFile, source.EncryptedKeyEnv)
 	if err != nil {
 		return nil, err
 	}

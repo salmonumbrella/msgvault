@@ -57,7 +57,7 @@ func resolveTwentySources(args []string, single bool, cfg *config.Config) ([]con
 }
 
 func configuredTwentyClient(cfg *config.Config, source config.TwentySource) (twenty.Source, error) {
-	key, err := cfg.ResolveConnectionSecret(source.APIKey, source.APIKeyFile, source.APIKeyEnv)
+	key, err := cfg.ResolveConnectionSecret(fmt.Sprintf("[[twenty]] %q api_key", source.Identifier), source.APIKey, source.APIKeyFile, source.APIKeyEnv)
 	if err != nil {
 		return nil, err
 	}
