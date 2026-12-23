@@ -48,8 +48,16 @@ func newArchiveRemoteImagesCmd() *cobra.Command {
 			defer cleanup()
 			ctx, stop := withInterruptCancel(cmd, "\nInterrupted.")
 			defer stop()
+			if sourceID != 0 {
+				if _, err := st.GetSourceByIDContext(ctx, sourceID); err != nil {
+					return err
+				}
+			}
 			result, err := remoteimage.NewFetcher().Backfill(ctx, st, cfg.AttachmentsDir(), sourceID, limit, logger)
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Messages: %d\nDownloaded: %d images\nAlready archived: %d images\nErrors: %d\n", result.Messages, result.Downloaded, result.Reused, result.Errors)
+			if err == nil && sourceID != 0 && result.Messages == 0 {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Source %d has no email messages to scan.\n", sourceID)
+			}
 			if result.Errors > 0 {
 				err = errors.Join(err, fmt.Errorf("%d remote image errors; successful downloads were preserved", result.Errors))
 			}

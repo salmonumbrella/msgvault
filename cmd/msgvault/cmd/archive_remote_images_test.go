@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
@@ -32,6 +33,51 @@ func TestArchiveRemoteImagesRequiresTrackingConsentBeforeDispatch(t *testing.T) 
 	require.NoError(command.Flags().Set("allow-tracking", "true"))
 	require.NoError(command.Flags().Set("limit", "-1"))
 	require.ErrorContains(command.RunE(command, nil), "limit")
+}
+
+func TestArchiveRemoteImagesSourceID(t *testing.T) {
+	cfg := lifecycleTestConfig(t.TempDir())
+	ctx := withStoreResolverConfig(t, cfg)
+	t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
+	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+	chat, err := st.GetOrCreateSource("slack", "workspace")
+	require.NoError(t, err)
+	mail, err := st.GetOrCreateSource("eml", "user@example.com")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversation(ctx, mail.ID, "thread", "Images")
+	require.NoError(t, err)
+	_, err = st.PersistMessage(&store.MessagePersistData{
+		Message: &store.Message{SourceID: mail.ID, SourceMessageID: "message", ConversationID: conv, MessageType: "email"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
+
+	for _, tc := range []struct {
+		id                  int64
+		wantErr, wantOutput string
+	}{
+		{-1, "source ID and limit must not be negative", ""},
+		{0, "", "Messages: 1"},
+		{999, "source 999: source not found", ""},
+		{chat.ID, "", fmt.Sprintf("Source %d has no email messages to scan.", chat.ID)},
+		{mail.ID, "", "Messages: 1"},
+	} {
+		t.Run(fmt.Sprint(tc.id), func(t *testing.T) {
+			var out bytes.Buffer
+			command := newArchiveRemoteImagesCmd()
+			command.SetOut(&out)
+			command.SetErr(io.Discard)
+			command.SetArgs([]string{"--allow-tracking", "--source-id", fmt.Sprint(tc.id)})
+			err := command.ExecuteContext(ctx)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				assert.NotContains(t, out.String(), "Messages:")
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, out.String(), tc.wantOutput)
+		})
+	}
 }
 
 func TestArchivedRemoteImagesThroughDaemonAdapter(t *testing.T) {
