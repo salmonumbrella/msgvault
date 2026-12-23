@@ -1,6 +1,7 @@
 package feeds
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/url"
@@ -63,6 +64,10 @@ func itemMessage(
 	case item.UpdatedParsed != nil:
 		sentAt = *item.UpdatedParsed
 	}
+	authors := item.Authors
+	if firstAuthor(authors) == nil {
+		authors = feed.Authors
+	}
 	message := messageimport.ImportedMessage{
 		ExternalID:  itemKey(feedURL, item, link),
 		MessageType: MessageType,
@@ -70,11 +75,11 @@ func itemMessage(
 			ExternalID: conversationKey(feedURL),
 			Title:      truncate(feedTitle(feedURL, feed), maxTitleChars),
 		},
-		Sender:   itemSender(feedURL, documentURL, feed, item),
+		Sender:   itemSender(feedURL, documentURL, feed, firstAuthor(authors)),
 		Title:    truncate(strings.TrimSpace(item.Title), maxTitleChars),
 		URL:      link,
 		SentAt:   sentAt.UTC().Format(time.RFC3339Nano),
-		Metadata: itemMetadata(item, documentURL),
+		Metadata: itemMetadata(item, documentURL, feed.FeedType, authors),
 	}
 	body, plain := itemBody(item)
 	if message.Title == "" && body == "" {
@@ -103,11 +108,7 @@ func itemBody(item *gofeed.Item) (string, bool) {
 // "Admin" stay two people. Without an author, the feed's site sent it.
 // Author emails are ignored: feeds often publish one placeholder address for
 // every author, which would merge strangers into one participant.
-func itemSender(feedURL, documentURL string, feed *gofeed.Feed, item *gofeed.Item) messageimport.MessageImportSender {
-	author := firstAuthor(item.Authors)
-	if author == nil {
-		author = firstAuthor(feed.Authors)
-	}
+func itemSender(feedURL, documentURL string, feed *gofeed.Feed, author *gofeed.Person) messageimport.MessageImportSender {
 	if author != nil {
 		name := truncate(strings.TrimSpace(author.Name), maxSenderNameChars)
 		if authorURL := resolveURL(documentURL, author.URL); authorURL != "" {
@@ -132,8 +133,23 @@ func firstAuthor(authors []*gofeed.Person) *gofeed.Person {
 	return nil
 }
 
-func itemMetadata(item *gofeed.Item, base string) map[string]any {
+func itemMetadata(item *gofeed.Item, base, feedType string, authors []*gofeed.Person) map[string]any {
 	metadata := map[string]any{}
+	if feedType == "atom" {
+		var byline []gofeed.Person
+		for _, person := range authors {
+			credit := gofeed.Person{
+				Name: strings.TrimSpace(person.Name),
+				URL:  cmp.Or(resolveURL(base, person.URL), strings.TrimSpace(person.URL)),
+			}
+			if credit.Name != "" || credit.URL != "" {
+				byline = append(byline, credit)
+			}
+		}
+		if len(byline) > 0 {
+			metadata["authors"] = byline
+		}
+	}
 	if len(item.Categories) > 0 {
 		metadata["categories"] = item.Categories
 	}

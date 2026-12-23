@@ -29,12 +29,12 @@ func parseFeed(body []byte) (*gofeed.Feed, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse feed: %w", err)
 	}
-	dropNUL(feed)
-	switch original := feed.OriginalFeed().(type) {
-	case *atom.Feed:
-		markAtomTextContent(original, feed)
+	if original, ok := feed.OriginalFeed().(*atom.Feed); ok {
+		normalizeAtomItems(original, feed)
 		markAtomTextSummaries(body, feed)
-	case *gofeedjson.Feed:
+	}
+	dropNUL(feed)
+	if original, ok := feed.OriginalFeed().(*gofeedjson.Feed); ok {
 		normalizeJSONItems(original, feed)
 	}
 	return feed, nil
@@ -146,15 +146,24 @@ func markAtomTextSummaries(body []byte, feed *gofeed.Feed) {
 	}
 }
 
-// markAtomTextContent marks content whose type is text (RFC 4287 §4.1.3:
-// the type defaults to text).
-func markAtomTextContent(source *atom.Feed, feed *gofeed.Feed) {
+// normalizeAtomItems restores source authors and plain-text content types.
+func normalizeAtomItems(source *atom.Feed, feed *gofeed.Feed) {
 	if len(source.Entries) != len(feed.Items) {
 		return
 	}
 	for i, entry := range source.Entries {
-		if entry != nil && entry.Content != nil && atomTextType(entry.Content.Type) {
-			markText(feed.Items[i], customContentIsText)
+		item := feed.Items[i]
+		// gofeed leaves source authors on the original Atom entry.
+		if entry.Source != nil && firstAuthor(item.Authors) == nil {
+			for _, person := range entry.Source.Authors {
+				item.Authors = append(item.Authors, &gofeed.Person{
+					Name: person.Name,
+					URL:  person.URI,
+				})
+			}
+		}
+		if entry.Content != nil && atomTextType(entry.Content.Type) {
+			markText(item, customContentIsText)
 		}
 	}
 }

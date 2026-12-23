@@ -867,3 +867,43 @@ func TestSyncSkipsJSONLinkOnlyItemWithoutID(t *testing.T) {
 	assert.Equal(t, 1, summary.Added())
 	assert.Len(t, archivedItems(t, st), 1)
 }
+
+func TestFollowArchivesAtomBylines(t *testing.T) {
+	profile := "https://example.org/" + strings.Repeat("a", maxURLChars)
+	document := `<feed xmlns="http://www.w3.org/2005/Atom">
+	<title>Digest</title>
+	<author><name>Alex</name></author><author><name>Lee</name><uri>` + profile + `</uri></author>
+	<entry><id>direct</id><title>Report</title>
+		<author><name>Sam</name><uri>/sam</uri></author>
+		<author><name>Jo</name><uri>https://example.org/jo</uri></author>
+		<source><author><name>Robin</name></author></source>
+	</entry>
+	<entry><id>source</id><title>Ferry</title><source>
+		<author><name>Robin</name><uri>/robin</uri></author>
+		<author><name>Kim</name><uri>/kim</uri></author>
+	</source></entry>
+	<entry><id>feed</id><title>Roundup</title></entry>
+	</feed>`
+	st := testutil.NewTestStore(t)
+	server := newFeedServer(t, map[string]string{"/digest.atom": document})
+	summary, err := newTestSyncer(st, time.Now()).Follow(t.Context(), []string{server.url("/digest.atom")})
+	require.NoError(t, err)
+	require.Len(t, summary.Feeds, 1)
+	require.NoError(t, summary.Feeds[0].Err)
+	items := archivedItems(t, st)
+	for id, want := range map[string][]map[string]string{
+		"direct": {{"name": "Sam", "url": server.url("/sam")}, {"name": "Jo", "url": "https://example.org/jo"}},
+		"source": {{"name": "Robin", "url": server.url("/robin")}, {"name": "Kim", "url": server.url("/kim")}},
+		"feed":   {{"name": "Alex"}, {"name": "Lee", "url": profile}},
+	} {
+		item := items[id]
+		assert.Equal(t, want[0]["name"], item.Sender, id)
+		var metadata struct {
+			ProviderMetadata struct {
+				Authors []map[string]string `json:"authors"`
+			} `json:"provider_metadata"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(item.Metadata), &metadata))
+		assert.Equal(t, want, metadata.ProviderMetadata.Authors, id)
+	}
+}

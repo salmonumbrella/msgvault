@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-02"
+last_edited: "2026-12-22"
 title: RSS, Atom and JSON Feeds
 description: Follow feeds and keep every item msgvault has seen, searchable next to your mail and chats.
 ---
@@ -73,6 +73,7 @@ msgvault search "release notes" --message-type feed_item
 | Link | The end of the body; relative links and images in the HTML are made absolute. For a JSON Feed item with an `id` and no `url`, title, or text, msgvault uses `external_url` |
 | Published time, else updated time | The message date; an item without one is dated when first seen |
 | Categories, enclosures, and image | The message's metadata |
+| Atom authors | The first is the sender; every author's name and profile URL go in the message's metadata |
 
 msgvault archives each item once per feed, identifying it by its RSS `guid`,
 Atom `id`, or JSON Feed `id`, or by its link if no ID is present. Feeds
@@ -80,12 +81,16 @@ guarantee unique IDs only within themselves, so if two feeds publish the same
 item, msgvault archives a copy in each. Later edits to an item do not change
 the archived copy.
 
-The sender comes from the item's author. If an author includes a URL, msgvault
-treats them as a participant for that site. If an author has only a name,
-msgvault scopes that participant to the feed, so an "Admin" in two different
-feeds stays two separate people. Items without an author come from the feed's
-site. msgvault ignores author email addresses. Many feeds publish one
-placeholder address for every author.
+The sender is the item's first author. If the item has no author, msgvault uses
+the feed's authors, and if the feed has none, the item comes from the feed's
+site. An Atom entry republished from another feed can name that feed's authors
+in its `source` element; msgvault uses those before the enclosing feed's authors.
+
+If an author includes a URL, msgvault treats them as a participant for that
+site. If an author has only a name, msgvault scopes that participant to the
+feed, so an "Admin" in two different feeds stays two separate people. msgvault
+ignores author email addresses. Many feeds publish one placeholder address for
+every author.
 
 ## Stop following a feed
 
