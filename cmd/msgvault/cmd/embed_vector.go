@@ -292,12 +292,8 @@ func runEmbedWithOptions(cmd *cobra.Command, opts managedEmbedOptions) error {
 		if yielded {
 			active, activeErr := backend.ActiveGeneration(ctx)
 			if activeErr == nil && active.ID == gen {
-				coverage, err := runtime.Convergence.CheckConvergence(ctx, gen)
-				if err != nil {
-					return fmt.Errorf("check generation convergence: %w", err)
-				}
-				if !coverage.Complete() {
-					return convergenceError(gen, coverage)
+				if err := checkActiveGenerationCoverage(ctx, runtime.Convergence, gen); err != nil {
+					return err
 				}
 				activated = true
 			}
@@ -315,6 +311,19 @@ func runEmbedWithOptions(cmd *cobra.Command, opts managedEmbedOptions) error {
 		if activated && (len(opts.accounts) > 0 || len(opts.collections) > 0) {
 			_, _ = fmt.Fprintln(errOut, "This active generation was scoped with --account/--collection. To keep it usable after a daemon restart, add equivalent accounts to [vector.embed.scope] in config.toml and restart the daemon; otherwise vector search reports index_stale.")
 		}
+	} else if opts.setupIfNeeded {
+		return checkActiveGenerationCoverage(ctx, runtime.Convergence, gen)
+	}
+	return nil
+}
+
+func checkActiveGenerationCoverage(ctx context.Context, checker scheduler.ConvergenceChecker, gen vector.GenerationID) error {
+	coverage, err := checker.CheckConvergence(ctx, gen)
+	if err != nil {
+		return fmt.Errorf("check generation convergence: %w", err)
+	}
+	if !coverage.Complete() {
+		return convergenceError(gen, coverage)
 	}
 	return nil
 }
@@ -464,7 +473,7 @@ func pickEmbedGeneration(ctx context.Context, backend vector.Backend, opts embed
 			return 0, false, err
 		}
 	}
-	if opts.FullRebuild && !opts.SetupIfNeeded {
+	if opts.FullRebuild {
 		if opts.Confirm != nil && !opts.Confirm() {
 			return 0, false, errors.New("aborted")
 		}
@@ -520,12 +529,9 @@ func pickEmbedGeneration(ctx context.Context, backend vector.Backend, opts embed
 			building.Fingerprint, opts.Fingerprint)
 	}
 
-	if opts.FullRebuild {
-		opts.SetupIfNeeded = false
-		return pickEmbedGeneration(ctx, backend, opts)
-	}
 	active, err := vector.ResolveActiveForFingerprint(ctx, backend, opts.Fingerprint)
 	if opts.SetupIfNeeded && (errors.Is(err, vector.ErrIndexStale) || errors.Is(err, vector.ErrNotEnabled)) {
+		opts.SetupIfNeeded = false
 		opts.FullRebuild = true
 		return pickEmbedGeneration(ctx, backend, opts)
 	}

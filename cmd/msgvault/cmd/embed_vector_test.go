@@ -245,11 +245,15 @@ func TestActivateBuiltGeneration_OpenAILegacyHintUnchanged(t *testing.T) {
 	assert.Equal(remainingCoverageHint(7, 3), stderr.String())
 }
 
-func TestActivateBuiltGenerationSetupRejectsIncomplete(t *testing.T) {
+func TestSetupRejectsIncompleteGeneration(t *testing.T) {
 	state := scheduler.ConvergenceResult{MessageCoverageMissing: 3, PersonCoverageComplete: true, ReconciliationComplete: true}
-	activated, err := activateBuiltGeneration(t.Context(), &cliActivationBackend{}, cliConvergenceChecker{state: state}, 7, vector.APIFormatKit, io.Discard, io.Discard, true)
+	checker := cliConvergenceChecker{state: state}
+	activated, err := activateBuiltGeneration(t.Context(), &cliActivationBackend{}, checker, 7, vector.APIFormatKit, io.Discard, io.Discard, true)
 	require.ErrorContains(t, err, "3 message(s) needing embedding")
 	assert.False(t, activated)
+
+	err = checkActiveGenerationCoverage(t.Context(), checker, 7)
+	require.ErrorContains(t, err, "3 message(s) needing embedding")
 }
 
 func TestActivateBuiltGeneration_OpenAICompleteUsesLegacyActivation(t *testing.T) {
@@ -749,7 +753,7 @@ func TestSetupGenerationReplacesInterruptedBuild(t *testing.T) {
 	require.NoError(t, backend.ActivateGeneration(ctx, active, true))
 	_, err = backend.CreateGeneration(ctx, "old", 4, "old:4:p1-111111:c100:e1")
 	require.NoError(t, err)
-	opts := embedGenerationOpts{FullRebuild: true, SetupIfNeeded: true, Model: "new", Dimension: 4, Fingerprint: "new:4:p1-111111:c100:e1", Stderr: openStderrSink(t)}
+	opts := embedGenerationOpts{SetupIfNeeded: true, Model: "new", Dimension: 4, Fingerprint: "new:4:p1-111111:c100:e1", Stderr: openStderrSink(t)}
 	_, building, err := pickEmbedGeneration(ctx, backend, opts)
 	require.NoError(t, err)
 	assert.True(t, building)
@@ -762,7 +766,7 @@ func TestSetupGenerationPreservesNewerBuildingPolicy(t *testing.T) {
 	backend := openTestBackend(t)
 	original, err := backend.CreateGeneration(t.Context(), "model", 4, "model:4:p2-111111:c100:e1")
 	require.NoError(t, err)
-	opts := embedGenerationOpts{FullRebuild: true, SetupIfNeeded: true, Model: "new", Dimension: 4, Fingerprint: "new:4:p1-111111:c100:e1", Stderr: openStderrSink(t)}
+	opts := embedGenerationOpts{SetupIfNeeded: true, Model: "new", Dimension: 4, Fingerprint: "new:4:p1-111111:c100:e1", Stderr: openStderrSink(t)}
 	_, _, err = pickEmbedGeneration(t.Context(), backend, opts)
 	require.ErrorContains(t, err, "unknown or newer embedding policy")
 	building, err := backend.BuildingGeneration(t.Context())
@@ -780,7 +784,7 @@ func testSwitchRejectsNewerActiveGeneration(t *testing.T, backend vector.Backend
 	active, err := backend.CreateGeneration(t.Context(), "model", 4, "model:4:p2-111111:c100:e1")
 	require.NoError(t, err)
 	require.NoError(t, backend.ActivateGeneration(t.Context(), active, true))
-	opts := embedGenerationOpts{FullRebuild: true, SetupIfNeeded: true, Model: "new", Dimension: 4, Fingerprint: "new:4:p1-111111:c100:e1", Stderr: openStderrSink(t)}
+	opts := embedGenerationOpts{SetupIfNeeded: true, Model: "new", Dimension: 4, Fingerprint: "new:4:p1-111111:c100:e1", Stderr: openStderrSink(t)}
 	_, _, err = pickEmbedGeneration(t.Context(), backend, opts)
 	require.ErrorContains(t, err, "unknown or newer embedding policy")
 	current, err := backend.ActiveGeneration(t.Context())
