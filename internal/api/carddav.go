@@ -749,7 +749,7 @@ type CardDAVAccountResponse struct {
 	Books    int    `json:"books"`
 }
 type CardDAVBookResponse struct {
-	PublishPolicy      string `json:"publish_policy" enum:"manual,all"`
+	PublishPolicy      string `json:"publish_policy" enum:"manual,all" doc:"Whether sync publishes only people published individually (manual) or every saved person (all)"`
 	AccountID          int64  `json:"account_id,omitzero"`
 	Connection         string `json:"connection,omitempty"`
 	ID                 int64  `json:"id"`
@@ -764,7 +764,7 @@ type CardDAVBooksResponse struct {
 	Books []CardDAVBookResponse `json:"books"`
 }
 type CardDAVBookRolesRequest struct {
-	PublishPolicy *string `json:"publish_policy,omitempty" nullable:"false" enum:"manual,all"`
+	PublishPolicy *string `json:"publish_policy,omitempty" nullable:"false" enum:"manual,all" doc:"Whether sync publishes only people published individually (manual) or every saved person (all, which requires write_target). Omit to keep the current policy; a book that is not the write target is always manual"`
 	WriteTarget   *bool   `json:"write_target" nullable:"false"`
 	Subscribed    *bool   `json:"subscribed" nullable:"false"`
 	LookupSource  *bool   `json:"lookup_source" nullable:"false"`
@@ -1636,7 +1636,7 @@ func (s *Server) handleCardDAVBookRoles(w http.ResponseWriter, r *http.Request) 
 	if req.PublishPolicy != nil {
 		all := *req.PublishPolicy == "all"
 		if (!all && *req.PublishPolicy != "manual") || (all && !roles.WriteTarget) {
-			writeError(w, http.StatusBadRequest, "bad_request", "Invalid publish policy")
+			writeError(w, http.StatusBadRequest, "bad_request", "publish_policy must be manual or all, and all requires write_target")
 			return
 		}
 		roles.PublishAll = &all

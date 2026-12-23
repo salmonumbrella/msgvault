@@ -1894,6 +1894,7 @@ components:
         needs_full_reconcile:
           type: boolean
         publish_policy:
+          description: Whether sync publishes only people published individually (manual) or every saved person (all)
           enum:
             - manual
             - all
@@ -1939,6 +1940,7 @@ components:
         lookup_source:
           type: boolean
         publish_policy:
+          description: Whether sync publishes only people published individually (manual) or every saved person (all, which requires write_target). Omit to keep the current policy; a book that is not the write target is always manual
           enum:
             - manual
             - all

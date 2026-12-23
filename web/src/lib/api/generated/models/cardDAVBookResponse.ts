@@ -10,6 +10,7 @@ export interface CardDAVBookResponse {
   lookup_source: boolean;
   name: string;
   needs_full_reconcile: boolean;
+  /** Whether sync publishes only people published individually (manual) or every saved person (all) */
   publish_policy: CardDAVBookResponsePublishPolicy;
   subscribed: boolean;
   url: string;

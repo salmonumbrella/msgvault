@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-14"
+last_edited: "2026-12-23"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -113,7 +113,9 @@ Both conflicts exit with an error. Text-mode ambiguity errors give a summary;
 [person creation conflict details](../api-server.md#person-creation-conflicts)
 for both response shapes.
 
-Without `--publish`, the new person stays in your archive. Add `--publish` to
+Without `--publish`, the new person stays in your archive, unless your write
+target [publishes everyone](people-carddav.md#publish-everyone-automatically) on
+sync. Add `--publish` to
 send the profile to your configured
 [CardDAV write target](people-carddav.md#sync-and-publish-selected-people). If
 publication fails, the person stays saved, and the command prints their ID along

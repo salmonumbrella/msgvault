@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-14"
+last_edited: "2026-12-23"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -234,6 +234,8 @@ The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
 it is separate from the binary release version. The current schema is **5.88.0**.
+
+Schema 5.120.0 adds `publish_policy` (`manual` or `all`) to CardDAV book responses and, as an optional field, to `PATCH /api/v1/carddav/books/{id}`. `all` requires `write_target: true`; omitting the field keeps the current policy while the book remains the write target. See [Publish everyone automatically](usage/people-carddav.md#publish-everyone-automatically).
 
 Schema 5.118.0 adds `needs_sign_in` to source status and `POST /api/v1/mail-sign-in/reconnect` and `POST /api/v1/mail-sign-in/callback`, which [reconnect a Gmail source](#mail-sign-in).
 

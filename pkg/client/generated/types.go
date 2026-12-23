@@ -1672,16 +1672,18 @@ func (c CardDAVBinding) Validate() error {
 }
 
 type CardDAVBookResponse struct {
-	AccountID          *int64                           `json:"account_id,omitempty"`
-	Connection         *string                          `json:"connection,omitzero"`
-	ID                 int64                            `json:"id"`
-	LookupSource       bool                             `json:"lookup_source"`
-	Name               string                           `json:"name" validate:"required"`
-	NeedsFullReconcile bool                             `json:"needs_full_reconcile"`
-	PublishPolicy      CardDAVBookResponsePublishPolicy `json:"publish_policy" validate:"required"`
-	Subscribed         bool                             `json:"subscribed"`
-	URL                string                           `json:"url" validate:"required"`
-	WriteTarget        bool                             `json:"write_target"`
+	AccountID          *int64  `json:"account_id,omitempty"`
+	Connection         *string `json:"connection,omitzero"`
+	ID                 int64   `json:"id"`
+	LookupSource       bool    `json:"lookup_source"`
+	Name               string  `json:"name" validate:"required"`
+	NeedsFullReconcile bool    `json:"needs_full_reconcile"`
+
+	// PublishPolicy Whether sync publishes only people published individually (manual) or every saved person (all)
+	PublishPolicy CardDAVBookResponsePublishPolicy `json:"publish_policy" validate:"required"`
+	Subscribed    bool                             `json:"subscribed"`
+	URL           string                           `json:"url" validate:"required"`
+	WriteTarget   bool                             `json:"write_target"`
 }
 
 func (c CardDAVBookResponse) Validate() error {
@@ -1716,8 +1718,10 @@ func (c CardDAVBookRolesExpectation) Validate() error {
 }
 
 type CardDAVBookRolesRequest struct {
-	Expected      *CardDAVBookRolesExpectation          `json:"expected,omitempty"`
-	LookupSource  bool                                  `json:"lookup_source"`
+	Expected     *CardDAVBookRolesExpectation `json:"expected,omitempty"`
+	LookupSource bool                         `json:"lookup_source"`
+
+	// PublishPolicy Whether sync publishes only people published individually (manual) or every saved person (all, which requires write_target). Omit to keep the current policy; a book that is not the write target is always manual
 	PublishPolicy *CardDAVBookRolesRequestPublishPolicy `json:"publish_policy,omitempty"`
 	Subscribed    bool                                  `json:"subscribed"`
 	WriteTarget   bool                                  `json:"write_target"`

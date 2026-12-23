@@ -193,6 +193,7 @@ func (c CardDAVAccountRequestProvider) Validate() error {
 	}
 }
 
+// CardDAVBookResponsePublishPolicy Whether sync publishes only people published individually (manual) or every saved person (all)
 type CardDAVBookResponsePublishPolicy string
 
 const (
@@ -210,6 +211,7 @@ func (c CardDAVBookResponsePublishPolicy) Validate() error {
 	}
 }
 
+// CardDAVBookRolesRequestPublishPolicy Whether sync publishes only people published individually (manual) or every saved person (all, which requires write_target). Omit to keep the current policy; a book that is not the write target is always manual
 type CardDAVBookRolesRequestPublishPolicy string
 
 const (

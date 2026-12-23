@@ -1,12 +1,13 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: CardDAV Contacts
 description: Bring address-book contacts into msgvault, publish selected profiles, and resolve competing edits.
 ---
 
 Connect msgvault profiles to an external address book with CardDAV.
-You can import contacts, keep subscribed books in sync, and publish selected
-saved people so their contact details appear in your usual contacts app.
+You can import contacts, keep subscribed books in sync, and publish saved
+people, one at a time or all of them, so their contact details appear in your
+usual contacts app.
 
 msgvault acts as a CardDAV **client**. Each connection uses one account and can
 hold several address books, and you can configure multiple independent
@@ -288,7 +289,7 @@ Review these roles before your first sync:
 
 | Role | Effect |
 |---|---|
-| **Write target** / “Publish here” | The one book that receives explicitly published profiles. It must also be subscribed. |
+| **Write target** / “Publish here” | The one book that receives published profiles. It must also be subscribed. |
 | **Subscribed** / “Sync contacts” | Import unbound cards as profiles and synchronize later contact changes. |
 | **Lookup source** | Retain cards for identity lookup without importing every unbound card as a profile. |
 
@@ -300,7 +301,9 @@ msgvault carddav books set-role 4 --lookup-source
 ```
 
 `set-role` replaces **all three roles** for the book, setting omitted flags to
-false. Only one book across all connections can be the write target. If
+false. Omitting `--publish-policy` keeps the book's
+[publish policy](#publish-everyone-automatically).
+Only one book across all connections can be the write target. If
 publications, pending writes, or conflicts still depend on a book, msgvault
 rejects incompatible role changes until you resolve those dependencies.
 
@@ -509,7 +512,8 @@ This command saves the person locally first, then follows the same publication
 path as `person publish`. If publication fails, the local person stays saved
 and the command reports their ID. Retry with
 `msgvault person publish <person-id>`, or use the preview and approval steps
-below when review is required. Omitting `--publish` keeps creation local. See
+below when review is required. Omitting `--publish` keeps creation local
+unless the write target [publishes everyone](#publish-everyone-automatically). See
 [Create a person](people.md#create-a-person) for contact types, duplicate
 refusal, and the API and MCP contracts.
 
@@ -531,6 +535,39 @@ or removal has finished.
 The exported vCard includes supported contact and profile fields. Private Notes
 map to `NOTE`, so review them before publishing. Generated person briefs stay
 in the archive and are not included in CardDAV.
+
+### Publish everyone automatically
+
+To have each sync publish every saved person who is not published yet, set the
+write target's publish policy to `all`:
+
+```bash
+msgvault carddav books set-role 3 --write-target --subscribed --lookup-source --publish-policy all
+```
+
+This sends each person's whole card, including Private Notes, and covers people
+you create, promote, import, or merge later. The default policy, `manual`,
+publishes only the people you choose. `msgvault carddav books` shows the policy
+under `PUBLISH`.
+
+- **Keep someone off:** run `msgvault person unpublish <id>`, even if they were
+  never published. They stay off until you publish them yourself or merge them
+  with someone. Unpublishing from before you upgraded to a version with this
+  setting is not remembered, so repeat it before you turn on `all`.
+- **People who wait:** sync skips anyone with
+  [inferred facts to review](#review-inferred-changes-before-they-are-exported),
+  an unresolved conflict, or an undecided match to a card in the book.
+- **Duplicates:** the same contact imported from two books can be two people,
+  and each gets a card. [Merge them](people.md#merge-duplicate-profiles-and-reverse-a-merge)
+  before you turn on `all`.
+- **Cards deleted on your phone:** a published card returns on the next sync,
+  or becomes a [conflict](#resolve-competing-edits) if you also edited the
+  person in msgvault. To remove it for good, unpublish the person.
+
+To stop publishing new people, run the same command with
+`--publish-policy manual`, keeping the role flags. People already published
+stay in sync, and a publish that already started still finishes. A book that
+stops being the write target goes back to `manual`.
 
 ### Review inferred changes before they are exported
 
