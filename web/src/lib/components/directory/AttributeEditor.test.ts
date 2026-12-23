@@ -189,6 +189,7 @@ describe('AttributeEditor', () => {
     expect(screen.getByRole('spinbutton', { name: 'Contact frequency' })).toHaveProperty('value', '180');
     expect(writes).toHaveLength(0);
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(list).toHaveProperty('disabled', true);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false));
     for (const days of ['0', '-1']) {
       await fireEvent.input(screen.getByRole('spinbutton', { name: 'Contact frequency' }), { target: { value: days } });

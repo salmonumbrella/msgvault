@@ -387,7 +387,7 @@
               draft = String(picked.days);
               validationError = null;
             }}
-            disabled={!definitionAllowsSet}
+            disabled={!definitionAllowsSet || submitting}
           >
             <option value="" disabled>{numericDraft(draft) === null ? 'Choose a list' : 'Custom'}</option>
             {#each contactLists as preset (preset.list)}
