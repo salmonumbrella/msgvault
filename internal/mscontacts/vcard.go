@@ -468,21 +468,18 @@ func hasLeadingPlus(property vcard.Property) bool {
 	return found && phoneKey(before) == ""
 }
 
-// fieldKey includes the Graph field's TYPE and preserves a leading plus
-// so a dialing prefix edit counts as a change.
+// fieldKey returns the lineKey of a rendered property and its TYPE, which
+// names the Graph field that holds it.
 func fieldKey(property vcard.Property) string {
-	key := lineKey(property)
-	if hasLeadingPlus(property) {
-		key += "+"
-	}
-	return key + "\x00" + strings.Join(typeValues(property), ",")
+	return lineKey(property) + "\x00" + strings.Join(typeValues(property), ",")
 }
 
 // savedMatch returns the first unused saved line that holds the value of
 // rendered and that fits accepts, when set, preferring one with every TYPE of
 // rendered, so the same number saved in two fields keeps each line. A fax
 // line or a phonetic name never matches, since mapVCard gives it no Graph
-// field. It returns -1 when none holds the value.
+// field. For phone numbers, it also compares the leading plus.
+// It returns -1 when none holds the value.
 func savedMatch(rendered vcard.Property, saved []vcard.Property, used []bool, fits func(vcard.Property) bool) int {
 	key, types := lineKey(rendered), typeValues(rendered)
 	plus := hasLeadingPlus(rendered)

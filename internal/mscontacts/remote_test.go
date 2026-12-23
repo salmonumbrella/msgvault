@@ -1054,6 +1054,18 @@ func TestOutlookEditKeepsSavedLines(t *testing.T) {
 			want: "FN:Ann\r\nTEL;TYPE=cell:(+44) 7700 900123\r\nTITLE:Engineer\r\n",
 		},
 		{
+			name: "added mobile prefix keeps Satellite line",
+			saved: "FN:Ann\r\nTEL;TYPE=cell:447700900123\r\n" +
+				"TEL;TYPE=work:111\r\nTEL;TYPE=work:222\r\nTEL;X-LABEL=Satellite:447700900123\r\n",
+			edit: func(_ *testing.T, c *contact) {
+				c.MobilePhone = "+447700900123"
+			},
+			check: func(t *testing.T, _ *contact, body string) {
+				assert.Contains(t, body, "TEL;TYPE=cell:+447700900123\r\n")
+				assert.Contains(t, body, "TEL;X-LABEL=Satellite:447700900123\r\n")
+			},
+		},
+		{
 			name:  "removed international prefix",
 			saved: "FN:Ann\r\nTEL;TYPE=cell:+447700900123\r\n",
 			edit: func(_ *testing.T, c *contact) {
