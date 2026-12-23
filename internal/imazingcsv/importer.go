@@ -440,7 +440,7 @@ func assignMessageIDs(
 	if len(edits) > 0 {
 		loc, err := time.LoadLocation(timezone)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("load archived edit timezone %q: %w", timezone, err)
 		}
 		raws, err := st.GetMessageRawsContext(ctx, slices.Collect(maps.Keys(edits)))
 		if err != nil {

@@ -2345,7 +2345,7 @@ func TestImporterPartialRecipients(t *testing.T) {
 		t.Helper()
 		rows, err := st.DB().QueryContext(t.Context(), st.Rebind("SELECT email_address FROM message_recipients WHERE message_id=? AND recipient_type='to'"), id)
 		require.NoError(t, err)
-		defer rows.Close()
+		defer func() { require.NoError(t, rows.Close()) }()
 		var got []string
 		for rows.Next() {
 			var email string
