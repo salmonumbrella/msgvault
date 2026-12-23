@@ -89,9 +89,11 @@ when `--limit` cuts the list, when it cannot read stored messages, or when more
 history remains. The daemon keeps checking in the background and reuses
 completed work on later requests, while JSON output sets `coverage_incomplete`.
 If the daemon stops or its background pass times out, a later incomplete request
-starts another pass. When nothing is open, `list` prints `No open loops.` If you
-act on a message that does not start an open loop, such as one you already
-answered, the command fails with `<id> isn't an open loop.`
+starts another pass. When nothing is open, `list` prints `No open loops.` If the
+`--person` ID doesn't exist or was merged into another person, `list` fails with
+`Person profile not found` and exits with code 4. If you act on a message that
+does not start an open loop, such as one you already answered, the command fails
+with `<id> isn't an open loop.`
 
 ## cli search
 
