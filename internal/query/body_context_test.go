@@ -16,19 +16,19 @@ func TestMarkedFragmentContext(t *testing.T) {
 	assert := assert.New(t)
 	startMarker := "__start__"
 	endMarker := "__end__"
-	ellipsisMarker := "__ellipsis__"
-	marked := ellipsisMarker + strings.Repeat("quoted history ", 30) +
-		startMarker + "needle" + endMarker + " answer" + ellipsisMarker
+
+	marked := strings.Repeat("quoted history ", 30) +
+		startMarker + "needle" + endMarker + " answer"
 
 	snippets, truncated, err := markedFragmentContext(
-		t.Context(), marked, startMarker, endMarker, ellipsisMarker,
+		t.Context(), marked, startMarker, endMarker,
 	)
 	require.NoError(err, "marked fragment context")
 	require.Len(snippets, 1)
 	assert.Contains(snippets[0], "needle")
 	assert.LessOrEqual(len(snippets[0]), MessageBodyContextSnippetBytes)
 	assert.True(utf8.ValidString(snippets[0]))
-	assert.True(truncated, "native ellipses advertise omitted body text")
+	assert.False(truncated, "the excerpt contains the only match")
 }
 
 func TestMarkedFragmentContextHonorsCancellation(t *testing.T) {
@@ -36,7 +36,7 @@ func TestMarkedFragmentContextHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, _, err := markedFragmentContext(ctx, "body", "<s>", "</s>", "...")
+	_, _, err := markedFragmentContext(ctx, "body", "<s>", "</s>")
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -47,7 +47,7 @@ func TestBodyContextGuardRejectsArtificialTokenBoundary(t *testing.T) {
 	require.GreaterOrEqual(t, len(chunks), 2)
 
 	second := chunks[1]
-	state := bodyContextSourceState{chunked: true}
+	state := bodyContextSourceState{}
 	assert.False(t, bodyContextSpanIsSafe(second, bodyContextSpan{
 		start: 0,
 		end:   10,

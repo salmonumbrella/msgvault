@@ -48,14 +48,12 @@ type bodyContextSpan struct {
 }
 
 type bodyContextMarkers struct {
-	start    string
-	end      string
-	ellipsis string
+	start string
+	end   string
 }
 
 type bodyContextSourceState struct {
 	scanTruncated bool
-	chunked       bool
 }
 
 type bodyContextChunk struct {
@@ -76,13 +74,12 @@ type rawBodyContext struct {
 }
 
 type parsedBodyContext struct {
-	messageID     int64
-	group         int
-	chunkID       int
-	fragmentStart int
-	plain         string
-	spans         []bodyContextSpan
-	truncated     bool
+	messageID int64
+	group     int
+	chunkID   int
+	plain     string
+	spans     []bodyContextSpan
+	truncated bool
 }
 
 type postgresBodyContextCandidate struct {
@@ -100,7 +97,7 @@ type bodyContextGroupKey struct {
 type messageBodyContextAccumulator struct {
 	snippets  []string
 	seen      map[string]struct{}
-	groups    map[int]struct{}
+	groups    map[int]bodyContextSpan
 	truncated bool
 }
 
@@ -319,30 +316,22 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 		if e.dialect.messageBodyContextBackend() == messageBodyContextPostgreSQL {
 			searchChunk.body, offsets = sqldialect.FoldFTSText(chunk.body)
 		}
-		fragmentStart := bodyContextFragmentStart(
-			searchChunk, plain, spans, states[item.messageID],
-		)
-		if fragmentStart < 0 {
+		if plain != searchChunk.body {
 			return fmt.Errorf("message %d backend-native body context does not align with its source chunk", item.messageID)
 		}
-		if e.dialect.messageBodyContextBackend() == messageBodyContextPostgreSQL {
-			start := offsets[fragmentStart]
-			end := offsets[fragmentStart+len(plain)]
+		if offsets != nil {
 			for i := range spans {
-				spans[i].start = offsets[fragmentStart+spans[i].start] - start
-				spans[i].end = offsets[fragmentStart+spans[i].end] - start
+				spans[i].start = offsets[spans[i].start]
+				spans[i].end = offsets[spans[i].end]
 			}
-			fragmentStart = start
-			plain = chunk.body[start:end]
 		}
 		parsed = append(parsed, parsedBodyContext{
-			messageID:     item.messageID,
-			group:         item.group,
-			chunkID:       item.chunkID,
-			fragmentStart: fragmentStart,
-			plain:         plain,
-			spans:         spans,
-			truncated:     truncated || len(plain) < len(chunk.body),
+			messageID: item.messageID,
+			group:     item.group,
+			chunkID:   item.chunkID,
+			plain:     chunk.body,
+			spans:     spans,
+			truncated: truncated,
 		})
 	}
 
@@ -371,32 +360,10 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 			uncertainGroups[key] = struct{}{}
 		}
 	} else {
-		acceptedGroups := make(map[bodyContextGroupKey]struct{})
 		for i := range parsed {
-			chunk := chunksByID[parsed[i].chunkID]
-			state := states[parsed[i].messageID]
-			var safeSpan *bodyContextSpan
-			for j := range parsed[i].spans {
-				if bodyContextSpanIsSafe(
-					chunk, parsed[i].spanInChunk(parsed[i].spans[j]), state,
-				) {
-					safeSpan = &parsed[i].spans[j]
-					break
-				}
-			}
-			key := bodyContextGroupKey{messageID: parsed[i].messageID, group: parsed[i].group}
-			if safeSpan == nil {
-				uncertainGroups[key] = struct{}{}
-				continue
-			}
-			if _, exists := acceptedGroups[key]; exists {
-				continue
-			}
-			// FTS5 snippet() marks complete phrase instances. One marked span is
-			// sufficient to represent this query-term group and reserves the
-			// remaining response slots for other groups.
-			accepted[i] = []bodyContextSpan{*safeSpan}
-			acceptedGroups[key] = struct{}{}
+			item := &parsed[i]
+			// FTS5 marks complete phrase instances.
+			accepted[i] = item.firstSafeMatch(chunksByID[item.chunkID], states[item.messageID])
 		}
 	}
 
@@ -408,8 +375,8 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 		}
 		accumulators[result.ID] = &messageBodyContextAccumulator{
 			seen:      make(map[string]struct{}),
-			groups:    make(map[int]struct{}),
-			truncated: state.scanTruncated || state.chunked || len(searchableTerms) > groupCount,
+			groups:    make(map[int]bodyContextSpan),
+			truncated: state.scanTruncated || len(searchableTerms) > groupCount,
 		}
 	}
 	for i, item := range parsed {
@@ -418,12 +385,24 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 			continue
 		}
 		acc := accumulators[item.messageID]
-		if _, alreadyRepresented := acc.groups[item.group]; alreadyRepresented {
+		// Adjacent chunks can contribute matches to the same excerpt.
+		offset := chunksByID[item.chunkID].start
+		for j := range spans {
+			spans[j].start += offset
+			spans[j].end += offset
+		}
+		body := bodies[item.messageID]
+		acc.truncated = acc.truncated || item.truncated
+		if first, represented := acc.groups[item.group]; represented {
+			for _, span := range spans {
+				if !bodyContextSpanInSnippet(body, first, span) {
+					acc.truncated = true
+				}
+			}
 			continue
 		}
-		acc.groups[item.group] = struct{}{}
-		acc.truncated = acc.truncated || item.truncated
-		snippets, snippetsTruncated := bodyContextSnippets(item.plain, spans)
+		acc.groups[item.group] = spans[0]
+		snippets, snippetsTruncated := bodyContextSnippets(body, spans)
 		acc.truncated = acc.truncated || snippetsTruncated
 		for _, snippet := range snippets {
 			if _, duplicate := acc.seen[snippet]; duplicate {
@@ -466,9 +445,8 @@ func newBodyContextMarkers() (bodyContextMarkers, error) {
 	}
 	base := "mv" + hex.EncodeToString(random[:])
 	return bodyContextMarkers{
-		start:    base + "s",
-		end:      base + "e",
-		ellipsis: base + "x",
+		start: base + "s",
+		end:   base + "e",
 	}, nil
 }
 
@@ -551,7 +529,6 @@ func (e *SQLiteEngine) loadBodyContextChunks(
 		messageChunks := makeBodyContextChunks(messageID, prefix, len(chunks)+1)
 		states[messageID] = bodyContextSourceState{
 			scanTruncated: sourceTruncated || prefixTruncated,
-			chunked:       len(messageChunks) > 1,
 		}
 		chunks = append(chunks, messageChunks...)
 	}
@@ -735,45 +712,19 @@ func bodyContextSpanIsSafe(
 	return true
 }
 
-func (item parsedBodyContext) spanInChunk(span bodyContextSpan) bodyContextSpan {
-	return bodyContextSpan{
-		start: item.fragmentStart + span.start,
-		end:   item.fragmentStart + span.end,
-	}
-}
-
-// bodyContextFragmentStart maps a backend-produced bounded fragment back to
-// its source chunk. Prefer an occurrence whose marked span is owned by the
-// chunk core. Identical repeated fragments have identical tokenizer behavior,
-// so any safe occurrence is equivalent for context purposes.
-func bodyContextFragmentStart(
-	chunk bodyContextChunk,
-	plain string,
-	spans []bodyContextSpan,
-	state bodyContextSourceState,
-) int {
-	if plain == "" || len(spans) == 0 || len(plain) > len(chunk.body) {
-		return -1
-	}
-	first := -1
-	searchFrom := 0
-	outer := bodyContextSpan{start: spans[0].start, end: spans[len(spans)-1].end}
-	for searchFrom <= len(chunk.body)-len(plain) {
-		relative := strings.Index(chunk.body[searchFrom:], plain)
-		if relative < 0 {
+// Keep one excerpt per term group so other groups have room in the response.
+func (item *parsedBodyContext) firstSafeMatch(chunk bodyContextChunk, state bodyContextSourceState) []bodyContextSpan {
+	var first []bodyContextSpan
+	for i, span := range item.spans {
+		if !bodyContextSpanIsSafe(chunk, span, state) {
+			continue
+		}
+		if len(first) == 0 {
+			first = item.spans[i : i+1]
+		} else if !bodyContextSpanInSnippet(item.plain, first[0], span) {
+			item.truncated = true
 			break
 		}
-		offset := searchFrom + relative
-		if first < 0 {
-			first = offset
-		}
-		if bodyContextSpanIsSafe(chunk, bodyContextSpan{
-			start: offset + outer.start,
-			end:   offset + outer.end,
-		}, state) {
-			return offset
-		}
-		searchFrom = offset + 1
 	}
 	return first
 }
@@ -823,11 +774,11 @@ func (e *SQLiteEngine) sqliteBodyContexts(
 		}
 		rawParts = append(rawParts, fmt.Sprintf(`
 			SELECT message_id, %d AS group_id, chunk_id,
-				snippet(body_chunks, 2, ?, ?, ?, 64) AS marked
+				highlight(body_chunks, 2, ?, ?) AS marked
 			FROM body_chunks
 			WHERE body_chunks MATCH ?
 		`, group))
-		args = append(args, markers.start, markers.end, markers.ellipsis, arg)
+		args = append(args, markers.start, markers.end, arg)
 	}
 	if len(rawParts) == 0 {
 		return nil, errors.New("message body context query has no searchable terms")
@@ -874,8 +825,8 @@ func (e *SQLiteEngine) postgresBodyContexts(
 		return nil, errors.New("message body context query has no searchable terms")
 	}
 	options := fmt.Sprintf(
-		"StartSel=%s, StopSel=%s, MaxWords=64, MinWords=1, MaxFragments=1, FragmentDelimiter=%s",
-		markers.start, markers.end, markers.ellipsis,
+		"StartSel=%s, StopSel=%s, HighlightAll=true",
+		markers.start, markers.end,
 	)
 	args = append(args, options)
 	rows, err := e.queryContext(ctx, fmt.Sprintf(`
@@ -932,15 +883,7 @@ func (e *SQLiteEngine) validatePostgresBodyContextCandidates(
 		}
 		lexemeCount := len(sqldialect.EscapeTSQueryTerm(terms[item.group]))
 		if lexemeCount <= 1 {
-			for _, span := range item.spans {
-				if bodyContextSpanIsSafe(chunk, item.spanInChunk(span), state) {
-					if len(accepted[parsedIndex]) == 0 {
-						accepted[parsedIndex] = []bodyContextSpan{span}
-					} else if !bodyContextSpanInSnippet(item.plain, accepted[parsedIndex], span) {
-						parsed[parsedIndex].truncated = true
-					}
-				}
-			}
+			accepted[parsedIndex] = parsed[parsedIndex].firstSafeMatch(chunk, state)
 			if len(accepted[parsedIndex]) == 0 {
 				uncertain[key] = struct{}{}
 			}
@@ -959,10 +902,10 @@ func (e *SQLiteEngine) validatePostgresBodyContextCandidates(
 				end := start + width
 				fragmentStart := item.spans[start].start
 				fragmentEnd := item.spans[end-1].end
-				if !bodyContextSpanIsSafe(chunk, item.spanInChunk(bodyContextSpan{
+				if !bodyContextSpanIsSafe(chunk, bodyContextSpan{
 					start: fragmentStart,
 					end:   fragmentEnd,
-				}), state) {
+				}, state) {
 					uncertain[key] = struct{}{}
 					continue
 				}
@@ -1016,7 +959,7 @@ func (e *SQLiteEngine) validatePostgresBodyContextCandidates(
 		candidate := candidates[candidateID]
 		if first := accepted[candidate.parsedIndex]; len(first) > 0 {
 			for _, span := range candidate.spans {
-				if !bodyContextSpanInSnippet(parsed[candidate.parsedIndex].plain, first, span) {
+				if !bodyContextSpanInSnippet(parsed[candidate.parsedIndex].plain, first[0], span) {
 					parsed[candidate.parsedIndex].truncated = true
 				}
 			}
@@ -1038,8 +981,8 @@ func (e *SQLiteEngine) validatePostgresBodyContextCandidates(
 	return accepted, uncertain, nil
 }
 
-func bodyContextSpanInSnippet(body string, first []bodyContextSpan, span bodyContextSpan) bool {
-	start, end := bodyContextWindow(len(body), first[0].start, min(first[0].end-first[0].start, MessageBodyContextSnippetBytes), MessageBodyContextSnippetBytes)
+func bodyContextSpanInSnippet(body string, first, span bodyContextSpan) bool {
+	start, end := bodyContextWindow(len(body), first.start, min(first.end-first.start, MessageBodyContextSnippetBytes), MessageBodyContextSnippetBytes)
 	return span.start >= start && span.end <= end
 }
 
@@ -1051,8 +994,7 @@ func parseMarkedBodyContext(
 	if err := ctx.Err(); err != nil {
 		return "", nil, false, err
 	}
-	truncated := strings.Contains(marked, markers.ellipsis)
-	marked = strings.ReplaceAll(marked, markers.ellipsis, "")
+	truncated := false
 	var plain strings.Builder
 	plain.Grow(len(marked))
 	spans := make([]bodyContextSpan, 0)
@@ -1100,10 +1042,9 @@ func markedFragmentContext(
 	marked string,
 	startMarker string,
 	endMarker string,
-	ellipsisMarker string,
 ) ([]string, bool, error) {
 	plain, spans, truncated, err := parseMarkedBodyContext(ctx, marked, bodyContextMarkers{
-		start: startMarker, end: endMarker, ellipsis: ellipsisMarker,
+		start: startMarker, end: endMarker,
 	})
 	if err != nil {
 		return nil, false, err
@@ -1152,8 +1093,7 @@ func bodyContextSnippets(body string, spans []bodyContextSpan) ([]string, bool) 
 	}
 	snippets := make([]string, 0, len(merged))
 	for _, span := range merged {
-		snippet, adjusted := bodyContextByteSlice(body, span.start, span.end)
-		truncated = truncated || adjusted
+		snippet := bodyContextByteSlice(body, span.start, span.end)
 		snippets = append(snippets, snippet)
 	}
 	return snippets, truncated
@@ -1172,15 +1112,15 @@ func bodyContextWindow(bodyLen, pos, matchLen, contextBytes int) (start, end int
 	return start, end
 }
 
-func bodyContextByteSlice(body string, start, end int) (string, bool) {
+func bodyContextByteSlice(body string, start, end int) string {
 	start = max(0, min(start, len(body)))
 	end = max(start, min(end, len(body)))
-	originalStart, originalEnd := start, end
+
 	for start < end && !utf8.RuneStart(body[start]) {
 		start++
 	}
 	for end > start && end < len(body) && !utf8.RuneStart(body[end]) {
 		end--
 	}
-	return body[start:end], start != originalStart || end != originalEnd
+	return body[start:end]
 }

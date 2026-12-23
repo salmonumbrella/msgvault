@@ -750,8 +750,6 @@ func getDateArg(args map[string]any, key string) (*time.Time, error) {
 type searchMessageItem struct {
 	query.MessageSummary
 
-	// MatchesTruncated is true when more than maxContextSnippets (5) match
-	// excerpts were found; only the first 5 are returned.
 	Matches          []messageMatch        `json:"matches,omitempty"`
 	MatchesTruncated bool                  `json:"matches_truncated,omitzero"`
 	Score            *hybridScoreBreakdown `json:"score,omitzero"`

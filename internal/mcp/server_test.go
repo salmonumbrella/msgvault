@@ -818,9 +818,29 @@ func TestSearchMessageBodies_RealEngineFTSNormalizedContext(t *testing.T) {
 		query       string
 		body        string
 		wantContext string
+		truncated   bool
 		reject      string
 		sqliteOnly  bool
 	}{
+		{
+			name:        "one match across multiple chunks",
+			query:       "needle",
+			body:        strings.Repeat("padding ", 750) + "needle",
+			wantContext: "needle",
+		},
+		{
+			name:        "one excerpt covers matches on both sides of a chunk boundary",
+			query:       "needle",
+			body:        strings.Repeat("padding ", 511) + "needle  needle",
+			wantContext: "needle  needle",
+		},
+		{
+			name:        "another match outside the excerpt",
+			query:       "needle",
+			body:        "needle " + strings.Repeat("padding ", 100) + "needle",
+			wantContext: "needle",
+			truncated:   true,
+		},
 		{
 			name:        "punctuation becomes token boundary",
 			query:       "foo-bar",
@@ -899,6 +919,7 @@ func TestSearchMessageBodies_RealEngineFTSNormalizedContext(t *testing.T) {
 			require.Len(resp.Data, 1, "body hit")
 			assert.Equal(messageID, resp.Data[0].ID, "body hit ID")
 			require.Len(resp.Data[0].Matches, 1, "FTS hit context windows")
+			assert.Equal(tc.truncated, resp.Data[0].MatchesTruncated)
 			assert.Contains(resp.Data[0].Matches[0].Snippet, tc.wantContext)
 			if tc.reject != "" {
 				assert.NotContains(resp.Data[0].Matches[0].Snippet, tc.reject,
