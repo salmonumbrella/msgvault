@@ -441,14 +441,11 @@ func lineKey(property vcard.Property) string {
 	case "EMAIL":
 		value = strings.ToLower(withoutScheme(value, "mailto:"))
 	case "TEL":
-		key := phoneKey(value)
-		number := strings.TrimLeftFunc(withoutScheme(value, "tel:"), func(r rune) bool {
-			return r != '+' && !unicode.IsDigit(r) && !unicode.IsLetter(r)
-		})
-		if strings.HasPrefix(number, "+") {
-			key = "+" + key
+		number := withoutScheme(value, "tel:")
+		value = phoneKey(number)
+		if before, _, found := strings.Cut(number, "+"); found && phoneKey(before) == "" {
+			value = "+" + value
 		}
-		value = key
 	case "ADR":
 		value = components(2, 7)
 	case "N":
