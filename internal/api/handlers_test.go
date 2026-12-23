@@ -8127,6 +8127,7 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 		Search:     vector.SearchConfig{MaxPageSizeHybrid: new(2)},
 		Embeddings: vector.EmbeddingsConfig{Model: "fake", Dimension: 4},
 	}
+	cfg.Embed.Scope.MessageTypes = []string{"sms"}
 	backend := &fakeVectorBackend{
 		active: &vector.Generation{
 			ID: 7, Model: "fake", Dimension: 4,
@@ -8168,10 +8169,23 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	assert.Equal(int64(2), resp.Messages[0].ID, "first result")
 	assert.Equal(int64(3), resp.Messages[1].ID, "second result")
 	assert.Empty(backend.searchFilter.Exclude.ConversationIDs)
+
+	archive.summariesErr = errors.New("summary read failed")
+	w = httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, req)
+	require.Equal(http.StatusInternalServerError, w.Code, w.Body.String())
+	var failure ErrorResponse
+	require.NoError(json.NewDecoder(w.Body).Decode(&failure))
+	assert.Equal("internal_error", failure.Error)
+	archive.summariesErr = nil
+
 	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=1&exclude_conversation=true", nil)
 	w = httptest.NewRecorder()
 	srv.Router().ServeHTTP(w, req)
 	require.Equal(http.StatusOK, w.Code, w.Body.String())
+	var scoped similarSearchResponse
+	require.NoError(json.NewDecoder(w.Body).Decode(&scoped))
+	assert.Equal(2, scoped.Returned)
 	assert.Equal([]int64{42}, backend.searchFilter.Exclude.ConversationIDs)
 	for _, cause := range []error{vector.ErrMessageNotEmbedded, store.ErrConversationPolicyStale} {
 		backend.loadErr = fmt.Errorf("missing: %w", cause)

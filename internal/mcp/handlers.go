@@ -587,6 +587,8 @@ func translateDaemonRequestError(err error) *toolResult {
 		message = "body_search_unavailable: exact message body search is unavailable"
 	case "body_search_index_unavailable":
 		message = "body_search_index_unavailable: message body search index is unavailable; ask the archive owner to search or run rebuild-fts, then retry"
+	case "message_not_embedded":
+		message = "message_not_embedded: this message is not in the semantic index"
 	case "invalid_message_id":
 		message = "invalid_message_id: seed message ID is invalid"
 	case "query_timeout":

@@ -735,6 +735,14 @@ func TestMCPDaemonRequestErrorsBecomeSafeToolResults(t *testing.T) {
 			},
 		},
 		{
+			name: "similar message not embedded", path: "/api/v1/search/similar", code: "message_not_embedded",
+			status: http.StatusNotFound, tool: ToolFindSimilarMessages,
+			args: map[string]any{"message_id": 1}, want: "message_not_embedded: this message is not in the semantic index",
+			opts: func(client *daemonclient.Client) ServeOptions {
+				return ServeOptions{Engine: &querytest.MockEngine{}, SimilarSearcher: task4DaemonSimilarErrorSearcher{client}}
+			},
+		},
+		{
 			name: "similar invalid limit", path: "/api/v1/search/similar", code: "invalid_limit",
 			status: http.StatusBadRequest, tool: ToolFindSimilarMessages,
 			args: map[string]any{"message_id": 1}, want: "invalid_limit: result limit is invalid",

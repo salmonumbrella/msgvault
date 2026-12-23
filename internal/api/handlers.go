@@ -1951,10 +1951,6 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 		s.writeVectorSearchError(ctx, w, err, "active generation")
 		return
 	}
-	if err := hybrid.ValidateBuildScope(vectorCfg.Embed.Scope.BuildScope(), filter); err != nil {
-		s.writeVectorSearchError(ctx, w, err, "scope validation")
-		return
-	}
 
 	seed, err := backend.LoadVector(ctx, seedID)
 	// Policy validation rejects missing or ineligible seeds before the vector lookup.
@@ -2034,8 +2030,8 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 		if s.writeSearchDeadlineOrCancelError(ctx, w, err, "similar_search", "similar", scoped, limit, diag) {
 			return
 		}
-		s.logger.Warn("hydrate similar hits failed", "ids", len(wantIDs), "error", err)
-		summaries = nil
+		s.writeVectorSearchError(ctx, w, err, "hydrate similar hits")
+		return
 	}
 	byID := make(map[int64]APIMessage, len(summaries))
 	for _, msg := range summaries {
