@@ -17971,6 +17971,7 @@ type StageDeletionResponse struct {
 	SkippedCount   *int64           `json:"skipped_count,omitempty"`
 	Source         *SourceReference `json:"source,omitempty"`
 	Status         *string          `json:"status,omitzero"`
+	Summary        *Summary         `json:"summary,omitempty"`
 }
 
 func (s StageDeletionResponse) Validate() error {
@@ -17979,6 +17980,13 @@ func (s StageDeletionResponse) Validate() error {
 		if v, ok := any(s.Source).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Source", err)
+			}
+		}
+	}
+	if s.Summary != nil {
+		if v, ok := any(s.Summary).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Summary", err)
 			}
 		}
 	}

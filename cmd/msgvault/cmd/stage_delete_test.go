@@ -241,13 +241,15 @@ func TestStageDeleteCommand(t *testing.T) {
 				wantOutput: "Preflight: 3 matching item(s); 2 message(s) can be staged; 1 item(s) will be skipped.\n" +
 					"Staged 2 message(s) for deletion in batch batch-191.\n" +
 					"1 of 3 matching item(s) cannot be deleted from their source (chats, meetings, or mail from other sources) and were skipped.\n" +
+					"Total Size: 1.00 MB\nDate Range: 2024-01-01 to 2024-01-02\n\nTop Senders:\n  shop@example.com: 2 messages\n" +
 					"Review with 'msgvault show-deletion batch-191', then execute with 'msgvault delete-staged batch-191'.\n",
 			},
 			{
 				name: "dry_run", dryRun: true, status: http.StatusOK,
 				wantOutput: "Preflight: 3 matching item(s); 2 message(s) can be staged; 1 item(s) will be skipped.\n" +
 					"Dry run: 2 message(s) would be staged; no deletion batch was created.\n" +
-					"1 of 3 matching item(s) cannot be deleted from their source (chats, meetings, or mail from other sources) and were skipped.\n",
+					"1 of 3 matching item(s) cannot be deleted from their source (chats, meetings, or mail from other sources) and were skipped.\n" +
+					"Total Size: 1.00 MB\nDate Range: 2024-01-01 to 2024-01-02\n\nTop Senders:\n  shop@example.com: 2 messages\n",
 			},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
@@ -279,6 +281,11 @@ func TestStageDeleteCommand(t *testing.T) {
 						response := map[string]any{
 							"dry_run":       tt.dryRun,
 							"message_count": 2,
+							"summary": map[string]any{
+								"message_count": 2, "total_size_bytes": 1048576, "accounts": []string{"alice@example.com"},
+								"date_range":  []string{"2024-01-01", "2024-01-02"},
+								"top_senders": []map[string]any{{"sender": "shop@example.com", "count": 2}},
+							},
 							"matched_count": 3,
 							"skipped_count": 1,
 							"account":       "alice@example.com",

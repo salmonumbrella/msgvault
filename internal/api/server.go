@@ -113,6 +113,7 @@ type CtxMessageStore interface {
 	ListMessagesContext(ctx context.Context, offset, limit int, sourceIDs []int64) ([]APIMessage, int64, error)
 	GetMessageContext(ctx context.Context, id int64) (*APIMessage, error)
 	GetMessagesSummariesByIDsContext(ctx context.Context, ids []int64) ([]APIMessage, error)
+	GetArchivedMessagesSummariesByIDsContext(ctx context.Context, ids []int64) ([]APIMessage, error)
 }
 
 // getStats calls the context-aware store variant when available, so

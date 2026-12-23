@@ -115,6 +115,7 @@ func TestStageDeletionLegacyFilterIsDryRunOnly(t *testing.T) {
 	assert := assert.New(t)
 
 	st := &deletionMockStore{}
+	st.messages = []APIMessage{{ID: 1}, {ID: 2}}
 	var gotFilter query.MessageFilter
 	engine := &querytest.MockEngine{
 		GetDeletionTargetsByFilterFunc: func(_ context.Context, f query.MessageFilter) ([]query.DeletionTarget, error) {
@@ -158,6 +159,7 @@ func TestStageDeletionListIDFilterIsForwardedAndRecorded(t *testing.T) {
 	assertions := assert.New(t)
 
 	st := &deletionMockStore{}
+	st.messages = []APIMessage{{ID: 1}}
 	var gotFilter query.MessageFilter
 	engine := &querytest.MockEngine{
 		GetDeletionTargetsByFilterFunc: func(_ context.Context, f query.MessageFilter) ([]query.DeletionTarget, error) {
@@ -186,6 +188,7 @@ func TestStageDeletionLegacyExplicitMessageIDsRemainCompatible(t *testing.T) {
 	assert := assert.New(t)
 
 	st := &deletionMockStore{}
+	st.messages = []APIMessage{{ID: 7}, {ID: 8}}
 	engine := &querytest.MockEngine{
 		GetDeletionTargetsByMessageIDsFunc: func(_ context.Context, ids []int64) ([]query.DeletionTarget, error) {
 			assert.Equal([]int64{7, 8}, ids)
@@ -252,6 +255,7 @@ func TestStageDeletionDryRun(t *testing.T) {
 	st := &deletionMockStore{}
 	ids := make([]string, 25)
 	for i := range ids {
+		st.messages = append(st.messages, APIMessage{ID: int64(i + 1)})
 		ids[i] = "gm-" + string(rune('a'+i))
 	}
 	engine := &querytest.MockEngine{
@@ -281,6 +285,7 @@ func TestStageDeletionSelectionRequiresAndConsumesExactPreflightAuthority(t *tes
 	assertions := assert.New(t)
 	engine := newExploreDuckDBFixture(t)
 	st := &deletionMockStore{}
+	st.messages = []APIMessage{{ID: 2}}
 	srv := newDeletionTestServer(t, st, engine)
 
 	explore := postExploreJSON(t, srv, "/api/v1/explore", `{"filters":[{"dimension":"source","values":["1"]}]}`)
@@ -393,6 +398,7 @@ func TestStageDeletionPersistFailureLeavesTokenRetryable(t *testing.T) {
 	assertions := assert.New(t)
 	engine := newExploreDuckDBFixture(t)
 	st := &deletionMockStore{saveErr: errors.New("disk full")}
+	st.messages = []APIMessage{{ID: 2}}
 	srv := newDeletionTestServer(t, st, engine)
 
 	selection, token := preflightDeletionSelection(t, srv)
@@ -423,6 +429,7 @@ func TestStageDeletionConcurrentDoubleSubmitStagesExactlyOnce(t *testing.T) {
 	assertions := assert.New(t)
 	engine := newExploreDuckDBFixture(t)
 	st := &deletionMockStore{saveStarted: make(chan struct{}), saveRelease: make(chan struct{})}
+	st.messages = []APIMessage{{ID: 2}}
 	srv := newDeletionTestServer(t, st, engine)
 
 	selection, token := preflightDeletionSelection(t, srv)
@@ -463,6 +470,13 @@ func TestStageDeletionStagesDeletableSubsetOfMixedSelection(t *testing.T) {
 	assertions := assert.New(t)
 	engine, _ := newExploreDuckDBFixtureWithMessages(t, mixedDeletabilityFixtureMessages, 3)
 	st := &deletionMockStore{}
+	st.messages = []APIMessage{
+		{ID: 1, FromEmail: "shop@example.com", SizeEstimate: 100, SentAt: time.Date(2026, 7, 18, 1, 0, 0, 0, time.FixedZone("UTC+2", 7200))},
+		{ID: 2, FromEmail: "calendar@example.com", SizeEstimate: 200},
+		{ID: 3, FromEmail: "shop@example.com", SizeEstimate: 300, SentAt: time.Date(2026, 7, 18, 9, 0, 0, 0, time.UTC)},
+	}
+	want := &deletion.Summary{MessageCount: 2, TotalSizeBytes: 400, Accounts: []string{"archive-a@example.com"},
+		DateRange: [2]string{"2026-07-17", "2026-07-18"}, TopSenders: []deletion.SenderCount{{Sender: "shop@example.com", Count: 2}}}
 	srv := newDeletionTestServer(t, st, engine)
 
 	explore := postExploreJSON(t, srv, "/api/v1/explore", `{"filters":[{"dimension":"source","values":["1"]}]}`)
@@ -492,6 +506,7 @@ func TestStageDeletionStagesDeletableSubsetOfMixedSelection(t *testing.T) {
 	requirements.NoError(json.Unmarshal(dryRun.Body.Bytes(), &preview))
 	assertions.True(preview.DryRun)
 	assertions.Equal(2, preview.MessageCount, "dry run previews the deletable subset")
+	assertions.Equal(want, preview.Summary)
 	assertions.Equal(3, preview.MatchedCount)
 	assertions.Equal(1, preview.SkippedCount)
 	assertions.ElementsMatch([]string{"m1", "m3"}, preview.SampleGmailIDs)
@@ -506,6 +521,8 @@ func TestStageDeletionStagesDeletableSubsetOfMixedSelection(t *testing.T) {
 	assertions.Equal(3, staged.MatchedCount)
 	assertions.Equal(1, staged.SkippedCount)
 	requirements.Len(st.saved, 1)
+	assertions.Equal(want, staged.Summary)
+	assertions.Equal(want, st.saved[0].Summary)
 	assertions.ElementsMatch([]string{"m1", "m3"}, st.saved[0].GmailIDs)
 }
 
@@ -782,4 +799,57 @@ func TestCancelDeletionRejectsTraversalID(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "invalid_manifest_id")
 	assert.Empty(t, st.cancelled)
+}
+
+func TestStageDeletionSummaryAcrossChunks(t *testing.T) {
+	t.Parallel()
+	st := &deletionMockStore{}
+	engine := &querytest.MockEngine{}
+	for i := range 501 {
+		engine.GmailIDs = append(engine.GmailIDs, fmt.Sprintf("gm-%d", i))
+		msg := APIMessage{ID: int64(i + 1), SizeEstimate: 1}
+		if i < 11 {
+			msg.FromEmail = fmt.Sprintf("sender%02d@example.com", i)
+		}
+		if i == 500 {
+			msg.FromEmail = "sender10@example.com"
+		}
+		st.messages = append(st.messages, msg)
+	}
+	srv := newDeletionTestServer(t, st, engine)
+	w := postDeletions(t, srv, `{"filter":{"domain":"example.com"},"dry_run":true}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var preview StageDeletionResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &preview))
+	require.NotNil(t, preview.Summary)
+	assert.EqualValues(t, 2, st.getSummariesByIDsCalls.Load())
+	assert.Equal(t, int64(501), preview.Summary.TotalSizeBytes)
+	assert.Empty(t, preview.Summary.DateRange)
+	require.Len(t, preview.Summary.TopSenders, 10)
+	assert.Equal(t, deletion.SenderCount{Sender: "sender10@example.com", Count: 2}, preview.Summary.TopSenders[0])
+	for i, sender := range preview.Summary.TopSenders[1:] {
+		assert.Equal(t, deletion.SenderCount{Sender: fmt.Sprintf("sender%02d@example.com", i), Count: 1}, sender)
+	}
+}
+
+func TestStageDeletionSummaryReadFailure(t *testing.T) {
+	t.Parallel()
+	st := &deletionMockStore{}
+	srv := newDeletionTestServer(t, st, newExploreDuckDBFixture(t))
+	selection, token := preflightDeletionSelection(t, srv)
+	body := fmt.Sprintf(`{"selection":%s,"operation_token":%q}`, selection, token)
+	st.summariesErr = errors.New("read failed")
+	failed := postDeletions(t, srv, body)
+	assert.Equal(t, http.StatusInternalServerError, failed.Code)
+	assert.Contains(t, failed.Body.String(), "internal_error")
+	assert.Empty(t, st.saved)
+	st.summariesErr = nil
+	short := postDeletions(t, srv, body)
+	assert.Equal(t, http.StatusConflict, short.Code)
+	assert.Contains(t, short.Body.String(), "selection_changed")
+	assert.Empty(t, st.saved)
+	st.messages = []APIMessage{{ID: 2}}
+	retry := postDeletions(t, srv, body)
+	assert.Equal(t, http.StatusCreated, retry.Code, retry.Body.String())
+	assert.Len(t, st.saved, 1)
 }

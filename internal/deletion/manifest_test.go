@@ -385,11 +385,12 @@ func TestManifest_FormatSummary(t *testing.T) {
 				t.Helper()
 				return BuildManifest(t, "format test", "id1", "id2", "id3").
 					WithSummary(3, 5*1024*1024, [2]string{"2024-01-01", "2024-01-31"}, []SenderCount{
-						{Sender: "alice@example.com", Count: 2},
+						{Sender: "\x1b[31malice@example.com", Count: 2},
 						{Sender: "bob@example.com", Count: 1},
 					}).Build()
 			},
-			wantContains: []string{"pending", "Messages: 3", "5.00 MB", "2024-01-01", "alice@example.com"},
+			wantNotContains: []string{"\x1b"},
+			wantContains:    []string{"pending", "Messages: 3", "5.00 MB", "2024-01-01", "alice@example.com"},
 		},
 		{
 			name: "with execution",

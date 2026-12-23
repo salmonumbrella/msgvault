@@ -20,6 +20,7 @@ import (
 	"github.com/gofrs/flock"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/msgvault/internal/fileutil"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 // Digest returns the canonical SHA-256 fingerprint of the complete serialized
@@ -290,19 +291,7 @@ func (m *Manifest) FormatSummary() string {
 	fmt.Fprintf(&sb, "Messages: %d\n", len(m.GmailIDs))
 
 	if m.Summary != nil {
-		fmt.Fprintf(&sb, "Total Size: %.2f MB\n", float64(m.Summary.TotalSizeBytes)/(1024*1024))
-		if len(m.Summary.DateRange) == 2 && m.Summary.DateRange[0] != "" {
-			fmt.Fprintf(&sb, "Date Range: %s to %s\n", m.Summary.DateRange[0], m.Summary.DateRange[1])
-		}
-		if len(m.Summary.TopSenders) > 0 {
-			fmt.Fprintf(&sb, "\nTop Senders:\n")
-			for i, s := range m.Summary.TopSenders {
-				if i >= 10 {
-					break
-				}
-				fmt.Fprintf(&sb, "  %s: %d messages\n", s.Sender, s.Count)
-			}
-		}
+		sb.WriteString(m.Summary.Format())
 	}
 
 	if m.Execution != nil {
@@ -315,6 +304,25 @@ func (m *Manifest) FormatSummary() string {
 		}
 	}
 
+	return sb.String()
+}
+
+// Format describes the size, date range and most frequent senders in a batch.
+func (summary *Summary) Format() string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Total Size: %.2f MB\n", float64(summary.TotalSizeBytes)/(1024*1024))
+	if summary.DateRange[0] != "" {
+		fmt.Fprintf(&sb, "Date Range: %s to %s\n", summary.DateRange[0], summary.DateRange[1])
+	}
+	if len(summary.TopSenders) > 0 {
+		fmt.Fprintf(&sb, "\nTop Senders:\n")
+		for i, s := range summary.TopSenders {
+			if i >= 10 {
+				break
+			}
+			fmt.Fprintf(&sb, "  %s: %d messages\n", textutil.SanitizeTerminal(s.Sender), s.Count)
+		}
+	}
 	return sb.String()
 }
 
