@@ -88,7 +88,7 @@ func rankMeetingSuggestion(member suggestMember, event CalendarOccurrence) (Meet
 	return result, true
 }
 
-func (s *Store) meetingIntervals(ctx context.Context, ids []int64, includeTitle bool) ([]suggestMember, error) {
+func (s *Store) meetingIntervals(ctx context.Context, ids []int64) ([]suggestMember, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -97,11 +97,7 @@ func (s *Store) meetingIntervals(ctx context.Context, ids []int64, includeTitle 
 	args := appendInt64Args(nil, ids)
 	args = append(args, scopeArgs...)
 	start, duration := s.suggestionIntervalExpressions()
-	title := "''"
-	if includeTitle {
-		title = "COALESCE(m.subject,'')"
-	}
-	rows, err := r.QueryContext(ctx, `SELECT m.id,`+title+`,`+start+`,`+duration+`,d.duration_seconds FROM messages m LEFT JOIN meeting_details d ON d.message_id=m.id WHERE m.message_type='meeting_transcript' AND m.deleted_at IS NULL AND m.id IN (`+placeholders(len(ids))+`)`+scope+` ORDER BY m.id`, args...)
+	rows, err := r.QueryContext(ctx, `SELECT m.id,COALESCE(m.subject,''),`+start+`,`+duration+`,d.duration_seconds FROM messages m LEFT JOIN meeting_details d ON d.message_id=m.id WHERE m.message_type='meeting_transcript' AND m.deleted_at IS NULL AND m.id IN (`+placeholders(len(ids))+`)`+scope+` ORDER BY m.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +125,7 @@ func (s *Store) meetingIntervals(ctx context.Context, ids []int64, includeTitle 
 }
 
 func (s *Store) suggestionMembers(ctx context.Context, ids []int64) ([]suggestMember, error) {
-	members, err := s.meetingIntervals(ctx, ids, true)
+	members, err := s.meetingIntervals(ctx, ids)
 	if err != nil || len(members) == 0 {
 		return nil, err
 	}

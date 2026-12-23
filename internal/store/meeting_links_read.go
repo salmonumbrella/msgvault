@@ -570,10 +570,30 @@ func sameMeetingOccurrence(a, b CalendarOccurrence) bool {
 	return false
 }
 
+func (s *Store) teamsEventRows(ctx context.Context, url string, call suggestMember, budget *int) ([]CalendarEventRow, error) {
+	lower, upper := call.Start.UTC().Add(-calendarCandidateMargin), call.End.UTC().Add(calendarCandidateMargin)
+	window, args := calendarExceptionWindow(s.dialect, lower, upper)
+	predicate := `e.join_url = ? AND (e.kind = 'single' OR (e.kind = 'series' AND ` + calendarSeriesWindow + `) OR (` + window + `))`
+	return s.meetingEventRows(ctx, predicate, append([]any{url, upper, lower}, args...), budget)
+}
+
+func teamsSeriesWindows(rows []CalendarEventRow, call suggestMember) (meetingSeriesWindows, map[int64]bool) {
+	windows := meetingSeriesWindows{}
+	inactive := make(map[int64]bool)
+	for _, row := range rows {
+		if row.Event.Status == calendarCancelledStatus || row.Event.Kind == calendarSeriesKind && row.DeletedFromSource {
+			inactive[row.MessageID] = true
+		}
+		windows.add(row, call.Start)
+		windows.add(row, call.End)
+	}
+	return windows, inactive
+}
+
 // A shared join URL identifies a room. Only the call interval can narrow it to one occurrence.
 func (s *Store) teamsOccurrence(ctx context.Context, id int64, url string, budget *int, warnings *[]CalendarUnexpandable) (CalendarOccurrence, error) {
 	var match CalendarOccurrence
-	members, err := s.meetingIntervals(ctx, []int64{id}, false)
+	members, err := s.meetingIntervals(ctx, []int64{id})
 	if err != nil || len(members) == 0 {
 		return match, err
 	}
@@ -581,22 +601,17 @@ func (s *Store) teamsOccurrence(ctx context.Context, id int64, url string, budge
 	if !call.DurationKnown || call.Start.IsZero() || !call.End.After(call.Start) {
 		return match, nil
 	}
-	window, args := calendarExceptionWindow(s.dialect, call.Start.Add(-calendarCandidateMargin), call.End.Add(calendarCandidateMargin))
-	rows, err := s.meetingEventRows(ctx, `e.join_url = ? AND (e.kind <> 'exception' OR (`+window+`))`, append([]any{url}, args...), budget)
+	rows, err := s.teamsEventRows(ctx, url, call, budget)
 	if err != nil {
 		return match, err
 	}
-	windows := meetingSeriesWindows{}
-	for _, row := range rows {
-		windows.add(row, call.Start)
-		windows.add(row, call.End)
-	}
+	windows, inactive := teamsSeriesWindows(rows, call)
 	ambiguous := false
 	err = windows.expand(ctx, s, budget, func(page CalendarOccurrencePage) {
 		*warnings = append(*warnings, page.Unexpandable...)
-		if len(page.Unexpandable) > 0 {
-			ambiguous = true
-		}
+		ambiguous = ambiguous || slices.ContainsFunc(page.Unexpandable, func(w CalendarUnexpandable) bool {
+			return !inactive[w.MessageID]
+		})
 		for _, o := range page.Occurrences {
 			if o.row.Event.JoinURL != url || meetingOverlap(call, o) <= 0 {
 				continue

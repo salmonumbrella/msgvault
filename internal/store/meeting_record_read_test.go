@@ -936,18 +936,26 @@ const graphWeekly = `{"id":"weekly","type":"seriesMaster","iCalUId":"weekly@exam
 
 func graphMeetingFixture(t *testing.T, st *Store, key, raw, owner string) int64 {
 	t.Helper()
-	data, _ := calendarFixture(t, st, key, raw, owner)
-	data.RawFormat = "msgraph_event_json"
-	id, err := st.PersistMessage(data)
+	source, err := st.GetOrCreateSource("mscalendar", owner+"/calendar")
+	require.NoError(t, err)
+	id, err := st.PersistMessage(&MessagePersistData{
+		Message:      &Message{SourceID: source.ID, SourceMessageID: key, MessageType: "calendar_event"},
+		Conversation: &ConversationPersistData{SourceConversationID: key, ConversationType: "calendar"},
+		RawMIME:      []byte(raw), RawFormat: "msgraph_event_json",
+	})
 	require.NoError(t, err)
 	return id
 }
 
 func teamsCallFixture(t *testing.T, st *Store, key, raw string, at time.Time) int64 {
 	t.Helper()
-	data, id := projectionFixture(t, st, key, "meeting_json", raw)
-	data.Message.SentAt = sql.NullTime{Time: at, Valid: true}
-	_, err := st.UpsertMessage(data.Message)
+	source, err := st.GetOrCreateSource("teams", "me@example.org")
+	require.NoError(t, err)
+	id, err := st.PersistMessage(&MessagePersistData{
+		Message:      &Message{SourceID: source.ID, SourceMessageID: key, MessageType: "meeting_transcript", SentAt: sql.NullTime{Time: at, Valid: true}},
+		Conversation: &ConversationPersistData{SourceConversationID: key, ConversationType: "meeting"},
+		RawMIME:      []byte(raw), RawFormat: "meeting_json",
+	})
 	require.NoError(t, err)
 	return id
 }
@@ -974,6 +982,8 @@ func TestTeamsOccurrenceCases(t *testing.T) {
 	noUID := strings.Replace(graphWeekly, `"weekly@example.org"`, `""`, 1)
 	other := strings.ReplaceAll(graphWeekly, "weekly", "other")
 	other = strings.Replace(other, `"type":"other"`, `"type":"weekly"`, 1)
+	broken := strings.Replace(other, `"range":{`, `"range":{"recurrenceTimeZone":"Unknown/Zone",`, 1)
+	longURL := "join" + strings.Repeat("x", 3000)
 	for _, tc := range []struct {
 		name, master, extra, raw string
 		start                    time.Time
@@ -982,7 +992,11 @@ func TestTeamsOccurrenceCases(t *testing.T) {
 		{"no overlap", graphWeekly, "", teamsRaw, at.Add(time.Hour), 0},
 		{"cancelled", strings.Replace(graphWeekly, `"id"`, `"isCancelled":true,"id"`, 1), "", teamsRaw, at, 0},
 		{"two weeks", graphWeekly, "", strings.Replace(teamsRaw, "900", "700000", 1), at.AddDate(0, 0, -7), 0},
-		{"unexpandable series", graphWeekly, strings.Replace(other, `"range":{`, `"range":{"recurrenceTimeZone":"Unknown/Zone",`, 1), teamsRaw, at, 0},
+		{"unexpandable series", graphWeekly, broken, teamsRaw, at, 0},
+		{"future series", graphWeekly, strings.ReplaceAll(broken, "2027", "2038"), teamsRaw, at, 1},
+		{"cancelled series", graphWeekly, strings.Replace(broken, `"id"`, `"isCancelled":true,"id"`, 1), teamsRaw, at, 1},
+		{"deleted series", graphWeekly, broken, teamsRaw, at, 1},
+		{"oversized URL", strings.Replace(graphWeekly, "/join", "/"+longURL, 1), "", strings.Replace(teamsRaw, "/join", "/"+longURL, 1), at, 0},
 		{"two UIDs", graphWeekly, other, teamsRaw, at, 0},
 		{"no UIDs", noUID, strings.Replace(noUID, `"weekly"`, `"other"`, 1), teamsRaw, at, 0},
 		{"two copies", graphWeekly, graphWeekly, teamsRaw, at, 2},
@@ -998,15 +1012,31 @@ func TestTeamsOccurrenceCases(t *testing.T) {
 				if tc.extra == moved {
 					owner = "me@example.org"
 				}
-				graphMeetingFixture(t, st, "extra", tc.extra, owner)
+				extra := graphMeetingFixture(t, st, "extra", tc.extra, owner)
+				if tc.name == "deleted series" {
+					_, err := st.db.Exec("UPDATE messages SET deleted_from_source_at = CURRENT_TIMESTAMP WHERE id = ?", extra)
+					require.NoError(t, err)
+				}
 			}
 			call := teamsCallFixture(t, st, "call", tc.raw, tc.start)
 			msg := MeetingLinkRef{Kind: "msg", MessageID: call}
 			record, err := st.MeetingRecordContext(t.Context(), msg)
 			require.NoError(t, err)
 			assert.Len(t, record.Links, tc.links)
+			evt := MeetingLinkRef{Kind: "evt", MessageID: event, Identity: occurrenceIdentity(t, "20270321T100000Z")}
+			if tc.name == "oversized URL" {
+				assert.Empty(t, calendarRows(t, st, event)[0].Event.JoinURL)
+				var missing bool
+				require.NoError(t, st.db.QueryRow("SELECT link_key IS NULL FROM meeting_details WHERE message_id = ?", call).Scan(&missing))
+				assert.True(t, missing)
+			}
+			if tc.links == 1 && tc.extra != moved {
+				assert.Equal(t, tc.name != "future series", len(record.Unexpandable) > 0)
+				record, err = st.MeetingRecordContext(t.Context(), evt)
+				require.NoError(t, err)
+				assert.Equal(t, []int64{call}, record.MessageIDs)
+			}
 			if tc.name == "two UIDs" || tc.name == "unexpandable series" {
-				evt := MeetingLinkRef{Kind: "evt", MessageID: event, Identity: occurrenceIdentity(t, "20270321T100000Z")}
 				record, err = st.MeetingRecordContext(t.Context(), evt)
 				require.NoError(t, err)
 				assert.Empty(t, record.MessageIDs)

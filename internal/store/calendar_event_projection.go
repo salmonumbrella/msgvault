@@ -73,6 +73,7 @@ func (s *Store) refreshCalendarEventProjectionWith(ctx context.Context, tx *logg
 	if !ok {
 		return clearProjection()
 	}
+	event.JoinURL = teamsJoinKey(event.JoinURL)[2]
 	canonical, err := json.Marshal(event)
 	if err != nil {
 		return fmt.Errorf("hash calendar projection: %w", err)
