@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -4011,7 +4011,11 @@ indicate unavailable metadata, while `[]` and `0` mean known empty values.
 `attachment_names` lists rows currently available, and `attachment_count` can be
 higher while sync is still writing them. FTS adds `match_snippet` when SQLite
 can produce a query-specific excerpt, and `from_phone` when the sender has a
-phone number. FTS keeps its bare array JSON output,
+phone number. In newer `main` builds, every FTS result also has
+`conversation_title`, the name of the chat or other conversation, and
+`message_type`, such as `imessage` or `email`. Either is an empty string when
+the archive has no value for it. Vector and hybrid results do not have these two
+fields. FTS keeps its bare array JSON output,
 while vector and hybrid keep an object containing `results`. Every JSON result
 also includes the best-effort `hidden_text_present` flag, where `true` means the
 stored HTML likely hides readable text and `false` does not guarantee all text
@@ -4048,6 +4052,13 @@ Terminal tables fit your terminal width by shortening sender and subject text,
 including Unicode characters and emoji, while fixed IDs, dates, sizes, and
 explanation scores stay complete (very narrow terminals may still wrap). Unknown
 message sizes appear as `-`.
+
+In newer `main` builds, full-text tables add a `CHAT` column between `SUBJECT`
+and `SIZE` when any result on the page is not email. It shows the conversation
+title, or `-` for email and for conversations without a title. Terminal tables
+shorten long titles to fit, while redirected or piped output keeps them whole. A
+page with only email has no `CHAT` column, and neither do vector and hybrid
+tables.
 
 With `--json`, each result includes `web_url` when the selected daemon can
 provide a browser link for that message.
