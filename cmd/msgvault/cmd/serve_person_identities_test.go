@@ -252,7 +252,7 @@ func TestScopedPersonIdentitiesRequireExactSourceEvidence(t *testing.T) {
 	require.NoError(t, st.ReplaceMessageRecipientSetContext(ctx, extraMsg, store.RecipientSet{Type: "to", ParticipantIDs: []int64{pid}, EmailAddresses: []string{"recipient-only@example.test"}}))
 	_, err = st.RecordContactObservationContext(ctx, pid, store.ParticipantContactObservationInput{SourceID: &granted.ID, AddressKind: store.ContactAddressEmail, OriginalValue: "observation-only@example.test", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceArchiveObservation}})
 	require.NoError(t, err)
-	for _, provenance := range []store.Provenance{store.ProvenanceUser, store.ProvenanceCardDAVImport, store.ProvenanceVCardImport} {
+	for _, provenance := range []store.Provenance{store.ProvenanceUser, store.ProvenanceCardDAVImport, store.ProvenanceVCardImport, store.ProvenanceExtraction, store.ProvenanceEnrichment, store.ProvenanceSystem} {
 		_, err = st.RecordContactObservationContext(ctx, pid, store.ParticipantContactObservationInput{SourceID: &granted.ID, AddressKind: store.ContactAddressEmail, OriginalValue: string(provenance) + "@example.test", Envelope: store.ValueEnvelopeInput{Source: provenance}})
 		require.NoError(t, err)
 	}
@@ -309,4 +309,46 @@ func TestScopedPersonIdentitiesRequireExactSourceEvidence(t *testing.T) {
 	assert.Contains(t, owner, api.PersonIdentity{Kind: "test", Value: "user-2"})
 	assert.Contains(t, owner, api.PersonIdentity{Kind: "email", Value: "hidden@example.test", Supported: true})
 	assert.Contains(t, owner, api.PersonIdentity{Kind: "email", Value: "private@example.test", Supported: true})
+}
+
+func TestScopedPersonIdentitiesGateRoomObservationsOnLiveMessages(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	granted, msg, err := testutil.CreateIndexedSourceMessage(ctx, st, "work@example.test", "work", "Subject", "Body")
+	require.NoError(t, err)
+	pid, err := st.EnsureParticipant("reader@example.test", "Reader", "example.test")
+	require.NoError(t, err)
+	require.NoError(t, st.ReplaceMessageRecipientSetContext(ctx, msg, store.RecipientSet{Type: "to", ParticipantIDs: []int64{pid}, EmailAddresses: []string{"reader@example.test"}}))
+	room := func(name string, deleted bool) *int64 {
+		t.Helper()
+		conversation, err := st.EnsureConversation(ctx, granted.ID, name, "Synthetic")
+		require.NoError(t, err)
+		id, err := st.UpsertMessageContext(ctx, &store.Message{SourceID: granted.ID, ConversationID: conversation, SourceMessageID: name, MessageType: "email"})
+		require.NoError(t, err)
+		if deleted {
+			_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE messages SET deleted_from_source_at=CURRENT_TIMESTAMP WHERE id=?`), id)
+			require.NoError(t, err)
+		}
+		return &conversation
+	}
+	live, gone := room("live-room", false), room("deleted-room", true)
+	for _, observation := range []store.ParticipantContactObservationInput{
+		{ConversationID: live, AddressKind: store.ContactAddressEmail, OriginalValue: "live-room@example.test"},
+		{ConversationID: gone, AddressKind: store.ContactAddressEmail, OriginalValue: "deleted-room@example.test"},
+		{AddressKind: store.ContactAddressEmail, OriginalValue: "unlinked@example.test"},
+	} {
+		observation.SourceID = &granted.ID
+		observation.Envelope.Source = store.ProvenanceArchiveObservation
+		_, err = st.RecordContactObservationContext(ctx, pid, observation)
+		require.NoError(t, err)
+	}
+	person, _, err := st.CreatePersonFromParticipantContext(ctx, pid)
+	require.NoError(t, err)
+	rows, err := (&storeAPIAdapter{store: st}).ListPersonIdentitiesContext(sourcescope.WithSourceIDs(ctx, []int64{granted.ID}), person.ID)
+	require.NoError(t, err)
+	var values []string
+	for _, row := range rows {
+		values = append(values, row.Value)
+	}
+	assert.ElementsMatch(t, []string{"reader@example.test", "live-room@example.test", "unlinked@example.test"}, values)
 }
