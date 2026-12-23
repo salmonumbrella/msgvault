@@ -197,7 +197,7 @@ Follow this sequence to scan, apply, and optionally undo or hard-delete duplicat
 
     Batch IDs look like `dedup-20260503-091500-run-0d4cb6f1`. Save the ID printed by your run for the steps below.
 
-3. **Undo if you change your mind.** While you are still on rung 02, you can reverse the batch completely:
+3. **Undo if you change your mind.** While you are still on rung 02, you can bring the hidden messages back. The survivor keeps the merged labels (see [What undo restores](#what-undo-restores)):
 
     ```bash
     msgvault deduplicate --undo <batch-id>
