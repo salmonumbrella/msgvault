@@ -64,7 +64,7 @@ const recipientTypeFrom = "from"
 // participant row it resolves to, it never changes under participant
 // merges. Writers without envelope addresses may leave it empty.
 type RecipientSet struct {
-	KeepExisting   bool // Retain archived rows for participants absent from this set.
+	KeepExisting   bool // Keep the archived set if nonempty.
 	Type           string
 	ParticipantIDs []int64
 	DisplayNames   []string
@@ -3541,18 +3541,7 @@ func (s *Store) replaceMessageRecipientsTx(ctx context.Context, tx *loggedTx, me
 		if err != nil {
 			return recipientActivityUnchanged, err
 		}
-		if rs.KeepExisting {
-			incoming := make(map[int64]bool, len(recipients))
-			for _, row := range recipients {
-				incoming[row.participantID] = true
-			}
-			for _, row := range existing {
-				if !incoming[row.participantID] {
-					recipients = append(recipients, row)
-				}
-			}
-		}
-		if sameMessageRecipientRows(existing, recipients) {
+		if (rs.KeepExisting && len(existing) > 0) || sameMessageRecipientRows(existing, recipients) {
 			return recipientActivityUnchanged, nil
 		}
 		if _, err := q.Exec(`

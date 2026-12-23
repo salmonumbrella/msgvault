@@ -2361,12 +2361,13 @@ func TestImporterPartialRecipients(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, matches)
 	replay(robin + meeting + sam)
-	check("alex@example.org", "robin@example.org", "sam@example.org")
+	check("alex@example.org", "robin@example.org")
 }
 
 func TestImporterMissingAttachmentColumn(t *testing.T) {
 	st := testutil.NewTestStore(t)
-	root := newTestExport(t, [][]string{{"Team", "2024-06-01 12:00:00", "", "", "iMessage", "Outgoing", "", "", "", "", "", "Report", "report.pdf", ""}})
+	report := []string{"Team", "2024-06-01 12:00:00", "", "", "iMessage", "Outgoing", "", "", "", "", "", "Report", "report.pdf", ""}
+	root := newTestExport(t, [][]string{report})
 	require.NoError(t, os.Mkdir(filepath.Join(root, "attachments"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "attachments", "report.pdf"), []byte("report"), 0o600))
 	importer := NewImporter(st, Options{Owner: "+15550000001", Timezone: "UTC", AttachmentsDir: t.TempDir()})
@@ -2382,6 +2383,20 @@ func TestImporterMissingAttachmentColumn(t *testing.T) {
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT has_attachments, attachment_count FROM messages WHERE id=?"), before.messageID).Scan(&has, &count))
 	assert.True(t, has)
 	assert.Equal(t, 1, count)
+
+	other := slices.Clone(report)
+	other[12] = "other.pdf"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "attachments", "other.pdf"), []byte("other"), 0o600))
+	path := filepath.Join(root, "csv", "messages.csv")
+	writeTestCSV(t, path, [][]string{report, other})
+	_, err = importer.ImportPath(t.Context(), root)
+	require.NoError(t, err)
+	const row = "Team,2024-06-01 12:00:00,iMessage,Outgoing,Report\n"
+	writeTestFile(t, path, "Chat Session,Message Date,Service,Type,Text\n"+row+row)
+	_, err = importer.ImportPath(t.Context(), root)
+	require.NoError(t, err)
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM messages").Scan(&count))
+	assert.Equal(t, 2, count)
 }
 
 func TestImporterNewestEditWins(t *testing.T) {
@@ -2392,9 +2407,15 @@ func TestImporterNewestEditWins(t *testing.T) {
 	const header = "Chat Session,Message Date,Service,Type,Text,Edited Date\n"
 	var id int64
 	for _, step := range []struct{ minute, text, want string }{
-		{"02", "Westgate", "Westgate"}, {"06", "Eastgate", "Eastgate"}, {"02", "Westgate", "Eastgate"}, {"02", "Westgate", "Eastgate"}, {"08", "Northgate", "Northgate"},
+		{"02", "Westgate", "Westgate"}, {"06", "Eastgate", "Eastgate"},
+		{"", "", "Eastgate"}, {"", "Original", "Eastgate"},
+		{"02", "Westgate", "Eastgate"}, {"02", "Westgate", "Eastgate"}, {"08", "Northgate", "Northgate"},
 	} {
-		writeTestFile(t, filepath.Join(root, "csv", "messages.csv"), header+"Team,2024-06-01 12:00:00,iMessage,Outgoing,"+step.text+",2024-06-01 12:"+step.minute+":00\n")
+		date := ""
+		if step.minute != "" {
+			date = "2024-06-01 12:" + step.minute + ":00"
+		}
+		writeTestFile(t, filepath.Join(root, "csv", "messages.csv"), header+"Team,2024-06-01 12:00:00,iMessage,Outgoing,"+step.text+","+date+"\n")
 		_, err := importer.ImportPath(t.Context(), root)
 		require.NoError(t, err)
 		if id == 0 {

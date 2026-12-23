@@ -429,7 +429,7 @@ func assignMessageIDs(
 			if !ok {
 				continue
 			}
-			if record.Edited && plan.row.EditedAt != nil {
+			if record.Edited {
 				edits[record.ID] = &plan.row
 			}
 			if needsArchivedText(plan.row, record.Edited) {
@@ -453,7 +453,7 @@ func assignMessageIDs(
 			}
 			archived, err := normalizeArchivedReplyRow(raw, loc)
 			row := edits[id]
-			if err == nil && archived.EditedAt != nil && row.EditedAt.Before(*archived.EditedAt) {
+			if err == nil && archived.EditedAt != nil && (row.EditedAt == nil || row.EditedAt.Before(*archived.EditedAt)) {
 				row.staleEdit = true
 				matched[id] = row
 			}
@@ -553,9 +553,15 @@ func reconcileDuplicateOccurrences(
 	occurrenceNumbers := archivedOccurrenceNumbers(base, existing)
 	fingerprints := make([]rowEvidenceFingerprint, len(occurrenceNumbers))
 	archivedEdited := make([]bool, len(occurrenceNumbers))
+	hasAttachmentColumn := slices.ContainsFunc(plans, func(p *plannedMessage) bool {
+		return p.row.HasAttachmentColumn
+	})
 	for index, number := range occurrenceNumbers {
 		record := existing[duplicateOccurrenceID(base, number)]
 		fingerprints[index] = storedEvidenceFingerprint(record.Metadata)
+		if !hasAttachmentColumn {
+			fingerprints[index].attachment = ""
+		}
 		archivedEdited[index] = record.Edited
 	}
 
