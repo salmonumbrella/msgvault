@@ -789,6 +789,12 @@ func (s *Store) restorePersonSplitRowsTx(
 	snapshot personMergeSnapshot,
 	unrestored *[]PersonMergeRowRef,
 ) ([]PersonMergeRowRef, error) {
+	// Restore only the absorbed profile's refusal, never its inference approvals.
+	if selection.restoresAbsorbed && snapshot.Persons[1].PublishOptOut {
+		if err := s.clearPersonCardDAVInferenceApprovalTx(ctx, tx, newPersonID); err != nil {
+			return nil, err
+		}
+	}
 	journal, err := loadPersonSplitJournalTx(ctx, tx, mergeID)
 	if err != nil {
 		return nil, err

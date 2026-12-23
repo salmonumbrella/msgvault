@@ -92,6 +92,7 @@ type personMergeSnapshotPerson struct {
 	VCardProjectionRevision int64   `json:"vcard_projection_revision"`
 	CreatedAt               string  `json:"created_at"`
 	UpdatedAt               string  `json:"updated_at"`
+	PublishOptOut           bool    `json:"publish_opt_out,omitzero"`
 	ParticipantIDs          []int64 `json:"participant_ids"`
 }
 
@@ -533,11 +534,13 @@ func capturePersonMergeRootTx(
 	err := tx.QueryRowContext(ctx, `SELECT
 		id, vcard_uid, display_name, display_name_source_name_id,
 		revision, vcard_projection_revision,
-		created_at, updated_at
+		created_at, updated_at,
+		EXISTS (SELECT 1 FROM person_carddav_inference_state
+			WHERE person_id = persons.id AND publish_opt_out)
 		FROM persons WHERE id = ?`, personID).Scan(
 		&person.ID, &person.VCardUID, &displayName, &displayNameSourceNameID,
 		&person.Revision,
-		&person.VCardProjectionRevision, &createdAt, &updatedAt,
+		&person.VCardProjectionRevision, &createdAt, &updatedAt, &person.PublishOptOut,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return personMergeSnapshotPerson{}, ErrPersonNotFound

@@ -2526,8 +2526,10 @@ func TestSplitPersonMerge_ExactReversalRestoresIdentityEvidenceDependency(t *tes
 func TestSplitPersonMerge_Partial(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	f := newPersonSplitFixture(t)
 	ctx := t.Context()
+	f := newPersonSplitFixtureWithAbsorbedSetup(t, func(st *store.Store, absorbed *store.Person) {
+		require.NoError(st.SetCardDAVPublishOptOutContext(ctx, absorbed.ID))
+	})
 	postMergeName, err := f.store.AddPersonNameContext(ctx, f.survivor.ID, store.PersonNameInput{
 		NameKind: store.PersonNameFormatted, Formatted: new("Post Merge"),
 		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
@@ -2543,6 +2545,11 @@ func TestSplitPersonMerge_Partial(t *testing.T) {
 	})
 	require.NoError(err)
 	assert.False(result.ExactReversal)
+	var optedOut bool
+	require.NoError(f.store.DB().QueryRowContext(ctx, f.store.Rebind(`SELECT EXISTS (
+		SELECT 1 FROM person_carddav_inference_state WHERE person_id = ? AND publish_opt_out
+	)`), result.NewPerson.ID).Scan(&optedOut))
+	assert.False(optedOut)
 	assert.Equal("retired_uid_alias_unchanged", result.UIDAliasDisposition)
 	assert.Equal([]int64{f.absorbedParticipants[0]}, result.NewPerson.ParticipantIDs)
 	assert.ElementsMatch([]int64{f.survivorParticipant, f.absorbedParticipants[1]},

@@ -177,6 +177,11 @@ func TestMergePersons_CardDAVState(t *testing.T) {
 
 		require.NoError(st.SetCardDAVPublishOptOutContext(ctx, survivor.ID))
 		require.NoError(st.SetCardDAVPublishOptOutContext(ctx, absorbed.ID))
+		_, err := st.DB().ExecContext(ctx, st.Rebind(`UPDATE person_carddav_inference_state
+			SET inference_revision = 1, approved_revision = 1,
+				approved_connection_generation = 1, approved_address_book_id = ?
+			WHERE person_id = ?`), book.ID, absorbed.ID)
+		require.NoError(err)
 		merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
 			SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
 			ExpectedSurvivorRevision: survivor.Revision,
@@ -203,6 +208,12 @@ func TestMergePersons_CardDAVState(t *testing.T) {
 		require.NoError(err)
 		require.NoError(st.DB().QueryRowContext(ctx, st.Rebind(
 			`SELECT person_id, owns_display_name FROM carddav_resources WHERE id = ?`), resourceID).Scan(&ownerID, &ownsDisplayName))
+		var approved bool
+		require.NoError(st.DB().QueryRowContext(ctx, st.Rebind(`SELECT publish_opt_out,
+			approved_revision <> 0 OR approved_connection_generation IS NOT NULL OR approved_address_book_id IS NOT NULL
+			FROM person_carddav_inference_state WHERE person_id = ?`), split.NewPerson.ID).Scan(&optedOut, &approved))
+		assert.True(optedOut)
+		assert.False(approved)
 		assert.Equal(split.NewPerson.ID, ownerID)
 		assert.True(ownsDisplayName)
 	})
