@@ -114,14 +114,6 @@ func runDeduplicate(cmd *cobra.Command, _ []string) error {
 	}
 	defer cleanup()
 
-	// dbPath is the on-disk filesystem path used by VACUUM INTO
-	// backup; resolving it now also rejects non-file DSNs (e.g.
-	// postgres://) up-front rather than at the first backup attempt.
-	dbPath, err := cfg.DatabasePath()
-	if err != nil {
-		return fmt.Errorf("resolve database path: %w", err)
-	}
-
 	deletionsDir := filepath.Join(cfg.Data.DataDir, "deletions")
 
 	// --undo operates on a recorded batch ID; scope is captured in the
@@ -200,13 +192,13 @@ func runDeduplicate(cmd *cobra.Command, _ []string) error {
 	if len(scope.SourceIDs) == 0 {
 		// Per-source path constructs its own scoped engines per
 		// source, so no top-level engine is needed here.
-		return runDeduplicatePerSource(cmd, st, dbPath, config, logger)
+		return runDeduplicatePerSource(cmd, st, config, logger)
 	}
 
 	// Single-account/single-collection path uses one engine shared
 	// across the whole scope.
 	engine := dedup.NewEngine(st, config, logger)
-	return runDeduplicateOnce(cmd, st, dbPath, config, engine)
+	return runDeduplicateOnce(cmd, st, config, engine)
 }
 
 func deduplicateCanUseDaemonRunner() bool {
@@ -714,7 +706,6 @@ func validateDeduplicatePlanFingerprint(
 func runDeduplicatePerSource(
 	cmd *cobra.Command,
 	st *store.Store,
-	dbPath string,
 	cfgBase dedup.Config,
 	logger *slog.Logger,
 ) error {
@@ -821,13 +812,7 @@ func runDeduplicatePerSource(
 
 		if !backedUp && !dedupNoBackup {
 			backedUp = true
-			backupPath := fmt.Sprintf(
-				"%s.dedup-backup-%s", dbPath,
-				time.Now().Format("20060102-150405"),
-			)
-			fmt.Printf("Backing up database to %s...\n",
-				filepath.Base(backupPath))
-			if err := backupDatabase(st, backupPath); err != nil {
+			if err := backupDeduplicateDatabase(cmd, st); err != nil {
 				return fmt.Errorf("backup database: %w", err)
 			}
 		}
@@ -913,7 +898,6 @@ func printAccumulatedUndoHint(executedBatches []string) {
 func runDeduplicateOnce(
 	cmd *cobra.Command,
 	st *store.Store,
-	dbPath string,
 	cfgScoped dedup.Config,
 	engine *dedup.Engine,
 ) error {
@@ -962,13 +946,7 @@ func runDeduplicateOnce(
 	}
 
 	if !dedupNoBackup {
-		backupPath := fmt.Sprintf(
-			"%s.dedup-backup-%s", dbPath,
-			time.Now().Format("20060102-150405"),
-		)
-		fmt.Printf("Backing up database to %s...\n",
-			filepath.Base(backupPath))
-		if err := backupDatabase(st, backupPath); err != nil {
+		if err := backupDeduplicateDatabase(cmd, st); err != nil {
 			return fmt.Errorf("backup database: %w", err)
 		}
 	}
@@ -1058,18 +1036,18 @@ func randomBatchToken() string {
 	return hex.EncodeToString(b[:])
 }
 
-// backupDatabase writes a point-in-time consistent copy of the SQLite
-// database to dst using VACUUM INTO. Unlike a file-system copy of the
-// main/-wal/-shm triple, this is atomic and handles uncheckpointed WAL
-// pages without any external coordination.
-//
-// PostgreSQL has no in-engine VACUUM INTO equivalent — backups go
-// through pg_dump / pg_basebackup / replication, all of which require
-// server-side access and credentials this CLI does not own. Refuse
-// with a pointer to --no-backup so the user can make an informed
-// choice (run pg_dump out-of-band, or skip the safety net).
-func backupDatabase(st *store.Store, dst string) error {
-	return st.BackupDatabase(dst)
+func backupDeduplicateDatabase(cmd *cobra.Command, st *store.Store) error {
+	if st.IsPostgreSQL() {
+		// The store explains how to back up PostgreSQL without a local destination.
+		return st.BackupDatabaseContext(cmd.Context(), "")
+	}
+	dbPath, err := invocationFromCommand(cmd).cfg.DatabasePath()
+	if err != nil {
+		return fmt.Errorf("resolve database path: %w", err)
+	}
+	dst := fmt.Sprintf("%s.dedup-backup-%s", dbPath, time.Now().Format("20060102-150405"))
+	fmt.Printf("Backing up database to %s...\n", filepath.Base(dst))
+	return st.BackupDatabaseContext(cmd.Context(), dst)
 }
 
 // loadPerSourceIdentities builds a per-source identity map for the given

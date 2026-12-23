@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -139,7 +141,7 @@ func TestDeduplicateSingleAndMultiSourceBackfillOnlyOmitUndo(t *testing.T) {
 
 		done := captureStdout(t)
 		err := runDeduplicateOnce(
-			cmd, f.Store, "", cfgScoped,
+			cmd, f.Store, cfgScoped,
 			dedup.NewEngine(f.Store, cfgScoped, nil),
 		)
 		out := done()
@@ -169,7 +171,7 @@ func TestDeduplicateSingleAndMultiSourceBackfillOnlyOmitUndo(t *testing.T) {
 
 		done := captureStdout(t)
 		err := runDeduplicateOnce(
-			cmd, f.Store, "", cfgScoped,
+			cmd, f.Store, cfgScoped,
 			dedup.NewEngine(f.Store, cfgScoped, nil),
 		)
 		out := done()
@@ -203,7 +205,7 @@ func TestDeduplicateSingleAndMultiSourceBackfillOnlyOmitUndo(t *testing.T) {
 		cmd.SetContext(t.Context())
 
 		done := captureStdout(t)
-		err = runDeduplicatePerSource(cmd, f.Store, "", dedup.Config{}, testDiscardLogger())
+		err = runDeduplicatePerSource(cmd, f.Store, dedup.Config{}, testDiscardLogger())
 		out := done()
 
 		require.NoError(err)
@@ -240,7 +242,7 @@ func TestDeduplicateLocalAndPerSourceMergeOutputIncludesBatch(t *testing.T) {
 
 		done := captureStdout(t)
 		err = runDeduplicateOnce(
-			cmd, f.Store, "", cfgScoped,
+			cmd, f.Store, cfgScoped,
 			dedup.NewEngine(f.Store, cfgScoped, nil),
 		)
 		out := done()
@@ -268,7 +270,7 @@ func TestDeduplicateLocalAndPerSourceMergeOutputIncludesBatch(t *testing.T) {
 		cmd.SetContext(t.Context())
 
 		done := captureStdout(t)
-		err = runDeduplicatePerSource(cmd, f.Store, "", dedup.Config{}, testDiscardLogger())
+		err = runDeduplicatePerSource(cmd, f.Store, dedup.Config{}, testDiscardLogger())
 		out := done()
 
 		require.NoError(err)
@@ -300,7 +302,7 @@ func TestDeduplicateLocalAndDaemonPromptDescribeDerivationFence(t *testing.T) {
 		cmd.SetIn(strings.NewReader("n\n"))
 
 		done := captureStdout(t)
-		err := runDeduplicateOnce(cmd, f.Store, "", cfgScoped, dedup.NewEngine(f.Store, cfgScoped, nil))
+		err := runDeduplicateOnce(cmd, f.Store, cfgScoped, dedup.NewEngine(f.Store, cfgScoped, nil))
 		out := done()
 
 		require.NoError(err)
@@ -362,7 +364,7 @@ func TestDeduplicateLocalAndDaemonPromptDescribeDerivationFence(t *testing.T) {
 		cmd.SetIn(strings.NewReader("n\n"))
 
 		done := captureStdout(t)
-		err := runDeduplicatePerSource(cmd, f.Store, "", dedup.Config{}, testDiscardLogger())
+		err := runDeduplicatePerSource(cmd, f.Store, dedup.Config{}, testDiscardLogger())
 		out := done()
 
 		require.NoError(err)
@@ -391,7 +393,7 @@ func TestDeduplicateLocalAndDaemonPromptDescribeDerivationFence(t *testing.T) {
 		cmd.SetIn(strings.NewReader("n\nn\n"))
 
 		done := captureStdout(t)
-		err = runDeduplicatePerSource(cmd, f.Store, "", dedup.Config{}, testDiscardLogger())
+		err = runDeduplicatePerSource(cmd, f.Store, dedup.Config{}, testDiscardLogger())
 		out := done()
 
 		require.NoError(err)
@@ -424,7 +426,7 @@ func TestDeduplicatePromptRetainsUndoGuidanceForDuplicateMerge(t *testing.T) {
 	cmd.SetIn(strings.NewReader("n\n"))
 
 	done := captureStdout(t)
-	err = runDeduplicateOnce(cmd, f.Store, "", cfgScoped, dedup.NewEngine(f.Store, cfgScoped, nil))
+	err = runDeduplicateOnce(cmd, f.Store, cfgScoped, dedup.NewEngine(f.Store, cfgScoped, nil))
 	out := done()
 
 	require.NoError(err)
@@ -455,7 +457,7 @@ func TestDeduplicatePlanChangedOutputReportsCommitAndNoBatch(t *testing.T) {
 
 	done := captureStdout(t)
 	err = runDeduplicateOnce(
-		cmd, f.Store, "", cfgScoped,
+		cmd, f.Store, cfgScoped,
 		dedup.NewEngine(f.Store, cfgScoped, nil),
 	)
 	out := done()
@@ -923,4 +925,48 @@ func TestPrintAccumulatedUndoHint(t *testing.T) {
 			}
 		})
 	}
+}
+
+// serial: command flags and stdout are process globals.
+func TestDeduplicatePostgres(t *testing.T) {
+	testDB := os.Getenv("MSGVAULT_TEST_DB")
+	if !store.IsPostgresURL(testDB) {
+		t.Skip("requires PostgreSQL")
+	}
+	resetDeduplicateRoutingGlobals(t)
+	t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
+	f := storetest.New(t)
+	ids := f.CreateMessages(2)
+	_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
+		`UPDATE messages SET rfc822_message_id = ? WHERE id IN (?, ?)`),
+		"duplicate@example.test", ids[0], ids[1])
+	require.NoError(t, err)
+	cfg := config.NewDefaultConfig()
+	cfg.Data.DataDir = t.TempDir()
+	cfg.Data.DatabaseURL = commandPostgresDSN(t, f.Store, testDB)
+	run := func(args ...string) (string, error) {
+		cmd := newDeduplicateRoutingTestCommand()
+		cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
+		cmd.SetArgs(args)
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		done := captureStdout(t)
+		err := cmd.Execute()
+		return done(), err
+	}
+	out, err := run("--dry-run")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Duplicate groups found: 1")
+	for _, args := range [][]string{{"--yes"}, {"--yes", "--account", f.Source.Identifier}} {
+		out, err = run(args...)
+		require.ErrorContains(t, err, "pg_dump")
+		assert.ErrorContains(t, err, "--no-backup")
+		assert.NotContains(t, out, "Backing up database")
+	}
+	out, err = run("--no-backup", "--yes")
+	require.NoError(t, err)
+	_, batch, ok := strings.Cut(out, "Batch ID:")
+	require.True(t, ok, "%s", out)
+	out, err = run("--undo", strings.Fields(batch)[0])
+	require.NoError(t, err)
+	assert.Contains(t, out, "Restored 1 messages")
 }
