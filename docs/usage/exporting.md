@@ -79,9 +79,9 @@ message `id`, and includes full normalized text, a nullable normalized author,
 `occurred_at`, and `deleted_from_source`.
 
 For a sender with no email or phone of their own, `author.key` is a SHA-256
-digest of the sender's stored ID, as first stored. When `key` is present, use it
+digest of the source key and sender's first stored ID. When `key` is present, use it
 rather than `address` to tell authors apart, because relayed mail gives several
-authors one shared address. Treat the key as opaque and compare it only within one
+authors one shared address. Treat it as opaque and compare it only within one
 source. Equal keys mean the same archived sender; different keys do not prove
 different people. The field is absent when the sender has their own email or
 phone, or no stored ID. It disappears if the sender later gains an email or

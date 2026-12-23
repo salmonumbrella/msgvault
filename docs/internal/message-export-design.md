@@ -266,11 +266,11 @@ The source key plus `id` uniquely identifies a message in the stream.
 `display_name` and `address` fields use empty strings when only one form is
 available. Provider mappings may derive these normalized values internally,
 but the source metadata from which they were derived is not exported. The
-optional `key` is a SHA-256 digest of the sender's stored identifier, as first
-stored, for a sender with no email or phone of their own; it is opaque, scoped
-to the source, and omitted otherwise. When `key` is present, readers use it
-rather than `address` to tell authors apart, because relayed mail gives several
-authors one shared address.
+optional `key` is a SHA-256 digest of the source key and sender's first stored
+identifier, for a sender with no email or phone of their own; it is opaque and
+omitted otherwise. When `key` is present, readers use it rather than `address`
+to tell authors apart, because relayed mail gives several authors one shared
+address.
 
 `occurred_at` is the effective timestamp used for the bounded filter. It is
 named for its contract meaning because the stored value may come from
