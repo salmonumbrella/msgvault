@@ -250,20 +250,14 @@ func (f logFilter) matches(raw []byte, rec map[string]any) bool {
 // returns its human-readable form. It accepts JSON records (the structured
 // logs directory) and logfmt records (the daemon's serve.log); lines that are
 // neither (e.g. serve.log restart banners) are passed through verbatim as long
-// as no level filter is active.
+// as the filter does not require structured fields.
 func renderLogLine(raw []byte, filter logFilter) (string, bool) {
-	if rec, ok := parseLogRecord(raw); ok {
-		if !filter.matches(raw, rec) {
-			return "", false
-		}
+	rec, ok := parseLogRecord(raw)
+	if !filter.matches(raw, rec) {
+		return "", false
+	}
+	if ok {
 		return formatLogRecord(rec), true
-	}
-	// An unstructured line carries no level, so a level filter excludes it.
-	if filter.Level != "" {
-		return "", false
-	}
-	if filter.Grep != "" && !strings.Contains(string(raw), filter.Grep) {
-		return "", false
 	}
 	if strings.TrimSpace(string(raw)) == "" {
 		return "", false

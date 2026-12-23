@@ -108,7 +108,7 @@ func TestRenderLogLine(t *testing.T) {
 	require.True(ok, "logfmt line should render")
 	assert.Contains(out, "disk low", "logfmt msg")
 
-	// Banner passes through verbatim when no level filter is set.
+	// Banner passes through verbatim without filters.
 	banner := []byte("--- msgvault serve background start ---")
 	out, ok = renderLogLine(banner, noFilter)
 	require.True(ok, "banner should pass through")
@@ -117,6 +117,17 @@ func TestRenderLogLine(t *testing.T) {
 	// A level filter drops unstructured lines.
 	_, ok = renderLogLine(banner, logFilter{Level: "error"})
 	assert.False(ok, "banner excluded when a level filter is active")
+
+	run := logFilter{RunID: "dead"}
+	_, ok = renderLogLine(jsonLine, run)
+	assert.True(ok, "run ID prefix matches")
+	_, ok = renderLogLine(logfmtLine, run)
+	assert.False(ok, "other run excluded")
+	_, ok = renderLogLine(banner, run)
+	assert.False(ok, "banner has no run ID")
+	legacy := []byte(`{"level":"INFO","msg":"msgvault startup","run_id":"cafe12","level":"DEBUG"}`)
+	_, ok = renderLogLine(legacy, run)
+	assert.False(ok, "legacy startup line with duplicate keys excluded")
 
 	// Level filter matches structured logfmt records.
 	_, ok = renderLogLine(logfmtLine, logFilter{Level: "warn"})
