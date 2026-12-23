@@ -3209,9 +3209,10 @@ batches or two minutes.
 
 Enable opt-in native MCP Events (SEP-3415) so MCP clients can subscribe to
 signed, content-free `msgvault.messages.changed` webhook pings when new or
-updated recent messages appear in a watched conversation. Clients then read
-`list_changes` with their own cursor. Restart `msgvault serve` after changing
-this setting.
+updated recent messages appear in a watched conversation, from a watched person,
+or in a watched source. Clients then read `list_changes` with their own cursor
+and the [matching filter](api-server.md#mcp-events). Restart `msgvault serve`
+after changing this setting.
 
 ```toml
 [mcp_events]

@@ -109,7 +109,7 @@ type Definition struct {
 func Definitions() []Definition {
 	return []Definition{{
 		Name:        EventName,
-		Description: "Signed content-free ping when new or updated recent messages appear in a conversation, from a person, or in a source. Read list_changes with your own cursor after a ping.",
+		Description: "Signed content-free ping when new or updated recent messages appear in one conversation, from one person, or in one source. Pass exactly one selector. After a ping, read list_changes with your own cursor and the matching filter: conversation_ids, person_id, or source_ids.",
 		Delivery:    []string{"webhook"},
 		InputSchema: map[string]any{
 			"type":                 "object",
@@ -125,8 +125,8 @@ func Definitions() []Definition {
 					"minimum":     1,
 					"description": "Archived conversation ID to watch.",
 				},
-				"person_id": map[string]any{"type": "integer", "minimum": 1, "description": "Person whose linked identities send the messages."},
-				"source_id": map[string]any{"type": "integer", "minimum": 1, "description": "Archived source ID to watch."},
+				"person_id": map[string]any{"type": "integer", "minimum": 1, "description": "Saved person ID, not a participant ID. Watches messages they send from any linked identity, in any conversation, not messages sent to them."},
+				"source_id": map[string]any{"type": "integer", "minimum": 1, "description": "Archived source ID (one account) to watch, across all its conversations. list_source_status returns IDs."},
 				"incoming_only": map[string]any{
 					"type":        "boolean",
 					"default":     true,
