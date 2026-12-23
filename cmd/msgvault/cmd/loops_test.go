@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
-
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -173,10 +172,10 @@ More loops remain. Next cursor: token
 `, out.String(), "a truncated page does not claim totals")
 
 	out.Reset()
-	require.NoError(writeLoops(&out, generated.LoopListResponse{Truncated: true, NextCursor: new("token"), Items: []generated.LoopItem{
+	require.NoError(writeLoops(&out, generated.LoopListResponse{Truncated: true, CoverageIncomplete: true, Items: []generated.LoopItem{
 		item("awaiting_reply", "email", "Lunch Friday?", 5, "Sam Rivera", "", 4380),
 	}}))
-	assert.Contains(out.String(), "More loops remain. Next cursor: token\n")
+	assert.Contains(out.String(), "\n\nMore loops remain.\nMore history remains. Run the list again to continue checking.\n")
 
 	out.Reset()
 	require.NoError(writeLoops(&out, generated.LoopListResponse{SkippedUnparseable: 2, Items: []generated.LoopItem{

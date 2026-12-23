@@ -80,10 +80,7 @@ func Detect(conv store.LoopConversation, r Reader) (Detection, error) {
 		result.Loops = append(result.Loops, loop)
 	}
 	slices.SortFunc(result.Loops, func(a, b Loop) int {
-		if c := a.OwedSince.Compare(b.OwedSince); c != 0 {
-			return c
-		}
-		return int(a.Anchor.ID - b.Anchor.ID)
+		return a.Position().compare(b.Position())
 	})
 	return result, nil
 }

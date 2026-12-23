@@ -225,7 +225,7 @@ func (s *Server) handleListLoops(w http.ResponseWriter, r *http.Request) {
 		}
 		pos, err := decodeChangesCursor(raw)
 		id, found := pos.cursor.AfterID()
-		if err != nil || !found || id <= 0 || pos.archive != uid || pos.filter != digest {
+		if err != nil || !found || id <= 0 || pos.boundTo(uid) != nil || pos.filter != digest {
 			writeError(w, http.StatusBadRequest, "invalid_cursor", "Invalid cursor for these filters and archive")
 			return
 		}

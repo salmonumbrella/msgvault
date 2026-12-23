@@ -2,6 +2,7 @@ package loops
 
 import (
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -59,7 +60,7 @@ func (s script) conversation() (store.LoopConversation, *fakeReader) {
 		conversationType = "direct_chat"
 	}
 	var messages []store.LoopMessage
-	r := &fakeReader{bodies: map[int64]string{}, signals: map[int64]mime.AutomationSignals{}, files: map[int64]bool{}, rawFails: map[int64]bool{}}
+	r := &fakeReader{chat: s.chat, bodies: map[int64]string{}, signals: map[int64]mime.AutomationSignals{}, files: map[int64]bool{}, rawFails: map[int64]bool{}}
 	for i, in := range s.msgs {
 		m := store.LoopMessage{ID: int64(i + 1), OccurredAt: now.Add(-in.ago), Direction: store.DirectionInbound,
 			Subject: in.subject, ListID: in.listID, HasFileAttachment: in.file}
@@ -114,6 +115,7 @@ func detect(s script) (Loop, bool, error) {
 }
 
 type fakeReader struct {
+	chat    bool
 	bodies  map[int64]string
 	signals map[int64]mime.AutomationSignals
 	files   map[int64]bool
@@ -129,13 +131,27 @@ func (f *fakeReader) Evidence(id int64) (store.LoopMessageEvidence, error) {
 		f.reads[id]++
 	}
 	f.parses++
-	return classify(f.bodies[id], f.signals[id], f.files[id], f.rawFails[id]), f.err
+	return classify(f.bodies[id], f.signals[id], f.files[id], f.rawFails[id], f.chat), f.err
 }
 
 const (
 	hour = time.Hour
 	day  = 24 * time.Hour
 )
+
+func TestDetectLoopOrderAtEqualTimes(t *testing.T) {
+	conv, reader := script{msgs: []msg{
+		{out: true, ago: 4 * day, body: "Can you send the contract?"},
+		{out: true, to: []store.LoopParticipant{sam}, ago: 4 * day, body: "Can you send the deck?"},
+	}}.conversation()
+	// The distance between signed message IDs need not fit in an int.
+	conv.Messages[1].ID = math.MinInt64
+	reader.bodies[math.MinInt64] = reader.bodies[1]
+	result, err := Detect(conv, reader)
+	require.NoError(t, err)
+	require.Len(t, result.Loops, 2)
+	assert.Equal(t, int64(math.MinInt64), result.Loops[0].Anchor.ID)
+}
 
 func TestDetect(t *testing.T) {
 	for _, tt := range []struct {
@@ -247,6 +263,12 @@ func TestDetect(t *testing.T) {
 			{out: true, ago: 5 * day, body: "Can you send the deck?"},
 			{ago: 4 * day, file: true},
 		}}, "", 0, 0, store.LoopParticipant{}, 0, ""},
+		{"chat reaction quotes a question", script{chat: true, msgs: []msg{{ago: 2 * day, body: "Liked “Can you come on Friday?”"}}}, "", 0, 0, store.LoopParticipant{}, 0, ""},
+		{"chat reaction preserves the original question", script{chat: true, msgs: []msg{
+			{out: true, ago: 5 * day, body: "Can you come on Friday?"},
+			{ago: 2 * day, body: "👍 to “Can you come on Friday?”"},
+		}}, AwaitingReply, 1, 0, alex, 2 * day, ""},
+		{"chat reaction with a follow-up", script{chat: true, msgs: []msg{{ago: 2 * day, body: "Loved “Friday” Can you come too?"}}}, ReplyOwed, 1, 0, store.LoopParticipant{}, 0, ""},
 		{"chat message with no text opens nothing", script{chat: true, msgs: []msg{{ago: 2 * day}}}, "", 0, 0, store.LoopParticipant{}, 0, ""},
 		{"question and answer, then a new question", script{msgs: []msg{
 			{out: true, ago: 6 * day, body: "Can you review it?"},
@@ -447,6 +469,35 @@ func TestDetectParsesOriginalsOnlyWhenTheyCanChangeTheAnswer(t *testing.T) {
 			for id, n := range reader.reads {
 				assert.Equal(1, n, "message %d body read count", id)
 			}
+		})
+	}
+}
+
+func TestChatReaction(t *testing.T) {
+	for _, tt := range []struct {
+		body     string
+		reaction bool
+	}{
+		{"Loved “Friday” Can you send “the deck”", false},
+		{"Loved “Dune”. Can you get tickets for “Arrival”", false},
+		{"Removed a note. Can you restore it from “Trash”", false},
+		{"? to “Friday”", false},
+		{"Removed a 👍 from “Friday?”", true},
+		{"😮 to “Friday?”", true},
+		{"Reacted 😢 to “Friday?”", true},
+		{"Removed a heart from “Friday?”", true},
+		{"Removed an exclamation from “Friday?”", true},
+		{"Liked “Can you send “the deck”?”", true},
+		{`Liked "Can you send "the deck"?"`, true},
+		{`Loved "Friday" Can you send "the deck"`, false},
+		{"Liked “Friday?\n-- \nAlex”", true},
+		{"Liked “Friday?\n> Monday”", true},
+		{"Liked “Friday?\nOn Tuesday Alex wrote:\nMonday”", true},
+	} {
+		t.Run(tt.body, func(t *testing.T) {
+			e := classify(tt.body, mime.AutomationSignals{}, false, false, true)
+			assert.Equal(t, tt.reaction, e.Acknowledgement)
+			assert.Equal(t, !tt.reaction, e.Asks)
 		})
 	}
 }

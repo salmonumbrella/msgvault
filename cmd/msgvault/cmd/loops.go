@@ -264,6 +264,8 @@ func writeLoops(w io.Writer, result generated.LoopListResponse) error {
 	var notes strings.Builder
 	if result.NextCursor != nil {
 		fmt.Fprintf(&notes, "More loops remain. Next cursor: %s\n", *result.NextCursor)
+	} else if result.Truncated {
+		notes.WriteString("More loops remain.\n")
 	}
 	writeLoopWarnings(&notes, result.SkippedUnparseable, result.CoverageIncomplete)
 	if notes.Len() > 0 {
