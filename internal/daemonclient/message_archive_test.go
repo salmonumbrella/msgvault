@@ -24,15 +24,17 @@ func TestArchiveMessageClientClassifiesWriteAndPreviewFailures(t *testing.T) {
 		}
 		assertions.Equal(http.MethodPost, r.Method)
 		assertions.Equal("/api/v1/messages/7/archive", r.URL.Path)
-		var payload map[string]bool
+		var payload map[string]any
 		if !assertions.NoError(json.NewDecoder(r.Body).Decode(&payload)) {
 			http.Error(w, "invalid fixture request", http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if payload["whole_chat"] {
-			assertions.Contains(payload, "archived")
-			assertions.False(payload["archived"])
+		if payload["whole_chat"] == true {
+			assertions.Equal("retry-key", payload["action_key"])
+			archived, ok := payload["archived"].(bool)
+			assertions.True(ok)
+			assertions.False(archived)
 			_, err := w.Write([]byte(`{"message_id":7,"chat_id":"fixture-chat","archived":false,"verified":true}`))
 			assertions.NoError(err)
 			return
@@ -52,7 +54,7 @@ func TestArchiveMessageClientClassifiesWriteAndPreviewFailures(t *testing.T) {
 	requirements.Error(err)
 	assertions.NotErrorAs(err, &failure, "preview failures must not claim a provider write happened")
 	desired := false
-	result, err := client.ArchiveMessage(t.Context(), 7, emailtags.ArchiveChange{Archived: &desired, WholeChat: true})
+	result, err := client.ArchiveMessage(t.Context(), 7, emailtags.ArchiveChange{Archived: &desired, WholeChat: true, ActionKey: "retry-key"})
 	requirements.NoError(err)
 	assertions.Equal("fixture-chat", result.ChatID)
 }

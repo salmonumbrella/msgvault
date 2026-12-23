@@ -361,3 +361,23 @@ func TestMergeSourcesConflictingRFC822EvidenceCannotRetargetDeletion(t *testing.
 		})
 	}
 }
+
+func TestMergeSourcesProviderActions(t *testing.T) {
+	for _, status := range []string{"pending", "unknown", "applied", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			from, err := st.GetOrCreateSource("gmail", "history@example.test")
+			require.NoError(t, err)
+			into, err := st.GetOrCreateSource("gmail", "live@example.test")
+			require.NoError(t, err)
+			_, err = st.DB().ExecContext(t.Context(), st.Rebind(`INSERT INTO provider_actions(source_id,owner,action_key,kind,message_id,request_json,status) VALUES (?,'owner','key','email_tags',1,'{}',?)`), from.ID, status)
+			require.NoError(t, err)
+			_, err = st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID})
+			if status == "pending" || status == "unknown" {
+				require.ErrorIs(t, err, store.ErrSourceMergeInvalid)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}

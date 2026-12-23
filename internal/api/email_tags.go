@@ -60,6 +60,12 @@ func (s *Server) handleMessageTags(w http.ResponseWriter, r *http.Request) {
 		if !decodeEntityRequest(w, r, change, "message tags") {
 			return
 		}
+		if change.ActionKey != "" {
+			if err := emailtags.ValidateActionKey(change.ActionKey); err != nil {
+				s.writeEmailTagError(w, err)
+				return
+			}
+		}
 		mailbox = change.Mailbox
 	}
 	result, err := backend.MessageTags(r.Context(), id, change, mailbox, s.beginMutation("native email tag change"))
@@ -89,7 +95,7 @@ func (s *Server) writeEmailTagError(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	case "insufficient_scope", "keywords_not_permitted":
 		status = http.StatusForbidden
-	case "stale_identity", "sync_active":
+	case "stale_identity", "sync_active", "action_key_conflict":
 		status = http.StatusConflict
 	case "unsupported_provider", "unsupported_keywords", "archive_unsupported":
 		status = http.StatusNotImplemented

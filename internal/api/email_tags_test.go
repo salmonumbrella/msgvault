@@ -57,12 +57,13 @@ func TestEmailTagsRoutesAndValidation(t *testing.T) {
 	require.NoError(json.Unmarshal(read.Body.Bytes(), &result))
 	assert.Equal(int64(7), result.MessageID)
 	assert.Equal("INBOX", result.Mailbox)
-	write := call(http.MethodPost, "/api/v1/messages/7/tags", `{"add":["Next"],"dry_run":true}`)
+	write := call(http.MethodPost, "/api/v1/messages/7/tags", `{"add":["Next"],"dry_run":true,"action_key":"retry-key"}`)
 	require.Equal(http.StatusOK, write.Code, write.Body.String())
 	require.NotNil(st.change)
 	assert.True(st.change.DryRun)
+	assert.Equal("retry-key", st.change.ActionKey)
 	calls := st.calls
-	for _, body := range []string{`{"add":["Next"],"unknown":true}`, `{"add":["Next"]} {}`} {
+	for _, body := range []string{`{"add":["Next"],"unknown":true}`, `{"add":["Next"]} {}`, `{"add":["Next"],"action_key":"has space"}`, `{"add":["Next"],"action_key":"` + strings.Repeat("a", 129) + `"}`} {
 		invalid := call(http.MethodPost, "/api/v1/messages/7/tags", body)
 		assert.Equal(http.StatusBadRequest, invalid.Code, invalid.Body.String())
 	}
@@ -75,6 +76,7 @@ func TestEmailTagsRoutesAndValidation(t *testing.T) {
 		result *emailtags.MessageTagResult
 	}{
 		{"invalid_tag", http.StatusBadRequest, nil},
+		{"action_key_conflict", http.StatusConflict, nil},
 		{"remote_unknown", http.StatusBadGateway, partial},
 	} {
 		st.fail = emailtags.Failure(tc.code, "read current tags before retrying", tc.result, nil)

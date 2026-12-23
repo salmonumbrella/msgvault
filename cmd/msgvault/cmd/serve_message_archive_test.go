@@ -39,6 +39,9 @@ type archiveProviderFixture struct {
 	messageID    string
 	connects     atomic.Int64
 	failReadback atomic.Bool
+	modifies     atomic.Int64
+	dropModify   atomic.Bool
+	forbidModify atomic.Bool
 }
 
 type archiveRewriteTransport struct{ base *url.URL }
@@ -73,6 +76,13 @@ func newArchiveProviderFixture(t *testing.T, initialTags ...[]string) *archivePr
 				return
 			}
 		case path + "/modify":
+			fixture.modifies.Add(1)
+			assert.False(t, fixture.forbidModify.Load(), "recovery must never modify")
+			if fixture.dropModify.Load() {
+				wrote = true
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"id": fixture.messageID, "labelIds": tags}))
+				return
+			}
 			var delta struct {
 				Add    []string `json:"addLabelIds"`
 				Remove []string `json:"removeLabelIds"`
@@ -454,6 +464,8 @@ func TestArchiveOnlyGrantFailureBodyHidesLabels(t *testing.T) {
 			var failure *emailtags.MessageTagError
 			requirementsForTest.ErrorAs(err, &failure)
 			requirementsForTest.Equal("remote_unknown", failure.Code)
+			requirementsForTest.NotNil(failure.Receipt)
+			assertionsForTest.Equal("unknown", failure.Receipt.Status)
 			if caller == "archive-only" {
 				assertionsForTest.Nil(failure.Result, "archive-only grant received message label state: %+v", failure.Result)
 			} else {
@@ -529,4 +541,96 @@ func TestArchivePreviewAuthorizesResolvedSourceDuringMerge(t *testing.T) {
 	requirementsForTest.NoError(err)
 	assertionsForTest.Equal(source.ID, result.SourceID, "provider access remains bound to the authorized captured target")
 	assertionsForTest.True(result.DryRun)
+}
+
+func TestArchiveProviderActionRecovery(t *testing.T) {
+	for _, mode := range []string{"applied", "unknown-match", "unknown-mismatch"} {
+		t.Run(mode, func(t *testing.T) {
+			_, _, id, _, _, owner, provider := newArchiveDaemon(t)
+			archived := true
+			change := emailtags.ArchiveChange{Archived: &archived, ActionKey: "archive-key"}
+			if mode != "applied" {
+				provider.failReadback.Store(true)
+			}
+			if mode == "unknown-mismatch" {
+				provider.dropModify.Store(true)
+			}
+			first, err := owner.ArchiveMessage(t.Context(), id, change)
+			if mode == "applied" {
+				require.NoError(t, err)
+				require.NotNil(t, first.Receipt)
+				connects := provider.connects.Load()
+				replay, err := owner.ArchiveMessage(t.Context(), id, change)
+				require.NoError(t, err)
+				assert.Equal(t, first.Receipt, replay.Receipt)
+				assert.Equal(t, connects, provider.connects.Load())
+			} else {
+				var failure *emailtags.MessageTagError
+				require.ErrorAs(t, err, &failure)
+				require.NotNil(t, failure.Receipt)
+				assert.Equal(t, "unknown", failure.Receipt.Status)
+				provider.failReadback.Store(false)
+				provider.dropModify.Store(false)
+				provider.forbidModify.Store(true)
+				count := provider.modifies.Load()
+				recovered, err := owner.ArchiveMessage(t.Context(), id, change)
+				assert.Equal(t, count, provider.modifies.Load())
+				if mode == "unknown-match" {
+					require.NoError(t, err)
+					assert.Equal(t, "applied", recovered.Receipt.Status)
+				} else {
+					require.ErrorAs(t, err, &failure)
+					assert.Equal(t, "failed", failure.Receipt.Status)
+					assert.Equal(t, "verification_failed", failure.Code)
+					provider.forbidModify.Store(false)
+					recovered, err = owner.ArchiveMessage(t.Context(), id, change)
+					require.NoError(t, err)
+					assert.Equal(t, 2, recovered.Receipt.Attempts)
+					assert.Equal(t, count+1, provider.modifies.Load())
+				}
+			}
+			archived = false
+			_, err = owner.ArchiveMessage(t.Context(), id, change)
+			var conflict *emailtags.MessageTagError
+			require.ErrorAs(t, err, &conflict)
+			assert.Equal(t, "action_key_conflict", conflict.Code)
+		})
+	}
+}
+
+func TestArchiveProviderActionPreviewAndGeneratedKey(t *testing.T) {
+	st, _, id, _, _, owner, _ := newArchiveDaemon(t)
+	archived := true
+	preview, err := owner.ArchiveMessage(t.Context(), id, emailtags.ArchiveChange{Archived: &archived, DryRun: true})
+	require.NoError(t, err)
+	assert.Nil(t, preview.Receipt)
+	var count int
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM provider_actions`).Scan(&count))
+	assert.Zero(t, count)
+	result, err := owner.ArchiveMessage(t.Context(), id, emailtags.ArchiveChange{Archived: &archived})
+	require.NoError(t, err)
+	require.NotNil(t, result.Receipt)
+	assert.NotEmpty(t, result.Receipt.ActionKey)
+	raw, err := json.Marshal(result.Receipt)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "fixture")
+	assert.NotContains(t, string(raw), "Archive")
+}
+
+func TestArchiveProviderActionActorScope(t *testing.T) {
+	_, source, id, _, url, owner, provider := newArchiveDaemon(t)
+	archived := true
+	change := emailtags.ArchiveChange{Archived: &archived, ActionKey: "shared-key"}
+	first, err := owner.ArchiveMessage(t.Context(), id, change)
+	require.NoError(t, err)
+	token, err := owner.IssueAgentToken(t.Context(), "archiver", []string{"message.archive"}, []int64{source.ID}, nil, nil, time.Time{})
+	require.NoError(t, err)
+	client, err := daemonclient.New(daemonclient.Config{URL: url, AgentToken: token.Secret, AllowInsecure: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	before := provider.connects.Load()
+	second, err := client.ArchiveMessage(t.Context(), id, change)
+	require.NoError(t, err)
+	assert.Equal(t, first.Receipt.ActionKey, second.Receipt.ActionKey)
+	assert.Greater(t, provider.connects.Load(), before, "a different actor must not replay the owner's action")
 }

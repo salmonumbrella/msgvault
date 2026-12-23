@@ -3,6 +3,8 @@
  */
 
 export interface ArchiveChange {
+  /** @maxLength 128 */
+  action_key?: string;
   archived: boolean;
   dry_run?: boolean;
   whole_chat?: boolean;

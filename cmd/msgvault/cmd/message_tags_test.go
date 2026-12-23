@@ -46,10 +46,11 @@ func TestMessageTagsCommandReadEditAndPartialJSON(t *testing.T) {
 	require.NoError(err)
 	assert.Nil(backend.change)
 	assert.Equal("INBOX", backend.mailbox)
-	out, err := run("7", "--add", "Next", "--remove", "Old", "--dry-run", "--json")
+	out, err := run("7", "--add", "Next", "--remove", "Old", "--dry-run", "--action-key", "retry-key", "--json")
 	require.NoError(err)
 	require.NotNil(backend.change)
 	assert.True(backend.change.DryRun)
+	assert.Equal("retry-key", backend.change.ActionKey)
 	assert.Contains(out, `"dry_run":true`)
 	before := backend.calls
 	for _, args := range [][]string{{"0"}, {"7", "--dry-run"}} {
@@ -65,4 +66,15 @@ func TestMessageTagsCommandReadEditAndPartialJSON(t *testing.T) {
 	require.Error(err)
 	assert.Contains(out, `"error":"remote_unknown"`)
 	assert.Contains(out, `"result"`)
+}
+
+func TestWriteMessageTagJSONReceiptWithoutResult(t *testing.T) {
+	failure := emailtags.Failure("remote_unknown", "Retry this action key", nil, nil)
+	failure.Receipt = &emailtags.Receipt{ActionKey: "retry-key", Status: "unknown", Attempts: 1}
+	command := newMessageTagsCommand(&cliTagsBackend{})
+	var output bytes.Buffer
+	command.SetOut(&output)
+	require.NoError(t, writeMessageTagJSON(command, nil, failure, nil, "write JSON"))
+	assert.Contains(t, output.String(), `"receipt":{"action_key":"retry-key"`)
+	assert.NotContains(t, output.String(), `"result"`)
 }

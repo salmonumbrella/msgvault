@@ -83,6 +83,18 @@ func TestDaemonMessageTagsMicrosoftSharedPath(t *testing.T) {
 	require.NoError(err)
 	assert.ElementsMatch([]string{"Inbox", "Category: Other", "Category: Next"}, msg.Labels)
 	assert.Equal(int32(1), writes.Load())
+	// A lost response recovers with case-folded categories and no PATCH.
+	change := &emailtags.MessageTagChange{ActionKey: "graph-key", Add: []string{"next"}}
+	applied, err := a.MessageTags(t.Context(), mid, change, "", nil)
+	require.NoError(err)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE provider_actions SET status='unknown' WHERE source_id=? AND action_key=?`), source.ID, change.ActionKey)
+	require.NoError(err)
+	count := writes.Load()
+	recovered, err := a.MessageTags(t.Context(), mid, change, "", nil)
+	require.NoError(err)
+	assert.Equal("applied", recovered.Receipt.Status)
+	assert.Equal(applied.Receipt.Attempts, recovered.Receipt.Attempts)
+	assert.Equal(count, writes.Load())
 	require.NoError(st.UpdateSourceOAuthApp(t.Context(), source.ID, sql.NullString{String: "missing", Valid: true}))
 	_, err = a.MessageTags(t.Context(), mid, &emailtags.MessageTagChange{Add: []string{"Another"}}, "", nil)
 	require.ErrorAs(err, &failure)

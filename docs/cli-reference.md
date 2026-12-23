@@ -496,6 +496,15 @@ After you add an account, sync it with `msgvault sync-full`. IMAP accounts use t
 
 ## archive and unarchive
 
+Use `--action-key <key>` on email writes and keep that key to recover a lost
+response. Use `--json` to see the durable `receipt` on success or error; text
+output omits it. Applied actions replay without another provider call or local
+save. Unknown actions first read provider state without writing: a mismatch
+returns a failed receipt, and a subsequent retry with the same key applies the
+missing delta. Keys are scoped to the account and owner (or archive grant);
+reusing a key for another request returns HTTP 409. Beeper chats reject keys.
+
+
 Remove one Gmail message from its inbox, or restore it, through the selected
 daemon. Use msgvault's positive archived message ID.
 
@@ -532,6 +541,15 @@ restrictions. JSON results include `chat_id`; previews never write to Beeper.
 ---
 
 ## message-tags
+
+Use `--action-key <key>` on email writes and keep that key to recover a lost
+response. Use `--json` to see the durable `receipt` on success or error; text
+output omits it. Applied actions replay without another provider call or local
+save. Unknown actions first read provider state without writing: a mismatch
+returns a failed receipt, and a subsequent retry with the same key applies the
+missing delta. Keys are scoped to the account and owner (or archive grant);
+reusing a key for another request returns HTTP 409.
+
 
 Read or update native tags on one email through the selected daemon. The
 positional argument is msgvault's positive archived message ID.

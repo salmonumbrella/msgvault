@@ -10,10 +10,11 @@ import (
 
 // MessageTagChange adds or removes tags while preserving unrelated provider tags.
 type MessageTagChange struct {
-	Add     []string `json:"add,omitempty" maxItems:"100"`
-	Remove  []string `json:"remove,omitempty" maxItems:"100"`
-	Mailbox string   `json:"mailbox,omitempty"`
-	DryRun  bool     `json:"dry_run,omitempty"`
+	ActionKey string   `json:"action_key,omitempty" maxLength:"128"`
+	Add       []string `json:"add,omitempty" maxItems:"100"`
+	Remove    []string `json:"remove,omitempty" maxItems:"100"`
+	Mailbox   string   `json:"mailbox,omitempty"`
+	DryRun    bool     `json:"dry_run,omitempty"`
 }
 
 type MessageTag struct {
@@ -22,6 +23,7 @@ type MessageTag struct {
 }
 
 type MessageTagResult struct {
+	Receipt           *Receipt     `json:"receipt,omitempty"`
 	MessageID         int64        `json:"message_id"`
 	SourceID          int64        `json:"source_id"`
 	Provider          string       `json:"provider"`
@@ -39,6 +41,7 @@ type MessageTagResult struct {
 
 // MessageTagError preserves the last observed result even when a write only partly applied.
 type MessageTagError struct {
+	Receipt *Receipt          `json:"receipt,omitempty"`
 	Code    string            `json:"error"`
 	Message string            `json:"message"`
 	Result  *MessageTagResult `json:"result,omitempty"`
@@ -59,7 +62,7 @@ func Contains(values []string, want string, fold bool) bool {
 }
 
 func Normalize(change MessageTagChange, provider string) (MessageTagChange, error) {
-	fold := provider == "imap" || provider == "msmail"
+	fold := FoldsCase(provider)
 	if len(change.Add)+len(change.Remove) == 0 || len(change.Add) > 100 || len(change.Remove) > 100 {
 		return MessageTagChange{}, Failure("invalid_tag", "provide 1–100 add or remove tags", nil, nil)
 	}

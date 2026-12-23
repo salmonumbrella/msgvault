@@ -60,6 +60,12 @@ func (s *Server) handleMessageArchive(w http.ResponseWriter, r *http.Request) {
 	if !decodeArchiveChange(w, r, &change) {
 		return
 	}
+	if change.ActionKey != "" {
+		if err := emailtags.ValidateActionKey(change.ActionKey); err != nil {
+			s.writeEmailTagError(w, err)
+			return
+		}
+	}
 	if change.Archived == nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "archived must be true or false")
 		return

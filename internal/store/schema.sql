@@ -103,6 +103,22 @@ CREATE TABLE IF NOT EXISTS sources (
     UNIQUE(source_type, identifier)
 );
 
+CREATE TABLE IF NOT EXISTS provider_actions (
+    source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    owner TEXT NOT NULL,
+    action_key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    message_id INTEGER NOT NULL,
+    request_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'applied', 'failed', 'unknown')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    outcome_json TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (source_id, owner, action_key)
+);
+
 -- Account-level route proof failures apply to every archived chat, including
 -- quiet chats that an incremental sync does not revisit.
 CREATE TABLE IF NOT EXISTS source_messaging_route_failures (

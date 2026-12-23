@@ -23,6 +23,9 @@ func (a *storeAPIAdapter) ArchiveMessage(ctx context.Context, id int64, change e
 		}
 	}
 	if target.Provider == sourceTypeBeeper {
+		if change.ActionKey != "" {
+			return nil, emailtags.Failure("invalid_request", "action_key is not supported for Beeper chats yet", nil, nil)
+		}
 		return a.archiveBeeperChat(ctx, id, change, grant, acquireWrite)
 	}
 	authorize := func(ctx context.Context, target store.EmailTagTarget) error {
@@ -53,12 +56,16 @@ func (a *storeAPIAdapter) ArchiveMessage(ctx context.Context, id int64, change e
 		}
 		return nil
 	}
-	result, err := a.messageTags(ctx, id, nil, "", acquireWrite, &change, authorize)
+	owner := "owner"
+	if grant != nil {
+		owner = "grant:" + grant.ID
+	}
+	result, err := a.messageTags(ctx, id, nil, "", acquireWrite, &change, authorize, owner)
 	if failure, ok := errors.AsType[*emailtags.MessageTagError](err); grant != nil && ok && failure.Code == "message_not_found" {
 		return nil, emailtags.Failure("message_not_found", "Message not found", nil, nil)
 	}
 	if result == nil {
 		return nil, err
 	}
-	return &emailtags.ArchiveResult{MessageID: id, SourceID: result.SourceID, Archived: !slices.Contains(result.Tags, "INBOX"), Changed: slices.Contains(result.Before, "INBOX") != slices.Contains(result.Tags, "INBOX"), DryRun: result.DryRun, Verified: result.Verified}, err
+	return &emailtags.ArchiveResult{Receipt: result.Receipt, MessageID: id, SourceID: result.SourceID, Archived: !slices.Contains(result.Tags, "INBOX"), Changed: slices.Contains(result.Before, "INBOX") != slices.Contains(result.Tags, "INBOX"), DryRun: result.DryRun, Verified: result.Verified}, err
 }

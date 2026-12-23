@@ -23,7 +23,7 @@ func (c *Client) MessageTags(ctx context.Context, id int64, change *emailtags.Me
 	var options runtime.RequestOptions = &generated.GetMessageTagsRequestOptions{Query: &generated.GetMessageTagsQuery{Mailbox: optionalString(mailbox)}}
 	if change != nil {
 		method = http.MethodPost
-		options = &generated.UpdateMessageTagsRequestOptions{Body: &generated.UpdateMessageTagsBody{Add: change.Add, Remove: change.Remove, Mailbox: optionalString(change.Mailbox), DryRun: &change.DryRun}}
+		options = &generated.UpdateMessageTagsRequestOptions{Body: &generated.UpdateMessageTagsBody{ActionKey: optionalString(change.ActionKey), Add: change.Add, Remove: change.Remove, Mailbox: optionalString(change.Mailbox), DryRun: &change.DryRun}}
 	}
 	resp, err := c.doGeneratedRequestWithHTTPClient(ctx, method, path, options, c.httpClient, maxMessageTagErrorBodyBytes)
 	if err != nil {

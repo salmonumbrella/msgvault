@@ -19,8 +19,9 @@ import (
 type archiveHTTPStore struct {
 	mockStore
 
-	calls int
-	fail  error
+	change emailtags.ArchiveChange
+	calls  int
+	fail   error
 }
 
 func (s *archiveHTTPStore) ArchiveMessage(ctx context.Context, id int64, change emailtags.ArchiveChange, _ *agentgrant.Grant, acquire func(context.Context) (func(), error)) (*emailtags.ArchiveResult, error) {
@@ -31,6 +32,7 @@ func (s *archiveHTTPStore) ArchiveMessage(ctx context.Context, id int64, change 
 		}
 		defer release()
 	}
+	s.change = change
 	s.calls++
 	return &emailtags.ArchiveResult{MessageID: id, Archived: *change.Archived, DryRun: change.DryRun}, s.fail
 }
@@ -49,7 +51,7 @@ func TestArchiveMessageRouteValidationAndGate(t *testing.T) {
 		srv.Router().ServeHTTP(w, req)
 		return w
 	}
-	for _, body := range []string{`{}`, `{"archived":null}`, `{"archived":true,"dry_run":null}`, `{"archived":true,"whole_chat":null}`, `{"archived":true,"whole_chat":"true"}`} {
+	for _, body := range []string{`{}`, `{"archived":null}`, `{"archived":true,"dry_run":null}`, `{"archived":true,"whole_chat":null}`, `{"archived":true,"whole_chat":"true"}`, `{"archived":true,"action_key":"has space"}`, `{"archived":true,"action_key":"` + strings.Repeat("a", 129) + `"}`} {
 		response := call("7", body)
 		assertionsForTest.Equal(http.StatusBadRequest, response.Code, response.Body.String())
 	}
@@ -78,4 +80,15 @@ func TestArchiveMessageRouteValidationAndGate(t *testing.T) {
 	assertionsForTest.Equal(http.StatusOK, preview.Code, preview.Body.String())
 	write := call("7", `{"archived":true}`)
 	assertionsForTest.Equal(http.StatusServiceUnavailable, write.Code, write.Body.String())
+}
+
+func TestArchiveActionKeyForwarding(t *testing.T) {
+	st := &archiveHTTPStore{}
+	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{}, Store: st, Logger: testLogger()})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/messages/7/archive", strings.NewReader(`{"archived":true,"dry_run":true,"action_key":"retry-key"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, "retry-key", st.change.ActionKey)
 }

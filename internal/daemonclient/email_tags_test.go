@@ -47,11 +47,12 @@ func TestMessageTagsClientPreservesPartialResult(t *testing.T) {
 	read, err := c.MessageTags(t.Context(), 7, nil, "INBOX")
 	require.NoError(err)
 	assert.Equal("INBOX", read.Mailbox)
-	change := &emailtags.MessageTagChange{Add: []string{"Next"}, Mailbox: "INBOX", DryRun: true}
+	change := &emailtags.MessageTagChange{ActionKey: "retry-key", Add: []string{"Next"}, Mailbox: "INBOX", DryRun: true}
 	_, err = c.MessageTags(t.Context(), 7, change, "")
 	require.NoError(err)
 	require.NotNil(st.change)
 	assert.True(st.change.DryRun)
+	assert.Equal("retry-key", st.change.ActionKey)
 	st.failure = emailtags.Failure("remote_unknown", "Read current tags before retrying", read, nil)
 	result, err := c.MessageTags(t.Context(), 7, change, "")
 	require.Error(err)

@@ -17,11 +17,23 @@ import (
 var _ api.MessageTagStore = (*storeAPIAdapter)(nil)
 
 func (a *storeAPIAdapter) MessageTags(ctx context.Context, id int64, change *emailtags.MessageTagChange, mailbox string, acquireWrite func(context.Context) (func(), error)) (*emailtags.MessageTagResult, error) {
-	return a.messageTags(ctx, id, change, mailbox, acquireWrite, nil, nil)
+	return a.messageTags(ctx, id, change, mailbox, acquireWrite, nil, nil, "owner")
 }
 
-func (a *storeAPIAdapter) messageTags(ctx context.Context, id int64, change *emailtags.MessageTagChange, mailbox string, acquireWrite func(context.Context) (func(), error), archive *emailtags.ArchiveChange, authorizeArchive func(context.Context, store.EmailTagTarget) error) (*emailtags.MessageTagResult, error) {
+func (a *storeAPIAdapter) messageTags(ctx context.Context, id int64, change *emailtags.MessageTagChange, mailbox string, acquireWrite func(context.Context) (func(), error), archive *emailtags.ArchiveChange, authorizeArchive func(context.Context, store.EmailTagTarget) error, owner string) (*emailtags.MessageTagResult, error) {
 	ctx = a.invocationContext(ctx)
+	key := ""
+	if change != nil {
+		key = change.ActionKey
+	}
+	if archive != nil {
+		key = archive.ActionKey
+	}
+	if key != "" {
+		if err := emailtags.ValidateActionKey(key); err != nil {
+			return nil, err
+		}
+	}
 	resolve := func() (store.EmailTagTarget, error) {
 		if authorizeArchive == nil && change == nil && archive == nil {
 			return a.store.EmailTagReadTargetContext(ctx, id, mailbox)
@@ -88,17 +100,19 @@ func (a *storeAPIAdapter) messageTags(ctx context.Context, id int64, change *ema
 	if locked != target {
 		return nil, emailtags.Failure("stale_identity", "Message identity changed; sync and retry", nil, nil)
 	}
-	result, err := a.providerMessageTags(ctx, source, target, change, archive, write)
+	result, replay, err := a.runProviderAction(ctx, source, target, change, archive, owner)
 	if result != nil {
 		result.MessageID, result.SourceID = id, target.SourceID
 	}
-	if err != nil {
+	if err != nil || replay {
 		return result, err
 	}
 	evidenceCtx, cancel := localDraftEvidenceContext(ctx)
 	defer cancel()
 	if err := a.store.SaveEmailTagsContext(evidenceCtx, target, result); err != nil {
-		return result, emailtags.Failure("remote_accepted_local_failed", "Provider tags were verified but could not be saved locally; sync the account", result, err)
+		failure := emailtags.Failure("remote_accepted_local_failed", "Provider tags were verified but could not be saved locally; sync the account", result, err)
+		failure.Receipt = result.Receipt
+		return result, failure
 	}
 	if target.Provider == "gmail" || target.Provider == sourceTypeMSMail {
 		a.releaseDraftSourceAndRefreshCache(ctx, source, execution)

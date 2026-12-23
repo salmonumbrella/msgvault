@@ -37,14 +37,25 @@ func TestEmailTagsToolsAvailabilityAndPartialResult(t *testing.T) {
 	write := toolsByName(t, rawListTools(t, opts, true))
 	require.Contains(write, ToolUpdateMessageTags)
 	assert.Equal(false, toolReadOnlyHint(t, write[ToolUpdateMessageTags]))
-	got := rawCallTool(t, opts, ToolUpdateMessageTags, map[string]any{"message_id": float64(7), "add": []any{"Next"}, "dry_run": true})
+	got := rawCallTool(t, opts, ToolUpdateMessageTags, map[string]any{"message_id": float64(7), "add": []any{"Next"}, "dry_run": true, "action_key": "retry-key"})
 	require.NotEqual(true, got["isError"])
 	require.NotNil(backend.change)
 	assert.True(backend.change.DryRun)
+	assert.Equal("retry-key", backend.change.ActionKey)
 	backend.fail = true
 	got = rawCallTool(t, opts, ToolUpdateMessageTags, map[string]any{"message_id": float64(7), "add": []any{"Next"}})
 	assert.Equal(true, got["isError"])
 	data := toolStructuredContent(t, got)
 	assert.Equal("remote_unknown", data["error"])
 	require.Contains(data, "result")
+}
+
+func TestProviderActionKeyValidation(t *testing.T) {
+	for _, key := range []any{true, 42, "has space", "\n", ""} {
+		_, err := providerActionKey(map[string]any{"action_key": key})
+		require.Error(t, err)
+	}
+	key, err := providerActionKey(map[string]any{})
+	require.NoError(t, err)
+	assert.Empty(t, key)
 }

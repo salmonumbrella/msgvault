@@ -3,6 +3,8 @@
  */
 
 export interface MessageTagChange {
+  /** @maxLength 128 */
+  action_key?: string;
   /** @maxItems 100 */
   add?: string[];
   dry_run?: boolean;

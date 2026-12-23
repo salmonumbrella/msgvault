@@ -531,6 +531,9 @@ components:
     ArchiveChange:
       additionalProperties: false
       properties:
+        action_key:
+          maxLength: 128
+          type: string
         archived:
           type: boolean
         dry_run:
@@ -553,6 +556,8 @@ components:
         message_id:
           format: int64
           type: integer
+        receipt:
+          $ref: "#/components/schemas/Receipt"
         source_id:
           format: int64
           type: integer
@@ -9695,6 +9700,9 @@ components:
     MessageTagChange:
       additionalProperties: false
       properties:
+        action_key:
+          maxLength: 128
+          type: string
         add:
           items:
             type: string
@@ -9716,6 +9724,8 @@ components:
           type: string
         message:
           type: string
+        receipt:
+          $ref: "#/components/schemas/Receipt"
         result:
           $ref: "#/components/schemas/MessageTagResult"
       required:
@@ -9747,6 +9757,8 @@ components:
           type: integer
         provider:
           type: string
+        receipt:
+          $ref: "#/components/schemas/Receipt"
         source_id:
           format: int64
           type: integer
@@ -15894,6 +15906,33 @@ components:
         - rows
         - row_count
       type: object
+    Receipt:
+      properties:
+        action_key:
+          type: string
+        attempts:
+          format: int64
+          type: integer
+        created_at:
+          format: date-time
+          type: string
+        kind:
+          type: string
+        last_error:
+          type: string
+        status:
+          type: string
+        updated_at:
+          format: date-time
+          type: string
+      required:
+        - action_key
+        - kind
+        - status
+        - attempts
+        - created_at
+        - updated_at
+      type: object
     Reference:
       additionalProperties: false
       properties:
@@ -19522,7 +19561,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.114.0
+  version: 5.115.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:

@@ -14,7 +14,7 @@ func (c *Client) ArchiveMessage(ctx context.Context, id int64, change emailtags.
 	if change.Archived == nil {
 		return nil, emailtags.Failure("invalid_request", "archived must be true or false", nil, nil)
 	}
-	options := &generated.ArchiveMessageRequestOptions{Body: &generated.ArchiveMessageBody{Archived: *change.Archived, DryRun: &change.DryRun, WholeChat: &change.WholeChat}}
+	options := &generated.ArchiveMessageRequestOptions{Body: &generated.ArchiveMessageBody{ActionKey: optionalString(change.ActionKey), Archived: *change.Archived, DryRun: &change.DryRun, WholeChat: &change.WholeChat}}
 	resp, err := c.doGeneratedRequestWithHTTPClient(ctx, http.MethodPost, fmt.Sprintf("/api/v1/messages/%d/archive", id), options, c.httpClient, maxMessageTagErrorBodyBytes)
 	if err != nil {
 		return nil, archiveResponseError(change, err)

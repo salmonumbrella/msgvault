@@ -31,11 +31,12 @@ func TestArchiveMessageCommands(t *testing.T) {
 		command := newMessageArchiveCommand(archived, backend)
 		var output bytes.Buffer
 		command.SetOut(&output)
-		command.SetArgs([]string{"--message", "7", "--dry-run", "--whole-chat", "--json"})
+		command.SetArgs([]string{"--message", "7", "--dry-run", "--whole-chat", "--action-key", "retry-key", "--json"})
 		requirementsForTest.NoError(command.ExecuteContext(t.Context()))
 		assertionsForTest.Equal(int64(7), backend.id)
 		assertionsForTest.Equal(archived, *backend.change.Archived)
 		assertionsForTest.True(backend.change.DryRun)
+		assertionsForTest.Equal("retry-key", backend.change.ActionKey)
 		assertionsForTest.True(backend.change.WholeChat)
 		assertionsForTest.Contains(output.String(), `"dry_run":true`)
 	}

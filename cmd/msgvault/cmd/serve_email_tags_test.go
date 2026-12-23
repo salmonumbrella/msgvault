@@ -373,10 +373,65 @@ func TestDaemonMessageTagsIMAPNativeKeywords(t *testing.T) {
 	a := &storeAPIAdapter{store: st, config: &config.Config{}, logger: slog.New(slog.DiscardHandler), emailTagClientFactory: func(context.Context, *store.Source) (gmail.API, error) {
 		return imaplib.NewClient(cfg, testutil.IMAPTestPassword), nil
 	}}
-	result, err := a.MessageTags(t.Context(), mid, &emailtags.MessageTagChange{Add: []string{"Next"}}, "", nil)
+	result, err := a.MessageTags(t.Context(), mid, &emailtags.MessageTagChange{ActionKey: "imap-key", Add: []string{"Next"}, Remove: []string{"Old"}}, "", nil)
 	require.NoError(err)
 	assert.True(result.Verified)
 	var encoded string
 	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT flags FROM imap_message_memberships WHERE message_id=?`), mid).Scan(&encoded))
 	assert.NotEqual("[]", encoded)
+	// Simulate a crash after an addition landed but before the removal landed.
+	_, err = raw.Store(imapapi.UIDSetNum(1), &imapapi.StoreFlags{Op: imapapi.StoreFlagsAdd, Flags: []imapapi.Flag{"Old"}}, nil).Collect()
+	require.NoError(err)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE provider_actions SET status='unknown' WHERE source_id=? AND action_key='imap-key'`), source.ID)
+	require.NoError(err)
+	change := &emailtags.MessageTagChange{ActionKey: "imap-key", Add: []string{"next"}, Remove: []string{"old"}}
+	observed, err := a.MessageTags(t.Context(), mid, change, "", nil)
+	var failure *emailtags.MessageTagError
+	require.ErrorAs(err, &failure)
+	assert.Equal("failed", failure.Receipt.Status)
+	assert.True(emailtags.Contains(observed.Tags, "Old", true))
+	assert.True(emailtags.Contains(observed.Tags, "Next", true))
+	assert.NotContains(failure.Message, "nothing applied")
+	recovered, err := a.MessageTags(t.Context(), mid, change, "", nil)
+	require.NoError(err)
+	assert.Equal("applied", recovered.Receipt.Status)
+	assert.False(emailtags.Contains(recovered.Tags, "Old", true))
+	assert.True(emailtags.Contains(recovered.Tags, "Next", true))
+}
+
+func TestTagProviderActionReadOnlyRecovery(t *testing.T) {
+	st, _, id, a, _, _, _ := newArchiveDaemon(t)
+	calls, writes := 0, 0
+	tags := []string{"Label_old"}
+	client := &daemonTagGmailClient{MockAPI: gmail.NewMockAPI()}
+	client.tags = func(_ context.Context, _ string, change *emailtags.MessageTagChange) (*emailtags.MessageTagResult, error) {
+		calls++
+		if change != nil {
+			writes++
+			tags = []string{"Label_next"}
+			return nil, emailtags.Failure("remote_unknown", "synthetic lost response", nil, nil)
+		}
+		return &emailtags.MessageTagResult{
+			Provider: "gmail", Tags: tags, Before: tags, Verified: true,
+			AvailableTags: []emailtags.MessageTag{{ID: "Label_old", Name: "Old"}, {ID: "Label_next", Name: "Next"}},
+		}, nil
+	}
+	a.emailTagClientFactory = func(context.Context, *store.Source) (gmail.API, error) { return client, nil }
+	change := &emailtags.MessageTagChange{ActionKey: "tags-key", Add: []string{"Label_next"}, Remove: []string{"Label_old"}}
+	_, err := a.MessageTags(t.Context(), id, change, "", nil)
+	var failure *emailtags.MessageTagError
+	require.ErrorAs(t, err, &failure)
+	require.NotNil(t, failure.Receipt)
+	assert.Equal(t, "unknown", failure.Receipt.Status)
+	recovered, err := a.MessageTags(t.Context(), id, change, "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "applied", recovered.Receipt.Status)
+	assert.Equal(t, 1, writes)
+	msg, err := st.GetMessage(id)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"Next"}, msg.Labels)
+	replay, err := a.MessageTags(t.Context(), id, change, "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, 2, calls)
+	assert.Empty(t, replay.AvailableTags)
 }
