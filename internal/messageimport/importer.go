@@ -151,7 +151,7 @@ func persistData(ctx context.Context, st *store.Store, sourceID int64, snapshot 
 			PreserveAttachmentStats: true,
 			SourceMessageID:         snapshot.SourceMessageID,
 			MessageType:             snapshot.MessageType,
-			SentAt:                  sql.NullTime{Time: snapshot.SentAt, Valid: true},
+			SentAt:                  snapshot.SentAt,
 			SenderID:                sql.NullInt64{Int64: senderID, Valid: true},
 			Subject:                 sql.NullString{String: snapshot.Title, Valid: snapshot.Title != ""},
 			Snippet:                 sql.NullString{String: snapshot.Snippet, Valid: snapshot.Snippet != ""},
