@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -108,9 +107,9 @@ type normalizedDirectoryPeopleQuery struct {
 type directoryPeopleCursor struct {
 	EvaluatedAt string `json:"evaluated_at,omitempty"`
 	Version     int    `json:"version"`
-	Fingerprint string `json:"fingerprint"`
-	Quality     int    `json:"quality"`
-	AnchorHash  string `json:"anchor_hash"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Quality     int    `json:"quality,omitempty"`
+	AnchorHash  string `json:"anchor_hash,omitempty"`
 	OrderKey    string `json:"-"`
 	SortKey     string `json:"-"`
 	PersonID    int64  `json:"person_id"`
@@ -781,8 +780,8 @@ func decodeDirectoryPeopleCursor(value string) (directoryPeopleCursor, error) {
 
 	if err := json.UnmarshalDecode(decoder, &cursor); err != nil ||
 		cursor.Version != directoryCursorVersion ||
-		!validLowerSHA256(cursor.Fingerprint) ||
-		!validLowerSHA256(cursor.AnchorHash) ||
+		(cursor.Fingerprint != "" && !validLowerSHA256(cursor.Fingerprint)) ||
+		(cursor.AnchorHash != "" && !validLowerSHA256(cursor.AnchorHash)) ||
 		cursor.Quality < 0 || cursor.Quality > 2 ||
 		cursor.PersonID <= 0 {
 		return directoryPeopleCursor{}, ErrInvalidDirectoryCursor
@@ -831,15 +830,11 @@ func uniqueDirectoryStrings(values []string) []string {
 func (s *Store) scopedDirectoryPeople(ctx context.Context, q normalizedDirectoryPeopleQuery) (*DirectoryPeoplePage, error) {
 	reader := ReadDBContext(ctx, s.db.DB)
 	sources := sourcescope.IDs(ctx)
-	slices.Sort(sources)
-	sources = slices.Compact(sources)
-	fingerprint := directoryAnchorHash("scoped-id", fmt.Sprint(sources))
-	membership, args := participantInSourcesWhere("pp.participant_id", sources)
+	membership, args := liveParticipantInSourcesWhere("pp.participant_id", sources)
 	from := ` FROM persons p WHERE EXISTS (SELECT 1 FROM person_participants pp WHERE pp.person_id=p.id AND ` + membership + `)`
 	if q.cursor != "" {
 		cursor, err := decodeDirectoryPeopleCursor(q.cursor)
-		if err != nil || cursor.Fingerprint != fingerprint || cursor.Quality != 0 || cursor.EvaluatedAt != "" ||
-			cursor.AnchorHash != directoryAnchorHash(fingerprint, strconv.FormatInt(cursor.PersonID, 10)) {
+		if err != nil || cursor.Fingerprint != "" || cursor.Quality != 0 || cursor.EvaluatedAt != "" || cursor.AnchorHash != "" {
 			return nil, ErrInvalidDirectoryCursor
 		}
 		from += " AND p.id > ?"
@@ -855,8 +850,7 @@ func (s *Store) scopedDirectoryPeople(ctx context.Context, q normalizedDirectory
 		if len(page.People) == q.limit {
 			id := page.People[q.limit-1].ID
 			page.NextCursor, err = encodeDirectoryPeopleCursor(directoryPeopleCursor{
-				Version: directoryCursorVersion, Fingerprint: fingerprint, PersonID: id,
-				AnchorHash: directoryAnchorHash(fingerprint, strconv.FormatInt(id, 10)),
+				Version: directoryCursorVersion, PersonID: id,
 			})
 			if err != nil {
 				return nil, err

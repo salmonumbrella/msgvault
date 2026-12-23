@@ -70,22 +70,6 @@ func scopedDirectoryPeopleDefinition() toolDefinition {
 
 func (h *handlers) listDirectoryPeople(ctx context.Context, req toolRequest) (*toolResult, error) {
 	args := req.GetArguments()
-	if h.delegatedOnly {
-		for k, v := range args {
-			switch k {
-			case toolArgLimit:
-				if _, err := nonnegativeInt64Arg(args, k); err != nil {
-					return toolErrorResult(err.Error()), nil
-				}
-			case toolArgCursor:
-				if _, ok := v.(string); !ok {
-					return toolErrorResult("cursor must be text"), nil
-				}
-			default:
-				return toolErrorResult("only limit and cursor are available"), nil
-			}
-		}
-	}
 	afterValue, hasAfter, err := parseDirectoryDate(args, "last_contact_after")
 	if err != nil {
 		return toolErrorResult(err.Error()), nil

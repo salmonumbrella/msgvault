@@ -268,9 +268,6 @@ func scopedPersonProfileDefinition() toolDefinition {
 func (h *handlers) getPersonProfile(ctx context.Context, req toolRequest) (*toolResult, error) {
 	args := req.GetArguments()
 	_, hasPersonID := args[toolArgPersonID]
-	if h.delegatedOnly && (!hasPersonID || len(args) != 1) {
-		return toolErrorResult("provide only person_id"), nil
-	}
 	rawUID, hasUID := args["vcard_uid"]
 	if hasPersonID == hasUID {
 		return toolErrorResult("provide exactly one of person_id or vcard_uid"), nil

@@ -1176,6 +1176,12 @@ func TestAgentChangeFeedScopeAndCursor(t *testing.T) {
 	requirements.NoError(st.ReplaceMessageRecipients(bID, "to", []int64{participant}, nil))
 	person, _, err := st.CreatePersonFromParticipant(participant)
 	requirements.NoError(err)
+	allowedParticipant, err := st.EnsureParticipant("allowed-person@example.test", "Allowed", "example.test")
+	requirements.NoError(err)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET sender_id = ? WHERE id = ?`), allowedParticipant, aID)
+	requirements.NoError(err)
+	allowedPerson, _, err := st.CreatePersonFromParticipant(allowedParticipant)
+	requirements.NoError(err)
 	wrapped := &changeFeedProbeStore{changeFeedProbeTestStore: st}
 	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner-key", AgentAccess: true}}, Store: wrapped, Logger: testLogger()})
 	srv.changesScanBudget = testScanBudget
@@ -1256,6 +1262,12 @@ func TestAgentChangeFeedScopeAndCursor(t *testing.T) {
 	assertions.Equal(http.StatusForbidden, get(one, fmt.Sprintf("?source_id=%d&source_id=%d", a.ID, b.ID)).Code)
 	assertions.Equal(http.StatusOK, get(one, fmt.Sprintf("?source_id=%d&source_id=%d", a.ID, a.ID)).Code)
 	assertions.Equal(http.StatusBadRequest, get(one, "?source_id="+strings.TrimSuffix(strings.Repeat(strconv.FormatInt(b.ID, 10)+",", 51), ",")).Code)
+	allowedResponse := get(one, fmt.Sprintf("?person_id=%d", allowedPerson.ID))
+	requirements.Equal(http.StatusOK, allowedResponse.Code, allowedResponse.Body.String())
+	var allowedChanges ChangesResponse
+	requirements.NoError(json.Unmarshal(allowedResponse.Body.Bytes(), &allowedChanges))
+	requirements.Len(allowedChanges.Messages, 1)
+	assertions.Equal(aID, allowedChanges.Messages[0].ID)
 	outside := get(one, fmt.Sprintf("?person_id=%d", person.ID))
 	missing := get(one, "?person_id=999999999")
 	assertions.Equal(http.StatusForbidden, outside.Code)

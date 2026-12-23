@@ -6965,6 +6965,10 @@ conflicting `network` or `service` values still block the merge. Network errors
 list recognized names on each side and group other names under `unknown` to
 avoid exposing account identifiers.
 
+After a merge, agent tokens granted the destination can read what moved from
+the historical source, including people through `person.read`. To avoid that,
+revoke those tokens and issue new ones.
+
 The merge namespaces incoming provider message and conversation IDs and hides
 only unambiguous duplicate pairs matched by an email `Message-ID` or a full
 payload fingerprint; ambiguous matches stay visible and appear in

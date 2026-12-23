@@ -317,7 +317,7 @@ func (s *Server) handleIssueAgentToken(w http.ResponseWriter, r *http.Request) {
 			!slices.ContainsFunc(perms, func(permission agentgrant.Permission) bool {
 				return permission != agentgrant.PermissionVerificationRead
 			}) {
-			writeError(w, http.StatusBadRequest, "invalid_sender", "incoming_senders requires only read, archive, or draft.create permissions and a nonempty sender list")
+			writeError(w, http.StatusBadRequest, "invalid_sender", "incoming_senders needs a nonempty sender list and only search, message, attachment, stats, archive, or draft.create permissions (not person.read)")
 			return
 		}
 		keys := make([]string, 0, len(selected))

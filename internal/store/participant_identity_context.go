@@ -357,6 +357,7 @@ func (s *Store) readScopedIdentifiers(ctx context.Context, reader SQLReader, des
 	stmt := `WITH scoped_sources AS (SELECT id FROM sources WHERE id IN (` + scope + `))
     SELECT o.participant_id,o.address_kind,o.original_value FROM participant_contact_observations o
     WHERE o.source_id IN (SELECT id FROM scoped_sources) AND o.participant_id IN (` + in + `)
+        AND o.source NOT IN ('user','carddav_import','vcard_import')
         AND o.address_kind IN ('email','phone') AND o.active_until IS NULL AND o.superseded_at IS NULL AND ` + FullObservationWhere("o") + `
     UNION
     SELECT r.participant_id,'email',r.email_address FROM message_recipients r JOIN messages m ON m.id=r.message_id
@@ -367,7 +368,7 @@ func (s *Store) readScopedIdentifiers(ctx context.Context, reader SQLReader, des
     WHERE pi.participant_id IN (` + in + `) AND pi.identifier_type NOT IN ('email','phone') AND EXISTS (
         SELECT 1 FROM participant_contact_observations identifier_observation
         JOIN sources identifier_source ON identifier_source.id=identifier_observation.source_id
-        WHERE identifier_source.id IN (SELECT id FROM scoped_sources) AND ` + fullIdentifierObservationWhere("pi", "identifier_observation", s.IsPostgreSQL()) + `
+        WHERE identifier_source.id IN (SELECT id FROM scoped_sources) AND identifier_observation.source NOT IN ('user','carddav_import','vcard_import') AND ` + fullIdentifierObservationWhere("pi", "identifier_observation", s.IsPostgreSQL()) + `
         AND ` + providerIdentifierEvidenceWhere("pi", s.IsPostgreSQL()) + `)
     ORDER BY 1,2,3`
 	var queryArgs []any

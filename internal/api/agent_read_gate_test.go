@@ -1408,11 +1408,18 @@ func TestAgentPersonRead(t *testing.T) {
 	// The first person remains visible, but the second grant also includes Bob.
 	homeRef := agentgrant.SourceRef{ID: home.ID, Type: home.SourceType, Identifier: home.Identifier}
 	both := issue(ref, homeRef)
-	get(both, "/directory?cursor="+firstCursor, 400)
+	var crossScope DirectoryPeopleResponse
+	require.NoError(t, json.Unmarshal(get(both, "/directory?cursor="+firstCursor, 200).Body.Bytes(), &crossScope))
+	require.NotEmpty(t, crossScope.People)
+	assert.Equal(t, b.ID, crossScope.People[0].ID)
 	var broader DirectoryPeopleResponse
 	require.NoError(t, json.Unmarshal(get(both, "/directory?limit=1", 200).Body.Bytes(), &broader))
 	require.NotEmpty(t, broader.NextCursor)
-	get(issue(homeRef, ref), "/directory?cursor="+broader.NextCursor, 200)
+	var narrowed DirectoryPeopleResponse
+	require.NoError(t, json.Unmarshal(get(token, "/directory?cursor="+broader.NextCursor, 200).Body.Bytes(), &narrowed))
+	for _, row := range narrowed.People {
+		assert.NotEqual(t, b.ID, row.ID)
+	}
 	_, wrong, _, err := srv.agentGrants.Issue("messages", []agentgrant.Permission{agentgrant.PermissionMessageRead}, []agentgrant.SourceRef{ref}, time.Time{})
 	require.NoError(t, err)
 	for _, filter := range []string{"address=hidden", "q=Alice", "category=friend", "sort=name", "sort=last_contact_desc", "cursor=bad"} {

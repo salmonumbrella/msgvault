@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/conversationpolicy"
+	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -56,20 +57,45 @@ END:VCARD
 	assertions.Equal(2, first.MessagesImported)
 	observations, err := st.ListParticipantObservationsContext(ctx, participantID, true)
 	requirements.NoError(err)
-	var nativeNames []store.ParticipantContactObservation
+	var nativeNames, nativePhones []store.ParticipantContactObservation
 	for _, observation := range observations {
 		if observation.AddressKind == store.ContactAddressDisplayName && observation.SourceID != nil && *observation.SourceID == source.ID {
 			nativeNames = append(nativeNames, observation)
 		}
+		if observation.AddressKind == store.ContactAddressPhone && observation.SourceID != nil && *observation.SourceID == source.ID {
+			nativePhones = append(nativePhones, observation)
+		}
 	}
 	requirements.Len(nativeNames, 1)
 	assertions.Equal(contactName, nativeNames[0].OriginalValue)
+	requirements.Len(nativePhones, 1)
+	assertions.Equal(contactPhone, nativePhones[0].OriginalValue)
+	assertions.Equal(store.ProvenanceArchiveObservation, nativePhones[0].Envelope.Source)
+	assertions.Equal(new("google_voice_takeout"), nativePhones[0].Envelope.SourceRef)
 
+	visible, err := st.GetFullParticipantIdentityContext(sourcescope.WithSourceIDs(ctx, []int64{source.ID}), []int64{participantID})
+	requirements.NoError(err)
+	assertions.Contains(visible.Identifiers, store.ParticipantIdentifierContext{ParticipantID: participantID, Type: "phone", Value: contactPhone})
+	hidden, err := st.GetFullParticipantIdentityContext(sourcescope.WithSourceIDs(ctx, []int64{chatSource.ID}), []int64{participantID})
+	requirements.NoError(err)
+	assertions.Empty(hidden.Identifiers)
+
+	// Simulate an archive imported before Google Voice recorded phone evidence.
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`DELETE FROM participant_contact_observations WHERE participant_id=? AND source_id=? AND address_kind='phone'`), participantID, source.ID)
+	requirements.NoError(err)
 	_, err = client.Import(ctx, st, source.ID)
 	requirements.NoError(err)
 	observations, err = st.ListParticipantObservationsContext(ctx, participantID, true)
 	requirements.NoError(err)
-	assertions.Len(observations, 1, "reimport should recover the name once and remain idempotent")
+	assertions.Len(observations, 2, "reimport should backfill phone evidence")
+	visible, err = st.GetFullParticipantIdentityContext(sourcescope.WithSourceIDs(ctx, []int64{source.ID}), []int64{participantID})
+	requirements.NoError(err)
+	assertions.Contains(visible.Identifiers, store.ParticipantIdentifierContext{ParticipantID: participantID, Type: "phone", Value: contactPhone})
+	_, err = client.Import(ctx, st, source.ID)
+	requirements.NoError(err)
+	observations, err = st.ListParticipantObservationsContext(ctx, participantID, true)
+	requirements.NoError(err)
+	assertions.Len(observations, 2, "reimport should retain one name and one phone observation")
 	peerID, err := st.EnsureParticipant("peer@example.test", "Synthetic Peer", "example.test")
 	requirements.NoError(err)
 	packet, err := st.PersonMatchPairSummariesContext(ctx, participantID, peerID)

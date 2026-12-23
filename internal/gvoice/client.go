@@ -936,6 +936,14 @@ func (c *Client) resolveParticipant(
 		if err != nil {
 			return 0, err
 		}
+		_, err = s.RecordContactObservationContext(ctx, id, store.ParticipantContactObservationInput{
+			SourceID: &sourceID, AddressKind: store.ContactAddressPhone,
+			OriginalValue: normalized,
+			Envelope:      store.ValueEnvelopeInput{Source: store.ProvenanceArchiveObservation, SourceRef: new("google_voice_takeout")},
+		})
+		if err != nil {
+			return 0, fmt.Errorf("record Google Voice participant phone: %w", err)
+		}
 		cache[normalized] = id
 		summary.ParticipantsResolved++
 	}

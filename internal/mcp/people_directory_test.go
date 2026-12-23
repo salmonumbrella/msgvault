@@ -266,14 +266,11 @@ func TestDelegatedPersonRead(t *testing.T) {
 	profiles.profileErr = codedPeopleError{code: "person_profile_not_found"}
 	missing := rawCallTool(t, opts, ToolGetPersonProfile, map[string]any{"person_id": 404})
 	assert.Contains(t, toolErrorTextFromResult(t, missing), "list_directory_people")
-	h := &handlers{delegatedOnly: true, peopleBackend: profiles, directoryBackend: directory}
 	for _, args := range []map[string]any{{"address": "reader"}, {"sort": "name"}, {"sort": "last_contact_desc"}, {"query": "reader"}, {"category": "friend"}} {
-		failed, err := h.listDirectoryPeople(t.Context(), toolRequest{arguments: args})
-		require.NoError(t, err)
-		assert.True(t, failed.isError)
+		failed := rawCallTool(t, opts, ToolListDirectoryPeople, args)
+		assert.Equal(t, true, failed["isError"])
 	}
-	failed, err := h.getPersonProfile(t.Context(), toolRequest{arguments: map[string]any{"vcard_uid": "hidden"}})
-	require.NoError(t, err)
-	assert.True(t, failed.isError)
+	failed := rawCallTool(t, opts, ToolGetPersonProfile, map[string]any{"vcard_uid": "hidden"})
+	assert.Equal(t, true, failed["isError"])
 	assert.Empty(t, profiles.profileUID)
 }

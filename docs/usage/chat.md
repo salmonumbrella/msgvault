@@ -385,22 +385,29 @@ require daemon API schema 3.9.0 or newer. Upgrade the daemon when the bridge
 requests it.
 
 With daemon API schema 5.119.0 or newer, grant `person.read` alone or
-alongside message reads. A saved person is visible if a linked participant
-sent or received a message or belonged to a conversation in a granted
-source. Incoming sender restrictions cannot be combined with this permission.
+alongside message reads. A person is visible when a linked participant appears
+in a live message, a recipient row, or a conversation with live messages in a
+granted source, under the same rules delegated message reads use. Grants with
+incoming senders can't include `person.read`.
 
-- Call `list_directory_people` or `GET /api/v1/people/directory` to browse people
-  by ascending person ID. Only `limit` and `cursor` are available.
+- Call `list_directory_people` or `GET /api/v1/people/directory` to browse a
+  roster ordered by ascending person ID. Only `limit` and `cursor` are
+  available, and entries carry no names, recency, or last-contact information.
 - Pass a `person_id` to `get_person_profile` for matching participant IDs,
   emails and phone numbers. The HTTP API returns the person and participant
   IDs at `GET /api/v1/people/{id}`. Fetch archived identities separately at
-  `GET /api/v1/people/{id}/identities`. Each value requires an observation
-  or recipient address in a granted source.
+  `GET /api/v1/people/{id}/identities`. Each email or phone shown needs a live
+  observation or recipient address in a granted source. Contact details the
+  owner entered are never shown.
 
 Both HTTP detail routes return the same 404 for hidden and missing people.
 Saved names, search filters, UID lookups, activity, cadence, tracking and briefs remain
 unavailable. Required metadata fields such as revision and timestamps use
 empty or zero values. Scoped profiles have no revision ETag.
+
+If you merge source B into source A, people and messages moved from B become
+readable under existing grants on A, the same rule message reads follow. To
+avoid that, revoke those tokens and issue new ones after the merge.
 
 With optional write flags off, the default stdio `tools/list` response budget
 (including output schemas) is capped in tests at 267,380 bytes for an mbox-only
