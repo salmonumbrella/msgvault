@@ -15,7 +15,7 @@ import (
 )
 
 var textAttached = regexp.MustCompile(`^<\s*attached:\s*(.+?)\s*>$`)
-var localizedAttached = regexp.MustCompile(`^<\s*[\p{L}\p{M}]+:\s*(.+?)\s*>$`)
+var localizedAttached = regexp.MustCompile(`^<\s*[\p{L}\p{M}][\p{L}\p{M}\p{Zs}]*[:：][\s\p{Zs}]*(.+?)\s*>$`)
 var localizedSuffix = regexp.MustCompile(`^(.+) \([\p{L}\p{M}][\p{L}\p{M} '’‑-]*\)$`)
 var textOmitted = regexp.MustCompile(`\x{200e}[\p{L} ]{2,40} omitted(?: \x{200e}<This message was edited>)?$`)
 
