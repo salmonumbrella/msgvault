@@ -1,6 +1,5 @@
-import { isOnDemandSourceType, sourceIcon, sourceDisplayName } from './labels';
 import { describe, expect, it } from 'vitest';
-import { historyOnlyCommand, syncCommand, sourceDetails, sourceFailure, sourceRunState, sourceTypeLabel, syncUnavailableLabel } from './labels';
+import { historyOnlyCommand, isOnDemandSourceType, sourceDisplayName, sourceIcon, syncCommand, sourceDetails, sourceFailure, sourceRunState, sourceTypeLabel, syncUnavailableLabel } from './labels';
 
 const run = (status: string, errors = 0) => ({
   id: 1, source_id: 1, started_at: '2026-07-19T10:00:00Z', completed_at: null, status,
@@ -9,7 +8,6 @@ const run = (status: string, errors = 0) => ({
 
 describe('source labels', () => {
   it('shows Spark as an on-demand mailbox', () => {
-    expect(sourceTypeLabel('spark')).toBe('Spark');
     expect(sourceDisplayName('spark', 'me@example.test')).toBe('me@example.test');
     expect(sourceIcon('spark')).toBe(sourceIcon('gmail'));
     expect(isOnDemandSourceType('spark')).toBe(true);

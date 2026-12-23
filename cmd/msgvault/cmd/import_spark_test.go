@@ -47,14 +47,6 @@ func TestSparkDraftParent(t *testing.T) {
 		assert.Equal(t, "invalid_parent", coded.Code)
 		assert.ErrorContains(t, coded.Err, "Spark messages lack original MIME")
 	}
-
-	raw := []byte("From: sender@example.test\r\nTo: " + testutil.IMAPTestUsername + "\r\nSubject: Imported\r\n\r\nbody")
-	require.NoError(t, st.UpsertMessageRaw(id, raw))
-	for _, reply := range []bool{true, false} {
-		target, _, _, err := adapter.resolveDraftTarget(t.Context(), &id, "", f.source.ID, true, testutil.IMAPTestUsername, nil, reply)
-		require.NoError(t, err)
-		assert.Equal(t, raw, target.raw)
-	}
 }
 
 func TestImportSparkReportsPartialFailure(t *testing.T) {

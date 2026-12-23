@@ -12,12 +12,16 @@ import (
 const sparkScript = `#!/bin/sh
 echo "$*" >> "$CALLS"
 case "$*" in
+ "search --in me@example.test "*)
+ if [ "$MODE" = refused ]; then echo '{"error":{"message":"access refused"}}'; exit 1; fi
+ ;;
+esac
+case "$*" in
  "accounts --json")
  if [ "$MODE" = offline ]; then echo '{"error":{"message":"Desktop unavailable"}}'; exit 1; fi
- if [ "$MODE" = noalias ]; then echo '{"accounts":[{"email":"me@example.test","aliases":null}]}'; exit 0; fi
+ if [ "$NO_ALIAS" = 1 ]; then echo '{"accounts":[{"email":"me@example.test","aliases":null}]}'; exit 0; fi
  echo '{"accounts":[{"email":"me@example.test","aliases":[{"email":"alias@example.test"}],"teams":[{"shared_inboxes":[{"email":"team@example.test"}]}]}]}' ;;
  "search --in me@example.test --page-size 1 --json")
- if [ "$MODE" = refused ]; then echo '{"error":{"message":"access refused"}}'; exit 1; fi
  echo '{}' ;;
  "search --in me@example.test --order ascending --page 1 --page-size 100 --json") echo "$FIRST" ;;
  "search --in me@example.test --order ascending --page 2 --page-size 100 --json")
@@ -43,5 +47,6 @@ func FakeSpark(t *testing.T) string {
 	t.Setenv("PATH", bin)
 	t.Setenv("CALLS", calls)
 	t.Setenv("MODE", "")
+	t.Setenv("NO_ALIAS", "")
 	return calls
 }
