@@ -466,9 +466,10 @@ func TestImportMboxCmd_TildeZip(t *testing.T) {
 func TestImportMboxCmd_ZipMailboxes(t *testing.T) {
 	const inbox = "From a@example.com Mon Jan 1 00:00:00 2024\nSubject: One\nMessage-ID: <one@example.com>\n\nBody\n"
 	for _, tc := range []struct {
-		name  string
-		files map[string]string
-		want  string
+		name    string
+		files   map[string]string
+		want    string
+		wantErr string
 	}{
 		{"Mac metadata", map[string]string{
 			"Mail/Inbox.mbox":            inbox,
@@ -476,9 +477,10 @@ func TestImportMboxCmd_ZipMailboxes(t *testing.T) {
 			"__MACOSX/Mail/._Inbox.mbox": "metadata",
 			"__MACOSX/Mail/Other.mbox":   "metadata",
 			"Mail/._Sent.mbx":            "metadata",
-		}, "added=2"},
-		{"empty before and after", map[string]string{"Drafts.mbox": "", "Inbox.mbox": inbox, "Trash.mbox": ""}, "added=1"},
-		{"invalid member", map[string]string{"Mail/Broken.mbox": "invalid"}, ""},
+		}, "added=2", ""},
+		{"empty before and after", map[string]string{"Drafts.mbox": "", "Inbox.mbox": inbox, "Trash.mbox": ""}, "added=1", ""},
+		{"invalid member", map[string]string{"Mail/Broken.mbox": "invalid"}, "", `"export.zip › Mail/Broken.mbox"`},
+		{"control characters", map[string]string{"Mail/Bad\r\nName.mbox": "invalid"}, "", `"export.zip › Mail/Bad\r\nName.mbox"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			markDaemonCLISubprocessForTest(t)
@@ -491,8 +493,8 @@ func TestImportMboxCmd_ZipMailboxes(t *testing.T) {
 			cmd.SetOut(&out)
 			cmd.SetErr(io.Discard)
 			err := importMboxCmd.RunE(cmd, []string{"archive@example.com", zipPath})
-			if tc.want == "" {
-				require.ErrorContains(t, err, "Mail/Broken.mbox")
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
 				assert.ErrorContains(t, err, `no "From " separators found`)
 				return
 			}

@@ -313,7 +313,7 @@ func ImportMbox(
 
 	if err := mbox.Validate(f, 8<<20); err != nil {
 		if opts.Member != "" {
-			err = fmt.Errorf("%s: %w", fileLabel, err)
+			err = fmt.Errorf("%q: %w", fileLabel, err)
 		}
 		failSync(err.Error())
 		return summary, err
