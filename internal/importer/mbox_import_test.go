@@ -1544,6 +1544,23 @@ func TestImportMbox_TakeoutLabels(t *testing.T) {
 		hit(t, st, "Westbridge label:Inbox")
 		hit(t, st, "Westbridge label:Expenses")
 	})
+	t.Run("prefer visible copy", func(t *testing.T) {
+		st, dir := openTestStore(t)
+		path := filepath.Join(dir, "mail.mbox")
+		run(t, st, path, receipt, opts)
+		raw := []byte(strings.Replace(string(original(t, st)), "Inbox", "Archive", 1))
+		var id, sourceID int64
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT id, source_id FROM messages").Scan(&id, &sourceID))
+		sum := sha256.Sum256(raw)
+		hash := hex.EncodeToString(sum[:])
+		require.NoError(t, ingestRawEmail(t.Context(), st, sourceID, opts.Identifier, dir,
+			nil, store.MboxMessageKey(hash, 1), hash, &mbox.Message{Raw: raw}, slog.Default()))
+		_, err := st.DB().ExecContext(t.Context(), "UPDATE messages SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", id)
+		require.NoError(t, err)
+		run(t, st, path, folded, opts)
+		count(t, st, 2)
+		hit(t, st, "Westbridge label:Expenses")
+	})
 	for _, column := range []string{"deleted_at", "deleted_from_source_at"} {
 		t.Run(column, func(t *testing.T) {
 			st, dir := openTestStore(t)

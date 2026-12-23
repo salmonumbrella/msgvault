@@ -532,7 +532,8 @@ func (s *Store) MboxCopiesByMessageID(ctx context.Context, sourceID int64, messa
 	// Filter the source in Go so SQLite uses the Message-ID index.
 	rows, err := s.db.QueryContext(ctx, s.Rebind(`SELECT m.id, m.source_id, m.source_message_id
 		FROM messages m JOIN message_raw r ON r.message_id = m.id
-		WHERE `+clause+` ORDER BY m.id`), args...)
+		WHERE `+clause+` AND m.source_message_id LIKE 'mbox-%'
+		ORDER BY (`+LiveMessagesWhere("m", true)+`) DESC, m.id`), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -544,7 +545,7 @@ func (s *Store) MboxCopiesByMessageID(ctx context.Context, sourceID int64, messa
 		if err := rows.Scan(&row.ID, &src, &row.SourceMessageID); err != nil {
 			return nil, err
 		}
-		if src == sourceID && strings.HasPrefix(row.SourceMessageID, "mbox-") {
+		if src == sourceID {
 			copies = append(copies, row)
 		}
 	}

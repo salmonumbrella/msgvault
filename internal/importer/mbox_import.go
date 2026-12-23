@@ -328,14 +328,13 @@ func ImportMbox(
 	hardErrors := false
 
 	type pendingMboxMessage struct {
-		Msg          *mbox.Message
-		RawHash      string
-		MessageID    string
-		HeaderLabels []string
-		InputBytes   int64
-		SourceMsg    string
-		NextOffset   int64
-		Seq          int64
+		Msg        *mbox.Message
+		RawHash    string
+		MessageID  string
+		Archived   []byte
+		SourceMsg  string
+		NextOffset int64
+		Seq        int64
 	}
 
 	const (
@@ -410,9 +409,16 @@ func ImportMbox(
 			return true
 		}
 
-		hasLabels := len(labelIDs) > 0 || slices.ContainsFunc(pending, func(p pendingMboxMessage) bool {
-			return len(p.HeaderLabels) > 0
-		})
+		batchHeaderLabels := make([][]string, len(pending))
+		hasLabels := len(labelIDs) > 0
+		for i, p := range pending {
+			if groupFallback != "" {
+				batchHeaderLabels[i] = mime.ParseGoogleGroupsHeaders(p.Msg.Raw, groupFallback).Labels
+			} else {
+				batchHeaderLabels[i] = mime.ParseGmailLabels(p.Msg.Raw)
+			}
+			hasLabels = hasLabels || len(batchHeaderLabels[i]) > 0
+		}
 
 		var existingLabels map[int64][]int64
 		if hasLabels {
@@ -426,7 +432,7 @@ func ImportMbox(
 			}
 		}
 
-		for _, p := range pending {
+		for i, p := range pending {
 			if ctx.Err() != nil {
 				stopCancelled()
 				return true
@@ -434,11 +440,11 @@ func ImportMbox(
 
 			cp.MessagesProcessed++
 			summary.MessagesProcessed++
-			summary.BytesProcessed += p.InputBytes
+			summary.BytesProcessed += int64(len(p.Msg.Raw))
 
 			messageLabelIDs := append([]int64(nil), labelIDs...)
 			var labelErr error
-			for _, name := range p.HeaderLabels {
+			for _, name := range batchHeaderLabels[i] {
 				id, ok := headerLabelIDs[name]
 				if !ok {
 					id, labelErr = st.EnsureLabel(ctx, src.ID, name, name, "user")
@@ -534,6 +540,11 @@ func ImportMbox(
 					}
 				}
 				continue
+			}
+
+			// Keep the original evidence on repair or retry.
+			if p.Archived != nil {
+				p.Msg.Raw = p.Archived
 			}
 
 			alreadyExists := false
@@ -698,13 +709,6 @@ func ImportMbox(
 		nextOffset := r.NextFromOffset()
 		sourceMsgID := store.MboxMessageKey(rawHash, msgSeq)
 		messageID, _ := mime.ParseMessageIDs(msg.Raw)
-		inputBytes := int64(len(msg.Raw))
-		var headerLabels []string
-		if groupFallback != "" {
-			headerLabels = mime.ParseGoogleGroupsHeaders(msg.Raw, groupFallback).Labels
-		} else {
-			headerLabels = mime.ParseGmailLabels(msg.Raw)
-		}
 		for _, p := range pending {
 			if p.RawHash == rawHash || (messageID != "" && p.MessageID == messageID) {
 				if flushPending() {
@@ -713,13 +717,11 @@ func ImportMbox(
 				break
 			}
 		}
+		var archived []byte
 		storedKey, err := st.MboxKeyByHash(ctx, src.ID, rawHash)
 		if err == nil && storedKey == "" {
-			var archived []byte
 			storedKey, archived, err = takeoutCopyKey(ctx, st, src.ID, messageID, msg.Raw)
 			if storedKey != "" {
-				// Retry failed imports with the original evidence and the incoming labels.
-				msg.Raw = archived
 				sum = sha256.Sum256(archived)
 				rawHash = hex.EncodeToString(sum[:])
 			}
@@ -739,16 +741,15 @@ func ImportMbox(
 			sourceMsgID = storedKey
 		}
 		pending = append(pending, pendingMboxMessage{
-			Msg:          msg,
-			RawHash:      rawHash,
-			MessageID:    messageID,
-			HeaderLabels: headerLabels,
-			InputBytes:   inputBytes,
-			SourceMsg:    sourceMsgID,
-			NextOffset:   nextOffset,
-			Seq:          readSeq,
+			Msg:        msg,
+			RawHash:    rawHash,
+			MessageID:  messageID,
+			Archived:   archived,
+			SourceMsg:  sourceMsgID,
+			NextOffset: nextOffset,
+			Seq:        readSeq,
 		})
-		pendingBytes += int64(len(msg.Raw))
+		pendingBytes += int64(len(msg.Raw) + len(archived))
 
 		if len(pending) >= existsCheckBatchSize || pendingBytes >= existsCheckBatchBytes {
 			if flushPending() {

@@ -65,12 +65,12 @@ func WithoutGmailLabels(raw []byte) []byte {
 	var out []byte
 	dropping := false
 	for line := range bytes.Lines(raw) {
-		if bytes.Equal(line, []byte("\n")) || bytes.Equal(line, []byte("\r\n")) {
+		if len(bytes.TrimSpace(line)) == 0 {
 			return append(out, raw...)
 		}
 		if line[0] != ' ' && line[0] != '\t' {
 			name, _, ok := bytes.Cut(line, []byte(":"))
-			dropping = ok && bytes.EqualFold(name, []byte("X-Gmail-Labels"))
+			dropping = ok && validHeaderName(name) && bytes.EqualFold(name, []byte("X-Gmail-Labels"))
 		}
 		if !dropping {
 			out = append(out, line...)
