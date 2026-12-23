@@ -265,7 +265,7 @@ func TestMessageReadDecimalID(t *testing.T) {
 		root.SetErr(&bytes.Buffer{})
 		err := executeRootContext(t.Context(), root)
 		if id == "0x10" {
-			assert.ErrorContains(t, err, "--message must be a positive archived message ID")
+			require.ErrorContains(t, err, "--message must be a positive archived message ID")
 			continue
 		}
 		require.NoError(t, err)
