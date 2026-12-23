@@ -17,6 +17,7 @@ import (
 // each is HTML or plain text. parseFeed records plain text in the item's
 // Custom map under these keys, so plain text isn't stripped as HTML.
 const (
+	customExternalURL       = "msgvault.external_url"
 	customContentIsText     = "msgvault.content_is_text"
 	customDescriptionIsText = "msgvault.description_is_text"
 )
@@ -183,14 +184,20 @@ func normalizeJSONItems(source *gofeedjson.Feed, feed *gofeed.Feed) {
 		}
 		markText(feed.Items[i], customDescriptionIsText)
 		parsed := feed.Items[i]
+		externalURL := strings.ReplaceAll(item.ExternalURL, "\x00", "")
 		if strings.TrimSpace(parsed.Title) == "" {
 			if body, _ := itemBody(parsed); body == "" {
 				if strings.TrimSpace(parsed.GUID) == "" {
 					parsed.Link = ""
-				} else if parsed.Link == "" {
-					parsed.Link = strings.ReplaceAll(item.ExternalURL, "\x00", "")
+					continue
+				}
+				if parsed.Link == "" {
+					parsed.Link = externalURL
 				}
 			}
+		}
+		if externalURL != "" {
+			parsed.Custom[customExternalURL] = externalURL
 		}
 	}
 }

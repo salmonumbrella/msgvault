@@ -804,6 +804,34 @@ func TestSyncArchivesLinkOnlyItems(t *testing.T) {
 	}
 }
 
+func TestSyncArchivesJSONExternalURL(t *testing.T) {
+	feed := `{"version":"https://jsonfeed.org/version/1.1","title":"Reviews","items":[
+		{"id":"17","url":"https://example.org/reviews/17","external_url":"https://publisher.example.org/rail-plan","content_text":"Read the proposal."},
+		{"id":"18","url":"https://example.org/reviews/18","external_url":"https://example.org/reviews/18","content_text":"Same link."},
+		{"id":"19","url":"https://example.org/reviews/19","external_url":"/article?a=1&b=2","content_html":"<p>Review</p>"}
+	]}`
+	st := testutil.NewTestStore(t)
+	server := newFeedServer(t, map[string]string{"/feed.json": feed})
+	_, _, err := NewRegistry(st).Add(t.Context(), server.url("/feed.json"), "")
+	require.NoError(t, err)
+	_, err = newTestSyncer(st, time.Now()).Sync(t.Context(), SyncOptions{})
+	require.NoError(t, err)
+	items := archivedItems(t, st)
+	require.Len(t, items, 3)
+	const article = "https://publisher.example.org/rail-plan"
+	assert.Equal(t, "Read the proposal.\n\n"+article+"\n\nhttps://example.org/reviews/17", items["17"].Body)
+	var metadata struct {
+		ProviderMetadata struct {
+			ExternalURL string `json:"external_url"`
+		} `json:"provider_metadata"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(items["17"].Metadata), &metadata))
+	assert.Equal(t, article, metadata.ProviderMetadata.ExternalURL)
+	assert.Equal(t, "Same link.\n\nhttps://example.org/reviews/18", items["18"].Body)
+	assert.Contains(t, items["19"].BodyHTML.String, server.url("/article?a=1&amp;b=2"))
+	assert.Contains(t, items["19"].Body, server.url("/article?a=1&b=2"))
+}
+
 func TestSyncKeepsExternalURLItemIdentity(t *testing.T) {
 	feed := `{"version":"https://jsonfeed.org/version/1.1","title":"Notes","items":[
 		{"id":"titled","url":"https://example.org/titled","title":"A title"},
