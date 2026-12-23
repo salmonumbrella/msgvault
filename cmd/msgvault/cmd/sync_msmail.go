@@ -48,12 +48,6 @@ func graphMailClient(ctx context.Context, state *invocation, src *store.Source) 
 // runMSMailSync syncs one Graph mail account. The first run downloads every
 // folder; later runs fetch only the changes.
 func runMSMailSync(ctx context.Context, s *store.Store, src *store.Source, progress func(string), state *invocation) (*msmail.Summary, error) {
-	return importMSMail(ctx, s, src, progress, state, nil)
-}
-
-type graphMailFactory func(context.Context, *invocation, *store.Source) (*msmail.Client, error)
-
-func importMSMail(ctx context.Context, s *store.Store, src *store.Source, progress func(string), state *invocation, pinned *store.Source) (*msmail.Summary, error) {
 	cfg := state.cfg
 	client, err := graphMailClient(ctx, state, src)
 	if err != nil {
@@ -61,7 +55,7 @@ func importMSMail(ctx context.Context, s *store.Store, src *store.Source, progre
 	}
 	return msmail.Import(ctx, s, client, msmail.Options{
 		Email:          src.Identifier,
-		Source:         pinned,
+		Source:         src,
 		AttachmentsDir: cfg.AttachmentsDir(),
 		RelayedSenders: cfg.RelayedSenders,
 		Progress:       progress,

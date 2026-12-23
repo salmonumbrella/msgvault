@@ -1698,7 +1698,7 @@ An idle mailbox with 20 folders typically costs 20 requests per check. The
 daemon waits a minute between checks, longer if Graph requests a delay.
 Checks pause while the latest sync is running or did not complete. The next
 completed scheduled or manual sync resumes them. Cron covers the first sync,
-new folders, expired links and scans that exceed the one-minute time limit.
+new folders and expired links.
 
 #### Gmail notifications
 

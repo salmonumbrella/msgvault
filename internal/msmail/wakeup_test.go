@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -113,6 +114,11 @@ func TestMSMailWakeRequiresCompletedLatestSync(t *testing.T) {
 	require.NoError(err)
 	require.Equal(store.SyncStatusFailed, latest.Status)
 	check(false)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE sync_runs SET completed_at = ? WHERE id = ?`), time.Now().UTC().Add(-16*time.Minute), latest.ID)
+	require.NoError(err)
+	changed, err := c.Changed(t.Context(), st, initial.SourceID)
+	require.NoError(err)
+	assert.True(t, changed, "wake after the latest failure is more than 15 minutes old")
 
 	delete(f.gone, "archive")
 	_, err = f.sync(t, st)
@@ -120,7 +126,13 @@ func TestMSMailWakeRequiresCompletedLatestSync(t *testing.T) {
 	check(false)
 	f.put("next", "inbox")
 	check(true)
-	_, err = st.StartSync(initial.SourceID, SourceType)
+	// Keep the running row latest by started_at even when it is a day old.
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE sync_runs SET started_at = ? WHERE source_id = ?`), time.Now().UTC().Add(-48*time.Hour), initial.SourceID)
+	require.NoError(err)
+	running, err := st.StartSync(initial.SourceID, SourceType)
+	require.NoError(err)
+	check(false)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE sync_runs SET started_at = ? WHERE id = ?`), time.Now().UTC().Add(-24*time.Hour), running)
 	require.NoError(err)
 	check(false)
 }

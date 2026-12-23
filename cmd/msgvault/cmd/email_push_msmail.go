@@ -15,18 +15,24 @@ const graphCheckInterval = time.Minute
 func runMSMailPushListener(ctx context.Context, b emailPushBinding, sched *scheduler.Scheduler, state *invocation, check func(context.Context) (bool, error)) {
 	delay := graphCheckInterval
 	for waitEmailPushRetry(ctx, delay) {
-		scan, cancel := context.WithTimeout(ctx, graphCheckInterval)
-		changed, err := check(scan)
-		cancel()
-		if ctx.Err() != nil || errors.Is(err, errEmailPushBinding) {
+		changed, err := check(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, errEmailPushBinding) {
+			state.logger.Info("email push source unavailable; polling fallback retained", "source_id", b.sourceID)
 			return
 		}
 		delay = graphCheckInterval
 		if err != nil {
+			reason := "delta request failed"
 			if throttle, ok := errors.AsType[*msgraph.ThrottledError](err); ok {
+				reason = "Graph throttled the request"
 				delay = max(delay, throttle.RetryAfter)
+			} else if errors.Is(err, msgraph.ErrUnauthorized) || errors.Is(err, msgraph.ErrForbidden) {
+				reason = "Graph access denied"
 			}
-			state.logger.Warn("Graph mail delta check failed; polling fallback retained", "source_id", b.sourceID)
+			state.logger.Warn("Graph mail delta check failed; polling fallback retained", "source_id", b.sourceID, "reason", reason)
 			continue
 		}
 		if changed {
@@ -37,19 +43,14 @@ func runMSMailPushListener(ctx context.Context, b emailPushBinding, sched *sched
 	}
 }
 
-func checkMSMail(ctx context.Context, b emailPushBinding, st *store.Store, state *invocation, factory graphMailFactory) (bool, error) {
+func checkMSMail(ctx context.Context, b emailPushBinding, st *store.Store, state *invocation) (bool, error) {
 	src, err := b.current(ctx, st)
 	if err != nil {
 		return false, err
 	}
-	client, err := factory(ctx, state, src)
+	client, err := graphMailClient(ctx, state, src)
 	if err != nil {
 		return false, err
 	}
-	changed, err := client.Changed(ctx, st, b.sourceID)
-	if err != nil || !changed {
-		return false, err
-	}
-	_, err = b.current(ctx, st)
-	return err == nil, err
+	return client.Changed(ctx, st, b.sourceID)
 }

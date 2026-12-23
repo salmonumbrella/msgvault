@@ -227,7 +227,7 @@ func runEmailPushSource(ctx context.Context, src *store.Source, st *store.Store,
 	)
 	switch src.SourceType {
 	case sourceTypeMSMail:
-		result, syncErr := importMSMail(ctx, st, src, nil, state, src)
+		result, syncErr := runMSMailSync(ctx, st, src, nil, state)
 		err = syncErr
 		if result != nil {
 			summary = &gmail.SyncSummary{Errors: int64(result.Errors)}
@@ -314,7 +314,7 @@ func startEmailPush(ctx context.Context, cfg *config.Config, st *store.Store, sc
 	for _, binding := range bindings {
 		if binding.sourceType == sourceTypeMSMail {
 			runtime.wg.Go(func() {
-				runMSMailPushListener(listenerCtx, binding, sched, state, func(ctx context.Context) (bool, error) { return checkMSMail(ctx, binding, st, state, graphMailClient) })
+				runMSMailPushListener(listenerCtx, binding, sched, state, func(ctx context.Context) (bool, error) { return checkMSMail(ctx, binding, st, state) })
 			})
 		}
 		if binding.sourceType == sourceTypeIMAP {

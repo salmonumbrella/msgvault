@@ -2,10 +2,13 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -14,9 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/msgraph"
-	"go.kenn.io/msgvault/internal/msmail"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/telemetry"
 )
 
 func graphWakeFixture(t *testing.T) (*store.Store, *invocation, *store.Source, emailPushBinding) {
@@ -36,24 +39,48 @@ func graphWakeFixture(t *testing.T) (*store.Store, *invocation, *store.Source, e
 	return st, state, src, bindings[src.Identifier]
 }
 
-func TestEmailPushMSMailRetiredDuringCheck(t *testing.T) {
+func TestEmailPushMSMailArchivesWake(t *testing.T) {
 	require := require.New(t)
-	st, state, src, b := graphWakeFixture(t)
-	run, err := st.StartSync(src.ID, src.SourceType)
+	st, state, src, _ := graphWakeFixture(t)
+	state.cfg.Microsoft.ClientID = "synthetic-client"
+	mgr, err := newGraphMailManager(state, src)
 	require.NoError(err)
-	require.NoError(st.CompleteSyncAndPreserveSourceCursorContext(t.Context(), run, src.ID, `{"archive":"mailbox-state-v1:/delta"}`))
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := st.RemoveSource(src.ID); err != nil {
-			assert.NoError(t, err)
+	path := mgr.TokenPath(src.Identifier)
+	require.NoError(os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(os.WriteFile(path, []byte(`{"access_token":"synthetic-token"}`), 0o600))
+
+	previous := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+	http.DefaultTransport = testTransport(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		switch r.URL.Path {
+		case "/v1.0/me/mailFolders":
+			_, _ = fmt.Fprint(w, `{"value":[{"id":"inbox","displayName":"Inbox"}]}`)
+		case "/v1.0/me/mailFolders/inbox":
+			_, _ = fmt.Fprint(w, `{"id":"inbox"}`)
+		case "/v1.0/me/mailFolders/inbox/messages/delta":
+			_, _ = fmt.Fprint(w, `{"value":[{"id":"receipt","receivedDateTime":"2024-01-01T10:00:00Z"}],"@odata.deltaLink":"/delta"}`)
+		case "/v1.0/me/messages/receipt/$value":
+			_, _ = fmt.Fprint(w, "From: sender@example.test\r\nTo: graph@example.test\r\nSubject: Receipt\r\nMessage-ID: <receipt@example.test>\r\n\r\nReceived\r\n")
+		default:
+			http.NotFound(w, r)
 		}
-		_, _ = fmt.Fprint(w, `{"value":[{"id":"receipt"}]}`)
-	}))
-	defer server.Close()
-	changed, err := checkMSMail(t.Context(), b, st, state, func(context.Context, *invocation, *store.Source) (*msmail.Client, error) {
-		return msmail.NewClient(server.URL, func(context.Context) (string, error) { return "tok", nil }, 1000), nil
+		return w.Result(), nil
 	})
-	require.False(changed)
-	require.ErrorIs(err, errEmailPushBinding)
+
+	events := 0
+	state.syncFailures = &telemetry.SyncFailures{Capture: func(string, map[string]any) error { events++; return nil }}
+	failure := errors.New("synthetic outage")
+	state.syncFailures.Record(t.Context(), src.SourceType, src.Identifier, failure)
+	summary, err := runEmailPushSource(t.Context(), src, st, state, nil)
+	require.NoError(err)
+	require.NotNil(summary)
+	require.Zero(summary.Errors)
+	ids, err := st.MessageExistsBatchContext(t.Context(), src.ID, []string{"receipt"})
+	require.NoError(err)
+	require.Contains(ids, "receipt")
+	state.syncFailures.Record(t.Context(), src.SourceType, src.Identifier, failure)
+	require.Equal(2, events, "a successful wake clears the previous outage")
 }
 
 func TestEmailPushMSMailListener(t *testing.T) {
@@ -65,14 +92,25 @@ func TestEmailPushMSMailListener(t *testing.T) {
 		b := emailPushBinding{identifier: cfg.Accounts[0].Email, sourceType: sourceTypeMSMail, sourceID: 23}
 		state := testInvocationWithConfig(cfg)
 		state.logger = slog.New(slog.DiscardHandler)
-		wake := make(chan string, 1)
+		var wakes []string
 		s := scheduler.New(func(context.Context, string) error { assert.Fail(t, "unexpected cron pass"); return nil })
-		s.WithAccountWakeSyncFunc(func(_ context.Context, id string) error { wake <- id; return nil })
+		s.WithAccountWakeSyncFunc(func(_ context.Context, id string) error { wakes = append(wakes, id); return nil })
 		_, errs := s.AddAccountsFromConfig(cfg)
 		require.Empty(errs)
 		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
 		defer func() { <-s.Stop().Done() }()
+		defer cancel()
+		client := msgraph.NewClient("https://graph.example.test", func(context.Context) (string, error) { return "tok", nil }, 1000)
+		previous := http.DefaultTransport
+		defer func() { http.DefaultTransport = previous }()
+		requests := 0
+		http.DefaultTransport = testTransport(func(*http.Request) (*http.Response, error) {
+			requests++
+			if requests == 1 {
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{"Retry-After": {"180"}}, Body: http.NoBody}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		})
 		attempts := 0
 		done := make(chan struct{})
 		go func() {
@@ -84,27 +122,26 @@ func TestEmailPushMSMailListener(t *testing.T) {
 					return false, nil
 				case 2:
 					return false, &msgraph.ThrottledError{RetryAfter: 3 * time.Minute}
-				case 3:
-					<-scan.Done()
-					return false, scan.Err()
 				default:
-					return true, nil
+					_, err := client.GetRaw(scan, "/delta")
+					return err == nil, err
 				}
 			})
 		}()
 		synctest.Sleep(5*time.Minute - time.Nanosecond)
 		synctest.Wait()
 		require.Equal(2, attempts)
-		require.Empty(wake)
+		require.Empty(wakes)
 		synctest.Sleep(time.Nanosecond)
 		synctest.Wait()
 		require.Equal(3, attempts, "retry as soon as Graph permits it")
-		require.Empty(wake)
-		// The stalled scan expires after one minute, then the listener waits a minute.
-		synctest.Sleep(2 * time.Minute)
+		require.Empty(wakes)
+		synctest.Sleep(3*time.Minute - time.Nanosecond)
 		synctest.Wait()
-		require.Len(wake, 1)
-		require.Equal(b.identifier, <-wake)
+		require.Equal(1, requests, "503 Retry-After must elapse before another request")
+		synctest.Sleep(time.Nanosecond)
+		synctest.Wait()
+		require.Equal([]string{b.identifier}, wakes)
 		cancel()
 		<-done
 	})
