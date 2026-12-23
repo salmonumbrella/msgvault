@@ -431,9 +431,11 @@ a Time Machine backup or a copy of the Mail directory from another machine.
 ## Deduplication
 
 MBOX, EML, and EMLX imports deduplicate messages using the SHA-256 hash of
-their raw MIME content, and running the same import twice produces no
-duplicates. When the same message appears in multiple mailboxes within a
-source, msgvault stores it once and attaches labels from each location.
+their raw MIME content (MBOX imports also match messages that have the same
+`Message-ID` and differ only in their `X-Gmail-Labels` header), and running the
+same import twice produces no duplicates. When the same message appears in
+multiple mailboxes within a source, msgvault stores it once and attaches labels
+from each location.
 
 PST imports namespace source message IDs with a stable archive fingerprint, so
 importing multiple PST files into the same source does not collide on Outlook
