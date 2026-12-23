@@ -7037,6 +7037,11 @@ The account argument accepts an identifier or a unique display name.
 live destination, before asking for confirmation. The source records preserve
 merge provenance and prevent later imports from recreating a retired account.
 
+It also refuses if `deduplicate` hid a copy of this account's mail in another
+account, even if that account still shows a copy. The error gives one
+`msgvault deduplicate --undo` command covering every dedup run involved. Run it,
+then remove the account again.
+
 Attachment files are removed only when no other account references the same
 content hash. A Discord bot token stays stored while another registered guild
 uses it and is deleted once its last source is removed. The daemon rebuilds the
@@ -7540,8 +7545,10 @@ msgvault repair-encoding
 Report email messages whose canonical `sent_at` is missing, earlier than 1990,
 or more than 30 days in the future. Replacements are chosen in order from a
 plausible `Date` header, the oldest plausible `Received` timestamp, or stored
-source metadata. Outlook PST messages imported by v0.28.0 or earlier, whose
-stored dates are thousands of years in the future, get their real date back.
+source metadata. Outlook PST messages imported by v0.28.0 or earlier have an
+`internal_date` thousands of years in the future. They get their real date back,
+even when their `sent_at` is right. The archived raw message does not change,
+so its `Date` header can still show the wrong year.
 
 By default, this runs as a read-only report. Pass `--apply` to write repaired
 dates to the archive and record a JSON audit ledger under your data directory.
