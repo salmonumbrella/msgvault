@@ -132,19 +132,17 @@ func (s *Store) PromoteParticipantContext(ctx context.Context, participantID int
 		if len(points) == 0 && details.Address == "" && details.Org == "" && details.Note == "" {
 			return nil
 		}
-		if len(points) > 0 {
-			formatted, err := s.loadServiceFormattedContactOwnersTx(ctx, tx, points)
-			if err != nil {
-				return err
-			}
-			matches, err := s.collectPersonContactMatchesTx(ctx, tx, points, formatted)
-			if err != nil {
-				return err
-			}
-			for _, match := range matches.basis {
-				if match.PersonID != nil && *match.PersonID != person.ID {
-					return &PersonContactExistsError{Kind: match.Kind, Value: match.Value, PersonID: *match.PersonID}
-				}
+		formatted, err := s.loadServiceFormattedContactOwnersTx(ctx, tx, points)
+		if err != nil {
+			return err
+		}
+		matches, err := s.collectPersonContactMatchesTx(ctx, tx, points, formatted)
+		if err != nil {
+			return err
+		}
+		for _, match := range matches.basis {
+			if match.PersonID != nil && *match.PersonID != person.ID {
+				return &PersonContactExistsError{Kind: match.Kind, Value: match.Value, PersonID: *match.PersonID}
 			}
 		}
 		if err = s.addStandalonePersonDetailsTx(ctx, tx, person.ID, details, ProvenanceUser, points, standaloneValueOptions{}); err != nil {

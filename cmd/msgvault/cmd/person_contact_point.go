@@ -61,9 +61,6 @@ func newPersonContactPointCommand() *cobra.Command {
 				return err
 			}
 			profile := read.JSON200
-			if profile == nil {
-				return fmt.Errorf("person profile response was empty")
-			}
 			patch, lines, err := personContactPatch(profile, input, action == "remove")
 			if err != nil {
 				return err
@@ -77,9 +74,6 @@ func newPersonContactPointCommand() *cobra.Command {
 			})
 			if err != nil {
 				return err
-			}
-			if result.JSON200 == nil {
-				return fmt.Errorf("updated person profile response was empty")
 			}
 			if asJSON {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), result.JSON200)
