@@ -30,7 +30,10 @@ Clocks use `H:mm`/`HH:mm`, optional `:ss`, and optional English AM/PM or a.m./p.
 A normal, no-break or narrow no-break space may precede AM/PM. Initial LRM/RLM
 and directional embedding marks are ignored only for recognizing a header;
 raw records retain them. Attachment references are whole-line `<attached: NAME>`
-(with optional spaces inside brackets) or `NAME (file attached)`;
+(with optional spaces inside brackets) or `NAME (file attached)`.
+Localized `<label: NAME>` and `NAME (label)` lines require an exact regular
+filename in the media directory or a file already archived under that name
+for the message. Otherwise they remain text and do not count as missing.
 `<Media omitted>` and U+200E-marked English iPhone `… omitted` placeholders
 count omitted media, including the optional marked English edited note.
 Other dialects are not promised.

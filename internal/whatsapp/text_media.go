@@ -19,18 +19,32 @@ var localizedAttached = regexp.MustCompile(`^<\s*[\p{L}\p{M}][\p{L}\p{M}\p{Zs}]*
 var localizedSuffix = regexp.MustCompile(`^(.+) \([\p{L}\p{M}][\p{L}\p{M} '’‑-]*\)$`)
 var textOmitted = regexp.MustCompile(`\x{200e}[\p{L} ]{2,40} omitted(?: \x{200e}<This message was edited>)?$`)
 
-// Localized labels can look like ordinary prose. Only infer an attachment
-// when the named file exists in the supplied export.
-func localizedMediaRef(root *os.Root, marker string) string {
+type textMediaDir struct {
+	root  *os.Root
+	names map[string]bool
+}
+
+// Stat alone accepts aliases on case-insensitive filesystems.
+func (d *textMediaDir) contains(name string) bool {
+	if d.root == nil {
+		return false
+	}
+	if d.names == nil {
+		entries, _ := fs.ReadDir(d.root.FS(), ".")
+		d.names = make(map[string]bool, len(entries))
+		for _, entry := range entries {
+			d.names[entry.Name()] = true
+		}
+	}
+	return d.names[name]
+}
+
+func localizedMediaRef(marker string) string {
 	match := localizedAttached.FindStringSubmatch(marker)
 	if match == nil {
 		match = localizedSuffix.FindStringSubmatch(marker)
 	}
-	if match == nil || !validMediaRef(match[1]) {
-		return ""
-	}
-	info, err := root.Stat(match[1])
-	if err != nil || !info.Mode().IsRegular() {
+	if match == nil {
 		return ""
 	}
 	return match[1]
@@ -42,7 +56,7 @@ func validMediaRef(ref string) bool {
 	return fs.ValidPath(ref) && !strings.ContainsAny(ref, "\\:\x00")
 }
 
-func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messageID int64, body string, opts TextOptions, summary *TextSummary) error {
+func importTextMedia(ctx context.Context, st *store.Store, dir *textMediaDir, messageID int64, body string, opts TextOptions, summary *TextSummary) error {
 	var existing map[string]bool
 	for line := range strings.SplitSeq(body, "\n") {
 		marker := strings.TrimSpace(strings.TrimLeft(line, "\u200e\u200f"))
@@ -51,12 +65,14 @@ func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messag
 			continue
 		}
 		ref := ""
+		localized := false
 		if match := textAttached.FindStringSubmatch(marker); match != nil {
 			ref = strings.TrimSpace(match[1])
 		} else if name, ok := strings.CutSuffix(marker, " (file attached)"); ok {
 			ref = name
-		} else if root != nil {
-			ref = localizedMediaRef(root, marker)
+		} else {
+			ref = localizedMediaRef(marker)
+			localized = ref != ""
 		}
 		if ref == "" {
 			if strings.HasPrefix(marker, "<") && (strings.Contains(marker, "attached") || strings.Contains(marker, "omitted")) {
@@ -65,7 +81,9 @@ func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messag
 			continue
 		}
 		if !validMediaRef(ref) {
-			summary.MediaSkipped++
+			if !localized {
+				summary.MediaSkipped++
+			}
 			continue
 		}
 		if existing == nil {
@@ -85,21 +103,24 @@ func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messag
 			summary.MediaStored++
 			continue
 		}
+		if localized && !dir.contains(ref) {
+			continue
+		}
+		root := dir.root
 		if root == nil {
 			summary.MediaMissing++
 			continue
 		}
 		info, err := root.Stat(ref)
-		if err != nil {
+		if err != nil || !info.Mode().IsRegular() {
+			if localized {
+				continue
+			}
 			if errors.Is(err, fs.ErrNotExist) {
 				summary.MediaMissing++
 			} else {
 				summary.MediaSkipped++
 			}
-			continue
-		}
-		if !info.Mode().IsRegular() {
-			summary.MediaSkipped++
 			continue
 		}
 		const limit = 100 << 20

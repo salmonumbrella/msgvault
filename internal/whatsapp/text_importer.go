@@ -108,13 +108,13 @@ func (imp *Importer) ImportText(ctx context.Context, input *TextInput) (summary 
 	opts, rows, digest := input.opts, input.rows, input.digest
 	opts.Me = strings.TrimSpace(opts.Me)
 	var err error
-	var root *os.Root
+	var media textMediaDir
 	if opts.MediaDir != "" {
-		root, err = os.OpenRoot(opts.MediaDir)
+		media.root, err = os.OpenRoot(opts.MediaDir)
 		if err != nil {
 			return summary, fmt.Errorf("open media directory: %w", err)
 		}
-		defer func() { _ = root.Close() }()
+		defer func() { _ = media.root.Close() }()
 	}
 	source, err := imp.store.GetOrCreateSourceContext(ctx, "whatsapp", opts.Phone)
 	if err != nil {
@@ -223,7 +223,7 @@ func (imp *Importer) ImportText(ctx context.Context, input *TextInput) (summary 
 			if occurrences[i] > 0 {
 				summary.DuplicateAmbiguity++
 			}
-			if err := importTextMedia(ctx, st, root, messageID, row.Body, opts, &summary); err != nil {
+			if err := importTextMedia(ctx, st, &media, messageID, row.Body, opts, &summary); err != nil {
 				return summary, fmt.Errorf("line %d: import media: %w", row.StartLine, err)
 			}
 		}

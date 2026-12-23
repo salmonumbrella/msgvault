@@ -103,6 +103,12 @@ date order or timezone.
   kept. `<Media omitted>` and marked English iPhone `… omitted` placeholders
   count omitted media.
 
+  Localized markers such as `<Anhang: NAME>` and `NAME (Datei angehängt)`
+  require an exact filename match, including case, directly in `--media-dir`.
+  Files already archived for that message still count as stored without the
+  folder. Unmatched localized markers remain message text and don’t count as
+  missing. Check the stored count before deleting your export.
+
 ### Apple WhatsApp on macOS
 
 Point `import-whatsapp` at the native WhatsApp database or a copy of it:
