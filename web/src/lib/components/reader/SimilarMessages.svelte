@@ -149,8 +149,10 @@
     white-space: nowrap;
   }
 
-  /* Every row breaks alike: subject, then the date beside a sender that wraps within itself. */
+  /* Every row breaks alike: subject, then the date beside a sender that wraps within itself.
+     Stacked rows need a wider gap between them than within, to keep each sender with its subject. */
   @media (max-width: 640px) {
+    ul { gap: var(--space-5); }
     .subject { flex-basis: 100%; }
     .sender { flex: 1 1 0; max-width: max-content; }
   }
