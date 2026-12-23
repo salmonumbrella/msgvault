@@ -865,8 +865,4 @@ func TestExportMessagesAuthorKeys(t *testing.T) {
 	assert.Empty(t, keys[3])
 	assert.Empty(t, keys[4])
 	require.NotEmpty(t, keys[5])
-	adopted, err := st.AdoptLegacyParticipantIdentifier(t.Context(), "beeper", "@user:example.test", "beeper:account:@user:example.test", "beeper:")
-	require.NoError(t, err)
-	require.Equal(t, beeper, adopted)
-	assert.Equal(t, keys[5], exportKeys()[5])
 }

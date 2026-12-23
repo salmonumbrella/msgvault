@@ -356,7 +356,7 @@ func (s *Store) exportMessageRows(
 		       COALESCE(CASE WHEN COALESCE(p_sender.email_address, '') = ''
 		                      AND COALESCE(p_sender.phone_number, '') = '' THEN (
 		           SELECT REPLACE(REPLACE(pi.identifier_type, '%', '%25'), ':', '%3A') || ':' ||
-		                  COALESCE(NULLIF(pi.display_value, ''), pi.identifier_value)
+		                  pi.identifier_value
 		           FROM participant_identifiers pi
 		           WHERE pi.participant_id = p_sender.id
 		           ORDER BY pi.id LIMIT 1
