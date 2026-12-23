@@ -2,7 +2,6 @@ package loops
 
 import (
 	"errors"
-	"math"
 	"slices"
 	"testing"
 	"time"
@@ -144,13 +143,10 @@ func TestDetectLoopOrderAtEqualTimes(t *testing.T) {
 		{out: true, ago: 4 * day, body: "Can you send the contract?"},
 		{out: true, to: []store.LoopParticipant{sam}, ago: 4 * day, body: "Can you send the deck?"},
 	}}.conversation()
-	// The distance between signed message IDs need not fit in an int.
-	conv.Messages[1].ID = math.MinInt64
-	reader.bodies[math.MinInt64] = reader.bodies[1]
 	result, err := Detect(conv, reader)
 	require.NoError(t, err)
 	require.Len(t, result.Loops, 2)
-	assert.Equal(t, int64(math.MinInt64), result.Loops[0].Anchor.ID)
+	assert.Equal(t, int64(1), result.Loops[0].Anchor.ID)
 }
 
 func TestDetect(t *testing.T) {

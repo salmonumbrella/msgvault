@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,7 +34,7 @@ func runLoops(ctx context.Context, t *testing.T, args ...string) (string, error)
 	return output.String(), err
 }
 
-func loopsDaemon(t *testing.T) (context.Context, int64, int64) {
+func loopsDaemon(t *testing.T, query *url.Values) (context.Context, int64, int64) {
 	t.Helper()
 	f := storetest.New(t)
 	now := time.Now().UTC()
@@ -43,9 +44,15 @@ func loopsDaemon(t *testing.T) (context.Context, int64, int64) {
 	participant := f.EnsureParticipant("alex@example.test", "", "example.test")
 	person, _, err := f.Store.CreatePersonFromParticipant(participant)
 	require.NoError(t, err)
-	server := httptest.NewServer(api.NewServerWithOptions(api.ServerOptions{
+	router := api.NewServerWithOptions(api.ServerOptions{
 		Config: &config.Config{}, Store: &storeAPIAdapter{store: f.Store}, Logger: slog.New(slog.DiscardHandler),
-	}).Router())
+	}).Router()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if query != nil && r.URL.Path == "/api/v1/loops" {
+			*query = r.URL.Query()
+		}
+		router.ServeHTTP(w, r)
+	}))
 	t.Cleanup(server.Close)
 	return withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}}), anchor, person.ID
 }
@@ -53,7 +60,8 @@ func loopsDaemon(t *testing.T) (context.Context, int64, int64) {
 func TestLoopsListReadsTheDaemonAndPassesLimit(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	ctx, _, personID := loopsDaemon(t)
+	var query url.Values
+	ctx, _, personID := loopsDaemon(t, &query)
 	output, err := runLoops(ctx, t, "list")
 	require.NoError(err)
 	assert.Contains(output, "alex@example.test")
@@ -70,10 +78,12 @@ func TestLoopsListReadsTheDaemonAndPassesLimit(t *testing.T) {
 	require.NoError(err)
 	assert.Contains(output, "Contract draft")
 	assert.NotContains(output, "Lunch Friday")
-	output, err = runLoops(ctx, t, "list", "--kind", "awaiting_reply", "--channel", "email", "--older-than", "4d", "--source", storetest.OwnerAddress)
+	_, err = runLoops(ctx, t, "list", "--kind", "awaiting_reply", "--channel", "email", "--older-than", "4d", "--source", storetest.OwnerAddress)
 	require.NoError(err)
-	assert.Contains(output, "Lunch Friday")
-	assert.NotContains(output, "Contract draft")
+	assert.Equal("awaiting_reply", query.Get("kind"))
+	assert.Equal("email", query.Get("channel"))
+	assert.Equal("4d", query.Get("older_than"))
+	assert.Equal(storetest.OwnerAddress, query.Get("source"))
 	output, err = runLoops(ctx, t, "list", "--collection", "missing")
 	require.Error(err)
 	output, err = runLoops(ctx, t, "list", "--person", strconv.FormatInt(personID, 10), "--json")
@@ -119,13 +129,13 @@ func TestLoopsDoneAndSnooze(t *testing.T) {
 	t.Cleanup(func() { time.Local = local })
 	assert := assert.New(t)
 	require := require.New(t)
-	ctx, anchor, _ := loopsDaemon(t)
+	ctx, anchor, _ := loopsDaemon(t, nil)
 
 	output, err := runLoops(ctx, t, "snooze", strconv.FormatInt(anchor, 10), "--until", "48h")
 	require.NoError(err)
 	assert.Regexp(fmt.Sprintf(`^Snoozed %d until \w{3} \w{3} \d{1,2} \d{1,2}:\d{2} [AP]M \S+\.\n$`, anchor), output)
 
-	ctx, anchor, _ = loopsDaemon(t)
+	ctx, anchor, _ = loopsDaemon(t, nil)
 	date := time.Now().UTC().AddDate(0, 0, 3).Format(time.DateOnly)
 	start, err := time.Parse(time.DateOnly, date)
 	require.NoError(err)
@@ -137,7 +147,7 @@ func TestLoopsDoneAndSnooze(t *testing.T) {
 	_, err = runLoops(ctx, t, "done", strconv.FormatInt(missing, 10))
 	require.EqualError(err, fmt.Sprintf("%d isn't an open loop.", missing))
 
-	ctx, anchor, _ = loopsDaemon(t)
+	ctx, anchor, _ = loopsDaemon(t, nil)
 	_, err = runLoops(ctx, t, "done", strconv.FormatInt(anchor, 10), "--questions", fmt.Sprintf("%d,%d", anchor, missing))
 	require.EqualError(err, fmt.Sprintf("%d isn't an open loop.", anchor), "a listed question outside the loop refuses the action")
 	output, err = runLoops(ctx, t, "done", strconv.FormatInt(anchor, 10), "--questions", strconv.FormatInt(anchor, 10))
@@ -216,7 +226,7 @@ More loops remain. Next cursor: token
 func TestLoopsReopenClearsDecision(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	ctx, anchor, _ := loopsDaemon(t)
+	ctx, anchor, _ := loopsDaemon(t, nil)
 	id := strconv.FormatInt(anchor, 10)
 	_, err := runLoops(ctx, t, "done", id)
 	require.NoError(err)

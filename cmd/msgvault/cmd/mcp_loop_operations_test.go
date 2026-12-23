@@ -500,9 +500,9 @@ func TestMCPLoopDiscoveryRequiresEveryDescriptorDetail(t *testing.T) {
 					case "old-query":
 						route.QueryParameters = []string{"person_id", "limit"}
 					case "query-person":
-						route.QueryParameters = []string{"limit"}
+						route.QueryParameters = slices.DeleteFunc(route.QueryParameters, func(p string) bool { return p == "person_id" })
 					case "query-limit":
-						route.QueryParameters = []string{"person_id"}
+						route.QueryParameters = slices.DeleteFunc(route.QueryParameters, func(p string) bool { return p == "limit" })
 					case "query-questions":
 						route.QueryParameters = nil
 					case "body":
