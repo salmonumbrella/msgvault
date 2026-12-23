@@ -207,10 +207,9 @@ func (s *Store) loopConversationQuery(q LoopQuery) (string, []any) {
 		query += " AND " + clause
 		args = append(args, values...)
 	}
-	switch q.Channel {
-	case ChannelEmail:
+	if q.Channel == ChannelEmail {
 		query += " AND c.conversation_type = 'email_thread'"
-	case ChannelChat:
+	} else if q.Channel == ChannelChat {
 		query += " AND c.conversation_type = 'direct_chat'"
 	}
 	if q.ConversationID > 0 {

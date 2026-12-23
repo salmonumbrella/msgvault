@@ -84,7 +84,7 @@ func TestLoopsListReadsTheDaemonAndPassesLimit(t *testing.T) {
 	assert.Equal("email", query.Get("channel"))
 	assert.Equal("4d", query.Get("older_than"))
 	assert.Equal(storetest.OwnerAddress, query.Get("source"))
-	output, err = runLoops(ctx, t, "list", "--collection", "missing")
+	_, err = runLoops(ctx, t, "list", "--collection", "missing")
 	require.Error(err)
 	output, err = runLoops(ctx, t, "list", "--person", strconv.FormatInt(personID, 10), "--json")
 	require.NoError(err)
