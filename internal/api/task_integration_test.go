@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -107,7 +109,7 @@ func TestTaskIntegrationStatusMapsRuntimeConfigWithoutAmbientDiscovery(t *testin
 func TestTaskConnectionSecret(t *testing.T) { //nolint:paralleltest // process environment
 	t.Setenv("EXAMPLE_TASK_KEY", " test-value ")
 	cfg := config.TaskIntegrationConfig{Enabled: true, APIKeyEnv: "EXAMPLE_TASK_KEY", DefaultProject: "  test-project  "}
-	opts, err := taskClientConfig(cfg)
+	opts, err := taskClientConfig("tasks", cfg)
 	require.NoError(t, err)
 	assert.Equal(t, "test-value", opts.APIKey)
 	cfg.APIKeyFile = filepath.Join(t.TempDir(), "missing")
@@ -115,20 +117,27 @@ func TestTaskConnectionSecret(t *testing.T) { //nolint:paralleltest // process e
 		assert.Fail(t, "unexpected probe")
 		return taskclient.Status{}
 	}
-	status := probeTaskIntegration(t.Context(), cfg, probe)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	status := probeTaskIntegration(t.Context(), "tasks", cfg, probe)
 	assert.Equal(t, taskclient.StateAuthenticationRequired, status.State)
 	assert.Equal(t, "test-project", status.Project)
 	assert.NotContains(t, status.Message, cfg.APIKeyFile)
+	assert.Contains(t, logs.String(), "integrations.tasks.api_key_file")
+	logs.Reset()
 	_, err = connectKata(t.Context(), cfg)
 	require.ErrorIs(t, err, taskclient.ErrAuthenticationRequired)
+	assert.Contains(t, logs.String(), "integrations.kata.api_key_file")
 	backend := taskLinkBackend{config: cfg}
 	_, _, err = backend.connect(t.Context())
 	require.ErrorIs(t, err, taskclient.ErrAuthenticationRequired)
 	cfg.Enabled = false
-	opts, err = taskClientConfig(cfg)
+	opts, err = taskClientConfig("tasks", cfg)
 	require.NoError(t, err)
 	assert.Empty(t, opts.APIKey)
-	opts, err = taskClientConfig(config.TaskIntegrationConfig{Enabled: true})
+	opts, err = taskClientConfig("tasks", config.TaskIntegrationConfig{Enabled: true})
 	require.NoError(t, err)
 	assert.Empty(t, opts.APIKey)
 }

@@ -38,6 +38,7 @@ const notionMeetingsConfigHint = `Add to your config.toml:
   identifier = "notion-personal"      # stable label for this identity
   account_email = "you@example.com"   # primary identity for relationships
   token = "ntn_..."                   # read-only Notion integration token
+  # Instead of token, set token_file = "/path/to/token" or token_env = "NOTION_TOKEN".
   enabled = true
   # schedule = "15 */6 * * *"         # optional daemon schedule`
 
@@ -164,7 +165,7 @@ func runNotionMeetingsProbe(ctx context.Context, out io.Writer, client notionMee
 
 func configuredNotionClients(cfg *config.Config, source config.NotionMeetingsSource) (notionmeetings.Source, notionmeetings.UserSource, error) {
 	token, err := requiredMeetingKey(cfg, fmt.Sprintf("[[notion_meetings]] %q token", source.Identifier), source.Token, source.TokenFile, source.TokenEnv,
-		fmt.Errorf("[[notion_meetings]] entry %q has no token", source.Identifier))
+		fmt.Errorf("[[notion_meetings]] entry %q has no token\n\n%s", source.Identifier, notionMeetingsConfigHint))
 	if err != nil {
 		return nil, nil, err
 	}

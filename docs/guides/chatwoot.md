@@ -23,6 +23,7 @@ Any non-loopback Chatwoot instance must use HTTPS.
    For example, make the daemon user the owner of `/etc/msgvault-secrets/chatwoot`
    and run `chmod 600 /etc/msgvault-secrets/chatwoot`. Alternatively, omit
    `api_key_file` and set `MSGVAULT_CHATWOOT_TOKEN` in the daemon environment.
+   Restart the daemon for the new environment variable to take effect.
    See [connection credentials](../configuration.md#connection-credentials)
    for precedence and custom environment variable names.
 3. Add a profile to `config.toml`:

@@ -284,6 +284,11 @@ func TestNotionConnectionSecret(t *testing.T) {
 	}
 	_, _, err := configuredNotionClients(&config.Config{}, config.NotionMeetingsSource{Token: "fixture-key", UsersTokenFile: t.TempDir()})
 	require.Error(t, err)
+
+	_, _, err = configuredNotionClients(&config.Config{}, config.NotionMeetingsSource{Identifier: "work"})
+	require.ErrorContains(t, err, "config.toml")
+	assert.ErrorContains(t, err, "token_file")
+	assert.ErrorContains(t, err, "token_env")
 }
 
 func TestNotionConnectionSecretPreflight(t *testing.T) {

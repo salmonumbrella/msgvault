@@ -36,7 +36,7 @@ func newTaskLinkBackend(cfg *config.Config) *taskLinkBackend {
 }
 
 func (b *taskLinkBackend) connect(ctx context.Context) (*taskclient.Client, taskclient.Project, error) {
-	opts, err := taskClientConfig(b.config)
+	opts, err := taskClientConfig("tasks", b.config)
 	if err != nil {
 		return nil, taskclient.Project{}, err
 	}

@@ -27,7 +27,7 @@ func connectKata(ctx context.Context, cfg config.TaskIntegrationConfig) (*taskcl
 	if !cfg.Enabled {
 		return nil, taskclient.ErrUnreachable
 	}
-	opts, err := taskClientConfig(cfg)
+	opts, err := taskClientConfig("kata", cfg)
 	if err != nil {
 		return nil, err
 	}

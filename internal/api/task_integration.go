@@ -46,12 +46,19 @@ func registerTaskIntegrationRoutes(api huma.API) {
 	)
 }
 
-func taskClientConfig(cfg config.TaskIntegrationConfig) (taskclient.IntegrationConfig, error) {
+func taskClientConfig(section string, cfg config.TaskIntegrationConfig) (taskclient.IntegrationConfig, error) {
 	out := taskclient.IntegrationConfig{Enabled: cfg.Enabled, Endpoint: cfg.Endpoint, DefaultProject: cfg.DefaultProject, TrustPrivateNetwork: cfg.TrustPrivateNetwork}
 	if cfg.Enabled {
 		key, err := cfg.ResolveAPIKey()
 		if err != nil {
-			slog.Warn("Cannot read task integration API key", "error", err)
+			field := "integrations." + section + ".api_key"
+			switch {
+			case cfg.APIKey == "" && cfg.APIKeyFile != "":
+				field += "_file"
+			case cfg.APIKey == "" && cfg.APIKeyEnv != "":
+				field += "_env"
+			}
+			slog.Warn("Cannot read task integration API key", "field", field, "error", err)
 			return taskclient.IntegrationConfig{}, taskclient.ErrAuthenticationRequired
 		}
 		out.APIKey = key
@@ -59,8 +66,8 @@ func taskClientConfig(cfg config.TaskIntegrationConfig) (taskclient.IntegrationC
 	return out, nil
 }
 
-func probeTaskIntegration(ctx context.Context, cfg config.TaskIntegrationConfig, probe TaskIntegrationProbe) taskclient.Status {
-	opts, err := taskClientConfig(cfg)
+func probeTaskIntegration(ctx context.Context, section string, cfg config.TaskIntegrationConfig, probe TaskIntegrationProbe) taskclient.Status {
+	opts, err := taskClientConfig(section, cfg)
 	if err != nil {
 		return taskclient.Status{
 			State:   taskclient.StateAuthenticationRequired,
@@ -73,7 +80,7 @@ func probeTaskIntegration(ctx context.Context, cfg config.TaskIntegrationConfig,
 
 func (s *Server) handleTaskIntegrationStatus(w http.ResponseWriter, r *http.Request) {
 	cfg := s.cfg.Integrations.Tasks
-	status := probeTaskIntegration(r.Context(), cfg, s.taskIntegrationProbe)
+	status := probeTaskIntegration(r.Context(), "tasks", cfg, s.taskIntegrationProbe)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, TaskIntegrationStatusResponse{
 		State:        status.State,
