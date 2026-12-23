@@ -321,13 +321,10 @@ func generatedResponse[R any](
 		backoff.WithBackOff(backoff.NewConstantBackOff(operationBusyRetryDelay)),
 		backoff.WithNotify(waiter.notify),
 	}
-	switch {
-	case c.busyWaitLimit < 0:
+	if c.busyWaitLimit < 0 {
 		retryOpts = append(retryOpts, backoff.WithMaxTries(1), backoff.WithMaxElapsedTime(0))
-	case c.busyWaitLimit > 0:
+	} else {
 		retryOpts = append(retryOpts, backoff.WithMaxTries(0), backoff.WithMaxElapsedTime(c.busyWaitLimit))
-	default:
-		retryOpts = append(retryOpts, backoff.WithMaxTries(0), backoff.WithMaxElapsedTime(operationBusyWaitLimit))
 	}
 	resp, err := backoff.Retry(ctx, func() (R, error) {
 		resp, err := request(client)

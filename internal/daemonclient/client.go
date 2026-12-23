@@ -43,8 +43,8 @@ type Config struct {
 	AllowInsecure    bool
 	Timeout          time.Duration
 	// BusyWaitLimit bounds retries on daemon operation_in_progress responses for
-	// non-streaming requests. Zero uses the default ceiling; a negative duration
-	// disables retries so callers receive OperationInProgressError immediately.
+	// non-streaming requests. Zero retries until the context is canceled.
+	// A negative duration returns OperationInProgressError immediately.
 	BusyWaitLimit time.Duration
 	HTTPClient    *http.Client
 	Context       context.Context
@@ -74,19 +74,14 @@ func (c *Client) SetBusyNotifier(f func(message string)) {
 }
 
 // SetBusyWaitLimit sets the maximum time non-streaming requests spend retrying
-// daemon operation_in_progress responses. A negative duration disables busy
-// retries so callers receive OperationInProgressError immediately; zero uses
-// the default ceiling.
+// daemon operation_in_progress responses. Zero retries until the context is
+// canceled. A negative duration returns OperationInProgressError immediately.
 func (c *Client) SetBusyWaitLimit(limit time.Duration) {
 	c.busyWaitLimit = limit
 }
 
 // operationBusyRetryDelay is variable only so tests can shorten it.
 var operationBusyRetryDelay = time.Second
-
-// operationBusyWaitLimit bounds how long non-streaming requests retry when
-// another operation holds the daemon gate. Variable only so tests can shorten it.
-var operationBusyWaitLimit = time.Minute
 
 const operationBusyNotifyEvery = 30 * time.Second
 

@@ -1010,6 +1010,36 @@ func TestAttributeWriteErrorResponseIsBounded(t *testing.T) {
 	require.ErrorContains(t, err, "error response exceeds 1024 KiB")
 }
 
+func TestGeneratedNonStreamingBusyRetryWaitsPastMinuteByDefault(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		available := time.Now().Add(75 * time.Second)
+		httpClient := &http.Client{
+			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				status, body := http.StatusOK, `{}`
+				if time.Now().Before(available) {
+					status, body = http.StatusServiceUnavailable, `{"error":"operation_in_progress","message":"import running"}`
+				}
+				return &http.Response{
+					StatusCode: status,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			}),
+		}
+		c, err := New(Config{
+			URL:           "http://127.0.0.1:8080",
+			APIKey:        "key",
+			AllowInsecure: true,
+			HTTPClient:    httpClient,
+			Context:       t.Context(),
+		})
+		require.NoError(t, err)
+
+		_, err = c.GetStats()
+		require.NoError(t, err)
+	})
+}
+
 func TestGeneratedNonStreamingBusyRetryHonorsCeiling(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		require := require.New(t)
