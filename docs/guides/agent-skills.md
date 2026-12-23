@@ -70,13 +70,16 @@ In Codex, trust the hook with `/hooks` before it can run. The hook runs when a
 session starts, is cleared, or is compacted, but not when you resume one. It
 stops after 30 seconds, and that session starts without a brief.
 
+If you already wrote a different hook that runs `msgvault timeline --brief`, the
+installer keeps it, installs the skills, and reports an error.
+
 A contact with no saved name appears as `Phone ending 0001` or
 `Address at example.com`. Saved names, message previews, meeting titles, and
 notes appear as written, shortened to 120 characters, and can include private
 details.
 
-`msgvault skills uninstall` removes the hook along with the skills. It leaves
-hooks you wrote yourself.
+`msgvault skills uninstall` removes the skills and the hook, including a matching
+hook of yours that `--briefing` took over. It leaves your other hooks.
 
 ## Skills and the MCP server
 
