@@ -1225,8 +1225,10 @@ func TestOutputSearchResultsJSONIncludesPhoneSenderAndChatFields(t *testing.T) {
 	assert.NotContains(rows[1], "from_phone")
 	assert.Equal("imessage", rows[0]["message_type"])
 	assert.Equal("Hiking group", rows[0]["conversation_title"])
-	assert.Equal("", rows[1]["message_type"])
-	assert.Equal("", rows[1]["conversation_title"])
+	assert.IsType("", rows[1]["message_type"])
+	assert.Empty(rows[1]["message_type"])
+	assert.IsType("", rows[1]["conversation_title"])
+	assert.Empty(rows[1]["conversation_title"])
 }
 
 // Zero-match searches in --json mode must emit a valid empty JSON
