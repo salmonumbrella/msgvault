@@ -44,14 +44,15 @@ func newLoopsListCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		Example: `  msgvault loops list
   msgvault loops list --limit 10 --json
-  msgvault loops list --person 42`,
+  msgvault loops list --person 42
+  msgvault loops list --kind reply_owed --older-than 2w`,
 	}
-	command.Flags().StringVar(&opts.Kind, "kind", "", "reply_owed or awaiting_reply")
-	command.Flags().StringVar(&opts.Channel, "channel", "", "email or chat")
-	command.Flags().StringVar(&opts.OlderThan, "older-than", "", "Minimum wait such as 2w")
-	command.Flags().StringVar(&opts.Source, "source", "", "Account or source ID")
-	command.Flags().StringVar(&opts.Collection, "collection", "", "Collection name")
-	command.Flags().StringVar(&opts.Cursor, "cursor", "", "Next cursor from the previous page with the same filters")
+	command.Flags().StringVar(&opts.Kind, "kind", "", "Show only reply_owed (waiting on you) or awaiting_reply (waiting on them)")
+	command.Flags().StringVar(&opts.Channel, "channel", "", "Show only email or chat")
+	command.Flags().StringVar(&opts.OlderThan, "older-than", "", "Show loops waiting at least this long, such as 7d, 2w, 1m, or 1y")
+	command.Flags().StringVar(&opts.Source, "source", "", "Show loops from this account or source ID")
+	command.Flags().StringVar(&opts.Collection, "collection", "", "Show loops from every account in this collection; cannot be combined with --source")
+	command.Flags().StringVar(&opts.Cursor, "cursor", "", "Continue after the previous page: its next cursor, with the same filters")
 	command.Flags().IntVar(&opts.Limit, "limit", loops.DefaultLimit, "Maximum loops (1 through 200)")
 	command.Flags().Int64Var(&opts.PersonID, "person", 0, "Show loops with this person ID")
 	command.Flags().BoolVar(&jsonOutput, flagJSON, false, "Output as JSON")

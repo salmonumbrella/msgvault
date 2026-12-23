@@ -9,13 +9,13 @@ import (
 
 func loopOperationalDefinitions() []operationalDefinition {
 	return []operationalDefinition{
-		newOperationalDefinition("list_open_loops", "List unanswered reply_owed and awaiting_reply questions. coverage_incomplete means call again to continue checking retained evidence; truncated means pass next_cursor as cursor with the same filters once coverage is complete; skipped_unparseable means an unreadable original may contain a reply that settled a listed loop. These evidence warnings do not measure source freshness.", OperationFamilyLoops, closedObject(map[string]*jsonschema.Schema{
-			"kind":       stringSchema("reply_owed or awaiting_reply"),
-			"channel":    stringSchema("email or chat"),
-			"older_than": stringSchema("Minimum wait such as 2w"),
-			"source":     stringSchema("Account or source ID"),
-			"collection": stringSchema("Collection name"),
-			"cursor":     stringSchema("Next cursor from the previous page with the same filters"),
+		newOperationalDefinition("list_open_loops", "List unanswered reply_owed and awaiting_reply questions, oldest first. coverage_incomplete means repeat the same call to continue checking retained evidence; next_cursor means more remain, so pass it as cursor with the same filters; skipped_unparseable means an unreadable original may contain a reply that settled a listed loop. These evidence warnings do not measure source freshness.", OperationFamilyLoops, closedObject(map[string]*jsonschema.Schema{
+			"kind":       stringSchema("Only reply_owed (waiting on the owner) or awaiting_reply (waiting on the other person)"),
+			"channel":    stringSchema("Only questions on this channel: email or chat"),
+			"older_than": stringSchema("Only questions waiting at least this long, such as 7d, 2w, 1m, or 1y"),
+			"source":     stringSchema("Only questions from this account or source ID"),
+			"collection": stringSchema("Collection name from list_message_collections; mutually exclusive with source"),
+			"cursor":     stringSchema("next_cursor from the previous page, sent with the same filters"),
 			"person_id":  safeIDSchema("Only questions with this durable person ID"),
 			"limit":      {Type: "integer", Minimum: new(float64(1)), Maximum: new(float64(200)), Default: jsontext.Value("50")},
 		}), outputSchemaFor[generated.LoopListResponse](), false),

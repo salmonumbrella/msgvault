@@ -8279,7 +8279,7 @@ components:
           description: The email subject, or the chat message text
           type: string
         waiting_days:
-          description: Whole days waiting for a reply
+          description: Whole 24-hour days since owed_since_at
           format: int64
           type: integer
       required:
@@ -8306,7 +8306,7 @@ components:
             $ref: "#/components/schemas/LoopItem"
           type: array
         next_cursor:
-          description: Continue with the same filters
+          description: Pass as cursor with the same filters to get the next page. Absent on the last page and when coverage_incomplete is true
           type: string
         skipped_unparseable:
           description: Stored originals that failed to parse and were passed over; a reply in one may have settled a listed loop
@@ -27631,32 +27631,32 @@ paths:
     get:
       operationId: listLoops
       parameters:
-        - description: reply_owed or awaiting_reply
+        - description: "Only loops of this kind: reply_owed or awaiting_reply"
           in: query
           name: kind
           schema:
             type: string
-        - description: email or chat
+        - description: "Only loops on this channel: email or chat"
           in: query
           name: channel
           schema:
             type: string
-        - description: Minimum wait such as 2w
+        - description: Only loops waiting at least this long, such as 7d, 2w, 1m, or 1y
           in: query
           name: older_than
           schema:
             type: string
-        - description: Account or source ID
+        - description: Only loops from this account or source ID
           in: query
           name: source
           schema:
             type: string
-        - description: Collection name
+        - description: Only loops from accounts in this collection; mutually exclusive with source
           in: query
           name: collection
           schema:
             type: string
-        - description: Next cursor from the previous page with the same filters
+        - description: next_cursor from the previous page, sent with the same filters
           in: query
           name: cursor
           schema:

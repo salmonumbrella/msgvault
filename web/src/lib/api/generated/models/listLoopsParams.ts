@@ -4,27 +4,27 @@
 
 export type ListLoopsParams = {
   /**
-   * reply_owed or awaiting_reply
+   * Only loops of this kind: reply_owed or awaiting_reply
    */
   kind?: string;
   /**
-   * email or chat
+   * Only loops on this channel: email or chat
    */
   channel?: string;
   /**
-   * Minimum wait such as 2w
+   * Only loops waiting at least this long, such as 7d, 2w, 1m, or 1y
    */
   older_than?: string;
   /**
-   * Account or source ID
+   * Only loops from this account or source ID
    */
   source?: string;
   /**
-   * Collection name
+   * Only loops from accounts in this collection; mutually exclusive with source
    */
   collection?: string;
   /**
-   * Next cursor from the previous page with the same filters
+   * next_cursor from the previous page, sent with the same filters
    */
   cursor?: string;
   /**

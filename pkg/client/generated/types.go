@@ -8005,7 +8005,7 @@ type LoopItem struct {
 	// Summary The email subject, or the chat message text
 	Summary string `json:"summary" validate:"required"`
 
-	// WaitingDays Whole days waiting for a reply
+	// WaitingDays Whole 24-hour days since owed_since_at
 	WaitingDays int64 `json:"waiting_days"`
 }
 
@@ -8046,7 +8046,7 @@ type LoopListResponse struct {
 	CoverageIncomplete bool       `json:"coverage_incomplete"`
 	Items              []LoopItem `json:"items" validate:"required"`
 
-	// NextCursor Continue with the same filters
+	// NextCursor Pass as cursor with the same filters to get the next page. Absent on the last page and when coverage_incomplete is true
 	NextCursor *string `json:"next_cursor,omitzero"`
 
 	// SkippedUnparseable Stored originals that failed to parse and were passed over; a reply in one may have settled a listed loop

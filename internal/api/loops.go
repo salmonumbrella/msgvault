@@ -29,7 +29,7 @@ type LoopCounterparty struct {
 
 // LoopItem is one conversation turn that still waits on a reply.
 type LoopItem struct {
-	WaitingDays        int              `json:"waiting_days" doc:"Whole days waiting for a reply"`
+	WaitingDays        int              `json:"waiting_days" doc:"Whole 24-hour days since owed_since_at"`
 	Kind               string           `json:"kind" enum:"reply_owed,awaiting_reply" doc:"reply_owed waits on you; awaiting_reply waits on them"`
 	AnchorMessageID    int64            `json:"anchor_message_id" doc:"The message that started the wait. Done and snooze use it as the loop ID."`
 	QuestionMessageIDs []int64          `json:"question_message_ids" doc:"The questions this loop covers, oldest first. Pass them to done or snooze so a question that appeared later stays open."`
@@ -44,7 +44,7 @@ type LoopItem struct {
 
 // LoopListResponse lists open loops oldest first.
 type LoopListResponse struct {
-	NextCursor         string     `json:"next_cursor,omitempty" doc:"Continue with the same filters"`
+	NextCursor         string     `json:"next_cursor,omitempty" doc:"Pass as cursor with the same filters to get the next page. Absent on the last page and when coverage_incomplete is true"`
 	Items              []LoopItem `json:"items"`
 	Truncated          bool       `json:"truncated" doc:"True when more loops are open than limit returned"`
 	CoverageIncomplete bool       `json:"coverage_incomplete" doc:"True when more history remains after checking 1,000 uncached messages; another request reuses saved evidence to continue"`
@@ -110,12 +110,12 @@ func loopListParameters() []*huma.Param {
 		return p
 	}
 	return []*huma.Param{
-		queryStringParam("kind", "reply_owed or awaiting_reply", false),
-		queryStringParam("channel", "email or chat", false),
-		queryStringParam("older_than", "Minimum wait such as 2w", false),
-		queryStringParam("source", "Account or source ID", false),
-		queryStringParam("collection", "Collection name", false),
-		queryStringParam("cursor", "Next cursor from the previous page with the same filters", false),
+		queryStringParam("kind", "Only loops of this kind: reply_owed or awaiting_reply", false),
+		queryStringParam("channel", "Only loops on this channel: email or chat", false),
+		queryStringParam("older_than", "Only loops waiting at least this long, such as 7d, 2w, 1m, or 1y", false),
+		queryStringParam("source", "Only loops from this account or source ID", false),
+		queryStringParam("collection", "Only loops from accounts in this collection; mutually exclusive with source", false),
+		queryStringParam("cursor", "next_cursor from the previous page, sent with the same filters", false),
 		queryIntegerParam("person_id", "Only loops with this person"),
 		bounded("limit", "Maximum loops to return", loops.DefaultLimit, loops.MaxLimit),
 	}

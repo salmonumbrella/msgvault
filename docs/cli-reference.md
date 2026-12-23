@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -70,6 +70,7 @@ what counts as a loop.
 msgvault loops list
 msgvault loops list --limit 10 --json
 msgvault loops list --person 42
+msgvault loops list --kind reply_owed --older-than 2w
 msgvault loops done 4521
 msgvault loops done 4521 --questions 4521,4530
 msgvault loops snooze 4521 --until 48h
@@ -78,18 +79,29 @@ msgvault loops reopen 4521
 
 | Command | What it does |
 |---|---|
-| `list` | Lists loops. `--limit` from 1 to 200 (default 50), `--person <id>` for one saved person, `--json` for machine-readable output. |
+| `list` | Lists loops. `--limit` from 1 to 200 (default 50), `--json` for machine-readable output, and the filters and `--cursor` below. |
 | `done <message-id>` | Marks the loop done. `--questions <ids>` marks only those questions: the item's `question_message_ids` from `list --json`. |
 | `snooze <message-id> --until <when>` | Hides the loop until a duration such as `48h`, a date (`YYYY-MM-DD`, the start of the local date), or an RFC3339 time. Dates that never occurred in the local time zone are rejected. Takes `--questions` like `done`. |
 | `reopen <message-id>` | Clears the done or snooze decision on one question. |
 
+| `list` flag | Shows |
+|---|---|
+| `--kind <kind>` | `reply_owed` (waiting on you) or `awaiting_reply` (waiting on them). |
+| `--channel <channel>` | `email` or `chat`. |
+| `--older-than <age>` | Loops waiting at least this long: a number of days, weeks, months, or years, such as `7d`, `2w`, `1m`, or `1y`. |
+| `--person <id>` | Loops with one saved person. |
+| `--source <account>` | Loops from one account, by address, display name, or source ID. If several sources match, the error lists their IDs. |
+| `--collection <name>` | Loops from every account in a collection. Can't be combined with `--source`. |
+| `--cursor <cursor>` | Loops after the previous page. Repeat that page's filters; `--limit` can change. |
+
 `list` prints **Waiting on you** and **Waiting on them** sections, oldest first,
 showing the age, person, subject, and message ID for each loop. It adds a note
-when `--limit` cuts the list, when it cannot read stored messages, or when more
-history remains. The daemon keeps checking in the background and reuses
-completed work on later requests, while JSON output sets `coverage_incomplete`.
-If the daemon stops or its background pass times out, a later incomplete request
-starts another pass. When nothing is open, `list` prints `No open loops.` If you
+with the next cursor (`next_cursor` in JSON) when more loops remain, when it
+cannot read stored messages, or when more history remains to check. In that last
+case it prints no cursor; run the same command again. The daemon keeps checking
+in the background and reuses completed work on later requests, while JSON output
+sets `coverage_incomplete`. If the daemon stops or its background pass times
+out, a later incomplete request starts another pass. When nothing is open, `list` prints `No open loops.` If you
 act on a message that does not start an open loop, such as one you already
 answered, the command fails with `<id> isn't an open loop.`
 
