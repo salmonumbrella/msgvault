@@ -33,12 +33,12 @@ func applyReadHelp(root *cobra.Command) {
 }
 
 var readCommandHelp = []struct{ path, concept, example string }{
-	{"chat", "Chats are archived conversations from message sources. Find a candidate by participant or title, then pass its message_id to 'msgvault show' or 'msgvault thread show'.", "chat find \"Alice Example\" --json"},
+	{"chat", "Chats are archived conversations from message sources. Find a candidate by participant or title, then pass its message_id to 'msgvault show' or 'msgvault thread show'. List chats by latest activity with 'msgvault chat list' and open one with 'msgvault thread show --conversation ID'.", "chat find \"Alice Example\" --json"},
 	{"domain", "Domains group email senders by their address domain. List their archived message counts, then use from: in search to read matching messages.", "domain list --limit 20 --json"},
 	{"label", "Labels are source email labels such as INBOX. List their archived counts, then use label: in search to select messages.", "label list --json"},
 	{"sender", "Senders group archived email by sender address. List counts to identify an address, then use from: in search to read its messages.", "sender list --limit 20 --json"},
 	{"thread", "A thread is an archived conversation. Give thread show any message ID in that conversation; IDs come from 'msgvault search <query> --json'.", "thread show 123 --json"},
-	{"thread show", "Use the id returned by message search, rather than conversation_id. Advance --offset by the returned page length while has_more is true in the JSON page.", "thread show 123 --json --limit 50"},
+	{"thread show", "Pass the id returned by message search, rather than conversation_id, as the message ID. --conversation instead takes a chat's conversation ID from 'msgvault chat list'. Advance --offset by the returned page length while has_more is true in the JSON page.", "thread show 123 --json --limit 50"},
 	{"show", "The message reference is the numeric id from 'msgvault search <query> --json', or a provider message ID.", "show 123 --json\n  msgvault show 123 --body-only --strip-quoted"},
 	{"search", "JSON results include id, the message ID accepted by show and thread show. Page with --limit (default 50) and --offset; semantic search requires an available embedding index, visible in 'msgvault embeddings status'.", "search 'from:alice@example.com newer_than:30d' --json"},
 	{"query", "Discover views with SHOW TABLES and rebuild the analytics cache with 'msgvault cache build'.", "query \"SHOW TABLES\""},

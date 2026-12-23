@@ -29,7 +29,7 @@ Usage:
   msgvault [command]
 
 Search and read:
-  chat        Find archived chats
+  chat        Find and list archived chats
   domain      List message domains
   family      Read an email's related copies
   label       List archive labels

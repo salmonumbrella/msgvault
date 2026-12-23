@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -299,6 +300,67 @@ func TestShowThreadInvalidPaginationShowsUsage(t *testing.T) {
 			assert.Contains(t, output.String(), "hint:")
 		})
 	}
+}
+
+func TestShowThreadNeedsOneReference(t *testing.T) {
+	for _, tc := range []struct {
+		name, wantError string
+		args            []string
+	}{
+		{name: "both", args: []string{"1", "--conversation", "5"}, wantError: "not both"},
+		{name: "neither", wantError: "give one message ID or --conversation"},
+		{name: "zero conversation", args: []string{"--conversation", "0"}, wantError: "--conversation must be positive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newRootCommand()
+			root.AddCommand(newShowThreadCmd())
+			root.SetArgs(append([]string{"--home", t.TempDir(), "--no-log-file", "--log-level", "error", "show-thread"}, tc.args...))
+			var output bytes.Buffer
+			root.SetOut(&output)
+			root.SetErr(&output)
+			err := executeRootContext(t.Context(), root)
+			require.ErrorContains(t, err, tc.wantError)
+			assert.Equal(t, 2, ExitCode(err))
+		})
+	}
+}
+
+func TestShowThreadUnknownConversation(t *testing.T) {
+	assert, require := assert.New(t), require.New(t)
+	var threadRequests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/health":
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"status": "ok", "api_schema_version": "3.3.0"}))
+		case "/api/v1/text/conversations/41/messages":
+			assert.Equal("1", r.URL.Query().Get("limit"))
+			assert.Empty(r.URL.Query().Get("offset"), "--offset pages the thread, not the chat lookup")
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"messages": []any{}}))
+		case "/api/v1/cli/message/thread":
+			threadRequests.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg := &config.Config{}
+	cfg.Remote.URL = srv.URL
+	cfg.Remote.AllowInsecure = true
+	root := newTestRootCmd()
+	root.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
+	root.AddCommand(newShowThreadCmd())
+	root.SetArgs([]string{"show-thread", "--conversation", "41", "--offset", "3"})
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	err := root.Execute()
+	require.ErrorContains(err, "no such chat: 41")
+	assert.Equal(4, ExitCode(err))
+	var cliErr *cliError
+	require.ErrorAs(err, &cliErr)
+	assert.Equal("find chat IDs with 'msgvault chat list'", cliErr.Hint)
+	assert.Zero(threadRequests.Load())
 }
 
 func TestShowThreadProviderResolution(t *testing.T) {

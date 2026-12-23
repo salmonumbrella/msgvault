@@ -16,12 +16,22 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+const (
+	flagConversation = "conversation"
+	threadTimeLayout = "2006-01-02 15:04:05Z07:00"
+)
+
 func newShowThreadCmd() *cobra.Command {
 	var limit, offset int
+	var conversation int64
 	var asJSON, stripQuoted bool
 	cmd := &cobra.Command{
-		Use: "show-thread <id>", Short: "Show a message's thread in chronological order",
-		Long: `Show the thread containing an internal message ID or provider message ID.
+		Use: "show-thread {<id> | --conversation <id>}", Short: "Show a message's thread in chronological order",
+		Long: `Show the thread containing an internal message ID or provider message ID,
+or the chat named by --conversation.
+--conversation takes a chat's conversation ID from 'msgvault chat list' instead
+of a message ID. It opens chats only, not email, as they are in the archive now,
+and needs the owner's credentials and a SQLite archive.
 Messages appear oldest first, with undated messages last.
 SQLite compares instants to the millisecond, with ties in message-ID order.
 Quoted lines, complete single-line dated reply headers above them, and "-- "
@@ -39,8 +49,23 @@ Provider IDs that match several accounts require an internal message ID.
 
 Examples:
   msgvault show-thread 123
-  msgvault show-thread 123 --json --limit 50 --offset 50`,
-		Args: cobra.ExactArgs(1),
+  msgvault show-thread 123 --json --limit 50 --offset 50
+  msgvault show-thread --conversation 41`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if !cmd.Flags().Changed(flagConversation) {
+				if len(args) != 1 {
+					return usageErr(cmd, errors.New("give one message ID or --conversation"))
+				}
+				return nil
+			}
+			if len(args) > 0 {
+				return usageErr(cmd, errors.New("give a message ID or --conversation, not both"))
+			}
+			if conversation <= 0 {
+				return usageErr(cmd, errors.New("--conversation must be positive"))
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) (result error) {
 			if limit < 1 || limit > query.ThreadMaxLimit {
 				return usageErr(cmd, errors.New("--limit must be between 1 and 500"))
@@ -48,9 +73,12 @@ Examples:
 			if offset < 0 {
 				return usageErr(cmd, errors.New("--offset must be non-negative"))
 			}
-			id, err := resolveMessageIDArg(args[0])
-			if err != nil {
-				return err
+			var id string
+			if len(args) > 0 {
+				var err error
+				if id, err = resolveMessageIDArg(args[0]); err != nil {
+					return err
+				}
 			}
 			client, _, err := OpenHTTPStore(cmd.Context())
 			if err != nil {
@@ -59,14 +87,25 @@ Examples:
 			defer func() { _ = client.Close() }()
 			engine := daemonclient.NewEngineAdapter(client)
 			request := query.ThreadQuery{Limit: limit, Offset: offset}
-			numeric, parseErr := strconv.ParseInt(id, 10, 64)
-			if parseErr == nil && numeric > 0 {
+			if id == "" {
+				// Any one message of the chat names its thread; --offset
+				// applies to the thread, not to this lookup.
+				first, err := engine.ListConversationMessages(cmd.Context(), conversation,
+					query.TextFilter{Pagination: query.Pagination{Limit: 1}})
+				if err != nil {
+					return fmt.Errorf("get chat: %w", err)
+				}
+				if len(first) == 0 {
+					return notFoundChatErr(conversation)
+				}
+				request.ID = first[0].ID
+			} else if numeric, parseErr := strconv.ParseInt(id, 10, 64); parseErr == nil && numeric > 0 {
 				request.ID = numeric
 			} else {
 				request.SourceMessageID = id
 			}
 			page, err := engine.ListThread(cmd.Context(), request)
-			if request.ID != 0 && errors.Is(err, store.ErrMessageNotFound) {
+			if id != "" && request.ID != 0 && errors.Is(err, store.ErrMessageNotFound) {
 				request.ID = 0
 				request.SourceMessageID = id
 				page, err = engine.ListThread(cmd.Context(), request)
@@ -110,7 +149,7 @@ Examples:
 			for _, msg := range messages {
 				date := "undated"
 				if !msg.SentAt.IsZero() {
-					date = msg.SentAt.Format("2006-01-02 15:04:05Z07:00")
+					date = msg.SentAt.Format(threadTimeLayout)
 				}
 				body, _ := messageTextBody(msg, stripQuoted)
 				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nMessage %d · %s · %s\n%s\n%s\n", msg.ID, date, textutil.SanitizeTerminal(formatAddresses(msg.From)), textutil.SanitizeTerminal(msg.Subject), textutil.SanitizeTerminalMultiline(body)); err != nil {
@@ -120,6 +159,7 @@ Examples:
 			return nil
 		},
 	}
+	cmd.Flags().Int64Var(&conversation, flagConversation, 0, "Open a chat by its conversation ID from 'msgvault chat list'")
 	cmd.Flags().IntVar(&limit, "limit", query.ThreadDefaultLimit, "Maximum messages to show (1–500)")
 	cmd.Flags().IntVar(&offset, "offset", 0, "Skip this many chronological messages")
 	cmd.Flags().BoolVar(&asJSON, flagJSON, false, "Output a thread page as JSON")

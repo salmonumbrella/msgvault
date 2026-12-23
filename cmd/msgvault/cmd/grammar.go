@@ -24,7 +24,7 @@ var grammarGroups = map[string]struct{ short, group string }{
 	cmdUseAccount: {"List and manage source accounts", helpGroupSources},
 	"attachment":  {"Pack, restore, and maintain archived attachments", helpGroupMaintenance},
 	"cache":       {"Build and inspect the analytics cache", helpGroupIndex},
-	"chat":        {"Find archived chats", helpGroupRead},
+	"chat":        {"Find and list archived chats", helpGroupRead},
 	"database":    {"Initialize, migrate, and inspect the archive schema", helpGroupMaintenance},
 	"deletion":    {"Stage, review, and execute deletions", helpGroupDelete},
 	"diagnose":    {"Run archive and provider diagnostics", helpGroupSources},
@@ -82,6 +82,7 @@ func ensureCommandGrammar(root *cobra.Command) {
 		parent.AddCommand(canonical)
 	}
 	// Commands added after the grammar have only canonical paths.
+	directCommand(root, "chat").AddCommand(newChatListCommand())
 	directCommand(root, "message").AddCommand(newMessageSendCommand())
 	directCommand(root, "deletion").AddCommand(newDeletionPurgeCommand(), newDeletionMarkCommand(), newMarkMissingCmd())
 	configureImportGroup()
