@@ -265,7 +265,9 @@ The source key plus `id` uniquely identifies a message in the stream.
 `author` is nullable when the archive has no normalized sender. Its
 `display_name` and `address` fields use empty strings when only one form is
 available. Provider mappings may derive these normalized values internally,
-but the source metadata from which they were derived is not exported.
+but the source metadata from which they were derived is not exported. The
+optional `key` identifies a sender with a stored identifier but no email or
+phone; it is opaque, scoped to the source, and omitted otherwise.
 
 `occurred_at` is the effective timestamp used for the bounded filter. It is
 named for its contract meaning because the stored value may come from

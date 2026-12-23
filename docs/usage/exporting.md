@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-09-08"
+last_edited: "2026-12-22"
 title: Exporting Data
 description: Export bounded message windows, .eml files, and attachments.
 ---
@@ -77,6 +77,13 @@ vocabulary of `email_thread`, `channel`, `thread`, `direct_chat`, `group_chat`,
 `meeting`, `calendar`, and `other`. Each message record uses the source key and
 message `id`, and includes full normalized text, a nullable normalized author,
 `occurred_at`, and `deleted_from_source`.
+
+For a sender with no email or phone, `author.key` identifies the sender within
+one source. Treat it as opaque and compare it only within that source. Equal
+keys mean the same archived sender; different keys do not prove different
+people. The field is absent when the sender has an email or phone, or no stored
+identifier. It disappears if the sender later gains an email or phone, and
+merging senders can change or remove it.
 
 Downstream consumers should require one manifest first, the phase order above,
 one completion record last, and completion counts that match the observed record
