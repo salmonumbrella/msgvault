@@ -38,8 +38,10 @@ type Thread struct {
 	// Participants are every participant in the thread (including the
 	// importing user).
 	Participants []Participant
-	// Messages are sorted chronologically (ascending).
+	// Messages are live messages sorted chronologically (ascending).
 	Messages []Message
+	// Unsent records are matched to archived rows and never stored as messages.
+	Unsent []Message
 	// Format is "json" or "html".
 	Format string
 	// RawBytes is the original source bytes for round-tripping into

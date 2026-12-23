@@ -124,20 +124,17 @@ func ParseE2EEJSONFile(rootDir, filePath string) (*Thread, error) {
 	}
 
 	thread.Messages = make([]Message, 0, len(decoded.Messages))
-	msgIdx := 0
 	for _, m := range decoded.Messages {
-		if m.IsUnsent {
-			continue
-		}
-		msg := Message{
-			Index:      msgIdx,
-			SenderName: DecodeMojibake(m.SenderName),
-			Type:       m.Type,
-		}
-		msgIdx++
+		msg := Message{SenderName: DecodeMojibake(m.SenderName)}
 		if m.Timestamp > 0 {
 			msg.SentAt = time.UnixMilli(m.Timestamp).UTC()
 		}
+		if m.IsUnsent {
+			thread.Unsent = append(thread.Unsent, msg)
+			continue
+		}
+		msg.Index = len(thread.Messages)
+		msg.Type = m.Type
 		msg.Body = renderE2EEBody(m)
 		msg.IdentityBody = msg.Body
 		msg.Attachments = resolveE2EEAttachments(absMediaDir, m)

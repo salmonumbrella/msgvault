@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,6 +15,18 @@ func threadDir(t *testing.T, root, name string) string {
 	abs, err := filepath.Abs(root)
 	require.NoError(t, err)
 	return filepath.Join(abs, "your_activity_across_facebook", "messages", "inbox", name)
+}
+
+func TestParseJSONThread_UnsentKeepsPositions(t *testing.T) {
+	root, dir := messengerThreadDir(t)
+	writeMessengerFile(t, dir, messengerJSON(`{"sender_name":"Bob","timestamp_ms":1600000000001,"content":"later"},
+		{"sender_name":"Alice","timestamp_ms":1600000000000,"is_unsent":true,"content":"removed","photos":[{"uri":"a.jpg"}]}`))
+	th, err := ParseJSONThread(root, dir)
+	require.NoError(t, err)
+	assert.Equal(t, []Message{{SenderName: "Alice", SentAt: time.UnixMilli(1600000000000).UTC()}}, th.Unsent)
+	require.Len(t, th.Messages, 1)
+	assert.Equal(t, 1, th.Messages[0].Index)
+	assert.Equal(t, "later", th.Messages[0].Body)
 }
 
 func TestParseJSONThread_Simple(t *testing.T) {

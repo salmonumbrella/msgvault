@@ -54,8 +54,8 @@ type ImportOptions struct {
 	// When empty, attachments are not copied to disk but rows are still
 	// written with empty storage_path.
 	AttachmentsDir string
-	// Limit caps the number of messages imported across the whole DYI
-	// tree. 0 means no limit.
+	// Limit caps message upserts and new unsend marks across the whole
+	// DYI tree. 0 means no limit.
 	Limit int
 	// NoResume disables checkpoint-based resume.
 	NoResume bool
@@ -249,6 +249,12 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 		}
 	}()
 
+	// Several export paths can resolve to one conversation. No single
+	// copy can rule out a live match in the others, even on resume.
+	copies := make(map[string]int, len(threads))
+	for _, td := range threads {
+		copies[td.Section+"/"+td.Name]++
+	}
 	for threadIdx, td := range threads {
 		if threadIdx < startThreadIdx {
 			continue
@@ -257,7 +263,7 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 			syncErr = ctx.Err()
 			return summary, ctx.Err()
 		}
-		if opts.Limit > 0 && summary.MessagesAdded >= int64(opts.Limit) {
+		if opts.Limit > 0 && summary.MessagesAdded+cp.MessagesUpdated >= int64(opts.Limit) {
 			break
 		}
 		effective := td.Format
@@ -284,7 +290,8 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 		}
 
 		summary.ThreadsProcessed++
-		err := importThread(ctx, st, source.ID, td, effective, format, opts, labelIDs, meLocal, logger, summary, syncID, absRoot, threadIdx, &cp)
+		singleCopy := copies[td.Section+"/"+td.Name] == 1
+		err := importThread(ctx, st, source.ID, td, effective, format, singleCopy, opts, labelIDs, meLocal, logger, summary, syncID, absRoot, threadIdx, &cp)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				syncErr = err
@@ -350,6 +357,7 @@ func importThread(
 	sourceID int64,
 	td ThreadDir,
 	effective, requested string,
+	singleCopy bool,
 	opts ImportOptions,
 	labelIDs map[string]int64,
 	meLocal string,
@@ -439,7 +447,7 @@ func importThread(
 	}
 
 	for _, pair := range toImport {
-		if err := writeThreadToStore(ctx, st, sourceID, td, pair.thread, pair.prefix, opts, labelIDs, meLocal, logger, summary, syncID, absRoot, threadIdx, cp); err != nil {
+		if err := writeThreadToStore(ctx, st, sourceID, td, pair.thread, pair.prefix, singleCopy, opts, labelIDs, meLocal, logger, summary, syncID, absRoot, threadIdx, cp); err != nil {
 			return err
 		}
 	}
@@ -453,6 +461,7 @@ func writeThreadToStore(
 	td ThreadDir,
 	thread *Thread,
 	prefix string,
+	singleCopy bool,
 	opts ImportOptions,
 	labelIDs map[string]int64,
 	meLocal string,
@@ -507,17 +516,38 @@ func writeThreadToStore(
 	rawFormat := "fbmessenger_" + thread.Format
 
 	keyPrefix := threadKey + "__" + prefix
-	assigned, preserve, err := assignMessageKeys(ctx, st, sourceID, convID, keyPrefix, thread.Format, thread.Messages)
+	stored, err := readMessageKeys(ctx, st, sourceID, convID, thread.Format != "html")
 	if err != nil {
 		return err
 	}
+	if len(thread.Unsent) > 0 {
+		mark := matchUnsent(stored, keyPrefix, thread)
+		if singleCopy {
+			// Only new marks consume the limit. A retry after interruption
+			// sees the first deletion timestamp and skips those rows.
+			remaining := int64(opts.Limit) - summary.MessagesAdded - cp.MessagesUpdated
+			limited := opts.Limit > 0 && int64(len(mark)) > remaining
+			if limited {
+				mark = mark[:remaining]
+			}
+			if err := st.MarkMessagesDeletedBatch(ctx, sourceID, mark); err != nil {
+				return fmt.Errorf("mark unsent messages: %w", err)
+			}
+			cp.MessagesUpdated += int64(len(mark))
+			summary.MessagesProcessed += int64(len(mark))
+			if limited {
+				return errLimitReached
+			}
+		}
+	}
+	assigned, preserve := assignMessageKeys(stored, keyPrefix, thread.Format, thread.Messages)
 
 	// Iterate messages.
 	for mi, m := range thread.Messages {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if opts.Limit > 0 && summary.MessagesAdded >= int64(opts.Limit) {
+		if opts.Limit > 0 && summary.MessagesAdded+cp.MessagesUpdated >= int64(opts.Limit) {
 			return errLimitReached
 		}
 		summary.MessagesProcessed++
@@ -569,17 +599,14 @@ func writeThreadToStore(
 			var priorID sql.NullInt64
 			var priorName, priorEmail sql.NullString
 			var priorIsFromMe bool
-			// COALESCE onto message_recipients.display_name because the
-			// seeded self (--me) participant is created with an empty
-			// display_name; falling back to what we wrote on the prior
-			// import preserves the sender label for self-authored rows.
+			// The recipient name preserves the original sender even when
+			// multiple names share a participant slug.
 			err := st.DB().QueryRowContext(
 				ctx,
 				st.Rebind(`SELECT m.sender_id, m.is_from_me,
-					COALESCE(NULLIF(p.display_name, ''),
-						(SELECT mr.display_name FROM message_recipients mr
+					COALESCE(NULLIF((SELECT mr.display_name FROM message_recipients mr
 						 WHERE mr.message_id = m.id AND mr.recipient_type = 'from'
-						 LIMIT 1)),
+						 LIMIT 1), ''), NULLIF(p.display_name, '')),
 					p.email_address
 				 FROM messages m
 				 LEFT JOIN participants p ON p.id = m.sender_id
