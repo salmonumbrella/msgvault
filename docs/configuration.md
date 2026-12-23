@@ -1764,22 +1764,22 @@ you, and you can also edit them directly.
 ### Zoom Phone
 
 [`import zoom-phone`](usage/text-messages.md#import-zoom-phone) needs a command
-that prints your Zoom access token. To create the Zoom app and the command,
-follow [Connect Zoom Phone](usage/text-messages.md#connect-zoom-phone).
+that prints your Zoom access token. For the Zoom app to create and what the
+command must do, see [Connect Zoom Phone](usage/text-messages.md#connect-zoom-phone).
 
 ```toml
 [zoom_phone]
-token_command = ["/Users/you/zoom-token"]
+token_command = ["/path/to/zoom-token"]
 ```
 
 | Key | Default | Description |
 |---|---|---|
-| `token_command` | (required for the import) | Program and arguments that print only a current token with the `phone:read:list_call_logs` scope |
+| `token_command` | (required for the import) | Program and arguments that print only a current access token with the `phone:read:list_call_logs` scope |
 
 The command runs once per import, on the machine that runs the daemon. It must
-finish within 30 seconds without asking for input. msgvault does not use a
-shell, so give the program's full path. The token and the command's error output
-never appear in msgvault's output or logs.
+exit with status 0 within 30 seconds, without asking for input. msgvault does
+not use a shell, so give the program's full path. The token and the command's
+error output never appear in msgvault's output or logs.
 
 ### Google Calendar sources
 

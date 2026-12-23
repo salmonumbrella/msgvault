@@ -21,7 +21,7 @@ In the [Web UI](/docs/web-ui/), chats appear grouped into conversations under
 | [iMessage](#import-imessage) | macOS `chat.db` |
 | [iMazing Messages](#import-imazing-csv) | CSV export root or `csv/` directory |
 | [Google Voice](#import-gvoice) | Google Takeout Voice directory |
-| [Zoom Phone](#import-zoom-phone) | Your Zoom sign-in; downloads the last six months of calls |
+| [Zoom Phone](#import-zoom-phone) | A Zoom app and a command that prints your access token; downloads the last six months of calls |
 | [Google Chat Takeout](#import-google-chat) | Extracted Takeout parts; explicit owner email |
 | [Reddit](#import-reddit) | Extracted account-data CSV export |
 | [Telegram](#import-telegram) | Telegram Desktop Machine-readable JSON export |
@@ -545,8 +545,8 @@ msgvault import zoom-phone --account-email you@example.com
 ```
 
 Before the first run, [connect your Zoom account](#connect-zoom-phone). Use the
-email of the Zoom user who signed in there. msgvault files every call under
-that address and does not check that it matches.
+email of the Zoom user whose token your command prints. msgvault files every
+call under that address and does not check that it matches.
 
 ```text
 Zoom Phone calls: 42 new, 0 already archived, 1 skipped
@@ -570,107 +570,86 @@ inbound call · Ana Example (+12025550101) · answered · 2m30s talk time
   Zoom has corrected, and adds no duplicates.
 - **Transfers.** Zoom can split one call into several records, such as one for
   each step of a transfer. msgvault keeps and counts each record separately.
-- **The other person.** msgvault identifies them by email, or by phone number if
-  Zoom gives no email or your archive knows only the number. It never matches by
-  name. A call with neither is kept but linked to nobody.
-- **Talk time.** Only Zoom's talk time counts, never ringing, waiting, or hold
-  time. Missed calls, voicemails, calls someone else answered, and calls you
-  monitored, barged into, or took over show `no talk time`. Longer calls count
-  toward [people tiers](../configuration.md#people-tiers).
+- **The other person.** msgvault matches them by phone number or email, never by
+  name:
+    - If only one of the two is in your archive, msgvault uses that entry.
+    - If the number and email lead to different entries in your archive, the
+      email wins when it belongs to a [saved person](/docs/usage/people/).
+      Otherwise the number wins.
+    - If neither is, msgvault adds a new entry under the number, or under the
+      email when there is no number.
+    - A number or email that several entries share does not count as a match. If
+      nothing else matches, the call goes to the entry that has it as its main
+      number or email, or to a new entry.
+    - Only international numbers, such as `+12025550101`, are used. A call with
+      no such number and no email is kept but linked to nobody.
+- **Talk time.** msgvault uses Zoom's talk time, not its wait or hold time.
+  Missed calls, voicemails, calls someone else answered, and calls you
+  monitored, barged into, or took over show `no talk time`. An answered call
+  with at least two minutes of talk time counts toward that person's
+  [tier](../configuration.md#people-tiers); you can change the minimum.
 - **Not imported.** Recordings, voicemail audio, transcripts, Zoom meetings, and
   other users' calls. Calls do not appear in the TUI's Texts mode.
 
 ### Connect Zoom Phone
 
-Zoom requires a Business or Enterprise account and a Zoom Phone license. You
-create a private Zoom app, sign in once, and give msgvault a command that prints
-an access token, the temporary password for Zoom's API.
+msgvault reads your calls through Zoom's API, which needs an access token: a
+temporary password that Zoom issues after you sign in to an app you created.
+You need three things: the app, a command that prints a current token, and a
+line in `config.toml`. msgvault does not include the command, so you or someone
+you trust must write it.
 
-Do steps 2 to 4 on the machine that runs the msgvault daemon. The script below
-is for macOS and Linux and needs `curl`, `jq`, and `openssl`. You can use any
-other program that prints only a current token.
+Zoom offers this call history only to Business and Enterprise accounts, and you
+need a Zoom Phone license.
 
 1. **Create the app.** Sign in to the
-   [Zoom App Marketplace](https://marketplace.zoom.us/) and click **Developer**.
-   If it is missing, ask your Zoom admin for the **Zoom for developers** role.
-    - Choose **Develop → Build an app → General app → Create**, then select
-      **User-managed**. You do not need to publish the app.
+   [Zoom App Marketplace](https://marketplace.zoom.us/) and follow
+   [Zoom's steps](https://developers.zoom.us/docs/integrations/create/) to
+   create a **General app**. If you do not see **Developer** in the menu, ask
+   your Zoom admin for the **Zoom for developers** role.
+    - Set the app to **User-managed**, so it reaches only your own data.
+    - On the **Scopes** page, add `phone:read:list_call_logs`. A scope is a
+      permission, and this is the only one the import needs.
     - Under **App Credentials**, turn on **Use Public Client OAuth** and copy the
-      public client ID.
-    - Set the public client's redirect URL to `http://127.0.0.1/callback`, and
-      add the same URL to the OAuth allow list.
-    - On the **Scopes** page, add `phone:read:list_call_logs`.
+      public client ID. Your command uses it to sign in.
+    - Set the public client's redirect URL, where Zoom sends your browser after
+      you sign in. For a program on your own computer, use an address such as
+      `http://127.0.0.1/callback`.
+    - Use the development credentials. You do not need to publish the app to use
+      it within your own Zoom account.
 
-2. **Save the script** as `zoom-token` in your home folder, with your public
-   client ID on the `client_id` line:
+2. **Set up a command that prints a token.** It must sign you in to that app
+   once, then get later tokens by itself.
+   [Zoom's sign-in guide](https://developers.zoom.us/docs/integrations/PKCE/)
+   gives the exact requests to send.
+    - Access tokens last one hour, so the command should request a new one each
+      time it runs.
+    - Each request also returns a new refresh token, the code used to get the
+      next access token. The command must save it privately and use it next time.
+    - A refresh token expires after 90 days. If you go longer between imports,
+      sign in again.
 
-    ```sh
-    #!/bin/sh
-    set -eu
-    umask 077
-    client_id="YOUR_PUBLIC_CLIENT_ID"
-    saved="$HOME/.zoom-phone-token.json"
+3. **Check what it prints.** The output must be the access token and nothing
+   else: no label, no `Bearer`, no quotes, and not Zoom's whole JSON reply. A
+   line break at the end is fine.
 
-    request() {
-      curl -sS --fail --max-time 25 -o "$saved.new" \
-        -d "client_id=$client_id" "$@" https://zoom.us/oauth/token
-      jq -e '.access_token and .refresh_token' "$saved.new" >/dev/null
-      mv "$saved.new" "$saved"
-    }
-
-    if [ "${1:-}" = login ]; then
-      verifier=$(openssl rand -hex 32)
-      challenge=$(printf %s "$verifier" | openssl dgst -sha256 -binary |
-        openssl base64 | tr '+/' '-_' | tr -d '=\n')
-      echo "Open: https://zoom.us/oauth/authorize?response_type=code&client_id=$client_id&redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback&code_challenge=$challenge&code_challenge_method=S256"
-      printf 'Paste the address of the page that did not load: '
-      read -r address
-      code=$(printf %s "$address" | sed 's/.*[?&]code=//; s/[&#].*//')
-      request -d grant_type=authorization_code -d "code=$code" \
-        -d "code_verifier=$verifier" \
-        --data-urlencode "redirect_uri=http://127.0.0.1/callback"
-      echo "Signed in."
-    else
-      jq -j .refresh_token "$saved" |
-        request -d grant_type=refresh_token --data-urlencode refresh_token@-
-      jq -r .access_token "$saved"
-    fi
+    ```text
+    YOUR_ACCESS_TOKEN
     ```
 
-    Zoom's access tokens last one hour. Each run gets a new one and saves the
-    replacement sign-in to `~/.zoom-phone-token.json`, readable only by you.
+    The command must finish within 30 seconds, without asking for input, and
+    exit with status 0. Send any other messages to standard error.
 
-3. **Sign in.** Open the address the script prints and choose **Allow**. Your
-   browser then shows a page that cannot load, which is expected. Within five
-   minutes, copy that page's whole address and paste it into the terminal:
-
-    ```bash
-    chmod 700 ~/zoom-token
-    ~/zoom-token login
-    ```
-
-4. **Tell msgvault about it.** Add this to
-   [`config.toml`](../configuration.md#zoom-phone) with the script's full path,
-   because `~` does not work here:
+4. **Tell msgvault about it.** On the machine that runs the msgvault daemon, add
+   the command's full path to [`config.toml`](../configuration.md#zoom-phone):
 
     ```toml
     [zoom_phone]
-    token_command = ["/Users/you/zoom-token"]
+    token_command = ["/path/to/zoom-token"]
     ```
 
-Then run the import.
-
-### If the Zoom import fails
-
-Calls saved before the failure stay in the archive. Fix the cause and run the
-command again.
-
-| Error | What to do |
-|---|---|
-| `zoom_phone.token_command: …` | Run `~/zoom-token >/dev/null` to see the script's own error. If Zoom rejects the sign-in, run `~/zoom-token login` again. A sign-in expires after 90 days without use. If the script works in your terminal, the daemon may not find `jq`; use its full path in the script. |
-| `Zoom Phone returned HTTP 401` | Zoom rejected the token. Run `~/zoom-token login` again. |
-| `Zoom Phone returned HTTP 429` | Zoom is limiting requests. Try again later. |
-| Any other `Zoom Phone returned HTTP …` | Check the plan, license, and scope above. After changing the scope, run `~/zoom-token login` again. |
+Then run the import. If it fails partway, the calls already saved stay in your
+archive, and you can run it again.
 
 ## import instagram
 
