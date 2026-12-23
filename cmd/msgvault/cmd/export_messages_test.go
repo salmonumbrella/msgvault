@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/export"
+	"go.kenn.io/msgvault/internal/messageimport"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -629,4 +630,43 @@ func TestExportMessagesUnicodeThroughDaemonCLI(t *testing.T) {
 	records := decodeExportMessageRecords(t, received.Bytes())
 	require.GreaterOrEqual(t, len(records), 4)
 	assert.Equal(t, body, records[3]["text"])
+}
+
+func TestExportMessagesImportedAuthorKeys(t *testing.T) {
+	cfg := testConfigValue()
+	cfg.Data.DataDir = t.TempDir()
+	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+	importer := messageimport.NewImporter(st, messageimport.Hooks{})
+	ctx := withInvocation(t.Context(), testInvocationWithConfig(cfg))
+	for _, id := range []string{"reviewer-a", "reviewer-b"} {
+		_, err := importer.Import(ctx, messageimport.Request{
+			Source: messageimport.MessageImportSource{Identifier: "approvals", AccountEmail: "team@example.test"},
+			Message: messageimport.ImportedMessage{
+				ExternalID: id, MessageType: "approval",
+				Conversation: messageimport.MessageImportConversation{ExternalID: "review"},
+				Sender:       messageimport.MessageImportSender{ID: id},
+				SentAt:       "2026-07-20T12:00:00Z", BodyText: "Approved",
+			},
+		})
+		require.NoError(t, err)
+	}
+
+	cmd := newExportMessagesLocalCmd(defaultExportMessagesDeps())
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetArgs([]string{"--start", "2026-07-20T00:00:00Z", "--end", "2026-07-21T00:00:00Z"})
+	require.NoError(t, cmd.ExecuteContext(ctx))
+	records := decodeExportMessageRecords(t, output.Bytes())
+	require.Len(t, records, 6)
+	assert.Equal(t, "msgvault-message-export/1", records[0]["schema"])
+	var keys []string
+	for _, record := range records[3:5] {
+		author, ok := record["author"].(map[string]any)
+		require.True(t, ok)
+		key, ok := author["key"].(string)
+		require.True(t, ok)
+		assert.NotEmpty(t, key)
+		keys = append(keys, key)
+	}
+	assert.NotEqual(t, keys[0], keys[1])
 }

@@ -208,6 +208,7 @@ type messagesConversationRecord struct {
 type messagesAuthorRecord struct {
 	DisplayName string `json:"display_name"`
 	Address     string `json:"address"`
+	Key         string `json:"key,omitzero"`
 }
 
 type messagesMessageRecord struct {
@@ -264,7 +265,11 @@ func (s messagesJSONLSink) Conversation(conversation store.MessageExportConversa
 func (s messagesJSONLSink) Message(message store.MessageExportMessage) error {
 	var author *messagesAuthorRecord
 	if message.Author != nil {
-		author = &messagesAuthorRecord{DisplayName: message.Author.DisplayName, Address: message.Author.Address}
+		author = &messagesAuthorRecord{
+			DisplayName: message.Author.DisplayName,
+			Address:     message.Author.Address,
+			Key:         message.Author.Key,
+		}
 	}
 	return json.MarshalEncode(s.encoder, messagesMessageRecord{
 		RecordType:        "message",

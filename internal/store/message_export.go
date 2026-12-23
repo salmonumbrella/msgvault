@@ -53,6 +53,7 @@ type MessageExportConversation struct {
 }
 
 type MessageExportAuthor struct {
+	Key         string
 	DisplayName string
 	Address     string
 }
@@ -114,6 +115,7 @@ type messageExportMessageRow struct {
 	personDisplayName    string
 	senderDisplayName    string
 	senderAddress        string
+	senderKey            string
 }
 
 func (s *Store) ExportMessages(
@@ -350,7 +352,14 @@ func (s *Store) exportMessageRows(
 		                 FROM person_participants person_binding JOIN persons person_name ON person_name.id = person_binding.person_id
 		                 WHERE person_binding.participant_id = p_sender.id), ''),
 		       COALESCE(p_sender.display_name, ''),
-		       COALESCE(`+identityindex.SenderAddressExpr("mr_from", "p_sender")+`, p_sender.phone_number, '')
+		       COALESCE(`+identityindex.SenderAddressExpr("mr_from", "p_sender")+`, p_sender.phone_number, ''),
+		       COALESCE(CASE WHEN COALESCE(p_sender.email_address, '') = ''
+		                      AND COALESCE(p_sender.phone_number, '') = '' THEN (
+		           SELECT REPLACE(REPLACE(pi.identifier_type, '%', '%25'), ':', '%3A') || ':' || pi.identifier_value
+		           FROM participant_identifiers pi
+		           WHERE pi.participant_id = p_sender.id
+		           ORDER BY pi.id LIMIT 1
+		       ) END, '')
 		FROM messages m
 		JOIN conversations c ON c.id = m.conversation_id
 		JOIN sources s ON s.id = m.source_id
@@ -415,7 +424,7 @@ func scanMessageExportRow(rows *loggedRows, text *sql.NullString) (messageExport
 		&row.id, &row.sourceType, &row.sourceIdentifier, &sourceMessageID,
 		&sourceConversationID, &row.messageType, &row.subject, &row.metadata,
 		&occurredAt, &deletedFromSource, &row.senderID,
-		&row.recipientDisplayName, &row.personDisplayName, &row.senderDisplayName, &row.senderAddress,
+		&row.recipientDisplayName, &row.personDisplayName, &row.senderDisplayName, &row.senderAddress, &row.senderKey,
 		&position, text,
 	); err != nil {
 		return row, fmt.Errorf("scan message export message: %w", err)
@@ -536,8 +545,13 @@ func normalizeMessageExportAuthor(
 		//nolint:nilnil
 		return nil, nil
 	}
+	var key string
+	if row.senderKey != "" {
+		key = sweepSHA256(row.sourceType + "\x00" + row.sourceIdentifier + "\x00" + row.senderKey)
+	}
 	return &MessageExportAuthor{
 		DisplayName: displayName,
 		Address:     row.senderAddress,
+		Key:         key,
 	}, nil
 }

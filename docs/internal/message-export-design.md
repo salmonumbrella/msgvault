@@ -265,7 +265,12 @@ The source key plus `id` uniquely identifies a message in the stream.
 `author` is nullable when the archive has no normalized sender. Its
 `display_name` and `address` fields use empty strings when only one form is
 available. Provider mappings may derive these normalized values internally,
-but the source metadata from which they were derived is not exported.
+but the source metadata from which they were derived is not exported. The
+optional `key` is a SHA-256 digest of the source key and sender's current stored
+identifier, for a sender with no email or phone of their own; it is opaque and
+omitted otherwise. It can change when msgvault upgrades how it stores a sender's
+ID. When `key` is present, readers use it rather than `address` to tell authors
+apart, because relayed mail gives several authors one shared address.
 
 `occurred_at` is the effective timestamp used for the bounded filter. It is
 named for its contract meaning because the stored value may come from
