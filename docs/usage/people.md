@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-14"
+last_edited: "2026-12-23"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -190,7 +190,7 @@ is older; they do not mean `none`.
 
 ## See a person's first archived appearance
 
-Run `msgvault person get <person-id> --json` to see the earliest archived event
+Run `msgvault person get <person-id> --json` to see the earliest eligible archived event
 supported by a saved person's activity, including messages where they were
 copied. Conversation rosters do not establish an appearance; a sender or
 explicitly addressed person does, including meeting attendees. If only roster
@@ -199,6 +199,24 @@ evidence exists, no first appearance is shown. `first_seen_at` and
 interaction counts still describe direct contact. The HTTP contact-state route,
 assembled profiles, MCP `get_person_profile`, and `person get --json` all carry
 the same fields; failed history reads still return the person. The Web UI and TUI do not yet show first appearance.
+
+A reaction from a linked account can establish first appearance without
+adding a direct contact or interaction. Its timestamp must be later than the
+message it belongs to. This excludes copied message dates and reactions
+recorded in the same second. Identical reactions from the same account on
+the same message with the same emoji count once, using the first archived
+copy's date until every copy is removed.
+
+`first_seen_evidence` identifies the message, meeting, or reaction, its source,
+conversation type, direction, date precision, and the linked participant ID.
+For reactions, `first_seen_ref` points to the message. Reactions to your
+messages are inbound. Other reactions are observed.
+
+This date describes your archive and cannot establish when you first met.
+Even without a date, `first_seen_gaps` can list source types with events
+that lack a usable time (`undated_events`) or without independently dated
+reactions (`dated_reactions_unavailable`). Missing public likes cannot be
+recovered by linking an account.
 
 After an import, first appearance reflects new messages once the activity
 projection catches up, and results marked `stale` are provisional. See

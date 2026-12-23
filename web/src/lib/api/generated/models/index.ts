@@ -372,6 +372,8 @@ export * from "./findContactCandidatesParams";
 export * from "./findKataIssuesParams";
 export * from "./findSimilarMessagesParams";
 export * from "./firstContactIntroducer";
+export * from "./firstSeenEvidence";
+export * from "./firstSeenGap";
 export * from "./formatCoverage";
 export * from "./gCalAttendee";
 export * from "./gCalBusyPeriod";

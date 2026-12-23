@@ -67,7 +67,7 @@ func (b *PeopleBrowser) GetPersonProfile(
 		})
 	if err == nil {
 		// A missing projection is an HTTP 200 response with zero ComputedAt.
-		if !state.JSON200.ComputedAt.IsZero() || state.JSON200.FirstSeenAt != nil {
+		if !state.JSON200.ComputedAt.IsZero() || state.JSON200.FirstSeenAt != nil || len(state.JSON200.FirstSeenGaps) != 0 {
 			profile.ContactState = contactStateFromGenerated(*state.JSON200)
 		}
 	}
@@ -232,7 +232,18 @@ func contactStateFromGenerated(state generated.ContactState) *store.ContactState
 	if state.Introducer != nil {
 		introducer = &store.FirstContactIntroducer{ParticipantID: state.Introducer.ParticipantID, DisplayName: state.Introducer.DisplayName, PersonID: copyInt64(state.Introducer.PersonID)}
 	}
+	var evidence *store.FirstSeenEvidence
+	if e := state.FirstSeenEvidence; e != nil {
+		evidence = &store.FirstSeenEvidence{Kind: e.Kind, SourceID: e.SourceID, SourceType: e.SourceType,
+			ConversationType: e.ConversationType, Direction: store.ActivityDirection(e.Direction), DatePrecision: e.DatePrecision, ParticipantID: e.ParticipantID}
+	}
+	var gaps []store.FirstSeenGap
+	for _, gap := range state.FirstSeenGaps {
+		gaps = append(gaps, store.FirstSeenGap{SourceType: gap.SourceType, Kind: gap.Kind})
+	}
 	return &store.ContactState{
+		FirstSeenEvidence:   evidence,
+		FirstSeenGaps:       gaps,
 		FirstSeenAt:         copyTime(state.FirstSeenAt),
 		FirstSeenRef:        stringValue(state.FirstSeenRef),
 		FirstContactKind:    store.FirstContactKind(stringValue(state.FirstContactKind)),

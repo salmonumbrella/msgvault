@@ -842,6 +842,23 @@ func (s *Store) CompareAndSetActivityReconciledRevisionsContext(
 	})
 }
 
+// FirstSeenEvidence identifies the linked account and event behind FirstSeenAt.
+type FirstSeenEvidence struct {
+	Kind             string            `json:"kind"`
+	SourceID         int64             `json:"source_id"`
+	SourceType       string            `json:"source_type"`
+	ConversationType string            `json:"conversation_type"`
+	Direction        ActivityDirection `json:"direction"`
+	DatePrecision    string            `json:"date_precision"`
+	ParticipantID    int64             `json:"participant_id"`
+}
+
+// FirstSeenGap describes missing event dates for a linked source type.
+type FirstSeenGap struct {
+	SourceType string `json:"source_type"`
+	Kind       string `json:"kind"`
+}
+
 // ContactState is the stored contact projection. Task 8 augments the cadence
 // and inferred-channel fields at read time.
 type ContactState struct {
@@ -864,10 +881,12 @@ type ContactState struct {
 	Stale               bool            `json:"stale"`
 	ComputedAt          time.Time       `json:"computed_at"`
 
-	FirstSeenAt      *time.Time              `json:"first_seen_at,omitempty"`
-	FirstSeenRef     string                  `json:"first_seen_ref,omitempty"`
-	FirstContactKind FirstContactKind        `json:"first_contact_kind,omitempty"`
-	Introducer       *FirstContactIntroducer `json:"introducer,omitzero" nullable:"false"`
+	FirstSeenEvidence *FirstSeenEvidence      `json:"first_seen_evidence,omitzero" nullable:"false"`
+	FirstSeenGaps     []FirstSeenGap          `json:"first_seen_gaps,omitempty" nullable:"false"`
+	FirstSeenAt       *time.Time              `json:"first_seen_at,omitempty"`
+	FirstSeenRef      string                  `json:"first_seen_ref,omitempty"`
+	FirstContactKind  FirstContactKind        `json:"first_contact_kind,omitempty"`
+	Introducer        *FirstContactIntroducer `json:"introducer,omitzero" nullable:"false"`
 }
 
 func (s *Store) ContactRevisionsContext(
