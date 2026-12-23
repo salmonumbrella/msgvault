@@ -369,6 +369,9 @@ type SearchCLIQuery struct {
 
 	// Collection Restrict to one collection
 	Collection *string `json:"collection,omitempty"`
+
+	// SourceID Restrict to one source ID; cannot be combined with account or collection
+	SourceID *int64 `json:"source_id,omitempty"`
 }
 
 func (s SearchCLIQuery) Validate() error {
@@ -381,6 +384,9 @@ type GetCLIStatsQuery struct {
 
 	// Collection Restrict to one collection
 	Collection *string `json:"collection,omitempty"`
+
+	// SourceID Restrict to one source ID; cannot be combined with account or collection
+	SourceID *int64 `json:"source_id,omitempty"`
 }
 
 type SyncCLIQuery struct {
