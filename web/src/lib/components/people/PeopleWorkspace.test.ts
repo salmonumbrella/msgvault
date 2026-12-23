@@ -951,6 +951,26 @@ it('Escape dismisses bulk Delete while retaining the selected saved person', asy
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 
+it('offers no bulk Delete while page one is loading', async () => {
+  let reads = 0;
+  let finish!: (response: Response) => void;
+  const held = new Promise<Response>(resolve => { finish = resolve; });
+  const client = clientFor({ '/api/v1/people/directory': () => ++reads === 1 ? Response.json({ people: [directoryPerson(7)] }) : held });
+  const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client), state = new ExploreState(null);
+  state.commitNavigation({ workspace: 'relationships', relationshipSaved: true });
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: state.current, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  try {
+    await screen.findByRole('checkbox', { name: 'Select Synthetic One' });
+    await view.rerender({ urlState: { ...state.current, directoryCategory: 'work' } });
+    await waitFor(() => expect(reads).toBe(2));
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Synthetic One' }));
+    expect(screen.getByText('1 selected')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    finish(Response.json({ people: [directoryPerson(7)] }));
+    expect(await screen.findByRole('button', { name: 'Delete' })).toBeDefined();
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
+});
+
 it.each(['Synthetic One', ''])('identifies a failed bulk deletion with display name %j', async displayName => {
   const deletes: Request[] = [];
   const client = clientFor({

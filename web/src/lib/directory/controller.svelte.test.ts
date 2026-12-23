@@ -1260,7 +1260,7 @@ describe('DirectoryController', () => {
     let directoryReads = 0;
     const definition = {
       id: 2, universal_id: 'contact-frequency-id', object_type: 'person', slug: 'contact_frequency', label: 'Contact frequency',
-      value_type: 'integer', field_type: 'number', cardinality: 'single', display_order: 0, is_required: false,
+      value_type: 'integer', field_type: 'duration', cardinality: 'single', display_order: 0, is_required: false,
       ownership: 'system', ui_creatable: true, ui_editable: true, api_mutable: true, is_searchable: false,
       is_sensitive: false, is_audited: true, is_deletable: false, history_exempt: false, is_active: true,
       revision: 1, created_at: '2026-08-01T00:00:00Z', updated_at: '2026-08-01T00:00:00Z'
@@ -1363,5 +1363,38 @@ describe('DirectoryController', () => {
       else expect(commit).toHaveBeenCalledWith({ directoryPersonID: null }, 'push');
       expect(onWrite).toHaveBeenCalledOnce();
     } finally { pending.resolve(new Response(null, { status: 204 })); controller.destroy(); }
+  });
+
+  it.each([false, true])('re-reads every loaded page after deleting one person (reread fails=%s)', async fails => {
+    let deleted = false;
+    const reads: Array<string | null> = [];
+    const controller = new DirectoryController(createAPIClient(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      const path = pathOf(request);
+      if (path === '/api/v1/people/directory') {
+        const cursor = new URL(request.url).searchParams.get('cursor');
+        reads.push(cursor);
+        if (deleted && fails) return Response.json({ message: 'Directory unavailable' }, { status: 503 });
+        const total = deleted ? 2 : 3;
+        return Response.json({
+          ...(cursor ? { people: [directoryPerson(9)] } : { people: [...(deleted ? [] : [directoryPerson(7)]), directoryPerson(8)], next_cursor: 'page-2' }),
+          cadence_coverage: { total, scheduled: 0, unknown: 0, no_list: total },
+        });
+      }
+      if (path === '/api/v1/people/7' && request.method === 'DELETE') { deleted = true; return new Response(null, { status: 204 }); }
+      return editableDetailResponse(path, 7);
+    }));
+    try {
+      controller.sort = 'next_due';
+      await controller.loadFirstPage();
+      await controller.loadNextPage();
+      await controller.loadSelection(7);
+      await controller.profile!.deletePerson();
+      expect(controller.rows.map(row => row.id)).toEqual([8, 9]);
+      expect(reads).toEqual(fails ? [null, 'page-2', null] : [null, 'page-2', null, 'page-2']);
+      expect(controller.cadenceCoverage?.total ?? null).toBe(fails ? null : 2);
+      expect(controller.pageError).toBe(fails ? 'Directory unavailable' : null);
+      expect(controller.pageRecovery).toBe(fails ? 'reload' : null);
+    } finally { controller.destroy(); }
   });
 });

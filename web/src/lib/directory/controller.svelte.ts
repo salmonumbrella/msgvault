@@ -396,7 +396,10 @@ export class DirectoryController {
             errors: { ...updated.errors },
           };
         },
-        onDeleted: (id) => this.removeDeletedPeople([id]),
+        onDeleted: async (id) => {
+          this.removeDeletedPerson(id);
+          await this.refreshLoadedPagesAfterSummaryWrite(id, {});
+        },
       });
       this.profile = profileController;
     } catch (cause: unknown) {
@@ -431,6 +434,7 @@ export class DirectoryController {
   private removeDeletedPerson(personID: number): void {
     this.onWrite();
     this.rows = this.rows.filter((row) => row.id !== personID);
+    this.cadenceCoverage = null;
     if (this.selectedPersonID !== personID) return;
     this.detailAbort?.abort();
     ++this.detailGeneration;
