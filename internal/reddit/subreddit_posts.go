@@ -35,10 +35,16 @@ type subredditPost struct {
 func (p subredditPost) removed() bool {
 	return p.Removed != "" || p.Selftext == "[removed]" || p.Selftext == "[deleted]"
 }
+
+// message keeps a link post's target in the body, after any selftext, so
+// search finds it.
 func (p subredditPost) message(name string) messageimport.ImportedMessage {
-	metadata := map[string]any{}
+	body := p.Selftext
 	if u, err := url.Parse(p.URL); !p.IsSelf && err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
-		metadata["outbound_url"] = p.URL
+		if strings.TrimSpace(body) != "" {
+			body += "\n\n"
+		}
+		body += p.URL
 	}
 	permalink := ""
 	if strings.HasPrefix(p.Permalink, "/r/") {
@@ -48,7 +54,7 @@ func (p subredditPost) message(name string) messageimport.ImportedMessage {
 		ExternalID: p.Name, MessageType: MessageType,
 		Conversation: messageimport.MessageImportConversation{ExternalID: name, Title: name},
 		Sender:       messageimport.MessageImportSender{Name: name, ID: name},
-		Title:        p.Title, BodyMarkdown: p.Selftext, SentAt: time.Unix(int64(p.Created), 0).UTC().Format(time.RFC3339),
-		URL: permalink, Metadata: metadata,
+		Title:        p.Title, BodyMarkdown: body, SentAt: time.Unix(int64(p.Created), 0).UTC().Format(time.RFC3339),
+		URL: permalink,
 	}
 }

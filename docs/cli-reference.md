@@ -2359,8 +2359,10 @@ Configure scheduled fetching under [`[feeds]`](configuration.md#feeds).
 ## source reddit add
 
 Not in the latest release yet. Follow public subreddits through Reddit's OAuth
-API and immediately archive up to 100 recent posts per subreddit. Configure
-the app credentials and contact under [`[reddit]`](configuration.md#reddit).
+API and immediately archive the newest 100 posts of each; re-adding a removed
+follow resumes it like [`sync`](#source-reddit-sync). A link post's body ends
+with its target URL. Configure the app credentials and contact under
+[`[reddit]`](configuration.md#reddit).
 
 ```bash
 msgvault source reddit add r/examplesub

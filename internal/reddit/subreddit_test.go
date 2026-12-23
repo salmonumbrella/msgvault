@@ -10,6 +10,8 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"sync/atomic"
 	"testing"
 )
 
@@ -22,7 +24,7 @@ func testSubredditClient(t *testing.T, handler http.HandlerFunc) *Client {
 			assert.True(t, ok)
 			assert.Equal(t, "example-reddit-app", id)
 			assert.Equal(t, "example-reddit-secret", secret)
-			require.NoError(t, r.ParseForm())
+			assert.NoError(t, r.ParseForm())
 			assert.Equal(t, "client_credentials", r.Form.Get("grant_type"))
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprint(w, `{"access_token":"example-access-token","token_type":"bearer","expires_in":3600}`)
@@ -33,7 +35,7 @@ func testSubredditClient(t *testing.T, handler http.HandlerFunc) *Client {
 		handler(w, r)
 	}))
 	t.Cleanup(server.Close)
-	client := NewClient(t.Context(), "example-reddit-app", "example-reddit-secret", "server:msgvault:test (by example@example.com)")
+	client := NewClient("example-reddit-app", "example-reddit-secret", "server:msgvault:test (by example@example.com)")
 	client.TokenURL = server.URL + "/token"
 	client.APIBase = server.URL
 	return client
@@ -107,21 +109,26 @@ func TestSubredditFollowAndResume(t *testing.T) {
 	exists, err := st.MessageExistsBatchContext(t.Context(), source.ID, []string{"t3_first"})
 	require.NoError(t, err)
 	assert.Len(t, exists, 1)
+	var body string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(
+		"SELECT mb.body_text FROM messages m JOIN message_bodies mb ON mb.message_id = m.id WHERE m.source_message_id = ?"), "t3_first").Scan(&body))
+	assert.Contains(t, body, "https://example.com/post")
 	message := examplePost("first").message("r/examplesub")
-	assert.Equal(t, "Fictional **post**", message.BodyMarkdown)
+	assert.Equal(t, "Fictional **post**\n\nhttps://example.com/post", message.BodyMarkdown)
 	assert.Equal(t, "Example post", message.Title)
 	assert.Equal(t, "https://www.reddit.com/r/examplesub/comments/first", message.URL)
-	assert.Equal(t, "https://example.com/post", message.Metadata["outbound_url"])
+	assert.Empty(t, message.Metadata)
 	assert.Equal(t, "r/examplesub", message.Sender.ID)
 	assert.Empty(t, message.Sender.Email)
 }
 func TestSubredditPagingFailureAndOverlap(t *testing.T) {
 	st := testutil.NewTestStore(t)
-	mode := "first"
-	requests := 0
+	var mode atomic.Value
+	mode.Store("first")
+	var requests atomic.Int32
 	client := testSubredditClient(t, func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		if mode == "first" {
+		requests.Add(1)
+		if mode.Load() == "first" {
 			servePosts(w, "", examplePost("old"), examplePost("older"))
 			return
 		}
@@ -129,8 +136,8 @@ func TestSubredditPagingFailureAndOverlap(t *testing.T) {
 			servePosts(w, "t3_next", examplePost("new"))
 			return
 		}
-		if mode == "fail" {
-			w.WriteHeader(400)
+		if mode.Load() == "fail" {
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		servePosts(w, "t3_unused", examplePost("middle"), examplePost("older"))
@@ -139,7 +146,7 @@ func TestSubredditPagingFailureAndOverlap(t *testing.T) {
 	registry := NewSubredditRegistry(st)
 	_, err := syncer.Follow(t.Context(), []string{"examplesub"})
 	require.NoError(t, err)
-	mode = "fail"
+	mode.Store("fail")
 	summary, err := syncer.Sync(t.Context(), nil)
 	require.Error(t, err)
 	assert.Equal(t, 1, summary.Added())
@@ -147,12 +154,12 @@ func TestSubredditPagingFailureAndOverlap(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, states[0].LastError)
 	assert.Equal(t, []string{"t3_old", "t3_older"}, states[0].Recent)
-	mode = "recover"
-	requests = 0
+	mode.Store("recover")
+	requests.Store(0)
 	summary, err = syncer.Sync(t.Context(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, summary.Added())
-	assert.Equal(t, 2, requests)
+	assert.Equal(t, int32(2), requests.Load())
 	states, err = registry.List(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, states[0].LastError)
@@ -160,28 +167,29 @@ func TestSubredditPagingFailureAndOverlap(t *testing.T) {
 }
 func TestSubredditBudget(t *testing.T) {
 	st := testutil.NewTestStore(t)
-	first := true
-	requests := 0
+	var first atomic.Bool
+	first.Store(true)
+	var requests atomic.Int32
 	client := testSubredditClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if first {
+		if first.Load() {
 			servePosts(w, "", examplePost("old"))
 			return
 		}
-		requests++
-		servePosts(w, "t3_next", examplePost(fmt.Sprintf("new%d", requests)))
+		n := requests.Add(1)
+		servePosts(w, "t3_next", examplePost(fmt.Sprintf("new%d", n)))
 	})
 	syncer := NewSubredditSyncer(st, client)
 	_, err := syncer.Follow(t.Context(), []string{"examplesub"})
 	require.NoError(t, err)
-	first = false
+	first.Store(false)
 	summary, err := syncer.Sync(t.Context(), nil)
 	require.NoError(t, err)
-	assert.Equal(t, maxPages, requests)
+	assert.Equal(t, int32(maxPages), requests.Load())
 	assert.True(t, summary.Subreddits[0].Truncated)
 }
 func TestSubredditPrivateAndRetry(t *testing.T) {
-	for _, status := range []int{403, 404, 302} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusNotFound, http.StatusFound} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			st := testutil.NewTestStore(t)
 			client := testSubredditClient(t, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Location", "https://example.test")
@@ -195,37 +203,36 @@ func TestSubredditPrivateAndRetry(t *testing.T) {
 			assert.Empty(t, states)
 		})
 	}
-	attempts := 0
+	var attempts atomic.Int32
 	client := testSubredditClient(t, func(w http.ResponseWriter, r *http.Request) {
-		attempts++
-		if attempts == 1 {
+		if attempts.Add(1) == 1 {
 			w.Header().Set("Retry-After", "0")
-			w.WriteHeader(429)
+			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
 		servePosts(w, "", examplePost("ok"))
 	})
 	_, err := client.page(t.Context(), "r/examplesub", "")
 	require.NoError(t, err)
-	assert.Equal(t, 2, attempts)
+	assert.Equal(t, int32(2), attempts.Load())
 }
 func TestSubredditCancellationAndTokenError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(401)
+		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = fmt.Fprint(w, "private response text")
 	}))
 	t.Cleanup(server.Close)
-	client := NewClient(t.Context(), "example-reddit-app", "example-reddit-secret", "example")
+	client := NewClient("example-reddit-app", "example-reddit-secret", "example")
 	client.TokenURL = server.URL
 	_, err := client.page(t.Context(), "r/examplesub", "")
-	require.ErrorContains(t, err, "credentials (HTTP 401)")
+	require.ErrorContains(t, err, "app credentials refused by Reddit (HTTP 401)")
 	assert.NotContains(t, err.Error(), "private response")
 	st := testutil.NewTestStore(t)
-	cancelFetch := false
+	var cancelFetch atomic.Bool
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	client = testSubredditClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if cancelFetch {
+		if cancelFetch.Load() {
 			cancel()
 			<-r.Context().Done()
 			return
@@ -237,7 +244,7 @@ func TestSubredditCancellationAndTokenError(t *testing.T) {
 	require.NoError(t, err)
 	before, err := NewSubredditRegistry(st).List(ctx)
 	require.NoError(t, err)
-	cancelFetch = true
+	cancelFetch.Store(true)
 	_, err = syncer.Sync(ctx, nil)
 	require.ErrorIs(t, err, context.Canceled)
 	after, err := NewSubredditRegistry(st).List(t.Context())
@@ -247,18 +254,18 @@ func TestSubredditCancellationAndTokenError(t *testing.T) {
 func TestSubredditRemovedDuringFetch(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	registry := NewSubredditRegistry(st)
-	remove := false
+	var remove atomic.Bool
 	client := testSubredditClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if remove {
+		if remove.Load() {
 			_, err := registry.Remove(t.Context(), "examplesub")
-			require.NoError(t, err)
+			assert.NoError(t, err)
 		}
 		servePosts(w, "", examplePost("old"))
 	})
 	syncer := NewSubredditSyncer(st, client)
 	_, err := syncer.Follow(t.Context(), []string{"examplesub"})
 	require.NoError(t, err)
-	remove = true
+	remove.Store(true)
 	_, err = syncer.Sync(t.Context(), nil)
 	require.NoError(t, err)
 	states, err := registry.List(t.Context())
@@ -279,8 +286,18 @@ func TestSubredditMalformedListing(t *testing.T) {
 }
 func TestSubredditEmptyFirstScan(t *testing.T) {
 	st := testutil.NewTestStore(t)
-	client := testSubredditClient(t, func(w http.ResponseWriter, r *http.Request) { servePosts(w, "") })
-	summary, err := NewSubredditSyncer(st, client).Follow(t.Context(), []string{"examplesub"})
+	var posted atomic.Bool
+	var requests atomic.Int32
+	client := testSubredditClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if posted.Load() {
+			servePosts(w, "t3_next", examplePost("new"))
+			return
+		}
+		servePosts(w, "")
+	})
+	syncer := NewSubredditSyncer(st, client)
+	summary, err := syncer.Follow(t.Context(), []string{"examplesub"})
 	require.NoError(t, err)
 	require.NoError(t, summary.Subreddits[0].Err)
 	states, err := NewSubredditRegistry(st).List(t.Context())
@@ -288,4 +305,31 @@ func TestSubredditEmptyFirstScan(t *testing.T) {
 	require.Len(t, states, 1)
 	assert.NotNil(t, states[0].CheckedAt)
 	assert.Empty(t, states[0].Recent)
+
+	// A checked follow with no earlier posts still scans only the newest page.
+	posted.Store(true)
+	requests.Store(0)
+	summary, err = syncer.Sync(t.Context(), nil)
+	require.NoError(t, err)
+	require.NoError(t, summary.Subreddits[0].Err)
+	assert.Equal(t, int32(1), requests.Load())
+	assert.Equal(t, 1, summary.Added())
+	assert.False(t, summary.Subreddits[0].Truncated)
+}
+func TestSubredditInvalidPostSkipped(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	invalid := examplePost("invalid")
+	invalid.Selftext = "Fictional \x00 post"
+	client := testSubredditClient(t, func(w http.ResponseWriter, r *http.Request) { servePosts(w, "", invalid, examplePost("good")) })
+	summary, err := NewSubredditSyncer(st, client).Follow(t.Context(), []string{"examplesub"})
+	require.NoError(t, err)
+	require.Len(t, summary.Subreddits, 1)
+	require.NoError(t, summary.Subreddits[0].Err)
+	assert.Equal(t, 1, summary.Subreddits[0].Added)
+	assert.Equal(t, 1, summary.Subreddits[0].Skipped)
+}
+func TestSubredditSelfPostBody(t *testing.T) {
+	post := examplePost("self")
+	post.IsSelf = true
+	assert.Equal(t, "Fictional **post**", post.message("r/examplesub").BodyMarkdown)
 }

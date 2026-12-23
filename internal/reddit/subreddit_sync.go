@@ -20,7 +20,6 @@ type SubredditResult struct {
 	Err                   error
 }
 type Summary struct {
-	SourceID   int64
 	Subreddits []SubredditResult
 }
 
@@ -127,7 +126,7 @@ func (s *SubredditSyncer) run(
 	}
 	syncID, err := s.store.StartSyncContext(ctx, source.ID, SourceType)
 	if err != nil {
-		return Summary{SourceID: source.ID}, fmt.Errorf("start subreddit sync: %w", err)
+		return Summary{}, fmt.Errorf("start subreddit sync: %w", err)
 	}
 	scoped := s.store.ScopedToSync(source.ID, syncID)
 	run := &subredditRun{
@@ -137,7 +136,6 @@ func (s *SubredditSyncer) run(
 		syncID:     syncID,
 		writer:     messageimport.NewWriter(scoped, source),
 		checkpoint: &store.Checkpoint{},
-		summary:    Summary{SourceID: source.ID},
 	}
 	defer func() {
 		summary = run.summary
@@ -159,7 +157,7 @@ func (s *SubredditSyncer) run(
 			retErr = errors.Join(retErr, scoped.FailSyncWithCheckpointContext(cleanup, syncID, retErr.Error(), run.checkpoint))
 			return
 		}
-		// Feeds keep their own validators, so the source has no cursor to
+		// Each subreddit keeps its own overlap, so the source has no cursor to
 		// publish; completing through the source records when it last synced.
 		if err := scoped.CompleteSyncAndPreserveSourceCursorContext(cleanup, syncID, source.ID, ""); err != nil {
 			retErr = fmt.Errorf("complete subreddit sync: %w", err)
@@ -193,17 +191,17 @@ func (r *subredditRun) subreddit(ctx context.Context, registry *SubredditRegistr
 	}()
 	after := ""
 	overlap := false
-	for pageNo := 0; pageNo < maxPages; pageNo++ {
+	for pageNo := range maxPages {
 		page, err := r.syncer.client.page(ctx, state.Name, after)
 		if err != nil {
 			result.Err = err
-			return
+			return result
 		}
 		if follow && pageNo == 0 {
 			state, err = registry.Add(ctx, state.Name)
 			if err != nil {
 				result.Err = err
-				return
+				return result
 			}
 		}
 		for i, child := range page.Data.Children {
@@ -221,27 +219,34 @@ func (r *subredditRun) subreddit(ctx context.Context, registry *SubredditRegistr
 				continue
 			}
 			wrote, err := r.writer.Write(ctx, post.message(state.Name))
+			// One post the archive can't store must not block every later scan.
+			if errors.Is(err, messageimport.ErrValidation) {
+				result.Skipped++
+				_ = r.scoped.RecordSyncRunItemContext(ctx, store.SyncRunItem{
+					SyncRunID: r.syncID, SourceMessageID: post.Name, Phase: "ingest",
+					Status: store.SyncRunItemStatusSkipped, ErrorKind: "subreddit_post_invalid", ErrorMessage: err.Error(),
+				})
+				continue
+			}
 			if err != nil {
 				result.Err = err
-				return
+				return result
 			}
 			if wrote.Created {
 				result.Added++
 				r.checkpoint.MessagesAdded++
 			}
 		}
-		if state.CheckedAt == nil {
-			return
-		}
-		if overlap {
-			return
+		// With no earlier posts to meet, the newest page is the whole scan.
+		if len(state.Recent) == 0 || overlap {
+			return result
 		}
 		if page.Data.After == "" {
-			result.Truncated = len(state.Recent) > 0
-			return
+			break
 		}
 		after = page.Data.After
 	}
+	// The listing or the page budget ended before the last scan's posts.
 	result.Truncated = true
-	return
+	return result
 }

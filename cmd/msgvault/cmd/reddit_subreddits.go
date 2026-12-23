@@ -48,7 +48,7 @@ func newSubredditCmd(action string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client = reddit.NewClient(cmd.Context(), credentials.ClientID, secret, "server:msgvault:"+Version+" (by "+credentials.Contact+")")
+			client = reddit.NewClient(credentials.ClientID, secret, "server:msgvault:"+Version+" (by "+credentials.Contact+")")
 		}
 		s, cleanup, err := openWritableStoreAndInitForIngestInvocation(cmd.Context(), state)
 		if err != nil {
@@ -63,7 +63,7 @@ func newSubredditCmd(action string) *cobra.Command {
 			}
 			all, err := cmd.Flags().GetBool("all")
 			if err != nil {
-				return err
+				return fmt.Errorf("read --all flag: %w", err)
 			}
 			shown := []reddit.SubredditState{}
 			for _, entry := range list {
@@ -72,8 +72,8 @@ func newSubredditCmd(action string) *cobra.Command {
 				}
 			}
 			if len(shown) == 0 {
-				_, err := fmt.Fprintln(cmd.OutOrStdout(), "No subreddits followed. Add one with msgvault source reddit add r/<name>.")
-				return err
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No subreddits followed. Add one with msgvault source reddit add r/<name>.")
+				return nil
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 			_, _ = fmt.Fprintln(w, "SUBREDDIT\tLAST CHECK\tSTATUS")

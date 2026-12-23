@@ -27,7 +27,7 @@ type Client struct {
 	resume                time.Time
 }
 
-func NewClient(ctx context.Context, id, secret, userAgent string) *Client {
+func NewClient(id, secret, userAgent string) *Client {
 	return &Client{TokenURL: "https://www.reddit.com/api/v1/access_token", APIBase: "https://oauth.reddit.com", HTTP: &http.Client{Timeout: 30 * time.Second}, id: id, secret: secret, userAgent: userAgent}
 }
 
@@ -37,9 +37,9 @@ type agentTransport struct {
 }
 
 func (t agentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	copy := req.Clone(req.Context())
-	copy.Header.Set("User-Agent", t.agent)
-	return t.base.RoundTrip(copy)
+	clone := req.Clone(req.Context())
+	clone.Header.Set("User-Agent", t.agent)
+	return t.base.RoundTrip(clone)
 }
 func (c *Client) page(ctx context.Context, name, after string) (listing, error) {
 	var page listing
@@ -61,9 +61,9 @@ func (c *Client) page(ctx context.Context, name, after string) (listing, error) 
 		}
 		var refused *oauth2.RetrieveError
 		if errors.As(err, &refused) && refused.Response != nil {
-			return page, fmt.Errorf("Reddit refused the app credentials (HTTP %d)", refused.Response.StatusCode)
+			return page, fmt.Errorf("app credentials refused by Reddit (HTTP %d)", refused.Response.StatusCode)
 		}
-		return page, errors.New("Reddit app token request failed")
+		return page, errors.New("app token request to Reddit failed")
 	}
 	if delay := time.Until(c.resume); delay > 0 {
 		timer := time.NewTimer(delay)
@@ -90,25 +90,27 @@ func (c *Client) page(ctx context.Context, name, after string) (listing, error) 
 				if e1 == nil && remaining < 1 {
 					c.resume = time.Now().Add(delay)
 				}
-				if res.StatusCode == 429 && res.Header.Get("Retry-After") == "" {
+				if res.StatusCode == http.StatusTooManyRequests && res.Header.Get("Retry-After") == "" {
 					res.Header.Set("Retry-After", strconv.Itoa(int(math.Ceil(delay.Seconds()))))
 				}
 			}
 		}
 		return res, err
-	}, func(res *http.Response) bool { return res.StatusCode == 429 || res.StatusCode >= 500 })
+	}, func(res *http.Response) bool {
+		return res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500
+	})
 	if err != nil {
 		if ctx.Err() != nil {
 			return page, ctx.Err()
 		}
-		return page, errors.New("Reddit listing request failed")
+		return page, errors.New("listing request to Reddit failed")
 	}
 	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode == 403 || response.StatusCode == 404 || response.StatusCode >= 300 && response.StatusCode < 400 {
+	if response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusNotFound || response.StatusCode >= 300 && response.StatusCode < 400 {
 		return page, fmt.Errorf("%s is private, banned or does not exist", name)
 	}
-	if response.StatusCode != 200 {
-		return page, fmt.Errorf("Reddit listing HTTP %d", response.StatusCode)
+	if response.StatusCode != http.StatusOK {
+		return page, fmt.Errorf("listing from Reddit failed (HTTP %d)", response.StatusCode)
 	}
 	const bound = 32 << 20
 	raw, err := io.ReadAll(io.LimitReader(response.Body, bound+1))
@@ -116,7 +118,7 @@ func (c *Client) page(ctx context.Context, name, after string) (listing, error) 
 		return page, errors.New("read Reddit listing")
 	}
 	if len(raw) > bound {
-		return page, errors.New("Reddit listing exceeds size limit")
+		return page, errors.New("listing from Reddit exceeds size limit")
 	}
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return page, errors.New("invalid Reddit listing JSON")

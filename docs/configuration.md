@@ -2344,9 +2344,10 @@ msgvault reads `MSGVAULT_REDDIT_CLIENT_SECRET` from the daemon environment.
 Missing credentials fail before a network request. No schedule is configured
 in this section; use [`source reddit sync`](cli-reference.md#source-reddit-sync).
 
-Visibly removed posts are skipped when imported. Later deletions are not yet
-reconciled, and removing a follow keeps its archived posts. Bounded scans do
-not promise a complete history.
+Visibly removed posts, and posts the archive can't store, are skipped when
+imported; a link post keeps its target URL in the body. Later deletions are not
+yet reconciled, and removing a follow keeps its archived posts. Bounded scans
+do not promise a complete history.
 
 ### `[[chatwoot]]` {#chatwoot}
 
