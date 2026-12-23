@@ -250,13 +250,12 @@ func (s Service) Unlink(ctx context.Context, personID int64, taskID string) (Ite
 	if len(links) == 0 {
 		return item, nil
 	}
-	patch := make(map[string]any, len(links))
+	metadata := task.Metadata
 	for _, key := range links {
-		patch[key] = nil
-	}
-	task, err = s.Tasks.MutateMetadata(ctx, s.Project, task.UID, task.Revision, patch)
-	if err != nil {
-		return Item{}, err
+		task, err = s.Tasks.MutateMetadataKey(ctx, s.Project, task.UID, key, metadata[key], nil)
+		if err != nil {
+			return Item{}, err
+		}
 	}
 	return itemFromTask(task)
 }

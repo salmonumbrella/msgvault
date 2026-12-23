@@ -21,6 +21,17 @@ func (p integrationPeople) ListPersonUIDsContext(_ context.Context, id int64) ([
 	return append([]string(nil), p[id]...), nil
 }
 
+type editAfterRead struct{ TaskClient }
+
+func (c editAfterRead) GetTask(ctx context.Context, project, taskID string) (taskclient.KataTask, error) {
+	task, err := c.TaskClient.GetTask(ctx, project, taskID)
+	if err != nil {
+		return task, err
+	}
+	_, err = c.MutateMetadataKey(ctx, project, task.UID, "external.key", nil, "kept")
+	return task, err
+}
+
 func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 	t.Parallel()
 	native := katatest.NewHosted(t, "msgvault")
@@ -129,13 +140,16 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		assert.Equal("person-a", listed.PersonUID)
 		assert.Equal([]string{"person-a", "retired-person-a"}, listed.PersonUIDs)
 		assert.False(listed.Truncated)
-		_, err = agenda.Unlink(t.Context(), 1, alias.UID)
+		unlinker := agenda
+		unlinker.Tasks = editAfterRead{client}
+		_, err = unlinker.Unlink(t.Context(), 1, alias.UID)
 		require.NoError(err)
 		direct, err := client.GetTask(t.Context(), "msgvault", alias.UID)
 		require.NoError(err)
 		assert.NotContains(direct.Metadata, PersonMetadataKey)
 		assert.NotContains(direct.Metadata, "msgvault.person.person-a")
 		assert.Equal("someone", direct.Metadata["waiting.for"])
+		assert.Equal("kept", direct.Metadata["external.key"])
 	})
 
 	t.Run("malformed additional link", func(t *testing.T) {
