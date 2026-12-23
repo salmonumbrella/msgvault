@@ -1396,8 +1396,7 @@ func TestMeetingDetailNavigationRecomputesFindMatches(t *testing.T) {
 
 func TestModeKeyReachesMeetings(t *testing.T) {
 	t.Run("skips unavailable texts", func(t *testing.T) {
-		model := NewBuilder().Build()
-		model.textEngine = nil
+		model := New(query.NewSQLiteEngine(nil), Options{DisableTexts: true})
 
 		updated, _, handled := model.handleGlobalKeys(tea.KeyPressMsg{Code: 'm', Text: "m"})
 

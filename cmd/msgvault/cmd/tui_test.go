@@ -217,15 +217,16 @@ func TestTUISemanticSearcherFollowsIndexScope(t *testing.T) {
 // health-endpoint failures all stay silent.
 func TestAnalyticsCacheNotice(t *testing.T) {
 	tests := []struct {
-		name       string
-		mode       string
-		statusCode int
-		wantNotice bool
+		name             string
+		mode             string
+		statusCode       int
+		wantNotice       bool
+		wantDisableTexts bool
 	}{
 		{name: "sql fallback warns", mode: api.AnalyticsModeSQLFallback, statusCode: http.StatusOK, wantNotice: true},
 		{name: "duckdb is silent", mode: api.AnalyticsModeDuckDB, statusCode: http.StatusOK},
 		{name: "deliberate sql is silent", mode: api.AnalyticsModeSQL, statusCode: http.StatusOK},
-		{name: "postgres is silent", mode: api.AnalyticsModePostgres, statusCode: http.StatusOK},
+		{name: "postgres is silent", mode: api.AnalyticsModePostgres, statusCode: http.StatusOK, wantDisableTexts: true},
 		{name: "older daemon without field is silent", statusCode: http.StatusOK},
 		{name: "health error is silent", statusCode: http.StatusInternalServerError},
 	}
@@ -250,7 +251,8 @@ func TestAnalyticsCacheNotice(t *testing.T) {
 			client, err := daemonclient.New(daemonclient.Config{URL: srv.URL, AllowInsecure: true})
 			require.NoError(t, err, "daemonclient.New")
 
-			notice := analyticsCacheNotice(t.Context(), client)
+			notice, disableTexts := tuiAnalyticsSettings(t.Context(), client)
+			assert.Equal(t, tt.wantDisableTexts, disableTexts)
 			if tt.wantNotice {
 				assert.Contains(t, notice, "msgvault build-cache")
 			} else {
@@ -281,7 +283,8 @@ func TestAnalyticsCacheNoticeClearsAfterBackgroundSwap(t *testing.T) {
 
 	client, err := daemonclient.New(daemonclient.Config{URL: srv.URL, AllowInsecure: true})
 	require.NoError(err, "daemonclient.New")
-	assert.NotEmpty(analyticsCacheNotice(t.Context(), client),
+	notice, _ := tuiAnalyticsSettings(t.Context(), client)
+	assert.NotEmpty(notice,
 		"launch during initialization must show the live-SQL notice")
 
 	ctx, cancel := context.WithCancel(t.Context())

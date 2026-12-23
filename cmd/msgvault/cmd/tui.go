@@ -97,12 +97,9 @@ HTTP Mode:
 			fmt.Printf("Connected to remote: %s\n", currentCfg.Remote.URL)
 		}
 
-		// The shipped daemon engine provides Texts directly. People uses the
-		// focused wrapper because Engine.Search has a different query contract.
-		var textEngine query.TextEngine = backend.engine
 		peopleBackend := tuiPeopleBackend(backend.client, backend.engine)
 
-		notice := analyticsCacheNotice(cmd.Context(), backend.client)
+		notice, disableTexts := tuiAnalyticsSettings(cmd.Context(), backend.client)
 		if notice != "" {
 			fmt.Println(notice)
 		}
@@ -117,7 +114,7 @@ HTTP Mode:
 			ExportDir:             currentCfg.ExportDir(),
 			Version:               Version,
 			Distribution:          Distribution,
-			TextEngine:            textEngine,
+			DisableTexts:          disableTexts,
 			PeopleBackend:         peopleBackend,
 			LocalTimezone:         localTimezone,
 			Timeline:              tuiTimelineBackend(cmd.Context(), backend.client),
@@ -270,17 +267,13 @@ const (
 	analyticsCacheFallbackNotice        = "Aggregate views are using live SQL while the analytics cache initializes or because no usable cache is available; they may load slowly. If this continues, run 'msgvault build-cache', then restart the daemon."
 )
 
-// analyticsCacheNotice asks the daemon which analytics engine currently
-// serves requests (GET /health, no cache scans or archive access). Deliberate
-// live SQL (engine = "sql", PostgreSQL) reports a different mode and stays
-// silent, as do daemons predating the field. Best-effort: errors return an
-// empty notice rather than blocking launch.
-func analyticsCacheNotice(ctx context.Context, client *daemonclient.Client) string {
-	mode, err := currentAnalyticsMode(ctx, client)
-	if err != nil || mode != api.AnalyticsModeSQLFallback {
-		return ""
+// Older daemons and failed health checks leave Texts available.
+func tuiAnalyticsSettings(ctx context.Context, client *daemonclient.Client) (notice string, disableTexts bool) {
+	mode, _ := currentAnalyticsMode(ctx, client)
+	if mode == api.AnalyticsModeSQLFallback {
+		notice = analyticsCacheFallbackNotice
 	}
-	return analyticsCacheFallbackNotice
+	return notice, mode == api.AnalyticsModePostgres
 }
 
 func currentAnalyticsMode(ctx context.Context, client *daemonclient.Client) (string, error) {
