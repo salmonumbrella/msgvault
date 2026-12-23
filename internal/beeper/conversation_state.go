@@ -44,18 +44,31 @@ func (i *Importer) RefreshConversationState(ctx context.Context, accounts []*sto
 	seen := map[string]store.ProviderConversationObservation{}
 	members := map[string]bool{}
 	requestCtx, cancel := opts.requestContext(ctx)
-	scanErr := i.client.AllChats(requestCtx, SearchChatsParams{AccountID: account}, func(chat Chat) error {
-		seen[chat.ID] = chat.Observation()
-		if chat.Merge != nil {
-			for _, id := range chat.Merge.ChatIDs {
-				members[id] = true
+	params := SearchChatsParams{AccountID: account}
+	var scanErr error
+	for {
+		page, err := i.client.SearchChats(requestCtx, params)
+		if err != nil {
+			scanErr = err
+			break
+		}
+		for _, chat := range page.Items {
+			seen[chat.ID] = chat.Observation()
+			if chat.Merge != nil {
+				for _, id := range chat.Merge.ChatIDs {
+					members[id] = true
+				}
 			}
 		}
-		if opts.stopRequested() {
-			return errBeeperEnumerationStopped
+		if !page.HasMore || page.OldestCursor == "" {
+			break
 		}
-		return nil
-	})
+		if opts.stopRequested() {
+			scanErr = errBeeperEnumerationStopped
+			break
+		}
+		params.Cursor = page.OldestCursor
+	}
 	cancel()
 	gone := map[string]bool{}
 	if scanErr == nil {

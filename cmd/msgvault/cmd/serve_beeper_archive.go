@@ -62,17 +62,19 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 	if change.DryRun {
 		return result, nil
 	}
-	if result.Changed {
-		if err := client.ArchiveChat(ctx, chatID, *change.Archived); err != nil {
-			if writeErr, ok := errors.AsType[*beeper.ArchiveWriteError](err); ok &&
-				writeErr.Status >= http.StatusBadRequest && writeErr.Status < http.StatusInternalServerError &&
-				writeErr.Status != http.StatusRequestTimeout && writeErr.Status != http.StatusTooManyRequests {
-				return nil, emailtags.Failure("provider_write_failed", "Beeper rejected the archive request", nil, err)
-			}
-			return nil, emailtags.Failure("remote_unknown", "Beeper archive outcome is unknown; retry the desired state", nil, err)
-		}
+	if !result.Changed {
+		result.Verified = true
+		return result, nil
 	}
-	// Serialize the observation with its save, even when no write was needed.
+	if err := client.ArchiveChat(ctx, chatID, *change.Archived); err != nil {
+		if writeErr, ok := errors.AsType[*beeper.ArchiveWriteError](err); ok &&
+			writeErr.Status >= http.StatusBadRequest && writeErr.Status < http.StatusInternalServerError &&
+			writeErr.Status != http.StatusRequestTimeout && writeErr.Status != http.StatusTooManyRequests {
+			return nil, emailtags.Failure("provider_write_failed", "Beeper rejected the archive request", nil, err)
+		}
+		return nil, emailtags.Failure("remote_unknown", "Beeper archive outcome is unknown; retry the desired state", nil, err)
+	}
+	// Serialize the read-back with its save.
 	save := a.config.Beeper.AccountIncluded(source.Identifier) && !source.HistoryOnly && source.MergedIntoSourceID == 0
 	if save && acquireWrite != nil {
 		release, err := acquireWrite(ctx)

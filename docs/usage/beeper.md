@@ -519,7 +519,9 @@ reserves 45 seconds of the three-minute run for Beeper requests. If the
 listing stops early, completed pages are saved and the next check starts
 at page one. Chats near the end of a long listing can stay stale.
 
-After a whole-chat archive or unarchive, msgvault saves the verified state
+If the chat is already in the requested state, msgvault confirms it with one
+read and leaves local state for the next sync. When a whole-chat archive
+or unarchive changes Beeper, msgvault saves the verified state
 unless the account is excluded or paused, the archive is busy, or saving
 fails. A successful Beeper action still succeeds in those cases.
 

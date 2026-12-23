@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,13 +33,13 @@ func TestBeeperArchive(t *testing.T) {
 		writes                                                                                         int
 	}{
 		{name: "gate busy", writes: 1, desired: true, whole: true, busy: true},
-		{name: "gate busy for local correction", before: true, desired: true, whole: true, busy: true},
+		{name: "already archived with busy gate", before: true, desired: true, whole: true, busy: true},
 		{name: "archive", desired: true, whole: true, writes: 1},
 		{name: "local failure after verification", desired: true, whole: true, failLocal: true, writes: 1},
 		{name: "paused account", desired: true, whole: true, paused: true, writes: 1},
 		{name: "history only account", desired: true, whole: true, historyOnly: true, writes: 1},
 		{name: "excluded account", desired: true, whole: true, excluded: true, writes: 1},
-		{name: "excluded local correction", before: true, desired: true, whole: true, excluded: true},
+		{name: "already archived on excluded account", before: true, desired: true, whole: true, excluded: true},
 		{name: "archive during sync", desired: true, whole: true, syncActive: true, writes: 1},
 		{name: "unarchive", before: true, whole: true, writes: 1},
 		{name: "already archived", before: true, desired: true, whole: true},
@@ -168,7 +169,7 @@ func TestBeeperArchive(t *testing.T) {
 				}
 				return func() { releases++ }, nil
 			})
-			if tc.dry || (tc.wantCode != "" && tc.wantCode != "remote_unknown") || tc.excluded || tc.historyOnly {
+			if tc.before == tc.desired || tc.dry || (tc.wantCode != "" && tc.wantCode != "remote_unknown") || tc.excluded || tc.historyOnly {
 				assertions.Zero(gates)
 			} else {
 				assertions.Equal(1, gates)
@@ -181,7 +182,7 @@ func TestBeeperArchive(t *testing.T) {
 			}
 			var saved bool
 			saveErr := st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT is_archived FROM provider_conversation_observations WHERE conversation_id=?"), conv).Scan(&saved)
-			if tc.dry || tc.busy || tc.failLocal || tc.paused || tc.historyOnly || tc.excluded || tc.wantCode != "" {
+			if tc.before == tc.desired || tc.dry || tc.busy || tc.failLocal || tc.paused || tc.historyOnly || tc.excluded || tc.wantCode != "" {
 				assertions.Zero(refreshes)
 				requirements.ErrorIs(saveErr, sql.ErrNoRows)
 			} else {
@@ -203,7 +204,9 @@ func TestBeeperArchive(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			assertions.Equal(tc.writes, writes)
-			if gates > 0 {
+			if tc.before == tc.desired {
+				assertions.Equal(1, reads)
+			} else if gates > 0 {
 				assertions.Equal(2, reads)
 			}
 			if tc.restricted || tc.wrongSource || tc.mergedSource || !tc.whole {
@@ -248,11 +251,17 @@ func TestBeeperArchivePublishesVerifiedState(t *testing.T) {
 	}
 	check("inbox")
 
-	// Beeper already archived this read chat. Only local state needs repair.
+	var archived atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			assert.Equal(t, "/v1/chats/quiet/archive", r.URL.Path)
+			archived.Store(true)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, "/v1/chats/quiet", r.URL.Path)
-		_, _ = w.Write([]byte(`{"id":"quiet","accountID":"fixture","isArchived":true,"unreadCount":0}`))
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"id": "quiet", "accountID": "fixture", "isArchived": archived.Load(), "unreadCount": 0}))
 	}))
 	t.Cleanup(server.Close)
 	cfg.Beeper.URL = server.URL
@@ -268,8 +277,8 @@ func TestBeeperArchivePublishesVerifiedState(t *testing.T) {
 		result, err := adapter.ArchiveMessage(ctx, id, emailtags.ArchiveChange{Archived: new(true), WholeChat: true}, nil, nil)
 		require.NoError(t, err)
 		assert.True(t, result.Verified)
-		assert.False(t, result.Changed)
-		assert.Equal(t, n+1, refreshes)
+		assert.Equal(t, n == 0, result.Changed)
+		assert.Equal(t, 1, refreshes)
 		check("outside")
 	}
 }

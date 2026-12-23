@@ -125,7 +125,7 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 			st := testutil.NewTestStore(t)
 			src, err := st.GetOrCreateSource("beeper", "one")
 			require.NoError(t, err)
-			for _, id := range []string{"quiet", "absent"} {
+			for _, id := range []string{"quiet", "second", "absent"} {
 				_, err = st.EnsureConversation(ctx, src.ID, id, id)
 				require.NoError(t, err)
 			}
@@ -145,14 +145,15 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				writeJSON(t, w, map[string]any{"items": []map[string]any{{"id": "quiet", "unreadCount": 4}}, "hasMore": true, "oldestCursor": "next"})
+				writeJSON(t, w, map[string]any{"items": []map[string]any{{"id": "quiet", "unreadCount": 4}, {"id": "second"}}, "hasMore": true, "oldestCursor": "next"})
 			}))
 			t.Cleanup(srv.Close)
 			imp := NewImporter(st, NewClient(srv.URL, testToken, 10000))
 			opts := ImportOptions{}
-			if reason == "capped" {
+			switch reason {
+			case "capped":
 				opts.StopAt = time.Now().Add(time.Second)
-			} else if reason == "yielded" {
+			case "yielded":
 				checks := 0
 				opts.ShouldStop = func() bool { checks++; return checks > 1 }
 			}
@@ -163,7 +164,7 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 			}
 			ids, err := st.SourceConversationObservationsContext(ctx, src.ID)
 			require.NoError(t, err)
-			assert.Equal(t, map[string]bool{"absent": true, "quiet": true}, ids)
+			assert.Equal(t, map[string]bool{"absent": true, "quiet": true, "second": true}, ids)
 		})
 	}
 }
