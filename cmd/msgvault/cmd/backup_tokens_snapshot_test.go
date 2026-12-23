@@ -44,11 +44,6 @@ func backupTokenFixture(t *testing.T) (*config.Config, string, string) {
 	return cfg, dbPath, attachments
 }
 
-func createBackupTokenSnapshot(t *testing.T, cfg *config.Config, dbPath, attachments string) *backup.Repo {
-	t.Helper()
-	return createSelectedTokenSnapshot(t, cfg, dbPath, attachments, selectBackupTokens(t, cfg))
-}
-
 func selectBackupTokens(t *testing.T, cfg *config.Config) backup.ExtrasSpec {
 	t.Helper()
 	oldInclude, oldConfig, oldPlain := backupCreateIncludeTokens, backupCreateIncludeConfig, backupCreateAllowPlaintextSecrets
