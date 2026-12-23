@@ -79,48 +79,44 @@ func earliestFirstContactTx(ctx context.Context, tx *loggedTx, personID int64) (
 	return event, refKind, err
 }
 
-// These sources do not archive independently dated reactions by actor.
-const withoutDatedReactions = `'x_archive','telegram','telegram_sync','facebook_messenger','instagram_export',
- 'facebook_comments','instagram_comments','instagram_mentions','facebook_messages','instagram_messages',
- 'tiktok_export','linkedin_export','reddit','slack','slackdump','discord','beeper','google_chat','line','signal_export','imazing_csv'`
+// Keep the predicate identical to idx_messages_undated on both backends.
+const undatedMessageSQL = `COALESCE(NULLIF(sent_at, '0001-01-01 00:00:00+00:00'), NULLIF(received_at, '0001-01-01 00:00:00+00:00'), NULLIF(internal_date, '0001-01-01 00:00:00+00:00')) IS NULL`
 
-// Match actual participants before checking message eligibility. Roster membership
-// alone says nothing about whether a person appeared in the archive.
 func (s *Store) firstSeenGapsTx(ctx context.Context, tx *loggedTx, state *ContactState) error {
 	status := "m.metadata ->> 'status'"
 	if s.dialect.DriverName() != postgresDriverName {
 		status = "CASE WHEN json_valid(m.metadata) THEN " + status + " END"
 	}
 	rows, err := tx.QueryContext(ctx, `WITH linked AS (SELECT participant_id FROM person_participants WHERE person_id = ?),
- appearances AS (
- SELECT message_id, TRUE AS reaction, created_at AS reacted_at FROM reactions WHERE removed_at IS NULL AND participant_id IN (SELECT participant_id FROM linked)
- UNION ALL SELECT id, FALSE, NULL FROM messages WHERE sender_id IN (SELECT participant_id FROM linked)
- UNION ALL SELECT message_id, FALSE, NULL FROM message_recipients WHERE participant_id IN (SELECT participant_id FROM linked)
+ gaps AS MATERIALIZED (
+ SELECT id AS message_id FROM messages
+ WHERE `+undatedMessageSQL+`
+ AND (sender_id IN (SELECT participant_id FROM linked) OR EXISTS (
+   SELECT 1 FROM message_recipients mr WHERE mr.message_id=messages.id AND mr.participant_id IN (SELECT participant_id FROM linked)))
+ UNION ALL
+ SELECT r.message_id FROM reactions r JOIN messages m ON m.id=r.message_id
+ WHERE r.removed_at IS NULL AND r.participant_id IN (SELECT participant_id FROM linked)
+ AND (r.created_at IS NULL OR r.created_at <= COALESCE(m.sent_at,m.received_at,m.internal_date) OR `+undatedMessageSQL+`)
  )
- SELECT src.source_type, MAX(CASE WHEN src.source_type IN (`+withoutDatedReactions+`) THEN 1 ELSE 0 END),
- MAX(CASE WHEN (a.reaction AND (a.reacted_at IS NULL OR a.reacted_at <= COALESCE(m.sent_at,m.received_at,m.internal_date)))
- OR COALESCE(NULLIF(m.sent_at, ?), NULLIF(m.received_at, ?), NULLIF(m.internal_date, ?)) IS NULL THEN 1 ELSE 0 END)
- FROM appearances a JOIN messages m ON m.id=a.message_id JOIN sources src ON src.id=m.source_id
+ SELECT source_type, 'dated_reactions_unavailable' AS kind FROM sources
+ WHERE source_type NOT IN ('apple_messages','inline','matrix','signal','teams','whatsapp')
+ UNION
+ SELECT src.source_type, 'undated_events'
+ FROM gaps g JOIN messages m ON m.id=g.message_id JOIN sources src ON src.id=m.source_id
  WHERE `+LiveMessagesWhere("m", true)+` AND `+FullMessageWhere("m")+` AND NOT `+s.activityUnsentSQL()+`
  AND NOT `+calevent.EmailInviteSQL("m.message_type", "src.source_type", "EXISTS (SELECT 1 FROM source_merge_archive_only_messages a WHERE a.message_id = m.id)")+`
  AND NOT (COALESCE(m.message_type,'')='calendar_event' AND LOWER(TRIM(COALESCE(`+status+`,'')))='cancelled')
- GROUP BY src.source_type ORDER BY src.source_type`, state.PersonID, time.Time{}, time.Time{}, time.Time{})
+ ORDER BY 1, 2`, state.PersonID)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var source string
-		var unavailable, undated int
-		if err := rows.Scan(&source, &unavailable, &undated); err != nil {
+		var gap FirstSeenGap
+		if err := rows.Scan(&gap.SourceType, &gap.Kind); err != nil {
 			return err
 		}
-		if unavailable != 0 {
-			state.FirstSeenGaps = append(state.FirstSeenGaps, FirstSeenGap{SourceType: source, Kind: "dated_reactions_unavailable"})
-		}
-		if undated != 0 {
-			state.FirstSeenGaps = append(state.FirstSeenGaps, FirstSeenGap{SourceType: source, Kind: "undated_events"})
-		}
+		state.FirstSeenGaps = append(state.FirstSeenGaps, gap)
 	}
 	return rows.Err()
 }
@@ -140,8 +136,10 @@ func (s *Store) populateFirstContactTx(ctx context.Context, tx *loggedTx, state 
 	var reactedAt time.Time
 	err = tx.QueryRowContext(ctx, `SELECT r.message_id,r.participant_id,r.created_at FROM person_participants pp
  JOIN reactions r ON r.participant_id=pp.participant_id JOIN messages m ON m.id=r.message_id
+ JOIN sources src ON src.id=m.source_id
  WHERE pp.person_id=? AND r.removed_at IS NULL AND r.created_at > COALESCE(m.sent_at,m.received_at,m.internal_date)
  AND `+LiveMessagesWhere("m", true)+` AND `+FullMessageWhere("m")+`
+ AND NOT `+s.activityUnsentSQL()+`
  AND NOT EXISTS (SELECT 1 FROM person_participants own WHERE own.person_id=? AND own.participant_id IN (`+OwnerParticipantIDsSQL()+`))
  ORDER BY r.created_at,r.id LIMIT 1`, state.PersonID, state.PersonID).Scan(&reactionID, &actor, &reactedAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

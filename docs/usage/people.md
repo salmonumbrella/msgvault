@@ -202,10 +202,8 @@ the same fields; failed history reads still return the person. The Web UI and TU
 
 A reaction from a linked account can establish first appearance without
 adding a direct contact or interaction. Its timestamp must be later than the
-message it belongs to. This excludes copied message dates and reactions
-recorded in the same second. Identical reactions from the same account on
-the same message with the same emoji count once, using the first archived
-copy's date until every copy is removed.
+message it belongs to. An exact tie is excluded, but a later fraction of
+the same second counts. A replacement snapshot can update a reaction’s date.
 
 `first_seen_evidence` identifies the message, meeting, or reaction, its source,
 conversation type, direction, date precision, and the linked participant ID.
@@ -213,10 +211,12 @@ For reactions, `first_seen_ref` points to the message. Reactions to your
 messages are inbound. Other reactions are observed.
 
 This date describes your archive and cannot establish when you first met.
-Even without a date, `first_seen_gaps` can list source types with events
-that lack a usable time (`undated_events`) or without independently dated
-reactions (`dated_reactions_unavailable`). Missing public likes cannot be
-recovered by linking an account.
+`first_seen_gaps` lists source types where this person has events without
+a usable time (`undated_events`). It also lists every source type in your
+archive that lacks independently dated reactions (`dated_reactions_unavailable`),
+even if the person has no messages there. Apple WhatsApp imports have no
+reactions but share the Android source type, so this gap goes unreported.
+Linking an account cannot recover missing public likes.
 
 After an import, first appearance reflects new messages once the activity
 projection catches up, and results marked `stale` are provisional. See

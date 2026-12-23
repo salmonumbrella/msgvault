@@ -3720,7 +3720,9 @@ func TestFirstSeenReaction(t *testing.T) {
 		})
 	}
 	exec("UPDATE reactions SET created_at=? WHERE message_id=?", earlier, id)
-	exec("UPDATE messages SET deleted_from_source_at=? WHERE id=?", feb, id)
+	exec("UPDATE messages SET is_sent=FALSE WHERE id=?", id)
+	assert.Equal(t, &feb, read().FirstSeenAt)
+	exec("UPDATE messages SET is_sent=TRUE, deleted_from_source_at=? WHERE id=?", feb, id)
 	assert.Equal(t, &feb, read().FirstSeenAt)
 	exec("INSERT INTO conversation_policy(conversation_id,effective_tier) VALUES (?, 'cold') ON CONFLICT(conversation_id) DO UPDATE SET effective_tier='cold'", conv)
 	assert.Nil(t, read().FirstSeenAt)
@@ -3761,10 +3763,15 @@ func TestFirstSeenGapsWithoutAppearance(t *testing.T) {
 	f := storetest.New(t)
 	ctx := t.Context()
 	req := require.New(t)
-	_, err := activityExec(ctx, f.Store, "UPDATE sources SET source_type='x_archive' WHERE id=?", f.Source.ID)
-	req.NoError(err)
 	actor := f.EnsureParticipant("actor@example.test", "Actor", "example.test")
 	person, _, err := f.Store.CreatePersonFromParticipant(actor)
+	req.NoError(err)
+	_, err = activityExec(ctx, f.Store, "UPDATE sources SET source_type='weechat' WHERE id=?", f.Source.ID)
+	req.NoError(err)
+	before, err := f.Store.ContactStateContext(ctx, person.ID, time.Now())
+	req.NoError(err)
+	assert.Equal(t, []store.FirstSeenGap{{SourceType: "weechat", Kind: "dated_reactions_unavailable"}}, before.FirstSeenGaps)
+	_, err = activityExec(ctx, f.Store, "UPDATE sources SET source_type='x_archive' WHERE id=?", f.Source.ID)
 	req.NoError(err)
 	msg := f.NewMessage().Build()
 	msg.SenderID = sql.NullInt64{Int64: actor, Valid: true}
@@ -3774,6 +3781,11 @@ func TestFirstSeenGapsWithoutAppearance(t *testing.T) {
 	req.NoError(err)
 	assert.Nil(t, state.FirstSeenAt)
 	assert.Equal(t, []store.FirstSeenGap{{SourceType: "x_archive", Kind: "dated_reactions_unavailable"}, {SourceType: "x_archive", Kind: "undated_events"}}, state.FirstSeenGaps)
+	_, err = activityExec(ctx, f.Store, "UPDATE messages SET sent_at=? WHERE sender_id=?", time.Time{}, actor)
+	req.NoError(err)
+	zero, err := f.Store.ContactStateContext(ctx, person.ID, time.Now())
+	req.NoError(err)
+	assert.Equal(t, state.FirstSeenGaps, zero.FirstSeenGaps)
 }
 
 func TestFirstSeenPublicComment(t *testing.T) {
