@@ -104,7 +104,10 @@ func (a *storeAPIAdapter) messageTags(ctx context.Context, id int64, change *ema
 	if result != nil {
 		result.MessageID, result.SourceID = id, target.SourceID
 	}
-	if err != nil || replay {
+	if replay {
+		defer func() { result.AvailableTags = nil }()
+	}
+	if err != nil {
 		return result, err
 	}
 	evidenceCtx, cancel := localDraftEvidenceContext(ctx)

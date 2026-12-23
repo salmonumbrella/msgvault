@@ -462,3 +462,5 @@ func (s *Store) ApplyAcceptedIdentityMatchSnapshotForTest(ctx context.Context, c
 	_, _, _, err := s.applyAcceptedIdentityMatchCandidateContext(ctx, candidate, actor) //nolint:dogsled // This helper exposes only the error.
 	return err
 }
+
+var EnqueueProviderActionForTest = (*Store).enqueueProviderAction

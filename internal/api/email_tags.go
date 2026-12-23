@@ -60,12 +60,6 @@ func (s *Server) handleMessageTags(w http.ResponseWriter, r *http.Request) {
 		if !decodeEntityRequest(w, r, change, "message tags") {
 			return
 		}
-		if change.ActionKey != "" {
-			if err := emailtags.ValidateActionKey(change.ActionKey); err != nil {
-				s.writeEmailTagError(w, err)
-				return
-			}
-		}
 		mailbox = change.Mailbox
 	}
 	result, err := backend.MessageTags(r.Context(), id, change, mailbox, s.beginMutation("native email tag change"))

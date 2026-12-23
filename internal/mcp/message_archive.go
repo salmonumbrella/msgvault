@@ -16,7 +16,7 @@ type MessageArchiveBackend interface {
 func messageArchiveDefinition() toolDefinition {
 	result, failure := outputSchemaFor[emailtags.ArchiveResult](), outputSchemaFor[emailtags.MessageTagError]()
 	result.Schema, failure.Schema = "", ""
-	definition := writeDefinition(ToolArchiveMessage, "Set a Gmail message's archive state, or archive its entire Beeper chat with whole_chat=true. Beeper requires a source-wide grant without incoming sender restrictions. archived=false restores the inbox. Other providers return archive_unsupported. dry_run previews without writing. Repeat with the same action_key to retry safely.", closedObject(map[string]*jsonschema.Schema{
+	definition := writeDefinition(ToolArchiveMessage, "Set a Gmail message's archive state, or archive its entire Beeper chat with whole_chat=true. Beeper requires a source-wide grant without incoming sender restrictions. archived=false restores the inbox. Other providers return archive_unsupported. dry_run previews without writing. The server generates an action_key if omitted for email writes. Supply your own key to retry after a lost response.", closedObject(map[string]*jsonschema.Schema{
 		"action_key":     stringSchema("Optional action key, 1–128 printable ASCII characters without spaces"),
 		"whole_chat":     booleanSchema("Required for Beeper: affects the entire chat"),
 		toolArgMessageID: safeIDSchema("Archived message ID"), "archived": booleanSchema("Desired archive state"), "dry_run": booleanSchema("Preview without writing"),

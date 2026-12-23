@@ -57,6 +57,12 @@ func TestDaemonMessageTagsMicrosoftSharedPath(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			for _, category := range body.Categories {
+				if category == "Rejected" {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+			}
 			tags = body.Categories
 		}
 		assert.NoError(json.MarshalWrite(w, map[string]any{"id": "immutable-1", "categories": tags, "@odata.etag": `W/"v1"`}))
@@ -95,11 +101,16 @@ func TestDaemonMessageTagsMicrosoftSharedPath(t *testing.T) {
 	assert.Equal("applied", recovered.Receipt.Status)
 	assert.Equal(applied.Receipt.Attempts, recovered.Receipt.Attempts)
 	assert.Equal(count, writes.Load())
+	_, err = a.MessageTags(t.Context(), mid, &emailtags.MessageTagChange{Add: []string{"Rejected"}}, "", nil)
+	require.ErrorAs(err, &failure)
+	require.Equal("invalid_tag", failure.Code)
+	require.NotNil(failure.Receipt)
+	assert.Equal(emailtags.StatusFailed, failure.Receipt.Status)
 	require.NoError(st.UpdateSourceOAuthApp(t.Context(), source.ID, sql.NullString{String: "missing", Valid: true}))
 	_, err = a.MessageTags(t.Context(), mid, &emailtags.MessageTagChange{Add: []string{"Another"}}, "", nil)
 	require.ErrorAs(err, &failure)
 	assert.Equal("provider_unavailable", failure.Code)
-	assert.Equal(int32(1), writes.Load())
+	assert.Equal(int32(2), writes.Load())
 }
 
 func TestDaemonMessageTagsSourceDeletedRead(t *testing.T) {

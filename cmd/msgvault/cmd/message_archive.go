@@ -36,6 +36,11 @@ func newMessageArchiveCommand(archived bool, backend messageArchiveBackend) *cob
 				defer func() { _ = st.Close() }()
 				client = st
 			}
+			if !dryRun && !wholeChat {
+				if err := ensureActionKey(cmd, &actionKey); err != nil {
+					return err
+				}
+			}
 			result, err := client.ArchiveMessage(cmd.Context(), id, emailtags.ArchiveChange{ActionKey: actionKey, Archived: &archived, DryRun: dryRun, WholeChat: wholeChat})
 			if asJSON {
 				if writeErr := writeMessageTagJSON(cmd, result, err, emailtags.Failure("request_failed", "Cannot set provider archive state", nil, err), "write message archive JSON"); writeErr != nil {

@@ -143,8 +143,8 @@ func (s *Store) MergeSourcesContext(ctx context.Context, req MergeSourcesRequest
 		if from.MergedIntoSourceID != 0 || into.MergedIntoSourceID != 0 {
 			return ErrSourceRetired
 		}
-		// Active provider receipts and local chat drafts remain bound to their
-		// source. Discarded provider receipts are retained as audit evidence and
+		// Active provider drafts and local chat drafts remain bound to their
+		// source. Discarded drafts are retained as audit evidence and
 		// do not block retirement unless an operation is still unresolved.
 		for _, draftTable := range []struct {
 			table  string
@@ -154,7 +154,6 @@ func (s *Store) MergeSourcesContext(ctx context.Context, req MergeSourcesRequest
 			{table: "imap_drafts", active: "discarded_at IS NULL OR pending_operation IS NOT NULL"},
 			{table: "beeper_drafts", active: "discarded_at IS NULL OR pending_operation IS NOT NULL"},
 			{table: "chat_drafts", active: "1 = 1"},
-			{table: "provider_actions", active: "status IN ('unknown', 'pending')"},
 		} {
 			var count int
 			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+draftTable.table+` WHERE source_id = ? AND (`+draftTable.active+`)`, req.FromSourceID).Scan(&count); err != nil {
@@ -163,6 +162,9 @@ func (s *Store) MergeSourcesContext(ctx context.Context, req MergeSourcesRequest
 			if count > 0 {
 				return invalidSourceMerge("sources with active drafts or unresolved provider operations cannot be merged")
 			}
+		}
+		if err := mergeProviderActions(ctx, tx, req); err != nil {
+			return err
 		}
 		plan, err := buildSourceMergePlan(ctx, tx, req.FromSourceID, req.IntoSourceID, &result)
 		if err != nil {
@@ -241,4 +243,32 @@ func (s *Store) MergeSourcesContext(ctx context.Context, req MergeSourcesRequest
 		return err
 	})
 	return result, retErr
+}
+
+// Both execution locks exclude in-flight attempts. An unknown receipt left
+// after ownership was released is historical evidence, not an active write.
+func mergeProviderActions(ctx context.Context, tx *loggedTx, req MergeSourcesRequest) error {
+	var key string
+	err := tx.QueryRowContext(ctx, `SELECT old.action_key FROM provider_actions old
+		JOIN provider_actions live ON live.owner=old.owner AND live.action_key=old.action_key
+		WHERE old.source_id=? AND live.source_id=?
+		AND (old.message_id<>live.message_id OR old.kind<>live.kind OR old.request_json<>live.request_json)
+		ORDER BY old.action_key LIMIT 1`, req.FromSourceID, req.IntoSourceID).Scan(&key)
+	if err == nil {
+		return invalidSourceMerge(fmt.Sprintf("different requests for action key %q", key))
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check provider actions: %w", err)
+	}
+	if req.DryRun {
+		return nil
+	}
+	// Only identical requests can now collide. Keep the survivor's outcome.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM provider_actions WHERE source_id=? AND EXISTS (
+		SELECT 1 FROM provider_actions live WHERE live.source_id=?
+		AND live.owner=provider_actions.owner AND live.action_key=provider_actions.action_key)`, req.FromSourceID, req.IntoSourceID); err != nil {
+		return fmt.Errorf("deduplicate provider actions: %w", err)
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE provider_actions SET source_id=? WHERE source_id=?`, req.IntoSourceID, req.FromSourceID)
+	return err
 }

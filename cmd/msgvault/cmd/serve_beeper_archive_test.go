@@ -118,12 +118,14 @@ func TestBeeperArchive(t *testing.T) {
 			if tc.restricted {
 				ref.IncomingSenderKeys = []string{"codes@example.test"}
 			}
+			key := ""
 			if tc.wrongSource {
-				ref.Identifier = "other"
+				ref = agentgrant.SourceRef{Type: "gmail", Identifier: "other@example.test"}
+				key = "retry-key"
 			}
 			grant := &agentgrant.Grant{Permissions: []agentgrant.Permission{agentgrant.PermissionMessageArchive}, Sources: []agentgrant.SourceRef{ref}}
 			gates := 0
-			result, err := adapter.ArchiveMessage(t.Context(), id, emailtags.ArchiveChange{Archived: &tc.desired, DryRun: tc.dry, WholeChat: tc.whole}, grant, func(context.Context) (func(), error) {
+			result, err := adapter.ArchiveMessage(t.Context(), id, emailtags.ArchiveChange{ActionKey: key, Archived: &tc.desired, DryRun: tc.dry, WholeChat: tc.whole}, grant, func(context.Context) (func(), error) {
 				gates++
 				return nil, errors.New("write gate is busy")
 			})

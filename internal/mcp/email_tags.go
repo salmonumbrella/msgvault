@@ -31,7 +31,7 @@ func messageTagDefinition(write bool) toolDefinition {
 		properties["add"], properties["remove"] = tags(), tags()
 		properties["action_key"] = stringSchema("Optional action key, 1–128 printable ASCII characters without spaces; repeat with the same action_key to retry safely")
 		properties["dry_run"] = booleanSchema("Preview without writing; permissions may still be rejected on a later write")
-		definition = writeDefinition(ToolUpdateMessageTags, "Add or remove native tags on one message and verify by readback. Use Gmail user label IDs from get_message_tags, IMAP keywords, or Microsoft Graph category names. Preserve unrelated tags and system flags. Graph 429 returns provider_write_failed; retry after the limit clears. Repeat with the same action_key to retry safely.", closedObject(properties, "message_id"), output, (*handlers).updateMessageTags)
+		definition = writeDefinition(ToolUpdateMessageTags, "Add or remove native tags on one message and verify by readback. Use Gmail user label IDs from get_message_tags, IMAP keywords, or Microsoft Graph category names. Preserve unrelated tags and system flags. Graph 429 returns provider_write_failed; retry after the limit clears. The server generates an action_key if omitted for email writes. Supply your own key to retry after a lost response.", closedObject(properties, "message_id"), output, (*handlers).updateMessageTags)
 	}
 	definition.availability = func(c catalogCapabilities) bool { return c.messageTags }
 	yes := true
@@ -106,5 +106,5 @@ func providerActionKey(args map[string]any) (string, error) {
 	if !ok {
 		return "", emailtags.Failure("invalid_request", "action_key must be a string", nil, nil)
 	}
-	return key, emailtags.ValidateActionKey(key)
+	return key, nil
 }

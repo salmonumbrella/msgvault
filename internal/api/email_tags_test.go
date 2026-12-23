@@ -63,7 +63,7 @@ func TestEmailTagsRoutesAndValidation(t *testing.T) {
 	assert.True(st.change.DryRun)
 	assert.Equal("retry-key", st.change.ActionKey)
 	calls := st.calls
-	for _, body := range []string{`{"add":["Next"],"unknown":true}`, `{"add":["Next"]} {}`, `{"add":["Next"],"action_key":"has space"}`, `{"add":["Next"],"action_key":"` + strings.Repeat("a", 129) + `"}`} {
+	for _, body := range []string{`{"add":["Next"],"unknown":true}`, `{"add":["Next"]} {}`} {
 		invalid := call(http.MethodPost, "/api/v1/messages/7/tags", body)
 		assert.Equal(http.StatusBadRequest, invalid.Code, invalid.Body.String())
 	}

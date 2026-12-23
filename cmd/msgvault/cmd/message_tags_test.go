@@ -78,3 +78,16 @@ func TestWriteMessageTagJSONReceiptWithoutResult(t *testing.T) {
 	assert.Contains(t, output.String(), `"receipt":{"action_key":"retry-key"`)
 	assert.NotContains(t, output.String(), `"result"`)
 }
+
+func TestMessageTagsGeneratedActionKey(t *testing.T) {
+	backend := &cliTagsBackend{}
+	cmd := newMessageTagsCommand(backend)
+	var out, stderr bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"7", "--add", "Next", "--json"})
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	require.NotEmpty(t, backend.change.ActionKey)
+	assert.Equal(t, "action key: "+backend.change.ActionKey+"\n", stderr.String())
+	assert.NotContains(t, out.String(), "action key:")
+}

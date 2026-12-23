@@ -496,10 +496,11 @@ After you add an account, sync it with `msgvault sync-full`. IMAP accounts use t
 
 ## archive and unarchive
 
-Use `--action-key <key>` on email writes and keep that key to recover a lost
-response. Use `--json` to see the durable `receipt` on success or error; text
-output omits it. Applied actions replay without another provider call or local
-save. Unknown actions first read provider state without writing: a mismatch
+Before an email write, the CLI prints `action key: <key>` to stderr unless you
+supply `--action-key <key>`. Reuse the key after a lost response. Use `--json`
+to see the durable `receipt` on success or error. Replaying an applied action
+saves the recorded result locally without another provider call. Unknown
+actions first read provider state without writing. A mismatch
 returns a failed receipt, and a subsequent retry with the same key applies the
 missing delta. Keys are scoped to the account and owner (or archive grant);
 reusing a key for another request returns HTTP 409. Beeper chats reject keys.
@@ -542,10 +543,11 @@ restrictions. JSON results include `chat_id`; previews never write to Beeper.
 
 ## message-tags
 
-Use `--action-key <key>` on email writes and keep that key to recover a lost
-response. Use `--json` to see the durable `receipt` on success or error; text
-output omits it. Applied actions replay without another provider call or local
-save. Unknown actions first read provider state without writing: a mismatch
+Before an email write, the CLI prints `action key: <key>` to stderr unless you
+supply `--action-key <key>`. Reuse the key after a lost response. Use `--json`
+to see the durable `receipt` on success or error. Replaying an applied action
+saves the recorded result locally without another provider call. Unknown
+actions first read provider state without writing. A mismatch
 returns a failed receipt, and a subsequent retry with the same key applies the
 missing delta. Keys are scoped to the account and owner (or archive grant);
 reusing a key for another request returns HTTP 409.

@@ -61,3 +61,16 @@ func TestArchiveMessageCommands(t *testing.T) {
 	assertionsForTest.Contains(output.String(), `"error":"remote_unknown"`)
 	assertionsForTest.Contains(output.String(), `"tags":["UNREAD"]`)
 }
+
+func TestMessageArchiveGeneratedActionKey(t *testing.T) {
+	backend := &cliArchiveBackend{}
+	cmd := newMessageArchiveCommand(true, backend)
+	var out, stderr bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--message", "7", "--json"})
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	require.NotEmpty(t, backend.change.ActionKey)
+	assert.Equal(t, "action key: "+backend.change.ActionKey+"\n", stderr.String())
+	assert.NotContains(t, out.String(), "action key:")
+}

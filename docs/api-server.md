@@ -675,16 +675,21 @@ without label state.
 ### Native email tags
 
 Email tag writes and Gmail archive requests accept optional `action_key`
-(1–128 printable ASCII bytes without spaces). Keep your supplied key to recover
-from a lost response. Responses and errors after durable creation include
+(1–128 printable ASCII bytes without spaces). The daemon generates a key when
+you omit it. Supply your own key to retry after a lost response. Responses
+and errors after durable creation include
 `receipt` with status, attempts, safe error code and timestamps. Reads and
 previews create no receipt. Account and actor scope isolate keys: tags use
 `owner`; archive uses `owner` or the delegated grant. All owner-authorized
 clients share the owner scope. Different requests under one key return 409
 `action_key_conflict`. Beeper chat archives reject action keys.
 
-Applied replays omit the tag catalog and skip local persistence; sync after
-`remote_accepted_local_failed`. Unknown outcomes only read the provider. Matching
+Applied replays omit the tag catalog and save the recorded result locally
+without calling the provider. Retry with the same key after
+`remote_accepted_local_failed`. Source merges move receipts to the surviving
+account. An active write or a shared key for different requests blocks the merge.
+Only applied actions can replay on archive-only messages. For live messages,
+unknown outcomes first read the provider. Matching
 state becomes applied; nonmatching state becomes failed without writing, and
 the next retry applies missing changes. Read-back reports observed state, so
 `changed` is false. Gmail recovery also reads the label catalog; a failure there

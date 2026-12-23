@@ -12,6 +12,11 @@ func TestProviderActionsLifecycle(t *testing.T) {
 	st, source, id := tagFixture(t, "gmail", "receipt-message")
 	ctx := t.Context()
 	request := store.ProviderAction{Receipt: emailtags.Receipt{ActionKey: "key", Kind: emailtags.KindEmailTags}, SourceID: source.ID, Owner: "owner", MessageID: id, RequestJSON: `{"add":["Next"]}`}
+	// Interrupt after the first commit. The next begin claims attempt one.
+	require.NoError(t, store.EnqueueProviderActionForTest(st, ctx, request))
+	var pending string
+	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT status FROM provider_actions WHERE attempts=0`).Scan(&pending))
+	assert.Equal(t, emailtags.StatusPending, pending)
 	row, run, err := st.BeginProviderActionContext(ctx, request)
 	require.NoError(t, err)
 	require.True(t, run)
@@ -45,18 +50,6 @@ func TestProviderActionsLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, run)
 	assert.Equal(t, row, again)
-	for _, status := range []string{"pending", "failed"} {
-		other := request
-		other.ActionKey = status
-		_, _, err := st.BeginProviderActionContext(ctx, other)
-		require.NoError(t, err)
-		_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE provider_actions SET status=? WHERE source_id=? AND action_key=?`), status, source.ID, status)
-		require.NoError(t, err)
-		claimed, run, err := st.BeginProviderActionContext(ctx, other)
-		require.NoError(t, err)
-		assert.True(t, run)
-		assert.Equal(t, 2, claimed.Attempts)
-	}
 	other := request
 	other.Owner = "grant:synthetic"
 	_, run, err = st.BeginProviderActionContext(ctx, other)

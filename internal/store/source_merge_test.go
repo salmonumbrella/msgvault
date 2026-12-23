@@ -363,21 +363,58 @@ func TestMergeSourcesConflictingRFC822EvidenceCannotRetargetDeletion(t *testing.
 }
 
 func TestMergeSourcesProviderActions(t *testing.T) {
-	for _, status := range []string{"pending", "unknown", "applied", "failed"} {
-		t.Run(status, func(t *testing.T) {
+	for _, scenario := range []string{"pending", "unknown", "failed", "applied", "same", "different", "in flight"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
 			st := testutil.NewTestStore(t)
-			from, err := st.GetOrCreateSource("gmail", "history@example.test")
+			from, err := st.GetOrCreateSource("gmail", "history`example.test")
 			require.NoError(t, err)
-			into, err := st.GetOrCreateSource("gmail", "live@example.test")
+			into, err := st.GetOrCreateSource("gmail", "live`example.test")
 			require.NoError(t, err)
-			_, err = st.DB().ExecContext(t.Context(), st.Rebind(`INSERT INTO provider_actions(source_id,owner,action_key,kind,message_id,request_json,status) VALUES (?,'owner','key','email_tags',1,'{}',?)`), from.ID, status)
-			require.NoError(t, err)
-			_, err = st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID})
-			if status == "pending" || status == "unknown" {
-				require.ErrorIs(t, err, store.ErrSourceMergeInvalid)
-			} else {
+			req := store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID}
+			insert := func(id int64, status, payload string) {
+				_, err := st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO provider_actions(source_id,owner,action_key,kind,message_id,request_json,status) VALUES (?,'owner','retry-key','email_tags',1,?,?)`), id, payload, status)
 				require.NoError(t, err)
 			}
+			want := scenario
+			switch scenario {
+			case "same", "different":
+				insert(from.ID, "failed", "{}")
+				payload := "{}"
+				if scenario == "different" {
+					payload = `{"add":["Next"]}`
+				}
+				insert(into.ID, "applied", payload)
+				want = "applied"
+			case "in flight":
+				lock, err := st.AcquireSyncExecutionContext(ctx, from.ID)
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, lock.Release()) })
+				insert(from.ID, "unknown", "{}")
+			default:
+				insert(from.ID, scenario, "{}")
+			}
+			_, err = st.MergeSourcesContext(ctx, req)
+			if scenario == "in flight" {
+				require.ErrorIs(t, err, store.ErrSyncAlreadyActive)
+				return
+			}
+			if scenario == "different" {
+				require.ErrorIs(t, err, store.ErrSourceMergeInvalid)
+				assert.ErrorContains(t, err, "retry-key")
+				var count int
+				require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM provider_actions`).Scan(&count))
+				assert.Equal(t, 2, count)
+				return
+			}
+			require.NoError(t, err)
+			var status string
+			var sourceID int64
+			var count int
+			require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT source_id,status,COUNT(*) OVER () FROM provider_actions`).Scan(&sourceID, &status, &count))
+			assert.Equal(t, 1, count)
+			assert.Equal(t, into.ID, sourceID)
+			assert.Equal(t, want, status)
 		})
 	}
 }

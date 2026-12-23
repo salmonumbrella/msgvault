@@ -23,9 +23,6 @@ func (a *storeAPIAdapter) ArchiveMessage(ctx context.Context, id int64, change e
 		}
 	}
 	if target.Provider == sourceTypeBeeper {
-		if change.ActionKey != "" {
-			return nil, emailtags.Failure("invalid_request", "action_key is not supported for Beeper chats yet", nil, nil)
-		}
 		return a.archiveBeeperChat(ctx, id, change, grant, acquireWrite)
 	}
 	authorize := func(ctx context.Context, target store.EmailTagTarget) error {

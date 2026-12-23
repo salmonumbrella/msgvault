@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/emailtags"
 	"go.kenn.io/msgvault/internal/textutil"
@@ -15,6 +16,15 @@ import (
 
 type messageTagBackend interface {
 	MessageTags(ctx context.Context, id int64, change *emailtags.MessageTagChange, mailbox string) (*emailtags.MessageTagResult, error)
+}
+
+func ensureActionKey(cmd *cobra.Command, key *string) error {
+	if *key != "" {
+		return nil
+	}
+	*key = uuid.NewString()
+	_, err := fmt.Fprintf(cmd.ErrOrStderr(), "action key: %s\n", *key)
+	return err
 }
 
 func newMessageTagsCommand(backend messageTagBackend) *cobra.Command {
@@ -35,6 +45,11 @@ Use --dry-run with an edit to preview it without writing.`,
 			var input *emailtags.MessageTagChange
 			if len(change.Add)+len(change.Remove) > 0 {
 				input = &change
+				if !change.DryRun {
+					if err := ensureActionKey(cmd, &input.ActionKey); err != nil {
+						return err
+					}
+				}
 			} else if change.ActionKey != "" {
 				return errors.New("--action-key requires --add or --remove")
 			} else if change.DryRun {

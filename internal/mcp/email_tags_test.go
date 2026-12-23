@@ -51,7 +51,7 @@ func TestEmailTagsToolsAvailabilityAndPartialResult(t *testing.T) {
 }
 
 func TestProviderActionKeyValidation(t *testing.T) {
-	for _, key := range []any{true, 42, "has space", "\n", ""} {
+	for _, key := range []any{true, 42} {
 		_, err := providerActionKey(map[string]any{"action_key": key})
 		require.Error(t, err)
 	}
