@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -115,21 +116,50 @@ func newPersonTiersExplainCommand(deps personTiersCommandDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return runPersonTiers(command, deps, args, func(st personTiersCommandStore, options store.PersonTierOptions) error {
-				explanation, err := st.ExplainPersonTierContext(command.Context(), personID, options)
-				if err != nil {
+			var explanation *store.PersonTierExplanation
+			if deps.isDaemonSubprocess() {
+				// Older clients still send explain through the daemon command runner.
+				err = runPersonTiers(command, deps, args, func(st personTiersCommandStore, options store.PersonTierOptions) error {
+					explanation, err = st.ExplainPersonTierContext(command.Context(), personID, options)
 					return err
-				}
-				writePersonTiersWarning(command.ErrOrStderr(), explanation.Readiness)
-				if jsonOutput {
-					return printJSONTo(command.OutOrStdout(), explanation)
-				}
-				return writePersonTierExplanation(command.OutOrStdout(), explanation)
-			})
+				})
+			} else {
+				explanation, err = fetchPersonTierExplanation(command.Context(), personID)
+			}
+			if err != nil {
+				return err
+			}
+			writePersonTiersWarning(command.ErrOrStderr(), explanation.Readiness)
+			if jsonOutput {
+				return printJSONTo(command.OutOrStdout(), explanation)
+			}
+			return writePersonTierExplanation(command.OutOrStdout(), explanation)
 		},
 	}
 	command.Flags().BoolVar(&jsonOutput, flagJSON, false, "Output structured JSON")
 	return command
+}
+
+func fetchPersonTierExplanation(ctx context.Context, personID int64) (*store.PersonTierExplanation, error) {
+	client, _, err := OpenHTTPStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = client.Close() }()
+	result, err := client.ExplainPersonTier(ctx, personID)
+	if err != nil {
+		return nil, err
+	}
+	// Both paths use the original CLI types for human and JSON output.
+	data, err := json.Marshal(result)
+	if err != nil {
+		return nil, err
+	}
+	var explanation store.PersonTierExplanation
+	if err := json.Unmarshal(data, &explanation); err != nil {
+		return nil, err
+	}
+	return &explanation, nil
 }
 
 // runPersonTiers sends the command to the daemon from the CLI. In the daemon

@@ -951,3 +951,48 @@ func personRequest(
 	srv.Router().ServeHTTP(response, req)
 	return response
 }
+
+func TestPersonScopedReadsRequireExistingPerson(t *testing.T) {
+	t.Parallel()
+	st := testutil.NewTestStore(t)
+	cfg := config.NewDefaultConfig()
+	cfg.HomeDir = t.TempDir()
+	cfg.Data.DataDir = cfg.HomeDir
+	srv := NewServer(cfg, st, nil, testLogger())
+	survivorID, absorbedID := mustHTTPPersons(t, newStubIdentityCacheStore(st))
+	survivor, err := st.GetPersonContext(t.Context(), survivorID)
+	require.NoError(t, err)
+	absorbed, err := st.GetPersonContext(t.Context(), absorbedID)
+	require.NoError(t, err)
+	_, err = st.MergePersonsContext(t.Context(), store.PersonMergeRequest{
+		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
+		ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision,
+		IdempotencyKey: "person-scoped-reads", Actor: "test",
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, path, code, list string
+	}{
+		{"relationships", peoplePath + "/%d/relationships", "person_not_found", "relationships"},
+		{"brief history", peoplePath + "/%d/brief/versions", "person_profile_not_found", "versions"},
+		{"loops", "/api/v1/loops?person_id=%d", "person_profile_not_found", "items"},
+		{"tier", peoplePath + "/%d/tier", "person_profile_not_found", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, id := range []int64{999999, absorbed.ID} {
+				resp := personRequest(t, srv, http.MethodGet, fmt.Sprintf(tc.path, id), nil, "")
+				require.Equal(t, http.StatusNotFound, resp.Code, resp.Body.String())
+				var failure ErrorResponse
+				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &failure))
+				assert.Equal(t, tc.code, failure.Error)
+			}
+			resp := personRequest(t, srv, http.MethodGet, fmt.Sprintf(tc.path, survivor.ID), nil, "")
+			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+			if tc.list != "" {
+				var body map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
+				assert.JSONEq(t, "[]", string(body[tc.list]))
+			}
+		})
+	}
+}

@@ -59,7 +59,7 @@ type SnoozeLoopRequest struct {
 
 func registerLoopRoutes(api huma.API) {
 	list := rawAPIV1Operation("listLoops", http.MethodGet, "/loops", "List conversations waiting on a reply")
-	list.Errors = []int{400, 401, 403, 500, 503}
+	list.Errors = []int{400, 401, 403, 404, 500, 503}
 	list.Responses = jsonResponsesFor[LoopListResponse](api)
 	addActivityErrorResponses(api, list.Responses, list.Errors...)
 	list.Parameters = loopListParameters()
@@ -137,6 +137,9 @@ func (s *Server) handleListLoops(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "person_id and limit must be valid")
+		return
+	}
+	if opts.PersonID != 0 && !s.requirePerson(w, r, opts.PersonID, s.writePersonError) {
 		return
 	}
 	evidence := &gatedLoopEvidence{Store: loopStore, gate: s.operationGate}

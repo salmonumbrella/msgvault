@@ -507,6 +507,18 @@ func (s *Server) personProfileStore(w http.ResponseWriter) (PersonProfileStore, 
 	return profiles, ok
 }
 
+func (s *Server) requirePerson(w http.ResponseWriter, r *http.Request, id int64, writeErr func(http.ResponseWriter, error)) bool {
+	profiles, ok := s.personProfileStore(w)
+	if !ok {
+		return false
+	}
+	if _, err := profiles.GetPersonContext(r.Context(), id); err != nil {
+		writeErr(w, err)
+		return false
+	}
+	return true
+}
+
 func (s *Server) writePersonError(w http.ResponseWriter, err error) {
 	if s.writeIfContextError(w, err) {
 		return

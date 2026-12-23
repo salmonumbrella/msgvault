@@ -1967,6 +1967,8 @@ type ListLoopsErrorResponseJSON = ErrorResponse
 
 type ListLoopsErrorResponseJSON403 = ErrorResponse
 
+type ListLoopsErrorResponseJSON404 = ErrorResponse
+
 type ListLoopsErrorResponseJSON500 = ErrorResponse
 
 type ListLoopsErrorResponseJSON503 = ErrorResponse
@@ -3478,6 +3480,8 @@ type ListPersonRelationshipsResponse = PersonRelationshipsResponse
 type ListPersonRelationshipsErrorResponse = ErrorResponse
 
 type ListPersonRelationshipsErrorResponseJSON = ErrorResponse
+
+type ListPersonRelationshipsErrorResponseJSON503 = ErrorResponse
 
 type ListPersonRelationshipsErrorResponseJSONDefault = ErrorResponse
 
@@ -6303,6 +6307,7 @@ type ListLoopsResp struct {
 	JSON400      *ListLoopsErrorResponse
 	JSON401      *ListLoopsErrorResponseJSON
 	JSON403      *ListLoopsErrorResponseJSON403
+	JSON404      *ListLoopsErrorResponseJSON404
 	JSON500      *ListLoopsErrorResponseJSON500
 	JSON503      *ListLoopsErrorResponseJSON503
 	JSONDefault  *ListLoopsErrorResponseJSONDefault
@@ -7686,7 +7691,8 @@ type ListPersonRelationshipsResp struct {
 	StatusCode   int
 	JSON200      *ListPersonRelationshipsResponse
 	JSON400      *ListPersonRelationshipsErrorResponse
-	JSON503      *ListPersonRelationshipsErrorResponseJSON
+	JSON404      *ListPersonRelationshipsErrorResponseJSON
+	JSON503      *ListPersonRelationshipsErrorResponseJSON503
 	JSONDefault  *ListPersonRelationshipsErrorResponseJSONDefault
 }
 

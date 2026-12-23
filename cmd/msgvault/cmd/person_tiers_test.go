@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,7 +109,7 @@ func TestPersonTiersWarnOnceWhenReadinessIsNotReady(t *testing.T) {
 	assert.True(json.Valid([]byte(stdout)), "stdout stays JSON")
 }
 
-func TestPersonTiersForwardTheCommandFromTheCLI(t *testing.T) {
+func TestPersonTiersForwardPreviewFromTheCLI(t *testing.T) {
 	require := require.New(t)
 	var forwarded [][]string
 	deps := personTiersCommandDeps{
@@ -121,12 +123,24 @@ func TestPersonTiersForwardTheCommandFromTheCLI(t *testing.T) {
 	stdout, _, err := executePersonTiersCommand(t, deps, "preview", "--json")
 	require.NoError(err)
 	assert.Equal(t, "forwarded\n", stdout)
-	_, _, err = executePersonTiersCommand(t, deps, "explain", "7")
-	require.NoError(err)
-	assert.Equal(t, [][]string{
-		{"person", "tiers", "preview", "--json"},
-		{"person", "tiers", "explain", "7"},
-	}, forwarded)
+	assert.Equal(t, [][]string{{"person", "tiers", "preview", "--json"}}, forwarded)
+}
+
+func TestPersonTiersExplainMissingPerson(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/api/v1/people/7/tier", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"person_profile_not_found","message":"Person profile not found"}`))
+	}))
+	t.Cleanup(server.Close)
+	ctx := withStoreResolverConfig(t, &config.Config{
+		Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true},
+	})
+	_, _, err := executePersonTiersCommandContext(ctx, defaultPersonTiersCommandDeps(), "explain", "7")
+	require.ErrorContains(t, err, "Person profile not found")
+	assert.Equal(t, 4, ExitCode(err))
 }
 
 func TestPersonTiersExplain(t *testing.T) {
@@ -147,7 +161,8 @@ func TestPersonTiersExplain(t *testing.T) {
 			{Name: "tier2.min_meeting_days_long", Observed: 0, Required: 0},
 		},
 	}}
-	stdout, _, err := executePersonTiersCommand(t, daemonTiersDeps(st), "explain", "7")
+	st.explanation.Readiness = store.PersonTierReadiness{Reasons: []string{"settings_changed"}}
+	stdout, stderr, err := executePersonTiersCommand(t, daemonTiersDeps(st), "explain", "7")
 	require.NoError(err)
 	assert.Equal(int64(7), st.personID)
 	assert.Contains(stdout, "Tier: 2")
@@ -157,6 +172,26 @@ func TestPersonTiersExplain(t *testing.T) {
 	assert.Contains(stdout, "Large-audience inbound messages: 9")
 	assert.Regexp(`tier2.min_active_days_long\s+4\s+3\s+true`, stdout)
 	assert.Regexp(`tier2.min_meeting_days_long\s+0\s+off\s+false`, stdout)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(json.NewEncoder(w).Encode(st.explanation))
+	}))
+	t.Cleanup(server.Close)
+	ctx := withStoreResolverConfig(t, &config.Config{
+		Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true},
+	})
+	got, warning, err := executePersonTiersCommandContext(ctx, defaultPersonTiersCommandDeps(), "explain", "7")
+	require.NoError(err)
+	assert.Equal(stdout, got)
+	assert.Contains(stderr, "settings_changed")
+	assert.Equal(stderr, warning)
+	got, warning, err = executePersonTiersCommandContext(ctx, defaultPersonTiersCommandDeps(), "explain", "7", "--json")
+	require.NoError(err)
+	want, err := json.Marshal(st.explanation)
+	require.NoError(err)
+	assert.JSONEq(string(want), got)
+	assert.Equal(stderr, warning)
 }
 
 // The [people.tiers] and [activity] settings reach the store only through bind,

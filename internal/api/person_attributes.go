@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,8 +10,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/store"
 )
-
-var errPersonsUnavailable = errors.New("person profiles are unavailable")
 
 // PersonAttributeStore is the value capability required by the API.
 type PersonAttributeStore interface {
@@ -182,7 +179,7 @@ func (s *Server) handleListPersonAttributes(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	if _, err := s.requirePersonForAttributes(w, r, personID); err != nil {
+	if !s.requirePerson(w, r, personID, s.writeAttributeError) {
 		return
 	}
 	definitions, err := attributes.ListAttributeDefinitionsContext(r.Context(),
@@ -427,21 +424,4 @@ func attributeOrdinalQuery(w http.ResponseWriter, r *http.Request) (*int64, bool
 		return nil, false
 	}
 	return &parsed, true
-}
-
-func (s *Server) requirePersonForAttributes(
-	w http.ResponseWriter, r *http.Request, personID int64,
-) (*store.Person, error) {
-	profiles, ok := s.store.(PersonProfileStore)
-	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "persons_unavailable",
-			"Person profiles are unavailable")
-		return nil, errPersonsUnavailable
-	}
-	person, err := profiles.GetPersonContext(r.Context(), personID)
-	if err != nil {
-		s.writeAttributeError(w, err)
-		return nil, err
-	}
-	return person, nil
 }
