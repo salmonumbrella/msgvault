@@ -564,10 +564,10 @@ func peopleInferenceLane(cfg *config.Config, env setupEnvironment) laneStatus {
 	lane.State = laneStateOff
 	if env.hasEnv(setupOpenAIKeyEnv) {
 		lane.State = laneStatePending
-		lane.Reason = setupOpenAIKeyEnv + " is available; select an HTTP people inference provider with --provider and --model"
+		lane.Reason = setupOpenAIKeyEnv + " is available; select a hosted people inference provider with --provider and --model"
 		lane.Next = []string{peopleInferencePresetSetupCommand("openai", setupOpenAIKeyEnv)}
 	} else {
-		lane.Reason = "choose an HTTP people inference provider with --provider and --model, or use a reachable local Ollama server"
+		lane.Reason = "choose a hosted people inference provider with --provider and --model, or use a reachable local Ollama server"
 		lane.Next = []string{peopleInferencePresetSetupCommand("<openai|openrouter|venice>", "<KEY_ENV>")}
 	}
 	if peoplesweep.CodexReleaseAvailable() {

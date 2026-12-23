@@ -885,7 +885,7 @@ func planPeopleInference(
 	default:
 		lane.Action = planActionSkip
 		command := peopleInferencePresetSetupCommand("<openai|openrouter|venice>", "<KEY_ENV>")
-		lane.Reason = "choose an HTTP people inference provider with `" + command + "`, or run local Ollama"
+		lane.Reason = "choose a hosted people inference provider with `" + command + "`, or run local Ollama"
 		lane.next = []string{command}
 	}
 	if len(lane.next) > 0 && peoplesweep.CodexReleaseAvailable() {
