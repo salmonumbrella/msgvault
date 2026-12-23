@@ -191,13 +191,14 @@ func finishSync(ctx context.Context, st *store.Store, sourceID, syncID int64, cp
 }
 
 type importRun struct {
-	imp         *Importer
-	app, page   string
-	source      *store.Source
-	state       *syncState
-	sum         *ImportSummary
-	maxRequests int
-	syncID      int64
+	instagramUsername string
+	imp               *Importer
+	app, page         string
+	source            *store.Source
+	state             *syncState
+	sum               *ImportSummary
+	maxRequests       int
+	syncID            int64
 }
 
 func (imp *Importer) Import(ctx context.Context, app, page string, opts ImportOptions) (sum *ImportSummary, retErr error) {
@@ -322,7 +323,8 @@ func (r *importRun) verify(ctx context.Context) error {
 	}}
 	if r.imp.instagram != "" {
 		reads = append(reads, func() error {
-			_, err := r.imp.igAPI.LinkedInstagramAccount(ctx, r.page, r.imp.instagram)
+			account, err := r.imp.igAPI.LinkedInstagramAccount(ctx, r.page, r.imp.instagram)
+			r.instagramUsername = account.Username
 			return err
 		})
 	}

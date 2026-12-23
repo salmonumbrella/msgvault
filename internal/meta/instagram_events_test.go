@@ -21,6 +21,7 @@ func TestApplyInstagramCommentsReadsAndVerifiesNodes(t *testing.T) {
 		case "/v26.0/100":
 			_, _ = fmt.Fprint(w, `{"id":"100","instagram_business_account":{"id":"200","username":"example_business"}}`)
 		case "/v26.0/300":
+			assert.Equal(instagramMediaFields, r.URL.Query().Get("fields"))
 			_, _ = fmt.Fprintf(w, `{"id":"300","caption":"Synthetic caption","timestamp":"2000-01-02T03:04:05+0000","owner":{"id":%q}}`, owner)
 		case "/v26.0/500":
 			_, _ = fmt.Fprint(w, `{"id":"500","text":"top comment","timestamp":"2000-01-02T04:00:00+0000","from":{"id":"700","username":"example_visitor"},"media":{"id":"300"}}`)
@@ -46,6 +47,7 @@ func TestApplyInstagramCommentsReadsAndVerifiesNodes(t *testing.T) {
 	// The delivery's text is ignored; the archived text is the node read from Graph.
 	require.NoError(ApplyInstagramComments(t.Context(), st, c, "9", "100", "200", feedValues(`{"id":"501","text":"delivery text","media":{"id":"300"}}`)))
 	media, top, reply := message(t, st, src.ID, "300"), message(t, st, src.ID, "500"), message(t, st, src.ID, "501")
+	assertInstagramAuthor(t, st, media.ID, "example_business")
 	assert.Equal(media.ID, top.ReplyToMessageID.Int64)
 	assert.Equal(top.ID, reply.ReplyToMessageID.Int64)
 	assert.Equal(InstagramSourceType, reply.MessageType)

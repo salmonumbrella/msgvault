@@ -28,7 +28,7 @@ func (c *Client) InstagramComment(ctx context.Context, id string) (InstagramComm
 }
 
 func (c *Client) InstagramMediaNode(ctx context.Context, id string) (IGMedia, error) {
-	return readNode(ctx, c, id, "id,caption,timestamp,permalink,owner{id}", func(m IGMedia) string { return m.ID })
+	return readNode(ctx, c, id, instagramMediaFields, func(m IGMedia) string { return m.ID })
 }
 
 // ApplyInstagramComments archives the Instagram comments and live comments
@@ -70,7 +70,7 @@ func ApplyInstagramComments(ctx context.Context, st *store.Store, reader Instagr
 		},
 	}
 	return applyWebhook(ctx, st, InstagramSourceType, InstagramSourceIdentifier(app, page, account), func(st *store.Store, source *store.Source, sum *ImportSummary) error {
-		run := &importRun{imp: &Importer{store: st, instagram: account}, app: app, page: page, source: source, sum: sum}
+		run := &importRun{imp: &Importer{store: st, instagram: account}, app: app, page: page, source: source, sum: sum, instagramUsername: source.DisplayName.String}
 		for _, t := range targets {
 			node, err := reader.InstagramComment(ctx, t.comment)
 			if err != nil {

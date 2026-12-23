@@ -266,3 +266,31 @@ func TestInstagramImportMediaRepliesAndLateComments(t *testing.T) {
 		})
 	}
 }
+
+func TestInstagramMediaAuthor(t *testing.T) {
+	st := testutil.NewSQLiteTestStore(t)
+	f, c := newInstagramImportFixture(t)
+	imp := NewImporter(st, c)
+	src, err := imp.RegisterInstagram(t.Context(), "9", "100", "200")
+	require.NoError(t, err)
+	_, err = imp.ImportInstagram(t.Context(), "9", "100", "200", ImportOptions{})
+	require.NoError(t, err)
+	id := message(t, st, src.ID, "300").ID
+	assertInstagramAuthor(t, st, id, "example_business")
+
+	f.media[0].Owner.Username = "example_owner"
+	_, err = imp.ImportInstagram(t.Context(), "9", "100", "200", ImportOptions{})
+	require.NoError(t, err)
+	assertInstagramAuthor(t, st, id, "example_owner")
+}
+
+func assertInstagramAuthor(t *testing.T, st *store.Store, id int64, want string) {
+	t.Helper()
+	rows, err := st.GetArchivedMessagesSummariesByIDsContext(t.Context(), []int64{id})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, want, rows[0].FromName)
+	var indexedName string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT from_addr FROM messages_fts WHERE message_id = ?`, id).Scan(&indexedName))
+	assert.Equal(t, want, indexedName)
+}
