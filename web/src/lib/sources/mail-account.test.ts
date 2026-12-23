@@ -27,8 +27,8 @@ describe('mail account setup', () => {
     const encoder = new TextEncoder();
     const client = createAPIClient(async () => new Response(new ReadableStream({
       async start(controller) {
-        controller.enqueue(encoder.encode('{"type":"url","url":"https://example.com/first"}\n{"type":"u'));
-        controller.enqueue(encoder.encode('rl","url":"https://example.com/second"}\n'));
+        controller.enqueue(encoder.encode('{"type":"url","url":"https://example.com/first","loopback":true}\n{"type":"u'));
+        controller.enqueue(encoder.encode('rl","url":"https://example.com/second","loopback":true}\n'));
         await released;
         controller.enqueue(encoder.encode('{"type":"complete"}\n'));
         controller.close();

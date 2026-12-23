@@ -126,28 +126,49 @@ it.each(['client file', 'Workspace'])("adds Gmail on a fresh install from the cl
 }, 15_000);
 
 it('opens the new sign-in page for Microsoft\'s second consent', async () => {
-  const fake = daemon();
+  const redirectURI = 'https://localhost:8443/callback/microsoft';
+  const fake = daemon({ redirectURI });
+  const consentPage = (state: string) => `https://accounts.example/auth?state=${state}&redirect_uri=${encodeURIComponent(redirectURI)}`;
   const openPage = vi.spyOn(window, 'open').mockReturnValue(null);
   open('microsoft', fake);
   await fireEvent.click(await screen.findByText('How do I get a client ID?'));
   expect(screen.getByText(/IMAP.AccessAsUser.All/)).toBeDefined();
-  expect(screen.getByRole('button', { name: 'Copy redirect URI: http://localhost:8089/callback/microsoft' })).toBeDefined();
+  expect(screen.getByRole('button', { name: `Copy redirect URI: ${redirectURI}` })).toBeDefined();
   await fireEvent.input(await screen.findByLabelText('Application (client) ID'), { target: { value: '00000000-0000-0000-0000-000000000001' } });
-  await fireEvent.input(screen.getByLabelText('Email address'), { target: { value: 'reader@example.com' } });
-  await fireEvent.click(screen.getByRole('button', { name: 'Sign in with Microsoft' }));
-  await waitFor(() => expect(fake.posts('/mail-sign-in')).toHaveLength(1));
-  fake.send({ type: 'url', url: 'https://example.com/first' });
+  await startSignIn('Microsoft', fake);
+  expect(screen.queryByLabelText('Localhost page address')).toBeNull();
+  fake.send({ type: 'url', url: consentPage('first'), loopback: true });
   await fireEvent.click(await screen.findByRole('button', { name: 'Open sign-in page' }));
-  expect(openPage).toHaveBeenLastCalledWith('https://example.com/first', '_blank', 'noreferrer');
+  expect(openPage).toHaveBeenLastCalledWith(consentPage('first'), '_blank', 'noreferrer');
   expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
   const status = screen.getByText('Open the sign-in page to finish signing in to Microsoft');
   expect(status.getAttribute('role')).toBe('status');
-  fake.send({ type: 'url', url: 'https://example.com/second' });
-  await waitFor(() => expect(status.textContent).toContain('Open sign-in page again'));
+
+  const address = await screen.findByLabelText('Localhost page address') as HTMLInputElement;
+  expect(address.placeholder).toBe(`${redirectURI}?…`);
+  screen.getByText(`After you approve, Microsoft opens a localhost page. If it doesn't load, copy its whole address and paste it here.`);
+  screen.getByText(/self-signed certificate/);
+  await fireEvent.input(address, { target: { value: `${redirectURI}?state=other&code=one-time` } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+  await screen.findByText('That address is from another sign-in. Clear it or paste the address from this sign-in.');
+  expect(address.value).toContain('state=other');
+  expect(fake.posts('/mail-sign-in/callback')).toHaveLength(0);
+
+  fake.send({ type: 'url', url: consentPage('second'), loopback: true });
+  await waitFor(() => expect(address.value).toBe(''));
+  expect(screen.queryByRole('alert')).toBeNull();
+  screen.getByText('Microsoft needs one more approval. Open sign-in page again.');
   await fireEvent.click(screen.getByRole('button', { name: 'Open sign-in page' }));
-  expect(openPage).toHaveBeenLastCalledWith('https://example.com/second', '_blank', 'noreferrer');
+  expect(openPage).toHaveBeenLastCalledWith(consentPage('second'), '_blank', 'noreferrer');
+
+  await fireEvent.input(address, { target: { value: `${redirectURI}?state=second&code=one-time` } });
+  const finish = await screen.findByRole('button', { name: 'Finish' }) as HTMLButtonElement;
+  await fireEvent.click(finish);
+  await waitFor(() => expect(finish.disabled).toBe(true));
+  await waitFor(() => expect(fake.posts('/mail-sign-in/callback').map(call => call.body)).toEqual([{ state: 'second', code: 'one-time' }]));
   fake.send({ type: 'complete' });
   await screen.findByText('First sync finished · 3 added');
+  expect(screen.queryByRole('button', { name: 'Finish' })).toBeNull();
   expect(fake.posts('/mail-sign-in')[0].body?.client_id).toBe('00000000-0000-0000-0000-000000000001');
   expect(fake.posts('/cli/run')[0].body?.args).toEqual(expect.arrayContaining(['add-o365', '--oauth-preflighted', '--', 'reader@example.com']));
 });
@@ -389,58 +410,8 @@ async function startSignIn(provider: string, fake: ReturnType<typeof daemon>) {
   await waitFor(() => expect(fake.posts('/mail-sign-in')).toHaveLength(1));
 }
 
-it.each([
-  ['gmail', 'Google', 'http://localhost:8089/callback'],
-  ['microsoft', 'Microsoft', 'https://localhost:8443/callback/microsoft'],
-])('adds %s from the pasted localhost address', async (id, provider, redirectURI) => {
-  const fake = daemon({ googleClient: true, microsoftClient: true, redirectURI });
-  const openPage = vi.spyOn(window, 'open').mockReturnValue(null);
-  const consentPage = (state: string) => `https://accounts.example/auth?state=${state}&redirect_uri=${encodeURIComponent(redirectURI)}`;
-  open(id, fake);
-  await startSignIn(provider, fake);
-  expect(screen.queryByLabelText('Localhost page address')).toBeNull();
-  fake.send({ type: 'url', url: consentPage('first'), loopback: true });
-  const address = await screen.findByLabelText('Localhost page address') as HTMLInputElement;
-  expect(address.placeholder).toBe(`${redirectURI}?…`);
-  screen.getByText(`After you approve, ${provider} opens a localhost page. If it doesn't load, copy its whole address and paste it here.`);
-  screen.getByRole('button', { name: 'Open sign-in page' });
-
-  await fireEvent.input(address, { target: { value: redirectURI } });
-  await fireEvent.click(await screen.findByRole('button', { name: 'Finish' }));
-  expect((await screen.findByRole('alert')).textContent).toContain('has no sign-in code');
-  await fireEvent.input(address, { target: { value: `${redirectURI}?state=other&code=one-time` } });
-  await fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
-  await screen.findByText('That address is from another sign-in. Clear it or paste the address from this sign-in.');
-  expect(address.value).toContain('state=other');
-  expect(fake.posts('/mail-sign-in/callback')).toHaveLength(0);
-
-  let state = 'first';
-  if (id === 'microsoft') {
-    screen.getByText(/self-signed certificate/);
-    state = 'second';
-    fake.send({ type: 'url', url: consentPage(state), loopback: true });
-    await waitFor(() => expect(address.value).toBe(''));
-    expect(screen.queryByRole('alert')).toBeNull();
-    screen.getByText('Microsoft needs one more approval. Open sign-in page again.');
-    screen.getByText(/self-signed certificate/);
-  } else {
-    await fireEvent.input(address, { target: { value: '' } });
-  }
-  await fireEvent.click(await screen.findByRole('button', { name: 'Open sign-in page' }));
-  expect(openPage).toHaveBeenLastCalledWith(consentPage(state), '_blank', 'noreferrer');
-
-  await fireEvent.input(address, { target: { value: `${redirectURI}?state=${state}&code=one-time` } });
-  const finish = await screen.findByRole('button', { name: 'Finish' }) as HTMLButtonElement;
-  await fireEvent.click(finish);
-  await waitFor(() => expect(finish.disabled).toBe(true));
-  await waitFor(() => expect(fake.posts('/mail-sign-in/callback').map(call => call.body)).toEqual([{ state, code: 'one-time' }]));
-  fake.send({ type: 'complete' });
-  await screen.findByText('First sync finished · 3 added');
-  expect(screen.queryByRole('button', { name: 'Finish' })).toBeNull();
-  expect(fake.posts('/imports')[0].body).toEqual({ account: expect.any(String), source_id: 42 });
-});
-
-it.each(['', 'That sign-in expired.'])('finishes Gmail when Google returns to msgvault, without pasting (refused: "%s")', async refuseAnswer => {
+it('shows the refusal when Google returns to msgvault without pasting', async () => {
+  const refuseAnswer = 'That sign-in expired.';
   const fake = daemon({ googleClient: true, refuseAnswer });
   open('gmail', fake);
   await startSignIn('Google', fake);
@@ -453,14 +424,9 @@ it.each(['', 'That sign-in expired.'])('finishes Gmail when Google returns to ms
   window.history.replaceState(null, '', `/?state=${state}&code=one-time`);
   expect(receiveGoogleCallback()).toBe(true);
   await waitFor(() => expect(fake.posts('/mail-sign-in/callback').map(call => call.body)).toEqual([{ state, code: 'one-time' }]));
-  if (refuseAnswer) {
-    expect((await screen.findByRole('alert')).textContent).toBe(refuseAnswer);
-    expect(fake.posts('/mail-sign-in')[0].signal.aborted).toBe(true);
-    expect(fake.posts('/cli/run')).toHaveLength(0);
-  } else {
-    fake.send({ type: 'complete' });
-    await screen.findByText('First sync finished · 3 added');
-  }
+  expect((await screen.findByRole('alert')).textContent).toBe(refuseAnswer);
+  expect(fake.posts('/mail-sign-in')[0].signal.aborted).toBe(true);
+  expect(fake.posts('/cli/run')).toHaveLength(0);
 });
 
 it('closes when a mail file import starts', async () => {

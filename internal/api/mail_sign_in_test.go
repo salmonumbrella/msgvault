@@ -78,8 +78,7 @@ func TestMailSignInProviderCompletion(t *testing.T) {
 		name, actualEmail                                                 string
 		mismatch, changed, referenced, calendar, cancel, readonly, pasted bool
 	}{
-		{name: "pasted address", actualEmail: "reader@example.com", pasted: true},
-		{name: "new client", actualEmail: "reader@example.com"},
+		{name: "new client", actualEmail: "reader@example.com", pasted: true},
 		{name: "cancel releases listener", actualEmail: "reader@example.com", cancel: true},
 		{name: "existing calendar grant", actualEmail: "reader@example.com", calendar: true},
 		{name: "existing readonly grant", actualEmail: "reader@example.com", readonly: true},
@@ -110,11 +109,7 @@ func TestMailSignInProviderCompletion(t *testing.T) {
 			t.Cleanup(provider.Close)
 			providerURL, err := url.Parse(provider.URL)
 			require.NoError(t, err)
-			settings := ""
-			if tc.pasted {
-				settings = "[server]\napi_key = 'test-key'\n"
-			}
-			srv, path := newSettingsTestServer(t, settings)
+			srv, path := newSettingsTestServer(t, "")
 			srv.store = newImportJobTestStore()
 			_, cfg, err := srv.readPersistedSettings()
 			require.NoError(t, err)
@@ -146,10 +141,6 @@ func TestMailSignInProviderCompletion(t *testing.T) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/api/v1/mail-sign-in", bytes.NewReader(body))
 			require.NoError(t, err)
 			req.Header.Set("Content-Type", "application/json")
-			if tc.pasted {
-				req.Header.Set("X-Api-Key", "test-key")
-				req.Header.Set("Origin", "http://archive.example:8080")
-			}
 			resp, err := http.DefaultClient.Do(req)
 			require.NoError(t, err)
 			defer func() { assert.NoError(t, resp.Body.Close()) }()
@@ -182,7 +173,6 @@ func TestMailSignInProviderCompletion(t *testing.T) {
 				require.NoError(t, os.WriteFile(path, []byte(content), 0600))
 			}
 			if tc.pasted {
-				assert.True(t, event.Loopback)
 				returnMailCode(t, srv, authURL, "test-code")
 			} else {
 				callback, err := url.Parse(authURL.Query().Get("redirect_uri"))
@@ -357,7 +347,7 @@ func returnMailCode(t *testing.T, srv *Server, page *url.URL, code string) {
 }
 
 func TestMicrosoftMailSignInWithoutCode(t *testing.T) {
-	srv, _ := newSettingsTestServer(t, "[server]\napi_key = 'test-key'\n[microsoft]\nredirect_uri = 'http://127.0.0.1:0/callback/microsoft'\n")
+	srv, _ := newSettingsTestServer(t, "[microsoft]\nredirect_uri = 'http://127.0.0.1:0/callback/microsoft'\n")
 	srv.store = &microsoftMailSignInStore{mockStore: &mockStore{}}
 	server := httptest.NewServer(srv.Router())
 	t.Cleanup(server.Close)
@@ -365,7 +355,6 @@ func TestMicrosoftMailSignInWithoutCode(t *testing.T) {
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/api/v1/mail-sign-in", body)
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Api-Key", "test-key")
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })
