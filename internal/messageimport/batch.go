@@ -145,7 +145,7 @@ func addLine(text []byte, line int, attachmentsRoot string, sources map[string]*
 		sources[source.Identifier] = group
 		*order = append(*order, group)
 	}
-	message, err := normalizeMessage(decoded.Message)
+	message, err := normalizeMessage(decoded.Message, false)
 	if err == nil {
 		err = validateAttachments(decoded.Attachments, attachmentsRoot)
 	}

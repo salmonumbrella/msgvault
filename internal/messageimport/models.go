@@ -55,8 +55,8 @@ type MessageImportSource struct {
 }
 
 // ImportedMessage is one message from a source msgvault has no connector
-// for. Exactly one body field may be set, and a message needs a title or a
-// body.
+// for. A message needs a title or body. External imports accept at most
+// one body field. Writer also accepts plain text alongside HTML.
 type ImportedMessage struct {
 	ExternalID   string                       `json:"external_id" maxLength:"256" doc:"Stable ID of the message in its source; with source.identifier it is the idempotency key"`
 	MessageType  string                       `json:"message_type" maxLength:"64" pattern:"^[a-z][a-z0-9_]*$" doc:"Caller-chosen type such as feed_item; lowercase letters, digits and underscores, starting with a letter"`
@@ -116,7 +116,7 @@ func (r Request) Normalize() (NormalizedRequest, error) {
 	if err != nil {
 		return NormalizedRequest{}, err
 	}
-	out, err := normalizeMessage(r.Message)
+	out, err := normalizeMessage(r.Message, false)
 	if err != nil {
 		return NormalizedRequest{}, err
 	}
@@ -143,7 +143,7 @@ func normalizeSource(source MessageImportSource) (MessageImportSource, error) {
 	return source, nil
 }
 
-func normalizeMessage(message ImportedMessage) (NormalizedRequest, error) {
+func normalizeMessage(message ImportedMessage, textWithHTML bool) (NormalizedRequest, error) {
 	var out NormalizedRequest
 	if err := apiimport.ValidateMetadataText("message.metadata", message.Metadata); err != nil {
 		return out, err
@@ -209,13 +209,17 @@ func normalizeMessage(message ImportedMessage) (NormalizedRequest, error) {
 		if value == "" {
 			continue
 		}
-		if out.BodyFormat != BodyFormatNone {
+		alternate := textWithHTML && out.BodyFormat == BodyFormatHTML && body.format == BodyFormatText
+		if out.BodyFormat != BodyFormatNone && !alternate {
 			return out, apiimport.ValidationError("message.body_markdown, message.body_html and message.body_text are mutually exclusive")
 		}
 		if err := apiimport.ValidateText(body.field, value); err != nil {
 			return out, err
 		}
 		*body.stored = value
+		if alternate {
+			continue
+		}
 		out.Body = value
 		out.BodyFormat = body.format
 	}

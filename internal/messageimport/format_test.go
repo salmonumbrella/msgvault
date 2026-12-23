@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func snapshotFor(t *testing.T, edit func(*ImportedMessage)) Snapshot {
+func snapshotFor(t *testing.T, edit func(*ImportedMessage), suppliedText string) Snapshot {
 	t.Helper()
 	req := validRequest(t)
 	if edit != nil {
@@ -16,6 +16,9 @@ func snapshotFor(t *testing.T, edit func(*ImportedMessage)) Snapshot {
 	}
 	normalized, err := req.Normalize()
 	require.NoError(t, err)
+	if suppliedText != "" {
+		normalized.Message.BodyText = suppliedText
+	}
 	snapshot, err := BuildSnapshot(normalized)
 	require.NoError(t, err)
 	return snapshot
@@ -24,10 +27,11 @@ func snapshotFor(t *testing.T, edit func(*ImportedMessage)) Snapshot {
 func TestBuildSnapshotRendersBodies(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name     string
-		edit     func(*ImportedMessage)
-		wantText string
-		wantHTML string
+		name         string
+		edit         func(*ImportedMessage)
+		suppliedText string
+		wantText     string
+		wantHTML     string
 	}{
 		{
 			name:     "markdown is stored as text and ends with the url",
@@ -42,6 +46,20 @@ func TestBuildSnapshotRendersBodies(t *testing.T) {
 			wantText: "Faster widgetsync & more.\n\nhttps://example.com/r?a=1&b=2",
 			wantHTML: "<p>Faster <b>widgetsync</b> &amp; more.</p>\n" +
 				`<p><a href="https://example.com/r?a=1&amp;b=2">https://example.com/r?a=1&amp;b=2</a></p>`,
+		},
+		{
+			name:         "combining marks distinguish additional words",
+			edit:         func(m *ImportedMessage) { m.BodyMarkdown, m.BodyHTML, m.URL = "", "<p>दान</p>", "" },
+			suppliedText: "दिन",
+			wantText:     "दिन\n\nदान",
+			wantHTML:     "<p>दान</p>",
+		},
+		{
+			name:         "case and punctuation do not add words",
+			edit:         func(m *ImportedMessage) { m.BodyMarkdown, m.BodyHTML, m.URL = "", "<p>bridge <b>reopened</b></p>", "" },
+			suppliedText: "Bridge reopened!",
+			wantText:     "Bridge reopened!",
+			wantHTML:     "<p>bridge <b>reopened</b></p>",
 		},
 		{
 			name:     "text without a url is unchanged",
@@ -60,7 +78,7 @@ func TestBuildSnapshotRendersBodies(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			snapshot := snapshotFor(t, tc.edit)
+			snapshot := snapshotFor(t, tc.edit, tc.suppliedText)
 			assert.Equal(t, tc.wantText, snapshot.BodyText)
 			assert.Equal(t, tc.wantHTML, snapshot.BodyHTML)
 		})
@@ -72,8 +90,8 @@ func TestBuildSnapshotStoresCanonicalRawAndMetadata(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 
-	snapshot := snapshotFor(t, nil)
-	assert.Equal(snapshotFor(t, nil).Raw, snapshot.Raw, "an identical request gives identical evidence")
+	snapshot := snapshotFor(t, nil, "")
+	assert.Equal(snapshotFor(t, nil, "").Raw, snapshot.Raw, "an identical request gives identical evidence")
 	assert.Equal("entry-42", snapshot.SourceMessageID)
 	assert.Equal("feed-7", snapshot.SourceConversationID)
 
