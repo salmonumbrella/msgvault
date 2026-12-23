@@ -908,7 +908,7 @@ func gateDisclosure(gate string, plan *setupProvidersPlan) string {
 		if plan.Lanes[0].Model == embedlocal.Nemotron35Embed8BModel {
 			lines = append(lines, "Setup restarts the daemon and builds the message index. Existing search stays available until activation. Stored keys are preserved.")
 		} else {
-			lines = append(lines, "Setup then saves the config, removes the stored keys the plan names, restarts the daemon, and rebuilds the moved lanes. Semantic search is unavailable until the new index finishes.")
+			lines = append(lines, "Setup then saves the config, removes the stored keys the plan names, restarts the daemon, and builds the moved lanes, keeping indexes that already match. If the message index rebuilds, semantic search is unavailable until it finishes.")
 		}
 		if textLaneGate(plan) == gateServer {
 			lines = append(lines, "An unfinished build with a different recipe or scope may be retired, discarding its progress.")
@@ -1573,7 +1573,7 @@ func planServerText(loaded *config.Config, options setupProvidersOptions) setupL
 	if loaded.Vector.People.Enabled {
 		lane.Reason += ", plus one attribute document per person"
 	}
-	lane.Reason += "; the whole message index rebuilds; semantic search is unavailable until it finishes"
+	lane.Reason += "; unless the message index already matches, all of it rebuilds and semantic search is unavailable until it finishes"
 	if key == "" && e.APIKeyEnv != "" {
 		lane.Reason += "; api_key_env " + e.APIKeyEnv + " is cleared"
 	}

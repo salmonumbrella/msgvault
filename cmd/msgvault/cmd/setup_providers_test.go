@@ -1945,8 +1945,7 @@ func TestEmbeddingServerDryRunJSONDisclosesEffects(t *testing.T) {
 		reasons[lane.Lane] = lane.Reason
 	}
 	assert.Contains(t, reasons[laneTextSearch], "https://server.example/v1/embed")
-	assert.Contains(t, reasons[laneTextSearch], "rebuilds")
-	assert.Contains(t, reasons[laneTextSearch], "semantic search is unavailable until it finishes")
+	assert.Contains(t, reasons[laneTextSearch], "unless the message index already matches, all of it rebuilds and semantic search is unavailable until it finishes")
 	assert.Contains(t, reasons[laneTextSearch], "stored credential for vector.embeddings will be removed")
 	assert.Contains(t, reasons[laneTextSearch], "msgvault credentials set vector.embeddings --stdin")
 	assert.Contains(t, reasons[laneVisualSearch], "https://server.example/v1/embed")
