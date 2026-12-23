@@ -131,7 +131,7 @@ type ParticipantDisplay struct {
 
 // MessageParticipants identifies the archived participants displayed on a search hit.
 type MessageParticipants struct {
-	FromParticipantID int64                `json:"from_participant_id,omitempty"`
+	FromParticipantID int64                `json:"from_participant_id,omitzero"`
 	ToParticipants    []ParticipantDisplay `json:"to_participants,omitempty"`
 	CcParticipants    []ParticipantDisplay `json:"cc_participants,omitempty"`
 	BccParticipants   []ParticipantDisplay `json:"bcc_participants,omitempty"`
@@ -140,7 +140,9 @@ type MessageParticipants struct {
 func recipientDisplays(values []ParticipantDisplay) []string {
 	var result []string
 	for _, value := range values {
-		result = append(result, value.Display)
+		if value.Display != "" {
+			result = append(result, value.Display)
+		}
 	}
 	return result
 }
@@ -1668,9 +1670,7 @@ func (s *Store) fetchRecipientsInto(
 		if !hasIdentityLink && calevent.IsRoomAttendee("@"+domain, false) {
 			recipient.ParticipantID = 0
 		}
-		if recipient.Display != "" {
-			result[msgID] = append(result[msgID], recipient)
-		}
+		result[msgID] = append(result[msgID], recipient)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate recipients: %w", err)

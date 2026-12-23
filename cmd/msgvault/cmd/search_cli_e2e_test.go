@@ -65,7 +65,11 @@ func TestSearchDiscoverabilityBuiltCLI(t *testing.T) {
 	require.NoError(err)
 	bob, err := st.EnsureParticipant("jimbob@example.com", "Jim Bob", "example.com")
 	require.NoError(err)
+	peer, err := st.EnsureParticipantByIdentifierContext(t.Context(), "discord", "peer", "")
+	require.NoError(err)
+	wantRecipients := []any{map[string]any{"participant_id": json.Number(strconv.FormatInt(peer, 10)), "display": ""}}
 	for i, sender := range []int64{alex, alex, bob} {
+		require.NoError(st.ReplaceMessageRecipients(ids[i], "to", []int64{peer}, nil))
 		require.NoError(st.ReplaceMessageRecipients(ids[i], "from", []int64{sender}, nil))
 	}
 	backend, err := sqlitevec.Open(t.Context(), sqlitevec.Options{Path: filepath.Join(root, "vectors.db"), MainPath: dbPath, MainDB: st.DB(), Dimension: 4})
@@ -145,6 +149,7 @@ func TestSearchDiscoverabilityBuiltCLI(t *testing.T) {
 	for _, result := range fts {
 		assert.NotEqual(json.Number(strconv.FormatInt(ids[2], 10)), result["id"], "exclude the message whose attachment does not match")
 	}
+	assert.Equal(wantRecipients, fts[0]["to_participants"])
 	assert.Equal([]any{"plan.pdf"}, fts[0]["attachment_names"])
 	assert.Equal(json.Number(strconv.FormatInt(alex, 10)), fts[0]["from_participant_id"])
 	// Isolated command roots don't prove the packaged alias and thread command can read through the daemon.
@@ -171,6 +176,7 @@ func TestSearchDiscoverabilityBuiltCLI(t *testing.T) {
 			assert.NotEqual(json.Number(strconv.FormatInt(ids[2], 10)), result["id"], "%s excludes the message whose attachment does not match", mode)
 		}
 		assert.Equal(json.Number(strconv.FormatInt(conv, 10)), semantic.Results[0]["conversation_id"])
+		assert.Equal(wantRecipients, semantic.Results[0]["to_participants"], mode)
 		assert.Equal([]any{"plan.pdf"}, semantic.Results[0]["attachment_names"])
 		assert.Equal(json.Number(strconv.FormatInt(alex, 10)), semantic.Results[0]["from_participant_id"])
 		// This boundary check proves after: reaches retrieval before ranking.

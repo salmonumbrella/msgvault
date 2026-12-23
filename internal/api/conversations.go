@@ -208,6 +208,9 @@ func (s *Server) handleGetConversation(w http.ResponseWriter, r *http.Request) {
 		}
 		participants := make([]ConversationParticipant, 0, len(message.ToParticipants))
 		for _, recipient := range message.ToParticipants {
+			if recipient.Display == "" {
+				continue
+			}
 			participants = append(participants, ConversationParticipant{ParticipantID: recipient.ParticipantID, Display: recipient.Display})
 		}
 		detail.FromParticipantID = message.FromParticipantID

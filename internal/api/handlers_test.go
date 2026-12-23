@@ -9648,6 +9648,14 @@ func TestCLISearchChatParticipants(t *testing.T) {
 	for key, pid := range want {
 		assert.Equal(t, []any{map[string]any{"participant_id": float64(pid), "display": strings.TrimSuffix(key, "_participants")}}, hit[key], key)
 	}
+	_, err = st.DB().ExecContext(ctx, st.Rebind("UPDATE messages SET sender_id = NULL WHERE id = ?"), id)
+	require.NoError(t, err)
+	w = doGet(ctx, srv, "/api/v1/cli/search?q=needle&include_snippet=true")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	response.Results = nil
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	require.Len(t, response.Results, 1)
+	assert.NotContains(t, response.Results[0], "from_participant_id")
 }
 
 func TestCLISearchIncludeSnippetBoolean(t *testing.T) {
