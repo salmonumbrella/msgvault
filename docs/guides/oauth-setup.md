@@ -331,9 +331,10 @@ python3 -c "import json,os;print(*json.load(open(os.path.expanduser('~/.msgvault
 
 #### Headless Authorization
 
-To sign in again to an account msgvault already has, use **Reconnect** in the
-Web UI's [Sources](../web-ui.md#reconnect-gmail). It works from any computer
-and needs no port forwarding.
+In the Web UI, you can sign in from any computer without port forwarding. Use
+**Add source** in [Sources](../web-ui.md#sources-and-sync-status) for a new account, or
+[**Reconnect**](../web-ui.md#reconnect-gmail) for one msgvault already has. The
+steps below are for signing in from the terminal.
 
 Before printing the sign-in URL, msgvault binds `localhost:8089`. If another
 application is using that port, close it and retry.
@@ -364,13 +365,13 @@ You can also authorize locally and copy the token to the server; see
 
 #### Return to a remote Web UI
 
-**Reconnect** asks you to paste an address when Google can't return to the Web
-UI's own address. Google returns there directly, with nothing to paste, when
+For Gmail, **Add source** and **Reconnect** ask you to paste an address when
+Google can't return to the Web UI's own address. Google returns there directly, with nothing to paste, when
 either is true:
 
 - You open the Web UI on the computer running msgvault, at a loopback HTTP
   address such as `http://127.0.0.1:8080`, with a **Desktop app** client.
-- The account uses a **Web application** client that lists the Web UI's root
+- You use a **Web application** client that lists the Web UI's root
   URL, including its trailing slash, as an authorized redirect URI. Google
   requires HTTPS for a remote address. After adding the URI, download the
   client file again and replace the saved one.

@@ -26,10 +26,10 @@ type gmailReconnectRequest struct {
 
 type mailSignInCallbackRequest struct {
 	State string `json:"state"`
-	Code  string `json:"code" writeOnly:"true" doc:"Google's one-time code; empty when the user declined"`
+	Code  string `json:"code" writeOnly:"true" doc:"the provider's one-time code; empty when the user declined"`
 }
 
-// pendingSignIns holds the sign-ins waiting for Google's one-time code, by state.
+// pendingSignIns holds the sign-ins waiting for the provider's one-time code, by state.
 type pendingSignIns struct {
 	mu    sync.Mutex
 	codes map[string]chan string
@@ -65,7 +65,7 @@ func (p *pendingSignIns) deliver(state, code string) bool {
 
 func registerGmailReconnectRoutes(api huma.API) {
 	registerAPIV1RawHumaNDJSONRouteWithRequest[gmailReconnectRequest, mailSignInEvent](api, "reconnectGmailSource", http.MethodPost, "/mail-sign-in/reconnect", "Sign in again to a Gmail source", withServer((*Server).handleReconnectGmail))
-	registerAPIV1RawHumaJSONRouteWithRequest[mailSignInCallbackRequest, StatusMessageResponse](api, "completeMailSignIn", http.MethodPost, "/mail-sign-in/callback", "Return Google's code to a waiting sign-in", withServer((*Server).handleCompleteMailSignIn))
+	registerAPIV1RawHumaJSONRouteWithRequest[mailSignInCallbackRequest, StatusMessageResponse](api, "completeMailSignIn", http.MethodPost, "/mail-sign-in/callback", "Return the provider's code to a waiting sign-in", withServer((*Server).handleCompleteMailSignIn))
 }
 
 // handleReconnectGmail replaces a Gmail source's rejected or missing token,
@@ -114,17 +114,25 @@ func (s *Server) handleReconnectGmail(w http.ResponseWriter, r *http.Request) {
 		// no more than a sync needs.
 		mgr = mgr.WithScopes(oauth.ScopesGmailReadonly)
 	}
+	writeEvent := newCLINDJSONEventWriter[mailSignInEvent](w)
+	if s.signInGmail(w, r, mgr, source.Identifier, writeEvent) {
+		_ = writeEvent(mailSignInEvent{Type: cliStreamEventTypeComplete})
+	}
+}
+
+// signInGmail writes the sign-in URL and any failure. The caller reports completion.
+func (s *Server) signInGmail(w http.ResponseWriter, r *http.Request, mgr *oauth.Manager, email string, writeEvent func(mailSignInEvent) error) bool {
 	redirect, direct, err := mgr.RedirectFor(r.Header.Get("Origin") + "/")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "redirect_not_registered", err.Error())
-		return
+		return false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
-	flow, err := mgr.BeginWebAuthorization(ctx, source.Identifier, redirect)
+	flow, err := mgr.BeginWebAuthorization(ctx, email, redirect)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "sign_in_unavailable", err.Error())
-		return
+		return false
 	}
 	received, remove := s.mailSignIns.add(flow.State)
 	defer remove()
@@ -137,9 +145,8 @@ func (s *Server) handleReconnectGmail(w http.ResponseWriter, r *http.Request) {
 			defer stop()
 		}
 	}
-	writeEvent := newCLINDJSONEventWriter[mailSignInEvent](w)
 	if err := writeEvent(mailSignInEvent{Type: "url", URL: flow.URL, Loopback: !direct}); err != nil {
-		return
+		return false
 	}
 	var code string
 	select {
@@ -153,13 +160,13 @@ func (s *Server) handleReconnectGmail(w http.ResponseWriter, r *http.Request) {
 		err = ctx.Err()
 	}
 	if err != nil {
-		_ = writeEvent(mailSignInEvent{Type: "error", Error: gmailReconnectError(err)})
-		return
+		_ = writeEvent(mailSignInEvent{Type: "error", Error: mailSignInError(err)})
+		return false
 	}
-	_ = writeEvent(mailSignInEvent{Type: cliStreamEventTypeComplete})
+	return true
 }
 
-func gmailReconnectError(err error) string {
+func mailSignInError(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "Sign-in expired. Try again."
 	}
@@ -169,7 +176,7 @@ func gmailReconnectError(err error) string {
 	return err.Error()
 }
 
-// handleCompleteMailSignIn takes the code from the page Google returned to, or
+// handleCompleteMailSignIn takes the code from the page the provider returned to, or
 // from its address when the browser couldn't load it.
 func (s *Server) handleCompleteMailSignIn(w http.ResponseWriter, r *http.Request) {
 	var req mailSignInCallbackRequest

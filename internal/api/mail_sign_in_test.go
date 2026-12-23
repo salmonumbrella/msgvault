@@ -75,10 +75,10 @@ func (t mailProfileTransport) RoundTrip(req *http.Request) (*http.Response, erro
 
 func TestMailSignInProviderCompletion(t *testing.T) {
 	for _, tc := range []struct {
-		name, actualEmail                                         string
-		mismatch, changed, referenced, calendar, cancel, readonly bool
+		name, actualEmail                                                 string
+		mismatch, changed, referenced, calendar, cancel, readonly, pasted bool
 	}{
-		{name: "new client", actualEmail: "reader@example.com"},
+		{name: "new client", actualEmail: "reader@example.com", pasted: true},
 		{name: "cancel releases listener", actualEmail: "reader@example.com", cancel: true},
 		{name: "existing calendar grant", actualEmail: "reader@example.com", calendar: true},
 		{name: "existing readonly grant", actualEmail: "reader@example.com", readonly: true},
@@ -109,8 +109,7 @@ func TestMailSignInProviderCompletion(t *testing.T) {
 			t.Cleanup(provider.Close)
 			providerURL, err := url.Parse(provider.URL)
 			require.NoError(t, err)
-			settings := ""
-			srv, path := newSettingsTestServer(t, settings)
+			srv, path := newSettingsTestServer(t, "")
 			srv.store = newImportJobTestStore()
 			_, cfg, err := srv.readPersistedSettings()
 			require.NoError(t, err)
@@ -173,18 +172,22 @@ func TestMailSignInProviderCompletion(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(path, []byte(content), 0600))
 			}
-			callback, err := url.Parse(authURL.Query().Get("redirect_uri"))
-			require.NoError(t, err)
-			query := callback.Query()
-			query.Set("state", authURL.Query().Get("state"))
-			query.Set("code", "test-code")
-			callback.RawQuery = query.Encode()
-			callbackReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, callback.String(), nil)
-			require.NoError(t, err)
-			callbackResp, err := http.DefaultClient.Do(callbackReq)
-			require.NoError(t, err)
-			_ = callbackResp.Body.Close()
-			require.Equal(t, http.StatusOK, callbackResp.StatusCode)
+			if tc.pasted {
+				returnMailCode(t, srv, authURL, "test-code")
+			} else {
+				callback, err := url.Parse(authURL.Query().Get("redirect_uri"))
+				require.NoError(t, err)
+				query := callback.Query()
+				query.Set("state", authURL.Query().Get("state"))
+				query.Set("code", "test-code")
+				callback.RawQuery = query.Encode()
+				callbackReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, callback.String(), nil)
+				require.NoError(t, err)
+				callbackResp, err := http.DefaultClient.Do(callbackReq)
+				require.NoError(t, err)
+				_ = callbackResp.Body.Close()
+				require.Equal(t, http.StatusOK, callbackResp.StatusCode)
+			}
 			event = mailSignInEvent{}
 			require.NoError(t, decoder.Decode(&event))
 			if tc.readonly {
@@ -333,4 +336,38 @@ func TestMailSignInRefusedBeforeConsent(t *testing.T) {
 			})
 		}
 	})
+}
+
+func returnMailCode(t *testing.T, srv *Server, page *url.URL, code string) {
+	t.Helper()
+	body, err := json.Marshal(mailSignInCallbackRequest{State: page.Query().Get("state"), Code: code})
+	require.NoError(t, err)
+	response := performSettingsRequest(t, srv, http.MethodPost, mailSignInReturnPath, body, "", "test-key")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+}
+
+func TestMicrosoftMailSignInWithoutCode(t *testing.T) {
+	srv, _ := newSettingsTestServer(t, "[microsoft]\nredirect_uri = 'http://127.0.0.1:0/callback/microsoft'\n")
+	srv.store = &microsoftMailSignInStore{mockStore: &mockStore{}}
+	server := httptest.NewServer(srv.Router())
+	t.Cleanup(server.Close)
+	body := strings.NewReader(`{"provider":"microsoft","email":"reader@example.com","client_id":"00000000-0000-0000-0000-000000000001"}`)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/api/v1/mail-sign-in", body)
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	stream := json.NewDecoder(resp.Body)
+	var event mailSignInEvent
+	require.NoError(t, stream.Decode(&event))
+	require.Equal(t, "url", event.Type, event.Error)
+	assert.True(t, event.Loopback)
+	page, err := url.Parse(event.URL)
+	require.NoError(t, err)
+	returnMailCode(t, srv, page, "")
+	event = mailSignInEvent{}
+	require.NoError(t, stream.Decode(&event))
+	assert.Equal(t, "error", event.Type)
+	assert.Contains(t, event.Error, "Microsoft did not complete the sign-in; the localhost page's address says why")
 }

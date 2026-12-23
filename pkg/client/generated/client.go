@@ -715,7 +715,7 @@ type ClientInterface interface {
 	StartMailSignIn(ctx context.Context, options *StartMailSignInRequestOptions, reqEditors ...runtime.RequestEditorFn) (*StartMailSignInResponse, error)
 	StartMailSignInWithResponse(ctx context.Context, options *StartMailSignInRequestOptions, reqEditors ...runtime.RequestEditorFn) (*StartMailSignInResp, error)
 
-	// CompleteMailSignIn Return Google's code to a waiting sign-in
+	// CompleteMailSignIn Return the provider's code to a waiting sign-in
 	CompleteMailSignIn(ctx context.Context, options *CompleteMailSignInRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CompleteMailSignInResponse, error)
 	CompleteMailSignInWithResponse(ctx context.Context, options *CompleteMailSignInRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CompleteMailSignInResp, error)
 
@@ -11888,7 +11888,7 @@ func (c *Client) StartMailSignIn(ctx context.Context, options *StartMailSignInRe
 	return responseParser(ctx, resp)
 }
 
-// CompleteMailSignIn Return Google's code to a waiting sign-in
+// CompleteMailSignIn Return the provider's code to a waiting sign-in
 func (c *Client) CompleteMailSignIn(ctx context.Context, options *CompleteMailSignInRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CompleteMailSignInResponse, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
