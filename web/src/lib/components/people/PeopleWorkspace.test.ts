@@ -619,6 +619,7 @@ it('clears the saved selection when opening an observed person', async () => {
 it.each([
   [{ identityQuery: 'after' }, 'q', 'after'],
   [{ relationshipSort: 'recent' as const }, 'sort', 'last_contact_desc'],
+  [{ relationshipSort: 'due' as const }, 'sort', 'next_due'],
 ] as const)('maps Saved query and sort inputs to directory requests: %s', async (patch, parameter, value) => {
   const reads: URL[] = [];
   const client = clientFor({ '/api/v1/people/directory': request => {
@@ -950,6 +951,26 @@ it('Escape dismisses bulk Delete while retaining the selected saved person', asy
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 
+it('offers no bulk Delete while page one is loading', async () => {
+  let reads = 0;
+  let finish!: (response: Response) => void;
+  const held = new Promise<Response>(resolve => { finish = resolve; });
+  const client = clientFor({ '/api/v1/people/directory': () => ++reads === 1 ? Response.json({ people: [directoryPerson(7)] }) : held });
+  const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client), state = new ExploreState(null);
+  state.commitNavigation({ workspace: 'relationships', relationshipSaved: true });
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: state.current, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  try {
+    await screen.findByRole('checkbox', { name: 'Select Synthetic One' });
+    await view.rerender({ urlState: { ...state.current, directoryCategory: 'work' } });
+    await waitFor(() => expect(reads).toBe(2));
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Synthetic One' }));
+    expect(screen.getByText('1 selected')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    finish(Response.json({ people: [directoryPerson(7)] }));
+    expect(await screen.findByRole('button', { name: 'Delete' })).toBeDefined();
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
+});
+
 it.each(['Synthetic One', ''])('identifies a failed bulk deletion with display name %j', async displayName => {
   const deletes: Request[] = [];
   const client = clientFor({
@@ -1175,6 +1196,18 @@ it('keeps an in-flight cache build across People remounts', async () => {
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 
+it('lists saved people by due date under a Keep in touch filter, with the server counts', async () => {
+  const person = directoryPerson(9, { display_name: 'Zed Example', cadence: { list: 'A', frequency_days: 21, status: 'overdue', due_at: '2026-11-30T00:00:00Z', stale: false } });
+  const client = clientFor({ '/api/v1/people/directory': () => Response.json({ people: [person], cadence_coverage: { total: 55, scheduled: 12, unknown: 3, no_list: 40 } }) });
+  const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client), state = new ExploreState(null);
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: { ...state.current, relationshipCadence: 'overdue', relationshipSort: 'due' }, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  try {
+    const list = within(screen.getByRole('complementary', { name: 'People' }));
+    expect(await list.findByText('55 saved people · 12 with a due date · 3 with an unknown due date · 40 with no list')).toBeDefined();
+    expect(list.getByRole('row').textContent).toMatch(/Zed Example.*List A · Overdue · Nov 30, 2026/);
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
+});
+
 it('renders only real saved cadence and clears selection when its filter changes', async () => {
   const client = clientFor({ '/api/v1/relationships': () => Response.json({ rows: [
     { canonical_id: 1, display_label: 'Saved Example', person_id: 91, signals: { sent_count: 3 }, cadence: { frequency_days: 17, status: 'unknown', stale: true } },
@@ -1198,14 +1231,79 @@ it('renders only real saved cadence and clears selection when its filter changes
 
 it.each([
   { identityQuery: 'Example' }, { relationshipSort: 'name' as const },
-  { relationshipSaved: true }, { directoryCategory: 'work' }, { relationshipFacet: 'domains' as const },
-])('keeps cadence clearable and suppresses incompatible loads: %j', async patch => {
+  { relationshipSaved: true }, { directoryCategory: 'work' },
+])('sends the Keep in touch filter to the saved-people list: %j', async patch => {
+  const reads: URL[] = [];
+  const client = clientFor({ '/api/v1/people/directory': request => { reads.push(new URL(request.url)); return Response.json({ people: [] }); } });
+  const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client), state = new ExploreState(null);
+  const load = vi.spyOn(controller, 'loadList');
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: { ...state.current, ...patch, relationshipCadence: 'overdue' }, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  try {
+    await waitFor(() => expect(reads).toHaveLength(1));
+    expect(reads[0]!.searchParams.get('cadence')).toBe('overdue');
+    expect(load).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Keep-in-touch filters apply/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Remove Keep in touch: Overdue' })).toBeDefined();
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
+});
+
+it.each([
+  { patch: { relationshipCadence: 'overdue' as const }, sort: 'Closest', savedList: false, due: true, options: ['Closest', 'Most recent', 'Name', 'Due date'] },
+  { patch: { relationshipSort: 'due' as const }, sort: 'Due date', savedList: true, due: true, options: ['Closest', 'Most recent', 'Name', 'Least recently contacted', 'Due date'] },
+  { patch: { relationshipSaved: true }, sort: 'Name', savedList: true, due: false, options: ['Most recent', 'Name', 'Least recently contacted', 'Due date'] },
+  { patch: { relationshipFacet: 'domains' as const, relationshipSort: 'due' as const }, sort: 'Closest', savedList: false, due: false, options: ['Closest', 'Most recent', 'Name'] },
+])('picks the list and its sort choices: %j', async ({ patch, sort, savedList, due, options }) => {
+  const cadence = { list: 'A', frequency_days: 21, status: 'overdue', due_at: '2026-11-30T00:00:00Z', stale: false };
+  const client = clientFor({
+    '/api/v1/people/directory': () => Response.json({ people: [directoryPerson(7, { cadence })] }),
+    '/api/v1/relationships': () => Response.json({ rows: patch.relationshipCadence ? [{ canonical_id: 1, display_label: 'Saved Example', person_id: 7, signals: { sent_count: 3 }, cadence }] : [] }),
+  });
+  const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client), state = new ExploreState(null);
+  const load = vi.spyOn(controller, 'loadList'), directoryLoad = vi.spyOn(directory, 'applyURLState');
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: { ...state.current, ...patch }, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  try {
+    await waitFor(() => expect((savedList ? directoryLoad : load)).toHaveBeenCalled());
+    expect(savedList ? load : directoryLoad).not.toHaveBeenCalled();
+    if (savedList || due) await screen.findByRole('row');
+    if (due) expect(await screen.findByText('List A · Overdue · Nov 30, 2026')).toBeDefined();
+    else expect(screen.queryByText(/List A/)).toBeNull();
+    await fireEvent.click(screen.getByRole('combobox', { name: `Sort: ${sort}` }));
+    expect((await screen.findAllByRole('option')).map(option => option.textContent?.trim())).toEqual(options);
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
+});
+
+it('hides the saved-people rows and counts while the day count is invalid', async () => {
+  const reads: URL[] = [];
+  const client = clientFor({ '/api/v1/people/directory': request => {
+    reads.push(new URL(request.url));
+    return Response.json({ people: [directoryPerson(7)], cadence_coverage: { total: 1, scheduled: 1, unknown: 0, no_list: 0 } });
+  } });
+  const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client), state = new ExploreState(null);
+  const urlState = { ...state.current, relationshipSaved: true, relationshipCadence: 'due' as const };
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  try {
+    const counts = '1 saved person · 1 with a due date · 0 with an unknown due date · 0 with no list';
+    expect(await screen.findByText(counts)).toBeDefined();
+    const input = screen.getByRole('spinbutton', { name: 'Due within days' });
+    await fireEvent.input(input, { target: { value: '3661' } });
+    expect(await screen.findByRole('alert')).toBeDefined();
+    expect(screen.queryByText(counts)).toBeNull();
+    expect(screen.queryByRole('grid', { name: 'People results' })).toBeNull();
+    await fireEvent.input(input, { target: { value: '7' } });
+    await view.rerender({ urlState: { ...urlState, relationshipDueWithinDays: 7 } });
+    await waitFor(() => expect(reads.at(-1)!.searchParams.get('due_within_days')).toBe('7'));
+    expect(reads).toHaveLength(2);
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
+});
+
+it('keeps cadence clearable and suppresses incompatible loads', async () => {
+  const patch = { relationshipFacet: 'domains' as const };
   const client = clientFor({});
   const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client), state = new ExploreState(null);
   const load = vi.spyOn(controller, 'loadList'), directoryLoad = vi.spyOn(directory, 'applyURLState'), onNavigate = vi.fn();
   const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: { ...state.current, ...patch, relationshipCadence: 'overdue' }, target: null, filesOpen: false, predicate: {}, onNavigate, onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
-    expect(await screen.findByText(/Keep-in-touch filters require People/)).toBeDefined();
+    expect(await screen.findByText('Keep-in-touch filters apply to People, not Domains.')).toBeDefined();
     expect(load).not.toHaveBeenCalled(); expect(directoryLoad).not.toHaveBeenCalled();
     expect(screen.queryByRole('grid', { name: 'People results' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Remove Keep in touch: Overdue' })).toBeDefined();

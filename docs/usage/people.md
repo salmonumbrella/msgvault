@@ -416,7 +416,9 @@ msgvault person directory --last-contact-after 2026-06-01 --cursor "<next_cursor
 
 ### Keep in touch with contact lists
 
-Use the [Web UI’s Keep in touch filter](../web-ui.md#people-and-domains) to find people to contact.
+In the Web UI, sort [People](../web-ui.md#people-and-domains) by **Due date** to
+see who to contact next, or use the **Keep in touch** filter to show only people
+who are overdue or due soon.
 
 A person's contact list is their `contact_frequency` attribute, an interval in
 days. Lists A, B, C, and D correspond to 21, 60, 180, and 365 days, while any

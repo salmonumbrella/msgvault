@@ -156,7 +156,7 @@ export interface ExploreURLState {
   directoryPrimaryChannel: string;
   directoryLastContactAfter: string;
   directoryLastContactBefore: string;
-  directorySort: 'name' | 'last_contact_desc' | 'last_contact_asc';
+  directorySort: 'name' | 'last_contact_desc' | 'last_contact_asc' | 'next_due';
   directoryPersonID: number | null;
   identityState: IdentityReviewState;
   query: string;
@@ -182,7 +182,7 @@ export interface ExploreURLState {
   relationshipFiles: boolean;
   relationshipSaved: boolean;
   peopleDuplicates: boolean;
-  relationshipSort: 'closest' | 'recent' | 'name' | 'last_contact_asc';
+  relationshipSort: 'closest' | 'recent' | 'name' | 'last_contact_asc' | 'due';
   operationHistory: boolean;
   operationLane: '' | OperationLane;
   operationKind: '' | OperationKind;

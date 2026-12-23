@@ -973,7 +973,7 @@ test('People list keys stay in that grid while Messages is open', async ({ page 
   await expect(messages.getByRole('row', { selected: true })).toHaveCount(0);
 });
 
-test('cadence filters reach ranked requests and block incompatible sorting', async ({ page }) => {
+test('cadence filters reach ranked requests and the due date list', async ({ page }) => {
   const bodies: Record<string, unknown>[] = [];
   await prepare(page);
   await page.route('**/api/v1/relationships', route => {
@@ -1000,7 +1000,12 @@ test('cadence filters reach ranked requests and block incompatible sorting', asy
   await list.getByRole('spinbutton', { name: 'Due within days' }).fill('0');
   await expect.poll(() => bodies.at(-1)).toMatchObject({ cadence: 'due', due_within_days: 0 });
   expect(await page.evaluate(() => history.length)).toBe(dueHistoryLength);
+  const reads: Record<string, string>[] = [];
+  await page.route(/\/api\/v1\/people\/directory(\?|$)/, route => {
+    reads.push(Object.fromEntries(new URL(route.request().url()).searchParams));
+    return route.fulfill({ json: { people: [] } });
+  });
   await list.getByRole('combobox', { name: 'Sort: Closest', exact: true }).click();
-  await page.getByRole('option', { name: 'Most recent', exact: true }).click();
-  await expect(list.getByText(/Keep-in-touch filters require People/)).toBeVisible();
+  await page.getByRole('option', { name: 'Due date', exact: true }).click();
+  await expect.poll(() => reads.at(-1)).toMatchObject({ cadence: 'due', due_within_days: '0', sort: 'next_due' });
 });

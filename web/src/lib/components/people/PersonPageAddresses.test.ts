@@ -16,7 +16,11 @@ const when = '2026-07-19T10:00:00Z';
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 const addressPerson = { id: 7, revision: 1, display_name: 'Alice Example', participant_ids: [1], vcard_uid: 'example-7', created_at: when, updated_at: when };
-const contactPoints = [{ person_id: 7, address_kind: 'email', original_value: 'alice@example.com', normalized_value: 'alice@example.com', normalization: 'email', normalization_version: 1, envelope: { id: 1, ordinal: 0, sensitive: false, source: 'user', created_at: when, updated_at: when, vcard: {} } }];
+const envelope = { ordinal: 0, sensitive: false, source: 'user', created_at: when, updated_at: when, vcard: {} };
+const contactPoints = [
+  { person_id: 7, address_kind: 'email', original_value: 'alice@example.com', normalized_value: 'alice@example.com', normalization: 'email', normalization_version: 1, envelope: { id: 1, ...envelope } },
+  { person_id: 7, address_kind: 'phone', original_value: '+12025550123', normalized_value: '+12025550123', normalization: 'phone_e164', normalization_version: 1, envelope: { id: 2, ...envelope } },
+];
 
 async function renderAddressPage(profileResponse: Response | Promise<Response>, waitForProfile = true) {
   const person = addressPerson;
@@ -59,9 +63,12 @@ it.each(['loaded', 'empty', 'failed', 'no touch'])('gates linked addresses and q
     await act(async () => { releaseProfile(outcome === 'failed' ? Response.json({ message: 'Profile unavailable' }, { status: 503 }) : Response.json({ ...emptyProfile(addressPerson), contact_points: outcome === 'empty' ? [] : contactPoints }, { headers: { ETag: '"person-7-r1"' } })); await opening; });
     if (outcome === 'loaded' || outcome === 'no touch') expect(vi.mocked(PersonAddresses).mock.calls.at(-1)![1].listedInDetails).toEqual(contactPoints);
     else expect(screen.getByLabelText('Identity alice@example.com')).toBeDefined();
-    if (outcome === 'loaded' || outcome === 'empty') {
+    if (outcome !== 'failed') {
       expect(screen.getByRole('group', { name: 'Quick actions' })).toBeDefined();
-      expect(vi.mocked(PersonQuickActions).mock.calls.at(-1)![1].routes.email.map(route => route.href)).toEqual(outcome === 'loaded' ? ['mailto:alice@example.com'] : ['mailto:alice@example.com', 'mailto:alice@example.org']);
+      expect(vi.mocked(PersonQuickActions).mock.calls.at(-1)![1].routes.email.map(route => route.href)).toEqual(outcome === 'empty' ? ['mailto:alice@example.com', 'mailto:alice@example.org'] : ['mailto:alice@example.com']);
+      expect(screen.getByRole('button', { name: /^Email Alice Example/ })).toBeDefined();
+      expect(screen.queryByRole('button', { name: 'Call Alice Example' }) !== null).toBe(outcome === 'loaded');
+      expect(screen.queryByRole('button', { name: 'Message Alice Example' }) !== null).toBe(outcome !== 'empty');
     } else expect(screen.queryByRole('group', { name: 'Quick actions' })).toBeNull();
     expect(screen.getByRole('heading', { name: 'Linked addresses' }).closest('.details')).toHaveProperty('hidden', false);
     await fireEvent.click(screen.getByRole('radio', { name: 'Files' }));
