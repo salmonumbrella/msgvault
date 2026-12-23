@@ -255,6 +255,8 @@ type Filter struct {
 	SourceIDs          []int64   // from [server/sources].identifier; empty = no source filter
 	ConversationIDs    []int64   // exact messages.conversation_id values; empty = unrestricted
 	SenderTerms        []string  // each normalized from: value; message and participant metadata
+	SenderName         string    // exact per-message sender name
+	SenderNameAddress  string    // optional address paired with SenderName
 	SenderDomain       string    // exact domain on a from row
 	SenderGroups       [][]int64 // structured domain selections; AND across, OR within
 	SenderExactGroups  [][]int64 // exact structured sender; from rows OR messages.sender_id
@@ -330,6 +332,7 @@ func (f Filter) IsEmpty() bool {
 		len(f.SourceIDs) == 0 &&
 		len(f.ConversationIDs) == 0 &&
 		len(f.SenderTerms) == 0 &&
+		f.SenderName == "" &&
 		f.SenderDomain == "" &&
 		len(f.SenderGroups) == 0 &&
 		len(f.SenderExactGroups) == 0 &&

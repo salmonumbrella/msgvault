@@ -14,9 +14,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/msgvault/internal/conversationpolicy"
+	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/embed"
+	"go.kenn.io/msgvault/internal/vector/hybrid"
 )
 
 func newPolicyBackend(t *testing.T) (*Backend, *store.Store, int64, int64, vector.GenerationID) {
@@ -411,5 +414,71 @@ func TestBackendSenderFiltersRequireFullValueSupport(t *testing.T) {
 	assert.Equal(t, []int64{message}, search(vector.Filter{}), "the message itself stays in a Full room")
 	for _, filter := range filters {
 		assert.Empty(t, search(filter), "a Cold room cannot support the sender value: %+v", filter)
+	}
+}
+
+func TestSemanticParticipantFilters(t *testing.T) {
+	b, st, sourceID, _, gen := newPolicyBackend(t)
+	ctx := t.Context()
+	require.NoError(t, st.SetConversationPolicyOverride(ctx, sourceID, "room", conversationpolicy.Full))
+	room, err := st.EnsureConversation(ctx, sourceID, "room", "Room")
+	require.NoError(t, err)
+	participant := func(email, name string) int64 {
+		t.Helper()
+		p, err := st.ResolveConversationParticipantContext(ctx, room, store.ConversationParticipantIdentity{
+			IdentifierType: "beeper", IdentifierValue: "synthetic:" + name, DisplayName: name, Email: email})
+		require.NoError(t, err)
+		return p.ParticipantID
+	}
+	alex := participant("alex@example.org", "Alex")
+	robin := participant("robin@example.org", "Robin")
+	vec := []float32{1, 0, 0, 0}
+	add := func(key, kind string, direct int64) int64 {
+		t.Helper()
+		id, err := st.UpsertMessage(&store.Message{SourceID: sourceID, ConversationID: room, SourceMessageID: key,
+			MessageType: kind, Subject: sql.NullString{String: "Renewal", Valid: true}, SenderID: sql.NullInt64{Int64: direct, Valid: direct != 0}})
+		require.NoError(t, err)
+		require.NoError(t, st.UpsertFTS(id, "Renewal", "", "", "", ""))
+		return id
+	}
+	mail := add("mail", "email", 0)
+	require.NoError(t, st.ReplaceMessageRecipientsContext(ctx, mail, "from", []int64{alex}, []string{"Alex"}))
+	sms := add("text", "sms", robin)
+	admitted, err := st.CaptureConversationPolicyWork(ctx)
+	require.NoError(t, err)
+	require.NoError(t, b.Upsert(admitted, gen, []vector.Chunk{
+		policyChunk(t, st, mail, vec),
+		policyChunk(t, st, sms, vec),
+	}))
+	for _, tc := range []struct {
+		text, name, address string
+		want                []int64
+	}{
+		{"subject:Renewal", "Alex", "", []int64{mail}},
+		{"subject:Renewal", "Robin", "", []int64{sms}},
+		{"renewal", "Alex", "ALEX@EXAMPLE.ORG", []int64{mail}},
+		{"renewal", "Alex", "robin@example.org", nil},
+		{"renewal", "Robin", "alex@example.org", nil},
+		{"renewal", "Missing", "", nil},
+	} {
+		t.Run(tc.text+" "+tc.name+" "+tc.address, func(t *testing.T) {
+			filter, err := hybrid.BuildFilter(ctx, st.DB(), st.Rebind, search.Parse(tc.text))
+			require.NoError(t, err)
+			require.NoError(t, hybrid.ApplyMessageFilter(ctx, st.DB(), st.Rebind, &filter, query.MessageFilter{SenderName: tc.name, Sender: tc.address}))
+			hits, err := b.Search(ctx, gen, vec, 10, filter)
+			require.NoError(t, err)
+			var ids []int64
+			for _, hit := range hits {
+				ids = append(ids, hit.MessageID)
+			}
+			assert.ElementsMatch(t, tc.want, ids)
+			fused, _, err := b.FusedSearch(ctx, vector.FusedRequest{Generation: gen, QueryVec: vec, FTSTerms: []string{"renewal"}, Filter: filter, KPerSignal: 10, Limit: 10, RRFK: 60})
+			require.NoError(t, err)
+			ids = nil
+			for _, hit := range fused {
+				ids = append(ids, hit.MessageID)
+			}
+			assert.ElementsMatch(t, tc.want, ids)
+		})
 	}
 }

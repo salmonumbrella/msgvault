@@ -1326,6 +1326,7 @@ func semanticMessageFilterParams() []*huma.Param {
 	return []*huma.Param{
 		queryIntegerParam("conversation_id", "Exact conversation ID (all search modes)"),
 		queryStringParam("sender", "Exact sender email/address filter (vector or hybrid mode only)", false),
+		queryStringParam("sender_name", "Exact sender display name (vector or hybrid mode only)", false),
 		queryStringParam(recipientParam, "Exact recipient email filter across to, cc, and bcc (vector or hybrid mode only)", false),
 		queryStringParam("domain", "Exact sender domain filter (vector or hybrid mode only)", false),
 		queryStringParam("label", "Exact case-insensitive label filter (vector or hybrid mode only)", false),

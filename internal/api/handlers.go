@@ -1443,6 +1443,7 @@ func parseSearchQueryWithOR(r *http.Request, queryText string, allowOR bool) *se
 var semanticSearchStructuredFilterParamNames = []string{
 	"account_scopes",
 	"sender",
+	"sender_name",
 	recipientParam,
 	"domain",
 	"label",
@@ -1517,12 +1518,9 @@ func (s *Server) handleHybridSearch(
 	start := time.Now()
 	if strings.Join(parsed.TextTerms, " ") == "" {
 		// Vector/hybrid search requires text to embed; filter-only
-		// queries have no query vector to rank by. Callers that want
-		// pure structured filtering should use mode=fts instead of
-		// falling through to a 500 from the engine's "empty query"
-		// rejection.
+		// queries have no query vector to rank by.
 		writeError(w, http.StatusBadRequest, "missing_free_text",
-			"mode=vector|hybrid requires at least one free-text term; use mode=fts for filter-only queries")
+			"add free text to q for vector or hybrid search. mode=fts does not accept semantic-only parameters such as sender_name")
 		return
 	}
 	filter, ok := s.buildHybridFilter(w, r, hybridEngine, parsed, structuredFilter, mode, pageSize, start)

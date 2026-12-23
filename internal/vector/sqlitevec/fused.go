@@ -428,6 +428,21 @@ func (b *Backend) fusedSearchExact(ctx context.Context, req vector.FusedRequest,
 		senderSQL.WriteString(" AND " + predicate)
 	}
 	filterWhere += senderSQL.String()
+	// Keep the nested sender eligibility checks out of SQLite's deep fused CTE.
+	if req.Filter.SenderName != "" {
+		ids, err := b.filteredMessageIDs(ctx, vector.Filter{
+			SenderName: req.Filter.SenderName, SenderNameAddress: req.Filter.SenderNameAddress,
+		})
+		if err != nil || len(ids) == 0 {
+			return nil, false, err
+		}
+		encoded, err := idsToJSON(ids)
+		if err != nil {
+			return nil, false, err
+		}
+		filterWhere += " AND m.id IN (SELECT value FROM json_each(:sender_name_ids))"
+		senderArgs = append(senderArgs, sql.Named("sender_name_ids", encoded))
+	}
 	if req.Filter.SenderDomain != "" {
 		filterWhere += " AND " + search.SenderDomainCondition(":sender_domain", b.senderEligibility())
 		senderArgs = append(senderArgs, sql.Named("sender_domain", req.Filter.SenderDomain))

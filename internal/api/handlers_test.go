@@ -7592,6 +7592,8 @@ func TestHandleSearch_HybridFilterOnlyReturnsBadRequest(t *testing.T) {
 	var errResp ErrorResponse
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&errResp), "decode")
 	assert.Equal(t, "missing_free_text", errResp.Error, "error")
+	assert.Contains(t, errResp.Message, "add free text to q")
+	assert.Contains(t, errResp.Message, "mode=fts does not accept semantic-only parameters such as sender_name")
 }
 
 func TestEmbeddingBodyText_HTMLOnlyUsesEmbeddingCorpus(t *testing.T) {
@@ -7713,6 +7715,7 @@ func TestHandleSearch_FTSRejectsStructuredSemanticFilters(t *testing.T) {
 	srv, _ := newTestServerWithMockStore(t)
 	filters := []string{
 		"sender=alice%40example.test",
+		"sender_name=Alex",
 		"recipient=bob%40example.test",
 		"domain=example.test",
 		"label=work",

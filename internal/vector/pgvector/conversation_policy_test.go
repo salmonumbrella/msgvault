@@ -391,3 +391,32 @@ func TestPostgresCleanupWithoutWatermarkOrEmbeddings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n)
 }
+
+func TestPostgresSemanticSenderName(t *testing.T) {
+	b, st, sourceID, id, gen, ctx := newPolicyBackend(t)
+	require.NoError(t, st.SetConversationPolicyOverride(ctx, sourceID, "room", conversationpolicy.Full))
+	room, err := st.EnsureConversation(ctx, sourceID, "room", "Room")
+	require.NoError(t, err)
+	alex, err := st.ResolveConversationParticipantContext(ctx, room, store.ConversationParticipantIdentity{
+		IdentifierType: "beeper", IdentifierValue: "synthetic:alex", DisplayName: "Alex", Email: "alex@example.org"})
+	require.NoError(t, err)
+	require.NoError(t, st.ReplaceMessageRecipientsContext(ctx, id, "from", []int64{alex.ParticipantID}, []string{"Alex"}))
+	admitted, err := st.CaptureConversationPolicyWork(ctx)
+	require.NoError(t, err)
+	vec := []float32{1, 0, 0, 0}
+	require.NoError(t, b.Upsert(admitted, gen, []vector.Chunk{policyChunk(t, st, id, vec)}))
+	for _, tc := range []struct {
+		name, address string
+		want          int
+	}{
+		{"Alex", "", 1},
+		{"Robin", "", 0},
+		{"Alex", "alex@example.org", 1},
+		{"Alex", "robin@example.org", 0},
+		{"Robin", "alex@example.org", 0},
+	} {
+		hits, err := b.Search(ctx, gen, vec, 10, vector.Filter{SenderName: tc.name, SenderNameAddress: tc.address})
+		require.NoError(t, err)
+		assert.Len(t, hits, tc.want, "%+v", tc)
+	}
+}

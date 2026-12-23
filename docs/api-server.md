@@ -233,7 +233,9 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.88.0**.
+it is separate from the binary release version. The current schema is **5.119.0**.
+
+Schema 5.119.0 adds the `sender_name` filter to `mode=vector` and `mode=hybrid` on [`GET /api/v1/search`](#get-apiv1search), and matches phone numbers in `to:`, `cc:`, and `bcc:` there. Full-text search rejects `sender_name` with `400 unsupported_filter_mode`.
 
 Schema 5.118.0 adds `needs_sign_in` to source status and `POST /api/v1/mail-sign-in/reconnect` and `POST /api/v1/mail-sign-in/callback`, which [reconnect a Gmail source](#mail-sign-in).
 
@@ -2760,7 +2762,13 @@ search in the same HTTP `200` response otherwise.
 Both `mode=vector` and `mode=hybrid` require at least one free-text term in
 `q`, because the free text is what gets embedded as the query vector.
 Operator-only queries such as `q=from:alice` have nothing to embed and return
-`400 missing_free_text`; send filter-only requests to `mode=fts` or `mode=auto`.
+`400 missing_free_text`. Add free text to `q` when using semantic-only parameters
+such as `sender_name`. Without those parameters, you can send filter-only requests
+to `mode=fts` or `mode=auto`.
+
+In both modes, `to:`, `cc:`, and `bcc:` in `q`, and their `-` forms, match complete
+email addresses exactly. Other email text matches part of an address. Phone
+numbers must match as stored, such as `to:+12025550101`.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
@@ -2772,6 +2780,7 @@ Operator-only queries such as `q=from:alice` have nothing to embed and return
 | `message_type` | string | — | Message-type filter; repeat or comma-separate for multiple values |
 | `account` | string | — | Restrict to one account/source |
 | `collection` | string | — | Restrict to one collection |
+| `sender_name` | string | — | Exact sender display-name filter (`vector` or `hybrid` only). With `sender`, the same sender must match both |
 | `explain` | 0/1 | `0` | When `1` and hybrid or vector search runs, include per-signal scores |
 
 When `mode=auto` runs hybrid search, it returns the hybrid response shape with

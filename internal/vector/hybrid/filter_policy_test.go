@@ -45,6 +45,11 @@ func TestParticipantFiltersRequireFullValueSupport(t *testing.T) {
 		for _, groups := range [][][]int64{fuzzy.ToGroups, fuzzy.CcGroups, fuzzy.BccGroups} {
 			assert.Equal([][]int64{{want}}, groups)
 		}
+		phone, err := BuildFilter(t.Context(), st.DB(), st.Rebind, search.Parse("to:+15555550101 cc:+15555550101 bcc:+15555550101"))
+		require.NoError(err)
+		for _, groups := range [][][]int64{phone.ToGroups, phone.CcGroups, phone.BccGroups} {
+			assert.Equal([][]int64{{want}}, groups)
+		}
 		assert.Equal([]string{"hidden.test"}, fuzzy.SenderTerms)
 		for _, filter := range []query.MessageFilter{{Sender: "+15555550101"}, {Recipient: "cold-only@hidden.test"}} {
 			exact, err := BuildFilter(t.Context(), st.DB(), st.Rebind, nil)

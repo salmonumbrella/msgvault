@@ -529,22 +529,10 @@ func (e *SQLiteEngine) buildFilterWithSender(filter MessageFilter, sourceColumn 
 		) AND m.sender_id IS NULL)`)
 		}
 
-		// Sender name filter — check both message_recipients (email) and direct sender_id (WhatsApp/chat).
-		// Uses EXISTS so a message with multiple 'from' rows sharing the queried
-		// display name is not multiplied into duplicate result rows.
 		if filter.SenderName != "" {
-			conditions = append(conditions, fmt.Sprintf(`(EXISTS (
-			SELECT 1 FROM message_recipients mr_filter_from
-			JOIN participants p_filter_from ON p_filter_from.id = mr_filter_from.participant_id
-			WHERE mr_filter_from.message_id = m.id
-			  AND mr_filter_from.recipient_type = 'from'
-			  AND %s = ?
-		) OR EXISTS (
-			SELECT 1 FROM participants p_direct_sender
-			WHERE p_direct_sender.id = m.sender_id
-			  AND %s = ?
-			))`, eligibleRecipientNameExpr("mr_filter_from", "p_filter_from"), eligibleParticipantNameExpr("p_direct_sender")))
-			args = append(args, filter.SenderName, filter.SenderName)
+			nameSQL, nameArgs := SenderNameCondition("", filter.SenderName)
+			conditions = append(conditions, nameSQL)
+			args = append(args, nameArgs...)
 		}
 	}
 
@@ -1082,6 +1070,25 @@ func (e *SQLiteEngine) effectiveSenderMessageBound() int {
 		return e.senderMessageBoundOverride
 	}
 	return senderMessageBound
+}
+
+// SenderNameCondition matches an exact sender name on message alias m.
+// An optional address must match the same sender as the name.
+func SenderNameCondition(address, name string) (string, []any) {
+	if address != "" {
+		return senderMatchSQL(MessageFilter{Sender: address, SenderName: name}, 0)
+	}
+	return fmt.Sprintf(`(EXISTS (
+			SELECT 1 FROM message_recipients mr_filter_from
+			JOIN participants p_filter_from ON p_filter_from.id = mr_filter_from.participant_id
+			WHERE mr_filter_from.message_id = m.id
+			  AND mr_filter_from.recipient_type = 'from'
+			  AND %s = ?
+		) OR EXISTS (
+			SELECT 1 FROM participants p_direct_sender
+			WHERE p_direct_sender.id = m.sender_id
+			  AND %s = ?
+			))`, eligibleRecipientNameExpr("mr_filter_from", "p_filter_from"), eligibleParticipantNameExpr("p_direct_sender")), []any{name, name}
 }
 
 // senderMatchSQL owns the address and same-row name rules for both query paths.

@@ -18,6 +18,7 @@ import (
 
 	sqlite3 "github.com/mattn/go-sqlite3"
 	"go.kenn.io/msgvault/internal/identityindex"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/sqldialect"
 	"go.kenn.io/msgvault/internal/sqliteutil"
@@ -1682,6 +1683,11 @@ func (b *Backend) filteredMessageIDsLimit(ctx context.Context, f vector.Filter, 
 		predicate, _, senderArgs := search.SenderLookup(term, (&store.SQLiteDialect{}).UnicodeLowerExpression, "messages", "message_recipients", "participants", "m", b.senderEligibility())
 		clauses = append(clauses, predicate)
 		args = append(args, senderArgs...)
+	}
+	if f.SenderName != "" {
+		predicate, senderArgs := query.SenderNameCondition(f.SenderNameAddress, f.SenderName)
+		args = append(args, senderArgs...)
+		clauses = append(clauses, predicate)
 	}
 	if f.SenderDomain != "" {
 		clauses = append(clauses, search.SenderDomainCondition("?", b.senderEligibility()))
