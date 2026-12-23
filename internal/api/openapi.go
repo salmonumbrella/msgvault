@@ -508,8 +508,8 @@ import (
 // 5.114.0 adds explicit Gmail History recovery to CLI sync.
 // 5.115.0 adds attachment counts to message summaries.
 // 5.117.0 explains why CardDAV address book role changes were refused.
-// 5.119.0 adds exact email and phone lookup for people and participants.
 // 5.118.0 reports Gmail sources that need a sign-in and lets the Web UI reconnect them.
+// 5.119.0 adds exact email and phone lookup for people and participants.
 const APISchemaVersion = "5.119.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration

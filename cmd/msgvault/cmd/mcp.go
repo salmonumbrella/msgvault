@@ -277,6 +277,7 @@ func daemonMCPServeOptions(ctx context.Context, st *daemonclient.Client, state *
 	opts.CalEvents = st
 	opts.Timeline = st
 	opts.ContactRoutesBackend = st
+	opts.PersonLookup = mcpHasRoute(capabilities, "lookupPerson", http.MethodGet, "/api/v1/people/lookup", "address")
 	opts.EmailFamilyBackend = st
 	opts.PersonAgendaBackend = st
 	opts.PersonCardsBackend = st

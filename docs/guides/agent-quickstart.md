@@ -294,7 +294,6 @@ backend checks for action permissions, source scope, and sender identity, and
 | `export_eml` | read | — | owner-only |
 | `export_person_messages` | read | — | owner-only |
 | `find_chat` | read | — | owner-only |
-| `lookup_person` | read | — | owner-only |
 | `find_contact_candidates` | read | — | owner-only |
 | `find_kata_issues` | read | — | owner-only |
 | `find_similar_messages` | read | — | owner-only |
@@ -373,6 +372,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `list_saved_views` | read | — | owner-only |
 | `list_source_status` | read | — | owner-only |
 | `list_thread` | read | — | message.read |
+| `lookup_person` | read | — | owner-only |
 | `msgvault_skills` | read | — | guidance-only |
 | `prepare_kata_evidence` | read | — | owner-only |
 | `preview_carddav_publication` | read | — | owner-only |

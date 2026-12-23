@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
 func TestLookupPersonPromotion(t *testing.T) {
@@ -30,15 +31,10 @@ func TestLookupPersonPromotion(t *testing.T) {
 
 func TestLookupPersonMatches(t *testing.T) {
 	ctx := t.Context()
-	st := testutil.NewTestStore(t)
-	participant := func(email, name string) int64 {
-		t.Helper()
-		id, err := st.EnsureParticipantContext(ctx, email, name, "example.test")
-		require.NoError(t, err)
-		return id
-	}
+	f := storetest.New(t)
+	st := f.Store
 	const address = "shared@example.test"
-	a := participant("alex@example.test", "Alex")
+	a := f.EnsureParticipant("alex@example.test", "Alex", "example.test")
 	p, _, err := st.CreatePersonFromParticipantContext(ctx, a)
 	require.NoError(t, err)
 	_, err = st.AddPersonContactPointContext(ctx, p.ID, store.PersonContactPointInput{AddressKind: store.ContactAddressEmail, OriginalValue: address, Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
@@ -52,22 +48,22 @@ func TestLookupPersonMatches(t *testing.T) {
 	}
 	alex := candidate{PersonID: p.ID, DisplayName: "Alex"}
 	check(address, alex)
-	b := participant(address, "Blair")
+	b := f.EnsureParticipant(address, "Blair", "example.test")
 	check(address, alex)
 	other, _, err := st.CreatePersonFromParticipantContext(ctx, b)
 	require.NoError(t, err)
 	check(address, alex, candidate{PersonID: other.ID, DisplayName: "Blair"})
-	c := participant("casey@example.test", "Casey")
-	d := participant("drew@example.test", "Drew")
+	c := f.EnsureParticipant("casey@example.test", "", "example.test")
+	d := f.EnsureParticipant("drew@example.test", "Drew", "example.test")
 	_, err = st.AssociateParticipantIdentifierContext(ctx, "email", "Casey@Example.test", d)
 	require.NoError(t, err)
-	casey := candidate{ParticipantID: c, DisplayName: "Casey"}
+	casey := candidate{ParticipantID: c}
 	check("casey@example.test", casey, candidate{ParticipantID: d, DisplayName: "Drew"})
 	_, err = st.LinkParticipants(c, d)
 	require.NoError(t, err)
-	check("casey@example.test", casey)
+	check("casey@example.test", candidate{ParticipantID: c, DisplayName: "Drew"})
 	check("unknown@example.test")
-	for _, invalid := range []string{"", "bad", "bad@", "Alex <alex@example.test>"} {
+	for _, invalid := range []string{"", "bad", "bad@", "+1 202 555 0123 ext 4", "+12025550123#4", "+12025550123,4", "+12025550123;4", "Alex <alex@example.test>"} {
 		_, err := st.LookupPersonContext(ctx, invalid)
 		assert.ErrorIs(t, err, store.ErrInvalidContactLookup)
 	}

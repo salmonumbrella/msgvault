@@ -53,6 +53,8 @@ func TestContactRouteCatalogAndReads(t *testing.T) {
 	client, err := daemonclient.New(daemonclient.Config{URL: daemonHTTP.URL, AllowInsecure: true})
 	requirements.NoError(err)
 	opts := ServeOptions{Engine: &querytest.MockEngine{}, ContactRoutesBackend: client}
+	assertions.NotContains(toolsByName(t, rawListTools(t, opts, false)), "lookup_person")
+	opts.PersonLookup = true
 	listed := toolsByName(t, rawListTools(t, opts, false))
 	requirements.Contains(listed, "lookup_person")
 	assertions.Equal(true, toolReadOnlyHint(t, listed["lookup_person"]))
@@ -114,7 +116,7 @@ func TestContactRouteCatalogAndReads(t *testing.T) {
 func TestContactRouteCatalogMissingBackendAndDelegated(t *testing.T) {
 	for _, opts := range []ServeOptions{
 		{Engine: &querytest.MockEngine{}},
-		{Engine: &querytest.MockEngine{}, ContactRoutesBackend: testutil.NewSQLiteTestStore(t), DelegatedOnly: true},
+		{Engine: &querytest.MockEngine{}, ContactRoutesBackend: testutil.NewSQLiteTestStore(t), PersonLookup: true, DelegatedOnly: true},
 	} {
 		listed := toolsByName(t, rawListTools(t, opts, false))
 		assert.NotContains(t, listed, "lookup_person")

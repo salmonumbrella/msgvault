@@ -113,8 +113,9 @@ func personCreateObservedMatches(kind ContactAddressKind, value string) (string,
 }
 
 type personCreateMatches struct {
-	basis                []PersonMatchBasis
-	people, participants map[int64]bool
+	basis        []PersonMatchBasis
+	people       map[int64]bool
+	participants map[int64][]int64
 }
 
 // collectPersonContactMatchesTx reads every stored representation. Link state
@@ -122,10 +123,10 @@ type personCreateMatches struct {
 func (s *Store) collectPersonContactMatchesTx(
 	ctx context.Context, tx *loggedTx, points []personCreateContactPoint, formatted serviceFormattedContactOwners,
 ) (*personCreateMatches, error) {
-	matches := &personCreateMatches{basis: []PersonMatchBasis{}, people: map[int64]bool{}, participants: map[int64]bool{}}
+	matches := &personCreateMatches{basis: []PersonMatchBasis{}, people: map[int64]bool{}, participants: map[int64][]int64{}}
 	type cluster struct {
-		canonical int64
-		people    []int64
+		members []int64
+		people  []int64
 	}
 	var adj map[int64][]int64
 	resolved := map[int64]*cluster{}
@@ -145,7 +146,7 @@ func (s *Store) collectPersonContactMatchesTx(
 		if err != nil {
 			return nil, err
 		}
-		result := &cluster{canonical: members[0], people: people}
+		result := &cluster{members: members, people: people}
 		for _, member := range members {
 			resolved[member] = result
 		}
@@ -215,7 +216,7 @@ func (s *Store) collectPersonContactMatchesTx(
 				// on this contact. Bound people and other contacts still count.
 				if !curated {
 					matches.basis = append(matches.basis, match)
-					matches.participants[component.canonical] = true
+					matches.participants[component.members[0]] = component.members
 				}
 			} else {
 				for _, id := range component.people {

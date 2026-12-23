@@ -2952,8 +2952,9 @@ snapshot without making provider calls or changing identities.
 
 `GET /api/v1/people/lookup?address=alex@example.test` returns matching saved
 people or, if none match, unbound participants. Encode a phone number's
-leading plus as `%2B`. This owner-only read returns `{"matches":[]}` for no
-match and HTTP 400 for a missing, repeated or invalid address.
+leading plus as `%2B`. This lookup requires API schema 5.119.0 or newer.
+It returns `{"matches":[]}` for no match and HTTP 400 for a missing, repeated
+or invalid address.
 
 `GET /api/v1/people/contact-candidates?query=Avery%20Example` searches saved
 names, current structured names, and display names of explicitly bound

@@ -74,9 +74,9 @@ func (c *Client) LookupPersonContext(ctx context.Context, address string) (*stor
 	if resp.JSON200 == nil {
 		return nil, errors.New("empty person lookup response")
 	}
-	var result store.PersonLookupResult
-	if err := json.Unmarshal(resp.Body, &result); err != nil {
-		return nil, fmt.Errorf("decode person lookup response: %w", err)
+	matches := make([]store.PersonEmailMatchCandidate, len(resp.JSON200.Matches))
+	for i, m := range resp.JSON200.Matches {
+		matches[i] = store.PersonEmailMatchCandidate{PersonID: int64Value(m.PersonID), ParticipantID: int64Value(m.ParticipantID), DisplayName: stringValue(m.DisplayName)}
 	}
-	return &result, nil
+	return &store.PersonLookupResult{Matches: matches}, nil
 }

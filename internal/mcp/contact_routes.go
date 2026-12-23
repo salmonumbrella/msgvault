@@ -149,7 +149,7 @@ func contactLookupToolError(operation string, err error) (*toolResult, error) {
 func lookupPersonDefinition() toolDefinition {
 	d := readDefinition(ToolLookupPerson, "Find saved people by exact email or phone. If none match, pass a returned participant_id to promote_person to save that participant. "+contactRouteHandling,
 		closedObject(map[string]*jsonschema.Schema{"address": stringSchema("Email address or international phone number")}, "address"), outputSchemaFor[store.PersonLookupResult](), (*handlers).lookupPerson)
-	d.availability = contactRoutesAvailable
+	d.availability = func(c catalogCapabilities) bool { return c.contactRoutes && c.personLookup }
 	return d
 }
 

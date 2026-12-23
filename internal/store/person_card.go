@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.kenn.io/msgvault/internal/calrecur"
 )
@@ -83,6 +84,8 @@ func (s *Store) LookupPersonContext(ctx context.Context, address string) (*Perso
 	kind := ContactAddressPhone
 	if strings.Contains(address, "@") {
 		kind = ContactAddressEmail
+	} else if strings.ContainsAny(address, "#,;") || strings.IndexFunc(address, unicode.IsLetter) >= 0 {
+		return nil, ErrInvalidContactLookup
 	}
 	point, err := newPersonCreateContactPoint(kind, PersonCreateContact{Value: address})
 	if err != nil {
@@ -136,13 +139,13 @@ func (s *Store) resolveContactMatches(ctx context.Context, point personCreateCon
 			if limit > 0 && len(result.Candidates) == limit {
 				break
 			}
-			var name string
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(display_name, '') FROM participants WHERE id = ?`, id).Scan(&name); err != nil {
+			name, err := observedPersonDisplayNameTx(ctx, tx, matches.participants[id])
+			if err != nil {
 				return fmt.Errorf("load matched participant name %d: %w", id, err)
 			}
 			result.Candidates = append(result.Candidates, PersonEmailMatchCandidate{
 				ParticipantID: id,
-				DisplayName:   name,
+				DisplayName:   derefString(name),
 			})
 		}
 		return nil
