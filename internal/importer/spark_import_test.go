@@ -25,7 +25,7 @@ const sparkThread = `{"messages":[
  {"id":7,"type":"email","body":"unlisted"}]}`
 
 const sparkFirst = `{"emails":[{"id":1,"date":"2024-12-31T16:00:00-08:00"},{"id":99,"is_comment":true}],"page":{"has_more":true}}`
-const sparkSecond = `{"emails":[{"id":2,"date":"2025-01-02T00:00:00Z"},{"id":3,"date":"2025-01-03T00:00:00Z"}]}`
+const sparkSecond = `{"emails":[{"id":2,"date":"2025-01-02T00:00:00Z"},{"id":3,"date":"2025-01-03T00:00:00Z"}],"page":{"has_more":false}}`
 
 func sparkFixture(t *testing.T) (*store.Store, string, string) {
 	t.Helper()
@@ -100,7 +100,7 @@ func TestSparkMailbox(t *testing.T) {
 	log, err := os.ReadFile(calls)
 	require.NoError(t, err)
 	assert.NotContains(t, string(log), "thread")
-	t.Setenv("FIRST", `{"emails":[{"id":1,"date":"2026-01-01T00:00:00Z"}]}`)
+	t.Setenv("FIRST", `{"emails":[{"id":1,"date":"2026-01-01T00:00:00Z"}],"page":{"has_more":false}}`)
 	t.Setenv("THREAD", `{"messages":[{"id":1,"date":"2026-01-01T00:00:00Z","type":"email","body":"replacement"}]}`)
 	summary, err = ImportSpark(ctx, st, "me@example.test", dir)
 	require.NoError(t, err)
@@ -113,7 +113,7 @@ func TestSparkMailbox(t *testing.T) {
 func TestSparkRetry(t *testing.T) {
 	st, dir, _ := sparkFixture(t)
 	t.Setenv("MODE", "partial")
-	t.Setenv("SECOND", `{"emails":[{"id":2,"date":"2025-01-02T00:00:00Z"},{"id":4,"date":"2025-01-04T00:00:00Z"},{"id":5,"date":"2025-01-05T00:00:00Z"},{"id":6,"date":"2025-01-06T00:00:00Z"}]}`)
+	t.Setenv("SECOND", `{"emails":[{"id":2,"date":"2025-01-02T00:00:00Z"},{"id":4,"date":"2025-01-04T00:00:00Z"},{"id":5,"date":"2025-01-05T00:00:00Z"},{"id":6,"date":"2025-01-06T00:00:00Z"}],"page":{"has_more":false}}`)
 	summary, err := ImportSpark(t.Context(), st, "me@example.test", dir)
 	require.ErrorContains(t, err, "attachment 44")
 	assert.Equal(t, SparkSummary{Saved: 1, Failed: 1}, summary)
@@ -149,7 +149,7 @@ func TestSparkAccount(t *testing.T) {
 func TestSparkNewAlias(t *testing.T) {
 	st, dir, _ := sparkFixture(t)
 	t.Setenv("MODE", "noalias")
-	t.Setenv("SECOND", "{}")
+	t.Setenv("SECOND", `{"page":{"has_more":false}}`)
 	_, err := ImportSpark(t.Context(), st, "me@example.test", dir)
 	require.NoError(t, err)
 	rows, _, err := st.ListMessages(0, 10)
@@ -167,7 +167,7 @@ func TestSparkNewAlias(t *testing.T) {
 
 func TestSparkReusedID(t *testing.T) {
 	st, dir, _ := sparkFixture(t)
-	t.Setenv("FIRST", `{"emails":[{"id":1,"date":"2026-01-01T00:00:00Z"}]}`)
+	t.Setenv("FIRST", `{"emails":[{"id":1,"date":"2026-01-01T00:00:00Z"}],"page":{"has_more":false}}`)
 	_, err := ImportSpark(t.Context(), st, "me@example.test", dir)
 	require.ErrorContains(t, err, "missing from thread")
 }
@@ -183,7 +183,7 @@ func TestSparkUnknownType(t *testing.T) {
 func TestSparkFailedItems(t *testing.T) {
 	st, dir, _ := sparkFixture(t)
 	t.Setenv("MODE", "partial")
-	t.Setenv("SECOND", `{"emails":[{"id":8,"date":"2025-01-08T00:00:00Z"}]}`)
+	t.Setenv("SECOND", `{"emails":[{"id":8,"date":"2025-01-08T00:00:00Z"}],"page":{"has_more":false}}`)
 	summary, err := ImportSpark(t.Context(), st, "me@example.test", dir)
 	require.ErrorContains(t, err, "attachment 44")
 	require.Equal(t, 2, summary.Failed)
@@ -204,4 +204,11 @@ func TestSparkFailedItems(t *testing.T) {
 		assert.Contains(t, item.ErrorMessage, want[item.SourceMessageID])
 		delete(want, item.SourceMessageID)
 	}
+}
+
+func TestSparkMissingHasMore(t *testing.T) {
+	st, dir, _ := sparkFixture(t)
+	t.Setenv("FIRST", `{"emails":[],"page":{}}`)
+	_, err := ImportSpark(t.Context(), st, "me@example.test", dir)
+	require.ErrorContains(t, err, "has_more")
 }

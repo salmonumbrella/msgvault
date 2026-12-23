@@ -102,11 +102,14 @@ func (b sparkMailbox) read(ctx context.Context, email string, run int64) (summar
 		var result struct {
 			Emails []sparkRow
 			Page   struct {
-				HasMore bool `json:"has_more"`
+				HasMore *bool `json:"has_more"`
 			}
 		}
 		if err := sparkJSON(ctx, &result, "search", "--in", email, "--order", "ascending", "--page", strconv.Itoa(page), "--page-size", "100"); err != nil {
 			return summary, errors.Join(firstFailure, err)
+		}
+		if result.Page.HasMore == nil {
+			return summary, errors.Join(firstFailure, errors.New("Spark search response missing page.has_more"))
 		}
 		keys := make([]string, 0, len(result.Emails))
 		for _, row := range result.Emails {
@@ -146,7 +149,7 @@ func (b sparkMailbox) read(ctx context.Context, email string, run int64) (summar
 		if err := b.st.UpdateSyncCheckpointContext(ctx, run, summary.checkpoint()); err != nil {
 			return summary, errors.Join(firstFailure, err)
 		}
-		if !result.Page.HasMore {
+		if !*result.Page.HasMore {
 			return summary, firstFailure
 		}
 	}
