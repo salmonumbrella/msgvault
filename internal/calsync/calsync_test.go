@@ -1227,3 +1227,38 @@ func TestEventSentAtNormalizesToUTC(t *testing.T) {
 		})
 	}
 }
+
+func TestFull_SharedCalendarOrganizerIsNotAccount(t *testing.T) {
+	const robin = "robin@example.org"
+	const secondary = "errands@group.calendar.google.com"
+
+	for _, tc := range []struct {
+		name, account string
+		cal           gcal.Calendar
+		creator       string
+		want          bool
+	}{
+		{"primary other creator", testAccount, gcal.Calendar{ID: testAccount, Primary: true, AccessRole: "owner"}, robin, true},
+		{"shared owner access", testAccount, gcal.Calendar{ID: robin, AccessRole: "owner"}, robin, false},
+		{"secondary creator case insensitive", testAccount, gcal.Calendar{ID: secondary, AccessRole: "owner"}, "ALICE@EXAMPLE.COM", true},
+		{"Gmail dots", "first.last@gmail.com", gcal.Calendar{ID: secondary, AccessRole: "owner"}, "firstlast@gmail.com", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := gcal.NewMockAPI()
+			m.Calendars = []gcal.Calendar{tc.cal}
+			ev := timedEvent("event", "Appointment")
+			ev.Organizer = gcal.Person{Email: tc.cal.ID, Self: true}
+			ev.Creator = gcal.Person{Email: tc.creator}
+			m.FullEvents[tc.cal.ID] = [][]gcal.Event{{ev}}
+			s, st := newSyncer(t, m, Options{AccountEmail: tc.account, AllCalendars: true})
+			_, err := s.Full(t.Context())
+			require.NoError(t, err)
+			src, err := st.GetSourceByIdentifier(t.Context(), tc.account+"/"+tc.cal.ID)
+			require.NoError(t, err)
+			require.NotNil(t, src)
+			row, ok := getMsg(t, st, src.ID, ev.ID)
+			require.True(t, ok)
+			assert.Equal(t, tc.want, row.isFromMe)
+		})
+	}
+}
