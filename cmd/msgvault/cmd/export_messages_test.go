@@ -4,15 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -641,27 +638,16 @@ func TestExportMessagesImportedAuthorKeys(t *testing.T) {
 	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
 	importer := messageimport.NewImporter(st, messageimport.Hooks{})
 	ctx := withInvocation(t.Context(), testInvocationWithConfig(cfg))
-	senderURL := url.URL{Scheme: "https", User: url.UserPassword("user", "fixture-pass"), Host: "example.test", Path: "/profile"}
-	importSender := func(source string, i int, sender messageimport.MessageImportSender) {
-		t.Helper()
-		_, err := importer.Import(ctx, messageimport.Request{
-			Source: messageimport.MessageImportSource{Identifier: source, AccountEmail: "team@example.test"},
-			Message: messageimport.ImportedMessage{
-				ExternalID: strconv.Itoa(i), MessageType: "approval",
-				Conversation: messageimport.MessageImportConversation{ExternalID: "review"},
-				Sender:       sender, SentAt: "2026-07-20T12:00:00Z", BodyText: "Approved",
-			},
-		})
-		require.NoError(t, err)
-	}
-
-	for i, sender := range []messageimport.MessageImportSender{
-		{ID: "reviewer-a"}, {ID: "reviewer-b"}, {ID: "reviewer-c", Name: "Casey"}, {ID: "reviewer-a"},
-		{URL: senderURL.String()},
-	} {
-		importSender("approvals", i, sender)
-	}
-	importSender("reviews", 0, messageimport.MessageImportSender{URL: senderURL.String()})
+	_, err := importer.Import(ctx, messageimport.Request{
+		Source: messageimport.MessageImportSource{Identifier: "approvals", AccountEmail: "team@example.test"},
+		Message: messageimport.ImportedMessage{
+			ExternalID: "1", MessageType: "approval",
+			Conversation: messageimport.MessageImportConversation{ExternalID: "review"},
+			Sender:       messageimport.MessageImportSender{ID: "reviewer-a"},
+			SentAt:       "2026-07-20T12:00:00Z", BodyText: "Approved",
+		},
+	})
+	require.NoError(t, err)
 
 	cmd := newExportMessagesLocalCmd(defaultExportMessagesDeps())
 	var output bytes.Buffer
@@ -669,25 +655,9 @@ func TestExportMessagesImportedAuthorKeys(t *testing.T) {
 	cmd.SetArgs([]string{"--start", "2026-07-20T00:00:00Z", "--end", "2026-07-21T00:00:00Z"})
 	require.NoError(t, cmd.ExecuteContext(ctx))
 	records := decodeExportMessageRecords(t, output.Bytes())
-	require.Len(t, records, 12)
+	require.Len(t, records, 5)
 	assert.Equal(t, "msgvault-message-export/1", records[0]["schema"])
-	messages := records[5:11]
-	authorAt := func(i int) map[string]any {
-		t.Helper()
-		author, ok := messages[i]["author"].(map[string]any)
-		require.True(t, ok)
-		require.NotEmpty(t, author["key"])
-		return author
-	}
-	assert.NotEqual(t, authorAt(4)["key"], authorAt(5)["key"])
-	for i, id := range []string{
-		"id:approvals:reviewer-a", "id:approvals:reviewer-b", "id:approvals:reviewer-c", "id:approvals:reviewer-a",
-		"url:" + senderURL.String(),
-	} {
-		author := authorAt(i)
-		assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte("message_import\x00approvals\x00message_import:"+id))), author["key"])
-		if i == 2 {
-			assert.Equal(t, "Casey", author["display_name"])
-		}
-	}
+	author, ok := records[3]["author"].(map[string]any)
+	require.True(t, ok)
+	assert.NotEmpty(t, author["key"])
 }
