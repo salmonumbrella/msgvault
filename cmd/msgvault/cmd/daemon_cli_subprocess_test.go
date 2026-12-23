@@ -39,6 +39,8 @@ func TestHelperProcess(t *testing.T) {
 		os.Exit(ExitCodeSyncPaused)
 	case "interrupted":
 		os.Exit(130)
+	case "exit4":
+		os.Exit(4)
 	case "exit3":
 		os.Exit(3)
 	case "stdout-stderr-ok":
@@ -97,6 +99,18 @@ func TestDaemonImportCancellationRequiresRequest(t *testing.T) {
 	require.NoError(t, ctx.Err(), "a closed pipe must not look like a requested stop")
 	waitForDaemonImportCancellation(strings.NewReader("\n"), cancel)
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
+}
+
+func TestPolicyRoomNotFoundOutcome(t *testing.T) {
+	waitErr := helperProcessCommand(t.Context(), "exit4").Run()
+	require.Error(t, waitErr)
+	var events []string
+	err := classifyDaemonCLIWaitErr(waitErr, []string{"policy", "set", "1", "missing", "cold"}, func(stream, data string) error {
+		events = append(events, stream+"="+data)
+		return nil
+	})
+	require.EqualError(t, err, cliSubprocessExitSentinel)
+	assert.Equal(t, []string{"outcome=policy_room_not_found"}, events)
 }
 
 func TestClassifyDaemonCLIWaitErrExitStatus(t *testing.T) {

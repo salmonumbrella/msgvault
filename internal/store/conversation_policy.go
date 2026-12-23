@@ -96,16 +96,16 @@ func (s *Store) bumpConversationPolicyRevision(ctx context.Context, tx contextSt
 	return err
 }
 
+// ErrPolicyRoomNotFound means the source has no matching visible room.
+var ErrPolicyRoomNotFound = errors.New("policy room not found")
+
 // SetConversationPolicyOverride saves full/cold or resets with the empty tier.
 // Stub/skip are rejected until explicit retention and purge support is present.
 // Effective state, invalidations and cleanup intent commit with the override.
 func (s *Store) SetConversationPolicyOverride(ctx context.Context, sourceID int64, providerID string, tier conversationpolicy.Tier) error {
 	if tier != "" {
-		if _, err := conversationpolicy.ParseTier(string(tier)); err != nil {
+		if _, err := conversationpolicy.ParseOverrideTier(string(tier)); err != nil {
 			return err
-		}
-		if tier == conversationpolicy.Stub || tier == conversationpolicy.Skip {
-			return fmt.Errorf("tier %s requires retention/purge support, which is not enabled", tier)
 		}
 	}
 	now := time.Now()
@@ -184,6 +184,9 @@ func (s *Store) conversationPolicyOverrideRoomTx(
 ) (id int64, sourceType, override string, hasRow bool, err error) {
 	scope, scopeArgs := sourceScopeClause(ctx, "c.source_id")
 	err = tx.QueryRowContext(ctx, s.Rebind(`SELECT c.id, src.source_type FROM conversations c JOIN sources src ON src.id=c.source_id WHERE c.source_id=? AND c.source_conversation_id=?`+scope), append([]any{sourceID, providerID}, scopeArgs...)...).Scan(&id, &sourceType)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", "", false, ErrPolicyRoomNotFound
+	}
 	if err != nil {
 		return 0, "", "", false, fmt.Errorf("find policy conversation: %w", err)
 	}
