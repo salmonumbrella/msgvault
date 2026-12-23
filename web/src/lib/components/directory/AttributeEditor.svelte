@@ -6,6 +6,7 @@
     AttributeDefinition as GeneratedAttributeDefinition,
     AttributeValue as GeneratedAttributeValue,
     PersonAttributeValue as GeneratedPersonAttributeValue,
+    Preset,
   } from '../../api/generated/models';
   import { editorKind } from './attribute-value';
   import { attributeTextLength, trimAttributeText } from '../../directory/attribute-text';
@@ -56,9 +57,13 @@
   let submitting = $state(false);
   let validationError = $state<string | null>(null);
   let formElement = $state<HTMLFormElement>();
+  let contactLists = $state<Preset[]>([]);
   let calendarMonth = $state(/^\d{4}-\d{2}-\d{2}$/.test(initialDraft) ? initialDraft : todayStr());
 
   onMount(() => {
+    if (initialDefinition.slug === 'contact_frequency') {
+      void controller.contactLists().then((lists) => (contactLists = lists));
+    }
     void tick().then(() =>
       formElement
         ?.querySelector<HTMLElement>('input, select, textarea, [aria-pressed="true"], .kit-calendar__day')
@@ -368,6 +373,22 @@
           size="lg"
         />
         {#if initialDefinition.options?.unit}<span>{initialDefinition.options.unit}</span>{/if}
+        {#if contactLists.length > 0}
+          <select
+            aria-label="Contact list"
+            value={contactLists.find((preset) => preset.days === numericDraft(draft))?.list ?? ''}
+            onchange={(event) => {
+              const picked = contactLists.find((preset) => preset.list === event.currentTarget.value);
+              if (picked) draft = String(picked.days);
+            }}
+            disabled={!definitionAllowsSet}
+          >
+            <option value="" disabled>{numericDraft(draft) === null ? 'Choose a list' : 'Custom'}</option>
+            {#each contactLists as preset (preset.list)}
+              <option value={preset.list}>List {preset.list} ({preset.days} days)</option>
+            {/each}
+          </select>
+        {/if}
       </div>
     {:else if kind === 'person'}
       <label for={inputID}>{initialDefinition.label}</label>
@@ -514,7 +535,8 @@
     color: var(--text-muted);
     font-size: var(--type-meta-size);
   }
-  .number-control :global(.kit-number-input) {
+  .number-control :global(.kit-number-input),
+  .number-control select {
     flex: 1;
     min-width: 0;
   }

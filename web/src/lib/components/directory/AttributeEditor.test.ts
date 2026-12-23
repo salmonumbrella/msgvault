@@ -123,7 +123,135 @@ function attributeWrite(body: GeneratedSetPersonAttributeRequest, definitionValu
   };
 }
 
+function contactFrequency(): AttributeDefinition {
+  return definition({
+    slug: 'contact_frequency',
+    universal_id: 'contact-frequency-id',
+    label: 'Contact frequency',
+    value_type: 'integer',
+    field_type: 'duration',
+    options: { unit: 'days' },
+  });
+}
+
+function contactListsResponse(): Response {
+  return Response.json({
+    people: [],
+    cadence_presets: [
+      { list: 'A', days: 21 },
+      { list: 'B', days: 60 },
+      { list: 'C', days: 180 },
+      { list: 'D', days: 365 },
+    ],
+  });
+}
+
+function contactFrequencyFetch(definitionValue: AttributeDefinition, directory = contactListsResponse) {
+  const reads: URL[] = [];
+  const writes: Request[] = [];
+  const fetchFn = vi.fn<typeof fetch>(async (input) => {
+    const request = input instanceof Request ? input : new Request(input);
+    const url = new URL(request.url);
+    if (url.pathname === '/api/v1/people/directory') {
+      reads.push(url);
+      return directory();
+    }
+    writes.push(request);
+    const body = (await request.clone().json()) as GeneratedSetPersonAttributeRequest;
+    return Response.json(attributeWrite(body, definitionValue));
+  });
+  return { fetchFn, reads, writes };
+}
+
 describe('AttributeEditor', () => {
+  it('saves the days of a picked contact list over the current contact frequency', async () => {
+    const frequency = contactFrequency();
+    const current = personValue(frequency, 19, { type: 'integer', integer: 21 });
+    const { fetchFn, reads, writes } = contactFrequencyFetch(frequency);
+    const controller = controllerFor(fetchFn, frequency, [current]);
+
+    render(AttributeEditor, { controller, definition: frequency, current });
+    const list = await screen.findByRole('combobox', { name: 'Contact list' });
+    expect([...list.querySelectorAll('option:enabled')].map((option) => option.textContent)).toEqual([
+      'List A (21 days)',
+      'List B (60 days)',
+      'List C (180 days)',
+      'List D (365 days)',
+    ]);
+    await fireEvent.change(list, { target: { value: 'B' } });
+    expect(screen.getByRole('spinbutton', { name: 'Contact frequency' })).toHaveProperty('value', '60');
+    expect(writes).toHaveLength(0);
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await expect(writes[0]!.clone().json()).resolves.toEqual({
+      value: { type: 'integer', integer: 60 },
+      expected_value_id: 19,
+      source: 'user',
+    });
+    expect(reads.map((url) => url.search)).toEqual(['?limit=1']);
+  });
+
+  it('names the list matching the stored days and calls any other number custom', async () => {
+    const frequency = contactFrequency();
+    const current = personValue(frequency, 19, { type: 'integer', integer: 60 });
+    const { fetchFn, writes } = contactFrequencyFetch(frequency);
+    const controller = controllerFor(fetchFn, frequency, [current]);
+
+    render(AttributeEditor, { controller, definition: frequency, current });
+    const list = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Contact list' });
+    expect(list.selectedOptions[0]?.textContent).toBe('List B (60 days)');
+    await fireEvent.input(screen.getByRole('spinbutton', { name: 'Contact frequency' }), { target: { value: '45' } });
+    expect(list.selectedOptions[0]?.textContent).toBe('Custom');
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await expect(writes[0]!.clone().json()).resolves.toEqual({
+      value: { type: 'integer', integer: 45 },
+      expected_value_id: 19,
+      source: 'user',
+    });
+  });
+
+  it('adds a contact frequency from a list without inventing a current value ID', async () => {
+    const frequency = contactFrequency();
+    const { fetchFn, writes } = contactFrequencyFetch(frequency);
+    const controller = controllerFor(fetchFn, frequency);
+
+    render(AttributeEditor, { controller, definition: frequency });
+    const list = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Contact list' });
+    expect(list.selectedOptions[0]?.textContent).toBe('Choose a list');
+    await fireEvent.change(list, { target: { value: 'D' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await expect(writes[0]!.clone().json()).resolves.toEqual({
+      value: { type: 'integer', integer: 365 },
+      source: 'user',
+    });
+  });
+
+  it('still saves typed contact frequency days when the lists cannot be loaded', async () => {
+    const frequency = contactFrequency();
+    const { fetchFn, reads, writes } = contactFrequencyFetch(frequency, () =>
+      Response.json({ error: 'internal_error', message: 'synthetic failure' }, { status: 500 }),
+    );
+    const controller = controllerFor(fetchFn, frequency);
+
+    render(AttributeEditor, { controller, definition: frequency });
+    await waitFor(() => expect(reads).toHaveLength(1));
+    await fireEvent.input(screen.getByRole('spinbutton', { name: 'Contact frequency' }), { target: { value: '45' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await expect(writes[0]!.clone().json()).resolves.toEqual({
+      value: { type: 'integer', integer: 45 },
+      source: 'user',
+    });
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('uses a constrained choice and the selected single value ID without inventing an ordinal', async () => {
     const requests: Request[] = [];
     const choice = definition();
@@ -166,14 +294,14 @@ describe('AttributeEditor', () => {
     {
       name: 'integer',
       definition: definition({
-        slug: 'contact_frequency',
+        slug: 'follow_up_days',
         universal_id: 'integer-id',
-        label: 'Contact frequency',
+        label: 'Follow-up days',
         value_type: 'integer',
         field_type: 'duration',
         options: { unit: 'days' },
       }),
-      input: async () => fireEvent.input(screen.getByLabelText('Contact frequency'), { target: { value: '14' } }),
+      input: async () => fireEvent.input(screen.getByLabelText('Follow-up days'), { target: { value: '14' } }),
       want: { type: 'integer', integer: 14 },
     },
     {

@@ -6,6 +6,7 @@ import {
   getPersonProfile as generatedGetPersonProfile,
   getPersonStructuredProfile as generatedGetPersonStructuredProfile,
   listAttributeDefinitions as generatedListAttributeDefinitions,
+  listDirectoryPeople as generatedListDirectoryPeople,
   listPersonAttributes as generatedListPersonAttributes,
   patchPerson as generatedPatchPerson,
   patchPersonStructuredProfile as generatedPatchPersonStructuredProfile,
@@ -215,6 +216,12 @@ export class DirectoryProfileController {
       if (generation === this.generation) this.reloadPending = false;
     }
   }
+  /** The named contact frequency intervals, or none when they cannot be read. */
+  async contactLists() {
+    const response = await settle(generatedListDirectoryPeople({ limit: 1 }, { ...this.client }));
+    return response.data?.cadence_presets ?? [];
+  }
+
   async rename(displayName: string | null): Promise<void | DirectoryProfileOperationBlocked> {
     const body: PatchPersonRequest = { display_name: displayName };
     const draftGeneration = this.prepareMutation({ kind: 'rename', body });
