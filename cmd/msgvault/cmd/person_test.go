@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -160,11 +161,7 @@ func TestPersonPromoteAcceptsCreatedResponse(t *testing.T) {
 	t.Cleanup(func() { personJSON = savedJSON })
 
 	var output bytes.Buffer
-	command := &cobra.Command{
-		Use:  personPromoteCmd.Use,
-		Args: personPromoteCmd.Args,
-		RunE: personPromoteCmd.RunE,
-	}
+	command := newPersonPromoteCommand()
 	command.SetContext(testCtx)
 	command.SetOut(&output)
 	command.SetArgs([]string{"42"})
@@ -524,7 +521,21 @@ func TestPersonMergeCLIValidationHappensBeforeOpeningStore(t *testing.T) {
 	assert.Empty(t, entries, "invalid commands must not initialize the archive")
 }
 
-func TestPersonPromoteSeedsNameThroughDaemonAdapter(t *testing.T) {
+func TestPersonPromoteRejectsTitleWithoutOrgBeforeDaemonRequest(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		http.Error(w, "daemon unavailable", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
+	command := newPersonPromoteCommand()
+	command.SetArgs([]string{"42", "--title", "Engineer"})
+	require.ErrorContains(t, command.ExecuteContext(ctx), "title requires org")
+	assert.Zero(t, requests.Load())
+}
+
+func TestPersonPromoteWithDetails(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	st := testutil.NewTestStore(t)
@@ -537,15 +548,17 @@ func TestPersonPromoteSeedsNameThroughDaemonAdapter(t *testing.T) {
 	savedJSON := personJSON
 	personJSON = false
 	t.Cleanup(func() { personJSON = savedJSON })
+
 	var output bytes.Buffer
-	promote := &cobra.Command{Use: personPromoteCmd.Use, Args: personPromoteCmd.Args, RunE: personPromoteCmd.RunE}
+	promote := newPersonPromoteCommand()
 	promote.SetOut(&output)
-	promote.SetArgs([]string{strconv.FormatInt(id, 10)})
+	promote.SetArgs([]string{strconv.FormatInt(id, 10), "--phone", "+12025550123:cell", "--org", "Example Company", "--title", "Engineer", "--address", "123 Example Street", "--note", "Conference"})
 	require.NoError(promote.ExecuteContext(testCtx))
 	assert.Contains(output.String(), "Display name: Alex Example")
 	person, err := st.PersonForParticipants([]int64{id})
 	require.NoError(err)
 	require.NotNil(person)
+
 	directory, err := runPersonDirectoryCommand(testCtx, t)
 	require.NoError(err)
 	assert.Contains(directory, "Alex Example")
@@ -556,6 +569,33 @@ func TestPersonPromoteSeedsNameThroughDaemonAdapter(t *testing.T) {
 	get.SetArgs([]string{strconv.FormatInt(person.ID, 10)})
 	require.NoError(get.ExecuteContext(testCtx))
 	assert.Contains(output.String(), "Display name: Alex Example")
+
+	profile, err := st.GetPersonProfileContext(t.Context(), person.ID)
+	require.NoError(err)
+	require.Len(profile.ContactPoints, 1)
+	assert.Equal("+12025550123", profile.ContactPoints[0].OriginalValue)
+	require.Len(profile.Addresses, 1)
+	assert.Equal("123 Example Street", profile.Addresses[0].OriginalValue)
+	jobs, err := st.ListEmploymentsContext(t.Context(), store.EmploymentFilter{PersonID: person.ID})
+	require.NoError(err)
+	require.Len(jobs, 1)
+	assert.Equal(new("Engineer"), jobs[0].Title)
+	notes, err := st.ListPersonAttributeValuesContext(t.Context(), person.ID, store.PersonAttributeQuery{DefinitionSlug: store.AttributeSlugNotes})
+	require.NoError(err)
+	require.Len(notes, 1)
+	assert.Equal(new("Conference"), notes[0].Value.Text)
+	noPublish := newPersonPromoteCommand()
+	noPublish.SetOut(&output)
+	noPublish.SetArgs([]string{strconv.FormatInt(id, 10), "--publish=false"})
+	require.NoError(noPublish.ExecuteContext(testCtx))
+
+	again := newPersonPromoteCommand()
+	again.SetOut(&output)
+	again.SetArgs([]string{strconv.FormatInt(id, 10), "--phone", "+12025550124"})
+	require.ErrorContains(again.ExecuteContext(testCtx), "person contact-point add")
+	after, err := st.GetPersonProfileContext(t.Context(), person.ID)
+	require.NoError(err)
+	assert.Equal(profile, after)
 }
 
 func TestPersonPromoteReportsGateHolderWhileWaiting(t *testing.T) {
@@ -591,12 +631,11 @@ func TestPersonPromoteReportsGateHolderWhileWaiting(t *testing.T) {
 	t.Cleanup(server.Close)
 	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
 	savedJSON := personJSON
-	personJSON = true
 	t.Cleanup(func() { personJSON = savedJSON })
 	var output bytes.Buffer
-	promote := &cobra.Command{Use: personPromoteCmd.Use, Args: personPromoteCmd.Args, RunE: personPromoteCmd.RunE}
+	promote := newPersonPromoteCommand()
 	promote.SetOut(&output)
-	promote.SetArgs([]string{strconv.FormatInt(participantID, 10)})
+	promote.SetArgs([]string{strconv.FormatInt(participantID, 10), "--json"})
 	stderr := captureStderrDuring(t, func() { require.NoError(promote.ExecuteContext(ctx)) })
 	assert.True(busy.Load())
 	assert.Contains(stderr, "Waiting:")

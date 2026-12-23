@@ -301,11 +301,39 @@ From the CLI, pass the contact's participant ID. Replace `42` with that
 participant ID and `7` with the person ID returned by promotion:
 
 ```bash
-msgvault person promote 42
+msgvault person promote 42 --phone +12025550123:cell --org "Example Company" \
+  --title Engineer --address "123 Example Street" --note "Met at a conference" --publish
 msgvault person list
 msgvault person get 7
 msgvault person set-display-name 7 "Alex Example"
 ```
+
+Promotion saves the details together and then publishes the new card if you
+pass `--publish`. If another person holds a supplied email address or phone
+number, promotion fails with HTTP 409 and saves nothing.
+
+If the participant already belongs to a person, promotion
+prints that person. With detail flags or `--publish`, it also reports an error
+because it skipped those changes.
+
+To edit a saved person's contact details, use the person ID. Repeat `--email`
+or `--phone` for multiple values. Omit type labels when removing them.
+
+```bash
+msgvault person contact-point add 7 --email alex@example.org:work --address "456 Example Road"
+msgvault person contact-point remove 7 --phone +12025550123
+msgvault person publish 7
+```
+
+Removal matches postal addresses by their exact text after trimming spaces.
+If more than one saved address matches, such as the same street in two cities,
+the command lists each match's ID and address parts and changes nothing.
+If a value is missing, the command lists current values of that kind and
+leaves everything unchanged. Before first publication, removing a saved email
+or phone still lets an eligible address from a linked participant appear on
+the new card. On a published card, removing the saved value drops the address
+even if a linked participant has it. Add it again to keep it on the card.
+Run `person publish` or wait for the next CardDAV sync to update a published card.
 
 You can edit or clear this saved name with `set-display-name`, and repeating
 promotion returns the same profile while preserving an edited or cleared name.
