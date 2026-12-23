@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/cachebuild"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -22,7 +23,7 @@ func TestImportDiscordCallsEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "1 kept native")
 	dbPath := filepath.Join(home, "msgvault.db")
-	assert.False(t, cacheNeedsBuild(dbPath, filepath.Join(home, "analytics")).NeedsBuild)
+	assert.False(t, cachebuild.NeedsBuildContext(t.Context(), dbPath, filepath.Join(home, "analytics")).NeedsBuild)
 	st, err := store.OpenForTest(t.Context(), dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, st.Close()) })
