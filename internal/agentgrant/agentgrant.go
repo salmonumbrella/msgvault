@@ -158,26 +158,24 @@ func NewRegistry() *Registry {
 func (r *Registry) Load(ctx context.Context, store Store) error {
 	r.store = store
 	rows, err := store.ListAgentGrants(ctx)
-	if err != nil {
-		return err
-	}
 	live := make(map[string]Record, len(rows))
 	for _, row := range rows {
 		if !row.ExpiresAt.IsZero() && !time.Now().Before(row.ExpiresAt) {
-			if err := store.DeleteAgentGrant(ctx, row.ID); err != nil {
-				return fmt.Errorf("delete expired grant %q: %w", row.ID, err)
-			}
 			continue
 		}
 		live[row.ID] = row
 	}
 	r.entries = live
-	return nil
+	return err
 }
 
 var ErrPersist = errors.New("cannot save agent grant")
 
 func (r *Registry) IssuePersisted(ctx context.Context, label string, perms []Permission, sources []SourceRef, expires time.Time) (string, string, Grant, error) {
+	// SQLite cannot round-trip a five-digit UTC year.
+	if expires.UTC().Year() > 9999 {
+		return "", "", Grant{}, errors.New("agentgrant: saved expiry must be before year 10000 UTC")
+	}
 	if r.store == nil {
 		return "", "", Grant{}, ErrPersist
 	}
@@ -301,7 +299,8 @@ func (r *Registry) Revoke(ctx context.Context, id string) error {
 	r.mu.Unlock()
 	// Retry failed deletes even after the in-memory entry is gone.
 	if r.store != nil && (!ok || row.Persisted) {
-		return r.store.DeleteAgentGrant(ctx, id)
+		// Finish revocation after a disconnect so a restart cannot restore access.
+		return r.store.DeleteAgentGrant(context.WithoutCancel(ctx), id)
 	}
 	return nil
 }

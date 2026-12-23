@@ -326,5 +326,5 @@ func TestPersistentRegistry(t *testing.T) {
 	id, _, _, err := r.Issue("reader", perms, sources, time.Time{})
 	require.NoError(t, err)
 	require.NoError(t, r.Revoke(ctx, id))
-	assert.Equal(t, []string{"expired"}, st.deleted)
+	assert.Empty(t, st.deleted)
 }

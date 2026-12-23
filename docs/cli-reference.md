@@ -7703,6 +7703,7 @@ The daemon loads saved grants only from the configured archive. Restoring
 an older backup can bring back grants revoked since that backup. Changing
 `api_key` does not revoke them. Turning off `agent_access` suspends access but
 keeps saved grants. Unexpired grants work again when you turn it back on.
+You cannot list or revoke grants while agent access is off.
 
 ### What a token does and does not defend against
 
@@ -7870,7 +7871,8 @@ msgvault agent-token list
 Each row shows the grant ID, label, permissions, sources (`id/type/identifier`),
 frozen sender keys, creation time, optional expiry, and `PERSISTED` (yes or no).
 Expired grants cannot authenticate. They appear as `(expired)` until you revoke
-them or restart the daemon.
+them or restart the daemon. Restarting skips expired grants but leaves their
+rows in the archive.
 
 ### agent-token revoke
 

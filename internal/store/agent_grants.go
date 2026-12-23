@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 
 	"go.kenn.io/msgvault/internal/agentgrant"
@@ -34,33 +35,48 @@ func (s *Store) ListAgentGrants(ctx context.Context) ([]agentgrant.Record, error
 	}
 	defer func() { _ = rows.Close() }()
 	var grants []agentgrant.Record
+	var failures []error
 	for rows.Next() {
-		var row agentgrant.Record
-		var digest string
-		var permissions, sources []byte
-		var expiry sql.NullTime
-		if err := rows.Scan(&row.ID, &row.Label, &digest, &permissions, &sources, &row.CreatedAt, &expiry); err != nil {
-			return nil, fmt.Errorf("scan agent grant %q: %w", row.ID, err)
+		row, err := scanAgentGrant(rows)
+		if err != nil {
+			failures = append(failures, err)
+			continue
 		}
-		if len(digest) != hex.EncodedLen(len(row.Digest)) {
-			return nil, fmt.Errorf("invalid digest for grant %q", row.ID)
-		}
-		if _, err := hex.Decode(row.Digest[:], []byte(digest)); err != nil {
-			return nil, fmt.Errorf("grant %q: %w", row.ID, err)
-		}
-		if err := json.Unmarshal(permissions, &row.Permissions); err != nil {
-			return nil, fmt.Errorf("grant %q permissions: %w", row.ID, err)
-		}
-		// Ignoring a renamed sender restriction could silently widen access.
-		if err := json.Unmarshal(sources, &row.Sources, json.RejectUnknownMembers(true)); err != nil {
-			return nil, fmt.Errorf("grant %q sources: %w", row.ID, err)
-		}
-		row.CreatedAt = row.CreatedAt.UTC()
-		row.ExpiresAt = expiry.Time.UTC()
-		row.Persisted = true
 		grants = append(grants, row)
 	}
-	return grants, rows.Err()
+	return grants, errors.Join(append(failures, rows.Err())...)
+}
+
+func scanAgentGrant(rows scanner) (agentgrant.Record, error) {
+	var row agentgrant.Record
+	var digest string
+	var permissions, sources []byte
+	var expiry sql.NullTime
+	if err := rows.Scan(&row.ID, &row.Label, &digest, &permissions, &sources, &row.CreatedAt, &expiry); err != nil {
+		return row, fmt.Errorf("scan agent grant %q: %w", row.ID, err)
+	}
+	if len(digest) != hex.EncodedLen(len(row.Digest)) {
+		return row, fmt.Errorf("invalid digest for grant %q", row.ID)
+	}
+	if _, err := hex.Decode(row.Digest[:], []byte(digest)); err != nil {
+		return row, fmt.Errorf("grant %q: %w", row.ID, err)
+	}
+	if err := json.Unmarshal(permissions, &row.Permissions); err != nil {
+		return row, fmt.Errorf("grant %q permissions: %w", row.ID, err)
+	}
+	for _, permission := range row.Permissions {
+		if _, known := agentgrant.KnownPermission(string(permission)); !known {
+			return row, fmt.Errorf("grant %q: unknown permission %q", row.ID, permission)
+		}
+	}
+	// Ignoring a renamed sender restriction could silently widen access.
+	if err := json.Unmarshal(sources, &row.Sources, json.RejectUnknownMembers(true)); err != nil {
+		return row, fmt.Errorf("grant %q sources: %w", row.ID, err)
+	}
+	row.CreatedAt = row.CreatedAt.UTC()
+	row.ExpiresAt = expiry.Time.UTC()
+	row.Persisted = true
+	return row, nil
 }
 
 func (s *Store) DeleteAgentGrant(ctx context.Context, id string) error {

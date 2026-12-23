@@ -33,8 +33,19 @@ func TestAgentGrantStorage(t *testing.T) {
 	assert.Equal(t, []agentgrant.SourceRef{src}, rows[0].Sources)
 	_, err = st.DB().ExecContext(ctx, `UPDATE agent_grants SET sources='[{"renamed_senders":["codes@example.test"]}]'`)
 	require.NoError(t, err)
-	_, err = st.ListAgentGrants(ctx)
+	healthy := rows[0]
+	healthy.ID = "healthy"
+	require.NoError(t, st.SaveAgentGrant(ctx, healthy))
+	loaded := agentgrant.NewRegistry()
+	require.ErrorContains(t, loaded.Load(ctx, st), "fixed")
+	assert.Equal(t, []agentgrant.Grant{healthy.Grant}, loaded.List())
+	require.NoError(t, st.DeleteAgentGrant(ctx, healthy.ID))
+
+	_, err = st.DB().ExecContext(ctx, `UPDATE agent_grants SET sources='[]', permissions='["message.read","future.read"]'`)
+	require.NoError(t, err)
+	rows, err = st.ListAgentGrants(ctx)
 	require.ErrorContains(t, err, "fixed")
+	assert.Empty(t, rows)
 	require.NoError(t, st.DeleteAgentGrant(ctx, "fixed"))
 
 	reg := agentgrant.NewRegistry()

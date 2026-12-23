@@ -766,7 +766,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 				reg := agentgrant.NewRegistry()
 				if opts.AgentGrantStore != nil {
 					if err := reg.Load(importContext, opts.AgentGrantStore); err != nil {
-						opts.Logger.Warn("starting without saved agent grants", "error", err)
+						opts.Logger.Warn("some saved agent grants were not loaded", "error", err)
 					}
 				}
 				return reg

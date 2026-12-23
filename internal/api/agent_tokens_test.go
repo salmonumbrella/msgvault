@@ -892,9 +892,10 @@ func TestAgentTokenPersistence(t *testing.T) {
 		return srv
 	}
 	srv := start()
+	ctx := t.Context()
 	request := func(method, path, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequestWithContext(t.Context(), method, agentTokensPath+path, strings.NewReader(body))
+		req := httptest.NewRequestWithContext(ctx, method, agentTokensPath+path, strings.NewReader(body))
 		req.Header.Set("X-Api-Key", agentTokenTestAPIKey)
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
@@ -905,13 +906,16 @@ func TestAgentTokenPersistence(t *testing.T) {
 	release, ok := gate.BeginLabeledWorkContext(t.Context(), "sync")
 	require.True(t, ok)
 	defer release()
+	const reader = `{"label":"reader","permissions":["message.read"],"source_ids":[1],"incoming_senders":{"1":["codes@example.test"]}`
+	const expiry = `,"expires_at":"9999-12-31T23:59:59-08:00"`
+	request(http.MethodPost, "", reader+expiry+`,"persist":true}`, 400)
 	issue := func(extra string) agentTokenIssueResponse {
-		w := request(http.MethodPost, "", `{"label":"reader","permissions":["message.read"],"source_ids":[1],"incoming_senders":{"1":["codes@example.test"]}`+extra+"}", 201)
+		w := request(http.MethodPost, "", reader+extra+"}", 201)
 		var issued agentTokenIssueResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &issued))
 		return issued
 	}
-	temp := issue("")
+	temp := issue(expiry)
 	saved := issue(`,"persist":true`)
 	assert.True(t, saved.Persisted)
 	assert.False(t, temp.Persisted)
@@ -929,6 +933,8 @@ func TestAgentTokenPersistence(t *testing.T) {
 	_, ok = srv.agentGrants.Lookup(saved.Secret)
 	assert.False(t, ok)
 	st.failDelete = false
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
 	request(http.MethodDelete, "/"+saved.ID, "", 204)
 	srv = start()
 	_, ok = srv.agentGrants.Lookup(saved.Secret)
