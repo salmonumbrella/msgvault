@@ -3,9 +3,11 @@ package mcp
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/peoplebrowser"
 )
 
@@ -58,9 +60,6 @@ func (h *handlers) listRelationships(ctx context.Context, req toolRequest) (*too
 		Limit: limit, ShowAll: showAll,
 	})
 	if err != nil {
-		if result := relationshipPaginationDaemonError(err); result != nil {
-			return result, nil
-		}
 		if result := directoryDaemonError(err); result != nil {
 			return result, nil
 		}
@@ -72,7 +71,7 @@ func (h *handlers) listRelationships(ctx context.Context, req toolRequest) (*too
 	return jsonResult(page)
 }
 
-func relationshipPaginationDaemonError(err error) *toolResult {
+func peopleDaemonError(toolName string, err error) *toolResult {
 	var coded daemonAPIErrorCoder
 	if !errors.As(err, &coded) {
 		return nil
@@ -80,10 +79,30 @@ func relationshipPaginationDaemonError(err error) *toolResult {
 	code := coded.APIErrorCode()
 	switch code {
 	case "archive_revision_changed", "identity_revision_changed", "cadence_revision_changed":
-		return toolErrorResult(code + ": relationship results changed; restart without a cursor")
-	default:
-		return nil
+		if toolName == ToolListRelationships {
+			return toolErrorResult(code + ": relationship results changed; restart without a cursor")
+		}
+	case "participant_not_found":
+		if apiErr, ok := errors.AsType[*daemonclient.APIError](err); ok && apiErr.Status == http.StatusNotFound && toolName == ToolGetPersonRelationship {
+			return toolErrorResult("no relationship was found for this person")
+		}
+	case "analytical_cache_unavailable":
+		apiErr, ok := errors.AsType[*daemonclient.APIError](err)
+		if !ok || apiErr.Status != http.StatusServiceUnavailable {
+			return nil
+		}
+		switch apiErr.AnalyticsEngine {
+		case "postgres":
+			return toolErrorResult("this tool is unavailable on PostgreSQL archives")
+		case "sql":
+			return toolErrorResult(`this tool is unavailable with analytics engine = "sql"`)
+		}
+		if apiErr.CacheReadiness == "building" {
+			return toolErrorResult(analyticsCachePreparing)
+		}
+		return toolErrorResult("the analytics cache is unavailable; ask the archive owner to run msgvault build-cache --full-rebuild")
 	}
+	return nil
 }
 
 func relationshipDueWithinDays(args map[string]any, cadence string) (int, bool, error) {

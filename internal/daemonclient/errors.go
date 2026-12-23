@@ -21,9 +21,10 @@ import (
 )
 
 type apiErrorBody struct {
-	Details jsontext.Value `json:"details,omitempty"`
-	Error   string         `json:"error"`
-	Message string         `json:"message"`
+	Readiness string         `json:"readiness"`
+	Details   jsontext.Value `json:"details,omitempty"`
+	Error     string         `json:"error"`
+	Message   string         `json:"message"`
 }
 
 // APIError preserves the daemon's non-CLI HTTP status, stable machine code,
@@ -35,6 +36,10 @@ type APIError struct {
 	Status     int
 	Code       string
 	Message    string
+
+	// Cache errors carry the readiness and engine from the same request.
+	CacheReadiness  string
+	AnalyticsEngine string
 }
 
 func (e *APIError) Error() string {
@@ -186,7 +191,7 @@ func handleErrorBody(status int, body []byte) error {
 	message, code, _ := apiErrorMessage(body)
 	var decoded apiErrorBody
 	_ = json.Unmarshal(body, &decoded)
-	return &APIError{Status: status, Code: code, Message: message, Details: decoded.Details}
+	return &APIError{Status: status, Code: code, Message: message, Details: decoded.Details, CacheReadiness: decoded.Readiness}
 }
 
 func handleCLIErrorBody(status int, body []byte) error {
@@ -376,7 +381,11 @@ func responseError(
 		return fmt.Errorf("decode generated response: %w", err)
 	}
 	if !expected {
-		return decodeErrorBody(meta.Status, meta.Body)
+		failure := decodeErrorBody(meta.Status, meta.Body)
+		if apiErr, ok := errors.AsType[*APIError](failure); ok && apiErr.Code == "analytical_cache_unavailable" {
+			apiErr.AnalyticsEngine = meta.Header.Get("X-Msgvault-Analytics-Engine")
+		}
+		return failure
 	}
 	if err != nil {
 		return fmt.Errorf("decode generated response: %w", err)
@@ -391,6 +400,7 @@ func responseError(
 }
 
 type responseInfo struct {
+	Header         http.Header
 	Status         int
 	Body           []byte
 	HasJSON200     bool
@@ -421,6 +431,14 @@ func responseMetadata(resp any) (responseInfo, bool) {
 	info := responseInfo{
 		Status: int(status.Int()),
 		Body:   body.Bytes(),
+	}
+	if info.Status == http.StatusServiceUnavailable {
+		field := v.FieldByName("HTTPResponse")
+		if field.IsValid() {
+			if raw, _ := reflect.TypeAssert[*http.Response](field); raw != nil { //nolint:bodyclose // ExecuteRequest already closed the body. Only the headers are needed.
+				info.Header = raw.Header
+			}
+		}
 	}
 	json200 := v.FieldByName("JSON200")
 	if !json200.IsValid() {
