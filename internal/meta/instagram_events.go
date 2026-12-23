@@ -5,15 +5,17 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"log/slog"
 
 	"go.kenn.io/msgvault/internal/store"
 )
 
 // InstagramReader reads the comment and media nodes that an Instagram
-// comment webhook names.
+// comment webhook names, and the account linked to the Page.
 type InstagramReader interface {
 	InstagramComment(ctx context.Context, id string) (InstagramCommentNode, error)
 	InstagramMediaNode(ctx context.Context, id string) (IGMedia, error)
+	LinkedInstagramAccount(ctx context.Context, pageID, accountID string) (IGUser, error)
 }
 
 // InstagramCommentNode is a comment read by ID, with the media it is on.
@@ -28,7 +30,7 @@ func (c *Client) InstagramComment(ctx context.Context, id string) (InstagramComm
 }
 
 func (c *Client) InstagramMediaNode(ctx context.Context, id string) (IGMedia, error) {
-	return readNode(ctx, c, id, "id,caption,timestamp,permalink,owner{id}", func(m IGMedia) string { return m.ID })
+	return readNode(ctx, c, id, instagramMediaFields, func(m IGMedia) string { return m.ID })
 }
 
 // ApplyInstagramComments archives the Instagram comments and live comments
@@ -53,24 +55,9 @@ func ApplyInstagramComments(ctx context.Context, st *store.Store, reader Instagr
 		}
 		targets = append(targets, target{change.ID, change.Media.ID})
 	}
-	ancestors := ancestorReader{
-		root: func(ctx context.Context, id string) (Object, error) {
-			media, err := reader.InstagramMediaNode(ctx, id)
-			if err != nil {
-				return Object{}, err
-			}
-			if media.Owner == nil || media.Owner.ID != account {
-				return Object{}, fmt.Errorf("%w: media %q does not belong to the account", ErrInvalidChange, id)
-			}
-			return instagramMediaObject(&media), nil
-		},
-		comment: func(ctx context.Context, id string) (Object, error) {
-			node, err := reader.InstagramComment(ctx, id)
-			return instagramCommentObject(&node.IGComment), err
-		},
-	}
 	return applyWebhook(ctx, st, InstagramSourceType, InstagramSourceIdentifier(app, page, account), func(st *store.Store, source *store.Source, sum *ImportSummary) error {
 		run := &importRun{imp: &Importer{store: st, instagram: account}, app: app, page: page, source: source, sum: sum}
+		ancestors := run.instagramAncestors(reader)
 		for _, t := range targets {
 			node, err := reader.InstagramComment(ctx, t.comment)
 			if err != nil {
@@ -93,4 +80,33 @@ func ApplyInstagramComments(ctx context.Context, st *store.Store, reader Instagr
 		}
 		return nil
 	})
+}
+
+// instagramAncestors reads the media and comments above a webhook's comment.
+// Meta can omit the owner's username on owned media, so it is then taken from
+// the linked account.
+func (r *importRun) instagramAncestors(reader InstagramReader) ancestorReader {
+	return ancestorReader{
+		root: func(ctx context.Context, id string) (Object, error) {
+			media, err := reader.InstagramMediaNode(ctx, id)
+			if err != nil {
+				return Object{}, err
+			}
+			if media.Owner == nil || media.Owner.ID != r.imp.instagram {
+				return Object{}, fmt.Errorf("%w: media %q does not belong to the account", ErrInvalidChange, id)
+			}
+			if media.Owner.Username == "" {
+				linked, err := reader.LinkedInstagramAccount(ctx, r.page, r.imp.instagram)
+				if err != nil {
+					slog.WarnContext(ctx, "could not read linked Instagram username", "media_id", id, "error", err)
+				}
+				r.instagramUsername = linked.Username
+			}
+			return instagramMediaObject(&media), nil
+		},
+		comment: func(ctx context.Context, id string) (Object, error) {
+			node, err := reader.InstagramComment(ctx, id)
+			return instagramCommentObject(&node.IGComment), err
+		},
+	}
 }

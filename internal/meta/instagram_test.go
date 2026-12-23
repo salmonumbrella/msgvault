@@ -75,7 +75,7 @@ func TestInstagramWireEdges(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/v26.0/200/media":
-			assert.Equal("id,caption,timestamp,permalink,owner{id}", q.Get("fields"))
+			assert.Equal("id,caption,timestamp,permalink,owner{id,username}", q.Get("fields"))
 			if q.Get("after") == "next-media" {
 				_, _ = fmt.Fprint(w, `{"data":[],"paging":{"cursors":{"after":"last-media"}}}`)
 				return

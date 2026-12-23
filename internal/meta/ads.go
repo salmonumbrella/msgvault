@@ -13,7 +13,7 @@ import (
 // creatives. The account's media list can omit media made only for ads.
 const adCreativesEdge PostEdge = "adcreatives"
 
-const instagramMediaFields = "id,caption,timestamp,permalink,owner{id}"
+const instagramMediaFields = "id,caption,timestamp,permalink,owner{id,username}"
 
 var instagramAdEdges = [...]PostEdge{instagramMediaEdge, adCreativesEdge}
 
