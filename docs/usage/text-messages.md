@@ -566,17 +566,17 @@ inbound call · Ana Example (+12025550101) · answered · 2m30s talk time
 ```
 
 - **Repeat runs.** Zoom Phone has no scheduled sync, so run the command at least
-  every six months to avoid gaps. Each run rereads all six months, updates calls
+  every five months to avoid gaps. Each run rereads all six months, updates calls
   Zoom has corrected, and adds no duplicates.
 - **Transfers.** Zoom can split one call into several records, such as one for
   each step of a transfer. msgvault keeps and counts each record separately.
 - **The other person.** msgvault identifies them by email, or by phone number if
-  Zoom gives no email. It never matches by name. A call with neither is kept but
-  linked to nobody.
+  Zoom gives no email or your archive knows only the number. It never matches by
+  name. A call with neither is kept but linked to nobody.
 - **Talk time.** Only Zoom's talk time counts, never ringing, waiting, or hold
   time. Missed calls, voicemails, calls someone else answered, and calls you
-  monitored show `no talk time`. Longer calls count toward
-  [people tiers](../configuration.md#people-tiers).
+  monitored, barged into, or took over show `no talk time`. Longer calls count
+  toward [people tiers](../configuration.md#people-tiers).
 - **Not imported.** Recordings, voicemail audio, transcripts, Zoom meetings, and
   other users' calls. Calls do not appear in the TUI's Texts mode.
 
