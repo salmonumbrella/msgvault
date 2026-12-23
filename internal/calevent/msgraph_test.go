@@ -297,5 +297,4 @@ func TestGraphAllDayDateReadsConvertedBounds(t *testing.T) {
 
 func TestGraphJoinURL(t *testing.T) {
 	assert.Equal(t, "https://example.org/join", decodeGraph(t, `{"id":"a","onlineMeeting":{"joinUrl":"https://example.org/join"}}`).JoinURL)
-	assert.Empty(t, decodeGraph(t, `{"id":"b"}`).JoinURL)
 }

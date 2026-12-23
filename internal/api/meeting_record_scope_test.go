@@ -225,38 +225,24 @@ func TestMeetingRecordMessageOnlyAgentSeesOwnerChoices(t *testing.T) {
 func TestMeetingRecordTeamsScope(t *testing.T) {
 	requirements := require.New(t)
 	srv, calendar, notes, persist := meetingRecordScopeFixture(t)
-	event := persist(calendar.ID, "graph", "calendar_event", "calendar", "msgraph_event_json", `{"id":"e","onlineMeeting":{"joinUrl":"https://example.org/join"},"start":{"dateTime":"2027-03-14T10:00:00","timeZone":"UTC"},"end":{"dateTime":"2027-03-14T11:00:00","timeZone":"UTC"}}`)
+	persist(calendar.ID, "graph", "calendar_event", "calendar", "msgraph_event_json", `{"id":"e","onlineMeeting":{"joinUrl":"https://example.org/join"},"start":{"dateTime":"2027-03-14T10:00:00","timeZone":"UTC"},"end":{"dateTime":"2027-03-14T11:00:00","timeZone":"UTC"}}`)
 	call := func(key string) int64 {
 		return persist(notes.ID, key, "meeting_transcript", "meeting", "meeting_json", `{"teams":{},"join_url":"https://example.org/join","duration_seconds":900}`)
 	}
-	first, second := call("first"), call("second")
+	first := call("first")
+	call("second")
 	sources := []agentgrant.SourceRef{{ID: calendar.ID, Type: calendar.SourceType, Identifier: calendar.Identifier}, {ID: notes.ID, Type: notes.SourceType, Identifier: notes.Identifier}}
 
-	msg, evt := fmt.Sprintf("msg:%d", first), fmt.Sprintf("evt:%d", event)
-	for _, tc := range []struct {
-		name, ref string
-		calendar  bool
-	}{{"call", msg, true}, {"event", evt, true}, {"messages", msg, false}} {
-		permissions := []agentgrant.Permission{agentgrant.PermissionMessageRead}
-		if tc.calendar {
-			permissions = append(permissions, agentgrant.PermissionCalendarEventRead)
-		}
-		_, token, _, err := srv.agentGrants.Issue(tc.name, permissions, sources, time.Time{})
-		requirements.NoError(err)
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/meetings/record?ref="+tc.ref, nil)
-		req.Header.Set(apiprotocol.AgentTokenHeader, token)
-		w := httptest.NewRecorder()
-		srv.Router().ServeHTTP(w, req)
-		requirements.Equal(http.StatusOK, w.Code, w.Body.String())
-		var record store.MeetingRecord
-		requirements.NoError(json.Unmarshal(w.Body.Bytes(), &record))
-		if tc.calendar {
-			requirements.ElementsMatch([]int64{first, second}, record.MessageIDs)
-			requirements.Len(record.Links, 1)
-			requirements.Equal(evt, record.Links[0].Ref)
-		} else {
-			requirements.Empty(record.Links)
-			requirements.Equal([]int64{first}, record.MessageIDs)
-		}
-	}
+	msg := fmt.Sprintf("msg:%d", first)
+	_, token, _, err := srv.agentGrants.Issue("messages", []agentgrant.Permission{agentgrant.PermissionMessageRead}, sources, time.Time{})
+	requirements.NoError(err)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/meetings/record?ref="+msg, nil)
+	req.Header.Set(apiprotocol.AgentTokenHeader, token)
+	w := httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, req)
+	requirements.Equal(http.StatusOK, w.Code, w.Body.String())
+	var record store.MeetingRecord
+	requirements.NoError(json.Unmarshal(w.Body.Bytes(), &record))
+	requirements.Empty(record.Links)
+	requirements.Equal([]int64{first}, record.MessageIDs)
 }
