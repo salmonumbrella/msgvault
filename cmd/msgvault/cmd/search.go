@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -369,11 +368,14 @@ func writeSearchResultsTableWidth(out io.Writer, results []query.MessageSummary,
 		}
 		if hasChat {
 			// An email thread title only repeats the subject.
-			chat := "-"
+			chat := searchTableCell{text: "-"}
 			if !store.IsEmailMessageType(msg.MessageType) {
-				chat = cmp.Or(normalizeSearchTableText(msg.ConversationTitle), fmt.Sprintf("#%d", msg.ConversationID))
+				chat.text = normalizeSearchTableText(msg.ConversationTitle)
+				if chat.text == "" {
+					chat.marker = fmt.Sprintf("#%d", msg.ConversationID)
+				}
 			}
-			row = append(row, searchTableCell{text: chat})
+			row = append(row, chat)
 		}
 		row = append(row, searchTableCell{text: formatSummarySize(msg.SizeEstimate)})
 		if states != nil {

@@ -195,15 +195,27 @@ func TestSearchTableConversationColumn(t *testing.T) {
 		previous := searchShowSnippet
 		searchShowSnippet = true
 		t.Cleanup(func() { searchShowSnippet = previous })
-		row := query.MessageSummary{ID: 1000000, ConversationID: 1234567, MessageType: "whatsapp", FromName: "Sam Example", Subject: "Weekend plans", Snippet: "dinner moved to seven tonight"}
-		var out bytes.Buffer
-		require.NoError(t, writeSearchResultsTableWidth(&out, []query.MessageSummary{row}, 64))
-		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-		require.GreaterOrEqual(t, len(lines), 3)
-		for _, line := range lines[:3] {
-			assert.LessOrEqual(t, uniseg.StringWidth(line), 64, "%q", line)
+		// PostgreSQL conversation IDs reach eight digits at ordinary archive sizes.
+		row := query.MessageSummary{ID: 1000000, ConversationID: 12345678, SentAt: time.Date(2026, 9, 27, 0, 0, 0, 0, time.UTC), MessageType: "whatsapp", FromName: "Sam Example", Subject: "Weekend plans", Snippet: "dinner moved to seven tonight"}
+		other := row
+		other.ConversationID = 12345679
+		// At 80 columns, the STATE column leaves as little room as a narrow page.
+		for width, labels := range map[int][]string{64: nil, 80: {"SENT", "TRASH"}} {
+			t.Run(strconv.Itoa(width), func(t *testing.T) {
+				first := row
+				first.Labels = labels
+				var out bytes.Buffer
+				require.NoError(t, writeSearchResultsTableWidth(&out, []query.MessageSummary{first, other}, width))
+				lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+				require.GreaterOrEqual(t, len(lines), 4)
+				assert.Equal(t, labels != nil, strings.Contains(lines[0], "STATE"))
+				for _, line := range lines[:4] {
+					assert.LessOrEqual(t, uniseg.StringWidth(line), width, "%q", line)
+				}
+				assert.Contains(t, lines[2], "#12345678")
+				assert.Contains(t, lines[3], "#12345679")
+			})
 		}
-		assert.Contains(t, lines[2], "#1234567")
 	})
 }
 

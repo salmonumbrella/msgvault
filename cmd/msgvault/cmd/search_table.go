@@ -29,7 +29,7 @@ func normalizeSearchTableText(text string) string {
 	return strings.Join(strings.Fields(textutil.SanitizeTerminal(text)), " ")
 }
 
-// Markers share the subject allocation but remain visible when text is cut.
+// Markers share the column allocation but remain visible when text is cut.
 type searchTableCell struct {
 	text   string
 	marker string
@@ -93,13 +93,13 @@ func searchTableStates(count int, labels func(int) []string) []string {
 // All search shapes share ID, DATE, FROM and SUBJECT as their first columns.
 // Fixed fields are never truncated, even when a terminal needs to soft wrap.
 func writeSearchTable(out io.Writer, headers []string, rows [][]searchTableCell, width int) error {
-	widths := make([]int, len(headers))
+	widths, chatFloor := make([]int, len(headers)), 8
 	for i, header := range headers {
 		widths[i] = ansi.StringWidth(header)
 	}
 	for _, row := range rows {
 		for i, cell := range row {
-			widths[i] = max(widths[i], ansi.StringWidth(cell.text+cell.marker))
+			widths[i], chatFloor = max(widths[i], ansi.StringWidth(cell.text+cell.marker)), max(chatFloor, ansi.StringWidth(cell.marker))
 		}
 	}
 	if width > 0 {
@@ -113,7 +113,7 @@ func writeSearchTable(out io.Writer, headers []string, rows [][]searchTableCell,
 		}
 		available := width - fixed
 		if chatIndex >= 0 {
-			widths[chatIndex] = min(widths[chatIndex], 30, max(8, available/4))
+			widths[chatIndex] = min(widths[chatIndex], 30, max(chatFloor, available/4))
 			available -= widths[chatIndex]
 		}
 		if snippetIndex < 0 {
