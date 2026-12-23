@@ -5,6 +5,7 @@
   import { findSimilarMessages } from '../../api/generated/api/api';
   import type { MessageSummary } from '../../api/generated/models';
   import { createStaleRequestGuard } from '../../archive/stale-request';
+  import { staleSearchMessage } from '../../search/modes';
   import { formatShortDate } from '../../util/format';
 
   let { client, messageID }: { client: APIClient; messageID: number } = $props();
@@ -82,9 +83,9 @@
   <section class="similar-messages" aria-label="Messages similar to this one" {@attach overlayScrollbars({ axis: 'y' })}>
     {#if loading}
       <p class="state" role="status"><span aria-hidden="true"><Spinner size={14} label="" /></span> Loading similar messages…</p>
-    {:else if failure?.code === 'vector_not_enabled'}
+    {:else if failure?.code === 'vector_not_enabled' || failure?.code === 'index_stale'}
       <div class="state" role="status">
-        <span>Search by meaning is off.</span>
+        <span>{failure.code === 'index_stale' ? staleSearchMessage(failure.message) : 'Search by meaning is off.'}</span>
         {#if openSearchSettings}<Button size="sm" surface="soft" label="Open Settings" onclick={openSearchSettings} />{/if}
       </div>
     {:else if failure?.code === 'message_not_embedded'}
@@ -148,7 +149,6 @@
     row-gap: var(--space-1);
   }
 
-  /* The basis keeps the subject on a line of its own at phone width. */
   .subject {
     flex: 1 1 16rem;
     min-width: 0;
@@ -167,5 +167,11 @@
     font-size: var(--font-size-xs);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+  }
+
+  /* Every row breaks alike: subject, then the date beside a sender that wraps within itself. */
+  @media (max-width: 640px) {
+    .subject { flex-basis: 100%; }
+    .sender { flex: 1 1 0; max-width: max-content; }
   }
 </style>

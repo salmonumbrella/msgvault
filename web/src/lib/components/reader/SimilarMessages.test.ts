@@ -71,16 +71,19 @@ describe('SimilarMessages', () => {
     await screen.findByText('No similar messages in other conversations.');
   });
 
-  it('points to Settings when search by meaning is off', async () => {
+  it.each([
+    { code: 'vector_not_enabled', detail: 'not configured', shown: 'Search by meaning is off.' },
+    { code: 'index_stale', detail: 'index stale: run `msgvault embeddings build --full-rebuild` to rebuild', shown: 'The search index needs rebuilding.' }
+  ])('points to Settings for $code', async ({ code, detail, shown }) => {
     const openSettings = vi.fn();
-    const { client } = serve(() => Response.json({ error: 'vector_not_enabled', message: 'not configured' }, { status: 503 }));
+    const { client } = serve(() => Response.json({ error: code, message: detail }, { status: 503 }));
     render(SimilarMessages, {
       props: { client, messageID: 1 },
       context: new Map([['msgvault:open-search-settings', openSettings]])
     });
     await toggle();
 
-    await screen.findByText('Search by meaning is off.');
+    await screen.findByText(shown);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     await fireEvent.click(screen.getByRole('button', { name: 'Open Settings' }));
     expect(openSettings).toHaveBeenCalledOnce();
