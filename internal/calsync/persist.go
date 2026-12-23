@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/gcal"
 	"go.kenn.io/msgvault/internal/gcal/gcalmodel"
+	"go.kenn.io/msgvault/internal/oauth"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
@@ -114,7 +115,11 @@ func (s *Syncer) ingestEvent(ctx context.Context, sourceID int64, cal gcal.Calen
 	identityFromMe := !ev.Organizer.Self &&
 		ev.Organizer.Email != "" &&
 		strings.EqualFold(ev.Organizer.Email, s.opts.AccountEmail)
-	fromMe := ev.Organizer.Self || identityFromMe
+	// organizer.self identifies the calendar holding this copy, which may
+	// belong to someone else. Off the primary calendar, check the creator.
+	selfFromMe := ev.Organizer.Self && (cal.Primary ||
+		oauth.SameGoogleAccount(s.opts.AccountEmail, ev.Creator.Email))
+	fromMe := selfFromMe || identityFromMe
 
 	msgID, err := s.store.UpsertMessageContext(ctx, &store.Message{
 		ConversationID:          convID,
