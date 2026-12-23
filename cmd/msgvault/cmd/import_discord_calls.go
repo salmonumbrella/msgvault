@@ -33,7 +33,7 @@ func newImportDiscordCallsCmd() *cobra.Command {
 			summary, err := discord.ImportCalls(ctx, st, me, args[0])
 			out := cmd.OutOrStdout()
 			_, _ = fmt.Fprintf(out, "Discord calls: %d added, %d updated, %d kept native\n", summary.MessagesAdded, summary.MessagesUpdated, summary.KeptNative)
-			if summary.MessagesAdded+summary.MessagesUpdated > 0 {
+			if summary.SourceID != 0 {
 				err = errors.Join(err, runExportPostImportMigrations(ctx, out, st, summary.SourceID, noDefaultIdentity, state), rebuildCacheAfterWrite(ctx, state.cfg.DatabaseDSN(), state))
 			}
 			return err

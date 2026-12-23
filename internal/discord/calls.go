@@ -1,16 +1,14 @@
 package discord
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
-	"maps"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -58,7 +56,7 @@ func (f *callFile) readMessage(raw jsontext.Value, exporter bool) error {
 		m = Message{
 			ID: item.ID, Type: 3, Timestamp: item.Timestamp,
 			Author: author,
-			Call:   &Call{EndedTimestamp: item.Ended}, Raw: raw.Clone(),
+			Call:   &Call{EndedTimestamp: item.Ended}, Raw: raw,
 		}
 	} else {
 		if err := json.Unmarshal(raw, &m); err != nil {
@@ -67,14 +65,6 @@ func (f *callFile) readMessage(raw jsontext.Value, exporter bool) error {
 		if m.ID == "" || m.ChannelID == "" || m.Author.ID == "" {
 			return errors.New("expected Discord message with id, channel_id and author.id")
 		}
-		for _, u := range m.Mentions {
-			if name := userDisplayName(u); name != "" && f.names[u.ID] == "" {
-				f.names[u.ID] = name
-			}
-		}
-		if name := userDisplayName(m.Author); name != "" {
-			f.names[m.Author.ID] = name
-		}
 	}
 	if systemMessageTypeName(m.Type) == "call" {
 		f.calls = append(f.calls, m)
@@ -82,85 +72,39 @@ func (f *callFile) readMessage(raw jsontext.Value, exporter bool) error {
 	return nil
 }
 
-// Stream arrays, retaining only calls. Exporters may put channel after messages.
-func (f *callFile) read(ctx context.Context, file *os.File) error {
-	dec := jsontext.NewDecoder(file)
-	array := func(exporter bool) error {
-		tok, err := dec.ReadToken()
-		if err != nil {
-			return err
-		}
-		if tok.Kind() != '[' {
-			return errors.New("expected Discord messages array")
-		}
-		for dec.PeekKind() != ']' {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			raw, err := dec.ReadValue()
-			if err != nil {
-				return err
-			}
-			if err = f.readMessage(raw, exporter); err != nil {
-				return err
-			}
-		}
-		_, err = dec.ReadToken()
+func (f *callFile) read(ctx context.Context, path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
 		return err
 	}
-	switch dec.PeekKind() {
-	case '[':
-		if err := array(false); err != nil {
+	data = bytes.TrimSpace(data)
+	var file struct {
+		Channel  map[string]jsontext.Value `json:"channel"`
+		Messages []jsontext.Value          `json:"messages"`
+	}
+	if bytes.HasPrefix(data, []byte("[")) {
+		if err := json.Unmarshal(data, &file.Messages); err != nil {
 			return err
 		}
-	case '{':
-		if _, err := dec.ReadToken(); err != nil {
+	} else {
+		if err := json.Unmarshal(data, &file); err != nil {
 			return err
 		}
-		exporter := false
-		for dec.PeekKind() != '}' {
-			key, err := dec.ReadToken()
-			if err != nil {
-				return err
-			}
-			switch key.String() {
-			case "messages":
-				exporter = true
-				err = array(true)
-			case "channel":
-				err = json.UnmarshalDecode(dec, &f.channel)
-			default:
-				err = dec.SkipValue()
-			}
-			if err != nil {
-				return err
-			}
+		if file.Messages == nil {
+			return f.readMessage(data, false)
 		}
-		if _, err := dec.ReadToken(); err != nil {
-			return err
-		}
-		if !exporter {
-			if _, err := file.Seek(0, io.SeekStart); err != nil {
-				return err
-			}
-			// Re-read a single native object to preserve its original bytes.
-			dec = jsontext.NewDecoder(file)
-			raw, err := dec.ReadValue()
-			if err != nil {
-				return err
-			}
-			f.channel = nil
-			if err := f.readMessage(raw, false); err != nil {
-				return err
-			}
-		} else if f.channel == nil {
+		if file.Channel == nil {
 			return errors.New("missing Discord export channel")
 		}
-	default:
-		return errors.New("expected Discord JSON message, array or export")
+		f.channel = file.Channel
 	}
-	if _, err := dec.ReadToken(); err != io.EOF {
-		return errors.New("unexpected data after Discord JSON")
+	for _, raw := range file.Messages {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := f.readMessage(raw, f.channel != nil); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -171,13 +115,8 @@ func ImportCalls(ctx context.Context, st *store.Store, me, path string) (summary
 	if _, err := snowflakePathValue("--me", me); err != nil {
 		return summary, err
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return summary, err
-	}
-	defer file.Close()
 	f := callFile{names: make(map[string]string)}
-	if err := f.read(ctx, file); err != nil || len(f.calls) == 0 {
+	if err := f.read(ctx, path); err != nil || len(f.calls) == 0 {
 		return summary, err
 	}
 	ids := make([]string, len(f.calls))
@@ -215,69 +154,94 @@ func ImportCalls(ctx context.Context, st *store.Store, me, path string) (summary
 	if err != nil {
 		return summary, err
 	}
-	var exportRecipients []string
+	var peer string
+	var cid int64
 	if f.channel != nil {
 		kind, title := packageConversation(f.channel)
-		if _, err := st.EnsureConversationWithTypeContext(ctx, source.ID, f.calls[0].ChannelID, kind, title); err != nil {
+		cid, err = st.EnsureConversationWithTypeContext(ctx, source.ID, f.calls[0].ChannelID, kind, title)
+		if err != nil {
 			return summary, err
 		}
 		delete(f.names, me)
 		if kind == "direct_chat" && len(f.names) == 1 {
-			exportRecipients = slices.Collect(maps.Keys(f.names))
+			for peer = range f.names {
+				break
+			}
 		}
 	}
 	for i := range f.calls {
 		m := &f.calls[i]
 		prior, found := existing[m.ID]
 		summary.MessagesProcessed++
+		id := prior.ID
 		if f.channel != nil && len(prior.Raw) > 0 {
 			summary.KeptNative++
-			continue
-		}
-		if err := f.persist(ctx, st, source.ID, me, exportRecipients, m); err != nil {
-			return summary, fmt.Errorf("persist Discord call %s: %w", m.ID, err)
-		}
-		if found {
-			summary.MessagesUpdated++
 		} else {
-			summary.MessagesAdded++
+			id, err = f.persist(ctx, st, source.ID, me, m)
+			if err != nil {
+				return summary, fmt.Errorf("persist Discord call %s: %w", m.ID, err)
+			}
+			if found {
+				summary.MessagesUpdated++
+			} else {
+				summary.MessagesAdded++
+			}
+			existing[m.ID] = store.StoredMessage{ID: id}
 		}
-		existing[m.ID] = store.StoredMessage{}
+		if peer != "" && peer != m.Author.ID {
+			pid, err := resolvePackageParticipant(ctx, st, cid, peer, f.names[peer])
+			if err != nil {
+				return summary, err
+			}
+			if err := st.ReplaceMessageRecipientsContext(ctx, id, "to", []int64{pid}, nil); err != nil {
+				return summary, err
+			}
+		}
 	}
 	return summary, nil
 }
 
-func (f *callFile) persist(ctx context.Context, st *store.Store, sourceID int64, me string, recipients []string, m *Message) error {
+func (f *callFile) persist(ctx context.Context, st *store.Store, sourceID int64, me string, m *Message) (int64, error) {
 	format := discordRawFormat
 	if f.channel != nil {
 		format = "discord_chat_exporter_json"
 	}
 	cid, _, err := st.LookupConversationIDContext(ctx, sourceID, m.ChannelID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if cid == 0 {
 		cid, err = st.EnsureConversationWithTypeContext(ctx, sourceID, m.ChannelID, "chat", "")
 		if err != nil {
-			return err
+			return 0, err
 		}
 	}
 	sender, err := resolvePackageParticipant(ctx, st, cid, m.Author.ID, userDisplayName(m.Author))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	body := renderSystemMessage(m, "")
+	var to []int64
 	if m.Call != nil {
-		if f.channel == nil {
-			recipients = m.Call.Participants
+		names := make(map[string]string)
+		for _, u := range m.Mentions {
+			names[u.ID] = userDisplayName(u)
 		}
+		names[m.Author.ID] = userDisplayName(m.Author)
 		var joined []string
 		for _, id := range m.Call.Participants {
-			name := f.names[id]
+			name := names[id]
 			if name == "" {
 				name = id
 			}
 			joined = append(joined, name)
+			if id != m.Author.ID {
+				pid, err := resolvePackageParticipant(ctx, st, cid, id, names[id])
+				if err != nil {
+					return 0, err
+				}
+				to = append(to, pid)
+			}
 		}
 		if len(joined) > 0 {
 			body += "\nJoined: " + strings.Join(joined, ", ")
@@ -286,24 +250,16 @@ func (f *callFile) persist(ctx context.Context, st *store.Store, sourceID int64,
 			body += "\nEnded: " + end.Format(time.RFC3339Nano)
 		}
 	}
-	var to []int64
-	for _, id := range recipients {
-		if id == m.Author.ID {
-			continue
-		}
-		pid, err := resolvePackageParticipant(ctx, st, cid, id, f.names[id])
-		if err != nil {
-			return err
-		}
-		to = append(to, pid)
+	sets := []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{sender}}}
+	if len(to) > 0 {
+		sets = append(sets, store.RecipientSet{Type: "to", ParticipantIDs: to})
 	}
-	_, err = st.PersistMessageContext(ctx, &store.MessagePersistData{
+	return st.PersistMessageContext(ctx, &store.MessagePersistData{
 		Message: &store.Message{SourceID: sourceID, ConversationID: cid, SourceMessageID: m.ID, MessageType: "discord_call",
 			SenderID: sql.NullInt64{Int64: sender, Valid: true}, IsFromMe: m.Author.ID == me, SentAt: sql.NullTime{Time: m.Timestamp, Valid: !m.Timestamp.IsZero()},
 			Snippet: sql.NullString{String: textutil.PrefixRunes(body, 200), Valid: true}, SizeEstimate: int64(len(body))},
 		BodyText: sql.NullString{String: body, Valid: true}, RawMIME: m.Raw, RawFormat: format,
-		Recipients: []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{sender}}, {Type: "to", ParticipantIDs: to}},
+		Recipients: sets,
 		FTS:        &store.FTSDoc{Body: body}, PreserveLabels: true,
 	})
-	return err
 }

@@ -65,6 +65,7 @@ func TestImportCallsExporter(t *testing.T) {
 		{"DirectTextChat", `,{"type":"Default","author":{"id":"444"}},{"type":"Default","author":{"id":"555"}}`, 0},
 		{"DirectGroupTextChat", `,{"type":"Default","author":{"id":"444"}}`, 0},
 	} {
+		st := testutil.NewTestStore(t)
 		file := callFixture(t, `{"channel":{"id":"222","type":"`+tc.kind+`"},"messages":[`+exportedCall+tc.authors+`]}`)
 		_, err := ImportCalls(ctx, st, "111", file)
 		require.NoError(t, err)
@@ -168,4 +169,52 @@ func TestImportCallsValidatesBeforeWriting(t *testing.T) {
 	var count int
 	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT count(*) FROM sources`).Scan(&count))
 	assert.Zero(t, count)
+}
+
+func TestImportCallsRecipient(t *testing.T) {
+	for _, order := range []string{"native first", "export first"} {
+		t.Run(order, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			ctx := t.Context()
+			raw := strings.Replace(nativeCall, `"111","444","666"`, `"111"`, 1)
+			native := callFixture(t, raw)
+			export := `{"channel":{"id":"222","type":"DirectTextChat"},"messages":[` + exportedCall + `]}`
+			withPeer := callFixture(t, strings.Replace(export, `[`, `[{"type":"Default","author":{"id":"444","name":"Sam"}},`, 1))
+			files := []string{native, withPeer}
+			if order == "export first" {
+				files[0], files[1] = files[1], files[0]
+			}
+			for i, file := range append(files, callFixture(t, export)) {
+				_, err := ImportCalls(ctx, st, "111", file)
+				require.NoError(t, err)
+				if i == 0 {
+					continue
+				}
+				var id int64
+				var count int
+				require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT min(id),count(*) FROM messages").Scan(&id, &count))
+				assert.Equal(t, 1, count)
+				_, stored, err := st.GetMessageBodyAndRawContext(ctx, id)
+				require.NoError(t, err)
+				assert.Equal(t, raw, string(stored))
+				var recipient string
+				require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT count(*),coalesce(min(pi.identifier_value),'') FROM message_recipients mr JOIN participant_identifiers pi ON pi.participant_id=mr.participant_id WHERE mr.recipient_type='to'`).Scan(&count, &recipient))
+				assert.Equal(t, 1, count)
+				assert.Equal(t, "444", recipient)
+			}
+		})
+	}
+}
+
+func TestImportCallsNativeNamesStayInMessage(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	ctx := t.Context()
+	file := callFixture(t, `[`+nativeCall+`,{"id":"334","channel_id":"777","type":0,"author":{"id":"666","username":"Taylor"}}]`)
+	summary, err := ImportCalls(ctx, st, "111", file)
+	require.NoError(t, err)
+	stored, err := st.StoredMessagesContext(ctx, summary.SourceID, discordRawFormat, []string{"333"})
+	require.NoError(t, err)
+	body, err := st.GetMessageBodyText(ctx, stored["333"].ID)
+	require.NoError(t, err)
+	assert.Contains(t, body, "Joined: Alex, Sam, 666")
 }
