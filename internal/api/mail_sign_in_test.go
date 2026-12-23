@@ -369,5 +369,5 @@ func TestMicrosoftMailSignInWithoutCode(t *testing.T) {
 	event = mailSignInEvent{}
 	require.NoError(t, stream.Decode(&event))
 	assert.Equal(t, "error", event.Type)
-	assert.Contains(t, event.Error, "Microsoft did not complete the sign-in. The localhost page's address says why.")
+	assert.Contains(t, event.Error, "Microsoft did not complete the sign-in; the localhost page's address says why")
 }
