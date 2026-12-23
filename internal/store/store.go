@@ -756,8 +756,26 @@ func (s *Store) sqlitePlannerStatisticsWithin(ctx context.Context, timeout time.
 	return result
 }
 
+// SQLite's busy handler can outwait context cancellation. ANALYZE can
+// also wait for a writer when reloading after a failed BEGIN IMMEDIATE.
+func limitSQLitePlannerWait(ctx context.Context, conn *sql.Conn) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return func() {}, nil
+	}
+	return (&SQLiteDialect{}).narrowBusyTimeout(ctx, conn, max(0, time.Until(deadline)), "planner statistics")
+}
+
 func reloadSQLiteConnection(ctx context.Context, conn *sql.Conn) error {
-	_, err := conn.ExecContext(ctx, "ANALYZE sqlite_schema")
+	restore, err := limitSQLitePlannerWait(ctx, conn)
+	if err != nil {
+		return err
+	}
+	defer restore()
+	_, err = conn.ExecContext(ctx, "ANALYZE sqlite_schema")
 	return err
 }
 
@@ -767,8 +785,13 @@ func reloadSQLiteConnection(ctx context.Context, conn *sql.Conn) error {
 // analyzed only to be dropped again, every pass rewrote sqlite_stat1 and could
 // leave free pages behind in an archive VACUUM had just compacted.
 func optimizeSQLiteStatistics(ctx context.Context, conn *sql.Conn) error {
+	restore, err := limitSQLitePlannerWait(ctx, conn)
+	if err != nil {
+		return err
+	}
+	defer restore()
 	// Acquire the write lock before reading so concurrent ingest cannot invalidate the snapshot.
-	_, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE")
+	_, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE")
 	if err != nil {
 		return err
 	}
@@ -789,6 +812,19 @@ func optimizeSQLiteStatistics(ctx context.Context, conn *sql.Conn) error {
 	if err != nil {
 		return err
 	}
+	// PRAGMA optimize estimates growth and can skip messages even past 10x.
+	const analyzeMessages = `ANALYZE "main"."messages"`
+	if !strings.Contains(statements, analyzeMessages) {
+		outgrown, err := sqliteStatisticsOutgrown(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if outgrown {
+			if _, err := conn.ExecContext(ctx, analyzeMessages); err != nil {
+				return err
+			}
+		}
+	}
 	if err := dropFTSDataStatistics(ctx, conn); err != nil {
 		return err
 	}
@@ -797,6 +833,14 @@ func optimizeSQLiteStatistics(ctx context.Context, conn *sql.Conn) error {
 }
 
 const sqliteFTS5TablePredicate = `type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE % USING fts5%'`
+
+func hasSQLiteStatistics(ctx context.Context, db contextRowQuerier) (bool, error) {
+	var analyzed bool
+	err := db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1')`,
+	).Scan(&analyzed)
+	return analyzed, err
+}
 
 // dropFTSDataStatistics keeps planner statistics off FTS5 _data shadow tables.
 // FTS5 merges segments by deleting rowid ranges from _data, and trigger-
@@ -808,10 +852,7 @@ const sqliteFTS5TablePredicate = `type = 'table' AND sql LIKE 'CREATE VIRTUAL TA
 // SQLite ignores NULL statistics, so rows left over from older archives are
 // nulled rather than deleted.
 func dropFTSDataStatistics(ctx context.Context, db contextStatementQuerier) error {
-	var analyzed bool
-	err := db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1')`,
-	).Scan(&analyzed)
+	analyzed, err := hasSQLiteStatistics(ctx, db)
 	if err != nil {
 		return fmt.Errorf("check SQLite planner statistics: %w", err)
 	}

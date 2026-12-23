@@ -220,3 +220,37 @@ func (s *Store) walBytes() int64 {
 	}
 	return info.Size()
 }
+
+// OptimizeSQLiteAfterGrowth refreshes search plans while an import or sync
+// is still writing. A skipped or busy pass leaves the next tick free to retry.
+func (s *Store) OptimizeSQLiteAfterGrowth(ctx context.Context) {
+	if s.IsPostgreSQL() || s.readOnly {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, sqliteOptimizeTimeout)
+	defer cancel()
+	outgrown, err := sqliteStatisticsOutgrown(ctx, s.DB())
+	if err == nil && outgrown {
+		err = s.optimizeSQLite(ctx)
+	}
+	logSQLiteOptimizeError("message growth", err)
+}
+
+// Use the trigger-maintained counts so the periodic check never scans messages.
+// The same check runs on the reserved connection inside BEGIN IMMEDIATE.
+func sqliteStatisticsOutgrown(ctx context.Context, db contextRowQuerier) (bool, error) {
+	var total int64
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(SUM(live_count + source_deleted_count), 0)
+		FROM source_message_counts`).Scan(&total); err != nil || total <= 10 {
+		return false, err
+	}
+	analyzed, err := hasSQLiteStatistics(ctx, db)
+	if err != nil || !analyzed {
+		return !analyzed, err
+	}
+	var previous int64
+	// Each index statistic starts with its row count. Partial indexes can be smaller.
+	err = db.QueryRowContext(ctx, `SELECT COALESCE(MAX(CAST(stat AS INTEGER)), 1)
+		FROM sqlite_stat1 WHERE tbl = 'messages'`).Scan(&previous)
+	return total > 10*max(previous, 1), err
+}

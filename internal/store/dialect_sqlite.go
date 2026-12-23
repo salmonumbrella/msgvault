@@ -2190,31 +2190,18 @@ func (d *SQLiteDialect) CheckpointWALContext(ctx context.Context, db *sql.DB) er
 			slog.Warn("SQLite WAL checkpoint could not release connection", "error", err)
 		}
 	}()
-	var configuredBusyTimeout int64
-	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&configuredBusyTimeout); err != nil {
-		return fmt.Errorf("read SQLite busy timeout for WAL checkpoint: %w", err)
-	}
 	limit := d.checkpointBusyLimit
 	if limit <= 0 {
 		limit = sqliteCheckpointBusyTimeout
 	}
-	busyTimeout := min(configuredBusyTimeout, limit.Milliseconds())
 	if deadline, ok := ctx.Deadline(); ok {
-		remaining := time.Until(deadline).Milliseconds()
-		busyTimeout = min(busyTimeout, max(remaining, int64(0)))
+		limit = min(limit, max(0, time.Until(deadline)))
 	}
-	// Restore this pooled connection even if the checkpoint or its context
-	// fails, or a later unrelated query would inherit the shortened timeout.
-	defer func() {
-		if _, err := conn.ExecContext(context.WithoutCancel(ctx),
-			fmt.Sprintf("PRAGMA busy_timeout = %d", configuredBusyTimeout)); err != nil {
-			slog.Warn("SQLite WAL checkpoint could not restore connection busy timeout",
-				"configured_ms", configuredBusyTimeout, "error", err)
-		}
-	}()
-	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", busyTimeout)); err != nil {
-		return fmt.Errorf("bound SQLite busy timeout for WAL checkpoint: %w", err)
+	restore, err := d.narrowBusyTimeout(ctx, conn, limit, "WAL checkpoint")
+	if err != nil {
+		return err
 	}
+	defer restore()
 	var busy, log, checkpointed int
 	err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed)
 	if err != nil {

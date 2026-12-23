@@ -15,9 +15,10 @@ import (
 // both from finishing. sqliteWALCheckInterval polls the -wal file size with
 // stat so oversized WALs are truncated promptly instead of waiting all day.
 const (
-	sqliteMaintenanceJob   = "sqlite-maintenance"
-	sqliteMaintenanceCron  = "29 4 * * *"
-	sqliteWALCheckInterval = 15 * time.Minute
+	sqliteMaintenanceJob          = "sqlite-maintenance"
+	sqliteMaintenanceCron         = "29 4 * * *"
+	sqliteStatisticsCheckInterval = 5 * time.Second
+	sqliteWALCheckInterval        = 15 * time.Minute
 )
 
 func registerSQLiteMaintenanceJob(sched *scheduler.Scheduler, s *store.Store) error {
@@ -78,6 +79,20 @@ func runSQLiteWALWatcher(
 			}
 			_, _ = s.CheckpointWALIfOversized(ctx)
 			release()
+		}
+	}
+}
+
+// Imports hold the operation gate, so check growth independently of it.
+func runSQLiteStatisticsWatcher(ctx context.Context, s *store.Store, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.OptimizeSQLiteAfterGrowth(ctx)
 		}
 	}
 }
