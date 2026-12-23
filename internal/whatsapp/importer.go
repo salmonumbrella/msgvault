@@ -248,10 +248,10 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 			}
 
 			reactionMap, err := fetchReactions(ctx, waDB, msgRowIDs)
-			if err != nil {
+			reactionsRead := err == nil
+			if err != nil && !errors.Is(err, errReactionTablesUnavailable) {
 				summary.Errors++
 				imp.progress.OnError(fmt.Errorf("fetch reactions: %w", err))
-				reactionMap = make(map[int64][]waReaction)
 			}
 
 			quotedMap, err := fetchQuotedMessages(ctx, waDB, msgRowIDs)
@@ -470,50 +470,14 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 					}
 				}
 
-				// Handle reactions.
-				if reactions, ok := reactionMap[waMsg.RowID]; ok {
-					for _, r := range reactions {
-						reactionValue := mapReaction(r)
-						if reactionValue == "" {
-							continue
-						}
-
-						var reactorID int64
-						if r.SenderServer.Valid && r.SenderServer.String == "lid" {
-							// Lid JID — resolve via jid_map first.
-							phone := resolveLidSender(r.SenderJIDRowID, r.SenderServer.String, lidMap)
-							if phone == "" {
-								continue
-							}
-							pid, err := imp.store.EnsureParticipantByPhone(ctx, phone, "", "whatsapp")
-							if err != nil {
-								summary.Errors++
-								continue
-							}
-							reactorID = pid
-						} else if r.SenderUser.Valid && r.SenderUser.String != "" {
-							phone := NormalizePhone(r.SenderUser.String, r.SenderServer.String)
-							if phone == "" {
-								continue // Non-phone JID — skip reaction.
-							}
-							pid, err := imp.store.EnsureParticipantByPhone(ctx, phone, "", "whatsapp")
-							if err != nil {
-								summary.Errors++
-								continue
-							}
-							reactorID = pid
-						} else {
-							// Self reaction.
-							reactorID = selfParticipantID
-						}
-
-						createdAt := time.Unix(r.Timestamp/1000, 0).UTC()
-						if err := imp.store.UpsertReaction(ctx, messageID, reactorID, reactionTypeEmoji, reactionValue, createdAt); err != nil {
-							summary.Errors++
-							imp.progress.OnError(fmt.Errorf("upsert reaction: %w", err))
-						} else {
-							summary.ReactionsAdded++
-						}
+				// Only a complete read can tell us that a message lost its last reaction.
+				if reactionsRead {
+					reactions := reactionMap[waMsg.RowID]
+					if added, err := imp.replaceReactions(ctx, messageID, selfParticipantID, reactions, lidMap); err != nil {
+						summary.Errors++
+						imp.progress.OnError(fmt.Errorf("replace reactions for message %s: %w", waMsg.KeyID, err))
+					} else {
+						summary.ReactionsAdded += int64(added)
 					}
 				}
 
@@ -578,6 +542,50 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 	imp.progress.OnComplete(summary)
 
 	return summary, nil
+}
+
+// Resolve every reactor before replacing the archived set. A missing mapping
+// must not turn a partial set into a deletion.
+func (imp *Importer) replaceReactions(ctx context.Context, messageID, selfID int64, reactions []waReaction, lidMap map[int64]waLidMapping) (int, error) {
+	partial := false
+	refs := make([]store.ReactionRef, 0, len(reactions))
+	for _, r := range reactions {
+		reactorID := selfID
+		if r.SenderJIDRowID.Valid && r.SenderJIDRowID.Int64 != 0 {
+			var phone string
+			if r.SenderServer.String == "lid" {
+				phone = resolveLidSender(r.SenderJIDRowID, r.SenderServer.String, lidMap)
+			} else {
+				phone = NormalizePhone(r.SenderUser.String, r.SenderServer.String)
+			}
+			if phone == "" {
+				partial = true
+				continue
+			}
+			pid, err := imp.store.EnsureParticipantByPhone(ctx, phone, "", "whatsapp")
+			if err != nil {
+				return 0, fmt.Errorf("ensure reactor participant: %w", err)
+			}
+			reactorID = pid
+		}
+
+		refs = append(refs, store.ReactionRef{
+			ParticipantID: reactorID,
+			Type:          reactionTypeEmoji,
+			Value:         mapReaction(r),
+			CreatedAt:     time.Unix(r.Timestamp/1000, 0).UTC(),
+		})
+	}
+	if partial {
+		for _, ref := range refs {
+			if err := imp.store.UpsertReaction(ctx, messageID, ref.ParticipantID, ref.Type, ref.Value, ref.CreatedAt); err != nil {
+				return 0, err
+			}
+		}
+	} else if err := imp.store.ReplaceReactionsContext(ctx, messageID, refs); err != nil {
+		return 0, err
+	}
+	return len(refs), nil
 }
 
 // handleMediaFile attempts to find and copy a media file to content-addressed storage.
