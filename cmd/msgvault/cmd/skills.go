@@ -115,10 +115,20 @@ func runSkillsInstall(out io.Writer, agents []string, dir string, force, briefin
 	if err != nil {
 		return err
 	}
+	var hookErrors []error
 	for _, root := range roots {
 		results, err := skills.Install(root.Dir, rendered, force)
 		if err != nil {
 			return fmt.Errorf("install skills for %s: %w", root.Agent, err)
+		}
+		for _, r := range results {
+			if r.Status == skills.StatusSkipped {
+				_, _ = fmt.Fprintf(out,
+					"%s: skipped %s (no msgvault marker; hand-edited? use --force to overwrite)\n",
+					root.Agent, r.Path)
+				continue
+			}
+			_, _ = fmt.Fprintf(out, "%s: %s %s\n", root.Agent, r.Status, r.Path)
 		}
 		if briefing {
 			result, err := agenthook.Install(agenthook.Agent(root.Agent), agenthook.InstallOptions{
@@ -131,24 +141,16 @@ func runSkillsInstall(out io.Writer, agents []string, dir string, force, briefin
 				}},
 			})
 			if err != nil {
-				return fmt.Errorf("install briefing for %s: %w", root.Agent, err)
+				hookErrors = append(hookErrors, fmt.Errorf("install briefing for %s: %w", root.Agent, err))
+				continue
 			}
 			_, _ = fmt.Fprintf(out, "%s: briefing hook in %s\n", root.Agent, result.ConfigPath)
 			if result.Agent == agenthook.AgentCodex {
 				_, _ = fmt.Fprintln(out, "Codex: trust it with /hooks before it runs")
 			}
 		}
-		for _, r := range results {
-			if r.Status == skills.StatusSkipped {
-				_, _ = fmt.Fprintf(out,
-					"%s: skipped %s (no msgvault marker; hand-edited? use --force to overwrite)\n",
-					root.Agent, r.Path)
-				continue
-			}
-			_, _ = fmt.Fprintf(out, "%s: %s %s\n", root.Agent, r.Status, r.Path)
-		}
 	}
-	return nil
+	return errors.Join(hookErrors...)
 }
 
 func runSkillsUninstall(out io.Writer, agents []string, dir string) error {
@@ -156,31 +158,32 @@ func runSkillsUninstall(out io.Writer, agents []string, dir string) error {
 	if err != nil {
 		return err
 	}
+	var hookErrors []error
 	for _, root := range roots {
 		removed, err := skills.Uninstall(root.Dir)
 		if err != nil {
 			return fmt.Errorf("uninstall skills for %s: %w", root.Agent, err)
+		}
+		if len(removed) == 0 {
+			_, _ = fmt.Fprintf(out, "%s: no msgvault skills found\n", root.Agent)
+		}
+		for _, path := range removed {
+			_, _ = fmt.Fprintf(out, "%s: removed %s\n", root.Agent, path)
 		}
 		if dir == "" {
 			result, err := agenthook.Uninstall(agenthook.Agent(root.Agent), agenthook.InstallOptions{Marker: briefingCommand})
 			if errors.Is(err, agenthook.ErrForeignHook) {
 				_, _ = fmt.Fprintf(out, "%s: kept a briefing hook msgvault did not write in %s\n", root.Agent, result.ConfigPath)
 			} else if err != nil {
-				return fmt.Errorf("remove briefing for %s: %w", root.Agent, err)
+				hookErrors = append(hookErrors, fmt.Errorf("remove briefing for %s: %w", root.Agent, err))
+				continue
 			}
 			if result.Changed {
 				_, _ = fmt.Fprintf(out, "%s: removed briefing hook from %s\n", root.Agent, result.ConfigPath)
 			}
 		}
-		if len(removed) == 0 {
-			_, _ = fmt.Fprintf(out, "%s: no msgvault skills found\n", root.Agent)
-			continue
-		}
-		for _, path := range removed {
-			_, _ = fmt.Fprintf(out, "%s: removed %s\n", root.Agent, path)
-		}
 	}
-	return nil
+	return errors.Join(hookErrors...)
 }
 
 func init() {

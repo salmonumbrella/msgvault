@@ -148,6 +148,40 @@ func TestSkillsBriefing(t *testing.T) {
 	}
 	assert.Contains(t, out.String(), "/hooks")
 	assert.Contains(t, out.String(), "did not write")
+
+	claude := filepath.Join(home, ".claude", "settings.json")
+	codex := filepath.Join(home, ".codex", "hooks.json")
+	foreign := `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"msgvault timeline --brief"}]}]}}`
+	require.NoError(t, os.WriteFile(claude, []byte(foreign), 0600))
+	require.NoError(t, os.WriteFile(codex, []byte(`{}`), 0600))
+	out.Reset()
+	require.ErrorContains(t, runSkillsInstall(&out, nil, "", false, true), "install briefing for claude")
+	data, err := os.ReadFile(claude)
+	require.NoError(t, err)
+	assert.Equal(t, foreign, string(data))
+	paths := []string{
+		filepath.Join(home, ".claude", "skills", "msgvault-search", "SKILL.md"),
+		filepath.Join(home, ".codex", "skills", "msgvault-search", "SKILL.md"),
+	}
+	for _, path := range paths {
+		assert.FileExists(t, path)
+		assert.Contains(t, out.String(), path)
+	}
+	data, err = os.ReadFile(codex)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), briefingCommand)
+	assert.Contains(t, out.String(), "codex: briefing hook in "+codex)
+
+	require.NoError(t, os.WriteFile(claude, []byte("{"), 0600))
+	out.Reset()
+	require.ErrorContains(t, runSkillsUninstall(&out, nil, ""), "remove briefing for claude")
+	for _, path := range paths {
+		assert.NoFileExists(t, path)
+	}
+	data, err = os.ReadFile(codex)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), briefingCommand)
+	assert.Contains(t, out.String(), "codex: removed briefing hook from "+codex)
 }
 
 func TestSkillsBriefingRejectsDir(t *testing.T) {

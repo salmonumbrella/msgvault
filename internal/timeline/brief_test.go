@@ -26,6 +26,7 @@ func TestBrief(t *testing.T) {
 	got := timeline.Brief(tl)
 	assert.LessOrEqual(t, len(got), 6144)
 	assert.True(t, utf8.ValidString(got))
+	assert.Contains(t, got, "Results capped to per-section limits")
 	for _, want := range []string{"untrusted", "## Open loops", "## Upcoming", "2026-10-19-row", "2026-10-18-row", "event:1", strings.Repeat("界", 120) + "…"} {
 		assert.Contains(t, got, want)
 	}
@@ -33,9 +34,24 @@ func TestBrief(t *testing.T) {
 }
 
 func TestBriefNames(t *testing.T) {
-	for name, want := range map[string]string{"+15550100001": "Phone ending 0001", "(555) 010-0001": "Phone ending 0001", "alice@example.com": "Address at example.com", "Alice": "Alice", "Studio 5550100": "Studio 5550100"} {
+	for name, want := range map[string]string{
+		"+15550100001":                "Phone ending 0001",
+		"(555) 010-0001":              "Phone ending 0001",
+		"+123456":                     "Phone ending 3456",
+		"+15550100002 ext 3":          "Phone ending 0023",
+		"\u202a+1 555 010 0001\u202c": "Phone ending 0001",
+		"alice@example.com":           "Address at example.com",
+		"taro..yamada@example.com":    "Address at example.com",
+		"taro.@example.com":           "Address at example.com",
+		"Alice":                       "Alice",
+		"Alice @ Acme":                "Alice @ Acme",
+		"Studio 5550100":              "Studio 5550100",
+	} {
 		p := timeline.Person{Name: name}
-		got := timeline.Brief(&timeline.Timeline{OpenLoops: []timeline.Entry{{Kind: "loop", Loop: &timeline.LoopEntry{Person: p}}}, History: []timeline.Entry{{Kind: "message", Message: &timeline.MessageEntry{People: []timeline.Person{p}}}}})
+		got := timeline.Brief(&timeline.Timeline{
+			OpenLoops: []timeline.Entry{{Kind: "loop", Loop: &timeline.LoopEntry{Person: p}}},
+			Days:      []timeline.Day{{Bursts: []timeline.Entry{{Kind: "burst", Burst: &timeline.BurstEntry{People: []timeline.Person{p}}}}}},
+		})
 		assert.Equal(t, 2, strings.Count(got, want), name)
 		if name != want {
 			assert.NotContains(t, got, name)
