@@ -134,17 +134,16 @@ func zipMboxCacheKey(zipPath string) (string, error) {
 	}
 	var entries []zipEntry
 	for _, zf := range zr.File {
-		name, err := mboxEntryName(zf)
+		member, err := mboxEntryPath(zf)
 		if err != nil {
 			return "", err
 		}
-		if name == "" {
+		if member == "" {
 			continue
 		}
 
-		cleanName := path.Clean(strings.ReplaceAll(zf.Name, "\\", "/"))
 		entries = append(entries, zipEntry{
-			Name: cleanName,
+			Name: member,
 			Size: zf.UncompressedSize64,
 			CRC:  zf.CRC32,
 		})
@@ -233,11 +232,11 @@ func ExtractMboxFromZipWithLimits(ctx context.Context, zipPath, destDir string, 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		name, err := mboxEntryName(zf)
+		member, err := mboxEntryPath(zf)
 		if err != nil {
 			return nil, err
 		}
-		if name == "" {
+		if member == "" {
 			continue
 		}
 
@@ -248,7 +247,7 @@ func ExtractMboxFromZipWithLimits(ctx context.Context, zipPath, destDir string, 
 			return nil, fmt.Errorf("%w: zip entry %q too large (%d bytes > %d bytes)", ErrExtractLimitExceeded, zf.Name, zf.UncompressedSize64, limits.MaxEntryBytes)
 		}
 
-		outName := export.SanitizeFilename(name)
+		outName := export.SanitizeFilename(path.Base(member))
 		outName, err = zipMboxDisambiguateName(zf.Name, outName, seenNames)
 		if err != nil {
 			return nil, err
@@ -545,11 +544,11 @@ func expectedMboxFilesFromZip(zipPath, destDir string, limits ExtractLimits) ([]
 	var total int64
 
 	for _, zf := range zr.File {
-		name, err := mboxEntryName(zf)
+		member, err := mboxEntryPath(zf)
 		if err != nil {
 			return nil, err
 		}
-		if name == "" {
+		if member == "" {
 			continue
 		}
 
@@ -569,7 +568,7 @@ func expectedMboxFilesFromZip(zipPath, destDir string, limits ExtractLimits) ([]
 			}
 		}
 
-		outName := export.SanitizeFilename(name)
+		outName := export.SanitizeFilename(path.Base(member))
 		outName, err = zipMboxDisambiguateName(zf.Name, outName, seenNames)
 		if err != nil {
 			return nil, err
@@ -583,7 +582,7 @@ func expectedMboxFilesFromZip(zipPath, destDir string, limits ExtractLimits) ([]
 		}
 		expected = append(expected, expectedMboxFile{
 			Path:      outPath,
-			Member:    path.Clean(strings.ReplaceAll(zf.Name, "\\", "/")),
+			Member:    member,
 			Size:      int64(zf.UncompressedSize64),
 			SizeKnown: zf.UncompressedSize64 != 0 || (zf.UncompressedSize64 == 0 && zf.CompressedSize64 == 0),
 			CRC32:     zf.CRC32,
@@ -628,9 +627,9 @@ func zipMboxDisambiguateName(zipEntryName string, outName string, seen map[strin
 	}
 }
 
-// mboxEntryName returns an empty name for entries excluded from both
-// extraction and the cache and member lists.
-func mboxEntryName(zf *zip.File) (string, error) {
+// mboxEntryPath returns the normalized mailbox path or an empty string
+// for entries skipped during extraction, caching, and member listing.
+func mboxEntryPath(zf *zip.File) (string, error) {
 	if zf.FileInfo().IsDir() {
 		return "", nil
 	}
@@ -650,7 +649,7 @@ func mboxEntryName(zf *zip.File) (string, error) {
 	}
 	switch strings.ToLower(path.Ext(base)) {
 	case ".mbox", ".mbx":
-		return base, nil
+		return cleaned, nil
 	}
 	return "", nil
 }
