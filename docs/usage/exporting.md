@@ -78,12 +78,14 @@ vocabulary of `email_thread`, `channel`, `thread`, `direct_chat`, `group_chat`,
 message `id`, and includes full normalized text, a nullable normalized author,
 `occurred_at`, and `deleted_from_source`.
 
-For a sender with no email or phone, `author.key` identifies the sender within
-one source. Treat it as opaque and compare it only within that source. Equal
-keys mean the same archived sender; different keys do not prove different
-people. The field is absent when the sender has an email or phone, or no stored
-identifier. It disappears if the sender later gains an email or phone, and
-merging senders can change or remove it.
+For a sender with no email or phone of their own, `author.key` is a SHA-256
+digest of the sender's stored ID, as first stored. When `key` is present, use it
+rather than `address` to tell authors apart, because relayed mail gives several
+authors one shared address. Treat the key as opaque and compare it only within one
+source. Equal keys mean the same archived sender; different keys do not prove
+different people. The field is absent when the sender has their own email or
+phone, or no stored ID. It disappears if the sender later gains an email or
+phone, and merging senders can change or remove it.
 
 Downstream consumers should require one manifest first, the phase order above,
 one completion record last, and completion counts that match the observed record
