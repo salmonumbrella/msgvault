@@ -17,11 +17,13 @@ import (
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 const searchModeFTS = "fts"
 
 var (
+	searchSourceID      int64
 	searchLimit         int
 	searchOffset        int
 	searchJSON          bool
@@ -113,14 +115,17 @@ Examples:
   msgvault search 'filename:"project plan.pdf"' --json`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if cmd.Flags().Changed("source-id") && searchSourceID <= 0 {
+			return usageErr(cmd, errors.New("source ID must be positive"))
+		}
 		// Join all args to form the query (allows unquoted multi-term searches)
 		queryStr := strings.Join(args, " ")
 		if searchIncludeCold {
 			queryStr = strings.TrimSpace(queryStr + " include:cold")
 		}
 
-		if queryStr == "" && searchAccount == "" && searchCollection == "" && len(searchMessageTypes) == 0 {
-			return usageErr(cmd, errors.New("provide a search query or --account/--collection flag"))
+		if queryStr == "" && searchAccount == "" && searchSourceID == 0 && searchCollection == "" && len(searchMessageTypes) == 0 {
+			return usageErr(cmd, errors.New("provide a search query, --account, --collection, --source-id, or --message-type"))
 		}
 
 		if searchSort != "" && searchSort != "date" {
@@ -182,7 +187,7 @@ Examples:
 				}
 			}
 			parsed.MessageTypes = append(parsed.MessageTypes, searchMessageTypes...)
-			if parsed.IsEmpty() && searchAccount == "" && searchCollection == "" {
+			if parsed.IsEmpty() && searchAccount == "" && searchSourceID == 0 && searchCollection == "" {
 				return errors.New("empty search query")
 			}
 			return runHTTPSearch(cmd, queryStr)
@@ -229,7 +234,7 @@ func runHTTPSearch(cmd *cobra.Command, queryStr string) (result error) {
 	}
 	stopStatus := startSearchStatus(cmd.Context(), prefix, info)
 
-	hasAccount := searchAccount != "" || searchCollection != ""
+	hasAccount := searchAccount != "" || searchSourceID != 0 || searchCollection != ""
 	logger.Info("search start",
 		"query_len", len(queryStr),
 		"has_account", hasAccount,
@@ -247,6 +252,7 @@ func runHTTPSearch(cmd *cobra.Command, queryStr string) (result error) {
 		Query:          queryStr,
 		IncludeSnippet: searchJSON || searchShowSnippet,
 		Account:        searchAccount,
+		SourceID:       searchSourceID,
 		Collection:     searchCollection,
 		MessageTypes:   searchMessageTypes,
 		DeletionScope:  searchRequestDeletionScope(cmd, state.cfg),
@@ -357,7 +363,7 @@ func writeSearchResultsTableWidth(out io.Writer, results []query.MessageSummary,
 	for i, msg := range results {
 		row := []searchTableCell{
 			{text: strconv.FormatInt(msg.ID, 10)},
-			{text: msg.SentAt.Format("2006-01-02")},
+			{text: formatSummaryDate(msg.SentAt)},
 			{text: normalizeSearchTableText(summaryFromDisplay(msg))},
 			{text: summaryTableText(msg.Subject, msg.Snippet)},
 		}
@@ -397,6 +403,10 @@ func summaryTableText(subject, snippet string) string {
 		text = normalizeSearchTableText(snippet)
 	}
 	return text
+}
+
+func formatSummaryDate(sentAt time.Time) string {
+	return textutil.FormatMessageDate(sentAt, time.DateOnly)
 }
 
 func formatSummarySize(size int64) string {
@@ -481,7 +491,8 @@ func init() {
 	searchCmd.Flags().StringVar(&searchAccount, "account", "", "Limit results to a specific account (email address)")
 	searchCmd.Flags().StringVar(&searchCollection, "collection", "",
 		"Limit results to all member accounts of one collection")
-	searchCmd.MarkFlagsMutuallyExclusive("account", "collection")
+	searchCmd.Flags().Int64Var(&searchSourceID, "source-id", 0, "Limit results to one source ID (see msgvault account list)")
+	searchCmd.MarkFlagsMutuallyExclusive("account", "collection", "source-id")
 	searchCmd.Flags().StringVar(&searchMode, "mode", searchModeFTS, "Search mode: fts|vector|hybrid")
 	searchCmd.Flags().BoolVar(&searchIncludeCold, "include-cold", false, "Include retained cold conversations (--mode fts only)")
 	searchCmd.Flags().BoolVar(&searchExplain, "explain", false, "Include per-signal scores in output (hybrid/vector modes)")
