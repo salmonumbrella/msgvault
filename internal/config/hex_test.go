@@ -181,16 +181,24 @@ meetings_dir = "link/../meetings"
 }
 
 func TestHexMeetingsDirConfigHome(t *testing.T) {
+	absolute := t.TempDir() + filepath.FromSlash("/link/../meetings")
 	path := writeMeetingConfig(t, `[[hex]]
 account_email = "you@example.com"
+identifier = "relative"
 meetings_dir = "meet"
+
+[[hex]]
+identifier = "absolute"
+account_email = "other@example.com"
+meetings_dir = '`+absolute+`'
 `)
 	t.Chdir(filepath.Dir(path))
 	t.Setenv("MSGVAULT_HOME", "")
 	for _, home := range []string{"", t.TempDir()} {
 		cfg, err := Load("./config.toml", home)
 		require.NoError(t, err)
-		require.Len(t, cfg.Hex, 1)
+		require.Len(t, cfg.Hex, 2)
+		assert.Equal(t, absolute, cfg.Hex[1].EffectiveMeetingsDir())
 		want, err := filepath.Abs(filepath.Join(home, "meet"))
 		require.NoError(t, err)
 		assert.Equal(t, want, cfg.Hex[0].EffectiveMeetingsDir())

@@ -1397,13 +1397,13 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	}
 	cfg.Backup.Repo = expandPath(cfg.Backup.Repo)
 	for i := range cfg.Hex {
-		dir := resolveRelative(expandPath(cfg.Hex[i].MeetingsDir), cfg.HomeDir)
+		dir := expandPath(cfg.Hex[i].MeetingsDir)
 		if dir != "" {
-			abs, err := filepath.Abs(dir)
+			base, err := filepath.Abs(cfg.HomeDir)
 			if err != nil {
 				return nil, fmt.Errorf("resolve Hex meetings_dir: %w", err)
 			}
-			cfg.Hex[i].resolvedMeetingsDir = abs
+			cfg.Hex[i].resolvedMeetingsDir = resolveRelative(dir, base)
 		}
 	}
 	for i := range cfg.Muesli {
