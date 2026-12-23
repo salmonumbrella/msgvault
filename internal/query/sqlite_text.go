@@ -842,7 +842,7 @@ func sqliteFTSTextSearch(
 			m.id,
 			COALESCE(m.source_message_id, '') AS source_message_id,
 			COALESCE(m.conversation_id, 0) AS conversation_id,
-			'' AS source_conversation_id,
+			COALESCE(c.source_conversation_id, '') AS source_conversation_id,
 			COALESCE(m.subject, '') AS subject,
 			COALESCE(m.snippet, '') AS snippet,
 			%s AS from_email,
@@ -852,7 +852,7 @@ func sqliteFTSTextSearch(
 			COALESCE(m.size_estimate, 0) AS size_estimate,
 			COALESCE(m.has_attachments, 0) AS has_attachments,
 			m.hidden_text_present,
-			0 AS attachment_count,
+			COALESCE(m.attachment_count, 0) AS attachment_count,
 			m.deleted_from_source_at,
 			COALESCE(m.message_type, '') AS message_type,
 			COALESCE(c.title, '') AS conv_title

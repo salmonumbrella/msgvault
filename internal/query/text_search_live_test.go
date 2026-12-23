@@ -206,3 +206,21 @@ func TestTextSearchScopesBeforePagination(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLiteEngine_TextSearch_MMSConversationAndAttachments(t *testing.T) {
+	t.Parallel()
+	db, msgID := openTextSearchDB(t)
+	ctx := t.Context()
+	_, err := db.ExecContext(ctx, `UPDATE conversations SET source_conversation_id = 'thread-42' WHERE id = 1`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE messages SET message_type = 'mms', has_attachments = 1, attachment_count = 2 WHERE id = ?`, msgID)
+	require.NoError(t, err)
+
+	sourceID := int64(1)
+	results, err := NewSQLiteEngine(db).TextSearch(ctx, "hello", &sourceID, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, msgID, results[0].ID)
+	assert.Equal(t, "thread-42", results[0].SourceConversationID)
+	assert.Equal(t, 2, results[0].AttachmentCount)
+}
