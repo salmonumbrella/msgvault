@@ -1081,3 +1081,16 @@ func TestOpenRetryDownloadsAFreshCopy(t *testing.T) {
 	assert.Equal("Attachment Opened", retried.Title)
 	assert.Equal([]string{firstCopy, filepath.Join(outputDir, "contract_1.pdf")}, opened)
 }
+
+func TestDownloadAttachmentReportsPolicySkip(t *testing.T) {
+	ctrl := NewActionControllerWithOptions(&querytest.MockEngine{}, ActionControllerOptions{
+		AttachmentOutputDir: t.TempDir(),
+	})
+	msg := ctrl.DownloadAttachment(query.AttachmentInfo{
+		Filename: "video.mov", State: "skipped", SkipReason: "size_cap",
+	})()
+	result, ok := msg.(ExportResultMsg)
+	require.True(t, ok)
+	require.ErrorContains(t, result.Err, "video.mov: not archived, over the size limit")
+	assert.Nil(t, result.retry)
+}

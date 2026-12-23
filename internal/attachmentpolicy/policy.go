@@ -52,6 +52,26 @@ const (
 	StateUnavailable DownloadState = "unavailable"
 )
 
+// PolicySkip explains a deliberate omission. Other outcomes, including
+// unrecognized skip reasons, do not establish that media was excluded by policy.
+func PolicySkip(state, reason string) (string, bool) {
+	if DownloadState(state) != StateSkipped {
+		return "", false
+	}
+	switch SkipReason(reason) {
+	case SkipSizeCap:
+		return "over the size limit (max_media_mb)", true
+	case SkipParticipantThreshold:
+		return "over the participant limit (media_max_participants)", true
+	case SkipPolicyScope:
+		return "excluded by media settings (media or media_scope)", true
+	case SkipAccountPolicy:
+		return "media disabled for this account (media)", true
+	default:
+		return "", false
+	}
+}
+
 // Conversation is the provider-neutral context used to evaluate scope.
 type Conversation struct {
 	Type             string

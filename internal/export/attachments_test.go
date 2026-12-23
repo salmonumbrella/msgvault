@@ -765,3 +765,35 @@ func TestAttachmentsReservesGeneratedZipNames(t *testing.T) {
 		})
 	}
 }
+
+func TestAttachmentsToDirPolicySkips(t *testing.T) {
+	for reason, setting := range map[string]string{
+		"size_cap":              "max_media_mb",
+		"participant_threshold": "media_max_participants",
+		"policy_scope":          "media_scope",
+		"account_policy":        "media",
+	} {
+		t.Run(reason, func(t *testing.T) {
+			atts := []query.AttachmentInfo{{Filename: "video.mov", State: "skipped", SkipReason: reason}}
+			result := AttachmentsToDirWithOpener(t.TempDir(), atts, nil)
+			require.Empty(t, result.Errors)
+			assert.Empty(t, result.Files)
+			require.Len(t, result.PolicySkips, 1)
+			assert.Contains(t, result.PolicySkips[0], setting)
+		})
+	}
+}
+
+func TestAttachmentsToDirPolicySkipsDoNotHideErrors(t *testing.T) {
+	atts := []query.AttachmentInfo{
+		{State: "failed", SkipReason: "fetch_failure"},
+		{State: "pending", SkipReason: "size_cap"},
+		{State: "unavailable", SkipReason: "source_unavailable"},
+		{State: "skipped", SkipReason: "unknown"},
+		{State: "skipped", SkipReason: "size_cap", ContentHash: "damaged"},
+		{State: "stored"},
+	}
+	result := AttachmentsToDirWithOpener(t.TempDir(), atts, nil)
+	assert.Empty(t, result.PolicySkips)
+	assert.Len(t, result.Errors, len(atts))
+}

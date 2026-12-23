@@ -732,6 +732,9 @@ func (c *ActionController) exportOneAttachment(att query.AttachmentInfo) (export
 		}
 		return exported, false, nil
 	}
+	if len(result.PolicySkips) > 0 {
+		return export.ExportedFile{}, true, errors.New(result.PolicySkips[0])
+	}
 	if len(result.Errors) > 0 {
 		return export.ExportedFile{}, result.Skipped > 0, errors.New(result.Errors[0])
 	}

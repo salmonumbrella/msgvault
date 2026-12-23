@@ -165,7 +165,8 @@ func Run(ctx context.Context, st *store.Store, blobs StreamStore, attachmentsDir
 			ref.Status, ref.Reason = NotMaterialized, "no retained content hash; bytes not verified"
 			// A stale skip must not hide a local file claim. Only a recognized policy
 			// reason without a retained hash or local path establishes omission.
-			if kind == "content" && (path == "" || nonLocalLocator(path)) && row.State == string(attachmentpolicy.StateSkipped) && policySkip(row.SkipReason) {
+			_, skipped := attachmentpolicy.PolicySkip(row.State, row.SkipReason)
+			if kind == "content" && (path == "" || nonLocalLocator(path)) && skipped {
 				ref.Status, ref.Reason = Omitted, "recorded policy omission"
 			}
 			if path != "" && !nonLocalLocator(path) {
@@ -294,15 +295,6 @@ func nonLocalLocator(path string) bool {
 // so cancellation cannot advance the resume cursor past an unchecked reference.
 func interrupted(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-}
-
-func policySkip(reason string) bool {
-	switch attachmentpolicy.SkipReason(reason) {
-	case attachmentpolicy.SkipPolicyScope, attachmentpolicy.SkipParticipantThreshold, attachmentpolicy.SkipAccountPolicy, attachmentpolicy.SkipSizeCap:
-		return true
-	default:
-		return false
-	}
 }
 
 func sameAuthority(a, b store.AttachmentBlobLocation) bool {

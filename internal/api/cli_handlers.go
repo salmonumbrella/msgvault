@@ -920,6 +920,8 @@ type cliMessageAddress struct {
 }
 
 type cliMessageAttachment struct {
+	State       string                       `json:"attachment_state,omitempty"`
+	SkipReason  string                       `json:"attachment_skip_reason,omitempty"`
 	Docbank     []store.DocbankAttachmentRef `json:"docbank,omitempty"`
 	ID          int64                        `json:"id"`
 	Filename    string                       `json:"filename"`
@@ -3859,6 +3861,8 @@ func cliMessageAttachments(atts []query.AttachmentInfo) []cliMessageAttachment {
 	out := make([]cliMessageAttachment, len(atts))
 	for i, att := range atts {
 		out[i] = cliMessageAttachment{
+			State:       att.State,
+			SkipReason:  att.SkipReason,
 			ID:          att.ID,
 			Filename:    att.Filename,
 			MimeType:    att.MimeType,

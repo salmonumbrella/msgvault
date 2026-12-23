@@ -149,6 +149,7 @@ func TestExportAttachmentsUsesLocalDaemonHTTPAndPreservesDirectoryOutput(t *test
 	assert.Equal(2, int(fixture.attachmentRequests.Load()), "attachment endpoint calls")
 	assert.Contains(stderr, "  report.pdf (", "report stderr")
 	assert.Contains(stderr, "  photo.jpg (", "photo stderr")
+	assert.Contains(stderr, "  skipped: video.mov: not archived, over the size limit (max_media_mb)")
 	assert.Contains(stderr, "Exported 2 attachment(s)", "summary")
 	assert.Contains(stderr, "to "+outputDir, "summary dir")
 }
@@ -251,7 +252,8 @@ func exportAttachmentsHTTPDaemon(
 			"has_attachments": true,
 			"attachments": [
 				{"id": 1, "filename": "report.pdf", "mime_type": "application/pdf", "size": %d, "content_hash": %q},
-				{"id": 2, "filename": "photo.jpg", "mime_type": "image/jpeg", "size": %d, "content_hash": %q}
+				{"id": 2, "filename": "photo.jpg", "mime_type": "image/jpeg", "size": %d, "content_hash": %q},
+				{"id": 3, "filename": "video.mov", "content_hash": "", "attachment_state": "skipped", "attachment_skip_reason": "size_cap"}
 			]
 		}`, len(reportData), reportHash, len(photoData), photoHash)
 	})
