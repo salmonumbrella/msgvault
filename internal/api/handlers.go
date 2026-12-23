@@ -1933,20 +1933,26 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scoped := excludeConversation || !filter.IsEmpty()
+	// fail answers a phase error as an interrupted search, or else as a vector search error.
+	fail := func(err error, operation string, diag SearchPhaseDiagnostics) {
+		diag.TookMS = time.Since(start).Milliseconds()
+		if !s.writeSearchDeadlineOrCancelError(ctx, w, err, "similar_search", "similar", scoped, limit, diag) {
+			s.writeVectorSearchError(ctx, w, err, operation)
+		}
+	}
 
 	seedLookupStarted := time.Now()
 	active, err := vector.ResolveActiveForFingerprint(ctx, backend, vectorCfg.GenerationFingerprint())
 	if err != nil {
-		diag := SearchPhaseDiagnostics{
-			Phase:        "seed_lookup",
-			TookMS:       time.Since(start).Milliseconds(),
-			SeedLookupMS: time.Since(seedLookupStarted).Milliseconds(),
-		}
-		if s.writeSearchDeadlineOrCancelError(ctx, w, err, "similar_search", "similar", scoped, limit, diag) {
+		fail(err, "active generation", SearchPhaseDiagnostics{Phase: "seed_lookup", SeedLookupMS: time.Since(seedLookupStarted).Milliseconds()})
+		return
+	}
+	// Without a message type, a scoped index still answers from what it holds.
+	if len(filter.MessageTypes) > 0 {
+		if err := hybrid.ValidateBuildScope(vectorCfg.Embed.Scope.BuildScope(), filter); err != nil {
+			s.writeVectorSearchError(ctx, w, err, "scope validation")
 			return
 		}
-		s.writeVectorSearchError(ctx, w, err, "active generation")
-		return
 	}
 
 	seed, err := backend.LoadVector(ctx, seedID)
@@ -1966,15 +1972,7 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	seedLookupDuration := time.Since(seedLookupStarted)
 	if err != nil {
-		diag := SearchPhaseDiagnostics{
-			Phase:        "seed_lookup",
-			TookMS:       time.Since(start).Milliseconds(),
-			SeedLookupMS: seedLookupDuration.Milliseconds(),
-		}
-		if s.writeSearchDeadlineOrCancelError(ctx, w, err, "similar_search", "similar", scoped, limit, diag) {
-			return
-		}
-		s.writeVectorSearchError(ctx, w, err, "load seed vector")
+		fail(err, "load seed vector", SearchPhaseDiagnostics{Phase: "seed_lookup", SeedLookupMS: seedLookupDuration.Milliseconds()})
 		return
 	}
 
@@ -1988,17 +1986,12 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	retrievalDuration := time.Since(retrievalStarted)
 	if err != nil {
-		diag := SearchPhaseDiagnostics{
+		fail(err, "similar search", SearchPhaseDiagnostics{
 			Phase:        "retrieval",
 			Accelerator:  searchMeta.Accelerator,
-			TookMS:       time.Since(start).Milliseconds(),
 			SeedLookupMS: seedLookupDuration.Milliseconds(),
 			RetrievalMS:  retrievalDuration.Milliseconds(),
-		}
-		if s.writeSearchDeadlineOrCancelError(ctx, w, err, "similar_search", "similar", scoped, limit, diag) {
-			return
-		}
-		s.writeVectorSearchError(ctx, w, err, "similar search")
+		})
 		return
 	}
 
@@ -2015,19 +2008,18 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	summaries, err := s.getMessagesSummariesByIDs(ctx, wantIDs)
+	var metadata map[int64]store.SearchMetadata
+	if err == nil {
+		metadata, err = s.searchMetadata(ctx, wantIDs, nil, false)
+	}
 	if err != nil {
-		diag := SearchPhaseDiagnostics{
+		fail(err, "hydrate similar hits", SearchPhaseDiagnostics{
 			Phase:        "hydration",
 			Accelerator:  searchMeta.Accelerator,
-			TookMS:       time.Since(start).Milliseconds(),
 			SeedLookupMS: seedLookupDuration.Milliseconds(),
 			RetrievalMS:  retrievalDuration.Milliseconds(),
 			HydrationMS:  time.Since(hydrationStarted).Milliseconds(),
-		}
-		if s.writeSearchDeadlineOrCancelError(ctx, w, err, "similar_search", "similar", scoped, limit, diag) {
-			return
-		}
-		s.writeVectorSearchError(ctx, w, err, "hydrate similar hits")
+		})
 		return
 	}
 	byID := make(map[int64]APIMessage, len(summaries))
@@ -2040,7 +2032,11 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		messages = append(messages, toMessageSummary(msg))
+		summary := toMessageSummary(msg)
+		if extra, ok := metadata[id]; ok {
+			summary.AttachmentCount = &extra.AttachmentCount
+		}
+		messages = append(messages, summary)
 	}
 	hydrationDuration := time.Since(hydrationStarted)
 

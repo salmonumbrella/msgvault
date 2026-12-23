@@ -8112,6 +8112,23 @@ func TestHandleSearch_VectorMatchEnrichmentIsOptInAndPageAware(t *testing.T) {
 	assert.Equal(4, backend.searchLimit, "ranking prefix includes one probe")
 }
 
+// similarMetadataStore adds the attachment lookup that mockStore leaves out.
+type similarMetadataStore struct {
+	*mockStore
+
+	metadataErr error
+}
+
+func (s *similarMetadataStore) GetSearchMetadata(_ context.Context, ids []int64, _ *search.Query, _ bool) (map[int64]store.SearchMetadata, error) {
+	result := make(map[int64]store.SearchMetadata, len(ids))
+	for _, msg := range s.messages {
+		if slices.Contains(ids, msg.ID) {
+			result[msg.ID] = store.SearchMetadata{AttachmentCount: msg.AttachmentCount}
+		}
+	}
+	return result, s.metadataErr
+}
+
 func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
@@ -8119,7 +8136,7 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	archive := &mockStore{
 		messages: []APIMessage{
 			{ID: 1, ConversationID: 42, Subject: "seed", From: "seed@example.com", Snippet: "..."},
-			{ID: 2, Subject: "second", From: "a@example.com", Snippet: "..."},
+			{ID: 2, HasAttachments: true, AttachmentCount: 2, Subject: "second", From: "a@example.com", Snippet: "..."},
 			{ID: 3, Subject: "third", From: "b@example.com", Snippet: "..."},
 		},
 	}
@@ -8139,9 +8156,10 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 			{MessageID: 3, Score: 0.8, Rank: 3},
 		},
 	}
+	metadataStore := &similarMetadataStore{mockStore: archive}
 	srv := NewServerWithOptions(ServerOptions{
 		Config:    &config.Config{Server: config.ServerConfig{APIPort: 8080}},
-		Store:     archive,
+		Store:     metadataStore,
 		VectorCfg: cfg,
 		Backend:   backend,
 		Logger:    testLogger(),
@@ -8166,6 +8184,7 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	require.Len(resp.Messages, 2, "messages")
 	assert.Equal(int64(2), resp.Messages[0].ID, "first result")
 	assert.Equal(int64(3), resp.Messages[1].ID, "second result")
+	assert.Equal(new(2), resp.Messages[0].AttachmentCount, "attachment_count")
 	assert.Empty(backend.searchFilter.Exclude.ConversationIDs)
 
 	archive.summariesErr = errors.New("summary read failed")
@@ -8177,6 +8196,12 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	assert.Equal("internal_error", failure.Error)
 	archive.summariesErr = nil
 
+	metadataStore.metadataErr = errors.New("metadata read failed")
+	w = httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, req)
+	require.Equal(http.StatusInternalServerError, w.Code, w.Body.String())
+	metadataStore.metadataErr = nil
+
 	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=1&exclude_conversation=true", nil)
 	w = httptest.NewRecorder()
 	srv.Router().ServeHTTP(w, req)
@@ -8185,6 +8210,15 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	require.NoError(json.NewDecoder(w.Body).Decode(&scoped))
 	assert.Equal(2, scoped.Returned)
 	assert.Equal([]int64{42}, backend.searchFilter.Exclude.ConversationIDs)
+
+	reqMismatch := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=1&message_type=email", nil)
+	w = httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, reqMismatch)
+	assert.Equal(http.StatusBadRequest, w.Code, w.Body.String())
+	var mismatch ErrorResponse
+	require.NoError(json.NewDecoder(w.Body).Decode(&mismatch))
+	assert.Equal("index_scope_mismatch", mismatch.Error)
+
 	for _, cause := range []error{vector.ErrMessageNotEmbedded, store.ErrConversationPolicyStale} {
 		backend.loadErr = fmt.Errorf("missing: %w", cause)
 		w = httptest.NewRecorder()
