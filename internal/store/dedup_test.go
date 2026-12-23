@@ -1294,3 +1294,63 @@ func TestDedupCandidatesUseRelayedFrom(t *testing.T) {
 	requirements.Len(candidates, 1)
 	assertions.Equal("relay@relay.test", candidates[0].FromEmail)
 }
+
+func TestStore_DedupDraftState(t *testing.T) {
+	ctx, st := t.Context(), testutil.NewTestStore(t)
+	foreign, err := st.GetOrCreateSource("mbox", "other@example.com")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, provider, label, foreignLabel string
+		want                                store.DraftState
+	}{
+		{"folder", "maildir", "Drafts", "", store.DraftOnly},
+		{"nested", "maildir", "INBOX/Drafts", "", store.DraftOnly},
+		{"flag", "maildir", "DRAFT", "", store.DraftOnly},
+		{"imap", "imap", "", "", store.DraftOnly},
+		{"merged", "maildir", "Drafts", "", store.DraftAndSent},
+		{"foreign sent", "maildir", "Drafts", "Sent", store.DraftOnly},
+		{"user label", "gmail", "Drafts", "", store.NoDraftEvidence},
+		{"foreign draft", "maildir", "", "Drafts", store.NoDraftEvidence},
+		{"suffix", "maildir", "Contract drafts", "", store.NoDraftEvidence},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, err := st.GetOrCreateSource(tc.provider, strings.ReplaceAll(tc.name, " ", "-")+"@example.com")
+			require.NoError(t, err)
+			conv, err := st.EnsureConversation(ctx, src.ID, "thread", "Offer")
+			require.NoError(t, err)
+			const key = "offer@example.com"
+			id := newRFC822Message(t, &storetest.Fixture{Store: st, Source: src, ConvID: conv}, "copy", key)
+			require.NoError(t, st.UpsertMessageRaw(id, []byte("Subject: Offer\r\n\r\nOffer")))
+			link := func(source int64, name string) {
+				if name == "" {
+					return
+				}
+				label, err := st.EnsureLabel(ctx, source, name, name, "user")
+				require.NoError(t, err)
+				require.NoError(t, st.LinkMessageLabel(ctx, id, label))
+			}
+			link(src.ID, tc.label)
+			link(foreign.ID, tc.foreignLabel)
+			if tc.name == "merged" {
+				link(src.ID, "Sent")
+			}
+			if tc.provider == "imap" {
+				_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO imap_message_memberships
+					(source_id, mailbox, uidvalidity, uid, message_id, flags)
+					VALUES (?, 'Scratch', 1, 1, ?, ?)`), src.ID, id, `["\\Draft"]`)
+				require.NoError(t, err)
+			}
+			rows, err := st.GetDuplicateGroupMessages(key, src.ID)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			assert.Equal(t, tc.want, rows[0].DraftState)
+			batch, err := st.GetDuplicateGroupMessagesBatch([]string{key}, src.ID)
+			require.NoError(t, err)
+			assert.Equal(t, rows, batch[key])
+			raw, err := st.GetAllRawMIMECandidates(ctx, src.ID)
+			require.NoError(t, err)
+			require.Len(t, raw, 1)
+			assert.Equal(t, tc.want, raw[0].DraftState)
+		})
+	}
+}

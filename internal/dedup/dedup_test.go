@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1964,4 +1965,117 @@ func checkThread(t *testing.T, tc threadCase) {
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*), COUNT(DISTINCT conversation_id) FROM messages WHERE deleted_at IS NULL AND source_message_id IN ('question','reply')`).Scan(&messages, &conversations))
 	assert.Equal(t, 2, messages)
 	assert.Equal(t, 1, conversations)
+}
+
+func TestEngine_MaildirDraft(t *testing.T) {
+	for _, tc := range []struct {
+		name, flags string
+		undo        bool
+	}{
+		{name: "folder"},
+		{name: "flag", flags: "D"},
+		{name: "undo", undo: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, st, root := t.Context(), testutil.NewTestStore(t), t.TempDir()
+			const me = "me@example.com"
+			email.Maildir(t, root)
+			write := func(folder, file, body string) {
+				dir := filepath.Join(root, folder)
+				email.Maildir(t, dir)
+				raw := "From: " + me + "\r\nTo: ann@example.com\r\nMessage-ID: <offer@example.com>\r\nSubject: Offer\r\n\r\n" + body
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "cur", file), []byte(raw), 0600))
+			}
+			write(".Drafts", "old:2,"+tc.flags, "Price pending")
+			write(".Sent", "final:2,S", "Price is 500 euros")
+			summary, err := importer.ImportMaildir(ctx, st, root, importer.MaildirImportOptions{Identifier: me})
+			require.NoError(t, err)
+			src := summary.SourceID
+			require.NoError(t, st.AddAccountIdentity(src, me, "test"))
+			eng := dedup.NewEngine(st, dedup.Config{
+				AccountSourceIDs:          []int64{src},
+				IdentityAddressesBySource: map[int64]map[string]struct{}{src: {me: {}}},
+			}, nil)
+			report, err := eng.Scan(ctx)
+			require.NoError(t, err)
+			require.Len(t, report.Groups, 1)
+			group := report.Groups[0]
+			require.Len(t, group.Messages, 2)
+			sent, draft := group.Messages[group.Survivor].ID, group.Messages[1-group.Survivor].ID
+			raw, err := st.GetMessageRaw(sent)
+			require.NoError(t, err)
+			require.Contains(t, string(raw), "Price is 500 euros")
+			if tc.undo {
+				_, err = st.MergeDuplicates(ctx, draft, []int64{sent}, "old")
+				require.NoError(t, err)
+				_, _, err = eng.Undo(ctx, "old")
+				require.NoError(t, err)
+				report, err = eng.Scan(ctx)
+				require.NoError(t, err)
+				require.Len(t, report.Groups, 1)
+				assert.Contains(t, eng.FormatReport(report), "[sent] [draft] Offer")
+				group = report.Groups[0]
+				require.Equal(t, sent, group.Messages[group.Survivor].ID)
+			}
+			output := eng.FormatReport(report)
+			assert.Contains(t, output, "[sent] Offer")
+			assert.Contains(t, output, "[draft] Offer")
+			_, err = eng.Execute(ctx, report, "first")
+			require.NoError(t, err)
+			assertSoftDeleted(t, st, sent, false)
+			assertSoftDeleted(t, st, draft, true)
+		})
+	}
+}
+
+func TestEngine_DraftEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		name                                     string
+		sent, bothDrafts, hash, mixed, keepFirst bool
+	}{
+		{name: "received"},
+		{name: "sent beats preferred source", sent: true},
+		{name: "only drafts", bothDrafts: true, keepFirst: true},
+		{name: "content hash", hash: true},
+		{name: "merged sent beats received", mixed: true, keepFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := storetest.New(t)
+			st := f.Store
+			other, err := st.GetOrCreateSource("mbox", "other@example.com")
+			require.NoError(t, err)
+			key := "offer@example.com"
+			if tc.hash {
+				key = ""
+			}
+			first := addMessage(t, st, f.Source, "one", key, true)
+			second := addMessage(t, st, other, "two", key, tc.sent)
+			linkLabel(t, st, f.Source.ID, first, "DRAFT", "Drafts", "system")
+			if tc.mixed {
+				linkLabel(t, st, f.Source.ID, first, "SENT", "Sent", "system")
+			}
+			if tc.bothDrafts {
+				linkLabel(t, st, other.ID, second, "draft", "Drafts", "user")
+			}
+			if tc.hash {
+				raw := []byte("From: me@example.com\r\nSubject: Offer\r\n\r\nOffer")
+				require.NoError(t, st.UpsertMessageRaw(first, raw))
+				require.NoError(t, st.UpsertMessageRaw(second, raw))
+			}
+			eng := dedup.NewEngine(st, dedup.Config{
+				AccountSourceIDs:    []int64{f.Source.ID, other.ID},
+				SourcePreference:    []string{"gmail", "mbox"},
+				ContentHashFallback: tc.hash,
+			}, nil)
+			report, err := eng.Scan(t.Context())
+			require.NoError(t, err)
+			require.Len(t, report.Groups, 1)
+			group := report.Groups[0]
+			want := second
+			if tc.keepFirst {
+				want = first
+			}
+			assert.Equal(t, want, group.Messages[group.Survivor].ID)
+		})
+	}
 }

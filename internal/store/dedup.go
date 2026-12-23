@@ -61,6 +61,7 @@ type DuplicateMessageRow struct {
 	HasAttachments   bool
 	LabelCount       int
 	IsFromMe         bool
+	DraftState       DraftState
 	HasSentLabel     bool // true if the message has the Gmail SENT label
 	// Raw From: address with original case preserved. The dedup engine
 	// normalizes via NormalizeIdentifierForCompare for identity-match
@@ -94,6 +95,7 @@ type ContentHashCandidate struct {
 	HasAttachments   bool
 	LabelCount       int
 	IsFromMe         bool
+	DraftState       DraftState
 	HasSentLabel     bool
 	FromEmail        string
 }
@@ -295,15 +297,32 @@ func (s *Store) DuplicateConversationMessages(ctx context.Context, ids []int64, 
 	return out, err
 }
 
-// duplicateGroupMessageColumns is the SELECT column list shared by
-// GetDuplicateGroupMessages and GetDuplicateGroupMessagesBatch: the message
-// metadata, correlated subqueries (label count and from address), and EXISTS
-// checks for the Gmail SENT label and the source-merge archive-only marker.
-// Both methods build their SELECT clause from this constant so the two queries
-// can't drift apart; GetDuplicateGroupMessagesBatch prepends
-// m.rfc822_message_id (needed to key its result map) since it has no per-call
-// rfc822ID to bind.
-var duplicateGroupMessageColumns = `m.id, m.conversation_id, m.source_id, s.source_type, s.identifier,
+// DraftState distinguishes drafts from copies carrying both labels after a merge.
+// Undo restores hidden messages but leaves merged labels on the survivor.
+type DraftState int
+
+const (
+	NoDraftEvidence DraftState = iota
+	DraftAndSent
+	DraftOnly
+)
+
+func (s *Store) dedupDraftStateSQL() string {
+	return `CASE WHEN ` + draftEvidenceSQL("m", "s") + ` OR (
+		s.source_type NOT IN ('gmail', 'imap', 'msmail') AND EXISTS (
+			SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
+			WHERE ml.message_id = m.id AND l.source_id = m.source_id
+			  AND (UPPER(l.name) IN ('DRAFT', 'DRAFTS') OR UPPER(l.name) LIKE '%/DRAFTS')
+		)) THEN CASE WHEN ` + sentConfirmedSQL(s.dialect, "", "m", "s") + ` OR EXISTS (
+			SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
+			WHERE ml.message_id = m.id AND l.source_id = m.source_id
+			  AND (l.source_label_id = 'SENT' OR UPPER(l.name) = 'SENT')
+		) THEN 1 ELSE 2 END ELSE 0 END`
+}
+
+// duplicateGroupMessageColumns is shared by single and batch Message-ID reads.
+func (s *Store) duplicateGroupMessageColumns() string {
+	return `m.id, m.conversation_id, m.source_id, s.source_type, s.identifier,
 		       m.source_message_id,
 		       COALESCE(m.subject, ''), m.sent_at, m.archived_at,
 		       COALESCE(m.rfc822_message_id, ''), COALESCE(CAST(m.metadata AS TEXT), ''),
@@ -325,6 +344,7 @@ var duplicateGroupMessageColumns = `m.id, m.conversation_id, m.source_id, s.sour
 		           WHERE ml2.message_id = m.id
 		             AND (l.source_label_id = 'SENT' OR UPPER(l.name) = 'SENT')
 		       ) THEN 1 ELSE 0 END AS has_sent_label,
+		       ` + s.dedupDraftStateSQL() + ` AS draft_state,
 		       COALESCE((
 		           SELECT ` + identityindex.SenderAddressExpr("mr_from", "p_from") + `
 		           FROM message_recipients mr_from
@@ -338,6 +358,7 @@ var duplicateGroupMessageColumns = `m.id, m.conversation_id, m.source_id, s.sour
 	           SELECT 1 FROM source_merge_archive_only_messages am
 	           WHERE am.message_id = m.id
 	       ) THEN 1 ELSE 0 END AS archive_only`
+}
 
 // GetDuplicateGroupMessages fetches every message row for a single RFC822
 // duplicate group in one query. It is retained as the reference
@@ -359,7 +380,7 @@ func (s *Store) GetDuplicateGroupMessages(
 		args = append(args, form)
 	}
 	query := `
-		SELECT ` + duplicateGroupMessageColumns + `
+		SELECT ` + s.duplicateGroupMessageColumns() + `
 		FROM messages m
 		JOIN sources s ON s.id = m.source_id
 		LEFT JOIN message_raw mr ON mr.message_id = m.id
@@ -392,7 +413,7 @@ func (s *Store) GetDuplicateGroupMessages(
 			&dm.SourceMessageID, &dm.Subject, &sentAt, &archivedAt,
 			&evidence.rfc822ID, &evidence.metadata, &evidence.hasReplyParent, &evidence.providerThreadKey,
 			&hasRaw, &dm.PayloadBytes, &dm.AttachmentCount, &hasAttachments,
-			&dm.LabelCount, &isFromMe, &hasSent,
+			&dm.LabelCount, &isFromMe, &hasSent, &dm.DraftState,
 			&dm.FromEmail, &archiveOnly,
 		); err != nil {
 			return nil, err
@@ -460,7 +481,7 @@ func (s *Store) GetDuplicateGroupMessagesBatchContext(
 		return result, nil
 	}
 
-	selectCols := "\n\t\tm.rfc822_message_id, " + duplicateGroupMessageColumns
+	selectCols := "\n\t\tm.rfc822_message_id, " + strings.ReplaceAll(s.duplicateGroupMessageColumns(), "%", "%%")
 
 	// queryInChunks binds prefixArgs BEFORE the chunked %s placeholder, so
 	// the source_id filter (prefixArgs) must appear textually before the
@@ -499,7 +520,7 @@ func (s *Store) GetDuplicateGroupMessagesBatchContext(
 				&dm.SourceMessageID, &dm.Subject, &sentAt, &archivedAt,
 				&evidence.rfc822ID, &evidence.metadata, &evidence.hasReplyParent, &evidence.providerThreadKey,
 				&hasRaw, &dm.PayloadBytes, &dm.AttachmentCount, &hasAttachments,
-				&dm.LabelCount, &isFromMe, &hasSent,
+				&dm.LabelCount, &isFromMe, &hasSent, &dm.DraftState,
 				&dm.FromEmail, &archiveOnly,
 			); err != nil {
 				return err
@@ -665,6 +686,7 @@ func (s *Store) GetAllRawMIMECandidates(
 		           WHERE ml2.message_id = m.id
 		             AND (l.source_label_id = 'SENT' OR UPPER(l.name) = 'SENT')
 		       ) THEN 1 ELSE 0 END AS has_sent_label,
+		       ` + s.dedupDraftStateSQL() + ` AS draft_state,
 		       COALESCE((
 		           SELECT ` + identityindex.SenderAddressExpr("mr_from", "p_from") + `
 		           FROM message_recipients mr_from
@@ -710,7 +732,7 @@ func (s *Store) GetAllRawMIMECandidates(
 			&c.SourceMessageID, &c.Subject, &sentAt, &archivedAt,
 			&evidence.rfc822ID, &evidence.metadata, &evidence.hasReplyParent, &evidence.providerThreadKey,
 			&c.PayloadBytes, &c.AttachmentCount, &hasAttachments,
-			&c.LabelCount, &isFromMe, &hasSent, &c.FromEmail, &archiveOnly,
+			&c.LabelCount, &isFromMe, &hasSent, &c.DraftState, &c.FromEmail, &archiveOnly,
 		); err != nil {
 			return nil, err
 		}

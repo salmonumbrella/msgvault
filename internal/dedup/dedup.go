@@ -194,6 +194,7 @@ type DuplicateMessage struct {
 	LabelCount       int
 	ArchivedAt       time.Time
 	IsFromMe         bool
+	DraftState       store.DraftState
 	HasSentLabel     bool
 	FromEmail        string
 	MatchedIdentity  bool
@@ -514,7 +515,7 @@ func (e *Engine) duplicateMessage(
 		PayloadBytes: row.PayloadBytes, AttachmentCount: row.AttachmentCount,
 		HasAttachments: row.HasAttachments, LabelCount: row.LabelCount,
 		ArchivedAt: row.ArchivedAt, IsFromMe: row.IsFromMe,
-		HasSentLabel: row.HasSentLabel, FromEmail: row.FromEmail,
+		DraftState: row.DraftState, HasSentLabel: row.HasSentLabel, FromEmail: row.FromEmail,
 		conversationID: row.ConversationID, MatchedIdentity: matched, normalizedHash: rawInfo.normalizedHash,
 		appleParts: rawInfo.appleParts,
 	}
@@ -687,6 +688,7 @@ func (e *Engine) scanNormalizedHashGroups(
 						LabelCount:       item.candidate.LabelCount,
 						ArchivedAt:       item.candidate.ArchivedAt,
 						IsFromMe:         item.candidate.IsFromMe,
+						DraftState:       item.candidate.DraftState,
 						HasSentLabel:     item.candidate.HasSentLabel,
 						FromEmail:        item.candidate.FromEmail,
 						MatchedIdentity:  matched,
@@ -991,24 +993,21 @@ func (e *Engine) survivorCandidates(group *DuplicateGroup) ([]int, bool) {
 	}
 
 	candidates := allIndexes(len(group.Messages))
-	var currentIndexes []int
-	for _, i := range candidates {
-		if !group.Messages[i].ArchiveOnly {
-			currentIndexes = append(currentIndexes, i)
+	prefer := func(matches func(DuplicateMessage) bool) {
+		var eligible []int
+		for _, i := range candidates {
+			if matches(group.Messages[i]) {
+				eligible = append(eligible, i)
+			}
+		}
+		if len(eligible) > 0 {
+			candidates = eligible
 		}
 	}
-	if len(currentIndexes) > 0 {
-		candidates = currentIndexes
-	}
-	var sentIdxs []int
-	for _, i := range candidates {
-		if group.Messages[i].IsSentCopy() {
-			sentIdxs = append(sentIdxs, i)
-		}
-	}
-	if len(sentIdxs) > 0 {
-		candidates = sentIdxs
-	}
+	prefer(func(m DuplicateMessage) bool { return m.DraftState != store.DraftOnly })
+	prefer(func(m DuplicateMessage) bool { return !m.ArchiveOnly })
+	prefer(DuplicateMessage.IsSentCopy)
+	prefer(func(m DuplicateMessage) bool { return m.DraftState == store.NoDraftEvidence })
 
 	// Restored MIME may differ only at placeholder positions. Gate the entire
 	// group so unrelated same-ID collisions retain the deterministic fallback
@@ -1792,7 +1791,7 @@ func countSentGroups(groups []DuplicateGroup) int {
 	count := 0
 	for _, group := range groups {
 		for _, message := range group.Messages {
-			if message.IsSentCopy() {
+			if message.DraftState != store.DraftOnly && message.IsSentCopy() {
 				count++
 				break
 			}
@@ -1817,14 +1816,17 @@ func formatSampleGroups(sb *strings.Builder, groups []DuplicateGroup) {
 			if j == group.Survivor {
 				marker = "* "
 			}
-			sent := ""
-			if message.IsSentCopy() {
-				sent = " [sent]"
+			tags := ""
+			if message.DraftState != store.DraftOnly && message.IsSentCopy() {
+				tags = " [sent]"
+			}
+			if message.DraftState != store.NoDraftEvidence {
+				tags += " [draft]"
 			}
 			fmt.Fprintf(sb,
 				"    %s[%s:%s]%s %s (labels: %d, raw: %v)\n",
 				marker, message.SourceType, message.SourceIdentifier,
-				sent, message.Subject, message.LabelCount, message.HasRawMIME)
+				tags, message.Subject, message.LabelCount, message.HasRawMIME)
 		}
 	}
 }
@@ -1907,6 +1909,7 @@ func (e *Engine) formatDetectionMethodology(sb *strings.Builder) {
 
 func (e *Engine) formatSurvivorMethodology(sb *strings.Builder) {
 	sb.WriteString("Survivor selection:\n")
+	sb.WriteString("  Exclude draft-only copies unless all are drafts. After sent-copy selection, prefer copies without draft evidence.\n")
 	for i, sourceType := range e.config.SourcePreference {
 		fmt.Fprintf(sb, "  %d. %s\n", i+1, sourceType)
 	}

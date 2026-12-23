@@ -21,7 +21,11 @@ The two passes run in sequence and do not merge into one transitive set. If a co
 
 Survivor selection is deterministic and explainable, and dry-run output prints the reasoning. Selection runs in two stages.
 
-**Stage 1, sent-copy eligibility.** If any message in a group looks like a copy you sent, only sent copies are eligible to survive, and received copies drop out before tie-breaking. A message looks sent when it carries a Gmail `SENT` label, when ingest metadata flagged it as from you, or when its `From` address matches a confirmed [identity](/docs/usage/multi-account/#identities) for that account. Because "I sent this" is harder to recover from data than "I received this," a richer received copy is never allowed to silently win.
+**Stage 1, draft and sent-copy eligibility.** First, msgvault excludes draft-only copies unless every copy is draft-only. The dry run marks drafts with `[draft]`. For file imports, msgvault recognizes `DRAFT`, `Drafts`, and folder paths ending in `/Drafts`, regardless of case.
+
+If any remaining message looks like a copy you sent, only sent copies are eligible to survive, and received copies drop out before tie-breaking. A message looks sent when it carries a Gmail `SENT` label, when ingest metadata flagged it as from you, or when its `From` address matches a confirmed [identity](/docs/usage/multi-account/#identities) for that account. Because "I sent this" is harder to recover from data than "I received this," a richer received copy is never allowed to silently win.
+
+A previous merge can leave both Sent and Drafts labels on one copy. That copy stays eligible through the sent-copy check. After that check, msgvault prefers copies without draft evidence. If an earlier batch hid the sent message, run `msgvault deduplicate --undo <batch-id>` and then run `msgvault deduplicate` again.
 
 **Stage 2, priority list.** Among the eligible copies, msgvault prefers, in order:
 
@@ -71,11 +75,13 @@ backfills raw MIME from a non-survivor if it was missing the original payload.
 
 ```mermaid
 flowchart TD
-    A[Duplicate group] --> B{Any sent copy?}
+    A[Duplicate group] --> Draft[Exclude draft-only copies unless all are draft-only]
+    Draft --> B{Any sent copy?}
     B -- Yes --> C[Keep sent copies eligible]
     B -- No --> D[Keep all copies eligible]
-    C --> E[1. Source preference]
-    D --> E
+    C --> Mixed[Prefer copies without draft evidence]
+    D --> Mixed
+    Mixed --> E[1. Source preference]
     E --> F[2. Raw MIME present]
     F --> P{Apple Mail copies match outside placeholders?}
     P -- Yes --> Q[3. Fewer attachment placeholders]
