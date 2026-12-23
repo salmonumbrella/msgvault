@@ -973,7 +973,7 @@ test('People list keys stay in that grid while Messages is open', async ({ page 
   await expect(messages.getByRole('row', { selected: true })).toHaveCount(0);
 });
 
-test('cadence filters reach ranked requests and block incompatible sorting', async ({ page }) => {
+test('cadence filters reach ranked requests and the due date list', async ({ page }) => {
   const bodies: Record<string, unknown>[] = [];
   await prepare(page);
   await page.route('**/api/v1/relationships', route => {
@@ -1000,7 +1000,21 @@ test('cadence filters reach ranked requests and block incompatible sorting', asy
   await list.getByRole('spinbutton', { name: 'Due within days' }).fill('0');
   await expect.poll(() => bodies.at(-1)).toMatchObject({ cadence: 'due', due_within_days: 0 });
   expect(await page.evaluate(() => history.length)).toBe(dueHistoryLength);
+  const reads: URLSearchParams[] = [];
+  const person = (id: number, display_name: string, due_at: string) => ({
+    id, display_name, revision: 1, vcard_uid: `example-${id}`, categories: [], organizations: [], carddav_bindings: [], contact_state: 'active',
+    cadence: { list: 'A', frequency_days: 21, status: 'overdue', due_at, stale: false },
+  });
+  await page.route(/\/api\/v1\/people\/directory(\?|$)/, route => {
+    reads.push(new URL(route.request().url()).searchParams);
+    return route.fulfill({ json: {
+      people: [person(9, 'Zed Example', '2026-11-30T00:00:00Z'), person(7, 'Alice Example', '2026-12-15T00:00:00Z')],
+      cadence_coverage: { total: 55, scheduled: 12, unknown: 3, no_list: 40 },
+    } });
+  });
   await list.getByRole('combobox', { name: 'Sort: Closest', exact: true }).click();
-  await page.getByRole('option', { name: 'Most recent', exact: true }).click();
-  await expect(list.getByText(/Keep-in-touch filters require People/)).toBeVisible();
+  await page.getByRole('option', { name: 'Due date', exact: true }).click();
+  await expect(list.getByRole('row')).toHaveText([/Zed Example.*Nov 30, 2026/, /Alice Example.*Dec 15, 2026/]);
+  await expect(list.getByText('55 saved people · 12 with a due date · 3 due date unknown · 40 with no list')).toBeVisible();
+  expect(Object.fromEntries(reads.at(-1)!)).toMatchObject({ cadence: 'due', due_within_days: '0', sort: 'next_due' });
 });

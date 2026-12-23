@@ -7,6 +7,7 @@ import {
   listPersonAttributes as generatedListPersonAttributes,
 } from '../api/generated/api/api';
 import type { APIClient } from '../api/client';
+import type { DirectoryCadenceCoverage } from '../api/generated/models';
 import type {
   DirectoryPerson,
   DirectoryPersonSummaryUpdate,
@@ -47,6 +48,10 @@ export class DirectoryController {
   lastContactAfter = $state('');
   lastContactBefore = $state('');
   sort = $state<DirectoryURLState['directorySort']>('name');
+  cadence = $state<DirectoryURLState['relationshipCadence']>('');
+  dueWithinDays = $state<number | null>(null);
+  /** The server's counts for the loaded rows; absent without a cadence filter or sort. */
+  cadenceCoverage = $state<DirectoryCadenceCoverage | null>(null);
   rows = $state<DirectoryPerson[]>([]);
   cursor = $state<string | null>(null);
   loading = $state(false);
@@ -81,15 +86,7 @@ export class DirectoryController {
    * one request because no cursor or accumulated rows belong to a URL entry.
    */
   applyURLState(state: DirectoryURLState, historyRestoration = false, loadSelection = true): void {
-    const filtersChanged =
-      this.query !== state.directoryQuery ||
-      this.contactState !== state.directoryContactState ||
-      this.category !== state.directoryCategory ||
-      this.organization !== state.directoryOrganization ||
-      this.primaryChannel !== state.directoryPrimaryChannel ||
-      this.lastContactAfter !== state.directoryLastContactAfter ||
-      this.lastContactBefore !== state.directoryLastContactBefore ||
-      this.sort !== state.directorySort;
+    const filtersChanged = !sameDirectoryFilters(this.urlState(), state);
     this.assignFilters(state);
     // The initial restoration can equal the controller's empty defaults; it
     // still needs page one, just like a back/forward restoration does.
@@ -101,16 +98,7 @@ export class DirectoryController {
   /** Updates URL-owned filters and discards the old cursor/request context. */
   setFilters(patch: Partial<DirectoryFilters>, history: DirectoryHistoryMode = 'push'): void {
     const next = { ...this.urlState(), ...patch };
-    const filtersChanged =
-      this.query !== next.directoryQuery ||
-      this.contactState !== next.directoryContactState ||
-      this.category !== next.directoryCategory ||
-      this.organization !== next.directoryOrganization ||
-      this.primaryChannel !== next.directoryPrimaryChannel ||
-      this.lastContactAfter !== next.directoryLastContactAfter ||
-      this.lastContactBefore !== next.directoryLastContactBefore ||
-      this.sort !== next.directorySort;
-    if (!filtersChanged) return;
+    if (sameDirectoryFilters(this.urlState(), next)) return;
     this.assignFilters(next);
     this.commit(patch, history);
     void this.loadFirstPage();
@@ -144,6 +132,7 @@ export class DirectoryController {
       if (response.data) {
         this.rows = response.data.people ?? [];
         this.cursor = response.data.next_cursor ?? null;
+        this.cadenceCoverage = response.data.cadence_coverage ?? null;
         return;
       }
       this.failPageOne(errorMessage(response.error, response.response.status), retainRows);
@@ -162,6 +151,7 @@ export class DirectoryController {
       return;
     }
     this.rows = [];
+    this.cadenceCoverage = null;
     this.error = message;
   }
   async loadNextPage(): Promise<void> {
@@ -297,6 +287,8 @@ export class DirectoryController {
       directoryLastContactAfter: this.lastContactAfter,
       directoryLastContactBefore: this.lastContactBefore,
       directorySort: this.sort,
+      relationshipCadence: this.cadence,
+      relationshipDueWithinDays: this.dueWithinDays,
       directoryPersonID: this.selectedPersonID,
     };
   }
@@ -309,6 +301,8 @@ export class DirectoryController {
     this.lastContactAfter = state.directoryLastContactAfter;
     this.lastContactBefore = state.directoryLastContactBefore;
     this.sort = state.directorySort;
+    this.cadence = state.relationshipCadence;
+    this.dueWithinDays = state.relationshipDueWithinDays;
   }
   private getPage(cursor: string | undefined, signal: AbortSignal) {
     return this.getPageForFilters(this.urlState(), cursor, signal);
@@ -327,6 +321,10 @@ export class DirectoryController {
       ...(lastContactAfter ? { last_contact_after: lastContactAfter } : {}),
       ...(lastContactBefore ? { last_contact_before: lastContactBefore } : {}),
       ...(filters.directorySort !== 'name' ? { sort: filters.directorySort } : {}),
+      ...(filters.relationshipCadence ? { cadence: filters.relationshipCadence } : {}),
+      ...(filters.relationshipCadence === 'due' && filters.relationshipDueWithinDays !== null
+        ? { due_within_days: filters.relationshipDueWithinDays }
+        : {}),
     };
     return generatedListDirectoryPeople(query, {
       ...this.client,
@@ -397,7 +395,7 @@ export class DirectoryController {
             errors: { ...updated.errors },
           };
         },
-        onDeleted: (id) => this.removeDeletedPerson(id),
+        onDeleted: (id) => this.removeDeletedPeople([id]),
       });
       this.profile = profileController;
     } catch (cause: unknown) {
@@ -417,7 +415,9 @@ export class DirectoryController {
     if (overlay.displayName !== undefined && this.entity?.personID === personID) await this.entity.refreshNetwork();
     const { update } = overlay;
     const filteredCategoryChanged = update?.categories !== undefined && this.category.trim() !== '';
-    if (refreshDirectory || filteredCategoryChanged) {
+    // A write can move a person in or out of a cadence filter, reorder due dates, and change the counts.
+    const cadenceQueue = this.cadence !== '' || this.sort === 'next_due';
+    if (refreshDirectory || filteredCategoryChanged || cadenceQueue) {
       await this.refreshLoadedPagesAfterSummaryWrite(personID, overlay);
       return;
     }
@@ -456,6 +456,7 @@ export class DirectoryController {
     const consumedCursors = new Set<string>();
     let cursor: string | undefined;
     let nextCursor: string | null = null;
+    let coverage: DirectoryCadenceCoverage | null = null;
     const ownsReconciliation = () =>
       this.ownsPageSequence(generation, controller) && sameDirectoryFilters(filters, this.urlState());
     try {
@@ -469,6 +470,7 @@ export class DirectoryController {
         }
         rows.push(...(response.data.people ?? []).filter((row) => !rows.some((candidate) => candidate.id === row.id)));
         nextCursor = response.data.next_cursor ?? null;
+        coverage = response.data.cadence_coverage ?? null;
         if (!nextCursor) break;
         cursor = nextCursor;
         if (page + 1 < pageCount) consumedCursors.add(nextCursor);
@@ -490,6 +492,7 @@ export class DirectoryController {
     });
     this.rows = reconciledRows;
     this.cursor = nextCursor;
+    this.cadenceCoverage = coverage;
     this.seenCursors = consumedCursors;
     this.pageError = null;
     this.pageRecovery = null;
@@ -532,7 +535,9 @@ function sameDirectoryFilters(left: DirectoryURLState, right: DirectoryURLState)
     left.directoryPrimaryChannel === right.directoryPrimaryChannel &&
     left.directoryLastContactAfter === right.directoryLastContactAfter &&
     left.directoryLastContactBefore === right.directoryLastContactBefore &&
-    left.directorySort === right.directorySort
+    left.directorySort === right.directorySort &&
+    left.relationshipCadence === right.relationshipCadence &&
+    left.relationshipDueWithinDays === right.relationshipDueWithinDays
   );
 }
 function directoryDateBoundary(value: string, endOfDay: boolean): string | undefined {

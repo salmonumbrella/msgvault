@@ -47,7 +47,7 @@ describe('DirectoryController', () => {
 
     controller.applyURLState({
       directoryQuery: '', directoryContactState: '', directoryCategory: '',
-      directoryOrganization: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', directorySort: 'name' as const, directoryPersonID: null
+      directoryOrganization: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', directorySort: 'name' as const, relationshipCadence: '', relationshipDueWithinDays: null, directoryPersonID: null
     });
 
     await vi.waitFor(() => expect(controller.rows).toEqual([directoryPerson(1)]));
@@ -67,7 +67,7 @@ describe('DirectoryController', () => {
     const controller = new DirectoryController(createAPIClient(fetchFn));
     controller.applyURLState({
       directoryQuery: 'alice', directoryContactState: 'active', directoryCategory: 'friend',
-      directoryOrganization: 'Example Co', directoryPrimaryChannel: 'email', directoryLastContactAfter: '2026-01-01', directoryLastContactBefore: '2026-08-31', directorySort: 'last_contact_desc', directoryPersonID: null
+      directoryOrganization: 'Example Co', directoryPrimaryChannel: 'email', directoryLastContactAfter: '2026-01-01', directoryLastContactBefore: '2026-08-31', directorySort: 'last_contact_desc', relationshipCadence: '', relationshipDueWithinDays: null, directoryPersonID: null
     });
     await vi.waitFor(() => expect(resolveFirst).toBeDefined());
 
@@ -1068,7 +1068,7 @@ describe('DirectoryController', () => {
     const controller = new DirectoryController(createAPIClient(fetchFn));
     const state = {
       directoryQuery: 'alice', directoryContactState: '', directoryCategory: '',
-      directoryOrganization: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', directorySort: 'name', directoryPersonID: null
+      directoryOrganization: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', directorySort: 'name', relationshipCadence: '', relationshipDueWithinDays: null, directoryPersonID: null
     } as const;
     controller.applyURLState(state);
     await vi.waitFor(() => expect(controller.rows).toEqual([directoryPerson(1)]));
@@ -1210,15 +1210,104 @@ describe('DirectoryController', () => {
     expect(commits).not.toContainEqual({ directoryPersonID: 42 });
   });
 
+  it('repeats the Keep in touch filter on every page, day 0 included, and holds counts only while sent', async () => {
+    const reads: URLSearchParams[] = [];
+    const coverage = { total: 2, scheduled: 2, unknown: 0, no_list: 0 };
+    let fail = false;
+    const controller = new DirectoryController(createAPIClient(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      const parameters = new URL(request.url).searchParams;
+      reads.push(parameters);
+      if (fail) return Response.json({ message: 'Directory unavailable' }, { status: 503 });
+      return Response.json({
+        people: [directoryPerson(parameters.has('cursor') ? 2 : 1)],
+        ...(parameters.has('cursor') ? {} : { next_cursor: 'page-2' }),
+        ...(parameters.has('cadence') ? { cadence_coverage: coverage } : {}),
+      });
+    }));
+    controller.cadence = 'due';
+    controller.dueWithinDays = 0;
+    controller.sort = 'next_due';
+    await controller.loadFirstPage();
+    await controller.loadNextPage();
+    expect(reads.map(read => [read.get('cadence'), read.get('due_within_days'), read.get('sort')])).toEqual([['due', '0', 'next_due'], ['due', '0', 'next_due']]);
+    expect(controller.cadenceCoverage).toEqual(coverage);
+
+    controller.setFilters({ relationshipCadence: 'overdue' });
+    await vi.waitFor(() => expect(controller.loading).toBe(false));
+    expect(reads.at(-1)!.get('cadence')).toBe('overdue');
+    expect(reads.at(-1)!.has('due_within_days')).toBe(false);
+
+    controller.setFilters({ relationshipCadence: '', directorySort: 'name' });
+    await vi.waitFor(() => expect(controller.loading).toBe(false));
+    expect(controller.cadenceCoverage).toBeNull();
+
+    controller.setFilters({ relationshipCadence: 'overdue' });
+    await vi.waitFor(() => expect(controller.cadenceCoverage).toEqual(coverage));
+    fail = true;
+    controller.setFilters({ directoryQuery: 'alice' });
+    await vi.waitFor(() => expect(controller.error).toBe('Directory unavailable'));
+    expect(controller.cadenceCoverage).toBeNull();
+  });
+
+  it.each([
+    { view: 'a Keep in touch filter', cadence: 'overdue' as const, sort: 'name' as const, refetches: true },
+    { view: 'the due sort', cadence: '' as const, sort: 'next_due' as const, refetches: true },
+    { view: 'neither', cadence: '' as const, sort: 'name' as const, refetches: false },
+  ])('refetches rows and counts after an attribute write under $view', async ({ cadence, sort, refetches }) => {
+    let written = false;
+    let directoryReads = 0;
+    const definition = {
+      id: 2, universal_id: 'contact-frequency-id', object_type: 'person', slug: 'contact_frequency', label: 'Contact frequency',
+      value_type: 'integer', field_type: 'number', cardinality: 'single', display_order: 0, is_required: false,
+      ownership: 'system', ui_creatable: true, ui_editable: true, api_mutable: true, is_searchable: false,
+      is_sensitive: false, is_audited: true, is_deletable: false, history_exempt: false, is_active: true,
+      revision: 1, created_at: '2026-08-01T00:00:00Z', updated_at: '2026-08-01T00:00:00Z'
+    };
+    const value = {
+      id: 42, person_id: 7, definition_id: 2, definition_slug: 'contact_frequency', ordinal: 0,
+      value: { type: 'integer', integer: 365 }, active_from: '2026-08-01T00:00:00Z', created_at: '2026-08-01T00:00:00Z', source: 'user'
+    };
+    const controller = new DirectoryController(createAPIClient(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      const path = pathOf(request);
+      if (path === '/api/v1/people/directory') {
+        directoryReads += 1;
+        const people = written ? [directoryPerson(8)] : [directoryPerson(7), directoryPerson(8)];
+        return Response.json({ people, cadence_coverage: { total: people.length, scheduled: 0, unknown: 0, no_list: people.length } });
+      }
+      if (path === '/api/v1/people/7/attributes/contact_frequency') { written = true; return Response.json({ dry_run: false, value }); }
+      if (path === '/api/v1/people/7/attributes') return Response.json({ person_id: 7, attributes: [{ definition, current: written ? [value] : [], history: [] }] });
+      return editableDetailResponse(path, 7);
+    }));
+    try {
+      controller.cadence = cadence;
+      controller.sort = sort;
+      await controller.loadFirstPage();
+      await controller.loadSelection(7);
+      await controller.profile!.setAttribute('contact_frequency', { value: { type: 'integer', integer: 365 } });
+      expect(written).toBe(true);
+      expect(directoryReads).toBe(refetches ? 2 : 1);
+      expect(controller.rows.map(row => row.id)).toEqual(refetches ? [8] : [7, 8]);
+      expect(controller.cadenceCoverage?.total).toBe(refetches ? 1 : 2);
+    } finally { controller.destroy(); }
+  });
+
   it.each([false, true])('removes a deleted person and preserves a later selection (reselect=%s)', async reselect => {
     const pending = deferredResponse();
     const commit = vi.fn();
     const onWrite = vi.fn();
+    let deleted = false;
+    let directoryReads = 0;
     const client = createAPIClient(async input => {
       const request = input instanceof Request ? input : new Request(input);
       const path = pathOf(request);
-      if (path === '/api/v1/people/directory') return Response.json({ people: reselect ? [directoryPerson(7), directoryPerson(9)] : [directoryPerson(7)] });
-      if (path === '/api/v1/people/7' && request.method === 'DELETE') return pending.promise;
+      if (path === '/api/v1/people/directory') {
+        directoryReads += 1;
+        const people = [...(deleted ? [] : [directoryPerson(7)]), ...(reselect ? [directoryPerson(9)] : [])];
+        return Response.json({ people, cadence_coverage: { total: people.length, scheduled: 0, unknown: 0, no_list: people.length } });
+      }
+      if (path === '/api/v1/people/7' && request.method === 'DELETE') { deleted = true; return pending.promise; }
       return editableDetailResponse(path, path.includes('/people/9') ? 9 : 7);
     });
     const controller = new DirectoryController(client, commit, onWrite);
@@ -1235,6 +1324,8 @@ describe('DirectoryController', () => {
       expect(controller.profile).toBe(selected);
       expect(controller.detail?.person?.id ?? null).toBe(reselect ? 9 : null);
       expect(controller.rows).toEqual(reselect ? [directoryPerson(9)] : []);
+      expect(directoryReads).toBe(2);
+      expect(controller.cadenceCoverage?.total).toBe(reselect ? 1 : 0);
       if (reselect) expect(commit).not.toHaveBeenCalled();
       else expect(commit).toHaveBeenCalledWith({ directoryPersonID: null }, 'push');
       expect(onWrite).toHaveBeenCalledOnce();

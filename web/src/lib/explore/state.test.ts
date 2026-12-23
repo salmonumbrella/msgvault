@@ -1886,6 +1886,11 @@ it('round-trips provider Inbox Unread filters through the URL', () => {
   expect(parseExploreURLState(url).filters).toEqual(filters);
 });
 
+it('round trips the Due date sort', () => {
+  const state = { ...defaultExploreURLState, workspace: 'relationships' as const, relationshipSort: 'due' as const };
+  expect(parseExploreURLState(serializeExploreURLState(state))).toMatchObject({ relationshipSort: 'due' });
+});
+
 it.each([0, 7, 3660])('round trips the due horizon %s', horizon => {
   const state = { ...defaultExploreURLState, workspace: 'relationships' as const, relationshipCadence: 'due' as const, relationshipDueWithinDays: horizon };
   expect(parseExploreURLState(serializeExploreURLState(state))).toMatchObject({ relationshipCadence: 'due', relationshipDueWithinDays: horizon });

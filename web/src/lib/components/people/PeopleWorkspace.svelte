@@ -70,9 +70,14 @@
   let bulkCompleted = $state(0);
   let bulkContext = $state<ReturnType<RelationshipsController['personMergeContextSnapshot']>>();
   const profileFilters = $derived(Boolean(urlState.directoryContactState || urlState.directoryCategory || urlState.directoryOrganization || urlState.directoryPrimaryChannel || urlState.directoryLastContactAfter || urlState.directoryLastContactBefore));
-  const directoryMode = $derived(facet === 'people' && (saved || profileFilters));
+  // Choosing Closest ranks everyone by how much you talk, unless one of these needs the saved-people list.
+  const closestRanks = $derived(!(saved || profileFilters || (cadence && query.trim() !== '')));
+  const directoryMode = $derived(facet === 'people' && (!closestRanks || sort === 'due' || (Boolean(cadence) && sort !== 'closest')));
   const rankedList = $derived(facet === 'people' && !directoryMode && sort === 'closest' && query.trim() === '');
-  const cadenceBlocked = $derived(Boolean(cadence) && !rankedList);
+  const cadenceBlocked = $derived(Boolean(cadence) && facet === 'domains');
+  const showCadence = $derived(Boolean(cadence) || sort === 'due');
+  // Domains have no due dates, so a leftover Due date sort lists them by Closest there.
+  const shownSort = $derived(directoryMode && sort === 'closest' ? 'name' : facet === 'domains' && sort === 'due' ? 'closest' : sort);
   const soloPerson = $derived(urlState.directoryPersonID);
   const predicateKey = $derived(JSON.stringify(page.predicate));
   // The directory outlives this view, so a new mount reloads its retained rows once.
@@ -86,8 +91,8 @@
     else untrack(() => controller.suspendList());
   });
   $effect(() => {
-    if (!directoryMode || urlState.peopleDuplicates || cadenceBlocked) return;
-    const filters = { ...urlState, directoryQuery: query, directorySort: sort === 'last_contact_asc' ? 'last_contact_asc' : sort === 'recent' ? 'last_contact_desc' : 'name' } as const;
+    if (!directoryMode || urlState.peopleDuplicates || invalidDue) return;
+    const filters = { ...urlState, directoryQuery: query, directorySort: sort === 'due' ? 'next_due' : sort === 'last_contact_asc' ? 'last_contact_asc' : sort === 'recent' ? 'last_contact_desc' : 'name' } as const;
     untrack(() => directory.applyURLState(filters, appliedRestorationEpoch !== (appliedRestorationEpoch = restorationEpoch), false));
   });
   // History restoration replaces urlState even when the list scope is unchanged.
@@ -104,6 +109,7 @@
   });
   const rows = $derived.by((): PeopleRow[] => cadenceBlocked || invalidDue ? [] : directoryMode ? directory.rows.map((person) => ({
     key: `person:${person.id}`, label: person.display_name || `Person ${person.id}`, detail: person.organizations.join(', '), lastAt: person.last_contact_at ?? '', saved: true, domain: false,
+    cadence: showCadence && person.cadence ? cadenceLabel(person.cadence) : undefined, cadenceOverdue: Boolean(showCadence && person.cadence && !person.cadence.stale && person.cadence.status === 'overdue'),
   })) : (controller.listRows as Array<RelationshipRow | PersonSummary | DomainSummary>).map((row) => {
     if ('canonical_id' in row) {
       const person = row as RelationshipRow;
@@ -251,8 +257,12 @@
   {/if}
   {#if cadenceBlocked}
     <div class="cadence-explanation">
-      <p role="status">Keep-in-touch filters require People sorted by Closest, without search, Saved, or profile filters.</p>
+      <p role="status">Keep-in-touch filters apply to People, not Domains.</p>
     </div>
+  {/if}
+  {#if directoryMode && showCadence && !invalidDue && directory.cadenceCoverage}
+    {@const coverage = directory.cadenceCoverage}
+    <span class="cadence-coverage">{coverage.total.toLocaleString()} saved {coverage.total === 1 ? 'person' : 'people'} · {coverage.scheduled.toLocaleString()} with a due date · {coverage.unknown.toLocaleString()} due date unknown · {coverage.no_list.toLocaleString()} with no list</span>
   {/if}
 {/snippet}
 {#snippet list()}
@@ -275,8 +285,8 @@
       <PeopleList blocked={cadenceBlocked || invalidDue} {cadenceControls} pageRecovery={directoryMode ? directory.pageRecovery : controller.listError && !controller.listCursor ? 'reload' : null} {rows} {loading} loadingMore={directoryMode ? directory.loadingMore : controller.listLoadingMore} {hasMore}
         countLabel={`${(directoryMode ? rows.length : controller.listTotalCount ?? rows.length).toLocaleString()}${hasMore && directoryMode ? '+' : ''} ${facet === 'domains' ? (rows.length === 1 && !hasMore ? 'domain' : 'domains') : (rows.length === 1 && !hasMore ? 'person' : 'people')}`}
         error={cadenceBlocked || invalidDue ? null : directoryMode ? directory.error ?? directory.pageError : controller.listError} degraded={cadenceBlocked || invalidDue || directoryMode ? null : controller.degraded}
-        {facet} savedOnly={saved} {query} {activeKey} {selection} {filterSections} filterCount={chips.length} onResetFilters={reset} {chips} sort={directoryMode && sort === 'closest' ? 'name' : sort}
-        sortOptions={[...(!directoryMode ? [{ value: 'closest', label: 'Closest' }] : []), { value: 'recent', label: 'Most recent' }, { value: 'name', label: 'Name' }, ...(directoryMode || sort === 'last_contact_asc' ? [{ value: 'last_contact_asc', label: 'Least recently contacted' }] : [])]}
+        {facet} savedOnly={saved} {query} {activeKey} {selection} {filterSections} filterCount={chips.length} onResetFilters={reset} {chips} sort={shownSort}
+        sortOptions={[...(closestRanks || facet === 'domains' ? [{ value: 'closest', label: 'Closest' }] : []), { value: 'recent', label: 'Most recent' }, { value: 'name', label: 'Name' }, ...(directoryMode || sort === 'last_contact_asc' ? [{ value: 'last_contact_asc', label: 'Least recently contacted' }] : []), ...(facet === 'people' ? [{ value: 'due', label: 'Due date' }] : [])]}
         canDelete={selectedSaved.length > 0 && [...selection.explicitKeys].every(key => key.startsWith('person:'))} onDelete={() => confirmDelete = true}
         canMerge={selection.count >= 2 && [...selection.explicitKeys].every((key) => key.startsWith('cluster:'))}
         onFacetChange={(value) => onNavigate({ relationshipFacet: value, directoryPersonID: null, relationshipTarget: null, relationshipFiles: false })} onSortChange={(value) => onNavigate({ relationshipSort: value as ExploreURLState['relationshipSort'] })} onOpen={(key) => void open(key)}
@@ -324,6 +334,7 @@
   .cadence-controls label { display: flex; align-items: center; gap: var(--space-3); }
   .due-value { width: 8ch; }
   .cadence-error { color: var(--status-error-ink); }
+  .cadence-coverage { color: var(--text-muted); font-size: var(--font-size-xs); }
   .cadence-explanation { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); color: var(--text-muted); font-size: var(--font-size-xs); }
   .cadence-explanation p { margin: 0; }
   .filters label { display: flex; flex-direction: column; color: var(--text-secondary); font-size: var(--font-size-sm); }
