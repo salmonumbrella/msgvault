@@ -348,9 +348,6 @@ func runHTTPSearch(cmd *cobra.Command, queryStr string) (result error) {
 
 func runSimilarSearch(cmd *cobra.Command, messageID int64) error {
 	state := invocationFromCommand(cmd)
-	if state == nil {
-		return errors.New("invocation state is unavailable")
-	}
 	if isRemoteModeFor(state) && len(state.cfg.Remote.CredentialProvider) > 0 {
 		return errors.New("--similar-to is not available through a remote with credential_provider")
 	}

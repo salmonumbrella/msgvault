@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext } from 'svelte';
+  import { getContext, onDestroy } from 'svelte';
   import { Button, overlayScrollbars, Spinner } from '@kenn-io/kit-ui';
   import type { APIClient } from '../../api/client';
   import { findSimilarMessages } from '../../api/generated/api/api';
@@ -20,33 +20,19 @@
   const freshness = createStaleRequestGuard();
   let controller: AbortController | undefined;
 
-  // Another message opens a fresh panel, and leaving cancels any request.
-  $effect(() => {
-    void messageID;
-    void client;
-    open = false;
-    loading = false;
-    failure = undefined;
-    messages = undefined;
-    return () => {
-      freshness.invalidate();
-      controller?.abort();
-      controller = undefined;
-    };
-  });
+  // Leaving cancels any request.
+  onDestroy(() => controller?.abort());
 
   async function load(): Promise<void> {
     const generation = freshness.begin();
-    controller?.abort();
-    const request = new AbortController();
-    controller = request;
+    controller = new AbortController();
     loading = true;
     failure = undefined;
     messages = undefined;
     try {
       const { data, error, response } = await findSimilarMessages(
         { message_id: messageID, exclude_conversation: true },
-        { ...client, signal: request.signal }
+        { ...client, signal: controller.signal }
       );
       freshness.commit(generation, () => {
         if (data && response.ok) messages = data.messages;
@@ -59,7 +45,6 @@
     } finally {
       freshness.commit(generation, () => {
         loading = false;
-        controller = undefined;
       });
     }
   }
@@ -68,12 +53,7 @@
   function toggle(): void {
     open = !open;
     if (open) void load();
-    else {
-      freshness.invalidate();
-      controller?.abort();
-      controller = undefined;
-      loading = false;
-    }
+    else controller?.abort();
   }
 </script>
 
