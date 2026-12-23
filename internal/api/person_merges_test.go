@@ -469,3 +469,16 @@ func personMergeAPIRequest(
 	srv.Router().ServeHTTP(response, request)
 	return response
 }
+
+func TestPersonMergeIdempotencyKeyLimit(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	key := strings.Repeat("x", 128)
+	req.Header.Set(idempotencyKeyHeaderName, key)
+	got, ok := personOperationIdempotencyKey(httptest.NewRecorder(), req)
+	require.True(t, ok)
+	assert.Equal(t, key, got)
+	var op huma.Operation
+	addIdempotencyKeyParameter(&op)
+	require.Len(t, op.Parameters, 1)
+	assert.Equal(t, 128, *op.Parameters[0].Schema.MaxLength)
+}

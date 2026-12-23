@@ -466,6 +466,7 @@ func TestArchiveOnlyGrantFailureBodyHidesLabels(t *testing.T) {
 			requirementsForTest.Equal("remote_unknown", failure.Code)
 			requirementsForTest.NotNil(failure.Receipt)
 			assertionsForTest.Equal("unknown", failure.Receipt.Status)
+			assertionsForTest.NotEmpty(failure.Receipt.ActionKey)
 			if caller == "archive-only" {
 				assertionsForTest.Nil(failure.Result, "archive-only grant received message label state: %+v", failure.Result)
 			} else {
@@ -546,7 +547,7 @@ func TestArchivePreviewAuthorizesResolvedSourceDuringMerge(t *testing.T) {
 func TestArchiveProviderActionRecovery(t *testing.T) {
 	for _, mode := range []string{"applied", "unknown-match", "unknown-mismatch"} {
 		t.Run(mode, func(t *testing.T) {
-			_, _, id, _, _, owner, provider := newArchiveDaemon(t)
+			st, _, id, _, _, owner, provider := newArchiveDaemon(t)
 			archived := true
 			change := emailtags.ArchiveChange{Archived: &archived, ActionKey: "archive-key"}
 			if mode != "applied" {
@@ -559,11 +560,20 @@ func TestArchiveProviderActionRecovery(t *testing.T) {
 			if mode == "applied" {
 				require.NoError(t, err)
 				require.NotNil(t, first.Receipt)
+				restore := false
+				_, err = owner.ArchiveMessage(t.Context(), id, emailtags.ArchiveChange{Archived: &restore, ActionKey: "restore-key"})
+				require.NoError(t, err)
+				provider.forbidModify.Store(true)
 				connects := provider.connects.Load()
 				replay, err := owner.ArchiveMessage(t.Context(), id, change)
 				require.NoError(t, err)
 				assert.Equal(t, first.Receipt, replay.Receipt)
-				assert.Equal(t, connects, provider.connects.Load())
+				assert.Greater(t, provider.connects.Load(), connects)
+				assert.False(t, replay.Archived)
+				assert.False(t, replay.Changed)
+				msg, err := st.GetMessage(id)
+				require.NoError(t, err)
+				assert.Contains(t, msg.Labels, "INBOX")
 			} else {
 				var failure *emailtags.MessageTagError
 				require.ErrorAs(t, err, &failure)
@@ -633,4 +643,34 @@ func TestArchiveProviderActionActorScope(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, first.Receipt.ActionKey, second.Receipt.ActionKey)
 	assert.Greater(t, provider.connects.Load(), before, "a different actor must not replay the owner's action")
+}
+
+func TestArchiveOnlyMessageAllowsTagReadButRefusesWrites(t *testing.T) {
+	st, _, id, _, _, owner, provider := newArchiveDaemon(t)
+	ctx := t.Context()
+	_, err := st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO source_merge_archive_only_messages (message_id) VALUES (?)`), id)
+	require.NoError(t, err)
+
+	tags, err := owner.MessageTags(ctx, id, nil, "")
+	require.NoError(t, err)
+	assert.Contains(t, tags.Tags, "Label_keep")
+
+	connects := provider.connects.Load()
+	_, err = owner.MessageTags(ctx, id, &emailtags.MessageTagChange{ActionKey: "tag-key", Remove: []string{"Label_keep"}}, "")
+	var tagFailure *emailtags.MessageTagError
+	require.ErrorAs(t, err, &tagFailure)
+	assert.Equal(t, "stale_identity", tagFailure.Code)
+	assert.Nil(t, tagFailure.Receipt)
+
+	archived := true
+	_, err = owner.ArchiveMessage(ctx, id, emailtags.ArchiveChange{ActionKey: "archive-key", Archived: &archived})
+	var archiveFailure *emailtags.MessageTagError
+	require.ErrorAs(t, err, &archiveFailure)
+	assert.Equal(t, "stale_identity", archiveFailure.Code)
+	assert.Nil(t, archiveFailure.Receipt)
+	assert.Equal(t, connects, provider.connects.Load())
+	assert.Zero(t, provider.modifies.Load())
+	var count int
+	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM provider_actions`).Scan(&count))
+	assert.Zero(t, count)
 }

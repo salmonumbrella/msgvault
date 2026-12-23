@@ -506,8 +506,8 @@ import (
 // 5.112.0 adds the built-in visual search provider to settings.
 // 5.113.0 lets entry exploration and Saved Views sort oldest first (occurred_at asc).
 // 5.114.0 adds explicit Gmail History recovery to CLI sync.
-// 5.115.0 adds durable receipts and action keys for email tags and Gmail archive.
-const APISchemaVersion = "5.115.0"
+// 5.121.0 adds durable receipts and action keys for email tags and Gmail archive.
+const APISchemaVersion = "5.121.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
 // used by the daemon. It binds no socket and needs no database.

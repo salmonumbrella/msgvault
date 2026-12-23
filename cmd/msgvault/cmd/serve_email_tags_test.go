@@ -436,10 +436,19 @@ func TestTagProviderActionReadOnlyRecovery(t *testing.T) {
 	msg, err := st.GetMessage(id)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"Next"}, msg.Labels)
+	tags = []string{"Label_old"}
+	target, err := st.EmailTagTargetContext(t.Context(), id, "")
+	require.NoError(t, err)
+	require.NoError(t, st.SaveEmailTagsContext(t.Context(), target, &emailtags.MessageTagResult{Provider: "gmail", Tags: tags, Verified: true, AvailableTags: recovered.AvailableTags}))
 	replay, err := a.MessageTags(t.Context(), id, change, "", nil)
 	require.NoError(t, err)
-	assert.Equal(t, 2, calls)
-	assert.Empty(t, replay.AvailableTags)
+	assert.Equal(t, 3, calls)
+	assert.Equal(t, 1, writes)
+	assert.Equal(t, recovered.Receipt, replay.Receipt)
+	assert.Equal(t, tags, replay.Tags)
+	msg, err = st.GetMessage(id)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"Old"}, msg.Labels)
 }
 
 func TestProviderActionRequestBytes(t *testing.T) {
@@ -459,8 +468,10 @@ func TestTagProviderActionReplayAfterLocalFailureAndMerge(t *testing.T) {
 	ctx := t.Context()
 	calls := 0
 	client := &daemonTagGmailClient{MockAPI: gmail.NewMockAPI()}
-	client.tags = func(context.Context, string, *emailtags.MessageTagChange) (*emailtags.MessageTagResult, error) {
-		calls++
+	client.tags = func(_ context.Context, _ string, input *emailtags.MessageTagChange) (*emailtags.MessageTagResult, error) {
+		if input != nil {
+			calls++
+		}
 		return &emailtags.MessageTagResult{Provider: "gmail", Tags: []string{"Label_next"}, AvailableTags: []emailtags.MessageTag{{ID: "Label_next", Name: "Next"}}, Verified: true}, nil
 	}
 	a.emailTagClientFactory = func(context.Context, *store.Source) (gmail.API, error) { return client, nil }
@@ -488,16 +499,13 @@ func TestTagProviderActionReplayAfterLocalFailureAndMerge(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.MergeSourcesContext(ctx, store.MergeSourcesRequest{FromSourceID: source.ID, IntoSourceID: into.ID})
 	require.NoError(t, err)
-	replay, err := a.MessageTags(ctx, id, change, "", nil)
-	require.NoError(t, err)
-	assert.Equal(t, into.ID, replay.SourceID)
-	var bound int
-	require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`SELECT COUNT(*) FROM labels WHERE source_id=? AND source_label_id='Label_next'`), into.ID).Scan(&bound))
-	assert.Zero(t, bound)
-	assert.Equal(t, result.Receipt, replay.Receipt)
-	assert.Empty(t, replay.AvailableTags)
-	change.Add = []string{"Label_other"}
-	_, err = a.MessageTags(ctx, id, change, "", nil)
-	require.ErrorIs(t, err, store.ErrProviderActionConflict)
+	for _, key := range []string{"retry-key", "fresh-key"} {
+		change.ActionKey = key
+		_, err = a.MessageTags(ctx, id, change, "", nil)
+		var failure *emailtags.MessageTagError
+		require.ErrorAs(t, err, &failure)
+		assert.Equal(t, "stale_identity", failure.Code)
+		assert.Nil(t, failure.Receipt)
+	}
 	assert.Equal(t, 1, calls)
 }

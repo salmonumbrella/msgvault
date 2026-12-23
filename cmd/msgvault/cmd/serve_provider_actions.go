@@ -36,21 +36,17 @@ func providerActionRequest(kind string, target store.EmailTagTarget, change *ema
 			slices.Sort(tags)
 		}
 	}
-	messageID := target.SourceMessageID
-	if target.OriginalSourceMessageID != "" {
-		messageID = target.OriginalSourceMessageID
-	}
 	return json.Marshal(struct {
 		Kind                               string
 		Provider, SourceMessageID, Mailbox string
 		UIDValidity, UID                   uint32
 		Add, Remove                        []string
 		Archived                           *bool
-	}{kind, target.Provider, messageID, target.Mailbox, target.UIDValidity, target.UID, add, remove, archived})
+	}{kind, target.Provider, target.SourceMessageID, target.Mailbox, target.UIDValidity, target.UID, add, remove, archived})
 }
 
 // runProviderAction runs under source ownership. Recovery of unknown actions only reads.
-func (a *storeAPIAdapter) runProviderAction(ctx context.Context, source *store.Source, target store.EmailTagTarget, change *emailtags.MessageTagChange, archive *emailtags.ArchiveChange, owner string) (*emailtags.MessageTagResult, bool, error) {
+func (a *storeAPIAdapter) runProviderAction(ctx context.Context, source *store.Source, target store.EmailTagTarget, change *emailtags.MessageTagChange, archive *emailtags.ArchiveChange, owner string) (*emailtags.MessageTagResult, error) {
 	kind, key := emailtags.KindEmailTags, ""
 	var archived *bool
 	if change != nil {
@@ -64,24 +60,18 @@ func (a *storeAPIAdapter) runProviderAction(ctx context.Context, source *store.S
 	}
 	request, err := providerActionRequest(kind, target, change, archived)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	action := store.ProviderAction{Receipt: emailtags.Receipt{ActionKey: key, Kind: kind}, SourceID: target.SourceID, Owner: owner, MessageID: target.ID, RequestJSON: string(request)}
-	var row store.ProviderAction
-	var run bool
-	if target.OriginalSourceMessageID != "" {
-		row, err = a.store.ReplayProviderActionContext(ctx, action)
-	} else {
-		row, run, err = a.store.BeginProviderActionContext(ctx, action)
-	}
+	row, run, err := a.store.BeginProviderActionContext(ctx, action)
 	if err != nil {
 		code := "local_failed"
 		if errors.Is(err, store.ErrProviderActionConflict) {
 			code = "action_key_conflict"
 		}
-		return nil, false, emailtags.Failure(code, "Cannot begin provider action", nil, err)
+		return nil, emailtags.Failure(code, "Cannot begin provider action", nil, err)
 	}
-	attach := func(result *emailtags.MessageTagResult, err error) (*emailtags.MessageTagResult, bool, error) {
+	attach := func(result *emailtags.MessageTagResult, err error) (*emailtags.MessageTagResult, error) {
 		if result != nil {
 			result.Receipt = &row.Receipt
 		}
@@ -95,19 +85,7 @@ func (a *storeAPIAdapter) runProviderAction(ctx context.Context, source *store.S
 			failure.Receipt = &row.Receipt
 			err = failure
 		}
-		return result, false, err
-	}
-	if row.Status == emailtags.StatusApplied {
-		var result emailtags.MessageTagResult
-		if err := json.Unmarshal([]byte(row.OutcomeJSON), &result); err != nil {
-			return attach(nil, emailtags.Failure("local_failed", "Cannot read recorded provider outcome", nil, nil))
-		}
-		// Empty IMAP flags are omitted on the wire but represent a verified empty set.
-		if result.Provider == "imap" && result.Flags == nil {
-			result.Flags = []string{}
-		}
-		result.Receipt = &row.Receipt
-		return &result, true, nil
+		return result, err
 	}
 	mismatch := false
 	var result *emailtags.MessageTagResult
@@ -115,6 +93,11 @@ func (a *storeAPIAdapter) runProviderAction(ctx context.Context, source *store.S
 		result, err = a.providerMessageTags(ctx, source, target, change, archive, true)
 	} else {
 		result, err = a.providerMessageTags(ctx, source, target, nil, nil, false)
+		if row.Status == emailtags.StatusApplied {
+			// Later writes may have superseded this action. Keep its receipt
+			// and refresh the archive from the current observation.
+			return attach(result, err)
+		}
 		if err == nil {
 			matches := false
 			if result != nil {
@@ -145,30 +128,9 @@ func (a *storeAPIAdapter) runProviderAction(ctx context.Context, source *store.S
 			}
 		}
 	}
-	if result != nil {
-		result.MessageID, result.SourceID = target.ID, target.SourceID
-	}
-	outcome := ""
-	if result != nil {
-		snapshot := *result
-		snapshot.AvailableTags, snapshot.Receipt = nil, nil
-		// A replay must be able to create missing Gmail labels locally.
-		if target.Provider == "gmail" {
-			for _, tag := range result.AvailableTags {
-				if slices.Contains(result.Tags, tag.ID) {
-					snapshot.AvailableTags = append(snapshot.AvailableTags, tag)
-				}
-			}
-		}
-		encoded, encodeErr := json.Marshal(snapshot)
-		if encodeErr != nil {
-			return attach(result, emailtags.Failure("remote_unknown", "Cannot record provider outcome; retry this action key to check it", result, nil))
-		}
-		outcome = string(encoded)
-	}
 	evidenceCtx, cancel := localDraftEvidenceContext(ctx)
 	defer cancel()
-	finished, finishErr := a.store.FinishProviderActionContext(evidenceCtx, row, status, code, outcome)
+	finished, finishErr := a.store.FinishProviderActionContext(evidenceCtx, row, status, code)
 	if finishErr != nil {
 		return attach(result, emailtags.Failure("remote_unknown", "Cannot record provider outcome; retry this action key to check it", result, finishErr))
 	}

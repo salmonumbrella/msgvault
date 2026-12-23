@@ -110,7 +110,6 @@ CREATE TABLE IF NOT EXISTS provider_actions (
     status TEXT NOT NULL CHECK (status IN ('pending', 'applied', 'failed', 'unknown')),
     attempts INTEGER NOT NULL DEFAULT 0,
     last_error TEXT NOT NULL DEFAULT '',
-    outcome_json TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (source_id, owner, action_key)

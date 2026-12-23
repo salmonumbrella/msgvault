@@ -252,7 +252,6 @@ func mergeProviderActions(ctx context.Context, tx *loggedTx, req MergeSourcesReq
 	err := tx.QueryRowContext(ctx, `SELECT old.action_key FROM provider_actions old
 		JOIN provider_actions live ON live.owner=old.owner AND live.action_key=old.action_key
 		WHERE old.source_id=? AND live.source_id=?
-		AND (old.message_id<>live.message_id OR old.kind<>live.kind OR old.request_json<>live.request_json)
 		ORDER BY old.action_key LIMIT 1`, req.FromSourceID, req.IntoSourceID).Scan(&key)
 	if err == nil {
 		return invalidSourceMerge(fmt.Sprintf("different requests for action key %q", key))
@@ -262,12 +261,6 @@ func mergeProviderActions(ctx context.Context, tx *loggedTx, req MergeSourcesReq
 	}
 	if req.DryRun {
 		return nil
-	}
-	// Only identical requests can now collide. Keep the survivor's outcome.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM provider_actions WHERE source_id=? AND EXISTS (
-		SELECT 1 FROM provider_actions live WHERE live.source_id=?
-		AND live.owner=provider_actions.owner AND live.action_key=provider_actions.action_key)`, req.FromSourceID, req.IntoSourceID); err != nil {
-		return fmt.Errorf("deduplicate provider actions: %w", err)
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE provider_actions SET source_id=? WHERE source_id=?`, req.IntoSourceID, req.FromSourceID)
 	return err

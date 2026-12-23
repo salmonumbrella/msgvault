@@ -14,11 +14,10 @@ import (
 type EmailTagTarget struct {
 	MessageIdentityGuard
 
-	OriginalSourceMessageID string // Set for archive-only occurrences moved by a source merge.
-	Provider                string
-	Mailbox                 string
-	UIDValidity             uint32
-	UID                     uint32
+	Provider    string
+	Mailbox     string
+	UIDValidity uint32
+	UID         uint32
 }
 
 // EmailTagTargetContext resolves metadata only; it never guesses by Message-ID.
@@ -26,27 +25,31 @@ func (s *Store) EmailTagTargetContext(ctx context.Context, id int64, mailbox str
 	return s.emailTagTargetContext(ctx, id, mailbox, false)
 }
 
-// EmailTagReadTargetContext lets a provider read resolve source-deleted messages.
+// EmailTagReadTargetContext lets a provider read resolve source-deleted and archive-only messages.
 // A source deletion mark does not prove the message is absent from the provider.
 func (s *Store) EmailTagReadTargetContext(ctx context.Context, id int64, mailbox string) (EmailTagTarget, error) {
 	return s.emailTagTargetContext(ctx, id, mailbox, true)
 }
 
-func (s *Store) emailTagTargetContext(ctx context.Context, id int64, mailbox string, includeSourceDeleted bool) (EmailTagTarget, error) {
+func (s *Store) emailTagTargetContext(ctx context.Context, id int64, mailbox string, readOnly bool) (EmailTagTarget, error) {
 	var target EmailTagTarget
-	query := `SELECT m.id,m.source_id,m.source_message_id,s.source_type,COALESCE(am.original_source_message_id,'')
+	var archiveOnly bool
+	query := `SELECT m.id,m.source_id,m.source_message_id,s.source_type,am.message_id IS NOT NULL
  FROM messages m JOIN sources s ON s.id=m.source_id
  LEFT JOIN source_merge_archive_only_messages am ON am.message_id=m.id
  WHERE m.id=? AND m.deleted_at IS NULL`
-	if !includeSourceDeleted {
+	if !readOnly {
 		query += ` AND m.deleted_from_source_at IS NULL`
 	}
-	err := s.db.QueryRowContext(ctx, query, id).Scan(&target.ID, &target.SourceID, &target.SourceMessageID, &target.Provider, &target.OriginalSourceMessageID)
+	err := s.db.QueryRowContext(ctx, query, id).Scan(&target.ID, &target.SourceID, &target.SourceMessageID, &target.Provider, &archiveOnly)
 	if errors.Is(err, sql.ErrNoRows) {
 		return target, emailtags.Failure("message_not_found", "message is not present in the archive source", nil, ErrMessageNotFound)
 	}
 	if err != nil {
 		return target, fmt.Errorf("resolve email tag target: %w", err)
+	}
+	if archiveOnly && !readOnly {
+		return target, emailtags.Failure("stale_identity", "Message was archived by a source merge and has no live provider identity", nil, nil)
 	}
 	if target.Provider == "" {
 		target.Provider = "gmail"
@@ -154,31 +157,6 @@ func (s *Store) SaveEmailTagsContext(ctx context.Context, target EmailTagTarget,
 			} else if name, ok := available[tag]; ok {
 				descriptors[tag] = LabelInfo{Name: name, Type: "user"}
 			}
-		}
-		if target.OriginalSourceMessageID != "" {
-			// Merge strips retired provider IDs. Never rebind those IDs to live
-			// labels on the survivor when restoring a historical snapshot.
-			desired := make([]int64, 0, len(result.Tags))
-			for _, tag := range result.Tags {
-				info, ok := descriptors[tag]
-				if !ok {
-					return errors.New("missing archived Gmail label description")
-				}
-				if _, err := q.Exec(`INSERT INTO labels(source_id,name,label_type,system_role)
-					VALUES(?,?,?,?) ON CONFLICT(source_id,name) DO NOTHING`, target.SourceID, info.Name, info.Type, labelSystemRoleValue(info.SystemRole)); err != nil {
-					return err
-				}
-				var id int64
-				if err := q.QueryRow(`SELECT id FROM labels WHERE source_id=? AND name=?`, target.SourceID, info.Name).Scan(&id); err != nil {
-					return err
-				}
-				desired = append(desired, id)
-			}
-			changed, err := s.reconcileMessageLabelsTxContext(ctx, tx, target.ID, desired, true)
-			if err != nil || !changed {
-				return err
-			}
-			return s.bumpDerivedDataRevisionContext(ctx, tx, true)
 		}
 		pending := make([]string, 0, len(descriptors))
 		for tag := range descriptors {

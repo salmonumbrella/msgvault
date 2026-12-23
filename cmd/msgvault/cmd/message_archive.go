@@ -10,6 +10,7 @@ import (
 )
 
 type messageArchiveBackend interface {
+	messageActionTarget
 	ArchiveMessage(ctx context.Context, id int64, change emailtags.ArchiveChange) (*emailtags.ArchiveResult, error)
 }
 
@@ -37,7 +38,7 @@ func newMessageArchiveCommand(archived bool, backend messageArchiveBackend) *cob
 				client = st
 			}
 			if !dryRun && !wholeChat {
-				if err := ensureActionKey(cmd, &actionKey); err != nil {
+				if err := ensureActionKey(cmd, client, id, &actionKey); err != nil {
 					return err
 				}
 			}

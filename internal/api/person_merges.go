@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
-	"go.kenn.io/msgvault/internal/emailtags"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -480,6 +479,8 @@ func parsePersonETag(value string) (int64, int64, bool) {
 	return id, revision, idErr == nil && revisionErr == nil && id > 0 && revision > 0
 }
 
+const personIdempotencyKeyMaxBytes = 128
+
 func personOperationIdempotencyKey(w http.ResponseWriter, r *http.Request) (string, bool) {
 	values := r.Header.Values(idempotencyKeyHeaderName)
 	if len(values) == 0 || (len(values) == 1 && strings.TrimSpace(values[0]) == "") {
@@ -493,7 +494,7 @@ func personOperationIdempotencyKey(w http.ResponseWriter, r *http.Request) (stri
 		return "", false
 	}
 	value := strings.TrimSpace(values[0])
-	if len(value) > emailtags.MaxActionKeyBytes {
+	if len(value) > personIdempotencyKeyMaxBytes {
 		writeError(w, http.StatusBadRequest, "invalid_idempotency_key",
 			"Idempotency-Key must be at most 128 bytes")
 		return "", false
@@ -524,7 +525,7 @@ func addIdempotencyKeyParameter(operation *huma.Operation) {
 	operation.Parameters = append(operation.Parameters, &huma.Param{
 		Name: idempotencyKeyHeaderName, In: headerParamLocation, Required: true,
 		Description: "Opaque 1..128-byte retry key",
-		Schema:      &huma.Schema{Type: huma.TypeString, MinLength: new(1), MaxLength: new(emailtags.MaxActionKeyBytes)},
+		Schema:      &huma.Schema{Type: huma.TypeString, MinLength: new(1), MaxLength: new(personIdempotencyKeyMaxBytes)},
 	})
 }
 

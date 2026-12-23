@@ -11,6 +11,7 @@ import (
 )
 
 type cliTagsBackend struct {
+	cliMessageTarget
 	calls   int
 	id      int64
 	change  *emailtags.MessageTagChange
@@ -77,6 +78,20 @@ func TestWriteMessageTagJSONReceiptWithoutResult(t *testing.T) {
 	require.NoError(t, writeMessageTagJSON(command, nil, failure, nil, "write JSON"))
 	assert.Contains(t, output.String(), `"receipt":{"action_key":"retry-key"`)
 	assert.NotContains(t, output.String(), `"result"`)
+}
+
+func TestMessageTagsChatHasNoGeneratedKey(t *testing.T) {
+	backend := &cliTagsBackend{}
+	backend.chat = true
+	cmd := newMessageTagsCommand(backend)
+	var stderr bytes.Buffer
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"7", "--add", "Next"})
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	require.NotNil(t, backend.change)
+	assert.Empty(t, backend.change.ActionKey)
+	assert.Empty(t, stderr.String())
 }
 
 func TestMessageTagsGeneratedActionKey(t *testing.T) {

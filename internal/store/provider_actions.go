@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -18,39 +17,19 @@ type ProviderAction struct {
 	Owner       string
 	MessageID   int64
 	RequestJSON string
-	OutcomeJSON string
 }
 
 // Commit pending separately so interruption before claim remains safe to run.
 func (s *Store) enqueueProviderAction(ctx context.Context, action ProviderAction) error {
 	return s.withTxContext(ctx, func(tx *loggedTx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO provider_actions (source_id,owner,action_key,kind,message_id,request_json,status,attempts,last_error,outcome_json,created_at,updated_at) VALUES (?,?,?,?,?,?,'pending',0,'','',`+s.dialect.Now()+`,`+s.dialect.Now()+`) ON CONFLICT DO NOTHING`, action.SourceID, action.Owner, action.ActionKey, action.Kind, action.MessageID, action.RequestJSON)
+		_, err := tx.ExecContext(ctx, `INSERT INTO provider_actions (source_id,owner,action_key,kind,message_id,request_json,status,attempts,last_error,created_at,updated_at) VALUES (?,?,?,?,?,?,'pending',0,'',`+s.dialect.Now()+`,`+s.dialect.Now()+`) ON CONFLICT DO NOTHING`, action.SourceID, action.Owner, action.ActionKey, action.Kind, action.MessageID, action.RequestJSON)
 		return err
 	})
 }
 
 func loadProviderAction(ctx context.Context, tx *loggedTx, action ProviderAction, row *ProviderAction) error {
 	row.SourceID, row.Owner = action.SourceID, action.Owner
-	return tx.QueryRowContext(ctx, `SELECT action_key,kind,message_id,request_json,status,attempts,last_error,outcome_json,created_at,updated_at FROM provider_actions WHERE source_id=? AND owner=? AND action_key=?`, action.SourceID, action.Owner, action.ActionKey).Scan(&row.ActionKey, &row.Kind, &row.MessageID, &row.RequestJSON, &row.Status, &row.Attempts, &row.LastError, &row.OutcomeJSON, &row.CreatedAt, &row.UpdatedAt)
-}
-
-// ReplayProviderActionContext never claims or creates actions for archive-only messages.
-func (s *Store) ReplayProviderActionContext(ctx context.Context, action ProviderAction) (ProviderAction, error) {
-	var row ProviderAction
-	err := s.withTxContext(ctx, func(tx *loggedTx) error {
-		err := loadProviderAction(ctx, tx, action, &row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrProviderActionConflict
-		}
-		if err != nil {
-			return err
-		}
-		if row.Status != emailtags.StatusApplied || !row.sameRequest(action) {
-			return ErrProviderActionConflict
-		}
-		return nil
-	})
-	return row, err
+	return tx.QueryRowContext(ctx, `SELECT action_key,kind,message_id,request_json,status,attempts,last_error,created_at,updated_at FROM provider_actions WHERE source_id=? AND owner=? AND action_key=?`, action.SourceID, action.Owner, action.ActionKey).Scan(&row.ActionKey, &row.Kind, &row.MessageID, &row.RequestJSON, &row.Status, &row.Attempts, &row.LastError, &row.CreatedAt, &row.UpdatedAt)
 }
 
 func (row ProviderAction) sameRequest(action ProviderAction) bool {
@@ -87,12 +66,12 @@ func (s *Store) BeginProviderActionContext(ctx context.Context, action ProviderA
 }
 
 // FinishProviderActionContext refuses stale attempts and never rewrites an applied action.
-func (s *Store) FinishProviderActionContext(ctx context.Context, action ProviderAction, status, code, outcome string) (ProviderAction, error) {
+func (s *Store) FinishProviderActionContext(ctx context.Context, action ProviderAction, status, code string) (ProviderAction, error) {
 	if status != emailtags.StatusApplied && status != emailtags.StatusFailed && status != emailtags.StatusUnknown {
 		return action, errors.New("invalid provider action status")
 	}
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
-		result, err := tx.ExecContext(ctx, `UPDATE provider_actions SET status=?,last_error=?,outcome_json=?,updated_at=`+s.dialect.Now()+` WHERE source_id=? AND owner=? AND action_key=? AND status='unknown' AND attempts=?`, status, code, outcome, action.SourceID, action.Owner, action.ActionKey, action.Attempts)
+		result, err := tx.ExecContext(ctx, `UPDATE provider_actions SET status=?,last_error=?,updated_at=`+s.dialect.Now()+` WHERE source_id=? AND owner=? AND action_key=? AND status='unknown' AND attempts=?`, status, code, action.SourceID, action.Owner, action.ActionKey, action.Attempts)
 		if err != nil {
 			return err
 		}
@@ -103,7 +82,7 @@ func (s *Store) FinishProviderActionContext(ctx context.Context, action Provider
 		if n != 1 {
 			return fmt.Errorf("provider action attempt is no longer current")
 		}
-		action.Status, action.LastError, action.OutcomeJSON = status, code, outcome
+		action.Status, action.LastError = status, code
 		return tx.QueryRowContext(ctx, `SELECT updated_at FROM provider_actions WHERE source_id=? AND owner=? AND action_key=?`, action.SourceID, action.Owner, action.ActionKey).Scan(&action.UpdatedAt)
 	})
 	return action, err

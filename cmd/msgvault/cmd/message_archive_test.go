@@ -8,12 +8,35 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/emailtags"
+	"go.kenn.io/msgvault/internal/store"
 )
 
 type cliArchiveBackend struct {
+	cliMessageTarget
 	id      int64
 	change  emailtags.ArchiveChange
 	failure error
+}
+
+type cliMessageTarget struct{ chat bool }
+
+func (b *cliMessageTarget) GetMessageContext(context.Context, int64) (*store.APIMessage, error) {
+	if b.chat {
+		return &store.APIMessage{MessageType: "chat"}, nil
+	}
+	return &store.APIMessage{MessageType: "email"}, nil
+}
+
+func TestMessageArchiveChatWithoutWholeChat(t *testing.T) {
+	backend := &cliArchiveBackend{cliMessageTarget: cliMessageTarget{chat: true}, failure: emailtags.Failure("invalid_request", "Beeper archives entire chats; set whole_chat=true", nil, nil)}
+	cmd := newMessageArchiveCommand(true, backend)
+	var stderr bytes.Buffer
+	cmd.SetErr(&stderr)
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetArgs([]string{"--message", "7"})
+	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "whole_chat=true")
+	assert.Empty(t, backend.change.ActionKey)
+	assert.NotContains(t, stderr.String(), "action key:")
 }
 
 func (b *cliArchiveBackend) ArchiveMessage(_ context.Context, id int64, change emailtags.ArchiveChange) (*emailtags.ArchiveResult, error) {

@@ -363,7 +363,7 @@ func TestMergeSourcesConflictingRFC822EvidenceCannotRetargetDeletion(t *testing.
 }
 
 func TestMergeSourcesProviderActions(t *testing.T) {
-	for _, scenario := range []string{"pending", "unknown", "failed", "applied", "same", "different", "in flight"} {
+	for _, scenario := range []string{"pending", "unknown", "failed", "applied", "different", "in flight"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			st := testutil.NewTestStore(t)
@@ -373,19 +373,13 @@ func TestMergeSourcesProviderActions(t *testing.T) {
 			require.NoError(t, err)
 			req := store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID}
 			insert := func(id int64, status, payload string) {
-				_, err := st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO provider_actions(source_id,owner,action_key,kind,message_id,request_json,status) VALUES (?,'owner','retry-key','email_tags',1,?,?)`), id, payload, status)
+				_, err := st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO provider_actions(source_id,owner,action_key,kind,message_id,request_json,status) VALUES (?,'owner','retry-key','email_tags',?,?,?)`), id, id, payload, status)
 				require.NoError(t, err)
 			}
-			want := scenario
 			switch scenario {
-			case "same", "different":
+			case "different":
 				insert(from.ID, "failed", "{}")
-				payload := "{}"
-				if scenario == "different" {
-					payload = `{"add":["Next"]}`
-				}
-				insert(into.ID, "applied", payload)
-				want = "applied"
+				insert(into.ID, "applied", `{"add":["Next"]}`)
 			case "in flight":
 				lock, err := st.AcquireSyncExecutionContext(ctx, from.ID)
 				require.NoError(t, err)
@@ -414,7 +408,7 @@ func TestMergeSourcesProviderActions(t *testing.T) {
 			require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT source_id,status,COUNT(*) OVER () FROM provider_actions`).Scan(&sourceID, &status, &count))
 			assert.Equal(t, 1, count)
 			assert.Equal(t, into.ID, sourceID)
-			assert.Equal(t, want, status)
+			assert.Equal(t, scenario, status)
 		})
 	}
 }

@@ -496,11 +496,13 @@ After you add an account, sync it with `msgvault sync-full`. IMAP accounts use t
 
 ## archive and unarchive
 
-Before an email write, the CLI prints `action key: <key>` to stderr unless you
-supply `--action-key <key>`. Reuse the key after a lost response. Use `--json`
+Supply `--action-key <key>` and reuse it after a lost response. Otherwise,
+when the CLI can identify an email message, it prints `action key: <key>`
+to stderr before writing. If the CLI cannot read the message type, the
+daemon generates the key for email writes. Use `--json`
 to see the durable `receipt` on success or error. Replaying an applied action
-saves the recorded result locally without another provider call. Unknown
-actions first read provider state without writing. A mismatch
+reads and saves current provider state locally. Unknown actions also start
+with a provider read. Neither read writes to the provider. A mismatch
 returns a failed receipt, and a subsequent retry with the same key applies the
 missing delta. Keys are scoped to the account and owner (or archive grant);
 reusing a key for another request returns HTTP 409. Beeper chats reject keys.
@@ -543,11 +545,13 @@ restrictions. JSON results include `chat_id`; previews never write to Beeper.
 
 ## message-tags
 
-Before an email write, the CLI prints `action key: <key>` to stderr unless you
-supply `--action-key <key>`. Reuse the key after a lost response. Use `--json`
+Supply `--action-key <key>` and reuse it after a lost response. Otherwise,
+when the CLI can identify an email message, it prints `action key: <key>`
+to stderr before writing. If the CLI cannot read the message type, the
+daemon generates the key for email writes. Use `--json`
 to see the durable `receipt` on success or error. Replaying an applied action
-saves the recorded result locally without another provider call. Unknown
-actions first read provider state without writing. A mismatch
+reads and saves current provider state locally. Unknown actions also start
+with a provider read. Neither read writes to the provider. A mismatch
 returns a failed receipt, and a subsequent retry with the same key applies the
 missing delta. Keys are scoped to the account and owner (or archive grant);
 reusing a key for another request returns HTTP 409.

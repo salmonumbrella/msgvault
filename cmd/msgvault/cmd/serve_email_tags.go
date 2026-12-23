@@ -100,12 +100,9 @@ func (a *storeAPIAdapter) messageTags(ctx context.Context, id int64, change *ema
 	if locked != target {
 		return nil, emailtags.Failure("stale_identity", "Message identity changed; sync and retry", nil, nil)
 	}
-	result, replay, err := a.runProviderAction(ctx, source, target, change, archive, owner)
+	result, err := a.runProviderAction(ctx, source, target, change, archive, owner)
 	if result != nil {
 		result.MessageID, result.SourceID = id, target.SourceID
-	}
-	if replay {
-		defer func() { result.AvailableTags = nil }()
 	}
 	if err != nil {
 		return result, err

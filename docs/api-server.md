@@ -684,11 +684,11 @@ previews create no receipt. Account and actor scope isolate keys: tags use
 clients share the owner scope. Different requests under one key return 409
 `action_key_conflict`. Beeper chat archives reject action keys.
 
-Applied replays omit the tag catalog and save the recorded result locally
-without calling the provider. Retry with the same key after
+Applied replays return the original receipt and save current provider state
+locally without another provider write. Retry with the same key after
 `remote_accepted_local_failed`. Source merges move receipts to the surviving
 account. An active write or a shared key for different requests blocks the merge.
-Only applied actions can replay on archive-only messages. For live messages,
+Archive-only messages cannot contact the provider or replay actions. For live messages,
 unknown outcomes first read the provider. Matching
 state becomes applied; nonmatching state becomes failed without writing, and
 the next retry applies missing changes. Read-back reports observed state, so

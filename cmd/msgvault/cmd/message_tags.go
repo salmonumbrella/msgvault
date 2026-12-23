@@ -11,19 +11,31 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/emailtags"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
+type messageActionTarget interface {
+	GetMessageContext(context.Context, int64) (*store.APIMessage, error)
+}
+
 type messageTagBackend interface {
+	messageActionTarget
 	MessageTags(ctx context.Context, id int64, change *emailtags.MessageTagChange, mailbox string) (*emailtags.MessageTagResult, error)
 }
 
-func ensureActionKey(cmd *cobra.Command, key *string) error {
+func ensureActionKey(cmd *cobra.Command, client messageActionTarget, id int64, key *string) error {
 	if *key != "" {
 		return nil
 	}
+	// An archive grant need not include message.read. Leave provider
+	// selection and key generation to the daemon when the type is unknown.
+	msg, err := client.GetMessageContext(cmd.Context(), id)
+	if err != nil || msg == nil || msg.MessageType != "email" {
+		return nil
+	}
 	*key = uuid.NewString()
-	_, err := fmt.Fprintf(cmd.ErrOrStderr(), "action key: %s\n", *key)
+	_, err = fmt.Fprintf(cmd.ErrOrStderr(), "action key: %s\n", *key)
 	return err
 }
 
@@ -45,11 +57,6 @@ Use --dry-run with an edit to preview it without writing.`,
 			var input *emailtags.MessageTagChange
 			if len(change.Add)+len(change.Remove) > 0 {
 				input = &change
-				if !change.DryRun {
-					if err := ensureActionKey(cmd, &input.ActionKey); err != nil {
-						return err
-					}
-				}
 			} else if change.ActionKey != "" {
 				return errors.New("--action-key requires --add or --remove")
 			} else if change.DryRun {
@@ -63,6 +70,11 @@ Use --dry-run with an edit to preview it without writing.`,
 				}
 				defer func() { _ = st.Close() }()
 				client = st
+			}
+			if input != nil && !input.DryRun {
+				if err := ensureActionKey(cmd, client, id, &input.ActionKey); err != nil {
+					return err
+				}
 			}
 			result, err := client.MessageTags(cmd.Context(), id, input, change.Mailbox)
 			if asJSON {
