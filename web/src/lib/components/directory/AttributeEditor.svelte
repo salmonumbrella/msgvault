@@ -530,6 +530,7 @@
   }
   .number-control {
     display: flex;
+    min-width: 0;
     align-items: center;
     gap: var(--space-group);
     color: var(--text-muted);
@@ -539,6 +540,10 @@
   .number-control select {
     flex: 1;
     min-width: 0;
+  }
+  /* On a phone the days field gives up width first, so the longest list name stays whole. */
+  .number-control select {
+    min-width: max-content;
   }
   .editor-actions {
     display: flex;
