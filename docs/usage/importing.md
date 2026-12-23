@@ -151,6 +151,28 @@ Most email providers let you export your mail as MBOX files:
 - **Fastmail, ProtonMail, Yahoo.** Check your provider's export or download settings.
 - **Mailman 2 mailing lists.** Download a month's text file from the list's archive page and import it as is.
 
+### Mail deleted in Thunderbird
+
+Thunderbird keeps deleted mail in the folder's MBOX file, marked as deleted,
+until you compact the folder. `import-mbox` does not import those messages. When
+it finds any, the completion summary counts them:
+
+```
+  Deleted or moved in Thunderbird: 3 messages (not imported)
+```
+
+`import-mbox` checks only the two status lines Thunderbird writes at the top of
+a message. Thunderbird puts other lines above them in mail downloaded over POP,
+so deleted POP mail is still imported. To leave that mail out, compact the
+folder before importing.
+
+Thunderbird also marks the old copy as deleted when you move a message to
+another folder. To archive moved mail, import the folder you moved it to.
+Deleting a message usually moves it to Trash, and that copy is not marked. Leave
+the Trash file out if you don't want deleted mail archived.
+
+Copies archived by an earlier import stay in the archive.
+
 ### Google Groups
 
 Export groups you own with
