@@ -16,7 +16,7 @@ func TestPersonLookupCommand(t *testing.T) {
 		cmd.SilenceUsage = true
 		cmd.SilenceErrors = true
 		cmd.SetArgs([]string{"--address", "alex@example.test", "--address", "blair@example.test"})
-		assert.ErrorContains(t, cmd.ExecuteContext(ctx), "--address")
+		require.ErrorContains(t, cmd.ExecuteContext(ctx), "--address")
 		select {
 		case r := <-requests:
 			assert.Failf(t, "unexpected daemon request", "%s", r.URL)

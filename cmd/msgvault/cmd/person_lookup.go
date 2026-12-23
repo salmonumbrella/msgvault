@@ -58,8 +58,10 @@ func newPersonLookupCommand() *cobra.Command {
 				return json.MarshalEncode(jsontext.NewEncoder(out), result, json.Deterministic(true))
 			}
 			if len(result.Matches) == 0 {
-				_, err := fmt.Fprintln(out, "No saved person or participant has this address.")
-				return err
+				if _, err := fmt.Fprintln(out, "No saved person or participant has this address."); err != nil {
+					return fmt.Errorf("write person lookup: %w", err)
+				}
+				return nil
 			}
 			idCell := func(id int64) string {
 				if id == 0 {
@@ -69,20 +71,22 @@ func newPersonLookupCommand() *cobra.Command {
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 			if _, err := fmt.Fprintln(w, "PERSON ID\tPARTICIPANT ID\tNAME"); err != nil {
-				return err
+				return fmt.Errorf("write person lookup: %w", err)
 			}
 			for _, match := range result.Matches {
 				if _, err := fmt.Fprintf(w, "%s\t%s\t%s\n", idCell(match.PersonID), idCell(match.ParticipantID), personDisplayName(&match.DisplayName)); err != nil {
-					return err
+					return fmt.Errorf("write person lookup: %w", err)
 				}
 			}
 			if err := w.Flush(); err != nil {
-				return err
+				return fmt.Errorf("write person lookup: %w", err)
 			}
 			if len(result.Matches) == 1 && result.Matches[0].ParticipantID != 0 {
-				_, err = fmt.Fprintf(out, "Save with: msgvault person promote %d\n", result.Matches[0].ParticipantID)
+				if _, err := fmt.Fprintf(out, "Save with: msgvault person promote %d\n", result.Matches[0].ParticipantID); err != nil {
+					return fmt.Errorf("write person lookup: %w", err)
+				}
 			}
-			return err
+			return nil
 		},
 	}
 	command.Flags().Var(&address, "address", "Email address or phone number starting with + or 00 followed by the country code")
