@@ -1,0 +1,1 @@
+CLI runs emit policy_room_not_found before the terminal error for a missing room on policy set or reset.

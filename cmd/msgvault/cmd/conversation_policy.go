@@ -11,10 +11,15 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/conversationpolicy"
+	"go.kenn.io/msgvault/internal/opserr"
 	"go.kenn.io/msgvault/internal/store"
 )
 
 const policyRoomNotFound = "policy_room_not_found"
+
+func policyMutationCLICommand(args []string) bool {
+	return len(args) >= 2 && args[0] == "policy" && (args[1] == "set" || args[1] == "reset")
+}
 
 type conversationPolicyDeps struct {
 	openReadOnly func(context.Context) (*store.Store, func(), error)
@@ -140,11 +145,8 @@ func newPolicyLocalCmd(deps conversationPolicyDeps) *cobra.Command {
 				}
 				if err := st.SetConversationPolicyOverride(cmd.Context(), sourceID, args[1], tier); err != nil {
 					if errors.Is(err, store.ErrPolicyRoomNotFound) {
-						return &cliError{
-							Kind: cliNotFoundKind, Code: policyRoomNotFound, ExitCode: 4, Err: err,
-							Message: fmt.Sprintf("source %d has no room with ID %q", sourceID, args[1]),
-							Hint:    "check source_id and provider_id with 'msgvault policy list'",
-						}
+						return withHint(opserr.NotFound(fmt.Errorf("source %d has no room with ID %q", sourceID, args[1])),
+							"check source_id and provider_id with 'msgvault policy list'")
 					}
 					return err
 				}

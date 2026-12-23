@@ -33,10 +33,13 @@ func ParseTier(value string) (Tier, error) {
 // ParseOverrideTier accepts only tiers supported by room overrides.
 func ParseOverrideTier(value string) (Tier, error) {
 	tier, err := ParseTier(value)
+	if err != nil {
+		return "", fmt.Errorf("invalid conversation tier %q (want full or cold)", value)
+	}
 	if tier == Stub || tier == Skip {
 		return "", fmt.Errorf("tier %s requires retention/purge support, which is not enabled", tier)
 	}
-	return tier, err
+	return tier, nil
 }
 
 // Input contains provider membership and confirmed self activity. A zero

@@ -110,23 +110,40 @@ func TestPolicyInvalidValuesStayLocal(t *testing.T) {
 		cmd := newPolicyCmd()
 		cmd.SetArgs(args)
 		cmd.SilenceErrors, cmd.SilenceUsage = true, true
-		assert.Equal(t, 3, ExitCode(cmd.ExecuteContext(ctx)), args)
+		err := cmd.ExecuteContext(ctx)
+		assert.Equal(t, 3, ExitCode(err), args)
+		if args[len(args)-1] == "COLD" {
+			assert.ErrorContains(t, err, "want full or cold")
+		}
 	}
 	assert.Zero(t, requests.Load())
 }
 
 func TestPolicyMissingRoomThroughDaemon(t *testing.T) {
-	server, _ := newDaemonCLIRunnerTestServer(t, nil,
-		`{"type":"stderr","data":"Error: missing room\n"}`,
-		`{"type":"outcome","data":"policy_room_not_found"}`,
-		`{"type":"error","error":"`+cliSubprocessExitSentinel+`"}`)
-	cmd := &cobra.Command{Use: "msgvault", SilenceUsage: true}
-	cmd.AddCommand(newPolicyCmd())
-	cmd.SetArgs([]string{"policy", "reset", "1", "missing"})
-	var stderr bytes.Buffer
-	cmd.SetErr(&stderr)
-	err := cmd.ExecuteContext(configureRemoteDaemonForTest(t, server.URL))
-	require.ErrorIs(t, err, errCLISubprocessProxied)
-	assert.Equal(t, 4, ExitCode(err))
-	assert.Equal(t, "Error: missing room\n", stderr.String())
+	for _, tc := range []struct {
+		name    string
+		outcome bool
+		exit    int
+	}{
+		{"current daemon", true, 4},
+		{"older daemon", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := []string{`{"type":"stderr","data":"Error: missing room\n"}`}
+			if tc.outcome {
+				events = append(events, `{"type":"outcome","data":"policy_room_not_found"}`)
+			}
+			events = append(events, `{"type":"error","error":"`+cliSubprocessExitSentinel+`"}`)
+			server, _ := newDaemonCLIRunnerTestServer(t, nil, events...)
+			cmd := &cobra.Command{Use: "msgvault", SilenceUsage: true}
+			cmd.AddCommand(newPolicyCmd())
+			cmd.SetArgs([]string{"policy", "reset", "1", "missing"})
+			var stderr bytes.Buffer
+			cmd.SetErr(&stderr)
+			err := cmd.ExecuteContext(configureRemoteDaemonForTest(t, server.URL))
+			require.ErrorIs(t, err, errCLISubprocessProxied)
+			assert.Equal(t, tc.exit, ExitCode(err))
+			assert.Equal(t, "Error: missing room\n", stderr.String())
+		})
+	}
 }
