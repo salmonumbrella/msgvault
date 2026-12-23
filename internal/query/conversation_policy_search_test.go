@@ -35,7 +35,6 @@ func TestConversationPolicySearchDefaultAndIncludeCold(t *testing.T) {
 	}
 	sender, err := s.EnsureParticipant("bob@example.test", "Robert", "example.test")
 	requirements.NoError(err)
-	requirements.NoError(s.EnsureConversationParticipant(rooms[1], sender, "member"))
 	requirements.NoError(s.ReplaceMessageRecipientsContext(t.Context(), ids[1], "from", []int64{sender}, []string{""}))
 	e := query.NewSQLiteEngine(s.DB())
 	matches, err := e.SearchFast(t.Context(), search.ParseOR("from:Robert | from:nobody include:cold"), query.MessageFilter{}, 10, 0)

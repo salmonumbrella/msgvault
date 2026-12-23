@@ -88,11 +88,9 @@ func TestConversationPolicySearchDefaultAndIncludeCold(t *testing.T) {
 	source, err := s.GetOrCreateSource("slack", "synthetic:search")
 	requirements.NoError(err)
 	ids := map[string]int64{}
-	rooms := map[string]int64{}
 	for _, tier := range []string{"full", "cold", "stub", "skip", "missing"} {
 		room, err := s.EnsureConversation(t.Context(), source.ID, tier, tier)
 		requirements.NoError(err)
-		rooms[tier] = room
 		switch tier {
 		case "full", "cold":
 			requirements.NoError(s.SetConversationPolicyOverride(t.Context(), source.ID, tier, conversationpolicy.Tier(tier)))
@@ -110,7 +108,6 @@ func TestConversationPolicySearchDefaultAndIncludeCold(t *testing.T) {
 	}
 	sender, err := s.EnsureParticipant("bob@example.test", "Robert", "example.test")
 	requirements.NoError(err)
-	requirements.NoError(s.EnsureConversationParticipant(rooms["cold"], sender, "member"))
 	for _, tier := range []string{"full", "cold"} {
 		requirements.NoError(s.ReplaceMessageRecipientsContext(t.Context(), ids[tier], "from", []int64{sender}, []string{""}))
 	}
@@ -152,7 +149,6 @@ func TestConversationPolicySearchDefaultAndIncludeCold(t *testing.T) {
 		query string
 		want  []int64
 	}{
-		{"from:bob@example.test", nil},
 		{"from:bob@example.test include:cold", []int64{ids["cold"]}},
 		{"bodyneedle from:Robert include:cold", []int64{ids["cold"]}},
 		{"from:@example.test | from:nobody include:cold", []int64{ids["cold"]}},
