@@ -63,7 +63,7 @@ contact = "operator@example.com"
 		require.NoError(t, st.InitSchemaContext(t.Context()))
 		conn, err := st.DB().Conn(t.Context())
 		require.NoError(t, err)
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		var before, after int
 		require.NoError(t, conn.QueryRowContext(t.Context(), "PRAGMA data_version").Scan(&before))
 		out, err := runRootForTest(t, home, "source", "reddit", "list")
