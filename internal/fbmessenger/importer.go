@@ -536,7 +536,7 @@ func moveSectionLabels(ctx context.Context, st *store.Store, convID int64, label
 	}
 	for _, id := range ids {
 		// Add first so a retry can still find an interrupted move.
-		if err := st.AddMessageLabels(ctx, id, []int64{current}); err != nil {
+		if err := st.LinkMessageLabel(ctx, id, current); err != nil {
 			return err
 		}
 		if err := st.RemoveMessageLabels(ctx, id, others); err != nil {
