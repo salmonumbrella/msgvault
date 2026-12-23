@@ -4377,9 +4377,10 @@ msgvault export-token <email> [flags]
 to `/api/v1/auth/token/<email>`, and saves it through the daemon's configured
 token backend. Each side uses credential commands when configured, or
 `~/.msgvault/tokens/<email>.json` otherwise. By default, it also posts account
-metadata to `/api/v1/accounts` to enable a daily Gmail sync. Pass
-`--upload-only` if you only want to store the token, such as for Calendar-only
-access.
+metadata to `/api/v1/accounts` to enable a daily Gmail sync. For a new account,
+the daily sync works only after you run `msgvault sync-full <email>` on the
+server. Pass `--upload-only` if you only want to store the token, such as for
+Calendar-only access.
 
 ---
 

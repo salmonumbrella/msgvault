@@ -302,8 +302,10 @@ func runExportTokenWithClient(cmd *cobra.Command, args []string, client *http.Cl
 		fmt.Println("\nSetup complete! The token was uploaded without registering a Gmail sync account.")
 		fmt.Println("Run the appropriate account-registration command on the remote server.")
 	} else {
-		fmt.Println("\nSetup complete! The remote server will sync daily at 2am.")
-		fmt.Printf("To trigger an immediate sync:\n")
+		fmt.Println("\nIf this account is new to the server, run its first sync there:")
+		fmt.Printf("  msgvault sync-full %s\n", email)
+		fmt.Println("After that, the server will sync the new account daily at 2am.")
+		fmt.Println("To trigger a later sync yourself:")
 		fmt.Printf("  curl -X POST -H 'X-API-Key: ...' %s/api/v1/sync/%s\n",
 			result.remoteURL, email)
 	}
