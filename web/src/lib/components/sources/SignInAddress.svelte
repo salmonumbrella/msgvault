@@ -48,7 +48,7 @@
 </script>
 
 <div class="field">
-  <label>Localhost page address<TextInput block bind:value={address} placeholder={`${params.get('redirect_uri') ?? 'http://localhost:8089/callback'}?…`} /></label>
+  <label>Localhost page address<TextInput block bind:value={address} placeholder={`${params.get('redirect_uri')}?…`} /></label>
   {#if addressError}<p role="alert">{addressError}</p>
   {:else}<p>After you approve, {provider} opens a localhost page. If it doesn't load, copy its whole address and paste it here.</p>{/if}
 </div>

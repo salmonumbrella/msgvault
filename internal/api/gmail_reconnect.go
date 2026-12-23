@@ -145,7 +145,6 @@ func (s *Server) signInGmail(w http.ResponseWriter, r *http.Request, mgr *oauth.
 			defer stop()
 		}
 	}
-
 	if err := writeEvent(mailSignInEvent{Type: "url", URL: flow.URL, Loopback: !direct}); err != nil {
 		return false
 	}
