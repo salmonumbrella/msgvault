@@ -65,6 +65,8 @@ type Participant struct {
 type Attachment struct {
 	// URI is the relative path from the DYI export root.
 	URI string
+	// IdentityURI keeps attachment keys stable when a chat changes sections.
+	IdentityURI string
 	// AbsPath is the absolute filesystem path after resolution; empty
 	// when the file is missing or the URI escapes the root.
 	AbsPath string

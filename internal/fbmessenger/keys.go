@@ -1,6 +1,7 @@
 package fbmessenger
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -49,7 +50,7 @@ func assignMessageKeys(ctx context.Context, st *store.Store, sourceID, convID in
 		var identity strings.Builder
 		identity.WriteString(m.IdentityBody)
 		for _, att := range m.Attachments {
-			uri := att.URI
+			uri := cmp.Or(att.IdentityURI, att.URI)
 			if uri == "" {
 				uri = att.Filename
 			}

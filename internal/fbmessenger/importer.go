@@ -1,6 +1,7 @@
 package fbmessenger
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -247,6 +248,11 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 	}
 	meLocal := StripDomain(opts.Me)
 
+	if err := resolveConversationKeys(ctx, st, source.ID, threads); err != nil {
+		syncErr = err
+		return nil, fmt.Errorf("fbmessenger: resolve conversation keys: %w", err)
+	}
+
 	// Guard against a checkpoint that points past the current list
 	// (e.g. export shrunk); fall through to a full scan in that
 	// case since the source_message_id upsert will dedupe.
@@ -348,6 +354,42 @@ func sectionLabelName(section string) string {
 		}
 	}
 	return "Messenger / Other"
+}
+
+// Keep an exact match, or reuse a moved folder's ID only when its name
+// is unique in both the export and the archive. Flat E2EE files keep their IDs.
+func resolveConversationKeys(ctx context.Context, st *store.Store, sourceID int64, threads []ThreadDir) error {
+	ids, err := st.ListSourceConversationIDsContext(ctx, sourceID)
+	if err != nil {
+		return err
+	}
+	stored := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		stored[id] = true
+	}
+	counts := make(map[string]int)
+	for _, td := range threads {
+		if td.FilePath == "" {
+			counts[td.Name]++
+		}
+	}
+	for i := range threads {
+		td := &threads[i]
+		td.ConversationKey = td.Section + "/" + td.Name
+		if td.FilePath != "" || counts[td.Name] != 1 || stored[td.ConversationKey] {
+			continue
+		}
+		var matches []string
+		for _, section := range knownSections {
+			if key := section + "/" + td.Name; stored[key] {
+				matches = append(matches, key)
+			}
+		}
+		if len(matches) == 1 {
+			td.ConversationKey = matches[0]
+		}
+	}
+	return nil
 }
 
 // importThread imports one ThreadDir per effective format.
@@ -460,6 +502,53 @@ func importThread(
 	return nil
 }
 
+// Include messages omitted from this export, even when the folder has
+// moved back to its original section. Leave unrelated labels alone.
+func moveSectionLabels(ctx context.Context, st *store.Store, convID int64, labels map[string]int64, current int64) error {
+	var others []int64
+	args := []any{convID}
+	var placeholders []string
+	for _, pair := range sectionLabelNames() {
+		if id := labels[pair.name]; id != current {
+			others = append(others, id)
+			args = append(args, id)
+			placeholders = append(placeholders, "?")
+		}
+	}
+	rows, err := st.DB().QueryContext(ctx, st.Rebind(`SELECT m.id FROM messages m
+		WHERE m.conversation_id = ? AND EXISTS (
+			SELECT 1 FROM message_labels ml WHERE ml.message_id = m.id
+			AND ml.label_id IN (`+strings.Join(placeholders, ",")+`))`), args...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		// Add first so a retry can still find an interrupted move.
+		if err := st.AddMessageLabels(ctx, id, []int64{labels["Messenger"], current}); err != nil {
+			return err
+		}
+		if err := st.RemoveMessageLabels(ctx, id, others); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func writeThreadToStore(
 	ctx context.Context,
 	st *store.Store,
@@ -477,10 +566,8 @@ func writeThreadToStore(
 	threadIdx int,
 	cp *store.Checkpoint,
 ) error {
-	// Ensure conversation. Use section-qualified name so threads with
-	// the same basename in different sections (e.g. inbox vs archived)
-	// don't collide.
-	threadKey := td.Section + "/" + td.Name
+	// Keep the original section in both conversation and message keys after a move.
+	threadKey := td.ConversationKey
 	convID, err := st.EnsureConversationWithTypeContext(ctx, sourceID, threadKey, thread.ConvType, thread.Title)
 	if err != nil {
 		return fmt.Errorf("ensure conversation: %w", err)
@@ -519,6 +606,18 @@ func writeThreadToStore(
 
 	// Raw bytes format tag.
 	rawFormat := "fbmessenger_" + thread.Format
+
+	if err := moveSectionLabels(ctx, st, convID, labelIDs, sectionLabelID); err != nil {
+		return fmt.Errorf("move section labels: %w", err)
+	}
+	if current := td.Section + "/" + td.Name; current != threadKey {
+		for _, m := range thread.Messages {
+			for i := range m.Attachments {
+				att := &m.Attachments[i]
+				att.IdentityURI = strings.Replace(att.URI, "/"+current+"/", "/"+threadKey+"/", 1)
+			}
+		}
+	}
 
 	keyPrefix := threadKey + "__" + prefix
 	assigned, preserve, err := assignMessageKeys(ctx, st, sourceID, convID, keyPrefix, thread.Format, thread.Messages)
@@ -953,7 +1052,7 @@ func hasStoredAttachment(ctx context.Context, st *store.Store, messageID int64, 
 // idempotent. The prefix prevents downstream export paths from mistaking it for
 // a SHA-256 hash of stored bytes, so storage_path stays empty.
 func fbAttachmentHash(att Attachment, idx int) string {
-	key := att.URI
+	key := cmp.Or(att.IdentityURI, att.URI)
 	if key == "" {
 		key = att.AbsPath
 	}
