@@ -43,6 +43,7 @@ func TestParseFromSeparatorDateStrict_RejectsUnknownTZAbbrev(t *testing.T) {
 func TestParseFromSeparatorDate_QuotedLocalPartSender(t *testing.T) {
 	for _, line := range []string{
 		`From "rail desk"@example.org Mon Dec 21 09:00:00 2026`,
+		`From "team at home  desk"@example.org Mon Dec 21 09:00:00 2026`,
 		`From "rail \"desk\" \\ team"@example.org Mon Dec 21 09:00:00 2026`,
 		`From "rail desk"@example.org Mon Dec 21 09:00:00 2026 remote from mail.example.org`,
 	} {

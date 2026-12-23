@@ -909,3 +909,20 @@ func TestReferencesAdjacentBracketedIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestParse_MailmanFrom(t *testing.T) {
+	for _, header := range []string{"Ann at Example.org", "Ann at Example.org (=?UTF-8?Q?Ann_Example?=)"} {
+		msg := mustParse(t, []byte("From: "+header+"\nTo: bob at example.org (Bob)\n\nBody\n"))
+		require.Len(t, msg.From, 1)
+		assert.Equal(t, "ann@example.org", msg.From[0].Email)
+		assert.Equal(t, "example.org", msg.From[0].Domain)
+		assert.Empty(t, msg.To)
+		if strings.Contains(header, "(") {
+			assert.Equal(t, "Ann Example", msg.From[0].Name)
+		}
+	}
+	for _, header := range []string{"lunch at noon", "ann at example.org (Ann) trailing", "ann at example.org, bob at example.org"} {
+		msg := mustParse(t, []byte("From: "+header+"\n\nBody\n"))
+		assert.Empty(t, msg.From, header)
+	}
+}

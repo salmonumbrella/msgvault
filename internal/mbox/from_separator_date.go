@@ -217,15 +217,19 @@ func parseFromSeparatorDateFields(fields []string, strict bool) (time.Time, bool
 func fromSeparatorFields(line string) []string {
 	rest, ok := strings.CutPrefix(line, "From ")
 	rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
-	// Mailman 2 replaces @ with " at " and puts two spaces before the
-	// date. Require that gap because body lines starting with From are unescaped.
-	if ok && strings.Contains(rest, " at ") {
-		sender, date, found := strings.Cut(rest, "  ")
-		if parts := strings.Fields(sender); found && len(parts) == 3 && parts[1] == "at" {
-			return append([]string{"From", sender}, strings.Fields(date)...)
-		}
+	if !ok {
+		return strings.Fields(line)
 	}
-	if !ok || !strings.HasPrefix(rest, `"`) {
+	if !strings.HasPrefix(rest, `"`) {
+		// Mailman 2 translates "at". Require a dotted host and the full
+		// ctime date after two spaces to avoid splitting unescaped prose.
+		if sender, date, found := strings.Cut(rest, "  "); found {
+			if parts := strings.Fields(sender); len(parts) == 3 && strings.Contains(parts[2], ".") {
+				if _, err := time.Parse(time.ANSIC, strings.TrimSpace(date)); err == nil {
+					return append([]string{"From", sender}, strings.Fields(date)...)
+				}
+			}
+		}
 		return strings.Fields(line)
 	}
 	n := quotedMailboxLen(rest)

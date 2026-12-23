@@ -27,7 +27,7 @@ const (
 
 // DecoderVersion invalidates saved inconclusive attachment repair outcomes.
 // Bump it on any msgvault parser change or enmime upgrade; older builds ignore higher versions.
-const DecoderVersion = 1
+const DecoderVersion = 2
 
 var envelopeParser = enmime.NewParser(
 	enmime.SetCustomParseMediaType(parseMediaTypeLenient),
@@ -159,6 +159,9 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 
 	// Parse addresses using enmime's AddressList (handles edge cases better)
 	msg.From = parseAddressList(env, "From")
+	if len(msg.From) == 0 {
+		msg.From = parseMailmanFrom(env.GetHeader("From"))
+	}
 	msg.Sender = parseAddressList(env, "Sender")
 	msg.To = parseAddressList(env, "To")
 	msg.Cc = parseAddressList(env, "Cc")
@@ -471,6 +474,21 @@ func NormalizeListID(value string) string {
 	}
 
 	return value[start : start+2+end]
+}
+
+// Mailman 2 obscures the From mailbox and puts the author's name in a comment.
+var mailmanFromRE = regexp.MustCompile(`^([^\s@]+) at ([^\s@()]+\.[^\s@()]+)(?: \((.*)\))?$`)
+
+func parseMailmanFrom(value string) []Address {
+	parts := mailmanFromRE.FindStringSubmatch(strings.TrimSpace(value))
+	if parts == nil || strings.ContainsRune(value, 0) {
+		return nil
+	}
+	email := strings.ToLower(parts[1] + "@" + parts[2])
+	if _, err := mail.ParseAddress(email); err != nil {
+		return nil
+	}
+	return []Address{{Name: parts[3], Email: email, Domain: ExtractDomain(email)}}
 }
 
 // parseAddressList parses an address header using enmime's AddressList method.
