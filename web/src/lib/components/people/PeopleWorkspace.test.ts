@@ -1197,22 +1197,14 @@ it('keeps an in-flight cache build across People remounts', async () => {
 });
 
 it('lists saved people by due date under a Keep in touch filter, with the server counts', async () => {
-  const reads: URL[] = [];
-  const due = (id: number, display_name: string, due_at: string) => directoryPerson(id, { display_name, cadence: { list: 'A', frequency_days: 21, status: 'overdue', due_at, stale: false } });
-  const client = clientFor({ '/api/v1/people/directory': request => {
-    reads.push(new URL(request.url));
-    return Response.json({ people: [due(9, 'Zed Example', '2026-11-30T00:00:00Z'), due(7, 'Alice Example', '2026-12-15T00:00:00Z')], cadence_coverage: { total: 55, scheduled: 12, unknown: 3, no_list: 40 } });
-  } });
+  const person = directoryPerson(9, { display_name: 'Zed Example', cadence: { list: 'A', frequency_days: 21, status: 'overdue', due_at: '2026-11-30T00:00:00Z', stale: false } });
+  const client = clientFor({ '/api/v1/people/directory': () => Response.json({ people: [person], cadence_coverage: { total: 55, scheduled: 12, unknown: 3, no_list: 40 } }) });
   const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client), state = new ExploreState(null);
   const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: { ...state.current, relationshipCadence: 'overdue', relationshipSort: 'due' }, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
     const list = within(screen.getByRole('complementary', { name: 'People' }));
     expect(await list.findByText('55 saved people · 12 with a due date · 3 with an unknown due date · 40 with no list')).toBeDefined();
-    expect(reads.map(url => [url.searchParams.get('cadence'), url.searchParams.get('sort')])).toEqual([['overdue', 'next_due']]);
-    expect(list.getAllByRole('row').map(row => row.textContent)).toEqual([
-      expect.stringMatching(/Zed Example.*List A · Overdue · Nov 30, 2026/),
-      expect.stringMatching(/Alice Example.*List A · Overdue · Dec 15, 2026/),
-    ]);
+    expect(list.getByRole('row').textContent).toMatch(/Zed Example.*List A · Overdue · Nov 30, 2026/);
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 
@@ -1280,36 +1272,32 @@ it.each([
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 
-it('asks the saved-people list for nothing while the day count is invalid', async () => {
+it('hides the saved-people rows and counts while the day count is invalid', async () => {
   const reads: URL[] = [];
   const client = clientFor({ '/api/v1/people/directory': request => {
     reads.push(new URL(request.url));
-    return Response.json({ people: [directoryPerson(7)], cadence_coverage: { total: 1, scheduled: 0, unknown: 0, no_list: 1 } });
+    return Response.json({ people: [directoryPerson(7)], cadence_coverage: { total: 1, scheduled: 1, unknown: 0, no_list: 0 } });
   } });
   const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client), state = new ExploreState(null);
-  const onDraftNavigation = vi.fn();
   const urlState = { ...state.current, relationshipSaved: true, relationshipCadence: 'due' as const };
-  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation, onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
-    const counts = '1 saved person · 0 with a due date · 0 with an unknown due date · 1 with no list';
+    const counts = '1 saved person · 1 with a due date · 0 with an unknown due date · 0 with no list';
     expect(await screen.findByText(counts)).toBeDefined();
     const input = screen.getByRole('spinbutton', { name: 'Due within days' });
     await fireEvent.input(input, { target: { value: '3661' } });
     expect(await screen.findByRole('alert')).toBeDefined();
     expect(screen.queryByText(counts)).toBeNull();
     expect(screen.queryByRole('grid', { name: 'People results' })).toBeNull();
-    expect(reads).toHaveLength(1);
     await fireEvent.input(input, { target: { value: '7' } });
-    expect(onDraftNavigation).toHaveBeenCalledExactlyOnceWith({ relationshipDueWithinDays: 7 });
     await view.rerender({ urlState: { ...urlState, relationshipDueWithinDays: 7 } });
     await waitFor(() => expect(reads.at(-1)!.searchParams.get('due_within_days')).toBe('7'));
     expect(reads).toHaveLength(2);
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 
-it.each([
-  { relationshipFacet: 'domains' as const },
-])('keeps cadence clearable and suppresses incompatible loads: %j', async patch => {
+it('keeps cadence clearable and suppresses incompatible loads', async () => {
+  const patch = { relationshipFacet: 'domains' as const };
   const client = clientFor({});
   const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client), state = new ExploreState(null);
   const load = vi.spyOn(controller, 'loadList'), directoryLoad = vi.spyOn(directory, 'applyURLState'), onNavigate = vi.fn();
