@@ -1,0 +1,29 @@
+package cmd
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
+)
+
+func TestImportDiscordCallsEndToEnd(t *testing.T) {
+	markDaemonCLISubprocessForTest(t)
+	home := t.TempDir()
+	file := testutil.WriteFile(t, t.TempDir(), "calls.json", []byte(`{"channel":{"id":"222","type":"DirectTextChat"},"messages":[{"id":"333","type":"Call","author":{"id":"111","name":"Alex"},"timestamp":"2026-01-01T00:00:00Z"}]}`))
+	out, err := runRootForTest(t, home, "import", "discord-calls", "--me", "111", file)
+	require.NoError(t, err)
+	assert.Contains(t, out, "1 added")
+	st, err := store.OpenForTest(t.Context(), filepath.Join(home, "msgvault.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	startStoreQueryAPIDaemon(t, home, st)
+	done := captureStdout(t)
+	_, err = runRootForTest(t, home, "search", "call", "--message-type", "discord_call", "--json")
+	out = done()
+	require.NoError(t, err)
+	assert.Contains(t, out, "Alex started a call")
+}

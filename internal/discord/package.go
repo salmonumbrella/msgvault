@@ -52,42 +52,10 @@ func ImportPackage(ctx context.Context, st *store.Store, directory string) (summ
 		return summary, err
 	}
 	st = st.ScopedToSync(source.ID, syncID)
-	defer func() {
-		// Run status and statistics must describe already committed rows even when
-		// the caller cancels the import.
-		cleanup := context.WithoutCancel(ctx)
-		retErr = errors.Join(retErr, st.RecomputeConversationStatsContext(cleanup, source.ID))
-		var errorsCount int64
-		if retErr != nil {
-			errorsCount = 1
-		}
-		retErr = errors.Join(retErr, st.UpdateSyncCheckpointContext(cleanup, syncID, &store.Checkpoint{
-			MessagesProcessed: summary.MessagesProcessed, MessagesAdded: summary.MessagesAdded,
-			MessagesUpdated: summary.MessagesUpdated, ErrorsCount: errorsCount,
-		}))
-		if retErr != nil {
-			retErr = errors.Join(retErr, st.FailSyncContext(cleanup, syncID, retErr.Error()))
-		} else {
-			retErr = st.CompleteSyncContext(cleanup, syncID, "")
-		}
-	}()
+	defer func() { retErr = finishPackageSync(ctx, st, syncID, summary, retErr) }()
 	unresolved, err := st.UnresolvedDiscordSkipIDs(ctx, source.ID)
 	if err != nil {
 		return summary, err
-	}
-	// Resolve each participant against the room that names it, as a live
-	// import does, so the room's tier decides whether the name and Discord ID
-	// count as evidence for people features.
-	resolve := func(conversationID int64, id, name string) (int64, error) {
-		resolved, err := st.ResolveConversationParticipantContext(ctx, conversationID, store.ConversationParticipantIdentity{
-			IdentifierType: discordUserIdentifier, IdentifierValue: id, DisplayName: name,
-		})
-		if errors.Is(err, store.ErrConversationPolicyStale) || errors.Is(err, store.ErrPersonBindingConflict) {
-			// Keep the archival identity even when the room admits no shared
-			// profile writes.
-			return st.EnsureParticipantByIdentifierContext(ctx, discordUserIdentifier, id, "")
-		}
-		return resolved.ParticipantID, err
 	}
 	for _, folder := range reader.channels {
 		channelID := strings.TrimPrefix(folder, "c")
@@ -110,14 +78,14 @@ func ImportPackage(ctx context.Context, st *store.Store, directory string) (summ
 		if err != nil {
 			return summary, err
 		}
-		sender, err := resolve(conversationID, reader.owner, reader.username)
+		sender, err := resolvePackageParticipant(ctx, st, conversationID, reader.owner, reader.username)
 		if err != nil {
 			return summary, err
 		}
 		var to []int64
 		if kind == "direct_chat" {
 			if peerID := packageDirectCounterpart(metadata["recipients"], reader.owner); peerID != "" {
-				peer, err := resolve(conversationID, peerID, "")
+				peer, err := resolvePackageParticipant(ctx, st, conversationID, peerID, "")
 				if err != nil {
 					return summary, err
 				}
@@ -221,9 +189,9 @@ func packageConversation(metadata map[string]jsontext.Value) (kind, title string
 	_ = json.Unmarshal(metadata["name"], &title)
 	value := packageScalarID(metadata["type"])
 	switch value {
-	case "1", "DM":
+	case "1", "DM", "DirectTextChat":
 		return "direct_chat", title
-	case "3", "GROUP_DM":
+	case "3", "GROUP_DM", "DirectGroupTextChat":
 		return "group_chat", title
 	default:
 		return "channel", title
@@ -267,4 +235,40 @@ func packageDirectCounterpart(raw jsontext.Value, owner string) string {
 		peer = id
 	}
 	return peer
+}
+
+// Resolve each participant against the room that names it, as a live
+// import does, so the room's tier decides whether the name and Discord ID
+// count as evidence for people features.
+func resolvePackageParticipant(ctx context.Context, st *store.Store, conversationID int64, id, name string) (int64, error) {
+	resolved, err := st.ResolveConversationParticipantContext(ctx, conversationID, store.ConversationParticipantIdentity{
+		IdentifierType: discordUserIdentifier, IdentifierValue: id, DisplayName: name,
+	})
+	if errors.Is(err, store.ErrConversationPolicyStale) || errors.Is(err, store.ErrPersonBindingConflict) {
+		// Keep the archival identity even when the room admits no shared
+		// profile writes.
+		return st.EnsureParticipantByIdentifierContext(ctx, discordUserIdentifier, id, "")
+	}
+	return resolved.ParticipantID, err
+}
+
+func finishPackageSync(ctx context.Context, st *store.Store, syncID int64, summary *PackageSummary, retErr error) error {
+	// Run status and statistics must describe already committed rows even when
+	// the caller cancels the import.
+	cleanup := context.WithoutCancel(ctx)
+	retErr = errors.Join(retErr, st.RecomputeConversationStatsContext(cleanup, summary.SourceID))
+	var errorsCount int64
+	if retErr != nil {
+		errorsCount = 1
+	}
+	retErr = errors.Join(retErr, st.UpdateSyncCheckpointContext(cleanup, syncID, &store.Checkpoint{
+		MessagesProcessed: summary.MessagesProcessed, MessagesAdded: summary.MessagesAdded,
+		MessagesUpdated: summary.MessagesUpdated, ErrorsCount: errorsCount,
+	}))
+	if retErr != nil {
+		retErr = errors.Join(retErr, st.FailSyncContext(cleanup, syncID, retErr.Error()))
+	} else {
+		retErr = st.CompleteSyncContext(cleanup, syncID, "")
+	}
+	return retErr
 }
