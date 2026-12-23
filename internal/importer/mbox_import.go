@@ -312,6 +312,9 @@ func ImportMbox(
 	defer func() { _ = f.Close() }()
 
 	if err := mbox.Validate(f, 8<<20); err != nil {
+		if opts.Member != "" {
+			err = fmt.Errorf("%s: %w", fileLabel, err)
+		}
 		failSync(err.Error())
 		return summary, err
 	}
