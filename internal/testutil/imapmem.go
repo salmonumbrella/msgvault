@@ -170,6 +170,7 @@ type missingUIDConfig struct {
 	substitute atomic.Pointer[[]byte]
 	mailbox    string
 	uid        imap.UID
+	refuse     bool
 	// hideRemaining is negative to hide the UID from every FETCH, zero to hide
 	// it from none, and positive to hide it from that many more responses.
 	hideRemaining atomic.Int64
@@ -224,6 +225,12 @@ func (s *missingUIDSession) Fetch(
 	uidSet, ok := numSet.(imap.UIDSet)
 	if !ok || s.selected != s.config.mailbox || !uidSet.Contains(s.config.uid) {
 		return fetch(numSet)
+	}
+	if s.config.refuse {
+		if s.config.takeHide() {
+			return nil
+		}
+		return &imap.Error{Type: imap.StatusResponseTypeNo, Text: "message damaged"}
 	}
 	uids, static := uidSet.Nums()
 	if !static {
@@ -368,6 +375,20 @@ func StartIMAPMemServerOmittingUIDFromEveryFetch(
 	addr, user := startIMAPMemServer(
 		t, messagesPerMailbox, nil, "", 0, "", config)
 	return addr, user
+}
+
+// StartIMAPMemServerRefusingUID rejects FETCH containing uid, optionally returning an empty first response.
+func StartIMAPMemServerRefusingUID(t *testing.T, count int, uid imap.UID, omitFirst bool) string {
+	t.Helper()
+	config := &missingUIDConfig{mailbox: "INBOX", uid: uid, refuse: true}
+	if omitFirst {
+		config.hideRemaining.Store(1)
+	}
+	addr, user := startIMAPMemServer(t, map[string]int{"INBOX": 0}, nil, "", 0, "", config)
+	for i := 1; i <= count; i++ {
+		AppendIMAPMessageWithMessageID(t, user, "INBOX", fmt.Sprintf("uid-%d@example.com", i))
+	}
+	return addr
 }
 
 // StartIMAPMemServerOmittingUIDOnce runs an in-memory IMAP server that leaves
