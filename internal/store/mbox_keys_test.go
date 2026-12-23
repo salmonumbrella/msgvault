@@ -81,14 +81,28 @@ func TestMboxCopiesByMessageID(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	src, err := st.GetOrCreateSource("mbox", "a@example.org")
 	require.NoError(t, err)
-	conv, err := st.EnsureConversation(t.Context(), src.ID, "receipt", "receipt")
+	add := func(sourceID int64, key string) int64 {
+		t.Helper()
+		conv, err := st.EnsureConversation(t.Context(), sourceID, "receipt", "receipt")
+		require.NoError(t, err)
+		id, err := st.UpsertMessage(&store.Message{ConversationID: conv, SourceID: sourceID, SourceMessageID: key, MessageType: "email"})
+		require.NoError(t, err)
+		require.NoError(t, st.UpsertMessageRaw(id, []byte("receipt")))
+		return id
+	}
+	hidden := add(src.ID, "mbox-first")
+	_, err = st.DB().ExecContext(t.Context(), "UPDATE messages SET deleted_at = CURRENT_TIMESTAMP, deleted_from_source_at = CURRENT_TIMESTAMP")
 	require.NoError(t, err)
-	id, err := st.UpsertMessage(&store.Message{ConversationID: conv, SourceID: src.ID, SourceMessageID: "mbox-first", MessageType: "email"})
+	visible := add(src.ID, "mbox-second")
+	other, err := st.GetOrCreateSource("mbox", "other@example.org")
 	require.NoError(t, err)
-	require.NoError(t, st.UpsertMessageRaw(id, []byte("receipt")))
-	_, err = st.DB().ExecContext(t.Context(), "UPDATE messages SET rfc822_message_id = '<receipt@example.org>', deleted_at = CURRENT_TIMESTAMP")
+	add(other.ID, "mbox-other")
+	_, err = st.DB().ExecContext(t.Context(), "UPDATE messages SET rfc822_message_id = '<receipt@example.org>'")
 	require.NoError(t, err)
 	got, err := st.MboxCopiesByMessageID(t.Context(), src.ID, "receipt@example.org")
 	require.NoError(t, err)
-	assert.Equal(t, []store.MboxCopy{{ID: id, SourceMessageID: "mbox-first"}}, got)
+	assert.Equal(t, []store.MboxCopy{
+		{ID: visible, SourceMessageID: "mbox-second"},
+		{ID: hidden, SourceMessageID: "mbox-first"},
+	}, got)
 }

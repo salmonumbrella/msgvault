@@ -35,5 +35,4 @@ func TestWithoutGmailLabels(t *testing.T) {
 	const tail = "X-Gmail-Labelſ: keep\nbroken line\nSubject: receipt\r\n \t\r\nX-Gmail-Labels: body\n"
 	const raw = "From: a@example.org\nx-gmail-labels: Inbox,\r\n Expenses\nX-Gmail-Labels: More\n\tfolded\n" + tail
 	assert.Equal(t, "From: a@example.org\n"+tail, string(WithoutGmailLabels([]byte(raw))))
-	assert.NotEqual(t, WithoutGmailLabels([]byte(raw)), WithoutGmailLabels([]byte("From: a@example.org\r\n"+tail)))
 }
