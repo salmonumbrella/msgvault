@@ -11,6 +11,7 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,6 +81,32 @@ func metadataDaemonWithPeer(
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, adapter.Close()) })
 	return adapter
+}
+
+func TestSearchMessageBodiesExcludesSourceDeletedBeforeLimit(t *testing.T) {
+	require := require.New(t)
+	f := storetest.New(t)
+	st := f.Store
+	addMessage := func(name string, sentAt time.Time) int64 {
+		t.Helper()
+		id := f.NewMessage().WithSourceMessageID(name).WithSentAt(sentAt).Create(t, st)
+		require.NoError(st.UpsertMessageBody(id, sql.NullString{String: name + " shuttle instructions", Valid: true}, sql.NullString{}))
+		return id
+	}
+	sentAt := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
+	woodbridge := addMessage("Woodbridge", sentAt)
+	addMessage("Eastbridge", sentAt.Add(time.Hour))
+	_, err := st.BackfillFTS(nil)
+	require.NoError(err)
+	require.NoError(st.MarkMessageDeletedContext(t.Context(), f.Source.ID, "Eastbridge"))
+
+	engine := metadataDaemonWithPeer(t, query.NewEngine(st.DB(), st.IsPostgreSQL()), nil, nil, "", st)
+	h := newTestHandlers(engine)
+	resp := runTool[paginatedSearchMessages](t, "search_message_bodies", h.searchMessageBodies,
+		map[string]any{"query": "shuttle", "limit": float64(1)})
+	require.Len(resp.Data, 1)
+	assert.Equal(t, woodbridge, resp.Data[0].ID)
+	assert.False(t, resp.HasMore)
 }
 
 func TestSearchMetadataSingleRequestSQLiteStatements(t *testing.T) {
