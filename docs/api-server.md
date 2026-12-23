@@ -4352,9 +4352,6 @@ in the archive. Switching archives leaves saved grants behind. Restoring an
 older backup can restore revoked grants. Rotating `api_key` does not revoke saved grants.
 Disabling agent access keeps them for when you enable it again.
 
-Both temporary and saved grants see masked verification messages and the
-attachment refusals above unless you include `verification.read`.
-
 A cue can precede its value by up to 60 runes, including blank lines, and a
 period can end the cue line or separate the cue from a code ending the same
 line. Up to six words, with one short parenthetical, can sit between a cue and

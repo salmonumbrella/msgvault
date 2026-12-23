@@ -29,10 +29,6 @@ func (c *Client) IssueAgentToken(
 	for sourceID, values := range senderSelections {
 		encodedSelections[strconv.FormatInt(sourceID, 10)] = append([]string(nil), values...)
 	}
-	var saved *bool
-	if persist {
-		saved = &persist
-	}
 	var expiresAt *time.Time
 	if !expires.IsZero() {
 		expiresAt = &expires
@@ -42,7 +38,7 @@ func (c *Client) IssueAgentToken(
 			Body: &generated.IssueAgentTokenBody{
 				Label: label, Permissions: permissions, SourceIds: sourceIDs,
 				ExpiresAt:        expiresAt,
-				Persist:          saved,
+				Persist:          optionalBool(persist),
 				SenderSelections: encodedSelections,
 				IncomingSenders:  encodedIncomingSenders,
 			},
