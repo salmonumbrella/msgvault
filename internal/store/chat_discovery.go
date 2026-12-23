@@ -8,7 +8,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 
 	"go.kenn.io/msgvault/internal/beeperidentity"
 	"go.kenn.io/msgvault/internal/sqliteutil"
@@ -96,8 +99,23 @@ type rankedChat struct {
 	names    map[string]struct{}
 }
 
+// Strip accents only for discovery, keeping the original tokens for exact
+// ranking and the matched query tokens returned to callers.
+func stripChatAccents(tokens []string) {
+	for i, token := range tokens {
+		tokens[i] = strings.Map(func(r rune) rune {
+			if unicode.Is(unicode.Mn, r) {
+				return -1
+			}
+			return r
+		}, norm.NFD.String(token))
+	}
+}
+
 func (c *rankedChat) match(value string, query, exactQuery []string) {
 	tokens := directoryTokens(value)
+	exact := slices.Equal(tokens, exactQuery)
+	stripChatAccents(tokens)
 	matched := 0
 	for index, token := range query {
 		if slices.Contains(tokens, token) {
@@ -109,7 +127,6 @@ func (c *rankedChat) match(value string, query, exactQuery []string) {
 		return
 	}
 	c.names[value] = struct{}{}
-	exact := slices.Equal(tokens, exactQuery)
 	if c.bestName == "" || (exact && c.result.MatchKind != "exact") ||
 		(exact == (c.result.MatchKind == "exact") && (matched > c.best || (matched == c.best && value < c.bestName))) {
 		c.bestName = value
@@ -200,6 +217,8 @@ func (s *Store) SearchChatsMetadataContext(ctx context.Context, q ChatDiscoveryQ
 	}
 	tokens := uniqueChatTokens(q.Query)
 	exactTokens := directoryTokens(q.Query)
+	accentless := slices.Clone(tokens)
+	stripChatAccents(accentless)
 	top := make([]rankedChat, 0, q.Limit+2)
 	// The refreshed anchor is the newest instant. A write after the refresh
 	// can hide it or move it to another chat, so the fallback must also order by instant.
@@ -330,7 +349,7 @@ func (s *Store) SearchChatsMetadataContext(ctx context.Context, q ChatDiscoveryQ
 			result.MatchedTokens = []string{}
 			current = &rankedChat{result: result, last: last.Time, names: map[string]struct{}{}}
 		}
-		current.match(value, tokens, exactTokens)
+		current.match(value, accentless, exactTokens)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read chat discovery metadata: %w", err)

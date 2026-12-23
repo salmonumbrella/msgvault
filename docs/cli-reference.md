@@ -3895,8 +3895,8 @@ candidates.
 
 Discovery matches any whole query token in chat titles, participant names,
 addresses, identifiers, current contact observations, curated person names, and
-archived recipient names. Matching ignores case and normalizes equivalent
-Unicode spellings. Punctuation splits tokens, and quotes group shell arguments
+archived recipient names. Matching ignores case and accents, so `jose garcia`
+finds `José García`. Punctuation splits tokens, and quotes group shell arguments
 rather than acting as a phrase operator. Discovery does not do substring, typo,
 or message-body matching. Your query must have 1 to 16 unique tokens and fit
 within 256 UTF-8 bytes.
@@ -3906,10 +3906,10 @@ confirmed identity or archived provider attribution identifies you on that
 source, while unknown ownership stays searchable. Titles stay searchable too,
 including titles of chats with yourself.
 
-A name or title with exactly the query's normalized tokens in the same order
-ranks first, followed by the most unique matching tokens within one name or
-title, most
-recent archived message activity, and then conversation ID. Reversed token order
+A name or title with the same normalized tokens in the same order, including
+accents, ranks first. Other matches are marked `partial`. Ties are broken by
+the most unique matching tokens within one name or title, most recent
+archived message activity, and then conversation ID. Reversed token order
 still matches and is marked `partial`. Because of this, a full-name query can
 return both `Jordan Lee Chen` and `Lee Chen`. Treat these as candidates to
 inspect; discovery does not establish that they are the same person or create

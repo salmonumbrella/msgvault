@@ -508,6 +508,31 @@ func TestChatDiscoveryLiteralTokensTitlesAndBoundedEvidence(t *testing.T) {
 	}
 }
 
+func TestChatDiscoveryAccents(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	source, err := st.GetOrCreateSource("beeper", "accent-account")
+	require.NoError(t, err)
+	plain, _ := seedDiscoveryChat(t, st, source.ID, "Jose Garcia", "direct_chat", time.Unix(100, 0))
+	accented, _ := seedDiscoveryChat(t, st, source.ID, "José García", "direct_chat", time.Unix(200, 0))
+
+	for _, tc := range []struct {
+		query         string
+		first, second int64
+	}{
+		{"jose garcia", plain, accented},
+		{"josé garcía", accented, plain},
+	} {
+		page, err := st.SearchChatsContext(t.Context(), store.ChatDiscoveryQuery{Query: tc.query})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 2)
+		assert.Equal(t, tc.first, page.Results[0].ConversationID)
+		assert.Equal(t, "exact", page.Results[0].MatchKind)
+		assert.Equal(t, tc.second, page.Results[1].ConversationID)
+		assert.Equal(t, "partial", page.Results[1].MatchKind)
+		assert.Equal(t, strings.Fields(tc.query), page.Results[1].MatchedTokens)
+	}
+}
+
 func TestChatDiscoveryExactMatchPreservesTokenOrder(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	source, err := st.GetOrCreateSource("beeper", "token-order-account")
