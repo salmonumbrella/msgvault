@@ -1353,3 +1353,36 @@ func TestResolveParticipantExistingIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestImportFailedSendAndRetry(t *testing.T) {
+	ctx := t.Context()
+	f := newChatFixture(t)
+	run := func() *ImportSummary { return f.importChat(t, f.client(t)) }
+	_, err := f.chat.ExecContext(ctx, `INSERT INTO message (guid, date, text, is_from_me) VALUES
+		('received', 700000000, 'Friday?', 0),
+		('reply', 700000001, 'Yes', 1),
+		('pending', 700000002, 'At noon', 1)`)
+	require.NoError(t, err)
+	require.Equal(t, 3, run().MessagesAdded)
+
+	// The first import has the same raw records as an archive made before send status was read.
+	_, err = f.chat.ExecContext(ctx, `ALTER TABLE message ADD COLUMN is_sent INTEGER DEFAULT 0;
+		ALTER TABLE message ADD COLUMN error INTEGER DEFAULT 0;
+		UPDATE message SET error = 22 WHERE guid IN ('received', 'reply')`)
+	require.NoError(t, err)
+	assert.Equal(t, 1, run().MessagesUpdated)
+	replySent := func() bool {
+		t.Helper()
+		var sent bool
+		require.NoError(t, f.st.DB().QueryRowContext(ctx,
+			`SELECT is_sent FROM messages WHERE source_message_id = '2'`).Scan(&sent))
+		return sent
+	}
+	assert.False(t, replySent())
+	assert.Zero(t, run().MessagesUpdated)
+
+	_, err = f.chat.ExecContext(ctx, `UPDATE message SET is_sent = 1, error = 0 WHERE guid = 'reply'`)
+	require.NoError(t, err)
+	assert.Equal(t, 1, run().MessagesUpdated)
+	assert.True(t, replySent())
+}

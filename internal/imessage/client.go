@@ -431,7 +431,9 @@ func (c *Client) fetchPage(
 			assocEmoji = "m.associated_message_emoji"
 		}
 	}
-	revisionColumns := strings.Join([]string{
+	optionalMessageColumns := strings.Join([]string{
+		optionalColumn(c.messageColumns, "m", "is_sent", "1"),
+		optionalColumn(c.messageColumns, "m", "error", "0"),
 		optionalColumn(c.messageColumns, "m", "date_edited", "0"),
 		optionalColumn(c.messageColumns, "m", "date_retracted", "0"),
 		optionalColumn(c.messageColumns, "m", "message_summary_info", "x''"),
@@ -444,7 +446,7 @@ func (c *Client) fetchPage(
 			h.id,
 			c.ROWID, c.guid, c.display_name, c.chat_identifier,
 			` + assocType + `, ` + assocGUID + `, ` + assocEmoji + `,
-			` + revisionColumns + `
+			` + optionalMessageColumns + `
 		FROM message m
 		LEFT JOIN handle h ON h.ROWID = m.handle_id
 		LEFT JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
@@ -483,6 +485,7 @@ func (c *Client) fetchPage(
 			&msg.ChatROWID, &msg.ChatGUID, &msg.ChatDisplayName,
 			&msg.ChatIdentifier,
 			&msg.AssocType, &msg.AssocGUID, &msg.AssocEmoji,
+			&msg.IsSent, &msg.SendError,
 			&msg.DateEdited, &msg.DateRetracted, &msg.SummaryInfo,
 		); err != nil {
 			return nil, fmt.Errorf("scan message: %w", err)
@@ -629,6 +632,7 @@ func (c *Client) importMessage(
 		InternalDate:    sentAt,
 		SenderID:        senderID,
 		IsFromMe:        msg.IsFromMe != 0,
+		IsSent:          sql.NullBool{Bool: !msg.failedSend(), Valid: true},
 		Snippet: sql.NullString{
 			String: snippet(bodyText, 100),
 			Valid:  bodyText != "",
@@ -829,6 +833,10 @@ func archivedMessageBody(raw []byte, storedText string) string {
 	return storedText
 }
 
+func (msg *messageRow) failedSend() bool {
+	return msg.IsFromMe != 0 && msg.IsSent == 0 && msg.SendError != 0
+}
+
 // marshalMessageRaw serializes the source message for comparison and storage.
 func marshalMessageRaw(msg *messageRow, body string) ([]byte, error) {
 	raw := map[string]any{
@@ -838,6 +846,11 @@ func marshalMessageRaw(msg *messageRow, body string) ([]byte, error) {
 		"is_from_me":      msg.IsFromMe,
 		"body":            body,
 		"attributed_body": msg.AttributedBody, // base64-encoded by json.Marshal
+	}
+	// Only failures need to differ from legacy raw records. A retry removes both fields.
+	if msg.failedSend() {
+		raw["is_sent"] = msg.IsSent
+		raw["error"] = msg.SendError
 	}
 	if msg.DateEdited != 0 {
 		raw["date_edited"] = msg.DateEdited
