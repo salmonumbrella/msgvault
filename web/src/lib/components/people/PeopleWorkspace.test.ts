@@ -1187,7 +1187,7 @@ it('lists saved people by due date under a Keep in touch filter, with the server
   const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: { ...state.current, relationshipCadence: 'overdue', relationshipSort: 'due' }, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
     const list = within(screen.getByRole('complementary', { name: 'People' }));
-    expect(await list.findByText('55 saved people · 12 with a due date · 3 due date unknown · 40 with no list')).toBeDefined();
+    expect(await list.findByText('55 saved people · 12 with a due date · 3 with an unknown due date · 40 with no list')).toBeDefined();
     expect(reads.map(url => [url.searchParams.get('cadence'), url.searchParams.get('sort')])).toEqual([['overdue', 'next_due']]);
     expect(list.getAllByRole('row').map(row => row.textContent)).toEqual([
       expect.stringMatching(/Zed Example.*List A · Overdue · Nov 30, 2026/),
@@ -1271,7 +1271,7 @@ it('asks the saved-people list for nothing while the day count is invalid', asyn
   const urlState = { ...state.current, relationshipSaved: true, relationshipCadence: 'due' as const };
   const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation, onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
-    const counts = '1 saved person · 0 with a due date · 0 due date unknown · 1 with no list';
+    const counts = '1 saved person · 0 with a due date · 0 with an unknown due date · 1 with no list';
     expect(await screen.findByText(counts)).toBeDefined();
     const input = screen.getByRole('spinbutton', { name: 'Due within days' });
     await fireEvent.input(input, { target: { value: '3661' } });

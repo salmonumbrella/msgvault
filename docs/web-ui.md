@@ -441,7 +441,9 @@ never merges records only because their display names match. Select any person
 to see their activity across email, chat, calendar events, and meeting notes,
 along with their associated files. Message filters continue to scope both
 Messages and Files.
-On touch devices, use Call, Message, or Email below a person’s name to contact them.
+Use **Message** or **Email** below a person's name to contact them. Touch
+devices also show **Call**. Each button opens your device's own app and appears
+only when the person has a phone number or email address it can use.
 
 The People workspace lists either **People** or **Domains**. When the analytics
 cache is missing, People offers **Build the people list** to run a full cache
@@ -452,12 +454,31 @@ related views may be out of date." with **Retry** while the cache finishes
 refreshing in the background. You can narrow the
 list with the global **Search people** field, **Filter**, and sort. The one-way
 sender filter applies to Closest, while saved profiles sort by **Most recent**,
-**Name**, or **Least recently contacted**. **Saved** and profile filters show
-saved profiles, including people with no archived messages. To link observed
-identities, check multiple observed people and select **Merge**. To delete
-saved profiles in bulk, select them from the list.
+**Name**, **Least recently contacted**, or **Due date**. **Saved**, profile
+filters, and the **Due date** sort show saved profiles, including people with no
+archived messages. To link observed identities, check multiple observed people
+and select **Merge**. To delete saved profiles in bulk, select them from the
+list.
 
-With **People** sorted by **Closest**, the list also shows saved people’s keep-in-touch list or custom frequency and due status. In **Filter**, **Keep in touch** narrows the ranked People list to overdue, due within 0–3660 UTC days (including overdue), no list, or unknown due date. Clear search, Saved, and profile filters to use it. Unsaved clusters have no cadence. **Due date updating** marks stale cadence without claiming a current due date.
+To see who to contact next, sort **People** by **Due date**. A person's due date
+is their last contact plus the interval set by their
+[contact list](usage/people.md#keep-in-touch-with-contact-lists). The list shows
+saved people with the earliest due date first and people without one last. Each
+row shows the person's list or custom interval and when they are due. Saved
+people show the same details when you sort by **Closest**.
+
+**Filter → Keep in touch** narrows People to those who are overdue, due within
+0–3660 UTC days (including overdue), on no list, or missing a known due date. It
+works with search, **Saved**, profile filters, and every sort. With **Closest**
+and no search, **Saved**, or profile filter, it narrows the ranked list.
+Otherwise it lists saved profiles. The filter does not apply to **Domains**.
+
+When saved profiles are sorted by **Due date** or filtered by **Keep in touch**,
+a line above the list counts the saved people with a due date, with an unknown
+due date, and with no list. Search and profile filters narrow these counts, but
+**Keep in touch** does not. **Due date updating** on a row means msgvault is
+still recalculating that person's last contact. The counts treat that due date as
+unknown.
 
 Selecting a person or domain opens three tabs: **Messages**, **Files**, and
 **Details**. **Messages** uses the same table and reader as the Messages
@@ -497,7 +518,8 @@ can search by name, email, or organization, or open **Filter → Profile
 filters** to filter by Contact state, Category, Organization, Primary channel,
 and two date fields, **Last contacted after** and **Last contacted before**.
 Each active filter appears as a chip with a remove button. The **Sort** menu
-orders profiles by **Most recent**, **Name**, or **Least recently contacted**.
+orders profiles by **Most recent**, **Name**, **Least recently contacted**, or
+**Due date**.
 
 When you select a saved profile, msgvault opens **Messages** and the calendar
 if the person has archived activity, or **Details** if they do not. Each field

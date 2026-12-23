@@ -262,7 +262,7 @@
   {/if}
   {#if directoryMode && showCadence && !invalidDue && directory.cadenceCoverage}
     {@const coverage = directory.cadenceCoverage}
-    <span class="cadence-coverage">{coverage.total.toLocaleString()} saved {coverage.total === 1 ? 'person' : 'people'} · {coverage.scheduled.toLocaleString()} with a due date · {coverage.unknown.toLocaleString()} due date unknown · {coverage.no_list.toLocaleString()} with no list</span>
+    <span class="cadence-coverage">{coverage.total.toLocaleString()} saved {coverage.total === 1 ? 'person' : 'people'} · {coverage.scheduled.toLocaleString()} with a due date · {coverage.unknown.toLocaleString()} with an unknown due date · {coverage.no_list.toLocaleString()} with no list</span>
   {/if}
 {/snippet}
 {#snippet list()}

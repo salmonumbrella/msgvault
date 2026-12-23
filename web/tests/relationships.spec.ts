@@ -1015,6 +1015,6 @@ test('cadence filters reach ranked requests and the due date list', async ({ pag
   await list.getByRole('combobox', { name: 'Sort: Closest', exact: true }).click();
   await page.getByRole('option', { name: 'Due date', exact: true }).click();
   await expect(list.getByRole('row')).toHaveText([/Zed Example.*Nov 30, 2026/, /Alice Example.*Dec 15, 2026/]);
-  await expect(list.getByText('55 saved people · 12 with a due date · 3 due date unknown · 40 with no list')).toBeVisible();
+  await expect(list.getByText('55 saved people · 12 with a due date · 3 with an unknown due date · 40 with no list')).toBeVisible();
   expect(Object.fromEntries(reads.at(-1)!)).toMatchObject({ cadence: 'due', due_within_days: '0', sort: 'next_due' });
 });
