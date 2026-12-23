@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/msgvault/internal/cachebuild"
 	"go.kenn.io/msgvault/internal/calsync"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/gcal"
@@ -76,7 +77,7 @@ func runRepairEncodingLocal(cmd *cobra.Command) (runErr error) {
 	usesAnalyticsCache := dateRepairUsesAnalyticsCache(dbPath)
 	unlockCache := func() error { return nil }
 	if usesAnalyticsCache {
-		releaseCacheLocks, err := lockCacheAndInvalidateSyncState(s, analyticsDir)
+		releaseCacheLocks, err := cachebuild.LockCacheAndInvalidateSyncState(s, analyticsDir)
 		if err != nil {
 			return fmt.Errorf("protect analytics cache for encoding repair: %w", err)
 		}
@@ -86,7 +87,7 @@ func runRepairEncodingLocal(cmd *cobra.Command) (runErr error) {
 				return nil
 			}
 			released = true
-			return wrapError(releaseCacheLocks(), "release analytics cache lock")
+			return cachebuild.WrapError(releaseCacheLocks(), "release analytics cache lock")
 		}
 		defer func() {
 			runErr = errors.Join(runErr, unlockCache())
@@ -114,13 +115,13 @@ func runRepairEncodingLocal(cmd *cobra.Command) (runErr error) {
 	}
 
 	if usesAnalyticsCache {
-		_, buildErr := buildCacheLocked(
+		_, buildErr := cachebuild.BuildLocked(
 			ctx,
 			dbPath,
 			analyticsDir,
 			true,
 			false,
-			analyticsBuilderOverrides(cfg.Analytics),
+			cachebuild.AnalyticsBuilderOverrides(cfg.Analytics),
 		)
 		if buildErr != nil {
 			return fmt.Errorf("encoding repair completed, but analytics cache refresh failed: %w", buildErr)
@@ -566,7 +567,7 @@ func repairDisplayNames(ctx context.Context, s *store.Store, stats *repairStats,
 			updateStmt: "UPDATE message_recipients SET display_name = ? WHERE id = ?",
 		},
 		{
-			name:       tableParticipants,
+			name:       cachebuild.TableParticipants,
 			query:      "SELECT id, display_name FROM participants WHERE display_name IS NOT NULL",
 			updateStmt: participantDisplayNameRepairSQL,
 		},
@@ -735,7 +736,7 @@ func repairConversationPreviews(ctx context.Context, s *store.Store, stats *repa
 		for rows.Next() {
 			var repair previewRepair
 			if err := rows.Scan(&repair.id, &repair.expected); err != nil {
-				logger.Warn("skipping row with scan error", "table", tableConversations,
+				logger.Warn("skipping row with scan error", "table", cachebuild.TableConversations,
 					"column", "last_message_preview", "error", err)
 				stats.skippedRows++
 				continue
@@ -782,42 +783,42 @@ func repairOtherStrings(ctx context.Context, s *store.Store, stats *repairStats,
 		counter    *int
 	}{
 		{
-			name:       tableLabels,
+			name:       cachebuild.TableLabels,
 			column:     "name",
 			query:      "SELECT id, name FROM labels WHERE name IS NOT NULL",
 			updateStmt: "UPDATE labels SET name = ? WHERE id = ?",
 			counter:    &stats.labels,
 		},
 		{
-			name:       tableAttachments,
+			name:       cachebuild.TableAttachments,
 			column:     "filename",
 			query:      "SELECT id, filename FROM attachments WHERE filename IS NOT NULL",
 			updateStmt: "UPDATE attachments SET filename = ? WHERE id = ?",
 			counter:    &stats.filenames,
 		},
 		{
-			name:       tableConversations,
+			name:       cachebuild.TableConversations,
 			column:     "title",
 			query:      "SELECT id, title FROM conversations WHERE title IS NOT NULL",
 			updateStmt: "UPDATE conversations SET title = ? WHERE id = ?",
 			counter:    &stats.convTitles,
 		},
 		{
-			name:       tableConversations,
+			name:       cachebuild.TableConversations,
 			column:     "source_conversation_id",
 			query:      "SELECT id, source_conversation_id FROM conversations WHERE source_conversation_id IS NOT NULL",
 			updateStmt: "UPDATE conversations SET source_conversation_id = ? WHERE id = ?",
 			counter:    &stats.convSourceIDs,
 		},
 		{
-			name:       tableParticipants,
+			name:       cachebuild.TableParticipants,
 			column:     "email_address",
 			query:      "SELECT id, email_address FROM participants WHERE email_address IS NOT NULL",
 			updateStmt: participantEmailRepairSQL,
 			counter:    &stats.emailAddrs,
 		},
 		{
-			name:       tableParticipants,
+			name:       cachebuild.TableParticipants,
 			column:     "domain",
 			query:      "SELECT id, domain FROM participants WHERE domain IS NOT NULL",
 			updateStmt: "UPDATE participants SET domain = ? WHERE id = ?",
