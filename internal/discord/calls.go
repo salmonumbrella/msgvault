@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 // CallSummary counts committed writes and exports skipped in favor of native calls.
 type CallSummary struct {
 	PackageSummary
+
 	KeptNative int64
 }
 
@@ -112,8 +114,8 @@ func (f *callFile) read(ctx context.Context, path string) error {
 // ImportCalls validates all supplied calls before starting a sync. Native
 // messages carry roster evidence that DiscordChatExporter omits.
 func ImportCalls(ctx context.Context, st *store.Store, me, path string) (summary CallSummary, retErr error) {
-	if _, err := snowflakePathValue("--me", me); err != nil {
-		return summary, err
+	if _, err := snowflakePathValue("--me", me); err != nil || strings.HasPrefix(me, "0") {
+		return summary, errors.New("invalid Discord --me")
 	}
 	f := callFile{names: make(map[string]string)}
 	if err := f.read(ctx, path); err != nil || len(f.calls) == 0 {
@@ -173,11 +175,13 @@ func ImportCalls(ctx context.Context, st *store.Store, me, path string) (summary
 		m := &f.calls[i]
 		prior, found := existing[m.ID]
 		summary.MessagesProcessed++
-		id := prior.ID
 		if f.channel != nil && len(prior.Raw) > 0 {
 			summary.KeptNative++
+			if err := f.addToKeptNative(ctx, st, cid, prior.ID, peer, prior.Raw); err != nil {
+				return summary, err
+			}
 		} else {
-			id, err = f.persist(ctx, st, source.ID, me, m)
+			id, err := f.persist(ctx, st, source.ID, cid, me, peer, m)
 			if err != nil {
 				return summary, fmt.Errorf("persist Discord call %s: %w", m.ID, err)
 			}
@@ -188,40 +192,68 @@ func ImportCalls(ctx context.Context, st *store.Store, me, path string) (summary
 			}
 			existing[m.ID] = store.StoredMessage{ID: id}
 		}
-		if peer != "" && peer != m.Author.ID {
-			pid, err := resolvePackageParticipant(ctx, st, cid, peer, f.names[peer])
-			if err != nil {
-				return summary, err
-			}
-			if err := st.ReplaceMessageRecipientsContext(ctx, id, "to", []int64{pid}, nil); err != nil {
-				return summary, err
-			}
-		}
 	}
 	return summary, nil
 }
 
-func (f *callFile) persist(ctx context.Context, st *store.Store, sourceID int64, me string, m *Message) (int64, error) {
+// otherPerson resolves an export's one-to-one counterpart to the call's author.
+func (f *callFile) otherPerson(ctx context.Context, st *store.Store, cid int64, peer, author string) ([]int64, error) {
+	if peer == "" || peer == author {
+		return nil, nil
+	}
+	pid, err := resolvePackageParticipant(ctx, st, cid, peer, f.names[peer])
+	return []int64{pid}, err
+}
+
+// addToKeptNative names the export's other person on a kept native call, unless
+// that call's own participants already name somebody besides its author.
+func (f *callFile) addToKeptNative(ctx context.Context, st *store.Store, cid, messageID int64, peer string, raw []byte) error {
+	var native Message
+	if err := json.Unmarshal(raw, &native); err != nil {
+		return err
+	}
+	other := func(id string) bool { return id != native.Author.ID }
+	if native.Call != nil && slices.ContainsFunc(native.Call.Participants, other) {
+		return nil
+	}
+	to, err := f.otherPerson(ctx, st, cid, peer, native.Author.ID)
+	if err != nil || len(to) == 0 {
+		return err
+	}
+	return st.ReplaceMessageRecipientsContext(ctx, messageID, "to", to, nil)
+}
+
+// nativeConversation returns cid when the import already ensured it for an
+// export. A native call's conversation is found, or created, by channel.
+func nativeConversation(ctx context.Context, st *store.Store, sourceID, cid int64, channelID string) (int64, error) {
+	if cid != 0 {
+		return cid, nil
+	}
+	cid, _, err := st.LookupConversationIDContext(ctx, sourceID, channelID)
+	if err != nil || cid != 0 {
+		return cid, err
+	}
+	return st.EnsureConversationWithTypeContext(ctx, sourceID, channelID, "chat", "")
+}
+
+func (f *callFile) persist(ctx context.Context, st *store.Store, sourceID, cid int64, me, peer string, m *Message) (int64, error) {
 	format := discordRawFormat
 	if f.channel != nil {
 		format = "discord_chat_exporter_json"
 	}
-	cid, _, err := st.LookupConversationIDContext(ctx, sourceID, m.ChannelID)
+	cid, err := nativeConversation(ctx, st, sourceID, cid, m.ChannelID)
 	if err != nil {
 		return 0, err
-	}
-	if cid == 0 {
-		cid, err = st.EnsureConversationWithTypeContext(ctx, sourceID, m.ChannelID, "chat", "")
-		if err != nil {
-			return 0, err
-		}
 	}
 	sender, err := resolvePackageParticipant(ctx, st, cid, m.Author.ID, userDisplayName(m.Author))
 	if err != nil {
 		return 0, err
 	}
 	body := renderSystemMessage(m, "")
-	var to []int64
+	to, err := f.otherPerson(ctx, st, cid, peer, m.Author.ID)
+	if err != nil {
+		return 0, err
+	}
 	if m.Call != nil {
 		names := make(map[string]string)
 		for _, u := range m.Mentions {

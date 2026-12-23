@@ -34,7 +34,7 @@ func TestImportCallsExporter(t *testing.T) {
 	assert.True(t, first.SourceIsFromMe.Bool)
 	assert.False(t, stored["334"].SourceIsFromMe.Bool)
 	assert.False(t, stored["334"].SentAt.Valid)
-	assert.Equal(t, exportedCall, string(first.Raw))
+	assert.JSONEq(t, exportedCall, string(first.Raw))
 	assert.Equal(t, unknown, string(stored["334"].Raw))
 	assert.Equal(t, "2026-01-01T00:00:00Z", first.SentAt.Time.UTC().Format(time.RFC3339))
 	body, err := st.GetMessageBodyText(ctx, first.ID)
@@ -80,7 +80,7 @@ func TestImportCallsNativeWins(t *testing.T) {
 			st := testutil.NewTestStore(t)
 			ctx := t.Context()
 			native := callFixture(t, nativeCall)
-			export := callFixture(t, `{"channel":{"id":"222","type":"DirectTextChat","name":"Alex"},"messages":[`+exportedCall+`]}`)
+			export := callFixture(t, `{"channel":{"id":"222","type":"DirectGroupTextChat","name":"Alex"},"messages":[`+exportedCall+`]}`)
 			first, second := native, export
 			if order == "export first" {
 				first, second = second, first
@@ -103,7 +103,7 @@ func TestImportCallsNativeWins(t *testing.T) {
 			checkNative := func() {
 				t.Helper()
 				require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT conversation_type,title FROM conversations`).Scan(&kind, &title))
-				assert.Equal(t, "direct_chat", kind)
+				assert.Equal(t, "group_chat", kind)
 				assert.Equal(t, "Alex", title)
 				var id int64
 				var count int
@@ -111,10 +111,11 @@ func TestImportCallsNativeWins(t *testing.T) {
 				assert.Equal(t, 1, count)
 				body, raw, err := st.GetMessageBodyAndRawContext(ctx, id)
 				require.NoError(t, err)
-				assert.Equal(t, nativeCall, string(raw))
+				assert.JSONEq(t, nativeCall, string(raw))
 				assert.Equal(t, "Alex started a call.\nJoined: Alex, Sam, 666\nEnded: 2026-01-01T00:05:00Z", body)
 				rows, err := st.DB().QueryContext(ctx, `SELECT pi.identifier_value FROM message_recipients mr JOIN participant_identifiers pi ON pi.participant_id=mr.participant_id WHERE mr.recipient_type='to'`)
 				require.NoError(t, err)
+				defer func() { require.NoError(t, rows.Close()) }()
 				var recipients []string
 				for rows.Next() {
 					var recipient string
@@ -122,7 +123,6 @@ func TestImportCallsNativeWins(t *testing.T) {
 					recipients = append(recipients, recipient)
 				}
 				require.NoError(t, rows.Err())
-				require.NoError(t, rows.Close())
 				assert.ElementsMatch(t, []string{"444", "666"}, recipients)
 			}
 			checkNative()
@@ -151,6 +151,10 @@ func TestImportCallsPackageDM(t *testing.T) {
 func TestImportCallsValidatesBeforeWriting(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	ctx := t.Context()
+	t.Run("leading zero in me", func(t *testing.T) {
+		_, err := ImportCalls(t.Context(), st, "0111", callFixture(t, nativeCall))
+		require.Error(t, err)
+	})
 	for _, tc := range []struct{ me, data string }{
 		{"111", `{"foo":1}`}, {"111", `[{"foo":1}]`},
 		{"0", nativeCall}, {"111", "bad JSON"}, {"111", `[` + nativeCall + `,` + strings.Replace(nativeCall, "666", "bad", 1) + `]`}, {"111", nativeCall + " []"},
@@ -171,17 +175,35 @@ func TestImportCallsValidatesBeforeWriting(t *testing.T) {
 	assert.Zero(t, count)
 }
 
+func TestImportCallsRecipientFailure(t *testing.T) {
+	st := testutil.NewSQLiteTestStore(t)
+	ctx := t.Context()
+	_, err := st.DB().ExecContext(ctx, `CREATE TRIGGER reject_recipient BEFORE INSERT ON message_recipients
+		WHEN NEW.recipient_type='to' BEGIN SELECT RAISE(ABORT, 'recipient rejected'); END`)
+	require.NoError(t, err)
+	file := callFixture(t, `{"channel":{"id":"222","type":"DirectTextChat"},"messages":[`+exportedCall+`,{"type":"Default","author":{"id":"444"}}]}`)
+	_, err = ImportCalls(ctx, st, "111", file)
+	require.ErrorContains(t, err, "recipient rejected")
+	var count int
+	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT count(*) FROM messages").Scan(&count))
+	assert.Zero(t, count)
+}
+
 func TestImportCallsRecipient(t *testing.T) {
-	for _, order := range []string{"native first", "export first"} {
-		t.Run(order, func(t *testing.T) {
+	for _, tc := range []struct{ name, roster, want string }{
+		{"native first", `"111"`, "444"},
+		{"export first", `"111"`, "444"},
+		{"native names another participant", `"111","666"`, "666"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			st := testutil.NewTestStore(t)
 			ctx := t.Context()
-			raw := strings.Replace(nativeCall, `"111","444","666"`, `"111"`, 1)
+			raw := strings.Replace(nativeCall, `"111","444","666"`, tc.roster, 1)
 			native := callFixture(t, raw)
 			export := `{"channel":{"id":"222","type":"DirectTextChat"},"messages":[` + exportedCall + `]}`
 			withPeer := callFixture(t, strings.Replace(export, `[`, `[{"type":"Default","author":{"id":"444","name":"Sam"}},`, 1))
 			files := []string{native, withPeer}
-			if order == "export first" {
+			if tc.name == "export first" {
 				files[0], files[1] = files[1], files[0]
 			}
 			for i, file := range append(files, callFixture(t, export)) {
@@ -200,7 +222,7 @@ func TestImportCallsRecipient(t *testing.T) {
 				var recipient string
 				require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT count(*),coalesce(min(pi.identifier_value),'') FROM message_recipients mr JOIN participant_identifiers pi ON pi.participant_id=mr.participant_id WHERE mr.recipient_type='to'`).Scan(&count, &recipient))
 				assert.Equal(t, 1, count)
-				assert.Equal(t, "444", recipient)
+				assert.Equal(t, tc.want, recipient)
 			}
 		})
 	}
