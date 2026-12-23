@@ -416,9 +416,9 @@ func keptProperty(property vcard.Property) bool {
 }
 
 // lineKey returns the property name and the part of its value that Graph
-// holds: the address of an EMAIL, the leading plus, digits and letters of a TEL,
-// the street to country of an ADR, the components of N and ORG, the date of
-// a BDAY, and the text of other properties.
+// holds: the address of an EMAIL, the digits and letters of a TEL, the street to country
+// of an ADR, the components of N and ORG, the date of a BDAY, and the text of
+// other properties.
 func lineKey(property vcard.Property) string {
 	name := strings.ToUpper(property.Name)
 	raw := property.RawValue
@@ -441,11 +441,7 @@ func lineKey(property vcard.Property) string {
 	case "EMAIL":
 		value = strings.ToLower(withoutScheme(value, "mailto:"))
 	case "TEL":
-		number := withoutScheme(value, "tel:")
-		value = phoneKey(number)
-		if before, _, found := strings.Cut(number, "+"); found && phoneKey(before) == "" {
-			value = "+" + value
-		}
+		value = phoneKey(value)
 	case "ADR":
 		value = components(2, 7)
 	case "N":
@@ -462,10 +458,23 @@ func lineKey(property vcard.Property) string {
 	return name + "\x00" + value
 }
 
-// fieldKey returns the lineKey of a rendered property and its TYPE, which
-// names the Graph field that holds it.
+// hasLeadingPlus reports whether a TEL has a plus before its first digit or letter.
+func hasLeadingPlus(property vcard.Property) bool {
+	if !strings.EqualFold(property.Name, "TEL") {
+		return false
+	}
+	before, _, found := strings.Cut(property.RawValue, "+")
+	return found && phoneKey(before) == ""
+}
+
+// fieldKey includes the Graph field's TYPE and preserves a leading plus
+// so a dialing prefix edit counts as a change.
 func fieldKey(property vcard.Property) string {
-	return lineKey(property) + "\x00" + strings.Join(typeValues(property), ",")
+	key := lineKey(property)
+	if hasLeadingPlus(property) {
+		key += "+"
+	}
+	return key + "\x00" + strings.Join(typeValues(property), ",")
 }
 
 // savedMatch returns the first unused saved line that holds the value of
@@ -475,9 +484,11 @@ func fieldKey(property vcard.Property) string {
 // field. It returns -1 when none holds the value.
 func savedMatch(rendered vcard.Property, saved []vcard.Property, used []bool, fits func(vcard.Property) bool) int {
 	key, types := lineKey(rendered), typeValues(rendered)
+	plus := hasLeadingPlus(rendered)
 	match := -1
 	for j, old := range saved {
-		if used[j] || lineKey(old) != key || (strings.EqualFold(old.Name, "TEL") && noPhoneField(old)) ||
+		if used[j] || lineKey(old) != key || hasLeadingPlus(old) != plus ||
+			(strings.EqualFold(old.Name, "TEL") && noPhoneField(old)) ||
 			(strings.EqualFold(old.Name, "N") && len(old.ParametersNamed("PHONETIC")) > 0) ||
 			(fits != nil && !fits(old)) {
 			continue
