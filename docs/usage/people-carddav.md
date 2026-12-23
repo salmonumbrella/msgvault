@@ -560,9 +560,9 @@ under `PUBLISH`.
 - **Duplicates:** the same contact imported from two books can be two people,
   and each gets a card. [Merge them](people.md#merge-duplicate-profiles-and-reverse-a-merge)
   before you turn on `all`.
-- **Cards deleted on your phone:** a published card returns on the next sync,
-  or becomes a [conflict](#resolve-competing-edits) if you also edited the
-  person in msgvault. To remove it for good, unpublish the person.
+- **Cards deleted on your phone:** the next sync unpublishes the person
+  or records a [conflict](#resolve-competing-edits) if you also edited the
+  person in msgvault.
 
 To stop publishing new people, run the same command with
 `--publish-policy manual`, keeping the role flags. People already published

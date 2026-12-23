@@ -117,7 +117,7 @@ func (s *Service) publishEveryone(ctx context.Context, bookID int64) error {
 		after = id
 		err = s.publishCandidate(ctx, bookID, id)
 		switch {
-		case isGlobalSyncFailure(ctx, err) || retryStatus(err) != nil:
+		case isGlobalSyncFailure(ctx, err):
 			return errors.Join(append(failures, err)...)
 		case errors.Is(err, ErrCardDAVConflictPending), errors.Is(err, store.ErrCardDAVInferenceReviewRequired),
 			errors.Is(err, ErrGroupCard), errors.Is(err, store.ErrCardDAVResourceAmbiguous),

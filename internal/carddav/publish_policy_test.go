@@ -76,6 +76,12 @@ func TestPublishPolicyUnpublishSurvivesSync(t *testing.T) {
 	require.NoError(t, svc.PublishPerson(ctx, person.ID))
 	require.NoError(t, svc.UnpublishPerson(ctx, person.ID))
 	setPublishPolicy(t, svc, book.ID, "all")
+	deleted := policyPerson(t, svc.store, "Carol")
+	_, err = svc.Sync(ctx, SyncOptions{})
+	require.NoError(t, err)
+	href := book.CanonicalURL + deleted.VCardUID
+	require.Contains(t, remote.cards, href)
+	require.NoError(t, remote.Delete(ctx, href, remote.etags[href]))
 	for range 2 {
 		_, err := svc.Sync(ctx, SyncOptions{})
 		require.NoError(t, err)
@@ -83,7 +89,9 @@ func TestPublishPolicyUnpublishSurvivesSync(t *testing.T) {
 	}
 	require.NoError(t, svc.PublishPerson(ctx, person.ID))
 	require.NoError(t, svc.PublishPerson(ctx, never.ID))
-	assert.Equal(t, 3, remote.puts)
+	require.NoError(t, svc.PublishPerson(ctx, deleted.ID))
+	assert.Contains(t, remote.cards, href)
+	assert.Equal(t, 5, remote.puts)
 	assert.Contains(t, remote.cards, book.CanonicalURL+person.VCardUID)
 }
 

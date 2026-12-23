@@ -467,7 +467,16 @@ func TestCardDAVParticipantBindingCLIUsesDaemonAndPrintsCounts(t *testing.T) {
 	}
 }
 
-func TestCardDAVCLIRejectsInvalidPublishPolicy(t *testing.T) {
+func TestCardDAVCLIReportsAPIErrorsForPublishPolicy(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"bad_request","message":"policy rejected by server"}`))
+	}))
+	t.Cleanup(server.Close)
+	home := t.TempDir()
+	ctx := withStoreResolverConfig(t, &config.Config{HomeDir: home, Data: config.DataConfig{DataDir: home}, Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
+
 	for _, args := range [][]string{
 		{"--publish-policy", "all"},
 		{"--write-target", "--publish-policy", "other"},
@@ -476,8 +485,6 @@ func TestCardDAVCLIRejectsInvalidPublishPolicy(t *testing.T) {
 		cmd.SetArgs(append([]string{"books", "set-role", "9", "--subscribed"}, args...))
 		cmd.SetOut(&bytes.Buffer{})
 		cmd.SetErr(&bytes.Buffer{})
-		var refusal *cliError
-		require.ErrorAs(t, cmd.Execute(), &refusal)
-		assert.Equal(t, "usage", refusal.Kind)
+		require.ErrorContains(t, cmd.ExecuteContext(ctx), "policy rejected by server")
 	}
 }
