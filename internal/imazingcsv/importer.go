@@ -455,6 +455,7 @@ func assignMessageIDs(
 			row := edits[id]
 			if err == nil && archived.EditedAt != nil && (row.EditedAt == nil || row.EditedAt.Before(*archived.EditedAt)) {
 				row.staleEdit = true
+				row.Text = ""
 				matched[id] = row
 			}
 		}
@@ -712,7 +713,7 @@ func needsArchivedText(row Row, alreadyEdited bool) bool {
 func reconcileMessageText(ctx context.Context, st *store.Store, rows map[int64]*Row) error {
 	return st.ScanMessageBodyTextBatch(ctx, slices.Collect(maps.Keys(rows)), func(id int64, previous string) {
 		row := rows[id]
-		if nonBlankText(row.Text) == "" || (row.staleEdit && nonBlankText(previous) != "") {
+		if nonBlankText(row.Text) == "" {
 			row.Text = previous
 		} else if row.Text != previous && nonBlankText(previous) != "" {
 			row.Edited = true

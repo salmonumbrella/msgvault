@@ -2407,6 +2407,7 @@ func TestImporterNewestEditWins(t *testing.T) {
 	const header = "Chat Session,Message Date,Service,Type,Text,Edited Date\n"
 	var id int64
 	for _, step := range []struct{ minute, text, want string }{
+		{"02", "", ""}, {"01", "Original", ""},
 		{"02", "Westgate", "Westgate"}, {"06", "Eastgate", "Eastgate"},
 		{"", "", "Eastgate"}, {"", "Original", "Eastgate"},
 		{"02", "Westgate", "Eastgate"}, {"02", "Westgate", "Eastgate"}, {"08", "Northgate", "Northgate"},
@@ -2422,9 +2423,9 @@ func TestImporterNewestEditWins(t *testing.T) {
 			require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT id FROM messages").Scan(&id))
 		}
 		var snippet string
-		require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT snippet FROM messages WHERE id=?"), id).Scan(&snippet))
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT COALESCE(snippet, '') FROM messages WHERE id=?"), id).Scan(&snippet))
 		assert.Equal(t, step.want, snippet)
-		matches, err := st.MessageContentMatchesContext(t.Context(), id, sql.NullString{String: step.want, Valid: true}, store.FTSDoc{Body: step.want, FromAddr: owner})
+		matches, err := st.MessageContentMatchesContext(t.Context(), id, sql.NullString{String: step.want, Valid: step.want != ""}, store.FTSDoc{Body: step.want, FromAddr: owner})
 		require.NoError(t, err)
 		assert.True(t, matches)
 		raw, err := st.GetMessageRaw(id)
