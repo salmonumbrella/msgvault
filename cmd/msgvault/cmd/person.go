@@ -94,7 +94,7 @@ Use person contact-point add or remove to edit a saved person's contacts.`,
 				return err
 			}
 			if resp.JSON200 != nil {
-				for _, name := range []string{"email", "phone", "org", "title", "address", "note"} {
+				for _, name := range []string{keyEmail, "phone", "org", "title", "address", "note"} {
 					if details.publish || cmd.Flags().Changed(name) {
 						return fmt.Errorf("person %d already exists. No details were saved or published. Use person contact-point add, person notes append, employment add or person publish", person.ID)
 					}

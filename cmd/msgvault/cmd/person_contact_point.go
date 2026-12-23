@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -27,7 +28,7 @@ func newPersonContactPointCommand() *cobra.Command {
 			suffix = " with optional :type"
 		}
 		flags := command.Flags()
-		flags.StringArrayVar(&emails, "email", nil, "Email address"+suffix+" (repeatable)")
+		flags.StringArrayVar(&emails, keyEmail, nil, "Email address"+suffix+" (repeatable)")
 		flags.StringArrayVar(&phones, "phone", nil, "Phone number"+suffix+" (repeatable)")
 		flags.StringVar(&address, "address", "", "Postal address (exact text for removal)")
 		flags.BoolVar(&asJSON, flagJSON, false, "Output the updated profile as JSON")
@@ -38,7 +39,7 @@ func newPersonContactPointCommand() *cobra.Command {
 			}
 			address = strings.TrimSpace(address)
 			if address == "" && (flags.Changed("address") || len(emails)+len(phones) == 0) {
-				return usageErr(cmd, fmt.Errorf("provide --email, --phone or --address"))
+				return usageErr(cmd, errors.New("provide --email, --phone or --address"))
 			}
 			// Removal parses the same way so a :type never joins the number.
 			input := store.PersonCreateInput{Address: address, Emails: parsePersonCreateContacts(emails), Phones: parsePersonCreateContacts(phones)}
@@ -80,7 +81,7 @@ func newPersonContactPointCommand() *cobra.Command {
 			}
 			for _, line := range lines {
 				if _, err := fmt.Fprintln(cmd.OutOrStdout(), line); err != nil {
-					return err
+					return fmt.Errorf("write output: %w", err)
 				}
 			}
 			return nil

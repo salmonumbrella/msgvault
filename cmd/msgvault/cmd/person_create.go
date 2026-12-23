@@ -25,7 +25,7 @@ type personDetailFlags struct {
 
 func (f *personDetailFlags) bind(command *cobra.Command) {
 	flags := command.Flags()
-	flags.StringArrayVar(&f.emails, "email", nil,
+	flags.StringArrayVar(&f.emails, keyEmail, nil,
 		"Email address with optional :type; repeat for multiple addresses")
 	flags.StringArrayVar(&f.phones, "phone", nil,
 		"Phone number with optional :type; repeat for multiple numbers")

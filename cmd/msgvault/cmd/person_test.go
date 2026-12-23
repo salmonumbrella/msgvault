@@ -531,7 +531,7 @@ func TestPersonPromoteRejectsTitleWithoutOrgBeforeDaemonRequest(t *testing.T) {
 	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
 	command := newPersonPromoteCommand()
 	command.SetArgs([]string{"42", "--title", "Engineer"})
-	assert.ErrorContains(t, command.ExecuteContext(ctx), "title requires org")
+	require.ErrorContains(t, command.ExecuteContext(ctx), "title requires org")
 	assert.Zero(t, requests.Load())
 }
 
