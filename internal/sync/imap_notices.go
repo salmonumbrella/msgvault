@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	"go.kenn.io/msgvault/internal/gmail"
@@ -15,12 +16,21 @@ func init() {
 	rederive.Register(sourceTypeIMAP, "v1", removeIMAPNotices)
 }
 
-func removeIMAPNotices(ctx context.Context, s *store.Store, sourceID int64, _ func(string)) (*rederive.Summary, error) {
+func removeIMAPNotices(ctx context.Context, s *store.Store, sourceID int64, progress func(string)) (*rederive.Summary, error) {
 	sum := &rederive.Summary{}
 	ids, err := s.MessageIDsBySubjectPrefix(ctx, sourceID, mime.RetrievalNoticePrefix)
 	if err != nil {
 		return sum, err
 	}
+	removed := 0
+	defer func() {
+		if removed > 0 {
+			slog.InfoContext(ctx, "Removed archived Outlook retrieval-failure notices", "source_id", sourceID, "count", removed)
+			if progress != nil {
+				progress(fmt.Sprintf("archived Outlook retrieval-failure notices removed: %d", removed))
+			}
+		}
+	}()
 	for batch := range slices.Chunk(ids, 100) {
 		raws, err := s.GetMessageRawsContext(ctx, batch)
 		if err != nil {
@@ -36,12 +46,12 @@ func removeIMAPNotices(ctx context.Context, s *store.Store, sourceID int64, _ fu
 		if err := s.PurgeIMAPNotices(ctx, sourceID, notices); err != nil {
 			return sum, fmt.Errorf("remove archived IMAP notices: %w", err)
 		}
+		removed += len(notices)
 	}
 	return sum, nil
 }
 
-// The unresolved item drives the next listing. A failed write must prevent
-// publication of a baseline that silently omits this live UID.
+// recordUndeliverable counts each unresolved message once across retries.
 func (s *Syncer) recordUndeliverable(ctx context.Context, sourceID, syncID int64, id string) error {
 	const kind = "undeliverable"
 	if s.undeliverable == nil {

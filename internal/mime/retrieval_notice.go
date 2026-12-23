@@ -21,7 +21,8 @@ func IsRetrievalNotice(raw []byte) bool {
 	h := mail.Header{Header: entity.Header}
 	subject, err := h.Subject()
 	number, ok := strings.CutPrefix(subject, RetrievalNoticePrefix)
-	if err != nil || !ok || h.Has("Message-ID") || strings.Contains(h.Get("From"), "@") {
+	from := strings.TrimSpace(h.Get("From"))
+	if err != nil || !ok || from == "" || h.Has("Message-ID") || strings.Contains(from, "@") {
 		return false
 	}
 	_, err = strconv.ParseUint(number, 10, 64)

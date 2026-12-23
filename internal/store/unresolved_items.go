@@ -389,23 +389,3 @@ func (s *Store) SettleGoneIMAPFailuresContext(ctx context.Context, sourceID, syn
 	}
 	return nil
 }
-
-// IMAPFoldersToRelist returns folders where a missing membership could mask
-// an expunge. GetIMAPKnownUIDs supplies the sorted baseline for each folder.
-func (s *Store) IMAPFoldersToRelist(ctx context.Context, sourceID int64, known map[string][]uint32) (map[string]bool, error) {
-	items, err := s.ListUnresolvedSyncItemErrors(ctx, sourceID)
-	if err != nil {
-		return nil, err
-	}
-	folders := make(map[string]bool)
-	for _, item := range items {
-		mailbox, uid, ok := decodeIMAPSourceKey(item.SourceMessageID)
-		if !ok || !messageErrorKinds[item.ErrorKind] {
-			continue
-		}
-		if _, saved := slices.BinarySearch(known[mailbox], uid); !saved {
-			folders[mailbox] = true
-		}
-	}
-	return folders, nil
-}

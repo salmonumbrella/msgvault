@@ -407,7 +407,7 @@ func configuredTrustedSentMailboxes(identifier string, cfg *config.Config) []str
 
 // loadIMAPFolderStates returns the saved per-mailbox states in the map
 // form the IMAP client consumes.
-func loadIMAPFolderStates(ctx context.Context, s *store.Store, sourceID int64) (map[string]imaplib.FolderState, error) {
+func loadIMAPFolderStates(s *store.Store, sourceID int64) (map[string]imaplib.FolderState, error) {
 	saved, err := s.GetIMAPFolderStates(sourceID)
 	if err != nil {
 		return nil, err
@@ -416,14 +416,9 @@ func loadIMAPFolderStates(ctx context.Context, s *store.Store, sourceID int64) (
 	if err != nil {
 		return nil, err
 	}
-	relist, err := s.IMAPFoldersToRelist(ctx, sourceID, knownUIDs)
-	if err != nil {
-		return nil, err
-	}
 	states := make(map[string]imaplib.FolderState, len(saved))
 	for _, st := range saved {
 		states[st.Mailbox] = imaplib.FolderState{
-			Relist:        st.UIDNext == 0 || relist[st.Mailbox],
 			UIDValidity:   st.UIDValidity,
 			UIDNext:       st.UIDNext,
 			HighestModSeq: st.HighestModSeq,
@@ -447,8 +442,8 @@ func imapFolderStateOptions(
 	}
 
 	var opts []imaplib.Option
-	opts = append(opts, imaplib.WithFolderStateLoader(func(ctx context.Context) map[string]imaplib.FolderState {
-		states, err := loadIMAPFolderStates(ctx, s, src.ID)
+	opts = append(opts, imaplib.WithFolderStateLoader(func() map[string]imaplib.FolderState {
+		states, err := loadIMAPFolderStates(s, src.ID)
 		if err != nil {
 			repairLogger(logger).Warn("failed to load IMAP folder states", "source", src.Identifier, "error", err)
 		}

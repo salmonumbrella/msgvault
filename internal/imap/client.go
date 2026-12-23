@@ -173,7 +173,7 @@ type Client struct {
 	savedFolderExclusions bool
 
 	forceFullEnumeration  bool
-	loadFolderStates      func(context.Context) map[string]FolderState
+	loadFolderStates      func() map[string]FolderState
 	priorFolderStates     map[string]FolderState // saved states from the last completed sync
 	observedFolderStates  map[string]FolderState // states captured during this session's listing
 	folderStateSave       func(string, FolderState)
@@ -984,7 +984,7 @@ func (c *Client) planMailboxScan(
 		return full()
 	}
 
-	if !prior.Relist && folderStateUnchanged(prior, status) &&
+	if prior.UIDNext != 0 && folderStateUnchanged(prior, status) &&
 		statusMessageCount(status, len(prior.KnownUIDs)) {
 		return mailboxScan{skip: true, known: cloneKnownUIDs(prior.KnownUIDs)}
 	}
@@ -999,7 +999,7 @@ func (c *Client) planMailboxScan(
 		return full()
 	}
 
-	if !prior.Relist {
+	if prior.UIDNext != 0 {
 		uids, err := c.enumerateMailbox(ctx, mailbox, imap.UID(prior.UIDNext))
 		if err != nil {
 			return mailboxScan{err: err}
@@ -1320,7 +1320,7 @@ func (c *Client) buildLabelMap(
 // Caller must hold mu and have an active connection.
 func (c *Client) buildMessageListCache(ctx context.Context) error {
 	if c.loadFolderStates != nil {
-		c.priorFolderStates = c.loadFolderStates(ctx)
+		c.priorFolderStates = c.loadFolderStates()
 	}
 	// Stay conservative until both membership collection and message
 	// enumeration finish. Any recoverable mailbox failure makes labels from

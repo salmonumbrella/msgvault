@@ -161,6 +161,7 @@ func (c *Client) applyFetchResults(
 		}
 
 		if mime.IsRetrievalNotice(rawMIME) {
+			c.relistMailboxLocked(mailbox)
 			c.forgetMembershipLocked(mailbox, msgBuf.UID)
 			results[idx].Message = nil
 			results[idx].Err = gmailapi.ErrMessageUndeliverable

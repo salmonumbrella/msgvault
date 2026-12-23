@@ -196,7 +196,7 @@ func TestIMAPFlagRefreshSurvivesCanonicalRelocation(t *testing.T) {
 		WHERE source_id = ? AND mailbox = ? AND uid = ?
 	`), src.ID, "Work", 1).Scan(&workMessageID))
 	assert.Equal(id, workMessageID)
-	states, err := loadIMAPFolderStates(t.Context(), st, src.ID)
+	states, err := loadIMAPFolderStates(st, src.ID)
 	require.NoError(err)
 	assert.Empty(states["Archive"].KnownUIDs, "the run must commit the expunge")
 }

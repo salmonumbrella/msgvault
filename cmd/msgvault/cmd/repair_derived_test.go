@@ -109,7 +109,23 @@ func TestRepairDerivedIMAPSourceLock(t *testing.T) {
 	execution, err := st.AcquireSyncExecutionContext(t.Context(), src.ID)
 	require.NoError(t, err)
 	var out bytes.Buffer
-	assert.ErrorIs(t, repairDerivedSource(t.Context(), &out, st, src), store.ErrSyncAlreadyActive)
+	other, err := st.GetOrCreateSource("imap", "other@example.com")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversation(t.Context(), other.ID, "thread", "Thread")
+	require.NoError(t, err)
+	id, err := st.UpsertMessage(&store.Message{
+		SourceID: other.ID, ConversationID: conv, SourceMessageID: "INBOX|1", MessageType: "email",
+		Subject: sql.NullString{String: "Retrieval using the IMAP4 protocol failed for the following message: 1657", Valid: true},
+	})
+	require.NoError(t, err)
+	require.NoError(t, st.UpsertMessageRaw(id, []byte(outlookNotice)))
+	err = repairDerivedSources(t.Context(), &out, st, []*store.Source{src, other})
+	assert.ErrorIs(t, err, store.ErrSyncAlreadyActive)
+	assert.ErrorContains(t, err, src.Identifier)
+	assert.Contains(t, out.String(), "imap/other@example.com: archived Outlook retrieval-failure notices removed: 1")
+	remaining, err := st.MessageExistsBatchContext(t.Context(), other.ID, []string{"INBOX|1"})
+	require.NoError(t, err)
+	assert.Empty(t, remaining)
 	require.NoError(t, execution.Release())
 	require.NoError(t, repairDerivedSource(t.Context(), &out, st, src))
 	again, err := st.AcquireSyncExecutionContext(t.Context(), src.ID)

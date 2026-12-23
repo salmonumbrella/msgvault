@@ -7258,8 +7258,12 @@ repair's error output for diagnosis.
 
 Recompute derived text and metadata from stored provider payloads without
 contacting the provider. This command writes immediately, refreshes analytics,
-extracts calendar invites from archived email MIME, and leaves raw payloads,
-downloaded media, and sync cursors untouched.
+extracts calendar invites from archived email MIME, and normally leaves raw
+payloads, downloaded media, and sync cursors untouched.
+
+For IMAP accounts, there is one exception. The command permanently deletes
+saved Outlook retrieval-failure notices, including their raw payloads. The
+next sync asks the server for the original messages.
 
 ```bash
 msgvault repair-derived
