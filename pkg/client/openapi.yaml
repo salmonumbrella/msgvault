@@ -9458,7 +9458,7 @@ components:
           maxLength: 514
           type: string
         source_identifier:
-          maxLength: 128
+          maxLength: 266
           type: string
       type: object
     MessageImportRequest:

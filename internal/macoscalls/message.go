@@ -36,7 +36,6 @@ func message(row map[string]any, email string) (messageimport.Request, string) {
 	address = strings.TrimSpace(address)
 	name, _ := row["ZNAME"].(string)
 	peer := messageimport.MessageImportSender{Name: name}
-	missingAddress := address == ""
 	if phone, err := apiimport.NormalizePhone("address", address); err == nil {
 		address, peer.Phone = phone, phone
 	} else if mail, err := apiimport.NormalizeEmail("address", address); err == nil {
@@ -83,10 +82,7 @@ func message(row map[string]any, email string) (messageimport.Request, string) {
 			m.Title += " (Not answered)"
 		}
 	default:
-		m.Sender = messageimport.MessageImportSender{ID: "unknown", Name: "Unknown caller"}
-		if missingAddress {
-			m.Sender.ID = peer.ID
-		}
+		m.Sender = messageimport.MessageImportSender{ID: "unknown:" + strings.TrimSpace(id), Name: "Unknown caller"}
 		m.Title = kind + " (direction unknown)"
 	}
 	if known {

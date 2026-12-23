@@ -45,6 +45,10 @@ func newImportMacOSCallsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { _ = client.Close() }()
+			client.SetBusyNotifier(func(string) {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Daemon is busy. Waiting to retry (Ctrl+C to cancel).")
+			})
 			return importMacOSCalls(cmd.Context(), client, dbPath, account, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
@@ -70,6 +74,7 @@ func importMacOSCalls(ctx context.Context, client *daemonclient.Client, path, em
 	defer func() {
 		fmt.Fprintf(out, "%d created, %d already archived\n", created, existing)
 	}()
+	fmt.Fprintf(out, "Importing %d calls...\n", len(requests))
 	for _, req := range requests {
 		result, err := client.ImportMessage(ctx, req)
 		if err != nil {

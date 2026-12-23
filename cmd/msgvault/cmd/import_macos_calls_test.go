@@ -98,7 +98,7 @@ WHERE r.recipient_type='to' AND m.source_message_id=?`), key).Scan(&id, &sender,
 	require.NoError(err)
 	out.Reset()
 	require.Error(importMacOSCalls(t.Context(), client, path, "user@example.com", &out, io.Discard))
-	assert.Equal("0 created, 1 already archived\n", out.String())
+	assert.Equal("Importing 3 calls...\n0 created, 1 already archived\n", out.String())
 }
 
 func TestMacOSCallsMissingDatabase(t *testing.T) {

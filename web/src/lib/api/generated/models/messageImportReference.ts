@@ -19,6 +19,6 @@ export type MessageImportReference = (
     external_id?: string;
     /** @maxLength 514 */
     rfc822_message_id?: string;
-    /** @maxLength 128 */
+    /** @maxLength 266 */
     source_identifier?: string;
   };

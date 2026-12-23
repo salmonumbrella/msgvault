@@ -11,7 +11,7 @@ import (
 // MessageImportReference identifies an email or an imported message.
 type MessageImportReference struct {
 	RFCMessageID     string `json:"rfc822_message_id,omitempty" maxLength:"514"`
-	SourceIdentifier string `json:"source_identifier,omitempty" maxLength:"128"`
+	SourceIdentifier string `json:"source_identifier,omitempty" maxLength:"266"`
 	ExternalID       string `json:"external_id,omitempty" maxLength:"256"`
 }
 

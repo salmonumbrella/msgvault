@@ -12,8 +12,8 @@ const (
 	MessageTypeSynctechCall    = "synctech_sms_call"
 	MessageTypeGoogleVoiceCall = "google_voice_call"
 	// CallConnectedSecondsKey is the messages.metadata key for how long an
-	// answered call stayed connected. Missed, rejected, and voicemail calls
-	// never carry it.
+	// answered call stayed connected. For outgoing macOS calls, the duration
+	// can include time connected to voicemail.
 	CallConnectedSecondsKey = "call_connected_seconds"
 )
 

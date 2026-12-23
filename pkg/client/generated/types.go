@@ -9274,7 +9274,7 @@ func (m MessageImportConversation) Validate() error {
 type MessageImportReference struct {
 	ExternalID       *string `json:"external_id,omitzero" validate:"omitempty,max=256"`
 	Rfc822MessageID  *string `json:"rfc822_message_id,omitzero" validate:"omitempty,max=514"`
-	SourceIdentifier *string `json:"source_identifier,omitzero" validate:"omitempty,max=128"`
+	SourceIdentifier *string `json:"source_identifier,omitzero" validate:"omitempty,max=266"`
 }
 
 func (m MessageImportReference) Validate() error {

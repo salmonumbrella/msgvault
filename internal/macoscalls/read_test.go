@@ -59,7 +59,7 @@ INSERT INTO ZCALLRECORD VALUES
 	assert.Equal(t, "2025550123", requests[2].Message.Sender.ID)
 	unknown := requests[3].Message
 	assert.Empty(t, unknown.Recipients)
-	assert.Equal(t, "unknown", unknown.Sender.ID)
+	assert.Equal(t, "unknown:d", unknown.Sender.ID)
 	assert.Equal(t, a.Conversation.ExternalID, unknown.Conversation.ExternalID)
 	assert.Equal(t, "+1 (202) 555-0123", unknown.Metadata["ZADDRESS"])
 	assert.Equal(t, "calls:peer@example.com", requests[1].Message.Conversation.ExternalID)
