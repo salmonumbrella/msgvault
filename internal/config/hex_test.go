@@ -153,25 +153,46 @@ func TestWindowsHexDataDirectoryFallback(t *testing.T) {
 	assert.Equal(t, filepath.Join(appData, "hex", "meetings"), windowsHexMeetingsDir(home, appData))
 }
 
-func TestHexRelativeMeetingsDirThroughSymlink(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows resolves parent components before symlinks")
+func TestHexMeetingsDirRoundTrip(t *testing.T) {
+	for _, mode := range []string{"default", "explicit"} {
+		t.Run(mode, func(t *testing.T) {
+			path := writeMeetingConfig(t, `[[hex]]
+account_email = "you@example.com"
+meetings_dir = "link/../meetings"
+`)
+			home := filepath.Dir(path)
+			t.Setenv("HEX_APPLICATION_SUPPORT_DIR", home)
+			require.NoError(t, os.WriteFile(filepath.Join(home, "settings.json"), []byte(hexKeepDay), 0600))
+			if mode == "default" {
+				path = ""
+			}
+			cfg, err := Load(path, "")
+			require.NoError(t, err)
+			require.Len(t, cfg.Hex, 1)
+			assert.Equal(t, filepath.Join(home, "meetings"), cfg.Hex[0].EffectiveMeetingsDir())
+			assert.True(t, cfg.Hex[0].RecordingsEnabled())
+			require.NoError(t, cfg.Save())
+			saved, err := Load(path, "")
+			require.NoError(t, err)
+			require.Len(t, saved.Hex, 1)
+			assert.Equal(t, "link/../meetings", saved.Hex[0].MeetingsDir)
+		})
 	}
+}
+
+func TestHexMeetingsDirConfigHome(t *testing.T) {
 	path := writeMeetingConfig(t, `[[hex]]
 account_email = "you@example.com"
-meetings_dir = "link/../meet"
+meetings_dir = "meet"
 `)
-	base := filepath.Dir(path)
-	require.NoError(t, os.MkdirAll(filepath.Join(base, "other", "child"), 0700))
-	require.NoError(t, os.Mkdir(filepath.Join(base, "meet"), 0700))
-	if err := os.Symlink("other/child", filepath.Join(base, "link")); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-	for _, configPath := range []string{path, ""} {
-		cfg, err := Load(configPath, "")
+	t.Chdir(filepath.Dir(path))
+	t.Setenv("MSGVAULT_HOME", "")
+	for _, home := range []string{"", t.TempDir()} {
+		cfg, err := Load("./config.toml", home)
 		require.NoError(t, err)
 		require.Len(t, cfg.Hex, 1)
-		_, err = os.Stat(cfg.Hex[0].EffectiveMeetingsDir())
-		assert.ErrorIs(t, err, os.ErrNotExist)
+		want, err := filepath.Abs(filepath.Join(home, "meet"))
+		require.NoError(t, err)
+		assert.Equal(t, want, cfg.Hex[0].EffectiveMeetingsDir())
 	}
 }
