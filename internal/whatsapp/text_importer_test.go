@@ -240,7 +240,9 @@ func TestTextImportMediaLocalized(t *testing.T) {
 		"13/6/26, 10:03 - Mira: <pièce jointe\u00a0: plage.jpg>\n"+
 		"13/6/26, 10:04 - Mira: <अटैच किया गया: photo.jpg>\n"+
 		"13/6/26, 10:05 - Mira: <附件：lake.jpg>\n"+
-		"13/6/26, 10:06 - Mira: Dinner (tomorrow)\n<Note: absent.txt>\n<Anhang: ../lake.jpg>\n"+
+		"13/6/26, 10:06 - Mira: <Anhang: photo.jpg\u00a0>\n"+
+		"13/6/26, 10:07 - Mira: photo.jpg (Datei\u00a0angehängt)\n"+
+		"13/6/26, 10:08 - Mira: Dinner (tomorrow)\n<Note: absent.txt>\n<Anhang: ../lake.jpg>\n"+
 		"<File attached: gone.jpg>\n<Video omitted: clip>\n")
 	s, err := importTextForTest(t.Context(), imp, p, opts)
 	require.NoError(err)
@@ -254,16 +256,16 @@ func TestTextImportMediaLocalized(t *testing.T) {
 	}
 	s, err = importTextForTest(t.Context(), imp, p, opts)
 	require.NoError(err)
-	assert.Equal(6, s.MediaStored)
+	assert.Equal(8, s.MediaStored)
 	assert.Zero(s.MediaMissing)
 	assert.Equal(2, s.MediaSkipped)
-	assert.Equal(6, textCount(t, st, "attachments"))
+	assert.Equal(8, textCount(t, st, "attachments"))
 
 	for _, dir := range []string{t.TempDir(), ""} {
 		opts.MediaDir = dir
 		s, err = importTextForTest(t.Context(), imp, p, opts)
 		require.NoError(err)
-		assert.Equal(6, s.MediaStored)
+		assert.Equal(8, s.MediaStored)
 		assert.Zero(s.MediaMissing)
 		assert.Equal(2, s.MediaSkipped)
 	}
