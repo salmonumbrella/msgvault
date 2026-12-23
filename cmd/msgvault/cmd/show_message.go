@@ -179,7 +179,7 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 				_, _ = fmt.Fprintf(output, "  • %s (%s, %s)\n", filename, mimeType, formatSize(att.Size))
 			}
 			for _, ref := range att.Docbank {
-				_, _ = fmt.Fprintf(output, "    Docbank node %d (%s)\n", ref.NodeID, textutil.SanitizeTerminal(ref.Endpoint)+textutil.SanitizeTerminal(ref.Folder))
+				_, _ = fmt.Fprintf(output, "    Docbank node %d (%s)\n", ref.NodeID, textutil.SanitizeTerminal(ref.Endpoint+ref.Folder))
 			}
 		}
 	}
