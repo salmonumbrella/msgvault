@@ -1200,3 +1200,77 @@ func TestMergeSourcesTransfersAcrossBatchBoundaries(t *testing.T) {
  SELECT 1 FROM source_merge_archive_only_messages a WHERE a.message_id = m.id AND a.original_source_message_id LIKE 'message-%')`), into.ID).Scan(&count))
 	assert.Equal(205, count)
 }
+
+func TestMergeSourcesSavedViews(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	from, err := st.GetOrCreateSource("gmail", "history@example.test")
+	require.NoError(t, err)
+	into, err := st.GetOrCreateSource("gmail", "live@example.test")
+	require.NoError(t, err)
+	messageID := emailMergeFixtureMessage(t, st, from.ID, "history-message", []string{"alice@example.test"}, true)
+
+	state := func(id int64) string {
+		return fmt.Sprintf(`{"query":"history","filters":[
+			{"field":"source_id","operator":"eq","values":["%d"]},
+			{"field":"identity","operator":"in","values":["%d","alice@example.test","sender"]}
+		],"inspector_pinned":false}`, id, id)
+	}
+	create := func(name, raw string) *store.SavedView {
+		t.Helper()
+		view, err := st.CreateSavedView(ctx, store.SavedViewInput{Name: name, SchemaVersion: 1, CanonicalState: []byte(raw)})
+		require.NoError(t, err)
+		return view
+	}
+	old := create("History", state(from.ID))
+	live := create("Live", state(into.ID))
+	both := create("Both", fmt.Sprintf(`{"filters":[{"field":"source","operator":"in","values":["0%d","+%d"]}]}`, from.ID, into.ID))
+	account := func(value string) string {
+		return fmt.Sprintf(`{"filters":[{"field":"account","operator":"eq","values":["%s"]}]}`, value)
+	}
+	identity := create("Identity", account(store.VirtualIdentityKey(from.ID, "alice@example.test")))
+	unattributed := create("Unattributed", account(store.VirtualUnattributedKey(from.ID)))
+	plain := create("Address", account("live@example.test"))
+	future := create("Future", state(from.ID))
+	_, err = st.DB().ExecContext(ctx, st.Rebind("UPDATE saved_views SET schema_version = 99 WHERE id = ?"), future.ID)
+	require.NoError(t, err)
+	future.SchemaVersion = 99
+	invalid := create("Invalid", state(from.ID))
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE saved_views SET canonical_state = '{"filters":null}' WHERE id = ?`), invalid.ID)
+	require.NoError(t, err)
+	invalid, err = st.GetSavedView(ctx, invalid.ID)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE saved_views SET updated_at = '2000-01-01 00:00:00' WHERE id = ?`), old.ID)
+	require.NoError(t, err)
+
+	_, err = st.MergeSourcesContext(ctx, store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID})
+	require.NoError(t, err)
+	message, err := st.GetMessage(messageID)
+	require.NoError(t, err)
+	assert.Equal(t, into.ID, message.SourceID)
+	for _, tc := range []struct {
+		view *store.SavedView
+		want string
+	}{
+		{old, state(into.ID)},
+		{both, fmt.Sprintf(`{"filters":[{"field":"source","operator":"in","values":["%d"]}]}`, into.ID)},
+		{identity, account(store.VirtualIdentityKey(into.ID, "alice@example.test"))},
+		{unattributed, account(store.VirtualUnattributedKey(into.ID))},
+		{plain, ""},
+		{live, ""}, {future, ""}, {invalid, ""},
+	} {
+		t.Run(tc.view.Name, func(t *testing.T) {
+			after, err := st.GetSavedView(ctx, tc.view.ID)
+			require.NoError(t, err)
+			if tc.want == "" {
+				assert.Equal(t, tc.view, after)
+				return
+			}
+			if tc.view == old {
+				assert.Greater(t, after.UpdatedAt.Year(), 2000)
+			}
+			assert.JSONEq(t, tc.want, string(after.CanonicalState))
+			assert.Equal(t, tc.view.Revision+1, after.Revision)
+		})
+	}
+}

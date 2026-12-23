@@ -248,3 +248,51 @@ func scanSavedView(row scanner) (*SavedView, error) {
 	view.CanonicalState = jsontext.Value(append([]byte(nil), state...))
 	return &view, nil
 }
+
+func (s *Store) mergeSavedViewSources(ctx context.Context, tx *loggedTx, from, into int64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, canonical_state FROM saved_views
+		WHERE schema_version BETWEEN 1 AND ? ORDER BY id`+s.dialect.SelectForUpdate(), CurrentSavedViewSchemaVersion)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+
+	// Finish reading before issuing updates on the same connection.
+	updates := make(map[int64]string)
+	for rows.Next() {
+		var id int64
+		var raw []byte
+		if err := rows.Scan(&id, &raw); err != nil {
+			return err
+		}
+		var state SavedViewStateEnvelope
+		if ValidateSavedViewStateJSON(raw) != nil || json.Unmarshal(raw, &state, json.RejectUnknownMembers(true)) != nil || ValidateSavedViewState(state) != nil {
+			continue
+		}
+		changed := false
+		for i := range state.Filters {
+			if state.Filters[i].mergeSource(from, into) {
+				changed = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		data, err := json.Marshal(state, json.Deterministic(true))
+		if err != nil {
+			return err
+		}
+		updates[id] = string(data)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	query := fmt.Sprintf(`UPDATE saved_views SET canonical_state = %s,
+		revision = revision + 1, updated_at = %s WHERE id = ?`, s.dialect.JSONBindExpr(), s.dialect.Now())
+	for id, data := range updates {
+		if _, err := tx.ExecContext(ctx, query, data, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}

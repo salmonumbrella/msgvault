@@ -6931,7 +6931,8 @@ source.
 ## merge-account
 
 Move one source's archived messages into a compatible destination and retire
-the original source.
+the original source. Saved views that filter by the retired account now use
+the destination account.
 
 ```bash
 msgvault merge-account --from historical-alias --into live-account --dry-run --json

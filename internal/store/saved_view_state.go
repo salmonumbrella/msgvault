@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.kenn.io/msgvault/internal/explorecatalog"
@@ -159,4 +160,47 @@ func validateSavedViewFilter(filter SavedViewFilter) error {
 
 func isJSONNull(value []byte) bool {
 	return bytes.Equal(bytes.TrimSpace(value), []byte("null"))
+}
+
+func (filter *SavedViewFilter) mergeSource(from, into int64) bool {
+	dimension := SavedViewFilterDimension(filter.Field)
+	changed := false
+	for i, value := range filter.Values {
+		switch dimension {
+		case explorecatalog.FilterSource, explorecatalog.FilterIdentity:
+			if dimension == explorecatalog.FilterIdentity && i > 0 {
+				return changed
+			}
+			id, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || id != from {
+				continue
+			}
+			filter.Values[i] = strconv.FormatInt(into, 10)
+			changed = true
+		case explorecatalog.FilterAccount:
+			id, address, unattributed, err := ParseVirtualAccountKey(value)
+			if err != nil || id != from {
+				continue
+			}
+			if unattributed {
+				filter.Values[i] = VirtualUnattributedKey(into)
+			} else {
+				filter.Values[i] = VirtualIdentityKey(into, address)
+			}
+			changed = true
+		}
+	}
+	if changed && dimension == explorecatalog.FilterSource {
+		seen := make(map[int64]bool)
+		filter.Values = slices.DeleteFunc(filter.Values, func(value string) bool {
+			id, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				return false
+			}
+			duplicate := seen[id]
+			seen[id] = true
+			return duplicate
+		})
+	}
+	return changed
 }

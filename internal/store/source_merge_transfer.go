@@ -241,6 +241,9 @@ func (s *Store) applySourceMergePlan(ctx context.Context, tx *loggedTx, from, in
 	if err := s.refreshSourceCalendarEventsTx(ctx, tx, into); err != nil {
 		return err
 	}
+	if err := s.mergeSavedViewSources(ctx, tx, from, into); err != nil {
+		return fmt.Errorf("merge saved view sources: %w", err)
+	}
 	// Source-local receipts, sync runs, cursors, re-anchor markers, import receipts
 	// and Beeper media endpoint records remain on the retired source for audit.
 	for _, statement := range []string{
