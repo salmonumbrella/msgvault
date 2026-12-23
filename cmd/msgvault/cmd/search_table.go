@@ -33,8 +33,6 @@ func normalizeSearchTableText(text string) string {
 type searchTableCell struct {
 	text   string
 	marker string
-	// id marks a chat ID, which is cut only when other text is down to its headers.
-	id bool
 }
 
 func (c searchTableCell) display(width int) string {
@@ -115,18 +113,7 @@ func writeSearchTable(out io.Writer, headers []string, rows [][]searchTableCell,
 		}
 		available := width - fixed
 		if chatIndex >= 0 {
-			idWidth := 0
-			for _, row := range rows {
-				if row[chatIndex].id {
-					idWidth = max(idWidth, ansi.StringWidth(row[chatIndex].text))
-				}
-			}
-			// What the other text columns leave when down to their headers.
-			spare := available - ansi.StringWidth(headers[2]+headers[3])
-			if snippetIndex >= 0 {
-				spare -= ansi.StringWidth(headers[snippetIndex])
-			}
-			widths[chatIndex] = max(4, min(widths[chatIndex], 30, available/4), min(idWidth, spare))
+			widths[chatIndex] = min(widths[chatIndex], 30, max(8, available/4))
 			available -= widths[chatIndex]
 		}
 		if snippetIndex < 0 {

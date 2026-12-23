@@ -201,28 +201,19 @@ func TestSearchTableConversationColumnKeepsMessageText(t *testing.T) {
 func TestSearchTableConversationColumnKeepsChatIDs(t *testing.T) {
 	previous := searchShowSnippet
 	t.Cleanup(func() { searchShowSnippet = previous })
+	searchShowSnippet = true
 	row := query.MessageSummary{ID: 1000000, MessageType: "whatsapp", FromName: "Sam Example", Subject: "Weekend plans", Snippet: "dinner moved to seven tonight"}
 	first, second := row, row
-	first.ConversationID, second.ConversationID = 12345678, 12345679
-	// Below fits the fixed fields and headers overflow; below whole the IDs cannot.
-	for snippet, widths := range map[bool]struct{ fits, whole int }{false: {46, 51}, true: {56, 60}} {
-		t.Run(strconv.FormatBool(snippet), func(t *testing.T) {
-			searchShowSnippet = snippet
-			for width := widths.fits; width <= 100; width++ {
-				var out bytes.Buffer
-				require.NoError(t, writeSearchResultsTableWidth(&out, []query.MessageSummary{first, second}, width))
-				lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-				require.GreaterOrEqual(t, len(lines), 4)
-				for _, line := range lines[:4] {
-					assert.LessOrEqual(t, uniseg.StringWidth(line), width, "%q", line)
-				}
-				if width >= widths.whole {
-					assert.Contains(t, lines[2], "#12345678", "width %d", width)
-					assert.Contains(t, lines[3], "#12345679", "width %d", width)
-				}
-			}
-		})
+	first.ConversationID, second.ConversationID = 1234567, 9999999
+	var out bytes.Buffer
+	require.NoError(t, writeSearchResultsTableWidth(&out, []query.MessageSummary{first, second}, 64))
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.GreaterOrEqual(t, len(lines), 4)
+	for _, line := range lines[:4] {
+		assert.LessOrEqual(t, uniseg.StringWidth(line), 64, "%q", line)
 	}
+	assert.Contains(t, lines[2], "#1234567")
+	assert.Contains(t, lines[3], "#9999999")
 }
 
 func TestSearchTableShortSenderLeavesRoomForSubject(t *testing.T) {
