@@ -2950,6 +2950,12 @@ routes. These owner-only `GET` routes require API schema 3.20.0 or newer;
 delegated agent tokens cannot call them. Each request reads one archive
 snapshot without making provider calls or changing identities.
 
+`GET /api/v1/people/lookup?address=alex@example.test` returns matching saved
+people or, if none match, unbound participants. Start phone numbers with `+` or `00`
+followed by the country code. Encode `+` as `%2B`. This lookup requires API schema 5.119.0 or newer.
+It returns `{"matches":[]}` for no match and HTTP 400 for a missing, repeated
+or invalid address.
+
 `GET /api/v1/people/contact-candidates?query=Avery%20Example` searches saved
 names, current structured names, and display names of explicitly bound
 participants, excluding names that appear only in message headers. Every

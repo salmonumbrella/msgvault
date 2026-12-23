@@ -48,6 +48,17 @@ interchangeable. Promoting an observed person creates a profile from it. You can
 also create a profile directly or import one from a subscribed CardDAV address
 book.
 
+## Find someone by email or phone
+
+If someone emailed you once, run
+`msgvault person lookup --address alex@example.test` before creating a
+profile. Start phone numbers with `+` or `00` followed by the country code, as in
+`--address +12025550123`.
+
+Use the saved person ID if one appears. Otherwise, check the participant
+names and run `msgvault person promote <participant-id>` with the ID you
+recognize. Lookup alone leaves the archive unchanged.
+
 ## Create a person
 
 You can create a profile from the CLI for someone you have never messaged:

@@ -307,6 +307,7 @@ import type {
   ListTextConversationMessagesPathParameters,
   ListTextConversationsParams,
   LocalEmbeddingsStatus,
+  LookupPersonParams,
   LoopDecisionResponse,
   LoopListResponse,
   MCPCapabilities,
@@ -404,6 +405,7 @@ import type {
   PersonFactPinsResponse,
   PersonIdentitiesResponse,
   PersonInboxResponse,
+  PersonLookupResult,
   PersonMatchConsentDecisionRequest,
   PersonMatchConsentDecisionResponse,
   PersonMatchJudgmentHistoryResponse,
@@ -3354,6 +3356,18 @@ export const listDirectoryPeople = (
 ) => {
   return orvalFetch<DirectoryPeopleResponse>(
     { url: `/api/v1/people/directory`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * @summary Find saved people or unbound participants by exact email or phone
+ */
+export const lookupPerson = (
+  params: LookupPersonParams,
+  options?: SecondParameter<typeof orvalFetch<PersonLookupResult>>,
+) => {
+  return orvalFetch<PersonLookupResult>(
+    { url: `/api/v1/people/lookup`, method: "GET", params },
     options,
   );
 };

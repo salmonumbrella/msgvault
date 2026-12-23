@@ -372,6 +372,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `list_saved_views` | read | — | owner-only |
 | `list_source_status` | read | — | owner-only |
 | `list_thread` | read | — | message.read |
+| `lookup_person` | read | — | owner-only |
 | `msgvault_skills` | read | — | guidance-only |
 | `prepare_kata_evidence` | read | — | owner-only |
 | `preview_carddav_publication` | read | — | owner-only |

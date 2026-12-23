@@ -5097,6 +5097,7 @@ msgvault person create --name <name> [flags]
 msgvault person create --github <login> [--json] [--if-exists error|return]
 msgvault person promote <participant-id>
 msgvault person list [--json]
+msgvault person lookup --address <email|phone> [--json]
 msgvault person directory [flags]
 msgvault person get <person-id> [--json]
 msgvault person get --vcard-uid <uid> [--json]
@@ -5311,6 +5312,23 @@ current archive state, and surrounding text, up to 10 passages at a time; pass
 request shapes and limits.
 
 ---
+
+## person lookup
+
+Find an exact email address or international phone number on the selected
+daemon. Start phone numbers with `+` or `00` followed by the country code.
+This read skips the analytics cache.
+
+```bash
+msgvault person lookup --address alex@example.test
+msgvault person lookup --address '+1 (202) 555-0123' --json
+```
+
+The result lists all matching saved people. If there are none, it lists
+matching participants instead. A single participant comes with a suggested
+`person promote` command. No match succeeds with an empty `matches` array
+in JSON. Each row has either `person_id` or `participant_id` and an optional
+`display_name`.
 
 ## person directory
 

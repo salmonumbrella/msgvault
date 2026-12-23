@@ -8,6 +8,10 @@ import (
 
 var _ api.ContactRouteStore = (*storeAPIAdapter)(nil)
 
+func (a *storeAPIAdapter) LookupPersonContext(ctx context.Context, address string) (*store.PersonLookupResult, error) {
+	return a.store.LookupPersonContext(ctx, address)
+}
+
 func (a *storeAPIAdapter) FindContactCandidatesContext(ctx context.Context, q store.ContactCandidateQuery) (*store.ContactCandidatePage, error) {
 	return a.store.FindContactCandidatesContext(ctx, q)
 }

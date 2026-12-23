@@ -52,6 +52,7 @@ func TestMCPCapabilitiesRequiresOwner(t *testing.T) {
 	assertions.Equal(http.MethodGet, routes["listSourceStatus"].Method)
 	assertions.Contains(routes["listSourceStatus"].QueryParameters, "source_type")
 	for _, tc := range []struct{ id, path string }{
+		{"lookupPerson", "/api/v1/people/lookup"},
 		{"getOperationStatus", "/api/v1/operations/status"},
 		{"listOperationRuns", "/api/v1/operations/runs"},
 		{"getOperationRun", "/api/v1/operations/runs/{id}"},

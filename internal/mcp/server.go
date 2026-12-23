@@ -78,6 +78,7 @@ const (
 	ToolGetPersonAgenda           = "get_person_agenda"
 	ToolPreviewPersonTiers        = "preview_person_tiers"
 	ToolExplainPersonTier         = "explain_person_tier"
+	ToolLookupPerson              = "lookup_person"
 	ToolFindContactCandidates     = "find_contact_candidates"
 	ToolGetEmailFamily            = "get_email_family"
 	ToolGetPersonMessagingRoutes  = "get_person_messaging_routes"
@@ -159,6 +160,7 @@ type ServeOptions struct {
 	PersonTierBackend      PersonTierBackend
 	Kata                   KataBackend
 	ContactRoutesBackend   ContactRoutesBackend
+	PersonLookup           bool
 	EmailFamilyBackend     EmailFamilyBackend
 	// KataLookup enables issue lookup and context reads.
 	KataLookup                bool

@@ -1080,6 +1080,15 @@ func (l ListDirectoryPeopleQuery) Validate() error {
 	return errors
 }
 
+type LookupPersonQuery struct {
+	// Address Email address or international phone number
+	Address string `json:"address" validate:"required"`
+}
+
+func (l LookupPersonQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
+}
+
 type GetPersonMessagingRoutesQuery struct {
 	// PersonUID Canonical or retired person UID. Tombstones return 410; unknown UIDs return 404.
 	PersonUID string `json:"person_uid" validate:"required"`

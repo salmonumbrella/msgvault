@@ -41,11 +41,11 @@ type PersonRecentMeetings struct {
 }
 
 // PersonEmailMatchCandidate is a saved person or unbound participant cluster
-// matching an email address.
+// matching an email address or phone number.
 type PersonEmailMatchCandidate struct {
-	PersonID      int64
-	ParticipantID int64
-	DisplayName   string
+	PersonID      int64  `json:"person_id,omitempty,omitzero"`
+	ParticipantID int64  `json:"participant_id,omitempty,omitzero"`
+	DisplayName   string `json:"display_name,omitempty"`
 }
 
 // PersonEmailMatches holds deduplicated saved people and unbound participant
@@ -68,13 +68,43 @@ func (s *Store) ResolveEmailMatchesContext(ctx context.Context, email string) (P
 	if err != nil {
 		return PersonEmailMatches{}, fmt.Errorf("normalize email: %w", err)
 	}
-	points := []personCreateContactPoint{{
+	return s.resolveContactMatches(ctx, personCreateContactPoint{
 		kind:       ContactAddressEmail,
 		value:      email,
 		normalized: normalized,
-	}}
+	}, 6)
+}
+
+type PersonLookupResult struct {
+	Matches []PersonEmailMatchCandidate `json:"matches"`
+}
+
+func (s *Store) LookupPersonContext(ctx context.Context, address string) (*PersonLookupResult, error) {
+	address = strings.TrimSpace(address)
+	kind := ContactAddressPhone
+	if strings.Contains(address, "@") {
+		kind = ContactAddressEmail
+	} else if (!strings.HasPrefix(address, "+") && !strings.HasPrefix(address, "00")) ||
+		strings.Trim(address, "0123456789+ -.()") != "" {
+		return nil, ErrInvalidContactLookup
+	}
+	point, err := newPersonCreateContactPoint(kind, PersonCreateContact{Value: address})
+	if err != nil {
+		return nil, ErrInvalidContactLookup
+	}
+	result, err := s.resolveContactMatches(ctx, point, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &PersonLookupResult{Matches: result.Candidates}, nil
+}
+
+// A positive limit is for card disambiguation. Exact lookup names every
+// match and only falls back to participants when no saved person matches.
+func (s *Store) resolveContactMatches(ctx context.Context, point personCreateContactPoint, limit int) (PersonEmailMatches, error) {
+	points := []personCreateContactPoint{point}
 	var result PersonEmailMatches
-	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
+	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		formatted, err := s.loadServiceFormattedContactOwnersTx(ctx, tx, points)
 		if err != nil {
 			return err
@@ -85,11 +115,16 @@ func (s *Store) ResolveEmailMatchesContext(ctx context.Context, email string) (P
 		}
 		result.PersonIDs = slices.Sorted(maps.Keys(matches.people))
 		result.ParticipantIDs = slices.Sorted(maps.Keys(matches.participants))
-		if len(result.PersonIDs)+len(result.ParticipantIDs) <= 1 {
+		if limit == 0 {
+			result.Candidates = []PersonEmailMatchCandidate{}
+			if len(result.PersonIDs) > 0 {
+				result.ParticipantIDs = nil
+			}
+		} else if len(result.PersonIDs)+len(result.ParticipantIDs) <= 1 {
 			return nil
 		}
 		for _, id := range result.PersonIDs {
-			if len(result.Candidates) == 6 {
+			if limit > 0 && len(result.Candidates) == limit {
 				break
 			}
 			var name string
@@ -102,16 +137,16 @@ func (s *Store) ResolveEmailMatchesContext(ctx context.Context, email string) (P
 			})
 		}
 		for _, id := range result.ParticipantIDs {
-			if len(result.Candidates) == 6 {
+			if limit > 0 && len(result.Candidates) == limit {
 				break
 			}
-			var name string
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(display_name, '') FROM participants WHERE id = ?`, id).Scan(&name); err != nil {
+			name, err := observedPersonDisplayNameTx(ctx, tx, matches.participants[id])
+			if err != nil {
 				return fmt.Errorf("load matched participant name %d: %w", id, err)
 			}
 			result.Candidates = append(result.Candidates, PersonEmailMatchCandidate{
 				ParticipantID: id,
-				DisplayName:   name,
+				DisplayName:   derefString(name),
 			})
 		}
 		return nil
