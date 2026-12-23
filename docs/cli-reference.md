@@ -6981,8 +6981,7 @@ source.
 ## merge-account
 
 Move one source's archived messages into a compatible destination and retire
-the original source. Saved views that filter by the retired account now use
-the destination account.
+the original source.
 
 ```bash
 msgvault merge-account --from historical-alias --into live-account --dry-run --json
@@ -7023,6 +7022,12 @@ payload fingerprint; ambiguous matches stay visible and appear in
 `ambiguous_matches`. Original message bodies, raw payloads, attachments,
 deletions, and provider receipts remain intact as evidence, though historical
 attachments cannot fetch from the destination's provider endpoints.
+
+Saved views that filter by the retired account now filter by the destination,
+so they also show the destination's own mail. A view for a single address on
+the retired account stays limited to that address. It can leave out messages
+that nothing ties to that address, such as some mailing-list or Bcc mail.
+Those messages count under the destination's address.
 
 The daemon recalculates conversation counts and previews, identity direction,
 and derived-data revisions, and invalidates embeddings for rebuilding. Provider cursors, checkpoints, and completed sync runs stay on the

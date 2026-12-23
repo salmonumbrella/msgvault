@@ -205,21 +205,8 @@ func validateSavedViewInput(input SavedViewInput) (SavedViewInput, error) {
 		return SavedViewInput{}, fmt.Errorf("%w: got %d, support 1 through %d",
 			ErrSavedViewUnsupportedSchemaVersion, input.SchemaVersion, CurrentSavedViewSchemaVersion)
 	}
-	trimmedState := bytes.TrimSpace(input.CanonicalState)
-	if err := ValidateSavedViewStateJSON(trimmedState); err != nil {
-		return SavedViewInput{}, err
-	}
-
-	decoder := jsontext.NewDecoder(bytes.NewReader(trimmedState), json.RejectUnknownMembers(true), jsonexact.PreserveNumbers)
-
-	var envelope SavedViewStateEnvelope
-	if err := json.UnmarshalDecode(decoder, &envelope); err != nil {
-		return SavedViewInput{}, fmt.Errorf("%w: %w", ErrSavedViewInvalidState, err)
-	}
-	if err := json.UnmarshalDecode(decoder, &struct{}{}); !errors.Is(err, io.EOF) {
-		return SavedViewInput{}, fmt.Errorf("%w: canonical state must contain one JSON object", ErrSavedViewInvalidState)
-	}
-	if err := ValidateSavedViewState(envelope); err != nil {
+	envelope, err := decodeSavedViewState(input.CanonicalState)
+	if err != nil {
 		return SavedViewInput{}, err
 	}
 	canonical, err := json.Marshal(envelope, json.Deterministic(true))
@@ -228,6 +215,27 @@ func validateSavedViewInput(input SavedViewInput) (SavedViewInput, error) {
 	}
 	input.CanonicalState = canonical
 	return input, nil
+}
+
+func decodeSavedViewState(raw []byte) (SavedViewStateEnvelope, error) {
+	trimmedState := bytes.TrimSpace(raw)
+	if err := ValidateSavedViewStateJSON(trimmedState); err != nil {
+		return SavedViewStateEnvelope{}, err
+	}
+
+	decoder := jsontext.NewDecoder(bytes.NewReader(trimmedState), json.RejectUnknownMembers(true), jsonexact.PreserveNumbers)
+
+	var envelope SavedViewStateEnvelope
+	if err := json.UnmarshalDecode(decoder, &envelope); err != nil {
+		return SavedViewStateEnvelope{}, fmt.Errorf("%w: %w", ErrSavedViewInvalidState, err)
+	}
+	if err := json.UnmarshalDecode(decoder, &struct{}{}); !errors.Is(err, io.EOF) {
+		return SavedViewStateEnvelope{}, fmt.Errorf("%w: canonical state must contain one JSON object", ErrSavedViewInvalidState)
+	}
+	if err := ValidateSavedViewState(envelope); err != nil {
+		return SavedViewStateEnvelope{}, err
+	}
+	return envelope, nil
 }
 
 func scanSavedView(row scanner) (*SavedView, error) {
@@ -265,8 +273,8 @@ func (s *Store) mergeSavedViewSources(ctx context.Context, tx *loggedTx, from, i
 		if err := rows.Scan(&id, &raw); err != nil {
 			return err
 		}
-		var state SavedViewStateEnvelope
-		if ValidateSavedViewStateJSON(raw) != nil || json.Unmarshal(raw, &state, json.RejectUnknownMembers(true)) != nil || ValidateSavedViewState(state) != nil {
+		state, err := decodeSavedViewState(raw)
+		if err != nil {
 			continue
 		}
 		changed := false

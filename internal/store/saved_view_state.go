@@ -166,6 +166,7 @@ func (filter *SavedViewFilter) mergeSource(from, into int64) bool {
 	dimension := SavedViewFilterDimension(filter.Field)
 	changed := false
 	for i, value := range filter.Values {
+		value = strings.TrimSpace(value)
 		switch dimension {
 		case explorecatalog.FilterSource, explorecatalog.FilterIdentity:
 			if dimension == explorecatalog.FilterIdentity && i > 0 {
@@ -191,16 +192,8 @@ func (filter *SavedViewFilter) mergeSource(from, into int64) bool {
 		}
 	}
 	if changed && dimension == explorecatalog.FilterSource {
-		seen := make(map[int64]bool)
-		filter.Values = slices.DeleteFunc(filter.Values, func(value string) bool {
-			id, err := strconv.ParseInt(value, 10, 64)
-			if err != nil {
-				return false
-			}
-			duplicate := seen[id]
-			seen[id] = true
-			return duplicate
-		})
+		slices.Sort(filter.Values)
+		filter.Values = slices.Compact(filter.Values)
 	}
 	return changed
 }

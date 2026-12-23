@@ -1211,9 +1211,9 @@ func TestMergeSourcesSavedViews(t *testing.T) {
 	messageID := emailMergeFixtureMessage(t, st, from.ID, "history-message", []string{"alice@example.test"}, true)
 
 	state := func(id int64) string {
-		return fmt.Sprintf(`{"query":"history","filters":[
+		return fmt.Sprintf(`{"query":"subject","filters":[
 			{"field":"source_id","operator":"eq","values":["%d"]},
-			{"field":"identity","operator":"in","values":["%d","alice@example.test","sender"]}
+			{"field":"identity","operator":"in","values":["%d","sender@example.test","sender"]}
 		],"inspector_pinned":false}`, id, id)
 	}
 	create := func(name, raw string) *store.SavedView {
@@ -1224,7 +1224,7 @@ func TestMergeSourcesSavedViews(t *testing.T) {
 	}
 	old := create("History", state(from.ID))
 	live := create("Live", state(into.ID))
-	both := create("Both", fmt.Sprintf(`{"filters":[{"field":"source","operator":"in","values":["0%d","+%d"]}]}`, from.ID, into.ID))
+	both := create("Both", fmt.Sprintf(`{"filters":[{"field":"source","operator":"in","values":[" %d ","%d"]}]}`, from.ID, into.ID))
 	account := func(value string) string {
 		return fmt.Sprintf(`{"filters":[{"field":"account","operator":"eq","values":["%s"]}]}`, value)
 	}
