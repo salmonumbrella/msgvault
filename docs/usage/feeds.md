@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-02"
+last_edited: "2026-12-22"
 title: RSS, Atom and JSON Feeds
 description: Follow feeds and keep every item msgvault has seen, searchable next to your mail and chats.
 ---
@@ -69,7 +69,7 @@ msgvault search "release notes" --message-type feed_item
 | Item part | Where it goes |
 |---|---|
 | Title | The message subject; if the item has no title or text, its link becomes the subject |
-| Content, or the summary when there is none | The message body. HTML is kept, with a plain-text form for search and previews; plain text, such as JSON Feed `content_text` or Atom text content, is kept as text |
+| Content, or the summary when there is none | The message body. HTML is kept, with a plain-text form for search and previews; plain text, such as JSON Feed `content_text` or Atom text content, is kept as text. When a JSON Feed item has both `content_html` and `content_text`, the HTML is kept and `content_text` is its plain-text form, so search does not match words that appear only in the HTML |
 | Link | The end of the body; relative links and images in the HTML are made absolute. For a JSON Feed item with an `id` and no `url`, title, or text, msgvault uses `external_url` |
 | Published time, else updated time | The message date; an item without one is dated when first seen |
 | Categories, enclosures, and image | The message's metadata |
