@@ -498,7 +498,7 @@ func (s *Store) meetingAutomaticRecord(ctx context.Context, ref MeetingLinkRef, 
 	}
 	for _, o := range uniqueMeetingOccurrences(copies) {
 		url := o.row.Event.JoinURL
-		if url != "" && !o.Start.IsZero() && !o.End.IsZero() && o.Status != calendarCancelledStatus {
+		if url != "" && !o.Start.IsZero() && !o.End.IsZero() {
 			ids, err := s.overlappingNotes(ctx, o, canonicalMeetingKey("teams_join_url", "", url, nil).text(), *budget)
 			if err != nil {
 				return record, err
@@ -573,7 +573,7 @@ func sameMeetingOccurrence(a, b CalendarOccurrence) bool {
 // A shared join URL identifies a room. Only the call interval can narrow it to one occurrence.
 func (s *Store) teamsOccurrence(ctx context.Context, id int64, url string, budget *int, warnings *[]CalendarUnexpandable) (CalendarOccurrence, error) {
 	var match CalendarOccurrence
-	members, err := s.suggestionMembers(ctx, []int64{id})
+	members, err := s.meetingIntervals(ctx, []int64{id}, false)
 	if err != nil || len(members) == 0 {
 		return match, err
 	}
@@ -594,6 +594,9 @@ func (s *Store) teamsOccurrence(ctx context.Context, id int64, url string, budge
 	ambiguous := false
 	err = windows.expand(ctx, s, budget, func(page CalendarOccurrencePage) {
 		*warnings = append(*warnings, page.Unexpandable...)
+		if len(page.Unexpandable) > 0 {
+			ambiguous = true
+		}
 		for _, o := range page.Occurrences {
 			if o.row.Event.JoinURL != url || meetingOverlap(call, o) <= 0 {
 				continue

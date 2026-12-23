@@ -982,6 +982,7 @@ func TestTeamsOccurrenceCases(t *testing.T) {
 		{"no overlap", graphWeekly, "", teamsRaw, at.Add(time.Hour), 0},
 		{"cancelled", strings.Replace(graphWeekly, `"id"`, `"isCancelled":true,"id"`, 1), "", teamsRaw, at, 0},
 		{"two weeks", graphWeekly, "", strings.Replace(teamsRaw, "900", "700000", 1), at.AddDate(0, 0, -7), 0},
+		{"unexpandable series", graphWeekly, strings.Replace(other, `"range":{`, `"range":{"recurrenceTimeZone":"Unknown/Zone",`, 1), teamsRaw, at, 0},
 		{"two UIDs", graphWeekly, other, teamsRaw, at, 0},
 		{"no UIDs", noUID, strings.Replace(noUID, `"weekly"`, `"other"`, 1), teamsRaw, at, 0},
 		{"two copies", graphWeekly, graphWeekly, teamsRaw, at, 2},
@@ -1004,7 +1005,7 @@ func TestTeamsOccurrenceCases(t *testing.T) {
 			record, err := st.MeetingRecordContext(t.Context(), msg)
 			require.NoError(t, err)
 			assert.Len(t, record.Links, tc.links)
-			if tc.name == "two UIDs" {
+			if tc.name == "two UIDs" || tc.name == "unexpandable series" {
 				evt := MeetingLinkRef{Kind: "evt", MessageID: event, Identity: occurrenceIdentity(t, "20270321T100000Z")}
 				record, err = st.MeetingRecordContext(t.Context(), evt)
 				require.NoError(t, err)
