@@ -1727,7 +1727,7 @@ func (e *DuckDBEngine) Aggregate(ctx context.Context, groupBy ViewType, opts Agg
 		return nil, err
 	}
 	var undated []AggregateRow
-	if e.sqliteEngine != nil && (groupBy == ViewSenders || groupBy == ViewDomains) &&
+	if opts.IncludeUndated && e.sqliteEngine != nil && (groupBy == ViewSenders || groupBy == ViewDomains) &&
 		opts.After == nil && opts.Before == nil && opts.SearchQuery == "" {
 		undated, err = e.sqliteEngine.undatedAggregate(ctx, groupBy, opts)
 		if err != nil {

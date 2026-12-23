@@ -685,6 +685,7 @@ func (e *Engine) Aggregate(ctx context.Context, groupBy query.ViewType, opts que
 				SourceIds:       copyInt64sPreserveNil(opts.SourceIDs),
 				AttachmentsOnly: optionalBool(opts.WithAttachmentsOnly),
 				HideDeleted:     optionalBool(opts.HideDeletedFromSource),
+				IncludeUndated:  optionalBool(opts.IncludeUndated),
 				SearchQuery:     optionalString(opts.SearchQuery),
 				AccountScopes:   encodedAccountScopes(opts.AccountScopes),
 				After:           optionalTimeRFC3339(opts.After),

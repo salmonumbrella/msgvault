@@ -235,6 +235,8 @@ The API publishes its generated OpenAPI contract at `/openapi.json`.
 opening an archive. OpenAPI `info.version` is the **API schema version**;
 it is separate from the binary release version. The current schema is **5.88.0**.
 
+Schema 5.123.0 adds `include_undated=true` to `GET /api/v1/aggregates`. Cached sender and domain lists count undated mail only when you set this option and omit `after`, `before`, and `search_query`. Live SQL already counts undated mail without a date range.
+
 Schema 5.118.0 adds `needs_sign_in` to source status and `POST /api/v1/mail-sign-in/reconnect` and `POST /api/v1/mail-sign-in/callback`, which [reconnect a Gmail source](#mail-sign-in).
 
 Schema 5.88.0 adds `person_id`, `cadence`, and `last_contact_channel` to ranked

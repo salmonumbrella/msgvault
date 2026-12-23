@@ -6506,6 +6506,27 @@ func TestDeepBodySearchRejectsUnsupportedFilterParams(t *testing.T) {
 	}
 }
 
+func TestDaemonAdapterIncludeUndatedReachesAggregate(t *testing.T) {
+	t.Parallel()
+	engine := &querytest.MockEngine{
+		AggregateFunc: func(_ context.Context, _ query.ViewType, opts query.AggregateOptions) ([]query.AggregateRow, error) {
+			assert.True(t, opts.IncludeUndated)
+			return nil, nil
+		},
+	}
+	daemon := httptest.NewServer(newTestServerWithEngine(t, engine).Router())
+	t.Cleanup(daemon.Close)
+	client, err := daemonclient.New(daemonclient.Config{
+		URL: daemon.URL, AllowInsecure: true, HTTPClient: daemon.Client(),
+	})
+	require.NoError(t, err)
+
+	_, err = daemonclient.NewEngineAdapter(client).Aggregate(t.Context(), query.ViewSenders, query.AggregateOptions{
+		IncludeUndated: true,
+	})
+	require.NoError(t, err)
+}
+
 func TestDaemonAdapterListIDScopeReachesServerQueryEngine(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)

@@ -380,6 +380,9 @@ type AggregateOptions struct {
 	WithAttachmentsOnly   bool
 	HideDeletedFromSource bool
 
+	// IncludeUndated adds undated mail to cached sender and domain lists. Live SQL already counts it.
+	IncludeUndated bool
+
 	// Text search filter (filters aggregates to only include messages matching search)
 	SearchQuery string
 }

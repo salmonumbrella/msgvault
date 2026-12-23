@@ -26,6 +26,7 @@ func runAggregateListCommand(
 	}
 	defer cleanup()
 
+	opts.IncludeUndated = true
 	results, err := engine.Aggregate(cmd.Context(), view, opts)
 	if err != nil {
 		return query.HintRepairEncoding(fmt.Errorf("aggregate by %s: %w", errorLabel, err))

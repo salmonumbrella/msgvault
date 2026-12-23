@@ -1134,6 +1134,7 @@ func rawRouteParameters(operationID string) []*huma.Param {
 	case "getAggregates":
 		return append([]*huma.Param{
 			queryStringParam("view_type", "Aggregate view type", false),
+			queryBooleanParam("include_undated", "Count undated mail in cached sender and domain lists without a date range or search query"),
 		}, aggregateOptionParams()...)
 	case "getSubAggregates":
 		// Aggregate params first so the sort/limit docs reflect

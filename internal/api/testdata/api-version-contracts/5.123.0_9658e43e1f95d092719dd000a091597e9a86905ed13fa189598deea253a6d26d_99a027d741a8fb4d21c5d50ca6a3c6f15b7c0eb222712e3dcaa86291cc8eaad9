@@ -1,0 +1,1 @@
+Allow cached sender and domain aggregates to include undated mail with include_undated=true.

@@ -19588,7 +19588,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.122.0
+  version: 5.123.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:
@@ -19846,6 +19846,11 @@ paths:
           name: view_type
           schema:
             type: string
+        - description: Count undated mail in cached sender and domain lists without a date range or search query
+          in: query
+          name: include_undated
+          schema:
+            type: boolean
         - description: JSON list of account scopes that intersect, for structured clients
           in: query
           name: account_scopes

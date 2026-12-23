@@ -3342,6 +3342,7 @@ func parseAggregateOptions(r *http.Request) (query.AggregateOptions, error) {
 	if r.URL.Query().Get("attachments_only") == "true" {
 		opts.WithAttachmentsOnly = true
 	}
+	opts.IncludeUndated = r.URL.Query().Get("include_undated") == "true"
 	if r.URL.Query().Get("hide_deleted") == "true" {
 		opts.HideDeletedFromSource = true
 	}
