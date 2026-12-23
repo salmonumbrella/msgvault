@@ -756,17 +756,6 @@ func (e *SQLiteEngine) undatedAggregate(ctx context.Context, groupBy ViewType, o
 	return e.aggregate(ctx, groupBy, opts, undatedMessages)
 }
 
-func (e *SQLiteEngine) hasUndated(ctx context.Context, filter MessageFilter) (bool, error) {
-	joins, conditions, args := e.buildFilterJoinsAndConditions(filter)
-	conditions, args = appendIDFilter(conditions, args, "m.source_id", nil, sourcescope.IDs(ctx))
-	conditions, args = e.appendIncomingScope(ctx, conditions, args)
-	conditions = append(conditions, undatedMessages)
-	query := "SELECT EXISTS (SELECT 1 FROM messages m " + joins + " WHERE " + strings.Join(conditions, " AND ") + ")"
-	var found bool
-	err := e.queryRowContext(ctx, query, args...).Scan(&found)
-	return found, err
-}
-
 func (e *SQLiteEngine) aggregate(ctx context.Context, groupBy ViewType, opts AggregateOptions, extra ...string) ([]AggregateRow, error) {
 	conditions, args := optsToFilterConditions(e.dialect, opts, "m.")
 	conditions = append(conditions, extra...)

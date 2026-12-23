@@ -221,23 +221,16 @@ func TestImportEMLUndatedLists(t *testing.T) {
 			assert.Equal(t, int64(1), row.Count)
 		}
 
-		for _, opts := range []query.AggregateOptions{{After: &after}, {Before: &before}, {SearchQuery: "example"}} {
+		rows, err = engine.Aggregate(ctx, view, query.AggregateOptions{SearchQuery: "b.example"})
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Contains(t, rows[0].Key, "b.example")
+
+		for _, opts := range []query.AggregateOptions{{After: &after}, {Before: &before}, {SearchQuery: "after:2023-01-01"}} {
 			rows, err := engine.Aggregate(ctx, view, opts)
 			require.NoError(t, err)
 			require.Len(t, rows, 1)
 			assert.Equal(t, int64(1), rows[0].Count)
 		}
-	}
-
-	for _, filter := range []query.MessageFilter{{Sender: "bob@b.example"}, {Domain: "b.example"}} {
-		messages, err := engine.ListMessages(ctx, filter)
-		require.NoError(t, err)
-		require.Len(t, messages, 1)
-		assert.Equal(t, "bob@b.example", messages[0].FromEmail)
-
-		filter.After = &after
-		messages, err = engine.ListMessages(ctx, filter)
-		require.NoError(t, err)
-		assert.Empty(t, messages)
 	}
 }

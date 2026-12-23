@@ -1660,18 +1660,24 @@ func (e *DuckDBEngine) runAggregation(ctx context.Context, def aggViewDef, where
 	`, def.keyExpr, def.joinClause, fullWhere, groupExpr)
 
 	if len(undated) > 0 {
-		values := make([]string, len(undated))
+		// Bind one array per column so the SQL stays fixed even for large imports.
+		keys := make([]string, len(undated))
+		counts, sizes := make([]int64, len(undated)), make([]int64, len(undated))
+		attSizes, attCounts := make([]int64, len(undated)), make([]int64, len(undated))
 		for i, row := range undated {
-			values[i] = "(?, ?, ?, ?, ?)"
-			args = append(args, row.Key, row.Count, row.TotalSize, row.AttachmentSize, row.AttachmentCount)
+			keys[i], counts[i], sizes[i] = row.Key, row.Count, row.TotalSize
+			attSizes[i], attCounts[i] = row.AttachmentSize, row.AttachmentCount
 		}
+		args = append(args, keys, counts, sizes, attSizes, attCounts)
 		grouped = fmt.Sprintf(`
 			SELECT key, SUM(count)::BIGINT AS count, SUM(total_size)::BIGINT AS total_size,
 				SUM(attachment_size)::BIGINT AS attachment_size,
 				SUM(attachment_count)::BIGINT AS attachment_count
-			FROM (%s UNION ALL VALUES %s)
+			FROM (%s UNION ALL
+				SELECT UNNEST(?::VARCHAR[]), UNNEST(?::BIGINT[]), UNNEST(?::BIGINT[]),
+					UNNEST(?::BIGINT[]), UNNEST(?::BIGINT[]))
 			GROUP BY key
-		`, grouped, strings.Join(values, ", "))
+		`, grouped)
 	}
 
 	query := fmt.Sprintf(`
@@ -1722,7 +1728,7 @@ func (e *DuckDBEngine) Aggregate(ctx context.Context, groupBy ViewType, opts Agg
 	}
 	var undated []AggregateRow
 	if e.sqliteEngine != nil && (groupBy == ViewSenders || groupBy == ViewDomains) &&
-		opts.After == nil && opts.Before == nil && strings.TrimSpace(opts.SearchQuery) == "" {
+		opts.After == nil && opts.Before == nil {
 		undated, err = e.sqliteEngine.undatedAggregate(ctx, groupBy, opts)
 		if err != nil {
 			return nil, err
@@ -2226,17 +2232,6 @@ func (e *DuckDBEngine) ListMessages(ctx context.Context, filter MessageFilter) (
 		return nil, err
 	}
 	defer release()
-
-	if e.sqliteEngine != nil && (filter.Sender != "" || filter.Domain != "") &&
-		filter.After == nil && filter.Before == nil && filter.TimeRange.Period == "" {
-		found, err := e.sqliteEngine.hasUndated(ctx, filter)
-		if err != nil {
-			return nil, err
-		}
-		if found {
-			return e.sqliteEngine.ListMessages(ctx, filter)
-		}
-	}
 
 	where, args := e.buildFilterConditions(filter)
 
