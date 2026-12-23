@@ -55,7 +55,7 @@ model provider. Run the command yourself first to see what it shares.`,
 		}
 		briefing, err := cmd.Flags().GetBool("briefing")
 		if err != nil {
-			return err
+			return fmt.Errorf("read --briefing flag: %w", err)
 		}
 		return runSkillsInstall(cmd.OutOrStdout(), agents, dir, force, briefing)
 	},
@@ -68,8 +68,8 @@ var skillsUninstallCmd = &cobra.Command{
 'msgvault skills install'. Skill files without the msgvault generation
 marker are left untouched.
 
-This also removes the session-start hook added by --briefing. Hooks you
-wrote yourself stay. With --dir, only skill files are removed.`,
+This also removes the session-start hook that --briefing added or took
+over. With --dir, only skill files are removed.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		agents, err := cmd.Flags().GetStringSlice("agent")

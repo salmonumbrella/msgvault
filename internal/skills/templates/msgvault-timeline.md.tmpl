@@ -19,9 +19,12 @@ msgvault timeline --with alice@example.com # one person's history
 msgvault timeline --around msg:42          # what surrounded a message
 ```
 
-Read the default Markdown here; you don't need `--json`. `--with` also takes
-`person:7` or an exact name. If a name matches several people, the command
-fails and lists a reference for each; retry with the right one.
+`timeline` is the exception to the `--json` rule above: its default Markdown is
+the compact form. Add `--json` only when you need transcript IDs.
+
+`--with` also takes `person:7` or an exact name. If a name matches several
+people, the command fails and lists a reference for each; retry with the right
+one.
 
 ## Read the output
 

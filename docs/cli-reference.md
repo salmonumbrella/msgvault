@@ -52,7 +52,7 @@ msgvault timeline --around msg:42 --before 5 --after 5
 
 | Flag | What it does |
 |---|---|
-| `--brief` | Print the default view in at most 6,144 bytes, for the [start of an agent session](guides/agent-skills.md#start-sessions-with-a-brief). Cannot be combined with the other flags in this table. |
+| `--brief` | Print the default view in at most 6,144 bytes, for the [start of an agent session](guides/agent-skills.md#start-sessions-with-a-brief). Shortens names that end in an email address or have five or more digits, and in `Call from` or `Call to` titles when the name is one word or has no letters. Previews, other titles, and notes appear as written. Cannot be combined with the other flags in this table. |
 | `--date YYYY-MM-DD` | One local date. |
 | `--from`, `--to YYYY-MM-DD` | Inclusive local date range (at most 31 days); pass both together. |
 | `--days N` | Days ending today (1–31; default 2 when no other date bound is set). |
@@ -6424,13 +6424,13 @@ files without msgvault's generation marker stay untouched unless you pass
 | Install flag | Description |
 |---|---|
 | `--agent claude` / `--agent codex` | Restrict installation to one or more detected agents; repeat or comma-separate values |
-| `--briefing` | Also add a session-start hook that runs `msgvault timeline --brief`, which [shares recent activity with your model provider](guides/agent-skills.md#start-sessions-with-a-brief). Cannot be combined with `--dir`. |
+| `--briefing` | Also add a session-start hook that runs `msgvault timeline --brief`, which [shares recent activity with your model provider](guides/agent-skills.md#start-sessions-with-a-brief). Cannot be combined with `--dir`, `--home`, `--config`, `--local`, or `--remote`. |
 | `--dir <path>` | Install into an explicit skill directory instead of detected agents |
 | `--force` | Overwrite skill files that no longer carry the msgvault generation marker |
 
 `skills uninstall` accepts `--agent` and `--dir` with the same targeting rules
 and deletes only generated copies that still carry the marker. Without `--dir`,
-it also removes the `--briefing` hook. See
+it also removes the hook that `--briefing` added or took over. See
 [Agent Skills](/docs/guides/agent-skills/) for the workflow and safety model.
 
 ---

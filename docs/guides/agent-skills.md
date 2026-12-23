@@ -70,13 +70,26 @@ In Codex, trust the hook with `/hooks` before it can run. The hook runs when a
 session starts, is cleared, or is compacted, but not when you resume one. It
 stops after 30 seconds, and that session starts without a brief.
 
-If you already wrote a different hook that runs `msgvault timeline --brief`, the
-installer keeps it, installs the skills, and reports an error.
+The hook command carries no archive flags, so `--briefing` cannot be combined
+with `--home`, `--config`, `--local`, or `--remote`. It also refuses `--dir`,
+which names a skills directory rather than an agent.
 
-A contact with no saved name appears as `Phone ending 0001` or
-`Address at example.com`. Saved names, message previews, meeting titles, and
-notes appear as written, shortened to 120 characters, and can include private
-details.
+If you already wrote a hook that runs `msgvault timeline --brief` with a
+different matcher or command, the installer keeps it, installs the skills, and
+reports an error. If your hook differs only in its timeout, `--briefing` takes
+it over and sets the timeout to 30 seconds.
+
+The brief shortens names by their shape, including names you saved:
+
+- A name that ends in an email address appears as `Address at example.com`.
+- Any other name with five or more digits appears as `Phone ending 0001`.
+
+The same rules apply to the name in a `Call from` or `Call to` meeting title,
+but only when that name is a single word or has no letters.
+
+Message subjects and previews, other meeting titles, and notes appear as
+written, cut to 120 characters. They can include phone numbers, addresses, and
+other private details.
 
 `msgvault skills uninstall` removes the skills and the hook, including a matching
 hook of yours that `--briefing` took over. It leaves your other hooks.
