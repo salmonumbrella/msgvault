@@ -1,10 +1,12 @@
 package cmd
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -336,7 +338,14 @@ func writeSearchResultsTable(out io.Writer, results []query.MessageSummary) erro
 }
 
 func writeSearchResultsTableWidth(out io.Writer, results []query.MessageSummary, width int) error {
-	headers := []string{"ID", "DATE", "FROM", "SUBJECT", "SIZE"}
+	headers := []string{"ID", "DATE", "FROM", "SUBJECT"}
+	hasChat := slices.ContainsFunc(results, func(msg query.MessageSummary) bool {
+		return !store.IsEmailMessageType(msg.MessageType)
+	})
+	if hasChat {
+		headers = append(headers, "CHAT")
+	}
+	headers = append(headers, "SIZE")
 	states := searchTableStates(len(results), func(i int) []string { return results[i].Labels })
 	if states != nil {
 		headers = append(headers, "STATE")
@@ -351,8 +360,16 @@ func writeSearchResultsTableWidth(out io.Writer, results []query.MessageSummary,
 			{text: msg.SentAt.Format("2006-01-02")},
 			{text: normalizeSearchTableText(summaryFromDisplay(msg))},
 			{text: summaryTableText(msg.Subject, msg.Snippet)},
-			{text: formatSummarySize(msg.SizeEstimate)},
 		}
+		if hasChat {
+			// An email thread title only repeats the subject.
+			chat := ""
+			if !store.IsEmailMessageType(msg.MessageType) {
+				chat = normalizeSearchTableText(msg.ConversationTitle)
+			}
+			row = append(row, searchTableCell{text: cmp.Or(chat, "-")})
+		}
+		row = append(row, searchTableCell{text: formatSummarySize(msg.SizeEstimate)})
 		if states != nil {
 			row = append(row, searchTableCell{text: states[i]})
 		}
@@ -405,6 +422,8 @@ func outputSearchResultsJSON(results []query.MessageSummary) error {
 			"id":                     msg.ID,
 			"source_message_id":      msg.SourceMessageID,
 			"conversation_id":        msg.ConversationID,
+			"conversation_title":     msg.ConversationTitle,
+			"message_type":           msg.MessageType,
 			"source_conversation_id": msg.SourceConversationID,
 			"subject":                msg.Subject,
 			"snippet":                msg.Snippet,

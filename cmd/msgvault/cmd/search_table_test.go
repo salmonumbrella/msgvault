@@ -104,6 +104,72 @@ func TestSearchTableHybridStateWithScoresAndSnippet(t *testing.T) {
 	assertTableColumn(t, lines[0], "SNIPPET", lines[2], "Tomorrow")
 }
 
+func TestSearchTableConversationColumn(t *testing.T) {
+	title := "Weekend\x1b[31m hiking\n" + strings.Repeat("group ", 12) + "crew"
+	clean := "Weekend hiking " + strings.Repeat("group ", 12) + "crew"
+	email := query.MessageSummary{ID: 1, MessageType: "email", FromName: "F", Subject: "S" + strings.Repeat("subject ", 20), ConversationTitle: "Mail thread"}
+	legacy := query.MessageSummary{ID: 2, FromName: "F", Subject: "S", ConversationTitle: "Old mail thread"}
+	chat := query.MessageSummary{ID: 3, MessageType: "imessage", FromName: "F", Snippet: "S" + strings.Repeat("snippet ", 20), ConversationTitle: title}
+	untitled := query.MessageSummary{ID: 4, MessageType: "sms", FromName: "F", Snippet: "S"}
+
+	t.Run("email only", func(t *testing.T) {
+		var out bytes.Buffer
+		require.NoError(t, writeSearchResultsTableWidth(&out, []query.MessageSummary{email, legacy}, 0))
+		assert.Equal(t, []string{"ID", "DATE", "FROM", "SUBJECT", "SIZE"}, strings.Fields(strings.Split(out.String(), "\n")[0]))
+		assert.NotContains(t, out.String(), "thread")
+	})
+
+	rows := []query.MessageSummary{email, chat, untitled}
+	for _, width := range []int{0, 80, 120, 200} {
+		t.Run(strconv.Itoa(width), func(t *testing.T) {
+			assert := assert.New(t)
+			require := require.New(t)
+			var out bytes.Buffer
+			require.NoError(writeSearchResultsTableWidth(&out, rows, width))
+			lines := strings.Split(out.String(), "\n")
+			require.GreaterOrEqual(len(lines), 5)
+			require.Equal([]string{"ID", "DATE", "FROM", "SUBJECT", "CHAT", "SIZE"}, strings.Fields(lines[0]))
+			assertTableColumn(t, lines[0], "CHAT", lines[2], "-  ")
+			assertTableColumn(t, lines[0], "CHAT", lines[3], "Weekend")
+			assertTableColumn(t, lines[0], "CHAT", lines[4], "-  ")
+			assert.NotContains(out.String(), "Mail thread")
+			assert.NotContains(out.String(), "\x1b")
+			if width == 0 {
+				assert.Contains(lines[3], clean)
+				return
+			}
+			assert.NotContains(lines[3], clean)
+			assert.Contains(lines[3], "...")
+			for _, line := range lines[:5] {
+				assert.LessOrEqual(uniseg.StringWidth(line), width, "%q", line)
+			}
+		})
+	}
+}
+
+func TestSearchTableConversationColumnWithStateAndSnippet(t *testing.T) {
+	previous := searchShowSnippet
+	searchShowSnippet = true
+	t.Cleanup(func() { searchShowSnippet = previous })
+	assert := assert.New(t)
+	require := require.New(t)
+	long := strings.Repeat("界e\u0301👩‍💻 ", 20)
+	rows := []query.MessageSummary{{
+		ID: 123456, MessageType: "whatsapp", FromName: "F" + long, Subject: "S" + long,
+		ConversationTitle: "C" + long, MatchSnippet: "M" + long, Labels: []string{"SENT"}, SizeEstimate: 100 * 1024 * 1024,
+	}}
+	var out bytes.Buffer
+	require.NoError(writeSearchResultsTableWidth(&out, rows, 80))
+	lines := strings.Split(out.String(), "\n")
+	require.Equal([]string{"ID", "DATE", "FROM", "SUBJECT", "CHAT", "SIZE", "STATE", "SNIPPET"}, strings.Fields(lines[0]))
+	for _, line := range lines[:3] {
+		assert.LessOrEqual(uniseg.StringWidth(line), 80, "%q", line)
+	}
+	for label, value := range map[string]string{"FROM": "F", "SUBJECT": "S界", "CHAT": "C", "STATE": "SENT", "SNIPPET": "M界"} {
+		assertTableColumn(t, lines[0], label, lines[2], value)
+	}
+}
+
 func TestSearchTableShortSenderLeavesRoomForSubject(t *testing.T) {
 	subject := strings.Repeat("complete subject ", 5)
 	var out bytes.Buffer

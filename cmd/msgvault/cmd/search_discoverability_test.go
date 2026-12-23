@@ -107,6 +107,41 @@ func TestSearchHintStaysOnStderr(t *testing.T) {
 	}
 }
 
+func TestSearchJSONSaysWhichChat(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+
+	resetSearchFlags()
+	t.Cleanup(resetSearchFlags)
+	cfg := &config.Config{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(json.NewEncoder(w).Encode(map[string]any{"results": []query.MessageSummary{
+			{ID: 1, MessageType: "imessage", ConversationTitle: "Hiking group"},
+			{ID: 2},
+		}}))
+	}))
+	t.Cleanup(srv.Close)
+	cfg.Remote.URL = srv.URL
+	cfg.Remote.AllowInsecure = true
+	root := newTestRootCmd()
+	root.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
+	root.AddCommand(searchCmd)
+	root.SetArgs([]string{"search", "hiking", "--json"})
+	done := captureStdout(t)
+	err := root.Execute()
+	out := done()
+	require.NoError(err)
+
+	var rows []map[string]any
+	require.NoError(json.Unmarshal([]byte(out), &rows))
+	require.Len(rows, 2)
+	assert.Equal("imessage", rows[0]["message_type"])
+	assert.Equal("Hiking group", rows[0]["conversation_title"])
+	assert.Equal("", rows[1]["message_type"])
+	assert.Equal("", rows[1]["conversation_title"])
+}
+
 func TestSearchJSONAttachmentMetadataAvailability(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
