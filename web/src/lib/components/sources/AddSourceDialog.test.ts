@@ -410,7 +410,7 @@ it.each([
   expect((await screen.findByRole('alert')).textContent).toContain('has no sign-in code');
   await fireEvent.input(address, { target: { value: `${redirectURI}?state=other&code=one-time` } });
   await fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
-  await screen.findByText('That address is from another sign-in. Open the sign-in page again.');
+  await screen.findByText('That address is from another sign-in. Clear it or paste the address from this sign-in.');
   expect(address.value).toContain('state=other');
   expect(fake.posts('/mail-sign-in/callback')).toHaveLength(0);
 

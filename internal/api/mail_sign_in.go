@@ -188,7 +188,7 @@ func (s *Server) handleStartMailSignIn(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		_ = writeEvent(mailSignInEvent{Type: "error", Error: err.Error()})
+		_ = writeEvent(mailSignInEvent{Type: "error", Error: mailSignInError(err)})
 		return
 	}
 	_ = writeEvent(mailSignInEvent{Type: cliStreamEventTypeComplete, Readonly: readonly})

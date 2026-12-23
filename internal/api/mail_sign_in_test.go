@@ -356,7 +356,7 @@ func returnMailCode(t *testing.T, srv *Server, page *url.URL, code string) {
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 }
 
-func TestMicrosoftMailSignInDeclined(t *testing.T) {
+func TestMicrosoftMailSignInWithoutCode(t *testing.T) {
 	srv, _ := newSettingsTestServer(t, "[server]\napi_key = 'test-key'\n[microsoft]\nredirect_uri = 'http://127.0.0.1:0/callback/microsoft'\n")
 	srv.store = &microsoftMailSignInStore{mockStore: &mockStore{}}
 	server := httptest.NewServer(srv.Router())
@@ -380,5 +380,5 @@ func TestMicrosoftMailSignInDeclined(t *testing.T) {
 	event = mailSignInEvent{}
 	require.NoError(t, stream.Decode(&event))
 	assert.Equal(t, "error", event.Type)
-	assert.Contains(t, event.Error, "declined")
+	assert.Contains(t, event.Error, "Microsoft did not complete the sign-in. The localhost page's address says why.")
 }

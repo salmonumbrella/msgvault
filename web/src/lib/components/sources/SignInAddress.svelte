@@ -32,7 +32,7 @@
     }
     // The daemon takes an answer for any waiting sign-in, so send only this page's.
     if (answer.state !== params.get('state')) {
-      addressError = 'That address is from another sign-in. Open the sign-in page again.';
+      addressError = 'That address is from another sign-in. Clear it or paste the address from this sign-in.';
       return;
     }
     addressError = '';

@@ -161,13 +161,13 @@ func (s *Server) signInGmail(w http.ResponseWriter, r *http.Request, mgr *oauth.
 		err = ctx.Err()
 	}
 	if err != nil {
-		_ = writeEvent(mailSignInEvent{Type: "error", Error: gmailSignInError(err)})
+		_ = writeEvent(mailSignInEvent{Type: "error", Error: mailSignInError(err)})
 		return false
 	}
 	return true
 }
 
-func gmailSignInError(err error) string {
+func mailSignInError(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "Sign-in expired. Try again."
 	}

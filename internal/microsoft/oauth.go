@@ -642,7 +642,7 @@ func (m *Manager) browserFlow(ctx context.Context, email string, scopes []string
 	case code = <-codeChan:
 	case code = <-returned:
 		if code == "" {
-			return nil, "", errors.New("Microsoft sign-in was declined") //nolint:staticcheck // Shown to the user as written.
+			return nil, "", errors.New("Microsoft did not complete the sign-in. The localhost page's address says why.") //nolint:staticcheck // Shown to the user as written.
 		}
 	case err := <-errChan:
 		return nil, "", err
