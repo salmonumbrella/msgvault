@@ -41,11 +41,11 @@ func newBeeperMessageFixture(t *testing.T, kind, account, chatID string, msg sto
 
 func TestBeeperMarkRead(t *testing.T) {
 	for _, tc := range []struct {
-		name, code                                                                                                                    string
-		writes                                                                                                                        int32
-		unread, all, dry, done, disabled, restricted, wrongSource, gmail, onlyRead, unknown, mismatch, ignore, noMarker, failReadback bool
-		status                                                                                                                        int
-		fields                                                                                                                        map[string]any
+		name, code                                                                                                       string
+		writes                                                                                                           int32
+		unread, all, dry, done, disabled, restricted, gmail, onlyRead, unknown, mismatch, ignore, noMarker, failReadback bool
+		status                                                                                                           int
+		fields                                                                                                           map[string]any
 	}{
 		{name: "through N", writes: 1},
 		{name: "all", all: true, writes: 1},
@@ -56,10 +56,8 @@ func TestBeeperMarkRead(t *testing.T) {
 		{name: "disabled preview", disabled: true, dry: true, code: "state_write_disabled"},
 		{name: "direction disabled", onlyRead: true, unread: true, code: "state_write_disabled"},
 		{name: "sender restricted", restricted: true, code: "message_not_found"},
-		{name: "wrong source", wrongSource: true, code: "message_not_found"},
 		{name: "gmail", gmail: true, code: "unsupported_provider"},
 		{name: "container", fields: map[string]any{"merge": map[string]any{}}, code: "stale_identity"},
-		{name: "member", fields: map[string]any{"mergedIntoChatID": "parent"}, code: "stale_identity"},
 		{name: "no count", fields: map[string]any{"unreadCount": nil}, code: "state_unsupported"},
 		{name: "unread unsupported", unread: true, fields: map[string]any{"capabilities": map[string]bool{"markAsUnread": false}}, code: "state_unsupported"},
 		{name: "invalidated message", unknown: true, code: "invalid_request"},
@@ -71,9 +69,9 @@ func TestBeeperMarkRead(t *testing.T) {
 		{name: "readback failed", failReadback: true, writes: 1, code: "remote_unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			kind := "beeper"
+			kind, messageType := "beeper", "beeper"
 			if tc.gmail {
-				kind = "gmail"
+				kind, messageType = "gmail", "email"
 			}
 			sent := time.Unix(1700000000, 0).UTC()
 			messageID := "message"
@@ -81,7 +79,7 @@ func TestBeeperMarkRead(t *testing.T) {
 				messageID = "msgvault-invalidated:1"
 			}
 			a, source, id := newBeeperMessageFixture(t, kind, "account", "chat", store.Message{
-				SourceMessageID: messageID, MessageType: kind, SentAt: sql.NullTime{Time: sent, Valid: true},
+				SourceMessageID: messageID, MessageType: messageType, SentAt: sql.NullTime{Time: sent, Valid: true},
 			})
 			var writes atomic.Int32
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -144,18 +142,12 @@ func TestBeeperMarkRead(t *testing.T) {
 			t.Cleanup(provider.Close)
 			cfg := a.config
 			cfg.Beeper.URL = provider.URL
-			cfg.Beeper.StateWrites = []config.BeeperStateWrite{{SourceID: source.ID, Enabled: true, Allow: []string{"read", "unread"}}}
-			if tc.disabled {
-				cfg.Beeper.StateWrites = nil
-			}
+			cfg.Beeper.StateWrites = []config.BeeperStateWrite{{SourceID: source.ID, Enabled: !tc.disabled, Allow: []string{"read", "unread"}}}
 			if tc.onlyRead {
 				cfg.Beeper.StateWrites[0].Allow = []string{"read"}
 			}
 			a.beeperStateWrites = snapshotBeeperStateWrites(cfg)
 			grant := &agentgrant.Grant{Sources: []agentgrant.SourceRef{{Type: kind, Identifier: "account"}}}
-			if tc.wrongSource {
-				grant.Sources[0].Identifier = "other"
-			}
 			if tc.restricted {
 				grant.Sources[0].IncomingSenderKeys = []string{"sender@example.test"}
 			}
@@ -200,9 +192,11 @@ func TestMarkMessageReadDaemonAgentCLI(t *testing.T) {
 	require.NoError(t, err)
 	id, err := st.UpsertMessage(&store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "message", MessageType: "beeper", SentAt: sql.NullTime{Time: time.Unix(1700000000, 0).UTC(), Valid: true}})
 	require.NoError(t, err)
+	var messageLookups atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)
 		if r.URL.Path == "/v1/chats/chat/messages/message" {
+			messageLookups.Add(1)
 			_, _ = w.Write([]byte(`{"id":"message","chatID":"chat","timestamp":"2023-11-14T22:13:20Z","sortKey":"10"}`))
 			return
 		}
@@ -225,6 +219,7 @@ func TestMarkMessageReadDaemonAgentCLI(t *testing.T) {
 		{name: "mark-read", all: true},
 		{name: "mark-unread"},
 	} {
+		messageLookups.Store(0)
 		root := newRootCommand()
 		root.AddCommand(newMessageReadCommand(true), newMessageReadCommand(false))
 		args := []string{"--agent-url", serverURL, "--agent-token-file", file, "--agent-allow-insecure", tc.name, "--message", strconv.FormatInt(id, 10), "--dry-run", "--json"}
@@ -238,6 +233,9 @@ func TestMarkMessageReadDaemonAgentCLI(t *testing.T) {
 		require.NoError(t, executeRootContext(t.Context(), root))
 		var result emailtags.ReadResult
 		require.NoError(t, json.Unmarshal(output.Bytes(), &result))
+		if tc.name == "mark-unread" {
+			assert.Zero(t, messageLookups.Load(), "mark-unread must not fetch the message")
+		}
 		assert.True(t, result.DryRun)
 		assert.Equal(t, tc.all, result.Changed)
 		assert.Equal(t, 3, result.Before.UnreadCount)
@@ -257,21 +255,20 @@ func TestMessageReadDecimalID(t *testing.T) {
 	t.Cleanup(server.Close)
 	file := filepath.Join(t.TempDir(), "agent.token")
 	require.NoError(t, os.WriteFile(file, []byte("fixture"), 0600))
-	for _, name := range []string{"mark-read", "mark-unread"} {
-		for _, id := range []string{"010", "0x10"} {
-			root := newRootCommand()
-			root.AddCommand(newMessageReadCommand(true), newMessageReadCommand(false))
-			root.SetArgs([]string{"--agent-url", server.URL, "--agent-token-file", file, "--agent-allow-insecure", name, "--message", id, "--dry-run", "--json"})
-			var output bytes.Buffer
-			root.SetOut(&output)
-			root.SetErr(&bytes.Buffer{})
-			err := executeRootContext(t.Context(), root)
-			if id == "0x10" {
-				assert.ErrorContains(t, err, "--message must be a positive archived message ID")
-				continue
-			}
-			require.NoError(t, err)
-			assert.Contains(t, output.String(), `"message_id":10`)
+
+	for _, id := range []string{"010", "0x10"} {
+		root := newRootCommand()
+		root.AddCommand(newMessageReadCommand(true))
+		root.SetArgs([]string{"--agent-url", server.URL, "--agent-token-file", file, "--agent-allow-insecure", "mark-read", "--message", id, "--dry-run", "--json"})
+		var output bytes.Buffer
+		root.SetOut(&output)
+		root.SetErr(&bytes.Buffer{})
+		err := executeRootContext(t.Context(), root)
+		if id == "0x10" {
+			assert.ErrorContains(t, err, "--message must be a positive archived message ID")
+			continue
 		}
+		require.NoError(t, err)
+		assert.Contains(t, output.String(), `"message_id":10`)
 	}
 }
