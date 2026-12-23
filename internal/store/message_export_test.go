@@ -859,8 +859,8 @@ func TestExportMessagesAuthorKeys(t *testing.T) {
 		return keys
 	}
 	keys := exportKeys()
-	assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte("a:b:c"))), keys[0])
-	assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte("a%3Ab:c"))), keys[1])
+	assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte("text\x00fixture\x00a:b:c"))), keys[0])
+	assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte("text\x00fixture\x00a%3Ab:c"))), keys[1])
 	assert.Empty(t, keys[2])
 	assert.Empty(t, keys[3])
 	assert.Empty(t, keys[4])

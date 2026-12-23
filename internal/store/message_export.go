@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
@@ -549,7 +548,7 @@ func normalizeMessageExportAuthor(
 	}
 	var key string
 	if row.senderKey != "" {
-		key = fmt.Sprintf("%x", sha256.Sum256([]byte(row.senderKey)))
+		key = sweepSHA256(row.sourceType + "\x00" + row.sourceIdentifier + "\x00" + row.senderKey)
 	}
 	return &MessageExportAuthor{
 		DisplayName: displayName,
