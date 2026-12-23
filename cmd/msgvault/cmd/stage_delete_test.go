@@ -5,16 +5,22 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
@@ -61,6 +67,103 @@ func newRegisteredStageDeleteTestRoot(t *testing.T, contexts ...context.Context)
 	}
 	root.AddCommand(registered)
 	return root
+}
+
+func TestStageDeleteWithoutCache(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	mode := api.AnalyticsModeSQL
+	if st.IsPostgreSQL() {
+		mode = api.AnalyticsModePostgres
+	}
+	add := func(kind string) int64 {
+		t.Helper()
+		source, err := st.GetOrCreateSource(kind, kind+"@example.com")
+		require.NoError(t, err)
+		conv, err := st.EnsureConversation(t.Context(), source.ID, "thread", "Newsletter")
+		require.NoError(t, err)
+		storetest.NewMessage(source.ID, conv).WithSourceMessageID(kind+"-1").WithSubject("Newsletter").Create(t, st)
+		return source.ID
+	}
+	imported := add("mbox")
+	gmail := add("gmail")
+	cfg := &config.Config{HomeDir: t.TempDir()}
+	cfg.Data.DataDir = cfg.HomeDir
+	cfg.Analytics.Engine = "sql"
+	logger := slog.New(slog.DiscardHandler)
+	server := api.NewServerWithOptions(api.ServerOptions{
+		Config: cfg, Store: &storeAPIAdapter{store: st, config: cfg, logger: logger},
+		Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), AnalyticsMode: mode, Logger: logger,
+	})
+	// Cleanup runs after the test context is canceled.
+	t.Cleanup(func() { require.NoError(t, server.Shutdown(context.WithoutCancel(t.Context()))) })
+	srv := httptest.NewServer(server.Router())
+	t.Cleanup(srv.Close)
+	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: srv.URL, AllowInsecure: true}})
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		cmd := newStageDeleteCommand()
+		cmd.SetOut(&out)
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		cmd.SetArgs(append([]string{"subject:Newsletter"}, args...))
+		err := cmd.ExecuteContext(ctx)
+		return out.String(), err
+	}
+	var out string
+	var err error
+	require.Eventually(t, func() bool {
+		out, err = run("--dry-run", "--source-id", strconv.FormatInt(imported, 10))
+		return err == nil || (!strings.Contains(err.Error(), "being verified") && !strings.Contains(err.Error(), "being rebuilt"))
+	}, 5*time.Second, 10*time.Millisecond)
+	require.ErrorContains(t, err, "nothing the search matched can be deleted")
+	assert.Contains(t, out, "1 matching item(s); 0 message(s) can be staged; 1 item(s) will be skipped")
+	out, err = run("--dry-run")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Dry run: 1 message(s)")
+	assert.Contains(t, out, "1 of 2 matching item(s)")
+	out, err = run("--source-id", strconv.FormatInt(gmail, 10))
+	require.NoError(t, err)
+	assert.Contains(t, out, "Staged 1 message(s)")
+	assert.NotContains(t, out, "skipped")
+}
+
+func TestStageDeleteSearchPages(t *testing.T) {
+	for _, tc := range []struct{ state, want string }{
+		{"checking", "being verified"},
+		{"building", "being rebuilt"},
+		{"", "once per source with --source-id"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/health":
+					writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{"status": "ok", "analytics_engine": "postgres"})
+				case "/api/v1/cli/search":
+					assert.Equal(t, "newsletter", r.URL.Query().Get("q"))
+					assert.Equal(t, "500", r.URL.Query().Get("limit"))
+					if r.URL.Query().Get("offset") == "" {
+						writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{"has_more": true, "results": []query.MessageSummary{{ID: 1, SourceID: 42}}})
+						return
+					}
+					assert.Equal(t, "1", r.URL.Query().Get("offset"))
+					writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{"index_state": tc.state, "results": []query.MessageSummary{{ID: 2, SourceID: 43}}})
+				case "/api/v1/deletions":
+					assert.Empty(t, tc.state)
+					var body generated.StageDeletionBody
+					assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+					assert.Equal(t, []int64{1, 2}, body.MessageIds)
+					writeStageDeleteJSON(t, w, http.StatusConflict, map[string]any{"error": "multi_account_selection", "message": "multiple accounts"})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: srv.URL, AllowInsecure: true}})
+			cmd := newStageDeleteCommand()
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true
+			cmd.SetArgs([]string{"newsletter"})
+			require.ErrorContains(t, cmd.ExecuteContext(ctx), tc.want)
+		})
+	}
 }
 
 func TestStageDeleteCommand(t *testing.T) {
@@ -439,6 +542,9 @@ func newStageDeleteTestServer(t *testing.T, wantQuery string, dryRun bool, stage
 		expectedSourceID = &wantSourceID[0]
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, r *http.Request) {
+		writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{"status": "ok", "analytics_engine": "duckdb"})
+	})
 	mux.HandleFunc("/api/v1/cli/search", func(w http.ResponseWriter, r *http.Request) {
 		routes = append(routes, r.URL.Path)
 		assert.Equal(t, http.MethodGet, r.Method)
