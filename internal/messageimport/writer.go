@@ -49,7 +49,7 @@ func (w *Writer) Write(ctx context.Context, message ImportedMessage) (apiimport.
 	if w == nil || w.store == nil {
 		return apiimport.Write{}, errors.New("message writer is unavailable")
 	}
-	normalized, err := normalizeMessage(message)
+	normalized, err := normalizeMessage(message, true)
 	if err != nil {
 		return apiimport.Write{}, err
 	}

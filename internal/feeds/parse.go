@@ -17,6 +17,7 @@ import (
 // each is HTML or plain text. parseFeed records plain text in the item's
 // Custom map under these keys, so plain text isn't stripped as HTML.
 const (
+	customContentText       = "msgvault.content_text"
 	customContentIsText     = "msgvault.content_is_text"
 	customDescriptionIsText = "msgvault.description_is_text"
 )
@@ -183,6 +184,7 @@ func normalizeJSONItems(source *gofeedjson.Feed, feed *gofeed.Feed) {
 		}
 		markText(feed.Items[i], customDescriptionIsText)
 		parsed := feed.Items[i]
+		parsed.Custom[customContentText] = strings.ReplaceAll(item.ContentText, "\x00", "")
 		if strings.TrimSpace(parsed.Title) == "" {
 			if body, _ := itemBody(parsed); body == "" {
 				if strings.TrimSpace(parsed.GUID) == "" {

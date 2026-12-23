@@ -79,7 +79,7 @@ func buildMessageSnapshot(platform, sourceIdentifier string, req NormalizedReque
 		return Snapshot{}, fmt.Errorf("marshal message metadata: %w", err)
 	}
 
-	bodyText, bodyHTML := renderBodies(req.Body, req.BodyFormat, message.URL)
+	bodyText, bodyHTML := renderBodies(req.Body, req.BodyFormat, message.BodyText, message.URL)
 	return Snapshot{
 		SourceIdentifier:     sourceIdentifier,
 		SourceMessageID:      message.ExternalID,
@@ -101,10 +101,13 @@ func buildMessageSnapshot(platform, sourceIdentifier string, req NormalizedReque
 // renderBodies returns the stored plain-text body and, for HTML messages,
 // the HTML body. Markdown is stored as text. The message URL ends both, so
 // readers can open the original and search can find it.
-func renderBodies(body string, format BodyFormat, messageURL string) (string, string) {
+func renderBodies(body string, format BodyFormat, suppliedText, messageURL string) (string, string) {
 	text, htmlBody := body, ""
 	if format == BodyFormatHTML {
-		text, htmlBody = mime.StripHTML(body), body
+		text, htmlBody = suppliedText, body
+		if text == "" {
+			text = mime.StripHTML(body)
+		}
 	}
 	if messageURL == "" {
 		return text, htmlBody

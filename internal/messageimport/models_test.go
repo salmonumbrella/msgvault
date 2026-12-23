@@ -143,6 +143,9 @@ func TestRequestNormalizeValidates(t *testing.T) {
 		{"sent at", func(r *Request) { r.Message.SentAt = "" }, "message.sent_at is required"},
 		{"sent at offset", func(r *Request) { r.Message.SentAt = "2026-11-07T10:00:00" }, "message.sent_at must be an RFC3339 timestamp"},
 		{"two bodies", func(r *Request) { r.Message.BodyText = "also" }, "mutually exclusive"},
+		{"HTML and text", func(r *Request) {
+			r.Message.BodyMarkdown, r.Message.BodyHTML, r.Message.BodyText = "", "<p>HTML</p>", "plain"
+		}, "mutually exclusive"},
 		{"nothing to show", func(r *Request) { r.Message.Title, r.Message.BodyMarkdown = "", "" }, "message requires a title or a body"},
 		{"nul in title", func(r *Request) { r.Message.Title = "a\x00b" }, "message.title must not contain NUL characters"},
 		{"nul in body", func(r *Request) { r.Message.BodyMarkdown = "a\x00b" }, "message.body_markdown must not contain NUL characters"},

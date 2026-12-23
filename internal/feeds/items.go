@@ -83,17 +83,21 @@ func itemMessage(
 	if plain {
 		message.BodyText = body
 	} else {
+		message.BodyText = item.Custom[customContentText]
 		message.BodyHTML = absoluteURLs(body, documentURL, maxItemHTMLBytes)
 	}
 	return message
 }
 
-// itemBody is the item's content, else its summary, and whether it is plain
-// text rather than HTML. RSS bodies are HTML; parseFeed marks the Atom and
+// itemBody prefers content, then supplied text, then summary, and reports if the
+// result is plain text. RSS bodies are HTML; parseFeed marks the Atom and
 // JSON Feed ones that are plain text.
 func itemBody(item *gofeed.Item) (string, bool) {
 	if content := strings.TrimSpace(item.Content); content != "" {
 		return content, item.Custom[customContentIsText] != ""
+	}
+	if text := strings.TrimSpace(item.Custom[customContentText]); text != "" {
+		return text, true
 	}
 	return strings.TrimSpace(item.Description), item.Custom[customDescriptionIsText] != ""
 }
