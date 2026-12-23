@@ -1217,3 +1217,77 @@ func TestSubscribeRejectsMergedSource(t *testing.T) {
 	requireEventError(t, err, http.StatusNotFound, "source")
 	assert.Empty(t, h.received())
 }
+
+// failingPersonStore fails one person's read, as a damaged row would.
+type failingPersonStore struct {
+	*deterministicSQLiteStore
+
+	failID int64
+}
+
+func (f *failingPersonStore) GetPersonContext(ctx context.Context, id int64) (*store.Person, error) {
+	if id == f.failID {
+		return nil, errors.New("synthetic person read failure")
+	}
+	return f.deterministicSQLiteStore.GetPersonContext(ctx, id)
+}
+
+func TestFailedPersonReadDoesNotStallWatches(t *testing.T) {
+	ctx := t.Context()
+	raw, gmail, conv := openTestArchive(t)
+	st := &failingPersonStore{deterministicSQLiteStore: newDeterministicSQLiteStore(raw)}
+	bobAddr, err := st.EnsureParticipant("bob@example.com", "Bob", "example.com")
+	require.NoError(t, err)
+	other, err := st.EnsureParticipant("other@example.com", "Other", "example.com")
+	require.NoError(t, err)
+	bob, _, err := st.CreatePersonFromParticipantContext(ctx, bobAddr)
+	require.NoError(t, err)
+	elsewhere, err := st.EnsureConversation(ctx, gmail, "elsewhere", "Elsewhere")
+	require.NoError(t, err)
+
+	h := newWebhookHarness(t)
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	opts := h.serviceOptions(t, st, filepath.Join(t.TempDir(), "events.json"), func() time.Time { return now })
+	svc, err := NewService(opts)
+	require.NoError(t, err)
+	thread, err := svc.Subscribe(ctx, subscribeReq(conv, testSecret(1)))
+	require.NoError(t, err)
+	req := subscribeReq(0, testSecret(2))
+	req.Arguments = MCPEventsArguments{PersonID: new(bob.ID)}
+	person, err := svc.Subscribe(ctx, req)
+	require.NoError(t, err)
+	st.failID = bob.ID
+
+	send := func(conversation, sender int64, want ...string) {
+		t.Helper()
+		before := len(h.received())
+		st.insertFrom(t, gmail, conversation, st.watermark.String(), now, false, sender)
+		require.NoError(t, svc.RunPass(ctx))
+		var got []string
+		for _, r := range h.received()[before:] {
+			got = append(got, r.headers.Get("X-Mcp-Subscription-Id"))
+		}
+		require.ElementsMatch(t, want, got)
+	}
+	// The person watch can't be matched reliably, so it is pinged as well.
+	send(conv, other, thread.ID, person.ID)
+
+	// A restart leaves no participant list to match against.
+	svc, err = NewService(opts)
+	require.NoError(t, err)
+	require.NoError(t, svc.RunPass(ctx))
+	send(elsewhere, bobAddr, person.ID)
+
+	// An undelivered ping is kept, and later activity follows it.
+	h.setStatus(http.StatusInternalServerError)
+	send(elsewhere, bobAddr, person.ID)
+	pending := svc.subs[person.ID].pending
+	require.NotNil(t, pending)
+	send(elsewhere, bobAddr)
+	assert.Same(t, pending, svc.subs[person.ID].pending)
+	assert.True(t, svc.subs[person.ID].dirty)
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.ErrorIs(t, svc.refreshPeople(canceled), context.Canceled)
+}

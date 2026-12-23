@@ -250,6 +250,15 @@ func (sub *subscription) queuePing(pingTime, now time.Time) {
 	sub.nextAttemptAt = now
 }
 
+// notify queues a ping, or marks the watch dirty so one follows a pending ping.
+func (sub *subscription) notify(pingTime, now time.Time) {
+	if sub.pending == nil {
+		sub.queuePing(pingTime, now)
+	} else {
+		sub.dirty = true
+	}
+}
+
 func (s *Service) loadState() error {
 	raw, err := os.ReadFile(s.statePath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -676,13 +685,8 @@ func (s *Service) scanArchive(ctx context.Context, initialized bool, cursor stor
 				if !sub.startAt.IsZero() && msg.ContentChangedAt.Before(sub.startAt) {
 					continue
 				}
-				if !sub.matches(msg) {
-					continue
-				}
-				if sub.pending == nil {
-					sub.queuePing(pingTime, now)
-				} else {
-					sub.dirty = true
+				if sub.matches(msg) {
+					sub.notify(pingTime, now)
 				}
 			}
 		}
@@ -723,16 +727,30 @@ func (s *Service) refreshPeople(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 	for _, w := range people {
-		ids, err := s.personParticipants(ctx, w.id, w.uid)
-		if errors.Is(err, store.ErrPersonNotFound) {
-			ids = nil
-		} else if err != nil {
+		if err := s.refreshPerson(ctx, w.sub, w.id, w.uid); err != nil {
 			return err
 		}
-		s.mu.Lock()
-		w.sub.participants = ids
-		s.mu.Unlock()
 	}
+	return nil
+}
+
+// refreshPerson returns only cancellation errors, so one unreadable person
+// cannot stall the shared scan. That watch keeps its old list and is pinged,
+// since matching against a stale or missing list could drop its wake-up.
+func (s *Service) refreshPerson(ctx context.Context, sub *subscription, id int64, uid string) error {
+	ids, err := s.personParticipants(ctx, id, uid)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil || errors.Is(err, store.ErrPersonNotFound) {
+		sub.participants = ids // nil when the person is gone
+		return nil
+	}
+	s.logger.Warn("MCP Events person refresh failed", "person_id", id, "error", err)
+	now := s.currentTime()
+	sub.notify(now, now)
 	return nil
 }
 
