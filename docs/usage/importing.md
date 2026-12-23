@@ -206,9 +206,9 @@ msgvault import-maildir ~/Maildir --identifier you@example.com
 
 Each mailbox needs `cur`, `new`, and `tmp` directories. msgvault reads
 delivered messages from `cur` and `new`, skips `tmp` and symlinks, and leaves
-your source files untouched. It detects gzip and zstd compression from the
-file contents, even when filenames have no extension. Nested folders and
-filename flags become archive labels.
+your source files untouched. Messages that Dovecot saved compressed with gzip
+or zstd need no preparation. Nested folders and filename flags become archive
+labels.
 
 To add new messages and labels or resume an interrupted run, run the same
 command again. Filename changes do not create duplicate copies. Reruns do not
