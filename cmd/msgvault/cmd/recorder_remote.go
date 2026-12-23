@@ -78,7 +78,7 @@ func runRecorderClientSync[S recorderCommandSource](cmd *cobra.Command, sources 
 		return err
 	}
 	var failures []error
-	var acknowledged, sent []S
+	var acknowledged, sent, scanned []S
 	fatal := false
 	for _, source := range sources {
 		sourceID, uploaded, err := run.scan(cmd.Context(), source)
@@ -97,6 +97,7 @@ func runRecorderClientSync[S recorderCommandSource](cmd *cobra.Command, sources 
 				break
 			}
 		}
+		scanned = append(scanned, source)
 	}
 	if err := cmd.Context().Err(); err != nil {
 		return errors.Join(errors.Join(failures...), err)
@@ -104,10 +105,11 @@ func runRecorderClientSync[S recorderCommandSource](cmd *cobra.Command, sources 
 	if force {
 		// A failed or unanswered upload may still have committed, so a source
 		// that sent anything stays a candidate after the daemon acknowledged
-		// none. A run that sent nothing and failed committed nothing.
+		// none. A run that sent nothing and failed committed nothing, and a
+		// source whose folder is missing has nothing to refresh.
 		candidates := slices.Concat(acknowledged, sent)
 		if len(candidates) == 0 && !fatal {
-			candidates = sources
+			candidates = scanned
 		}
 		if err := requestRecorderBuildCache(cmd.Context(), candidates, run.refresh); err != nil {
 			failures = append(failures, err)

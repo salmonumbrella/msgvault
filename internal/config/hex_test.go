@@ -158,26 +158,61 @@ func TestHexMeetingsDirRoundTrip(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			path := writeMeetingConfig(t, `[[hex]]
 account_email = "you@example.com"
-meetings_dir = "link/../meetings"
+meetings_dir = "other/../meetings"
 `)
 			home := filepath.Dir(path)
 			t.Setenv("HEX_APPLICATION_SUPPORT_DIR", home)
 			require.NoError(t, os.WriteFile(filepath.Join(home, "settings.json"), []byte(hexKeepDay), 0600))
+			require.NoError(t, os.Mkdir(filepath.Join(home, "other"), 0700))
+			require.NoError(t, os.Mkdir(filepath.Join(home, "meetings"), 0700))
 			if mode == "default" {
 				path = ""
 			}
 			cfg, err := Load(path, "")
 			require.NoError(t, err)
 			require.Len(t, cfg.Hex, 1)
-			assert.Equal(t, filepath.Join(home, "meetings"), cfg.Hex[0].EffectiveMeetingsDir())
+			assertSameDirectory(t, filepath.Join(home, "meetings"), cfg.Hex[0].EffectiveMeetingsDir())
 			assert.True(t, cfg.Hex[0].RecordingsEnabled())
 			require.NoError(t, cfg.Save())
 			saved, err := Load(path, "")
 			require.NoError(t, err)
 			require.Len(t, saved.Hex, 1)
-			assert.Equal(t, "link/../meetings", saved.Hex[0].MeetingsDir)
+			assert.Equal(t, "other/../meetings", saved.Hex[0].MeetingsDir)
 		})
 	}
+}
+
+func TestHexMeetingsDirFollowsLinkBeforeParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows resolves .. before following links")
+	}
+	path := writeMeetingConfig(t, `[[hex]]
+account_email = "you@example.com"
+meetings_dir = "link/../meetings"
+`)
+	home, linked := filepath.Dir(path), t.TempDir()
+	for _, dir := range []string{
+		filepath.Join(home, "meetings"), filepath.Join(linked, "sub"), filepath.Join(linked, "meetings"),
+	} {
+		require.NoError(t, os.Mkdir(dir, 0700))
+	}
+	require.NoError(t, os.Symlink(filepath.Join(linked, "sub"), filepath.Join(home, "link")))
+	for _, configPath := range []string{path, ""} {
+		cfg, err := Load(configPath, "")
+		require.NoError(t, err)
+		require.Len(t, cfg.Hex, 1)
+		assertSameDirectory(t, filepath.Join(linked, "meetings"), cfg.Hex[0].EffectiveMeetingsDir())
+	}
+}
+
+func assertSameDirectory(t *testing.T, want, got string) {
+	t.Helper()
+	assert.True(t, filepath.IsAbs(got), "%s must be absolute", got)
+	wantInfo, err := os.Stat(want)
+	require.NoError(t, err)
+	gotInfo, err := os.Stat(got)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(wantInfo, gotInfo), "want %s, got %s", want, got)
 }
 
 func TestHexMeetingsDirConfigHome(t *testing.T) {
