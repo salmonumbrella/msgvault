@@ -7,6 +7,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/attachmentpolicy"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -325,6 +326,30 @@ func TestTapbackCleanupHistory(t *testing.T) {
 			}
 		})
 	}
+	t.Run("legacy sticker", func(t *testing.T) {
+		ctx := t.Context()
+		f := newImportFixture(t, attachmentpolicy.Policy{})
+		_, err := f.db.ExecContext(ctx, `UPDATE message SET guid='target' WHERE ROWID=1;
+ UPDATE message SET guid='sticker' WHERE ROWID=2;
+ DELETE FROM message_attachment_join WHERE message_id=1;
+ UPDATE attachment SET is_sticker=1`)
+		require.NoError(t, err)
+		_, err = f.c.Import(ctx, f.st, f.source)
+		require.NoError(t, err)
+		importedAttachment(t, f.st, f.source, "2")
+		testutil.AddIMessageTapbackColumns(t, f.db)
+		_, err = f.db.ExecContext(ctx, `UPDATE message SET associated_message_guid='target',associated_message_type=2007 WHERE ROWID=2`)
+		require.NoError(t, err)
+		c, err := NewClient(ctx, f.path)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.Close() })
+		for _, preview := range []bool{true, false} {
+			result, err := c.CleanTapbacks(ctx, f.st, f.source, preview)
+			require.NoError(t, err)
+			assert.Empty(t, result.MessageIDs)
+			assert.Equal(t, "has attachment", result.Outcomes[2])
+		}
+	})
 	t.Run("retained alias", func(t *testing.T) {
 		f := legacyTapback(t)
 		ctx := t.Context()

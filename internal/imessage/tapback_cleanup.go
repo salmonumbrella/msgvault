@@ -182,7 +182,7 @@ func (p *tapbackCleanup) candidates(events []messageRow) ([]messageRow, map[int6
 		if !ok {
 			continue
 		}
-		p.Outcomes[msg.ROWID] = "unresolved sender"
+		p.Outcomes[msg.ROWID] = "sender mismatch"
 		if pid == 0 || !item.SenderID.Valid || item.SenderID.Int64 != pid {
 			invalid[pid] = "sender mismatch"
 			invalid[item.SenderID.Int64] = "sender mismatch"
@@ -197,6 +197,10 @@ func (p *tapbackCleanup) record(events []messageRow, invalid map[int64]string, l
 	for _, msg := range events {
 		item, ok := p.archived[msg.ROWID]
 		if !ok {
+			continue
+		}
+		if item.HasAttachments {
+			p.Outcomes[msg.ROWID] = "has attachment"
 			continue
 		}
 		pid := p.senders[msg.ROWID]

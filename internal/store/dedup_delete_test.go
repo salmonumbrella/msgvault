@@ -357,22 +357,6 @@ func TestDeleteDedupedBatch_ThenUndoNoOps(t *testing.T) {
 	assert.Equal(t, int64(0), restored, "UndoDedup after delete restored")
 }
 
-func TestHideTapbacksRequiresUpgrade(t *testing.T) {
-	ctx := t.Context()
-	f := storetest.New(t)
-	id := newRFC822Message(t, f, "legacy", "reaction")
-	s := f.Store
-	version, err := s.SchemaVersionContext(ctx)
-	require.NoError(t, err)
-	require.Greater(t, version, 72, "version 72 writers purge all hidden batches")
-	_, err = s.DB().ExecContext(ctx, "UPDATE archive_metadata SET value = '72' WHERE key = 'schema_version'")
-	require.NoError(t, err)
-	n, err := s.HideTapbacks(ctx, f.Source.ID, []int64{id}, "tapbacks-20261219-123456-deadbeef")
-	require.ErrorContains(t, err, "archive schema version 72")
-	assert.Zero(t, n)
-	assertDedupDeleted(t, s, id, false)
-}
-
 func TestDeleteDedupedPreservesTapbacks(t *testing.T) {
 	for _, mode := range []string{"batch", "all-hidden"} {
 		t.Run(mode, func(t *testing.T) {

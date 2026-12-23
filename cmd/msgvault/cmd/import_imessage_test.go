@@ -419,8 +419,12 @@ func TestTapbackCleanupCLI(t *testing.T) {
 			require.NoError(t, err)
 			emptyPath, emptyChat := testutil.NewIMessageChatDB(t)
 			testutil.AddIMessageTapbackColumns(t, emptyChat)
-			assert.Contains(t, run("--db-path", emptyPath), "No verified overlap")
+			unverified := run("--db-path", emptyPath)
+			assert.Contains(t, unverified, fmt.Sprintf("iMessage source %d (original)", src.ID))
+			assert.Contains(t, unverified, "No verified overlap")
+			assert.Contains(t, unverified, "--source-id")
 			_, err = chat.ExecContext(ctx, `INSERT INTO message(guid,date,text) VALUES('photo',700000000,'Photo'),('heart',700000001,'Loved photo'),('other',700000002,'Other');
+ UPDATE message SET is_from_me=1 WHERE ROWID=3;
  INSERT INTO chat VALUES('chat','','chat');
  INSERT INTO chat_message_join VALUES(1,1),(1,2),(1,3)`)
 			require.NoError(t, err)
@@ -444,12 +448,16 @@ func TestTapbackCleanupCLI(t *testing.T) {
 				})
 			}
 			testutil.AddIMessageTapbackColumns(t, chat)
-			_, err = chat.ExecContext(ctx, `UPDATE message SET associated_message_guid='photo',associated_message_type=2000 WHERE ROWID=2`)
+			_, err = chat.ExecContext(ctx, `UPDATE message SET associated_message_guid='photo',associated_message_type=2000,is_from_me=1 WHERE ROWID=2`)
+			require.NoError(t, err)
+			assert.Contains(t, run("--db-path", path), "Keep (sender mismatch): 1")
+			_, err = chat.ExecContext(ctx, `UPDATE message SET is_from_me=0 WHERE ROWID=2`)
 			require.NoError(t, err)
 			_, err = st.DB().ExecContext(ctx, `UPDATE messages SET delete_batch_id='dedup-other',deleted_at=CURRENT_TIMESTAMP WHERE source_message_id='3'`)
 			require.NoError(t, err)
 			report := run("--db-path", path)
 			assert.Contains(t, report, "Would hide 1")
+			assert.Contains(t, report, "Hide (final reaction): 1")
 			assert.Contains(t, report, "Missing source rows are excluded")
 			var count int
 			require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM reactions").Scan(&count))
@@ -488,7 +496,7 @@ func TestTapbackCleanupCLI(t *testing.T) {
 			assert.Contains(t, run(undo...), "Restored 1")
 			if !merge {
 				expectCacheFailure = false
-				assert.Contains(t, run(undo...), "Restored 0")
+				assert.Contains(t, run(undo...), "No hidden messages matched batch "+batch)
 			}
 			require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM messages WHERE deleted_at IS NOT NULL AND delete_batch_id='dedup-other'").Scan(&count))
 			assert.Equal(t, 1, count)
@@ -525,6 +533,7 @@ func TestTapbackCleanupSelectOlderSource(t *testing.T) {
 	t.Run("preview", func(t *testing.T) {
 		output, err := executeImessageImport(t, home, args...)
 		require.NoError(t, err)
+		assert.Contains(t, output, fmt.Sprintf("iMessage source %d (older)", older))
 		assert.Contains(t, output, "Would hide 1")
 	})
 	output, err := executeImessageImport(t, home, append(args, "--apply", "--no-build-cache")...)

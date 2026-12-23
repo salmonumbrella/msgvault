@@ -659,6 +659,10 @@ func runTapbackCleanup(ctx context.Context, state *invocation) error {
 		if err != nil {
 			return err
 		}
+		if changed == 0 {
+			fmt.Printf("No hidden messages matched batch %s.\n", undoTapbacks)
+			return nil
+		}
 		fmt.Printf("Restored %d standalone messages. Target reactions are unchanged.\n", changed)
 	} else {
 		src, err := tapbackCleanupSource(ctx, s, tapbackSourceID)
@@ -669,6 +673,7 @@ func runTapbackCleanup(ctx context.Context, state *invocation) error {
 			fmt.Println("No iMessage source. 0 messages to hide.")
 			return nil
 		}
+		fmt.Printf("iMessage source %d (%s)\n", src.ID, src.Identifier)
 		path, err := resolveChatDBPath(state.cfg.IMessage.DBPath)
 		if err != nil {
 			return err
@@ -683,7 +688,7 @@ func runTapbackCleanup(ctx context.Context, state *invocation) error {
 			return tapbackApplyError(result, err)
 		}
 		if result.Unverified {
-			fmt.Println("No verified overlap with chat.db. No messages were classified or changed.")
+			fmt.Println("No verified overlap with chat.db. No messages were classified or changed. Use --source-id to select another source.")
 			return nil
 		}
 		fmt.Println("Counts cover visible standalone reactions found in chat.db. Missing source rows are excluded and unchanged.")
@@ -692,7 +697,12 @@ func runTapbackCleanup(ctx context.Context, state *invocation) error {
 			counts[reason]++
 		}
 		for _, reason := range slices.Sorted(maps.Keys(counts)) {
-			fmt.Printf("%s: %d\n", reason, counts[reason])
+			action := "Keep"
+			switch reason {
+			case "final reaction", "superseded", "matching removal":
+				action = "Hide"
+			}
+			fmt.Printf("%s (%s): %d\n", action, reason, counts[reason])
 		}
 		if !applyTapbacks {
 			fmt.Printf("Would hide %d standalone messages and keep %d. Run again with --apply to hide them.\n", len(result.MessageIDs), len(result.Outcomes)-len(result.MessageIDs))
