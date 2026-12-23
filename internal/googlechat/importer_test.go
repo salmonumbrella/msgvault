@@ -66,6 +66,35 @@ func TestImportGoogleChatCounts(t *testing.T) {
 	assert.Equal("DM synthetic-dm", meta["group_id"])
 	assert.NotContains(metadata, "peer@example.net", "message metadata must not copy the roster")
 }
+
+func TestImportGoogleChatDriveFiles(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root := t.TempDir()
+	write(t, root, "Groups/DM drive/messages.json", `{"messages":[
+		{"message_id":"share","annotations":[{"drive_metadata":{"id":"abc","title":"Budgetneedle","thumbnail_url":"https://example.com/thumb"}}]},
+		{"message_id":"linked","text":"See https://drive.google.com/open?id=abc","annotations":[{"drive_metadata":{"id":"abc","title":"Budgetneedle"}}]},
+		{"message_id":"mixed","text":"Files","annotations":[{},{"drive_metadata":{"id":"abcdef","title":""}},{"drive_metadata":{"id":"abc","title":"Notes"}}]}
+	]}`)
+	_, err := Import(t.Context(), st, ImportOptions{Me: "owner@example.com", Roots: []string{root}})
+	require.NoError(t, err)
+	for sourceID, want := range map[string]string{
+		"share":  "Budgetneedle https://drive.google.com/open?id=abc",
+		"linked": "See https://drive.google.com/open?id=abc",
+		"mixed":  "Files\nhttps://drive.google.com/open?id=abcdef\nNotes https://drive.google.com/open?id=abc",
+	} {
+		var id int64
+		var snippet string
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT id, snippet FROM messages WHERE source_message_id = ?`, sourceID).Scan(&id, &snippet))
+		body, err := st.GetMessageBodyText(t.Context(), id)
+		require.NoError(t, err)
+		assert.Equal(t, want, body)
+		assert.Equal(t, want, snippet)
+	}
+	_, count, err := st.SearchMessagesContext(t.Context(), "Budgetneedle", 0, 10)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, count)
+}
+
 func TestImportGoogleChatReplayKeepsSnapshot(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

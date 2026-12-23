@@ -299,11 +299,12 @@ func importGroup(ctx context.Context, st *store.Store, reader *exportReader, gro
 		if len(writes) > 0 {
 			replacement = &writes
 		}
-		snippet := textutil.PrefixRunes(strings.TrimSpace(m.Text), 200)
+		body := m.bodyText()
+		snippet := textutil.PrefixRunes(strings.TrimSpace(body), 200)
 		id, err = st.PersistMessageContext(ctx, &store.MessagePersistData{
 			Message:      &store.Message{SourceID: sourceID, SourceMessageID: m.ID, MessageType: store.MessageTypeGoogleChat, SentAt: sql.NullTime{Time: sent, Valid: !sent.IsZero()}, SenderID: sql.NullInt64{Int64: sender, Valid: sender != 0}, IsFromMe: sender != 0 && email == owner, Snippet: sql.NullString{String: snippet, Valid: snippet != ""}, SizeEstimate: int64(len(record))},
 			Conversation: &store.ConversationPersistData{SourceConversationID: group, ConversationType: kind, Title: info.Name, Participants: refs, PreserveExistingParticipants: true, PreserveExistingType: kind != "group_chat"},
-			RawMIME:      record, RawFormat: "google_chat_json", BodyText: sql.NullString{String: m.Text, Valid: m.Text != ""}, Metadata: &sql.NullString{String: string(metadata), Valid: true}, Recipients: recipients, MIMEAttachmentReplacement: replacement, FTS: &store.FTSDoc{Body: m.Text, FromAddr: email, ToAddrs: toAddr},
+			RawMIME:      record, RawFormat: "google_chat_json", BodyText: sql.NullString{String: body, Valid: body != ""}, Metadata: &sql.NullString{String: string(metadata), Valid: true}, Recipients: recipients, MIMEAttachmentReplacement: replacement, FTS: &store.FTSDoc{Body: body, FromAddr: email, ToAddrs: toAddr},
 		})
 		if err != nil {
 			return false, fmt.Errorf("googlechat: persist message: %w", err)
