@@ -38,16 +38,18 @@ func TestArchiveRemoteImagesRequiresTrackingConsentBeforeDispatch(t *testing.T) 
 func TestArchiveRemoteImagesSourceID(t *testing.T) {
 	cfg := lifecycleTestConfig(t.TempDir())
 	ctx := withStoreResolverConfig(t, cfg)
-	t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
+	markDaemonCLISubprocessForTest(t)
 	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+	mail, _, err := testutil.CreateIndexedSourceMessage(ctx, st, "user@example.com", "first", "First", "")
+	require.NoError(t, err)
+	_, _, err = testutil.CreateIndexedSourceMessage(ctx, st, "other@example.com", "second", "Second", "")
+	require.NoError(t, err)
 	chat, err := st.GetOrCreateSource("slack", "workspace")
 	require.NoError(t, err)
-	mail, err := st.GetOrCreateSource("eml", "user@example.com")
-	require.NoError(t, err)
-	conv, err := st.EnsureConversation(ctx, mail.ID, "thread", "Images")
+	conv, err := st.EnsureConversation(ctx, chat.ID, "thread", "Chat")
 	require.NoError(t, err)
 	_, err = st.PersistMessage(&store.MessagePersistData{
-		Message: &store.Message{SourceID: mail.ID, SourceMessageID: "message", ConversationID: conv, MessageType: "email"},
+		Message: &store.Message{SourceID: chat.ID, SourceMessageID: "chat", ConversationID: conv, MessageType: "slack"},
 	})
 	require.NoError(t, err)
 	require.NoError(t, st.Close())
@@ -57,10 +59,10 @@ func TestArchiveRemoteImagesSourceID(t *testing.T) {
 		wantErr, wantOutput string
 	}{
 		{-1, "source ID and limit must not be negative", ""},
-		{0, "", "Messages: 1"},
+		{0, "", "Messages: 2\n"},
 		{999, "source 999: source not found", ""},
 		{chat.ID, "", fmt.Sprintf("Source %d has no email messages to scan.", chat.ID)},
-		{mail.ID, "", "Messages: 1"},
+		{mail.ID, "", "Messages: 1\n"},
 	} {
 		t.Run(fmt.Sprint(tc.id), func(t *testing.T) {
 			var out bytes.Buffer
@@ -76,6 +78,9 @@ func TestArchiveRemoteImagesSourceID(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Contains(t, out.String(), tc.wantOutput)
+			if tc.id != chat.ID {
+				assert.NotContains(t, out.String(), "has no email messages")
+			}
 		})
 	}
 }
