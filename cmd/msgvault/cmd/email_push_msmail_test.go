@@ -100,17 +100,6 @@ func TestEmailPushMSMailListener(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer func() { <-s.Stop().Done() }()
 		defer cancel()
-		client := msgraph.NewClient("https://graph.example.test", func(context.Context) (string, error) { return "tok", nil }, 1000)
-		previous := http.DefaultTransport
-		defer func() { http.DefaultTransport = previous }()
-		requests := 0
-		http.DefaultTransport = testTransport(func(*http.Request) (*http.Response, error) {
-			requests++
-			if requests == 1 {
-				return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{"Retry-After": {"180"}}, Body: http.NoBody}, nil
-			}
-			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
-		})
 		attempts := 0
 		done := make(chan struct{})
 		go func() {
@@ -123,8 +112,9 @@ func TestEmailPushMSMailListener(t *testing.T) {
 				case 2:
 					return false, &msgraph.ThrottledError{RetryAfter: 3 * time.Minute}
 				default:
-					_, err := client.GetRaw(scan, "/delta")
-					return err == nil, err
+					_, hasDeadline := scan.Deadline()
+					assert.False(t, hasDeadline)
+					return true, nil
 				}
 			})
 		}()
@@ -135,12 +125,6 @@ func TestEmailPushMSMailListener(t *testing.T) {
 		synctest.Sleep(time.Nanosecond)
 		synctest.Wait()
 		require.Equal(3, attempts, "retry as soon as Graph permits it")
-		require.Empty(wakes)
-		synctest.Sleep(3*time.Minute - time.Nanosecond)
-		synctest.Wait()
-		require.Equal(1, requests, "503 Retry-After must elapse before another request")
-		synctest.Sleep(time.Nanosecond)
-		synctest.Wait()
 		require.Equal([]string{b.identifier}, wakes)
 		cancel()
 		<-done

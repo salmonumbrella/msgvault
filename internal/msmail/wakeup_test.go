@@ -25,6 +25,7 @@ func TestMSMailWakeReadOnly(t *testing.T) {
 	src, err := st.GetOrCreateSource(SourceType, "me@example.com")
 	require.NoError(err)
 	check := func(want bool) {
+		t.Helper()
 		got, err := c.Changed(t.Context(), st, src.ID)
 		require.NoError(err)
 		require.Equal(want, got)
@@ -51,6 +52,36 @@ func TestMSMailWakeReadOnly(t *testing.T) {
 	require.NoError(err)
 	require.Equal(1, sum.Deleted)
 	check(false)
+
+	f.put("receipt", "inbox")
+	check(true)
+	// Inbox advances before the later Archive folder fails even on a fresh walk.
+	f.gone["archive"] = true
+	_, err = f.sync(t, st)
+	require.ErrorIs(err, msgraph.ErrGone)
+	require.Contains(state(t, st), "receipt")
+	latest, err := st.GetLatestSync(src.ID)
+	require.NoError(err)
+	require.Equal(store.SyncStatusFailed, latest.Status)
+	check(false)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE sync_runs SET completed_at = ? WHERE id = ?`), time.Now().UTC().Add(-16*time.Minute), latest.ID)
+	require.NoError(err)
+	check(true)
+
+	delete(f.gone, "archive")
+	_, err = f.sync(t, st)
+	require.NoError(err)
+	check(false)
+	f.put("next", "inbox")
+	check(true)
+	// Keep the running row latest by started_at even when it is a day old.
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE sync_runs SET started_at = ? WHERE source_id = ?`), time.Now().UTC().Add(-48*time.Hour), src.ID)
+	require.NoError(err)
+	running, err := st.StartSync(src.ID, SourceType)
+	require.NoError(err)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE sync_runs SET started_at = ? WHERE id = ?`), time.Now().UTC().Add(-24*time.Hour), running)
+	require.NoError(err)
+	check(false)
 }
 
 func TestMSMailWakePages(t *testing.T) {
@@ -61,7 +92,7 @@ func TestMSMailWakePages(t *testing.T) {
 	run, err := st.StartSync(src.ID, SourceType)
 	require.NoError(err)
 	require.NoError(st.CompleteSyncAndPreserveSourceCursorContext(t.Context(), run, src.ID,
-		`{"retry:1":"archive","old":"/bad","walk":"walk:/bad","archive":"mailbox-state-v1:/start"}`))
+		`{"old":"/bad","walk":"walk:/bad","archive":"mailbox-state-v1:/start"}`))
 	var removed atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -87,54 +118,6 @@ func TestMSMailWakePages(t *testing.T) {
 	got, err = c.Changed(t.Context(), st, src.ID)
 	require.NoError(err)
 	require.True(got)
-}
-
-func TestMSMailWakeRequiresCompletedLatestSync(t *testing.T) {
-	require := require.New(t)
-	st := testutil.NewTestStore(t)
-	f := newFakeGraph(t)
-	c := NewClient(f.srv.URL, func(context.Context) (string, error) { return "tok", nil }, 1000)
-	initial, err := f.sync(t, st)
-	require.NoError(err)
-	check := func(want bool) {
-		t.Helper()
-		got, err := c.Changed(t.Context(), st, initial.SourceID)
-		require.NoError(err)
-		require.Equal(want, got)
-	}
-
-	f.put("receipt", "inbox")
-	check(true)
-	// Inbox advances before the later Archive folder fails even on a fresh walk.
-	f.gone["archive"] = true
-	_, err = f.sync(t, st)
-	require.ErrorIs(err, msgraph.ErrGone)
-	require.Contains(state(t, st), "receipt")
-	latest, err := st.GetLatestSync(initial.SourceID)
-	require.NoError(err)
-	require.Equal(store.SyncStatusFailed, latest.Status)
-	check(false)
-	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE sync_runs SET completed_at = ? WHERE id = ?`), time.Now().UTC().Add(-16*time.Minute), latest.ID)
-	require.NoError(err)
-	changed, err := c.Changed(t.Context(), st, initial.SourceID)
-	require.NoError(err)
-	assert.True(t, changed, "wake after the latest failure is more than 15 minutes old")
-
-	delete(f.gone, "archive")
-	_, err = f.sync(t, st)
-	require.NoError(err)
-	check(false)
-	f.put("next", "inbox")
-	check(true)
-	// Keep the running row latest by started_at even when it is a day old.
-	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE sync_runs SET started_at = ? WHERE source_id = ?`), time.Now().UTC().Add(-48*time.Hour), initial.SourceID)
-	require.NoError(err)
-	running, err := st.StartSync(initial.SourceID, SourceType)
-	require.NoError(err)
-	check(false)
-	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE sync_runs SET started_at = ? WHERE id = ?`), time.Now().UTC().Add(-24*time.Hour), running)
-	require.NoError(err)
-	check(false)
 }
 
 func TestImportRemovedSource(t *testing.T) {

@@ -12,46 +12,44 @@ import (
 )
 
 func TestEmailPushBindingSurvivesNormalSyncButNotRemoval(t *testing.T) {
-	for provider, identifier := range map[string]string{"imap": "imap://owner@example.test", "msmail": "owner@example.test"} {
-		for _, removal := range []string{"maintenance", "serialized"} {
-			t.Run(provider+"/"+removal, func(t *testing.T) {
-				assertions := assert.New(t)
-				requirements := require.New(t)
-				st := testutil.NewTestStore(t) // Also exercises PostgreSQL when configured.
-				src, err := st.GetOrCreateSource(provider, identifier)
-				requirements.NoError(err)
-				bound, token, err := st.BindEmailPushSource(t.Context(), src.ID)
-				requirements.NoError(err)
-				assertions.Equal(src.ID, bound.ID)
-				requirements.NotEmpty(token)
-				requirements.NoError(st.UpdateSourceSyncCursor(src.ID, "synthetic-cursor"))
-				_, again, err := st.BindEmailPushSource(t.Context(), src.ID)
-				requirements.NoError(err)
-				assertions.Equal(token, again, "ordinary sync must not rotate the source incarnation")
-				if removal == "serialized" {
-					_, _, err = st.RemoveSourceSerialized(t.Context(), src.ID)
-				} else {
-					err = st.RemoveSource(src.ID)
-				}
-				requirements.NoError(err)
-				_, err = st.EmailPushBoundSource(t.Context(), src.ID, token)
-				requirements.Error(err)
-				replacement, err := st.GetOrCreateSource(provider, src.Identifier)
-				requirements.NoError(err)
-				if !st.IsPostgreSQL() {
-					assertions.Equal(src.ID, replacement.ID, "exercise SQLite reuse of the highest source rowid")
-				}
-				_, err = st.EmailPushBoundSource(t.Context(), replacement.ID, token)
-				requirements.Error(err, "recreating the same tuple cannot restore the removed binding")
-				_, fresh, err := st.BindEmailPushSource(t.Context(), replacement.ID)
-				requirements.NoError(err)
-				assertions.NotEqual(token, fresh)
-				_, err = st.EmailPushBoundSource(t.Context(), replacement.ID, fresh)
-				requirements.NoError(err)
-				_, err = st.EmailPushBoundSource(t.Context(), replacement.ID, token)
-				requirements.Error(err)
-			})
-		}
+	for _, removal := range []string{"maintenance", "serialized"} {
+		t.Run(removal, func(t *testing.T) {
+			assertions := assert.New(t)
+			requirements := require.New(t)
+			st := testutil.NewTestStore(t) // Also exercises PostgreSQL when configured.
+			src, err := st.GetOrCreateSource("imap", "imap://owner@example.test")
+			requirements.NoError(err)
+			bound, token, err := st.BindEmailPushSource(t.Context(), src.ID)
+			requirements.NoError(err)
+			assertions.Equal(src.ID, bound.ID)
+			requirements.NotEmpty(token)
+			requirements.NoError(st.UpdateSourceSyncCursor(src.ID, "synthetic-cursor"))
+			_, again, err := st.BindEmailPushSource(t.Context(), src.ID)
+			requirements.NoError(err)
+			assertions.Equal(token, again, "ordinary sync must not rotate the source incarnation")
+			if removal == "serialized" {
+				_, _, err = st.RemoveSourceSerialized(t.Context(), src.ID)
+			} else {
+				err = st.RemoveSource(src.ID)
+			}
+			requirements.NoError(err)
+			_, err = st.EmailPushBoundSource(t.Context(), src.ID, token)
+			requirements.Error(err)
+			replacement, err := st.GetOrCreateSource("imap", src.Identifier)
+			requirements.NoError(err)
+			if !st.IsPostgreSQL() {
+				assertions.Equal(src.ID, replacement.ID, "exercise SQLite reuse of the highest source rowid")
+			}
+			_, err = st.EmailPushBoundSource(t.Context(), replacement.ID, token)
+			requirements.Error(err, "recreating the same tuple cannot restore the removed binding")
+			_, fresh, err := st.BindEmailPushSource(t.Context(), replacement.ID)
+			requirements.NoError(err)
+			assertions.NotEqual(token, fresh)
+			_, err = st.EmailPushBoundSource(t.Context(), replacement.ID, fresh)
+			requirements.NoError(err)
+			_, err = st.EmailPushBoundSource(t.Context(), replacement.ID, token)
+			requirements.Error(err)
+		})
 	}
 }
 

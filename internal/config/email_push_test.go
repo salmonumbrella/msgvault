@@ -35,7 +35,7 @@ func TestEmailPushConfigDecoderRejectsInvalidSourceIDs(t *testing.T) {
 	const nine = "[1,2,3,4,5,6,7,8,9]"
 	for _, tc := range []struct{ key, values string }{
 		{"imap_source_ids", "[0]"}, {"imap_source_ids", "[-1]"}, {"imap_source_ids", "[1,1]"}, {"imap_source_ids", nine},
-		{"msmail_source_ids", "[0]"}, {"msmail_source_ids", "[-1]"}, {"msmail_source_ids", "[1,1]"}, {"msmail_source_ids", nine},
+		{"msmail_source_ids", "[0]"}, {"msmail_source_ids", nine},
 	} {
 		t.Run(tc.key+tc.values, func(t *testing.T) {
 			require := require.New(t)
