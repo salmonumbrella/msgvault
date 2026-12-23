@@ -13,10 +13,14 @@ import (
 	"golang.org/x/net/html/charset"
 )
 
-// parseFeed stores external URLs and plain-text flags in gofeed's Custom map.
+// customExternalURL holds a JSON Feed item's external_url in the Custom map.
+// The space prevents an RSS element name from setting this key.
+const customExternalURL = "msgvault external_url"
+
+// gofeed's common item keeps an item's content and summary but drops whether
+// each is HTML or plain text. parseFeed records plain text in the item's
+// Custom map under these keys, so plain text isn't stripped as HTML.
 const (
-	// RSS element names can't contain spaces.
-	customExternalURL       = "msgvault external_url"
 	customContentIsText     = "msgvault.content_is_text"
 	customDescriptionIsText = "msgvault.description_is_text"
 )
