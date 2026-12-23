@@ -810,7 +810,8 @@ also add the matching message-type filter, or rebuild an unscoped generation
 by clearing `[vector.embed.scope].message_types` and running a full rebuild.
 
 [Similar-message search](#find-similar-messages) needs no filter: it searches
-the types the index holds, and returns no results for a type outside it.
+the types the index holds. Over HTTP or MCP, naming a type outside the index
+returns `index_scope_mismatch`.
 
 ## Search
 
@@ -932,7 +933,7 @@ body keywords.
 | `index_stale` | Fingerprint mismatch: model, dimension, task prefixes, preprocessing policy, `max_input_chars`, output policy, or scope. | If a rebuild activated settings changed since startup, run `msgvault daemon restart`. For a CLI account-scoped index, set matching `[vector.embed.scope].accounts` and restart. Otherwise run `msgvault embeddings build --full-rebuild --yes`. If the daemon can't finish checking restart versus rebuild, it says to retry in a moment and checks again a few seconds later. |
 | `index_building` | No active generation yet; one is being built. | Finish running `msgvault embeddings build`, wait for the scheduler, or use the appropriate non-vector fallback. |
 | `missing_free_text` | `mode=vector` or `mode=hybrid` used with a filter-only query (no free text to embed). | Add free-text terms to `q`, or use the appropriate non-vector fallback. |
-| `index_scope_mismatch` | The active vector generation was built for selected message types and the vector or hybrid query is unscoped or asks for a type outside that scope. | Add a compatible `message_type` filter, use the appropriate non-vector fallback, or rebuild an unscoped generation. |
+| `index_scope_mismatch` | The active vector generation was built for selected message types, and the request names a type outside them or is a vector or hybrid query with no type filter. | Add a compatible `message_type` filter, use the appropriate non-vector fallback, or rebuild an unscoped generation. |
 | `message_not_embedded` | The message given to similar-message search is not in the active index (HTTP 404, or an MCP tool error). | Run `msgvault embeddings build` if the message is waiting to be embedded. Messages deleted from their source, in `cold` conversations, or outside the index's scope cannot be used. |
 | `pagination_unsupported` | HTTP request asked for `page>1` with `mode=vector|hybrid`. | Use `page=1` with a larger `page_size` instead. |
 | `pagination_limit` | MCP `semantic_search_messages` asked for an `offset` at or beyond a positive `[vector.search].max_page_size_hybrid` cap. | Use `search_metadata` for metadata search, use `search_message_bodies` for body keywords, request an earlier vector page, or raise/disable the hybrid page-size cap. |
