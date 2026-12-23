@@ -50,10 +50,10 @@ func TestPersonLookupCommand(t *testing.T) {
 }
 
 func TestPersonLookupDaemonError(t *testing.T) {
-	_, ctx := personDirectoryTestResponse(t, http.StatusBadRequest, `{"error":"Invalid contact lookup parameters","code":"invalid_contact_lookup"}`)
+	_, ctx := personDirectoryTestResponse(t, http.StatusBadRequest, `{"error":"invalid_contact_lookup","message":"Invalid contact lookup parameters"}`)
 	cmd := newPersonLookupCommand()
 	cmd.SilenceUsage = true
 	cmd.SilenceErrors = true
 	cmd.SetArgs([]string{"--address", "invalid"})
-	require.Error(t, cmd.ExecuteContext(ctx))
+	require.ErrorContains(t, cmd.ExecuteContext(ctx), "+ or 00 followed by the country code")
 }

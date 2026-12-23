@@ -63,7 +63,7 @@ func TestLookupPersonMatches(t *testing.T) {
 	require.NoError(t, err)
 	check("casey@example.test", candidate{ParticipantID: c, DisplayName: "Drew"})
 	check("unknown@example.test")
-	for _, invalid := range []string{"", "bad", "bad@", "+1 202 555 0123 ext 4", "+12025550123#4", "+12025550123,4", "+12025550123;4", "Alex <alex@example.test>"} {
+	for _, invalid := range []string{"", "bad", "bad@", "07700 900123", "2025550123", "+1 202 555 0123 ext 4", "+12025550123#4", "+12025550123,4", "+12025550123;4", "Alex <alex@example.test>"} {
 		_, err := st.LookupPersonContext(ctx, invalid)
 		assert.ErrorIs(t, err, store.ErrInvalidContactLookup)
 	}

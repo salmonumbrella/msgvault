@@ -3,11 +3,13 @@ package cmd
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"strconv"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
@@ -27,6 +29,10 @@ func newPersonLookupCommand() *cobra.Command {
 			defer func() { _ = client.Close() }()
 			result, err := client.LookupPersonContext(cmd.Context(), address)
 			if err != nil {
+				var apiErr *daemonclient.APIError
+				if errors.As(err, &apiErr) && apiErr.APIErrorCode() == "invalid_contact_lookup" {
+					return fmt.Errorf("use --address with an email or a phone number starting with + or 00 followed by the country code: %w", err)
+				}
 				return err
 			}
 			out := cmd.OutOrStdout()
@@ -65,7 +71,7 @@ func newPersonLookupCommand() *cobra.Command {
 			return err
 		},
 	}
-	command.Flags().StringVar(&address, "address", "", "Email address or international phone number")
+	command.Flags().StringVar(&address, "address", "", "Email address or phone number starting with + or 00 followed by the country code")
 	_ = command.MarkFlagRequired("address")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Print matches as JSON")
 	return command

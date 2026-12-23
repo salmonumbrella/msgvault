@@ -140,6 +140,9 @@ func contactLookupToolError(operation string, err error) (*toolResult, error) {
 			}
 		}
 	}
+	if code == "invalid_contact_lookup" && operation == "lookup person" {
+		return toolErrorResult(code + ": use an email or a phone number starting with + or 00 followed by the country code"), nil
+	}
 	if code != "" {
 		return toolErrorResult(code), nil
 	}
@@ -147,8 +150,8 @@ func contactLookupToolError(operation string, err error) (*toolResult, error) {
 }
 
 func lookupPersonDefinition() toolDefinition {
-	d := readDefinition(ToolLookupPerson, "Find saved people by exact email or phone. If none match, pass a returned participant_id to promote_person to save that participant. "+contactRouteHandling,
-		closedObject(map[string]*jsonschema.Schema{"address": stringSchema("Email address or international phone number")}, "address"), outputSchemaFor[store.PersonLookupResult](), (*handlers).lookupPerson)
+	d := readDefinition(ToolLookupPerson, "Find saved people by exact email or phone. If none match, use participant_id with promote_person. "+contactRouteHandling,
+		closedObject(map[string]*jsonschema.Schema{"address": stringSchema("Email or phone starting with + or 00 and the country code")}, "address"), outputSchemaFor[store.PersonLookupResult](), (*handlers).lookupPerson)
 	d.availability = func(c catalogCapabilities) bool { return c.contactRoutes && c.personLookup }
 	return d
 }

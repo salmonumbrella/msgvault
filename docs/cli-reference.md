@@ -5316,7 +5316,8 @@ request shapes and limits.
 ## person lookup
 
 Find an exact email address or international phone number on the selected
-daemon. This read skips the analytics cache.
+daemon. Start phone numbers with `+` or `00` followed by the country code.
+This read skips the analytics cache.
 
 ```bash
 msgvault person lookup --address alex@example.test

@@ -52,7 +52,7 @@ book.
 
 If someone emailed you once, run
 `msgvault person lookup --address alex@example.test` before creating a
-profile. You can also use an international phone number such as
+profile. Start phone numbers with `+` or `00` followed by the country code, as in
 `--address +12025550123`.
 
 Use the saved person ID if one appears. Otherwise, check the participant

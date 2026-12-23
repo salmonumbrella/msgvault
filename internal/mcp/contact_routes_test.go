@@ -58,11 +58,13 @@ func TestContactRouteCatalogAndReads(t *testing.T) {
 	listed := toolsByName(t, rawListTools(t, opts, false))
 	requirements.Contains(listed, "lookup_person")
 	assertions.Equal(true, toolReadOnlyHint(t, listed["lookup_person"]))
-	for address, count := range map[string]int{"+12025550123": 1, "unknown@example.test": 0} {
+	for address, count := range map[string]int{"+12025550123": 1, " 0012025550123 ": 1, "unknown@example.test": 0} {
 		lookup := rawModernCall(t, opts, HTTPOptions{}, "tools/call", map[string]any{"name": "lookup_person", "arguments": map[string]any{"address": address}})
 		matches := toolStructuredContent(t, lookup.Result)["matches"]
 		assertions.Len(matches, count)
 	}
+	invalid := rawModernCall(t, opts, HTTPOptions{}, "tools/call", map[string]any{"name": "lookup_person", "arguments": map[string]any{"address": "bad"}})
+	assertions.Contains(toolErrorTextFromResult(t, invalid.Result), "+ or 00 followed by the country code")
 	requirements.Contains(listed, "find_contact_candidates")
 	requirements.Contains(listed, "get_person_messaging_routes")
 	assertions.Equal(true, toolReadOnlyHint(t, listed["find_contact_candidates"]))
