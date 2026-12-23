@@ -51,6 +51,9 @@ func ImportSpark(ctx context.Context, st *store.Store, email, dir string) (summa
 		return summary, fmt.Errorf("Spark account %q not found", email)
 	}
 	account := list.Accounts[index]
+	if err := sparkJSON(ctx, &struct{}{}, "search", "--in", account.Email, "--page-size", "1"); err != nil {
+		return summary, err
+	}
 	src, err := st.GetOrCreateSourceContext(ctx, "spark", strings.ToLower(account.Email))
 	if err != nil {
 		return summary, err
@@ -63,7 +66,7 @@ func ImportSpark(ctx context.Context, st *store.Store, email, dir string) (summa
 	defer func() {
 		// Refresh committed messages and finish the run even after interruption.
 		cleanup := context.WithoutCancel(ctx)
-		cp := &store.Checkpoint{MessagesProcessed: int64(summary.Saved + summary.Failed), MessagesAdded: int64(summary.Saved)}
+		cp := summary.checkpoint()
 		err = errors.Join(err, box.st.RecomputeConversationStatsContext(cleanup, src.ID))
 		if err == nil {
 			err = box.st.UpdateSyncCheckpointContext(cleanup, run, cp)
@@ -82,10 +85,18 @@ func ImportSpark(ctx context.Context, st *store.Store, email, dir string) (summa
 			}
 		}
 	}
-	return box.read(ctx, account.Email)
+	return box.read(ctx, account.Email, run)
 }
 
-func (b sparkMailbox) read(ctx context.Context, email string) (summary SparkSummary, err error) {
+func (s SparkSummary) checkpoint() *store.Checkpoint {
+	return &store.Checkpoint{
+		MessagesProcessed: int64(s.Saved + s.Failed),
+		MessagesAdded:     int64(s.Saved),
+		ErrorsCount:       int64(s.Failed),
+	}
+}
+
+func (b sparkMailbox) read(ctx context.Context, email string, run int64) (summary SparkSummary, err error) {
 	var firstFailure error
 	for page := 1; ; page++ {
 		var result struct {
@@ -126,6 +137,9 @@ func (b sparkMailbox) read(ctx context.Context, email string) (summary SparkSumm
 				summary.Saved++
 			}
 		}
+		if err := b.st.UpdateSyncCheckpointContext(ctx, run, summary.checkpoint()); err != nil {
+			return summary, errors.Join(firstFailure, err)
+		}
 		if !result.Page.HasMore {
 			return summary, firstFailure
 		}
@@ -153,7 +167,7 @@ func (b sparkMailbox) importRow(ctx context.Context, row sparkRow) (bool, error)
 		if err := json.Unmarshal(value, &member, json.MatchCaseInsensitiveNames(true)); err != nil {
 			return false, err
 		}
-		if member.ID == row.ID {
+		if member.key() == row.key() {
 			raw = value
 		}
 		if member.ID != 0 && !member.Date.IsZero() {
@@ -183,9 +197,7 @@ func (b sparkMailbox) importRow(ctx context.Context, row sparkRow) (bool, error)
 		}
 		files = append(files, file)
 	}
-	if len(keys) == 0 {
-		keys = []string{row.key()}
-	}
+	msg.Subject = textutil.ReplaceNUL(msg.Subject)
 	conv, err := b.conversation(ctx, keys, msg.Subject)
 	if err != nil {
 		return false, err
@@ -205,17 +217,19 @@ func (b sparkMailbox) conversation(ctx context.Context, keys []string, subject s
 			return ref.ConversationID, err
 		}
 	}
-	return b.st.EnsureConversation(ctx, b.sourceID, keys[0], textutil.SanitizeUTF8(subject))
+	return b.st.EnsureConversation(ctx, b.sourceID, keys[0], subject)
 }
 
 func (b sparkMailbox) persist(ctx context.Context, row sparkRow, conv int64, msg sparkMessage, raw []byte, files []store.AttachmentWrite) error {
 	parsed := &mime.Message{From: msg.From, To: msg.To, Cc: msg.Cc, Bcc: msg.Bcc}
-	parsed.OmitNULIdentities()
-	sanitizeMessageAddresses(parsed)
-	addresses := slices.Concat(parsed.From, parsed.To, parsed.Cc, parsed.Bcc)
-	for i := range addresses {
-		addresses[i].Domain = mime.ExtractDomain(addresses[i].Email)
+	for _, group := range [][]mime.Address{parsed.From, parsed.To, parsed.Cc, parsed.Bcc} {
+		for i := range group {
+			group[i].Email = strings.ToLower(group[i].Email)
+			group[i].Name = textutil.ReplaceNUL(group[i].Name)
+			group[i].Domain = mime.ExtractDomain(group[i].Email)
+		}
 	}
+	addresses := slices.Concat(parsed.From, parsed.To, parsed.Cc, parsed.Bcc)
 	participants, err := b.st.EnsureParticipantsBatch(ctx, addresses)
 	if err != nil {
 		return err
@@ -225,7 +239,7 @@ func (b sparkMailbox) persist(ctx context.Context, row sparkRow, conv int64, msg
 		sender.Int64, sender.Valid = participants[parsed.From[0].Email]
 	}
 	date := sql.NullTime{Time: row.Date.UTC(), Valid: true}
-	body := textutil.SanitizeUTF8(msg.Body)
+	body := textutil.ReplaceNUL(msg.Body)
 	snippet := textutil.SnippetFromBody(body)
 	_, err = b.st.PersistMessageContext(ctx, &store.MessagePersistData{
 		Message: &store.Message{
@@ -236,7 +250,7 @@ func (b sparkMailbox) persist(ctx context.Context, row sparkRow, conv int64, msg
 			SenderID:        sender,
 			SentAt:          date,
 			InternalDate:    date,
-			Subject:         sql.NullString{String: textutil.SanitizeUTF8(msg.Subject), Valid: msg.Subject != ""},
+			Subject:         sql.NullString{String: msg.Subject, Valid: msg.Subject != ""},
 			Snippet:         sql.NullString{String: snippet, Valid: snippet != ""},
 			SizeEstimate:    int64(len(raw)),
 			HasAttachments:  len(files) > 0,
@@ -247,12 +261,7 @@ func (b sparkMailbox) persist(ctx context.Context, row sparkRow, conv int64, msg
 		BodyText:       sql.NullString{String: body, Valid: body != ""},
 		IndexStoredFTS: true,
 		Attachments:    files,
-		Recipients: []store.RecipientSet{
-			buildRecipientSet("from", parsed.From, participants),
-			buildRecipientSet("to", parsed.To, participants),
-			buildRecipientSet("cc", parsed.Cc, participants),
-			buildRecipientSet("bcc", parsed.Bcc, participants),
-		},
+		Recipients:     buildRecipientSets(parsed, participants),
 	})
 	return err
 }

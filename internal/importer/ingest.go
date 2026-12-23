@@ -252,12 +252,7 @@ func ingestRawMessageWithCompletion(ctx context.Context, st *store.Store,
 	}
 
 	// Build recipient sets
-	recipientSets := []store.RecipientSet{
-		buildRecipientSet("from", parsed.From, participantMap),
-		buildRecipientSet("to", parsed.To, participantMap),
-		buildRecipientSet("cc", parsed.Cc, participantMap),
-		buildRecipientSet("bcc", parsed.Bcc, participantMap),
-	}
+	recipientSets := buildRecipientSets(parsed, participantMap)
 	if relayType != "" {
 		recipientSets[0] = store.RelayedFromRecipient(parsed.From[0], senderID.Int64)
 	}
@@ -434,6 +429,15 @@ func joinEmails(addrs []mime.Address) string {
 		}
 	}
 	return strings.Join(emails, " ")
+}
+
+func buildRecipientSets(parsed *mime.Message, participantMap map[string]int64) []store.RecipientSet {
+	return []store.RecipientSet{
+		buildRecipientSet("from", parsed.From, participantMap),
+		buildRecipientSet("to", parsed.To, participantMap),
+		buildRecipientSet("cc", parsed.Cc, participantMap),
+		buildRecipientSet("bcc", parsed.Bcc, participantMap),
+	}
 }
 
 // buildRecipientSet deduplicates addresses and returns a RecipientSet

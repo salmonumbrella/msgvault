@@ -3,8 +3,6 @@ package importer
 import (
 	"database/sql"
 	"os"
-	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,35 +12,15 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
-const sparkScript = `#!/bin/sh
-echo "$*" >> "$CALLS"
-case "$*" in
- "accounts --json")
- if [ "$MODE" = offline ]; then echo '{"error":{"message":"Desktop unavailable"}}'; exit 1; fi
- if [ "$MODE" = noalias ]; then echo '{"accounts":[{"email":"me@example.test","aliases":null}]}'; exit 0; fi
- echo '{"accounts":[{"email":"me@example.test","aliases":[{"email":"alias@example.test"}],"teams":[{"shared_inboxes":[{"email":"team@example.test"}]}]}]}' ;;
- "search --in me@example.test --order ascending --page 1 --page-size 100 --json")
- echo "$FIRST" ;;
- "search --in me@example.test --order ascending --page 2 --page-size 100 --json")
- if [ "$MODE" = stopped ]; then echo '{"error":{"message":"page unavailable"}}'; exit 1; fi
- echo "$SECOND" ;;
- thread\ *\ --json) echo "$THREAD" ;;
- "attachment 44 --stream")
- if [ "$MODE" = partial ]; then printf broken; exit 1; fi
- printf complete ;;
- *) exit 22 ;;
-esac
-`
-
 const sparkThread = `{"messages":[
  {"id":1,"type":"email","date":"2025-01-01T00:00:00Z",
- "from":[{"email":"alias@example.test","name":"Owner"}],
- "to":[{"email":"to@example.test"}],"cc":[{"email":"cc@example.test"}],"bcc":[{"email":"bcc@example.test"}],
- "body":"zebraprint","subject":"Example","extra":"retained",
+ "from":[{"email":"ALIAS@example.test","name":"Owner"}],
+ "to":[{"email":"TO@example.test"}],"cc":[{"email":"CC@example.test"}],"bcc":[{"email":"BCC@example.test"}],
+ "body":"zebraprint\u0000","subject":"Example","extra":"retained",
  "attachments":[{"id":44,"size":999,"mime_type":"text/plain","name":"note.txt"}]},
  {"id":2,"date":"2025-01-02T00:00:00Z","type":"shared_email","body":"reply","attachments":null},
  {"id":3,"date":"2025-01-03T00:00:00Z","type":"sharedEmail","body":"another"},
- {"id":4,"type":"draft"},{"id":5,"type":"chat"},{"id":6,"type":"sharedDraft"},
+ {"id":4,"date":"2025-01-04T00:00:00Z","type":"draft"},{"id":5,"date":"2025-01-05T00:00:00Z","type":"chat"},{"id":6,"date":"2025-01-06T00:00:00Z","type":"sharedDraft"},
  {"id":7,"type":"email","body":"unlisted"}]}`
 
 const sparkFirst = `{"emails":[{"id":1,"date":"2024-12-31T16:00:00-08:00"},{"id":99,"is_comment":true}],"page":{"has_more":true}}`
@@ -50,15 +28,7 @@ const sparkSecond = `{"emails":[{"id":2,"date":"2025-01-02T00:00:00Z"},{"id":3,"
 
 func sparkFixture(t *testing.T) (*store.Store, string, string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
-	}
-	bin := t.TempDir()
-	calls := filepath.Join(bin, "calls")
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "spark"), []byte(sparkScript), 0700))
-	t.Setenv("PATH", bin)
-	t.Setenv("CALLS", calls)
-	t.Setenv("MODE", "")
+	calls := testutil.FakeSpark(t)
 	t.Setenv("FIRST", sparkFirst)
 	t.Setenv("SECOND", sparkSecond)
 	t.Setenv("THREAD", sparkThread)
@@ -80,7 +50,7 @@ func TestSparkMailbox(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "1@2025-01-01T00:00:00Z", msg.SourceMessageID)
 	assert.True(t, msg.IsFromMe)
-	assert.Equal(t, "zebraprint", msg.BodyText)
+	assert.Equal(t, "zebraprint�", msg.BodyText)
 	for _, role := range []string{"to", "cc", "bcc"} {
 		recipients, err := st.GetMessageRecipientsContext(ctx, id, role)
 		require.NoError(t, err)
@@ -146,6 +116,12 @@ func TestSparkRetry(t *testing.T) {
 	summary, err := ImportSpark(t.Context(), st, "me@example.test", dir)
 	require.ErrorContains(t, err, "attachment 44")
 	assert.Equal(t, SparkSummary{Saved: 1, Failed: 1}, summary)
+	sources, err := st.ListSources("spark")
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	run, err := st.GetLatestSync(sources[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), run.ErrorsCount)
 	assert.Zero(t, export.LooseBlobWrites(dir))
 	t.Setenv("MODE", "")
 	summary, err = ImportSpark(t.Context(), st, "me@example.test", dir)
@@ -157,6 +133,9 @@ func TestSparkAccount(t *testing.T) {
 	st, dir, _ := sparkFixture(t)
 	_, err := ImportSpark(t.Context(), st, "team@example.test", dir)
 	require.ErrorContains(t, err, "not found")
+	t.Setenv("MODE", "refused")
+	_, err = ImportSpark(t.Context(), st, "me@example.test", dir)
+	require.ErrorContains(t, err, "access refused")
 	t.Setenv("MODE", "offline")
 	_, err = ImportSpark(t.Context(), st, "me@example.test", dir)
 	require.ErrorContains(t, err, "Desktop unavailable")
@@ -183,4 +162,11 @@ func TestSparkNewAlias(t *testing.T) {
 	msg, err := st.GetMessage(rows[0].ID)
 	require.NoError(t, err)
 	assert.True(t, msg.IsFromMe)
+}
+
+func TestSparkReusedID(t *testing.T) {
+	st, dir, _ := sparkFixture(t)
+	t.Setenv("FIRST", `{"emails":[{"id":1,"date":"2026-01-01T00:00:00Z"}]}`)
+	_, err := ImportSpark(t.Context(), st, "me@example.test", dir)
+	require.ErrorContains(t, err, "missing from thread")
 }

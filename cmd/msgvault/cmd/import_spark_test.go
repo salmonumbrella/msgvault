@@ -2,9 +2,6 @@ package cmd
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -51,23 +48,13 @@ func TestSparkDraftParent(t *testing.T) {
 }
 
 func TestImportSparkReportsPartialFailure(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
-	}
 	markDaemonCLISubprocessForTest(t)
 	cfg := config.NewDefaultConfig()
 	cfg.HomeDir = t.TempDir()
 	cfg.Data.DataDir = cfg.HomeDir
-	bin := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "spark"), []byte(`#!/bin/sh
-case "$1" in
- accounts) echo '{"accounts":[{"email":"me@example.test"}]}' ;;
- search) echo '{"emails":[{"id":1,"date":"2025-01-01T00:00:00Z"},{"id":2,"date":"2025-01-02T00:00:00Z"}]}' ;;
- thread) echo '{"messages":[{"id":1,"type":"email","date":"2025-01-01T00:00:00Z","body":"hello"}]}' ;;
- *) exit 1 ;;
-esac
-`), 0700))
-	t.Setenv("PATH", bin)
+	testutil.FakeSpark(t)
+	t.Setenv("FIRST", `{"emails":[{"id":1,"date":"2025-01-01T00:00:00Z"},{"id":2,"date":"2025-01-02T00:00:00Z"}]}`)
+	t.Setenv("THREAD", `{"messages":[{"id":1,"type":"email","date":"2025-01-01T00:00:00Z"}]}`)
 	command := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true}
 	command.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
 	group := &cobra.Command{Use: "import"}

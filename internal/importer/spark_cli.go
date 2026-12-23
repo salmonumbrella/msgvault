@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kit/consolewindow"
 	"go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 func sparkCommand(ctx context.Context, args ...string) *exec.Cmd {
@@ -71,7 +72,7 @@ func (a sparkAttachment) store(ctx context.Context, dir string) (store.Attachmen
 		return store.AttachmentWrite{}, fmt.Errorf("spark attachment %s: %w", id, err)
 	}
 	return store.AttachmentWrite{
-		Filename: a.Name, MIMEType: a.MIMEType,
+		Filename: textutil.ReplaceNUL(a.Name), MIMEType: textutil.ReplaceNUL(a.MIMEType),
 		SourceAttachmentID: id, SourcePartKey: id,
 		StoragePath: path, ContentHash: hash, Size: size,
 	}, nil
