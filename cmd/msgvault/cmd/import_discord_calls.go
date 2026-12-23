@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"errors"
 	"fmt"
 
@@ -35,9 +34,7 @@ func newImportDiscordCallsCmd() *cobra.Command {
 			out := cmd.OutOrStdout()
 			_, _ = fmt.Fprintf(out, "Discord calls: %d added, %d updated, %d kept native\n", summary.MessagesAdded, summary.MessagesUpdated, summary.KeptNative)
 			if summary.MessagesAdded+summary.MessagesUpdated > 0 {
-				// Refresh committed calls even after cancellation.
-				cleanupCtx := context.WithoutCancel(ctx)
-				err = errors.Join(err, runExportPostImportMigrations(cleanupCtx, out, st, summary.SourceID, noDefaultIdentity, state), rebuildCacheAfterWrite(cleanupCtx, state.cfg.DatabaseDSN(), state))
+				err = errors.Join(err, runExportPostImportMigrations(ctx, out, st, summary.SourceID, noDefaultIdentity, state), rebuildCacheAfterWrite(ctx, state.cfg.DatabaseDSN(), state))
 			}
 			return err
 		},

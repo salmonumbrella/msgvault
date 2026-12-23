@@ -11,7 +11,7 @@ import (
 )
 
 const exportedCall = `{"id":"333","type":"Call","author":{"id":"111","name":"Alex"},"timestamp":"2026-01-01T00:00:00Z","callEndedTimestamp":"2026-01-01T00:05:00Z"}`
-const nativeCall = `{"id":"333","type":3,"channel_id":"222","author":{"id":"111","username":"Alex"},"mentions":[{"id":"444","username":"Sam"},{"id":"555","username":"Pat"}],"call":{"participants":["111","444","666"],"ended_timestamp":"2026-01-01T00:05:00Z"}}`
+const nativeCall = `{"id":"333","type":3,"timestamp":"2026-01-01T00:00:00Z","channel_id":"222","author":{"id":"111","username":"Alex"},"mentions":[{"id":"444","username":"Sam"},{"id":"555","username":"Pat"}],"call":{"participants":["111","444","666"],"ended_timestamp":"2026-01-01T00:05:00Z"}}`
 
 func callFixture(t *testing.T, data string) string {
 	t.Helper()
@@ -22,7 +22,7 @@ func TestImportCallsExporter(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	ctx := t.Context()
 	unknown := `{"id":"334","type":"Call","author":{"id":"444","name":"Sam"},"content":"lasted 0 minutes","callEndedTimestamp":null}`
-	file := callFixture(t, `{"messages":[{"type":"Default"},`+exportedCall+`,`+unknown+`],"channel":{"id":"222","type":"DirectTextChat"}}`)
+	file := callFixture(t, `{"messages":[{"type":"Default","author":{"id":"444","name":"Sam"}},`+exportedCall+`,`+unknown+`],"channel":{"id":"222","type":"DirectTextChat"}}`)
 	summary, err := ImportCalls(ctx, st, "111", file)
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, summary.MessagesAdded)
@@ -33,6 +33,7 @@ func TestImportCallsExporter(t *testing.T) {
 	assert.Equal(t, "discord_call", first.MessageType)
 	assert.True(t, first.SourceIsFromMe.Bool)
 	assert.False(t, stored["334"].SourceIsFromMe.Bool)
+	assert.False(t, stored["334"].SentAt.Valid)
 	assert.Equal(t, exportedCall, string(first.Raw))
 	assert.Equal(t, unknown, string(stored["334"].Raw))
 	assert.Equal(t, "2026-01-01T00:00:00Z", first.SentAt.Time.UTC().Format(time.RFC3339))
@@ -48,9 +49,28 @@ func TestImportCallsExporter(t *testing.T) {
 	assert.Equal(t, "direct_chat", kind)
 	var n int
 	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT count(*) FROM message_recipients WHERE recipient_type='to'`).Scan(&n))
-	assert.Zero(t, n)
+	assert.Equal(t, 1, n)
+	var recipient string
+	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT pi.identifier_value FROM message_recipients mr JOIN participant_identifiers pi ON pi.participant_id=mr.participant_id WHERE mr.message_id=? AND mr.recipient_type='to'`, first.ID).Scan(&recipient))
+	assert.Equal(t, "444", recipient)
 	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT count(*) FROM messages WHERE CAST(metadata AS TEXT) LIKE '%call_connected_seconds%'`).Scan(&n))
 	assert.Zero(t, n)
+
+	for _, tc := range []struct {
+		kind, authors string
+		want          int
+	}{
+		{"DirectTextChat", "", 0},
+		{"DirectTextChat", `,{"type":"Default","author":{"id":"444"}}`, 1},
+		{"DirectTextChat", `,{"type":"Default","author":{"id":"444"}},{"type":"Default","author":{"id":"555"}}`, 0},
+		{"DirectGroupTextChat", `,{"type":"Default","author":{"id":"444"}}`, 0},
+	} {
+		file := callFixture(t, `{"channel":{"id":"222","type":"`+tc.kind+`"},"messages":[`+exportedCall+tc.authors+`]}`)
+		_, err := ImportCalls(ctx, st, "111", file)
+		require.NoError(t, err)
+		require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT count(*) FROM message_recipients WHERE recipient_type='to'`).Scan(&n))
+		assert.Equal(t, tc.want, n, "%s %s", tc.kind, tc.authors)
+	}
 }
 
 func TestImportCallsNativeWins(t *testing.T) {
@@ -59,7 +79,7 @@ func TestImportCallsNativeWins(t *testing.T) {
 			st := testutil.NewTestStore(t)
 			ctx := t.Context()
 			native := callFixture(t, nativeCall)
-			export := callFixture(t, `{"channel":{"id":"222","type":"DirectGroupTextChat"},"messages":[`+exportedCall+`]}`)
+			export := callFixture(t, `{"channel":{"id":"222","type":"DirectTextChat","name":"Alex"},"messages":[`+exportedCall+`]}`)
 			first, second := native, export
 			if order == "export first" {
 				first, second = second, first
@@ -67,6 +87,11 @@ func TestImportCallsNativeWins(t *testing.T) {
 			summary, err := ImportCalls(ctx, st, "444", first)
 			require.NoError(t, err)
 			assert.EqualValues(t, 1, summary.MessagesAdded)
+			var kind, title string
+			if order == "native first" {
+				require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT conversation_type FROM conversations`).Scan(&kind))
+				assert.Equal(t, "chat", kind)
+			}
 			summary, err = ImportCalls(ctx, st, "444", second)
 			require.NoError(t, err)
 			if order == "native first" {
@@ -76,6 +101,9 @@ func TestImportCallsNativeWins(t *testing.T) {
 			}
 			checkNative := func() {
 				t.Helper()
+				require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT conversation_type,title FROM conversations`).Scan(&kind, &title))
+				assert.Equal(t, "direct_chat", kind)
+				assert.Equal(t, "Alex", title)
 				var id int64
 				var count int
 				require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT min(id),count(*) FROM messages`).Scan(&id, &count))
@@ -123,13 +151,20 @@ func TestImportCallsValidatesBeforeWriting(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	ctx := t.Context()
 	for _, tc := range []struct{ me, data string }{
+		{"111", `{"foo":1}`}, {"111", `[{"foo":1}]`},
 		{"0", nativeCall}, {"111", "bad JSON"}, {"111", `[` + nativeCall + `,` + strings.Replace(nativeCall, "666", "bad", 1) + `]`}, {"111", nativeCall + " []"},
 	} {
 		_, err := ImportCalls(ctx, st, tc.me, callFixture(t, tc.data))
 		require.Error(t, err)
 	}
-	_, err := ImportCalls(ctx, st, "111", callFixture(t, `[{"type":0}]`))
-	require.NoError(t, err)
+	for _, data := range []string{
+		`[{"id":"333","channel_id":"222","author":{"id":"111"},"type":0}]`,
+		`{"channel":{"id":"222"},"messages":[{"id":"333","author":{"id":"111"},"type":"Default"}]}`,
+	} {
+		summary, err := ImportCalls(ctx, st, "111", callFixture(t, data))
+		require.NoError(t, err)
+		assert.Zero(t, summary.MessagesAdded)
+	}
 	var count int
 	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT count(*) FROM sources`).Scan(&count))
 	assert.Zero(t, count)
