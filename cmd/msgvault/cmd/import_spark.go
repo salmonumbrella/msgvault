@@ -11,7 +11,7 @@ import (
 
 func newImportSparkCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "import-spark <email>",
+		Use:   "spark <email>",
 		Short: "Import a mailbox from Spark Desktop",
 		Long: `Import plain text, recipients, and attachments from one Spark Desktop account.
 
@@ -21,7 +21,7 @@ spark command on its PATH.
 
 Run the command again to add new mail and retry failed messages. Spark does not
 provide the original email or HTML.`,
-		Example: `  msgvault import-spark you@example.com`,
+		Example: `  msgvault import spark you@example.com`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !isDaemonCLISubprocess() {
@@ -50,4 +50,4 @@ provide the original email or HTML.`,
 	}
 }
 
-func init() { rootCmd.AddCommand(newImportSparkCmd()) }
+func init() { importCmd.AddCommand(newImportSparkCmd()) }

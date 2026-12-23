@@ -22,8 +22,10 @@ func TestImportSparkRejectsRemote(t *testing.T) {
 	t.Setenv(daemonCLISubprocessEnv, "")
 	command := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true}
 	command.SetContext(ctx)
-	command.AddCommand(newImportSparkCmd())
-	command.SetArgs([]string{"import-spark", "me@example.test"})
+	group := &cobra.Command{Use: "import"}
+	group.AddCommand(newImportSparkCmd())
+	command.AddCommand(group)
+	command.SetArgs([]string{"import", "spark", "me@example.test"})
 	require.ErrorContains(t, command.Execute(), "run it on the daemon host with --local")
 	assert.Zero(t, requests.Load())
 }
@@ -68,10 +70,12 @@ esac
 	t.Setenv("PATH", bin)
 	command := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true}
 	command.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
-	command.AddCommand(newImportSparkCmd())
+	group := &cobra.Command{Use: "import"}
+	group.AddCommand(newImportSparkCmd())
+	command.AddCommand(group)
 	var output bytes.Buffer
 	command.SetOut(&output)
-	command.SetArgs([]string{"import-spark", "me@example.test"})
+	command.SetArgs([]string{"import", "spark", "me@example.test"})
 	require.ErrorContains(t, command.Execute(), "missing from thread")
 	assert.Contains(t, output.String(), "Messages saved: 1\nMessages failed: 1")
 }

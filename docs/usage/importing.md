@@ -17,7 +17,7 @@ folders into labels wherever the format provides them.
 | Maildir or Maildir++ archive | [`import-maildir`](#import-maildir) |
 | MailMate-style tree of `.eml` files | [`import-eml`](#import-eml) |
 | Apple Mail directory or backup | [`import-emlx`](#import-emlx) |
-| Mailbox you can read in Spark Desktop | [`import-spark`](#import-spark) |
+| Mailbox you can read in Spark Desktop | [`import spark`](#import-spark) |
 | Calendar `.ics` file | [`import-ics`](../cli-reference.md#import-ics) |
 | Older messages still in Gmail or IMAP | [Historical import jobs](#historical-import-jobs) |
 | Chat database or export | [Text messages](/docs/usage/text-messages/) or [Slackdump](/docs/usage/slack/#import-a-slackdump-export) |
@@ -429,9 +429,9 @@ a Time Machine backup or a copy of the Mail directory from another machine.
 !!! note
     Apple Mail stores IMAP and Gmail messages with larger attachments as `.partial.emlx` files, where the message body is complete and the attachments live in a sibling `Attachments/` directory. The importer restores cached top-level attachments, though nested attachments are not restored. Re-import to add newly downloaded attachments to existing messages; messages that already have every cached attachment are skipped rather than rewritten. See [import-emlx](../cli-reference.md#import-emlx) for limits and warnings. When both `N.emlx` and `N.partial.emlx` exist for the same message, msgvault uses the full copy. The import summary reports how many partial files it read and how many attachments the run added to the archive.
 
-## import-spark
+## import spark
 
-Use `import-spark` when you can read a mailbox in Spark Desktop but cannot
+Use `import spark` when you can read a mailbox in Spark Desktop but cannot
 connect msgvault to it directly, for example because your employer blocks
 custom mail apps. If you can connect with [Gmail](../setup.md#configure-oauth),
 [IMAP](imap.md), or [Microsoft 365](../guides/oauth-setup.md#microsoft-365-outlook-hotmail),
@@ -445,7 +445,7 @@ do that instead: those sources keep the original email.
 
 ```bash
 msgvault daemon restart
-msgvault import-spark you@work.example
+msgvault import spark you@work.example
 ```
 
 The daemon runs `spark`, so it must be in the same desktop session as Spark. A

@@ -3210,12 +3210,12 @@ See [Importing Local Email](/docs/usage/importing/) for usage examples.
 
 ---
 
-## import-spark
+## import spark
 
 Import one mailbox from Spark Desktop on the same computer.
 
 ```bash
-msgvault import-spark <email>
+msgvault import spark <email>
 ```
 
 `<email>` must be an account in Spark, not a shared inbox, with read access

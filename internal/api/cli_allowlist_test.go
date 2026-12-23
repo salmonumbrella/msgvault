@@ -27,7 +27,7 @@ func TestCLIRunCommandAllowlist(t *testing.T) {
 		{"source", "caldav", "sync"},
 		{"source", "caldav", "sync", "work"},
 		{"import-imazing-csv", "/archive", "--me", "+15550000001", "--timezone", "UTC"},
-		{"import-spark", "me@example.test"},
+		{"import", "spark", "me@example.test"},
 		{"add-omi", "work"},
 		{"sync-omi", "work", "--full"},
 		{"add-slack"},
