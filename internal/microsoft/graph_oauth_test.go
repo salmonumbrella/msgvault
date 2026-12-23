@@ -530,6 +530,16 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 	}
 	require.ErrorContains(t, mgr.Authorize(ctx, mailbox), "--sign-in")
 	assert.NoFileExists(t, mgr.TokenPath(mailbox))
+	t.Run("profile lookup failure", func(t *testing.T) {
+		failed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "/me", r.URL.Path)
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(failed.Close)
+		mgr.graphURL = failed.URL
+		assert.ErrorContains(t, mgr.AuthorizeMail(ctx, mailbox, signer, nil), "could not confirm the signed-in mailbox")
+		assert.NoFileExists(t, mgr.TokenPath(mailbox))
+	})
 	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/me", r.URL.Path)
 		_, _ = w.Write([]byte(`{"mail":"team@example.test"}`))
@@ -571,7 +581,7 @@ func TestGraphSharedMailAuthorization(t *testing.T) {
 			actual = tc.user
 			failed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/me" && tc.user == signer {
-					http.NotFound(w, r)
+					_, _ = w.Write([]byte(`{"mail":"alex@example.test"}`))
 					return
 				}
 				if tc.user != signer {

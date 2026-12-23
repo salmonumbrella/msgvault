@@ -298,8 +298,11 @@ func (m *GraphManager) authorize(ctx context.Context, email string, grant tokenF
 	if grant.Delegate == "" {
 		return m.saveToken(email, token, scopes, claims.TenantID)
 	}
-	if m.confirmMailbox(ctx, email, token.AccessToken, errors.New("mailbox not on profile")) == nil {
+	mismatch := errors.New("mailbox not on profile")
+	if err := m.confirmMailbox(ctx, email, token.AccessToken, mismatch); err == nil {
 		return fmt.Errorf("%s is your own mailbox; run 'add-o365 %s --graph' without --sign-in", email, email)
+	} else if err != mismatch { //nolint:errorlint // A wrapped mismatch means the profile lookup failed.
+		return err
 	}
 	if grant.TenantID != "" && grant.TenantID != claims.TenantID {
 		return fmt.Errorf("tenant changed for shared mailbox %s", email)

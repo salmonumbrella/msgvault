@@ -508,9 +508,16 @@ func runAddO365GraphLocal(cmd *cobra.Command, email string, mailWrite bool, s *s
 		}
 	}
 
-	if source == nil && o365SignIn != "" && !cmd.Flags().Changed("no-default-identity") {
-		if err := cmd.Flags().Set("no-default-identity", "true"); err != nil {
+	if source == nil && !cmd.Flags().Changed("no-default-identity") {
+		mgr := microsoft.NewGraphMailManager(app.ClientID, app.EffectiveTenantID(), app.EffectiveRedirectURI(), dir, state.logger)
+		_, mailbox, err := mgr.MailTokenSource(cmd.Context(), email)
+		if err != nil {
 			return err
+		}
+		if mailbox != "" {
+			if err := cmd.Flags().Set("no-default-identity", "true"); err != nil {
+				return err
+			}
 		}
 	}
 	source, err = s.RegisterMicrosoftMail(cmd.Context(), source, sourceTypeMSMail, email, sql.NullString{String: binding.resolvedApp, Valid: binding.resolvedApp != ""}, "")

@@ -822,12 +822,11 @@ at setup or when reauthorizing. Later syncs and reauthorization keep your choice
 For your own mailbox, omit `--sign-in`.
 
 Before saving a read-only grant, msgvault verifies Alex and reads the first Inbox delta page.
-Delegated delta and tenant consent remain unverified on live accounts.
 
 Reauthorize with `msgvault add-o365 team@example.com --graph`. This reuses
-the app, delegate and saved tenant, which overrides `--tenant`. Restore a lost
-or unreadable grant by repeating the setup command with `--sign-in`. If the
-original OAuth app configuration is missing, restore it first.
+the app, delegate and saved tenant, which overrides `--tenant`. Repeat the setup
+command with `--sign-in` to recreate a lost or unreadable grant. If the original
+OAuth app configuration is missing, restore it first.
 
 ### Microsoft Graph Calendars
 

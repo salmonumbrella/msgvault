@@ -333,6 +333,7 @@ func TestAddMicrosoftDefaultIdentityOptOut(t *testing.T) {
 		{"o365", newAddO365LocalCmd, nil, "msgvault sync-full user@example.com\n"},
 		{"graph", newAddO365LocalCmd, []string{"--graph"}, "msgvault sync user@example.com\n"},
 		{"shared", newAddO365LocalCmd, []string{"--graph", "--sign-in=alex@example.com"}, "msgvault sync user@example.com\n"},
+		{"shared retry", newAddO365LocalCmd, []string{"--graph"}, "msgvault sync user@example.com\n"},
 		{"shared opt in", newAddO365LocalCmd, []string{"--graph", "--sign-in=alex@example.com"}, "msgvault sync user@example.com\n"},
 		{"teams", newAddTeamsLocalCmd, nil, "msgvault sync-teams user@example.com"},
 	} {
@@ -348,12 +349,16 @@ func TestAddMicrosoftDefaultIdentityOptOut(t *testing.T) {
 			require.NoError(os.WriteFile(mgr.TokenPath(email), []byte(`{"access_token":"synthetic-token"}`), 0600))
 			flags := []string{"--no-default-identity", "", "--no-default-identity=false"}
 			switch tc.name {
-			case "shared":
+			case "shared", "shared retry":
 				flags[0] = ""
 			case "shared opt in":
 				flags = []string{"--no-default-identity=false", ""}
 			}
+			graph := microsoft.NewGraphMailManager(cfg.Microsoft.ClientID, "common", "", cfg.TokensDir(), nil)
 			for _, flag := range flags {
+				if strings.HasPrefix(tc.name, "shared") {
+					require.NoError(os.WriteFile(graph.TokenPath(email), []byte(sharedGraphGrant(t)), 0600))
+				}
 				cmd := tc.newCommand()
 				args := append([]string{email, "--" + oauthPreflightedFlag}, tc.args...)
 				if flag != "" {
@@ -372,6 +377,9 @@ func TestAddMicrosoftDefaultIdentityOptOut(t *testing.T) {
 				require.NoError(err)
 				require.Len(sources, 1)
 				if len(tc.args) > 0 && tc.args[0] == "--graph" {
+					if strings.HasPrefix(tc.name, "shared") {
+						require.NoError(os.Remove(graph.TokenPath(email)))
+					}
 					// Identity setup precedes token loading. With no Graph token,
 					// the real scheduled path stops before making network requests.
 					err := runScheduledMSMailSync(ctx, sources[0], st, invocationFromContext(ctx))
