@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -85,7 +86,11 @@ func outputAccountsTable(stats []accountStats) {
 	_, _ = fmt.Fprintln(w, "ID\tACCOUNT\tTYPE\tDISPLAY NAME\tMESSAGES\tLAST SYNC\tALIAS\tSTATE")
 
 	for _, s := range stats {
-		displayName := textutil.SanitizeTerminal(s.DisplayName)
+		// tabwriter reads a tab as a cell delimiter.
+		cell := func(v string) string {
+			return strings.ReplaceAll(textutil.SanitizeTerminal(v), "\t", " ")
+		}
+		displayName := cell(s.DisplayName)
 		if displayName == "" {
 			displayName = "-"
 		}
@@ -94,8 +99,8 @@ func outputAccountsTable(stats []accountStats) {
 			lastSync = s.LastSync.Format("2006-01-02 15:04")
 		}
 		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			s.ID, textutil.SanitizeTerminal(s.Email), textutil.SanitizeTerminal(s.Type), displayName,
-			formatMessagesCell(s), lastSync, textutil.SanitizeTerminal(s.Alias), accountState(s))
+			s.ID, cell(s.Email), cell(s.Type), displayName,
+			formatMessagesCell(s), lastSync, cell(s.Alias), accountState(s))
 	}
 
 	_ = w.Flush()

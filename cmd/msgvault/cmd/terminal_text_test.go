@@ -38,7 +38,10 @@ func TestSourceTextEscapesTerminalControls(t *testing.T) {
 			Snippet:         "preview" + controls,
 			Attachments: []query.AttachmentInfo{
 				{Filename: "file" + controls, MimeType: "local-type" + controls,
-					Docbank: []store.DocbankAttachmentRef{{Endpoint: "host" + controls, Folder: "/folder" + controls}}},
+					Docbank: []store.DocbankAttachmentRef{
+						{Endpoint: "host" + controls, Folder: "/folder" + controls},
+						{Endpoint: "open\x1b]payload", Folder: "/kept"},
+					}},
 				{Filename: "link-name" + controls, MimeType: "link-type" + controls, URL: "https://example.org" + controls},
 			},
 		}
@@ -46,7 +49,7 @@ func TestSourceTextEscapesTerminalControls(t *testing.T) {
 		require.NoError(t, outputMessageText(&buf, msg))
 		checkText(t, buf.String(), "source-id\t", "Invoice\tMarch", "sender\t <sender@example.org\t>",
 			"first <first@example.org>, recipient\t <recipient@example.org\t>", "copy\t <copy@example.org\t>", "blind\t <blind@example.org\t>",
-			"first, label\t", "content\t\n", "file\t (local-type\t", "host\t/folder\t", "link-name\t (link-type\t, link) https://example.org\t")
+			"first, label\t", "content\t\n", "file\t (local-type\t", "host\t/folder\t", "(open/kept)", "link-name\t (link-type\t, link) https://example.org\t")
 		buf.Reset()
 		require.NoError(t, outputMessageJSON(&buf, msg))
 		var got query.MessageDetail
@@ -81,7 +84,8 @@ func TestSourceTextEscapesTerminalControls(t *testing.T) {
 		done := captureStdout(t)
 		outputAccountsTable(stats)
 		out := done()
-		assert.NotContains(t, out, "\t")
+		assert.Equal(t, "ID  ACCOUNT            TYPE          DISPLAY NAME  MESSAGES  LAST SYNC  ALIAS         STATE\n"+
+			"0   a@example.org  x   provider  x   display  x    0         -          nickname  x   active\n", out)
 		checkText(t, out, "a@example.org  x", "provider  x", "display  x", "nickname  x")
 		done = captureStdout(t)
 		require.NoError(t, outputAccountsJSON(stats))
