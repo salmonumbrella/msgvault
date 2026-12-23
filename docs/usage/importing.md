@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-21"
+last_edited: "2026-12-22"
 title: Importing Local Email
 description: Bring local email archives into msgvault, or backfill older Gmail and IMAP messages.
 ---
@@ -17,6 +17,7 @@ folders into labels wherever the format provides them.
 | Maildir or Maildir++ archive | [`import-maildir`](#import-maildir) |
 | MailMate-style tree of `.eml` files | [`import-eml`](#import-eml) |
 | Apple Mail directory or backup | [`import-emlx`](#import-emlx) |
+| Mailbox you can read in Spark Desktop | [`import-spark`](#import-spark) |
 | Calendar `.ics` file | [`import-ics`](../cli-reference.md#import-ics) |
 | Older messages still in Gmail or IMAP | [Historical import jobs](#historical-import-jobs) |
 | Chat database or export | [Text messages](/docs/usage/text-messages/) or [Slackdump](/docs/usage/slack/#import-a-slackdump-export) |
@@ -427,6 +428,73 @@ a Time Machine backup or a copy of the Mail directory from another machine.
 
 !!! note
     Apple Mail stores IMAP and Gmail messages with larger attachments as `.partial.emlx` files, where the message body is complete and the attachments live in a sibling `Attachments/` directory. The importer restores cached top-level attachments, though nested attachments are not restored. Re-import to add newly downloaded attachments to existing messages; messages that already have every cached attachment are skipped rather than rewritten. See [import-emlx](../cli-reference.md#import-emlx) for limits and warnings. When both `N.emlx` and `N.partial.emlx` exist for the same message, msgvault uses the full copy. The import summary reports how many partial files it read and how many attachments the run added to the archive.
+
+## import-spark
+
+Use `import-spark` when you can read a mailbox in Spark Desktop but cannot
+connect msgvault to it directly, for example because your employer blocks
+custom mail apps. If you can connect with [Gmail](../setup.md#configure-oauth),
+[IMAP](imap.md), or [Microsoft 365](../guides/oauth-setup.md#microsoft-365-outlook-hotmail),
+do that instead: those sources keep the original email.
+
+1. On macOS or Windows, add the mailbox to Spark Desktop.
+2. In Spark, open **Settings → AI Agents** and give that account read-only
+   access or higher.
+3. Leave Spark running and check that its `spark` command is on your `PATH`.
+4. Restart the daemon from a terminal on that desktop, then import the mailbox:
+
+```bash
+msgvault daemon restart
+msgvault import-spark you@work.example
+```
+
+The daemon runs `spark`, so it must be in the same desktop session as Spark. A
+daemon started over SSH, as a system service, or in a container cannot reach it.
+If your CLI uses a remote daemon, run the command on that daemon's computer
+with `--local`.
+
+msgvault saves each message's plain text, sender, recipients, date, and
+attachments. Mail from the account's address and its Spark aliases counts as
+sent by you.
+
+### Import new Spark mail
+
+Spark imports are not scheduled. Run the same command again to add new mail or
+continue an interrupted import. Messages already saved are skipped and their
+text and files are never rewritten.
+
+If an attachment cannot be read, msgvault leaves out the whole message, counts
+it as failed, and continues with the rest. The command then exits with an
+error; run it again to retry.
+
+### What Spark leaves out
+
+- **Original email:** Spark provides no raw MIME, HTML body, or Message-ID. You
+  cannot export these messages as `.eml` or use them to start reply or forward
+  drafts.
+- **Trash, Spam, and Blocked:** Spark does not list mail in these folders.
+- **Shared inboxes, drafts, comments, and chats:** these are not imported.
+- **Labels, edits, and deletions:** msgvault does not save Spark's folders or
+  labels, and later changes in Spark do not reach the archive.
+- **Permanent IDs:** Spark numbers messages in its own local database. If you
+  reinstall Spark or remove and re-add the account, the next import can save
+  the same mail again.
+
+### The same mailbox from Gmail or IMAP
+
+If you also sync this mailbox through Gmail or IMAP, each message appears twice,
+once per source. Default [deduplication](deduplication.md) cannot match the
+copies because Spark supplies no Message-ID.
+
+The address then names two sources, so `--account` is ambiguous. Find the Gmail
+or IMAP source's ID and pass `--source-id` instead:
+
+```bash
+msgvault list-accounts --json
+msgvault delete-staged --source-id 3 --dry-run
+msgvault draft-compose --source-id 3 --to alice@example.com \
+  --subject 'Budget' --body 'Draft text'
+```
 
 ## Deduplication
 

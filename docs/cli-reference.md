@@ -17,7 +17,7 @@ explains their defaults. Flags a parent command defines, such as
 | Task | Commands and guides |
 |---|---|
 | Add and sync a source | [Choose a source](guides/sources.md), [sync](#sync), [sync-full](#sync-full), [source feeds add](#source-feeds-add) |
-| Import local exports | [import ics](#import-ics), [import eml](#import-eml), [import mbox](#import-mbox), [import maildir](#import-maildir), [import emlx](#import-emlx), [import pst](#import-pst), [import slackdump](#import-slackdump), [import telegram](#import-telegram), [import google-chat](#import-google-chat), [import instagram](#import-instagram), [import signal-export](#import-signal-export), [import reddit](#import-reddit), [import discord-package](#import-discord-package), [import linkedin](#import-linkedin), [import tiktok](#import-tiktok), [import x](#import-x), [import line](#import-line), [import weechat](#import-weechat), [import imazing-csv](#import-imazing-csv), [import messages](#import-messages), [text imports](usage/text-messages.md) |
+| Import local exports | [import ics](#import-ics), [import eml](#import-eml), [import mbox](#import-mbox), [import maildir](#import-maildir), [import emlx](#import-emlx), [import pst](#import-pst), [import spark](#import-spark), [import slackdump](#import-slackdump), [import telegram](#import-telegram), [import google-chat](#import-google-chat), [import instagram](#import-instagram), [import signal-export](#import-signal-export), [import reddit](#import-reddit), [import discord-package](#import-discord-package), [import linkedin](#import-linkedin), [import tiktok](#import-tiktok), [import x](#import-x), [import line](#import-line), [import weechat](#import-weechat), [import imazing-csv](#import-imazing-csv), [import messages](#import-messages), [text imports](usage/text-messages.md) |
 | Search and browse | [search](#search), [timeline](#timeline), [chat find](#find-chat), [tui](#tui), [show](#show-message), [thread show](#show-thread), [media search](#media-search), [embeddings](#embeddings), [multimodal](#multimodal), [eval](#eval) |
 | Check search representations | [doctor fts](#doctor-fts) |
 | Maintain people and contacts | [loops](#loops), [person](#person), [people guide](usage/people.md), [CardDAV](usage/people-carddav.md) |
@@ -3207,6 +3207,28 @@ and skips non-email items such as calendar entries, contacts, tasks, and notes.
 | `--no-attachments` | `false` | Skip writing attachments to disk |
 
 See [Importing Local Email](/docs/usage/importing/) for usage examples.
+
+---
+
+## import-spark
+
+Import one mailbox from Spark Desktop on the same computer.
+
+```bash
+msgvault import-spark <email>
+```
+
+`<email>` must be an account in Spark, not a shared inbox, with read access
+allowed under **Settings → AI Agents**. The daemon runs the `spark` command, so
+it must be in Spark's desktop session with `spark` on its `PATH`. The command
+refuses a configured remote daemon; run it on the daemon host with `--local`.
+
+It has no flags of its own. It prints the number of messages saved and failed,
+and exits with an error if any failed. Rerunning skips saved messages and
+retries failed ones. A message is saved only with all of its attachments.
+
+See [Importing Local Email](/docs/usage/importing/#import-spark) for setup and
+what Spark does not provide.
 
 ---
 

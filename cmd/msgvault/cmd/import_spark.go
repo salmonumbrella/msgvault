@@ -13,7 +13,16 @@ func newImportSparkCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "import-spark <email>",
 		Short: "Import a mailbox from Spark Desktop",
-		Args:  cobra.ExactArgs(1),
+		Long: `Import plain text, recipients, and attachments from one Spark Desktop account.
+
+In Spark, allow read access for the account under Settings -> AI Agents. Keep
+Spark running, and start the daemon from the same desktop session with the
+spark command on its PATH.
+
+Run the command again to add new mail and retry failed messages. Spark does not
+provide the original email or HTML.`,
+		Example: `  msgvault import-spark you@example.com`,
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !isDaemonCLISubprocess() {
 				return runDaemonCLICommandHTTPFromCobraWithLocalFiles(cmd, args)
