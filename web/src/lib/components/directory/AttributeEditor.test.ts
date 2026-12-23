@@ -126,10 +126,15 @@ function attributeWrite(body: GeneratedSetPersonAttributeRequest, definitionValu
 function contactFrequency(): AttributeDefinition {
   return definition({
     slug: 'contact_frequency',
-    universal_id: 'contact-frequency-id',
+    universal_id: '34b52841-dcf5-40c6-a24e-628b049e85b2',
     label: 'Contact frequency',
+    description: 'Desired number of days between contacts',
     value_type: 'integer',
     field_type: 'duration',
+    display_order: 20,
+    ownership: 'system',
+    is_searchable: false,
+    is_deletable: false,
     options: { unit: 'days' },
   });
 }

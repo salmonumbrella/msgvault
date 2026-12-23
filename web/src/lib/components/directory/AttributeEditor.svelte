@@ -536,13 +536,13 @@
     color: var(--text-muted);
     font-size: var(--type-meta-size);
   }
-  .number-control :global(.kit-number-input),
-  .number-control select {
+  .number-control :global(.kit-number-input) {
     flex: 1;
     min-width: 0;
   }
   /* On a phone the days field gives up width first, so the longest list name stays whole. */
   .number-control select {
+    flex: 1;
     min-width: max-content;
   }
   .editor-actions {
