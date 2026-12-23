@@ -62,7 +62,8 @@ func (a *storeAPIAdapter) runProviderAction(ctx context.Context, source *store.S
 	if err != nil {
 		return nil, err
 	}
-	action := store.ProviderAction{Receipt: emailtags.Receipt{ActionKey: key, Kind: kind}, SourceID: target.SourceID, Owner: owner, MessageID: target.ID, RequestJSON: string(request)}
+	action := store.ProviderAction{SourceID: target.SourceID, Owner: owner, MessageID: target.ID, RequestJSON: string(request)}
+	action.ActionKey, action.Kind = key, kind
 	row, run, err := a.store.BeginProviderActionContext(ctx, action)
 	if err != nil {
 		code := "local_failed"

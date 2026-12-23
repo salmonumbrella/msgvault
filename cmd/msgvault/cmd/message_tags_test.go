@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +13,7 @@ import (
 
 type cliTagsBackend struct {
 	cliMessageTarget
+
 	calls   int
 	id      int64
 	change  *emailtags.MessageTagChange
@@ -92,6 +94,31 @@ func TestMessageTagsChatHasNoGeneratedKey(t *testing.T) {
 	require.NotNil(t, backend.change)
 	assert.Empty(t, backend.change.ActionKey)
 	assert.Empty(t, stderr.String())
+}
+
+func TestMessageTagsLookupFailureDefersActionKey(t *testing.T) {
+	backend := &cliTagsBackend{}
+	backend.lookupErr = errors.New("message.read denied")
+	cmd := newMessageTagsCommand(backend)
+	var stderr bytes.Buffer
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"7", "--add", "Next"})
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	require.NotNil(t, backend.change)
+	assert.Empty(t, backend.change.ActionKey)
+	assert.Empty(t, stderr.String())
+}
+
+func TestMessageTagsActionKeyWriteFailure(t *testing.T) {
+	backend := &cliTagsBackend{}
+	cmd := newMessageTagsCommand(backend)
+	want := errors.New("stderr unavailable")
+	cmd.SetErr(credentialsTestErrorWriter{err: want})
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetArgs([]string{"7", "--add", "Next"})
+	require.Same(t, want, cmd.ExecuteContext(t.Context()))
+	assert.Zero(t, backend.calls)
 }
 
 func TestMessageTagsGeneratedActionKey(t *testing.T) {

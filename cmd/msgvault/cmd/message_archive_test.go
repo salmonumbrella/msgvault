@@ -13,22 +13,27 @@ import (
 
 type cliArchiveBackend struct {
 	cliMessageTarget
+
 	id      int64
 	change  emailtags.ArchiveChange
 	failure error
 }
 
-type cliMessageTarget struct{ chat bool }
+type cliMessageTarget struct {
+	chat      bool
+	lookupErr error
+}
 
 func (b *cliMessageTarget) GetMessageContext(context.Context, int64) (*store.APIMessage, error) {
 	if b.chat {
 		return &store.APIMessage{MessageType: "chat"}, nil
 	}
-	return &store.APIMessage{MessageType: "email"}, nil
+	return &store.APIMessage{MessageType: keyEmail}, b.lookupErr
 }
 
 func TestMessageArchiveChatWithoutWholeChat(t *testing.T) {
-	backend := &cliArchiveBackend{cliMessageTarget: cliMessageTarget{chat: true}, failure: emailtags.Failure("invalid_request", "Beeper archives entire chats; set whole_chat=true", nil, nil)}
+	backend := &cliArchiveBackend{failure: emailtags.Failure("invalid_request", "Beeper archives entire chats; set whole_chat=true", nil, nil)}
+	backend.chat = true
 	cmd := newMessageArchiveCommand(true, backend)
 	var stderr bytes.Buffer
 	cmd.SetErr(&stderr)

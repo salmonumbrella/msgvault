@@ -36,7 +36,7 @@ func TestProviderActionsLifecycle(t *testing.T) {
 	stale.Attempts++
 	_, err = st.FinishProviderActionContext(ctx, stale, emailtags.StatusApplied, "")
 	require.Error(t, err)
-	row, err = st.FinishProviderActionContext(ctx, row, emailtags.StatusFailed, "provider_write_failed")
+	_, err = st.FinishProviderActionContext(ctx, row, emailtags.StatusFailed, "provider_write_failed")
 	require.NoError(t, err)
 	row, run, err = st.BeginProviderActionContext(ctx, request)
 	require.NoError(t, err)

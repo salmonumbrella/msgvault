@@ -395,7 +395,7 @@ func TestMergeSourcesProviderActions(t *testing.T) {
 			}
 			if scenario == "different" {
 				require.ErrorIs(t, err, store.ErrSourceMergeInvalid)
-				assert.ErrorContains(t, err, "retry-key")
+				require.ErrorContains(t, err, "retry-key")
 				var count int
 				require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM provider_actions`).Scan(&count))
 				assert.Equal(t, 2, count)

@@ -471,7 +471,8 @@ func personMergeAPIRequest(
 }
 
 func TestPersonMergeIdempotencyKeyLimit(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+	assert.Same(t, t.Context(), req.Context())
 	key := strings.Repeat("x", 128)
 	req.Header.Set(idempotencyKeyHeaderName, key)
 	got, ok := personOperationIdempotencyKey(httptest.NewRecorder(), req)

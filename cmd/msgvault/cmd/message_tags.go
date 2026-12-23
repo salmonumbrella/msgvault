@@ -16,7 +16,7 @@ import (
 )
 
 type messageActionTarget interface {
-	GetMessageContext(context.Context, int64) (*store.APIMessage, error)
+	GetMessageContext(ctx context.Context, id int64) (*store.APIMessage, error)
 }
 
 type messageTagBackend interface {
@@ -31,12 +31,12 @@ func ensureActionKey(cmd *cobra.Command, client messageActionTarget, id int64, k
 	// An archive grant need not include message.read. Leave provider
 	// selection and key generation to the daemon when the type is unknown.
 	msg, err := client.GetMessageContext(cmd.Context(), id)
-	if err != nil || msg == nil || msg.MessageType != "email" {
-		return nil
+	if err == nil && msg != nil && msg.MessageType == keyEmail {
+		*key = uuid.NewString()
+		_, writeErr := cmd.ErrOrStderr().Write([]byte("action key: " + *key + "\n"))
+		return writeErr
 	}
-	*key = uuid.NewString()
-	_, err = fmt.Fprintf(cmd.ErrOrStderr(), "action key: %s\n", *key)
-	return err
+	return nil
 }
 
 func newMessageTagsCommand(backend messageTagBackend) *cobra.Command {

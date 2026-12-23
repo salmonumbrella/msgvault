@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"go.kenn.io/msgvault/internal/emailtags"
 )
@@ -13,6 +12,7 @@ var ErrProviderActionConflict = errors.New("action key reused for a different re
 // ProviderAction binds a receipt to its account, actor and canonical request.
 type ProviderAction struct {
 	emailtags.Receipt
+
 	SourceID    int64
 	Owner       string
 	MessageID   int64
@@ -80,7 +80,7 @@ func (s *Store) FinishProviderActionContext(ctx context.Context, action Provider
 			return err
 		}
 		if n != 1 {
-			return fmt.Errorf("provider action attempt is no longer current")
+			return errors.New("provider action attempt is no longer current")
 		}
 		action.Status, action.LastError = status, code
 		return tx.QueryRowContext(ctx, `SELECT updated_at FROM provider_actions WHERE source_id=? AND owner=? AND action_key=?`, action.SourceID, action.Owner, action.ActionKey).Scan(&action.UpdatedAt)

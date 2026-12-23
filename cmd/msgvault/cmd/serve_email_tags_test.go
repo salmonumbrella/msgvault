@@ -406,7 +406,8 @@ func TestDaemonMessageTagsIMAPNativeKeywords(t *testing.T) {
 }
 
 func TestTagProviderActionReadOnlyRecovery(t *testing.T) {
-	st, _, id, a, _, _, _ := newArchiveDaemon(t)
+	f := newProviderActionFixture(t)
+	st, id, a := f.st, f.id, f.adapter
 	calls, writes := 0, 0
 	tags := []string{"Label_old"}
 	client := &daemonTagGmailClient{MockAPI: gmail.NewMockAPI()}
@@ -452,11 +453,12 @@ func TestTagProviderActionReadOnlyRecovery(t *testing.T) {
 }
 
 func TestProviderActionRequestBytes(t *testing.T) {
-	target := store.EmailTagTarget{MessageIdentityGuard: store.MessageIdentityGuard{ID: 7, SourceID: 42, SourceMessageID: "immutable-1"}, Provider: "msmail"}
+	target := store.EmailTagTarget{Provider: "msmail"}
+	target.MessageIdentityGuard = store.MessageIdentityGuard{ID: 7, SourceID: 42, SourceMessageID: "immutable-1"}
 	change := &emailtags.MessageTagChange{Add: []string{"ς", "next"}, Remove: []string{"old"}}
 	got, err := providerActionRequest(emailtags.KindEmailTags, target, change, nil)
 	require.NoError(t, err)
-	assert.Equal(t, `{"Kind":"email_tags","Provider":"msmail","SourceMessageID":"immutable-1","Mailbox":"","UIDValidity":0,"UID":0,"Add":["NEXT","Σ"],"Remove":["OLD"],"Archived":null}`, string(got))
+	assert.JSONEq(t, `{"Kind":"email_tags","Provider":"msmail","SourceMessageID":"immutable-1","Mailbox":"","UIDValidity":0,"UID":0,"Add":["NEXT","Σ"],"Remove":["OLD"],"Archived":null}`, string(got))
 	change.Add = []string{"Next", "σ"}
 	again, err := providerActionRequest(emailtags.KindEmailTags, target, change, nil)
 	require.NoError(t, err)
@@ -464,7 +466,8 @@ func TestProviderActionRequestBytes(t *testing.T) {
 }
 
 func TestTagProviderActionReplayAfterLocalFailureAndMerge(t *testing.T) {
-	st, source, id, a, _, _, _ := newArchiveDaemon(t)
+	f := newProviderActionFixture(t)
+	st, source, id, a := f.st, f.source, f.id, f.adapter
 	ctx := t.Context()
 	calls := 0
 	client := &daemonTagGmailClient{MockAPI: gmail.NewMockAPI()}

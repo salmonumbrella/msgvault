@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -57,11 +58,9 @@ func TestDaemonMessageTagsMicrosoftSharedPath(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			for _, category := range body.Categories {
-				if category == "Rejected" {
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
+			if slices.Contains(body.Categories, "Rejected") {
+				w.WriteHeader(http.StatusBadRequest)
+				return
 			}
 			tags = body.Categories
 		}

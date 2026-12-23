@@ -608,8 +608,25 @@ func TestArchiveProviderActionRecovery(t *testing.T) {
 	}
 }
 
+type providerActionFixture struct {
+	st       *store.Store
+	source   *store.Source
+	id       int64
+	adapter  *storeAPIAdapter
+	owner    *daemonclient.Client
+	provider *archiveProviderFixture
+}
+
+func newProviderActionFixture(t *testing.T) providerActionFixture {
+	t.Helper()
+	var f providerActionFixture
+	f.st, f.source, f.id, f.adapter, _, f.owner, f.provider = newArchiveDaemon(t)
+	return f
+}
+
 func TestArchiveProviderActionPreviewAndGeneratedKey(t *testing.T) {
-	st, _, id, _, _, owner, _ := newArchiveDaemon(t)
+	f := newProviderActionFixture(t)
+	st, id, owner := f.st, f.id, f.owner
 	archived := true
 	preview, err := owner.ArchiveMessage(t.Context(), id, emailtags.ArchiveChange{Archived: &archived, DryRun: true})
 	require.NoError(t, err)
@@ -646,7 +663,8 @@ func TestArchiveProviderActionActorScope(t *testing.T) {
 }
 
 func TestArchiveOnlyMessageAllowsTagReadButRefusesWrites(t *testing.T) {
-	st, _, id, _, _, owner, provider := newArchiveDaemon(t)
+	f := newProviderActionFixture(t)
+	st, id, owner, provider := f.st, f.id, f.owner, f.provider
 	ctx := t.Context()
 	_, err := st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO source_merge_archive_only_messages (message_id) VALUES (?)`), id)
 	require.NoError(t, err)
