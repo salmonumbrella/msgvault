@@ -673,10 +673,10 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 			out.limit("transcripts", "", maxMeetingsPerDay, see)
 		}
 		if pmPage.EarlierRepeats {
-			out.cut(LeftOut{Section: "meetings", Reason: "only about the last year of a repeating meeting is read", See: see})
+			out.cut(LeftOut{Section: "meetings", Reason: "only the last 12 months of a repeating meeting are checked", See: see})
 		}
 		if pmPage.LaterRepeats {
-			out.cut(LeftOut{Section: "meetings", Reason: "later repeats of a repeating meeting are not read", See: see})
+			out.cut(LeftOut{Section: "meetings", Reason: "repeats more than 30 days ahead are not checked", See: see})
 		}
 		appendCalendarWarnings(out, pmPage.Unexpandable)
 		for _, pm := range pmPage.Meetings {

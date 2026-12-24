@@ -2074,7 +2074,7 @@ func TestTimelineRepeatWindows(t *testing.T) {
 			assert.Equal(t, "2023-05-04", tl.Window.From)
 			data, err := json.Marshal(tl)
 			require.NoError(t, err)
-			for _, reason := range []string{"only about the last year of a repeating meeting is read", "later repeats of a repeating meeting are not read"} {
+			for _, reason := range []string{"only the last 12 months of a repeating meeting are checked", "repeats more than 30 days ahead are not checked"} {
 				assert.Contains(t, string(data), `"section":"meetings","reason":"`+reason+`"`)
 				assert.Contains(t, timeline.Markdown(tl), "- meetings: "+reason+" → msgvault timeline --with participant:")
 			}
