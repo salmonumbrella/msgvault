@@ -197,11 +197,12 @@ func newOpenAISweepFixture(
 	}))
 	_, _, err = st.GrantPersonInferenceConsent(t.Context(), profile.Fingerprint, "synthetic-test")
 	require.NoError(t, err)
-	// Keep the real catalog path while limiting this provider-boundary fixture
-	// to the single supported target it exercises.
+	// Leave standing instructions mutable alongside ask_me_about so the catalog
+	// must exclude them before sending targets to the provider.
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`
 		UPDATE attribute_definitions SET api_mutable = FALSE
-		WHERE object_type = 'person' AND slug <> ?`), store.AttributeSlugAskMeAbout)
+		WHERE object_type = 'person' AND slug NOT IN (?, ?)`),
+		store.AttributeSlugAskMeAbout, store.AttributeSlugStandingInstructions)
 	require.NoError(t, err)
 	catalog, err := st.BuildPersonFactCatalogContext(t.Context(), profile.AllowSensitive)
 	require.NoError(t, err)
