@@ -19,18 +19,23 @@ import (
 type Options struct {
 	PersonID int64
 	Limit    int
+	// CommitmentWindow is how long a promise lists after it was made or due.
+	CommitmentWindow time.Duration
 }
 
-// Result is the oldest-first slice of open loops. Truncated is set when more
-// than Limit loops are open. SkippedUnparseable counts the stored originals
-// the list could not read, which may hide a reply that settled a loop.
+// Result holds open reply loops, oldest first, and open promises. Truncated and
+// CommitmentsTruncated are set when more than Limit of each are open.
+// SkippedUnparseable counts the stored originals the list could not read,
+// which may hide a reply that settled a loop.
 // CoverageIncomplete is set when List stopped after MaxListEvidenceComputations
 // uncached messages; the loops come from the conversations read in full.
 type Result struct {
-	Loops              []Loop
-	Truncated          bool
-	SkippedUnparseable int
-	CoverageIncomplete bool
+	Loops                []Loop
+	Truncated            bool
+	Commitments          []Commitment
+	CommitmentsTruncated bool
+	SkippedUnparseable   int
+	CoverageIncomplete   bool
 }
 
 // MaxListEvidenceComputations bounds uncached message classifications per request.
@@ -79,6 +84,8 @@ type Store interface {
 	MarkLoopDoneContext(ctx context.Context, anchorID int64, questions []store.LoopMessage) (store.LoopDecision, error)
 	SnoozeLoopContext(ctx context.Context, anchorID int64, until time.Time, questions []store.LoopMessage) (store.LoopDecision, error)
 	ClearLoopDecisionContext(ctx context.Context, messageID int64) (bool, error)
+	CommitmentMessagesContext(ctx context.Context, q store.CommitmentQuery) iter.Seq2[store.CommitmentMessage, error]
+	SetCommitmentDecisionContext(ctx context.Context, messageID int64, state string, until *time.Time) (bool, error)
 }
 
 type storeReader struct {
@@ -129,14 +136,13 @@ func (r *storeReader) Evidence(id int64) (store.LoopMessageEvidence, error) {
 // find derives loops only from conversations whose detection completed. It
 // reads conversations oldest activity first, so a request that stops at
 // MaxListEvidenceComputations has reached the oldest ones.
-func find(ctx context.Context, st Store, q store.LoopQuery, now time.Time, marks map[int64]store.LoopMark, found func(Loop) error) (int, error) {
-	reader := &storeReader{ctx: ctx, st: st, left: listEvidenceBudget}
+func (r *storeReader) find(q store.LoopQuery, now time.Time, marks map[int64]store.LoopMark, found func(Loop) error) (int, error) {
 	var unparsed int
-	for conv, err := range st.LoopConversationsContext(ctx, q) {
+	for conv, err := range r.st.LoopConversationsContext(r.ctx, q) {
 		if err != nil {
 			return unparsed, err
 		}
-		detection, err := Detect(conv, reader.in(conv))
+		detection, err := Detect(conv, r.in(conv))
 		if err != nil {
 			return unparsed, err
 		}
@@ -176,7 +182,24 @@ func graceElapsed(kind string, asked, now time.Time) bool {
 	return !now.Before(asked.Add(after))
 }
 
-// List returns unanswered questions. Decisions apply only to marked questions.
+// stoppedEarly reports whether a read ended at a request deadline or the
+// evidence budget, which still returns what was checked in full. A caller that
+// left gets the error.
+func stoppedEarly(ctx context.Context, err error) (bool, error) {
+	if err != nil && ctx.Err() != nil {
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return false, ctx.Err()
+		}
+		return true, nil
+	}
+	if errors.Is(err, ErrEvidenceIncomplete) {
+		return true, nil
+	}
+	return false, err
+}
+
+// List returns unanswered questions and open promises. Decisions apply only to
+// marked messages.
 func List(ctx context.Context, st Store, opts Options, now time.Time) (Result, error) {
 	if opts.Limit <= 0 {
 		opts.Limit = DefaultLimit
@@ -186,7 +209,8 @@ func List(ctx context.Context, st Store, opts Options, now time.Time) (Result, e
 		return Result{}, err
 	}
 	var kept []Loop
-	unparsed, err := find(ctx, st, store.LoopQuery{PersonID: opts.PersonID}, now, marks,
+	reader := &storeReader{ctx: ctx, st: st, left: listEvidenceBudget}
+	unparsed, err := reader.find(store.LoopQuery{PersonID: opts.PersonID}, now, marks,
 		func(l Loop) error {
 			if opts.PersonID != 0 && l.Counterparty.PersonID != opts.PersonID {
 				return nil
@@ -198,21 +222,23 @@ func List(ctx context.Context, st Store, opts Options, now time.Time) (Result, e
 			kept = kept[:min(len(kept), opts.Limit+1)]
 			return nil
 		})
-	if err != nil && ctx.Err() != nil {
-		// A request deadline returns the conversations checked in full, as
-		// when the evidence budget runs out. A caller that left gets the error.
-		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return Result{}, ctx.Err()
-		}
-		err = ErrEvidenceIncomplete
-	}
-	incomplete := errors.Is(err, ErrEvidenceIncomplete)
-	if err != nil && !incomplete {
+	incomplete, err := stoppedEarly(ctx, err)
+	if err != nil {
 		return Result{}, err
 	}
 	result := Result{Loops: kept, SkippedUnparseable: unparsed, CoverageIncomplete: incomplete}
 	if len(kept) > opts.Limit {
 		result.Loops, result.Truncated = kept[:opts.Limit], true
+	}
+	commitments, err := reader.listCommitments(opts, now)
+	incomplete, err = stoppedEarly(ctx, err)
+	if err != nil {
+		return Result{}, err
+	}
+	result.CoverageIncomplete = result.CoverageIncomplete || incomplete
+	result.Commitments = commitments
+	if len(commitments) > opts.Limit {
+		result.Commitments, result.CommitmentsTruncated = commitments[:opts.Limit], true
 	}
 	return result, nil
 }
@@ -293,7 +319,8 @@ func requireAnchor(ctx context.Context, st Store, messageID int64, questions []i
 		return Loop{}, err
 	}
 	var anchored Loop
-	_, err = find(ctx, st, store.LoopQuery{ConversationID: ref.ConversationID}, now, marks,
+	reader := &storeReader{ctx: ctx, st: st, left: listEvidenceBudget}
+	_, err = reader.find(store.LoopQuery{ConversationID: ref.ConversationID}, now, marks,
 		func(l Loop) error {
 			if l.Anchor.ID == messageID {
 				anchored = l

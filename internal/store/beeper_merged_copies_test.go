@@ -106,6 +106,7 @@ func TestBeeperMergedCopiesRepair(t *testing.T) {
 		report, err := f.Store.PreviewBeeperMergedCopies(t.Context())
 		require.NoError(t, err)
 		assert.Empty(t, report.Hide)
+		require.NotEmpty(t, report.Keep)
 		assert.Equal(t, reason, report.Keep[0].Reason)
 	}
 	for _, update := range []string{
@@ -128,6 +129,9 @@ func TestBeeperMergedCopiesRepair(t *testing.T) {
 	exec(`INSERT INTO loop_decisions(message_id,state) VALUES (?, 'done')`, copyID)
 	checkKeep("loop_decision")
 	exec(`DELETE FROM loop_decisions WHERE message_id=?`, copyID)
+	exec(`INSERT INTO commitment_decisions(message_id,state) VALUES (?, 'done')`, copyID)
+	checkKeep("loop_decision")
+	exec(`DELETE FROM commitment_decisions WHERE message_id=?`, copyID)
 	exec(`INSERT INTO messages (source_id,conversation_id,source_message_id,message_type,reply_to_message_id) SELECT source_id,conversation_id,'retained','signal',id FROM messages WHERE id=?`, copyID)
 	checkKeep("reply_target")
 	_, n, err = f.Store.ApplyBeeperMergedCopies(t.Context())
