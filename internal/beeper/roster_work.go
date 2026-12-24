@@ -75,7 +75,7 @@ func rosterProvider(chatID string) string {
 
 // matchRosterMembers records failures separately from the resumable scan.
 func (imp *Importer) matchRosterMembers(ctx context.Context, sourceID, convID int64, provider string, detail *Chat, items []Participant, opts ImportOptions, bridgePrefix string, work *rosterWork, sum *ImportSummary) error {
-	receipts, err := imp.store.BeeperRosterReceiptsContext(ctx, sourceID, provider)
+	receipts, err := imp.store.SourceImportItemsContext(ctx, sourceID, provider)
 	if err != nil {
 		return err
 	}
@@ -197,7 +197,7 @@ func (imp *Importer) replaceRosterMembership(ctx context.Context, sourceID, conv
 }
 
 func (imp *Importer) cleanRosterReceipts(ctx context.Context, sourceID int64, provider string, active []string, opts ImportOptions) error {
-	receipts, err := imp.store.BeeperRosterReceiptsContext(ctx, sourceID, provider)
+	receipts, err := imp.store.SourceImportItemsContext(ctx, sourceID, provider)
 	if err != nil {
 		return err
 	}
@@ -226,7 +226,7 @@ func (imp *Importer) cleanRosterReceipts(ctx context.Context, sourceID int64, pr
 }
 
 func (imp *Importer) resolveRosterMembers(ctx context.Context, sourceID, convID int64, provider string, detail *Chat, items []Participant, keys []string, opts ImportOptions, bridgePrefix string, full bool) error {
-	receipts, err := imp.store.BeeperRosterReceiptsContext(ctx, sourceID, provider)
+	receipts, err := imp.store.SourceImportItemsContext(ctx, sourceID, provider)
 	if err != nil {
 		return err
 	}
@@ -311,7 +311,7 @@ func (imp *Importer) refreshRosterProof(ctx context.Context, sourceID, convID in
 	if err != nil {
 		return false, err
 	}
-	receipts, err := imp.store.BeeperRosterReceiptsContext(ctx, sourceID, provider)
+	receipts, err := imp.store.SourceImportItemsContext(ctx, sourceID, provider)
 	if err != nil {
 		return false, err
 	}

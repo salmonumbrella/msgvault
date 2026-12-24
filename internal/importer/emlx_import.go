@@ -218,7 +218,8 @@ func importEmlxDir(
 	summary.MailboxesTotal = len(mailboxes)
 	run.occurrences = &emlxOccurrenceImporter{
 		st: st, sourceID: src.ID, syncID: syncID, root: absRoot, prefix: rootPrefix,
-		policy: emlxPolicy(st, opts), opts: opts, io: io, log: log,
+		flagged: make(map[string]struct{}),
+		policy:  emlxPolicy(st, opts), opts: opts, io: io, log: log,
 	}
 	for mboxIdx, mb := range mailboxes {
 		if ctx.Err() != nil {

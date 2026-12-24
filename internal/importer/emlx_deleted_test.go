@@ -13,13 +13,15 @@ import (
 	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
-func writeFlaggedEmlx(t *testing.T, root, name, subject string, flags int) {
+func writeFlaggedEmlx(t *testing.T, root, name, subject string, flags int) string {
 	t.Helper()
 	dir := filepath.Join(root, "Inbox.mbox", "Messages")
 	require.NoError(t, os.MkdirAll(dir, 0700))
 	raw := email.NewMessage().From("alice@example.com").Subject(subject).Body("Hello").Bytes()
 	data := fmt.Sprintf("%d\n%s<plist><dict><key>flags</key><integer>%d</integer></dict></plist>", len(raw), raw, flags)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(data), 0600))
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.WriteFile(path, []byte(data), 0600))
+	return path
 }
 
 func emlxDeletedAt(t *testing.T, st *store.Store, subject string) sql.NullString {
@@ -71,17 +73,69 @@ func TestImportEmlxDeletedCopies(t *testing.T) {
 }
 
 func TestImportEmlxDeletedAcrossRoots(t *testing.T) {
-	st, tmp := openTestStore(t)
-	opts := EmlxImportOptions{Identifier: "alice@example.com"}
-	live := filepath.Join(tmp, "First")
-	writeFlaggedEmlx(t, live, "1.emlx", "Shared", 1)
-	_, err := ImportEmlxDir(t.Context(), st, live, opts)
-	require.NoError(t, err)
-	other := filepath.Join(tmp, "Second")
-	writeFlaggedEmlx(t, other, "2.emlx", "Shared", 3)
-	_, err = ImportEmlxDir(t.Context(), st, other, opts)
-	require.NoError(t, err)
-	assert.False(t, emlxDeletedAt(t, st, "Shared").Valid)
+	for _, tc := range []struct {
+		name          string
+		first, second int
+	}{
+		{"live first", 1, 3},
+		{"live last", 3, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, tmp := openTestStore(t)
+			opts := EmlxImportOptions{Identifier: "alice@example.com"}
+			for i, flags := range []int{tc.first, tc.second} {
+				root := filepath.Join(tmp, []string{"First", "Second"}[i])
+				writeFlaggedEmlx(t, root, "1.emlx", "Shared", flags)
+				_, err := ImportEmlxDir(t.Context(), st, root, opts)
+				require.NoError(t, err)
+				assert.Equal(t, i == 0 && flags == 3, emlxDeletedAt(t, st, "Shared").Valid)
+			}
+		})
+	}
+}
+
+func TestImportEmlxDeletedLiveCopyAppears(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		full, unreadable bool
+	}{
+		{"new mailbox", false, false},
+		{"full reconcile", true, false},
+		{"unreadable", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, tmp := openTestStore(t)
+			root := filepath.Join(tmp, "Mail")
+			archive := filepath.Join(root, "Archive")
+			opts := EmlxImportOptions{Identifier: "alice@example.com"}
+			writeFlaggedEmlx(t, root, "1.emlx", "Shared", 3)
+			writeFlaggedEmlx(t, root, "9.emlx", "Other", 3)
+			var path string
+			if tc.unreadable {
+				path = writeFlaggedEmlx(t, archive, "2.emlx", "Shared", 1)
+				require.NoError(t, os.Chmod(path, 0))
+				if _, err := os.ReadFile(path); err == nil {
+					t.Skip("requires a user subject to filesystem permissions")
+				}
+			}
+			_, err := ImportEmlxDir(t.Context(), st, root, opts)
+			require.NoError(t, err)
+			require.True(t, emlxDeletedAt(t, st, "Shared").Valid)
+			if tc.unreadable {
+				require.NoError(t, os.Chmod(path, 0600))
+			} else {
+				writeFlaggedEmlx(t, archive, "2.emlx", "Shared", 1)
+			}
+			opts.FullReconcile = tc.full
+			for range 2 {
+				_, err = ImportEmlxDir(t.Context(), st, root, opts)
+				require.NoError(t, err)
+				require.False(t, emlxDeletedAt(t, st, "Shared").Valid)
+				assert.True(t, emlxDeletedAt(t, st, "Other").Valid)
+				opts.FullReconcile = false
+			}
+		})
+	}
 }
 
 func TestImportEmlxDeletedFlagChanges(t *testing.T) {
@@ -96,19 +150,42 @@ func TestImportEmlxDeletedFlagChanges(t *testing.T) {
 	}
 }
 
-func TestImportEmlxDeletedAfterLiveCopyVanishes(t *testing.T) {
-	st, tmp := openTestStore(t)
-	root := filepath.Join(tmp, "Mail")
-	opts := EmlxImportOptions{Identifier: "alice@example.com"}
-	writeFlaggedEmlx(t, root, "1.emlx", "Shared", 1)
-	writeFlaggedEmlx(t, root, "2.emlx", "Shared", 3)
-	_, err := ImportEmlxDir(t.Context(), st, root, opts)
-	require.NoError(t, err)
-	require.False(t, emlxDeletedAt(t, st, "Shared").Valid)
-	require.NoError(t, os.Remove(filepath.Join(root, "Inbox.mbox", "Messages", "1.emlx")))
-	_, err = ImportEmlxDir(t.Context(), st, root, opts)
-	require.NoError(t, err)
-	assert.True(t, emlxDeletedAt(t, st, "Shared").Valid)
+func TestImportEmlxDeletedAfterRemoval(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		undo, removeFlagged bool
+	}{
+		{"live removed", false, false},
+		{"both removed", false, true},
+		{"undo after erase", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, tmp := openTestStore(t)
+			root := filepath.Join(tmp, "Mail")
+			opts := EmlxImportOptions{Identifier: "alice@example.com"}
+			live := writeFlaggedEmlx(t, root, "1.emlx", "Shared", 1)
+			subject := "Shared"
+			if tc.undo {
+				subject = "Erased"
+			}
+			flagged := writeFlaggedEmlx(t, root, "2.emlx", subject, 3)
+			_, err := ImportEmlxDir(t.Context(), st, root, opts)
+			require.NoError(t, err)
+			require.Equal(t, tc.undo, emlxDeletedAt(t, st, subject).Valid)
+			if tc.removeFlagged {
+				require.NoError(t, os.Remove(flagged))
+			}
+			if tc.undo {
+				_, err = st.DB().ExecContext(t.Context(), "UPDATE messages SET deleted_from_source_at=NULL")
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, os.Remove(live))
+			}
+			_, err = ImportEmlxDir(t.Context(), st, root, opts)
+			require.NoError(t, err)
+			assert.False(t, emlxDeletedAt(t, st, subject).Valid)
+		})
+	}
 }
 
 func TestImportEmlxPreservesOwnerDeletion(t *testing.T) {

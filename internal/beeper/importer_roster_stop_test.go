@@ -460,7 +460,7 @@ func TestRosterCleanupResumesAgainstChangedSnapshot(t *testing.T) {
 			t.Cleanup(func() { require.NoError(st.Close()) })
 			sum, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
 			require.NoError(err)
-			otherReceipts, err := st.BeeperRosterReceiptsContext(t.Context(), sum.SourceID, rosterProvider(other.ID))
+			otherReceipts, err := st.SourceImportItemsContext(t.Context(), sum.SourceID, rosterProvider(other.ID))
 			require.NoError(err)
 			require.NotEmpty(otherReceipts)
 			work := &rosterWork{}
@@ -476,7 +476,7 @@ func TestRosterCleanupResumesAgainstChangedSnapshot(t *testing.T) {
 				err := st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT COUNT(*) FROM conversation_participants WHERE conversation_id = (SELECT id FROM conversations WHERE source_id = ? AND source_conversation_id = ?)`), sum.SourceID, chat.ID).Scan(&count)
 				require.NoError(err)
 				if prune {
-					receipts, err := st.BeeperRosterReceiptsContext(t.Context(), sum.SourceID, rosterProvider(chat.ID))
+					receipts, err := st.SourceImportItemsContext(t.Context(), sum.SourceID, rosterProvider(chat.ID))
 					require.NoError(err)
 					return len(receipts) <= 48
 				}
@@ -485,7 +485,7 @@ func TestRosterCleanupResumesAgainstChangedSnapshot(t *testing.T) {
 			_, _, _, err = imp.ensureConversation(t.Context(), 0, sum.SourceID, detail, opts, &ImportSummary{})
 			require.ErrorIs(err, errBeeperBudgetExpired)
 			if prune {
-				receipts, err := st.BeeperRosterReceiptsContext(t.Context(), sum.SourceID, rosterProvider(chat.ID))
+				receipts, err := st.SourceImportItemsContext(t.Context(), sum.SourceID, rosterProvider(chat.ID))
 				require.NoError(err)
 				require.Len(receipts, 48)
 				assert.Equal("members", work.Phase)
@@ -497,7 +497,7 @@ func TestRosterCleanupResumesAgainstChangedSnapshot(t *testing.T) {
 			require.NoError(err)
 			assert.Contains(unresolved, chat.ID)
 			remaining := rosterMembers(t, st, sum.SourceID, chat.ID)
-			receiptsBefore, err := st.BeeperRosterReceiptsContext(t.Context(), sum.SourceID, rosterProvider(chat.ID))
+			receiptsBefore, err := st.SourceImportItemsContext(t.Context(), sum.SourceID, rosterProvider(chat.ID))
 			require.NoError(err)
 			f.mu.Lock()
 			chat.Participants = append(chat.Participants, restoredMember)
@@ -507,7 +507,7 @@ func TestRosterCleanupResumesAgainstChangedSnapshot(t *testing.T) {
 				require.NoError(err)
 				assert.False(complete)
 				assert.Equal(remaining, rosterMembers(t, st, sum.SourceID, chat.ID))
-				receipts, err := st.BeeperRosterReceiptsContext(t.Context(), sum.SourceID, rosterProvider(chat.ID))
+				receipts, err := st.SourceImportItemsContext(t.Context(), sum.SourceID, rosterProvider(chat.ID))
 				require.NoError(err)
 				assert.Len(receipts, len(receiptsBefore))
 				for key, before := range receiptsBefore {
@@ -534,7 +534,7 @@ func TestRosterCleanupResumesAgainstChangedSnapshot(t *testing.T) {
 			var role string
 			require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT role FROM conversation_participants WHERE participant_id = ? AND conversation_id = (SELECT id FROM conversations WHERE source_id = ? AND source_conversation_id = ?)`), admin, sum.SourceID, chat.ID).Scan(&role))
 			assert.Equal("admin", role)
-			receipts, err := st.BeeperRosterReceiptsContext(t.Context(), sum.SourceID, rosterProvider(chat.ID))
+			receipts, err := st.SourceImportItemsContext(t.Context(), sum.SourceID, rosterProvider(chat.ID))
 			require.NoError(err)
 			expected := make([]string, 0, len(chat.Participants))
 			for _, member := range chat.Participants {
@@ -547,7 +547,7 @@ func TestRosterCleanupResumesAgainstChangedSnapshot(t *testing.T) {
 				actual = append(actual, key)
 			}
 			assert.ElementsMatch(expected, actual)
-			otherAfter, err := st.BeeperRosterReceiptsContext(t.Context(), sum.SourceID, rosterProvider(other.ID))
+			otherAfter, err := st.SourceImportItemsContext(t.Context(), sum.SourceID, rosterProvider(other.ID))
 			require.NoError(err)
 			assert.Equal(otherReceipts, otherAfter)
 			assert.Equal("done", work.Phase)
