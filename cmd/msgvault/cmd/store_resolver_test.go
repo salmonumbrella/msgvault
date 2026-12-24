@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -12,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -545,24 +545,49 @@ func TestOpenHTTPStoreRunningDaemonLogFlags(t *testing.T) {
 	dataDir := t.TempDir()
 	server, _ := statsHTTPDaemon(t)
 	writeStatsHTTPDaemonRuntime(t, dataDir, server)
-	for _, tt := range []struct {
-		name    string
-		options invocationOptions
-		warn    bool
-	}{
-		{"debug file", invocationOptions{logFile: "debug.log", logLevel: "debug"}, true},
-		{"defaults", invocationOptions{}, false},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := testInvocationContext(t.Context(), lifecycleTestConfig(dataDir), tt.options)
-			stderr := captureStderrDuring(t, func() {
-				st, info, err := OpenHTTPStore(ctx)
-				require.NoError(t, err)
-				t.Cleanup(func() { _ = st.Close() })
-				assert.False(t, info.StartedLocalDaemon)
-			})
-			assert.Equal(t, tt.warn, strings.Contains(stderr, "the running daemon keeps the log settings"), stderr)
+	const remoteWarning = "msgvault: the running daemon keeps the log settings it started with. To change them, set [log] in the config file on the daemon's host and restart the daemon there.\n"
+	health := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "ok", "api_schema_version": api.APISchemaVersion,
 		})
+	}
+	for _, kind := range []HTTPStoreKind{HTTPStoreLocalDaemon, HTTPStoreConfiguredRemote, HTTPStoreAgentDelegated} {
+		for _, tt := range []struct {
+			name     string
+			logFile  string
+			logLevel string
+			want     string
+		}{
+			{"debug file", "debug.log", "debug", remoteWarning},
+			{"defaults", "", "", ""},
+		} {
+			t.Run(string(kind)+"/"+tt.name, func(t *testing.T) {
+				var ctx context.Context
+				switch kind {
+				case HTTPStoreLocalDaemon:
+					ctx = testInvocationContext(t.Context(), lifecycleTestConfig(dataDir), invocationOptions{})
+				case HTTPStoreConfiguredRemote:
+					_, ctx = remoteSchemaStub(t, health)
+				case HTTPStoreAgentDelegated:
+					_, ctx = agentDelegatedSchemaStub(t, `{"auth_mode":"delegated"}`, health)
+				}
+				opts := &invocationFromContext(ctx).options
+				opts.logFile, opts.logLevel = tt.logFile, tt.logLevel
+				stderr := captureStderrDuring(t, func() {
+					st, info, err := OpenHTTPStore(ctx)
+					require.NoError(t, err)
+					t.Cleanup(func() { _ = st.Close() })
+					assert.Equal(t, kind, info.Kind)
+					assert.False(t, info.StartedLocalDaemon)
+				})
+				if kind == HTTPStoreLocalDaemon && tt.want != "" {
+					assert.Contains(t, stderr, "the running daemon keeps the log settings")
+				} else {
+					assert.Equal(t, tt.want, stderr)
+				}
+			})
+		}
 	}
 }
 
