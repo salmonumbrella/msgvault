@@ -397,6 +397,11 @@ func TestChatDuplicatesSafety(t *testing.T) {
 			_, e := s.DB().ExecContext(t.Context(), s.Rebind(`INSERT INTO loop_decisions(message_id,state) VALUES (?, 'done')`), a)
 			require.NoError(t, e)
 		}, false, false, 0, 0},
+		{"unique commitment decision", func(t *testing.T, s *store.Store, a, b, source int64) {
+			t.Helper()
+			_, e := s.DB().ExecContext(t.Context(), s.Rebind(`INSERT INTO commitment_decisions(message_id,state) VALUES (?, 'done')`), a)
+			require.NoError(t, e)
+		}, false, false, 0, 0},
 		{"unique label", func(t *testing.T, s *store.Store, a, b, source int64) {
 			t.Helper()
 			var labelID int64
@@ -419,6 +424,13 @@ func TestChatDuplicatesSafety(t *testing.T) {
 			t.Helper()
 			for _, id := range []int64{a, b} {
 				_, e := s.DB().ExecContext(t.Context(), s.Rebind(`INSERT INTO loop_decisions(message_id,state) VALUES (?, 'done')`), id)
+				require.NoError(t, e)
+			}
+		}, true, false, 0, 0},
+		{"same commitment decision", func(t *testing.T, s *store.Store, a, b, source int64) {
+			t.Helper()
+			for _, id := range []int64{a, b} {
+				_, e := s.DB().ExecContext(t.Context(), s.Rebind(`INSERT INTO commitment_decisions(message_id,state) VALUES (?, 'done')`), id)
 				require.NoError(t, e)
 			}
 		}, true, false, 0, 0},
