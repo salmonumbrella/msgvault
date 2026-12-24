@@ -309,7 +309,8 @@ you import the older message last.
 
 An old value already on a profile stays until a later sweep or evidence change
 makes automation recheck that field. The recheck can replace the old value, or
-clear it if the person has also said the newer value ended.
+clear it if the person said it ended. The old value stays if newer values tie,
+or if one sweep first reads both a newer value and that the newer value ended.
 
 Values you declare receive pins that prevent
 automation from replacing them. You can also place an explicit pin to protect
