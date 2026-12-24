@@ -429,17 +429,29 @@ func TestExploreFullTextResolverBoundsCandidateTransfer(t *testing.T) {
 	assertions.Equal([]int{query.MaxExploreCandidateMessageIDs}, store.searchMessagesQueryLimits)
 	assertions.Equal(10_000, store.searchMessagesQueryTransferred)
 	assertions.Len(engine.request.Search.CandidateMessageIDs, 10_000)
-	preflight := postExploreJSON(t, srv, "/api/v1/explore/preflight", fmt.Sprintf(`{
-		"selection":{"mode":"all_matching","predicate":{"query":"alpha","search_mode":"full_text"},
-		"exclusions":[],"cache_revision":%q,"search_provenance":{"lexical_index_revision":%q}}
-	}`, body.CacheRevision, body.SearchProvenance.LexicalIndexRevision))
+	const selection = `{"selection":{"mode":"all_matching","predicate":%s,"exclusions":[],
+		"cache_revision":%q,"search_provenance":{"lexical_index_revision":%q}}}`
+	preflight := postExploreJSON(t, srv, "/api/v1/explore/preflight", fmt.Sprintf(selection,
+		`{"query":"alpha","search_mode":"full_text"}`, body.CacheRevision, body.SearchProvenance.LexicalIndexRevision))
 	assertions.Equal(http.StatusConflict, preflight.Code, preflight.Body.String())
 	assertions.Contains(preflight.Body.String(), "candidate_pool_saturated")
 
-	response = postExploreJSON(t, srv, "/api/v1/explore", `{"query":"alpha","search_mode":"full_text","deletion_staging":true,"limit":50}`)
+	const staging = `{"query":"alpha","search_mode":"full_text","deletion_staging":true}`
+	response = postExploreJSON(t, srv, "/api/v1/explore", staging)
 	require.Equal(http.StatusOK, response.Code, response.Body.String())
 	assertions.Equal(100_000, store.searchMessagesQueryLimits[len(store.searchMessagesQueryLimits)-1])
 	assertions.Len(engine.request.Search.CandidateMessageIDs, 10_001)
+	require.NoError(json.Unmarshal(response.Body.Bytes(), &body))
+	preflight = postExploreJSON(t, srv, "/api/v1/explore/preflight", fmt.Sprintf(selection,
+		staging, body.CacheRevision, body.SearchProvenance.LexicalIndexRevision))
+	assertions.Equal(http.StatusOK, preflight.Code, preflight.Body.String())
+	counts := postExploreJSON(t, srv, "/api/v1/explore/match-counts", `{"predicate":`+staging+`,"row_keys":["source:1:message:m1"]}`)
+	assertions.Equal(http.StatusConflict, counts.Code, counts.Body.String())
+	files := postExploreJSON(t, srv, "/api/v1/explore/files", `{"predicate":`+staging+`}`)
+	assertions.Equal(http.StatusConflict, files.Code, files.Body.String())
+	timeline := postExploreJSON(t, srv, "/api/v1/domains/example.com/timeline", staging)
+	require.Equal(http.StatusOK, timeline.Code, timeline.Body.String())
+	assertions.Equal(10_000, store.searchMessagesQueryLimits[len(store.searchMessagesQueryLimits)-1])
 }
 
 // filteredCandidateMockSearch returns a SearchMessagesQuery stub over a fixed

@@ -5488,7 +5488,7 @@ type ExploreHTTPRequest struct {
 	CandidateSnapshotID *string `json:"candidate_snapshot_id,omitzero"`
 	Cursor              *string `json:"cursor,omitzero"`
 
-	// DeletionStaging Raise the full-text match limit from 10,000 to 100,000 for deletion staging
+	// DeletionStaging Raise the full-text match limit from 10,000 to 100,000 only for Explore, deletion preflight, and staging
 	DeletionStaging *bool                           `json:"deletion_staging,omitempty"`
 	Filters         []ExploreFilter                 `json:"filters,omitempty"`
 	Grouping        []ExploreGroupDimension         `json:"grouping,omitempty"`
