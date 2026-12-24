@@ -67,7 +67,7 @@ type Options struct {
 	ThreadMessageLimit int
 
 	// TextEngine provides text message query operations.
-	// When non-nil, Texts participates in the top-level mode cycle.
+	// Texts participates in the top-level mode cycle only when it is non-nil.
 	TextEngine query.TextEngine
 
 	// PeopleBackend provides the People directory and contact workspace.
@@ -577,20 +577,12 @@ func New(engine query.Engine, opts Options) Model {
 		threadLimit = defaultThreadMessageLimit
 	}
 
-	textEngine := opts.TextEngine
-	if textEngine == nil {
-		// Try type assertion as fallback
-		if te, ok := engine.(query.TextEngine); ok {
-			textEngine = te
-		}
-	}
-
 	return Model{
 		reportScreen:          opts.ReportScreen,
 		reportAction:          opts.ReportAction,
 		contentScreen:         "email",
 		engine:                engine,
-		textEngine:            textEngine,
+		textEngine:            opts.TextEngine,
 		collectionScopeLister: opts.CollectionScopeLister,
 		sourceScope:           allSourceScope(),
 		peopleBackend:         opts.PeopleBackend,

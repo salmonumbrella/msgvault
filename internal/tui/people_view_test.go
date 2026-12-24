@@ -216,7 +216,7 @@ func TestPeopleHelpDescribesPeopleNavigationWithoutEmailActions(t *testing.T) {
 	help := stripANSI(model.renderHelpModal())
 
 	assert.Contains(help, "Search names and identifiers")
-	assert.Contains(help, "Cycle Email/Texts/Meetings/People")
+	assert.Contains(help, "Cycle through available modes")
 	assert.Contains(help, "Cycle contact tabs")
 	assert.NotContains(help, "Stage for deletion")
 }

@@ -210,47 +210,73 @@ func TestTUISemanticSearcherFollowsIndexScope(t *testing.T) {
 	}
 }
 
-// TestAnalyticsCacheNotice verifies the pre-launch warning keys off the
-// analytics mode the daemon itself reports on /health: only the live-SQL
-// fallback mode warns, while deliberate live SQL (engine = "sql",
-// PostgreSQL), cache-backed DuckDB, daemons predating the field, and
-// health-endpoint failures all stay silent.
-func TestAnalyticsCacheNotice(t *testing.T) {
+func TestTUILaunchSettings(t *testing.T) {
 	tests := []struct {
-		name       string
-		mode       string
-		statusCode int
-		wantNotice bool
+		name         string
+		mode         string
+		statusCode   int
+		schema       string
+		wantTimeline bool
+		wantNotice   bool
+		wantNoTexts  bool
 	}{
-		{name: "sql fallback warns", mode: api.AnalyticsModeSQLFallback, statusCode: http.StatusOK, wantNotice: true},
-		{name: "duckdb is silent", mode: api.AnalyticsModeDuckDB, statusCode: http.StatusOK},
-		{name: "deliberate sql is silent", mode: api.AnalyticsModeSQL, statusCode: http.StatusOK},
-		{name: "postgres is silent", mode: api.AnalyticsModePostgres, statusCode: http.StatusOK},
-		{name: "older daemon without field is silent", statusCode: http.StatusOK},
-		{name: "health error is silent", statusCode: http.StatusInternalServerError},
+		{name: "sql fallback warns and keeps Texts", mode: api.AnalyticsModeSQLFallback, statusCode: http.StatusOK, wantNotice: true},
+		{name: "duckdb keeps Texts without warning", mode: api.AnalyticsModeDuckDB, statusCode: http.StatusOK},
+		{name: "deliberate sql keeps Texts without warning", mode: api.AnalyticsModeSQL, statusCode: http.StatusOK},
+		{name: "postgres disables Texts without warning", mode: api.AnalyticsModePostgres, statusCode: http.StatusOK, wantNoTexts: true},
+		{name: "older daemon without field keeps Texts without warning", statusCode: http.StatusOK},
+		{name: "5.97.0", statusCode: http.StatusOK, schema: "5.97.0"},
+		{name: "5.98.0", statusCode: http.StatusOK, schema: "5.98.0", wantTimeline: true},
+		{name: "health error disables Texts", statusCode: http.StatusServiceUnavailable, wantNoTexts: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			var output bytes.Buffer
+			if tt.statusCode != http.StatusOK {
+				previous := slog.Default()
+				slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
+				t.Cleanup(func() { slog.SetDefault(previous) })
+			}
+			var requests atomic.Int32
 			mux := http.NewServeMux()
-			mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+			mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
 				if tt.statusCode != http.StatusOK {
 					http.Error(w, "health unavailable", tt.statusCode)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
 				body := map[string]any{"status": "ok"}
+				if tt.schema != "" {
+					body["api_schema_version"] = tt.schema
+				}
 				if tt.mode != "" {
 					body["analytics_engine"] = tt.mode
 				}
 				_ = json.NewEncoder(w).Encode(body)
 			})
-			srv := httptest.NewServer(mux)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				mux.ServeHTTP(w, r)
+			}))
 			t.Cleanup(srv.Close)
 
 			client, err := daemonclient.New(daemonclient.Config{URL: srv.URL, AllowInsecure: true})
 			require.NoError(t, err, "daemonclient.New")
+			t.Cleanup(func() { require.NoError(t, client.Close()) })
 
-			notice := analyticsCacheNotice(t.Context(), client)
+			backend := tuiBackend{client: client, engine: daemonclient.NewEngineAdapter(client)}
+			notice, texts, timeline := backend.launchSettings(t.Context())
+			assert.Equal(t, int32(1), requests.Load())
+			if tt.wantTimeline {
+				assert.Same(t, client, timeline)
+			} else {
+				assert.Nil(t, timeline)
+			}
+			if tt.statusCode != http.StatusOK {
+				assert.Contains(t, strings.ToLower(output.String()), "timeline")
+				assert.Contains(t, output.String(), strconv.Itoa(tt.statusCode))
+			}
+			assert.Equal(t, tt.wantNoTexts, texts == nil)
 			if tt.wantNotice {
 				assert.Contains(t, notice, "msgvault build-cache")
 			} else {
@@ -265,7 +291,7 @@ func TestAnalyticsCacheNoticeClearsAfterBackgroundSwap(t *testing.T) {
 	require := require.New(t)
 	var requests atomic.Int32
 	mux := http.NewServeMux()
-	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		mode := api.AnalyticsModeSQLFallback
 		if requests.Add(1) > 1 {
 			mode = api.AnalyticsModeDuckDB
@@ -281,9 +307,6 @@ func TestAnalyticsCacheNoticeClearsAfterBackgroundSwap(t *testing.T) {
 
 	client, err := daemonclient.New(daemonclient.Config{URL: srv.URL, AllowInsecure: true})
 	require.NoError(err, "daemonclient.New")
-	assert.NotEmpty(analyticsCacheNotice(t.Context(), client),
-		"launch during initialization must show the live-SQL notice")
-
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	messages := make(chan tea.Msg, 1)
@@ -291,54 +314,9 @@ func TestAnalyticsCacheNoticeClearsAfterBackgroundSwap(t *testing.T) {
 		messages <- msg
 	})
 
-	select {
-	case msg := <-messages:
-		update, ok := msg.(tui.AnalyticsNoticeMsg)
-		require.True(ok, "notice refresh message type")
-		assert.Empty(update.Notice, "DuckDB swap must clear the launch notice")
-	case <-time.After(time.Second):
-		require.FailNow("analytics notice did not clear after DuckDB swap")
-	}
-}
-
-func TestTUITimelineBackendRequiresTimelineSchema(t *testing.T) {
-	assert.Nil(t, tuiTimelineBackend(t.Context(), nil))
-	for _, version := range []string{"5.97.0", "5.98.0"} {
-		t.Run(version, func(t *testing.T) {
-			assert, require := assert.New(t), require.New(t)
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				assert.Equal("/api/v1/health", r.URL.Path)
-				_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "api_schema_version": version})
-			}))
-			t.Cleanup(srv.Close)
-			client, err := daemonclient.New(daemonclient.Config{URL: srv.URL, AllowInsecure: true})
-			require.NoError(err)
-			t.Cleanup(func() { require.NoError(client.Close()) })
-			backend := tuiTimelineBackend(t.Context(), client)
-			if version != "5.98.0" {
-				assert.Nil(backend)
-			} else {
-				require.NotNil(backend)
-				assert.Same(client, backend)
-			}
-		})
-	}
-}
-
-func TestTUITimelineProbeFailureIsLogged(t *testing.T) {
-	assertions := assert.New(t)
-	var output bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "schema probe unavailable", http.StatusServiceUnavailable)
-	}))
-	t.Cleanup(srv.Close)
-	client, err := daemonclient.New(daemonclient.Config{URL: srv.URL, AllowInsecure: true})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, client.Close()) })
-	assertions.Nil(tuiTimelineBackend(t.Context(), client))
-	assertions.Contains(strings.ToLower(output.String()), "timeline")
-	assertions.Contains(output.String(), "503")
+	msg := <-messages
+	update, ok := msg.(tui.AnalyticsNoticeMsg)
+	require.True(ok, "notice refresh message type")
+	assert.GreaterOrEqual(requests.Load(), int32(2), "SQL fallback must keep the notice")
+	assert.Empty(update.Notice, "DuckDB swap must clear the launch notice")
 }

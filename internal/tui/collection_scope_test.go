@@ -513,7 +513,8 @@ func TestTextAccountSelectionSurvivesBackNavigation(t *testing.T) {
 		INSERT INTO conversation_participants (conversation_id, participant_id) VALUES (701, 11), (702, 12);
 	`)
 	requirements.NoError(err)
-	model := New(query.NewSQLiteEngine(tdb.DB), Options{DataDir: t.TempDir(), Version: "test"})
+	engine := query.NewSQLiteEngine(tdb.DB)
+	model := New(engine, Options{TextEngine: engine, DataDir: t.TempDir(), Version: "test"})
 	model.accounts = []query.AccountInfo{
 		{ID: 7, Identifier: "first@example.com"}, {ID: 8, Identifier: "second@example.com"},
 	}

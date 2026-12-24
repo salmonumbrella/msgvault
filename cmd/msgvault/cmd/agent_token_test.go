@@ -593,7 +593,7 @@ func TestOpenAgentDelegatedStore(t *testing.T) {
 	assert.Equal(server.URL, info.URL)
 
 	// The daemon requires authentication for this route.
-	_, err = client.GetHealth(t.Context())
+	_, err = client.Health(t.Context())
 	require.NoError(err)
 }
 
