@@ -2,7 +2,6 @@ package pst
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -276,7 +275,14 @@ func ExtractMessage(msg *pstlib.Message, folderPath string, maxBodyBytes int64) 
 		return nil, ErrNotEmail
 	}
 
-	subject := cmp.Or(props.GetSubject(), props.GetNormalizedSubject(), props.GetInternetSubject())
+	subject := props.GetSubject()
+	if subject == "" {
+		subject = props.GetNormalizedSubject()
+	}
+	if subject == "" {
+		subject = props.GetInternetSubject()
+	}
+
 	senderEmail := props.GetSenderEmailAddress()
 	// Exchange Distinguished Names start with /O= — try to resolve to SMTP.
 	if isExchangeDN(senderEmail) {

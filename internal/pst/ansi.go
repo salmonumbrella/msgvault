@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"slices"
 
 	pstlib "github.com/mooijtech/go-pst/v6/pkg"
 	"github.com/mooijtech/go-pst/v6/pkg/properties"
@@ -97,7 +98,7 @@ func (it *ansiIterator) Value() *pstlib.Message { return it.current }
 func (it *ansiIterator) Err() error             { return it.err }
 
 func (it *ansiIterator) Next() bool {
-	if it.err != nil || len(it.table.Properties) == 0 {
+	if len(it.table.Properties) == 0 {
 		return false
 	}
 	row := it.table.Properties[0]
@@ -220,24 +221,17 @@ func (f *File) loadANSIMessage(id pstlib.Identifier) (*pstlib.Message, error) {
 		}
 	}
 	msg.Properties = &properties.Message{}
-	if err := withoutString8(*pc).Populate(msg.Properties, descriptors); err != nil {
+	// Populate would read String8 values in full only to discard them. Leave them
+	// to hydrateString8 and the size-limited HTML reader.
+	rest := *pc
+	rest.Properties = slices.DeleteFunc(slices.Clone(pc.Properties), func(p pstlib.Property) bool {
+		return p.Type == pstlib.PropertyTypeString8
+	})
+	if err := rest.Populate(msg.Properties, descriptors); err != nil {
 		return nil, fmt.Errorf("populate message: %w", err)
 	}
 	if err := hydrateString8(msg.Properties, pc, descriptors, cp); err != nil {
 		return nil, err
 	}
 	return msg, nil
-}
-
-// Populate reads String8 values in full but discards them. Leave them to
-// hydrateString8 and the size-limited HTML reader on the original context.
-func withoutString8(pc pstlib.PropertyContext) *pstlib.PropertyContext {
-	props := make([]pstlib.Property, 0, len(pc.Properties))
-	for _, p := range pc.Properties {
-		if p.Type != pstlib.PropertyTypeString8 {
-			props = append(props, p)
-		}
-	}
-	pc.Properties = props
-	return &pc
 }
