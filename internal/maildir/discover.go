@@ -126,9 +126,9 @@ func decodeFolderName(name string) string {
 	if err != nil || encoded != name {
 		return name
 	}
-	// A second decode means this could be another folder's on-disk name.
-	// Reimporting would merge its old label even if that folder is absent.
-	if next, err := utf7.Encoding.NewDecoder().String(decoded); err == nil && next != decoded {
+	// Keep the on-disk name if we would rename the decoded name too.
+	// Otherwise reimport could merge an absent folder's old label.
+	if decodeFolderName(decoded) != decoded {
 		return name
 	}
 	return decoded

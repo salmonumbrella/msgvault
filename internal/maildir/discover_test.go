@@ -88,6 +88,7 @@ func TestDiscoverFolderNames(t *testing.T) {
 		{".Büro", "Büro"},
 		{".A&B", "A&B"},
 		{".Plain&AAA-Tail", "Plain�Tail"},
+		{".Black&-Decker-tools", "Black&Decker-tools"},
 		{".Black&Decker-tools", "Black&Decker-tools"},
 		{".R&-D.A&B.Entw&APw-rfe", "R&D/A&B/Entwürfe"},
 		{"R&-D/Büro/Entw&APw-rfe", "R&D/Büro/Entwürfe"},
