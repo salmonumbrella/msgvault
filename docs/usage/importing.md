@@ -229,8 +229,10 @@ msgvault import-maildir ~/Maildir --identifier you@example.com
 Each mailbox needs `cur`, `new`, and `tmp` directories. msgvault reads
 delivered messages from `cur` and `new`, skips `tmp` and symlinks, and leaves
 your source files untouched. Nested folders and filename flags become archive
-labels. A folder saved as `.Entw&APw-rfe` becomes `Entwürfe`; readable names
-stay the same. Folders whose names read the same after decoding, such as
+labels. msgvault reads folder names as mail-server encoded (IMAP modified
+UTF-7). A folder saved as `.Entw&APw-rfe` becomes `Entwürfe`. Even a literal
+name like `Sales&Ops-Team` is decoded because `&Ops-` is a valid sequence.
+Folders whose names read the same after decoding, such as
 `Sales&-Ops` and `Sales&Ops`, share one label, including labels already
 imported separately.
 
