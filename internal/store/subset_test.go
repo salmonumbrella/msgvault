@@ -2478,6 +2478,10 @@ func TestCopySubsetPreservesConservativeSupportForIncludedSources(t *testing.T) 
 	require.NoError(err)
 	unrelatedSource, err := source.GetOrCreateSource("beeper", "unrelated-exact-support")
 	require.NoError(err)
+	labelSource, err := source.GetOrCreateSource("gmail", "labels@example.com")
+	require.NoError(err)
+	_, err = source.DB().ExecContext(ctx, `UPDATE labels SET source_id = ? WHERE id = 3`, labelSource.ID)
+	require.NoError(err)
 	selectedSourceID := int64(1)
 	normalized := "subset-upgraded-provider"
 	candidate, _, err := source.UpsertIdentityMatchCandidateContext(
@@ -2521,15 +2525,15 @@ func TestCopySubsetPreservesConservativeSupportForIncludedSources(t *testing.T) 
 	_, err = source.DB().ExecContext(
 		t.Context(),
 		`INSERT INTO identity_match_candidate_sources
-			(candidate_id, source_id, is_conservative) VALUES (?, ?, TRUE)`,
-		candidate.ID, selectedSourceID,
+			(candidate_id, source_id, is_conservative) VALUES (?, ?, TRUE), (?, ?, TRUE)`,
+		candidate.ID, selectedSourceID, candidate.ID, labelSource.ID,
 	)
 	require.NoError(err)
 	_, err = source.DB().ExecContext(
 		t.Context(),
 		`INSERT INTO identity_match_evidence_sources
-			(evidence_id, source_id, is_conservative) VALUES (?, ?, TRUE)`,
-		evidence.ID, selectedSourceID,
+			(evidence_id, source_id, is_conservative) VALUES (?, ?, TRUE), (?, ?, TRUE)`,
+		evidence.ID, selectedSourceID, evidence.ID, labelSource.ID,
 	)
 	require.NoError(err)
 	require.NoError(source.Close())
@@ -2546,14 +2550,14 @@ func TestCopySubsetPreservesConservativeSupportForIncludedSources(t *testing.T) 
 	var candidateSupport, evidenceSupport int
 	require.NoError(destination.DB().QueryRowContext(t.Context(), `SELECT COUNT(*)
 		FROM identity_match_candidate_sources
-		WHERE candidate_id = ? AND source_id = ? AND is_conservative = TRUE`,
-		candidate.ID, selectedSourceID).Scan(&candidateSupport))
+		WHERE candidate_id = ? AND source_id IN (?, ?) AND is_conservative = TRUE`,
+		candidate.ID, selectedSourceID, labelSource.ID).Scan(&candidateSupport))
 	require.NoError(destination.DB().QueryRowContext(t.Context(), `SELECT COUNT(*)
 		FROM identity_match_evidence_sources
-		WHERE evidence_id = ? AND source_id = ? AND is_conservative = TRUE`,
-		evidence.ID, selectedSourceID).Scan(&evidenceSupport))
-	assert.Equal(1, candidateSupport)
-	assert.Equal(1, evidenceSupport)
+		WHERE evidence_id = ? AND source_id IN (?, ?) AND is_conservative = TRUE`,
+		evidence.ID, selectedSourceID, labelSource.ID).Scan(&evidenceSupport))
+	assert.Equal(2, candidateSupport)
+	assert.Equal(2, evidenceSupport)
 
 	require.NoError(destination.RemoveSource(unrelatedSource.ID))
 	reloaded, err := destination.GetIdentityMatchCandidateContext(ctx, candidate.ID)
@@ -3568,6 +3572,77 @@ func TestCopySubset_MissingSourceDB(t *testing.T) {
 	// Destination should be cleaned up
 	_, statErr = os.Stat(dstDir)
 	assert.True(os.IsNotExist(statErr), "destination directory was not cleaned up")
+}
+
+func TestCopySubset_MergedLabelSource(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "msgvault.db")
+	st := sqliteTestStoreAt(t, dbPath)
+	_, err := st.DB().ExecContext(ctx, `
+		INSERT INTO sources (id, source_type, identifier) VALUES
+			(1, 'gmail', 'alice@example.com'), (2, 'gmail', 'bob@example.com'),
+			(3, 'gmail', 'carol@example.com');
+		UPDATE sources SET display_name = 'Bob', sync_config = '{"folder":"Inbox"}', sync_cursor = 'cursor' WHERE id = 2;
+		INSERT INTO account_identities (source_id, address, address_key, source_signal)
+			VALUES (2, 'alias@example.com', 'alias@example.com', 'manual'),
+			       (3, 'other@example.com', 'other@example.com', 'manual');
+		INSERT INTO participants (id, email_address) VALUES (1, 'sender@example.com');
+		INSERT INTO participant_contact_observations
+			(participant_id, source_id, address_kind, original_value, normalized_value, source)
+			VALUES (1, 3, 'email', 'sender@example.com', 'sender@example.com', 'vcard_import');
+		INSERT INTO conversations (id, source_id, conversation_type) VALUES
+			(1, 1, 'email_thread'), (2, 2, 'email_thread');
+		INSERT INTO messages (id, conversation_id, source_id, source_message_id, message_type, sent_at, sender_id) VALUES
+			(1, 1, 1, 'keep', 'email', '2025-01-02', 1),
+			(2, 2, 2, 'drop', 'email', '2025-01-01', NULL);
+		INSERT INTO labels (id, source_id, name, label_type) VALUES
+			(1, 2, 'Work', 'user'), (2, 2, 'Unused', 'user');
+		INSERT INTO message_labels (message_id, label_id) VALUES (2, 1)`)
+	require.NoError(err)
+	_, err = st.MergeDuplicates(ctx, 1, []int64{2}, "batch-labels")
+	require.NoError(err)
+	require.NoError(st.Close())
+
+	dstDir := filepath.Join(t.TempDir(), "dst")
+	result, err := CopySubset(ctx, dbPath, dstDir, 1, false)
+	require.NoError(err)
+	assert.Equal(t, int64(2), result.Sources)
+	assert.Equal(t, int64(1), result.Messages)
+	assert.Equal(t, int64(1), result.Labels, "unused label should stay out")
+
+	dst, err := sql.Open(sqliteutil.DriverName(), filepath.Join(dstDir, "msgvault.db"))
+	require.NoError(err)
+	t.Cleanup(func() { _ = dst.Close() })
+	var identifier string
+	var displayName, config, cursor sql.NullString
+	require.NoError(dst.QueryRowContext(ctx, `
+		SELECT s.identifier, s.display_name, s.sync_config, s.sync_cursor FROM message_labels ml
+		JOIN labels l ON l.id = ml.label_id
+		JOIN sources s ON s.id = l.source_id
+		WHERE ml.message_id = 1 AND l.name = 'Work'`).Scan(&identifier, &displayName, &config, &cursor))
+	assert.Equal(t, "bob@example.com", identifier)
+	assert.Equal(t, sql.NullString{String: "Bob", Valid: true}, displayName)
+	assert.False(t, config.Valid)
+	assert.False(t, cursor.Valid)
+	var count int
+	require.NoError(dst.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_identities WHERE source_id = 2`).Scan(&count))
+	assert.Zero(t, count)
+
+	identityDir := filepath.Join(t.TempDir(), "dst")
+	_, err = CopySubsetWithOptions(ctx, dbPath, identityDir, 1, CopySubsetOptions{IncludeIdentity: true, IncludeProfiles: true})
+	require.NoError(err)
+	withIdentity, err := sql.Open(sqliteutil.DriverName(), filepath.Join(identityDir, "msgvault.db"))
+	require.NoError(err)
+	t.Cleanup(func() { _ = withIdentity.Close() })
+	require.NoError(withIdentity.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_identities
+		WHERE source_id = 2 AND address = 'alias@example.com'`).Scan(&count))
+	assert.Equal(t, 1, count)
+	var profileIdentifier string
+	require.NoError(withIdentity.QueryRowContext(ctx, `SELECT identifier FROM sources WHERE id = 3`).Scan(&profileIdentifier))
+	assert.Equal(t, "carol@example.com", profileIdentifier)
+	require.NoError(withIdentity.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_identities WHERE source_id = 3`).Scan(&count))
+	assert.Zero(t, count)
 }
 
 func TestCopySubset_MultiSourceScoping(t *testing.T) {
