@@ -276,7 +276,9 @@ func TestPeopleBrowserPreservesFirstSeenWithoutDirectContact(t *testing.T) {
 		case "/api/v1/people/51":
 			writePeopleBrowserJSON(t, w, http.StatusOK, `{"id":51,"participant_ids":[],"vcard_uid":"person-51","revision":1,"created_at":"2026-08-20T12:30:00Z","updated_at":"2026-08-20T12:30:00Z"}`)
 		case "/api/v1/people/51/contact-state":
-			writePeopleBrowserJSON(t, w, http.StatusOK, `{"person_id":51,"interaction_count":0,"cadence_status":"unknown","stale":false,"computed_at":"0001-01-01T00:00:00Z","first_seen_at":"2026-08-01T12:00:00Z","first_seen_ref":"message:7","first_contact_kind":"email_intro","introducer":{"participant_id":8,"display_name":"Sender Example","person_id":9}}`)
+			writePeopleBrowserJSON(t, w, http.StatusOK, `{"person_id":51,"interaction_count":0,"cadence_status":"unknown","stale":false,"computed_at":"0001-01-01T00:00:00Z","first_seen_at":"2026-08-01T12:00:00Z","first_seen_ref":"message:7",
+ "first_seen_evidence":{"kind":"message","source_id":4,"source_type":"gmail","conversation_type":"email_thread","direction":"inbound","date_precision":"timestamp","participant_id":6},
+ "first_contact_kind":"email_intro","introducer":{"participant_id":8,"display_name":"Sender Example","person_id":9}}`)
 		default:
 			writePeopleBrowserJSON(t, w, http.StatusNotFound, `{"error":"not_found","message":"resource not found"}`)
 		}
@@ -287,6 +289,7 @@ func TestPeopleBrowserPreservesFirstSeenWithoutDirectContact(t *testing.T) {
 	require.NotNil(profile.ContactState.FirstSeenAt)
 	assert.Equal(time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC), profile.ContactState.FirstSeenAt.UTC())
 	assert.Equal("message:7", profile.ContactState.FirstSeenRef)
+	assert.Equal(&store.FirstSeenEvidence{Kind: "message", SourceID: 4, SourceType: "gmail", ConversationType: "email_thread", Direction: store.DirectionInbound, DatePrecision: "timestamp", ParticipantID: 6}, profile.ContactState.FirstSeenEvidence)
 	assert.Equal(store.FirstContactEmailIntro, profile.ContactState.FirstContactKind)
 	require.NotNil(profile.ContactState.Introducer)
 	assert.Equal(int64(8), profile.ContactState.Introducer.ParticipantID)

@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +26,7 @@ func TestImportReactionSenders(t *testing.T) {
 			CREATE TABLE message_add_on (_id INTEGER PRIMARY KEY, parent_message_row_id INTEGER, sender_jid_row_id INTEGER, from_me INTEGER);
 			CREATE TABLE message_add_on_reaction (message_add_on_row_id INTEGER, reaction TEXT, sender_timestamp INTEGER);
 			INSERT INTO message_add_on VALUES (1, 100, 99, 0), (2, 100, NULL, 1), (3, 100, 4, 0), (4, 200, 99, 0), (5, 300, NULL, 0), (6, 400, NULL, 0), (7, 200, NULL, NULL), (8, 500, NULL, 0);
-			INSERT INTO message_add_on_reaction VALUES (1, '👍', 1000), (2, '😂', 2000), (3, '🎉', 3000), (4, '❤️', 4000), (5, '🌟', 5000), (6, '😎', 6000), (7, '🤔', 7000), (8, '🔥', 8000);
+			INSERT INTO message_add_on_reaction VALUES (1, '👍', 1000), (2, '😂', 2000), (3, '🎉', 3000), (4, '❤️', 4000), (5, '🌟', 1700000002123), (6, '😎', 6000), (7, '🤔', 7000), (8, '🔥', 8000);
 		`)
 		require.NoError(t, err)
 	})
@@ -42,6 +43,9 @@ func TestImportReactionSenders(t *testing.T) {
 		"skipped reaction on message 400: unknown sender",
 		"skipped reaction on message 500: unknown sender",
 	}, progress.errors)
+	var createdAt time.Time
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT created_at FROM reactions WHERE reaction_value = '🌟'").Scan(&createdAt))
+	assert.Equal(t, time.UnixMilli(1700000002123).UTC(), createdAt.UTC())
 	for emoji, phone := range map[string]string{"🌟": "+12025550125", "😂": opts.Phone, "🎉": "+12025550125", "❤️": "+12025550124"} {
 		var got string
 		err := st.DB().QueryRowContext(t.Context(), st.Rebind(`

@@ -3639,3 +3639,151 @@ func TestFirstAppearanceRosterEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestFirstSeenReaction(t *testing.T) {
+	ctx := t.Context()
+	f := storetest.New(t)
+	req := require.New(t)
+	target := f.EnsureParticipant("actor@example.test", "Actor", "example.test")
+	jan := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	feb := jan.AddDate(0, 1, 0)
+	parent := f.NewMessage().WithSourceMessageID("post").WithSentAt(jan).Build()
+	conv, err := f.Store.EnsureConversationWithType(f.Source.ID, "direct", "direct_chat", "Chat")
+	req.NoError(err)
+	parent.ConversationID = conv
+	parent.MessageType = "chat"
+	parent.IsFromMe = true
+	id, err := f.Store.PersistMessage(&store.MessagePersistData{Message: parent})
+	req.NoError(err)
+	react := func(at time.Time) {
+		t.Helper()
+		req.NoError(f.Store.UpsertReaction(ctx, id, target, "emoji", "heart", at))
+	}
+	react(jan.AddDate(0, 0, 1))
+	dm := f.NewMessage().WithSourceMessageID("dm").WithSentAt(feb).Build()
+	dm.ConversationID = conv
+	dm.MessageType = "chat"
+	dm.IsFromMe = true
+	dmID, err := f.Store.PersistMessage(&store.MessagePersistData{Message: dm, Recipients: []store.RecipientSet{{Type: "to", ParticipantIDs: []int64{target}}}})
+	req.NoError(err)
+	person, _, err := f.Store.CreatePersonFromParticipant(target)
+	req.NoError(err)
+	projector, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC", BatchSize: 10, MaxDirectCounterparts: 25})
+	req.NoError(err)
+	_, err = projector.RunOnce(ctx)
+	req.NoError(err)
+	read := func() store.ContactState {
+		t.Helper()
+		state, err := f.Store.ContactStateContext(ctx, person.ID, feb)
+		req.NoError(err)
+		return state
+	}
+	state := read()
+	assert.Equal(t, fmt.Sprintf("message:%d", id), state.FirstSeenRef)
+	assert.Equal(t, fmt.Sprintf("message:%d", dmID), state.FirstContactRef)
+	assert.Equal(t, int64(1), state.InteractionCount)
+	req.NotNil(state.FirstSeenAt)
+	assert.Equal(t, jan.AddDate(0, 0, 1), *state.FirstSeenAt)
+	req.NotNil(state.FirstContactAt)
+	assert.Equal(t, feb, *state.FirstContactAt)
+	assert.Equal(t, &store.FirstSeenEvidence{Kind: "reaction", SourceID: f.Source.ID, SourceType: f.Source.SourceType, ConversationType: "direct_chat", Direction: store.DirectionInbound, DatePrecision: "timestamp", ParticipantID: target}, state.FirstSeenEvidence)
+	assert.Equal(t, store.FirstContactObserved, state.FirstContactKind)
+
+	earlier := jan.Add(time.Hour)
+	east := time.FixedZone("east", 3*60*60)
+	req.NoError(f.Store.UpsertReaction(ctx, id, target, "emoji", "plus", earlier.In(east)))
+	assert.Equal(t, &earlier, read().FirstSeenAt)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := activityExec(ctx, f.Store, query, args...)
+		req.NoError(err)
+	}
+	const setHeart = "UPDATE reactions SET created_at=? WHERE message_id=? AND reaction_value='heart'"
+	exec(setHeart, jan.In(east), id)
+	assert.Equal(t, &earlier, read().FirstSeenAt, "ignore the message time in another offset")
+	exec(setHeart, jan.Add(2*time.Hour), id)
+	assert.Equal(t, &earlier, read().FirstSeenAt, "order by instant across offsets")
+	exec(setHeart, *state.FirstSeenAt, id)
+	exec("UPDATE reactions SET removed_at=? WHERE message_id=? AND reaction_value='plus'", feb, id)
+	assert.Equal(t, state.FirstSeenAt, read().FirstSeenAt)
+	for _, tc := range []struct {
+		name string
+		at   any
+	}{
+		{"copied", jan}, {"missing", nil}, {"tie", feb},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := activityExec(ctx, f.Store, setHeart, tc.at, id)
+			require.NoError(t, err)
+			got, err := f.Store.ContactStateContext(ctx, person.ID, feb)
+			require.NoError(t, err)
+			assert.Equal(t, &feb, got.FirstSeenAt)
+			require.NotNil(t, got.FirstSeenEvidence)
+			assert.Equal(t, "message", got.FirstSeenEvidence.Kind)
+			assert.Equal(t, target, got.FirstSeenEvidence.ParticipantID)
+		})
+	}
+	exec("UPDATE reactions SET created_at=? WHERE message_id=?", earlier, id)
+	exec("UPDATE messages SET is_sent=FALSE WHERE id=?", id)
+	assert.Equal(t, &feb, read().FirstSeenAt)
+	exec("UPDATE messages SET is_sent=TRUE, deleted_from_source_at=? WHERE id=?", feb, id)
+	assert.Equal(t, &feb, read().FirstSeenAt)
+	exec("UPDATE messages SET deleted_from_source_at=NULL WHERE id=?", id)
+	exec("INSERT INTO conversation_policy(conversation_id,effective_tier) VALUES (?, 'cold') ON CONFLICT(conversation_id) DO UPDATE SET effective_tier='cold'", conv)
+	assert.Nil(t, read().FirstSeenAt)
+
+	t.Run("reaction without projected activity", func(t *testing.T) {
+		f := storetest.New(t)
+		ctx := t.Context()
+		req := require.New(t)
+		actor := f.EnsureParticipant("actor@example.test", "Same", "example.test")
+		other := f.EnsureParticipant("other@example.test", "Same", "example.test")
+		person, _, err := f.Store.CreatePersonFromParticipant(actor)
+		req.NoError(err)
+		at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+		req.NoError(f.Store.AddAccountIdentity(f.Source.ID, "owner@example.test", "manual"))
+		owner := f.EnsureParticipant("owner@example.test", "Owner", "example.test")
+		msg := f.NewMessage().WithSentAt(at).Build()
+		id, err := f.Store.PersistMessage(&store.MessagePersistData{Message: msg, Recipients: []store.RecipientSet{{Type: "to", ParticipantIDs: []int64{owner}}}})
+		req.NoError(err)
+		read := func() store.ContactState {
+			t.Helper()
+			state, err := f.Store.ContactStateContext(ctx, person.ID, at)
+			req.NoError(err)
+			return state
+		}
+		req.NoError(f.Store.UpsertReaction(ctx, id, other, "emoji", "heart", at.Add(time.Minute)))
+		assert.Nil(t, read().FirstSeenAt)
+		req.NoError(f.Store.UpsertReaction(ctx, id, actor, "emoji", "heart", at.Add(time.Hour)))
+		state := read()
+		req.NotNil(state.FirstSeenEvidence)
+		assert.Equal(t, store.DirectionObserved, state.FirstSeenEvidence.Direction)
+		req.NoError(f.Store.AddAccountIdentity(f.Source.ID, "actor@example.test", "manual"))
+		assert.Nil(t, read().FirstSeenAt)
+	})
+
+	t.Run("public comment", func(t *testing.T) {
+		f := storetest.New(t)
+		ctx := t.Context()
+		req := require.New(t)
+		actor := f.EnsureParticipant("actor@example.test", "Actor", "example.test")
+		person, _, err := f.Store.CreatePersonFromParticipant(actor)
+		req.NoError(err)
+		conv, err := f.Store.EnsureConversationWithType(f.Source.ID, "post", "public_comments", "Post")
+		req.NoError(err)
+		at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+		msg := f.NewMessage().WithSentAt(at).Build()
+		msg.ConversationID = conv
+		msg.MessageType = "comment"
+		msg.SenderID = sql.NullInt64{Int64: actor, Valid: true}
+		_, err = f.Store.PersistMessage(&store.MessagePersistData{Message: msg, Recipients: []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{actor}}}})
+		req.NoError(err)
+		projector, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC", BatchSize: 10, MaxDirectCounterparts: 25})
+		req.NoError(err)
+		_, err = projector.RunOnce(ctx)
+		req.NoError(err)
+		state, err := f.Store.ContactStateContext(ctx, person.ID, at)
+		req.NoError(err)
+		assert.Equal(t, &store.FirstSeenEvidence{Kind: "message", SourceID: f.Source.ID, SourceType: f.Source.SourceType, ConversationType: "public_comments", Direction: store.DirectionObserved, DatePrecision: "timestamp", ParticipantID: actor}, state.FirstSeenEvidence)
+	})
+}

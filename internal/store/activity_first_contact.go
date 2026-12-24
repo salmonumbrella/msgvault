@@ -59,8 +59,8 @@ func ClassifyFirstContact(candidate ActivityCandidate, personID, envelopeSenderI
 
 // earliestFirstContactTx reads the earliest linked event in the current snapshot.
 func earliestFirstContactTx(ctx context.Context, tx *loggedTx, personID int64) (ActivityEvent, string, error) {
-	const eligible = ` FROM activity_event_persons aep JOIN activity_events ae ON ae.message_id = aep.message_id
- WHERE aep.person_id = ? AND aep.role <> 'member'`
+	eligible := ` FROM activity_event_persons aep JOIN activity_events ae ON ae.message_id = aep.message_id
+ WHERE aep.person_id = ? AND aep.role <> 'member' AND ` + FullActivityEventWhere("aep")
 	var event ActivityEvent
 	var refKind, firstDate string
 	err := tx.QueryRowContext(ctx, `SELECT aep.local_date`+eligible+` ORDER BY aep.local_date LIMIT 1`, personID).Scan(&firstDate)
@@ -73,31 +73,81 @@ func earliestFirstContactTx(ctx context.Context, tx *loggedTx, personID int64) (
 	}
 	// UTC−12 through UTC+14 place the earliest timestamp within three local dates.
 	endDate := date.AddDate(0, 0, 2).Format(time.DateOnly)
-	err = tx.QueryRowContext(ctx, `SELECT ae.message_id, ae.occurred_at, ae.conversation_id, ae.ref_kind, ae.channel`+eligible+` AND aep.local_date BETWEEN ? AND ? ORDER BY ae.occurred_at, ae.message_id LIMIT 1`, personID, firstDate, endDate).Scan(&event.MessageID, &event.OccurredAt, &event.ConversationID, &refKind, &event.Channel)
+	err = tx.QueryRowContext(ctx, `SELECT ae.message_id, ae.occurred_at, ae.conversation_id, ae.ref_kind, ae.channel, ae.date_precision`+eligible+` AND aep.local_date BETWEEN ? AND ? ORDER BY ae.occurred_at, ae.message_id LIMIT 1`, personID, firstDate, endDate).Scan(&event.MessageID, &event.OccurredAt, &event.ConversationID, &refKind, &event.Channel, &event.DatePrecision)
 	return event, refKind, err
+}
+
+// CROSS JOIN keeps SQLite from walking a source's messages after ANALYZE.
+// Look up the linked accounts' reactions before fetching messages by ID.
+func (s *Store) firstSeenReactionQuery() string {
+	reacted := s.loopTimeKey("r.created_at")
+	sent := s.loopTimeKey("COALESCE(m.sent_at,m.received_at,m.internal_date)")
+	return `SELECT r.message_id,r.participant_id,r.created_at FROM person_participants pp
+ CROSS JOIN reactions r CROSS JOIN messages m
+ JOIN sources src ON src.id=m.source_id
+ WHERE pp.person_id=? AND r.participant_id=pp.participant_id AND m.id=r.message_id
+ AND r.removed_at IS NULL AND ` + reacted + ` > ` + sent + `
+ AND ` + LiveMessagesWhere("m", true) + ` AND ` + FullMessageWhere("m") + `
+ AND NOT ` + s.activityUnsentSQL() + `
+ AND NOT ` + ownerProfileCheck("?") + `
+ ORDER BY ` + reacted + `,r.id LIMIT 1`
 }
 
 func (s *Store) populateFirstContactTx(ctx context.Context, tx *loggedTx, state *ContactState) error {
 	event, refKind, err := earliestFirstContactTx(ctx, tx, state.PersonID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("read first contact: %w", err)
 	}
-	messageID := event.MessageID
-	occurredAt := sql.NullTime{Time: event.OccurredAt, Valid: true}
-	state.FirstSeenAt = utcNullTimePointer(occurredAt)
-	state.FirstSeenRef = activityStoredRef(sql.NullString{String: refKind, Valid: true}, sql.NullInt64{Int64: messageID, Valid: true})
-	if event.Channel != ChannelEmail {
-		state.FirstContactKind = FirstContactObserved
+	evidence := FirstSeenEvidence{Kind: refKind, DatePrecision: event.DatePrecision}
+	// Some importers stamp reactions with the parent message time. Only
+	// independently dated reactions can move first appearance earlier.
+	var reactionID, actor int64
+	var reactedAt time.Time
+	err = tx.QueryRowContext(ctx, s.firstSeenReactionQuery(), state.PersonID, state.PersonID).Scan(&reactionID, &actor, &reactedAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read first reaction: %w", err)
+	}
+	if err == nil && (event.MessageID == 0 || reactedAt.Before(event.OccurredAt)) {
+		event.MessageID, event.OccurredAt, refKind = reactionID, reactedAt, "message"
+		evidence = FirstSeenEvidence{Kind: "reaction", ParticipantID: actor, DatePrecision: "timestamp"}
+	}
+	if event.MessageID == 0 {
 		return nil
 	}
+	messageID := event.MessageID
+	state.FirstSeenAt = utcNullTimePointer(sql.NullTime{Time: event.OccurredAt, Valid: true})
+	state.FirstSeenRef = activityStoredRef(sql.NullString{String: refKind, Valid: true}, sql.NullInt64{Int64: messageID, Valid: true})
 	candidates, err := s.loadActivityCandidatesByIDQueryerContext(ctx, tx, []int64{messageID})
 	if err != nil {
 		return fmt.Errorf("load first-contact candidate: %w", err)
 	}
 	candidate := candidates[0]
+	evidence.SourceID, evidence.ConversationType = candidate.SourceID, candidate.ConversationType
+	if err := tx.QueryRowContext(ctx, "SELECT source_type FROM sources WHERE id=?", candidate.SourceID).Scan(&evidence.SourceType); err != nil {
+		return err
+	}
+	evidence.Direction, _ = activityDirection(candidate.SourceIsFromMe, candidate.Counterparts)
+	state.FirstContactKind = FirstContactObserved
+	if evidence.Kind == "reaction" {
+		if evidence.Direction == DirectionOutbound {
+			evidence.Direction = DirectionInbound
+		} else {
+			evidence.Direction = DirectionObserved
+		}
+		state.FirstSeenEvidence = &evidence
+		return nil
+	}
+	for _, c := range candidate.Counterparts {
+		if c.PersonID != nil && *c.PersonID == state.PersonID && c.RecipientType != "member" && (evidence.ParticipantID == 0 || c.ParticipantID < evidence.ParticipantID) {
+			evidence.ParticipantID = c.ParticipantID
+		}
+	}
+	if evidence.ParticipantID != 0 {
+		state.FirstSeenEvidence = &evidence
+	}
+	if event.Channel != ChannelEmail {
+		return nil
+	}
 	var count, participants, relayed int
 	var senderID, recordedSenderID sql.NullInt64
 	err = tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT NULLIF(LOWER(TRIM(mr.email_address)), '')),

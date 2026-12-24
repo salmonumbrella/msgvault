@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2026-12-23"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -191,7 +191,7 @@ is older; they do not mean `none`.
 
 ## See a person's first archived appearance
 
-Run `msgvault person get <person-id> --json` to see the earliest archived event
+Run `msgvault person get <person-id> --json` to see the earliest eligible archived event
 supported by a saved person's activity, including messages where they were
 copied. Conversation rosters do not establish an appearance; a sender or
 explicitly addressed person does, including meeting attendees. If only roster
@@ -200,6 +200,23 @@ evidence exists, no first appearance is shown. `first_seen_at` and
 interaction counts still describe direct contact. The HTTP contact-state route,
 assembled profiles, MCP `get_person_profile`, and `person get --json` all carry
 the same fields; failed history reads still return the person. The Web UI and TUI do not yet show first appearance.
+
+A reaction from a linked account can establish first appearance without
+adding a direct contact or interaction. Its timestamp must be later than the
+message it belongs to. An exact tie is excluded, but a later fraction of
+the same second counts when the archive preserves it. Older WhatsApp imports
+keep whole-second reaction times. A replacement snapshot can update a
+reaction’s date. Identical reactions from one account on one message count
+as one and keep their recorded time until every copy is removed.
+
+`first_seen_evidence` identifies the message, meeting, or reaction, its source,
+conversation type, direction, date precision, and the linked participant ID.
+For reactions, `first_seen_ref` points to the message. Reactions to your
+messages are inbound. Other reactions are observed.
+
+This date describes your archive and cannot establish when you first met.
+Sources without dated reactions or usable event times are not flagged.
+Linking an account cannot recover missing public likes.
 
 After an import, first appearance reflects new messages once the activity
 projection catches up, and results marked `stale` are provisional. See

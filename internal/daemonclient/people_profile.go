@@ -232,7 +232,13 @@ func contactStateFromGenerated(state generated.ContactState) *store.ContactState
 	if state.Introducer != nil {
 		introducer = &store.FirstContactIntroducer{ParticipantID: state.Introducer.ParticipantID, DisplayName: state.Introducer.DisplayName, PersonID: copyInt64(state.Introducer.PersonID)}
 	}
+	var evidence *store.FirstSeenEvidence
+	if e := state.FirstSeenEvidence; e != nil {
+		evidence = &store.FirstSeenEvidence{Kind: e.Kind, SourceID: e.SourceID, SourceType: e.SourceType,
+			ConversationType: e.ConversationType, Direction: store.ActivityDirection(e.Direction), DatePrecision: e.DatePrecision, ParticipantID: e.ParticipantID}
+	}
 	return &store.ContactState{
+		FirstSeenEvidence:   evidence,
 		FirstSeenAt:         copyTime(state.FirstSeenAt),
 		FirstSeenRef:        stringValue(state.FirstSeenRef),
 		FirstContactKind:    store.FirstContactKind(stringValue(state.FirstContactKind)),
