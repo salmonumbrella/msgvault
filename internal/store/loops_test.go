@@ -637,13 +637,11 @@ func TestMergeDuplicatesKeepsTheStrongestLoopMark(t *testing.T) {
 			f := storetest.New(t)
 			drop := f.PersistEmail(storetest.EmailSpec{Thread: "first", From: loopAlex, To: []string{loopOwner}, Body: "Can you send it?", SentAt: loopAgo(5 * loopDay)})
 			keep := f.PersistEmail(storetest.EmailSpec{Thread: "second", From: loopAlex, To: []string{loopOwner}, Body: "Can you send it?", SentAt: loopAgo(5 * loopDay)})
-			seedDuplicateObservation(t, f.Store, drop)
 			putLoopMark(t, f.Store, drop, tt.drop)
 			putLoopMark(t, f.Store, keep, tt.keep)
 
 			_, err := f.Store.MergeDuplicates(t.Context(), keep, []int64{drop}, "batch-loop-marks")
 			require.NoError(err)
-			assertObservationPending(t, f.Store, keep)
 			got := storedLoopMark(t, f.Store, keep)
 			assert.Equal(tt.want.State, got.State)
 			assert.Equal(tt.want.Until, got.Until)

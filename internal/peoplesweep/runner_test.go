@@ -534,15 +534,16 @@ func TestRunnerExecutionConsentFailureOccursBeforeStartedMarker(t *testing.T) {
 	assert.Zero(started)
 }
 
-type commitmentConsent struct {
+type programConsent struct {
 	*countingConsent
 
-	commitmentActive bool
-	commitmentErr    error
-	commitmentCalls  atomic.Int64
+	commitmentActive  bool
+	observationActive bool
+	commitmentErr     error
+	commitmentCalls   atomic.Int64
 }
 
-func (c *commitmentConsent) HasActivePersonCommitmentConsent(
+func (c *programConsent) HasActivePersonCommitmentConsent(
 	_ context.Context,
 	_ string,
 ) (bool, error) {
@@ -553,62 +554,53 @@ func (c *commitmentConsent) HasActivePersonCommitmentConsent(
 	return c.commitmentActive, c.commitmentErr
 }
 
-type observationConsent struct {
-	*commitmentConsent
-
-	activeObservation bool
+func (c *programConsent) HasActivePersonObservationConsent(context.Context, string) (bool, error) {
+	return c.observationActive, nil
 }
 
-func (c *observationConsent) HasActivePersonObservationConsent(context.Context, string) (bool, error) {
-	return c.activeObservation, nil
+func (c *programConsent) revoke(program string) {
+	if program == peoplesweep.ObservationProgramID {
+		c.observationActive = false
+	} else {
+		c.commitmentActive = false
+	}
 }
 
-func TestRunnerObservationConsent(t *testing.T) {
-	consent := &observationConsent{commitmentConsent: &commitmentConsent{countingConsent: &countingConsent{active: true}, commitmentActive: true}}
-	transport := &repairTransport{}
-	runner, err := peoplesweep.NewRunner(runnerTestConfig(), consent, testDriverRegistry(transport), lookupCredentialResolver(func(string) (string, bool) { return "test-key", true }))
-	require.NoError(t, err)
-	req := structuredTestRequest()
-	req.ProgramID = peoplesweep.ObservationProgramID
-	primary, err := runner.PrepareStructured(t.Context(), req)
-	require.NoError(t, err)
-	_, err = runner.BeginStructuredExecution(t.Context(), primary)
-	require.ErrorIs(t, err, peoplesweep.ErrPersonSweepConsentRevoked)
-	consent.activeObservation = true
-	session, err := runner.BeginStructuredExecution(t.Context(), primary)
-	require.NoError(t, err)
-	call, err := session.PrimaryCall(primary)
-	require.NoError(t, err)
-	consent.activeObservation = false
-	_, err = call.Execute(t.Context(), func(context.Context) error { return errors.New("unexpected send") })
-	require.ErrorIs(t, err, peoplesweep.ErrPersonSweepConsentRevoked)
-	assert.Zero(t, transport.calls)
-}
-
-func commitmentTestRequest() peoplesweep.StructuredRequest {
+func programTestRequest(program string) peoplesweep.StructuredRequest {
 	request := structuredTestRequest()
-	request.ProgramID = peoplesweep.CommitmentProgramID
+	request.ProgramID = program
 	return request
 }
 
-func TestRunnerCommitmentConsentMissingBlocksStartAndSend(t *testing.T) {
+func TestRunnerProgramConsentMissingBlocksStartAndSend(t *testing.T) {
 	consentErr := errors.New("commitment consent store unavailable")
 	cases := []struct {
-		name      string
-		authority peoplesweep.ProviderAuthority
-		wantErr   error
+		name, program string
+		authority     peoplesweep.ProviderAuthority
+		wantErr       error
 	}{
 		{
-			name: "commitment_consent_inactive",
-			authority: &commitmentConsent{
+			name:    "observation_consent_inactive",
+			program: peoplesweep.ObservationProgramID,
+			authority: &programConsent{
+				countingConsent:  &countingConsent{active: true},
+				commitmentActive: true,
+			},
+			wantErr: peoplesweep.ErrPersonSweepConsentRevoked,
+		},
+		{
+			program: peoplesweep.CommitmentProgramID,
+			name:    "commitment_consent_inactive",
+			authority: &programConsent{
 				countingConsent:  &countingConsent{active: true},
 				commitmentActive: false,
 			},
 			wantErr: peoplesweep.ErrPersonSweepConsentRevoked,
 		},
 		{
-			name: "commitment_consent_error",
-			authority: &commitmentConsent{
+			program: peoplesweep.CommitmentProgramID,
+			name:    "commitment_consent_error",
+			authority: &programConsent{
 				countingConsent: &countingConsent{active: true},
 				commitmentErr:   consentErr,
 			},
@@ -634,15 +626,15 @@ func TestRunnerCommitmentConsentMissingBlocksStartAndSend(t *testing.T) {
 			)
 			require.NoError(err)
 
-			primary, err := runner.PrepareStructured(t.Context(), commitmentTestRequest())
+			primary, err := runner.PrepareStructured(t.Context(), programTestRequest(tc.program))
 			require.NoError(err)
 
 			_, err = runner.BeginStructuredExecution(t.Context(), primary)
 			require.ErrorIs(err, tc.wantErr)
 			_, err = runner.RunPreparedStructured(t.Context(), primary)
 			require.ErrorIs(err, tc.wantErr)
-			assert.Zero(credentialCalls, "missing commitment consent must fail before credential resolution")
-			assert.Zero(transport.calls, "missing commitment consent must not send text")
+			assert.Zero(credentialCalls, "missing program consent must fail before credential resolution")
+			assert.Zero(transport.calls, "missing program consent must not send text")
 
 			if errors.Is(tc.wantErr, peoplesweep.ErrPersonSweepConsentRevoked) {
 				_, err = runner.RunStructured(t.Context(), structuredTestRequest())
@@ -653,13 +645,23 @@ func TestRunnerCommitmentConsentMissingBlocksStartAndSend(t *testing.T) {
 	}
 }
 
-func TestRunnerCommitmentConsentRevocationAfterSessionBlocksInitialAndRepair(t *testing.T) {
+func TestRunnerProgramConsentRevocationAfterSessionBlocksInitialAndRepair(t *testing.T) {
+	for _, program := range []string{peoplesweep.CommitmentProgramID, peoplesweep.ObservationProgramID} {
+		t.Run(program, func(t *testing.T) {
+			testProgramConsentRevocation(t, program)
+		})
+	}
+}
+
+func testProgramConsentRevocation(t *testing.T, program string) {
+	t.Helper()
 	t.Run("initial_send", func(t *testing.T) {
 		assert := assert.New(t)
 		require := require.New(t)
-		consent := &commitmentConsent{
-			countingConsent:  &countingConsent{active: true},
-			commitmentActive: true,
+		consent := &programConsent{
+			observationActive: true,
+			countingConsent:   &countingConsent{active: true},
+			commitmentActive:  true,
 		}
 		transport := &repairTransport{responses: []peoplesweep.DriverResponse{{
 			CandidateJSON:   json.RawMessage(`{"ok":true}`),
@@ -671,25 +673,25 @@ func TestRunnerCommitmentConsentRevocationAfterSessionBlocksInitialAndRepair(t *
 		)
 		require.NoError(err)
 
-		primary, err := runner.PrepareStructured(t.Context(), commitmentTestRequest())
+		primary, err := runner.PrepareStructured(t.Context(), programTestRequest(program))
 		require.NoError(err)
 		session, err := runner.BeginStructuredExecution(t.Context(), primary)
 		require.NoError(err)
 		call, err := session.PrimaryCall(primary)
 		require.NoError(err)
 
-		// Revoke only promise-extraction consent after session creation.
-		consent.commitmentActive = false
+		// Revoke only program consent after session creation.
+		consent.revoke(program)
 		started := 0
 		_, err = call.Execute(t.Context(), func(context.Context) error {
 			started++
 			return nil
 		})
 		require.ErrorIs(err, peoplesweep.ErrPersonSweepConsentRevoked)
-		assert.Zero(started, "revoked commitment consent must block recording a start")
-		assert.Zero(transport.calls, "revoked commitment consent must block sending text")
+		assert.Zero(started, "revoked program consent must block recording a start")
+		assert.Zero(transport.calls, "revoked program consent must block sending text")
 
-		// Ordinary extraction remains authorized while commitment consent is revoked.
+		// Ordinary extraction remains authorized while program consent is revoked.
 		ordinary, err := runner.PrepareStructured(t.Context(), structuredTestRequest())
 		require.NoError(err)
 		ordinarySession, err := runner.BeginStructuredExecution(t.Context(), ordinary)
@@ -708,9 +710,10 @@ func TestRunnerCommitmentConsentRevocationAfterSessionBlocksInitialAndRepair(t *
 	t.Run("corrective_send", func(t *testing.T) {
 		assert := assert.New(t)
 		require := require.New(t)
-		consent := &commitmentConsent{
-			countingConsent:  &countingConsent{active: true},
-			commitmentActive: true,
+		consent := &programConsent{
+			observationActive: true,
+			countingConsent:   &countingConsent{active: true},
+			commitmentActive:  true,
 		}
 		transport := &repairTransport{responses: []peoplesweep.DriverResponse{
 			{
@@ -728,7 +731,7 @@ func TestRunnerCommitmentConsentRevocationAfterSessionBlocksInitialAndRepair(t *
 		)
 		require.NoError(err)
 
-		primary, err := runner.PrepareStructured(t.Context(), commitmentTestRequest())
+		primary, err := runner.PrepareStructured(t.Context(), programTestRequest(program))
 		require.NoError(err)
 		session, err := runner.BeginStructuredExecution(t.Context(), primary)
 		require.NoError(err)
@@ -750,17 +753,17 @@ func TestRunnerCommitmentConsentRevocationAfterSessionBlocksInitialAndRepair(t *
 		repairCall, err := session.RepairCall(repair)
 		require.NoError(err)
 
-		// Revoke only promise-extraction consent before the corrective send.
-		consent.commitmentActive = false
+		// Revoke only program consent before the corrective send.
+		consent.revoke(program)
 		_, err = repairCall.Execute(t.Context(), func(context.Context) error {
 			started++
 			return nil
 		})
 		require.ErrorIs(err, peoplesweep.ErrPersonSweepConsentRevoked)
-		assert.Equal(1, started, "revoked commitment consent must block recording a repair start")
-		assert.Equal(1, transport.calls, "revoked commitment consent must block sending corrective text")
+		assert.Equal(1, started, "revoked program consent must block recording a repair start")
+		assert.Equal(1, transport.calls, "revoked program consent must block sending corrective text")
 
-		// Ordinary extraction remains authorized while commitment consent is revoked.
+		// Ordinary extraction remains authorized while program consent is revoked.
 		ordinary, err := runner.PrepareStructured(t.Context(), structuredTestRequest())
 		require.NoError(err)
 		ordinarySession, err := runner.BeginStructuredExecution(t.Context(), ordinary)

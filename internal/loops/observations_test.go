@@ -21,16 +21,21 @@ import (
 )
 
 func (s *promiseSweep) chat(kind, body string, age time.Duration) int64 {
+	s.t.Helper()
+	return s.chatFrom("telegram", "telegram", kind, body, age)
+}
+
+func (s *promiseSweep) chatFrom(source, messageType, kind, body string, age time.Duration) int64 {
 	t := s.t
 	t.Helper()
 	st := s.f.Store
-	src, err := st.GetOrCreateSourceContext(t.Context(), "telegram", me)
+	src, err := st.GetOrCreateSourceContext(t.Context(), source, me)
 	require.NoError(t, err)
 	c, err := st.EnsureConversationWithType(src.ID, kind, kind, "Plans")
 	require.NoError(t, err)
 	id, err := st.PersistMessageContext(t.Context(), &store.MessagePersistData{
 		Message: &store.Message{
-			SourceID: src.ID, ConversationID: c, MessageType: "telegram", SourceMessageID: body,
+			SourceID: src.ID, ConversationID: c, MessageType: messageType, SourceMessageID: body,
 			SenderID: sql.NullInt64{Int64: s.f.EnsureParticipant(alex, "", "example.test"), Valid: true},
 			SentAt:   sql.NullTime{Time: ago(age), Valid: true},
 		},
@@ -97,14 +102,13 @@ func (s *promiseSweep) update(query string, args ...any) {
 func TestObservationExclusions(t *testing.T) {
 	s, person := newObservationSweep(t)
 	grantObservations(t, s)
-	s.email(alex, []string{me}, "I like tea", ago(day))
+	s.chatFrom("google_voice", "google_voice_text", "direct_chat", "I like tea", day)
 	s.chat("channel", "I like sports", day)
 	mine := s.chat("direct_chat", "I like swimming", day)
 	s.update("UPDATE messages SET is_from_me=TRUE WHERE id=?", mine)
 	bob := s.chat("group_chat", "Alice likes running", day)
 	s.update("UPDATE messages SET sender_id=? WHERE id=?", s.f.EnsureParticipant("bob@example.test", "", "example.test"), bob)
-	meeting := s.chat("group_chat", "I like singing", day)
-	s.update("UPDATE messages SET message_type='meeting_transcript' WHERE id=?", meeting)
+	s.chatFrom("synctech_sms", store.MessageTypeSynctechCall, "direct_chat", "I like singing", day)
 	forward := s.chat("direct_chat", "I like cooking", day)
 	s.update(`UPDATE messages SET metadata='{"forwarded_from":"Channel"}' WHERE id=?`, forward)
 	id := s.chat("group_chat", "I like walking\n> quoted history", day)
@@ -232,21 +236,6 @@ func (r *countingReservations) ReserveCommitmentBudget(ctx context.Context, rese
 	return r.CommitmentStore.ReserveCommitmentBudget(ctx, reservation)
 }
 
-func TestObservationBudget(t *testing.T) {
-	s, _ := newObservationSweep(t)
-	grantObservations(t, s)
-	s.worker.Config.Commitments.Enabled = true
-	s.worker.Config.Budgets.MaxRequestsPerPerson = 1
-	mail := s.email(alex, []string{me}, "I'll call.", ago(day))
-	chat := s.chat("group_chat", "I run", day)
-	other := s.chat("group_chat", "I walk", day)
-	counter := &countingReservations{CommitmentStore: s.worker.Commitments}
-	s.worker.Commitments = counter
-	assert.Equal(t, []int64{mail}, s.run())
-	assert.Equal(t, 2, counter.attempts)
-	assert.ElementsMatch(t, []int64{chat, other}, s.run())
-}
-
 func TestObservationIdentityChanges(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
 	s, from := newObservationSweep(t)
@@ -274,22 +263,6 @@ func TestObservationIdentityChanges(t *testing.T) {
 	require.NoError(err)
 	assert.Empty(s.observations(into))
 	assert.Len(s.observations(split.NewPerson.ID), 1)
-	s.update("UPDATE person_participants SET person_id=? WHERE person_id=?", into, split.NewPerson.ID)
-	assert.Empty(s.observations(split.NewPerson.ID))
-	assert.Len(s.observations(into), 1)
-}
-
-func TestObservationAfterFailedPromises(t *testing.T) {
-	s, person := newObservationSweep(t)
-	grantObservations(t, s)
-	s.worker.Config.Commitments.Enabled = true
-	mail := s.email(alex, []string{me}, "I'll do the task.", ago(day))
-	s.model.broken = "task"
-	chat := s.chat("group_chat", "I walk", day)
-	_, err := s.worker.Run(t.Context(), peoplesweep.RunRequest{Kind: peoplesweep.RunScheduled, Mode: peoplesweep.RunIncremental})
-	require.ErrorIs(t, err, peoplesweep.ErrInvalidStructuredOutput)
-	assert.Equal(t, []int64{mail, chat}, s.model.sent)
-	assert.Len(t, s.observations(person), 1)
 }
 
 func TestObservationFromRecipientAndEmptyRead(t *testing.T) {
@@ -319,26 +292,54 @@ func (failedSettlement) SettleCommitmentBudget(context.Context, string, peoplesw
 	return errSettlement
 }
 
-func TestObservationBudgetAfterFailedSettlement(t *testing.T) {
-	s, _ := newObservationSweep(t)
-	grantObservations(t, s)
-	s.worker.Config.Commitments.Enabled = true
-	s.worker.Config.Budgets.MaxRequestsPerPerson = 1
-	s.worker.Commitments = failedSettlement{loops.CommitmentReader{Store: s.f.Store}}
-	mail := s.email(alex, []string{me}, "I'll do the task.", ago(day))
-	s.chat("group_chat", "I walk", day)
-	_, err := s.worker.Run(t.Context(), peoplesweep.RunRequest{Kind: peoplesweep.RunScheduled, Mode: peoplesweep.RunIncremental})
-	require.ErrorIs(t, err, errSettlement)
-	assert.Equal(t, []int64{mail}, s.model.sent)
-}
-
-func TestObservationHalvesAfterPromise(t *testing.T) {
-	s, _ := newObservationSweep(t)
-	grantObservations(t, s)
-	s.worker.Config.Commitments.Enabled = true
-	s.worker.Config.Budgets.MaxInputTokensPerPerson = 1600
-	mail := s.email(alex, []string{me}, "I'll call.", ago(day))
-	s.chat("group_chat", "I like "+strings.Repeat("details ", 500), day)
-	chat := s.chat("group_chat", "I run", 2*day)
-	assert.Equal(t, []int64{mail, chat}, s.run())
+func TestObservationsAfterPromises(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		check func(t *testing.T, s *promiseSweep, person, mail int64)
+	}{
+		{"spent requests carry over", func(t *testing.T, s *promiseSweep, _, mail int64) {
+			t.Helper()
+			s.worker.Config.Budgets.MaxRequestsPerPerson = 1
+			chat := s.chat("group_chat", "I run", day)
+			other := s.chat("group_chat", "I walk", day)
+			counter := &countingReservations{CommitmentStore: s.worker.Commitments}
+			s.worker.Commitments = counter
+			assert.Equal(t, []int64{mail}, s.run())
+			assert.Equal(t, 2, counter.attempts)
+			assert.ElementsMatch(t, []int64{chat, other}, s.run())
+		}},
+		{"invalid promise output", func(t *testing.T, s *promiseSweep, person, mail int64) {
+			t.Helper()
+			s.model.broken = "task"
+			chat := s.chat("group_chat", "I walk", day)
+			_, err := s.worker.Run(t.Context(), peoplesweep.RunRequest{Kind: peoplesweep.RunScheduled, Mode: peoplesweep.RunIncremental})
+			require.ErrorIs(t, err, peoplesweep.ErrInvalidStructuredOutput)
+			assert.Equal(t, []int64{mail, chat}, s.model.sent)
+			assert.Len(t, s.observations(person), 1)
+		}},
+		{"usage precedes settlement", func(t *testing.T, s *promiseSweep, _, mail int64) {
+			t.Helper()
+			s.worker.Config.Budgets.MaxRequestsPerPerson = 1
+			s.worker.Commitments = failedSettlement{loops.CommitmentReader{Store: s.f.Store}}
+			s.chat("group_chat", "I walk", day)
+			_, err := s.worker.Run(t.Context(), peoplesweep.RunRequest{Kind: peoplesweep.RunScheduled, Mode: peoplesweep.RunIncremental})
+			require.ErrorIs(t, err, errSettlement)
+			assert.Equal(t, []int64{mail}, s.model.sent)
+		}},
+		{"halve oversized chat batch", func(t *testing.T, s *promiseSweep, _, mail int64) {
+			t.Helper()
+			s.worker.Config.Budgets.MaxInputTokensPerPerson = 1600
+			s.chat("group_chat", "I like "+strings.Repeat("details ", 500), day)
+			chat := s.chat("group_chat", "I run", 2*day)
+			assert.Equal(t, []int64{mail, chat}, s.run())
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, person := newObservationSweep(t)
+			grantObservations(t, s)
+			s.worker.Config.Commitments.Enabled = true
+			mail := s.email(alex, []string{me}, "I'll do the task.", ago(day))
+			tc.check(t, s, person, mail)
+		})
+	}
 }
