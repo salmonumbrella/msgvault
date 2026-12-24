@@ -28,6 +28,8 @@ const (
 	// allowance by the HTTP result limit would otherwise make one request do
 	// hundreds of megabytes of tokenization work.
 	messageBodyContextRequestScanBytes = 1 * 1024 * 1024
+	// SQLite FTS5 highlight() repeatedly copies its output for dense matches.
+	messageBodyContextSQLiteScanBytes = 64 * 1024
 	// PostgreSQL's indexed body input is byte-capped at 700 kB on the
 	// incremental path. Keeping the canonical probe at or below that bound
 	// avoids creating a tsvector larger than the one that produced the hit.
@@ -224,6 +226,8 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 	perBodyScanBytes := max(1, messageBodyContextRequestScanBytes/len(results))
 	if e.dialect.messageBodyContextBackend() == messageBodyContextPostgreSQL {
 		perBodyScanBytes = min(perBodyScanBytes, messageBodyContextPostgresScanBytes)
+	} else {
+		perBodyScanBytes = min(perBodyScanBytes, messageBodyContextSQLiteScanBytes)
 	}
 	states, bodies, err := e.loadBodyContextPrefixes(ctx, ids, perBodyScanBytes)
 	if err != nil {
@@ -370,7 +374,7 @@ func (e *SQLiteEngine) loadBodyContextPrefixes(
 		// SQLite materializes an entire TEXT cell before evaluating substr(),
 		// even when only a tiny prefix is requested. octet_length() is served
 		// from record metadata, so CASE can reject an oversized cell before it
-		// is loaded. Eligible values sum to the request-wide scan budget (plus
+		// is loaded. Eligible values total at most the request budget (plus
 		// one UTF-8 guard per result); oversized values become explicitly
 		// truncated with no misleading fallback context.
 		limit := scanBytes + utf8.UTFMax

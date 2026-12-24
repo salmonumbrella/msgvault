@@ -391,7 +391,7 @@ func TestSearchMessageBodies_SQLiteOversizedBodyDoesNotPoisonFollowingHit(t *tes
 
 	oversizedID := createSearchScopeMessage(t, f, "body-context-oversized-first",
 		"ordinary subject", "ordinary preview",
-		"needle "+strings.Repeat("oversized ", 150_000), 0, 0)
+		"needle "+strings.Repeat("hay ", 16_384), 0, 0)
 	smallID := createSearchScopeMessage(t, f, "body-context-small-second",
 		"ordinary subject", "ordinary preview", "small needle marker", 0, 0)
 	_, err := f.Store.BackfillFTS(nil)
