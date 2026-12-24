@@ -1436,15 +1436,6 @@ type preparedSlackMessage struct {
 	replyLinked bool
 }
 
-// Raw bot_id already identifies automated messages. Extra metadata would
-// prevent PostgreSQL from batching the page. Slackbot has is_bot=false.
-func (imp *Importer) botMetadata(m *Message) *sql.NullString {
-	if m.BotID == "" && (m.User == "USLACKBOT" || imp.res.users[m.User].IsBot) {
-		return &sql.NullString{String: `{"automated":true}`, Valid: true}
-	}
-	return nil
-}
-
 func (imp *Importer) prepareSlackMessage(
 	ctx context.Context,
 	cc *convScope,
@@ -1495,10 +1486,16 @@ func (imp *Importer) prepareSlackMessage(
 			replyLinked = true
 		}
 	}
+	// Raw bot_id already identifies automated messages. Extra metadata would
+	// prevent PostgreSQL from batching the page.
+	var metadata *sql.NullString
+	if m.BotID == "" && imp.res.users[m.User].IsBot {
+		metadata = &sql.NullString{String: `{"automated":true}`, Valid: true}
+	}
 	return preparedSlackMessage{
 		data: &store.MessagePersistData{
 			Message:        &msg,
-			Metadata:       imp.botMetadata(m),
+			Metadata:       metadata,
 			BodyText:       sql.NullString{String: text, Valid: text != ""},
 			RawMIME:        raw,
 			RawFormat:      "slack_json",

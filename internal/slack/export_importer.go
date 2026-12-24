@@ -304,11 +304,6 @@ func (imp *Importer) processSlackdumpMessage(
 	existing := make(map[string]int64, 1)
 	if prior, ok := stored[smid]; ok {
 		if m.Subtype != "tombstone" && slackdumpHasNewerEdit(prior.Raw, m.Edited) {
-			if metadata := imp.botMetadata(m); metadata != nil {
-				if err := imp.store.SetMessageMetadataContext(ctx, prior.ID, *metadata); err != nil {
-					return 0, fmt.Errorf("mark archived Slack bot message: %w", err)
-				}
-			}
 			imp.recordProcessedMessage(cc, smid, true, sum)
 			return 0, nil
 		}

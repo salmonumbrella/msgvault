@@ -618,9 +618,10 @@ matches when one side's words all appear in the other; a saved person with no
 matching messages is listed as `declared, no messages` only when a value holds
 every word of the topic. Only human authors count: you (across linked
 addresses), automated senders (`noreply@`, bots, webhooks), meeting
-transcripts, and calendar entries are excluded. A Telegram bot that posts only
-in groups is left out once live sync sees it post again, but Telegram Desktop
-exports don't identify these bots. A citation's
+transcripts, and calendar entries are excluded. A Slack user listed as a bot or a
+Telegram bot that posts only in groups is left out once a sync or import
+saves one of its messages again. Telegram Desktop exports don't identify
+these group bots. A citation's
 `sender_authenticated` is true only when the source sets the sender; email
 citations print `unverified sender`.
 

@@ -3,7 +3,6 @@ package slack
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -760,52 +759,24 @@ func TestImportSlackdumpMentionsFollowMergeOfEarlierMention(t *testing.T) {
 	assertions.Equal([]int64{survivor}, mentions)
 }
 
-func writeTopicExport(t *testing.T, root, user string, bot bool, content string) {
-	t.Helper()
-
+func TestImportSlackdumpExcludesBotFromTopicAuthors(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, "general"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "users.json"), []byte(`[
  {"id":"UALICE","team_id":"T_TEST","name":"alice"},
  {"id":"UADA","team_id":"T_TEST","name":"ada","profile":{"display_name":"Ada","email":"ada@example.com"}},
- {"id":"`+user+`","team_id":"T_TEST","name":"build","is_bot":`+strconv.FormatBool(bot)+`,"profile":{"display_name":"Build"}}
+ {"id":"UBUILD","team_id":"T_TEST","name":"build","is_bot":true,"profile":{"display_name":"Build"}}
 ]`), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "channels.json"), []byte(`[{"id":"C001","name":"general","is_channel":true,"is_member":true,"members":["UALICE","UADA","`+user+`"]}]`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "channels.json"), []byte(`[{"id":"C001","name":"general","is_channel":true,"is_member":true,"members":["UALICE","UADA","UBUILD"]}]`), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "general/2024-01-01.json"), []byte(`[
  {"type":"message","ts":"1704067200.000001","user":"UADA","text":"quartz"},
- {"type":"message","ts":"1704067201.000001","user":"`+user+`",`+content+`}
+ {"type":"message","ts":"1704067201.000001","user":"UBUILD","text":"quartz"}
 ]`), 0o644))
-}
 
-func TestImportSlackdumpExcludesBotFromTopicAuthors(t *testing.T) {
-	t.Parallel()
-	for _, user := range []string{"UBUILD", "USLACKBOT"} {
-		t.Run(user, func(t *testing.T) {
-			root := t.TempDir()
-			writeTopicExport(t, root, user, user == "UBUILD", `"text":"quartz"`)
-			st := testutil.NewTestStore(t)
-			_, err := ImportSlackdump(t.Context(), st, root, SlackdumpImportOptions{Me: "UALICE"})
-			require.NoError(t, err)
-			assert.Equal(t, []string{"Ada"}, testutil.CountedTopicNames(t, st, "quartz", 2))
-		})
-	}
-}
-
-func TestImportSlackdumpOlderExportMarksBot(t *testing.T) {
-	t.Parallel()
 	st := testutil.NewTestStore(t)
-	opts := SlackdumpImportOptions{Me: "UALICE"}
-	newer, older := t.TempDir(), t.TempDir()
-	writeTopicExport(t, newer, "UBUILD", false, `"text":"quartz edited","edited":{"ts":"1704067202.1"}`)
-	_, err := ImportSlackdump(t.Context(), st, newer, opts)
+	_, err := ImportSlackdump(t.Context(), st, root, SlackdumpImportOptions{Me: "UALICE"})
 	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"Ada", "Build"}, testutil.CountedTopicNames(t, st, "quartz", 2))
-
-	writeTopicExport(t, older, "UBUILD", true, `"text":"quartz"`)
-	_, err = ImportSlackdump(t.Context(), st, older, opts)
-	require.NoError(t, err)
-	body, err := st.InspectBodyText("C001:1704067201.000001")
-	require.NoError(t, err)
-	assert.Equal(t, "quartz edited", body)
 	assert.Equal(t, []string{"Ada"}, testutil.CountedTopicNames(t, st, "quartz", 2))
 }
 
