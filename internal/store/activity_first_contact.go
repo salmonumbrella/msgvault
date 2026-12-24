@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	"go.kenn.io/msgvault/internal/sqliteutil"
 )
 
 const maxIntroCounterparts = 4
@@ -82,11 +80,8 @@ func earliestFirstContactTx(ctx context.Context, tx *loggedTx, personID int64) (
 // CROSS JOIN keeps SQLite from walking a source's messages after ANALYZE.
 // Look up the linked accounts' reactions before fetching messages by ID.
 func (s *Store) firstSeenReactionQuery() string {
-	reacted, sent := "r.created_at", "COALESCE(m.sent_at,m.received_at,m.internal_date)"
-	if !s.IsPostgreSQL() {
-		reacted = sqliteutil.TimestampKeyFunction + "(" + reacted + ")"
-		sent = sqliteutil.TimestampKeyFunction + "(" + sent + ")"
-	}
+	reacted := s.loopTimeKey("r.created_at")
+	sent := s.loopTimeKey("COALESCE(m.sent_at,m.received_at,m.internal_date)")
 	return `SELECT r.message_id,r.participant_id,r.created_at FROM person_participants pp
  CROSS JOIN reactions r CROSS JOIN messages m
  JOIN sources src ON src.id=m.source_id
@@ -94,7 +89,7 @@ func (s *Store) firstSeenReactionQuery() string {
  AND r.removed_at IS NULL AND ` + reacted + ` > ` + sent + `
  AND ` + LiveMessagesWhere("m", true) + ` AND ` + FullMessageWhere("m") + `
  AND NOT ` + s.activityUnsentSQL() + `
- AND NOT EXISTS (SELECT 1 FROM person_participants own WHERE own.person_id=? AND own.participant_id IN (` + OwnerParticipantIDsSQL() + `))
+ AND NOT ` + ownerProfileCheck("?") + `
  ORDER BY ` + reacted + `,r.id LIMIT 1`
 }
 

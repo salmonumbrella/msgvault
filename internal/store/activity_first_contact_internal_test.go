@@ -1,11 +1,14 @@
+//go:build cgo
+
 package store
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/msgvault/internal/testutil/dbtest"
 )
 
 func TestFirstSeenReactionPlan(t *testing.T) {
@@ -29,19 +32,7 @@ func TestFirstSeenReactionPlan(t *testing.T) {
  SELECT ?,id FROM participants WHERE id>100;
  ANALYZE`, actor, person.ID)
 	require.NoError(t, err)
-	rows, err := st.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+st.firstSeenReactionQuery(), person.ID, person.ID)
-	require.NoError(t, err)
-	defer func() { _ = rows.Close() }()
-	var plan []string
-	for rows.Next() {
-		var id, parent, unused int
-		var detail string
-		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
-		if parent == 0 {
-			plan = append(plan, detail)
-		}
-	}
-	require.NoError(t, rows.Err())
-	joined := strings.Join(plan, "\n")
-	assert.Regexp(t, `(?s)(SEARCH|SCAN) pp .*?(SEARCH|SCAN) r .*?SEARCH m USING INTEGER PRIMARY KEY`, joined)
+	plan := dbtest.ExplainQueryPlan(t, st.db.DB, st.firstSeenReactionQuery(), person.ID, person.ID)
+	assert.NotRegexp(t, `SCAN (p|opp)\b`, plan)
+	assert.Regexp(t, `(?s)(SEARCH|SCAN) pp .*?SEARCH r USING INDEX idx_reactions_participant .*?SEARCH m USING INTEGER PRIMARY KEY`, plan)
 }

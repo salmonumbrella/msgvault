@@ -350,6 +350,24 @@ func loadTimelineDisplaysTx(ctx context.Context, tx *loggedTx, ids []int64) (map
 	return out, rows.Err()
 }
 
+func ownerProfileCheck(personIDExpr string) string {
+	return `EXISTS (
+		SELECT 1
+		FROM person_participants op
+		JOIN participants opp ON opp.id = op.participant_id
+		JOIN account_identities ai ON (
+			(` + ownerEmailMatch("opp.email_address", "ai.address") + `)
+			OR EXISTS (
+				SELECT 1
+				FROM participant_identifiers oi
+				WHERE oi.participant_id = opp.id
+				  AND ` + ownerIdentifierMatch("oi.identifier_type", "oi.identifier_value", "ai.address", " AND (opp.email_address IS NULL OR TRIM(opp.email_address) = '')") + `
+			)
+		)
+		WHERE op.person_id = ` + personIDExpr + `
+	)`
+}
+
 func (s *Store) loadTimelineCounterpartsTx(ctx context.Context, tx *loggedTx, ids []int64) (map[int64][]TimelineCounterpart, error) {
 	out := make(map[int64][]TimelineCounterpart, len(ids))
 	if len(ids) == 0 {
@@ -387,24 +405,6 @@ func (s *Store) loadTimelineCounterpartsTx(ctx context.Context, tx *loggedTx, id
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	ownerProfileCheck := func(personIDExpr string) string {
-		return `EXISTS (
-			SELECT 1
-			FROM person_participants op
-			JOIN participants opp ON opp.id = op.participant_id
-			JOIN account_identities ai ON (
-				(` + ownerEmailMatch("opp.email_address", "ai.address") + `)
-				OR EXISTS (
-					SELECT 1
-					FROM participant_identifiers oi
-					WHERE oi.participant_id = opp.id
-					  AND ` + ownerIdentifierMatch("oi.identifier_type", "oi.identifier_value", "ai.address", " AND (opp.email_address IS NULL OR TRIM(opp.email_address) = '')") + `
-				)
-			)
-			WHERE op.person_id = ` + personIDExpr + `
-		)`
-	}
-
 	// First load projected person links (already owner-excluded and evidence-ranked,
 	// plus cross-account owner-profile exclusion).
 	representedPersons := make(map[int64]map[int64]bool, len(ids))
