@@ -522,6 +522,13 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		calWhere = append(calWhere, strings.TrimPrefix(scope, " AND "))
 		calArgs = append(calArgs, scopeArgs...)
 	}
+	calOrder := "ae.occurred_at DESC, ae.message_id DESC"
+	if undated {
+		// Keep future series for the later-repeats notice without crowding
+		// out meetings. RDATE can add occurrences before the series starts.
+		calOrder = "CASE WHEN e.kind = ? AND e.start_at >= ? AND e.recurrence_json NOT LIKE '%RDATE%' THEN 1 ELSE 0 END, " + calOrder
+		calArgs = append(calArgs, calendarSeriesKind, upper)
+	}
 	calArgs = append(calArgs, maxTimelineBurstLimit+1)
 
 	calIDs := make([]int64, 0)
@@ -534,7 +541,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			JOIN messages m ON m.id = ae.message_id
 			JOIN calendar_events e ON e.message_id = ae.message_id
 			WHERE `+strings.Join(calWhere, " AND ")+`
-			ORDER BY ae.occurred_at DESC, ae.message_id DESC
+			ORDER BY `+calOrder+`
 			LIMIT ?`, calArgs...)
 		if queryErr != nil {
 			return fmt.Errorf("list person calendar events: %w", queryErr)

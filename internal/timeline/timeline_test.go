@@ -2066,6 +2066,7 @@ func TestTimelineRepeatWindows(t *testing.T) {
 		{"ended long", old, "FREQ=MONTHLY;COUNT=20", false, true, false},
 		{"ended short", old, "FREQ=MONTHLY;COUNT=3", false, false, false},
 		{"future series", now.AddDate(0, 0, 60), "FREQ=MONTHLY", false, false, true},
+		{"future series at cap", now.AddDate(0, 0, 60), "FREQ=MONTHLY", false, false, true},
 		{"future single", now.AddDate(0, 0, 60), "", false, false, false},
 		{"dated", old, "FREQ=MONTHLY", true, false, false},
 	} {
@@ -2076,7 +2077,14 @@ func TestTimelineRepeatWindows(t *testing.T) {
 				extra = fmt.Sprintf(`,"recurrence":["RRULE:%s"]`, tc.rule)
 			}
 			addCalendarCopy(t, f, "owner@example.test", "lesson", "confirmed", tc.start, extra)
-			addCalendarCopy(t, f, "owner@example.test", "lunch", "confirmed", old.AddDate(0, 4, 3), "")
+			if tc.name == "future series at cap" {
+				// Fill all 200 candidate slots, including the lesson above.
+				for i := range 199 {
+					addCalendarCopy(t, f, "owner@example.test", fmt.Sprintf("lesson-%d", i), "confirmed", tc.start, extra)
+				}
+			}
+			lunch := old.AddDate(0, 4, 3)
+			addCalendarCopy(t, f, "owner@example.test", "lunch", "confirmed", lunch, "")
 			src := projectedSources(t, f, now)
 			id := f.EnsureParticipant("grace@example.test", "Grace", "example.test")
 			q := store.TimelinePersonMeetingQuery{ParticipantID: id, Now: now, Location: time.UTC, Limit: 20}
@@ -2087,6 +2095,10 @@ func TestTimelineRepeatWindows(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.earlier, page.EarlierRepeats)
 			assert.Equal(t, tc.later, page.LaterRepeats)
+			if tc.name == "future series at cap" {
+				require.Len(t, page.Meetings, 1)
+				assert.Equal(t, lunch, page.Meetings[0].OccurredAt)
+			}
 			if tc.name == "last in upper margin" {
 				require.Len(t, page.Meetings, 3)
 				assert.Equal(t, tc.start.AddDate(0, 0, 30), page.Meetings[0].OccurredAt)
