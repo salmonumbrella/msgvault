@@ -695,15 +695,6 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 			return err
 		}
 	}
-	if req.Conversation > 0 {
-		_, err = src.Store.LatestTimelineMessageInConversationContext(ctx, req.Conversation)
-		if errors.Is(err, store.ErrMessageNotFound) {
-			return ErrUnknownReference
-		}
-		if err != nil {
-			return err
-		}
-	}
 	var anchorTime time.Time
 	var anchorEntry *Entry
 	var calendarAnchor *store.CalendarOccurrence

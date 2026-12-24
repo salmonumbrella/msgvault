@@ -1208,10 +1208,15 @@ func TestTimelineDayRelationshipAnchorAndCalendarPermission(t *testing.T) {
 			Clock:    func() time.Time { return time.Date(2026, 10, 22, 18, 0, 0, 0, time.UTC) },
 		}
 
-		_, err = timeline.Build(t.Context(), freshSrc, timeline.Request{
+		req := timeline.Request{
 			Around: "msg:" + strconv.FormatInt(msgID, 10),
 			Scope:  timeline.Scope{Owner: true, AllowCalendar: true},
-		})
+		}
+		_, err = timeline.Build(t.Context(), freshSrc, req)
+		require.ErrorIs(err, timeline.ErrActivityRebuildRequired)
+
+		req.Conversation = convID
+		_, err = timeline.Build(t.Context(), freshSrc, req)
 		require.ErrorIs(err, timeline.ErrActivityRebuildRequired)
 
 		_, err = timeline.Build(t.Context(), freshSrc, timeline.Request{

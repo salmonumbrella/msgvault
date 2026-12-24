@@ -304,8 +304,8 @@ func TestTimelineHTTPEndpoint(t *testing.T) {
 		original := chat(visible, http.StatusOK)
 		assert.Contains(original, "Budget Q4")
 		assert.NotContains(original, "Private Thread")
-		missing := chat("999999", http.StatusBadRequest)
-		assert.Equal(missing, chat(hidden, http.StatusBadRequest))
+		missing := chat("999999", http.StatusOK)
+		assert.Equal(missing, chat(hidden, http.StatusOK))
 		for _, id := range []string{"0", "-1", "", "bad", "1&conversation=2"} {
 			chat(id, http.StatusBadRequest)
 		}
@@ -321,7 +321,7 @@ func TestTimelineHTTPEndpoint(t *testing.T) {
 		_, err = projector.RunOnce(t.Context())
 		require.NoError(err)
 		assert.Equal(original, chat(visible, http.StatusOK))
-		assert.Equal(missing, chat(hidden, http.StatusBadRequest))
+		assert.Equal(missing, chat(hidden, http.StatusOK))
 
 		// Message anchor succeeds within granted source.
 		msgReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/timeline?around=msg:"+strconv.FormatInt(fx.msg1ID, 10), nil)
