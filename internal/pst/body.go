@@ -125,7 +125,10 @@ func decodeHTMLBody(data []byte, codepage int32) string {
 			return string(trimmed)
 		}
 	}
+	return decodeCodepage(data, codepage)
+}
 
+func decodeCodepage(data []byte, codepage int32) string {
 	if enc := codepageEncodings[codepage]; enc != nil {
 		if decoded, err := enc.NewDecoder().Bytes(data); err == nil {
 			// Trim after decoding so UTF-16 code units ending in 0x00 (e.g. U+4E00) survive.

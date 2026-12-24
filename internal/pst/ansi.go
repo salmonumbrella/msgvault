@@ -2,6 +2,7 @@ package pst
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 
 	pstlib "github.com/mooijtech/go-pst/v6/pkg"
@@ -22,7 +23,7 @@ func readText(reader pstlib.PropertyReader, cp int32) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return decodeHTMLBody(data, cp), nil
+	return decodeCodepage(data, cp), nil
 }
 
 // go-pst's generated fields use the Unicode type suffix (31). Populate
@@ -116,7 +117,7 @@ func (it *ansiIterator) Next() bool {
 	return it.err == nil
 }
 
-// ANSI folders have no code page. Use the first one recorded by a message
+// ANSI folders have no code page. Use the first supported one recorded by a message
 // in node ID order, leaving zero for heuristic decoding if none is available.
 func archiveCodepage(file *pstlib.File) int32 {
 	// go-pst's default in-memory store supports Scan beyond BTreeStore.
@@ -132,7 +133,10 @@ func archiveCodepage(file *pstlib.File) int32 {
 			pc, err := messageProperties(file, node)
 			if err == nil {
 				// PidTagMessageCodepage is an inline integer, so no descriptors are needed.
-				cp = readCodepage(&pstlib.Message{PropertyContext: pc}, propIDMessageCodepage)
+				candidate := readCodepage(&pstlib.Message{PropertyContext: pc}, propIDMessageCodepage)
+				if codepageEncodings[candidate] != nil {
+					cp = candidate
+				}
 			}
 		}
 		return cp == 0
@@ -156,6 +160,22 @@ func messageProperties(file *pstlib.File, node pstlib.BTreeNode) (*pstlib.Proper
 	return pc, nil
 }
 
+func (f *File) ansiMessageCodepage(msg *pstlib.Message) int32 {
+	cp := readCodepage(msg, propIDMessageCodepage)
+	if cp == 0 && f.ansiCodepage != 0 {
+		cp = f.ansiCodepage
+		// HTML and attachments read the property again. Prepend the fallback
+		// because go-pst returns the first match, even for a stored zero.
+		pc := msg.PropertyContext
+		pc.Properties = append([]pstlib.Property{{
+			ID:   propIDMessageCodepage,
+			Type: pstlib.PropertyTypeInteger32,
+			Data: binary.LittleEndian.AppendUint32(nil, uint32(cp)),
+		}}, pc.Properties...)
+	}
+	return cp
+}
+
 func (f *File) loadANSIMessage(id pstlib.Identifier) (*pstlib.Message, error) {
 	if id.GetType() != pstlib.IdentifierTypeNormalMessage {
 		return nil, pstlib.ErrMessageIdentifierTypeInvalid
@@ -174,10 +194,7 @@ func (f *File) loadANSIMessage(id pstlib.Identifier) (*pstlib.Message, error) {
 		return nil, fmt.Errorf("message descriptors: %w", err)
 	}
 	msg := &pstlib.Message{File: file, Identifier: id, PropertyContext: pc, LocalDescriptors: descriptors}
-	cp := readCodepage(msg, propIDMessageCodepage)
-	if cp == 0 {
-		cp = f.ansiCodepage
-	}
+	cp := f.ansiMessageCodepage(msg)
 	r, err := pc.GetPropertyReader(0x001a, descriptors)
 	if err == nil {
 		class, err := readText(r, cp)

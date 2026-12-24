@@ -122,6 +122,15 @@ func TestHTMLCodepage_MessageFallback(t *testing.T) {
 		return &pstlib.Message{PropertyContext: &pstlib.PropertyContext{Properties: props}}
 	}
 
+	t.Run("ANSI archive replaces stored zero", func(t *testing.T) {
+		f := &File{ansiCodepage: 1251}
+		msg := msgWith(0, 0)
+		msg.PropertyContext.Properties = []pstlib.Property{cpProp(propIDMessageCodepage, 0)}
+		assert.Equal(t, int32(1251), f.ansiMessageCodepage(msg))
+		assert.Equal(t, int32(1251), readCodepage(msg, propIDMessageCodepage))
+		assert.Equal(t, int32(1251), htmlCodepage(msg, []byte("\xcf")))
+	})
+
 	for _, tc := range []struct {
 		name       string
 		internetCP int32

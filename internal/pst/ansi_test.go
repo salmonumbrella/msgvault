@@ -29,6 +29,9 @@ func TestHydrateString8(t *testing.T) {
 	assert.Equal(t, "café", msg.GetBody())
 	assert.Equal(t, "Привет", msg.GetSubject())
 
+	require.NoError(t, hydrateString8(&msg, property(0x0037, "\xff\xfe"), nil, 1251))
+	assert.Equal(t, "яю", msg.GetSubject())
+
 	var att properties.Attachment
 	require.NoError(t, hydrateString8(&att, property(0x3707, "caf\xe9.txt"), nil, 1252))
 	assert.Equal(t, "café.txt", att.GetAttachLongFilename())
