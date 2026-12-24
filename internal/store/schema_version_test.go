@@ -206,7 +206,7 @@ func TestSchemaVersionAgentGrantsUpgrade(t *testing.T) {
 	f := storetest.New(t)
 	_, err := f.Store.DB().ExecContext(t.Context(), "DROP TABLE agent_grants")
 	require.NoError(err)
-	_, err = f.Store.DB().ExecContext(t.Context(), "UPDATE archive_metadata SET value='75' WHERE key='schema_version'")
+	_, err = f.Store.DB().ExecContext(t.Context(), "UPDATE archive_metadata SET value='76' WHERE key='schema_version'")
 	require.NoError(err)
 	require.Error(f.Store.ValidateSchemaContext(t.Context()))
 	require.NoError(f.Store.InitSchemaUnlessCurrentContext(t.Context()))
@@ -506,7 +506,8 @@ var (
 		73: "1e55bbe4b7be2b8174be62f438533f7fe30e336a4d819e780bf5c397f329b47d",
 		74: "20f258d46063cafa6e738585ac67f0113cf62030b46ca6299c76a1f555baddda",
 		75: "80458b8967c9a9e7ae77ed71708e24c7b3711b6308f2c1313bf9815de7fecaa4",
-		76: "da45aba8d9b3c216042a3f09a09497be8bb8a75fa36821b03b9e8cfb4fee313d",
+		76: "7a337b04ea35b132f1d8bcb8aec0ce096bfa2633687b719baeb5d96a2f725109",
+		77: "82bb2d16f70ced7672d42f5873b19e7af93e59613a9c1e6df45090fec50c2228",
 	}
 	schemaContractPostgresDigests = []string{
 		1:  "7c554ff06468af9bf30950e6e4f2954b52f84d7dd0e6708f4fdd932fda007ed3",
@@ -579,7 +580,8 @@ var (
 		73: "612ccc9f1ccb6c031dd8e988825ff6204d19463ca6c56f1a314dc561e8bf60fa",
 		74: "492a025387314bdf12e366b20c104c7d0d1e47ad93ce53a3c339f30af63f75a5",
 		75: "492a025387314bdf12e366b20c104c7d0d1e47ad93ce53a3c339f30af63f75a5",
-		76: "c10b4e482446de12a7b53d57d9e19a73f7a4d92b1a2be8b5e05f3d1a283d016a",
+		76: "09213652bb7e2a96ff16783063fc394639065fbdbcd08802bed54d6e25bfb6e4",
+		77: "32d129bd9b006795d10fb5894657264cdcf397f39c147435f5510b362945bc45",
 	}
 )
 
