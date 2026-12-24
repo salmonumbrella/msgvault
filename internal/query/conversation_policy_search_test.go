@@ -35,7 +35,9 @@ func TestConversationPolicySearchDefaultAndIncludeCold(t *testing.T) {
 	}
 	sender, err := s.EnsureParticipant("bob@example.test", "Robert", "example.test")
 	requirements.NoError(err)
-	requirements.NoError(s.ReplaceMessageRecipientsContext(t.Context(), ids[1], "from", []int64{sender}, []string{""}))
+	for _, id := range ids {
+		requirements.NoError(s.ReplaceMessageRecipientsContext(t.Context(), id, "from", []int64{sender}, []string{""}))
+	}
 	e := query.NewSQLiteEngine(s.DB())
 	matches, err := e.SearchFast(t.Context(), search.ParseOR("from:Robert | from:nobody include:cold"), query.MessageFilter{}, 10, 0)
 	requirements.NoError(err)
@@ -44,7 +46,9 @@ func TestConversationPolicySearchDefaultAndIncludeCold(t *testing.T) {
 	assertions.Equal("bob@example.test", matches[0].FromEmail)
 	matches, err = e.Search(t.Context(), search.Parse("subject:needle -from:bob@example.test include:cold"), 10, 0)
 	requirements.NoError(err)
-	assertions.Equal(ids[:1], coldSearchIDs(matches))
+	requirements.Equal(ids[:1], coldSearchIDs(matches))
+	assertions.Empty(matches[0].FromName)
+	assertions.Empty(matches[0].FromEmail)
 	stats, err := e.GetTotalStats(t.Context(), query.StatsOptions{SearchScope: true})
 	requirements.NoError(err)
 	assertions.Equal(int64(1), stats.MessageCount)

@@ -933,12 +933,6 @@ func (s *Store) buildMessageSearchCriteria(q *search.Query, ftsAvailable, rowIDs
 	// already narrowed by another filter.
 	var operators []searchOperator
 	senderLookup := func(address string) (string, string, []any) {
-		// With no earlier filter, drive the search from matching sender IDs.
-		// Otherwise check only the messages selected by that filter.
-		if q.IncludeCold && len(conditions) == 0 {
-			matching, args := LexicalSenderMatching(address, s.dialect.UnicodeLowerExpression, nil, true)
-			return "m.id IN (" + matching + ")", matching, args
-		}
 		eligible := SenderEligibility
 		if q.IncludeCold {
 			eligible = lexicalSenderEligibility

@@ -82,7 +82,7 @@ func TestSearchOperatorsLookupPlan(t *testing.T) {
 		explained := explainPlan(t, s, "SELECT COUNT(*) FROM messages m "+plan.join+" WHERE "+plan.where, plan.args...)
 		checks.NotRegexp(`SCAN (mr2|p2)\b`, explained, input)
 	}
-	for _, input := range []string{"to:fanout", "label:fanout", "from:rare@example.com include:cold"} {
+	for _, input := range []string{"to:fanout", "label:fanout"} {
 		t.Run(input, func(t *testing.T) {
 			plan := s.buildMessageSearchSQL(t.Context(), search.Parse(input), true)
 			assert.Contains(t, plan.where, "m.id IN (SELECT")
