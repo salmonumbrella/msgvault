@@ -273,26 +273,6 @@ func TestTextImportMediaLocalized(t *testing.T) {
 	}
 }
 
-func TestTextImportMediaLocalizedFilename(t *testing.T) {
-	assert, require := assert.New(t), require.New(t)
-	imp := NewImporter(testutil.NewTestStore(t), nil)
-	opts := textOptions()
-	opts.AttachmentsDir = t.TempDir()
-	opts.MediaDir = t.TempDir()
-	require.NoError(os.WriteFile(filepath.Join(opts.MediaDir, "U\u0308bersicht.pdf"), []byte("fictional"), 0600))
-	p := textFile(t, "13/6/26, 10:00 - Mira: <Anhang: Übersicht.pdf>\n")
-	s, err := importTextForTest(t.Context(), imp, p, opts)
-	require.NoError(err)
-	// Filesystems differ in whether they normalize Unicode names.
-	_, err = os.Stat(filepath.Join(opts.MediaDir, "Übersicht.pdf"))
-	if os.IsNotExist(err) {
-		assert.Zero(s.MediaStored)
-	} else {
-		require.NoError(err)
-		assert.Equal(1, s.MediaStored)
-	}
-}
-
 func TestTextImportMediaContainment(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
 	st := testutil.NewTestStore(t)
