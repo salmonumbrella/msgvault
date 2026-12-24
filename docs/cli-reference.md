@@ -69,14 +69,18 @@ below, not these facts.
 - **Interactions** are direct contact: what you send them, what they send you,
   and meetings one of you organized. Messages you send to more people than
   [`[activity].max_direct_counterparts`](configuration.md#activity) don't count.
-- **Counts** include every stored copy of an email, though the entries below may
-  show it once. Channel counts add up to the total, which matches
-  `msgvault person get`.
+  Scheduled meetings count before they happen, so last contact can be a future
+  date, as in `msgvault person get`.
+- **Counts** include every stored copy of an email. Channel counts add up to the
+  total, which matches `msgvault person get`.
 - **Months** are calendar months in `[activity].timezone`, ending with the current one.
 - **Who starts**: a message starts a conversation when neither of you sent the
   other a direct message on any channel in the 7 days (168 hours) before it.
   The first message between you counts as a start. Meetings neither start nor
   interrupt a conversation.
+
+After you save a contact, their facts and history appear once the activity index
+has updated, hourly by default or when you run `msgvault activity build`.
 
 ## loops
 
