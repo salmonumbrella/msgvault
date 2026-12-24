@@ -1249,4 +1249,29 @@ func TestImportOlderTelegramEdits(t *testing.T) {
 	newer, err := Import(t.Context(), st, opts)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, newer.MessagesUpdated)
+
+	loc, err := time.LoadLocation("Europe/Berlin")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, date, edited, sentUnix, editUnix string
+		updated                                int64
+	}{
+		{"winter to summer", "2020-01-01T12:00:00", "2020-07-01T12:00:00", "1577876400", "1593599400", 1},
+		{"summer to winter", "2020-07-01T12:00:00", "2020-12-01T12:00:00", "1593597600", "1606818600", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			opts := ImportOptions{RootDir: t.TempDir(), Me: "1", Location: loc}
+			writeChatExport(t, opts.RootDir, `{"id":1,"type":"message","from_id":2,"date":"`+tc.date+`","edited":"`+tc.edited+`","text":"stored"}`)
+			first, err := Import(t.Context(), st, opts)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, first.MessagesAdded)
+
+			// 10:30 UTC falls after noon in summer and before noon in winter.
+			writeChatExport(t, opts.RootDir, `{"id":1,"type":"message","from_id":"user2","date_unixtime":"`+tc.sentUnix+`","edited_unixtime":"`+tc.editUnix+`","text":"incoming"}`)
+			next, err := Import(t.Context(), st, opts)
+			require.NoError(t, err)
+			assert.Equal(t, tc.updated, next.MessagesUpdated)
+		})
+	}
 }

@@ -172,9 +172,6 @@ func (r *ExportReader) decodeChat(ctx context.Context, dec *jsontext.Decoder, vi
 		originalID := chat.ID
 		if chat.hasNumericPeers() && (chat.ID>>32 == 1 || chat.ID>>32 == 2) {
 			chat.ID &= 0xffffffff
-			if chat.ID == 0 {
-				return errors.New("telegram: invalid legacy chat id")
-			}
 		}
 		for i := range chat.Messages {
 			m := &chat.Messages[i]
@@ -195,7 +192,6 @@ func (r *ExportReader) decodeChat(ctx context.Context, dec *jsontext.Decoder, vi
 // Before Desktop switched to string peers, chat IDs packed the peer kind
 // above bit 31. Modern bare IDs can be just as large.
 func (c *Chat) hasNumericPeers() bool {
-	senderlessPost := false
 	for i := range c.Messages {
 		m := &c.Messages[i]
 		if m.numericFrom != 0 || m.numericReply != 0 {
@@ -204,12 +200,9 @@ func (c *Chat) hasNumericPeers() bool {
 		if m.FromID != "" || m.ReplyToPeerID != "" || m.DateUnixtime != "" {
 			return false
 		}
-		if m.isMessage() && m.Date != "" {
-			senderlessPost = true
-		}
 	}
-	// Early channel posts omitted from_id entirely.
-	return senderlessPost && c.ConvType() == "channel" && c.ID>>32 == 2
+	// Early channel posts and service entries could omit the sender.
+	return len(c.Messages) > 0 && c.ConvType() == "channel" && c.ID>>32 == 2
 }
 
 func (c *Chat) numericPeer(id, originalID int64) (string, error) {
@@ -236,6 +229,11 @@ func (c *Chat) validateMessage(m *Message, originalID int64, loc *time.Location)
 	if err := m.parseDates(loc); err != nil {
 		return err
 	}
+	for _, id := range []string{m.FromID, m.ReplyToPeerID} {
+		if id != "" && !peerID.MatchString(id) {
+			return fmt.Errorf("invalid peer id %q", id)
+		}
+	}
 	var err error
 	if m.numericFrom != 0 {
 		m.FromID, err = c.numericPeer(m.numericFrom, originalID)
@@ -247,11 +245,6 @@ func (c *Chat) validateMessage(m *Message, originalID int64, loc *time.Location)
 		m.ReplyToPeerID, err = c.numericPeer(m.numericReply, originalID)
 		if err != nil {
 			return err
-		}
-	}
-	for _, id := range []string{m.FromID, m.ReplyToPeerID} {
-		if id != "" && !peerID.MatchString(id) {
-			return fmt.Errorf("invalid peer id %q", id)
 		}
 	}
 	if len(m.TextEntities) > 0 {

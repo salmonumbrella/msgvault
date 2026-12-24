@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -63,13 +62,7 @@ type exportPeer struct {
 
 func (p *exportPeer) UnmarshalJSON(data []byte) error {
 	if jsontext.Value(data).Kind() == '0' {
-		if err := json.Unmarshal(data, &p.number); err != nil {
-			return err
-		}
-		if p.number <= 0 {
-			return errors.New("invalid numeric peer id")
-		}
-		return nil
+		return json.Unmarshal(data, &p.number)
 	}
 	return json.Unmarshal(data, &p.name)
 }
@@ -161,8 +154,8 @@ func editTime(value string) int64 {
 	return unix
 }
 
-// Only comparable Unix times prove an edit is older. Legacy rows lack raw JSON.
-func (m *Message) olderThan(raw []byte, sentAt time.Time) bool {
+// Only skip an incoming edit when the stored payload proves it is newer.
+func (m *Message) olderThan(raw []byte, sentAt time.Time, loc *time.Location) bool {
 	if len(raw) == 0 || bytes.Equal(raw, m.RawPayload) {
 		return false
 	}
@@ -176,14 +169,14 @@ func (m *Message) olderThan(raw []byte, sentAt time.Time) bool {
 	if incoming == 0 || json.Unmarshal(raw, &prior) != nil {
 		return false
 	}
-	if prior.DateUnixtime == "" && prior.EditedUnixtime == "" && prior.Edited != "" && !sentAt.IsZero() {
-		// Anchor the stored wall times to the original sent time, since
-		// the incoming export may have been made in another zone.
-		date, err := parseLocalDate(prior.Date, time.UTC)
+	if prior.DateUnixtime == "" && prior.EditedUnixtime == "" && prior.Edited != "" && !sentAt.IsZero() && loc != nil {
+		// Use the import zone for offset changes between sending and editing,
+		// but anchor the elapsed time to the original send instant.
+		date, err := parseLocalDate(prior.Date, loc)
 		if err != nil {
 			return false
 		}
-		edited, err := parseLocalDate(prior.Edited, time.UTC)
+		edited, err := parseLocalDate(prior.Edited, loc)
 		return err == nil && sentAt.Add(edited.Sub(date)).Unix() > incoming
 	}
 	return editTime(prior.EditedUnixtime) > incoming

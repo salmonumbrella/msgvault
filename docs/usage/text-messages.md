@@ -786,6 +786,8 @@ uses your computer's local time zone. If you exported in a different zone,
 or msgvault can't detect the local zone (including on Windows), specify the
 IANA name of the zone where you made the export. Check the time zone on
 your first import because later imports keep the original sent times.
+If an import stops on a date that doesn't exist in that zone, chats already
+imported keep times from that zone.
 
 ```bash
 msgvault import-telegram --timezone Europe/Berlin /path/to/TelegramExport

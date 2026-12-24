@@ -158,17 +158,22 @@ func TestExportReaderRichMessageEligibility(t *testing.T) {
 func TestExportReaderOlderPeers(t *testing.T) {
 	loc, err := time.LoadLocation("Europe/Berlin")
 	require.NoError(t, err)
-	t.Run("service only", func(t *testing.T) {
-		root := t.TempDir()
-		testutil.WriteFile(t, root, resultFile, []byte(`{"id":4294967299,"type":"personal_chat","messages":[{"id":1,"type":"service","actor_id":3,"action":"joined_telegram"}]}`))
-		reader, err := OpenExport(t.Context(), root)
-		require.NoError(t, err)
-		defer func() { require.NoError(t, reader.Close()) }()
-		require.NoError(t, reader.Chats(t.Context(), func(c *Chat) error {
-			assert.Equal(t, "user3", c.PeerKey())
-			return nil
-		}))
-	})
+	for _, tc := range []struct{ peer, chat string }{
+		{"user3", `{"id":4294967299,"type":"personal_chat","messages":[{"id":1,"type":"service","actor_id":3,"action":"joined_telegram"}]}`},
+		{"channel7", `{"id":8589934599,"type":"private_channel","messages":[{"id":1,"type":"service","date":"2020-01-01T12:00:00","action":"create_channel"}]}`},
+	} {
+		t.Run("service only "+tc.peer, func(t *testing.T) {
+			root := t.TempDir()
+			testutil.WriteFile(t, root, resultFile, []byte(tc.chat))
+			reader, err := OpenExport(t.Context(), root)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, reader.Close()) }()
+			require.NoError(t, reader.Chats(t.Context(), func(c *Chat) error {
+				assert.Equal(t, tc.peer, c.PeerKey())
+				return nil
+			}))
+		})
+	}
 	for _, tc := range []struct {
 		name, chat, fields, peer, sender, reply string
 	}{
