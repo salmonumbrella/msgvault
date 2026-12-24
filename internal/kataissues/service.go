@@ -248,10 +248,10 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 
 // Citing scans recent issues and returns matches oldest first, with a flag when the list may be incomplete.
 func (s *Service) Citing(ctx context.Context, keys []string, limit int) ([]taskclient.KataTask, bool, error) {
-	return s.citing(ctx, keys, limit, nil)
+	return s.citing(ctx, keys, limit, "")
 }
 
-func (s *Service) citing(ctx context.Context, keys []string, limit int, excluded map[string]bool) ([]taskclient.KataTask, bool, error) {
+func (s *Service) citing(ctx context.Context, keys []string, limit int, excluded string) ([]taskclient.KataTask, bool, error) {
 	const maxCandidates = 500
 	candidates, err := s.Kata.FindMetadataTasks(ctx, s.Project, EvidenceMetadataKey, maxCandidates+1)
 	incomplete := errors.Is(err, taskclient.ErrResponseTooLarge)
@@ -267,7 +267,7 @@ func (s *Service) citing(ctx context.Context, keys []string, limit int, excluded
 	}
 	var issues []taskclient.KataTask
 	for _, candidate := range candidates {
-		if marker, _ := candidate.Metadata[taskclient.ActionMetadataKey].(string); excluded[marker] {
+		if marker, _ := candidate.Metadata[taskclient.ActionMetadataKey].(string); marker != "" && marker == excluded {
 			continue
 		}
 		envelope, err := parseEnvelope(candidate.Metadata[EvidenceMetadataKey])
@@ -537,10 +537,7 @@ func (s *Service) Filed(ctx context.Context, loopKeys, citedKeys []string, promi
 		return taskclient.KataTask{}, false, nil
 	}
 	// A filing for the other loop cites the same message by construction.
-	excluded := make(map[string]bool, len(citedKeys))
-	for _, key := range loopKeys[:len(citedKeys)] {
-		excluded[createMarker(archive, LoopKey(key, !promise))] = true
-	}
+	excluded := createMarker(archive, LoopKey(loopKeys[0], !promise))
 	matches, incomplete, err := s.citing(ctx, citedKeys, 1, excluded)
 	if len(matches) > 0 {
 		return matches[0], false, nil

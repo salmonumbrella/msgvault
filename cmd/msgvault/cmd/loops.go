@@ -399,8 +399,7 @@ func loopSubject(item generated.LoopItem) string {
 }
 
 func newLoopsFileCommand() *cobra.Command {
-	var jsonOutput bool
-	command := &cobra.Command{
+	return &cobra.Command{
 		Use:   "file <message-id|commitment-id>",
 		Short: "File a loop in Kata, or show its existing issue",
 		Long: `A number targets a reply loop: the message ID in the last column of its
@@ -425,13 +424,8 @@ The issue quotes the message. The loop stays open.`,
 						return fmt.Errorf("write loop filing warning: %w", err)
 					}
 				}
-				if jsonOutput {
-					return writeJSONOutput(cmd, result)
-				}
 				return writeKataIssue(cmd, generated.KataIssueResponse{Issue: result.Issue, Replayed: result.AlreadyFiled}, false)
 			})
 		},
 	}
-	command.Flags().BoolVar(&jsonOutput, flagJSON, false, "Output as JSON")
-	return command
 }

@@ -276,11 +276,6 @@ func TestLoopsFile(t *testing.T) {
 	repeat, err := runLoops(ctx, t, "file", key)
 	require.NoError(t, err)
 	assert.Equal(t, strings.TrimSuffix(first, "\n")+" (already filed, open)\n", repeat)
-	data, err := runLoops(ctx, t, "file", key, "--json")
-	require.NoError(t, err)
-	var out generated.FileLoopResponse
-	require.NoError(t, json.Unmarshal([]byte(data), &out))
-	assert.True(t, out.AlreadyFiled)
 	_, err = runLoops(ctx, t, "file", "c99999")
 	require.EqualError(t, err, "c99999 isn't an open loop.")
 }
