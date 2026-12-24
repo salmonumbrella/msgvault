@@ -57,6 +57,9 @@ model provider. Run the command yourself first to see what it shares.`,
 		if err != nil {
 			return fmt.Errorf("read --briefing flag: %w", err)
 		}
+		if briefing && cmd.Flags().Changed("agent") && len(agents) == 0 {
+			return errors.New("--agent needs claude or codex")
+		}
 		return runSkillsInstall(cmd.OutOrStdout(), agents, dir, force, briefing)
 	},
 }
@@ -80,6 +83,9 @@ over. With --dir, only skill files are removed.`,
 		if err != nil {
 			return fmt.Errorf("read --dir flag: %w", err)
 		}
+		if cmd.Flags().Changed("dir") && dir == "" {
+			return errors.New("--dir needs a directory")
+		}
 		return runSkillsUninstall(cmd.OutOrStdout(), agents, dir)
 	},
 }
@@ -100,8 +106,9 @@ func resolveSkillsRoots(agents []string, dir string) ([]skills.AgentDir, error) 
 	}
 	if len(roots) == 0 {
 		return nil, errors.New(
-			"no supported agents detected (looked for ~/.claude and ~/.codex); " +
-				"use --dir to choose a skills directory")
+			"no supported agents detected. Create the agent's directory (~/.claude or ~/.codex) " +
+				"or point CLAUDE_CONFIG_DIR or CODEX_HOME at an existing one. " +
+				"Without --briefing, use --dir to choose a skills directory")
 	}
 	return roots, nil
 }

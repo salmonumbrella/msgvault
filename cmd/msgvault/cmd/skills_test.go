@@ -231,4 +231,37 @@ func TestSkillsBriefingRejectsOverrides(t *testing.T) {
 			require.ErrorContains(t, skillsInstallCmd.ValidateFlagGroups(), name)
 		})
 	}
+	t.Run("empty agent", func(t *testing.T) {
+		home := t.TempDir()
+		setTestHome(t, home)
+		root := filepath.Join(home, ".claude")
+		require.NoError(t, os.Mkdir(root, 0700))
+		flags := skillsInstallCmd.Flags()
+		t.Cleanup(func() {
+			flags.Lookup("agent").Changed = false
+			flags.Lookup("briefing").Changed = false
+			require.NoError(t, flags.Lookup("briefing").Value.Set("false"))
+		})
+		require.NoError(t, flags.Parse([]string{"--briefing", "--agent="}))
+		require.ErrorContains(t, skillsInstallCmd.RunE(skillsInstallCmd, nil), "--agent needs claude or codex")
+		entries, err := os.ReadDir(root)
+		require.NoError(t, err)
+		assert.Empty(t, entries)
+	})
+	t.Run("empty uninstall dir", func(t *testing.T) {
+		home := t.TempDir()
+		setTestHome(t, home)
+		root := filepath.Join(home, ".claude")
+		require.NoError(t, os.Mkdir(root, 0700))
+		var out bytes.Buffer
+		require.NoError(t, runSkillsInstall(&out, nil, "", false, true))
+		flags := skillsUninstallCmd.Flags()
+		t.Cleanup(func() { flags.Lookup("dir").Changed = false })
+		require.NoError(t, flags.Parse([]string{"--dir="}))
+		require.ErrorContains(t, skillsUninstallCmd.RunE(skillsUninstallCmd, nil), "--dir needs a directory")
+		assert.FileExists(t, filepath.Join(root, "skills", "msgvault-search", "SKILL.md"))
+		data, err := os.ReadFile(filepath.Join(root, "settings.json"))
+		require.NoError(t, err)
+		assert.Contains(t, string(data), briefingCommand)
+	})
 }
