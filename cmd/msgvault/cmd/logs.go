@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -266,11 +267,22 @@ func renderLogLine(raw []byte, filter logFilter) (string, bool) {
 	return string(raw), true
 }
 
+// keepFirstValue makes a repeated JSON key keep its first value. slog writes
+// its own fields ahead of attributes, and older startup lines repeat "level".
+var keepFirstValue = json.WithUnmarshalers(json.UnmarshalFromFunc(
+	func(dec *jsontext.Decoder, v *any) error {
+		if *v == nil {
+			return errors.ErrUnsupported // first value: decode as usual
+		}
+		return dec.SkipValue()
+	},
+))
+
 // parseLogRecord decodes a log line as either a JSON object (structured logs)
 // or a logfmt line (the slog text handler used for serve.log).
 func parseLogRecord(raw []byte) (map[string]any, bool) {
 	var rec map[string]any
-	if json.Unmarshal(raw, &rec, jsontext.AllowDuplicateNames(true)) == nil && rec != nil {
+	if json.Unmarshal(raw, &rec, jsontext.AllowDuplicateNames(true), keepFirstValue) == nil && rec != nil {
 		return rec, true
 	}
 	return parseLogfmtRecord(raw)
@@ -299,7 +311,7 @@ func parseLogfmtRecord(raw []byte) (map[string]any, bool) {
 		i++ // consume '='
 		var val string
 		val, i = readLogfmtValue(s, i)
-		rec[key] = val
+		rec[key] = cmp.Or[any](rec[key], val) // first wins, as in JSON
 	}
 	for _, k := range []string{"msg", "level", "time"} {
 		if _, ok := rec[k]; ok {
