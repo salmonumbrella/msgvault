@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/personagenda"
+	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/verification"
 )
@@ -224,17 +225,16 @@ func resolveDateWindow(req Request, loc *time.Location, now time.Time) (string, 
 }
 
 func (out *Timeline) cut(item LeftOut) {
-	if strings.HasPrefix(item.See, "msgvault timeline --with ") {
-		item.Reason += fmt.Sprintf(". Use up to %d days at a time", MaxDays)
-	}
 	out.Truncated = true
 	if !slices.Contains(out.LeftOut, item) {
 		out.LeftOut = append(out.LeftOut, item)
 	}
 }
 
+func limitReason(n int) string { return fmt.Sprintf("limit of %d reached", n) }
+
 func (out *Timeline) limit(section, date string, n int, see string) {
-	out.cut(LeftOut{Section: section, Date: date, Reason: fmt.Sprintf("limit of %d reached", n), See: see})
+	out.cut(LeftOut{Section: section, Date: date, Reason: limitReason(n), See: see})
 }
 
 func (out *Timeline) failed(section string) {
@@ -245,27 +245,36 @@ func calendarCommand(from, to time.Time) string {
 	return fmt.Sprintf("msgvault calendar events --from %s --to %s", from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
 }
 
-func dayCommand(section, date string, loc *time.Location) string {
-	day, err := time.Parse(time.DateOnly, date)
+func dateBounds(first, last string, loc *time.Location) (time.Time, time.Time, error) {
+	from, _, err := calrecur.CivilDateBoundary(first, loc)
 	if err != nil {
-		return ""
+		return time.Time{}, time.Time{}, err
 	}
-	from, _, err := calrecur.CivilDateBoundary(date, loc)
+	day, err := time.Parse(time.DateOnly, last)
 	if err != nil {
-		return ""
+		return time.Time{}, time.Time{}, err
 	}
 	to, _, err := calrecur.CivilDateBoundary(day.AddDate(0, 0, 1).Format(time.DateOnly), loc)
+	return from, to, err
+}
+
+func dateCommand(section, first, last string, loc *time.Location) string {
+	from, to, err := dateBounds(first, last, loc)
 	if err != nil {
 		return ""
 	}
+	return spanCommand(section, from, to)
+}
+
+func spanCommand(section string, from, to time.Time) string {
 	if section == "meetings" {
 		return calendarCommand(from, to)
 	}
-	filter := ""
+	q := search.Query{AfterDate: &from, BeforeDate: &to}
 	if section == "transcripts" {
-		filter = " message_type:meeting_transcript"
+		q.MessageTypes = []string{"meeting_transcript"}
 	}
-	return fmt.Sprintf(`msgvault search --limit 500 "after:%s before:%s%s"`, from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339), filter)
+	return fmt.Sprintf("msgvault search --limit 500 %q", search.Format(&q))
 }
 
 // buildLatestDay adds older conversations when the default window has none.
@@ -293,7 +302,7 @@ func buildLatestDay(ctx context.Context, src Sources, req Request, loc *time.Loc
 		return err
 	}
 	if page.Truncated {
-		out.limit("conversations", date, maxBurstsPerDay, dayCommand("conversations", date, loc))
+		out.limit("conversations", date, maxBurstsPerDay, dateCommand("conversations", date, date, loc))
 	}
 	for _, burst := range page.Bursts {
 		out.History = append(out.History, burstToEntry(burst, req.Scope))
@@ -320,7 +329,7 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 			return err
 		}
 		if burstPage.Truncated {
-			out.limit("conversations", d, maxBurstsPerDay, dayCommand("conversations", d, loc))
+			out.limit("conversations", d, maxBurstsPerDay, dateCommand("conversations", d, d, loc))
 		}
 		allBursts = append(allBursts, burstPage.Bursts...)
 	}
@@ -329,26 +338,13 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 	}
 	burstsByDay := make(map[string][]Entry, len(dates))
 	for _, b := range allBursts {
-		if len(burstsByDay[b.LocalDate]) >= maxBurstsPerDay {
-			out.limit("conversations", b.LocalDate, maxBurstsPerDay, dayCommand("conversations", b.LocalDate, loc))
-			continue
-		}
 		burstsByDay[b.LocalDate] = append(burstsByDay[b.LocalDate], burstToEntry(b, req.Scope))
 	}
 
 	meetingsByDay := make(map[string][]Entry, len(dates))
 	linkedTranscripts := make(map[int64]bool)
 	if req.Scope.Owner || req.Scope.AllowCalendar {
-		startTime, _, err := calrecur.CivilDateBoundary(fromDate, loc)
-		if err != nil {
-			return err
-		}
-		toCivil, err := time.Parse(time.DateOnly, toDate)
-		if err != nil {
-			return fmt.Errorf("parse timeline end date %q: %w", toDate, err)
-		}
-		nextDate := toCivil.AddDate(0, 0, 1).Format(time.DateOnly)
-		windowEnd, _, err := calrecur.CivilDateBoundary(nextDate, loc)
+		startTime, windowEnd, err := dateBounds(fromDate, toDate, loc)
 		if err != nil {
 			return err
 		}
@@ -393,7 +389,7 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 			admittedDays := make([]string, 0, len(occDays))
 			for _, dayKey := range occDays {
 				if dayCounts[dayKey] >= maxMeetingsPerDay {
-					out.limit("meetings", dayKey, maxMeetingsPerDay, dayCommand("meetings", dayKey, loc))
+					out.limit("meetings", dayKey, maxMeetingsPerDay, dateCommand("meetings", dayKey, dayKey, loc))
 					continue
 				}
 				admittedDays = append(admittedDays, dayKey)
@@ -448,7 +444,7 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 			return err
 		}
 		if trTruncated {
-			out.limit("transcripts", d, maxMeetingsPerDay, dayCommand("transcripts", d, loc))
+			out.limit("transcripts", d, maxMeetingsPerDay, dateCommand("transcripts", d, d, loc))
 		}
 		transcripts = append(transcripts, dayTranscripts...)
 	}
@@ -464,7 +460,7 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 			continue
 		}
 		if len(meetingsByDay[dayKey]) >= maxMeetingsPerDay {
-			out.limit("transcripts", dayKey, maxMeetingsPerDay, dayCommand("transcripts", dayKey, loc))
+			out.limit("transcripts", dayKey, maxMeetingsPerDay, dateCommand("transcripts", dayKey, dayKey, loc))
 			continue
 		}
 		meetingsByDay[dayKey] = append(meetingsByDay[dayKey], transcriptMeetingToEntry(tr, req.Scope))
@@ -563,11 +559,6 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 	}
 
 	target := candidates[0]
-	personRef := fmt.Sprintf("participant:%d", target.ParticipantID)
-	if target.PersonID > 0 {
-		personRef = fmt.Sprintf("person:%d", target.PersonID)
-	}
-	see := "msgvault timeline --with " + personRef + " --from YYYY-MM-DD --to YYYY-MM-DD"
 	header := &PersonHeader{
 		PersonID:      target.PersonID,
 		ParticipantID: target.ParticipantID,
@@ -645,12 +636,27 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 		q.FromDate, q.ToDate = fromDate, toDate
 		out.Window = Window{From: fromDate, To: toDate}
 	}
+	personRef := fmt.Sprintf("participant:%d", target.ParticipantID)
+	if target.PersonID > 0 {
+		personRef = fmt.Sprintf("person:%d", target.PersonID)
+	}
+	withDates := "msgvault timeline --with " + personRef + " --from YYYY-MM-DD --to YYYY-MM-DD"
+	relationshipCut := func(section, reason string) {
+		item := LeftOut{Section: section, Reason: reason}
+		if out.Window.From == "" || (section != "meetings" && out.Window.From != out.Window.To) {
+			item.See = withDates
+			item.Reason += fmt.Sprintf(". Use up to %d days at a time", MaxDays)
+		} else if section != "notes" {
+			item.See = dateCommand(section, out.Window.From, out.Window.To, loc)
+		}
+		out.cut(item)
+	}
 	page, err := src.Store.ListTimelineBurstsContext(ctx, q)
 	if err != nil {
 		return err
 	}
 	if page.Truncated {
-		out.limit("conversations", "", maxHistoryBursts, see)
+		relationshipCut("conversations", limitReason(maxHistoryBursts))
 	}
 	for _, b := range page.Bursts {
 		out.History = append(out.History, burstToEntry(b, req.Scope))
@@ -670,16 +676,16 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 			return err
 		}
 		if pmPage.MeetingsTruncated {
-			out.limit("meetings", "", maxMeetingsPerDay, see)
+			relationshipCut("meetings", limitReason(maxMeetingsPerDay))
 		}
 		if pmPage.TranscriptsTruncated {
-			out.limit("transcripts", "", maxMeetingsPerDay, see)
+			relationshipCut("transcripts", limitReason(maxMeetingsPerDay))
 		}
 		if pmPage.EarlierRepeats {
-			out.cut(LeftOut{Section: "meetings", Reason: "only the last 12 months of a repeating meeting are checked", See: see})
+			relationshipCut("meetings", "only the last 12 months of a repeating meeting are checked")
 		}
 		if pmPage.LaterRepeats {
-			out.cut(LeftOut{Section: "meetings", Reason: "repeats more than 30 days ahead are not checked", See: see})
+			relationshipCut("meetings", "repeats more than 30 days ahead are not checked")
 		}
 		appendCalendarWarnings(out, pmPage.Unexpandable)
 		for _, pm := range pmPage.Meetings {
@@ -697,7 +703,7 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 			return err
 		}
 		if len(notes) > maxNotesPerDay {
-			out.limit("notes", "", maxNotesPerDay, see)
+			relationshipCut("notes", limitReason(maxNotesPerDay))
 			notes = notes[:maxNotesPerDay]
 		}
 		for _, n := range notes {
@@ -904,6 +910,9 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 				spanEnd = lastTime
 			}
 		}
+		spanLimit := func(section string) {
+			out.limit(section, "", maxMeetingsPerDay, spanCommand(section, spanStart, spanEnd))
+		}
 		linkedTranscripts := make(map[int64]bool)
 		if anchorMsgID > 0 {
 			linkedTranscripts[anchorMsgID] = true
@@ -944,18 +953,12 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 			}
 			// Keep the meetings closest to the anchor when capping to maxMeetingsPerDay.
 			if len(filtered) > maxMeetingsPerDay {
-				out.limit("meetings", "", maxMeetingsPerDay, "")
+				spanLimit("meetings")
 				slices.SortStableFunc(filtered, func(a, b store.CalendarOccurrence) int {
 					at := occurrenceEffectiveTime(a, loc)
 					bt := occurrenceEffectiveTime(b, loc)
-					da := at.Sub(anchorTime)
-					if da < 0 {
-						da = -da
-					}
-					db := bt.Sub(anchorTime)
-					if db < 0 {
-						db = -db
-					}
+					da := at.Sub(anchorTime).Abs()
+					db := bt.Sub(anchorTime).Abs()
 					if c := cmp.Compare(da, db); c != 0 {
 						return c
 					}
@@ -996,7 +999,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 				return err
 			}
 			if trTrunc {
-				out.limit("transcripts", "", maxMeetingsPerDay, "")
+				spanLimit("transcripts")
 			}
 			transcripts = append(transcripts, beforeTr...)
 		}
@@ -1015,7 +1018,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 				return err
 			}
 			if trTrunc {
-				out.limit("transcripts", "", maxMeetingsPerDay, "")
+				spanLimit("transcripts")
 			}
 			transcripts = append(transcripts, afterTr...)
 		}
@@ -1036,14 +1039,8 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 			slices.SortStableFunc(meetingEntries, func(a, b Entry) int {
 				at := entryEffectiveTime(a, loc)
 				bt := entryEffectiveTime(b, loc)
-				da := at.Sub(anchorTime)
-				if da < 0 {
-					da = -da
-				}
-				db := bt.Sub(anchorTime)
-				if db < 0 {
-					db = -db
-				}
+				da := at.Sub(anchorTime).Abs()
+				db := bt.Sub(anchorTime).Abs()
 				if c := cmp.Compare(da, db); c != 0 {
 					return c
 				}
@@ -1054,7 +1051,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 				if strings.HasPrefix(dropped.Ref, "msg:") {
 					section = "transcripts"
 				}
-				out.limit(section, "", maxMeetingsPerDay, "")
+				spanLimit(section)
 			}
 			meetingEntries = meetingEntries[:maxMeetingsPerDay]
 		}

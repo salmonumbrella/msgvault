@@ -255,11 +255,10 @@ type TimelineTranscriptQuery struct {
 }
 
 // TimelinePersonMeetingsPage returns capped person-linked meetings plus any
-// unexpandable calendar series warnings and truncation signal.
+// unexpandable calendar series warnings and per-section limits.
 type TimelinePersonMeetingsPage struct {
 	Meetings             []TimelinePersonMeeting
 	Unexpandable         []CalendarUnexpandable
-	Truncated            bool
 	MeetingsTruncated    bool
 	TranscriptsTruncated bool
 	EarlierRepeats       bool
@@ -587,7 +586,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			// trailing year chosen for an older, completed series.
 			if undated && !result.EarlierRepeats {
 				for _, row := range batch {
-					if row.Event.Kind == calendarSeriesKind && row.Event.End != nil && row.Event.End.Before(from.Add(-calendarCandidateMargin)) {
+					if row.Event.Kind == calendarSeriesKind && row.Event.End != nil && !row.Event.End.After(from.Add(-calendarCandidateMargin)) {
 						result.EarlierRepeats = true
 						break
 					}
@@ -905,7 +904,6 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		}
 		merged = merged[:limit]
 	}
-	result.Truncated = result.MeetingsTruncated || result.TranscriptsTruncated
 	result.Meetings = merged
 	return result, nil
 }
