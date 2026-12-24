@@ -3943,6 +3943,14 @@ func (a *storeAPIAdapter) GetPersonContext(ctx context.Context, id int64) (*stor
 	return a.store.GetPersonContext(ctx, id)
 }
 
+func (a *storeAPIAdapter) ResolvePersonByVCardUIDContext(ctx context.Context, uid string) (*store.Person, error) {
+	return a.store.ResolvePersonByVCardUIDContext(ctx, uid)
+}
+
+func (a *storeAPIAdapter) ResolveRetiredPersonUIDContext(ctx context.Context, uid string) (*store.PersonUIDAlias, error) {
+	return a.store.ResolveRetiredPersonUIDContext(ctx, uid)
+}
+
 func (a *storeAPIAdapter) GetPersonByUIDContext(ctx context.Context, uid string) (*store.Person, error) {
 	return a.store.GetPersonByUIDContext(ctx, uid)
 }

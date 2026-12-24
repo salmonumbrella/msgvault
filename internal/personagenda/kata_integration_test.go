@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/taskclient"
+	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/katatest"
 )
 
@@ -41,6 +42,64 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 	require.NoError(t, err)
 	people := integrationPeople{1: {"person-a", "retired-person-a"}, 2: {"person-b"}, 3: {"bounded", "retired-bounded"}, 4: {"empty-person"}}
 	agenda := Service{Tasks: client, People: people, Project: "msgvault"}
+
+	const shared = "urn:uuid:77822e26-3cd5-40d0-a0fd-6f0ff63b204b"
+	names := []string{"Alice Example", "Bob Example"}
+	cardAgenda := func(t *testing.T, bobRemoteUID string) (Service, [2]int64) {
+		t.Helper()
+		st := testutil.NewTestStore(t)
+		_, books, err := st.ReplaceCardDAVDiscoveryContext(t.Context(), store.CardDAVDiscoveryInput{
+			ConnectionName: "personal", BaseURL: "https://contacts.example.test/dav", Username: "example",
+			PrincipalURL: "https://contacts.example.test/principal/",
+			HomeURL:      "https://contacts.example.test/books/",
+			Books: []store.CardDAVDiscoveredBook{
+				{CanonicalURL: "https://contacts.example.test/books/one/", DisplayName: "One"},
+				{CanonicalURL: "https://contacts.example.test/books/two/", DisplayName: "Two"},
+			},
+		})
+		require.NoError(t, err)
+		require.Len(t, books, 2)
+		ctx := t.Context()
+		var ids [2]int64
+		for i, uid := range []string{shared, "bob-uid"} {
+			remoteUID := shared
+			if i == 1 {
+				remoteUID = bobRemoteUID
+			}
+			require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`INSERT INTO persons
+				(vcard_uid, display_name) VALUES (?, ?) RETURNING id`), uid, names[i]).Scan(&ids[i]))
+			body := []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:" + remoteUID + "\r\nFN:" + names[i] + "\r\nEND:VCARD\r\n")
+			_, err := st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO carddav_resources (
+				address_book_id, href, remote_uid, remote_etag, remote_body,
+				remote_semantic_hash, local_hash, mapping_status, governance, person_id
+			) VALUES (?, ?, ?, 'etag', ?, 'hash', 'local', 'mapped', 'remote', ?)`),
+				books[i].ID, books[i].CanonicalURL+"person.vcf", remoteUID, body, ids[i])
+			require.NoError(t, err)
+		}
+		return Service{Tasks: client, People: st, Project: "msgvault"}, ids
+	}
+
+	t.Run("CardDAV-only UID names nobody", func(t *testing.T) {
+		service, _ := cardAgenda(t, "remote-only")
+		others, err := service.otherPeople(t.Context(), map[string]any{PersonMetadataKey: "remote-only"}, []string{shared})
+		require.NoError(t, err)
+		assert.Empty(t, others)
+	})
+
+	t.Run("shared card UID in two address books", func(t *testing.T) {
+		ctx := t.Context()
+		service, ids := cardAgenda(t, shared)
+		task, err := service.Create(ctx, ids[0], "shared-card", CreateInput{Title: "Prepare notes"})
+		require.NoError(t, err)
+		_, err = service.Link(ctx, ids[1], task.Ref, "")
+		require.NoError(t, err)
+		for i, id := range ids {
+			result, err := service.List(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, result.Items, 1)
+			assert.Equal(t, []string{names[1-i]}, result.Items[0].OtherPeople)
+		}
+	})
 
 	t.Run("same todo for different people", func(t *testing.T) {
 		assert := assert.New(t)
@@ -253,11 +312,24 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 	})
 }
 
-func (p integrationPeople) GetPersonByUIDContext(_ context.Context, uid string) (*store.Person, error) {
+func (p integrationPeople) ResolvePersonByVCardUIDContext(ctx context.Context, uid string) (*store.Person, error) {
 	for id, uids := range p {
-		if slices.Contains(uids, uid) {
-			return &store.Person{ID: id, DisplayName: &uids[0]}, nil
+		if uids[0] == uid {
+			return p.GetPersonContext(ctx, id)
 		}
 	}
 	return nil, store.ErrPersonNotFound
+}
+
+func (p integrationPeople) ResolveRetiredPersonUIDContext(_ context.Context, uid string) (*store.PersonUIDAlias, error) {
+	for id, uids := range p {
+		if slices.Contains(uids[1:], uid) {
+			return &store.PersonUIDAlias{SurvivingPersonID: &id}, nil
+		}
+	}
+	return nil, store.ErrPersonUIDAliasNotFound
+}
+
+func (p integrationPeople) GetPersonContext(_ context.Context, id int64) (*store.Person, error) {
+	return &store.Person{ID: id, DisplayName: &p[id][0]}, nil
 }

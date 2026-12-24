@@ -123,6 +123,14 @@ func TestPersonAgendaBackendAcceptsNativeKataService(t *testing.T) {
 	assert.Empty(result.Items)
 }
 
-func (fakeAgendaIdentityStore) GetPersonByUIDContext(context.Context, string) (*store.Person, error) {
+func (fakeAgendaIdentityStore) ResolveRetiredPersonUIDContext(context.Context, string) (*store.PersonUIDAlias, error) {
+	return nil, store.ErrPersonUIDAliasNotFound
+}
+
+func (fakeAgendaIdentityStore) GetPersonContext(context.Context, int64) (*store.Person, error) {
+	return nil, store.ErrPersonNotFound
+}
+
+func (fakeAgendaIdentityStore) ResolvePersonByVCardUIDContext(context.Context, string) (*store.Person, error) {
 	return nil, store.ErrPersonNotFound
 }

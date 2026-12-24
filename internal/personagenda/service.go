@@ -30,7 +30,9 @@ var (
 )
 
 type IdentityStore interface {
-	GetPersonByUIDContext(ctx context.Context, uid string) (*store.Person, error)
+	ResolvePersonByVCardUIDContext(ctx context.Context, uid string) (*store.Person, error)
+	ResolveRetiredPersonUIDContext(ctx context.Context, uid string) (*store.PersonUIDAlias, error)
+	GetPersonContext(ctx context.Context, id int64) (*store.Person, error)
 	ListPersonUIDsContext(ctx context.Context, personID int64) ([]string, error)
 }
 
@@ -313,21 +315,21 @@ func (s Service) otherPeople(ctx context.Context, metadata map[string]any, uids 
 		if !ok || slices.Contains(uids, uid) {
 			continue
 		}
-		person, err := s.People.GetPersonByUIDContext(ctx, uid)
-		if errors.Is(err, store.ErrPersonNotFound) || errors.Is(err, store.ErrPersonUIDAmbiguous) {
-			continue
+		person, err := s.People.ResolvePersonByVCardUIDContext(ctx, uid)
+		if errors.Is(err, store.ErrPersonNotFound) {
+			alias, lookupErr := s.People.ResolveRetiredPersonUIDContext(ctx, uid)
+			if errors.Is(lookupErr, store.ErrPersonUIDAliasNotFound) || (lookupErr == nil && alias.SurvivingPersonID == nil) {
+				continue
+			}
+			if lookupErr != nil {
+				return nil, fmt.Errorf("%w: %w", ErrIdentityLookup, lookupErr)
+			}
+			person, err = s.People.GetPersonContext(ctx, *alias.SurvivingPersonID)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrIdentityLookup, err)
 		}
 		if seen[person.ID] {
-			continue
-		}
-		linkedUIDs, err := PersonUIDs(ctx, s.People, person.ID)
-		if err != nil {
-			return nil, err
-		}
-		if !slices.Contains(linkedUIDs, uid) {
 			continue
 		}
 		seen[person.ID] = true

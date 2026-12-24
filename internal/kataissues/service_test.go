@@ -882,7 +882,15 @@ func TestCitingFindsEveryCitedSource(t *testing.T) {
 	require.ErrorIs(err, taskclient.ErrUnreachable)
 }
 
-func (people) GetPersonByUIDContext(context.Context, string) (*store.Person, error) {
+func (people) ResolveRetiredPersonUIDContext(context.Context, string) (*store.PersonUIDAlias, error) {
+	return nil, store.ErrPersonUIDAliasNotFound
+}
+
+func (people) GetPersonContext(context.Context, int64) (*store.Person, error) {
+	return nil, store.ErrPersonNotFound
+}
+
+func (people) ResolvePersonByVCardUIDContext(context.Context, string) (*store.Person, error) {
 	return nil, store.ErrPersonNotFound
 }
 

@@ -17,15 +17,7 @@ type fakeIdentityStore struct {
 	err  error
 }
 
-func (f fakeIdentityStore) ListPersonUIDsContext(_ context.Context, id int64) ([]string, error) {
-	switch id {
-	case 2:
-		return []string{"current", "retired"}, nil
-	case 3:
-		return []string{"other"}, nil
-	case 9:
-		return []string{"unnamed"}, nil
-	}
+func (f fakeIdentityStore) ListPersonUIDsContext(context.Context, int64) ([]string, error) {
 	return append([]string(nil), f.uids...), f.err
 }
 
@@ -78,21 +70,32 @@ func TestItemKeepsOnlyHTTPWebURLs(t *testing.T) {
 	}
 }
 
-func (f fakeIdentityStore) GetPersonByUIDContext(_ context.Context, uid string) (*store.Person, error) {
+func (f fakeIdentityStore) ResolvePersonByVCardUIDContext(ctx context.Context, uid string) (*store.Person, error) {
 	switch uid {
-	case "missing":
-		return nil, store.ErrPersonNotFound
-	case "ambiguous":
-		return nil, store.ErrPersonUIDAmbiguous
-	case "remote":
-		return &store.Person{ID: 3}, nil
+	case "failed":
+		return nil, f.err
 	case "unnamed":
 		return &store.Person{ID: 9}, nil
-	case "current", "retired":
-		return &store.Person{ID: 2, DisplayName: new("Zoe")}, nil
+	case "current":
+		return f.GetPersonContext(ctx, 2)
 	default:
-		return nil, f.err
+		return nil, store.ErrPersonNotFound
 	}
+}
+
+func (fakeIdentityStore) ResolveRetiredPersonUIDContext(_ context.Context, uid string) (*store.PersonUIDAlias, error) {
+	switch uid {
+	case "retired":
+		return &store.PersonUIDAlias{SurvivingPersonID: new(int64(2))}, nil
+	case "deleted":
+		return &store.PersonUIDAlias{}, nil
+	default:
+		return nil, store.ErrPersonUIDAliasNotFound
+	}
+}
+
+func (fakeIdentityStore) GetPersonContext(_ context.Context, id int64) (*store.Person, error) {
+	return &store.Person{ID: id, DisplayName: new("Zoe")}, nil
 }
 
 func TestOtherPeople(t *testing.T) {
@@ -103,7 +106,7 @@ func TestOtherPeople(t *testing.T) {
 		AdditionalPersonKey("invalid"):  7,
 		AdditionalPersonKey("mismatch"): "failed",
 	}
-	for _, uid := range []string{"current", "retired", "unnamed", "missing", "ambiguous", "remote"} {
+	for _, uid := range []string{"current", "retired", "unnamed", "missing", "deleted"} {
 		metadata[AdditionalPersonKey(uid)] = uid
 	}
 	names, err := s.otherPeople(t.Context(), metadata, []string{"self"})
