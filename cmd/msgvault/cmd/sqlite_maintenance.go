@@ -84,7 +84,12 @@ func runSQLiteWALWatcher(
 }
 
 // Imports hold the operation gate, so check growth independently of it.
-func runSQLiteStatisticsWatcher(ctx context.Context, s *store.Store, interval time.Duration) {
+func runSQLiteStatisticsWatcher(
+	ctx context.Context,
+	s *store.Store,
+	analyticsInitGate *api.SerialOperationGate,
+	interval time.Duration,
+) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -92,7 +97,12 @@ func runSQLiteStatisticsWatcher(ctx context.Context, s *store.Store, interval ti
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			release, ok := analyticsInitGate.BeginWorkContext(ctx)
+			if !ok {
+				return
+			}
 			s.OptimizeSQLiteAfterGrowth(ctx)
+			release()
 		}
 	}
 }

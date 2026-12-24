@@ -536,7 +536,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 			runSQLiteWALWatcher(watcherCtx, s, operationGate, sqliteWALCheckInterval)
 		})
 		watchers.Go(func() {
-			runSQLiteStatisticsWatcher(watcherCtx, s, sqliteStatisticsCheckInterval)
+			runSQLiteStatisticsWatcher(watcherCtx, s, analyticsInitGate, sqliteStatisticsCheckInterval)
 		})
 		defer func() {
 			stopWatchers()

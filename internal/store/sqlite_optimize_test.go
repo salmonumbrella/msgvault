@@ -1017,10 +1017,7 @@ func TestOptimizeSQLiteAfterGrowthReloadsSearchPlans(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "archive.db")
-			s, err := OpenForTest(ctx, path)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, s.Close()) })
-			require.NoError(t, s.InitSchema())
+			s := sqliteTestStoreAt(t, path)
 			s.db.SetMaxOpenConns(2)
 			s.db.SetMaxIdleConns(2)
 			seedLiveMessages(t, s, 1)
@@ -1029,11 +1026,12 @@ func TestOptimizeSQLiteAfterGrowthReloadsSearchPlans(t *testing.T) {
 			const search = `SELECT m.id FROM messages m JOIN messages_fts ON messages_fts.rowid = m.id
 				WHERE messages_fts MATCH 'invoice' AND m.deleted_from_source_at IS NULL
 				ORDER BY m.sent_at DESC LIMIT 50`
-			checkPlan := func(conn *sql.Conn, want string) {
+			checkPlan := func(conn *sql.Conn, want string, matches int) {
 				t.Helper()
 				// Execute the search so SQLite checks the schema cookie. EXPLAIN alone never steps the query.
-				_, err := conn.ExecContext(ctx, search)
-				require.NoError(t, err)
+				var got int
+				require.NoError(t, conn.QueryRowContext(ctx, "SELECT count(*) FROM ("+search+")").Scan(&got))
+				assert.Equal(t, matches, got)
 				var id, parent, unused int
 				var first string
 				// Prepare a fresh EXPLAIN instead of reusing its cached bytecode.
@@ -1043,13 +1041,13 @@ func TestOptimizeSQLiteAfterGrowthReloadsSearchPlans(t *testing.T) {
 			}
 			refresh, cancel := context.WithCancel(ctx)
 			defer cancel()
-			checkPool := func(want string, cancelOnCommit bool) {
+			checkPool := func(want string, matches int, cancelOnCommit bool) {
 				t.Helper()
 				for range 2 {
 					conn, err := s.db.Conn(ctx)
 					require.NoError(t, err)
 					defer func() { require.NoError(t, conn.Close()) }()
-					checkPlan(conn, want)
+					checkPlan(conn, want, matches)
 					if cancelOnCommit {
 						// Permit COMMIT but cancel maintenance before it can reload the pool.
 						require.NoError(t, conn.Raw(func(raw any) error {
@@ -1063,11 +1061,14 @@ func TestOptimizeSQLiteAfterGrowthReloadsSearchPlans(t *testing.T) {
 				}
 			}
 			interrupt := scenario == "cancel at commit"
-			checkPool("SCAN m", interrupt)
+			checkPool("SCAN m", 0, interrupt)
 			writer, err := OpenForTest(ctx, path)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, writer.Close()) })
 			growSQLiteMessages(t, writer, 2000)
+			_, err = writer.db.ExecContext(ctx, `INSERT INTO messages_fts (rowid, message_id, subject)
+				SELECT id, id, subject FROM messages`)
+			require.NoError(t, err)
 			var busy *sql.Conn
 			if !interrupt {
 				busy, err = s.db.Conn(ctx)
@@ -1080,9 +1081,9 @@ func TestOptimizeSQLiteAfterGrowthReloadsSearchPlans(t *testing.T) {
 			assert.Greater(t, stat, 1)
 			if interrupt {
 				require.ErrorIs(t, refresh.Err(), context.Canceled)
-				checkPool("SCAN messages_fts", false)
+				checkPool("SCAN messages_fts", 50, false)
 			} else {
-				checkPlan(busy, "SCAN messages_fts")
+				checkPlan(busy, "SCAN messages_fts", 50)
 			}
 		})
 	}
@@ -1091,10 +1092,7 @@ func TestOptimizeSQLiteAfterGrowthReloadsSearchPlans(t *testing.T) {
 func TestOptimizeSQLiteAfterGrowthRetriesBusyWriter(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
-	s, err := OpenForTest(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, s.Close()) })
-	require.NoError(t, s.InitSchema())
+	s := sqliteTestStoreAt(t, path)
 	seedLiveMessages(t, s, 100)
 	require.NoError(t, s.optimizeSQLite(ctx))
 	stat := func() int {

@@ -100,6 +100,8 @@ func TestSQLiteWALWatcherTruncatesOversizedWALThroughGate(t *testing.T) {
 
 func TestSQLiteStatisticsWatcher(t *testing.T) {
 	s := testutil.NewSQLiteTestStoreAt(t, filepath.Join(t.TempDir(), "archive.db"))
+	_, err := s.DB().ExecContext(t.Context(), "ANALYZE messages")
+	require.NoError(t, err)
 	fixture := &dbtest.TestDB{DB: s.DB(), T: t}
 	source := fixture.AddSource(dbtest.SourceOpts{Identifier: "growth@example.com"})
 	conv := fixture.AddConversation(dbtest.ConversationOpts{SourceID: source})
@@ -109,10 +111,13 @@ func TestSQLiteStatisticsWatcher(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
+		gate := api.NewSerialOperationGate()
+		releaseFreeze, ok := gate.BeginWorkContext(ctx)
+		require.True(t, ok)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			runSQLiteStatisticsWatcher(ctx, s, sqliteStatisticsCheckInterval)
+			runSQLiteStatisticsWatcher(ctx, s, gate, sqliteStatisticsCheckInterval)
 		}()
 		t.Cleanup(func() {
 			cancel()
@@ -120,9 +125,16 @@ func TestSQLiteStatisticsWatcher(t *testing.T) {
 		})
 		time.Sleep(sqliteStatisticsCheckInterval)
 		synctest.Wait()
-		var count int
-		require.NoError(t, s.DB().QueryRowContext(ctx,
-			`SELECT MAX(CAST(stat AS INTEGER)) FROM sqlite_stat1 WHERE tbl='messages'`).Scan(&count))
-		assert.Equal(t, 11, count)
+		messageStat := func() int {
+			t.Helper()
+			var count int
+			require.NoError(t, s.DB().QueryRowContext(ctx,
+				`SELECT COALESCE(MAX(CAST(stat AS INTEGER)), 0) FROM sqlite_stat1 WHERE tbl='messages'`).Scan(&count))
+			return count
+		}
+		assert.Zero(t, messageStat())
+		releaseFreeze()
+		synctest.Wait()
+		assert.Equal(t, 11, messageStat())
 	})
 }
