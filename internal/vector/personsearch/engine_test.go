@@ -608,9 +608,9 @@ func TestEngineSearchMapsEmbeddingErrors(t *testing.T) {
 	} {
 		engine := newTestEngine(backend, &testStore{}, &testEmbedder{err: tc.cause})
 		_, err := engine.Search(t.Context(), "synthetic query", 5, 0)
-		assert.ErrorIs(t, err, tc.cause)
-		assert.ErrorIs(t, err, tc.want)
-		if tc.want != vector.ErrEmbeddingUnavailable {
+		require.ErrorIs(t, err, tc.cause)
+		require.ErrorIs(t, err, tc.want)
+		if !errors.Is(tc.want, vector.ErrEmbeddingUnavailable) {
 			assert.NotErrorIs(t, err, vector.ErrEmbeddingUnavailable)
 		}
 	}

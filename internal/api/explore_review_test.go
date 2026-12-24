@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -905,7 +906,7 @@ func TestExploreSemanticVectorFilterMergeMirrorsLexicalPushdown(t *testing.T) {
 func TestExploreSemanticEmbeddingUnavailable(t *testing.T) {
 	t.Parallel()
 	backend := &fakeVectorBackend{active: &vector.Generation{ID: 7, Model: "test", Dimension: 2, Fingerprint: "test:2", State: vector.GenerationActive}}
-	embedder := failingEmbedder{err: fmt.Errorf("private endpoint detail")}
+	embedder := failingEmbedder{err: errors.New("private endpoint detail")}
 	srv := NewServerWithOptions(ServerOptions{
 		Config: &config.Config{Server: config.ServerConfig{APIPort: 8080}}, Store: &mockStore{stats: &StoreStats{}},
 		Engine: newExploreDuckDBFixture(t), Backend: backend, Logger: testLogger(),

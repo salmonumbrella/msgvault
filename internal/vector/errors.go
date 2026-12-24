@@ -106,11 +106,10 @@ var (
 	// of treating it as a permanent failure.
 	ErrEmbeddingTimeout = errors.New("embedding request timed out")
 
-	// ErrEmbeddingUnavailable is returned by search engines when the
-	// embedding endpoint failed for a reason other than a timeout or a
-	// canceled request, such as a refused connection or an error status
-	// that persisted through retries. Keyword search does not need the
-	// endpoint, so callers that can fall back to it may do so.
+	// ErrEmbeddingUnavailable marks any query embedding failure except
+	// a timeout or cancellation. This includes queries rejected as too
+	// long before they reach the endpoint. Callers can fall back
+	// to keyword search, which does not need the endpoint.
 	ErrEmbeddingUnavailable = errors.New("embedding endpoint unavailable")
 
 	// ErrIndexScopeMismatch is returned when a scoped embedding index
@@ -135,9 +134,9 @@ var (
 // EmbedQueryError classifies a query-embedding failure. A deadline maps to
 // ErrEmbeddingTimeout so HTTP/MCP can return a transient 503 instead of a
 // generic 500: the handler timeout (default 60s) often fires before a cold
-// local embedding endpoint responds. Any other failure except a canceled
-// request maps to ErrEmbeddingUnavailable so callers can tell an endpoint
-// outage from a retrieval or database error.
+// local embedding endpoint responds. Cancellation preserves the original
+// error without adding a sentinel. All other failures map to
+// ErrEmbeddingUnavailable, including queries rejected locally as too long.
 func EmbedQueryError(operation string, err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
