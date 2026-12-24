@@ -424,6 +424,12 @@ func verifyForeignKeys(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+const selectedLabelSourcesSQL = `
+	SELECT source_id FROM src.labels WHERE id IN (
+		SELECT label_id FROM src.message_labels
+		WHERE message_id IN (SELECT id FROM selected_messages)
+	)`
+
 // copyData executes INSERT INTO ... SELECT in dependency order.
 func copyData(ctx context.Context, db *sql.DB, tx *sql.Tx, rowCount int, options CopySubsetOptions) (*CopyResult, error) {
 	result := &CopyResult{}
@@ -475,14 +481,9 @@ func copyData(ctx context.Context, db *sql.DB, tx *sql.Tx, rowCount int, options
 	// Deduplication can leave a selected message with another source's label.
 	// Leave sync settings behind for these label owners.
 	res, err = tx.ExecContext(ctx, `
-		INSERT INTO sources (id, source_type, identifier)
-		SELECT id, source_type, identifier FROM src.sources
-		WHERE id IN (
-			SELECT source_id FROM src.labels WHERE id IN (
-				SELECT label_id FROM src.message_labels
-				WHERE message_id IN (SELECT id FROM selected_messages)
-			)
-		) AND id NOT IN (SELECT id FROM sources)`)
+		INSERT INTO sources (id, source_type, identifier, display_name)
+		SELECT id, source_type, identifier, display_name FROM src.sources
+		WHERE id IN (`+selectedLabelSourcesSQL+`) AND id NOT IN (SELECT id FROM sources)`)
 	if err != nil {
 		return nil, fmt.Errorf("copy label sources: %w", err)
 	}
@@ -3086,8 +3087,8 @@ func populateFTS(ctx context.Context, db *sql.DB) error {
 	return err
 }
 
-// copySubsetAccountIdentities copies the confirmed identities of the subset's
-// sources. By default it copies only the addresses an included message's
+// copySubsetAccountIdentities copies the confirmed identities of message and
+// label owners. By default it copies only the addresses an included message's
 // attribution reads, matched within that message's own source: its account,
 // delivery addresses, From/To/Cc addresses, and the source's own mailbox or
 // calendar. An alias that no included message of its source uses stays out
@@ -3097,7 +3098,7 @@ func copySubsetAccountIdentities(ctx context.Context, tx *sql.Tx, includeAll, ha
 	if err != nil || !present {
 		return err
 	}
-	where := `source_id IN (SELECT id FROM sources)`
+	where := `source_id IN (SELECT source_id FROM selected_message_sources UNION ` + selectedLabelSourcesSQL + `)`
 	if !includeAll {
 		if err := selectSubsetIdentityKeys(ctx, tx, hasDeliveryAddresses); err != nil {
 			return err

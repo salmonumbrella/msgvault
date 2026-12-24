@@ -3581,15 +3581,21 @@ func TestCopySubset_MergedLabelSource(t *testing.T) {
 	st := sqliteTestStoreAt(t, dbPath)
 	_, err := st.DB().ExecContext(ctx, `
 		INSERT INTO sources (id, source_type, identifier) VALUES
-			(1, 'gmail', 'alice@example.com'), (2, 'gmail', 'bob@example.com');
-		UPDATE sources SET sync_config = '{"folder":"Inbox"}', sync_cursor = 'cursor' WHERE id = 2;
+			(1, 'gmail', 'alice@example.com'), (2, 'gmail', 'bob@example.com'),
+			(3, 'gmail', 'carol@example.com');
+		UPDATE sources SET display_name = 'Bob', sync_config = '{"folder":"Inbox"}', sync_cursor = 'cursor' WHERE id = 2;
 		INSERT INTO account_identities (source_id, address, address_key, source_signal)
-			VALUES (2, 'alias@example.com', 'alias@example.com', 'manual');
+			VALUES (2, 'alias@example.com', 'alias@example.com', 'manual'),
+			       (3, 'other@example.com', 'other@example.com', 'manual');
+		INSERT INTO participants (id, email_address) VALUES (1, 'sender@example.com');
+		INSERT INTO participant_contact_observations
+			(participant_id, source_id, address_kind, original_value, normalized_value, source)
+			VALUES (1, 3, 'email', 'sender@example.com', 'sender@example.com', 'vcard_import');
 		INSERT INTO conversations (id, source_id, conversation_type) VALUES
 			(1, 1, 'email_thread'), (2, 2, 'email_thread');
-		INSERT INTO messages (id, conversation_id, source_id, source_message_id, message_type, sent_at) VALUES
-			(1, 1, 1, 'keep', 'email', '2025-01-02'),
-			(2, 2, 2, 'drop', 'email', '2025-01-01');
+		INSERT INTO messages (id, conversation_id, source_id, source_message_id, message_type, sent_at, sender_id) VALUES
+			(1, 1, 1, 'keep', 'email', '2025-01-02', 1),
+			(2, 2, 2, 'drop', 'email', '2025-01-01', NULL);
 		INSERT INTO labels (id, source_id, name, label_type) VALUES
 			(1, 2, 'Work', 'user'), (2, 2, 'Unused', 'user');
 		INSERT INTO message_labels (message_id, label_id) VALUES (2, 1)`)
@@ -3609,13 +3615,14 @@ func TestCopySubset_MergedLabelSource(t *testing.T) {
 	require.NoError(err)
 	t.Cleanup(func() { _ = dst.Close() })
 	var identifier string
-	var config, cursor sql.NullString
+	var displayName, config, cursor sql.NullString
 	require.NoError(dst.QueryRowContext(ctx, `
-		SELECT s.identifier, s.sync_config, s.sync_cursor FROM message_labels ml
+		SELECT s.identifier, s.display_name, s.sync_config, s.sync_cursor FROM message_labels ml
 		JOIN labels l ON l.id = ml.label_id
 		JOIN sources s ON s.id = l.source_id
-		WHERE ml.message_id = 1 AND l.name = 'Work'`).Scan(&identifier, &config, &cursor))
+		WHERE ml.message_id = 1 AND l.name = 'Work'`).Scan(&identifier, &displayName, &config, &cursor))
 	assert.Equal(t, "bob@example.com", identifier)
+	assert.Equal(t, sql.NullString{String: "Bob", Valid: true}, displayName)
 	assert.False(t, config.Valid)
 	assert.False(t, cursor.Valid)
 	var count int
@@ -3623,7 +3630,7 @@ func TestCopySubset_MergedLabelSource(t *testing.T) {
 	assert.Zero(t, count)
 
 	identityDir := filepath.Join(t.TempDir(), "dst")
-	_, err = CopySubsetWithOptions(ctx, dbPath, identityDir, 1, CopySubsetOptions{IncludeIdentity: true})
+	_, err = CopySubsetWithOptions(ctx, dbPath, identityDir, 1, CopySubsetOptions{IncludeIdentity: true, IncludeProfiles: true})
 	require.NoError(err)
 	withIdentity, err := sql.Open(sqliteutil.DriverName(), filepath.Join(identityDir, "msgvault.db"))
 	require.NoError(err)
@@ -3631,6 +3638,11 @@ func TestCopySubset_MergedLabelSource(t *testing.T) {
 	require.NoError(withIdentity.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_identities
 		WHERE source_id = 2 AND address = 'alias@example.com'`).Scan(&count))
 	assert.Equal(t, 1, count)
+	var profileIdentifier string
+	require.NoError(withIdentity.QueryRowContext(ctx, `SELECT identifier FROM sources WHERE id = 3`).Scan(&profileIdentifier))
+	assert.Equal(t, "carol@example.com", profileIdentifier)
+	require.NoError(withIdentity.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_identities WHERE source_id = 3`).Scan(&count))
+	assert.Zero(t, count)
 }
 
 func TestCopySubset_MultiSourceScoping(t *testing.T) {
