@@ -3084,7 +3084,8 @@ msgvault import-maildir ~/Maildir --identifier you@example.com
 The importer reads regular message files in `cur` and `new` and skips `tmp`,
 symlinks, and mailbox bookkeeping files. The root mailbox gets the `INBOX`
 label, while nested directories and Maildir++ folders such as `.Projects.Go`
-become slash-separated labels (`Projects/Go`). Point the command at a stable
+become slash-separated labels (`Projects/Go`). A folder your mail server named
+`.Entw&APw-rfe` is labeled `Entwürfe`. Point the command at a stable
 snapshot of the mailbox so delivery and flag renames cannot race with the
 import.
 
