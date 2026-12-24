@@ -317,14 +317,14 @@ and rate-limit errors still stop the sync.
 ## Export a bounded history window
 
 Use `export-messages` to export one registered guild from your archive without
-contacting Discord:
+contacting Discord. Replace `GUILD_ID` with the numeric ID of the registered guild.
 
 ```bash
 msgvault export-messages \
   --start 2026-07-20T00:00:00Z \
   --end 2026-07-27T00:00:00Z \
   --message-type discord \
-  --source discord:123456789012345678
+  --source discord:GUILD_ID
 ```
 
 The bounds form a half-open interval: `--start` is included and `--end` is
@@ -362,6 +362,11 @@ msgvault backfill-discord-media 123456789012345678 --only-incomplete
 # Process every registered guild.
 msgvault backfill-discord-media --only-incomplete
 ```
+
+`backfill-discord-media` ignores the `include` and `exclude` channel filters.
+It can download pending attachments from messages already archived in excluded
+channels. Media scope, participant and file size limits, and `media = false`
+still apply.
 
 The default scan counts already-complete messages without downloading files or
 re-fetching them from Discord. Backfill re-fetches only messages with pending
