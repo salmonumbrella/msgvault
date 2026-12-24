@@ -346,3 +346,30 @@ func TestImportDYI_FlatFileAndSameNameFolderStaySeparate(t *testing.T) {
 		})
 	}
 }
+
+func TestImportDYI_MovedChatRollsBackSectionLabel(t *testing.T) {
+	testutil.SkipIfPostgres(t, "uses a SQLite trigger to fail label removal")
+	st := testutil.NewTestStore(t)
+	root, dir := messengerThreadDir(t)
+	opts := ImportOptions{Me: Address("Test User").Email, RootDir: root, Format: "json", AttachmentsDir: t.TempDir(), NoResume: true}
+	writeMessengerFile(t, dir, messengerJSON(`{"sender_name":"Alice","timestamp_ms":1600000000000,"content":"hello"}`))
+	_, err := ImportDYI(t.Context(), st, opts)
+	require.NoError(t, err)
+	id := messageIDAt(t, st, "inbox/alice_TEST", 0)
+
+	_, err = st.DB().ExecContext(t.Context(), `CREATE TRIGGER fail_inbox_removal BEFORE DELETE ON message_labels
+		WHEN OLD.label_id = (SELECT id FROM labels WHERE name = 'Messenger / Inbox')
+		BEGIN SELECT RAISE(ABORT, 'inbox removal failed'); END`)
+	require.NoError(t, err)
+	require.NoError(t, os.Rename(filepath.Dir(dir), filepath.Join(filepath.Dir(dir), "..", "archived_threads")))
+	summary, err := ImportDYI(t.Context(), st, opts)
+	require.NoError(t, err)
+	require.True(t, summary.HardErrors)
+
+	var sections string
+	err = st.DB().QueryRowContext(t.Context(), `SELECT group_concat(l.name, ', ')
+		FROM message_labels ml JOIN labels l ON l.id = ml.label_id
+		WHERE ml.message_id = ? AND l.name LIKE 'Messenger / %'`, id).Scan(&sections)
+	require.NoError(t, err)
+	assert.Equal(t, "Messenger / Inbox", sections)
+}

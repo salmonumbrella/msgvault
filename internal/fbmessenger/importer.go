@@ -70,8 +70,8 @@ type ImportOptions struct {
 	// Logger is the slog logger to use; a discard logger is used when nil.
 	Logger *slog.Logger
 
-	// batchSize is the most messages written in one transaction; zero means
-	// defaultBatchSize.
+	// batchSize is the most messages writeMessages writes in one transaction;
+	// zero means defaultBatchSize.
 	batchSize int
 }
 
@@ -552,7 +552,7 @@ func importThread(
 
 // Include messages omitted from this export, even when the folder has
 // moved back to its original section. Leave unrelated labels alone.
-func moveSectionLabels(ctx context.Context, st *store.Store, convID int64, labels map[string]int64, current int64) error {
+func moveSectionLabels(ctx context.Context, st *store.Store, sourceID, convID int64, labels map[string]int64, current int64) error {
 	var others []int64
 	args := []any{convID}
 	var placeholders []string
@@ -585,12 +585,8 @@ func moveSectionLabels(ctx context.Context, st *store.Store, convID int64, label
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	for _, id := range ids {
-		// Add first so a retry can still find an interrupted move.
-		if err := st.LinkMessageLabel(ctx, id, current); err != nil {
-			return err
-		}
-		if err := st.RemoveMessageLabels(ctx, id, others); err != nil {
+	for batch := range slices.Chunk(ids, defaultBatchSize) {
+		if err := relabelMessages(ctx, st, sourceID, batch, current, others); err != nil {
 			return err
 		}
 	}
@@ -658,7 +654,7 @@ func writeThreadToStore(
 	// Raw bytes format tag.
 	rawFormat := "fbmessenger_" + thread.Format
 
-	if err := moveSectionLabels(ctx, st, convID, labelIDs, labelIDs[sectionLabelName(td.Section)]); err != nil {
+	if err := moveSectionLabels(ctx, st, sourceID, convID, labelIDs, labelIDs[sectionLabelName(td.Section)]); err != nil {
 		return fmt.Errorf("move section labels: %w", err)
 	}
 	if current := td.Section + "/" + td.Name; current != threadKey {

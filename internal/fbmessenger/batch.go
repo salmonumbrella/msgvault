@@ -61,6 +61,22 @@ func writeMessages(ctx context.Context, st *store.Store, sourceID int64, labelID
 	})
 }
 
+// relabelMessages adds the current section label to each message and removes
+// the other ones. All of them commit in one transaction or none do.
+func relabelMessages(ctx context.Context, st *store.Store, sourceID int64, ids []int64, current int64, others []int64) error {
+	return st.WithSourceWriteTxContext(ctx, sourceID, func(ctx context.Context) error {
+		for _, id := range ids {
+			if err := st.LinkMessageLabel(ctx, id, current); err != nil {
+				return fmt.Errorf("link section label: %w", err)
+			}
+			if err := st.RemoveMessageLabels(ctx, id, others); err != nil {
+				return fmt.Errorf("remove section labels: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
 // writeAttachment upserts one attachment row and removes the placeholder rows
 // it replaces. An attachment whose file is not stored now keeps the row an
 // earlier import stored for it.
