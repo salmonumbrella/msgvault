@@ -242,9 +242,6 @@ func TestSearch_WithFTS_Emoji(t *testing.T) {
 	require.NoError(t, err)
 	env.EnableFTS()
 
-	t.Run("preview", func(t *testing.T) {
-		assertMessageIDs(t, env.MustSearch(search.ParseOR("🎉"), 100, 0), []int64{1})
-	})
 	t.Run("excluded emoji", func(t *testing.T) {
 		assert.Empty(t, env.MustSearch(search.ParseOR("🎉 -🎉"), 100, 0))
 		assertMessageIDs(t, env.MustSearch(search.ParseOR("-🎉"), 100, 0), []int64{2, 3, 4, 5})

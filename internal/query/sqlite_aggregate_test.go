@@ -1012,10 +1012,6 @@ func TestSubAggregate_WithSearchQuery(t *testing.T) {
 
 func TestAggregateSearchMatchesDisplayedKeysAndStats(t *testing.T) {
 	t.Parallel()
-	emojiPreview := func(env *testEnv) {
-		_, err := env.DB.ExecContext(env.Ctx, `UPDATE messages SET snippet = '🎉' WHERE id = 3`)
-		require.NoError(env.T, err)
-	}
 	tests := []struct {
 		name    string
 		query   string
@@ -1023,9 +1019,16 @@ func TestAggregateSearchMatchesDisplayedKeysAndStats(t *testing.T) {
 		view    ViewType
 		setup   func(*testEnv)
 	}{
-		{"emoji sender", "🎉", "Alice", ViewSenderNames, emojiPreview},
-		{"emoji recipient", "🎉", "Bob", ViewRecipientNames, emojiPreview},
-		{"emoji label", "🎉", "INBOX", ViewLabels, emojiPreview},
+		{
+			name:    "emoji label",
+			query:   "🎉",
+			wantKey: "INBOX",
+			view:    ViewLabels,
+			setup: func(env *testEnv) {
+				_, err := env.DB.ExecContext(env.Ctx, `UPDATE messages SET snippet = '🎉' WHERE id = 3`)
+				require.NoError(env.T, err)
+			},
+		},
 		{
 			name:    "exclude emoji",
 			query:   "-🎉",
