@@ -30,7 +30,13 @@ func TestSoftHyphenUpgrade(t *testing.T) {
 		}
 		legacy(id, body)
 		// An unaffected importer-only name would be lost in a full rebuild.
-		legacy(f.CreateMessage("unaffected"), "Oriole")
+		unaffected := f.CreateMessage("unaffected")
+		require.NoError(t, s.UpsertMessageRawWithFormatContext(ctx, unaffected, []byte(`{"senderName":"Finch"}`), "beeper_json"))
+		legacy(unaffected, "Oriole")
+
+		sender := f.CreateMessage("sender")
+		require.NoError(t, s.UpsertMessageRawWithFormatContext(ctx, sender, []byte(`{"senderName":"Ro\u00adbin"}`), "beeper_json"))
+		legacy(sender, "Ro\u00adbin")
 
 		recipient := f.CreateMessage("recipient")
 		p := f.EnsureParticipant("reader@example.test", "Reader", "example.test")
@@ -72,6 +78,8 @@ func TestSoftHyphenUpgrade(t *testing.T) {
 	if s.IsPostgreSQL() {
 		check("newsletter", 1)
 		check("Thursday", 1)
+		check("Robin", 1)
+		check("Ro\u00adbin", 1)
 	}
 	check("Oriole", 1)
 }

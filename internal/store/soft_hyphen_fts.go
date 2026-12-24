@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"strings"
 )
 
 func (s *Store) repairSoftHyphenFTS(ctx context.Context) error {
@@ -37,26 +39,46 @@ func (s *Store) repairSoftHyphenFTS(ctx context.Context) error {
 func (s *Store) repairPostgresSoftHyphenFTS(ctx context.Context) error {
 	const batchSize = 500
 	env := storedFTSEnvelopeSQL("STRING_AGG")
-	query := `SELECT m.id FROM messages m LEFT JOIN message_bodies b ON b.message_id = m.id
-	WHERE m.id > ? AND strpos(concat(` + env.subject + ", " + env.fromAddr + ", " + env.toAddrs + ", " + env.ccAddrs + ", b.body_text, " + voiceSearchSQL(true, "m.id") + `), chr(173)) > 0
+	query := `SELECT m.id, f.matched, r.raw_data, r.compression
+	FROM messages m LEFT JOIN message_bodies b ON b.message_id = m.id
+	LEFT JOIN message_raw r ON r.message_id = m.id AND r.raw_format = 'beeper_json'
+	CROSS JOIN LATERAL (SELECT strpos(concat(` + env.subject + ", " + env.fromAddr + ", " + env.toAddrs + ", " + env.ccAddrs + ", b.body_text, " + voiceSearchSQL(true, "m.id") + `), chr(173)) > 0 AS matched) f
+	WHERE m.id > ? AND (r.message_id IS NOT NULL OR f.matched)
 	ORDER BY m.id LIMIT ? FOR UPDATE OF m`
 	var after int64
 	for {
-		var ids []int64
+		var scanned int
 		err := s.runMaintenance(ctx, func(ctx context.Context, tx *loggedTx) error {
 			rows, err := tx.QueryContext(ctx, query, after, batchSize)
 			if err != nil {
 				return err
 			}
-			ids, err = scanInt64Rows(rows)
+			var ids []int64
+			ids, after, scanned, err = scanSoftHyphenRows(rows)
 			if err = errors.Join(err, rows.Close()); err != nil {
 				return err
 			}
 			return s.reindexVoiceMessages(ctx, tx, ids)
 		})
-		if err != nil || len(ids) < batchSize {
+		if err != nil || scanned < batchSize {
 			return err
 		}
-		after = ids[len(ids)-1]
 	}
+}
+
+// Advance past every candidate, even a full page of unaffected Beeper senders.
+func scanSoftHyphenRows(rows *loggedRows) (ids []int64, last int64, scanned int, err error) {
+	for rows.Next() {
+		var matched bool
+		var raw []byte
+		var compression sql.NullString
+		if err := rows.Scan(&last, &matched, &raw, &compression); err != nil {
+			return nil, 0, 0, err
+		}
+		scanned++
+		if matched || strings.Contains(beeperFTSSender(raw, compression, ""), "\u00ad") {
+			ids = append(ids, last)
+		}
+	}
+	return ids, last, scanned, rows.Err()
 }
