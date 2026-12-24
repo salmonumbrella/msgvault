@@ -346,9 +346,8 @@ A row's title opens the message, or the transcript of a meeting that has one.
 shows **Hidden text** in place of the text; open the message to read it.
 
 Each Synctech or Google Voice call has its own row with who, direction, and how
-long it lasted, or that it was missed or unanswered, when the archive knows.
-Calls imported before 0.23.0 show no length until you
-[re-import the backup](configuration.md#people-tiers).
+long it lasted, or that it was missed, unanswered, or went to voicemail, when
+the archive knows.
 
 A notice above the results says when something may be missing: messages not
 yet checked for open loops, with **Check more** to continue; messages that

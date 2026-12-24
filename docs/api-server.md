@@ -36,7 +36,7 @@ The timeline counts copies of an email once when the Message-ID, date and time, 
 A one-sided anchor view can omit an email sent at exactly the centre message’s time if the chosen copy falls on the other side.
 When more than one copy is visible, `copies` gives the highest number of copies of any one email in the row.
 Each Synctech or Google Voice call is its own entry with `kind: "call"`, listed with the `burst` entries and left out of their message counts.
-Its `call` object holds `people`, `direction`, `connected_seconds` when the archive has the call's length, and `outcome`: `answered`, `missed`, or `unanswered` (declined, sent to voicemail, or recorded with zero length).
+Its `call` object holds `people`, `direction`, `connected_seconds` when the archive has the call's length, and `outcome`: `answered`, `missed`, `voicemail`, or `unanswered` (declined or recorded with zero length).
 `outcome` is absent when the archive cannot tell.
 
 - **Query parameters**: `mode` (`day`, `relationship`, or `anchor`; inferred
