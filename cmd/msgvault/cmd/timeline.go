@@ -31,7 +31,7 @@ func init() {
 
 func newTimelineCommand() *cobra.Command {
 	var req timeline.Request
-	var jsonOutput bool
+	var jsonOutput, brief bool
 	command := &cobra.Command{
 		Use:     "timeline",
 		Short:   "Read activity by day, person, or anchor",
@@ -49,6 +49,10 @@ func newTimelineCommand() *cobra.Command {
 	flags.IntVar(&req.Before, "before", timeline.DefaultNeighbors, "Anchor neighbors before the target (0-50)")
 	flags.IntVar(&req.After, "after", timeline.DefaultNeighbors, "Anchor neighbors after the target (0-50)")
 	flags.BoolVar(&jsonOutput, flagJSON, false, "Output compact JSON instead of Markdown")
+	flags.BoolVar(&brief, "brief", false, "Print the default view in at most 6,144 bytes, for the start of an agent session")
+	for _, flag := range []string{"date", "from", "to", "days", "with", "around", "before", "after", flagJSON} {
+		command.MarkFlagsMutuallyExclusive("brief", flag)
+	}
 	command.RunE = func(cmd *cobra.Command, _ []string) error {
 		if cmd.Flags().Changed("days") && req.Days == 0 {
 			return errors.New("--days must be between 1 and 31")
@@ -61,7 +65,7 @@ func newTimelineCommand() *cobra.Command {
 		}
 		defer closeClient()
 		req.Format = "markdown"
-		if jsonOutput {
+		if jsonOutput || brief {
 			req.Format = "json"
 		}
 		result, markdown, err := client.Timeline(cmd.Context(), req)
@@ -82,6 +86,9 @@ func newTimelineCommand() *cobra.Command {
 				}
 			}
 			return err
+		}
+		if brief {
+			markdown = timeline.Brief(result)
 		}
 		if !jsonOutput {
 			_, err = io.WriteString(cmd.OutOrStdout(), textutil.SanitizeTerminalMultiline(markdown))

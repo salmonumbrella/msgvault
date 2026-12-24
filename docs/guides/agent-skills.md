@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-17
+last_edited: 2026-12-23
 title: Agent skills
 description: Teach coding agents the msgvault CLI with installable skills.
 ---
@@ -13,13 +13,14 @@ without relearning the CLI in every session.
 
 | Skill | Teaches |
 |---|---|
+| `msgvault-timeline` | Catching up on recent activity, one day, one person, or what surrounded a message |
 | `msgvault-search` | Query syntax, search modes (fts/vector/hybrid), reading messages, exporting raw email |
 | `msgvault-attachments` | Finding attachments, filtering by type/size, exporting by content hash or message |
 | `msgvault-analytics` | Built-in aggregates, raw SQL over the analytics views, time-series queries |
 | `msgvault-feedback` | Record heard, accepted or declined feedback, link accepted actions, and keep change evidence and report-back reminders in Kata |
 
-Search, attachments, and analytics cover read-only workflows. Feedback also
-guides task writes within your explicit request. Every skill requires your
+Timeline, search, attachments, and analytics cover read-only workflows. Feedback
+also guides task writes within your explicit request. Every skill requires your
 direction before archive mutations such as sync, import, dedup, or deletion.
 
 ## Install the skills
@@ -48,6 +49,50 @@ Installed files include a generation marker. Re-running `skills install` after
 an upgrade refreshes those files; files you have hand-edited with the marker
 removed are skipped unless you pass `--force`, and `skills uninstall` never
 deletes files without the marker.
+
+## Start sessions with a brief
+
+Your agent can also start each session knowing what happened recently. The brief
+is the default [`msgvault timeline`](../cli-reference.md#timeline) view cut to
+at most 6,144 bytes: open loops, upcoming events, and the last two days of
+meetings, conversations, and daily notes.
+
+The brief becomes part of the session transcript, which goes to your model
+provider, so it is off by default. See what it shares, then turn it on:
+
+```bash
+msgvault timeline --brief
+msgvault skills install --briefing
+```
+
+This installs the skills and adds a session-start hook to each detected agent.
+In Codex, trust the hook with `/hooks` before it can run. The hook runs when a
+session starts, is cleared, or is compacted, but not when you resume one. It
+stops after 30 seconds, and that session starts without a brief.
+
+The hook command carries no archive flags, so `--briefing` cannot be combined
+with `--home`, `--config`, `--local`, or `--remote`. It also refuses `--dir`,
+which names a skills directory rather than an agent.
+
+If you already wrote a hook that runs `msgvault timeline --brief` with a
+different matcher or command, the installer keeps it, installs the skills, and
+reports an error. If your hook differs only in its timeout, `--briefing` takes
+it over and sets the timeout to 30 seconds.
+
+The brief shortens names by their shape, including names you saved:
+
+- A name that contains an email address appears as `Address at example.com`.
+- Any other name with five or more digits appears as `Phone ending 0001`.
+
+The same rules apply to the name in a `Call from` or `Call to` meeting title,
+but only when that name is a single word or doesn't start with a letter.
+
+Message subjects and previews, other meeting titles, and notes appear as
+written, cut to 120 characters. They can include phone numbers, addresses, and
+other private details.
+
+`msgvault skills uninstall` removes the skills and the hook, including a matching
+hook of yours that `--briefing` took over. It leaves your other hooks.
 
 ## Skills and the MCP server
 

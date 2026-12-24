@@ -561,7 +561,7 @@ func resolvedLoopSenderID(senderID int64, counterparts []ActivityCounterpart) in
 // identity is missing, use an address only when the envelope is unambiguous.
 // Unary + keeps SQLite from scanning every message by the same sender
 // for each lookup. Use the message_id index and check the sender afterward.
-const loopMessageDetailsSQL = `SELECT m.id, COALESCE(m.sender_id, 0), COALESCE(m.subject, ''), COALESCE(m.snippet, ''), COALESCE(m.list_id, ''),
+const loopMessageDetailsSQL = `SELECT m.id, COALESCE(m.sender_id, 0), COALESCE(m.subject, ''), CASE WHEN m.hidden_text_present THEN '' ELSE COALESCE(m.snippet, '') END, COALESCE(m.list_id, ''),
 			COALESCE(
 				(SELECT NULLIF(TRIM(mr.email_address), '')
 				 FROM message_recipients mr

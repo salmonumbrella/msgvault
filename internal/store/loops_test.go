@@ -899,3 +899,15 @@ func TestLoopConversationPagingReadsHeadsOnce(t *testing.T) {
 	}
 	assert.Equal(1, aggregates, "the grouped conversation-head aggregate runs once for both pages")
 }
+
+func TestLoopHiddenSnippet(t *testing.T) {
+	for _, subject := range []string{"", "Contract"} {
+		f := storetest.New(t)
+		id := f.PersistEmail(storetest.EmailSpec{From: loopAlex, To: []string{loopOwner}, Body: "Can you send it?", SentAt: loopAgo(72 * time.Hour)})
+		_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE messages SET hidden_text_present = TRUE, subject = ?, snippet = 'secret' WHERE id = ?`), subject, id)
+		require.NoError(t, err)
+		got := listLoops(t, f, loopNow)
+		require.Len(t, got, 1)
+		assert.Equal(t, subject, got[0].Summary)
+	}
+}

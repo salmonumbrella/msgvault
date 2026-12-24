@@ -151,7 +151,7 @@ func MarkdownWithEntries(tl *Timeline) (string, []RenderedEntry) {
 		b.WriteString("\nOpen loops coverage is incomplete; retry to finish scanning uncached messages.\n")
 	}
 	if tl.Truncated {
-		b.WriteString("\nResults capped to per-section limits; narrow the date window to inspect more.\n")
+		b.WriteString("\nSome results were left out; narrow the date window to inspect more.\n")
 	}
 	return b.String(), entries
 }
