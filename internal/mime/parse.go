@@ -12,11 +12,11 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jhillyerd/enmime/v2"
 	"go.kenn.io/kit/htmltext"
 	xhtml "golang.org/x/net/html"
-	"golang.org/x/text/encoding/htmlindex"
 )
 
 const (
@@ -122,13 +122,8 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 		return nil, fmt.Errorf("read MIME envelope: gather nested errors: %w", err)
 	}
 
-	// Fingerprint the original headers before repairing the envelope's values.
-	if inspect != nil {
-		inspect(root)
-	}
-	escapeHeaderQWords(root.Header)
 	msg := &Message{
-		Subject:         env.GetHeader("Subject"),
+		Subject:         decodeSubject(root.Header.Get("Subject"), env.GetHeader("Subject")),
 		MessageID:       env.GetHeader("Message-ID"),
 		InReplyTo:       env.GetHeader("In-Reply-To"),
 		ListID:          NormalizeListID(env.GetHeader("List-Id")),
@@ -177,6 +172,9 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 		msg.Incomplete = msg.Incomplete || e.Severe
 	}
 
+	if inspect != nil {
+		inspect(root)
+	}
 	msg.normalizeText()
 	return msg, nil
 }
@@ -218,9 +216,9 @@ func IsRecoveryPlaceholder(body string) bool {
 
 func salvageHeaders(raw []byte) *Message {
 	headers := tokenizeHeaders(raw)
-	escapeHeaderQWords(headers)
+	subject := firstHeader(headers, "subject")
 	msg := &Message{
-		Subject:         decodeHeader(firstHeader(headers, "subject")),
+		Subject:         decodeSubject(subject, decodeHeader(subject)),
 		ReceivedDates:   ParseReceivedChain(headers["received"]),
 		MessageID:       strings.ToValidUTF8(firstHeader(headers, "message-id"), "\uFFFD"),
 		InReplyTo:       strings.ToValidUTF8(firstHeader(headers, "in-reply-to"), "\uFFFD"),
@@ -324,38 +322,40 @@ func joinHeaders(headers map[string][]string, name string) string {
 	return strings.Join(headers[name], ", ")
 }
 
-var headerQWord = regexp.MustCompile(`=\?[A-Za-z0-9._:-]+\?[Qq]\?(?:=[0-9A-Fa-f]{2}|[^=?\x00-\x20\x7f])+\?=`)
+var subjectQWord = regexp.MustCompile(`=\?[A-Za-z0-9._:-]+\?[Qq]\?((?:=[0-9A-Fa-f]{2}|[^=?\x00-\x20\x7f])+)\?=`)
 
 // Some mailers leave high bytes unescaped in Q words. Quote those bytes
 // before decoding so the declared charset and adjacent-word rules still apply.
-func escapeHeaderQWords(headers map[string][]string) {
-	for name, values := range headers {
-		switch strings.ToLower(name) {
-		case "subject", "from", "sender", "to", "cc", "bcc", "reply-to":
-			for i, value := range values {
-				if strings.Contains(value, "=?") {
-					values[i] = headerQWord.ReplaceAllStringFunc(value, escapeQWord)
-				}
+func decodeSubject(raw, fallback string) string {
+	if !strings.Contains(fallback, "=?") {
+		return fallback
+	}
+	var out strings.Builder
+	last := 0
+	for _, match := range subjectQWord.FindAllStringSubmatchIndex(raw, -1) {
+		for i := match[2]; i < match[3]; i++ {
+			if raw[i] >= 0x80 {
+				out.WriteString(raw[last:i])
+				fmt.Fprintf(&out, "=%02X", raw[i])
+				last = i + 1
 			}
 		}
 	}
-}
-
-func escapeQWord(word string) string {
-	// Leave words with unknown charsets intact for display.
-	label, _, _ := strings.Cut(word[2:], "?")
-	if _, err := htmlindex.Get(label); err != nil {
-		return word
+	if last == 0 {
+		return fallback
 	}
-	var out strings.Builder
-	for i := 0; i < len(word); i++ {
-		if word[i] < 0x80 {
-			out.WriteByte(word[i])
-		} else {
-			fmt.Fprintf(&out, "=%02X", word[i])
-		}
+	out.WriteString(raw[last:])
+	escaped := out.String()
+	// GetHeader uses the same extended charset decoder as the original envelope.
+	env, err := envelopeParser.ReadEnvelope(strings.NewReader("Subject: " + escaped + "\r\n\r\n"))
+	if err != nil {
+		return fallback
 	}
-	return out.String()
+	decoded := env.GetHeader("Subject")
+	if decoded == escaped || !utf8.ValidString(decoded) || strings.ContainsRune(decoded, utf8.RuneError) {
+		return fallback
+	}
+	return decoded
 }
 
 func decodeHeader(value string) string {
