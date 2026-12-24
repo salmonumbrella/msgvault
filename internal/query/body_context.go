@@ -38,7 +38,6 @@ const (
 	messageBodyContextMaxQueryTerms     = 32
 	messageBodyContextMaxQueryBytes     = 32 * 1024
 	messageBodyContextMaxQueryLexemes   = 256
-	messageBodyContextMaxMarkers        = 2_048
 	messageBodyContextMaxCandidateBytes = 8 * 1024 * 1024
 )
 
@@ -226,8 +225,6 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 	perBodyScanBytes := max(1, messageBodyContextRequestScanBytes/len(results))
 	if e.dialect.messageBodyContextBackend() == messageBodyContextPostgreSQL {
 		perBodyScanBytes = min(perBodyScanBytes, messageBodyContextPostgresScanBytes)
-	} else {
-		perBodyScanBytes = min(perBodyScanBytes, messageBodyContextSQLiteScanBytes)
 	}
 	states, bodies, err := e.loadBodyContextPrefixes(ctx, ids, perBodyScanBytes)
 	if err != nil {
@@ -259,6 +256,20 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 	var parsed []parsedBodyContext
 	switch e.dialect.messageBodyContextBackend() {
 	case messageBodyContextSQLite:
+		// Limit highlight() only after validating the full body we could load.
+		for id, body := range bodies {
+			if len(body) <= messageBodyContextSQLiteScanBytes {
+				continue
+			}
+			prefix, truncated, err := validBodyContextPrefix([]byte(body), messageBodyContextSQLiteScanBytes)
+			if err != nil {
+				return fmt.Errorf("message %d body context: %w", id, err)
+			}
+			bodies[id] = prefix
+			state := states[id]
+			state.scanTruncated = state.scanTruncated || truncated
+			states[id] = state
+		}
 		parsed, err = e.sqliteBodyContexts(ctx, bodies, searchableTerms, markers)
 	case messageBodyContextPostgreSQL:
 		parsed, err = e.postgresBodyContexts(ctx, bodies, searchableTerms, markers)
@@ -669,7 +680,7 @@ func (e *SQLiteEngine) scanBodyContexts(
 		if err := rows.Scan(&item.messageID, &item.group, &marked); err != nil {
 			return nil, fmt.Errorf("scan body context: %w", err)
 		}
-		plain, spans, truncated, err := parseMarkedBodyContext(ctx, marked, markers)
+		plain, spans, err := parseMarkedBodyContext(ctx, marked, markers)
 		if err != nil {
 			return nil, fmt.Errorf("parse message %d body context: %w", item.messageID, err)
 		}
@@ -689,7 +700,6 @@ func (e *SQLiteEngine) scanBodyContexts(
 			}
 		}
 		item.spans = spans
-		item.truncated = truncated
 		parsed = append(parsed, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -735,11 +745,10 @@ func parseMarkedBodyContext(
 	ctx context.Context,
 	marked string,
 	markers bodyContextMarkers,
-) (string, []bodyContextSpan, bool, error) {
+) (string, []bodyContextSpan, error) {
 	if err := ctx.Err(); err != nil {
-		return "", nil, false, err
+		return "", nil, err
 	}
-	truncated := false
 	var plain strings.Builder
 	plain.Grow(len(marked))
 	spans := make([]bodyContextSpan, 0)
@@ -747,7 +756,7 @@ func parseMarkedBodyContext(
 	for cursor < len(marked) {
 		if len(spans)%256 == 0 {
 			if err := ctx.Err(); err != nil {
-				return "", nil, false, err
+				return "", nil, err
 			}
 		}
 		relStart := strings.Index(marked[cursor:], markers.start)
@@ -761,24 +770,17 @@ func parseMarkedBodyContext(
 		matchTextStart := markerStart + len(markers.start)
 		relEnd := strings.Index(marked[matchTextStart:], markers.end)
 		if relEnd < 0 {
-			return "", nil, false, errors.New("body context has an unterminated match marker")
+			return "", nil, errors.New("body context has an unterminated match marker")
 		}
 		markerEnd := matchTextStart + relEnd
 		plain.WriteString(marked[matchTextStart:markerEnd])
 		spans = append(spans, bodyContextSpan{start: matchStart, end: plain.Len()})
 		cursor = markerEnd + len(markers.end)
-		if len(spans) >= messageBodyContextMaxMarkers {
-			truncated = strings.Contains(marked[cursor:], markers.start)
-			remainder := strings.ReplaceAll(marked[cursor:], markers.start, "")
-			remainder = strings.ReplaceAll(remainder, markers.end, "")
-			plain.WriteString(remainder)
-			break
-		}
 	}
 	if len(spans) == 0 {
-		return "", nil, false, errors.New("backend-native body context contains no match markers")
+		return "", nil, errors.New("backend-native body context contains no match markers")
 	}
-	return plain.String(), spans, truncated, nil
+	return plain.String(), spans, nil
 }
 
 func bodyContextWindow(body string, match bodyContextSpan) bodyContextSpan {

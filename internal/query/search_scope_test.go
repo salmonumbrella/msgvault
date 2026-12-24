@@ -328,26 +328,33 @@ func TestSearchMessageBodies_RejectsCanonicalBodyIndexMismatch(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	f := storetest.New(t)
+	padding := strings.Repeat("hay ", 18_000)
 	messageID := createSearchScopeMessage(t, f, "body-canonical-mismatch",
-		"ordinary subject", "ordinary preview", "oldneedle marker", 0, 0)
+		"ordinary subject", "ordinary preview", "oldneedle "+padding, 0, 0)
 	_, err := f.Store.BackfillFTS(nil)
 	require.NoError(err, "BackfillFTS")
+
+	bodySearcher, ok := query.NewEngine(
+		f.Store.DB(), f.Store.IsPostgreSQL(),
+	).(query.MessageBodySearcher)
+	require.True(ok, "production query engine must expose exact body search")
+	q := &search.Query{TextTerms: []string{"oldneedle"}}
+	result, err := bodySearcher.SearchMessageBodies(t.Context(), q, 50, 0)
+	require.NoError(err)
+	require.Len(result.Messages, 1)
+	assert.Contains(t, strings.Join(result.Messages[0].BodyContextSnippets, " "), "oldneedle")
+	assert.Equal(t, !f.Store.IsPostgreSQL(), result.Messages[0].BodyContextSnippetsTruncated)
 
 	// Simulate a legacy/manual write that predates body-change invalidation.
 	// Search still finds the old index document, but context extraction must
 	// compare it with canonical storage and fail instead of presenting stale text.
 	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
 		"UPDATE message_bodies SET body_text = ? WHERE message_id = ?"),
-		"new canonical body", messageID)
+		"new canonical body "+padding, messageID)
 	require.NoError(err, "create body/index mismatch")
 
-	bodySearcher, ok := query.NewEngine(
-		f.Store.DB(), f.Store.IsPostgreSQL(),
-	).(query.MessageBodySearcher)
-	require.True(ok, "production query engine must expose exact body search")
 	_, err = bodySearcher.SearchMessageBodies(
-		t.Context(),
-		&search.Query{TextTerms: []string{"oldneedle"}}, 50, 0)
+		t.Context(), q, 50, 0)
 	require.Error(err, "body/index mismatch must fail closed")
 	require.ErrorIs(err, query.ErrMessageBodySearchIndexStale)
 }
@@ -391,7 +398,7 @@ func TestSearchMessageBodies_SQLiteOversizedBodyDoesNotPoisonFollowingHit(t *tes
 
 	oversizedID := createSearchScopeMessage(t, f, "body-context-oversized-first",
 		"ordinary subject", "ordinary preview",
-		"needle "+strings.Repeat("hay ", 16_384), 0, 0)
+		"needle "+strings.Repeat("oversized ", 150_000), 0, 0)
 	smallID := createSearchScopeMessage(t, f, "body-context-small-second",
 		"ordinary subject", "ordinary preview", "small needle marker", 0, 0)
 	_, err := f.Store.BackfillFTS(nil)

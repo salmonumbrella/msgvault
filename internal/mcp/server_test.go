@@ -851,9 +851,9 @@ func TestSearchMessageBodies_RealEngineFTSNormalizedContext(t *testing.T) {
 			truncated:   true,
 		},
 		{
-			name:         "single phrase at marker limit",
+			name:         "single phrase after many unrelated word matches",
 			query:        `"a b"`,
-			body:         "a b " + strings.Repeat("a ", 2046),
+			body:         strings.Repeat("a filler ", 3_000) + "a b",
 			wantContext:  "a b",
 			postgresOnly: true,
 		},
