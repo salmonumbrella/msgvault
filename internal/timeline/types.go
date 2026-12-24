@@ -190,6 +190,7 @@ type Entry struct {
 	Message    *MessageEntry `json:"message,omitempty"`
 	Loop       *LoopEntry    `json:"loop,omitempty"`
 	Note       *NoteEntry    `json:"note,omitempty"`
+	messageIDs string        // hashed into Revision
 }
 
 // MeetingEntry describes one archived calendar occurrence and linked transcripts.

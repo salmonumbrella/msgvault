@@ -41,7 +41,7 @@ Its `call` object holds `people`, `direction`, `connected_seconds` when the arch
 In JSON, each entry has a `revision` that changes only when the entry's own content does, so a client can skip entries it has already read.
 Changes to contact names, group membership, or sizes in `open` leave the revision unchanged. Bursts, messages, calls, and open loops exclude people from the revision.
 A revision covers only the text shown in the entry. Edits beyond the cutoff leave `revision` unchanged.
-A conversation entry covers its counts, times and the one message it shows, so an edit to another message leaves its `revision` alone.
+A conversation entry covers which messages it counts, its times and the one message it shows, so an edit to another message leaves its `revision` alone.
 A meeting entry covers its own details and which transcripts are linked, not their text, so an edit to a linked note leaves its `revision` alone.
 Compare revisions within one view, because an anchor view can split a conversation's day into separate entries.
 For `list_messages`, `messages` counts the messages in the conversation. For `get_meeting_record`, it counts linked transcripts, which `linked_transcript_ids` lists.

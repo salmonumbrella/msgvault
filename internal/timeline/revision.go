@@ -13,9 +13,10 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 )
 
-// Hash the entry's recorded activity. Anchor selection, open sizes and
-// current contacts or group rosters can change independently. Meeting
-// attendees belong to the recorded event.
+// Hash the entry's recorded activity, including which messages a conversation
+// entry counts. Anchor selection, open sizes and current contacts or group
+// rosters can change independently. Meeting attendees belong to the recorded
+// event.
 func entryRevision(e Entry) (string, error) {
 	e.Anchor, e.Open, e.Revision = false, nil, ""
 	if e.Burst != nil {
@@ -38,7 +39,7 @@ func entryRevision(e Entry) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(data)
+	sum := sha256.Sum256(append(data, e.messageIDs...))
 	return hex.EncodeToString(sum[:8]), nil
 }
 

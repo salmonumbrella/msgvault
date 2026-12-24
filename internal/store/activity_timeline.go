@@ -55,6 +55,7 @@ type TimelineBurst struct {
 	Outbound        int
 	MessageCount    int
 	AnchorMessageID int64
+	MessageIDs      string // counted message ids, ascending and comma-separated
 	Subject         string
 	Snippet         string
 	HiddenText      bool
@@ -292,7 +293,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			       SUM(CASE WHEN priority = 2 THEN 1 ELSE 0 END) AS outbound,
 			       COUNT(*) AS msg_count,
 			       MAX(copy_count) AS copies,
-			       MAX(CASE WHEN rn = 1 THEN message_id END) AS anchor_id
+			       MAX(CASE WHEN rn = 1 THEN message_id END) AS anchor_id, string_agg(CAST(message_id AS TEXT), ',' ORDER BY message_id) AS message_ids
 			FROM filtered
 			GROUP BY source_id, conv_key, conv_id, local_date
 			ORDER BY MAX(occurred_at) ` + order + `, MAX(CASE WHEN rn = 1 THEN message_id END) ` + order + `
@@ -309,7 +310,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			var firstAt, lastAt nullableTimestamp
 			if scanErr := rows.Scan(
 				&b.SourceID, &b.ConversationID, &b.LocalDate, &channel,
-				&firstAt, &lastAt, &b.Inbound, &b.Outbound, &b.MessageCount, &b.Copies, &b.AnchorMessageID,
+				&firstAt, &lastAt, &b.Inbound, &b.Outbound, &b.MessageCount, &b.Copies, &b.AnchorMessageID, &b.MessageIDs,
 			); scanErr != nil {
 				_ = rows.Close()
 				return fmt.Errorf("scan timeline burst: %w", scanErr)

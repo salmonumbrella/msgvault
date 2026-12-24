@@ -2315,16 +2315,18 @@ func TestTimelineEntryRevisions(t *testing.T) {
 	bob := f.EnsureParticipant("bob@example.test", "Bob", "example.test")
 	members := []store.ConversationParticipantRef{{ParticipantID: alice}}
 	require.NoError(t, f.Store.ReplaceConversationParticipants(f.ConvID, members))
-	send := func(at time.Time, sender int64) {
+	send := func(at time.Time, sender int64) int64 {
 		m := f.NewMessage().WithSentAt(at).Build()
 		m.SenderID = sql.NullInt64{Int64: sender, Valid: true}
-		_, err := f.Store.UpsertMessage(m)
+		id, err := f.Store.UpsertMessage(m)
 		require.NoError(t, err)
+		return id
 	}
 	send(copyStart.Add(-24*time.Hour), alice)
 	send(copyStart, alice)
 	move := func(at time.Time) { addCalendarCopy(t, f, "home@example.test", "sync", "confirmed", at, "") }
 	move(copyStart)
+	var shown timeline.Entry
 	read := func(now time.Time) []string {
 		t.Helper()
 		tl, err := timeline.Build(t.Context(), projectedSources(t, f, now), timeline.Request{From: "2026-10-21", To: "2026-10-22", Scope: timeline.Scope{Owner: true}})
@@ -2338,6 +2340,7 @@ func TestTimelineEntryRevisions(t *testing.T) {
 			assert.Len(t, d.Bursts[0].Burst.People, len(members))
 			revisions = append(revisions, d.Bursts[0].Revision)
 		}
+		shown = tl.Days[0].Bursts[0]
 		for _, r := range revisions {
 			assert.Regexp(t, "^[0-9a-f]{16}$", r)
 		}
@@ -2357,6 +2360,17 @@ func TestTimelineEntryRevisions(t *testing.T) {
 	moved := read(now)
 	assert.NotEqual(t, after[0], moved[0])
 	assert.Equal(t, after[1:], moved[1:])
+	middle := send(copyStart.Add(20*time.Minute), alice)
+	full, old := read(now), shown
+	_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind("UPDATE messages SET deleted_at=CURRENT_TIMESTAMP WHERE id=?"), middle)
+	require.NoError(t, err)
+	send(copyStart.Add(40*time.Minute), alice)
+	swapped := read(now)
+	assert.Equal(t, old.Burst, shown.Burst)
+	assert.Equal(t, old.AnchorRef, shown.AnchorRef)
+	assert.NotEqual(t, full[1], swapped[1], "swapping a middle message must change the revision")
+	assert.Equal(t, full[0], swapped[0])
+	assert.Equal(t, full[2], swapped[2])
 
 	hidden, err := f.Store.GetOrCreateSource("gmail", "hidden@example.test")
 	require.NoError(t, err)
