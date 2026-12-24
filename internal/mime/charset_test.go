@@ -146,15 +146,16 @@ func TestParse_Latin1HTMLBody(t *testing.T) {
 
 func TestParse_Latin1AddressLocalPart(t *testing.T) {
 	// enmime decodes encoded words even in addresses. Relabeling would change the recipient.
-	msg := mustParse(t, []byte("To: Test <a=?ISO-8859-1?q?=80?=@example.test>\r\n\r\nbody"))
-	require.Len(t, msg.To, 1)
-	assert.Equal(t, "a\u0080@example.test", msg.To[0].Email)
-}
-
-func TestParse_Latin1QuotedAddressLocalPart(t *testing.T) {
-	msg := mustParse(t, []byte("To: Test <\"a=?ISO-8859-1?q?=80?=\"@example.test>\r\n\r\nbody"))
-	require.Len(t, msg.To, 1)
-	assert.Equal(t, "a\u0080@example.test", msg.To[0].Email)
+	for local, want := range map[string]string{
+		"a=?ISO-8859-1?q?=80?=":     "a\u0080",
+		`"a=?ISO-8859-1?q?=80?="`:   "a\u0080",
+		`"a=?ISO-8859-1?q?=80?= b"`: "a\u0080 b",
+		"a=?ISO-8859-1?q?=80?=é":    "a\u0080é",
+	} {
+		msg := mustParse(t, []byte("To: Test <"+local+"@example.test>\r\n\r\nbody"))
+		require.Len(t, msg.To, 1)
+		assert.Equal(t, want+"@example.test", msg.To[0].Email)
+	}
 }
 
 func TestParse_Latin1SubjectBeforeAt(t *testing.T) {
@@ -175,4 +176,16 @@ func TestParseGmailLabels_PreservesWindows1251EncodedWord(t *testing.T) {
 	const label = "=?windows-1251?Q?=C0?="
 	raw := []byte("X-Gmail-Labels: " + label + "\r\n\r\n")
 	assert.Equal(t, []string{label}, ParseGmailLabels(raw))
+}
+
+func TestParse_Latin1InvalidEncodedBoundary(t *testing.T) {
+	const boundary = "=?ISO-8859-1?B?abcde?="
+	raw := "Content-Type: multipart/mixed; boundary=\"" + boundary + "\"\r\n\r\n" +
+		"--" + boundary + "\r\nContent-Type: text/plain\r\n\r\nhello\r\n--" + boundary + "--\r\n"
+	assert.Equal(t, "hello", mustParse(t, []byte(raw)).BodyText)
+}
+
+func TestParse_Latin1InvalidEncodedSubject(t *testing.T) {
+	const subject = "=?ISO-8859-1?Q?=XX?="
+	assert.Equal(t, subject, mustParse(t, []byte("Subject: "+subject+"\r\n\r\nbody")).Subject)
 }

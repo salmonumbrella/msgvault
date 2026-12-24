@@ -3,6 +3,7 @@ package mime
 import (
 	"bytes"
 	"fmt"
+	stdmime "mime"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -23,7 +24,7 @@ func mailCharset(label string) string {
 }
 
 // Only an @ after the closing ?= marks a word as part of a local-part.
-var encodedWordWithAddressSuffix = regexp.MustCompile(encodedWord.String() + "(?:" + localPartChar + `*"?@)?`)
+var encodedWordWithAddressSuffix = regexp.MustCompile(encodedWord.String() + `(?:[^"<>]*"@|(?:` + localPartChar + `|[^\x00-\x7f])*@)?`)
 
 // normalizeEncodedWords rewrites legacy charset labels before header decoding.
 // Go's WordDecoder handles ISO-8859-1 and US-ASCII before consulting
@@ -39,10 +40,10 @@ func normalizeEncodedWords(value string, address bool) string {
 }
 
 func normalizeEncodedWord(word string) string {
-	if strings.HasSuffix(word, "@") {
+	label, rest, _ := strings.Cut(word[2:], "?")
+	if _, err := new(stdmime.WordDecoder).Decode("=?utf-8?" + rest); err != nil {
 		return word
 	}
-	label, rest, _ := strings.Cut(word[2:], "?")
 	return "=?" + mailCharset(label) + "?" + rest
 }
 
