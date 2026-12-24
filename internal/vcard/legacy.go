@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"slices"
@@ -30,7 +31,7 @@ type Contact struct {
 // phone-context assembly. A nil callback uses the package normalizer.
 type ParseFileOptions struct {
 	NormalizePhone func(string) string
-	// When set, skip malformed cards and append their locations to this list.
+	// When set, append the locations of skipped malformed cards.
 	Skipped *[]SkippedCard
 }
 
@@ -40,7 +41,7 @@ func ParseFile(path string) ([]Contact, error) {
 }
 
 // ParseFileWithOptions reads a vCard file and projects its contact identity
-// fields with optional phone normalization.
+// fields with optional phone normalization. Malformed cards are skipped.
 func ParseFileWithOptions(path string, options ParseFileOptions) ([]Contact, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -48,7 +49,7 @@ func ParseFileWithOptions(path string, options ParseFileOptions) ([]Contact, err
 	}
 	defer func() { _ = file.Close() }()
 
-	document, locations, err := decodeContactFile(file, options.Skipped != nil)
+	document, locations, err := decodeContactFile(file)
 	if err != nil {
 		return nil, fmt.Errorf("decode vCard %q: %w", path, err)
 	}
@@ -60,13 +61,12 @@ func ParseFileWithOptions(path string, options ParseFileOptions) ([]Contact, err
 
 	contacts := make([]Contact, 0, len(document.Cards))
 	for i, card := range document.Cards {
-		contact, err := projectContact(card, normalize, path)
-		if options.Skipped != nil && (locations[i].broken || err != nil) {
-			*options.Skipped = append(*options.Skipped, SkippedCard{Line: locations[i].line, Name: contact.FullName})
+		contact, broken := projectContact(card, normalize)
+		if locations[i].broken || broken {
+			if options.Skipped != nil {
+				*options.Skipped = append(*options.Skipped, SkippedCard{Line: locations[i].line, Name: contact.FullName})
+			}
 			continue
-		}
-		if err != nil {
-			return nil, err
 		}
 		if contact.FullName != "" || len(contact.Phones) > 0 || len(contact.Emails) > 0 {
 			contacts = append(contacts, contact)
@@ -86,12 +86,12 @@ type cardLocation struct {
 	broken bool
 }
 
-func decodeContactFile(r io.Reader, recoverCards bool) (Document, []cardLocation, error) {
-	if !recoverCards {
-		doc, err := Decode(r)
-		return doc, nil, err
-	}
-	opts, err := normalizeDecodeOptions(DecodeOptions{})
+func decodeContactFile(r io.Reader) (Document, []cardLocation, error) {
+	// Embedded photos can exceed either line limit before card recovery runs.
+	opts, err := normalizeDecodeOptions(DecodeOptions{
+		MaxPhysicalLineBytes: math.MaxInt,
+		MaxLogicalLineBytes:  math.MaxInt,
+	})
 	if err != nil {
 		return Document{}, nil, err
 	}
@@ -126,9 +126,7 @@ func decodeContactFile(r io.Reader, recoverCards bool) (Document, []cardLocation
 	return d.document, locations, err
 }
 
-func projectContact(card Card, normalize func(string) string, path string) (Contact, error) {
-	var contact Contact
-	var firstErr error
+func projectContact(card Card, normalize func(string) string) (contact Contact, broken bool) {
 	fullNameRank := unrankedPreference
 	for _, property := range card.Properties {
 		switch property.Name {
@@ -138,9 +136,7 @@ func projectContact(card Card, normalize func(string) string, path string) (Cont
 		}
 		value, err := decodeLegacyText(property)
 		if err != nil {
-			if firstErr == nil {
-				firstErr = fmt.Errorf("decode %s in %q: %w", property.Name, path, err)
-			}
+			broken = true
 			continue
 		}
 		value = strings.TrimSpace(value)
@@ -163,7 +159,7 @@ func projectContact(card Card, normalize func(string) string, path string) (Cont
 	if contact.FullName == "" {
 		contact.FullName = card.structuredName()
 	}
-	return contact, firstErr
+	return contact, broken
 }
 
 // unrankedPreference ranks a property without a valid PREF below every

@@ -384,7 +384,10 @@ func TestApplyImessageContactsSkipsBadCard(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "contacts.vcf")
 	require.NoError(t, os.WriteFile(path, []byte("BEGIN:VCARD\nFN:Wrong\nTEL:+12025550101\nBROKEN\nEND:VCARD\n"+
 		"BEGIN:VCARD\nFN:Example\nTEL:+12025550101\nEND:VCARD\n"), 0o600))
-	assert.True(t, applyImessageContacts(t.Context(), st, path))
+	stderr := captureStderrDuring(t, func() {
+		assert.True(t, applyImessageContacts(t.Context(), st, path))
+	})
+	assert.Contains(t, stderr, "Warning: malformed contacts skipped: 1\n  line 1 (\"Wrong\")\n")
 	names, err := st.ParticipantDisplayNamesContext(t.Context(), []int64{id})
 	require.NoError(t, err)
 	assert.Equal(t, "Example", names[id])

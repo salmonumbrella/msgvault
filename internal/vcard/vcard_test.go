@@ -1,8 +1,10 @@
 package vcard
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -313,17 +315,6 @@ func TestParseFileLegacyCharsets(t *testing.T) {
 	assert.Equal("André Example", contacts[1].FullName)
 }
 
-func TestParseFileReturnsMalformedContentLineError(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "bad.vcf")
-	require.NoError(t, os.WriteFile(path, []byte(
-		"BEGIN:VCARD\r\nVERSION:4.0\r\nBROKEN\r\nEND:VCARD\r\n",
-	), 0o600))
-
-	_, err := ParseFile(path)
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "physical line 3")
-}
-
 func TestParseFileWithOptions(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
@@ -500,6 +491,10 @@ func TestParseFileSkipsMalformedContacts(t *testing.T) {
 	contacts, err := ParseFileWithOptions(path, ParseFileOptions{Skipped: &skipped})
 	require.NoError(t, err)
 	assert.Equal(t, []Contact{{FullName: "First"}, {FullName: "Last"}}, contacts)
+	withoutReport, err := ParseFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, contacts, withoutReport)
+
 	assert.Equal(t, []SkippedCard{
 		{Line: 4, Name: "Old Contact"},
 		{Line: 10, Name: "Later Name"},
@@ -521,4 +516,25 @@ func TestParseFileSkipKeepsFileErrors(t *testing.T) {
 	_, err = ParseFileWithOptions(path, opts)
 	require.ErrorContains(t, err, "physical line 1")
 	assert.Empty(t, skipped)
+}
+
+func TestDecodeContactFileLargePhoto(t *testing.T) {
+	half := strings.Repeat("A", DefaultMaxLogicalLineBytes/2)
+	for _, tc := range []struct{ name, fold string }{{"unfolded", ""}, {"folded", "\r\n "}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := io.MultiReader(
+				strings.NewReader("BEGIN:VCARD\nFN:First\nEND:VCARD\nBEGIN:VCARD\nFN:Middle\nPHOTO;ENCODING=b:"),
+				strings.NewReader(half), strings.NewReader(tc.fold), strings.NewReader(half),
+				strings.NewReader("\nEND:VCARD\nBEGIN:VCARD\nFN:Last\nEND:VCARD\n"),
+			)
+			doc, locations, err := decodeContactFile(r)
+			require.NoError(t, err)
+			require.Len(t, doc.Cards, 3)
+			require.Len(t, locations, 3)
+			for i, name := range []string{"First", "Middle", "Last"} {
+				assert.False(t, locations[i].broken)
+				assert.Equal(t, name, doc.Cards[i].Properties[0].RawValue)
+			}
+		})
+	}
 }
