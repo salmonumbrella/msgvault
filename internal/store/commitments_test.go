@@ -67,7 +67,7 @@ func TestSaveCommitmentReadsLocksBody(t *testing.T) {
 	go func() {
 		done <- f.Store.SaveCommitmentReads(ctx, []peoplesweep.CommitmentRead{{
 			MessageID: id, BodySHA256: store.CommitmentBodyHash(body),
-			Promises: []peoplesweep.CommitmentPromise{{Quote: body}},
+			Promises: []peoplesweep.CommitmentPromise{{Quote: body, End: int64(len(body))}},
 		}})
 	}()
 	waitForPostgreSQLLockWait(t, f.Store, "%INSERT INTO message_commitments%")

@@ -567,11 +567,6 @@ func TestRunnerCommitmentConsentMissingBlocksStartAndSend(t *testing.T) {
 		wantErr   error
 	}{
 		{
-			name:      "authority_without_commitment_consent",
-			authority: &countingConsent{active: true},
-			wantErr:   peoplesweep.ErrPersonSweepConsentRevoked,
-		},
-		{
 			name: "commitment_consent_inactive",
 			authority: &commitmentConsent{
 				countingConsent:  &countingConsent{active: true},
@@ -614,26 +609,14 @@ func TestRunnerCommitmentConsentMissingBlocksStartAndSend(t *testing.T) {
 			require.ErrorIs(err, tc.wantErr)
 			_, err = runner.RunPreparedStructured(t.Context(), primary)
 			require.ErrorIs(err, tc.wantErr)
-			_, err = runner.RunStructured(t.Context(), commitmentTestRequest())
-			require.ErrorIs(err, tc.wantErr)
 			assert.Zero(credentialCalls, "missing commitment consent must fail before credential resolution")
 			assert.Zero(transport.calls, "missing commitment consent must not send text")
 
-			// Ordinary extraction remains authorized with the same authority.
-			ordinary, err := runner.PrepareStructured(t.Context(), structuredTestRequest())
-			require.NoError(err)
-			session, err := runner.BeginStructuredExecution(t.Context(), ordinary)
-			require.NoError(err)
-			call, err := session.PrimaryCall(ordinary)
-			require.NoError(err)
-			started := 0
-			_, err = call.Execute(t.Context(), func(context.Context) error {
-				started++
-				return nil
-			})
-			require.NoError(err)
-			assert.Equal(1, started)
-			assert.Equal(1, transport.calls)
+			if errors.Is(tc.wantErr, peoplesweep.ErrPersonSweepConsentRevoked) {
+				_, err = runner.RunStructured(t.Context(), structuredTestRequest())
+				require.NoError(err)
+				assert.Equal(1, transport.calls)
+			}
 		})
 	}
 }

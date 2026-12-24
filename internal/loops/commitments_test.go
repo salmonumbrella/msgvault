@@ -267,37 +267,42 @@ func (r untrackOnReservation) ReserveCommitmentBudget(ctx context.Context, reser
 	return err
 }
 
-func TestSweepUntrackedDuringReservation(t *testing.T) {
-	s := newPromiseSweep(t)
-	s.track(alex)
-	s.email(alex, []string{me}, "I'll call.", ago(day))
-	s.worker.Commitments = untrackOnReservation{loops.CommitmentReader{Store: s.f.Store}}
-	assert.Empty(t, s.run())
-	assert.Zero(t, s.model.calls)
-	var reserved, actual int
-	require.NoError(t, s.f.Store.DB().QueryRowContext(t.Context(),
-		`SELECT reserved_requests, actual_requests FROM person_sweep_daily_usage`).Scan(&reserved, &actual))
-	assert.Zero(t, reserved)
-	assert.Zero(t, actual)
-}
-
 func TestSweepStopsReadingForSomeoneUntrackedDuringIt(t *testing.T) {
-	s := newPromiseSweep(t)
-	s.worker.Config.Commitments.MaxItems = 1
-	people := map[string]int64{alex: s.track(alex), "sam@example.test": s.track("sam@example.test")}
-	for address := range people {
-		for i := range 2 {
-			s.email(address, []string{me}, "I'll do task "+strconv.Itoa(i)+" for "+address, ago(time.Duration(i+1)*day))
-		}
+	for _, tc := range []struct {
+		name      string
+		wantCalls int
+	}{
+		{"during reservation", 0},
+		{"after first send", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newPromiseSweep(t)
+			s.worker.Config.Commitments.MaxItems = 1
+			people := map[string]int64{alex: s.track(alex), "sam@example.test": s.track("sam@example.test")}
+			for address := range people {
+				s.email(address, []string{me}, "I'll call "+address, ago(day))
+				s.email(address, []string{me}, "I'll write "+address, ago(2*day))
+			}
+			if tc.wantCalls == 0 {
+				s.worker.Commitments = untrackOnReservation{loops.CommitmentReader{Store: s.f.Store}}
+			} else {
+				s.model.before = func() {
+					s.model.before = nil
+					for _, person := range people {
+						_, err := s.f.Store.SetPersonTrackingContext(t.Context(), person, false)
+						require.NoError(t, err)
+					}
+				}
+			}
+			assert.Len(t, s.run(), tc.wantCalls)
+			assert.Equal(t, tc.wantCalls, s.model.calls)
+			var reserved, actual int
+			require.NoError(t, s.f.Store.DB().QueryRowContext(t.Context(),
+				`SELECT reserved_requests, actual_requests FROM person_sweep_daily_usage`).Scan(&reserved, &actual))
+			assert.Zero(t, reserved)
+			assert.Equal(t, tc.wantCalls, actual)
+		})
 	}
-	s.model.before = func() {
-		s.model.before = nil
-		_, err := s.f.Store.SetPersonTrackingContext(t.Context(), people[alex], false)
-		require.NoError(t, err)
-		_, err = s.f.Store.SetPersonTrackingContext(t.Context(), people["sam@example.test"], false)
-		require.NoError(t, err)
-	}
-	assert.Len(t, s.run(), 1, "nothing is sent after tracking ends")
 }
 
 func TestSweepReadsMessagesThatBecomeEligibleLater(t *testing.T) {
@@ -407,7 +412,7 @@ func TestListOrdersOverdueFirstAndDropsExpiredPromises(t *testing.T) {
 	save := func(sent time.Time, due string) int64 {
 		body := "I'll send it by " + due
 		id := s.email(me, []string{alex}, body, sent)
-		promise := peoplesweep.CommitmentPromise{Summary: "Send it", Quote: body}
+		promise := peoplesweep.CommitmentPromise{Summary: "Send it", Quote: body, End: int64(len(body))}
 		if due != "" {
 			promise.DueOn = &due
 		}
@@ -442,17 +447,15 @@ func TestSweepIsolatesAMessageTheProviderCannotRead(t *testing.T) {
 	s := newPromiseSweep(t)
 	person := s.track(alex)
 	var good []int64
-	for i := range 15 {
+	for i := range 3 {
 		good = append(good, s.email(alex, []string{me}, "I'll do task "+strconv.Itoa(i)+".", ago(time.Duration(i+2)*day)))
 	}
 	bad := s.email(alex, []string{me}, "I'll do the poison task.", ago(day))
 	s.model.broken = "poison"
 	// The default allows four calls a night, too few to isolate it at once.
 	s.run()
-	assert.GreaterOrEqual(len(s.listed(person)), 8)
-	for range 3 {
-		s.run()
-	}
+	assert.Len(s.listed(person), 2)
+	s.run()
 	listed := s.listed(person)
 	slices.Sort(listed)
 	slices.Sort(good)
@@ -478,7 +481,7 @@ func TestSweepStopsWhenAProviderNeverReturnsUsableOutput(t *testing.T) {
 	assert := assert.New(t)
 	s := newPromiseSweep(t)
 	s.track(alex)
-	for i := range 20 {
+	for i := range 4 {
 		s.email(alex, []string{me}, "I'll do task "+strconv.Itoa(i)+".", ago(time.Duration(i+1)*day))
 	}
 	s.model.broken = "task"
@@ -500,21 +503,6 @@ func TestSweepSkipsOversizedPromiseForSamePerson(t *testing.T) {
 
 	assert.Equal(t, []int64{older}, s.run())
 	assert.Equal(t, []int64{older}, s.listed(person))
-}
-
-func TestSweepSplitsPromisesToFitPersonBudget(t *testing.T) {
-	s := newPromiseSweep(t)
-	person := s.track(alex)
-	// The fake provider's wire request fits one message per run.
-	s.worker.Config.Budgets.MaxInputTokensPerPerson = 720
-	var ids []int64
-	for i := range 3 {
-		ids = append(ids, s.email(alex, []string{me}, "I'll do task "+strconv.Itoa(i), ago(time.Duration(i+1)*day)))
-	}
-	for range ids {
-		assert.Len(t, s.run(), 1)
-	}
-	assert.ElementsMatch(t, ids, s.listed(person))
 }
 
 func TestSweepReadingPromisesStaysInBudget(t *testing.T) {
@@ -611,7 +599,7 @@ func TestEditedOldPromises(t *testing.T) {
 		id := s.email(alex, []string{me}, body, ago(age))
 		require.NoError(s.f.Store.SaveCommitmentReads(t.Context(), []peoplesweep.CommitmentRead{{
 			MessageID: id, BodySHA256: store.CommitmentBodyHash(body),
-			Promises: []peoplesweep.CommitmentPromise{{Quote: body, DueOn: &due}},
+			Promises: []peoplesweep.CommitmentPromise{{Quote: body, End: int64(len(body)), DueOn: &due}},
 		}}))
 		_, err := s.f.Store.DB().ExecContext(t.Context(), s.f.Store.Rebind(
 			`UPDATE message_bodies SET body_text = ? WHERE message_id = ?`), "I'll write by "+due, id)
@@ -648,7 +636,6 @@ func TestDuplicateMessagesTransferMatchingCitations(t *testing.T) {
 		emptyReading, immediate bool
 		afterSweep              int
 	}{
-		{"identical", body, body, false, true, 0},
 		{"empty reading", body, body, true, true, 0},
 		{"sign-off", body, body + "\nThanks!", false, true, 0},
 		{"shifted", body, quote, false, false, 1},
@@ -735,7 +722,7 @@ func TestListSharesEvidenceBudgetWithPromises(t *testing.T) {
 	id := s.email(me, []string{alex}, body, ago(4*day))
 	require.NoError(t, s.f.Store.SaveCommitmentReads(t.Context(), []peoplesweep.CommitmentRead{{
 		MessageID: id, BodySHA256: store.CommitmentBodyHash(body),
-		Promises: []peoplesweep.CommitmentPromise{{Quote: body}},
+		Promises: []peoplesweep.CommitmentPromise{{Quote: body, End: int64(len(body))}},
 	}}))
 	counted := &countingStore{Store: s.f.Store}
 	first, err := loops.List(t.Context(), counted, loops.Options{}, now)

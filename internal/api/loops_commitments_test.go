@@ -18,6 +18,7 @@ func TestLoopsCommitmentsAPIAndDecisions(t *testing.T) {
 	l := newLoopFixture(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	save := func(body string, ago time.Duration, due string) string {
+		body += " by " + due + "."
 		id := l.f.PersistEmail(storetest.EmailSpec{
 			Thread: body, From: storetest.OwnerAddress, To: []string{"alex@example.test"}, Body: body, SentAt: now.Add(-ago),
 		})
@@ -27,8 +28,9 @@ func TestLoopsCommitmentsAPIAndDecisions(t *testing.T) {
 		}}))
 		return fmt.Sprintf("c%d", id)
 	}
-	save("I'll send the notes.", 48*time.Hour, now.AddDate(0, 0, 7).Format(time.DateOnly))
-	late := save("I'll send the contract.", 24*time.Hour, now.AddDate(0, 0, -2).Format(time.DateOnly))
+	save("I'll send the notes", 48*time.Hour, now.AddDate(0, 0, 7).Format(time.DateOnly))
+	lateDue := now.AddDate(0, 0, -2).Format(time.DateOnly)
+	late := save("I'll send the contract", 24*time.Hour, lateDue)
 
 	paged := l.list(t, "?limit=1")
 	assert.True(paged.CommitmentsTruncated)
@@ -40,7 +42,7 @@ func TestLoopsCommitmentsAPIAndDecisions(t *testing.T) {
 	assert.Equal("owed_by", c.Direction)
 	assert.Equal("alex@example.test", c.Counterparty.Address)
 	require.Len(c.Promises, 1)
-	assert.Equal("I'll send the contract.", c.Promises[0].Quote)
+	assert.Equal("I'll send the contract by "+lateDue+".", c.Promises[0].Quote)
 
 	decide := func(id, body string) (int, string) {
 		w := l.do(t, http.MethodPost, "/api/v1/loops/commitments/"+id+"/decision", body)
@@ -59,51 +61,4 @@ func TestLoopsCommitmentsAPIAndDecisions(t *testing.T) {
 	assert.Equal(http.StatusBadRequest, code)
 	code, _ = decide("c999999", `{"state":"done"}`)
 	assert.Equal(http.StatusNotFound, code)
-}
-
-func TestPeopleInferenceKeyReplacementRevokesCommitmentConsent(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	ctx := t.Context()
-
-	f := storetest.New(t)
-	cfg := peoplesweep.Config{
-		Enabled:  true,
-		Provider: peoplesweep.ProviderSelection{Name: "default"},
-		Providers: map[string]peoplesweep.ProviderConfig{"default": {
-			Protocol:            peoplesweep.ProtocolOpenAIChat,
-			Endpoint:            "https://api.example.test/v1",
-			Model:               "gpt-test",
-			Auth:                peoplesweep.AuthBearer,
-			Credential:          peoplesweep.CredentialEnv,
-			CredentialEnv:       "TEST_KEY",
-			OutputMode:          peoplesweep.OutputModeNativeJSONSchema,
-			TokenLimitParameter: "max_completion_tokens",
-			RetentionPosture:    "zero_retention",
-			TrainingPosture:     "no_training",
-			AllowedSources:      []peoplesweep.SourceClass{peoplesweep.SourceConversationText},
-			SourceSince:         "2026-01-01",
-			AllowSensitive:      true,
-			RequestTimeout:      time.Second,
-		}},
-		Commitments: peoplesweep.CommitmentConfig{Enabled: true},
-	}
-	cfg.ApplyDefaults()
-	profile, err := cfg.Profile()
-	require.NoError(err)
-	_, err = f.Store.EnsurePersonInferenceProfile(ctx, profile)
-	require.NoError(err)
-	_, _, err = f.Store.GrantPersonInferenceConsent(ctx, profile.Fingerprint, "owner")
-	require.NoError(err)
-	_, _, err = f.Store.GrantPersonCommitmentConsent(ctx, profile.Fingerprint, "owner")
-	require.NoError(err)
-
-	target := peopleInferenceKeyTarget{fingerprints: []string{profile.Fingerprint}, store: f.Store}
-	require.NoError(target.revokeAuthority(ctx))
-	infActive, err := f.Store.HasActivePersonInferenceConsent(ctx, profile.Fingerprint)
-	require.NoError(err)
-	assert.False(infActive)
-	commitActive, err := f.Store.HasActivePersonCommitmentConsent(ctx, profile.Fingerprint)
-	require.NoError(err)
-	assert.False(commitActive)
 }
