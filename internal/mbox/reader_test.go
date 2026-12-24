@@ -333,3 +333,21 @@ func TestValidate_FindsSeparator_WithRemoteFromSuffix(t *testing.T) {
 	data := "not mbox\nFrom a@b Sat Jan 1 00:00:00 2024 remote from mail.example.com\nSubject: x\n\nBody\n"
 	require.NoError(t, Validate(strings.NewReader(data), 1024), "Validate()")
 }
+
+func TestReader_Next_MailmanSeparators(t *testing.T) {
+	const first = "Subject: First\n\nFrom lunch at noon Mon Mar  2 10:30:00 2026\n" +
+		"From ann at example.org  Mon Mar  2 10:00:00 2026 onwards\n" +
+		"From here to there.  Mon Mar  2 10:00:00 2026\n\n"
+	const second = "Subject: Second\n\nReply.\n"
+	r := NewReader(strings.NewReader("From ann at example.org  Mon Mar  2 10:00:00 2026\n" + first +
+		"From \"bob smith\" at example.org  Wed Mar 11 11:00:00 2026\n" + second +
+		"From root at localhost  Wed Mar 11 12:00:00 2026\n" + second))
+
+	for _, want := range []string{first, second, second} {
+		msg, err := r.Next()
+		require.NoError(t, err)
+		assert.Equal(t, want, string(msg.Raw))
+	}
+	_, err := r.Next()
+	assert.ErrorIs(t, err, io.EOF)
+}

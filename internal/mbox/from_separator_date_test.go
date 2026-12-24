@@ -40,9 +40,10 @@ func TestParseFromSeparatorDateStrict_RejectsUnknownTZAbbrev(t *testing.T) {
 	require.True(t, ok, "expected permissive ParseFromSeparatorDate to accept line for separator detection")
 }
 
-func TestParseFromSeparatorDate_QuotedLocalPartSender(t *testing.T) {
+func TestParseFromSeparatorDate_SenderWithSpaces(t *testing.T) {
 	for _, line := range []string{
 		`From "rail desk"@example.org Mon Dec 21 09:00:00 2026`,
+		`From ann at example.org  Mon Dec 21 09:00:00 2026`,
 		`From "rail \"desk\" \\ team"@example.org Mon Dec 21 09:00:00 2026`,
 		`From "rail desk"@example.org Mon Dec 21 09:00:00 2026 remote from mail.example.org`,
 	} {

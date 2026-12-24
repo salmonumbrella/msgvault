@@ -213,19 +213,30 @@ func parseFromSeparatorDateFields(fields []string, strict bool) (time.Time, bool
 }
 
 // fromSeparatorFields splits a "From " line into whitespace-separated fields,
-// keeping an envelope sender with a quoted local-part such as
-// "rail desk"@example.org together as one field.
+// keeping quoted and Mailman envelope senders together as one field.
 func fromSeparatorFields(line string) []string {
 	rest, ok := strings.CutPrefix(line, "From ")
 	rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
-	if !ok || !strings.HasPrefix(rest, `"`) {
+	if !ok {
 		return strings.Fields(line)
 	}
-	n := quotedMailboxLen(rest)
-	if n < 0 {
-		return strings.Fields(line)
+	// Require Mailman's full ctime date after two spaces to avoid splitting prose.
+	if sender, date, found := strings.Cut(rest, "  "); found {
+		if local, host, ok := strings.Cut(sender, " at "); ok && local != "" && host != "" {
+			mailbox := local + "@" + host
+			if !strings.ContainsFunc(mailbox, unicode.IsSpace) || (strings.HasPrefix(local, `"`) && quotedMailboxLen(mailbox) == len(mailbox)) {
+				if _, err := time.Parse(time.ANSIC, strings.TrimSpace(date)); err == nil {
+					return append([]string{"From", sender}, strings.Fields(date)...)
+				}
+			}
+		}
 	}
-	return append([]string{"From", rest[:n]}, strings.Fields(rest[n:])...)
+	if strings.HasPrefix(rest, `"`) {
+		if n := quotedMailboxLen(rest); n >= 0 {
+			return append([]string{"From", rest[:n]}, strings.Fields(rest[n:])...)
+		}
+	}
+	return strings.Fields(line)
 }
 
 // quotedMailboxLen returns the length of the leading "local"@domain mailbox in

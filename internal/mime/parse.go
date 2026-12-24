@@ -29,7 +29,7 @@ const (
 
 // DecoderVersion invalidates saved inconclusive attachment repair outcomes.
 // Bump it on any msgvault parser change or enmime upgrade; older builds ignore higher versions.
-const DecoderVersion = 3
+const DecoderVersion = 4
 
 var envelopeParser = enmime.NewParser(
 	enmime.DisableTextConversion(true),
@@ -151,6 +151,9 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 
 	// Parse addresses using enmime's AddressList (handles edge cases better)
 	msg.From = parseAddressList(env, "From")
+	if len(msg.From) == 0 {
+		msg.From = parseMailmanFrom(env.GetHeader("From"))
+	}
 	msg.Sender = parseAddressList(env, "Sender")
 	msg.To = parseAddressList(env, "To")
 	msg.Cc = parseAddressList(env, "Cc")
@@ -232,6 +235,9 @@ func salvageHeaders(raw []byte) *Message {
 		msg.Date = parseDate(dateHeader)
 	}
 	msg.From = parseSalvagedAddressList(joinHeaders(headers, "from"))
+	if len(msg.From) == 0 {
+		msg.From = parseMailmanFrom(decodeHeader(firstHeader(headers, "from")))
+	}
 	msg.Sender = parseSalvagedAddressList(joinHeaders(headers, "sender"))
 	msg.To = parseSalvagedAddressList(joinHeaders(headers, "to"))
 	msg.Cc = parseSalvagedAddressList(joinHeaders(headers, "cc"))
@@ -481,6 +487,22 @@ func NormalizeListID(value string) string {
 	}
 
 	return value[start : start+2+end]
+}
+
+// Mailman 2 obscures the From mailbox and puts the author's name in a comment.
+// A comment that only repeats the obscured mailbox is not a name.
+var mailmanFromRE = regexp.MustCompile(`^("[^"]+"|[^\s@"]+) at ([^\s@()]+\.[^\s@()]+)(?: \((.*)\))?$`)
+
+func parseMailmanFrom(value string) []Address {
+	parts := mailmanFromRE.FindStringSubmatch(strings.TrimSpace(value))
+	if parts == nil {
+		return nil
+	}
+	email := strings.ToLower(parts[1] + "@" + parts[2])
+	if addr, err := mail.ParseAddress(email); err == nil && addr.Address == strings.ReplaceAll(email, `"`, "") {
+		return []Address{{Name: strings.TrimPrefix(parts[3], parts[1]+" at "+parts[2]), Email: addr.Address, Domain: ExtractDomain(addr.Address)}}
+	}
+	return nil
 }
 
 // parseAddressList parses an address header using enmime's AddressList method.

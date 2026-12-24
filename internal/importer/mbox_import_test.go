@@ -1485,6 +1485,28 @@ func TestImportMbox_InterruptedImagesStayPending(t *testing.T) {
 	}
 }
 
+func TestImportMbox_MailmanSender(t *testing.T) {
+	testutil.SkipIfPostgres(t, "SQLite fixtures require SQLite")
+	tmp := t.TempDir()
+	st := testutil.NewSQLiteTestStoreAt(t, filepath.Join(tmp, "msgvault.db"))
+	path := filepath.Join(tmp, "2026-March.txt")
+	const raw = "From: ann at example.org (Ann Example)\nSubject: First\n\nHello.\n"
+	const data = "From ann at example.org  Mon Mar  2 10:00:00 2026\n" + raw
+	require.NoError(t, os.WriteFile(path, []byte(data), 0600))
+	_, err := ImportMbox(t.Context(), st, path, MboxImportOptions{
+		SourceType: "mbox",
+		Identifier: "owner@example.com",
+		NoResume:   true,
+	})
+	require.NoError(t, err)
+
+	var address string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(),
+		`SELECT p.email_address FROM messages m
+		 JOIN participants p ON p.id = m.sender_id`).Scan(&address))
+	assert.Equal(t, "ann@example.org", address)
+}
+
 func TestImportMbox_SkipsMailDeletedInThunderbird(t *testing.T) {
 	st, tmp := testutil.NewTestStore(t), t.TempDir()
 	path := filepath.Join(tmp, "export.mbox")

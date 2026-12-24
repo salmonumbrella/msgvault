@@ -942,6 +942,41 @@ func TestReferencesAdjacentBracketedIDs(t *testing.T) {
 	}
 }
 
+func TestParse_MailmanFrom(t *testing.T) {
+	for _, tc := range []struct{ header, name, email string }{
+		{"Ann at Example.org", "", "ann@example.org"},
+		{"Ann at Example.org (=?UTF-8?Q?Ann_Example?=)", "Ann Example", "ann@example.org"},
+		{"ann at example.org (ann at example.org)", "", "ann@example.org"},
+		{"gus at example.org (Gus :-))", "Gus :-)", "gus@example.org"},
+		{`"bob smith" at example.org (Bob)`, "Bob", "bob smith@example.org"},
+	} {
+		t.Run(tc.header, func(t *testing.T) {
+			msg := mustParse(t, []byte("From: "+tc.header+"\nTo: bob at example.org (Bob)\n\nBody\n"))
+			require.Len(t, msg.From, 1)
+			assert.Equal(t, tc.email, msg.From[0].Email)
+			assert.Equal(t, "example.org", msg.From[0].Domain)
+			assert.Empty(t, msg.To)
+			assert.Equal(t, tc.name, msg.From[0].Name, tc.header)
+		})
+	}
+	for _, header := range []string{
+		"lunch at noon", "ann at example.org (Ann) trailing",
+		"<ann at example.org>",
+	} {
+		msg := mustParse(t, []byte("From: "+header+"\n\nBody\n"))
+		assert.Empty(t, msg.From, header)
+	}
+}
+
+func TestParseWithRecovery_MailmanFrom(t *testing.T) {
+	msg, err := ParseWithRecovery([]byte("From: ann at example.org (=?UTF-8?Q?Ann_Example?=)\n"+
+		"Content-Type: multipart mixed; boundary=outer\n\nBody\n"), "")
+	require.Error(t, err)
+	require.Len(t, msg.From, 1)
+	assert.Equal(t, "ann@example.org", msg.From[0].Email)
+	assert.Equal(t, "Ann Example", msg.From[0].Name)
+}
+
 func TestParseNamedPartWithoutDisposition(t *testing.T) {
 	msg := mustParse(t, []byte("MIME-Version: 1.0\r\n"+
 		"Content-Type: multipart/mixed; boundary=outer\r\n\r\n"+
