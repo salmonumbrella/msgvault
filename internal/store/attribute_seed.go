@@ -18,6 +18,7 @@ var errSeededAttributeDefinitionCreateConflict = errors.New(
 const maxSeededAttributeDefinitionAttempts = 5
 
 const (
+	AttributeUniversalIDStandingInstructions  = "a171902c-12da-4482-b330-aa2a2bfd25f9"
 	AttributeUniversalIDPronouns              = "5260f45d-7647-4929-9f06-7ebd4d0bd654"
 	AttributeUniversalIDPrimaryChannel        = "59e9a7d3-4904-4d0e-97d1-d0680e1e9e55"
 	AttributeUniversalIDContactFrequency      = personfacts.AttributeUniversalIDContactFrequency
@@ -39,6 +40,7 @@ const (
 )
 
 const (
+	AttributeSlugStandingInstructions  = "standing_instructions"
 	AttributeSlugPronouns              = "pronouns"
 	AttributeSlugPrimaryChannel        = "primary_channel"
 	AttributeSlugContactFrequency      = "contact_frequency"
@@ -207,6 +209,9 @@ func SeededAttributeDefinitions() []AttributeDefinitionInput {
 			"Places this person especially likes", 150, AttributeCardinalityMulti, false, true),
 		howWeMetDefinition(),
 		pronouns,
+		profileText(AttributeUniversalIDStandingInstructions, AttributeSlugStandingInstructions, "Standing instructions",
+			"How this person wants to be addressed or contacted. A preference, never permission to send, add a recipient or use an address.",
+			16, AttributeCardinalityMulti, false, false),
 	)
 }
 
@@ -357,8 +362,9 @@ func (s *Store) installSeededDefinitionAtFallbackSlug(
 			return err
 		}
 		seed.Slug = fallback
-		if seed.UniversalID == AttributeUniversalIDPronouns {
-			seed.Label = "Pronouns (system)"
+		switch seed.UniversalID {
+		case AttributeUniversalIDPronouns, AttributeUniversalIDStandingInstructions:
+			seed.Label += " (system)"
 		}
 		validated, err := validateAttributeDefinitionInput(seed)
 		if err != nil {
