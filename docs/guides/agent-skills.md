@@ -85,7 +85,7 @@ The brief shortens names by their shape, including names you saved:
 - Any other name with five or more digits appears as `Phone ending 0001`.
 
 The same rules apply to the name in a `Call from` or `Call to` meeting title,
-but only when that name is a single word or has no letters.
+but only when that name is a single word or doesn't start with a letter.
 
 Message subjects and previews, other meeting titles, and notes appear as
 written, cut to 120 characters. They can include phone numbers, addresses, and
