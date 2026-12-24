@@ -438,7 +438,6 @@ func reconcileTapbacks(s *store.Store, states map[int64]*store.ReactionRef, late
 		if last, affected := latest[pid]; !affected || reaction.CreatedAt.After(appleTimestampToTime(last.Date)) {
 			desired = append(desired, reaction)
 			delete(states, pid)
-			delete(latest, pid)
 		} else if state := states[pid]; state == nil || !s.ReactionMatches(reaction, *state) {
 			changed = true
 		}

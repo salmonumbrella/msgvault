@@ -460,8 +460,6 @@ func attachmentProducingCommand(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "import-imessage":
-		return !cliBoolArg(args[1:], "--clean-tapbacks", false)
 	case "archive-remote-images",
 		"backfill-beeper-media",
 		"backfill-discord-media",
@@ -474,6 +472,7 @@ func attachmentProducingCommand(args []string) bool {
 		"import-emlx",
 		"import-gvoice",
 		"import-imazing-csv",
+		"import-imessage",
 		importMboxCommand,
 		"import-messages",
 		"import-messenger",

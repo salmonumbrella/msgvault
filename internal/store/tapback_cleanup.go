@@ -2,18 +2,11 @@ package store
 
 import (
 	"context"
-	"errors"
-	"regexp"
 	"slices"
 )
 
-var tapbackBatch = regexp.MustCompile(`^tapbacks-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$`)
-
 // HideTapbacks marks only still-visible messages from the verified source.
 func (s *Store) HideTapbacks(ctx context.Context, sourceID int64, ids []int64, batch string) (int64, error) {
-	if !tapbackBatch.MatchString(batch) {
-		return 0, errors.New("invalid tapback cleanup batch")
-	}
 	// A non-object cannot carry an undo marker. Leave it visible.
 	object := `json_type(metadata) = 'object'`
 	setBatch := `json_set(COALESCE(metadata, '{}'), '$.tapback_cleanup_batch', ?)`
@@ -67,9 +60,6 @@ func (s *Store) tapbackConversations() string {
 
 // UndoTapbacks follows the exact batch even if the source was merged.
 func (s *Store) UndoTapbacks(ctx context.Context, batch string) (int64, error) {
-	if !tapbackBatch.MatchString(batch) {
-		return 0, errors.New("invalid tapback cleanup batch")
-	}
 	removeBatch := `json_remove(metadata, '$.tapback_cleanup_batch')`
 	if s.IsPostgreSQL() {
 		removeBatch = `metadata - 'tapback_cleanup_batch'`

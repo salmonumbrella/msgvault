@@ -255,10 +255,6 @@ func TestTapbackCleanup(t *testing.T) {
 	again, err := c.CleanTapbacks(ctx, f.st, f.srcID, false)
 	require.NoError(t, err)
 	assert.Empty(t, again.MessageIDs)
-	for _, bad := range []string{"dedup-other", batch + "x", "tapbacks-"} {
-		_, err := f.st.UndoTapbacks(ctx, bad)
-		require.Error(t, err)
-	}
 	check(1, "hello")
 	dest, err := f.st.GetOrCreateSource("apple_messages", "destination")
 	require.NoError(t, err)
@@ -486,4 +482,20 @@ func TestTapbackCleanupRollback(t *testing.T) {
 	assert.Zero(t, retry.UpdatedTargets)
 	assert.Equal(t, result.MessageIDs, retry.MessageIDs)
 	assert.Equal(t, result.Outcomes, retry.Outcomes)
+}
+
+func TestReconcileTapbacksKeepsOnlyNewerReaction(t *testing.T) {
+	s := testutil.NewTestStore(t)
+	reaction := func(value string, date int64) store.ReactionRef {
+		return store.ReactionRef{ParticipantID: 1, Type: "tapback", Value: value, CreatedAt: appleTimestampToTime(date)}
+	}
+	newer, older := reaction("like", 30), reaction("love", 10)
+	for _, existing := range [][]store.ReactionRef{{newer, older}, {older, newer}} {
+		replayed := reaction("laugh", 20)
+		states := map[int64]*store.ReactionRef{1: &replayed}
+		latest := map[int64]appliedTapback{1: {Date: 20}}
+		got, changed := reconcileTapbacks(s, states, latest, existing, nil)
+		assert.True(t, changed)
+		assert.Equal(t, []store.ReactionRef{newer}, got)
+	}
 }
