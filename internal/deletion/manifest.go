@@ -79,6 +79,7 @@ type Summary struct {
 	DateRange      [2]string     `json:"date_range"` // [earliest, latest]
 	Accounts       []string      `json:"accounts"`
 	TopSenders     []SenderCount `json:"top_senders"`
+	SampleSubjects []string      `json:"sample_subjects,omitempty"`
 }
 
 // SenderCount represents a sender and their message count.
@@ -307,7 +308,7 @@ func (m *Manifest) FormatSummary() string {
 	return sb.String()
 }
 
-// Format describes the size, date range and most frequent senders in a batch.
+// Format describes the size, date range, top senders and sample subjects in a batch.
 func (summary *Summary) Format() string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Total Size: %.2f MB\n", float64(summary.TotalSizeBytes)/(1024*1024))
@@ -321,6 +322,12 @@ func (summary *Summary) Format() string {
 				break
 			}
 			fmt.Fprintf(&sb, "  %s: %d messages\n", textutil.SanitizeTerminal(s.Sender), s.Count)
+		}
+	}
+	if len(summary.SampleSubjects) > 0 {
+		sb.WriteString("\nSample Subjects:\n")
+		for _, subject := range summary.SampleSubjects {
+			fmt.Fprintf(&sb, "  %s\n", textutil.SanitizeTerminal(subject))
 		}
 	}
 	return sb.String()

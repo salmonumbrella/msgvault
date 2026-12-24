@@ -196,6 +196,7 @@ func DeletionSummaryFromGenerated(summary *generated.Summary) *deletion.Summary 
 	}
 	result := &deletion.Summary{
 		Accounts:       append([]string(nil), summary.Accounts...),
+		SampleSubjects: append([]string(nil), summary.SampleSubjects...),
 		MessageCount:   int(summary.MessageCount),
 		TotalSizeBytes: summary.TotalSizeBytes,
 		TopSenders:     make([]deletion.SenderCount, len(summary.TopSenders)),
@@ -220,6 +221,7 @@ func cliDeletionSummaryToGenerated(summary *deletion.Summary) *generated.Summary
 	}
 	return &generated.Summary{
 		Accounts:       append([]string(nil), summary.Accounts...),
+		SampleSubjects: append([]string(nil), summary.SampleSubjects...),
 		DateRange:      []string{summary.DateRange[0], summary.DateRange[1]},
 		MessageCount:   int64(summary.MessageCount),
 		TopSenders:     topSenders,

@@ -471,11 +471,11 @@ func TestStageDeletionStagesDeletableSubsetOfMixedSelection(t *testing.T) {
 	engine, _ := newExploreDuckDBFixtureWithMessages(t, mixedDeletabilityFixtureMessages, 3)
 	st := &deletionMockStore{}
 	st.messages = []APIMessage{
-		{ID: 1, FromEmail: "shop@example.com", SizeEstimate: 100, SentAt: time.Date(2026, 7, 18, 1, 0, 0, 0, time.FixedZone("UTC+2", 7200))},
-		{ID: 2, FromEmail: "calendar@example.com", SizeEstimate: 200},
+		{ID: 1, Subject: "Receipt", FromEmail: "shop@example.com", SizeEstimate: 100, SentAt: time.Date(2026, 7, 18, 1, 0, 0, 0, time.FixedZone("UTC+2", 7200))},
+		{ID: 2, Subject: "Skipped", FromEmail: "calendar@example.com", SizeEstimate: 200},
 		{ID: 3, FromEmail: "shop@example.com", SizeEstimate: 300, SentAt: time.Date(2026, 7, 18, 9, 0, 0, 0, time.UTC)},
 	}
-	want := &deletion.Summary{MessageCount: 2, TotalSizeBytes: 400, Accounts: []string{"archive-a@example.com"},
+	want := &deletion.Summary{MessageCount: 2, TotalSizeBytes: 400, SampleSubjects: []string{"Receipt"}, Accounts: []string{"archive-a@example.com"},
 		DateRange: [2]string{"2026-07-17", "2026-07-18"}, TopSenders: []deletion.SenderCount{{Sender: "shop@example.com", Count: 2}}}
 	srv := newDeletionTestServer(t, st, engine)
 
@@ -805,11 +805,21 @@ func TestStageDeletionSummaryAcrossChunks(t *testing.T) {
 	t.Parallel()
 	st := &deletionMockStore{}
 	engine := &querytest.MockEngine{}
-	for i := range 501 {
+	for i := range 503 {
 		engine.GmailIDs = append(engine.GmailIDs, fmt.Sprintf("gm-%d", i))
 		msg := APIMessage{ID: int64(i + 1), SizeEstimate: 1}
 		if i < 11 {
 			msg.FromEmail = fmt.Sprintf("sender%02d@example.com", i)
+		}
+		switch i {
+		case 1, 500:
+			msg.Subject = "Welcome"
+		case 499:
+			msg.Subject = "Invoice"
+		case 501:
+			msg.Subject = "Receipt"
+		case 502:
+			msg.Subject = "Newsletter"
 		}
 		if i == 500 {
 			msg.FromEmail = "sender10@example.com"
@@ -823,7 +833,8 @@ func TestStageDeletionSummaryAcrossChunks(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &preview))
 	require.NotNil(t, preview.Summary)
 	assert.EqualValues(t, 2, st.getSummariesByIDsCalls.Load())
-	assert.Equal(t, int64(501), preview.Summary.TotalSizeBytes)
+	assert.Equal(t, int64(503), preview.Summary.TotalSizeBytes)
+	assert.Equal(t, []string{"Welcome", "Invoice", "Receipt"}, preview.Summary.SampleSubjects)
 	assert.Empty(t, preview.Summary.DateRange)
 	require.Len(t, preview.Summary.TopSenders, 10)
 	assert.Equal(t, deletion.SenderCount{Sender: "sender10@example.com", Count: 2}, preview.Summary.TopSenders[0])

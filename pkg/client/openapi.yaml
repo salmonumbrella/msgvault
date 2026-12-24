@@ -18090,6 +18090,10 @@ components:
         message_count:
           format: int64
           type: integer
+        sample_subjects:
+          items:
+            type: string
+          type: array
         top_senders:
           items:
             $ref: "#/components/schemas/SenderCount"

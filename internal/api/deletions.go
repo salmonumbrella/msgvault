@@ -333,6 +333,9 @@ func (s *Server) deletionSummary(ctx context.Context, targets []query.DeletionTa
 		}
 		for _, msg := range messages {
 			summary.TotalSizeBytes += msg.SizeEstimate
+			if len(summary.SampleSubjects) < 3 && msg.Subject != "" && !slices.Contains(summary.SampleSubjects, msg.Subject) {
+				summary.SampleSubjects = append(summary.SampleSubjects, msg.Subject)
+			}
 			if msg.FromEmail != "" {
 				counts[msg.FromEmail]++
 			}

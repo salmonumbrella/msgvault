@@ -18230,6 +18230,7 @@ type Summary struct {
 	Accounts       []string      `json:"accounts" validate:"required"`
 	DateRange      []string      `json:"date_range" validate:"required"`
 	MessageCount   int64         `json:"message_count"`
+	SampleSubjects []string      `json:"sample_subjects,omitempty"`
 	TopSenders     []SenderCount `json:"top_senders" validate:"required"`
 	TotalSizeBytes int64         `json:"total_size_bytes"`
 }
