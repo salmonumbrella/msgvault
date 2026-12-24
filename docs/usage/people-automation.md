@@ -318,6 +318,9 @@ msgvault person observations list 12
 The sweep sends the provider messages the person wrote in direct and group
 chats, on platforms where msgvault trusts the sender. It does not read email,
 meeting transcripts, channels, or [cold rooms](../configuration.md#conversation-archive-tiers).
+It skips Instagram and Messenger messages that a JSON export marks as a shared
+post or link, including any comment sent with them, because the import joins
+both into one text.
 It reads each message once, and again only if its text changes, however old it is.
 
 - Every statement is an exact quote from the person's message. The model judges
