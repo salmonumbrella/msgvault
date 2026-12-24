@@ -26,8 +26,7 @@ var ErrNoOwner = errors.New("telegram: export does not identify the exporting us
 var errLocalDate = errors.New("check --timezone is the zone where the export was made")
 var peerID = regexp.MustCompile(`^(user|chat|channel)[0-9]+$`)
 
-// ExportReader makes two passes. It holds one chat in memory, plus any
-// waiting for the rest of the export to show their layout.
+// ExportReader holds at most one chat in memory.
 type ExportReader struct {
 	location   *time.Location
 	file       *os.File
@@ -96,37 +95,12 @@ func (r *ExportReader) OwnerName() string { return r.ownerName }
 func (r *ExportReader) Digest() string    { return r.digest }
 
 // Chats visits chats.list, then left_chats.list, or the single-chat root.
-// Large-ID personal chats that don't show their layout come last, so another
-// chat can settle whether their IDs are packed.
 func (r *ExportReader) Chats(ctx context.Context, visit func(*Chat) error) error {
-	var held []*Chat
-	packed := false
-	err := r.readChats(ctx, func(chat *Chat) error {
-		numeric, known := chat.hasNumericPeers()
-		packed = packed || numeric && chat.PeerKey() != ""
-		if !known && chat.ID>>32 == 1 && chatTypes[chat.Type].prefix == "user" {
-			held = append(held, chat)
-			return nil
-		}
-		return r.finishChat(ctx, chat, numeric, visit)
-	})
-	if err != nil {
-		return err
-	}
-	for _, chat := range held {
-		if err := r.finishChat(ctx, chat, packed, visit); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (r *ExportReader) readChats(ctx context.Context, visit func(*Chat) error) error {
 	if _, err := r.file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
 	if r.single {
-		return r.decodeChat(jsontext.NewDecoder(&export.ContextReader{Context: ctx, Reader: r.file}), visit)
+		return r.decodeChat(ctx, jsontext.NewDecoder(&export.ContextReader{Context: ctx, Reader: r.file}), visit)
 	}
 	for _, key := range []string{"chats", "left_chats"} {
 		offset, ok := r.containers[key]
@@ -148,7 +122,7 @@ func (r *ExportReader) readChats(ctx context.Context, visit func(*Chat) error) e
 				return fmt.Errorf("%s.list must be an array", key)
 			}
 			for dec.PeekKind() != ']' {
-				if err := r.decodeChat(dec, visit); err != nil {
+				if err := r.decodeChat(ctx, dec, visit); err != nil {
 					return err
 				}
 			}
@@ -187,7 +161,7 @@ func readObjectContents(dec *jsontext.Decoder, field func(string, *jsontext.Deco
 	return err
 }
 
-func (r *ExportReader) decodeChat(dec *jsontext.Decoder, visit func(*Chat) error) error {
+func (r *ExportReader) decodeChat(ctx context.Context, dec *jsontext.Decoder, visit func(*Chat) error) error {
 	var chat Chat
 	if err := json.UnmarshalDecode(dec, &chat); err != nil {
 		return fmt.Errorf("telegram: decode chat: %w", err)
@@ -195,13 +169,9 @@ func (r *ExportReader) decodeChat(dec *jsontext.Decoder, visit func(*Chat) error
 	if chat.ID <= 0 {
 		return fmt.Errorf("telegram: chat %q has no valid chat ID; exports without chat IDs are too old to import", chat.Name)
 	}
-	return visit(&chat)
-}
-
-func (r *ExportReader) finishChat(ctx context.Context, chat *Chat, numeric bool, visit func(*Chat) error) error {
 	if chat.PeerKey() != "" {
 		originalID := chat.ID
-		if numeric && (chat.ID>>32 == 1 || chat.ID>>32 == 2) {
+		if chat.hasNumericPeers() && (chat.ID>>32 == 1 || chat.ID>>32 == 2) {
 			chat.ID &= 0xffffffff
 		}
 		for i := range chat.Messages {
@@ -217,23 +187,23 @@ func (r *ExportReader) finishChat(ctx context.Context, chat *Chat, numeric bool,
 			}
 		}
 	}
-	return visit(chat)
+	return visit(&chat)
 }
 
 // Before Desktop switched to string peers, chat IDs packed the peer kind
 // above bit 31. Modern bare IDs can be just as large.
-func (c *Chat) hasNumericPeers() (numeric, known bool) {
+func (c *Chat) hasNumericPeers() bool {
 	for i := range c.Messages {
 		m := &c.Messages[i]
 		if m.numericFrom != 0 || m.numericReply != 0 {
-			return true, true
+			return true
 		}
 		if m.FromID != "" || m.ReplyToPeerID != "" || m.DateUnixtime != "" {
-			return false, true
+			return false
 		}
 	}
 	// Only user IDs currently reach this range without a packed peer kind.
-	return chatTypes[c.Type].prefix != "user" && c.ID>>32 == 2, false
+	return chatTypes[c.Type].prefix != "user" && c.ID>>32 == 2
 }
 
 func (c *Chat) numericPeer(id, originalID int64) (string, error) {
