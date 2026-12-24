@@ -224,9 +224,6 @@ func (s *Store) walBytes() int64 {
 // OptimizeSQLiteAfterGrowth refreshes search plans while an import or sync
 // is still writing. A skipped or busy pass leaves the next tick free to retry.
 func (s *Store) OptimizeSQLiteAfterGrowth(ctx context.Context) {
-	if s.readOnly {
-		return
-	}
 	ctx, cancel := context.WithTimeout(ctx, sqliteOptimizeTimeout)
 	defer cancel()
 	outgrown, err := sqliteStatisticsOutgrown(ctx, s.DB())
