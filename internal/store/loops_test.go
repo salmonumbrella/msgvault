@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/beeperidentity"
 	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/email"
@@ -1141,4 +1142,23 @@ func TestLoopMuteReturnedPhone(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, mutes)
 	}
+}
+
+func TestLoopMuteBeeperRename(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t).Store
+	const legacy = "@member:example.org"
+	scoped := beeperidentity.Fallback("garden-account", legacy)
+	id, err := st.EnsureParticipantByIdentifierContext(ctx, "beeper", legacy, "Member")
+	require.NoError(t, err)
+	_, err = st.SetLoopMuteContext(ctx, "sender", id, true)
+	require.NoError(t, err)
+	adopted, err := st.AdoptLegacyParticipantIdentifier(ctx, "beeper", legacy, scoped, beeperidentity.Prefix+":")
+	require.NoError(t, err)
+	require.Equal(t, id, adopted)
+
+	mutes, err := st.LoopMutesContext(ctx)
+	require.NoError(t, err)
+	require.Len(t, mutes, 1)
+	assert.Equal(t, id, mutes[0].ID)
 }

@@ -492,7 +492,7 @@ func mutedLoopParticipants(prefix string) string {
 	JOIN ` + prefix + `participants p ON a.identifier_type<>'email' AND p.phone_number=a.identifier_value
 	UNION
 	SELECT pi.participant_id FROM ` + prefix + `loop_muted_addresses a
-	JOIN ` + prefix + `participant_identifiers pi ON (pi.identifier_type=a.identifier_type OR (a.identifier_type='phone' AND pi.identifier_type<>'email')) AND ` +
+	CROSS JOIN ` + prefix + `participant_identifiers pi WHERE (pi.identifier_type=a.identifier_type OR (a.identifier_type='phone' AND pi.identifier_type<>'email')) AND ` +
 		ownerIdentifierMatch("pi.identifier_type", "pi.identifier_value", "a.identifier_value", "")
 }
 
@@ -1010,20 +1010,23 @@ func (s *Store) SetLoopMuteContext(ctx context.Context, scope string, id int64, 
 	return n > 0, err
 }
 
+// Unary + keeps both SQLite sender checks on the conversation index.
+const mutedConversationsSQL = `
+ SELECT c.id,COALESCE(c.title,''),COALESCE(p.id,0),COALESCE(pp.person_id,0), COALESCE(p.display_name,''),COALESCE(NULLIF(p.email_address,''),p.phone_number,'')
+ FROM conversations c
+ LEFT JOIN conversation_participants cp ON cp.conversation_id=c.id AND c.conversation_type='direct_chat' AND COALESCE(c.title,'')=''
+ LEFT JOIN participants p ON p.id=cp.participant_id
+ AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND +m.sender_id=p.id AND m.is_from_me)
+ LEFT JOIN person_participants pp ON pp.participant_id=p.id
+ WHERE c.loop_muted ORDER BY c.id,
+ EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND +m.sender_id=p.id) DESC,p.id`
+
 func (s *Store) LoopMutesContext(ctx context.Context) ([]LoopMute, error) {
 	owners, err := s.loopOwnerIdentities(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `
- SELECT c.id,COALESCE(c.title,''),COALESCE(p.id,0),COALESCE(pp.person_id,0), COALESCE(p.display_name,''),COALESCE(NULLIF(p.email_address,''),p.phone_number,'')
- FROM conversations c
- LEFT JOIN conversation_participants cp ON cp.conversation_id=c.id AND c.conversation_type='direct_chat' AND COALESCE(c.title,'')=''
- LEFT JOIN participants p ON p.id=cp.participant_id
- AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.sender_id=p.id AND m.is_from_me)
- LEFT JOIN person_participants pp ON pp.participant_id=p.id
- WHERE c.loop_muted ORDER BY c.id,
- EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.sender_id=p.id) DESC,p.id`)
+	rows, err := s.db.QueryContext(ctx, mutedConversationsSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -1081,5 +1084,17 @@ func copyConversationMuteTx(ctx context.Context, tx *loggedTx, from, into int64)
 
 func copyMuteBetweenConversationsTx(q querier, from, into int64) error {
 	_, err := q.Exec(`UPDATE conversations SET loop_muted=TRUE WHERE id=? AND EXISTS (SELECT 1 FROM conversations WHERE id=? AND loop_muted)`, into, from)
+	return err
+}
+
+func moveIdentifierMuteTx(ctx context.Context, tx *loggedTx, identifierType, from, into string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO loop_muted_addresses(identifier_type, identifier_value)
+		SELECT identifier_type, ? FROM loop_muted_addresses
+		WHERE identifier_type = ? AND identifier_value = ?
+		ON CONFLICT DO NOTHING`, into, identifierType, from); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM loop_muted_addresses
+		WHERE identifier_type = ? AND identifier_value = ?`, identifierType, from)
 	return err
 }

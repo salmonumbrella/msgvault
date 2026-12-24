@@ -235,9 +235,9 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.141.0**.
+it is separate from the binary release version. The current schema is **5.142.0**.
 
-Schema 5.141.0 adds [open-loop](#open-loops) routes to mute and unmute a conversation or sender and to list mutes.
+Schema 5.142.0 adds [open-loop](#open-loops) routes to mute and unmute a conversation or sender and to list mutes.
 
 Schema 5.138.0 returns `carddav_resource_ambiguous` with HTTP 409 when a person has more than one card in the address book you publish to.
 

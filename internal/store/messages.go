@@ -6616,6 +6616,9 @@ func (s *Store) AdoptLegacyParticipantIdentifier(
 			scopedValue, identifierType, legacyValue); err != nil {
 			return fmt.Errorf("migrate legacy participant identifier: %w", err)
 		}
+		if err := moveIdentifierMuteTx(ctx, tx, identifierType, legacyValue, scopedValue); err != nil {
+			return err
+		}
 		if err := s.bumpParticipantIdentifierRevision(ctx, tx); err != nil {
 			return err
 		}
