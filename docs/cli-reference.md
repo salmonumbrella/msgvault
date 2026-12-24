@@ -57,7 +57,7 @@ msgvault timeline --around msg:42 --conversation 7
 | `--date YYYY-MM-DD` | One local date. |
 | `--from`, `--to YYYY-MM-DD` | Inclusive local date range (at most 31 days); pass both together. |
 | `--days N` | Days ending today (1–31; default 2 when no other date bound is set). |
-| `--with <ref>` | One person's history: `person:<id>`, `participant:<id>`, email address, or name. With `--around`, keeps only entries involving them. If several people match, prints the candidates to stderr. |
+| `--with <ref>` | One person's history: `person:<id>`, `participant:<id>`, email address, or name. With `--around`, keeps only entries involving them, but not a cancelled or source-deleted event with no live copy, even if they were invited. If several people match, prints the candidates to stderr. |
 | `--around <ref>` | Anchor view around `msg:<id>`, `conv:<id>`, `evt:<id>[@occurrence]`, `YYYY-MM-DD`, or RFC3339 timestamp. If `--with` or `--conversation` leaves out what you name, it gets no row; `anchor` in `--json` still gives its reference and time. |
 | `--conversation <id>` | With `--around`, shows only that conversation's messages, one by one and however far apart. Without it, `--around` reaches 30 days each side. Each row names the people on that message, not necessarily its sender; open the message to see who sent it. An unknown ID shows nothing, with no error, and so does a chat the timeline doesn't index, such as a large quiet room or one set to [`cold`](configuration.md#conversation-archive-tiers). |
 | `--before N`, `--after N` | Conversations, each counted once per day, or messages with `--conversation`, to show before and after the anchor (0–50; default 5). Meetings, notes, and up to 50 others at the anchor's exact time are extra. |

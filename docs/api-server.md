@@ -39,7 +39,8 @@ linked transcripts, open loops, briefs, and daily notes.
   `evt:<id>[@occurrence]`, `YYYY-MM-DD`, or RFC3339), `before`/`after` (0–50,
   default 5), `conversation` (a positive ID), and `format` (`json` default, or
   `markdown`).
-- **Narrowing `around`**: `with` keeps entries involving that person, and
+- **Narrowing `around`**: `with` keeps entries involving that person, but not a
+  cancelled or source-deleted event with no live copy, even if they were invited.
   `conversation` returns only that conversation's messages, one entry each. Each
   entry names the people on that message, not necessarily its sender; open the
   message to see who sent it. An unknown conversation ID returns no entries and no
@@ -47,9 +48,10 @@ linked transcripts, open loops, briefs, and daily notes.
   or one set to [`cold`](configuration.md#conversation-archive-tiers). You can use
   both parameters. If they leave out what `around` names, it gets no entry, but
   `anchor` still gives its reference and time.
-  Items at the anchor's exact time don't count toward `before` or `after`; at most 50
-  conversations or messages at that time are returned, and `truncated` is set
-  when there are more. `conversation` without `around` returns `400`.
+  Items at the anchor's exact time don't count toward `before` or `after`; besides
+  the anchor's own entry, at most 50 conversations or messages at that time are
+  returned, and `truncated` is set when there are more. `conversation`
+  without `around` returns `400`.
 - **Ambiguity**: when `with` matches multiple saved people or participants, the
   endpoint returns `409 Conflict` (`ambiguous_reference`) with bounded
   `candidates`.
