@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,7 +22,6 @@ import (
 	"go.kenn.io/msgvault/internal/rederive"
 	"go.kenn.io/msgvault/internal/remoteimage"
 	"go.kenn.io/msgvault/internal/store"
-	"go.kenn.io/msgvault/internal/textutil"
 )
 
 const defaultMaxEMLMessageBytes int64 = 128 << 20
@@ -452,6 +452,8 @@ func (d *directorySaver) save(ctx context.Context, filename string, raw []byte, 
 			return outcome, nil, err
 		}
 	}
+	// Keep the original file hash for compatibility with earlier imports.
+	raw = bytes.TrimPrefix(raw, []byte("\ufeff"))
 	if repair {
 		fileErr = repairSavedMessage(ctx, d.st, d.sourceID, d.opts.AttachmentsDir, messageID, raw, d.log, d.opts.RemoteImages)
 		if fileErr == nil {
@@ -492,7 +494,7 @@ func readEMLFile(path string, maxBytes int64) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(textutil.WithoutUTF8BOM(file), maxBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}

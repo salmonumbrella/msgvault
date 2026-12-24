@@ -2,7 +2,9 @@ package importer
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -733,11 +735,20 @@ func TestImportOtherPathLeavesFailure(t *testing.T) {
 	}
 }
 
-func TestReadEMLFileLeadingUTF8BOM(t *testing.T) {
-	const raw = "From: Alice <alice@example.com>\r\nSubject: One\r\n\r\n\ufeffBody\r\n"
-	path := filepath.Join(t.TempDir(), "one.eml")
-	require.NoError(t, os.WriteFile(path, []byte("\ufeff"+raw), 0o600))
-	got, err := readEMLFile(path, defaultMaxEMLMessageBytes)
+func TestImportEMLDirLeadingUTF8BOM(t *testing.T) {
+	st, tmp := openTestStore(t)
+	root := filepath.Join(tmp, "Inbox.mailbox")
+	require.NoError(t, os.MkdirAll(root, 0o700))
+	raw := []byte("\ufeffFrom: Alice <alice@example.com>\r\nSubject: One\r\n\r\nBody\r\n")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "one.eml"), raw, 0o600))
+
+	_, err := ImportEMLDir(t.Context(), st, root, EMLImportOptions{Identifier: "me@example.com", NoResume: true})
 	require.NoError(t, err)
-	assert.Equal(t, raw, string(got))
+
+	var id, sender string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `
+		SELECT m.source_message_id, p.display_name
+		FROM messages m JOIN participants p ON p.id = m.sender_id`).Scan(&id, &sender))
+	assert.Equal(t, "Alice", sender)
+	assert.Equal(t, fmt.Sprintf("eml-%x", sha256.Sum256(raw)), id)
 }
