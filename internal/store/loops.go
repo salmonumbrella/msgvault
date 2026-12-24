@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -671,14 +672,7 @@ func (s *Store) loopParticipants(ctx context.Context, candidates []ActivityCandi
 // or Android WhatsApp media types. Missing originals supply no evidence.
 // Decompression and parse failures mark the original unreadable.
 func (s *Store) LoopOriginalEvidenceContext(ctx context.Context, messageID int64) (signals mime.AutomationSignals, hasFileAttachment bool, unreadable bool, err error) {
-	var raw []byte
-	var compression sql.NullString
-	var format string
-	err = s.db.QueryRowContext(ctx, `SELECT raw_data, compression, raw_format
-		FROM message_raw WHERE message_id = ?`, messageID).Scan(&raw, &compression, &format)
-	if err == nil {
-		raw, err = decodeMessageRaw(raw, compression)
-	}
+	raw, format, err := s.getMessageRawWithFormat(ctx, messageID)
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, ErrInvalidMessageRaw) {
 		return mime.AutomationSignals{}, false, errors.Is(err, ErrInvalidMessageRaw), nil
 	}
@@ -689,14 +683,15 @@ func (s *Store) LoopOriginalEvidenceContext(ctx context.Context, messageID int64
 	case "whatsapp_json":
 		var record struct {
 			MessageType int `json:"message_type"`
+			LegacyType  int `json:"MessageType"`
 		}
 		if err := json.Unmarshal(raw, &record); err != nil {
 			return mime.AutomationSignals{}, false, true, nil //nolint:nilerr // Count unreadable originals.
 		}
 		// Android records photos, audio (including voice notes), and videos
 		// even when the backup omits the file.
-		switch record.MessageType {
-		case 1, 2, 3:
+		switch cmp.Or(record.MessageType, record.LegacyType) {
+		case 1, 2, 3, 42, 43, 81, 82:
 			hasFileAttachment = true
 		}
 		return mime.AutomationSignals{}, hasFileAttachment, false, nil

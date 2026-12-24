@@ -2348,17 +2348,22 @@ func (s *Store) GetMessageRaw(messageID int64) ([]byte, error) {
 
 // GetMessageRawContext retrieves raw MIME using the caller's request context.
 func (s *Store) GetMessageRawContext(ctx context.Context, messageID int64) ([]byte, error) {
+	raw, _, err := s.getMessageRawWithFormat(ctx, messageID)
+	return raw, err
+}
+
+func (s *Store) getMessageRawWithFormat(ctx context.Context, messageID int64) ([]byte, string, error) {
 	var compressed []byte
 	var compression sql.NullString
-
+	var format string
 	err := s.db.QueryRowContext(ctx, s.Rebind(`
-		SELECT raw_data, compression FROM message_raw WHERE message_id = ?
-	`), messageID).Scan(&compressed, &compression)
+		SELECT raw_data, compression, raw_format FROM message_raw WHERE message_id = ?
+	`), messageID).Scan(&compressed, &compression, &format)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-
-	return decodeMessageRaw(compressed, compression)
+	raw, err := decodeMessageRaw(compressed, compression)
+	return raw, format, err
 }
 
 // GetMessageRawsContext decodes each selected raw message once; missing or invalid data is omitted.

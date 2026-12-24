@@ -277,13 +277,18 @@ func TestImportMissingMediaReply(t *testing.T) {
 	for _, tc := range []struct {
 		name                   string
 		messageType, wantLoops int
-		omitMedia              bool
+		omitMedia, legacy      bool
 	}{
-		{"voice note", 2, 0, false},
-		{"voice note without media row", 2, 0, true},
-		{"photo", 1, 0, false},
-		{"video", 3, 0, false},
-		{"location", 5, 1, false},
+		{name: "voice note", messageType: 2},
+		{name: "voice note without media row", messageType: 2, omitMedia: true},
+		{name: "photo", messageType: 1},
+		{name: "video", messageType: 3},
+		{name: "view-once photo", messageType: 42},
+		{name: "view-once video", messageType: 43},
+		{name: "video note", messageType: 81},
+		{name: "view-once voice note", messageType: 82},
+		{name: "legacy photo", messageType: 1, legacy: true},
+		{name: "location", messageType: 5, wantLoops: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := testutil.NewTestStore(t)
@@ -293,12 +298,15 @@ func TestImportMissingMediaReply(t *testing.T) {
 			require.NoError(t, err)
 			require.Zero(t, summary.Errors)
 			require.NoError(t, st.AddAccountIdentity(summary.SourceID, opts.Phone, "manual"))
+			var id int64
+			require.NoError(t, st.DB().QueryRowContext(t.Context(),
+				"SELECT id FROM messages WHERE source_message_id = 'reply'").Scan(&id))
+			if tc.legacy {
+				require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(`{"MessageType":1}`), "whatsapp_json"))
+			}
 			if tc.messageType == 2 && !tc.omitMedia {
 				// Simulate an archive that previously classified the voice note as empty.
 				const previous = 6<<20 | preprocess.LoopEvidenceTextVersion<<10 | mime.AutomationEvidenceVersion
-				var id int64
-				require.NoError(t, st.DB().QueryRowContext(t.Context(),
-					"SELECT id FROM messages WHERE source_message_id = 'reply'").Scan(&id))
 				_, token, _, err := st.LoopMessageEvidenceContext(t.Context(), id, previous)
 				require.NoError(t, err)
 				require.NoError(t, st.SaveLoopMessageEvidenceContext(t.Context(), id, previous, token, store.LoopMessageEvidence{Empty: true}))
