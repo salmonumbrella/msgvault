@@ -4405,9 +4405,10 @@ to `/api/v1/auth/token/<email>`, and saves it through the daemon's configured
 token backend. Each side uses credential commands when configured, or
 `~/.msgvault/tokens/<email>.json` otherwise. By default, it also posts account
 metadata to `/api/v1/accounts` to enable a daily Gmail sync. Scheduled daily
-syncs work only after the server has completed a full sync of the account. If it
-never has, run `msgvault sync-full <email>` on the server. Pass `--upload-only`
-if you only want to store the token, such as for Calendar-only access.
+syncs work only after the server has completed a full sync of the account
+without `--limit`, `--query`, `--after`, or `--before`. If it never has, run
+`msgvault sync-full <email>` on the server. Pass `--upload-only` if you only
+want to store the token, such as for Calendar-only access.
 
 ---
 

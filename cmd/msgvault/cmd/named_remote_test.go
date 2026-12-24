@@ -153,7 +153,7 @@ allow_insecure = true
 	require.NoError(err)
 	require.NoError(cfg.SelectRemote("work"))
 	require.NoError(os.MkdirAll(cfg.TokensDir(), 0o700))
-	require.NoError(fileutil.SecureWriteFile(filepath.Join(cfg.TokensDir(), "account@example.test.json"), []byte(`{"access_token":"synthetic-access-token","refresh_token":"synthetic-refresh-token"}`), 0o600))
+	require.NoError(fileutil.SecureWriteFile(filepath.Join(cfg.TokensDir(), "account@example.test.json"), []byte(`{"access_token":"synthetic-access-token"}`), 0o600))
 
 	command := &cobra.Command{}
 	command.Flags().String("api-key", "", "")
@@ -168,7 +168,7 @@ allow_insecure = true
 	require.True(found, "expected a curl command for later syncs")
 	assert.Contains(beforeCurl, "If the server has never completed a full sync of this account, run this on the server:")
 	assert.Contains(beforeCurl, "msgvault sync-full account@example.test")
-	assert.Contains(beforeCurl, "Scheduled daily syncs work only after that first full sync.")
+	assert.Contains(beforeCurl, "Scheduled daily syncs work only after a full sync without --limit, --query, --after, or --before.")
 
 	assert.Empty(received["environment"], "the environment's server receives nothing under --remote")
 	assert.Equal([]string{"work-remote-key", "work-remote-key"}, received["work"], "token upload and account registration")
