@@ -750,6 +750,18 @@ func TestBackupFreezeHoldsNewAPIReadsUntilEndOrWatchdog(t *testing.T) {
 		assert.Equal("operation_in_progress", delegatedErr.Error)
 		assert.Equal("another operation is running", delegatedErr.Message, "delegated error omits internal freeze label")
 
+		// Saved grants can change the archive, even though they bypass sync.
+		for _, req := range []*http.Request{
+			loopbackRequest(t.Context(), agentTokensPath, []byte(`{"persist":true}`)),
+			httptest.NewRequestWithContext(t.Context(), http.MethodDelete, agentTokensPath+"/test", nil),
+		} {
+			req.Header.Set("X-Api-Key", apiKey)
+			resp := httptest.NewRecorder()
+			srv.Router().ServeHTTP(resp, req)
+			assert.Equal(http.StatusServiceUnavailable, resp.Code, "%s %s: %s", req.Method, req.URL.Path, resp.Body.String())
+			assert.Contains(resp.Body.String(), "backup freeze")
+		}
+
 		// Watchdog expiry also unfreezes API reads.
 		synctest.Sleep(backupFreezeWatchdogTimeout)
 		afterWatchdogReq := loopbackRequest(t.Context(), queryEndpointPath, []byte(`{"sql":"SELECT 1"}`))

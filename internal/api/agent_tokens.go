@@ -18,10 +18,6 @@ import (
 )
 
 // agentTokensPath is the base path for all agent-token management routes.
-// It is used by operationGateExemptPaths to exempt both the collection
-// endpoint (POST/GET /api/v1/agent-tokens) and the member endpoint
-// (DELETE /api/v1/agent-tokens/{id}) from the generic mutation gate.
-// Revocation must remain available during sync, including for saved grants.
 const agentTokensPath = "/api/v1/agent-tokens" //nolint:gosec // endpoint path, not a credential
 
 // agentGrantSourceResolver is the narrow interface on s.store needed by

@@ -424,12 +424,8 @@ func TestAgentTokenSecretNotInListResponse(t *testing.T) {
 	assert.NotContains(w2.Body.String(), issueResp.Secret, "secret must not appear in list response")
 }
 
-// TestAgentTokenRoutesExemptFromOperationGate proves the P1 fix: revoke and
-// issue succeed with a 204/201 while the operation gate is held by another
-// operation. This is the kill-switch invariant: a leaked agent token can be
-// revoked even during a multi-hour sync or import, and the revoked grant is
-// gone immediately.
-func TestAgentTokenRoutesExemptFromOperationGate(t *testing.T) {
+// A leaked token must remain revocable during a long sync or import.
+func TestAgentTokenRoutesAvailableDuringSync(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	gate := NewSerialOperationGate()
