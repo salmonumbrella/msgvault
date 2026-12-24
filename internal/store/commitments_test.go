@@ -2,9 +2,13 @@ package store_test
 
 import (
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/peoplesweep"
+	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
 func TestReserveCommitmentBudgetCountsTheRestOfTheRun(t *testing.T) {
@@ -41,4 +45,38 @@ func TestReserveCommitmentBudgetCountsTheRestOfTheRun(t *testing.T) {
 	err = reserve(f.personID+1, twoPerDay)
 	require.ErrorIs(err, peoplesweep.ErrBudgetExceeded)
 	require.NotErrorIs(err, peoplesweep.ErrPersonBudgetExceeded)
+}
+
+func TestSaveCommitmentReadsLocksBody(t *testing.T) {
+	f := storetest.New(t)
+	if !f.Store.IsPostgreSQL() {
+		t.Skip("PostgreSQL row locks")
+	}
+	require := require.New(t)
+	ctx := t.Context()
+	const body = "I'll call."
+	id := f.PersistEmail(storetest.EmailSpec{Thread: "call", From: "alex@example.test",
+		To: []string{"me@example.test"}, Body: body, SentAt: time.Now()})
+	// Pause the save at the insert, after it has checked the body hash.
+	blocker, err := f.Store.DB().BeginTx(ctx, nil)
+	require.NoError(err)
+	defer func() { _ = blocker.Rollback() }()
+	_, err = blocker.ExecContext(ctx, `LOCK TABLE message_commitments IN SHARE MODE`)
+	require.NoError(err)
+	done := make(chan error, 1)
+	go func() {
+		done <- f.Store.SaveCommitmentReads(ctx, []peoplesweep.CommitmentRead{{
+			MessageID: id, BodySHA256: store.CommitmentBodyHash(body),
+			Promises: []peoplesweep.CommitmentPromise{{Quote: body}},
+		}})
+	}()
+	waitForPostgreSQLLockWait(t, f.Store, "%INSERT INTO message_commitments%")
+	// A body edit needs this same row lock.
+	_, lockErr := blocker.ExecContext(ctx, `SELECT message_id FROM message_bodies
+		WHERE message_id = $1 FOR NO KEY UPDATE NOWAIT`, id)
+	require.NoError(blocker.Rollback())
+	require.NoError(<-done)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(lockErr, &pgErr)
+	require.Equal("55P03", pgErr.Code)
 }

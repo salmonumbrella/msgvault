@@ -157,15 +157,14 @@ func (s *Store) hydrateCommitments(ctx context.Context, rows []CommitmentMessage
 func (s *Store) SaveCommitmentReads(ctx context.Context, reads []peoplesweep.CommitmentRead) error {
 	return s.withSourceMaintenanceGateContext(ctx, func(tx *loggedTx) error {
 		for _, read := range reads {
-			var body sql.NullString
-			err := tx.QueryRowContext(ctx, `SELECT body_text FROM message_bodies WHERE message_id = ?`, read.MessageID).Scan(&body)
+			body, err := s.lockCommitmentBodyTx(ctx, tx, read.MessageID)
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
 			if err != nil {
 				return fmt.Errorf("check commitment message %d: %w", read.MessageID, err)
 			}
-			if CommitmentBodyHash(body.String) != read.BodySHA256 {
+			if CommitmentBodyHash(body) != read.BodySHA256 {
 				continue
 			}
 			if err := savePromisesTx(ctx, tx, read.MessageID, read.Promises); err != nil {
@@ -291,8 +290,7 @@ func (s *Store) copyCommitmentsTx(ctx context.Context, tx *loggedTx, from, into 
 	if err != nil {
 		return err
 	}
-	var body sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT body_text FROM message_bodies WHERE message_id = ?`+s.dialect.SelectForUpdate(), into).Scan(&body)
+	body, err := s.lockCommitmentBodyTx(ctx, tx, into)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -303,7 +301,7 @@ func (s *Store) copyCommitmentsTx(ctx context.Context, tx *loggedTx, from, into 
 	if err := json.Unmarshal([]byte(encoded), &promises); err != nil {
 		return err
 	}
-	text := []rune(body.String)
+	text := []rune(body)
 	matching := promises[:0]
 	for _, p := range promises {
 		if p.Start >= 0 && p.Start < p.End && p.End <= int64(len(text)) && string(text[p.Start:p.End]) == p.Quote {
@@ -336,4 +334,13 @@ func savePromisesTx(ctx context.Context, tx *loggedTx, id int64, promises []peop
 		return fmt.Errorf("save promises of message %d: %w", id, err)
 	}
 	return nil
+}
+
+// Hold the body stable through the citation write. A later edit then
+// invalidates the saved reading even if this is the first one.
+func (s *Store) lockCommitmentBodyTx(ctx context.Context, tx *loggedTx, id int64) (string, error) {
+	var body sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT body_text FROM message_bodies WHERE message_id = ?`+
+		s.dialect.SelectForUpdate(), id).Scan(&body)
+	return body.String, err
 }
