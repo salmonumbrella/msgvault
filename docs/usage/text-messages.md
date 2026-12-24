@@ -500,7 +500,7 @@ saves the reaction under the name alone, so a partial export can leave out the
 person's number or address. Importing a fuller export later does not change the
 sender of a saved reaction. In the import summary, `Reactions` counts every
 reaction read, including ones already archived, and `Reactions skipped` counts
-lines msgvault could not read. Reactions are saved in the archive, but no view
+lines msgvault did not import. Reactions are saved in the archive, but no view
 shows them yet.
 
 ### Flags
@@ -531,7 +531,8 @@ was unsent or deleted from that date, a blank cell, or a missing row.
 
 Importing again adds new reactions to messages you already archived and removes
 none. If someone changed their reaction between exports, the message keeps both.
-msgvault ignores lines that say a reaction was removed.
+A line that says a reaction was removed counts under `Reactions skipped`, and the
+saved reaction stays.
 
 If several messages share the same chat, send time, direction, sender, and
 service, msgvault uses the other exported fields to tell them apart. When
