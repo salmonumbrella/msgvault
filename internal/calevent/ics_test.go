@@ -506,6 +506,13 @@ func TestParseICSCustomizedZone(t *testing.T) {
 		require.Len(t, components, 1)
 		assert.Equal(t, "2027-03-16T14:00:00Z", components[0].Event.Start.Format(time.RFC3339))
 	})
+	t.Run("last Friday", func(t *testing.T) {
+		text := strings.NewReplacer("2SU", "-1FR", "20270706", "20270327").Replace(base)
+		components, err := ParseICS([]byte(text), "", "")
+		require.NoError(t, err)
+		require.Len(t, components, 1)
+		assert.Equal(t, "2027-03-27T13:00:00Z", components[0].Event.Start.Format(time.RFC3339))
+	})
 	for _, tc := range []struct{ name, old, replacement string }{
 		{"RDATE", "END:STANDARD", "RDATE:20261101T020000\r\nEND:STANDARD"},
 		{"EXDATE", "END:DAYLIGHT", "EXDATE:20270314T020000\r\nEND:DAYLIGHT"},

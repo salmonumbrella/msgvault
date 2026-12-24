@@ -2982,11 +2982,12 @@ did not. Floating times use the calendar's `X-WR-TIMEZONE` when present, or UTC
 otherwise. If an event uses a time zone that only the file defines, such as
 Outlook's "Customized Time Zone", it imports when that zone has a fixed UTC
 offset or uses the yearly daylight saving rules Outlook writes; any other
-definition stops the import with an "unknown time zone" error. For these daylight
-saving rules, both clock changes must fall in February through November. Before
-1970, times within 24 hours after a clock change can be an hour off. The daemon
-reads the file locally, and importing files through a remote daemon is
-unavailable.
+definition stops the import with an "unknown time zone" error. The event's stored
+time zone is the rule itself in POSIX form, such as `<+0100>-01:00`, instead of
+a zone name. For these daylight saving rules, both clock changes must fall in
+February through November. Before 1970, times within 24 hours after a clock
+change can be an hour off. The daemon reads the file locally, and importing
+files through a remote daemon is unavailable.
 
 Files with `METHOD:ADD` are rejected as unsupported.
 
