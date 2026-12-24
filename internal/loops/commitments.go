@@ -91,7 +91,7 @@ func (reader *storeReader) listCommitments(opts Options, now time.Time) ([]Commi
 	}
 	today := now.Format(time.DateOnly)
 	var kept []Commitment
-	for m, err := range reader.st.CommitmentMessagesContext(reader.ctx, store.CommitmentQuery{Now: now}) {
+	for m, err := range reader.st.CommitmentMessagesContext(reader.ctx, store.CommitmentQuery{Now: now, Since: now.Add(-window)}) {
 		if err != nil {
 			return kept, err
 		}

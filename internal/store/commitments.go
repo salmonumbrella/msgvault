@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -15,11 +13,9 @@ import (
 	"go.kenn.io/msgvault/internal/peoplesweep"
 )
 
-// CommitmentQuery selects unread messages or, with neither MessageIDs nor
-// Since, messages with open promises.
+// CommitmentQuery selects unread messages or, with Now set, open promises.
 type CommitmentQuery struct {
-	// Since selects messages sent or due within the window that no sweep has read
-	// since their text last changed.
+	// Since limits selection to messages sent or due within the window.
 	Since time.Time
 	// MessageIDs selects those of these messages that are still unread.
 	MessageIDs []int64
@@ -72,7 +68,7 @@ func (s *Store) commitmentRows(ctx context.Context, q CommitmentQuery) ([]Commit
 	sent := s.loopTimeKey("m.sent_at")
 	var query string
 	var args []any
-	if unread := len(q.MessageIDs) > 0 || !q.Since.IsZero(); unread {
+	if q.Now.IsZero() {
 		selected := sent + ` >= ` + s.loopTimeKey("?")
 		if len(q.MessageIDs) > 0 {
 			var marks string
@@ -95,11 +91,12 @@ func (s *Store) commitmentRows(ctx context.Context, q CommitmentQuery) ([]Commit
 			JOIN conversations c ON c.id = m.conversation_id
 			JOIN sources src ON src.id = m.source_id
 			LEFT JOIN commitment_decisions d ON d.message_id = m.id
-			WHERE mc.promises <> '[]' AND c.conversation_type IN ('email_thread', 'direct_chat')
+			WHERE mc.promises <> '[]' AND (` + sent + ` > ` + s.loopTimeKey("?") + ` OR mc.last_due_on > ?)
+				AND c.conversation_type IN ('email_thread', 'direct_chat')
 				AND (d.message_id IS NULL OR (d.state = 'snoozed' AND ` + s.loopTimeKey("d.snoozed_until") + ` <= ` + s.loopTimeKey("?") + `))
 				AND ` + live + `
 			ORDER BY ` + sent + `, m.id`
-		args = append(args, s.dialect.TimestampParam(q.Now))
+		args = append(args, s.dialect.TimestampParam(q.Since), q.Since.Format(time.DateOnly), s.dialect.TimestampParam(q.Now))
 	}
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -178,8 +175,7 @@ func (s *Store) SaveCommitmentReads(ctx context.Context, reads []peoplesweep.Com
 
 // CommitmentBodyHash identifies the exact text a sweep read.
 func CommitmentBodyHash(body string) string {
-	digest := sha256.Sum256([]byte(body))
-	return hex.EncodeToString(digest[:])
+	return sweepSHA256(body)
 }
 
 // SetCommitmentDecisionContext marks a message's promises done, snoozed, or

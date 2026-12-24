@@ -392,13 +392,20 @@ func TestListOrdersOverdueFirstAndDropsExpiredPromises(t *testing.T) {
 		}))
 		return id
 	}
-	save(ago(91*day), "")
+	save(ago(90*day), "")
 	save(ago(200*day), "2026-07-01")
 	longDue := save(ago(120*day), "2026-12-01")
 	undated := save(ago(80*day), "")
 	overdue := save(ago(5*day), "2026-10-18")
 	today := save(ago(4*day), "2026-10-19")
 	assert.Equal([]int64{overdue, longDue, undated, today}, s.listed(0))
+
+	var candidates []int64
+	for m, err := range s.f.Store.CommitmentMessagesContext(t.Context(), store.CommitmentQuery{Now: now, Since: ago(90 * day)}) {
+		require.NoError(err)
+		candidates = append(candidates, m.ID)
+	}
+	assert.Equal([]int64{longDue, undated, overdue, today}, candidates)
 
 	limited := list(t, s.f, loops.Options{Limit: 2})
 	assert.Len(limited.Commitments, 2)
