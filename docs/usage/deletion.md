@@ -30,7 +30,7 @@ msgvault stage-delete 'from:newsletter@example.com before:2024-01-01'
 msgvault show-deletion BATCH_ID
 ```
 
-Both commands print the total size, the first and last dates, up to ten top senders, and up to three sample subjects of the messages that can be staged. Check the senders for anyone whose mail you want to keep. `show-deletion` prints the same summary for the saved batch.
+Both commands print the total size, the first and last dates, up to ten top senders, and up to three sample subjects of the messages that can be staged. A sender with only a few messages may not make that list, so run the same query with `msgvault search` and page through every match with `--offset` before you stage. To keep someone's mail, add an exclusion such as `-from:friend@example.com` to the query. `show-deletion` prints the same summary for the saved batch.
 
 CLI query staging uses the same search language as `msgvault search` and matches active messages only. If a query hits items that this staging path cannot delete, such as chats, meetings, or mail from IMAP or file imports, msgvault reports and skips them. The remaining targets must belong to one source. When several accounts match, narrow the query with `--source-id`:
 
