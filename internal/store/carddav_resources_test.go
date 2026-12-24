@@ -1914,3 +1914,32 @@ func TestCardDAVPublishedCardAfterOtherAccountMove(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, conflict)
 }
+
+func TestCountCardDAVNationalPhones(t *testing.T) {
+	ctx := t.Context()
+	st, account, book := newCardDAVResourceStore(t)
+	person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{
+		Name: "Alex Example", Emails: []store.PersonCreateContact{{Value: "alex@example.test"}},
+	})
+	require.NoError(t, err)
+	card := remoteResource(book.CanonicalURL+"alex.vcf", "alex", "Alex Example", "alex@example.test", "one")
+	card.Phones = []string{"020 7946 0018", "0412 345 678", "+1 202 555 0123"}
+	card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte(
+		"TEL:020 7946 0018\r\nTEL;VALUE=uri:tel:0412-345-678;ext=5\r\nTEL:+1 202 555 0123\r\nEND:VCARD"), 1)
+	applyParticipantBindingCards(t, st, account, book, card)
+	mapping, err := st.GetCardDAVResourceContext(ctx, book.ID, card.Href)
+	require.NoError(t, err)
+	require.Equal(t, &person.ID, mapping.PersonID)
+	count, err := st.CountCardDAVNationalPhonesContext(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 2, count)
+
+	// A remote deletion can leave the old card in place until a conflict is resolved.
+	capture := conflictCapture(mapping)
+	capture.RemoteTombstone, capture.RemoteBody, capture.RemoteETag = true, nil, ""
+	_, err = st.RecordCardDAVConflictContext(ctx, capture)
+	require.NoError(t, err)
+	count, err = st.CountCardDAVNationalPhonesContext(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+}

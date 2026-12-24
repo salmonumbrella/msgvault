@@ -2551,24 +2551,43 @@ func (s *Store) GetCardDAVResourceForPersonContext(
 	return findCardDAVResourceForPersonTx(ctx, s.db, bookID, personID, "")
 }
 
-// CountCardDAVNationalPhonesContext checks original values because normalization
-// can hide a leading zero by adding a US country code.
+// CountCardDAVNationalPhonesContext reads the cards because matching an existing
+// person does not necessarily import the card's phone numbers into their profile.
 func (s *Store) CountCardDAVNationalPhonesContext(ctx context.Context) (int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT original_value FROM person_contact_points
-		WHERE source = ? AND address_kind = ? AND active_until IS NULL AND superseded_at IS NULL`,
-		ProvenanceCardDAVImport, ContactAddressPhone)
+	rows, err := s.db.QueryContext(ctx, `SELECT r.remote_body FROM carddav_resources r
+		JOIN carddav_address_books b ON b.id = r.address_book_id
+		WHERE b.is_subscribed = TRUE AND NOT EXISTS (
+			SELECT 1 FROM carddav_conflicts c
+			WHERE c.address_book_id = r.address_book_id AND c.href = r.href
+			AND c.status = 'unresolved' AND c.remote_tombstone = TRUE
+		)`)
 	if err != nil {
-		return 0, fmt.Errorf("list CardDAV phones: %w", err)
+		return 0, fmt.Errorf("list CardDAV cards for phone count: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	count := 0
 	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return 0, fmt.Errorf("scan CardDAV phone: %w", err)
+		var body []byte
+		if err := rows.Scan(&body); err != nil {
+			return 0, fmt.Errorf("scan CardDAV card for phone count: %w", err)
 		}
-		if textimport.HasTrunkZero(raw) {
-			count++
+		envelope, err := vcard.ParseResourceEnvelope(body)
+		if err != nil {
+			continue
+		}
+		for _, occurrence := range envelope.PropertyTree {
+			property := occurrence.Property
+			if !strings.EqualFold(property.Name, "TEL") {
+				continue
+			}
+			property.RawValue, err = vcard.DecodeLegacyRawValue(property)
+			if err != nil {
+				continue
+			}
+			value, _, err := vcard.ContactPointValue(envelope.RenderMetadata.StoredVersion, property)
+			if err == nil && textimport.HasTrunkZero(vcard.TelephoneNumber(value)) {
+				count++
+			}
 		}
 	}
 	return count, rows.Err()
