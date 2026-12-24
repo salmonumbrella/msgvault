@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/msgvault/internal/textimport"
 	"go.kenn.io/msgvault/internal/vcard"
 )
 
@@ -2458,6 +2459,29 @@ func (s *Store) GetCardDAVResourceForPersonContext(
 	ctx context.Context, bookID, personID int64,
 ) (*CardDAVResource, error) {
 	return findCardDAVResourceForPersonTx(ctx, s.db, bookID, personID, "")
+}
+
+// CountCardDAVNationalPhonesContext checks original values because normalization
+// can hide a leading zero by adding a US country code.
+func (s *Store) CountCardDAVNationalPhonesContext(ctx context.Context) (int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT original_value FROM person_contact_points
+		WHERE source = ? AND address_kind = ? AND active_until IS NULL AND superseded_at IS NULL`,
+		ProvenanceCardDAVImport, ContactAddressPhone)
+	if err != nil {
+		return 0, fmt.Errorf("list CardDAV phones: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	count := 0
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return 0, fmt.Errorf("scan CardDAV phone: %w", err)
+		}
+		if textimport.HasTrunkZero(raw) {
+			count++
+		}
+	}
+	return count, rows.Err()
 }
 
 func (s *Store) ListCardDAVResourcesContext(

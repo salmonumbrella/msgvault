@@ -10,6 +10,8 @@ export interface SyncResult {
   books: number;
   connections?: ConnectionSyncOutcome[];
   created: number;
+  /** Active CardDAV phone numbers with a national prefix of zero archive-wide at this run. */
+  national_phones?: number;
   removed: number;
   status?: SyncResultStatus;
   updated: number;

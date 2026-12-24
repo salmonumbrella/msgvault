@@ -419,6 +419,11 @@ To pull changes and reconcile existing publications, run:
 msgvault sync-carddav
 ```
 
+If any synced phone numbers start with a national zero, the command prints
+how many can't match messages. The count covers all connections, even when
+you sync just one or no cards change. Add the country code in your address
+book (for example, replace `020 7946 0958` with `+44 20 7946 0958`) and sync again.
+
 An unqualified sync runs every configured, enabled connection. To sync one
 connection, including a disabled connection for manual repair, run
 `msgvault sync-carddav --connection work`. Add `--full` for a full address-book

@@ -18387,6 +18387,10 @@ components:
         created:
           format: int64
           type: integer
+        national_phones:
+          description: Active CardDAV phone numbers with a national prefix of zero archive-wide at this run.
+          format: int64
+          type: integer
         removed:
           format: int64
           type: integer

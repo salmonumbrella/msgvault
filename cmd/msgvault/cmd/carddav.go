@@ -210,6 +210,10 @@ func newSyncCardDAVCmd() *cobra.Command {
 		if resp.JSON200.BindingConflicts != nil && *resp.JSON200.BindingConflicts > 0 {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%d CardDAV binding conflicts archive-wide at this run. Run msgvault carddav bind-participants --dry-run for details.\n", *resp.JSON200.BindingConflicts)
 		}
+		if count := resp.JSON200.NationalPhones; count != nil && *count > 0 {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%d synced phone %s with 0 and can't match messages. Add the country code in your address book.\n",
+				*count, plural(*count, "number starts", "numbers start"))
+		}
 		if resp.JSON200.Status != nil && *resp.JSON200.Status != "succeeded" {
 			for _, outcome := range resp.JSON200.Connections {
 				if outcome.Status != "succeeded" {

@@ -56,6 +56,7 @@ type SyncResult struct {
 	Created          int                     `json:"created"`
 	Updated          int                     `json:"updated"`
 	Removed          int                     `json:"removed"`
+	NationalPhones   *int                    `json:"national_phones,omitempty" doc:"Active CardDAV phone numbers with a national prefix of zero archive-wide at this run."`
 	BindingConflicts *int                    `json:"binding_conflicts,omitempty" doc:"CardDAV binding conflicts archive-wide at this run."`
 	Status           string                  `json:"status,omitempty" enum:"succeeded,partial,failed"`
 	Connections      []ConnectionSyncOutcome `json:"connections,omitempty"`
@@ -123,6 +124,9 @@ func (s *Service) Sync(ctx context.Context, options SyncOptions) (result SyncRes
 	defer cancel()
 	if preview, previewErr := s.store.ReconcileCardDAVParticipantBindingsContext(previewCtx, store.CardDAVParticipantBindingOptions{DryRun: true}); previewErr == nil {
 		result.BindingConflicts = &preview.Conflicts
+	}
+	if count, countErr := s.store.CountCardDAVNationalPhonesContext(previewCtx); countErr == nil {
+		result.NationalPhones = &count
 	}
 	return result, err
 }
