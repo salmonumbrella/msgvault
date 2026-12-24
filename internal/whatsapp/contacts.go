@@ -15,8 +15,9 @@ import (
 // for any phone numbers that match existing participants in the store.
 // Only updates existing participants — does not create new ones.
 // Returns the number of existing participants whose names were updated.
-func ImportContacts(ctx context.Context, s *store.Store, vcfPath string) (matched, total int, err error) {
+func ImportContacts(ctx context.Context, s *store.Store, vcfPath string, skipped *[]vcard.SkippedCard) (matched, total int, err error) {
 	contacts, err := vcard.ParseFileWithOptions(vcfPath, vcard.ParseFileOptions{
+		Skipped:        skipped,
 		NormalizePhone: normalizeWhatsAppVCardPhone,
 	})
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -2006,7 +2007,9 @@ func TestImporterContactsFillOnlyEmptyNames(t *testing.T) {
 		{"Phone Friend & CSV Friend", "2024-06-01 12:01:00", "", "", "iMessage", "Incoming", "friend@example.test", "CSV Friend", "", "", "", "email", "", ""},
 	})
 	contacts := filepath.Join(t.TempDir(), "contacts.vcf")
-	require.NoError(os.WriteFile(contacts, []byte("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Contact Phone\r\nTEL:+15550000002\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nFN:Contact Email\r\nEMAIL:friend@example.test\r\nEND:VCARD\r\n"), 0o600))
+	require.NoError(os.WriteFile(contacts, []byte("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Contact Phone\r\nTEL:+15550000002\r\nEND:VCARD\r\n"+
+		"BEGIN:VCARD\r\nBROKEN\r\nFN:Old Contact\r\nEND:VCARD\r\n"+
+		"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Contact Email\r\nEMAIL:friend@example.test\r\nEND:VCARD\r\n"), 0o600))
 
 	summary, err := NewImporter(st, Options{
 		Owner: "+15550000001", Timezone: "UTC", ContactsPath: contacts,
@@ -2014,6 +2017,8 @@ func TestImporterContactsFillOnlyEmptyNames(t *testing.T) {
 	require.NoError(err)
 	assert.Equal(1, summary.ContactsMatched)
 	assert.Equal(2, summary.ContactsTotal)
+	require.Len(summary.ContactsSkipped, 1)
+	assert.Equal("Old Contact", summary.ContactsSkipped[0].FullName)
 
 	rows, err := st.DB().QueryContext(t.Context(), `
 		SELECT COALESCE(phone_number, ''), COALESCE(email_address, ''), COALESCE(display_name, '')
@@ -2061,9 +2066,14 @@ func TestImporterCountsMatchedContactsOnce(t *testing.T) {
 func TestImporterContactsLeaveSharedPhoneUnnamed(t *testing.T) {
 	alex := "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Alex Example\r\nTEL:+15550000010\r\nTEL:+15550000011\r\nEND:VCARD\r\n"
 	robin := "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Robin Example\r\nTEL:+15550000010\r\nTEL:+15550000012\r\nEND:VCARD\r\n"
-	for name, cards := range map[string]string{
-		"alex first":  alex + robin,
-		"robin first": robin + alex,
+	for name, tc := range map[string]struct {
+		cards, robinName string
+		total            int
+	}{
+		"alex first":      {alex + robin, "Robin Example", 2},
+		"robin first":     {robin + alex, "Robin Example", 2},
+		"joined robin":    {alex + "\ufeff" + robin, "", 1},
+		"malformed robin": {alex + strings.Replace(robin, "END:VCARD", "BROKEN\r\nEND:VCARD", 1), "", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert := assert.New(t)
@@ -2075,18 +2085,18 @@ func TestImporterContactsLeaveSharedPhoneUnnamed(t *testing.T) {
 				{"Robin", "2024-06-01 12:02:00", "", "", "SMS", "Incoming", "+15550000012", "", "", "", "", "robin", "", ""},
 			})
 			contacts := filepath.Join(t.TempDir(), "contacts.vcf")
-			require.NoError(os.WriteFile(contacts, []byte(cards), 0o600))
+			require.NoError(os.WriteFile(contacts, []byte(tc.cards), 0o600))
 
 			summary, err := NewImporter(st, Options{
 				Owner: "+15550000001", Timezone: "UTC", ContactsPath: contacts,
 			}).ImportPath(t.Context(), exportDir)
 			require.NoError(err)
-			assert.Equal(2, summary.ContactsMatched)
-			assert.Equal(2, summary.ContactsTotal)
+			assert.Equal(tc.total, summary.ContactsMatched)
+			assert.Equal(tc.total, summary.ContactsTotal)
 			assert.Equal(map[string]string{
 				"+15550000010": "",
 				"+15550000011": "Alex Example",
-				"+15550000012": "Robin Example",
+				"+15550000012": tc.robinName,
 			}, participantNamesByPhone(t, st, "+15550000010", "+15550000011", "+15550000012"))
 		})
 	}

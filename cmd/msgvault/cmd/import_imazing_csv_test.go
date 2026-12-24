@@ -65,17 +65,22 @@ func TestImportIMazingCSVReportsSummary(t *testing.T) {
 	cfg.HomeDir = home
 	cfg.Data.DataDir = home
 	exportDir := writeIMazingCSVCommandFixture(t)
+	contacts := filepath.Join(home, "contacts.vcf")
+	require.NoError(os.WriteFile(contacts, []byte("BEGIN:VCARD\nFN:Old Contact\nBROKEN\nEND:VCARD\n"), 0o600))
 	command := &cobra.Command{Use: "test"}
 	command.SetContext(testCtx)
 	command.AddCommand(newImportIMazingCSVCmd())
 	var output bytes.Buffer
 	command.SetOut(&output)
-	command.SetErr(&output)
+	var warnings bytes.Buffer
+	command.SetErr(&warnings)
 	command.SetArgs([]string{
 		"import-imazing-csv", exportDir, "--me", "+15550000001", "--timezone", "UTC",
+		"--contacts", contacts,
 	})
 
 	require.NoError(command.Execute())
+	assert.Contains(warnings.String(), "Warning: malformed contacts skipped: 1\n  line 1 (\"Old Contact\")")
 	assert.Contains(output.String(), "Files:               1")
 	assert.Contains(output.String(), "Messages:            1")
 	assert.Contains(output.String(), "Attachments stored:  0")

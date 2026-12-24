@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"go.kenn.io/msgvault/internal/identityops"
 	"go.kenn.io/msgvault/internal/providercredentials"
 	"go.kenn.io/msgvault/internal/textutil"
+	"go.kenn.io/msgvault/internal/vcard"
 	"go.kenn.io/msgvault/internal/whatsapp"
 )
 
@@ -263,7 +265,9 @@ func runWhatsAppImport(cmd *cobra.Command, sourcePath string) error {
 	// Import contacts if provided.
 	if importContacts != "" {
 		fmt.Printf("\nImporting contacts from %s...\n", importContacts)
-		matched, total, err := whatsapp.ImportContacts(ctx, s, importContacts)
+		var skipped []vcard.SkippedCard
+		matched, total, err := whatsapp.ImportContacts(ctx, s, importContacts, &skipped)
+		reportSkippedContacts(cmd.ErrOrStderr(), skipped)
 		if err != nil {
 			return fmt.Errorf("contact import: %w", err)
 		}
@@ -419,4 +423,18 @@ func init() {
 	importCmd.Flags().IntVar(&importLimit, "limit", 0, "limit number of messages")
 	importCmd.Flags().StringVar(&importDisplayName, "display-name", "", "display name for the phone owner")
 	rootCmd.AddCommand(importCmd)
+}
+
+func reportSkippedContacts(w io.Writer, skipped []vcard.SkippedCard) {
+	if len(skipped) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "Warning: malformed contacts skipped: %d\n", len(skipped))
+	for _, card := range skipped {
+		_, _ = fmt.Fprintf(w, "  line %d", card.Line)
+		if card.FullName != "" {
+			_, _ = fmt.Fprintf(w, " (%q)", card.FullName)
+		}
+		_, _ = fmt.Fprintln(w)
+	}
 }

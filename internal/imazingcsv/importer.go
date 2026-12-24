@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/vcard"
 )
 
 const (
@@ -45,6 +46,7 @@ type Summary struct {
 	RepliesUnresolved  int
 	ContactsMatched    int
 	ContactsTotal      int
+	ContactsSkipped    []vcard.SkippedCard
 }
 
 // Importer imports one repeatable iMazing Messages CSV export.
@@ -193,9 +195,10 @@ func (importer *Importer) ImportPath(ctx context.Context, path string) (summary 
 	if err != nil {
 		return Summary{}, err
 	}
+	var skipped []vcard.SkippedCard
 	contactsMatched, contactsTotal := 0, 0
 	if importer.opts.ContactsPath != "" {
-		contactsMatched, contactsTotal, err = importContacts(ctx, importer.store, importer.opts.ContactsPath)
+		contactsMatched, contactsTotal, err = importContacts(ctx, importer.store, importer.opts.ContactsPath, &skipped)
 		if err != nil {
 			return Summary{}, err
 		}
@@ -225,6 +228,7 @@ func (importer *Importer) ImportPath(ctx context.Context, path string) (summary 
 		RepliesUnresolved:  repliesUnresolved,
 		ContactsMatched:    contactsMatched,
 		ContactsTotal:      contactsTotal,
+		ContactsSkipped:    skipped,
 	}, nil
 }
 

@@ -1,8 +1,10 @@
 package vcard
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -313,17 +315,6 @@ func TestParseFileLegacyCharsets(t *testing.T) {
 	assert.Equal("André Example", contacts[1].FullName)
 }
 
-func TestParseFileReturnsMalformedContentLineError(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "bad.vcf")
-	require.NoError(t, os.WriteFile(path, []byte(
-		"BEGIN:VCARD\r\nVERSION:4.0\r\nBROKEN\r\nEND:VCARD\r\n",
-	), 0o600))
-
-	_, err := ParseFile(path)
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "physical line 3")
-}
-
 func TestParseFileWithOptions(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
@@ -480,6 +471,101 @@ func TestParseFile_StructuredNameFallback(t *testing.T) {
 			require.Len(t, contacts, 1)
 			assert.Equal(t, tt.want, contacts[0].FullName)
 			assert.Equal(t, []string{"+12025550142"}, contacts[0].Phones)
+		})
+	}
+}
+
+func TestParseFileSkipsMalformedContacts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "contacts.vcf")
+	const cards = "BEGIN:VCARD\r\nFN:First\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nNOTE:first line\r\nsecond line\r\nFN:Old Contact\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nTEL;CHARSET=unknown:+12025550101\r\nFN:Later Name\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nFN;CHARSET=unknown:Unreadable\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nFN:Bad Email\r\nEMAIL;CHARSET=unknown:a@example.test\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nFN:Unclosed\r\n" +
+		"BEGIN:VCARD\r\nF\xffN:Invalid\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nNOTE:raw\rbreak\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nFN:Last\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD \r\nFN:Padded\r\nEND:VCARD\t\r\n" +
+		"\ufeffBEGIN:VCARD\r\nFN:Joined\r\nEND:VCARD\r\n" +
+		"junkBEGIN:VCARD\r\nFN:Prefixed\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\rFN:CR Only\rEND:VCARD\r"
+	require.NoError(t, os.WriteFile(path, []byte(cards), 0o600))
+	var skipped []SkippedCard
+	contacts, err := ParseFileWithOptions(path, ParseFileOptions{Skipped: &skipped})
+	require.NoError(t, err)
+	assert.Equal(t, []Contact{{FullName: "First"}, {FullName: "Last"}, {FullName: "Padded"}}, contacts)
+	withoutReport, err := ParseFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, contacts, withoutReport)
+
+	assert.Equal(t, []SkippedCard{
+		{Line: 4, FullName: "Old Contact"},
+		{Line: 9, FullName: "Later Name"},
+		{Line: 13},
+		{Line: 16, FullName: "Bad Email"},
+		{Line: 20, FullName: "Unclosed"},
+		{Line: 22},
+		{Line: 25},
+		{Line: 34, FullName: "Joined"},
+		{Line: 37, FullName: "Prefixed"},
+		{Line: 40},
+	}, skipped)
+
+	for _, tc := range []struct{ name, before, after string }{
+		{"unclosed agent", "AGENT:\n", ""},
+		{"nested card", "", "END:VCARD\n"},
+		{"property after nested card", "", "NOTE:after\nEND:VCARD\n"},
+		{"inline agent", "AGENT:\n", "NOTE:after\nEND:VCARD\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cards := "BEGIN:VCARD\nFN:First\nEND:VCARD\n" +
+				"BEGIN:VCARD\nVERSION:2.1\nFN:Outer\n" + tc.before +
+				"BEGIN:VCARD\nFN:Inner\nEND:VCARD\n" + tc.after +
+				"BEGIN:VCARD\nFN:Last\nEND:VCARD\n"
+			require.NoError(t, os.WriteFile(path, []byte(cards), 0o600))
+			var skipped []SkippedCard
+			contacts, err := ParseFileWithOptions(path, ParseFileOptions{Skipped: &skipped})
+			require.NoError(t, err)
+			assert.Equal(t, []Contact{{FullName: "First"}, {FullName: "Inner"}, {FullName: "Last"}}, contacts)
+			want := []SkippedCard{{Line: 4, FullName: "Outer"}}
+			if tc.after != "" {
+				want = append(want, SkippedCard{Line: 10 + strings.Count(tc.before, "\n")})
+			}
+			assert.Equal(t, want, skipped)
+		})
+	}
+}
+
+func TestParseFileSkipKeepsFileErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "contacts.vcf")
+	var skipped []SkippedCard
+	opts := ParseFileOptions{Skipped: &skipped}
+	_, err := ParseFileWithOptions(path, opts)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NoError(t, os.WriteFile(path, []byte("not a vCard\n"), 0o600))
+	_, err = ParseFileWithOptions(path, opts)
+	require.ErrorContains(t, err, "physical line 1")
+	assert.Empty(t, skipped)
+}
+
+func TestDecodeContactFileLargePhoto(t *testing.T) {
+	half := strings.Repeat("A", DefaultMaxLogicalLineBytes/2)
+	for _, tc := range []struct{ name, fold string }{{"unfolded", ""}, {"folded", "\r\n "}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := io.MultiReader(
+				strings.NewReader("BEGIN:VCARD\nFN:First\nEND:VCARD\nBEGIN:VCARD\nFN:Middle\nPHOTO;ENCODING=b:"),
+				strings.NewReader(half), strings.NewReader(tc.fold), strings.NewReader(half),
+				strings.NewReader("\nEND:VCARD\nBEGIN:VCARD\nFN:Last\nEND:VCARD\n"),
+			)
+			doc, locations, err := decodeContactFile(r)
+			require.NoError(t, err)
+			require.Len(t, doc.Cards, 3)
+			require.Len(t, locations, 3)
+			for i, name := range []string{"First", "Middle", "Last"} {
+				assert.False(t, locations[i].broken)
+				assert.Equal(t, name, doc.Cards[i].Properties[0].RawValue)
+			}
 		})
 	}
 }

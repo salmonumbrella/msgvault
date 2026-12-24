@@ -9,15 +9,20 @@ import (
 	"go.kenn.io/msgvault/internal/vcard"
 )
 
-func importContacts(ctx context.Context, st *store.Store, path string) (matched, total int, retErr error) {
-	contacts, err := vcard.ParseFile(path)
+func importContacts(ctx context.Context, st *store.Store, path string, skipped *[]vcard.SkippedCard) (matched, total int, retErr error) {
+	contacts, err := vcard.ParseFileWithOptions(path, vcard.ParseFileOptions{Skipped: skipped})
 	if err != nil {
 		return 0, 0, fmt.Errorf("parse iMazing contacts: %w", err)
 	}
 	// A phone or email listed on cards with different names, such as a shared
 	// office line, does not identify the sender, so it stays unnamed.
-	ambiguousPhones := ambiguousContactKeys(contacts, func(c vcard.Contact) []string { return c.Phones })
-	ambiguousEmails := ambiguousContactKeys(contacts, func(c vcard.Contact) []string { return c.Emails })
+	// Readable fields on skipped cards can rule out a match, never name one.
+	all := contacts
+	for _, card := range *skipped {
+		all = append(all, card.Contact)
+	}
+	ambiguousPhones := ambiguousContactKeys(all, func(c vcard.Contact) []string { return c.Phones })
+	ambiguousEmails := ambiguousContactKeys(all, func(c vcard.Contact) []string { return c.Emails })
 	for _, contact := range contacts {
 		if contact.FullName == "" {
 			continue

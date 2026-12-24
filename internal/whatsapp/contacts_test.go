@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/vcard"
 )
 
 func TestImportContactsPhoneCountryCodePolicy(t *testing.T) {
@@ -64,15 +65,17 @@ func TestImportContactsPhoneCountryCodePolicy(t *testing.T) {
 			require.NoError(err)
 
 			path := filepath.Join(t.TempDir(), "contacts.vcf")
-			vcf := "BEGIN:VCARD\r\n" +
+			vcf := "BEGIN:VCARD\r\nBROKEN\r\nEND:VCARD\r\n" + "BEGIN:VCARD\r\n" +
 				"VERSION:3.0\r\n" +
 				"FN:Test User\r\n" +
 				tt.tel + "\r\n" +
 				"END:VCARD\r\n"
 			require.NoError(os.WriteFile(path, []byte(vcf), 0o600))
 
-			matched, total, err := ImportContacts(t.Context(), st, path)
+			var skipped []vcard.SkippedCard
+			matched, total, err := ImportContacts(t.Context(), st, path, &skipped)
 			require.NoError(err)
+			assert.Equal([]vcard.SkippedCard{{Line: 1}}, skipped)
 			assert.Equal(1, total)
 			assert.Equal(tt.wantMatched, matched)
 

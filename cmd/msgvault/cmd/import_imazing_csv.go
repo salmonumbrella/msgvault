@@ -135,6 +135,7 @@ func runImportIMazingCSV(cmd *cobra.Command, exportDir string, opts imazingcsv.O
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Attachments skipped: %d\n", summary.AttachmentsSkipped)
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Replies linked:      %d\n", summary.RepliesLinked)
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Replies unresolved:  %d\n", summary.RepliesUnresolved)
+	reportSkippedContacts(cmd.ErrOrStderr(), summary.ContactsSkipped)
 	if summary.ContactsTotal > 0 {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Contacts matched:    %d of %d\n",
 			summary.ContactsMatched, summary.ContactsTotal)
