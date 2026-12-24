@@ -419,11 +419,10 @@ To pull changes and reconcile existing publications, run:
 msgvault sync-carddav
 ```
 
-If any synced phone numbers start with a national zero, the command prints
-how many can't match messages. The count covers subscribed address books
-across all connections, even when you sync just one or no cards change.
-Add the country code in your address book (for example, replace
-`020 7946 0958` with `+44 20 7946 0958`) and sync again.
+If any synced phone numbers start with zero, the command prints how many can't
+match messages. The count covers all subscribed address books, even when you
+sync one connection. Add the country code in your address book (for example,
+replace `020 7946 0958` with `+44 20 7946 0958`) and sync again.
 
 An unqualified sync runs every configured, enabled connection. To sync one
 connection, including a disabled connection for manual repair, run
@@ -493,9 +492,8 @@ matches the first upload, and was never imported from the address book. Names
 with parameters, grouped names, repeated names, and names changed since the
 first upload stay on the card.
 
-Publishing uses a saved telephone link even if you edited the number in the
-web editor. Otherwise it writes the number as entered or imported.
-`020 7946 0018` keeps its spaces and leading zero. An imported vCard
+Publishing writes each phone number saved on the profile as it was entered or
+imported. `020 7946 0018` keeps its spaces and leading zero. An imported vCard
 3.0 number that contains `;` still loses its spaces when it can be read as a
 telephone link, such as `020 7946 0018;ext=5`.
 
