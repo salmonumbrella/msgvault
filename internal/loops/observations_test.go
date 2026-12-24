@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/conversationpolicy"
+	"go.kenn.io/msgvault/internal/fbmessenger"
 	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/peoplesweep"
 	"go.kenn.io/msgvault/internal/store"
@@ -105,6 +109,37 @@ func TestObservationExclusions(t *testing.T) {
 	s.update(`UPDATE messages SET metadata='{"forwarded_from":"Channel"}' WHERE id=?`, forward)
 	id := s.chat("group_chat", "I like walking\n> quoted history", day)
 	assert.Equal(t, []int64{id}, s.run())
+	rows := s.observations(person)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "I like walking", rows[0].Quote)
+}
+
+func TestObservationInstagramShare(t *testing.T) {
+	s, person := newObservationSweep(t)
+	grantObservations(t, s)
+	root := t.TempDir()
+	dir := filepath.Join(root, "your_instagram_activity/messages/inbox/alex_1")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	thread := fmt.Sprintf(`{
+		"participants":[{"name":"Nova"},{"name":"Alex"}],"title":"Alex","thread_path":"inbox/alex_1",
+		"messages":[
+			{"sender_name":"Alex","timestamp_ms":%d,"content":"Look at this",
+			 "share":{"link":"https://example.test/post","share_text":"I am training for my first marathon"}},
+			{"sender_name":"Alex","timestamp_ms":%d,"content":"I like walking"}
+		]}`, ago(day).UnixMilli(), ago(2*day).UnixMilli())
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "message_1.json"), []byte(thread), 0600))
+	st := s.f.Store
+	summary, err := fbmessenger.ImportInstagram(t.Context(), st, fbmessenger.InstagramImportOptions{
+		RootDir: root, Account: "orbit", SelfName: "Nova",
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, summary.MessagesAdded)
+	var sender int64
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT sender_id FROM messages LIMIT 1").Scan(&sender))
+	_, err = st.LinkParticipants(sender, s.f.EnsureParticipant(alex, "", "example.test"))
+	require.NoError(t, err)
+
+	s.run()
 	rows := s.observations(person)
 	require.Len(t, rows, 1)
 	assert.Equal(t, "I like walking", rows[0].Quote)

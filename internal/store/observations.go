@@ -94,7 +94,7 @@ func (s *Store) ObservationSources(ctx context.Context, q peoplesweep.Commitment
 		}
 		for i, id := range page {
 			at, ok := times[id]
-			if !ok || details[id].Forwarded {
+			if !ok || details[id].Forwarded || strings.HasPrefix(details[id].Snippet, "[shared link] ") {
 				continue
 			}
 			body, err := s.GetMessageBodyText(ctx, id)
