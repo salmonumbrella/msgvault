@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -60,13 +62,20 @@ func TestRecordingReferenceJob(t *testing.T) {
 		gate := &recordingReferenceTestGate{SerialOperationGate: api.NewSerialOperationGate(), labels: make(chan string, 20)}
 		s := scheduler.New(nil)
 		defer func() { <-s.Stop().Done() }()
-		require.NoError(configureRecordingReferenceJob(t.Context(), s, gate, f.Store, config.DocbankIntegrationConfig{Enabled: true, ReferenceConsent: true, URL: server.URL, APIKeyEnv: "MSGVAULT_TEST_REFERENCE_KEY"}, nil))
+		original := "https://old.example.test/"
+		require.NoError(configureRecordingReferenceJob(t.Context(), s, gate, f.Store, config.DocbankIntegrationConfig{Enabled: true, ReferenceConsent: true, URL: server.URL, DestinationURL: &original, APIKeyEnv: "MSGVAULT_TEST_REFERENCE_KEY"}, nil))
 		assert.True(s.IsJobScheduled(recordingReferenceJob))
 		for len(gate.labels) > 0 {
 			assert.Equal(recordingReferenceGateLabel, <-gate.labels)
 		}
 		require.NoError(s.TriggerJob(recordingReferenceJob))
 		require.Len(requests, 1)
+		uid, err := f.Store.ArchiveUIDContext(t.Context())
+		require.NoError(err)
+		hash := sha256.Sum256([]byte("recording-reference/v1\x00https://old.example.test\x00" + uid))
+		var destination string
+		require.NoError(f.Store.DB().QueryRowContext(t.Context(), `SELECT destination_key FROM recording_references LIMIT 1`).Scan(&destination))
+		assert.Equal("recording:"+hex.EncodeToString(hash[:]), destination)
 		require.NotEmpty(gate.labels)
 		for len(gate.labels) > 0 {
 			assert.Equal("Recording reference submission", <-gate.labels)

@@ -2,9 +2,8 @@ package cmd
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -17,6 +16,8 @@ import (
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
 )
+
+var errDocbankDestinationSelection = errors.New("docbank destination selection failed")
 
 const (
 	beeperMediaSubmitJob  = "beeper-media-submit"
@@ -68,7 +69,11 @@ func configureBeeperMediaJob(
 		return st.SetVoiceTranscriptSearch(ctx, cfg.Enabled && cfg.VoiceTranscriptSearch)
 	})
 	// The mirror reports its own setup failure independently of the audio route.
-	_ = configureDocbankAttachmentJob(ctx, sched, gate, st, blobs, attachmentsDir, cfg, logger)
+	mirrorErr := configureDocbankAttachmentJob(ctx, sched, gate, st, blobs, attachmentsDir, cfg, logger)
+	if errors.Is(mirrorErr, errDocbankDestinationSelection) {
+		sched.RemoveJob(beeperMediaSubmitJob)
+		return mirrorErr
+	}
 	if !cfg.Enabled || settingErr != nil {
 		return errors.Join(settingErr, removeBeeperMediaRoute(ctx, sched, gate, st))
 	}
@@ -91,29 +96,28 @@ func configureDocbankAttachmentJob(
 	logger *slog.Logger,
 ) error {
 	err := func() error {
-		destination := ""
-		if cfg.Enabled && cfg.AttachmentUploadConsent {
-			var err error
-			destination, err = docbankAttachmentDestination(ctx, st, cfg)
-			if err != nil {
-				return err
-			}
-		}
 		sched.RemoveJob(api.DocbankAttachmentMirrorJob)
-		if err := withBeeperMediaGate(ctx, gate, docbankAttachmentGateLabel, func() error {
-			return st.RemoveInactiveDocbankAttachmentConsumers(ctx, destination)
-		}); err != nil {
-			return err
+		destination, err := docbankAttachmentDestination(ctx, st, cfg)
+		if err != nil {
+			return fmt.Errorf("%w: %w", errDocbankDestinationSelection, err)
 		}
-		if destination == "" {
+		var client *docbankmedia.Client
+		if err := withBeeperMediaGate(ctx, gate, docbankAttachmentGateLabel, func() error {
+			if destination.Enabled {
+				client, err = docbankmedia.NewClient(strings.TrimRight(strings.TrimSpace(cfg.URL), "/"), cfg.ResolveAPIKey, docbankmedia.WithTrustPrivateNetwork(cfg.TrustPrivateNetwork))
+				if err != nil {
+					return errors.Join(err, st.PauseDocbankAttachmentMirror(ctx))
+				}
+			}
+			return st.SelectDocbankAttachmentDestination(ctx, destination)
+		}); err != nil {
+			return fmt.Errorf("%w: %w", errDocbankDestinationSelection, err)
+		}
+		if !destination.Enabled {
 			return nil
 		}
-		client, err := docbankmedia.NewClient(strings.TrimRight(strings.TrimSpace(cfg.URL), "/"), cfg.ResolveAPIKey, docbankmedia.WithTrustPrivateNetwork(cfg.TrustPrivateNetwork))
-		if err != nil {
-			return err
-		}
-		options := beeper.AttachmentMirrorOptions{URL: cfg.URL, Folder: cfg.MirrorFolder(), AttachmentsDir: attachmentsDir, DocumentProfile: cfg.DocumentProfile}
-		mirror := beeper.NewAttachmentMirror(st, blobs, client, destination, options).
+		options := beeper.AttachmentMirrorOptions{URL: destination.Endpoint, Folder: destination.Folder, AttachmentsDir: attachmentsDir, DocumentProfile: cfg.DocumentProfile}
+		mirror := beeper.NewAttachmentMirror(st, blobs, client, destination.Key(), options).
 			WithOperationGate(beeperMediaGate(gate, docbankAttachmentGateLabel))
 		return sched.AddJob(scheduler.Job{
 			Name: api.DocbankAttachmentMirrorJob, Schedule: beeperMediaSubmitCron,
@@ -212,7 +216,7 @@ func docbankMediaClient(
 	if err != nil {
 		return nil, "", err
 	}
-	return client, docbankmedia.DestinationKey(cfg.URL, archiveUID), nil
+	return client, docbankmedia.DestinationKey(cfg.DestinationIdentity(), archiveUID), nil
 }
 
 // newMessageRecordingReader lists archived audio even when Docbank is off.
@@ -234,11 +238,6 @@ func newMessageRecordingReader(
 
 const docbankAttachmentGateLabel = "docbank attachment mirror"
 
-func docbankAttachmentDestinationKey(endpoint, archiveUID, folder string) string {
-	digest := sha256.Sum256([]byte("docbank-attachments/v1\x00" + strings.TrimRight(strings.TrimSpace(endpoint), "/") + "\x00" + archiveUID + "\x00" + folder))
-	return "attachments:" + hex.EncodeToString(digest[:])
-}
-
 func newDocbankAttachmentReader(ctx context.Context, st *store.Store, cfg config.DocbankIntegrationConfig, client *docbankmedia.Client) (*api.DocbankAttachmentReader, error) {
 	if !cfg.Enabled || !cfg.AttachmentUploadConsent {
 		return nil, nil //nolint:nilnil // a nil reader means attachment mirroring is off; callers branch on it
@@ -247,13 +246,13 @@ func newDocbankAttachmentReader(ctx context.Context, st *store.Store, cfg config
 	if err != nil {
 		return nil, err
 	}
-	return &api.DocbankAttachmentReader{Store: st, Client: client, Destination: destination, Folder: cfg.MirrorFolder(), SearchProfile: cfg.AttachmentSearchProfile}, nil
+	return &api.DocbankAttachmentReader{Store: st, Client: client, Destination: destination.Key(), Folder: destination.Folder, SearchProfile: cfg.AttachmentSearchProfile}, nil
 }
 
-func docbankAttachmentDestination(ctx context.Context, st *store.Store, cfg config.DocbankIntegrationConfig) (string, error) {
+func docbankAttachmentDestination(ctx context.Context, st *store.Store, cfg config.DocbankIntegrationConfig) (store.DocbankAttachmentDestination, error) {
 	uid, err := st.ArchiveUIDContext(ctx)
-	if err != nil {
-		return "", err
-	}
-	return docbankAttachmentDestinationKey(cfg.URL, uid, cfg.MirrorFolder()), nil
+	return store.DocbankAttachmentDestination{
+		Identity: cfg.DestinationIdentity(), Endpoint: cfg.URL, ArchiveUID: uid, Folder: cfg.MirrorFolder(),
+		Enabled: cfg.Enabled && cfg.AttachmentUploadConsent,
+	}, err
 }

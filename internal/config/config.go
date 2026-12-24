@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
 	"go.kenn.io/msgvault/internal/conversationpolicy"
 	"go.kenn.io/msgvault/internal/cronexpr"
+	"go.kenn.io/msgvault/internal/docbankmedia"
 	"go.kenn.io/msgvault/internal/duckdbutil"
 	"go.kenn.io/msgvault/internal/fileutil"
 	"go.kenn.io/msgvault/internal/identityops"
@@ -160,6 +161,7 @@ type DocbankIntegrationConfig struct {
 	TrustPrivateNetwork     bool     `toml:"trust_private_network"`
 	Enabled                 bool     `toml:"enabled"`
 	URL                     string   `toml:"url"`
+	DestinationURL          *string  `toml:"destination_url"`
 	APIKeyEnv               string   `toml:"api_key_env"`
 	APIKey                  string   `toml:"api_key"`
 	APIKeyFile              string   `toml:"api_key_file"`
@@ -175,6 +177,14 @@ type DocbankIntegrationConfig struct {
 	RecordingSearchProfile  string   `toml:"recording_search_profile"`
 }
 
+// DestinationIdentity returns the stable address of the selected vault.
+func (d DocbankIntegrationConfig) DestinationIdentity() string {
+	if d.DestinationURL != nil {
+		return *d.DestinationURL
+	}
+	return d.URL
+}
+
 // MirrorFolder returns the destination virtual directory.
 func (d DocbankIntegrationConfig) MirrorFolder() string {
 	if d.AttachmentFolder == "" {
@@ -184,6 +194,12 @@ func (d DocbankIntegrationConfig) MirrorFolder() string {
 }
 
 func (d DocbankIntegrationConfig) validate() error {
+	if d.DestinationURL != nil {
+		if _, err := docbankmedia.NewClient(*d.DestinationURL, nil, docbankmedia.WithTrustPrivateNetwork(true)); err != nil {
+			return errors.New("integrations.docbank.destination_url: invalid URL")
+		}
+	}
+
 	for i, origin := range d.ReferenceOrigins {
 		if _, err := recordingref.CanonicalOrigin(origin); err != nil {
 			return fmt.Errorf("integrations.docbank.reference_origins[%d]: invalid origin", i+1)

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/docbankmedia"
 	"go.kenn.io/msgvault/internal/kataevidence"
 	"go.kenn.io/msgvault/internal/kataissues"
 	"go.kenn.io/msgvault/internal/personagenda"
@@ -287,4 +288,34 @@ func TestKataIssueBackendOpenListsAndSearches(t *testing.T) {
 	assert.False(truncated)
 	require.Len(issues, 1)
 	assert.Equal(older.UID, issues[0].UID)
+}
+
+// captureKataDestination observes the lookup while preserving the real store behavior.
+type captureKataDestination struct {
+	*store.Store
+
+	destination string
+}
+
+func (s *captureKataDestination) MediaRevision(context.Context, int64) (string, error) {
+	return "synthetic", nil
+}
+func (s *captureKataDestination) KataDocbankBinding(ctx context.Context, destination string, attachmentID int64) (kataevidence.DocbankBinding, error) {
+	s.destination = destination
+	return s.Store.KataDocbankBinding(ctx, destination, attachmentID)
+}
+
+func TestKataDocbankDestinationIdentity(t *testing.T) {
+	f := storetest.New(t)
+	archive := &captureKataDestination{Store: f.Store}
+	original := "https://old.example.test/"
+	cfg := &config.Config{}
+	cfg.Integrations.Docbank = config.DocbankIntegrationConfig{Enabled: true, URL: "https://new.example.test", DestinationURL: &original}
+	backend := newKataIssueBackend(cfg, archive, nil)
+	require.NotNil(t, backend)
+	_, err := backend.Prepare(t.Context(), []kataevidence.Selector{{Kind: "docbank_rendition", MessageID: 1, AttachmentID: 1, MaxChars: new(10)}})
+	require.Error(t, err)
+	uid, err := f.Store.ArchiveUIDContext(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, docbankmedia.DestinationKey(original, uid), archive.destination)
 }
