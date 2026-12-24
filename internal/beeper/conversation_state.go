@@ -82,6 +82,7 @@ func (i *Importer) RefreshConversationState(ctx context.Context, accounts []*sto
 		}
 		for id := range missing {
 			if opts.stopRequested() {
+				scanErr = errBeeperEnumerationStopped
 				break
 			}
 			requestCtx, cancel := opts.requestContext(ctx)

@@ -120,7 +120,7 @@ func TestRefreshConversationStateMissing(t *testing.T) {
 }
 
 func TestRefreshConversationStatePartialListing(t *testing.T) {
-	for _, reason := range []string{"failed", "capped", "yielded", "interrupted", "empty cursor"} {
+	for _, reason := range []string{"failed", "capped", "yielded", "before member GET", "interrupted", "empty cursor"} {
 		t.Run(reason, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -159,7 +159,7 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				writeJSON(t, w, map[string]any{"items": []map[string]any{{"id": "quiet", "unreadCount": 4}, {"id": "second"}}, "hasMore": true, "oldestCursor": cursor})
+				writeJSON(t, w, map[string]any{"items": []map[string]any{{"id": "quiet", "unreadCount": 4}, {"id": "second"}}, "hasMore": reason != "before member GET", "oldestCursor": cursor})
 			}))
 			t.Cleanup(srv.Close)
 			imp := NewImporter(st, NewClient(srv.URL, testToken, 10000))
@@ -167,7 +167,7 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 			switch reason {
 			case "capped":
 				opts.StopAt = time.Now().Add(time.Second)
-			case "yielded":
+			case "yielded", "before member GET":
 				checks := 0
 				opts.ShouldStop = func() bool { checks++; return checks > 1 }
 			}
@@ -177,11 +177,13 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 				var archived bool
 				require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT is_archived FROM provider_conversation_observations obs JOIN conversations c ON c.id=obs.conversation_id WHERE c.source_conversation_id='absent'").Scan(&archived))
 				assert.True(t, archived)
+			} else if reason == "yielded" || reason == "before member GET" {
+				require.ErrorIs(t, err, errBeeperEnumerationStopped)
+				var unread int
+				require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT obs.unread_count FROM provider_conversation_observations obs JOIN conversations c ON c.id=obs.conversation_id WHERE c.source_conversation_id='quiet'").Scan(&unread))
+				assert.Equal(t, 4, unread)
 			} else {
 				require.Error(t, err)
-			}
-			if reason == "yielded" {
-				require.ErrorIs(t, err, errBeeperEnumerationStopped)
 			}
 			ids, err := st.SourceConversationObservationsContext(t.Context(), src.ID)
 			require.NoError(t, err)
