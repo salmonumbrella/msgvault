@@ -367,12 +367,12 @@ level = "debug"
 # sql_trace = true  # also log every SQL query (verbose)
 ```
 
-Run `msgvault daemon restart` to apply the change. Log flags such as `--log-level` and `--log-sql` don't change a daemon that is already running.
+Run `msgvault daemon restart` to apply the change, or restart the daemon through its supervisor if it has one. For a remote daemon, do both steps on its host. Log flags such as `--log-level` and `--log-sql` don't change a daemon that is already running.
 
 Then reproduce the issue. A sync or import prints its own log lines to the terminal, so save them to a file:
 
 ```bash
-msgvault sync 2> /tmp/debug.log
+msgvault sync 2> debug.log
 ```
 
 `msgvault logs` shows the daemon's log. Each run gets a unique correlation ID (`run_id`) so you can isolate its log lines:

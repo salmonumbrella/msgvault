@@ -697,7 +697,7 @@ func reportRetainedDaemonVersion(ctx context.Context, w io.Writer, rt *DaemonRun
 
 func warnRunningDaemonLogFlags(ctx context.Context, w io.Writer) {
 	if len(appendLoggingArgs(nil, optionsFromContext(ctx))) > 0 {
-		_, _ = fmt.Fprintf(w, "msgvault: the running daemon keeps the log settings it started with. To change them, set [log] in config.toml and run `%s`.\n", daemonRestartCommand(ctx))
+		_, _ = fmt.Fprintf(w, "msgvault: the running daemon keeps the log settings it started with. To change them, set [log] in your config file and restart the daemon with `%s`, or through its supervisor if it has one.\n", daemonRestartCommand(ctx))
 	}
 }
 
