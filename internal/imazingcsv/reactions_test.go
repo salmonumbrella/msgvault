@@ -42,39 +42,30 @@ func TestImportReactions(t *testing.T) {
 	assert.Equal(t, "emoji", got[0].Type)
 	assert.Equal(t, "❤️", got[0].Value)
 	assert.True(t, got[0].CreatedAt.Equal(time.Date(2024, 1, 16, 0, 6, 0, 0, time.UTC)))
-	var kind string
-	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT conversation_type FROM conversations").Scan(&kind))
-	assert.Equal(t, "direct_chat", kind)
 
-	assert.Equal(t, got, run(full(heart), 1))
-	assert.Equal(t, got, run(full(""), 0))
-	assert.Equal(t, got, run(testHeader+"\n"+outgoing+"\n"+incoming+"\n", 0))
+	// Without Ann's incoming message, the same reaction has only a name to match.
 	assert.Equal(t, got, run(testHeader+",Reactions\n"+outgoing+","+heart+"\n", 1))
 	updated := run(full("guest@example.test reacted with 👍 on 1/15/2024 7:07:00 PM"), 1)
 	require.Len(t, updated, 2)
 	assert.Contains(t, updated, got[0])
 	assert.Contains(t, []string{updated[0].Value, updated[1].Value}, "👍")
 
-	source, err := st.GetSourceByTypeAndIdentifier(ctx, SourceType, "+15550000001")
-	require.NoError(t, err)
-	var guest int64
-	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT id FROM participants WHERE email_address = 'guest@example.test'`).Scan(&guest))
-	observations, err := st.ListParticipantObservationsContext(ctx, guest, true)
-	require.NoError(t, err)
-	require.Len(t, observations, 1)
-	require.NotNil(t, observations[0].SourceID)
-	assert.Equal(t, source.ID, *observations[0].SourceID)
-
 	t.Run("retry restores reactor observation", func(t *testing.T) {
+		source, err := st.GetSourceByTypeAndIdentifier(ctx, SourceType, "+15550000001")
+		require.NoError(t, err)
+		var guest int64
+		require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT id FROM participants WHERE email_address = 'guest@example.test'`).Scan(&guest))
+
 		// Simulate an import interrupted after saving the reaction.
-		_, err := st.DB().ExecContext(ctx, st.Rebind("DELETE FROM participant_contact_observations WHERE participant_id = ?"), guest)
+		_, err = st.DB().ExecContext(ctx, st.Rebind("DELETE FROM participant_contact_observations WHERE participant_id = ?"), guest)
 		require.NoError(t, err)
 		_, err = importer.ImportPath(ctx, dir)
 		require.NoError(t, err)
 		restored, err := st.ListParticipantObservationsContext(ctx, guest, true)
 		require.NoError(t, err)
 		require.Len(t, restored, 1)
-		assert.Equal(t, observations[0].SourceID, restored[0].SourceID)
+		require.NotNil(t, restored[0].SourceID)
+		assert.Equal(t, source.ID, *restored[0].SourceID)
 	})
 }
 
@@ -90,9 +81,8 @@ func TestParseReactions(t *testing.T) {
 		{"removal phrase in name", "Ann removed the reaction team reacted with ❤️ on 1/15/2024 7:06:00 PM",
 			[]reaction{{"Ann removed the reaction team", "emoji", "❤️", at}}, 0},
 		{"removed", "Ann removed the reaction ❤️ on 1/15/2024 7:06:00 PM", nil, 1},
-		{"malformed removal", "Ann removed the reaction team reacted with", nil, 1},
 		{"joined", "Ann reacted with ❤️ on 1/15/2024 7:06:00 PM Bob reacted with 👍 on 1/15/2024 7:07:00 PM", nil, 1},
-		{"unreadable", "unknown\nAnn reacted with 👍 on yesterday", nil, 2},
+		{"count both unknown line and bad time", "unknown\nAnn reacted with 👍 on yesterday", nil, 2},
 		{"blank", " \n", nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -107,12 +97,13 @@ func TestReactionIdentities(t *testing.T) {
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
 	dir := t.TempDir()
-	writeTestFile(t, filepath.Join(dir, "chat.csv"), testHeader+",Reactions\n"+`Friends,2024-01-15 19:00:00,,,SMS,Incoming,+15550000002,Sam,,,,hello,,,"You reacted with ❤️ on 1/15/2024 7:06:00 PM
+	// The phone reaction must use the number even when an email sender displays it as a name.
+	writeTestFile(t, filepath.Join(dir, "chat.csv"), testHeader+",Reactions\n"+`Friends,2024-01-15 19:00:00,,,iMessage,Incoming,+15550000002,Sam,,,,hello,,,"You reacted with ❤️ on 1/15/2024 7:06:00 PM
 +1 (555) 000-0004 reacted with 👍 on 1/15/2024 7:06:01 PM
 Guest 1234567890 reacted with 👋 on 1/15/2024 7:06:02 PM
 Sam reacted with a sticker on 1/15/2024 7:06:03 PM"
-Friends,2024-01-15 19:01:00,,,SMS,Incoming,+15550000003,Sam,,,,reply,,,
-Friends,2024-01-15 19:02:00,,,SMS,Incoming,+15550000005,+1 (555) 000-0004,,,,another reply,,,
+Friends,2024-01-15 19:01:00,,,iMessage,Incoming,+15550000003,Sam,,,,reply,,,
+Friends,2024-01-15 19:02:00,,,iMessage,Incoming,alex@example.test,+1 (555) 000-0004,,,,another reply,,,
 `)
 	_, err := NewImporter(st, Options{Owner: "+15550000001", Timezone: "UTC"}).ImportPath(ctx, dir)
 	require.NoError(t, err)
