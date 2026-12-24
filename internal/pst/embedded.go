@@ -4,10 +4,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"strings"
 
 	pstlib "github.com/mooijtech/go-pst/v6/pkg"
 	"github.com/mooijtech/go-pst/v6/pkg/properties"
+	"github.com/tinylib/msgp/msgp"
 )
 
 const propIDAttachData = 0x3701
@@ -32,38 +32,44 @@ func embeddedMessage(att *pstlib.Attachment) (*pstlib.Message, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find attached message: %w", err)
 	}
-	file := pc.File
-	heap, err := file.GetHeapOnNodeFromLocalDescriptor(node)
+	// Give go-pst a private node tree rooted at the attachment so GetMessage
+	// uses the same class mapping as it does for folder items.
+	file := *pc.File
+	file.NodeBTree = pstlib.NewBTreeStoreInMemory()
+	file.NodeBTree.Load(pstlib.BTreeNode{
+		Identifier: id, DataIdentifier: node.DataIdentifier,
+		LocalDescriptorsIdentifier: node.LocalDescriptorsIdentifier,
+	})
+	msg, err := file.GetMessage(id)
 	if err != nil {
 		return nil, fmt.Errorf("open attached message: %w", err)
 	}
-	local, err := file.GetLocalDescriptorsFromIdentifier(node.LocalDescriptorsIdentifier)
-	if err != nil {
-		return nil, fmt.Errorf("open attached message subnodes: %w", err)
-	}
-	props, err := file.GetPropertyContext(heap)
-	if err != nil {
-		return nil, fmt.Errorf("open attached message properties: %w", err)
-	}
-	class, err := props.GetPropertyReader(0x001a, local) // PidTagMessageClass
-	if err != nil {
-		return nil, fmt.Errorf("open attached message class: %w", err)
-	}
-	var name string
-	if class.Property.Type == pstlib.PropertyTypeString8 {
-		name, err = class.GetString8(65001)
-	} else {
-		name, err = class.GetString()
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read attached message class: %w", err)
-	}
-	if name != "IPM.Note" && !strings.HasPrefix(name, "IPM.Note.") {
+	props, ok := msg.Properties.(*properties.Message)
+	if !ok {
 		return nil, ErrNotEmail
 	}
-	msg := &pstlib.Message{File: file, Identifier: id, PropertyContext: props, LocalDescriptors: local, Properties: &properties.Message{}}
-	if err := props.Populate(msg.Properties, local); err != nil {
-		return nil, fmt.Errorf("read attached message properties: %w", err)
+
+	// Populate keys strings by property ID and type. The generated message
+	// decoder recognizes only Unicode keys, so replay String8 values as Unicode.
+	cp := readCodepage(msg, propIDMessageCodepage)
+	for _, prop := range msg.PropertyContext.Properties {
+		if prop.Type != pstlib.PropertyTypeString8 || prop.HNID == 0 {
+			continue
+		}
+		reader, err := msg.PropertyContext.GetPropertyReader(prop.ID, msg.LocalDescriptors)
+		if err != nil {
+			return nil, fmt.Errorf("open String8 property %x: %w", prop.ID, err)
+		}
+		data, err := readPropertyBytes(reader, 0)
+		if err != nil {
+			return nil, fmt.Errorf("read String8 property %x: %w", prop.ID, err)
+		}
+		field := msgp.AppendMapHeader(nil, 1)
+		field = msgp.AppendString(field, fmt.Sprintf("%d%d", prop.ID, pstlib.PropertyTypeString))
+		field = msgp.AppendString(field, decodeHTMLBody(data, cp))
+		if _, err := props.UnmarshalMsg(field); err != nil {
+			return nil, fmt.Errorf("decode String8 property %x: %w", prop.ID, err)
+		}
 	}
 	return msg, nil
 }

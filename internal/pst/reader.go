@@ -417,7 +417,7 @@ func collectAttachments(count int, get func(int) (*pstlib.Attachment, error), ma
 			continue
 		}
 		prop, _ := att.PropertyContext.GetPropertyByID(propIDAttachData)
-		if att.GetAttachMethod() == 6 || prop.Type == pstlib.PropertyTypeObject {
+		if prop.Type == pstlib.PropertyTypeObject {
 			failures = append(failures, fmt.Errorf("attachment %d: unsupported embedded object", i))
 			continue
 		}

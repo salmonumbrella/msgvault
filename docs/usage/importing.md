@@ -48,8 +48,10 @@ becomes a searchable label path. It imports email messages and skips calendar,
 contact, task, and note items automatically.
 
 An email attached to a message is saved with its own files as
-`attached-message.eml`. Other attached Outlook items, such as meetings and
-contacts, aren't saved, and the summary lists the message under "Not imported".
+`attached-message.eml`. The same rules apply to email in folders and in
+attachments, including posts and delivery reports. If an attached item such as
+a meeting or contact can't be saved, the summary lists the message under
+"Not imported".
 
 ### Examples
 

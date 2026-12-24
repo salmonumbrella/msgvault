@@ -943,7 +943,7 @@ func pstAttachmentFailure(err error) string {
 	if !errors.Is(err, pstreader.ErrAttachmentsOverLimit) {
 		return "pst_attachments_unreadable"
 	}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok && len(joined.Unwrap()) > 1 {
+	if !OnlyErrorsOf(err, pstreader.ErrAttachmentsOverLimit) {
 		return "pst_attachments_mixed"
 	}
 	return "pst_attachments_too_large"

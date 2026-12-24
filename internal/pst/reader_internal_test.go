@@ -175,24 +175,63 @@ func attachmentWithData(method int32, kind pstlib.PropertyType, data []byte) *ps
 	}
 }
 
-func TestAttachedMessage(t *testing.T) {
-	// A property context with IPM.Note, no attachment flag, and body "Hello".
+func TestCollectAttachmentsBinaryOLE(t *testing.T) {
+	files, err := collectAttachments(1, func(int) (*pstlib.Attachment, error) {
+		return attachmentWithData(6, pstlib.PropertyTypeBinary, []byte("ole")), nil
+	}, 100, 0)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, "ole", string(files[0].Content))
+}
+
+// Synthetic message heap with class, flags, body and Windows-1251 code page.
+func attachedMessage(class string, body []byte, kind pstlib.PropertyType) *pstlib.Attachment {
 	block := []byte{
-		70, 0, 0xec, 0xbc, 0x20, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0xec, 0xbc, 0x20, 0, 0, 0, 0, 0, 0, 0,
 		0xb5, 2, 6, 0, 0x40, 0, 0, 0,
 		0x1a, 0, 31, 0, 0x60, 0, 0, 0,
 		7, 14, 3, 0, 0, 0, 0, 0,
-		0, 16, 31, 0, 0x80, 0, 0, 0,
-		'I', 0, 'P', 0, 'M', 0, '.', 0, 'N', 0, 'o', 0, 't', 0, 'e', 0,
-		'H', 0, 'e', 0, 'l', 0, 'l', 0, 'o', 0,
-		4, 0, 0, 0, 12, 0, 20, 0, 44, 0, 60, 0, 70, 0,
+		0, 16, byte(kind), 0, 0x80, 0, 0, 0,
+		0xfd, 0x3f, 3, 0, 0xe3, 4, 0, 0,
 	}
-	att := attachmentWithData(5, pstlib.PropertyTypeObject, []byte{0x24, 1, 0, 0, 70, 0, 0, 0})
+	for _, c := range []byte(class) {
+		block = append(block, c, 0)
+	}
+	start := byte(len(block))
+	block = append(block, body...)
+	end := byte(len(block))
+	block[0] = end
+	block = append(block, 4, 0, 0, 0, 12, 0, 20, 0, 52, 0, start, 0, end, 0)
+	att := attachmentWithData(5, pstlib.PropertyTypeObject, []byte{0x24, 1, 0, 0, end, 0, 0, 0})
 	file := att.PropertyContext.File
 	file.Reader = pstlib.NewDefaultReader(bytes.NewReader(block))
 	file.BlockBTree = pstlib.NewBTreeStoreInMemory()
 	file.BlockBTree.Load(pstlib.BTreeNode{Identifier: 4, Size: uint16(len(block))})
 	att.LocalDescriptors = []pstlib.LocalDescriptor{{Identifier: 0x124, DataIdentifier: 4}}
+	return att
+}
+
+func TestAttachedMessageString8(t *testing.T) {
+	att := attachedMessage("IPM.Note", []byte{0xcc, 0xe8, 0xf0}, pstlib.PropertyTypeString8)
+	file, err := readAttachedEmail(att, 1024, 0)
+	require.NoError(t, err)
+	parsed, err := msgmime.Parse(file.Content)
+	require.NoError(t, err)
+	assert.Equal(t, "Мир\r\n", parsed.BodyText)
+}
+
+func TestAttachedMessageClass(t *testing.T) {
+	for _, class := range []string{"IPM.Post", "REPORT.IPM.Note.NDR"} {
+		t.Run(class, func(t *testing.T) {
+			att := attachedMessage(class, []byte{'x', 0}, pstlib.PropertyTypeString)
+			_, err := readAttachedEmail(att, 1024, 0)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestAttachedMessage(t *testing.T) {
+	att := attachedMessage("IPM.Note", []byte{'H', 0, 'e', 0, 'l', 0, 'l', 0, 'o', 0}, pstlib.PropertyTypeString)
 	get := func(int) (*pstlib.Attachment, error) { return att, nil }
 	files, err := collectAttachments(1, get, 1024, 0)
 	require.NoError(t, err)
