@@ -179,7 +179,7 @@ func TestLoopWalkExcludesUnsentRepliesAndCalls(t *testing.T) {
 			Message: &store.Message{SourceID: source.ID, ConversationID: conversation, MessageType: message.kind,
 				SourceMessageID: strconv.Itoa(i), SenderID: sql.NullInt64{Int64: message.sender, Valid: true}, IsFromMe: message.fromMe,
 				SentAt: sql.NullTime{Time: loopAgo(time.Duration(5-i) * loopDay), Valid: true},
-				IsSent: sql.NullBool{Bool: i != 1, Valid: true}},
+				IsSent: sql.NullBool{Bool: i == 0, Valid: i != 2}},
 			BodyText: sql.NullString{String: message.body, Valid: true},
 		})
 		require.NoError(err)

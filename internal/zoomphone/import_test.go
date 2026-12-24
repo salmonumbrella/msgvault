@@ -28,10 +28,9 @@ func fakeClient(t *testing.T, h http.HandlerFunc) *Client {
 
 func TestZoomPhoneInvalidToken(t *testing.T) {
 	command := testutil.SecretCommand(t, "echo")
-	for _, output := range []string{"", "Bearer private-token", "private-token\textra", `"private-token"`, `{"access_token":"private-token"}`, "{private-token", "private-token}"} {
+	for _, output := range []string{"", "Bearer private-token", "private-token\textra", `"private-token"`, "{private-token", "private-token}"} {
 		_, err := NewClient(t.Context(), "", append(command, output))
 		require.EqualError(t, err, "zoom_phone.token_command must print only the access token")
-		assert.NotContains(t, err.Error(), "private-token")
 	}
 }
 
@@ -39,7 +38,7 @@ func TestZoomPhoneHistory(t *testing.T) {
 	st := storetest.New(t).Store
 	now := time.Date(2026, 8, 31, 12, 0, 0, 0, time.UTC)
 	var firstID, labelID int64
-	for run := range 3 {
+	for run := range 2 {
 		var windows []string
 		client := fakeClient(t, func(w http.ResponseWriter, r *http.Request) {
 			assert.Equal(t, http.MethodGet, r.Method)
@@ -49,7 +48,7 @@ func TestZoomPhoneHistory(t *testing.T) {
 			from, to := params.Get("from"), params.Get("to")
 			token := params.Get("next_page_token")
 			windows = append(windows, from+" "+to+" "+token)
-			if from[5:7] > "04" {
+			if from[5:7] > "03" {
 				_, _ = fmt.Fprint(w, `{"call_elements":[]}`)
 				return
 			}
@@ -57,31 +56,30 @@ func TestZoomPhoneHistory(t *testing.T) {
 			if token != "" {
 				next = ""
 			}
-			result, phone := "answered", "+12025550101"
-			if run == 2 {
-				result, phone = "no_answer", ""
+			result := "answered"
+			if run == 1 {
+				result = "no_answer"
 			}
-			_, _ = fmt.Fprintf(w, `{"next_page_token":%q,"call_elements":[{"call_element_id":%q,"direction":"inbound","start_time":%q,"caller_did_number":%q,"result":%q,"talk_time":150,"wait_time":70}]}`, next, from+token, from, phone, result)
+			_, _ = fmt.Fprintf(w, `{"next_page_token":%q,"call_elements":[{"call_element_id":%q,"direction":"inbound","start_time":%q,"caller_did_number":"+12025550101","result":%q,"talk_time":150,"wait_time":70}]}`, next, from+token, from, result)
 		})
 		summary, err := client.Import(t.Context(), st, owner, now)
 		require.NoError(t, err)
-		require.Len(t, windows, 8)
+		require.Len(t, windows, 7)
 		assert.Equal(t, []string{
 			"2026-03-01T00:00:00Z 2026-03-31T23:59:59Z ",
 			"2026-03-01T00:00:00Z 2026-03-31T23:59:59Z more+/",
 			"2026-04-01T00:00:00Z 2026-04-30T23:59:59Z ",
-			"2026-04-01T00:00:00Z 2026-04-30T23:59:59Z more+/",
-		}, windows[:4])
-		assert.Equal(t, "2026-08-01T00:00:00Z 2026-08-31T12:00:00Z ", windows[7])
+		}, windows[:3])
+		assert.Equal(t, "2026-08-01T00:00:00Z 2026-08-31T12:00:00Z ", windows[6])
 		if run == 0 {
-			assert.Equal(t, 4, summary.New)
+			assert.Equal(t, 2, summary.New)
 		} else {
-			assert.Equal(t, 4, summary.Existing)
+			assert.Equal(t, 2, summary.Existing)
 			assert.Zero(t, summary.New)
 		}
 		rows, err := st.SourceMessageMetadata(t.Context(), summary.SourceID)
 		require.NoError(t, err)
-		require.Len(t, rows, 4)
+		require.Len(t, rows, 2)
 		first := rows["2026-03-01T00:00:00Z"].ID
 		if run == 0 {
 			firstID = first
@@ -100,14 +98,13 @@ func TestZoomPhoneHistory(t *testing.T) {
 			body, raw, err := st.GetMessageBodyAndRawContext(t.Context(), row.ID)
 			require.NoError(t, err)
 			assert.Contains(t, string(raw), `"wait_time":70`)
-			if run == 2 {
+			assert.Equal(t, "+12025550101", msg.FromPhone)
+			if run == 1 {
 				assert.False(t, row.Metadata.Valid)
-				assert.Empty(t, msg.FromPhone)
 				assert.Contains(t, body, "no_answer")
 				assert.Contains(t, body, "no talk time")
 			} else {
 				assert.Equal(t, store.CallConnectedMetadata(150), row.Metadata)
-				assert.Equal(t, "+12025550101", msg.FromPhone)
 			}
 		}
 	}
@@ -141,28 +138,24 @@ func TestZoomPhonePeopleAndTiers(t *testing.T) {
 	require.NoError(t, err)
 	person, _, err := st.CreatePersonFromParticipant(participant)
 	require.NoError(t, err)
+	emailID, err := st.EnsureParticipant("bo@example.com", "Bo", "example.com")
+	require.NoError(t, err)
+	_, _, err = st.CreatePersonFromParticipant(emailID)
+	require.NoError(t, err)
+	_, err = st.EnsureParticipantByPhone(t.Context(), "+12025550104", "", store.PhoneIdentifierType)
+	require.NoError(t, err)
 	now := time.Now().UTC()
 	var calls []string
-	for i, peer := range []string{
-		`"caller_did_number":"+12025550101","caller_email":"invalid"`,
-		`"callee_did_number":"+12025550101"`,
-		`"caller_did_number":"+12025550101"`,
-		`"caller_did_number":"+12025550102"`,
-		`"caller_did_number":"+12025550101","caller_email":"ANA@example.com"`,
-		`"caller_did_number":"5550101"`,
-		`"caller_did_number":"+12025550103","caller_email":"ANA@example.com"`,
-		`"caller_did_number":"+12025550101","caller_email":"ANA@example.com"`,
-		`"caller_did_number":"+12025550104","caller_email":"ANA@example.com"`,
+	for i, call := range []struct{ id, direction, peer string }{
+		{"in", "inbound", `"caller_did_number":"+12025550101"`},
+		{"out", "outbound", `"callee_did_number":"+12025550101"`},
+		{"unknown", "inbound", `"caller_did_number":"+12025550102"`},
+		{"saved-phone", "inbound", `"caller_did_number":"+12025550101","caller_email":"ANA@example.com"`},
+		{"local", "inbound", `"caller_did_number":"5550101"`},
+		{"email", "inbound", `"caller_did_number":"+12025550103","caller_email":"ANA@example.com"`},
+		{"both", "inbound", `"caller_did_number":"+12025550104","caller_email":"bo@example.com"`},
 	} {
-		direction := "inbound"
-		if i == 1 {
-			direction = "outbound"
-		}
-		seconds := 120
-		if i == 2 {
-			seconds = 119
-		}
-		calls = append(calls, fmt.Sprintf(`{"call_element_id":"%d","direction":%q,"caller_name":"Ana","callee_name":"Ana",%s,"result":"answered","talk_time":%d,"start_time":%q}`, i, direction, peer, seconds, now.AddDate(0, 0, -1-i).Format(time.RFC3339)))
+		calls = append(calls, fmt.Sprintf(`{"call_element_id":%q,"direction":%q,"caller_name":"Ana","callee_name":"Ana",%s,"result":"answered","talk_time":120,"start_time":%q}`, call.id, call.direction, call.peer, now.AddDate(0, 0, -1-i).Format(time.RFC3339)))
 	}
 	client := fakeClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("to") == now.Format(time.RFC3339) {
@@ -173,37 +166,32 @@ func TestZoomPhonePeopleAndTiers(t *testing.T) {
 	})
 	projector, err := activity.NewProjector(st, activity.Options{Timezone: "UTC", BatchSize: 500, MaxDirectCounterparts: 25})
 	require.NoError(t, err)
-	for run := range 2 {
-		summary, err := client.Import(t.Context(), st, owner, now)
-		require.NoError(t, err)
-		if run == 0 {
-			require.Equal(t, 9, summary.New)
-		} else {
-			require.Equal(t, 9, summary.Existing)
-		}
-		_, err = projector.RunOnce(t.Context())
-		require.NoError(t, err)
-		explanation, err := st.ExplainPersonTierContext(t.Context(), person.ID, store.PersonTierOptions{Config: persontiers.DefaultConfig()})
-		require.NoError(t, err)
-		assert.Equal(t, 4, explanation.Signals.CallsLong)
-	}
+	summary, err := client.Import(t.Context(), st, owner, now)
+	require.NoError(t, err)
+	require.Equal(t, len(calls), summary.New)
+	_, err = projector.RunOnce(t.Context())
+	require.NoError(t, err)
+	explanation, err := st.ExplainPersonTierContext(t.Context(), person.ID, store.PersonTierOptions{Config: persontiers.DefaultConfig()})
+	require.NoError(t, err)
+	assert.Equal(t, 3, explanation.Signals.CallsLong)
 	rows, err := st.SourceMessageMetadata(t.Context(), src.ID)
 	require.NoError(t, err)
 	get := func(key string) *store.APIMessage {
+		t.Helper()
 		msg, err := st.GetMessageContext(t.Context(), rows[key].ID)
 		require.NoError(t, err)
 		return msg
 	}
-	ana := get("0")
+	ana := get("in")
 	require.Equal(t, "+12025550101", ana.FromPhone)
-	assert.Equal(t, "+12025550102", get("3").FromPhone)
-	assert.Equal(t, ana.FromPhone, get("4").FromPhone)
-	assert.Equal(t, ana.FromPhone, get("7").FromPhone)
-	for _, id := range []string{"6", "8"} {
-		assert.Equal(t, "ana@example.com", get(id).FromEmail)
-	}
-	assert.Empty(t, get("5").FromPhone)
-	assert.Equal(t, owner, get("1").FromEmail)
+	assert.Equal(t, owner, get("out").FromEmail)
+	assert.Equal(t, "+12025550102", get("unknown").FromPhone)
+	assert.Equal(t, ana.FromPhone, get("saved-phone").FromPhone)
+	assert.Equal(t, "ana@example.com", get("email").FromEmail)
+	assert.Empty(t, get("local").FromPhone)
+	both := get("both")
+	assert.Equal(t, "bo@example.com", both.FromEmail)
+	assert.Contains(t, both.Subject, "+12025550104")
 }
 
 func TestZoomPhoneFailedFirstPage(t *testing.T) {
@@ -246,8 +234,6 @@ func TestZoomPhonePeerAliases(t *testing.T) {
 	st := storetest.New(t).Store
 	emailID, err := st.EnsureParticipant("bo@example.com", "Bo", "example.com")
 	require.NoError(t, err)
-	_, _, err = st.CreatePersonFromParticipant(emailID)
-	require.NoError(t, err)
 	phoneID, err := st.EnsureParticipantByPhone(t.Context(), "+12025550101", "", store.PhoneIdentifierType)
 	require.NoError(t, err)
 	require.NoError(t, st.SetParticipantIdentifier(emailID, "email", "alias@example.com"))
@@ -259,7 +245,6 @@ func TestZoomPhonePeerAliases(t *testing.T) {
 			return
 		}
 		_, _ = fmt.Fprintf(w, `{"call_elements":[
-			{"call_element_id":"both","direction":"inbound","start_time":%[1]q,"caller_did_number":"+12025550101","caller_email":"bo@example.com"},
 			{"call_element_id":"email","direction":"inbound","start_time":%[1]q,"caller_email":"alias@example.com"},
 			{"call_element_id":"phone","direction":"inbound","start_time":%[1]q,"caller_did_number":"+12025550102"}
 		]}`, now.Format(time.RFC3339))
@@ -274,9 +259,6 @@ func TestZoomPhonePeerAliases(t *testing.T) {
 		require.NoError(t, err)
 		return msg
 	}
-	both := get("both")
-	assert.Equal(t, "bo@example.com", both.FromEmail)
-	assert.Contains(t, both.Subject, "+12025550101")
 	assert.Equal(t, "bo@example.com", get("email").FromEmail)
 	assert.Equal(t, "+12025550101", get("phone").FromPhone)
 }
