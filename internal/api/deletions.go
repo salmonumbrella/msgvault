@@ -16,6 +16,12 @@ import (
 	"go.kenn.io/msgvault/internal/query"
 )
 
+// Reviewed selection errors shared with CLI search staging.
+const (
+	DeletionNoMatchesMessage        = "No messages matched the reviewed selection"
+	DeletionNothingDeletableMessage = "No item in the reviewed selection can be deleted from its source"
+)
+
 // stageDeletionSampleSize caps the dry-run Gmail-ID preview.
 const stageDeletionSampleSize = 10
 
@@ -421,14 +427,14 @@ func (s *Server) resolveAuthorizedDeletionSelection(
 		return nil, nil, 0, false
 	}
 	if stats.Count == 0 {
-		writeError(w, http.StatusBadRequest, "no_messages_matched", "No messages matched the reviewed selection")
+		writeError(w, http.StatusBadRequest, "no_messages_matched", DeletionNoMatchesMessage)
 		return nil, nil, 0, false
 	}
 	// A mixed selection stages its deletable subset instead of failing as a
 	// whole. Only a selection with nothing deletable is a dead end.
 	if stats.DeletableCount == 0 {
 		writeError(w, http.StatusConflict, "selection_not_deletable",
-			"No item in the reviewed selection can be deleted from its source")
+			DeletionNothingDeletableMessage)
 		return nil, nil, 0, false
 	}
 	resolver, ok := engine.(deletionMessageIDResolver)

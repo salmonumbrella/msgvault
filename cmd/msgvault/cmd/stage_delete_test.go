@@ -5,7 +5,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -142,19 +141,18 @@ func TestStageDeleteSearchPages(t *testing.T) {
 		{"unverified", "newsletter", "unverified", false, "being verified"},
 		{"building", "newsletter", "building", false, "being rebuilt"},
 		{"cold", "newsletter include:cold", "", false, "include:cold is for lexical search only; remove it before selecting deletion targets"},
-		{"partial", "newsletter", "", true, "narrow the query"},
+		{"partial", "newsletter", "", true, "the search matches more than 100,000 items, the most stage-delete handles in one run; split it by date with before: and after: and run each part"},
 		{"multiple sources", "newsletter", "", false, "once per source with --source-id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			searches := 0
+			var limits []string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/health":
 					writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{"status": "ok", "analytics_engine": "postgres"})
 				case "/api/v1/cli/search":
-					assert.Equal(t, "newsletter", r.URL.Query().Get("q"))
-					searches++
-					assert.Equal(t, strconv.Itoa(math.MaxInt32-1), r.URL.Query().Get("limit"))
+					assert.Equal(t, tc.query, r.URL.Query().Get("q"))
+					limits = append(limits, r.URL.Query().Get("limit"))
 					assert.False(t, r.URL.Query().Has("offset"))
 					writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{
 						"index_state": tc.state, "has_more": tc.more,
@@ -176,11 +174,11 @@ func TestStageDeleteSearchPages(t *testing.T) {
 			cmd.SilenceUsage, cmd.SilenceErrors = true, true
 			cmd.SetArgs([]string{tc.query})
 			require.ErrorContains(t, cmd.ExecuteContext(ctx), tc.want)
-			if tc.name == "cold" {
-				assert.Zero(t, searches)
-			} else {
-				assert.Equal(t, 1, searches)
+			wantLimits := []string{"1"}
+			if tc.state == "" && tc.name != "cold" {
+				wantLimits = append(wantLimits, strconv.Itoa(query.MaxDeletionTargetSearchResults-1))
 			}
+			assert.Equal(t, wantLimits, limits)
 		})
 	}
 }
