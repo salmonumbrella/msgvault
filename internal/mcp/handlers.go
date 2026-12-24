@@ -801,7 +801,7 @@ func (h *handlers) searchMetadata(ctx context.Context, req toolRequest) (*toolRe
 		q.AccountIDs = []int64{*selection.sourceID}
 	}
 
-	var filter query.MessageFilter
+	filter := query.MessageFilter{HideDeletedFromSource: true}
 	selection.applyToFilter(&filter)
 
 	// Fetch one extra row so unknown totals still support reliable pagination.
@@ -884,6 +884,7 @@ func (h *handlers) searchMessageBodies(ctx context.Context, req toolRequest) (*t
 	if !ok {
 		return toolErrorResult("search_message_bodies is unavailable: the query engine does not support exact body-only search"), nil
 	}
+	q.HideDeleted = true
 	result, err := bodySearcher.SearchMessageBodies(ctx, q, limit+1, offset)
 	if err != nil {
 		return bodySearchError(err)
