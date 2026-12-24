@@ -330,6 +330,15 @@ func TestSearchMessagesQueryUnspacedScripts(t *testing.T) {
 }
 
 func TestSQLiteUnspacedScriptsUpgrade(t *testing.T) {
+	for _, version := range []string{"73", "74"} {
+		t.Run("from_"+version, func(t *testing.T) {
+			testSQLiteUnspacedScriptsUpgrade(t, version)
+		})
+	}
+}
+
+func testSQLiteUnspacedScriptsUpgrade(t *testing.T, version string) {
+	t.Helper()
 	f := storetest.New(t)
 	st := f.Store
 	if st.IsPostgreSQL() {
@@ -347,7 +356,7 @@ func TestSQLiteUnspacedScriptsUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.DB().ExecContext(ctx, "DELETE FROM applied_migrations WHERE name = 'fts_unspaced_scripts'")
 	require.NoError(t, err)
-	_, err = st.DB().ExecContext(ctx, "UPDATE archive_metadata SET value = '73' WHERE key = 'schema_version'")
+	_, err = st.DB().ExecContext(ctx, "UPDATE archive_metadata SET value = ? WHERE key = 'schema_version'", version)
 	require.NoError(t, err)
 	finish, err := st.PrepareSchemaForDaemonContext(ctx)
 	require.NoError(t, err)
