@@ -11,6 +11,7 @@
 package sqldialect
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"unicode"
@@ -200,7 +201,7 @@ func EscapeTSQueryTerm(s string) []string {
 
 // FoldFTSText maps each output byte boundary back to the original text.
 func FoldFTSText(s string) (string, []int) {
-	var b strings.Builder
+	var b bytes.Buffer
 	b.Grow(len(s))
 	offsets := make([]int, 1, len(s)+1)
 	for i, r := range s {
@@ -221,7 +222,32 @@ func FoldFTSText(s string) (string, []int) {
 			}
 		}
 	}
-	return b.String(), offsets
+	// PostgreSQL omits words over 2047 bytes from ts_headline.
+	// Blank them in place to preserve the mapping to source bytes.
+	for word := range bytes.FieldsSeq(b.Bytes()) {
+		if len(word) > 2047 {
+			for i := range word {
+				word[i] = ' '
+			}
+		}
+	}
+	// The parser also drops whitespace tokens over the same limit.
+	// Map a shortened separator's end to the next original word.
+	text := b.Bytes()
+	write, spaces := 0, 0
+	for i, c := range text {
+		if c == ' ' {
+			spaces++
+		} else {
+			spaces = 0
+		}
+		if spaces <= 2047 {
+			text[write] = c
+			write++
+		}
+		offsets[write] = offsets[i+1]
+	}
+	return string(text[:write]), offsets[:write+1]
 }
 
 // TSQuery builds token groups with a prefix on each final token.

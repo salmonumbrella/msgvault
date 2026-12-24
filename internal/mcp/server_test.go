@@ -812,16 +812,79 @@ func TestSearchTools_RealEngineScopeIsolation(t *testing.T) {
 	assert.Contains(body.Data[0].Matches[0].Snippet, "bodyonlyterm")
 }
 
+func TestSearchMessageBodies_RepeatedPhraseAcrossHits(t *testing.T) {
+	f := storetest.New(t)
+	if !f.Store.IsPostgreSQL() {
+		t.Skip("PostgreSQL phrase candidates")
+	}
+	for i := range 10 {
+		id := f.NewMessage().WithSourceMessageID(fmt.Sprintf("phrase-%d", i)).Create(t, f.Store)
+		require.NoError(t, f.Store.UpsertMessageBody(id, sql.NullString{String: strings.Repeat("project update ", 200), Valid: true}, sql.NullString{}))
+	}
+	_, err := f.Store.BackfillFTS(nil)
+	require.NoError(t, err)
+	resp := runTool[paginatedSearchMessages](t, "search_message_bodies", newTestHandlers(query.NewEngine(f.Store.DB(), true)).searchMessageBodies, map[string]any{"query": `"project update"`})
+	require.Len(t, resp.Data, 10)
+	for _, hit := range resp.Data {
+		require.NotEmpty(t, hit.Matches)
+		assert.Contains(t, hit.Matches[0].Snippet, "project update")
+		assert.True(t, hit.MatchesTruncated)
+	}
+}
+
 func TestSearchMessageBodies_RealEngineFTSNormalizedContext(t *testing.T) {
 	tests := []struct {
-		name        string
-		query       string
-		body        string
-		wantContext string
-		truncated   bool
-		reject      string
-		sqliteOnly  bool
+		name          string
+		query         string
+		body          string
+		wantContext   string
+		truncated     bool
+		reject        string
+		sqliteOnly    bool
+		postgresOnly  bool
+		secondContext string
 	}{
+		{
+			name:          "later term covers repeated match",
+			query:         "redwood violet",
+			body:          "redwood " + strings.Repeat("padding ", 100) + "redwood violet",
+			wantContext:   "redwood",
+			secondContext: "redwood violet",
+		},
+		{
+			name:        "six terms share one excerpt",
+			query:       "one two three four five six",
+			body:        "one two three four five six",
+			wantContext: "six",
+		},
+		{
+			name:        "third match outside returned excerpt",
+			query:       "needle",
+			body:        strings.Repeat("padding ", 511) + strings.Repeat("needle "+strings.Repeat(" ", 105), 2) + "needle",
+			wantContext: "needle",
+			truncated:   true,
+		},
+		{
+			name:        "cut match in later core",
+			query:       "needle",
+			body:        "needle " + strings.Repeat(" ", 8180) + "needle" + strings.Repeat("x", 1200),
+			wantContext: "needle",
+			truncated:   true,
+		},
+		{
+			name:        "legacy NULs around match",
+			query:       "needle",
+			body:        "before\x00 needle after\x00 tail",
+			wantContext: "needle after",
+			sqliteOnly:  true,
+		},
+		{
+			name:         "unindexed long words near and far",
+			query:        "needle",
+			body:         "needle" + strings.Repeat("x", 3000) + " " + strings.Repeat("padding ", 350) + "needle " + strings.Repeat("x", 3000),
+			wantContext:  " needle ",
+			postgresOnly: true,
+		},
 		{
 			name:        "one match across multiple chunks",
 			query:       "needle",
@@ -896,7 +959,10 @@ func TestSearchMessageBodies_RealEngineFTSNormalizedContext(t *testing.T) {
 			assert := assert.New(t)
 			f := storetest.New(t)
 			if tc.sqliteOnly && f.Store.IsPostgreSQL() {
-				t.Skip("unicode61 remove_diacritics regression is SQLite-specific")
+				t.Skip("SQLite-specific context")
+			}
+			if tc.postgresOnly && !f.Store.IsPostgreSQL() {
+				t.Skip("PostgreSQL-specific context")
 			}
 			messageID := f.NewMessage().
 				WithSourceMessageID("mcp-normalized-context").
@@ -918,7 +984,12 @@ func TestSearchMessageBodies_RealEngineFTSNormalizedContext(t *testing.T) {
 
 			require.Len(resp.Data, 1, "body hit")
 			assert.Equal(messageID, resp.Data[0].ID, "body hit ID")
-			require.Len(resp.Data[0].Matches, 1, "FTS hit context windows")
+			if tc.secondContext != "" {
+				require.Len(resp.Data[0].Matches, 2)
+				assert.Contains(resp.Data[0].Matches[1].Snippet, tc.secondContext)
+			} else {
+				require.Len(resp.Data[0].Matches, 1, "FTS hit context windows")
+			}
 			assert.Equal(tc.truncated, resp.Data[0].MatchesTruncated)
 			assert.Contains(resp.Data[0].Matches[0].Snippet, tc.wantContext)
 			if tc.reject != "" {
