@@ -1170,6 +1170,7 @@ export * from "./timelineCalendarWarning";
 export * from "./timelineCandidate";
 export * from "./timelineDay";
 export * from "./timelineEntry";
+export * from "./timelineLeftOut";
 export * from "./timelineLoopEntry";
 export * from "./timelineMeetingEntry";
 export * from "./timelineMessageEntry";

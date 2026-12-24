@@ -150,7 +150,20 @@ func MarkdownWithEntries(tl *Timeline) (string, []RenderedEntry) {
 	if tl.LoopsIncomplete {
 		b.WriteString("\nOpen loops coverage is incomplete; retry to finish scanning uncached messages.\n")
 	}
-	if tl.Truncated {
+	if len(tl.LeftOut) > 0 {
+		b.WriteString("\n## Left out\n")
+		for _, item := range tl.LeftOut {
+			fmt.Fprintf(&b, "- %s", item.Section)
+			if item.Date != "" {
+				fmt.Fprintf(&b, " on %s", item.Date)
+			}
+			fmt.Fprintf(&b, ": %s", item.Reason)
+			if item.See != "" {
+				fmt.Fprintf(&b, " → %s", item.See)
+			}
+			b.WriteByte('\n')
+		}
+	} else if tl.Truncated {
 		b.WriteString("\nResults capped to per-section limits; narrow the date window to inspect more.\n")
 	}
 	return b.String(), entries

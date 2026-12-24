@@ -5,6 +5,7 @@ import type { TimelineAnchor } from "./timelineAnchor";
 import type { TimelineCalendarWarning } from "./timelineCalendarWarning";
 import type { TimelineDay } from "./timelineDay";
 import type { TimelineEntry } from "./timelineEntry";
+import type { TimelineLeftOut } from "./timelineLeftOut";
 import type { TimelinePersonHeader } from "./timelinePersonHeader";
 import type { TimelineWindow } from "./timelineWindow";
 
@@ -15,6 +16,7 @@ export interface TimelineResult {
   calendar_warnings?: TimelineCalendarWarning[];
   days?: TimelineDay[];
   history?: TimelineEntry[];
+  left_out?: TimelineLeftOut[];
   loops_incomplete?: boolean;
   loops_skipped_unparseable?: number;
   mode: string;

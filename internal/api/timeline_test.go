@@ -172,7 +172,9 @@ func TestTimelineContinuesLoopEvidence(t *testing.T) { //nolint:paralleltest // 
 	const alice = "with=alice@example.test"
 	require.True(t, read(alice).LoopsIncomplete)
 	fx.srv.importWG.Wait()
-	require.False(t, read(alice).LoopsIncomplete)
+	complete := read(alice)
+	require.False(t, complete.LoopsIncomplete)
+	assert.Empty(t, complete.LeftOut, "no saved brief and disabled Kata are normal")
 
 	// Bob's messages should still need preparation after viewing Alice.
 	const day = "date=2026-10-22"

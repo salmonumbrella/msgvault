@@ -257,9 +257,13 @@ type TimelineTranscriptQuery struct {
 // TimelinePersonMeetingsPage returns capped person-linked meetings plus any
 // unexpandable calendar series warnings and truncation signal.
 type TimelinePersonMeetingsPage struct {
-	Meetings     []TimelinePersonMeeting
-	Unexpandable []CalendarUnexpandable
-	Truncated    bool
+	Meetings             []TimelinePersonMeeting
+	Unexpandable         []CalendarUnexpandable
+	Truncated            bool
+	MeetingsTruncated    bool
+	TranscriptsTruncated bool
+	EarlierRepeats       bool
+	LaterRepeats         bool
 }
 
 // ListTimelineTranscriptsContext returns bounded standalone meeting transcripts
@@ -483,8 +487,8 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 	var excPred string
 	var excArgs []any
 	if undated {
-		seriesCond = "e.kind = ? AND COALESCE(e.status, '') <> ? AND (e.start_at IS NULL OR e.start_at < ? OR e.recurrence_json LIKE '%RDATE%')"
-		seriesArgs = []any{calendarSeriesKind, calendarCancelledStatus, upper}
+		seriesCond = "e.kind = ? AND COALESCE(e.status, '') <> ?"
+		seriesArgs = []any{calendarSeriesKind, calendarCancelledStatus}
 		excPred = "e.kind = ? AND COALESCE(e.status, '') <> ?"
 		excArgs = []any{calendarExceptionKind, calendarCancelledStatus}
 	} else {
@@ -544,7 +548,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 				return fmt.Errorf("scan person calendar event: %w", scanErr)
 			}
 			if len(calIDs) == maxTimelineBurstLimit {
-				result.Truncated = true
+				result.MeetingsTruncated = true
 				continue
 			}
 			if !personCalIDs[id] {
@@ -579,6 +583,16 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			if len(batch) == 0 {
 				return nil
 			}
+			// Compare with this batch's actual window, including the separate
+			// trailing year chosen for an older, completed series.
+			if undated && !result.EarlierRepeats {
+				for _, row := range batch {
+					if row.Event.Kind == calendarSeriesKind && row.Event.End != nil && row.Event.End.Before(from.Add(-calendarCandidateMargin)) {
+						result.EarlierRepeats = true
+						break
+					}
+				}
+			}
 			relatedRows, err := s.meetingRelatedRows(ctx, batch, from, to, &budget)
 			if err != nil {
 				return err
@@ -604,7 +618,11 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			var olderSeries, olderExceptions, recentSeeds []CalendarEventRow
 			for _, row := range seedRows {
 				if row.Event.Kind == calendarSeriesKind {
-					if recEnd, ok := recurrenceEnds[row.MessageID]; ok && recEnd.Before(expandFrom) {
+					recEnd, known := recurrenceEnds[row.MessageID]
+					if !known || recEnd.After(upper) {
+						result.LaterRepeats = true
+					}
+					if known && recEnd.Before(expandFrom) {
 						olderSeries = append(olderSeries, row)
 						if row.Event.ProviderEventID != "" {
 							olderSeriesKeys[seriesKey{row.SourceID, row.Event.ProviderEventID}] = true
@@ -768,7 +786,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 	// Bound link reads, then count each meeting once toward the display limit.
 	sortPersonMeetings(calItems)
 	if len(calItems) > maxTimelineBurstLimit {
-		result.Truncated = true
+		result.MeetingsTruncated = true
 		calItems = calItems[:maxTimelineBurstLimit]
 	}
 
@@ -792,7 +810,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			return groups[ref].PreferredRef != ref
 		})
 		if len(calItems) > limit {
-			result.Truncated = true
+			result.MeetingsTruncated = true
 			calItems = calItems[:limit]
 		}
 		for i := range calItems {
@@ -864,7 +882,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 				return fmt.Errorf("scan person transcript: %w", scanErr)
 			}
 			if trCount == limit {
-				result.Truncated = true
+				result.TranscriptsTruncated = true
 				continue
 			}
 			trCount++
@@ -878,9 +896,16 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 
 	sortPersonMeetings(merged)
 	if len(merged) > limit {
-		result.Truncated = true
+		for _, dropped := range merged[limit:] {
+			if dropped.Occurrence == nil {
+				result.TranscriptsTruncated = true
+			} else {
+				result.MeetingsTruncated = true
+			}
+		}
 		merged = merged[:limit]
 	}
+	result.Truncated = result.MeetingsTruncated || result.TranscriptsTruncated
 	result.Meetings = merged
 	return result, nil
 }
