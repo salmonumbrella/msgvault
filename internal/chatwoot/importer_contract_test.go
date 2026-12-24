@@ -833,8 +833,8 @@ func TestImportContractInboxContactActivity(t *testing.T) {
 		_, err := importer.Import(ctx, opts)
 		require.NoError(err)
 	}
-	note := chatwootapi.Message(104, 1767225604, map[string]any{"id": int64(9), "type": "user"})
-	note["message_type"], note["private"] = 1, true
+	note := chatwootapi.Message(104, 1767225604, customer)
+	note["message_type"], note["private"] = 0, true
 	system := chatwootapi.Message(105, 1767225605, nil)
 	system["message_type"] = 2
 	addMessages(note, system)
@@ -853,6 +853,21 @@ func TestImportContractInboxContactActivity(t *testing.T) {
 	require.NoError(err)
 	require.NoError(st.AddAccountIdentity(source.ID, "unrelated@example.com", "manual"))
 	assert.Empty(build().LastInboundRef)
+
+	agent := identities[0].Address
+	require.NoError(st.AddAccountIdentity(source.ID, agent, "manual"))
+	incoming := ref(contractArchivedMessageID(t, st, "106"))
+	assert.Equal(incoming, build().LastInboundRef, "manually restored configured agent")
+
+	require.NoError(st.SyncChatwootSelfAgents(ctx, source.ID, nil))
+	assert.Empty(build().LastInboundRef, "manual confirmation alone does not own the inbox")
+	require.NoError(st.SyncChatwootSelfAgents(ctx, source.ID, []string{agent}))
+	assert.Equal(incoming, build().LastInboundRef, "configured a manually confirmed agent")
+	_, err = projector.RunBackstop(ctx)
+	require.NoError(err)
+	require.Equal(incoming, contactState().LastInboundRef)
+	require.NoError(st.SyncChatwootSelfAgents(ctx, source.ID, nil))
+	assert.Empty(build().LastInboundRef, "dropped a manually confirmed agent")
 }
 
 func TestImportContractShortPhone(t *testing.T) {

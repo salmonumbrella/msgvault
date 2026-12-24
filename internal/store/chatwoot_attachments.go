@@ -94,9 +94,8 @@ func (s *Store) SyncChatwootSelfAgents(ctx context.Context, sourceID int64, want
 	return nil
 }
 
-const chatwootSelfAgentSignal = "chatwoot_self_agent"
-
 func (s *Store) syncChatwootSelfAgentsTx(ctx context.Context, tx *loggedTx, sourceID int64, wanted []string) error {
+	const signal = "chatwoot_self_agent"
 	var raw sql.NullString
 	var imported bool
 	if err := tx.QueryRowContext(ctx, `SELECT sync_config,
@@ -115,16 +114,19 @@ func (s *Store) syncChatwootSelfAgentsTx(ctx context.Context, tx *loggedTx, sour
 			return fmt.Errorf("decode no_default_identity: %w", err)
 		}
 	}
-	changed := false
+	// Inbox ownership can change even when a manually confirmed identity remains.
+	changed := !slices.Equal(prior, wanted)
+	if applied && !changed {
+		return nil
+	}
 	for _, address := range wanted {
 		if slices.Contains(prior, address) {
 			continue
 		}
-		added, _, err := s.mergeAccountIdentitySignalsTxWith(ctx, tx, sourceID, address, []string{chatwootSelfAgentSignal}, newIdentifierMatch(address), applied || (!imported && !optedOut))
+		_, _, err := s.mergeAccountIdentitySignalsTxWith(ctx, tx, sourceID, address, []string{signal}, newIdentifierMatch(address), applied || (!imported && !optedOut))
 		if err != nil {
 			return fmt.Errorf("add self agent identity: %w", err)
 		}
-		changed = changed || added
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT address, source_signal FROM account_identities WHERE source_id = ?`, sourceID)
 	if err != nil {
@@ -149,10 +151,10 @@ func (s *Store) syncChatwootSelfAgentsTx(ctx context.Context, tx *loggedTx, sour
 			continue
 		}
 		signals := strings.Split(identity.SourceSignal, ",")
-		if !slices.Contains(signals, chatwootSelfAgentSignal) {
+		if !slices.Contains(signals, signal) {
 			continue
 		}
-		signals = slices.DeleteFunc(signals, func(value string) bool { return value == chatwootSelfAgentSignal })
+		signals = slices.DeleteFunc(signals, func(value string) bool { return value == signal })
 		if len(signals) == 0 {
 			if _, err = tx.ExecContext(ctx, `DELETE FROM account_identities WHERE source_id = ? AND address = ?`, sourceID, identity.Address); err != nil {
 				return fmt.Errorf("remove self agent identity: %w", err)

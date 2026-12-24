@@ -143,6 +143,10 @@ func sentConfirmedSQL(dialect Dialect, schema, m, src string) string {
 }
 
 func (s *Store) activityCandidateColumns() string {
+	configuredAgent := `ai.address IN (SELECT value FROM json_each(src.sync_config, '$.chatwoot_self_agents'))`
+	if s.dialect.DriverName() == postgresDriverName {
+		configuredAgent = `(src.sync_config -> 'chatwoot_self_agents') @> jsonb_build_array(ai.address)`
+	}
 	return `
 	m.id, m.source_id, m.conversation_id,
 	COALESCE(c.conversation_type, ''), COALESCE(m.message_type, ''),
@@ -151,7 +155,7 @@ func (s *Store) activityCandidateColumns() string {
 	CASE WHEN m.message_type = 'chatwoot' THEN EXISTS (
 		SELECT 1 FROM account_identities ai
 		WHERE ai.source_id = m.source_id
-		  AND ',' || ai.source_signal || ',' LIKE '%,` + escapeLike(chatwootSelfAgentSignal) + `,%' ESCAPE '\'
+		  AND ` + configuredAgent + `
 	) ELSE FALSE END,
 	COALESCE(m.source_is_from_me, FALSE), ` + s.activityUnsentSQL() + `, ` + calevent.EmailInviteSQL("m.message_type", "src.source_type", "EXISTS (SELECT 1 FROM source_merge_archive_only_messages a WHERE a.message_id = m.id)") + `,
 	CASE WHEN ` + FullMessageWhere("m") + ` THEN 1 ELSE 0 END,
