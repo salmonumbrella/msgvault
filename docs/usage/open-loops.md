@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 title: Open loops
 description: See which conversations still wait on your reply, and which replies you are waiting on.
 ---
@@ -69,6 +69,10 @@ reply from a `support@` or `info@` address or one that only copies you. A reply
 from someone else doesn't. Your own reply answers a request only when the person
 who asked is among its recipients; forwarding the thread to a colleague leaves
 the request waiting on you.
+
+In direct chats imported from an Android WhatsApp backup, a photo, video, or
+voice note counts as a reply even if its file wasn't imported. A GIF with no
+caption doesn't count when its file is missing.
 
 These messages neither start nor answer a loop:
 
