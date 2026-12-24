@@ -156,7 +156,8 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 			continue
 		}
 		seed, err := s.meetingOccurrenceKey(ctx, endpointFromRef(parsed), &budget)
-		if errors.Is(err, ErrQueryTooBroad) || errors.Is(err, calrecur.ErrBudgetExceeded) {
+		// A failed exception-count probe leaves the budget intact and may be the only seed.
+		if errors.Is(err, ErrQueryTooBroad) {
 			return nil, err
 		}
 		if err != nil {
@@ -203,8 +204,7 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 		r := root(seed.ref())
 		groups[occ.Ref] = r
 		best, ok := preferred[r]
-		if !ok || best.row.EmailInvite && !occ.row.EmailInvite ||
-			best.row.EmailInvite == occ.row.EmailInvite && occ.MessageID < best.MessageID {
+		if !ok || preferTimelineCopy(occ, best) {
 			preferred[r] = occ
 		}
 	}
@@ -212,6 +212,19 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 		out[ref] = TimelineMeetingGroup{PreferredRef: preferred[r].Ref, TranscriptIDs: transcripts[r]}
 	}
 	return out, nil
+}
+
+func preferTimelineCopy(a, b CalendarOccurrence) bool {
+	inactive := func(o CalendarOccurrence) bool {
+		return o.DeletedFromSource || strings.EqualFold(o.Status, calendarCancelledStatus)
+	}
+	if inactive(a) != inactive(b) {
+		return !inactive(a)
+	}
+	if a.row.EmailInvite != b.row.EmailInvite {
+		return !a.row.EmailInvite
+	}
+	return a.MessageID < b.MessageID
 }
 
 // TimelineTranscriptQuery bounds one read of standalone meeting transcripts.
@@ -741,9 +754,9 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 	}
 
 	sortPersonMeetings(calItems)
-	if len(calItems) > maxTimelineBurstLimit {
+	if len(calItems) > limit {
 		result.Truncated = true
-		calItems = calItems[:maxTimelineBurstLimit]
+		calItems = calItems[:limit]
 	}
 
 	// 2. Resolve linked transcripts for the retained calendar occurrences before
@@ -765,10 +778,6 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			ref := item.Occurrence.Ref
 			return groups[ref].PreferredRef != ref
 		})
-		if len(calItems) > limit {
-			result.Truncated = true
-			calItems = calItems[:limit]
-		}
 		for i := range calItems {
 			ids := groups[calItems[i].Occurrence.Ref].TranscriptIDs
 			if len(ids) == 0 {

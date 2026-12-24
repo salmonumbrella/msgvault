@@ -1,6 +1,7 @@
 package timeline_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
@@ -112,16 +113,7 @@ func seedTimelineArchive(t *testing.T) (*storetest.Fixture, timeline.Sources, in
 	require.NoError(err)
 	require.NoError(f.Store.ReplaceMessageRecipients(evtID, "to", []int64{alice}, []string{"Alice"}))
 
-	projector, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
-	require.NoError(err)
-	_, err = projector.RunOnce(t.Context())
-	require.NoError(err)
-
-	cfg := config.NewDefaultConfig()
-	cfg.Data.DataDir = t.TempDir()
-	src, err := timeline.NewStoreSources(f.Store, cfg)
-	require.NoError(err)
-	src.Clock = func() time.Time { return day.Add(time.Hour) }
+	src := projectedSources(t, f, day.Add(time.Hour))
 	return f, src, alicePerson.ID, msg1, msg2, "evt:" + strconv.FormatInt(evtID, 10)
 }
 
@@ -1673,7 +1665,7 @@ func addCalendarCopy(t *testing.T, f *storetest.Fixture, account, uid, status st
 	return fmt.Sprintf("evt:%d", id)
 }
 
-func copySources(t *testing.T, f *storetest.Fixture) timeline.Sources {
+func projectedSources(t *testing.T, f *storetest.Fixture, now time.Time) timeline.Sources {
 	t.Helper()
 	projector, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
 	require.NoError(t, err)
@@ -1683,8 +1675,13 @@ func copySources(t *testing.T, f *storetest.Fixture) timeline.Sources {
 	cfg.Data.DataDir = t.TempDir()
 	src, err := timeline.NewStoreSources(f.Store, cfg)
 	require.NoError(t, err)
-	src.Clock = func() time.Time { return copyStart.Add(-time.Hour) }
+	src.Clock = func() time.Time { return now }
 	return src
+}
+
+func copySources(t *testing.T, f *storetest.Fixture) timeline.Sources {
+	t.Helper()
+	return projectedSources(t, f, copyStart.Add(-time.Hour))
 }
 
 func TestTimelineMeetingCopies(t *testing.T) {
@@ -1768,6 +1765,12 @@ func TestTimelineMeetingCopiesCancelled(t *testing.T) {
 	cancelled := addCalendarCopy(t, f, "work@example.test", "sync", "cancelled", copyStart, "")
 	live := addCalendarCopy(t, f, "home@example.test", "sync", "confirmed", copyStart, "")
 	src := copySources(t, f)
+	src.MaskCalendarOccurrences = func(_ context.Context, occs []store.CalendarOccurrence) error {
+		for i := range occs {
+			occs[i].Subject = "masked"
+		}
+		return nil
+	}
 	for _, req := range []timeline.Request{{Date: "2026-10-22"}, {With: "grace@example.test"}, {Around: copyStart.Format(time.RFC3339)}, {Around: cancelled}} {
 		req.Scope = timeline.Scope{Owner: true, AllowCalendar: true}
 		tl, err := timeline.Build(t.Context(), src, req)
@@ -1778,12 +1781,12 @@ func TestTimelineMeetingCopiesCancelled(t *testing.T) {
 			require.Len(t, tl.Upcoming, 1)
 			assert.Equal(t, live, tl.Upcoming[0].Ref)
 		}
+		require.Len(t, entries, 1)
+		assert.Equal(t, live, entries[0].Ref)
 		if req.Around == cancelled {
-			require.Len(t, entries, 2)
-			assert.ElementsMatch(t, []string{live, cancelled}, []string{entries[0].Ref, entries[1].Ref})
-		} else {
-			require.Len(t, entries, 1)
-			assert.Equal(t, live, entries[0].Ref)
+			assert.Equal(t, cancelled, tl.Anchor.Ref)
+			assert.True(t, entries[0].Anchor)
+			assert.Equal(t, "masked", entries[0].Meeting.Title.Text)
 		}
 	}
 }

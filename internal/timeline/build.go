@@ -692,7 +692,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 
 	var anchorTime time.Time
 	var anchorEntry *Entry
-	var liveAnchor *store.CalendarOccurrence
+	var calendarAnchor *store.CalendarOccurrence
 	var anchorKind string
 	var anchorMsgID int64
 	switch ref.kind {
@@ -758,19 +758,19 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		if err != nil {
 			return err
 		}
+		anchorTime = occurrenceEffectiveTime(occ, loc)
+		anchorKind = "meeting"
+		// Resolve the anchor together with its neighbors so the same
+		// graph supplies its transcripts and identifies copies to omit.
+		if before > 0 || after > 0 {
+			calendarAnchor = &occ
+			break
+		}
 		occSlice := []store.CalendarOccurrence{occ}
 		if err := maskCalendarOccurrences(ctx, src, occSlice); err != nil {
 			return err
 		}
 		occ = occSlice[0]
-		anchorTime = occurrenceEffectiveTime(occ, loc)
-		anchorKind = "meeting"
-		// Resolve a live anchor together with its neighbors so the same
-		// graph supplies its transcripts and identifies copies to omit.
-		if (before > 0 || after > 0) && !strings.EqualFold(occ.Status, "cancelled") && !occ.DeletedFromSource {
-			liveAnchor = &occ
-			break
-		}
 		linked, err := src.Store.ResolveTimelineMeetingsContext(ctx, occSlice)
 		if err != nil {
 			return err
@@ -864,6 +864,12 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 				linkedTranscripts[id] = true
 			}
 		}
+		closestFirst := func(a, b time.Time) int {
+			if c := cmp.Compare(a.Sub(anchorTime).Abs(), b.Sub(anchorTime).Abs()); c != 0 {
+				return c
+			}
+			return a.Compare(b)
+		}
 		meetingEntries := make([]Entry, 0, maxMeetingsPerDay)
 		if req.Scope.Owner || req.Scope.AllowCalendar {
 			occPage, err := src.Store.ListCalendarOccurrencesContext(ctx, spanStart, spanEnd)
@@ -876,43 +882,52 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 				if strings.EqualFold(occ.Status, "cancelled") || occ.DeletedFromSource {
 					continue
 				}
-				if liveAnchor != nil && occ.Ref == liveAnchor.Ref {
+				if calendarAnchor != nil && occ.Ref == calendarAnchor.Ref {
 					continue
 				}
 				filtered = append(filtered, occ)
 			}
 			// Removing copies preserves distance order, even for moved events.
 			slices.SortStableFunc(filtered, func(a, b store.CalendarOccurrence) int {
-				at, bt := occurrenceEffectiveTime(a, loc), occurrenceEffectiveTime(b, loc)
-				if c := cmp.Compare(at.Sub(anchorTime).Abs(), bt.Sub(anchorTime).Abs()); c != 0 {
-					return c
-				}
-				return at.Compare(bt)
+				return closestFirst(occurrenceEffectiveTime(a, loc), occurrenceEffectiveTime(b, loc))
 			})
 			if len(filtered) > maxMeetingCandidates {
 				out.Truncated = true
 				filtered = filtered[:maxMeetingCandidates]
 			}
 			candidates := filtered
-			if liveAnchor != nil {
-				candidates = append(candidates, *liveAnchor)
+			if calendarAnchor != nil {
+				candidates = append(candidates, *calendarAnchor)
 			}
 			groups, err := src.Store.ResolveTimelineMeetingsContext(ctx, candidates)
 			if err != nil {
 				return err
 			}
-			if liveAnchor != nil {
-				ids := groups[liveAnchor.Ref].TranscriptIDs
+			if calendarAnchor != nil {
+				group := groups[calendarAnchor.Ref]
+				selected := []store.CalendarOccurrence{*calendarAnchor}
+				if calendarAnchor.DeletedFromSource || strings.EqualFold(calendarAnchor.Status, "cancelled") {
+					for i := range filtered {
+						if filtered[i].Ref == group.PreferredRef {
+							selected[0] = filtered[i]
+							break
+						}
+					}
+				}
+				if err := maskCalendarOccurrences(ctx, src, selected); err != nil {
+					return err
+				}
+				ids := group.TranscriptIDs
 				for _, id := range ids {
 					linkedTranscripts[id] = true
 				}
-				e := meetingToEntry(*liveAnchor, ids, req.Scope)
+				e := meetingToEntry(selected[0], ids, req.Scope)
 				e.Anchor = true
 				entries = slices.Insert(entries, len(prevBursts), e)
 			}
 			filtered = slices.DeleteFunc(filtered, func(occ store.CalendarOccurrence) bool {
 				preferred := groups[occ.Ref].PreferredRef
-				return preferred != occ.Ref || liveAnchor != nil && preferred == groups[liveAnchor.Ref].PreferredRef
+				return preferred != occ.Ref || calendarAnchor != nil && preferred == groups[calendarAnchor.Ref].PreferredRef
 			})
 			if len(filtered) > maxMeetingsPerDay {
 				out.Truncated = true
@@ -990,20 +1005,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		if len(meetingEntries) > maxMeetingsPerDay {
 			out.Truncated = true
 			slices.SortStableFunc(meetingEntries, func(a, b Entry) int {
-				at := entryEffectiveTime(a, loc)
-				bt := entryEffectiveTime(b, loc)
-				da := at.Sub(anchorTime)
-				if da < 0 {
-					da = -da
-				}
-				db := bt.Sub(anchorTime)
-				if db < 0 {
-					db = -db
-				}
-				if c := cmp.Compare(da, db); c != 0 {
-					return c
-				}
-				return at.Compare(bt)
+				return closestFirst(entryEffectiveTime(a, loc), entryEffectiveTime(b, loc))
 			})
 			meetingEntries = meetingEntries[:maxMeetingsPerDay]
 		}
