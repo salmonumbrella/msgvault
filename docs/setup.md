@@ -110,7 +110,22 @@ binary on the archive host. If you have a remote server configured, pass
 1. Download, verify, and extract the candidate binary into a separate directory.
 2. Stop the daemon and any other processes using the archive. For PostgreSQL,
    stop users on other hosts too.
-3. Back up the archive before migrating.
+3. Back up the archive before migrating. For SQLite, copy the files or run
+   [`msgvault backup create`](usage/backup.md) from the installed binary. The
+   candidate would upgrade the archive before backing it up. `backup create`
+   needs an [initialized and configured repository](usage/backup.md#quick-start)
+   and a running daemon. Start the daemon from the installed binary, and stop it
+   once the backup succeeds:
+
+   ```bash
+   msgvault --home /path/to/archive-home daemon start &&
+     msgvault --home /path/to/archive-home backup create --local &&
+     msgvault --home /path/to/archive-home daemon stop
+   ```
+
+   If the backup fails, the daemon may still be running. Stop it before copying
+   the files, and don't migrate until you have a backup.
+
 4. Compare the candidate's expected archive version with the stored version:
 
    ```bash
