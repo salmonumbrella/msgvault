@@ -576,7 +576,7 @@ func TestListThreadByConversationID(t *testing.T) {
 	_, err = engine.ListThread(sourcescope.WithIncomingSenders(ctx, map[int64][]string{
 		f.Source.ID: {"allowed@example.com"},
 	}), q)
-	checks.ErrorIs(err, query.ErrThreadNotFound, "other sender")
+	must.ErrorIs(err, query.ErrThreadNotFound, "other sender")
 
 	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind(`UPDATE conversations SET source_conversation_id = NULL WHERE id = ?`), f.ConvID)
 	must.NoError(err)
