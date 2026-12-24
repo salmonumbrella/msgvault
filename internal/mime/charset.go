@@ -9,26 +9,32 @@ import (
 
 	"github.com/jhillyerd/enmime/v2"
 	"github.com/jhillyerd/enmime/v2/mediatype"
+	"golang.org/x/net/html/charset"
 )
 
 // Windows mail often uses the printable Windows-1252 bytes in the C1 range
 // even when it declares Latin-1 or ASCII.
 func mailCharset(label string) string {
-	switch strings.ToLower(label) {
-	case "iso-8859-1", "iso8859-1", "iso8859_1", "iso88591", "iso_8859-1", "iso_8859-1:1987",
-		"latin1", "us-ascii", "ascii":
+	if _, name := charset.Lookup(label); name == "windows-1252" || strings.EqualFold(label, "iso8859_1") {
 		return "windows-1252"
 	}
 	return label
 }
 
+// Match addresses first because RFC 2047 words are literal inside an addr-spec.
+var addressOrEncodedWord = regexp.MustCompile(emailAddressTokenRe.String() + "|" + encodedWord.String())
+
+// NormalizeEncodedWords rewrites legacy charset labels before header decoding.
 // Go's WordDecoder handles ISO-8859-1 and US-ASCII before consulting
 // CharsetReader, so change the label while the word is still encoded.
-func normalizeEncodedWords(value string) string {
+func NormalizeEncodedWords(value string) string {
 	if !strings.Contains(value, "=?") {
 		return value
 	}
-	return encodedWord.ReplaceAllStringFunc(value, func(word string) string {
+	return addressOrEncodedWord.ReplaceAllStringFunc(value, func(word string) string {
+		if !strings.HasSuffix(word, "?=") {
+			return word
+		}
 		label, rest, _ := strings.Cut(word[2:], "?")
 		return "=?" + mailCharset(label) + "?" + rest
 	})
@@ -69,8 +75,8 @@ func restoreDeclaredUTF8(raw []byte, root *enmime.Part) {
 	}
 }
 
-func isUTF8Charset(charset string) bool {
-	switch strings.ToLower(charset) {
+func isUTF8Charset(label string) bool {
+	switch strings.ToLower(label) {
 	case "utf-8", "utf8", "unicode-1-1-utf-8", "utf8mb4":
 		return true
 	default:
@@ -87,7 +93,7 @@ var extendedSegment = regexp.MustCompile(`(?i)"(?:[^"\\]|\\.)*"|;\s*(?:filename|
 var attachmentNameParser = enmime.NewParser(enmime.DisableCharacterDetection(true))
 
 func parseAttachmentMediaType(value string) (string, map[string]string, []string, error) {
-	kind, params, invalid, err := mediatype.Parse(normalizeEncodedWords(value))
+	kind, params, invalid, err := mediatype.Parse(NormalizeEncodedWords(value))
 	if err != nil {
 		return kind, params, invalid, fmt.Errorf("parse attachment parameters: %w", err)
 	}
@@ -114,7 +120,7 @@ func parseAttachmentParams(value string) (string, map[string]string, []string, e
 			return match
 		}
 		m := extendedName.FindStringSubmatchIndex(match)
-		label := mailCharset(match[m[4]:m[5]])
+		label := match[m[4]:m[5]]
 		key := strings.ToLower(match[m[2]:m[3]])
 		if encodings == nil {
 			encodings = make(map[string]string)
@@ -123,7 +129,7 @@ func parseAttachmentParams(value string) (string, map[string]string, []string, e
 			return match
 		}
 		encodings[key] = label
-		if strings.EqualFold(label, "utf-8") {
+		if strings.EqualFold(label, "utf-8") || strings.EqualFold(label, "us-ascii") {
 			return match
 		}
 		return match[:m[4]] + "utf-8''%00"
@@ -144,12 +150,12 @@ func parseAttachmentParams(value string) (string, map[string]string, []string, e
 	}
 	kind, params, invalid, err := parseAttachmentMediaType(value)
 	for key, label := range encodings {
-		if strings.EqualFold(label, "utf-8") {
+		if strings.EqualFold(label, "utf-8") || strings.EqualFold(label, "us-ascii") {
 			continue
 		}
 		plain, hasPlain := ordinary[key]
 		if raw, ok := strings.CutPrefix(params[key], "\x00"); ok {
-			part, readErr := attachmentNameParser.ReadParts(strings.NewReader("Content-Type: text/plain; charset=" + label + "\r\n\r\n" + raw))
+			part, readErr := attachmentNameParser.ReadParts(strings.NewReader("Content-Type: text/plain; charset=" + mailCharset(label) + "\r\n\r\n" + raw))
 			if readErr == nil && len(part.Errors) == 0 {
 				decoded := string(part.Content)
 				if decoded != "\uFFFD" && (!hasPlain || !strings.ContainsRune(decoded, utf8.RuneError)) {

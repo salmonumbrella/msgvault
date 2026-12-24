@@ -142,6 +142,7 @@ func replyRecipients(parentRaw []byte, header mail.Header, from *mail.Address, o
 	if replyTo == "" {
 		replyTo = header.Get("From")
 	}
+	replyTo = msgmime.NormalizeEncodedWords(replyTo)
 	primary, parseErr := parentAddressParser.ParseList(replyTo)
 	if parseErr != nil && absent {
 		// Only recover From, and only to an address the archive reads there.
@@ -252,7 +253,7 @@ func validHeaderValue(value string) bool {
 }
 
 func decodeHeader(value string) string {
-	decoded, err := new(stdmime.WordDecoder).DecodeHeader(value)
+	decoded, err := parentAddressParser.WordDecoder.DecodeHeader(msgmime.NormalizeEncodedWords(value))
 	if err != nil {
 		return value
 	}
@@ -530,7 +531,7 @@ func parseDraftHeaderAddresses(header mail.Header, name string, required bool) (
 		}
 		return nil, nil
 	}
-	addresses, err := parentAddressParser.ParseList(strings.Join(values, ", "))
+	addresses, err := parentAddressParser.ParseList(msgmime.NormalizeEncodedWords(strings.Join(values, ", ")))
 	if err != nil {
 		return nil, fmt.Errorf("invalid draft %s header: %w", name, err)
 	}
@@ -552,7 +553,7 @@ func parseDraftRouting(header mail.Header, currentRaw []byte) (draftRouting, err
 		if len(values) != 1 {
 			return draftRouting{}, errors.New("draft must contain at most one Sender header")
 		}
-		sender, err := parentAddressParser.Parse(values[0])
+		sender, err := parentAddressParser.Parse(msgmime.NormalizeEncodedWords(values[0]))
 		if err != nil || validateAddress(sender) != nil {
 			return draftRouting{}, errors.New("invalid draft Sender header")
 		}

@@ -116,7 +116,7 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 
 	for _, name := range []string{"Subject", "From", "Sender", "To", "Cc", "Bcc", "Reply-To"} {
 		for i, value := range root.Header[name] {
-			root.Header[name][i] = normalizeEncodedWords(value)
+			root.Header[name][i] = NormalizeEncodedWords(value)
 		}
 	}
 	env, err := envelopeFromPart(root)
@@ -329,7 +329,7 @@ func joinHeaders(headers map[string][]string, name string) string {
 var recoveryDecoder = &stdmime.WordDecoder{CharsetReader: charset.NewReaderLabel}
 
 func decodeHeader(value string) string {
-	decoded, err := recoveryDecoder.DecodeHeader(normalizeEncodedWords(value))
+	decoded, err := recoveryDecoder.DecodeHeader(NormalizeEncodedWords(value))
 	if err != nil {
 		return value
 	}
@@ -341,7 +341,7 @@ func parseSalvagedAddressList(value string) []Address {
 		return nil
 	}
 	parser := mail.AddressParser{WordDecoder: recoveryDecoder}
-	list, err := parser.ParseList(normalizeEncodedWords(value))
+	list, err := parser.ParseList(NormalizeEncodedWords(value))
 	if err != nil {
 		return fallbackAddressList(value)
 	}

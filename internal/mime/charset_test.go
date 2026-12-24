@@ -122,3 +122,12 @@ func TestParse_Windows1252Mail(t *testing.T) {
 		})
 	}
 }
+
+func TestParseWithRecovery_LiteralAddress(t *testing.T) {
+	const address = "a=?us-ascii?q?hi?=@example.test"
+	raw := "From: Test <" + address + ">\r\nContent-Type: multipart mixed; boundary=x\r\n\r\n--x--\r\n"
+	msg, err := ParseWithRecovery([]byte(raw), "")
+	require.Error(t, err)
+	require.NotNil(t, msg)
+	assert.Equal(t, address, msg.GetFirstFrom().Email)
+}
