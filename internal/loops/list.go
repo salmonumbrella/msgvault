@@ -49,7 +49,7 @@ func OverrideListEvidenceBudgetForTest(budget int) func() {
 }
 
 // loopEvidenceRuleVersion changes when detection or body classification changes.
-const loopEvidenceRuleVersion = 6
+const loopEvidenceRuleVersion = 7
 
 // evidenceVersion packs detector, text preprocessing, and MIME producer
 // versions into separate 10-bit fields. Keep each value below 1024.
@@ -96,10 +96,10 @@ func (r *storeReader) in(conv store.LoopConversation) *storeReader {
 	return r
 }
 
-// original reads an email's stored MIME evidence. A direct chat has no MIME
-// original, so its evidence comes from the body text alone.
+// original reads email MIME evidence and WhatsApp media types.
+// Other direct chats need only the body and attachment metadata.
 func (r *storeReader) original(id int64) (mime.AutomationSignals, bool, bool, error) {
-	if r.chat {
+	if r.chat && !r.whatsapp {
 		return mime.AutomationSignals{}, false, false, nil
 	}
 	return r.st.LoopOriginalEvidenceContext(r.ctx, id)

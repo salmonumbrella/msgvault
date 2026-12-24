@@ -8,12 +8,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/loops"
+	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/vector/preprocess"
 )
 
 func TestHandleMediaFile(t *testing.T) {
@@ -248,4 +252,73 @@ func TestImportMediaCaptionSnippet(t *testing.T) {
 	_, err := st.DB().ExecContext(ctx, "UPDATE messages SET snippet = NULL WHERE source_message_id = 'message-incoming'")
 	require.NoError(t, err)
 	check()
+}
+
+func mediaReplyFixture(t *testing.T, messageType int, omitMedia bool) string {
+	t.Helper()
+	return createGroupParticipantsImportFixture(t, func(db *sql.DB) {
+		_, err := db.ExecContext(t.Context(), `
+			INSERT INTO chat VALUES (30, 3, 0, NULL, 1700000060000);
+			INSERT INTO message VALUES
+				(300, 30, 0, 'question', NULL, 1700000000000, 0, 'Are you coming on Friday?', 0, 0),
+				(301, 30, 1, 'reply', NULL, 1700000060000, ?, NULL, 0, 0);`, messageType)
+		require.NoError(t, err)
+		if omitMedia {
+			return
+		}
+		_, err = db.ExecContext(t.Context(), `
+			INSERT INTO message_media (message_row_id, file_size, file_path, media_duration)
+				VALUES (301, 123, 'reply.opus', 7);`)
+		require.NoError(t, err)
+	})
+}
+
+func TestImportMissingMediaReply(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		messageType, wantLoops int
+		omitMedia, legacy      bool
+	}{
+		{name: "voice note", messageType: 2},
+		// The importer must preserve the reply type even when it skips media handling.
+		{name: "voice note without media row", messageType: 2, omitMedia: true},
+		{name: "photo", messageType: 1},
+		{name: "video", messageType: 3},
+		{name: "view-once photo", messageType: 42},
+		{name: "view-once video", messageType: 43},
+		{name: "video note", messageType: 81},
+		{name: "view-once voice note", messageType: 82},
+		{name: "legacy photo", messageType: 1, legacy: true},
+		{name: "location", messageType: 5, omitMedia: true, wantLoops: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			opts := DefaultOptions()
+			opts.Phone = "+12025550123"
+			summary, err := NewImporter(st, nil).Import(t.Context(), mediaReplyFixture(t, tc.messageType, tc.omitMedia), opts)
+			require.NoError(t, err)
+			require.Zero(t, summary.Errors)
+			require.NoError(t, st.AddAccountIdentity(summary.SourceID, opts.Phone, "manual"))
+			var id int64
+			require.NoError(t, st.DB().QueryRowContext(t.Context(),
+				"SELECT id FROM messages WHERE source_message_id = 'reply'").Scan(&id))
+			if tc.legacy {
+				require.NoError(t, st.UpsertMessageRawWithFormat(id, []byte(`{"MessageType":1}`), "whatsapp_json"))
+			}
+			if tc.messageType == 2 && !tc.omitMedia {
+				// Simulate an archive that previously classified the voice note as empty.
+				const previous = 6<<20 | preprocess.LoopEvidenceTextVersion<<10 | mime.AutomationEvidenceVersion
+				_, token, _, err := st.LoopMessageEvidenceContext(t.Context(), id, previous)
+				require.NoError(t, err)
+				require.NoError(t, st.SaveLoopMessageEvidenceContext(t.Context(), id, previous, token, store.LoopMessageEvidence{Empty: true}))
+			}
+			now := time.UnixMilli(1700000000000).Add(48 * time.Hour)
+			result, err := loops.List(t.Context(), st, loops.Options{}, now)
+			require.NoError(t, err)
+			assert.Len(t, result.Loops, tc.wantLoops)
+			var count int
+			require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM attachments").Scan(&count))
+			assert.Zero(t, count)
+		})
+	}
 }
