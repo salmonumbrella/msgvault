@@ -129,7 +129,7 @@ func (s *Server) handleFileLoop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f loopFiling) create(ctx context.Context, ops KataIssueOperations, key string) (kataissues.Result, error) {
-	evidence, err := ops.Prepare(ctx, f.selectors)
+	evidence, err := f.evidence(ctx, ops)
 	if err != nil {
 		return kataissues.Result{}, err
 	}
@@ -142,4 +142,18 @@ func (f loopFiling) create(ctx context.Context, ops KataIssueOperations, key str
 		return result, nil
 	}
 	return result, err
+}
+
+// evidence quotes a question message window by window. A promise names exact
+// ranges, so its selectors are prepared once.
+func (f loopFiling) evidence(ctx context.Context, ops KataIssueOperations) ([]kataevidence.Evidence, error) {
+	evidence, err := ops.Prepare(ctx, f.selectors)
+	next := f.selectors[0]
+	for err == nil && next.MaxChars != nil && len(evidence) < kataevidence.MaxReferences && evidence[len(evidence)-1].NextRune != 0 {
+		next.StartRune = new(evidence[len(evidence)-1].NextRune)
+		var page []kataevidence.Evidence
+		page, err = ops.Prepare(ctx, []kataevidence.Selector{next})
+		evidence = append(evidence, page...)
+	}
+	return evidence, err
 }

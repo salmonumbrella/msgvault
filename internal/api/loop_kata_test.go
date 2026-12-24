@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +66,20 @@ func (l *filingFixture) savePerson(t *testing.T, address string) *store.Person {
 	p, _, err := l.f.Store.CreatePersonFromParticipant(l.f.EnsureParticipant(address, "", "example.test"))
 	require.NoError(t, err)
 	return p
+}
+
+func TestFileLoopIncludesQuestionPast1000Characters(t *testing.T) {
+	l := newFilingFixture(t)
+	const question = "Can you confirm the delivery date?"
+	id := l.f.PersistEmail(storetest.EmailSpec{
+		Thread: "delivery", From: "alex@example.test", To: []string{storetest.OwnerAddress},
+		Body:   strings.Repeat("Delivery update. ", 60) + question,
+		SentAt: time.Now().UTC().Add(-48 * time.Hour),
+	})
+	filed := l.file(t, id, 200)
+	task, err := l.client.GetTask(t.Context(), katatest.Project, filed.Issue.Ref)
+	require.NoError(t, err)
+	require.Contains(t, task.Body, question)
 }
 
 func TestFileLoop(t *testing.T) {
