@@ -31,6 +31,17 @@ refuses merged chats and mismatched chat identities, and is not available to
 `--incoming-sender`-restricted delegated grants. See
 [archive and unarchive](../cli-reference.md#archive-and-unarchive).
 
+## Mark a chat read or unread
+
+Enable [state writes](../configuration.md#beeper) for the source and restart
+the daemon. Use the msgvault message ID you last handled. For example,
+`msgvault mark-read --message 42` leaves newer messages unread. Add `--all`
+to include them. Use `msgvault mark-unread --message 42` to restore the chat
+badge. Both commands accept `--dry-run` and `--json` and refuse merged chats.
+
+Marking a chat read cannot be undone and may tell the other person you read
+their message. Restoring the badge cannot retract a receipt.
+
 ## Prerequisites
 
 - Beeper Desktop installed and running on the same machine as the msgvault

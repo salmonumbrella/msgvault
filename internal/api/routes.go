@@ -433,6 +433,7 @@ func registerHumaRoutes(api huma.API, apiV1 huma.API) {
 	registerPersonTrackingRoutes(apiV1)
 	registerPersonTierRoutes(apiV1)
 	registerEmailTagRoutes(apiV1)
+	registerMessageReadRoute(apiV1)
 	registerMessageArchiveRoute(apiV1)
 	registerPersonAgendaRoutes(apiV1)
 	registerKataIssueRoutes(apiV1)

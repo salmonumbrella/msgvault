@@ -324,6 +324,7 @@ import type {
   Manifest,
   MarkLoopDoneParams,
   MarkLoopDonePathParameters,
+  MarkMessageReadPathParameters,
   MediaSearchResponse,
   MediaSearchStatusResponse,
   MeetingImportRequest,
@@ -443,6 +444,8 @@ import type {
   PutSourceSyncSettingsPathParameters,
   QueryRequest,
   QueryResult,
+  ReadChange,
+  ReadResult,
   RejectPersonBriefPathParameters,
   RejectPersonBriefRequest,
   RelationshipReviewsResponse,
@@ -2772,6 +2775,24 @@ export const getMessageInlinePart = (
       method: "GET",
       params,
       responseType: "blob",
+    },
+    options,
+  );
+};
+/**
+ * @summary Mark a Beeper chat read or unread
+ */
+export const markMessageRead = (
+  { id }: MarkMessageReadPathParameters,
+  readChange: ReadChange,
+  options?: SecondParameter<typeof orvalFetch<ReadResult>>,
+) => {
+  return orvalFetch<ReadResult>(
+    {
+      url: `/api/v1/messages/${encodeURIComponent(String(id))}/read`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: readChange,
     },
     options,
   );

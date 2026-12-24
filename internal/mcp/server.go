@@ -816,6 +816,8 @@ func agentToolPermission(name string) (agentgrant.Permission, bool) {
 		return agentgrant.PermissionAttachmentRead, true
 	case ToolGetStats:
 		return agentgrant.PermissionStatsRead, true
+	case ToolMarkMessageRead:
+		return agentgrant.PermissionMessageMarkRead, true
 	case ToolArchiveMessage:
 		return agentgrant.PermissionMessageArchive, true
 	case ToolListCalendarEvents:

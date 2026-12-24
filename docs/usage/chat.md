@@ -655,6 +655,7 @@ The MCP server exposes these tools to connected AI clients:
 | `aggregate` | Grouped statistics (top senders, recipients, domains, labels, mailing lists, or message volume by calendar year) | `group_by` (string: sender/recipient/domain/label/list/time), `limit` (int), `after` (string), `before` (string), `account` (string), `collection` (string) |
 | `query_sql` | Advanced read-only SQL over the published analytics cache. Returns rows and freshness metadata, or an accepted refresh job. | `sql` (string, required), `fresh` (bool, default false) |
 | `get_message_tags` | Read native Gmail labels, IMAP keywords, or Microsoft Graph categories. Read-only. | `message_id` (int, required), `mailbox` (string, IMAP only) |
+| `mark_message_read` | Mark a plain Beeper chat read through a message or flag the chat unread. Requires source opt-in and a source-wide `message.mark_read` grant for delegated calls. Reading may send a receipt that cannot be retracted. | `message_id` (int, required), `read` (bool, required), `all` (bool, include newer messages when reading), `dry_run` (bool) |
 | `archive_message` | Set a Gmail message or its entire Beeper chat archive state; requires `message.archive` for delegated calls | `message_id` (int, required), `archived` (bool, required), `dry_run` (bool), `whole_chat` (bool, required true for Beeper; source-wide grants only) |
 | `update_message_tags` | Add or remove native email tags through the daemon. Write-class. | `message_id` (int, required), `add` / `remove` (string arrays), `mailbox` (string, IMAP only), `dry_run` (bool) |
 | `list_saved_views` | List persistent reusable Saved Views and their complete definitions. Read-only. | — |
@@ -1372,7 +1373,7 @@ Enable only the write categories your assistant session needs:
 
 | Writes | Stdio | HTTP |
 |---|---|---|
-| Native email tag edits, Saved View management, attachment export, deletion staging, `archive_message`, meeting link edits, and drafts | Available by default | `--http-allow-writes` |
+| Native email tag edits, Saved View management, attachment export, deletion staging, `archive_message`, `mark_message_read`, meeting link edits, and drafts | Available by default | `--http-allow-writes` |
 | Person promotion, display names, and Notes | `--allow-profile-writes` | `--http-allow-writes --allow-profile-writes` |
 | Identity match accept/reject decisions | `--allow-identity-decisions` | `--http-allow-writes --allow-identity-decisions`, protocol `2026-07-28` or newer |
 | Consented identity match scoring | `--allow-identity-scoring` | `--http-allow-writes --allow-identity-scoring`, protocol `2026-07-28` or newer |

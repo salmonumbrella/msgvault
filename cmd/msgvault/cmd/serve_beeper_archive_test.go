@@ -12,11 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/agentgrant"
-	"go.kenn.io/msgvault/internal/beeper"
-	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/emailtags"
 	"go.kenn.io/msgvault/internal/store"
-	"go.kenn.io/msgvault/internal/testutil"
 )
 
 func TestBeeperArchive(t *testing.T) {
@@ -48,22 +45,18 @@ func TestBeeperArchive(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			assertions := assert.New(t)
 			requirements := require.New(t)
-			st := testutil.NewTestStore(t)
-			source, err := st.GetOrCreateSource("beeper", "fixture-account")
-			requirements.NoError(err)
-			if tc.syncActive {
-				execution, err := st.AcquireSyncExecutionContext(t.Context(), source.ID)
-				requirements.NoError(err)
-				t.Cleanup(func() { assert.NoError(t, execution.Release()) })
-			}
 			chatID := "!fixture:beeper.test"
 			if tc.mergedSource {
 				chatID = "msgvault-archive:42:conversation:7"
 			}
-			conv, err := st.EnsureConversation(t.Context(), source.ID, chatID, "Fixture")
-			requirements.NoError(err)
-			id, err := st.UpsertMessage(&store.Message{SourceID: source.ID, ConversationID: conv, SourceMessageID: "message", MessageType: "chat"})
-			requirements.NoError(err)
+			adapter, source, id := newBeeperMessageFixture(t, "beeper", "fixture-account", chatID, store.Message{
+				SourceMessageID: "message", MessageType: "chat",
+			})
+			if tc.syncActive {
+				execution, err := adapter.store.AcquireSyncExecutionContext(t.Context(), source.ID)
+				requirements.NoError(err)
+				t.Cleanup(func() { assert.NoError(t, execution.Release()) })
+			}
 			var mu sync.Mutex
 			archived, writes, reads := tc.before, 0, 0
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -110,10 +103,7 @@ func TestBeeperArchive(t *testing.T) {
 				assertions.NoError(json.NewEncoder(w).Encode(state))
 			}))
 			t.Cleanup(provider.Close)
-			cfg := &config.Config{Data: config.DataConfig{DataDir: t.TempDir()}}
-			cfg.Beeper.URL = provider.URL
-			requirements.NoError(beeper.SaveToken(cfg.TokensDir(), "fixture"))
-			adapter := &storeAPIAdapter{store: st, config: cfg}
+			adapter.config.Beeper.URL = provider.URL
 			ref := agentgrant.SourceRef{Type: "beeper", Identifier: source.Identifier}
 			if tc.restricted {
 				ref.IncomingSenderKeys = []string{"codes@example.test"}

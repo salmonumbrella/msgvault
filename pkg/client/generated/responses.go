@@ -2301,6 +2301,26 @@ type GetMessageInlinePartErrorResponseJSON503 = ErrorResponse
 
 type GetMessageInlinePartErrorResponseJSONDefault = ErrorResponse
 
+type MarkMessageReadResponse = ReadResult
+
+type MarkMessageReadErrorResponse = MessageTagError
+
+type MarkMessageReadErrorResponseJSON = MessageTagError
+
+type MarkMessageReadErrorResponseJSON404 = MessageTagError
+
+type MarkMessageReadErrorResponseJSON409 = MessageTagError
+
+type MarkMessageReadErrorResponseJSON500 = MessageTagError
+
+type MarkMessageReadErrorResponseJSON501 = MessageTagError
+
+type MarkMessageReadErrorResponseJSON502 = MessageTagError
+
+type MarkMessageReadErrorResponseJSON503 = MessageTagError
+
+type MarkMessageReadErrorResponseJSONDefault = ErrorResponse
+
 type ListMessageRecordingsResponse = MessageRecordingsResponse
 
 type ListMessageRecordingsErrorResponse = ErrorResponse
@@ -6644,6 +6664,22 @@ type GetMessageInlinePartResp struct {
 	JSON501      *GetMessageInlinePartErrorResponseJSON501
 	JSON503      *GetMessageInlinePartErrorResponseJSON503
 	JSONDefault  *GetMessageInlinePartErrorResponseJSONDefault
+}
+
+type MarkMessageReadResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *MarkMessageReadResponse
+	JSON400      *MarkMessageReadErrorResponse
+	JSON403      *MarkMessageReadErrorResponseJSON
+	JSON404      *MarkMessageReadErrorResponseJSON404
+	JSON409      *MarkMessageReadErrorResponseJSON409
+	JSON500      *MarkMessageReadErrorResponseJSON500
+	JSON501      *MarkMessageReadErrorResponseJSON501
+	JSON502      *MarkMessageReadErrorResponseJSON502
+	JSON503      *MarkMessageReadErrorResponseJSON503
+	JSONDefault  *MarkMessageReadErrorResponseJSONDefault
 }
 
 type ListMessageRecordingsResp struct {

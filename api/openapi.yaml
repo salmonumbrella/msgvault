@@ -16232,6 +16232,60 @@ components:
         - rows
         - row_count
       type: object
+    ReadChange:
+      additionalProperties: false
+      properties:
+        all:
+          type: boolean
+        dry_run:
+          type: boolean
+        read:
+          type: boolean
+      required:
+        - read
+      type: object
+    ReadResult:
+      additionalProperties: true
+      properties:
+        after:
+          $ref: "#/components/schemas/ReadState"
+        before:
+          $ref: "#/components/schemas/ReadState"
+        changed:
+          type: boolean
+        chat_id:
+          type: string
+        dry_run:
+          type: boolean
+        message_id:
+          format: int64
+          type: integer
+        source_id:
+          format: int64
+          type: integer
+        verified:
+          type: boolean
+      required:
+        - message_id
+        - source_id
+        - chat_id
+        - before
+        - changed
+        - dry_run
+        - verified
+      type: object
+    ReadState:
+      additionalProperties: true
+      properties:
+        read:
+          type: boolean
+        unread_count:
+          format: int64
+          type: integer
+      required:
+        - read
+        - unread_count
+      type: object
     Reference:
       additionalProperties: false
       properties:
@@ -19937,7 +19991,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.138.0
+  version: 5.139.0
 openapi: 3.1.0
 paths:
   /api/ping:
@@ -29521,6 +29575,88 @@ paths:
       security:
         - apiKey: []
       summary: Get an inline MIME part
+      tags:
+        - API
+  /api/v1/messages/{id}/read:
+    post:
+      operationId: markMessageRead
+      parameters:
+        - description: Archived message ID
+          in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReadChange"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadResult"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageTagError"
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageTagError"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageTagError"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageTagError"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageTagError"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageTagError"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageTagError"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageTagError"
+          description: Service Unavailable
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Mark a Beeper chat read or unread
       tags:
         - API
   /api/v1/messages/{id}/recordings:

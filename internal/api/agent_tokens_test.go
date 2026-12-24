@@ -808,6 +808,7 @@ func TestAgentTokenIncomingSendersIndependentOfDraftIdentities(t *testing.T) {
 		permissions               []string
 		status                    int
 	}{
+		{"read state", "incoming_senders", `{"1":["codes@example.test"]}`, []string{"message.mark_read"}, http.StatusBadRequest},
 		{"canonical incoming", "incoming_senders", `{"1":["Code Sender <CODES@example.test>"]}`, []string{"message.read", "message.archive", "draft.create"}, http.StatusCreated},
 		{"dotless", "incoming_senders", `{"1":["Root@localhost"]}`, []string{"message.read"}, http.StatusCreated},
 		{"omitted", "incoming_senders", "", []string{"message.archive"}, http.StatusCreated},

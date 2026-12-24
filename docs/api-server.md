@@ -233,7 +233,7 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.138.0**.
+it is separate from the binary release version. The current schema is **5.139.0**.
 
 Schema 5.138.0 returns `carddav_resource_ambiguous` with HTTP 409 when a person has more than one card in the address book you publish to.
 
@@ -623,6 +623,26 @@ Call `GET /api/v1/people/by-uid?uid={uid}` to resolve an exact current person
 UID, a retired UID that still aliases a person, or the UID of a CardDAV card
 mapped to that person. If the same CardDAV UID maps to different people, the
 API returns `409 person_uid_ambiguous`.
+
+### Beeper chat read state
+
+Starting with API schema 5.139.0, `POST /api/v1/messages/{id}/read` accepts
+`{"read":true}` to mark a plain Beeper chat read through that archived message.
+Add `"all":true` to include newer messages. Send `{"read":false}` to mark the
+chat unread. Only reads accept `all: true`. Reading may send an irreversible
+receipt. Use owner access or a source-wide `message.mark_read` grant.
+
+The response includes `message_id`, `source_id`, `chat_id`, `changed`, `dry_run`,
+`verified`, and the `before` and `after` states. Each state reports `read` and
+`unread_count`. A verified partial read can leave newer messages unread.
+A preview (`dry_run: true`) omits `after` and requires the same opt-in.
+
+Disabled directions return 403 `state_write_disabled`. Missing unread counts
+or unsupported unread writes return 501 `state_unsupported`. Merged chats
+return 409 `stale_identity`. A definite rejection returns `provider_write_failed`.
+An uncertain write or failed readback returns `remote_unknown`. If the readback
+succeeds but does not confirm the requested change, the response returns
+HTTP 200 with the observed `after` state and `verified: false`.
 
 ### Message archiving
 

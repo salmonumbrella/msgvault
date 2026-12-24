@@ -254,6 +254,9 @@ func TestDraftSourceConfigErrorText(t *testing.T) {
 		"[[gmail.drafts]]\nsource_id = 0\n":                                                "[[gmail.drafts]] entry 1: source_id must be positive",
 		"[[gmail.drafts]]\nsource_id = 4\n[[gmail.drafts]]\nsource_id = 4\n":               "[[gmail.drafts]] entry 2: duplicate source_id selector 4",
 		imap("source_id = 1\nmailbox = \"Drafts\"") + "[[gmail.drafts]]\nsource_id = -1\n": "[[gmail.drafts]] entry 1: source_id must be positive",
+		"[[beeper.state_writes]]\nsource_id = 4\nallow = ['send']\n":                       `[[beeper.state_writes]] entry 1: unknown state write "send"`,
+		"[[beeper.state_writes]]\nsource_id = 4\nchat = 'x'\n":                             `unknown Beeper state write config key "beeper.state_writes.chat"`,
+		"[[beeper.state_writes]]\nenabled = true\n":                                        "[[beeper.state_writes]] entry 1: source_id is required",
 		"[[beeper.drafts]]\nenabled = true\n":                                              "[[beeper.drafts]] entry 1: source_id is required",
 		"[[beeper.drafts]]\nsource_id = 4\nchat = \"x\"\n":                                 `unknown Beeper draft config key "beeper.drafts.chat"`,
 	} {

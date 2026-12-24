@@ -285,6 +285,7 @@ func operationDefinitions(capabilities catalogCapabilities) []toolDefinition {
 		messageTagDefinition(false),
 		messageTagDefinition(true),
 		messageArchiveDefinition(),
+		messageReadDefinition(),
 		getIdentityMatchDefinition(),
 		getPersonMergeContextDefinition(),
 		getCardDAVPublicationDefinition(),

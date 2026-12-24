@@ -494,6 +494,26 @@ After you add an account, sync it with `msgvault sync-full`. IMAP accounts use t
 
 ---
 
+## mark-read and mark-unread
+
+```bash
+msgvault mark-read --message 42 --dry-run --json
+msgvault mark-read --message 42
+msgvault mark-read --message 42 --all
+msgvault mark-unread --message 42
+```
+
+Enable [Beeper state writes](configuration.md#beeper) for the source.
+Both commands require a plain chat and owner access or a source-wide
+`message.mark_read` grant. Both accept `--json` and `--dry-run`. A preview
+shows the current state and whether a write is needed. A completed command
+reports the state and unread count Beeper returned. Check `verified` even
+when the command succeeds. It is false if the readback cannot confirm the change.
+
+By default, `mark-read` reads through the specified msgvault message ID.
+Use `--all` to include newer messages. Reading cannot be undone and may send
+a receipt. For `mark-unread`, the message only selects the chat to flag.
+
 ## archive and unarchive
 
 Remove one Gmail message from its inbox, or restore it, through the selected
@@ -7869,7 +7889,8 @@ permission, while messages, threads, or attachments outside the grant return the
 same `404` as missing items.
 
 `--agent-url` and `--agent-token-file` also work with `show-thread`, `stats`,
-`archive`, `unarchive`, and an `mcp` stdio server without local owner configuration. Supported MCP tools cover keyword
+`archive`, `unarchive`, `mark-read`, `mark-unread`, and an `mcp` stdio server without
+local owner configuration. Supported MCP tools cover keyword
 search, message and thread reads, attachment reads, lists, aggregate, and stats.
 Multi-source metadata lists, fast search, aggregates, and stats keep exact
 per-call scopes, whereas deep body search requires a single source (pass
@@ -7920,7 +7941,7 @@ msgvault agent-token issue --label <name> \
 | Flag | Description |
 |---|---|
 | `--label <name>` | (required) Human-readable name for the grant |
-| `--permissions <perms>` | Comma-separated permissions: `search.read`, `message.read`, `attachment.read`, `stats.read`, `message.archive` for [archive and unarchive](#archive-and-unarchive), and the `verification.read` reveal modifier (see [scoped archive reads](#scoped-archive-reads)); `calendar.read` for availability, `calendar.event.read` for archived calendar events (`GET /api/v1/calendar/events` and MCP `list_calendar_events`) and provider-derived event details in delegated plans and write receipts, `calendar.write` for calendar mutations, and additional `calendar.invite` for guest changes; `draft.create` for `draft-reply`, `draft-compose`, and `draft-get`; `draft.edit` for `draft-get`, `draft-edit`, and `draft-recover`; `draft.delete` for `draft-get`, `draft-delete`, and `draft-recover` (see [managed drafts](#draft-get-draft-edit-draft-delete-and-draft-recover)) |
+| `--permissions <perms>` | Comma-separated permissions: `search.read`, `message.read`, `attachment.read`, `stats.read`, `message.mark_read` for [mark-read and mark-unread](#mark-read-and-mark-unread), `message.archive` for [archive and unarchive](#archive-and-unarchive), and the `verification.read` reveal modifier (see [scoped archive reads](#scoped-archive-reads)); `calendar.read` for availability, `calendar.event.read` for archived calendar events (`GET /api/v1/calendar/events` and MCP `list_calendar_events`) and provider-derived event details in delegated plans and write receipts, `calendar.write` for calendar mutations, and additional `calendar.invite` for guest changes; `draft.create` for `draft-reply`, `draft-compose`, and `draft-get`; `draft.edit` for `draft-get`, `draft-edit`, and `draft-recover`; `draft.delete` for `draft-get`, `draft-delete`, and `draft-recover` (see [managed drafts](#draft-get-draft-edit-draft-delete-and-draft-recover)) |
 | `--source-ids <ids>` | Comma-separated source IDs that the permissions apply to |
 | `--expires <expiry>` | Optional future RFC3339 timestamp or positive duration such as `24h`; the CLI clock converts a duration to absolute expiry |
 | `--sender <source-id>=<address>` | Restrict a source to one confirmed sender identity; repeat for multiple choices |

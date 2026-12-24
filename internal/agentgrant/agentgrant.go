@@ -18,6 +18,7 @@ const (
 	PermissionVerificationRead  Permission = "verification.read"
 	PermissionSearchRead        Permission = "search.read"
 	PermissionMessageRead       Permission = "message.read"
+	PermissionMessageMarkRead   Permission = "message.mark_read"
 	PermissionMessageArchive    Permission = "message.archive"
 	PermissionAttachmentRead    Permission = "attachment.read"
 	PermissionStatsRead         Permission = "stats.read"
@@ -31,6 +32,7 @@ const (
 )
 
 var knownPermissions = map[string]Permission{
+	string(PermissionMessageMarkRead):   PermissionMessageMarkRead,
 	string(PermissionMessageArchive):    PermissionMessageArchive,
 	string(PermissionVerificationRead):  PermissionVerificationRead,
 	string(PermissionSearchRead):        PermissionSearchRead,
