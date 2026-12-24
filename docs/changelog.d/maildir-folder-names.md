@@ -1,3 +1,3 @@
 ### Bug fixes
 
-- Maildir imports now show folder names such as `Entwürfe` and `R&D` correctly. Run the same import again to rename existing labels.
+- Maildir imports now show folder names like `Entwürfe`, not `Entw&APw-rfe`. Run the same import again to rename existing labels.
