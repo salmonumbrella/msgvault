@@ -3410,7 +3410,6 @@ msgvault import-discord-package <package-dir>
 |------|-------------|
 | `--no-default-identity` | Skip assigning the exporting account to the default identity |
 
-Pass the extracted package root. Translated folder names are supported.
 This importer reads only the exporting account's sent messages, including DMs.
 Legacy CSV transcripts are supported, and JSON transcripts are experimental.
 Attachment URLs are stored as links. Re-running is safe and resumes an

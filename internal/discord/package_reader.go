@@ -77,11 +77,8 @@ func (r *packageReader) packageFolders(ctx context.Context) (string, error) {
 		return "", err
 	}
 	var account string
-	findMessages := r.messages == ""
+	r.messages = ""
 	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
 		if !entry.IsDir() {
 			continue
 		}
@@ -95,9 +92,6 @@ func (r *packageReader) packageFolders(ctx context.Context) (string, error) {
 				return "", fmt.Errorf("discord package has multiple account folders: %q and %q", account, name)
 			}
 			account = name
-		}
-		if !findMessages {
-			continue
 		}
 		channels, _, err := r.channelFolders(ctx, name)
 		if err != nil {

@@ -29,7 +29,20 @@ func packageFixture(t *testing.T, transcript string) string {
 	return root
 }
 
-func TestPackageImportSnapshot(t *testing.T) {
+func TestPackageFolderDiscovery(t *testing.T) {
+	mixedFixture := func(t *testing.T) string {
+		t.Helper()
+		root := packageFixture(t, `[{"ID":"1","Contents":"first"},{"ID":"2","Contents":"second"}]`)
+		require.NoError(t, os.Rename(filepath.Join(root, "Messages"), filepath.Join(root, "Mensajes")))
+		return root
+	}
+	translatedFixture := func(t *testing.T) string {
+		t.Helper()
+		root := mixedFixture(t)
+		require.NoError(t, os.Rename(filepath.Join(root, "Account"), filepath.Join(root, "Cuenta")))
+		return root
+	}
+
 	t.Run("empty Messages", func(t *testing.T) {
 		root := t.TempDir()
 		testutil.WriteFile(t, root, "Account/user.json", []byte(`{"id":"1"}`))
@@ -46,44 +59,62 @@ func TestPackageImportSnapshot(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("translated folders", func(t *testing.T) {
-		root := packageFixture(t, `[{"ID":"300000000000000001","Timestamp":"2024-03-15T18:22:41-07:00","Contents":"hello"}]`)
-		require.NoError(t, os.Rename(filepath.Join(root, "Account"), filepath.Join(root, "Cuenta")))
-		require.NoError(t, os.Rename(filepath.Join(root, "Messages"), filepath.Join(root, "Mensajes")))
+	t.Run("translated JSON", func(t *testing.T) {
+		root := translatedFixture(t)
 		testutil.WriteFile(t, root, "Other/not-a-channel/messages.json", []byte(`[]`))
 		summary, err := ImportPackage(t.Context(), testutil.NewTestStore(t), root)
 		require.NoError(t, err)
-		assert.EqualValues(t, 1, summary.MessagesAdded)
+		assert.EqualValues(t, 2, summary.MessagesAdded)
+	})
 
-		t.Run("transcript outside package", func(t *testing.T) {
-			dir := t.TempDir()
-			testutil.WriteFile(t, dir, "Account/user.json", []byte(`{"id":"1"}`))
-			channel := filepath.Join(dir, "Mensajes", "c1")
-			require.NoError(t, os.MkdirAll(channel, 0o700))
-			if err := os.Symlink(filepath.Join(t.TempDir(), "messages.json"), filepath.Join(channel, "messages.json")); err != nil {
-				t.Skipf("symlinks unavailable: %v", err)
-			}
-			_, err := openPackage(t.Context(), dir)
-			require.Error(t, err)
-			assert.NotErrorIs(t, err, os.ErrNotExist)
-		})
-
-		testutil.WriteFile(t, root, "Other/c1/messages.csv", nil)
-		_, err = ImportPackage(t.Context(), testutil.NewTestStore(t), root)
-		require.ErrorContains(t, err, "multiple messages folders")
-		assert.ErrorContains(t, err, "Mensajes")
-		assert.ErrorContains(t, err, "Other")
-
-		mixed := packageFixture(t, `[]`)
-		require.NoError(t, os.Rename(filepath.Join(mixed, "Messages"), filepath.Join(mixed, "Mensajes")))
-		_, err = ImportPackage(t.Context(), testutil.NewTestStore(t), mixed)
+	t.Run("translated CSV", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.CopyFS(root, os.DirFS("testdata/package-csv")))
+		require.NoError(t, os.Rename(filepath.Join(root, "account"), filepath.Join(root, "Konto")))
+		require.NoError(t, os.Rename(filepath.Join(root, "messages"), filepath.Join(root, "Nachrichten")))
+		summary, err := ImportPackage(t.Context(), testutil.NewTestStore(t), root)
 		require.NoError(t, err)
+		assert.EqualValues(t, 5, summary.MessagesAdded)
+	})
 
-		testutil.WriteFile(t, mixed, "Cuenta/user.json", []byte(`{"id":"2"}`))
-		_, err = ImportPackage(t.Context(), testutil.NewTestStore(t), mixed)
+	t.Run("Account with Mensajes", func(t *testing.T) {
+		root := mixedFixture(t)
+		summary, err := ImportPackage(t.Context(), testutil.NewTestStore(t), root)
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, summary.MessagesAdded)
+	})
+
+	t.Run("Account and Cuenta with Mensajes", func(t *testing.T) {
+		root := mixedFixture(t)
+		testutil.WriteFile(t, root, "Cuenta/user.json", []byte(`{"id":"2"}`))
+		_, err := ImportPackage(t.Context(), testutil.NewTestStore(t), root)
 		require.ErrorContains(t, err, "multiple account folders")
 	})
 
+	t.Run("translated folders beside empty Messages", func(t *testing.T) {
+		root := translatedFixture(t)
+		require.NoError(t, os.Mkdir(filepath.Join(root, "Messages"), 0o700))
+		summary, err := ImportPackage(t.Context(), testutil.NewTestStore(t), root)
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, summary.MessagesAdded)
+	})
+
+	for _, tt := range []struct{ folder, transcript, contents string }{
+		{"Messages", "c3/messages.json", `[{"ID":"3","Contents":"unrelated"}]`},
+		{"Other", "c1/messages.csv", ""},
+	} {
+		t.Run("Mensajes beside populated "+tt.folder, func(t *testing.T) {
+			root := translatedFixture(t)
+			testutil.WriteFile(t, root, filepath.Join(tt.folder, tt.transcript), []byte(tt.contents))
+			_, err := ImportPackage(t.Context(), testutil.NewTestStore(t), root)
+			require.ErrorContains(t, err, "multiple messages folders")
+			assert.ErrorContains(t, err, "Mensajes")
+			assert.ErrorContains(t, err, tt.folder)
+		})
+	}
+}
+
+func TestPackageImportSnapshot(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	st := testutil.NewTestStore(t)
@@ -222,16 +253,6 @@ func TestPackageTimestampProvenance(t *testing.T) {
 }
 
 func TestPackageLegacyCSV(t *testing.T) {
-	t.Run("translated folders", func(t *testing.T) {
-		root := t.TempDir()
-		require.NoError(t, os.CopyFS(root, os.DirFS("testdata/package-csv")))
-		require.NoError(t, os.Rename(filepath.Join(root, "account"), filepath.Join(root, "Konto")))
-		require.NoError(t, os.Rename(filepath.Join(root, "messages"), filepath.Join(root, "Nachrichten")))
-		summary, err := ImportPackage(t.Context(), testutil.NewTestStore(t), root)
-		require.NoError(t, err)
-		assert.EqualValues(t, 5, summary.MessagesAdded)
-	})
-
 	require := require.New(t)
 	assert := assert.New(t)
 	st := testutil.NewTestStore(t)
@@ -264,17 +285,25 @@ func TestPackagePartialFailureReplay(t *testing.T) {
 
 func TestPackageUnsafeAndOversizedInput(t *testing.T) {
 	for _, tt := range []struct{ kind, want string }{
-		{"symlink", "path escapes from parent"}, {"large metadata", "metadata exceeds"}, {"large record", "record 1 exceeds 1048576 bytes"}, {"large CSV record", "record 1 exceeds 1048576 bytes"}, {"large CSV blank lines", "record 1 exceeds 1048576 bytes"}, {"combined CSV header", "CSV header"},
+		{"symlink", "path escapes from parent"},
+		{"transcript outside package", "path escapes from parent"},
+		{"large metadata", "metadata exceeds"}, {"large record", "record 1 exceeds 1048576 bytes"}, {"large CSV record", "record 1 exceeds 1048576 bytes"}, {"large CSV blank lines", "record 1 exceeds 1048576 bytes"}, {"combined CSV header", "CSV header"},
 	} {
 		t.Run(tt.kind, func(t *testing.T) {
 			require := require.New(t)
 			root := packageFixture(t, `[{"ID":"1","Contents":"safe"}]`)
 			switch tt.kind {
-			case "symlink":
+			case "symlink", "transcript outside package":
+				folder := "Messages"
+				if tt.kind == "transcript outside package" {
+					folder = "Mensajes"
+					require.NoError(os.Rename(filepath.Join(root, "Messages"), filepath.Join(root, folder)))
+				}
 				outside := t.TempDir()
 				testutil.WriteFile(t, outside, "messages.json", []byte(`[{"ID":"2"}]`))
-				require.NoError(os.Remove(filepath.Join(root, "Messages/c200000000000000001/messages.json")))
-				require.NoError(os.Symlink(filepath.Join(outside, "messages.json"), filepath.Join(root, "Messages/c200000000000000001/messages.json")))
+				transcript := filepath.Join(root, folder, "c200000000000000001", "messages.json")
+				require.NoError(os.Remove(transcript))
+				require.NoError(os.Symlink(filepath.Join(outside, "messages.json"), transcript))
 			case "large metadata":
 				testutil.WriteFile(t, root, "Account/user.json", []byte(`{"id":"1","unused":"`+strings.Repeat("x", 2<<20)+`"}`))
 			case "combined CSV header":
