@@ -10,6 +10,7 @@ import (
 
 type ICSImportSummary struct {
 	store.ICalendarImportSummary
+
 	Skipped []error
 }
 

@@ -545,7 +545,7 @@ func TestICSFileCalendarShapes(t *testing.T) {
 			require.NoError(t, err)
 			if tc.skip != "" {
 				require.Len(t, skipped, 1)
-				assert.ErrorContains(t, skipped[0], tc.skip)
+				require.ErrorContains(t, skipped[0], tc.skip)
 			} else {
 				require.Empty(t, skipped)
 			}

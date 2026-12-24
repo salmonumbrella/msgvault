@@ -70,7 +70,7 @@ func TestImportICSCommandImportsFile(t *testing.T) {
 	result, err := importer.ImportICS(t.Context(), st, oversized, "oversized-export")
 	requirements.NoError(err)
 	requirements.Len(result.Skipped, 1)
-	assertions.ErrorContains(result.Skipped[0], "large@example.com")
+	requirements.ErrorContains(result.Skipped[0], "large@example.com")
 	_, err = st.GetSourceByTypeAndIdentifier(t.Context(), "ics", "oversized-export")
 	requirements.ErrorIs(err, store.ErrSourceNotFound)
 }

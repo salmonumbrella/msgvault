@@ -431,7 +431,7 @@ func TestICalendarOversizedRevisionPreservesEvent(t *testing.T) {
 	prepared, skipped, err := PrepareICalendar(revision)
 	requirements.NoError(err)
 	requirements.Len(skipped, 1)
-	assertions.ErrorIs(skipped[0], errMeetingRawTooLarge)
+	requirements.ErrorIs(skipped[0], errMeetingRawTooLarge)
 	assertions.ErrorContains(skipped[0], "family@example.com")
 	_, err = st.PersistICalendarContext(t.Context(), source, prepared)
 	requirements.NoError(err)
