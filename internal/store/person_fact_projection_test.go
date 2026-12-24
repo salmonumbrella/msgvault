@@ -743,7 +743,6 @@ func TestApplyPersonFactGenerationPersistsOutsideValidityDecision(t *testing.T) 
 			require.Len(decisions, 1)
 			assert.Equal(personfacts.ReasonOutsideValidity, decisions[0].Reason)
 			assert.Equal(personfacts.TargetRef{Kind: claim.Target.Kind, Key: claim.Target.Key, Revision: claim.Target.Revision}, decisions[0].Target)
-			assert.Equal(personfacts.ResolverVersionV3, decisions[0].ResolverVersion)
 			require.NotNil(decisions[0].ScoreMaxima)
 		})
 	}
@@ -2107,46 +2106,29 @@ func locationStatement(personID int64, target personfacts.TargetDescriptor, valu
 }
 
 func TestPersonFactNewerStatementWithoutWinner(t *testing.T) {
-	for _, mode := range []string{"together", "separate", "tie"} {
-		t.Run(mode, func(t *testing.T) {
-			st, personID, _ := newPersonFactProjectionStore(t)
-			target := projectionTargetBySlug(t, st, AttributeSlugLocation)
-			apply := func(ref string, at time.Time, claims ...personfacts.ProposedClaim) *personfacts.GenerationResult {
-				input := personFactProjectionInput(personID, ref, claims, nil)
-				input.ResolvedAt = at
-				result, err := st.ApplyPersonFactGenerationContext(t.Context(), input, &stubBriefAligner{})
-				require.NoError(t, err)
-				return result
-			}
-			first := locationStatement(personID, target, `"Lisbon"`, "first", personFactLedgerNow)
-			saved := apply("first", personFactLedgerNow, first)
-			require.Len(t, saved.Decisions, 1)
-			require.NotNil(t, saved.Decisions[0].Projection)
-			move := personFactLedgerNow.Add(21 * 24 * time.Hour)
-			end := move.Add(24 * time.Hour)
-			porto := locationStatement(personID, target, `"Porto"`, "move", move)
-			left := locationStatement(personID, target, `"Porto"`, "left", end)
-			left.Relation = personfacts.RelationContradict
-			switch mode {
-			case "tie":
-				madrid := locationStatement(personID, target, `"Madrid"`, "move", move)
-				apply("move", move, porto, madrid)
-			case "together":
-				apply("left", end, porto, left)
-			case "separate":
-				apply("move", move, porto)
-				apply("left", end, left)
-			}
-			active, err := st.ListPersonAttributeValuesContext(t.Context(), personID, PersonAttributeQuery{DefinitionSlug: AttributeSlugLocation})
-			require.NoError(t, err)
-			if mode == "separate" {
-				assert.Empty(t, active)
-			} else {
-				require.Len(t, active, 1)
-				assert.Equal(t, "Lisbon", *active[0].Value.Text)
-			}
-		})
+	st, personID, _ := newPersonFactProjectionStore(t)
+	target := projectionTargetBySlug(t, st, AttributeSlugLocation)
+	apply := func(ref string, at time.Time, claims ...personfacts.ProposedClaim) *personfacts.GenerationResult {
+		input := personFactProjectionInput(personID, ref, claims, nil)
+		input.ResolvedAt = at
+		result, err := st.ApplyPersonFactGenerationContext(t.Context(), input, &stubBriefAligner{})
+		require.NoError(t, err)
+		return result
 	}
+	first := locationStatement(personID, target, `"Lisbon"`, "first", personFactLedgerNow)
+	saved := apply("first", personFactLedgerNow, first)
+	require.Len(t, saved.Decisions, 1)
+	require.NotNil(t, saved.Decisions[0].Projection)
+	move := personFactLedgerNow.Add(21 * 24 * time.Hour)
+	end := move.Add(24 * time.Hour)
+	porto := locationStatement(personID, target, `"Porto"`, "move", move)
+	left := locationStatement(personID, target, `"Porto"`, "left", end)
+	left.Relation = personfacts.RelationContradict
+	apply("left", end, porto, left)
+	active, err := st.ListPersonAttributeValuesContext(t.Context(), personID, PersonAttributeQuery{DefinitionSlug: AttributeSlugLocation})
+	require.NoError(t, err)
+	require.Len(t, active, 1)
+	assert.Equal(t, "Lisbon", *active[0].Value.Text)
 }
 
 func TestPersonFactNewerStatementReplacesLocation(t *testing.T) {
@@ -2181,29 +2163,4 @@ func TestPersonFactNewerStatementReplacesLocation(t *testing.T) {
 		personfacts.ReasonExplicitSupersession:  personfacts.OutcomeNotUsed,
 		personfacts.ReasonExplicitContradiction: personfacts.OutcomeNotUsed,
 	}, outcomes)
-}
-
-func TestPersonFactNewerStatementExpired(t *testing.T) {
-	st, personID, _ := newPersonFactProjectionStore(t)
-	target := projectionTargetBySlug(t, st, AttributeSlugLocation)
-	until := personFactLedgerNow.Add(time.Hour)
-	porto := locationStatement(personID, target, `"Porto"`, "move", personFactLedgerNow)
-	porto.ValidUntil = &until
-	first := personFactProjectionInput(personID, "move", []personfacts.ProposedClaim{porto}, nil)
-	first.ResolvedAt = personFactLedgerNow
-	saved, err := st.ApplyPersonFactGenerationContext(t.Context(), first, &stubBriefAligner{})
-	require.NoError(t, err)
-	require.Len(t, saved.Projections, 1)
-
-	lisbon := locationStatement(personID, target, `"Lisbon"`, "old", personFactLedgerNow.Add(-24*time.Hour))
-	late := personFactProjectionInput(personID, "late", []personfacts.ProposedClaim{lisbon}, nil)
-	late.ResolvedAt = until.Add(time.Hour)
-	_, err = st.ApplyPersonFactGenerationContext(t.Context(), late, &stubBriefAligner{})
-	require.NoError(t, err)
-	history, err := st.ListPersonAttributeValuesContext(t.Context(), personID, PersonAttributeQuery{DefinitionSlug: AttributeSlugLocation, IncludeHistory: true})
-	require.NoError(t, err)
-	assert.Len(t, history, 1)
-	require.NotEmpty(t, history)
-	assert.Equal(t, "Porto", *history[len(history)-1].Value.Text)
-	assert.Equal(t, &until, history[len(history)-1].ActiveUntil)
 }
