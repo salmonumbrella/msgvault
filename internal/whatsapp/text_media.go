@@ -15,7 +15,7 @@ import (
 )
 
 var textAttached = regexp.MustCompile(`^<\s*attached:\s*(.+?)\s*>$`)
-var localizedAttached = regexp.MustCompile(`^<\s*[\p{L}\p{M}][\p{L}\p{M}\p{Zs}]*[:：][\s\p{Zs}]*(.+?)[\s\p{Zs}]*>$`)
+var localizedAttached = regexp.MustCompile(`^<[\s\p{Zs}]*[\p{L}\p{M}][\p{L}\p{M}\p{Zs}'’‑-]*[:：][\s\p{Zs}]*(.+?)[\s\p{Zs}]*>$`)
 var localizedSuffix = regexp.MustCompile(`^(.+)\p{Zs}\([\p{L}\p{M}][\p{L}\p{M}\p{Zs}'’‑-]*\)$`)
 var textOmitted = regexp.MustCompile(`\x{200e}[\p{L} ]{2,40} omitted(?: \x{200e}<This message was edited>)?$`)
 
@@ -90,10 +90,12 @@ func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messag
 			info, err = root.Stat(ref)
 		}
 		if err != nil || !info.Mode().IsRegular() {
-			if !errors.Is(err, fs.ErrNotExist) {
-				summary.MediaSkipped++
-			} else if !localized {
+			switch {
+			case localized && err != nil: // No file confirmed this marker.
+			case errors.Is(err, fs.ErrNotExist):
 				summary.MediaMissing++
+			default:
+				summary.MediaSkipped++
 			}
 			continue
 		}

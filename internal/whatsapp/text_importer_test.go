@@ -243,7 +243,10 @@ func TestTextImportMediaLocalized(t *testing.T) {
 		"13/6/26, 10:06 - Mira: <Anhang: photo.jpg\u00a0>\n"+
 		"13/6/26, 10:07 - Mira: photo.jpg (Datei\u00a0angehängt)\n"+
 		"13/6/26, 10:08 - Mira: IMG-1.jpg\u00a0(Datei angehängt)\n"+
-		"13/6/26, 10:09 - Mira: Dinner (tomorrow)\n<Note: absent.txt>\n<Anhang: ../lake.jpg>\n"+
+		"13/6/26, 10:09 - Mira: <\u00a0Anhang: lake.jpg>\n"+
+		"13/6/26, 10:10 - Mira: <Pièce-jointe: plage.jpg>\n"+
+		"13/6/26, 10:11 - Mira: "+strings.Repeat("a long message ", 20)+"(maybe)\n"+
+		"13/6/26, 10:12 - Mira: Dinner (tomorrow)\n<Note: absent.txt>\n<Anhang: ../lake.jpg>\n"+
 		"<File attached: gone.jpg>\n<Video omitted: clip>\n")
 	s, err := importTextForTest(t.Context(), imp, p, opts)
 	require.NoError(err)
@@ -257,17 +260,17 @@ func TestTextImportMediaLocalized(t *testing.T) {
 	}
 	s, err = importTextForTest(t.Context(), imp, p, opts)
 	require.NoError(err)
-	assert.Equal(9, s.MediaStored)
+	assert.Equal(11, s.MediaStored)
 	assert.Zero(s.MediaMissing)
 	assert.Equal(2, s.MediaSkipped)
-	assert.Equal(9, textCount(t, st, "attachments"))
+	assert.Equal(11, textCount(t, st, "attachments"))
 
 	require.NoError(os.WriteFile(filepath.Join(opts.MediaDir, "clip"), []byte("clip"), 0600))
 	for _, dir := range []string{opts.MediaDir, t.TempDir(), ""} {
 		opts.MediaDir = dir
 		s, err = importTextForTest(t.Context(), imp, p, opts)
 		require.NoError(err)
-		assert.Equal(9, s.MediaStored)
+		assert.Equal(11, s.MediaStored)
 		assert.Zero(s.MediaMissing)
 		assert.Equal(2, s.MediaSkipped)
 	}
@@ -288,7 +291,7 @@ func TestTextImportMediaContainment(t *testing.T) {
 		"13/6/26, 10:04 - Mira: <Anhang: escape.txt>\n13/6/26, 10:05 - Mira: <Anhang: directory>\n"
 	s, err := importTextForTest(t.Context(), imp, textFile(t, text), opts)
 	require.NoError(err)
-	assert.Equal(6, s.MediaSkipped)
+	assert.Equal(5, s.MediaSkipped)
 	assert.Zero(textCount(t, st, "attachments"))
 	large, err := os.Create(filepath.Join(opts.MediaDir, "large.txt"))
 	require.NoError(err)
