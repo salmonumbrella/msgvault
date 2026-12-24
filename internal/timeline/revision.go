@@ -9,14 +9,32 @@ import (
 	"fmt"
 	"strings"
 
+	"go.kenn.io/msgvault/internal/remoteimage"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/verification"
 )
 
-// Hash only visible content. Anchor selection and conversation-wide sizes
-// can change independently of the activity represented by this entry.
+// Hash the entry's recorded activity. Anchor selection, open sizes and
+// current contacts or group rosters can change independently. Meeting
+// attendees belong to the recorded event.
 func entryRevision(e Entry) (string, error) {
 	e.Anchor, e.Open, e.Revision = false, nil, ""
+	if e.Burst != nil {
+		e.Burst = new(*e.Burst)
+		e.Burst.People = nil
+	}
+	if e.Message != nil {
+		e.Message = new(*e.Message)
+		e.Message.People = nil
+	}
+	if e.Call != nil {
+		e.Call = new(*e.Call)
+		e.Call.People = nil
+	}
+	if e.Loop != nil {
+		e.Loop = new(*e.Loop)
+		e.Loop.Person = Person{}
+	}
 	data, err := json.Marshal(e, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return "", err
@@ -108,8 +126,16 @@ func finishEntries(ctx context.Context, src Sources, out *Timeline) error {
 		}
 	}
 	for id, targets := range messages {
+		body := sizes[id]
+		if body.HTML != "" {
+			refs, err := src.Store.MessageRemoteImagesContext(ctx, id)
+			if err != nil {
+				return err
+			}
+			body.Bytes = int64(len(remoteimage.RewriteHTML(body.HTML, refs)))
+		}
 		for _, o := range targets {
-			o.Bytes = new(sizes[id])
+			o.Bytes = new(body.Bytes)
 		}
 	}
 	return nil

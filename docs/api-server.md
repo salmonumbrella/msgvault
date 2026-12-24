@@ -39,7 +39,9 @@ Each Synctech or Google Voice call is its own entry with `kind: "call"`, listed 
 Its `call` object holds `people`, `direction`, `connected_seconds` when the archive has the call's length, and `outcome`: `answered`, `missed`, `voicemail`, or `unanswered` (declined or recorded with zero length).
 `outcome` is absent when the archive cannot tell.
 In JSON, each entry has a `revision` that changes only when the entry's own content does, so a client can skip entries it has already read.
-A renamed contact counts as a change; a new size in `open` does not. A conversation entry covers its counts, people, and the one message it shows, so an edit to another message leaves its `revision` alone.
+Changes to contact names, group membership, or sizes in `open` leave the revision unchanged. Bursts, messages, calls, and open loops exclude people from the revision.
+A conversation entry covers its counts and the one message it shows, so an edit to another message leaves its `revision` alone.
+A meeting entry covers its own details and which transcripts are linked, not their text, so an edit to a linked note leaves its `revision` alone.
 Compare revisions within one view, because an anchor view can split a conversation's day into separate entries.
 Each `open` target gives its size: `messages` for `list_messages` (messages in the conversation) and `get_meeting_record` (linked transcripts, `0` for none), or `bytes` for `get_message` (length of the message body, without attachments).
 

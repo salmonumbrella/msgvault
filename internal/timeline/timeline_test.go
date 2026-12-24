@@ -2,6 +2,7 @@ package timeline_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
@@ -2311,11 +2312,18 @@ func TestTimelineMeetingCopiesMoved(t *testing.T) {
 
 func TestTimelineEntryRevisions(t *testing.T) {
 	f := storetest.New(t)
-	send := func(at time.Time, body string) {
-		f.PersistEmail(storetest.EmailSpec{From: "alice@example.test", To: []string{storetest.OwnerAddress}, Subject: "Update", Body: body, SentAt: at})
+	alice := f.EnsureParticipant("alice@example.test", "Alice", "example.test")
+	bob := f.EnsureParticipant("bob@example.test", "Bob", "example.test")
+	members := []store.ConversationParticipantRef{{ParticipantID: alice}}
+	require.NoError(t, f.Store.ReplaceConversationParticipants(f.ConvID, members))
+	send := func(at time.Time, sender int64) {
+		m := f.NewMessage().WithSentAt(at).Build()
+		m.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+		_, err := f.Store.UpsertMessage(m)
+		require.NoError(t, err)
 	}
-	send(copyStart.Add(-24*time.Hour), "First update")
-	send(copyStart, "Second update")
+	send(copyStart.Add(-24*time.Hour), alice)
+	send(copyStart, alice)
 	move := func(at time.Time) { addCalendarCopy(t, f, "home@example.test", "sync", "confirmed", at, "") }
 	move(copyStart)
 	read := func(now time.Time) []string {
@@ -2328,6 +2336,7 @@ func TestTimelineEntryRevisions(t *testing.T) {
 		revisions := []string{tl.Days[0].Meetings[0].Revision}
 		for _, d := range tl.Days {
 			require.Len(t, d.Bursts, 1)
+			assert.Len(t, d.Bursts[0].Burst.People, len(members))
 			revisions = append(revisions, d.Bursts[0].Revision)
 		}
 		for _, r := range revisions {
@@ -2338,7 +2347,9 @@ func TestTimelineEntryRevisions(t *testing.T) {
 	now := copyStart.Add(48 * time.Hour)
 	before := read(now)
 	assert.Equal(t, before, read(now.Add(24*time.Hour)))
-	send(copyStart.Add(time.Hour), "Third update")
+	members = append(members, store.ConversationParticipantRef{ParticipantID: bob})
+	require.NoError(t, f.Store.ReplaceConversationParticipants(f.ConvID, members))
+	send(copyStart.Add(time.Hour), bob)
 	after := read(now)
 	assert.Equal(t, before[0], after[0])
 	assert.NotEqual(t, before[1], after[1])
@@ -2405,6 +2416,25 @@ func TestTimelineMessageSizes(t *testing.T) {
 		{Tool: "list_messages", Args: map[string]any{"conversation_id": f.ConvID}, Messages: new(int64(filter.Pagination.Offset))},
 		{Tool: "get_message", Args: map[string]any{"id": id}, Bytes: new(int64(len(detail.BodyHTML)))},
 	}, tl.Days[0].Bursts[0].Open)
+	checkBytes := func(want string) {
+		t.Helper()
+		tl, err := timeline.Build(ctx, copySources(t, f), timeline.Request{Date: "2026-10-22", Scope: timeline.Scope{Owner: true}})
+		require.NoError(t, err)
+		require.Len(t, tl.Days[0].Bursts[0].Open, 2)
+		target := tl.Days[0].Bursts[0].Open[1]
+		assert.Equal(t, id, target.Args["id"])
+		require.NotNil(t, target.Bytes)
+		assert.Equal(t, int64(len(want)), *target.Bytes)
+	}
+	const url = "https://example.test/image.png"
+	key := fmt.Sprintf("remote-image:%x", sha256.Sum256([]byte(url)))
+	require.NoError(t, f.Store.UpsertRemoteImageAttachment(ctx, id, store.AttachmentWrite{SourcePartKey: key, SourceAttachmentID: key, ContentID: key, ContentHash: "image", StoragePath: "image.png", MIMEType: "image/png"}))
+	require.NoError(t, f.Store.UpsertMessageBody(id, sql.NullString{}, sql.NullString{String: `<img src="` + url + `">`, Valid: true}))
+	checkBytes(`<img src="cid:` + key + `">`)
+
+	id = f.NewMessage().WithSentAt(copyStart.Add(time.Hour)).Create(t, f.Store)
+	require.NoError(t, f.Store.UpsertMessageRaw(id, []byte("Content-Type: text/plain\r\n\r\nHello world")))
+	checkBytes("Hello world")
 }
 
 func TestTimelineMeetingSizes(t *testing.T) {

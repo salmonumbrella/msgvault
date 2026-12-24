@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/sourcescope"
 )
 
@@ -941,32 +942,60 @@ func cmpBool(a, b bool) int {
 	return -1
 }
 
+// TimelineBodySize carries fallback HTML when archived image URLs must be
+// rewritten before the caller can measure the body.
+type TimelineBodySize struct {
+	Bytes int64
+	HTML  string
+}
+
 // TimelineOpenSizesContext counts visible conversation messages and measures
-// the default body (text, falling back to HTML) for individual message IDs.
-func (s *Store) TimelineOpenSizesContext(ctx context.Context, conversationIDs, messageIDs []int64) (counts, sizes map[int64]int64, err error) {
-	counts, sizes = make(map[int64]int64), make(map[int64]int64)
+// the default body for individual message IDs.
+func (s *Store) TimelineOpenSizesContext(ctx context.Context, conversationIDs, messageIDs []int64) (counts map[int64]int64, sizes map[int64]TimelineBodySize, err error) {
+	counts, sizes = make(map[int64]int64), make(map[int64]TimelineBodySize)
 	scope, args := sourceScopeClause(ctx, "m.source_id")
-	scan := func(dst map[int64]int64) func(*loggedRows) error {
-		return func(rows *loggedRows) error {
-			var id, size int64
-			if err := rows.Scan(&id, &size); err != nil {
-				return err
-			}
-			dst[id] = size
-			return nil
-		}
-	}
+	var empty []int64
 	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		if err := queryInChunksContext(ctx, tx, conversationIDs, args, `SELECT m.conversation_id, COUNT(*)
 			FROM messages m WHERE `+LiveMessagesWhere("m", false)+scope+` AND `+LexicalMessageWhere("m", false)+`
-			AND m.conversation_id IN (%s) GROUP BY m.conversation_id`, scan(counts)); err != nil {
+			AND m.conversation_id IN (%s) GROUP BY m.conversation_id`, func(rows *loggedRows) error {
+			var id, count int64
+			if err := rows.Scan(&id, &count); err != nil {
+				return err
+			}
+			counts[id] = count
+			return nil
+		}); err != nil {
 			return err
 		}
-		return queryInChunksContext(ctx, tx, messageIDs, args, `SELECT message_id,
-			COALESCE(NULLIF(octet_length(body_text), 0), octet_length(body_html), 0)
-			FROM message_bodies WHERE message_id IN (
-				SELECT m.id FROM messages m WHERE `+LiveMessagesWhere("m", false)+scope+` AND m.id IN (%s)
-			)`, scan(sizes))
+		return queryInChunksContext(ctx, tx, messageIDs, args, `SELECT m.id,
+			COALESCE(octet_length(b.body_text), 0),
+			CASE WHEN COALESCE(b.body_text, '') = '' THEN COALESCE(b.body_html, '') ELSE '' END
+			FROM messages m LEFT JOIN message_bodies b ON b.message_id = m.id
+			WHERE `+LiveMessagesWhere("m", false)+scope+` AND m.id IN (%s)`, func(rows *loggedRows) error {
+			var id int64
+			var size TimelineBodySize
+			if err := rows.Scan(&id, &size.Bytes, &size.HTML); err != nil {
+				return err
+			}
+			sizes[id] = size
+			if size.Bytes == 0 && size.HTML == "" {
+				empty = append(empty, id)
+			}
+			return nil
+		})
 	})
-	return counts, sizes, err
+	if err != nil || len(empty) == 0 {
+		return counts, sizes, err
+	}
+	raws, err := s.GetMessageRawsContext(ctx, empty)
+	if err != nil {
+		return nil, nil, err
+	}
+	for id, raw := range raws {
+		if parsed, err := mime.Parse(raw); err == nil {
+			sizes[id] = TimelineBodySize{Bytes: int64(len(parsed.GetBodyText()))}
+		}
+	}
+	return counts, sizes, nil
 }
