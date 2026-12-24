@@ -32,9 +32,9 @@ Connect AI assistants through the [native MCP endpoints](usage/chat.md#native-da
 API schema `5.98.0` adds `GET /api/v1/timeline` (`operationId: getTimeline`) for
 bounded day, relationship, and anchor reads over archived messages, meetings,
 linked transcripts, open loops, briefs, and daily notes.
-Each day counts an email once, matched by Message-ID, however many mailboxes hold it, but copies with different dates can appear on each date.
-`relationship` and `anchor` modes count it at most once, and an anchor view asked for only one side can leave out an email whose kept copy is on the other side.
-`copies`, shown above one, is the most copies of any one email in the row inside the dates of that view (each day separately in `day` mode); the centre message of an anchor view counts all you can see.
+The timeline counts copies of an email once when the Message-ID, date and time, sender, and subject all match.
+A one-sided anchor view can omit an email sent at exactly the centre message’s time if the chosen copy falls on the other side.
+When more than one copy is visible, `copies` gives the highest number of copies of any one email in the row.
 Each Synctech or Google Voice call is its own entry with `kind: "call"`, listed with the `burst` entries and left out of their message counts.
 Its `call` object holds `people`, `direction`, `connected_seconds` when the archive has the call's length, and `outcome`: `answered`, `missed`, or `unanswered` (declined, sent to voicemail, or recorded with zero length).
 `outcome` is absent when the archive cannot tell.
@@ -4249,6 +4249,12 @@ attachment outside the grant returns the same `404` as a missing one. At most
 two agent reads run at once; others wait, and a request that ends while waiting
 returns `503 agent_read_busy`. Unsupported routes stay owner-only, including
 SQL, exports, writes, configuration, and grant management.
+
+msgvault keeps one name, email address and phone number per contact, and any
+account can provide them. A read within granted sources leaves out a value that no
+granted source supports, and shows the address on the message instead. The
+timeline then lists the participants of each message without your saved profiles.
+Names in aggregate views are not checked this way.
 
 Delegated reads use the daemon's ordinary request deadline, normally 60 seconds.
 

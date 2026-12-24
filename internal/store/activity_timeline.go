@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/msgvault/internal/sourcescope"
 )
 
 // TimelineBurstQuery bounds one indexed read of projected activity bursts.
@@ -198,41 +200,43 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			args = append(args, partArgs...)
 		}
 
-		// Apply time cursors only after choosing a representative. Either copy
-		// can be the requested anchor, including one that lost the ranking.
-		cursor := []string{"copy_rank = 1"}
-		const excludeAnchor = "NOT COALESCE(ae.copy_key = (SELECT copy_key FROM eligible WHERE message_id = ?), FALSE)"
+		// Size conversations over the full window on both sides of Around.
+		// Copies share a timestamp, so discard whole groups outside the time
+		// bounds before ranking. Break ties by ID only after choosing a copy.
+		var bounds []string
+		var tieArgs []any
+		cursor := []string{"copy_rank = 1", "has_anchor = 0"}
+		args = append(args, q.OccurredAfterID, q.OccurredBeforeID)
 		if q.OccurredAfter != nil {
 			after := q.OccurredAfter.UTC()
-			switch {
-			case q.OccurredAfterID > 0:
-				cursor = append(cursor, "(ae.occurred_at > ? OR (ae.occurred_at = ? AND ae.message_id > ?))")
-				args = append(args, after, after, q.OccurredAfterID)
-				cursor = append(cursor, excludeAnchor)
-				args = append(args, q.OccurredAfterID)
-			case q.OccurredAfterOrEqual:
-				cursor = append(cursor, "ae.occurred_at >= ?")
-				args = append(args, after)
-			default:
-				cursor = append(cursor, "ae.occurred_at > ?")
-				args = append(args, after)
+			if q.OccurredAfterID > 0 || q.OccurredAfterOrEqual {
+				bounds = append(bounds, "occurred_at >= ?")
+			} else {
+				bounds = append(bounds, "occurred_at > ?")
+			}
+			args = append(args, after)
+			if q.OccurredAfterID > 0 {
+				cursor = append(cursor, "(occurred_at > ? OR message_id > ?)")
+				tieArgs = append(tieArgs, after, q.OccurredAfterID)
 			}
 		}
 		if q.OccurredBefore != nil {
 			before := q.OccurredBefore.UTC()
-			switch {
-			case q.OccurredBeforeID > 0:
-				cursor = append(cursor, "(ae.occurred_at < ? OR (ae.occurred_at = ? AND ae.message_id < ?))")
-				args = append(args, before, before, q.OccurredBeforeID)
-				cursor = append(cursor, excludeAnchor)
-				args = append(args, q.OccurredBeforeID)
-			case q.OccurredBeforeOrEqual:
-				cursor = append(cursor, "ae.occurred_at <= ?")
-				args = append(args, before)
-			default:
-				cursor = append(cursor, "ae.occurred_at < ?")
-				args = append(args, before)
+			if q.OccurredBeforeID > 0 || q.OccurredBeforeOrEqual {
+				bounds = append(bounds, "occurred_at <= ?")
+			} else {
+				bounds = append(bounds, "occurred_at < ?")
 			}
+			args = append(args, before)
+			if q.OccurredBeforeID > 0 {
+				cursor = append(cursor, "(occurred_at < ? OR message_id < ?)")
+				tieArgs = append(tieArgs, before, q.OccurredBeforeID)
+			}
+		}
+		args = append(args, tieArgs...)
+		timeFilter := ""
+		if len(bounds) > 0 {
+			timeFilter = " WHERE " + strings.Join(bounds, " AND ")
 		}
 		order := "ASC"
 		if q.Descending {
@@ -251,31 +255,25 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 				       ae.occurred_at,
 				       ae.direction,
 				       ae.message_id,
-				       CASE WHEN ae.channel = 'email' AND m.rfc822_message_id NOT IN ('', '<>')
+				       m.sender_id,
+				       COALESCE(m.subject, '') AS subject,
+				       CASE WHEN ae.channel = 'email' AND m.sender_id IS NOT NULL AND m.rfc822_message_id NOT IN ('', '<>')
 				            THEN ` + s.dialect.RFC822CanonicalIDExpr("m.rfc822_message_id") + ` END AS copy_key
 				FROM activity_events ae
 				JOIN messages m ON m.id = ae.message_id
 				WHERE ` + strings.Join(where, " AND ") + `
 			), sized AS (
-				SELECT numbered.*,
-				       SUM(CASE WHEN occurrence = 1 THEN 1 ELSE 0 END) OVER (
-				           PARTITION BY source_id, conv_key
-				       ) AS burst_size
-				FROM (
-					SELECT eligible.*,
-					       ROW_NUMBER() OVER (
-					           PARTITION BY source_id, conv_key, copy_key,
-					                        CASE WHEN copy_key IS NULL THEN message_id END
-					       ) AS occurrence
-					FROM eligible
-				) numbered
+				SELECT eligible.*,
+				       COUNT(*) OVER (PARTITION BY source_id, conv_key) AS burst_size
+				FROM eligible
 			), ranked AS (
-				SELECT sized.*,
+				SELECT source_id, conv_key, conv_id, local_date, channel, occurred_at, message_id,
 				       COUNT(*) OVER copies AS copy_count,
+				       MAX(CASE WHEN message_id IN (?, ?) THEN 1 ELSE 0 END) OVER copies AS has_anchor,
 				       ` + timelineDirectionPriority + ` OVER copies AS priority,
 				       ROW_NUMBER() OVER (copies ORDER BY burst_size DESC, source_id, conv_key, message_id) AS copy_rank
-				FROM sized
-				WINDOW copies AS (PARTITION BY copy_key, CASE WHEN copy_key IS NULL THEN message_id END)
+				FROM sized` + timeFilter + `
+				WINDOW copies AS (PARTITION BY copy_key, occurred_at, sender_id, subject, CASE WHEN copy_key IS NULL THEN message_id END)
 			), filtered AS (
 				SELECT ae.*, ROW_NUMBER() OVER (
 				           PARTITION BY source_id, conv_key, local_date
@@ -411,34 +409,7 @@ func (s *Store) loadTimelineCounterpartsTx(ctx context.Context, tx *loggedTx, id
 		return out, nil
 	}
 	marks := placeholders(len(ids))
-	scope, scopeArgs := sourceScopeClause(ctx, "m.source_id")
-	addrExpr := `COALESCE((
-		           SELECT MIN(NULLIF(pt.email_address, ''))
-		           FROM person_participants pp
-		           JOIN participants pt ON pt.id = pp.participant_id
-		           WHERE pp.person_id = p.id
-		       ), '')`
-	args := make([]any, 0, len(scopeArgs)+len(ids))
-	if scope != "" {
-		addrExpr = `COALESCE(
-		           (SELECT MIN(NULLIF(pt.email_address, ''))
-		            FROM person_participants pp
-		            JOIN participants pt ON pt.id = pp.participant_id
-		            JOIN message_recipients mr ON mr.participant_id = pt.id
-		            WHERE pp.person_id = p.id AND mr.message_id = aep.message_id),
-		           (SELECT MIN(NULLIF(pt.email_address, ''))
-		            FROM person_participants pp
-		            JOIN participants pt ON pt.id = pp.participant_id
-		            WHERE pp.person_id = p.id
-		              AND EXISTS (
-		                  SELECT 1 FROM message_recipients mr
-		                  JOIN messages m ON m.id = mr.message_id
-		                  WHERE mr.participant_id = pt.id` + scope + `
-		              )),
-		           ''
-		       )`
-		args = append(args, scopeArgs...)
-	}
+	args := make([]any, 0, len(ids))
 	for _, id := range ids {
 		args = append(args, id)
 	}
@@ -462,12 +433,23 @@ func (s *Store) loadTimelineCounterpartsTx(ctx context.Context, tx *loggedTx, id
 
 	// First load projected person links (already owner-excluded and evidence-ranked,
 	// plus cross-account owner-profile exclusion).
+	// A profile joins what all accounts know and what the owner wrote, so a caller
+	// with a source scope gets the participants of the messages instead.
+	profiles := ""
+	if sourcescope.Restricted(ctx) {
+		profiles = " AND 1=0"
+	}
 	representedPersons := make(map[int64]map[int64]bool, len(ids))
 	rows, err := tx.QueryContext(ctx, `
-		SELECT aep.message_id, p.id, COALESCE(p.display_name, ''), `+addrExpr+`
+		SELECT aep.message_id, p.id, COALESCE(p.display_name, ''), COALESCE((
+		           SELECT MIN(NULLIF(pt.email_address, ''))
+		           FROM person_participants pp
+		           JOIN participants pt ON pt.id = pp.participant_id
+		           WHERE pp.person_id = p.id
+		       ), '')
 		FROM activity_event_persons aep
 		JOIN persons p ON p.id = aep.person_id
-		WHERE aep.message_id IN (`+marks+`)
+		WHERE aep.message_id IN (`+marks+`)`+profiles+`
 		  AND NOT `+ownerProfileCheck("p.id")+`
 		ORDER BY aep.message_id,
 		         CASE WHEN aep.evidence = 'direct' THEN 0 ELSE 1 END,
@@ -540,7 +522,7 @@ func (s *Store) loadTimelineCounterpartsTx(ctx context.Context, tx *loggedTx, id
 	}
 	pRows, err := tx.QueryContext(ctx, `
 		SELECT p.id, COALESCE(p.display_name, ''),
-		       COALESCE(NULLIF(p.email_address, ''), p.phone_number, '')
+		       COALESCE(p.email_address, ''), COALESCE(p.phone_number, '')
 		FROM participants p
 		WHERE p.id IN (`+placeholders(len(uniquePartIDs))+`)
 		  AND NOT EXISTS (
@@ -554,15 +536,58 @@ func (s *Store) loadTimelineCounterpartsTx(ctx context.Context, tx *loggedTx, id
 	}
 	defer func() { _ = pRows.Close() }()
 	partByID := make(map[int64]TimelineCounterpart, len(uniquePartIDs))
+	phones := make(map[int64]string)
 	for pRows.Next() {
 		var c TimelineCounterpart
-		if err := pRows.Scan(&c.ParticipantID, &c.DisplayName, &c.Address); err != nil {
+		var phone string
+		if err := pRows.Scan(&c.ParticipantID, &c.DisplayName, &c.Address, &phone); err != nil {
 			return nil, fmt.Errorf("scan timeline participant counterpart: %w", err)
 		}
+		phones[c.ParticipantID] = phone
+		c.Address = cmp.Or(c.Address, phone)
 		partByID[c.ParticipantID] = c
 	}
 	if err := pRows.Err(); err != nil {
 		return nil, err
+	}
+	foreign, err := s.foreignContactsContext(ctx, tx, uniquePartIDs)
+	if err != nil {
+		return nil, err
+	}
+	foreignEmails := false
+	for pid, contact := range foreign {
+		foreignEmails = foreignEmails || contact.email != ""
+		c, ok := partByID[pid]
+		if !ok {
+			continue
+		}
+		if contact.phone != "" {
+			phones[pid] = ""
+		}
+		if c.Address == contact.email || c.Address == contact.phone {
+			c.Address = phones[pid]
+		}
+		if c.DisplayName == contact.name || c.DisplayName == contact.phone || strings.EqualFold(c.DisplayName, contact.email) {
+			c.DisplayName = ""
+		}
+		partByID[pid] = c
+	}
+	// Show the address on the message instead of one that only another account has.
+	type participation struct{ message, participant int64 }
+	recorded := make(map[participation]string)
+	if foreignEmails {
+		if err := queryInChunksContext(ctx, tx, ids, nil, `SELECT message_id, participant_id, email_address FROM message_recipients
+			WHERE COALESCE(email_address, '') <> '' AND message_id IN (%s) ORDER BY id DESC`, func(rows *loggedRows) error {
+			var key participation
+			var address string
+			if err := rows.Scan(&key.message, &key.participant, &address); err != nil {
+				return err
+			}
+			recorded[key] = address
+			return nil
+		}); err != nil {
+			return nil, fmt.Errorf("read timeline message addresses: %w", err)
+		}
 	}
 
 	for _, id := range ids {
@@ -573,6 +598,9 @@ func (s *Store) loadTimelineCounterpartsTx(ctx context.Context, tx *loggedTx, id
 		slices.Sort(pids)
 		for _, pid := range pids {
 			if c, ok := partByID[pid]; ok {
+				if foreign[pid].email != "" {
+					c.Address = cmp.Or(recorded[participation{id, pid}], c.Address)
+				}
 				out[id] = append(out[id], c)
 			}
 		}
@@ -603,18 +631,20 @@ func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) 
 		args = append(args, scopeArgs...)
 		var channel, direction string
 		var hasID bool
+		var senderID int64
 		var seconds sql.NullInt64
 		var occurred nullableTimestamp
 		err := tx.QueryRowContext(ctx, `
 			SELECT ae.message_id, ae.source_id, COALESCE(ae.conversation_id, 0),
-			       ae.channel, ae.direction, ae.occurred_at, ae.local_date, COALESCE(m.rfc822_message_id, '') NOT IN ('', '<>'),
-			       COALESCE(m.subject, ''), COALESCE(m.snippet, ''), COALESCE(m.hidden_text_present, FALSE), `+s.timelineCallSQL()+`
+			       ae.channel, ae.direction, ae.occurred_at, ae.local_date,
+			       m.sender_id IS NOT NULL AND COALESCE(m.rfc822_message_id, '') NOT IN ('', '<>'),
+			       COALESCE(m.sender_id, 0), COALESCE(m.subject, ''), COALESCE(m.snippet, ''), COALESCE(m.hidden_text_present, FALSE), `+s.timelineCallSQL()+`
 			FROM activity_events ae
 			JOIN messages m ON m.id = ae.message_id
 			WHERE ae.message_id = ? AND `+FullMessageWhere("m")+scope, args...).Scan(
 			&out.ID, &out.SourceID, &out.ConversationID,
 			&channel, &direction, &occurred, &out.LocalDate, &hasID,
-			&out.Subject, &out.Snippet, &out.HiddenText, &seconds,
+			&senderID, &out.Subject, &out.Snippet, &out.HiddenText, &seconds,
 		)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrMessageNotFound
@@ -629,13 +659,15 @@ func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) 
 		if out.Channel == ChannelEmail && hasID {
 			canonical := s.dialect.RFC822CanonicalIDExpr
 			var priority int
+			args = append(args, out.OccurredAt, senderID, out.Subject)
 			err = tx.QueryRowContext(ctx, `
 				SELECT COUNT(*), `+timelineDirectionPriority+`
 				FROM messages m JOIN activity_events ae ON ae.message_id = m.id
 				WHERE `+canonical("m.rfc822_message_id")+` = (
 				    SELECT `+canonical("rfc822_message_id")+` FROM messages WHERE id = ?
 				) AND ae.channel = 'email' AND ae.ref_kind = 'message'
-				  AND `+FullMessageWhere("m")+scope, args...).Scan(&out.Copies, &priority)
+				  AND `+FullMessageWhere("m")+scope+`
+				  AND ae.occurred_at = ? AND m.sender_id = ? AND COALESCE(m.subject, '') = ?`, args...).Scan(&out.Copies, &priority)
 			if err != nil {
 				return fmt.Errorf("read timeline copies: %w", err)
 			}

@@ -143,6 +143,8 @@ func TestTimelineStoreBurstsScopeAndResolution(t *testing.T) {
 	require.NoError(err)
 	require.Len(scoped.Bursts, 1)
 	assert.Equal(f.Source.ID, scoped.Bursts[0].SourceID)
+	assert.Equal([]store.TimelineCounterpart{{ParticipantID: alice, DisplayName: "Alice", Address: "alice@example.test"}}, scoped.Bursts[0].Counterparts,
+		"a scoped caller sees who wrote the message, not the owner's profile")
 
 	// Person filter hits activity_event_persons directly.
 	byPerson, err := f.Store.ListTimelineBurstsContext(t.Context(), store.TimelineBurstQuery{
@@ -183,6 +185,9 @@ func TestTimelineStoreBurstsScopeAndResolution(t *testing.T) {
 	convC, err := f.Store.EnsureConversation(t.Context(), second.ID, "thread-c", "Private Alice")
 	require.NoError(err)
 	_ = insertEmail(second.ID, convC, "m-4", "Private Alice", "Hidden", alicePrivate, otherOwner, false, day.Add(2*time.Hour))
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE participants SET display_name = 'Alice Private' WHERE id = ?`), alice)
+	require.NoError(err)
+	_ = insertEmail(second.ID, convC, "m-5", "Private Alice", "Hidden", alice, otherOwner, false, day.Add(3*time.Hour))
 	_, err = projector.RunOnce(t.Context())
 	require.NoError(err)
 
@@ -193,8 +198,9 @@ func TestTimelineStoreBurstsScopeAndResolution(t *testing.T) {
 	require.NoError(err)
 	require.Len(scopedAfter.Bursts, 1)
 	require.Len(scopedAfter.Bursts[0].Counterparts, 1)
+	assert.Zero(scopedAfter.Bursts[0].Counterparts[0].PersonID)
 	assert.Equal("alice@example.test", scopedAfter.Bursts[0].Counterparts[0].Address)
-	assert.NotEqual("aaa.private@example.test", scopedAfter.Bursts[0].Counterparts[0].Address)
+	assert.Empty(scopedAfter.Bursts[0].Counterparts[0].DisplayName, "another account may have provided the name")
 
 	// Out-of-order ingestion: an older message backfilled AFTER a newer one gets
 	// a larger message_id, but the burst anchor must still be the newest occurred_at.
@@ -672,33 +678,63 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 		wantLeft, wantRight int
 		copies              int
 	}{
-		{"copies with different times", "ab", "ba", 2, 0, 2},
-		{"duplicate in smaller thread", "aa", "ab", 0, 2, 3},
+		{"same emails in reverse order", "ab", "ba", 2, 0, 2},
+		{"different time", "a", "t", 1, 1, 0},
+		{"different sender", "a", "s", 1, 1, 0},
+		{"missing sender", "a", "a", 1, 1, 0},
+		{"different subject", "a", "x", 1, 1, 0},
+		{"same conversation", "ax", "", 2, 0, 0},
+		{"pair and another email", "aa", "x", 1, 1, 2},
+		{"three copies across accounts", "aa", "ab", 1, 1, 3},
 		{"shared newest", "ac", "bc", 2, 1, 2},
 		{"missing ID", "-", "-", 1, 1, 0},
 		{"empty brackets", "<", "<", 1, 1, 0},
 		{"chat", "a", "a", 1, 1, 0},
 		{"same account", "aa", "", 1, 0, 2},
-		{"observed and received", "a", "a", 1, 0, 2},
+		{"observed and received", "a", "ea", 1, 0, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			f := storetest.New(t)
 			second, err := f.Store.GetOrCreateSource("gmail", "second@example.test")
 			require.NoError(t, err)
+			sender := f.EnsureParticipant("sender@example.test", "Sender", "example.test")
 			owner := f.EnsureParticipant("second@example.test", "Owner", "example.test")
 			require.NoError(t, f.Store.AddAccountIdentity(second.ID, "second@example.test", "manual"))
 			at := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
-			var older int64
-			for source, keys := range map[int64]string{f.Source.ID: tc.left, second.ID: tc.right} {
+			secondIDs := make(map[rune]int64)
+			// Insert the second account first so message IDs oppose the source tie-break.
+			for _, account := range []struct {
+				source int64
+				keys   string
+			}{{second.ID, tc.right}, {f.Source.ID, tc.left}} {
+				source, keys := account.source, account.keys
 				kind := "email_thread"
 				if tc.name == "chat" {
 					kind = "chat"
 				}
 				conv, err := f.Store.EnsureConversationWithType(source, "thread", kind, "Thread")
 				require.NoError(t, err)
-				for i, key := range keys {
-					m := storetest.NewMessage(source, conv).WithSentAt(at.Add(time.Duration(i) * time.Minute)).Build()
+				for _, key := range keys {
+					m := storetest.NewMessage(source, conv).WithSentAt(at).Build()
+					if tc.name != "missing sender" {
+						m.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+					}
+					switch key {
+					case 'b', 'c':
+						m.SentAt.Time = at.Add(time.Duration(key-'a') * time.Minute)
+					case 'e':
+						m.SentAt.Time = at.Add(-24 * time.Hour)
+					case 't':
+						key = 'a'
+						m.SentAt.Time = at.Add(time.Minute)
+					case 's':
+						key = 'a'
+						m.SenderID = sql.NullInt64{Int64: owner, Valid: true}
+					case 'x':
+						key = 'a'
+						m.Subject = sql.NullString{String: "Another scan", Valid: true}
+					}
 					if kind == "chat" {
 						m.MessageType = store.MessageTypeGoogleChat
 					}
@@ -709,10 +745,8 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 					}
 					id, err := f.Store.UpsertMessage(m)
 					require.NoError(t, err)
-					if key == 'b' {
-						older = id
-					}
 					if source == second.ID {
+						secondIDs[key] = id
 						require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{owner}, nil))
 					}
 				}
@@ -726,7 +760,7 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 			if tc.wantLeft == 0 || tc.wantRight == 0 {
 				limit = 1
 			}
-			page, err := f.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{Limit: limit})
+			page, err := f.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{FromDate: at.Format(time.DateOnly), Limit: limit})
 			require.NoError(t, err)
 			assert.False(t, page.Truncated)
 			assert.Len(t, page.Bursts, limit)
@@ -738,8 +772,10 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 				}
 				assert.Equal(t, want[b.SourceID], b.MessageCount)
 				delete(want, b.SourceID)
-				if tc.name == "shared newest" && b.SourceID == second.ID {
-					assert.Equal(t, older, b.AnchorMessageID)
+				if tc.name == "pair and another email" && b.SourceID == second.ID {
+					assert.Zero(t, b.Copies)
+				} else if (tc.name == "shared newest" || tc.name == "three copies across accounts") && b.SourceID == second.ID {
+					assert.Equal(t, secondIDs['b'], b.AnchorMessageID)
 					assert.Zero(t, b.Copies)
 				} else {
 					assert.Equal(t, tc.copies, b.Copies)
@@ -748,6 +784,85 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 					assert.Equal(t, 1, b.Inbound)
 				}
 			}
+			if tc.name == "observed and received" {
+				// Including the earlier day makes the second conversation fuller.
+				page, err := f.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{Limit: 2})
+				require.NoError(t, err)
+				assert.False(t, page.Truncated)
+				require.Len(t, page.Bursts, 2)
+				assert.Equal(t, secondIDs['e'], page.Bursts[0].AnchorMessageID)
+				assert.Equal(t, secondIDs['a'], page.Bursts[1].AnchorMessageID)
+			}
+		})
+	}
+}
+
+func TestTimelineShowsAddressesOnlyFromGrantedAccounts(t *testing.T) {
+	const phone, email = "+15550100", "alex@example.test"
+	day := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		// identifier is the service that knows the number.
+		identifier string
+		scoped     bool
+		// merged adds an email address that only the other account knows.
+		merged bool
+		// recorded is the address on the messages, if they have one.
+		recorded string
+		// The stored name is the number itself, and no message has it.
+		wantName, wantAddress string
+	}{
+		{"another account has the number", "signal", true, false, "", "", ""},
+		{"the granted account has the number", "whatsapp", true, false, "", "", phone},
+		{"another account has the email address", "whatsapp", true, true, "", "", phone},
+		{"another account has all addresses", "signal", true, true, "", "", ""},
+		{"the message has another address", "signal", true, true, "old@example.test", "", "old@example.test"},
+		{"the owner reads the profile", "signal", false, false, "", phone, ""},
+		{"the owner reads the profile with an email address", "whatsapp", false, true, "", phone, email},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := storetest.New(t)
+			contact, err := f.Store.EnsureParticipantByPhone(t.Context(), phone, phone, tc.identifier)
+			require.NoError(t, err)
+			if tc.merged {
+				_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE participants SET email_address = ? WHERE id = ?`), email, contact)
+				require.NoError(t, err)
+			}
+			_, _, err = f.Store.CreatePersonFromParticipant(contact)
+			require.NoError(t, err)
+			var granted int64
+			for i, kind := range []string{"whatsapp", "signal_export"} {
+				source, err := f.Store.GetOrCreateSource(kind, "owner-"+kind)
+				require.NoError(t, err)
+				if i == 0 {
+					granted = source.ID
+				}
+				_, err = f.Store.PersistMessage(&store.MessagePersistData{
+					Message: &store.Message{
+						SourceID: source.ID, SourceMessageID: kind, MessageType: "whatsapp",
+						SenderID: sql.NullInt64{Int64: contact, Valid: true}, SentAt: sql.NullTime{Time: day, Valid: true},
+					},
+					Conversation: &store.ConversationPersistData{SourceConversationID: kind},
+					Recipients:   []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{contact}, DisplayNames: []string{""}, EmailAddresses: []string{tc.recorded}}},
+				})
+				require.NoError(t, err)
+			}
+			projector, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
+			require.NoError(t, err)
+			_, err = projector.RunOnce(t.Context())
+			require.NoError(t, err)
+
+			ctx := t.Context()
+			if tc.scoped {
+				ctx = sourcescope.WithSourceIDs(ctx, []int64{granted})
+			}
+			page, err := f.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{FromDate: "2026-10-22", ToDate: "2026-10-22", Limit: 20})
+			require.NoError(t, err)
+			require.NotEmpty(t, page.Bursts)
+			require.Len(t, page.Bursts[0].Counterparts, 1)
+			got := page.Bursts[0].Counterparts[0]
+			assert.Equal(t, tc.wantAddress, got.Address)
+			assert.Equal(t, tc.wantName, got.DisplayName)
 		})
 	}
 }

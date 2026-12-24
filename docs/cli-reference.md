@@ -40,7 +40,7 @@ explains their defaults. Flags a parent command defines, such as
 Read a bounded timeline of archived messages, calls, meetings, linked transcripts, open
 loops, person briefs, and daily notes through the selected daemon. Defaults to
 Markdown covering the last two days in `[activity].timezone`. If those days have no conversations, it also includes the latest older conversations.
-Each day counts an email once, matched by Message-ID, however many mailboxes hold it; `--with` and `--around` count it once across their window.
+The timeline counts copies of an email once when the Message-ID, date and time, sender, and subject all match.
 A row shows `copies` when you can see more than one copy of an email, using the highest count for any one email in the row.
 Each Synctech or Google Voice call has its own row with who, direction, and its length, `missed`, or `unanswered` when the archive knows; message counts leave calls out.
 Calls imported before 0.23.0 show no length until you [re-import the backup](configuration.md#people-tiers).
@@ -644,7 +644,9 @@ these checks, in order, and the first failure stops it:
    an archive-verified direct route to exactly one person, and that person's
    person-wide policy must be `send_allowed`. Group chats, chats with unbound
    members, stale route evidence, and `draft_only` people return
-   `draft_required` before Beeper is contacted.
+   `draft_required` before Beeper is contacted. So does a chat that was archived
+   after you approved the person, with reason `approval_predates_chat`: check
+   the chat, then approve the person again.
 6. Beeper still reports a direct chat for the same account, and the archived
    `--reply-to` message is unchanged. A chat that has become a group since the
    last sync returns `draft_required` with reason `chat_not_direct`.
@@ -7068,6 +7070,11 @@ and derived-data revisions, and invalidates embeddings for rebuilding. Provider 
 original source rather than transferring resume state, destination re-anchor
 markers stay unchanged, and the retired source can no longer sync or accept
 imports.
+
+A merge ends every [agent token](#agent-token) that would gain messages from it,
+such as a token for the destination that does not also cover the original source.
+The dry run and the report list the labels of these tokens. Issue a new token if
+the agent may read the merged messages.
 
 Retrying a committed merge into the same destination returns the saved report,
 while retrying into a different destination fails. A later Beeper history
