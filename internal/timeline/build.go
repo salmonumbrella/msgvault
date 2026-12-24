@@ -231,10 +231,15 @@ func (out *Timeline) cut(item LeftOut) {
 	}
 }
 
-func limitReason(n int) string { return fmt.Sprintf("limit of %d reached", n) }
+func limitReason(section string, n int) string {
+	if section == "meetings" || section == "transcripts" {
+		return fmt.Sprintf("limit of %d meetings and transcripts together reached", n)
+	}
+	return fmt.Sprintf("limit of %d reached", n)
+}
 
 func (out *Timeline) limit(section, date string, n int, see string) {
-	out.cut(LeftOut{Section: section, Date: date, Reason: limitReason(n), See: see})
+	out.cut(LeftOut{Section: section, Date: date, Reason: limitReason(section, n), See: see})
 }
 
 func (out *Timeline) failed(section string) {
@@ -645,18 +650,21 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 		item := LeftOut{Section: section, Reason: reason}
 		if out.Window.From == "" || (section != "meetings" && out.Window.From != out.Window.To) {
 			item.See = withDates
-			item.Reason += fmt.Sprintf(". Use up to %d days at a time", MaxDays)
+			item.Reason += fmt.Sprintf(". Ask for fewer days at a time (%d at most)", MaxDays)
 		} else if section != "notes" {
 			item.See = dateCommand(section, out.Window.From, out.Window.To, loc)
 		}
 		out.cut(item)
+	}
+	relationshipLimit := func(section string, n int) {
+		relationshipCut(section, limitReason(section, n))
 	}
 	page, err := src.Store.ListTimelineBurstsContext(ctx, q)
 	if err != nil {
 		return err
 	}
 	if page.Truncated {
-		relationshipCut("conversations", limitReason(maxHistoryBursts))
+		relationshipLimit("conversations", maxHistoryBursts)
 	}
 	for _, b := range page.Bursts {
 		out.History = append(out.History, burstToEntry(b, req.Scope))
@@ -676,10 +684,10 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 			return err
 		}
 		if pmPage.MeetingsTruncated {
-			relationshipCut("meetings", limitReason(maxMeetingsPerDay))
+			relationshipLimit("meetings", maxMeetingsPerDay)
 		}
 		if pmPage.TranscriptsTruncated {
-			relationshipCut("transcripts", limitReason(maxMeetingsPerDay))
+			relationshipLimit("transcripts", maxMeetingsPerDay)
 		}
 		if pmPage.EarlierRepeats {
 			relationshipCut("meetings", "only the last 12 months of a repeating meeting are checked")
@@ -703,7 +711,7 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 			return err
 		}
 		if len(notes) > maxNotesPerDay {
-			relationshipCut("notes", limitReason(maxNotesPerDay))
+			relationshipLimit("notes", maxNotesPerDay)
 			notes = notes[:maxNotesPerDay]
 		}
 		for _, n := range notes {

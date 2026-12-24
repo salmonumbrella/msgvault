@@ -972,7 +972,7 @@ func TestTimelineDayRelationshipAnchorAndCalendarPermission(t *testing.T) {
 		})
 		require.NoError(err)
 		assert.True(tl.Truncated)
-		assert.Contains(tl.LeftOut, timeline.LeftOut{Section: "meetings", Reason: "limit of 20 reached", See: "msgvault calendar events --from 2026-10-21T14:00:00Z --to 2026-10-23T14:00:00Z"})
+		assert.Contains(tl.LeftOut, timeline.LeftOut{Section: "meetings", Reason: "limit of 20 meetings and transcripts together reached", See: "msgvault calendar events --from 2026-10-21T14:00:00Z --to 2026-10-23T14:00:00Z"})
 		meetingCount := 0
 		for _, e := range tl.History {
 			if e.Kind == "meeting" {
@@ -2137,6 +2137,8 @@ func TestTimelineRepeatWindows(t *testing.T) {
 		{"ended short", old, "FREQ=MONTHLY;COUNT=3", false, false, false},
 		{"future series", now.AddDate(0, 0, 60), "FREQ=MONTHLY", false, false, true},
 		{"future series at cap", now.AddDate(0, 0, 60), "FREQ=MONTHLY", false, false, true},
+		{"future series beyond cap", now.AddDate(0, 0, 60), "FREQ=MONTHLY", false, false, true},
+		{"hidden future series", now.AddDate(0, 0, 60), "FREQ=MONTHLY", false, false, false},
 		{"future single", now.AddDate(0, 0, 60), "", false, false, false},
 		{"dated", old, "FREQ=MONTHLY", true, false, false},
 	} {
@@ -2153,6 +2155,12 @@ func TestTimelineRepeatWindows(t *testing.T) {
 					addCalendarCopy(t, f, "owner@example.test", fmt.Sprintf("lesson-%d", i), "confirmed", tc.start, extra)
 				}
 			}
+			if tc.name == "future series beyond cap" {
+				// Together with lunch these fill the candidate page.
+				for i := range 199 {
+					addCalendarCopy(t, f, "owner@example.test", fmt.Sprintf("visit-%d", i), "confirmed", now.Add(-time.Duration(i)*time.Hour), "")
+				}
+			}
 			lunch := old.AddDate(0, 4, 3)
 			addCalendarCopy(t, f, "owner@example.test", "lunch", "confirmed", lunch, "")
 			src := projectedSources(t, f, now)
@@ -2161,13 +2169,23 @@ func TestTimelineRepeatWindows(t *testing.T) {
 			if tc.dated {
 				q.FromDate, q.ToDate = "2023-01-01", "2023-01-31"
 			}
-			page, err := f.Store.ListTimelinePersonMeetingsContext(t.Context(), q)
+			ctx := t.Context()
+			if tc.name == "hidden future series" {
+				allowed, err := f.Store.GetOrCreateSource("gcal", "allowed@example.test")
+				require.NoError(t, err)
+				ctx = sourcescope.WithSourceIDs(ctx, []int64{allowed.ID})
+			}
+			page, err := f.Store.ListTimelinePersonMeetingsContext(ctx, q)
 			require.NoError(t, err)
 			assert.Equal(t, tc.earlier, page.EarlierRepeats)
 			assert.Equal(t, tc.later, page.LaterRepeats)
 			if tc.name == "future series at cap" {
+				assert.False(t, page.MeetingsTruncated)
 				require.Len(t, page.Meetings, 1)
 				assert.Equal(t, lunch, page.Meetings[0].OccurredAt)
+			}
+			if tc.name == "future series beyond cap" {
+				assert.True(t, page.MeetingsTruncated)
 			}
 			if tc.name == "last in upper margin" {
 				require.Len(t, page.Meetings, 3)
@@ -2188,7 +2206,7 @@ func TestTimelineRepeatWindows(t *testing.T) {
 			require.NoError(t, err)
 			see := fmt.Sprintf("msgvault timeline --with participant:%d --from YYYY-MM-DD --to YYYY-MM-DD", id)
 			for _, reason := range []string{"only the last 12 months of a repeating meeting are checked", "repeats more than 30 days ahead are not checked"} {
-				reason += ". Use up to 31 days at a time"
+				reason += ". Ask for fewer days at a time (31 at most)"
 				assert.Contains(t, string(data), `"section":"meetings","reason":"`+reason+`","see":"`+see+`"`)
 				assert.Contains(t, timeline.Markdown(tl), "- meetings: "+reason+" → "+see)
 			}
@@ -2263,10 +2281,10 @@ func TestTimelineMixedMeetingLimit(t *testing.T) {
 	assert.Equal(t, "transcripts", tl.LeftOut[0].Section)
 	tl, err = timeline.Build(t.Context(), src, timeline.Request{With: "grace@example.test", Date: "2026-10-22", Scope: timeline.Scope{Owner: true}})
 	require.NoError(t, err)
-	assert.Contains(t, tl.LeftOut, timeline.LeftOut{Section: "transcripts", Reason: "limit of 20 reached", See: `msgvault search --limit 500 "message_type:meeting_transcript before:2026-10-23 after:2026-10-22"`})
+	assert.Contains(t, tl.LeftOut, timeline.LeftOut{Section: "transcripts", Reason: "limit of 20 meetings and transcripts together reached", See: `msgvault search --limit 500 "message_type:meeting_transcript before:2026-10-23 after:2026-10-22"`})
 	tl, err = timeline.Build(t.Context(), src, timeline.Request{Around: "2026-10-22T15:00:00Z", Scope: timeline.Scope{Owner: true}})
 	require.NoError(t, err)
-	assert.Contains(t, tl.LeftOut, timeline.LeftOut{Section: "transcripts", Reason: "limit of 20 reached", See: `msgvault search --limit 500 "message_type:meeting_transcript before:2026-10-23T15:00:00Z after:2026-10-21T15:00:00Z"`})
+	assert.Contains(t, tl.LeftOut, timeline.LeftOut{Section: "transcripts", Reason: "limit of 20 meetings and transcripts together reached", See: `msgvault search --limit 500 "message_type:meeting_transcript before:2026-10-23T15:00:00Z after:2026-10-21T15:00:00Z"`})
 }
 
 func TestTimelineDayAndPersonMeetingLimits(t *testing.T) {
@@ -2279,12 +2297,12 @@ func TestTimelineDayAndPersonMeetingLimits(t *testing.T) {
 	req := timeline.Request{Date: "2026-10-22", Scope: timeline.Scope{Owner: true}}
 	tl, err := timeline.Build(t.Context(), src, req)
 	require.NoError(t, err)
-	assert.Contains(t, tl.LeftOut, timeline.LeftOut{Section: "meetings", Date: req.Date, Reason: "limit of 20 reached", See: "msgvault calendar events --from 2026-10-22T00:00:00Z --to 2026-10-23T00:00:00Z"})
-	assert.Contains(t, tl.LeftOut, timeline.LeftOut{Section: "transcripts", Date: req.Date, Reason: "limit of 20 reached", See: `msgvault search --limit 500 "message_type:meeting_transcript before:2026-10-23 after:2026-10-22"`})
+	assert.Contains(t, tl.LeftOut, timeline.LeftOut{Section: "meetings", Date: req.Date, Reason: "limit of 20 meetings and transcripts together reached", See: "msgvault calendar events --from 2026-10-22T00:00:00Z --to 2026-10-23T00:00:00Z"})
+	assert.Contains(t, tl.LeftOut, timeline.LeftOut{Section: "transcripts", Date: req.Date, Reason: "limit of 20 meetings and transcripts together reached", See: `msgvault search --limit 500 "message_type:meeting_transcript before:2026-10-23 after:2026-10-22"`})
 	req.With, req.Date, req.From, req.To = "grace@example.test", "", "2026-10-21", "2026-10-22"
 	tl, err = timeline.Build(t.Context(), src, req)
 	require.NoError(t, err)
-	assert.Contains(t, tl.LeftOut, timeline.LeftOut{Section: "meetings", Reason: "limit of 20 reached", See: "msgvault calendar events --from 2026-10-21T00:00:00Z --to 2026-10-23T00:00:00Z"})
+	assert.Contains(t, tl.LeftOut, timeline.LeftOut{Section: "meetings", Reason: "limit of 20 meetings and transcripts together reached", See: "msgvault calendar events --from 2026-10-21T00:00:00Z --to 2026-10-23T00:00:00Z"})
 }
 
 func TestTimelineLegacyTruncation(t *testing.T) {

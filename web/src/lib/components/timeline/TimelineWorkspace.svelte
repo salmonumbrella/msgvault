@@ -95,7 +95,7 @@
     if (result.omitted_sections?.length) {
       lines.push(`This access doesn't include ${result.omitted_sections.map((key) => OMITTED_SECTIONS[key] ?? key.replaceAll('_', ' ')).join(', ')}.`);
     }
-    if (result.truncated) lines.push('Some sections reached their limit, so not everything is shown.');
+    if (result.truncated) lines.push('Not everything is shown.');
     return lines;
   });
   const calendarDetails = $derived(

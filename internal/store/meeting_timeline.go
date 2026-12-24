@@ -481,18 +481,16 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 	lower := expandFrom.UTC().Add(-calendarCandidateMargin)
 	upper := expandTo.UTC().Add(calendarCandidateMargin)
 
-	var seriesCond string
-	var seriesArgs []any
+	seriesCond := "e.kind = ? AND COALESCE(e.status, '') <> ? AND (e.start_at IS NULL OR e.start_at < ? OR e.recurrence_json LIKE '%RDATE%')"
+	seriesArgs := []any{calendarSeriesKind, calendarCancelledStatus, upper}
 	var excPred string
 	var excArgs []any
 	if undated {
-		seriesCond = "e.kind = ? AND COALESCE(e.status, '') <> ?"
-		seriesArgs = []any{calendarSeriesKind, calendarCancelledStatus}
 		excPred = "e.kind = ? AND COALESCE(e.status, '') <> ?"
 		excArgs = []any{calendarExceptionKind, calendarCancelledStatus}
 	} else {
-		seriesCond = "e.kind = ? AND COALESCE(e.status, '') <> ? AND (e.start_at IS NULL OR e.start_at < ? OR e.recurrence_json LIKE '%RDATE%') AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at >= ?)"
-		seriesArgs = []any{calendarSeriesKind, calendarCancelledStatus, upper, lower}
+		seriesCond += " AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at >= ?)"
+		seriesArgs = append(seriesArgs, lower)
 		excPred, excArgs = calendarExceptionWindow(s.dialect, lower, upper)
 	}
 
@@ -511,24 +509,32 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		"m.deleted_from_source_at IS NULL",
 		FullActivityEventWhere("ae"),
 		memberPred,
-		"((" + seriesCond + ") OR (" + excPred + ") OR (" + singleCond + "))",
 	}
 	calArgs := []any{messageTypeCalendarEvent}
 	calArgs = append(calArgs, memberArgs...)
-	calArgs = append(calArgs, seriesArgs...)
-	calArgs = append(calArgs, excArgs...)
-	calArgs = append(calArgs, singleArgs...)
 	if scope, scopeArgs := sourceScopeClause(ctx, "ae.source_id"); scope != "" {
 		calWhere = append(calWhere, strings.TrimPrefix(scope, " AND "))
 		calArgs = append(calArgs, scopeArgs...)
 	}
-	calOrder := "ae.occurred_at DESC, ae.message_id DESC"
+	calFrom := `FROM activity_events ae
+			JOIN messages m ON m.id = ae.message_id
+			JOIN calendar_events e ON e.message_id = ae.message_id
+			WHERE ` + strings.Join(calWhere, " AND ")
 	if undated {
-		// Keep future series for the later-repeats notice without crowding
-		// out meetings. RDATE can add occurrences before the series starts.
-		calOrder = "CASE WHEN e.kind = ? AND e.start_at >= ? AND e.recurrence_json NOT LIKE '%RDATE%' THEN 1 ELSE 0 END, " + calOrder
-		calArgs = append(calArgs, calendarSeriesKind, upper)
+		// Check all visible series independently of the calendar candidate cap.
+		err := reader.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 `+calFrom+`
+			AND e.kind = ? AND COALESCE(e.status, '') <> ?
+			AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at > ?)
+		)`, append(calArgs, calendarSeriesKind, calendarCancelledStatus, upper)...).Scan(&result.LaterRepeats)
+		if err != nil {
+			return result, fmt.Errorf("check later person repeats: %w", err)
+		}
 	}
+	calFrom += " AND ((" + seriesCond + ") OR (" + excPred + ") OR (" + singleCond + "))"
+	calArgs = append(calArgs, seriesArgs...)
+	calArgs = append(calArgs, excArgs...)
+	calArgs = append(calArgs, singleArgs...)
 	calArgs = append(calArgs, maxTimelineBurstLimit+1)
 
 	calIDs := make([]int64, 0)
@@ -537,11 +543,8 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 	if err := func() error {
 		idRows, queryErr := reader.QueryContext(ctx, `
 			SELECT ae.message_id, e.recurrence_end_at
-			FROM activity_events ae
-			JOIN messages m ON m.id = ae.message_id
-			JOIN calendar_events e ON e.message_id = ae.message_id
-			WHERE `+strings.Join(calWhere, " AND ")+`
-			ORDER BY `+calOrder+`
+			`+calFrom+`
+			ORDER BY ae.occurred_at DESC, ae.message_id DESC
 			LIMIT ?`, calArgs...)
 		if queryErr != nil {
 			return fmt.Errorf("list person calendar events: %w", queryErr)
@@ -625,9 +628,6 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			for _, row := range seedRows {
 				if row.Event.Kind == calendarSeriesKind {
 					recEnd, known := recurrenceEnds[row.MessageID]
-					if !known || recEnd.After(upper) {
-						result.LaterRepeats = true
-					}
 					if known && recEnd.Before(expandFrom) {
 						olderSeries = append(olderSeries, row)
 						if row.Event.ProviderEventID != "" {
