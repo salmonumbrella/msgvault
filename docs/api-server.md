@@ -1316,7 +1316,8 @@ Returns newest-first history in a `versions` array (each entry shaped like the
 current-brief response) and a `has_more` boolean indicating whether older
 versions exist beyond the returned page. Versions are immutable: regenerating a
 brief inserts the new version as `current` and marks the previous one
-`superseded`.
+`superseded`. A missing or merged-away person returns `404` /
+`person_profile_not_found`.
 
 ---
 
