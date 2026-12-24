@@ -571,7 +571,8 @@ func (c *Client) importMessage(
 	if exists && msg.ChatGUID != nil && chatGUID != *msg.ChatGUID {
 		// Keep separate histories when multiple service chats become one.
 		_, suffix, _ := strings.Cut(chatGUID, ";")
-		_, filed, ok := strings.Cut(archivedRawChatGUID(existing.Raw), ";")
+		_, archivedChat := archivedGUIDs(existing.Raw)
+		_, filed, ok := strings.Cut(archivedChat, ";")
 		if ok && filed == suffix {
 			convID = existing.ConversationID
 		}

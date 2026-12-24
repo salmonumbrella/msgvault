@@ -1564,15 +1564,19 @@ func TestImportKeepsServiceChatsApart(t *testing.T) {
 		INSERT INTO message (guid, date, text, service) VALUES ('g-5', 700000005, 'five', 'SMS');
 		INSERT INTO chat_message_join VALUES (1,4), (1,5)`)
 	require.NoError(t, err)
-	f.importChat(t, f.client(t))
-	assert.Equal(t, imessage, conversationID("1"))
-	assert.Equal(t, sms, conversationID("2"))
-	assert.Equal(t, imessage, conversationID("3"))
-	assert.Equal(t, imessage, conversationID("4"))
-	assert.Equal(t, imessage, conversationID("5"))
-	var count int
-	require.NoError(t, f.st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM conversations").Scan(&count))
-	assert.Equal(t, 3, count) // The original no-chat-4 conversation remains empty.
+	// The first import stores the "any;" prefix in chat_guid.
+	// The next full import must still preserve both histories.
+	for range 2 {
+		f.importChat(t, f.client(t))
+		assert.Equal(t, imessage, conversationID("1"))
+		assert.Equal(t, sms, conversationID("2"))
+		assert.Equal(t, imessage, conversationID("3"))
+		assert.Equal(t, imessage, conversationID("4"))
+		assert.Equal(t, imessage, conversationID("5"))
+		var count int
+		require.NoError(t, f.st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM conversations").Scan(&count))
+		assert.Equal(t, 3, count) // The original no-chat-4 conversation remains empty.
+	}
 }
 
 func TestImportReunitesSplitChat(t *testing.T) {
