@@ -1484,28 +1484,31 @@ func TestImportFailedSendAndRetry(t *testing.T) {
 	// The first import has the same raw records as an archive made before send status was read.
 	_, err = f.chat.ExecContext(ctx, `ALTER TABLE message ADD COLUMN is_sent INTEGER DEFAULT 0;
 		ALTER TABLE message ADD COLUMN error INTEGER DEFAULT 0;
-		UPDATE message SET error = 22 WHERE guid IN ('received', 'reply')`)
+		UPDATE message SET error = 22 WHERE guid IN ('received', 'reply');
+		INSERT INTO message (guid, date, text, is_from_me, is_sent, error)
+		VALUES ('failed', 700000003, 'See you', 1, 0, 22)`)
 	require.NoError(t, err)
 	assert.Equal(t, 1, run().MessagesUpdated)
-	replySent := func() bool {
+	isSent := func(id string) bool {
 		t.Helper()
 		var sent bool
 		require.NoError(t, f.st.DB().QueryRowContext(ctx,
-			`SELECT is_sent FROM messages WHERE source_message_id = '2'`).Scan(&sent))
+			`SELECT is_sent FROM messages WHERE source_message_id = ?`, id).Scan(&sent))
 		return sent
 	}
-	assert.False(t, replySent())
+	assert.False(t, isSent("4"))
+	assert.False(t, isSent("2"))
 	assert.Zero(t, run().MessagesUpdated)
 
 	_, err = f.chat.ExecContext(ctx, `UPDATE message SET error = 0, is_sent = NULL WHERE guid = 'reply'`)
 	require.NoError(t, err)
 	assert.Zero(t, run().MessagesUpdated)
-	assert.False(t, replySent())
+	assert.False(t, isSent("2"))
 
 	_, err = f.chat.ExecContext(ctx, `UPDATE message SET is_sent = 1 WHERE guid = 'reply'`)
 	require.NoError(t, err)
 	assert.Equal(t, 1, run().MessagesUpdated)
-	assert.True(t, replySent())
+	assert.True(t, isSent("2"))
 }
 
 func TestImportOutgoingFirstDirectChatTitle(t *testing.T) {
