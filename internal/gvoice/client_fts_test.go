@@ -20,26 +20,29 @@ import (
 )
 
 func TestImportIndexesMessageBodies(t *testing.T) {
-	for _, kind := range []string{"Text", "Received", "Voicemail"} {
-		t.Run(kind, func(t *testing.T) {
+	for _, tc := range []struct {
+		kind, fixture, token string
+		imported             int
+	}{
+		{"Text", "", "Awesome", 2},
+		{"Received", "received-with-audio.html", "callmarker", 1},
+		{"Voicemail", "no-audio.html", "plumber", 1},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
 			assert, require := assert.New(t), require.New(t)
-			voice := t.TempDir()
-			require.NoError(os.Mkdir(filepath.Join(voice, "Calls"), 0o700))
-			require.NoError(os.WriteFile(filepath.Join(voice, "Phones.vcf"), []byte("BEGIN:VCARD\nVERSION:3.0\nitem1.TEL:+12025550100\nitem1.X-ABLabel:Google Voice\nEND:VCARD\n"), 0o600))
-			content, token, imported := sampleTextHTML, "Awesome", 2
-			if kind != "Text" {
-				fixture := "received-with-audio.html"
-				token = "callmarker"
-				if kind == "Voicemail" {
-					fixture, token = "no-audio.html", "plumber"
-				}
-				data, err := os.ReadFile(filepath.Join("testdata", "voicemail", fixture))
+			voice := writeVoice(t)
+			content, token := sampleTextHTML, tc.token
+			if tc.fixture != "" {
+				data, err := os.ReadFile(filepath.Join("testdata", "voicemail", tc.fixture))
 				require.NoError(err)
-				content, imported = string(data), 1
+				content = string(data)
 			}
-			content = strings.ReplaceAll(content, "Test User", "callmarker")
+			if tc.kind == "Received" {
+				// Calls without transcripts still index changes to the caller's name.
+				content = strings.ReplaceAll(content, "Test User", token)
+			}
 			content = strings.ReplaceAll(content, token, strings.Repeat("padding ", 20)+token)
-			filename := "Synthetic Peer - " + kind + " - 2024-01-02T03_04_05Z.html"
+			filename := "Synthetic Peer - " + tc.kind + " - 2024-01-02T03_04_05Z.html"
 			htmlPath := filepath.Join(voice, "Calls", filename)
 			require.NoError(os.WriteFile(htmlPath, []byte(content), 0o600))
 			st := testutil.NewTestStore(t)
@@ -47,7 +50,7 @@ func TestImportIndexesMessageBodies(t *testing.T) {
 				t.Skip("FTS5 not available")
 			}
 			summary := importVoice(t, st, voice, t.TempDir())
-			assert.Equal(imported, summary.MessagesImported)
+			assert.Equal(tc.imported, summary.MessagesImported)
 			assert.Zero(summary.Skipped)
 			ids, total, err := st.SearchMessageIDsQueryContext(t.Context(), &search.Query{TextTerms: []string{token}}, 10)
 			require.NoError(err)
@@ -56,7 +59,7 @@ func TestImportIndexesMessageBodies(t *testing.T) {
 			id := ids[0]
 
 			// A text's body is part of its identity, so only a call record is rewritten in place.
-			if kind == "Text" {
+			if tc.kind == "Text" {
 				return
 			}
 			// Use a fresh parser cache.
