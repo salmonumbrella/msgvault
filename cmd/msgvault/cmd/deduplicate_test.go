@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -947,12 +948,17 @@ func TestDeduplicateUndoUnknownBatchContinuesToManifestOnlyBatches(t *testing.T)
 	const pendingBatch = "dedup-20261222-112118-run-534570ba"
 	const runningBatch = "dedup-20261222-112118-run-89abcdef"
 	m := deletion.NewManifest("Dedup pruned duplicates ("+pendingBatch+")", []string{"g-1"})
+	m.CreatedBy = "dedup"
 	m.ID = pendingBatch + "-alice-example-com"
 	require.NoError(t, mgr.SaveManifest(m))
 	running := deletion.NewManifest("Dedup pruned duplicates ("+runningBatch+")", []string{"g-2"})
+	running.CreatedBy = "dedup"
 	running.ID = runningBatch + "-alice-example-com"
 	running.Status = deletion.StatusInProgress
-	require.NoError(t, running.Save(filepath.Join(mgr.InProgressDir(), running.ID+".json")))
+	require.NoError(t, mgr.SaveManifest(running))
+	apiManifest := deletion.NewManifest("Dedup pruned duplicates ("+unknown+")", []string{"g-3"})
+	apiManifest.CreatedBy = "api"
+	require.NoError(t, mgr.SaveManifest(apiManifest))
 
 	cmd := newDeduplicateRoutingTestCommand()
 	cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
@@ -970,5 +976,35 @@ func TestDeduplicateUndoUnknownBatchContinuesToManifestOnlyBatches(t *testing.T)
 	assert.NotContains(t, warnings, "Error cancelling")
 	pending, err := mgr.ListPending()
 	require.NoError(t, err)
-	assert.Empty(t, pending)
+	require.Len(t, pending, 1)
+	assert.Equal(t, apiManifest.ID, pending[0].ID)
+}
+
+func TestDeduplicateUndoReportsRestoredCountOnManifestError(t *testing.T) {
+	resetDeduplicateRoutingGlobals(t)
+	markDaemonCLISubprocessForTest(t)
+	f := storetest.New(t)
+	id := f.CreateMessage("duplicate")
+	_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
+		"UPDATE messages SET deleted_at = CURRENT_TIMESTAMP, delete_batch_id = 'batch' WHERE id = ?"), id)
+	require.NoError(t, err)
+	cfg := config.NewDefaultConfig()
+	cfg.HomeDir = t.TempDir()
+	cfg.Data.DataDir = cfg.HomeDir
+	setTestDatabaseURL(t, f.Store, cfg)
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.Data.DataDir, "deletions"), nil, 0o600))
+
+	cmd := newDeduplicateRoutingTestCommand()
+	cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
+	cmd.SetArgs([]string{"--undo", "batch"})
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	stdout := captureStdout(t)
+	err = cmd.Execute()
+	out := stdout()
+	require.ErrorContains(t, err, "open deletion manager")
+	assert.Contains(t, out, `Restored 1 messages from batch "batch".`)
+	var restored bool
+	require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(
+		"SELECT deleted_at IS NULL AND delete_batch_id IS NULL FROM messages WHERE id = ?"), id).Scan(&restored))
+	assert.True(t, restored)
 }
