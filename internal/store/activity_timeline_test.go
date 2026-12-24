@@ -3,6 +3,7 @@ package store_test
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -677,28 +678,35 @@ func TestTimelineContactDirectEvidence(t *testing.T) {
 	require.NoError(t, err)
 	october := time.Date(2023, 10, 31, 23, 30, 0, 0, loc)
 	for _, tc := range []struct {
-		name, from string
-		to         []string
-		now        time.Time
-		want       int64
+		name, from        string
+		to                []string
+		now               time.Time
+		want              int64
+		addSenderIdentity bool
 	}{
-		{"missing midnight on October 1", home, []string{owner}, october, 1},
-		{"linked recipients", owner, []string{home, work}, activityNow, 1},
-		{"outbound broadcast", owner, []string{home, other}, activityNow, 0},
-		{"inbound broadcast", home, []string{owner, other}, activityNow, 1},
-		{"shared group", other, []string{owner, home}, activityNow, 0},
+		{"missing midnight on October 1", home, []string{owner}, october, 1, false},
+		{"linked recipients", owner, []string{home, work}, activityNow, 1, false},
+		{"outbound broadcast", owner, []string{home, other}, activityNow, 0, false},
+		{"inbound broadcast", home, []string{owner, other}, activityNow, 1, false},
+		{"shared group", other, []string{owner, home}, activityNow, 0, false},
+		{"new owner identity", other, []string{home}, activityNow, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := storetest.New(t)
 			id := f.EnsureParticipant(home, "Ana", "example.test")
-			alias := f.EnsureParticipant(work, "Ana", "example.test")
-			_, err := f.Store.LinkParticipants(id, alias)
-			require.NoError(t, err)
+			if slices.Contains(tc.to, work) {
+				alias := f.EnsureParticipant(work, "Ana", "example.test")
+				_, err := f.Store.LinkParticipants(id, alias)
+				require.NoError(t, err)
+			}
 			f.PersistEmail(storetest.EmailSpec{From: tc.from, To: tc.to, SentAt: tc.now})
 			p, err := activity.NewProjector(f.Store, activity.Options{Timezone: tc.now.Location().String(), MaxDirectCounterparts: 1})
 			require.NoError(t, err)
 			_, err = p.RunOnce(t.Context())
 			require.NoError(t, err)
+			if tc.addSenderIdentity {
+				require.NoError(t, f.Store.AddAccountIdentity(f.Source.ID, tc.from, "manual"))
+			}
 			got, err := f.Store.TimelineContactContext(t.Context(), 0, id, tc.now, tc.now.Location())
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got.InteractionCount)
@@ -706,6 +714,9 @@ func TestTimelineContactDirectEvidence(t *testing.T) {
 				assert.Nil(t, got.ConversationStarts)
 				assert.Empty(t, got.Channels)
 				assert.Empty(t, got.MonthlyCounts)
+			} else if tc.addSenderIdentity {
+				assert.Equal(t, &store.TimelineConversationStarts{You: 1}, got.ConversationStarts)
+				assert.Equal(t, &activityNow, got.LastOutboundAt)
 			} else if tc.now.Equal(october) {
 				require.Len(t, got.MonthlyCounts, 12)
 				assert.Equal(t, "2022-11", got.MonthlyCounts[0].Month)
@@ -713,25 +724,6 @@ func TestTimelineContactDirectEvidence(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestTimelineContactNewOwnerIdentity(t *testing.T) {
-	f := storetest.New(t)
-	ctx := t.Context()
-	const sender = "alias@example.test"
-	const recipient = "ana@example.test"
-	id := f.EnsureParticipant(recipient, "Ana", "example.test")
-	f.PersistEmail(storetest.EmailSpec{From: sender, To: []string{recipient}, SentAt: activityNow})
-	p, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
-	require.NoError(t, err)
-	_, err = p.RunOnce(ctx)
-	require.NoError(t, err)
-
-	require.NoError(t, f.Store.AddAccountIdentity(f.Source.ID, sender, "manual"))
-	got, err := f.Store.TimelineContactContext(ctx, 0, id, activityNow, time.UTC)
-	require.NoError(t, err)
-	assert.Equal(t, &store.TimelineConversationStarts{You: 1}, got.ConversationStarts)
-	assert.Equal(t, &activityNow, got.LastOutboundAt)
 }
 
 func TestTimelineContactStarts(t *testing.T) {
@@ -765,7 +757,11 @@ func TestTimelineContactStarts(t *testing.T) {
 	insert(second.ID, conv, "email", first, owner, id)
 	reply := first.Add(week - time.Second)
 	insert(f.Source.ID, f.ConvID, "email", reply, id, owner)
-	insert(f.Source.ID, f.ConvID, "meeting_transcript", reply.Add(time.Hour), owner, id)
+	granola, err := f.Store.GetOrCreateSource("granola", storetest.OwnerAddress)
+	require.NoError(t, err)
+	meeting, err := f.Store.EnsureConversationWithType(granola.ID, "meeting", "meeting", "Meeting")
+	require.NoError(t, err)
+	insert(granola.ID, meeting, "meeting_transcript", reply.Add(time.Hour), owner, id)
 	insert(f.Source.ID, f.ConvID, "email", reply.Add(week), id, owner)
 	p, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
 	require.NoError(t, err)

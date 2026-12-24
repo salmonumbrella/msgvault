@@ -1503,27 +1503,24 @@ func TestTimelineContactFacts(t *testing.T) {
 	_, err := f.Store.LinkParticipants(home, work)
 	require.NoError(t, err)
 	owner := f.EnsureParticipant(storetest.OwnerAddress, "Owner", "example.com")
-	chat, err := f.Store.EnsureConversationWithType(f.Source.ID, "chat", "direct_chat", "Chat")
+	slack, err := f.Store.GetOrCreateSource("slack", "team:self")
+	require.NoError(t, err)
+	chat, err := f.Store.EnsureConversationWithType(slack.ID, "chat", "direct_chat", "Chat")
 	require.NoError(t, err)
 	loc, err := time.LoadLocation("America/Los_Angeles")
 	require.NoError(t, err)
 	first := time.Date(2025, 9, 3, 12, 0, 0, 0, loc)
 	now := time.Date(2026, 10, 31, 23, 30, 0, 0, loc)
-	for i := range 14 {
-		if i == 4 {
-			continue
-		}
-		at := first.AddDate(0, i, 0)
-		if i == 13 {
-			at = now.Add(-time.Minute)
-		}
-		if i%2 == 1 {
-			f.PersistEmail(storetest.EmailSpec{From: address, To: []string{storetest.OwnerAddress}, SentAt: at})
-			continue
-		}
-		id := storetest.NewMessage(f.Source.ID, chat).WithSourceMessageID(fmt.Sprintf("chat-%d", i)).WithSentAt(at).WithIsFromMe(true).Create(t, f.Store)
-		require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{owner}, nil))
-		require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{work}, nil))
+	require.NoError(t, f.Store.SetConversationPolicyOverride(ctx, slack.ID, "chat", "full"))
+	msg := storetest.NewMessage(slack.ID, chat).WithSentAt(first).WithIsFromMe(true).Build()
+	msg.MessageType = "chat"
+	msg.SenderID = sql.NullInt64{Int64: owner, Valid: true}
+	id, err := f.Store.UpsertMessage(msg)
+	require.NoError(t, err)
+	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{owner}, nil))
+	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{work}, nil))
+	for _, at := range []time.Time{first.AddDate(0, 2, 0), now.Add(-time.Minute)} {
+		f.PersistEmail(storetest.EmailSpec{From: address, To: []string{storetest.OwnerAddress}, SentAt: at})
 	}
 	projector, err := activity.NewProjector(f.Store, activity.Options{Timezone: loc.String()})
 	require.NoError(t, err)
@@ -1547,14 +1544,14 @@ func TestTimelineContactFacts(t *testing.T) {
 		require.NotNil(t, h.LastContactAt)
 		assert.Equal(t, first.UTC(), *h.FirstContactAt)
 		assert.Equal(t, now.Add(-time.Minute).UTC(), *h.LastContactAt)
-		assert.Equal(t, int64(13), h.InteractionCount)
-		assert.Equal(t, []store.TimelineChannelCount{{Channel: "email", Count: 7}, {Channel: "chat", Count: 6}}, h.Channels)
-		assert.Equal(t, &store.TimelineConversationStarts{You: 6, Them: 7}, h.ConversationStarts)
+		assert.Equal(t, int64(3), h.InteractionCount)
+		assert.Equal(t, []store.TimelineChannelCount{{Channel: "email", Count: 2}, {Channel: "chat", Count: 1}}, h.Channels)
+		assert.Equal(t, &store.TimelineConversationStarts{You: 1, Them: 2}, h.ConversationStarts)
 		require.Len(t, h.MonthlyCounts, 12)
 		for i, m := range h.MonthlyCounts {
-			count := 1
-			if i == 2 {
-				count = 0
+			count := 0
+			if i == 0 || i == 11 {
+				count = 1
 			}
 			assert.Equal(t, store.TimelineMonthCount{Month: first.AddDate(0, i+2, 0).Format("2006-01"), Count: count}, m)
 		}
