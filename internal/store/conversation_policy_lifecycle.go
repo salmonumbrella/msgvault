@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json/v2"
 	"slices"
 	"strconv"
@@ -182,14 +181,11 @@ func (s *Store) conversationPolicyRoomParticipantsTx(ctx context.Context, tx *lo
 	return sortedInt64Set(mapInt64Set(participants)), err
 }
 
-// invalidateContextualParticipantMessagesTx skips plain embeddings. A later
-// contextual build reads current participant names from its source snapshot.
-// While the journal is enabled, invalidate the newest block of each Full
-// Beeper room these participants belong to or wrote in. A tier change can
-// change which names and addresses that block may show. Older blocks name
-// no one, so their vectors stay current. ContextWorker selects the block
-// containing the newest live Full Beeper message with a body. A room with
-// no bodied message has no block.
+// invalidateContextualParticipantMessagesTx resets the block containing the
+// newest live message with a body in each affected Full Beeper room. Only
+// that block shows participant names and addresses. The reset is skipped
+// when no contextual generation is active or building. A contextual rebuild
+// still requires a reset even if the active index is plain.
 func (s *Store) invalidateContextualParticipantMessagesTx(ctx context.Context, tx *loggedTx, participantIDs []int64) error {
 	participantIDs = sortedInt64Set(mapInt64Set(participantIDs))
 	if len(participantIDs) == 0 {
@@ -268,10 +264,7 @@ func (s *Store) invalidateContextualParticipantMessagesTx(ctx context.Context, t
 	}
 	for _, room := range sortedInt64Set(mapInt64Set(rooms)) {
 		var sequence int64
-		err := tx.QueryRowContext(ctx, `UPDATE embedding_change_clock SET sequence=sequence+1 WHERE singleton=1 AND enabled=TRUE RETURNING sequence`).Scan(&sequence)
-		if err == sql.ErrNoRows {
-			return nil
-		}
+		err := tx.QueryRowContext(ctx, `UPDATE embedding_change_clock SET sequence=sequence+1 WHERE singleton=1 RETURNING sequence`).Scan(&sequence)
 		if err != nil {
 			return err
 		}
