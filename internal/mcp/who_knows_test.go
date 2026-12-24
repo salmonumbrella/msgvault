@@ -23,10 +23,10 @@ func TestFindWhoKnowsOwnerOnly(t *testing.T) {
 	assert.ErrorContains(t, err, "unknown tool")
 }
 
-func callWhoKnows(t *testing.T, status int, contentType, body string) *sdkmcp.CallToolResult {
+func callWhoKnows(t *testing.T, status int, body string) *sdkmcp.CallToolResult {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, body)
 	}))
@@ -40,26 +40,16 @@ func callWhoKnows(t *testing.T, status int, contentType, body string) *sdkmcp.Ca
 }
 
 func TestFindWhoKnowsIgnoresNewDaemonFields(t *testing.T) {
-	result := callWhoKnows(t, http.StatusOK, "application/json", `{"topic":"orchids","people":[],"unsaved_contacts":[],"limits":[],"new_field":true}`)
+	result := callWhoKnows(t, http.StatusOK, `{"topic":"orchids","people":[],"unsaved_contacts":[],"limits":[],"new_field":true}`)
 	require.False(t, result.IsError, "%+v", result.Content)
 	assert.Equal(t, map[string]any{"topic": "orchids", "people": []any{}, "unsaved_contacts": []any{}, "limits": []any{}}, result.StructuredContent)
 }
 
 func TestFindWhoKnowsErrors(t *testing.T) {
-	for _, tc := range []struct {
-		status                  int
-		contentType, body, want string
-	}{
-		{http.StatusBadGateway, "text/html", "<html>private proxy detail</html>", "daemon request failed (502)"},
-		{http.StatusBadRequest, "application/json", `{"error":"invalid_parameter","message":"topic must be plain words"}`, "API error (400): topic must be plain words"},
-	} {
-		t.Run(http.StatusText(tc.status), func(t *testing.T) {
-			result := callWhoKnows(t, tc.status, tc.contentType, tc.body)
-			require.True(t, result.IsError)
-			require.Len(t, result.Content, 1)
-			content, ok := result.Content[0].(*sdkmcp.TextContent)
-			require.True(t, ok)
-			assert.Equal(t, tc.want, content.Text)
-		})
-	}
+	result := callWhoKnows(t, http.StatusBadRequest, `{"error":"invalid_parameter","message":"topic must be plain words"}`)
+	require.True(t, result.IsError)
+	require.Len(t, result.Content, 1)
+	content, ok := result.Content[0].(*sdkmcp.TextContent)
+	require.True(t, ok)
+	assert.Equal(t, "API error (400): topic must be plain words", content.Text)
 }

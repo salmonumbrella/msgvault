@@ -18,10 +18,23 @@ import (
 func TestMCPWhoKnowsMatchesCommand(t *testing.T) {
 	f := storetest.New(t)
 	const subject = "Orchids in winter"
-	id := f.PersistEmail(storetest.EmailSpec{From: "alex@example.test", To: []string{storetest.OwnerAddress}, Subject: subject, Body: "Keep the roots dry.", SentAt: time.Date(2025, 1, 10, 0, 0, 0, 0, time.UTC)})
-	require.NoError(t, f.Store.UpsertFTS(id, subject, "Keep the roots dry.", "", "", ""))
-	_, _, err := f.Store.CreatePersonFromParticipant(f.EnsureParticipant("alex@example.test", "", "example.com"))
-	require.NoError(t, err)
+	addPerson := func(address string, days ...int) int64 {
+		t.Helper()
+		for _, day := range days {
+			id := f.PersistEmail(storetest.EmailSpec{
+				From: address, To: []string{storetest.OwnerAddress}, Subject: subject,
+				SentAt: time.Date(2025, time.January, day, 0, 0, 0, 0, time.UTC),
+			})
+			require.NoError(t, f.Store.UpsertFTS(id, subject, "", "", "", ""))
+		}
+		person, _, err := f.Store.CreatePersonFromParticipant(f.EnsureParticipant(address, "", "example.com"))
+		require.NoError(t, err)
+		return person.ID
+	}
+	// Days 0 and 32 fall just outside January. Only Alex has two January citations.
+	addPerson("casey@example.test", 1)
+	blair := addPerson("blair@example.test", 0, 15, 32)
+	alex := addPerson("alex@example.test", 20, 25)
 	cfg := config.NewDefaultConfig()
 	cfg.Data.DataDir = t.TempDir()
 	engine := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL())
@@ -48,7 +61,9 @@ func TestMCPWhoKnowsMatchesCommand(t *testing.T) {
 		return answer
 	}
 	answer := compare("orchids")
-	require.Len(t, answer.People, 1)
+	require.Len(t, answer.People, 2)
+	assert.Equal(t, alex, answer.People[0].PersonID)
+	assert.Equal(t, blair, answer.People[1].PersonID)
 	require.Len(t, answer.People[0].Citations, 1)
 	citation := answer.People[0].Citations[0]
 	msg, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "get_message", Arguments: map[string]any{"id": citation.MessageID}})

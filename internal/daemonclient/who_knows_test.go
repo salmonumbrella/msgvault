@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
@@ -17,7 +18,7 @@ func TestFindWhoKnowsMissingRoute(t *testing.T) {
 		writePeopleBrowserJSON(t, w, http.StatusBadRequest, `{"error":"invalid_person_id","message":"Person ID must be a positive integer"}`)
 	})
 	_, err := client.FindWhoKnows(t.Context(), generated.FindPeopleWhoKnowQuery{Topic: "orchids"})
-	assert.ErrorContains(t, err, "update and restart")
+	require.ErrorContains(t, err, "update and restart")
 	_, err = client.FindWhoKnows(t.Context(), generated.FindPeopleWhoKnowQuery{Topic: "from:alex"})
 	assert.ErrorContains(t, err, "topic must be plain words")
 }

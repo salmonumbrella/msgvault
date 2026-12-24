@@ -20,8 +20,8 @@ type toolRequest struct {
 	requireConfirmationSessionKey bool
 }
 
-func (req toolRequest) decodeArguments(dst any) error {
-	data, err := json.Marshal(req.GetArguments())
+func (r toolRequest) decodeArguments(dst any) error {
+	data, err := json.Marshal(r.GetArguments())
 	if err != nil {
 		return err
 	}
