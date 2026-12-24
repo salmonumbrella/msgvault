@@ -949,44 +949,38 @@ func (e *SQLiteEngine) validatePostgresBodyContextCandidates(
 			continue
 		}
 		queryArg := sqldialect.CanonicalFTSText(terms[item.group])
-		foundBudget := false
-		for start := range item.spans {
-			for width := 1; width <= lexemeCount && start+width <= len(item.spans); width++ {
-				if len(candidates) >= messageBodyContextMaxCandidates {
-					uncertain[key] = struct{}{}
-					parsed[parsedIndex].truncated = true
-					foundBudget = true
-					break
-				}
-				end := start + width
-				fragmentStart := item.spans[start].start
-				fragmentEnd := item.spans[end-1].end
-				if !bodyContextSpanIsSafe(chunk, item.spanInChunk(bodyContextSpan{
-					start: fragmentStart,
-					end:   fragmentEnd,
-				}), state) {
-					uncertain[key] = struct{}{}
-					continue
-				}
-				fragment := item.plain[fragmentStart:fragmentEnd]
-				if totalCandidateBytes+len(fragment) > messageBodyContextMaxCandidateBytes {
-					uncertain[key] = struct{}{}
-					parsed[parsedIndex].truncated = true
-					foundBudget = true
-					break
-				}
-				totalCandidateBytes += len(fragment)
-				componentSpans := append([]bodyContextSpan(nil), item.spans[start:end]...)
-				candidates = append(candidates, postgresBodyContextCandidate{
-					parsedIndex: parsedIndex,
-					query:       queryArg,
-					fragment:    fragment,
-					spans:       componentSpans,
-				})
-			}
-			if foundBudget {
+		// A phrase needs one marked span per lexeme. Shorter windows
+		// cannot match and would consume the shared candidate budget.
+		for start := 0; start+lexemeCount <= len(item.spans); start++ {
+			if len(candidates) >= messageBodyContextMaxCandidates {
+				uncertain[key] = struct{}{}
+				parsed[parsedIndex].truncated = true
 				break
 			}
+			end := start + lexemeCount
+			fragmentStart := item.spans[start].start
+			fragmentEnd := item.spans[end-1].end
+			if !bodyContextSpanIsSafe(chunk, item.spanInChunk(bodyContextSpan{
+				start: fragmentStart,
+				end:   fragmentEnd,
+			}), state) {
+				uncertain[key] = struct{}{}
+				continue
+			}
+			fragment := item.plain[fragmentStart:fragmentEnd]
+			if totalCandidateBytes+len(fragment) > messageBodyContextMaxCandidateBytes {
+				uncertain[key] = struct{}{}
+				parsed[parsedIndex].truncated = true
+				break
+			}
+			totalCandidateBytes += len(fragment)
+			componentSpans := append([]bodyContextSpan(nil), item.spans[start:end]...)
+			candidates = append(candidates, postgresBodyContextCandidate{
+				parsedIndex: parsedIndex,
+				query:       queryArg,
+				fragment:    fragment,
+				spans:       componentSpans,
+			})
 		}
 	}
 	if len(candidates) == 0 {

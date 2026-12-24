@@ -3142,21 +3142,29 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 
 	if available && !s.IsPostgreSQL() {
 		if err := runOrDefer(func(ctx context.Context) error {
-			return s.runOnceMigration(ctx, migrationFTSUnspacedScripts, 1, false, func(ctx context.Context) error {
-				minID, maxID, err := s.messageIDRangeContext(ctx)
-				if err != nil || maxID == 0 {
-					return err
-				}
-				// Importers can supply sender names that stored envelopes cannot reconstruct.
+			applied, err := s.IsMigrationAppliedContext(ctx, migrationFTSUnspacedScripts, 1)
+			if err != nil || applied {
+				return err
+			}
+			// Segment the indexed fields in place to keep importer-supplied sender
+			// names. Commit with the ledger so a retry never decodes or segments
+			// the output of an earlier attempt.
+			return s.withTxContext(ctx, func(tx *loggedTx) error {
 				const resegment = `UPDATE messages_fts SET
 					subject = msgvault_fts_segment(coalesce(subject, '')),
 					body = msgvault_fts_segment(coalesce(body, '')),
 					from_addr = msgvault_fts_segment(coalesce(from_addr, '')),
 					to_addr = msgvault_fts_segment(coalesce(to_addr, '')),
 					cc_addr = msgvault_fts_segment(coalesce(cc_addr, ''))
-					WHERE rowid >= ? AND rowid < ?`
-				_, err = s.backfillFTSRangeContext(ctx, resegment, minID, maxID, nil)
-				return err
+					WHERE msgvault_fts_segment(coalesce(subject, '')) != coalesce(subject, '')
+					   OR msgvault_fts_segment(coalesce(body, '')) != coalesce(body, '')
+					   OR msgvault_fts_segment(coalesce(from_addr, '')) != coalesce(from_addr, '')
+					   OR msgvault_fts_segment(coalesce(to_addr, '')) != coalesce(to_addr, '')
+					   OR msgvault_fts_segment(coalesce(cc_addr, '')) != coalesce(cc_addr, '')`
+				if _, err := tx.ExecContext(ctx, resegment); err != nil {
+					return fmt.Errorf("segment full-text search index: %w", err)
+				}
+				return s.markMigrationAppliedContext(ctx, tx, migrationFTSUnspacedScripts, 1)
 			})
 		}); err != nil {
 			return err

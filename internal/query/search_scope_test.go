@@ -781,3 +781,75 @@ func TestSearchUnspacedScripts(t *testing.T) {
 		assert.Contains(t, strings.Join(result.Messages[0].BodyContextSnippets, " "), excerpt)
 	}
 }
+
+func TestSearchMessageBodies_SQLiteLiteralMarkers(t *testing.T) {
+	t.Parallel()
+	f := storetest.New(t)
+	if f.Store.IsPostgreSQL() {
+		t.Skip("SQLite FTS encoding")
+	}
+	const body = "before\ufffeafter needle abc\U00100e35def"
+	createSearchScopeMessage(t, f, "literal", "ordinary", "preview", body, 0, 0)
+	_, err := f.Store.BackfillFTS(nil)
+	require.NoError(t, err)
+	engine := query.NewEngine(f.Store.DB(), false)
+	hits, err := engine.Search(t.Context(), search.Parse("after"), 10, 0)
+	require.NoError(t, err)
+	assert.Len(t, hits, 1)
+	hits, err = engine.Search(t.Context(), search.Parse("abcdef"), 10, 0)
+	require.NoError(t, err)
+	assert.Empty(t, hits)
+
+	searcher, ok := engine.(query.MessageBodySearcher)
+	require.True(t, ok)
+	result, err := searcher.SearchMessageBodies(t.Context(), search.Parse("needle"), 10, 0)
+	require.NoError(t, err)
+	require.Len(t, result.Messages, 1)
+	assert.Contains(t, strings.Join(result.Messages[0].BodyContextSnippets, " "), body)
+}
+
+func TestSearchMessageBodies_UnspacedDigits(t *testing.T) {
+	t.Parallel()
+	f := storetest.New(t)
+	const body = "ห้องสอบ๕Gใหม่"
+	id := createSearchScopeMessage(t, f, "digits", "ordinary", "preview", body, 0, 0)
+	_, err := f.Store.BackfillFTS(nil)
+	require.NoError(t, err)
+	searcher, ok := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL()).(query.MessageBodySearcher)
+	require.True(t, ok)
+	for _, term := range []string{"G", "๕G"} {
+		result, err := searcher.SearchMessageBodies(t.Context(), search.Parse(term), 10, 0)
+		require.NoError(t, err, term)
+		require.Len(t, result.Messages, 1, term)
+		hit := result.Messages[0]
+		assert.Equal(t, id, hit.ID, term)
+		// PostgreSQL can classify the Thai digit as a separator, leaving
+		// only one marked span for the two-lexeme phrase.
+		if f.Store.IsPostgreSQL() && term == "๕G" && len(hit.BodyContextSnippets) == 0 {
+			assert.True(t, hit.BodyContextSnippetsTruncated)
+			continue
+		}
+		assert.Contains(t, strings.Join(hit.BodyContextSnippets, " "), body, term)
+	}
+}
+
+func TestSearchMessageBodies_PostgreSQLUnspacedExcerpts(t *testing.T) {
+	f := storetest.New(t)
+	if !f.Store.IsPostgreSQL() {
+		t.Skip("PostgreSQL phrase candidates")
+	}
+	const term = "東京都庁前駅"
+	for i := range 20 {
+		createSearchScopeMessage(t, f, fmt.Sprintf("station-%d", i), "ordinary", "preview", strings.Repeat(term, 5), 0, 0)
+	}
+	_, err := f.Store.BackfillFTS(nil)
+	require.NoError(t, err)
+	searcher, ok := query.NewEngine(f.Store.DB(), true).(query.MessageBodySearcher)
+	require.True(t, ok)
+	result, err := searcher.SearchMessageBodies(t.Context(), search.Parse(term), 20, 0)
+	require.NoError(t, err)
+	require.Len(t, result.Messages, 20)
+	for _, message := range result.Messages {
+		assert.Contains(t, strings.Join(message.BodyContextSnippets, " "), term, message.ID)
+	}
+}

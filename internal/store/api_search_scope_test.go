@@ -341,6 +341,10 @@ func TestSQLiteUnspacedScriptsUpgrade(t *testing.T) {
 	require.NoError(t, st.UpsertMessageBody(id, sql.NullString{String: body, Valid: true}, sql.NullString{}))
 	_, err := st.DB().ExecContext(ctx, "INSERT OR REPLACE INTO messages_fts(rowid,message_id,body,from_addr) VALUES(?,?,?,?)", id, id, body, "Alice")
 	require.NoError(t, err)
+	plain := f.CreateMessage("unchanged")
+	// Rewriting this English-only row would turn its NULL fields into empty strings.
+	_, err = st.DB().ExecContext(ctx, "INSERT OR REPLACE INTO messages_fts(rowid,message_id,body) VALUES(?,?,?)", plain, plain, "ordinary text")
+	require.NoError(t, err)
 	_, err = st.DB().ExecContext(ctx, "DELETE FROM applied_migrations WHERE name = 'fts_unspaced_scripts'")
 	require.NoError(t, err)
 	_, err = st.DB().ExecContext(ctx, "UPDATE archive_metadata SET value = '73' WHERE key = 'schema_version'")
@@ -352,7 +356,20 @@ func TestSQLiteUnspacedScriptsUpgrade(t *testing.T) {
 	rows, _, err := st.SearchMessagesQuery(q, 0, 10)
 	require.NoError(t, err)
 	assert.Empty(t, rows)
+	// A failed ledger write must leave raw input for the next attempt.
+	_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER fail_segment_ledger BEFORE INSERT ON applied_migrations
+		WHEN NEW.name = 'fts_unspaced_scripts' BEGIN SELECT RAISE(ABORT, 'ledger write failed'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, finish(ctx), "ledger write failed")
+	var raw string
+	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT body FROM messages_fts WHERE rowid = ?", id).Scan(&raw))
+	assert.Equal(t, body, raw)
+	_, err = st.DB().ExecContext(ctx, "DROP TRIGGER fail_segment_ledger")
+	require.NoError(t, err)
 	require.NoError(t, finish(ctx))
+	var subject sql.NullString
+	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT subject FROM messages_fts WHERE rowid = ?", plain).Scan(&subject))
+	assert.False(t, subject.Valid, "unchanged row was rewritten")
 	rows, _, err = st.SearchMessagesQuery(q, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)

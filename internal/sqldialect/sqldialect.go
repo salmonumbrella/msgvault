@@ -127,7 +127,7 @@ func ftsMark(r rune) bool {
 	return r >= 0x0e00 && unicode.IsMark(r) && unicode.In(r, unicode.Thai, unicode.Lao, unicode.Khmer)
 }
 
-// UnsegmentFTSText restores SQLite excerpts and lets migration batches run twice.
+// UnsegmentFTSText decodes SQLite FTS excerpts for display.
 func UnsegmentFTSText(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
@@ -142,7 +142,7 @@ func UnsegmentFTSText(s string) string {
 
 // SegmentFTSText separates characters in scripts commonly written without spaces.
 func SegmentFTSText(s string) string {
-	text, _ := segmentFTSText(UnsegmentFTSText(s), false)
+	text, _ := segmentFTSText(s, false)
 	return text
 }
 
@@ -277,10 +277,10 @@ func EscapeTSQueryTerm(s string) []string {
 			cur.Reset()
 		}
 	}
-	prev := false
+	prev, letter := false, false
 	for _, r := range s {
 		if ftsMark(r) {
-			if prev {
+			if letter {
 				cur.WriteRune(r)
 			}
 			continue
@@ -292,7 +292,7 @@ func EscapeTSQueryTerm(s string) []string {
 		if ftsTokenRune(r) {
 			cur.WriteRune(r)
 		}
-		prev = split && unicode.IsLetter(r)
+		prev, letter = split, split && unicode.IsLetter(r)
 	}
 	flush()
 	return lexemes
