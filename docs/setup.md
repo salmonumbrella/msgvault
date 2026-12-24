@@ -121,6 +121,9 @@ binary on the archive host. If you have a remote server configured, pass
      msgvault --home /path/to/archive-home daemon stop
    ```
 
+   If the backup fails, the daemon may still be running. Stop it before copying
+   the files, and don't migrate until you have a backup.
+
 4. Compare the candidate's expected archive version with the stored version:
 
    ```bash
