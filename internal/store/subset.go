@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/conversationpolicy"
-
 	"go.kenn.io/msgvault/internal/sqliteutil"
 	"go.kenn.io/msgvault/internal/vcard"
 )

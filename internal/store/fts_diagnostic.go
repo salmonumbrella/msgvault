@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 // Limit the text and recipient data used for one comparison. Oversized input
@@ -301,6 +303,7 @@ func (s *Store) diagnoseFTSMessage(ctx context.Context, id int64) (FTSDiagnostic
 	}
 	if !pg {
 		doc = prepareSQLiteFTSDoc(doc)
+		doc.voice = textutil.WithoutSoftHyphens(doc.voice)
 	}
 	emptyDoc := doc
 	if pg {

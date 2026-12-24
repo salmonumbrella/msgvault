@@ -3097,25 +3097,7 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 		return fmt.Errorf("probe FTS availability: %w", err)
 	}
 	s.setFTS5Available(available)
-	if s.IsPostgreSQL() {
-		if err := runOrDefer(func(ctx context.Context) error {
-			return s.runOnceMigration(ctx, migrationSoftHyphenFTS, 1, false, func(ctx context.Context) error {
-				_, err := s.BackfillFTSContext(ctx, nil)
-				return err
-			})
-		}); err != nil {
-			return fmt.Errorf("backfill soft-hyphen search: %w", err)
-		}
-	} else {
-		if err := s.runOnceMigration(ctx, migrationSoftHyphenFTS, 1, false, func(ctx context.Context) error {
-			var populated bool
-			if err := s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM messages)").Scan(&populated); err != nil || !populated {
-				return err
-			}
-			return s.setFTSRebuildRequiredContext(ctx, true)
-		}); err != nil {
-			return fmt.Errorf("schedule soft-hyphen search rebuild: %w", err)
-		}
+	if !s.IsPostgreSQL() {
 		rebuildRequired, err := s.ftsRebuildRequiredContext(ctx)
 		if err != nil {
 			return fmt.Errorf("read FTS rebuild state: %w", err)
@@ -3151,6 +3133,12 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 				return err
 			}
 		}
+	}
+
+	if err := runOrDefer(func(ctx context.Context) error {
+		return s.runOnceMigration(ctx, migrationSoftHyphenFTS, 1, false, s.repairSoftHyphenFTS)
+	}); err != nil {
+		return fmt.Errorf("repair soft-hyphen search entries: %w", err)
 	}
 
 	if err := runOrDefer(func(ctx context.Context) error {

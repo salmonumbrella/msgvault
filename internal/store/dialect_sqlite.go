@@ -407,7 +407,6 @@ func prepareSQLiteFTSDoc(doc FTSDoc) FTSDoc {
 	doc.FromAddr = textutil.WithoutSoftHyphens(doc.FromAddr)
 	doc.ToAddrs = textutil.WithoutSoftHyphens(doc.ToAddrs)
 	doc.CcAddrs = textutil.WithoutSoftHyphens(doc.CcAddrs)
-	doc.voice = textutil.WithoutSoftHyphens(doc.voice)
 	return doc
 }
 
@@ -443,9 +442,8 @@ func (d *SQLiteDialect) FTSMatches(q querier, doc FTSDoc) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	doc.voice = speech.String
 	doc = prepareSQLiteFTSDoc(doc)
-	voice := doc.voice
+	voice := textutil.WithoutSoftHyphens(speech.String)
 	if voice != "" {
 		voice = "\n" + voice
 	}

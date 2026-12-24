@@ -29,7 +29,6 @@ import (
 	"go.kenn.io/msgvault/internal/senderauth"
 	"go.kenn.io/msgvault/internal/senderclass"
 	"go.kenn.io/msgvault/internal/store"
-	"go.kenn.io/msgvault/internal/textutil"
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/chunkmatch"
 	"go.kenn.io/msgvault/internal/vector/embed"
@@ -2088,7 +2087,6 @@ func automaticMessageBody(msg *query.MessageDetail) (string, string) {
 // and every sigma form (Σ, σ, ς) matches the others. It returns up to limit
 // matches starting at offset, and counts all of them.
 func findTermMatches(ctx context.Context, body, term string, offset, limit int) ([]messageMatch, int64, error) {
-	term = textutil.WithoutSoftHyphens(term)
 	page := []messageMatch{}
 	total, line := 0, 1
 	for pos, nextCheck := 0, 0; pos < len(body); {
@@ -2124,10 +2122,6 @@ func findTermMatches(ctx context.Context, body, term string, offset, limit int) 
 func foldPrefixLen(s, term string) int {
 	n := 0
 	for _, want := range term {
-		// Skip only internal breaks so the first byte offset stays unique.
-		for n > 0 && strings.HasPrefix(s[n:], "\u00ad") {
-			n += len("\u00ad")
-		}
 		if n >= len(s) {
 			return 0
 		}
