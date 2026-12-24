@@ -47,8 +47,9 @@ linked transcripts, open loops, briefs, and daily notes.
   are omitted when there is no direct contact. Unsaved contacts now also get the
   existing contact dates and counts, but no cadence. See
   [what counts](cli-reference.md#timeline).
-- **Relationship entries** include `open_loops` across linked addresses even
-  for unsaved contacts. `upcoming` lists up to 10 future meetings, soonest
+- **Relationship entries**: API schema `5.144.0` moves future meetings from
+  `history` to `upcoming` and includes `open_loops` across linked addresses for
+  unsaved contacts. `upcoming` lists up to 10 future meetings, soonest
   first. `history` includes up to 20 meetings that have started, including
   today's all-day events. Date bounds apply to both meeting lists. Without
   bounds, recurring meetings expand 30 days ahead. A note about a person
