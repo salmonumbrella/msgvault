@@ -47,7 +47,7 @@ const discordUnresolvedRows = `WITH ranked AS (
  SELECT i.* FROM ranked i WHERE i.rank = 1 AND i.status = 'skipped'
   AND NOT EXISTS (SELECT 1 FROM messages m JOIN message_raw raw ON raw.message_id = m.id
    WHERE TRIM(i.source_message_id) <> '' AND m.source_id = i.source_id AND m.source_message_id = i.source_message_id
-   AND raw.raw_format IN ('discord_package_json', 'discord_package_csv') AND m.archived_at > i.created_at)
+   AND raw.raw_format IN ('discord_package_json', 'discord_package_csv', 'discord_json', 'discord_chat_exporter_json') AND m.archived_at > i.created_at)
 ) `
 
 // UnresolvedDiscordSkipIDs returns skipped message IDs a package import can resolve.

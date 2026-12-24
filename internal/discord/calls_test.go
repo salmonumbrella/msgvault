@@ -18,6 +18,15 @@ func callFixture(t *testing.T, data string) string {
 	return testutil.WriteFile(t, t.TempDir(), "calls.json", []byte(data))
 }
 
+func TestImportCallsDuplicateID(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	file := callFixture(t, "["+nativeCall+","+nativeCall+"]")
+	summary, err := ImportCalls(t.Context(), st, "111", file)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, summary.MessagesAdded)
+	assert.EqualValues(t, 1, summary.MessagesUpdated)
+}
+
 func TestImportCallsExporter(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	ctx := t.Context()
@@ -49,7 +58,7 @@ func TestImportCallsExporter(t *testing.T) {
 	assert.Equal(t, "direct_chat", kind)
 	var n int
 	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT count(*) FROM message_recipients WHERE recipient_type='to'`).Scan(&n))
-	assert.Equal(t, 1, n)
+	assert.Equal(t, 2, n)
 	var recipient string
 	require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`SELECT pi.identifier_value FROM message_recipients mr JOIN participant_identifiers pi ON pi.participant_id=mr.participant_id WHERE mr.message_id=? AND mr.recipient_type='to'`), first.ID).Scan(&recipient))
 	assert.Equal(t, "444", recipient)

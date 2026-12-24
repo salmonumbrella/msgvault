@@ -2,12 +2,14 @@ package discord
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -163,9 +165,7 @@ func ImportCalls(ctx context.Context, st *store.Store, me, path string) (summary
 		}
 		delete(f.names, me)
 		if kind == "direct_chat" && len(f.names) == 1 {
-			for peer = range f.names {
-				break
-			}
+			peer = slices.Collect(maps.Keys(f.names))[0]
 		}
 	}
 	for i := range f.calls {
@@ -186,12 +186,13 @@ func ImportCalls(ctx context.Context, st *store.Store, me, path string) (summary
 			} else {
 				summary.MessagesAdded++
 			}
+			existing[m.ID] = prior // a repeated ID is an update
 		}
 	}
 	return summary, nil
 }
 
-// otherPerson resolves an export's one-to-one counterpart to the call's author.
+// otherPerson resolves peer, the call's other party, unless unknown or its author.
 func (f *callFile) otherPerson(ctx context.Context, st *store.Store, cid int64, peer, author string) ([]int64, error) {
 	if peer == "" || peer == author {
 		return nil, nil
@@ -245,6 +246,9 @@ func (f *callFile) persist(ctx context.Context, st *store.Store, sourceID, cid i
 		return err
 	}
 	body := renderSystemMessage(m, "")
+	if m.Author.ID != me {
+		peer = me // somebody else's call was addressed to the owner
+	}
 	to, err := f.otherPerson(ctx, st, cid, peer, m.Author.ID)
 	if err != nil {
 		return err
@@ -257,11 +261,7 @@ func (f *callFile) persist(ctx context.Context, st *store.Store, sourceID, cid i
 		names[m.Author.ID] = userDisplayName(m.Author)
 		var joined []string
 		for _, id := range m.Call.Participants {
-			name := names[id]
-			if name == "" {
-				name = id
-			}
-			joined = append(joined, name)
+			joined = append(joined, cmp.Or(names[id], id))
 			if id != m.Author.ID {
 				pid, err := resolvePackageParticipant(ctx, st, cid, id, names[id])
 				if err != nil {

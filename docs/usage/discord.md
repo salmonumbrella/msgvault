@@ -34,9 +34,9 @@ for those IDs. An end time doesn't tell you whether anyone answered or how
 long they talked.
 
 Re-importing a message updates its entry. If you import both formats, the
-native message wins in either order. If a one-to-one export includes a
-message from the other person, msgvault still lists them as the recipient
-of calls you started.
+native message wins in either order. Calls someone else started list you
+as a recipient. If a one-to-one export includes a message from the other
+person, msgvault still lists them as the recipient of calls you started.
 
 ## Import a personal data package
 
