@@ -161,6 +161,9 @@ func newPersonCreateContactPoint(
 ) (personCreateContactPoint, error) {
 	value := strings.TrimSpace(contact.Value)
 	normalized, err := NormalizeServiceValue(nil, kind, value)
+	if err == nil {
+		err = validateEnteredPhone(kind, value)
+	}
 	if err != nil {
 		return personCreateContactPoint{}, fmt.Errorf("%w: %s: %w", ErrPersonCreateInvalid, kind, err)
 	}

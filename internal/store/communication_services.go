@@ -416,6 +416,15 @@ func (s *Store) SetCommunicationServiceActiveContext(ctx context.Context, id int
 	return s.GetCommunicationServiceContext(ctx, id)
 }
 
+// Only validate manually entered phones. Imports preserve national numbers.
+func validateEnteredPhone(kind ContactAddressKind, value string) error {
+	if kind == ContactAddressPhone && textimport.HasTrunkZero(value) {
+		return fmt.Errorf("%w: phone number %q starts with 0; write it with + and the country code, such as +44 20 7946 0958",
+			ErrNormalizationRejected, value)
+	}
+	return nil
+}
+
 // NormalizeServiceValue applies the service's versioned lookup strategy.
 func NormalizeServiceValue(service *CommunicationService, addressKind ContactAddressKind, raw string) (string, error) {
 	value := strings.TrimSpace(raw)

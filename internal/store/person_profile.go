@@ -261,6 +261,9 @@ func (s *Store) applyPersonProfilePatchTx(
 			}
 		}
 		for _, input := range patch.ContactPoints.Add {
+			if err := validateEnteredPhone(input.AddressKind, input.OriginalValue); err != nil {
+				return err
+			}
 			if _, err := s.addPersonContactPointTx(ctx, tx, personID, input); err != nil {
 				return err
 			}

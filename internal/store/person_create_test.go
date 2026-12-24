@@ -1248,3 +1248,14 @@ func TestSeedPersonFailureRollsBackPersonAndParticipant(t *testing.T) {
 	assert.Zero(t, persons)
 	assert.Zero(t, participants)
 }
+
+func TestStandalonePersonRejectsTrunkZero(t *testing.T) {
+	f := storetest.New(t)
+	_, err := f.Store.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{
+		Name:   "Alex Example",
+		Phones: []store.PersonCreateContact{{Value: "020 7946 0958"}},
+	})
+	require.ErrorIs(t, err, store.ErrPersonCreateInvalid)
+	assert.ErrorIs(t, err, store.ErrNormalizationRejected)
+	assert.ErrorContains(t, err, "+ and the country code")
+}

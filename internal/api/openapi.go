@@ -520,7 +520,8 @@ import (
 // 5.128.0 validates attachments_only and hide_deleted consistently across message filters.
 // 5.129.0 adds the sender's participant ID to activity entries.
 // 5.130.0 reports multiple deletion accounts during Explore preflight.
-const APISchemaVersion = "5.130.0"
+// 5.132.0 rejects national phone numbers starting with zero on person creation and profile edits.
+const APISchemaVersion = "5.132.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
 // used by the daemon. It binds no socket and needs no database.

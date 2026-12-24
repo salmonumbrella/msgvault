@@ -1781,3 +1781,15 @@ func TestCardDAVDisplayNameOwnershipUpgrade(t *testing.T) {
 		})
 	}
 }
+
+func TestCardDAVApplyKeepsNationalPhone(t *testing.T) {
+	st, account, book := newCardDAVResourceStore(t)
+	card := phoneCard(book, "national", "020 7946 0018")
+	applyParticipantBindingCards(t, st, account, book, card)
+	person := bindingCardPerson(t, st, book, card.Href)
+	points, err := st.ListPersonContactPointsContext(t.Context(), person.ID, true)
+	require.NoError(t, err)
+	require.Len(t, points, 1)
+	assert.Equal(t, store.ContactAddressPhone, points[0].AddressKind)
+	assert.Equal(t, "020 7946 0018", points[0].OriginalValue)
+}
