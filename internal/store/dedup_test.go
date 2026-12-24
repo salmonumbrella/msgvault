@@ -1307,6 +1307,7 @@ func TestStore_DedupDraftState(t *testing.T) {
 		{"nested", "maildir", "INBOX/Drafts", "", store.DraftOnly},
 		{"flag", "maildir", "DRAFT", "", store.DraftOnly},
 		{"imap", "imap", "", "", store.DraftOnly},
+		{"imap Sent folder", "imap", "Sent", "", store.DraftOnly},
 		{"merged", "maildir", "Drafts", "", store.DraftAndSent},
 		{"foreign sent", "maildir", "Drafts", "Sent", store.DraftOnly},
 		{"user label", "gmail", "Drafts", "", store.NoDraftEvidence},

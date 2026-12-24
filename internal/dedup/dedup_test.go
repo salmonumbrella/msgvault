@@ -2033,13 +2033,25 @@ func TestEngine_MaildirDraft(t *testing.T) {
 			require.NoError(t, err)
 			assertSoftDeleted(t, st, sent, false)
 			assertSoftDeleted(t, st, draft, true)
+			if tc.undo {
+				_, _, err = eng.Undo(ctx, "first")
+				require.NoError(t, err)
+				report, err = eng.Scan(ctx)
+				require.NoError(t, err)
+				_, err = eng.Execute(ctx, report, "second")
+				require.NoError(t, err)
+				assertSoftDeleted(t, st, sent, false)
+				assertSoftDeleted(t, st, draft, true)
+			}
 			if tc.listFrom != "" {
+				write(".Drafts", "final", "S", me, "Price is 500 euros")
 				write(".Lists", "list", "S", tc.listFrom, "Price is 500 euros\r\n-- list footer")
 				_, err = importer.ImportMaildir(ctx, st, root, importer.MaildirImportOptions{Identifier: me})
 				require.NoError(t, err)
 				report, err = eng.Scan(ctx)
 				require.NoError(t, err)
 				require.Len(t, report.Groups, 1)
+				assert.Contains(t, eng.FormatReport(report), "[sent] [draft] Offer")
 				group = report.Groups[0]
 				assert.Equal(t, sent, group.Messages[group.Survivor].ID)
 			}

@@ -311,21 +311,30 @@ func (s *Store) dedupSentSQL() string {
 	return `(` + sentConfirmedSQL(s.dialect, "", "m", "s") + ` OR EXISTS (
 		SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
 		WHERE ml.message_id = m.id AND l.source_id = m.source_id
-		  AND (l.source_label_id = 'SENT' OR UPPER(l.name) = 'SENT'
-		    OR (s.source_type NOT IN ('gmail', 'imap', 'msmail') AND (
-		         UPPER(l.name) IN ('SENT ITEMS', 'SENT MESSAGES', 'SENT MAIL')
+		  AND s.source_type NOT IN ('gmail', 'imap', 'msmail') AND (
+		         UPPER(l.name) IN ('SENT', 'SENT ITEMS', 'SENT MESSAGES', 'SENT MAIL')
 		      OR UPPER(l.name) LIKE '%/SENT'
 		      OR UPPER(l.name) LIKE '%/SENT ITEMS'
 		      OR UPPER(l.name) LIKE '%/SENT MESSAGES'
-		      OR UPPER(l.name) LIKE '%/SENT MAIL')))))`
+		      OR UPPER(l.name) LIKE '%/SENT MAIL')))`
 }
+
+const draftFolderNameSQL = `(UPPER(l.name) IN ('DRAFT', 'DRAFTS') OR UPPER(l.name) LIKE '%/DRAFTS')`
+
+// Undo leaves merged labels in place. Keep file-import draft evidence on
+// the original copy so it cannot make a sent survivor look like a draft.
+const copyDedupLabelsSQL = mergedLabelsSelectSQL + `
+ AND NOT EXISTS (
+ SELECT 1 FROM labels l JOIN sources s ON s.id = l.source_id
+ WHERE l.id = ml.label_id AND s.source_type NOT IN ('gmail', 'imap', 'msmail')
+ AND ` + draftFolderNameSQL + `)` + mergedLabelsConflictSQL
 
 func (s *Store) dedupDraftStateSQL() string {
 	return `CASE WHEN ` + draftEvidenceSQL("m", "s") + ` OR (
 		s.source_type NOT IN ('gmail', 'imap', 'msmail') AND EXISTS (
 			SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
 			WHERE ml.message_id = m.id AND l.source_id = m.source_id
-			  AND (UPPER(l.name) IN ('DRAFT', 'DRAFTS') OR UPPER(l.name) LIKE '%/DRAFTS')
+			  AND ` + draftFolderNameSQL + `
 		)) THEN CASE WHEN ` + s.dedupSentSQL() + ` THEN 1 ELSE 2 END ELSE 0 END`
 }
 
@@ -606,7 +615,7 @@ func (s *Store) MergeDuplicates(
 			return fmt.Errorf("duplicate merge into %d would hide historical content", survivorID)
 		}
 		for _, dupID := range duplicateIDs {
-			res, err := tx.ExecContext(ctx, copyMergedLabelsSQL, survivorID, dupID)
+			res, err := tx.ExecContext(ctx, copyDedupLabelsSQL, survivorID, dupID)
 			if err != nil {
 				return fmt.Errorf("union labels from %d: %w", dupID, err)
 			}

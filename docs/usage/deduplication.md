@@ -70,8 +70,9 @@ archived rows cannot distinguish that fallback from a genuine single-message
 thread. Generic import conversation IDs do not count. This comparison applies
 even when normalized MIME hashes differ.
 
-The survivor inherits the union of labels from the copies it replaces, and
-backfills raw MIME from a non-survivor if it was missing the original payload.
+The survivor inherits labels from the copies it replaces except for Drafts
+folder labels from file imports. If the survivor lacks raw MIME, msgvault
+backfills it from a non-survivor.
 
 ```mermaid
 flowchart TD

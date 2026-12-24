@@ -118,7 +118,7 @@ type Config struct {
 	// confirmed "me" addresses for that source. When a pruned
 	// candidate's From: matches the address set for its source,
 	// the survivor-selection rule treats the message as a sent
-	// copy — in addition to the existing Gmail SENT label and
+	// copy alongside the Sent label or folder and
 	// messages.is_from_me signals. Per-source keying ensures that
 	// an address confirmed for one account is not treated as "me"
 	// for a different account.
@@ -202,7 +202,7 @@ type DuplicateMessage struct {
 
 // IsSentCopy reports whether this message appears to be the sender-side
 // copy of an outbound email. Three independent signals (OR-combined):
-//   - Gmail SENT system label on the message
+//   - Sent label, folder, or provider-confirmed sent origin
 //   - messages.is_from_me set at ingest time
 //   - From: address matches a configured identity address
 func (m DuplicateMessage) IsSentCopy() bool {
