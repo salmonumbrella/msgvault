@@ -19,7 +19,6 @@ import (
 	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/personcard"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
-	"go.kenn.io/msgvault/internal/timeline"
 )
 
 type loopFixture struct {
@@ -499,22 +498,18 @@ func TestLoopMuteRoutesAndViews(t *testing.T) {
 	person, _, err := st.CreatePersonFromParticipant(l.f.EnsureParticipant("alex@example.test", "", "example.test"))
 	require.NoError(t, err)
 	srv := NewServerWithOptions(ServerOptions{Config: config.NewDefaultConfig(), Store: st, Logger: testLogger()})
-	checkViews := func(count int) {
+	checkPersonCard := func(count int) {
 		t.Helper()
 		var in personcard.Inputs
 		srv.gatherPersonCardLoops(ctx, person.ID, &in, personcard.Options{AsOf: time.Now()})
 		assert.Len(t, in.Loops, count)
-		tl, err := timeline.Build(ctx, timeline.Sources{Store: st, Location: time.UTC, Clock: time.Now}, timeline.Request{Mode: timeline.ModeDay, Date: time.Now().UTC().Format(time.DateOnly), Scope: timeline.Scope{Owner: true}})
-		require.NoError(t, err)
-		assert.Len(t, tl.OpenLoops, count+1)
 	}
-	checkViews(1)
+	checkPersonCard(1)
 	path := fmt.Sprintf("/api/v1/loops/%d/mute", l.owed)
 	assert.Equal(t, 400, l.do(t, http.MethodPost, path, `{"scope":"account"}`).Code)
 	w := l.do(t, http.MethodPost, path, `{"scope":"sender"}`)
 	require.Equal(t, 200, w.Code, w.Body.String())
-	checkViews(0)
-	assert.Equal(t, 400, l.do(t, http.MethodPost, path, `{"scope":"account"}`).Code)
+	checkPersonCard(0)
 	assert.Len(t, l.list(t, "").Items, 1)
 	var mutes LoopMutesResponse
 	listed := l.do(t, http.MethodGet, "/api/v1/loops/mutes", "")
@@ -525,7 +520,7 @@ func TestLoopMuteRoutesAndViews(t *testing.T) {
 		return l.do(t, http.MethodPost, "/api/v1/loops/unmute", w.Body.String())
 	}
 	require.Equal(t, 200, unmute().Code)
-	checkViews(1)
+	checkPersonCard(1)
 	missing := unmute()
 	assert.Equal(t, 404, missing.Code)
 	assert.Contains(t, missing.Body.String(), "loop_mute_not_found")

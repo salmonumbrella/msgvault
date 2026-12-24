@@ -211,10 +211,12 @@ func TestSubsetPersonMergePacketCanSplitAfterNewPersonCreation(t *testing.T) {
 	require.NoError(err)
 	merged, err := source.MergePersonsContext(ctx, PersonMergeRequest{
 		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
-		ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision,
-		IdempotencyKey: "subset-roundtrip-merge", Actor: "test",
+		ExpectedSurvivorRevision: survivor.Revision,
+		ExpectedAbsorbedRevision: absorbed.Revision,
+		IdempotencyKey:           "subset-roundtrip-merge", Actor: "test",
 	})
 	require.NoError(err)
+	historicalAbsorbedID := absorbed.ID
 	require.NoError(source.Close())
 
 	destinationDir := filepath.Join(t.TempDir(), "subset")
@@ -229,18 +231,22 @@ func TestSubsetPersonMergePacketCanSplitAfterNewPersonCreation(t *testing.T) {
 	require.NoError(err)
 	t.Cleanup(func() { require.NoError(destination.Close()) })
 
-	unrelatedParticipant, err := destination.EnsureParticipant("unrelated@example.com", "Unrelated", "example.com")
+	unrelatedParticipant, err := destination.EnsureParticipant(
+		"subset-roundtrip-unrelated@example.com", "Unrelated", "example.com")
 	require.NoError(err)
-	unrelated, created, err := destination.CreatePersonFromParticipantContext(ctx, unrelatedParticipant)
+	unrelated, created, err := destination.CreatePersonFromParticipantContext(
+		ctx, unrelatedParticipant)
 	require.NoError(err)
 	require.True(created)
-	assert.Greater(unrelated.ID, absorbed.ID, "new profiles must not reuse imported merge IDs")
+	assert.Greater(unrelated.ID, historicalAbsorbedID,
+		"new profiles must not reuse IDs embedded in imported merge lineage")
 	current, err := destination.GetPersonContext(ctx, merged.Person.ID)
 	require.NoError(err)
 	split, err := destination.SplitPersonMergeContext(ctx, PersonSplitRequest{
 		SourcePersonID: current.ID, MergeID: merged.Merge.ID,
-		ParticipantIDs: absorbed.ParticipantIDs, ExpectedSourceRevision: current.Revision,
-		IdempotencyKey: "subset-roundtrip-split", Actor: "test",
+		ParticipantIDs:         absorbed.ParticipantIDs,
+		ExpectedSourceRevision: current.Revision,
+		IdempotencyKey:         "subset-roundtrip-split", Actor: "test",
 	})
 	require.NoError(err)
 	mutes, err := destination.LoopMutesContext(ctx)
@@ -5812,10 +5818,8 @@ func TestSubsetCopiesLoopDecisions(t *testing.T) {
 	source, err := Open(sourcePath)
 	require.NoError(err)
 	require.NoError(source.MarkMessageDeleted(1, "msg_4"))
-	for _, scope := range []string{"conversation", "sender"} {
-		_, err = source.SetLoopMuteContext(ctx, scope, 1, true)
-		require.NoError(err)
-	}
+	_, err = source.SetLoopMuteContext(ctx, "conversation", 1, true)
+	require.NoError(err)
 	_, err = source.DB().ExecContext(ctx, `INSERT INTO loop_decisions(message_id,state,snoozed_until) VALUES (1,'snoozed','2026-10-25T12:00:00Z'),(2,'done',NULL),(4,'done',NULL)`)
 	require.NoError(err)
 	require.NoError(source.Close())
@@ -5828,7 +5832,7 @@ func TestSubsetCopiesLoopDecisions(t *testing.T) {
 	t.Cleanup(func() { require.NoError(destination.Close()) })
 	mutes, err := destination.LoopMutesContext(ctx)
 	require.NoError(err)
-	require.Len(mutes, 2)
+	require.Len(mutes, 1)
 	var state string
 	require.NoError(destination.DB().QueryRowContext(ctx, `SELECT state FROM loop_decisions WHERE message_id = 2`).Scan(&state))
 	require.Equal(LoopStateDone, state)

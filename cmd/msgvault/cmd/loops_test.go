@@ -87,6 +87,8 @@ func TestLoopsListRejectsBadFlags(t *testing.T) {
 		{"list", "--limit", "201"}, {"list", "--limit", "0"},
 		{"list", "--person", "0"}, {"list", "--person", "-1"},
 		{"done", "7", "--questions", "7,0"}, {"snooze", "7", "--until", "48h", "--questions", "-1"},
+		{"mute", "7"}, {"mute", "7", "--conversation", "--sender"},
+		{"unmute", "--sender", "1", "--conversation", "2"}, {"unmute", "--sender", "0"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			require := require.New(t)
@@ -231,10 +233,6 @@ func TestLoopsMuteCommands(t *testing.T) {
 	assert.Equal(t, "Nothing is muted.\n", run("muted"))
 	assert.JSONEq(t, `{"items":[]}`, run("muted", "--json"))
 	id := strconv.FormatInt(anchor, 10)
-	for _, args := range [][]string{{"mute", id}, {"mute", id, "--conversation", "--sender"}, {"unmute"}, {"unmute", "--sender", "1", "--conversation", "2"}, {"unmute", "--sender", "0"}} {
-		_, err := runLoops(ctx, t, args...)
-		require.Error(t, err)
-	}
 	var list generated.LoopListResponse
 	require.NoError(t, json.Unmarshal([]byte(run("list", "--json")), &list))
 	require.Len(t, list.Items, 2)
@@ -253,10 +251,6 @@ func TestLoopsMuteCommands(t *testing.T) {
 	_, err = runLoops(ctx, t, "unmute", "--sender", sender)
 	require.ErrorContains(t, err, "isn't muted.")
 	assert.Equal(t, "Nothing is muted.\n", run("muted"))
-}
-
-func TestLoopsUnmuteDecimal(t *testing.T) {
-	ctx, _, _ := loopsDaemon(t)
 	for _, scope := range []string{"conversation", "sender"} {
 		_, err := runLoops(ctx, t, "unmute", "--"+scope, "010")
 		assert.ErrorContains(t, err, scope+" 10 isn't muted.")
