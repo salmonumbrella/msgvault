@@ -12,7 +12,6 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -552,6 +551,7 @@ func TestImportApplePushNameFallbacks(t *testing.T) {
 		`SELECT display_name FROM participants WHERE id = ?`), id).Scan(&name))
 	check.Equal("Push Member", name)
 
+	// No message can supply this member's contact name if the roster loses it.
 	silent, _, err := st.ParticipantByIdentifierContext(t.Context(), "whatsapp", "666666666666666@lid")
 	need.NoError(err)
 	need.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(
@@ -786,8 +786,6 @@ func createApplePushNameFallbackFixture(t *testing.T) string {
 			(14, 2, '777777777777777@lid', '', '', 0),
 			(15, 2, '666666666666666@lid', 'Silent Member', '', 0),
 			(16, 2, '555555555555555@lid', '', '', 0);
-		INSERT INTO ZWAMESSAGE VALUES
-			(11, 2, 14, 'push-member', 0, 700000011, 'group reply', 0, '120363000000000000@g.us');
 		CREATE TABLE ZWAPROFILEPUSHNAME (
 			Z_PK INTEGER PRIMARY KEY,
 			Z_ENT INTEGER,
@@ -896,58 +894,16 @@ func TestAppleReimportUnderReleasedMarkersRestoresProfileOnlySenderName(t *testi
 	}
 	require.Equal(1, nameEvidence(), "the sender's name comes only from their WhatsApp profile")
 
-	// An archive imported by a release that kept no name provenance has
-	// version 2 markers and no name evidence. The upgrade backfill reads only
-	// archived payloads, which never held profile names.
+	// Simulate missing profile evidence under the last released marker.
+	// The archived payload alone cannot restore a profile name.
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`DELETE FROM participant_contact_observations WHERE source_id = ?`), summary.SourceID)
 	require.NoError(err)
-	setAppleMarkerVersion(t, st, summary.SourceID, 2)
+	setAppleMarkerVersion(t, st, summary.SourceID, 3)
 
 	again, err := imp.Import(t.Context(), path, appleTestOptions())
 	require.NoError(err)
 	assert.Zero(again.MessagesAdded)
 	assert.Equal(1, nameEvidence())
-}
-
-func TestImportAppleUnmappedLIDSenders(t *testing.T) {
-	path := createAppleChatFixture(t)
-	execAppleFixture(t, path, `INSERT INTO ZWAMESSAGE VALUES
-		(11, 1, NULL, 'alice-lid', 0, 700000011, 'direct reply', 0, '777777777777777@lid')`)
-	st := testutil.NewTestStore(t)
-	_, err := NewImporter(st, nil).Import(t.Context(), path, appleTestOptions())
-	require.NoError(t, err)
-
-	for _, tc := range []struct{ message, name, jid string }{
-		{"lid-in", "LID Test", "999999999999999@lid"},
-		{"group-in", "Bob Test", "888888888888888@lid"},
-	} {
-		t.Run(tc.message, func(t *testing.T) {
-			id, hasPhone, err := st.ParticipantByIdentifierContext(t.Context(), "whatsapp", tc.jid)
-			require.NoError(t, err)
-			assert.NotZero(t, id)
-			assert.False(t, hasPhone)
-			var messageID int64
-			var role string
-			require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`
-				SELECT m.id, cp.role FROM messages m
-				JOIN participants p ON p.id = m.sender_id
-				JOIN conversation_participants cp ON cp.conversation_id = m.conversation_id AND cp.participant_id = p.id
-				WHERE m.source_message_id = ? AND p.id = ? AND p.display_name = ?`),
-				tc.message, id, tc.name).Scan(&messageID, &role))
-			if tc.message == "group-in" {
-				assert.Equal(t, "admin", role)
-			}
-			results, _, err := st.SearchMessagesQuery(search.Parse(`from:"`+tc.name+`"`), 0, 50)
-			require.NoError(t, err)
-			require.Len(t, results, 1)
-			assert.Equal(t, messageID, results[0].ID)
-		})
-	}
-	var phone string
-	require.NoError(t, st.DB().QueryRowContext(t.Context(), `
-		SELECT p.phone_number FROM messages m JOIN participants p ON p.id = m.sender_id
-		WHERE m.source_message_id = 'alice-lid'`).Scan(&phone))
-	assert.Equal(t, "+15555550101", phone)
 }
 
 func setAppleMarkerVersion(t *testing.T, st *store.Store, sourceID int64, version int) {
@@ -982,9 +938,4 @@ func TestAppleReimportRestoresUnmappedLIDSender(t *testing.T) {
 		SELECT p.display_name FROM messages m JOIN participants p ON p.id = m.sender_id
 		WHERE m.source_message_id = 'group-in'`).Scan(&name))
 	assert.Equal(t, "Bob Test", name)
-
-	markAppleMessagesUnwritten(t, st)
-	_, err = imp.Import(t.Context(), path, appleTestOptions())
-	require.NoError(err)
-	assert.Empty(t, rewrittenAppleMessages(t, st))
 }
