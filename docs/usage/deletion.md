@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Deleting Email
 description: Stage messages for deletion, review manifests, and delete mail from Gmail, IMAP, or Microsoft Graph mail.
 ---
@@ -282,7 +282,10 @@ the mark if the message is synced again before `msgvault gc` runs.
 ## Mark mail you deleted from a local mail store
 
 Maildir, mbox, EML, and Apple Mail imports never remove archived messages, so
-mail you delete from the mail store stays in search. Use
+mail you delete from the mail store stays in search. The exception is mail that
+Apple Mail keeps but flags as deleted, which
+[`import-emlx` marks for you](importing.md#mail-deleted-in-apple-mail). For
+other deleted mail, use
 [`msgvault deletion mark-missing`](../cli-reference.md#deletion-mark-missing)
 with a listing of the messages the mail store still holds. Run it with
 `--dry-run` first and check the messages it names, because `gc` removes marked

@@ -350,6 +350,30 @@ you omit it, msgvault uses the 128 MiB default. See the
 [CLI reference](/docs/cli-reference/#import-emlx) for the accepted byte range.
 Changing the limit causes the next import to read each file once more.
 
+### Mail deleted in Apple Mail
+
+Some accounts keep a deleted message's `.emlx` file, flagged as deleted, until
+you erase the mailbox. `import-emlx` archives the message in full and marks it
+as deleted at the source, which hides it from search by default. To find marked
+mail, run:
+
+```bash
+msgvault search "old receipt" --deletion-scope deleted
+```
+
+Moving a message can leave a flagged copy in the old mailbox. `import-emlx`
+therefore doesn't mark a message while an imported copy without the flag
+remains. If you undelete a message in the same mailbox, the next import clears
+the mark.
+
+[`msgvault gc`](deletion.md#permanently-purge-source-deleted-mail-from-the-local-archive)
+removes marked mail from the archive. Erase deleted mail in Apple Mail first:
+while the flagged file exists, the next import archives it again, still marked.
+It also restores a mark you cleared with `msgvault deletion mark --undo`.
+
+To mark deleted mail you imported with an earlier version, import the same
+directory once with `--full-reconcile`.
+
 ### Message identifiers and replies
 
 The importer saves each email's `Message-ID` in `rfc822_message_id` without
