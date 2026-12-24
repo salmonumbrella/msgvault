@@ -188,6 +188,7 @@ func TestChatDiscoveryRejectsInvalidQueryAndCancellation(t *testing.T) {
 	for _, q := range []store.ChatDiscoveryQuery{
 		{Query: " "}, {Query: "%_"}, {Query: strings.Repeat("a", 257)},
 		{Query: "a b c d e f g h i j k l m n o p q"}, {Query: "name", Limit: -1},
+		{Query: "a b c d e f g h i j k l m n o p İa"},
 		{Query: "name", Limit: 101}, {Query: "name", SourceID: -1},
 	} {
 		_, err := st.SearchChatsContext(t.Context(), q)
@@ -506,6 +507,45 @@ func TestChatDiscoveryLiteralTokensTitlesAndBoundedEvidence(t *testing.T) {
 		assertions.True(slices.IsSorted(page.Results[0].MatchedNames))
 		assertions.Equal(page.Results[0].MatchedNames, slices.Compact(slices.Clone(page.Results[0].MatchedNames)))
 	}
+}
+
+func TestChatDiscoveryAccents(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	source, err := st.GetOrCreateSource("beeper", "accent-account")
+	require.NoError(t, err)
+	plain, _ := seedDiscoveryChat(t, st, source.ID, "Jose Garcia", "direct_chat", time.Unix(100, 0))
+	accented, _ := seedDiscoveryChat(t, st, source.ID, "José García", "direct_chat", time.Unix(200, 0))
+
+	for _, tc := range []struct {
+		query         string
+		first, second int64
+	}{
+		{"jose garcia", plain, accented},
+		{"josé garcía", accented, plain},
+	} {
+		page, err := st.SearchChatsContext(t.Context(), store.ChatDiscoveryQuery{Query: tc.query})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 2)
+		assert.Equal(t, tc.first, page.Results[0].ConversationID)
+		assert.Equal(t, "exact", page.Results[0].MatchKind)
+		assert.Equal(t, tc.second, page.Results[1].ConversationID)
+		assert.Equal(t, "partial", page.Results[1].MatchKind)
+		assert.Equal(t, []string{"jose", "garcia"}, page.Results[1].MatchedTokens)
+	}
+
+	id, _ := seedDiscoveryChat(t, st, source.ID, "İsmail Ọ̀ṣun", "direct_chat", time.Unix(300, 0))
+	for _, query := range []string{"ismail osun", "İsmail Ọ̀ṣun"} {
+		page, err := st.SearchChatsContext(t.Context(), store.ChatDiscoveryQuery{Query: query})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, id, page.Results[0].ConversationID)
+		assert.Equal(t, []string{"ismail", "osun"}, page.Results[0].MatchedTokens)
+	}
+
+	seedDiscoveryChat(t, st, source.ID, "パパ", "direct_chat", time.Unix(400, 0))
+	page, err := st.SearchChatsContext(t.Context(), store.ChatDiscoveryQuery{Query: "ハハ"})
+	require.NoError(t, err)
+	assert.Empty(t, page.Results)
 }
 
 func TestChatDiscoveryExactMatchPreservesTokenOrder(t *testing.T) {

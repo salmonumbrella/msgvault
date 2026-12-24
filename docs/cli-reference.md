@@ -3951,6 +3951,8 @@ Unicode spellings. Punctuation splits tokens, and quotes group shell arguments
 rather than acting as a phrase operator. Discovery does not do substring, typo,
 or message-body matching. Your query must have 1 to 16 unique tokens and fit
 within 256 UTF-8 bytes.
+Accents on Latin letters don't have to match: `jose garcia` finds `José García`,
+marked `partial` and ranked below any exact match.
 
 Discovery skips your own participant names and recipient aliases when a
 confirmed identity or archived provider attribution identifies you on that
