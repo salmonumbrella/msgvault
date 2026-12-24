@@ -4749,6 +4749,29 @@ Follow the [people guide](/docs/usage/people/) for the full workflow. Observed
 contacts use participant IDs, while saved profiles use person IDs; each command
 below takes the ID named in its arguments.
 
+### identity link and unlink
+
+When you know two accounts belong to the same person, link their participant
+IDs. If one group of linked participants belongs to a saved person, `link`
+adds all unassigned participants in the combined group to that person.
+It cannot merge two saved profiles.
+
+Use `unlink` to remove a direct link. Participants keep their saved person
+membership. If the group splits, msgvault rejects previously accepted
+matches between participants on opposite sides of the split. If no direct
+link exists, `unlink` succeeds without changes, including when the two
+participants are connected only indirectly.
+
+```bash
+msgvault identity link 17 42
+msgvault identity unlink 17 42 --json
+```
+
+Pass two distinct positive participant IDs. Both commands report the identity
+revision and analytics cache state. With `--json`, the fields are
+`identity_revision` and `cache_state`. A state of `ready` means analytics
+caught up. With `stale`, the change committed but analytics may lag.
+
 ### identity matches
 
 Review archive-derived identity suggestions using a token from the current
