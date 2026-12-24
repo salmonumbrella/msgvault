@@ -1408,8 +1408,9 @@ func TestResolverNewerSelfStatements(t *testing.T) {
 	weak := func(key, city string) ResolvedClaim {
 		return resolverTestClaim(key, city, 0, resolverTestEvidence(key, EvidenceArchive, DirectSelf, AuthorityAggregator, 200*day))
 	}
-	mixed := statement("mixed", "Lisbon", RelationSupport, 22*day)
+	mixed := statement("mixed", "Lisbon", RelationSupport, 221*day)
 	mixed.Evidence = append(mixed.Evidence, resolverTestEvidence("witness", EvidenceArchive, DirectOther, AuthorityOrdinary, day))
+	witness := resolverTestClaim("witness", "Lisbon", 950, mixed.Evidence[1])
 	withdrawn := statement("withdrawn", "Porto", RelationSupport, day)
 	e := &withdrawn.Evidence[0]
 	e.LatestStatus = resolverTestStatus(*e, 61, false, EvidenceStatusSourceDeleted)
@@ -1471,6 +1472,8 @@ func TestResolverNewerSelfStatements(t *testing.T) {
 		reason DecisionReason
 	}{
 		{"mixed evidence", DefaultPolicyV4(), []ResolvedClaim{mixed, porto}, false, "mixed", DecisionSuperseded, ReasonAppliedProjection},
+		{"mixed evidence old move", DefaultPolicyV4(), []ResolvedClaim{mixed, move}, false, "mixed", DecisionSuperseded, ReasonAppliedProjection},
+		{"only witness support", DefaultPolicyV4(), []ResolvedClaim{witness, move}, false, "new", DecisionRetained, ReasonInsufficientMargin},
 		{"equal times", DefaultPolicyV4(), []ResolvedClaim{lisbon, statement("new", "Porto", RelationSupport, 22*day)}, false, "new", DecisionAmbiguousRetained, ReasonCompetingTie},
 		{"legacy", DefaultPolicyV2(), []ResolvedClaim{lisbon, porto}, false, "new", DecisionAmbiguousRetained, ReasonCompetingTie},
 		{"pin", DefaultPolicyV4(), []ResolvedClaim{lisbon, porto}, true, "new", DecisionRetained, ReasonPinRetained},

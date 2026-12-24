@@ -406,20 +406,28 @@ func (r Resolver) scoreEvidence(
 
 // Snapshot statement times before filtering so a later move back does not
 // revive evidence from before the intervening move.
-func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []resolverCandidate) {
+func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []resolverCandidate, current string) bool {
 	type statement struct {
 		value, claim string
 		at           time.Time
 	}
 	supports := make(map[string]statement)
 	endings := make(map[string]statement)
+	replaced := false
 	keys := make([]string, len(candidates))
 	for i := range candidates {
 		c := &candidates[i]
-		if !c.eligible {
+		if c.claim.Normalized == nil {
 			continue
 		}
 		key := DirectionKey(r.Policy.Version, input.Target, *c.claim.Normalized)
+		if !c.eligible {
+			// Expired support counts as replaced unless live support remains.
+			if key == current && c.claim.Claim.Relation == RelationSupport {
+				replaced = true
+			}
+			continue
+		}
 		keys[i] = key
 		latest := supports
 		if c.claim.Claim.Relation != RelationSupport {
@@ -456,6 +464,10 @@ func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []r
 			if end := endings[key]; end.at.After(conflict.at) {
 				conflict = end
 			}
+			if key == current {
+				own, stated := supports[key]
+				replaced = stated && conflict.at.After(own.at)
+			}
 		}
 		before := len(c.supportedEvidence)
 		c.supportedEvidence = slices.DeleteFunc(c.supportedEvidence, func(e Evidence) bool {
@@ -468,6 +480,7 @@ func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []r
 			c.score = r.scoreClaim(input.ResolvedAt, c.claim, c.supportedEvidence)
 		}
 	}
+	return replaced
 }
 
 func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCandidate) {
@@ -486,20 +499,7 @@ func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCand
 		current = DirectionKey(r.Policy.Version, input.Target, activeCurrent[0].Normalized)
 	}
 	newer := r.Policy.Version == ResolverVersionV3 || r.Policy.Version == ResolverVersionV4
-	replaced := false
-	if newer {
-		r.supersedeOlderStatements(input, candidates)
-		for i := range candidates {
-			c := &candidates[i]
-			if c.claim.Claim.Relation == RelationSupport && c.claim.Normalized != nil &&
-				DirectionKey(r.Policy.Version, input.Target, *c.claim.Normalized) == current {
-				replaced = !c.eligible
-				if c.eligible {
-					break
-				}
-			}
-		}
-	}
+	replaced := newer && r.supersedeOlderStatements(input, candidates, current)
 	directions := r.singleValueDirections(input, candidates)
 	directions = r.scopeSingleValueNegativeDirections(input, candidates, directions, current)
 	if len(directions) == 0 {
