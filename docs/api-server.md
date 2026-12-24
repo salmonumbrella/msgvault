@@ -2945,10 +2945,14 @@ searches return HTTP `503` with typed error codes `embedding_timeout`,
 `accelerator`, `cancellation_origin`, `took_ms`, and per-phase timings) when a
 deadline expires or the caller cancels.
 
-Semantic search returns HTTP `503` with `embedding_unavailable` when the
-embedding endpoint fails for any other reason, such as a refused connection.
-Similar-message search returns HTTP `409` with `message_not_indexed` when the
-seed message has no current vector in the active index.
+Semantic and hybrid searches through `GET /api/v1/search` and the Explore
+endpoints, and semantic person search (`POST /api/v1/people/search`), return
+HTTP `503` with `embedding_unavailable` when the embedding endpoint fails for
+any other reason, such as a refused connection. `mode=auto` falls back to
+full-text search instead. Similar-message search returns HTTP `409` with
+`message_not_indexed` when the seed message has no current vector in the active
+index. [Vector Search troubleshooting](/docs/usage/vector-search/#troubleshooting)
+explains how to recover from both.
 
 See [Searching](/docs/usage/searching/) for the full query syntax reference and
 [Vector Search](/docs/usage/vector-search/) for vector and hybrid setup.

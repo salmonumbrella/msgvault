@@ -8180,7 +8180,7 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	backend.loadErr = fmt.Errorf("private seed detail: %w", vector.ErrMessageNotIndexed)
 	w = httptest.NewRecorder()
 	srv.Router().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=4", nil))
-	assert.Contains(w.Body.String(), "if it is new")
+	assert.Contains(w.Body.String(), "if it is new or changed")
 	assert.Contains(w.Body.String(), "no embeddable text or outside the index scope")
 	assert.Contains(w.Body.String(), "msgvault embeddings build")
 	assert.NotContains(w.Body.String(), "private seed detail")

@@ -1,3 +1,3 @@
 ### Bug fixes
 
-- Semantic and hybrid searches now say when the embedding endpoint failed, and similar-message search says when the message isn't indexed yet and to run `msgvault embeddings build`. Both previously reported only a generic error.
+- Semantic and hybrid searches, including those in the web UI, and semantic person search now say when the embedding endpoint failed. Similar-message search now says when a message isn't in the index or its entry is out of date, and when `msgvault embeddings build` can help. These searches previously reported only a generic error.

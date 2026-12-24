@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	EmbeddingUnavailableMessage = "the embedding endpoint failed; check its availability and credentials"
-	MessageNotIndexedMessage    = "the message has no vector in the index; if it is new, run `msgvault embeddings build` (messages with no embeddable text or outside the index scope are never embedded)"
+	EmbeddingUnavailableMessage = "the embedding endpoint failed; check that it is running and that its credentials are valid"
+	MessageNotIndexedMessage    = "the message has no current vector in the index; if it is new or changed, run `msgvault embeddings build`, then retry. Messages with no embeddable text or outside the index scope are never embedded"
 )
 
 // Sentinel errors used across the vector package. Callers should use
