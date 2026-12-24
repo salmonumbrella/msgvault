@@ -86,8 +86,9 @@ identities remain.
 While an agent in `self_agent_ids` is a confirmed identity of an inbox, every
 public message a named customer sends there counts as incoming contact with
 you, whoever the conversation is assigned to. It updates that person's last
-inbound and last contact dates even before you reply. Incoming calls count
-through their meeting records, not their chat entries. Private notes and system
+inbound and last contact dates even before you reply. Incoming calls count too,
+including ones you miss or a teammate answers. A call you answer counts as two
+interactions: its chat entry and its meeting record. Private notes and system
 activity do not count as customer contact. To correct dates for messages
 archived before you upgraded, run `msgvault activity build --backstop` once.
 
