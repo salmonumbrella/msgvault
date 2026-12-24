@@ -2164,3 +2164,36 @@ func TestPersonFactNewerStatementReplacesLocation(t *testing.T) {
 		personfacts.ReasonExplicitContradiction: personfacts.OutcomeNotUsed,
 	}, outcomes)
 }
+
+func TestPersonFactFinishedTrip(t *testing.T) {
+	for _, sequence := range []string{"backfill", "incremental"} {
+		t.Run(sequence, func(t *testing.T) {
+			st, personID, _ := newPersonFactProjectionStore(t)
+			target := projectionTargetBySlug(t, st, AttributeSlugLocation)
+			check := func(ref string, at time.Time, want string, claims ...personfacts.ProposedClaim) {
+				t.Helper()
+				input := personFactProjectionInput(personID, ref, claims, nil)
+				input.ResolvedAt = at
+				_, err := st.ApplyPersonFactGenerationContext(t.Context(), input, &stubBriefAligner{})
+				require.NoError(t, err)
+				active, err := st.ListPersonAttributeValuesContext(t.Context(), personID, PersonAttributeQuery{DefinitionSlug: AttributeSlugLocation})
+				require.NoError(t, err)
+				require.Len(t, active, 1)
+				assert.Equal(t, want, *active[0].Value.Text)
+			}
+			start := personFactLedgerNow.AddDate(0, 0, 21)
+			end := start.AddDate(0, 0, 7)
+			after := end.AddDate(0, 0, 1)
+			home := locationStatement(personID, target, `"Lisbon"`, "home", personFactLedgerNow)
+			trip := locationStatement(personID, target, `"Porto"`, "trip", start)
+			trip.ValidUntil = &end
+			if sequence == "backfill" {
+				check("both", after, "Lisbon", home, trip)
+			} else {
+				check("home", personFactLedgerNow, "Lisbon", home)
+				check("trip", start, "Porto", trip)
+				check("recheck", after, "Lisbon", trip)
+			}
+		})
+	}
+}

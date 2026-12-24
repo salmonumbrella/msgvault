@@ -204,7 +204,7 @@ func (r Resolver) Resolve(input ResolutionInput) (Resolution, error) {
 	} else {
 		switch input.Target.Cardinality {
 		case CardinalitySingle:
-			r.resolveSingle(input, candidates, statuses)
+			r.resolveSingle(input, candidates)
 		case CardinalityMulti:
 			r.resolveMulti(input, candidates)
 		}
@@ -406,11 +406,12 @@ func (r Resolver) scoreEvidence(
 
 // Snapshot statement times before filtering so a later move back does not
 // revive evidence from before the intervening move.
-func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []resolverCandidate, current string, statuses map[string]effectiveEvidenceStatus) bool {
+func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []resolverCandidate, current string) bool {
 	type statement struct {
 		value, claim string
 		at           time.Time
 	}
+	expiredCurrent := false
 	supports := make(map[string]statement)
 	endings := make(map[string]statement)
 	keys := make([]string, len(candidates))
@@ -420,26 +421,22 @@ func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []r
 			continue
 		}
 		key := DirectionKey(r.Policy.Version, input.Target, *c.claim.Normalized)
-		latest, evidence := supports, c.supportedEvidence
-		until := c.claim.Claim.ValidUntil
 		if !c.eligible {
-			if c.decision.Reason != ReasonOutsideValidity || until == nil || input.ResolvedAt.Before(*until) ||
-				c.claim.Claim.Relation != RelationSupport || (current != "" && key != current) {
-				continue
+			until := c.claim.Claim.ValidUntil
+			if key == current && c.claim.Claim.Relation == RelationSupport &&
+				c.decision.Reason == ReasonOutsideValidity && until != nil && !input.ResolvedAt.Before(*until) {
+				expiredCurrent = true
 			}
-			// An expired claim counts only if it had not ended when stated.
-			evidence = c.claim.Evidence
+			continue
 		}
 		keys[i] = key
+		latest := supports
 		if c.claim.Claim.Relation != RelationSupport {
 			latest = endings
 		}
-		for j := range evidence {
-			e := &evidence[j]
-			if e.Input.Directness == DirectSelf && e.Input.EventTime.After(latest[key].at) &&
-				(c.eligible || (e.Input.EventTime.Before(*until) &&
-					EvidenceUsable(*e, statuses[effectiveEvidenceTupleKey(*e)].supported) &&
-					r.validateCandidateEvidence(input.PersonID, *e) == nil)) {
+		for j := range c.supportedEvidence {
+			e := &c.supportedEvidence[j]
+			if e.Input.Directness == DirectSelf && e.Input.EventTime.After(latest[key].at) {
 				latest[key] = statement{key, c.claim.ClaimKey, e.Input.EventTime}
 			}
 		}
@@ -481,10 +478,13 @@ func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []r
 		}
 	}
 	own, stated := supports[current]
-	return stated && (first.at.After(own.at) || endings[current].at.After(own.at))
+	if !stated {
+		return expiredCurrent
+	}
+	return first.at.After(own.at) || endings[current].at.After(own.at)
 }
 
-func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCandidate, statuses map[string]effectiveEvidenceStatus) {
+func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCandidate) {
 	activeCurrent := activeResolverCurrent(input)
 	if len(activeCurrent) > 1 {
 		for index := range candidates {
@@ -500,7 +500,7 @@ func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCand
 		current = DirectionKey(r.Policy.Version, input.Target, activeCurrent[0].Normalized)
 	}
 	newer := r.Policy.Version == ResolverVersionV3 || r.Policy.Version == ResolverVersionV4
-	replaced := newer && r.supersedeOlderStatements(input, candidates, current, statuses)
+	replaced := newer && r.supersedeOlderStatements(input, candidates, current)
 	directions := r.singleValueDirections(input, candidates)
 	directions = r.scopeSingleValueNegativeDirections(input, candidates, directions, current)
 	if len(directions) == 0 {

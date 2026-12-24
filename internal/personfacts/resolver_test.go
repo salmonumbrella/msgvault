@@ -1413,6 +1413,8 @@ func TestResolverNewerSelfStatements(t *testing.T) {
 	witness := resolverTestClaim("witness", "Lisbon", 950, mixed.Evidence[1])
 	trip := porto
 	trip.Claim.ValidUntil = new(resolverTestNow.Add(-time.Hour))
+	home := statement("home", "Lisbon", RelationSupport, 200*day)
+	berlin := statement("berlin", "Berlin", RelationSupport, 221*day)
 	ended := []ResolvedClaim{lisbon, porto, statement("deny", "Porto", RelationContradict, 0)}
 	withdrawn := statement("old", "Lisbon", RelationSupport, 12*time.Hour)
 	withdrawn.Claim.ValidUntil = new(resolverTestNow.Add(-time.Hour))
@@ -1470,7 +1472,9 @@ func TestResolverNewerSelfStatements(t *testing.T) {
 	}{
 		{"ended before saving", DefaultPolicyV4(), ended, "Lisbon", "old", DecisionSuperseded, ReasonExplicitSupersession},
 		{"ended after saving", DefaultPolicyV4(), ended, "Porto", "deny", DecisionApplied, ReasonExplicitContradiction},
-		{"expired after clearing", DefaultPolicyV4(), []ResolvedClaim{lisbon, trip}, "", "old", DecisionSuperseded, ReasonExplicitSupersession},
+		{"expired after clearing", DefaultPolicyV4(), []ResolvedClaim{lisbon, trip}, "", "old", DecisionApplied, ReasonAppliedProjection},
+		{"expired saved trip", DefaultPolicyV4(), []ResolvedClaim{home, trip}, "Porto", "home", DecisionApplied, ReasonAppliedProjection},
+		{"expired saved trip with older import", DefaultPolicyV4(), []ResolvedClaim{home, trip, berlin}, "Porto", "home", DecisionApplied, ReasonAppliedProjection},
 		{"expired trip", DefaultPolicyV4(), []ResolvedClaim{lisbon, trip}, "Lisbon", "old", DecisionApplied, ReasonAppliedProjection},
 		{"mixed evidence old move", DefaultPolicyV4(), []ResolvedClaim{mixed, move}, "Lisbon", "mixed", DecisionSuperseded, ReasonAppliedProjection},
 		{"only witness support", DefaultPolicyV4(), []ResolvedClaim{witness, move}, "Lisbon", "new", DecisionRetained, ReasonInsufficientMargin},
@@ -1491,6 +1495,20 @@ func TestResolverNewerSelfStatements(t *testing.T) {
 			d := resolverTestDecision(t, result, tc.key, tc.action)
 			assert.Equal(t, tc.reason, d.Reason)
 			switch tc.key {
+			case "home":
+				require.Len(t, result.Projections, 1)
+				assert.Equal(t, "home", result.Projections[0].ClaimKey)
+				if len(tc.claims) == 3 {
+					d := resolverTestDecision(t, result, "berlin", DecisionSuperseded)
+					assert.Equal(t, "home", d.CompetingClaimKey)
+				}
+			case "old":
+				if tc.current == "" {
+					require.Len(t, result.Projections, 1)
+					assert.Equal(t, "old", result.Projections[0].ClaimKey)
+				} else {
+					assert.Empty(t, result.Projections)
+				}
 			case "deny":
 				require.Len(t, result.Projections, 1)
 				assert.Equal(t, ProjectionRetire, result.Projections[0].Operation)
