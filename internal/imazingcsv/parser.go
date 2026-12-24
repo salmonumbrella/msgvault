@@ -260,7 +260,12 @@ func normalizeRow(values []string, indexes map[string]int, originals []string, f
 	}
 	// Only a valid Edited Date is evidence. Keep unrecognized values and
 	// Deleted Date in Raw without inferring a change in message state.
-	_, edited, _ := parseOptionalTime(value("edited date"), loc)
+	editedTime, edited, _ := parseOptionalTime(value("edited date"), loc)
+	var editedAt *time.Time
+	if edited {
+		editedAt = &editedTime
+	}
+	_, hasAttachmentColumn := indexes["attachment"]
 
 	return Row{
 		ChatSession:    chatSession,
@@ -284,6 +289,9 @@ func normalizeRow(values []string, indexes map[string]int, originals []string, f
 		Raw:            raw,
 		File:           file,
 		Record:         record,
+
+		EditedAt:            editedAt,
+		HasAttachmentColumn: hasAttachmentColumn,
 	}, nil
 }
 

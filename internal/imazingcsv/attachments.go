@@ -149,6 +149,9 @@ func importAttachments(
 			return stored, missing, skipped, errors.Join(append(rowErrs, err)...)
 		}
 		reference := strings.TrimSpace(plan.row.Attachment)
+		if reference == "" && !plan.row.HasAttachmentColumn {
+			continue
+		}
 		keepSourcePartKey := ""
 		var write store.AttachmentWrite
 		if reference != "" {

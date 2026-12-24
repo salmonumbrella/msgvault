@@ -41,4 +41,8 @@ type Row struct {
 	Raw            map[string]string
 	File           string
 	Record         int
+
+	EditedAt            *time.Time
+	HasAttachmentColumn bool
+	staleEdit           bool
 }
