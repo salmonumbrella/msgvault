@@ -513,6 +513,11 @@ func openAISweepPriorGeneration(
 func inspectOpenAISweepFactState(
 	packet capturedSweepPacket, wantProjection peoplesweep.ProjectedValue, wantClaim personfacts.Claim,
 ) error {
+	for _, target := range packet.Catalog.Targets {
+		if target.Key == store.AttributeUniversalIDStandingInstructions {
+			return errors.New("outbound catalog offered owner-written standing instructions")
+		}
+	}
 	if len(packet.CurrentProjection) != 1 || packet.CurrentProjection[0].TargetKey != wantProjection.TargetKey ||
 		!bytes.Equal(packet.CurrentProjection[0].Value, wantProjection.Value) ||
 		packet.CurrentProjection[0].ValueFingerprint != wantProjection.ValueFingerprint ||

@@ -26,6 +26,10 @@ func (s *Store) buildPersonFactCatalogContext(
 	}
 	mapped := make([]personfacts.Definition, 0, len(definitions))
 	for _, definition := range definitions {
+		// Standing instructions are owner-written, even when sensitive inference is enabled.
+		if definition.UniversalID == AttributeUniversalIDStandingInstructions {
+			continue
+		}
 		mapped = append(mapped, personfacts.Definition{
 			UniversalID:  definition.UniversalID,
 			Slug:         definition.Slug,

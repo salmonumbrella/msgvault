@@ -52,6 +52,7 @@ func TestMCPGetPersonProfileReturnsOverviewAndExcludesSensitiveData(t *testing.T
 	lastInbound := now.Add(-2 * time.Hour)
 	displayName := "Test Person"
 	primaryChannel, religion, notes, location := "chat", "must not escape", "private notes", "Test City"
+	instruction, preference := "Call me Vee", "Text instead of calling"
 	tracked := true
 	backend := &profileReadingPeopleBackend{profile: &peoplebrowser.PersonProfile{
 		Person: store.Person{
@@ -83,6 +84,13 @@ func TestMCPGetPersonProfileReturnsOverviewAndExcludesSensitiveData(t *testing.T
 			{
 				Definition: store.AttributeDefinition{UniversalID: store.AttributeUniversalIDNotes, Slug: store.AttributeSlugNotes, Label: "Notes"},
 				Current:    []store.PersonAttributeValue{{ID: 73, PersonID: 7, DefinitionSlug: store.AttributeSlugNotes, Value: store.AttributeValue{Type: store.AttributeValueText, Text: &notes}}},
+			},
+			{
+				Definition: store.AttributeDefinition{UniversalID: store.AttributeUniversalIDStandingInstructions, Slug: store.AttributeSlugStandingInstructions, Label: "Standing instructions", ValueType: store.AttributeValueText, Cardinality: store.AttributeCardinalityMulti},
+				Current: []store.PersonAttributeValue{
+					{Value: store.AttributeValue{Type: store.AttributeValueText, Text: &instruction}},
+					{Value: store.AttributeValue{Type: store.AttributeValueText, Text: &preference}},
+				},
 			},
 			{Definition: store.AttributeDefinition{UniversalID: "user-field", Slug: "nickname", Label: "Nickname", ValueType: store.AttributeValueText, Cardinality: store.AttributeCardinalitySingle}},
 		},
@@ -141,13 +149,15 @@ func TestMCPGetPersonProfileReturnsOverviewAndExcludesSensitiveData(t *testing.T
 			assert.Equal([]any{}, group["current"], "empty groups keep an empty current list")
 		}
 	}
-	assert.Equal([]string{store.AttributeSlugPrimaryChannel, store.AttributeSlugLocation, "nickname"}, slugs)
+	assert.Equal([]string{store.AttributeSlugPrimaryChannel, store.AttributeSlugLocation, store.AttributeSlugStandingInstructions, "nickname"}, slugs)
 
 	encoded, err := json.Marshal(structured)
 	require.NoError(err)
 	assert.NotContains(string(encoded), religion, "sensitive attribute values never leave the daemon boundary")
 	assert.NotContains(string(encoded), notes, "private Notes stay behind get_person_notes")
 	assert.Contains(string(encoded), location)
+	assert.Contains(string(encoded), instruction)
+	assert.Contains(string(encoded), preference)
 
 	employment := firstStructuredRow(t, structured, "employments")
 	assert.Equal("Example Org", employment["organization_name"])

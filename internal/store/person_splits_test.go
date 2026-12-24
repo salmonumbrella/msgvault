@@ -277,8 +277,35 @@ func TestMergePersons_UnlinkedAddresses(t *testing.T) {
 func TestSplitPersonMerge_ExactReversal(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	f := newPersonSplitFixture(t)
 	ctx := t.Context()
+	instructions := []string{"Call me Vee", "Text, don't call"}
+	f := newPersonSplitFixtureWithAbsorbedSetup(t, func(st *store.Store, absorbed *store.Person) {
+		for _, text := range instructions {
+			_, err := st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
+				PersonID: absorbed.ID, DefinitionSlug: store.AttributeSlugStandingInstructions,
+				Value: store.AttributeValue{Type: store.AttributeValueText, Text: &text}, Source: store.ProvenanceUser,
+			})
+			require.NoError(err)
+		}
+	})
+	checkInstructions := func(personID int64) {
+		t.Helper()
+		values, err := f.store.ListPersonAttributeValuesContext(ctx, personID,
+			store.PersonAttributeQuery{DefinitionSlug: store.AttributeSlugStandingInstructions})
+		require.NoError(err)
+		var texts []string
+		for _, value := range values {
+			require.NotNil(value.Value.Text)
+			texts = append(texts, *value.Value.Text)
+		}
+		assert.ElementsMatch(instructions, texts)
+		pins, err := f.store.ListPersonFactPinsContext(ctx, personID)
+		require.NoError(err)
+		require.Len(pins, 1)
+		assert.Equal(store.AttributeUniversalIDStandingInstructions, pins[0].Target.Key)
+		assert.True(pins[0].Pinned)
+	}
+	checkInstructions(f.survivor.ID)
 	result, err := f.store.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
 		SourcePersonID: f.survivor.ID, MergeID: f.merge.Merge.ID,
 		ParticipantIDs:         f.absorbedParticipants,
@@ -289,6 +316,7 @@ func TestSplitPersonMerge_ExactReversal(t *testing.T) {
 	assert.True(result.ExactReversal)
 	assert.Empty(result.UnrestoredRows)
 	assert.True(result.Split.ExactReversal)
+	checkInstructions(result.NewPerson.ID)
 	assert.Equal("retired_uid_alias_retargeted", result.UIDAliasDisposition)
 	assert.Empty(result.AmbiguousRows)
 	assert.NotEqual(f.absorbedUID, result.NewPerson.VCardUID)
