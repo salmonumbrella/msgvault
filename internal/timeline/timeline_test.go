@@ -1548,12 +1548,13 @@ func TestTimelineEmailCopies(t *testing.T) {
 			}
 			var beforeDay, beforeAnchor string
 			var neighbour int64
-			if name == "copies only" {
+			switch name {
+			case "copies only":
 				project()
 				beforeDay, beforeAnchor = scoped(day), scoped(around(first))
 				assert.NotContains(t, beforeDay, `"copies"`)
 				assert.NotContains(t, beforeAnchor, `"copies"`)
-			} else if name == "same timestamp" {
+			case "same timestamp":
 				neighbour = insert(f.Source.ID, f.ConvID, "b@example.test", at, false)
 			}
 			when := at
