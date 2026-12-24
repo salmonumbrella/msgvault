@@ -7692,25 +7692,65 @@ msgvault completion [bash|zsh|fish|powershell]
 To load completions:
 
 **Bash:**
+
+Completion needs the bash-completion package, loaded before the msgvault script.
+Without it, pressing Tab prints an error.
+
+Install `bash-completion` with your package manager on Linux, or with Homebrew on
+macOS (for the built-in Bash 3.2; if you use Homebrew's Bash, install
+`bash-completion@2` instead):
+
 ```bash
-source <(msgvault completion bash)
-
-# Permanent (Linux):
-msgvault completion bash > /etc/bash_completion.d/msgvault
-
-# Permanent (macOS with Homebrew):
-msgvault completion bash > $(brew --prefix)/etc/bash_completion.d/msgvault
+brew install bash-completion
 ```
+
+Save the script in your home directory:
+
+```bash
+msgvault completion bash > ~/.msgvault-completion.bash
+```
+
+On macOS, add these lines to the end of `~/.bash_profile`. If you don't have that
+file, use `~/.bash_login` if it exists, or else `~/.profile` if that exists.
+Creating `~/.bash_profile` would stop Bash from reading them.
+
+```bash
+. "$(brew --prefix)/etc/profile.d/bash_completion.sh"
+. ~/.msgvault-completion.bash
+```
+
+On Linux, add these lines to the end of `~/.bashrc`:
+
+```bash
+. /etc/profile.d/bash_completion.sh
+. ~/.msgvault-completion.bash
+```
+
+Then open a new terminal. On macOS, if Bash isn't your default shell, start it
+with `bash -l` so it reads these lines.
 
 **Zsh:**
+
+Save the script in your home directory:
+
 ```bash
-msgvault completion zsh > "${fpath[1]}/_msgvault"
+mkdir -p ~/.zfunc
+msgvault completion zsh > ~/.zfunc/_msgvault
 ```
 
-If shell completion is not already enabled, add `autoload -U compinit; compinit` to your `~/.zshrc` first.
+Add these lines to `~/.zshrc`. If it already runs `compinit` or loads Oh My Zsh,
+add only the `fpath` line, above that:
+
+```bash
+fpath=(~/.zfunc $fpath)
+autoload -U compinit; compinit
+```
+
+Then open a new terminal.
 
 **Fish:**
 ```bash
+mkdir -p ~/.config/fish/completions
 msgvault completion fish > ~/.config/fish/completions/msgvault.fish
 ```
 
