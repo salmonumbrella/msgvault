@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/persontiers"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -23,6 +24,15 @@ func fakeClient(t *testing.T, h http.HandlerFunc) *Client {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return &Client{endpoint: srv.URL + "/phone/users/me/call_history", http: srv.Client(), token: "fixture"}
+}
+
+func TestZoomPhoneInvalidToken(t *testing.T) {
+	command := testutil.SecretCommand(t, "echo")
+	for _, output := range []string{"", "Bearer private-token", "private-token\textra", `"private-token"`, `{"access_token":"private-token"}`, "{private-token", "private-token}"} {
+		_, err := NewClient(t.Context(), "", append(command, output))
+		require.EqualError(t, err, "zoom_phone.token_command must print only the access token")
+		assert.NotContains(t, err.Error(), "private-token")
+	}
 }
 
 func TestZoomPhoneHistory(t *testing.T) {
@@ -110,7 +120,7 @@ func TestZoomPhoneTalkTime(t *testing.T) {
 	}{
 		{"answered", "", "incoming", 125}, {"accepted", "", "warm_transfer_incoming", 125},
 		{"picked_up", "", "", 125}, {"connected", "", "outgoing", 125},
-		{"missed", "", "", 0}, {"voicemail", "", "", 0}, {"answered_by_other", "", "", 0},
+		{"no_answer", "", "", 0}, {"voicemail", "", "", 0},
 		{"answered", "answered_by_other", "", 0}, {"answered", "", "monitor", 0},
 		{"answered", "", "barge", 0}, {"answered", "", "conference_barge", 0}, {"answered", "", "takeover", 0},
 		{"answered", "", "listen", 0}, {"answered", "", "whisper", 0},
@@ -198,7 +208,7 @@ func TestZoomPhonePeopleAndTiers(t *testing.T) {
 
 func TestZoomPhoneFailedFirstPage(t *testing.T) {
 	st := storetest.New(t).Store
-	for _, body := range []string{`{}`, `{"total_records":1,"call_logs":[{}]}`, `{"call_elements":[42]}`, `{"call_elements":[],"total_records":1}`} {
+	for _, body := range []string{`{}`, `{"total_records":1,"call_logs":[{}]}`, `{"call_elements":[42]}`} {
 		client := fakeClient(t, func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = fmt.Fprint(w, body)
 		})
@@ -209,25 +219,6 @@ func TestZoomPhoneFailedFirstPage(t *testing.T) {
 	sources, err := st.ListSourcesContext(t.Context(), "zoom_phone")
 	require.NoError(t, err)
 	assert.Empty(t, sources)
-}
-
-func TestZoomPhoneEmptyFinalPage(t *testing.T) {
-	for _, first := range []string{`[]`, `[{}]`} {
-		st := storetest.New(t).Store
-		client := fakeClient(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Query().Get("next_page_token") == "" {
-				_, _ = fmt.Fprintf(w, `{"total_records":1,"call_elements":%s,"next_page_token":"last"}`, first)
-			} else {
-				_, _ = fmt.Fprint(w, `{"call_elements":[]}`)
-			}
-		})
-		_, err := client.Import(t.Context(), st, owner, time.Now())
-		if first == "[]" {
-			require.ErrorContains(t, err, "no call elements")
-		} else {
-			require.NoError(t, err)
-		}
-	}
 }
 
 func TestZoomPhoneRateLimitAndStart(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/httpretry"
@@ -35,8 +36,8 @@ func NewClient(ctx context.Context, baseURL string, command []string) (*Client, 
 		return nil, fmt.Errorf("zoom_phone.token_command: %w", err)
 	}
 	token := strings.TrimSpace(string(output))
-	if token == "" {
-		return nil, errors.New("zoom_phone.token_command returned an empty token")
+	if token == "" || strings.IndexFunc(token, unicode.IsSpace) >= 0 || strings.ContainsAny(token, `"{}`) {
+		return nil, errors.New("zoom_phone.token_command must print only the access token")
 	}
 	return &Client{endpoint: baseURL + "/phone/users/me/call_history", token: token, http: &http.Client{
 		Timeout:       2 * time.Minute,
@@ -83,16 +84,10 @@ func (c *Client) history(ctx context.Context, now time.Time, save func([]jsontex
 		}
 		params := url.Values{"from": {from.Format(time.RFC3339)}, "to": {to.Format(time.RFC3339)}, "page_size": {"100"}}
 		seen := map[string]bool{}
-		var expected, received bool
 		for {
 			p, err := c.fetch(ctx, params)
 			if err != nil {
 				return err
-			}
-			expected = expected || (p.Total != nil && *p.Total > 0)
-			received = received || len(p.Elements) > 0
-			if p.Next == "" && expected && !received {
-				return errors.New("Zoom Phone reported calls but returned no call elements")
 			}
 			if err := save(p.Elements); err != nil {
 				return err
