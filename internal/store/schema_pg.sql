@@ -4037,17 +4037,19 @@ CREATE TRIGGER trg_loop_evidence_message_bodies AFTER INSERT OR UPDATE OR DELETE
  FOR EACH ROW EXECUTE FUNCTION invalidate_loop_evidence_message_bodies();
 
 -- Promises a people sweep read from one message. An empty list means it was
--- read and held none. Changed text removes the row, so the next sweep reads it.
+-- read and held none. Edits clear citations but retain the last deadline
+-- so a still-active message can be read again outside the send window.
 CREATE TABLE IF NOT EXISTS message_commitments (
  message_id BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
- promises TEXT NOT NULL
+ promises TEXT,
+ last_due_on TEXT
 );
 CREATE OR REPLACE FUNCTION invalidate_message_commitments() RETURNS TRIGGER AS $$
 BEGIN
  IF TG_OP = 'UPDATE' AND OLD.message_id IS NOT DISTINCT FROM NEW.message_id AND OLD.body_text IS NOT DISTINCT FROM NEW.body_text THEN
  RETURN NULL;
  END IF;
- DELETE FROM message_commitments WHERE message_id = NEW.message_id OR message_id = OLD.message_id;
+ UPDATE message_commitments SET promises = NULL WHERE message_id = NEW.message_id OR message_id = OLD.message_id;
  RETURN NULL;
 END;
 $$ LANGUAGE plpgsql;

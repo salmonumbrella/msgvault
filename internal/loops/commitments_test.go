@@ -531,3 +531,27 @@ func TestListLeavesOutPromisesFromHiddenMessages(t *testing.T) {
 	require.NoError(err)
 	assert.Empty(s.listed(person))
 }
+
+func TestEditedOldPromises(t *testing.T) {
+	assert, require := assert.New(t), require.New(t)
+	s := newPromiseSweep(t)
+	person := s.track(alex)
+	edit := func(age time.Duration, due string) int64 {
+		body := "I'll call by " + due
+		id := s.email(alex, []string{me}, body, ago(age))
+		require.NoError(s.f.Store.SaveCommitmentReads(t.Context(), []peoplesweep.CommitmentRead{{
+			MessageID: id, BodySHA256: store.CommitmentBodyHash(body),
+			Promises: []peoplesweep.CommitmentPromise{{Quote: body, DueOn: &due}},
+		}}))
+		_, err := s.f.Store.DB().ExecContext(t.Context(), s.f.Store.Rebind(
+			`UPDATE message_bodies SET body_text = ? WHERE message_id = ?`), "I'll write by "+due, id)
+		require.NoError(err)
+		return id
+	}
+	active := edit(100*day, "2026-12-01")
+	edit(150*day, "2026-06-01")
+	edit(400*day, "2026-12-02") // Before SourceSince, despite a future deadline.
+	assert.Empty(s.listed(person))
+	assert.Equal([]int64{active}, s.run())
+	assert.Empty(s.run())
+}

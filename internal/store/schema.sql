@@ -4446,19 +4446,21 @@ AFTER DELETE ON message_bodies FOR EACH ROW BEGIN
 END;
 
 -- Promises a people sweep read from one message. An empty list means it was
--- read and held none. Changed text removes the row, so the next sweep reads it.
+-- read and held none. Edits clear citations but retain the last deadline
+-- so a still-active message can be read again outside the send window.
 CREATE TABLE IF NOT EXISTS message_commitments (
  message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
- promises TEXT NOT NULL
+ promises TEXT,
+ last_due_on TEXT
 );
 CREATE TRIGGER IF NOT EXISTS trg_message_commitments_bodies_update
 AFTER UPDATE ON message_bodies FOR EACH ROW
 WHEN OLD.message_id IS NOT NEW.message_id OR OLD.body_text IS NOT NEW.body_text BEGIN
- DELETE FROM message_commitments WHERE message_id IN (OLD.message_id, NEW.message_id);
+ UPDATE message_commitments SET promises = NULL WHERE message_id IN (OLD.message_id, NEW.message_id);
 END;
 CREATE TRIGGER IF NOT EXISTS trg_message_commitments_bodies_delete
 AFTER DELETE ON message_bodies FOR EACH ROW BEGIN
- DELETE FROM message_commitments WHERE message_id = OLD.message_id;
+ UPDATE message_commitments SET promises = NULL WHERE message_id = OLD.message_id;
 END;
 
 -- Done and snoozed choices outlive message_commitments, so a message read

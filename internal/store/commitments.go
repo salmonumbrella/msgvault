@@ -18,7 +18,7 @@ import (
 // CommitmentQuery selects unread messages or, with neither MessageIDs nor
 // Since, messages with open promises.
 type CommitmentQuery struct {
-	// Since selects messages sent from this time on that no sweep has read
+	// Since selects messages sent or due within the window that no sweep has read
 	// since their text last changed.
 	Since time.Time
 	// MessageIDs selects those of these messages that are still unread.
@@ -78,13 +78,15 @@ func (s *Store) commitmentRows(ctx context.Context, q CommitmentQuery) ([]Commit
 			marks, args = sortedIDPlaceholders(q.MessageIDs)
 			selected = `m.id IN (` + marks + `)`
 		} else {
-			args = append(args, s.dialect.TimestampParam(q.Since))
+			selected = "(" + selected + " OR mc.last_due_on > ?)"
+			args = append(args, s.dialect.TimestampParam(q.Since), q.Since.Format(time.DateOnly))
 		}
 		query = `SELECT m.id, c.id, c.conversation_type, '[]' FROM messages m
 			JOIN conversations c ON c.id = m.conversation_id
 			JOIN sources src ON src.id = m.source_id
+			LEFT JOIN message_commitments mc ON mc.message_id = m.id
 			WHERE ` + selected + ` AND c.conversation_type IN ('email_thread', 'direct_chat') AND ` + live + `
-				AND NOT EXISTS (SELECT 1 FROM message_commitments mc WHERE mc.message_id = m.id)
+				AND mc.promises IS NULL
 			ORDER BY ` + sent + ` DESC, m.id DESC`
 	} else {
 		query = `SELECT m.id, c.id, c.conversation_type, mc.promises FROM message_commitments mc
@@ -170,12 +172,19 @@ func (s *Store) SaveCommitmentReads(ctx context.Context, reads []peoplesweep.Com
 			if promises == nil {
 				promises = []peoplesweep.CommitmentPromise{}
 			}
+			var lastDue string
+			for _, promise := range promises {
+				if promise.DueOn != nil {
+					lastDue = max(lastDue, *promise.DueOn)
+				}
+			}
 			encoded, err := json.Marshal(promises)
 			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO message_commitments(message_id, promises) VALUES (?, ?)
-				ON CONFLICT (message_id) DO UPDATE SET promises = excluded.promises`, read.MessageID, string(encoded)); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO message_commitments(message_id, promises, last_due_on) VALUES (?, ?, ?)
+				ON CONFLICT (message_id) DO UPDATE SET promises = excluded.promises,
+				last_due_on = excluded.last_due_on`, read.MessageID, string(encoded), lastDue); err != nil {
 				return fmt.Errorf("save promises of message %d: %w", read.MessageID, err)
 			}
 		}
