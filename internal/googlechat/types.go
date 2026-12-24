@@ -74,7 +74,7 @@ func (m *message) bodyText() string {
 		if id == "" {
 			continue
 		}
-		linked := regexp.MustCompile(`(?i:https?)://\S*[/=]` + regexp.QuoteMeta(id) + `([^\w-]|$)`)
+		linked := regexp.MustCompile(`(://|\w\.\w)\S*[/=]` + regexp.QuoteMeta(id) + `([^\w-]|$)`)
 		if linked.MatchString(body) {
 			continue
 		}
