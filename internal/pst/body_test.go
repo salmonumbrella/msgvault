@@ -80,7 +80,7 @@ func TestReadPropertyBytes_ErrorsAndBounds(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, entry.BodyHTML)
 	})
-	t.Run("unsupported HTML property type returns error with metadata", func(t *testing.T) {
+	t.Run("String8 HTML without a heap reader returns error with metadata", func(t *testing.T) {
 		msg := &pstlib.Message{
 			Identifier:      7,
 			Properties:      &properties.Message{},

@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"log/slog"
+	"net/mail"
 	"os"
 	"path/filepath"
 	"testing"
@@ -418,9 +419,6 @@ func TestImportPst_ContextCancellationResumesWithoutSkippingMessages(t *testing.
 	}
 }
 
-// TestImportPst_32BitPST verifies that a 32-bit format PST is handled
-// gracefully. go-pst may fail to read sub-folder metadata in 32-bit files;
-// the importer skips those branches and completes without error.
 func TestImportPst_32BitPST(t *testing.T) {
 	st := openIntegrationStore(t)
 	pstPath := filepath.Join(pstTestdataDir, "32-bit.pst")
@@ -430,13 +428,67 @@ func TestImportPst_32BitPST(t *testing.T) {
 		NoResume:   true,
 	})
 	require.NoError(t, err, "ImportPst")
-	// 32-bit.pst has no readable email messages, and go-pst can't read either subfolder entry.
-	assert.Equal(t, int64(0), summary.MessagesProcessed, "MessagesProcessed")
-	assert.False(t, summary.HardErrors, "HardErrors")
-	assert.Equal(t, []string{
-		"32-bit.pst › ROOT_FOLDER › subfolder 1: couldn't read the folder",
-		"32-bit.pst › ROOT_FOLDER › subfolder 2: couldn't read the folder",
-	}, summary.NotImported)
+	// The only item in Calendar is an appointment.
+	assert.Equal(t, 1, summary.FoldersTotal)
+	assert.Equal(t, 1, summary.FoldersImported)
+	assert.Zero(t, summary.MessagesProcessed)
+	assert.Zero(t, summary.MessagesAdded)
+	assert.Zero(t, summary.Errors)
+	assert.False(t, summary.HardErrors)
+	assert.Empty(t, summary.NotImported)
+}
+
+func TestImportPst_32BitMail(t *testing.T) {
+	st := openIntegrationStore(t)
+	data, err := os.ReadFile(filepath.Join(pstTestdataDir, "32-bit.pst"))
+	require.NoError(t, err)
+
+	// Invert the fixture's byte permutation. Equal-length replacements
+	// preserve heap offsets and leave the original fixture untouched.
+	alphabet := make([]byte, 256)
+	for i := range alphabet {
+		alphabet[i] = byte(i)
+	}
+	var encode [256]byte
+	reader := pstlib.NewHeapOnNodeReader(pstlib.EncryptionTypePermute)
+	for i, b := range reader.DecodeCompressibleEncryption(alphabet) {
+		encode[b] = byte(i)
+	}
+	replace := func(oldText, newText string) {
+		t.Helper()
+		require.Len(t, newText, len(oldText))
+		old, newValue := []byte(oldText), []byte(newText)
+		for i := range old {
+			old[i], newValue[i] = encode[old[i]], encode[newValue[i]]
+		}
+		require.True(t, bytes.Contains(data, old))
+		data = bytes.ReplaceAll(data, old, newValue)
+	}
+	replace("IPM.Appointment", "IPM.Note.Custom")
+	replace("\x01\nUpd", "\x01\n\xe4pd")
+	path := filepath.Join(t.TempDir(), "mail.pst")
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	summary, err := ImportPst(t.Context(), st, path, PstImportOptions{Identifier: "user@example.com", NoResume: true})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), summary.MessagesAdded)
+	assert.Zero(t, summary.Errors)
+	assert.Empty(t, summary.NotImported)
+
+	var id int64
+	var subject, body, html string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `
+        SELECT m.id,m.subject,mb.body_text,mb.body_html FROM messages m
+        JOIN message_bodies mb ON mb.message_id=m.id
+        JOIN message_labels ml ON ml.message_id=m.id
+        JOIN labels l ON l.id=ml.label_id WHERE l.name='Calendar'`).Scan(&id, &subject, &body, &html))
+	assert.Contains(t, subject, "ä")
+	assert.NotEmpty(t, body)
+	assert.NotEmpty(t, html)
+	raw, err := st.GetMessageRawContext(t.Context(), id)
+	require.NoError(t, err)
+	message, err := mail.ReadMessage(bytes.NewReader(raw))
+	require.NoError(t, err)
+	assert.NotEmpty(t, message.Header.Get("From"))
 }
 
 // A cancel that lands after an existing message's header repair commits

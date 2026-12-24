@@ -176,7 +176,7 @@ func walkFoldersRecursive(folder *pstlib.Folder, parentPath string, fn WalkFolde
 		return nil
 	}
 
-	// Some PST variants (e.g. 32-bit) can fail to read sub-folder
+	// Some PST variants can fail to read sub-folder
 	// metadata; report it and keep walking the folders that read.
 	subFolders, rowErrs, err := readSubFolders(folder)
 	if skipped != nil {
@@ -235,7 +235,7 @@ func decodeSubFolder(file *pstlib.File, table *pstlib.TableContext, row []pstlib
 		}
 		switch property.ID {
 		case 12289:
-			folder.Name, err = reader.GetString()
+			folder.Name, err = readText(reader, 0)
 		case 26610:
 			var id int32
 			id, err = reader.GetInteger32()
@@ -358,6 +358,11 @@ func ReadAttachments(msg *pstlib.Message, maxBytes int64) ([]AttachmentEntry, er
 		att, err := msg.GetAttachment(i)
 		if err != nil {
 			return nil, nil, err //nolint:wrapcheck // collectAttachments wraps the error with the attachment index.
+		}
+		if msg.File.FormatType == pstlib.FormatTypeANSI {
+			if err := hydrateString8(&att.Attachment, att.PropertyContext, att.LocalDescriptors, readCodepage(msg, propIDMessageCodepage)); err != nil {
+				return nil, nil, err
+			}
 		}
 		return &att.Attachment, att, nil
 	}, maxBytes)
