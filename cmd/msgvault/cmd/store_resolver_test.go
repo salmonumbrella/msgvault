@@ -548,9 +548,9 @@ func TestOpenHTTPStoreRunningDaemonLogFlags(t *testing.T) {
 	const remoteWarning = "msgvault: the running daemon keeps the log settings it started with. To change them, set [log] in the config file on the daemon's host and restart the daemon there.\n"
 	health := func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{
 			"status": "ok", "api_schema_version": api.APISchemaVersion,
-		})
+		}))
 	}
 	for _, tt := range []struct {
 		kind     HTTPStoreKind
