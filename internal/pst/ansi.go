@@ -102,23 +102,34 @@ func (it *ansiIterator) Next() bool {
 	}
 	row := it.table.Properties[0]
 	it.table.Properties = it.table.Properties[1:]
+	id, err := it.messageID(row)
+	if err != nil {
+		it.err = err
+		return false
+	}
+	it.current, err = it.file.loadANSIMessage(id)
+	if err != nil {
+		it.current = &pstlib.Message{Identifier: id, Properties: failedMessage{err}}
+	}
+	return true
+}
+
+// Carry a per-message failure through go-pst's msgp.Decodable field.
+type failedMessage struct{ err error }
+
+func (m failedMessage) DecodeMsg(*msgp.Reader) error { return m.err }
+
+func (it *ansiIterator) messageID(row []pstlib.Property) (pstlib.Identifier, error) {
 	// GetMessageTableContext requests only PidTagLtpRowId.
 	if len(row) != 1 {
-		it.err = fmt.Errorf("expected one message identifier, got %d", len(row))
-		return false
+		return 0, fmt.Errorf("expected one message identifier, got %d", len(row))
 	}
 	r, err := it.table.GetPropertyReader(row[0])
 	if err != nil {
-		it.err = err
-		return false
+		return 0, err
 	}
 	id, err := r.GetInteger32()
-	if err != nil {
-		it.err = err
-		return false
-	}
-	it.current, it.err = it.file.loadANSIMessage(pstlib.Identifier(id))
-	return it.err == nil
+	return pstlib.Identifier(id), err
 }
 
 // ANSI folders have no code page. Use the first supported one recorded by a message
@@ -197,12 +208,9 @@ func (f *File) loadANSIMessage(id pstlib.Identifier) (*pstlib.Message, error) {
 	}
 	msg := &pstlib.Message{File: file, Identifier: id, PropertyContext: pc, LocalDescriptors: descriptors}
 	cp := f.ansiMessageCodepage(msg)
-	r, err := pc.GetPropertyReader(0x001a, descriptors)
-	if err == nil {
-		class, err := readText(r, cp)
-		if err != nil {
-			return nil, fmt.Errorf("read message class: %w", err)
-		}
+	if r, err := pc.GetPropertyReader(0x001a, descriptors); err == nil {
+		// Like go-pst, assume mail when the class is unreadable.
+		class, _ := readText(r, cp)
 		// Match the non-mail classes in go-pst's GetMessage.
 		switch class {
 		case "IPM.Appointment", "IPM.Schedule.Meeting", "IPM.Schedule.Meeting.Request",
@@ -210,8 +218,6 @@ func (f *File) loadANSIMessage(id pstlib.Identifier) (*pstlib.Message, error) {
 			"IPM.AbchPerson", "IPM.Task", "IPM.Activity", "IPM.Post.Rss", "IPM.DistList":
 			return msg, nil
 		}
-	} else if !eris.Is(err, pstlib.ErrPropertyNotFound) && !eris.Is(err, pstlib.ErrPropertyNoData) {
-		return nil, fmt.Errorf("open message class: %w", err)
 	}
 	msg.Properties = &properties.Message{}
 	if err := withoutString8(*pc).Populate(msg.Properties, descriptors); err != nil {

@@ -472,9 +472,18 @@ func TestImportPst_32BitMail(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, data, 0600))
 	check32BitMail(t, path)
 
+	// An Integer32 message class should fall back to mail.
+	replace("\x1a\x00\x1e\x00", "\x1a\x00\x03\x00")
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	check32BitMail(t, path)
 	// Point the message’s String8 HTML at a missing local descriptor.
 	replace("\x13\x10\x1e\x00\x5f\x80\x00\x00", "\x13\x10\x1e\x00\x5f\xff\xff\x00")
 	require.NoError(t, os.WriteFile(path, data, 0600))
+	check32BitHTMLFailure(t, path)
+}
+
+func check32BitHTMLFailure(t *testing.T, path string) {
+	t.Helper()
 	f, err := pstreader.Open(path)
 	require.NoError(t, err)
 	defer func() { _ = f.Close() }()

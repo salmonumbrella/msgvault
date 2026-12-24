@@ -2,6 +2,7 @@ package pst
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -267,19 +268,15 @@ var ErrNotEmail = errors.New("not an email message")
 // and combined body bytes are bounded by maxBodyBytes. Metadata fields are
 // populated before reading HTML so callers can report omissions on error.
 func ExtractMessage(msg *pstlib.Message, folderPath string, maxBodyBytes int64) (*MessageEntry, error) {
+	if failure, ok := msg.Properties.(failedMessage); ok {
+		return &MessageEntry{EntryID: fmt.Sprintf("%d", msg.Identifier), FolderPath: folderPath}, failure.err
+	}
 	props, ok := msg.Properties.(*properties.Message)
 	if !ok {
 		return nil, ErrNotEmail
 	}
 
-	subject := props.GetSubject()
-	if subject == "" {
-		subject = props.GetNormalizedSubject()
-	}
-	if subject == "" {
-		subject = props.GetInternetSubject()
-	}
-
+	subject := cmp.Or(props.GetSubject(), props.GetNormalizedSubject(), props.GetInternetSubject())
 	senderEmail := props.GetSenderEmailAddress()
 	// Exchange Distinguished Names start with /O= — try to resolve to SMTP.
 	if isExchangeDN(senderEmail) {
