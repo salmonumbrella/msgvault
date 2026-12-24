@@ -1536,6 +1536,49 @@ func TestImportKeepsConversationAfterChatRename(t *testing.T) {
 func TestImportKeepsServiceChatsApart(t *testing.T) {
 	ctx := t.Context()
 
+	t.Run("live older chat and new any chat", func(t *testing.T) {
+		f := newChatFixture(t)
+		f.addChatMessage(t, 1)
+		_, err := f.chat.ExecContext(ctx, `
+			INSERT INTO chat (guid) VALUES ('iMessage;-;+15550100001');
+			INSERT INTO chat_message_join VALUES (1,1)`)
+		require.NoError(t, err)
+		f.importChat(t, f.client(t))
+
+		f.addChatMessage(t, 2)
+		_, err = f.chat.ExecContext(ctx, `
+			INSERT INTO chat (guid) VALUES ('any;-;+15550100001');
+			INSERT INTO chat_message_join VALUES (2,2)`)
+		require.NoError(t, err)
+		for i := range 2 {
+			f.importChat(t, f.client(t))
+			assert.NotEqual(t, f.conversationForMessage(t, "1"), f.conversationForMessage(t, "2"), "reimport %d", i+1)
+		}
+	})
+
+	t.Run("renamed chat with no archived messages left in chat.db", func(t *testing.T) {
+		f := newChatFixture(t)
+		f.addChatMessage(t, 1)
+		// Keep an unrelated message so the importer can verify the source database.
+		f.addChatMessage(t, 2)
+		_, err := f.chat.ExecContext(ctx, `
+			INSERT INTO chat (guid) VALUES ('iMessage;-;+15550100001'), ('iMessage;-;+15550100002');
+			INSERT INTO chat_message_join VALUES (1,1), (2,2)`)
+		require.NoError(t, err)
+		f.importChat(t, f.client(t))
+		original := f.conversationForMessage(t, "1")
+
+		_, err = f.chat.ExecContext(ctx, `
+			DELETE FROM chat_message_join WHERE chat_id = 1;
+			DELETE FROM message WHERE ROWID = 1;
+			UPDATE chat SET guid = 'any;-;+15550100001' WHERE ROWID = 1;
+			INSERT INTO chat_message_join VALUES (1,3)`)
+		require.NoError(t, err)
+		f.addChatMessage(t, 3)
+		f.importChat(t, f.client(t))
+		assert.Equal(t, original, f.conversationForMessage(t, "3"))
+	})
+
 	t.Run("merged direct chats", func(t *testing.T) {
 		f := newChatFixture(t)
 		_, err := f.chat.ExecContext(ctx, `

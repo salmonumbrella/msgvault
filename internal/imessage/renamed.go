@@ -46,6 +46,25 @@ func (c *Client) conversationKey(ctx context.Context, s *store.Store, sourceID i
 	return chat.current, nil
 }
 
+// goneChatConversation returns the conversation archived under key if chat.db no longer has that chat.
+func (c *Client) goneChatConversation(ctx context.Context, s *store.Store, sourceID int64, key string) (int64, bool, error) {
+	if !c.archivedChats[key] {
+		return 0, false, nil
+	}
+	var live bool
+	if err := c.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM chat WHERE guid = ?)`, key).Scan(&live); err != nil {
+		return 0, false, fmt.Errorf("check live chat: %w", err)
+	}
+	if live {
+		return 0, false, nil
+	}
+	id, ok, err := s.LookupConversationIDContext(ctx, sourceID, key)
+	if err != nil {
+		return 0, false, fmt.Errorf("look up conversation: %w", err)
+	}
+	return id, ok, nil
+}
+
 // resolveRenamedChat finds the older IDs of a chat whose service prefix macOS 26 replaced with "any".
 func (c *Client) resolveRenamedChat(ctx context.Context, s *store.Store, sourceID, chatROWID int64, guid string) (renamedChat, error) {
 	chat := renamedChat{current: guid, older: map[int64]string{}}
@@ -55,12 +74,12 @@ func (c *Client) resolveRenamedChat(ctx context.Context, s *store.Store, sourceI
 	}
 	for _, prefix := range []string{"iMessage;", "SMS;", "RCS;"} {
 		key := prefix + suffix
-		if !c.archivedChats[key] {
-			continue
-		}
-		id, _, err := s.LookupConversationIDContext(ctx, sourceID, key)
+		id, ok, err := c.goneChatConversation(ctx, s, sourceID, key)
 		if err != nil {
-			return chat, fmt.Errorf("look up conversation: %w", err)
+			return chat, err
+		}
+		if !ok {
+			continue
 		}
 		if len(chat.older) == 0 {
 			chat.current = key
