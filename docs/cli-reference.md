@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -7126,25 +7126,9 @@ daemon's search and preflight checks before staging, while ID mode sends
 `message_ids` directly to the daemon. Staging never deletes messages from a
 provider.
 
-A query can match up to 100,000 items, including items that staging skips.
-Above that limit, `stage-delete` stages nothing, even if fewer messages are
-eligible. Split the search by date and preview each part separately:
-
-```bash
-msgvault stage-delete 'from:newsletter@example.com before:2024-01-01' --dry-run
-msgvault stage-delete 'from:newsletter@example.com after:2024-01-01' --dry-run
-```
-
-If the search contains `|` (OR), add the date on every side of each `|`.
-Messages with no date match neither part.
-
-If a side already has a date filter, adding another can replace it and stage
-messages your original search left out. Before you run each part, check every
-side:
-
-- If it has two `before:` or `older_than:` filters, keep only the earlier date.
-- If it has two `after:` or `newer_than:` filters, keep only the later date.
-- Leave filters that start with `-`, such as `-before:`, unchanged.
+If a query matches more than 100,000 items, `stage-delete` stages nothing. See
+[Split a large search](usage/deletion.md#split-a-large-search) to stage it in
+parts by date.
 
 In query mode, staging refuses to run while the daemon is verifying or
 rebuilding its full-text search index, or while the analytical cache is

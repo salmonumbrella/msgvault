@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: Deleting Email
 description: Stage messages for deletion, review manifests, and delete mail from Gmail, IMAP, or Microsoft Graph mail.
 ---
@@ -30,26 +30,6 @@ msgvault stage-delete 'from:newsletter@example.com before:2024-01-01'
 msgvault show-deletion BATCH_ID
 ```
 
-A query can match up to 100,000 items, including items that staging skips.
-Above that limit, `stage-delete` stages nothing, even if fewer messages are
-eligible. Split the search by date and preview each part separately:
-
-```bash
-msgvault stage-delete 'from:newsletter@example.com before:2024-01-01' --dry-run
-msgvault stage-delete 'from:newsletter@example.com after:2024-01-01' --dry-run
-```
-
-If the search contains `|` (OR), add the date on every side of each `|`.
-Messages with no date match neither part.
-
-If a side already has a date filter, adding another can replace it and stage
-messages your original search left out. Before you run each part, check every
-side:
-
-- If it has two `before:` or `older_than:` filters, keep only the earlier date.
-- If it has two `after:` or `newer_than:` filters, keep only the later date.
-- Leave filters that start with `-`, such as `-before:`, unchanged.
-
 CLI query staging uses the same search language as `msgvault search` and matches active messages only. If a query hits items that this staging path cannot delete, such as chats, meetings, or mail from IMAP or file imports, msgvault reports and skips them. The remaining targets must belong to one source. When several accounts match, narrow the query with `--source-id`:
 
 ```bash
@@ -70,6 +50,28 @@ msgvault stage-delete --ids 123,456,789
 `--ids` accepts positive internal message IDs, not Gmail provider IDs, and cannot be combined with a query or `--source-id`. Missing, source-deleted, and unsupported targets are skipped and reported. Staging by explicit ID works without a ready analytical or full-text cache, while query staging waits for a complete search index.
 
 Both CLI staging paths resolve Gmail and Microsoft Graph mail targets. Graph mail accounts are the ones added with `add-o365 --graph`. Creating a manifest never executes it.
+
+### Split a large search
+
+A query can match up to 100,000 items, including items that staging skips.
+Above that limit, `stage-delete` stages nothing, even if fewer messages are
+eligible. Split the search by date and preview each part separately:
+
+```bash
+msgvault stage-delete 'from:newsletter@example.com before:2024-01-01' --dry-run
+msgvault stage-delete 'from:newsletter@example.com after:2024-01-01' --dry-run
+```
+
+If the search contains `|` (OR), add the date on every side of each `|`.
+Messages with no date match neither part.
+
+If a side already has a date filter, adding another can replace it and stage
+messages your original search left out. Before you run each part, check every
+side:
+
+- If it has two `before:` or `older_than:` filters, keep only the earlier date.
+- If it has two `after:` or `newer_than:` filters, keep only the later date.
+- Leave filters that start with `-`, such as `-before:`, unchanged.
 
 ## Stage in the Web UI
 
