@@ -224,10 +224,13 @@ by the message it arrived on, `--message` alone also finds issues that quote
 its attachments, while `--attachment` narrows the lookup to one file. Calendar
 events are archived as messages; cite and find them by their message ID.
 
-The lookup returns up to 10 issues, oldest first, and warns when the list may
-be incomplete. The CLI writes result rows to stdout and the truncation notice
-to stderr. Pass `--json` to get a response with `issues` and `truncated`
-fields. HTTP clients call
+The lookup returns up to 10 issues, oldest first, plus any others filed from the
+message's [loops](open-loops.md#file-a-loop-in-kata), and warns when the list
+may be incomplete. After an email moves to another IMAP folder, lookup still
+finds issues filed from its loops, but not those filed another way before the
+move. The CLI writes result rows to stdout and the truncation notice to stderr.
+Pass `--json` to get a response with `issues` and `truncated` fields. HTTP
+clients call
 `GET /api/v1/integrations/kata/issues?message_id=42&attachment_id=7`, and MCP
 clients call `find_kata_issues`, which needs no write flag.
 
