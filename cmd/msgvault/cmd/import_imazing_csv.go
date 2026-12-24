@@ -59,10 +59,7 @@ The input can be the export root containing csv/ and attachments/, or the csv/
 directory itself. --me identifies your phone number or email address. Offset-free
 message dates use --timezone. On Unix, an omitted --timezone resolves the local
 IANA zone; Windows has no dependable local IANA zone, so --timezone is required
-there.
-
-Reactions come from the Reactions column. Import an export again to add them to
-messages already archived; importing again never removes saved reactions.`,
+there.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if opts.Timezone == "" {

@@ -42,11 +42,7 @@ func parseReactions(cell string, loc *time.Location) ([]reaction, int) {
 			skipped++
 			continue
 		}
-		r := reaction{name: strings.TrimSpace(parts[1]), kind: "emoji", value: strings.TrimSpace(parts[2]), at: at}
-		if r.value == "" {
-			skipped++
-			continue
-		}
+		r := reaction{name: parts[1], kind: "emoji", value: parts[2], at: at}
 		if r.value == "a sticker" {
 			r.kind, r.value = "sticker", "sticker"
 		}
