@@ -554,7 +554,12 @@ func TestImportApplePushNameFallbacks(t *testing.T) {
 
 	silent, _, err := st.ParticipantByIdentifierContext(t.Context(), "whatsapp", "666666666666666@lid")
 	need.NoError(err)
-	check.Zero(silent)
+	need.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(
+		`SELECT display_name FROM participants WHERE id = ?`), silent).Scan(&name))
+	check.Equal("Silent Member", name)
+	unnamed, _, err := st.ParticipantByIdentifierContext(t.Context(), "whatsapp", "555555555555555@lid")
+	need.NoError(err)
+	check.Zero(unnamed)
 }
 
 func TestImportApplePushNameErrors(t *testing.T) {
@@ -779,7 +784,8 @@ func createApplePushNameFallbackFixture(t *testing.T) string {
 			(12, 2, '15555550106@s.whatsapp.net', '', '', 0),
 			(13, 5, '15555550107@s.whatsapp.net', '', '', 0),
 			(14, 2, '777777777777777@lid', '', '', 0),
-			(15, 2, '666666666666666@lid', 'Silent Member', '', 0);
+			(15, 2, '666666666666666@lid', 'Silent Member', '', 0),
+			(16, 2, '555555555555555@lid', '', '', 0);
 		INSERT INTO ZWAMESSAGE VALUES
 			(11, 2, 14, 'push-member', 0, 700000011, 'group reply', 0, '120363000000000000@g.us');
 		CREATE TABLE ZWAPROFILEPUSHNAME (
@@ -863,16 +869,8 @@ func TestAppleNamesRetainExactSourceProvenanceAfterColdBeeperSighting(t *testing
 	// source evidence even when no messages have changed.
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`DELETE FROM participant_contact_observations WHERE source_id=?`), summary.SourceID)
 	requirements.NoError(err)
-	var cursor string
-	requirements.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT sync_cursor FROM sources WHERE id=?`), summary.SourceID).Scan(&cursor))
-	var state appleChatMarkerState
-	require.NoError(t, json.Unmarshal([]byte(cursor), &state))
-	state.Version = 2 // the last marker layout released before names carried their source
-	legacyCursor, err := json.Marshal(state)
-	requirements.NoError(err)
-	cursor = string(legacyCursor)
-	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE sources SET sync_cursor=? WHERE id=?`), cursor, summary.SourceID)
-	requirements.NoError(err)
+	// Version 2 was the last marker layout released before names carried their source.
+	setAppleMarkerVersion(t, st, summary.SourceID, 2)
 	_, err = imp.Import(t.Context(), path, appleTestOptions())
 	require.NoError(t, err)
 	check()
@@ -929,12 +927,16 @@ func TestImportAppleUnmappedLIDSenders(t *testing.T) {
 			assert.NotZero(t, id)
 			assert.False(t, hasPhone)
 			var messageID int64
+			var role string
 			require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`
-				SELECT m.id FROM messages m
+				SELECT m.id, cp.role FROM messages m
 				JOIN participants p ON p.id = m.sender_id
 				JOIN conversation_participants cp ON cp.conversation_id = m.conversation_id AND cp.participant_id = p.id
 				WHERE m.source_message_id = ? AND p.id = ? AND p.display_name = ?`),
-				tc.message, id, tc.name).Scan(&messageID))
+				tc.message, id, tc.name).Scan(&messageID, &role))
+			if tc.message == "group-in" {
+				assert.Equal(t, "admin", role)
+			}
 			results, _, err := st.SearchMessagesQuery(search.Parse(`from:"`+tc.name+`"`), 0, 50)
 			require.NoError(t, err)
 			require.Len(t, results, 1)
