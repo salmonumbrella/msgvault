@@ -37,7 +37,7 @@ type APIError struct {
 	Code       string
 	Message    string
 
-	// Cache errors carry the readiness and engine from the same request.
+	// CacheReadiness comes from the response body and AnalyticsEngine from the header.
 	CacheReadiness  string
 	AnalyticsEngine string
 }
@@ -382,7 +382,7 @@ func responseError(
 	}
 	if !expected {
 		failure := decodeErrorBody(meta.Status, meta.Body)
-		if apiErr, ok := errors.AsType[*APIError](failure); ok && apiErr.Code == "analytical_cache_unavailable" {
+		if apiErr, ok := errors.AsType[*APIError](failure); ok {
 			apiErr.AnalyticsEngine = meta.Header.Get("X-Msgvault-Analytics-Engine")
 		}
 		return failure
@@ -432,12 +432,10 @@ func responseMetadata(resp any) (responseInfo, bool) {
 		Status: int(status.Int()),
 		Body:   body.Bytes(),
 	}
-	if info.Status == http.StatusServiceUnavailable {
-		field := v.FieldByName("HTTPResponse")
-		if field.IsValid() {
-			if raw, _ := reflect.TypeAssert[*http.Response](field); raw != nil { //nolint:bodyclose // ExecuteRequest already closed the body. Only the headers are needed.
-				info.Header = raw.Header
-			}
+	field := v.FieldByName("HTTPResponse")
+	if field.IsValid() {
+		if raw, _ := reflect.TypeAssert[*http.Response](field); raw != nil { //nolint:bodyclose // ExecuteRequest already closed the body. Only the headers are needed.
+			info.Header = raw.Header
 		}
 	}
 	json200 := v.FieldByName("JSON200")
