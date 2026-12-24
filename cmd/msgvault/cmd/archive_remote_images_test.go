@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
@@ -33,6 +34,56 @@ func TestArchiveRemoteImagesRequiresTrackingConsentBeforeDispatch(t *testing.T) 
 	require.NoError(command.Flags().Set("allow-tracking", "true"))
 	require.NoError(command.Flags().Set("limit", "-1"))
 	require.ErrorContains(command.RunE(command, nil), "limit")
+}
+
+func TestArchiveRemoteImagesSourceID(t *testing.T) {
+	cfg := lifecycleTestConfig(t.TempDir())
+	ctx := withStoreResolverConfig(t, cfg)
+	markDaemonCLISubprocessForTest(t)
+	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+	mail, _, err := testutil.CreateIndexedSourceMessage(ctx, st, "user@example.com", "first", "First", "")
+	require.NoError(t, err)
+	_, _, err = testutil.CreateIndexedSourceMessage(ctx, st, "other@example.com", "second", "Second", "")
+	require.NoError(t, err)
+	chat, err := st.GetOrCreateSource("slack", "workspace")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversation(ctx, chat.ID, "thread", "Chat")
+	require.NoError(t, err)
+	_, err = st.PersistMessage(&store.MessagePersistData{
+		Message: &store.Message{SourceID: chat.ID, SourceMessageID: "chat", ConversationID: conv, MessageType: "slack"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, st.Close())
+
+	for _, tc := range []struct {
+		id                  int64
+		wantErr, wantOutput string
+	}{
+		{-1, "source ID and limit must not be negative", ""},
+		{0, "", "Messages: 2\n"},
+		{999, "source 999: source not found", ""},
+		{chat.ID, "", fmt.Sprintf("Source %d has no email messages to scan.", chat.ID)},
+		{mail.ID, "", "Messages: 1\n"},
+	} {
+		t.Run(strconv.FormatInt(tc.id, 10), func(t *testing.T) {
+			var out bytes.Buffer
+			command := newArchiveRemoteImagesCmd()
+			command.SetOut(&out)
+			command.SetErr(io.Discard)
+			command.SetArgs([]string{"--allow-tracking", "--source-id", strconv.FormatInt(tc.id, 10)})
+			err := command.ExecuteContext(ctx)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				assert.NotContains(t, out.String(), "Messages:")
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, out.String(), tc.wantOutput)
+			if tc.id != chat.ID {
+				assert.NotContains(t, out.String(), "has no email messages")
+			}
+		})
+	}
 }
 
 func TestArchivedRemoteImagesThroughDaemonAdapter(t *testing.T) {
