@@ -300,10 +300,10 @@ var organizationMergeCmd = &cobra.Command{Use: "merge <survivor-id> <losing-id>"
 	if org.Kind != "other" && org.Kind != resp.JSON200.Kind {
 		fmt.Fprintf(&details, "Kind: %s\n", org.Kind)
 	}
-	if org.PrimaryDomain != nil && *org.PrimaryDomain != "" {
+	if org.PrimaryDomain != nil {
 		fmt.Fprintf(&details, "Primary domain: %s\n", *org.PrimaryDomain)
 	}
-	if org.Description != nil && *org.Description != "" {
+	if org.Description != nil {
 		fmt.Fprintf(&details, "Description: %s\n", textutil.SanitizeTerminal(*org.Description))
 	}
 	writeCLIOrganizationRows(&details, loser.JSON200, false)
