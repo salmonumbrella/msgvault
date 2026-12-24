@@ -2074,9 +2074,11 @@ func TestTimelineRepeatWindows(t *testing.T) {
 			assert.Equal(t, "2023-05-04", tl.Window.From)
 			data, err := json.Marshal(tl)
 			require.NoError(t, err)
+			see := fmt.Sprintf("msgvault timeline --with participant:%d --from YYYY-MM-DD --to YYYY-MM-DD", id)
 			for _, reason := range []string{"only the last 12 months of a repeating meeting are checked", "repeats more than 30 days ahead are not checked"} {
-				assert.Contains(t, string(data), `"section":"meetings","reason":"`+reason+`"`)
-				assert.Contains(t, timeline.Markdown(tl), "- meetings: "+reason+" → msgvault timeline --with participant:")
+				reason += ". Use up to 31 days at a time"
+				assert.Contains(t, string(data), `"section":"meetings","reason":"`+reason+`","see":"`+see+`"`)
+				assert.Contains(t, timeline.Markdown(tl), "- meetings: "+reason+" → "+see)
 			}
 		})
 	}

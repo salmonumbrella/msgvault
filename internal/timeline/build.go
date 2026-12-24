@@ -224,6 +224,9 @@ func resolveDateWindow(req Request, loc *time.Location, now time.Time) (string, 
 }
 
 func (out *Timeline) cut(item LeftOut) {
+	if strings.HasPrefix(item.See, "msgvault timeline --with ") {
+		item.Reason += fmt.Sprintf(". Use up to %d days at a time", MaxDays)
+	}
 	out.Truncated = true
 	if !slices.Contains(out.LeftOut, item) {
 		out.LeftOut = append(out.LeftOut, item)
