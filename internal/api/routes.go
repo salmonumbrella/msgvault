@@ -1004,6 +1004,7 @@ func rawRouteParameters(operationID string) []*huma.Param {
 			queryStringParam("source_message_id", "Provider ID of a message in the conversation", false),
 			queryStringParam("thread_id", "Provider conversation ID", false),
 			queryStringParam("account", "Source identifier that narrows the lookup", false),
+			queryIntegerParam("conversation_id", "Internal conversation ID of a chat; lists and counts its chat messages only"),
 			queryBooleanParam("all", "Return fixed membership for the entire conversation; cannot be combined with limit or offset"),
 			queryIntegerParam(limitParam, "Messages per page (default 100, max 500)"),
 			queryIntegerParam("offset", "Messages to skip"),

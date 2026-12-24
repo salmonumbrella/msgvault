@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -18,7 +18,7 @@ explains their defaults. Flags a parent command defines, such as
 |---|---|
 | Add and sync a source | [Choose a source](guides/sources.md), [sync](#sync), [sync-full](#sync-full), [source feeds add](#source-feeds-add) |
 | Import local exports | [import ics](#import-ics), [import eml](#import-eml), [import mbox](#import-mbox), [import maildir](#import-maildir), [import emlx](#import-emlx), [import pst](#import-pst), [import slackdump](#import-slackdump), [import telegram](#import-telegram), [import google-chat](#import-google-chat), [import instagram](#import-instagram), [import signal-export](#import-signal-export), [import reddit](#import-reddit), [import discord-package](#import-discord-package), [import linkedin](#import-linkedin), [import tiktok](#import-tiktok), [import x](#import-x), [import line](#import-line), [import weechat](#import-weechat), [import imazing-csv](#import-imazing-csv), [import messages](#import-messages), [text imports](usage/text-messages.md) |
-| Search and browse | [search](#search), [timeline](#timeline), [chat find](#find-chat), [tui](#tui), [show](#show-message), [thread show](#show-thread), [media search](#media-search), [embeddings](#embeddings), [multimodal](#multimodal), [eval](#eval) |
+| Search and browse | [search](#search), [timeline](#timeline), [chat list](#chat-list), [chat find](#find-chat), [tui](#tui), [show](#show-message), [thread show](#show-thread), [media search](#media-search), [embeddings](#embeddings), [multimodal](#multimodal), [eval](#eval) |
 | Check search representations | [doctor fts](#doctor-fts) |
 | Maintain people and contacts | [loops](#loops), [person](#person), [people guide](usage/people.md), [CardDAV](usage/people-carddav.md) |
 | Archive or restore a Gmail message or Beeper chat | [archive and unarchive](#archive-and-unarchive) |
@@ -144,7 +144,7 @@ at the root:
 | `diagnose <target>` | `diagnose acquisition`, `diagnose gmail-inventory` |
 | `repair <target>` | `repair dates`, `repair derived`, `repair encoding`, `repair identity`, `repair labels`, `repair list-ids`, `repair message`, `repair senders`, `repair attachment-roles` |
 | `fts rebuild` | Rebuild the full-text search index |
-| `show`, `thread show`, `chat find`, `domain list`, `label list`, `sender list`, `message tags`, `message send` | Direct read and message actions (`show` accepts alias `get`; `search` accepts alias `find`) |
+| `show`, `thread show`, `chat list`, `chat find`, `domain list`, `label list`, `sender list`, `message tags`, `message send` | Direct read and message actions (`show` accepts alias `get`; `search` accepts alias `find`) |
 
 Gmail, IMAP, and Microsoft mail continue to sync with `msgvault sync` and
 `msgvault sync-full`. `msgvault sync full` still syncs an account named `full`.
@@ -3931,6 +3931,55 @@ select that host's local archive.
 
 ---
 
+## chat list
+
+In newer `main` builds, list your chats by latest activity, newest first,
+without knowing a name or title.
+
+```bash
+msgvault chat list
+msgvault chat list --limit 20 --offset 20 --json
+msgvault thread show --conversation 41
+```
+
+The last command opens a listed chat by the number in its `ID` column. See
+[show-thread](#show-thread) for how it reads.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--limit`, `-n` | 50 | Maximum chats, from 1 to 500 |
+| `--offset` | 0 | Skip this many chats |
+| `--json` | false | Return one page as JSON |
+
+A chat here is a conversation from a messaging source, such as iMessage,
+WhatsApp, or Slack: the same list the TUI's Texts mode shows. Email is not
+included. Messages imported through the API with type `chat` or `text`
+do not count, even in a chat conversation.
+
+The table shows each chat's ID, last message time, title, latest message preview,
+source, and message count. Titles and previews shorten to fit a terminal and
+stay whole when piped. Some direct chats, including those imported from
+WhatsApp databases, have no stored title. A missing title or date shows as `-`.
+The DuckDB cache leaves out undated messages, so only SQLite lists a chat with
+no dated message. When more chats exist, stderr prints
+`More chats: use --offset N`. An empty page prints `No chats found.`
+
+JSON output has `data`, `returned`, `offset`, and `has_more`, with no total.
+Each chat in `data` has `conversation_id`, `title`, `source_type`,
+`message_count`, `last_message_at` (omitted when undated), and `last_preview`.
+
+Limits:
+
+- The list comes from the analytics cache, so it can trail the live archive
+  until the cache rebuilds. A listed chat whose messages have since gone answers
+  `no such chat` when you open it.
+- Chats set to `cold` are left out. See
+  [conversation archive tiers](configuration.md#conversation-archive-tiers).
+- It needs the owner's credentials and a SQLite archive. Agent tokens and
+  read-only remote keys cannot use it.
+
+---
+
 ## find-chat
 
 Find archived chats when a person's name differs across networks.
@@ -6872,11 +6921,20 @@ HTML writes refresh the flag automatically.
 ## show-thread
 
 Read a conversation in chronological order with quoted reply history stripped,
-using any message ID in the conversation as the anchor.
+using any message ID in the conversation as the anchor. In newer `main` builds,
+you can open a chat by its conversation ID instead.
 
 ```bash
 msgvault show-thread <message-id> [--limit N] [--offset N] [--json] [--strip-quoted=false]
+msgvault show-thread --conversation <conversation-id> [--limit N] [--offset N] [--json] [--strip-quoted=false]
 ```
+
+`--conversation` takes the ID from [`chat list`](#chat-list). Give either a
+message ID or `--conversation`, not both. The flag opens chats only, not email,
+and reads the live archive. Besides the owner, agent tokens with `message.read`
+and read-only remote keys can use it; an agent token opens only chats within its
+accounts and senders. An ID with no chat messages that the caller may read exits
+with code 4 and `no such chat`.
 
 Pages default to 100 messages (up to 500), ordered by timestamp instant and ID
 with undated messages last. SQLite compares instants to the millisecond and
@@ -6888,7 +6946,10 @@ selected daemon and returns an upgrade error against unsupported older daemons.
 A positive numeric argument checks internal message IDs first and falls back to
 a provider ID if no internal match exists; ambiguous provider IDs require an
 internal message ID from `search` output. An offset past the end of the thread
-returns an empty page. JSON output includes `conversation_id`, `total`,
+returns an empty page. To read a thread's last page, pass
+`--offset max(0, total − limit)`, using the total that both text and JSON output
+report. Undated messages sort last, so that page may not hold the latest dated
+ones. JSON output includes `conversation_id`, `total`,
 `offset`, `has_more`, and `messages` with cleaned `body_text`. Text and JSON
 share the same `--strip-quoted` behavior; pass `--strip-quoted=false` to keep
 quoted text and signatures. On newer `main` builds, text output replaces

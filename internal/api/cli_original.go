@@ -89,6 +89,12 @@ func (s *Server) handleCLIMessageThread(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	conversationID, present, err := queryInt64(r, "conversation_id")
+	if err != nil || (present && conversationID <= 0) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "query parameter \"conversation_id\" must be a positive integer")
+		return
+	}
+	q.ConversationID = conversationID
 	if s.remoteClientRequest(r) {
 		q.MaxMembers = query.ThreadMaxLimit
 	}

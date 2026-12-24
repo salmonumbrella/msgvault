@@ -385,6 +385,7 @@ func (e *SQLiteEngine) sqliteTextSnapshotQuery(scope TextSnapshotScope) (string,
 	}
 	orderBy += " " + sqliteDirection(scope.Filter.SortDirection) + ", c.id DESC"
 	args = append(slices.Clone(args), args...)
+	sentAt := e.dialect.DateOrderExpression("m.sent_at")
 	return fmt.Sprintf(`
 		SELECT
 			c.id,
@@ -392,12 +393,12 @@ func (e *SQLiteEngine) sqliteTextSnapshotQuery(scope TextSnapshotScope) (string,
 			COALESCE(s.source_type, '') AS source_type,
 			COUNT(*) AS message_count,
 			COUNT(DISTINCT COALESCE(m.sender_id, 0)) AS participant_count,
-			COALESCE(CAST(MAX(m.sent_at) AS TEXT), '') AS last_message_at,
+			COALESCE(strftime('%%Y-%%m-%%d %%H:%%M:%%f', MAX(%s)), '') AS last_message_at,
 			COALESCE(
 				(SELECT m.snippet FROM messages m
 				 WHERE m.conversation_id = c.id
 				   AND %s
-				 ORDER BY m.sent_at DESC, m.id DESC LIMIT 1),
+				 ORDER BY %s DESC, m.id DESC LIMIT 1),
 				''
 			) AS last_preview,
 			COALESCE(SUM(m.size_estimate), 0) AS total_size
@@ -407,7 +408,7 @@ func (e *SQLiteEngine) sqliteTextSnapshotQuery(scope TextSnapshotScope) (string,
 		WHERE %s
 		GROUP BY c.id, c.title, s.source_type
 		ORDER BY %s
-	`, where, where, orderBy), args
+	`, sentAt, where, sentAt, where, orderBy), args
 }
 
 // sqliteTimestampLayouts lists the datetime string formats emitted by SQLite

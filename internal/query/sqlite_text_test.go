@@ -521,3 +521,36 @@ func TestSQLiteUnnamedLINEParticipantsAcrossViews(t *testing.T) {
 	require.Len(detail.To, 1)
 	assert.Equal("line-id", detail.To[0].Name)
 }
+
+// A stored time zone offset must not reorder chats or previews.
+func TestSQLiteListConversationsOrdersOffsetTimestampsByInstant(t *testing.T) {
+	t.Parallel()
+	assert, require := assert.New(t), require.New(t)
+	dbtest.SkipIfPostgres(t, "SQLite fixtures require SQLite")
+	tdb := dbtest.NewTestDB(t, "../store/schema.sql")
+	_, err := tdb.DB.ExecContext(t.Context(), `
+		INSERT INTO sources (id, source_type, identifier) VALUES (1, 'imessage', 'archive@example.com');
+		INSERT INTO conversations (id, source_id, source_conversation_id, conversation_type) VALUES
+			(1, 1, 'offset', 'group_chat'),
+			(2, 1, 'utc', 'group_chat'),
+			(3, 1, 'undated', 'group_chat');
+		INSERT INTO messages (id, source_id, conversation_id, source_message_id, message_type, sent_at, snippet) VALUES
+			(1, 1, 1, '1', 'imessage', '2026-03-01 12:00:00+10:00', 'sent at 02:00 UTC'),
+			(2, 1, 1, '2', 'imessage', '2026-03-01 03:00:00', 'sent at 03:00 UTC'),
+			(3, 1, 2, '3', 'imessage', '2026-03-01 04:00:00', 'sent at 04:00 UTC'),
+			(4, 1, 3, '4', 'imessage', '0001-01-01 00:00:00', 'zero-dated'),
+			(5, 1, 3, '5', 'imessage', NULL, 'undated');
+	`)
+	require.NoError(err)
+
+	rows, err := NewSQLiteEngine(tdb.DB).ListConversations(t.Context(), TextFilter{})
+	require.NoError(err)
+	require.Len(rows, 3)
+	assert.Equal(int64(2), rows[0].ConversationID)
+	assert.Equal(int64(1), rows[1].ConversationID)
+	assert.Equal("sent at 03:00 UTC", rows[1].LastPreview)
+	assert.Equal(time.Date(2026, time.March, 1, 3, 0, 0, 0, time.UTC), rows[1].LastMessageAt)
+	// A zero time is undated, so the later ID gives the preview.
+	assert.Equal("undated", rows[2].LastPreview)
+	assert.Zero(rows[2].LastMessageAt)
+}

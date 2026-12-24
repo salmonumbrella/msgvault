@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -235,7 +235,9 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.138.0**.
+it is separate from the binary release version. The current schema is **5.141.0**.
+
+Schema 5.141.0 adds `conversation_id` to `GET /api/v1/cli/message/thread`, which opens a chat by its conversation ID. Messages, `total` and `has_more` cover chat messages only; a conversation with none, an unknown ID, and one outside the caller's accounts or senders all return `404 thread_not_found`. Combining it with `id`, `source_message_id` or `thread_id` returns `400`.
 
 Schema 5.138.0 returns `carddav_resource_ambiguous` with HTTP 409 when a person has more than one card in the address book you publish to.
 

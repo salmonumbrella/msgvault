@@ -51,6 +51,16 @@ func notFoundMessageErr(ref string) error {
 	}
 }
 
+func notFoundChatErr(conversationID int64) error {
+	return &cliError{
+		Kind:     cliNotFoundKind,
+		Code:     "conversation_not_found",
+		Message:  fmt.Sprintf("no such chat: %d", conversationID),
+		Hint:     "find chat IDs with 'msgvault chat list'",
+		ExitCode: 4,
+	}
+}
+
 // inputNotFoundErr reports err as "file not found" when the failed call was
 // reading the selected input path itself; other failures pass through.
 func inputNotFoundErr(path string, err error) error {

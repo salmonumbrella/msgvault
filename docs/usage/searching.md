@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-11-20"
+last_edited: "2026-12-23"
 title: Searching
 description: Find archived messages by words, meaning, account, conversation, or message type.
 ---
@@ -329,6 +329,13 @@ msgvault show-thread 7
 `filename:` matches case-insensitive literal substrings, including `%` and `_`, and searches filenames rather than document contents. Repeating it requires every value to match an attachment on the message.
 
 `show-thread` takes a message ID as the conversation anchor, shows up to 100 archived messages in chronological order, strips quoted history, and reports truncation on stderr. Raise `--limit` up to 500, use `--offset` for later pages, or add `--json` for structured output; see the [CLI reference](../cli-reference.md#show-thread) for the exact contract. The shorter reading view preserves complete URLs and uncertain wrapped headers.
+
+In newer `main` builds, you can also start without a search: list recent chats, then open one by its ID. This covers chats, not email; see [`chat list`](../cli-reference.md#chat-list) for its limits.
+
+```bash
+msgvault chat list
+msgvault thread show --conversation 41
+```
 
 ## Semantic and hybrid search
 

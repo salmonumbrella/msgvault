@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -285,16 +284,26 @@ func TestShowThreadHiddenHTMLText(t *testing.T) {
 }
 
 func TestShowThreadInvalidPaginationShowsUsage(t *testing.T) {
-	for _, args := range [][]string{{"--limit", "0"}, {"--limit", "501"}, {"--offset", "-1"}} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
+	for _, tc := range []struct {
+		name, wantError string
+		args            []string
+	}{
+		{name: "zero limit", args: []string{"1", "--limit", "0"}, wantError: "--limit must be"},
+		{name: "large limit", args: []string{"1", "--limit", "501"}, wantError: "--limit must be"},
+		{name: "negative offset", args: []string{"1", "--offset", "-1"}, wantError: "--offset must be"},
+		{name: "both references", args: []string{"1", "--conversation", "5"}, wantError: "not both"},
+		{name: "no reference", wantError: "give one message ID or --conversation"},
+		{name: "zero conversation", args: []string{"--conversation", "0"}, wantError: "--conversation must be positive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			root := newRootCommand()
 			root.AddCommand(newShowThreadCmd())
-			root.SetArgs(append([]string{"--home", t.TempDir(), "--no-log-file", "--log-level", "error", "show-thread", "1"}, args...))
+			root.SetArgs(append([]string{"--home", t.TempDir(), "--no-log-file", "--log-level", "error", "show-thread"}, tc.args...))
 			var output bytes.Buffer
 			root.SetOut(&output)
 			root.SetErr(&output)
 			err := executeRootContext(t.Context(), root)
-			require.ErrorContains(t, err, args[0]+" must be")
+			require.ErrorContains(t, err, tc.wantError)
 			assert.Equal(t, 2, ExitCode(err))
 			assert.Contains(t, output.String(), "hint:")
 		})

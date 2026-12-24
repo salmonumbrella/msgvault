@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
@@ -329,6 +330,8 @@ func TestListThread(t *testing.T) {
 		require.ErrorIs(t, err, query.ErrInvalidMessageRef)
 		_, err = engine.ListThread(ctx, query.ThreadQuery{ThreadID: "default-thread", ID: third})
 		require.ErrorIs(t, err, query.ErrInvalidMessageRef)
+		_, err = engine.ListThread(ctx, query.ThreadQuery{ThreadID: "default-thread", ConversationID: f.ConvID})
+		require.ErrorIs(t, err, query.ErrInvalidMessageRef)
 	})
 
 	t.Run("thread id in two accounts is ambiguous", func(t *testing.T) {
@@ -541,4 +544,43 @@ func TestListThreadMixedOffsetsBeforePagination(t *testing.T) {
 		ids = append(ids, message.ID)
 	}
 	assert.Equal([]int64{dated, firstInvalid, undated, secondInvalid, zeroTime}, ids)
+}
+
+func TestListThreadByConversationID(t *testing.T) {
+	t.Parallel()
+	checks := assert.New(t)
+	must := require.New(t)
+	ctx := t.Context()
+	f := storetest.New(t)
+	engine := originalEngine(f)
+
+	f.CreateMessage("mail")
+	q := query.ThreadQuery{ConversationID: f.ConvID}
+	_, err := engine.ListThread(ctx, q)
+	must.ErrorIs(err, query.ErrThreadNotFound, "a conversation with only email is not a chat")
+
+	sms := f.NewMessage().WithSourceMessageID("chat").Build()
+	sms.MessageType = "sms"
+	chat, err := f.Store.UpsertMessage(sms)
+	must.NoError(err)
+
+	page, err := engine.ListThread(ctx, q)
+	must.NoError(err)
+	must.Len(page.Messages, 1)
+	checks.Equal(chat, page.Messages[0].ID)
+	checks.Equal(int64(1), page.Total)
+	checks.False(page.HasMore)
+	checks.Equal(f.ConvID, page.ConversationID)
+	checks.Equal("default-thread", page.SourceConversationID)
+
+	_, err = engine.ListThread(sourcescope.WithIncomingSenders(ctx, map[int64][]string{
+		f.Source.ID: {"allowed@example.com"},
+	}), q)
+	must.ErrorIs(err, query.ErrThreadNotFound, "other sender")
+
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind(`UPDATE conversations SET source_conversation_id = NULL WHERE id = ?`), f.ConvID)
+	must.NoError(err)
+	page, err = engine.ListThread(ctx, q)
+	must.NoError(err, "a conversation needs no provider ID to open by its own")
+	checks.Empty(page.SourceConversationID)
 }
