@@ -217,3 +217,159 @@ func TestImportDYI_AnsweredCallReimportUpdatesInPlace(t *testing.T) {
 		})
 	}
 }
+
+func TestImportDYI_MovedChatKeepsConversation(t *testing.T) {
+	for _, positional := range []bool{false, true} {
+		t.Run(fmt.Sprintf("positional=%t", positional), func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			root, dir := messengerThreadDir(t)
+			opts := ImportOptions{Me: Address("Test User").Email, RootDir: root, Format: "json", AttachmentsDir: t.TempDir(), NoResume: true}
+			reimport := func(messages string) {
+				t.Helper()
+				writeMessengerFile(t, dir, messengerJSON(messages))
+				_, err := ImportDYI(t.Context(), st, opts)
+				require.NoError(t, err)
+			}
+			const key = "inbox/alice_TEST"
+			const photo = `{"sender_name":"Alice","timestamp_ms":1600000000000,"photos":[{"uri":"your_activity_across_facebook/messages/%s/alice_TEST/photos/a.jpg"}]}`
+			const second = `,{"sender_name":"Bob","timestamp_ms":1600000001000,"content":"hello"}`
+			const path = "your_activity_across_facebook/messages/archived_threads/alice_TEST/photos/b.jpg"
+			const third = `,{"sender_name":"Bob","timestamp_ms":1600000002000,"photos":[{"uri":"` + path + `"}]}`
+			reimport(fmt.Sprintf(photo, "inbox") + second)
+			if positional {
+				usePositionalKeys(t, st)
+			}
+			firstID, secondID := messageIDAt(t, st, key, 0), messageIDAt(t, st, key, 1)
+			check := func(current, old string) {
+				t.Helper()
+				counts := snapshotRowCounts(t, st)
+				require.Equal(t, 1, counts["conversations"])
+				require.Equal(t, 3, counts["messages"])
+				assert.Equal(t, 2, counts["attachments"])
+				assert.Equal(t, firstID, messageIDAt(t, st, key, 0))
+				assert.Equal(t, secondID, messageIDAt(t, st, key, 1))
+				for name, want := range map[string]int{current: 3, old: 0, "Messenger": 3} {
+					var n int
+					err := st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT COUNT(*) FROM message_labels ml JOIN labels l ON l.id=ml.label_id WHERE l.name=?`), name).Scan(&n)
+					require.NoError(t, err)
+					assert.Equal(t, want, n, name)
+				}
+			}
+			inbox := dir
+			dir = filepath.Join(filepath.Dir(filepath.Dir(inbox)), "archived_threads", "alice_TEST")
+			require.NoError(t, os.MkdirAll(filepath.Dir(dir), 0755))
+			require.NoError(t, os.Rename(inbox, dir))
+			reimport(fmt.Sprintf(photo, "archived_threads") + second + third)
+			check("Messenger / Archived", "Messenger / Inbox")
+			thirdID := messageIDAt(t, st, key, 2)
+			var uri string
+			require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT source_attachment_id FROM attachments WHERE message_id=?`), thirdID).Scan(&uri))
+			assert.Equal(t, path, uri)
+
+			require.NoError(t, os.Rename(dir, inbox))
+			dir = inbox
+			reimport(fmt.Sprintf(photo, "inbox"))
+			check("Messenger / Inbox", "Messenger / Archived")
+		})
+	}
+}
+
+func TestImportDYI_SameNameChatsStaySeparate(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	for i, sections := range [][]string{{"inbox"}, {"inbox", "archived_threads"}, {"filtered_threads"}} {
+		root := t.TempDir()
+		for _, section := range sections {
+			dir := filepath.Join(root, "messages", section, "x")
+			require.NoError(t, os.MkdirAll(dir, 0755))
+			body := "newer"
+			if section == "inbox" {
+				body = "older"
+			}
+			writeMessengerFile(t, dir, messengerJSON(fmt.Sprintf(`{"sender_name":"Alice","timestamp_ms":1600000000000,"content":%q}`, body)))
+		}
+		importFixture(t, st, root)
+		counts := snapshotRowCounts(t, st)
+		assert.Equal(t, min(i+1, 2), counts["conversations"])
+		assert.Equal(t, min(i+1, 2), counts["messages"])
+	}
+}
+
+func TestImportDYI_FlatFileAndSameNameFolderStaySeparate(t *testing.T) {
+	data, err := os.ReadFile("testdata/e2ee_simple/your_activity_across_facebook/messages/alice_1.json")
+	require.NoError(t, err)
+	type export struct {
+		file    bool
+		section string
+	}
+	flat := export{file: true}
+	both := export{file: true, section: "inbox"}
+	for _, tc := range []struct {
+		name    string
+		exports [2]export
+	}{
+		{"folder replaces file", [2]export{flat, {section: "inbox"}}},
+		{"folder moves alongside file", [2]export{both, {file: true, section: "archived_threads"}}},
+		{"folder moves to inbox as file appears", [2]export{{section: "e2ee_cutover"}, both}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			for _, exp := range tc.exports {
+				root := t.TempDir()
+				dir := filepath.Join(root, "messages")
+				require.NoError(t, os.MkdirAll(dir, 0755))
+				if exp.file {
+					require.NoError(t, os.WriteFile(filepath.Join(dir, "alice_1.json"), data, 0600))
+				}
+				if exp.section != "" {
+					folder := filepath.Join(dir, exp.section, "alice_1")
+					require.NoError(t, os.MkdirAll(folder, 0755))
+					writeMessengerFile(t, folder, messengerJSON(`{"sender_name":"Alice","timestamp_ms":1600000000000,"content":"hello"}`))
+				}
+				importFixture(t, st, root)
+			}
+			counts := snapshotRowCounts(t, st)
+			assert.Equal(t, 2, counts["conversations"])
+			if tc.exports[0].section == "e2ee_cutover" {
+				// The file joins the old folder's history. The incoming folder starts over in Inbox.
+				assert.Equal(t, 4, countMessages(t, st, `conversation_id IN (
+					SELECT id FROM conversations WHERE source_conversation_id='e2ee_cutover/alice_1')`))
+				assert.Equal(t, 1, countMessages(t, st, `conversation_id IN (
+					SELECT id FROM conversations WHERE source_conversation_id='inbox/alice_1')
+					AND id IN (SELECT message_id FROM message_raw WHERE raw_format='fbmessenger_json')`))
+				return
+			}
+			assert.Equal(t, 4, counts["messages"])
+			var n int
+			err := st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM message_labels ml JOIN labels l ON l.id=ml.label_id WHERE l.name='Messenger / E2EE'`).Scan(&n)
+			require.NoError(t, err)
+			assert.Equal(t, 3, n, "Messenger / E2EE")
+		})
+	}
+}
+
+func TestImportDYI_MovedChatRollsBackSectionLabel(t *testing.T) {
+	testutil.SkipIfPostgres(t, "uses a SQLite trigger to fail label removal")
+	st := testutil.NewTestStore(t)
+	root, dir := messengerThreadDir(t)
+	opts := ImportOptions{Me: Address("Test User").Email, RootDir: root, Format: "json", AttachmentsDir: t.TempDir(), NoResume: true}
+	writeMessengerFile(t, dir, messengerJSON(`{"sender_name":"Alice","timestamp_ms":1600000000000,"content":"hello"}`))
+	_, err := ImportDYI(t.Context(), st, opts)
+	require.NoError(t, err)
+	id := messageIDAt(t, st, "inbox/alice_TEST", 0)
+
+	_, err = st.DB().ExecContext(t.Context(), `CREATE TRIGGER fail_inbox_removal BEFORE DELETE ON message_labels
+		WHEN OLD.label_id = (SELECT id FROM labels WHERE name = 'Messenger / Inbox')
+		BEGIN SELECT RAISE(ABORT, 'inbox removal failed'); END`)
+	require.NoError(t, err)
+	require.NoError(t, os.Rename(filepath.Dir(dir), filepath.Join(filepath.Dir(dir), "..", "archived_threads")))
+	summary, err := ImportDYI(t.Context(), st, opts)
+	require.NoError(t, err)
+	require.True(t, summary.HardErrors)
+
+	var sections string
+	err = st.DB().QueryRowContext(t.Context(), `SELECT group_concat(l.name, ', ')
+		FROM message_labels ml JOIN labels l ON l.id = ml.label_id
+		WHERE ml.message_id = ? AND l.name LIKE 'Messenger / %'`, id).Scan(&sections)
+	require.NoError(t, err)
+	assert.Equal(t, "Messenger / Inbox", sections)
+}

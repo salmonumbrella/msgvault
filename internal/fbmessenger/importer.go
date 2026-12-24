@@ -1,6 +1,7 @@
 package fbmessenger
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -69,8 +70,8 @@ type ImportOptions struct {
 	// Logger is the slog logger to use; a discard logger is used when nil.
 	Logger *slog.Logger
 
-	// batchSize is the most messages written in one transaction; zero means
-	// defaultBatchSize.
+	// batchSize is the most messages writeMessages writes in one transaction;
+	// zero means defaultBatchSize.
 	batchSize int
 }
 
@@ -256,6 +257,11 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 	}
 	meLocal := StripDomain(opts.Me)
 
+	if err := resolveConversationKeys(ctx, st, source.ID, threads); err != nil {
+		syncErr = err
+		return nil, fmt.Errorf("fbmessenger: resolve conversation keys: %w", err)
+	}
+
 	// Guard against a checkpoint that points past the current list
 	// (e.g. export shrunk); fall through to a full scan in that
 	// case since the source_message_id upsert will dedupe.
@@ -372,6 +378,69 @@ func sectionLabelName(section string) string {
 	return "Messenger / Other"
 }
 
+// Keep an exact match, or reuse the newest stored ID for a folder whose
+// name is unique among the export's folders. Flat E2EE files keep their IDs.
+func resolveConversationKeys(ctx context.Context, st *store.Store, sourceID int64, threads []ThreadDir) error {
+	ids, err := st.ListSourceConversationIDsContext(ctx, sourceID)
+	if err != nil {
+		return err
+	}
+	// The store returns conversation IDs oldest first.
+	stored := make(map[string]int, len(ids))
+	for i, id := range ids {
+		stored[id] = i + 1
+	}
+	counts := make(map[string]int)
+	for _, td := range threads {
+		if td.FilePath == "" {
+			counts[td.Name]++
+		}
+	}
+	for i := range threads {
+		td := &threads[i]
+		td.ConversationKey = td.Section + "/" + td.Name
+		if td.FilePath != "" || counts[td.Name] != 1 || stored[td.ConversationKey] != 0 {
+			continue
+		}
+		if td.ConversationKey, err = movedConversationKey(ctx, st, sourceID, *td, threads, ids, stored); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// movedConversationKey returns the newest stored ID for a moved folder, or
+// its current key if there is none. A standalone E2EE file, in this export or
+// stored from an earlier one, owns its conversation: a folder never takes it.
+func movedConversationKey(ctx context.Context, st *store.Store, sourceID int64, td ThreadDir, threads []ThreadDir, ids []string, stored map[string]int) (string, error) {
+	key, newest := td.ConversationKey, 0
+	for _, section := range knownSections {
+		candidate := section + "/" + td.Name
+		// Flat files are only ever stored under e2ee_cutover.
+		if stored[candidate] <= newest || section == "e2ee_cutover" && slices.ContainsFunc(threads, func(f ThreadDir) bool { return f.FilePath != "" && f.Name == td.Name }) {
+			continue
+		}
+		if section == "e2ee_cutover" {
+			var fromFile bool
+			err := st.DB().QueryRowContext(ctx, st.Rebind(`SELECT EXISTS (
+				SELECT 1 FROM conversations c
+				WHERE c.source_id = ? AND c.source_conversation_id = ? AND EXISTS (
+					SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND EXISTS (
+						SELECT 1 FROM message_raw r WHERE r.message_id = m.id
+						AND r.raw_format = 'fbmessenger_e2ee_json')))`), sourceID, candidate).Scan(&fromFile)
+			if err != nil {
+				return "", fmt.Errorf("check for e2ee file messages: %w", err)
+			}
+			if fromFile {
+				continue
+			}
+		}
+		newest = stored[candidate]
+		key = ids[newest-1]
+	}
+	return key, nil
+}
+
 // importThread imports one ThreadDir per effective format.
 func importThread(
 	ctx context.Context,
@@ -481,6 +550,49 @@ func importThread(
 	return nil
 }
 
+// Include messages omitted from this export, even when the folder has
+// moved back to its original section. Leave unrelated labels alone.
+func moveSectionLabels(ctx context.Context, st *store.Store, sourceID, convID int64, labels map[string]int64, current int64) error {
+	var others []int64
+	args := []any{convID}
+	var placeholders []string
+	for _, pair := range sectionLabelNames() {
+		if id := labels[pair.name]; id != current {
+			others = append(others, id)
+			args = append(args, id)
+			placeholders = append(placeholders, "?")
+		}
+	}
+	rows, err := st.DB().QueryContext(ctx, st.Rebind(`SELECT m.id FROM messages m
+		WHERE m.conversation_id = ? AND EXISTS (
+			SELECT 1 FROM message_labels ml WHERE ml.message_id = m.id
+			AND ml.label_id IN (`+strings.Join(placeholders, ",")+`))`), args...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for batch := range slices.Chunk(ids, defaultBatchSize) {
+		if err := relabelMessages(ctx, st, sourceID, batch, current, others); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func writeThreadToStore(
 	ctx context.Context,
 	st *store.Store,
@@ -497,10 +609,8 @@ func writeThreadToStore(
 	absRoot string,
 	cp *store.Checkpoint,
 ) error {
-	// Ensure conversation. Use section-qualified name so threads with
-	// the same basename in different sections (e.g. inbox vs archived)
-	// don't collide.
-	threadKey := td.Section + "/" + td.Name
+	// Keep the original section in both conversation and message keys after a move.
+	threadKey := td.ConversationKey
 	convID, err := st.EnsureConversationWithTypeContext(ctx, sourceID, threadKey, thread.ConvType, thread.Title)
 	if err != nil {
 		return fmt.Errorf("ensure conversation: %w", err)
@@ -543,6 +653,18 @@ func writeThreadToStore(
 
 	// Raw bytes format tag.
 	rawFormat := "fbmessenger_" + thread.Format
+
+	if err := moveSectionLabels(ctx, st, sourceID, convID, labelIDs, labelIDs[sectionLabelName(td.Section)]); err != nil {
+		return fmt.Errorf("move section labels: %w", err)
+	}
+	if current := td.Section + "/" + td.Name; current != threadKey {
+		for _, m := range thread.Messages {
+			for i := range m.Attachments {
+				att := &m.Attachments[i]
+				att.IdentityURI = strings.Replace(att.URI, "/"+current+"/", "/"+threadKey+"/", 1)
+			}
+		}
+	}
 
 	keyPrefix := threadKey + "__" + prefix
 	assigned, preserve, err := assignMessageKeys(ctx, st, sourceID, convID, keyPrefix, thread.Format, thread.Messages)
@@ -950,7 +1072,7 @@ func hasStoredAttachment(ctx context.Context, st *store.Store, messageID int64, 
 // idempotent. The prefix prevents downstream export paths from mistaking it for
 // a SHA-256 hash of stored bytes, so storage_path stays empty.
 func fbAttachmentHash(att Attachment, idx int) string {
-	key := att.URI
+	key := cmp.Or(att.IdentityURI, att.URI)
 	if key == "" {
 		key = att.AbsPath
 	}

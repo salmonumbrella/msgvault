@@ -24,6 +24,8 @@ type ThreadDir struct {
 	// Name is the thread directory basename (e.g. "testuser_ABC123XYZ").
 	// For E2EE exports, this is the filename without extension.
 	Name string
+	// ConversationKey is the source conversation ID resolved after discovery.
+	ConversationKey string
 	// Format is "json", "html", "both", or "e2ee_json".
 	Format string
 }
