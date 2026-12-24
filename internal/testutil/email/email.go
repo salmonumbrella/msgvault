@@ -2,6 +2,7 @@
 package email
 
 import (
+	"encoding/base64"
 	"sort"
 	"strings"
 )
@@ -51,4 +52,14 @@ func MakeRaw(opts Options) []byte {
 	b.WriteString(opts.Body)
 
 	return []byte(b.String())
+}
+
+// SignedRaw wraps a synthetic S/MIME fixture in an outer email.
+func SignedRaw(data []byte) []byte {
+	return MakeRaw(Options{
+		From: "sender@example.org", Subject: "Outer",
+		ContentType: "application/pkcs7-mime; name=smime.p7m",
+		Headers:     map[string]string{"MIME-Version": "1.0", "Content-Transfer-Encoding": "base64"},
+		Body:        base64.StdEncoding.EncodeToString(data),
+	})
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
 // Synthetic fixtures generated with OpenSSL. The short input is a text/plain
@@ -22,6 +23,7 @@ import (
 // openssl cms -sign -nodetach -signer cert -inkey key -in invite -outform DER -out invite.der
 // openssl crl2pkcs7 -nocrl -certfile cert -outform DER -out certs.p7c
 // printf 'Encrypted text.' | openssl cms -encrypt -aes256 -outform DER -out encrypted.der cert
+// Only the generated test messages are needed here.
 func TestParseSignedData(t *testing.T) {
 	read := func(name string) []byte {
 		t.Helper()
@@ -56,19 +58,35 @@ func TestParseSignedData(t *testing.T) {
 		{"unfinished stream", stream[:len(stream)-2], ""},
 		{"deep", bytes.Repeat([]byte{0x30, 0x80}, 10000), ""},
 		{"attached", der, "Outer body"},
+		{"document", der, ""},
+		{"unreadable", bytes.Replace(der, []byte("text/plain"), []byte("multipart/"), 1), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			typ := "application/pkcs7-mime"
 			if tc.name == "legacy" {
 				typ = "application/x-pkcs7-mime"
 			}
-			raw := "Content-Type: " + typ + "; name=smime.p7m\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
-				base64.StdEncoding.EncodeToString(tc.data)
-			if tc.name == "attached" {
-				raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nOuter body\r\n--b\r\n" + raw + "\r\n--b--\r\n"
+			opts := email.Options{
+				ContentType: typ + "; name=smime.p7m",
+				Headers:     map[string]string{"Content-Transfer-Encoding": "base64"},
+				Body:        base64.StdEncoding.EncodeToString(tc.data),
 			}
-			msg, err := Parse([]byte(raw))
+			if tc.name == "attached" || tc.name == "document" {
+				body, name := "Outer body", "smime.p7m"
+				if tc.name == "document" {
+					body, name = "", "document.p7m"
+				}
+				opts = email.Options{
+					ContentType: "multipart/mixed; boundary=b",
+					Body: "--b\r\nContent-Type: text/plain\r\n\r\n" + body + "\r\n--b\r\nContent-Type: " + typ + "; name=" + name +
+						"\r\nContent-Transfer-Encoding: base64\r\n\r\n" + opts.Body + "\r\n--b--\r\n",
+				}
+			}
+			msg, err := Parse(email.MakeRaw(opts))
 			require.NoError(t, err)
+			if tc.name == "unreadable" {
+				assert.True(t, msg.Incomplete)
+			}
 			if tc.want == "" {
 				assert.Empty(t, msg.BodyText)
 			} else {

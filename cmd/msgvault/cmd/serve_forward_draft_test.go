@@ -34,6 +34,7 @@ import (
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
 func TestDraftForwardAuthorizationPrecedesContentIO(t *testing.T) {
@@ -675,20 +676,29 @@ func TestDraftForwardSignedWrapperOnly(t *testing.T) {
 	fixture := newAttachmentMaintenanceFixture(t)
 	data, err := os.ReadFile("../../../internal/mime/testdata/streamed.ber")
 	require.NoError(t, err)
-	parent, err := msgmime.Parse([]byte("Content-Type: application/pkcs7-mime; name=smime.p7m\r\n" +
-		"Content-Transfer-Encoding: base64\r\n\r\n" + base64.StdEncoding.EncodeToString(data)))
+	parent, err := msgmime.Parse(email.SignedRaw(data))
 	require.NoError(t, err)
 	require.Len(t, parent.Attachments, 2)
 	hash := fixture.writeLoose(data)
 	require.NoError(t, fixture.store.UpsertAttachment(t.Context(), fixture.messageID,
 		"smime.p7m", "application/pkcs7-mime", hash[:2]+"/"+hash, hash, len(data)))
-	refs, err := fixture.store.MessageMIMEAttachmentsContext(t.Context(), fixture.messageID)
-	require.NoError(t, err)
-	require.Len(t, refs, 1)
-	adapter := &storeAPIAdapter{attachmentMaintenance: fixture.maintenance}
-	attachments, problems := adapter.readForwardAttachments(t.Context(), parent, refs)
-	assert.Empty(t, problems)
-	require.Len(t, attachments, 1)
-	assert.Equal(t, "smime.p7m", attachments[0].Filename)
-	assert.Equal(t, data, attachments[0].Content)
+	for count := 1; count <= 2; count++ {
+		if count == 2 {
+			part := parent.Attachments[1]
+			hash := fixture.writeLoose(part.Content)
+			require.NoError(t, fixture.store.UpsertAttachmentRecord(t.Context(), fixture.messageID, store.AttachmentWrite{
+				Filename: part.Filename, MIMEType: part.ContentType, SourcePartKey: part.PartKey,
+				ContentHash: hash, StoragePath: hash[:2] + "/" + hash, Size: int64(part.Size),
+			}))
+		}
+		refs, err := fixture.store.MessageMIMEAttachmentsContext(t.Context(), fixture.messageID)
+		require.NoError(t, err)
+		require.Len(t, refs, count)
+		adapter := &storeAPIAdapter{attachmentMaintenance: fixture.maintenance}
+		attachments, problems := adapter.readForwardAttachments(t.Context(), parent, refs)
+		assert.Empty(t, problems)
+		require.Len(t, attachments, 1)
+		assert.Equal(t, "smime.p7m", attachments[0].Filename)
+		assert.Equal(t, data, attachments[0].Content)
+	}
 }

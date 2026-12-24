@@ -109,24 +109,20 @@ func Parse(raw []byte) (*Message, error) {
 }
 
 func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
-	var content []byte
-	msg, err := parseEntity(raw, func(root *enmime.Part) {
-		switch root.ContentType {
-		case "application/pkcs7-mime", "application/x-pkcs7-mime":
-			content = signedContent(root.Content)
-		}
-		if inspect != nil {
-			inspect(root)
-		}
-	})
-	if err != nil || len(content) == 0 {
+	msg, err := parseEntity(raw, inspect)
+	if err != nil {
 		return msg, err
+	}
+	content := signedEntity(msg)
+	if len(content) == 0 {
+		return msg, nil
 	}
 
 	// Unwrap only once. Keep the original headers and wrapper attachment
 	// so saved attachment references still resolve.
 	inner, err := parseEntity(content, nil)
 	if err != nil {
+		msg.Incomplete = true
 		return msg, nil //nolint:nilerr // The outer message remains usable if the signed content cannot be parsed.
 	}
 	msg.BodyText, msg.BodyHTML = inner.BodyText, inner.BodyHTML
@@ -135,10 +131,33 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 	msg.Incomplete = msg.Incomplete || inner.Incomplete
 	msg.Errors = append(msg.Errors, inner.Errors...)
 	for _, att := range inner.Attachments {
-		att.PartKey = strings.Replace(att.PartKey, "mime:", "mime:0.", 1)
+		att.PartKey = strings.Replace(att.PartKey, "mime:", signaturePrefix, 1)
 		msg.Attachments = append(msg.Attachments, att)
 	}
 	return msg, nil
+}
+
+const signaturePrefix = "mime:0."
+
+// InSignature reports whether the part is already carried by the signed wrapper.
+func InSignature(partKey string) bool {
+	return strings.HasPrefix(partKey, signaturePrefix)
+}
+
+func signedEntity(msg *Message) []byte {
+	if msg.BodyText != "" || msg.BodyHTML != "" || len(msg.Attachments) != 1 {
+		return nil
+	}
+	part := msg.Attachments[0]
+	// PST exports wrap smime.p7m in multipart/mixed. Leave signed documents alone.
+	if part.PartKey != "mime:0" && !strings.EqualFold(part.Filename, "smime.p7m") {
+		return nil
+	}
+	switch part.ContentType {
+	case "application/pkcs7-mime", "application/x-pkcs7-mime":
+		return signedContent(part.Content)
+	}
+	return nil
 }
 
 func parseEntity(raw []byte, inspect func(*enmime.Part)) (*Message, error) {

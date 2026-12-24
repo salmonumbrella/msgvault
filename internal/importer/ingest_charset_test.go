@@ -3,7 +3,6 @@ package importer
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"log/slog"
 	"mime/quotedprintable"
@@ -15,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
 func TestIngestRawMessage_DeclaredUTF8HTML(t *testing.T) {
@@ -61,9 +61,7 @@ func ingestSignedMail(t *testing.T, fixture string) (*store.Store, []byte) {
 	require.NoError(err)
 	data, err := os.ReadFile("../mime/testdata/" + fixture)
 	require.NoError(err)
-	raw := []byte("From: sender@example.org\r\nSubject: Outer\r\nMIME-Version: 1.0\r\n" +
-		"Content-Type: application/pkcs7-mime; name=smime.p7m\r\n" +
-		"Content-Transfer-Encoding: base64\r\n\r\n" + base64.StdEncoding.EncodeToString(data))
+	raw := email.SignedRaw(data)
 	digest := sha256.Sum256(raw)
 	err = IngestRawMessage(t.Context(), st, source.ID, "archive@example.org", t.TempDir(),
 		nil, "signed-1", hex.EncodeToString(digest[:]), raw, time.Time{}, slog.Default(), nil)
