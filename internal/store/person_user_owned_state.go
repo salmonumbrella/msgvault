@@ -17,7 +17,7 @@ func (s *Store) personHasUserOwnedStateTx(
 	return s.personHasUserOwnedStateScopeTx(ctx, tx, personID, baselineRevision, true)
 }
 
-// Delivery policies and settled publications under "all" protect against
+// Delivery policies and settled publications protect against
 // deletion without freezing source-owned contact fields.
 func (s *Store) personHasUserEditedStateTx(
 	ctx context.Context, tx *loggedTx, personID, baselineRevision int64,
@@ -53,9 +53,7 @@ func (s *Store) personHasUserOwnedStateScopeTx(
 			EXISTS (SELECT 1 FROM person_tracking
 				WHERE person_id = persons.id)
 			OR EXISTS (SELECT 1 FROM carddav_publications pub
-				WHERE pub.person_id = persons.id AND (? OR pub.pending_operation IS NOT NULL
-					OR NOT EXISTS (SELECT 1 FROM carddav_address_books b
-						WHERE b.id = pub.address_book_id AND b.publish_all)))
+				WHERE pub.person_id = persons.id AND (? OR pub.pending_operation IS NOT NULL))
 			OR EXISTS (SELECT 1 FROM person_participants
 				WHERE person_id = persons.id AND carddav_owned = FALSE)
 			OR EXISTS (SELECT 1 FROM person_names

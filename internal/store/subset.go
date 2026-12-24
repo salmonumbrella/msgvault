@@ -2385,7 +2385,7 @@ func copyEmploymentData(ctx context.Context, tx *sql.Tx, result *CopyResult) err
 	return nil
 }
 
-// copySubsetInferenceRevisions preserves review debt for transferred profiles.
+// copySubsetInferenceRevisions preserves review debt and publication opt-outs.
 // Approval belongs to the source account and book, so it never crosses into
 // the new archive. Missing or zero legacy state is backfilled after copying.
 func copySubsetInferenceRevisions(ctx context.Context, tx *sql.Tx) error {
@@ -2396,9 +2396,14 @@ func copySubsetInferenceRevisions(ctx context.Context, tx *sql.Tx) error {
 	if !exists {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO person_carddav_inference_state (person_id, inference_revision)
-        SELECT person_id, inference_revision FROM src.person_carddav_inference_state
-        WHERE person_id IN (SELECT id FROM persons) AND inference_revision > 0`); err != nil {
+	optOut, err := sourceColumnExpression(ctx, tx, "person_carddav_inference_state", "publish_opt_out", "state")
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO person_carddav_inference_state (person_id, inference_revision, publish_opt_out)
+		SELECT person_id, inference_revision, COALESCE(`+optOut+`, FALSE)
+		FROM src.person_carddav_inference_state state
+		WHERE person_id IN (SELECT id FROM persons) AND (inference_revision > 0 OR `+optOut+`)`); err != nil {
 		return fmt.Errorf("copy person inference review revisions: %w", err)
 	}
 	return nil

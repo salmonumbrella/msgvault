@@ -227,7 +227,10 @@ func TestPublishPolicyReconcilesSourceChanges(t *testing.T) {
 	setPublishPolicy(t, svc, book.ID, "all")
 	source, other, work := policySource(t, svc)
 	href := work.CanonicalURL + "alice"
-	for _, name := range []string{"Alice", "Alice Updated", "Alice Again"} {
+	for i, name := range []string{"Alice", "Alice Updated", "Alice Again", "Alice Manual"} {
+		if i == 3 {
+			setPublishPolicy(t, svc, book.ID, "manual")
+		}
 		other.set(href, conflictCard("alice", name))
 		_, err := source.Sync(ctx, SyncOptions{})
 		require.NoError(t, err)
@@ -246,7 +249,6 @@ type slowPolicyRemote struct {
 	delay func()
 }
 
-func (r slowPolicyRemote) Limits() (time.Duration, int64) { return time.Minute, defaultOperationBytes }
 func (r slowPolicyRemote) Put(ctx context.Context, href string, body []byte, etag string, create bool) error {
 	r.delay()
 	if err := ctx.Err(); err != nil {

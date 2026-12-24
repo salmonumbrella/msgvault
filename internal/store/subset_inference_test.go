@@ -16,6 +16,7 @@ func TestCopySubsetPreservesInferenceDebtWithoutApproval(t *testing.T) {
 		employment  bool
 		historical  bool
 		manual      bool
+		optOut      bool
 		nonportable bool
 		revision    int64
 		want        int64
@@ -26,6 +27,9 @@ func TestCopySubsetPreservesInferenceDebtWithoutApproval(t *testing.T) {
 		{name: "legacy attributes without state", options: CopySubsetOptions{IncludeAttributes: true}, legacy: "row", want: 1},
 		{name: "approved employment", options: CopySubsetOptions{IncludeProfiles: true}, employment: true, revision: 6, want: 6},
 		{name: "legacy employment", options: CopySubsetOptions{IncludeProfiles: true}, employment: true, legacy: "table", want: 1},
+		{name: "opt-out only", options: CopySubsetOptions{IncludeProfiles: true}, manual: true, optOut: true},
+		{name: "opt-out with debt", options: CopySubsetOptions{IncludeAttributes: true}, optOut: true, want: 1},
+		{name: "legacy without opt-out", options: CopySubsetOptions{IncludeAttributes: true}, legacy: "column", want: 1},
 		{name: "manual profiles", options: CopySubsetOptions{IncludeProfiles: true, IncludeAttributes: true}, employment: true, manual: true},
 		{name: "nonportable inferred attribute", options: CopySubsetOptions{IncludeAttributes: true}, nonportable: true},
 		{name: "identity only", revision: 9},
@@ -68,11 +72,17 @@ func TestCopySubsetPreservesInferenceDebtWithoutApproval(t *testing.T) {
  approved_connection_generation=1, approved_address_book_id=? WHERE person_id=?`, test.revision, test.revision, book.ID, person.ID)
 				require.NoError(err)
 			}
+			if test.optOut {
+				require.NoError(source.SetCardDAVPublishOptOutContext(t.Context(), person.ID))
+			}
 			// This complete person has no selected message and must not cross the
 			// subset's identity boundary merely because they have inference state.
 			excluded := inferencePerson(t, source, "excluded-subset@example.test")
 			inferenceNote(t, source, excluded.ID, ProvenanceExtraction, "Excluded inferred note")
 			switch test.legacy {
+			case "column":
+				_, err = source.db.Exec(`ALTER TABLE person_carddav_inference_state DROP COLUMN publish_opt_out`)
+				require.NoError(err)
 			case "table":
 				_, err = source.db.Exec(`DROP TABLE person_carddav_inference_state`)
 				require.NoError(err)
@@ -103,7 +113,10 @@ func TestCopySubsetPreservesInferenceDebtWithoutApproval(t *testing.T) {
 				var stateRows, accounts, books int
 				require.NoError(destination.db.QueryRow(`SELECT COUNT(*) FROM person_carddav_inference_state`).Scan(&stateRows))
 				wantRows := 0
-				if test.want > 0 {
+				if test.want > 0 || test.optOut {
+					var optedOut bool
+					require.NoError(destination.db.QueryRow(`SELECT publish_opt_out FROM person_carddav_inference_state WHERE person_id=?`, person.ID).Scan(&optedOut))
+					assert.Equal(test.optOut, optedOut)
 					wantRows = 1
 				}
 				assert.Equal(wantRows, stateRows)
