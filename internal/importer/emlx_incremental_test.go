@@ -25,10 +25,10 @@ func countIngests(opts EmlxImportOptions, calls *int) emlxImportIO {
 	ingest := io.ingest
 	io.ingest = func(
 		ctx context.Context, s *store.Store, sid int64, identifier, dest string, labels []int64,
-		target, hash string, raw []byte, date time.Time, log *slog.Logger, draft bool,
+		target, hash string, raw []byte, date time.Time, log *slog.Logger,
 	) error {
 		*calls++
-		return ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log, draft)
+		return ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log)
 	}
 	return io
 }
@@ -94,7 +94,7 @@ func TestImportEmlxCancellationIsNotAnError(t *testing.T) {
 	io := defaultEmlxImportIO(opts)
 	io.ingest = func(
 		context.Context, *store.Store, int64, string, string, []int64, string, string, []byte, time.Time,
-		*slog.Logger, bool,
+		*slog.Logger,
 	) error {
 		cancel()
 		return context.Canceled

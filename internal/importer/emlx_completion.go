@@ -26,19 +26,19 @@ type emlxImportIO struct {
 	batch  bool
 	parse  func(string, int64) (*emlx.Message, error)
 	raw    func(context.Context, *store.Store, int64) ([]byte, error)
-	ingest func(context.Context, *store.Store, int64, string, string, []int64, string, string, []byte, time.Time, *slog.Logger, bool) error
+	ingest rawMessageIngestFunc
 }
 
 func defaultEmlxImportIO(opts EmlxImportOptions) emlxImportIO {
-	ingest := func(
-		ctx context.Context, st *store.Store, sid int64, identifier, dest string, labels []int64,
-		target, hash string, raw []byte, date time.Time, log *slog.Logger, draft bool,
-	) error {
-		if opts.IngestFunc != nil {
-			return opts.IngestFunc(ctx, st, sid, identifier, dest, labels, target, hash, raw, date, log)
+	ingest := rawMessageIngestFunc(opts.IngestFunc)
+	if ingest == nil {
+		ingest = func(
+			ctx context.Context, st *store.Store, sid int64, identifier, dest string, labels []int64,
+			target, hash string, raw []byte, date time.Time, log *slog.Logger,
+		) error {
+			return ingestRawMessageWithCompletion(ctx, st, sid, identifier, dest, labels, target, hash,
+				raw, date, log, opts.RemoteImages, mailMetadata{}, true, false, opts.RelayedSenders)
 		}
-		return ingestRawMessageWithCompletion(ctx, st, sid, identifier, dest, labels, target, hash,
-			raw, date, log, opts.RemoteImages, mailMetadata{draft: draft}, true, false, opts.RelayedSenders)
 	}
 	raw := func(ctx context.Context, st *store.Store, id int64) ([]byte, error) {
 		return st.GetMessageRawContext(ctx, id)
@@ -343,7 +343,7 @@ func (r *emlxOccurrenceImporter) completeTarget(
 	ctx context.Context, chunk *emlxChunk, targetID string, target store.EmlxTargetState,
 	raw []byte, date time.Time,
 ) error {
-	completed, err := r.ingestTarget(ctx, chunk, targetID, target, raw, date, false, nil, nil)
+	completed, err := r.ingestTarget(ctx, chunk, targetID, target, raw, date, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -358,7 +358,7 @@ func (r *emlxOccurrenceImporter) completeTarget(
 // latest intent concerns.
 func (r *emlxOccurrenceImporter) ingestTarget(
 	ctx context.Context, chunk *emlxChunk, targetID string, target store.EmlxTargetState,
-	raw []byte, date time.Time, draft bool, intent *emlxIntent, writer *store.SourceImportItem,
+	raw []byte, date time.Time, intent *emlxIntent, writer *store.SourceImportItem,
 ) (store.SourceImportItem, error) {
 	chunk.forget(targetID)
 	labels := []int64{chunk.labelID}
@@ -390,7 +390,7 @@ func (r *emlxOccurrenceImporter) ingestTarget(
 	}
 	hash := strings.TrimPrefix(targetID, "emlx-")
 	err = r.io.ingest(ctx, r.st, r.sourceID, r.opts.Identifier, r.opts.AttachmentsDir, labels, targetID,
-		hash, raw, date, r.log, draft)
+		hash, raw, date, r.log)
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -448,6 +448,12 @@ func (r *emlxOccurrenceImporter) importCold(
 		return out, err
 	}
 	out.unresolved = emlx.CountPlaceholders(c.merged.Raw)
+	markDraft := func() error {
+		if !c.msg.IsDraft() {
+			return nil
+		}
+		return r.st.MarkMessageUnsentContext(ctx, r.sourceID, c.targetID)
+	}
 	if r.needsIngest(v, c) {
 		intent := &emlxIntent{Occurrence: v.id, Parts: c.merged.SourceParts, Raw: emlxRawDigest(c.merged.Raw)}
 		// Before the write lands, the receipt only claims parts already credited
@@ -459,8 +465,8 @@ func (r *emlxOccurrenceImporter) importCold(
 			return out, err
 		}
 		completed, err := r.ingestTarget(ctx, chunk, c.targetID, c.target, c.merged.Raw, c.fallbackDate,
-			c.msg.IsDraft(), intent, &writer)
-		if err != nil {
+			intent, &writer)
+		if err := errors.Join(err, markDraft()); err != nil {
 			return out, err
 		}
 		out.kind = emlxOutcomeAdded
@@ -470,10 +476,8 @@ func (r *emlxOccurrenceImporter) importCold(
 		out.restored = int64(c.merged.ChangedParts)
 		return out, r.publishReceipt(ctx, v, c, completed)
 	}
-	if c.msg.IsDraft() {
-		if err := r.st.MarkMessageUnsentContext(ctx, r.sourceID, c.targetID); err != nil {
-			return out, err
-		}
+	if err := markDraft(); err != nil {
+		return out, err
 	}
 	out.kind = emlxOutcomeSkipped
 	if c.recovered {

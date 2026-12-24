@@ -123,6 +123,10 @@ func importRawDirectory(ctx context.Context, st *store.Store, root string,
 	if opts.MaxMessageBytes <= 0 {
 		opts.MaxMessageBytes = defaultMaxEMLMessageBytes
 	}
+	ingestFn := opts.IngestFunc
+	if ingestFn == nil {
+		ingestFn = strictRawMessageIngester(opts.RemoteImages, opts.RelayedSenders)
+	}
 	log := opts.Logger
 	if log == nil {
 		log = slog.Default()
@@ -264,7 +268,7 @@ func importRawDirectory(ctx context.Context, st *store.Store, root string,
 		return nil
 	}
 	saver := &directorySaver{
-		st: st, opts: opts, log: log, sourceID: source.ID,
+		st: st, opts: opts, ingest: ingestFn, log: log, sourceID: source.ID,
 		sourceType: layout.sourceType, pending: pending, record: recordFile, failSync: failSync,
 	}
 	flagLabelIDs := make(map[string]int64)
@@ -275,20 +279,16 @@ func importRawDirectory(ctx context.Context, st *store.Store, root string,
 			return nil, fmt.Errorf("ensure directory label %q: %w", mailbox.Label, err)
 		}
 
-		labelsFor := func(filename string) ([]int64, bool, error) {
+		labelsFor := func(filename string) ([]int64, error) {
 			var err error
 			labelIDs := []int64{labelID}
-			var draft bool
 			if layout.labels != nil {
 				for _, label := range layout.labels(filename) {
-					if label == "DRAFT" {
-						draft = true
-					}
 					id, ok := flagLabelIDs[label]
 					if !ok {
 						id, err = st.EnsureLabel(ctx, source.ID, label, label, "system")
 						if err != nil {
-							return nil, false, fmt.Errorf("ensure message flag label: %w", err)
+							return nil, fmt.Errorf("ensure message flag label: %w", err)
 						}
 						flagLabelIDs[label] = id
 					}
@@ -300,7 +300,7 @@ func importRawDirectory(ctx context.Context, st *store.Store, root string,
 					}
 				}
 			}
-			return labelIDs, draft, nil
+			return labelIDs, nil
 		}
 		var group []directoryFile
 		for index, filename := range mailbox.Files {
@@ -410,6 +410,7 @@ const (
 type directorySaver struct {
 	st         *store.Store
 	opts       EMLImportOptions
+	ingest     func(context.Context, *store.Store, int64, string, string, []int64, string, string, []byte, time.Time, *slog.Logger) error
 	log        *slog.Logger
 	sourceID   int64
 	sourceType string
@@ -427,7 +428,7 @@ type directoryFile struct {
 
 // readGroup keeps the input for individual retries if a batch fails.
 // Existing messages and interrupted files use the original repair path.
-func (d *directorySaver) readGroup(ctx context.Context, names []string, layout rawDirectoryLayout, labelsFor func(string) ([]int64, bool, error)) []directoryFile {
+func (d *directorySaver) readGroup(ctx context.Context, names []string, layout rawDirectoryLayout, labelsFor func(string) ([]int64, error)) []directoryFile {
 	n := min(len(names), mailBatchSize, d.opts.CheckpointInterval)
 	if d.opts.IngestFunc != nil || d.opts.RemoteImages != nil {
 		n = 1
@@ -440,7 +441,8 @@ func (d *directorySaver) readGroup(ctx context.Context, names []string, layout r
 		var file directoryFile
 		file.raw, file.readErr = layout.read(name, d.opts.MaxMessageBytes)
 		if file.readErr == nil {
-			file.labels, file.draft, file.labelErr = labelsFor(name)
+			file.labels, file.labelErr = labelsFor(name)
+			file.draft = layout.labels != nil && slices.Contains(layout.labels(name), "DRAFT")
 		}
 		files = append(files, file)
 		if file.readErr != nil || file.labelErr != nil || ctx.Err() != nil || d.pending[name] != "" || d.pending[name+"#saving"] != "" || n == 1 {
@@ -488,15 +490,14 @@ func (d *directorySaver) save(ctx context.Context, filename string, raw []byte, 
 	markerID := filename + "#saving"
 	previous, hasMarker := d.pending[markerID]
 	repair := ok && hasMarker
-	skip := ok && d.pending[filename] == "" && !repair
-	if draft && (skip || repair) {
-		if err := d.st.MarkMessageUnsentContext(ctx, d.sourceID, sourceMessageID); err != nil {
-			return fatal("mark archived draft", err)
-		}
-	}
-	if skip {
+	if ok && d.pending[filename] == "" && !repair {
 		if err := d.st.AddMessageLabels(ctx, messageID, labelIDs); err != nil {
 			return fatal("add directory label to existing message", err)
+		}
+		if draft {
+			if err := d.st.MarkMessageUnsentContext(ctx, d.sourceID, sourceMessageID); err != nil {
+				return fatal("mark archived draft", err)
+			}
 		}
 		return directorySkipped, nil, nil
 	}
@@ -533,10 +534,11 @@ func (d *directorySaver) save(ctx context.Context, filename string, raw []byte, 
 		if fileErr == nil {
 			fileErr = d.st.AddMessageLabels(ctx, messageID, labelIDs)
 		}
-	} else if d.opts.IngestFunc != nil {
-		fileErr = d.opts.IngestFunc(ctx, d.st, d.sourceID, d.opts.Identifier, d.opts.AttachmentsDir, labelIDs, sourceMessageID, rawHash, raw, time.Time{}, d.log)
 	} else {
-		fileErr = ingestRawMessageWithCompletion(ctx, d.st, d.sourceID, d.opts.Identifier, d.opts.AttachmentsDir, labelIDs, sourceMessageID, rawHash, raw, time.Time{}, d.log, d.opts.RemoteImages, mailMetadata{draft: draft}, true, true, d.opts.RelayedSenders)
+		fileErr = d.ingest(ctx, d.st, d.sourceID, d.opts.Identifier, d.opts.AttachmentsDir, labelIDs, sourceMessageID, rawHash, raw, time.Time{}, d.log)
+	}
+	if draft {
+		fileErr = errors.Join(fileErr, d.st.MarkMessageUnsentContext(ctx, d.sourceID, sourceMessageID))
 	}
 	if fileErr != nil {
 		return outcome, fileErr, nil

@@ -592,9 +592,9 @@ func TestImportEmlxWarmAvoidsContentReads(t *testing.T) {
 	parse, read, ingest := io.parse, io.raw, io.ingest
 	io.parse = func(p string, byteLimit int64) (*emlx.Message, error) { parses++; return parse(p, byteLimit) }
 	io.raw = func(ctx context.Context, s *store.Store, id int64) ([]byte, error) { reads++; return read(ctx, s, id) }
-	io.ingest = func(ctx context.Context, s *store.Store, sid int64, identifier, dest string, labels []int64, target, hash string, raw []byte, date time.Time, log *slog.Logger, draft bool) error {
+	io.ingest = func(ctx context.Context, s *store.Store, sid int64, identifier, dest string, labels []int64, target, hash string, raw []byte, date time.Time, log *slog.Logger) error {
 		ingests++
-		return ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log, draft)
+		return ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log)
 	}
 	warm, err := importEmlxDir(t.Context(), st, root, opts, io)
 	r.NoError(err)
@@ -675,8 +675,8 @@ func TestImportEmlxReconcileInvalidatesUnvisitedOccurrences(t *testing.T) {
 			ingest := io.ingest
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			io.ingest = func(ctx context.Context, s *store.Store, sid int64, identifier, dest string, labels []int64, target, hash string, raw []byte, date time.Time, log *slog.Logger, draft bool) error {
-				err := ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log, draft)
+			io.ingest = func(ctx context.Context, s *store.Store, sid int64, identifier, dest string, labels []int64, target, hash string, raw []byte, date time.Time, log *slog.Logger) error {
+				err := ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log)
 				cancel()
 				return err
 			}
