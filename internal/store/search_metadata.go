@@ -13,6 +13,8 @@ import (
 
 // SearchMetadata enriches a bounded result page without reading message bodies.
 type SearchMetadata struct {
+	MessageParticipants
+
 	AttachmentNames []string
 	AttachmentCount int
 	MatchSnippet    string
@@ -25,26 +27,36 @@ type SearchMetadata struct {
 const searchMetadataSnippetSQL = `SELECT rowid, snippet(messages_fts, -1, char(1), char(2), '…', 64)
 		FROM messages_fts WHERE messages_fts MATCH ? AND rowid BETWEEN ? AND ? AND +rowid IN (%s)`
 
+// searchSenderIDSQL picks the first From row, as query.sqliteSenderJoin does.
+var searchSenderIDSQL = `COALESCE((SELECT ` + participantPublicIDSQL + ` FROM participants p WHERE p.id = COALESCE(
+	(SELECT mr.participant_id FROM message_recipients mr
+	WHERE mr.message_id = m.id AND mr.recipient_type = 'from' ORDER BY mr.id LIMIT 1), m.sender_id)), 0)`
+
 func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Query, includeSnippet bool) (map[int64]SearchMetadata, error) {
 	result := make(map[int64]SearchMetadata, len(ids))
 	// The caller's search already chose these IDs, so hydrate them exactly.
 	// Semantic hits are not filtered by room policy here; re-filtering would
 	// leave a returned hit without its attachments.
 	// Attachment rows can lag the authoritative stored count while sync is writing them.
-	err := queryInChunksContext(ctx, s.db, ids, nil, `SELECT m.id, COALESCE(m.attachment_count, 0), a.id IS NOT NULL, COALESCE(a.filename, '')
+	sender := "0"
+	if includeSnippet {
+		sender = searchSenderIDSQL
+	}
+	err := queryInChunksContext(ctx, s.db, ids, nil, `SELECT m.id, `+sender+`, COALESCE(m.attachment_count, 0), a.id IS NOT NULL, COALESCE(a.filename, '')
 		FROM messages m LEFT JOIN attachments a ON a.message_id = m.id
 		WHERE m.id IN (%s) ORDER BY m.id, a.id`, func(rows *loggedRows) error {
-		var id int64
+		var id, senderID int64
 		var count int
 		var hasRow bool
 		var name string
-		if err := rows.Scan(&id, &count, &hasRow, &name); err != nil {
+		if err := rows.Scan(&id, &senderID, &count, &hasRow, &name); err != nil {
 			return err
 		}
 		item, ok := result[id]
 		if !ok {
 			item.AttachmentNames = []string{}
 		}
+		item.FromParticipantID = senderID
 		item.AttachmentCount = count
 		if hasRow && name != "" {
 			item.AttachmentNames = append(item.AttachmentNames, name)
@@ -55,7 +67,28 @@ func (s *Store) GetSearchMetadata(ctx context.Context, ids []int64, q *search.Qu
 	if err != nil {
 		return nil, fmt.Errorf("search attachment metadata: %w", err)
 	}
-	if len(ids) == 0 || !includeSnippet || !q.HasTextTerms() || s.IsPostgreSQL() || !s.ftsSearchReadyContext(ctx) {
+	if len(ids) == 0 || !includeSnippet {
+		return result, nil
+	}
+	for _, role := range []string{"to", "cc", "bcc"} {
+		recipients, err := s.batchGetRecipients(ctx, ids, role)
+		if err != nil {
+			return nil, fmt.Errorf("search %s recipients: %w", role, err)
+		}
+		for id, values := range recipients {
+			item := result[id]
+			switch role {
+			case "to":
+				item.ToParticipants = values
+			case "cc":
+				item.CcParticipants = values
+			case "bcc":
+				item.BccParticipants = values
+			}
+			result[id] = item
+		}
+	}
+	if !q.HasTextTerms() || s.IsPostgreSQL() || !s.ftsSearchReadyContext(ctx) {
 		return result, nil
 	}
 	expression := s.dialect.BuildFTSArg(q.TextTerms)

@@ -516,6 +516,11 @@ func TestSearchCmd_FTSUsesLocalDaemonHTTPAndPreservesJSONOutput(t *testing.T) {
 	assert.Equal(1, int(searchRequests.Load()), "search endpoint calls")
 	assert.Contains(out, `"subject": "Lunch"`, "JSON output should preserve local result shape")
 	assert.Contains(out, `"hidden_text_present": true`)
+	assert.Contains(out, `"from_participant_id": 11`)
+	assert.Contains(out, `"cc_participants"`)
+	assert.Contains(out, `"participant_id": 12`)
+	assert.NotContains(out, `"to_participants"`)
+	assert.NotContains(out, `"bcc_participants"`)
 	assert.NotContains(out, `"total"`, "local JSON search output is a bare result array")
 }
 
@@ -612,6 +617,8 @@ func searchHTTPDaemon(t *testing.T) (*httptest.Server, *atomic.Int32) {
 				"subject": "Lunch",
 				"snippet": "see you there",
 				"hidden_text_present": true,
+				"from_participant_id": 11,
+				"cc_participants": [{"participant_id": 12, "display": "Sam"}],
 				"from_email": "alice@example.com",
 				"sent_at": "2024-01-02T03:04:05Z",
 				"size_estimate": 123,

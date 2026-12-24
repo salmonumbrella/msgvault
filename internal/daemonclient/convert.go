@@ -298,6 +298,22 @@ func cliHybridSearchFromGenerated(resp generated.HybridSearchResponse) (*CLIHybr
 	}, nil
 }
 
+func messageParticipantsFromGenerated(from *int64, to, cc, bcc []generated.ParticipantDisplay) store.MessageParticipants {
+	convert := func(values []generated.ParticipantDisplay) []store.ParticipantDisplay {
+		var out []store.ParticipantDisplay
+		for _, v := range values {
+			out = append(out, store.ParticipantDisplay{ParticipantID: v.ParticipantID, Display: v.Display})
+		}
+		return out
+	}
+	return store.MessageParticipants{
+		FromParticipantID: int64Value(from),
+		ToParticipants:    convert(to),
+		CcParticipants:    convert(cc),
+		BccParticipants:   convert(bcc),
+	}
+}
+
 func cliHybridSearchResultFromGenerated(item generated.HybridSearchItem) (CLIHybridSearchResult, error) {
 	var sentAt time.Time
 	if item.SentAt != "" {
@@ -317,27 +333,28 @@ func cliHybridSearchResultFromGenerated(item generated.HybridSearchItem) (CLIHyb
 	}
 	out := CLIHybridSearchResult{
 		Message: query.MessageSummary{
-			ID:                item.ID,
-			SourceID:          int64Value(item.SourceID),
-			SourceMessageID:   stringValue(item.SourceMessageID),
-			ConversationID:    int64Value(item.ConversationID),
-			Subject:           item.Subject,
-			Snippet:           item.Snippet,
-			AttachmentCount:   intValue(item.AttachmentCount),
-			AttachmentNames:   item.AttachmentNames,
-			FromEmail:         stringValue(item.FromEmail),
-			FromName:          stringValue(item.FromName),
-			FromPhone:         stringValue(item.FromPhone),
-			To:                queryAddressesFromStrings(item.To),
-			Cc:                queryAddressesFromStrings(item.Cc),
-			Bcc:               queryAddressesFromStrings(item.Bcc),
-			SentAt:            sentAt,
-			SizeEstimate:      item.SizeBytes,
-			HasAttachments:    item.HasAttachments,
-			HiddenTextPresent: item.HiddenTextPresent,
-			Labels:            item.Labels,
-			DeletedAt:         deletedAt,
-			MessageType:       stringValue(item.MessageType),
+			MessageParticipants: messageParticipantsFromGenerated(item.FromParticipantID, item.ToParticipants, item.CcParticipants, item.BccParticipants),
+			ID:                  item.ID,
+			SourceID:            int64Value(item.SourceID),
+			SourceMessageID:     stringValue(item.SourceMessageID),
+			ConversationID:      int64Value(item.ConversationID),
+			Subject:             item.Subject,
+			Snippet:             item.Snippet,
+			AttachmentCount:     intValue(item.AttachmentCount),
+			AttachmentNames:     item.AttachmentNames,
+			FromEmail:           stringValue(item.FromEmail),
+			FromName:            stringValue(item.FromName),
+			FromPhone:           stringValue(item.FromPhone),
+			To:                  queryAddressesFromStrings(item.To),
+			Cc:                  queryAddressesFromStrings(item.Cc),
+			Bcc:                 queryAddressesFromStrings(item.Bcc),
+			SentAt:              sentAt,
+			SizeEstimate:        item.SizeBytes,
+			HasAttachments:      item.HasAttachments,
+			HiddenTextPresent:   item.HiddenTextPresent,
+			Labels:              item.Labels,
+			DeletedAt:           deletedAt,
+			MessageType:         stringValue(item.MessageType),
 		},
 		AttachmentCount:  item.AttachmentCount,
 		ID:               item.ID,
@@ -385,6 +402,7 @@ func queryAddressesFromStrings(addresses []string) []query.Address {
 
 func queryMessageSummaryFromGenerated(msg generated.CLIQueryMessageSummary) query.MessageSummary {
 	return query.MessageSummary{
+		MessageParticipants:  messageParticipantsFromGenerated(msg.FromParticipantID, msg.ToParticipants, msg.CcParticipants, msg.BccParticipants),
 		ID:                   msg.ID,
 		SourceID:             int64Value(msg.SourceID),
 		SourceMessageID:      msg.SourceMessageID,

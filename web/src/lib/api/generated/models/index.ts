@@ -775,6 +775,7 @@ export * from "./participantCompletionHTTPRow";
 export * from "./participantCompletionHTTPRowKind";
 export * from "./participantContactObservation";
 export * from "./participantContextSummaryHTTPResponse";
+export * from "./participantDisplay";
 export * from "./participantSearchHTTPResponse";
 export * from "./patchAttributeDefinitionPathParameters";
 export * from "./patchAttributeDefinitionRequest";

@@ -408,6 +408,21 @@ func summaryFromDisplay(msg query.MessageSummary) string {
 	return ""
 }
 
+func addSearchParticipants(row map[string]any, p store.MessageParticipants) {
+	if p.FromParticipantID != 0 {
+		row["from_participant_id"] = p.FromParticipantID
+	}
+	if len(p.ToParticipants) > 0 {
+		row["to_participants"] = p.ToParticipants
+	}
+	if len(p.CcParticipants) > 0 {
+		row["cc_participants"] = p.CcParticipants
+	}
+	if len(p.BccParticipants) > 0 {
+		row["bcc_participants"] = p.BccParticipants
+	}
+}
+
 func outputSearchResultsJSON(results []query.MessageSummary) error {
 	output := make([]map[string]any, len(results))
 	for i, msg := range results {
@@ -433,6 +448,7 @@ func outputSearchResultsJSON(results []query.MessageSummary) error {
 		if msg.FromPhone != "" {
 			output[i]["from_phone"] = msg.FromPhone
 		}
+		addSearchParticipants(output[i], msg.MessageParticipants)
 		if msg.AttachmentNames != nil {
 			output[i]["attachment_names"] = msg.AttachmentNames
 		}

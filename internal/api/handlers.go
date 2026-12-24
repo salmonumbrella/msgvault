@@ -549,6 +549,7 @@ type hybridGenerationSummary struct {
 // fields. Full bodies and headers are excluded; attachment names and counts
 // are included intentionally. Score is present only when explain=1 was requested.
 type hybridSearchItem struct {
+	store.MessageParticipants
 	MessageSummary
 
 	AttachmentNames []string `json:"attachment_names,omitzero"`
@@ -1771,7 +1772,15 @@ func (s *Server) executeHybridSearch(
 			// GetMessage returning nil.
 			continue
 		}
-		item := hybridSearchItem{MessageSummary: toMessageSummary(msg)}
+		item := hybridSearchItem{
+			MessageSummary: toMessageSummary(msg),
+			MessageParticipants: store.MessageParticipants{
+				FromParticipantID: msg.FromParticipantID,
+				ToParticipants:    msg.ToParticipants,
+				CcParticipants:    msg.CcParticipants,
+				BccParticipants:   msg.BccParticipants,
+			},
+		}
 		if extra, ok := metadata[msg.ID]; ok {
 			item.AttachmentNames = extra.AttachmentNames
 			item.AttachmentCount = &extra.AttachmentCount

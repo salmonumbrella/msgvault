@@ -66,9 +66,15 @@ var participantDisplaySQL = func() string {
 }()
 
 var (
-	participantSenderEmailSQL   = `COALESCE(` + participantSenderAddressSQL + `, '')`
-	participantSenderNameSQL    = `COALESCE(NULLIF(TRIM(COALESCE(` + participantNameValueSQL("mr.display_name") + `,` + participantNameValueSQL("p.display_name") + `)), ''), ` + participantIdentifierSQL + `, '')`
-	participantSenderPhoneSQL   = `COALESCE(` + participantContactValueSQL(ContactAddressPhone, "p.phone_number") + `, '')`
+	participantSenderEmailSQL = `COALESCE(` + participantSenderAddressSQL + `, '')`
+	participantSenderNameSQL  = `COALESCE(NULLIF(TRIM(COALESCE(` + participantNameValueSQL("mr.display_name") + `,` + participantNameValueSQL("p.display_name") + `)), ''), ` + participantIdentifierSQL + `, '')`
+	participantSenderPhoneSQL = `COALESCE(` + participantContactValueSQL(ContactAddressPhone, "p.phone_number") + `, '')`
+	messageRowSenderSQL       = participantPublicIDSQL + `, ` + participantSummarySenderSQL
+	// participantPublicIDSQL is 0 without a participant, and for a calendar room
+	// with no identity link, as in the conversation window and recipient lists.
+	participantPublicIDSQL = `CASE WHEN ` + identityindex.RoomDomainSQL("lower(COALESCE(p.domain, ''))") + `
+		AND NOT EXISTS (SELECT 1 FROM participant_links l WHERE l.participant_a = p.id OR l.participant_b = p.id)
+		THEN 0 ELSE COALESCE(p.id, 0) END`
 	participantSummarySenderSQL = participantDisplaySQL + ` as from_display,
 			` + participantSenderEmailSQL + ` as from_email,
 			` + participantSenderNameSQL + ` as from_name,
@@ -96,6 +102,8 @@ type APIMessage struct {
 	MessageType          string
 	FromParticipantID    int64
 	ToParticipants       []ParticipantDisplay
+	CcParticipants       []ParticipantDisplay
+	BccParticipants      []ParticipantDisplay
 	From                 string
 	FromEmail            string
 	FromName             string
@@ -122,14 +130,24 @@ type APIMessage struct {
 
 // ParticipantDisplay retains the archived person behind a recipient label.
 type ParticipantDisplay struct {
-	ParticipantID int64
-	Display       string
+	ParticipantID int64  `json:"participant_id"`
+	Display       string `json:"display"`
+}
+
+// MessageParticipants identifies the archived participants displayed on a search hit.
+type MessageParticipants struct {
+	FromParticipantID int64                `json:"from_participant_id,omitzero"`
+	ToParticipants    []ParticipantDisplay `json:"to_participants,omitempty"`
+	CcParticipants    []ParticipantDisplay `json:"cc_participants,omitempty"`
+	BccParticipants   []ParticipantDisplay `json:"bcc_participants,omitempty"`
 }
 
 func recipientDisplays(values []ParticipantDisplay) []string {
 	var result []string
 	for _, value := range values {
-		result = append(result, value.Display)
+		if value.Display != "" {
+			result = append(result, value.Display)
+		}
 	}
 	return result
 }
@@ -240,7 +258,7 @@ func (s *Store) ListMessagesContext(ctx context.Context, offset, limit int, sour
 		WHERE %s
 		ORDER BY COALESCE(m.sent_at, m.received_at, m.internal_date) DESC NULLS LAST, m.id DESC
 		LIMIT ? OFFSET ?
-	`, participantSummarySenderSQL, LiveMessagesWhere("m", true)+scope)
+	`, messageRowSenderSQL, LiveMessagesWhere("m", true)+scope)
 
 	var (
 		total    int64
@@ -541,7 +559,7 @@ func (s *Store) messageSummariesByIDs(ctx context.Context, ids []int64, visibili
 		LEFT JOIN participants p ON p.id = COALESCE(m.sender_id, mr.participant_id)
 		LEFT JOIN conversations c ON c.id = m.conversation_id
 		WHERE m.id IN (%s) AND %s%s
-	`, participantSummarySenderSQL, strings.Join(placeholders, ","), visibility, scope)
+	`, messageRowSenderSQL, strings.Join(placeholders, ","), visibility, scope)
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get message summaries: %w", err)
@@ -1226,7 +1244,7 @@ func messageSearchPageSQL(plan messageSearchSQL, offset, limit int) (string, []a
 		LEFT JOIN participants p ON p.id = COALESCE(m.sender_id, mr.participant_id)
 		LEFT JOIN conversations c ON c.id = m.conversation_id
 		ORDER BY %s
-	`, participantSummarySenderSQL, rankColumn, plan.indexHint, plan.join, plan.where, innerOrder, outerOrder)
+	`, messageRowSenderSQL, rankColumn, plan.indexHint, plan.join, plan.where, innerOrder, outerOrder)
 
 	// Bind rank in the SELECT list before WHERE; ORDER BY reuses its alias.
 	args := make([]any, 0, len(plan.args)+len(plan.orderArgs)+2)
@@ -1413,7 +1431,7 @@ func (s *Store) searchMessagesLike(query string, offset, limit int) ([]APIMessag
 		AND (LOWER(m.subject) LIKE ? ESCAPE '\' OR LOWER(m.snippet) LIKE ? ESCAPE '\')
 		ORDER BY COALESCE(m.sent_at, m.received_at, m.internal_date) DESC, m.id DESC
 		LIMIT ? OFFSET ?
-	`, participantSummarySenderSQL, LiveMessagesWhere("m", true)+" AND "+FullMessageWhere("m"))
+	`, messageRowSenderSQL, LiveMessagesWhere("m", true)+" AND "+FullMessageWhere("m"))
 
 	rows, err := s.db.Query(searchQuery, likePattern, likePattern, limit, offset)
 	if err != nil {
@@ -1520,6 +1538,7 @@ func scanMessageRows(rows *loggedRows) ([]APIMessage, []int64, error) {
 			&m.SourceConversationID,
 			&m.Subject,
 			&m.MessageType,
+			&m.FromParticipantID,
 			&m.From,
 			&m.FromEmail,
 			&m.FromName,
@@ -1583,8 +1602,10 @@ func (s *Store) batchPopulateContext(ctx context.Context, messages []APIMessage,
 	for i := range messages {
 		messages[i].ToParticipants = recipientMap[messages[i].ID]
 		messages[i].To = recipientDisplays(messages[i].ToParticipants)
-		messages[i].Cc = recipientDisplays(ccMap[messages[i].ID])
-		messages[i].Bcc = recipientDisplays(bccMap[messages[i].ID])
+		messages[i].CcParticipants = ccMap[messages[i].ID]
+		messages[i].Cc = recipientDisplays(messages[i].CcParticipants)
+		messages[i].BccParticipants = bccMap[messages[i].ID]
+		messages[i].Bcc = recipientDisplays(messages[i].BccParticipants)
 		messages[i].Labels = labelMap[messages[i].ID]
 	}
 	return nil
@@ -1629,13 +1650,26 @@ func (s *Store) fetchRecipientsInto(
 	}
 	args = append(args, recipientType)
 
+	// Materialize each distinct label before joining it back so eligibility
+	// checks scan a frequent recipient's history only once per envelope.
 	query := fmt.Sprintf(`
-		SELECT mr.message_id, p.id, %s, COALESCE(p.domain, ''),
-		       EXISTS (SELECT 1 FROM participant_links l WHERE l.participant_a = p.id OR l.participant_b = p.id)
-		FROM message_recipients mr
-		JOIN participants p ON p.id = mr.participant_id
-		WHERE mr.message_id IN (%s) AND mr.recipient_type = ?
-	`, participantDisplaySQL, strings.Join(placeholders, ","))
+		WITH page AS MATERIALIZED (
+			SELECT id, message_id, participant_id, display_name, is_relayed, email_address
+			FROM message_recipients
+			WHERE message_id IN (%s) AND recipient_type = ?
+		), labels AS MATERIALIZED (
+			SELECT mr.*, %s AS label, COALESCE(p.domain, '') AS domain,
+			       EXISTS (SELECT 1 FROM participant_links l WHERE l.participant_a = p.id OR l.participant_b = p.id) AS linked
+			FROM (SELECT DISTINCT participant_id, display_name, is_relayed, email_address FROM page) mr
+			JOIN participants p ON p.id = mr.participant_id
+		)
+		SELECT page.message_id, page.participant_id, labels.label, labels.domain, labels.linked
+		FROM page JOIN labels ON labels.participant_id = page.participant_id
+			AND labels.display_name IS NOT DISTINCT FROM page.display_name
+			AND labels.is_relayed = page.is_relayed
+			AND labels.email_address IS NOT DISTINCT FROM page.email_address
+		ORDER BY page.id
+	`, strings.Join(placeholders, ","), participantDisplaySQL)
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -1654,9 +1688,7 @@ func (s *Store) fetchRecipientsInto(
 		if !hasIdentityLink && calevent.IsRoomAttendee("@"+domain, false) {
 			recipient.ParticipantID = 0
 		}
-		if recipient.Display != "" {
-			result[msgID] = append(result[msgID], recipient)
-		}
+		result[msgID] = append(result[msgID], recipient)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate recipients: %w", err)

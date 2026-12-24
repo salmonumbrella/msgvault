@@ -29,6 +29,8 @@ type AggregateRow struct {
 // MessageSummary represents a message in list views.
 // Contains enough information for display without fetching the full body.
 type MessageSummary struct {
+	store.MessageParticipants
+
 	AttachmentNames   []string `json:"attachment_names,omitzero"`
 	MatchSnippet      string   `json:"match_snippet,omitempty"`
 	HiddenTextPresent bool     `json:"hidden_text_present"`

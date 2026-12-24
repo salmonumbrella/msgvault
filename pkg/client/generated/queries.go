@@ -343,7 +343,7 @@ func (e ExportCLIMessagesQuery) Validate() error {
 }
 
 type SearchCLIQuery struct {
-	// IncludeSnippet Include attachment names and bounded FTS match context
+	// IncludeSnippet Include participants, attachment names and bounded FTS match context
 	IncludeSnippet *bool `json:"include_snippet,omitempty"`
 
 	// Q Search query; full text accepts standalone pipe-separated OR alternatives

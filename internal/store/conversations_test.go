@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/verification"
@@ -60,6 +61,19 @@ func TestConversationWindowRoomLinksRequirePerson(t *testing.T) {
 				{ParticipantID: phase.wantOtherRoom, Display: "Room 2 <room2@resource.calendar.google.com>"},
 				{ParticipantID: alice, Display: "Alice <alice@example.com>"},
 			}, row.ToParticipants)
+
+			t.Run("search_sender", func(t *testing.T) {
+				ids := []int64{message}
+				metadata, err := st.GetSearchMetadata(t.Context(), ids, search.Parse("has:attachment"), true)
+				require.NoError(t, err)
+				require.Contains(t, metadata, message)
+				assert.Equal(t, phase.wantOtherRoom, metadata[message].FromParticipantID, "GetSearchMetadata")
+
+				summaries, err := st.GetMessagesSummariesByIDsContext(t.Context(), ids)
+				require.NoError(t, err)
+				require.Len(t, summaries, 1)
+				assert.Equal(t, phase.wantOtherRoom, summaries[0].FromParticipantID, "GetMessagesSummariesByIDsContext")
+			})
 		})
 	}
 }
@@ -163,11 +177,14 @@ func TestConversationWindowHydratesParticipantsLabelsBodiesAndAttachments(t *tes
 	assert.Equal("report.pdf", message.Attachments[0].Filename)
 	nameOnlyMessageID, err := st.UpsertMessage(&store.Message{ConversationID: conversationID, SourceID: source.ID, SourceMessageID: "name-only", MessageType: "whatsapp", SenderID: sql.NullInt64{Int64: nameOnlyID, Valid: true}, SentAt: sql.NullTime{Time: time.Date(2026, 7, 19, 13, 0, 0, 0, time.UTC), Valid: true}})
 	require.NoError(err)
-	window, err = st.GetConversationWindow(conversationID, nameOnlyMessageID, 0, 0)
+	require.NoError(st.ReplaceMessageRecipients(nameOnlyMessageID, "to", []int64{toID}, []string{"Robert"}))
+	window, err = st.GetConversationWindow(conversationID, nameOnlyMessageID, 1, 0)
 	require.NoError(err)
-	require.Len(window.Messages, 1)
-	assert.Equal("Bob", window.Messages[0].From)
-	assert.Equal(nameOnlyID, window.Messages[0].FromParticipantID)
+	require.Len(window.Messages, 2)
+	assert.Contains(window.Messages[0].ToParticipants, store.ParticipantDisplay{ParticipantID: toID, Display: "Bob <bob@example.com>"})
+	assert.Equal([]store.ParticipantDisplay{{ParticipantID: toID, Display: "Robert <bob@example.com>"}}, window.Messages[1].ToParticipants)
+	assert.Equal("Bob", window.Messages[1].From)
+	assert.Equal(nameOnlyID, window.Messages[1].FromParticipantID)
 }
 
 func TestMessageReadsTreatMissingSenderAttributionAsNotFromMe(t *testing.T) {

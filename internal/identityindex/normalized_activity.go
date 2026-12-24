@@ -7,8 +7,10 @@ import (
 )
 
 // RoomDomainSQL matches a normalized domain against calendar resource domains.
+// It runs on DuckDB, SQLite and PostgreSQL. It has no %, so the result can be
+// part of a format string.
 func RoomDomainSQL(col string) string {
-	return fmt.Sprintf("(%s = '%s' OR ends_with(%s, '.%s'))", col, calevent.RoomDomain, col, calevent.RoomDomain)
+	return fmt.Sprintf("(%s = '%s' OR substr(%s, length(%s) - %d) = '.%s')", col, calevent.RoomDomain, col, col, len(calevent.RoomDomain), calevent.RoomDomain)
 }
 
 // CanonicalParticipantsSQL resolves participants through their identity clusters.

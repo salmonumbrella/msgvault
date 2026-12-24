@@ -7872,20 +7872,22 @@ func TestHandleSearch_HybridResponseItemShape(t *testing.T) {
 	deletedAt := time.Date(2024, 1, 20, 0, 0, 0, 0, time.UTC)
 	store := &mockStore{
 		messages: []APIMessage{{
-			ID:             42,
-			ConversationID: 7,
-			Subject:        "Quarterly Plan",
-			From:           "Alice <alice@example.com>",
-			FromEmail:      "alice@example.com",
-			FromName:       "Alice",
-			To:             []string{"bob@example.com"},
-			Cc:             []string{"carol@example.com"},
-			SentAt:         time.Date(2024, 1, 15, 10, 30, 0, 123456789, time.UTC),
-			DeletedAt:      &deletedAt,
-			Snippet:        "discussion of Q1 priorities",
-			Labels:         []string{"INBOX", "Work"},
-			HasAttachments: true,
-			SizeEstimate:   2048,
+			ID:                42,
+			ConversationID:    7,
+			Subject:           "Quarterly Plan",
+			From:              "Alice <alice@example.com>",
+			FromEmail:         "alice@example.com",
+			FromName:          "Alice",
+			FromParticipantID: 11,
+			ToParticipants:    []store.ParticipantDisplay{{ParticipantID: 12, Display: "bob@example.com"}},
+			To:                []string{"bob@example.com"},
+			Cc:                []string{"carol@example.com"},
+			SentAt:            time.Date(2024, 1, 15, 10, 30, 0, 123456789, time.UTC),
+			DeletedAt:         &deletedAt,
+			Snippet:           "discussion of Q1 priorities",
+			Labels:            []string{"INBOX", "Work"},
+			HasAttachments:    true,
+			SizeEstimate:      2048,
 		}},
 	}
 	backend := &fakeVectorBackend{
@@ -7942,6 +7944,8 @@ func TestHandleSearch_HybridResponseItemShape(t *testing.T) {
 	assert.Equal("alice@example.com", fromEmail, "from_email")
 	fromName, _ := got["from_name"].(string)
 	assert.Equal("Alice", fromName, "from_name")
+	assert.EqualValues(11, got["from_participant_id"])
+	assert.Equal([]any{map[string]any{"participant_id": float64(12), "display": "bob@example.com"}}, got["to_participants"])
 	hasA, _ := got["has_attachments"].(bool)
 	assert.True(hasA, "has_attachments")
 	assert.NotContains(got, "attachment_count")
@@ -9623,13 +9627,16 @@ func TestCLISearchIncludeSnippetBoolean(t *testing.T) {
 	_, id, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "archive@example.org", "message-1", "Plan", "needle context")
 	require.NoError(t, err)
 	require.NoError(t, st.UpsertAttachment(t.Context(), id, "plan.pdf", "application/pdf", "synthetic", "", 10))
+	to, err := st.EnsureParticipant("to@example.org", "", "example.org")
+	require.NoError(t, err)
+	require.NoError(t, st.ReplaceMessageRecipientsContext(t.Context(), id, "to", []int64{to}, nil))
 	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{}, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
 	// Cleanup runs after t.Context() is canceled.
 	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
 	for _, tc := range []struct {
-		value  string
-		status int
-		names  bool
+		value   string
+		status  int
+		include bool
 	}{
 		{"true", http.StatusOK, true}, {"1", http.StatusOK, true},
 		{"false", http.StatusOK, false}, {"0", http.StatusOK, false},
@@ -9644,16 +9651,18 @@ func TestCLISearchIncludeSnippetBoolean(t *testing.T) {
 				return
 			}
 			var response struct {
-				Results []struct {
-					AttachmentNames []string `json:"attachment_names"`
-				} `json:"results"`
+				Results []map[string]any `json:"results"`
 			}
 			require.NoError(json.Unmarshal(w.Body.Bytes(), &response))
 			require.Len(response.Results, 1)
-			if tc.names {
-				assert.Equal([]string{"plan.pdf"}, response.Results[0].AttachmentNames)
+			hit := response.Results[0]
+			assert.NotContains(hit, "from_participant_id")
+			if tc.include {
+				assert.Equal([]any{"plan.pdf"}, hit["attachment_names"])
+				assert.Equal([]any{map[string]any{"participant_id": float64(to), "display": "to@example.org"}}, hit["to_participants"])
 			} else {
-				assert.Empty(response.Results[0].AttachmentNames)
+				assert.Empty(hit["attachment_names"])
+				assert.NotContains(hit, "to_participants")
 			}
 		})
 	}
