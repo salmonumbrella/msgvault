@@ -118,6 +118,7 @@ describe('TimelineWorkspace', () => {
       call(23, 'outbound', { outcome: 'unanswered' }),
       call(24, 'outbound', {}),
       closed,
+      call(26, 'inbound', { outcome: 'voicemail' }),
     ];
     const { onOpenMessage, onOpenConversation } = setup(() => Response.json(only({ days: [{ date: '2026-10-22', bursts }] })));
     const calls = within((await screen.findByRole('heading', { name: 'Conversations and calls' })).parentElement!);
@@ -131,6 +132,7 @@ describe('TimelineWorkspace', () => {
       ['Unanswered call', 'Outgoing · Alex Example'],
       ['Phone call', 'Outgoing · Alex Example'],
       ['Phone call', 'Unnamed person'],
+      ['Voicemail', 'Incoming · Alex Example'],
     ]);
 
     const answered = calls.getAllByRole('listitem')[0]!;

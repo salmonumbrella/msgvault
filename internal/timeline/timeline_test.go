@@ -1709,7 +1709,7 @@ func TestTimelineCalls(t *testing.T) {
 			outcome, direction string
 			seconds            int
 		}{
-			{"missed", "inbound", 0}, {"unanswered", "inbound", 0},
+			{"missed", "inbound", 0}, {"voicemail", "inbound", 0},
 			{"missed", "inbound", 0}, {"answered", "inbound", 45},
 			{"missed", "inbound", 0}, {"answered", "outbound", 1200},
 		} {

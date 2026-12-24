@@ -89,6 +89,7 @@ func TestMarkdownCall(t *testing.T) {
 		detail  string
 	}{
 		{"answered", 1200, " — 20m0s"},
+		{"answered", 9223372037, " — 153722867m17s"},
 		{"missed", 0, " — missed"},
 		{"unanswered", 0, " — unanswered"},
 		{"", 0, ""},

@@ -7,6 +7,7 @@
   import { allDayLastDate, civilDateLabel, clock, clockRange, dateLabel, localDate } from '../../timeline/format';
 
   const PEOPLE_SHOWN = 3;
+  const CALL_TITLES: Record<string, string> = { missed: 'Missed call', unanswered: 'Unanswered call', voicemail: 'Voicemail' };
 
   interface Props {
     entry: TimelineEntry;
@@ -43,9 +44,7 @@
   );
   const title = $derived.by(() => {
     if (entry.hidden_text) return 'Hidden text';
-    if (entry.call?.outcome === 'missed') return 'Missed call';
-    if (entry.call?.outcome === 'unanswered') return 'Unanswered call';
-    if (entry.call) return 'Phone call';
+    if (entry.call) return CALL_TITLES[entry.call.outcome ?? ''] ?? 'Phone call';
     const body = text?.text.trim() ? `${text.text}${text.truncated ? '…' : ''}` : '';
     return body || (entry.meeting ? '(no title)' : entry.note ? '' : '(no subject)');
   });

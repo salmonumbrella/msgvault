@@ -274,7 +274,7 @@ func writeEntry(b *strings.Builder, e Entry, loc *time.Location, showDate bool) 
 		}
 		detail := c.Outcome
 		if c.ConnectedSeconds > 0 {
-			detail = (time.Duration(c.ConnectedSeconds) * time.Second).String()
+			detail = fmt.Sprintf("%dm%ds", c.ConnectedSeconds/60, c.ConnectedSeconds%60)
 		}
 		if detail != "" {
 			detail = " — " + detail
