@@ -95,7 +95,9 @@ describe('LinkIdentityDialog', () => {
       { type: 'phone', value: number, participant_id: 2, is_primary: true, provenance: 'participants' },
       { type: 'whatsapp', value: number, participant_id: 2, is_primary: true, provenance: 'participant_identifiers' },
       { type: 'email', value: 'Work@example.test', participant_id: 2, is_primary: false, provenance: 'participants' },
-      { type: 'email', value: 'work@example.test', participant_id: 3, is_primary: false, provenance: 'participants' }
+      { type: 'imessage', value: 'work@example.test', participant_id: 3, is_primary: false, provenance: 'participants' },
+      { type: 'beeper', value: 'beeper:1:a:3:abc', participant_id: 4, is_primary: false, provenance: 'participants' },
+      { type: 'beeper', value: 'beeper:1:a:3:AbC', participant_id: 5, is_primary: false, provenance: 'participants' }
     ];
     renderDialog({}, {
       '/api/v1/participants/search': async () => Response.json({
@@ -104,7 +106,7 @@ describe('LinkIdentityDialog', () => {
     });
     await fireEvent.input(await openTypeahead('Search people'), { target: { value: 'Bob' } });
 
-    expect(await screen.findByText(`${number}, Work@example.test`)).toBeDefined();
+    expect(await screen.findByText(`${number}, Work@example.test, beeper:1:a:3:abc, beeper:1:a:3:AbC`)).toBeDefined();
   });
 
   it('excludes the currently open cluster member from search results', async () => {

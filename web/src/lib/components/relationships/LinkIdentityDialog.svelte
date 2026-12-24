@@ -5,6 +5,7 @@
   import { onDestroy, onMount } from 'svelte';
   import type { APIClient } from '../../api/client';
   import type { PersonSummary } from '../../explore/models';
+  import { mailtoHref } from '../../people/contact-links';
   import type { LinkOutcome } from '../../relationships/controller.svelte';
   import type { ValidatedPersonMergeRequired } from '../../directory/person-merge';
   const SEARCH_DEBOUNCE_MS = 250;
@@ -157,7 +158,7 @@
     const labels: string[] = [];
     for (const identifier of row.identifiers ?? []) {
       const label = identifier.display_value?.trim() || identifier.value;
-      const key = label.toLowerCase();
+      const key = mailtoHref(label) ? label.toLowerCase() : label;
       if (seen.has(key)) continue;
       seen.add(key);
       labels.push(label);

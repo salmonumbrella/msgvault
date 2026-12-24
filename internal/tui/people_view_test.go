@@ -14,13 +14,15 @@ func TestPeopleDirectoryViewShowsIdentityAndActivityColumns(t *testing.T) {
 	assert := assert.New(t)
 	model := peopleModel(&fakePeopleBackend{})
 	model.mode = modePeople
-	model.width = 120
+	model.width = 180
 	model.peopleState.initialized = true
 	model.peopleState.totalCount = 7
 	person := testPerson(1, "Test Person")
-	person.Identifiers = append(person.Identifiers, query.PersonIdentifier{
-		Type: emailMessageType, Value: "person-1@example.test", ParticipantID: 2,
-	})
+	person.Identifiers = append(person.Identifiers,
+		query.PersonIdentifier{Type: "imessage", Value: "person-1@example.test", ParticipantID: 2},
+		query.PersonIdentifier{Type: "beeper", Value: "beeper:1:a:3:abc"},
+		query.PersonIdentifier{Type: "beeper", Value: "beeper:1:a:3:AbC"},
+	)
 	person.Identifiers[0].DisplayValue = "Person-1@example.test"
 	model.peopleState.rows = []query.PersonSummary{person}
 
@@ -34,8 +36,7 @@ func TestPeopleDirectoryViewShowsIdentityAndActivityColumns(t *testing.T) {
 	assert.Contains(view, "Activity")
 	assert.Contains(view, "Files")
 	assert.Contains(view, "▶  Test Person")
-	assert.Contains(view, "Person-1@example.test")
-	assert.NotContains(view, "Person-1@example.test,")
+	assert.Contains(view, "Person-1@example.test, beeper:1:a:3:abc, beeper:1:a:3:AbC")
 	assert.Contains(view, "2026-08-01 12:30")
 	assert.Contains(view, "10")
 	assert.Contains(view, "1")

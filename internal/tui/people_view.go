@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"net/mail"
 	"slices"
 	"strconv"
 	"strings"
@@ -169,7 +170,10 @@ func compactPeopleIdentifiers(identifiers []query.PersonIdentifier) string {
 		if value == "" {
 			continue
 		}
-		key := strings.ToLower(value)
+		key := value
+		if addr, err := mail.ParseAddress(value); err == nil && addr.Address == value {
+			key = strings.ToLower(value)
+		}
 		if _, ok := seen[key]; ok {
 			continue
 		}
