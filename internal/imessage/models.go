@@ -26,6 +26,8 @@ type messageRow struct {
 	DateRetracted   int64
 	SummaryInfo     []byte
 	IsFromMe        int
+	IsSent          int
+	SendError       int
 	Service         *string // "iMessage", "RCS", "SMS", or NULL for system messages
 	HasAttachments  int
 	HandleID        *string // handle.id (phone or email), NULL for is_from_me

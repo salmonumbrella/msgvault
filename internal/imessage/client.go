@@ -435,7 +435,9 @@ func (c *Client) fetchPage(
 			assocEmoji = "m.associated_message_emoji"
 		}
 	}
-	revisionColumns := strings.Join([]string{
+	optionalMessageColumns := strings.Join([]string{
+		optionalColumn(c.messageColumns, "m", "is_sent", "0"),
+		optionalColumn(c.messageColumns, "m", "error", "0"),
 		optionalColumn(c.messageColumns, "m", "date_edited", "0"),
 		optionalColumn(c.messageColumns, "m", "date_retracted", "0"),
 		optionalColumn(c.messageColumns, "m", "message_summary_info", "x''"),
@@ -448,7 +450,7 @@ func (c *Client) fetchPage(
 			h.id,
 			c.ROWID, c.guid, c.display_name, c.chat_identifier,
 			` + assocType + `, ` + assocGUID + `, ` + assocEmoji + `,
-			` + revisionColumns + `
+			` + optionalMessageColumns + `
 		FROM message m
 		LEFT JOIN handle h ON h.ROWID = m.handle_id
 		LEFT JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
@@ -487,6 +489,7 @@ func (c *Client) fetchPage(
 			&msg.ChatROWID, &msg.ChatGUID, &msg.ChatDisplayName,
 			&msg.ChatIdentifier,
 			&msg.AssocType, &msg.AssocGUID, &msg.AssocEmoji,
+			&msg.IsSent, &msg.SendError,
 			&msg.DateEdited, &msg.DateRetracted, &msg.SummaryInfo,
 		); err != nil {
 			return nil, fmt.Errorf("scan message: %w", err)
@@ -635,6 +638,7 @@ func (c *Client) importMessage(
 		InternalDate:    sentAt,
 		SenderID:        senderID,
 		IsFromMe:        msg.IsFromMe != 0,
+		IsSent:          msg.sendState(),
 		Snippet: sql.NullString{
 			String: snippet(bodyText, 100),
 			Valid:  bodyText != "",
@@ -652,7 +656,8 @@ func (c *Client) importMessage(
 		return fmt.Errorf("resolve message recipients: %w", err)
 	}
 	labels := storedLabels[existing.ID]
-	if exists && existing.Matches(message, raw) && slices.Contains(labels, labelID) {
+	sendStateMatches := !message.IsSent.Valid || existing.IsSent == message.IsSent
+	if exists && sendStateMatches && existing.Matches(message, raw) && slices.Contains(labels, labelID) {
 		storedBody, err := s.GetMessageBodyText(ctx, existing.ID)
 		if err != nil {
 			return fmt.Errorf("compare message body: %w", err)
@@ -843,6 +848,14 @@ func archivedMessageBody(raw []byte, storedText string) string {
 		return payload.Body
 	}
 	return storedText
+}
+
+func (msg *messageRow) sendState() sql.NullBool {
+	if msg.IsFromMe == 0 || msg.IsSent != 0 {
+		return sql.NullBool{Bool: true, Valid: true}
+	}
+	// A pending retry keeps the stored failure until the message goes out.
+	return sql.NullBool{Valid: msg.SendError != 0}
 }
 
 // marshalMessageRaw serializes the source message for comparison and storage.

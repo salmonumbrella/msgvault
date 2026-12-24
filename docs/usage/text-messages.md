@@ -405,6 +405,14 @@ search no longer matches that text. The message itself stays in the archive
 with its date and participants. Messages deleted from `chat.db` also stay in
 the archive.
 
+A message of yours that Messages shows as "Not Delivered" stays in the archive
+and in search, but does not count as your reply in
+[open loops](/docs/usage/open-loops/) or as
+[last contact](/docs/usage/people/#browse-people-by-last-contact). If it later
+goes out, the next full read counts it as sent. If a scheduled import reads a
+message while it is still being sent and the send then fails, it counts as sent
+until the next full read.
+
 If msgvault cannot decode a message's text or verify the current wording after
 an edit, it keeps any archived text and counts the message under
 `Unreadable text` in the import summary.
