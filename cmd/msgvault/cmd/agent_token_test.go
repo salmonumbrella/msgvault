@@ -144,7 +144,7 @@ func TestDelegatedDraftSourceScopeThroughHTTP(t *testing.T) {
 	issue := func(sourceID int64) string {
 		body, err := json.Marshal(map[string]any{
 			"label":       "test-agent",
-			"permissions": []string{"draft.create"},
+			"permissions": []string{"draft.create", "message.read"},
 			"source_ids":  []int64{sourceID},
 		})
 		require.NoError(err)
