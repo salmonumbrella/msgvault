@@ -522,8 +522,8 @@ func TestSQLiteUnnamedLINEParticipantsAcrossViews(t *testing.T) {
 	assert.Equal("line-id", detail.To[0].Name)
 }
 
-// An untitled direct chat takes the incoming sender's name, never the account
-// owner's, even when the owner wrote the latest message.
+// An untitled direct chat takes the one name its incoming messages give, and
+// stays untitled when they give different names.
 func TestSQLiteListConversationsNamesUntitledDirectChats(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
@@ -542,7 +542,8 @@ func TestSQLiteListConversationsNamesUntitledDirectChats(t *testing.T) {
 			(703, 7, 'email', 'direct_chat', ''),
 			(704, 7, 'outgoing-only', 'direct_chat', ''),
 			(705, 7, 'titled', 'direct_chat', 'Kept title'),
-			(706, 7, 'group', 'group_chat', '');
+			(706, 7, 'group', 'group_chat', ''),
+			(707, 7, 'unmarked-owner', 'direct_chat', '');
 		INSERT INTO messages (id, conversation_id, source_id, source_message_id, message_type, sent_at, sender_id, is_from_me) VALUES
 			(801, 701, 7, '801', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE),
 			(802, 701, 7, '802', 'whatsapp', '2026-08-20 11:00:00', 15, TRUE),
@@ -551,7 +552,9 @@ func TestSQLiteListConversationsNamesUntitledDirectChats(t *testing.T) {
 			(805, 703, 7, '805', 'whatsapp', '2026-08-20 10:00:00', NULL, FALSE),
 			(806, 704, 7, '806', 'whatsapp', '2026-08-20 10:00:00', 15, TRUE),
 			(807, 705, 7, '807', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE),
-			(808, 706, 7, '808', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE);
+			(808, 706, 7, '808', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE),
+			(809, 707, 7, '809', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE),
+			(810, 707, 7, '810', 'whatsapp', '2026-08-20 11:00:00', 15, FALSE);
 		INSERT INTO message_recipients (message_id, participant_id, recipient_type) VALUES (805, 13, 'from');
 	`)
 	require.NoError(err)
@@ -564,7 +567,7 @@ func TestSQLiteListConversationsNamesUntitledDirectChats(t *testing.T) {
 	}
 	assert.Equal(t, map[int64]string{
 		701: "Alice", 702: "+15550000012", 703: "carol@chat.test",
-		704: "", 705: "Kept title", 706: "",
+		704: "", 705: "Kept title", 706: "", 707: "",
 	}, titles)
 }
 

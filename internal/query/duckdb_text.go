@@ -231,13 +231,15 @@ func (e *DuckDBEngine) listConversations(
 		limit = 100
 	}
 
-	// An untitled direct chat takes the name of whoever wrote to the owner.
+	// An untitled direct chat takes a name only when every incoming message gives
+	// that same one: an owner not identified as such makes them differ.
+	peerName := participantNameExpr("p_sender")
 	query := fmt.Sprintf(`
 		WITH %s,
 		peer AS (
 			SELECT
 				msg.conversation_id,
-				FIRST(%s ORDER BY msg.sent_at DESC, msg.id DESC) AS name
+				CASE WHEN COUNT(DISTINCT COALESCE(%s, '')) = 1 THEN MIN(%s) END AS name
 			FROM msg
 			JOIN conv ON conv.id = msg.conversation_id
 				AND conv.conversation_type = 'direct_chat' AND conv.title = ''
@@ -272,7 +274,7 @@ func (e *DuckDBEngine) listConversations(
 		LEFT JOIN peer ON peer.conversation_id = cs.conversation_id
 		ORDER BY %s
 		LIMIT ? OFFSET ?
-	`, e.parquetCTEs(), participantNameExpr("p_sender"), textSenderJoin, where, where, orderBy)
+	`, e.parquetCTEs(), peerName, peerName, textSenderJoin, where, where, orderBy)
 
 	// The filter appears twice: name and aggregate.
 	args = append(slices.Concat(args, args), limit, filter.Pagination.Offset)

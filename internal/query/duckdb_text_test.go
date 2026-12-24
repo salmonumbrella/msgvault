@@ -423,8 +423,8 @@ func TestDuckDBHybridUnnamedLINEParticipants(t *testing.T) {
 	assert.Equal("line-id", detail.To[0].Name)
 }
 
-// An untitled direct chat takes the incoming sender's name, never the account
-// owner's, even when the owner wrote the latest message.
+// An untitled direct chat takes the one name its incoming messages give, and
+// stays untitled when they give different names.
 func TestDuckDBListConversationsNamesUntitledDirectChats(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
@@ -450,6 +450,9 @@ func TestDuckDBListConversationsNamesUntitledDirectChats(t *testing.T) {
 	add(704, "direct_chat", "", &ownerID, true, 10)
 	add(705, "direct_chat", "Kept title", &aliceID, false, 10)
 	add(706, "group_chat", "", &aliceID, false, 10)
+	// The owner's reply is not marked as theirs, so the senders disagree.
+	add(707, "direct_chat", "", &aliceID, false, 10)
+	add(707, "direct_chat", "", &ownerID, false, 11)
 
 	rows, err := b.BuildEngine().ListConversations(t.Context(), TextFilter{})
 	require.NoError(err)
@@ -459,6 +462,6 @@ func TestDuckDBListConversationsNamesUntitledDirectChats(t *testing.T) {
 	}
 	assert.Equal(t, map[int64]string{
 		701: "Alice", 702: "+15550000012", 703: "carol@chat.test",
-		704: "", 705: "Kept title", 706: "",
+		704: "", 705: "Kept title", 706: "", 707: "",
 	}, titles)
 }
