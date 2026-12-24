@@ -479,6 +479,21 @@ func TestSweepStopsWhenAProviderNeverReturnsUsableOutput(t *testing.T) {
 	assert.Equal(string(peoplesweep.RunFailed), status)
 }
 
+func TestSweepSplitsPromisesToFitPersonBudget(t *testing.T) {
+	s := newPromiseSweep(t)
+	person := s.track(alex)
+	// The fake provider's wire request fits one message per run.
+	s.worker.Config.Budgets.MaxInputTokensPerPerson = 720
+	var ids []int64
+	for i := range 3 {
+		ids = append(ids, s.email(alex, []string{me}, "I'll do task "+strconv.Itoa(i), ago(time.Duration(i+1)*day)))
+	}
+	for range ids {
+		assert.Len(t, s.run(), 1)
+	}
+	assert.ElementsMatch(t, ids, s.listed(person))
+}
+
 func TestSweepReadingPromisesStaysInBudget(t *testing.T) {
 	assert := assert.New(t)
 	s := newPromiseSweep(t)

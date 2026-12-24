@@ -123,19 +123,19 @@ func (p *commitmentPass) readPerson(ctx context.Context, personID int64, ids []i
 			return err
 		}
 		ids = rest
-		// Unusable output is retried in halves, widest first. However few calls
-		// the budget allows, one awkward message then still lets most of the
-		// others through each night.
+		// Retry in halves when a batch exceeds the budget or yields unusable
+		// output. Try wider batches first to make the most of the calls left.
 		for queue := [][]CommitmentSource{sources}; len(queue) > 0; queue = queue[1:] {
 			batch := queue[0]
 			if len(batch) == 0 {
 				continue
 			}
 			usable, err := p.readBatch(ctx, personID, batch)
-			if err != nil {
+			half := len(batch) / 2
+			if err != nil && (half == 0 || !errors.Is(err, ErrBudgetExceeded)) {
 				return err
 			}
-			if half := len(batch) / 2; !usable && half > 0 {
+			if !usable && half > 0 {
 				queue = append(queue, batch[:half], batch[half:])
 			}
 		}
