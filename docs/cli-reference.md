@@ -7092,16 +7092,16 @@ provider.
 
 In query mode, staging refuses to run while the daemon is verifying or
 rebuilding its full-text search index, because an incomplete index could
-silently miss matching messages. The work finishes in the background, and you
-can retry then.
+silently miss matching messages. Retry once the background work finishes. Query
+mode also refuses `include:cold`.
 
 On PostgreSQL archives, and on SQLite archives with `engine = "sql"` under
-[`[analytics]`](configuration.md#analytics), query mode uses the normal search
-and finds messages as soon as they are archived. Other SQLite archives use the
-analytical cache: staging refuses to run while the cache is unavailable, and
-messages synced after the last cache build do not appear until the daemon
-refreshes the cache (which happens automatically after each sync). Run the
-command again after the refresh to stage newly synced matches.
+[`[analytics]`](configuration.md#analytics), query mode finds messages as
+soon as they are archived. Other SQLite archives use the analytical cache:
+staging refuses to run while the cache is unavailable, and messages synced after
+the last cache build do not appear until the daemon refreshes the cache (which
+happens automatically after each sync). Run the command again after the refresh
+to stage newly synced matches.
 
 ```bash
 msgvault stage-delete <query>
