@@ -263,6 +263,8 @@ func TestStageDeletionDryRun(t *testing.T) {
 			msg.FromEmail = fmt.Sprintf("sender%02d@example.com", i)
 		}
 		switch i {
+		case 0:
+			msg.Subject = " \t "
 		case 1, 2:
 			msg.Subject = "Welcome"
 		case 3:

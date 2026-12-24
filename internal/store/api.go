@@ -497,19 +497,28 @@ func (s *Store) GetMessagesSummariesByIDs(ids []int64) ([]APIMessage, error) {
 // summary and hydration queries carry the request_id for SQL logging and are
 // cancelled together with the request.
 func (s *Store) GetMessagesSummariesByIDsContext(ctx context.Context, ids []int64) ([]APIMessage, error) {
-	return s.messageSummariesByIDs(ctx, ids, LiveMessagesWhere("m", true)+" AND "+FullMessageWhere("m"))
+	messages, foundIDs, err := s.messageSummariesByIDs(ctx, ids, LiveMessagesWhere("m", true)+" AND "+FullMessageWhere("m"))
+	if err != nil || len(messages) == 0 {
+		return nil, err
+	}
+	if err := s.batchPopulateContext(ctx, messages, foundIDs); err != nil {
+		return nil, err
+	}
+	return messages, nil
 }
 
 // GetArchivedMessagesSummariesByIDsContext returns summaries for known
 // archive rows whatever their room policy. Importers and actions that address
 // a message by ID use it; search hydration must keep cold rooms out.
+// Recipients and labels are left empty.
 func (s *Store) GetArchivedMessagesSummariesByIDsContext(ctx context.Context, ids []int64) ([]APIMessage, error) {
-	return s.messageSummariesByIDs(ctx, ids, LiveMessagesWhere("m", true))
+	messages, _, err := s.messageSummariesByIDs(ctx, ids, LiveMessagesWhere("m", true))
+	return messages, err
 }
 
-func (s *Store) messageSummariesByIDs(ctx context.Context, ids []int64, visibility string) ([]APIMessage, error) {
+func (s *Store) messageSummariesByIDs(ctx context.Context, ids []int64, visibility string) ([]APIMessage, []int64, error) {
 	if len(ids) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	placeholders := make([]string, len(ids))
 	args := make([]any, 0, len(ids))
@@ -546,19 +555,13 @@ func (s *Store) messageSummariesByIDs(ctx context.Context, ids []int64, visibili
 	`, participantSummarySenderSQL, strings.Join(placeholders, ","), visibility, scope)
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, fmt.Errorf("get message summaries: %w", err)
+		return nil, nil, fmt.Errorf("get message summaries: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	messages, foundIDs, err := scanMessageRows(rows)
-	if err != nil {
-		return nil, err
-	}
-	if len(messages) == 0 {
-		return nil, nil
-	}
-	if err := s.batchPopulateContext(ctx, messages, foundIDs); err != nil {
-		return nil, err
+	if err != nil || len(messages) == 0 {
+		return nil, nil, err
 	}
 
 	// Re-order to match the caller's id order so search rank is
@@ -573,7 +576,7 @@ func (s *Store) messageSummariesByIDs(ctx context.Context, ids []int64, visibili
 			ordered = append(ordered, messages[idx])
 		}
 	}
-	return ordered, nil
+	return ordered, foundIDs, nil
 }
 
 // SearchMessages searches messages using full-text search, with
