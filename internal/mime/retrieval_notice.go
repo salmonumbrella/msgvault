@@ -29,6 +29,11 @@ func IsRetrievalNotice(raw []byte) bool {
 		return false
 	}
 	const opening = "The server couldn't retrieve the following message:"
-	body, err := io.ReadAll(io.LimitReader(entity.Body, 1024))
-	return err == nil && bytes.HasPrefix(bytes.TrimSpace(body), []byte(opening))
+	const closing = "You can also contact the sender to find out what the message says."
+	body, err := io.ReadAll(entity.Body)
+	if err != nil {
+		return false
+	}
+	text := strings.Join(strings.Fields(string(body)), " ")
+	return strings.HasPrefix(text, opening) && strings.HasSuffix(text, closing)
 }

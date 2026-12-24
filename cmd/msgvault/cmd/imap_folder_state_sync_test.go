@@ -1030,7 +1030,8 @@ func TestApplyIMAPMailboxDeltas_SettlesFailuresInDeletedMailbox(t *testing.T) {
 	assert.Empty(t, items)
 }
 
-const outlookNotice = "From: \"Microsoft Exchange Server\"\r\nSubject: Retrieval using the IMAP4 protocol failed for the following message:\r\n 1657\r\n\r\nThe server couldn't retrieve the following message:\r\n"
+const outlookNotice = "From: \"Microsoft Exchange Server\"\r\nSubject: Retrieval using the IMAP4 protocol failed for the following message:\r\n 1657\r\n\r\nThe server couldn't retrieve the following message:\r\n" +
+	"You can also contact the sender to find out what the message says."
 
 func TestScheduledIMAPRetrievalNotice(t *testing.T) {
 	addr, restore := testutil.StartIMAPMemServerWithSubstitute(t, []byte(outlookNotice))
@@ -1113,7 +1114,7 @@ func TestScheduledIMAPArchivedNotice(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, ids, 2)
 			const subject = "Retrieval using the IMAP4 protocol failed for the following message: 1657"
-			quote := "From: Support:;\r\nSubject: " + subject + "\r\n\r\n> The server couldn't retrieve the following message:"
+			quote := outlookNotice + "\r\nCan you help?"
 			for key, id := range ids {
 				_, err := st.DB().ExecContext(ctx, st.Rebind("UPDATE messages SET subject = ? WHERE id = ?"), subject, id)
 				require.NoError(t, err)
