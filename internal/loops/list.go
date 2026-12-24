@@ -343,11 +343,8 @@ func Mute(ctx context.Context, st Store, messageID int64, scope string, now time
 		}
 	}
 	changed, err := st.SetLoopMuteContext(ctx, scope, id, true)
-	if err == nil && !changed {
-		if scope == "sender" {
-			return 0, ErrNoSenderToMute
-		}
-		return 0, ErrNotOpen
+	if err == nil && !changed && scope == "sender" {
+		return 0, ErrNoSenderToMute
 	}
 	return id, err
 }

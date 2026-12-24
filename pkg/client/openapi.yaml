@@ -8363,7 +8363,7 @@ components:
     LoopMute:
       properties:
         address:
-          description: The sender's email address or phone number, or the other participant's for a chat without a title
+          description: The sender's email address, phone number, or chat handle. For a chat without a title, the other participant's email address or phone number.
           type: string
         display_name:
           description: The conversation title or the sender's name. For a chat without a title, the other participant's name.

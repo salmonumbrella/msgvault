@@ -973,12 +973,12 @@ func (s *Store) SaveLoopMessageEvidenceContext(ctx context.Context, id int64, ve
 	return s.writeSQLiteLoopEvidence(ctx, save, string(facts), id, version, token)
 }
 
-// LoopMute identifies a conversation or a flagged address representing a sender.
+// LoopMute identifies a muted conversation, or a participant whose address is muted.
 type LoopMute struct {
 	Scope       string `json:"scope" enum:"conversation,sender"`
 	ID          int64  `json:"id" doc:"A conversation ID, or a participant ID for a sender. Pass it with scope to unmute."`
 	DisplayName string `json:"display_name" doc:"The conversation title or the sender's name. For a chat without a title, the other participant's name."`
-	Address     string `json:"address" doc:"The sender's email address or phone number, or the other participant's for a chat without a title"`
+	Address     string `json:"address" doc:"The sender's email address, phone number, or chat handle. For a chat without a title, the other participant's email address or phone number."`
 }
 
 var ErrLoopMuteScope = errors.New("scope must be conversation or sender")

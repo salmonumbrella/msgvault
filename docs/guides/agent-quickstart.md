@@ -94,7 +94,8 @@ authorize sending.
 To see who is waiting on a reply and whose reply the owner awaits, call
 `list_open_loops`, optionally with a `person_id`. Each item names the message
 that started the wait. Marking a loop done, snoozing it, or muting its
-conversation or sender changes the archive, so it needs `--allow-loop-writes` and the owner's approval for each call; see
+conversation or sender changes the archive, so it needs `--allow-loop-writes`
+and the owner's approval for each call; see
 [Open loops](../usage/chat.md#open-loops). Open-loop tools are for owner clients
 only.
 

@@ -1292,11 +1292,11 @@ To act on a loop:
    `anchor_message_id` as `message_id` to `mute_open_loop`. To unmute, pass the
    `scope` and `id` from `list_muted_loops` to `unmute_open_loop`.
 
-Every decision, mute, and unmute requires `--allow-loop-writes` and per-call approval. The
-approval prompt shows the action and its IDs, the exact deadline for a snooze,
-and what a mute or unmute covers. On the daemon's built-in endpoint, start
-`msgvault serve --mcp-allow-writes --mcp-allow-loop-writes` to expose decisions
-on `/mcp/writes`. Over HTTP, decisions also require `--http-allow-writes` and
+Every write requires `--allow-loop-writes` and per-call approval. The approval
+prompt shows the action and its IDs, the exact deadline for a snooze, and what a
+mute or unmute covers. On the daemon's built-in endpoint, start
+`msgvault serve --mcp-allow-writes --mcp-allow-loop-writes` to expose the write
+tools on `/mcp/writes`. Over HTTP, writes also require `--http-allow-writes` and
 protocol `2026-07-28` or newer; older HTTP clients get only `list_open_loops`
 and `list_muted_loops`.
 

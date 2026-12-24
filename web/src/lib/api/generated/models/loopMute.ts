@@ -4,7 +4,7 @@
 import type { LoopMuteScope } from "./loopMuteScope";
 
 export interface LoopMute {
-  /** The sender's email address or phone number, or the other participant's for a chat without a title */
+  /** The sender's email address, phone number, or chat handle. For a chat without a title, the other participant's email address or phone number. */
   address: string;
   /** The conversation title or the sender's name. For a chat without a title, the other participant's name. */
   display_name: string;

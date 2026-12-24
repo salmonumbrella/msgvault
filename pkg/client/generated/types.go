@@ -8099,7 +8099,7 @@ func (l LoopListResponse) Validate() error {
 }
 
 type LoopMute struct {
-	// Address The sender's email address or phone number, or the other participant's for a chat without a title
+	// Address The sender's email address, phone number, or chat handle. For a chat without a title, the other participant's email address or phone number.
 	Address string `json:"address" validate:"required"`
 
 	// DisplayName The conversation title or the sender's name. For a chat without a title, the other participant's name.

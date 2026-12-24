@@ -155,10 +155,10 @@ msgvault loops mute 4521 --sender
 Muted loops are hidden everywhere msgvault lists loops, including **People**
 and **Timeline**.
 
-`--sender` covers every address saved on the same person, including email
-addresses, phone numbers, and chat handles. If you haven't saved the person,
-the mute follows the sender's addresses even after a contact merge. Other people at the same company still list.
-When saved people change:
+A sender mute follows addresses, not the saved contact. `--sender` mutes every
+email address, phone number, and chat handle saved on the person when you run
+it, and works for senders you haven't saved. Other people at the same company
+still list. When saved people change:
 
 - **Merged, or an address added.** If any address on the person is muted, all
   of that person's loops are hidden.
@@ -188,16 +188,16 @@ is empty.
 ## Use loops from an assistant
 
 An MCP assistant connected as the owner can call `list_open_loops`. When started
-with `--allow-loop-writes`, it can also mark loops done, snooze, reopen,
-mute, and unmute them, with your approval on each call. See
-[Open loops in the MCP guide](chat.md#open-loops) for the tools and their
+with `--allow-loop-writes`, it can also mark loops done, snooze or reopen them,
+and mute or unmute a conversation or sender, with your approval on each call.
+See [Open loops in the MCP guide](chat.md#open-loops) for the tools and their
 parameters.
 
 ## Use loops from the HTTP API
 
-The HTTP API offers the same actions. See the [HTTP API reference](../api-server.md#open-loops) for the
-routes and the [CLI reference](../cli-reference.md#loops) for every command
-flag.
+The HTTP API offers the same actions. See the
+[HTTP API reference](../api-server.md#open-loops) for the routes and the
+[CLI reference](../cli-reference.md#loops) for every command flag.
 
 Only the owner can use loops. Delegated agent tokens and remote clients can't.
 
