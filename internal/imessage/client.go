@@ -227,6 +227,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 	if err := c.prepareMessageColumns(ctx); err != nil {
 		return summary, fmt.Errorf("read message schema: %w", err)
 	}
+	replies := make(map[string][]string)
 	tapbacks := make(map[string][]messageRow)
 	if err := c.prepareAttachments(ctx); err != nil {
 		return summary, fmt.Errorf("read attachment schema: %w", err)
@@ -370,6 +371,10 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 				})
 				continue
 			}
+			if guid := msg.OriginatorGUID; !msg.EmptyEvent && guid != "" {
+				key := strconv.FormatInt(msg.ROWID, 10)
+				replies[guid] = append(replies[guid], key)
+			}
 			undecodedBefore, attachmentsBefore := summary.BodiesUndecoded, summary.AttachmentFailures
 			if err := c.importMessage(
 				ctx, s, sourceID, &msg, stored, labels,
@@ -408,6 +413,9 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 		}
 	}
 
+	if err := c.flushReplies(ctx, s, sourceID, replies); err != nil {
+		return summary, err
+	}
 	if err := c.flushTapbacks(ctx, s, sourceID, tapbacks, ownerPID, phoneCache, emailCache, summary); err != nil {
 		return summary, err
 	}
@@ -456,7 +464,8 @@ func (c *Client) fetchPage(
 			assocEmoji = "m.associated_message_emoji"
 		}
 	}
-	revisionColumns := strings.Join([]string{
+	optionalColumns := strings.Join([]string{
+		optionalColumn(c.messageColumns, "m", "thread_originator_guid", "''"),
 		optionalColumn(c.messageColumns, "m", "date_edited", "0"),
 		optionalColumn(c.messageColumns, "m", "date_retracted", "0"),
 		optionalColumn(c.messageColumns, "m", "message_summary_info", "x''"),
@@ -469,7 +478,7 @@ func (c *Client) fetchPage(
 			h.id,
 			c.ROWID, c.guid, c.display_name, c.chat_identifier,
 			` + assocType + `, ` + assocGUID + `, ` + assocEmoji + `,
-			` + revisionColumns + `
+			` + optionalColumns + `
 		FROM message m
 		LEFT JOIN handle h ON h.ROWID = m.handle_id
 		LEFT JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
@@ -508,7 +517,7 @@ func (c *Client) fetchPage(
 			&msg.ChatROWID, &msg.ChatGUID, &msg.ChatDisplayName,
 			&msg.ChatIdentifier,
 			&msg.AssocType, &msg.AssocGUID, &msg.AssocEmoji,
-			&msg.DateEdited, &msg.DateRetracted, &msg.SummaryInfo,
+			&msg.OriginatorGUID, &msg.DateEdited, &msg.DateRetracted, &msg.SummaryInfo,
 		); err != nil {
 			return nil, fmt.Errorf("scan message: %w", err)
 		}
@@ -884,6 +893,9 @@ func marshalMessageRaw(msg *messageRow, body string) ([]byte, error) {
 		"is_from_me":      msg.IsFromMe,
 		"body":            body,
 		"attributed_body": msg.AttributedBody, // base64-encoded by json.Marshal
+	}
+	if msg.OriginatorGUID != "" {
+		raw["thread_originator_guid"] = msg.OriginatorGUID
 	}
 	if msg.DateEdited != 0 {
 		raw["date_edited"] = msg.DateEdited
