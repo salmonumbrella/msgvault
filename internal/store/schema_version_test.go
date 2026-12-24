@@ -200,6 +200,24 @@ func TestSchemaVersionDocbankUpgrade(t *testing.T) {
 	assert.Zero(count)
 }
 
+func TestSchemaVersionAgentGrantsUpgrade(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	f := storetest.New(t)
+	_, err := f.Store.DB().ExecContext(t.Context(), "DROP TABLE agent_grants")
+	require.NoError(err)
+	_, err = f.Store.DB().ExecContext(t.Context(), "UPDATE archive_metadata SET value='74' WHERE key='schema_version'")
+	require.NoError(err)
+	require.Error(f.Store.ValidateSchemaContext(t.Context()))
+	require.NoError(f.Store.InitSchemaUnlessCurrentContext(t.Context()))
+	version, err := f.Store.SchemaVersionContext(t.Context())
+	require.NoError(err)
+	assert.Equal(store.SchemaVersion, version)
+	var count int
+	require.NoError(f.Store.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM agent_grants").Scan(&count))
+	assert.Zero(count)
+}
+
 func TestSchemaVersionFactOutcomeUpgradeFrom45(t *testing.T) {
 	f := storetest.New(t)
 	ctx := t.Context()
@@ -486,7 +504,8 @@ var (
 		71: "242e5d4e81c28817dc8c9f0c28c7ee0027e1e2c0570e0eac6f9001e5c4f882b7",
 		72: "9b397505ea26ce913d31453517483f503c889256d6e044577a6138cfb6a73818",
 		73: "1e55bbe4b7be2b8174be62f438533f7fe30e336a4d819e780bf5c397f329b47d",
-		74: "87143a26b531b20499bb5f3dfa215df0015302c40c52a90400d1e40d7061a58a",
+		74: "20f258d46063cafa6e738585ac67f0113cf62030b46ca6299c76a1f555baddda",
+		75: "30d8d5038085342665aa3541c7531a1dfe07af95507912e7894b1b0be50a1a4c",
 	}
 	schemaContractPostgresDigests = []string{
 		1:  "7c554ff06468af9bf30950e6e4f2954b52f84d7dd0e6708f4fdd932fda007ed3",
@@ -557,7 +576,8 @@ var (
 		71: "5a4958373bb801d36a26dc922316520f2f29499765c37103bd55ecc5e082eedc",
 		72: "5a4958373bb801d36a26dc922316520f2f29499765c37103bd55ecc5e082eedc",
 		73: "612ccc9f1ccb6c031dd8e988825ff6204d19463ca6c56f1a314dc561e8bf60fa",
-		74: "8a795b63a0c12cd92e72b19d9e962e17b591219ded6c3f5c2bbbb7a11010adef",
+		74: "492a025387314bdf12e366b20c104c7d0d1e47ad93ce53a3c339f30af63f75a5",
+		75: "c10b4e482446de12a7b53d57d9e19a73f7a4d92b1a2be8b5e05f3d1a283d016a",
 	}
 )
 
