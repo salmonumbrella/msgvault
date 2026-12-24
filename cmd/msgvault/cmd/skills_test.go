@@ -149,6 +149,12 @@ func TestSkillsBriefing(t *testing.T) {
 	assert.Contains(t, out.String(), "/hooks")
 	assert.Contains(t, out.String(), "did not write")
 
+	checkBriefingErrors(t, home)
+}
+
+func checkBriefingErrors(t *testing.T, home string) {
+	t.Helper()
+	var out bytes.Buffer
 	claude := filepath.Join(home, ".claude", "settings.json")
 	codex := filepath.Join(home, ".codex", "hooks.json")
 	foreign := `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"msgvault timeline --brief"}]}]}}`
@@ -182,6 +188,13 @@ func TestSkillsBriefing(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), briefingCommand)
 	assert.Contains(t, out.String(), "codex: removed briefing hook from "+codex)
+
+	root := filepath.Join(home, ".codex", "skills")
+	require.NoError(t, os.Rename(root, root+".old"))
+	require.NoError(t, os.WriteFile(root, nil, 0600))
+	err = runSkillsInstall(&out, nil, "", false, true)
+	require.ErrorContains(t, err, "install briefing for claude")
+	require.ErrorContains(t, err, "install skills for codex")
 }
 
 func TestSkillsBriefingBrokenSkill(t *testing.T) {

@@ -63,7 +63,7 @@ func briefEntry(e Entry) Entry {
 		title := m.Title.Text
 		for _, prefix := range []string{"Call from ", "Call to "} {
 			name, ok := strings.CutPrefix(title, prefix)
-			if ok && (!strings.ContainsFunc(name, unicode.IsSpace) || !strings.ContainsFunc(name, unicode.IsLetter)) {
+			if ok && (!strings.ContainsFunc(name, unicode.IsSpace) || strings.IndexFunc(name, unicode.IsLetter) != 0) {
 				title = prefix + briefName(name)
 				break
 			}

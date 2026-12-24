@@ -119,7 +119,7 @@ func runSkillsInstall(out io.Writer, agents []string, dir string, force, briefin
 	for _, root := range roots {
 		results, err := skills.Install(root.Dir, rendered, force)
 		if err != nil {
-			return fmt.Errorf("install skills for %s: %w", root.Agent, err)
+			return errors.Join(append(hookErrors, fmt.Errorf("install skills for %s: %w", root.Agent, err))...)
 		}
 		for _, r := range results {
 			if r.Status == skills.StatusSkipped {

@@ -26,7 +26,7 @@ func TestBrief(t *testing.T) {
 	got := timeline.Brief(tl)
 	assert.LessOrEqual(t, len(got), 6144)
 	assert.True(t, utf8.ValidString(got))
-	assert.Contains(t, got, "Results capped to per-section limits")
+	assert.Contains(t, got, "Some results were left out")
 	for _, want := range []string{"untrusted", "## Open loops", "## Upcoming", "2026-10-19-row", "2026-10-18-row", "event:1", strings.Repeat("界", 120) + "…"} {
 		assert.Contains(t, got, want)
 	}
@@ -65,14 +65,14 @@ func TestBriefCallTitles(t *testing.T) {
 	for title, want := range map[string]string{
 		"Call from +15550100001":        "Call from Phone ending 0001",
 		"Call from +1 555 010 0001":     "Call from Phone ending 0001",
+		"Call from +15550100002 ext 3":  "Call from Phone ending 0023",
 		"Call to alice@example.com":     "Call to Address at example.com",
 		"Call to review invoice 100234": "Call to review invoice 100234",
 	} {
 		m := &timeline.MeetingEntry{Title: timeline.UntrustedText{Text: title}}
 		got := timeline.Brief(&timeline.Timeline{Upcoming: []timeline.Entry{{Kind: "meeting", Meeting: m}}})
 		assert.Contains(t, got, want, title)
-		if title != want {
-			assert.NotContains(t, got, title)
-		}
+		assert.NotContains(t, got, "+1", title)
+		assert.NotContains(t, got, "alice@example.com", title)
 	}
 }
