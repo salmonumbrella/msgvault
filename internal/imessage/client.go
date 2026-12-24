@@ -420,7 +420,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 		return summary, err
 	}
 
-	if !identity.hasCursor && identity.hasDBFirst && identity.dbFirst.GUID != "" && summary.MessagesImported > 0 {
+	if !identity.hasCursor && identity.hasDBFirst && identity.dbFirst.GUID != "" && summary.ConversationsImported > 0 {
 		encoded, marshalErr := json.Marshal(SyncCursor{
 			Version:    CursorVersion,
 			FirstROWID: identity.dbFirst.ROWID,

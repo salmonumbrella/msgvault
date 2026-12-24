@@ -110,6 +110,25 @@ func TestImportRefusesRowIDReuseWithUndecodableAttributedBody(t *testing.T) {
 }
 
 func TestImportRefusesDifferentDatabaseBeforeAnyWrite(t *testing.T) {
+	t.Run("first import selects only a group event", func(t *testing.T) {
+		f := newGroupEventFixture(t)
+		_, err := f.chat.ExecContext(t.Context(), `
+			INSERT INTO chat VALUES ('iMessage;+;group', 'New name', 'group');
+			INSERT INTO message (guid,date,text,item_type) VALUES
+				('first',700000001,'Hello',0),('rename',700000003,NULL,2);
+			INSERT INTO chat_message_join VALUES (1,1),(1,2);`)
+		require.NoError(t, err)
+		sum := f.importChat(t, f.client(t, WithAfterDate(appleTimestampToTime(700000002))))
+		require.Equal(t, 1, sum.EventsSkipped)
+		require.Equal(t, 1, sum.ConversationsImported)
+		require.Zero(t, sum.MessagesImported)
+
+		other := newChatFixture(t)
+		other.addChatMessage(t, 1)
+		_, err = f.run(t, other.client(t))
+		require.ErrorIs(t, err, ErrSourceIdentityMismatch)
+	})
+
 	t.Run("collision on later page writes nothing", func(t *testing.T) {
 		require := require.New(t)
 		assert := assert.New(t)
