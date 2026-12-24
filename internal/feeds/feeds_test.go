@@ -62,7 +62,7 @@ const rssFeed = `<?xml version="1.0"?>
       <pubDate>Fri, 06 Nov 2026 09:30:00 -0500</pubDate>
       <description>&lt;p&gt;Second note about quokkas.&lt;/p&gt;</description>
       <category>animals</category>
-      <enclosure url="https://notes.example.net/note-2.mp3" length="1234" type="audio/mpeg"/>
+      <enclosure url=" https://notes.example.net/note 2.mp3?title=Show 2 " length="1234" type="audio/mpeg"/>
     </item>
   </channel>
 </rss>`
@@ -319,7 +319,7 @@ func TestSyncArchivesRSSAndJSONFeeds(t *testing.T) {
 	require.NoError(json.Unmarshal([]byte(dated.Metadata), &metadata))
 	assert.Equal([]string{"animals"}, metadata.ProviderMetadata.Categories)
 	assert.Equal([]map[string]string{{
-		"url": "https://notes.example.net/note-2.mp3", "type": "audio/mpeg", "length": "1234",
+		"url": "https://notes.example.net/note%202.mp3?title=Show%202", "type": "audio/mpeg", "length": "1234",
 	}}, metadata.ProviderMetadata.Enclosures)
 
 	jsonItem := items["j-1"]

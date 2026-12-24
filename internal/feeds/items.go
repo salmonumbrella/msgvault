@@ -197,7 +197,8 @@ func itemMetadata(item *gofeed.Item, base string) map[string]any {
 		if enclosure == nil {
 			continue
 		}
-		if href := resolveURL(base, enclosure.URL); href != "" {
+		ref := strings.ReplaceAll(strings.TrimSpace(enclosure.URL), " ", "%20")
+		if href := resolveURL(base, ref); href != "" {
 			entry := map[string]any{"url": href}
 			if enclosure.Type != "" {
 				entry["type"] = enclosure.Type
