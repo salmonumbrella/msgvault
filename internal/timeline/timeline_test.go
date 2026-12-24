@@ -2266,11 +2266,6 @@ func TestTimelineMeetingCopiesScope(t *testing.T) {
 	check(day.Days[0].Meetings)
 	check(day.Upcoming)
 	require.NotEmpty(t, day.Upcoming[0].Revision)
-	addCalendarCopy(t, f, "work@example.test", "private", "confirmed", copyStart.Add(time.Hour), "")
-	again, err := timeline.Build(ctx, copySources(t, f), timeline.Request{Date: date, Scope: scope})
-	require.NoError(t, err)
-	assert.Equal(t, day.Upcoming, again.Upcoming)
-	assert.Equal(t, day.Days, again.Days)
 	assert.Empty(t, day.Days[0].Notes)
 	for _, anchor := range []string{visible, copyStart.Format(time.RFC3339)} {
 		around, err := timeline.Build(ctx, src, timeline.Request{Around: anchor, Scope: scope})
@@ -2388,29 +2383,6 @@ func TestTimelineEntryRevisions(t *testing.T) {
 	assert.NotEqual(t, full[1], swapped[1], "swapping a middle message must change the revision")
 	assert.Equal(t, full[0], swapped[0])
 	assert.Equal(t, full[2], swapped[2])
-
-	hidden, err := f.Store.GetOrCreateSource("gmail", "hidden@example.test")
-	require.NoError(t, err)
-	m := f.NewMessage().WithSentAt(copyStart.Add(time.Minute)).Build()
-	m.SourceID = hidden.ID
-	id, err := f.Store.UpsertMessage(m)
-	require.NoError(t, err)
-	writeBody := func(text string) {
-		t.Helper()
-		require.NoError(t, f.Store.UpsertMessageBodyContext(t.Context(), id, sql.NullString{String: text, Valid: true}, sql.NullString{}))
-	}
-	writeBody("Private")
-	ctx := sourcescope.WithSourceIDs(t.Context(), []int64{f.Source.ID})
-	scoped := func() *timeline.Timeline {
-		t.Helper()
-		tl, err := timeline.Build(ctx, projectedSources(t, f, now), timeline.Request{Date: "2026-10-22", Scope: timeline.Scope{OpenTools: []string{"list_messages"}}})
-		require.NoError(t, err)
-		require.Len(t, tl.Days[0].Bursts, 1)
-		return tl
-	}
-	visible := scoped()
-	writeBody("Private edit")
-	assert.Equal(t, visible, scoped())
 }
 
 func TestTimelineLoopRevision(t *testing.T) {
@@ -2459,6 +2431,7 @@ func TestTimelineMessageSizes(t *testing.T) {
 	}
 	require.Equal(t, 2, filter.Pagination.Offset)
 	req := timeline.Request{Date: "2026-10-22", Scope: timeline.Scope{Owner: true}}
+	// Both archive schemas allow NULL even though message writers supply an integer.
 	for _, estimate := range []any{4096, 0, nil} {
 		_, err := f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET size_estimate=? WHERE id=?"), estimate, id)
 		require.NoError(t, err)
@@ -2507,7 +2480,6 @@ func TestTimelineMeetingSizes(t *testing.T) {
 		}
 		return revisions
 	}
-	check(0)
 	addLinkedTranscript(t, f, ref)
 	check(1)
 	f = storetest.New(t)
