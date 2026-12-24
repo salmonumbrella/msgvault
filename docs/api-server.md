@@ -43,7 +43,6 @@ linked transcripts, open loops, briefs, and daily notes.
   `date` for a per-day limit and `see` when a CLI command can show the rest.
   `truncated` means something was cut or a repeating meeting may extend beyond
   the dates checked. A failed load alone does not set it.
-  Sections withheld by permission stay in `omitted_sections`.
 - **Ambiguity**: when `with` matches multiple saved people or participants, the
   endpoint returns `409 Conflict` (`ambiguous_reference`) with bounded
   `candidates`.

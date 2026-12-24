@@ -484,16 +484,18 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 	lower := expandFrom.UTC().Add(-calendarCandidateMargin)
 	upper := expandTo.UTC().Add(calendarCandidateMargin)
 
-	seriesCond := "e.kind = ? AND COALESCE(e.status, '') <> ? AND (e.start_at IS NULL OR e.start_at < ? OR e.recurrence_json LIKE '%RDATE%')"
-	seriesArgs := []any{calendarSeriesKind, calendarCancelledStatus, upper}
+	var seriesCond string
+	var seriesArgs []any
 	var excPred string
 	var excArgs []any
 	if undated {
+		seriesCond = "e.kind = ? AND COALESCE(e.status, '') <> ? AND (e.start_at IS NULL OR e.start_at < ? OR e.recurrence_json LIKE '%RDATE%')"
+		seriesArgs = []any{calendarSeriesKind, calendarCancelledStatus, upper}
 		excPred = "e.kind = ? AND COALESCE(e.status, '') <> ?"
 		excArgs = []any{calendarExceptionKind, calendarCancelledStatus}
 	} else {
-		seriesCond += " AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at >= ?)"
-		seriesArgs = append(seriesArgs, lower)
+		seriesCond = "e.kind = ? AND COALESCE(e.status, '') <> ? AND (e.start_at IS NULL OR e.start_at < ? OR e.recurrence_json LIKE '%RDATE%') AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at >= ?)"
+		seriesArgs = []any{calendarSeriesKind, calendarCancelledStatus, upper, lower}
 		excPred, excArgs = calendarExceptionWindow(s.dialect, lower, upper)
 	}
 
@@ -528,7 +530,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		err := reader.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 `+calFrom+`
 			AND e.kind = ? AND COALESCE(e.status, '') <> ?
-			AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at > ?)
+			AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at >= ?)
 		)`, append(calArgs, calendarSeriesKind, calendarCancelledStatus, upper)...).Scan(&result.LaterRepeats)
 		if err != nil {
 			return result, fmt.Errorf("check later person repeats: %w", err)
@@ -597,12 +599,9 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			}
 			// Compare with this batch's actual window, including the separate
 			// trailing year chosen for an older, completed series.
-			if undated && !result.EarlierRepeats {
-				for _, row := range batch {
-					if row.Event.Kind == calendarSeriesKind && row.Event.End != nil && !row.Event.End.After(from.Add(-calendarCandidateMargin)) {
-						result.EarlierRepeats = true
-						break
-					}
+			for _, row := range batch {
+				if undated && row.Event.Kind == calendarSeriesKind && row.Event.End != nil && !row.Event.End.After(from.Add(-calendarCandidateMargin)) {
+					result.EarlierRepeats = true
 				}
 			}
 			relatedRows, err := s.meetingRelatedRows(ctx, batch, from, to, &budget)
@@ -630,8 +629,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			var olderSeries, olderExceptions, recentSeeds []CalendarEventRow
 			for _, row := range seedRows {
 				if row.Event.Kind == calendarSeriesKind {
-					recEnd, known := recurrenceEnds[row.MessageID]
-					if known && recEnd.Before(expandFrom) {
+					if recEnd, ok := recurrenceEnds[row.MessageID]; ok && recEnd.Before(expandFrom) {
 						olderSeries = append(olderSeries, row)
 						if row.Event.ProviderEventID != "" {
 							olderSeriesKeys[seriesKey{row.SourceID, row.Event.ProviderEventID}] = true

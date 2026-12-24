@@ -362,19 +362,19 @@ describe('TimelineWorkspace', () => {
     expect(line.closest('.inline-notice')!.textContent).not.toContain('Not everything is shown.');
   });
 
-  it('names each cut with its date, without the commands or command-line advice', async () => {
+  it('names each cut with its date, without the commands', async () => {
     setup(() => Response.json({
       ...golden(),
       truncated: true,
       left_out: [
         { section: 'conversations', date: '2026-10-21', reason: 'limit of 30 reached', see: 'msgvault search --limit 500' },
-        { section: 'open_loops', reason: 'limit of 25 reached. Ask for a shorter span, 31 days at most', see: 'msgvault loops list' },
+        { section: 'open_loops', reason: 'limit of 25 reached', see: 'msgvault loops list' },
       ],
     }));
     const line = await screen.findByText('Conversations on Oct 21 — limit of 30 reached.');
     const notice = line.closest('.inline-notice') as HTMLElement;
     expect(within(notice).getByText('Open loops — limit of 25 reached.')).toBeTruthy();
-    expect(notice.textContent).not.toMatch(/msgvault|open_loops|shorter span|Not everything is shown/);
+    expect(notice.textContent).not.toMatch(/msgvault|open_loops|Not everything is shown/);
   });
 
   it('shows one empty state for a day with nothing, and says when meetings could not be read', async () => {

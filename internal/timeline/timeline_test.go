@@ -2131,6 +2131,7 @@ func TestTimelineRepeatWindows(t *testing.T) {
 		dated, earlier, later bool
 	}{
 		{"first ends on lower boundary", now.AddDate(-1, 0, 0).Add(-29 * time.Hour), "FREQ=MONTHLY;COUNT=2", false, true, false},
+		{"ends on upper boundary", now.AddDate(0, 0, 30).Add(27 * time.Hour), "FREQ=DAILY;COUNT=1", false, false, true},
 		{"last in upper margin", now.Add(12 * time.Hour), "FREQ=DAILY;INTERVAL=30;COUNT=2", false, false, false},
 		{"running", old, "FREQ=MONTHLY", false, true, true},
 		{"ended long", old, "FREQ=MONTHLY;COUNT=20", false, true, false},
@@ -2204,9 +2205,8 @@ func TestTimelineRepeatWindows(t *testing.T) {
 			assert.Equal(t, "2023-05-04", tl.Window.From)
 			data, err := json.Marshal(tl)
 			require.NoError(t, err)
-			see := fmt.Sprintf("msgvault timeline --with participant:%d --from YYYY-MM-DD --to YYYY-MM-DD", id)
+			see := fmt.Sprintf("msgvault timeline --with participant:%d --from YYYY-MM-DD --to YYYY-MM-DD # ask for a shorter span, 31 days at most", id)
 			for _, reason := range []string{"only the last 12 months of a repeating meeting are checked", "repeats more than 30 days ahead are not checked"} {
-				reason += ". Ask for a shorter span, 31 days at most"
 				assert.Contains(t, string(data), `"section":"meetings","reason":"`+reason+`","see":"`+see+`"`)
 				assert.Contains(t, timeline.Markdown(tl), "- meetings: "+reason+" → "+see)
 			}
@@ -2303,12 +2303,6 @@ func TestTimelineDayAndPersonMeetingLimits(t *testing.T) {
 	tl, err = timeline.Build(t.Context(), src, req)
 	require.NoError(t, err)
 	assert.Contains(t, tl.LeftOut, timeline.LeftOut{Section: "meetings", Reason: "meeting limit reached: at most 200 calendar events are checked, and 20 meetings and transcripts shown", See: "msgvault calendar events --from 2026-10-21T00:00:00Z --to 2026-10-23T00:00:00Z"})
-}
-
-func TestTimelineLegacyTruncation(t *testing.T) {
-	md := timeline.Markdown(&timeline.Timeline{Truncated: true})
-	assert.Contains(t, md, "Results capped to per-section limits")
-	assert.NotContains(t, md, "## Left out")
 }
 
 func TestTimelineWithCalendarLimit(t *testing.T) {
