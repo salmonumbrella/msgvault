@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/emersion/go-imap/utf7"
+
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 // ErrNoMailboxes means discovery found no mailboxes.
@@ -80,10 +82,13 @@ func Discover(root string) ([]Mailbox, error) {
 		parts := strings.Split(label, "/")
 		for i, part := range parts {
 			if decoded, err := utf7.Encoding.NewDecoder().String(part); err == nil {
-				parts[i] = decoded
+				// The decoder also accepts literal names like Black&Decker-tools.
+				if encoded, err := utf7.Encoding.NewEncoder().String(decoded); err == nil && encoded == part {
+					parts[i] = decoded
+				}
 			}
 		}
-		box := Mailbox{Path: path, SourceLabelID: label, Label: strings.Join(parts, "/")}
+		box := Mailbox{Path: path, SourceLabelID: label, Label: textutil.ReplaceNUL(strings.Join(parts, "/"))}
 		for _, dir := range []string{"cur", "new"} {
 			entries, err := os.ReadDir(filepath.Join(path, dir))
 			if err != nil {

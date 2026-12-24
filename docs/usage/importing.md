@@ -230,7 +230,9 @@ Each mailbox needs `cur`, `new`, and `tmp` directories. msgvault reads
 delivered messages from `cur` and `new`, skips `tmp` and symlinks, and leaves
 your source files untouched. Nested folders and filename flags become archive
 labels. A folder saved as `.Entw&APw-rfe` becomes `Entwürfe`; readable names
-stay the same.
+stay the same. Folders whose names read the same after decoding, such as
+`Sales&-Ops` and `Sales&Ops`, share one label, including labels already
+imported separately.
 
 To add new messages and labels or resume an interrupted run, run the same
 command again. Filename changes do not create duplicate copies. Reruns do not
