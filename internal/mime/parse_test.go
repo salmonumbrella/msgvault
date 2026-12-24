@@ -1,6 +1,7 @@
 package mime
 
 import (
+	"net/textproto"
 	"strings"
 	"testing"
 	"time"
@@ -1060,6 +1061,19 @@ func TestParseReturnedMessageWithoutDisposition(t *testing.T) {
 	assert.False(t, file.IsInline)
 }
 
+const rawQFrom = "=?iso-8859-1?Q?J\xf6rg_M=FCller?= <j@example.org>"
+
+func TestPartFingerprints_RawQWord(t *testing.T) {
+	raw := []byte("From: " + rawQFrom + "\r\n\r\nBody")
+	msg, parts, err := ParseWithRecoveryAndPartFingerprints(raw, "")
+	require.NoError(t, err)
+	require.Len(t, parts, 1)
+	want := fingerprintHeaders(textproto.MIMEHeader{"From": {rawQFrom}}, false)
+	assert.Equal(t, want, parts[0].HeaderHash)
+	require.Len(t, msg.From, 1)
+	assert.Equal(t, "Jörg Müller", msg.From[0].Name)
+}
+
 func TestParseSubjectQWords(t *testing.T) {
 	for _, tc := range []struct{ raw, want string }{
 		{"=?iso-8859-1?Q?Die_Fr\xf6sche?=", "Die Frösche"},
@@ -1069,15 +1083,19 @@ func TestParseSubjectQWords(t *testing.T) {
 		{"=?UTF-8?Q?ü=XX?= =?UTF-8?Q?ok?=", "=?UTF-8?Q?ü=XX?= ok"},
 		{"=?unknown?Q?Grüße?=", "=?unknown?Q?Grüße?="},
 	} {
-		msg := mustParse(t, []byte("Subject: "+tc.raw+"\r\n\r\nBody"))
+		msg := mustParse(t, []byte("From: "+rawQFrom+"\r\nSubject: "+tc.raw+"\r\n\r\nBody"))
 		assert.Equal(t, tc.want, msg.Subject, "%q", tc.raw)
+		require.Len(t, msg.From, 1)
+		assert.Equal(t, "Jörg Müller", msg.From[0].Name)
 	}
 }
 
 func TestParseWithRecoverySubjectQWord(t *testing.T) {
-	raw := []byte("Subject: =?iso-8859-1?Q?Die_Fr\xf6sche?=\r\nContent-Type: multipart mixed; boundary=outer\r\n\r\n--outer--\r\n")
+	raw := []byte("From: " + rawQFrom + "\r\nSubject: =?iso-8859-1?Q?Die_Fr\xf6sche?=\r\nContent-Type: multipart mixed; boundary=outer\r\n\r\n--outer--\r\n")
 	msg, err := ParseWithRecovery(raw, "fallback")
 	require.ErrorContains(t, err, "expected slash after first token")
 	require.NotNil(t, msg)
 	assert.Equal(t, "Die Frösche", msg.Subject)
+	require.Len(t, msg.From, 1)
+	assert.Equal(t, "Jörg Müller", msg.From[0].Name)
 }
