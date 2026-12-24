@@ -38,6 +38,12 @@ func TestSoftHyphenUpgrade(t *testing.T) {
 		require.NoError(t, s.UpsertMessageRawWithFormatContext(ctx, sender, []byte(`{"senderName":"Ro\u00adbin"}`), "beeper_json"))
 		legacy(sender, "Ro\u00adbin")
 
+		const invoice = "in\u00advoice"
+		linked := addChatFTSMessage(f, "linkedin", "Piper", "Morgan", invoice)
+		legacy(linked, "Piper Morgan "+invoice)
+		named := addChatFTSMessage(f, "linkedin", "Ro\u00adbin", "", "hello")
+		legacy(named, "Ro\u00adbin hello")
+
 		recipient := f.CreateMessage("recipient")
 		p := f.EnsureParticipant("reader@example.test", "Reader", "example.test")
 		const address = "news\u00adletter@example.test"
@@ -78,8 +84,11 @@ func TestSoftHyphenUpgrade(t *testing.T) {
 	if s.IsPostgreSQL() {
 		check("newsletter", 1)
 		check("Thursday", 1)
-		check("Robin", 1)
-		check("Ro\u00adbin", 1)
+		check("Piper", 1)
+		check("Morgan", 1)
+		check("invoice", 1)
+		check("Robin", 2)
+		check("Ro\u00adbin", 2)
 	}
 	check("Oriole", 1)
 }
