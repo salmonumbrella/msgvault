@@ -178,6 +178,9 @@ type ServeOptions struct {
 	AllowIdentityScoring bool
 	AllowPersonMerges    bool
 	AllowCardDAVWrites   bool
+	// AutoPublishContactBook pins the owner's standing grant to a single book.
+	AutoPublishContactBook int64
+	ContactIdentity        ContactIdentityReader
 	// AllowCalendarWrites exposes calendar mutation tools when the transport's
 	// general write policy also permits writes.
 	AllowCalendarWrites bool
@@ -574,6 +577,8 @@ func newMCPServerWithPolicy(
 		personCardDAV:        opts.PersonCardDAV,
 		messageTags:          opts.MessageTags,
 		personCreator:        opts.PersonCreator,
+		contactIdentity:      opts.ContactIdentity,
+		contactBookID:        opts.AutoPublishContactBook,
 		messageArchive:       opts.MessageArchive,
 		identityScoring:      opts.IdentityScoring,
 		drafts:               opts.Drafts,
@@ -723,6 +728,9 @@ func newHTTPHandlerWithPolicy(opts ServeOptions, httpOpts HTTPOptions, policy *i
 	httpServer := sdkmcp.NewStreamableHTTPHandler(
 		func(r *http.Request) *sdkmcp.Server {
 			requestOpts := opts
+			if !daemonAuthenticated && httpOpts.APIKey == "" {
+				requestOpts.AutoPublishContactBook = 0
+			}
 			if r.Header.Get("Mcp-Protocol-Version") < "2026-07-28" {
 				// Stateless HTTP cannot initiate form elicitation on older protocols.
 				requestOpts.legacyHTTP = true

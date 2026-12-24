@@ -148,6 +148,10 @@ publishes. The `if_exists` argument appears against
 daemons with API schema 5.26.0 or newer; return-mode conflicts are structured
 tool errors with the same resolution details.
 
+An owner can separately [authorize a trusted agent](people-carddav.md#authorize-a-trusted-agent-to-publish-new-contacts)
+to call `create_and_publish_contact` with a new name and mobile number.
+That permission applies only to the selected CardDAV book.
+
 People and Relationships count a meeting once for a person with a transcript,
 and linked calendar events add no separate count. Filters count each meeting
 with a matching transcript, and saved link changes take effect after the next

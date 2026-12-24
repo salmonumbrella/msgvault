@@ -63,7 +63,7 @@ func TestToolClassWriteGates(t *testing.T) {
 	assertions := assert.New(t)
 	opts := ServeOptions{
 		AllowProfileWrites: true, AllowDeliveryPolicyWrites: true, AllowIdentityDecisions: true, AllowIdentityScoring: true,
-		AllowPersonMerges: true, AllowCardDAVWrites: true, AllowCalendarWrites: true, AllowKataWrites: true,
+		AutoPublishContactBook: 1, AllowPersonMerges: true, AllowCardDAVWrites: true, AllowCalendarWrites: true, AllowKataWrites: true,
 	}
 	for class := toolSecurityRead; class <= toolSecurityKataWrite; class++ {
 		assertions.True(toolClassAllowed(class, opts, true))

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
@@ -22,6 +23,7 @@ import (
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/deletion"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 func TestMCPToolSummaryFlagsExist(t *testing.T) {
@@ -659,4 +661,24 @@ func TestDelegatedMCPArchiveCapability(t *testing.T) {
 	opts, err := delegatedMCPServeOptions(t.Context(), client)
 	requirementsForTest.NoError(err)
 	assertionsForTest.NotNil(opts.MessageArchive)
+}
+
+func TestCreateAndPublishContactDaemonOptions(t *testing.T) {
+	cfg := &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}}
+	ctx := withStoreResolverConfig(t, cfg)
+	srv := api.NewServer(cfg, testutil.NewTestStore(t), nil, slog.New(slog.DiscardHandler))
+	client := newMCPDaemonClient(t, srv.Router().ServeHTTP)
+	opts := daemonMCPServeOptions(ctx, client, invocationFromContext(ctx))
+	require.NotNil(t, opts.ContactIdentity)
+	require.NotNil(t, opts.PersonCreator)
+	require.NotNil(t, opts.PersonCardDAV)
+	cmd := &cobra.Command{}
+	addMCPWriteFlags(cmd, "mcp-")
+	applyMCPWriteFlags(cmd, "mcp-", &opts)
+	assert.Zero(t, opts.AutoPublishContactBook)
+	require.NoError(t, cmd.ParseFlags([]string{"--mcp-auto-publish-contact-book=7", "--mcp-allow-profile-writes", "--mcp-allow-carddav-writes"}))
+	applyMCPWriteFlags(cmd, "mcp-", &opts)
+	assert.Equal(t, int64(7), opts.AutoPublishContactBook)
+	assert.True(t, opts.AllowCardDAVWrites)
+	assert.True(t, opts.AllowProfileWrites)
 }
