@@ -262,3 +262,21 @@ func TestEnsureParticipantByPhoneBumpsRevisionOnlyForIdentifierChanges(t *testin
 	).Scan(&nullScopes))
 	assert.Equal(1, nullScopes)
 }
+
+func TestWhatsAppLIDPhonesContext(t *testing.T) {
+	st := storetest.New(t).Store
+	ctx := t.Context()
+	const phone = "+15555550102"
+	id, err := st.EnsureParticipantByPhone(ctx, phone, "Test", "whatsapp")
+	require.NoError(t, err)
+	_, err = st.AssociateParticipantIdentifierContext(ctx, "whatsapp", "123@lid", id)
+	require.NoError(t, err)
+	_, err = st.AssociateParticipantIdentifierContext(ctx, "teams", "456@lid", id)
+	require.NoError(t, err)
+	_, err = st.EnsureParticipantByIdentifierContext(ctx, "whatsapp", "789@lid", "Unmapped")
+	require.NoError(t, err)
+
+	phones, err := st.WhatsAppLIDPhonesContext(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"123@lid": phone}, phones)
+}

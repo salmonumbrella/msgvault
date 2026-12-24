@@ -6464,6 +6464,29 @@ func (s *Store) ParticipantByIdentifierContext(ctx context.Context, identifierTy
 	return id, hasPhone, err
 }
 
+// WhatsAppLIDPhonesContext returns saved phone bindings for WhatsApp private IDs.
+func (s *Store) WhatsAppLIDPhonesContext(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT pi.identifier_value, p.phone_number
+		FROM participant_identifiers pi
+		JOIN participants p ON p.id = pi.participant_id
+		WHERE pi.identifier_type = 'whatsapp' AND pi.identifier_value LIKE '%@lid'
+		  AND p.phone_number <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	phones := make(map[string]string)
+	for rows.Next() {
+		var jid, phone string
+		if err := rows.Scan(&jid, &phone); err != nil {
+			return nil, err
+		}
+		phones[jid] = phone
+	}
+	return phones, rows.Err()
+}
+
 // ParticipantByPhoneContext returns the participant ID currently owning phone,
 // or 0 when no participant has that phone_number.
 func (s *Store) ParticipantByPhoneContext(ctx context.Context, phone string) (int64, error) {

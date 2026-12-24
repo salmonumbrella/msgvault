@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,7 +30,10 @@ var appleRerunSentinel = time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
 // as a changed last_modified value.
 func markAppleMessagesUnwritten(t *testing.T, st *store.Store) {
 	t.Helper()
-	_, err := st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET last_modified = ?`), appleRerunSentinel)
+	// Assigning the same timestamp again fires the last_modified trigger.
+	_, err := st.DB().ExecContext(t.Context(), st.Rebind(
+		`UPDATE messages SET last_modified = ? WHERE last_modified <> ?`),
+		appleRerunSentinel, appleRerunSentinel)
 	require.NoError(t, err)
 }
 
@@ -139,7 +143,6 @@ func TestImportAppleWALSnapshot(t *testing.T) {
 
 func TestImportAppleRerunSkipsUnchangedMessages(t *testing.T) {
 	require := require.New(t)
-	assert := assert.New(t)
 
 	chatDBPath := createAppleChatFixture(t)
 	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
@@ -151,13 +154,7 @@ func TestImportAppleRerunSkipsUnchangedMessages(t *testing.T) {
 	first, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
 	require.NoError(err)
 	require.Equal(int64(4), first.MessagesAdded)
-	markAppleMessagesUnwritten(t, st)
-
-	second, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
-	require.NoError(err)
-	assert.Equal(int64(0), second.MessagesAdded)
-	assert.Equal(second.MessagesProcessed, second.MessagesSkipped)
-	assert.Empty(rewrittenAppleMessages(t, st))
+	checkAppleRerunWithoutSidecar(t, st, importer, chatDBPath)
 	assertStoreCount(t, st.DB(), "messages", 4)
 }
 
@@ -213,18 +210,31 @@ func TestImportAppleRerunReattributesLIDSenders(t *testing.T) {
 	assert := assert.New(t)
 
 	chatDBPath := createAppleChatFixture(t)
+	execAppleFixture(t, chatDBPath, `INSERT INTO ZWAMESSAGE VALUES
+		(11, 1, NULL, 'alice-lid', 0, 700000011, 'direct reply', 0, '777777777777777@lid')`)
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
 	_, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
 	require.NoError(err)
-	markAppleMessagesUnwritten(t, st)
 
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
-	second, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
-	require.NoError(err)
-	assert.Equal(int64(2), second.MessagesUpdated)
-	assert.Zero(second.MessagesAdded)
-	assert.Equal([]string{"group-in", "lid-in"}, rewrittenAppleMessages(t, st))
+	for _, tc := range []struct{ message, name, jid string }{
+		{"lid-in", "LID Test", "999999999999999@lid"},
+		{"group-in", "Bob Test", "888888888888888@lid"},
+	} {
+		id, hasPhone, err := st.ParticipantByIdentifierContext(t.Context(), "whatsapp", tc.jid)
+		require.NoError(err)
+		assert.False(hasPhone)
+		var role string
+		require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`
+				SELECT cp.role FROM messages m
+				JOIN participants p ON p.id = m.sender_id
+				JOIN conversation_participants cp ON cp.conversation_id = m.conversation_id AND cp.participant_id = p.id
+				WHERE m.source_message_id = ? AND p.id = ? AND p.display_name = ?`),
+			tc.message, id, tc.name).Scan(&role), tc.message)
+		if tc.message == "group-in" {
+			assert.Equal("admin", role)
+		}
+	}
 
 	attribution := func(sourceMessageID string) (string, string) {
 		var conversation string
@@ -238,6 +248,30 @@ func TestImportAppleRerunReattributesLIDSenders(t *testing.T) {
 		`), sourceMessageID).Scan(&conversation, &phone))
 		return conversation, phone.String
 	}
+	_, alicePhone := attribution("alice-lid")
+	assert.Equal("+15555550101", alicePhone)
+	markAppleMessagesUnwritten(t, st)
+
+	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	second, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
+	require.NoError(err)
+	assert.Equal(int64(2), second.MessagesUpdated)
+	assert.Zero(second.MessagesAdded)
+	assert.Equal([]string{"group-in", "lid-in"}, rewrittenAppleMessages(t, st))
+
+	assertStoreCount(t, st.DB(), "participants", 4)
+	for jid, phone := range map[string]string{
+		"999999999999999@lid": "+15555550102",
+		"888888888888888@lid": "+15555550103",
+	} {
+		id, hasPhone, err := st.ParticipantByIdentifierContext(t.Context(), "whatsapp", jid)
+		require.NoError(err)
+		assert.True(hasPhone)
+		phoneID, err := st.ParticipantByPhoneContext(t.Context(), phone)
+		require.NoError(err)
+		assert.Equal(phoneID, id)
+	}
+
 	conversation, phone := attribution("lid-in")
 	assert.Equal("15555550102@s.whatsapp.net", conversation)
 	assert.Equal("+15555550102", phone)
@@ -246,9 +280,7 @@ func TestImportAppleRerunReattributesLIDSenders(t *testing.T) {
 	assert.Equal("+15555550103", phone)
 	assert.True(appleSearchNamesSender(t, st, "group-in", "group prototype text", "+15555550103"))
 
-	third, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
-	require.NoError(err)
-	assert.Equal(int64(0), third.MessagesAdded)
+	checkAppleRerunWithoutSidecar(t, st, importer, chatDBPath)
 }
 
 // installAppleRawWriteFailure makes the real database reject raw payload
@@ -677,4 +709,66 @@ func TestImportAndroidRejectsDateWindow(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "only supported for Apple")
 	assertStoreCount(t, st.DB(), "messages", 0)
+}
+
+// Check both an initial phone binding and one created by merging a bare LID.
+func checkAppleRerunWithoutSidecar(t *testing.T, st *store.Store, imp *Importer, path string) {
+	t.Helper()
+	dir := filepath.Dir(path)
+	type attribution struct {
+		directSender, directChat, groupSender, groupChat int64
+		participants, conversations                      int
+	}
+	snapshot := func() attribution {
+		t.Helper()
+		var got attribution
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), `
+			SELECT d.sender_id, d.conversation_id, g.sender_id, g.conversation_id,
+			       (SELECT COUNT(*) FROM participants), (SELECT COUNT(*) FROM conversations)
+			FROM messages d CROSS JOIN messages g
+			WHERE d.source_message_id = 'lid-in' AND g.source_message_id = 'group-in'`).Scan(
+			&got.directSender, &got.directChat, &got.groupSender, &got.groupChat,
+			&got.participants, &got.conversations))
+		return got
+	}
+	before := snapshot()
+	markAppleMessagesUnwritten(t, st)
+	require.NoError(t, os.Rename(filepath.Join(dir, "LID.sqlite"), filepath.Join(dir, "LID.saved")))
+	again, err := imp.Import(t.Context(), path, appleTestOptions())
+	require.NoError(t, err)
+	assert.Zero(t, again.MessagesAdded)
+	assert.Equal(t, again.MessagesProcessed, again.MessagesSkipped)
+	assert.Equal(t, before, snapshot())
+	assert.Empty(t, rewrittenAppleMessages(t, st))
+	assert.True(t, appleSearchNamesSender(t, st, "lid-in", "lid prototype text", "+15555550102"))
+	assert.True(t, appleSearchNamesSender(t, st, "group-in", "group prototype text", "+15555550103"))
+}
+
+func TestImportAppleCuratedLIDPersonKeepsSender(t *testing.T) {
+	ctx := t.Context()
+	path := createAppleChatFixture(t)
+	st := testutil.NewTestStore(t)
+	imp := NewImporter(st, nil)
+	_, err := imp.Import(ctx, path, appleTestOptions())
+	require.NoError(t, err)
+	const jid = "999999999999999@lid"
+	lidID, _, err := st.ParticipantByIdentifierContext(ctx, "whatsapp", jid)
+	require.NoError(t, err)
+	person, _, err := st.CreatePersonFromParticipantContext(ctx, lidID)
+	require.NoError(t, err)
+	phoneID, err := st.EnsureParticipantByPhone(ctx, "+15555550102", "Phone Test", "whatsapp")
+	require.NoError(t, err)
+	other, _, err := st.CreatePersonFromParticipantContext(ctx, phoneID)
+	require.NoError(t, err)
+	require.NotEqual(t, person.ID, other.ID)
+	createAppleLIDFixture(t, filepath.Dir(path))
+	_, err = imp.Import(ctx, path, appleTestOptions())
+	require.NoError(t, err)
+	var sender int64
+	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT sender_id FROM messages WHERE source_message_id='lid-in'`).Scan(&sender))
+	assert.Equal(t, lidID, sender)
+	owner, _, err := st.ParticipantByIdentifierContext(ctx, "whatsapp", jid)
+	require.NoError(t, err)
+	assert.Equal(t, lidID, owner)
+	assert.True(t, appleSearchNamesSender(t, st, "lid-in", "lid prototype text", ""))
 }

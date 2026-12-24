@@ -161,6 +161,11 @@ msgvault import-whatsapp --phone +447700900000 \
   "$HOME/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite"
 ```
 
+If you copy `ChatStorage.sqlite`, copy `LID.sqlite` into the same directory
+to include phone numbers for contacts WhatsApp identifies by a private
+`@lid` ID. Without a matching phone number, msgvault keeps the sender's
+`@lid` ID and any name WhatsApp provides.
+
 Reading the native store may require Full Disk Access for your terminal in
 **System Settings → Privacy & Security**.
 
@@ -182,11 +187,12 @@ WhatsApp's database tracks a revision counter on every message and group member
 row, and msgvault compares each chat's name, message count, row IDs, and
 revision totals against what it recorded last time. msgvault reads every chat
 again when `LID.sqlite`, the profile push names, the phone number, or the
-database itself (its Core Data store ID) changes, when any other import of the
-same source ran in between (even one that failed), or when the database lacks
-those counters or that ID. To compare every message regardless, for example
-after restoring an older WhatsApp backup or editing archived messages by other
-means, pass `--full`.
+database itself (its Core Data store ID) changes, when msgvault has saved a new
+phone number for an `@lid` ID, when any other import of the same source ran in
+between (even one that failed), or when the database lacks those counters or
+that ID. To compare every message regardless, for example after restoring an
+older WhatsApp backup or editing archived messages by other means, pass
+`--full`.
 
 Apple imports link text and URL replies to quoted messages in the same source.
 If the quoted message is in another chat and only becomes available in a later

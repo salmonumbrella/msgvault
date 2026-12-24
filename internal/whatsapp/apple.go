@@ -161,6 +161,15 @@ func (imp *Importer) importApple(
 	if err != nil {
 		return nil, fmt.Errorf("load Apple LID mapping: %w", err)
 	}
+	savedPhones, err := imp.store.WhatsAppLIDPhonesContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load saved WhatsApp LID phones: %w", err)
+	}
+	for jid, phone := range savedPhones {
+		if applePhoneForJID(jid, lidMap) == "" {
+			lidMap[jid] = phone
+		}
+	}
 	pushNames, err := loadApplePushNames(ctx, tx)
 	if err != nil {
 		return nil, fmt.Errorf("load Apple push names: %w", err)
@@ -289,22 +298,20 @@ func (imp *Importer) importApple(
 				return summary, fmt.Errorf("fetch Apple group members: %w", err)
 			}
 			for _, member := range members {
-				phone := applePhoneForJID(member.JID, lidMap)
-				if phone == "" {
+				address := appleAddressForJID(member.JID, lidMap)
+				legacyName := firstNonEmptyApple(member.ContactName, member.FirstName)
+				pushName := applePushNameFor(pushNames, member.JID)
+				if address == "" || (strings.HasSuffix(address, "@lid") && legacyName == "" && pushName == "") {
 					continue
 				}
-				legacyName := firstNonEmptyApple(member.ContactName, member.FirstName)
-				participantID, err := ensureAppleParticipant(
-					ctx, imp.store, source.ID, phone, legacyName,
-					participantIDs, summary,
+				participantID, address, err := resolveAppleParticipant(
+					ctx, imp.store, source.ID, member.JID, legacyName, lidMap, participantIDs, summary,
 				)
 				if err != nil {
 					return summary, err
 				}
-				if legacyName == "" {
-					if pushName := applePushNameFor(pushNames, member.JID); pushName != "" {
-						pendingPushNames[phone] = pushName
-					}
+				if legacyName == "" && pushName != "" {
+					pendingPushNames[address] = pushName
 				}
 				role := "member"
 				if member.IsAdmin {
@@ -317,16 +324,14 @@ func (imp *Importer) importApple(
 					return summary, fmt.Errorf("add Apple group participant: %w", err)
 				}
 			}
-		} else if phone := applePhoneForJID(chat.RawJID, lidMap); phone != "" {
-			participantID, err := ensureAppleParticipant(
-				ctx, imp.store, source.ID, phone, chat.Name, participantIDs, summary,
-			)
-			if err != nil {
-				return summary, err
-			}
+		} else if participantID, address, err := resolveAppleParticipant(
+			ctx, imp.store, source.ID, chat.RawJID, chat.Name, lidMap, participantIDs, summary,
+		); err != nil {
+			return summary, err
+		} else if address != "" {
 			if strings.TrimSpace(chat.Name) == "" {
 				if pushName := applePushNameFor(pushNames, chat.RawJID); pushName != "" {
-					pendingPushNames[phone] = pushName
+					pendingPushNames[address] = pushName
 				}
 			}
 			if err := imp.store.EnsureConversationParticipantContext(
@@ -396,21 +401,25 @@ func (imp *Importer) importApple(
 					quotedMessages = append(quotedMessages, sourceMessage)
 				}
 
-				senderID, senderPhone, err := resolveAppleMessageSender(
+				senderID, senderAddress, err := resolveAppleMessageSender(
 					ctx, imp.store, source.ID, sourceMessage, chat, lidMap,
 					selfParticipantID, participantIDs, summary,
 				)
 				if err != nil {
 					return summary, err
 				}
-				if sourceMessage.FromMe == 0 && senderPhone != "" && sourceMessage.GroupMemberJID != "" &&
+				if sourceMessage.FromMe == 0 && senderAddress != "" && sourceMessage.GroupMemberJID != "" &&
 					firstNonEmptyApple(sourceMessage.GroupContact, sourceMessage.GroupFirstName) == "" {
 					if pushName := applePushNameFor(pushNames, sourceMessage.GroupMemberJID); pushName != "" {
-						pendingPushNames[senderPhone] = pushName
+						pendingPushNames[senderAddress] = pushName
 					}
 				}
+				senderPhone := senderAddress
 				if sourceMessage.FromMe != 0 {
 					senderPhone = opts.Phone
+				} else if strings.HasSuffix(senderAddress, "@lid") {
+					// FTS rebuilds derive this field only from phone or email.
+					senderPhone = ""
 				}
 				if senderID.Valid {
 					if err := imp.store.EnsureConversationParticipantContext(
@@ -506,9 +515,9 @@ func (imp *Importer) importApple(
 			delete(nextMarkers, chatRowID)
 		}
 	}
-	for phone, pushName := range pendingPushNames {
+	for address, pushName := range pendingPushNames {
 		if _, err := ensureAppleParticipant(
-			ctx, imp.store, source.ID, phone, pushName, participantIDs, summary,
+			ctx, imp.store, source.ID, address, pushName, participantIDs, summary,
 		); err != nil {
 			return summary, err
 		}
@@ -821,34 +830,67 @@ func resolveAppleMessageSender(
 	jid := message.GroupMemberJID
 	name := firstNonEmptyApple(message.GroupContact, message.GroupFirstName)
 	if jid == "" && !isAppleGroupJID(chat.RawJID) {
-		jid = firstNonEmptyApple(message.FromJID, chat.RawJID)
+		jid = message.FromJID
+		if applePhoneForJID(jid, lidMap) == "" {
+			jid = chat.RawJID
+		}
 		name = firstNonEmptyApple(name, chat.Name)
 	}
-	phone := applePhoneForJID(jid, lidMap)
-	if phone == "" {
-		return sql.NullInt64{}, "", nil
+	id, address, err := resolveAppleParticipant(ctx, s, sourceID, jid, name, lidMap, participantIDs, summary)
+	return sql.NullInt64{Int64: id, Valid: id != 0}, address, err
+}
+
+func resolveAppleParticipant(
+	ctx context.Context,
+	s *store.Store,
+	sourceID int64,
+	jid, name string,
+	lidMap map[string]string,
+	participantIDs map[string]int64,
+	summary *ImportSummary,
+) (int64, string, error) {
+	address := appleAddressForJID(jid, lidMap)
+	if address == "" {
+		return 0, "", nil
 	}
-	participantID, err := ensureAppleParticipant(
-		ctx, s, sourceID, phone, name, participantIDs, summary,
-	)
-	if err != nil {
-		return sql.NullInt64{}, "", err
+	lid := strings.ToLower(strings.TrimSpace(jid))
+	if strings.HasSuffix(lid, "@lid") && address != lid {
+		if _, cached := participantIDs[lid]; !cached {
+			phoneID, err := ensureAppleParticipant(ctx, s, sourceID, address, "", participantIDs, summary)
+			if err != nil {
+				return 0, "", err
+			}
+			owner, err := s.AssociateParticipantIdentifierContext(ctx, "whatsapp", lid, phoneID)
+			if err != nil {
+				return 0, "", fmt.Errorf("associate Apple LID with phone: %w", err)
+			}
+			participantIDs[lid] = owner
+		}
+		// Separate curated people keep their own identifiers.
+		if participantIDs[lid] != participantIDs[address] {
+			address = lid
+		}
 	}
-	return sql.NullInt64{Int64: participantID, Valid: true}, phone, nil
+	id, err := ensureAppleParticipant(ctx, s, sourceID, address, name, participantIDs, summary)
+	return id, address, err
 }
 
 func ensureAppleParticipant(
 	ctx context.Context,
 	s *store.Store,
 	sourceID int64,
-	phone, displayName string,
+	address, displayName string,
 	participantIDs map[string]int64,
 	summary *ImportSummary,
 ) (int64, error) {
-	participantID, cached := participantIDs[phone]
+	participantID, cached := participantIDs[address]
 	if !cached || displayName != "" {
 		var err error
-		participantID, err = s.EnsureParticipantByPhone(ctx, phone, displayName, "whatsapp")
+		if strings.HasSuffix(address, "@lid") {
+			participantID, err = s.EnsureParticipantByIdentifierContext(ctx, "whatsapp", address, displayName)
+		} else {
+			participantID, err = s.EnsureParticipantByPhone(ctx, address, displayName, "whatsapp")
+		}
 		if err != nil {
 			return 0, fmt.Errorf("ensure Apple participant: %w", err)
 		}
@@ -865,7 +907,7 @@ func ensureAppleParticipant(
 		}
 	}
 	if !cached {
-		participantIDs[phone] = participantID
+		participantIDs[address] = participantID
 		summary.Participants++
 	}
 	return participantID, nil
@@ -961,6 +1003,17 @@ func isImportableAppleChat(jid string) bool {
 
 func isAppleGroupJID(jid string) bool {
 	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(jid)), "@g.us")
+}
+
+func appleAddressForJID(jid string, lidMap map[string]string) string {
+	if phone := applePhoneForJID(jid, lidMap); phone != "" {
+		return phone
+	}
+	jid = strings.ToLower(strings.TrimSpace(jid))
+	if strings.HasSuffix(jid, "@lid") {
+		return jid
+	}
+	return ""
 }
 
 func applePhoneForJID(jid string, lidMap map[string]string) string {
