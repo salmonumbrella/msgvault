@@ -286,8 +286,10 @@ non-derived, with a supported value type and a description of 1 to 280
 characters. Attributes that link to another record are excluded. Sweeps never
 pick the built-in
 [Standing instructions field](people.md#record-standing-instructions), and
-external enrichment never writes it. To inspect the current set, run
-`msgvault person facts catalog --include-sensitive`.
+external enrichment never writes it. To inspect the full catalog, run
+`msgvault person facts catalog --include-sensitive`. The catalog includes
+`contact_frequency` and `personality`, but sweeps never extract either field.
+Set them by hand.
 
 Setting `allow_sensitive = true` permits both private archive evidence and
 sensitive targets, including religion, politics, and Notes. There is no

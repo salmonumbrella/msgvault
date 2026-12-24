@@ -1444,6 +1444,7 @@ func (s *Store) updateMessageOnDedup(
 // MigrateSourceMessageID rewrites a legacy source_message_id to a new value
 // for one conversation. If the new ID already exists, dependents are repointed
 // and the legacy row is removed so future imports converge on the new key.
+// Migration preserves the deletion mark until the importer observes live content.
 // It reports whether either message ID already existed.
 func (s *Store) MigrateSourceMessageID(ctx context.Context, sourceID, conversationID int64, legacySourceMessageID, newSourceMessageID string) (bool, error) {
 	if legacySourceMessageID == "" || legacySourceMessageID == newSourceMessageID {
@@ -1467,13 +1468,6 @@ func (s *Store) MigrateSourceMessageID(ctx context.Context, sourceID, conversati
 		}
 		if err == nil {
 			existed = true
-			if _, err = tx.ExecContext(
-				ctx,
-				`UPDATE messages SET deleted_from_source_at = NULL WHERE id = ?`,
-				newID,
-			); err != nil {
-				return fmt.Errorf("clear migrated message deletion marker: %w", err)
-			}
 
 			var legacyID int64
 			legacyErr := tx.QueryRowContext(
@@ -1546,7 +1540,7 @@ func (s *Store) MigrateSourceMessageID(ctx context.Context, sourceID, conversati
 		result, err := tx.ExecContext(
 			ctx,
 			`UPDATE messages
-			 SET source_message_id = ?, deleted_from_source_at = NULL
+			 SET source_message_id = ?
 			 WHERE source_id = ? AND conversation_id = ? AND source_message_id = ?`,
 			newSourceMessageID, sourceID, conversationID, legacySourceMessageID,
 		)
@@ -1781,11 +1775,18 @@ func (s *Store) UpsertMessage(msg *Message) (int64, error) {
 
 // UpsertMessageContext honors cancellation during UpsertMessage.
 func (s *Store) UpsertMessageContext(ctx context.Context, msg *Message) (int64, error) {
+	id, _, err := s.UpsertMessageWithInsertStatusContext(ctx, msg)
+	return id, err
+}
+
+// UpsertMessageWithInsertStatusContext also reports whether the message is new to incremental exports.
+func (s *Store) UpsertMessageWithInsertStatusContext(ctx context.Context, msg *Message) (int64, bool, error) {
+	var inserted bool
 	if msg == nil {
-		return 0, errors.New("upsert message requires a message")
+		return 0, false, errors.New("upsert message requires a message")
 	}
 	if err := s.requireSyncSource(msg.SourceID); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	var id int64
 	err := s.withAttributionTxContext(ctx, attributionLockForMessage(msg.SourceID, msg.MessageType), func(tx *loggedTx) error {
@@ -1797,7 +1798,6 @@ func (s *Store) UpsertMessageContext(ctx context.Context, msg *Message) (int64, 
 			}
 		}
 		var err error
-		var inserted bool
 		var priorType string
 		id, inserted, priorType, err = upsertMessageWith(q, s.dialect, msg)
 		if err != nil {
@@ -1819,7 +1819,7 @@ func (s *Store) UpsertMessageContext(ctx context.Context, msg *Message) (int64, 
 		}
 		return nil
 	})
-	return id, err
+	return id, inserted, err
 }
 
 func isBodylessMessageJournalCandidate(msg *Message) bool {
@@ -2728,7 +2728,7 @@ func (s *Store) persistMessageSnapshotAfter(ctx context.Context, tx *loggedTx, d
 	}
 	if len(data.Attachments) > 0 {
 		for _, attachment := range data.Attachments {
-			attachment = attachment.normalized()
+			attachment = attachment.Normalized()
 			if err := attachment.validate(); err != nil {
 				return err
 			}
@@ -6244,7 +6244,7 @@ func (s *Store) mergeParticipantsTx(ctx context.Context, tx *loggedTx, oldID, ne
 	personRevisionBumped := false
 	if personID != 0 {
 		changed, err := s.mergePersonBindingsTx(
-			ctx, tx, personID, oldID, unionMembers)
+			ctx, tx, personID, oldID, newID, unionMembers)
 		if err != nil {
 			return err
 		}
@@ -8406,7 +8406,27 @@ func recomputeMessageSizeEstimateWith(q querier, messageID int64) error {
 }
 
 func recomputeMessageAttachmentStatsWith(q querier, messageID int64) error {
-	_, err := q.Exec(`
+	_, err := updateMessageAttachmentStats(q, messageID)
+	return err
+}
+
+// RepairMessageAttachmentStatsContext invalidates exports only when stored counts or flags change.
+func (s *Store) RepairMessageAttachmentStatsContext(ctx context.Context, messageID int64) error {
+	return s.withTxContext(ctx, func(tx *loggedTx) error {
+		q := boundQuerier{ctx: ctx, q: tx}
+		if err := s.requireSyncMessageSourceTx(q, messageID); err != nil {
+			return err
+		}
+		result, err := updateMessageAttachmentStats(q, messageID)
+		if err != nil {
+			return err
+		}
+		return s.invalidateChangedAttachments(ctx, tx, result)
+	})
+}
+
+func updateMessageAttachmentStats(q querier, messageID int64) (sql.Result, error) {
+	return q.Exec(`
 		WITH stats AS (
 			SELECT COUNT(*) AS attachment_count
 			FROM attachments
@@ -8422,7 +8442,6 @@ func recomputeMessageAttachmentStatsWith(q querier, messageID int64) error {
 		    OR messages.attachment_count IS DISTINCT FROM stats.attachment_count
 		  )
 	`, messageID, messageID)
-	return err
 }
 
 type AttachmentRef struct {
@@ -8498,7 +8517,7 @@ func (s *Store) replaceMessageAttachmentsWhereTxContext(ctx context.Context,
 			ContentID:          ref.ContentID,
 			State:              ref.State,
 			SkipReason:         ref.SkipReason,
-		}.normalized()
+		}.Normalized()
 		if write.SourcePartKey == "" && write.SourceAttachmentID != "" {
 			// Provider attachment IDs are already namespaced by every caller of
 			// this replacement path. They are the stable occurrence identity;
@@ -9549,6 +9568,11 @@ func (s *Store) MessagesWithSlackAttachmentsContext(ctx context.Context, message
 // rows (source_attachment_id 'teams:inline:%'), whose URL-backed storage_path
 // records a durable pending/skipped/failed outcome, not a link attachment.
 func (s *Store) ReplaceMessageLinkAttachments(messageID int64, refs []AttachmentRef) error {
+	for _, ref := range refs {
+		if ref.StoragePath != "" && !IsURLStoragePath(ref.StoragePath) {
+			return errors.New("link attachment must have an http or https URL")
+		}
+	}
 	return s.withTx(func(tx *loggedTx) error {
 		before, err := readRecordingPointers(context.Background(), tx, messageID, "source_attachment_id, storage_path")
 		if err != nil {
@@ -9568,6 +9592,33 @@ func (s *Store) ReplaceMessageLinkAttachments(messageID int64, refs []Attachment
 		}
 		return err
 	})
+}
+
+// RemoveTeamsFileLinksContext removes attachments and recordings of a Teams
+// source that earlier versions stored although their link was not a web address.
+func (s *Store) RemoveTeamsFileLinksContext(ctx context.Context, sourceID int64) error {
+	const fileLink = `(source_attachment_id LIKE 'teams:link:%' OR source_attachment_id LIKE 'teams:recording:%')
+		AND LOWER(storage_path) NOT LIKE 'http://%' AND LOWER(storage_path) NOT LIKE 'https://%'`
+	rows, err := s.db.QueryContext(ctx, `SELECT m.id FROM messages m WHERE m.source_id = ?
+		AND EXISTS (SELECT 1 FROM attachments WHERE message_id = m.id AND `+fileLink+`)`, sourceID)
+	if err != nil {
+		return fmt.Errorf("find Teams file links: %w", err)
+	}
+	ids, err := scanInt64Rows(rows)
+	if err := errors.Join(err, rows.Close()); err != nil {
+		return fmt.Errorf("find Teams file links: %w", err)
+	}
+	for _, id := range ids {
+		if err := s.withTxContext(ctx, func(tx *loggedTx) error {
+			if err := s.replaceMessageAttachmentsWhereTxContext(ctx, tx, id, fileLink, nil); err != nil {
+				return err
+			}
+			return recomputeMessageAttachmentStatsWith(boundQuerier{ctx: ctx, q: tx}, id)
+		}); err != nil {
+			return fmt.Errorf("remove file links of Teams message %d: %w", id, err)
+		}
+	}
+	return nil
 }
 
 // LabelIDContext finds a label by its provider ID within a source.

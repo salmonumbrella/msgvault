@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -105,6 +106,9 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSum
 		// Preserve the empty state if the process stops before its first conversation.
 		blob, _ := state.Marshal()
 		if err = imp.store.UpdateSyncCheckpoint(syncID, &store.Checkpoint{PageToken: blob}); err != nil {
+			return sum, err
+		}
+		if err = imp.store.RemoveTeamsFileLinksContext(ctx, src.ID); err != nil {
 			return sum, err
 		}
 	}
@@ -1153,11 +1157,6 @@ func (imp *Importer) recordDeletionFailure(ctx context.Context, sum *ImportSumma
 
 // persistMessage returns the internal ID and whether the message is new.
 func (imp *Importer) persistMessage(ctx context.Context, convID, sourceID int64, sourceMessageID string, gm *ChatMessage, opts ImportOptions, sum *ImportSummary, toRecips []recipientRef) (int64, bool, error) {
-	if gm.DeletedDateTime == nil {
-		if err := imp.store.ClearMessageDeletedFromSourceContext(ctx, sourceID, sourceMessageID); err != nil {
-			return 0, false, err
-		}
-	}
 	exists, err := imp.store.MigrateSourceMessageID(ctx, sourceID, convID, gm.ID, sourceMessageID)
 	if err != nil {
 		return 0, false, err
@@ -1170,6 +1169,9 @@ func (imp *Importer) persistMessage(ctx context.Context, convID, sourceID int64,
 			return 0, false, errDeletionUnsaved
 		}
 		return 0, false, nil
+	}
+	if err := imp.store.ClearMessageDeletedFromSourceContext(ctx, sourceID, sourceMessageID); err != nil {
+		return 0, false, err
 	}
 	msg, text, markup := mapMessage(gm, convID, sourceID, sourceMessageID)
 	if gm.From != nil {
@@ -1325,7 +1327,9 @@ func (imp *Importer) persistMessage(ctx context.Context, convID, sourceID int64,
 	}
 	// Store attachment[] refs (reference/file/card) that carry a content URL.
 	for _, att := range gm.Attachments {
-		if att.ContentURL == "" {
+		// Senders choose this value. Anything but a web link would look like the
+		// path of an archived file.
+		if !store.IsURLStoragePath(att.ContentURL) {
 			continue
 		}
 		attachmentID := att.ID
@@ -1384,13 +1388,19 @@ func dedupRecipients(ids []int64, names []string) ([]int64, []string) {
 // hostedRe matches absolute hostedContents $value URLs embedded in Teams HTML bodies.
 var hostedRe = regexp.MustCompile(`https?://[^"'\s)]+/hostedContents/[^"'\s)]+/\$value`)
 
+// hostedPathRe matches the Graph path of one inline image, with or without the
+// version segment. Message text is written by other people, so nothing else may
+// be requested with the account's token.
+var hostedPathRe = regexp.MustCompile(`^(/v1\.0)?/(chats/[^/?#%]+|teams/[^/?#%]+/channels/[^/?#%]+)/messages/[^/?#%]+(/replies/[^/?#%]+)?/hostedContents/[^/?#%]+/\$value$`)
+
 // hostedFetchPath rewrites an absolute Graph hostedContents URL to a path
 // relative to baseURL, so the client fetches it against the configured host
 // (production Graph or an httptest server) WITHOUT duplicating baseURL's
 // version segment. The stored URLs are absolute and version-qualified
 // (".../v1.0/chats/.../hostedContents/.../$value"); since the client already
 // prepends baseURL (".../v1.0"), passing u.Path verbatim yields
-// ".../v1.0/v1.0/..." and 404s every fetch. Returns "" if rawURL is unparseable.
+// ".../v1.0/v1.0/..." and 404s every fetch. Returns "" if rawURL is not on
+// that host. Check the path with isHostedImagePath before a request.
 func hostedFetchPath(baseURL, rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -1418,6 +1428,10 @@ func hostedFetchPath(baseURL, rawURL string) string {
 		p += "?" + u.RawQuery
 	}
 	return p
+}
+
+func isHostedImagePath(p string) bool {
+	return hostedPathRe.MatchString(p) && path.Clean(p) == p
 }
 
 // downloadInlineImages scans bodyHTML for Graph hostedContents $value URLs and
@@ -1462,11 +1476,17 @@ func (imp *Importer) downloadInlineImages(ctx context.Context, messageID int64, 
 		fetchPath := hostedFetchPath(imp.client.BaseURL(), raw)
 		if fetchPath == "" {
 			sum.Errors++
-			return false
+			replacementComplete = false
+			continue
 		}
 		sourceAttachmentID := "teams:inline:" + fetchPath
 		if previous, ok := existing[sourceAttachmentID]; ok && previous.ContentHash != "" {
 			refs = append(refs, previous)
+			continue
+		}
+		if !isHostedImagePath(fetchPath) {
+			sum.Errors++
+			replacementComplete = false
 			continue
 		}
 		marker := store.AttachmentRef{
