@@ -1231,11 +1231,11 @@ func TestOutputSearchResultsJSONHiddenTextPresent(t *testing.T) {
 	assert.Equal(false, rows[1]["hidden_text_present"])
 }
 
-func TestOutputSearchResultsJSONIncludesPhoneSender(t *testing.T) {
+func TestOutputSearchResultsJSONIncludesPhoneSenderAndChatFields(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
 	done := captureStdout(t)
 	require.NoError(outputSearchResultsJSON([]query.MessageSummary{
-		{ID: 1, SourceMessageID: "sms-1", FromPhone: "+12025550123"},
+		{ID: 1, SourceMessageID: "sms-1", FromPhone: "+12025550123", MessageType: "imessage", ConversationTitle: "Hiking group"},
 		{ID: 2, FromEmail: "alice@example.com"},
 	}))
 	var rows []map[string]any
@@ -1244,6 +1244,12 @@ func TestOutputSearchResultsJSONIncludesPhoneSender(t *testing.T) {
 	assert.Equal("+12025550123", rows[0]["from_phone"])
 	assert.Equal("alice@example.com", rows[1]["from_email"])
 	assert.NotContains(rows[1], "from_phone")
+	assert.Equal("imessage", rows[0]["message_type"])
+	assert.Equal("Hiking group", rows[0]["conversation_title"])
+	assert.IsType("", rows[1]["message_type"])
+	assert.Empty(rows[1]["message_type"])
+	assert.IsType("", rows[1]["conversation_title"])
+	assert.Empty(rows[1]["conversation_title"])
 }
 
 // Zero-match searches in --json mode must emit a valid empty JSON
