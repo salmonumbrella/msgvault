@@ -732,7 +732,7 @@ func planPersonSearch(loaded *config.Config, plan *setupProvidersPlan, options s
 	case textLaneGate(plan) == gateServer:
 		lane.Action = planActionSkip
 		lane.Reason = "people search is disabled; configure [vector.people] and its postures, then run `msgvault person provider consent --semantic-embeddings --yes`"
-	case plan.laneProvider(laneTextSearch) == "custom":
+	case textLaneProvider(plan) == "custom":
 		lane.Action = planActionSkip
 		lane.Reason = "custom hosted provider: configure [vector.people] and its postures explicitly, then run `msgvault person provider consent --semantic-embeddings --yes`"
 	default:
@@ -933,21 +933,21 @@ func gateDisclosure(gate string, plan *setupProvidersPlan) string {
 		}
 	case gateVoyage:
 		lines = append(lines, "Voyage AI ("+setupVoyageEndpoint+") receives:")
-		if plan.laneOn(laneTextSearch) && plan.laneProvider(laneTextSearch) == "voyage" {
+		if plan.laneOn(laneTextSearch) && textLaneProvider(plan) == "voyage" {
 			lines = append(lines, "  - message, chat, and meeting text for embeddings ("+setupVoyageTextModel+")")
 		}
-		if plan.laneOn(lanePersonSearch) && plan.laneProvider(laneTextSearch) == "voyage" {
+		if plan.laneOn(lanePersonSearch) && textLaneProvider(plan) == "voyage" {
 			lines = append(lines, "  - one curated, non-sensitive attribute document per person")
 		}
-		if plan.laneOn(laneVisualSearch) && plan.laneProvider(laneVisualSearch) == gateVoyage {
+		if plan.laneOn(laneVisualSearch) && laneProvider(plan, laneVisualSearch) == "voyage" {
 			lines = append(lines, "  - eligible image and video attachment bytes with bounded message context, after `msgvault multimodal build --yes`")
 		}
 	case gateOpenAI:
 		lines = append(lines, "OpenAI ("+setupOpenAIEndpoint+") receives:")
-		if plan.laneOn(laneTextSearch) && plan.laneProvider(laneTextSearch) == "openai" {
+		if plan.laneOn(laneTextSearch) && textLaneProvider(plan) == "openai" {
 			lines = append(lines, "  - message, chat, and meeting text for embeddings ("+setupOpenAITextModel+")")
 		}
-		if plan.laneOn(lanePersonSearch) && plan.laneProvider(laneTextSearch) == "openai" {
+		if plan.laneOn(lanePersonSearch) && textLaneProvider(plan) == "openai" {
 			lines = append(lines, "  - one curated, non-sensitive attribute document per person")
 		}
 		if plan.inference != nil && plan.inference.gate == gateOpenAI {
@@ -987,8 +987,12 @@ func localSwitchDisclosure(gate string) []string {
 	return []string{"Semantic search stays unavailable until `msgvault embeddings build --full-rebuild --yes` finishes."}
 }
 
-func (p *setupProvidersPlan) laneProvider(lane string) string {
-	for _, item := range p.Lanes {
+func textLaneProvider(plan *setupProvidersPlan) string {
+	return laneProvider(plan, laneTextSearch)
+}
+
+func laneProvider(plan *setupProvidersPlan, lane string) string {
+	for _, item := range plan.Lanes {
 		if item.Lane == lane {
 			return item.Provider
 		}
