@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-12"
+last_edited: "2026-12-23"
 title: Messages from Any Source
 description: Archive messages from a source msgvault has no connector for, such as feed items or tool notifications, over HTTP or from a JSON Lines file.
 ---
@@ -205,6 +205,18 @@ msgvault search "release" --message-type feed_item
 msgvault search "message_type:feed_item release"
 msgvault export-messages --start 2026-11-01T00:00:00Z --end 2026-12-01T00:00:00Z --message-type feed_item
 ```
+
+## Recipients and calls
+
+Each entry in the optional `message.recipients` array uses the same fields
+and identity rules as `message.sender`. Replacing a message replaces its
+To list. Omitting the array clears the list. Earlier participants remain
+members of the conversation.
+
+Supply `message.call_connected_seconds` as a positive
+whole number of seconds. Omit it when talk time is unknown. The
+[macOS call importer](text-messages.md#calls-import-macos) uses this field
+for outgoing calls and for incoming calls marked as answered.
 
 ## How senders become people
 

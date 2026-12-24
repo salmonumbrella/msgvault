@@ -7568,17 +7568,19 @@ func (i ImportResult) Validate() error {
 }
 
 type ImportedMessage struct {
-	BodyHTML     *string                   `json:"body_html,omitzero"`
-	BodyMarkdown *string                   `json:"body_markdown,omitzero"`
-	BodyText     *string                   `json:"body_text,omitzero"`
-	Conversation MessageImportConversation `json:"conversation"`
+	BodyHTML             *string                   `json:"body_html,omitzero"`
+	BodyMarkdown         *string                   `json:"body_markdown,omitzero"`
+	BodyText             *string                   `json:"body_text,omitzero"`
+	CallConnectedSeconds *int32                    `json:"call_connected_seconds,omitempty" validate:"omitempty,gte=1"`
+	Conversation         MessageImportConversation `json:"conversation"`
 
 	// ExternalID Stable ID of the message in its source; with source.identifier it is the idempotency key
 	ExternalID string `json:"external_id" validate:"required,max=256"`
 
 	// MessageType Caller-chosen type such as feed_item; lowercase letters, digits and underscores, starting with a letter
-	MessageType string         `json:"message_type" validate:"required,max=64"`
-	Metadata    map[string]any `json:"metadata,omitempty"`
+	MessageType string                `json:"message_type" validate:"required,max=64"`
+	Metadata    map[string]any        `json:"metadata,omitempty"`
+	Recipients  []MessageImportSender `json:"recipients,omitempty"`
 
 	// Records Transactional claims supplied by the importer
 	Records []ImportedRecord `json:"records,omitempty"`
@@ -7595,6 +7597,11 @@ type ImportedMessage struct {
 
 func (i ImportedMessage) Validate() error {
 	var errors runtime.ValidationErrors
+	if i.CallConnectedSeconds != nil {
+		if err := typesValidator.Var(i.CallConnectedSeconds, "omitempty,gte=1"); err != nil {
+			errors = errors.Append("CallConnectedSeconds", err)
+		}
+	}
 	if v, ok := any(i.Conversation).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Conversation", err)
@@ -7608,6 +7615,13 @@ func (i ImportedMessage) Validate() error {
 	}
 	if err := runtime.ValidatePattern(i.MessageType, `^[a-z][a-z0-9_]*$`); err != nil {
 		errors = errors.Append("MessageType", err)
+	}
+	for i, item := range i.Recipients {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Recipients[%d]", i), err)
+			}
+		}
 	}
 	if len(i.Records) > 20 {
 		errors = errors.Add("Records", fmt.Sprintf("must have at most 20 items, got %d", len(i.Records)))
@@ -9281,7 +9295,7 @@ func (m MessageImportConversation) Validate() error {
 type MessageImportReference struct {
 	ExternalID       *string `json:"external_id,omitzero" validate:"omitempty,max=256"`
 	Rfc822MessageID  *string `json:"rfc822_message_id,omitzero" validate:"omitempty,max=514"`
-	SourceIdentifier *string `json:"source_identifier,omitzero" validate:"omitempty,max=128"`
+	SourceIdentifier *string `json:"source_identifier,omitzero" validate:"omitempty,max=266"`
 }
 
 func (m MessageImportReference) Validate() error {
@@ -9384,7 +9398,7 @@ func (m MessageImportSender) Validate() error {
 type MessageImportSource struct {
 	AccountEmail string  `json:"account_email" validate:"required"`
 	DisplayName  *string `json:"display_name,omitzero" validate:"omitempty,max=256"`
-	Identifier   string  `json:"identifier" validate:"required,max=128"`
+	Identifier   string  `json:"identifier" validate:"required,max=266"`
 }
 
 func (m MessageImportSource) Validate() error {

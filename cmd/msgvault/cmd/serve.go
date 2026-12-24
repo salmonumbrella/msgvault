@@ -1234,7 +1234,10 @@ func runServe(cmd *cobra.Command, args []string) error {
 		AfterSourceSetup: func() error {
 			return runPostSourceCreateMigrationsForInvocation(ctx, s, state)
 		},
-		RefreshCache: refreshAfterImport,
+		RefreshCache: func(_ context.Context, label string) error {
+			queueActivityProjection(sched, logger)
+			return refreshCacheAfterMessageImport(ctx, label)
+		},
 	}).WithLogger(logger)
 	cacheJobs := newCacheBuildJobs(ctx, idleTracker, nil)
 	cacheJobs.logger = logger
@@ -1805,6 +1808,10 @@ func recoverNativeOperationRunsAtStartup(ctx context.Context, st *store.Store, l
 			"person_enrichment", enrichmentRuns)
 	}
 	return nil
+}
+
+func refreshCacheAfterMessageImport(ctx context.Context, label string) error {
+	return daemonCacheRefreshError(ctx, requestCacheRefresh(ctx, label, cacheWriteRefreshDelay))
 }
 
 func daemonCacheRefreshError(ctx context.Context, err error) error {

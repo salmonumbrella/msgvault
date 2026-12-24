@@ -728,6 +728,10 @@ func globalConfigFlagArgs(options ...invocationOptions) []string {
 // is queued; the refresher validates the committed shard fingerprint before
 // deciding whether a recent publication can be throttled.
 func rebuildCacheAfterScheduledSync(ctx context.Context, identifier string) error {
+	return requestCacheRefresh(ctx, identifier, 0)
+}
+
+func requestCacheRefresh(ctx context.Context, identifier string, delay time.Duration) error {
 	state := invocationFromContext(ctx)
 	if state == nil || state.cfg == nil {
 		return errors.New("configuration is unavailable")
@@ -743,7 +747,11 @@ func rebuildCacheAfterScheduledSync(ctx context.Context, identifier string) erro
 		return nil
 	}
 	if refresher := daemonCacheRefresher; refresher != nil {
-		refresher.Request(identifier)
+		if delay > 0 {
+			refresher.RequestAfter(delay, identifier)
+		} else {
+			refresher.Request(identifier)
+		}
 		return nil
 	}
 	return rebuildCacheNow(ctx, identifier, nil)

@@ -126,7 +126,7 @@ func TestRequestNormalizeValidates(t *testing.T) {
 		want string
 	}{
 		{"source identifier", func(r *Request) { r.Source.Identifier = " " }, "source.identifier is required"},
-		{"source identifier length", func(r *Request) { r.Source.Identifier = strings.Repeat("é", 129) }, "source.identifier must be at most 128 characters"},
+		{"source identifier length", func(r *Request) { r.Source.Identifier = strings.Repeat("é", 267) }, "source.identifier must be at most 266 characters"},
 		{"account email", func(r *Request) { r.Source.AccountEmail = "Example <user@example.com>" }, "source.account_email must be one email address"},
 		{"external id", func(r *Request) { r.Message.ExternalID = "" }, "message.external_id is required"},
 		{"message type", func(r *Request) { r.Message.MessageType = "" }, "message.message_type is required"},
@@ -136,6 +136,10 @@ func TestRequestNormalizeValidates(t *testing.T) {
 		{"conversation", func(r *Request) { r.Message.Conversation.ExternalID = "" }, "message.conversation.external_id is required"},
 		{"empty sender", func(r *Request) { r.Message.Sender = MessageImportSender{Name: " "} }, "message.sender requires a name, url, email, phone or id"},
 		{"sender email", func(r *Request) { r.Message.Sender.Email = "not-an-address" }, "message.sender.email must be one email address"},
+		{"recipient email", func(r *Request) {
+			r.Message.Recipients = []MessageImportSender{{Name: "First"}, {Email: "bad"}}
+		}, "message.recipients[1].email must be one email address"},
+		{"zero connected seconds", func(r *Request) { r.Message.CallConnectedSeconds = new(int32(0)) }, "message.call_connected_seconds must be positive"},
 		{"national phone", func(r *Request) { r.Message.Sender.Phone = "555 010 0123" }, "message.sender.phone must be an international number"},
 		{"sender id control", func(r *Request) { r.Message.Sender.ID = "a\nb" }, "message.sender.id must not contain control characters"},
 		{"relative sender url", func(r *Request) { r.Message.Sender.URL = "/blog" }, "message.sender.url must be an absolute URL"},
@@ -154,7 +158,7 @@ func TestRequestNormalizeValidates(t *testing.T) {
 			r.Message.Related = []MessageReference{{RFCMessageID: "abc", SourceIdentifier: "source"}}
 		}, "message.related[0]"},
 		{"reference source length", func(r *Request) {
-			r.Message.Related = []MessageReference{{SourceIdentifier: strings.Repeat("a", 129), ExternalID: "id"}}
+			r.Message.Related = []MessageReference{{SourceIdentifier: strings.Repeat("a", 267), ExternalID: "id"}}
 		}, "message.related.source_identifier"},
 		{"reference malformed", func(r *Request) { r.Message.Related = []MessageReference{{RFCMessageID: "<>"}} }, "message.related[0]"},
 		{"reference control", func(r *Request) { r.Message.Related = []MessageReference{{RFCMessageID: "id\n"}} }, "message.related[0]"},

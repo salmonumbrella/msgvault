@@ -225,7 +225,7 @@ func applyMetaWebhook(ctx context.Context, work scheduler.WorkTracker, apply fun
 	err := apply()
 	// A failed change may follow writes that committed, such as its post.
 	if refresher := daemonCacheRefresher; refresher != nil {
-		refresher.RequestAfter(30*time.Second, "meta-webhooks")
+		refresher.RequestAfter(cacheWriteRefreshDelay, "meta-webhooks")
 	}
 	return metaWebhookError(err)
 }

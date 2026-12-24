@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Text Messages
 description: Import chats and texts from common exports, and browse synchronized Teams and Discord conversations in msgvault.
 ---
@@ -20,6 +20,7 @@ In the [Web UI](/docs/web-ui/), chats appear grouped into conversations under
 | [Signal readable export](#import-signal-export) | Native version-1 directory (`metadata.json`, `main.jsonl`, optional `files/`) |
 | [iMessage](#import-imessage) | macOS `chat.db` |
 | [iMazing Messages](#import-imazing-csv) | CSV export root or `csv/` directory |
+| [macOS calls](#calls-import-macos) | Phone and FaceTime history on your Mac |
 | [Google Voice](#import-gvoice) | Google Takeout Voice directory |
 | [Google Chat Takeout](#import-google-chat) | Extracted Takeout parts; explicit owner email |
 | [Reddit](#import-reddit) | Extracted account-data CSV export |
@@ -535,6 +536,34 @@ earlier message in the same conversation. Ambiguous replies stay unlinked.
     iMazing CSV rows do not share IDs with Apple's `chat.db`. Rerunning the same CSV is deterministic, but importing overlapping history through both `import-imazing-csv` and `import-imessage` can create duplicates.
 
     `Chat Session` titles identify conversations within one imported source. Identical titles share a conversation. Renaming a title on a later export creates another conversation and can duplicate its messages.
+
+## calls import-macos
+
+Run this on the Mac that holds your Phone and FaceTime history, even if your
+daemon runs on another computer.
+
+```bash
+msgvault calls import-macos --account-email you@example.com
+```
+
+Use your own address. It identifies your side of each call and scopes the
+import. Reuse it on later runs to pick up new and edited calls without
+duplicating earlier ones. The “already archived” count includes edits.
+
+The command sends calls to the daemon one at a time. A large history can
+take many minutes with no progress output, even on a rerun. If the import
+stops partway through, you can safely run it again.
+
+The command reads `~/Library/Application Support/CallHistoryDB/CallHistory.storedata`
+and committed changes in its SQLite write-ahead log. Use `--db-path` to read
+another copy. If macOS denies access, grant your terminal Full Disk Access
+in System Settings under Privacy & Security and restart the terminal.
+
+Search for `message_type:macos_call`. For [contact tiers](people-automation.md),
+msgvault uses the duration of outgoing calls and incoming calls that macOS
+marks as answered. A long outgoing call can count even if it reached only
+voicemail. Calls with unknown direction never count. The call metadata
+preserves group identifiers without assigning them to anyone.
 
 ## import-gvoice
 

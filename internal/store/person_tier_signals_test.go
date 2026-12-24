@@ -241,3 +241,23 @@ func TestPersonTierSignalsOwnerAddressInAnotherAccountIsExcluded(t *testing.T) {
 	assert.Equal(1, signals.InboundLong, "this account's projection still counts the person")
 	assert.True(signals.Owner)
 }
+
+func TestPersonTierMacOSCalls(t *testing.T) {
+	require := require.New(t)
+	f, personID := newActivityQueryFixture(t)
+	owner := f.EnsureParticipant("owner@example.com", "Owner", "example.com")
+	var caller int64
+	require.NoError(f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind("SELECT participant_id FROM person_participants WHERE person_id=?"), personID).Scan(&caller))
+	asOf := time.Date(2026, 10, 17, 12, 0, 0, 0, time.UTC)
+	m := f.NewMessage().WithSentAt(asOf).Build()
+	m.MessageType = store.MessageTypeMacOSCall
+	m.SenderID = sql.NullInt64{Int64: caller, Valid: true}
+	id, err := f.Store.UpsertMessage(m)
+	require.NoError(err)
+	require.NoError(f.Store.SetMessageMetadataContext(t.Context(), id, store.CallConnectedMetadata(120)))
+	require.NoError(f.Store.ReplaceMessageRecipients(id, "from", []int64{caller}, nil))
+	require.NoError(f.Store.ReplaceMessageRecipients(id, "to", []int64{owner}, nil))
+	projectTierSignals(t, f, "UTC", 25)
+	signals := tierSignals(t, f, personID, asOf, persontiers.DefaultConfig())
+	assert.Equal(t, 1, signals.CallsLong)
+}

@@ -7950,6 +7950,10 @@ components:
           type: string
         body_text:
           type: string
+        call_connected_seconds:
+          format: int32
+          minimum: 1
+          type: integer
         conversation:
           $ref: "#/components/schemas/MessageImportConversation"
         external_id:
@@ -7964,6 +7968,10 @@ components:
         metadata:
           additionalProperties: {}
           type: object
+        recipients:
+          items:
+            $ref: "#/components/schemas/MessageImportSender"
+          type: array
         records:
           description: Transactional claims supplied by the importer
           items:
@@ -9564,7 +9572,7 @@ components:
           maxLength: 514
           type: string
         source_identifier:
-          maxLength: 128
+          maxLength: 266
           type: string
       type: object
     MessageImportRequest:
@@ -9668,7 +9676,7 @@ components:
           maxLength: 256
           type: string
         identifier:
-          maxLength: 128
+          maxLength: 266
           type: string
       required:
         - identifier
@@ -19931,7 +19939,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.136.0
+  version: 5.137.0
 openapi: 3.1.0
 paths:
   /api/ping:

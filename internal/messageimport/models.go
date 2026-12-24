@@ -3,6 +3,7 @@
 package messageimport
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -23,7 +24,7 @@ const (
 	// that has no email or phone. See senderIdentifier for its values.
 	SenderIdentifierType = "message_import"
 
-	maxSourceIdentifierChars  = 128
+	maxSourceIdentifierChars  = 266
 	maxSourceDisplayNameChars = 256
 	maxExternalIDChars        = 256
 	maxMessageTypeChars       = 64
@@ -49,7 +50,7 @@ type MessageImportRequest struct {
 type Request = MessageImportRequest
 
 type MessageImportSource struct {
-	Identifier   string `json:"identifier" maxLength:"128"`
+	Identifier   string `json:"identifier" maxLength:"266"`
 	DisplayName  string `json:"display_name,omitempty" maxLength:"256"`
 	AccountEmail string `json:"account_email" format:"email"`
 }
@@ -58,19 +59,21 @@ type MessageImportSource struct {
 // for. Exactly one body field may be set, and a message needs a title or a
 // body.
 type ImportedMessage struct {
-	ExternalID   string                       `json:"external_id" maxLength:"256" doc:"Stable ID of the message in its source; with source.identifier it is the idempotency key"`
-	MessageType  string                       `json:"message_type" maxLength:"64" pattern:"^[a-z][a-z0-9_]*$" doc:"Caller-chosen type such as feed_item; lowercase letters, digits and underscores, starting with a letter"`
-	Conversation MessageImportConversation    `json:"conversation"`
-	Sender       MessageImportSender          `json:"sender"`
-	Title        string                       `json:"title,omitempty" maxLength:"4096"`
-	URL          string                       `json:"url,omitempty" format:"uri" maxLength:"4096" doc:"Canonical URL of the message"`
-	SentAt       string                       `json:"sent_at" format:"date-time"`
-	BodyMarkdown string                       `json:"body_markdown,omitempty"`
-	BodyHTML     string                       `json:"body_html,omitempty"`
-	BodyText     string                       `json:"body_text,omitempty"`
-	Records      []mailrecords.ImportedRecord `json:"records,omitempty" maxItems:"20" doc:"Transactional claims supplied by the importer"`
-	Related      []MessageReference           `json:"related,omitempty" doc:"Mail Message-IDs or source identifier and external ID of another import to link in both directions"`
-	Metadata     map[string]any               `json:"metadata,omitempty"`
+	ExternalID           string                       `json:"external_id" maxLength:"256" doc:"Stable ID of the message in its source; with source.identifier it is the idempotency key"`
+	MessageType          string                       `json:"message_type" maxLength:"64" pattern:"^[a-z][a-z0-9_]*$" doc:"Caller-chosen type such as feed_item; lowercase letters, digits and underscores, starting with a letter"`
+	Conversation         MessageImportConversation    `json:"conversation"`
+	Sender               MessageImportSender          `json:"sender"`
+	Recipients           []MessageImportSender        `json:"recipients,omitempty"`
+	CallConnectedSeconds *int32                       `json:"call_connected_seconds,omitempty" minimum:"1"`
+	Title                string                       `json:"title,omitempty" maxLength:"4096"`
+	URL                  string                       `json:"url,omitempty" format:"uri" maxLength:"4096" doc:"Canonical URL of the message"`
+	SentAt               string                       `json:"sent_at" format:"date-time"`
+	BodyMarkdown         string                       `json:"body_markdown,omitempty"`
+	BodyHTML             string                       `json:"body_html,omitempty"`
+	BodyText             string                       `json:"body_text,omitempty"`
+	Records              []mailrecords.ImportedRecord `json:"records,omitempty" maxItems:"20" doc:"Transactional claims supplied by the importer"`
+	Related              []MessageReference           `json:"related,omitempty" doc:"Mail Message-IDs or source identifier and external ID of another import to link in both directions"`
+	Metadata             map[string]any               `json:"metadata,omitempty"`
 }
 
 // MessageImportConversation groups messages, such as all items of one feed.
@@ -182,10 +185,23 @@ func normalizeMessageWithOptions(message ImportedMessage, allowMissingSentAt boo
 		return out, err
 	}
 
-	if normalized.Sender, err = normalizeSender(message.Sender); err != nil {
+	if normalized.Sender, err = normalizeSender("message.sender", message.Sender); err != nil {
 		return out, err
 	}
 
+	for i, recipient := range message.Recipients {
+		r, err := normalizeSender(fmt.Sprintf("message.recipients[%d]", i), recipient)
+		if err != nil {
+			return out, err
+		}
+		normalized.Recipients = append(normalized.Recipients, r)
+	}
+	if seconds := message.CallConnectedSeconds; seconds != nil {
+		if *seconds <= 0 {
+			return out, apiimport.ValidationError("message.call_connected_seconds must be positive")
+		}
+		normalized.CallConnectedSeconds = new(*seconds)
+	}
 	normalized.Title = strings.TrimSpace(message.Title)
 	if err := apiimport.ValidateBoundedOptional("message.title", normalized.Title, maxTitleChars); err != nil {
 		return out, err
@@ -245,36 +261,36 @@ func normalizeMessageType(value string) (string, error) {
 	return value, nil
 }
 
-func normalizeSender(sender MessageImportSender) (MessageImportSender, error) {
+func normalizeSender(field string, sender MessageImportSender) (MessageImportSender, error) {
 	out := MessageImportSender{
 		Name: strings.TrimSpace(sender.Name),
 		ID:   strings.TrimSpace(sender.ID),
 	}
-	if err := apiimport.ValidateBoundedOptional("message.sender.name", out.Name, maxSenderNameChars); err != nil {
+	if err := apiimport.ValidateBoundedOptional(field+".name", out.Name, maxSenderNameChars); err != nil {
 		return MessageImportSender{}, err
 	}
-	if err := apiimport.ValidateBoundedOptional("message.sender.id", out.ID, maxSenderIDChars); err != nil {
+	if err := apiimport.ValidateBoundedOptional(field+".id", out.ID, maxSenderIDChars); err != nil {
 		return MessageImportSender{}, err
 	}
 	if strings.IndexFunc(out.ID, unicode.IsControl) >= 0 {
-		return MessageImportSender{}, apiimport.ValidationError("message.sender.id must not contain control characters")
+		return MessageImportSender{}, apiimport.ValidationError("%s.id must not contain control characters", field)
 	}
 	var err error
-	if out.URL, err = normalizeURL("message.sender.url", sender.URL); err != nil {
+	if out.URL, err = normalizeURL(field+".url", sender.URL); err != nil {
 		return MessageImportSender{}, err
 	}
 	if strings.TrimSpace(sender.Email) != "" {
-		if out.Email, err = apiimport.NormalizeEmail("message.sender.email", sender.Email); err != nil {
+		if out.Email, err = apiimport.NormalizeEmail(field+".email", sender.Email); err != nil {
 			return MessageImportSender{}, err
 		}
 	}
 	if strings.TrimSpace(sender.Phone) != "" {
-		if out.Phone, err = apiimport.NormalizePhone("message.sender.phone", sender.Phone); err != nil {
+		if out.Phone, err = apiimport.NormalizePhone(field+".phone", sender.Phone); err != nil {
 			return MessageImportSender{}, err
 		}
 	}
 	if out == (MessageImportSender{}) {
-		return MessageImportSender{}, apiimport.ValidationError("message.sender requires a name, url, email, phone or id")
+		return MessageImportSender{}, apiimport.ValidationError("%s requires a name, url, email, phone or id", field)
 	}
 	return out, nil
 }

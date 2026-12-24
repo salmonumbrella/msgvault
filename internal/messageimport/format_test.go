@@ -85,6 +85,10 @@ func TestBuildSnapshotStoresCanonicalRawAndMetadata(t *testing.T) {
 
 	var metadata map[string]any
 	require.NoError(json.Unmarshal(snapshot.Metadata, &metadata))
+	for _, key := range []string{"recipients", "call_connected_seconds"} {
+		assert.NotContains(raw, key)
+		assert.NotContains(metadata, key)
+	}
 	assert.Equal(SourceType, metadata["platform"])
 	assert.Equal("feeds", metadata["source_identifier"])
 	assert.Equal("entry-42", metadata["external_message_id"])

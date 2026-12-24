@@ -233,7 +233,9 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.136.0**.
+it is separate from the binary release version. The current schema is **5.137.0**.
+
+Schema 5.137.0 adds optional `recipients` and `call_connected_seconds` to [imported messages](usage/message-import.md#recipients-and-calls).
 
 Schema 5.136.0 accepts `{"consent":false}` on `POST /api/v1/multimodal/build` only when the daemon uses the built-in model.
 For a hosted provider, the daemon returns 400 `visual_consent_required` before starting a build.

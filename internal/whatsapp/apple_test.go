@@ -16,6 +16,8 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
+const appleEpochOffset = int64(978307200)
+
 func TestDetectDatabaseKind(t *testing.T) {
 	tests := []struct {
 		name    string

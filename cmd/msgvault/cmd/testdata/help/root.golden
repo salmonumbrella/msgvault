@@ -68,6 +68,7 @@ Add and sync sources:
   verify      Verify archive integrity against Gmail
 
 Import local exports:
+  calls       Import call history
   import      Import messages from local exports
 
 Drafts, calendar, and Kata (write to providers):

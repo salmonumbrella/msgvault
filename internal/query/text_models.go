@@ -173,6 +173,7 @@ var KnownMessageTypes = []string{
 	"synctech_sms_call",
 	"google_voice_text",
 	"google_voice_call",
+	"macos_call",
 	"google_voice_voicemail",
 	"beeper",
 	"chatwoot",

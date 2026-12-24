@@ -662,6 +662,41 @@ func TestWriterSenderIdentifierType(t *testing.T) {
 	assert.True(t, fromMe)
 }
 
+func TestImporterRecipientsAndConnectedSeconds(t *testing.T) {
+	require := require.New(t)
+	st := testutil.NewTestStore(t)
+	importer := NewImporter(st, Hooks{})
+	req := validRequest(t)
+	req.Message.Recipients = []MessageImportSender{{Email: " First@example.com "}, {Phone: "+12025550123"}}
+	req.Message.CallConnectedSeconds = new(int32(123))
+	first, err := importer.Import(t.Context(), req)
+	require.NoError(err)
+	check := func(count int, email string) {
+		t.Helper()
+		var got int
+		var address string
+		require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT COUNT(*),COALESCE(MAX(email_address),'') FROM message_recipients WHERE message_id=? AND recipient_type='to'`), first.MessageID).Scan(&got, &address))
+		assert.Equal(t, count, got)
+		assert.Equal(t, email, address)
+	}
+	check(2, "first@example.com")
+	var metadata []byte
+	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT metadata FROM messages WHERE id=?"), first.MessageID).Scan(&metadata))
+	var fields struct {
+		CallConnectedSeconds int32 `json:"call_connected_seconds"`
+	}
+	require.NoError(json.Unmarshal(metadata, &fields))
+	assert.Equal(t, int32(123), fields.CallConnectedSeconds)
+	req.Message.Recipients = []MessageImportSender{{Email: "next@example.com"}}
+	_, err = importer.Import(t.Context(), req)
+	require.NoError(err)
+	check(1, "next@example.com")
+	req.Message.Recipients = nil
+	_, err = importer.Import(t.Context(), req)
+	require.NoError(err)
+	check(0, "")
+}
+
 func TestWriterReusesSlashlessSender(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	source, err := st.GetOrCreateSourceContext(t.Context(), "feeds", "owner")
