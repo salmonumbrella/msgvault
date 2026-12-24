@@ -253,8 +253,6 @@ it is separate from the binary release version. The current schema is **5.143.0*
 
 Schema 5.143.0 lets `GET /api/v1/timeline` narrow `around` with `with` or the new `conversation` parameter. See [Timeline](#timeline).
 
-Schema 5.141.0 reports which agent tokens an account merge ends.
-
 Schema 5.138.0 returns `carddav_resource_ambiguous` with HTTP 409 when a person has more than one card in the address book you publish to.
 
 Schema 5.137.0 adds optional `reply_to_message_id` to [message details](#get-apiv1messagesid) and `GET /api/v1/cli/message`.
