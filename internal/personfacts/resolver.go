@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,6 +20,8 @@ import (
 
 const ResolverVersionV1 = "person-fact-resolver-v1"
 const ResolverVersionV2 = "person-fact-resolver-v2"
+const ResolverVersionV3 = "person-fact-resolver-v3"
+const ResolverVersionV4 = "person-fact-resolver-v4"
 
 type resolverCandidate struct {
 	claim             ResolvedClaim
@@ -76,7 +79,21 @@ func DefaultPolicyV2() Policy {
 	return policy
 }
 
-// EligibleForTextGrouping identifies targets using the V2 text policy.
+// DefaultPolicyV3 gives newer self statements precedence over conflicting older ones.
+func DefaultPolicyV3() Policy {
+	policy := DefaultPolicyV1()
+	policy.Version = ResolverVersionV3
+	return policy
+}
+
+// DefaultPolicyV4 combines text grouping with newer self statements.
+func DefaultPolicyV4() Policy {
+	policy := DefaultPolicyV2()
+	policy.Version = ResolverVersionV4
+	return policy
+}
+
+// EligibleForTextGrouping identifies targets eligible for text grouping.
 func EligibleForTextGrouping(target TargetDescriptor) bool {
 	return target.Kind == TargetAttribute && target.Cardinality == CardinalitySingle &&
 		target.ValueType == ValueText && len(target.Choices) == 0
@@ -84,7 +101,7 @@ func EligibleForTextGrouping(target TargetDescriptor) bool {
 
 // DirectionKey identifies equivalent values for a frozen resolver policy.
 func DirectionKey(version string, target TargetDescriptor, value NormalizedValue) string {
-	if version != ResolverVersionV2 || !EligibleForTextGrouping(target) {
+	if (version != ResolverVersionV2 && version != ResolverVersionV4) || !EligibleForTextGrouping(target) {
 		return value.Fingerprint
 	}
 	text, err := canonicalScalarString(value.JSON)
@@ -102,9 +119,17 @@ func DirectionKey(version string, target TargetDescriptor, value NormalizedValue
 	return "text-fold\x00" + text
 }
 
+func frozenResolverVersion(version string) bool {
+	switch version {
+	case ResolverVersionV1, ResolverVersionV2, ResolverVersionV3, ResolverVersionV4:
+		return true
+	}
+	return false
+}
+
 // ScoreMaxima returns the limits of a known frozen resolver policy.
 func ScoreMaxima(version string) *ScoreBreakdown {
-	if version != ResolverVersionV1 && version != ResolverVersionV2 {
+	if !frozenResolverVersion(version) {
 		return nil
 	}
 	policy := DefaultPolicyV1()
@@ -379,6 +404,75 @@ func (r Resolver) scoreEvidence(
 	return score
 }
 
+// Snapshot statement times before filtering so a later move back does not
+// revive evidence from before the intervening move.
+func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []resolverCandidate, current string) bool {
+	type statement struct {
+		value, claim string
+		at           time.Time
+	}
+	supports := make(map[string]statement)
+	endings := make(map[string]statement)
+	keys := make([]string, len(candidates))
+	for i := range candidates {
+		c := &candidates[i]
+		if !c.eligible {
+			continue
+		}
+		key := DirectionKey(r.Policy.Version, input.Target, *c.claim.Normalized)
+		keys[i] = key
+		latest := supports
+		if c.claim.Claim.Relation != RelationSupport {
+			latest = endings
+		}
+		for j := range c.supportedEvidence {
+			e := &c.supportedEvidence[j]
+			if e.Input.Directness == DirectSelf && e.Input.EventTime.After(latest[key].at) {
+				latest[key] = statement{key, c.claim.ClaimKey, e.Input.EventTime}
+			}
+		}
+	}
+	// Only the two newest distinct values can supply the latest other value.
+	var first, second statement
+	for _, s := range supports {
+		if s.at.After(first.at) || (s.at.Equal(first.at) && s.claim < first.claim) {
+			first, second = s, first
+		} else if s.at.After(second.at) || (s.at.Equal(second.at) && s.claim < second.claim) {
+			second = s
+		}
+	}
+	replaced := false
+	for i := range candidates {
+		c := &candidates[i]
+		if !c.eligible {
+			continue
+		}
+		key := keys[i]
+		conflict := supports[key]
+		if c.claim.Claim.Relation == RelationSupport {
+			conflict = first
+			if conflict.value == key {
+				conflict = second
+			}
+			if end := endings[key]; end.at.After(conflict.at) {
+				conflict = end
+			}
+		}
+		before := len(c.supportedEvidence)
+		c.supportedEvidence = slices.DeleteFunc(c.supportedEvidence, func(e Evidence) bool {
+			return e.Input.Directness == DirectSelf && conflict.at.After(e.Input.EventTime)
+		})
+		if len(c.supportedEvidence) == 0 {
+			c.eligible = false
+			c.decision = resolverDecision(input.PersonID, *c, DecisionSuperseded, ReasonExplicitSupersession, conflict.claim)
+			replaced = replaced || (key == current && c.claim.Claim.Relation == RelationSupport)
+		} else if len(c.supportedEvidence) != before {
+			c.score = r.scoreClaim(input.ResolvedAt, c.claim, c.supportedEvidence)
+		}
+	}
+	return replaced
+}
+
 func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCandidate) {
 	activeCurrent := activeResolverCurrent(input)
 	if len(activeCurrent) > 1 {
@@ -390,8 +484,14 @@ func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCand
 		}
 		return
 	}
+	current := ""
+	if len(activeCurrent) == 1 {
+		current = DirectionKey(r.Policy.Version, input.Target, activeCurrent[0].Normalized)
+	}
+	newer := r.Policy.Version == ResolverVersionV3 || r.Policy.Version == ResolverVersionV4
+	replaced := newer && r.supersedeOlderStatements(input, candidates, current)
 	directions := r.singleValueDirections(input, candidates)
-	directions = r.scopeSingleValueNegativeDirections(input, candidates, directions)
+	directions = r.scopeSingleValueNegativeDirections(input, candidates, directions, current)
 	if len(directions) == 0 {
 		return
 	}
@@ -401,6 +501,33 @@ func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCand
 		}
 		return directions[i].canonicalKey < directions[j].canonicalKey
 	})
+	canReplace := func(d resolverDirection) bool {
+		if d.score.Total < r.Policy.ApplyThreshold {
+			return false
+		}
+		if replaced {
+			for _, i := range d.indexes {
+				if slices.ContainsFunc(candidates[i].supportedEvidence, func(e Evidence) bool { return e.Input.Directness == DirectSelf }) {
+					return true
+				}
+			}
+		}
+		return d.score.Total >= r.Policy.ApplyThreshold+r.Policy.ReplacementMargin+r.Policy.HysteresisMargin
+	}
+	// The only remaining negative direction ends the current value. It
+	// agrees with a replacement that independently wins among the positives.
+	if newer && len(directions) > 1 {
+		if i := slices.IndexFunc(directions, func(d resolverDirection) bool { return d.negative }); i >= 0 {
+			positives := slices.Delete(slices.Clone(directions), i, i+1)
+			best := positives[0]
+			if best.fingerprint != current && canReplace(best) &&
+				(len(positives) == 1 || best.score.Total-positives[1].score.Total >= r.Policy.ReplacementMargin) {
+				setDirectionDecision(input.PersonID, candidates, directions[i],
+					DecisionSuperseded, ReasonAppliedProjection, candidates[best.representative].claim.ClaimKey)
+				directions = positives
+			}
+		}
+	}
 	winner := directions[0]
 	if winner.score.Total < r.Policy.ApplyThreshold {
 		for _, direction := range directions {
@@ -439,18 +566,15 @@ func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCand
 		}
 		return
 	}
-	if len(activeCurrent) == 1 && directionChangesCurrent(winner, DirectionKey(r.Policy.Version, input.Target, activeCurrent[0].Normalized)) {
-		required := r.Policy.ApplyThreshold + r.Policy.ReplacementMargin + r.Policy.HysteresisMargin
-		if winner.score.Total < required {
-			setDirectionDecision(input.PersonID, candidates, winner,
-				DecisionRetained, ReasonInsufficientMargin, "")
-			for _, direction := range directions[1:] {
-				setDirectionDecision(input.PersonID, candidates, direction,
-					DecisionConflictRejected, ReasonInsufficientMargin,
-					candidates[winner.representative].claim.ClaimKey)
-			}
-			return
+	if len(activeCurrent) == 1 && directionChangesCurrent(winner, current) && !canReplace(winner) {
+		setDirectionDecision(input.PersonID, candidates, winner,
+			DecisionRetained, ReasonInsufficientMargin, "")
+		for _, direction := range directions[1:] {
+			setDirectionDecision(input.PersonID, candidates, direction,
+				DecisionConflictRejected, ReasonInsufficientMargin,
+				candidates[winner.representative].claim.ClaimKey)
 		}
+		return
 	}
 	winnerReason := ReasonAppliedProjection
 	if winner.negative {
@@ -468,12 +592,8 @@ func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCand
 }
 
 func (r Resolver) scopeSingleValueNegativeDirections(
-	input ResolutionInput, candidates []resolverCandidate, directions []resolverDirection,
+	input ResolutionInput, candidates []resolverCandidate, directions []resolverDirection, currentFingerprint string,
 ) []resolverDirection {
-	currentFingerprint := ""
-	if current := activeResolverCurrent(input); len(current) == 1 {
-		currentFingerprint = DirectionKey(r.Policy.Version, input.Target, current[0].Normalized)
-	}
 	byFingerprint := make(map[string][]resolverDirection)
 	for _, direction := range directions {
 		byFingerprint[direction.fingerprint] = append(
@@ -948,11 +1068,12 @@ func validateResolverPolicy(policy Policy) error {
 		[]EvidenceAuthority{AuthorityAuthoritative, AuthorityOrdinary, AuthorityAggregator}); err != nil {
 		return fmt.Errorf("authority weights: %w", err)
 	}
-	if policy.Version == ResolverVersionV1 && !sameResolverPolicy(policy, DefaultPolicyV1()) {
-		return errors.New("resolver-v1 policy must match its frozen definition")
-	}
-	if policy.Version == ResolverVersionV2 && !sameResolverPolicy(policy, DefaultPolicyV2()) {
-		return errors.New("resolver-v2 policy must match its frozen definition")
+	if frozenResolverVersion(policy.Version) {
+		frozen := DefaultPolicyV1()
+		frozen.Version = policy.Version
+		if !sameResolverPolicy(policy, frozen) {
+			return fmt.Errorf("%s policy must match its frozen definition", strings.TrimPrefix(policy.Version, "person-fact-"))
+		}
 	}
 	return nil
 }

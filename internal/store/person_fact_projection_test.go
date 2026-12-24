@@ -743,7 +743,7 @@ func TestApplyPersonFactGenerationPersistsOutsideValidityDecision(t *testing.T) 
 			require.Len(decisions, 1)
 			assert.Equal(personfacts.ReasonOutsideValidity, decisions[0].Reason)
 			assert.Equal(personfacts.TargetRef{Kind: claim.Target.Kind, Key: claim.Target.Key, Revision: claim.Target.Revision}, decisions[0].Target)
-			assert.Equal(personfacts.ResolverVersionV1, decisions[0].ResolverVersion)
+			assert.Equal(personfacts.ResolverVersionV3, decisions[0].ResolverVersion)
 			require.NotNil(decisions[0].ScoreMaxima)
 		})
 	}
@@ -2063,11 +2063,11 @@ func TestPersonFactTextFieldTypeSelectsResolverVersion(t *testing.T) {
 		value   string
 		version string
 	}{
-		{AttributeFieldURL, "", `"https://example.com/A"`, personfacts.ResolverVersionV1},
-		{AttributeFieldEmail, "", `"person@example.com"`, personfacts.ResolverVersionV1},
-		{AttributeFieldPhone, "", `"+12025550123"`, personfacts.ResolverVersionV1},
-		{AttributeFieldTextarea, "", `"Lisbon"`, personfacts.ResolverVersionV2},
-		{"", AttributeSlugLocation, `"Lisbon"`, personfacts.ResolverVersionV2},
+		{AttributeFieldURL, "", `"https://example.com/A"`, personfacts.ResolverVersionV3},
+		{AttributeFieldEmail, "", `"person@example.com"`, personfacts.ResolverVersionV3},
+		{AttributeFieldPhone, "", `"+12025550123"`, personfacts.ResolverVersionV3},
+		{AttributeFieldTextarea, "", `"Lisbon"`, personfacts.ResolverVersionV4},
+		{"", AttributeSlugLocation, `"Lisbon"`, personfacts.ResolverVersionV4},
 		{"", AttributeSlugAskMeAbout, `"hiking"`, personfacts.ResolverVersionV1},
 	} {
 		name := string(tc.field)
@@ -2096,4 +2096,51 @@ func TestPersonFactTextFieldTypeSelectsResolverVersion(t *testing.T) {
 			assert.Equal(t, tc.version, result.Resolutions[0].ResolverVersion)
 		})
 	}
+}
+
+func TestPersonFactNewerStatementReplacesLocation(t *testing.T) {
+	st, personID, _ := newPersonFactProjectionStore(t)
+	target := projectionTargetBySlug(t, st, AttributeSlugLocation)
+	aligner := projectionAlignerFunc(func(_ context.Context, e personfacts.EvidenceInput) (personfacts.AlignmentResult, error) {
+		return personfacts.AlignmentResult{Accepted: true, SourceVersion: e.SourceVersion, ContentSHA256: e.ContentSHA256}, nil
+	})
+	message := func(value, ref string, at time.Time) personfacts.ProposedClaim {
+		claim := personFactProjectionClaim(personID, target, value, ref)
+		e := &claim.Evidence[0]
+		e.SourceClass, e.Authority = personfacts.EvidenceArchive, personfacts.AuthorityOrdinary
+		e.SourceURL, e.SourceRef = "", "message:"+ref
+		e.EventTime, e.RecordedTime = at, at
+		e.ContentSHA256 = strings.Repeat("a", 64)
+		start, end := int64(0), int64(len(e.Excerpt))
+		e.SpanStart, e.SpanEnd = &start, &end
+		return claim
+	}
+	first := message(`"Lisbon"`, "first", personFactLedgerNow)
+	_, err := st.ApplyPersonFactGenerationContext(t.Context(), personFactProjectionInput(personID, "first", []personfacts.ProposedClaim{first}, nil), aligner)
+	require.NoError(t, err)
+	move := personFactLedgerNow.Add(21 * 24 * time.Hour)
+	porto := message(`"Porto"`, "move", move)
+	left := message(`"Lisbon"`, "move", move)
+	left.Relation = personfacts.RelationContradict
+	input := personFactProjectionInput(personID, "move", []personfacts.ProposedClaim{porto, left}, nil)
+	input.ResolvedAt = move
+	result, err := st.ApplyPersonFactGenerationContext(t.Context(), input, aligner)
+	require.NoError(t, err)
+	history, err := st.ListPersonAttributeValuesContext(t.Context(), personID, PersonAttributeQuery{DefinitionSlug: AttributeSlugLocation, IncludeHistory: true})
+	require.NoError(t, err)
+	require.Len(t, history, 2)
+	assert.Nil(t, history[0].ActiveUntil)
+	assert.Equal(t, "Porto", *history[0].Value.Text)
+	assert.NotNil(t, history[1].ActiveUntil)
+	assert.Equal(t, "Lisbon", *history[1].Value.Text)
+	outcomes := map[personfacts.DecisionReason]personfacts.DecisionOutcome{}
+	for _, d := range result.Decisions {
+		require.NotNil(t, d.Outcome)
+		outcomes[d.Reason] = *d.Outcome
+	}
+	assert.Equal(t, map[personfacts.DecisionReason]personfacts.DecisionOutcome{
+		personfacts.ReasonAppliedProjection:     personfacts.OutcomeSaved,
+		personfacts.ReasonExplicitSupersession:  personfacts.OutcomeNotUsed,
+		personfacts.ReasonExplicitContradiction: personfacts.OutcomeNotUsed,
+	}, outcomes)
 }

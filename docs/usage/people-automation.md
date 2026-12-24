@@ -301,7 +301,12 @@ The fact ledger separates three records:
    superseded a claim.
 
 Before changing a profile, the resolver checks the target field, attribution,
-evidence, and competing claims. Values you declare receive pins that prevent
+evidence, and competing claims. For fields that hold one value, such as
+Location, a person's newer statement replaces their older one when the two
+conflict. The message date determines which came later, even if you import
+the older message last.
+
+Values you declare receive pins that prevent
 automation from replacing them. You can also place an explicit pin to protect
 an empty field, and unpinning lets the resolver reconsider retained claims.
 

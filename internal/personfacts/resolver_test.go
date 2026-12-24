@@ -1100,7 +1100,7 @@ func TestResolverV1RejectsMutatedFrozenV1Policy(t *testing.T) {
 	for _, version := range []struct {
 		name   string
 		policy func() Policy
-	}{{"v1", DefaultPolicyV1}, {"v2", DefaultPolicyV2}} {
+	}{{"v1", DefaultPolicyV1}, {"v2", DefaultPolicyV2}, {"v3", DefaultPolicyV3}, {"v4", DefaultPolicyV4}} {
 		t.Run(version.name, func(t *testing.T) {
 			for _, test := range tests {
 				t.Run(test.name, func(t *testing.T) {
@@ -1284,7 +1284,7 @@ func TestResolverScoreMaximaMatchesMaximumClaim(t *testing.T) {
 	input.Claims = []ResolvedClaim{resolverTestClaim("max", "value", 1000, evidence...)}
 	resolution := resolverTestResolve(t, input)
 	decision := resolverTestDecision(t, resolution, "max", DecisionApplied)
-	for _, version := range []string{ResolverVersionV1, ResolverVersionV2} {
+	for _, version := range []string{ResolverVersionV1, ResolverVersionV2, ResolverVersionV3, ResolverVersionV4} {
 		maxima := ScoreMaxima(version)
 		require.NotNil(t, maxima)
 		assert.Equal(t, *maxima, decision.Score)
@@ -1389,5 +1389,102 @@ func TestResolverV2UnicodeAndSentencePunctuation(t *testing.T) {
 	}
 	for _, pair := range [][2]string{{"Lisbon", "Porto"}, {".", "!"}, {"C", "C#"}, {"100", "100%"}, {"A", "A+"}, {"A", "A-"}} {
 		assert.NotEqual(t, key(pair[0]), key(pair[1]), "%q and %q", pair[0], pair[1])
+	}
+}
+
+func TestResolverNewerSelfStatements(t *testing.T) {
+	const day = 24 * time.Hour
+	statement := func(key, city string, relation ClaimRelation, age time.Duration) ResolvedClaim {
+		return resolverTestClaimWithRelation(key, city, relation, 950, resolverTestEvidence(key, EvidenceArchive, DirectSelf, AuthorityOrdinary, age))
+	}
+	lisbon := statement("old", "Lisbon", RelationSupport, 22*day)
+	porto := statement("new", "Porto", RelationSupport, day)
+	left := statement("left", "LISBON", RelationContradict, day)
+	old := statement("old", "Lisbon", RelationSupport, 221*day)
+	move := statement("new", "Porto", RelationSupport, 200*day)
+	other := resolverTestClaim("other", "Madrid", 0, resolverTestEvidence("other", EvidencePublic, DirectOther, AuthorityAuthoritative, 0))
+	weak := func(key, city string) ResolvedClaim {
+		return resolverTestClaim(key, city, 0, resolverTestEvidence(key, EvidenceArchive, DirectSelf, AuthorityAggregator, 200*day))
+	}
+	mixed := statement("mixed", "Lisbon", RelationSupport, 22*day)
+	mixed.Evidence = append(mixed.Evidence, resolverTestEvidence("witness", EvidenceArchive, DirectOther, AuthorityOrdinary, day))
+	withdrawn := statement("withdrawn", "Porto", RelationSupport, day)
+	e := &withdrawn.Evidence[0]
+	e.LatestStatus = resolverTestStatus(*e, 61, false, EvidenceStatusSourceDeleted)
+	for _, tc := range []struct {
+		name   string
+		claims []ResolvedClaim
+		winner string
+	}{
+		{"move", []ResolvedClaim{lisbon, porto}, "new"},
+		{"contradiction", []ResolvedClaim{lisbon, porto, left}, "new"},
+		{"supersession", []ResolvedClaim{lisbon, porto, statement("end", "Lisbon", RelationSupersede, day)}, "new"},
+		{"later end", []ResolvedClaim{lisbon, porto, statement("end", "Lisbon", RelationContradict, 0)}, "new"},
+		{"retire", []ResolvedClaim{lisbon, left}, "left"},
+		{"old move", []ResolvedClaim{old, move}, "new"},
+		{"late import", []ResolvedClaim{lisbon, porto, statement("late", "Madrid", RelationSupport, 25*day)}, "new"},
+		{"move back", []ResolvedClaim{lisbon, porto, left, statement("back", "Lisbon", RelationSupport, 0)}, "back"},
+		{"other speaker", []ResolvedClaim{lisbon, other}, "old"},
+		{"unresolved destination", []ResolvedClaim{lisbon, porto, left, statement("deny", "Porto", RelationContradict, day)}, "left"},
+		{"combined support", []ResolvedClaim{old, weak("a", "PORTO"), weak("b", "Porto"), statement("end", "Lisbon", RelationContradict, 200*day)}, "a"},
+		{"withdrawn", []ResolvedClaim{lisbon, withdrawn}, "old"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := resolverTestInput(resolverTestSingleTarget())
+			input.Current = []CurrentProjection{resolverTestCurrent("Lisbon", false, 1)}
+			input.Claims = tc.claims
+			r, err := NewResolver(DefaultPolicyV4())
+			require.NoError(t, err)
+			result, err := r.Resolve(input)
+			require.NoError(t, err)
+			winner := resolverTestDecision(t, result, tc.winner, DecisionApplied)
+			switch tc.winner {
+			case "old", "back":
+				assert.Empty(t, result.Projections)
+			case "left":
+				require.Len(t, result.Projections, 1)
+				assert.Equal(t, ProjectionRetire, result.Projections[0].Operation)
+			default:
+				require.Len(t, result.Projections, 1)
+				assert.Equal(t, winner.ClaimKey, result.Projections[0].ClaimKey)
+				d := resolverTestDecision(t, result, "old", DecisionSuperseded)
+				assert.Equal(t, ReasonExplicitSupersession, d.Reason)
+				assert.NotEmpty(t, d.CompetingClaimKey)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		policy Policy
+		claims []ResolvedClaim
+		pin    bool
+		key    string
+		action DecisionAction
+		reason DecisionReason
+	}{
+		{"mixed evidence", DefaultPolicyV4(), []ResolvedClaim{mixed, porto}, false, "mixed", DecisionSuperseded, ReasonAppliedProjection},
+		{"equal times", DefaultPolicyV4(), []ResolvedClaim{lisbon, statement("new", "Porto", RelationSupport, 22*day)}, false, "new", DecisionAmbiguousRetained, ReasonCompetingTie},
+		{"legacy", DefaultPolicyV2(), []ResolvedClaim{lisbon, porto}, false, "new", DecisionAmbiguousRetained, ReasonCompetingTie},
+		{"pin", DefaultPolicyV4(), []ResolvedClaim{lisbon, porto}, true, "new", DecisionRetained, ReasonPinRetained},
+		{"other below replacement", DefaultPolicyV4(), []ResolvedClaim{old, weak("a", "Porto"), other}, false, "other", DecisionRetained, ReasonInsufficientMargin},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := resolverTestInput(resolverTestSingleTarget())
+			input.Current = []CurrentProjection{resolverTestCurrent("Lisbon", false, 1)}
+			input.Claims, input.Pin.Pinned = tc.claims, tc.pin
+			r, err := NewResolver(tc.policy)
+			require.NoError(t, err)
+			result, err := r.Resolve(input)
+			require.NoError(t, err)
+			d := resolverTestDecision(t, result, tc.key, tc.action)
+			assert.Equal(t, tc.reason, d.Reason)
+			if tc.key == "mixed" {
+				assert.Equal(t, 795, d.Score.Total)
+				require.Len(t, result.Projections, 1)
+				assert.Equal(t, "new", result.Projections[0].ClaimKey)
+			} else {
+				assert.Empty(t, result.Projections)
+			}
+		})
 	}
 }
