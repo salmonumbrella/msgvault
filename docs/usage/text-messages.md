@@ -487,6 +487,10 @@ The importer identifies group chats from observed senders. A title like
 `A & B & C` can supply extra member names only after messages identify at least
 two other senders, and a title alone does not create participants.
 
+The importer skips rows whose `Type` is `Notification` (group events such as
+"Bob left the conversation.") and counts them as `System skipped` in the import
+summary. Any other `Type` besides `Incoming` or `Outgoing` stops the import.
+
 ### Flags
 
 | Flag | Default | Description |

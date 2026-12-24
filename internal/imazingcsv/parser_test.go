@@ -87,7 +87,7 @@ func TestParseFilesSupportedDialectsAndRawColumns(t *testing.T) {
 
 			layout, err := Discover(dir)
 			require.NoError(err)
-			rows, err := ParseFiles(t.Context(), layout, "America/New_York")
+			rows, _, err := ParseFiles(t.Context(), layout, "America/New_York")
 			require.NoError(err)
 			require.Len(rows, 1)
 			assert.Equal("Family", rows[0].ChatSession)
@@ -118,6 +118,10 @@ func TestParseFilesQuotedNewlineAndMixedConversations(t *testing.T) {
 		"", "", "", "", "", "first\nsecond", "", "",
 	}))
 	require.NoError(writer.Write([]string{
+		"One", "2024-06-01T12:30:00Z", "", "", "", " Notification ",
+		"", "", "", "", "", "Bob left the conversation.", "", "",
+	}))
+	require.NoError(writer.Write([]string{
 		"Two", "2024-06-01T13:00:00Z", "", "", "RCS", "Incoming",
 		"+15550000002", "Bob", "", "", "", "hello", "", "",
 	}))
@@ -126,9 +130,10 @@ func TestParseFilesQuotedNewlineAndMixedConversations(t *testing.T) {
 	writeTestBytes(t, filepath.Join(dir, "messages.csv"), content.Bytes())
 	layout, err := Discover(dir)
 	require.NoError(err)
-	rows, err := ParseFiles(t.Context(), layout, "UTC")
+	rows, skipped, err := ParseFiles(t.Context(), layout, "UTC")
 	require.NoError(err)
 	require.Len(rows, 2)
+	assert.Equal(1, skipped)
 	assert.Equal("first\nsecond", rows[0].Text)
 	assert.Equal("One", rows[0].ChatSession)
 	assert.Equal("Two", rows[1].ChatSession)
@@ -144,7 +149,7 @@ func TestParseFilesPreservesMessageWhitespace(t *testing.T) {
 	})
 	layout, err := Discover(dir)
 	require.NoError(err)
-	rows, err := ParseFiles(t.Context(), layout, "UTC")
+	rows, _, err := ParseFiles(t.Context(), layout, "UTC")
 	require.NoError(err)
 	require.Len(rows, 1)
 	assert.Equal("  quoted reply  ", rows[0].ReplyingTo)
@@ -165,7 +170,7 @@ func TestParseFilesRejectsInvalidRows(t *testing.T) {
 		{name: "wrong field count", content: []byte(testHeader + "\nFamily,2024-01-01 00:00:00\n"), want: "record 2"},
 		{name: "empty chat", content: []byte(testHeader + "\n,2024-01-01 00:00:00,,,SMS,Incoming,,,,,,,,\n"), want: "chat session"},
 		{name: "bad date", content: []byte(testHeader + "\nFamily,yesterday,,,SMS,Incoming,,,,,,,,\n"), want: "message date"},
-		{name: "bad direction", content: []byte(testHeader + "\nFamily,2024-01-01 00:00:00,,,SMS,Sideways,,,,,,,,\n"), want: "direction"},
+		{name: "bad direction", content: []byte(testHeader + "\nFamily,2024-01-01 00:00:00,,,SMS,Sideways,,,,,,,,\n"), want: "unsupported direction"},
 		{name: "empty service", content: []byte(testHeader + "\nFamily,2024-01-01 00:00:00,,,,Incoming,,,,,,,,\n"), want: "service"},
 	}
 
@@ -177,7 +182,7 @@ func TestParseFilesRejectsInvalidRows(t *testing.T) {
 			writeTestBytes(t, filepath.Join(dir, "bad.csv"), tt.content)
 			layout, err := Discover(dir)
 			require.NoError(err)
-			_, err = ParseFiles(t.Context(), layout, "UTC")
+			_, _, err = ParseFiles(t.Context(), layout, "UTC")
 			require.Error(err)
 			require.ErrorContains(err, "bad.csv")
 			assert.ErrorContains(err, tt.want)
@@ -192,7 +197,7 @@ func TestParseFilesCancellation(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = ParseFiles(ctx, layout, "UTC")
+	_, _, err = ParseFiles(ctx, layout, "UTC")
 	require.ErrorIs(t, err, context.Canceled)
 }
 
