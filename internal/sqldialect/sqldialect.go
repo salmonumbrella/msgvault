@@ -165,6 +165,11 @@ func PostgreSQLSearchExcludeClauses(terms []string, bodyOnly bool, bind func(any
 			pred = PostgreSQLSearchPredicate(placeholder, []string{term})
 		}
 		clauses = append(clauses, "NOT COALESCE("+pred+", FALSE)")
+		// Unrebuilt entries keep accents; rebuilt ones never hold such a letter.
+		old := strings.FieldsFunc(strings.ToLower(term), func(r rune) bool { return !ftsTokenRune(r) })
+		if raw := strings.Join(old, " "); !bodyOnly && raw != CanonicalFTSText(raw) {
+			clauses = append(clauses, "NOT COALESCE(m.search_fts @@ to_tsquery('simple', "+bind(strings.Join(old, " <-> ")+":*")+"), FALSE)")
+		}
 	}
 	return clauses
 }

@@ -101,14 +101,26 @@ func TestPG_BackfillFTSUpgradesLegacyEntries(t *testing.T) {
 	f := storetest.New(t)
 	ids := f.CreateMessages(2)
 	for i, version := range []sql.NullInt64{{Int64: 3, Valid: true}, {}} {
-		_, err := f.Store.DB().ExecContext(t.Context(), `UPDATE messages SET subject = 'Réunion résumé', search_fts = setweight(to_tsvector('simple', 'obsolete phantom-marker'), 'B'), indexing_version = $2 WHERE id = $1`, ids[i], version)
+		_, err := f.Store.DB().ExecContext(t.Context(), `UPDATE messages SET
+			subject = 'Réunion résumé',
+			search_fts = setweight(to_tsvector('simple', 'Réunion résumé'), 'A') || '''!'':1'::tsvector ||
+				setweight(to_tsvector('simple', 'obsolete phantom-marker'), 'B') || '''!'':1,2,3,4'::tsvector,
+			indexing_version = $2 WHERE id = $1`, ids[i], version)
 		require.NoError(err)
 	}
 	current := f.CreateMessage("current-index")
 	require.NoError(f.Store.UpsertFTS(current, "current marker", "", "", "", ""))
+	assertExcluded := func(stage string) {
+		t.Helper()
+		got, _, err := f.Store.SearchMessageIDsQueryContext(t.Context(), search.Parse("-résumé"), 10)
+		require.NoError(err)
+		assert.ElementsMatch([]int64{current}, got, stage)
+	}
+	assertExcluded("before backfill")
 	n, err := f.Store.BackfillFTS(nil)
 	require.NoError(err)
 	assert.Equal(int64(2), n)
+	assertExcluded("after backfill")
 	for term, want := range map[string][]int64{"reunion resume": ids, "résumé": ids, "obsolete": nil, "phantom marker": nil, "current marker": {current}} {
 		got, _, err := f.Store.SearchMessageIDsQueryContext(t.Context(), &search.Query{TextTerms: []string{term}}, 10)
 		require.NoError(err)
