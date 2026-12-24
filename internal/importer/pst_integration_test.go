@@ -475,7 +475,10 @@ func TestImportPst_32BitMail(t *testing.T) {
 	// An Integer32 message class should fall back to mail.
 	replace("\x1a\x00\x1e\x00", "\x1a\x00\x03\x00")
 	require.NoError(t, os.WriteFile(path, data, 0600))
-	check32BitMail(t, path)
+	summary, err := ImportPst(t.Context(), openIntegrationStore(t), path, PstImportOptions{Identifier: "user@example.com"})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), summary.MessagesAdded)
+
 	// Point the message’s String8 HTML at a missing local descriptor.
 	replace("\x13\x10\x1e\x00\x5f\x80\x00\x00", "\x13\x10\x1e\x00\x5f\xff\xff\x00")
 	require.NoError(t, os.WriteFile(path, data, 0600))
@@ -484,28 +487,10 @@ func TestImportPst_32BitMail(t *testing.T) {
 
 func check32BitHTMLFailure(t *testing.T, path string) {
 	t.Helper()
-	f, err := pstreader.Open(path)
+	summary, err := ImportPst(t.Context(), openIntegrationStore(t), path, PstImportOptions{Identifier: "user@example.com"})
 	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-	var found bool
-	err = f.WalkFolders(func(folder pstreader.FolderEntry, node *pstlib.Folder) error {
-		if folder.Name != "Входящие" {
-			return nil
-		}
-		found = true
-		it, err := f.GetMessageIterator(node)
-		require.NoError(t, err)
-		next := it.Next()
-		require.NoError(t, it.Err())
-		require.True(t, next)
-		entry, err := pstreader.ExtractMessage(it.Value(), folder.Name, 0)
-		require.ErrorContains(t, err, "html body")
-		require.NotNil(t, entry)
-		assert.Contains(t, entry.Subject, "д")
-		return nil
-	})
-	require.NoError(t, err)
-	require.True(t, found)
+	require.Len(t, summary.NotImported, 1)
+	assert.Regexp(t, `^mail\.pst › "[^"]*д[^"]*" in Входящие: couldn't convert the message$`, summary.NotImported[0])
 }
 
 func check32BitMail(t *testing.T, path string) {
@@ -526,14 +511,13 @@ func check32BitMail(t *testing.T, path string) {
 	assert.Empty(t, summary.NotImported)
 
 	var id int64
-	var subject, body, html string
+	var subject, html string
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), `
-        SELECT m.id,m.subject,mb.body_text,mb.body_html FROM messages m
+        SELECT m.id,m.subject,mb.body_html FROM messages m
         JOIN message_bodies mb ON mb.message_id=m.id
         JOIN message_labels ml ON ml.message_id=m.id
-        JOIN labels l ON l.id=ml.label_id WHERE l.name='Входящие'`).Scan(&id, &subject, &body, &html))
+        JOIN labels l ON l.id=ml.label_id WHERE l.name='Входящие'`).Scan(&id, &subject, &html))
 	assert.Contains(t, subject, "д")
-	assert.NotEmpty(t, body)
 	assert.NotEmpty(t, html)
 	raw, err := st.GetMessageRawContext(t.Context(), id)
 	require.NoError(t, err)

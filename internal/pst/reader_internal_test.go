@@ -157,7 +157,7 @@ func TestCollectAttachments(t *testing.T) {
 }
 
 func TestANSIIterator_LoadFailure(t *testing.T) {
-	f, err := Open(filepath.Join("testdata", "support.pst"))
+	f, err := Open(filepath.Join("testdata", "32-bit.pst"))
 	require.NoError(t, err)
 	defer func() { _ = f.Close() }()
 
@@ -179,9 +179,8 @@ func TestANSIIterator_LoadFailure(t *testing.T) {
 		require.NotNil(t, entry)
 		assert.Equal(t, "4", entry.EntryID)
 		require.True(t, it.Next())
-		entry, err = ExtractMessage(it.Value(), folder.Path, 0)
-		require.NoError(t, err)
-		assert.NotEmpty(t, entry.Subject)
+		_, err = ExtractMessage(it.Value(), folder.Path, 0)
+		require.ErrorIs(t, err, ErrNotEmail)
 		assert.False(t, it.Next())
 		found = true
 		return it.Err()
