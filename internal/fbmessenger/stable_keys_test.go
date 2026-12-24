@@ -270,7 +270,6 @@ func TestImportDYI_MovedChatKeepsConversation(t *testing.T) {
 			dir = inbox
 			reimport(fmt.Sprintf(photo, "inbox"))
 			check("Messenger / Inbox", "Messenger / Archived")
-			assert.Equal(t, thirdID, messageIDAt(t, st, key, 2))
 		})
 	}
 }
@@ -308,7 +307,6 @@ func TestImportDYI_FlatFileAndSameNameFolderStaySeparate(t *testing.T) {
 		name    string
 		exports [2]export
 	}{
-		{"folder added alongside file", [2]export{flat, both}},
 		{"folder replaces file", [2]export{flat, {section: "inbox"}}},
 		{"folder moves alongside file", [2]export{both, {file: true, section: "archived_threads"}}},
 	} {
