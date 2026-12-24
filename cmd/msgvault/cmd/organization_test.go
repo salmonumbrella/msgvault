@@ -395,10 +395,10 @@ func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
 			if tc.failOut || tc.failErr {
 				require.ErrorIs(t, err, io.ErrClosedPipe)
 				if tc.failErr {
-					assert.ErrorContains(t, err, "organizations merged but failed to write details")
+					require.ErrorContains(t, err, "organizations merged but failed to write details")
 				}
 				if tc.failOut {
-					assert.ErrorContains(t, err, "organizations merged but failed to write survivor")
+					require.ErrorContains(t, err, "organizations merged but failed to write survivor")
 				}
 			} else {
 				require.NoError(t, err)

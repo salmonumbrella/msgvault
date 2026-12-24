@@ -491,7 +491,10 @@ func writeCLIOrganization(cmd *cobra.Command, org *generated.Organization) error
 		status = "retired"
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "Organization: %d\nName: %s\nKind: %s\nPrimary domain: %s\nDescription: %s\nStatus: %s\nRevision: %d\n", org.ID, org.Name, org.Kind, cliString(org.PrimaryDomain), cliString(org.Description), status, org.Revision)
-	return err
+	if err != nil {
+		return fmt.Errorf("write organization: %w", err)
+	}
+	return nil
 }
 func writeCLIOrganizationProfile(cmd *cobra.Command, profile *generated.OrganizationProfile) error {
 	if profile == nil {
