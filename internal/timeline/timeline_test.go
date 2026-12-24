@@ -1493,3 +1493,145 @@ func TestTimelineDateAnchorUsesLocalNoonAcrossDST(t *testing.T) {
 		})
 	}
 }
+
+func TestTimelineEmailCopies(t *testing.T) {
+	for _, name := range []string{"copies only", "same timestamp", "different dates", "different subjects"} {
+		t.Run(name, func(t *testing.T) {
+			f := storetest.New(t)
+			ctx := t.Context()
+			at := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
+			src := timeline.Sources{Store: f.Store, Location: time.UTC, Clock: func() time.Time { return at }}
+			other, err := f.Store.GetOrCreateSource("gmail", "other@example.test")
+			require.NoError(t, err)
+			conv, err := f.Store.EnsureConversation(ctx, other.ID, "other", "Other")
+			require.NoError(t, err)
+			owner := f.EnsureParticipant("owner@example.test", "Owner", "example.test")
+			require.NoError(t, f.Store.AddAccountIdentity(f.Source.ID, "owner@example.test", "manual"))
+			sender := f.EnsureParticipant("other@example.test", "Other", "example.test")
+			alice := f.EnsureParticipant("alice@example.test", "Alice", "example.test")
+			person, _, err := f.Store.CreatePersonFromParticipant(alice)
+			require.NoError(t, err)
+			insert := func(source, thread int64, key string, when time.Time, sent bool) int64 {
+				m := storetest.NewMessage(source, thread).WithSentAt(when).WithIsFromMe(sent).Build()
+				m.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+				if name == "different subjects" && source == other.ID {
+					m.Subject = sql.NullString{String: "Another scan", Valid: true}
+				}
+				m.RFC822MessageID = sql.NullString{String: key, Valid: true}
+				id, err := f.Store.UpsertMessage(m)
+				require.NoError(t, err)
+				require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{sender}, []string{"Other"}))
+				require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{owner, alice}, []string{"Owner", "Alice"}))
+				return id
+			}
+			projector, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
+			require.NoError(t, err)
+			project := func() {
+				_, err := projector.RunOnce(ctx)
+				require.NoError(t, err)
+			}
+			first := insert(f.Source.ID, f.ConvID, "<a@example.test>", at, false)
+			around := func(id int64) timeline.Request { return timeline.Request{Around: fmt.Sprintf("msg:%d", id)} }
+			day := timeline.Request{Date: "2026-10-22"}
+			scoped := func(req timeline.Request) string {
+				tl, err := timeline.Build(sourcescope.WithSourceIDs(ctx, []int64{f.Source.ID}), src, req)
+				require.NoError(t, err)
+				data, err := json.Marshal(tl)
+				require.NoError(t, err)
+				return string(data)
+			}
+			build := func(req timeline.Request) *timeline.Timeline {
+				req.Scope.Owner = true
+				tl, err := timeline.Build(ctx, src, req)
+				require.NoError(t, err)
+				return tl
+			}
+			var beforeDay, beforeAnchor string
+			var neighbour int64
+			switch name {
+			case "copies only":
+				project()
+				beforeDay, beforeAnchor = scoped(day), scoped(around(first))
+				assert.NotContains(t, beforeDay, `"copies"`)
+				assert.NotContains(t, beforeAnchor, `"copies"`)
+			case "same timestamp":
+				neighbour = insert(f.Source.ID, f.ConvID, "b@example.test", at, false)
+			}
+			when := at
+			if name == "different dates" {
+				when = at.Add(-24 * time.Hour)
+			}
+			second := insert(other.ID, conv, "a@example.test", when, true)
+			project()
+			if name == "copies only" {
+				assert.JSONEq(t, beforeDay, scoped(day))
+				assert.JSONEq(t, beforeAnchor, scoped(around(first)))
+				check := func(entries []timeline.Entry) {
+					require.Len(t, entries, 1)
+					b := entries[0].Burst
+					require.NotNil(t, b)
+					assert.Equal(t, 1, b.MessageCount)
+					assert.Equal(t, 2, b.Copies)
+					assert.Equal(t, 1, b.Outbound)
+					assert.Zero(t, b.Inbound)
+				}
+				days := build(day).Days
+				require.Len(t, days, 1)
+				check(days[0].Bursts)
+				relationship := timeline.Request{With: fmt.Sprintf("person:%d", person.ID)}
+				check(build(relationship).History)
+				for _, id := range []int64{first, second} {
+					history := build(around(id)).History
+					require.Len(t, history, 1)
+					require.NotNil(t, history[0].Message)
+					assert.Equal(t, 2, history[0].Message.Copies)
+					assert.Equal(t, "outbound", history[0].Message.Direction)
+				}
+				return
+			}
+			if neighbour == 0 {
+				check := func(entries []timeline.Entry) {
+					var ids []string
+					for _, e := range entries {
+						if e.Anchor {
+							require.NotNil(t, e.Message)
+							assert.Zero(t, e.Message.Copies)
+							ids = append(ids, e.Ref)
+						} else {
+							require.NotNil(t, e.Burst)
+							assert.Equal(t, 1, e.Burst.MessageCount)
+							assert.Zero(t, e.Burst.Copies)
+							ids = append(ids, e.AnchorRef)
+						}
+					}
+					assert.ElementsMatch(t, []string{around(first).Around, around(second).Around}, ids)
+				}
+				var bursts []timeline.Entry
+				for _, d := range build(timeline.Request{From: "2026-10-21", To: "2026-10-22"}).Days {
+					bursts = append(bursts, d.Bursts...)
+				}
+				check(bursts)
+				check(build(timeline.Request{With: fmt.Sprintf("person:%d", person.ID)}).History)
+				check(build(around(first)).History)
+				check(build(around(second)).History)
+				return
+			}
+			for _, id := range []int64{first, second, neighbour} {
+				history := build(around(id)).History
+				require.Len(t, history, 2)
+				for _, entry := range history {
+					if entry.Anchor {
+						assert.Equal(t, around(id).Around, entry.Ref)
+						continue
+					}
+					require.NotNil(t, entry.Burst)
+					if id == neighbour {
+						assert.Equal(t, 2, entry.Burst.Copies)
+					} else {
+						assert.Equal(t, neighbour, entry.Burst.AnchorMessageID)
+					}
+				}
+			}
+		})
+	}
+}

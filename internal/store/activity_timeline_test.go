@@ -672,6 +672,131 @@ func TestTimelineStoreBurstsScopeAndResolution(t *testing.T) {
 	assert.Equal(allDayStart, cutoffPage.Meetings[0].Occurrence.Start.UTC())
 }
 
+func TestTimelineBurstEmailCopies(t *testing.T) {
+	for _, tc := range []struct {
+		name, left, right   string
+		wantLeft, wantRight int
+		copies              int
+	}{
+		{"same emails in reverse order", "ab", "ba", 2, 0, 2},
+		{"different time", "a", "t", 1, 1, 0},
+		{"different sender", "a", "s", 1, 1, 0},
+		{"missing sender", "a", "a", 1, 1, 0},
+		{"different subject", "a", "x", 1, 1, 0},
+		{"same conversation", "ax", "", 2, 0, 0},
+		{"pair and another email", "aa", "x", 1, 1, 2},
+		{"three copies across accounts", "aa", "ab", 1, 1, 3},
+		{"shared newest", "ac", "bc", 2, 1, 2},
+		{"missing ID", "-", "-", 1, 1, 0},
+		{"empty brackets", "<", "<", 1, 1, 0},
+		{"chat", "a", "a", 1, 1, 0},
+		{"same account", "aa", "", 1, 0, 2},
+		{"observed and received", "a", "ea", 1, 0, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			f := storetest.New(t)
+			second, err := f.Store.GetOrCreateSource("gmail", "second@example.test")
+			require.NoError(t, err)
+			sender := f.EnsureParticipant("sender@example.test", "Sender", "example.test")
+			owner := f.EnsureParticipant("second@example.test", "Owner", "example.test")
+			require.NoError(t, f.Store.AddAccountIdentity(second.ID, "second@example.test", "manual"))
+			at := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
+			secondIDs := make(map[rune]int64)
+			// Insert the second account first so message IDs oppose the source tie-break.
+			for _, account := range []struct {
+				source int64
+				keys   string
+			}{{second.ID, tc.right}, {f.Source.ID, tc.left}} {
+				source, keys := account.source, account.keys
+				kind := "email_thread"
+				if tc.name == "chat" {
+					kind = "chat"
+				}
+				conv, err := f.Store.EnsureConversationWithType(source, "thread", kind, "Thread")
+				require.NoError(t, err)
+				for _, key := range keys {
+					m := storetest.NewMessage(source, conv).WithSentAt(at).Build()
+					if tc.name != "missing sender" {
+						m.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+					}
+					switch key {
+					case 'b', 'c':
+						m.SentAt.Time = at.Add(time.Duration(key-'a') * time.Minute)
+					case 'e':
+						m.SentAt.Time = at.Add(-24 * time.Hour)
+					case 't':
+						key = 'a'
+						m.SentAt.Time = at.Add(time.Minute)
+					case 's':
+						key = 'a'
+						m.SenderID = sql.NullInt64{Int64: owner, Valid: true}
+					case 'x':
+						key = 'a'
+						m.Subject = sql.NullString{String: "Another scan", Valid: true}
+					}
+					if kind == "chat" {
+						m.MessageType = store.MessageTypeGoogleChat
+					}
+					if key == '<' {
+						m.RFC822MessageID = sql.NullString{String: "<>", Valid: true}
+					} else if key != '-' {
+						m.RFC822MessageID = sql.NullString{String: string(key) + "@example.test", Valid: true}
+					}
+					id, err := f.Store.UpsertMessage(m)
+					require.NoError(t, err)
+					if source == second.ID {
+						secondIDs[key] = id
+						require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{owner}, nil))
+					}
+				}
+			}
+			projector, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
+			require.NoError(t, err)
+			_, err = projector.RunOnce(ctx)
+			require.NoError(t, err)
+			want := map[int64]int{f.Source.ID: tc.wantLeft, second.ID: tc.wantRight}
+			limit := 2
+			if tc.wantLeft == 0 || tc.wantRight == 0 {
+				limit = 1
+			}
+			page, err := f.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{FromDate: at.Format(time.DateOnly), Limit: limit})
+			require.NoError(t, err)
+			assert.False(t, page.Truncated)
+			assert.Len(t, page.Bursts, limit)
+			for _, b := range page.Bursts {
+				if tc.copies == 0 {
+					anchor, err := f.Store.GetTimelineMessageContext(ctx, b.AnchorMessageID)
+					require.NoError(t, err)
+					assert.Zero(t, anchor.Copies)
+				}
+				assert.Equal(t, want[b.SourceID], b.MessageCount)
+				delete(want, b.SourceID)
+				if tc.name == "pair and another email" && b.SourceID == second.ID {
+					assert.Zero(t, b.Copies)
+				} else if (tc.name == "shared newest" || tc.name == "three copies across accounts") && b.SourceID == second.ID {
+					assert.Equal(t, secondIDs['b'], b.AnchorMessageID)
+					assert.Zero(t, b.Copies)
+				} else {
+					assert.Equal(t, tc.copies, b.Copies)
+				}
+				if tc.name == "observed and received" {
+					assert.Equal(t, 1, b.Inbound)
+				}
+			}
+			if tc.name == "observed and received" {
+				// Including the earlier day makes the second conversation fuller.
+				page, err := f.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{Limit: 2})
+				require.NoError(t, err)
+				assert.False(t, page.Truncated)
+				require.Len(t, page.Bursts, 2)
+				assert.Equal(t, secondIDs['e'], page.Bursts[0].AnchorMessageID)
+				assert.Equal(t, secondIDs['a'], page.Bursts[1].AnchorMessageID)
+			}
+		})
+	}
+}
+
 func TestTimelineShowsAddressesOnlyFromGrantedAccounts(t *testing.T) {
 	const phone, email = "+15550100", "alex@example.test"
 	day := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)

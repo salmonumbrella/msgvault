@@ -40,6 +40,8 @@ explains their defaults. Flags a parent command defines, such as
 Read a bounded timeline of archived messages, meetings, linked transcripts, open
 loops, person briefs, and daily notes through the selected daemon. Defaults to
 Markdown covering the last two days in `[activity].timezone`. If those days have no conversations, it also includes the latest older conversations.
+The timeline counts copies of an email once when the Message-ID, date and time, sender, and subject all match.
+A row shows `copies` when you can see more than one copy of an email, using the highest count for any one email in the row.
 
 ```bash
 msgvault timeline
@@ -6837,6 +6839,13 @@ msgvault show <id> --body-only --strip-quoted
 | `--body-only` | Print plain body text without metadata or borders; fall back to the stored snippet. |
 | `--strip-quoted` | Remove quoted reply history and conventional signatures; preserve complete URLs and uncertain wrapped headers. |
 
+When a message has earlier raw payloads, **Earlier versions** lists the
+replacement time and format of each, oldest first. JSON includes these as
+`replaced_at` and `raw_format` in `raw_versions` only when history exists.
+The [archive](architecture/storage.md#archive-database) keeps these
+bytes without a retention cap, but you cannot view them yet. A bulk format
+conversion that changes decoded bytes saves one copy per converted message.
+
 Default output prints the full message. `--strip-quoted` is a display-only
 heuristic that never alters the archive: it strips `>` lines, complete
 single-line dated `On ... wrote:` headers before quoted lines, and `-- `
@@ -7071,6 +7080,12 @@ A merge ends every [agent token](#agent-token) that would gain messages from it,
 such as a token for the destination that does not also cover the original source.
 The dry run and the report list the labels of these tokens. Issue a new token if
 the agent may read the merged messages.
+
+The merge doesn't update [Saved Views](api-server.md#saved-views). Afterward, a
+view that selects the original account (`source:<id>`) shows a count of 0 for it.
+So does one that selects the original account's copy of a room both accounts
+held (`conversation:<id>`). Edit the view to select the destination's IDs. Other
+rooms keep their IDs.
 
 Retrying a committed merge into the same destination returns the saved report,
 while retrying into a different destination fails. A later Beeper history
