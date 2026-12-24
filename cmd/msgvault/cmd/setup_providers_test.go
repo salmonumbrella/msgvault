@@ -708,7 +708,7 @@ func TestSetupProvidersKeepsBuiltinPhotosOff(t *testing.T) {
 
 			output, err := f.run(t, "providers", "--yes")
 			require.NoError(t, err, output)
-			assert.Contains(t, output, "off in configuration")
+			assert.Contains(t, output, "turned off by enabled = false under [vector.multimodal]")
 			assert.False(t, f.load(t).Vector.Multimodal.Enabled)
 		})
 	}
@@ -824,7 +824,7 @@ func TestSetupProvidersExplicitOpenAIOnboardsInference(t *testing.T) {
 	assert.True(consented)
 	assert.EqualValues(1, fixture.checker.calls.Load())
 
-	assert.Contains(output, "per-message vectors; no conversation-window context, which is Voyage-only")
+	assert.Contains(output, "per-message vectors; conversation-window context needs Voyage")
 	assert.Contains(output, "msgvault person track <person-id>")
 	assert.NotContains(output, setupProvidersTestKey)
 

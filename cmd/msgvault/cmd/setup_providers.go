@@ -640,7 +640,7 @@ func planTextSearch(loaded *config.Config, detection setupDetection) setupLanePl
 		}}, setupScheduleEdits(detection.configKeys, "embed")...)
 	case detection.openAIKey && !detection.localEmbeddings:
 		lane.Action, lane.Provider, lane.Model, lane.Gate = planActionEnable, "openai", setupOpenAITextModel, gateOpenAI
-		lane.Reason = "per-message vectors; no conversation-window context, which is Voyage-only"
+		lane.Reason = "per-message vectors; conversation-window context needs Voyage"
 		lane.edits = append([]config.TableEdit{vectorEdit, {
 			Path: []string{tomlTableVector, tomlTableEmbeddings},
 			Values: map[string]any{
@@ -821,7 +821,7 @@ func builtinVisualPlan(lane setupLanePlan, disabled bool) setupLanePlan {
 	lane.Action, lane.Provider, lane.Model = planActionKeep, "builtin", vector.BuiltinVisualModel
 	lane.Reason = `runs on this computer; set vector.multimodal.provider = "voyage" to use Voyage`
 	if disabled {
-		lane.Reason = "off in configuration"
+		lane.Reason = "turned off by enabled = false under [vector.multimodal]"
 	}
 	return lane
 }
@@ -1029,9 +1029,10 @@ func newSetupProvidersCommand(deps setupProvidersDeps) *cobra.Command {
 		Long: `Read the environment and configure every lane that is still unset:
 
   ` + setupVoyageKeyEnv + `   search by meaning with Voyage contextual embeddings (conversation
-                   windows for chats, turn-aware chunks for meetings), semantic
-                   people search, and the visual attachment lane once its probe
-                   manifest exists
+                   windows for chats, turn-aware chunks for meetings) and
+                   semantic people search. Photo search runs on this computer by
+                   default; to use Voyage for photos, set
+                   vector.multimodal.provider = "voyage" before running the probe
   ` + setupOpenAIKeyEnv + `   search by meaning on the OpenAI-compatible path when no Voyage key
                    is present
   (no keys)        Ollama with granite-embedding:30m, or the shared local embedding server
