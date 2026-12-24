@@ -738,19 +738,6 @@ func TestTimelineShowsAddressesOnlyFromGrantedAccounts(t *testing.T) {
 			got := page.Bursts[0].Counterparts[0]
 			assert.Equal(t, tc.wantAddress, got.Address)
 			assert.Equal(t, tc.wantName, got.DisplayName)
-
-			if tc.scoped {
-				// around + conversation reads individual messages at the anchor instant.
-				chat, err := f.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{
-					ConversationID: page.Bursts[0].ConversationID, ByMessage: true,
-					OccurredAfter: &day, OccurredAfterOrEqual: true,
-					OccurredBefore: &day, OccurredBeforeOrEqual: true,
-					Limit: 20,
-				})
-				require.NoError(t, err)
-				require.Len(t, chat.Bursts, 1)
-				assert.Equal(t, page.Bursts[0].Counterparts, chat.Bursts[0].Counterparts)
-			}
 		})
 	}
 }

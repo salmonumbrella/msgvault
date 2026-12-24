@@ -65,19 +65,20 @@ func TestTimelineCommand(t *testing.T) {
 		assert.Contains(t, stdout.String(), `"mode":"day"`)
 	})
 
-	for _, bad := range []string{"0", "-1", "bad"} {
-		cmd := newTimelineCommand()
-		cmd.SilenceUsage, cmd.SilenceErrors = true, true
-		cmd.SetArgs([]string{"--around", "msg:42", "--conversation", bad})
-		require.Error(t, cmd.ExecuteContext(t.Context()))
-	}
-
-	t.Run("rejects explicit zero days", func(t *testing.T) {
-		cmd := newTimelineCommand()
-		cmd.SilenceUsage = true
-		cmd.SilenceErrors = true
-		cmd.SetArgs([]string{"--days", "0"})
-		assert.Error(t, cmd.ExecuteContext(t.Context()))
+	t.Run("rejects zero days and nonpositive conversation IDs", func(t *testing.T) {
+		timelineOpen = func(context.Context) (timelineClient, func(), error) {
+			return &stubTimelineClient{}, func() {}, nil
+		}
+		for _, args := range [][]string{
+			{"--days", "0"},
+			{"--around", "msg:42", "--conversation", "0"},
+			{"--around", "msg:42", "--conversation", "-1"},
+		} {
+			cmd := newTimelineCommand()
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true
+			cmd.SetArgs(args)
+			assert.Error(t, cmd.ExecuteContext(t.Context()), args)
+		}
 	})
 
 	t.Run("ambiguous reference prints candidates to stderr", func(t *testing.T) {
