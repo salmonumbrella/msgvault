@@ -375,8 +375,9 @@ It bounds each input to 700,000 bytes without splitting a UTF-8 rune, then
 600,000 runes, normalizes Unicode letters and numbers into lowercase
 space-separated tokens, and caps bytes again. Like SQLite's tokenizer, it
 removes accents from Latin letters but keeps precomposed letters with several
-accents, such as `ộ`. Queries are folded the same way. The combined vector can
-still exceed PostgreSQL's 1,048,575-byte limit.
+accents, such as `ộ`. Queries are folded the same way; exclusions also match the
+accented spelling that older entries keep until they are rebuilt. The combined
+vector can still exceed PostgreSQL's 1,048,575-byte limit.
 
 `pgFTSVectorFields` builds weighted `simple` vectors with separator lexemes
 between fields. `search_fts_fields` stores the prepared subject, sender, To, Cc,
