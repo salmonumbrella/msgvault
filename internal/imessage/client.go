@@ -176,7 +176,7 @@ func (c *Client) emptyEventSQL() string {
 	if !c.messageColumns["item_type"] {
 		return "0"
 	}
-	event := optionalColumn(c.messageColumns, "m", "item_type", "0") + ` <> 0
+	event := `COALESCE(m.item_type, 0) IN (1, 2, 3)
 		AND COALESCE(m.text, '') = '' AND COALESCE(length(m.attributedBody), 0) = 0
 		AND m.cache_has_attachments = 0`
 	if c.attachmentQuery != "" {
@@ -299,8 +299,8 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 	imported := 0
 	// Recompute counts even when cancellation stops the scan after messages were saved.
 	finalize := func(err error) error {
-		// A run that processed no message left every count as the last run computed it.
-		if err == nil && imported == 0 && summary.Skipped == 0 {
+		// Group events can refresh a conversation even when no messages were imported.
+		if err == nil && imported == 0 && summary.Skipped == 0 && summary.EventsSkipped == 0 {
 			return err
 		}
 		if statsErr := s.RecomputeConversationStatsContext(context.WithoutCancel(ctx), sourceID); statsErr != nil {
@@ -373,10 +373,6 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 				})
 				continue
 			}
-			if msg.EmptyEvent {
-				summary.EventsSkipped++
-				continue
-			}
 			undecodedBefore, attachmentsBefore := summary.BodiesUndecoded, summary.AttachmentFailures
 			if err := c.importMessage(
 				ctx, s, sourceID, &msg, stored, labels,
@@ -405,7 +401,9 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 				continue
 			}
 
-			imported++
+			if !msg.EmptyEvent {
+				imported++
+			}
 		}
 
 		if onProgress != nil {
@@ -557,6 +555,10 @@ func (c *Client) importMessage(
 	}
 	if isNewConv {
 		summary.ConversationsImported++
+	}
+	if msg.EmptyEvent {
+		summary.EventsSkipped++
+		return nil
 	}
 
 	// Resolve sender

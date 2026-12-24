@@ -138,7 +138,8 @@ func runScheduledIMessage(ctx context.Context, s *store.Store, cfg config.IMessa
 	} else if err != nil {
 		return fmt.Errorf("imessage import: %w", err)
 	}
-	state.logger.Info("imessage import finished", "imported", summary.MessagesImported, "added", summary.MessagesAdded, "updated", summary.MessagesUpdated)
+	state.logger.Info("imessage import finished", "imported", summary.MessagesImported,
+		"added", summary.MessagesAdded, "updated", summary.MessagesUpdated, "events_skipped", summary.EventsSkipped)
 	// The import committed; refresh titles even when a stop request arrives now.
 	if count, err := s.RetitleImessageChats(context.WithoutCancel(ctx)); err != nil {
 		state.logger.Warn("could not refresh iMessage chat titles", "error", err)

@@ -1529,25 +1529,67 @@ func TestImportGroupEvents(t *testing.T) {
 	assert.Zero(t, events)
 }
 
-func TestImportGroupEventsWithContent(t *testing.T) {
+func TestImportGroupEventsResumed(t *testing.T) {
 	f := newChatFixture(t)
-	_, err := f.chat.ExecContext(t.Context(), `
+	ctx := t.Context()
+	_, err := f.chat.ExecContext(ctx, `
 		ALTER TABLE message ADD COLUMN item_type INTEGER;
-		CREATE TABLE attachment (filename TEXT);
-		CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
-		INSERT INTO attachment VALUES ('photo.jpg');
-		INSERT INTO message_attachment_join VALUES (3,1);
+		INSERT INTO chat VALUES ('iMessage;+;group', 'Old name', 'group');
+		INSERT INTO chat_handle_join VALUES (1,1);
+		INSERT INTO message (guid,date,text,item_type) VALUES ('first',700000001,'Hello',0);
+		INSERT INTO chat_message_join VALUES (1,1);`)
+	require.NoError(t, err)
+	first := f.importChat(t, f.client(t))
+	require.Equal(t, 1, first.MessagesAdded)
+
+	_, err = f.chat.ExecContext(ctx, `
+		UPDATE chat SET display_name = 'New name';
+		INSERT INTO handle VALUES ('added@example.test');
+		INSERT INTO chat_handle_join VALUES (1,2);
+		INSERT INTO message (guid,date,item_type) VALUES ('rename',700000002,2),('add',700000003,1);
+		INSERT INTO chat_message_join VALUES (1,2),(1,3);`)
+	require.NoError(t, err)
+	c := f.client(t)
+	c.ResumeAfter(ctx, first.LastROWID, first.LastGUID)
+	sum := f.importChat(t, c)
+	assert.Equal(t, 2, sum.EventsSkipped)
+	assert.Zero(t, sum.MessagesImported)
+
+	var title string
+	var messages int
+	var linked bool
+	require.NoError(t, f.st.DB().QueryRowContext(ctx, `
+		SELECT title, (SELECT COUNT(*) FROM messages),
+			EXISTS (SELECT 1 FROM conversation_participants cp
+				JOIN participants p ON p.id = cp.participant_id
+				WHERE cp.conversation_id = c.id AND p.email_address = 'added@example.test')
+		FROM conversations c`).Scan(&title, &messages, &linked))
+	assert.Equal(t, "New name", title)
+	assert.Equal(t, 3, conversationMemberCount(t, importFixtureParts{st: f.st, source: f.srcID}))
+	assert.True(t, linked)
+	assert.Equal(t, 1, messages)
+}
+
+func TestImportGroupEventsWithContent(t *testing.T) {
+	path, chat := testutil.NewIMessageAttachmentChatDB(t)
+	st := testutil.NewTestStore(t)
+	src, err := st.GetOrCreateSource("apple_messages", "fixture")
+	require.NoError(t, err)
+	f := &evidenceFixture{st: st, srcID: src.ID, path: path, chat: chat}
+	_, err = chat.ExecContext(t.Context(), `
+		ALTER TABLE message ADD COLUMN item_type INTEGER;
+		UPDATE message SET item_type = 3, text = NULL, cache_has_attachments = 0 WHERE ROWID = 1;
 		INSERT INTO message (guid,date,item_type,text,cache_has_attachments) VALUES
 			('text',700000001,2,'New name',0),
 			('flag',700000002,3,NULL,1),
-			('photo',700000003,3,NULL,0),
-			('ordinary',700000004,0,NULL,0);
+			('ordinary',700000004,0,NULL,0),
+			('unknown',700000006,99,NULL,0);
 		INSERT INTO message (guid,date,item_type,attributedBody) VALUES ('body',700000005,1,?)`,
 		makeAttributedBodyBlob("Welcome"))
 	require.NoError(t, err)
 	c := f.client(t)
-	assert.Equal(t, int64(5), c.CountFilteredMessages(t.Context()))
+	assert.Equal(t, int64(7), c.CountFilteredMessages(t.Context()))
 	sum := f.importChat(t, c)
-	assert.Equal(t, 5, sum.MessagesImported)
+	assert.Equal(t, 7, sum.MessagesImported)
 	assert.Zero(t, sum.EventsSkipped)
 }
