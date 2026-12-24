@@ -357,7 +357,7 @@ func decodeSubject(raw, fallback string) string {
 		return fallback
 	}
 	decoded := env.GetHeader("Subject")
-	if strings.Contains(decoded, "=?") || !utf8.ValidString(decoded) || strings.ContainsRune(decoded, utf8.RuneError) {
+	if (strings.Contains(decoded, "=?") && strings.Contains(decoded, "?=")) || strings.ContainsRune(decoded, utf8.RuneError) {
 		return fallback
 	}
 	return decoded

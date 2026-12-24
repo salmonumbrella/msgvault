@@ -1065,6 +1065,7 @@ func TestParseSubjectQWords(t *testing.T) {
 		{"=?iso-8859-1?Q?Die_Fr\xf6sche?=", "Die Frösche"},
 		{"=?iso-8859-1?Q?Die Fr\xf6sche?=", "Die Frösche"},
 		{"=?iso-8859-1?Q?Fr\xf6sche??=", "Frösche?"},
+		{"=?iso-8859-1?Q?Fr\xf6sche_=3D=3F?=", "Frösche =?"},
 		{"=?iso-8859-1?Q?A??\xf6?=", "A??ö"},
 		{"Re: =?UTF-8?q?Grü=C3=9Fe?=\r\n =?iso-8859-1?Q?_Fr=F6sche?=", "Re: Grüße Frösche"},
 		{"=?iso-8859-1?Q?Die_Fr=F6sche?=", "Die Frösche"},
