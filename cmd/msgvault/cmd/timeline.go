@@ -44,11 +44,11 @@ func newTimelineCommand() *cobra.Command {
 	flags.StringVar(&req.From, "from", "", "First local date, inclusive; requires --to")
 	flags.StringVar(&req.To, "to", "", "Last local date, inclusive; requires --from")
 	flags.IntVar(&req.Days, "days", 0, "Days ending today (1-31); defaults to two without other date bounds")
-	flags.StringVar(&req.With, "with", "", "Person, participant, email, or exact display name reference")
-	flags.StringVar(&req.Around, "around", "", "Message, conversation, event, date, or RFC3339 datetime reference")
-	flags.Int64Var(&req.Conversation, "conversation", 0, "Show individual messages in this conversation with --around")
-	flags.IntVar(&req.Before, "before", timeline.DefaultNeighbors, "Anchor neighbors before the target (0-50)")
-	flags.IntVar(&req.After, "after", timeline.DefaultNeighbors, "Anchor neighbors after the target (0-50)")
+	flags.StringVar(&req.With, "with", "", "person:ID, participant:ID, email, or name; with --around, keep only their entries")
+	flags.StringVar(&req.Around, "around", "", "Look around msg:ID, conv:ID, evt:ID, a date, or an RFC3339 time")
+	flags.Int64Var(&req.Conversation, "conversation", 0, "With --around, show only the messages in this conversation ID")
+	flags.IntVar(&req.Before, "before", timeline.DefaultNeighbors, "Neighbors before the anchor (0-50)")
+	flags.IntVar(&req.After, "after", timeline.DefaultNeighbors, "Neighbors after the anchor (0-50)")
 	flags.BoolVar(&jsonOutput, flagJSON, false, "Output compact JSON instead of Markdown")
 	command.RunE = func(cmd *cobra.Command, _ []string) error {
 		if cmd.Flags().Changed("conversation") && req.Conversation <= 0 {
