@@ -1401,6 +1401,8 @@ func TestResolverNewerSelfStatements(t *testing.T) {
 	porto := statement("new", "Porto", RelationSupport, day)
 	left := statement("left", "LISBON", RelationContradict, day)
 	old := statement("old", "Lisbon", RelationSupport, 221*day)
+	expired := old
+	expired.Claim.ValidUntil = new(resolverTestNow.Add(-201 * day))
 	move := statement("new", "Porto", RelationSupport, 200*day)
 	other := resolverTestClaim("other", "Madrid", 0, resolverTestEvidence("other", EvidencePublic, DirectOther, AuthorityAuthoritative, 0))
 	weak := func(key, city string) ResolvedClaim {
@@ -1422,6 +1424,7 @@ func TestResolverNewerSelfStatements(t *testing.T) {
 		{"later end", []ResolvedClaim{lisbon, porto, statement("end", "Lisbon", RelationContradict, 0)}, "new"},
 		{"retire", []ResolvedClaim{lisbon, left}, "left"},
 		{"old move", []ResolvedClaim{old, move}, "new"},
+		{"expired current", []ResolvedClaim{expired, move}, "new"},
 		{"late import", []ResolvedClaim{lisbon, porto, statement("late", "Madrid", RelationSupport, 25*day)}, "new"},
 		{"move back", []ResolvedClaim{lisbon, porto, left, statement("back", "Lisbon", RelationSupport, 0)}, "back"},
 		{"other speaker", []ResolvedClaim{lisbon, other}, "old"},
@@ -1447,6 +1450,11 @@ func TestResolverNewerSelfStatements(t *testing.T) {
 			default:
 				require.Len(t, result.Projections, 1)
 				assert.Equal(t, winner.ClaimKey, result.Projections[0].ClaimKey)
+				if tc.claims[0].Claim.ValidUntil != nil {
+					d := resolverTestDecision(t, result, "old", DecisionRetained)
+					assert.Equal(t, ReasonOutsideValidity, d.Reason)
+					return
+				}
 				d := resolverTestDecision(t, result, "old", DecisionSuperseded)
 				assert.Equal(t, ReasonExplicitSupersession, d.Reason)
 				assert.NotEmpty(t, d.CompetingClaimKey)

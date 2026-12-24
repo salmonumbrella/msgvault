@@ -406,7 +406,7 @@ func (r Resolver) scoreEvidence(
 
 // Snapshot statement times before filtering so a later move back does not
 // revive evidence from before the intervening move.
-func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []resolverCandidate, current string) bool {
+func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []resolverCandidate) {
 	type statement struct {
 		value, claim string
 		at           time.Time
@@ -441,7 +441,6 @@ func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []r
 			second = s
 		}
 	}
-	replaced := false
 	for i := range candidates {
 		c := &candidates[i]
 		if !c.eligible {
@@ -465,12 +464,10 @@ func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []r
 		if len(c.supportedEvidence) == 0 {
 			c.eligible = false
 			c.decision = resolverDecision(input.PersonID, *c, DecisionSuperseded, ReasonExplicitSupersession, conflict.claim)
-			replaced = replaced || (key == current && c.claim.Claim.Relation == RelationSupport)
 		} else if len(c.supportedEvidence) != before {
 			c.score = r.scoreClaim(input.ResolvedAt, c.claim, c.supportedEvidence)
 		}
 	}
-	return replaced
 }
 
 func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCandidate) {
@@ -489,7 +486,20 @@ func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCand
 		current = DirectionKey(r.Policy.Version, input.Target, activeCurrent[0].Normalized)
 	}
 	newer := r.Policy.Version == ResolverVersionV3 || r.Policy.Version == ResolverVersionV4
-	replaced := newer && r.supersedeOlderStatements(input, candidates, current)
+	replaced := false
+	if newer {
+		r.supersedeOlderStatements(input, candidates)
+		for i := range candidates {
+			c := &candidates[i]
+			if c.claim.Claim.Relation == RelationSupport && c.claim.Normalized != nil &&
+				DirectionKey(r.Policy.Version, input.Target, *c.claim.Normalized) == current {
+				replaced = !c.eligible
+				if c.eligible {
+					break
+				}
+			}
+		}
+	}
 	directions := r.singleValueDirections(input, candidates)
 	directions = r.scopeSingleValueNegativeDirections(input, candidates, directions, current)
 	if len(directions) == 0 {
@@ -514,14 +524,16 @@ func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCand
 		}
 		return d.score.Total >= r.Policy.ApplyThreshold+r.Policy.ReplacementMargin+r.Policy.HysteresisMargin
 	}
+	hasMargin := func(sorted []resolverDirection) bool {
+		return len(sorted) == 1 || sorted[0].score.Total-sorted[1].score.Total >= r.Policy.ReplacementMargin
+	}
 	// The only remaining negative direction ends the current value. It
 	// agrees with a replacement that independently wins among the positives.
 	if newer && len(directions) > 1 {
 		if i := slices.IndexFunc(directions, func(d resolverDirection) bool { return d.negative }); i >= 0 {
 			positives := slices.Delete(slices.Clone(directions), i, i+1)
 			best := positives[0]
-			if best.fingerprint != current && canReplace(best) &&
-				(len(positives) == 1 || best.score.Total-positives[1].score.Total >= r.Policy.ReplacementMargin) {
+			if best.fingerprint != current && canReplace(best) && hasMargin(positives) {
 				setDirectionDecision(input.PersonID, candidates, directions[i],
 					DecisionSuperseded, ReasonAppliedProjection, candidates[best.representative].claim.ClaimKey)
 				directions = positives
@@ -555,7 +567,7 @@ func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCand
 		}
 		return
 	}
-	if len(directions) > 1 && winner.score.Total-directions[1].score.Total < r.Policy.ReplacementMargin {
+	if !hasMargin(directions) {
 		setDirectionDecision(input.PersonID, candidates, winner,
 			DecisionRetained, ReasonInsufficientMargin,
 			candidates[directions[1].representative].claim.ClaimKey)
