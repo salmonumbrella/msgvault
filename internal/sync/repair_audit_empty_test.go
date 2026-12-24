@@ -135,7 +135,7 @@ func TestAuditGmailMessagesWinmailWrapperOnly(t *testing.T) {
 	env := newTestEnv(t)
 	source := env.CreateSource(t)
 	raw := testemail.NewMessage().Subject("r").Body("body").Header("Message-ID", "<gmail-a@example.com>").
-		WithAttachment("winmail.dat", "application/ms-tnef", testemail.WinmailPDF()).Bytes()
+		WithAttachment("winmail.dat", "application/ms-tnef", append(testemail.WinmailPDF(), 0x02)).Bytes()
 	env.Mock.AddMessage("gmail-a", raw, []string{"INBOX"})
 	env.Mock.Profile.MessagesTotal = 1
 	env.Mock.Profile.HistoryID = 10
@@ -155,6 +155,9 @@ func TestAuditGmailMessagesWinmailWrapperOnly(t *testing.T) {
 	require.NoError(err)
 	require.NoError(env.Store.RecomputeMessageAttachmentStats(id))
 	assert.Empty(t, collectAudit(t, env.Syncer, source.ID))
+	logs := newSyncLogCapture(nil)
+	env.Syncer.WithLogger(logs.logger())
 	require.NoError(env.Syncer.RepairMessageAttachments(t.Context(), RepairRequest{Reference: "gmail-a", SourceID: source.ID}))
+	assert.Equal(t, 1, strings.Count(logs.String(), `level=WARN msg="Incomplete winmail.dat extraction`))
 	checkPDF()
 }

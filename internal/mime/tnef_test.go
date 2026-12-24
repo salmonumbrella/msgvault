@@ -74,8 +74,8 @@ func TestTNEFMessagePartLimit(t *testing.T) {
 	}
 	stream := msgtest.TNEF(attrs...)
 	m := Message{Attachments: []Attachment{{Content: stream, PartKey: "mime:1"}, {Content: stream, PartKey: "mime:2"}}}
-	m.AddWinmailFiles()
-	require.Equal(t, 10_000, len(m.Attachments))
+	assert.True(t, m.AddWinmailFiles())
+	require.Len(t, m.Attachments, 10_000)
 	assert.Equal(t, "mime:2", m.Attachments[1].PartKey)
 	assert.Equal(t, "tnef:mime:2/tnef/attach/4997", m.Attachments[9_999].PartKey)
 }
@@ -86,7 +86,7 @@ func TestTNEFStopsAtMessageLimit(t *testing.T) {
 	parts[0] = Attachment{Content: email.WinmailPDF(), PartKey: "mime:1"}
 	parts[1] = Attachment{Content: email.WinmailPDF(), PartKey: "mime:2"}
 	m := Message{Attachments: parts[:9_999]}
-	m.AddWinmailFiles()
+	assert.True(t, m.AddWinmailFiles())
 	require.Len(t, m.Attachments, 10_000)
 	assert.Equal(t, "tnef:mime:1/tnef/attach/0", m.Attachments[9_999].PartKey)
 	assert.Empty(t, parts[10_000].PartKey)

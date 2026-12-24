@@ -9,22 +9,40 @@ import (
 )
 
 // AddWinmailFiles appends files for storage while leaving the original MIME parts first.
-func (m *Message) AddWinmailFiles() {
+// It reports whether damage or a limit may have left files out.
+func (m *Message) AddWinmailFiles() (partial bool) {
 	const maxParts = 10_000
-	for i, n := 0, len(m.Attachments); i < n && len(m.Attachments) < maxParts; i++ {
+	for i, n := 0, len(m.Attachments); i < n; i++ {
 		b := m.Attachments[i].Content
 		if len(b) < 4 || mailparse.Detect(b[:4]) != mailparse.FormatTNEF {
 			continue
 		}
+		if len(m.Attachments) >= maxParts {
+			partial = true
+			break
+		}
 		// Allow two decoded copies at each of the decoder's four nesting levels.
 		size := int64(len(b))
-		if decoded, err := mailparse.ParseBytes(b, mailparse.Options{
+		decoded, err := mailparse.ParseBytes(b, mailparse.Options{
 			MaxSize: size, MaxParts: maxParts, MaxDecoded: max(mailparse.DefaultMaxDecoded, 8*size),
-		}); err == nil {
-			m.Attachments = appendTNEFFiles(m.Attachments, "tnef:"+m.Attachments[i].PartKey, decoded)
+		})
+		if err != nil {
+			partial = true
+			continue
 		}
+		for _, w := range decoded.AllWarnings() {
+			switch w.Code {
+			case mailparse.WarnTNEFDamaged, mailparse.WarnPartLimit, mailparse.WarnDecodedLimit:
+				partial = true
+			}
+		}
+		m.Attachments = appendTNEFFiles(m.Attachments, "tnef:"+m.Attachments[i].PartKey, decoded)
 	}
-	m.Attachments = m.Attachments[:min(len(m.Attachments), maxParts)]
+	if len(m.Attachments) > maxParts {
+		m.Attachments = m.Attachments[:maxParts]
+		return true
+	}
+	return partial
 }
 
 func appendTNEFFiles(parts []Attachment, key string, m *mailparse.Message) []Attachment {

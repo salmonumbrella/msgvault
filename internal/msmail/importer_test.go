@@ -1603,12 +1603,26 @@ func TestImportRefreshWinmailDat(t *testing.T) {
 	data := msgtest.TNEFAttr(level, msgtest.AttAttachData, []byte("x"))
 	// One OR per file would exceed SQLite's default expression depth of 1000.
 	stream := msgtest.TNEF(bytes.Repeat(append(start, data...), files))
-	f.attachmentBody["m1"] = base64.StdEncoding.EncodeToString(stream)
-	for range 2 {
+	two := msgtest.TNEF(start, data, start, data)
+	for _, tc := range []struct {
+		body []byte
+		want int
+	}{
+		{stream, files + 1},
+		{stream, files + 1},
+		{two, 3},
+		{two[:len(two)-3], 3}, // A damaged refresh cannot establish that the second file was removed.
+		{msgtest.TNEF(start, data), 2},
+	} {
+		f.attachmentBody["m1"] = base64.StdEncoding.EncodeToString(tc.body)
 		f.put("m1", "inbox")
 		sum, err := f.sync(t, st)
 		require.NoError(t, err)
 		assert.Zero(t, sum.Errors)
-		assert.Equal(t, [2]int{files + 1, files + 1}, attachments(t, st))
+		run, err := st.GetLastSuccessfulSync(sum.SourceID)
+		require.NoError(t, err)
+		require.NotNil(t, run)
+		assert.NotContains(t, run.CursorAfter.String, "retry:m1")
+		assert.Equal(t, [2]int{tc.want, tc.want}, attachments(t, st))
 	}
 }

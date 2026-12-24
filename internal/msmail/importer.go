@@ -446,7 +446,7 @@ func (s *syncer) afterStore(ctx context.Context, m DeltaMessage, raw []byte) err
 		s.log.Warn("MIME did not parse, keeping attachment rows", "id", m.ID, "error", err)
 		return nil
 	}
-	parsed.AddWinmailFiles()
+	partial := parsed.AddWinmailFiles()
 	complete, err := s.attachmentsStored(ctx, msgID, parsed.Attachments)
 	if err != nil {
 		return err
@@ -463,7 +463,9 @@ func (s *syncer) afterStore(ctx context.Context, m DeltaMessage, raw []byte) err
 			keep = append(keep, a.PartKey)
 		}
 	}
-	if err := s.st.DeleteMIMEAttachmentsExceptContext(ctx, msgID, keep); err != nil {
+	if partial {
+		s.log.Warn("Incomplete winmail.dat extraction, keeping attachment rows", "id", m.ID)
+	} else if err := s.st.DeleteMIMEAttachmentsExceptContext(ctx, msgID, keep); err != nil {
 		return err
 	}
 	return s.st.RecomputeMessageAttachmentStatsContext(ctx, msgID)
