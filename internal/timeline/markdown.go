@@ -22,6 +22,8 @@ func EntryPeople(e Entry) []Person {
 		return e.Meeting.Attendees
 	case e.Burst != nil:
 		return e.Burst.People
+	case e.Call != nil:
+		return e.Call.People
 	case e.Message != nil:
 		return e.Message.People
 	case e.Loop != nil && (e.Loop.Person.PersonID > 0 || e.Loop.Person.ParticipantID > 0 || e.Loop.Person.Name != "" || e.Loop.Person.Address != ""):
@@ -265,6 +267,19 @@ func writeEntry(b *strings.Builder, e Entry, loc *time.Location, showDate bool) 
 			snippet = "[hidden text]"
 		}
 		fmt.Fprintf(b, "%s %s [%s] %s (%s) — %s (%s)\n", marker, clock, br.Channel, names, counts, snippet, e.AnchorRef)
+	case "call":
+		c := e.Call
+		if c == nil {
+			return
+		}
+		detail := c.Outcome
+		if c.ConnectedSeconds > 0 {
+			detail = fmt.Sprintf("%dm%ds", c.ConnectedSeconds/60, c.ConnectedSeconds%60)
+		}
+		if detail != "" {
+			detail = " — " + detail
+		}
+		fmt.Fprintf(b, "%s %s [call %s] %s%s (%s)\n", marker, clock, c.Direction, joinPeople(c.People), detail, e.Ref)
 	case "message":
 		msg := e.Message
 		if msg == nil {

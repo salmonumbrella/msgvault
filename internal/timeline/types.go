@@ -172,7 +172,7 @@ type Day struct {
 	Notes    []Entry `json:"notes,omitempty"`
 }
 
-// Entry is a tagged timeline item. Kind: "meeting" | "burst" | "message" | "loop" | "note".
+// Entry is a tagged timeline item. Kind: "meeting" | "burst" | "call" | "message" | "loop" | "note".
 type Entry struct {
 	Kind       string        `json:"kind"`
 	Ref        string        `json:"ref"`
@@ -183,6 +183,7 @@ type Entry struct {
 	HiddenText bool          `json:"hidden_text,omitempty"`
 	Meeting    *MeetingEntry `json:"meeting,omitempty"`
 	Burst      *BurstEntry   `json:"burst,omitempty"`
+	Call       *CallEntry    `json:"call,omitempty"`
 	Message    *MessageEntry `json:"message,omitempty"`
 	Loop       *LoopEntry    `json:"loop,omitempty"`
 	Note       *NoteEntry    `json:"note,omitempty"`
@@ -214,6 +215,14 @@ type BurstEntry struct {
 	Subject         string        `json:"subject,omitempty"`
 	Snippet         UntrustedText `json:"untrusted_text"`
 	AnchorMessageID int64         `json:"anchor_message_id"`
+}
+
+// CallEntry describes a single archived phone call.
+type CallEntry struct {
+	Direction        string   `json:"direction"`
+	Outcome          string   `json:"outcome,omitempty"`
+	ConnectedSeconds int      `json:"connected_seconds,omitempty,omitzero"`
+	People           []Person `json:"people"`
 }
 
 // MessageEntry describes a single anchor message.

@@ -325,7 +325,7 @@ selection limits, source coverage, unknown duration, and action filters.
 
 ## Timeline
 
-**Timeline** puts meetings, conversations, open loops, and daily notes in one
+**Timeline** puts meetings, conversations, phone calls, open loops, and daily notes in one
 dated list. Times are shown in the daemon's `[activity].timezone`, which is
 UTC until you set it. When that is not your browser's time zone, the page
 names the zone above the results.
@@ -344,6 +344,10 @@ names the zone above the results.
 A row's title opens the message, or the transcript of a meeting that has one.
 **Conversation** opens the whole thread. A row whose message has hidden text
 shows **Hidden text** in place of the text; open the message to read it.
+
+Each Synctech or Google Voice call has its own row with who, direction, and how
+long it lasted, or that it was missed, unanswered, or went to voicemail, when
+the archive knows.
 
 A notice above the results says when something may be missing: messages not
 yet checked for open loops, with **Check more** to continue; messages that

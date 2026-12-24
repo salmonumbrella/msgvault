@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createAPIClient } from '../../api/client';
-import type { TimelineResult } from '../../api/generated/models';
+import type { TimelineEntry, TimelineResult } from '../../api/generated/models';
 import { parseExploreURLState } from '../../explore/state.svelte';
 import { TimelineController } from '../../timeline/controller.svelte';
 import { entries, golden } from '../../timeline/fixtures.test-support';
@@ -56,7 +56,7 @@ describe('TimelineWorkspace', () => {
   it('renders the Day sections through the generated client', async () => {
     const { timeline } = setup();
     await screen.findByText('Authored daily note');
-    for (const name of ['Open loops', 'Upcoming', 'Thursday, Oct 22', 'Meetings', 'Conversations', 'Notes']) {
+    for (const name of ['Open loops', 'Upcoming', 'Thursday, Oct 22', 'Meetings', 'Conversations and calls', 'Notes']) {
       expect(screen.getByRole('heading', { name })).toBeTruthy();
     }
     // Sections hang off the result heading, with no level skipped.
@@ -92,6 +92,57 @@ describe('TimelineWorkspace', () => {
     const owed = within(screen.getByRole('region', { name: 'Open loops' })).getByText('Follow up on proposal').closest('li')!;
     expect(owed.querySelector('time')!.textContent!.trim()).toBe('Oct 20');
     expect(owed.querySelector('.meta')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('Waiting on you · Email · Alex Example');
+  });
+
+  it('shows each call with its direction, length or outcome, and what it opens', async () => {
+    const call = (id: number, direction: string, extra: { outcome?: string; connected_seconds?: number }): TimelineEntry => ({
+      kind: 'call',
+      ref: `msg:${id}`,
+      anchor_ref: `msg:${id}`,
+      time: entries[1]!.time,
+      call: { direction, people: [{ person_id: 7, name: 'Alex Example' }], ...extra },
+      open: [
+        { tool: 'list_messages', args: { conversation_id: 3 } },
+        { tool: 'get_message', args: { id } },
+      ],
+    });
+    // Access that may not open a call gets no targets, and a caller may have no saved name.
+    const closed: TimelineEntry = {
+      ...call(25, 'observed', {}),
+      call: { direction: 'observed', people: [{ participant_id: 31, name: '' }] },
+      open: [],
+    };
+    const bursts = [
+      call(21, 'inbound', { outcome: 'answered', connected_seconds: 1200 }),
+      call(22, 'inbound', { outcome: 'missed' }),
+      call(23, 'outbound', { outcome: 'unanswered' }),
+      call(24, 'outbound', {}),
+      closed,
+      call(26, 'inbound', { outcome: 'voicemail' }),
+    ];
+    const { onOpenMessage, onOpenConversation } = setup(() => Response.json(only({ days: [{ date: '2026-10-22', bursts }] })));
+    const calls = within((await screen.findByRole('heading', { name: 'Conversations and calls' })).parentElement!);
+    const shown = calls.getAllByRole('listitem').map((item) => [
+      item.querySelector('.title')!.textContent,
+      item.querySelector('.meta')!.textContent!.replace(/\s+/g, ' ').trim(),
+    ]);
+    expect(shown).toEqual([
+      ['Phone call', 'Incoming · 20m · Alex Example'],
+      ['Missed call', 'Incoming · Alex Example'],
+      ['Unanswered call', 'Outgoing · Alex Example'],
+      ['Phone call', 'Outgoing · Alex Example'],
+      ['Phone call', 'Unnamed person'],
+      ['Voicemail', 'Incoming · Alex Example'],
+    ]);
+
+    const answered = calls.getAllByRole('listitem')[0]!;
+    const title = within(answered).getByRole('link', { name: 'Phone call' });
+    expect(title.getAttribute('href')).toBe('/messages/21');
+    await fireEvent.click(title);
+    expect(onOpenMessage).toHaveBeenCalledWith(21);
+    await fireEvent.click(within(answered).getByRole('link', { name: 'Conversation' }));
+    expect(onOpenConversation).toHaveBeenCalledWith(3, 21);
+    expect(within(calls.getAllByRole('listitem')[4]!).queryByRole('link')).toBeNull();
   });
 
   it('marks truncated text and keeps a hidden row to its trusted details', async () => {

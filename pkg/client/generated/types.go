@@ -19033,6 +19033,34 @@ func (t TimelineCalendarWarning) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(t))
 }
 
+type TimelineCallEntry struct {
+	ConnectedSeconds *int64           `json:"connected_seconds,omitempty"`
+	Direction        string           `json:"direction" validate:"required"`
+	Outcome          *string          `json:"outcome,omitzero"`
+	People           []TimelinePerson `json:"people" validate:"required"`
+}
+
+func (t TimelineCallEntry) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(t.Direction, "required"); err != nil {
+		errors = errors.Append("Direction", err)
+	}
+	if err := typesValidator.Var(t.People, "required"); err != nil {
+		errors = errors.Append("People", err)
+	}
+	for i, item := range t.People {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("People[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type TimelineCandidate struct {
 	Address       string `json:"address" validate:"required"`
 	DisplayName   string `json:"display_name" validate:"required"`
@@ -19087,6 +19115,7 @@ type TimelineEntry struct {
 	Anchor     *bool                 `json:"anchor,omitempty"`
 	AnchorRef  string                `json:"anchor_ref" validate:"required"`
 	Burst      *TimelineBurstEntry   `json:"burst,omitempty"`
+	Call       *TimelineCallEntry    `json:"call,omitempty"`
 	HiddenText *bool                 `json:"hidden_text,omitempty"`
 	Kind       string                `json:"kind" validate:"required"`
 	Loop       *TimelineLoopEntry    `json:"loop,omitempty"`
@@ -19107,6 +19136,13 @@ func (t TimelineEntry) Validate() error {
 		if v, ok := any(t.Burst).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Burst", err)
+			}
+		}
+	}
+	if t.Call != nil {
+		if v, ok := any(t.Call).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Call", err)
 			}
 		}
 	}

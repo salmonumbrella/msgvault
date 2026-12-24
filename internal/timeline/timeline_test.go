@@ -13,9 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/gvoice"
 	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/synctechsms"
+	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/internal/timeline"
 )
@@ -1634,4 +1637,108 @@ func TestTimelineEmailCopies(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTimelineCalls(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	at := time.Date(2024, 1, 10, 8, 0, 0, 0, time.UTC)
+	src := timeline.Sources{Store: f.Store, Location: time.UTC, Clock: func() time.Time { return at }}
+	const owner = "+15550000001"
+	const phone = "+15550000008"
+	sms, err := f.Store.GetOrCreateSource(synctechsms.SourceType, owner)
+	require.NoError(t, err)
+	require.NoError(t, f.Store.AddAccountIdentity(sms.ID, owner, "manual"))
+	dir := t.TempDir()
+	testutil.WriteFile(t, dir, "sms.xml", []byte(fmt.Sprintf(`<smses count="1"><sms address="%s" contact_name="Alice" date="%d" type="1" body="Hello" read="1" status="-1"/></smses>`, phone, at.UnixMilli())))
+	testutil.WriteFile(t, dir, "calls.xml", []byte(fmt.Sprintf(`<calls count="2">
+ <call number="%s" contact_name="Alice" duration="1200" date="%d" type="2" presentation="1"/>
+ <call number="%s" contact_name="Alice" duration="0" date="%d" type="3" presentation="1"/>
+ </calls>`, phone, at.Add(time.Minute).UnixMilli(), phone, at.Add(2*time.Minute).UnixMilli())))
+	_, err = synctechsms.NewImporter(f.Store, synctechsms.ImportOptions{OwnerPhone: owner, IncludeSMS: true, IncludeCalls: true}).ImportPath(ctx, dir)
+	require.NoError(t, err)
+	projector, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
+	require.NoError(t, err)
+	project := func() { _, err := projector.RunOnce(ctx); require.NoError(t, err) }
+	project()
+	day := timeline.Request{Date: "2024-01-10"}
+	scoped := func() string {
+		tl, err := timeline.Build(sourcescope.WithSourceIDs(ctx, []int64{sms.ID}), src, day)
+		require.NoError(t, err)
+		data, err := json.Marshal(tl)
+		require.NoError(t, err)
+		return string(data)
+	}
+	before := scoped()
+	dir = t.TempDir()
+	testutil.WriteFile(t, dir, "Phones.vcf", []byte("BEGIN:VCARD\nVERSION:3.0\nitem1.TEL:+15550000000\nitem1.X-ABLabel:Google Voice\nEND:VCARD\n"))
+	const duration = `<abbr class="duration" title="PT45S">(00:00:45)</abbr>`
+	for i, call := range []struct{ kind, name, duration string }{
+		{"Received", "Alice", duration},
+		{"Missed", "Alice", duration},
+		{"Voicemail", "", ""},
+		{"Missed", "", ""},
+	} {
+		stamp := at.Add(time.Duration(i+3) * time.Minute)
+		path := fmt.Sprintf("Calls/%s - %s - %s.html", phone, call.kind, stamp.Format("2006-01-02T15_04_05Z"))
+		testutil.WriteFile(t, dir, path, []byte(fmt.Sprintf(`<html><head><title>%s</title></head>
+ <body><div class="haudio"><div class="contributor vcard"><a class="tel" href="tel:%s"><span class="fn">%s</span></a></div>
+ <abbr class="published" title="%s">Jan 10</abbr>%s</div></body></html>`, call.kind, phone, call.name, stamp.Format("2006-01-02T15:04:05.000-07:00"), call.duration)))
+	}
+	client, err := gvoice.NewClient(dir)
+	require.NoError(t, err)
+	voice, err := f.Store.GetOrCreateSource("google_voice", client.Identifier())
+	require.NoError(t, err)
+	require.NoError(t, f.Store.AddAccountIdentity(voice.ID, client.Identifier(), "manual"))
+	_, err = client.Import(ctx, f.Store, voice.ID)
+	require.NoError(t, err)
+	project()
+	assert.JSONEq(t, before, scoped())
+	build := func(req timeline.Request) *timeline.Timeline {
+		req.Scope.Owner = true
+		tl, err := timeline.Build(ctx, src, req)
+		require.NoError(t, err)
+		return tl
+	}
+	rows := build(day).Days[0].Bursts
+	require.Len(t, rows, 7)
+
+	checkCalls := func(entries []timeline.Entry) {
+		require.Len(t, entries, 7)
+		for i, want := range []struct {
+			outcome, direction string
+			seconds            int
+		}{
+			{"missed", "inbound", 0}, {"voicemail", "inbound", 0},
+			{"missed", "inbound", 0}, {"answered", "inbound", 45},
+			{"missed", "inbound", 0}, {"answered", "outbound", 1200},
+		} {
+			e := entries[i]
+			require.Equal(t, "call", e.Kind)
+			require.NotNil(t, e.Call)
+			assert.Equal(t, want.outcome, e.Call.Outcome)
+			assert.Equal(t, want.direction, e.Call.Direction)
+			assert.Equal(t, want.seconds, e.Call.ConnectedSeconds)
+			assert.Equal(t, e.Ref, e.AnchorRef)
+			assert.Len(t, e.Open, 2)
+			require.Len(t, e.Call.People, 1)
+			assert.True(t, at.Add(time.Duration(6-i)*time.Minute).Equal(e.Time))
+		}
+		require.NotNil(t, entries[6].Burst)
+		assert.Equal(t, 1, entries[6].Burst.MessageCount)
+		assert.Equal(t, 1, entries[6].Burst.Inbound)
+	}
+	checkCalls(rows)
+	for _, i := range []int{5, 6} {
+		around := build(timeline.Request{Around: rows[i].AnchorRef, After: 6, AfterSet: true})
+		require.Len(t, around.History, 7)
+		assert.True(t, around.History[6-i].Anchor)
+		assert.Equal(t, rows[5].Call, around.History[1].Call)
+	}
+	id := rows[5].Call.People[0].ParticipantID
+	checkCalls(build(timeline.Request{With: fmt.Sprintf("participant:%d", id)}).History)
+	person, _, err := f.Store.CreatePersonFromParticipant(id)
+	require.NoError(t, err)
+	project()
+	checkCalls(build(timeline.Request{With: fmt.Sprintf("person:%d", person.ID)}).History)
 }

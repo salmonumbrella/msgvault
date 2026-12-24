@@ -1167,6 +1167,7 @@ export * from "./timelineAmbiguityResponse";
 export * from "./timelineAnchor";
 export * from "./timelineBurstEntry";
 export * from "./timelineCalendarWarning";
+export * from "./timelineCallEntry";
 export * from "./timelineCandidate";
 export * from "./timelineDay";
 export * from "./timelineEntry";

@@ -18828,6 +18828,23 @@ components:
         - ref
         - reason
       type: object
+    TimelineCallEntry:
+      properties:
+        connected_seconds:
+          format: int64
+          type: integer
+        direction:
+          type: string
+        outcome:
+          type: string
+        people:
+          items:
+            $ref: "#/components/schemas/TimelinePerson"
+          type: array
+      required:
+        - direction
+        - people
+      type: object
     TimelineCandidate:
       properties:
         address:
@@ -18871,6 +18888,8 @@ components:
           type: string
         burst:
           $ref: "#/components/schemas/TimelineBurstEntry"
+        call:
+          $ref: "#/components/schemas/TimelineCallEntry"
         hidden_text:
           type: boolean
         kind:
@@ -19620,7 +19639,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.142.0
+  version: 5.143.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:

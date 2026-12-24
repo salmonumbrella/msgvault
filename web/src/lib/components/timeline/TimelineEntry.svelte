@@ -3,9 +3,11 @@
   import type { TimelineEntry, TimelinePerson } from '../../api/generated/models';
   import { channelLabel } from '../../directory/labels';
   import { defaultExploreURLState, serializeExploreURLState } from '../../explore/state.svelte';
+  import { formatMeetingDuration } from '../../meetings/format';
   import { allDayLastDate, civilDateLabel, clock, clockRange, dateLabel, localDate } from '../../timeline/format';
 
   const PEOPLE_SHOWN = 3;
+  const CALL_TITLES: Record<string, string> = { missed: 'Missed call', unanswered: 'Unanswered call', voicemail: 'Voicemail' };
 
   interface Props {
     entry: TimelineEntry;
@@ -42,6 +44,7 @@
   );
   const title = $derived.by(() => {
     if (entry.hidden_text) return 'Hidden text';
+    if (entry.call) return CALL_TITLES[entry.call.outcome ?? ''] ?? 'Phone call';
     const body = text?.text.trim() ? `${text.text}${text.truncated ? '…' : ''}` : '';
     return body || (entry.meeting ? '(no title)' : entry.note ? '' : '(no subject)');
   });
@@ -50,6 +53,7 @@
       ? []
       : entry.meeting?.attendees
         ?? entry.burst?.people
+        ?? entry.call?.people
         ?? entry.message?.people
         ?? (entry.loop ? [entry.loop.person] : []),
   );
@@ -112,6 +116,11 @@
       parts.push(channelLabel(entry.burst.channel));
       if (entry.burst.inbound > 0) parts.push(`${entry.burst.inbound} received`);
       if (entry.burst.outbound > 0) parts.push(`${entry.burst.outbound} sent`);
+    }
+    if (entry.call) {
+      if (entry.call.direction === 'inbound') parts.push('Incoming');
+      else if (entry.call.direction === 'outbound') parts.push('Outgoing');
+      if (entry.call.connected_seconds) parts.push(formatMeetingDuration(entry.call.connected_seconds));
     }
     if (entry.message) {
       parts.push(channelLabel(entry.message.channel));

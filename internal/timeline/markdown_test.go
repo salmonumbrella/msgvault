@@ -64,6 +64,7 @@ func TestEntryPeopleExtractsParticipantsAcrossKinds(t *testing.T) {
 	assert.Equal([]Person{alice}, EntryPeople(Entry{Kind: "meeting", Meeting: &MeetingEntry{Attendees: []Person{alice}}}))
 	assert.Equal([]Person{bob}, EntryPeople(Entry{Kind: "burst", Burst: &BurstEntry{People: []Person{bob}}}))
 	assert.Equal([]Person{alice}, EntryPeople(Entry{Kind: "message", Message: &MessageEntry{People: []Person{alice}}}))
+	assert.Equal([]Person{alice}, EntryPeople(Entry{Kind: "call", Call: &CallEntry{People: []Person{alice}}}))
 	assert.Equal([]Person{bob}, EntryPeople(Entry{Kind: "loop", Loop: &LoopEntry{Person: bob}}))
 	assert.Empty(EntryPeople(Entry{Kind: "note", Note: &NoteEntry{Body: UntrustedText{Text: "Note"}}}))
 }
@@ -79,5 +80,26 @@ func TestMarkdownEmailCopies(t *testing.T) {
 		}
 		assert.Contains(t, b.String(), "(↓2 ↑1, 2 copies)")
 		assert.Contains(t, b.String(), "[anchor] 00:00 [email inbound, 2 copies]")
+	}
+}
+
+func TestMarkdownCall(t *testing.T) {
+	for _, tc := range []struct {
+		outcome string
+		seconds int
+		detail  string
+	}{
+		{"answered", 1217, " — 20m17s"},
+		{"answered", 9223372037, " — 153722867m17s"},
+		{"missed", 0, " — missed"},
+		{"unanswered", 0, " — unanswered"},
+		{"", 0, ""},
+	} {
+		e := Entry{Kind: "call", Ref: "msg:12", Time: time.Date(2024, 1, 10, 14, 2, 0, 0, time.UTC), Call: &CallEntry{
+			Direction: "inbound", Outcome: tc.outcome, ConnectedSeconds: tc.seconds, People: []Person{{Name: "Alice"}},
+		}}
+		var b strings.Builder
+		writeEntry(&b, e, time.UTC, false)
+		assert.Equal(t, "- 14:02 [call inbound] Alice"+tc.detail+" (msg:12)\n", b.String())
 	}
 }
