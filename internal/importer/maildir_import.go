@@ -1,6 +1,9 @@
 package importer
 
 import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/klauspost/compress/zstd"
 	"go.kenn.io/msgvault/internal/maildir"
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -72,14 +76,42 @@ func ImportMaildir(ctx context.Context, st *store.Store, root string, opts Maild
 			if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 				return nil, errors.New("maildir message changed during import")
 			}
-			raw, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
-			if err != nil {
-				return nil, err
-			}
-			if int64(len(raw)) > maxBytes {
-				return nil, fmt.Errorf("%w: %d-byte limit", errMessageTooLarge, maxBytes)
-			}
-			return raw, nil
+			return readMaildirMessage(bufio.NewReader(file), maxBytes)
 		},
 	})
+}
+
+func readMaildirMessage(r *bufio.Reader, maxBytes int64) ([]byte, error) {
+	// Dovecot keeps ordinary Maildir filenames for compressed messages.
+	header, err := r.Peek(4)
+	if err != nil && err != io.EOF {
+		return nil, fmt.Errorf("read Maildir message header: %w", err)
+	}
+	switch {
+	case bytes.HasPrefix(header, []byte("\x1f\x8b")):
+		gz, err := gzip.NewReader(r)
+		if err != nil {
+			return nil, fmt.Errorf("open gzip message: %w", err)
+		}
+		defer func() { _ = gz.Close() }()
+		raw, err := readLimitedMessage(gz, maxBytes)
+		if err != nil {
+			return nil, fmt.Errorf("read gzip message: %w", err)
+		}
+		return raw, nil
+	case string(header) == "\x28\xb5\x2f\xfd":
+		zr, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1),
+			zstd.WithDecoderMaxMemory(uint64(defaultMaxEMLMessageBytes)))
+		if err != nil {
+			return nil, fmt.Errorf("open zstd message: %w", err)
+		}
+		defer zr.Close()
+		raw, err := readLimitedMessage(zr, maxBytes)
+		if err != nil {
+			return nil, fmt.Errorf("read zstd message: %w", err)
+		}
+		return raw, nil
+	default:
+		return readLimitedMessage(r, maxBytes)
+	}
 }

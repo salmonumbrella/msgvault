@@ -1,14 +1,21 @@
 package importer
 
 import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"testing/iotest"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
@@ -204,4 +211,52 @@ func TestImportMaildirJointAuthorDirectionUsesSender(t *testing.T) {
 			assert.Equal(t, tc.want, fromMe)
 		})
 	}
+}
+
+func TestReadMaildirMessageHeaderError(t *testing.T) {
+	r := bufio.NewReader(iotest.TimeoutReader(strings.NewReader("abc")))
+	_, err := readMaildirMessage(r, defaultMaxEMLMessageBytes)
+	require.ErrorIs(t, err, iotest.ErrTimeout)
+}
+
+func TestImportMaildirCompressed(t *testing.T) {
+	st, tmp := openTestStore(t)
+	root := filepath.Join(tmp, "mail")
+	email.Maildir(t, root)
+	raw := []byte("From: alice@example.com\r\nSubject: Compressed mail\r\n\r\n" + strings.Repeat("body ", 100))
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	_, err := gz.Write(raw)
+	require.NoError(t, err)
+	require.NoError(t, gz.Close())
+	zw, err := zstd.NewWriter(nil)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, zw.Close()) }()
+	zipped := zw.EncodeAll(raw, nil)
+
+	for name, data := range map[string][]byte{
+		"cur/one":       buf.Bytes(),
+		"new/two":       zipped,
+		"new/large":     zw.EncodeAll(append(raw, 0), nil),
+		"cur/broken":    buf.Bytes()[:5],
+		"new/truncated": zipped[:len(zipped)-1],
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), data, 0600))
+	}
+	opts := MaildirImportOptions{Identifier: "alice@example.com", MaxMessageBytes: int64(len(raw))}
+	result, err := ImportMaildir(t.Context(), st, root, opts)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), result.Errors)
+	unresolved, err := st.SummarizeUnresolved(t.Context(), result.SourceID)
+	require.NoError(t, err)
+	assert.Contains(t, unresolved.Groups, store.UnresolvedItemGroup{
+		Cause: store.UnresolvedCauseTooLarge, Count: 1, Examples: []string{filepath.Join(root, "new", "large")},
+	})
+	assert.Equal(t, int64(1), result.MessagesAdded)
+	assert.Equal(t, int64(1), result.MessagesSkipped)
+	var id int64
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT id FROM messages WHERE subject = 'Compressed mail'").Scan(&id))
+	stored, err := st.GetMessageRaw(id)
+	require.NoError(t, err)
+	assert.Equal(t, raw, stored)
 }

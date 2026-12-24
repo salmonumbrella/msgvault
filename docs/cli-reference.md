@@ -3110,7 +3110,8 @@ are still archived.
 | `--no-default-identity` | `false` | Skip confirming the identifier as the source identity |
 
 Interrupted imports resume by rescanning the tree and skipping stored messages.
-Messages larger than 128 MiB fail with an error and stay unimported.
+Messages larger than 128 MiB, measured after any decompression, fail with an
+error and stay unimported.
 
 ---
 
