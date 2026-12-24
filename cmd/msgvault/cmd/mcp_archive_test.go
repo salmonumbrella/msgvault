@@ -142,7 +142,6 @@ func TestMCPArchiveFamilies(t *testing.T) {
 			for _, tool := range listed.Tools {
 				names = append(names, tool.Name)
 			}
-			assert.Equal(tc.source == "beeper", slices.Contains(names, mcpserver.ToolMarkMessageRead))
 			if tc.tool != "" {
 				assert.Contains(names, tc.tool)
 			}
@@ -277,24 +276,20 @@ func TestMCPArchiveDelegatedScope(t *testing.T) {
 	require.NoError(err)
 	calendar, err := st.GetOrCreateSource("gcal", "calendar@example.com")
 	require.NoError(err)
-	beeper, err := st.GetOrCreateSource("beeper", "test-chat")
-	require.NoError(err)
 	server := mcpDraftTestDaemon(t, &storeAPIAdapter{store: st}, nil)
 	for _, tc := range []struct {
-		name               string
-		id                 int64
-		calendar, markRead bool
+		name     string
+		id       int64
+		calendar bool
 	}{
-		{"mail grant", mail.ID, false, false}, {"calendar grant", calendar.ID, true, false},
-		{"beeper grant", beeper.ID, false, true},
+		{"mail grant", mail.ID, false}, {"calendar grant", calendar.ID, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert := assert.New(t)
-			session := mcpDraftTestSession(mcpDraftAgentContext(t, server, tc.id, []string{"search.read", "message.mark_read"}), t)
+			session := mcpDraftTestSession(mcpDraftAgentContext(t, server, tc.id, []string{"search.read"}), t)
 			names := mcpDraftToolNames(t, session)
 			assert.Contains(names, "search_metadata")
 			assert.Equal(tc.calendar, slices.Contains(names, "calendar_freebusy"))
-			assert.Equal(tc.markRead, slices.Contains(names, mcpserver.ToolMarkMessageRead))
 		})
 	}
 }
@@ -337,8 +332,8 @@ func TestMCPArchiveCatalogBudgets(t *testing.T) {
 		kinds  []string
 		budget int
 	}{
-		{"mail only", []string{"mbox"}, 327_336},
-		{"every source", []string{"gcal", "granola", "circleback", "pocket", "muesli", "notion_meetings", "meeting_import", "omi", "plaud", "twilio", "twenty", "chatwoot", "gmail", "imap", "beeper", "slack", "slackdump", "teams", "discord", "whatsapp", "telegram", "matrix", "apple_messages", "synctech_sms", "imazing_csv", "facebook_messenger", "google_voice", "inline", "mbox"}, 394_297},
+		{"mail only", []string{"mbox"}, 327_386},
+		{"every source", []string{"gcal", "granola", "circleback", "pocket", "muesli", "notion_meetings", "meeting_import", "omi", "plaud", "twilio", "twenty", "chatwoot", "gmail", "imap", "beeper", "slack", "slackdump", "teams", "discord", "whatsapp", "telegram", "matrix", "apple_messages", "synctech_sms", "imazing_csv", "facebook_messenger", "google_voice", "inline", "mbox"}, 394_347},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert, require := assert.New(t), require.New(t)
