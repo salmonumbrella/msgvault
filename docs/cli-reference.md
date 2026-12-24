@@ -7141,7 +7141,7 @@ exclusive with `--source-id`.
 
 | Flag | Description |
 |---|---|
-| `--dry-run` | Show the staged subset, skipped counts, and summary without creating a deletion batch |
+| `--dry-run` | Show the staged subset and skipped counts without creating a deletion batch |
 | `--source-id ID` | Restrict staging to one exact source ID |
 | `--ids IDS` | Stage positive, unique, comma-separated internal message IDs instead of a query |
 
@@ -7166,9 +7166,7 @@ Sample Subjects:
 ```
 
 Dates are in UTC. At most ten senders are listed, and the sample subjects are the
-first three different ones. The date range is omitted when no message has a date,
-the sender list when no message has a sender address, and the sample subjects
-when no message has a subject.
+first three different ones. A line or list with nothing to show is left out.
 
 Deletion staging applies only to email from Gmail and Microsoft Graph mail
 (`msmail`) sources. If a query also matches chats, meetings, calendar entries,

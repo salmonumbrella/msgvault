@@ -3936,7 +3936,8 @@ the first and last dates in UTC, or two empty strings when no message has a
 date. `top_senders` lists up to ten addresses by message count and leaves out
 messages without a sender address. `sample_subjects` holds the first three
 different subjects and is left out when no message has one. Created responses
-return the same `summary` and save it with the batch.
+return the same `summary` (omitted from the examples below) and save it with the
+batch.
 
 #### Staging explicit message IDs
 
@@ -3960,14 +3961,6 @@ The server writes a pending manifest and returns `201`:
 {
   "dry_run": false,
   "message_count": 2,
-  "summary": {
-    "message_count": 2,
-    "total_size_bytes": 48213,
-    "date_range": ["2019-01-04", "2019-12-30"],
-    "accounts": ["you@gmail.com"],
-    "top_senders": [{"sender": "newsletter@example.com", "count": 2}],
-    "sample_subjects": ["Your weekly digest", "Spring sale"]
-  },
   "account": "you@gmail.com",
   "source": {"id": 1, "type": "gmail", "identifier": "you@gmail.com"},
   "id": "20260706-153000-old-newsletters-a1b2",
@@ -4005,8 +3998,8 @@ re-evaluated filter, is what gets staged:
 }
 ```
 
-The response is the same `201` manifest shape as above, including `summary`
-(omitted here), plus `matched_count` and `skipped_count`:
+The response is the same `201` manifest shape as above, plus `matched_count`
+and `skipped_count`:
 
 ```json
 {
@@ -4032,8 +4025,8 @@ returns `409 selection_not_deletable`. Legacy Gmail rows with a blank
 (`400 invalid_request`). The server re-validates the selection against the
 preflight grant before staging: the selection, its match count, and the
 cache/search revisions must be unchanged. `"dry_run": true` may be combined
-with a selection to preview the same staged subset, counts, summary, and
-sample; the token is validated but not consumed.
+with a selection to preview the same staged subset, counts, and sample; the
+token is validated but not consumed.
 
 #### Errors
 

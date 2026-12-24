@@ -330,7 +330,7 @@ func (s *Server) deletionSummary(ctx context.Context, targets []query.DeletionTa
 			return nil, newAPIHTTPError(http.StatusInternalServerError, "internal_error", "Failed to read deletion summary")
 		}
 		if len(messages) != len(ids) {
-			return nil, newAPIHTTPError(http.StatusConflict, "selection_changed", "The reviewed selection changed before staging; run preflight again")
+			return nil, newAPIHTTPError(http.StatusConflict, "selection_changed", "Some messages changed while they were being read; try again")
 		}
 		for _, msg := range messages {
 			summary.TotalSizeBytes += msg.SizeEstimate
