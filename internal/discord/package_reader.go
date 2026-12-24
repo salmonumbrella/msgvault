@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"slices"
@@ -44,6 +45,78 @@ type packageReader struct {
 	titles          map[string]string
 }
 
+// Keep the known English layouts first, including empty messages folders.
+// For translated layouts, require a unique match so we never guess the owner.
+func (r *packageReader) findFolder(ctx context.Context, english, marker string, matches func(string) bool) (string, error) {
+	lower := strings.ToLower(english)
+	for _, name := range []string{lower, english} {
+		_, err := r.root.Stat(path.Join(name, marker))
+		if err == nil {
+			return name, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
+	entries, err := fs.ReadDir(r.root.FS(), ".")
+	if err != nil {
+		return "", err
+	}
+	var found string
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if !entry.IsDir() || !matches(entry.Name()) {
+			continue
+		}
+		if found != "" {
+			return "", fmt.Errorf("discord package has multiple %s folders", lower)
+		}
+		found = entry.Name()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if found == "" {
+		return "", fmt.Errorf("discord package %s folder: %w", lower, os.ErrNotExist)
+	}
+	return found, nil
+}
+
+func (r *packageReader) hasFile(name string) bool {
+	info, err := r.root.Stat(name)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func packageChannel(name string) bool {
+	_, err := strconv.ParseUint(strings.TrimPrefix(name, "c"), 10, 64)
+	return err == nil
+}
+
+func (r *packageReader) hasTranscript(ctx context.Context, folder string) bool {
+	dir, err := r.root.Open(folder)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = dir.Close() }()
+	for ctx.Err() == nil {
+		entries, err := dir.ReadDir(256)
+		for _, entry := range entries {
+			if entry.IsDir() && packageChannel(entry.Name()) {
+				base := path.Join(folder, entry.Name())
+				if r.hasFile(path.Join(base, "messages.json")) || r.hasFile(path.Join(base, "messages.csv")) {
+					return true
+				}
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	return false
+}
+
 func openPackage(ctx context.Context, directory string) (*packageReader, error) {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
@@ -51,16 +124,13 @@ func openPackage(ctx context.Context, directory string) (*packageReader, error) 
 	}
 	r := &packageReader{root: root}
 	fail := func(err error) (*packageReader, error) { _ = root.Close(); return nil, err }
-	var account []byte
-	for _, name := range []string{"account/user.json", "Account/user.json"} {
-		account, err = r.readMetadata(ctx, name)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return fail(err)
-		}
+	accountDir, err := r.findFolder(ctx, "Account", "user.json", func(name string) bool {
+		return r.hasFile(path.Join(name, "user.json"))
+	})
+	if err != nil {
+		return fail(err)
 	}
+	account, err := r.readMetadata(ctx, path.Join(accountDir, "user.json"))
 	if err != nil {
 		return fail(fmt.Errorf("discord package account: %w", err))
 	}
@@ -77,17 +147,13 @@ func openPackage(ctx context.Context, directory string) (*packageReader, error) 
 	}
 	r.owner = user.ID
 	r.username = user.Username
-	var dir *os.File
-	for _, name := range []string{"messages", "Messages"} {
-		dir, err = root.Open(name)
-		if err == nil {
-			r.messages = name
-			break
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return fail(err)
-		}
+	r.messages, err = r.findFolder(ctx, "Messages", "", func(name string) bool {
+		return r.hasTranscript(ctx, name)
+	})
+	if err != nil {
+		return fail(err)
 	}
+	dir, err := root.Open(r.messages)
 	if err != nil {
 		return fail(err)
 	}
@@ -106,8 +172,7 @@ func openPackage(ctx context.Context, directory string) (*packageReader, error) 
 			if !entry.IsDir() {
 				continue
 			}
-			name := strings.TrimPrefix(entry.Name(), "c")
-			if _, err := strconv.ParseUint(name, 10, 64); err != nil {
+			if !packageChannel(entry.Name()) {
 				r.channelsSkipped++
 				continue
 			}

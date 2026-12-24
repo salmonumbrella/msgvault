@@ -30,6 +30,20 @@ func packageFixture(t *testing.T, transcript string) string {
 }
 
 func TestPackageImportSnapshot(t *testing.T) {
+	t.Run("translated folders", func(t *testing.T) {
+		root := packageFixture(t, `[{"ID":"300000000000000001","Timestamp":"2024-03-15T18:22:41-07:00","Contents":"hello"}]`)
+		require.NoError(t, os.Rename(filepath.Join(root, "Account"), filepath.Join(root, "Cuenta")))
+		require.NoError(t, os.Rename(filepath.Join(root, "Messages"), filepath.Join(root, "Mensajes")))
+		testutil.WriteFile(t, root, "Other/not-a-channel/messages.json", []byte(`[]`))
+		summary, err := ImportPackage(t.Context(), testutil.NewTestStore(t), root)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, summary.MessagesAdded)
+
+		testutil.WriteFile(t, root, "Other/user.json", []byte(`{"id":"2"}`))
+		_, err = ImportPackage(t.Context(), testutil.NewTestStore(t), root)
+		require.ErrorContains(t, err, "multiple account folders")
+	})
+
 	require := require.New(t)
 	assert := assert.New(t)
 	st := testutil.NewTestStore(t)
@@ -168,6 +182,16 @@ func TestPackageTimestampProvenance(t *testing.T) {
 }
 
 func TestPackageLegacyCSV(t *testing.T) {
+	t.Run("translated folders", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.CopyFS(root, os.DirFS("testdata/package-csv")))
+		require.NoError(t, os.Rename(filepath.Join(root, "account"), filepath.Join(root, "Konto")))
+		require.NoError(t, os.Rename(filepath.Join(root, "messages"), filepath.Join(root, "Nachrichten")))
+		summary, err := ImportPackage(t.Context(), testutil.NewTestStore(t), root)
+		require.NoError(t, err)
+		assert.EqualValues(t, 5, summary.MessagesAdded)
+	})
+
 	require := require.New(t)
 	assert := assert.New(t)
 	st := testutil.NewTestStore(t)
