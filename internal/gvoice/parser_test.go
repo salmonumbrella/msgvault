@@ -344,6 +344,14 @@ func TestParseCallHTML_VoicemailNoAudio(t *testing.T) {
 	record := parseVoicemailFixture(t, "no-audio.html")
 	assert.Equal(t, "Please call\nthe plumber back.", record.Transcript)
 	assert.Empty(t, record.AudioSrc)
+
+	data, err := os.ReadFile(filepath.Join("testdata", "voicemail", "no-audio.html"))
+	require.NoError(t, err)
+	withoutType := bytes.Replace(data, []byte("<title>Voicemail from "), []byte("<title>"), 1)
+	parsed, err := parseCallHTML(bytes.NewReader(withoutType))
+	require.NoError(t, err)
+	assert.Empty(t, parsed.CallType)
+	assert.Equal(t, record.Transcript, parsed.Transcript)
 }
 
 func TestParseCallHTML_AudioOutsideHaudio(t *testing.T) {

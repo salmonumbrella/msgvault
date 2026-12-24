@@ -381,7 +381,7 @@ func parseCallHTML(r io.Reader) (*callRecord, error) {
 				if child.Type != html.ElementNode {
 					return false
 				}
-				if record.CallType == fileTypeVoicemail && child.Data == "span" && hasClass(child, "full-text") {
+				if child.Data == "span" && hasClass(child, "full-text") {
 					record.Transcript = strings.TrimSpace(extractQBody(child))
 					return true
 				}
