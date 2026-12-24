@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -285,4 +286,143 @@ func runOrganizationCommand(ctx context.Context, t *testing.T, template *cobra.C
 	command.SetContext(ctx)
 	require.NoError(t, command.Execute())
 	return output.String()
+}
+
+func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
+	const loser = `{"organization":{"id":2,"name":"Acme Inc","kind":"other","revision":1}}`
+	const account = `{"values":[{"definition_slug":"account_number","value":{"type":"text","text":"AC-1"}}]}`
+	const header = "Left on organization 2 (Acme Inc), not copied to organization 1:\n"
+	const attribute = "Attribute: account_number = AC-1\n"
+	const full = `{"organization":{"id":2,"name":"Acme Inc","kind":"company","revision":1,
+		"primary_domain":"acme.example","description":"Synthetic description"},
+		"names":[{"name":"Acme Incorporated"}],
+		"identifiers":[{"identifier_value":"12-3456789"}],
+		"addresses":[{"original_value":"1 Example Road"}],
+		"contact_points":[{"original_value":"info@acme.example"}],
+		"media":[{"original_value":"logo.png"}],
+		"categories":[{"category":"Supplier"}]}`
+	for _, tc := range []struct {
+		name, profile, attributes, want                   string
+		jsonOutput, failRead, failMerge, failOut, failErr bool
+	}{
+		{name: "different kind", attributes: `{"values":[]}`,
+			profile: `{"organization":{"id":2,"name":"Acme Inc","kind":"school","revision":1}}`,
+			want:    header + "Kind: school\n"},
+		{name: "inline media", attributes: `{"values":[]}`,
+			profile: `{"organization":{"id":2,"name":"Acme Inc","kind":"company","revision":1},"media":[{"media_kind":"logo","content_hash":"abc123"}]}`,
+			want:    header + "Media: logo abc123\n"},
+		{name: "line breaks",
+			profile:    `{"organization":{"id":2,"name":"Acme\nInc","kind":"company","revision":1,"description":"Notes\nAttribute: example"},"names":[{"name":"Acme\rCompany"}]}`,
+			attributes: `{"values":[{"definition_slug":"account_number","value":{"type":"text","text":"AC\n1"}}]}`,
+			want:       header + "Description: Notes Attribute: example\nName: Acme Company\nAttribute: account_number = AC 1\n"},
+		{name: "stdout fails", profile: loser, attributes: account, failOut: true, want: header + attribute},
+		{name: "JSON stdout fails", profile: loser, attributes: account, jsonOutput: true, failOut: true, want: header + attribute},
+		{name: "stderr fails", profile: loser, attributes: account, failErr: true},
+		{name: "both outputs fail", profile: loser, attributes: account, failOut: true, failErr: true},
+		{name: "future end dates", profile: loser, attributes: `{"values":[
+			{"definition_slug":"account_number","value":{"type":"text","text":"AC-1"},"active_until":"2099-01-01T00:00:00Z"},
+			{"definition_slug":"code","value":{"type":"text","text":"ABC"},"active_until":"2099-01-01T00:00:00Z","superseded_at":"2020-01-01T00:00:00Z"},
+			{"definition_slug":"expired","active_until":"2020-01-01T00:00:00Z"},
+			{"definition_slug":"retracted","superseded_at":"2020-01-01T00:00:00Z"}]}`,
+			want: header + attribute},
+		{name: "attribute only", profile: loser, attributes: account, want: header + attribute},
+		{name: "JSON", profile: full, attributes: account, jsonOutput: true, want: header +
+			"Primary domain: acme.example\nDescription: Synthetic description\n" +
+			"Name: Acme Incorporated\nIdentifier: 12-3456789\nAddress: 1 Example Road\n" +
+			"Contact point: info@acme.example\nMedia: logo.png\nCategory: Supplier\n" + attribute},
+		{name: "no details", profile: loser, attributes: `{"values":[]}`},
+		{name: "attribute read fails", profile: loser, failRead: true},
+		{name: "merge fails", profile: full, attributes: account, failMerge: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var merged atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/v1/organizations/1":
+					_, _ = fmt.Fprint(w, `{"organization":{"id":1,"name":"Acme","kind":"company","revision":1}}`)
+				case "/api/v1/organizations/2":
+					_, _ = fmt.Fprint(w, tc.profile)
+				case "/api/v1/organizations/2/attributes":
+					assert.Equal(t, "true", r.URL.Query().Get("include_superseded"))
+					if tc.failRead {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					_, _ = fmt.Fprint(w, tc.attributes)
+				case "/api/v1/organizations/1/merge":
+					merged.Store(true)
+					if tc.failMerge {
+						w.WriteHeader(http.StatusConflict)
+						return
+					}
+					_, _ = fmt.Fprint(w, `{"id":1,"name":"Acme","kind":"company","revision":2}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
+			saved := organizationJSON
+			t.Cleanup(func() { organizationJSON = saved })
+			cmd := cloneOrganizationCommand(organizationMergeCmd)
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			if tc.failOut {
+				cmd.SetOut(organizationFailingWriter(func() {
+					assert.Equal(t, tc.want, stderr.String())
+				}))
+			}
+			if tc.failErr {
+				cmd.SetErr(organizationFailingWriter(func() {
+					assert.Empty(t, stdout.String())
+				}))
+			}
+			args := []string{"1", "2"}
+			if tc.jsonOutput {
+				args = append(args, "--json")
+			}
+			cmd.SetArgs(args)
+			err := cmd.ExecuteContext(ctx)
+			assert.Equal(t, !tc.failRead, merged.Load())
+			if tc.failRead || tc.failMerge {
+				require.Error(t, err)
+				assert.NotContains(t, stderr.String(), header)
+				return
+			}
+			if tc.failOut || tc.failErr {
+				require.ErrorIs(t, err, io.ErrClosedPipe)
+				if tc.failErr {
+					require.ErrorContains(t, err, "organizations merged but failed to write details")
+				}
+				if tc.failOut {
+					require.ErrorContains(t, err, "organizations merged but failed to write survivor")
+				}
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.want, stderr.String())
+			if tc.failOut {
+				return
+			}
+			if tc.jsonOutput {
+				var org struct {
+					ID int64 `json:"id"`
+				}
+				require.NoError(t, json.Unmarshal(stdout.Bytes(), &org))
+				assert.Equal(t, int64(1), org.ID)
+			} else {
+				assert.Contains(t, stdout.String(), "Organization: 1")
+			}
+		})
+	}
+}
+
+type organizationFailingWriter func()
+
+func (beforeWrite organizationFailingWriter) Write([]byte) (int, error) {
+	beforeWrite()
+	return 0, io.ErrClosedPipe
 }
