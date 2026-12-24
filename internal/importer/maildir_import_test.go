@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -9,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
@@ -208,6 +210,12 @@ func TestImportMaildirJointAuthorDirectionUsesSender(t *testing.T) {
 			assert.Equal(t, tc.want, fromMe)
 		})
 	}
+}
+
+func TestReadMaildirMessageHeaderError(t *testing.T) {
+	r := bufio.NewReader(iotest.TimeoutReader(strings.NewReader("abc")))
+	_, err := readMaildirMessage(r, defaultMaxEMLMessageBytes)
+	require.ErrorIs(t, err, iotest.ErrTimeout)
 }
 
 func TestImportMaildirCompressed(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -82,7 +83,10 @@ func ImportMaildir(ctx context.Context, st *store.Store, root string, opts Maild
 
 func readMaildirMessage(r *bufio.Reader, maxBytes int64) ([]byte, error) {
 	// Dovecot keeps ordinary Maildir filenames for compressed messages.
-	header, _ := r.Peek(4)
+	header, err := r.Peek(4)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
 	switch {
 	case bytes.HasPrefix(header, []byte("\x1f\x8b")):
 		gz, err := gzip.NewReader(r)
