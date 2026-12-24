@@ -17,7 +17,9 @@ type PersonObservation struct {
 	SaidAt    time.Time `json:"said_at"`
 }
 
-// Resolve the author at read time. Tracking controls sending, not access to past reads.
+// observationSQL joins each message to the person who wrote it, as linked now, so
+// merges and splits need no repair. Tracking is left to the caller: it limits what
+// is sent, not what is listed.
 func (s *Store) observationSQL(ctx context.Context) (string, []any) {
 	eligible, args := s.personSweepEligibleSQL(ctx)
 	trusted, types := personSweepAuthenticatedSenderPredicate()

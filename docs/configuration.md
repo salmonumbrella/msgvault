@@ -408,10 +408,10 @@ max_rendered_runes = 560
 
 ### `[people.sweep.observations]`
 
-The last pass of a people sweep saves a tracked person's own statements from
-direct and group chats. It requires separate [consent](usage/people-automation.md#keep-statements-from-chats).
-The window limits first reads. An edit to a message already read schedules a
-new read even outside the window, within the provider's allowed dates.
+Saves [what tracked people say about themselves](usage/people-automation.md#keep-statements-from-chats)
+in direct and group chats, as the last step of each people sweep. It needs
+`msgvault person provider consent --observations --yes`, and a provider profile
+that allows sensitive content and `conversation_text`.
 
 ```toml
 [people.sweep.observations]
@@ -422,7 +422,9 @@ max_bytes = 65536
 max_output_tokens = 2048
 ```
 
-The three request limits use the same units and ranges as commitments below.
+`window` is how far back to read (365 days). A message already read is read again
+if its text changes, however old it is, within the provider's source dates. The
+other limits work as in `[people.sweep.commitments]` below.
 
 ### `[people.sweep.commitments]`
 

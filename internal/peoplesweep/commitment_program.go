@@ -51,8 +51,8 @@ type CommitmentPromise struct {
 	DueOn   *string `json:"due_on,omitempty"`
 }
 
-// CommitmentRead is the outcome of reading one message. No promises is a
-// result, not a failure.
+// CommitmentRead is the outcome of reading one message. Finding nothing
+// is a result, not a failure.
 type CommitmentRead struct {
 	MessageID    int64
 	BodySHA256   string
@@ -230,8 +230,8 @@ func (source CommitmentSource) cite(quote string) (CommitmentPromise, bool) {
 	return CommitmentPromise{Quote: cited, Start: start, End: start + int64(runes)}, true
 }
 
-// CommitmentConfig configures the separately consented, default-off reading of
-// promises.
+// CommitmentConfig configures a separately consented, default-off reading of
+// messages: one for promises, one for statements.
 type CommitmentConfig struct {
 	Enabled         bool          `toml:"enabled"`
 	Window          time.Duration `toml:"window"`

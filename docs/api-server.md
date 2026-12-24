@@ -1226,11 +1226,14 @@ endpoint above.
 
 **Endpoint:** `GET /api/v1/people/{id}/observations`
 
-Only the owner can list a person's statements. The `observations` array is
-ordered newest first. Each entry has `message_id`, `said_at`, `quote`,
-`instruction` and `sensitive`. Pass `include_sensitive=true` to include entries
-marked sensitive. An existing person without visible statements returns an
-empty array.
+Lists [what the person said about themselves in chats](usage/people-automation.md#keep-statements-from-chats),
+newest first. Owner only. Each entry in `observations` has `message_id`,
+`said_at`, the exact `quote`, `instruction` (how to address or contact them),
+and `sensitive`. The model sets both flags. Sensitive entries are left out
+unless you pass `include_sensitive=true`. With nothing to show, the array is
+empty. An unknown person returns `404` / `person_profile_not_found`.
+
+---
 
 ### Current person brief {#get-apiv1peopleidbrief}
 

@@ -273,7 +273,7 @@ func newPersonBriefEnrollmentCommand(action string, enrolled bool) *cobra.Comman
 }
 
 // openPersonReadClient validates the person ID before any network call and
-// opens the daemon client every brief command talks to.
+// opens the daemon client the brief and observation commands use.
 func openPersonReadClient(
 	cmd *cobra.Command, rawPersonID string,
 ) (int64, *daemonclient.Client, func(), error) {

@@ -14,11 +14,11 @@ import (
 )
 
 func newPersonObservationsCommand() *cobra.Command {
-	parent := &cobra.Command{Use: "observations", Short: "Read a person's own statements from chats"}
+	parent := &cobra.Command{Use: "observations", Short: "Read what a person said about themselves in chats"}
 	var sensitive, jsonOutput bool
 	list := &cobra.Command{
 		Use:   "list <person-id>",
-		Short: "List statements and instructions, newest first",
+		Short: "List a person's statements and instructions, newest first",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, client, cleanup, err := openPersonReadClient(cmd, args[0])
@@ -70,7 +70,7 @@ func newPersonObservationsCommand() *cobra.Command {
 			return nil
 		},
 	}
-	list.Flags().BoolVar(&sensitive, "include-sensitive", false, "Include sensitive statements")
+	list.Flags().BoolVar(&sensitive, "include-sensitive", false, "Include statements the model marked sensitive")
 	list.Flags().BoolVar(&jsonOutput, flagJSON, false, "Output as JSON")
 	parent.AddCommand(list)
 	return parent

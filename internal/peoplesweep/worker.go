@@ -406,7 +406,8 @@ type Worker struct {
 	// off entirely, which is what a caller that predates the brief gets.
 	Brief   BriefStore
 	Archive BriefArchive
-	// Commitments reads promises after the people in a run. Nil turns it off.
+	// Commitments reads promises after the people in a run, then Observations
+	// reads statements. Nil turns either off; Observations needs both.
 	Observations   ObservationStore
 	Commitments    CommitmentStore
 	SenderAuthPins map[int64][]string

@@ -290,29 +290,48 @@ provider call does not authorize a switch to another provider.
 
 ## Keep statements from chats
 
-To remember preferences that do not fit a profile field, set `enabled = true`
-under `[people.sweep.observations]`. This optional pass uses the checked sweep
-provider. It needs the usual sweep consent, `conversation_text`,
-`allow_sensitive = true` and a separate grant. Review the disclosure first.
+A sweep can also save what tracked people say about themselves that no profile
+field holds, such as "I never check email on weekends" or "please call me Vee".
+This is off by default and needs its own consent, on top of the sweep consent.
+Your provider profile must allow `conversation_text` and sensitive text. Turn it
+on in `config.toml`:
+
+```toml
+[people.sweep.observations]
+enabled = true
+```
+
+Read the disclosure, consent, then restart the daemon:
 
 ```bash
 msgvault person provider consent --observations
 msgvault person provider consent --observations --yes
-msgvault person provider status
+msgvault daemon restart
+```
+
+After the next sweep, list what it found:
+
+```bash
 msgvault person observations list 12
 ```
 
-The provider reads a tracked person's own messages in direct and group chats
-on platforms that authenticate the sender. This pass skips email, meetings,
-channels and cold rooms. It looks back 365 days by default. Facts, briefs and
-promises go first and share the same person, run and day limits. Catching up
-can take many nights.
+The sweep sends the provider messages the person wrote in direct and group
+chats, on platforms where msgvault trusts the sender. It does not read email,
+meeting transcripts, channels, or [cold rooms](../configuration.md#conversation-archive-tiers).
+It reads each message once, and again only if its text changes.
 
-The list shows exact quotes, including requests such as “please call me Vee”.
-The model marks sensitive topics such as health or money. Review its labels
-with `--include-sensitive`. Deleting a message locally or at its source removes
-it from the list. To stop new calls, run `msgvault person provider revoke --observations`.
-Revoking sweep consent also revokes this grant.
+- Every statement is an exact quote from the person's message. The model judges
+  whether it is about them, and can be wrong.
+- The model also decides what is sensitive, such as health or money. The list
+  hides those statements unless you pass `--include-sensitive`. It can miss some.
+- A person's older messages are read back 365 days by default, within the
+  provider's source dates.
+- Facts, briefs, and promises go first and share the same limits, so a busy
+  person can take many nights.
+- Deleting a message, here or at its source, removes its statements from the
+  list.
+- Stop with `msgvault person provider revoke --observations`. Statements already
+  found stay listed. Revoking the sweep consent stops this too.
 
 ## Understand and correct automatic facts
 

@@ -5576,11 +5576,14 @@ sensitive attributes, and media are excluded.
 msgvault person observations list <person-id> [--include-sensitive] [--json]
 ```
 
-Lists the person's chat statements newest first, with the date, message ID,
-kind and exact quote. Instructions include requests about how to address or
-contact the person. Sensitive quotes are hidden by default. See
-[Keep statements from chats](usage/people-automation.md#keep-statements-from-chats)
-for `person provider consent --observations` and `revoke --observations`.
+List what a person said about themselves in chats, newest first. Each row has the
+date, message ID, kind, and exact quote. The kind is `instruction` when the
+person says how to address or contact them, and `statement` otherwise.
+Statements the model marked sensitive are hidden unless you pass
+`--include-sensitive`.
+
+Sweeps save statements only after you turn this on and consent; see
+[Keep statements from chats](usage/people-automation.md#keep-statements-from-chats).
 
 ---
 

@@ -1161,7 +1161,7 @@ func newPersonProviderConsentCommand(deps personProviderCommandDeps) *cobra.Comm
 		Args:  optionalPersonProviderNameArgs,
 		RunE: func(command *cobra.Command, args []string) error {
 			if observations && (commitments || semanticEmbeddings) {
-				return errors.New("--observations selects a separate grant")
+				return errors.New("--observations cannot be combined with --commitments or --semantic-embeddings")
 			}
 			if commitments && semanticEmbeddings {
 				return errors.New("--commitments and --semantic-embeddings select different grants")
@@ -1191,7 +1191,7 @@ func newPersonProviderConsentCommand(deps personProviderCommandDeps) *cobra.Comm
 	command.Flags().BoolVar(&jsonOutput, flagJSON, false, "Output structured JSON")
 	command.Flags().BoolVar(&semanticEmbeddings, "semantic-embeddings", false,
 		"Select the curated-person semantic embedding policy")
-	command.Flags().BoolVar(&observations, "observations", false, "Select the separate grant for statements in direct and group chats")
+	command.Flags().BoolVar(&observations, "observations", false, "Review consent to read tracked people's chats for statements about themselves")
 	command.Flags().BoolVar(&commitments, "commitments", false, "Review consent to scan both people's messages for promises")
 	return command
 }
@@ -1213,7 +1213,7 @@ func runPersonReadingConsent(command *cobra.Command, deps personProviderCommandD
 		w := command.OutOrStdout()
 		printPersonProviderPolicyBase(w, profile)
 		if observations {
-			_, err = fmt.Fprintf(w, "Reading observations sends tracked people's own messages in direct and group chats, including sensitive text, up to %d bytes per request. The archive keeps exact quotes and marks contact instructions and sensitive statements. Email and meetings are excluded. This grant covers observations only.\n", cfg.Observations.MaxBytes)
+			_, err = fmt.Fprintf(w, "Reading observations sends the text of messages that people you track wrote in direct and group chats, including sensitive text, up to %d bytes per request. Quoted history is removed. The model picks out what they say about themselves and marks what is sensitive; msgvault keeps the exact quotes. Email, meeting transcripts and channels are not read. This grant covers reading observations only.\n", cfg.Observations.MaxBytes)
 		} else {
 			_, err = fmt.Fprintf(w, "Reading promises sends the text of recent messages between you and each person you track: one-to-one chats, email you sent to one person, and email they sent to you. Both sides' words are sent, up to %d bytes per request. Quoted history is removed from email; chat messages are sent as stored. This grant covers reading promises only.\n", cfg.Commitments.MaxBytes)
 		}
@@ -1327,7 +1327,7 @@ func newPersonProviderRevokeCommand(deps personProviderCommandDeps) *cobra.Comma
 	command.Flags().BoolVar(&jsonOutput, flagJSON, false, "Output structured JSON")
 	command.Flags().BoolVar(&semanticEmbeddings, "semantic-embeddings", false,
 		"Select the curated-person semantic embedding policy")
-	command.Flags().BoolVar(&observations, "observations", false, "Select the separate grant for statements in direct and group chats")
+	command.Flags().BoolVar(&observations, "observations", false, "Revoke consent to read tracked people's chats for statements about themselves")
 	command.Flags().BoolVar(&commitments, "commitments", false, "Revoke consent to scan both people's messages for promises")
 	command.Flags().StringVar(&ifFingerprint, personProviderIfFingerprintFlag, "",
 		"Require an exact provider fingerprint")
