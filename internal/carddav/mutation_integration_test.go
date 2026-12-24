@@ -33,6 +33,7 @@ type mutationFixture struct {
 	deleteMissingStatus int
 	deleteTimeout       bool
 	throttleDeletes     int
+	dropPut             bool
 	putStatus           int
 	putRetryAfter       string
 	deleteStatus        int
@@ -71,6 +72,9 @@ func (f *mutationFixture) handler(t *testing.T) http.HandlerFunc {
 			} else {
 				assert.Equal(t, f.etag, r.Header.Get("If-Match"))
 				assert.Empty(t, r.Header.Get("If-None-Match"))
+			}
+			if f.dropPut {
+				panic(http.ErrAbortHandler)
 			}
 			if f.putStatus != 0 {
 				if f.putRetryAfter != "" {
@@ -1436,4 +1440,99 @@ func TestPublishUneditedImportKeepsPhoneLines(t *testing.T) {
 			assert.ElementsMatch(t, append(tc.phones, tc.want...), got)
 		})
 	}
+}
+
+func TestSyncRetriesFailedUpdatesOnUnchangedCards(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	mux := http.NewServeMux()
+	cards := map[string]*mutationFixture{"alice": {}, "bob": {}, "carol": {}}
+	for uid, card := range cards {
+		mux.HandleFunc("/books/personal/"+uid+".vcf", card.handler(t))
+	}
+	mux.HandleFunc("/books/personal/", func(w http.ResponseWriter, r *http.Request) {
+		var responses strings.Builder
+		for _, card := range cards {
+			responses.WriteString(cardResponseRaw(card.href, card.etag, string(card.body)))
+		}
+		writeDAVXML(t, w, syncResponse(responses.String(), ""))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	service, st, _ := newPullService(t, server, false)
+	for uid, card := range cards {
+		var id int64
+		require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`INSERT INTO persons (vcard_uid, display_name)
+			VALUES (?, ?) RETURNING id`), uid, uid).Scan(&id))
+		require.NoError(t, service.PublishPerson(ctx, id))
+		_, err := st.AddPersonContactPointContext(ctx, id, store.PersonContactPointInput{
+			AddressKind: store.ContactAddressEmail, OriginalValue: uid + "@example.test",
+			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+		})
+		require.NoError(t, err)
+		card.putStatus = http.StatusInternalServerError
+	}
+	_, err := service.Sync(ctx, SyncOptions{})
+	require.Error(t, err)
+	for _, card := range cards {
+		require.Equal(t, 2, card.puts)
+		card.putStatus = 0
+	}
+	_, err = service.Sync(ctx, SyncOptions{})
+	require.NoError(t, err)
+	for uid, card := range cards {
+		assert.Contains(t, string(card.body), uid+"@example.test")
+	}
+	conflicts, err := service.ListConflicts(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, conflicts)
+}
+
+func TestPublishAfterDroppedUpdate(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		name := "unchanged server card"
+		if changed {
+			name = "competing server edit"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			fixture := &mutationFixture{}
+			service, st, id, _ := seededMutationService(t, fixture)
+			require.NoError(t, service.PublishPerson(ctx, id))
+			addProjectedEmail(t, st, id)
+			fixture.dropPut = true
+			require.Error(t, service.PublishPerson(ctx, id))
+			fixture.dropPut = false
+			if changed {
+				fixture.setRemote(conflictCard("person", "Alice Remote"), `"changed"`)
+				puts := fixture.puts
+				require.ErrorIs(t, service.PublishPerson(ctx, id), ErrCardDAVConflictPending)
+				assert.Equal(t, puts, fixture.puts)
+				return
+			}
+			_, err := st.AddPersonContactPointContext(ctx, id, store.PersonContactPointInput{
+				AddressKind: store.ContactAddressEmail, OriginalValue: "later@example.test",
+				Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+			})
+			require.NoError(t, err)
+			require.NoError(t, service.PublishPerson(ctx, id))
+			assert.Contains(t, string(fixture.body), "alice.updated@example.test")
+			assert.Contains(t, string(fixture.body), "later@example.test")
+		})
+	}
+}
+
+func TestUnpublishRetriesFailedDeleteOnUnchangedCard(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fixture := &mutationFixture{deleteStatus: http.StatusInternalServerError}
+	service, st, id, _ := seededMutationService(t, fixture)
+	require.NoError(t, service.PublishPerson(ctx, id))
+	require.Error(t, service.UnpublishPerson(ctx, id))
+	fixture.deleteStatus = 0
+	require.NoError(t, service.UnpublishPerson(ctx, id))
+	assert.Equal(t, 2, fixture.deletes)
+	_, err := st.GetCardDAVPublicationContext(ctx, id)
+	require.ErrorIs(t, err, store.ErrCardDAVPublicationNotFound)
 }

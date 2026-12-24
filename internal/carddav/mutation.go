@@ -440,6 +440,17 @@ func (s *Service) executeMutation(ctx context.Context, pending *store.CardDAVPub
 			Publication: *pending, Remote: remote, Tombstone: tombstone,
 		})
 		if errors.Is(err, store.ErrCardDAVPublicationMismatch) {
+			if !pending.ConflictOwned && pending.ResolutionConflictID == 0 &&
+				!tombstone && pending.RemoteETag != "" && remote.RemoteETag == pending.RemoteETag {
+				// The server still has the base card. Keep the publication intent
+				// but prepare a fresh conditional write with any newer local edits.
+				if err := s.store.RollbackCardDAVPublicationThrottleContext(ctx, pending, time.Time{}); err != nil {
+					return err
+				}
+				return s.mutateUnlocked(ctx, Mutation{
+					PersonID: pending.PersonID, Desired: pending.Desired, ExpectedAddressBookID: pending.AddressBookID,
+				})
+			}
 			return s.captureCardDAVMutationConflict(ctx, pending, remote, tombstone, true)
 		}
 		return err
@@ -524,7 +535,7 @@ func (s *Service) executeMutation(ctx context.Context, pending *store.CardDAVPub
 			return err
 		}
 		// Transport ambiguity and conditional failures retain the exact
-		// intent. Mapped recovery never replays this request.
+		// intent until recovery checks the server card.
 		return err
 	}
 	return s.commitCanonical(ctx, pending)
