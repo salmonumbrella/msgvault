@@ -491,7 +491,7 @@ func NormalizeListID(value string) string {
 
 // Mailman 2 obscures the From mailbox and puts the author's name in a comment.
 // A comment that only repeats the obscured mailbox is not a name.
-var mailmanFromRE = regexp.MustCompile(`^("[^"]+"|[^\s@"]+) at ([^\s@()]+\.[^\s@()]+)( \(.*\))?$`)
+var mailmanFromRE = regexp.MustCompile(`^("[^"]+"|[^\s@"]+) at ([^\s@()]+\.[^\s@()]+)(?: \((.*)\))?$`)
 
 func parseMailmanFrom(value string) []Address {
 	parts := mailmanFromRE.FindStringSubmatch(strings.TrimSpace(value))
@@ -499,8 +499,8 @@ func parseMailmanFrom(value string) []Address {
 		return nil
 	}
 	email := strings.ToLower(parts[1] + "@" + parts[2])
-	if addr, err := mail.ParseAddress(email + strings.TrimSuffix(parts[3], " ("+parts[1]+" at "+parts[2]+")")); err == nil && addr.Address == strings.ReplaceAll(email, `"`, "") {
-		return []Address{{Name: addr.Name, Email: addr.Address, Domain: ExtractDomain(addr.Address)}}
+	if addr, err := mail.ParseAddress(email); err == nil && addr.Address == strings.ReplaceAll(email, `"`, "") {
+		return []Address{{Name: strings.TrimPrefix(parts[3], parts[1]+" at "+parts[2]), Email: addr.Address, Domain: ExtractDomain(addr.Address)}}
 	}
 	return nil
 }

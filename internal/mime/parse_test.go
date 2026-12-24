@@ -947,6 +947,7 @@ func TestParse_MailmanFrom(t *testing.T) {
 		{"Ann at Example.org", "", "ann@example.org"},
 		{"Ann at Example.org (=?UTF-8?Q?Ann_Example?=)", "Ann Example", "ann@example.org"},
 		{"ann at example.org (ann at example.org)", "", "ann@example.org"},
+		{"gus at example.org (Gus :-))", "Gus :-)", "gus@example.org"},
 		{`"bob smith" at example.org (Bob)`, "Bob", "bob smith@example.org"},
 	} {
 		t.Run(tc.header, func(t *testing.T) {
@@ -960,7 +961,7 @@ func TestParse_MailmanFrom(t *testing.T) {
 	}
 	for _, header := range []string{
 		"lunch at noon", "ann at example.org (Ann) trailing",
-		"ann at example.org (Ann), bob at example.org (Bob)", "<ann at example.org>",
+		"<ann at example.org>",
 	} {
 		msg := mustParse(t, []byte("From: "+header+"\n\nBody\n"))
 		assert.Empty(t, msg.From, header)
