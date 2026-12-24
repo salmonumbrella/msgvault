@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/mbox"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -1483,6 +1484,53 @@ func TestImportMbox_InterruptedImagesStayPending(t *testing.T) {
 			assert.Equal(t, 1, count)
 		})
 	}
+}
+
+func batchMboxFile(t *testing.T, messages ...[]byte) string {
+	t.Helper()
+	var buf strings.Builder
+	for _, raw := range messages {
+		buf.WriteString("From me@example.com Mon Jan 1 12:00:00 2024\n")
+		buf.Write(raw)
+		if raw[len(raw)-1] != '\n' {
+			buf.WriteByte('\n')
+		}
+	}
+	path := filepath.Join(t.TempDir(), "mail.mbox")
+	require.NoError(t, os.WriteFile(path, []byte(buf.String()), 0o600))
+	return path
+}
+
+func TestImportMboxDraftReply(t *testing.T) {
+	st, _ := openTestStore(t)
+	question := email.NewMessage().From("ann@example.com").To("me@example.com").
+		Subject("Schedule").Date("Mon, 01 Jan 2024 12:00:00 +0000").
+		Header("Message-ID", "<ask@example.com>").Body("Can you meet on Friday?").Bytes()
+	reply := func(label, hour, body string) []byte {
+		return email.NewMessage().From("me@example.com").To("ann@example.com").
+			Subject("Re: Schedule").Date("Mon, 01 Jan 2024 "+hour+":00:00 +0000").
+			Header("Message-ID", "<"+label+"@example.com>").Header("In-Reply-To", "<ask@example.com>").
+			Header("References", "<ask@example.com>").Header("X-Gmail-Labels", label).Body(body).Bytes()
+	}
+	draft, sent := reply("Drafts", "13", "Maybe."), reply("Sent", "14", "Friday works.")
+	opts := MboxImportOptions{Identifier: "me@example.com", SourceType: "mbox", NoResume: true}
+	path := batchMboxFile(t, question, draft)
+	first, err := ImportMbox(t.Context(), st, path, opts)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), first.MessagesAdded)
+	require.NoError(t, st.AddAccountIdentity(first.SourceID, opts.Identifier, "manual"))
+	now := time.Date(2024, 1, 3, 12, 0, 0, 0, time.UTC)
+	result, err := loops.List(t.Context(), st, loops.Options{}, now)
+	require.NoError(t, err)
+	require.Len(t, result.Loops, 1)
+	assert.Equal(t, loops.ReplyOwed, result.Loops[0].Kind)
+
+	path = batchMboxFile(t, sent)
+	_, err = ImportMbox(t.Context(), st, path, opts)
+	require.NoError(t, err)
+	result, err = loops.List(t.Context(), st, loops.Options{}, now)
+	require.NoError(t, err)
+	assert.Empty(t, result.Loops)
 }
 
 func TestImportMbox_SkipsMailDeletedInThunderbird(t *testing.T) {

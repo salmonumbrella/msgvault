@@ -492,7 +492,7 @@ func importPstWithBatchSize(
 			if p.LabelID != 0 {
 				labels = []int64{p.LabelID}
 			}
-			data, err := prepareMailSnapshot(ctx, st, src.ID, opts.Identifier, opts.AttachmentsDir, labels, p.SourceMsgID, p.RawHash, p.Raw, p.FallbackDate, log, "", opts.RelayedSenders)
+			data, err := prepareMailSnapshot(ctx, st, src.ID, opts.Identifier, opts.AttachmentsDir, labels, p.SourceMsgID, p.RawHash, p.Raw, p.FallbackDate, log, mailMetadata{}, opts.RelayedSenders)
 			if err != nil {
 				continue
 			}

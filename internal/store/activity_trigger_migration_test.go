@@ -115,6 +115,66 @@ func TestActivityUpgradeRetractsUnsentContact(t *testing.T) {
 	assert.Equal(int64(1), state.InteractionCount)
 }
 
+func TestActivityUpgradeImportedDrafts(t *testing.T) {
+	for _, tc := range []struct {
+		source, name, typ, messageID string
+		draft                        bool
+	}{
+		{"mbox", "Drafts", "user", "mbox-reply", true},
+		{"imap", "Drafts", "user", "mbox-archive|42", false},
+		{"maildir", "DRAFT", "system", "maildir-reply", true},
+		{"maildir", "DRAFT", "user", "maildir-reply", false},
+		{"apple-mail", "Drafts", "user", "emlx-" + strings.Repeat("a", 64), false},
+	} {
+		t.Run(tc.source+"/"+tc.typ, func(t *testing.T) {
+			r := require.New(t)
+			ctx := t.Context()
+			f, personID := activityProjectionFixture(t)
+			st := f.Store
+			_, err := activityExec(ctx, st, `UPDATE sources SET source_type = ? WHERE id = ?`, tc.source, f.Source.ID)
+			r.NoError(err)
+			at := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
+			id := f.NewMessage().WithSourceMessageID(tc.messageID).WithSentAt(at).Create(t, st)
+			label := f.EnsureLabels(map[string]string{tc.name: tc.name}, tc.typ)[tc.name]
+			// Older mbox imports retained the header without creating its label.
+			if tc.source != "mbox" {
+				r.NoError(st.AddMessageLabels(ctx, id, []int64{label}))
+			}
+			if tc.source == "maildir" {
+				inbox := f.EnsureLabels(map[string]string{"INBOX": "INBOX"}, "user")["INBOX"]
+				r.NoError(st.AddMessageLabels(ctx, id, []int64{inbox}))
+			} else {
+				r.NoError(st.UpsertMessageRawWithFormatContext(ctx, id, []byte("X-Gmail-Labels: Work, Drafts\r\n\r\nMaybe"), "mime"))
+			}
+			projections := []store.ActivityProjection{activityProjectionForMessage(t, f, id, personID, at)}
+			if tc.draft {
+				// A label alone is insufficient without the mbox header or a separate Maildir folder.
+				ordinary := f.NewMessage().WithSourceMessageID(tc.source+"-ordinary").WithSentAt(at).Create(t, st)
+				r.NoError(st.AddMessageLabels(ctx, ordinary, []int64{label}))
+				if tc.source == "mbox" {
+					r.NoError(st.UpsertMessageRawWithFormatContext(ctx, ordinary, []byte("Subject: Hello\r\n\r\nDrafts"), "mime"))
+				}
+				projections = append(projections, activityProjectionForMessage(t, f, ordinary, personID, at))
+			}
+			_, err = st.ProjectActivityBatchContext(ctx, projections)
+			r.NoError(err)
+
+			_, err = activityExec(ctx, st, `DELETE FROM applied_migrations WHERE name = 'import_drafts'`)
+			r.NoError(err)
+			r.NoError(st.InitSchema())
+			queued, err := st.LoadQueuedActivityCandidatesContext(ctx, 10)
+			r.NoError(err)
+			if !tc.draft {
+				assert.Empty(t, queued)
+				return
+			}
+			r.Len(queued, 1)
+			r.Equal(id, queued[0].MessageID)
+			r.False(queued[0].Eligible)
+		})
+	}
+}
+
 // A fresh archive has both the combined message and attachment trigger
 // migration and the activity triggers installed.
 func TestPostgresActivityTriggersInstallAfterCombinedTriggerMigration(t *testing.T) {

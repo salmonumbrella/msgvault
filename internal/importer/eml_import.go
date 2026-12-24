@@ -336,7 +336,7 @@ func importRawDirectory(ctx context.Context, st *store.Store, root string,
 					failSync(file.labelErr.Error())
 					return nil, file.labelErr
 				}
-				outcome, fileErr, err = saver.save(ctx, filename, file.raw, file.labels)
+				outcome, fileErr, err = saver.save(ctx, filename, file.raw, file.labels, file.draft)
 			}
 			if err != nil {
 				return nil, err
@@ -420,7 +420,7 @@ type directorySaver struct {
 }
 
 type directoryFile struct {
-	committed         bool
+	committed, draft  bool
 	raw               []byte
 	labels            []int64
 	readErr, labelErr error
@@ -442,6 +442,7 @@ func (d *directorySaver) readGroup(ctx context.Context, names []string, layout r
 		file.raw, file.readErr = layout.read(name, d.opts.MaxMessageBytes)
 		if file.readErr == nil {
 			file.labels, file.labelErr = labelsFor(name)
+			file.draft = layout.labels != nil && slices.Contains(layout.labels(name), "DRAFT")
 		}
 		files = append(files, file)
 		if file.readErr != nil || file.labelErr != nil || ctx.Err() != nil || d.pending[name] != "" || d.pending[name+"#saving"] != "" || n == 1 {
@@ -454,7 +455,7 @@ func (d *directorySaver) readGroup(ctx context.Context, names []string, layout r
 		}
 		size += len(file.raw)
 		seen[id] = true
-		data, err := prepareMailSnapshot(ctx, d.st, d.sourceID, d.opts.Identifier, d.opts.AttachmentsDir, file.labels, id, strings.TrimPrefix(id, d.sourceType+"-"), file.raw, time.Time{}, d.log, "", d.opts.RelayedSenders)
+		data, err := prepareMailSnapshot(ctx, d.st, d.sourceID, d.opts.Identifier, d.opts.AttachmentsDir, file.labels, id, strings.TrimPrefix(id, d.sourceType+"-"), file.raw, time.Time{}, d.log, mailMetadata{draft: file.draft}, d.opts.RelayedSenders)
 		if err != nil {
 			break
 		}
@@ -473,7 +474,7 @@ func (d *directorySaver) readGroup(ctx context.Context, names []string, layout r
 }
 
 // save returns a failure of this file as fileErr and a fatal one as err.
-func (d *directorySaver) save(ctx context.Context, filename string, raw []byte, labelIDs []int64) (outcome directoryOutcome, fileErr, err error) {
+func (d *directorySaver) save(ctx context.Context, filename string, raw []byte, labelIDs []int64, draft bool) (outcome directoryOutcome, fileErr, err error) {
 	hash := sha256.Sum256(raw)
 	rawHash := hex.EncodeToString(hash[:])
 	sourceMessageID := d.sourceType + "-" + rawHash
@@ -492,6 +493,11 @@ func (d *directorySaver) save(ctx context.Context, filename string, raw []byte, 
 	if ok && d.pending[filename] == "" && !repair {
 		if err := d.st.AddMessageLabels(ctx, messageID, labelIDs); err != nil {
 			return fatal("add directory label to existing message", err)
+		}
+		if draft {
+			if err := d.st.MarkMessageUnsentContext(ctx, d.sourceID, sourceMessageID); err != nil {
+				return fatal("mark archived draft", err)
+			}
 		}
 		return directorySkipped, nil, nil
 	}
@@ -530,6 +536,9 @@ func (d *directorySaver) save(ctx context.Context, filename string, raw []byte, 
 		}
 	} else {
 		fileErr = d.ingest(ctx, d.st, d.sourceID, d.opts.Identifier, d.opts.AttachmentsDir, labelIDs, sourceMessageID, rawHash, raw, time.Time{}, d.log)
+	}
+	if draft {
+		fileErr = errors.Join(fileErr, d.st.MarkMessageUnsentContext(ctx, d.sourceID, sourceMessageID))
 	}
 	if fileErr != nil {
 		return outcome, fileErr, nil

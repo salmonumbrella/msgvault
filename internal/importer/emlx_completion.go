@@ -37,7 +37,7 @@ func defaultEmlxImportIO(opts EmlxImportOptions) emlxImportIO {
 			target, hash string, raw []byte, date time.Time, log *slog.Logger,
 		) error {
 			return ingestRawMessageWithCompletion(ctx, st, sid, identifier, dest, labels, target, hash,
-				raw, date, log, opts.RemoteImages, "", true, false, opts.RelayedSenders)
+				raw, date, log, opts.RemoteImages, mailMetadata{}, true, false, opts.RelayedSenders)
 		}
 	}
 	raw := func(ctx context.Context, st *store.Store, id int64) ([]byte, error) {
@@ -448,6 +448,12 @@ func (r *emlxOccurrenceImporter) importCold(
 		return out, err
 	}
 	out.unresolved = emlx.CountPlaceholders(c.merged.Raw)
+	markDraft := func() error {
+		if !c.msg.IsDraft() {
+			return nil
+		}
+		return r.st.MarkMessageUnsentContext(ctx, r.sourceID, c.targetID)
+	}
 	if r.needsIngest(v, c) {
 		intent := &emlxIntent{Occurrence: v.id, Parts: c.merged.SourceParts, Raw: emlxRawDigest(c.merged.Raw)}
 		// Before the write lands, the receipt only claims parts already credited
@@ -460,7 +466,7 @@ func (r *emlxOccurrenceImporter) importCold(
 		}
 		completed, err := r.ingestTarget(ctx, chunk, c.targetID, c.target, c.merged.Raw, c.fallbackDate,
 			intent, &writer)
-		if err != nil {
+		if err := errors.Join(err, markDraft()); err != nil {
 			return out, err
 		}
 		out.kind = emlxOutcomeAdded
@@ -469,6 +475,9 @@ func (r *emlxOccurrenceImporter) importCold(
 		}
 		out.restored = int64(c.merged.ChangedParts)
 		return out, r.publishReceipt(ctx, v, c, completed)
+	}
+	if err := markDraft(); err != nil {
+		return out, err
 	}
 	out.kind = emlxOutcomeSkipped
 	if c.recovered {
@@ -510,7 +519,7 @@ func (r *emlxOccurrenceImporter) saveNew(ctx context.Context, chunk *emlxChunk, 
 		if err != nil {
 			break
 		}
-		data, err := prepareMailSnapshot(ctx, r.st, r.sourceID, r.opts.Identifier, r.opts.AttachmentsDir, []int64{chunk.labelID}, c.targetID, c.msg.SourceHash, c.merged.Raw, c.fallbackDate, nil, "", r.opts.RelayedSenders)
+		data, err := prepareMailSnapshot(ctx, r.st, r.sourceID, r.opts.Identifier, r.opts.AttachmentsDir, []int64{chunk.labelID}, c.targetID, c.msg.SourceHash, c.merged.Raw, c.fallbackDate, nil, mailMetadata{draft: c.msg.IsDraft()}, r.opts.RelayedSenders)
 		if err != nil {
 			break
 		}

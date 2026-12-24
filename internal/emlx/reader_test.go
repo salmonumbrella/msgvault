@@ -38,6 +38,8 @@ func TestParse_ValidEmlxWithPlist(t *testing.T) {
 	wantDate := time.Date(2009, 1, 1, 0, 0, 0, 0, time.UTC)
 	require.True(msg.PlistDate.Equal(wantDate), "PlistDate = %v, want %v", msg.PlistDate, wantDate)
 	require.Equal(8590195713, msg.Flags)
+	require.False(msg.IsDraft())
+	require.True((&Message{Flags: 64}).IsDraft())
 	require.Equal("imap://user@example.com/INBOX", msg.OrigMailbox)
 }
 

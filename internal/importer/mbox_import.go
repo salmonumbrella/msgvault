@@ -950,30 +950,30 @@ func ingestRawEmail(
 
 func mboxMessageIngester(images *remoteimage.Fetcher, groupFallback string, rules []mime.RelayedSenderRule) func(context.Context, *store.Store, int64, string, string, []int64, string, string, *mbox.Message, *slog.Logger) error {
 	return func(ctx context.Context, st *store.Store, sourceID int64, identifier, attachmentsDir string, labelIDs []int64, sourceMsgID, rawHash string, msg *mbox.Message, log *slog.Logger) error {
-		identifier, threadID, fallbackDate := mboxMessageFields(msg, identifier, groupFallback)
+		identifier, meta, fallbackDate := mboxMessageFields(msg, identifier, groupFallback)
 		return ingestRawMessageWithCompletion(
 			ctx, st, sourceID, identifier, attachmentsDir,
 			labelIDs, sourceMsgID, rawHash,
-			msg.Raw, fallbackDate, log, images, threadID, true, true, rules,
+			msg.Raw, fallbackDate, log, images, meta, true, true, rules,
 		)
 	}
 }
 
-func mboxMessageFields(msg *mbox.Message, identifier, groupFallback string) (string, string, time.Time) {
-	threadID := ""
+func mboxMessageFields(msg *mbox.Message, identifier, groupFallback string) (string, mailMetadata, time.Time) {
+	meta := mailMetadata{draft: slices.Contains(mime.ParseGmailLabels(msg.Raw), "Drafts")}
 	if groupFallback != "" {
 		metadata := mime.ParseGoogleGroupsHeaders(msg.Raw, groupFallback)
 		if metadata.ThreadID != "" {
 			hash := sha256.Sum256([]byte(metadata.Group + "\x00" + metadata.ThreadID))
-			threadID = "google-groups:" + hex.EncodeToString(hash[:])
+			meta.threadID = "google-groups:" + hex.EncodeToString(hash[:])
 		}
 		identifier = ""
 	}
 	fallbackDate, _ := parseFromLineDate(msg.FromLine)
-	return identifier, threadID, fallbackDate
+	return identifier, meta, fallbackDate
 }
 
 func prepareMboxMessage(ctx context.Context, st *store.Store, sourceID int64, opts MboxImportOptions, groupFallback string, labelIDs []int64, sourceMsgID, rawHash string, msg *mbox.Message, log *slog.Logger) (*store.MessagePersistData, error) {
-	identifier, threadID, fallbackDate := mboxMessageFields(msg, opts.Identifier, groupFallback)
-	return prepareMailSnapshot(ctx, st, sourceID, identifier, opts.AttachmentsDir, labelIDs, sourceMsgID, rawHash, msg.Raw, fallbackDate, log, threadID, opts.RelayedSenders)
+	identifier, meta, fallbackDate := mboxMessageFields(msg, opts.Identifier, groupFallback)
+	return prepareMailSnapshot(ctx, st, sourceID, identifier, opts.AttachmentsDir, labelIDs, sourceMsgID, rawHash, msg.Raw, fallbackDate, log, meta, opts.RelayedSenders)
 }

@@ -22,21 +22,6 @@ import (
 	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
-func batchMboxFile(t *testing.T, messages ...[]byte) string {
-	t.Helper()
-	var buf strings.Builder
-	for _, raw := range messages {
-		buf.WriteString("From me@example.com Mon Jan 1 12:00:00 2024\n")
-		buf.Write(raw)
-		if raw[len(raw)-1] != '\n' {
-			buf.WriteByte('\n')
-		}
-	}
-	path := filepath.Join(t.TempDir(), "mail.mbox")
-	require.NoError(t, os.WriteFile(path, []byte(buf.String()), 0o600))
-	return path
-}
-
 func countMailCommits(t *testing.T, st *store.Store) func() (int, int) {
 	t.Helper()
 	st.DB().SetMaxOpenConns(1)
@@ -96,12 +81,12 @@ func TestImportMboxBatchCommit(t *testing.T) {
 func TestImportMboxBatchMatchesIndividual(t *testing.T) {
 	path := batchMboxFile(t,
 		email.NewMessage().From("me@example.com").To("bob@example.com").Cc("carol@example.com").Date("").
-			Header("Message-ID", "<one@example.com>").Header("X-GM-THRID", "123").Header("X-Gmail-Labels", "Inbox, Blue").
+			Header("Message-ID", "<one@example.com>").Header("X-GM-THRID", "123").Header("X-Gmail-Labels", "Inbox, Blue, Drafts").
 			Body("needle").WithAttachment("hello.txt", "text/plain", []byte("hello")).WithAttachment("empty.txt", "text/plain", []byte{}).Bytes(),
 		email.NewMessage().From("Alice <relay@example.com>").Header("X-Author", "alice").Header("X-GM-THRID", "123").
-			Header("In-Reply-To", "<one@example.com>").Body("reply").Bytes(),
+			Header("In-Reply-To", "<one@example.com>").Header("X-Gmail-Labels", "Sent").Body("reply").Bytes(),
 		[]byte("From: bob@example.com\nSubject: Broken\nContent-Type: multipart/mixed; boundary=absent\n\nno parts\n"))
-	opts := MboxImportOptions{SourceType: "mbox", Identifier: "me@example.com", RelayedSenders: []mime.RelayedSenderRule{{Address: "relay@example.com", Header: "X-Author", IdentifierType: "example"}}}
+	opts := MboxImportOptions{SourceType: "mbox", Identifier: "me@example.com", Labels: []string{"Drafts"}, RelayedSenders: []mime.RelayedSenderRule{{Address: "relay@example.com", Header: "X-Author", IdentifierType: "example"}}}
 	type archive struct {
 		Messages map[string]*store.APIMessage
 		Metadata map[string]store.MessageMetadataRecord
@@ -114,6 +99,9 @@ func TestImportMboxBatchMatchesIndividual(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, int64(3), summary.MessagesAdded)
 		require.Zero(t, summary.Errors)
+		var unsent int
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT count(*) FROM messages WHERE is_sent IS FALSE").Scan(&unsent))
+		assert.Equal(t, 1, unsent)
 		records, err := st.SourceMessageMetadata(t.Context(), summary.SourceID)
 		require.NoError(t, err)
 		require.Len(t, records, 3)

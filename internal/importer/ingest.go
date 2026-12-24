@@ -50,7 +50,7 @@ func rawMessageIngester(images *remoteimage.Fetcher, rules []mime.RelayedSenderR
 
 func strictRawMessageIngester(images *remoteimage.Fetcher, rules []mime.RelayedSenderRule) rawMessageIngestFunc {
 	return func(ctx context.Context, st *store.Store, sourceID int64, identifier, attachmentsDir string, labelIDs []int64, sourceMsgID, rawHash string, raw []byte, fallbackDate time.Time, log *slog.Logger) error {
-		return ingestRawMessageWithCompletion(ctx, st, sourceID, identifier, attachmentsDir, labelIDs, sourceMsgID, rawHash, raw, fallbackDate, log, images, "", true, true, rules)
+		return ingestRawMessageWithCompletion(ctx, st, sourceID, identifier, attachmentsDir, labelIDs, sourceMsgID, rawHash, raw, fallbackDate, log, images, mailMetadata{}, true, true, rules)
 	}
 }
 
@@ -124,7 +124,12 @@ func ingestRawMessage(
 	log *slog.Logger, images *remoteimage.Fetcher, threadID string, rules []mime.RelayedSenderRule,
 ) error {
 	return ingestRawMessageWithCompletion(ctx, st, sourceID, identifier, attachmentsDir, labelIDs,
-		sourceMsgID, rawHash, raw, fallbackDate, log, images, threadID, false, false, rules)
+		sourceMsgID, rawHash, raw, fallbackDate, log, images, mailMetadata{threadID: threadID}, false, false, rules)
+}
+
+type mailMetadata struct {
+	threadID string
+	draft    bool
 }
 
 // ingestRawMessageWithCompletion reports, when strict, attachment storage and
@@ -136,9 +141,9 @@ func ingestRawMessage(
 func ingestRawMessageWithCompletion(ctx context.Context, st *store.Store,
 	sourceID int64, identifier, attachmentsDir string, labelIDs []int64,
 	sourceMsgID, rawHash string, raw []byte, fallbackDate time.Time,
-	log *slog.Logger, images *remoteimage.Fetcher, threadID string, strict, requireImages bool, rules []mime.RelayedSenderRule,
+	log *slog.Logger, images *remoteimage.Fetcher, meta mailMetadata, strict, requireImages bool, rules []mime.RelayedSenderRule,
 ) error {
-	parsed, data, err := prepareRawMessage(ctx, st, sourceID, identifier, labelIDs, sourceMsgID, rawHash, raw, fallbackDate, log, threadID, strict, rules)
+	parsed, data, err := prepareRawMessage(ctx, st, sourceID, identifier, labelIDs, sourceMsgID, rawHash, raw, fallbackDate, log, meta, strict, rules)
 	if err != nil {
 		return err
 	}
@@ -152,7 +157,7 @@ func ingestRawMessageWithCompletion(ctx context.Context, st *store.Store,
 func prepareRawMessage(ctx context.Context, st *store.Store,
 	sourceID int64, identifier string, labelIDs []int64,
 	sourceMsgID, rawHash string, raw []byte, fallbackDate time.Time,
-	log *slog.Logger, threadID string, strict bool, rules []mime.RelayedSenderRule,
+	log *slog.Logger, meta mailMetadata, strict bool, rules []mime.RelayedSenderRule,
 ) (*mime.Message, *store.MessagePersistData, error) {
 	parsed, parseErr := mime.ParseWithRecovery(raw, "(MIME parse error)")
 	parsed.OmitNULIdentities()
@@ -204,6 +209,7 @@ func prepareRawMessage(ctx context.Context, st *store.Store,
 
 	isFromMe := isOwnerAuthored(parsed, identifier)
 
+	threadID := meta.threadID
 	if threadID == "" {
 		threadID = threadKey(parsed, rawHash)
 	}
@@ -263,6 +269,10 @@ func prepareRawMessage(ctx context.Context, st *store.Store,
 		SizeEstimate:    int64(len(raw)),
 		HasAttachments:  hasAttachments,
 		AttachmentCount: attachmentCount,
+	}
+
+	if meta.draft {
+		rec.IsSent = sql.NullBool{Valid: true, Bool: false}
 	}
 
 	// Build recipient sets
@@ -534,8 +544,8 @@ const (
 
 // prepareMailSnapshot stages the files and includes all local completion
 // writes in the message transaction. Only use it for new mail without downloads.
-func prepareMailSnapshot(ctx context.Context, st *store.Store, sourceID int64, identifier, attachmentsDir string, labelIDs []int64, sourceMsgID, rawHash string, raw []byte, fallbackDate time.Time, log *slog.Logger, threadID string, rules []mime.RelayedSenderRule) (*store.MessagePersistData, error) {
-	parsed, data, err := prepareRawMessage(ctx, st, sourceID, identifier, labelIDs, sourceMsgID, rawHash, raw, fallbackDate, log, threadID, true, rules)
+func prepareMailSnapshot(ctx context.Context, st *store.Store, sourceID int64, identifier, attachmentsDir string, labelIDs []int64, sourceMsgID, rawHash string, raw []byte, fallbackDate time.Time, log *slog.Logger, meta mailMetadata, rules []mime.RelayedSenderRule) (*store.MessagePersistData, error) {
+	parsed, data, err := prepareRawMessage(ctx, st, sourceID, identifier, labelIDs, sourceMsgID, rawHash, raw, fallbackDate, log, meta, true, rules)
 	if err != nil {
 		return nil, err
 	}

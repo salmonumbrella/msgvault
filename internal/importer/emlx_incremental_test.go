@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/emlx"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/email"
 )
@@ -162,4 +163,58 @@ func TestImportEmlxSkipsFileWithoutContent(t *testing.T) {
 	var messages int
 	r.NoError(st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM messages`).Scan(&messages))
 	a.Equal(1, messages)
+}
+
+func TestImportEmlxDraftReceiptUpgrade(t *testing.T) {
+	r := require.New(t)
+	st, tmp := openTestStore(t)
+	root := filepath.Join(tmp, "Mail")
+	dir := filepath.Join(root, "DRAFT.mbox", "Messages")
+	r.NoError(os.MkdirAll(dir, 0700))
+	write := func(i, flags int) {
+		t.Helper()
+		raw := email.NewMessage().From("me@example.com").Subject(fmt.Sprintf("message %d", i)).Body("Hello").Bytes()
+		data := fmt.Sprintf("%d\n%s<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>flags</key><integer>%d</integer></dict></plist>", len(raw), raw, flags)
+		r.NoError(os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.emlx", i+1)), []byte(data), 0600))
+	}
+	write(0, 65)
+	write(1, 1)
+	opts := EmlxImportOptions{Identifier: "me@example.com"}
+	first, err := ImportEmlxDir(t.Context(), st, root, opts)
+	r.NoError(err)
+	r.Equal(int64(2), first.MessagesAdded)
+	checkDraft := func() {
+		t.Helper()
+		var subjects string
+		r.NoError(st.DB().QueryRowContext(t.Context(), `SELECT group_concat(subject) FROM messages WHERE is_sent=FALSE`).Scan(&subjects))
+		assert.Equal(t, "message 0", subjects)
+	}
+	checkDraft()
+	_, err = st.DB().ExecContext(t.Context(), `UPDATE messages SET is_sent=TRUE`)
+	r.NoError(err)
+	fingerprint, eligible, err := emlx.Fingerprint(t.Context(), filepath.Join(dir, "1.emlx"))
+	r.NoError(err)
+	r.True(eligible)
+	old := emlxDigest(fmt.Sprintf("1:%s:DRAFT:%d", fingerprint, defaultMaxEmlxBytes))
+	res, err := st.DB().ExecContext(t.Context(), `UPDATE source_import_items SET checksum=json_set(checksum,'$.signature',?)
+		WHERE provider='emlx-occurrence' AND name LIKE '%/1.emlx'`, old)
+	r.NoError(err)
+	n, err := res.RowsAffected()
+	r.NoError(err)
+	r.Equal(int64(1), n)
+	var ingests int
+	_, err = importEmlxDir(t.Context(), st, root, opts, countIngests(opts, &ingests))
+	r.NoError(err)
+	assert.Zero(t, ingests)
+	checkDraft()
+
+	// A lone new file goes through importCold.
+	write(2, 64)
+	single, err := ImportEmlxDir(t.Context(), st, root, opts)
+	r.NoError(err)
+	r.Equal(int64(1), single.MessagesAdded)
+	assert.Equal(t, int64(2), single.FilesUnchanged)
+	var unsent bool
+	r.NoError(st.DB().QueryRowContext(t.Context(), "SELECT is_sent IS FALSE FROM messages WHERE subject='message 2'").Scan(&unsent))
+	assert.True(t, unsent)
 }
