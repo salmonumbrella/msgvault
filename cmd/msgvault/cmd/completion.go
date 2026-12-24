@@ -20,6 +20,10 @@ Bash:
   macOS with Homebrew (for the built-in Bash 3.2; if you use Homebrew's Bash,
   install bash-completion@2 instead):
 
+  If you have no ~/.bash_profile, use ~/.bash_login in these commands if it
+  exists, or else ~/.profile if that exists. Creating ~/.bash_profile would stop
+  Bash from reading them.
+
     brew install bash-completion
     echo ". $(brew --prefix)/etc/profile.d/bash_completion.sh" >> ~/.bash_profile
     msgvault completion bash > ~/.msgvault-completion.bash
@@ -29,6 +33,7 @@ Bash:
   Linux (install bash-completion with your package manager first):
 
     msgvault completion bash > ~/.msgvault-completion.bash
+    echo '. /etc/profile.d/bash_completion.sh' >> ~/.bashrc
     echo '. ~/.msgvault-completion.bash' >> ~/.bashrc
     . ~/.bashrc
 
