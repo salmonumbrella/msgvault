@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -37,12 +37,26 @@ linked transcripts, open loops, briefs, and daily notes.
   from `with` or `around`), `date`, `from` + `to` (max 31 days), `days`
   (1–31, default 2), `with`, `around` (`msg:<id>`, `conv:<id>`,
   `evt:<id>[@occurrence]`, `YYYY-MM-DD`, or RFC3339), `before`/`after` (0–50,
-  default 5), and `format` (`json` default, or `markdown`).
+  default 5), `conversation` (a positive ID), and `format` (`json` default, or
+  `markdown`).
+- **Narrowing `around`**: `with` keeps entries involving that person, but not a
+  cancelled or source-deleted event with no live copy, even if they were invited.
+  `conversation` returns only that conversation's messages, one entry each. Each
+  entry names the people on that message, not necessarily its sender; open the
+  message to see who sent it. An unknown conversation ID returns no entries and no
+  error, and so does a chat the timeline doesn't index, such as a large quiet room
+  or one set to [`cold`](configuration.md#conversation-archive-tiers). You can use
+  both parameters. If they leave out what `around` names, it gets no entry, but
+  `anchor` still gives its reference and time.
+  Items at the anchor's exact time don't count toward `before` or `after`; besides
+  the anchor's own entry, at most 50 conversations or messages at that time are
+  returned, and `truncated` is set when there are more. `conversation`
+  without `around` returns `400`.
 - **Ambiguity**: when `with` matches multiple saved people or participants, the
   endpoint returns `409 Conflict` (`ambiguous_reference`) with bounded
   `candidates`.
 - **Authorization**: delegated agent tokens require `message.read` on granted
-  sources, cannot use `with` / relationship mode or incoming-sender-restricted
+  sources, cannot use `with` (alone or with `around`) or incoming-sender-restricted
   grants, and omit calendar meetings, upcoming events, `evt:` anchors, and
   `get_meeting_record` open targets unless the grant also holds
   `calendar.event.read`.
@@ -235,7 +249,9 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.138.0**.
+it is separate from the binary release version. The current schema is **5.143.0**.
+
+Schema 5.143.0 lets `GET /api/v1/timeline` narrow `around` with `with` or the new `conversation` parameter. See [Timeline](#timeline).
 
 Schema 5.138.0 returns `carddav_resource_ambiguous` with HTTP 409 when a person has more than one card in the address book you publish to.
 

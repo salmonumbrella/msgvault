@@ -37,19 +37,23 @@ func newTimelineCommand() *cobra.Command {
 		Short:   "Read activity by day, person, or anchor",
 		Long:    "Read a bounded timeline of archived messages, meetings, loops, and notes.\nUse an entry's open targets to read its details.",
 		Args:    cobra.NoArgs,
-		Example: "  msgvault timeline\n  msgvault timeline --with person:7\n  msgvault timeline --around msg:42 --before 5 --after 5\n  msgvault timeline --json",
+		Example: "  msgvault timeline\n  msgvault timeline --with person:7\n  msgvault timeline --around msg:42 --conversation 7 --before 5 --after 5\n  msgvault timeline --json",
 	}
 	flags := command.Flags()
 	flags.StringVar(&req.Date, "date", "", "One local date (YYYY-MM-DD)")
 	flags.StringVar(&req.From, "from", "", "First local date, inclusive; requires --to")
 	flags.StringVar(&req.To, "to", "", "Last local date, inclusive; requires --from")
 	flags.IntVar(&req.Days, "days", 0, "Days ending today (1-31); defaults to two without other date bounds")
-	flags.StringVar(&req.With, "with", "", "Person, participant, email, or exact display name reference")
-	flags.StringVar(&req.Around, "around", "", "Message, conversation, event, date, or RFC3339 datetime reference")
-	flags.IntVar(&req.Before, "before", timeline.DefaultNeighbors, "Anchor neighbors before the target (0-50)")
-	flags.IntVar(&req.After, "after", timeline.DefaultNeighbors, "Anchor neighbors after the target (0-50)")
+	flags.StringVar(&req.With, "with", "", "person:ID, participant:ID, email, or name; with --around, keep only their entries")
+	flags.StringVar(&req.Around, "around", "", "Look around msg:ID, conv:ID, evt:ID, a date, or an RFC3339 time")
+	flags.Int64Var(&req.Conversation, "conversation", 0, "With --around, show only the messages in this conversation ID")
+	flags.IntVar(&req.Before, "before", timeline.DefaultNeighbors, "Neighbors before the anchor (0-50)")
+	flags.IntVar(&req.After, "after", timeline.DefaultNeighbors, "Neighbors after the anchor (0-50)")
 	flags.BoolVar(&jsonOutput, flagJSON, false, "Output compact JSON instead of Markdown")
 	command.RunE = func(cmd *cobra.Command, _ []string) error {
+		if cmd.Flags().Changed("conversation") && req.Conversation <= 0 {
+			return errors.New("--conversation must be a positive integer")
+		}
 		if cmd.Flags().Changed("days") && req.Days == 0 {
 			return errors.New("--days must be between 1 and 31")
 		}

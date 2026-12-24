@@ -1150,7 +1150,7 @@ func TestTimelineDayRelationshipAnchorAndCalendarPermission(t *testing.T) {
 		require, assert := require.New(t), assert.New(t)
 		calSrc, err := f.Store.GetOrCreateSource("gcal", "owner@example.test")
 		require.NoError(err)
-		cancelStart := time.Date(2026, 10, 22, 16, 0, 0, 0, time.UTC)
+		cancelStart := time.Date(2026, 10, 22, 16, 15, 0, 0, time.UTC)
 		rawCancel := fmt.Sprintf(`{"id":"evt-cancelled-anchor","status":"cancelled","start":{"dateTime":%q,"timeZone":"UTC"},"end":{"dateTime":%q,"timeZone":"UTC"}}`,
 			cancelStart.Format(time.RFC3339), cancelStart.Add(30*time.Minute).Format(time.RFC3339))
 		cancelID, err := f.Store.PersistMessage(&store.MessagePersistData{
@@ -1184,6 +1184,7 @@ func TestTimelineDayRelationshipAnchorAndCalendarPermission(t *testing.T) {
 		require.Len(tl.History, 2)
 		require.NotNil(tl.History[0].Note)
 		require.NotNil(tl.History[1].Meeting)
+		assert.True(tl.History[1].Anchor)
 		assert.Equal("cancelled", tl.History[1].Meeting.Status)
 		md := timeline.Markdown(tl)
 		assert.Contains(md, "[meeting cancelled] Cancelled Sync")
@@ -1205,10 +1206,11 @@ func TestTimelineDayRelationshipAnchorAndCalendarPermission(t *testing.T) {
 			Clock:    func() time.Time { return time.Date(2026, 10, 22, 18, 0, 0, 0, time.UTC) },
 		}
 
-		_, err = timeline.Build(t.Context(), freshSrc, timeline.Request{
+		req := timeline.Request{
 			Around: "msg:" + strconv.FormatInt(msgID, 10),
 			Scope:  timeline.Scope{Owner: true, AllowCalendar: true},
-		})
+		}
+		_, err = timeline.Build(t.Context(), freshSrc, req)
 		require.ErrorIs(err, timeline.ErrActivityRebuildRequired)
 
 		_, err = timeline.Build(t.Context(), freshSrc, timeline.Request{
@@ -1803,7 +1805,7 @@ func TestTimelineMeetingCopies(t *testing.T) {
 			assert.Equal(t, []int64{id}, entries[0].Meeting.LinkedTranscriptIDs)
 		}
 	}
-	for _, req := range []timeline.Request{{Date: "2026-10-22"}, {With: "grace@example.test"}, {Around: copyStart.Format(time.RFC3339)}, {Around: first}, {Around: second}} {
+	for _, req := range []timeline.Request{{Date: "2026-10-22"}, {With: "grace@example.test"}, {Around: copyStart.Format(time.RFC3339)}, {Around: first}, {Around: second}, {Around: second, With: "grace@example.test"}} {
 		req.Scope = timeline.Scope{Owner: true, AllowCalendar: true}
 		tl, err := timeline.Build(t.Context(), src, req)
 		require.NoError(t, err)
@@ -2002,8 +2004,11 @@ func TestTimelineMeetingCopiesScope(t *testing.T) {
 	// A cancelled anchor cannot be replaced by a live copy outside the grant.
 	around, err := timeline.Build(ctx, src, timeline.Request{Around: cancelled, BeforeSet: true, AfterSet: true, Scope: scope})
 	require.NoError(t, err)
-	require.Len(t, around.History, 1)
+	// Zero neighbors still includes the other visible meeting at this instant.
+	require.Len(t, around.History, 2)
+	assert.True(t, around.History[0].Anchor)
 	assert.Equal(t, cancelled, around.History[0].Ref)
+	check(around.History[1:])
 	_, err = timeline.Build(ctx, src, timeline.Request{Around: hidden, Scope: scope})
 	require.ErrorIs(t, err, timeline.ErrUnknownReference)
 	_, err = timeline.Build(ctx, src, timeline.Request{With: "grace@example.test", Scope: scope})
@@ -2045,4 +2050,144 @@ func TestTimelineMeetingCopiesMoved(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, tl.Days[0].Meetings, 1)
 	assert.Equal(t, copyStart, tl.Days[0].Meetings[0].Meeting.Start)
+}
+
+func TestTimelineAnchorInstant(t *testing.T) {
+	f := storetest.New(t)
+	insert := func(i int, at time.Time) string {
+		t.Helper()
+		key := fmt.Sprintf("instant-%d", i)
+		conv, err := f.Store.EnsureConversation(t.Context(), f.Source.ID, key, key)
+		require.NoError(t, err)
+		id := storetest.NewMessage(f.Source.ID, conv).WithSourceMessageID(key).WithSubject(key).WithSentAt(at).Create(t, f.Store)
+		return fmt.Sprintf("msg:%d", id)
+	}
+	var refs []string
+	for i, minutes := range []int{-5, -4, -3, -2, -1, 0, 0, 0, 1, 2, 3, 4, 5} {
+		refs = append(refs, insert(i, copyStart.Add(time.Duration(minutes)*time.Minute)))
+	}
+	src := copySources(t, f)
+	req := timeline.Request{Scope: timeline.Scope{Owner: true}}
+	for _, around := range []string{refs[6], copyStart.Format(time.RFC3339)} {
+		req.Around = around
+		tl, err := timeline.Build(t.Context(), src, req)
+		require.NoError(t, err)
+		var got []string
+		for _, e := range tl.History {
+			got = append(got, e.AnchorRef)
+			assert.Equal(t, e.AnchorRef == around, e.Anchor)
+		}
+		assert.ElementsMatch(t, refs, got)
+		assert.False(t, tl.Truncated)
+	}
+	addCalendarCopy(t, f, "work@example.test", "sync", "confirmed", copyStart, "")
+	addTranscript(t, f, "{}")
+	req.BeforeSet, req.AfterSet = true, true
+	tl, err := timeline.Build(t.Context(), copySources(t, f), req)
+	require.NoError(t, err)
+	require.Len(t, tl.History, 5)
+	for _, e := range tl.History {
+		assert.True(t, e.Time.Equal(copyStart))
+	}
+	for i := range timeline.MaxAnchorNeighbors - 2 {
+		insert(13+i, copyStart)
+	}
+	tl, err = timeline.Build(t.Context(), copySources(t, f), req)
+	require.NoError(t, err)
+	assert.True(t, tl.Truncated)
+	assert.Len(t, tl.History, timeline.MaxAnchorNeighbors+2)
+}
+
+func TestTimelineAnchorFilters(t *testing.T) {
+	f, _, person, first, second, event := seedTimelineArchive(t)
+	msg, err := f.Store.GetTimelineMessageContext(t.Context(), first)
+	require.NoError(t, err)
+	grace := f.EnsureParticipant("grace@example.test", "Grace", "example.test")
+	tr := addTranscript(t, f, "{}")
+	require.NoError(t, f.Store.ReplaceMessageRecipients(tr, "to", []int64{grace}, nil))
+	meeting := addCalendarCopy(t, f, "work@example.test", "sync", "confirmed", copyStart, "")
+	warning := addCalendarCopy(t, f, "work@example.test", "hourly", "confirmed", copyStart, `,"recurrence":["RRULE:FREQ=HOURLY"]`)
+	add := func(key, thread string, at time.Time) string {
+		t.Helper()
+		id := f.PersistEmail(storetest.EmailSpec{Thread: thread, Subject: key, From: "grace@example.test", SentAt: at})
+		return fmt.Sprintf("msg:%d", id)
+	}
+	distant := add("distant", "conv-budget", copyStart.AddDate(0, 0, -40))
+	middle := add("middle", "conv-budget", copyStart.Add(time.Minute))
+	for i := range 4 {
+		key := fmt.Sprintf("busy-%d", i)
+		add(key, key, copyStart.Add(time.Duration(i+2)*time.Minute))
+	}
+	src := copySources(t, f)
+	firstRef, secondRef := fmt.Sprintf("msg:%d", first), fmt.Sprintf("msg:%d", second)
+	req := timeline.Request{Around: firstRef, Scope: timeline.Scope{Owner: true}, With: fmt.Sprintf("person:%d", person)}
+	build := func() []timeline.Entry {
+		t.Helper()
+		tl, err := timeline.Build(t.Context(), src, req)
+		require.NoError(t, err)
+		assert.Equal(t, timeline.ModeAnchor, tl.Mode)
+		require.NotNil(t, tl.Anchor)
+		assert.Equal(t, req.Around, tl.Anchor.Ref)
+		return tl.History
+	}
+	saved := build()
+	require.Len(t, saved, 4)
+	assert.NotNil(t, saved[0].Note)
+	assert.True(t, saved[1].Anchor)
+	assert.Equal(t, secondRef, saved[2].AnchorRef)
+	assert.Equal(t, event, saved[3].Ref)
+	req.With = "grace@example.test"
+	unsaved := build()
+	var refs []string
+	for _, e := range unsaved {
+		assert.Nil(t, e.Note)
+		refs = append(refs, e.Ref)
+	}
+	assert.Contains(t, refs, meeting)
+	assert.Contains(t, refs, fmt.Sprintf("msg:%d", tr))
+	assert.NotContains(t, refs, event)
+	assert.NotContains(t, refs, firstRef)
+	req.With = "Alice"
+	_, err = timeline.Build(t.Context(), src, req)
+	var ambiguous *timeline.ErrAmbiguousReference
+	require.ErrorAs(t, err, &ambiguous)
+	assert.Len(t, ambiguous.Candidates, 2)
+
+	req.Conversation = msg.ConversationID
+	req.With = ""
+	for _, around := range []string{firstRef, event, fmt.Sprintf("msg:%d", tr)} {
+		req.Around = around
+		var messages []string
+		for _, e := range build() {
+			assert.Equal(t, around == e.Ref, e.Anchor)
+			require.NotNil(t, e.Message)
+			messages = append(messages, e.Ref)
+		}
+		assert.Equal(t, []string{distant, firstRef, middle, secondRef}, messages)
+	}
+	req.With = "grace@example.test"
+	both := build()
+	require.Len(t, both, 2)
+	assert.Equal(t, distant, both[0].Ref)
+	assert.Equal(t, middle, both[1].Ref)
+
+	req = timeline.Request{Around: firstRef, Scope: timeline.Scope{Owner: true}, With: "grace@example.test"}
+	tl, err := timeline.Build(t.Context(), src, req)
+	require.NoError(t, err)
+	require.Len(t, tl.CalendarWarnings, 1)
+	assert.Equal(t, warning, tl.CalendarWarnings[0].Ref)
+
+	req.Around = event
+	req.With = fmt.Sprintf("person:%d", person)
+	tl, err = timeline.Build(t.Context(), src, req)
+	require.NoError(t, err)
+	assert.Empty(t, tl.CalendarWarnings)
+
+	for _, invalid := range []timeline.Request{
+		{Conversation: 1}, {With: "Alice", Conversation: 1}, {Mode: timeline.ModeDay, Around: firstRef, Conversation: 1},
+		{Mode: timeline.ModeRelationship, With: "Alice", Around: firstRef}, {Around: firstRef, Conversation: -1},
+	} {
+		_, err = timeline.Build(t.Context(), src, invalid)
+		assert.ErrorIs(t, err, timeline.ErrInvalidRequest)
+	}
 }

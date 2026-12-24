@@ -244,11 +244,11 @@ type TimelineTranscriptQuery struct {
 	FromDate              string
 	ToDate                string
 	OccurredAfter         *time.Time
-	OccurredAfterID       int64
 	OccurredAfterOrEqual  bool
 	OccurredBefore        *time.Time
-	OccurredBeforeID      int64
 	OccurredBeforeOrEqual bool
+	PersonID              int64
+	ParticipantID         int64
 	ExcludeIDs            []int64
 	Descending            bool
 	Limit                 int
@@ -291,6 +291,14 @@ func (s *Store) ListTimelineTranscriptsContext(
 		FullActivityEventWhere("ae"),
 	}
 	args := []any{messageTypeCalendarEvent}
+	if q.PersonID > 0 || q.ParticipantID > 0 {
+		pred, memberArgs, err := s.timelineMemberPredicate(ctx, q.PersonID, q.ParticipantID)
+		if err != nil {
+			return nil, false, err
+		}
+		where = append(where, pred)
+		args = append(args, memberArgs...)
+	}
 	if q.FromDate != "" && q.ToDate != "" {
 		where = append(where, "ae.local_date BETWEEN ? AND ?")
 		args = append(args, q.FromDate, q.ToDate)
@@ -303,31 +311,21 @@ func (s *Store) ListTimelineTranscriptsContext(
 	}
 	if q.OccurredAfter != nil {
 		after := q.OccurredAfter.UTC()
-		switch {
-		case q.OccurredAfterID > 0:
-			where = append(where, "(ae.occurred_at > ? OR (ae.occurred_at = ? AND ae.message_id > ?))")
-			args = append(args, after, after, q.OccurredAfterID)
-		case q.OccurredAfterOrEqual:
+		if q.OccurredAfterOrEqual {
 			where = append(where, "ae.occurred_at >= ?")
-			args = append(args, after)
-		default:
+		} else {
 			where = append(where, "ae.occurred_at > ?")
-			args = append(args, after)
 		}
+		args = append(args, after)
 	}
 	if q.OccurredBefore != nil {
 		before := q.OccurredBefore.UTC()
-		switch {
-		case q.OccurredBeforeID > 0:
-			where = append(where, "(ae.occurred_at < ? OR (ae.occurred_at = ? AND ae.message_id < ?))")
-			args = append(args, before, before, q.OccurredBeforeID)
-		case q.OccurredBeforeOrEqual:
+		if q.OccurredBeforeOrEqual {
 			where = append(where, "ae.occurred_at <= ?")
-			args = append(args, before)
-		default:
+		} else {
 			where = append(where, "ae.occurred_at < ?")
-			args = append(args, before)
 		}
+		args = append(args, before)
 	}
 	if len(q.ExcludeIDs) > 0 {
 		where = append(where, "ae.message_id NOT IN ("+placeholders(len(q.ExcludeIDs))+")")
@@ -454,21 +452,10 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		})
 	}
 
-	var memberPred string
-	var memberArgs []any
-	if q.PersonID > 0 {
-		memberPred = "EXISTS (SELECT 1 FROM activity_event_persons aep WHERE aep.message_id = ae.message_id AND aep.person_id = ?)"
-		memberArgs = []any{q.PersonID}
-	} else {
-		edges, err := s.loadComponentEdgesContext(ctx, func(ctx context.Context, query string, args ...any) (rowsScanner, error) {
-			return reader.QueryContext(ctx, query, args...) //nolint:rowserrcheck // loadComponentEdgesContext checks rows.Err
-		}, q.ParticipantID, q.ParticipantID)
-		if err != nil {
-			return result, err
-		}
-		memberPred, memberArgs = timelineParticipantPredicate(q.ParticipantID, edges)
+	memberPred, memberArgs, err := s.timelineMemberPredicate(ctx, q.PersonID, q.ParticipantID)
+	if err != nil {
+		return result, err
 	}
-
 	// 1. Person/participant-linked calendar candidates.
 	// When undated, include older completed recurring series and exceptions so
 	// historical recurring meetings are not dropped behind the default 1-year
@@ -685,52 +672,9 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		// Verify person/participant membership for any reloaded rows (masters or
 		// exceptions) that were pulled in by meetingRelatedRows outside the
 		// initial candidate cap.
-		extraIDs := make([]int64, 0)
-		seenExtra := make(map[int64]bool)
-		for _, occ := range page.Occurrences {
-			if personCalIDs[occ.MessageID] || seenExtra[occ.MessageID] {
-				continue
-			}
-			seenExtra[occ.MessageID] = true
-			extraIDs = append(extraIDs, occ.MessageID)
+		if err := s.addTimelineCalendarMembers(ctx, page.Occurrences, personCalIDs, memberPred, memberArgs); err != nil {
+			return result, err
 		}
-		if len(extraIDs) > 0 {
-			if err := func() error {
-				var checkQuery string
-				var checkArgs []any
-				if q.PersonID > 0 {
-					checkQuery = `SELECT message_id FROM activity_event_persons WHERE person_id = ? AND message_id IN (` + placeholders(len(extraIDs)) + `)`
-					checkArgs = make([]any, 0, 1+len(extraIDs))
-					checkArgs = append(checkArgs, q.PersonID)
-					for _, id := range extraIDs {
-						checkArgs = append(checkArgs, id)
-					}
-				} else {
-					checkQuery = `SELECT ae.message_id FROM activity_events ae WHERE ` + FullActivityEventWhere("ae") + ` AND ae.message_id IN (` + placeholders(len(extraIDs)) + `) AND ` + memberPred
-					checkArgs = make([]any, 0, len(extraIDs)+len(memberArgs))
-					for _, id := range extraIDs {
-						checkArgs = append(checkArgs, id)
-					}
-					checkArgs = append(checkArgs, memberArgs...)
-				}
-				rows, queryErr := reader.QueryContext(ctx, checkQuery, checkArgs...)
-				if queryErr != nil {
-					return fmt.Errorf("check person calendar membership: %w", queryErr)
-				}
-				defer func() { _ = rows.Close() }()
-				for rows.Next() {
-					var id int64
-					if scanErr := rows.Scan(&id); scanErr != nil {
-						return fmt.Errorf("scan person calendar membership: %w", scanErr)
-					}
-					personCalIDs[id] = true
-				}
-				return rows.Err()
-			}(); err != nil {
-				return result, err
-			}
-		}
-
 		seenRefs := make(map[string]bool, len(page.Occurrences))
 		for _, occ := range page.Occurrences {
 			if strings.EqualFold(occ.Status, calendarCancelledStatus) || occ.DeletedFromSource {
@@ -928,4 +872,67 @@ func personCalendarExpansionWindow(fromDate, toDate string, loc *time.Location, 
 		return endDay.AddDate(-1, 0, 0).UTC(), endDay.AddDate(0, 0, 1).Add(24 * time.Hour).UTC()
 	}
 	return now.AddDate(-1, 0, 0).UTC(), now.AddDate(0, 0, 30).UTC()
+}
+
+func (s *Store) timelineMemberPredicate(ctx context.Context, personID, participantID int64) (string, []any, error) {
+	reader := s.meetingSQLReader(ctx)
+	var memberPred string
+	var memberArgs []any
+	if personID > 0 {
+		memberPred = "EXISTS (SELECT 1 FROM activity_event_persons aep WHERE aep.message_id = ae.message_id AND aep.person_id = ?)"
+		memberArgs = []any{personID}
+	} else {
+		edges, err := s.loadComponentEdgesContext(ctx, func(ctx context.Context, query string, args ...any) (rowsScanner, error) {
+			return reader.QueryContext(ctx, query, args...) //nolint:rowserrcheck // loadComponentEdgesContext checks rows.Err
+		}, participantID, participantID)
+		if err != nil {
+			return "", nil, err
+		}
+		memberPred, memberArgs = timelineParticipantPredicate(participantID, edges)
+	}
+
+	return memberPred, memberArgs, nil
+}
+
+// TimelineCalendarMembersContext returns the occurrence message IDs involving the requested contact.
+func (s *Store) TimelineCalendarMembersContext(ctx context.Context, occs []CalendarOccurrence, personID, participantID int64) (map[int64]bool, error) {
+	pred, args, err := s.timelineMemberPredicate(ctx, personID, participantID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[int64]bool)
+	err = s.addTimelineCalendarMembers(ctx, occs, ids, pred, args)
+	return ids, err
+}
+
+func (s *Store) addTimelineCalendarMembers(ctx context.Context, occs []CalendarOccurrence, personCalIDs map[int64]bool, memberPred string, memberArgs []any) error {
+	reader := s.meetingSQLReader(ctx)
+	extraIDs := make([]int64, 0)
+	seenExtra := make(map[int64]bool)
+	for _, occ := range occs {
+		if personCalIDs[occ.MessageID] || seenExtra[occ.MessageID] {
+			continue
+		}
+		seenExtra[occ.MessageID] = true
+		extraIDs = append(extraIDs, occ.MessageID)
+	}
+	if len(extraIDs) == 0 {
+		return nil
+	}
+	query := `SELECT ae.message_id FROM activity_events ae WHERE ` + FullActivityEventWhere("ae") + ` AND ae.message_id IN (` + placeholders(len(extraIDs)) + `) AND ` + memberPred
+	args := make([]any, 0, len(extraIDs)+len(memberArgs))
+	args = appendInt64Args(args, extraIDs)
+	rows, err := reader.QueryContext(ctx, query, append(args, memberArgs...)...)
+	if err != nil {
+		return fmt.Errorf("check person calendar membership: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return fmt.Errorf("scan person calendar membership: %w", err)
+		}
+		personCalIDs[id] = true
+	}
+	return rows.Err()
 }

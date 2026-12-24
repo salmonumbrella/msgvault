@@ -128,16 +128,16 @@ func Build(ctx context.Context, src Sources, req Request) (*Timeline, error) {
 }
 
 func resolveMode(req Request) (Mode, error) {
-	if req.With != "" && req.Around != "" {
-		return "", fmt.Errorf("%w: --with and --around are mutually exclusive", ErrInvalidRequest)
+	if req.Conversation < 0 || req.Conversation > 0 && req.Around == "" {
+		return "", fmt.Errorf("%w: --conversation requires a positive ID and --around", ErrInvalidRequest)
 	}
 	mode := req.Mode
 	if mode == "" {
 		switch {
-		case req.With != "":
-			mode = ModeRelationship
 		case req.Around != "":
 			mode = ModeAnchor
+		case req.With != "":
+			mode = ModeRelationship
 		default:
 			mode = ModeDay
 		}
@@ -148,6 +148,9 @@ func resolveMode(req Request) (Mode, error) {
 			return "", fmt.Errorf("%w: mode=day cannot be combined with --with or --around", ErrInvalidRequest)
 		}
 	case ModeRelationship:
+		if req.Around != "" {
+			return "", fmt.Errorf("%w: mode=relationship cannot be combined with --around", ErrInvalidRequest)
+		}
 		if req.With == "" {
 			return "", fmt.Errorf("%w: mode=relationship requires --with", ErrInvalidRequest)
 		}
@@ -450,7 +453,7 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 			out.LoopsSkippedUnparseable = loopRes.SkippedUnparseable
 		}
 		for _, d := range dates {
-			notes, err := dailyNoteEntries(ctx, src, d, loc, out)
+			notes, err := dailyNoteEntries(ctx, src, 0, d, loc, out)
 			if err != nil {
 				return err
 			}
@@ -471,8 +474,14 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 	return nil
 }
 
-func dailyNoteEntries(ctx context.Context, src Sources, date string, loc *time.Location, out *Timeline) ([]Entry, error) {
-	notes, err := src.Store.ListDailyNoteEntriesContext(ctx, date, maxNotesPerDay+1, 0)
+func dailyNoteEntries(ctx context.Context, src Sources, personID int64, date string, loc *time.Location, out *Timeline) ([]Entry, error) {
+	var notes []store.DailyNoteEntry
+	var err error
+	if personID > 0 {
+		notes, err = src.Store.ListDailyNoteEntriesForPersonContext(ctx, personID, date, maxNotesPerDay+1, 0)
+	} else {
+		notes, err = src.Store.ListDailyNoteEntriesContext(ctx, date, maxNotesPerDay+1, 0)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -487,20 +496,21 @@ func dailyNoteEntries(ctx context.Context, src Sources, date string, loc *time.L
 	return entries, nil
 }
 
-func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.Location, now time.Time, out *Timeline) error {
+func resolvePerson(ctx context.Context, src Sources, req Request) (store.TimelinePersonCandidate, error) {
+	var empty store.TimelinePersonCandidate
 	if !req.Scope.Owner {
-		return ErrForbidden
+		return empty, ErrForbidden
 	}
 	ref, err := parsePersonRef(req.With)
 	if err != nil {
-		return err
+		return empty, err
 	}
 	candidates, err := src.Store.ResolveTimelinePersonContext(ctx, ref.kind, ref.value, 11)
 	if err != nil {
-		return err
+		return empty, err
 	}
 	if len(candidates) == 0 {
-		return ErrUnknownReference
+		return empty, ErrUnknownReference
 	}
 	if len(candidates) > 1 {
 		converted := make([]Candidate, 0, min(len(candidates), 10))
@@ -512,10 +522,18 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 				Address:       c.Address,
 			})
 		}
-		return &ErrAmbiguousReference{Candidates: converted}
+		return empty, &ErrAmbiguousReference{Candidates: converted}
 	}
 
-	target := candidates[0]
+	return candidates[0], nil
+}
+
+func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.Location, now time.Time, out *Timeline) error {
+	target, err := resolvePerson(ctx, src, req)
+	if err != nil {
+		return err
+	}
+
 	header := &PersonHeader{
 		PersonID:      target.PersonID,
 		ParticipantID: target.ParticipantID,
@@ -670,11 +688,18 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		return err
 	}
 
+	var target store.TimelinePersonCandidate
+	if req.With != "" {
+		target, err = resolvePerson(ctx, src, req)
+		if err != nil {
+			return err
+		}
+	}
 	var anchorTime time.Time
 	var anchorEntry *Entry
 	var calendarAnchor *store.CalendarOccurrence
 	var anchorKind string
-	var anchorMsgID int64
+	var anchorMsgID, anchorConversationID int64
 	switch ref.kind {
 	case "msg":
 		msg, err := src.Store.GetTimelineMessageContext(ctx, ref.id)
@@ -692,7 +717,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		}
 		anchorTime = msg.OccurredAt
 		anchorKind = "message"
-		anchorMsgID = msg.ID
+		anchorMsgID, anchorConversationID = msg.ID, msg.ConversationID
 		e := messageToEntry(msg, req.Scope, true)
 		anchorEntry = &e
 	case "conv":
@@ -721,7 +746,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		}
 		anchorTime = msg.OccurredAt
 		anchorKind = "conversation"
-		anchorMsgID = msg.ID
+		anchorMsgID, anchorConversationID = msg.ID, msg.ConversationID
 		e := messageToEntry(msg, req.Scope, true)
 		anchorEntry = &e
 	case "evt":
@@ -760,6 +785,23 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		anchorTime = ref.at
 		anchorKind = ref.kind
 	}
+	// The reference still positions the window when its row is filtered out.
+	if req.Conversation > 0 && anchorConversationID != req.Conversation {
+		anchorEntry, calendarAnchor = nil, nil
+	}
+	if req.With != "" && anchorEntry != nil {
+		id := anchorMsgID
+		if calendarAnchor != nil {
+			id = calendarAnchor.MessageID
+		}
+		members, err := src.Store.TimelineCalendarMembersContext(ctx, []store.CalendarOccurrence{{MessageID: id}}, target.PersonID, target.ParticipantID)
+		if err != nil {
+			return err
+		}
+		if !members[id] {
+			anchorEntry, calendarAnchor = nil, nil
+		}
+	}
 	if anchorTime.IsZero() {
 		anchorTime = now
 	}
@@ -774,63 +816,63 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 	afterFromDate := anchorCivil.AddDate(0, 0, -1).Format(time.DateOnly)
 
 	entries := make([]Entry, 0, before+after+1)
-	var prevBursts, nextBursts []store.TimelineBurst
-	if before > 0 {
-		prev, err := src.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{
-			FromDate:              fromBound,
-			ToDate:                beforeToDate,
-			OccurredBefore:        &anchorTime,
-			OccurredBeforeID:      anchorMsgID,
-			OccurredBeforeOrEqual: anchorMsgID == 0 && after == 0,
-			Descending:            true,
-			Limit:                 before,
-		})
-		if err != nil {
-			return err
-		}
-		if err := maskBursts(ctx, src, prev.Bursts); err != nil {
-			return err
-		}
-		prevBursts = prev.Bursts
-	}
-	if after > 0 {
-		next, err := src.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{
-			FromDate:             afterFromDate,
-			ToDate:               toBound,
-			OccurredAfter:        &anchorTime,
-			OccurredAfterID:      anchorMsgID,
-			OccurredAfterOrEqual: anchorMsgID == 0,
-			Descending:           false,
-			Limit:                after,
-		})
-		if err != nil {
-			return err
-		}
-		if err := maskBursts(ctx, src, next.Bursts); err != nil {
-			return err
-		}
-		nextBursts = next.Bursts
-	}
-	for _, b := range slices.Backward(prevBursts) {
-		entries = append(entries, burstToEntry(b, req.Scope))
-	}
 	if anchorEntry != nil {
 		entries = append(entries, *anchorEntry)
 	}
-	for _, b := range nextBursts {
-		entries = append(entries, burstToEntry(b, req.Scope))
+	// The instant has its own cap, independent of either neighbor count.
+	instant := store.TimelineBurstQuery{
+		FromDate: afterFromDate, ToDate: beforeToDate,
+		OccurredAfter: &anchorTime, OccurredAfterOrEqual: true,
+		OccurredBefore: &anchorTime, OccurredBeforeOrEqual: true,
+		Limit: MaxAnchorNeighbors,
+	}
+	if anchorMsgID > 0 {
+		instant.ExcludeIDs = []int64{anchorMsgID}
+	}
+	for _, q := range []store.TimelineBurstQuery{
+		{FromDate: fromBound, ToDate: beforeToDate, OccurredBefore: &anchorTime, Descending: true, Limit: before},
+		instant,
+		{FromDate: afterFromDate, ToDate: toBound, OccurredAfter: &anchorTime, Limit: after},
+	} {
+		if q.Limit == 0 {
+			continue
+		}
+		q.PersonID, q.ParticipantID = target.PersonID, target.ParticipantID
+		if req.Conversation > 0 {
+			q.FromDate, q.ToDate = "", ""
+			q.ConversationID, q.ByMessage = req.Conversation, true
+		}
+		page, err := src.Store.ListTimelineBurstsContext(ctx, q)
+		if err != nil {
+			return err
+		}
+		if q.Descending {
+			slices.Reverse(page.Bursts)
+		}
+		if q.OccurredBeforeOrEqual && q.OccurredAfterOrEqual && page.Truncated {
+			out.Truncated = true
+		}
+		if err := maskBursts(ctx, src, page.Bursts); err != nil {
+			return err
+		}
+		for _, b := range page.Bursts {
+			if q.ByMessage {
+				entries = append(entries, messageToEntry(burstMessage(b), req.Scope, false))
+			} else {
+				entries = append(entries, burstToEntry(b, req.Scope))
+			}
+		}
 	}
 
-	if before > 0 || after > 0 {
+	if req.Conversation == 0 {
 		spanStart, spanEnd := anchorTime.Add(-24*time.Hour), anchorTime.Add(24*time.Hour)
-		if len(entries) > 0 {
-			firstTime := entryEffectiveTime(entries[0], loc)
-			if firstTime.Before(spanStart) {
-				spanStart = firstTime
+		for _, entry := range entries {
+			at := entryEffectiveTime(entry, loc)
+			if at.Before(spanStart) {
+				spanStart = at
 			}
-			lastTime := entryEffectiveTime(entries[len(entries)-1], loc)
-			if lastTime.After(spanEnd) {
-				spanEnd = lastTime
+			if at.After(spanEnd) {
+				spanEnd = at
 			}
 		}
 		linkedTranscripts := make(map[int64]bool)
@@ -848,6 +890,18 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 			if err != nil {
 				return err
 			}
+			if req.With != "" {
+				probe := slices.Clone(occPage.Occurrences)
+				for _, u := range occPage.Unexpandable {
+					probe = append(probe, store.CalendarOccurrence{MessageID: u.MessageID})
+				}
+				members, err := src.Store.TimelineCalendarMembersContext(ctx, probe, target.PersonID, target.ParticipantID)
+				if err != nil {
+					return err
+				}
+				occPage.Occurrences = slices.DeleteFunc(occPage.Occurrences, func(occ store.CalendarOccurrence) bool { return !members[occ.MessageID] })
+				occPage.Unexpandable = slices.DeleteFunc(occPage.Unexpandable, func(u store.CalendarUnexpandable) bool { return !members[u.MessageID] })
+			}
 			appendCalendarWarnings(out, occPage.Unexpandable)
 			candidates := occPage.Occurrences
 			if calendarAnchor != nil {
@@ -864,6 +918,9 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 			filtered := make([]store.CalendarOccurrence, 0, len(occPage.Occurrences))
 			for _, occ := range occPage.Occurrences {
 				if strings.EqualFold(occ.Status, "cancelled") || occ.DeletedFromSource {
+					continue
+				}
+				if before == 0 && after == 0 && !occurrenceEffectiveTime(occ, loc).Equal(anchorTime) {
 					continue
 				}
 				if preferred := groups[occ.Ref].PreferredRef; preferred != occ.Ref || preferred == anchorCopy {
@@ -910,43 +967,29 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		// permission, excluding already-represented transcripts in SQL before LIMIT.
 		excludeTranscriptIDs := sortedMapKeys(linkedTranscripts)
 		transcripts := make([]store.TimelinePersonMeeting, 0, maxMeetingsPerDay*2)
+		queries := []store.TimelineTranscriptQuery{{
+			OccurredAfter: &anchorTime, OccurredAfterOrEqual: true,
+			OccurredBefore: &anchorTime, OccurredBeforeOrEqual: true,
+		}}
 		if before > 0 {
-			beforeTr, trTrunc, err := src.Store.ListTimelineTranscriptsContext(ctx, store.TimelineTranscriptQuery{
-				OccurredAfter:         &spanStart,
-				OccurredAfterOrEqual:  true,
-				OccurredBefore:        &anchorTime,
-				OccurredBeforeID:      anchorMsgID,
-				OccurredBeforeOrEqual: anchorMsgID == 0 && after == 0,
-				ExcludeIDs:            excludeTranscriptIDs,
-				Descending:            true,
-				Limit:                 maxMeetingsPerDay,
+			queries = append(queries, store.TimelineTranscriptQuery{
+				OccurredAfter: &spanStart, OccurredAfterOrEqual: true, OccurredBefore: &anchorTime, Descending: true,
 			})
-			if err != nil {
-				return err
-			}
-			if trTrunc {
-				out.Truncated = true
-			}
-			transcripts = append(transcripts, beforeTr...)
 		}
 		if after > 0 {
-			afterTr, trTrunc, err := src.Store.ListTimelineTranscriptsContext(ctx, store.TimelineTranscriptQuery{
-				OccurredAfter:         &anchorTime,
-				OccurredAfterID:       anchorMsgID,
-				OccurredAfterOrEqual:  anchorMsgID == 0,
-				OccurredBefore:        &spanEnd,
-				OccurredBeforeOrEqual: true,
-				ExcludeIDs:            excludeTranscriptIDs,
-				Descending:            false,
-				Limit:                 maxMeetingsPerDay,
+			queries = append(queries, store.TimelineTranscriptQuery{
+				OccurredAfter: &anchorTime, OccurredBefore: &spanEnd, OccurredBeforeOrEqual: true,
 			})
+		}
+		for _, q := range queries {
+			q.PersonID, q.ParticipantID = target.PersonID, target.ParticipantID
+			q.Limit, q.ExcludeIDs = maxMeetingsPerDay, excludeTranscriptIDs
+			rows, truncated, err := src.Store.ListTimelineTranscriptsContext(ctx, q)
 			if err != nil {
 				return err
 			}
-			if trTrunc {
-				out.Truncated = true
-			}
-			transcripts = append(transcripts, afterTr...)
+			out.Truncated = out.Truncated || truncated
+			transcripts = append(transcripts, rows...)
 		}
 		if err := maskTranscripts(ctx, src, transcripts); err != nil {
 			return err
@@ -984,19 +1027,19 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		entries = append(entries, meetingEntries...)
 	}
 
-	if req.Scope.Owner {
+	if req.Conversation == 0 && req.Scope.Owner && (req.With == "" || target.PersonID > 0) {
 		dates := map[string]bool{cmp.Or(ref.date, anchorDate): true}
 		for _, e := range entries {
 			addEntryDates(dates, e, fromBound, toBound, loc)
 		}
 		for _, date := range slices.Sorted(maps.Keys(dates)) {
-			notes, err := dailyNoteEntries(ctx, src, date, loc, out)
+			notes, err := dailyNoteEntries(ctx, src, target.PersonID, date, loc, out)
 			if err != nil {
 				return err
 			}
 			entries = append(entries, notes...)
 		}
-	} else {
+	} else if !req.Scope.Owner && req.Conversation == 0 {
 		out.OmittedSections = append(out.OmittedSections, "notes")
 	}
 
@@ -1063,6 +1106,20 @@ func burstToEntry(b store.TimelineBurst, scope Scope) Entry {
 			Snippet:         snippet,
 			AnchorMessageID: b.AnchorMessageID,
 		},
+	}
+}
+
+func burstMessage(b store.TimelineBurst) store.TimelineMessage {
+	direction := store.DirectionObserved
+	if b.Inbound > 0 {
+		direction = store.DirectionInbound
+	} else if b.Outbound > 0 {
+		direction = store.DirectionOutbound
+	}
+	return store.TimelineMessage{
+		ID: b.AnchorMessageID, SourceID: b.SourceID, ConversationID: b.ConversationID,
+		Channel: b.Channel, Direction: direction, OccurredAt: b.LastAt, LocalDate: b.LocalDate,
+		Subject: b.Subject, Snippet: b.Snippet, HiddenText: b.HiddenText, Counterparts: b.Counterparts,
 	}
 }
 

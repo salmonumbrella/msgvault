@@ -25,13 +25,15 @@ import (
 )
 
 type timelineAPIFixture struct {
-	srv    *Server
-	st     *store.Store
-	reg    *agentgrant.Registry
-	src1ID int64
-	calID  int64
-	msg1ID int64
-	evtRef string
+	srv         *Server
+	st          *store.Store
+	reg         *agentgrant.Registry
+	src1ID      int64
+	calID       int64
+	msg1ID      int64
+	visibleChat int64
+	hiddenChat  int64
+	evtRef      string
 }
 
 func newTimelineTestServer(t *testing.T) timelineAPIFixture {
@@ -145,13 +147,15 @@ func newTimelineTestServer(t *testing.T) timelineAPIFixture {
 	srv.agentGrants = reg
 	srv.clock = func() time.Time { return sentAt.Add(time.Hour) }
 	return timelineAPIFixture{
-		srv:    srv,
-		st:     st,
-		reg:    reg,
-		src1ID: src1.ID,
-		calID:  calSrc.ID,
-		msg1ID: msg1ID,
-		evtRef: "evt:" + strconv.FormatInt(evtID, 10),
+		srv:         srv,
+		st:          st,
+		reg:         reg,
+		src1ID:      src1.ID,
+		calID:       calSrc.ID,
+		msg1ID:      msg1ID,
+		visibleChat: conv1,
+		hiddenChat:  conv2,
+		evtRef:      "evt:" + strconv.FormatInt(evtID, 10),
 	}
 }
 
@@ -284,6 +288,27 @@ func TestTimelineHTTPEndpoint(t *testing.T) {
 		fx.srv.Router().ServeHTTP(evtRec, evtReq)
 		assert.Equal(http.StatusForbidden, evtRec.Code, evtRec.Body.String())
 
+		chat := func(id string, status int) string {
+			t.Helper()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/timeline?around=2026-10-22&conversation="+id, nil)
+			req.Header.Set(apiprotocol.AgentTokenHeader, secret)
+			rec := httptest.NewRecorder()
+			fx.srv.Router().ServeHTTP(rec, req)
+			require.Equal(status, rec.Code, rec.Body.String())
+			return rec.Body.String()
+		}
+		visible := strconv.FormatInt(fx.visibleChat, 10)
+		hidden := strconv.FormatInt(fx.hiddenChat, 10)
+		original := chat(visible, http.StatusOK)
+		assert.Contains(original, "Budget Q4")
+		missing := chat("999999", http.StatusOK)
+		assert.NotContains(missing, "Budget Q4")
+		assert.Equal(missing, chat(hidden, http.StatusOK))
+		for _, id := range []string{"0", "-1", ""} {
+			assert.Contains(chat(id, http.StatusBadRequest), "conversation must be a positive integer")
+		}
+		chat("1&conversation=2", http.StatusBadRequest)
+
 		// Message anchor succeeds within granted source.
 		msgReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/timeline?around=msg:"+strconv.FormatInt(fx.msg1ID, 10), nil)
 		msgReq.Header.Set(apiprotocol.AgentTokenHeader, secret)
@@ -403,6 +428,7 @@ func TestTimelineHTTPEndpoint(t *testing.T) {
 		for _, path := range []string{
 			"/api/v1/timeline?date=2026-10-23",
 			"/api/v1/timeline?date=2026-10-23&format=markdown",
+			"/api/v1/timeline?around=2026-10-23&conversation=" + strconv.FormatInt(conv, 10),
 		} {
 			req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 			req.Header.Set(apiprotocol.AgentTokenHeader, maskedSecret)

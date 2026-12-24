@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -339,8 +339,9 @@ names the zone above the results.
   People page.
 - **Around** shows the entries just before and after one entry. Select
   **Around** on any row, or enter a date. **Before** and **After** set how many
-  neighbors to show, up to 50 each. Your daily notes for the date you chose and
-  the days shown are listed too, and don't count toward **Before** or **After**.
+  neighbors to show, up to 50 each. Nearby meetings, anything at
+  the same moment, and your daily notes for the date you chose and the days
+  shown are listed too, and don't count toward **Before** or **After**.
 
 A row's title opens the message, or the transcript of a meeting that has one.
 **Conversation** opens the whole thread. A row whose message has hidden text

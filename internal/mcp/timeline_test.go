@@ -40,7 +40,7 @@ func TestMCPTimelineTool(t *testing.T) {
 		require.Nil(listed.Error)
 		assert.Contains(task3ToolNames(t, listed), ToolTimeline)
 
-		resp := peer.call(t, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"timeline","arguments":{"around":"msg:42","before":0,"after":3}}}`)
+		resp := peer.call(t, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"timeline","arguments":{"around":"msg:42","conversation":7,"before":0,"after":3}}}`)
 		require.Nil(resp.Error)
 		assert.Nil(resp.Result["isError"])
 		structured, ok := resp.Result["structuredContent"].(map[string]any)
@@ -48,6 +48,7 @@ func TestMCPTimelineTool(t *testing.T) {
 		assert.Equal("markdown", structured["format"])
 		assert.Equal("# Timeline 2026-10-22\n", structured["markdown"])
 		assert.Equal("msg:42", backend.gotReq.Around)
+		assert.Equal(int64(7), backend.gotReq.Conversation)
 		assert.True(backend.gotReq.BeforeSet)
 		assert.Zero(backend.gotReq.Before)
 		assert.True(backend.gotReq.AfterSet)

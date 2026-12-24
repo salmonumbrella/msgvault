@@ -54,17 +54,18 @@ const (
 
 // Request configures one timeline read across HTTP, CLI, and MCP transports.
 type Request struct {
-	Mode   Mode
-	Date   string
-	From   string
-	To     string
-	Days   int
-	With   string
-	Around string
-	Before int
-	After  int
-	Format string // "markdown" | "json"
-	Scope  Scope
+	Mode         Mode
+	Date         string
+	From         string
+	To           string
+	Days         int
+	With         string
+	Around       string
+	Conversation int64
+	Before       int
+	After        int
+	Format       string // "markdown" | "json"
+	Scope        Scope
 
 	BeforeSet bool `json:"-"`
 	AfterSet  bool `json:"-"`

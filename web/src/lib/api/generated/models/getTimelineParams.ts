@@ -24,19 +24,23 @@ export type GetTimelineParams = {
    */
   days?: number;
   /**
-   * Person, participant, email, or exact display name reference
+   * person:ID, participant:ID, email, or name; with around, keep only their entries
    */
   with?: string;
   /**
-   * Message, conversation, event, date, or RFC3339 datetime reference
+   * Look around msg:ID, conv:ID, evt:ID, a date, or an RFC3339 time
    */
   around?: string;
   /**
-   * Anchor neighbors before the target (0-50); default five
+   * Positive conversation ID to show individual messages around the anchor
+   */
+  conversation?: number;
+  /**
+   * Neighbors before the anchor (0-50); default five
    */
   before?: number;
   /**
-   * Anchor neighbors after the target (0-50); default five
+   * Neighbors after the anchor (0-50); default five
    */
   after?: number;
   /**
