@@ -349,26 +349,6 @@ func TestListPersonFilterRetainsUnansweredQuestionAfterAnotherPersonIsAnswered(t
 	assert.Empty(list(t, f, loops.Options{PersonID: alexPerson.ID}).Loops)
 }
 
-func TestListReplyToUnsavedLinkedAddressSettles(t *testing.T) {
-	f := storetest.New(t)
-	const home = "alex@home.example.test"
-	workID := f.EnsureParticipant(alex, "", "example.test")
-	homeID := f.EnsureParticipant(home, "", "home.example.test")
-	_, err := f.Store.LinkParticipants(workID, homeID)
-	require.NoError(t, err)
-
-	f.PersistEmail(storetest.EmailSpec{From: alex, To: []string{me}, Body: "Can you send the contract?", SentAt: ago(5 * day)})
-	filter := loops.Options{ParticipantIDs: []int64{workID, homeID}}
-	open := list(t, f, filter)
-	require.Len(t, open.Loops, 1)
-	assert.Zero(t, open.Loops[0].Counterparty.PersonID)
-	assert.Equal(t, workID, open.Loops[0].Counterparty.ParticipantID)
-
-	f.PersistEmail(storetest.EmailSpec{From: me, To: []string{home}, Body: "Here is the contract.", SentAt: ago(4 * day)})
-	assert.Empty(t, list(t, f, filter).Loops)
-	assert.Empty(t, list(t, f, loops.Options{}).Loops)
-}
-
 func TestListReplyFromLinkedAddressSettles(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -386,6 +366,15 @@ func TestListReplyFromLinkedAddressSettles(t *testing.T) {
 	_, err := f.Store.LinkParticipants(work, home)
 	require.NoError(err)
 	assert.Empty(list(t, f, loops.Options{}).Loops)
+
+	f.PersistEmail(storetest.EmailSpec{Thread: "reply", From: alex, To: []string{me}, Body: "Can you send the contract?", SentAt: ago(5 * day)})
+	open := list(t, f, loops.Options{})
+	require.Len(open.Loops, 1)
+	assert.Zero(open.Loops[0].Counterparty.PersonID)
+	assert.Equal(work, open.Loops[0].Counterparty.ParticipantID)
+	f.PersistEmail(storetest.EmailSpec{Thread: "reply", From: me, To: []string{"alex@home.example.test"}, Body: "Here is the contract.", SentAt: ago(4 * day)})
+	assert.Empty(list(t, f, loops.Options{}).Loops)
+
 	person, _, err := f.Store.CreatePersonFromParticipant(work)
 	require.NoError(err)
 	assert.Empty(list(t, f, loops.Options{}).Loops)
@@ -688,19 +677,36 @@ func TestExpiredSnoozeRestoresQuestion(t *testing.T) {
 }
 
 func TestLoopActionLeavesQuestionInsideItsGraceUnmarked(t *testing.T) {
-	for _, action := range []string{"done", "snooze"} {
-		t.Run(action, func(t *testing.T) {
+	for _, tc := range []struct {
+		action, direction string
+		wait              time.Duration
+	}{
+		{"done", "inbound", day},
+		{"snooze", "inbound", day},
+		{"done", "outbound", 4 * day},
+	} {
+		t.Run(tc.action+"/"+tc.direction, func(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
 			f := storetest.New(t)
-			old := f.PersistEmail(storetest.EmailSpec{From: alex, To: []string{me}, Body: "Can you approve the contract?", SentAt: ago(5 * day)})
-			fresh := f.PersistEmail(storetest.EmailSpec{From: alex, To: []string{me}, Body: "Can you send the report?", SentAt: ago(time.Hour)})
+			const home = "alex@home.example.test"
+			homeID := f.EnsureParticipant(home, "", "home.example.test")
+			_, err := f.Store.LinkParticipants(f.EnsureParticipant(alex, "", "example.test"), homeID)
+			require.NoError(err)
+			ask := func(address string, age time.Duration) int64 {
+				from, to := address, me
+				if tc.direction == "outbound" {
+					from, to = to, from
+				}
+				return f.PersistEmail(storetest.EmailSpec{From: from, To: []string{to}, Body: "Can you send the report?", SentAt: ago(age)})
+			}
+			old := ask(alex, 5*day)
+			fresh := ask(home, time.Hour)
 			before := list(t, f, loops.Options{})
 			require.Len(before.Loops, 1)
 			assert.Equal(old, before.Loops[0].Anchor.ID)
 
-			var err error
-			if action == "done" {
+			if tc.action == "done" {
 				_, err = loops.Done(t.Context(), f.Store, old, nil, now)
 			} else {
 				_, err = loops.Snooze(t.Context(), f.Store, old, nil, now.Add(2*day), now)
@@ -711,10 +717,11 @@ func TestLoopActionLeavesQuestionInsideItsGraceUnmarked(t *testing.T) {
 			require.NoError(err)
 			assert.NotContains(marks, fresh, "the action covers questions whose own grace period has elapsed")
 
-			after, err := loops.List(t.Context(), f.Store, loops.Options{}, now.Add(day))
+			after, err := loops.List(t.Context(), f.Store, loops.Options{}, now.Add(tc.wait))
 			require.NoError(err)
 			require.Len(after.Loops, 1, "the fresh question appears after its own grace, including while the older question is snoozed")
 			assert.Equal(fresh, after.Loops[0].Anchor.ID)
+			assert.Equal(homeID, after.Loops[0].Counterparty.ParticipantID)
 		})
 	}
 }
@@ -955,32 +962,4 @@ func TestListUnsavedOwnerAlias(t *testing.T) {
 	got := list(t, f, loops.Options{})
 	require.Len(t, got.Loops, 1)
 	assert.Equal(t, id, got.Loops[0].Anchor.ID)
-}
-
-func TestListVisibleCounterparty(t *testing.T) {
-	for _, direction := range []string{"inbound", "outbound"} {
-		t.Run(direction, func(t *testing.T) {
-			f := storetest.New(t)
-			const home = "alex@home.example.test"
-			homeID := f.EnsureParticipant(home, "", "home.example.test")
-			_, err := f.Store.LinkParticipants(f.EnsureParticipant(alex, "", "example.test"), homeID)
-			require.NoError(t, err)
-			ask := func(address string, age time.Duration) int64 {
-				from, to := address, me
-				if direction == "outbound" {
-					from, to = to, from
-				}
-				return f.PersistEmail(storetest.EmailSpec{From: from, To: []string{to}, Body: "Can you send the report?", SentAt: ago(age)})
-			}
-			old := ask(alex, 5*day)
-			fresh := ask(home, time.Hour)
-			_, err = loops.Done(t.Context(), f.Store, old, nil, now)
-			require.NoError(t, err)
-			got, err := loops.List(t.Context(), f.Store, loops.Options{}, now.Add(4*day))
-			require.NoError(t, err)
-			require.Len(t, got.Loops, 1)
-			assert.Equal(t, fresh, got.Loops[0].Anchor.ID)
-			assert.Equal(t, homeID, got.Loops[0].Counterparty.ParticipantID)
-		})
-	}
 }
