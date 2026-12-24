@@ -107,6 +107,11 @@ func (d *deterministicSQLiteStore) insertFrom(t *testing.T, sourceID, convID int
 		IsFromMe:        isFromMe,
 	})
 	require.NoError(t, err)
+	if isFromMe {
+		sent, err := d.EnsureLabel(t.Context(), sourceID, "SENT", "Sent", "system")
+		require.NoError(t, err)
+		require.NoError(t, d.LinkMessageLabel(t.Context(), msgID, sent))
+	}
 	_, err = d.DB().ExecContext(
 		t.Context(),
 		`UPDATE messages SET content_changed_at = ? WHERE id = ?`,
