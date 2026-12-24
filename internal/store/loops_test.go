@@ -968,20 +968,25 @@ func TestLoopMuteParticipantMerge(t *testing.T) {
 	assert.Empty(t, listLoops(t, f, loopNow))
 }
 
-func TestLoopMutePhoneMerge(t *testing.T) {
-	f := storetest.New(t)
+func unmuteListedSenders(t *testing.T, st *store.Store) {
+	t.Helper()
 	ctx := t.Context()
-	st := f.Store
-	phone := func(number string) int64 {
-		var id int64
-		require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind("INSERT INTO participants(phone_number) VALUES (?) RETURNING id"), number).Scan(&id))
-		return id
-	}
-	a, b := phone("+12025550101"), phone("+12025550102")
-	_, err := st.SetLoopMuteContext(ctx, "sender", a, true)
+	mutes, err := st.LoopMutesContext(ctx)
 	require.NoError(t, err)
-	require.NoError(t, st.MergeParticipantsContext(ctx, a, b))
-	for i, sender := range []int64{phone("+12025550101"), b} {
+	require.NotEmpty(t, mutes)
+	for _, m := range mutes {
+		_, err = st.SetLoopMuteContext(ctx, m.Scope, m.ID, false)
+		require.NoError(t, err)
+	}
+	var n int
+	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM loop_muted_addresses").Scan(&n))
+	assert.Zero(t, n)
+}
+
+func persistPhoneQuestions(t *testing.T, f *storetest.Fixture, senders ...int64) {
+	t.Helper()
+	st, ctx := f.Store, t.Context()
+	for i, sender := range senders {
 		key := strconv.Itoa(i)
 		conv, err := st.EnsureConversationWithType(f.Source.ID, key, "direct_chat", "Delivery")
 		require.NoError(t, err)
@@ -995,10 +1000,50 @@ func TestLoopMutePhoneMerge(t *testing.T) {
 		})
 		require.NoError(t, err)
 	}
-	assert.Empty(t, listLoops(t, f, loopNow))
+}
+
+func TestLoopMutePhoneMerge(t *testing.T) {
+	for _, unmute := range []bool{false, true} {
+		t.Run("unmute="+strconv.FormatBool(unmute), func(t *testing.T) {
+			f := storetest.New(t)
+			ctx := t.Context()
+			st := f.Store
+			phone := func(number string) int64 {
+				id, err := st.EnsureParticipantByPhone(ctx, number, "", "signal")
+				require.NoError(t, err)
+				return id
+			}
+			a, b := phone("+12025550101"), phone("+12025550102")
+			_, err := st.SetLoopMuteContext(ctx, "sender", a, true)
+			require.NoError(t, err)
+			require.NoError(t, st.MergeParticipantsContext(ctx, a, b))
+			if unmute {
+				unmuteListedSenders(t, st)
+			}
+			persistPhoneQuestions(t, f, phone("+12025550101"), b)
+			if unmute {
+				assert.Len(t, listLoops(t, f, loopNow), 2)
+				return
+			}
+			assert.Empty(t, listLoops(t, f, loopNow))
+			mutes, err := st.LoopMutesContext(ctx)
+			require.NoError(t, err)
+			assert.Len(t, mutes, 2)
+		})
+	}
+}
+
+func TestLoopMuteChatHandle(t *testing.T) {
+	st := storetest.New(t).Store
+	ctx := t.Context()
+	id, err := st.EnsureParticipantByIdentifierContext(ctx, "slack", "U123TEST", "")
+	require.NoError(t, err)
+	_, err = st.SetLoopMuteContext(ctx, "sender", id, true)
+	require.NoError(t, err)
 	mutes, err := st.LoopMutesContext(ctx)
 	require.NoError(t, err)
-	assert.Len(t, mutes, 2)
+	require.Len(t, mutes, 1)
+	assert.Equal(t, "U123TEST", mutes[0].Address)
 }
 
 func TestLoopMuteReimportMove(t *testing.T) {

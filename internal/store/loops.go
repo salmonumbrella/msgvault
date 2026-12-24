@@ -982,15 +982,15 @@ func (s *Store) SetLoopMuteContext(ctx context.Context, scope string, id int64, 
 		result, err = s.db.ExecContext(ctx, `UPDATE conversations SET loop_muted=? WHERE id=? AND loop_muted<>?`, muted, id, muted)
 	case "sender":
 		const targets = `WITH targets AS (
-			SELECT id FROM participants WHERE id=?
-			UNION ALL
+			SELECT id FROM participants WHERE id=? UNION ALL
 			SELECT participant_id FROM person_participants WHERE person_id=
 				(SELECT person_id FROM person_participants WHERE participant_id=?)
 		)`
 		query := targets + insertLoopAddresses
 		if !muted {
 			query = targets + ` DELETE FROM loop_muted_addresses
-				WHERE (identifier_type, identifier_value) IN (` + loopAddresses + `)`
+				WHERE (identifier_type='email', identifier_value) IN (
+					SELECT identifier_type='email', identifier_value FROM (` + loopAddresses + `) x)`
 		}
 		result, err = s.db.ExecContext(ctx, query, id, id)
 	default:
@@ -1009,8 +1009,7 @@ func (s *Store) LoopMutesContext(ctx context.Context) ([]LoopMute, error) {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
- SELECT c.id,COALESCE(c.title,''),COALESCE(p.id,0),COALESCE(pp.person_id,0),
- COALESCE(p.display_name,''),COALESCE(NULLIF(p.email_address,''),p.phone_number,'')
+ SELECT c.id,COALESCE(c.title,''),COALESCE(p.id,0),COALESCE(pp.person_id,0), COALESCE(p.display_name,''),COALESCE(NULLIF(p.email_address,''),p.phone_number,'')
  FROM conversations c
  LEFT JOIN conversation_participants cp ON cp.conversation_id=c.id AND c.conversation_type='direct_chat' AND COALESCE(c.title,'')=''
  LEFT JOIN participants p ON p.id=cp.participant_id
@@ -1042,7 +1041,8 @@ func (s *Store) LoopMutesContext(ctx context.Context) ([]LoopMute, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	senders, err := s.db.QueryContext(ctx, `SELECT p.id,COALESCE(pp.person_id,0),COALESCE(p.display_name,''),COALESCE(NULLIF(p.email_address,''),p.phone_number,'')
+	senders, err := s.db.QueryContext(ctx, `SELECT p.id,COALESCE(pp.person_id,0),COALESCE(p.display_name,''),
+ COALESCE(NULLIF(p.email_address,''),NULLIF(p.phone_number,''),(SELECT MIN(identifier_value) FROM participant_identifiers WHERE participant_id=p.id),'')
  FROM participants p LEFT JOIN person_participants pp ON pp.participant_id=p.id WHERE p.id IN (`+mutedLoopParticipants("")+`) ORDER BY p.id`)
 	if err != nil {
 		return nil, err

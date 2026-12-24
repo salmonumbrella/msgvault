@@ -891,10 +891,10 @@ func copyData(ctx context.Context, db *sql.DB, tx *sql.Tx, rowCount int, options
 	} else if present {
 		if _, err := tx.ExecContext(ctx, `WITH muted AS (`+mutedLoopParticipants("src.")+`),
 			targets AS (
-				SELECT id FROM muted
-				UNION ALL
+				SELECT id FROM muted UNION ALL
 				SELECT participant_id FROM src.person_participants WHERE person_id IN (
 					SELECT person_id FROM src.person_participants WHERE participant_id IN (SELECT id FROM muted)
+					AND person_id NOT IN (SELECT id FROM persons)
 				)
 			)`+insertLoopAddresses); err != nil {
 			return nil, fmt.Errorf("copy sender mutes: %w", err)

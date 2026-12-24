@@ -207,14 +207,14 @@ func TestSubsetPersonMergePacketCanSplitAfterNewPersonCreation(t *testing.T) {
 	require.NoError(err)
 	absorbed, _, err := source.CreatePersonFromParticipant(2)
 	require.NoError(err)
+	_, err = source.SetLoopMuteContext(ctx, "sender", 1, true)
+	require.NoError(err)
 	merged, err := source.MergePersonsContext(ctx, PersonMergeRequest{
 		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
-		ExpectedSurvivorRevision: survivor.Revision,
-		ExpectedAbsorbedRevision: absorbed.Revision,
-		IdempotencyKey:           "subset-roundtrip-merge", Actor: "test",
+		ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision,
+		IdempotencyKey: "subset-roundtrip-merge", Actor: "test",
 	})
 	require.NoError(err)
-	historicalAbsorbedID := absorbed.ID
 	require.NoError(source.Close())
 
 	destinationDir := filepath.Join(t.TempDir(), "subset")
@@ -229,24 +229,24 @@ func TestSubsetPersonMergePacketCanSplitAfterNewPersonCreation(t *testing.T) {
 	require.NoError(err)
 	t.Cleanup(func() { require.NoError(destination.Close()) })
 
-	unrelatedParticipant, err := destination.EnsureParticipant(
-		"subset-roundtrip-unrelated@example.com", "Unrelated", "example.com")
+	unrelatedParticipant, err := destination.EnsureParticipant("unrelated@example.com", "Unrelated", "example.com")
 	require.NoError(err)
-	unrelated, created, err := destination.CreatePersonFromParticipantContext(
-		ctx, unrelatedParticipant)
+	unrelated, created, err := destination.CreatePersonFromParticipantContext(ctx, unrelatedParticipant)
 	require.NoError(err)
 	require.True(created)
-	assert.Greater(unrelated.ID, historicalAbsorbedID,
-		"new profiles must not reuse IDs embedded in imported merge lineage")
+	assert.Greater(unrelated.ID, absorbed.ID, "new profiles must not reuse imported merge IDs")
 	current, err := destination.GetPersonContext(ctx, merged.Person.ID)
 	require.NoError(err)
 	split, err := destination.SplitPersonMergeContext(ctx, PersonSplitRequest{
 		SourcePersonID: current.ID, MergeID: merged.Merge.ID,
-		ParticipantIDs:         absorbed.ParticipantIDs,
-		ExpectedSourceRevision: current.Revision,
-		IdempotencyKey:         "subset-roundtrip-split", Actor: "test",
+		ParticipantIDs: absorbed.ParticipantIDs, ExpectedSourceRevision: current.Revision,
+		IdempotencyKey: "subset-roundtrip-split", Actor: "test",
 	})
 	require.NoError(err)
+	mutes, err := destination.LoopMutesContext(ctx)
+	require.NoError(err)
+	require.Len(mutes, 1)
+	assert.Equal(int64(1), mutes[0].ID)
 	assert.True(split.ExactReversal)
 	assert.Contains(split.NewPerson.ParticipantIDs, int64(2))
 }
