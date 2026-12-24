@@ -51,8 +51,8 @@ func manualSyncCLICommand(args []string) bool {
 			return args[2] == "sync"
 		case "github", "parcel":
 			return args[2] == "sync"
-		case "feeds":
-			// add archives the items a new feed lists now.
+		case "feeds", "reddit":
+			// Adding a subscription also archives recent posts.
 			return args[2] == "sync" || args[2] == "add"
 		case "caldav":
 			return args[2] == "sync"

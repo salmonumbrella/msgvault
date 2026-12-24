@@ -63,6 +63,7 @@ require (
 	github.com/spf13/pflag v1.1.0
 	github.com/stretchr/testify v1.12.1
 	github.com/teambition/rrule-go v1.8.2
+	github.com/vartanbeno/go-reddit/v2 v2.0.0
 	github.com/yuin/goldmark v1.8.6
 	go.kenn.io/docbank v0.22.1-0.20261223160203-f5839e52094c
 	go.kenn.io/kata v0.28.0

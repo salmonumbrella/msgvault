@@ -65,6 +65,7 @@ import (
 	"go.kenn.io/msgvault/internal/pocket"
 	"go.kenn.io/msgvault/internal/provideridentity"
 	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/reddit"
 	"go.kenn.io/msgvault/internal/rederive"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/search"
@@ -851,6 +852,14 @@ func runServe(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	if shouldScheduleReddit(cfg.Reddit, logger) {
+		if err := sched.AddJob(scheduler.Job{
+			Name: reddit.PublicSourceType, Schedule: cfg.Reddit.Schedule, Preemptible: true,
+			Run: scheduledSourceRun(func(ctx context.Context) error { return runConfiguredRedditSync(ctx, s) }),
+		}); err != nil {
+			logger.Error("failed to schedule Reddit sync", "error", err)
+		}
+	}
 	if cfg.Feeds.Enabled && cfg.Feeds.Schedule == "" {
 		logger.Warn("feeds are enabled but have no schedule; set [feeds].schedule to fetch them automatically")
 	}
@@ -3290,7 +3299,7 @@ func (a *storeAPIAdapter) runCLICommandWithRunner(
 	if len(req.Args) >= 2 && req.Args[0] == "policy" && (req.Args[1] == "set" || req.Args[1] == "reset") {
 		defer func() { runErr = errors.Join(runErr, a.queueCacheRefreshAfterManualSync(false, false)) }()
 	}
-	if deduplicateWriteCLICommand(req.Args) {
+	if deduplicateWriteCLICommand(req.Args) || (len(req.Args) >= 2 && req.Args[0] == "deletion" && req.Args[1] == "mark") {
 		defer func() {
 			runErr = errors.Join(runErr, a.queueCacheRefreshAfterWrite(false, false, true))
 		}()

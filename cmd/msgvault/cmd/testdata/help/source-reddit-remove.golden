@@ -1,0 +1,9 @@
+Stop following a subreddit and keep archived posts
+
+Usage:
+  msgvault source reddit remove r/name [flags]
+
+Flags:
+  -h, --help[=true|false]   help for remove
+
+Global Flags: --agent-allow-insecure, --agent-token-file, --agent-url, --config, --home, --local, --log-file, --log-level, --log-sql, --log-sql-slow-ms, --no-log-file, --remote, -v/--verbose (see 'msgvault --help')

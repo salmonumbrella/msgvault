@@ -17,6 +17,7 @@ func TestFeedSourceHelpGoldens(t *testing.T) {
 	}
 	ensureHelpLayout(rootCmd)
 	for _, path := range [][]string{
+		{"source", "reddit"}, {"source", "reddit", "add"}, {"source", "reddit", "list"}, {"source", "reddit", "remove"}, {"source", "reddit", "sync"},
 		{"source", "feeds"}, {"source", "feeds", "add"}, {"source", "feeds", "list"},
 		{"source", "feeds", "remove"}, {"source", "feeds", "sync"},
 	} {

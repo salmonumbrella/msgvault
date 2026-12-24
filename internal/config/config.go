@@ -738,6 +738,7 @@ type Config struct {
 	Telegram           TelegramConfig            `toml:"telegram"`
 	Slack              SlackConfig               `toml:"slack"`
 	Inline             InlineConfig              `toml:"inline"`
+	Reddit             RedditConfig              `toml:"reddit"`
 	Feeds              FeedsConfig               `toml:"feeds"`
 	Parcel             ParcelConfig              `toml:"parcel"`
 	GitHub             GitHubConfig              `toml:"github"`

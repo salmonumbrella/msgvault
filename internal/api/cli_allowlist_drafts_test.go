@@ -129,7 +129,7 @@ func TestDelegatedCLIRunAdmission(t *testing.T) {
 	srv, secret := newDelegatedTestServer(t)
 
 	// Helper: send a run request as delegated caller with the full router
-	sendDelegated := func(args []string, extraHeaders ...func(*http.Request)) int {
+	sendDelegated := func(args []string, extraHeaders ...func(*http.Request)) *httptest.ResponseRecorder {
 		body := CLIRunRequest{Args: args}
 		bs, marshalErr := json.Marshal(body)
 		require.NoError(t, marshalErr)
@@ -141,24 +141,24 @@ func TestDelegatedCLIRunAdmission(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		srv.Router().ServeHTTP(w, req)
-		return w.Code
+		return w
 	}
 
 	t.Run("draft-reply with 2 args admitted (200 from runner)", func(t *testing.T) {
 		// draft-reply with ≥2 args is admitted — runner returns nil (mockStore.RunCLICommand)
-		code := sendDelegated([]string{"draft-reply", "42", "--from=alice@example.com", "--body=hi"})
+		w := sendDelegated([]string{"draft-reply", "42", "--from=alice@example.com", "--body=hi"})
 		// 200 means it reached the runner (no early rejection)
-		assert.Equal(t, http.StatusOK, code)
+		assert.Equal(t, http.StatusOK, w.Code)
 	})
 
 	t.Run("draft-compose is admitted with draft.create", func(t *testing.T) {
-		code := sendDelegated([]string{"draft-compose", "--source-id=1", "--to=alice@example.com", "--body=hi"})
-		assert.Equal(t, http.StatusOK, code)
+		w := sendDelegated([]string{"draft-compose", "--source-id=1", "--to=alice@example.com", "--body=hi"})
+		assert.Equal(t, http.StatusOK, w.Code)
 	})
 
 	t.Run("draft-forward requires owner access", func(t *testing.T) {
-		code := sendDelegated([]string{"draft-forward", "42", "--source-id=1", "--to=alice@example.com"})
-		assert.Equal(t, http.StatusBadRequest, code)
+		w := sendDelegated([]string{"draft-forward", "42", "--source-id=1", "--to=alice@example.com"})
+		assert.Equal(t, http.StatusBadRequest, w.Code)
 	})
 
 	t.Run("add-imap returns command_not_allowed", func(t *testing.T) {
@@ -188,6 +188,19 @@ func TestDelegatedCLIRunAdmission(t *testing.T) {
 		assert.Equal(t, "command_not_allowed", resp.Error)
 	})
 
+	t.Run("subreddit subscriptions require owner access", func(t *testing.T) {
+		for _, verb := range []string{"add", "list", "remove", "sync"} {
+			args := []string{"source", "reddit", verb}
+			if verb == "add" || verb == "remove" {
+				args = append(args, "r/golang")
+			}
+			w := sendDelegated(args)
+			require.Equal(t, http.StatusBadRequest, w.Code, verb)
+			var resp ErrorResponse
+			require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+			assert.Equal(t, "command_not_allowed", resp.Error, verb)
+		}
+	})
 	t.Run("query returns command_not_allowed for delegated", func(t *testing.T) {
 		// query is allowlisted for owner but not for delegated
 		bs, marshalErr := json.Marshal(CLIRunRequest{Args: []string{"query", "SELECT 1"}})

@@ -2302,6 +2302,56 @@ Accepts `--build-cache` and `--no-build-cache`. Schedule it with the entry's
 
 ---
 
+## source reddit add
+
+Follow a public or restricted subreddit after configuring
+[Reddit](configuration.md#reddit). The first check archives up to 100 recent
+posts in one conversation. Search by title, post text or link address. Comments
+and media files are excluded. Post authors aren't stored: each post shows the
+subreddit as its sender, so you can't filter by author.
+
+If you followed the subreddit's RSS feed, remove it with
+[`msgvault source feeds remove`](#source-feeds-remove), or Feeds keeps showing
+Partial.
+
+```bash
+msgvault source reddit add r/golang
+```
+
+## source reddit list
+
+Show followed subreddits, the last check and any error or gap warning.
+
+```bash
+msgvault source reddit list
+```
+
+## source reddit sync
+
+Check one subreddit or all subscriptions. Each check reads up to 10 pages
+of 100 posts per subreddit, newest first. It stops sooner if it reaches a
+post from the previous checkpoint or Reddit runs out of pages.
+
+If more pages remain at the limit, or a nonempty listing no longer contains
+any of the previous checkpoint’s posts, the command warns of a possible gap.
+The warning stays until you remove the subreddit and add it again. The next
+check uses the newest page as its checkpoint. Sync continues after individual
+failures and exits nonzero if any check failed.
+
+```bash
+msgvault source reddit sync
+msgvault source reddit sync r/golang
+```
+
+## source reddit remove
+
+Stop checking a subreddit. Archived posts stay searchable. Following it
+again starts with the recent page and skips posts already archived.
+
+```bash
+msgvault source reddit remove r/golang
+```
+
 ## source feeds add
 
 Follow RSS 2.0, Atom, or JSON feeds and archive their items. See
@@ -7442,8 +7492,9 @@ and (if embeddings are enabled) `msgvault embeddings build --full-rebuild`.
 ## deletion mark
 
 Mark messages deleted at the source by internal message ID, without purging
-them. Marked messages leave search at once, and `msgvault gc` purges them
-later, so removals made over time share one database compaction. `--undo`
+them. Fast search and sender totals update after the next cache refresh.
+`msgvault gc` purges marked messages later, so removals made over time
+share one database compaction. `--undo`
 clears the mark. The command changes nothing unless every ID names an archived
 message, and it never contacts message providers. Re-syncing live sources whose
 importers restore reappearing messages (such as Slack, Discord, Signal, msmail,
