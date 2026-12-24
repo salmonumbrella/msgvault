@@ -124,7 +124,7 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 	// so saved attachment references still resolve.
 	inner, err := parseEntity(content, nil)
 	if err != nil {
-		return msg, nil
+		return msg, nil //nolint:nilerr // The outer message remains usable if the signed content cannot be parsed.
 	}
 	msg.BodyText, msg.BodyHTML = inner.BodyText, inner.BodyHTML
 	msg.CalendarParts, msg.HasCalendarPart = inner.CalendarParts, inner.HasCalendarPart
