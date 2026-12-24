@@ -788,29 +788,52 @@ func (s *Store) StreamMessageRawContext(ctx context.Context, messageIDs []int64,
 // reversed — those changes are additive enrichment that leaves
 // survivors strictly better off.
 func (s *Store) UndoDedup(ctx context.Context, batchID string) (int64, error) {
-	if tapbackBatch.MatchString(batchID) {
+	if strings.HasPrefix(batchID, "tapbacks-") {
 		return 0, fmt.Errorf("restore tapback messages and counts with msgvault import-imessage --clean-tapbacks --undo %s", batchID)
 	}
-	var restored int64
-	err := s.withTxContext(ctx, func(tx *loggedTx) error {
-		result, err := tx.ExecContext(ctx, `
-			UPDATE messages
-			SET deleted_at = NULL, delete_batch_id = NULL
-			WHERE delete_batch_id = ?
-		`, batchID)
-		if err != nil {
-			return err
-		}
-		restored, err = result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		return s.journalDedupChange(ctx, tx, restored)
-	})
+	count, err := s.restoreHiddenBatch(ctx, batchID)
 	if err != nil {
 		return 0, fmt.Errorf("undo dedup: %w", err)
 	}
-	return restored, nil
+	return count, nil
+}
+
+// UndoTapbacks follows the exact batch even if the source was merged.
+func (s *Store) UndoTapbacks(ctx context.Context, batch string) (int64, error) {
+	if !tapbackBatch.MatchString(batch) {
+		return 0, errors.New("invalid tapback cleanup batch")
+	}
+	return s.restoreHiddenBatch(ctx, batch)
+}
+
+const batchConversations = "id IN (SELECT conversation_id FROM messages WHERE delete_batch_id = ?)"
+
+func (s *Store) restoreHiddenBatch(ctx context.Context, batchID string) (int64, error) {
+	var count int64
+	err := s.withTxContext(ctx, func(tx *loggedTx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE messages SET deleted_at=NULL WHERE delete_batch_id=?`, batchID)
+		if err != nil {
+			return err
+		}
+		count, err = result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			return nil
+		}
+		if err := s.recomputeConversationStatsWith(boundQuerier{ctx: ctx, q: tx}, batchConversations, batchID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE messages SET delete_batch_id=NULL WHERE delete_batch_id=?`, batchID); err != nil {
+			return err
+		}
+		return s.journalDedupChange(ctx, tx, count)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 // Tapback cleanup shares the soft-delete markers, but its messages must
@@ -1337,55 +1360,28 @@ var tapbackBatch = regexp.MustCompile(`^tapbacks-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$`
 
 // HideTapbacks marks only still-visible messages from the verified source.
 func (s *Store) HideTapbacks(ctx context.Context, sourceID int64, ids []int64, batch string) (int64, error) {
-	return s.changeTapbackVisibility(ctx, sourceID, ids, batch, false)
-}
-
-// UndoTapbacks follows the exact batch even if the source was merged.
-func (s *Store) UndoTapbacks(ctx context.Context, batch string) (int64, error) {
-	return s.changeTapbackVisibility(ctx, 0, nil, batch, true)
-}
-
-func (s *Store) changeTapbackVisibility(ctx context.Context, sourceID int64, ids []int64, batch string, undo bool) (int64, error) {
 	if !tapbackBatch.MatchString(batch) {
 		return 0, errors.New("invalid tapback cleanup batch")
 	}
 	var count int64
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
-		chats := map[int64]bool{}
-		update := func(query string, args ...any) error {
-			rows, err := tx.QueryContext(ctx, query+" RETURNING conversation_id", args...)
+		for chunk := range slices.Chunk(ids, 500) {
+			result, err := tx.ExecContext(ctx, `UPDATE messages SET deleted_at=CURRENT_TIMESTAMP, delete_batch_id=?
+ WHERE source_id=? AND deleted_at IS NULL AND id IN (`+sqlPlaceholders(len(chunk))+`)`, append([]any{batch, sourceID}, int64sToAny(chunk)...)...)
 			if err != nil {
 				return err
 			}
-			defer func() { _ = rows.Close() }()
-			for rows.Next() {
-				var id sql.NullInt64
-				if err := rows.Scan(&id); err != nil {
-					return err
-				}
-				if id.Valid {
-					chats[id.Int64] = true
-				}
-				count++
-			}
-			return rows.Err()
-		}
-		if undo {
-			if err := update(`UPDATE messages SET deleted_at=NULL, delete_batch_id=NULL WHERE delete_batch_id=? AND deleted_at IS NOT NULL`, batch); err != nil {
+			n, err := result.RowsAffected()
+			if err != nil {
 				return err
 			}
-		} else {
-			for chunk := range slices.Chunk(ids, 500) {
-				if err := update(`UPDATE messages SET deleted_at=CURRENT_TIMESTAMP, delete_batch_id=?
- WHERE source_id=? AND deleted_at IS NULL AND id IN (`+sqlPlaceholders(len(chunk))+`)`, append([]any{batch, sourceID}, int64sToAny(chunk)...)...); err != nil {
-					return err
-				}
-			}
+			count += n
 		}
-		for id := range chats {
-			if err := s.recomputeConversationStatsWith(boundQuerier{ctx: ctx, q: tx}, "id = ?", id); err != nil {
-				return err
-			}
+		if count == 0 {
+			return nil
+		}
+		if err := s.recomputeConversationStatsWith(boundQuerier{ctx: ctx, q: tx}, batchConversations, batch); err != nil {
+			return err
 		}
 		return s.journalDedupChange(ctx, tx, count)
 	})
@@ -1393,4 +1389,84 @@ func (s *Store) changeTapbackVisibility(ctx context.Context, sourceID int64, ids
 		return 0, err
 	}
 	return count, nil
+}
+
+func (s *Store) hiddenDuplicateBatches(ctx context.Context, q accountIdentityQuerier, sourceID int64) ([]string, error) {
+	canonical := s.dialect.RFC822CanonicalIDExpr
+	key := canonical("h.rfc822_message_id")
+	query := `SELECT h.id, h.delete_batch_id, EXISTS (SELECT 1 FROM messages m WHERE m.source_id = ?
+			AND h.rfc822_message_id <> '' AND ` + canonical("m.rfc822_message_id") + ` = ` + key + `
+			AND ` + LiveMessagesWhere("m", false) + `)
+		FROM messages h
+		WHERE h.source_id <> ? AND ` + dedupPurgeWhere
+	rows, err := q.QueryContext(ctx, s.Rebind(query), sourceID, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var batches []string
+	var unmatched []int64
+	for rows.Next() {
+		var id int64
+		var batch string
+		var matched bool
+		if err := rows.Scan(&id, &batch, &matched); err != nil {
+			return nil, err
+		}
+		if matched {
+			batches = append(batches, batch)
+		} else {
+			unmatched = append(unmatched, id)
+		}
+	}
+	if err := rows.Err(); err != nil || len(unmatched) == 0 {
+		return batches, err
+	}
+
+	// Content deduplication can match mail with missing or different IDs. Meeting
+	// records stay out: undoing before removal would drop their link choices.
+	removed, err := s.visibleMessageHashes(ctx, q, sourceID)
+	if err != nil || len(removed) == 0 {
+		return batches, err
+	}
+	query = `SELECT m.delete_batch_id, r.raw_data, r.compression
+		FROM messages m JOIN message_raw r ON r.message_id = m.id
+		WHERE COALESCE(r.raw_format, 'mime') = 'mime' AND m.id IN (%s)`
+	err = queryInChunksContext(ctx, q, unmatched, nil, query, func(rows *loggedRows) error {
+		var batch string
+		var raw []byte
+		var compression sql.NullString
+		if err := rows.Scan(&batch, &raw, &compression); err != nil {
+			return err
+		}
+		hash, err := mime.NormalizedRawMIMEHash(raw, compression.String)
+		if err == nil && removed[hash] {
+			batches = append(batches, batch)
+		}
+		return nil
+	})
+	return batches, err
+}
+
+func (s *Store) visibleMessageHashes(ctx context.Context, q contextRowsQuerier, sourceID int64) (map[string]bool, error) {
+	query := `SELECT r.raw_data, r.compression FROM messages m JOIN message_raw r ON r.message_id = m.id
+		WHERE m.source_id = ? AND COALESCE(r.raw_format, 'mime') = 'mime' AND ` + LiveMessagesWhere("m", false)
+	rows, err := q.QueryContext(ctx, s.Rebind(query), sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	hashes := make(map[string]bool)
+	for rows.Next() {
+		var raw []byte
+		var compression sql.NullString
+		if err := rows.Scan(&raw, &compression); err != nil {
+			return nil, err
+		}
+		hash, err := mime.NormalizedRawMIMEHash(raw, compression.String)
+		if err == nil {
+			hashes[hash] = true
+		}
+	}
+	return hashes, rows.Err()
 }

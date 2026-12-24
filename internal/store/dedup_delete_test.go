@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -372,6 +373,7 @@ func TestDeleteDedupedPreservesTapbacks(t *testing.T) {
 			legacy, err := s.UpsertMessage(&store.Message{
 				ConversationID: conv, SourceID: src.ID, SourceMessageID: "2", MessageType: "imessage",
 				HasAttachments: true, AttachmentCount: 1,
+				RFC822MessageID: sql.NullString{String: "duplicate", Valid: true},
 			})
 			require.NoError(t, err)
 			const batch = "tapbacks-20261219-123456-deadbeef"
@@ -382,6 +384,8 @@ func TestDeleteDedupedPreservesTapbacks(t *testing.T) {
 			n, err := s.HideTapbacks(ctx, src.ID, []int64{legacy}, batch)
 			require.NoError(t, err)
 			require.Equal(t, int64(1), n)
+			// A matching ID must not prompt dedup undo during source removal.
+			require.NoError(t, s.CheckSourceRemovalAllowedContext(ctx, f.Source.ID))
 			checkSticker := func() {
 				t.Helper()
 				var got string
