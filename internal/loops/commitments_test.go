@@ -479,6 +479,17 @@ func TestSweepStopsWhenAProviderNeverReturnsUsableOutput(t *testing.T) {
 	assert.Equal(string(peoplesweep.RunFailed), status)
 }
 
+func TestSweepSkipsOversizedPromiseForSamePerson(t *testing.T) {
+	s := newPromiseSweep(t)
+	person := s.track(alex)
+	s.worker.Config.Budgets.MaxInputTokensPerPerson = 720
+	s.email(alex, []string{me}, "I'll send "+strings.Repeat("details ", 500), ago(day))
+	older := s.email(alex, []string{me}, "I'll call", ago(2*day))
+
+	assert.Equal(t, []int64{older}, s.run())
+	assert.Equal(t, []int64{older}, s.listed(person))
+}
+
 func TestSweepSplitsPromisesToFitPersonBudget(t *testing.T) {
 	s := newPromiseSweep(t)
 	person := s.track(alex)
