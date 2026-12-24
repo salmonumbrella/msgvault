@@ -7692,25 +7692,51 @@ msgvault completion [bash|zsh|fish|powershell]
 To load completions:
 
 **Bash:**
+
+Completion needs the bash-completion package, loaded before the msgvault script.
+Without it, pressing Tab prints an error.
+
+macOS with Homebrew (for the built-in Bash 3.2; if you use Homebrew's Bash,
+install `bash-completion@2` instead):
+
 ```bash
-source <(msgvault completion bash)
+brew install bash-completion
+echo ". $(brew --prefix)/etc/profile.d/bash_completion.sh" >> ~/.bash_profile
+msgvault completion bash > ~/.msgvault-completion.bash
+echo '. ~/.msgvault-completion.bash' >> ~/.bash_profile
+. ~/.bash_profile
+```
 
-# Permanent (Linux):
-msgvault completion bash > /etc/bash_completion.d/msgvault
+Linux (install `bash-completion` with your package manager first):
 
-# Permanent (macOS with Homebrew):
-msgvault completion bash > $(brew --prefix)/etc/bash_completion.d/msgvault
+```bash
+msgvault completion bash > ~/.msgvault-completion.bash
+echo '. ~/.msgvault-completion.bash' >> ~/.bashrc
+. ~/.bashrc
 ```
 
 **Zsh:**
+
+Save the script in your home directory:
+
 ```bash
-msgvault completion zsh > "${fpath[1]}/_msgvault"
+mkdir -p ~/.zfunc
+msgvault completion zsh > ~/.zfunc/_msgvault
 ```
 
-If shell completion is not already enabled, add `autoload -U compinit; compinit` to your `~/.zshrc` first.
+Add these lines to `~/.zshrc`. If it already runs `compinit` or loads Oh My Zsh,
+add only the `fpath` line, above that:
+
+```bash
+fpath=(~/.zfunc $fpath)
+autoload -U compinit; compinit
+```
+
+Then open a new terminal.
 
 **Fish:**
 ```bash
+mkdir -p ~/.config/fish/completions
 msgvault completion fish > ~/.config/fish/completions/msgvault.fish
 ```
 
