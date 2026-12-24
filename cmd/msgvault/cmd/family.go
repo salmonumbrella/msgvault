@@ -8,18 +8,28 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
 func newFamilyCmd() *cobra.Command {
-	parent := &cobra.Command{Use: "family", Short: "Read an email's related copies"}
+	parent := newFamilyShowCmd()
+	parent.Use = "family <id>"
+	validate := parent.Args
+	parent.Args = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return pflag.ErrHelp
+		}
+		return validate(cmd, args)
+	}
 	parent.AddCommand(newFamilyShowCmd())
 	return parent
 }
 
 func newFamilyShowCmd() *cobra.Command {
 	var asJSON bool
+	var id int64
 	cmd := &cobra.Command{
 		Use: "show <id>", Short: "Show an email's copies, replies and forwards",
 		Long: `Show the other archived copies of an email, its replies and its forwards in
@@ -42,14 +52,21 @@ the email you gave. The lookup stops at 500 emails or 5,000 identifiers and
 says which on stderr.
 
 Examples:
+  msgvault family 123
   msgvault family show 123
   msgvault family show 123 --json`,
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := strconv.ParseInt(args[0], 10, 64)
-			if err != nil || id < 1 {
+		Args: func(cmd *cobra.Command, args []string) error {
+			if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+				return err
+			}
+			parsed, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil || parsed < 1 {
 				return usageErr(cmd, errors.New("message ID must be a positive archive ID"))
 			}
+			id = parsed
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			client, _, err := OpenHTTPStore(cmd.Context())
 			if err != nil {
 				return fmt.Errorf("open store: %w", err)

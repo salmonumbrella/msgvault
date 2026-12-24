@@ -6894,6 +6894,7 @@ Show other archived copies of an email, along with the replies and forwards that
 reference it, across accounts and conversations.
 
 ```bash
+msgvault family <message-id> [--json]
 msgvault family show <message-id> [--json]
 ```
 
