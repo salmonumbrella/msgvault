@@ -118,7 +118,7 @@ type Config struct {
 	// confirmed "me" addresses for that source. When a pruned
 	// candidate's From: matches the address set for its source,
 	// the survivor-selection rule treats the message as a sent
-	// copy alongside the Sent label or folder and
+	// copy — in addition to the existing Gmail SENT label and
 	// messages.is_from_me signals. Per-source keying ensures that
 	// an address confirmed for one account is not treated as "me"
 	// for a different account.
@@ -202,7 +202,7 @@ type DuplicateMessage struct {
 
 // IsSentCopy reports whether this message appears to be the sender-side
 // copy of an outbound email. Three independent signals (OR-combined):
-//   - Sent label, folder, or provider-confirmed sent origin
+//   - Gmail SENT system label on the message
 //   - messages.is_from_me set at ingest time
 //   - From: address matches a configured identity address
 func (m DuplicateMessage) IsSentCopy() bool {
@@ -1790,7 +1790,7 @@ func (e *Engine) formatDetectionMethodology(sb *strings.Builder) {
 
 func (e *Engine) formatSurvivorMethodology(sb *strings.Builder) {
 	sb.WriteString("Survivor selection:\n")
-	sb.WriteString("  Skip draft-only copies when possible. Among sent copies, prefer those with no draft evidence.\n")
+	sb.WriteString("  Skip draft-only copies when possible. Among eligible copies, prefer those with no draft evidence.\n")
 	for i, sourceType := range e.config.SourcePreference {
 		fmt.Fprintf(sb, "  %d. %s\n", i+1, sourceType)
 	}
@@ -1828,7 +1828,7 @@ func (e *Engine) formatSentMethodology(sb *strings.Builder) {
 
 func formatMergeMethodology(sb *strings.Builder) {
 	sb.WriteString("Merge behaviour:\n")
-	sb.WriteString("  - Labels from every copy are unioned onto the survivor.\n")
+	sb.WriteString("  - Labels from every copy, except Drafts labels, are unioned onto the survivor.\n")
 	sb.WriteString("  - Raw MIME is backfilled onto the survivor if it lacks it.\n")
 	sb.WriteString("  - Only raw MIME is backfilled; parsed message_bodies are not.\n")
 	sb.WriteString("    If a survivor is missing text for display, run\n")

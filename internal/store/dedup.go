@@ -62,7 +62,7 @@ type DuplicateMessageRow struct {
 	LabelCount       int
 	IsFromMe         bool
 	DraftState       DraftState
-	HasSentLabel     bool // true for a SENT label from any source, or its own source's Sent folder or saved IMAP Sent origin
+	HasSentLabel     bool // true if the message has the Gmail SENT label
 	// Raw From: address with original case preserved. The dedup engine
 	// normalizes via NormalizeIdentifierForCompare for identity-match
 	// sent detection, which is case-insensitive for email shapes and
@@ -297,8 +297,9 @@ func (s *Store) DuplicateConversationMessages(ctx context.Context, ids []int64, 
 	return out, err
 }
 
-// DraftState distinguishes draft-only copies from drafts with sent evidence.
-// Undo restores hidden messages but leaves merged labels on the survivor.
+// DraftState tells a draft from a copy that carries both draft and sent
+// evidence, such as an old draft survivor that keeps merged Sent labels after
+// an undo.
 type DraftState int
 
 const (
@@ -307,50 +308,42 @@ const (
 	DraftOnly
 )
 
-func (s *Store) dedupSentSQL() string {
-	return `(` + sentConfirmedSQL(s.dialect, "", "m", "s") + ` OR EXISTS (
-		SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
-		WHERE ml.message_id = m.id AND l.source_id = m.source_id
-		  AND s.source_type NOT IN ('gmail', 'imap', 'msmail') AND (
-		         UPPER(l.name) IN ('SENT', 'SENT ITEMS', 'SENT MESSAGES', 'SENT MAIL')
-		      OR UPPER(l.name) LIKE '%/SENT'
-		      OR UPPER(l.name) LIKE '%/SENT ITEMS'
-		      OR UPPER(l.name) LIKE '%/SENT MESSAGES'
-		      OR UPPER(l.name) LIKE '%/SENT MAIL')))`
-}
-
 const draftFolderNameSQL = `(UPPER(l.name) IN ('DRAFT', 'DRAFTS') OR UPPER(l.name) LIKE '%/DRAFTS')`
 
-// Undo leaves merged labels in place. Keep draft evidence on
-// the original copy so it cannot make a sent survivor look like a draft.
+// copyDedupLabelsSQL leaves out Drafts labels. An undo would not remove them
+// from the survivor, so a sent copy would then look like a draft.
 var copyDedupLabelsSQL = mergedLabelsSelectSQL + `
  AND NOT EXISTS (
  SELECT 1 FROM labels l JOIN sources s ON s.id = l.source_id
  WHERE l.id = ml.label_id AND (` + draftLabelSQL("s") + ` OR (
      s.source_type NOT IN ('gmail', 'imap', 'msmail') AND ` + draftFolderNameSQL + `)))` + mergedLabelsConflictSQL
 
+// dedupDraftStateSQL reads a DraftState for message m of source s. Folder
+// names count only for file imports, and only on labels of m's own source.
 func (s *Store) dedupDraftStateSQL() string {
-	return `CASE WHEN ` + draftEvidenceSQL("m", "s") + ` OR ` + imapContentOriginSQL(s.dialect, "m") + ` = 'drafts' OR (
-		s.source_type NOT IN ('gmail', 'imap', 'msmail') AND EXISTS (
+	ownFileLabel := `s.source_type NOT IN ('gmail', 'imap', 'msmail') AND EXISTS (
 			SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
-			WHERE ml.message_id = m.id AND l.source_id = m.source_id
-			  AND ` + draftFolderNameSQL + `
-		)) THEN CASE WHEN ` + s.dedupSentSQL() + ` THEN 1 ELSE 2 END ELSE 0 END`
+			WHERE ml.message_id = m.id AND l.source_id = m.source_id AND `
+	return `CASE WHEN NOT (` + draftEvidenceSQL("m", "s") + ` OR ` + imapContentOriginSQL(s.dialect, "m") + ` = 'drafts'
+		OR ` + ownFileLabel + draftFolderNameSQL + `)) THEN 0
+		WHEN ` + sentConfirmedSQL(s.dialect, "", "m", "s") + ` OR ` + ownFileLabel + `(
+		         UPPER(l.name) IN ('SENT', 'SENT ITEMS', 'SENT MESSAGES', 'SENT MAIL')
+		      OR UPPER(l.name) LIKE '%/SENT'
+		      OR UPPER(l.name) LIKE '%/SENT ITEMS'
+		      OR UPPER(l.name) LIKE '%/SENT MESSAGES'
+		      OR UPPER(l.name) LIKE '%/SENT MAIL')) THEN 1
+		ELSE 2 END`
 }
 
-// Inherited SENT labels count for sent preference, but only a copy's own
-// source can supply the sent evidence that keeps a draft eligible.
-func (s *Store) dedupStatusColumns() string {
-	return `CASE WHEN EXISTS (
-	    SELECT 1 FROM message_labels ml2
-	    JOIN labels l ON l.id = ml2.label_id
-	    WHERE ml2.message_id = m.id
-	      AND (l.source_label_id = 'SENT' OR UPPER(l.name) = 'SENT')
-	) OR ` + s.dedupSentSQL() + ` THEN 1 ELSE 0 END AS has_sent_label,
-	` + s.dedupDraftStateSQL() + ` AS draft_state`
-}
-
-// duplicateGroupMessageColumns is shared by single and batch Message-ID reads.
+// duplicateGroupMessageColumns is the SELECT column list shared by
+// GetDuplicateGroupMessages and GetDuplicateGroupMessagesBatch: the message
+// metadata, correlated subqueries (label count and from address), the draft
+// state, and EXISTS checks for the Gmail SENT label and the source-merge
+// archive-only marker.
+// Both methods build their SELECT clause from this method so the two queries
+// can't drift apart; GetDuplicateGroupMessagesBatch prepends
+// m.rfc822_message_id (needed to key its result map) since it has no per-call
+// rfc822ID to bind.
 func (s *Store) duplicateGroupMessageColumns() string {
 	return `m.id, m.conversation_id, m.source_id, s.source_type, s.identifier,
 		       m.source_message_id,
@@ -368,7 +361,13 @@ func (s *Store) duplicateGroupMessageColumns() string {
 		       (SELECT COUNT(*) FROM message_labels ml
 		          WHERE ml.message_id = m.id) AS label_count,
 		       CASE WHEN COALESCE(m.is_from_me, FALSE) THEN 1 ELSE 0 END AS is_from_me,
-		       ` + s.dedupStatusColumns() + `,
+		       CASE WHEN EXISTS (
+		           SELECT 1 FROM message_labels ml2
+		           JOIN labels l ON l.id = ml2.label_id
+		           WHERE ml2.message_id = m.id
+		             AND (l.source_label_id = 'SENT' OR UPPER(l.name) = 'SENT')
+		       ) THEN 1 ELSE 0 END AS has_sent_label,
+		       ` + s.dedupDraftStateSQL() + ` AS draft_state,
 		       COALESCE((
 		           SELECT ` + identityindex.SenderAddressExpr("mr_from", "p_from") + `
 		           FROM message_recipients mr_from
@@ -704,7 +703,13 @@ func (s *Store) GetAllRawMIMECandidates(
 		       (SELECT COUNT(*) FROM message_labels ml
 		          WHERE ml.message_id = m.id) AS label_count,
 		       CASE WHEN COALESCE(m.is_from_me, FALSE) THEN 1 ELSE 0 END AS is_from_me,
-		       ` + s.dedupStatusColumns() + `,
+		       CASE WHEN EXISTS (
+		           SELECT 1 FROM message_labels ml2
+		           JOIN labels l ON l.id = ml2.label_id
+		           WHERE ml2.message_id = m.id
+		             AND (l.source_label_id = 'SENT' OR UPPER(l.name) = 'SENT')
+		       ) THEN 1 ELSE 0 END AS has_sent_label,
+		       ` + s.dedupDraftStateSQL() + ` AS draft_state,
 		       COALESCE((
 		           SELECT ` + identityindex.SenderAddressExpr("mr_from", "p_from") + `
 		           FROM message_recipients mr_from

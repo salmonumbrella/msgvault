@@ -1978,7 +1978,6 @@ func TestEngine_MaildirDraft(t *testing.T) {
 		{name: "flag", sentFolder: ".Sent", flags: "D"},
 		{name: "D flag in Sent", sentFolder: ".Archive", flags: "D", flaggedSent: true},
 		{name: "undo", sentFolder: ".Sent", undo: true},
-		{name: "undo Sent Items", sentFolder: ".Sent Items", undo: true},
 		{name: "list from me", sentFolder: ".Sent", listFrom: me},
 		{name: "rewritten list Sent Items", sentFolder: ".Sent Items", listFrom: "list@example.com"},
 		{name: "rewritten list nested Sent", sentFolder: ".INBOX.Sent", listFrom: "list@example.com"},
@@ -2073,12 +2072,13 @@ func TestEngine_MaildirDraft(t *testing.T) {
 
 func TestEngine_DraftEligibility(t *testing.T) {
 	for _, tc := range []struct {
-		name                                            string
-		sent, bothDrafts, hash, mixed, clean, keepFirst bool
+		name, cleanFolder                        string
+		sent, bothDrafts, hash, mixed, keepFirst bool
 	}{
 		{name: "received"},
 		{name: "sent beats preferred source", sent: true},
-		{name: "preferred source between sent copies", sent: true, clean: true, keepFirst: true},
+		{name: "preferred source between sent copies", cleanFolder: "Sent", sent: true, keepFirst: true},
+		{name: "folder name leaves draft-free ranking alone", cleanFolder: "Sent Items", keepFirst: true},
 		{name: "only drafts", bothDrafts: true, keepFirst: true},
 		{name: "content hash", hash: true},
 		{name: "merged sent beats received", mixed: true, keepFirst: true},
@@ -2092,10 +2092,10 @@ func TestEngine_DraftEligibility(t *testing.T) {
 			if tc.hash {
 				key = ""
 			}
-			first := addMessage(t, st, f.Source, "one", key, true)
+			first := addMessage(t, st, f.Source, "one", key, tc.sent || tc.cleanFolder == "")
 			second := addMessage(t, st, other, "two", key, tc.sent)
-			if tc.clean {
-				linkLabel(t, st, other.ID, second, "Sent Items", "Sent Items", "user")
+			if tc.cleanFolder != "" {
+				linkLabel(t, st, other.ID, second, tc.cleanFolder, tc.cleanFolder, "user")
 			} else {
 				linkLabel(t, st, f.Source.ID, first, "DRAFT", "Drafts", "system")
 			}
