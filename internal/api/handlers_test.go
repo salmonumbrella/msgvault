@@ -8185,7 +8185,7 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	w = httptest.NewRecorder()
 	srv.Router().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=4", nil))
 	assert.Contains(w.Body.String(), "if it is new or changed")
-	assert.Contains(w.Body.String(), "no embeddable text or outside the index scope")
+	assert.Contains(w.Body.String(), "A build does not help if the message does not exist, was deleted (here or at the source), has no embeddable text, or is in a cold conversation or outside the index scope")
 	assert.Contains(w.Body.String(), "msgvault embeddings build")
 	assert.NotContains(w.Body.String(), "private seed detail")
 	requireErrorCode(t, w, http.StatusConflict, "message_not_indexed")
