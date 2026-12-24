@@ -80,6 +80,18 @@ func TestTNEFMessagePartLimit(t *testing.T) {
 	assert.Equal(t, "tnef:mime:2/tnef/attach/4997", m.Attachments[9_999].PartKey)
 }
 
+func TestTNEFStopsAtMessageLimit(t *testing.T) {
+	// Keep a spare slot so a final slice truncation cannot hide an extra append.
+	parts := make([]Attachment, 10_001)
+	parts[0] = Attachment{Content: email.WinmailPDF(), PartKey: "mime:1"}
+	parts[1] = Attachment{Content: email.WinmailPDF(), PartKey: "mime:2"}
+	m := Message{Attachments: parts[:9_999]}
+	m.AddWinmailFiles()
+	require.Len(t, m.Attachments, 10_000)
+	assert.Equal(t, "tnef:mime:1/tnef/attach/0", m.Attachments[9_999].PartKey)
+	assert.Empty(t, parts[10_000].PartKey)
+}
+
 func TestTNEFDirectAfterNested(t *testing.T) {
 	const level = msgtest.LevelAttachment
 	start := msgtest.TNEFAttr(level, msgtest.AttAttachRendData, nil)
