@@ -5,6 +5,9 @@
   answer now stays in your open loops. Existing mbox and Maildir archives are
   repaired when you upgrade. For Apple Mail archives, run the same `import-emlx`
   command once more; that run reads every file once, including unchanged ones.
-  The upgrade can miss drafts in a Maildir folder named like a flag (`DRAFT`,
-  `TRASH`, or `STARRED`). Run `import-maildir` on that Maildir again to mark
-  them.
+  If a Maildir has a folder named exactly `DRAFT`, the upgrade can miss drafts
+  anywhere in that archive. In rare cases it can also mark an ordinary message as
+  unsent when identical copies are in that folder and another one. In a folder
+  named `TRASH`, `STARRED`, `PASSED`, `REPLIED`, or `UNREAD`, it can miss that
+  folder's drafts. Run `import-maildir` on that Maildir again to mark missed
+  drafts; this does not clear a wrong mark.
