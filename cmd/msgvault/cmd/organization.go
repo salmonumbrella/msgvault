@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/textutil"
 	apiclient "go.kenn.io/msgvault/pkg/client"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -283,6 +285,16 @@ var organizationMergeCmd = &cobra.Command{Use: "merge <survivor-id> <losing-id>"
 	if err != nil {
 		return err
 	}
+	limit := int64(1000)
+	employments, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.ListOrganizationEmploymentsResp, error) {
+		return api.ListOrganizationEmploymentsWithResponse(cmd.Context(), &generated.ListOrganizationEmploymentsRequestOptions{
+			PathParams: &generated.ListOrganizationEmploymentsPath{ID: losing},
+			Query:      &generated.ListOrganizationEmploymentsQuery{Limit: &limit},
+		})
+	})
+	if err != nil {
+		return err
+	}
 	body := generated.MergeOrganizationBody{LosingOrganizationID: losing, LosingRevision: loser.JSON200.Organization.Revision}
 	resp, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.MergeOrganizationResp, error) {
 		return api.MergeOrganizationWithResponse(cmd.Context(), &generated.MergeOrganizationRequestOptions{PathParams: &generated.MergeOrganizationPath{ID: survivor}, Header: &generated.MergeOrganizationHeaders{IfMatch: organizationETag(survivor, current.JSON200.Organization.Revision)}, Body: &body})
@@ -299,14 +311,19 @@ var organizationMergeCmd = &cobra.Command{Use: "merge <survivor-id> <losing-id>"
 		fmt.Fprintf(&details, "Primary domain: %s\n", *org.PrimaryDomain)
 	}
 	if org.Description != nil && *org.Description != "" {
-		fmt.Fprintf(&details, "Description: %s\n", *org.Description)
+		fmt.Fprintf(&details, "Description: %s\n", textutil.SanitizeTerminal(*org.Description))
 	}
 	writeCLIOrganizationRows(&details, loser.JSON200, false)
 	for _, value := range attributes.Values {
-		fmt.Fprintf(&details, "Attribute: %s = %s\n", value.DefinitionSlug, formatCLIAttributeValue(value.Value))
+		fmt.Fprintf(&details, "Attribute: %s = %s\n", value.DefinitionSlug, textutil.SanitizeTerminal(formatCLIAttributeValue(value.Value)))
+	}
+	for _, employment := range employments.JSON200.Employments {
+		if employment.AddressID != nil {
+			fmt.Fprintf(&details, "Employment %d: office address %d cleared\n", employment.ID, *employment.AddressID)
+		}
 	}
 	if details.Len() > 0 {
-		_, err = fmt.Fprintf(cmd.ErrOrStderr(), "Left on organization %d (%s), not copied to organization %d:\n%s", losing, org.Name, survivor, details.String())
+		_, err = fmt.Fprintf(cmd.ErrOrStderr(), "Left on organization %d (%s), not copied to organization %d:\n%s", losing, textutil.SanitizeTerminal(org.Name), survivor, details.String())
 	}
 	return err
 }}
@@ -317,9 +334,6 @@ func listCLIOrganizationAttributes(cmd *cobra.Command, client *daemonclient.Clie
 	})
 	if err != nil {
 		return nil, err
-	}
-	if resp.JSON200 == nil {
-		return nil, errors.New("organization attributes response was empty")
 	}
 	return resp.JSON200, nil
 }
@@ -511,7 +525,7 @@ func writeCLIOrganizationRows(w io.Writer, profile *generated.OrganizationProfil
 		if until != nil {
 			suffix = " (active until " + formatCLIOptionalTime(until) + ")"
 		}
-		_, _ = fmt.Fprintf(w, "%s: %s%s\n", label, value, suffix)
+		_, _ = fmt.Fprintf(w, "%s: %s%s\n", label, textutil.SanitizeTerminal(value), suffix)
 	}
 	for _, name := range profile.Names {
 		writeRow("Name", name.Name, name.Envelope.ActiveUntil)
@@ -526,7 +540,7 @@ func writeCLIOrganizationRows(w io.Writer, profile *generated.OrganizationProfil
 		writeRow("Contact point", point.OriginalValue, point.Envelope.ActiveUntil)
 	}
 	for _, medium := range profile.Media {
-		writeRow("Media", medium.OriginalValue, medium.Envelope.ActiveUntil)
+		writeRow("Media", cmp.Or(medium.OriginalValue, medium.MediaKind+" "+cliString(medium.ContentHash)), medium.Envelope.ActiveUntil)
 	}
 	for _, category := range profile.Categories {
 		writeRow("Category", category.Category, category.Envelope.ActiveUntil)

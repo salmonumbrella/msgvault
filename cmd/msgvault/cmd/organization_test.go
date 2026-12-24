@@ -301,9 +301,19 @@ func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
 		"media":[{"original_value":"logo.png"}],
 		"categories":[{"category":"Supplier"}]}`
 	for _, tc := range []struct {
-		name, profile, attributes, want string
-		jsonOutput, failRead, failMerge bool
+		name, profile, attributes, employments, want string
+		jsonOutput, failRead, failMerge              bool
 	}{
+		{name: "office link", profile: loser, attributes: `{"values":[]}`,
+			employments: `[{"id":9,"address_id":4},{"id":8}]`,
+			want:        header + "Employment 9: office address 4 cleared\n"},
+		{name: "inline media", attributes: `{"values":[]}`,
+			profile: `{"organization":{"id":2,"name":"Acme Inc","revision":1},"media":[{"media_kind":"logo","content_hash":"abc123"}]}`,
+			want:    header + "Media: logo abc123\n"},
+		{name: "line breaks",
+			profile:    `{"organization":{"id":2,"name":"Acme\nInc","revision":1,"description":"Notes\nAttribute: example"},"names":[{"name":"Acme\rCompany"}]}`,
+			attributes: `{"values":[{"definition_slug":"account_number","value":{"type":"text","text":"AC\n1"}}]}`,
+			want:       header + "Description: Notes Attribute: example\nName: Acme Company\nAttribute: account_number = AC 1\n"},
 		{name: "account number", profile: loser, attributes: account, want: header + attribute},
 		{name: "JSON", profile: full, attributes: account, jsonOutput: true, want: header +
 			"Primary domain: acme.example\nDescription: Synthetic description\n" +
@@ -329,6 +339,14 @@ func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
 						return
 					}
 					_, _ = fmt.Fprint(w, tc.attributes)
+				case "/api/v1/organizations/2/employments":
+					assert.False(t, merged.Load())
+					assert.Equal(t, "1000", r.URL.Query().Get("limit"))
+					if tc.employments == "" {
+						_, _ = fmt.Fprint(w, `{"employments":[]}`)
+						return
+					}
+					_, _ = fmt.Fprintf(w, `{"employments":%s}`, tc.employments)
 				case "/api/v1/organizations/1/merge":
 					merged.Store(true)
 					if tc.failMerge {
