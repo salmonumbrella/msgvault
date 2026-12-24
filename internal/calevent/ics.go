@@ -227,15 +227,13 @@ func parseICS(raw []byte, method, calendarZone string, opts icsParseOptions) (ou
 			zoneComponents = append(zoneComponents, comp)
 		}
 	}
-	loc, err := LoadZone(calendarZone)
-	if err != nil {
-		return nil, fmt.Errorf("calendar time zone: %w", err)
-	}
 	for index, event := range events {
 		comp := event.Component
-		var err error
 		retained := raw
-		if len(events) > 1 {
+		loc, err := LoadZone(calendarZone)
+		if err != nil {
+			err = fmt.Errorf("calendar time zone: %w", err)
+		} else if len(events) > 1 {
 			retained, err = encodeICSEvent(cal, icsEventZoneComponents(zoneComponents, comp, calendarZone), comp, calendarZone)
 		}
 		var result ICSComponent

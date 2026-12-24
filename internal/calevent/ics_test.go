@@ -503,34 +503,12 @@ func TestICSEventTextCommas(t *testing.T) {
 	assert.Equal(t, "First, second, third\nFourth", components[0].Description)
 }
 
-func TestICSFileRetainsEachCalendar(t *testing.T) {
+func TestICSFileCalendarShapes(t *testing.T) {
 	day := strings.NewReplacer("DTSTART;TZID=America/New_York:20270314T090000", "DTSTART;VALUE=DATE:20270314",
 		"DTEND;TZID=America/New_York:20270314T100000", "DTEND;VALUE=DATE:20270314").Replace(icsExample)
 	_, err := ParseICS([]byte(day), "", "")
 	require.ErrorContains(t, err, "event ends before its start")
-	for _, raw := range []string{day, day + strings.Replace(icsExample, "invite@example.com", "second@example.com", 1)} {
-		events, skipped, err := ParseICSFile([]byte(raw))
-		require.NoError(t, err)
-		require.Empty(t, skipped)
-		require.Len(t, events, strings.Count(raw, "BEGIN:VCALENDAR"))
-		if raw == day {
-			assert.Equal(t, []byte(raw), events[0].Raw)
-		} else {
-			assert.Equal(t, "second@example.com", events[1].UID)
-		}
-		for _, event := range events {
-			got, ok, err := DecodeICS(event.Raw, []byte("{}"), "")
-			require.NoError(t, err)
-			require.True(t, ok)
-			assert.Equal(t, event.UID, got.ICalUID)
-			if got.ICalUID == "invite@example.com" {
-				assert.Equal(t, "2027-03-15", got.EndDate)
-			}
-		}
-	}
-}
 
-func TestICSFileCalendarShapes(t *testing.T) {
 	const todo = "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:task@example.com\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
 	const single = "\ufeff" + icsExample + "\r\n"
 	first := strings.Replace(icsExample, "PRODID:-//Example//EN\r\n", "", 1)
@@ -538,16 +516,19 @@ func TestICSFileCalendarShapes(t *testing.T) {
 	folded := strings.Replace(icsExample, " line\r\n", " END:VCALENDAR\r\n", 1)
 	foldedEnd := strings.Replace(icsExample, "END:VCALENDAR", "END:VCAL\r\n ENDAR", 1)
 	bad := strings.ReplaceAll(icsExample, "America/New_York", "Unknown/Zone")
+	badZone := strings.Replace(second, "BEGIN:VEVENT", "X-WR-TIMEZONE:Unknown/Zone\r\nBEGIN:VEVENT", 1)
 	for _, tc := range []struct {
 		name, raw     string
 		want          []string
 		wantErr, skip string
 	}{
+		{"same-day end", day, []string{day}, "", ""},
 		{"single", single, []string{single}, "", ""},
 		{"original bytes", first + second, []string{first, second}, "", ""},
 		{"later BOM", "\ufeff" + icsExample + "\ufeff" + second, []string{"\ufeff" + icsExample, "\ufeff" + second}, "", ""},
 		{"tasks between events", first + todo + second, []string{first, second}, "", ""},
 		{"tasks only", todo + todo, nil, ErrNoEvent.Error(), ""},
+		{"unknown calendar zone", first + badZone, []string{first}, "", `calendar 2 VEVENT 1 (UID "second@example.com"): calendar time zone`},
 		{"all skipped", todo + bad, nil, "", "calendar 2 VEVENT 1"},
 		{"folded end", foldedEnd + second, []string{foldedEnd, second}, "", ""},
 		{"folded description", folded + second, []string{folded, second}, "", ""},
@@ -575,6 +556,9 @@ func TestICSFileCalendarShapes(t *testing.T) {
 				require.NoError(t, err)
 				require.True(t, ok)
 				assert.Equal(t, events[i].UID, got.ICalUID)
+				if want == day {
+					assert.Equal(t, "2027-03-15", got.EndDate)
+				}
 			}
 		})
 	}
