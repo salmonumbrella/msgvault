@@ -792,16 +792,5 @@ func TestSyncExcludesGroupBotFromTopicAuthors(t *testing.T) {
 	_, err := Sync(ctx, tg.NewClient(mock), st, sourceID, SyncOptions{})
 	require.NoError(t, err)
 
-	ids, _, _, err := st.SearchTopicMessageIDsContext(ctx, []string{"quartz"}, nil, nil, 10)
-	require.NoError(t, err)
-	require.Len(t, ids, 2)
-	authors, err := st.TopicAuthorsContext(ctx, ids, nil)
-	require.NoError(t, err)
-	var counted []string
-	for _, author := range authors {
-		if author.Counts {
-			counted = append(counted, author.Contact.Name)
-		}
-	}
-	assert.Equal(t, []string{"Ada"}, counted)
+	assert.Equal(t, []string{"Ada"}, testutil.CountedTopicNames(t, st, "quartz", 2))
 }
