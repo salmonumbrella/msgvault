@@ -51,7 +51,7 @@ func TestImportCallsExporter(t *testing.T) {
 	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT count(*) FROM message_recipients WHERE recipient_type='to'`).Scan(&n))
 	assert.Equal(t, 1, n)
 	var recipient string
-	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT pi.identifier_value FROM message_recipients mr JOIN participant_identifiers pi ON pi.participant_id=mr.participant_id WHERE mr.message_id=? AND mr.recipient_type='to'`, first.ID).Scan(&recipient))
+	require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`SELECT pi.identifier_value FROM message_recipients mr JOIN participant_identifiers pi ON pi.participant_id=mr.participant_id WHERE mr.message_id=? AND mr.recipient_type='to'`), first.ID).Scan(&recipient))
 	assert.Equal(t, "444", recipient)
 
 	for _, tc := range []struct {
