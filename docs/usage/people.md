@@ -682,6 +682,10 @@ msgvault person split 7 \
   --idempotency-key split-42-91
 ```
 
+You can still split a merge after accepting a value. The first person keeps the
+accepted value and their earlier value stays in the field’s history. The second
+person gets their original value back.
+
 An exact reversal restores the two pre-merge profiles when their lineage and
 dependencies are still intact. A partial split moves participant-attributable
 data instead of guessing; pass `--json` to inspect ambiguous or unrestored rows.
