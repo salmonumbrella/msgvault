@@ -25,7 +25,7 @@ Survivor selection is deterministic and explainable, and dry-run output prints t
 
 If any remaining message looks like a copy you sent, only sent copies are eligible to survive, and received copies drop out before tie-breaking. A message looks sent when it has a Gmail `SENT` label or a Sent folder, when ingest metadata flagged it as from you, or when its `From` address matches a confirmed [identity](/docs/usage/multi-account/#identities) for that account. Because "I sent this" is harder to recover from data than "I received this," a richer received copy is never allowed to silently win.
 
-A previous merge can leave both Sent and Drafts labels on one copy. That copy stays eligible through the sent-copy check. After that check, msgvault prefers copies that have a Sent label or folder and no sign of being a draft. A mailing-list copy that only comes from your address does not get this preference. If an earlier batch hid the sent message, run `msgvault deduplicate --undo <batch-id>` and then run `msgvault deduplicate` again.
+A copy with both Sent and Drafts labels stays eligible through the sent-copy check. Then msgvault prefers copies with no sign of being a draft. A mailing-list copy from your address can therefore beat a Sent copy marked as a draft. If an earlier batch hid the sent message, run `msgvault deduplicate --undo <batch-id>` and then run `msgvault deduplicate` again.
 
 **Stage 2, priority list.** Among the eligible copies, msgvault prefers, in order:
 
@@ -70,8 +70,8 @@ archived rows cannot distinguish that fallback from a genuine single-message
 thread. Generic import conversation IDs do not count. This comparison applies
 even when normalized MIME hashes differ.
 
-The survivor inherits all labels from the copies it replaces except Drafts labels. If the survivor lacks raw MIME, msgvault
-backfills it from a non-survivor.
+The survivor inherits all labels from the copies it replaces except Drafts
+labels. If the survivor lacks raw MIME, msgvault backfills it from a non-survivor.
 
 ```mermaid
 flowchart TD
@@ -79,7 +79,7 @@ flowchart TD
     Draft --> B{Any sent copy?}
     B -- Yes --> C[Keep sent copies eligible]
     B -- No --> D[Keep all copies eligible]
-    C --> Mixed[Prefer copies with a Sent label or folder and no draft evidence]
+    C --> Mixed[Prefer copies with no draft evidence]
     D --> Mixed
     Mixed --> E[1. Source preference]
     E --> F[2. Raw MIME present]

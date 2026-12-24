@@ -888,7 +888,7 @@ func (e *Engine) survivorCandidates(group *DuplicateGroup) ([]int, bool) {
 	prefer(func(m DuplicateMessage) bool { return m.DraftState != store.DraftOnly })
 	prefer(func(m DuplicateMessage) bool { return !m.ArchiveOnly })
 	prefer(DuplicateMessage.IsSentCopy)
-	prefer(func(m DuplicateMessage) bool { return m.DraftState == store.NoDraftEvidence && m.HasSentLabel })
+	prefer(func(m DuplicateMessage) bool { return m.DraftState == store.NoDraftEvidence })
 
 	// Restored MIME may differ only at placeholder positions. Gate the entire
 	// group so unrelated same-ID collisions retain the deterministic fallback
@@ -1790,7 +1790,7 @@ func (e *Engine) formatDetectionMethodology(sb *strings.Builder) {
 
 func (e *Engine) formatSurvivorMethodology(sb *strings.Builder) {
 	sb.WriteString("Survivor selection:\n")
-	sb.WriteString("  Skip drafts unless all are drafts. Among sent copies, prefer those in Sent and not in Drafts.\n")
+	sb.WriteString("  Skip draft-only copies when possible. Among sent copies, prefer those with no draft evidence.\n")
 	for i, sourceType := range e.config.SourcePreference {
 		fmt.Fprintf(sb, "  %d. %s\n", i+1, sourceType)
 	}

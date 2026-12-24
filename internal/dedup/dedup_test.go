@@ -1972,10 +1972,11 @@ func TestEngine_MaildirDraft(t *testing.T) {
 	const me = "me@example.com"
 	for _, tc := range []struct {
 		name, sentFolder, flags, listFrom string
-		undo                              bool
+		undo, flaggedSent                 bool
 	}{
 		{name: "folder", sentFolder: ".Sent"},
 		{name: "flag", sentFolder: ".Sent", flags: "D"},
+		{name: "D flag in Sent", sentFolder: ".Archive", flags: "D", flaggedSent: true},
 		{name: "undo", sentFolder: ".Sent", undo: true},
 		{name: "undo Sent Items", sentFolder: ".Sent Items", undo: true},
 		{name: "list from me", sentFolder: ".Sent", listFrom: me},
@@ -1995,7 +1996,14 @@ func TestEngine_MaildirDraft(t *testing.T) {
 					Headers: map[string]string{"Message-ID": "<offer@example.com>"}})
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "cur", file), raw, 0600))
 			}
-			write(".Drafts", "old", tc.flags, me, "Price pending")
+			draftFolder := ".Drafts"
+			if tc.flaggedSent {
+				if runtime.GOOS == "windows" {
+					t.Skip("Maildir flags require a colon in the filename")
+				}
+				draftFolder = ".Sent"
+			}
+			write(draftFolder, "old", tc.flags, me, "Price pending")
 			write(tc.sentFolder, "final", "S", me, "Price is 500 euros")
 			summary, err := importer.ImportMaildir(ctx, st, root, importer.MaildirImportOptions{Identifier: me})
 			require.NoError(t, err)
@@ -2053,7 +2061,11 @@ func TestEngine_MaildirDraft(t *testing.T) {
 				require.Len(t, report.Groups, 1)
 				assert.Contains(t, eng.FormatReport(report), "[sent] [draft] Offer")
 				group = report.Groups[0]
-				assert.Equal(t, sent, group.Messages[group.Survivor].ID)
+				if tc.listFrom == me {
+					assert.NotEqual(t, sent, group.Messages[group.Survivor].ID)
+				} else {
+					assert.Equal(t, sent, group.Messages[group.Survivor].ID)
+				}
 			}
 		})
 	}
@@ -2061,11 +2073,12 @@ func TestEngine_MaildirDraft(t *testing.T) {
 
 func TestEngine_DraftEligibility(t *testing.T) {
 	for _, tc := range []struct {
-		name                                     string
-		sent, bothDrafts, hash, mixed, keepFirst bool
+		name                                            string
+		sent, bothDrafts, hash, mixed, clean, keepFirst bool
 	}{
 		{name: "received"},
 		{name: "sent beats preferred source", sent: true},
+		{name: "preferred source between sent copies", sent: true, clean: true, keepFirst: true},
 		{name: "only drafts", bothDrafts: true, keepFirst: true},
 		{name: "content hash", hash: true},
 		{name: "merged sent beats received", mixed: true, keepFirst: true},
@@ -2081,7 +2094,11 @@ func TestEngine_DraftEligibility(t *testing.T) {
 			}
 			first := addMessage(t, st, f.Source, "one", key, true)
 			second := addMessage(t, st, other, "two", key, tc.sent)
-			linkLabel(t, st, f.Source.ID, first, "DRAFT", "Drafts", "system")
+			if tc.clean {
+				linkLabel(t, st, other.ID, second, "Sent Items", "Sent Items", "user")
+			} else {
+				linkLabel(t, st, f.Source.ID, first, "DRAFT", "Drafts", "system")
+			}
 			if tc.mixed {
 				linkLabel(t, st, f.Source.ID, first, "SENT", "Sent", "system")
 			}

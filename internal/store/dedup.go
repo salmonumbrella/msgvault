@@ -297,7 +297,7 @@ func (s *Store) DuplicateConversationMessages(ctx context.Context, ids []int64, 
 	return out, err
 }
 
-// DraftState distinguishes drafts from copies carrying both labels after a merge.
+// DraftState distinguishes draft-only copies from drafts with sent evidence.
 // Undo restores hidden messages but leaves merged labels on the survivor.
 type DraftState int
 
@@ -330,7 +330,7 @@ var copyDedupLabelsSQL = mergedLabelsSelectSQL + `
      s.source_type NOT IN ('gmail', 'imap', 'msmail') AND ` + draftFolderNameSQL + `)))` + mergedLabelsConflictSQL
 
 func (s *Store) dedupDraftStateSQL() string {
-	return `CASE WHEN ` + draftEvidenceSQL("m", "s") + ` OR (
+	return `CASE WHEN ` + draftEvidenceSQL("m", "s") + ` OR ` + imapContentOriginSQL(s.dialect, "m") + ` = 'drafts' OR (
 		s.source_type NOT IN ('gmail', 'imap', 'msmail') AND EXISTS (
 			SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
 			WHERE ml.message_id = m.id AND l.source_id = m.source_id

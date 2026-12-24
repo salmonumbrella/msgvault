@@ -1316,6 +1316,7 @@ func TestStore_DedupDraftState(t *testing.T) {
 		{"nested", "maildir", "INBOX/Drafts", "", store.DraftOnly},
 		{"flag", "maildir", "DRAFT", "", store.DraftOnly},
 		{"imap", "imap", "", "", store.DraftOnly},
+		{"saved origin", "imap", "", "", store.DraftOnly},
 		{"imap Sent folder", "imap", "Sent", "", store.DraftOnly},
 		{"merged", "maildir", "Drafts", "", store.DraftAndSent},
 		{"foreign sent", "maildir", "Drafts", "Sent", store.DraftOnly},
@@ -1344,7 +1345,9 @@ func TestStore_DedupDraftState(t *testing.T) {
 			if tc.name == "merged" {
 				link(src.ID, "Sent")
 			}
-			if tc.provider == "imap" {
+			if tc.name == "saved origin" {
+				require.NoError(t, st.SetMessageMetadata(id, sql.NullString{String: `{"imap_content_origin":"drafts"}`, Valid: true}))
+			} else if tc.provider == "imap" {
 				_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO imap_message_memberships
 					(source_id, mailbox, uidvalidity, uid, message_id, flags)
 					VALUES (?, 'Scratch', 1, 1, ?, ?)`), src.ID, id, `["\\Draft"]`)
