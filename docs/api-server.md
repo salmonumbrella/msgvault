@@ -235,7 +235,7 @@ The API publishes its generated OpenAPI contract at `/openapi.json`.
 opening an archive. OpenAPI `info.version` is the **API schema version**;
 it is separate from the binary release version. The current schema is **5.139.0**.
 
-Schema 5.139.0 returns `embedding_unavailable` with HTTP 503 when the embedding endpoint fails for a reason other than a timeout during a semantic or hybrid message search, an Explore search, or a semantic person search, and `message_not_indexed` with HTTP 409 when the message passed to similar-message search has no current vector in the active index.
+Schema 5.139.0 returns `embedding_unavailable` with HTTP 503 when the query cannot be embedded for a reason other than a timeout or a canceled request during a semantic or hybrid message search, an Explore search, or a semantic person search, and `message_not_indexed` with HTTP 409 when the message passed to similar-message search has no current vector in the active index.
 
 Schema 5.138.0 returns `carddav_resource_ambiguous` with HTTP 409 when a person has more than one card in the address book you publish to.
 
@@ -2971,11 +2971,12 @@ deadline expires or the caller cancels.
 
 Semantic and hybrid searches through `GET /api/v1/search` and the Explore
 endpoints, and semantic person search (`POST /api/v1/people/search`), return
-HTTP `503` with `embedding_unavailable` when the embedding endpoint fails for
-any other reason, such as a refused connection. `mode=auto` falls back to
-full-text search instead. Similar-message search returns HTTP `409` with
-`message_not_indexed` when the seed message has no current vector in the active
-index. [Vector Search troubleshooting](/docs/usage/vector-search/#troubleshooting)
+HTTP `503` with `embedding_unavailable` when the query cannot be embedded for
+another reason, such as a refused connection or a query that is too long.
+`mode=auto` falls back to full-text search instead. Similar-message search
+returns HTTP `409` with `message_not_indexed` when the seed message has no
+current vector in the active index.
+[Vector Search troubleshooting](/docs/usage/vector-search/#troubleshooting)
 explains how to recover from both.
 
 See [Searching](/docs/usage/searching/) for the full query syntax reference and
