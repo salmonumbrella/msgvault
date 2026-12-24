@@ -233,9 +233,9 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.132.0**.
+it is separate from the binary release version. The current schema is **5.133.0**.
 
-Schema 5.132.0 adds `persist` to agent token issuance and `persisted` to grant responses.
+Schema 5.133.0 adds `persist` to agent token issuance and `persisted` to grant responses.
 
 Schema 5.131.0 adds `local` to visual attachment status, which is true when the built-in model indexes attachments on the daemon's computer.
 
