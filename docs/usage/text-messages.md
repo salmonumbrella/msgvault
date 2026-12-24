@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Text Messages
 description: Import chats and texts from common exports, and browse synchronized Teams and Discord conversations in msgvault.
 ---
@@ -19,7 +19,7 @@ In the [Web UI](/docs/web-ui/), chats appear grouped into conversations under
 | [Signal](#import-signal) | Signal Android backup decrypted by signalbackup-tools |
 | [Signal readable export](#import-signal-export) | Native version-1 directory (`metadata.json`, `main.jsonl`, optional `files/`) |
 | [iMessage](#import-imessage) | macOS `chat.db` |
-| [iMazing Messages](#import-imazing-csv) | CSV export root or `csv/` directory |
+| [iMazing Messages](#import-imazing-csv) | CSV export root, `csv/` directory, or chat folder |
 | [Google Voice](#import-gvoice) | Google Takeout Voice directory |
 | [Google Chat Takeout](#import-google-chat) | Extracted Takeout parts; explicit owner email |
 | [Reddit](#import-reddit) | Extracted account-data CSV export |
@@ -467,7 +467,7 @@ msgvault import-imazing-csv ~/Downloads/messages-export \
   --me +14155550100 --timezone America/Los_Angeles
 ```
 
-You can pass either of these layouts:
+You can pass an export root or a folder of CSV files:
 
 ```text
 messages-export/                 messages-export/
@@ -477,11 +477,40 @@ messages-export/                 messages-export/
     └── photo.jpg
 ```
 
-If you use the second layout, place `attachments/` next to the directory you
-pass. CSV discovery does not recurse into subdirectories, and it accepts
-comma, tab, or semicolon delimiters. Each CSV file must include named
-`Chat Session`, `Message Date`, `Service`, and `Type` columns; msgvault also
-imports the other standard iMazing columns when they are present.
+You can also pass a chat folder, where iMazing puts the attachments beside the
+CSV file:
+
+```text
+Alice/
+├── messages.csv
+└── 2024-06-01 12 00 00 - Alice - IMG_0001.jpg
+```
+
+msgvault does not scan subfolders for CSV files, so import each chat folder
+separately. The importer accepts comma, tab, or semicolon delimiters. Each
+message CSV must include `Chat Session`, `Message Date`, `Service`, and `Type`
+columns. msgvault also imports any other standard iMazing columns present. If a
+CSV file lacks the required columns, the import stops with an error unless its
+name matches an attachment on a message (by exact name or date-and-time prefix).
+
+If you pass the export root or its `csv/` folder, msgvault looks in the
+export's `attachments/` folder first, then beside the CSV files. If you pass
+a chat folder directly, msgvault looks beside the CSV files first, then in
+the `attachments/` folder next to the chat folder.
+
+A file beside the CSV matches a message in two ways:
+
+- **Dated name.** The filename follows iMazing's pattern from the example above:
+  the message's date and time (with colons replaced by spaces), a chat label,
+  and the attachment name, separated by ` - `. iMazing may convert the file
+  (such as HEIC to JPG) or shorten the name. msgvault checks dated names with
+  the unchanged attachment name before converted or shortened ones.
+- **Exact name.** The filename matches the `Attachment` column value exactly.
+
+msgvault prefers a unique dated match over an exact-name match. If one dated
+file matches several messages, or several dated files match one message,
+msgvault does not use those dated files. Messages can still share a file whose
+name matches their `Attachment` column exactly.
 
 The importer identifies group chats from observed senders. A title like
 `A & B & C` can supply extra member names only after messages identify at least
@@ -519,7 +548,7 @@ it cannot match a changed row to one of them, it adds a new message and
 leaves the archived messages intact.
 
 Re-imports reuse existing attachment occurrences. msgvault copies
-referenced files under `attachments/` into its content-addressed store
+referenced files under `attachments/` or beside the CSV into its content-addressed store
 up to 100 MiB per file, and records larger files as skipped. Missing files and
 filenames that match several files are reported as missing and can be resolved
 on a later rerun. None of those outcomes stop the import or contact enrichment

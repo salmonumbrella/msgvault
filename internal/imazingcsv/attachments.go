@@ -10,11 +10,14 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
+	"unicode"
 
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
 	"go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 const defaultMaxAttachmentBytes int64 = 100 << 20
@@ -123,6 +126,78 @@ func (index *attachmentIndex) resolve(reference string) (string, bool, error) {
 	}
 }
 
+var convertedExtensions = map[string]string{
+	".heic": ".jpg", ".caf": ".mp3", ".opus": ".mp3", ".webp": ".png",
+}
+
+func convertedAttachmentName(name string) string {
+	dir, name := path.Split(strings.ReplaceAll(name, `\`, "/"))
+	ext := path.Ext(name)
+	stem := strings.Map(func(r rune) rune {
+		if r > unicode.MaxASCII {
+			return -1
+		}
+		return r
+	}, strings.TrimSuffix(name, ext))
+	if converted, ok := convertedExtensions[strings.ToLower(ext)]; ok {
+		ext = converted
+	}
+	return dir + textutil.PrefixRunes(stem, 40) + ext
+}
+
+const datedNameSeparator = " - "
+
+// datedNamePrefix starts the name iMazing gives a message's attachment when
+// it saves the file beside the CSV.
+func datedNamePrefix(row Row) string {
+	return strings.ReplaceAll(row.MessageDate, ":", " ") + datedNameSeparator
+}
+
+func matchCSVDirFiles(files []string, plans []*plannedMessage) map[*plannedMessage]string {
+	matches := make(map[*plannedMessage]string)
+	claims := make(map[string]int)
+	for _, plan := range plans {
+		ref := strings.TrimSpace(plan.row.Attachment)
+		if ref == "" {
+			continue
+		}
+		prefix := datedNamePrefix(plan.row)
+		start, _ := slices.BinarySearch(files, prefix)
+		for _, suffix := range []string{ref, convertedAttachmentName(ref)} {
+			count, match := 0, ""
+			for _, name := range files[start:] {
+				rest, ok := strings.CutPrefix(name, prefix)
+				if !ok {
+					break
+				}
+				if strings.HasSuffix(rest, datedNameSeparator+suffix) {
+					claims[name]++
+					count++
+					match = name
+				}
+			}
+			if count == 1 {
+				matches[plan] = match
+			}
+			if count > 0 {
+				break
+			}
+		}
+	}
+	// Exact references may share a file. Timestamped names must identify one row.
+	for _, plan := range plans {
+		ref := strings.TrimSpace(plan.row.Attachment)
+		if ref == "" || claims[matches[plan]] == 1 {
+			continue
+		}
+		delete(matches, plan)
+		if _, exact := slices.BinarySearch(files, ref); exact {
+			matches[plan] = ref
+		}
+	}
+	return matches
+}
+
 func importAttachments(
 	ctx context.Context,
 	st *store.Store,
@@ -134,6 +209,8 @@ func importAttachments(
 	if err != nil {
 		return 0, 0, 0, err
 	}
+	adjacent := matchCSVDirFiles(layout.CSVDirFiles, plans)
+	exportLayout := strings.EqualFold(filepath.Base(layout.CSVDir), "csv")
 	maxBytes := opts.MaxAttachmentBytes
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxAttachmentBytes
@@ -183,10 +260,21 @@ func importAttachments(
 					plan.row.File, plan.row.Record, err))
 			}
 		}
-		sourcePath, found, err := index.resolve(reference)
-		if err != nil {
-			fail(fmt.Errorf("%s record %d: %w", plan.row.File, plan.row.Record, err))
-			continue
+		var sourcePath, convertedExt string
+		var found bool
+		name := adjacent[plan]
+		if exportLayout || name == "" {
+			sourcePath, found, err = index.resolve(reference)
+			if err != nil && name == "" {
+				fail(fmt.Errorf("%s record %d: %w", plan.row.File, plan.row.Record, err))
+				continue
+			}
+		}
+		if !found && name != "" {
+			sourcePath, found = filepath.Join(layout.CSVDir, name), true
+			if ext := path.Ext(name); ext != path.Ext(reference) {
+				convertedExt = ext
+			}
 		}
 		if found {
 			info, statErr := os.Lstat(sourcePath)
@@ -224,6 +312,9 @@ func importAttachments(
 		}
 		if !found {
 			missing++
+		} else if convertedExt != "" {
+			write.MIMEType = normalizeAttachmentMIME("", convertedExt)
+			write.MediaType = attachmentMediaType(write.MIMEType)
 		}
 		if err := st.UpsertAttachmentRecordPreservingStored(ctx, plan.messageID, write); err != nil {
 			rowErrs = append(rowErrs, fmt.Errorf("%s record %d: persist attachment %q: %w",
