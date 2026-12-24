@@ -1653,22 +1653,24 @@ var copyStart = time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
 
 func addCalendarCopy(t *testing.T, f *storetest.Fixture, account, uid, status string, start time.Time, extra string) string {
 	t.Helper()
-	return addCalendarEvent(t, f, account, account, account+"-"+uid, uid, status, start, extra)
+	return addCalendarEvent(t, f, account, account, account+"-"+uid, uid, uid, status, start, graceAttendees+extra)
 }
 
+const graceAttendees = `,"attendees":[{"email":"grace@example.test"}]`
+
 // addCalendarEvent lets account archive an event of a calendar it shares.
-func addCalendarEvent(t *testing.T, f *storetest.Fixture, account, calendar, key, uid, status string, start time.Time, extra string) string {
+func addCalendarEvent(t *testing.T, f *storetest.Fixture, account, calendar, key, uid, title, status string, start time.Time, extra string) string {
 	t.Helper()
 	cal, err := f.Store.GetOrCreateSource("gcal", account)
 	require.NoError(t, err)
 	require.NoError(t, f.Store.UpdateSourceSyncConfig(t.Context(), cal.ID, fmt.Sprintf(`{"calendar_id":%q}`, calendar)))
-	raw := fmt.Sprintf(`{"id":%q,"iCalUID":%q,"status":%q,"start":{"dateTime":%q,"timeZone":"UTC"},"end":{"dateTime":%q,"timeZone":"UTC"},"attendees":[{"email":"grace@example.test"}]%s}`, key, uid, status, start.Format(time.RFC3339), start.Add(time.Hour).Format(time.RFC3339), extra)
+	raw := fmt.Sprintf(`{"id":%q,"iCalUID":%q,"status":%q,"start":{"dateTime":%q,"timeZone":"UTC"},"end":{"dateTime":%q,"timeZone":"UTC"}%s}`, key, uid, status, start.Format(time.RFC3339), start.Add(time.Hour).Format(time.RFC3339), extra)
 	if start.IsZero() {
 		raw = fmt.Sprintf(`{"id":%q,"iCalUID":%q,"status":%q}`, key, uid, status)
 	}
 	id, err := f.Store.PersistMessage(&store.MessagePersistData{
-		Message:      &store.Message{SourceID: cal.ID, SourceMessageID: key, MessageType: "calendar_event", SentAt: sql.NullTime{Time: start, Valid: true}, Subject: sql.NullString{String: uid, Valid: true}},
-		Conversation: &store.ConversationPersistData{SourceConversationID: key, ConversationType: "calendar", Title: uid},
+		Message:      &store.Message{SourceID: cal.ID, SourceMessageID: key, MessageType: "calendar_event", SentAt: sql.NullTime{Time: start, Valid: true}, Subject: sql.NullString{String: title, Valid: true}},
+		Conversation: &store.ConversationPersistData{SourceConversationID: key, ConversationType: "calendar", Title: title},
 		RawMIME:      []byte(raw), RawFormat: "gcal_json", Metadata: &sql.NullString{String: fmt.Sprintf(`{"calendar_id":%q}`, calendar), Valid: true},
 	})
 	require.NoError(t, err)
@@ -1755,7 +1757,7 @@ func TestTimelineMeetingCopiesBridged(t *testing.T) {
 			// The cancelled copy shares a UID with one and an event ID with the other.
 			byUID := addCalendarCopy(t, f, "work@example.test", "sync", "confirmed", at(bridgeHour), "")
 			addCalendarCopy(t, f, "home@example.test", "sync", "cancelled", at(bridgeHour), "")
-			addCalendarEvent(t, f, "delegate@example.test", "home@example.test", "home@example.test-sync", "reissued", "confirmed", at(bridgeHour), "")
+			addCalendarEvent(t, f, "delegate@example.test", "home@example.test", "home@example.test-sync", "reissued", "reissued", "confirmed", at(bridgeHour), graceAttendees)
 			id := addTranscript(t, f, `{"owner":{"email":"work@example.test"},"calendar_event":{"calendar_event_id":"work@example.test-oldest"},"summary_text":"Notes"}`)
 
 			tl, err := timeline.Build(t.Context(), projectedSources(t, f, copyStart.Add(49*time.Hour)), timeline.Request{With: "grace@example.test", Scope: timeline.Scope{Owner: true}})
@@ -1949,16 +1951,84 @@ func TestTimelineMeetingCopiesCancelled(t *testing.T) {
 
 func TestTimelineMeetingCopiesScope(t *testing.T) {
 	f := storetest.New(t)
-	addCalendarCopy(t, f, "work@example.test", "sync", "confirmed", copyStart, "")
+	// The lower ID wins for the owner. Its organizer and title are private.
+	hidden := addCalendarEvent(t, f, "work@example.test", "work@example.test", "work-sync", "sync", "Private sync", "confirmed", copyStart,
+		`,"organizer":{"email":"private@example.test"},"attendees":[{"email":"grace@example.test","displayName":"Private Grace +15550100"},{"email":"guest@example.test"}]`)
 	visible := addCalendarCopy(t, f, "home@example.test", "sync", "confirmed", copyStart, "")
+	cancelled := addCalendarCopy(t, f, "home@example.test", "other", "cancelled", copyStart, "")
+	addCalendarCopy(t, f, "work@example.test", "other", "confirmed", copyStart, "")
+	transcript := addLinkedTranscript(t, f, visible)
 	home, err := f.Store.GetOrCreateSource("gcal", "home@example.test")
 	require.NoError(t, err)
-	ctx := sourcescope.WithSourceIDs(t.Context(), []int64{home.ID})
-	req := timeline.Request{Date: "2026-10-22", Scope: timeline.Scope{AllowCalendar: true}}
-	tl, err := timeline.Build(ctx, copySources(t, f), req)
+	grace := f.EnsureParticipant("grace@example.test", "Grace", "example.test")
+	require.NoError(t, f.Store.ReplaceMessageRecipients(transcript, "to", []int64{grace}, []string{"Private Grace"}))
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
+		`UPDATE participants SET display_name = 'Private Grace', phone_number = '+15550100' WHERE id = ?`), grace)
 	require.NoError(t, err)
-	require.Len(t, tl.Upcoming, 1)
-	assert.Equal(t, visible, tl.Upcoming[0].Ref)
+	profile, _, err := f.Store.CreatePersonFromParticipantWithDisplayNameContext(t.Context(), grace, new("Saved Grace"))
+	require.NoError(t, err)
+	const date = "2026-10-22"
+	_, err = f.Store.CreateDailyNoteEntryContext(t.Context(), store.DailyNoteEntryInput{
+		LocalDate: date, Body: "Private note", Author: "owner", PersonIDs: []int64{profile.ID},
+	})
+	require.NoError(t, err)
+	src := copySources(t, f)
+	owner, err := timeline.Build(t.Context(), src, timeline.Request{Date: date, Scope: timeline.Scope{Owner: true, AllowCalendar: true}})
+	require.NoError(t, err)
+	require.Len(t, owner.Upcoming, 2)
+	require.Equal(t, hidden, owner.Upcoming[0].Ref)
+	require.Equal(t, "Private sync", owner.Upcoming[0].Meeting.Title.Text)
+	require.Contains(t, owner.Upcoming[0].Meeting.Attendees, timeline.Person{Name: "private@example.test", Address: "private@example.test"})
+	require.Equal(t, []int64{transcript}, owner.Upcoming[0].Meeting.LinkedTranscriptIDs)
+
+	ctx := sourcescope.WithSourceIDs(t.Context(), []int64{home.ID})
+	scope := timeline.Scope{AllowCalendar: true, OpenTools: []string{"get_meeting_record", "get_message"}}
+	check := func(entries []timeline.Entry) {
+		t.Helper()
+		require.Len(t, entries, 1)
+		e := entries[0]
+		assert.Equal(t, visible, e.Ref)
+		require.NotNil(t, e.Meeting)
+		assert.Equal(t, "sync", e.Meeting.Title.Text)
+		assert.Equal(t, []timeline.Person{{Name: "grace@example.test", Address: "grace@example.test"}}, e.Meeting.Attendees)
+		assert.Empty(t, e.Meeting.LinkedTranscriptIDs)
+		assert.Equal(t, []timeline.Open{{Tool: "get_meeting_record", Args: map[string]any{"ref": visible}}}, e.Open)
+	}
+	day, err := timeline.Build(ctx, src, timeline.Request{Date: date, Scope: scope})
+	require.NoError(t, err)
+	require.Len(t, day.Days, 1)
+	check(day.Days[0].Meetings)
+	check(day.Upcoming)
+	assert.Empty(t, day.Days[0].Notes)
+	for _, anchor := range []string{visible, copyStart.Format(time.RFC3339)} {
+		around, err := timeline.Build(ctx, src, timeline.Request{Around: anchor, Scope: scope})
+		require.NoError(t, err)
+		check(around.History)
+	}
+	// A cancelled anchor cannot be replaced by a live copy outside the grant.
+	around, err := timeline.Build(ctx, src, timeline.Request{Around: cancelled, BeforeSet: true, AfterSet: true, Scope: scope})
+	require.NoError(t, err)
+	require.Len(t, around.History, 1)
+	assert.Equal(t, cancelled, around.History[0].Ref)
+	_, err = timeline.Build(ctx, src, timeline.Request{Around: hidden, Scope: scope})
+	require.ErrorIs(t, err, timeline.ErrUnknownReference)
+	_, err = timeline.Build(ctx, src, timeline.Request{With: "grace@example.test", Scope: scope})
+	require.ErrorIs(t, err, timeline.ErrForbidden)
+	for _, q := range []store.TimelinePersonMeetingQuery{{ParticipantID: grace}, {PersonID: profile.ID}} {
+		q.FromDate, q.ToDate, q.Location, q.Now, q.Limit = date, date, time.UTC, copyStart, 10
+		page, err := f.Store.ListTimelinePersonMeetingsContext(ctx, q)
+		require.NoError(t, err)
+		require.Len(t, page.Meetings, 1)
+		item := page.Meetings[0]
+		require.NotNil(t, item.Occurrence)
+		assert.Equal(t, visible, item.Occurrence.Ref)
+		assert.Empty(t, item.LinkedTranscriptIDs)
+		data, err := json.Marshal(item)
+		require.NoError(t, err)
+		for _, private := range []string{"Private", "private@example.test", "+15550100", "Saved Grace"} {
+			assert.NotContains(t, string(data), private)
+		}
+	}
 }
 
 func TestTimelineMeetingCopiesMoved(t *testing.T) {
