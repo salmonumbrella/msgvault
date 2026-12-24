@@ -487,7 +487,7 @@ func NormalizeListID(value string) string {
 }
 
 // Mailman 2 obscures the From mailbox and puts the author's name in a comment.
-var mailmanFromRE = regexp.MustCompile(`^([^\s@]+) at ([^\s@()]+\.[^\s@()]+)(?: \((.*)\))?$`)
+var mailmanFromRE = regexp.MustCompile(`^([^\s@]+) at ([^\s@()]+\.[^\s@()]+)( \(.*\))?$`)
 
 func parseMailmanFrom(value string) []Address {
 	parts := mailmanFromRE.FindStringSubmatch(strings.TrimSpace(value))
@@ -495,10 +495,10 @@ func parseMailmanFrom(value string) []Address {
 		return nil
 	}
 	email := strings.ToLower(parts[1] + "@" + parts[2])
-	if _, err := mail.ParseAddress(email); err != nil {
-		return nil
+	if addr, err := mail.ParseAddress(email + parts[3]); err == nil && addr.Address == email {
+		return []Address{{Name: addr.Name, Email: email, Domain: ExtractDomain(email)}}
 	}
-	return []Address{{Name: parts[3], Email: email, Domain: ExtractDomain(email)}}
+	return nil
 }
 
 // parseAddressList parses an address header using enmime's AddressList method.

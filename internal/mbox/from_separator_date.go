@@ -221,10 +221,10 @@ func fromSeparatorFields(line string) []string {
 		return strings.Fields(line)
 	}
 	if !strings.HasPrefix(rest, `"`) {
-		// Mailman 2 translates "at". Require a dotted host and the full
+		// Require Mailman's literal "at" and the full
 		// ctime date after two spaces to avoid splitting unescaped prose.
 		if sender, date, found := strings.Cut(rest, "  "); found {
-			if parts := strings.Fields(sender); len(parts) == 3 && strings.Contains(parts[2], ".") {
+			if parts := strings.Fields(sender); len(parts) == 3 && parts[1] == "at" {
 				if _, err := time.Parse(time.ANSIC, strings.TrimSpace(date)); err == nil {
 					return append([]string{"From", sender}, strings.Fields(date)...)
 				}

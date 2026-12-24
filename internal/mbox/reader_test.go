@@ -339,10 +339,13 @@ func TestReader_Next_MailmanSeparators(t *testing.T) {
 		"From lunch at noon  Mar 2 10:30 2026 onwards\n" +
 		"From ann at example.org  Mon Mar  2 10:00:00 2026 onwards\n\n"
 	const second = "Subject: Second\n\nReply.\n"
+	const third = "Subject: Third\n\nFrom the meeting notes.  Mon Mar  2 10:00:00 2026\n" +
+		"From here to there.  Mon Mar  2 10:00:00 2026\n"
 	r := NewReader(strings.NewReader("From ann at example.org  Mon Mar  2 10:00:00 2026\n" + first +
-		"From bob en example.org  Tue Mar 10 11:00:00 2026\n" + second))
+		"From bob at example.org  Tue Mar 10 11:00:00 2026\n" + second +
+		"From root at localhost  Wed Mar 11 11:00:00 2026\n" + third))
 
-	for _, want := range []string{first, second} {
+	for _, want := range []string{first, second, third} {
 		msg, err := r.Next()
 		require.NoError(t, err)
 		assert.Equal(t, want, string(msg.Raw))
