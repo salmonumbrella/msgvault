@@ -103,3 +103,90 @@ func TestParse_InvalidDeclaredUTF8StillRecovered(t *testing.T) {
 	assert.Equal(t, charsetHTML, msg.BodyHTML)
 	assert.Equal(t, charsetText, msg.BodyText)
 }
+
+func TestParse_Windows1252Mail(t *testing.T) {
+	for _, label := range []string{"ISO-8859-1", "iso_8859-1", "US-ASCII"} {
+		t.Run(label, func(t *testing.T) {
+			headers := "Subject: =?" + label + "?Q?=805?=\r\n" +
+				"From: =?" + label + "?Q?O=92Neil?= <sender@example.test>\r\n"
+			msg := mustParse(t, []byte(headers+"Content-Type: text/plain; charset="+label+"\r\n\r\n\x93Hi\x94 \x96 it\x92s \x805"))
+			assert.Equal(t, "“Hi” – it’s €5", msg.BodyText)
+			assert.Equal(t, "€5", msg.Subject)
+			assert.Equal(t, "O’Neil", msg.GetFirstFrom().Name)
+		})
+	}
+}
+
+func TestParse_Windows1252MailWithEmbeddedAddress(t *testing.T) {
+	raw := "Subject: =?ISO-8859-1?Q?it=92s_from_bob@example.com?=\r\n\r\n"
+	msg := mustParse(t, []byte(raw))
+	assert.Equal(t, "it’s from bob@example.com", msg.Subject)
+}
+
+func TestParse_Latin1TextAttachment(t *testing.T) {
+	var content []byte
+	var want []rune
+	for b := byte(0x80); b <= 0x9f; b++ {
+		content = append(content, b)
+		want = append(want, rune(b))
+	}
+	raw := "Content-Type: multipart/mixed; boundary=x\r\n\r\n" +
+		"--x\r\nContent-Type: text/plain\r\n\r\nBody\r\n" +
+		"--x\r\nContent-Type: text/plain; charset=ISO-8859-1\r\n" +
+		"Content-Disposition: attachment; filename=notes.txt\r\n\r\n" + string(content) + "\r\n--x--\r\n"
+	msg := mustParse(t, []byte(raw))
+	require.Len(t, msg.Attachments, 1)
+	assert.Equal(t, string(want), string(msg.Attachments[0].Content))
+}
+
+func TestParse_Latin1HTMLBody(t *testing.T) {
+	msg := mustParse(t, []byte(charsetPart(t, "ISO-8859-1", "base64", "<p>\x80\x81</p>")))
+	assert.Equal(t, "<p>€\u0081</p>", msg.BodyHTML)
+}
+
+func TestParse_Latin1AddressLocalPart(t *testing.T) {
+	// enmime decodes encoded words even in addresses. Relabeling would change the recipient.
+	for local, want := range map[string]string{
+		"a=?ISO-8859-1?q?=80?=":        "a\u0080",
+		`"a=?ISO-8859-1?q?=80?="`:      "a\u0080",
+		`"a=?ISO-8859-1?q?=80?= b"`:    "a\u0080 b",
+		`"a=?ISO-8859-1?q?=80?= b\"c"`: "a\u0080 b\"c",
+		"a=?ISO-8859-1?q?=80?=é":       "a\u0080é",
+	} {
+		msg := mustParse(t, []byte("To: Test <"+local+"@example.test>\r\n\r\nbody"))
+		require.Len(t, msg.To, 1)
+		assert.Equal(t, want+"@example.test", msg.To[0].Email)
+	}
+}
+
+func TestParse_Latin1SubjectBeforeAt(t *testing.T) {
+	msg := mustParse(t, []byte("Subject: =?ISO-8859-1?q?=80?=@home\r\n\r\nbody"))
+	assert.Equal(t, "€@home", msg.Subject)
+}
+
+func TestParse_Latin1FilenameBeforeAt(t *testing.T) {
+	raw := "Content-Type: multipart/mixed; boundary=x\r\n\r\n" +
+		"--x\r\nContent-Type: application/pdf\r\n" +
+		"Content-Disposition: attachment; filename=\"=?ISO-8859-1?q?=80?=@home.pdf\"\r\n\r\nfile\r\n--x--\r\n"
+	msg := mustParse(t, []byte(raw))
+	require.Len(t, msg.Attachments, 1)
+	assert.Equal(t, "€@home.pdf", msg.Attachments[0].Filename)
+}
+
+func TestParseGmailLabels_PreservesWindows1251EncodedWord(t *testing.T) {
+	const label = "=?windows-1251?Q?=C0?="
+	raw := []byte("X-Gmail-Labels: " + label + "\r\n\r\n")
+	assert.Equal(t, []string{label}, ParseGmailLabels(raw))
+}
+
+func TestParse_Latin1InvalidEncodedBoundary(t *testing.T) {
+	const boundary = "=?ISO-8859-1?B?abcde?="
+	raw := "Content-Type: multipart/mixed; boundary=\"" + boundary + "\"\r\n\r\n" +
+		"--" + boundary + "\r\nContent-Type: text/plain\r\n\r\nhello\r\n--" + boundary + "--\r\n"
+	assert.Equal(t, "hello", mustParse(t, []byte(raw)).BodyText)
+}
+
+func TestParse_Latin1InvalidEncodedSubject(t *testing.T) {
+	const subject = "=?ISO-8859-1?Q?=XX?="
+	assert.Equal(t, subject, mustParse(t, []byte("Subject: "+subject+"\r\n\r\nbody")).Subject)
+}

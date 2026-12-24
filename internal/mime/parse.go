@@ -29,7 +29,7 @@ const (
 
 // DecoderVersion invalidates saved inconclusive attachment repair outcomes.
 // Bump it on any msgvault parser change or enmime upgrade; older builds ignore higher versions.
-const DecoderVersion = 3
+const DecoderVersion = 4
 
 var envelopeParser = enmime.NewParser(
 	enmime.DisableTextConversion(true),
@@ -113,9 +113,15 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read MIME envelope: Failed to ReadParts: %w", err)
 	}
+	correctLatin1Bodies(root)
 	restoreDeclaredUTF8(raw, root)
 	normalizeMalformedContentTypes(root)
 
+	for _, name := range []string{"Subject", "From", "Sender", "To", "Cc", "Bcc", "Reply-To"} {
+		for i, value := range root.Header[name] {
+			root.Header[name][i] = normalizeEncodedWords(value, name != "Subject")
+		}
+	}
 	env, err := envelopeFromPart(root)
 	if err != nil {
 		return nil, err
@@ -745,7 +751,9 @@ var dateFormats = []string{
 // numericOffsetRe matches numeric timezone offsets like +0000, -0700, +00:00, -07:00.
 var numericOffsetRe = regexp.MustCompile(`[+-]\d{2}:?\d{2}`)
 
-var emailAddressTokenRe = regexp.MustCompile("[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+")
+const localPartChar = "[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]"
+
+var emailAddressTokenRe = regexp.MustCompile(localPartChar + "+@[A-Za-z0-9.-]+")
 
 // hasNumericOffset returns true if the string contains a numeric timezone offset or Z (UTC).
 // Named timezones like "MST" have platform-dependent behavior in Go's time.Parse,
