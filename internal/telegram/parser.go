@@ -125,7 +125,7 @@ func (r *ExportReader) readChats(ctx context.Context, visit func(*Chat) error) e
 		return err
 	}
 	if r.single {
-		return r.decodeChat(ctx, jsontext.NewDecoder(&export.ContextReader{Context: ctx, Reader: r.file}), visit)
+		return r.decodeChat(jsontext.NewDecoder(&export.ContextReader{Context: ctx, Reader: r.file}), visit)
 	}
 	for _, key := range []string{"chats", "left_chats"} {
 		offset, ok := r.containers[key]
@@ -147,7 +147,7 @@ func (r *ExportReader) readChats(ctx context.Context, visit func(*Chat) error) e
 				return fmt.Errorf("%s.list must be an array", key)
 			}
 			for dec.PeekKind() != ']' {
-				if err := r.decodeChat(ctx, dec, visit); err != nil {
+				if err := r.decodeChat(dec, visit); err != nil {
 					return err
 				}
 			}
@@ -186,7 +186,7 @@ func readObjectContents(dec *jsontext.Decoder, field func(string, *jsontext.Deco
 	return err
 }
 
-func (r *ExportReader) decodeChat(ctx context.Context, dec *jsontext.Decoder, visit func(*Chat) error) error {
+func (r *ExportReader) decodeChat(dec *jsontext.Decoder, visit func(*Chat) error) error {
 	var chat Chat
 	if err := json.UnmarshalDecode(dec, &chat); err != nil {
 		return fmt.Errorf("telegram: decode chat: %w", err)
