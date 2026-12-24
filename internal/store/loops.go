@@ -131,12 +131,11 @@ var loopMessageFilterSQL = `%[1]s.sent_at IS NOT NULL AND %[1]s.deleted_at IS NU
 	AND NOT EXISTS (SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
 		WHERE ml.message_id = %[1]s.id AND l.source_id = %[1]s.source_id
 		AND (l.system_role = '` + LabelSystemRoleJunk + `' OR
-			(NOT (%[4]s.source_type = 'gmail' AND COALESCE(l.label_type, '') = 'user')
-			AND LOWER(l.name) IN ('` +
-	strings.ToLower(strings.Join(JunkMailboxNames, "', '")) + `'))))`
+			LOWER(l.name) IN ('` +
+	strings.ToLower(strings.Join(JunkMailboxNames, "', '")) + `')))`
 
 func (s *Store) loopLiveMessageSQL(m, src string) string {
-	return fmt.Sprintf(loopMessageFilterSQL, m, draftEvidenceSQL(m, src), sentConfirmedSQL(s.dialect, "", m, src), src)
+	return fmt.Sprintf(loopMessageFilterSQL, m, draftEvidenceSQL(m, src), sentConfirmedSQL(s.dialect, "", m, src))
 }
 
 // loopTimeKey orders instants chronologically on SQLite, whose timestamp

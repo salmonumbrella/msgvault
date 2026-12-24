@@ -3888,6 +3888,12 @@ func ensureLabelWith(
 	sourceLabelID, name, labelType string,
 	systemRole *string,
 ) (int64, error) {
+	// Listed names are skipped by name. With no role, merge-accounts still treats
+	// them as the same label as a copy synced before this role existed.
+	if systemRole != nil && *systemRole == LabelSystemRoleJunk &&
+		slices.ContainsFunc(JunkMailboxNames, func(n string) bool { return strings.EqualFold(n, name) }) {
+		systemRole = new(string)
+	}
 	if err := preserveArchivedLabelName(q, sourceID, name); err != nil {
 		return 0, err
 	}
