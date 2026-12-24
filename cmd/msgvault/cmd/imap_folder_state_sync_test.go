@@ -1030,7 +1030,11 @@ func TestApplyIMAPMailboxDeltas_SettlesFailuresInDeletedMailbox(t *testing.T) {
 	assert.Empty(t, items)
 }
 
-const outlookNotice = "From: \"Microsoft Exchange Server\"\r\nSubject: Retrieval using the IMAP4 protocol failed for the following message:\r\n 1657\r\n\r\nThe server couldn't retrieve the following message:\r\n" +
+const outlookNotice = "From: \"Microsoft Exchange Server\"\r\nSubject: Retrieval using the IMAP4 protocol failed for the following message:\r\n 1657\r\n\r\n" +
+	"The server couldn't retrieve the following message:\r\n\r\n" +
+	"Subject: \"Example\"\r\nFrom: \"Alex Example\" (\"alex@example.com\")\r\n" +
+	"Sent date: 4/27/2024 12:58:40 PM\r\n\r\n" +
+	"The message hasn't been deleted. You might be able to view it using either Outlook or Outlook Web App. " +
 	"You can also contact the sender to find out what the message says."
 
 func TestScheduledIMAPRetrievalNotice(t *testing.T) {

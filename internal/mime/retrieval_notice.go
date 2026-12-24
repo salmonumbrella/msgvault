@@ -3,6 +3,7 @@ package mime
 import (
 	"bytes"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -11,6 +12,13 @@ import (
 )
 
 const RetrievalNoticePrefix = "Retrieval using the IMAP4 protocol failed for the following message: "
+
+var retrievalNoticeBody = regexp.MustCompile(
+	`^The server couldn't retrieve the following message: ` +
+		`Subject: ".*" From: ".*" \(".*"\) Sent date: \S+ \S+(?: AM| PM)? ` +
+		`The message hasn't been deleted\. You might be able to view it using either Outlook or Outlook Web App\. ` +
+		`You can also contact the sender to find out what the message says\.$`,
+)
 
 // IsRetrievalNotice recognizes Outlook's substitute message without
 // matching mail that merely quotes the notice.
@@ -28,12 +36,10 @@ func IsRetrievalNotice(raw []byte) bool {
 	if _, err := strconv.ParseUint(number, 10, 64); err != nil {
 		return false
 	}
-	const opening = "The server couldn't retrieve the following message:"
-	const closing = "You can also contact the sender to find out what the message says."
 	body, err := io.ReadAll(entity.Body)
 	if err != nil {
 		return false
 	}
 	text := strings.Join(strings.Fields(string(body)), " ")
-	return strings.HasPrefix(text, opening) && strings.HasSuffix(text, closing)
+	return retrievalNoticeBody.MatchString(text)
 }
