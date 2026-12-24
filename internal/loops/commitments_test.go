@@ -605,33 +605,54 @@ func TestEditedOldPromises(t *testing.T) {
 
 func TestDuplicateMessagesTransferMatchingCitations(t *testing.T) {
 	const quote = "I'll call by 2026-12-01"
-	const body = "🙂Hi\n" + quote
-	for _, kept := range []string{body, quote, "X\n> " + quote} {
-		t.Run(kept, func(t *testing.T) {
+	const body = "> 🙂\n" + quote
+	const second = "I'll send the notes by 2026-12-01"
+	for _, tc := range []struct {
+		name, source, kept string
+		immediate          bool
+		afterSweep         int
+	}{
+		{"identical", body, body, true, 0},
+		{"sign-off", body, body + "\nThanks!", true, 0},
+		{"shifted", body, quote, false, 1},
+		{"quoted history", body, "X\n> " + quote, false, 0},
+		{"partial match", body + "\n" + second, body + "\nHi\n" + second, false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			assert, require := assert.New(t), require.New(t)
 			s := newPromiseSweep(t)
 			person := s.track(alex)
-			drop := s.email(alex, []string{me}, body, ago(100*day))
-			keep := s.email(alex, []string{me}, kept, ago(100*day))
+			drop := s.email(alex, []string{me}, tc.source, ago(100*day))
+			keep := s.email(alex, []string{me}, tc.kept, ago(100*day))
 			due := "2026-12-01"
+			var promises []peoplesweep.CommitmentPromise
+			var start int64
+			for line := range strings.SplitSeq(tc.source, "\n") {
+				end := start + int64(len([]rune(line)))
+				if strings.HasPrefix(line, "I'll") {
+					promises = append(promises, peoplesweep.CommitmentPromise{Quote: line, Start: start, End: end, DueOn: &due})
+				}
+				start = end + 1
+			}
 			require.NoError(s.f.Store.SaveCommitmentReads(t.Context(), []peoplesweep.CommitmentRead{{
-				MessageID: drop, BodySHA256: store.CommitmentBodyHash(body),
-				Promises: []peoplesweep.CommitmentPromise{{Quote: quote, Start: 4, End: 4 + int64(len(quote)), DueOn: &due}},
+				MessageID: drop, BodySHA256: store.CommitmentBodyHash(tc.source), Promises: promises,
 			}}))
 			_, err := s.f.Store.MergeDuplicates(t.Context(), keep, []int64{drop}, "batch")
 			require.NoError(err)
-			if kept == body {
+			if tc.immediate {
 				assert.Equal([]int64{keep}, s.listed(person))
 			} else {
 				assert.Empty(s.listed(person))
-			}
-			s.model.due = &due
-			sent := s.run()
-			if kept == quote {
-				assert.Equal([]int64{keep}, sent)
-				assert.Equal([]int64{keep}, s.listed(person))
-			} else if kept != body {
-				assert.Empty(s.listed(person))
+				s.model.due = &due
+				assert.Equal([]int64{keep}, s.run())
+				got := list(t, s.f, loops.Options{PersonID: person}).Commitments
+				if tc.afterSweep == 0 {
+					assert.Empty(got)
+				} else {
+					require.Len(got, 1)
+					assert.Equal(keep, got[0].MessageID)
+					assert.Len(got[0].Promises, tc.afterSweep)
+				}
 			}
 			_, err = s.f.Store.UndoDedup(t.Context(), "batch")
 			require.NoError(err)

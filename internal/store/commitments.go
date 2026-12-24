@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/msgvault/internal/peoplesweep"
+	"go.kenn.io/msgvault/internal/vector/preprocess"
 )
 
 // CommitmentQuery selects unread messages or, with Now set, open promises.
@@ -258,16 +261,38 @@ func (s *Store) SettleCommitmentBudget(ctx context.Context, utcDate string, rese
 	})
 }
 
-// copyCommitmentsTx transfers citations only for identical text. Otherwise
-// retain the deadline so even an old survivor can be read on the next sweep.
+// MaskReplyQuotes preserves bytes, not rune counts. Locate each start in
+// the original body, then check the same bytes in both texts.
+func commitmentsMatchBody(body string, promises []peoplesweep.CommitmentPromise) bool {
+	authored := preprocess.MaskReplyQuotes(body)
+	for _, p := range promises {
+		if p.Start < 0 || p.End <= p.Start || p.End-p.Start != int64(utf8.RuneCountInString(p.Quote)) {
+			return false
+		}
+		i := 0
+		for range p.Start {
+			_, size := utf8.DecodeRuneInString(body[i:])
+			if size == 0 {
+				return false
+			}
+			i += size
+		}
+		if !strings.HasPrefix(body[i:], p.Quote) || !strings.HasPrefix(authored[i:], p.Quote) {
+			return false
+		}
+	}
+	return true
+}
+
+// copyCommitmentsTx transfers a reading only if every citation still fits.
+// Otherwise retain the deadline so even an old survivor can be read again.
 func (s *Store) copyCommitmentsTx(ctx context.Context, tx *loggedTx, from, into int64) error {
-	var promises, due, source sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT promises, last_due_on,
-		(SELECT body_text FROM message_bodies WHERE message_id = mc.message_id)
-		FROM message_commitments mc WHERE mc.message_id = ?
+	var promises, due sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT promises, last_due_on
+		FROM message_commitments WHERE message_id = ?
 		AND (promises IS NULL OR promises <> '[]') AND NOT EXISTS (
 			SELECT 1 FROM message_commitments WHERE message_id = ? AND promises IS NOT NULL)`,
-		from, into).Scan(&promises, &due, &source)
+		from, into).Scan(&promises, &due)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -279,7 +304,11 @@ func (s *Store) copyCommitmentsTx(ctx context.Context, tx *loggedTx, from, into 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		promises.Valid = err == nil && source.Valid && source.String == body
+		var saved []peoplesweep.CommitmentPromise
+		if err := json.Unmarshal([]byte(promises.String), &saved); err != nil {
+			return fmt.Errorf("decode promises of message %d: %w", from, err)
+		}
+		promises.Valid = err == nil && commitmentsMatchBody(body, saved)
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO message_commitments(message_id, promises, last_due_on)
 		VALUES (?, ?, ?) ON CONFLICT (message_id) DO UPDATE SET promises = excluded.promises,
