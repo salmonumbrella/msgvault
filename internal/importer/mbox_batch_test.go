@@ -84,9 +84,9 @@ func TestImportMboxBatchMatchesIndividual(t *testing.T) {
 			Header("Message-ID", "<one@example.com>").Header("X-GM-THRID", "123").Header("X-Gmail-Labels", "Inbox, Blue, Drafts").
 			Body("needle").WithAttachment("hello.txt", "text/plain", []byte("hello")).WithAttachment("empty.txt", "text/plain", []byte{}).Bytes(),
 		email.NewMessage().From("Alice <relay@example.com>").Header("X-Author", "alice").Header("X-GM-THRID", "123").
-			Header("In-Reply-To", "<one@example.com>").Body("reply").Bytes(),
+			Header("In-Reply-To", "<one@example.com>").Header("X-Gmail-Labels", "Sent").Body("reply").Bytes(),
 		[]byte("From: bob@example.com\nSubject: Broken\nContent-Type: multipart/mixed; boundary=absent\n\nno parts\n"))
-	opts := MboxImportOptions{SourceType: "mbox", Identifier: "me@example.com", RelayedSenders: []mime.RelayedSenderRule{{Address: "relay@example.com", Header: "X-Author", IdentifierType: "example"}}}
+	opts := MboxImportOptions{SourceType: "mbox", Identifier: "me@example.com", Labels: []string{"Drafts"}, RelayedSenders: []mime.RelayedSenderRule{{Address: "relay@example.com", Header: "X-Author", IdentifierType: "example"}}}
 	type archive struct {
 		Messages map[string]*store.APIMessage
 		Metadata map[string]store.MessageMetadataRecord

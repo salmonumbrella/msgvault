@@ -207,15 +207,13 @@ func TestImportEmlxDraftReceiptUpgrade(t *testing.T) {
 	r.NoError(err)
 	assert.Zero(t, ingests)
 	checkDraft()
-	warm, err := ImportEmlxDir(t.Context(), st, root, opts)
-	r.NoError(err)
-	assert.Equal(t, int64(2), warm.FilesUnchanged)
 
 	// A lone new file goes through importCold.
 	write(2, 64)
 	single, err := ImportEmlxDir(t.Context(), st, root, opts)
 	r.NoError(err)
 	r.Equal(int64(1), single.MessagesAdded)
+	assert.Equal(t, int64(2), single.FilesUnchanged)
 	var unsent bool
 	r.NoError(st.DB().QueryRowContext(t.Context(), "SELECT is_sent IS FALSE FROM messages WHERE subject='message 2'").Scan(&unsent))
 	assert.True(t, unsent)

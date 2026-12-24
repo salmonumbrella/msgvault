@@ -1513,7 +1513,7 @@ func TestImportMboxDraftReply(t *testing.T) {
 			Header("References", "<ask@example.com>").Header("X-Gmail-Labels", label).Body(body).Bytes()
 	}
 	draft, sent := reply("Drafts", "13", "Maybe."), reply("Sent", "14", "Friday works.")
-	opts := MboxImportOptions{Identifier: "me@example.com", SourceType: "mbox", NoResume: true, Labels: []string{"Drafts"}}
+	opts := MboxImportOptions{Identifier: "me@example.com", SourceType: "mbox", NoResume: true}
 	path := batchMboxFile(t, question, draft)
 	first, err := ImportMbox(t.Context(), st, path, opts)
 	require.NoError(t, err)

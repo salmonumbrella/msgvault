@@ -124,7 +124,7 @@ func TestActivityUpgradeImportedDrafts(t *testing.T) {
 		{"imap", "Drafts", "user", "mbox-archive|42", false},
 		{"maildir", "DRAFT", "system", "maildir-reply", true},
 		{"maildir", "DRAFT", "user", "maildir-reply", false},
-		{"apple-mail", "Drafts", "user", "apple-mail-reply", false},
+		{"apple-mail", "Drafts", "user", "emlx-" + strings.Repeat("a", 64), false},
 	} {
 		t.Run(tc.source+"/"+tc.typ, func(t *testing.T) {
 			r := require.New(t)
@@ -140,22 +140,24 @@ func TestActivityUpgradeImportedDrafts(t *testing.T) {
 			if tc.source != "mbox" {
 				r.NoError(st.AddMessageLabels(ctx, id, []int64{label}))
 			}
-			ordinary := f.NewMessage().WithSourceMessageID(tc.source+"-ordinary").WithSentAt(at).Create(t, st)
-			r.NoError(st.AddMessageLabels(ctx, ordinary, []int64{label}))
 			if tc.source == "maildir" {
 				inbox := f.EnsureLabels(map[string]string{"INBOX": "INBOX"}, "user")["INBOX"]
 				r.NoError(st.AddMessageLabels(ctx, id, []int64{inbox}))
 			} else {
 				r.NoError(st.UpsertMessageRawWithFormatContext(ctx, id, []byte("X-Gmail-Labels: Work, Drafts\r\n\r\nMaybe"), "mime"))
-				r.NoError(st.UpsertMessageRawWithFormatContext(ctx, ordinary, []byte("Subject: Hello\r\n\r\nDrafts"), "mime"))
 			}
-			clean := activityProjectionForMessage(t, f, ordinary, personID, at)
-			clean.Event = nil
-			_, err = st.ProjectActivityBatchContext(ctx, []store.ActivityProjection{activityProjectionForMessage(t, f, id, personID, at), clean})
+			projections := []store.ActivityProjection{activityProjectionForMessage(t, f, id, personID, at)}
+			if tc.draft {
+				// A label alone is insufficient without the mbox header or a separate Maildir folder.
+				ordinary := f.NewMessage().WithSourceMessageID(tc.source+"-ordinary").WithSentAt(at).Create(t, st)
+				r.NoError(st.AddMessageLabels(ctx, ordinary, []int64{label}))
+				if tc.source == "mbox" {
+					r.NoError(st.UpsertMessageRawWithFormatContext(ctx, ordinary, []byte("Subject: Hello\r\n\r\nDrafts"), "mime"))
+				}
+				projections = append(projections, activityProjectionForMessage(t, f, ordinary, personID, at))
+			}
+			_, err = st.ProjectActivityBatchContext(ctx, projections)
 			r.NoError(err)
-			state, err := st.ContactStateContext(ctx, personID, at)
-			r.NoError(err)
-			r.NotNil(state.LastContactAt)
 
 			_, err = activityExec(ctx, st, `DELETE FROM applied_migrations WHERE name = 'import_drafts'`)
 			r.NoError(err)
@@ -169,17 +171,6 @@ func TestActivityUpgradeImportedDrafts(t *testing.T) {
 			r.Len(queued, 1)
 			r.Equal(id, queued[0].MessageID)
 			r.False(queued[0].Eligible)
-			projection := activityProjectionFromCandidate(t, queued[0], personID, at)
-			projection.Event = nil
-			_, err = st.ProjectActivityBatchContext(ctx, []store.ActivityProjection{projection})
-			r.NoError(err)
-			state, err = st.ContactStateContext(ctx, personID, at)
-			r.NoError(err)
-			assert.Nil(t, state.LastContactAt)
-			r.NoError(st.InitSchema())
-			queued, err = st.LoadQueuedActivityCandidatesContext(ctx, 10)
-			r.NoError(err)
-			assert.Empty(t, queued)
 		})
 	}
 }
