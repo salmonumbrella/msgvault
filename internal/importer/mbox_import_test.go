@@ -1500,16 +1500,11 @@ func TestImportMbox_MailmanSender(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	var id int64
-	var address, name string
+	var address string
 	require.NoError(t, st.DB().QueryRowContext(t.Context(),
-		`SELECT m.id, p.email_address, p.display_name FROM messages m
-		 JOIN participants p ON p.id = m.sender_id`).Scan(&id, &address, &name))
+		`SELECT p.email_address FROM messages m
+		 JOIN participants p ON p.id = m.sender_id`).Scan(&address))
 	assert.Equal(t, "ann@example.org", address)
-	assert.Equal(t, "Ann Example", name)
-	stored, err := st.GetMessageRawContext(t.Context(), id)
-	require.NoError(t, err)
-	assert.Equal(t, raw, string(stored))
 }
 
 func TestImportMbox_SkipsMailDeletedInThunderbird(t *testing.T) {

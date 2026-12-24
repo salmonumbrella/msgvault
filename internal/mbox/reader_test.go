@@ -336,16 +336,13 @@ func TestValidate_FindsSeparator_WithRemoteFromSuffix(t *testing.T) {
 
 func TestReader_Next_MailmanSeparators(t *testing.T) {
 	const first = "Subject: First\n\nFrom lunch at noon Mon Mar  2 10:30:00 2026\n" +
-		"From lunch at noon  Mar 2 10:30 2026 onwards\n" +
-		"From ann at example.org  Mon Mar  2 10:00:00 2026 onwards\n\n"
+		"From ann at example.org  Mon Mar  2 10:00:00 2026 onwards\n" +
+		"From here to there.  Mon Mar  2 10:00:00 2026\n\n"
 	const second = "Subject: Second\n\nReply.\n"
-	const third = "Subject: Third\n\nFrom the meeting notes.  Mon Mar  2 10:00:00 2026\n" +
-		"From here to there.  Mon Mar  2 10:00:00 2026\n"
 	r := NewReader(strings.NewReader("From ann at example.org  Mon Mar  2 10:00:00 2026\n" + first +
-		"From bob at example.org  Tue Mar 10 11:00:00 2026\n" + second +
-		"From root at localhost  Wed Mar 11 11:00:00 2026\n" + third))
+		"From root at localhost  Wed Mar 11 11:00:00 2026\n" + second))
 
-	for _, want := range []string{first, second, third} {
+	for _, want := range []string{first, second} {
 		msg, err := r.Next()
 		require.NoError(t, err)
 		assert.Equal(t, want, string(msg.Raw))

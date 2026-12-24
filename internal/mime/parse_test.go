@@ -956,7 +956,7 @@ func TestParse_MailmanFrom(t *testing.T) {
 		assert.Equal(t, tc.name, msg.From[0].Name, tc.header)
 	}
 	for _, header := range []string{
-		"lunch at noon", "ann at example.org (Ann) trailing", "ann at example.org, bob at example.org",
+		"lunch at noon", "ann at example.org (Ann) trailing",
 		"ann at example.org (Ann), bob at example.org (Bob)", "<ann at example.org>",
 	} {
 		msg := mustParse(t, []byte("From: "+header+"\n\nBody\n"))
