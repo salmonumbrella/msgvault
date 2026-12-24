@@ -37,8 +37,7 @@ whole query is optional.
 | `account:` | confirmed address that received or sent it, or owns the calendar event | full email |
 
 Bare words and `"quoted phrases"` are full-text terms, matched as
-prefixes and combined with AND within each `|` alternative. NEAR is unsupported. If a search
-returns nothing, retry with fewer terms or fewer filters.
+prefixes and combined with AND within each `|` alternative. NEAR is unsupported.
 
 `--account` selects a whole archive source; `account:` matches only messages
 attributed to that address, so mail forwarded from work@ into a personal
@@ -50,13 +49,44 @@ List-Id substring to match.
 
 ### Modes
 
-- Default `--mode=fts`: full-text index. Supports `--offset` paging and
-  filter-only queries (no free text, e.g. only `from:alice@example.com`
-  with `--account`).
-- `--mode=hybrid` or `--mode=vector`: semantic search. Requires a built
-  embeddings index and at least one free-text term; `--offset` is not
-  supported. `--explain` adds per-signal scores. If these fail with an
-  embeddings error, fall back to `--mode=fts`.
+- Use `--mode=fts` (default) for known words or phrases. Body matches
+  depend on full-text index coverage. Filter-only queries and `--offset`
+  paging work here without embeddings.
+- Use `--mode=vector` for a paraphrase or `--mode=hybrid` to combine
+  keyword and meaning matches. Both require free text and a usable active
+  embeddings index on the selected daemon. They search active messages
+  only, return one page without `--offset`, and support `--explain` for
+  per-signal scores. The daemon sends query text to its configured
+  embedding endpoint. Use it only when authorized.
+
+### Narrow a remembered discussion
+
+Start with a name and an approximate date range. Check `from_email` on
+likely hits, then use the confirmed address and a distinctive phrase.
+Keep the inner double quotes so the search parser sees a phrase.
+
+Date-only bounds mean midnight UTC. For a local window, use RFC3339
+timestamps with the offset at each boundary. In Los Angeles, March 2025
+starts at UTC−08:00 and ends in daylight time at UTC−07:00.
+
+```bash
+msgvault search 'from:Lee after:2025-03-01T00:00:00-08:00 before:2025-04-01T00:00:00-07:00' --account team@example.com --json
+msgvault search 'from:lee@example.org after:2025-03-01T00:00:00-08:00 before:2025-04-01T00:00:00-07:00 "daily trial"' --account team@example.com --json
+```
+
+If nothing matches, keep the authorized source and time window fixed.
+
+1. Check the account, date boundaries and any index warnings on stderr.
+2. Drop the phrase, then try a sender alias or the date filters alone.
+   If those find mail, try one distinctive word at a time.
+3. If authorized to search retained cold conversations, retry with
+   `--mode=fts --include-cold` in the same account and time window.
+   Vector and hybrid searches exclude cold conversations.
+4. For uncertain wording, try a paraphrase such as `run the pilot every
+   day` in hybrid mode without `--include-cold`. If embeddings are unavailable,
+   report that gap and use FTS. Report the scope searched and any incomplete
+   coverage.
+   A miss alone never warrants a sync, reindex or provider change.
 
 ### Scoping flags
 
@@ -66,11 +96,40 @@ List-Id substring to match.
 
 ### Search result JSON fields
 
+FTS returns a JSON array. Each hit includes
 `id`, `source_message_id`, `conversation_id`, `source_conversation_id`,
 `subject`, `snippet`, `from_email`, `from_name`, `sent_at` (RFC3339),
 `size_estimate`, `has_attachments`, `attachment_count`, `labels`.
 
+Vector and hybrid searches return a JSON object with a `results` array.
+Those hits omit `source_message_id` and `from_name`. Use the hit's `id`
+with `msgvault show-message <id> --json` to read `source_message_id` and
+check `from` for the sender's name and address.
+
+`source_message_id` is a source-specific message ID. Importers such as
+the MBOX importer can generate it locally. The email
+Message-ID header has a separate field, `rfc822_message_id`.
+
 ## Read a message
+
+Open the matching hit by its numeric `id`. For each message in thread
+order, keep the search scope, sender, `id`, `source_message_id` and
+`sent_at` including its UTC offset or `Z`.
+
+If the search used `--account`, keep that account without rerunning the
+search. For an unscoped or collection hit, retry with `--account` for an
+authorized candidate account, replacing `--collection` if present.
+Confirm the same numeric `id` before attributing the hit to that account.
+
+An account can include multiple sources, such as linked calendars.
+In that case, report the account scope and leave the
+exact source unconfirmed unless separate evidence identifies it.
+
+Read the author's own words in `body_text` alongside any quoted history.
+If Lee quotes “switch production to daily” and writes “approved for the
+trial only,” cite Lee's reply for the trial approval. The quoted proposal
+doesn't establish a production change. If you can't read the message,
+limit the answer to what the available evidence shows.
 
 ```bash
 msgvault show-message 12345 --json
