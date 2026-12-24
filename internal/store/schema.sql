@@ -4630,3 +4630,27 @@ CREATE TABLE IF NOT EXISTS delivery_policy_audit (
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_policy_audit_latest
     ON delivery_policy_audit(person_uid, scope, revision DESC);
+
+CREATE TABLE IF NOT EXISTS provider_conversation_observations (
+    conversation_id INTEGER PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    is_archived BOOLEAN,
+    unread_count INTEGER,
+    marked_unread BOOLEAN,
+    unread_mentions_count INTEGER,
+    is_low_priority BOOLEAN,
+    is_muted BOOLEAN,
+    is_pinned BOOLEAN,
+    changed_at DATETIME NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS trg_cache_provider_conversation_insert
+AFTER INSERT ON provider_conversation_observations FOR EACH ROW BEGIN
+    INSERT INTO cache_related_change_journal (dataset, message_id) VALUES ('conversation_state', 0);
+END;
+CREATE TRIGGER IF NOT EXISTS trg_cache_provider_conversation_update
+AFTER UPDATE ON provider_conversation_observations FOR EACH ROW BEGIN
+    INSERT INTO cache_related_change_journal (dataset, message_id) VALUES ('conversation_state', 0);
+END;
+CREATE TRIGGER IF NOT EXISTS trg_cache_provider_conversation_delete
+AFTER DELETE ON provider_conversation_observations FOR EACH ROW BEGIN
+    INSERT INTO cache_related_change_journal (dataset, message_id) VALUES ('conversation_state', 0);
+END;

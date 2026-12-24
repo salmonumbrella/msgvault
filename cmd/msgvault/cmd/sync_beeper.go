@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/syncalert"
 	"go.kenn.io/msgvault/internal/textutil"
+	"golang.org/x/time/rate"
 )
 
 var (
@@ -80,9 +81,27 @@ Examples:
 					return imp.Import(ctx, opts)
 				})
 
+			var stateErr error
+			if !jobctx.StopRequested(ctx) {
+				eligible, filterErr := filterBeeperStateAccounts(ctx, s, accountIDs)
+				stateErr = filterErr
+				if len(syncBeeperAccounts) == 0 {
+					_, err := imp.RefreshConversationState(ctx, eligible, "", beeper.ImportOptions{})
+					stateErr = errors.Join(stateErr, err)
+				} else {
+					for _, src := range eligible {
+						_, err := imp.RefreshConversationState(ctx, []*store.Source{src}, src.Identifier, beeper.ImportOptions{})
+						stateErr = errors.Join(stateErr, err)
+					}
+				}
+				if stateErr != nil {
+					stateErr = fmt.Errorf("beeper conversation state: %w", stateErr)
+				}
+			}
+
 			// Successful accounts' messages must reach the analytics cache
 			// regardless of interruptions or per-account failures.
-			cacheErr := rebuildCacheAfterManualSync(dbPath, state)
+			cacheErr := errors.Join(stateErr, rebuildCacheAfterManualSync(dbPath, state))
 			if ctx.Err() != nil {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "\nInterrupted — re-run sync-beeper to resume.")
 				return cacheErr
@@ -386,15 +405,19 @@ func resolveBeeperAccounts(ctx context.Context, s *store.Store, flagAccounts []s
 	return out, nil
 }
 
-// filterBeeperReanchorMarkedAccounts leaves accounts that scheduled sync may
-// safely import. A source marked by an anchor mismatch stays out of the
-// rotation until a manual import verifies it against the current installation.
-func filterBeeperReanchorMarkedAccounts(
-	ctx context.Context,
-	s *store.Store,
-	accountIDs []string,
-) ([]string, error) {
-	eligible := make([]string, 0, len(accountIDs))
+func filterBeeperStateAccounts(ctx context.Context, s *store.Store, accountIDs []string) ([]*store.Source, error) {
+	var eligible []*store.Source
+	var errs []error
+	for _, account := range accountIDs {
+		accounts, err := filterBeeperAccounts(ctx, s, []string{account}, false)
+		eligible = append(eligible, accounts...)
+		errs = append(errs, err)
+	}
+	return eligible, errors.Join(errs...)
+}
+
+func filterBeeperAccounts(ctx context.Context, s *store.Store, accountIDs []string, scheduled bool) ([]*store.Source, error) {
+	eligible := make([]*store.Source, 0, len(accountIDs))
 	for _, accountID := range accountIDs {
 		source, err := s.GetSourceByTypeAndIdentifier(ctx, sourceTypeBeeper, accountID)
 		if err != nil {
@@ -408,14 +431,18 @@ func filterBeeperReanchorMarkedAccounts(
 			return nil, err
 		}
 		if marked {
-			slog.Warn("skipping scheduled Beeper sync until manual anchor verification",
+			message := "skipping Beeper conversation state refresh until manual anchor verification"
+			if scheduled {
+				message = "skipping scheduled Beeper sync until manual anchor verification"
+			}
+			slog.Warn(message,
 				"source_id", source.ID,
 				"account", accountID,
 				"hint", syncalert.ReanchorHint(source.ID, accountID),
 				"reason", reason)
 			continue
 		}
-		eligible = append(eligible, accountID)
+		eligible = append(eligible, source)
 	}
 	return eligible, nil
 }
@@ -503,12 +530,16 @@ func runConfiguredBeeperSync(ctx context.Context, s *store.Store) error {
 	if err != nil {
 		return err
 	}
-	accountIDs, err = filterBeeperReanchorMarkedAccounts(ctx, s, accountIDs)
+	eligible, err := filterBeeperAccounts(ctx, s, accountIDs, true)
 	if err != nil {
 		return err
 	}
-	if len(accountIDs) == 0 {
+	if len(eligible) == 0 {
 		return nil
+	}
+	accountIDs = accountIDs[:0]
+	for _, src := range eligible {
+		accountIDs = append(accountIDs, src.Identifier)
 	}
 	token, err := beeper.LoadToken(cfg.TokensDir())
 	if err != nil {
@@ -519,19 +550,50 @@ func runConfiguredBeeperSync(ctx context.Context, s *store.Store) error {
 	}
 	imp := beeper.NewImporter(s, beeperClient(cfg, token))
 	deadline := time.Now().Add(scheduledBeeperBudget - 15*time.Second)
+	const stateBudget = 45 * time.Second
+	due := scheduledBeeperState.Tokens() >= 1
+	importDeadline := deadline
+	if due {
+		importDeadline = deadline.Add(-stateBudget)
+	}
 	shouldStop := func() bool {
-		return time.Now().After(deadline) || jobctx.PreemptionRequested(ctx)
+		return !time.Now().Before(importDeadline) || jobctx.PreemptionRequested(ctx)
+	}
+	rebuild := func() error {
+		now := time.Now()
+		if due && now.Before(deadline) && !jobctx.StopRequested(ctx) {
+			stopAt := now.Add(stateBudget)
+			if deadline.Before(stopAt) {
+				stopAt = deadline
+			}
+			opts := beeper.ImportOptions{StopAt: stopAt, ShouldStop: func() bool { return jobctx.PreemptionRequested(ctx) }}
+			started, err := imp.RefreshConversationState(ctx, eligible, "", opts)
+			if started {
+				scheduledBeeperState.AllowN(now, 1)
+			}
+			if err != nil {
+				slog.Warn("Could not fully refresh Beeper chat state", "error", err)
+			}
+		}
+		// Publish completed writes even if the job was canceled.
+		return rebuildCacheAfterScheduledSync(context.WithoutCancel(ctx), "beeper")
 	}
 	return runScheduledAccountAttempts(ctx, sourceTypeBeeper, cooperativeAccountPreemption, accountIDs, scheduledBeeperRotation, shouldStop,
 		func(accountID string) (bool, error) {
 			opts := beeperImportOptions(accountID, cfg)
 			opts.Scheduled = true
 			opts.ShouldStop = shouldStop
-			opts.StopAt = deadline
+			opts.StopAt = importDeadline
 			sum, err := imp.Import(ctx, opts)
+			if sum != nil && sum.ReanchorRequired {
+				// This import discovered a mismatch after the eligibility check.
+				eligible = slices.DeleteFunc(eligible, func(src *store.Source) bool {
+					return src.Identifier == accountID
+				})
+			}
 			return sum != nil && sum.Stopped, err
 		},
-		func() error { return rebuildCacheAfterScheduledSync(context.WithoutCancel(ctx), "beeper") },
+		rebuild,
 	)
 }
 
@@ -540,6 +602,8 @@ func runConfiguredBeeperSync(ctx context.Context, s *store.Store) error {
 // and resume from their cursors on the next run. Fifteen seconds are reserved
 // for bounded checkpoint and terminal sync writes after imports stop.
 const scheduledBeeperBudget = 3 * time.Minute
+
+var scheduledBeeperState = rate.NewLimiter(rate.Every(5*time.Minute), 1)
 
 // scheduledBeeperRotation remembers where the last scheduled run stopped and
 // which accounts a yielding pass has already visited, so accounts late in store

@@ -1,6 +1,33 @@
 package query
 
-import "strings"
+import (
+	"strings"
+
+	"go.kenn.io/msgvault/internal/store"
+)
+
+type conversationProjection struct {
+	join, inbox, read string
+}
+
+var liveConversationState = conversationProjection{
+	join:  " LEFT JOIN provider_conversation_observations obs ON obs.conversation_id=c.id",
+	inbox: store.ConversationInboxStateSQL,
+	read:  store.ConversationReadStateSQL,
+}
+
+func (f TextFilter) conversationConditions(inbox, read string, args []any) (string, []any) {
+	var sql string
+	if f.InboxState != "" {
+		sql += " AND " + inbox + "=?"
+		args = append(args, f.InboxState)
+	}
+	if f.ReadState != "" {
+		sql += " AND " + read + "=?"
+		args = append(args, f.ReadState)
+	}
+	return sql, args
+}
 
 // mailboxStateConditions filters either projected Explore columns or facts
 // identified by a message ID expression. Expressions come from query code;
@@ -19,7 +46,7 @@ func mailboxStateConditions(context Context, messageID string) ([]string, []any)
 		}
 		expression := filter.column
 		if messageID != "" {
-			expression = "COALESCE((SELECT mailbox." + filter.column + " FROM mailbox_state mailbox WHERE mailbox.message_id=" + messageID + "),'unknown')"
+			expression = "COALESCE((SELECT mailbox." + filter.column + " FROM mailbox_state mailbox WHERE mailbox.message_id=" + messageID + "),(SELECT c." + filter.column + " FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE m.id=" + messageID + "),'unknown')"
 		}
 		placeholders := make([]string, len(filter.values))
 		for i, value := range filter.values {

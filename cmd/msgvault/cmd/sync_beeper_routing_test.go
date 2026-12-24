@@ -3,19 +3,79 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/beeper"
 	"go.kenn.io/msgvault/internal/clirun"
+	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/telemetry"
 	"go.kenn.io/msgvault/internal/testutil"
+	"golang.org/x/time/rate"
 )
+
+func TestManualSyncBeeperRefreshesChatStateWithoutMessages(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		broken bool
+	}{
+		{name: "all accounts"}, {name: "independent explicit accounts", broken: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetSyncBeeperRoutingGlobals(t)
+			t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
+			cfg, st, _, _ := beeperStateFixture(t, tc.broken)
+			if tc.broken {
+				src, err := st.GetOrCreateSource(sourceTypeBeeper, "broken")
+				require.NoError(t, err)
+				_, err = st.EnsureConversation(t.Context(), src.ID, "broken-chat", "Broken")
+				require.NoError(t, err)
+			}
+			require.NoError(t, st.Close())
+			cmd := newSyncBeeperCmd()
+			cmd.SetContext(withInvocation(t.Context(), testInvocationWithConfig(cfg)))
+			if tc.broken {
+				cmd.SetArgs([]string{"--account", "broken", "--account", "ready"})
+			}
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
+			err := cmd.Execute()
+			if tc.broken {
+				require.ErrorContains(t, err, "beeper conversation state")
+			} else {
+				require.NoError(t, err, output.String())
+			}
+			st, err = store.Open(cfg.DatabaseDSN())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = st.Close() })
+			if tc.broken {
+				var count int
+				require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM provider_conversation_observations WHERE unread_count=2").Scan(&count))
+				assert.Equal(t, 1, count)
+				return
+			}
+			for chat, want := range map[string]int{"archived": 1, "unread": 1, "excluded": 0} {
+				var count int
+				require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM provider_conversation_observations o JOIN conversations c ON c.id=o.conversation_id WHERE c.source_conversation_id=?`, chat).Scan(&count))
+				assert.Equal(t, want, count, chat)
+			}
+		})
+	}
+}
 
 func TestScheduledBeeperAccountsKeepIndependentFailuresAcrossPartialPass(t *testing.T) {
 	assert := assert.New(t)
@@ -155,14 +215,23 @@ func TestFilterBeeperReanchorMarkedAccounts(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 
-	eligible, err := filterBeeperReanchorMarkedAccounts(t.Context(), st, []string{"blocked", "ready"})
+	eligible, err := filterBeeperAccounts(t.Context(), st, []string{"blocked", "ready"}, true)
 	require.NoError(err)
-	assert.Equal([]string{"ready"}, eligible)
+	require.Len(eligible, 1)
+	assert.Equal("ready", eligible[0].Identifier)
 	assert.Contains(logs.String(), "skipping scheduled Beeper sync until manual anchor verification")
 	assert.Contains(logs.String(), "account=blocked")
 	assert.Contains(logs.String(), fmt.Sprintf("source_id=%d", blocked.ID))
 	assert.Contains(logs.String(), "msgvault sync-beeper reanchor --account blocked")
 	assert.Contains(logs.String(), fmt.Sprintf("msgvault update-account --source-id %d --history-only", blocked.ID))
+
+	logs.Reset()
+	eligible, err = filterBeeperStateAccounts(t.Context(), st, []string{"missing", "blocked", "ready"})
+	require.Error(err)
+	require.Len(eligible, 1)
+	assert.Equal("ready", eligible[0].Identifier)
+	assert.Contains(logs.String(), "skipping Beeper conversation state refresh")
+	assert.NotContains(logs.String(), "scheduled")
 }
 
 func TestScheduledBeeperAttemptsRebuildAfterPartialFailure(t *testing.T) {
@@ -299,10 +368,12 @@ func resetSyncBeeperRoutingGlobals(t *testing.T) {
 	t.Helper()
 	oldLimit := syncBeeperLimit
 	oldFull := syncBeeperFull
+	oldNoMedia := syncBeeperNoMedia
 	oldAccounts := syncBeeperAccounts
 	t.Cleanup(func() {
 		syncBeeperLimit = oldLimit
 		syncBeeperFull = oldFull
+		syncBeeperNoMedia = oldNoMedia
 		syncBeeperAccounts = oldAccounts
 	})
 	syncBeeperLimit = 0
@@ -398,9 +469,10 @@ func TestScheduledBeeperHistoryOnlyDoesNotWarnOrClearMarker(t *testing.T) {
 	var logs bytes.Buffer
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	eligible, err := filterBeeperReanchorMarkedAccounts(t.Context(), st, []string{history.Identifier, "live-example"})
+	eligible, err := filterBeeperAccounts(t.Context(), st, []string{history.Identifier, "live-example"}, true)
 	require.NoError(err)
-	assert.Equal([]string{"live-example"}, eligible)
+	require.Len(eligible, 1)
+	assert.Equal("live-example", eligible[0].Identifier)
 	assert.NotContains(logs.String(), "skipping scheduled Beeper sync")
 	_, marked, err := st.GetArchiveMarker(t.Context(), store.BeeperReanchorMarkerKey(history.ID))
 	require.NoError(err)
@@ -423,4 +495,95 @@ func TestBeeperBackfillIncludesHistoryOnlyAccounts(t *testing.T) {
 		require.NoError(err)
 		assert.Equal([]string{source.Identifier}, accounts)
 	}
+}
+
+func beeperStateFixture(t *testing.T, newChat bool) (*config.Config, *store.Store, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
+	var imports, listings atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/chats/archived/messages/archived-message" || r.URL.Path == "/v1/chats/unread/messages/unread-message" {
+			_, _ = w.Write([]byte(`{"id":"fixture","timestamp":"2026-01-01T00:00:00Z"}`))
+			return
+		}
+		if r.URL.Path == "/v1/chats/new/messages/new-message" {
+			_, _ = w.Write([]byte(`{"id":"new-message","timestamp":"2026-02-01T00:00:00Z"}`))
+			return
+		}
+		if r.URL.Path == "/v1/chats/new/messages" {
+			_, _ = w.Write([]byte(`{"items":[{"id":"new-message","chatID":"new","accountID":"ready","senderID":"sender","timestamp":"2026-02-01T00:00:00Z","sortKey":"1","type":"TEXT","text":"Example"}],"hasMore":false,"oldestCursor":"1","newestCursor":"1"}`))
+			return
+		}
+		if r.URL.Path != "/v1/chats/search" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("accountIDs") != "" {
+			imports.Add(1)
+			if r.URL.Query().Get("accountIDs") == "broken" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if newChat {
+				_, _ = w.Write([]byte(`{"items":[{"id":"new","title":"New","accountID":"ready","network":"Signal","type":"single","lastActivity":"2026-02-01T00:00:00Z","unreadCount":2}],"hasMore":false}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"items":[],"hasMore":false}`))
+			return
+		}
+		if listings.Add(1) > 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[{"id":"new","unreadCount":2},{"id":"archived","isArchived":true},{"id":"unread","isArchived":false,"isMarkedUnread":true,"unreadCount":0},{"id":"excluded","isArchived":true}],"hasMore":false}`))
+	}))
+	t.Cleanup(server.Close)
+	cfg := lifecycleTestConfig(t.TempDir())
+	cfg.Beeper.URL = server.URL
+	cfg.Beeper.ExcludeAccounts = []string{"excluded-account"}
+	require.NoError(t, beeper.SaveToken(cfg.TokensDir(), "synthetic-token"))
+	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+	for account, chats := range map[string][]string{"ready": {"archived", "unread"}, "excluded-account": {"excluded"}} {
+		src, err := st.GetOrCreateSource(sourceTypeBeeper, account)
+		require.NoError(t, err)
+		for _, chat := range chats {
+			conv, err := st.EnsureConversationWithType(src.ID, chat, "direct_chat", chat)
+			require.NoError(t, err)
+			_, err = st.UpsertMessage(&store.Message{SourceID: src.ID, ConversationID: conv, SourceMessageID: chat + "-message", MessageType: "beeper", SentAt: sql.NullTime{Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true}})
+			require.NoError(t, err)
+		}
+	}
+
+	return cfg, st, &imports, &listings
+}
+
+func TestScheduledBeeperConversationState(t *testing.T) {
+	cfg, st, imports, listings := beeperStateFixture(t, true)
+	cfg.Analytics.AutoBuildCache = false
+	ctx := withInvocation(t.Context(), testInvocationWithConfig(cfg))
+	old := scheduledBeeperState
+	t.Cleanup(func() { scheduledBeeperState = old })
+	scheduledBeeperState = rate.NewLimiter(rate.Every(5*time.Minute), 1)
+	require.NoError(t, runConfiguredBeeperSync(ctx, st))
+	live := query.NewLiveExploreEngine(st.DB(), cfg.DatabaseDSN())
+	t.Cleanup(func() { _ = live.Close() })
+	rows, err := live.ListConversations(ctx, query.TextFilter{ReadState: "unread"})
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	counts := make(map[string]*int64)
+	for _, row := range rows {
+		counts[row.Title] = row.UnreadCount
+	}
+	assert.Equal(t, map[string]*int64{"New": new(int64(2)), "unread": new(int64(0))}, counts)
+	first := imports.Load()
+	require.Positive(t, first)
+	require.NoError(t, runConfiguredBeeperSync(ctx, st))
+	assert.Equal(t, int32(1), listings.Load())
+	assert.Greater(t, imports.Load(), first)
+	// Simulate a new interval. The second unfiltered listing fails.
+	scheduledBeeperState = rate.NewLimiter(rate.Every(5*time.Minute), 1)
+	second := imports.Load()
+	require.NoError(t, runConfiguredBeeperSync(ctx, st))
+	assert.Equal(t, int32(2), listings.Load())
+	assert.Greater(t, imports.Load(), second)
 }

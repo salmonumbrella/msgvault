@@ -733,18 +733,38 @@ func AcquireCacheBuildLock(ctx context.Context, analyticsDir string) (*flock.Flo
 	return buildLock, nil
 }
 
+func (s *cacheSourceSnapshot) conversationStateExport(prefix string) (string, string) {
+	if !s.hasConversationState {
+		var fields []string
+		for _, c := range store.ConversationStateColumns {
+			fields = append(fields, "CAST("+c.Default+" AS "+c.Type+") AS "+c.Name)
+		}
+		return strings.Join(fields, ", "), ""
+	}
+	return store.ConversationStateSQL, " LEFT JOIN " + prefix + "provider_conversation_observations obs ON obs.conversation_id=c.id"
+}
+
 // conversationsExportSelectSQL renders the conversations dataset export
 // query: every conversation with an exportable message inside the watermark,
 // with NULL-normalized string columns. Shared by the full/incremental export
 // and the derived-refresh re-staging in refreshDerivedDatasetsOnly so the two
 // can never bake different rows for the same watermark.
 func (s *cacheSourceSnapshot) conversationsExportSelectSQL(lastMessageID int64) string {
+	fields, join := s.conversationStateExport("sqlite_db.")
+	if s.csvSnapshot {
+		var names []string
+		for _, c := range store.ConversationStateColumns {
+			names = append(names, c.Name)
+		}
+		fields = strings.Join(names, ",")
+		join = ""
+	}
 	return fmt.Sprintf(`SELECT
-			id,
+			c.id,
 			COALESCE(%s, '') as source_conversation_id,
 			COALESCE(%s, '') as title,
-			COALESCE(%s, 'email') as conversation_type
-		FROM sqlite_db.conversations c
+			COALESCE(%s, 'email') as conversation_type, `+fields+`
+		FROM sqlite_db.conversations c`+join+`
 		WHERE EXISTS (
 			SELECT 1 FROM sqlite_db.messages m
 			WHERE m.conversation_id = c.id
@@ -1207,7 +1227,7 @@ func buildCacheLockedAttempt(
 		// Export their complete population alongside the new message shards.
 		relatedKinds.recipients = true
 	}
-	repairRelated := relatedKinds.recipients || relatedKinds.labels || relatedKinds.attachments || relatedKinds.mailboxState || relatedKinds.records
+	repairRelated := relatedKinds.recipients || relatedKinds.labels || relatedKinds.attachments || relatedKinds.conversationState || relatedKinds.mailboxState || relatedKinds.records
 	if hasPreviousState && !fullRebuild && hasSyncRunsTable > 0 && hasRelatedChangeJournal == 0 &&
 		syncCounters.additions != previousState.LastCacheAdditionCount &&
 		maxID <= previousState.LastMessageID && !repairRelated {
@@ -1814,6 +1834,7 @@ type cacheSourceSnapshot struct {
 	hasAccountAttribution       bool
 	hasRecipientEnvelope        bool
 	hasMailboxObservations      bool
+	hasConversationState        bool
 	// csvSnapshot records that the sqlite_db tables are CSV views exported
 	// from SQLite, not the attached database itself. It is set once at
 	// construction: prepareTables closes the SQLite transaction before the
@@ -2164,6 +2185,11 @@ func (s *cacheSourceSnapshot) tables(through int64, afterMessageIDs map[string]i
 	// depends on the data: read_csv_auto sniffs empty or all-NULL columns as
 	// VARCHAR, which breaks downstream SQL that binds these columns against
 	// typed Parquet (e.g. COALESCE(BIGINT, VARCHAR) is a binder error).
+	fields, join := s.conversationStateExport("")
+	var stateTypes []string
+	for _, c := range store.ConversationStateColumns {
+		stateTypes = append(stateTypes, "'"+c.Name+"':'"+c.Type+"'")
+	}
 	return []cacheSnapshotTable{
 		{"cache_unsent_messages", unsentMessagesSQL(through), "types={'message_id': 'BIGINT'}", nil},
 		// deleted_at is exported so the main COPY query can apply the
@@ -2207,8 +2233,8 @@ func (s *cacheSourceSnapshot) tables(through int64, afterMessageIDs map[string]i
 			"types={'id': 'BIGINT', 'name': 'VARCHAR'}", nil},
 		{"sources", "SELECT id, identifier, source_type FROM sources",
 			"types={'id': 'BIGINT', 'identifier': 'VARCHAR', 'source_type': 'VARCHAR'}", identityColumns("identifier")},
-		{TableConversations, "SELECT id, source_id, source_conversation_id, title, COALESCE(CAST(conversation_type AS TEXT), 'email_thread') AS conversation_type FROM conversations",
-			"types={'id': 'BIGINT', 'source_id': 'BIGINT', 'source_conversation_id': 'VARCHAR', 'title': 'VARCHAR', 'conversation_type': 'VARCHAR'}", identityColumns("source_conversation_id")},
+		{TableConversations, "SELECT id, source_id, source_conversation_id, title, COALESCE(CAST(conversation_type AS TEXT), 'email_thread') AS conversation_type, " + fields + " FROM conversations c" + join,
+			"types={'id': 'BIGINT', 'source_id': 'BIGINT', 'source_conversation_id': 'VARCHAR', 'title': 'VARCHAR', 'conversation_type': 'VARCHAR'," + strings.Join(stateTypes, ",") + "}", identityColumns("source_conversation_id")},
 		{tableConversationParticipants, "SELECT conversation_id, participant_id FROM conversation_participants",
 			"types={'conversation_id': 'BIGINT', 'participant_id': 'BIGINT'}", nil},
 	}

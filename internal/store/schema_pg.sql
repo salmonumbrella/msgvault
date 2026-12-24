@@ -4133,3 +4133,15 @@ CREATE TABLE IF NOT EXISTS delivery_policy_audit (
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_policy_audit_latest
     ON delivery_policy_audit(person_uid, scope, revision DESC);
+
+CREATE TABLE IF NOT EXISTS provider_conversation_observations (
+    conversation_id BIGINT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    is_archived BOOLEAN,
+    unread_count BIGINT,
+    marked_unread BOOLEAN,
+    unread_mentions_count BIGINT,
+    is_low_priority BOOLEAN,
+    is_muted BOOLEAN,
+    is_pinned BOOLEAN,
+    changed_at TIMESTAMPTZ NOT NULL
+);

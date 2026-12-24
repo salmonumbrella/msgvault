@@ -664,8 +664,8 @@ SELECT
     has_attachments,
     attachment_count,
     attachment_size,
-    COALESCE(mailbox.inbox_state, 'unknown') AS inbox_state,
-    COALESCE(mailbox.read_state, 'unknown') AS read_state,
+    COALESCE(mailbox.inbox_state, chat.inbox_state, 'unknown') AS inbox_state,
+    COALESCE(mailbox.read_state, chat.read_state, 'unknown') AS read_state,
     deleted_from_source,
     total_count,
     CASE WHEN NOT EXISTS (SELECT 1 FROM owners)
@@ -687,6 +687,7 @@ SELECT
 FROM page
 LEFT JOIN page_senders senders ON senders.sender_message_id = page.anchor_message_id
 LEFT JOIN mailbox_state mailbox ON mailbox.message_id = page.anchor_message_id
+LEFT JOIN (SELECT id,inbox_state,read_state FROM conversations) chat ON chat.id = page.conversation_id
 `,
 		sqlPageSenderLabels("SELECT anchor_message_id FROM page"), clustersGlob, ownersGlob, identityindex.CanonicalParticipantsSQL("participants", "clusters"))
 }
@@ -862,8 +863,8 @@ SELECT
     p.has_attachments,
     p.attachment_count,
     p.attachment_size,
-    COALESCE(mailbox.inbox_state, 'unknown') AS inbox_state,
-    COALESCE(mailbox.read_state, 'unknown') AS read_state,
+    COALESCE(mailbox.inbox_state, chat.inbox_state, 'unknown') AS inbox_state,
+    COALESCE(mailbox.read_state, chat.read_state, 'unknown') AS read_state,
     p.deleted_from_source,
     (SELECT total_count FROM total) AS total_count,
     CASE WHEN NOT EXISTS (SELECT 1 FROM owners)
@@ -885,6 +886,7 @@ SELECT
 FROM page p
 LEFT JOIN page_senders senders ON senders.sender_message_id = p.anchor_message_id
 LEFT JOIN mailbox_state mailbox ON mailbox.message_id = p.anchor_message_id
+LEFT JOIN (SELECT id,inbox_state,read_state FROM conversations) chat ON chat.id = p.conversation_id
 LEFT JOIN page_participant_facts f ON f.entry_key = p.entry_key
 `,
 		population, populationConditions, sqlIsChatPredicate("message_type", "conversation_type"),

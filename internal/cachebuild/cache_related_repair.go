@@ -11,10 +11,11 @@ import (
 )
 
 type relatedChangeKinds struct {
-	mailboxState bool
-	recipients   bool
-	labels       bool
-	attachments  bool
+	conversationState bool
+	mailboxState      bool
+	recipients        bool
+	labels            bool
+	attachments       bool
 	// records marks body edits that can change the message_records projection.
 	records bool
 	other   bool
@@ -27,11 +28,12 @@ func inspectRelatedChangeKinds(ctx context.Context, snapshot *cacheSourceSnapsho
 		count(*) FILTER (WHERE dataset IN ('message_labels', 'labels')) > 0,
 		count(*) FILTER (WHERE dataset = 'attachments') > 0,
 		count(*) FILTER (WHERE dataset IN ('mailbox_state', 'message_labels')) > 0,
+		count(*) FILTER (WHERE dataset = 'conversation_state') > 0,
 		count(*) FILTER (WHERE dataset = 'message_records') > 0,
 		count(*) FILTER (WHERE dataset NOT IN
-			('message_recipients', 'message_labels', 'labels', 'attachments', 'mailbox_state', 'message_records')) > 0
+			('message_recipients', 'message_labels', 'labels', 'attachments', 'mailbox_state', 'conversation_state', 'message_records')) > 0
 		FROM cache_related_change_journal WHERE seq > ? AND seq <= ? AND message_id <= ?`,
-		after, through, lastMessageID).Scan(&kinds.recipients, &kinds.labels, &kinds.attachments, &kinds.mailboxState, &kinds.records, &kinds.other)
+		after, through, lastMessageID).Scan(&kinds.recipients, &kinds.labels, &kinds.attachments, &kinds.mailboxState, &kinds.conversationState, &kinds.records, &kinds.other)
 	if err != nil {
 		return relatedChangeKinds{}, fmt.Errorf("inspect related change kinds: %w", err)
 	}
@@ -104,6 +106,7 @@ func inspectRelatedSnapshotColumns(ctx context.Context, snapshot *cacheSourceSna
 		{"message_recipients", "email_address", &snapshot.hasRecipientEnvelope},
 		{"attachments", "mime_type", &snapshot.hasAttachmentMIME},
 		{"attachments", "attachment_metadata", &snapshot.hasAttachmentMetadata},
+		{"provider_conversation_observations", "conversation_id", &snapshot.hasConversationState},
 		{"provider_mailbox_observations", "message_id", &hasProviderObservations},
 		{"imap_folder_state", "mailbox", &hasIMAPFolderState},
 		{"imap_message_memberships", "message_id", &hasIMAPMemberships},
@@ -125,6 +128,7 @@ func inspectRelatedSnapshotColumns(ctx context.Context, snapshot *cacheSourceSna
 // datasets lists replacements needed for edits to already-cached messages.
 func (k relatedChangeKinds) datasets() map[string]bool {
 	return map[string]bool{
+		TableConversations:   k.conversationState,
 		"mailbox_state":      k.mailboxState,
 		"message_recipients": k.recipients,
 		TableLabels:          k.labels,
@@ -181,6 +185,7 @@ func exportRelatedDatasets(
 		dataset   string
 		selectSQL string
 	}{
+		{TableConversations, snapshot.conversationsExportSelectSQL(lastMessageID)},
 		{"mailbox_state", snapshot.mailboxStateExportSQL(afterMessageIDs["mailbox_state"], lastMessageID)},
 		{TableLabels, `SELECT id, COALESCE(` + snapshot.textSQL("name") + `, '') AS name
 			FROM sqlite_db.labels`},

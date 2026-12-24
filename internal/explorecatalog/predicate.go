@@ -3,6 +3,7 @@ package explorecatalog
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Explore filter dimensions accepted by the analytical server contract.
@@ -113,16 +114,34 @@ func IsPresentation(value string) bool {
 	return slices.Contains(presentations[:], value)
 }
 
+func mailboxStateValues(dimension string) []string {
+	switch dimension {
+	case FilterInboxState:
+		return []string{"inbox", "outside", "unknown"}
+	case FilterReadState:
+		return []string{"unread", "read", "unknown"}
+	default:
+		return nil
+	}
+}
+
+// ValidateMailboxStateParam checks a single-valued conversation filter.
+func ValidateMailboxStateParam(dimension string, values []string) error {
+	err := ValidateMailboxStates(dimension, values)
+	if err == nil && len(values) == 1 {
+		return nil
+	}
+	if err == nil {
+		err = fmt.Errorf("invalid %s parameter", dimension)
+	}
+	return fmt.Errorf("%w: expected exactly one of %s", err, strings.Join(mailboxStateValues(dimension), ", "))
+}
+
 // ValidateMailboxStates enforces the provider-state vocabulary shared by
 // Explore and persisted Saved Views. Other dimensions validate elsewhere.
 func ValidateMailboxStates(dimension string, values []string) error {
-	var allowed []string
-	switch dimension {
-	case FilterInboxState:
-		allowed = []string{"inbox", "outside", "unknown"}
-	case FilterReadState:
-		allowed = []string{"unread", "read", "unknown"}
-	default:
+	allowed := mailboxStateValues(dimension)
+	if allowed == nil {
 		return nil
 	}
 	for _, v := range values {

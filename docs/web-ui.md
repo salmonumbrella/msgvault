@@ -623,9 +623,10 @@ unknown**. The unknown options match messages where sync has no applicable
 provider observation.
 Microsoft messages archived before this feature stay Unknown until sync sees
 their state again, IMAP messages outside the Inbox stay Unknown when the
-account does not sync its Inbox folder, and offline imports and chat sources
-are always Unknown. Mail merged in from another account is also Unknown, since
-the destination provider never reports it; a copy the destination account
+account does not sync its Inbox folder, and offline imports and other chat
+sources stay Unknown. Beeper chats carry provider state after a manual or scheduled state check.
+Archived Beeper chats are Outside Inbox. Mail merged in from another account is also
+Unknown, since the destination provider never reports it; a copy the destination account
 already holds keeps the destination's state. Unknown never
 counts as read or outside the Inbox. These filters read the archive only and
 never contact or change the provider.

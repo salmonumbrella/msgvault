@@ -283,6 +283,11 @@ func TestMergeSourcesTransfersAndPreservesEvidence(t *testing.T) {
 	require.NoError(err)
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET content_changed_at = ? WHERE id IN (?, ?, ?)`), time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), duplicate, unique, repeated)
 	require.NoError(err)
+	for _, src := range []*store.Source{from, into} {
+		err := st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(),
+			[]store.ProviderConversationObservation{{SourceConversationID: "!shared:example.test", UnreadCount: new(src.ID)}}, nil)
+		require.NoError(err)
+	}
 	require.NoError(st.SetArchiveMarker(ctx, store.BeeperReanchorMarkerKey(into.ID), "synthetic anchors"))
 	req := store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID, DryRun: true}
 	preview, err := st.MergeSourcesContext(ctx, req)
@@ -302,6 +307,12 @@ func TestMergeSourcesTransfersAndPreservesEvidence(t *testing.T) {
 	unresolved, err = st.ListUnresolvedConversationIDs(ctx, into.ID)
 	require.NoError(err)
 	assert.Contains(unresolved, "!shared:example.test")
+	var count, kept, unread int64
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT COUNT(*), MAX(conversation_id), MAX(unread_count)
+		FROM provider_conversation_observations`).Scan(&count, &kept, &unread))
+	assert.Equal(int64(1), count)
+	assert.Equal(destChat, kept)
+	assert.Equal(into.ID, unread)
 	preview.DryRun = false
 	assert.Equal(preview, result)
 	for _, id := range []int64{duplicate, unique, repeated} {

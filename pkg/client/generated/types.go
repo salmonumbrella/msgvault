@@ -18743,17 +18743,68 @@ func (t TemperatureSummary) Validate() error {
 }
 
 type TextConversationRow struct {
-	ConversationID   int64   `json:"conversation_id"`
-	LastMessageAt    *string `json:"last_message_at,omitzero"`
-	LastPreview      string  `json:"last_preview" validate:"required"`
-	MessageCount     int64   `json:"message_count"`
-	ParticipantCount int64   `json:"participant_count"`
-	SourceType       string  `json:"source_type" validate:"required"`
-	Title            string  `json:"title" validate:"required"`
+	ConversationID      int64   `json:"conversation_id"`
+	InboxState          string  `json:"inbox_state" validate:"required"`
+	IsLowPriority       *bool   `json:"is_low_priority" validate:"omitempty"`
+	IsMuted             *bool   `json:"is_muted" validate:"omitempty"`
+	IsPinned            *bool   `json:"is_pinned" validate:"omitempty"`
+	LastMessageAt       *string `json:"last_message_at,omitzero"`
+	LastPreview         string  `json:"last_preview" validate:"required"`
+	MessageCount        int64   `json:"message_count"`
+	ParticipantCount    int64   `json:"participant_count"`
+	ReadState           string  `json:"read_state" validate:"required"`
+	SourceType          string  `json:"source_type" validate:"required"`
+	Title               string  `json:"title" validate:"required"`
+	UnreadCount         *int64  `json:"unread_count" validate:"omitempty"`
+	UnreadMentionsCount *int64  `json:"unread_mentions_count" validate:"omitempty"`
 }
 
 func (t TextConversationRow) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(t))
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(t.InboxState, "required"); err != nil {
+		errors = errors.Append("InboxState", err)
+	}
+	if v, ok := any(t.IsLowPriority).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("IsLowPriority", err)
+		}
+	}
+	if v, ok := any(t.IsMuted).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("IsMuted", err)
+		}
+	}
+	if v, ok := any(t.IsPinned).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("IsPinned", err)
+		}
+	}
+	if err := typesValidator.Var(t.LastPreview, "required"); err != nil {
+		errors = errors.Append("LastPreview", err)
+	}
+	if err := typesValidator.Var(t.ReadState, "required"); err != nil {
+		errors = errors.Append("ReadState", err)
+	}
+	if err := typesValidator.Var(t.SourceType, "required"); err != nil {
+		errors = errors.Append("SourceType", err)
+	}
+	if err := typesValidator.Var(t.Title, "required"); err != nil {
+		errors = errors.Append("Title", err)
+	}
+	if v, ok := any(t.UnreadCount).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("UnreadCount", err)
+		}
+	}
+	if v, ok := any(t.UnreadMentionsCount).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("UnreadMentionsCount", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type TextConversationsResponse struct {

@@ -1206,7 +1206,7 @@ func rawRouteParameters(operationID string) []*huma.Param {
 			queryStringParam("scope", "Exact search scope: body; omit for composite full-text search", false),
 		}, filterParams...)
 	case "listTextConversations":
-		return textFilterParams()
+		return append(textFilterParams(), queryStringParam("inbox_state", "Provider inbox state (inbox, outside, unknown)", false), queryStringParam("read_state", "Provider read state (read, unread, unknown)", false))
 	case "getTextAggregates":
 		return []*huma.Param{
 			queryStringParam("view_type", "Text aggregate view type", false),

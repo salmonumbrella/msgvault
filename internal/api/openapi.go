@@ -528,7 +528,8 @@ import (
 // 5.136.0 accepts visual builds without upload consent only for the built-in model.
 // 5.137.0 adds reply_to_message_id to single-message reads when the reply parent is visible to the caller.
 // 5.138.0 explains how to resolve multiple CardDAV cards linked to one person.
-const APISchemaVersion = "5.138.0"
+// 5.139.0 adds provider state filters and fields to text conversations.
+const APISchemaVersion = "5.139.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
 // used by the daemon. It binds no socket and needs no database.
@@ -1195,6 +1196,20 @@ func applyClientCodegenExtensions(doc *huma.OpenAPI) {
 			if property := schema.Properties["content_available"]; property != nil {
 				setCodegenGoType(property, "*bool")
 				nullableSchemaProperty(schema, "content_available")
+			}
+		}
+	}
+	if row := schemas["TextConversationRow"]; row != nil {
+		for name, goType := range map[string]string{
+			"unread_count":          "*int64",
+			"unread_mentions_count": "*int64",
+			"is_muted":              "*bool",
+			"is_low_priority":       "*bool",
+			"is_pinned":             "*bool",
+		} {
+			if property := row.Properties[name]; property != nil {
+				setCodegenGoType(property, goType)
+				nullableSchemaProperty(row, name)
 			}
 		}
 	}
