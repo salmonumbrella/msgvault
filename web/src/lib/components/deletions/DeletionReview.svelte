@@ -12,7 +12,7 @@
     StageDeletionResponse,
   } from '../../api/generated/models';
   import { preflightReasonLabel } from '../../explore/labels';
-  import { formatDateTime } from '../../util/format';
+  import { formatBytes, formatDateTime } from '../../util/format';
   import Dialog from '../common/Dialog.svelte';
   import DeletionSummary from './DeletionSummary.svelte';
 
@@ -139,7 +139,7 @@
       <p class="muted" role="status">Checking…</p>
     {:else if review}
       <div class="counts" role="status">
-        <strong>{review.count.toLocaleString()} {noun(review.count)} matched</strong>
+        <strong>{review.count.toLocaleString()} {noun(review.count)} matched{blocked ? ` · ${formatBytes(review.estimated_bytes)}` : ''}</strong>
         <span>{deletable.toLocaleString()} eligible · {skipped.toLocaleString()} skipped</span>
         {#if selection.mode === 'all_matching' && selection.exclusions?.length}<span>After {selection.exclusions.length.toLocaleString()} {selection.exclusions.length === 1 ? 'exclusion' : 'exclusions'}.</span>{/if}
         <span>Review expires <time datetime={review.expires_at}>{formatDateTime(review.expires_at, 'long')}</time></span>

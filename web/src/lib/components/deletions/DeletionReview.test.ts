@@ -55,6 +55,7 @@ it('names the accounts and blocks staging when eligible mail spans accounts', as
   const paths: string[] = [];
   render(DeletionReview, { client: api(review, paths), selection, onclose: vi.fn() });
   expect(await screen.findByText('You can stage mail from only one account at a time. This selection has mail from work-mail@example.test (Gmail), home_mail@example.test (Microsoft mail).')).toBeDefined();
+  expect(screen.getByText('3 messages matched · 3 KB')).toBeDefined();
   expect((screen.getByRole('button', { name: 'Stage 2 messages' }) as HTMLButtonElement).disabled).toBe(true);
   expect(paths).toEqual([expect.stringMatching(/\/explore\/preflight$/)]);
 });
