@@ -43,6 +43,7 @@ func TestEmailRebuildsArchivedText(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	st, src, id := archiveEmailSource(t, "gmail", "HeizkÃ¶rper")
+	require.NoError(st.MarkMigrationApplied(LedgerKey(src.SourceType, src.Identifier, "email-v6")))
 	sender, err := st.EnsureParticipant("repaired@example.net", "Repaired", "example.net")
 	require.NoError(err)
 	require.NoError(st.ReplaceMessageRecipients(id, "from", []int64{sender}, []string{"Repaired"}))
