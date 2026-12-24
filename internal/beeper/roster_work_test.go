@@ -41,7 +41,7 @@ func TestRosterVerificationRejectsChangedSnapshot(t *testing.T) {
 		assert.False(complete)
 		assert.False(work.Verified)
 		assert.Len(rosterMembers(t, st, sourceID, chat.ID), 3)
-		receipts, err := st.BeeperRosterReceiptsContext(t.Context(), sourceID, rosterProvider(chat.ID))
+		receipts, err := st.SourceImportItemsContext(t.Context(), sourceID, rosterProvider(chat.ID))
 		require.NoError(err)
 		assert.Len(receipts, 3)
 		pending, err := st.ListUnresolvedConversationIDs(t.Context(), sourceID)
@@ -432,7 +432,7 @@ func TestRosterReplaysOnceForReceiptsSavedBeforeRoomLinks(t *testing.T) {
 		bridgePrefix = participantBridgePrefix(items)
 	}
 	provider := rosterProvider(chat.ID)
-	receipts, err := st.BeeperRosterReceiptsContext(t.Context(), sum.SourceID, provider)
+	receipts, err := st.SourceImportItemsContext(t.Context(), sum.SourceID, provider)
 	require.NoError(err)
 	for i, key := range imp.rosterKeys(items) {
 		receipt, ok := receipts[key]

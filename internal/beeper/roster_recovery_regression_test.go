@@ -47,7 +47,7 @@ func TestRosterMatchingResumesAfterOwnerChangeAndLostCheckpoint(t *testing.T) {
 			require.ErrorIs(err, errBeeperBudgetExpired)
 			require.True(complete)
 			require.Contains(rosterMembers(t, st, sourceID, chat.ID), owner)
-			receipts, err := st.BeeperRosterReceiptsContext(t.Context(), sourceID, rosterProvider(chat.ID))
+			receipts, err := st.SourceImportItemsContext(t.Context(), sourceID, rosterProvider(chat.ID))
 			require.NoError(err)
 			key := imp.res.identifierForUser("@telegram_alice:example.test")
 			require.Equal("pending", receipts[key].Status)
@@ -64,7 +64,7 @@ func TestRosterMatchingResumesAfterOwnerChangeAndLostCheckpoint(t *testing.T) {
 				found = found || observation.NormalizedValue == "alice"
 			}
 			assert.True(found, "the new owner must receive the member's username")
-			receipts, err = st.BeeperRosterReceiptsContext(t.Context(), sourceID, rosterProvider(chat.ID))
+			receipts, err = st.SourceImportItemsContext(t.Context(), sourceID, rosterProvider(chat.ID))
 			require.NoError(err)
 			assert.Equal("resolved", receipts[key].Status)
 		})

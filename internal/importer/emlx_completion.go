@@ -106,6 +106,7 @@ type emlxOccurrenceImporter struct {
 	st                   *store.Store
 	sourceID, syncID     int64
 	root, prefix, policy string
+	flagged              map[string]struct{}
 	opts                 EmlxImportOptions
 	io                   emlxImportIO
 	log                  *slog.Logger
@@ -255,15 +256,16 @@ func (r *emlxOccurrenceImporter) tryHit(
 			return out, true, err
 		}
 		out.kind = emlxOutcomeUpdated
-		return out, true, nil
-	}
-	// The receipt was written after this mailbox label was applied; restore it
-	// only if it was removed since.
-	if !target.HasLabel {
+	} else if !target.HasLabel {
+		// The receipt was written after this mailbox label was applied; restore it
+		// only if it was removed since.
 		if err := r.st.AddMessageLabels(ctx, target.MessageID, []int64{chunk.labelID}); err != nil {
 			return out, true, err
 		}
 		chunk.forget(targetID)
+	}
+	if v.receipt.Deleted {
+		r.flagged[targetID] = struct{}{}
 	}
 	return out, true, nil
 }
@@ -447,14 +449,22 @@ func (r *emlxOccurrenceImporter) importCold(
 		}
 		return out, err
 	}
+	// A newly live copy clears the mark. Re-reading a known live copy preserves an owner's mark.
+	if c.msg.Deleted() {
+		r.flagged[c.targetID] = struct{}{}
+	} else if c.target.MessageID != 0 && (!v.decoded || v.receipt.Target != c.targetID || v.receipt.Deleted) {
+		if err := r.st.ClearMessageDeletedFromSourceContext(ctx, r.sourceID, c.targetID); err != nil {
+			return out, err
+		}
+	}
 	out.unresolved = emlx.CountPlaceholders(c.merged.Raw)
 	if r.needsIngest(v, c) {
 		intent := &emlxIntent{Occurrence: v.id, Parts: c.merged.SourceParts, Raw: emlxRawDigest(c.merged.Raw)}
 		// Before the write lands, the receipt only claims parts already credited
 		// to this occurrence for this target; the intent carries the rest.
-		writer, err := r.pendingItem(v, emlxReceipt{
-			Version: emlxReceiptVersion, ID: v.id, SourceParts: c.acknowledged, Target: c.targetID,
-		})
+		prior := r.receipt(v, c)
+		prior.SourceParts = c.acknowledged
+		writer, err := r.pendingItem(v, prior)
 		if err != nil {
 			return out, err
 		}
@@ -492,6 +502,7 @@ func (r *emlxOccurrenceImporter) importCold(
 func (r *emlxOccurrenceImporter) saveNew(ctx context.Context, chunk *emlxChunk, start int) ([]emlxOutcome, error) {
 	var batch []*store.MessagePersistData
 	var saved []emlxOutcome
+	var flagged []string
 	seen := make(map[string]bool)
 	size := 0
 	for _, v := range chunk.visits[start:] {
@@ -517,6 +528,9 @@ func (r *emlxOccurrenceImporter) saveNew(ctx context.Context, chunk *emlxChunk, 
 		data.EmlxLedger = []store.SourceImportItem{completed, receipt}
 		batch = append(batch, data)
 		seen[c.targetID] = true
+		if c.msg.Deleted() {
+			flagged = append(flagged, c.targetID)
+		}
 		size += len(c.merged.Raw)
 		out := emlxOutcome{kind: emlxOutcomeAdded, restored: int64(c.merged.ChangedParts)}
 		if emlx.IsPartial(filepath.Base(v.file)) {
@@ -527,7 +541,13 @@ func (r *emlxOccurrenceImporter) saveNew(ctx context.Context, chunk *emlxChunk, 
 	if len(batch) < 2 {
 		return nil, nil
 	}
-	return saved, r.commitNew(ctx, chunk, batch)
+	if err := r.commitNew(ctx, chunk, batch); err != nil {
+		return saved, err
+	}
+	for _, id := range flagged {
+		r.flagged[id] = struct{}{}
+	}
+	return saved, nil
 }
 
 func (r *emlxOccurrenceImporter) commitNew(ctx context.Context, chunk *emlxChunk, batch []*store.MessagePersistData) error {
@@ -643,6 +663,7 @@ func (r *emlxOccurrenceImporter) needsIngest(v *emlxVisit, c *emlxCandidate) boo
 func (r *emlxOccurrenceImporter) receipt(v *emlxVisit, c *emlxCandidate) emlxReceipt {
 	return emlxReceipt{
 		Version: emlxReceiptVersion, ID: v.id, SourceParts: c.merged.SourceParts, Target: c.targetID,
+		Deleted: c.msg.Deleted(),
 	}
 }
 
@@ -711,4 +732,22 @@ func (r *emlxOccurrenceImporter) readyReceipt(
 		SourceID: r.sourceID, Provider: "emlx-occurrence", ProviderID: v.id, Name: v.rel,
 		Checksum: checksum, Size: c.size, Status: "imported",
 	}, err
+}
+
+// Only flagged copies read or verified this run can mark a message. Any recorded
+// live copy vetoes deletion, even if pending or evicted from Mail's cache.
+func (r *emlxOccurrenceImporter) markDeleted(ctx context.Context) error {
+	if len(r.flagged) == 0 {
+		return nil
+	}
+	items, err := r.st.SourceImportItemsContext(ctx, r.sourceID, "emlx-occurrence")
+	if err != nil {
+		return err
+	}
+	for id, item := range items {
+		if receipt, ok := decodeEmlxReceipt(item.Checksum, id); ok && !receipt.Deleted {
+			delete(r.flagged, receipt.Target)
+		}
+	}
+	return r.st.MarkMessagesDeletedBatch(ctx, r.sourceID, slices.Collect(maps.Keys(r.flagged)))
 }

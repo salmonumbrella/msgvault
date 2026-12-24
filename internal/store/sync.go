@@ -515,8 +515,8 @@ func (s *Store) DeleteBeeperRosterReceiptsContext(ctx context.Context, sourceID 
 	})
 }
 
-// BeeperRosterReceiptsContext reads the active member receipts for one room.
-func (s *Store) BeeperRosterReceiptsContext(ctx context.Context, sourceID int64, provider string) (map[string]SourceImportItem, error) {
+// SourceImportItemsContext reads all receipts for a source and provider, keyed by provider ID.
+func (s *Store) SourceImportItemsContext(ctx context.Context, sourceID int64, provider string) (map[string]SourceImportItem, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT provider_id, COALESCE(name, ''), COALESCE(checksum, ''), status FROM source_import_items WHERE source_id = ? AND provider = ?`, sourceID, provider)
 	if err != nil {
 		return nil, err

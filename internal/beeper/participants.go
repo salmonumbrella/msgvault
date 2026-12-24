@@ -315,7 +315,7 @@ func (r *participantResolver) useMessageRoster(ctx context.Context, sourceID int
 	if !enabled {
 		return nil
 	}
-	receipts, err := r.store.BeeperRosterReceiptsContext(ctx, sourceID, rosterProvider(ch.ID))
+	receipts, err := r.store.SourceImportItemsContext(ctx, sourceID, rosterProvider(ch.ID))
 	if err != nil {
 		return err
 	}

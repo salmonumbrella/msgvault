@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-23"
+last_edited: "2026-12-24"
 title: Importing Local Email
 description: Bring local email archives into msgvault, or backfill older Gmail and IMAP messages.
 ---
@@ -349,6 +349,27 @@ You can also use `--max-message-bytes` with `--identifier` in manual mode. If
 you omit it, msgvault uses the 128 MiB default. See the
 [CLI reference](/docs/cli-reference/#import-emlx) for the accepted byte range.
 Changing the limit causes the next import to read each file once more.
+
+### Mail deleted in Apple Mail
+
+Some accounts keep a deleted message's `.emlx` file, flagged as deleted, until
+you erase the mailbox. `import-emlx` archives the message in full and marks it
+as deleted at the source, which hides it from search by default.
+
+Moving a message can leave a flagged copy in the old mailbox. `import-emlx`
+therefore doesn't mark a message if another copy had no flag when last imported,
+even if that copy's file or folder is now gone. The next import clears the mark,
+including one you set with `msgvault deletion mark`, if you undelete the message
+or the import reads an unflagged file it has no record of, such as a new copy or
+a file last imported before v0.22.0. You can then mark the message again.
+
+[`msgvault gc`](deletion.md#permanently-purge-source-deleted-mail-from-the-local-archive)
+removes marked mail from the archive. Erase deleted mail in Apple Mail first:
+while the flagged file exists, the next import archives it again, still marked,
+and restores a mark you cleared with `msgvault deletion mark --undo`.
+
+To mark deleted mail you imported with an earlier version, import the same
+directory once with `--full-reconcile`.
 
 ### Message identifiers and replies
 

@@ -53,6 +53,9 @@ type Message struct {
 	RestorationError error
 }
 
+// Deleted reports whether Apple Mail set the deleted bit in the plist.
+func (m *Message) Deleted() bool { return m.Flags&2 != 0 }
+
 // Parse parses an .emlx file from its raw bytes.
 func Parse(data []byte) (*Message, error) {
 	if len(data) == 0 {
@@ -151,7 +154,7 @@ func parsePlist(data []byte, msg *Message) {
 
 	// Walk tokens looking for <dict> key/value pairs.
 	var currentKey string
-	inDict := false
+	depth := 0
 
 	for {
 		tok, err := decoder.Token()
@@ -162,9 +165,9 @@ func parsePlist(data []byte, msg *Message) {
 		case xml.StartElement:
 			switch t.Name.Local {
 			case "dict":
-				inDict = true
+				depth++
 			case "key":
-				if inDict {
+				if depth == 1 {
 					var val string
 					if err := decoder.DecodeElement(&val, &t); err != nil {
 						return
@@ -172,7 +175,7 @@ func parsePlist(data []byte, msg *Message) {
 					currentKey = val
 				}
 			case "real":
-				if inDict && currentKey == "date-sent" {
+				if depth == 1 && currentKey == "date-sent" {
 					var val string
 					if err := decoder.DecodeElement(&val, &t); err != nil {
 						return
@@ -189,7 +192,7 @@ func parsePlist(data []byte, msg *Message) {
 					currentKey = ""
 				}
 			case "integer":
-				if inDict {
+				if depth == 1 {
 					var val string
 					if err := decoder.DecodeElement(&val, &t); err != nil {
 						return
@@ -213,7 +216,7 @@ func parsePlist(data []byte, msg *Message) {
 					currentKey = ""
 				}
 			case "string":
-				if inDict && currentKey == "original-mailbox" {
+				if depth == 1 && currentKey == "original-mailbox" {
 					var val string
 					if err := decoder.DecodeElement(&val, &t); err != nil {
 						return
@@ -224,7 +227,7 @@ func parsePlist(data []byte, msg *Message) {
 			}
 		case xml.EndElement:
 			if t.Name.Local == "dict" {
-				inDict = false
+				depth--
 			}
 		}
 	}

@@ -224,7 +224,8 @@ func importEmlxDir(
 	summary.MailboxesTotal = len(mailboxes)
 	run.occurrences = &emlxOccurrenceImporter{
 		st: st, sourceID: src.ID, syncID: syncID, root: absRoot, prefix: rootPrefix,
-		policy: emlxPolicy(st, opts), opts: opts, io: io, log: log,
+		flagged: make(map[string]struct{}),
+		policy:  emlxPolicy(st, opts), opts: opts, io: io, log: log,
 	}
 	for mboxIdx, mb := range mailboxes {
 		if ctx.Err() != nil {
@@ -377,6 +378,9 @@ func (r *emlxRun) finish(ctx context.Context, sourceID int64) (*EmlxImportSummar
 			return r.summary, fmt.Errorf("fail sync: %w", err)
 		}
 		return r.summary, nil
+	}
+	if err := r.occurrences.markDeleted(ctx); err != nil {
+		return r.summary, fmt.Errorf("mark deleted EMLX messages: %w", err)
 	}
 	// Reply resolution restarts because new old-date parents can precede an old
 	// reply cursor even when all historical occurrence content was skipped.
