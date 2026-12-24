@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/mbox"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -1483,6 +1484,45 @@ func TestImportMbox_InterruptedImagesStayPending(t *testing.T) {
 			assert.Equal(t, 1, count)
 		})
 	}
+}
+
+func batchMboxFile(t *testing.T, messages ...[]byte) string {
+	t.Helper()
+	var buf strings.Builder
+	for _, raw := range messages {
+		buf.WriteString("From me@example.com Mon Jan 1 12:00:00 2024\n")
+		buf.Write(raw)
+		if raw[len(raw)-1] != '\n' {
+			buf.WriteByte('\n')
+		}
+	}
+	path := filepath.Join(t.TempDir(), "mail.mbox")
+	require.NoError(t, os.WriteFile(path, []byte(buf.String()), 0o600))
+	return path
+}
+
+func TestImportMboxLoopsSkipSpam(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	const owner = "owner@example.com"
+	question := func(label string) []byte {
+		return email.NewMessage().From("sender@example.com").To(owner).
+			Date("Mon, 01 Jan 2024 12:00:00 +0000").Subject(label).
+			Header("Message-ID", "<"+label+"@example.com>").
+			Header("X-Gmail-Labels", label).
+			Body("Can you confirm your bank details today?\n").Bytes()
+	}
+	path := batchMboxFile(t, question("Spam"), question("Inbox"))
+	summary, err := ImportMbox(t.Context(), st, path, MboxImportOptions{
+		SourceType: "mbox", Identifier: owner, NoResume: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), summary.MessagesAdded)
+	require.NoError(t, st.AddAccountIdentity(summary.SourceID, owner, "manual"))
+
+	result, err := loops.List(t.Context(), st, loops.Options{}, time.Date(2024, 1, 5, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Len(t, result.Loops, 1)
+	assert.Equal(t, "Inbox", result.Loops[0].Anchor.Subject)
 }
 
 func TestImportMbox_SkipsMailDeletedInThunderbird(t *testing.T) {

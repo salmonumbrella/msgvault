@@ -899,3 +899,65 @@ func TestLoopConversationPagingReadsHeadsOnce(t *testing.T) {
 	}
 	assert.Equal(1, aggregates, "the grouped conversation-head aggregate runs once for both pages")
 }
+
+func TestLoopsSkipJunkLabels(t *testing.T) {
+	for _, tc := range []struct {
+		name, labelType, role string
+		inbox, listed         bool
+	}{
+		{"Junk", "user", "", false, false},
+		{"Inbox/Junk", "user", "", false, false},
+		{"Junk/Receipts", "user", "", false, true},
+		{"Not.Spam", "user", "", false, true},
+		{"NotInbox.Spam", "user", "", false, true},
+		{"Spam", "user", "", false, false},
+		{"SPAM", "system", "", false, false},
+		{"Junk E-mail", "system", "", false, false},
+		{"INBOX.Junk", "system", "", false, false},
+		{"INBOX.Spam", "system", "", false, false},
+		{"JunK", "system", store.LabelSystemRoleJunk, false, false},
+		{"Inbox/JunK", "system", "", false, true},
+		{"Spam", "system", "", true, false},
+		{"Junk Receipts", "system", "", false, true},
+		{"Trash", "system", "", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := storetest.New(t)
+			id := f.PersistEmail(storetest.EmailSpec{
+				From: loopAlex, To: []string{loopOwner}, Body: "Can you send the contract?", SentAt: loopAgo(3 * loopDay),
+			})
+			labels, err := f.Store.EnsureLabelsBatch(t.Context(), f.Source.ID, map[string]store.LabelInfo{
+				tc.name: {Name: tc.name, Type: tc.labelType, SystemRole: tc.role},
+			})
+			require.NoError(t, err)
+			require.NoError(t, f.Store.LinkMessageLabel(t.Context(), id, labels[tc.name]))
+			if tc.inbox {
+				inbox := f.EnsureLabels(map[string]string{"INBOX": "Inbox"}, "system")
+				require.NoError(t, f.Store.LinkMessageLabel(t.Context(), id, inbox["INBOX"]))
+			}
+			got := listLoops(t, f, loopNow)
+			if tc.listed {
+				require.Len(t, got, 1)
+				assert.Equal(t, id, got[0].Anchor.ID)
+			} else {
+				assert.Empty(t, got)
+			}
+		})
+	}
+}
+
+func TestLoopsSpamReplyLeavesQuestionOpen(t *testing.T) {
+	f := storetest.New(t)
+	question := f.PersistEmail(storetest.EmailSpec{
+		Thread: "contract", From: loopOwner, To: []string{loopAlex}, Body: "Can you send the contract?", SentAt: loopAgo(5 * loopDay),
+	})
+	reply := f.PersistEmail(storetest.EmailSpec{
+		Thread: "contract", From: loopAlex, To: []string{loopOwner}, Body: "Here it is.", SentAt: loopAgo(3 * loopDay),
+	})
+	labels := f.EnsureLabels(map[string]string{"SPAM": "Spam"}, "system")
+	require.NoError(t, f.Store.LinkMessageLabel(t.Context(), reply, labels["SPAM"]))
+	got := listLoops(t, f, loopNow)
+	require.Len(t, got, 1)
+	assert.Equal(t, question, got[0].Anchor.ID)
+	assert.Equal(t, loops.AwaitingReply, got[0].Kind)
+}

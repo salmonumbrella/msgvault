@@ -3840,6 +3840,19 @@ const LabelSystemRoleSent = "sent"
 // holds unsent drafts.
 const LabelSystemRoleDrafts = "drafts"
 
+// LabelSystemRoleJunk identifies a provider-confirmed junk folder.
+const LabelSystemRoleJunk = "junk"
+
+// JunkMailboxNames are common junk folders used by IMAP discovery and open loops.
+var JunkMailboxNames = []string{"Spam", "[Gmail]/Spam", "Junk", "Junk Email", "Junk E-mail"}
+
+// Match loopJunkNameSQL using the same ASCII-only case folding.
+func isJunkMailboxName(name string) bool {
+	leaf := foldIdentifier(name[strings.LastIndexByte(name, '/')+1:])
+	leaf = strings.TrimPrefix(leaf, "inbox.")
+	return slices.ContainsFunc(JunkMailboxNames, func(n string) bool { return leaf == foldIdentifier(n) })
+}
+
 // EnsureLabel gets or creates a label, handling renames and ID changes.
 // For batch operations prefer EnsureLabelsBatch which runs in a single
 // transaction.
@@ -3889,6 +3902,11 @@ func ensureLabelWith(
 	sourceLabelID, name, labelType string,
 	systemRole *string,
 ) (int64, error) {
+	// Listed names are skipped by name. With no role, merge-accounts still treats
+	// them as the same label as a copy synced before this role existed.
+	if systemRole != nil && *systemRole == LabelSystemRoleJunk && isJunkMailboxName(name) {
+		systemRole = new(string)
+	}
 	if err := preserveArchivedLabelName(q, sourceID, name); err != nil {
 		return 0, err
 	}
