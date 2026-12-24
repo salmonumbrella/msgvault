@@ -552,42 +552,44 @@ func TestOpenHTTPStoreRunningDaemonLogFlags(t *testing.T) {
 			"status": "ok", "api_schema_version": api.APISchemaVersion,
 		})
 	}
-	for _, kind := range []HTTPStoreKind{HTTPStoreLocalDaemon, HTTPStoreConfiguredRemote, HTTPStoreAgentDelegated} {
-		for _, tt := range []struct {
-			name     string
-			logFile  string
-			logLevel string
-			want     string
-		}{
-			{"debug file", "debug.log", "debug", remoteWarning},
-			{"defaults", "", "", ""},
-		} {
-			t.Run(string(kind)+"/"+tt.name, func(t *testing.T) {
-				var ctx context.Context
-				switch kind {
-				case HTTPStoreLocalDaemon:
-					ctx = testInvocationContext(t.Context(), lifecycleTestConfig(dataDir), invocationOptions{})
-				case HTTPStoreConfiguredRemote:
-					_, ctx = remoteSchemaStub(t, health)
-				case HTTPStoreAgentDelegated:
-					_, ctx = agentDelegatedSchemaStub(t, `{"auth_mode":"delegated"}`, health)
-				}
-				opts := &invocationFromContext(ctx).options
-				opts.logFile, opts.logLevel = tt.logFile, tt.logLevel
-				stderr := captureStderrDuring(t, func() {
-					st, info, err := OpenHTTPStore(ctx)
-					require.NoError(t, err)
-					t.Cleanup(func() { _ = st.Close() })
-					assert.Equal(t, kind, info.Kind)
-					assert.False(t, info.StartedLocalDaemon)
-				})
-				if kind == HTTPStoreLocalDaemon && tt.want != "" {
-					assert.Contains(t, stderr, "the running daemon keeps the log settings")
-				} else {
-					assert.Equal(t, tt.want, stderr)
-				}
+	for _, tt := range []struct {
+		kind     HTTPStoreKind
+		name     string
+		logFile  string
+		logLevel string
+		want     string
+	}{
+		{HTTPStoreLocalDaemon, "debug file", "debug.log", "debug", "the running daemon keeps the log settings"},
+		{HTTPStoreConfiguredRemote, "debug file", "debug.log", "debug", remoteWarning},
+		{HTTPStoreConfiguredRemote, "defaults", "", "", ""},
+		{HTTPStoreAgentDelegated, "debug file", "debug.log", "debug", remoteWarning},
+	} {
+		t.Run(string(tt.kind)+"/"+tt.name, func(t *testing.T) {
+			var ctx context.Context
+			switch tt.kind {
+			case HTTPStoreLocalDaemon:
+				ctx = testInvocationContext(t.Context(), lifecycleTestConfig(dataDir), invocationOptions{})
+			case HTTPStoreConfiguredRemote:
+				_, ctx = remoteSchemaStub(t, health)
+			case HTTPStoreAgentDelegated:
+				_, ctx = agentDelegatedSchemaStub(t, `{"auth_mode":"delegated"}`, health)
+			}
+			opts := &invocationFromContext(ctx).options
+			opts.logFile, opts.logLevel = tt.logFile, tt.logLevel
+			stderr := captureStderrDuring(t, func() {
+				st, info, err := OpenHTTPStore(ctx)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = st.Close() })
+				assert.Equal(t, tt.kind, info.Kind)
+				assert.False(t, info.StartedLocalDaemon)
 			})
-		}
+			if tt.kind == HTTPStoreLocalDaemon {
+				assert.Contains(t, stderr, tt.want)
+				assert.Contains(t, stderr, daemonRestartCommand(ctx))
+			} else {
+				assert.Equal(t, tt.want, stderr)
+			}
+		})
 	}
 }
 

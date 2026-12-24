@@ -375,7 +375,7 @@ Then reproduce the issue. A sync or import prints its own log lines to the termi
 msgvault sync 2> debug.log
 ```
 
-`msgvault logs` shows the daemon's log. Each run gets a unique correlation ID (`run_id`) so you can isolate its log lines:
+Each run gets a unique correlation ID (`run_id`) so you can isolate its log lines:
 
 ```bash
 # View today's log
