@@ -471,7 +471,7 @@ func TestSweepFailsOnOneUnreadableMessage(t *testing.T) {
 	s.email(alex, []string{me}, "I'll do the task.", ago(day))
 	s.model.broken = "task"
 	_, err := s.worker.Run(t.Context(), peoplesweep.RunRequest{Kind: peoplesweep.RunScheduled, Mode: peoplesweep.RunIncremental})
-	assert.ErrorIs(t, err, peoplesweep.ErrInvalidStructuredOutput)
+	require.ErrorIs(t, err, peoplesweep.ErrInvalidStructuredOutput)
 	var status string
 	require.NoError(t, s.f.Store.DB().QueryRowContext(t.Context(), `SELECT status FROM person_sweep_runs`).Scan(&status))
 	assert.Equal(t, string(peoplesweep.RunFailed), status)
