@@ -1625,7 +1625,7 @@ func planServerVisual(loaded *config.Config, options setupProvidersOptions) setu
 		}
 	}
 	lane.Action, lane.Gate, lane.Provider, lane.Model = planActionEnable, gateServer, "kit", candidate.Model
-	lane.Reason = "sends eligible images and video to " + serverEmbedURL(options.embeddingServer) + "; videos over 120 seconds are not indexed; the photo index rebuilds"
+	lane.Reason = "sends eligible images and video to " + serverEmbedURL(options.embeddingServer) + "; videos over 120 seconds are not indexed; unless the photo index already matches, it rebuilds"
 	if candidate.APIKeyEnv == "" && m.APIKeyEnv != "" {
 		lane.Reason += "; api_key_env " + m.APIKeyEnv + " is cleared"
 	}
